@@ -85,4 +85,15 @@ Host tests are in `unaos/crates/linuxmem-host`; none of this section has been bo
 * **The terminal:** the shell's loop shows 512 lines or a few more in a turn, and never more than was there when the turn began, so that Ctrl-C, the time limit and the card have theirs (SR10971).
 * **The kernel heap** gives all Linux programs together at most 64 MiB for pipes, sockets and folder lists, and one of them 32. Anything of size is checked against the floor of 32 MiB in the step that takes it. A pipe takes its 64 KiB at the first byte. One folder is listed at a time (SR10974). The list the file system itself builds for a folder is not bounded.
 * **Counted once:** frames that a native program took from a grant it has not settled yet are not pending as well, for a Linux ask. A page that one program maps several times is one frame, and there is no limit for one program but the room of all (SR10975).
-* **As it stands:** a program that lives keeps its pages where they are; the holder counts take 2 bytes for every page of the pool; Activity lists 12 programs at most; a surface waiting to be freed is counted twice against the room, which errs to refusing.
+* **What comes back if a program ends** is known without a look at a page (`holders.rs`, SR10976). The frames are in sets: a set is which
+  address spaces hold a frame, and how many times each. A page taken, dropped, forked or copied after a fork moves its frame to another set, and
+  each set counts its frames. If some programs end, the frames of all sets that lie within them come back: one sum, exact for one program, a
+  program with its forks, or a whole branch. `execve` and a new parent change nothing in it.
+  - The cache of file pages is nobody: a page that only the ending programs map counts. Kept pages that nobody maps are in no set.
+  - It costs 2 bytes a frame beside the 2 of the holder count (`cow.rs`; `frames.rs` has a bit a frame and no owner), and 0.4 MB for 4,096 sets.
+    All of it is made with the first program; nothing is allocated later. A page moved costs about 60 ns on the host.
+  - More sets than that can only come from file pages that each of many programs maps by its own choice. Then such a page comes back for nobody
+    until it is free: too little is said to come back, never too much. A quarter of the sets is left for programs' own pages.
+  - No frame is freed by what the sets say, and the rule of who ends does not use them yet.
+  - Every host test ends with a walk over all pages that must give the same, and so does `tests linuxmem`.
+* **As it stands:** a program that lives keeps its pages where they are; the holder counts and sets take 4 bytes for every page of the pool; Activity lists 12 programs at most; a surface waiting to be freed is counted twice against the room, which errs to refusing.

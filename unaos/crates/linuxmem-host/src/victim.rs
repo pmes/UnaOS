@@ -84,6 +84,20 @@ fn look() -> World {
     }
     w
 }
+/// The same from the books, without a look at a page.
+fn known(w: &World) -> World {
+    let back = |ks: &[usize]| l::holders::comes_back(ks.iter().fold(0, |m, k| m | 1 << w.ps[*k].books.number)) * PAGE + ks.iter().map(|k| w.ps[*k].books.size() - w.ps[*k].books.pages.load(Relaxed) as u64 * PAGE).sum::<u64>();
+    let all: Vec<u64> = (0..w.ps.len()).map(|k| back(&w.below(k))).collect();
+    let mut lca: Vec<u64> = (0..w.ps.len()).map(|k| all[k] - (0..w.ps.len()).filter(|c| w.dad[*c] == Some(k)).map(|c| all[c]).sum::<u64>()).collect();
+    // When the first program is gone too, what two without a common one share is put down to the first of the list, as in `look`.
+    lca[0] += back(&(0..w.ps.len()).collect::<Vec<_>>()) - (0..w.ps.len()).filter(|k| w.dad[*k].is_none()).map(|k| all[k]).sum::<u64>();
+    World {
+        solo: (0..w.ps.len()).map(|k| back(&[k])).collect(),
+        lca,
+        whole: (0..w.whole.len()).map(|u| back(&w.members(u))).collect(),
+        ps: w.ps.clone(), unit: w.unit.clone(), dad: w.dad.clone(),
+    }
+}
 impl World {
     fn below(&self, top: usize) -> Vec<usize> { (0..self.ps.len()).filter(|k| { let mut k = Some(*k); while let Some(x) = k { if x == top { return true } k = self.dad[x] } false }).collect() }
     fn members(&self, u: usize) -> Vec<usize> { (0..self.ps.len()).filter(|k| self.unit[*k] == u).collect() }
@@ -169,8 +183,13 @@ tests! {
                     let w = look();
                     walk = walk.max(t.elapsed());
                     let t = std::time::Instant::now();
+                    let v = known(&w);
+                    let known_in = t.elapsed();
+                    assert_eq!((&v.solo, &v.lca, &v.whole), (&w.solo, &w.lca, &w.whole), "{}: the books against the walk", case.name);
+                    let w = v;
+                    let t = std::time::Instant::now();
                     let ks = rule(&w);
-                    if r == 3 { choice = choice.max(t.elapsed()) }
+                    if r == 3 { choice = choice.max(t.elapsed() + known_in) }
                     let picked: Vec<I> = ks.into_iter().map(|k| w.ps[k].clone()).filter(|i| i.is_live()).collect();
                     assert!(!picked.is_empty());
                     let guilty = |i: &I| { let n = memcard::name(i).to_string(); case.may.iter().any(|m| n.starts_with(m)) };
@@ -199,6 +218,6 @@ tests! {
             println!("{row}");
         }
         println!("| wrong cells of {} | {} | {} | {} | {} |", CASES.len(), wrong[0], wrong[1], wrong[2], wrong[3]);
-        println!("longest: the walk over all pages {walk:?}, the choice of (d) from its sums {choice:?}");
+        println!("longest: the walk over all pages {walk:?}, the choice of (d) with its sums from the books {choice:?}");
     }
 }

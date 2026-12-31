@@ -55,7 +55,7 @@ pub(super) fn ready() -> bool {
     };
     let n = hi.saturating_sub(lo).div_ceil(PAGE) as usize;
     let mut v: Vec<AtomicU16> = Vec::new();
-    if n == 0 || v.try_reserve_exact(n).is_err() {
+    if n == 0 || v.try_reserve_exact(n).is_err() || !super::holders::ready(lo, n) {
         serial_println!("[linuxabi] no memory for the counts of {} pages", n);
         return false;
     }
@@ -120,6 +120,11 @@ pub fn unshare(f: u64) -> bool {
         IDLE.fetch_add(1, Ordering::Relaxed);
     }
     old.is_some()
+}
+
+/// Is it one of the kept pages of a file?
+pub(super) fn is_kept(f: u64) -> bool {
+    count(f).is_some_and(|c| c.load(Ordering::Relaxed) & KEPT != 0)
 }
 
 pub(super) fn holders(f: u64) -> u32 {
@@ -208,6 +213,8 @@ impl AddrSpace {
             let nf = self.take_frame(va).ok()?;
             unsafe { core::ptr::copy_nonoverlapping(f as *const u8, nf as *mut u8, PAGE as usize) };
             self.books.less_sub(super::space::others_part(f));
+            super::holders::drop_one(self.books.number, f);
+            super::holders::hold(self.books.number, nf);
             vm::free_frame(f); // back to the pool if the others let go meanwhile
             COW_COPIES.fetch_add(1, Ordering::Relaxed);
             nf

@@ -75,10 +75,6 @@ One file mapped five times on an idle machine is not a row, because no rule shou
 
 ## Time
 
-The walk over all pages took up to 93 ms on the host, over the target of 10 ms. The choice from ready sums took 43 us. So (d) needs books
-that are kept as pages come and go. This is a plan that nothing has run:
-
-* A private frame is never in two units, because `execve` begins with an empty space (the test asserts it in every cell). One count for each
-  unit, up when a frame is taken and down when its last holder leaves, is exact for those.
-* What a copy holds by itself would be the frames it took since its fork. That misses frames that become its own when the others leave.
-* File pages mapped by one unit only have no such count yet. This is the open part.
+The sums are ready at any moment since SR10976 (`holders.rs`, DESIGN-USERMEM.md). In each cell of the table the test takes them from there and
+from a walk over all pages, and they must be the same. The walk took up to 115 ms on the host, the choice of (d) with its sums 0.15 ms. A sum
+over a full table of 4,096 sets takes 2 us. What is missing for (d) is the unit: the mark that a program has not called `execve` since its fork.

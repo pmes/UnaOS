@@ -336,6 +336,7 @@ pub fn free_frame(f: u64) {
     if super::cow::unshare(f) {
         return; // SELFBUILD4: another address space still holds this frame (copy-on-write fork)
     }
+    super::holders::freed(f);
     if pool_contains(f) {
         if crate::frames::free_page(f) {
             crate::usermem::release_what(crate::usermem::SLOT_NONE, crate::usermem::Pool::Frames, crate::usermem::What::Linux, PAGE); // MEMROOM (REVIEW 6)

@@ -32,7 +32,27 @@ fn alone(name: &str, f: fn()) {
     print!("{}", String::from_utf8_lossy(&o.stdout));
     assert!(o.status.success(), "{name}: {}\n{}", o.status, String::from_utf8_lossy(&o.stderr));
 }
-macro_rules! tests { ($($(#[$m:meta])* $n:ident $b:block)*) => { $($(#[$m])* #[test] fn $n() { fn body() $b alone(concat!(module_path!(), "::", stringify!($n)), body) })* } }
+macro_rules! tests { ($($(#[$m:meta])* $n:ident $b:block)*) => { $($(#[$m])* #[test] fn $n() { fn body() { $b; books_are_right(true); } alone(concat!(module_path!(), "::", stringify!($n)), body) })* } }
+
+/// The books of who holds what (`holders.rs`) against a walk over every page, after every test: the kernel's own check, and the test's,
+/// which goes by the page tables alone. `all` = every space there is, is a program's in the table.
+fn books_are_right(all: bool) {
+    let ps: Vec<_> = proc::snapshot().into_iter().collect();
+    let locks: Vec<_> = ps.iter().filter_map(|i| i.lp.try_lock()).filter(|p| p.asp.books().tables.load(Relaxed) != 0).collect();
+    for p in &locks { assert_eq!(l::holders::check(&p.asp), 0, "the books of {}", p.exe) }
+    if !all || locks.len() != ps.iter().filter(|i| i.books.tables.load(Relaxed) != 0).count() || l::holders::fill().1 != 0 { return }
+    let mut of = std::collections::HashMap::<u64, u64>::new();
+    for p in &locks { for (_, e) in p.asp.leaves(0, 1 << 47).filter(|e| e.1 & (1 << 52) != 0) { *of.entry(e & 0x000F_FFFF_FFFF_F000).or_default() |= 1 << p.asp.books().number } }
+    let mut sets = std::collections::HashMap::<u64, u64>::new();
+    of.values().for_each(|w| *sets.entry(*w).or_default() += 1);
+    let mut r = 88172645463325252u64;
+    let nums = locks.iter().fold(0u64, |w, p| w | 1 << p.asp.books().number);
+    for k in 0..64 + 64 {
+        r ^= r << 13; r ^= r >> 7; r ^= r << 17;
+        let who = if k < 64 { 1 << k } else { r & nums };
+        assert_eq!(l::holders::comes_back(who), sets.iter().filter(|(w, _)| *w & !who == 0).map(|(_, n)| n).sum::<u64>(), "who {who:x}");
+    }
+}
 
 /// The pool: `mib` MiB at a fixed place, taken page by page as they are touched.
 fn boot(mib: u64) { boot_in(mib, 0, 0) }
@@ -971,6 +991,77 @@ tests! {
         let v = map(&r, MB, true) as u64;
         assert!(r.books.size() > 2048 * MB);
         assert!(touch(&r, v) && ended() == 0, "{}", said());
+    }
+
+    /// SR10976: forks, ends, new images, writes to shared pages, and files mapped several times, at random: the books are those of a walk.
+    f27_who_holds_what_is_always_known {
+        boot(1024);
+        let mut r = 0x9E3779B97F4A7C15u64;
+        let mut rnd = move |n: u64| { r ^= r << 13; r ^= r >> 7; r ^= r << 17; r % n };
+        let mut ps = vec![(new("p"), vec![])];
+        for step in 0..3000 {
+            let k = rnd(ps.len() as u64) as usize;
+            match rnd(10) {
+                0 | 1 if ps.len() < 14 => { let (p, v) = (ps[k].0.clone(), ps[k].1.clone()); ps.push((fork(&p, "c").unwrap(), v)); }
+                2 if ps.len() > 1 => { let (p, _) = ps.swap_remove(k); if rnd(2) == 0 { exits(&p) } else { p.end(None) } drop(p); others(); others(); }
+                3 if step % 3 == 0 => { ps[k].0.lp.lock().asp.reset(); ps[k].1.clear(); }
+                4 => { let v = map_file(&ps[k].0, 64 * PAGE, 1); ps[k].1.push((v, 64, false)); }
+                5 => { let v = map_file(&ps[k].0, 16 * PAGE, 3); ps[k].1.push((v, 16, true)); }
+                6 => { let v = map(&ps[k].0, 100 * PAGE, true) as u64; ps[k].1.push((v, 100, true)); }
+                7 if !ps[k].1.is_empty() => { let n = rnd(ps[k].1.len() as u64) as usize; let (v, n, _) = ps[k].1.swap_remove(n); assert_eq!(vm::munmap(&mut ps[k].0.lp.lock(), v, n * PAGE), 0); }
+                _ => for (v, n, w) in ps[k].1.clone() { for _ in 0..n / 2 {
+                    let va = v + rnd(n) * PAGE;
+                    if w && rnd(2) == 0 { assert!(touch(&ps[k].0, va)) } else if !ps[k].0.lp.lock().asp.is_mapped(va) { assert!(as_task(&ps[k].0, || vm::fault(va, 4))) }
+                } },
+            }
+            if step % 20 == 0 { books_are_right(true) }
+        }
+        println!("   {} programs, {:?} sets and unknown frames", ps.len(), l::holders::fill());
+        assert_eq!(l::holders::WRONG.load(Relaxed), 0);
+    }
+
+    /// SR10976: pages of a file that every program maps by its own choice are of more sets than there are: a program's own pages are known
+    /// all the same, and with the programs the unknown goes.
+    f28_when_the_sets_run_out {
+        boot(4096);
+        let ps: Vec<_> = (0..15).map(|k| holding(&format!("p{k}"), 1 + k)).collect();
+        let mut r = 0x9E3779B97F4A7C15u64;
+        for p in &ps { let v = map_file(p, 20_000 * PAGE, 1); for k in 0..20_000 { r ^= r << 13; r ^= r >> 7; r ^= r << 17; if r % 2 == 0 { assert!(as_task(p, || vm::fault(v + k * PAGE, 4))) } } }
+        let (sets, unknown) = l::holders::fill();
+        println!("   {sets} sets, {unknown} frames unknown");
+        assert!(unknown > 0);
+        let c = fork(&ps[14], "child").unwrap();
+        let both = 1 << ps[14].books.number | 1 << c.books.number;
+        let own = l::holders::comes_back(both);
+        assert!((15 * 256..15 * 256 + 100).contains(&own), "{own}");
+        let t = std::time::Instant::now();
+        let n: u64 = (0..200).map(|k| l::holders::comes_back(both | 1 << (k % 64))).sum();
+        println!("   200 sums over all sets: {:?} ({n})", t.elapsed());
+        exits(&c); for p in &ps { exits(p) }
+        drop((c, ps));
+        others(); others();
+        while pages::give_back() {}
+        assert_eq!((l::holders::fill(), used()), ((0, 0), 0));
+    }
+
+    /// SR10976: what it costs: a page taken, forked, written after the fork and given back.
+    f29_what_the_books_cost {
+        boot(2048);
+        let p = new("p");
+        let v = map(&p, 256 * MB, true) as u64;
+        let n = 256 * 256;
+        let t = std::time::Instant::now();
+        (0..n).for_each(|k| assert!(touch(&p, v + k * PAGE)));
+        let a = t.elapsed(); let t = std::time::Instant::now();
+        let c = fork(&p, "c").unwrap();
+        let b = t.elapsed(); let t = std::time::Instant::now();
+        (0..n).for_each(|k| assert!(touch(&c, v + k * PAGE)));
+        let d = t.elapsed(); let t = std::time::Instant::now();
+        assert_eq!(vm::munmap(&mut c.lp.lock(), v, 256 * MB), 0);
+        let e = t.elapsed();
+        let t = std::time::Instant::now();
+        (0..n).for_each(|k| l::two_moves(0x10_1000_0000 + k * PAGE));
+        println!("   ns a page: touched {}, forked {}, copied {}, unmapped {}; one move in the books {}", a.as_nanos() / n as u128, b.as_nanos() / n as u128, d.as_nanos() / n as u128, e.as_nanos() / n as u128, t.elapsed().as_nanos() / (2 * n) as u128);
     }
 }
 

@@ -7,6 +7,7 @@
 #[path = "../../../kernel/src/arch/x86_64/linuxabi/elf.rs"] pub mod elf;
 #[path = "../../../kernel/src/arch/x86_64/linuxabi/exec.rs"] pub mod exec;
 #[path = "../../../kernel/src/arch/x86_64/linuxabi/fd.rs"] pub mod fd;
+#[path = "../../../kernel/src/arch/x86_64/linuxabi/holders.rs"] pub mod holders;
 #[path = "../../../kernel/src/arch/x86_64/linuxabi/lines.rs"] pub mod lines;
 #[path = "../../../kernel/src/arch/x86_64/linuxabi/memcard.rs"] pub mod memcard;
 #[path = "../../../kernel/src/arch/x86_64/linuxabi/oom.rs"] pub mod oom;
@@ -23,6 +24,8 @@ use core::sync::atomic::{AtomicBool, Ordering};
 
 /// Who holds the frame `f`, the cache of file pages with them.
 pub fn holders_of(f: u64) -> u32 { cow::holders(f) }
+/// Two moves in the books: space 63 takes the frame `f` and lets go of it.
+pub fn two_moves(f: u64) { holders::hold(63, f); holders::drop_one(63, f) }
 pub const TASK_NAME: &str = "linuxabi";
 pub static ACTIVE: AtomicBool = AtomicBool::new(true);
 

@@ -1,0 +1,267 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The Architect & Una
+
+//! CHARTER: Kernel — driver
+//!
+//! LINUXMEM (LEDGER SR10976): what comes back if some of the Linux programs end, known at any moment without a look at a page.
+//!
+//! * Each address space has a number below [`SPACES`]. Each frame has the id of its SET: which spaces hold it, and how many times each.
+//!   Each set counts its frames. A space that takes or drops a page moves the frame from one set to another.
+//! * What comes back if the spaces `who` end is the frames of all sets that lie within `who` ([`comes_back`]): exact for one program, for
+//!   a program with its forks, for a whole branch. Who started whom is not in the sets, so a new parent or an `execve` changes nothing here.
+//! * The cache of file pages is nobody: a page that only `who` map counts, for the cache gives it when it is asked. How often a frame is
+//!   held in all is still `cow.rs`'s count, and no frame is freed by what is said here.
+//! * 2 bytes for each 4 KiB, and [`SETS`] sets, made once with `cow::ready`. Nothing here allocates afterwards. When the sets run out a
+//!   frame is of the [`UNKNOWN`] one and comes back for nobody until it is free; file pages leave the last quarter to the private ones.
+
+use super::{cow, AddrSpace, ADDR, CANON_MAX, OWN, PAGE};
+use alloc::vec::Vec;
+use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
+
+/// Spaces at once: a run's records (`table.rs`) and what an earlier run left.
+pub const SPACES: usize = 64;
+const SETS: usize = 4096;
+/// The set of nobody, which a free frame is in; and that of a frame whose holders are not known.
+const NOBODY: u16 = 0;
+const UNKNOWN: u16 = 1;
+const HEADS: usize = 1024;
+
+/// How many times each space holds a frame of the set.
+type Key = [u8; SPACES];
+
+struct Set {
+    key: Key,
+    /// The next set of the same hash, or the next unused one; 0 = none.
+    next: u16,
+    /// Where the last frame that came to it, or left it, went: a fork and an exit move thousands the same way.
+    last: [u16; 2],
+}
+
+struct All {
+    lo: u64,
+    of: Vec<u16>,
+    sets: Vec<Set>,
+    /// Of each set: the spaces that hold its frames as bits, and the number of its frames. Beside the sets, so that a sum reads little.
+    who: Vec<u64>,
+    frames: Vec<u32>,
+    heads: [u16; HEADS],
+    unused: u16,
+    unused_n: usize,
+    /// Asks refused since the last sweep, of private pages and of file pages.
+    refused: [u32; 2],
+    spaces: u64,
+}
+
+static ALL: crate::sync::Mutex<Option<All>> = crate::sync::Mutex::new(None);
+/// Moves that did not fit what was known: 0, or there is a mistake here.
+pub static WRONG: AtomicU64 = AtomicU64::new(0);
+
+fn all<R>(f: impl FnOnce(&mut All) -> R) -> Option<R> {
+    x86_64::instructions::interrupts::without_interrupts(|| ALL.lock().as_mut().map(f))
+}
+
+/// Make the books for the `n` frames from `lo` on. `false` = no memory.
+pub(super) fn ready(lo: u64, n: usize) -> bool {
+    if all(|_| ()).is_some() {
+        return true;
+    }
+    let mut a = All { lo, of: Vec::new(), sets: Vec::new(), who: Vec::new(), frames: Vec::new(), heads: [0; HEADS], unused: 0, unused_n: 0, refused: [0; 2], spaces: 0 };
+    if a.of.try_reserve_exact(n).is_err() || a.sets.try_reserve_exact(SETS).is_err() || a.who.try_reserve_exact(SETS).is_err() || a.frames.try_reserve_exact(SETS).is_err() {
+        return false;
+    }
+    a.of.resize(n, NOBODY);
+    a.sets.resize_with(SETS, || Set { key: [0; SPACES], next: 0, last: [NOBODY; 2] });
+    a.who.resize(SETS, 0);
+    a.frames.resize(SETS, 0);
+    a.sweep();
+    let more = x86_64::instructions::interrupts::without_interrupts(|| {
+        let mut l = ALL.lock();
+        if l.is_some() { Some(a) } else { *l = Some(a); None }
+    });
+    drop(more); // another program was first
+    true
+}
+
+/// A number for a new space; `None` = all are in use, and it is not made.
+pub(super) fn join() -> Option<u8> {
+    all(|a| {
+        let s = (!a.spaces).trailing_zeros();
+        (s < SPACES as u32).then(|| { a.spaces |= 1 << s; s as u8 })
+    })?
+}
+
+/// The space `s` holds nothing more: its number is the next one's.
+pub(super) fn leave(s: u8) {
+    all(|a| {
+        if (0..SETS).any(|c| a.frames[c] != 0 && a.who[c] & 1 << s != 0) {
+            WRONG.fetch_add(1, Relaxed);
+        }
+        a.spaces &= !(1 << s);
+    });
+}
+
+/// The space `s` holds `f` once more.
+pub(super) fn hold(s: u8, f: u64) {
+    all(|a| a.shift(s, f, true));
+}
+
+/// The space `s` holds `f` once less.
+pub(super) fn drop_one(s: u8, f: u64) {
+    all(|a| a.shift(s, f, false));
+}
+
+/// `f` is free: whoever has it next is known again.
+pub(super) fn freed(f: u64) {
+    all(|a| {
+        let Some(i) = a.at(f) else { return };
+        match a.of[i] {
+            NOBODY => return,
+            UNKNOWN => {}
+            _ => { WRONG.fetch_add(1, Relaxed); }
+        }
+        a.frames[a.of[i] as usize] -= 1;
+        a.of[i] = NOBODY;
+    });
+}
+
+/// The frames that come back if the spaces `who`, a bit for each, end; what the cache keeps of them is given when it is asked.
+#[allow(dead_code)] // the rule of who ends asks it once it is decided (VICTIM-RULE.md)
+pub fn comes_back(who: u64) -> u64 {
+    all(|a| a.who.iter().zip(&a.frames).skip(UNKNOWN as usize + 1).map(|(w, n)| if w & !who == 0 { *n as u64 } else { 0 }).sum()).unwrap_or(0)
+}
+
+/// `(sets in use, frames whose holders are not known)`.
+pub fn fill() -> (usize, u32) {
+    all(|a| (a.frames.iter().skip(UNKNOWN as usize + 1).filter(|n| **n != 0).count(), a.frames[UNKNOWN as usize])).unwrap_or((0, 0))
+}
+
+fn hash(k: &Key) -> usize {
+    let h = k.chunks_exact(8).fold(0u64, |h, b| (h ^ u64::from_le_bytes([b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]])).wrapping_mul(0x9E37_79B9_7F4A_7C15).rotate_left(29));
+    (h >> 32) as usize % HEADS
+}
+
+impl All {
+    fn at(&self, f: u64) -> Option<usize> {
+        let i = (f.checked_sub(self.lo)? / PAGE) as usize;
+        (i < self.of.len()).then_some(i)
+    }
+
+    fn shift(&mut self, s: u8, f: u64, more: bool) {
+        let Some(i) = self.at(f) else { return };
+        let old = self.of[i];
+        if old == UNKNOWN {
+            return;
+        }
+        let mut key = self.sets[old as usize].key;
+        let n = &mut key[s as usize];
+        let to = match if more { n.checked_add(1) } else { n.checked_sub(1) } {
+            Some(m) => {
+                *n = m;
+                self.find(old, more, &key, f)
+            }
+            None => {
+                WRONG.fetch_add(!more as u64, Relaxed);
+                UNKNOWN
+            }
+        };
+        if old != NOBODY {
+            self.frames[old as usize] -= 1;
+        }
+        if to != NOBODY {
+            self.frames[to as usize] += 1;
+        }
+        self.of[i] = to;
+    }
+
+    /// The set of `key`, made if need be, for the frame `f`, which leaves `old`.
+    fn find(&mut self, old: u16, more: bool, key: &Key, f: u64) -> u16 {
+        if *key == [0; SPACES] {
+            return NOBODY;
+        }
+        let last = self.sets[old as usize].last[more as usize];
+        if self.sets[last as usize].key == *key {
+            return last;
+        }
+        let h = hash(key);
+        let mut c = self.heads[h];
+        while c != 0 && self.sets[c as usize].key != *key {
+            c = self.sets[c as usize].next;
+        }
+        if c == 0 {
+            let file = cow::is_kept(f);
+            let floor = if file { SETS / 4 } else { 0 };
+            if self.unused_n <= floor {
+                // A sweep looks at every set: not for each frame when none is to be had.
+                let r = &mut self.refused[file as usize];
+                *r += 1;
+                if *r % 1024 != 1 {
+                    return UNKNOWN;
+                }
+                self.sweep();
+                if self.unused_n <= floor {
+                    return UNKNOWN;
+                }
+                self.refused[file as usize] = 0;
+            }
+            c = self.unused;
+            let s = &mut self.sets[c as usize];
+            self.unused = s.next;
+            self.unused_n -= 1;
+            *s = Set { key: *key, next: self.heads[h], last: [NOBODY; 2] };
+            self.heads[h] = c;
+            self.who[c as usize] = key.iter().enumerate().fold(0, |w, (i, n)| w | ((*n != 0) as u64) << i);
+        }
+        self.sets[old as usize].last[more as usize] = c;
+        c
+    }
+
+    /// The sets without a frame are unused again. One that a frame is just leaving still counts it.
+    fn sweep(&mut self) {
+        (self.heads, self.unused, self.unused_n) = ([0; HEADS], 0, 0);
+        for c in (UNKNOWN as usize + 1..SETS).rev() {
+            let next = if self.frames[c] == 0 {
+                self.sets[c].key = [0; SPACES];
+                self.who[c] = 0;
+                self.unused_n += 1;
+                &mut self.unused
+            } else {
+                &mut self.heads[hash(&self.sets[c].key)]
+            };
+            self.sets[c].next = core::mem::replace(next, c as u16);
+        }
+    }
+}
+
+/// Reckon it again by a walk over every page of the space `a`: how much of what the sets say of it is not so. Nothing of it may change
+/// meanwhile, and it takes as long as the space is large: for the tests.
+#[cfg(any(test, feature = "witness"))]
+pub fn check(a: &AddrSpace) -> u64 {
+    let s = a.books.number as usize;
+    let mut seen: Vec<u64> = alloc::vec![0; SETS];
+    let (mut bad, mut unknown) = (0, 0);
+    for (_, e) in a.leaves(0, CANON_MAX).filter(|(_, e)| e & OWN != 0) {
+        match all(|all| all.at(e & ADDR).map(|i| all.of[i])).flatten() {
+            Some(UNKNOWN) => unknown += 1,
+            Some(c) => seen[c as usize] += 1,
+            None => {}
+        }
+    }
+    all(|all| {
+        for c in UNKNOWN as usize + 1..SETS {
+            bad += seen[c].abs_diff(all.frames[c] as u64 * all.sets[c].key[s] as u64);
+        }
+        bad += seen[NOBODY as usize] + (unknown != 0 && all.frames[UNKNOWN as usize] == 0) as u64;
+    });
+    bad + WRONG.load(Relaxed)
+}
+
+/// [`check`] of every space whose lock is free, each with interrupts off: `(spaces, what is not so)`.
+#[cfg(feature = "witness")]
+pub fn check_all() -> (u32, u64) {
+    super::proc::snapshot().iter().fold((0, 0), |(n, bad), i| {
+        x86_64::instructions::interrupts::without_interrupts(|| match i.lp.try_lock() {
+            Some(p) if i.books.tables.load(Relaxed) != 0 => (n + 1, bad + check(&p.asp)),
+            _ => (n, bad),
+        })
+    })
+}

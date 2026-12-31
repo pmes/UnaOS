@@ -12,7 +12,7 @@ use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 use super::fd::FdEnt;
-use super::{cow, memory, vm};
+use super::{cow, holders, memory, vm};
 
 pub const PAGE: u64 = 4096;
 pub const BRK_BASE: u64 = 0x0000_0100_0100_0000;
@@ -58,6 +58,8 @@ pub struct Books {
     less: AtomicU64,
     /// Bytes the kernel heap keeps for it: its list of ranges (as of the last [`AddrSpace::measure`]), and what [`Books::keep`] gave out.
     list: AtomicUsize,
+    /// The space's number in [`super::holders`], until its tables are gone.
+    pub number: u8,
     kept: AtomicUsize,
 }
 
@@ -161,8 +163,12 @@ impl AddrSpace {
         if !cow::ready() {
             return None;
         }
-        let pml4 = vm::frame()?;
-        let a = AddrSpace { pml4, books: Arc::new(Books { tables: AtomicUsize::new(1), ..Books::default() }), vm: vm::Vm::default() };
+        let number = holders::join()?;
+        let Some(pml4) = vm::frame() else {
+            holders::leave(number);
+            return None;
+        };
+        let a = AddrSpace { pml4, books: Arc::new(Books { tables: AtomicUsize::new(1), number, ..Books::default() }), vm: vm::Vm::default() };
         for i in 0..512 {
             a.kernels(i);
         }
@@ -176,6 +182,10 @@ impl AddrSpace {
             let k = (memory::kernel_cr3() & ADDR) as *const u64;
             *(self.pml4 as *mut u64).add(i) = if i == 2 { 0 } else { *k.add(i) };
         }
+    }
+
+    pub fn books(&self) -> &Books {
+        &self.books
     }
 
     pub fn pages(&self) -> usize {
@@ -200,12 +210,14 @@ impl AddrSpace {
     /// One more page is held, `f`, whose holders are counted with this space.
     pub(super) fn book(&self, f: u64) -> usize {
         self.books.less_add(others_part(f));
+        holders::hold(self.books.number, f);
         self.books.pages.fetch_add(1, Ordering::Relaxed) + 1
     }
 
     /// A held page, `f`, is about to go; its holders are still counted with this space.
     pub(super) fn unbook(&self, f: u64) {
         self.books.less_sub(others_part(f));
+        holders::drop_one(self.books.number, f);
         self.books.pages.fetch_sub(1, Ordering::Relaxed);
     }
 
@@ -569,6 +581,7 @@ impl AddrSpace {
             return; // done before
         }
         self.reset();
+        holders::leave(self.books.number);
         self.books.tables.store(0, Ordering::Relaxed);
         vm::free_frame(self.pml4);
     }
@@ -602,6 +615,7 @@ impl AddrSpace {
             if shift > 12 && e & (P | MINE) == P | MINE {
                 self.free_tree(e & ADDR, shift - 9, pace);
             } else if shift == 12 && e & OWN != 0 && e & (P | vm::SWN) != 0 {
+                holders::drop_one(self.books.number, e & ADDR);
                 vm::free_frame(e & ADDR);
                 n += 1;
             }

@@ -87,6 +87,7 @@ use super::memory;
 pub const TASK_NAME: &str = "linuxabi";
 mod space; // SR10930: the address space, by itself for the host tests
 mod table; // SR10930: the process table, likewise
+mod holders; // SR10976: what comes back if a program ends
 mod lines; // SR10930: the terminal's lines, likewise
 use lines::drain_out;
 pub use space::*;
