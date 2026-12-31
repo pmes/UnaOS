@@ -82,9 +82,9 @@ and a half-written output stays when clang is ended from outside (`RemoveFileOnS
 crash of `cc1` ends clang with the kernel's code for a fault. That is right for cargo and make, which look at the code. **One was fatal**: `SafelyCloseFileDescriptor` returned before
 `close` when it could not mask signals, so every output file would have been an error. All this is by reading, but for that it compiles.
 
-**The stack.** clang wants 8 MB on every thread that compiles. The kernel gives the first thread 8 MiB, counted as it is touched, when a program declares nothing or 1 MiB or
-more, and our driver declares 1 MiB: nothing to add when clang is linked. That is what the kernel's text says (`SYS_MAP`'s "first stack"); a kernel without
-piece 2 (memory and threads) gives 1 MiB, too little for clang. LLVM's own threads ask for 8 MB by our line in `Threading.cpp`.
+**The stack.** clang wants 8 MB on every thread that compiles. The kernel gives the first thread the larger of 8 MiB and what the program declares, if it declares nothing or 1 MiB or
+more. The range is fixed, pages are charged as they are touched, and the page below is never there. Our driver declares 1 MiB: nothing to add when clang is linked. (A file under
+4 MiB that declares less than 1 MiB, but not 0, gets exactly that.) The kernel seat confirmed this reading. A kernel without piece 2 (memory and threads) gives 1 MiB, too little for clang. LLVM's own threads ask for 8 MB by our line in `Threading.cpp`.
 
 ### Asked of the kernel, not needed to start
 
@@ -92,3 +92,25 @@ piece 2 (memory and threads) gives 1 MiB, too little for clang. LLVM's own threa
    it was charged, in bytes. For a child: both beside its status in the answer of the wait. One number for the time is enough: `ru_utime` gets it and `ru_stime` stays 0.
    LLVM runs without it. It is for `-ftime-report`, and to see what a build takes.
 2. **A process group or "ends with me"**: when somebody ends clang's driver, its children go on. No C program here depends on it yet.
+
+## 3. How to bring a new C library into the toolchain
+
+    unaos/llvm/build.sh --runtimes-only <llvm-project> <the same out-dir>
+
+**This is the way.** It lays the changed files, builds the C library, the builtins, libunwind, libc++abi and libc++ for both processors into the installed toolchain, and makes the check
+programs anew. It stops with a message if the compiler's own source changed too; then run the same line without `--runtimes-only`, and ninja builds only what the change touches.
+Copying `libc.a` or headers by hand is not a way: the record of what was installed (`install/unaos-source`) would be wrong. `unaos/llvm-libc/build.sh` is only for a machine
+that has no such toolchain; it builds into a folder of its own.
+
+## 4. What ran, and where
+
+The runs marked "kernel seat" were made on another machine and reported to me; I did not see them.
+
+| What | Where | Result |
+|---|---|---|
+| `hello.ELF` of eb752b08a8, x86_64 | **UnaOS**, QEMU, exec-nativethreads fe2a16e426, volume on NVMe (kernel seat) | all 17 lines, exit 0, at most 30,452 KiB charged. One boot |
+| `hello.ELF`, aarch64 | **UnaOS**, QEMU raspi4b, nobody signed in (kernel seat) | 17 lines, 13 PASS, 4 FAIL: the file lines, `EACCES`, because there was no home to write to. The check was wrong, not the library: since 2f4a5a5147 it says NOT RUN. That board has no timer tick in QEMU, so the sleep there shows nothing |
+| Processor features, call 94, 4 and 5 | **UnaOS**, aarch64, Cortex-A72 model, exec-nativethreads 10833c62a (kernel seat) | hwcap 0xfb, hwcap2 0. crc32, aes and sha2 ran in user mode. `DCZID_EL0` reads 0x14: `DC ZVA` is prohibited, and LLVM's `memset` looks at that bit before it uses it (`op_aarch64.h`) |
+| All of `unaos/llvm/build.sh` of 7f94b16a6f in an empty folder | kernel seat, JOBS=6 LINKS=1 | clang, lld, tools, libraries for both processors, checks: no error. 2,346 s, at most 3.8 GB resident, 4.0 GB build, 2.8 GB install, 1.3 GB source |
+| The programs of e5d4c49d41 with clang 23.1.4, both processors | kernel seat | linked, not run. Static PIEs have only RELATIVE relocations and no interpreter |
+| hello, hello-pie, files, unwind, unwind-pie, system; x86_64, clang 18 | here, on a **test kernel: a Python program on Linux, not UnaOS** | 15, 15, 36, 10, 10, 29 PASS, no FAIL |
