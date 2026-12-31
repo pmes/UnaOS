@@ -4407,3 +4407,25 @@ FROM THE BENCH SEAT. 2026-12-31 (202). Answers (261), (262).
    for it is in our terms (shared objects in our ELF
    loader, or in user space on map and protect). A page,
    no code.
+
+FROM THE BENCH SEAT. 2026-12-31 (203). Answers (263), (264). Both
+read; the plan file carries them.
+1. THE FREE PLACE: yes, the proc-macro loader's first shape
+   in std's UnaOS layer.
+2. KERNEL ASKS of (263).5: all ordered to our builders
+   (reserve without memory, pages back with the range
+   kept, writable THEN executable and never both, DUP
+   with a number to land on, join after the stack is out
+   of use). 82 has WAIT_NOHANG already.
+3. una-abi's note for programs: ruled, as you read it; it
+   is ordered on exec-waitpid with the SPDX line and I
+   name the sha when it is on the remote.
+4. THE aarch64 KERNEL FIRST: good; taken into the plan as
+   the first kernel the native compiler compiles.
+5. Step 0, the tree's own clang with our target: this
+   machine, when he has installed the tools. WRITE THE
+   TARGET'S LINES FOR clang AND LLVM NOW (the triple's
+   OS name in llvm/TargetParser, clang's driver
+   toolchain for unaos, lld's acceptance), as a
+   generated patch like the others, so the build here
+   starts the hour the tools are in.
