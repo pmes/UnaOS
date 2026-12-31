@@ -4971,11 +4971,16 @@ static LOAN_SHEDKAT_US: core::sync::atomic::AtomicU64 = core::sync::atomic::Atom
 #[cfg(target_arch = "x86_64")]
 static LOAN_SHED_CONTROL_US: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 
+/// The contender below has begun: one whose core somebody kept never asked, and says nothing about the shed.
+#[cfg(target_arch = "x86_64")]
+static LOAN_SHEDKAT_BEGUN: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
 /// XHCILOANSHEDKAT contender (a task on a sibling CPU): one MASKED `claim_xhci_for_io` against the KAT's shed loan,
 /// timed; the outcome, the refusal's why and the µs published for the KAT.
 #[cfg(target_arch = "x86_64")]
 fn loan_shed_contender(_: usize) {
     use core::sync::atomic::Ordering;
+    LOAN_SHEDKAT_BEGUN.store(true, Ordering::Release);
     let (code, why, cycles) = crate::arch::without_interrupts(|| {
         let t0 = crate::arch::now_cycles();
         let r = claim_xhci_for_io();
@@ -5005,6 +5010,7 @@ fn loan_shed_contend(cpu: usize) -> (bool, u8, u8, u64) {
     let prior_said = LOAN_REFUSAL_SAID.swap(true, Ordering::AcqRel); let prior_say = park_say_save(); // BLKBUSY (SR10274): the `[blkbusy] refuse` line's rate-cap stamp is saved with the latch. LINE-NEUTRAL
     let prior_why = LOAN_LAST_WHY.load(Ordering::Relaxed);
     LOAN_SHEDKAT_STATE.store(0, Ordering::Release);
+    LOAN_SHEDKAT_BEGUN.store(false, Ordering::Release);
     crate::arch::sched::spawn("loanshed-kat", loan_shed_contender, 0, cpu, crate::arch::sched::PRIO_HIGH);
     let came = wait::bounded(1000, || LOAN_SHEDKAT_STATE.load(Ordering::Acquire) != 0);
     let code = LOAN_SHEDKAT_STATE.load(Ordering::Acquire);
@@ -5037,7 +5043,7 @@ fn loan_shed_control() -> Result<(), &'static str> {
     }
     let (came, code, why, us) = loan_shed_contend(cpu);
     if !came {
-        return Err("control-late");
+        return Err(if LOAN_SHEDKAT_BEGUN.load(core::sync::atomic::Ordering::Acquire) { "control-late" } else { "skip(contender-not-run)" });
     }
     LOAN_SHED_CONTROL_US.store(us.min(u32::MAX as u64) as u32, core::sync::atomic::Ordering::Relaxed);
     if code == 1 {
@@ -5133,7 +5139,7 @@ pub fn xhci_loan_shed_kat() -> &'static str {
     // The masked contender on the sibling CPU; this holder waits PREEMPTIBLE (the shed's point).
     let (came, code, why, us) = loan_shed_contend(cpu);
     if !came {
-        return "contender-late";
+        return if LOAN_SHEDKAT_BEGUN.load(Ordering::Acquire) { "contender-late" } else { "skip(contender-not-run)" };
     }
     if code == 1 {
         return "contender-got";

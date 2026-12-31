@@ -496,7 +496,7 @@ fn save_leg(d: &Disk) -> (&'static str, u64, u64, u64) {
         _ if !after || !same => "FAIL(no-save-after)",
         _ => "ok",
     };
-    inject::told(why != "ok");
+    inject::told(true);
     (why, ms, draw, beat)
 }
 

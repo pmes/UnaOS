@@ -689,7 +689,7 @@ pub mod inject {
         r
     }
 
-    /// What the armed task did, for a leg that has to say where its time went: `(what, lba, begun at, ms, counted for the save)`.
+    /// What the armed task did, for a leg that says where its time went: `(what, lba, begun at, ms, counted for the save)`.
     #[cfg(feature = "witness")]
     static TRACE: crate::sync::Mutex<([(&str, u64, u64, u64, u64); 48], usize)> = crate::sync::Mutex::new(([("", 0, 0, 0, 0); 48], 0));
 
