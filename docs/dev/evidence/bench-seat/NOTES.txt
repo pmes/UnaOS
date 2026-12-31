@@ -2959,3 +2959,6 @@ BOOT GUIDE SCREENS: 1 first-user form (name, password, again). 2 "Your recovery 
 == SOCKETS builder: 121-132 written over loopback 5aa803231 (x86 type-checks; not booted); cards still on old stacks; loopback = 2nd smoltcp interface; NET-1.md + net-tests.sh copied to fold. ==
 == FILES builder: STAT_HAS_OWNER=16, STAT_OWNED=32; 7fd4a00b0 (busy root record/ancestor errors; does NOT cure USB listing). Sent (240). Next (241). ==
 == TOOLCHAIN: hello-cxx.ELF linked (sha da167b7d..., stand-in clang 21, patches 3/5/6); C function probe lists; host build ~half. CLOUD (337) read (10383): FILESYSTEM=OFF goes; asks coming: volume sizes, open-at. Sent (241). Next (242). ==
+== TOOLCHAIN: aarch64 with clang 21 through (libs + 3 hellos linked, 279 s); pie has 124 relocs vs cloud's 32; DCZID_EL0 read. FILESYSTEM=ON run going. Sent (242). Next (243). ==
+== CLOUD (339) read (10423 lines): finding 6 mended at llvmlibc 42d1466cbf; '?' = number from register; long-double maths answered per function, no stand-ins; std passes x.py lints at native 978fd27b2c. ==
+== CLOUD (340) read (10511 lines): shapes 140-144 (*_AT on folder handle), 145 VOLUME_STAT; saved fold/ATCALLS-340.txt; maths: 26 long double fns unwritten upstream. To files builder after disk cure. ==
