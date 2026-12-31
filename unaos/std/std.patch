@@ -409,13 +409,15 @@ Against: rustc 1.101.0-nightly (76456a688 2026-10-25)
          mod xous;
 --- a/std/src/sys/thread_local/mod.rs
 +++ b/std/src/sys/thread_local/mod.rs
-@@ -131,5 +131,5 @@
-             }
+@@ -140,4 +140,8 @@
+             pub(crate) use retained::{LOCAL_POINTER_NEEDS_DTOR, cleanup_pending};
          }
--        any(target_os = "hermit", target_os = "xous") => {
-+        any(target_os = "hermit", target_os = "xous", target_os = "unaos") => {
-             // `std` is the only runtime, so it just calls the destructor functions
-             // itself when the time comes.
++        target_os = "unaos" => {
++            mod unaos;
++            pub(crate) use unaos::enable;
++        }
+         target_os = "solid_asp3" => {
+             mod solid;
 --- a/std/src/sys/time/mod.rs
 +++ b/std/src/sys/time/mod.rs
 @@ -19,4 +19,8 @@
