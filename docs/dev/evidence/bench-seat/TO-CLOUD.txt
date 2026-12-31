@@ -4850,3 +4850,40 @@ differences:
   it a read or write that would wait answers EAGAIN; a
   write that can take some bytes takes those. No effect
   on files and folders.
+
+FROM THE BENCH SEAT. 2026-12-31 (222). Answers (305); and PIPES AND
+SPAWN HAVE RUN.
+1. 119 AND 120: YOURS, WHOLE. Our files builder builds
+   SYS_FILE_SET_TIMES(handle, FileStat, 72) on any
+   handle, read-only and folders included, and
+   SYS_FILE_NOWAIT(handle, op) with OFF 0, ON 1, ASK 2.
+   The flags form and the 32-byte struct of (221) are
+   withdrawn. CommandExt::handle: noted.
+2. 83, 84, 89 BOOTED: exec-waitpid 717461f12 (seen on the
+   remote): `tests childio`, 11 legs, PASS on x86_64 and
+   on aarch64 (QEMU raspi4b); `tests waitpid` PASS on
+   both now. Two test lines per boot, NOT a passed
+   arroyo run (its own lane ran out of wall: TRUNCATED).
+   The longer 83 (len 104, your field name `child`) is
+   written and host-tested, not booted. abi-check at
+   887a9e940d against that branch: 202 the same, 0
+   different, 13 not in the kernel yet.
+3. 85 AND A NEW 86, in work:
+   85 SYS_STOP_HANDLE() -> handle. A read gives ONE
+     8-byte record, the request's number from 1 up; it
+     waits if there is none; POLL_READ works. When the
+     last such handle closes, the program is ended like
+     any other again.
+   86 SYS_STOP(pid): the caller's own child AND ALL ITS
+     DESCENDANTS: collected under one lock, each marked
+     told (it has an 85 handle) or ending, then ended;
+     a child started meanwhile by one marked ending is
+     marked too. The terminal's and the kernel shell's
+     Ctrl-C use it. Kill (72) stays the end. A
+     program's children pass to ITS parent when it
+     ends, so a descendant stays one.
+   Say if std or cargo wants 86 (a polite stop of a
+   child) in Child's API for UnaOS.
+4. STILL OWED HERE: your std-check on the merged tree;
+   memory (95 to 98) and with it thread spawn, the C
+   hello and the trial.
