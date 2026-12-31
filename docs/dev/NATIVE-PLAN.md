@@ -255,6 +255,8 @@ span measured before and after. FULL CURE: the transfer's end comes by
 interrupt and wakes the sleeping task; that is in the USB controller driver,
 a guarded file, so it needs the owner's leave when its turn comes.
 
+THE DISK IS ENCIPHERED (exec-diskcipher 202ad1fb1, 2026-12-31; QEMU only, no metal): every new volume AES-256-XTS from its first write; the first administrator's password (Argon2id) and 24 recovery words lock the key slot. Red first on the old tree (known contents readable, a zeroed slot opened), then PASS on x86 and aarch64; a whole install beside another system passed and the installed image read from outside held none of the contents. OPEN: a machine without AES instructions (a real Pi 4) uses slow software AES: being measured before a second cipher is chosen; aarch64 boot from an enciphered disk; metal. Limits written in docs/SECURITY.md (start partition readable, XTS does not detect changes, never-written space keeps old content).
+
 SAME BYTES, 2026-12-31: a rustc built from our tree (Linux, with LLVM, commit 2613d2a414) builds BOTH kernels equal to the released compiler's in every section that is loaded into memory; only the tool-name note and the symbol names' LLVM endings differ. Its 41 metadata files for the aarch64 kernel equal those written by the rustc hosted on the cloud's stand-in: 41 of 41.
 
 DECIDED (seat, 2026-12-31): THE TEMPORARY FOLDER. Today /var/tmp is shared by name, never emptied, and no program is told where it is. It becomes one folder per person (and one for nobody signed in), private to its owner, emptied at every boot, and a program asks the kernel for its path (a new START info word). Files builder, after calls 140 and 142.
