@@ -23,7 +23,7 @@ trap 'rm -f "$w/a" "$w/b" "$w/patch" "$w/diff"; rmdir "$w"' EXIT
 ln -s "$src" "$w/a"
 ln -s "$out" "$w/b"
 : > "$w/diff"
-for d in libc compiler-rt/lib/scudo; do
+for d in libc compiler-rt; do
     # diff ends 1 when it found differences.
     (cd "$w" && LC_ALL=C diff -r --no-dereference -U3 -x __pycache__ "a/$d" "b/$d" || [ $? -eq 1 ]) >> "$w/diff"
 done

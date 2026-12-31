@@ -62,8 +62,8 @@ void MemMapUnaOS::unmapImpl(uptr Addr, uptr Size) {
     reportUnmapError(Addr, Size);
 }
 
-// The allocator only does this with pages which it mapped with MAP_NOACCESS and
-// did not use yet. They are zero.
+// The allocator does this with pages which it mapped with MAP_NOACCESS. They
+// count as used memory from here on, and are zero.
 bool MemMapUnaOS::remapImpl(uptr Addr, uptr Size, UNUSED const char *Name,
                             uptr Flags) {
   const int Prot =

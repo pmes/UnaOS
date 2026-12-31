@@ -29,8 +29,9 @@ public:
   void unmapImpl(uptr Addr, uptr Size);
   bool remapImpl(uptr Addr, uptr Size, const char *Name, uptr Flags = 0);
   void setMemoryPermissionImpl(uptr Addr, uptr Size, uptr Flags);
-  // The kernel takes memory back only when it is unmapped, and does not map at
-  // a chosen address, so the pages stay.
+  // Memory counts from the time it is made accessible, touched or not. To give
+  // it back is to make it inaccessible, and the allocator does not expect that
+  // of blocks which it may hand out at any time. So the pages stay.
   void releasePagesToOSImpl(UNUSED uptr From, UNUSED uptr Size) {}
   void releaseAndZeroPagesToOSImpl(uptr From, uptr Size);
   uptr getBaseImpl() { return MapBase; }

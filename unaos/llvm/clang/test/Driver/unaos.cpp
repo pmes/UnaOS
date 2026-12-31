@@ -78,6 +78,14 @@
 // RUN:   | FileCheck %s --check-prefix=REDZONE
 // REDZONE-NOT: "-disable-red-zone"
 
+/// A direct call does not reach the address 0 of an undefined weak function.
+// RUN: %clang -### -c %s --target=x86_64-unknown-unaos 2>&1 \
+// RUN:   | FileCheck %s --check-prefix=NO-PLT
+// NO-PLT: "-fno-plt"
+// RUN: %clang -### -c %s --target=x86_64-unknown-unaos -fplt 2>&1 \
+// RUN:   | FileCheck %s --check-prefix=PLT
+// PLT-NOT: "-fno-plt"
+
 /// Nothing relocates a program at run time.
 // RUN: not %clang -### %s --target=x86_64-unknown-unaos -shared 2>&1 \
 // RUN:   | FileCheck %s --check-prefix=SHARED

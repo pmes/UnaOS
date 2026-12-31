@@ -841,3 +841,153 @@ Against: src/llvm-project of rust 76456a688bc0ed897fa23a677d4ddb5b3fdb575a
      // TODO: This relies on tm_gmtoff which is currently initialized to 0
      // by localtime/gmtime until timezone database is implemented.
      int64_t seconds = timeptr->tm_gmtoff;
+--- a/compiler-rt/lib/scudo/standalone/CMakeLists.txt
++++ b/compiler-rt/lib/scudo/standalone/CMakeLists.txt
+@@ -79,6 +79,7 @@
+   mem_map_base.h
+   mem_map_fuchsia.h
+   mem_map_linux.h
++  mem_map_unaos.h
+   mutex.h
+   options.h
+   platform.h
+@@ -99,6 +100,7 @@
+   tsd_shared.h
+   tsd.h
+   type_traits.h
++  unaos.h
+   vector.h
+   wrappers_c_checks.h
+   wrappers_c.h
+@@ -118,11 +120,13 @@
+   mem_map.cpp
+   mem_map_fuchsia.cpp
+   mem_map_linux.cpp
++  mem_map_unaos.cpp
+   release.cpp
+   report.cpp
+   report_linux.cpp
+   string_utils.cpp
+   timing.cpp
++  unaos.cpp
+   )
+ 
+ # Temporary hack until LLVM libc supports inttypes.h print format macros
+--- a/compiler-rt/lib/scudo/standalone/common.h
++++ b/compiler-rt/lib/scudo/standalone/common.h
+@@ -14,6 +14,7 @@
+ #include "fuchsia.h"
+ #include "linux.h"
+ #include "trusty.h"
++#include "unaos.h"
+ 
+ #include <stddef.h>
+ #include <string.h>
+--- a/compiler-rt/lib/scudo/standalone/flags.inc
++++ b/compiler-rt/lib/scudo/standalone/flags.inc
+@@ -53,7 +53,7 @@
+            "returning NULL in otherwise non-fatal error scenarios, eg: OOM, "
+            "invalid allocation alignments, etc.")
+ 
+-SCUDO_FLAG(int, release_to_os_interval_ms, 5000,
++SCUDO_FLAG(int, release_to_os_interval_ms, SCUDO_UNAOS ? -1 : 5000,
+            "Interval (in milliseconds) at which to attempt release of unused "
+            "memory to the OS. Negative values disable the feature.")
+ 
+--- a/compiler-rt/lib/scudo/standalone/mem_map.h
++++ b/compiler-rt/lib/scudo/standalone/mem_map.h
+@@ -20,9 +20,11 @@
+ #include "fuchsia.h"
+ #include "linux.h"
+ #include "trusty.h"
++#include "unaos.h"
+ 
+ #include "mem_map_fuchsia.h"
+ #include "mem_map_linux.h"
++#include "mem_map_unaos.h"
+ 
+ namespace scudo {
+ 
+@@ -83,6 +85,9 @@
+ #elif SCUDO_TRUSTY
+ using ReservedMemoryT = ReservedMemoryDefault;
+ using MemMapT = ReservedMemoryT::MemMapT;
++#elif SCUDO_UNAOS
++using ReservedMemoryT = ReservedMemoryUnaOS;
++using MemMapT = ReservedMemoryT::MemMapT;
+ #else
+ #error                                                                         \
+     "Unsupported platform, please implement the ReservedMemory for your platform!"
+--- a/compiler-rt/lib/scudo/standalone/mutex.h
++++ b/compiler-rt/lib/scudo/standalone/mutex.h
+@@ -71,7 +71,7 @@
+   // secondary allocator have different allocation times.
+   static constexpr u8 NumberOfTries = 32U;
+ 
+-#if SCUDO_LINUX
++#if SCUDO_LINUX || SCUDO_UNAOS
+   atomic_u32 M = {};
+ #elif SCUDO_FUCHSIA
+   sync_mutex_t M = {};
+--- a/compiler-rt/lib/scudo/standalone/platform.h
++++ b/compiler-rt/lib/scudo/standalone/platform.h
+@@ -42,6 +42,12 @@
+ #define SCUDO_TRUSTY 0
+ #endif
+ 
++#if defined(__unaos__)
++#define SCUDO_UNAOS 1
++#else
++#define SCUDO_UNAOS 0
++#endif
++
+ #if defined(__riscv) && (__riscv_xlen == 64)
+ #define SCUDO_RISCV64 1
+ #else
+@@ -61,7 +67,9 @@
+ #endif
+ 
+ #ifndef SCUDO_CAN_USE_PRIMARY64
+-#define SCUDO_CAN_USE_PRIMARY64 (SCUDO_WORDSIZE == 64U)
++// The 64-bit primary reserves more than a hundred gigabytes of addresses at the
++// start. UnaOS has none to reserve without mapping them.
++#define SCUDO_CAN_USE_PRIMARY64 (SCUDO_WORDSIZE == 64U && !SCUDO_UNAOS)
+ #endif
+ 
+ #ifndef SCUDO_CAN_USE_MTE
+--- a/compiler-rt/lib/scudo/standalone/report_linux.cpp
++++ b/compiler-rt/lib/scudo/standalone/report_linux.cpp
+@@ -8,7 +8,7 @@
+ 
+ #include "platform.h"
+ 
+-#if SCUDO_LINUX || SCUDO_TRUSTY
++#if SCUDO_LINUX || SCUDO_TRUSTY || SCUDO_UNAOS
+ 
+ #include "common.h"
+ #include "internal_defs.h"
+@@ -60,4 +60,4 @@
+ 
+ } // namespace scudo
+ 
+-#endif // SCUDO_LINUX || SCUDO_TRUSTY
++#endif // SCUDO_LINUX || SCUDO_TRUSTY || SCUDO_UNAOS
+--- a/compiler-rt/lib/scudo/standalone/report_linux.h
++++ b/compiler-rt/lib/scudo/standalone/report_linux.h
+@@ -11,7 +11,7 @@
+ 
+ #include "platform.h"
+ 
+-#if SCUDO_LINUX || SCUDO_TRUSTY
++#if SCUDO_LINUX || SCUDO_TRUSTY || SCUDO_UNAOS
+ 
+ #include "internal_defs.h"
+ 
+@@ -33,6 +33,6 @@
+ 
+ } // namespace scudo
+ 
+-#endif // SCUDO_LINUX || SCUDO_TRUSTY
++#endif // SCUDO_LINUX || SCUDO_TRUSTY || SCUDO_UNAOS
+ 
+ #endif // SCUDO_REPORT_LINUX_H_

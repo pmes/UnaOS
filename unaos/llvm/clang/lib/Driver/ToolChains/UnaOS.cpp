@@ -139,6 +139,13 @@ void UnaOS::addClangTargetOptions(const ArgList &DriverArgs,
   if (getTriple().isX86() &&
       !DriverArgs.hasArg(options::OPT_mred_zone, options::OPT_mno_red_zone))
     CC1Args.push_back("-disable-red-zone");
+
+  // The address of an undefined weak function is 0, which a direct call from
+  // the program's address does not reach. The linker turns the indirect calls
+  // to all others into direct ones.
+  if (getTriple().isX86() &&
+      !DriverArgs.hasArg(options::OPT_fplt, options::OPT_fno_plt))
+    CC1Args.push_back("-fno-plt");
 }
 
 void UnaOS::AddClangSystemIncludeArgs(const ArgList &DriverArgs,
