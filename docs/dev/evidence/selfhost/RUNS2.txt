@@ -731,3 +731,10 @@ Who has the name index (by reading, stage tip 09d974936):
   What does not change with it: key_queue 126 147 128 / 139 155 112 (a shell window opening, SR11070); the first compositor pass at the first-user form, 97 to 135 ms.
   One more, not memory: pa2 hid_gap 322: the input pass itself took 105 to 221 ms, five times in a row, while another core held the serial port's lock for 643 ms (serial.rs:276); nt1's 88 is beside one of 108 ms.
   The input pump prints, and printing waits for whoever writes a long line.
+
+== What held the port for 643 ms in pa2, and what a print costs on the laptop (SR11072)
+  The holder is `drain_owner` (serial.rs:276): one drain, at most 192 bytes and the end of a line, so no long block and no dump. Task 34 on cpu4 stood in it, interrupts on; either the tick had put it aside or QEMU's own
+  write of the log file waited for the host's disk (QEMU writes the port's bytes with the guest standing still). The log does not say which. The lane now reads the port through a pipe, so the second cannot happen there.
+  The laptop has no such port: `drain_owner` returns at once and nobody ever holds it. A print there is four copies into memory: 6 to 8 us on average, 24 us at most
+  (docs/dev/evidence/rmbp-0915/flight17/f17-boot1.log, `[sertx] ... taps_us=1397 prints=247 taps_us_max=24 sink=ftdi`). But the printers' turn (`LINE_BUSY`) is there too, and a holder put aside by the tick keeps it for as long
+  as the other tasks of its core run: that wait was possible on the laptop, was not seen there, and is what the cure takes away.

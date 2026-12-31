@@ -10802,7 +10802,11 @@ test_selfbuild() {
         what="a FAT stick, a UnaFS card in the reader"; boot=(-device usb-storage,bus=xhci.0,removable=on,drive=ssd,bootindex=0
             -drive "if=none,id=foreign,format=raw,snapshot=on,file=${tgt}/selfbuild-foreign.img" -device sdhci-pci,id=sdhci -device sd-card,drive=foreign)
     fi
-    echo -e "${COLOR_CYAN}⚡ SELFBUILDLANE: ${card} as ${what}, mem=${mem} smp=${UNAOS_SMP:-6} nic=none, ${secs}s at most; serial -> ${log}${COLOR_RESET}"
+    # the host gives a guest's page at its first touch, and the guest then waits for it under its own locks (RUNS2.txt, pw and pa): all of it is taken before the start
+    local pre=1 said="all taken before the start"; [ "${UNAOS_SELFBUILD_PREALLOC:-1}" != 0 ] || { pre=""; said="given at first touch"; }
+    echo -e "${COLOR_CYAN}⚡ SELFBUILDLANE: ${card} as ${what}, mem=${mem} (${said}) smp=${UNAOS_SMP:-6} nic=none, ${secs}s at most; serial, through a pipe, -> ${log}${COLOR_RESET}"
+    # QEMU writes the port's bytes itself, and the whole guest stands still while the host's disk makes that write wait: a pipe and its reader take it
+    local wire="${tgt}/selfbuild-serial.pipe" reader; rm -f "$wire"; mkfifo "$wire"; cat "$wire" > "$log" & reader=$!
     local port="${UNAOS_QMP_PORT:-4490}" tlog="${tgt}/selfbuild-typist.log"   # the desktop (and so BOOTLIST) waits for a sign-in: the first-user form is typed into this guest
     while lsof -iTCP:"$port" -sTCP:LISTEN >/dev/null 2>&1; do port=$((port + 1)); done
     . "${WORKSPACE_DIR}/scripts/typist.sh"; rm -f "$tlog"
@@ -10810,10 +10814,10 @@ test_selfbuild() {
     typist_start "$tlog" "$secs" "$FIRSTUSER_PHASE" "[login] recovery words shown|Continue on the recovery words (Enter after the dwell)|ret"
     t0=$(date +%s)
     qemu-system-x86_64 -machine "${UNAOS_QEMU_MACHINE:-pc-q35-10.0}" -m "$mem" -smp "${UNAOS_SMP:-6}" -cpu "${UNAOS_CPU:-qemu64,+x2apic}" \
-        ${UNAOS_SELFBUILD_KVM:+-enable-kvm} ${UNAOS_SELFBUILD_PREALLOC:+-mem-prealloc} -drive "if=pflash,unit=0,format=raw,readonly=on,file=${code}" -drive "if=pflash,unit=1,format=raw,file=${vcopy}" \
+        ${UNAOS_SELFBUILD_KVM:+-enable-kvm} ${pre:+-mem-prealloc} -drive "if=pflash,unit=0,format=raw,readonly=on,file=${code}" -drive "if=pflash,unit=1,format=raw,file=${vcopy}" \
         -drive "if=none,id=ssd,format=raw,snapshot=on,file=${card}" \
         -device isa-debug-exit,iobase=0xf4,iosize=0x04 -device qemu-xhci,id=xhci "${boot[@]}" -device usb-kbd,bus=xhci.0 ${spare:+-drive "if=none,id=moves,format=raw,snapshot=on,file=${spare}" -device usb-storage,bus=xhci.0,removable=on,drive=moves} -nic none -qmp "tcp:127.0.0.1:${port},server,nowait" \
-        -display none -serial "file:${log}" > "${tgt}/selfbuild-qemu.out" 2>&1 &
+        -display none -serial "file:${wire}" > "${tgt}/selfbuild-qemu.out" 2>&1 &
     qpid=$!
     while [ "$t" -lt "$secs" ] && kill -0 "$qpid" 2>/dev/null; do
         [ -f "$log" ] && awk 'index($0, ":: BOOTLIST: ran=") { f = 1 } END { exit f ? 0 : 1 }' "$log" && { sleep 3; break; }
@@ -10821,6 +10825,8 @@ test_selfbuild() {
         sleep 3; t=$(( $(date +%s) - t0 ))
     done
     kill "$qpid" 2>/dev/null || true; wait "$qpid" 2>/dev/null || true
+    for _ in $(seq 50); do kill -0 "$reader" 2>/dev/null || break; sleep 0.1; done   # the reader ends itself behind the last byte
+    kill "$reader" 2>/dev/null || true; wait "$reader" 2>/dev/null || true; rm -f "$wire"
     [ -n "${typist:-}" ] && { kill "$typist" 2>/dev/null || true; wait "$typist" 2>/dev/null || true; }
     [ -s "$log" ] || { echo -e "${COLOR_RED}✖ test-selfbuild: no serial bytes at ${log} — NO VERDICT (QEMU: target/selfbuild-qemu.out)${COLOR_RESET}"; return 4; }
     awk 'match($0, /:: SELFBUILD[0-9]+: /) { print "  " substr($0, RSTART) }' "$log"

@@ -1500,6 +1500,8 @@ pub fn pass_begin() {
 
 /// `ehci::hid_task`, after `service_ehci_hid`: stamp the pass's exit.
 pub fn pass_done() {
+    #[cfg(all(target_arch = "x86_64", feature = "witness"))]
+    crate::serial_line::pumpserial::in_pass();
     PASS_END_MS.store(crate::arch::ms(), Relaxed); phase_close(); // F39SHIMBEAMPAN (B1137): the remainder is the tail phase; the pass's longest phase is packed (file tail). LINE-NEUTRAL fold, code first
 }
 

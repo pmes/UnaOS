@@ -108,6 +108,29 @@ fn preempt_off() -> bool {
     }
 }
 
+/// PUMPSERIAL (SR11072): may this caller not wait for the port, nor for whoever prints? A key pressed is behind the input pumps, the picture
+/// behind the task that draws, and a core that is masked or keeps its preemption off serves nobody else meanwhile. Their lines go to the
+/// ring as they are, or are lost and counted when it is full. Before the scheduler runs everybody may wait: nothing else can.
+#[cfg(target_arch = "x86_64")]
+pub fn never_waits() -> bool {
+    use crate::arch::sched;
+    if !sched::preemptoff::ticking() {
+        return false;
+    }
+    #[cfg(feature = "witness")]
+    if pumpserial::OLD.load(Relaxed) {
+        return false;
+    }
+    irq_masked() || sched::preemptoff::held() || crate::drivers::diskcmd::on_render() || matches!(sched::current_name(), Some("hid-pump" | "usb-pump"))
+}
+
+/// The other kernel's port writes its own line inside the mask (SERIALTX): it keeps its waits.
+#[cfg(not(target_arch = "x86_64"))]
+#[inline]
+fn never_waits() -> bool {
+    false
+}
+
 /// The name a turn is taken under: this core + 1, or [`UNNAMED`].
 #[inline]
 fn turn_name(masked: bool) -> u32 {
@@ -165,6 +188,7 @@ fn emit_src(args: fmt::Arguments, nl: bool, user: bool) {
 
     let masked = irq_masked();
     let bound = if masked { MASKED_SPINS } else { UNMASKED_SPINS };
+    let quiet = never_waits();
     let t0 = crate::arch::ms();
     let mut spins: u32 = 0;
     loop {
@@ -179,12 +203,12 @@ fn emit_src(args: fmt::Arguments, nl: bool, user: bool) {
         spins += 1;
         // LINEWAIT (SR11058): this one keeps its core from every other task. The holder is put aside on this very core and cannot go on, or it
         // is on another core and gets the time of a line or two.
-        let aside = !masked && preempt_off() && (holder == turn_name(false) || crate::arch::ms().saturating_sub(t0) >= ASIDE_MS);
+        let aside = quiet || !masked && preempt_off() && (holder == turn_name(false) || crate::arch::ms().saturating_sub(t0) >= ASIDE_MS);
         if aside || spins >= bound {
             // SERIALLINELOSS (SR10273): one `_print` call is one whole line on the wire on both arches (written under the UART lock, or
             // staged as one ring slot), so the hand-off keeps the line whole without `LINE_BUSY`; its only loss path is `_print`'s own,
             // counted and announced.
-            let count = if aside { &ASIDE } else if masked { &DEFERRED } else { &BYPASS };
+            let count = if masked { &DEFERRED } else if aside { &ASIDE } else { &BYPASS };
             count.fetch_add(1, Relaxed);
             forward(line);
             break;
@@ -677,6 +701,8 @@ fn serline_arm() {
         crate::tests::register("serline", serline_selftest);
         #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
         crate::tests::register("linewait", linewait_selftest);
+        #[cfg(all(target_arch = "x86_64", feature = "witness"))]
+        crate::tests::register("pumpserial", pumpserial::selftest);
     }
 }
 
@@ -865,4 +891,99 @@ pub fn linewait_selftest() {
         "PASS"
     };
     serial_println!(":: LINEWAIT: held={}/{} live={}/{} bound={} -> {} ::", LINES, held_ms, met, most, MOST_MS, word);
+}
+
+/// `tests pumpserial` (LEDGER SR11072): the input pump, the task that draws and a masked core print while another task has the printers'
+/// turn AND the port, and sleeps on them for [`HOLD_MS`]. `old`: as it was (they wait), `now`: as it is. The pump is the real one: it prints
+/// from its own pass, and the figure is the longest gap between two of its passes.
+/// `:: PUMPSERIAL: old=<pump>/<draw> now=<pump>/<draw>/<masked> said=<n> lost=<n> bound=<ms> -> PASS|FAIL|NOT RUN ::` (all in ms)
+#[cfg(all(target_arch = "x86_64", feature = "witness"))]
+pub mod pumpserial {
+    use super::*;
+    use crate::arch::sched::sleep_ticks;
+    use core::sync::atomic::Ordering::{Acquire, Release};
+
+    /// The way it was: everybody waits.
+    pub static OLD: AtomicBool = AtomicBool::new(false);
+    static ASK: AtomicBool = AtomicBool::new(false);
+    static SAID: AtomicU32 = AtomicU32::new(0);
+    const HOLD_MS: u64 = 400;
+    const BOUND_MS: u64 = 50;
+
+    /// The input pump, inside its pass: say a line if the test asks.
+    #[inline]
+    pub fn in_pass() {
+        if ASK.load(Relaxed) && ASK.swap(false, Acquire) {
+            serial_println!("[pumpserial] the pump says");
+            SAID.fetch_add(1, Release);
+        }
+    }
+
+    /// `(pump's gap, drawing task's line, a masked line)`, the longest of `n` rounds; `None`: the turn or the port was never free.
+    fn round(n: u32) -> Option<(u64, u64, u64)> {
+        let mut worst = (0, 0, 0);
+        for _ in 0..n {
+            let mut held = None;
+            for _ in 0..200 {
+                if turn_take(false).is_none() {
+                    held = crate::arch::serial::SERIAL1.try_lock();
+                    if held.is_some() {
+                        break;
+                    }
+                    LINE_BUSY.store(FREE, Release);
+                }
+                sleep_ticks(2);
+            }
+            let held = held?;
+            crate::video::lag::gaps_begin();
+            ASK.store(true, Release);
+            let t0 = crate::arch::ms();
+            let draw = crate::drivers::diskcmd::as_render(|| {
+                let t = crate::arch::ms();
+                serial_println!("[pumpserial] the drawing task says");
+                crate::arch::ms() - t
+            });
+            let masked = crate::arch::without_interrupts(|| {
+                let t = crate::arch::ms();
+                serial_println!("[pumpserial] a masked core says");
+                crate::arch::ms() - t
+            });
+            while crate::arch::ms() - t0 < HOLD_MS {
+                sleep_ticks(5);
+            }
+            let gap = crate::video::lag::gaps().0;
+            drop(held);
+            LINE_BUSY.store(FREE, Release);
+            worst = (worst.0.max(gap), worst.1.max(draw), worst.2.max(masked));
+            sleep_ticks(50);
+        }
+        Some(worst)
+    }
+
+    pub fn selftest() {
+        const ROUNDS: u32 = 3;
+        let lost = || crate::serial_ring::NOW_LOST.load(Relaxed);
+        SAID.store(0, Relaxed);
+        OLD.store(true, Release);
+        let old = round(ROUNDS);
+        OLD.store(false, Release);
+        let l0 = lost();
+        let now = round(ROUNDS);
+        ASK.store(false, Release);
+        let (Some(old), Some(now)) = (old, now) else {
+            serial_println!(":: PUMPSERIAL: -> NOT RUN reason=port-never-free ::");
+            return;
+        };
+        let (said, lost) = (SAID.load(Acquire), lost() - l0);
+        let word = if said < 2 * ROUNDS {
+            "NOT RUN (the pump was not asked each time)"
+        } else if now.0 > BOUND_MS || now.1 > BOUND_MS || now.2 > BOUND_MS || lost != 0 {
+            "FAIL"
+        } else if old.0 <= BOUND_MS || old.1 <= BOUND_MS {
+            "NOT RUN (the old way did not wait)"
+        } else {
+            "PASS"
+        };
+        serial_println!(":: PUMPSERIAL: old={}/{} now={}/{}/{} said={} lost={} bound={} -> {} ::", old.0, old.1, now.0, now.1, now.2, said, lost, BOUND_MS, word);
+    }
 }

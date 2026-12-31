@@ -642,6 +642,18 @@ pub fn defer_contended(args: fmt::Arguments, spins: &mut u32) -> Defer {
     }
 }
 
+/// PUMPSERIAL (SR11072): [`defer_contended`] for a caller that must not wait: staged now, or lost now, counted and announced the same way.
+pub fn defer_now(args: fmt::Arguments) {
+    if !matches!(defer_policy(try_stage(args), 0, 0), Defer::Staged) {
+        note_dropped();
+        note_lost_tag(args);
+        NOW_LOST.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+/// Of [`DROPPED`], the lines of callers that may not wait.
+pub static NOW_LOST: AtomicU64 = AtomicU64::new(0);
+
 /// Defer one line into the ring. Returns `false` if the ring was FULL, having counted nothing — the
 /// line's fate is the caller's to decide (retry, or [`note_dropped`]).
 ///

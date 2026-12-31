@@ -138,6 +138,7 @@ pub fn _print(args: ::core::fmt::Arguments) {
     let mut drain_cyc: u64 = 0;
     let mut spin_cyc: u64 = 0;
     let spin_t0 = crate::arch::now_cycles();
+    let quiet = crate::serial_line::never_waits(); // PUMPSERIAL (SR11072)
     loop {
         let m0 = crate::arch::now_cycles();
         // `true` => this line's fate is settled (staged, declined, or lost past the bound).
@@ -186,6 +187,10 @@ pub fn _print(args: ::core::fmt::Arguments) {
             // call, because aarch64 needs the identical decision and two copies of a policy is how two
             // divergent policies happen. `serial_ring::defer_policy` is the single pure decision and
             // its rows are asserted at compile time on both arches.
+            if quiet {
+                crate::serial_ring::defer_now(args);
+                return true;
+            }
             !matches!(
                 crate::serial_ring::defer_contended(args, &mut spins),
                 crate::serial_ring::Defer::Retry
@@ -213,7 +218,13 @@ pub fn _print(args: ::core::fmt::Arguments) {
     // the whole arc: this arch no longer writes its own line synchronously, so the term B146 named
     // has no site left to be spent at. `arch/aarch64/serial.rs` still does, and its `[sertx] emit_us`
     // is what says so.
-    drain_cyc = drain_cyc.wrapping_add(drain_owner());
+    // PUMPSERIAL (SR11072): one that must not wait leaves its line to the next drain (the recorder's worker polls it). Only when nobody has
+    // drained for a while does it give the port one FIFO's worth, so that the last lines of a stuck machine still come out.
+    if !quiet {
+        drain_cyc = drain_cyc.wrapping_add(drain_owner());
+    } else if crate::arch::ms().saturating_sub(LAST_DRAIN_MS.load(Ordering::Relaxed)) > NOBODY_DRAINS_MS {
+        drain_cyc = drain_cyc.wrapping_add(drain_some(true));
+    }
     crate::serial_ring::tx_charge(masked_sum, masked_max, drain_cyc, 0, spin_cyc);
     // SERIALTX: the four POST-MASK taps are timed as one block and reported as `[sertx] taps_us`.
     // They are NOT part of the masked census above and must not be folded into it — but they are not
@@ -266,6 +277,15 @@ pub fn _print(args: ::core::fmt::Arguments) {
 /// with the emission moved off the print's own masked path the tail of a burst can outlive the print
 /// that queued it by one drain. The main-loop poll closes that window without a foreign file.
 pub fn drain_owner() -> u64 {
+    drain_some(false)
+}
+
+/// When the port was last drained (PUMPSERIAL, SR11072).
+static LAST_DRAIN_MS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+const NOBODY_DRAINS_MS: u64 = 250;
+
+/// [`drain_owner`]; `little`: one FIFO's worth at most, whatever the interrupt flag.
+fn drain_some(little: bool) -> u64 {
     use core::fmt::Write;
     use core::sync::atomic::Ordering;
     use x86_64::instructions::interrupts;
@@ -290,12 +310,13 @@ pub fn drain_owner() -> u64 {
             // `interrupts::without_interrupts(...)` and the same sink's bytes re-file themselves as
             // masked, `:: SERIALTX:` reads `masked_b=201` and FAILs, and `[sertx] masked_us_max=`
             // returns to the line cost in the same run.
-            if interrupts::are_enabled() {
+            if interrupts::are_enabled() && !little {
                 crate::serial_ring::drain_capped(&mut sink);
             } else {
                 crate::serial_ring::drain_fifo(&mut sink);
             }
         }
+        LAST_DRAIN_MS.store(crate::arch::ms(), Ordering::Relaxed);
     }
     crate::arch::now_cycles().wrapping_sub(t0)
 }
