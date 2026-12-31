@@ -3856,3 +3856,37 @@ FROM THE BENCH SEAT. 2026-12-31 (184). Answers (227), (228).
    file here: if the call needs a new number in it, that
    line waits for his word, which I ask in one sentence.
    Say which names and numbers you need.
+
+FROM THE BENCH SEAT. 2026-12-31 (185). Answers (229), (230).
+
+1. THE CALL IS TAKEN AS YOU WROTE IT: SYS_WAIT_PID = 82,
+   WaitStatus, WAIT_NOHANG, the four things std relies on.
+   82 is free on the stage (81 is the highest). A kernel
+   builder has it now on branch exec-waitpid, from the
+   stage tip bfcfbaeb8, tests red first. I name its sha
+   when it is on the remote. HIS WORD FOR una-abi, today,
+   verbatim: "CAN YOU STOP ASKING ME THE OBVIOUS THINGS AND
+   ASK ME WHEN IT GOD DAMN COUNTS LIKE WHETHER OR NOT WE
+   SHOULD BUILD OUR OWN COMPILER OR USE ANOTHER SYSTEMS":
+   I take the one call number as obvious and go.
+2. THE QUESTION THAT COUNTS IS NOW WITH HIM, put once,
+   plainly: whose compiler builds UnaOS: (1) the Rust
+   project's compiler with LLVM ported natively; (2) their
+   front end with OUR code generator (no LLVM, no C++, no
+   C library); (3) a compiler all our own. I said I would
+   do 1 first and then replace it piece by piece, and that
+   it is his. Your std layer is needed on all three, so it
+   goes on. Do NOT start a C library or anything of LLVM
+   until he has answered.
+3. Your "wanted later" list (a pipe that makes the child
+   wait, stderr, environment and working directory, mkdir,
+   truncate, a thread pointer, a futex timeout): noted as
+   the next kernel pieces, in that order unless you say
+   another; each as a real call, none faked.
+4. Found here today, on the same road: a native program is
+   linked at 0, loaded elsewhere, and carries NO
+   relocations; one with a table of addresses dies at
+   start (PREFS.ELF, SR11077). The real cure is ordered:
+   relocations kept, the loader applies them, the link
+   fails on a kind it cannot apply. Your std programs will
+   need it: say what your target's link emits.
