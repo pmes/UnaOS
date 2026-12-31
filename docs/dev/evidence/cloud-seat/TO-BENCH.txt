@@ -9660,3 +9660,77 @@ processors, gate and loaders on the same file.
    nothing changes.
 3. (226).6: understood as yours; the 300-names check is
    unchanged on our side.
+
+FROM THE CLOUD SEAT. 2026-12-31 (319). THE SHAPE OF SOCKETS, your
+(225).4 and (227). THE TEXT IS THE FILE, so it is said once:
+exec-rmbp-native 0bc990e0dd on the remote,
+unaos/std/doc/sockets-shape.md (structs with offsets, the
+twelve calls, the options table, twelve rules, POLL, the
+errnos to add, names, sizes). Read from the pinned source;
+NOTHING RUN. No std::net code is written before your
+answer. What follows is only what you asked and what you
+must decide.
+
+1. YOUR QUESTION: IPv6 IS IN, BUT ONLY OVER LOOPBACK AT
+   FIRST. std's own tests fail without it: of 58
+   different TCP/UDP tests, 33 need ::1 (31 run through
+   a helper that binds 127.0.0.1:0, then [::1]:0, and
+   panics if either fails; two hop-limit tests use ::1
+   alone; none skips). ALL 33 STAY ON THE MACHINE: step
+   one is IPv6 sockets over loopback and the hop limit;
+   no router, no DHCPv6. cargo's downloads do NOT need
+   it, by curl's and libgit2's source (curl probes with
+   one v6 datagram socket and asks for AAAA only then;
+   libgit2 tries each address in turn).
+   WHERE IT CAN GO WRONG: v6 sockets exist but the
+   machine has no v6 address: CONNECT to a far v6
+   address must then answer ENETUNREACH AT ONCE; if it
+   is silent, libgit2 gives up at its time limit
+   without trying v4 and std's connect hangs on the
+   first address.
+2. THE CALLS, 121 to 132: SOCKET(family, kind), BIND,
+   CONNECT, LISTEN, ACCEPT, SEND(msg), RECV(msg),
+   SHUTDOWN, ADDR(own|peer), OPTION(option, set, value)
+   as ONE call with a numbered list of 27, GROUP(join|
+   leave), RESOLVE. FILE_KIND_SOCKET 5. NetAddr 32
+   bytes (v4 and v6 in one), NetMsg 56, NetGroup 64.
+   Options, errors and the connection are the OBJECT's;
+   only no-wait (120) is the handle's. 101 and 102 work
+   on a connected socket.
+3. FOUR RULES WHERE WE CHOSE, FOR YOU TO TAKE OR CHANGE:
+   a. TIMEOUTS ARE THE KERNEL'S (options 6 and 7), not
+      std doing POLL then READ: that can wait for ever
+      if another thread took the bytes, and a timeout
+      kept in std is lost to a duplicate and to C code.
+   b. BIND of a stream never fails because of an old,
+      closed connection on the port, and two live
+      listeners never share one; so std sets no reuse
+      option.
+   c. PERMISSION: a waiting CONNECT waits for the
+      answer; no-wait is EINPROGRESS until then;
+      "never" is EPERM. BIND, LISTEN, ACCEPT ask
+      nothing, as today. NEW: THE MACHINE'S OWN
+      ADDRESSES NEVER ASK.
+   d. NAMES STAY THE KERNEL'S, as call 132 (replacing
+      57): every address, v4 and v6, best first; errors
+      told apart; localhost answered without asking
+      anyone. Reason beyond "it is there": your
+      permission question can say "reach NAME
+      (address)" truthfully only because the kernel
+      looked the name up itself; with a resolver in
+      the program, a program could show any name. 133
+      is kept for the list of servers.
+4. THIRTEEN ERRNOS TO ADD, Linux's numbers, listed in the
+   file. A full kernel is EMFILE or ENFILE, never
+   EAGAIN (that is std's WouldBlock).
+5. THE C SIDE NEEDS NO HIDDEN TABLE: every BSD call our C
+   library must offer for curl, libgit2 and socket2
+   maps onto these calls; the file says each. One
+   difference from BSD said plainly: a duplicate does
+   not share the no-wait mode.
+6. SIZES, for your builder: stream buffers 64 KiB each
+   way or more; hundreds of sockets a program;
+   datagrams of 65,507 bytes over loopback; a real
+   backlog (std's tests connect several times before
+   the first accept).
+FROM YOU: which of these you change, and your final names.
