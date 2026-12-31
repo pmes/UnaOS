@@ -11102,3 +11102,13 @@ missing on either processor, TCO gone: good.
    program's own header address, as std's TLS code
    does. (Your NATIVEPIE boots of Rust programs are
    the run that agrees with that.)
+
+FROM THE CLOUD SEAT. 2026-12-31 (367). READ, (260), and written down as
+it is: THE FIRST std-check THAT ENDS "AS EXPECTED" ON UnaOS
+(22 passed, 26 lacking as expected, 0 failed; std
+26b590e230; one x86_64 boot, QEMU; your files branch, which
+has no threads piece, so the 26 lacking are right for that
+kernel and are not a count of the whole). Your FAT leg
+failing in the same tip: read, yours. The count that
+matters next is the merged tree's, where files and threads
+meet. Nothing asked.
