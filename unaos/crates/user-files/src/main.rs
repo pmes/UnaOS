@@ -557,9 +557,9 @@ fn leg_times(l: &mut Leg) {
     l.is(b"folder", path1(SYS_FOLDER_MAKE, b"tmd"), 0);
     let f = open(b"tmd", FILE_O_READ);
     l.is(b"folder-set", set(f, &t, FILE_TIMES_LEN), both as i64).is(b"folder-is", path_stat(b"tmd").1.modified as i64, T as i64);
-    // Not this user's: the programs' folder.
-    let p = open(b"/apps/FILES.ELF", FILE_O_READ);
-    l.yes(b"apps", p >= 0).is(b"not-mine", set(p, &t, FILE_TIMES_LEN), EACCES);
+    // No program's: the machine's own settings, which the kernel alone writes.
+    let p = open(b"/settings", FILE_O_READ);
+    l.yes(b"settings", p >= 0).is(b"not-mine", set(p, &t, FILE_TIMES_LEN), EACCES);
     for h in [r, f, p] {
         close(h);
     }
