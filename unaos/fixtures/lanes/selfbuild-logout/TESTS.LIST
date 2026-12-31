@@ -1,0 +1,3 @@
+# `UNAOS_SELFBUILD_LIST=selfbuild-logout ./arroyo test-selfbuild 200` (LEDGER SR11051): the machine starts from a FAT stick, its root; a card with
+# a UnaFS volume, which is not the system's, is in the reader. Log Out must close it, and it must stay closed while nobody is signed in.
+logoutdisk @120

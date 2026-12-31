@@ -176,6 +176,46 @@ fn close_leg() -> (u64, bool, u64) {
     out
 }
 
+/// `tests logoutdisk` (LEDGER SR11051): a UnaFS disk that is not the system's is open to the person who is signed in. After Log Out nobody has it, not
+/// even by asking again, for three seconds; after the next sign-in it is there again. `old=` is the fault, made on purpose in the same Log Out.
+/// `:: SIGNOUTGAP: disk=<handle> old=<open|closed> now=<open|closed> later=<open|closed> back=<0|1> signed_in=<0|1> -> PASS|FAIL|NOT RUN ::`
+#[cfg(feature = "unafs")]
+pub fn logoutdisk_selftest() {
+    use crate::fs::sysdisk::gap;
+    let Some(h) = gap::read_then_open() else {
+        serial_println!(":: SIGNOUTGAP: disk=none -> NOT RUN :: reason=no-mounted-disk-that-is-not-the-system's ::");
+        return;
+    };
+    if !me() || !users::verify(ME, PW) || lock::active() || login::is_open() {
+        serial_println!(":: SIGNOUTGAP: disk={:?} -> SKIP reason=not-the-test-account ::", h);
+        return;
+    }
+    gap::ON.store(true, Release);
+    let _ = users::logout();
+    if !login::is_open() {
+        login::reopen_after_logout();
+    }
+    let up = wait(5000, login::is_open);
+    let mut later = false;
+    for _ in 0..30 {
+        later |= gap::read_then_open().is_some();
+        sleep_ms(100);
+    }
+    typed(ME);
+    typed(b"\t");
+    typed(PW);
+    typed(b"\n");
+    let signed = wait(30_000, || me() && !login::is_open());
+    let back = wait(10_000, || gap::read_then_open() == Some(h));
+    let (old, now) = gap::seen();
+    let w = |open: bool| if open { "open" } else { "closed" };
+    let pass = up && old && !now && !later && signed && back;
+    serial_println!(
+        ":: SIGNOUTGAP: disk={:?} old={} now={} later={} back={} signed_in={} -> {} ::",
+        h, w(old), w(now), w(later), back as u8, signed as u8, if pass { "PASS" } else { "FAIL" }
+    );
+}
+
 /// `tests compnodraw` (LEDGER SR11066): in an idle shell window every key's timing ends, soon: ten bursts of four keys that are drawn together, and ten
 /// Ctrl-Bs, which the line editor has no use for: they draw nothing and are counted apart.
 /// `:: COMPNODRAW: burst=10/10 empty=10/10 nodraw=<n> longest_ms=<n> -> PASS|FAIL ::`
@@ -242,8 +282,6 @@ pub fn selftest() {
 
     ok &= start();
     let t = took();
-    #[cfg(feature = "unafs")]
-    crate::fs::sysdisk::gap::ON.store(true, Release);
     let _ = users::logout();
     if !login::is_open() {
         login::reopen_after_logout();

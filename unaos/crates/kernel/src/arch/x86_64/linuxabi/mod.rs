@@ -320,6 +320,8 @@ pub fn register_selfbuild(f: fn(&'static str, fn())) {
     f("lockkeys", lockkeys::selftest);
     #[cfg(feature = "wc")]
     f("compnodraw", lockkeys::nodraw_selftest);
+    #[cfg(feature = "unafs")]
+    f("logoutdisk", lockkeys::logoutdisk_selftest);
     #[cfg(all(feature = "witness", feature = "wc", feature = "login"))]
     f("linuxecho", echowit::selftest);
     f("linuxexec", selfbuild7::exec_selftest);

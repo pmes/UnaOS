@@ -108,13 +108,13 @@ pub fn signed_in() {
 pub fn signed_out() -> bool {
     crate::fs::removable::settle();
     #[cfg(all(feature = "witness", any(target_arch = "aarch64", feature = "unafs")))]
-    let old = gap::old_order();
+    gap::old_order();
     // Closed first, then let go: a read between the two would open the disk again, and it stayed open (SR11051).
     OPEN.store(false, Ordering::Release);
     #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
     LEFT.store(!let_go(), Ordering::Release);
     #[cfg(all(feature = "witness", any(target_arch = "aarch64", feature = "unafs")))]
-    gap::said(old);
+    gap::closed();
     let whole = crate::fs::removable::unfinished() == 0;
     moved();
     whole
@@ -127,11 +127,7 @@ static LEFT: AtomicBool = AtomicBool::new(false);
 /// Let go of a mounted UnaFS disk that is not the system's. `false`: whoever holds the mount did not give it back in time.
 #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
 fn let_go() -> bool {
-    #[cfg(feature = "witness")]
-    let probed = gap::ON.load(Ordering::Acquire); // the probe's Log Out is that of a disk that is not the root
-    #[cfg(not(feature = "witness"))]
-    let probed = false;
-    if crate::fs::sysleaf::active() && !probed {
+    if crate::fs::sysleaf::active() {
         return true;
     }
     let t0 = crate::arch::ms();
@@ -160,40 +156,46 @@ pub fn service() {
 
 /// Is the disk behind `h` the system's?
 fn ours(h: BlockHandle) -> bool {
-    #[cfg(all(feature = "witness", any(target_arch = "aarch64", feature = "unafs")))]
-    if gap::ON.load(Ordering::Acquire) {
-        return false;
-    }
     of(h).is_some_and(chosen)
 }
 
-/// The probe of a Log Out (LEDGER SR11051), armed by `tests lockkeys`: for this one Log Out the mounted disk counts as one that is not
-/// the system's, and it is read once in the gap. By the old order (let go, then closed) that read opens it again.
-/// `:: SIGNOUTGAP: old=<open|closed> now=<open|closed> -> PASS|FAIL ::`
+/// The probe of a Log Out (LEDGER SR11051), armed by `tests logoutdisk`: a disk that is not the system's is mounted, and it is read once in the
+/// gap. By the old order (let go, then closed) that read opens it again. Nothing is pretended: on a machine whose only UnaFS disk is
+/// the system's there is nothing to close, and the test says NOT RUN.
 #[cfg(all(feature = "witness", any(target_arch = "aarch64", feature = "unafs")))]
 pub mod gap {
     use super::*;
     pub static ON: AtomicBool = AtomicBool::new(false);
+    static OLD: AtomicBool = AtomicBool::new(false);
+    static NOW: AtomicBool = AtomicBool::new(true);
 
-    fn read_then_open() -> bool {
+    /// The mounted disk, if it is not the system's.
+    pub fn foreign() -> Option<BlockHandle> {
+        crate::fs::unafs::live_generation().flatten().map(|(h, _)| h).filter(|h| !ours(*h))
+    }
+
+    /// Ask for the volume, as any reader does, and say what is open then.
+    pub fn read_then_open() -> Option<BlockHandle> {
         let _ = crate::fs::unafs::with_unafs_read(|fs| fs.resolve_path("/").is_ok());
-        !matches!(crate::fs::unafs::live_generation(), Some(None))
+        foreign()
     }
 
-    pub(super) fn old_order() -> bool {
-        ON.load(Ordering::Acquire) && {
-            crate::fs::unafs::force_remount();
-            read_then_open()
-        }
-    }
-
-    pub(super) fn said(old: bool) {
+    pub(super) fn old_order() {
         if ON.load(Ordering::Acquire) {
-            let now = read_then_open();
-            ON.store(false, Ordering::Release);
-            let w = |open: bool| if open { "open" } else { "closed" };
-            serial_println!(":: SIGNOUTGAP: old={} now={} -> {} ::", w(old), w(now), if old && !now { "PASS" } else { "FAIL" });
+            crate::fs::unafs::force_remount();
+            OLD.store(read_then_open().is_some(), Ordering::Release);
         }
+    }
+
+    pub(super) fn closed() {
+        if ON.swap(false, Ordering::AcqRel) {
+            NOW.store(read_then_open().is_some(), Ordering::Release);
+        }
+    }
+
+    /// Open in the gap by the old order, and by the order as it is.
+    pub fn seen() -> (bool, bool) {
+        (OLD.load(Ordering::Acquire), NOW.load(Ordering::Acquire))
     }
 }
 

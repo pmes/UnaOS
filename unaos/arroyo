@@ -10750,6 +10750,24 @@ test_selfhost() {
 # UNAOS_SELFBUILD_LIST=<folder of fixtures/lanes> (default selfbuild; selfbuild-kernel = rungs 8 to 11, SR10884). The rungs wanted are those the list names.
 # VERDICT: the wire line of each rung listed, read with awk. Fewer = TRUNCATED, never a pass; a rung that prints SKIP or FAIL, or an
 # `oom` probe (the kernel's own rung-6 verdict calls that PASS), is NOT-ALL-OK. rc 0 only when all PASS with no `oom`/`skip`.
+# The media of `tests logoutdisk` (SR11051): a FAT32 stick that is the root (no toolchain on it), and a card of 128 MiB with a UnaFS volume of its own.
+selfbuild_fat_card() {
+    local tgt="${WORKSPACE_DIR}/target" d
+    local card="${tgt}/unaos-x86-card.img" other="${tgt}/selfbuild-foreign.img" vol="${tgt}/selfbuild-foreign-vol.img"
+    rm -f "$card" "$other" "$vol"
+    truncate -s 384M "$card"; mkfs.vfat -F 32 -n UNAOS --offset=2048 "$card" 391168 >/dev/null || return 1
+    printf '\x80\xfe\xff\xff\x0c\xfe\xff\xff\x00\x08\x00\x00\x00\xf0\x0b\x00' | dd of="$card" bs=1 seek=446 conv=notrunc status=none
+    printf '\x55\xaa' | dd of="$card" bs=1 seek=510 conv=notrunc status=none
+    for d in "${tgt}/x86_64_esp" "${tgt}/x86_64_data"; do
+        ( cd "$d" && find . -mindepth 1 -maxdepth 1 ! -name LIB -exec mcopy -s -o -Q -i "${card}@@1M" {} :: \; ) || return 1
+    done
+    cargo run -q --manifest-path "${WORKSPACE_DIR}/../tools/unafs/Cargo.toml" -- init -p "$vol" -s 120 || return 1
+    truncate -s 128M "$other"; dd if="$vol" of="$other" bs=1M seek=1 conv=notrunc status=none; rm -f "$vol"
+    printf '\x00\xfe\xff\xff\xda\xfe\xff\xff\x00\x08\x00\x00\x00\xc0\x03\x00' | dd of="$other" bs=1 seek=446 conv=notrunc status=none
+    printf '\x55\xaa' | dd of="$other" bs=1 seek=510 conv=notrunc status=none
+    echo "   SELFBUILDLANE: a FAT root of 384 MiB and beside it a UnaFS card of 128 MiB"
+}
+
 test_selfbuild() {
     local secs="${1:-3600}" p code="" vars="" t0 t=0 qpid n list want
     list="${WORKSPACE_DIR}/fixtures/lanes/${UNAOS_SELFBUILD_LIST:-selfbuild}"
@@ -10764,6 +10782,7 @@ test_selfbuild() {
     if [ -z "${UNAOS_SELFBUILD_NOBUILD:-}" ]; then
         # esp_x86 lays the flight's TESTS.LIST last, over the carried one: this lane's list is the one its card must hold.
         bootlist_stage() { cp "$list/TESTS.LIST" "$1/TESTS.LIST" && echo "   SELFBUILDLANE: TESTS.LIST = ${list#${WORKSPACE_DIR}/} (${1#${WORKSPACE_DIR}/})"; }
+        ! awk '$1 == "logoutdisk" { f = 1 } END { exit !f }' "$list/TESTS.LIST" || esp_x86_unafs_card() { selfbuild_fat_card; }
         esp_x86   # never `esp_x86 || …`: that turns `set -e` off inside it, and a kernel that did not compile leaves a card with the old one
     fi
     [ -z "${UNAOS_SELFBUILD_BUILDONLY:-}" ] || return 0
@@ -10778,6 +10797,11 @@ test_selfbuild() {
         printf '\x00\xfe\xff\xff\x0c\xfe\xff\xff\x00\x08\x00\x00\x00\xf8\x02\x00' | dd of="$spare" bs=1 seek=446 conv=notrunc status=none
         printf '\x55\xaa' | dd of="$spare" bs=1 seek=510 conv=notrunc status=none
     fi
+    local boot=(-device ide-hd,drive=ssd,bootindex=0)
+    if awk '$1 == "logoutdisk" { f = 1 } END { exit !f }' "$list/TESTS.LIST"; then
+        what="a FAT stick, a UnaFS card in the reader"; boot=(-device usb-storage,bus=xhci.0,removable=on,drive=ssd,bootindex=0
+            -drive "if=none,id=foreign,format=raw,snapshot=on,file=${tgt}/selfbuild-foreign.img" -device sdhci-pci,id=sdhci -device sd-card,drive=foreign)
+    fi
     echo -e "${COLOR_CYAN}⚡ SELFBUILDLANE: ${card} as ${what}, mem=${mem} smp=${UNAOS_SMP:-6} nic=none, ${secs}s at most; serial -> ${log}${COLOR_RESET}"
     local port="${UNAOS_QMP_PORT:-4490}" tlog="${tgt}/selfbuild-typist.log"   # the desktop (and so BOOTLIST) waits for a sign-in: the first-user form is typed into this guest
     while lsof -iTCP:"$port" -sTCP:LISTEN >/dev/null 2>&1; do port=$((port + 1)); done
@@ -10787,8 +10811,8 @@ test_selfbuild() {
     t0=$(date +%s)
     qemu-system-x86_64 -machine "${UNAOS_QEMU_MACHINE:-pc-q35-10.0}" -m "$mem" -smp "${UNAOS_SMP:-6}" -cpu "${UNAOS_CPU:-qemu64,+x2apic}" \
         ${UNAOS_SELFBUILD_KVM:+-enable-kvm} ${UNAOS_SELFBUILD_PREALLOC:+-mem-prealloc} -drive "if=pflash,unit=0,format=raw,readonly=on,file=${code}" -drive "if=pflash,unit=1,format=raw,file=${vcopy}" \
-        -drive "if=none,id=ssd,format=raw,snapshot=on,file=${card}" -device ide-hd,drive=ssd,bootindex=0 \
-        -device isa-debug-exit,iobase=0xf4,iosize=0x04 -device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0 ${spare:+-drive "if=none,id=moves,format=raw,snapshot=on,file=${spare}" -device usb-storage,bus=xhci.0,removable=on,drive=moves} -nic none -qmp "tcp:127.0.0.1:${port},server,nowait" \
+        -drive "if=none,id=ssd,format=raw,snapshot=on,file=${card}" \
+        -device isa-debug-exit,iobase=0xf4,iosize=0x04 -device qemu-xhci,id=xhci "${boot[@]}" -device usb-kbd,bus=xhci.0 ${spare:+-drive "if=none,id=moves,format=raw,snapshot=on,file=${spare}" -device usb-storage,bus=xhci.0,removable=on,drive=moves} -nic none -qmp "tcp:127.0.0.1:${port},server,nowait" \
         -display none -serial "file:${log}" > "${tgt}/selfbuild-qemu.out" 2>&1 &
     qpid=$!
     while [ "$t" -lt "$secs" ] && kill -0 "$qpid" 2>/dev/null; do

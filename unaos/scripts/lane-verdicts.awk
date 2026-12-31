@@ -2,7 +2,7 @@
 # A test of the list is judged by the verdict lines that carry its OWN name (`:: LOCKKEYS: ... -> PASS ::`), as many as the list asks for. Every
 # other verdict line of the boot (the minute's INPUTSTALL, a program a test ended by signing out: LINUXABI) is counted under its own name in
 # `beside=`, never under the test that happened to run. The rungs (selfbuild<n>) are judged by the caller. Exit 1 unless every test passed.
-function names(t) { return t == "linuxhistory" ? "LINUXHIST" : t == "linuxexec" ? "LINUXEXEC LINUXVFORK" : t == "selfbuildhog" ? "BUILDHOG" : toupper(t) }
+function names(t) { return t == "linuxhistory" ? "LINUXHIST" : t == "linuxexec" ? "LINUXEXEC LINUXVFORK" : t == "selfbuildhog" ? "BUILDHOG" : t == "logoutdisk" ? "SIGNOUTGAP" : toupper(t) }
 function add(s, x) { return s (s == "" ? "" : " ") x }
 NR == FNR { if ($1 !~ /^#/ && $1 != "") { if (!($1 in want)) order[++k] = $1; want[$1]++ } next }
 { gsub(/\033\[[0-9;]*m/, "") }
