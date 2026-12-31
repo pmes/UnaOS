@@ -97,26 +97,52 @@ pub fn heap_out() -> usize { OUT.load(Relaxed) }
 
 // ---- the kernel around the files ----
 pub mod sync {
-    /// A lock that is taken already is a core that spins for ever: said at once.
-    pub struct Mutex<T: ?Sized>(std::sync::Mutex<T>);
-    pub struct MutexGuard<'a, T: ?Sized, R = crate::Spin>(std::sync::MutexGuard<'a, T>, core::marker::PhantomData<R>);
+    use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering::*};
+    /// A lock that is taken already is a core that spins for ever: said at once. Who has it is written down, as in the kernel ([`release_task`]).
+    pub struct Mutex<T: ?Sized> { taken: AtomicU64, v: core::cell::UnsafeCell<T> }
+    pub struct MutexGuard<'a, T: ?Sized, R = crate::Spin>(&'a Mutex<T>, core::marker::PhantomData<R>);
+    // SAFETY: as any lock: what is in it is reached by the one that has it.
+    unsafe impl<T: ?Sized + Send> Sync for Mutex<T> {}
+    unsafe impl<T: ?Sized + Send> Send for Mutex<T> {}
+    const NOBODY: u64 = 0;
+    fn me() -> u64 { crate::arch::sched::current_id().map_or(1, |t| t + 2) }
+    /// The locks that are held, by the place of their `taken`.
+    static HELD: [AtomicUsize; 64] = [const { AtomicUsize::new(0) }; 64];
+    fn note(a: usize, from: usize, to: usize) { assert!(HELD.iter().any(|h| h.compare_exchange(from, to, SeqCst, SeqCst).is_ok()), "{a:#x}: {from:#x} is not there") }
+    /// The task died in the kernel: every lock it held is free. The kernel's (`sync.rs`) says so by the address too. How many there were.
+    pub fn release_task(tid: u64) -> usize {
+        HELD.iter().filter(|h| {
+            let a = h.load(SeqCst);
+            // SAFETY: a lock that is written down is held, and outlives that: a test frees no record with a lock taken.
+            a != 0 && unsafe { (*(a as *const AtomicU64)).compare_exchange(tid + 2, NOBODY, SeqCst, SeqCst) }.is_ok() && { h.store(0, SeqCst); true }
+        }).count()
+    }
     impl<T> Mutex<T> {
-        pub const fn new(v: T) -> Self { Mutex(std::sync::Mutex::new(v)) }
+        pub const fn new(v: T) -> Self { Mutex { taken: AtomicU64::new(NOBODY), v: core::cell::UnsafeCell::new(v) } }
         pub fn lock(&self) -> MutexGuard<'_, T> { self.try_lock().expect("lock taken: a spin on this core") }
-        pub fn try_lock(&self) -> Option<MutexGuard<'_, T>> { super::between(self as *const _ as usize); self.0.try_lock().ok().map(|g| MutexGuard(g, core::marker::PhantomData)) }
-        pub fn get_mut(&mut self) -> &mut T { self.0.get_mut().unwrap() }
+        pub fn try_lock(&self) -> Option<MutexGuard<'_, T>> { 
+            super::between(self as *const _ as usize);
+            self.taken.compare_exchange(NOBODY, me(), SeqCst, SeqCst).ok()?;
+            note(0, 0, &self.taken as *const _ as usize);
+            Some(MutexGuard(self, core::marker::PhantomData))
+        }
+        pub fn get_mut(&mut self) -> &mut T { self.v.get_mut() }
         pub fn called(&self, _: &'static &'static str) {}
     }
-    impl<T: ?Sized, R> core::ops::Deref for MutexGuard<'_, T, R> { type Target = T; fn deref(&self) -> &T { &self.0 } }
-    impl<T: ?Sized, R> core::ops::DerefMut for MutexGuard<'_, T, R> { fn deref_mut(&mut self) -> &mut T { &mut self.0 } }
+    impl<T: ?Sized, R> core::ops::Deref for MutexGuard<'_, T, R> { type Target = T; fn deref(&self) -> &T { unsafe { &*self.0.v.get() } } }
+    impl<T: ?Sized, R> core::ops::DerefMut for MutexGuard<'_, T, R> { fn deref_mut(&mut self) -> &mut T { unsafe { &mut *self.0.v.get() } } }
+    impl<T: ?Sized, R> Drop for MutexGuard<'_, T, R> { fn drop(&mut self) { let a = &self.0.taken as *const _ as usize; note(a, a, 0); self.0.taken.store(NOBODY, SeqCst) } }
 }
 /// Another task of this core runs just before a lock is asked for: `AT` = the places of the locks that count, `SKIP` = so many of them pass first.
 pub static AT: std::sync::Mutex<Option<([(usize, usize); 2], usize, fn())>> = std::sync::Mutex::new(None);
+/// Set: only where interrupts are open, as on one core.
+pub static ONLY_OPEN: AtomicBool = AtomicBool::new(false);
 fn between(a: usize) {
     let f = {
         let mut g = AT.lock().unwrap();
         let Some((r, skip, f)) = &mut *g else { return };
         if !r.iter().any(|(lo, hi)| (*lo..*hi).contains(&a)) { return }
+        if ONLY_OPEN.load(SeqCst) && MASKED.load(SeqCst) > 0 { return }
         if *skip > 0 { *skip -= 1; return }
         let f = *f;
         *g = None;
@@ -196,6 +222,8 @@ pub mod fs {
         /// The other tasks of the core may run here: what is measured is the core's time between two of these ([`longest`]).
         pub fn breathe() {
             use core::sync::atomic::Ordering::*;
+            let h = REST.lock().unwrap().take();
+            if let Some(f) = h { f() }
             let (n, t) = (BREATHS.fetch_add(1, Relaxed) + 1, cpu_ns());
             LONGEST.fetch_max(t - LAST.swap(t, Relaxed), Relaxed);
             if n == END_AT.load(Relaxed) && let Some(t) = crate::arch::sched::current() {
@@ -209,6 +237,8 @@ pub mod fs {
             if let Some(f) = h { f() }
             crate::arch::sched::current_kill_armed()
         }
+        /// What another task does at the next rest of any kind.
+        pub static REST: std::sync::Mutex<Option<fn()>> = std::sync::Mutex::new(None);
         /// What another task does at the next `pause`.
         pub static HOOK: std::sync::Mutex<Option<fn()>> = std::sync::Mutex::new(None);
         pub static BREATHS: super::super::AtomicU64 = super::super::AtomicU64::new(0);

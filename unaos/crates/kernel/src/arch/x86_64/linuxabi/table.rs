@@ -60,7 +60,7 @@ pub struct ProcInfo {
     /// The program file it runs, readable without its lock.
     pub name: crate::sync::Mutex<super::memcard::Name>,
     /// A sweep is at it ([`alone`](Self::alone)).
-    swept: AtomicBool,
+    swept: crate::sync::Mutex<()>,
     /// What it is charged with.
     pub books: Arc<super::space::Books>,
     /// SR10809: `arch::ms` when it was ended because the machine's memory was full, 0 = not ([`super::oom`]).
@@ -199,22 +199,16 @@ impl ProcInfo {
     /// kernel, which the timer interrupts anywhere, and a call's sweep may run then: both had looked, and both gave back, the second what was the next
     /// program's by then. And one that finds the record's lock taken in here knows that no sweep has it (SR11137).
     ///
-    /// Who sweeps comes to the end of it: the task is kept, or, when the heap has no place for that, nothing interrupts it, and it does not rest.
+    /// Who sweeps comes to the end of it, for its task is kept. One that cannot be kept does not sweep, and the next one does: what is half given back
+    /// is lost, and with interrupts masked it would be seconds (SR11151). One that dies in the kernel all the same, of an overflown stack, had this as a
+    /// lock, and that is taken back with its others (`sync::release_task`).
     pub fn alone<R>(&self, f: impl FnOnce() -> R) -> Option<R> {
         let _kept = crate::fs::diskwait::kept();
-        let sweep = || {
-            if self.swept.swap(true, Ordering::AcqRel) {
-                return None;
-            }
-            let r = f();
-            self.swept.store(false, Ordering::Release);
-            Some(r)
-        };
-        if crate::arch::sched::current_id().is_some_and(crate::drivers::block::park_keeps) {
-            sweep()
-        } else {
-            x86_64::instructions::interrupts::without_interrupts(sweep)
+        if !crate::arch::sched::current_id().is_none_or(crate::drivers::block::park_keeps) {
+            return None;
         }
+        let _one = self.swept.try_lock()?;
+        Some(f())
     }
 
     /// Its memory goes back, and first everything that is found by the address of its top page table: that address is the next
@@ -748,7 +742,7 @@ pub fn make_info(
         reaped: AtomicBool::new(false),
         orphan: AtomicBool::new(false),
         freed: AtomicBool::new(false),
-        swept: AtomicBool::new(false),
+        swept: crate::sync::Mutex::new(()),
         tasks: crate::sync::Mutex::new(tasks),
         ending: AtomicU64::new(0),
         kill,
@@ -842,6 +836,76 @@ pub fn gc() {
         };
         procs.change(0, keep);
     });
+}
+
+/// The end of a run, whose tasks have been asked to end and waited for: whoever is gone gives its memory back, and its changed mapped pages go home; that
+/// is the last chance. What did not get home is for the caller to tell.
+pub fn last_sweep() -> super::vm::Home {
+    let mut lost = super::vm::Home::default();
+    // The last made first: one that runs in another's memory was made after that one, which has it back then (SR11048).
+    let all = snapshot();
+    for i in all.iter().rev() {
+        if !i.freed.load(Ordering::Acquire) {
+            if i.may_be_freed() {
+                // LNXZEROPAGE (SR10336): a task ended while it slept for the disk may have died holding this: leak, never spin
+                let swept = i.alone(|| {
+                    if i.freed.load(Ordering::Acquire) {
+                        return;
+                    }
+                    if let Some(mut lp) = i.lp.try_lock() {
+                        lost.join(lp.asp.writeback(0, CANON_MAX, Some(&mut crate::fs::diskwait::Wait::new()))); // the last chance: bounded, then said
+                        i.give_back(&mut lp); // under its lock: `write_home` takes nothing from it any more
+                    } else {
+                        i.give_loan_back();
+                        serial_println!("[linuxabi] pid={} ended holding its own lock: its memory is not given back", i.pid);
+                    }
+                });
+                if swept.is_none() {
+                    left_add(i, crate::arch::ms()); // another sweep is at it, and may go away when the disk is busy (SR11151)
+                }
+            } else {
+                left_add(i, crate::arch::ms()); // leak the space rather than free tables a still-live task may be running on; its files go when its call returns (`settle_left`)
+            }
+            i.forget_address(); // also of one that is left where it is
+        }
+    }
+    lost
+}
+
+/// F57 (LEDGER SR10509): the changed pages of the mapped files of `closing`'s ended processes go to their files HERE, while the
+/// session and its disks still stand; the run's own loop, which would write them, may come after the Log Out. A busy disk, or a
+/// process still leaving, is waited for within one bound. What did not get home is told (`Home::tell`).
+pub fn write_home(closing: &str, most_ms: u64) {
+    let deadline = crate::arch::ticks() + most_ms;
+    let mut lost = super::vm::Home::default();
+    for i in snapshot().iter().filter(|i| i.owner == closing) {
+        loop {
+            let now = crate::arch::ticks();
+            if i.freed.load(Ordering::Acquire) {
+                break; // its run wrote them, and said what was lost
+            }
+            if i.gone() {
+                // As a sweep: the run's end takes a lock that it finds taken for a dead task's (SR11151).
+                let home = i.alone(|| {
+                    if i.freed.load(Ordering::Acquire) {
+                        return None;
+                    }
+                    let h = i.lp.try_lock()?.asp.writeback(0, CANON_MAX, None);
+                    (!h.is_busy() || now >= deadline).then_some(h)
+                });
+                if let Some(h) = home.flatten() {
+                    lost.join(h);
+                    break;
+                }
+            }
+            if now >= deadline {
+                serial_println!("[linuxabi] pid={} still leaving at log out: its mapped files are not written yet", i.pid);
+                break; // its run writes them when it ends, and tells
+            }
+            crate::arch::sched::yield_now();
+        }
+    }
+    lost.tell(closing);
 }
 
 /// Ring-3 fault (called from `record_ring3_kill` via `note_fault`): the current process is a SIGSEGV zombie.

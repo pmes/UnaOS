@@ -433,38 +433,4 @@ tests! {
             assert!(n > 3);
         }
     }
-    /// Ctrl-C asks the task of the `linux` verb to end. It is kept to the end of the run, but not when the kernel's heap had no place for that: then it
-    /// may be ended at any tick, and a program it was sweeping would stay half given back. So it sweeps with interrupts masked.
-    v15_who_can_be_ended_does_not_sweep_open {
-        boot(1024);
-        static OPEN: AtomicU64 = AtomicU64::new(0);
-        static SEEN: AtomicU64 = AtomicU64::new(0);
-        fn look() {
-            SEEN.fetch_add(1, SeqCst);
-            OPEN.fetch_add((MASKED.load(SeqCst) == 0) as u64, SeqCst);
-        }
-        let verb = new("verb"); // whoever the task is that sweeps
-        for keeps in [true, false] {
-            crate::drivers::block::KEEPS.store(keeps, SeqCst);
-            OPEN.store(0, SeqCst);
-            for left in [false, true] {
-                let p = new("p");
-                p.end(None);
-                sched::tick();
-                if left {
-                    proc::left_add(&p, 0);
-                    l::proc::reset_session();
-                }
-                let b = Arc::as_ptr(&p.lp) as usize;
-                *AT.lock().unwrap() = Some(([(b, b + 8), (b, b)], 0, look));
-                as_task(&verb, || if left { proc::left_settle(); } else { proc::gc() });
-                assert!(AT.lock().unwrap().take().is_none(), "left={left}: nobody took its lock");
-                assert!(p.freed.load(SeqCst), "left={left}");
-            }
-            println!("   keeps={keeps}: open at {} of the looks", OPEN.load(SeqCst));
-            assert_eq!(OPEN.load(SeqCst), if keeps { 2 } else { 0 }, "keeps={keeps}: it can be ended in the middle, or masks without need");
-        }
-        crate::drivers::block::KEEPS.store(true, SeqCst);
-        assert_eq!(SEEN.load(SeqCst), 4);
-    }
 }

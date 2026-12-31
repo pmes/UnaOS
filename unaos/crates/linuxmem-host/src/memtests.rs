@@ -180,6 +180,8 @@ mod vforktests;
 mod manytests;
 #[path = "refusetests.rs"]
 mod refusetests;
+#[path = "sweeptests.rs"]
+mod sweeptests;
 #[path = "looptests.rs"]
 mod looptests;
 

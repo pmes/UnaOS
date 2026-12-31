@@ -366,30 +366,23 @@ impl Report {
     }
 }
 
-/// The task that runs a program may be ended itself: Ctrl-C in the shell's window asks it to. It is then not dropped where it stands, with the
-/// programs running on and nobody to end them: it sees that it is asked, ends the run as for any Ctrl-C, and goes after that (SR11023).
-struct Whole(Option<crate::fs::diskwait::Kept>);
-
-impl Whole {
-    /// Again: what this holds is also the clock of a wait for a busy disk, and a run is longer than that. Masked: it is never without.
-    fn renew(&mut self) {
-        x86_64::instructions::interrupts::without_interrupts(|| {
-            self.0 = None;
-            self.0 = Some(crate::fs::diskwait::kept());
-        });
-    }
-}
-
 /// Load `path` as a static Linux ELF and run its session to completion (or `deadline_ms`). `interactive` pumps the keyboard into
 /// the session's stdin; `out` receives each completed line of the session's stdout/stderr.
 pub fn run_path(path: &str, argv: &[&str], deadline_ms: u64, interactive: bool, out: &mut dyn FnMut(&str)) -> Result<Report, String> {
     if ACTIVE.swap(true, Ordering::AcqRel) {
         return Err(String::from("another Linux program is running (one session at a time)"));
     }
-    let mut whole = Whole(None);
-    whole.renew();
+    // The task that runs a program may be ended itself: Ctrl-C in the shell's window asks it to. It is then not dropped where it stands, with the
+    // programs running on and nobody to end them: it sees that it is asked, ends the run as for any Ctrl-C, and goes after that (SR11023). When the
+    // heap has no place for that, no run begins (SR11151).
+    let whole = crate::fs::diskwait::kept();
+    if !crate::arch::sched::current_id().is_some_and(crate::drivers::block::park_keeps) {
+        ACTIVE.store(false, Ordering::Release);
+        return Err(String::from(NO_ROOM));
+    }
     settle_left(); // F75 (SR10530): a lock of a program that is gone is free before this one asks
-    let r = run_inner(path, argv, deadline_ms, interactive, out, &mut whole);
+    let r = run_inner(path, argv, deadline_ms, interactive, out);
+    drop(whole);
     ACTIVE.store(false, Ordering::Release);
     r
 }
@@ -433,7 +426,7 @@ fn pump_keys(edit: &mut String, pend: &mut String, out: &mut dyn FnMut(&str)) ->
     false
 }
 
-fn run_inner(path: &str, argv: &[&str], deadline_ms: u64, interactive: bool, out: &mut dyn FnMut(&str), whole: &mut Whole) -> Result<Report, String> {
+fn run_inner(path: &str, argv: &[&str], deadline_ms: u64, interactive: bool, out: &mut dyn FnMut(&str)) -> Result<Report, String> {
     let dynfull = crate::shell::vfs_path(path); // SELFBUILD6: a PT_INTERP program goes through the loader (ldso.rs)
     let principal = sys::who(); // F57 (SR10509): and none starts while the Log Out ends them
     if session_closed(&principal) {
@@ -566,7 +559,7 @@ fn run_inner(path: &str, argv: &[&str], deadline_ms: u64, interactive: bool, out
     let mut ctrl_c = false;
     let mut hinted = false;
     while root.is_live() && crate::arch::ticks() < deadline && !ctrl_c && !proc::is_left(&root) {
-        whole.renew();
+        crate::drivers::block::park_renew(); // what keeps this task is also the clock of a wait for a busy disk, and a run is longer than that
         proc::gc();
         drain_out(&mut pend, out, false);
         ctrl_c = memcard::look() || crate::arch::sched::current_kill_armed();
@@ -614,31 +607,7 @@ fn run_inner(path: &str, argv: &[&str], deadline_ms: u64, interactive: bool, out
     let (forks, child_ok) = (proc::FORKS.load(Ordering::Acquire), proc::CHILD_EXIT_OK.load(Ordering::Acquire));
     let nsys = NSYS.load(Ordering::Acquire);
     let enosys = ENOSYS_LIST.lock().clone();
-    let mut lost = vm::Home::default();
-    // The last made first: one that runs in another's memory was made after that one, which has it back then (SR11048).
-    let all = proc::snapshot();
-    for i in all.iter().rev() {
-        if !i.freed.load(Ordering::Acquire) {
-            if i.may_be_freed() {
-                // LNXZEROPAGE (SR10336): a task ended while it slept for the disk may have died holding this: leak, never spin
-                i.alone(|| {
-                    if i.freed.load(Ordering::Acquire) {
-                        return;
-                    }
-                    if let Some(mut lp) = i.lp.try_lock() {
-                        lost.join(lp.asp.writeback(0, CANON_MAX, Some(&mut crate::fs::diskwait::Wait::new()))); // the last chance: bounded, then said
-                        i.give_back(&mut lp); // under its lock: `write_home` takes nothing from it any more
-                    } else {
-                        i.give_loan_back();
-                        serial_println!("[linuxabi] pid={} ended holding its own lock: its memory is not given back", i.pid);
-                    }
-                });
-            } else {
-                proc::left_add(i, crate::arch::ms()); // leak the space rather than free tables a still-live task may be running on; its files go when its call returns (`settle_left`)
-            }
-            i.forget_address(); // also of one that is left where it is
-        }
-    }
+    let lost = proc::last_sweep();
     lost.tell(&root.owner);
     proc::reset_session();
     crate::fs::openobj::reap(); // PATHAUTH3 R2.5 (SR10269): the session's pins are gone; so are its orphans
@@ -943,7 +912,7 @@ pub fn end_for(closing: &str) -> (usize, usize) {
             i.end(None);
         }
         if left == 0 {
-            write_home(closing);
+            proc::write_home(closing, END_BOUND_MS);
             return (asked.len(), 0);
         }
         if crate::arch::ticks() >= deadline {
@@ -951,45 +920,11 @@ pub fn end_for(closing: &str) -> (usize, usize) {
                 proc::left_add(i, t0);
             }
             serial_println!("[linuxabi] session-end principal={} asked={} left={} reason=bound ms={} (killed: each ends with the call it is in)", closing, asked.len(), left, END_BOUND_MS);
-            write_home(closing);
+            proc::write_home(closing, END_BOUND_MS);
             return (asked.len(), left);
         }
         crate::arch::sched::yield_now();
     }
-}
-
-/// F57 (LEDGER SR10509): the changed pages of the mapped files of `closing`'s ended processes go to their files HERE, while the
-/// session and its disks still stand; the run's own loop, which would write them, may come after the Log Out. A busy disk, or a
-/// process still leaving, is waited for within one bound. What did not get home is told (`Home::tell`).
-fn write_home(closing: &str) {
-    let deadline = crate::arch::ticks() + END_BOUND_MS;
-    let mut lost = vm::Home::default();
-    for i in proc::snapshot().iter().filter(|i| i.owner == closing) {
-        loop {
-            let now = crate::arch::ticks();
-            if i.freed.load(Ordering::Acquire) {
-                break; // its run wrote them, and said what was lost
-            }
-            if i.gone() {
-                if let Some(lp) = i.lp.try_lock() {
-                    if i.freed.load(Ordering::Acquire) {
-                        break;
-                    }
-                    let h = lp.asp.writeback(0, CANON_MAX, None);
-                    if !h.is_busy() || now >= deadline {
-                        lost.join(h);
-                        break;
-                    }
-                }
-            }
-            if now >= deadline {
-                serial_println!("[linuxabi] pid={} still leaving at log out: its mapped files are not written yet", i.pid);
-                break; // its run writes them when it ends, and tells
-            }
-            crate::arch::sched::yield_now();
-        }
-    }
-    lost.tell(closing);
 }
 
 /// How long `end_for` waits for the closing principal's processes to go.
