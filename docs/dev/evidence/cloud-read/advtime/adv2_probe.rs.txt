@@ -210,14 +210,18 @@ fn e03_the_named_remainder_and_its_neighbours() {
     fs.write_data(src, 0, b"1").unwrap();
     let out = fs.create_file(r, "out".into()).unwrap();
     let tmp = fs.create_file(r, "tmp".into()).unwrap();
-    // room for the times, not for the times and a ring stored apart (56 bytes)
-    fs.write_data(tmp, 0, b"0").unwrap();
-    nearly(&mut fs, tmp);
-    for l in (1..=250).rev() {
-        let mut j = fs.read_inode(tmp).unwrap();
-        j.attributes.insert("last".into(), A::String("x".repeat(l)));
-        if j.ns_fits(j.meta_bytes().len(), true).unwrap() { fs.set_attribute(tmp, "last".into(), A::String("x".repeat(l))).unwrap(); break; }
+    // a new file, written once: room for the times, but not for them and a ring stored apart (56 bytes)
+    let total = |j: &Inode| { let mut j = j.clone(); j.chunks = vec![unafs::Extent { logical_offset: 0, physical_block: 9, length: 4 }]; unafs::codec::encoded_len(&j) + j.meta_bytes().len() };
+    let mut n = 0;
+    loop {
+        let j = fs.read_inode(tmp).unwrap();
+        let left = 4040 - total(&j);
+        if left < 40 { break; }
+        let l = (left - 30).min(200);
+        fs.set_attribute(tmp, format!("f{n:03}"), A::String("x".repeat(l))).unwrap();
+        n += 1;
     }
+    println!("e03b tmp: record and meta trailer {} B with its piece", total(&fs.read_inode(tmp).unwrap()));
     set(10 * S1 + 500_000_000);
     fs.write_data(out, 0, b"built").unwrap();
     set(10 * S1 + 900_000_000);
