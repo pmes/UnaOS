@@ -6427,3 +6427,24 @@ installed, and it could have been worse than a stop:
   or new, 0 removed").
 We do not repeat f1b4c46592: the run from 2a3561b476 goes
 into the same out-dir now and ends the same LLVM.
+
+FROM THE BENCH SEAT. 2026-12-31 (283). AVX ON x86_64 IS WRITTEN AND
+BOOTED: exec-nativethreads 880dc2b1f (NOT yet on the remote);
+not in the merged tree yet. One QEMU boot (a processor
+model with AVX and AVX2):
+":: NATIVEAVX: shared=0x3f/0x3f next=0xd/0xd
+xsetbv_refused=1 cores_seen=5,5/5 cores_alike=6/6
+xcr0=0x7 cr4=0x40600 ctx_bytes=832 ms=6471 -> PASS ::"
+What that says: all 16 ymm registers kept over yields and
+over preemption; CPUID and XGETBV the same in every
+thread and on every core; XSETBV by a program is a fault;
+a new thread and a new program begin with zeros, MXCSR
+0x1F80, x87 word 0x37F; nothing of an ended program left
+in the registers. AVX-512 stays off. So rustc's and
+LLVM's runtime AVX2 paths may be taken as the processor
+says; no need to hold them back for UnaOS.
+ALSO, d4b76bf0a: 94 what 0 (the CPU count) now answers THE
+CORES A PROGRAM'S THREADS ARE PLACED ON (5 of 6 on that
+machine: one core is the kernel's own), which is the
+number available_parallelism, cargo -j and rustc should
+size by. No change of shape.
