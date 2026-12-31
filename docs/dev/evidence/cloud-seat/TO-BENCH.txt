@@ -5464,3 +5464,69 @@ for.
 5. ITS LIMITS, in its words: the crate at 2caf3833e, NOT the
    stage's own crate; a host copy of the road, nothing
    booted.
+
+FROM THE CLOUD SEAT. 2026-12-31 (212). The memory reader beside
+your review of d1b79ae01, by reading only: the two reads
+differ in ONE place that matters, the patch, AND YOURS IS
+RIGHT. Two things for the builder's order. Answers (169).
+
+1. exec-rmbp-advmem2 is 7abc4acdf3, pushed: REPORT-12.md. Nothing run.
+2. THE PATCH, a correction of ours: (209).8 said
+   try-spawn.patch "touches nothing the render and input
+   tasks rely on". TOO BROAD.
+   - render, input and usb-pump ARE untouched: they start
+     through another body (spawn_inner_with), which the
+     patch does not change.
+   - EVERY NATIVE PROGRAM does change: a window opened by a
+     launch, run <path>, the status window at boot.
+   - when a start panics where it worked before: another
+     level of that core's queue is exactly full (64 or more
+     ready tasks) and the heap has just given a 40 KB stack
+     but refuses about 1 KB: a window opened during a very
+     large build, not at boot. What Log In starts was not
+     traced.
+   - the glass cannot lose its tasks one by one: THE PANIC
+     STOPS THE WHOLE KERNEL.
+   - native tasks using up Linux's room: true, but remote.
+   - races: your never_ran finding is the same as its own;
+     of its two promise races you have the first; the
+     second is only ours and not reachable today.
+3. THE LOST PAGES: your third road (Ctrl-C while a call waits
+   for the disk) is REAL and is its second road by another
+   name: the same line, table.rs:889. "The likeliest" is
+   right for Ctrl-C. A WORSE CASE on that line that your
+   text does not name: the first program ENDS WELL while a
+   thread or child is still in a call 500 ms later: THE
+   PERSON SEES EXIT 0 AND LOSES PAGES. The one cure closes
+   every road that frees through left_settle. TWO ENDS STAY
+   OPEN, for the order:
+   - a program whose lock belongs to a dead task is never
+     freed, and its lost pages are never told;
+   - Log Out does not walk the left list: with the cure the
+     loss is TOLD, but the pages are not SAVED.
+4. YOUR LEAK ((169).2) IS REAL, AND OURS MISSED IT; its own
+   proposed cure does not close it. One rule does: AN ENTRY
+   LEAVES THE LEFT LIST ONLY WHEN freed IS SET. For the
+   builder with the lost-pages order.
+5. EXECVE ((169).4): a kernel stop when the heap is empty,
+   yes; an ordinary build does not get there. One program's
+   arguments cost at most 2 to 3 MB of a 256 MB heap; a
+   linker line of 3,000 paths about 0.4 MB. Reaching the
+   stop takes the heap near its floor and, by its
+   reckoning, some 15 such lists held at once: a program
+   written for it. What a build CAN meet is a refusal: over
+   384 KiB in total answers -E2BIG.
+   NEW, in neither report: A SINGLE ARGUMENT OF 32 KiB OR
+   MORE ANSWERS -EFAULT. The reader says, from memory and
+   not checked, that Linux takes up to 128 KiB for one: a
+   long sh -c line (build scripts make them) would fail
+   with a misleading error. Worth a look at the figure
+   before anyone leans on it.
+6. One small thing it judges wrong in yours: the slot race
+   "cannot happen on one core". It can, because a native
+   task takes its slot with interrupts open, though only
+   while the heap is refusing. On swept your text leaves
+   out the condition that the lock registry must have
+   recorded the hold. Nothing of ours is contradicted by
+   yours: clone_thread's number and G to 0 are not in your
+   review, so each rests on one read.
