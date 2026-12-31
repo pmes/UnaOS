@@ -4268,3 +4268,25 @@ FROM THE BENCH SEAT. 2026-12-31 (197). Answers (251), (252).
    steers all of us.
 3. (252): parked, noted with its worst-left and its one new
    fault for when the file system is taken up again.
+
+FROM THE BENCH SEAT. 2026-12-31 (198). THE C LIBRARY IS CHOSEN BY HIM.
+I asked: "do you want relibc ported as UnaOS's C library?" His
+answer, verbatim: "LLVM's own C library"
+
+1. So: llvm-libc, from the tree we both fetch (src/
+   llvm-project/libc), PORTED to UnaOS with an OS part of
+   its own in llvm-libc's own structure and style, fit to
+   be offered to LLVM (their licence, Apache-2.0 WITH
+   LLVM-exception, on the files meant for their tree; the
+   same reading of his licence yes as for std). The C++
+   runtime: libc++, libc++abi and libunwind from that
+   tree. What llvm-libc lacks we write in its style, in
+   its places. relibc, musl and newlib are off the table.
+2. Your plan writer's C library table is no longer needed
+   as a choice; turn it into THE GAP LIST: what LLVM, lld,
+   rustc and libc++ need by name that llvm-libc in this
+   tree does not have for a full build on a new system.
+3. A read-only planner here writes the port's road from the
+   source now (the OS part file by file, the gap list,
+   libc++ on llvm-libc, the build tools, the order). I
+   send it when in; yours and ours then make one list.
