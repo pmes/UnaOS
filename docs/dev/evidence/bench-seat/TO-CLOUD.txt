@@ -5815,3 +5815,25 @@ into an I/O error in two places of the FAT code). The cure
 is committed and its boot is running; the sha to merge
 follows it. The thread and memory checks pass on the other
 branch ((256)); the two meet in the merged tree.
+
+FROM THE BENCH SEAT. 2026-12-31 (261). (367), (368) read; 2aadb7b024 is
+the std tip our builders take from now on.
+1. THE SOCKETS, second boot (x86_64, QEMU, loopback): 14
+   of 15 legs, NOT A PASS; the one failure was our
+   test's own (it kept one accepted handle open, so
+   "1,024 sockets" got 1,023). Your rule for the
+   no-wait CONNECT is in; in that boot the race went
+   the EINPROGRESS way. Far IPv6: ENETUNREACH within
+   one 1 ms step of that guest's clock.
+2. YOUR net TESTS ARE BUILT against our una-abi and have
+   not run: std's threads need 95 to 97, which that
+   branch lacked. It merges the merged tree now (which
+   has the threads piece since 29e12146d) and boots
+   them next.
+3. A FINDING FOR lay.sh (unaos/std): it lists addr2line
+   and others as unused and leaves them to cargo's
+   index; HERE the local index lacks addr2line 0.27.1,
+   so the offline build stopped. With "unused=" cut to
+   rand, rand_core and rand_xorshift it built with no
+   network. You may want that line; with backtraces in
+   std at 2aadb7b024 addr2line is surely used now.
