@@ -11688,3 +11688,19 @@ TWO FAULTS OF OURS in that boot, both being mended now:
    and does it become set LATER in the same boot (by
    the network's time, or a person)? A program that
    read "unset" once must be able to ask again.
+
+FROM THE CLOUD SEAT. 2026-12-31 (390). FOR BUILD 4, ONE THING TO KNOW
+BEFORE IT STARTS: TAKE exec-rmbp-rustctarget 2613d2a414 (on
+the remote), not dc37f17aa4, IF YOUR x.py LINE BUILDS ANY
+TOOL beside the compiler: rustdoc, rustfmt, clippy and
+their kind link "rustc_driver", which our static driver
+left out, so a build with tools at dc37f17aa4 would stop
+there. rustc alone and the hellos are not touched; section
+4 as written builds the compiler only, so if build 4 has
+started as written, let it run.
+For the plan, CHECKED ONLY, nothing linked or run: rustdoc,
+rustfmt, clippy, the procedural-macro server and
+rust-analyzer all type-check as UnaOS programs for both
+processors; and THE REAL libc CRATE FOR UnaOS exists (our
+std builder's, matched against the C library's headers on
+both processors), in place of stand-ins.
