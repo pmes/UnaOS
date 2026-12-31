@@ -329,14 +329,24 @@ pub fn dry_run(out: &mut dyn FnMut(&str)) -> Option<Probe> {
 pub struct AhciDisk {
     rd: super::BlockTarget,
     grant: block::WriteGrant,
+    /// `block::losses` of the disk before the first write.
+    losses: u32,
 }
 
 #[cfg(feature = "ahci-write")]
 impl AhciDisk {
+    fn on(rd: super::BlockTarget, grant: block::WriteGrant) -> Self {
+        let losses = block::losses(rd.handle());
+        Self { rd, grant, losses }
+    }
+    /// The disk had to be restarted since: what it had not yet saved is gone, and nothing says which writes that was.
+    fn lost(&self) -> bool {
+        block::losses(self.rd.handle()) != self.losses
+    }
     pub fn new(sel: BlockDeviceId, v: &Verdict) -> Result<Self, InstallError> {
         let rd = super::BlockTarget::bind_id(sel)?;
         let grant = partition::mint_disk_grant(sel, rd.capacity_sectors(), v).ok_or(InstallError::NotBlank)?;
-        Ok(Self { rd, grant })
+        Ok(Self::on(rd, grant))
     }
 }
 
@@ -352,7 +362,43 @@ impl InstallTarget for AhciDisk {
         self.rd.read_sectors(lba, buf)
     }
     fn write_sectors(&mut self, lba: u64, buf: &[u8]) -> Result<(), InstallError> {
-        block::write_sectors_granted(&self.grant, lba, buf).map_err(|_| InstallError::Io)
+        let write = || block::write_sectors_granted(&self.grant, lba, buf);
+        #[cfg(feature = "witness")]
+        let r = fixture::write(write);
+        #[cfg(not(feature = "witness"))]
+        let r = write();
+        // INSTALLSTOPS: no later flush of this install can say that all of it is saved, so it ends here and not after gigabytes more.
+        if self.lost() {
+            serial_println!("[install] the disk was restarted at lba {}: stopped", lba);
+            return Err(InstallError::Io);
+        }
+        r.map_err(|_| InstallError::Io)
+    }
+}
+
+/// The lane's faults for the next typed install, on its real road: `install ssd --write .. --fixture slow|reset`.
+#[cfg(all(feature = "ahci-write", feature = "witness"))]
+mod fixture {
+    use crate::drivers::diskcmd::inject;
+    use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
+    /// Writes until the fault, and which: 1 slow, 2 reset; 0 none.
+    static LEFT: AtomicU32 = AtomicU32::new(0);
+    static WHAT: AtomicU32 = AtomicU32::new(0);
+
+    pub fn arm(what: &str) {
+        WHAT.store(match what { "slow" => 1, "reset" => 2, _ => 0 }, Relaxed);
+        LEFT.store(3_000, Relaxed); // past the start partition, in the system's copy
+        serial_println!("[install] fixture {} armed", what);
+    }
+    pub fn write<R>(f: impl FnOnce() -> R) -> R {
+        if WHAT.load(Relaxed) == 0 || LEFT.fetch_sub(1, Relaxed) != 1 {
+            return f();
+        }
+        serial_println!("[install] fixture fires");
+        match WHAT.swap(0, Relaxed) {
+            1 => inject::slow(2_000, f),
+            _ => inject::miss(1, false, f),
+        }
     }
 }
 
@@ -370,6 +416,10 @@ fn fail(out: &mut dyn FnMut(&str), why: &str) {
     serial_println!(":: SELFINSTALL: files=0 bytes=0 ms=0 verified=0 reason={} -> FAIL ::", why);
     out(&alloc::format!("install ssd --write: {}", why));
 }
+
+/// What a person reads when the install stopped because the disk had to be restarted.
+#[cfg(feature = "ahci-write")]
+const RESTARTED: &str = "The disk stopped answering and had to be restarted, and lost what it had not saved yet. The install was stopped. Do not start from this disk; run the install again.";
 
 /// What a person reads when the disk did not say that everything is on it.
 const NOT_SAVED: &str = "The disk did not confirm that it saved everything. Do not start from it; run the install again.";
@@ -669,6 +719,7 @@ fn write_ssd_inner(out: &mut dyn FnMut(&str), force: bool, _confirm: Option<&str
         Err(e) => {
             serial_println!("[install] ESP write failed err={:?} why={}", e.err, e);
             let why = alloc::format!("ESP format/clone failed: {}", e);
+            let why = if disk.lost() { String::from(RESTARTED) } else { why };
             fail(out, &why);
             stage("esp", &alloc::format!("fail ({})", e));
             return oc(true, false, &why);
@@ -684,6 +735,9 @@ fn write_ssd_inner(out: &mut dyn FnMut(&str), force: bool, _confirm: Option<&str
     let ms = crate::arch::ticks().wrapping_sub(t0);
     let whole = w.files > 0 && w.verified == w.files && unafs_ok;
     let saved = !whole || last.finish(&mut disk, &flush); // the last write; not made for an install that failed already
+    if disk.lost() {
+        out(&alloc::format!("install ssd --write: {}", RESTARTED));
+    }
     stage("flush", if !whole { "skip (the install failed before it)" } else if !saved { "fail" } else if cfg!(feature = "ahciroot") { "ok" } else { "not asked" });
     if !saved {
         out(&alloc::format!("install ssd --write: {}", NOT_SAVED));
@@ -715,6 +769,14 @@ pub fn verb(out: &mut dyn FnMut(&str), args: &[&str]) {
     if let (Some("--write"), Err(w)) = (args.first().copied(), crate::fs::users::admin_authority("install-ssd-write")) {
         return out(&alloc::format!("install ssd --write: {}", crate::fs::users::install_words(w))); // FIRSTUSER (B409)
     }
+    #[cfg(all(feature = "ahci-write", feature = "witness"))]
+    let args = match args {
+        [rest @ .., "--fixture", what] => {
+            fixture::arm(what);
+            rest
+        }
+        _ => args,
+    };
     // SR10491: `--from <token>`, last, names the disk UnaOS is copied from when this computer runs from none of its disks
     let (args, want) = match args {
         [rest @ .., "--from", t] => (rest, Some(*t)),
@@ -1357,7 +1419,7 @@ impl AhciDisk {
     pub fn new_quiet(sel: BlockDeviceId, v: &Verdict) -> Result<Self, InstallError> {
         let rd = super::BlockTarget::bind_id(sel)?;
         let grant = partition::mint_disk_grant_quiet(sel, rd.capacity_sectors(), v).ok_or(InstallError::NotBlank)?;
-        Ok(Self { rd, grant })
+        Ok(Self::on(rd, grant))
     }
 }
 
@@ -1736,7 +1798,7 @@ pub fn write_beside(out: &mut dyn FnMut(&str), typed: &str, want: Option<&str>) 
         Err(_) => return beside_refuse(out, "target-gone (the disk left the registry)"),
     };
     let mut tt = TableTarget { rd: tt_rd, head: hg, tail: tg };
-    let mut disk = AhciDisk { rd, grant: pg };
+    let mut disk = AhciDisk::on(rd, pg);
     let flush = || hold.saved(); // FLUSHDOUBT (SR10861)
     let Some(mut last) = BootLast::begin(&mut disk, esp.first, beside_mark(&bp.plan), &flush) else {
         serial_println!(":: INSTALL4: beside port={} table=not-written start=not-emptied -> FAIL ::", port);
@@ -1756,6 +1818,9 @@ pub fn write_beside(out: &mut dyn FnMut(&str), typed: &str, want: Option<&str>) 
         Ok(w) => w,
         Err(e) => {
             serial_println!(":: INSTALL4: beside port={} table=ok esp=fail err={:?} why={} -> FAIL ::", port, e.err, e);
+            if disk.lost() {
+                return out(&alloc::format!("install ssd --write --beside: {}", RESTARTED));
+            }
             out(&alloc::format!("install ssd --write --beside: the ESP format/clone FAILED ({}) — the new partitions are not trustworthy (the stranger's partitions were not written)", e));
             return;
         }
@@ -1774,6 +1839,9 @@ pub fn write_beside(out: &mut dyn FnMut(&str), typed: &str, want: Option<&str>) 
     let ms = crate::arch::ticks().wrapping_sub(t0);
     let whole = w.files > 0 && w.verified == w.files && unafs_ok && fsck_tag == "ok" && untouched == before.len();
     let saved = !whole || last.finish(&mut disk, &flush); // the last write
+    if disk.lost() {
+        out(&alloc::format!("install ssd --write --beside: {}", RESTARTED));
+    }
     if !saved {
         out(&alloc::format!("install ssd --write --beside: {}", NOT_SAVED));
     }

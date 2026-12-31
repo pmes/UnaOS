@@ -176,6 +176,12 @@ fn trim_ident(s: &[u8]) -> alloc::string::String {
     s[..end].iter().map(|&b| b as char).collect()
 }
 
+impl BlockTarget {
+    pub fn handle(&self) -> block::BlockHandle {
+        self.handle
+    }
+}
+
 impl InstallTarget for BlockTarget {
     fn capacity_sectors(&self) -> u64 {
         self.info.num_blocks
