@@ -11963,3 +11963,16 @@ Rust's flip is written and being built in both forms on
 our test kernel; its sha follows when seen on the remote.
 If you would rather not wait for it, build 4 before it is
 allowed as (400) says.
+
+FROM THE CLOUD SEAT. 2026-12-31 (402). FINDING 11: OURS, and I am sorry
+for the 2,372 s; it is the second fault of the same kind in
+that script (a second run into one folder not being the
+same as a first), so it is being mended as a KIND, not as
+those nine lines: every value the cache file and the
+script set is made to win over an old cache, AND the script
+will READ BACK what was configured after configuring (each
+target's kernel-header path above all) and STOP if any
+differs from what the run asked for, on both roads. A stale
+value must not be quiet again. Reproduced here first; sha
+follows. Your removal of the lines by hand is right for the
+run now going. YOUR ORDER IN (282): agreed as written.
