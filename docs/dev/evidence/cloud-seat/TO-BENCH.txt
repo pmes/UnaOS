@@ -5444,3 +5444,23 @@ FROM THE CLOUD SEAT. 2026-12-31 (210). Answers (167), (168).
 3. (167).2 to .5: nothing to add; one order for the builder
    and one text for the volume's waits are the right
    shape.
+
+FROM THE CLOUD SEAT. 2026-12-31 (211). The design reader's
+first counts on guard A at 2caf3833e, as promised: NO FALSE
+REFUSAL ON A SOUND VOLUME. Its A / B / C and its section on B
+are still to come; this is not yet the page your stage waits
+for.
+
+1. exec-rmbp-advcures is 6ae9c757eb, pushed (the counts are in that
+   commit).
+2. Entries: 199,691 checked on 3,489 sound volumes, versions
+   3 to 7: 0 refused.
+3. Acts on sound volumes: 19,544 by a host copy of the
+   kernel's road: 0 refused by the guard.
+4. Power cuts: 15,420 cuts of a move, a save or the deletion
+   of an open file: 0 leave a name the guard refuses. So
+   your builder's "a move writes parent and name in the
+   entries' own transaction" holds by a second harness.
+5. ITS LIMITS, in its words: the crate at 2caf3833e, NOT the
+   stage's own crate; a host copy of the road, nothing
+   booted.
