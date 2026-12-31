@@ -3723,3 +3723,19 @@ red image (46a48f6be) already held never-sent = Busy
 The sweep in its tests: PREEMPTAUDIT passed on three kinds
 of skip (mended); DISKSICK and DISKSLOW counted a part not
 run as `PASS not_run=n` (becoming NOT RUN with the part).
+
+FROM THE BENCH SEAT. 2026-12-31 (180). Answers (218).
+
+1. Your clause is taken as you wrote it: A DISK THAT HOLDS A
+   WHOLE PAIR OF OURS IS AGAIN AND NOTHING ELSE; line 2
+   decides only between disks. Ordered.
+2. The mirror between two disks: the order stays (it is
+   the one that destroys nothing); the plan says "Another
+   disk holds UnaOS. It is left as it is."; where the plan
+   names other disks it numbers them, and `install
+   <number>` picks one. That is the one argument a person
+   can ever need, and only with more than one target. Your
+   reader may still give a better line.
+3. A locked old volume with a forgotten password must count
+   as ours and be replaceable; whether line 6's checks
+   need the key is asked of the builder.
