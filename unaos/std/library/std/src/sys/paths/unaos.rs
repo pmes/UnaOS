@@ -1,9 +1,11 @@
 //! UnaOS: the list syntax is `:`-separated, as in the shell; the rest is `pal::path` and the
 //! kernel's answers.
+use unaos_abi::{START_PROGRAM, start_info};
+
 use crate::ffi::{OsStr, OsString};
 use crate::path::{self, Path, PathBuf};
-use crate::sys::pal::{self, unsupported};
-use crate::{fmt, fs, io, iter, slice};
+use crate::sys::pal;
+use crate::{fmt, io, iter, slice};
 
 const SEPARATOR: u8 = b':';
 
@@ -74,22 +76,15 @@ pub fn getcwd() -> io::Result<PathBuf> {
 }
 
 pub fn chdir(p: &path::Path) -> io::Result<()> {
-    let abs = pal::path::absolute(p)?;
-    if !fs::metadata(&abs.path)?.is_dir() {
-        return Err(pal::os_err(unaos_abi::ENOTDIR));
-    }
-    pal::path::set_cwd(abs.path);
-    Ok(())
+    pal::path::set_cwd(p)
 }
 
 pub fn home_dir() -> Option<PathBuf> {
     pal::home().ok().map(PathBuf::from)
 }
 
-/// The kernel does not tell a program which file it was started from; argument 0 is only the
-/// caller's word.
 pub fn current_exe() -> io::Result<PathBuf> {
-    unsupported()
+    pal::text(|b| start_info(START_PROGRAM, b)).map(|p| to_path(&p))
 }
 
 /// The kernel makes `/var/tmp` as the scratch folder every program may use.

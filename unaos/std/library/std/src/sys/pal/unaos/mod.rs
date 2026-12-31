@@ -1,43 +1,19 @@
-//! UnaOS: the calls, the entry point, and the pieces every other `unaos.rs` in this std stands on.
+//! UnaOS: the entry point and the pieces every other `unaos.rs` in this std stands on.
 //!
-//! Every number and layout comes from `unaos_abi`. There is no libc here.
+//! Every call, number and layout comes from `unaos_abi`. There is no libc here.
 #![deny(unsafe_op_in_unsafe_fn)]
 
-use unaos_abi::*;
+use unaos_abi::{self as abi, *};
 
 use crate::io;
 use crate::sync::Mutex;
 
+pub mod handle;
 pub mod path;
+pub mod tls;
 
 #[cfg(not(target_arch = "x86_64"))]
 compile_error!("std for UnaOS: only x86_64 has its call and entry code so far");
-
-/// One UnaOS call. The answer is signed: negative is `-errno`.
-///
-/// The kernel zeroes rdi, rsi, rdx, r8, r9 and r10 on every return and `syscall` itself takes rcx
-/// and r11, so all of them are declared lost.
-///
-/// # Safety
-/// Pointer arguments must be valid for what the call does with them.
-#[inline]
-pub unsafe fn call(n: u64, a0: u64, a1: u64, a2: u64, a3: u64) -> i64 {
-    let r: i64;
-    // SAFETY: the caller answers for the pointers; the clobbers are the kernel's whole contract.
-    unsafe {
-        crate::arch::asm!(
-            "syscall",
-            inlateout("rax") n => r,
-            inlateout("rdi") a0 => _,
-            inlateout("rsi") a1 => _,
-            inlateout("rdx") a2 => _,
-            inlateout("r10") a3 => _,
-            lateout("rcx") _, lateout("r11") _, lateout("r8") _, lateout("r9") _,
-            options(nostack),
-        )
-    };
-    r
-}
 
 /// A call's answer as an `io::Result`. The raw OS error is the errno as a positive number.
 #[inline]
@@ -50,30 +26,14 @@ pub fn os_err(errno: i64) -> io::Error {
     io::Error::from_raw_os_error(errno.wrapping_neg() as i32)
 }
 
-/// `-EAGAIN` from storage means the device stayed busy and nothing changed. Ask again every 20 ms
-/// for two seconds from the first ask (the bound every other UnaOS program uses). Only for a call
-/// that is safe to repeat as it is.
-pub fn retry_busy(mut f: impl FnMut() -> i64) -> i64 {
-    let start = ticks_ms();
-    loop {
-        let r = f();
-        if r != EAGAIN || ticks_ms().saturating_sub(start) >= 2000 {
-            return r;
-        }
-        sleep_ms(20);
-    }
-}
-
 pub fn sleep_ms(ms: u64) {
-    // SAFETY: no pointers.
-    unsafe { call(SYS_SLEEP_MS, ms, 0, 0, 0) };
+    abi::sleep_ms(ms);
 }
 
-/// The calling task's id and the kernel's tick count.
+/// The calling thread's id and the kernel's tick count.
 pub fn info() -> UserInfo {
     let mut i = UserInfo::default();
-    // SAFETY: `i` is a writable UserInfo.
-    let r = unsafe { call(SYS_GETINFO, (&raw mut i) as u64, 0, 0, 0) };
+    let r = abi::get_info(&mut i);
     assert!(r >= 0, "SYS_GETINFO failed: {r}");
     i
 }
@@ -82,18 +42,6 @@ pub const NO_USER: io::Error = io::const_error!(
     io::ErrorKind::Other,
     "nobody is logged in, so this program has no home folder: use whole paths, or log in",
 );
-
-/// Whether the program that started this one reads its output. The kernel answers `EBADF` to a
-/// question about a pipe that does not exist and something else about a pipe that does, so the
-/// question is asked with this program's own pid.
-///
-/// NOT CERTAIN in a program's first moments: the kernel lets a child run, looks up its icon, which
-/// may read the disk, and only then names its pipe. Until then the answer is `EBADF` as if there
-/// were none, no other call tells the two apart, and nothing bounds the time.
-pub fn output_is_piped() -> bool {
-    // SAFETY: a zero length reads nothing.
-    unsafe { call(SYS_PIPE_READ, info().pid, 0, 0, 0) != EBADF }
-}
 
 /// Milliseconds since boot.
 pub fn ticks_ms() -> u64 {
@@ -109,8 +57,7 @@ pub fn home() -> io::Result<String> {
         return Ok(p.clone());
     }
     let mut b = [0u8; WHOAMI_MAX];
-    // SAFETY: `b` is writable for its length.
-    let n = match unsafe { call(SYS_WHOAMI, b.as_mut_ptr() as u64, b.len() as u64, 0, 0) } {
+    let n = match abi::who_am_i(&mut b) {
         ENOENT => return Err(NO_USER),
         r => cvt(r)?,
     };
@@ -124,8 +71,12 @@ pub fn home() -> io::Result<String> {
 
 /// The first instruction of every program. The kernel enters here with a 16-aligned stack and
 /// nothing in the registers; the arguments are on their own page.
+///
+/// Weak: in a program with a C library that library's own is taken. It does what `start` does and
+/// calls the same `main`; nothing else in std counts on `start`.
 #[cfg(not(test))]
 #[unsafe(no_mangle)]
+#[linkage = "weak"]
 #[unsafe(naked)]
 unsafe extern "C" fn _start() -> ! {
     crate::arch::naked_asm!("xor ebp, ebp", "and rsp, -16", "push 0", "jmp {}", sym start)
@@ -137,13 +88,16 @@ extern "C" fn start() -> ! {
     unsafe extern "C" {
         static __init_array_start: [Ctor; 0];
         static __init_array_end: [Ctor; 0];
-        fn main(argc: isize, argv: *const *const u8) -> i32;
+        #[linkage = "extern_weak"]
+        static main: Option<unsafe extern "C" fn(isize, *const *const u8) -> i32>;
     }
+    start_thread_locals();
     let argc = argc() as isize;
     let argv = (USER_ARGS_VA as usize + ARGS_HDR_LEN) as *const *const u8;
     // SAFETY: the linker brackets the constructor table with these two symbols (equal when there
-    // are none), and `main` is the one rustc writes for the program. The argv table on the args
-    // page ends in a null.
+    // are none), and `main` is the one rustc writes for the program. A shared object has std's
+    // start code too, but no `main`, and is never started. The argv table on the args page ends in
+    // a null.
     let code = unsafe {
         let mut p = (&raw const __init_array_start).cast::<Ctor>();
         let end = (&raw const __init_array_end).cast::<Ctor>();
@@ -151,9 +105,45 @@ extern "C" fn start() -> ! {
             (*p)();
             p = p.add(1);
         }
-        main(argc, argv)
+        linked(&raw const main).map_or(1, |f| f(argc, argv))
     };
+    end_thread_locals();
     exit(code)
+}
+
+/// The first thread's `#[thread_local]` data. Nothing before this may use any.
+#[cfg(not(test))]
+fn start_thread_locals() {
+    use crate::alloc::{GlobalAlloc, Layout, System};
+    // SAFETY: the memory is `room()` zeroed bytes, for this thread alone and never freed.
+    let r = unsafe {
+        let at = System.alloc_zeroed(Layout::from_size_align_unchecked(tls::room(), 16));
+        if at.is_null() { ENOMEM } else { abi::set_thread_pointer(tls::init(at)) }
+    };
+    if r < 0 {
+        // Without thread-local data std cannot even panic.
+        abi::write_console(match r {
+            ENOSYS => b"this program needs a UnaOS kernel with thread pointers (call 90)\n",
+            _ => b"no memory for this program's thread-local data\n",
+        });
+        exit(1);
+    }
+}
+
+/// Drops the calling thread's thread-local values, and then those of C++ code in the program.
+pub fn end_thread_locals() {
+    unsafe extern "C" {
+        #[linkage = "extern_weak"]
+        static __cxa_thread_finalize: Option<unsafe extern "C" fn()>;
+    }
+    // SAFETY: the thread's own code has come back, so nothing borrows them any more.
+    unsafe {
+        crate::sys::thread_local::destructors::run();
+        if let Some(finalize) = linked(&raw const __cxa_thread_finalize) {
+            finalize();
+        }
+    }
+    crate::rt::thread_cleanup();
 }
 
 /// This program's arguments page. The kernel fills it before the first instruction and leaves it.
@@ -186,12 +176,53 @@ fn home_of(record: &[u8]) -> Option<&str> {
     crate::str::from_utf8(record.get(start..start + len(10)?)?).ok()
 }
 
-/// Ends the program. (The kernel ends the calling task and frees the address space with its last
-/// one; this std makes no second task.)
+/// A text of any length, from a call that writes what fits and answers the whole length.
+pub fn text(call: impl Fn(&mut [u8]) -> i64) -> io::Result<Vec<u8>> {
+    let mut b = vec![0; 256];
+    loop {
+        let n = cvt(call(&mut b))? as usize;
+        let fits = n <= b.len();
+        b.resize(n, 0);
+        if fits {
+            return Ok(b);
+        }
+    }
+}
+
+/// The program's pid, in whichever thread.
+pub fn pid() -> u64 {
+    match abi::query_num(QUERY_PID) {
+        // A kernel without the call runs programs of one thread.
+        ENOSYS => info().pid,
+        r => r as u64,
+    }
+}
+
+/// A function that only a C library in the program has.
+///
+/// The compiler must not see through this: it would call the function directly, and nothing at
+/// address 0 is within reach of a direct call from where programs are.
+///
+/// # Safety
+/// `f` is a weak symbol's.
+unsafe fn linked<F: Copy>(f: *const Option<F>) -> Option<F> {
+    // SAFETY: the caller's.
+    unsafe { f.read_volatile() }
+}
+
+/// Ends the program, with every thread of it.
 pub fn exit(code: i32) -> ! {
-    crate::sys::pipe::Link::end_inputs();
-    // SAFETY: no pointers; the call does not come back.
-    unsafe { call(SYS_EXIT, code as u32 as u64, 0, 0, 0) };
+    unsafe extern "C" {
+        #[linkage = "extern_weak"]
+        static exit: Option<unsafe extern "C" fn(i32) -> !>;
+    }
+    // SAFETY: a C library in the program writes out its buffers here.
+    unsafe {
+        if let Some(c_exit) = linked(&raw const exit) {
+            c_exit(code)
+        }
+    }
+    abi::exit(code as u32 as u64);
     crate::intrinsics::abort_immediate()
 }
 
@@ -212,6 +243,5 @@ pub fn unsupported_err() -> io::Error {
 /// An illegal instruction: the kernel ends the program as faulted, so nobody can take it for an
 /// exit code.
 pub fn abort_internal() -> ! {
-    crate::sys::pipe::Link::end_inputs();
     crate::intrinsics::abort_immediate()
 }

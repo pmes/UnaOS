@@ -1,8 +1,7 @@
-//! UnaOS: `Instant` is the kernel's tick count (milliseconds since boot); `SystemTime` is its clock
-//! (UTC, seconds).
-use unaos_abi::{EAGAIN, SYS_TIME};
+//! UnaOS: `Instant` is the time since boot; `SystemTime` is the kernel's clock (UTC, seconds).
+use unaos_abi::{self as abi, EAGAIN, ENOSYS, QUERY_BOOT_NS};
 
-use crate::sys::pal::{call, ticks_ms};
+use crate::sys::pal::ticks_ms;
 use crate::time::Duration;
 
 #[derive(Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Debug, Hash)]
@@ -19,7 +18,11 @@ pub const UNIX_EPOCH: SystemTime = SystemTime(Duration::ZERO);
 
 impl Instant {
     pub fn now() -> Instant {
-        Instant(BEFORE_BOOT + Duration::from_millis(ticks_ms()))
+        let since_boot = match abi::query_num(QUERY_BOOT_NS) {
+            ENOSYS => Duration::from_millis(ticks_ms()),
+            ns => Duration::from_nanos(ns as u64),
+        };
+        Instant(BEFORE_BOOT + since_boot)
     }
 
     pub fn checked_sub_instant(&self, other: &Instant) -> Option<Duration> {
@@ -42,16 +45,15 @@ impl SystemTime {
     /// std gives this no way to fail, so a machine whose clock was never set is a panic that says
     /// so, not 1970.
     pub fn now() -> SystemTime {
-        // SAFETY: no pointers.
-        match unsafe { call(SYS_TIME, 0, 0, 0, 0) } {
+        match abi::time() {
             EAGAIN => panic!("the machine's clock has not been set since it started"),
             r if r < 0 => panic!("the kernel did not give the time: {r}"),
-            secs => SystemTime::from_unix(secs as u64),
+            secs => SystemTime::from_unix(secs as u64, 0),
         }
     }
 
-    pub fn from_unix(secs: u64) -> SystemTime {
-        SystemTime(Duration::from_secs(secs))
+    pub fn from_unix(secs: u64, ns: u32) -> SystemTime {
+        SystemTime(Duration::new(secs, ns))
     }
 
     pub fn sub_time(&self, other: &SystemTime) -> Result<Duration, Duration> {

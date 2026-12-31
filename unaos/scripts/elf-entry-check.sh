@@ -21,7 +21,9 @@
 #                    `leaq _start(%rip)` — the fixed model's base derivation — stays legal).
 #   (c) entry-insn — in the first 64 bytes at e_entry, an instruction ring 3 cannot execute: privileged,
 #                    port I/O, descriptor-table / control / debug register access, a segment-register load,
-#                    a far transfer, `int n`, `ud0/1/2`, `int3`, `hlt`.
+#                    a far transfer, `int n`, `ud0/1/2`, `int3`, `hlt`. Only the entry function is read: up to its
+#                    symbol's size, or in a stripped image up to the jump or return after which nothing before it
+#                    branches. What the linker pads with after that (`int3`) is never executed.
 #
 # One line per image: `:: ELFENTRY: <name> entry=0x… insns=N rip_refs=N -> PASS|FAIL ::`, each refusal on its
 # own `:: ELFENTRY: refused <rule> at entry+0x… — <insn> ::` line before it. Exit 1 if any image fails.
@@ -59,6 +61,17 @@ XWIN = 0x10000200000
 lo0 = min(lo for lo, _ in loads) if loads else 0
 abi = [] if lo0 >= XWIN else [(lo0, lo0 + 0x149000)]
 inside = lambda a: any(lo <= a <= hi for lo, hi in loads) or any(lo <= a < hi for lo, hi in abi)
+# Where the symbol at `entry` ends, if the image still has symbols.
+end = None
+shoff, = struct.unpack_from('<Q', b, 40)
+shent, shnum = struct.unpack_from('<HH', b, 58)
+for i in range(shnum if shoff else 0):
+    _, ty, _, _, off, sz, _, _, _, es = struct.unpack_from('<IIQQQQIIQQ', b, shoff + i * shent)
+    for o in range(off, off + sz, es) if ty == 2 and es else ():
+        _, info, _, _, val, size = struct.unpack_from('<IBBHQQ', b, o)
+        if val == entry and info & 15 == 2 and size:
+            end = max(end or 0, val + size)
+reach, done = entry, False   # the furthest branch target so far, and whether the entry function is over
 SEG = ('%ds', '%es', '%ss', '%fs', '%gs', '%cs')
 BAD = re.compile(r'^(hlt|cli|sti|in[bwl]?|out[bwl]?|ins[bwl]?|outs[bwl]?|lgdt\w*|lidt\w*|lldt\w*|ltr\w*|lmsw\w*|clts|'
                  r'invd|wbinvd|invlpg\w*|wrmsr|rdmsr|swapgs|sysret\w*|sysexit\w*|iret\w*|lret\w*|ljmp\w*|lcall\w*|'
@@ -84,12 +97,16 @@ for ln in open(dis):
                 bad.append(('dangling', a, '%s %s' % (mn, ops)))
             elif mn == 'movq' and (lo0 <= tgt < lo0 + 64 or entry <= tgt < entry + 64):
                 bad.append(('got-at-0', a, '%s %s' % (mn, ops)))
-    if entry <= a < entry + 64:
+    if entry <= a < entry + 64 and not done and (end is None or a < end):
         o = ops.split('#')[0].strip()
         dst = o.split(',')[-1].strip() if o else ''
         if BAD.match(mn) or '%cr' in o or '%db' in o or '%dr' in o \
                 or (mn.startswith(('mov', 'pop')) and dst in SEG):
             bad.append(('entry-insn', a, '%s %s' % (mn, ops)))
+        t = re.match(r'^0x([0-9a-f]+)\b', o) if mn.startswith('j') else None
+        if t and entry <= int(t.group(1), 16) < entry + 64:
+            reach = max(reach, int(t.group(1), 16))
+        done = end is None and mn.startswith(('jmp', 'ret')) and reach <= a
 for rule, a, s in bad:
     print(":: ELFENTRY: refused %s at entry%+#x — %s ::" % (rule, a - entry, ' '.join(s.split())))
 print(":: ELFENTRY: %s entry=%#x insns=%d rip_refs=%d -> %s ::" % (name, entry, n, rip, 'FAIL' if bad else 'PASS'))

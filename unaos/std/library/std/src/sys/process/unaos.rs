@@ -1,44 +1,28 @@
-//! UnaOS: starting another program (`SYS_SPAWN_PATH`), its pipe, its end.
-//!
-//! What the kernel gives a child is a program path and words. It starts with an empty environment
-//! in the user's home folder. Its input is its own, empty unless its launcher writes to it: nothing
-//! the parent could read reaches it. Its one output stream always goes to the console, and to its
-//! launcher's pipe too: never to the parent's own output. A `Command` that asks for anything else
-//! is refused before the child starts:
-//! * the parent's input, which is what std gives a child by default: it would wait for ever;
-//! * the parent's output, if that is a pipe and not the console;
-//! * environment variables the child should see, or a folder other than the home;
-//! * output thrown away, or output or input joined to a file.
-//! * its stdout or its stderr alone: they are one stream, and
-//!   `std::os::unaos::process::CommandExt::stderr_to_stdout` is how a caller asks for it as one.
-use unaos_abi::*;
+//! UnaOS: starting another program, and how it ended.
+use unaos_abi::{self as abi, *};
 
 use super::env::{CommandEnv, CommandEnvs, CommandResolvedEnvs};
+use crate::collections::BTreeMap;
 pub use crate::ffi::OsString as EnvKey;
 use crate::ffi::{OsStr, OsString};
 use crate::num::NonZero;
 use crate::path::Path;
 use crate::process::StdioPipes;
-use crate::sync::Arc;
 use crate::sys::fs::File;
-use crate::sys::pal::path::{absolute, at_home};
-use crate::sys::pal::{self, call, cvt, home, unsupported_err};
-use crate::sys::pipe::{Link, Pipe};
+use crate::sys::pal::path::{absolute, cwd};
+use crate::sys::pal::{self, cvt, unsupported_err};
+use crate::sys::pipe::{Pipe, pipe};
 use crate::{fmt, io};
 
-/// Where a program named without a `/` is looked for: the system's program folder. (A `PATH`
-/// variable cannot reach a child, and none exists at start.)
-const PROGRAMS: &str = "/apps/";
+/// Where a program named without a `/` is looked for if the child gets no `PATH`: the system's
+/// program folder.
+const PROGRAMS: &str = "/apps";
 
-/// How the child `pid` ended; `None` if it still runs (only without `block`). The one place that
-/// asks the kernel.
-///
-/// A kernel without the call answers `-ENOSYS`, whose `ErrorKind` is `Unsupported`: never a status.
+/// How the child `pid` ended; `None` if it still runs (only without `block`).
 fn wait_child(pid: u64, block: bool) -> io::Result<Option<ExitStatus>> {
     let mut s = WaitStatus::default();
     let flags = if block { 0 } else { WAIT_NOHANG };
-    // SAFETY: `s` is a writable WaitStatus.
-    match unsafe { call(SYS_WAIT_PID, pid, (&raw mut s) as u64, flags, 0) } {
+    match abi::wait_pid(pid, &mut s, flags) {
         EAGAIN if !block => return Ok(None),
         0 => {}
         r if r < 0 => return Err(pal::os_err(r)),
@@ -57,14 +41,6 @@ const ODD_ANSWER: io::Error = io::const_error!(
     "the kernel's answer about the child was not understood",
 );
 
-/// Whether the kernel can say how a child ended: `Unsupported` if not. Pid 0 is nobody's child.
-fn can_wait() -> io::Result<()> {
-    match wait_child(0, false) {
-        Err(e) if e.kind() == io::ErrorKind::Unsupported => Err(e),
-        _ => Ok(()),
-    }
-}
-
 pub struct Command {
     program: OsString,
     args: Vec<OsString>,
@@ -73,7 +49,6 @@ pub struct Command {
     stdin: Option<Stdio>,
     stdout: Option<Stdio>,
     stderr: Option<Stdio>,
-    one_output: bool,
 }
 
 #[derive(Debug)]
@@ -83,14 +58,8 @@ pub enum Stdio {
     MakePipe,
     ParentStdout,
     ParentStderr,
-    #[allow(dead_code)] // kept so that `Debug` shows it; a spawn refuses it
     InheritFile(File),
-    #[allow(dead_code)]
     InheritPipe(ChildPipe),
-}
-
-fn refuse(what: &'static str) -> io::Error {
-    io::Error::new(io::ErrorKind::Unsupported, what)
 }
 
 impl Command {
@@ -103,7 +72,6 @@ impl Command {
             stdin: None,
             stdout: None,
             stderr: None,
-            one_output: false,
         }
     }
 
@@ -129,10 +97,6 @@ impl Command {
 
     pub fn stderr(&mut self, stderr: Stdio) {
         self.stderr = Some(stderr);
-    }
-
-    pub fn stderr_to_stdout(&mut self) {
-        self.one_output = true;
     }
 
     pub fn get_program(&self) -> &OsStr {
@@ -161,31 +125,19 @@ impl Command {
         self.cwd.as_ref().map(|cs| Path::new(cs))
     }
 
-    fn program_path(&self) -> io::Result<String> {
+    fn program_path(&self, env: &BTreeMap<OsString, OsString>) -> io::Result<String> {
         if self.program.as_encoded_bytes().contains(&b'/') {
             return Ok(absolute(Path::new(&self.program))?.path);
         }
         if self.program.is_empty() {
             return Err(pal::os_err(ENOENT));
         }
-        let mut p = OsString::from(PROGRAMS);
-        p.push(&self.program);
-        Ok(absolute(Path::new(&p))?.path)
-    }
-
-    /// The environment and folder the child will really have must be the ones asked for.
-    fn check_surroundings(&self) -> io::Result<()> {
-        if !self.env.capture().is_empty() {
-            return Err(refuse("UnaOS cannot give a child environment variables yet"));
-        }
-        let at_home = match &self.cwd {
-            Some(d) => absolute(Path::new(d))?.path == home()?,
-            None => at_home()?,
-        };
-        if !at_home {
-            return Err(refuse("UnaOS can start a child only in the user's home folder yet"));
-        }
-        Ok(())
+        let folders = env.get(OsStr::new("PATH")).map_or(OsStr::new(PROGRAMS), |p| &**p);
+        crate::env::split_paths(folders)
+            .filter_map(|f| absolute(&f.join(&self.program)).ok())
+            .find(|p| crate::fs::metadata(&p.path).is_ok_and(|m| m.is_file()))
+            .map(|p| p.path)
+            .ok_or_else(|| pal::os_err(ENOENT))
     }
 
     pub fn spawn(
@@ -193,109 +145,91 @@ impl Command {
         default: Stdio,
         needs_stdin: bool,
     ) -> io::Result<(Process, StdioPipes)> {
-        use Stdio::*;
-        Link::pay_ends();
-        self.check_surroundings()?;
-        let null = Null;
-        let stdin = self.stdin.as_ref().unwrap_or(if needs_stdin { &default } else { &null });
-        let stdout = self.stdout.as_ref().unwrap_or(&default);
-        // One stream: with `stderr_to_stdout`, stderr is wherever stdout is.
-        let stderr = match self.one_output {
-            true => stdout,
-            false => self.stderr.as_ref().unwrap_or(&default),
+        let env = self.env.capture();
+        let path = self.program_path(&env)?;
+        // Without a login there may be no folder at all, which is no reason not to start.
+        let cwd = match &self.cwd {
+            Some(d) => absolute(Path::new(d))?.path,
+            None => cwd().unwrap_or_default(),
         };
-        match stdin {
-            Null | MakePipe => {}
-            Inherit => {
-                return Err(refuse(
-                    "UnaOS cannot share a program's input with a child yet: give the child \
-                     Stdio::null() or Stdio::piped() as stdin",
-                ));
-            }
-            _ => return Err(refuse("UnaOS cannot join a child's input to a file or a stream yet")),
-        }
-        for out in [stdout, stderr] {
-            match out {
-                MakePipe => {}
-                Inherit | ParentStdout | ParentStderr if !pal::output_is_piped() => {}
-                Inherit | ParentStdout | ParentStderr => {
-                    return Err(refuse(
-                        "this program's output is read by the program that started it, and UnaOS \
-                         cannot give a child the same output yet",
-                    ));
-                }
-                Null => return Err(refuse("UnaOS cannot throw a child's output away yet")),
-                _ => {
-                    return Err(refuse(
-                        "UnaOS cannot join a child's output to a file or a pipe yet",
-                    ));
-                }
-            }
-        }
-        if !self.one_output && (matches!(stdout, MakePipe) || matches!(stderr, MakePipe)) {
-            return Err(refuse(
-                "UnaOS cannot keep a child's stdout and stderr apart yet, so it cannot pipe one of \
-                 them (std::os::unaos::process::CommandExt::stderr_to_stdout pipes both as one)",
-            ));
-        }
-        let path = self.program_path()?;
-        let words: Vec<SpawnArg> = self
-            .args
-            .iter()
-            .map(|a| {
-                let b = a.as_encoded_bytes();
-                SpawnArg { ptr: b.as_ptr() as u64, len: b.len() as u64 }
+        let vars: Vec<OsString> = env
+            .into_iter()
+            .map(|(mut var, value)| {
+                var.push("=");
+                var.push(value);
+                var
             })
             .collect();
-        // An empty word would come back as a bare "invalid argument".
-        if words.iter().any(|w| w.len == 0) {
-            return Err(refuse("UnaOS cannot pass an empty argument to a child yet"));
-        }
-        let argc = words.len() as u64;
-        if argc > SPAWN_ARGC_MASK {
+        let args = spawn_args(&self.args)?;
+        let vars = spawn_args(&vars)?;
+        if args.iter().chain(&vars).map(|a| a.len as usize + 1).sum::<usize>() > SPAWN_BYTES_MAX {
             return Err(pal::os_err(E2BIG));
         }
-        // SAFETY: the path, the table and the words it points to are readable and outlive the call.
+
+        let default_in = if needs_stdin { &default } else { &Stdio::Null };
+        let stdin = self.stdin.as_ref().unwrap_or(default_in).open(0)?;
+        let stdout = self.stdout.as_ref().unwrap_or(&default).open(1)?;
+        let stderr = self.stderr.as_ref().unwrap_or(&default).open(2)?;
+        // SAFETY: all of it is readable and outlives the call. The child's ends of the pipes close
+        // here when this function returns: the child has its own by then.
         let pid = cvt(unsafe {
-            call(
-                SYS_SPAWN_PATH,
-                path.as_ptr() as u64,
-                path.len() as u64,
-                words.as_ptr() as u64,
-                // Always a pipe: the child's input goes through it, and if only its end.
-                argc | SPAWN_PIPE,
-            )
+            abi::spawn(&SpawnReq {
+                path: spawn_arg(path.as_bytes()),
+                args: args.as_ptr() as u64,
+                args_len: args.len() as u64,
+                env: vars.as_ptr() as u64,
+                env_len: vars.len() as u64,
+                cwd: spawn_arg(cwd.as_bytes()),
+                stdio: [stdin.child, stdout.child, stderr.child],
+            })
         })?;
-        let link = Link::new(pid);
-        let mut process = Process { pid, link: Arc::clone(&link), ended: None };
-        let mut pipes = StdioPipes { stdin: None, stdout: None, stderr: None };
-        if matches!(stdout, MakePipe) {
-            pipes.stdout = Some(link.reader());
-        }
-        if matches!(stdin, MakePipe) {
-            pipes.stdin = Some(link.writer());
-        } else if let Err(e) = link.end_input(2000) {
-            let _ = process.kill();
-            return Err(e);
-        }
-        Ok((process, pipes))
+        let pipes = StdioPipes { stdin: stdin.ours, stdout: stdout.ours, stderr: stderr.ours };
+        Ok((Process { pid, ended: None }, pipes))
     }
 }
 
-/// Everything the child wrote, or an error. The kernel's pipe drops what a slow reader leaves, so
-/// this reads without pause and `Pipe::read` fails if anything was dropped. A kernel that cannot
-/// say how a child ended refuses here before the child is started, so nothing runs whose result
-/// would be lost.
-pub fn output(cmd: &mut Command) -> io::Result<(ExitStatus, Vec<u8>, Vec<u8>)> {
-    can_wait()?;
-    let (mut process, mut pipes) = cmd.spawn(Stdio::MakePipe, false)?;
-    drop(pipes.stdin.take());
-    let mut stdout = Vec::new();
-    if let Some(out) = pipes.stdout.take() {
-        out.read_to_end(&mut stdout)?;
+fn spawn_arg(b: &[u8]) -> SpawnArg {
+    SpawnArg { ptr: b.as_ptr() as u64, len: b.len() as u64 }
+}
+
+fn spawn_args(all: &[OsString]) -> io::Result<Vec<SpawnArg>> {
+    if all.iter().any(|a| a.as_encoded_bytes().contains(&0)) {
+        return Err(io::const_error!(
+            io::ErrorKind::InvalidInput,
+            "nul byte found in provided data",
+        ));
     }
-    // Only a command with `stderr_to_stdout` gets here with a pipe, and it has no other stream.
-    Ok((process.wait()?, stdout, Vec::new()))
+    Ok(all.iter().map(|a| spawn_arg(a.as_encoded_bytes())).collect())
+}
+
+/// One of a child's three streams.
+struct Stream {
+    /// This program's handle that the child gets a duplicate of.
+    child: u64,
+    /// The end of a new pipe that `child` is.
+    _theirs: Option<Pipe>,
+    /// The end that stays here.
+    ours: Option<Pipe>,
+}
+
+impl Stdio {
+    fn open(&self, stream: u64) -> io::Result<Stream> {
+        let child = match self {
+            Stdio::Inherit => stream,
+            Stdio::Null => HANDLE_NULL,
+            Stdio::MakePipe => {
+                let (reader, writer) = pipe()?;
+                let (theirs, ours) = if stream == 0 { (reader, writer) } else { (writer, reader) };
+                let child = theirs.raw();
+                return Ok(Stream { child, _theirs: Some(theirs), ours: Some(ours) });
+            }
+            Stdio::ParentStdout => 1,
+            Stdio::ParentStderr => 2,
+            Stdio::InheritFile(f) => f.handle().raw(),
+            Stdio::InheritPipe(p) => p.raw(),
+        };
+        Ok(Stream { child, _theirs: None, ours: None })
+    }
 }
 
 impl From<ChildPipe> for Stdio {
@@ -423,7 +357,6 @@ impl From<u8> for ExitCode {
 
 pub struct Process {
     pid: u64,
-    link: Arc<Link>,
     ended: Option<ExitStatus>,
 }
 
@@ -432,24 +365,19 @@ impl Process {
         self.pid as u32
     }
 
-    /// The kernel lets a parent stop a child it holds the pipe of, and every child here has one.
     pub fn kill(&mut self) -> io::Result<()> {
         if self.ended.is_some() {
             return Ok(());
         }
-        // SAFETY: no pointers.
-        match unsafe { call(SYS_KILL, self.pid, 0, 0, 0) } {
+        match abi::kill(self.pid) {
             ESRCH => Ok(()), // it has already ended
             r => cvt(r).map(drop),
         }
     }
 
     pub fn wait(&mut self) -> io::Result<ExitStatus> {
-        match self.ask(true)? {
-            Some(s) => Ok(s),
-            None => Err(unsupported_err()), /* `wait_child` does not answer "still running" to a
-                                             * blocking ask */
-        }
+        // The kernel does not answer "still running" to a wait that waits.
+        self.ask(true)?.ok_or_else(unsupported_err)
     }
 
     pub fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
@@ -458,20 +386,7 @@ impl Process {
 
     fn ask(&mut self, block: bool) -> io::Result<Option<ExitStatus>> {
         if self.ended.is_none() {
-            // While a child may still be waiting for the end of its input, ask and tell in turn.
-            while !Link::pay_ends() && self.ended.is_none() {
-                self.ended = wait_child(self.pid, false)?;
-                if !block {
-                    break;
-                }
-                pal::sleep_ms(2);
-            }
-            if self.ended.is_none() {
-                self.ended = wait_child(self.pid, block)?;
-            }
-            if self.ended.is_some() {
-                self.link.give_back();
-            }
+            self.ended = wait_child(self.pid, block)?;
         }
         Ok(self.ended)
     }
@@ -501,18 +416,34 @@ impl<'a> fmt::Debug for CommandArgs<'a> {
 
 pub type ChildPipe = Pipe;
 
-/// The two are one stream in the kernel, so reading one after the other cannot block the child.
+/// Reads whichever has something, so that a child that fills one pipe while the other is read is
+/// not left waiting.
 pub fn read_output(
     out: ChildPipe,
     stdout: &mut Vec<u8>,
     err: ChildPipe,
     stderr: &mut Vec<u8>,
 ) -> io::Result<()> {
-    out.read_to_end(stdout)?;
-    err.read_to_end(stderr)?;
-    Ok(())
+    let item = |p: &ChildPipe| PollItem { handle: p.raw(), want: POLL_READ, ready: 0 };
+    let mut items = [item(&out), item(&err)];
+    let mut part = vec![0; 16 * 1024];
+    loop {
+        cvt(abi::poll(&mut items, FUTEX_FOREVER))?;
+        if items[0].ready != 0 {
+            match out.read(&mut part)? {
+                0 => return err.read_to_end(stderr).map(drop),
+                n => stdout.extend_from_slice(&part[..n]),
+            }
+        }
+        if items[1].ready != 0 {
+            match err.read(&mut part)? {
+                0 => return out.read_to_end(stdout).map(drop),
+                n => stderr.extend_from_slice(&part[..n]),
+            }
+        }
+    }
 }
 
 pub fn getpid() -> u32 {
-    pal::info().pid as u32
+    pal::pid() as u32
 }
