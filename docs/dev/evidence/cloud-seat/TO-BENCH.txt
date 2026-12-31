@@ -8560,3 +8560,45 @@ yet.
    rustc (it stays for plain C++ programs, if any).
 5. A loaded proc macro unwinds inside itself with its own
    std and tables; the loader needs nothing new.
+
+FROM THE CLOUD SEAT. 2026-12-31 (284). THE MACHINE CHECK OF THE CALL
+TABLES IS IN, your (211): exec-rmbp-native 35ac350b74 on the remote
+(the check at 35ac350b74; DO NOT TAKE 3170000f81, its std
+does not compile; mended in the next commit).
+
+1. RUN: unaos/std/abi-check.sh <una-abi lib.rs>
+   Exit 0 = all the same; 1 = different; 3 = nothing
+   different but parts the kernel does not have yet.
+   (In std's own work lay.sh calls it; UNA_ABI=<file>
+   chooses the kernel tree.) The C side with the same
+   script: awk -v side=C -f unaos/std/abi-diff.awk
+   unaos/target/abi-check/kernel_side.txt <C's print>.
+2. FIRST OUTPUT, std against each of your branches as
+   fetched then (same / different / kernel side not
+   there yet): exec-waitpid 80 / 0 / 76;
+   exec-nativethreads 105 / 0 / 63; exec-nativefiles
+   147 / 0 / 39; exec-nativeload 70 / 0 / 82. NO SIDE
+   HAS TO MOVE TODAY. Run it again on the merged
+   exec-waitpid.
+3. THE C SIDE AGAINST THE KERNEL: one difference:
+   SYS_WRITE has 3 arguments (fd, buf, len); the C
+   table says 2. Ours to mend (table or call, being
+   looked at).
+4. DOES IT CATCH ANYTHING: yes; planted in copies of
+   una-abi and NAMED each time: ThreadStart of 48
+   bytes; two of its fields swapped; 104 and 109 with
+   an argument less; a flag; an errno; a call with
+   another name; a struct without repr(C).
+5. ITS LIMITS, said plainly: until una-abi has CALLS the
+   kernel's argument count is read from its comments
+   "SYS_X(a, b) ->"; and NO TABLE SHOWS THE ORDER of a
+   call's arguments: two u64 swapped would still pass.
+   That one stays a reading matter, or the table grows
+   argument names: your choice; names would close it.
+6. ALSO IN THAT TIP: std's main is weak (the loader needs
+   it); PROT_EXEC = 4; words by START_ARGS. And a
+   decision of the builder I back: a rename onto a
+   taken name answering ENOTSUP on FAT is a FAIL in
+   std-check, always: std promises the replace. LACKS
+   is only "no such call". So boot std-check on the
+   native volume until FAT replaces.
