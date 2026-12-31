@@ -21,7 +21,7 @@ To be named when the target is offered to the Rust project. Tier 3 needs at leas
   large as `PT_GNU_STACK` says, 1 MiB. A static-PIE form of the target is ready for a kernel that relocates programs.
 - Thread-local data is laid out as the x86-64 ELF rules say (variant II). Of the 64 bytes from the thread pointer on,
   the first word is the thread pointer itself; the second is left zero for the system's loader of shared objects.
-- The CPU baseline is `x86-64` (SSE2). Panics abort.
+- The CPU baseline is `x86-64` (SSE2). Panics unwind; `panic = "abort"` works too.
 - `extern "C"` is the System V AMD64 convention.
 
 What `std` does on a kernel that has all of its calls:
@@ -41,7 +41,8 @@ What `std` does on a kernel that has all of its calls:
 | `ExitStatus::code` | `None` for a child that was killed or ended by a fault |
 | `time` | Supported. `SystemTime` steps by 1 s, and `SystemTime::now` panics if the clock was never set |
 | `net` | Unsupported |
-| Unwinding, backtraces | Unsupported |
+| Unwinding | Supported, by the `unwinding` crate. It finds the tables of the program or shared object it is linked into, and of no other |
+| Backtraces | Unsupported |
 
 ## Building the target
 
@@ -65,7 +66,7 @@ Rust does not ship compiled artifacts for this target. Use the toolchain above w
 target = "<path>/unaos/x86_64-unknown-unaos.json"
 
 [unstable]
-build-std = ["std", "panic_abort"]
+build-std = ["std", "panic_unwind"]  # and "panic_abort" for a program with panic = "abort"
 json-target-spec = true
 ```
 
