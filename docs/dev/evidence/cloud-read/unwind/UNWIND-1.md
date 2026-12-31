@@ -23,7 +23,8 @@ initiate panic, error 5"); without the crate's `dwarf-expr` feature the expressi
 **A proc macro that panics is an error and the compiler goes on.** A copy of the dynload builder's check program, with two macros
 added, built with the target lines below: a panicking macro gives `Err` with its text, its destructors run, and it can be
 called again; on the caller's thread and on another; the program that loaded it still catches its own panics. The compiler's side
-is that check program's small one, **not rustc's**. That copy is in scratch, not committed.
+is that check program's small one, **not rustc's**. The changes to that
+program are in `macro-panic-check.diff`, against `exec-rmbp-dynload` 933a63e993.
 
 `scripts/elf-entry-check.sh`: PASS for std-unwind.ELF.
 

@@ -1,0 +1,76 @@
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -13,8 +13,8 @@
+ libloading = "0.9.0"
+ 
+ [patch.crates-io]
+-unaos-dl = { path = "../unaos-dl" }
++unaos-dl = { path = "/home/user/exec/dynload/unaos/dynload/unaos-dl" }
+ 
+ [profile.release]
+ opt-level = "s"
+-panic = "abort"
++panic = "unwind"
+--- a/objects/demo_macro.rs
++++ b/objects/demo_macro.rs
+@@ -20,3 +20,22 @@
+ 
+ #[proc_macro_attribute]
+ pub fn same(_: TokenStream, item: TokenStream) -> TokenStream { item }
++
++struct Dropped;
++impl Drop for Dropped {
++    fn drop(&mut self) { SEEN.with(|s| s.borrow_mut().push("dropped".into())) }
++}
++
++#[proc_macro]
++pub fn boom(input: TokenStream) -> TokenStream {
++    let _d = Dropped;
++    let n = SEEN.with(|s| s.borrow().iter().filter(|s| *s == "dropped").count());
++    panic!("the macro says no to `{input}`, {n} dropped before");
++}
++
++/// Panics inside the bridge: the compiler's side answers a parse error by panicking there.
++#[proc_macro]
++pub fn caught_inside(_: TokenStream) -> TokenStream {
++    let r = std::panic::catch_unwind(|| -> () { panic!("kept inside") });
++    r.is_err().to_string().parse().unwrap()
++}
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -66,7 +66,7 @@
+         std::mem::forget(library);
+         **symbol
+     };
+-    r.check("the list of macros", macros.len() == 3);
++    r.check("the list of macros", macros.len() == 5);
+     let parse = |text| server::parse(text).unwrap();
+     for (name, strategy) in [("same", bridge::SAME_THREAD), ("cross", bridge::CROSS_THREAD)] {
+         let run1 = |i: usize, text| {
+@@ -87,6 +87,17 @@
+             &format!("a derive macro, {name} thread"),
+             named.each_ref().map(close) == wanted.each_ref().map(close),
+         );
++        for round in 0..3 {
++            let e = macros[3].run1(&strategy, server::Compiler, parse("one two"), true).err();
++            let e = e.map(|e| e.into_string().unwrap_or_default());
++            println!("boom! gives {e:?}");
++            let n = if name == "same" { round } else { 0 };
++            let want = format!("the macro says no to `one two`, {n} dropped before");
++            r.check(&format!("a macro that panics is an error, {name} thread"), e == Some(want));
++        }
++        let inside = run1(4, "x");
++        println!("caught_inside! gives {inside:?}");
++        r.check("a panic the macro catches itself", inside.as_deref() == Some("true"));
+         let same =
+             macros[2].run2(&strategy, server::Compiler, parse("x"), parse("fn f() {}"), true);
+         let same = same.ok().map(|s| s.text());
+@@ -109,6 +120,8 @@
+         println!("{path}: {e:?}");
+         r.check("refused", e.is_some());
+     }
++    let e = std::panic::catch_unwind(|| panic!("the program's own")).unwrap_err();
++    r.check("the program still catches its own", e.downcast_ref::<&str>() == Some(&"the program's own"));
+     println!("{}", if r.failed == 0 { "ALL PASS" } else { "NOT AS EXPECTED" });
+     std::process::exit(r.failed as i32);
+ }
