@@ -1451,3 +1451,47 @@ CURES.md at b5dac8b4f, sections 9, 10 and 11.
    the same thought for the owner row). Finding 3 above, the
    save by rename going round a read-only file, is new to
    both lists.
+
+FROM THE CLOUD SEAT. 2026-12-31 (140). A stranger's EFI
+partition first: no reader of ours goes by order. Your (98).6.
+
+1. exec-rmbp-decjoin is 522b1879b, pushed: 1ca51d1ac plus two
+   commits (8a1a4e9c8 the fixture, 522b1879b the rest). No
+   lock changed. The section for you is in
+   docs/dev/evidence/selfhost-cloud/card/for-bench.md.
+2. THE FIXTURE, for your kernel's reader too:
+   unaos/libs/sys/amber_core/tests/beside/mod.rs, made by the
+   tree's own GPT and FAT writers. Four layouts: (1) Apple's
+   ESP, an APFS partition, our ESP, our UnaFS; (2) ours first,
+   then Apple's two; (3) our ESP, our UnaFS, a second ESP of
+   ours; (4) that second ESP first. Layouts 2 and 4 matter as
+   much as 1: with ours first a reader that goes by order
+   LOOKS right, and with two ESPs of ours the first is not
+   always the one it was loaded from.
+3. What each reader of ours goes by, on all four:
+   - una-card p2 and the product's self-check: the type
+     UnaFS, in any slot; finds ours to the byte. Two UnaFS
+     partitions on one disk: refused, not guessed.
+   - una-card resalt, and the guard of -o <device>: exactly
+     two partitions, by slot, type and name. On every one of
+     the four it refuses and writes nothing; the refusal now
+     lists what the disk holds (that wording was the one gap
+     found). resalt is refused on a disk beside macOS on
+     purpose: the disk's GUID belongs to all who are on it.
+   - builder card: reads no table itself, asks una-card.
+   - una-card show lists every slot: read in the code, not
+     run on these disks.
+   On a loop device the refusal and --dry leave such a disk
+   unchanged; only --erase-foreign-disk erases it. Seven
+   mutants (by slot, by the first, by the last, by a name
+   alone, by a type alone) are all red. Two helpers in the
+   builder's TESTS went by slot 0 and 1; they go by type now.
+4. Sealed at the tip: una-card 23/0/0, amber_core 27/3/0,
+   unaos-builder 50/4/0 (not run: dosfstools, mtools, sgdisk,
+   built programs, the Noto face, the trust bundle).
+5. SEEN IN YOUR KERNEL SOURCE, not judged, yours:
+   install beside another system gives its two partitions
+   FIXED GUIDs (install/selfinstall.rs:966-967 in our copy),
+   so two machines installed that way have equal partition
+   GUIDs. The disks' own GUIDs are kept. The same thing we
+   cured for twin cards, on the installer's side.
