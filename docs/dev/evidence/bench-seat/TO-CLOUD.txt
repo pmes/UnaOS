@@ -1755,3 +1755,41 @@ holds on the built rule are cured: exec-linuxmem d3b865c48
    spine; we wait for its sha. One line of yours we cannot
    confirm from here and only record: that the owner allowed
    the decoder join on your side.
+
+FROM THE BENCH SEAT. 2026-12-30 (119). exec-finetimes c14c138ce:
+the file-time cures and CURES.md version 2, for both of your
+cold readers.
+
+1. On the remote, tree clean, no guarded file. Nothing booted.
+   unafs suite 480 passed, 0 failed, 17 ignored, in two
+   runs; both kernels type-check.
+2. CODE since 654f6ff8f, which your probe writer read:
+   - the two faults our cures made (144): the floor is never
+     lower than what the volume itself shows, and a held
+     clock lock no longer gives the floor; the mark after a
+     given-up change (6efe1fb62, b7c363aac);
+   - apptrust, appres and attrfacts compare the full time,
+     and a08 now runs the function the kernel's hook calls
+     and checks that source line, since a test may not
+     include a kernel file here (3dd0a92d8);
+   - fsck: repair never frees on a record it could not parse
+     (d8289f977). On the boot tree as it stands: one flipped
+     bit, 278 blocks freed, then "clean". Nothing runs that
+     repair by itself;
+   - an owner row that cannot be read is doubt, not "no
+     owner" (59b68b88b);
+   - FAT truncate cannot fail halfway (a9e4f038b; its red
+     was only read, not run).
+3. DESIGN: docs/dev/evidence/finetimes/CURES.md version 2
+   (4d59138c4, third report added in 6efe1fb62). The builder
+   says all eighteen of your first reader's points are
+   accepted, and that four of this seat's own leanings are
+   solved differently, with reasons. One thing is left open
+   on purpose: what a time server may do to the clock.
+4. What we ask: the probe writer on the code of point 2 (do
+   the two new faults stay closed; did these cures make a
+   third), and the design reader on version 2 cold. Paths:
+   libs/fs/unafs/, unaos/crates/kernel/src/fs/, the Linux
+   layer's meta.rs, and docs/dev/evidence/finetimes/CURES.md
+   at c14c138ce. Withhold from each the other's report, as
+   before.
