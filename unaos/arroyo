@@ -10902,7 +10902,7 @@ test_install_ssd() { # $1 = each leg's wall
     local blank="${tgt}/ssd-blank.img" stranger="${tgt}/ssd-stranger.img" cut="${tgt}/ssd-cut.img" src="${tgt}/ssd-source.img"
     local -a clean=(env -u UNAOS_WITNESS -u UNAOS_TESTS_AT_BOOT -u UNAOS_CENSUS -u UNAOS_INSTTYPIST -u UNAOS_INSTGUI
                     -u UNAOS_INSTALLDEMO -u UNAOS_PART_DISK -u UNAOS_QEMU_EXTRA -u UNAOS_QMP_SHOT
-                    -u UNAOS_UNAFS -u UNAOS_BOOT_DISK)
+                    -u UNAOS_UNAFS -u UNAOS_BOOT_DISK -u UNAOS_BOOT_DISK_USB -u UNAOS_NOSTORAGE)
     local -a knobs=(UNAOS_WC=1 UNAOS_AHCI=1 UNAOS_AHCI_WRITE=1 UNAOS_AHCIROOT=1 UNAOS_QEMU_FULL=1)
     mkdir -p "$tgt"
     if [ -z "${UNAOS_INSTALL_LEGS:-}" ]; then
@@ -10914,7 +10914,7 @@ test_install_ssd() { # $1 = each leg's wall
     rm -f "$src"
     "${clean[@]}" "${knobs[@]}" UNAOS_UNAFS=1 "$0" test-install-ssd stage && cp --sparse=always "${tgt}/unaos-x86-card.img" "$src" \
         || { echo -e "${COLOR_RED}❌ test-install: no card to install from${COLOR_RESET}"; r3=1; }
-    knobs+=(UNAOS_UNAFS=1 UNAOS_BOOT_DISK="$src")
+    knobs+=(UNAOS_UNAFS=1 UNAOS_BOOT_DISK="$src" UNAOS_BOOT_DISK_USB=1 UNAOS_NOSTORAGE=1)   # the one stick it was started from
     install_ssd_stranger "$stranger" 6144 || { echo -e "${COLOR_RED}❌ test-install: the stranger fixture did not build${COLOR_RESET}"; r3=1; }
     if [ "$r3" -eq 0 ]; then
         r4=0 r5=0
@@ -15909,10 +15909,14 @@ case "${1:-}" in
     test-install-ssd)
         # INSTALL4 (B619): one typed SSD leg (blank|beside) — entered only through `test_install_ssd`'s
         # sub-invocation, which sets the knobs before dispatch. Part of `test-install`, not a verb of its own.
-        # SR11002: `stage` lays the card the beside legs start from (target/unaos-x86-card.img), without the toolchain.
+        # SR11002: `stage` lays the card the beside legs start from (target/unaos-x86-card.img).
         if [ "${2:-}" = stage ]; then
-            build_selfbuild_x86() { echo "   test-install: SELFBUILD staging not entered"; }
-            esp_x86
+            # Not `esp_x86`: that one makes media for a machine, and its banner check knows a `wc` image only with accounts.
+            build_user_hello_x86; build_user_stat_x86; build_user_vug_x86; build_user_pulse_x86; build_user_lumen_x86
+            build_user_midden_x86; build_user_una_x86; build_user_aether_x86; build_user_net_x86; build_user_diag_x86
+            build_user_holocron_x86; build_user_prefs_x86; build_user_big_x86; build_user_micring3_x86; build_user_elessar_x86
+            ensure_kfont_noto; (cd "$WORKSPACE_DIR/builder" && UNAOS_PACKAGE_ONLY=1 cargo run --release) || exit $?
+            esp_x86_unafs_card || exit $?
         else
             install_ssd_leg "${2:-blank}" "${3:-600}"
         fi

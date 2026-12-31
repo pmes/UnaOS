@@ -2122,15 +2122,18 @@ fn main() {
             if !canon.starts_with(&tgt) {
                 panic!("UNAOS_BOOT_DISK must be a file under {} (the leg's own copy); refused {}", tgt.display(), canon.display());
             }
-            println!("   UNAOS_BOOT_DISK: the boot disk is the WHOLE image {} on ide.0 at bootindex=0 (in place of the ESP directory)", canon.display());
+            println!("   UNAOS_BOOT_DISK: the boot disk is the WHOLE image {} at bootindex=0, on ide.0 or on USB with UNAOS_BOOT_DISK_USB (in place of the ESP directory)", canon.display());
             format!("if=none,id=esp,format=raw,file={}", canon.display())
         }
         Err(_) => format!("if=none,id=esp,format=raw,file=fat:rw:{}", esp_dir.display()),
     };
     cmd.arg("-drive").arg(esp_drive)
-       .arg("-device").arg("ide-hd,drive=esp,bootindex=0")
        .arg("-device").arg("isa-debug-exit,iobase=0xf4,iosize=0x04")
        .arg("-device").arg(xhci_dev);
+    // SR11002: UNAOS_BOOT_DISK_USB=1 puts that disk on USB, as a machine started from a stick has it. On SATA the running
+    // system's root holds the SATA grant and `install ssd --write` refuses, as it should.
+    let boot_usb = std::env::var("UNAOS_BOOT_DISK").is_ok() && std::env::var("UNAOS_BOOT_DISK_USB").is_ok();
+    cmd.arg("-device").arg(if boot_usb { "usb-storage,bus=xhci.0,drive=esp,bootindex=0" } else { "ide-hd,drive=esp,bootindex=0" });
     // HDA (B127) fixture: with UNAOS_HDA=1 (or UNAOS_HDATONE=1, which implies it) attach QEMU's
     // `intel-hda` controller with one `hda-duplex` codec on it and a NULL audio backend. This is
     // the one driver in this arc's neighbourhood that has a real emulator — unlike the BCM4331
