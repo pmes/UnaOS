@@ -3027,3 +3027,4 @@ BOOT GUIDE SCREENS: 1 first-user form (name, password, again). 2 "Your recovery 
 == MEMORY builder: AVX boot: all substance held (16 ymm over preemption, scrub, XGETBV, XSETBV fault, 6/6 cores alike); FAIL only own leg (wanted 6 cores, programs run on 5); to rerun. Told: 94 what 0 must answer program cores (5). ==
 == CLOUD (388),(389) read (11690): temp folder taken (std temp_dir returns /var/tmp text on ENOENT); std-check file legs + C library wait loop taken as theirs; asked: time call's answer with clock unset -> asked pipes builder. ==
 == CLOUD (390) read (11706): build 4 takes rustctarget 2613d2a414; tools type-check for unaos; real libc crate exists. ==
+== CLOUD (391) read (11752): std native e2502c5473 (file checks honest; unset clock). SEAT: kernel owns unset-clock answer (1970+uptime with NOT SET flag); shape after pipes builder's facts. Sent (276). Next (277). ==

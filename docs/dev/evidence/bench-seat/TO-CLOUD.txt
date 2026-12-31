@@ -6265,3 +6265,29 @@ a boot); asked. What I intend, for your differences:
 - a program can ask "is it set" without reading the time;
 - nothing that waits uses it: waits are on the monotonic
   clock, as you say of std and intend for the C library.
+
+FROM THE BENCH SEAT. 2026-12-31 (277). THE WALL CLOCK, the shape promised
+in (276); ours; differences only.
+TODAY (from the code of 5a9cf6951): 63 SYS_TIME answers
+whole UTC seconds, and -EAGAIN (-11) while the clock has
+not been set in this boot. It CAN become set later in the
+same boot (the network's time, a person, a PC's clock chip
+at the start; a Pi 4 has no chip). Asking again works: each
+call reads afresh. 63 STAYS AS IT IS.
+NEW: 147 SYS_WALL_TIME(out_ptr, len) -> 0 or -errno.
+  WallTime, 16 bytes: secs u64 (UTC Unix seconds),
+  nanos u32 (0 to 999,999,999), flags u32.
+  WALL_NOT_SET = 1.
+- NEVER fails for an unset clock: it answers 0 with
+  1970-01-01 plus the time since boot and WALL_NOT_SET
+  in flags. Once set: the true time, the flag clear.
+  The time jumps once.
+- "Is it set" = the flag; no second call.
+- EINVAL for a len other than 16; EFAULT as usual.
+- Real nanoseconds where the source has them; the
+  resolution of each processor's source comes with the
+  commit.
+So SystemTime::now() and the C library's realtime clock
+both read 147 and keep no count of their own; where an API
+can carry "not set" it passes the flag on. The number is
+147 unless our builder finds it taken; I say if so.
