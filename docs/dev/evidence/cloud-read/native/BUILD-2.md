@@ -1,6 +1,6 @@
 # BUILD-2: std's platform part, written against the kernel's new calls
 
-Rust's std for UnaOS is written in full but for `net`, links, locks and permissions: threads, thread-local data, locks,
+Rust's std for UnaOS is written in full but for `net`, links and permissions: threads, thread-local data, locks,
 children with pipes and environment, files and folders on handles, memory by mapping, unwinding. **None of the new part has
 run on UnaOS.** It ran on `tk2.py`, a Linux program in my scratch folder that answers UnaOS's calls as una-abi describes
 them. It shows that std agrees with that text, and nothing about the kernel.
@@ -21,22 +21,27 @@ no FAIL line, `std-check: AS EXPECTED` at the end, exit code 0. `std-unwind.ELF`
 
 | Kernel has (always 90) | passed | lacking |
 | --- | --- | --- |
-| nothing more; also with 82 or 91 alone | 5 | 37 |
-| 91, 92, 94, 95 (threads, waiting, numbers, memory); 82 changes nothing | 13 | 29 |
-| 100 alone (files) | 8 | 34 |
-| 91, 92, 94, 95, 100, 106, 107, 109, 110, 111, 113, 114, 115, with or without 82 | 25 | 17 |
-| those with 82, and 83 (start) | 30 | 12 |
-| and 84 (pipe) | 36 | 6 |
-| and 89 (wait for several) | 38 | 4 |
-| and 117 (what it was started with): all | 41 | 1, `net: listen` |
+| nothing more; also with 91 | 5 | 43 |
+| 91, 92, 94, 95 (threads, waiting, numbers, memory) | 13 | 35 |
+| 91, 92, 94, 95, 100, 106, 107, 109, 110, 111, 113, 114, 115, with or without 82 | 25 | 23 |
+| those with 82, and 83 (start) | 30 | 18 |
+| and 84 (pipe) | 36 | 12 |
+| and 89 (wait for several) | 38 | 10 |
+| and 117 (what it was started with) | 41 | 7 |
+| and 83+ (83 with a request of 104 bytes) | 42 | 6 |
+| and 85, 86 (be asked to stop, ask a child to) | 43 | 5 |
+| and 118 (locks) | 45 | 3 |
+| and 119 (a file's times) | 46 | 2 |
+| and 120 (not wait): all | 47 | 1, `net: listen` |
 
-All but one piece, passed/lacking: 82 32/10, 83 27/15, 84 31/11, 89 38/4, 91 35/7, 92 40/2, 94 40/2, 95 34/8, 100 19/23,
-106 40/2, 107 40/2, 109 39/3, 110 39/3, 111 39/3, 113 39/3, 114 38/4, 115 39/3, 117 38/4. All of it was run on this
-tree, 0 failed; the lines "alone" before the merges.
+All but one piece, passed/lacking: 82 37/11, 83 30/18, 83+ 46/2, 84 33/15, 85 46/2, 86 46/2, 89 44/4, 91 41/7, 92 46/2, 94 46/2,
+95 40/8, 100 19/29, 106 46/2, 107 46/2, 109 43/5, 110 45/3, 111 44/4, 113 45/3, 114 43/5, 115 45/3, 117 44/4, 118 45/3, 119 46/2,
+120 46/2. All of it was run, 0 failed. The program up to commit 61cb3942fb has 42 checks and knows neither 83+ nor 85, 86, 118 to 120:
+its counts are in this file at 887a9e940d.
 
 91 stands for 91 and 93; 95 for 95 to 97; 100 for 100 to 105 and 108; 111 for 111 and 112; 115 for 115 and 116. Without
-90 no std program starts. On a FAT volume "rename replaces a file that is there" is a FAIL, not a lack, until FAT can do it:
-std promises the replace.
+90 no std program starts. The word must name everything the kernel has: a check that passes against the list is NEWS, and the exit
+code is not 0.
 
 ## What std does with the calls
 
@@ -45,7 +50,8 @@ std promises the replace.
 | alloc | std's own dlmalloc over 95 and 96, as its Linux port sits on `mmap`; Xous and SGX in std also put it over their own pages | takes 64 KiB steps, reserves nothing, gives free memory back |
 | threads | 91, 93, 23. One mapping holds a guard page, the stack, the thread-local data; the kernel unmaps it at the thread's end | a stack (2 MiB unless asked otherwise) is charged whole at the start |
 | `Mutex`, `Condvar`, `RwLock`, `Once`, `park` | std's futex versions, on 92 and 26 | without 92 a wait sleeps and looks again |
-| fs | 100 to 116 | links, locks, read-only, setting times: Unsupported |
+| fs | 100 to 116, 118, 119 | links, read-only: Unsupported |
+| `CommandExt::handle`, `ChildExt::stop`, `HandleExt::set_nonblocking` | 83 with 104 bytes; 86; 120 | on UnaOS only, in `std::os::unaos` |
 | process | 83, 84, 89, 82, 72. A bare name is looked for in `PATH`, also with `.ELF` | words and variables together over 2 MiB: `ArgumentListTooLong` |
 | `ExitStatus` | for a fault it says only that there was one: the kernel's number is not read, since 0 means several things | |
 | args, env, `current_exe` | 117; without it, args from the old page | |
@@ -58,6 +64,14 @@ std promises the replace.
 BUILD-1 said unsupported. It is **supported**, by another builder (`../unwind/UNWIND-1.md`), merged here: panics unwind by the
 crate `unwinding`, as on Xous, with a finder of ours that reads the program's own headers. `panic = "abort"` still works. Its five
 rows are in the table of their lines below. 12 of 12 on the test kernel in this tree. Backtraces show nothing yet.
+
+## What rustc and cargo need of it
+
+- rustc's incremental: `rustc_data_structures::flock` calls std's `File::try_lock` and `try_lock_shared` on every system, so it needs no
+  arm for UnaOS, only a kernel with 118. It unlocks by closing.
+- cargo's lock also goes through std; its test for "unsupported" has arms for Unix and Windows only and needs a third.
+- jobserver: `CommandExt::handle` for the two ends of the pipe, `HandleExt::set_nonblocking` on a duplicate for reading.
+None of the three was run.
 
 ## Thread-local data, for the C library's porter (x86_64)
 
@@ -81,8 +95,9 @@ Planted faults (a short record, fields swapped, an argument less, arguments swap
 Why it exists: by hand, three calls differed from the kernel's (91 record of 48 bytes for 56; 104 and 105 without a length; 109 with 0,
 **which would have replaced handle 0**). The C library's builder found them, not I.
 
-Now, against the kernel's merged branch (`exec-waitpid` 3513589503): **201 the same, 0 different, 14 not there yet** (85, 95 to 98, their
-constants, `HANDLE_NULL`, `SPAWN_BYTES_MAX`, `ENAMETOOLONG`, the arguments of 58). It compares x86_64 only. Until una-abi has `CALLS`,
+Now, against the kernel's branches of files, threads and children put together (`exec-waitpid` 3513589503 the newest): **202 the same, 0
+different, 27 not there yet** (85, 86, 95 to 98, 118 to 120, their constants and structs, the longer 83, `SPAWN_BYTES_MAX`). aarch64: 203
+compared, none different. Until una-abi has `CALLS`,
 arguments are counted by its comments, without their order.
 
 ## Static PIE
@@ -160,4 +175,4 @@ Line numbers are in the changed file. All of it is in `std.patch`, written by `m
 | `unwind/src/lib.rs` | 33 | +1 -0 | the target has an unwinder |
 | `unwind/src/libunwind.rs` | 5-6 | +2 -2 | the finder's types, as for Xous |
 
-Our own files: 3,456 lines of Rust under `unaos/std/library`. Licence and list: `unaos/std/COPYRIGHT`.
+Our own files: 3,768 lines of Rust under `unaos/std/library`. Licence and list: `unaos/std/COPYRIGHT`.

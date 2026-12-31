@@ -51,7 +51,7 @@ const PIECES: &[(&str, bool, &[&str])] = &[
     ("110 list a folder", false, &[LIST, FOLDERS]),
     ("111 and 112 folders", false, &[LIST, FOLDERS, TIMES]),
     ("113 rename", false, &[RENAME, REPLACE]),
-    ("114 remove", false, &[FOLDERS, RENAME, NEW]),
+    ("114 remove", false, &[FOLDERS, RENAME, NEW, LOCK]),
     ("115 and 116 current folder", false, &[CHDIR, WHERE]),
     ("117 what a program was started with", false, &[EXE, WHERE, MANY]),
     ("118 lock a file", false, &[LOCK, HOLD]),
@@ -767,7 +767,11 @@ fn no_wait() -> Outcome {
     let (mut r, mut w) = io::pipe().map_err(said)?;
     let mut part = [0; 4096];
     r.set_nonblocking(true).map_err(said)?;
-    same!(r.read(&mut part).map_err(|e| e.kind()), Err(ErrorKind::WouldBlock));
+    match r.read(&mut part) {
+        Err(e) if e.kind() == ErrorKind::WouldBlock => {}
+        Err(e) => return Err(said(e)),
+        Ok(n) => return Err(format!("{n} bytes from an empty pipe")),
+    }
     w.write_all(b"ab").map_err(said)?;
     // The duplicate waits, but here it need not.
     let mut one = [0];
