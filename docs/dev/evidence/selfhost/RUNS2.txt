@@ -527,3 +527,6 @@ The 663 ms at 4,824 ms on the base 7850dabeb (r44/serial-part-part-base2.txt) is
 by=17@cpu5 ms=657`, who=usb-pump:17. One heap call, interrupts off for all of it. It does not show that the base has LINEWAIT.
 Rung 11 (2,647 s) and rungs 7 to 10 ran with ONE cargo job (.cargo/config.toml jobs = 1), told ONE processor (sys2.rs:117), and with every process and thread on
 ONE core of the guest's six (thread.rs:316, proc.rs:106, mod.rs:710).
+GREEN, clean checkout of 85088e2c6 (scratch: base 451e0607f, join-0-linewait.patch, the recorder), first two boots:
+gg1 :: LINEWAIT: lines=4 handed=4 ms=2 bound=20 -> PASS ::   longest gap of the boot 118 ms
+gg2 :: LINEWAIT: lines=4 handed=4 ms=1 bound=20 -> PASS ::   longest gap of the boot 231 ms, usb-pump running
