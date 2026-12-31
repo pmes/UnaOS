@@ -385,6 +385,7 @@ pub fn register_selfbuild(f: fn(&'static str, fn())) {
     f("selfbuild6", selfbuild6::selftest);
     f("selfbuild7", selfbuild7::selftest);
     f("selfbuild8", selfbuild8::elf_core);
+    f("selfbuildhog", selfbuild8::beside_a_hog);
     f("selfbuild9", selfbuild8::bootloader);
     f("selfbuild10", selfbuild8::kernel);
     f("selfbuild11", selfbuild8::kernel_image);

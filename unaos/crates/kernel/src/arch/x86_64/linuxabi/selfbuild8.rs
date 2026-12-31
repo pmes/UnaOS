@@ -7,6 +7,9 @@
 //! features, `selfbuild11` the kernel with the image line's. Each step starts from an empty target folder in the person's home;
 //! the sources are read where they lie. `./arroyo` lays `/lib/src` when `UNAOS_SELFBUILD_KERNEL=1`.
 //!
+//! `tests selfbuildhog` (LEDGER SR11057): the first step again, and a minute into it, under the same shell, a program that wants more memory than
+//! there is: `:: BUILDHOG: ended=1 built=ok -> PASS ::`, the step's own line and `hog ends with 137` before it.
+//!
 //! `same=yes`: the output's sha256 is the one in `/lib/src/EXPECT`, made on the build host by the same cargo, rustc and linker from the
 //! same commit (`./arroyo selfbuild-expect`). `same=unknown`: no such line on this card. A different sum fails the step.
 
@@ -57,14 +60,19 @@ fn sh(tag: &str, cmd: &str, ms: u64) -> (bool, String, alloc::vec::Vec<u32>) {
 }
 
 fn step(s: &Step) {
+    let _ = step_with(s, "");
+}
+
+/// One step; `beside` is started before it in the same shell. Whether it was built well.
+fn step_with(s: &Step, beside: &str) -> bool {
     let (n, what) = (s.n, s.what);
     if ["/lib/src/tree", "/lib/rustc/bin/cargo", SH].iter().any(|p| super::sys::vfs(|mt| mt.stat(p)).is_err()) {
         serial_println!(":: SELFBUILD{}: what={} -> SKIP reason=not-staged ::", n, what);
-        return;
+        return false;
     }
     if let Err(why) = super::selfbuild::fx_begin("SELFBLD8") {
         serial_println!(":: SELFBUILD{}: what={} -> SKIP reason={} ::", n, what, why);
-        return;
+        return false;
     }
     let h = super::selfbuild::fx_prefix();
     for c in [&vm::PEAK_RESIDENT, &vm::POOL_PEAK] {
@@ -81,7 +89,7 @@ fn step(s: &Step) {
     // As the builder does it: the kernel has its flags from here, the bootloader its own from the configuration.
     let flags = if n == 9 { "" } else { "RUSTFLAGS='-C panic=abort -C force-frame-pointers=yes'" };
     let cmd = alloc::format!(
-        "mkdir {h}tmp && cd {SRC}/unaos/{dir} && HOME={h} TMPDIR={h}tmp CARGO_HOME={h}ch CARGO_TARGET_DIR={h}target RUSTC={RUSTC} CARGO_BUILD_JOBS={JOBS} \
+        "{beside}mkdir {h}tmp && cd {SRC}/unaos/{dir} && HOME={h} TMPDIR={h}tmp CARGO_HOME={h}ch CARGO_TARGET_DIR={h}target RUSTC={RUSTC} CARGO_BUILD_JOBS={JOBS} \
          {flags} /lib/rustc/bin/cargo build --offline --locked --release \
          -Z build-std=core,compiler_builtins,alloc -Z build-std-features=compiler-builtins-mem {args} 2>&1",
         dir = s.dir, args = s.args
@@ -111,6 +119,20 @@ fn step(s: &Step) {
         n, what, if built { "ok" } else { "fail" }, same, sum, secs, one, all, threads, JOBS, told, again, stolen, commands, missing,
         if built && sum != "none" && same != "no" { "PASS" } else { "FAIL" }
     );
+    built && sum != "none" && same != "no"
+}
+
+pub fn beside_a_hog() {
+    use core::sync::atomic::Ordering::Acquire;
+    let was = super::oom::ENDED.load(Acquire);
+    // Read when the build is a minute old: what is left by then, and half a GiB more.
+    let hog = alloc::format!(
+        "( sleep 60; /apps/SYSKAT7.LNX hold {m} 500 0 0; echo hog ends with $? ) & ",
+        m = (crate::frames::free_bytes() >> 20) + 512
+    );
+    let ok = step_with(&STEPS[0], &hog);
+    let ended = super::oom::ENDED.load(Acquire) - was;
+    serial_println!(":: BUILDHOG: ended={} built={} -> {} ::", ended, if ok { "ok" } else { "fail" }, if ok && ended == 1 { "PASS" } else { "FAIL" });
 }
 
 pub fn elf_core() { step(&STEPS[0]) }

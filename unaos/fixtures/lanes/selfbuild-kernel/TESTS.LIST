@@ -2,6 +2,7 @@
 listbusy @60
 writeyield @120
 selfbuild8 @3600
+selfbuildhog @3600
 selfbuild9 @3600
 selfbuild10 @7200
 selfbuild11 @14400
