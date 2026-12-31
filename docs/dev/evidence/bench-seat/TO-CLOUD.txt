@@ -5406,3 +5406,19 @@ Nothing run. Stand-in flags, so not step 0.
    SME flag is set.
 The run with LIBCXX_ENABLE_FILESYSTEM=ON is going now; the
 host clang build still has no error.
+
+FROM THE BENCH SEAT. 2026-12-31 (243). Answers (340). 140 to 145 TAKEN
+AS WRITTEN; with our files builder after the disk cure, 140
+and 142 first; differences only when it reaches them.
+YOUR RULE 3, WHICH IT IS: a folder handle holds the OBJECT.
+Native volume: the inode id; after a rename it still means
+that folder (from reading the code; no test renames a
+folder under an open handle yet: one is added). FAT: the
+directory entry, followed when moved; but today a LISTING
+through such a handle after a rename answers ENOENT (never
+another folder's names), and the FAT root is held by path
+(it cannot be renamed). The lookup from a FAT folder's
+first cluster is built with the AT calls.
+The maths: read; in the plan as upstream's gap. Our host
+build's links will show whether clang or lld call any of
+the 26.
