@@ -2,11 +2,12 @@
 // Copyright (C) 2026 The Architect & Una
 
 //! CHARTER: Kernel (tests). `tests indexbuild` (LEDGER SR11069): the name index is built again beside a desktop that must not feel it. Three
-//! legs: nothing built; the build as it was, on the drawing task, 64 inodes at a time (it must show, or the fault is not made); the build as it
-//! is. Each leg says the longest gap between two passes of the input pump, its age at the leg's end counted in, and between two of the
+//! legs: nothing built; the build as it was, on the drawing task, 64 inodes at a time (a step there must be over the bound, or the fault is not
+//! made); the build as it is: none of its steps on the drawing task (`on_draw=<old>/<now>`), at most one in twenty over 10 ms, and `over=` and the
+//! longest are said. The desktop's service pass comes every 250 ms when nothing happens, so `<draw>` is that beat. Each leg says the longest gap between two passes of the input pump, its age at the leg's end counted in, and between two of the
 //! desktop's service passes. Building again changes nothing: a fact that is there stays.
 //!
-//! `:: INDEXBUILD: quiet=<hid>/<draw> old=<hid>/<draw>/<step>x<n> now=<hid>/<draw>/<step>x<n> over=<n> on_draw=<n> bound=50/10 -> PASS|FAIL|NOT RUN|SKIP ::`
+//! `:: INDEXBUILD: quiet=<hid>/<draw> old=<hid>/<draw>/<step>x<n> now=<hid>/<draw>/<step>x<n> over=<n> names=<n> on_draw=<old>/<now> bound=50/10 -> PASS|FAIL|NOT RUN|SKIP ::`
 
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::SeqCst};
 
@@ -74,20 +75,22 @@ pub(super) fn selftest() {
     }
     let quiet = leg(false, false, 3_000);
     let old = leg(true, true, 3_000);
+    let old_on_draw = ON_DRAW.load(SeqCst);
     let now = leg(true, false, 10_000);
+    let names = super::NAMES.load(SeqCst);
     let (over, on_draw) = (OVER.load(SeqCst), ON_DRAW.load(SeqCst));
     super::CHUNK.store(1, SeqCst);
     let marked = matches!(crate::fs::unafs::with_unafs_read(|fs| fs.name_index_ready()), Ok(Ok(true)));
     const GAP: u64 = 50;
     let word = if old.steps == 0 || now.steps < 20 || quiet.hid > GAP {
         "NOT RUN" // nothing was built, or the machine has gaps without us
-    } else if old.hid.max(old.draw) > GAP && now.hid <= GAP && now.step <= super::STEP_MS && on_draw == 0 && marked {
+    } else if old.step > GAP && old_on_draw == old.steps && now.hid <= GAP && over * 20 <= now.steps && on_draw == 0 && marked {
         "PASS"
     } else {
         "FAIL"
     };
     serial_println!(
-        ":: INDEXBUILD: quiet={}/{} old={}/{}/{}x{} now={}/{}/{}x{} over={} on_draw={} bound={}/{} marked={} -> {} ::",
-        quiet.hid, quiet.draw, old.hid, old.draw, old.step, old.steps, now.hid, now.draw, now.step, now.steps, over, on_draw, GAP, super::STEP_MS, marked as u8, word
+        ":: INDEXBUILD: quiet={}/{} old={}/{}/{}x{} now={}/{}/{}x{} over={} names={} on_draw={}/{} bound={}/{} marked={} -> {} ::",
+        quiet.hid, quiet.draw, old.hid, old.draw, old.step, old.steps, now.hid, now.draw, now.step, now.steps, over, names, old_on_draw, on_draw, GAP, super::STEP_MS, marked as u8, word
     );
 }

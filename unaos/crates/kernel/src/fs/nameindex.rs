@@ -20,6 +20,8 @@ const STEP_MS: u64 = 10;
 /// Inodes the next step indexes (one commit), by what the last one took. One inode and its commit are the least: on a disk whose flush
 /// alone is longer than the bound a step is that long.
 static CHUNK: AtomicU32 = AtomicU32::new(1);
+/// No more, however fast: after a stretch of free inode numbers a large piece met a full one and took 39 ms.
+const CHUNK_MOST: u32 = 8;
 /// A step runs on a worker.
 static BUSY: AtomicBool = AtomicBool::new(false);
 
@@ -135,7 +137,7 @@ fn step() -> bool {
         Ok(Ok((next, names, done))) => {
             NEXT.store(next, Ordering::Release);
             let ms = crate::arch::ms().saturating_sub(t0);
-            CHUNK.store(if ms > STEP_MS * 4 / 5 { (chunk / 2).max(1) } else if ms < STEP_MS / 3 { (chunk * 2).min(512) } else { chunk }, Ordering::Relaxed);
+            CHUNK.store(if ms > STEP_MS * 4 / 5 { (chunk / 2).max(1) } else if ms < STEP_MS / 3 { (chunk * 2).min(CHUNK_MOST) } else { chunk }, Ordering::Relaxed);
             #[cfg(feature = "witness")]
             wit::stepped(ms);
             let total = NAMES.fetch_add(names as u64, Ordering::AcqRel) + names as u64;

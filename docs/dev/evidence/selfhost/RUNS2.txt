@@ -701,3 +701,22 @@ Who has the name index (by reading, stage tip 09d974936):
 == nr1: the same tree with layer_drawn as it was (scratch commit), the red of compnodraw
   :: COMPNODRAW: burst=0/10 empty=10/10 nodraw=10 longest_ms=1004 -> FAIL ::
   and what it did to the minute: `INPUTSTALL: key_queue_max_ms=132 comp_max_ms=2867 hid_gap_max_ms=22 -> FAIL` against ns1's comp 52: the 2.9 s was a measure that did not end, no frame.
+
+== nt1: the keys list, whole, on 5808f9f8b (clean checkout, KVM, 6 GB, load 10.5 -> 5.3, HAND-JOINED DISK WAIT)
+  tests_ok=16 failed=[indexbuild] skipped=[] no_verdict=[] beside_failed=[LINUXABIx1 SIGNOUTGAPx1 INPUTSTALLx1] (scripts/lane-verdicts.awk over the capture)
+  :: LINUXEXEC: first=1/132 other=1/140 spawn=1/3409 -> PASS ::
+  :: LOCKKEYS: typed=3 full_took=0 locked_took=0 first_try=1 read=3 signin_took=0 signed_in=1 ctrl_c=1 again=1 closed=1 next_took=0 drawn=1 pages_out=0 -> PASS ::
+  :: COMPNODRAW: burst=10/10 empty=10/10 nodraw=10 longest_ms=0 -> PASS ::
+  :: INPUTSTALL: key_queue_max_ms=135 comp_max_ms=50 hid_gap_max_ms=88 strand_pct=0 bound=50 -> FAIL :: events=169 frames=0 strands=0 strand_bound_pct=1 span=60s steal_ms=- nodraw=33
+  :: LINUXJOBS: groups=3 front=1 ctrl_c=1 kept=3 shell=7 -> PASS ::
+  :: INPUTSTALL: key_queue_max_ms=9 comp_max_ms=0 hid_gap_max_ms=5 strand_pct=0 bound=50 -> PASS :: events=54 frames=0 strands=0 strand_bound_pct=1 span=60s steal_ms=223@c5/990 nodraw=54
+  :: LINUXMEM: held_mib=5024 forked=0 half_mib=2512 half_forked=15 heap_paid_kb=753 frames_back=yes after=ok desktop_program=ok largest_ends=ok card=ok books=ok -> PASS ::
+  :: LINUXROOM: left_mib=5770 hog=137/7 forks=7,7,7,137 slow=137/7 crowd=?/137,7,7,7/5 ended=8 -> PASS ::
+  :: TICKETWAIT: held_ms=3000 old=busy/1500 now=answered/2999 -> PASS ::
+  :: QUARRYBUSY: stay_max_ms=3 bound=50 kept=1 new=1 between_max_ms=250 passes=12 -> PASS ::
+  :: INDEXBUILD: quiet=2/251 old=2/264/65x12 now=4/251/39x760 over=20 on_draw=0 bound=50/10 marked=1 -> FAIL ::
+  :: WRITEYIELD: mib=64 ms=1178 away_ms=28 bound=50 idle_away_ms=13 call_ms=41 whole_ms=51 whole_call_ms=32 -> PASS ::
+  :: WRITEYIELD: mib=64 ms=932 away_ms=21 bound=50 idle_away_ms=23 call_ms=22 whole_ms=37 whole_call_ms=22 -> PASS ::
+  :: WRITEYIELD: mib=64 ms=1092 away_ms=21 bound=50 idle_away_ms=10 call_ms=31 whole_ms=48 whole_call_ms=30 -> PASS ::
+  Correction to ns1: `between_max_ms=250` of QUARRYBUSY is not the disk's: the desktop's service pass comes every 250 ms when nothing happens (INDEXBUILD quiet=2/251).
+  INDEXBUILD: the test's own old leg could not show the fault by gaps (264 against 251): it is judged by the steps' length on the drawing task from here on (65 ms there, 0 steps now).
