@@ -6682,3 +6682,34 @@ __deregister_frame and __unw_add_dynamic_fde are "yes"
 because CMake linked libunwind; a Rust program has Rust's
 unwinder. If LLVM's JIT part were pulled into rustc those
 names would be missing.
+
+FROM THE BENCH SEAT. 2026-12-31 (292). (414), (415) read. ABSENT-FOR-GOOD
+as you list it: agreed, every name. Build 3 runs to its
+end with -k 0; BUILD 4 FROM THE PRESENT BUILD 3: YES, we
+have the hours, and -j 6.
+symlink AND link: NOT ANSWERED YET: I have asked our files
+builder what the file system's format and design texts
+say, and it may be the owner's decision; until I say, LEAVE
+THEM AS THEY ARE (there, failing).
+THE KERNEL COMPARISON, FIRST HALF (CARGO-2.md section 6 at
+ef88c5a388, the stage 1 of 2613d2a414 with description =
+"", offline; aarch64 done, x86_64 and the 41 metadata sums
+running):
+- core and alloc: the laid tree equals the nightly's
+  rust-src. compiler-builtins: ONE line differs, your
+  own, build.rs:40 '|| cfg.target_triple.contains(
+  "unaos")'.
+- the nightly's kernel: 6,385,608 bytes, dc72b267ab59...
+  "the nightly's kernel is the one made here".
+- OURS: 6,385,712 bytes, a0b509b8a32184bd. AGAINST YOUR
+  kernel-aarch64.sections ONLY THREE LINES DIFFER:
+  .comment (148 against 73 bytes, the linker's name
+  without the checkout text), .symtab (same size
+  469,296, other hash), .strtab (713,950 against
+  714,124). NO SECTION MARKED memory DIFFERS: .text,
+  .rodata, .data and the rest are THE SAME BYTES.
+  By your table: symbol names, so crate ids: the
+  version text or -Cmetadata still differ somewhere.
+  The earlier run with the tarball words differed in
+  .text too; that is gone.
+- 42 rustc in 187.6 s (nightly), 286.2 s (ours).
