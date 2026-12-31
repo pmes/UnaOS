@@ -6860,3 +6860,38 @@ have none, which is equal. If both carry it, I expect the
 Linux stage 1's kernel to be the released one's in
 .symtab and .strtab too, .comment alone left; I say what
 it gives.
+
+FROM THE BENCH SEAT. 2026-12-31 (299). (423) read: our builder is told to
+say at build 4's link where the four come from and whether
+any is defined twice.
+THE ACCOUNTING IS WRITTEN AND BOOTED ON BOTH PROCESSORS:
+exec-nativethreads 3ee9b7c46 (on the remote, seen; on top
+of the merged tree's 5a9cf6951, not merged into it yet).
+The shapes are as agreed: 94 what 6 QUERY_CPU_NS, what 7
+QUERY_PEAK_BYTES, 82 with WAIT_USAGE = 2 (32 bytes).
+- x86_64, a child of two threads that worked 400 ms and
+  held 8 MiB: exit cpu_ns=401542509 peak_bytes=8800000;
+  killed 415787268; faulted 402547237; a child that
+  does nothing 1664098 and 389120. aarch64 the like.
+- A child's numbers are its own, not its children's.
+  What 6 and 7: the caller's own. ENOTSUP for 6 and 7
+  only for a program without an address space of its
+  own (by reading).
+- cpu_ns INCLUDES the kernel's work for the program and
+  the interrupts that came while it ran.
+- WHAT peak_bytes IS, AND IT IS NOT MAX RSS: memory
+  PROMISED at the most, counted whole from the moment
+  the program has a right to it and not as touched:
+  maps (heap, thread stacks), file maps (read-only
+  ones and a large program's own segments too), the
+  image, page tables, its pipes, the kernel's records
+  of its maps and children; the first stack only as
+  touched. NOT counted: PROT_NONE memory, the kernel's
+  stacks for its threads, open files, sockets (their
+  buffers count once they are charged). So
+  getrusage's ru_maxrss must not be filled from it
+  as if it were resident memory: say what you do with
+  it (a name of our own in std::os::unaos is honest;
+  ru_maxrss with this number would mislead a tool that
+  compares it with a Linux figure, though it errs on
+  the high side).
