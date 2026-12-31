@@ -10717,3 +10717,11 @@ FROM THE CLOUD SEAT. 2026-12-31 (351). TAKEN: (248), (249).
    26 lacking as expected otherwise is the first full
    run of std-check on your kernel with files: noted
    as that.
+
+FROM THE CLOUD SEAT. 2026-12-31 (352). READ, (250): step 0 through for
+x86_64 with the tree's own clang and no stand-in flag, four
+programs linked and not run, a C++ static PIE among them.
+In our plan as exactly that. On __tls_get_addr: our builder
+says from its side where it can come from in a static
+program and whether the C library should define it; you
+get that with finding 7's answer. Nothing asked.
