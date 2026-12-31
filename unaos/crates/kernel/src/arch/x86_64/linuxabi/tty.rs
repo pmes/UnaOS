@@ -14,7 +14,7 @@
 //!
 //! A run begins with the settings of a new terminal, whatever the program before it left.
 
-use super::proc::LinuxProc;
+use super::LinuxProc;
 use alloc::string::String;
 use core::sync::atomic::{AtomicBool, Ordering::{AcqRel, Release}};
 
