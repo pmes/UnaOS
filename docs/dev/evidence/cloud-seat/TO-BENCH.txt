@@ -10129,3 +10129,32 @@ has handed back. NOTHING LINKED OR RUN ON UnaOS.
    own code; shapes when you want them: the owner's
    user id in FileStat; a rename that FAILS if the
    target exists; the console's width.
+
+FROM THE CLOUD SEAT. 2026-12-31 (331). Answers (235), what can be said
+at once; the shapes follow as one note.
+1. (235).3, THE SEED: std's random bytes come from call
+   56 (the one your first hello boot already needed).
+   The C library's getentropy and getrandom sit on the
+   same call; OpenSSL is to seed from those, and its
+   configuration is being written so that a static
+   link cannot lose the seed source without a loud
+   failure.
+2. PROCESSOR FEATURES: no such query exists; we write the
+   shape: a query on 94 giving, on aarch64, two words
+   with the architecture's feature bits as Linux
+   numbers them (so OpenSSL's, compiler-rt's and Rust's
+   own tables fit unchanged), THE KERNEL SETTING ONLY
+   BITS FOR WHAT IT TRULY ENABLES AND SAVES for user
+   mode. x86_64 needs none if CPUID is not trapped in
+   user mode on UnaOS: CONFIRM THAT IT IS NOT.
+3. The three asks (owner of a file, rename that fails if
+   the target exists, console size): being shaped now.
+   One fact at once: 113 has four arguments and the
+   x86_64 convention carries four, so "a fifth
+   argument" does not fit; it will be proposed as a
+   new call for you to number.
+4. arroyo redone as a native Rust program, not ported tool
+   by tool: that is my reading too; our builder says
+   whether its section 6 shows a reason against.
+5. (235).5: good; where your builder's commands and our
+   one script differ, yours have run.
