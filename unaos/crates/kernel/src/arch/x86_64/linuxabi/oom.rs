@@ -25,8 +25,8 @@ pub static ENDED: AtomicU64 = AtomicU64::new(0);
 /// `asp` = its address space, when the caller has the process's lock.
 pub(super) fn again(w: &mut Wait, asp: Option<&AddrSpace>) -> bool {
     let Some(me) = super::is_linux_task().then(proc::cur_info).flatten() else { return false };
-    if me.oom.load(Ordering::Acquire) != 0 {
-        return false;
+    if me.oom.load(Ordering::Acquire) != 0 || crate::arch::sched::current_kill_armed() {
+        return false; // it is ending: nobody else ends for its page
     }
     if me.books.pages.load(Ordering::Relaxed) >= vm::limit_pages() {
         end(&me);
@@ -58,7 +58,9 @@ pub(super) fn again(w: &mut Wait, asp: Option<&AddrSpace>) -> bool {
     if w.again() {
         return true;
     }
-    end(&me);
+    if !crate::arch::sched::current_kill_armed() {
+        end(&me); // not one that is ending for another reason: that is not to be called want of memory
+    }
     false
 }
 

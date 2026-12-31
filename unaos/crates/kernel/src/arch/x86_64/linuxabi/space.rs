@@ -386,8 +386,8 @@ impl AddrSpace {
         P | U | if w { W } else { 0 } | if x { 0 } else { NX }
     }
 
-    /// Map one fresh zeroed page at `va`. `false` = already mapped, resident budget hit (SELFBUILD3: `vm::limit_pages`,
-    /// the limit printed), or W+X asked.
+    /// Map one fresh zeroed page at `va`. `false` = already mapped, W+X asked, or no memory: then the program is ending and its terminal
+    /// says why, or it is the first of a run and does not start.
     pub fn map_new(&mut self, va: u64, w: bool, x: bool) -> bool {
         if (w && x) || va & (PAGE - 1) != 0 || va >= CANON_MAX {
             return false;
@@ -395,10 +395,15 @@ impl AddrSpace {
         if self.is_mapped(va) || self.raw_none(va) {
             return false;
         }
-        match self.take_frame(va) {
-            Ok(f) => self.install(va, f, Self::leaf_bits(w, x)),
-            Err(_) => false,
+        // As a page that is touched: kept pages go first, then the largest program ends, and this waits (SR10937). A program that starts
+        // another takes its stack here, when its old image is gone and there is no call left to refuse.
+        let mut wait = crate::fs::diskwait::Wait::new();
+        while !self.take_frame(va).is_ok_and(|f| self.install(va, f, Self::leaf_bits(w, x))) {
+            if !super::oom::again(&mut wait, Some(self)) {
+                return false;
+            }
         }
+        true
     }
 
     /// Change the permissions of an already-mapped page.

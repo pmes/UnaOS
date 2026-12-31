@@ -414,6 +414,34 @@ tests! {
         assert!(asked(&big) && !asked(&small));
     }
 
+    /// Finding 8: when the one that asks is the largest it ends, and the terminal says why; one that is ending for another reason is not
+    /// said to have wanted memory.
+    f08_who_ends_is_told_the_true_reason {
+        boot(1024);
+        let base = l::STACK_TOP - l::STACK_PAGES * PAGE;
+        let big = holding("big", 300);
+        let stopped = new("stopped");
+        fill(&big);
+        stopped.kill.request();
+        assert!(!as_task(&stopped, || stopped.lp.lock().asp.map_new(base, true, false)));
+        assert!(!said().contains("stopped was stopped"));
+        assert_eq!(stopped.oom.load(SeqCst), 0);
+        assert!(!as_task(&big, || big.lp.lock().asp.map_new(base, true, false)));
+        assert!(said().contains("big was stopped: the memory for programs is full."));
+        assert_eq!(big.killsig.load(SeqCst), 9);
+    }
+
+    /// Finding 15: a fork that fills a shared mapping first is refused on full memory, and ends nobody.
+    f15_a_fork_ends_nobody {
+        boot(1024);
+        let big = holding("big", 300);
+        let p = new("p");
+        assert!(as_task(&p, || vm::mmap(&mut p.lp.lock(), 0, 8 * MB, 3, 0x21, u64::MAX, 0)) > 0);
+        fill(&big);
+        assert!(as_task(&p, || p.lp.lock().asp.fork_cow()).is_none());
+        assert!(!asked(&big) && !asked(&p), "a fork ended a program");
+    }
+
     /// Finding 11: a page costs the like in a full pool and in an empty one.
     f11_a_page_costs_the_same_in_a_full_pool {
         boot(4096);

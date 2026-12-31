@@ -110,7 +110,12 @@ impl AddrSpace {
         for (lo, hi) in self.vm.vmas.iter().filter(|v| v.shared && v.r).map(|v| (v.start, v.end)) {
             if (hi - lo) / PAGE <= SHARED_PREFAULT {
                 let mut a = lo;
-                while a < hi && self.populate_wait(a, false).is_ok() {
+                while a < hi {
+                    match self.populate_or(a, false, false) {
+                        Ok(_) => {}
+                        Err(vm::Refuse::Budget) => return None, // the fork answers -ENOMEM and nobody ends for it (SR10937)
+                        Err(_) => break,
+                    }
                     a += PAGE;
                     if (a - lo) % vm::STEP == 0 && crate::fs::diskwait::pause() {
                         break; // F66 (SR10523)

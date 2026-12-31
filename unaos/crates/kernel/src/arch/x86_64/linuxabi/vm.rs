@@ -551,6 +551,11 @@ impl AddrSpace {
 
     /// LNXZEROPAGE (SR10336): [`Self::populate`] for a kernel-side caller (a syscall, the loader): a busy disk is waited for.
     pub(super) fn populate_wait(&self, va: u64, write: bool) -> Result<(u64, u64), Refuse> {
+        self.populate_or(va, write, true)
+    }
+
+    /// [`populate_wait`](Self::populate_wait); without `must` no program ends for the page: full memory is the answer `Budget` (SR10937).
+    pub(super) fn populate_or(&self, va: u64, write: bool, must: bool) -> Result<(u64, u64), Refuse> {
         let mut w = Wait::new();
         loop {
             if crate::arch::sched::current_kill_armed() {
@@ -558,7 +563,7 @@ impl AddrSpace {
             }
             match self.populate(va, write, false) {
                 Err(Refuse::Busy) if w.again() => {}
-                Err(Refuse::Budget) if super::oom::again(&mut w, Some(self)) => {}
+                Err(Refuse::Budget) if must && super::oom::again(&mut w, Some(self)) => {}
                 r => return r,
             }
         }
@@ -1047,7 +1052,7 @@ pub fn mmap(p: &mut LinuxProc, addr: u64, len: u64, prot: u64, flags: u64, fd: u
     if flags & 0x8000 != 0 {
         // MAP_POPULATE: back it now (best effort, within the budget).
         let mut a = base;
-        while a < base + len && p.asp.populate_wait(a, false).is_ok() {
+        while a < base + len && p.asp.populate_or(a, false, false).is_ok() {
             a += PAGE;
             if (a - base) % STEP == 0 && crate::fs::diskwait::pause() {
                 break;
