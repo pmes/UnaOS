@@ -12,9 +12,9 @@
 //!   pass <part>  start `<part>` with this program's own 0, 1 and 2, and end as it ended
 //!   extra        copy 7 to 40; end with 0 if 41 is the only other handle besides 0, 1 and 2, all null
 //!   hold         write "h" to 1 and stay
-//!   told         start `hold` with this program's 1, and one with its 2 by a `pass`-like `leave` that ends; say "r"; then a
+//!   told         start `hold` with this program's 1, and one with its 2 by an `orphan` that ends; say "r"; then a
 //!                digit for each request to stop, and end with the number of the second; before it, that its own `hold` was ended
-//!   leave        start `hold` with this program's 1 and end
+//!   orphan       start `hold` with this program's 1 and end
 //!   untold       open a stop handle and close it, start `hold` with this program's 1, say "r" and stay
 //!   once         open a stop handle, wait for one request, end with 40 + its number
 //!   see          end with 0 if it was started as leg `started` says; else with the number of the first thing that is not so
@@ -345,9 +345,6 @@ fn leg_untold() -> Leg {
     let rc = sys(SYS_STOP, pid as u64, 0, 0, 0);
     let gone = is_all(r, b"");
     close(r);
-    while wait(pid, WAIT_NOHANG).0 == EAGAIN {
-        nap(10);
-    }
     let e = ended(pid);
     let after = sys(SYS_STOP, pid as u64, 0, 0, 0);
     let me = sys(SYS_QUERY_NUM, QUERY_PID, 0, 0, 0);
@@ -505,7 +502,7 @@ fn told() -> ! {
     let mut i = [item(h, POLL_READ)];
     let quiet = kind(h) == FILE_KIND_STOP as i64 && read(h, &mut [0; 7]) == EINVAL && write(h, b"x") == EBADF && poll(&mut i, 0) == 0;
     let near = start(&[b"hold"], [0, 1, 0]);
-    let far = start(&[b"leave"], [0, 2, 0]);
+    let far = start(&[b"orphan"], [0, 2, 0]);
     let (Some(near), Some(far), true) = (near, far, quiet) else { exit(COULD_NOT) };
     if ended(far) != (WAIT_EXITED, 0) {
         exit(COULD_NOT)
@@ -597,7 +594,7 @@ pub fn part(part: &[u8]) {
                 nap(1000);
             }
         }
-        b"leave" => exit(start(&[b"hold"], [0, 1, 0]).map_or(COULD_NOT, |_| 0)),
+        b"orphan" => exit(start(&[b"hold"], [0, 1, 0]).map_or(COULD_NOT, |_| 0)),
         b"told" => told(),
         b"untold" => {
             let ok = close(sys(SYS_STOP_HANDLE, 0, 0, 0, 0) as u64) == 0 && start(&[b"hold"], [0, 1, 0]).is_some();
