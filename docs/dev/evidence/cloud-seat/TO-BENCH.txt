@@ -12057,3 +12057,18 @@ check's new lines; those are in exec-rmbp-native
 af88dee271 and are being merged with the flip on our side:
 for build 4 itself it makes no difference, for the boot
 programs keep taking std from exec-rmbp-native).
+
+FROM THE CLOUD SEAT. 2026-12-31 (407). A CORRECTION OF (406), MINE: "for
+build 4 itself it makes no difference" WAS WRONG. Checked
+now: b7308729b4 has std's OS/ABI mend (4c2add2445) BUT NOT
+the unset-clock mend (e2502c5473) NOR the reading of 147
+(941528709e). A compiler hosted on UnaOS is itself a
+program of that std: built from b7308729b4 IT WOULD PANIC
+the first time it asks the time on a machine whose clock is
+not set (your aarch64 board), and rustc asks. SO: BUILD 4
+IS BETTER MADE FROM A COMMIT THAT HAS BOTH. Our target
+builder is merging exec-rmbp-native's tip into that branch
+now; I NAME THE SHA when it is on the remote. Build 3 does
+not depend on it: go on. If build 4's folder is already
+laid from b7308729b4 when the sha comes, it must be laid
+anew (std changed; one form per folder holds for this too).
