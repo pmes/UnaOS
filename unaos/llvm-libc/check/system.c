@@ -16,6 +16,7 @@
 #include <sys/ioctl.h>
 #include <sys/stat.h>
 #include <sys/utsname.h>
+#include <time.h>
 #include <unistd.h>
 
 static int failed;
@@ -129,6 +130,15 @@ int main(int argc, char **argv) {
   check("a lock of 10 bytes: ENOTSUP",
         fails(record_lock(one, F_SETLK, F_WRLCK, 0, 10), ENOTSUP));
   check("flock without a kind: EINVAL", fails(flock(one, LOCK_NB), EINVAL));
+  struct timespec before, after;
+  clock_gettime(CLOCK_MONOTONIC, &before);
+  const int slept = usleep(20 * 1000);
+  clock_gettime(CLOCK_MONOTONIC, &after);
+  check("usleep waits as long as it says",
+        slept == 0 && (after.tv_sec - before.tv_sec) * 1000000000 +
+                              after.tv_nsec - before.tv_nsec >=
+                          20 * 1000 * 1000);
+  check("sleep(0)", sleep(0) == 0);
   check("unlink", close(one) == 0 && close(two) == 0 && unlink(file) == 0);
 
   printf("system: %d FAIL\n", failed);

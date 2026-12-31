@@ -49,15 +49,9 @@ add_entrypoint_object(
   HDRS
     ../nanosleep.h
   DEPENDS
-    libc.hdr.errno_macros
-    libc.hdr.time_macros
-    libc.include.sys_syscall
-    libc.src.__support.CPP.limits
-    libc.src.__support.OSUtil.osutil
+    libc.src.__support.OSUtil.unaos.syscall_wrappers.sleep
     libc.src.__support.common
     libc.src.__support.macros.config
-    libc.src.__support.time.clock_gettime
-    libc.src.__support.time.units
     libc.src.errno.errno
 )
 

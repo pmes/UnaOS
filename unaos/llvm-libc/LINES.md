@@ -5,7 +5,7 @@ builtins and `check/hello.c`; with `--cxx` the C++ libraries and `check/hello.cp
 tree. `mkpatch.sh --list` prints the numbers below. Our files are in `libc/` and `compiler-rt/` at the paths they have
 in LLVM's tree; the nearest system in it is Linux, and the shape is Linux's.
 
-## Every line of theirs that changed (+861 -85, 88 files)
+## Every line of theirs that changed (+891 -86, 89 files)
 
 Files under `libc/`:
 
@@ -16,7 +16,7 @@ Files under `libc/`:
 | `config/app.h`, `src/__support/OSUtil/{io,path,syscall}.h`, `src/__support/threads/futex_utils.h`, `src/stdlib/abort_utils.h` | +12 | One branch each, to our file. |
 | `hdr/errno_macros.h`, `include/errno.h.def`, `include/sys/syscall.h.def` | +11 -1 | The same, for the public headers. |
 | `include/llvm-libc-macros/*.h` (15) | +31 -3 | The same, for each header with a system's own numbers. |
-| `include/llvm-libc-types/*.h` (6) | +6 -6 | These types are as on Linux. |
+| `include/llvm-libc-types/*.h` (7) | +7 -7 | These types are as on Linux. |
 | `src/__support/StringUtil/*` (3) | +4 -3 | Our errno and signal numbers are Linux's, so their texts are. |
 | `src/__support/macros/properties/os.h` | +4 | `LIBC_TARGET_OS_IS_UNAOS` for C++. |
 | `src/__support/threads/{callonce,mutex}.h` | +2 -2 | They stand on the futex, which we have. |
@@ -27,14 +27,14 @@ Files under `libc/`:
 | `src/pthread/pthread_attr_setguardsize.cpp` | +4 | The page size is in our `unaos/param.h`, not `linux/param.h`. |
 | `src/link/{CMakeLists.txt,dl_iterate_phdr.cpp}` | +22 -10 | There is no auxiliary vector, and no vDSO to report from it. And `dlpi_addr` in a static PIE, which was 0: an unwinder found nothing. |
 | `src/dlfcn/CMakeLists.txt` | +23 -10 | `dladdr`, which was a stub on every system: ours tells the program's own path. |
-| `include/{CMakeLists.txt,llvm-libc-macros/CMakeLists.txt,llvm-libc-types/CMakeLists.txt}`, `src/sys/CMakeLists.txt` | +29 | `pwd.h` and `sys/file.h`, which LLVM does not have. |
+| `include/{CMakeLists.txt,llvm-libc-macros/CMakeLists.txt,llvm-libc-types/CMakeLists.txt}`, `src/sys/CMakeLists.txt` | +31 | `pwd.h`, `sys/file.h` and `useconds_t`, which LLVM does not have. |
 | `src/err/{CMakeLists.txt,report.cpp}` | +6 | The program's name comes from the start code. |
 | `src/__support/threads/identifier.h` | +6 -1 | The kernel's thread number; and the next row. |
 | `src/__support/threads/thread.h` | +17 | **Threads that this library did not start**: `get_self_attributes()`, and our page size. |
 | `src/__support/threads/{CMakeLists.txt,thread.cpp}` | +31 -6 | The same: `adopt_calling_thread()`. And **destructors in rounds**, below. |
 | `src/pthread/{pthread_self,pthread_getthreadid_np}.cpp`, `src/threads/thrd_current.cpp` | +3 -3 | The same: they ask `get_self_attributes()`. |
 | `src/wchar/{swprintf.cpp,CMakeLists.txt}`, `test/src/wchar/swprintf_test.cpp` | +450 -12 | **`swprintf`**, below. |
-| `src/unistd/CMakeLists.txt`, `include/unistd.yaml` | +13 | `getegid`, which no system had. |
+| `src/unistd/CMakeLists.txt`, `include/unistd.yaml` | +40 | `getegid`, `sleep` and `usleep`, which no system had. |
 | `include/llvm-libc-macros/stdio-macros.h`, `include/stdio.yaml` | +4 | `FILENAME_MAX`. |
 | `include/{fcntl,stdio,sys/stat}.yaml`, `src/{stdio,sys/stat}/CMakeLists.txt` | +55 | `renameat`, `fstatat`, `futimens` and `umask`, which no system had. `fcntl.h` did not give `struct flock`. |
 | `include/sys/statvfs.yaml` | +5 | `ST_RDONLY` and `ST_NOSUID`. |

@@ -532,6 +532,19 @@ add_entrypoint_object(
 )
 
 add_entrypoint_object(
+  sleep
+  SRCS
+    sleep.cpp
+  HDRS
+    ../sleep.h
+  DEPENDS
+    libc.src.__support.OSUtil.unaos.syscall_wrappers.sleep
+    libc.src.__support.common
+    libc.src.__support.macros.config
+    libc.src.errno.errno
+)
+
+add_entrypoint_object(
   symlink
   SRCS
     symlink.cpp
@@ -605,6 +618,20 @@ add_entrypoint_object(
     libc.include.sys_syscall
     libc.src.__support.OSUtil.osutil
     libc.src.__support.OSUtil.unaos.syscall_wrappers.full_path
+    libc.src.__support.common
+    libc.src.__support.macros.config
+    libc.src.errno.errno
+)
+
+add_entrypoint_object(
+  usleep
+  SRCS
+    usleep.cpp
+  HDRS
+    ../usleep.h
+  DEPENDS
+    libc.include.llvm-libc-types.useconds_t
+    libc.src.__support.OSUtil.unaos.syscall_wrappers.sleep
     libc.src.__support.common
     libc.src.__support.macros.config
     libc.src.errno.errno
