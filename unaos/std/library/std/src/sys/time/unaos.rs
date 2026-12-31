@@ -56,6 +56,10 @@ impl SystemTime {
         SystemTime(Duration::new(secs, ns))
     }
 
+    pub fn to_unix(self) -> (u64, u32) {
+        (self.0.as_secs(), self.0.subsec_nanos())
+    }
+
     pub fn sub_time(&self, other: &SystemTime) -> Result<Duration, Duration> {
         self.0.checked_sub(other.0).ok_or_else(|| other.0 - self.0)
     }

@@ -119,6 +119,24 @@ pub struct SpawnReq {
     /// The caller's handles, or `HANDLE_NULL`.
     pub stdio: [u64; 3],
 }
+/// One more handle for a child: the caller's `from`, as the child's number `to`, 3 or more.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct SpawnHandle {
+    pub from: u64,
+    pub to: u64,
+}
+/// What `SYS_SPAWN_REQ` reads for a child that gets more than three handles.
+///
+/// Kernel call not in yet: today the kernel answers `EINVAL` for a request of this length.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct SpawnReqHandles {
+    pub req: SpawnReq,
+    /// `handles_len` `SpawnHandle`s.
+    pub handles: u64,
+    pub handles_len: u64,
+}
 /// The most that a child's words and variables may be together, each with a zero byte at its end.
 pub const SPAWN_BYTES_MAX: usize = 2 * 1024 * 1024;
 /// Reads end at once; writes are taken and thrown away.
@@ -162,6 +180,18 @@ pub const SYS_PATH_RENAME: u64 = 113;
 pub const SYS_PATH_REMOVE: u64 = 114;
 pub const SYS_FOLDER_GET: u64 = 115;
 pub const SYS_FOLDER_SET: u64 = 116;
+/// `(handle, how)`: lock a file. The lock is the open object's, so a duplicate handle shares it; it
+/// ends when the last of them is closed. Kernel call not in yet, and neither is the next.
+pub const SYS_FILE_LOCK: u64 = 118;
+/// `(handle, *const FileStat, len)`: set the times that `flags` names.
+pub const SYS_FILE_SET_TIMES: u64 = 119;
+
+// The second argument of `SYS_FILE_LOCK`.
+pub const FILE_LOCK_NONE: u64 = 0;
+pub const FILE_LOCK_SHARED: u64 = 1;
+pub const FILE_LOCK_EXCLUSIVE: u64 = 2;
+/// With one of the two above: answer `EAGAIN` instead of waiting.
+pub const FILE_LOCK_NOWAIT: u64 = 4;
 
 pub const FILE_O_READ: u64 = 1;
 pub const FILE_O_WRITE: u64 = 2;
@@ -175,6 +205,9 @@ pub const FILE_O_CREATE_NEW: u64 = 16;
 pub const FILE_O_TRUNCATE: u64 = 32;
 /// As an offset: where the handle is.
 pub const FILE_AT_POS: u64 = u64::MAX;
+/// The same, for reading a pipe or the console: answer `EAGAIN` instead of waiting. Kernel call not
+/// in yet: today it answers `ESPIPE`.
+pub const FILE_AT_POS_NOWAIT: u64 = u64::MAX - 1;
 pub const FILE_SEEK_START: u64 = 0;
 pub const FILE_SEEK_CURRENT: u64 = 1;
 pub const FILE_SEEK_END: u64 = 2;
@@ -182,6 +215,7 @@ pub const FILE_SEEK_END: u64 = 2;
 // `FileStat::kind`.
 pub const FILE_KIND_FILE: u32 = 0;
 pub const FILE_KIND_FOLDER: u32 = 1;
+pub const FILE_KIND_PIPE: u32 = 2;
 pub const FILE_KIND_CONSOLE: u32 = 3;
 
 /// What precedes each name that `SYS_FILE_LIST` writes.
@@ -329,5 +363,7 @@ pub const CALLS: &[(u64, &str, &[&str])] = &[
     (SYS_PATH_REMOVE, "SYS_PATH_REMOVE", &["path", "path_len"]),
     (SYS_FOLDER_GET, "SYS_FOLDER_GET", &["buf", "len"]),
     (SYS_FOLDER_SET, "SYS_FOLDER_SET", &["path", "path_len"]),
+    (SYS_FILE_LOCK, "SYS_FILE_LOCK", &["handle", "how"]),
+    (SYS_FILE_SET_TIMES, "SYS_FILE_SET_TIMES", &["handle", "times", "len"]),
     (SYS_START_INFO, "SYS_START_INFO", &["which", "buf", "len"]),
 ];

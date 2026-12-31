@@ -64,6 +64,22 @@ pub unsafe fn spawn(req: &SpawnReq) -> i64 {
     unsafe { call::<SYS_SPAWN_REQ, 2>([req as *const _ as u64, size_of::<SpawnReq>() as u64]) }
 }
 
+/// Start a program that gets more handles than its three streams. Kernel call not in yet.
+///
+/// # Safety
+///
+/// As `spawn`.
+pub unsafe fn spawn_with(req: &SpawnReq, handles: &[SpawnHandle]) -> i64 {
+    let req = SpawnReqHandles {
+        req: *req,
+        handles: handles.as_ptr() as u64,
+        handles_len: handles.len() as u64,
+    };
+    let len = size_of::<SpawnReqHandles>() as u64;
+    // SAFETY: the caller answers for what is in it.
+    unsafe { call::<SYS_SPAWN_REQ, 2>([&raw const req as u64, len]) }
+}
+
 /// How a child ended, into `out`. With `WAIT_NOHANG`, `EAGAIN` while it runs.
 pub fn wait_pid(pid: u64, out: &mut WaitStatus, flags: u64) -> i64 {
     // SAFETY: `out` is a writable WaitStatus.
@@ -313,6 +329,20 @@ pub fn set_len(handle: u64, len: u64) -> i64 {
 pub fn sync(handle: u64) -> i64 {
     // SAFETY: no pointers.
     unsafe { call::<SYS_FILE_SYNC, 1>([handle]) }
+}
+
+/// Lock a file, or end the lock: `FILE_LOCK_*`. Kernel call not in yet.
+pub fn lock(handle: u64, how: u64) -> i64 {
+    // SAFETY: no pointers.
+    unsafe { call::<SYS_FILE_LOCK, 2>([handle, how]) }
+}
+
+/// Set those of a file's times that `times.flags` names; the rest of `times` is not looked at.
+/// Kernel call not in yet.
+pub fn set_times(handle: u64, times: &FileStat) -> i64 {
+    let len = size_of::<FileStat>() as u64;
+    // SAFETY: `times` is a readable FileStat.
+    unsafe { call::<SYS_FILE_SET_TIMES, 3>([handle, times as *const _ as u64, len]) }
 }
 
 pub fn close(handle: u64) -> i64 {
