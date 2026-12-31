@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 The Architect & Una
+#
+# C functions that a program with a C library may have from Rust's compiler_builtins. c-names.sh reads the first word of each
+# line; a * at its beginning stands for any beginning. After it, the reason. A function that C or C++ code here calls does not
+# belong on this list: the C library is to have it.
+*f16   for Rust's type f16. Our C library has no functions for _Float16, so no C code can mean its own
+*f128  for Rust's type f128. Our C library has no functions for _Float128 by these names

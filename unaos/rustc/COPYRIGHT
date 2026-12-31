@@ -7,4 +7,5 @@ What in this folder is for the Rust project's tree is licensed as that tree is, 
 
 As in the Rust tree, those files carry no header of their own; this file says it.
 
-The rest is part of UnaOS and GPL-3.0-or-later, as its headers say: lay.sh, mkpatch.sh.
+The rest is part of UnaOS and GPL-3.0-or-later, as its headers say: lay.sh, mkpatch.sh,
+unaos-ld, c-names.sh, c-names.allow.

@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 The Architect & Una
+#
+# rustc's linker for a UnaOS program that has C or C++ in it: rust-lld, with the C and C++ libraries on the line of a program.
+# A shared object gets none of them, and a program of Rust alone needs none: for that rust-lld is the linker.
+#
+#   ln -s <repo>/unaos/rustc/unaos-ld <folder>/<target>-ld        for example x86_64-unknown-unaos-ld
+#   UNAOS_CLANG=<the clang that knows UnaOS>/bin/clang  rustc --target <target> -C linker=<folder>/<target>-ld ...
+#
+# The target is read from the name. The name must end in -ld: rustc takes it for a linker then, and not for a compiler.
+# rust-lld is found by PATH. Beside each program goes its map, <program>.map, which c-names.sh reads.
+#
+# THE ORDER IS THE POINT. compiler_builtins has weak memcpy, sin and others for programs without a C library. The linker takes
+# a name from the first archive on the line that has it and says nothing about the second, so the C library stands first.
+set -euo pipefail
+target="$(basename "$0" -ld)"
+case "$target" in
+    *-unknown-unaos) ;;
+    *) echo "unaos-ld: start it by a name like x86_64-unknown-unaos-ld, not $(basename "$0")" >&2; exit 2 ;;
+esac
+
+out=a.out
+want=
+for a in "$@"; do
+    [ -z "$want" ] || { out="$a"; want=; }
+    case "$a" in
+        -shared) exec rust-lld -flavor gnu "$@" ;;
+        -o) want=1 ;;
+        # A long line comes as a file with one argument on each line, a backslash before a space.
+        @*)
+            ! grep -qxF -- -shared "${a:1}" || exec rust-lld -flavor gnu "$@"
+            o="$(grep -xF -A1 -- -o "${a:1}" | sed -n '2{s/\\\(.\)/\1/g;p}')"
+            [ -z "$o" ] || out="$o"
+            ;;
+    esac
+done
+
+clang=("${UNAOS_CLANG:?unaos-ld: UNAOS_CLANG is not set}" "--target=$target")
+crt="$("${clang[@]}" -print-file-name=crt1.o)"
+builtins="$("${clang[@]}" -print-libgcc-file-name)"
+for f in "$crt" "$builtins"; do
+    [ -f "$f" ] || { echo "unaos-ld: ${clang[*]} knows no $f" >&2; exit 1; }
+done
+exec rust-lld -flavor gnu "$crt" "-L$(dirname "$crt")" -lc++ -lc -lm "$@" "$builtins" "-Map=$out.map"

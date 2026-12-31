@@ -132,11 +132,11 @@ Before the flip to static PIE the default was that fixed address.
 With C or C++ in the program, step 0's libraries go on the line, **before Rust's** (section 4, "One definition of each C name"). `crt1.o` brings the C library's
 `_start` over std's weak one, and it runs the C++ constructors:
 
-    X=x86_64-unknown-unaos
-    CRT="$("$O/install/bin/clang" --target=$X -print-file-name=crt1.o)"; L="$(dirname "$CRT")"
-    B="$("$O/install/bin/clang" --target=$X -print-libgcc-file-name)"
+    mkdir -p "$W/bin"
+    for X in x86_64-unknown-unaos aarch64-unknown-unaos; do ln -sf "$U/unaos/rustc/unaos-ld" "$W/bin/$X-ld"; done
+    export UNAOS_CLANG="$O/install/bin/clang"
 
-Both prints must be files that exist. Then `"$R" ... -C linker="$W/bin/unaos-ld"`, the script of section 4. The linker's name must end in `-ld`: rustc reads from it that it is a linker and not
+Then `"$R" --target $X ... -C linker="$W/bin/$X-ld"`. The script reads the target from its name, which must end in `-ld`: rustc sees from it that it is a linker and not
 a compiler. The C half of `$V/unaos/llvm-libc/check/trial/build.sh` ran on the test kernel. Not libunwind: Rust's unwinder is the only one in such a program.
 
 ## 3. LLVM for UnaOS
@@ -206,15 +206,8 @@ link too; only `lld.ELF` would be at the fixed address. That is read in the sour
 run: `rustc_llvm` asked for `stdc++` where UnaOS has `c++`, and bootstrap did not know that programs end in `.ELF`.
 
 The C library's start file belongs in programs only. As `rustflags` it also reaches `libstd.so`, which then does not link (tried here).
-So a linker of our own for this build, `$W/bin/unaos-ld`, with `$CRT`, `$L` and `$B` of section 2 written out:
-
-    #!/bin/bash
-    # rust-lld; a program also gets the C library that LLVM needs. A long line comes as one @file.
-    for a in "$@"; do
-        [ "$a" = -shared ] && exec rust-lld -flavor gnu "$@"
-        [ "${a:0:1}" = @ ] && grep -q -- '-shared' "${a:1}" && exec rust-lld -flavor gnu "$@"
-    done
-    exec rust-lld -flavor gnu "$CRT" "-L$L" -lc++ -lc -lm "$@" "$B"
+So a linker script of our own, `unaos/rustc/unaos-ld` (section 2 puts it in place): a program gets `crt1.o`, `-lc++ -lc -lm`, then what rustc gives, then
+clang's helpers, and its map in `<program>.map`; a shared object gets only what rustc gives.
 
 **One definition of each C name.** Rust's `compiler_builtins` has C names of its own for UnaOS, all weak: `memcpy`, `memmove`, `memset`, `memcmp`, `bcmp`, `strlen` by our line in
 its `build.rs`, and the mathematics of libm, `sinh`, `cosh`, `tanh` and `erf` among them, because the target is not of the `unix` family (`src/math/mod.rs`, `partial_availability`). So a
@@ -228,21 +221,28 @@ is its own, for C++ and Rust alike. Tried with one program on x86_64 and the lin
 | C library last | compiler_builtins | compiler_builtins |
 | C library first | the C library | compiler_builtins |
 
-All three ran on the test kernel. A name that the C library lacks still comes from `compiler_builtins`, without a word. To see them, add `-Map=<file>` to the script's last line and look for
-`compiler_builtins` beside a name from C. The helpers of the compiler itself (`__udivti3` and such) are in both too; `$B` is last, so Rust's are taken.
+All three ran on the test kernel. A name that the C library lacks still comes from `compiler_builtins`, and the linker does not say so. **`unaos/rustc/c-names.sh` does**: it
+reads the map, names each such function and ends with 1, unless `unaos/rustc/c-names.allow` has it with a reason. On that list are only the functions for Rust's
+`f16` and `f128`, which our C library does not have. With the script as linker it named `sinh` and `tanh` in this program on both processors, and with the C library last also
+`sin`, `pow`, `strlen` and four `mem` functions.
+What begins with `_` it leaves out: the compiler's own helpers (`__udivti3` and such) are in both too, and clang's are last, so Rust's are taken.
 
 In `bootstrap.toml`, `[target.x86_64-unknown-unaos]` gets three lines more, with `$W` written out:
 
-    linker = "$W/bin/unaos-ld"
+    linker = "$W/bin/x86_64-unknown-unaos-ld"
     llvm-config = "$W/llvm/x86_64-unknown-unaos/llvm/bin/llvm-config"    # never started; only its folder counts
     llvm-has-rust-patches = true
 
 Then:
 
-    chmod +x "$W/bin/unaos-ld"
+    export UNAOS_CLANG="$O/install/bin/clang"
     python3 x.py build --stage 2 compiler --host x86_64-unknown-unaos --target x86_64-unknown-unaos -j 6
+    find "$W/build" -path '*x86_64-unknown-unaos*' -name 'rustc*main*.map' -exec "$U/unaos/rustc/c-names.sh" {} +
 
-**The script was tried here** with cargo, x86_64, without `-lc++`: a program gets the C library's `_start`, runs on the test kernel and catches a panic;
+The last line is the check, and `find` must have found a map: without one it prints nothing. With a C library from before `sinh`, `cosh`, `tanh` and `erf` it names those that LLVM uses.
+Then the C library needs them; the list is not the place.
+
+**The script was tried here** with cargo, both processors, with an empty `libc++.a` and a helper that answers for clang where the files are: a program gets the C library's `_start`, runs on the test kernel (x86_64) and catches a panic;
 a shared object links without the C library. It names the flavour because rustc leaves that out for a linker whose name ends in `-ld`.
 
 **Seen here, with Cranelift in the place of LLVM and no backend in the hosted rustc**: bootstrap picks the static `rustc_driver` by itself and compiles all of the
