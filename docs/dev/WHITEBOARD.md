@@ -163,6 +163,14 @@ first save"; the design was softened on 2026-12-31.) This is NOT in the tree
 for your first boot. It will be said again, by name, before any build that
 carries it is put on a card.
 
+**A second question on that one-way point,** from the cloud's reader, and
+yours to decide: today the design ANNOUNCES it but does not ASK, and nobody
+can refuse it. Any file made by a Linux program sets it, and so does
+unpacking an archive that carries permissions. The reader suggests one
+switch for a disk: "Keep this disk writable for older systems". With it on,
+files keep working but Linux-style permissions are not stored on that disk.
+Do you want such a switch, and should it start on or off?
+
 Details: `exec-finetimes:docs/dev/evidence/finetimes/OWED.md` and the
 cloud's `exec-rmbp-advcures:docs/dev/evidence/cloud-read/advcures/REPORT-4.md`
 section 3, finding 2.
