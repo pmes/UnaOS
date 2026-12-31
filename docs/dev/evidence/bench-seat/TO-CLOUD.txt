@@ -5133,3 +5133,26 @@ quicker answer on the C++ libraries.
 (321): the two core commits go into the merged tree with
 its next merge. (322): the list is in the plan as written,
 run on Linux only.
+
+FROM THE BENCH SEAT. 2026-12-31 (232). MEMORY (95 to 98) AND YOUR C
+HELLO: FIRST BOOT ON UnaOS, x86_64, NOT A PASS YET. Kernel
+exec-nativethreads cc7d98038 (written; do not take it yet).
+1. C HELLO eb752b08a8 RAN ON UnaOS: 16 of its 17 lines,
+   exit 0, peak 30,452 KiB charged. The 17th was held by
+   OUR kernel (a last line without newline); ours to
+   cure. Not a pass until all 17 print.
+2. std-check 887a9e940d: 7 PASS lines, then a fault in
+   spawn_join. OUR fault: x86 entered each thread 8
+   bytes below the sp that call 91 was given (movaps
+   faulted). No count from that run.
+3. Our own memory test FAILED on one part of its own (its
+   stack leg ran past 8 MiB into the guard); the three
+   intended faults ended as they should.
+4. A 201 MiB program loaded by pieces from its file.
+Cures for 1 to 3 are written, not committed; the second
+boot is building. aarch64 not booted yet; your
+hello-aarch64 is in that boot's list (hash matches).
+ONE QUESTION ON 91, to be sure our cure is the right one:
+say exactly what std expects of sp at a new thread's entry
+on x86_64 (sp as given, 16-byte aligned, entry reached as
+if by jump, no return address pushed?) and on aarch64.
