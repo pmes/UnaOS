@@ -238,6 +238,7 @@ struct Dead {
     ppid: u32,
     pgid: u32,
     sid: u32,
+    execed: bool,
     status: i32,
 }
 
@@ -360,7 +361,14 @@ pub fn setpgid(me: &ProcInfo, pid: u64, pgid: u64) -> i64 {
             || t.dead.iter().any(|d| d.pgid == g && d.sid == mine);
         if let Some(d) = t.dead.iter_mut().find(|d| d.pid == who && d.ppid == me.pid) {
             // A shell names its child's group from both sides, and the child may be the faster.
-            if !there || d.sid != mine {
+            // The answers are those it would get if it lived (SR11049).
+            if d.sid != mine {
+                return -EPERM;
+            }
+            if d.execed {
+                return -EACCES;
+            }
+            if !there {
                 return -EPERM;
             }
             d.pgid = g;
@@ -370,10 +378,13 @@ pub fn setpgid(me: &ProcInfo, pid: u64, pgid: u64) -> i64 {
         if who != me.pid && (load(&i.ppid) != me.pid || i.orphan.load(Ordering::Acquire)) {
             return -ESRCH;
         }
+        if load(&i.sid) != mine || load(&i.sid) == who {
+            return -EPERM;
+        }
         if who != me.pid && i.execed.load(Ordering::Acquire) {
             return -EACCES;
         }
-        if !there || load(&i.sid) != mine || load(&i.sid) == who {
+        if !there {
             return -EPERM;
         }
         i.pgid.store(g, Ordering::Release);
@@ -396,7 +407,10 @@ pub fn setsid(me: &ProcInfo) -> i64 {
 pub fn getsid(me: &ProcInfo, pid: u64) -> i64 {
     match if pid as u32 == 0 { me.pid } else { pid as u32 } {
         p if p == me.pid => me.sid.load(Ordering::Acquire) as i64,
-        p => find(p).map_or(-3, |i| i.sid.load(Ordering::Acquire) as i64), // ESRCH
+        p => match find(p) {
+            Some(i) => i.sid.load(Ordering::Acquire) as i64,
+            None => table(|t| t.dead.iter().find(|d| d.pid == p).map_or(-3, |d| d.sid as i64)), // ESRCH
+        },
     }
 }
 
@@ -715,7 +729,7 @@ pub fn gc() {
             if dead.try_reserve(1).is_err() {
                 return true; // the next pass asks again
             }
-            dead.push(Dead { pid: i.pid, ppid: i.ppid.load(Ordering::Acquire), pgid: i.pgid.load(Ordering::Acquire), sid: i.sid.load(Ordering::Acquire), status: i.state.load(Ordering::Acquire) as i32 });
+            dead.push(Dead { pid: i.pid, ppid: i.ppid.load(Ordering::Acquire), pgid: i.pgid.load(Ordering::Acquire), sid: i.sid.load(Ordering::Acquire), execed: i.execed.load(Ordering::Acquire), status: i.state.load(Ordering::Acquire) as i32 });
             false
         })
     });

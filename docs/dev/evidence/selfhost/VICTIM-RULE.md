@@ -12,8 +12,9 @@ no boot has run it. What each candidate did in each case is kept apart, in `runs
    come back as pages and is not counted. A program that is ending already is not chosen and is in no sum; what somebody shares with it alone is.
 3. **The branch:** from the first program down into the largest branch, while that holds at least what its top holds by itself, and F.
    F is 128 MB. One copy that holds F and twice what any other copy of its node does ends alone.
-4. **Two steps:** first the deepest part of the branch that gives F. What is left of the branch is remembered for a minute after the first part
-   came back (the minute is a judgement, not measured). When a page is lacking again the choice is made anew, among all. The rest goes only if
+4. **Two steps:** first the deepest part of the branch that gives F. What is left of the branch is remembered for a minute, and the
+   minute slides: each choice that leaves a rest begins it anew, and so does memory that comes back (it is a judgement, not measured). So a program that starts a
+   helper every 50 s comes to its end too. When a page is lacking again the choice is made anew, among all. The rest goes only if
    everyone whom the new choice names is of the rest, or was forked by one of it since. If those named give F by themselves they go alone, once, and the
    others stay remembered (SR11044); the next time the whole rest goes. When the new choice names anybody else,
    that one goes by the ordinary rule, and the old rest is forgotten (SR11034). The rest does not go when the first part gave nothing for a fault of
@@ -70,6 +71,16 @@ left at the second, so the numbers are higher:
 | an editor of 500, in its terminal cargo and two rustc | rustc; editor, shell, cargo, rustc | rustc; rustc |
 | an editor starts its four helpers again for ever | the editor goes at the second | at the third |
 
+"Once" is one number, and any other choice clears it, so it bounds nothing for ever: two editors whose helpers take turns never reach it, and a helper larger
+than its editor is a whole branch, which leaves no rest. Every shortage still ends a helper of 128 MB or more, so the others go on. The reader of the fifth round accepts
+it, and priced it in three cases (run by them):
+
+| case | ends, in order |
+|---|---|
+| an editor that starts two hogs within a minute goes with the second | helper, hog, editor with the second hog |
+| an editor whose terminal holds a build that keeps starting compilers | rustc, rustc, then editor, shell, cargo and all rustc |
+| a stuck spared one makes an idle stranger go next | an idle program of 150, then the editor of 300 |
+
 No cell gets worse. The count is 1: with none the first two cases stay wrong, without a bound the last never ends, and 2 gains nothing here and lets
 that one go on once more. The number is the readers' to argue.
 
@@ -119,7 +130,8 @@ editor with its server and python with its solver and breaks no cell.
   |---|---|---|
   | a starter of 1 fills up to six workers of 60, all in one group | the six; then the starter with the next seven | the same |
   | the same, each worker in a group of its own | one worker at each choice, six times of six; the starter lives, nobody else ends | the starter with all |
-  | a program joins the group of a neighbour, which the standard allows in one session (read, not run) | both, if their group is the largest | the one that joined |
+  | a program joins the group of a neighbour, which the standard allows in one session | both, if their group is the largest | the one that joined |
+  | that, run: 60 joins an editor of 65, beside a job of 118 in an inner shell | the 60 and the editor; without the joining the job | the job, or the 60 alone |
 
   What would cure the second: what a starter's branch has given at the choices of the last minute counts as that branch's when the next choice falls on
   something it has forked since. That is the memory of the rest, kept for a group too, and no new constant. But then nobody can tell a shell
@@ -128,7 +140,7 @@ editor with its server and python with its solver and breaks no cell.
 * **Sums when sets run out:** 4,096 choices of holders are kept. What a program holds alone is always known. Shared pages may find no set; then the
   sums say the most it can be, and the log says how many frames that concerns.
 
-## Two probes that are red, for the readers to rule on
+## Two probes, and the readers' rulings
 
 Both are about native programs' grants and not about who ends. Sizes in MB; the pool is 2,048, its reserve 512.
 
@@ -137,11 +149,14 @@ programs have 122 left. Two native programs ask for 60 each; the first takes its
 the probe takes those until nothing is left, and the small program touches its page. It demands that the program of 700 is not asked to end.
 *Our argument:* the count is right, 61 of 61. The last step takes the room away by itself, and with none left somebody has to end for the page.
 The same probe with the page touched while the 61 are there is green.
+*Ruled:* the demand was wrong. The probe now touches the page while the 61 are there, and nobody ends; and once more when none is left, and one does. Green.
 
 **Probe 2: the reserve holds while a grant is open.** Linux programs have 200 left. A native program asks for 60 and takes nothing yet. In the same task the
 kernel takes 60 without a grant. A Linux program then takes all it can. The probe demands that 570 are free afterwards: the reserve and the promised 60.
 *Our argument:* one task asks for 60 and takes 60, which is exactly what a window's surface does, so the kernel holds the promise for drawn. It
 could tell the two apart only if the grant were handed along with the taking. With the taking in another task the probe is green.
+*Ruled:* the red is true, and stays red. **The limit:** what one task promises and what the same task takes without a grant are taken for one, so a promise may not be
+kept from Linux programs. The harm stays within the reserve of 512: the native program draws on that, and no Linux program is wronged.
 
 ## Time
 

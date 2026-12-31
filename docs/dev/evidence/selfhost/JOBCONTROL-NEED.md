@@ -59,6 +59,22 @@ child)` in both; the child TIOCSPGRP to its group, then `execve`; when it ends t
 * Input: only the front group reads. A `read` from another group would stop the reader on Linux; here -EIO, which Linux gives too when SIGTTIN is ignored.
 * At the end of a run the front group is forgotten: pids, and so groups, begin at 1 again (the same trap as SR11033).
 
+## How many programs and threads at once
+
+Two limits of the personality, older than all this. Past either the call answers -EAGAIN, and a build stops with it: rustc cannot start its linker, or a thread.
+
+| limit | what one job of `cargo build` takes | jobs that fit |
+|---|---|---|
+| 16 programs that live (`proc::MAX_PROCS`), of which a shell and cargo are 2 | 3 at the most: rustc, the program that links for it, and the linker under that | **4** |
+| 64 threads beside the first ones, over all programs (`thread::MAX_THREADS`) | 8 were the most at one time in rungs 8 to 11, cargo's own among them, one job | **8** |
+
+So `-j 4` fits, and the programs are what bounds it. The 3 is the worst case, all jobs linking at once; it is reckoned, not run. cargo asks how many processors there are, is
+told one, and runs one job unless it is told otherwise. The other bounds are nearer: all Linux programs share one core, so more jobs only fill the waits for the
+disk, and one rustc of rung 11 held 3.2 GB.
+
+**Proposal: leave both.** For `-j 8` it would be 32 programs: a constant, and with it 16 KiB more of floating-point slots, and the part of the kernel heap that the
+large programs may have for pipes and folders falls from 48 to 32 MiB (`space.rs`). The table of records (64) and the books' numbers (64) would still have room.
+
 ## How to see that it works
 
 In a Linux `sh` typed in the terminal: `sleep 100 &`, `sleep 100 &`, then print the groups from the kernel's table on the serial port (`ps` would need `/proc`): three different ones. Then fill

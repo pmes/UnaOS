@@ -81,9 +81,7 @@ impl<'a> World<'a> {
 
     /// Bytes that come back if `m` end beside those that are ending.
     fn back(&self, m: u64) -> u64 {
-        let who = bits(m).filter_map(|k| self.all.get(k)).fold(self.going, |w, i| w | 1 << i.answers().number);
-        let tables: usize = bits(m).filter_map(|k| self.all.get(k)).map(|i| i.books.tables.load(Relaxed)).sum();
-        (frames(who).saturating_sub(self.base) + tables as u64) * PAGE
+        gives(self.all, m, self.going, self.base)
     }
 
     fn id(&self, n: usize) -> u32 {
@@ -128,20 +126,34 @@ impl<'a> World<'a> {
         a.filter(|a| a.0 >= F && b.is_none_or(|b| a.0 >= 2 * b.0)).map(|a| 1 << a.1)
     }
 
+    /// The process group of the node `k`.
+    fn key(&self, k: usize) -> u32 {
+        let id = self.id(k);
+        self.all.iter().find(|i| i.pid == id).or(self.all.get(k)).map_or(0, |i| i.pgid.load(Acquire))
+    }
+
     /// What hangs under `n` holds as much as it and is of several process groups: that of `k`, which hangs there.
     fn apart(&self, n: usize, k: usize) -> Option<u64> {
-        let key = |k: usize| {
-            let id = self.id(k);
-            self.all.iter().find(|i| i.pid == id).or(self.all.get(k)).map_or(0, |i| i.pgid.load(Acquire))
-        };
-        let g = self.kids(n).filter(|o| key(*o) == key(k)).fold(0, |m, o| m | self.branch[o]);
+        let g = self.kids(n).filter(|o| self.key(*o) == self.key(k)).fold(0, |m, o| m | self.branch[o]);
         (g != self.under(n) && self.back(self.under(n)) >= self.own(n)).then_some(g)
     }
 
-    /// The largest of these groups.
+    /// The largest of these groups; of two alike the one with the higher number.
     fn group(&self, n: usize) -> Option<u64> {
-        self.kids(n).filter_map(|k| self.apart(n, k)).map(|g| (self.back(g), g)).max().map(|x| x.1)
+        self.kids(n).filter_map(|k| Some((self.key(k), self.apart(n, k)?))).map(|(id, g)| (self.back(g), id, g)).max().map(|x| x.2)
     }
+}
+
+/// Bytes that come back if `m` end beside the spaces `going`, which give `base` frames by themselves.
+fn gives(all: &Procs, m: u64, going: u64, base: u64) -> u64 {
+    let who = bits(m).filter_map(|k| all.get(k)).fold(going, |w, i| w | 1 << i.answers().number);
+    let tables: usize = bits(m).filter_map(|k| all.get(k)).map(|i| i.books.tables.load(Relaxed)).sum();
+    (frames(who).saturating_sub(base) + tables as u64) * PAGE
+}
+
+/// Do `m` give [`F`] beside those that are ending? By the same sum as the choice.
+pub fn enough(all: &Procs, m: u64, going: u64) -> bool {
+    gives(all, m, going, frames(going)) >= F
 }
 
 /// Frames, those that may come back counted too: rather one ends who gives less than it seems than that a large one is not seen.

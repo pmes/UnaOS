@@ -712,6 +712,42 @@ tests! {
         }
     }
 
+    /// A program puts itself into its neighbour's group, which the standard allows in one session. The rule takes the two for one job: both end, and
+    /// a third that is larger than either stays. By itself that one would end (`VICTIM-RULE.md`, groups used against the rule).
+    f64_one_that_joins_a_neighbour {
+        boot(1024);
+        for joins in [false, true] {
+            clean();
+            let s = sh();
+            let i = run("sh2", Some(&s), 2);
+            let v = [run("joiner", Some(&i), 60), run("editor", Some(&i), 65), run("job", Some(&i), 118)];
+            v.iter().for_each(|i| assert_eq!(proc::setpgid(i, 0, 0), 0));
+            if joins { assert_eq!(proc::setpgid(&v[0], 0, v[1].pid as u64), 0) }
+            assert!(as_task(&s, || oom::again(&mut fs::diskwait::Wait::alone(), None)));
+            println!("   joins={joins}: ends joiner {}, editor {}, job {}", asked(&v[0]), asked(&v[1]), asked(&v[2]));
+            assert_eq!([asked(&v[0]), asked(&v[1]), asked(&v[2])], [joins, joins, !joins]);
+            others(); others();
+        }
+    }
+
+    /// SR11049: an ended child that has called `execve` is no more moved than a living one, and its session is known until it is waited for.
+    f65_the_answers_do_not_go_by_the_moment {
+        boot(1024);
+        let s = sh();
+        let c = run("c", Some(&s), 1);
+        let pid = c.pid as u64;
+        let all = || (proc::setpgid(&s, pid, pid), proc::getsid(&s, pid));
+        let was = all();
+        exits(&c); drop(c); others(); others();
+        assert_eq!((was, all()), ((-13, s.sid.load(SeqCst) as i64), was));
+        proc::reap(pid as u32);
+        assert_eq!(all(), (-3, -3));
+        // One that began a session: the session is asked first.
+        let d = run("d", Some(&s), 1);
+        assert_eq!(proc::setpgid(&d, 0, s.pgid.load(SeqCst) as u64), 0);
+        assert!(proc::setsid(&d) > 0 && proc::setpgid(&s, d.pid as u64, 0) == -1);
+    }
+
     /// SR11039: a notebook server, the first program, of 140 with notebooks of 139, 60 and 40, each in a group of its own. The first ends, and the
     /// server and the others are not next for what comes later. In one group they are.
     f61_nobody_is_next_across_groups {
