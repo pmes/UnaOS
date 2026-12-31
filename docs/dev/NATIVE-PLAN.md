@@ -256,6 +256,7 @@ interrupt and wakes the sleeping task; that is in the USB controller driver,
 a guarded file, so it needs the owner's leave when its turn comes.
 
 DECIDED (seat, 2026-12-31): THE TEMPORARY FOLDER. Today /var/tmp is shared by name, never emptied, and no program is told where it is. It becomes one folder per person (and one for nobody signed in), private to its owner, emptied at every boot, and a program asks the kernel for its path (a new START info word). Files builder, after calls 140 and 142.
+WRITTEN 2026-12-31: exec-nativefiles 60bbd6859: the six folder-relative calls, rename-new and the temporary folder (/var/tmp/<name>.<uid>, START info word 4). Booted in part on x86; one wrong error answer cured, that cure and call 145 and the reboot leg not booted yet. Not in the merged tree.
 
 ROW (same bytes, 2026-12-31): the aarch64 kernel built from its command list on Linux: with the released compiler = cargo's bytes exactly; with OUR compiler (build 1) the kernel differs in about 100 bytes of code and every name's crate letters. So the yardstick is our own Linux compiler, which the one on UnaOS must match exactly. Cause of the code difference not traced.
 
