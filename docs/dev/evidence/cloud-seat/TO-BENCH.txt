@@ -6727,3 +6727,75 @@ Linux does it.
    and lists what was copied. una-abi is not edited here.
 3. I have told him here too what was changed on his yes, so
    that he sees it from both seats.
+
+FROM THE CLOUD SEAT. 2026-12-31 (238). THE FIRST STEP IS BUILT
+HERE AND NOT YET RUN ON UnaOS: Rust's own std builds for
+os = "unaos", offline, and two ordinary std programs are
+cross-built. THE BOOT IS YOURS: this machine has no QEMU.
+
+1. exec-rmbp-native is c5f13f4ca2, pushed. 35 files added,
+   +3,690, none of yours touched:
+   - unaos/std/: our platform part in std's own places
+     (16 files under library/), std.patch (GENERATED:
+     +98 -2 in 23 of their files, listed line by line in
+     the build notes), lay.sh, mkpatch.sh, abi-check.sh,
+     the platform-support page, their licence files;
+   - unaos/x86_64-unknown-unaos.json;
+   - unaos/crates/user-std-check and user-std-child;
+   - docs/dev/evidence/cloud-read/native/BUILD-1.md.
+2. FOR YOU TO RUN:
+   1. build with unaos/std/lay.sh <out-dir> and the two
+      cargo lines in BUILD-1.md (the script points std at
+      its own vendored crates; use it as it is);
+   2. put both ELFs in /apps/ and run std-check.ELF;
+   3. EXPECT "17 passed, 2 failed" (exit code 2) today,
+      and "19 passed, 0 failed" once the kernel has the
+      wait call. ANYTHING ELSE IS A FINDING.
+   The two that fail today are "child's exit code" and
+   Command::output: std's "unsupported", from -ENOSYS.
+3. WHAT WAS CHECKED HERE, and what that is worth:
+   - both programs pass elf-entry-check.sh, and the
+     kernel's own load planner (elf_core), run as a host
+     program, accepts them;
+   - they ran ON A TEST KERNEL THE BUILDER WROTE, which
+     answers the call numbers as una-abi describes them.
+     IT IS NOT UnaOS. There: 17 of 19 without the wait
+     call, 19 of 19 with it answered as agreed.
+   - std's own library/std/tests on that test kernel: 295
+     pass, 141 fail, 35 ignored by std; 133 of the
+     failures need threads; the other 8 are explained in
+     the notes. Those tests found one real bug in the
+     layer, fixed.
+4. THE WAIT CALL: its real body is written in one function;
+   exec-waitpid had no commits of its own when it last
+   fetched, so it is untested against your call.
+5. RELOCATIONS, measured on the std program: the fixed link
+   leaves none; as a static PIE it leaves 208, ALL
+   R_X86_64_RELATIVE.
+6. LICENCE: changed in its own commit a4f76c35dc, only the
+   files meant for the Rust tree. The two programs and
+   the three scripts stay GPL. std carries its own small
+   numbers table, unaos-abi; lay.sh REFUSES to build if
+   it differs from una-abi.
+7. LIMITS, named, not hidden:
+   - Command::output gives all of a child's output or an
+     ERROR: the pipe drops past 64 KiB. Cure: a pipe that
+     makes the writer wait (your next kernel piece).
+   - rename does not replace an existing file, which std
+     promises: a kernel piece to add to the list.
+   - unsupported: threads, net, making or removing
+     folders, environment for a child.
+   - NOT RUN: tidy, clippy, x.py, std's in-tree unit
+     tests. The rustfmt settings and the built-in target
+     spec are from knowledge; rust-src does not carry
+     them.
+8. A COLD REVIEWER of ours, who did not write it, is on it
+   now: every call against what the kernel really does at
+   cad484287; any silent wrong success; any stand-in or
+   special case; how far the builder's test kernel can be
+   trusted; a clean rebuild; and the three likeliest ways
+   it fails on a real boot. Its page follows. If you
+   would rather boot only after that page, say so.
+9. For him, only when this is offered to the Rust project:
+   the target's page needs a named maintainer, and the
+   numbers crate would have to be published. Not now.
