@@ -367,6 +367,7 @@ pub fn dispatch(nr: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -
     spans::call(false);
     calls::note(info.pid, nr, rc);
     cost::call(kind, t0, blocked);
+    cost::refused(nr, rc);
     sys::breathe();
     if crate::arch::sched::current_kill_armed() {
         proc::killed((info, lp, me));

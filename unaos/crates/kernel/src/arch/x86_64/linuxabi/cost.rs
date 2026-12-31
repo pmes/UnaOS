@@ -107,7 +107,21 @@ pub fn call(nr: u64, (t0, disk0): (u64, u64), waited: bool) {
     }
 }
 
+/// `fork`, `vfork`, `clone` and `clone3` answered -EAGAIN: a limit on programs or threads was met.
+static AGAIN: AtomicU64 = AtomicU64::new(0);
+
+pub fn refused(nr: u64, rc: i64) {
+    if rc == -11 && matches!(nr, 56 | 57 | 58 | 435) {
+        AGAIN.fetch_add(1, Relaxed);
+    }
+}
+
+pub fn again() -> u64 {
+    AGAIN.load(Relaxed)
+}
+
 pub fn start() {
+    AGAIN.store(0, Relaxed);
     for a in US.iter().chain(&N).chain(&SYS_US).chain(&SYS_N).chain(&SYS_DISK) {
         a.store(0, Relaxed);
     }

@@ -15,6 +15,8 @@ use super::{calls, cost, run_path, vm};
 use alloc::string::String;
 use core::sync::atomic::Ordering::Relaxed;
 
+/// Jobs cargo runs at once. One is the base that every later figure is compared with; 16 programs and 64 threads are the limits of today.
+const JOBS: u32 = 1;
 const SRC: &str = "/lib/src";
 /// Longest wait for one step.
 const LIMIT_MS: u64 = 4 * 3_600_000;
@@ -70,12 +72,16 @@ fn step(s: &Step) {
     }
     super::thread::PEAK.store(0, Relaxed);
     calls::arm(true);
+    // Every figure of this step belongs to these two: how many jobs cargo runs at once, and how many processors a program is told there are.
+    let (_, told, _) = sh("nproc", "nproc", 60_000);
+    let told = told.trim().parse::<u32>().unwrap_or(0);
+    let stolen = crate::steal::mark();
     cost::start();
     let t0 = crate::arch::ms();
     // As the builder does it: the kernel has its flags from here, the bootloader its own from the configuration.
     let flags = if n == 9 { "" } else { "RUSTFLAGS='-C panic=abort -C force-frame-pointers=yes'" };
     let cmd = alloc::format!(
-        "mkdir {h}tmp && cd {SRC}/unaos/{dir} && HOME={h} TMPDIR={h}tmp CARGO_HOME={h}ch CARGO_TARGET_DIR={h}target RUSTC={RUSTC} \
+        "mkdir {h}tmp && cd {SRC}/unaos/{dir} && HOME={h} TMPDIR={h}tmp CARGO_HOME={h}ch CARGO_TARGET_DIR={h}target RUSTC={RUSTC} CARGO_BUILD_JOBS={JOBS} \
          {flags} /lib/rustc/bin/cargo build --offline --locked --release \
          -Z build-std=core,compiler_builtins,alloc -Z build-std-features=compiler-builtins-mem {args} 2>&1",
         dir = s.dir, args = s.args
@@ -83,6 +89,7 @@ fn step(s: &Step) {
     let (built, _, missing) = sh(what, &cmd, LIMIT_MS);
     let secs = (crate::arch::ms() - t0) / 1000;
     let commands = cost::stop(what);
+    let (again, stolen) = (cost::again(), stolen.lost());
     if !built {
         calls::say(what);
     }
@@ -100,8 +107,8 @@ fn step(s: &Step) {
     let _ = sh("tidy", &alloc::format!("rm -rf {h}target {h}ch {h}tmp"), 600_000);
     super::selfbuild::fx_end();
     serial_println!(
-        ":: SELFBUILD{}: what={} built={} same={} sha256={} wall_s={} largest_mib={} all_mib={} threads_max={} disk_commands={} enosys={:?} -> {} ::",
-        n, what, if built { "ok" } else { "fail" }, same, sum, secs, one, all, threads, commands, missing,
+        ":: SELFBUILD{}: what={} built={} same={} sha256={} wall_s={} largest_mib={} all_mib={} threads_max={} jobs={} nproc={} eagain={} steal_ms={} disk_commands={} enosys={:?} -> {} ::",
+        n, what, if built { "ok" } else { "fail" }, same, sum, secs, one, all, threads, JOBS, told, again, stolen, commands, missing,
         if built && sum != "none" && same != "no" { "PASS" } else { "FAIL" }
     );
 }
