@@ -104,15 +104,19 @@ impl Socket {
 
     /// `addr` of family 0 is the peer the socket is connected to.
     fn send(&self, buf: &[u8], addr: NetAddr) -> io::Result<usize> {
-        let msg =
-            NetMsg { buf: buf.as_ptr() as u64, len: buf.len() as u64, addr, ..NetMsg::default() };
+        let msg = NetMsg {
+            buf: buf.as_ptr().expose_provenance() as u64,
+            len: buf.len() as u64,
+            addr,
+            ..NetMsg::default()
+        };
         // SAFETY: `buf` is readable for its length.
         cvt(unsafe { abi::net_send(self.as_raw(), &msg) }).map(|n| n as usize)
     }
 
     fn recv(&self, buf: &mut [u8], flags: u32) -> io::Result<(usize, NetAddr)> {
         let mut msg = NetMsg {
-            buf: buf.as_mut_ptr() as u64,
+            buf: buf.as_mut_ptr().expose_provenance() as u64,
             len: buf.len() as u64,
             flags,
             ..NetMsg::default()
@@ -183,10 +187,6 @@ impl TcpStream {
             cvt(begun)?;
         }
         Ok(TcpStream(s))
-    }
-
-    pub fn socket(&self) -> &Socket {
-        &self.0
     }
 
     pub fn socket_addr(&self) -> io::Result<SocketAddr> {
@@ -327,10 +327,6 @@ impl TcpListener {
         })
     }
 
-    pub fn socket(&self) -> &Socket {
-        &self.0
-    }
-
     pub fn socket_addr(&self) -> io::Result<SocketAddr> {
         self.0.addr(NET_ADDR_OWN)
     }
@@ -391,10 +387,6 @@ impl UdpSocket {
 
     pub fn connect<A: ToSocketAddrs>(&self, addr: A) -> io::Result<()> {
         each_addr(addr, |addr| cvt(self.0.connect(addr)).map(drop))
-    }
-
-    pub fn socket(&self) -> &Socket {
-        &self.0
     }
 
     pub fn socket_addr(&self) -> io::Result<SocketAddr> {

@@ -5,8 +5,8 @@
 
 use unaos_abi::{self as abi, *};
 
-use crate::io;
 use crate::sync::Mutex;
+use crate::{io, ptr};
 
 #[cfg(all(feature = "panic-unwind", not(test)))]
 mod eh_frame;
@@ -23,10 +23,6 @@ pub fn cvt(r: i64) -> io::Result<u64> {
 /// The `io::Error` for a negative errno.
 pub fn os_err(errno: i64) -> io::Error {
     io::Error::from_raw_os_error(errno.wrapping_neg() as i32)
-}
-
-pub fn sleep_ms(ms: u64) {
-    abi::sleep_ms(ms);
 }
 
 /// The calling thread's id and the kernel's tick count.
@@ -102,7 +98,7 @@ extern "C" fn start() -> ! {
     }
     start_thread_locals();
     let argc = argc() as isize;
-    let argv = (USER_ARGS_VA as usize + ARGS_HDR_LEN) as *const *const u8;
+    let argv: *const *const u8 = ptr::with_exposed_provenance(USER_ARGS_VA as usize + ARGS_HDR_LEN);
     // SAFETY: the linker brackets the constructor table with these two symbols (equal when there
     // are none), and `main` is the one rustc writes for the program. A shared object has std's
     // start code too, but no `main`, and is never started. The argv table on the args page ends in
@@ -162,7 +158,7 @@ pub fn end_thread_locals() {
 fn args_page() -> &'static [u8; USER_ARGS_BYTES] {
     // SAFETY: the page is mapped readable at this address in every program and is never written
     // again.
-    unsafe { &*(USER_ARGS_VA as *const [u8; USER_ARGS_BYTES]) }
+    unsafe { &*ptr::with_exposed_provenance::<[u8; USER_ARGS_BYTES]>(USER_ARGS_VA as usize) }
 }
 
 pub fn argc() -> usize {
