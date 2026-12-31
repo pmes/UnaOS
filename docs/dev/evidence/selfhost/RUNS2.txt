@@ -808,3 +808,15 @@ Who has the name index (by reading, stage tip 09d974936):
   :: PUMPSERIAL: way=old pump=529 draw=689 masked=0 said=3 lost=0 bound=50 -> FAIL ::
   :: SAVETURN: way=old draw=2440 bound=50 on_disk=6/6 back=6/6 after_ms=37 -> FAIL ::
   :: SAVEQUEUE: way=old -> NOT RUN ::   the test made its folder in the root, which is not the person's to write in; in their home now
+
+== ks1: the whole keys list (7d7adfdf8, clean checkout, the laptop's knobs; other seats' builds ran on the host). tests_ok=20 failed=[ticketrace prefself writeyield] skipped=[savequeue]
+  :: SETTINGSFLOW: changes=1000 notices=0 refused=0 draw_max_ms=1 writes=18 write_max_ms=46 on_disk=24/24 after_ms=1119 bound=50 -> PASS ::
+  :: SAVETURN: way=now draw=1 bound=50 on_disk=6/6 back=6/6 after_ms=273 -> PASS ::
+  :: VIEWKEPT: left=1 away=1 signed_in=1 back=1 after_ms=29 -> PASS ::
+  :: PUMPSERIAL: way=now pump=4 draw=0 masked=0 said=3 lost=0 bound=50 -> PASS ::
+  :: INDEXBUILD: quiet=1/250 old=1/250/73x12 now=1/250/18x699 over=23 names=705 on_draw=12/0 bound=50/10 marked=1 -> PASS ::   (ps1: 78 of 643 over 10 ms; here 23 of 699)
+  :: INPUTSTALL: PASS in every minute it was judged (key 23, 15, 0 ms; pump 18, 4, 7 ms)
+  :: PREFSELF: started=0 bound=50 -> FAIL :: reason=PREFS.ELF-did-not-take-the-settings-verbs ::   the red of SR11077
+  :: TICKETRACE: ... failed=[4] -> FAIL ::   the expected red (SR11071)
+  :: WRITEYIELD: away_ms=25 PASS, then 51 and 78, bound 50 -> FAIL ::   the Linux layer's own; not looked into (hold)
+  savequeue NOT RUN: the folder in the root, cured since (07033125290c)
