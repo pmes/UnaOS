@@ -10902,7 +10902,7 @@ test_install_ssd() { # $1 = each leg's wall
     local blank="${tgt}/ssd-blank.img" stranger="${tgt}/ssd-stranger.img" cut="${tgt}/ssd-cut.img" src="${tgt}/ssd-source.img"
     local -a clean=(env -u UNAOS_WITNESS -u UNAOS_TESTS_AT_BOOT -u UNAOS_CENSUS -u UNAOS_INSTTYPIST -u UNAOS_INSTGUI
                     -u UNAOS_INSTALLDEMO -u UNAOS_PART_DISK -u UNAOS_QEMU_EXTRA -u UNAOS_QMP_SHOT
-                    -u UNAOS_UNAFS -u UNAOS_BOOT_DISK)
+                    -u UNAOS_UNAFS -u UNAOS_BOOT_DISK -u UNAOS_BOOT_DISK_USB -u UNAOS_NOSTORAGE)
     local -a knobs=(UNAOS_WC=1 UNAOS_AHCI=1 UNAOS_AHCI_WRITE=1 UNAOS_AHCIROOT=1 UNAOS_QEMU_FULL=1)
     mkdir -p "$tgt"
     if [ -z "${UNAOS_INSTALL_LEGS:-}" ]; then
@@ -10914,7 +10914,7 @@ test_install_ssd() { # $1 = each leg's wall
     rm -f "$src"
     "${clean[@]}" "${knobs[@]}" UNAOS_UNAFS=1 "$0" test-install-ssd stage && cp --sparse=always "${tgt}/unaos-x86-card.img" "$src" \
         || { echo -e "${COLOR_RED}❌ test-install: no card to install from${COLOR_RESET}"; r3=1; }
-    knobs+=(UNAOS_UNAFS=1 UNAOS_BOOT_DISK="$src")
+    knobs+=(UNAOS_UNAFS=1 UNAOS_BOOT_DISK="$src" UNAOS_BOOT_DISK_USB=1 UNAOS_NOSTORAGE=1)   # the one stick it was started from
     install_ssd_stranger "$stranger" 6144 || { echo -e "${COLOR_RED}❌ test-install: the stranger fixture did not build${COLOR_RESET}"; r3=1; }
     if [ "$r3" -eq 0 ]; then
         r4=0 r5=0
