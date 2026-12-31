@@ -36,6 +36,7 @@ test memtests::a10_orphans_do_not_stop_the_run ... FAILED
 test memtests::a11_the_mapper_of_a_file_is_reckoned_at_what_its_end_gives ... FAILED
 test memtests::a12_a_program_asked_to_end_makes_no_child ... FAILED
 test memtests::a13_the_one_that_was_ended_takes_no_more ... FAILED
+test memtests::a14_sizes_for_the_arithmetic ... ok
 test memtests::a01_a_program_that_forks_keeps_its_size ...    before: 200 MB
    after 1 children came and went: 100 MB, 51200 pages held
    after 2 children came and went: 0 MB, 51200 pages held
@@ -50,9 +51,9 @@ test memtests::a05_the_family_that_holds_the_memory_ends ...    parent 23 MB of 
 test memtests::a06_many_small_ones_do_not_end_the_one ...    cargo 40 MB asked=true, twelve of 34 MB asked=0
 test memtests::a07_a_few_pages_do_not_shut_the_pool ...    hog holds 27 MB; pool free 4061 MB of 4096, native programs' room 2044 MB
    the largest run the pool gives: 520 MB
-test memtests::a08_a_native_growth_is_counted_once ...    Linux room 833 MB
-   its 450 MB taken, not settled: Linux room 0 MB, free 894 MB
-   settled: Linux room 1085 MB; small got its page=true; big asked to end=true
+test memtests::a08_a_native_growth_is_counted_once ...    Linux room 99 MB
+   its 60 MB taken, not settled: Linux room 0 MB, free 551 MB
+   settled: Linux room 741 MB; small got its page=true; big asked to end=true
 test memtests::a09_a_pipe_holds_what_it_is_charged ...    charged 65536 bytes, the heap holds 131070
 test memtests::a10_orphans_do_not_stop_the_run ...    after 4096 orphans came and went, with 1 alive: a fork answers Some(11)
 test memtests::a11_the_mapper_of_a_file_is_reckoned_at_what_its_end_gives ...    mapper 150 MB (its end gives 300 back), cargo 0 MB; asked: mapper=false cargo=true

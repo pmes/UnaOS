@@ -126,13 +126,14 @@ tests! {
         let big = holding("big", 700);
         let small = new("small");
         let sv = map(&small, MB, true) as u64;
+        while usermem::room_linux() > 100 * MB { eat(2) }
         println!("   Linux room {} MB", usermem::room_linux() / MB);
-        let g = native(450 * MB).unwrap(); // as `sys_sbrk`: one ask, then page by page, then settle
-        (0..450 * 256).for_each(|_| { frames::alloc_page().unwrap(); });
+        let g = native(60 * MB).unwrap(); // as `sys_sbrk`: one ask, then page by page, then settle
+        (0..60 * 256).for_each(|_| { frames::alloc_page().unwrap(); });
         let room = usermem::room_linux() / MB;
-        println!("   its 450 MB taken, not settled: Linux room {room} MB, free {} MB", frames::free_bytes() / MB);
+        println!("   its 60 MB taken, not settled: Linux room {room} MB, free {} MB", frames::free_bytes() / MB);
         let got = touch(&small, sv);
-        usermem::settle(g, 450 * MB);
+        usermem::settle(g, 60 * MB);
         println!("   settled: Linux room {} MB; small got its page={got}; big asked to end={}", usermem::room_linux() / MB, asked(&big));
         assert!(!asked(&big), "a program of 700 MB ended while there was room");
     }
@@ -214,5 +215,13 @@ tests! {
         let n = (0..90 * 256).take_while(|k| { let o = set_current(Some(new)); let r = vm::fault(more + k * PAGE, 6); set_current(o); r }).count();
         println!("   the thread that was made while its process ended took {} MB more", n / 256);
         assert_eq!(n, 0);
+    }
+
+    a14_sizes_for_the_arithmetic {
+        println!("   one range entry {} bytes; a full list of 65,530: {} KB", size_of::<vm::Vma>(), 65_530 * size_of::<vm::Vma>() / 1024);
+        boot(2048);
+        let g = native(64 * MB).unwrap();
+        println!("   reserve {} MB; a native 64 MB ask pending: {}", usermem::reserve(2048 * MB) / MB, g.bytes() / MB);
+        usermem::cancel(g);
     }
 }
