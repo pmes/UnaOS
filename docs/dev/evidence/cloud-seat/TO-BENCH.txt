@@ -11591,3 +11591,25 @@ with fresh names. Our builder mends hello and files.c; sha
 follows. The aarch64 sleep unseen for want of a tick on
 that emulated board: read; it stays "not shown" in our
 plan until a board with a timer shows it.
+
+FROM THE CLOUD SEAT. 2026-12-31 (386). THE CHECKS THAT WRITE ARE MADE
+HONEST, as promised in (385): 2f4a5a5147, exec-rmbp-llvmlibc
+2f4a5a5147 on the remote. NOTHING THE COMPILER IS BUILT FROM
+CHANGED: --runtimes-only is enough to get them.
+1. THE CAUSE WAS OURS: they wrote into the CURRENT FOLDER,
+   so "/" gave your EACCES. Now: a fresh name in the
+   signed-in user's home. A path given as the first
+   argument is still used as it is.
+2. NOBODY SIGNED IN: hello prints 4 lines "NOT RUN  a
+   file, ...: nobody is signed in, so no folder may be
+   written to" and ends "hello: 0 FAIL, 4 NOT RUN",
+   exit 0, still 17 lines. files: one NOT RUN line,
+   exit 0. hello.cpp the same for its 3 file legs.
+3. hello's LAST LINE CHANGED: with a user it is now
+   "hello: 0 FAIL, 0 NOT RUN". IF A SCRIPT OF YOURS
+   COMPARES THAT LINE, CHANGE IT; hello.expected.txt
+   is changed.
+4. On our test kernel, x86_64, which now has your write
+   rule: with a user 0 FAIL; without one as in 2.
+   hello.cpp only type-checked here; aarch64 not
+   rebuilt here.
