@@ -65,8 +65,9 @@ def answer(old: dict | None, latest: str | None, **more) -> dict:
 
 
 def question(r: dict) -> str:
-    """an answer belongs to the question it was asked with"""
-    return hashlib.sha256("\n".join(str(r.get(k, "")) for k in ("read", "probe", "match", "path", "only")).encode()).hexdigest()[:12]
+    """an answer belongs to the question it was asked with, and to the pin it was asked about: whoever moves `pinned` or
+    `at` asks again, and the refresh compares the two"""
+    return hashlib.sha256("\n".join(str(r.get(k, "")) for k in ("read", "probe", "match", "path", "only", "pinned", "at")).encode()).hexdigest()[:12]
 
 
 def load(table: Path = TABLE, answers: Path = ANSWERS) -> tuple[list[dict], str | None]:
@@ -146,6 +147,13 @@ def behind(r: dict) -> str | None:
     return None
 
 
+def names_pin(r: dict) -> bool:
+    """does the pin's own text say the version the row says? one that is a commit id is compared by the refresh"""
+    v = re.search(r"\d+(?:[._-]\d+)*[a-z]?", r["pinned"])
+    return (r["probe"] not in ("tags", "page") or bool(re.search(r"\b[0-9a-f]{40}\b", r["at"]))
+            or bool(v) and any(x in r["at"] for x in (v[0], v[0].replace(".", "_"), v[0].replace(".", "-"))))
+
+
 def judge(root: Path, r: dict) -> tuple[str, str]:
     """('current' | 'behind' | 'held' | 'fault', the words)"""
     p = root / r["file"]
@@ -155,6 +163,8 @@ def judge(root: Path, r: dict) -> tuple[str, str]:
         return "fault", f"`{r['at']}` is not in {r['file']}: the pin moved and its row did not"
     if r.get("probe") not in ("tags", "page", "head", "bytes"):
         return "fault", "no way to ask for a newer one (`probe`)"
+    if not names_pin(r):
+        return "fault", f"the row says {r['pinned']}, its pin says `{r['at']}`"
     if any(k in r for k in ("held", "needs", "releases", "since")):
         why = hold_fault(r)
         if not why and r["needs"] == AHEAD and r["latest"] and not newer(r["pinned"], r["latest"]):   # a stable release has caught up
@@ -263,12 +273,10 @@ def ask(r: dict, ctx, root: Path) -> str | None:
             if c["base_commit"]["sha"].startswith(r["pinned"].split()[1]) and len(files) < 300 and not any(
                     re.search(r["only"], f[k]) for f in files for k in ("filename", "previous_filename") if k in f):
                 return r["pinned"]
-        new = commit(repo, ctx, path=path)
-        if new != r["pinned"]:
-            real = commit(repo, ctx, pin, path)
-            if real != r["pinned"]:
-                raise ValueError(f"the pinned commit is {real}, the row says {r['pinned']}")
-        return new
+        real = commit(repo, ctx, pin, path)
+        if real != r["pinned"]:   # always: a newest commit typed into `pinned` over an old pin is not one
+            raise ValueError(f"the pinned commit is {real}, the row says {r['pinned']}")
+        return commit(repo, ctx, path=path)
     if r["probe"] == "tags":
         out = subprocess.run(["git", "-c", "http.userAgent=git", "ls-remote", "--tags", r["read"]],
                              capture_output=True, text=True, timeout=120).stdout
@@ -278,6 +286,8 @@ def ask(r: dict, ctx, root: Path) -> str | None:
             if m and (tag.endswith("^{}") or m.group(1) not in ids):   # an annotated tag's own commit comes after it
                 ids[m.group(1)] = sha
         pin = re.search(r"\b[0-9a-f]{40}\b", r["at"])
+        if pin and r.get("needs") != AHEAD and not r["pinned"].startswith("commit ") and key(r["pinned"]) not in map(key, ids):
+            raise ValueError(f"no release {r['pinned']}: the tree pins commit {pin.group(0)}")
         for v, sha in ids.items():
             if pin and key(v) == key(r["pinned"]) and sha != pin.group(0):
                 raise ValueError(f"release {v} is commit {sha}, the tree pins {pin.group(0)}")

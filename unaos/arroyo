@@ -10377,7 +10377,7 @@ kfont_deb_stage() {
 # measured 2026-10-27 by the GLYPHSCARD executor (curl of the pool .deb, 61220346 B; sha512sum / dpkg-deb -x / sha256sum).
 KFONT_CJK_FACE="NotoSansCJK-Regular.ttc"
 KFONT_CJK_BYTES=19484784
-KFONT_CJK_DEB_URL="http://archive.ubuntu.com/ubuntu/pool/main/f/fonts-noto-cjk/fonts-noto-cjk_20220127+repack1-1_all.deb"
+KFONT_CJK_DEB_URL="http://archive.ubuntu.com/ubuntu/pool/main/f/fonts-noto-cjk/fonts-noto-cjk_20220127+repack1-1_all.deb"   # Noto Sans CJK 2.004
 KFONT_CJK_DEB_SHA512="7f532d19dbba0cf4c00415c5d9cff90725b754339e89b29be543324f51bc391e21c9834c4cb15011f97684e4349c29629362a0cbbde5a517cec0e4105139b360"
 KFONT_CJK_SHA256="b76b0433203017ca80401b2ee0dd69350349871c4b19d504c34dbdd80541690a"
 ensure_kfont_cjk() {

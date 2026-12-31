@@ -310,7 +310,7 @@ def selftest() -> int:
                 ((1, 0), today, today, "1.2.9", "1.2.9", tags, ""),              # its upstream was silent
                 ((1, 0), today, "", "1.2.9", "1.2.9", tags, "latest"),           # an answer changed by hand
                 ((1, 0), today, "", "1.2.9", "1.2.9", tags, "of"),               # the answer to another question
-                ((1, 0), today, "", "1.2.9", "1.2.9", tags, "none"),             # no answer; one typed into the table does not count
+                ((2, 0), today, "", "1.2.9", "1.2.9", tags, "none"),             # an empty file and no answer; one typed into the table does not count
                 ((1, 0), today, "", "1.2.9", "1.2.9", 'none = "x"\n', ""),       # exempt by a sentence
                 ((0, 1), today, "", "1.2.10", "1.2.9", tags + metal, ""),        # held
                 ((1, 1), old, "", "1.2.10", "1.2.9", tags + metal, ""),          # held, and not asked for too long
@@ -329,6 +329,31 @@ def selftest() -> int:
             if hand == "latest":
                 a.write_text(a.read_text().replace("1.2.8", latest))
             out.append(outside.check(ROOT, t, a) == want)
+        # a pin and its row must move together: `pinned` or `at` changed after the refresh, and a row whose two disagree
+        head, old_id, new_id = 'probe = "head"\n', "a" * 40, "b" * 40
+        (ROOT / "f").write_text(f'PIN="1.2.9"\nPIN="1.2.8"\nREV="{old_id}"\nREV="{new_id}"\n')
+        was, now, moved = ("2026-01-01 " + "a" * 12, old_id), ("2026-12-30 " + "b" * 12, new_id), "1.2.9"
+        for want, asked_as, is_now, more in (
+                ((0, 0), now, now, head),
+                ((1, 0), was, (now[0], old_id), head),         # the newest commit typed over an old pin
+                ((1, 0), was, (was[0], new_id), head),         # the pin moved, `pinned` did not
+                ((1, 0), was, now, head),                      # both moved, not asked again
+                ((2, 0), (moved, moved), (moved, "1.2.8"), tags),    # the same with a release: not asked again, and they disagree
+                ((1, 0), (moved, "1.2.8"), (moved, "1.2.8"), tags)):   # asked again, but the two disagree
+            t.write_text(row % (*asked_as, more))
+            q = outside.question(outside.load(t, a)[0][0])
+            t.write_text(row % (*is_now, more))
+            outside.write_answers(a, {"p": {"latest": is_now[0], "asked": today, "failed": "", "of": q}})
+            out.append(outside.check(ROOT, t, a) == want)
+        # the refresh itself: the commit in `at` is resolved every time, also when `pinned` is the newest one
+        real, outside.commit = outside.commit, lambda repo, ctx, sha="", path="": was[0] if sha.startswith("aaa") else now[0]
+        for pinned, at, good in ((*now, True), (now[0], old_id, False), (*was, True)):
+            r = {"probe": "head", "read": "https://github.com/x/y", "pinned": pinned, "at": at}
+            try:
+                out.append(outside.ask(r, None, ROOT) == now[0] and good)
+            except ValueError as e:
+                out.append(not good and "the pinned commit is" in str(e))
+        outside.commit = real
         # a crate: behind, current, and declared past the newest stable (GATEREVIEW: that one passed without a word)
         for req, stable, n in (("1.2", "2.0.0", 1), ("1.2", "1.3.0", 0), ("2.0.0-rc.1", "1.9.0", 1)):
             r = Row("c", [Use("c", "a", "a/Cargo.toml", "dependencies", req, False, None)], Ver.parse(stable), None, "UTILITY", "")
@@ -601,8 +626,10 @@ def main() -> int:
             bad += len(unknown)
         bad_out, held_out = outside.check(ROOT)
         print(f"deps-audit --check (policy {a.policy}): {len(rows)} crates, {bad} failing, {held} held; outside pins, {bad_out} failing, {held_out} held")
-        bad += bad_out
-        return 1 if bad else 0
+        # the gate runs its own self-test: it had a wrong cell for a day and nobody ran it
+        t = subprocess.run([sys.executable, __file__, "--selftest"], capture_output=True, text=True)
+        print(f"deps-audit self-test: {'PASS' if t.returncode == 0 else 'FAIL'}")
+        return 1 if bad + bad_out or t.returncode else 0
     text = render(rows)
     if a.stdout:
         print(text)
