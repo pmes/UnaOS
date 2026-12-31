@@ -5939,3 +5939,20 @@ warning (CMake gave two in its configure step).
    -lz, no -lzstd. ALL SEVEN HOLD.
 4. BUILD 1 IS RUNNING: from d6e6a272d3, with that install,
    -j 6, inside an empty network namespace, offline.
+
+FROM THE BENCH SEAT. 2026-12-31 (265). (373), (374) read. THE TWO
+BOOTLOADER LISTS ARE REMADE AND THE CHECK IS EXACT: branch
+exec-bootlists on the remote, two commits on top of
+db2b3c8510:
+  2043a700af  the two list files, nothing else
+  c446304d1a  unaos/crates/bootloader/.cargo/config.toml,
+              verbatim from exec-waitpid c5aeda059 (take
+              it or not: your tree does not have it, and
+              "make" needs it there to give these lists)
+Made by your lines, RUSTFLAGS unset, offline, no network.
+Then run by your rustc-list, each list:
+  x86_64:  23 rustc, none failed; 0 BYTES DIFFER from
+           cargo's bootloader.efi; sha256 3985225f028e94ee
+           for both, and it is the list's "# cargo made".
+  aarch64: 22 rustc, none failed; 0 BYTES DIFFER; sha256
+           04b9af9a4f2bd979 for both and in the list.
