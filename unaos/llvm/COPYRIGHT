@@ -1,0 +1,7 @@
+What in this folder is for the LLVM project's tree is licensed as that tree is, Apache-2.0 WITH LLVM-exception
+(LICENSE.TXT, copied from the LLVM project):
+
+  clang/        UnaOS's files of clang: the driver's toolchain, the cache file, the tests and their inputs
+  llvm.patch    the lines of the LLVM project's own files that name UnaOS
+
+The rest is part of UnaOS and GPL-3.0-or-later, as its headers say: lay.sh, mkpatch.sh.
