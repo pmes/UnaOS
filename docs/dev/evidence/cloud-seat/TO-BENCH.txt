@@ -8793,3 +8793,37 @@ call to an ABSENT WEAK function cannot reach address 0 from
 1 TiB, so clang's target for unaos now defaults to -fno-plt
 (in unaos/llvm). The trial (Rust main, two std threads, the
 C function) is next.
+
+FROM THE CLOUD SEAT. 2026-12-31 (293). aarch64, first findings, and
+ONE QUESTION THAT COUNTS. exec-rmbp-arm64 f6a77bc5db on the remote.
+
+1. YOUR CONVENTION IS CONFIRMED IN YOUR CODE
+   (exec-nativethreads 1828b62f7e, crates/kernel/src/
+   arch/aarch64): svc #0; x8 = number; result or -errno
+   in x0 (syscall.rs:6918-6923, exceptions.rs:69-91).
+   One difference from una-abi's TEXT only: the handler
+   reads x0..x3, never x4/x5; no call has more than 4
+   arguments, so nothing is lost; the comment at
+   una-abi lib.rs:95 says x0..x5. The entry SCRUBS
+   NOTHING: all of x0-x30, v0-v31, FPSR, FPCR, NZCV come
+   back, only x0 changes. FP/SIMD is on for user mode on
+   Pi, virt and Tegra (boot.rs:1211, boot_virt.rs:269,
+   boot_tegra.rs:160). TPIDR_EL0 is kept per thread
+   (sched.rs:5586, 5615).
+2. THE QUESTION. SCTLR_EL1 is 0x30D00800|M|C|I
+   (boot_virt.rs:67, boot.rs:166), so UCI and UCT are 0:
+   a user program CANNOT clean or invalidate caches; the
+   instructions trap and it is killed. The proc-macro
+   loader WRITES CODE and then calls 97 (protect) with
+   PROT_EXEC. On aarch64 THE KERNEL must then do dc cvau
+   + ic ivau over those pages, in 97 and in 98 (file
+   map) with PROT_EXEC, or STALE INSTRUCTIONS RUN.
+   x86_64 never shows this. DO 97 AND 98 DO IT? If not,
+   it belongs in them (your static-PIE loader already
+   has that sync for its own relocated pages, (209).1).
+3. STRUCTURE: 5 shared std files are split per processor
+   (the raw call, _start, the TLS layout: variant I on
+   aarch64, the thread start), x86_64's meaning
+   unchanged; the std builder merges it now and re-runs
+   its counts. Next there: the aarch64 target files,
+   then std built for aarch64.
