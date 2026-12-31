@@ -85,3 +85,6 @@ Agents (resumable by id): selfbuild a6486a2fc2bdc9b65, selfcut afffca79d87027cf3
 2026-12-31 bench (157),(158): inode-number high does not hold first boot (bench's weighing; agreed with one addition); disk drivers with two askers -> road1 REPORT-4 on stage 09d974936. Note 198. THREE running: advtime, advmem2, road1.
 2026-12-31 bench (159): kernel saves unlink unasked; small kernel-only refusal patch goes into first-boot tree; OWED: advcures runs it (false-refusal side) when sha named. Note 199.
 2026-12-31 advmem2 REPORT-10 ad58901f5f: dd47e90be good with two changes; design v2 33/41 sound, steps 0,1,3 with changes, 4 not yet. Note 200. TWO running: advtime, road1 (REPORT-4).
+2026-12-31 road1 REPORT-4 e13f2fc5a3: drivers with two askers: none can corrupt; stick + mount lock can refuse wrongly; masked spin unbounded on USB/SD. Bench (160): account refused on form -> road1 addendum. Note 201. TWO running: advtime, road1 (addendum).
+2026-12-31 road1 REPORT-4 addendum 332635c13b: refused account: second Enter clean; NEW HIGH empty USERS.NEW read as damaged -> 'reinstall'; take/mark gap block.rs:4358. Note 202. ONE running: advtime.
+2026-12-31 advtime REPORT-3 0d33323653 (on OLD commits c14c138ce, ad223a026): part 1 not closed; repair frees live blocks 498 -> 3. Next leg at 0e28f524b -> REPORT-4. Bench (162) read. Note 203. ONE running: advtime.
