@@ -1,0 +1,111 @@
+test frame::code::a_a_thread_made_while_its_process_ends ...    HOLDS clone answers -11, a thread was started: false
+   HOLDS its 300 MB are back: true
+test frame::code::a_an_admitted_thread_that_never_ran_holds_the_memory_back ...    HOLDS a task put on the list and not yet run: gone before it has ended false, after true; asked to end: true
+test frame::code::a_fork_refused_late_leaves_nothing ...    HOLDS ended in the first rest of its fork: child false, pages 15394 before and 15394 after
+   HOLDS and its own pages are whole again: share 61572 of 61572 KB
+test frame::code::b_a_turn_of_output ...    HOLDS flush=false: 512 lines in one call
+   HOLDS flush=true: 65536 lines in one call
+test frame::code::books2 ...    40 rounds x 4,000 calls, by kind [11483, 11387, 11405, 11428, 11650, 11363, 11509, 11231, 11399, 11356, 11514, 11368, 11551, 11356]: pages, tables' frames, budget, free bytes and idle count right; sizes against frames differ by at most 15995 bytes (rounding); kernel heap over the start 1136 bytes
+test frame::code::d_the_size_shown_and_the_size_chosen_by ...    HOLDS shown, and what the kernel still chooses by until it measures: [(300, 150), (300, 0), (300, 0)]
+test frame::code::e_a_late_end_from_the_run_before ...    BAD   a process of the last run, pid 3, ends after a new run has begun: the new pid 3's child is now under 1 and its parent can wait for it: false
+test frame::code::e_children_nobody_waits_for ...    HOLDS bad may fork: false, good may: true
+   HOLDS a faulted parent's child is under 1; heap 940089
+test frame::code::g_one_file_five_times ...    HOLDS its next page comes; it is shown with 4508 MB, the pool lent 908
+test frame::code::h_the_heap_for_all ...    BAD   two programs hold 64 MB in pipes: a third gets one: false
+test frame::code::i_a_grant_and_a_draw_beside_it ...    BAD   a native grant of 60 MB takes 60 MB of the Linux room; after the kernel took 64 MB while a Linux page was being asked for, the same grant takes 0
+test frame::code::i_room_that_is_not_there ...    BAD   native programs hold 468 MB in whole pieces above and one page in 64 of the 255 MB of the row: Linux programs are told 39 MB of room, a page is given: false
+test frame::code::k_the_sweep_among_itself ...    HOLDS 56 sweeps ran inside the rests of a sweep of 900 MB: pages, books and free bytes right
+test frame::code::k_threads_that_exec_ends ...    clone number 65 answers -11
+   BAD   a program that makes one thread and calls execve, over and over: 64 times
+test frame::code::k_who_is_chosen_while_one_is_in_a_call ...    BAD   rustc 260 MB in a call: rustc asked false, cargo 150 asked true
+test frame::table::t1_same_pick_as_theirs ...    differs, rule d, edge: E3 the first program is python with 126, its tool 120: theirs [python tool], mine [tool]
+   first picks that differ: [0, 0, 0, 1] of 52 each
+test frame::table::t1_their_28_by_mine ... == their 28, F = 128 MB
+shell, one hog of 800, an editor | hog = 803 | hog = 803 | hog = 803 | hog = 803 |
+shell, a hog of 490, ten jobs of 51 | hog = 491 | hog = 491 | hog = 491 | hog = 491 |
+shell, two hogs of 500, an editor | hog = 501 | hog = 501 | hog = 501 | hog = 501 |
+shell, a hog that is a copy of it (a subshell) | subshell = 702 | subshell = 702 | **W** sh subshell = 704 | subshell = 702 |
+build: rustc 700 and 200 | rustc = 702 | rustc = 702 | rustc = 702 | rustc = 702 |
+build: eight rustc of 200 | rustc = 200 | rustc = 200 | rustc = 200 | rustc = 200 |
+build: 1,525, 800, 800 | rustc = 1530 | rustc = 1530 | rustc = 1530 | rustc = 1530 |
+build: ten cc of 90 under make, an editor of 100 | **W** editor; cc = 190 in 2 | 10 cc make = 908 | **W** editor; cc = 190 in 2 | 10 cc make = 908 |
+chain of eight, 512 to 8 and 9 | own512 = 514 | own16 own32 own64 own8 own9 = 129 | own512 = 514 | own16 own32 own64 own8 own9 = 129 |
+parent of 64, its forked child 800 | child = 803 | child = 803 | **W** child parent = 867 | child = 803 |
+family of 13 sharing 300, cargo 40 | **W** cargo; sh; family = 350 in 15 | 13 family = 308 | 13 family = 308 | 13 family = 308 |
+swarm of twelve 34, copies of one, cargo 40 | **W** cargo; swarm = 142 in 4 | 13 swarm = 409 | 13 swarm = 409 | 13 swarm = 409 |
+swarm of twelve 34, each its own program, cargo 40 | **W** cargo; swarm = 142 in 4 | 13 swarm = 409 | **W** cargo; swarm = 142 in 4 | 13 swarm = 409 |
+twelve jobs of 34 and cargo 40, all typed in one shell | cargo; job = 142 in 4 | **W** cargo 12 job sh = 451 | cargo; job = 142 in 4 | cargo; job = 142 in 4 |
+a shell in the shell, there twelve jobs of 34, cargo 40 | cargo; job = 142 in 4 | **W** cargo 12 job sh2 = 451 | cargo; job = 142 in 4 | **W** cargo 12 job sh2 = 451 |
+a shell in the shell, there a hog of 600 and an editor | hog = 602 | hog = 602 | hog = 602 | hog = 602 |
+an editor of 300, its server (a child) of 800 | server = 803 | server = 803 | server = 803 | server = 803 |
+hog of 1,100 with eleven idle copies, cargo 280 | **W** cargo = 281 | 12 hog = 1128 | 12 hog = 1128 | 12 hog = 1128 |
+hog of 1,000, its helper forked twice | **W** editor; sh; hog = 1038 in 4 | **W** editor 2 hog sh = 1038 | 2 hog = 1005 | 2 hog = 1005 |
+hog of 1,200 whose parent died of a fault | hog = 1204 | hog = 1204 | hog = 1204 | hog = 1204 |
+nine orphans of 120, an editor of 100 | bee = 240 in 2 | **W** 9 bee editor sh = 1186 | bee = 240 in 2 | bee = 240 in 2 |
+a copy of a hog of 800 has ended, not swept | **W** editor; hog = 905 in 2 | hog = 804 | hog = 804 | hog = 804 |
+300 of a file mapped by one, cargo 200 | mapper = 300 | mapper = 300 | mapper = 300 | mapper = 300 |
+server of 64 with ten workers of 100, an editor of 120 | **W** editor; server = 221 in 2 | 11 server = 1069 | 11 server = 1069 | 11 server = 1069 |
+just under F: subshell of 127, an editor of 100 | (w) subshell; editor = 227 in 2 | **W** editor sh subshell = 229 | **W** sh subshell = 129 | (w) subshell; editor = 227 in 2 |
+just under F: hog of 127, an editor of 100 | (w) hog; editor = 227 in 2 | **W** editor hog sh = 229 | (w) hog; editor = 227 in 2 | (w) hog; editor = 227 in 2 |
+hog of 500 gives its child 505, an editor | offer = 506 | offer = 506 | offer = 506 | offer = 506 |
+the typed program is the hog: 700, two children of 60 | hog = 702 | 2 child hog = 823 | hog = 702 | 2 child hog = 823 |
+   wrong as they count, and as before they loosened it: [[8, 10], [6, 6], [5, 6], [1, 3]]
+test frame::table::t2_edge ... == edges, F = 128 MB
+E1 nine orphans of 110, an editor of 120 (their row had 120 and 100) | **W** editor; bee = 230 in 2 | **W** 9 bee editor sh = 1116 | **W** editor; bee = 230 in 2 | **W** editor; bee = 230 in 2 |
+E2 three cc of 127 under make with 5, an editor 60 | cc = 255 in 2 | 3 cc make = 387 | cc = 255 in 2 | 3 cc make = 387 |
+E3 the first program is python with 126, its tool 120 | **W** python; tool = 246 in 2 | **W** python tool = 246 | **W** python; tool = 246 in 2 | (w) tool; python = 246 in 2 |
+E4 the first program is python with 130, its tool 125 | **W** python = 130 | **W** python tool = 256 | **W** python = 130 | **W** python tool = 256 |
+E5 an editor of 130 with one tool of 129 | **W** editor = 130 | **W** editor tool = 260 | **W** editor = 130 | **W** editor tool = 260 |
+E6 a server of 200, a copy of 199 of its own | runaway = 200 | **W** runaway srv = 400 | **W** runaway srv = 400 | **W** runaway srv = 400 |
+E7 a server of 200, a copy of 203 of its own | runaway = 204 | runaway = 204 | **W** runaway srv = 404 | runaway = 204 |
+E8 a hog of 900 in seven copies of itself, 128.5 each, by a parent with nothing; cargo 100 | hogcopy = 129 | hogcopy = 129 | hog 7 hogcopy = 906 | hogcopy = 129 |
+   wrong as they count, and as before they loosened it: [[4, 4], [5, 5], [6, 6], [4, 5]]
+test frame::table::t2_real ... == my 16, F = 128 MB
+R1 a kernel build at its peak: cargo 300, rustc 3,050, two small ones, an editor 60 | rustc = 3061 | rustc = 3061 | rustc = 3061 | rustc = 3061 |
+R2 linking: rustc 1,500 waits for cc, whose ld has 900 | rustc = 1505 | cc ld rustc = 2414 | rustc = 1505 | cc ld rustc = 2414 |
+R3 a database of 400 kept running, a test runner with eight jobs of 60 | **W** db = 401 | 8 job test = 492 | **W** db = 401 | 8 job test = 492 |
+R4 a browser of 250 with ten forked tabs of 40, one tab runs to 500, an editor 200 | wild = 502 | wild = 502 | **W** browser 9 tab wild = 1119 | wild = 502 |
+R5 the same browser, the wild tab at 240 | wild = 241 | **W** browser 9 tab wild = 858 | **W** browser 9 tab wild = 858 | **W** browser 9 tab wild = 858 |
+R6 a database master with 500 shared, eight backends of 10, one query of 450, an editor 300 | query = 452 | **W** 8 backend db query = 1042 | **W** 8 backend db query = 1042 | **W** 8 backend db query = 1042 |
+R7 a store of 900 saves through a forked copy while 540 of it are rewritten | save = 541 | **W** save store = 1446 | **W** save store = 1446 | **W** save store = 1446 |
+R8 python with 600 loaded and three forked workers of 90, an editor 200 | **W** editor = 200 | py 3 pyworker = 876 | py 3 pyworker = 876 | py 3 pyworker = 876 |
+R9 a debugger of 350 with the program it debugs, 300 and growing | **W** gdb = 351 | **W** app gdb = 652 | **W** gdb = 351 | **W** app gdb = 652 |
+R10 a launcher starts a tool of 700 and is gone, a file server 120 | tool = 702 | tool = 702 | tool = 702 | tool = 702 |
+R11 an editor of 500 with a terminal in it, there cargo 50 and two rustc of 150 | **W** editor = 501 | **W** cargo editor esh 2 rustc = 855 | **W** editor = 501 | **W** cargo editor esh 2 rustc = 855 |
+R12 an editor of 150, its language server 1,200 which runs cargo 60 and rustc 340 | lsp = 1204 | cargo lsp rustc = 1606 | lsp = 1204 | cargo lsp rustc = 1606 |
+R13 tmux gone to the background with three shells: vim 60; cargo 150, rustc 3 x 150; node 120 | rustc = 150 | rustc = 150 | rustc = 150 | rustc = 150 |
+R14 xargs with eight converters of 45, an editor 100 | **W** editor; conv = 145 in 2 | 8 conv xargs = 362 | **W** editor; conv = 145 in 2 | 8 conv xargs = 362 |
+R15 a server of 200 whose first process has gone: five copies of 60 and one of 400 stay | runaway = 401 | runaway = 401 | **W** runaway 5 srvcopy = 905 | runaway = 401 |
+R16 make in make: three cc of 200 deep down, a test server 150 beside | cc = 200 | cc = 200 | cc = 200 | cc = 200 |
+   wrong as they count, and as before they loosened it: [[5, 5], [5, 5], [9, 9], [5, 5]]
+test frame::table::t2_red ... == the red tests' layouts, F = 128 MB
+a03 hog 300 is the first; cargo 60, small 100 under it | hog = 301 | **W** cargo hog small = 461 | hog = 301 | **W** cargo hog small = 461 |
+a05 parent 300 is the first, twelve copies; cargo 40, small 150 under it | **W** small = 150 | **W** cargo 12 kid parent small = 499 | 12 kid parent = 308 | **W** cargo 12 kid parent small = 499 |
+a06 cargo 40 is the first, twelve of 34 under it | **W** cargo; bomb = 142 in 4 | **W** 12 bomb cargo = 449 | **W** cargo; bomb = 142 in 4 | bomb = 136 in 4 |
+a06 again, cargo and the twelve under a shell | **W** cargo; bomb = 142 in 4 | **W** 12 bomb cargo sh = 451 | **W** cargo; bomb = 142 in 4 | **W** cargo; bomb = 142 in 4 |
+a11 mapper of 300 is the first; cargo 200, small 100 under it | mapper = 300 | **W** cargo mapper small = 601 | mapper = 300 | **W** cargo mapper small = 601 |
+   wrong as they count, and as before they loosened it: [[3, 3], [5, 5], [2, 2], [4, 4]]
+test frame::table::t4_a_bomb_of_copies ...    a parent that starts a new copy of 130 MB for each that ends: 12 rounds of the rule end ["copy", "copy", "copy", "copy", "copy", "copy", "copy", "copy", "copy", "copy", "copy", "copy"]; the parent lives: true
+test frame::table::t5_a_fork_under_way ...    rest 8: of the hog's 800 MB, 656 have one holder and 144 a second one that is in no table; with the lock respected the rule picks ["editor"]
+   rest 24: of the hog's 800 MB, 400 have one holder and 400 a second one that is in no table; with the lock respected the rule picks ["editor"]
+   rest 40: of the hog's 800 MB, 144 have one holder and 656 a second one that is in no table; with the lock respected the rule picks ["editor"]
+   made: true, 50 rests
+test frame::table::t6_one_change ...    their 28: wrong (d) 1 changed 1
+   my 16: R5 the same browser, the wild tab at 240: (d) ["browser 9 tab wild"] WRONG, changed ["wild"]
+   my 16: R6 a database master with 500 shared, eight backends of 10, one query of 450, an editor 300: (d) ["8 backend db query"] WRONG, changed ["query"]
+   my 16: R7 a store of 900 saves through a forked copy while 540 of it are rewritten: (d) ["save store"] WRONG, changed ["save"]
+   my 16: wrong (d) 5 changed 2
+   edges: E6 a server of 200, a copy of 199 of its own: (d) ["runaway srv"] WRONG, changed ["runaway"]
+   edges: E8 a hog of 900 in seven copies of itself, 128.5 each, by a parent with nothing; cargo 100: (d) ["hogcopy"], changed ["hog 7 hogcopy"]
+   edges: wrong (d) 4 changed 3
+test result: ok. 23 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 267.60s
+test frame::table::t3_other_floors ...    F =  16 MB, their 28: wrong b=1 d=0
+   F =  16 MB, my 16: wrong b=5 d=5
+   F =  32 MB, their 28: wrong b=1 d=0
+   F =  32 MB, my 16: wrong b=5 d=5
+   F =  64 MB, their 28: wrong b=3 d=1
+   F =  64 MB, my 16: wrong b=5 d=5
+   F = 256 MB, their 28: wrong b=6 d=2
+   F = 256 MB, my 16: wrong b=5 d=5
+   F = 512 MB, their 28: wrong b=12 d=2
+   F = 512 MB, my 16: wrong b=9 d=7

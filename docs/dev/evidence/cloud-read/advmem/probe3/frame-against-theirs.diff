@@ -1,0 +1,112 @@
+144a145,146
+>             let h = HOOK.lock().unwrap().take(); // third read: the others run at EVERY rest, not only at those that ask for a kill
+>             if let Some(f) = h { f() }
+148,149d149
+<             let h = HOOK.lock().unwrap().take();
+<             if let Some(f) = h { f() }
+215c215
+< #[path = "../../kernel/src/frames.rs"]
+---
+> #[path = "/home/user/exec/advmem/unaos/crates/kernel/src/frames.rs"]
+217c217
+< #[path = "../../kernel/src/usermem.rs"]
+---
+> #[path = "/home/user/exec/advmem/unaos/crates/kernel/src/usermem.rs"]
+220c220
+< #[path = "../../kernel/src/drivers/parktab.rs"]
+---
+> #[path = "/home/user/exec/advmem/unaos/crates/kernel/src/drivers/parktab.rs"]
+223,224c223,224
+< mod memtests;
+< pub use memtests::others;
+---
+> #[macro_use] mod frame;
+> pub use frame::others;
+6,17c6,17
+< #[path = "../../../kernel/src/arch/x86_64/linuxabi/cow.rs"] pub mod cow;
+< #[path = "../../../kernel/src/arch/x86_64/linuxabi/elf.rs"] pub mod elf;
+< #[path = "../../../kernel/src/arch/x86_64/linuxabi/exec.rs"] pub mod exec;
+< #[path = "../../../kernel/src/arch/x86_64/linuxabi/fd.rs"] pub mod fd;
+< #[path = "../../../kernel/src/arch/x86_64/linuxabi/lines.rs"] pub mod lines;
+< #[path = "../../../kernel/src/arch/x86_64/linuxabi/memcard.rs"] pub mod memcard;
+< #[path = "../../../kernel/src/arch/x86_64/linuxabi/oom.rs"] pub mod oom;
+< #[path = "../../../kernel/src/arch/x86_64/linuxabi/pages.rs"] pub mod pages;
+< #[path = "../../../kernel/src/arch/x86_64/linuxabi/space.rs"] mod space;
+< #[path = "../../../kernel/src/arch/x86_64/linuxabi/table.rs"] mod table;
+< #[path = "../../../kernel/src/arch/x86_64/linuxabi/thread.rs"] pub mod thread;
+< #[path = "../../../kernel/src/arch/x86_64/linuxabi/vm.rs"] pub mod vm;
+---
+> #[path = "cow_copy.rs"] pub mod cow;
+> #[path = "/home/user/exec/advmem/unaos/crates/kernel/src/arch/x86_64/linuxabi/elf.rs"] pub mod elf;
+> #[path = "/home/user/exec/advmem/unaos/crates/kernel/src/arch/x86_64/linuxabi/exec.rs"] pub mod exec;
+> #[path = "/home/user/exec/advmem/unaos/crates/kernel/src/arch/x86_64/linuxabi/fd.rs"] pub mod fd;
+> #[path = "/home/user/exec/advmem/unaos/crates/kernel/src/arch/x86_64/linuxabi/lines.rs"] pub mod lines;
+> #[path = "/home/user/exec/advmem/unaos/crates/kernel/src/arch/x86_64/linuxabi/memcard.rs"] pub mod memcard;
+> #[path = "/home/user/exec/advmem/unaos/crates/kernel/src/arch/x86_64/linuxabi/oom.rs"] pub mod oom;
+> #[path = "/home/user/exec/advmem/unaos/crates/kernel/src/arch/x86_64/linuxabi/pages.rs"] pub mod pages;
+> #[path = "/home/user/exec/advmem/unaos/crates/kernel/src/arch/x86_64/linuxabi/space.rs"] mod space;
+> #[path = "/home/user/exec/advmem/unaos/crates/kernel/src/arch/x86_64/linuxabi/table.rs"] mod table;
+> #[path = "/home/user/exec/advmem/unaos/crates/kernel/src/arch/x86_64/linuxabi/thread.rs"] pub mod thread;
+> #[path = "/home/user/exec/advmem/unaos/crates/kernel/src/arch/x86_64/linuxabi/vm.rs"] pub mod vm;
+48c48
+< pub mod remap { pub fn forget_key(_: u64) {} }
+---
+> #[path = "/home/user/exec/advmem/unaos/crates/kernel/src/arch/x86_64/linuxabi/remap.rs"] pub mod remap;
+84a85
+> pub fn is_kept(f: u64) -> bool { cow::kept_mark(f) }
+46c46
+< static NEXT: AtomicU64 = AtomicU64::new(100);
+---
+> static NEXT: AtomicU64 = AtomicU64::new(1 << 32);
+18,19c18,19
+< static UNITS: std::sync::Mutex<(Vec<(u32, usize)>, Vec<usize>)> = std::sync::Mutex::new((vec![], vec![]));
+< fn unit(i: &I) -> usize { UNITS.lock().unwrap().0.iter().find(|u| u.0 == i.pid).unwrap().1 }
+---
+> pub(crate) static UNITS: std::sync::Mutex<(Vec<(u32, usize)>, Vec<usize>)> = std::sync::Mutex::new((vec![], vec![]));
+> pub(crate) fn unit(i: &I) -> usize { UNITS.lock().unwrap().0.iter().find(|u| u.0 == i.pid).unwrap().1 }
+21c21
+< fn fill_own(i: &I, mib: u64) { let v = map(i, mib.max(1) * MB, true) as u64; (0..mib * 256).for_each(|k| assert!(touch(i, v + k * PAGE))) }
+---
+> pub(crate) fn fill_own(i: &I, mib: u64) { let v = map(i, mib.max(1) * MB, true) as u64; (0..mib * 256).for_each(|k| assert!(touch(i, v + k * PAGE))) }
+23c23
+< fn run(name: &str, dad: Option<&I>, mib: u64) -> I {
+---
+> pub(crate) fn run(name: &str, dad: Option<&I>, mib: u64) -> I {
+31c31
+< fn copy(name: &str, dad: &I, mib: u64) -> I {
+---
+> pub(crate) fn copy(name: &str, dad: &I, mib: u64) -> I {
+40,41c40,41
+< struct World {
+<     ps: Vec<I>,
+---
+> pub(crate) struct World {
+>     pub(crate) ps: Vec<I>,
+49c49
+< fn look() -> World {
+---
+> pub(crate) fn look() -> World {
+97c97
+< fn a(w: &World) -> Vec<usize> { vec![(0..w.ps.len()).max_by_key(|k| (w.solo[*k], w.ps[*k].pid)).unwrap()] }
+---
+> pub(crate) fn a(w: &World) -> Vec<usize> { vec![(0..w.ps.len()).max_by_key(|k| (w.solo[*k], w.ps[*k].pid)).unwrap()] }
+99c99
+< fn b(w: &World) -> Vec<usize> {
+---
+> pub(crate) fn b(w: &World) -> Vec<usize> {
+106c106
+< fn c(w: &World) -> Vec<usize> { w.members(w.units().into_iter().max_by_key(|u| (w.whole[*u], *u)).unwrap()) }
+---
+> pub(crate) fn c(w: &World) -> Vec<usize> { w.members(w.units().into_iter().max_by_key(|u| (w.whole[*u], *u)).unwrap()) }
+108c108
+< fn d(w: &World) -> Vec<usize> {
+---
+> pub(crate) fn d(w: &World) -> Vec<usize> {
+119,121c119,121
+< struct Case { name: &'static str, /// What a person would let go; the rest must live.
+<     may: &'static [&'static str], make: fn() -> Vec<I> }
+< const CASES: &[Case] = &[
+---
+> pub(crate) struct Case { pub name: &'static str, /// What a person would let go; the rest must live.
+>     pub may: &'static [&'static str], pub make: fn() -> Vec<I> }
+> pub(crate) const CASES: &[Case] = &[

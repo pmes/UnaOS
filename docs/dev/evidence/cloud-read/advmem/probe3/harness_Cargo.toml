@@ -1,0 +1,17 @@
+[package]
+name = "linuxmem-host"
+version = "0.1.0"
+edition = "2024"
+[features]
+default = ["linuxabi"]
+linuxabi = []
+[dev-dependencies]
+una-abi = { path = "/home/user/exec/advmem/unaos/crates/una-abi" }
+unaos-boot-info = { path = "/home/user/exec/advmem/unaos/crates/boot-info" }
+[lints.rust]
+unexpected_cfgs = "allow"
+[profile.dev]
+opt-level = 2
+debug = 0
+overflow-checks = false
+[workspace]
