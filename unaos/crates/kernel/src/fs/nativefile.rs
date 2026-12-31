@@ -21,7 +21,7 @@ use crate::fs::attrsys::errno_of;
 use crate::fs::diskflush::{self, Failed, Reached, Which};
 use crate::fs::openobj::{self, ObjKey, ObjRef, Pin};
 use crate::fs::pathauth::{self, hide_absent, Intent};
-use crate::fs::vfs::{DirEnt, MountTable, NodeKind, VfsError};
+use crate::fs::vfs::{DirEnt, Keep, MountTable, NodeKind, VfsError};
 use crate::fs::{diskwait, ns_bump};
 use crate::handle::{self, Caller, Object, Turn, Using};
 
@@ -60,7 +60,7 @@ impl Object for OpenFile {
 }
 
 /// The path a program names, from `/`: absolute as written, or from `base`. `.` and `..` go by the text.
-pub fn full_path(base: &str, p: &str) -> Result<String, i64> {
+pub fn full_path(base: impl FnOnce() -> String, p: &str) -> Result<String, i64> {
     if p.is_empty() {
         return Err(ENOENT);
     }
@@ -68,7 +68,7 @@ pub fn full_path(base: &str, p: &str) -> Result<String, i64> {
         return Err(EINVAL);
     }
     let mut parts: Vec<&str> = Vec::new();
-    let from = if p.starts_with('/') { "" } else { base };
+    let from = if p.starts_with('/') { String::new() } else { base() };
     for c in from.split('/').chain(p.split('/')) {
         match c {
             "" | "." => {}
@@ -386,4 +386,35 @@ pub fn folder_make(path: &str, who: &str) -> Result<(), i64> {
 pub fn folder_remove(path: &str, who: &str) -> Result<(), i64> {
     let mt = crate::fs::bootdisk::live_table();
     diskwait::run(|| mt.remove_dir(path, who)).map_err(|e| told(&mt, path, who, e))
+}
+
+/// Remove a file. Who has it open keeps it (`openobj`).
+pub fn remove(path: &str, who: &str) -> Result<(), i64> {
+    let mt = crate::fs::bootdisk::live_table();
+    diskwait::run(|| mt.unlink(path, who)).map_err(|e| told(&mt, path, who, e))
+}
+
+/// `from` takes the name `to`, and what had it goes, in one step.
+pub fn rename(from: &str, to: &str, who: &str) -> Result<(), i64> {
+    let mt = crate::fs::bootdisk::live_table();
+    if from == to {
+        return stat_path(from, who).map(|_| ());
+    }
+    if to.strip_prefix(from).is_some_and(|r| r.starts_with('/')) {
+        return Err(EINVAL); // into itself
+    }
+    // The two names on two volumes: said only of paths the caller may use.
+    if !mt.same_volume(from, to).map_err(|e| told(&mt, from, who, e))? {
+        may(&mt, from, who, Intent::Object)?;
+        may(&mt, to, who, Intent::Create)?;
+        return Err(EXDEV);
+    }
+    match diskwait::run(|| mt.rename_over(from, to, who, who, Keep::Program)) {
+        // No such step on this volume: the plain rename, which refuses a name that is taken.
+        Err(VfsError::Unsupported) => match diskwait::run(|| mt.rename(from, to, who)) {
+            Err(VfsError::Backend("exists")) => Err(ENOTSUP),
+            r => r.map_err(|e| told(&mt, from, who, e)),
+        },
+        r => r.map_err(|e| told(&mt, from, who, e)),
+    }
 }
