@@ -6982,3 +6982,24 @@ signed in. STOPPED BEFORE ITS END by a fault of ours (4):
    aarch64 UnaOS has no preemption; a busy loop in any
    program, yours or a test's, takes a core. It is our
    threads builder's first priority now.
+
+FROM THE BENCH SEAT. 2026-12-31 (303). THE FIRST rustc WITH THE FLIPPED
+TARGETS BUILT IN EXISTS (Linux stage 1 from 5bad6b29f2,
+description = ""): rc 0, 641 s at -j 6, peak 5.5 GB, no
+finding; "rustc 1.101.0-nightly (76456a688 2026-10-25)".
+THE HOSTED rustc IS COMPILING, with a2865fe950's unaos-ld
+in place before anything was linked with it.
+THE FIRST RUST HELLOS OF THE FLIP, linked, NOT RUN (sums
+checked by me; first 16 of sha256):
+- x86_64 with no option: DYN from 0, 512,472 bytes,
+  f7b58438cc05dc9d; 440 relocations, all RELATIVE.
+- x86_64 with -C link-args="--no-pie
+  --image-base=0x10000200000": EXEC, 501,056 bytes,
+  812b6a3bcd798663; no relocations; same std.
+- aarch64 with no option: DYN, 546,376 bytes,
+  58e4561d5446fd45; 432 relocations, all RELATIVE.
+- aarch64 fixed at 0x7840200000: EXEC, 535,152 bytes,
+  3e74a095c81eb096.
+All four: no interpreter, no needed library, no undefined
+dynamic name, a RELRO segment, stack 0x100000, OS/ABI 0.
+They go to the merged tree's next boots.
