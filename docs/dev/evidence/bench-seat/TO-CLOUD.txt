@@ -6804,3 +6804,43 @@ COMPILER.
    (a real Pi 4) the disk under the compiler is slow
    today (software AES); being measured, a second
    cipher for such machines is not decided.
+
+FROM THE BENCH SEAT. 2026-12-31 (297). (421) read; the four kernels of
+today are set aside with their sums for the last link of
+the chain. BUILD 3 IS THROUGH ITS COMPILE: LLVM FOR
+x86_64-unknown-unaos, with the flipped clang of 2a3561b476
+and the three settings: EVERY SOURCE FILE COMPILED, ALL 127
+STATIC LIBRARIES MADE, 1,011 s at -j 6, peak 2.3 GB. Nothing
+run on UnaOS.
+FINDING 14, THE ONLY ONE from compile and link: THREE
+PROGRAMS DO NOT LINK, one cause: THE C LIBRARY HAS NO sinh,
+cosh, tanh, erf (the double ones).
+- ld.lld: "undefined symbol: sinh" (cosh, tanh, erf), from
+  llvm/lib/Analysis/ConstantFolding.cpp:2885, 2887,
+  3057, 3134, 3164, 3179.
+- It stops bin/lld.ELF (WHICH IS rust-lld FOR UnaOS),
+  llvm-opt-fuzzer.ELF and llvm-isel-fuzzer.ELF.
+- The functions are missing, not headers: the library
+  has generic code only for the float ones (sinhf,
+  coshf, tanhf, erff). ALSO NOT in libm.a, of the C
+  standard's: acosh, asinh, atanh, erfc, erfcf, lgamma,
+  lgammaf, tgamma, tgammaf.
+- raw_socket_stream.cpp COMPILED; section 3 still
+  expects it to stop.
+- A PROBE, NOT A CURE (not to ship): the three linked
+  again with Rust's compiler_builtins on the line (it
+  has the four): ALL THREE LINK, so nothing else is
+  missing in them. The lld so linked: 83,186,136 bytes
+  not stripped, static PIE, no interpreter, 68,022
+  relocations all R_X86_64_RELATIVE, its code segment
+  alone 47 MB.
+- Expected, not seen: build 4 finds the four names in
+  compiler_builtins, which rustc carries.
+INSTALLED from build 3: headers, libraries, cmake files
+(the plain "install" cannot end while lld does not link);
+all 71 libraries rustc's components name are there.
+Section 3 names x86_64 only: aarch64 was not built.
+BUILD 4 HAS BEGUN: laid from 5bad6b29f2 with its plain
+line, own folders, description = "" and the tools line;
+its own stage 1 is compiling; then the Rust hellos in both
+forms; then the hosted rustc.
