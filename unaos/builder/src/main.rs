@@ -1506,6 +1506,14 @@ fn main() {
     } else {
         println!("   BIG: target/BIG-X86.ELF absent — ESP has no BIG.ELF (run via ./arroyo esp-x86)");
     }
+    // NATIVEFILE: the `tests nativefile` program (arroyo's build_user_files_x86 -> target/FILES-X86.ELF).
+    let files_elf = target_dir.join("FILES-X86.ELF");
+    if files_elf.exists() {
+        std::fs::copy(&files_elf, esp_apps.join("FILES.ELF")).unwrap();
+        println!("   FILES: copied FILES.ELF into APPS/ on the ESP (tests nativefile)");
+    } else {
+        println!("   FILES: target/FILES-X86.ELF absent — ESP has no FILES.ELF (run via ./arroyo esp-x86)");
+    }
     // MICSTAGE (B744): the `tests micring3` fixture program (arroyo's build_user_micring3_x86 -> target/MICRING3-X86.ELF).
     let micring3_elf = target_dir.join("MICRING3-X86.ELF");
     if micring3_elf.exists() {
@@ -1698,6 +1706,7 @@ fn main() {
         (target_dir.join("NET-X86.ELF"), "NET.ELF"),
         // RING3WIN (B316): the ELF-window proof program — `tests ring3win` reads /apps/BIG.ELF there.
         (target_dir.join("BIG-X86.ELF"), "BIG.ELF"),
+        (target_dir.join("FILES-X86.ELF"), "FILES.ELF"), // NATIVEFILE: `tests nativefile` reads /apps/FILES.ELF there
         (target_dir.join("MICRING3-X86.ELF"), "MICRING3.ELF"), // MICSTAGE (B744): `tests micring3` reads /apps/MICRING3.ELF there
         // SELFDIAG M2 (B324): the diagnosis program rides the DATA volume too — `diag` reads it there.
         (target_dir.join("DIAG-X86.ELF"), "DIAG.ELF"),

@@ -575,7 +575,10 @@ fn fulfil(nr: u64, [a0, a1, a2, a3]: [u64; 4], c: &Caller) -> Result<i64, i64> {
             crate::startinfo::folder_set(c.row, p);
             Ok(0)
         }
-        SYS_START_INFO => text_out(c, a1, a2, &crate::startinfo::get(c.row, a0, &who())?),
+        SYS_START_INFO => {
+            let room = usize::try_from(a2).unwrap_or(usize::MAX);
+            crate::startinfo::get(c.row, a0, &who(), room, |at, b| (c.copy_out)(a1.checked_add(at as u64).ok_or(EFAULT)?, b)).map(|n| n as i64)
+        }
         _ => Err(ENOSYS),
     }
 }

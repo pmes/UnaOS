@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 The Architect & Una
+#
+# NATIVEFILE: FILES.ELF, the ring-3 program `tests nativefile` runs: every call of una-abi's NATIVEFILE block, in the folder it is
+# given. No alloc, its own syscall stubs, linked at the ELF window on both arches (user-files-x86.ld, user-files.ld).
+#
+# The empty [workspace] table makes this crate its OWN workspace root (the user-prefs idiom).
+[workspace]
+
+[package]
+name = "user-files"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "user-files"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = "s"
+panic = "abort"
+lto = true
+
+[dependencies]
+una-abi = { path = "../una-abi" }

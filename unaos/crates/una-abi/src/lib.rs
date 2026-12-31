@@ -3897,6 +3897,9 @@ pub const START_ENV: u64 = 0;
 pub const START_FOLDER: u64 = 1;
 /// The path of the program itself.
 pub const START_PROGRAM: u64 = 2;
+/// Its arguments, its name first, each ended by a zero byte: all of them, where the page at `USER_ARGS_VA` has them only when they
+/// fit. -ENOENT: its launcher recorded none here, and they are on the page.
+pub const START_ARGS: u64 = 3;
 
 pub const FILE_O_READ: u64 = 1 << 0;
 pub const FILE_O_WRITE: u64 = 1 << 1;

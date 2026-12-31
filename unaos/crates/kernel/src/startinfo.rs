@@ -18,6 +18,8 @@ use crate::procslot::SlotVec;
 pub struct StartInfo {
     /// Each `NAME=value` ended by a zero byte.
     pub env: Vec<u8>,
+    /// Each word ended by a zero byte, the program's name first.
+    pub args: Vec<u8>,
     /// A whole path from `/`, of a folder that was there.
     pub folder: Option<String>,
     /// The path of the program itself.
@@ -31,7 +33,7 @@ struct Row {
 }
 
 const fn row_new() -> crate::sync::Mutex<Row> {
-    crate::sync::Mutex::new(Row { start: StartInfo { env: Vec::new(), folder: None, program: None }, now: None })
+    crate::sync::Mutex::new(Row { start: StartInfo { env: Vec::new(), args: Vec::new(), folder: None, program: None }, now: None })
 }
 
 #[cfg(target_arch = "aarch64")]
@@ -87,12 +89,36 @@ pub fn folder_set(row: usize, path: String) {
     drop(old);
 }
 
-/// `SYS_START_INFO`'s answer.
-pub fn get(row: usize, which: u64, who: &str) -> Result<Vec<u8>, i64> {
-    match which {
-        START_ENV => Ok(with(row, |r| r.start.env.clone())),
-        START_FOLDER => with(row, |r| r.start.folder.clone()).or_else(|| home(who)).map(String::into_bytes).ok_or(ENOENT),
-        START_PROGRAM => with(row, |r| r.start.program.clone()).map(String::into_bytes).ok_or(ENOENT),
-        _ => Err(EINVAL),
+/// `SYS_START_INFO`'s answer: the whole length, of which `out(offset, bytes)` was given at most `room` bytes. In pieces, so that no
+/// lock is held over the copy and nothing long is left on the stack of a task that is killed in it.
+pub fn get(row: usize, which: u64, who: &str, room: usize, mut out: impl FnMut(usize, &[u8]) -> Result<(), i64>) -> Result<usize, i64> {
+    if which > START_ARGS {
+        return Err(EINVAL);
+    }
+    if which == START_FOLDER && with(row, |r| r.start.folder.is_none()) {
+        let h = home(who).ok_or(ENOENT)?;
+        return out(0, &h.as_bytes()[..h.len().min(room)]).map(|()| h.len());
+    }
+    let mut piece = [0u8; 1024];
+    let mut at = 0;
+    loop {
+        let (whole, n) = with(row, |r| {
+            let all = match which {
+                START_ENV => Some(&r.start.env[..]),
+                START_FOLDER => r.start.folder.as_deref().map(str::as_bytes),
+                START_PROGRAM => r.start.program.as_deref().map(str::as_bytes),
+                _ => Some(&r.start.args[..]).filter(|a| !a.is_empty()),
+            }?;
+            let rest = &all[at.min(all.len())..all.len().min(room).max(at.min(all.len()))];
+            let n = rest.len().min(piece.len());
+            piece[..n].copy_from_slice(&rest[..n]);
+            Some((all.len(), n))
+        })
+        .ok_or(ENOENT)?;
+        if n == 0 {
+            return Ok(whole);
+        }
+        out(at, &piece[..n])?;
+        at += n;
     }
 }

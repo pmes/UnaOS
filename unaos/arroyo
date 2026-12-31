@@ -4818,6 +4818,7 @@ PY
     echo -e "${COLOR_GREEN}✅ aarch64 ring-3 ${what}: ${name}.ELF${COLOR_RESET}"
 }
 build_user_lumen_aarch64()  { build_user_xwin_aarch64 user-lumen  LUMEN  "Lumen app"  user-lumen.ld  user-lumen  --features cryptocore; }   # VEINTLS (SR36): the product crypto provider, as build_user_lumen_x86
+build_user_files_aarch64()  { build_user_xwin_aarch64 user-files FILES "file-calls test program" user-files.ld user-files; }   # NATIVEFILE
 build_user_midden_aarch64() { build_user_xwin_aarch64 user-midden MIDDEN "Midden app" user-midden.ld user-midden; }
 build_user_una_aarch64()    { build_user_xwin_aarch64 user-una    UNA    "Una IDE"    user-una.ld    user-una; }
 build_user_aether_aarch64() { build_user_xwin_aarch64 user-aether AETHER "Aether app" user-aether.ld user-aether --target "${WORKSPACE_DIR}/aarch64-base.json"; }   # its .cargo/config.toml defaults to x86_64-unknown-none.json
@@ -4882,6 +4883,7 @@ build_user_diag_x86() {
 # the ABSOLUTE ELF-window VA (crates/user-big/user-big-x86.ld, no PHDRS) and declares a 256 KiB stack with
 # `-z stack-size`, which lld writes into PT_GNU_STACK's p_memsz — the kernel's stack request.
 build_user_big_x86() {
+    build_user_files_x86   # NATIVEFILE: staged wherever BIG.ELF is
     local TOOLBIN; TOOLBIN="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | awk '/host/{print $2}')/bin"
     echo -e "${COLOR_YELLOW}⚡ Building x86 ring-3 ELF-window proof program (crates/user-big → target/BIG-X86.ELF)...${COLOR_RESET}"
     mkdir -p "${WORKSPACE_DIR}/target"
@@ -4925,6 +4927,29 @@ build_user_micring3_x86() {
     [ "$mmach" = "3e00" ] || { echo -e "${COLOR_RED}ERROR: MICRING3-X86.ELF e_machine is ${mmach}, want 3e00 (EM_X86_64=62 LE)${COLOR_RESET}"; exit 1; }
     user_elf_window_check "${WORKSPACE_DIR}/target/MICRING3-X86.ELF" "MICRING3-X86.ELF"
     echo -e "${COLOR_GREEN}✅ x86 ring-3 microphone fixture program: MICRING3-X86.ELF${COLOR_RESET}"
+}
+
+# NATIVEFILE: build FILES.ELF (crates/user-files -> target/FILES-X86.ELF), the program `tests nativefile` runs; staged by the
+# builder as APPS/FILES.ELF. Its aarch64 build is build_user_files_aarch64.
+build_user_files_x86() {
+    local TOOLBIN; TOOLBIN="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | awk '/host/{print $2}')/bin"
+    echo -e "${COLOR_YELLOW}⚡ Building x86 ring-3 file-calls test program (crates/user-files → target/FILES-X86.ELF)...${COLOR_RESET}"
+    mkdir -p "${WORKSPACE_DIR}/target"
+    cd "$WORKSPACE_DIR/crates/user-files"
+    RUSTFLAGS="-C link-arg=-T${WORKSPACE_DIR}/crates/user-files/user-files-x86.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x40000" \
+      cargo build --release -Z json-target-spec --target "${WORKSPACE_DIR}/x86_64-unknown-none.json"
+    cd "$WORKSPACE_DIR"
+    emit_user_syms "${WORKSPACE_DIR}/crates/user-files/target/x86_64-unknown-none/release/user-files" FILES  # PROFILE2 M3: target/APPS/<NAME>.syms, BEFORE the strip
+    "$TOOLBIN/llvm-objcopy" --strip-all \
+      "${WORKSPACE_DIR}/crates/user-files/target/x86_64-unknown-none/release/user-files" \
+      "${WORKSPACE_DIR}/target/FILES-X86.ELF"
+    [ -s "${WORKSPACE_DIR}/target/FILES-X86.ELF" ] || { echo -e "${COLOR_RED}ERROR: FILES-X86.ELF missing/empty — x86 FILES build failed${COLOR_RESET}"; exit 1; }
+    local mmag; mmag="$(head -c 4 "${WORKSPACE_DIR}/target/FILES-X86.ELF" | od -An -tx1 | tr -d ' \n')"
+    [ "$mmag" = "7f454c46" ] || { echo -e "${COLOR_RED}ERROR: FILES-X86.ELF does not start with the ELF magic; first 4 bytes = ${mmag}${COLOR_RESET}"; exit 1; }
+    local mmach; mmach="$(od -An -tx1 -j18 -N2 "${WORKSPACE_DIR}/target/FILES-X86.ELF" | tr -d ' \n')"
+    [ "$mmach" = "3e00" ] || { echo -e "${COLOR_RED}ERROR: FILES-X86.ELF e_machine is ${mmach}, want 3e00 (EM_X86_64=62 LE)${COLOR_RESET}"; exit 1; }
+    user_elf_window_check "${WORKSPACE_DIR}/target/FILES-X86.ELF" "FILES-X86.ELF"
+    echo -e "${COLOR_GREEN}✅ x86 ring-3 file-calls test program: FILES-X86.ELF${COLOR_RESET}"
 }
 
 # ABIELF (rmbp-ledger B693, BP-bar-13, BP-ring3-15): build ABIPROBE.ELF (crates/user-abiprobe → target/ABIPROBE-X86.ELF),
@@ -5479,6 +5504,7 @@ test_aarch64() {
         local _apps="${WORKSPACE_DIR}/target/armapps-stick.img" _p
         { cp "$STICK_IMG" "$_apps" && mcopy -o -i "$_apps" "$ESP_DIR_ARM/kernel.elf" ::/kernel.elf; } || { echo -e "${COLOR_RED}test-arm: cannot stage the app stick from ${STICK_IMG} (./arroyo fat-img; mtools)${COLOR_RESET}"; return 2; }
         mmd -i "$_apps" ::/APPS 2>/dev/null || true; mmd -i "$_apps" ::/system 2>/dev/null || true; mmd -i "$_apps" ::/system/doc 2>/dev/null || true  # STRIAHOME: `|| true` — fat-sf.img already carries APPS/ and system/, mmd answers 1 on an existing dir, and `set -e` (line 33) ended test-arm here, silently, before the stick was staged
+        build_user_files_aarch64; mcopy -o -i "$_apps" "${WORKSPACE_DIR}/target/FILES.ELF" ::/APPS/ || return 2   # NATIVEFILE: `tests nativefile`
         for _p in midden:MIDDEN una:UNA lumen:LUMEN aether:AETHER stria:STRIA; do case ",${_feats}" in *",${_p%%:*},"*) "build_user_${_p%%:*}_aarch64"; mcopy -o -i "$_apps" "${WORKSPACE_DIR}/target/${_p##*:}.ELF" ::/APPS/ || return 2 ;; esac; done
         case ",${_feats}" in *",aether,"*) mcopy -o -i "$_apps" "${WORKSPACE_DIR}"/crates/user-aether/doc/*.html "${WORKSPACE_DIR}"/crates/user-aether/doc/*.pdf ::/system/doc/ || return 2 ;; esac  # PDF4KERNEL (B999): + doc/*.pdf (tests aether's fixture.pdf)
         case ",${_feats}" in *",stria,"*) if [ -s "${WORKSPACE_DIR}/target/testf-cache/TEST.WEBM" ]; then mmd -i "$_apps" ::/system/test-f 2>/dev/null || true; mcopy -o -i "$_apps" "${WORKSPACE_DIR}/target/testf-cache/TEST.WEBM" ::/system/test-f/ || return 2; for _f in STRIAREL.WEBM STRIA.SELFTEST STRIAEDL.EDL; do if [ -s "${WORKSPACE_DIR}/target/testf-cache/${_f}" ]; then mcopy -o -i "$_apps" "${WORKSPACE_DIR}/target/testf-cache/${_f}" ::/system/test-f/ || return 2; else echo -e "${COLOR_YELLOW}  ⚠ STRIAHOME: target/testf-cache/${_f} absent — tests stria plays the film alone (no edl=) on this stick${COLOR_RESET}"; fi; done; else echo -e "${COLOR_YELLOW}  ⚠ STRIAMETAL: target/testf-cache/TEST.WEBM absent (the builder fetches it, builder/testf.list) — tests stria SKIPs no-clip on this stick${COLOR_RESET}"; fi ;; esac   # STRIAMETAL (SR139): the clip `tests stria` plays
@@ -6693,6 +6719,7 @@ USER_CHECK_MATRIX=(
   "user-stria    x86_64  ${WORKSPACE_DIR}/x86_64-unknown-none.json -C link-arg=-T${WORKSPACE_DIR}/crates/user-stria/user-stria-x86.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x40000"
   "user-net      x86_64  ${WORKSPACE_DIR}/x86_64-unknown-none.json -C link-arg=-T${WORKSPACE_DIR}/crates/user-net/user-net-x86.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x40000"
   "user-diag     x86_64  ${WORKSPACE_DIR}/x86_64-unknown-none.json -C link-arg=-T${WORKSPACE_DIR}/crates/user-diag/user-diag-x86.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x40000"
+  "user-files    x86_64  ${WORKSPACE_DIR}/x86_64-unknown-none.json -C link-arg=-T${WORKSPACE_DIR}/crates/user-files/user-files-x86.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x40000"
   "user-micring3 x86_64  ${WORKSPACE_DIR}/x86_64-unknown-none.json -C link-arg=-T${WORKSPACE_DIR}/crates/user-micring3/user-micring3-x86.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x40000"
   "user-elessar  x86_64  ${WORKSPACE_DIR}/x86_64-unknown-none.json -C link-arg=-T${WORKSPACE_DIR}/crates/user-elessar/user-elessar-x86.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x40000"
   "user-abiprobe x86_64  ${WORKSPACE_DIR}/x86_64-unknown-none.json -C link-arg=-T${WORKSPACE_DIR}/crates/user-abiprobe/user-abiprobe-x86.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x40000"
@@ -6705,6 +6732,7 @@ USER_CHECK_MATRIX=(
   "user-lumen    aarch64 -                                        -C link-arg=-T${WORKSPACE_DIR}/crates/user-lumen/user-lumen.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x40000"
   "user-holocron aarch64 -                                        -C link-arg=-T${WORKSPACE_DIR}/crates/user-holocron/user-holocron.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x40000"
   "user-elessar  aarch64 -                                        -C link-arg=-T${WORKSPACE_DIR}/crates/user-elessar/user-elessar.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x40000"
+  "user-files    aarch64 -                                        -C link-arg=-T${WORKSPACE_DIR}/crates/user-files/user-files.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x40000"
   "user-midden   aarch64 -                                        -C link-arg=-T${WORKSPACE_DIR}/crates/user-midden/user-midden.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x40000"
   "user-una      aarch64 -                                        -C link-arg=-T${WORKSPACE_DIR}/crates/user-una/user-una.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x40000"
   "user-aether   aarch64 ${WORKSPACE_DIR}/aarch64-base.json        -C link-arg=-T${WORKSPACE_DIR}/crates/user-aether/user-aether.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x100000 -C link-arg=--defsym=__una_stack_bytes=0x100000"
@@ -11274,6 +11302,7 @@ test_splash() {
 # the marker, the platform, UNAOS_CENSUS (gop-ignite's line is census_println) and UNAOS_USBSERIAL (twoboot-knobs.env:
 # QEMU attaches the FTDI the metal wire is). `tests-at-boot` stays OFF (this verb is not in the head arming case): the
 # metal shape, as twoboot boots it.
+# NATIVEFILE: UNAOS_ZENBOOK_ONLY=<name> makes the boot list that one fixture; nothing is typed after the first-user form.
 # SECOND PASS: twoboot's arm, three idioms: a fresh card (target/sdcard.img deleted, so the store is empty and the boot
 # reaches the first-user form), the lane's own spec as X86_TEST_SPEC (its COMPLETE ends FASTTEST's wall; its REQUIREs are
 # scored by `x86_test_completion` and replayed by `x86_spec_replay`), and SELFBUILD's toolchain staging stubbed (the line
@@ -11289,14 +11318,18 @@ test_zenbook() {
     local secs="${1:-240}"   # UNLINKRING-SAVE (SR10262): 219 -> 240 s, the typed `tests renameover` and `tests linuxhistory` cost 12.7 s by the Z55 formula (2 x (4 s settle + 0.25 poll) + 35 keys x 0.12) and the ten Linux runs of the second up to 8 s more. UNAFSLANEQEMU (Z102): 213 -> 219 s, the typed `tests unafs` costs 5.57 s by the Z55 formula (4 s settle + 11 keys x 0.12 + 0.25 poll). WIFILEAVEBUILD (Z75): 206 -> 213 s, the typed `tests wifileave` (Z68) costs 6.17 s by the Z55 formula (4 s settle + 16 keys x 0.12 + 0.25 poll = 4 + 1.92 + 0.25). MT7925S10 (Z55): 200 -> 206 s, the typed `tests wpa2` costs 5.6 s (4 s settle + 11 keys x 0.12 + 0.25 poll). ZENBOOKSPECPINS (Z54): 180 -> 200 s, the three typed verbs added below cost 18.15 s (3 x 4 s settle + 45 keys x 0.12 s + 3 x 0.25 s poll)
     if [ -z "${UNAOS_ZENBOOKLANE:-}" ]; then
         local _zk="" _zv
-        for _zv in $(compgen -e); do case "$_zv" in UNAOS_QEMU_MACHINE|UNAOS_QMP_PORT|UNAOS_NVME_4K|UNAOS_NVME_DISK|UNAOS_ZENBOOK_BOOT2|UNAOS_ZENBOOK_ACCT) ;; UNAOS_*) _zk="${_zk} ${_zv#UNAOS_}"; unset "$_zv" ;; esac; done
+        for _zv in $(compgen -e); do case "$_zv" in UNAOS_QEMU_MACHINE|UNAOS_QMP_PORT|UNAOS_NVME_4K|UNAOS_NVME_DISK|UNAOS_ZENBOOK_BOOT2|UNAOS_ZENBOOK_ACCT|UNAOS_ZENBOOK_ONLY|UNAOS_TESTF) ;; UNAOS_*) _zk="${_zk} ${_zv#UNAOS_}"; unset "$_zv" ;; esac; done
         echo -e "${COLOR_CYAN}⚡ test-zenbook: line=scripts/image-line-zenbook.env (minus [media]) scrubbed=[${_zk# }] platform=zenbook_um5606w${COLOR_RESET}"
         set -a; . <(awk '!index($0, "# [media]")' "$WORKSPACE_DIR/scripts/image-line-zenbook.env") || exit 1; set +a
         exec env UNAOS_ZENBOOKLANE=1 UNAOS_PLATFORM=zenbook_um5606w UNAOS_CENSUS=1 UNAOS_USBSERIAL=1 ${UNAOS_ZENBOOK_ACCT:+UNAOS_ACCTBUSY=seat:600000} "$0" test-zenbook "$secs"   # READSIDE4 (SR10256): UNAOS_ZENBOOK_ACCT=1 holds the native seat busy for the whole run, so the accounts screen opens
     fi
     echo -e "${COLOR_CYAN}⚡ ZENBOOKLANE: the Zenbook line as zenbook_um5606w on a fresh card, the first-user form typed, then twelve typed verbs (${secs}s wall, spec ${X86_ZENBOOK_SPEC#${WORKSPACE_DIR}/})${COLOR_RESET}"
-    rm -f "${WORKSPACE_DIR}/target/sdcard.img"; zenbook_bootlist_carry; zenbook_boot2_card; zenbook_unafs_root   # READSIDE3 (SR10256): UNAOS_ZENBOOK_BOOT2=1 boots the card boot 1 WROTE (zenbook_boot2_card, below). ZENBOOKLANELIST (Z19): the lane's own list, staged by the ONE stager, carried onto the ESP by the builder. UNAFSLANEQEMU (Z102): then the lane's native NVMe root, laid over this lane's own ESP (after the carry, so the lane list rides onto p1)
+    rm -f "${WORKSPACE_DIR}/target/sdcard.img"; zenbook_bootlist_carry; [ -z "${UNAOS_ZENBOOK_ONLY:-}" ] || printf '%s\n' "$UNAOS_ZENBOOK_ONLY" > "${UNAOS_BOOTLIST_STAGE}/TESTS.LIST"; zenbook_boot2_card; zenbook_unafs_root   # READSIDE3 (SR10256): UNAOS_ZENBOOK_BOOT2=1 boots the card boot 1 WROTE (zenbook_boot2_card, below). ZENBOOKLANELIST (Z19): the lane's own list, staged by the ONE stager, carried onto the ESP by the builder. UNAFSLANEQEMU (Z102): then the lane's native NVMe root, laid over this lane's own ESP (after the carry, so the lane list rides onto p1)
     X86_TEST_SPEC="$X86_ZENBOOK_SPEC"
+    if [ -n "${UNAOS_ZENBOOK_ONLY:-}" ]; then
+        X86_TEST_SPEC="${WORKSPACE_DIR}/target/zenbook-only.spec"
+        printf 'REQUIRE :: BOOTLIST: ran=1 pass=1 fail=0 \nCOMPLETE :: BOOTLIST: ran=\n' > "$X86_TEST_SPEC"
+    fi
     build_selfbuild_x86() { echo "   ZENBOOKLANE: SELFBUILD staging not entered (build_selfbuild_x86 stubbed, as the twoboot arm does)"; }
     zenbook_lane_typed "$secs"   # ZENBOOKLANETYPED (Z16): the typist + test_x86_64; its rc is this verb's
 }
@@ -11323,7 +11356,7 @@ zenbook_lane_typed() { # $1 = the wall (s)
         return "$rc"
     fi
     prev=":: BOOTLIST: ran="   # ZENBOOKLANELIST (Z19): held on the lane list's light summary (it runs at [desktop] built), so no typed `tests` meets a list fixture's RUNNING (`:: TESTS: already running — refused ::`)
-    for v in platform:PLATFORM ec:EC nvme:NVME i8042:I8042 dwi2c:DWI2C hdacensus:HDACENSUS gopshot:GOPSHOT eclid:ECLID suspend:SUSPEND ecqnames:ECQNAMES dwi2cacpi:DWI2CFAST wpa2:WPA2KAT wifileave:WIFILEAVE unafs:UNAFSX86-T renameover:RENAMEOVER linuxhistory:LINUXHIST bootlist:BOOTLIST; do   # UNLINKRING-SAVE (SR10262): renameover and linuxhistory typed after unafs, on the native root. UNAFSLANEQEMU (Z102): unafs typed before bootlist on the native NVMe root (COMPLETE unchanged). ZENBOOKFLIGHTLIST (Z33): hdacensus, gopshot, eclid typed before bootlist (COMPLETE unchanged). ZENBOOKSPECPINS (Z54): suspend, ecqnames, dwi2cacpi (held on DWI2CFAST, its last of three verdicts), each pinned by x86-zenbook.spec §9. SPECCOV (zenbook-ledger Z58): this lane's marker, equal to the loop's own verbs — SPEC-COVERAGE: x86-zenbook.spec platform ec nvme i8042 dwi2c hdacensus gopshot eclid suspend ecqnames dwi2cacpi bootlist wpa2 wifileave unafs renameover linuxhistory
+    [ -n "${UNAOS_ZENBOOK_ONLY:-}" ] || for v in platform:PLATFORM ec:EC nvme:NVME i8042:I8042 dwi2c:DWI2C hdacensus:HDACENSUS gopshot:GOPSHOT eclid:ECLID suspend:SUSPEND ecqnames:ECQNAMES dwi2cacpi:DWI2CFAST wpa2:WPA2KAT wifileave:WIFILEAVE unafs:UNAFSX86-T renameover:RENAMEOVER linuxhistory:LINUXHIST bootlist:BOOTLIST; do   # UNLINKRING-SAVE (SR10262): renameover and linuxhistory typed after unafs, on the native root. UNAFSLANEQEMU (Z102): unafs typed before bootlist on the native NVMe root (COMPLETE unchanged). ZENBOOKFLIGHTLIST (Z33): hdacensus, gopshot, eclid typed before bootlist (COMPLETE unchanged). ZENBOOKSPECPINS (Z54): suspend, ecqnames, dwi2cacpi (held on DWI2CFAST, its last of three verdicts), each pinned by x86-zenbook.spec §9. SPECCOV (zenbook-ledger Z58): this lane's marker, equal to the loop's own verbs — SPEC-COVERAGE: x86-zenbook.spec platform ec nvme i8042 dwi2c hdacensus gopshot eclid suspend ecqnames dwi2cacpi bootlist wpa2 wifileave unafs renameover linuxhistory
         local done_mark=":: ${v#*:}: "; [ "${v%%:*}" = bootlist ] && done_mark=":: BOOTLIST: probe"
         zph+=("${prev}|tests ${v%%:*}|t:tests spc t:${v%%:*} ret|${done_mark}")
         prev="$done_mark"
@@ -11577,6 +11610,7 @@ stage_jetson_el0_images() {
     # ARMLINE's). AETHER.ELF's page (crates/user-aether/doc/*.html) rides the volume as system/doc/, the builder's
     # stage_welcome shape, read by the program at /boot/system/doc/welcome.html (user-aether main.rs PAGES).
     case ",${_feats}" in *",midden,"*) build_user_midden_aarch64; cp "${WORKSPACE_DIR}/target/MIDDEN.ELF" "${APPS_DIR_ARM}/MIDDEN.ELF"; staged=$((staged + 1)) ;; esac
+    build_user_files_aarch64; cp "${WORKSPACE_DIR}/target/FILES.ELF" "${APPS_DIR_ARM}/FILES.ELF"; staged=$((staged + 1))   # NATIVEFILE: `tests nativefile`
     case ",${_feats}" in *",una,"*) build_user_una_aarch64; cp "${WORKSPACE_DIR}/target/UNA.ELF" "${APPS_DIR_ARM}/UNA.ELF"; staged=$((staged + 1)) ;; esac
     case ",${_feats}" in
         *",aether,"*)
@@ -13670,6 +13704,7 @@ kernel8() {
     # volume through SYS_PATH_READ (`selfdiag` on aarch64, as for HOLOCRON.ELF); AETHER.ELF's page rides as
     # system/doc/ (the builder's stage_welcome shape), read at /boot/system/doc/welcome.html.
     case ",${K8_FEATS}," in *",midden,"*) build_user_midden_aarch64; cp "${WORKSPACE_DIR}/target/MIDDEN.ELF" "$KERNEL8_DIR/APPS/MIDDEN.ELF" ;; esac
+    build_user_files_aarch64; cp "${WORKSPACE_DIR}/target/FILES.ELF" "$KERNEL8_DIR/APPS/FILES.ELF"   # NATIVEFILE: `tests nativefile`
     case ",${K8_FEATS}," in *",una,"*) build_user_una_aarch64; cp "${WORKSPACE_DIR}/target/UNA.ELF" "$KERNEL8_DIR/APPS/UNA.ELF" ;; esac
     case ",${K8_FEATS}," in
         *",aether,"*)
