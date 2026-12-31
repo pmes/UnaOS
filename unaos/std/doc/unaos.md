@@ -53,10 +53,10 @@ What `std` does on a kernel that has all of its calls:
 | `env::args`, `env::vars`, `env::current_exe`, `env::set_current_dir` | Supported |
 | `env::current_dir` | Supported. An error in a program that has no folder, as when nobody is logged in |
 | `io::stdin`, `io::stdout`, `io::stderr`, `io::pipe`, `is_terminal` | Supported |
-| `std::os::unaos::io` | The kernel's handles, owned, borrowed and raw, of files, pipes, sockets, the standard streams and a child's. `HandleExt::set_nonblocking`: a read or a write that would wait is `WouldBlock`, through this handle and not through its duplicates |
+| `std::os::unaos::io` | The kernel's handles, owned, borrowed and raw, of files, pipes, sockets, the standard streams and a child's. `HandleExt::set_nonblocking`: a read or a write that would wait is `WouldBlock`, through this handle and not through its duplicates. `HandleExt::terminal_size`: the console's lines and columns, as far as the kernel knows them |
 | `std::os::unaos::process` | `CommandExt::handle` gives a child more handles than its three streams, under numbers of the parent's choice. It gets no others. `ChildExt::stop` asks a child and all that comes from it to stop, as Ctrl-C does; `kill` ends the child itself |
-| `std::os::unaos::ffi`, `std::os::unaos::fs` | `OsStrExt` and `OsStringExt`, as on Unix; `MetadataExt`: a file's volume and its number there |
-| `fs`: files, folders, `read_dir`, `rename`, `try_clone`, `set_len`, `sync_all` | Supported. `sync_all` also answers `Ok` for a disk that has everything but cannot say that it is on the medium |
+| `std::os::unaos::ffi`, `std::os::unaos::fs` | `OsStrExt` and `OsStringExt`, as on Unix; `MetadataExt`: a file's volume, its number there, and whether it is the user's own |
+| `fs`: files, folders, `read_dir`, `rename`, `rename_noreplace`, `try_clone`, `set_len`, `sync_all` | Supported. `sync_all` also answers `Ok` for a disk that has everything but cannot say that it is on the medium |
 | `fs`: times of a file | Read and set, where the volume keeps them, as finely as it does; Unsupported if it does not. A time that the volume cannot express is an `InvalidInput` error: outside 1980 to 2107 on FAT, and the very first second of 1970 on UnaOS's own volume |
 | `fs`: `File::lock` and the others | Supported. They hinder only other locks. To make a shared lock exclusive, `lock` gives it back first; a `try_lock` that fails keeps it |
 | `fs`: links, making a file read-only | Unsupported |
@@ -67,7 +67,8 @@ What `std` does on a kernel that has all of its calls:
 | `net`: TCP, UDP, timeouts, options, multicast | Supported, IPv4 and IPv6, as far as the machine has them: `::1` always. A read that takes too long is `WouldBlock`, as on Unix. A listener needs no option to take the port of an old connection, and never takes another listener's |
 | `net`: whether a program may | The person at the machine is asked before a program reaches another one. No is a `PermissionDenied` error |
 | `net`: names | The kernel resolves them, and knows `localhost` |
-| `net::hostname` | Unsupported |
+| `net::hostname` | Supported |
+| `is_aarch64_feature_detected!` | What the kernel says. On one that does not, only what every program of the target may use |
 | Unwinding | Supported, by the `unwinding` crate. It finds the tables of the program or shared object it is linked into, and of no other |
 | Backtraces | Unsupported |
 
