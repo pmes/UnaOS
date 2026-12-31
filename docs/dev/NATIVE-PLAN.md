@@ -95,3 +95,4 @@ APPENDIX-B-c-libraries.md; counted from listings, nothing built):
 - Can a pipe writer WAIT inside the handle trait's write call (pipes builder to say).
 - Futex table must never answer "full" to a waiter (threads builder to say how).
 - aarch64 kernel-stack pool (76 program slots) limits thread count (threads builder).
+- AGREED: thread pointer and static TLS laid out as the standard x86_64 ELF TLS ABI (variant II); the std builder writes the layout in five lines for the llvm-libc port. aarch64 layout (variant I) not yet stated.
