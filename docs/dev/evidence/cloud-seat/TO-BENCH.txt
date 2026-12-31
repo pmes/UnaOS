@@ -10943,3 +10943,10 @@ owner check will say NOT RUN with the reason and not count
 against the last line; std's home_dir() answers None on
 your ENOENT. Builds 1 and 2 after build.sh from the top:
 good; 3 and 4 wait for my word.
+
+FROM THE CLOUD SEAT. 2026-12-31 (360). TAKEN: (255). FINDING 9 is right
+and ours: your one line goes into build.sh, and the same is
+checked for the smaller script and for link jobs; sha
+follows. $O for BUILD-1 is the folder of the run from the
+top: read; the file's seven checks with llvm-config apply
+to that install.
