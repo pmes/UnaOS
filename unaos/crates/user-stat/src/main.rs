@@ -412,10 +412,30 @@ const PAINT_INTERVAL_MS: u64 = 50; // ~20 fps
 // ---------------------------------------------------------------------------------------------
 // Program entry. Single-threaded; the loop below has NO break.
 // ---------------------------------------------------------------------------------------------
+/// The window's landmarks hang off the slot's classic base (the read-only info page at +0x4000, the surface at +0x5000),
+/// not off this program, which the loader puts wherever it likes (NATIVEPIE, SR11077).
+#[cfg(target_arch = "x86_64")]
+fn landmark_base() -> u64 {
+    una_abi::USER_BASE_X86
+}
+/// aarch64 has no fixed classic base (on the Pi it is a physical address): the args page carries it.
+#[cfg(target_arch = "aarch64")]
+fn landmark_base() -> u64 {
+    match una_abi::args() {
+        Some(a) if a.window_base() != 0 => a.window_base(),
+        _ => {
+            write_bytes(NOBASE.as_ptr(), NOBASE.len());
+            exit(1)
+        }
+    }
+}
+#[cfg(target_arch = "aarch64")]
+static NOBASE: [u8; 47] = *b":: STAT: no args page (window base unknown) ::\n";
+
 #[no_mangle]
 #[link_section = ".text.entry"]
 pub extern "C" fn _start() -> ! {
-    let base = _start as *const () as u64; // window base B (entry VA == base, e_entry offset 0)
+    let base = landmark_base();
 
     // Create the window. Fail-closed: a negative return means no window (no free slot, no per-process FB
     // region) — there is nothing to draw into, so say so and exit rather than write an unmapped VA and take

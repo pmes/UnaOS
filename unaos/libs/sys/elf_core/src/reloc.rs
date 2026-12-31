@@ -16,7 +16,8 @@
 
 use crate::{Range, PAGE, PF_W, PT_LOAD};
 
-/// `e_type` — a position-independent program.
+/// `e_type` — a program linked where it runs, and a position-independent one.
+pub const ET_EXEC: u16 = 2;
 pub const ET_DYN: u16 = 3;
 /// `e_machine`, and the one kind each machine's loader applies.
 pub const EM_X86_64: u16 = 62;
@@ -30,6 +31,7 @@ const PT_GNU_RELRO: u64 = 0x6474_E552;
 /// Why a program's relocations were refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RelocErr {
+    Type,
     Malformed,
     Machine,
     /// A dynamic entry the loader does not serve (its tag).
@@ -46,6 +48,7 @@ pub enum RelocErr {
 impl RelocErr {
     pub const fn as_str(self) -> &'static str {
         match self {
+            RelocErr::Type => "not ET_EXEC or ET_DYN",
             RelocErr::Malformed => "NATIVEPIE: the relocation table is malformed",
             RelocErr::Machine => "NATIVEPIE: not this machine's program",
             RelocErr::Tag(_) => "NATIVEPIE: the program asks for dynamic linking the loader does not do",
@@ -100,6 +103,22 @@ pub fn relro(b: &[u8]) -> Result<Range, RelocErr> {
         return Err(RelocErr::Relro);
     }
     Ok(Range { lo: va & !(PAGE - 1), hi })
+}
+
+/// Where a program goes: what to add to every address in the file, and its read-only-after pages at their run addresses.
+/// A fixed program (`ET_EXEC`) runs where it is linked; a position-independent one is put at `window`, and all of its
+/// relocations are checked here, before the loader maps a page.
+pub fn place(b: &[u8], window: u64) -> Result<(u64, Range), RelocErr> {
+    match rd(b, 16, 2)? as u16 {
+        ET_EXEC => Ok((0, Range::EMPTY)),
+        ET_DYN => {
+            relocate(b, window, &mut |_, _| true)?;
+            let r = relro(b)?;
+            let hi = r.hi.checked_add(window).ok_or(RelocErr::Relro)?;
+            Ok((window, if r.is_empty() { r } else { Range { lo: r.lo + window, hi } }))
+        }
+        _ => Err(RelocErr::Type),
+    }
 }
 
 /// Walk the relocations of the ELF64 image `b`, giving `put(r_offset, base + r_addend)` for each (addresses as in the
@@ -215,6 +234,17 @@ mod tests {
             assert_eq!(r, Ok(2));
             assert_eq!(w, [(0x2000, 0x1_0000_0010), (0x4FF8, 0x1_0000_2008)]);
         }
+    }
+
+    #[test]
+    fn a_program_is_placed_by_its_type() {
+        let mut b = pie(EM_X86_64, &table(1), &[[0x2000, 8, 0]], (0x2000, 0x1000));
+        assert_eq!(place(&b, 0x20_0000), Ok((0x20_0000, Range { lo: 0x20_2000, hi: 0x20_3000 })));
+        b[16] = 2;
+        assert_eq!(place(&b, 0x20_0000), Ok((0, Range::EMPTY)));
+        b[16] = 1;
+        assert_eq!(place(&b, 0x20_0000), Err(RelocErr::Type));
+        assert_eq!(place(&pie(EM_X86_64, &table(1), &[[0x2000, 1, 0]], (0, 0)), 0), Err(RelocErr::Kind(1)));
     }
 
     #[test]

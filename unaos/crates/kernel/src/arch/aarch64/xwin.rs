@@ -571,23 +571,45 @@ fn min_vaddr(b: &[u8]) -> Option<u64> {
 /// nsegs)))` = placed in a fresh slot (args page argc 0 — the launcher writes the words); `Some(Err(why))` =
 /// refused, nothing leaked.
 pub fn place_elf_model(b: &[u8]) -> Option<Result<(usize, u64, u64, u32), &'static str>> {
-    if b.len() < 64 || b[0..4] != [0x7F, b'E', b'L', b'F'] {
-        return None;
-    }
-    if min_vaddr(b)? < una_abi::USER_XWIN_VA_ARM {
-        return None;
-    }
-    Some(place(b))
+    if elf_model(b) { Some(place(b)) } else { None }
 }
 
-fn place(b: &[u8]) -> Result<(usize, u64, u64, u32), &'static str> {
-    if b[4] != 2 || b[5] != 1 || rd(b, 16, 2) != Some(2) {
-        return Err("not a little-endian ELF64 ET_EXEC");
+/// Does this image go into the ELF window: linked there, or position-independent (NATIVEPIE, SR11077)?
+pub fn elf_model(b: &[u8]) -> bool {
+    b.len() >= 64
+        && b[0..4] == [0x7F, b'E', b'L', b'F']
+        && (rd(b, 16, 2) == Some(elf_core::reloc::ET_DYN as u64) || min_vaddr(b).is_some_and(|lo| lo >= una_abi::USER_XWIN_VA_ARM))
+}
+
+/// NATIVEPIE: a program refused for its type or its relocations, named on the wire with the kind, tag or address.
+fn unplaced(e: elf_core::reloc::RelocErr) -> &'static str {
+    serial_println!(":: NATIVEPIE: refused reason={} value={:#x} ::", e.as_str(), e.value());
+    e.as_str()
+}
+
+/// A checked elf-model program, nothing mapped yet: segments and entry as offsets from the extension base.
+pub struct Plan {
+    segs: [Seg; MAX_SEGS],
+    pub nsegs: usize,
+    pub entry: u64,
+    pub stack: usize,
+    min_va: u64,
+    max_end: u64,
+    bias: u64,
+    relro: elf_core::Range,
+}
+
+/// Check an elf-model image whole, claiming nothing (the launch does this first; a test may ask it alone).
+pub fn plan(b: &[u8]) -> Result<Plan, &'static str> {
+    if b[4] != 2 || b[5] != 1 {
+        return Err("not a little-endian ELF64");
     }
     if rd(b, 18, 2) != Some(EM_AARCH64 as u64) {
         return Err("not EM_AARCH64");
     }
-    let entry = rd(b, 24, 8).ok_or("bad e_entry")?;
+    // NATIVEPIE (SR11077): where the program goes; its relocations are checked here, before a slot is claimed.
+    let (bias, relro) = elf_core::reloc::place(b, una_abi::USER_XWIN_VA_ARM).map_err(unplaced)?;
+    let entry = rd(b, 24, 8).and_then(|v| v.checked_add(bias)).ok_or("bad e_entry")?;
     let (phoff, phent, phnum) = (
         rd(b, 32, 8).ok_or("bad e_phoff")? as usize,
         rd(b, 54, 2).ok_or("bad e_phentsize")? as usize,
@@ -613,7 +635,7 @@ fn place(b: &[u8]) -> Result<(usize, u64, u64, u32), &'static str> {
         }
         let flags = rd(b, ph + 4, 4).ok_or("bad p_flags")? as u32;
         let off = rd(b, ph + 8, 8).ok_or("bad p_offset")? as usize;
-        let va = rd(b, ph + 16, 8).ok_or("bad p_vaddr")?;
+        let va = rd(b, ph + 16, 8).and_then(|v| v.checked_add(bias)).ok_or("bad p_vaddr")?;
         let filesz = rd(b, ph + 32, 8).ok_or("bad p_filesz")? as usize;
         let memsz = rd(b, ph + 40, 8).ok_or("bad p_memsz")? as usize;
         if filesz > memsz || off.checked_add(filesz).map_or(true, |e| e > b.len()) {
@@ -671,6 +693,12 @@ fn place(b: &[u8]) -> Result<(usize, u64, u64, u32), &'static str> {
             return Err(e.as_str());
         }
     }
+    Ok(Plan { segs, nsegs: n, entry, stack, min_va, max_end, bias, relro })
+}
+
+fn place(b: &[u8]) -> Result<(usize, u64, u64, u32), &'static str> {
+    let Plan { segs, nsegs: n, entry, stack, min_va, max_end, bias, relro } = plan(b)?;
+    let top = (XWIN_OFF + XWIN_BYTES) as u64;
     // MEMROOM: the image's pages, its stack and their tables are asked for before the slot is claimed (pending until
     // mapped, then held by the slot); refused = nothing claimed, the line and the card.
     use crate::usermem::{self as um, Ask, What};
@@ -706,7 +734,7 @@ fn place(b: &[u8]) -> Result<(usize, u64, u64, u32), &'static str> {
         let (w, x) = (sg.flags & PF_W != 0, sg.flags & PF_X != 0);
         let mut p = sg.vaddr & !0xFFF;
         while p < (sg.vaddr + sg.memsz as u64 + 0xFFF) & !0xFFF {
-            if unsafe { map_page(s, p as usize, w, x) }.is_err() {
+            if unsafe { map_page(s, p as usize, w && !relro.contains(EXT_BASE + p), x) }.is_err() {
                 return fail(g, "out of frames, or segments share a page with conflicting W/X");
             }
             p += 4096;
@@ -724,6 +752,13 @@ fn place(b: &[u8]) -> Result<(usize, u64, u64, u32), &'static str> {
                 }
                 p += 4096;
             }
+        }
+    }
+    if bias != 0 {
+        let mut put = |at: u64, v: u64| copy_in(s, XWIN_OFF + at as usize, &v.to_le_bytes());
+        match elf_core::reloc::relocate(b, bias, &mut put) {
+            Ok(k) => serial_println!(":: NATIVEPIE: slot={} relocations={} relro={} ::", s, k, relro.hi - relro.lo),
+            Err(e) => return fail(g, unplaced(e)),
         }
     }
     let mut p = stack_lo;

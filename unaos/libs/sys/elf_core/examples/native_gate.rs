@@ -84,10 +84,9 @@ fn flat(b: &[u8]) -> Result<String, String> {
             seen += 1;
         }
     }
-    if tables == 0 {
-        return Err("no relocation section: link it with --emit-relocs, or this check sees nothing".into());
-    }
-    Ok(format!("model=flat references={seen} absolute=0"))
+    // A blob of one assembly stream has no relocation section at all: the assembler resolved every reference. A blob linked
+    // without the flag looks the same, so the flag and this call stand in one recipe (arroyo).
+    Ok(format!("model=flat relocation_sections={tables} references={seen} absolute=0"))
 }
 
 fn main() {
