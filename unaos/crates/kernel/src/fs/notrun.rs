@@ -20,6 +20,10 @@ mod floorwit;
 #[cfg(all(target_arch = "x86_64", feature = "quarry", feature = "wc", feature = "witness"))]
 mod fontwit;
 
+/// `tests instrow`.
+#[cfg(all(target_arch = "x86_64", feature = "instgui", feature = "wc", feature = "witness"))]
+mod instwit;
+
 /// `tests::call` and the partition fixture ask this through `pathwit`: no file of an ordinary image names this one. `port`:
 /// the disk the fixture would use.
 pub fn unjudged(name: &str, port: u8) -> bool {
@@ -43,6 +47,8 @@ pub fn register() {
     }
     #[cfg(all(target_arch = "x86_64", feature = "quarry", feature = "wc"))]
     crate::tests::register("fontcalm", fontwit::selftest);
+    #[cfg(all(target_arch = "x86_64", feature = "instgui", feature = "wc"))]
+    crate::tests::register("instrow", instwit::selftest);
     // the card's type registry may be built already, and then nothing of this boot stamps it
     crate::tests::register_root("rootacl", crate::fs::rootacl::selftest);
 }

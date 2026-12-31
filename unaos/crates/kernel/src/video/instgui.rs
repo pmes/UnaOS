@@ -440,6 +440,21 @@ fn fmt_size(buf: &mut [u8; 16], bytes: u64) -> &[u8] {
     &buf[i..]
 }
 
+/// The cells of a disk's row, inside its frame.
+const COLS: usize = (W - 64) / CELL_W;
+
+/// SR11001: a disk's row of `cols` cells: `slot<n>` at `slot`, a name at its cell, the mark at 22, the size at the end. What
+/// passes the row's end is left out: the row's width is the font's, and a name's length is the disk's.
+pub fn disk_row(cols: usize, d: &block::BlockDeviceInfo, slot: usize, name: (usize, &[u8]), mark: &[u8]) -> alloc::vec::Vec<u8> {
+    let mut v = alloc::vec![b' '; cols];
+    let mut sz = [0u8; 16];
+    let s = fmt_size(&mut sz, d.num_blocks * d.block_size as u64);
+    for (at, s) in [name, (slot, b"slot"), (slot + 4, &[b'0' + d.slot_id % 10]), (22, mark), (cols.saturating_sub(s.len()), s)] {
+        v.iter_mut().skip(at).zip(s).for_each(|(d, c)| *d = *c);
+    }
+    v
+}
+
 fn button(px: &mut [u32], x: usize, y: usize, w: usize, label: &[u8], primary: bool) {
     let h = crate::ui::base::BUTTON_HEIGHT + 6;
     fill(px, x, y, w, h, if primary { theme::surface_raised() } else { theme::surface_window() });
@@ -508,28 +523,16 @@ fn repaint() {
                 if selected {
                     rect(px, lx, ry - 4, W - 2 * lx, CELL_H + 12, theme::accent());
                 }
-                let mut line = [b' '; 40];
-                line[..4].copy_from_slice(b"slot");
-                line[4] = b'0' + (d.slot_id % 10);
-                line[6..6 + 16].copy_from_slice(&d.product);
-                let mut sz = [0u8; 16];
-                let s = fmt_size(&mut sz, d.num_blocks * d.block_size as u64);
-                let tail = 40 - s.len();
-                line[tail..].copy_from_slice(s);
-                // INSTALL-SELF: the mark. The visible width of a row is 28 cells; `slot<n>` + the
-                // 16-byte product name ends at 22, so the tag lands in the tail the size string is
-                // already clipped out of. Dimmed text carries the "not available" reading the CRISPY
-                // theme uses everywhere else for an inert control.
-                let fg = if row.boot {
-                    line[22..27].copy_from_slice(b" BOOT");
-                    theme::text_secondary()
-                } else {
-                    theme::text_primary()
-                };
-                if row.boot {
+                // INSTALL-SELF: the mark stands after `slot<n>` and the 16-byte product name, the size at the row's end. Dimmed
+                // text carries the "not available" reading the CRISPY theme uses everywhere else for an inert control.
+                let (mark, fg): (&[u8], u32) = if row.boot {
                     boot_rows += 1;
-                }
-                text(px, lx + 8, ry, &line[..(W - 2 * lx - 16) / CELL_W], fg);
+                    (b" BOOT", theme::text_secondary())
+                } else {
+                    (b"", theme::text_primary())
+                };
+                let line = disk_row(COLS, &d, 0, (6, &d.product), mark);
+                text(px, lx + 8, ry, &line, fg);
             }
             let selectable = first_selectable(&devs, n).is_some();
             // INSTALL-SELF: say WHY a listed disk cannot be chosen. A greyed row with no explanation
@@ -630,14 +633,7 @@ fn repaint() {
                     // Product is the operator-legible name; vendor + slot + size are what let them
                     // tell two similar sticks apart on a bench where both are plugged in.
                     text(px, lx + 14, 72 + 2 * (CELL_H + 6), &d.product, theme::text_primary());
-                    let mut line = [b' '; 26];
-                    line[..8].copy_from_slice(&d.vendor);
-                    line[9..13].copy_from_slice(b"slot");
-                    line[13] = b'0' + (d.slot_id % 10);
-                    let mut sz = [0u8; 16];
-                    let s = fmt_size(&mut sz, d.num_blocks * d.block_size as u64);
-                    let tail = 26 - s.len();
-                    line[tail..].copy_from_slice(s);
+                    let line = disk_row(26, &d, 9, (0, &d.vendor), b"");
                     text(px, lx + 14, 72 + 3 * (CELL_H + 6), &line, theme::text_primary());
                 }
                 None => {

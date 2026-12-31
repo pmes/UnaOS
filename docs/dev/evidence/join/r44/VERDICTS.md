@@ -110,3 +110,12 @@ x86 went from 39 forbidden hits to 11; sixteen lines say NOT RUN with the reason
 | MENUBATT jitter_paint=true | x86 | the bar painted for something else in that pass | being changed |
 | USBSTOR | x86 | the lane's stick is the install fixture's blank disk | no: lane setup, for the seat |
 | DESKTOPCRAFT veil 501/425 and 432/359 µs, STARFIELD 422 and 681 ms (bound 400) | both | time bounds | no |
+
+## 2026-12-30, evening
+
+- fat-8 on 0605eefd1: `✅ MBENCH PASS — 46/46 required witnesses, 0 forbidden hit(s), 5769 lines scanned, 14 unreachable FORBID(s) [full wall 901.1s]`
+- sockclose-8 on 0605eefd1: `WIRE: guest_connections=107 ended_by_fin=106 ended_by_reset=1 never_ended=0`, `sockclose-lane: -> PASS`
+- pages-8 on 0605eefd1: `aether-pages: the certificate store: no line with (':: AETHER: trust ',) in 180 s; 3 steps before it -> FAIL` (SR10999; cured since, not rerun)
+- install-1 on 185ba3001, partition leg: `❌ x86_64 test FAILED — the serial log carries fault text` (SR11001: `panicked at crates/kernel/src/video/instgui.rs:532:43: range end index 65 out of range for slice of length 40`)
+- install-1, ssd-blank: stopped by the builder in its 9th minute, no verdict. The lane had typed nothing (SR11002). Typed by hand in the same guest: `install ssd --dry-run` answers `verdict=blank`; `install ssd --write` ends `:: SELFINSTALL: files=0 bytes=0 ms=0 verified=0 reason=ESP format/clone failed -> FAIL ::` (SR11003).
+- install-1, the other legs: not run. boot-beside has not been shown red.
