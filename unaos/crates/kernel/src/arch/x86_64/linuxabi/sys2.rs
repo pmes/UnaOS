@@ -88,11 +88,7 @@ pub fn clone_settid(p: &mut LinuxProc, flags: u64, a: [u64; 6], pid: i64) {
     }
     if flags & CLONE_CHILD_SETTID != 0 && a[3] != 0 {
         if let Some(c) = super::proc::snapshot().into_iter().find(|i| i.pid as i64 == pid) {
-            if c.lender().is_some() {
-                let _ = p.asp.copy_out(a[3], &tid, false); // the caller's memory, whose lock it has (SR11048)
-            } else {
-                c.store(a[3], &tid);
-            }
+            c.store(a[3], &tid);
         }
     }
 }

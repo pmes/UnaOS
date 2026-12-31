@@ -90,6 +90,7 @@ mod table; // SR10930: the process table, likewise
 mod choice; // SR11028: who ends when memory is full
 mod folder; // SR11022: a folder's names in windows
 mod holders; // SR10976: what comes back if a program ends
+mod replace; // SR11045: one pass of a call, and the second part of `execve`
 mod loan; // SR11048: a child in its maker's memory
 mod lines; // SR10930: the terminal's lines, likewise
 use lines::drain_out;
@@ -283,7 +284,7 @@ pub fn dispatch(nr: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -
             thread::sleep_in(&me, &mut p);
             p.asp.vm.disk.set(0);
             info.wait_t0.store(0, Ordering::Release);
-            let r = match (proc::call(&mut p, &info, ktop, nr, args), p.asp.vm.disk.get()) {
+            let r = match (replace::call(&mut p, &info, ktop, nr, args), p.asp.vm.disk.get()) {
                 (-14, d) if d != 0 => d, // LNXZEROPAGE (SR10336): the address is good; the disk did not give its page
                 (r, _) => r,
             };

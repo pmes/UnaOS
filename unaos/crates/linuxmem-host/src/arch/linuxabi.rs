@@ -64,6 +64,7 @@ pub mod ldso {
     pub fn load(_: &mut super::AddrSpace, _: &crate::fs::openobj::ObjRef, _: &str) -> Result<super::elf::Plan, String> { Err("no loader here".into()) }
 }
 #[path = "../../../kernel/src/arch/x86_64/linuxabi/proc.rs"] pub mod proc;
+#[path = "../../../kernel/src/arch/x86_64/linuxabi/replace.rs"] pub mod replace;
 #[path = "../../../kernel/src/arch/x86_64/linuxabi/signal.rs"] pub mod signal;
 pub mod sys2 {
     use super::LinuxProc;
@@ -78,7 +79,7 @@ pub mod sys {
     pub fn handle(p: &mut super::LinuxProc, i: &alloc::sync::Arc<super::proc::ProcInfo>, ktop: u64, nr: u64, a: [u64; 6]) -> i64 {
         match nr {
             56 => super::proc::clone(p, i, ktop, a),
-            57 | 58 => super::proc::fork(p, i, ktop, 0, if nr == 58 { super::proc::VFORK } else { 0 }),
+            57 => super::proc::fork(p, i, ktop, 0, 0),
             59 => super::proc::execve(p, i, a[0], a[1], a[2]),
             202 => super::thread::futex(p, i, a),
             435 => super::thread::clone3(p, i, ktop, a),

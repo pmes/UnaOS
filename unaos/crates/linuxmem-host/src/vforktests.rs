@@ -12,7 +12,7 @@ const VFORK: u64 = 0x4111;
 
 /// One pass of the call loop for call `nr` by the task `t` of `p`.
 fn call(p: &Arc<ProcInfo>, t: Task, nr: u64, a: [u64; 6]) -> i64 {
-    by(t, || proc::call(&mut thread::begin(&p.lp).expect("asked to end"), p, frame(), nr, a))
+    by(t, || l::replace::call(&mut thread::begin(&p.lp).expect("asked to end"), p, frame(), nr, a))
 }
 /// The child that was made last, and its task.
 fn child() -> (Arc<ProcInfo>, Task) {

@@ -66,7 +66,7 @@ pub struct ProcInfo {
     /// SR10522: the call its task is in; a threaded process keeps one per thread (`Thr::call`).
     pub call: InCall,
     /// The program it is about to run, from when nothing of `execve` can be refused any more (SR11045).
-    next: crate::sync::Mutex<Option<Box<super::proc::New>>>,
+    next: crate::sync::Mutex<Option<Box<super::replace::New>>>,
     pub(super) loans: super::loan::Loans,
 }
 
@@ -149,7 +149,7 @@ impl ProcInfo {
     }
 
     /// The program it is about to run.
-    pub(super) fn next<R>(&self, f: impl FnOnce(&mut Option<Box<super::proc::New>>) -> R) -> R {
+    pub(super) fn next<R>(&self, f: impl FnOnce(&mut Option<Box<super::replace::New>>) -> R) -> R {
         x86_64::instructions::interrupts::without_interrupts(|| f(&mut self.next.lock()))
     }
 

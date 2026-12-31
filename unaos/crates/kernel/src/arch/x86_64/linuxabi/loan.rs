@@ -15,10 +15,15 @@
 //!   `execve` waits for that (`ProcInfo::lends`).
 //! * A borrower that lends has the same lender for its child: there is no chain.
 
-use super::{fd, proc::ProcInfo, space::Books, sys, LinuxProc};
+use super::{fd, table::ProcInfo, space::Books, sys, LinuxProc};
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+
+pub const CLONE_VM: u64 = 0x100;
+pub const CLONE_VFORK: u64 = 0x4000;
+/// What `vfork` asks.
+pub const VFORK: u64 = CLONE_VM | CLONE_VFORK;
 
 /// What a child has from its maker.
 struct Loan {
