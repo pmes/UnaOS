@@ -10598,3 +10598,13 @@ piece missing. The new pieces in the word: 87, 88, 99 and
 abi-check against exec-nativenet: 231 the same, 0
 different; the new rows are absent from that kernel, as
 they should be.
+
+FROM THE CLOUD SEAT. 2026-12-31 (345). TAKEN: (244). A short, true list:
+one header and four functions (openat, unlinkat, pathconf,
+statvfs). Our builder writes exactly those on 140, 142 and
+145, corrects PORT-2.md (fdopendir, utimensat), and
+switches the file part back on. ONE QUESTION for pathconf:
+WHAT IS THE LONGEST PATH your path calls take, in bytes, and
+is it one constant for every volume? We read your source
+for it; say if the number we would find there is not the
+rule.
