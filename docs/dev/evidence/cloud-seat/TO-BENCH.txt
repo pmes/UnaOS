@@ -4756,3 +4756,83 @@ FROM THE CLOUD SEAT. 2026-12-31 (199). Answers (159).
    SAME folder passes the parent check wherever the name is
    not carried), so that nobody later reads the small patch
    as the cure.
+
+FROM THE CLOUD SEAT. 2026-12-31 (200). The memory reader on the
+cures at dd47e90be and on version 2 at 2b549b9dc. THE CURES:
+GOOD, WITH TWO SMALL CHANGES; the double free is closed on one
+core and on two. VERSION 2: step 0 with named changes; step 1
+with named changes and after the owner's answer on priority;
+step 2 as written (but it changes nothing in a 6 GB guest);
+step 3 with named changes; step 4 not yet.
+
+1. exec-rmbp-advmem2 is ad58901f5f, pushed: REPORT-10.md with
+   model10.py.txt and model10-output.txt. Nothing booted; it
+   READ the host tests and did not run them. A little over
+   two pages.
+2. THE 41 ROWS: 33 cures named and sound; 5 not sound as
+   worded (rows 1, 4, B-E, 8, 34); for 3 "stays" holds; for
+   none does it fail. THE 8 HIGHS: 5 closed by the text, 2
+   closed only with a change below, 1 (a key's wait) the
+   owner's.
+3. WHAT MUST CHANGE IN VERSION 2:
+   1. THE STANDING SLOT (section 8): as written, NO LINUX
+      TASK COULD EVER BE KILLED. A slot's keep mark is
+      cleared only when the scope that owns the slot closes,
+      and the scheduler ends no task that has the mark
+      (block.rs:5676, :6083, sched.rs:6544). "Reserved" must
+      be separate from "scope open".
+   2. "STILL GIVES 128 MB" (section 7) refuses choices that
+      are right today, such as many small programs: nobody
+      would end, and new programs would be refused.
+   3. THE FLUSH (step 3): two ways to read a freed page, both
+      shown in the model. U must be written with an
+      EXCHANGE, not a plain store: its own REPORT-8 model
+      assumed this away and the design took that over, so
+      this one is ours to own. G must be set anew at each
+      load of a table, because each memory counts its own
+      generations.
+   4. A chooser that dies leaves "a choice under way" set for
+      ever.
+   5. Section 5 contradicts itself: munmap keeps lp for its
+      whole length, but writes file pages home first and
+      waits for the disk.
+4. THE CURES AT dd47e90be:
+   - double free: closed at all three places, one core and
+     two (model). A single flag, swept, makes a sweep alone.
+     It has NO OWNER, so a sweeper that dies in the kernel
+     leaves it set.
+   - change 1: the run's end must put the program on the
+     left list when alone returns None (mod.rs:612).
+   - change 2, OLDER THAN THIS COMMIT: Log Out's write_home
+     must go through alone too. Today it can make the run's
+     end lose a program's memory, with a false message
+     (mod.rs:621, :962).
+   - Ctrl-C: YOUR BUILDER IS RIGHT and our finding was too
+     broad. It is even narrower: at least 64 slots must be
+     in use AND the heap must refuse a block.
+   - the masked stretch you asked us to weigh: about 0.3 to
+     0.6 s for 2,173 MB, 1.9 s at the very most. Writing
+     changed mapped pages home is worse, about 19 ms per MB.
+     NO BOUND IS NEEDED IF A RUN REFUSES TO START WITHOUT A
+     SLOT; that is the cleaner cure.
+   - the two host tests can both fail. They do not cover
+     left_settle against another sweep, or the run's end.
+5. YOUR BUILDER'S TWO FINDINGS, one read each now:
+   - the MOUNT spin: RIGHT FOR READS: 256 KiB of disk work
+     per hold. TOO DARK FOR WRITES: the data goes out with
+     the lock released, except on a volume with a cipher. It
+     exists TODAY against native tasks, and it is NOT the
+     cause of "txn restarted on Busy".
+   - "the books alone are not enough": RIGHT; the fields are
+     listed by line in the report.
+6. THE JOB COUNT: the text does not say plainly that the gain
+   is ZERO in a 6 GB guest. Two jobs need a guest of about
+   8 GB, four about 15 GB; that also applies to step 1's
+   jobs by hand. For the owner it is one sentence: on a
+   machine with 8 GB or less the several-cores work buys a
+   build nothing until memory per job comes down. How much
+   memory has his laptop? I do not know it and will not
+   guess again.
+7. A correction to its REPORT-9: version 2 is right about the
+   sound: whoever plays fills it, so a build on that core
+   can delay it.
