@@ -887,6 +887,12 @@ fn note_sector_busy(e: &BlockError) {
     }
 }
 
+/// Inside a [`with_unafs`] closure whose step failed: was the disk only busy (or the mount closed for that)? The closure's answer is
+/// thrown away then and it runs again: it says nothing and decides nothing about the file.
+pub fn runs_again(fs: &KernelUnaFS) -> bool {
+    TXN_BUSY.load(Ordering::Relaxed) || fs.writes_closed()
+}
+
 /// UNAFSTXN: how many times one [`with_unafs`] call may run its closure before giving up with
 /// [`MountError::Busy`]. The twin of `fs::fat`'s `RMW_BUSY_ATTEMPTS`, and paired the same way with a
 /// wall-clock cap (`hw_wait_budget()`); both bounds are needed because the two backends refuse on
@@ -8110,8 +8116,10 @@ fn versions_abs(mt: &crate::fs::vfs::MountTable, path: &str) -> Result<String, c
 // busy under the render task, or really failed) the mount refused every later write until the machine was restarted.
 // Now such a mount is CLOSED to writes and reads go on from the last saved state. What happens next is decided here,
 // inside the MOUNT hold, before and after each call:
-//   PAUSED     the disk is asked again after 1 s, 2 s, 4 s … 60 s while it is busy; an error (a disk that is being set up
-//              again answers one too) ends the asking at the ERR_ASKS-th. A write meanwhile is answered as busy.
+//   PAUSED     a disk that was only busy is asked again by the next call, a millisecond on: the caller that waits
+//              (`diskwait::run`) sleeps a tick and gets in as soon as the disk is free. An error (a disk that is being set up
+//              again answers one too) is asked about after 1 s, 2 s, 4 s … 60 s and ends the asking at the ERR_ASKS-th. A
+//              write meanwhile is answered as busy.
 //   READ-ONLY  those errors, or FAIL_MAX refused writes in a row: not asked again; only a remount (a restart) opens it.
 // The person is told which, and told when saving works again.
 
@@ -8128,6 +8136,9 @@ pub mod writeheal {
     static NEXT_AT: AtomicU64 = AtomicU64::new(0);
     static STEP_MS: AtomicU64 = AtomicU64::new(0);
     static SINCE: AtomicU64 = AtomicU64::new(0);
+    /// A busy disk's pause has not been said yet: one that ends within [`QUIET_MS`] is not worth two lines.
+    static UNSAID: AtomicBool = AtomicBool::new(false);
+    const QUIET_MS: u64 = 1_000;
     const STEP_MIN_MS: u64 = 1_000;
     const STEP_MAX_MS: u64 = 60_000;
     /// How many of those asks may answer an error (not busy) before the volume is read-only.
@@ -8215,8 +8226,15 @@ pub mod writeheal {
         }
         SINCE.store(now, Ordering::Relaxed);
         STEP_MS.store(STEP_MIN_MS, Ordering::Relaxed);
-        NEXT_AT.store(now + STEP_MIN_MS, Ordering::Relaxed);
+        NEXT_AT.store(now + if busy { 1 } else { STEP_MIN_MS }, Ordering::Relaxed);
         ERRS.store(0, Ordering::Relaxed);
+        UNSAID.store(busy, Ordering::Relaxed);
+        if !busy {
+            say_paused(false);
+        }
+    }
+
+    fn say_paused(busy: bool) {
         serial_println!("[unafs] writes paused: the disk {} when a failed write was undone; reads go on from the last saved state{}", if busy { "was busy" } else { "answered an error" }, by());
     }
 
@@ -8234,7 +8252,9 @@ pub mod writeheal {
             return;
         }
         FAILS.store(0, Ordering::Relaxed);
-        serial_println!("[unafs] writes open again");
+        if !UNSAID.swap(false, Ordering::Relaxed) {
+            serial_println!("[unafs] writes open again");
+        }
         // The person who was told of it hears "works again" when a write has LANDED, not when the disk reads again.
         let told = TOLD.load(Ordering::Relaxed);
         PROVE.store(told == PAUSED || told == READ_ONLY, Ordering::Relaxed);
@@ -8316,10 +8336,20 @@ pub mod writeheal {
                 if !busy && ERRS.fetch_add(1, Ordering::Relaxed) + 1 >= ERR_ASKS {
                     return read_only(&alloc::format!("the last saved state could not be read ({:?})", e));
                 }
-                let step = (STEP_MS.load(Ordering::Relaxed) * 2).min(STEP_MAX_MS);
-                STEP_MS.store(step, Ordering::Relaxed);
-                NEXT_AT.store(now + step, Ordering::Relaxed);
-                if now.saturating_sub(SINCE.load(Ordering::Relaxed)) >= SAY_AFTER_MS && TOLD.load(Ordering::Relaxed) != PAUSED {
+                let since = now.saturating_sub(SINCE.load(Ordering::Relaxed));
+                if busy {
+                    // Not at once: an ask that waited for the disk itself leaves it as long to the others.
+                    let end = crate::arch::ms();
+                    NEXT_AT.store(end + (end - now).max(1), Ordering::Relaxed);
+                    if since >= QUIET_MS && UNSAID.swap(false, Ordering::Relaxed) {
+                        say_paused(true);
+                    }
+                } else {
+                    let step = (STEP_MS.load(Ordering::Relaxed) * 2).min(STEP_MAX_MS);
+                    STEP_MS.store(step, Ordering::Relaxed);
+                    NEXT_AT.store(now + step, Ordering::Relaxed);
+                }
+                if since >= SAY_AFTER_MS && TOLD.load(Ordering::Relaxed) != PAUSED {
                     OWED.store(PAUSED, Ordering::Relaxed);
                 }
             }
@@ -8385,7 +8415,7 @@ pub mod writeheal {
     #[cfg(all(feature = "witness", feature = "tests-at-boot"))]
     pub(super) use probe::{refuse, refuse_flush};
     #[cfg(all(feature = "witness", feature = "tests-at-boot"))]
-    pub use probe::selftest;
+    pub use probe::{selftest, Flaky};
     #[cfg(all(feature = "witness", feature = "tests-at-boot", target_arch = "x86_64", feature = "linuxabi"))]
     pub use probe::many::pauses;
 
@@ -8536,7 +8566,40 @@ pub mod writeheal {
             TOLD.fetch_or(1 << what, Ordering::Relaxed);
         }
 
+        /// While one lives, the disk is busy for everyone in the first [`Flaky::BUSY_US`] of each [`Flaky::EACH_US`], as a
+        /// controller that another task borrows again and again (`tests nativefile`).
+        pub struct Flaky(());
+        static FLAKY: AtomicBool = AtomicBool::new(false);
+        static FLAKY_N: AtomicU32 = AtomicU32::new(0);
+
+        impl Flaky {
+            const EACH_US: u64 = 20_000;
+            const BUSY_US: u64 = 3_000;
+
+            pub fn start() -> Flaky {
+                FLAKY_N.store(0, Ordering::Relaxed);
+                FLAKY.store(true, Ordering::Release);
+                Flaky(())
+            }
+
+            /// How many reads and writes were refused.
+            pub fn refused(&self) -> u32 {
+                FLAKY_N.load(Ordering::Relaxed)
+            }
+        }
+
+        impl Drop for Flaky {
+            fn drop(&mut self) {
+                FLAKY.store(false, Ordering::Release);
+            }
+        }
+
         pub fn refuse(lba: u64, n: u64, write: bool) -> Result<(), SectorError> {
+            if FLAKY.load(Ordering::Acquire) && crate::hidstall::now_us() % Flaky::EACH_US < Flaky::BUSY_US {
+                FLAKY_N.fetch_add(1, Ordering::Relaxed);
+                super::super::note_sector_busy(&crate::drivers::block::BlockError::Busy);
+                return Err(SectorError::Io(String::from("busy by tests nativefile")));
+            }
             if WHO.load(Ordering::Acquire) == 0 {
                 return Ok(());
             }

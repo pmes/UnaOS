@@ -4094,7 +4094,7 @@ pub const SYS_START_INFO: u64 = 117;
 /// Asked again by its holder: the same kind is 0, shared for exclusive is 0. Exclusive for shared: a TRY that fails keeps the shared
 /// one, a wait gives it back first. UNLOCK without a lock is 0. -EINVAL: another `op`, a pipe, the console.
 pub const SYS_FILE_LOCK: u64 = 118;
-/// `SYS_FILE_SET_TIMES(handle, times, FILE_TIMES_LEN) -> STAT_HAS_* / -errno`: set the times of a file or folder that `times.flags`
+/// `SYS_FILE_SET_TIMES(handle, times, len) -> STAT_HAS_* / -errno`: set the times of a file or folder that `times.flags`
 /// names, on any handle to it, if the caller may change it (-EACCES). The answer is which of them the volume kept. Rounded down:
 /// UnaFS to 1 s; a FAT to 2 s, and to the day for `accessed`. A later write or change of length sets `modified` as always, a close or
 /// a sync does not. After an error nothing is changed. -EINVAL: another flag or length, a nanosecond part that is a second or more, a
