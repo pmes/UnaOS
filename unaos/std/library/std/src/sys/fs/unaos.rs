@@ -530,19 +530,42 @@ impl DirBuilder {
     }
 }
 
+/// A folder's names as the kernel writes them. One call gives at most `PATH_IO_MAX` bytes, and the
+/// kernel makes the listing afresh for each call, so a folder that changes between two calls would
+/// give a listing it never had. A listing of more than one call is therefore read until two readings
+/// in a row agree.
+fn listing(path: &str) -> io::Result<Vec<u8>> {
+    let mut part = vec![0u8; PATH_IO_MAX];
+    let mut last = None;
+    for _ in 0..8 {
+        let mut all = Vec::new();
+        let mut calls = 0;
+        // An answer shorter than was asked for is the listing's end.
+        loop {
+            let n = read_call(path, PATH_R_LIST, all.len() as u64, &mut part)?;
+            all.extend_from_slice(&part[..n]);
+            calls += 1;
+            if n < part.len() {
+                break;
+            }
+        }
+        if calls == 1 || last.as_ref() == Some(&all) {
+            return Ok(all);
+        }
+        last = Some(all);
+    }
+    Err(io::const_error!(
+        io::ErrorKind::ResourceBusy,
+        "the folder kept changing while it was being listed",
+    ))
+}
+
 pub fn readdir(p: &Path) -> io::Result<ReadDir> {
     let abs = absolute(p)?;
     if !stat_abs(&abs)?.kind.dir {
         return Err(os_err(ENOTDIR));
     }
-    let mut all = Vec::new();
-    let mut part = vec![0u8; PATH_IO_MAX];
-    loop {
-        match read_call(&abs.path, PATH_R_LIST, all.len() as u64, &mut part)? {
-            0 => break,
-            n => all.extend_from_slice(&part[..n]),
-        }
-    }
+    let all = listing(&abs.path)?;
     let all = String::from_utf8(all).map_err(|_| {
         io::const_error!(io::ErrorKind::InvalidData, "the folder's listing is not UTF-8")
     })?;
