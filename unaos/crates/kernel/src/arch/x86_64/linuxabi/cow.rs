@@ -107,8 +107,7 @@ impl AddrSpace {
     /// SELFBUILD4 fork: a new address space SHARING every resident frame (see the module note) with the same VMA list.
     pub fn fork_cow(&self) -> Option<AddrSpace> {
         // MAP_SHARED VMAs: back them whole first (bounded), so the child shares every page, not only the touched ones.
-        let shared: Vec<(u64, u64)> = self.vm.vmas.iter().filter(|v| v.shared && v.r).map(|v| (v.start, v.end)).collect();
-        for (lo, hi) in shared {
+        for (lo, hi) in self.vm.vmas.iter().filter(|v| v.shared && v.r).map(|v| (v.start, v.end)) {
             if (hi - lo) / PAGE <= SHARED_PREFAULT {
                 let mut a = lo;
                 while a < hi && self.populate_wait(a, false).is_ok() {
@@ -119,8 +118,9 @@ impl AddrSpace {
                 }
             }
         }
+        let vm = self.vm.copy()?;
         let mut c = AddrSpace::new()?;
-        c.vm = self.vm.clone();
+        c.vm = vm;
         let keep = P | W | U | NX | vm::SWN | COW | CW;
         let mut n = 0u64;
         let mut whole = true;

@@ -99,8 +99,8 @@ impl Vma {
 
 /// The VMA list of one address space: one vector sorted by `start`, never overlapping. A page is looked up by halving, a range by two
 /// halvings and the entries between them. Private memory without a file that touches the like is one entry (LEDGER SR10809): musl's
-/// malloc has 43,684 maps at one time in the `rustc` that builds `core`, and they are 3,859 entries. The list grows only in [`grow`](Self::grow).
-#[derive(Clone, Default)]
+/// malloc has 43,684 maps at one time in the `rustc` that builds `core`, and they are 3,859 entries. The list grows only in [`room`](Self::room) and [`grow`](Self::grow).
+#[derive(Default)]
 pub struct Vm {
     pub vmas: Vec<Vma>,
     /// The resident-limit refusal line is printed once per address space.
@@ -119,10 +119,28 @@ impl Vm {
         self.vmas.get(i).filter(|v| v.start <= va)
     }
 
-    /// Room for what one call may add (two cuts and an entry); `false` = no memory, nothing changed.
+    /// Room for one entry of the loader's; `false` = no memory, nothing changed.
     #[must_use]
     pub fn grow(&mut self) -> bool {
-        self.vmas.try_reserve(3).is_ok()
+        self.vmas.try_reserve(1).is_ok()
+    }
+
+    /// Room for what a call does to `[lo, hi)`: a cut at each end, `add` new entries, and with `drops` the entries inside go. `false` = the
+    /// list would pass [`VMAS_MOST`] or the kernel's memory is low: nothing changed, and the call answers -ENOMEM. A call after which
+    /// there are no more entries than before is refused only when there is no memory for its cuts, so what is mapped can always go (SR10935).
+    #[must_use]
+    pub fn room(&mut self, lo: u64, hi: u64, add: usize, drops: bool) -> bool {
+        let cuts = [lo, hi].into_iter().filter(|a| self.find(*a).is_some_and(|v| v.start < *a)).count();
+        let after = self.vmas.len() + cuts + add - if drops { self.over(lo, hi).len() } else { 0 };
+        (after <= self.vmas.len() || (after <= VMAS_MOST && !heap_low())) && self.vmas.try_reserve(cuts + add).is_ok()
+    }
+
+    /// The same list for a fork's child; `None` = no memory for it.
+    pub fn copy(&self) -> Option<Vm> {
+        let mut vmas = Vec::new();
+        vmas.try_reserve_exact(self.vmas.len()).ok()?;
+        vmas.extend(self.vmas.iter().cloned());
+        Some(Vm { vmas, refused: self.refused.clone(), disk: self.disk.clone(), who: self.who.clone() })
     }
 
     /// The entries that have a page in `[lo, hi)`.
@@ -194,19 +212,13 @@ impl Vm {
     }
 
     /// The sub-ranges of `[lo, hi)` no VMA covers.
-    fn holes(&self, lo: u64, hi: u64) -> Vec<(u64, u64)> {
-        let mut out = Vec::new();
+    fn holes(&self, lo: u64, hi: u64) -> impl Iterator<Item = (u64, u64)> + '_ {
         let mut cur = lo;
-        for v in self.over(lo, hi) {
-            if v.start > cur {
-                out.push((cur, v.start));
-            }
-            cur = cur.max(v.end);
-        }
-        if cur < hi {
-            out.push((cur, hi));
-        }
-        out
+        self.over(lo, hi).iter().map(|v| (v.start, v.end)).chain([(hi, hi)]).filter_map(move |(a, b)| {
+            let hole = (cur, a);
+            cur = cur.max(b);
+            (hole.0 < hole.1).then_some(hole)
+        })
     }
 
     fn protect(&mut self, lo: u64, hi: u64, r: bool, w: bool, x: bool) {
@@ -605,7 +617,7 @@ impl AddrSpace {
         if who.is_empty() {
             return Home::default();
         }
-        let shared: Vec<Vma> = self.vm.over(lo, hi).iter().filter(|v| v.shared && v.file.as_ref().is_some_and(|f| only.is_none_or(|k| f.key == *k))).cloned().collect();
+        let shared = self.vm.over(lo, hi).iter().filter(|v| v.shared && v.file.as_ref().is_some_and(|f| only.is_none_or(|k| f.key == *k)));
         let mut n = 0u64;
         let mut home = Home::default();
         // F66 (SR10523): a program's own call (`msync`, `munmap`) stops when the program is being ended. The Log Out does not.
@@ -660,14 +672,15 @@ impl AddrSpace {
                 let r = match stop {
                     Some(why) => Err(why),
                     None => {
-                        let mut bytes = Vec::with_capacity(len);
-                        for (_, e) in &dirty[i..i + run] {
+                        let mut bytes = Vec::new();
+                        let room = bytes.try_reserve_exact(len).is_ok();
+                        for (_, e) in dirty[i..i + run].iter().filter(|_| room) {
                             let n = (len - bytes.len()).min(PAGE as usize);
                             // SAFETY: the entry's frame is this space's own while `self` is borrowed (nothing unmaps it), whole
                             // and readable through the identity map; `n` is at most one page.
                             bytes.extend_from_slice(unsafe { core::slice::from_raw_parts((e & ADDR) as *const u8, n) });
                         }
-                        super::filewait::home_write(pin, off, &bytes, wait.as_deref_mut())
+                        if room { super::filewait::home_write(pin, off, &bytes, wait.as_deref_mut()) } else { Err(Miss::Busy) }
                     }
                 };
                 if let Err(why) = r {
@@ -978,9 +991,6 @@ pub fn mmap(p: &mut LinuxProc, addr: u64, len: u64, prot: u64, flags: u64, fd: u
         return -EINVAL;
     }
     let Some(len) = page_up(len) else { return -ENOMEM };
-    if p.asp.vm.vmas.len() >= VMAS_MOST || !p.asp.vm.grow() {
-        return -ENOMEM;
-    }
     let (r, w, x) = (prot & 1 != 0, prot & 2 != 0, prot & 4 != 0);
     if w && x {
         return -EACCES; // W^X
@@ -1018,14 +1028,17 @@ pub fn mmap(p: &mut LinuxProc, addr: u64, len: u64, prot: u64, flags: u64, fd: u
         if flags & 0x10 == 0 && p.asp.vm.overlaps(addr, end) {
             return -EEXIST;
         }
+        if !p.asp.vm.room(addr, end, 1, true) {
+            return -ENOMEM;
+        }
         if !unmap_range(p, addr, end) {
             return -EIO;
         }
         addr
     } else {
         match p.asp.vm.gap(len, MMAP_BASE, MMAP_LIMIT).or_else(|| p.asp.vm.gap(len, MMAP2_BASE, MMAP2_LIMIT)) {
-            Some(b) => b,
-            None => return -ENOMEM,
+            Some(b) if p.asp.vm.room(b, b, 1, false) => b,
+            _ => return -ENOMEM,
         }
     };
     let r = r || w || x; // x86: write and execute imply read
@@ -1122,7 +1135,7 @@ pub fn munmap(p: &mut LinuxProc, addr: u64, len: u64) -> i64 {
     }
     let Some(len) = page_up(len) else { return -EINVAL };
     let Some(end) = addr.checked_add(len) else { return -EINVAL };
-    if !p.asp.vm.grow() {
+    if !p.asp.vm.room(addr, end, 0, true) {
         return -ENOMEM;
     }
     if unmap_range(p, addr, end.min(CANON_MAX)) { 0 } else { -EIO }
@@ -1130,7 +1143,7 @@ pub fn munmap(p: &mut LinuxProc, addr: u64, len: u64) -> i64 {
 
 /// Is every page of `[lo, hi)` either inside a VMA or resident (the ELF image, the eager stack)?
 fn mapped_all(p: &LinuxProc, lo: u64, hi: u64) -> bool {
-    p.asp.vm.holes(lo, hi).into_iter().all(|(a, b)| p.asp.leaves(a, b).count() as u64 == (b - a) / PAGE)
+    p.asp.vm.holes(lo, hi).all(|(a, b)| p.asp.leaves(a, b).count() as u64 == (b - a) / PAGE)
 }
 
 /// `mprotect(addr, len, prot)` (10).
@@ -1144,7 +1157,7 @@ pub fn mprotect(p: &mut LinuxProc, addr: u64, len: u64, prot: u64) -> i64 {
     if w && x {
         return -EACCES;
     }
-    if end > CANON_MAX || (p.asp.vm.vmas.len() >= VMAS_MOST || !p.asp.vm.grow()) || !mapped_all(p, addr, end) {
+    if end > CANON_MAX || !p.asp.vm.room(addr, end, 0, false) || !mapped_all(p, addr, end) {
         return -ENOMEM;
     }
     let r = r || w || x;
@@ -1171,9 +1184,8 @@ pub fn madvise(p: &mut LinuxProc, addr: u64, len: u64, advice: u64) -> i64 {
         if !p.asp.writeback(addr, end, Some(&mut Wait::new())).is_all() {
             return -EIO;
         }
-        let vmas: Vec<(u64, u64)> = p.asp.vm.over(addr, end).iter().map(|v| (v.start.max(addr), v.end.min(end))).collect();
-        for (a, b) in vmas {
-            drop_pages(&p.asp, a, b);
+        for v in p.asp.vm.over(addr, end) {
+            drop_pages(&p.asp, v.start.max(addr), v.end.min(end));
         }
     }
     0
@@ -1186,7 +1198,7 @@ pub fn msync(p: &mut LinuxProc, addr: u64, len: u64, _flags: u64) -> i64 {
     }
     let Some(len) = page_up(len) else { return -ENOMEM };
     let Some(end) = addr.checked_add(len) else { return -ENOMEM };
-    if !p.asp.vm.holes(addr, end).is_empty() {
+    if p.asp.vm.holes(addr, end).next().is_some() {
         return -ENOMEM;
     }
     if p.asp.writeback(addr, end, Some(&mut Wait::new())).is_all() { 0 } else { -EIO } // LNXZEROPAGE (SR10336): EIO, as Linux: the bytes are not on the disk
@@ -1245,7 +1257,7 @@ pub fn brk(p: &mut LinuxProc, want: u64) -> i64 {
     }
     let Some(end) = page_up(want) else { return p.brk as i64 };
     let cur_end = p.brk_mapped;
-    if !p.asp.vm.grow() || (end > cur_end && (p.asp.vm.overlaps(cur_end, end) || no_room(end - cur_end))) {
+    if !p.asp.vm.room(BRK_BASE.max(end.min(cur_end)), cur_end.max(end), (end > cur_end) as usize, end < cur_end) || (end > cur_end && (p.asp.vm.overlaps(cur_end, end) || no_room(end - cur_end))) {
         return p.brk as i64; // SELFBUILD4: a MAP_FIXED mapping sits where the heap would grow (Linux refuses too)
     }
     if end > cur_end {
