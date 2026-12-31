@@ -1,0 +1,15 @@
+[package]
+name = "budget_core"
+version = "0.1.0"
+edition = "2024"
+license = "LGPL-3.0-or-later"
+description = "BUDGETCORE (SR10636): what one reader of a stranger's file may make, hold and do — the one budget type every reader core asks; no_std, zero deps."
+
+# BUDGETCORE (LEDGER SR10636): `#![no_std]` + `alloc`, `#![forbid(unsafe_code)]`, no dependency. The picture and film cores take a
+# `Budget` from their caller and count against it; the kernel, the ring-3 programs and the host build it here.
+[dependencies]
+
+[features]
+default = []
+# `Budget::for_host`: the host's own figures, from the memory it has. No no_std build turns this on.
+std = []

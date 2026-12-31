@@ -32,6 +32,7 @@ members = [
     "unaos/libs/sys/tls_core",
     "unaos/libs/sys/math_core", # MATHCORE (SR2197): the one float math of the no_std cores, libm 0.2.16's bits with no build script
     "unaos/libs/sys/crypto_core",
+    "unaos/libs/sys/budget_core", # BUDGETCORE (the bench's SR10636; DECJOIN SR2233): what one reader of a stranger's file may make, hold and do; no_std, zero deps; hevc_core and gneiss_pal ask it
     # FONTCORE (SR48): the no_std font core (OpenType/TrueType/CFF, rasterizer, shaper, UAX #14).
     "unaos/libs/text/font_core",
     "unaos/libs/text/edit_core", # EDITCORE (SR73): the no_std text-editing core (piece table, UAX #29 motion, undo) Tabula's buffer of record

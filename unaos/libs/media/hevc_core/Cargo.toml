@@ -10,6 +10,7 @@ description = "HEVCPARSE (SR199): a from-specification H.265 / HEVC bitstream pa
 # reader, its NAL framing (emulation prevention, Annex B, length prefixes) and its output `Frame` are reused, not copied.
 [dependencies]
 h264_core = { path = "../h264_core" }
+budget_core = { path = "../../sys/budget_core" }
 # HEVCLEVELLINE (LEDGER SR368, HEVCSEI-MD5): the second runtime dep — crypto_core's MD5 (no_std, zero dependencies) checks
 # the picture MD5 SEI (`sei::plane_md5`); the conformance walker's output md5 (HEVCCONF-MD5 SR365) uses the same digest.
 crypto_core = { path = "../../sys/crypto_core" }

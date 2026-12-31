@@ -42,6 +42,8 @@ audio_core = { path = "../../unaos/libs/media/audio_core" }
 av1_core = { path = "../../unaos/libs/media/av1_core", optional = true, features = ["std"] }
 # AV1COLOURONE (SR340): Stria's ONE integer YCbCr->RGB kernel (no_std, no alloc, zero deps) — `dsp::video`'s conversion, av1_core's too.
 yuv_core = { path = "../../unaos/libs/media/yuv_core" }
+# BUDGETCORE (SR10636): what a decode here may make, hold and do: `Budget::for_host`, by the machine's free memory.
+budget_core = { path = "../../unaos/libs/sys/budget_core", features = ["std"] }
 # PIXELCORE (SR25): the still-image decoders UnaOS owns (no_std, zero deps) — re-exported as `dsp::image`.
 pixel_core = { path = "../../unaos/libs/media/pixel_core" }
 # INFERCORE (SR57): the local embedder's inference core — safetensors/ONNX readers, the BERT tokenizer
