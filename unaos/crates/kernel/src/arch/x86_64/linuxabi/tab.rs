@@ -7,7 +7,42 @@
 //! heap has nothing the kernel stops. Here the caller is told, and its own caller gets an errno. It is one list: a look is a search by halves, and
 //! who joins or goes moves the rest along, 16 bytes each, some microseconds at a thousand.
 
+use alloc::string::String;
+use alloc::sync::Arc;
 use alloc::vec::Vec;
+
+/// A copy of `v`; `None`: the heap has nothing. A `T` asks for nothing when it is copied: a number, an `Arc`.
+#[must_use]
+pub fn copied<T: Clone>(v: &[T]) -> Option<Vec<T>> {
+    let mut c = Vec::new();
+    c.try_reserve_exact(v.len()).ok()?;
+    c.extend_from_slice(v);
+    Some(c)
+}
+
+/// The same of a text.
+#[must_use]
+pub fn copied_str(s: &str) -> Option<String> {
+    let mut c = String::new();
+    c.try_reserve_exact(s.len()).ok()?;
+    c.push_str(s);
+    Some(c)
+}
+
+/// A place for a `T` that is to come: taken while a caller can still be refused. An `Arc` that is refused drops what was to go in.
+pub struct Place<T>(Arc<core::mem::MaybeUninit<T>>);
+
+impl<T> Place<T> {
+    pub fn take() -> Option<Self> {
+        Arc::try_new_uninit().ok().map(Place)
+    }
+
+    pub fn fill(mut self, v: T) -> Arc<T> {
+        Arc::get_mut(&mut self.0).expect("a place has one owner").write(v);
+        // SAFETY: written in the line before.
+        unsafe { self.0.assume_init() }
+    }
+}
 
 pub struct Tab<K, V>(Vec<(K, V)>);
 

@@ -56,14 +56,23 @@ pub fn fs_tab_clear(k: u64) { FS.lock().unwrap().remove(&k); }
 static FS: std::sync::Mutex<std::collections::BTreeMap<u64, u64>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
 pub fn push_fork_regs(_: u64, _: &[u64]) -> bool { true }
 pub fn forget_regs(_: u64) {}
-pub fn forget_address(k: u64) { fs_tab_clear(k) }
+pub fn forget_address(k: u64) { fs_tab_clear(k); fpu::release_slot(k) }
 
 /// The callee-saved registers and the arguments of a call: a test's frame is 64 words, `ktop` past the last.
 const ARGS: [u64; 6] = [88, 96, 104, 112, 120, 128];
 pub fn frame_args(ktop: u64) -> [u64; 6] { ARGS.map(|o| unsafe { *((ktop - o) as *const u64) }) }
 pub fn set_frame_args(ktop: u64, v: [u64; 6]) { ARGS.iter().zip(v).for_each(|(o, x)| unsafe { *((ktop - o) as *mut u64) = x }) }
 
-pub mod fpu { pub fn exec_reset(_: u64) {} pub fn save_live(_: &mut [u8; 512]) -> bool { false } pub fn restore_live(_: &[u8; 512]) -> bool { false } pub fn release_slot(_: u64) {} pub fn hwcap() -> u64 { 0 } pub fn fork_into(_: u64) -> bool { true } }
+pub mod fpu { pub fn exec_reset(_: u64) {} pub fn save_live(_: &mut [u8; 512]) -> bool { false } pub fn restore_live(_: &[u8; 512]) -> bool { false } pub fn release_slot(k: u64) { HELD.lock().unwrap().retain(|h| *h != k) } pub fn hwcap() -> u64 { 0 } 
+    /// Whose x87/SSE state there is.
+    pub static HELD: std::sync::Mutex<Vec<u64>> = std::sync::Mutex::new(Vec::new());
+    pub fn fork_into(k: u64) -> bool {
+        let n = crate::LEFT.swap(usize::MAX, core::sync::atomic::Ordering::SeqCst); // what stands in here is not what is tried
+        HELD.lock().unwrap().push(k);
+        crate::LEFT.store(n, core::sync::atomic::Ordering::SeqCst);
+        true
+    }
+}
 pub mod remap {
     use super::proc::ProcInfo;
     pub fn forget_key(_: u64) {} pub fn forget_pid(_: u32) {} pub fn forget_all() {} pub fn fork_copy(_: &ProcInfo, _: u32, _: u64) -> bool { true }

@@ -6,7 +6,7 @@
 //! The table of Linux processes: a process's record, who is running, and what an ended one gives back. Moved whole out of `proc.rs`
 //! (LEDGER SR10930) so that the host tests of `crates/linuxmem-host` compile this text itself. Lock order: `proc.rs`'s head note.
 
-use super::{who::{Who, MOST}, AddrSpace, LinuxProc, CANON_MAX};
+use super::{tab::{copied, copied_str, Place}, who::{Who, MOST}, AddrSpace, LinuxProc, CANON_MAX};
 use crate::arch::sched::KillSwitch;
 use alloc::boxed::Box;
 use alloc::string::String;
@@ -711,6 +711,8 @@ pub fn end_run() {
     super::oom::forget();
 }
 
+/// The record of a program that is to be, with `asp` for its memory. `Err`: the heap has nothing, and the space comes back to the caller, who has to
+/// give its frames back: nothing does that by itself (SR11150).
 pub fn make_info(
     pid: u32,
     ppid: u32,
@@ -718,11 +720,17 @@ pub fn make_info(
     asp: AddrSpace,
     kill: Arc<KillSwitch>,
     lp_fill: impl FnOnce(AddrSpace) -> LinuxProc,
-) -> Arc<ProcInfo> {
+) -> Result<Arc<ProcInfo>, AddrSpace> {
     let pml4 = asp.pml4;
     let books = asp.books.clone();
     let lp = lp_fill(asp);
-    Arc::new(ProcInfo {
+    let (Some(whole), Some(own), Some(owner), Some(tasks)) = (Place::take(), Place::take(), copied_str(&lp.principal), copied(&[kill.clone()])) else {
+        return Err(lp.asp);
+    };
+    let name = super::memcard::Name::of(&lp.exe);
+    let lp = crate::sync::Mutex::new(lp);
+    lp.called(&"one program's own");
+    Ok(whole.fill(ProcInfo {
         pid,
         born: BORN.fetch_add(1, Ordering::Relaxed),
         pml4,
@@ -741,23 +749,19 @@ pub fn make_info(
         orphan: AtomicBool::new(false),
         freed: AtomicBool::new(false),
         swept: AtomicBool::new(false),
-        tasks: crate::sync::Mutex::new(alloc::vec![kill.clone()]),
+        tasks: crate::sync::Mutex::new(tasks),
         ending: AtomicU64::new(0),
         kill,
-        owner: lp.principal.clone(),
+        owner,
         wait_t0: AtomicU64::new(0),
         call: InCall::new(),
         next: crate::sync::Mutex::new(None),
         loans: super::loan::Loans::new(),
-        name: crate::sync::Mutex::new(super::memcard::Name::of(&lp.exe)),
+        name: crate::sync::Mutex::new(name),
         books,
         oom: AtomicU64::new(0),
-        lp: {
-            let lp = crate::sync::Mutex::new(lp);
-            lp.called(&"one program's own");
-            Arc::new(lp)
-        },
-    })
+        lp: own.fill(lp),
+    }))
 }
 
 /// [`gc`] for a call that waits, at each of its turns: it looks at every program, some 35 us at a thousand of them, and a thousand may wait. So

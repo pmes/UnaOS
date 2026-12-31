@@ -62,6 +62,15 @@ static OUT: AtomicUsize = AtomicUsize::new(0);
 pub static DRY: AtomicBool = AtomicBool::new(false);
 /// Allocations of more than this many bytes are refused.
 pub static MOST: AtomicUsize = AtomicUsize::new(usize::MAX);
+/// Allocations of exactly this many bytes are refused ([`without`]).
+pub static SIZE: AtomicUsize = AtomicUsize::new(usize::MAX);
+/// `f` with a heap that has no place for an `Arc<T>` (`arc`) or a `Box<T>`, and for all else.
+pub fn without<T, R>(arc: bool, f: impl FnOnce() -> R) -> R {
+    SIZE.store(size_of::<T>() + if arc { 16 } else { 0 }, SeqCst);
+    let r = f();
+    SIZE.store(usize::MAX, SeqCst);
+    r
+}
 /// So many allocations are answered still, then none ([`after`]).
 pub static LEFT: AtomicUsize = AtomicUsize::new(usize::MAX);
 /// `f` with a heap that answers `n` allocations and no more.
@@ -74,7 +83,7 @@ pub fn after<R>(n: usize, f: impl FnOnce() -> R) -> R {
 // SAFETY: the system's allocator, with a count beside it.
 unsafe impl GlobalAlloc for Heap {
     unsafe fn alloc(&self, l: Layout) -> *mut u8 {
-        if DRY.load(Relaxed) || l.size() > MOST.load(Relaxed) { return core::ptr::null_mut() }
+        if DRY.load(Relaxed) || l.size() > MOST.load(Relaxed) || l.size() == SIZE.load(Relaxed) { return core::ptr::null_mut() }
         if LEFT.load(Relaxed) != usize::MAX && LEFT.fetch_update(SeqCst, SeqCst, |n| n.checked_sub(1)).is_err() { return core::ptr::null_mut() }
         OUT.fetch_add(l.size(), Relaxed);
         unsafe { System.alloc(l) }

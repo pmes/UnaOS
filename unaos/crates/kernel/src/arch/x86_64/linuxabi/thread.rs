@@ -22,7 +22,7 @@
 //! `-ETIMEDOUT` past the deadline (`arch::ms`, the clock `clock_gettime` reports).
 
 use super::proc::{self, ProcInfo};
-use super::{fd, slots::Slots, sys, vm, LinuxProc, TASK_NAME};
+use super::{fd, slots::Slots, sys, tab::Place, vm, LinuxProc, TASK_NAME};
 use crate::arch::sched::KillSwitch;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -556,12 +556,17 @@ pub fn exec_kill_others(info: &ProcInfo) -> bool {
     alone
 }
 
+/// The place that [`becomes_first`] fills: `Some(None)` when the caller is the first already; `None` = the heap has nothing.
+pub(super) fn place_for_first(info: &ProcInfo) -> Option<Option<Place<Thr>>> {
+    if cur(info).is_none_or(|m| m.leader) { Some(None) } else { Place::take().map(Some) }
+}
+
 /// `execve` is through: the thread that called it is the program's first from now on, with the program's number and its key, and what it has alone
-/// comes with it (SR11122). All others have ended.
-pub(super) fn becomes_first(info: &ProcInfo) {
-    let Some(me) = cur(info).filter(|m| !m.leader) else { return };
+/// comes with it (SR11122). All others have ended. `place` is from [`place_for_first`], which the same task has asked: nothing here is refused.
+pub(super) fn becomes_first(info: &ProcInfo, place: Option<Place<Thr>>) {
+    let (Some(me), Some(place)) = (cur(info).filter(|m| !m.leader), place) else { return };
     release_key(&me);
-    let t = Arc::new(Thr {
+    let t = place.fill(Thr {
         pid: info.pid,
         tid: info.pid,
         leader: true,

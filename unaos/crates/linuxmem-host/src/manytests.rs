@@ -166,7 +166,7 @@ tests! {
             let i = proc::make_info(proc::new_pid(), shell.pid, 1, AddrSpace::new().unwrap(), Arc::new(sched::KillSwitch::new()), |asp| LinuxProc {
                 asp, brk: BRK_BASE, brk_mapped: BRK_BASE, mmap_next: MMAP_BASE, fds: vec![], fs_base: 0, cwd: "/".into(), umask: 0,
                 sleep_until: None, exe: "job".into(), principal: "a".into(), exe_obj: None,
-            });
+            }).ok().unwrap();
             let n = proc::snapshot().len();
             for left in 0.. {
                 let joined = after(left, || proc::register(&i, Some(&shell)));

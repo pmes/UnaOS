@@ -139,13 +139,11 @@ impl Vm {
 
     /// The same list for a fork's child; `None` = no memory for it.
     pub fn copy(&self) -> Option<Vm> {
-        let mut vmas = Vec::new();
         if !heap_has(self.vmas.len() * core::mem::size_of::<Vma>()) {
             return None;
         }
-        vmas.try_reserve_exact(self.vmas.len()).ok()?;
-        vmas.extend(self.vmas.iter().cloned());
-        Some(Vm { vmas, refused: self.refused.clone(), disk: self.disk.clone(), who: self.who.clone() })
+        let (vmas, who) = (super::tab::copied(&self.vmas)?, super::tab::copied_str(&self.who)?);
+        Some(Vm { vmas, refused: self.refused.clone(), disk: self.disk.clone(), who })
     }
 
     /// The entries that have a page in `[lo, hi)`.

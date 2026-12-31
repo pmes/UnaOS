@@ -55,8 +55,10 @@ pub fn sleep_ticks(_: u64) {}
 static NEXT: AtomicU64 = AtomicU64::new(100);
 /// The task made last.
 pub static SPAWNED: std::sync::Mutex<Option<(u64, u64, Arc<KillSwitch>)>> = std::sync::Mutex::new(None);
+/// Set: what the maker does after the start of the task finds the heap as it was before.
+pub static DRY_AFTER: AtomicBool = AtomicBool::new(false);
 pub fn spawn_user_preemptible(_: &'static str, _: u64, _: u64, _: usize, cr3: u64, kill: Arc<KillSwitch>) -> u64 {
-    crate::LEFT.store(usize::MAX, SeqCst); // the kernel's own takes a stack here, and has no way to say no
+    if !DRY_AFTER.load(SeqCst) { crate::LEFT.store(usize::MAX, SeqCst) } // the kernel's own takes a stack here, and has no way to say no
     let id = NEXT.fetch_add(1, SeqCst);
     *SPAWNED.lock().unwrap() = Some((id, cr3, kill));
     id

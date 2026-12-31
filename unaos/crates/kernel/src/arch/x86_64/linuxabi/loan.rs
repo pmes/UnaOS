@@ -91,11 +91,22 @@ impl ProcInfo {
     }
 
     /// `self`, just made and in no table yet, runs in the memory `of` when that is given, and holds its maker until [`give_loan_back`](Self::give_loan_back).
-    pub(super) fn borrows(&self, of: Option<Arc<ProcInfo>>) {
+    /// `false`: the heap has nothing, and there is no loan.
+    #[must_use]
+    pub(super) fn borrows(&self, of: Option<Arc<ProcInfo>>) -> bool {
+        let Ok(over) = Arc::try_new(AtomicBool::new(false)) else { return false };
         if let Some(o) = &of {
             o.loans.lent.fetch_add(1, Ordering::AcqRel);
         }
-        masked(|| *self.loans.has.lock() = Some(Loan { of, over: Arc::new(AtomicBool::new(false)) }));
+        masked(|| *self.loans.has.lock() = Some(Loan { of, over }));
+        true
+    }
+
+    /// Room for one more that waits, before the child is there: then [`waits_for`](Self::waits_for) asks the heap for nothing. Both are under
+    /// this process's lock, so nobody else takes the place (SR11150).
+    #[must_use]
+    pub(super) fn may_wait(&self) -> bool {
+        masked(|| self.loans.held.lock().try_reserve(1).is_ok())
     }
 
     /// The calling task of this process waits for `child` from now on ([`held`](Self::held)).

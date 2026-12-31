@@ -187,11 +187,12 @@ impl AddrSpace {
             return None;
         }
         let number = holders::join()?;
-        let Some(pml4) = vm::frame() else {
+        let books = Arc::try_new(Books { tables: AtomicUsize::new(1), number, ..Books::default() }); // SR11150
+        let Some((books, pml4)) = books.ok().and_then(|b| Some((b, vm::frame()?))) else {
             holders::leave(number);
             return None;
         };
-        let a = AddrSpace { pml4, books: Arc::new(Books { tables: AtomicUsize::new(1), number, ..Books::default() }), vm: vm::Vm::default() };
+        let a = AddrSpace { pml4, books, vm: vm::Vm::default() };
         for i in 0..512 {
             a.kernels(i);
         }
@@ -204,8 +205,9 @@ impl AddrSpace {
 
     /// An empty one that leads to the memory of `self`, for a child that runs in it; `None` = no memory for it.
     pub(super) fn lent(&self) -> Option<Self> {
+        let who = super::tab::copied_str(&self.vm.who)?;
         let mut a = Self::new()?;
-        a.vm.who = self.vm.who.clone();
+        a.vm.who = who;
         a.share_with(self);
         Some(a)
     }

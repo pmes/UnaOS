@@ -7,7 +7,7 @@
 //! (gc and wait4 snapshot the `Arc`s first). Everything wait4/kill/getppid need lives in [`ProcInfo`]'s atomics, so no
 //! process ever locks another's `lp` except gc freeing a settled zombie.
 
-use super::{sys, LinuxProc, CANON_MAX, TASK_NAME};
+use super::{sys, tab::{copied, copied_str}, LinuxProc, CANON_MAX, TASK_NAME};
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -54,6 +54,15 @@ pub fn fork(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, child_sp: u64, h
     if info.is_ending() || waits_for_none(info) {
         return -EAGAIN;
     }
+    // What the heap may refuse, before there is anything to take back (SR11150).
+    let (Ok(kill), Some(fds), Some(cwd), Some(exe), Some(principal)) =
+        (Arc::try_new(crate::arch::sched::KillSwitch::new()), copied(&p.fds), copied_str(&p.cwd), copied_str(&p.exe), copied_str(&p.principal)) // PATHAUTH3 R1a: the child acts as its parent's captured principal
+    else {
+        return -ENOMEM;
+    };
+    if how & CLONE_VFORK != 0 && !info.may_wait() {
+        return -ENOMEM;
+    }
     // SELFBUILD4: copy-on-write — the child SHARES the parent's frames (cow.rs), so the 64 MiB eager bound is gone.
     let Some(mut casp) = (if how & CLONE_VM != 0 { p.asp.lent() } else { p.asp.fork_cow() }) else { return -ENOMEM };
     if !super::fpu::fork_into(casp.pml4) {
@@ -73,13 +82,9 @@ pub fn fork(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, child_sp: u64, h
     let a6 = super::frame_args(ktop); // SELFBUILDMETAL (B367): a fork child returns with the parent's rdi rsi rdx r10 r8 r9 too, as on Linux
     let regs = [regs[0], regs[1], regs[2], regs[3], regs[4], regs[5], a6[0], a6[1], a6[2], a6[3], a6[4], a6[5]];
     let pid = new_pid();
-    let kill = Arc::new(crate::arch::sched::KillSwitch::new());
-    let fds = p.fds.clone();
-    let (brk, brk_mapped, mmap_next, fs_base, cwd, umask) = (p.brk, p.brk_mapped, p.mmap_next, p.fs_base, p.cwd.clone(), p.umask);
+    let (brk, brk_mapped, mmap_next, fs_base, umask) = (p.brk, p.brk_mapped, p.mmap_next, p.fs_base, p.umask);
     let fs_base = super::fs_tab_get(super::thread::key_for(info.pml4)).unwrap_or(fs_base); // SELFBUILD2: the calling thread's FS
-    let exe = p.exe.clone();
-    let principal = p.principal.clone(); // PATHAUTH3 R1a: the child acts as its parent's captured principal
-    let cinfo = make_info(pid, info.pid, info.pgid.load(Ordering::Acquire), casp, kill.clone(), |asp| LinuxProc {
+    let made = make_info(pid, info.pid, info.pgid.load(Ordering::Acquire), casp, kill.clone(), |asp| LinuxProc {
         asp,
         brk,
         brk_mapped,
@@ -93,11 +98,17 @@ pub fn fork(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, child_sp: u64, h
         principal,
         exe_obj: p.exe_obj.clone(), // PATHAUTH3 R2.4: the child runs the same image object
     });
-    if how & VFORK != 0 {
-        cinfo.borrows((how & CLONE_VM != 0).then(|| info.lender().unwrap_or_else(|| info.clone())));
-    }
+    let cinfo = match made {
+        Ok(c) => c,
+        Err(mut asp) => {
+            super::fpu::release_slot(asp.pml4);
+            asp.free_frames();
+            return -ENOMEM;
+        }
+    };
     let pml4 = cinfo.pml4;
-    let kept = super::ldso::fork_copy(info.pml4, pml4) // SELFBUILD6: the child inherits the loader's tables (same objects, COW)
+    let kept = (how & VFORK == 0 || cinfo.borrows((how & CLONE_VM != 0).then(|| info.lender().unwrap_or_else(|| info.clone()))))
+        && super::ldso::fork_copy(info.pml4, pml4) // SELFBUILD6: the child inherits the loader's tables (same objects, COW)
         && super::fs_tab_set(pml4, fs_base)
         && super::push_fork_regs(pml4, &regs)
         && super::signal::fork_copy(info, pid) // SELFBUILD2: handlers + mask inherited
@@ -238,7 +249,9 @@ pub fn execve(p: &mut LinuxProc, info: &Arc<ProcInfo>, path_va: u64, argv_va: u6
         return -EAGAIN;
     }
     let task = crate::arch::sched::current_id().unwrap_or(0);
-    let new = alloc::boxed::Box::new(super::replace::New { task, asked: 0, said: 0, full, args, envs, pin, img });
+    // Past this there is no way back: what the second part needs is had now, or the old program is told (SR11150).
+    let Some(first) = super::thread::place_for_first(info) else { return -ENOMEM };
+    let Ok(new) = alloc::boxed::Box::try_new(super::replace::New { task, asked: 0, said: 0, full, args, envs, pin, img, first }) else { return -ENOMEM };
     info.next(|n| *n = Some(new));
     0
 }

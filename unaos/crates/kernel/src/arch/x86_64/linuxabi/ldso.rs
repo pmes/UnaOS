@@ -290,7 +290,7 @@ pub fn load(asp: &mut AddrSpace, main: &crate::fs::openobj::ObjRef, who: &str) -
 
 /// A fork child inherits its parent's loader (same objects at the same addresses, copy-on-write). `false`: the heap has no place for it.
 pub fn fork_copy(parent: u64, child: u64) -> bool {
-    loaders(|m| m.get(parent).cloned()).is_none_or(|l| loaders(|m| m.put(child, l)))
+    loaders(|m| m.get(parent).map(|l| l.try_clone())).is_none_or(|l| l.is_some_and(|l| loaders(|m| m.put(child, l))))
 }
 
 /// The address space is gone (session end) or re-imaged statically (execve): drop its loader.

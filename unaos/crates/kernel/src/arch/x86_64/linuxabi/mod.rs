@@ -440,7 +440,7 @@ fn run_inner(path: &str, argv: &[&str], deadline_ms: u64, interactive: bool, out
         return Err(String::from(CLOSED));
     }
     // PATHAUTH3 R1a (SR10269): captured here, once; every door of the session's processes acts as it
-    let Some(mut asp) = fd::out_room().then(AddrSpace::new).flatten() else { return Err(String::from("not enough memory to start a program (-ENOMEM)")) };
+    let Some(mut asp) = fd::out_room().then(AddrSpace::new).flatten() else { return Err(String::from(NO_ROOM)) };
     asp.vm.who = principal.clone();
     // PATHAUTH3 R2.4 (SR10269): bind the image object as the captured principal before anything is built from it.
     let pin = match exec::bind(&dynfull, &principal) {
@@ -511,11 +511,15 @@ fn run_inner(path: &str, argv: &[&str], deadline_ms: u64, interactive: bool, out
     ENOSYS_LIST.lock().clear();
     proc::reset_session();
     fd::out_clear();
-    let kill = Arc::new(crate::arch::sched::KillSwitch::new());
+    let Ok(kill) = Arc::try_new(crate::arch::sched::KillSwitch::new()) else {
+        ldso::forget(asp.pml4);
+        asp.free_frames();
+        return Err(String::from(NO_ROOM));
+    };
     let pid = proc::new_pid();
     proc::ROOT_PID.store(pid, Ordering::Release);
     let cwd = crate::shell::cwd_now();
-    let root = proc::make_info(pid, 0, pid, asp, kill.clone(), |asp| LinuxProc {
+    let made = proc::make_info(pid, 0, pid, asp, kill.clone(), |asp| LinuxProc {
         asp,
         brk: BRK_BASE,
         brk_mapped: BRK_BASE,
@@ -529,6 +533,14 @@ fn run_inner(path: &str, argv: &[&str], deadline_ms: u64, interactive: bool, out
         principal: principal.clone(),
         exe_obj: Some(pin.clone()),
     });
+    let root = match made {
+        Ok(r) => r,
+        Err(mut asp) => {
+            ldso::forget(asp.pml4);
+            asp.free_frames();
+            return Err(String::from(NO_ROOM));
+        }
+    };
     let pml4 = root.pml4;
     fpu::first(pml4); // without a place it ends at its first SSE instruction
     let joined = proc::register(&root, None);
@@ -991,6 +1003,7 @@ pub fn principal_ended(principal: &str) -> bool {
     x86_64::instructions::interrupts::without_interrupts(|| ENDED.lock().iter().any(|e| e.0 == principal))
 }
 
+const NO_ROOM: &str = "not enough memory to start a program (-ENOMEM)";
 const CLOSED: &str = "the session is ending";
 
 /// F62 (SR10514): may no program of `principal` start? Its Log Out runs, or is over and the session now is not its own.

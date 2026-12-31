@@ -30,6 +30,8 @@ pub struct New {
     pub(super) pin: crate::fs::openobj::ObjRef,
     /// `None`: a program for the loader.
     pub(super) img: Option<super::exec::Image>,
+    /// For its record as the program's first thread, when it is another (SR11150).
+    pub(super) first: Option<super::tab::Place<super::thread::Thr>>,
 }
 
 /// One pass of a system call, under the process's lock. What the call loop asks instead of `sys::handle`.
@@ -87,7 +89,7 @@ fn replace(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64) -> i64 {
         return sys::RETRY;
     }
     let Some(new) = info.next(|n| n.take()) else { return -EAGAIN };
-    let New { asked, full, args, envs, pin, img, .. } = *new;
+    let New { asked, full, args, envs, pin, img, first, .. } = *new;
     if asked != 0 {
         // They may have changed a page of a mapped file since the first part wrote them home. Nobody is left to tell but the person.
         p.asp.writeback(0, CANON_MAX, Some(&mut crate::fs::diskwait::Wait::new())).tell(&p.principal);
@@ -116,7 +118,7 @@ fn replace(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64) -> i64 {
     super::memcard::rename(info, &full);
     p.exe_obj = Some(pin); // PATHAUTH3 R2.4 (SR10269): what `/proc/self/exe` executes
     super::signal::exec_reset(info); // caught signals back to SIG_DFL
-    super::thread::becomes_first(info); // SR11122: whoever called it
+    super::thread::becomes_first(info, first); // SR11122: whoever called it
     super::fs_tab_clear(info.pml4);
     super::fpu::exec_reset(info.pml4); // LINUXABI3: the new image starts from the Linux initial x87/SSE state
     for s in p.fds.iter_mut() {

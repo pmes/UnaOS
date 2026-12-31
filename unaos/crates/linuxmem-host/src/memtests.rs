@@ -99,7 +99,7 @@ fn mk(name: &str, ppid: u32, asp: AddrSpace, parent: Option<&ProcInfo>) -> Optio
     let i = proc::make_info(proc::new_pid(), ppid, 1, asp, Arc::new(sched::KillSwitch::new()), |asp| LinuxProc {
         asp, brk: BRK_BASE, brk_mapped: BRK_BASE, mmap_next: MMAP_BASE, fds: vec![], fs_base: 0, cwd: "/".into(), umask: 0,
         sleep_until: None, exe: name.into(), principal: "a".into(), exe_obj: None,
-    });
+    }).ok()?;
     if proc::register(&i, parent) { return Some(i) }
     i.give_back(&mut i.lp.lock());
     None
@@ -178,6 +178,8 @@ mod proctests;
 mod vforktests;
 #[path = "manytests.rs"]
 mod manytests;
+#[path = "refusetests.rs"]
+mod refusetests;
 #[path = "looptests.rs"]
 mod looptests;
 
