@@ -213,51 +213,142 @@ fn a_reference_that_is_not_there_is_a_lost_one() {
     assert_eq!((d.take_generated_refs(), d.lost_pictures()), (vec![0], 0));
 }
 
-/// SR10879: a sample with no slice in it is a lost picture, whatever else it is, on both roads into the decoder. Nothing before it is a reference
-/// behind it, for it may have been an IDR picture.
+/// The unit `u` under another type.
+fn type_of(mut u: Vec<u8>, ty: u8) -> Vec<u8> {
+    let at = u.windows(3).position(|w| w == [0, 0, 1]).unwrap() + 3;
+    u[at] = ty << 1;
+    u
+}
+
+/// The film through one of the two roads into the decoder, the sample at `at` being `odd` (its form with lengths, and with start codes): which calls
+/// failed, what was shown, and how many pictures were lost.
+fn over(odd: &(&str, Vec<u8>, Vec<u8>), at: i64, by_length: bool) -> (Vec<i64>, Vec<(i64, u8)>, u64) {
+    let mut d = decoder(0);
+    d.end_access_unit(); // the parameter sets
+    d.reset();
+    let (before, mut failed, mut shown) = (d.lost_pictures(), Vec::new(), Vec::new());
+    for (tag, data) in &film(3) {
+        d.set_tag(*tag);
+        let r = if by_length {
+            d.decode_sample(&if *tag == at { odd.1.clone() } else { sample(data) })
+        } else {
+            let r = d.decode_annexb(if *tag == at { &odd.2 } else { data });
+            d.end_access_unit();
+            r.and(d.take_lost().map_or(Ok(()), Err))
+        };
+        if r.is_err() {
+            failed.push(*tag);
+        }
+        shown.extend(d.take_frames().iter().map(|f| (f.tag, f.planes[0][0])));
+    }
+    (failed, shown, d.lost_pictures() - before)
+}
+
+/// SR10879: a sample that has bytes, no slice, and anything in it that is not a well-formed unit of another kind, is a lost picture, on both roads into
+/// the decoder. Nothing before it is a reference behind it, for it may have been an IDR picture.
 #[test]
 fn a_sample_without_a_picture_is_a_lost_one() {
-    let type_of = |mut u: Vec<u8>, ty: u8| {
-        let at = u.windows(3).position(|w| w == [0, 0, 1]).unwrap() + 3;
-        u[at] = ty << 1;
-        u
-    };
-    // (what, prefixed, Annex B)
+    let two = |a: &[u8], b: &[u8]| [a, b].concat();
+    let slice = || inter(1, 3, &[-1], &[], 4);
+    let garbage: Vec<u8> = (0..300u32).map(|k| (k * 167 + 91) as u8 | 1).collect();
+    let mut wrong = nal(39, &[0x80]);
+    wrong[4] |= 0x80; // forbidden_zero_bit
     let bad: Vec<(&str, Vec<u8>, Vec<u8>)> = vec![
-        ("nothing", vec![], vec![]),
         ("zeros", vec![0; 512], vec![0; 512]),
         ("zeros, not a whole number of lengths", vec![0; 511], vec![0; 511]),
-        ("parameter sets alone", sample(&sets(0)), sets(0)),
-        ("a slice under a reserved type", sample(&type_of(inter(1, 3, &[-1], &[], 4), 12)), type_of(inter(1, 3, &[-1], &[], 4), 12)),
-        ("a supplement alone", sample(&nal(39, &[0x80])), nal(39, &[0x80])),
+        ("garbage", garbage.clone(), garbage.clone()),
+        ("garbage as one unit", two(&300u32.to_be_bytes(), &garbage), two(&[0, 0, 1], &garbage)),
+        ("a slice under a reserved type", sample(&type_of(slice(), 12)), type_of(slice(), 12)),
+        ("a unit of a type nobody knows", sample(&nal(41, &[0x80])), nal(41, &[0x80])),
+        ("a unit of one byte", vec![0, 0, 0, 1, 0x4e], vec![0, 0, 1, 0x4e]),
+        ("forbidden_zero_bit", sample(&wrong), wrong.clone()),
+        ("parameter sets and a slice whose header fails", two(&sample(&sets(0)), &sample(&nal(1, &[0xff; 2]))), two(&sets(0), &nal(1, &[0xff; 2]))),
+        ("a parameter set that fails", sample(&nal(33, &[0xff; 2])), nal(33, &[0xff; 2])),
+        ("parameter sets, then zeros where the picture was", two(&sample(&sets(0)), &[0; 512]), two(&sets(0), &nal(41, &[0x80]))),
+        ("garbage before a supplement", two(&sample(&nal(41, &[0x80])), &sample(&nal(39, &[0x80]))), two(&[7; 40], &nal(39, &[0x80]))),
     ];
-    for (what, prefixed, annexb) in &bad {
+    for b in &bad {
         for at in [0, 10, 13, 29] {
             let end = at / 10 * 10 + 10;
             for by_length in [true, false] {
-                let mut d = decoder(0);
-                d.end_access_unit(); // the parameter sets
-                d.reset();
-                let before = d.lost_pictures();
-                let mut shown = Vec::new();
-                for (tag, data) in &film(3) {
-                    d.set_tag(*tag);
-                    let r = match (by_length, *tag == at) {
-                        (true, true) => d.decode_sample(prefixed),
-                        (true, false) => d.decode_sample(&sample(data)),
-                        (false, bad) => {
-                            let r = d.decode_annexb(if bad { annexb } else { data });
-                            d.end_access_unit();
-                            r.and(d.take_lost().map_or(Ok(()), Err))
-                        }
-                    };
-                    assert_eq!(r.is_err(), (at..end).contains(tag), "{what} at {at}, by length {by_length}: {tag}");
-                    shown.extend(d.take_frames().iter().map(|f| (f.tag, f.planes[0][0])));
-                }
-                assert_eq!(shown, whole((0..at).chain(end..30)), "{what} at {at}, by length {by_length}");
-                assert_eq!(d.lost_pictures() - before, (end - at) as u64, "{what} at {at}, by length {by_length}");
+                assert_eq!(over(b, at, by_length), ((at..end).collect(), whole((0..at).chain(end..30)), (end - at) as u64), "{} at {at}, by length {by_length}", b.0);
             }
         }
+    }
+}
+
+/// SR10967: a sample of nothing but well-formed units that are no picture's, or of no bytes at all, is no loss: it shows nothing and says nothing, and
+/// the next picture still finds its reference. Where a picture is truly missing there, what needs it says so.
+#[test]
+fn a_sample_that_is_rightly_no_picture_costs_nothing() {
+    let units = |u: &[Vec<u8>]| (sample(&u.concat()), u.concat());
+    let sei = |ty| nal(ty, &[0x80]);
+    let other_layer = |mut u: Vec<u8>| {
+        u[5] |= 1 << 3;
+        u
+    };
+    let good = [
+        ("nothing", (vec![], vec![])),
+        ("parameter sets", units(&[sets(0)])),
+        ("a supplement", units(&[sei(39)])),
+        ("a supplement of the picture before", units(&[sei(40)])),
+        ("a delimiter", units(&[nal(35, &[0x50])])),
+        ("filler", units(&[nal(38, &[0xff, 0xff, 0x80])])),
+        ("all of them", units(&[nal(35, &[0x50]), sets(0), sei(39), nal(38, &[0xff, 0x80]), sei(40)])),
+        ("a supplement of another layer", units(&[other_layer(sei(39))])),
+    ];
+    for (what, (lengths, codes)) in good {
+        for by_length in [true, false] {
+            // a sample of its own between pictures, for the film's own ones have none to spare
+            let mut d = decoder(0);
+            d.end_access_unit();
+            let mut shown = Vec::new();
+            let mut feed = |d: &mut Decoder, lengths: &[u8], codes: &[u8]| {
+                let r = if by_length {
+                    d.decode_sample(lengths)
+                } else {
+                    let r = d.decode_annexb(codes);
+                    d.end_access_unit();
+                    r.and(d.take_lost().map_or(Ok(()), Err))
+                };
+                shown.extend(d.take_frames().iter().map(|f| (f.tag, f.planes[0][0])));
+                r
+            };
+            for (tag, data) in &film(3) {
+                d.set_tag(-1);
+                assert_eq!(feed(&mut d, &lengths, &codes), Ok(()), "{what} before {tag}, by length {by_length}");
+                d.set_tag(*tag);
+                assert_eq!(feed(&mut d, &sample(data), data), Ok(()), "{tag} behind {what}, by length {by_length}");
+            }
+            assert_eq!((shown, d.lost_pictures()), (whole(0..30), 0), "{what}, by length {by_length}");
+            // in the place of picture 13: it is missing, and 14 to 19 with it
+            assert_eq!(over(&(what, lengths.clone(), codes.clone()), 13, by_length), ((14..20).collect(), whole((0..13).chain(20..30)), 6), "{what} for 13");
+        }
+    }
+    // an end of the sequence: what comes behind it begins anew
+    let mut d = decoder(0);
+    let f = [intra(19, 0, 50, 4), nal(36, &[]), intra(19, 0, 70, 4), nal(37, &[])];
+    f.iter().for_each(|s| assert_eq!(d.decode_sample(&sample(s)), Ok(())));
+    assert_eq!((d.take_frames().len(), d.lost_pictures()), (2, 0));
+    // more such samples than the bound on lost pictures: the film goes on
+    for _ in 0..hevc_core::LOST_RUN + 9 {
+        assert_eq!(d.decode_sample(&[]), Ok(()));
+    }
+    assert_eq!((d.goes_on(), d.lost_pictures()), (true, 0));
+}
+
+/// SR10967: a chunk without units, behind one that has a slice, does not make that one's picture a lost one.
+#[test]
+fn an_empty_chunk_behind_a_slice_costs_nothing() {
+    for chunk in [&[][..], &[0; 9], &[7; 9]] {
+        let mut d = decoder(0);
+        d.decode_annexb(&intra(19, 0, 50, 4)).unwrap();
+        d.decode_annexb(chunk).unwrap();
+        d.end_access_unit();
+        assert_eq!((d.take_lost(), d.lost_pictures(), d.take_frames().len()), (None, 0, 1));
+        d.decode_annexb(&inter(1, 1, &[-1], &[], 4)).unwrap();
+        d.end_access_unit();
+        assert_eq!((d.take_lost(), d.take_frames().len()), (None, 1));
     }
 }
 
@@ -267,7 +358,7 @@ fn an_old_picture_does_not_answer_for_a_lost_one() {
     let mut f = vec![(0, intra(19, 0, 50, 4))];
     f.extend((1..300).map(|k| (k, inter(1, k as u32 % 256, &[-1], &[], 4))));
     f.push((300, intra(19, 0, 80, 4)));
-    for bad in [nal(1, &[0x80]), nal(1, &[0xff; 2]), vec![]] {
+    for bad in [nal(1, &[0x80]), nal(1, &[0xff; 2]), nal(41, &[0x80])] {
         let mut g = f.clone();
         g[6..6 + 256].iter_mut().for_each(|s| s.1 = bad.clone());
         let mut d = decoder(0);

@@ -61,6 +61,18 @@ const HOLE: &str = "a picture without all its slices";
 /// pictures, for this crate has no clock and a file's times may lie.
 pub const LOST_RUN: u64 = 600;
 
+/// What the units of the access unit going on were so far; of two the later named counts (SR10967).
+#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+enum Holds {
+    /// No unit at all, or well-formed ones that are no picture's: parameter sets, supplements, delimiters, filler, ends.
+    #[default]
+    NoPicture,
+    /// Bytes that are neither those nor a slice.
+    Junk,
+    /// A slice of the base layer, read or not, or its picture is counted lost.
+    Slice,
+}
+
 impl CurPic {
     /// Every coding tree block was decoded.
     fn is_whole(&self) -> bool {
@@ -138,8 +150,7 @@ pub struct Decoder {
     /// A picture was lost before its header was read. It may have been an IDR one, and the PicOrderCntVal of the next may be read a cycle off, so a
     /// picture held from before it could answer to another's: none is a reference any more (SR10960).
     cut: bool,
-    /// The access unit going on met a slice of the base layer, read or not, or its picture is counted lost.
-    sliced: bool,
+    holds: Holds,
     /// The unit under decoding was not looked into yet.
     unread: bool,
     /// The picture under decoding has all its slices, and waits for the work its end costs (SR10777).
@@ -214,7 +225,7 @@ impl Decoder {
             begun: None,
             dropped: false,
             cut: false,
-            sliced: false,
+            holds: Holds::NoPicture,
             unread: false,
             whole: false,
             rbsp_bytes: 0,
@@ -289,7 +300,7 @@ impl Decoder {
     /// A unit of the call that is not looked into any more: the picture it begins is lost.
     fn pass_over(&mut self, u: &[u8]) {
         if let Some((ty, first)) = slice_of(u) {
-            self.sliced = true;
+            self.holds = Holds::Slice;
             if first {
                 self.lose(Some(ty));
             }
@@ -326,7 +337,7 @@ impl Decoder {
         self.skip_rasl = false;
         self.prev_tid0_poc = 0;
         self.lost = None;
-        (self.lost_run, self.begun, self.dropped, self.cut, self.sliced) = (0, None, false, false, false);
+        (self.lost_run, self.begun, self.dropped, self.cut, self.holds) = (0, None, false, false, Holds::NoPicture);
         self.settle();
     }
 
@@ -354,10 +365,14 @@ impl Decoder {
     /// read: a picture they may have had slices of is dropped if it is not whole, and the error is the word of it (SR10871). A picture lost at its end
     /// is an earlier one's matter: it is told when the chunk is read.
     pub fn decode_annexb(&mut self, data: &[u8]) -> Result<()> {
-        self.dpb.meter.begin(self.held_bytes())?;
-        let units = nal::annexb_units(data);
+        let begun = self.dpb.meter.begin(self.held_bytes());
+        let units = if begun.is_ok() { nal::annexb_units(data) } else { Vec::new() };
+        // zeros before a start code belong to it (B.2.2), a stretch without one does not
+        let lead = data.windows(3).position(|w| w == [0, 0, 1]).unwrap_or(data.len());
+        let odd = (units.is_empty() && !data.is_empty()) || data[..lead].iter().any(|&b| b != 0);
+        let before = core::mem::replace(&mut self.holds, if odd { Holds::Junk } else { Holds::NoPicture });
+        begun?;
         let mut lost = None;
-        let before = core::mem::take(&mut self.sliced);
         for (i, u) in units.iter().enumerate() {
             let r = self.nal(u);
             if r.is_err() {
@@ -366,9 +381,9 @@ impl Decoder {
                     self.lose(None);
                 }
                 units[i + 1..].iter().for_each(|u| self.pass_over(u));
-                if !self.sliced {
+                if self.holds != Holds::Slice {
                     self.lose(None); // whatever these units were, none can be read as a picture's
-                    self.sliced = true;
+                    self.holds = Holds::Slice;
                 }
             }
             self.settle();
@@ -376,11 +391,11 @@ impl Decoder {
             if let Err(e) = r {
                 return first(lost, Some(e));
             }
-            self.sliced |= before;
             // A picture lost for want of work, or because the caller stopped, does not end the chunk here: the meter does. It refuses whatever is asked
             // after that until the next call, so the next unit is refused before it is read, and that ends it.
             lost = first(lost, l).err();
         }
+        self.holds = self.holds.max(before);
         first(lost, None)
     }
 
@@ -389,12 +404,14 @@ impl Decoder {
         self.dpb.meter.begin(self.held_bytes())?;
         // every length is right before the first unit is decoded
         let asked = self.dpb.meter.prepay(data.len(), limits::PREFIX).map_err(Error::from);
-        if let Err(e) = asked.and_then(|()| Ok(nal::each_length_prefixed(data, self.nal_length_size, |_| {})?)) {
+        let mut told = 0;
+        if let Err(e) = asked.and_then(|()| Ok(nal::each_length_prefixed(data, self.nal_length_size, |u| told += self.nal_length_size + u.len())?)) {
             self.lose(None);
             self.dropped = false;
             return Err(e);
         }
-        self.sliced = false;
+        // a length of 0 is no unit: a sample of zeros is made of them, and so is what a damaged file has where the slices were
+        self.holds = if told == data.len() { Holds::NoPicture } else { Holds::Junk };
         let (mut first_err, mut over) = (None, false);
         nal::each_length_prefixed(data, self.nal_length_size, |u| {
             if over {
@@ -415,11 +432,12 @@ impl Decoder {
         first(first_err, lost)
     }
 
-    /// The current access unit is complete: finish its picture. One in which no slice came, for it is empty, or zeros, or parameter sets alone, is a
-    /// lost picture (SR10879): the film has a time for it.
+    /// The current access unit is complete: finish its picture. One that has bytes but no slice is a lost picture (SR10879), for the film has a time for
+    /// it, unless it is made of nothing but well-formed units of the other kinds: such a one, and one of no bytes at all, which MP4 allows, shows
+    /// nothing, loses nothing, and leaves the references as they are (SR10967). Was a picture meant to be there, what needs it says so.
     pub fn end_access_unit(&mut self) {
         self.finish_picture();
-        if !core::mem::take(&mut self.sliced) {
+        if core::mem::take(&mut self.holds) == Holds::Junk {
             self.lose(None);
             self.lost.get_or_insert(Error::Invalid("an access unit without a picture"));
         }
@@ -524,14 +542,19 @@ impl Decoder {
             self.tear(&r);
         }
         if let Some((ty, first)) = slice_of(data) {
-            self.sliced = true;
+            self.holds = Holds::Slice;
             if r.is_err() && (first || (self.cur.is_none() && !self.dropped)) {
                 self.lose(Some(ty));
             } else if first {
                 self.dropped = false;
             }
-        } else if data.first().is_some_and(|b| b >> 1 & 63 == AUD_NUT) {
-            self.dropped = false;
+        } else {
+            if data.first().is_some_and(|b| b >> 1 & 63 == AUD_NUT) {
+                self.dropped = false;
+            }
+            if r.is_err() || !matches!(nal::parse_header(data), Ok(NalHeader { nal_type: VPS_NUT..=SUFFIX_SEI_NUT, .. })) {
+                self.holds = self.holds.max(Holds::Junk);
+            }
         }
         r
     }
