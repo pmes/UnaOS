@@ -1,27 +1,29 @@
 #!/bin/bash
 # roadboot.sh — CHARTER: build tooling (no handler domain). ROADBOOT (LEDGER SR11012): the road of a first boot, end to end.
 #
-#   ./arroyo test-road            build the card by scripts/image-line.env with UNAOS_BOOTLIST=0, then:
-#     boot 1   the card as a USB stick, a blank SATA disk beside it: the first-user form, the recovery words if they are shown,
-#              the desktop, `install ssd --dry-run`, `install ssd --write` to its end
+#   ./arroyo test-road beside|blank [--keep]
+#     the card is built by scripts/image-line.env with UNAOS_BOOTLIST=0 (--keep: the one a former run built, target/road-card.img), then:
+#     boot 1   the card as a USB stick, a SATA disk beside it: the first-user form, the recovery words if they are shown, the desktop,
+#              `install ssd --dry-run`, then the write to its end. beside: the disk holds a Mac's EFI and APFS partitions and free
+#              space, and `install ssd --write --beside <the token the dry run printed>` is typed. blank: an empty disk, `--write`.
 #     boot 2   the disk alone: the unlock form if the root is keyed, the login screen, the desktop
-#   ./arroyo test-road --keep     the same on the card a former run built (target/road-card.img)
+#   Pictures of each step: target/road-<kind>-<n>-<step>.png
 #
 # Every key goes through the emulated USB keyboard; nothing signs in by itself: UNAOS_LOGINST, tests-at-boot and census are off.
 # What differs from the owner's image and machine: no Wi-Fi firmware files (UNAOS_WIFI_FW_PATH), no toolchain payload (SELFBUILD's staging is
-# stubbed, as in twoboot), QEMU's machine and disk, a blank disk where the laptop's holds macOS.
+# stubbed, as in twoboot), QEMU's machine and disk, a stand-in for macOS (its partition table, a loader file, an APFS head).
 # Exit 0 PASS, 1 FAIL, 2 no verdict (no card, no firmware for the emulator).
-U="$1"; shift; T="$U/target"; CARD="$T/road-card.img" SSD="$T/road-ssd.img"; HERE="$U/scripts"
+U="$1"; KIND="${2:-beside}"; shift 2; T="$U/target"; CARD="$T/road-card.img" SSD="$T/road-ssd-$KIND.img"; [ "$KIND" = beside ] || [ "$KIND" = blank ] || { echo "ROAD: beside or blank"; exit 2; }; HERE="$U/scripts"
 LEN="${UNAOS_ROAD_SECS:-1800}"   # the longest wait for one line
 rc=0; bad() { echo "ROAD:   ✖ $*"; rc=1; }; good() { echo "ROAD:   ✔ $*"; }
 
-if [ "$1" != --keep ] || [ ! -f "$CARD" ]; then
+if [ "${1:-}" != --keep ] || [ ! -f "$CARD" ]; then
     # THE LINE, not the caller's shell: every inherited UNAOS_* goes, but the emulator's machine and this script's own.
     keep="${UNAOS_QEMU_MACHINE:-}"; for v in $(compgen -e UNAOS_); do unset "$v"; done; [ -z "$keep" ] || export UNAOS_QEMU_MACHINE="$keep"
     export UNAOS_WIFI_FW_PATH=/nonexistent; set -a; . "$HERE/image-line.env"; set +a; unset UNAOS_WIFI_FW_PATH
     export UNAOS_BOOTLIST=0 UNAOS_TESTF=0
     rm -f "$T/unaos-x86-card.img" "$CARD"
-    ( cd "$U" && ./arroyo test-road --stage ) > "$T/road-stage.out" 2>&1 || { tail -15 "$T/road-stage.out"; echo "ROAD: the card was not built -> NO VERDICT"; exit 2; }
+    ( cd "$U" && ./arroyo test-road stage ) > "$T/road-stage.out" 2>&1 || { tail -15 "$T/road-stage.out"; echo "ROAD: the card was not built -> NO VERDICT"; exit 2; }
     awk '/BOOTLIST/{print "ROAD: " $0}' "$T/road-stage.out"
     cp --sparse=always "$T/unaos-x86-card.img" "$CARD" || exit 2
 fi
@@ -58,42 +60,63 @@ told() { # what else the boot said: never judged here, never hidden
     awk '/PANIC|panicked/ { print "ROAD:   ✖ " substr($0, 1, 240); f = 1 } END { exit f }' "$log" || rc=1
     awk 'index($0, "-> FAIL") || index($0, "FAIL ::") { n++; if (n <= 12) print "ROAD:   also FAIL: " substr($0, 1, 220) } END { print "ROAD:   other FAIL lines in this boot: " n + 0 }' "$log"
 }
+shot() { # <step>: what a person sees now
+    python3 "$HERE/qmp_type.py" --port "$port" --connect-timeout 60 --text '' --wait 1 --postwait 1 --out "$T/road-$KIND-$1.png" >> "$T/road-typist.log" 2>&1 || bad "no picture of $1"
+}
 command_() { # <words>: typed, and seen by the shell
     key --wait "$1" --text "$2" --enter; until_line 90 "cmd=\"$2\"" || bad "the shell never saw: $2"
 }
 
-rm -f "$SSD" "$T/road-typist.log"; truncate -s 8G "$SSD"; cp --sparse=always "$CARD" "$T/road-stick.img"
-echo "ROAD: boot 1: the card as a USB stick, a blank 8 GiB SATA disk beside it (serial: target/road-1.log)"
-start "$T/road-1.log" -drive "if=none,id=card,format=raw,file=$T/road-stick.img" -device usb-storage,bus=xhci.0,drive=card,bootindex=0 \
+rm -f "$SSD" "$T"/road-"$KIND"-*.png "$T/road-typist.log"
+if [ "$KIND" = beside ]; then
+    ( cd "$U" && ./arroyo test-road stranger "$SSD.mac" ) || { echo "ROAD: the Mac stand-in was not made -> NO VERDICT"; exit 2; }
+    cp --sparse=always "$SSD.mac" "$SSD" || exit 2
+else truncate -s 8G "$SSD"; fi
+cp --sparse=always "$CARD" "$T/road-stick.img"
+echo "ROAD: boot 1: the card as a USB stick, a SATA disk beside it ($KIND) (serial: target/road-$KIND-1.log)"
+start "$T/road-$KIND-1.log" -drive "if=none,id=card,format=raw,file=$T/road-stick.img" -device usb-storage,bus=xhci.0,drive=card,bootindex=0 \
     -drive "if=none,id=ssd,format=raw,file=$SSD" -device ide-hd,drive=ssd
 if until_line "$LEN" '[login] installer: first-user form open'; then
     good "the first-user form is open"
-    key --wait 6 --text una --chord tab; key --wait 1 --text "$TYPIST_TEST_PW" --chord tab; key --wait 1 --text "$TYPIST_TEST_PW" --enter
+    sleep 4; shot 1-first-user; key --wait 1 --text una --chord tab; key --wait 1 --text "$TYPIST_TEST_PW" --chord tab; key --wait 1 --text "$TYPIST_TEST_PW" --enter
     until_line "$LEN" '[login] recovery words shown' '[desktop] built at='
-    if [ "$hit" = '[login] recovery words shown' ]; then good "the recovery words are shown"; key --wait 5 --enter; until_line "$LEN" '[desktop] built at='; fi
+    if [ "$hit" = '[login] recovery words shown' ]; then good "the recovery words are shown"; sleep 4; shot 2-recovery-words; key --wait 1 --enter; until_line "$LEN" '[desktop] built at='; fi
     need '[desktop] built at='
     until_line 120 '[bootlist] '; need '[bootlist] list=absent path=/boot/TESTS.LIST (nothing runs)'
-    command_ 20 'install ssd --dry-run'
-    if until_line 300 'verdict=blank'; then
-        command_ 10 'install ssd --write'
-        until_line "$LEN" ':: SELFINSTALL2:' ':: SELFINSTALL: files='; sleep 15
+    sleep 15; shot 3-desktop; command_ 5 'install ssd --dry-run'
+    if [ "$KIND" = beside ]; then
+        until_line 300 '[install] beside token='; sleep 10; shot 4-dry-run
+        token="$(awk 'index($0, "[install] beside token=") { s = substr($0, index($0, "token=") + 6); sub(/[ \t\r].*$/, "", s); print s; exit }' "$log")"
+        if [ -n "$token" ]; then
+            command_ 1 "install ssd --write --beside $token"
+            until_line "$LEN" ':: SELFINSTALL: files=' 'beside REFUSED' 'table=fail' 'table=not-written' 'esp=fail'; sleep 10; shot 5-installed
+        fi
+        need ':: INSTALL4: beside port=' 'table=ok old=2/2 untouched=3/3'; need ':: INSTALL4: beside port=' 'fsck=ok'
+    else
+        until_line 300 'verdict=blank'; sleep 10; shot 4-dry-run
+        command_ 1 'install ssd --write'
+        until_line "$LEN" ':: SELFINSTALL: files='; sleep 15; shot 5-installed
+        need ':: SELFINSTALL2: plan=2' 'fsck=ok boot_pick='
     fi
-    need '[install] target=ahci' 'verdict=blank'; need ':: SELFINSTALL: files=' '-> PASS'; need ':: SELFINSTALL2: plan=2' 'fsck=ok -> PASS'
+    need ':: SELFINSTALL: files=' '-> PASS'
+    awk '/\[install\].*(fsck|keyed|FAILED|beside)/ { print "ROAD:   says: " substr($0, 1, 260) }' "$log"
+    if awk '(index($0, "[bootlist]") && !index($0, "list=absent")) || index($0, ":: BOOTLIST:") { print "ROAD:   ✖ a test ran: " substr($0, 1, 200); f = 1 } END { exit !f }' "$log"; then rc=1; else good "no line of the test list in this boot"; fi
 else bad "the first-user form never opened"; fi
 told; stop
+if [ "$KIND" = beside ]; then ( cd "$U" && ./arroyo test-road image "$SSD.mac" "$SSD" ) | sed 's/^/ROAD:   /'; [ "${PIPESTATUS[0]}" = 0 ] || bad "the disk image, read from outside"; fi
 
 if [ "$rc" = 0 ]; then
-    echo "ROAD: boot 2: the disk alone (serial: target/road-2.log)"
-    start "$T/road-2.log" -drive "if=none,id=ssd,format=raw,file=$SSD" -device ide-hd,drive=ssd,bootindex=0
+    echo "ROAD: boot 2: the disk alone (serial: target/road-$KIND-2.log)"
+    start "$T/road-$KIND-2.log" -drive "if=none,id=ssd,format=raw,file=$SSD" -device ide-hd,drive=ssd,bootindex=0
     hit=""; until_line "$LEN" '[keyboot] unlock form up' '[login] screen open'
-    if [ "$hit" = '[keyboot] unlock form up' ]; then good "the unlock form is open"; key --wait 6 --text "$TYPIST_TEST_PW" --enter; until_line "$LEN" '[login] screen open'; fi
+    if [ "$hit" = '[keyboot] unlock form up' ]; then good "the unlock form is open"; sleep 4; shot 6-unlock; key --wait 1 --text "$TYPIST_TEST_PW" --enter; until_line "$LEN" '[login] screen open'; fi
     if [ -n "$hit" ]; then
-        until_line 30 'power_row=1'; key --wait 8 --text una --chord tab; key --wait 1 --text "$TYPIST_TEST_PW" --enter
-        until_line 300 '[desktop] built at='; sleep 10
+        until_line 30 'power_row=1'; sleep 6; shot 7-login; key --wait 1 --text una --chord tab; key --wait 1 --text "$TYPIST_TEST_PW" --enter
+        until_line 300 '[desktop] built at='; sleep 15; shot 8-installed-desktop
     fi
     need ':: UNAFSX86: root=unafs src=ahci' '-> PASS'; need '[vfs] root = boot volume'; need '[desktop] built at='
     told; stop
 else echo "ROAD: boot 2 -> NOT RUN"; fi
-rm -f "$T/road-stick.img"
-echo "ROAD: $(git -C "$U" rev-parse --short HEAD) boot list off, typed install on a blank SATA disk, start from the disk alone -> $([ "$rc" = 0 ] && echo PASS || echo FAIL)"
+rm -f "$T/road-stick.img" "$SSD.mac"
+echo "ROAD: $(git -C "$U" rev-parse --short HEAD) boot list off, typed install ($KIND), start from the disk alone -> $([ "$rc" = 0 ] && echo PASS || echo FAIL)"
 exit "$rc"

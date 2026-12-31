@@ -16114,14 +16114,16 @@ case "${1:-}" in
         ;;
     test-road)
         # ROADBOOT (SR11012): the first boot's road: the card by scripts/image-line.env with the boot list off, the first-user form, a
-        # typed install on a blank SATA disk, a start from that disk alone. `--stage` is the script's own re-entry: `esp-x86` as the media
-        # verb runs it, SELFBUILD's staging stubbed as twoboot stubs it.
-        if [ "${2:-}" = --stage ]; then
-            build_selfbuild_x86() { echo "   ROADBOOT: SELFBUILD staging not entered (stubbed: no fetch, no LLD, no LIB)"; }
-            _BOOTLIST_MEDIA=1 esp_x86
-        else
-            bash "$WORKSPACE_DIR/scripts/roadboot.sh" "$WORKSPACE_DIR" "${@:2}" || exit $?
-        fi
+        # typed install beside a Mac's partitions or on a blank SATA disk, a start from that disk alone. stage, stranger and image are the
+        # script's own re-entries: stage is `esp-x86` as the media verb runs it, SELFBUILD's staging stubbed as twoboot stubs it.
+        case "${2:-beside}" in
+            stage)
+                build_selfbuild_x86() { echo "   ROADBOOT: SELFBUILD staging not entered (stubbed: no fetch, no LLD, no LIB)"; }
+                _BOOTLIST_MEDIA=1 esp_x86 ;;
+            stranger) install_ssd_stranger "$3" 8192 ;;
+            image) install_ssd_beside_image "$3" "$4" ;;
+            *) bash "$WORKSPACE_DIR/scripts/roadboot.sh" "$WORKSPACE_DIR" "${@:2}" || exit $? ;;
+        esac
         ;;
     foldleg)
         bash "$WORKSPACE_DIR/scripts/foldleg.sh" "$WORKSPACE_DIR" "${@:2}" || exit $?   # FOLDBUILD (B517): the x86 kernel + loader BUILT under scripts/image-line.env (the builder's own derivation, --build-only), a fold leg beside the compile legs; no media, no QEMU, never SELFBUILD's staging. The banner arroyo printed above is the CALLER's env; the leg prints the line's own
