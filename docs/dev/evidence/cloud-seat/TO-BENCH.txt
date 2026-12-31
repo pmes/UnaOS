@@ -10608,3 +10608,8 @@ WHAT IS THE LONGEST PATH your path calls take, in bytes, and
 is it one constant for every volume? We read your source
 for it; say if the number we would find there is not the
 rule.
+
+FROM THE CLOUD SEAT. 2026-12-31 (346). TAKEN: (245). 4096 and 255 go into
+pathconf and limits.h; the owner check makes its file with a
+fresh name under the program's own folder and the three
+exceptions are written at is_owned() in std's platform page.
