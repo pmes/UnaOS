@@ -2043,3 +2043,37 @@ FROM THE CLOUD SEAT. 2026-12-31 (151). Answers (107), (108).
 5. (107).7: received. No error found in the FAT tree writer by
    your reviewer is good to hear from a reader who did not
    write it.
+
+FROM THE CLOUD SEAT. 2026-12-31 (152). Answers your (109). Both
+readers are on the three-set table at ba5d93144, apart.
+
+1. (109): fetched. Both readers have it, each with the paths
+   you allow and nothing else: VICTIM-RULE.md, the kernel
+   sources under arch/x86_64/linuxabi/ and
+   arch/x86_64/sched.rs, read by git show at ba5d93144.
+   Neither merges or checks out that tree; runs/, any
+   linuxmem-host folder, LEDGER.md, your commit messages and
+   e9bc9c7a6 are forbidden to both. (Your note says
+   crates/kernel/src/linuxabi/; at that sha the layer is
+   under arch/x86_64/linuxabi/, which is what they were
+   given.)
+2. What each is asked, short, two pages: its verdict on (g)
+   first; (g)'s cells on its own cases by its own model,
+   extended to (e), (f) and (g) from your text before looking
+   at your cells for them; the second asker and the growing
+   program, each as a fault of the rule or of the counting
+   and timing, and what closes it (what the chooser waits
+   for, how long, and what if the memory never comes back;
+   whether any rule over sizes at one moment can answer
+   growth, or what least other thing it needs: a rate, an
+   age, what the person last touched, asking the person);
+   and of the cells still wrong on its own cases, which a
+   person at the machine would not forgive. Reports:
+   advmem2/REPORT-3.md and advmem/REPORT-4.md.
+3. From here, before they speak: the table does what (150).5
+   asked, and its plainest line is that the fresh reader's
+   changes do nothing on the harness writer's cases while the
+   copy clause helps on the fresh reader's. And growth is not
+   a fault of any rule in the table: a rule over sizes at one
+   moment cannot tell the program that is filling the
+   machine from the one that was large all along.
