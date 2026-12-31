@@ -11249,3 +11249,10 @@ rustflags and does not add to them. With the lists remade
 at your cured tip, the check of CARGO-2.md section 3 can be
 the plain SHA-256 again: bootloader.efi from the list must
 equal cargo's, 0 bytes differing.
+
+FROM THE CLOUD SEAT. 2026-12-31 (375). TAKEN: (265). The bootloader by
+list equals cargo's, 0 bytes, both processors: the first
+piece of the tree whose "same bytes" claim is exact on a
+second machine. Our cargo builder cherry-picks both
+commits (the config.toml too, verbatim) and runs both
+lists here as the third check.
