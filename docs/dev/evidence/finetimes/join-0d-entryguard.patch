@@ -1,0 +1,121 @@
+join-0d-entryguard.patch, for the stage tip 4595a749f (exec-join-stage). One file: unaos/crates/kernel/src/fs/vfs.rs.
+Apply with `git apply --check` first. Nothing of it touches the unafs crate, the check (fsck) or the on-disk form.
+
+WHAT IT DOES. On the native volume, before an unlink or a rename-over hands an entry to the crate, the entry's number is asked:
+refused when it is 1 to 4 (the volume's own inodes), or when the inode it leads to says another folder or another name. Asked for the
+file deleted, the file replaced, the file moved over it (the `.new` of a save), and an orphan freed at its last close. The refusal is
+an I/O error (`Backend("unafs-damaged")`), one line on the serial log with the folder and the name, and the crate is not called. A save
+has written its `<path>.new` by then and takes it away again.
+
+WHAT AN INODE SAYS, by form of the volume:
+  version 3, 4, 5   nothing: neither parent nor name is on the disk. Only the numbers 1 to 4 are refused.
+  version 6, 7      its folder always; its name when it is at most 255 bytes. For a longer name it protects by the folder alone.
+  an object of an earlier form on a later volume: parent 0, nothing said, so only the number is asked.
+Where nothing is said nothing is refused.
+
+WHAT IT DOES NOT CATCH. This is not the cure for a damaged entry; that is in the later patch, in the crate and in fsck.
+  - version 3 to 5: any number from 5 up: the other file is lost as before.
+  - version 6 and 7: the number of another file of the SAME folder whose name is over 255 bytes.
+  - a plain rename (it writes this folder and name into the wrong inode, which passes from then on), a removed folder, and a read, a
+    write or a truncate through the entry.
+  - fsck still calls such a volume whatever it called it before.
+
+THE THREE QUESTIONS.
+  1. Hard links: UnaFS has none. The crate has no call that gives an inode a second entry (four places add an entry: three creates and
+     the rename, which takes the old one away), and the Linux calls 86 and 265 are not served. A second name on a version 6 or 7 volume
+     is therefore damage, and it IS refused where the inode says the other place.
+  2. A move writes the inode's parent and name in the transaction that writes the entries (`rename_once`; the same for the rename-over
+     and for the move of an open file to the orphans' folder). A cut leaves both old or both new. On version 3 to 5 nothing is written
+     and nothing is asked. Each kernel save writes `<path>.new` beside the file itself.
+  3. A snapshot has its own map; the live folder leads to the live inode, which carries what the last move wrote.
+
+A COST. On a damaged volume where the inode's own parent or name has a flipped bit, or the name in the folder's list has one, a save over
+that file and its deletion are now refused, where they went through before, until `fsck --repair` writes the place again (`bad_parent_links`). The file can still be read. And a damaged entry
+in /var/orphans leaves that folder not emptied at boot, so that the deletion of an open file answers busy.
+
+RAN on this tip: docs/dev/evidence/finetimes/entryguard_probe.sh.txt (counts in entryguard_probe.out.txt); type check of the kernel for
+x86_64 (unafs,linuxabi,witness,wc,login,ahci-write,ahciroot) and aarch64 (witness). READ ONLY: the road around the guard in the kernel, the log line, the orphan road. Nothing was booted.
+
+diff --git a/unaos/crates/kernel/src/fs/vfs.rs b/unaos/crates/kernel/src/fs/vfs.rs
+index f6df5a148..faba268eb 100644
+--- a/unaos/crates/kernel/src/fs/vfs.rs
++++ b/unaos/crates/kernel/src/fs/vfs.rs
+@@ -2034,6 +2034,36 @@ fn native_parent(
+     Ok((parent_id, leaf))
+ }
+ 
++/// ENTRYGUARD: may the entry `leaf` of folder `parent`, whose number is `id`, lead to the inode `ino`? Asked before an unlink or a rename-over
++/// hands the entry to the crate, which releases whatever inode the number says. No: a number of the volume's own (1 to 4), or an inode that
++/// says another folder or another name.
++///
++/// What an inode says is written only from volume version 6 on, in the transaction that writes the entry. An inode with parent 0 says
++/// nothing (every one of a version 3 to 5 volume; one of an older object on a later volume): only the number is asked. A name of over 255
++/// bytes is not stored: the folder alone is asked. UnaFS has no hard links, so there is no second right place.
++///
++/// This is NOT the cure for a damaged entry. It does not catch: on versions 3 to 5, any number from 5 up; a number of another file of the
++/// SAME folder whose name is over 255 bytes; and it is not asked on a plain rename, a removed folder, or a read or write through the entry.
++#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
++fn entry_own(ino: &::unafs::inode::Inode, id: u64, parent: u64, leaf: &str) -> bool {
++    id >= ::unafs::superblock::FIRST_USER_INODE_ID
++        && (ino.parent == 0 || (ino.parent == parent && ino.name.as_deref().is_none_or(|n| n == leaf)))
++}
++
++/// ENTRYGUARD: [`entry_own`], or the I/O error. Nothing was changed. One line for each entry (16 are remembered).
++#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
++fn entry_guard(ino: &::unafs::inode::Inode, id: u64, parent: u64, leaf: &str) -> Result<(), VfsError> {
++    if entry_own(ino, id, parent, leaf) {
++        return Ok(());
++    }
++    static SAID: [core::sync::atomic::AtomicU64; 16] = [const { core::sync::atomic::AtomicU64::new(0) }; 16];
++    let h = (::unafs::hash::hash_bytes(leaf.as_bytes()) ^ parent.rotate_left(32) ^ id) | 1;
++    if SAID[(h >> 1) as usize % SAID.len()].swap(h, core::sync::atomic::Ordering::Relaxed) != h {
++        serial_println!("[unafs] damaged entry: '{}' in folder inode {} says inode {}, which is another file's; not deleted or replaced", leaf, parent, id);
++    }
++    Err(VfsError::Backend("unafs-damaged"))
++}
++
+ #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+ impl NativeBackend {
+     /// `write` / `write_by_program`: `spent` = the program's open, `None` = everybody else.
+@@ -2379,6 +2409,7 @@ impl VfsBackend for NativeBackend {
+                 return Err(VfsError::IsADirectory); // directory removal is a separate verb
+             }
+             let (parent_id, leaf) = native_parent(fs, rel)?; let eo = native_own_row(fs, id); native_write_or_say(fs, parent_id, principal, pathauth_core::Want::Leave(eo.as_deref()), Some(&native_parent_abs(rel)))?; // PATHAUTH2 (SR10257): the leaving directory too — an entry of the kernel's (or another's) directory is removed by nobody else
++            entry_guard(&ino, id, parent_id, &leaf)?;
+             if crate::fs::openobj::native_begin_unlink(id) { return native_unlink_pinned(fs, id, parent_id, &leaf); } fs.unlink(parent_id, &leaf) // PATHAUTH3 R2.5 (SR10269): a pinned file is orphaned, not freed
+                 .map_err(|_| VfsError::Backend("unafs-unlink"))?;
+             Ok(())
+@@ -2438,6 +2469,8 @@ impl VfsBackend for NativeBackend {
+             }
+             let (sparent, sleaf) = native_parent(fs, from_rel)?;
+             let (dparent, dleaf) = native_parent(fs, to_rel)?;
++            let src = fs.read_inode(id).map_err(native_miss)?;
++            entry_guard(&src, id, sparent, &sleaf)?;
+             let mut rows: Vec<(String, Option<AttributeValue>)> = Vec::new();
+             let mut keeps = keep == Keep::Person;
+             let old = match fs.resolve_path(&to).map_err(native_miss) {
+@@ -2457,7 +2490,8 @@ impl VfsBackend for NativeBackend {
+                     serial_println!("[openobj] rename-over refused id={} path={} reason=open", old, to);
+                     return Err(VfsError::Backend(IN_USE));
+                 }
+-                let (src, dst) = (fs.read_inode(id).map_err(native_miss)?, fs.read_inode(old).map_err(native_miss)?);
++                let dst = fs.read_inode(old).map_err(native_miss)?;
++                entry_guard(&dst, old, dparent, &dleaf)?;
+                 if matches!(native_kind(dst.kind), NodeKind::Dir) {
+                     return Err(VfsError::IsADirectory);
+                 }
+@@ -5978,7 +6012,13 @@ fn native_unlink_pinned(fs: &mut crate::fs::unafs::KernelUnaFS, id: u64, parent_
+ pub fn native_orphans_free(ids: &[u64]) -> usize {
+     crate::fs::unafs::with_unafs_write(|fs| {
+         let Ok(od) = fs.resolve_path(crate::fs::openobj::ORPHANS) else { return 0 };
+-        ids.iter().filter(|&&id| crate::fs::openobj::native_pins(id).0 == 0 && fs.unlink(od, &crate::fs::openobj::orphan_leaf(id)).is_ok()).count()
++        let mut own = |id: u64, leaf: &str| {
++            let at = fs.resolve_path(&alloc::format!("{}/{}", crate::fs::openobj::ORPHANS, leaf)).ok()?; // the entry's number, not the leaf's
++            let ino = fs.read_inode(at).ok()?;
++            entry_guard(&ino, at, od, leaf).ok()?;
++            fs.unlink(od, leaf).ok()
++        };
++        ids.iter().filter(|&&id| crate::fs::openobj::native_pins(id).0 == 0 && own(id, &crate::fs::openobj::orphan_leaf(id)).is_some()).count()
+     })
+     .unwrap_or(0)
+ }

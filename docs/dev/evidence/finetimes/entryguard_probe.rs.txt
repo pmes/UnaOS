@@ -1,0 +1,285 @@
+// The kernel's unlink and rename-over road for join-0d-entryguard.patch, on the host, against the crate as the stage has it.
+// `entry_own` is cut out of the kernel's fs/vfs.rs unchanged by entryguard_probe.sh.txt; the road around it is a copy of the order of
+// calls there (resolve, read the inode, kind, parent, guard, crate), without the owner rows.
+#![allow(dead_code)]
+use unafs::{BlockDevice, BLOCK_SIZE, FileKind, Inode, MemDevice, Replaced, UnaFS};
+include!("entryguard_lift.rs");
+type Fs<D> = UnaFS<D>;
+
+const LONG: usize = 300;
+fn guard(ino: &Inode, id: u64, parent: u64, leaf: &str) -> Result<(), String> {
+    if std::env::var("GUARD").as_deref() == Ok("off") || entry_own(ino, id, parent, leaf) { Ok(()) } else { Err("damaged entry".into()) }
+}
+fn split(p: &str) -> (&str, &str) {
+    let (d, l) = p.rsplit_once('/').unwrap();
+    (if d.is_empty() { "/" } else { d }, l)
+}
+fn unlink<D: BlockDevice>(fs: &mut Fs<D>, path: &str) -> Result<(), String> {
+    let id = fs.resolve_path(path).map_err(|e| e.to_string())?;
+    let ino = fs.read_inode(id).map_err(|e| e.to_string())?;
+    if ino.kind == FileKind::Directory { return Err("folder".into()); }
+    let (d, leaf) = split(path);
+    let parent = fs.resolve_path(d).map_err(|e| e.to_string())?;
+    guard(&ino, id, parent, leaf)?;
+    fs.unlink(parent, leaf).map(|_| ()).map_err(|e| e.to_string())
+}
+fn rename_over<D: BlockDevice>(fs: &mut Fs<D>, from: &str, to: &str) -> Result<(), String> {
+    let id = fs.resolve_path(from).map_err(|e| e.to_string())?;
+    let ((sd, sl), (dd, dl)) = (split(from), split(to));
+    let (sp, dp) = (fs.resolve_path(sd).map_err(|e| e.to_string())?, fs.resolve_path(dd).map_err(|e| e.to_string())?);
+    let old = fs.resolve_path(to).ok().filter(|o| *o != id);
+    let src = fs.read_inode(id).map_err(|e| e.to_string())?;
+    guard(&src, id, sp, sl)?;
+    if let Some(old) = old {
+        let dst = fs.read_inode(old).map_err(|e| e.to_string())?;
+        guard(&dst, old, dp, dl)?;
+        if dst.kind == FileKind::Directory { return Err("folder".into()); }
+    }
+    match fs.rename_over(sp, sl, dp, dl, true, &[]) {
+        Replaced::Landed(_) | Replaced::Staged(_) => Ok(()),
+        r => Err(format!("{r:?}")),
+    }
+}
+/// The kernel's save: `<path>.new`, then the swap; a refused swap drops the temp.
+fn save<D: BlockDevice>(fs: &mut Fs<D>, path: &str, data: &[u8]) -> Result<(), String> {
+    let (d, l) = split(path);
+    let parent = fs.resolve_path(d).map_err(|e| e.to_string())?;
+    let f = fs.create_file(parent, format!("{l}.new")).map_err(|e| e.to_string())?;
+    fs.write_data(f, 0, data).map_err(|e| e.to_string())?;
+    let r = rename_over(fs, &format!("{path}.new"), path);
+    if r.is_err() { let _ = unlink(fs, &format!("{path}.new")); }
+    r
+}
+fn read<D: BlockDevice>(fs: &mut Fs<D>, path: &str) -> Vec<u8> {
+    let id = fs.resolve_path(path).unwrap();
+    let n = fs.read_inode(id).unwrap().size;
+    fs.read_data(id, 0, n).unwrap()
+}
+/// /a and /b, in each: "one", "two", a name of 255 bytes, one of 300.
+fn volume(v: u32) -> (Fs<MemDevice>, Vec<String>) {
+    let mut fs = UnaFS::format_with_version(MemDevice::new(), 16, v).unwrap();
+    let r = fs.superblock().root_inode;
+    let mut paths = Vec::new();
+    for d in ["a", "b"] {
+        let dir = fs.mkdir(r, d.into()).unwrap();
+        for n in ["one".to_string(), "two".into(), "n".repeat(255), "l".repeat(LONG)] {
+            let f = fs.create_file(dir, n.clone()).unwrap();
+            fs.write_data(f, 0, format!("{d}{}", n.len()).as_bytes()).unwrap();
+            paths.push(format!("/{d}/{n}"));
+        }
+    }
+    (fs, paths)
+}
+fn again(fs: Fs<MemDevice>) -> Fs<MemDevice> { UnaFS::mount(fs.into_device()).unwrap() }
+fn sound<D: BlockDevice>(fs: &mut Fs<D>, what: &str) {
+    let r = fs.fsck(false).unwrap();
+    assert!(r.is_clean(), "{what}: {r:?}");
+}
+/// The entry `leaf` of the folder at `dir` says `number`; nothing else on the disk changes.
+fn renumber(mut fs: Fs<MemDevice>, dir: &str, leaf: &str, number: u64) -> Fs<MemDevice> {
+    let id = fs.resolve_path(dir).unwrap();
+    let i = fs.read_inode(id).unwrap();
+    let mut all = fs.read_data(id, 0, i.size).unwrap();
+    let mut key = (leaf.len() as u64).to_le_bytes().to_vec();
+    key.extend_from_slice(leaf.as_bytes());
+    let at = all.windows(key.len()).position(|w| w == key).unwrap() + key.len();
+    all[at..at + 8].copy_from_slice(&number.to_le_bytes());
+    let mut dev = fs.into_device();
+    let mut off = 0;
+    for e in &i.chunks {
+        for k in 0..e.length.div_ceil(BLOCK_SIZE) {
+            let mut b = vec![0; BLOCK_SIZE as usize];
+            dev.read_block(e.physical_block + k, &mut b).unwrap();
+            let n = (all.len() - off).min(BLOCK_SIZE as usize);
+            b[..n].copy_from_slice(&all[off..off + n]);
+            dev.write_block(e.physical_block + k, &b).unwrap();
+            off += n;
+        }
+    }
+    assert_eq!(off, all.len());
+    let mut fs = UnaFS::mount(dev).unwrap();
+    assert_eq!(fs.resolve_path(&format!("{dir}/{leaf}")).unwrap(), number);
+    fs
+}
+
+/// The false-refusal side, first: every form, every length of name, saved over twice, deleted, before and after a mount.
+#[test]
+fn a_sound_volume_of_every_form_takes_saves_and_deletes() {
+    for v in 3..=7 {
+        let (mut fs, paths) = volume(v);
+        for round in 0..3u8 {
+            for p in &paths {
+                if split(p).1.len() + 4 > LONG { // the temp's own name would be longer still: a plain temp, swapped by a program
+                    let dir = fs.resolve_path(split(p).0).unwrap();
+                    let t = fs.create_file(dir, "t".into()).unwrap();
+                    fs.write_data(t, 0, &[round; 9]).unwrap();
+                    rename_over(&mut fs, &format!("{}/t", split(p).0), p).unwrap_or_else(|e| panic!("v{v}: {e}"));
+                } else {
+                    save(&mut fs, p, &[round; 9]).unwrap_or_else(|e| panic!("v{v} {}: {e}", split(p).1.len()));
+                }
+                assert_eq!(read(&mut fs, p), [round; 9], "v{v}");
+            }
+            fs = again(fs);
+        }
+        sound(&mut fs, &format!("v{v}"));
+        // What each form carries.
+        let ids: Vec<u64> = paths.iter().map(|p| fs.resolve_path(p).unwrap()).collect();
+        for (p, id) in paths.iter().zip(ids) {
+            let i = fs.read_inode(id).unwrap();
+            assert_eq!((i.parent != 0, i.name.is_some()), (v >= 6, v >= 6 && split(p).1.len() <= 255), "v{v} {}", split(p).1.len());
+        }
+        for p in &paths { unlink(&mut fs, p).unwrap_or_else(|e| panic!("v{v}: {e}")); }
+        sound(&mut again(fs), &format!("v{v}"));
+    }
+}
+
+/// An object of an earlier form on a later volume says nothing of its place (parent 0): it goes through.
+#[test]
+fn an_inode_that_says_nothing_goes_through() {
+    let i = Inode::new(9, FileKind::File);
+    assert!(i.parent == 0 && i.name.is_none());
+    assert!(entry_own(&i, 9, 5, "x") && !entry_own(&i, 4, 5, "x"));
+}
+
+/// Question 1. There is no call that makes a second name; over all this file's verbs every inode has one entry.
+#[test]
+fn every_inode_has_one_name() {
+    for v in 3..=7 {
+        let (mut fs, paths) = volume(v);
+        rename_over(&mut fs, &paths[0], &paths[5]).unwrap();
+        let mut seen = std::collections::BTreeSet::new();
+        for d in ["/a", "/b"] {
+            let id = fs.resolve_path(d).unwrap();
+            for e in fs.ls(id).unwrap() { assert!(seen.insert(e.inode_id), "v{v}"); }
+        }
+        assert_eq!(seen.len(), 7);
+    }
+}
+
+/// Question 2. Moved to another folder, and its folder moved: the next saves and the delete go through.
+#[test]
+fn a_moved_file_is_saved_over() {
+    for v in 3..=7 {
+        for mounted in [false, true] {
+            let (mut fs, _) = volume(v);
+            let (r, a, b) = (fs.superblock().root_inode, fs.resolve_path("/a").unwrap(), fs.resolve_path("/b").unwrap());
+            fs.rename(a, "one", b, "moved").unwrap();
+            fs.rename(r, "b", a, "deep").unwrap();
+            rename_over(&mut fs, "/a/two", "/a/deep/two").unwrap(); // from another folder, over a file
+            if mounted { fs = again(fs); }
+            for p in ["/a/deep/moved", "/a/deep/two", "/a/deep/one"] {
+                save(&mut fs, p, b"again").unwrap_or_else(|e| panic!("v{v} {p}: {e}"));
+                assert_eq!(read(&mut fs, p), b"again");
+                unlink(&mut fs, p).unwrap_or_else(|e| panic!("v{v} {p}: {e}"));
+            }
+            sound(&mut fs, &format!("v{v}"));
+        }
+    }
+}
+
+/// A disk that loses power after `left` writes.
+#[derive(Default)]
+struct Cut { d: MemDevice, left: usize }
+impl BlockDevice for Cut {
+    fn read_block(&mut self, id: u64, b: &mut [u8]) -> Result<(), unafs::storage::Error> { self.d.read_block(id, b) }
+    fn write_block(&mut self, id: u64, b: &[u8]) -> Result<(), unafs::storage::Error> {
+        if self.left == 0 { return Ok(()); } // the power is gone: nothing more lands
+        self.left -= 1;
+        self.d.write_block(id, b)
+    }
+    fn block_count(&self) -> u64 { self.d.block_count() }
+    fn flush(&mut self) -> Result<(), unafs::storage::Error> { Ok(()) }
+}
+/// Question 2, the cut: after every write of a move into another folder, whichever name is there is saved over.
+#[test]
+fn a_cut_move_never_leaves_a_file_that_is_refused() {
+    for v in 3..=7 {
+        let (fs, _) = volume(v);
+        let base = fs.into_device();
+        let (mut before, mut after) = (0, 0);
+        for left in 0.. {
+            let mut fs = UnaFS::mount(Cut { d: base.clone(), left }).unwrap();
+            let (a, b) = (fs.resolve_path("/a").unwrap(), fs.resolve_path("/b").unwrap());
+            let _ = fs.rename(a, "one", b, "moved");
+            let dev = fs.into_device();
+            let whole = dev.left > 0;
+            let mut fs = UnaFS::mount(dev.d).unwrap();
+            let (old, new) = (fs.resolve_path("/a/one").is_ok(), fs.resolve_path("/b/moved").is_ok());
+            assert!(old != new, "v{v} cut {left}: {old} {new}");
+            if old { before += 1 } else { after += 1 }
+            let p = if old { "/a/one" } else { "/b/moved" };
+            save(&mut fs, p, b"again").unwrap_or_else(|e| panic!("v{v} cut {left}: {e}"));
+            unlink(&mut fs, p).unwrap_or_else(|e| panic!("v{v} cut {left}: {e}"));
+            sound(&mut fs, &format!("v{v} cut {left}"));
+            if whole { break; }
+        }
+        println!("v{v}: {before} cuts before, {after} after the move");
+        assert!(before > 2 && after > 0);
+    }
+}
+
+/// Question 3. A snapshot holds the inode too, and the file was moved since; the snapshot still reads the old bytes.
+#[test]
+fn a_file_a_snapshot_shares_is_saved_over() {
+    for v in 3..=7 {
+        let (mut fs, _) = volume(v);
+        let (a, b) = (fs.resolve_path("/a").unwrap(), fs.resolve_path("/b").unwrap());
+        let (one, two) = (fs.resolve_path("/a/one").unwrap(), fs.resolve_path("/a/two").unwrap());
+        let g = fs.snapshot_create("s".into(), "k".into(), 1).unwrap();
+        save(&mut fs, "/a/one", b"new").unwrap_or_else(|e| panic!("v{v}: {e}"));
+        fs.rename(a, "two", b, "moved").unwrap();
+        let mut fs = again(fs);
+        save(&mut fs, "/b/moved", b"new").unwrap_or_else(|e| panic!("v{v}: {e}"));
+        for p in ["/a/one", "/b/moved"] { unlink(&mut fs, p).unwrap_or_else(|e| panic!("v{v}: {e}")); }
+        let mut s = fs.open_snapshot(g).unwrap();
+        for id in [one, two] { assert_eq!(s.read_data(id, 0, 2).unwrap(), b"a3", "v{v}"); }
+        sound(&mut fs, &format!("v{v}"));
+    }
+}
+
+/// The volume's own numbers on every form, by a delete, as the file replaced and as the temp: refused, nothing changed, it mounts.
+#[test]
+fn the_numbers_2_3_4_are_refused() {
+    let mut bad = Vec::new();
+    for v in 3..=7 {
+        for number in 2..=4 {
+            for act in 0..3 {
+                let mut fs = renumber(volume(v).0, "/a", "one", number);
+                let g = fs.root_generation();
+                let r = match act { 0 => unlink(&mut fs, "/a/one"), 1 => rename_over(&mut fs, "/a/two", "/a/one"), _ => rename_over(&mut fs, "/a/one", "/a/two") };
+                let same = fs.root_generation() == g;
+                let mounts = match UnaFS::mount(fs.into_device()) {
+                    Ok(mut fs) => fs.resolve_path("/b/one").is_ok_and(|i| fs.read_data(i, 0, 2).is_ok_and(|d| d == b"b3")) && fs.create_file(1, "x".into()).is_ok(),
+                    Err(_) => false,
+                };
+                if r.is_ok() || !same || !mounts { bad.push((v, number, act, r.is_ok(), mounts)); }
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{} of 45 (form, number, act, went through, usable after): {bad:?}", bad.len());
+}
+
+/// A number of another file: refused where the inode says its place, and the other file is still there. The three it does not catch are
+/// written down here: the older forms, and a file of the same folder with a name of over 255 bytes.
+#[test]
+fn another_files_number() {
+    let long = "l".repeat(LONG);
+    for v in 3..=7 {
+        for (other, caught) in [("/b/one".to_string(), v >= 6), ("/a/two".into(), v >= 6), (format!("/b/{long}"), v >= 6), (format!("/a/{long}"), false)] {
+            for act in 0..2 {
+                let (mut fs, _) = volume(v);
+                let id = fs.resolve_path(&other).unwrap();
+                let mut fs = renumber(fs, "/a", "one", id);
+                let g = fs.root_generation();
+                let r = if act == 0 { unlink(&mut fs, "/a/one") } else { save(&mut fs, "/a/one", b"new") };
+                assert_eq!(r.is_err(), caught, "v{v} {} act {act}: {r:?}", other.len());
+                if caught {
+                    assert!(act == 1 || fs.root_generation() == g);
+                    let mut fs = again(fs);
+                    assert_eq!(read(&mut fs, &other).len(), if other.len() > 10 { 4 } else { 2 }, "v{v}: the other file");
+                    assert!(fs.resolve_path("/a/one.new").is_err());
+                }
+            }
+        }
+    }
+}

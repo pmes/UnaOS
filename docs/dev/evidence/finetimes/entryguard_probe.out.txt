@@ -1,0 +1,37 @@
+entryguard_probe.sh.txt with join-0d-entryguard.patch (the crate's own event lines left out)
+
+== with the guard, stage 4595a749f
+v3: 9 cuts before, 2 after the move
+test a_file_a_snapshot_shares_is_saved_over ... ok
+v4: 9 cuts before, 2 after the move
+v5: 9 cuts before, 2 after the move
+test a_moved_file_is_saved_over ... ok
+v6: 14 cuts before, 4 after the move
+v7: 14 cuts before, 2 after the move
+test a_cut_move_never_leaves_a_file_that_is_refused ... ok
+test an_inode_that_says_nothing_goes_through ... ok
+test a_sound_volume_of_every_form_takes_saves_and_deletes ... ok
+test every_inode_has_one_name ... ok
+test another_files_number ... ok
+test the_numbers_2_3_4_are_refused ... ok
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.86s
+
+== off: the same roads without it, stage 7f9d25399 (same unafs crate)
+v3: 9 cuts before, 2 after the move
+test a_file_a_snapshot_shares_is_saved_over ... 
+v4: 9 cuts before, 2 after the move
+v5: 9 cuts before, 2 after the move
+v6: 14 cuts before, 4 after the move
+test a_moved_file_is_saved_over ... ok
+v7: 14 cuts before, 2 after the move
+test a_cut_move_never_leaves_a_file_that_is_refused ... ok
+test an_inode_that_says_nothing_goes_through ... ok
+thread 'another_files_number' (3990430) panicked at unaos/libs/fs/unafs/tests/entryguard_probe.rs:275:17:
+assertion `left == right` failed: v6 6 act 0: Ok(())
+test another_files_number ... FAILED
+test a_sound_volume_of_every_form_takes_saves_and_deletes ... ok
+test every_inode_has_one_name ... ok
+thread 'the_numbers_2_3_4_are_refused' (3990433) panicked at unaos/libs/fs/unafs/tests/entryguard_probe.rs:259:5:
+45 of 45 (form, number, act, went through, usable after): [(3, 2, 0, true, true), (3, 2, 1, true, true), (3, 2, 2, true, true), (3, 3, 0, true, true), (3, 3, 1, true, true), (3, 3, 2, true, true), (3, 4, 0, true, false), (3, 4, 1, true, false), (3, 4, 2, true, true), (4, 2, 0, true, true), (4, 2, 1,
+test the_numbers_2_3_4_are_refused ... FAILED
+test result: FAILED. 6 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.78s
