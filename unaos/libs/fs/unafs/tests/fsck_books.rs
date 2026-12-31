@@ -231,7 +231,9 @@ fn a_sound_volume_of_every_form_is_clean() {
             fs.snapshot_create("s".into(), "k".into(), 1).unwrap();
         }
         fs.unlink(r, "a rather long name for file 85").unwrap();
-        let (mut fs, _) = unafs::fs::grow(fs.into_device(), 8192).unwrap();
+        let mut d = fs.into_device();
+        d.write_block(8191, &[0; BLK]).unwrap(); // the disk is larger than the volume
+        let (mut fs, _) = unafs::fs::grow(d, 8192).unwrap();
         let (rep, free) = (fs.fsck(false).unwrap(), fs.free_blocks());
         assert!(rep.is_clean() && rep.high_blocks == 0, "v{version}: {rep:?}");
         fs.fsck(true).unwrap();

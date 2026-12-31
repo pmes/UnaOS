@@ -574,8 +574,10 @@ fn snapshot_entry_with_out_of_range_imap_block_fails_closed() {
     let mut fs = UnaFS::mount(device).expect("mount survives a hostile index");
     // … but every path that WALKS the hostile root fails with a clean Err —
     // never a panic, and repair refuses to act on a partial walk.
-    assert!(matches!(fs.fsck(false), Err(FileSystemError::CorruptVolume(_))));
-    assert!(matches!(fs.fsck(true), Err(FileSystemError::CorruptVolume(_))));
+    // FSCKFREE (SR10912): named and in doubt; a repair writes nothing.
+    let (free, dry) = (fs.free_blocks(), fs.fsck(false).unwrap());
+    assert!(!dry.is_clean() && dry.damaged_snapshots.len() == fs.snapshot_index().unwrap().len());
+    assert!(!fs.fsck(true).unwrap().repaired && fs.free_blocks() == free);
     assert!(matches!(fs.snapshot_drop(7), Err(FileSystemError::CorruptVolume(_))));
     // The volume stays otherwise usable (reads unaffected).
     let root = fs.superblock().root_inode;
@@ -605,8 +607,10 @@ fn snapshot_entry_with_garbage_leaf_pointers_fails_closed() {
     drop(fs);
 
     let mut fs = UnaFS::mount(device).expect("mount survives");
-    assert!(matches!(fs.fsck(false), Err(FileSystemError::CorruptVolume(_))));
-    assert!(matches!(fs.fsck(true), Err(FileSystemError::CorruptVolume(_))));
+    // FSCKFREE (SR10912): named and in doubt; a repair writes nothing.
+    let (free, dry) = (fs.free_blocks(), fs.fsck(false).unwrap());
+    assert!(!dry.is_clean() && dry.damaged_snapshots.len() == fs.snapshot_index().unwrap().len());
+    assert!(!fs.fsck(true).unwrap().repaired && fs.free_blocks() == free);
     assert!(matches!(fs.snapshot_drop(9), Err(FileSystemError::CorruptVolume(_))));
 }
 
@@ -632,6 +636,8 @@ fn snapshot_index_over_the_cap_fails_closed() {
         fs.snapshot_create("one-more".into(), "x".into(), 0),
         Err(FileSystemError::SnapshotCapReached(_))
     ));
-    assert!(matches!(fs.fsck(false), Err(FileSystemError::CorruptVolume(_))));
-    assert!(matches!(fs.fsck(true), Err(FileSystemError::CorruptVolume(_))));
+    // FSCKFREE (SR10912): named and in doubt; a repair writes nothing.
+    let (free, dry) = (fs.free_blocks(), fs.fsck(false).unwrap());
+    assert!(!dry.is_clean() && dry.damaged_snapshots.len() == fs.snapshot_index().unwrap().len());
+    assert!(!fs.fsck(true).unwrap().repaired && fs.free_blocks() == free);
 }

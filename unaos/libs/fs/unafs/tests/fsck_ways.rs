@@ -62,7 +62,8 @@ fn a_stray_bit_in_a_folder_or_a_system_inode_is_written_over() {
         for bytes in [&[(BLK - 1, 0x10u8)][..], &[(BLK - 9, 0x41), (BLK - 700, 0xff), (BLK - 701, 1)]] {
             let bad = with(&d, at, |b| bytes.iter().for_each(|(i, v)| b[*i] = *v));
             let mut fs = UnaFS::mount(bad.clone()).unwrap_or_else(|e| panic!("inode {id} {bytes:?}: mount: {e}"));
-            assert!(!fs.fsck(false).unwrap().is_clean(), "inode {id}: nothing said");
+            let rep = fs.fsck(false).unwrap();
+            assert_eq!((rep.is_clean(), rep.stray_inodes), (true, vec![id]), "inode {id}: no fault, and named");
             for dir in [1, home] {
                 let f = fs.create_file(dir, "new".into()).unwrap_or_else(|e| panic!("inode {id} {bytes:?}: create: {e}"));
                 fs.set_attribute(f, "una:x".into(), A::Int(1)).unwrap();
@@ -73,7 +74,7 @@ fn a_stray_bit_in_a_folder_or_a_system_inode_is_written_over() {
             let free = fs.free_blocks();
             fs.fsck(true).unwrap();
             let after = fs.fsck(false).unwrap();
-            assert!(after.is_clean(), "inode {id} {bytes:?}: not mended: {after:?}");
+            assert!(after.is_clean() && after.stray_inodes.is_empty(), "inode {id} {bytes:?}: not mended: {after:?}");
             assert_eq!(fs.free_blocks(), free);
             assert_eq!(fs.get_attribute(home, "large").unwrap(), Some(A::Blob(vec![9; 2 * BLK])));
         }
@@ -89,12 +90,12 @@ fn a_stray_bit_in_a_file_is_written_over() {
     let at = fs.inode_block(f).unwrap();
     let bad = with(&fs.into_device(), at, |b| b[BLK - 1] = 1);
     let mut fs = UnaFS::mount(bad.clone()).unwrap();
-    assert!(!fs.fsck(false).unwrap().is_clean());
+    assert_eq!(fs.fsck(false).unwrap().stray_inodes, [f]);
     fs.write_data(f, 5000, b"more").unwrap();
-    assert!(fs.fsck(false).unwrap().is_clean());
+    assert!(fs.fsck(false).unwrap().stray_inodes.is_empty());
     let mut fs = UnaFS::mount(bad).unwrap();
     fs.fsck(true).unwrap();
-    assert!(fs.fsck(false).unwrap().is_clean());
+    assert!(fs.fsck(false).unwrap().stray_inodes.is_empty());
     assert_eq!(fs.read_data(f, 0, 5000).unwrap(), [5; 5000]);
 }
 
