@@ -11,6 +11,7 @@
 
 #include "hdr/signal_macros.h"
 #include "hdr/types/sigset_t.h"
+#include "hdr/types/size_t.h"
 #include "src/__support/common.h"
 #include "src/__support/macros/config.h"
 

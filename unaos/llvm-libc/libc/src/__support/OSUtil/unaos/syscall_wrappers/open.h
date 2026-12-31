@@ -11,6 +11,7 @@
 
 #include "hdr/errno_macros.h"
 #include "hdr/fcntl_macros.h"
+#include "hdr/types/mode_t.h"
 #include "src/__support/CPP/string_view.h"
 #include "src/__support/OSUtil/unaos/syscall.h" // syscall_checked
 #include "src/__support/common.h"
@@ -21,8 +22,10 @@
 namespace LIBC_NAMESPACE_DECL {
 namespace unaos_syscalls {
 
-// |flags| are O_* flags. Files have no permission bits, so there is no mode.
-LIBC_INLINE ErrorOr<int> open(cpp::string_view path, int flags) {
+// |flags| are O_* flags. Files have no permission bits, so the
+// mode has no meaning.
+LIBC_INLINE ErrorOr<int> open(cpp::string_view path, int flags,
+                              [[maybe_unused]] mode_t mode = 0) {
   static_assert(O_RDONLY == UNAOS_OPEN_READ && O_WRONLY == UNAOS_OPEN_WRITE &&
                 O_APPEND == UNAOS_OPEN_APPEND && O_CREAT == UNAOS_OPEN_CREATE &&
                 O_EXCL == UNAOS_OPEN_CREATE_NEW &&

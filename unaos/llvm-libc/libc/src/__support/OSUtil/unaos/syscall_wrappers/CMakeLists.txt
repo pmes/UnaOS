@@ -114,6 +114,7 @@ add_header_library(
   DEPENDS
     libc.hdr.errno_macros
     libc.hdr.fcntl_macros
+    libc.hdr.types.mode_t
     libc.include.sys_syscall
     libc.src.__support.CPP.string_view
     libc.src.__support.OSUtil.osutil

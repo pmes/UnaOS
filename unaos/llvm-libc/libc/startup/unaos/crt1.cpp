@@ -6,6 +6,7 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "config/app.h"
 #include "hdr/stdint_proxy.h"
 #include "hdr/sys_mman_macros.h"
 #include "hdr/types/size_t.h"
@@ -66,6 +67,8 @@ static void call_fini_array_callbacks() {
   for (;;)
     syscall_impl<long>(SYS_EXIT, 1);
 }
+
+AppProperties app;
 
 LIBC_INLINE static size_t round_to_page(size_t size) {
   return (size + EXEC_PAGESIZE - 1) & -EXEC_PAGESIZE;
@@ -163,6 +166,7 @@ static bool read_start_strings(int which, StartStrings &result) {
   StartStrings env;
   environ =
       read_start_strings(UNAOS_START_ENV, env) ? env.array : no_environment;
+  app.env_ptr = reinterpret_cast<uintptr_t *>(environ);
 
   // We want the fini array callbacks to be run after other atexit
   // callbacks are run. So, we register them before running the init

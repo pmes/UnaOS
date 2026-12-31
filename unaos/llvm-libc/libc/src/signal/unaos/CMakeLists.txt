@@ -5,6 +5,7 @@ add_header_library(
   DEPENDS
     libc.hdr.signal_macros
     libc.hdr.types.sigset_t
+    libc.hdr.types.size_t
     libc.src.__support.common
 )
 

@@ -1,12 +1,11 @@
 add_entrypoint_object(
   __llvm_libc_syscall
   SRCS
-    __llvm_libc_syscall.cpp
+    syscall.cpp
   HDRS
-    ../__llvm_libc_syscall.h
+    ../syscall.h
   DEPENDS
     libc.src.__support.OSUtil.osutil
-    libc.src.__support.OSUtil.syscall
     libc.src.__support.common
     libc.src.__support.macros.config
     libc.src.errno.errno

@@ -23,6 +23,9 @@
 #include "src/__support/alloc-checker.h"
 #include "src/__support/error_or.h"
 #include "src/__support/macros/config.h"
+#include "src/stdio/stderr.h"
+#include "src/stdio/stdin.h"
+#include "src/stdio/stdout.h"
 
 namespace LIBC_NAMESPACE_DECL {
 
@@ -141,6 +144,19 @@ ErrorOr<UnaOSFile *> create_file_from_fd(int fd, const char *mode) {
 int get_fileno(File *f) {
   auto *file = reinterpret_cast<UnaOSFile *>(f);
   return file->get_fd();
+}
+
+// Called by exit().
+extern "C" void __llvm_libc_flush_streams() {
+  // The standard streams are not in the list of open files.
+  ::FILE *const standard[] = {stdin, stdout, stderr};
+  for (::FILE *stream : standard)
+    reinterpret_cast<File *>(stream)->flush();
+
+  File::lock_list();
+  for (File *f = File::get_first_file(); f != nullptr; f = f->get_next())
+    f->flush();
+  File::unlock_list();
 }
 
 } // namespace LIBC_NAMESPACE_DECL

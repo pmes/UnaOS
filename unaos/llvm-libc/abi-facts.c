@@ -32,7 +32,7 @@
   printf("const " name " %llu\n", (unsigned long long)(value))
 
 int main(void) {
-  CALL(SYS_WRITE, "SYS_WRITE", 2);
+  CALL(SYS_WRITE, "SYS_WRITE", 3);
   CALL(SYS_EXIT, "SYS_EXIT", 1);
   CALL(SYS_YIELD, "SYS_YIELD", 0);
   CALL(SYS_SLEEP_MS, "SYS_SLEEP_MS", 1);

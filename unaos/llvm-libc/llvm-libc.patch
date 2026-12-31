@@ -1,0 +1,843 @@
+The lines of the LLVM project's own files, in libc/ and Scudo, that name UnaOS. Written by mkpatch.sh; do not edit.
+Against: src/llvm-project of rust 76456a688bc0ed897fa23a677d4ddb5b3fdb575a
+--- a/libc/cmake/modules/LLVMLibCArchitectures.cmake
++++ b/libc/cmake/modules/LLVMLibCArchitectures.cmake
+@@ -65,7 +65,7 @@
+   if(target_sys STREQUAL "apple")
+     list(GET triple_comps 2 target_sys)
+   endif()
+-  if(target_os MATCHES "^freebsd")
++  if(target_os MATCHES "^(freebsd|unaos)")
+     set(target_sys ${target_os})
+   endif()
+   # Strip version from `darwin###`
+@@ -220,6 +220,8 @@
+   set(LIBC_TARGET_OS_IS_GPU TRUE)
+ elseif(LIBC_TARGET_OS STREQUAL "uefi")
+   set(LIBC_TARGET_OS_IS_UEFI TRUE)
++elseif(LIBC_TARGET_OS STREQUAL "unaos")
++  set(LIBC_TARGET_OS_IS_UNAOS TRUE)
+ else()
+   message(FATAL_ERROR
+           "Unsupported libc target operating system ${LIBC_TARGET_OS}")
+--- a/libc/cmake/modules/LLVMLibCCompileOptionRules.cmake
++++ b/libc/cmake/modules/LLVMLibCCompileOptionRules.cmake
+@@ -250,6 +250,8 @@
+         else()
+           list(APPEND compile_options "-idirafter${LIBC_KERNEL_HEADERS}")
+         endif()
++      elseif(LIBC_TARGET_OS_IS_UNAOS AND LIBC_KERNEL_HEADERS)
++        list(APPEND compile_options "-idirafter${LIBC_KERNEL_HEADERS}")
+       endif()
+     endif()
+ 
+--- a/libc/config/app.h
++++ b/libc/config/app.h
+@@ -15,6 +15,8 @@
+ #include "gpu/app.h"
+ #elif defined(__linux__)
+ #include "linux/app.h"
++#elif defined(__unaos__)
++#include "unaos/app.h"
+ #elif defined(__UEFI__)
+ #include "uefi/app.h"
+ #endif
+--- a/libc/hdr/errno_macros.h
++++ b/libc/hdr/errno_macros.h
+@@ -15,6 +15,8 @@
+ #include <linux/errno.h>
+ 
+ #include "include/llvm-libc-macros/error-number-macros.h"
++#elif defined(__unaos__)
++#include "include/llvm-libc-macros/error-number-macros.h"
+ #elif defined(__APPLE__)
+ #include <sys/errno.h>
+ #else // __APPLE__
+--- a/libc/include/errno.h.def
++++ b/libc/include/errno.h.def
+@@ -21,6 +21,10 @@
+ 
+ #include "llvm-libc-macros/linux/error-number-macros.h"
+ 
++#elif defined(__unaos__)
++
++#include "llvm-libc-macros/unaos/error-number-macros.h"
++
+ #elif defined(__APPLE__)
+ 
+ #include <sys/errno.h>
+--- a/libc/include/llvm-libc-macros/error-number-macros.h
++++ b/libc/include/llvm-libc-macros/error-number-macros.h
+@@ -3,6 +3,8 @@
+ 
+ #ifdef __linux__
+ #include "linux/error-number-macros.h"
++#elif defined(__unaos__)
++#include "unaos/error-number-macros.h"
+ #endif
+ 
+ #endif // LLVM_LIBC_MACROS_ERROR_NUMBER_MACROS_H
+--- a/libc/include/llvm-libc-macros/fcntl-macros.h
++++ b/libc/include/llvm-libc-macros/fcntl-macros.h
+@@ -3,6 +3,8 @@
+ 
+ #ifdef __linux__
+ #include "linux/fcntl-macros.h"
++#elif defined(__unaos__)
++#include "unaos/fcntl-macros.h"
+ #endif
+ 
+ #endif // LLVM_LIBC_MACROS_FCNTL_MACROS_H
+--- a/libc/include/llvm-libc-macros/limits-macros.h
++++ b/libc/include/llvm-libc-macros/limits-macros.h
+@@ -247,7 +247,7 @@
+ #define PTHREAD_DESTRUCTOR_ITERATIONS _POSIX_THREAD_DESTRUCTOR_ITERATIONS
+ #endif
+ 
+-#ifdef __linux__
++#if defined(__linux__) || defined(__unaos__)
+ 
+ #ifndef PATH_MAX
+ #define PATH_MAX 4096
+@@ -257,7 +257,7 @@
+ #define NAME_MAX 255
+ #endif // NAME_MAX
+ 
+-#endif // __linux__
++#endif // __linux__ || __unaos__
+ 
+ #ifndef _POSIX_ARG_MAX
+ #define _POSIX_ARG_MAX 4096
+--- a/libc/include/llvm-libc-macros/poll-macros.h
++++ b/libc/include/llvm-libc-macros/poll-macros.h
+@@ -11,6 +11,8 @@
+ 
+ #ifdef __linux__
+ #include "linux/poll-macros.h"
++#elif defined(__unaos__)
++#include "unaos/poll-macros.h"
+ #endif
+ 
+ #endif // LLVM_LIBC_MACROS_POLL_MACROS_H
+--- a/libc/include/llvm-libc-macros/sched-macros.h
++++ b/libc/include/llvm-libc-macros/sched-macros.h
+@@ -11,6 +11,8 @@
+ 
+ #ifdef __linux__
+ #include "linux/sched-macros.h"
++#elif defined(__unaos__)
++#include "unaos/sched-macros.h"
+ #endif
+ 
+ #endif // LLVM_LIBC_MACROS_SCHED_MACROS_H
+--- a/libc/include/llvm-libc-macros/signal-macros.h
++++ b/libc/include/llvm-libc-macros/signal-macros.h
+@@ -11,6 +11,8 @@
+ 
+ #if defined(__linux__)
+ #include "linux/signal-macros.h"
++#elif defined(__unaos__)
++#include "unaos/signal-macros.h"
+ #elif defined(__NVPTX__) || defined(__AMDGPU__) || defined(__SPIRV__)
+ #include "gpu/signal-macros.h"
+ #endif
+--- a/libc/include/llvm-libc-macros/sys-mman-macros.h
++++ b/libc/include/llvm-libc-macros/sys-mman-macros.h
+@@ -12,7 +12,9 @@
+ // Use definitions from <linux/mman.h> to dispatch arch-specific flag values.
+ // For example, MCL_CURRENT/MCL_FUTURE/MCL_ONFAULT are different on different
+ // architectures.
+-#if __has_include(<linux/mman.h>)
++#if defined(__unaos__)
++#include "unaos/sys-mman-macros.h"
++#elif __has_include(<linux/mman.h>)
+ #include <linux/mman.h>
+ #else
+ #error "cannot use <sys/mman.h> without proper system headers."
+--- a/libc/include/llvm-libc-macros/sys-random-macros.h
++++ b/libc/include/llvm-libc-macros/sys-random-macros.h
+@@ -11,6 +11,8 @@
+ 
+ #ifdef __linux__
+ #include "linux/sys-random-macros.h"
++#elif defined(__unaos__)
++#include "unaos/sys-random-macros.h"
+ #endif
+ 
+ #endif // LLVM_LIBC_MACROS_SYS_RANDOM_MACROS_H
+--- a/libc/include/llvm-libc-macros/sys-resource-macros.h
++++ b/libc/include/llvm-libc-macros/sys-resource-macros.h
+@@ -11,6 +11,8 @@
+ 
+ #ifdef __linux__
+ #include "linux/sys-resource-macros.h"
++#elif defined(__unaos__)
++#include "unaos/sys-resource-macros.h"
+ #endif
+ 
+ #endif // LLVM_LIBC_MACROS_SYS_RESOURCE_MACROS_H
+--- a/libc/include/llvm-libc-macros/sys-stat-macros.h
++++ b/libc/include/llvm-libc-macros/sys-stat-macros.h
+@@ -11,6 +11,8 @@
+ 
+ #ifdef __linux__
+ #include "linux/sys-stat-macros.h"
++#elif defined(__unaos__)
++#include "unaos/sys-stat-macros.h"
+ #endif
+ 
+ #endif // LLVM_LIBC_MACROS_SYS_STAT_MACROS_H
+--- a/libc/include/llvm-libc-macros/sys-time-macros.h
++++ b/libc/include/llvm-libc-macros/sys-time-macros.h
+@@ -11,6 +11,8 @@
+ 
+ #ifdef __linux__
+ #include "linux/sys-time-macros.h"
++#elif defined(__unaos__)
++#include "unaos/sys-time-macros.h"
+ #endif
+ 
+ #endif // LLVM_LIBC_MACROS_SYS_TIME_MACROS_H
+--- a/libc/include/llvm-libc-macros/sys-wait-macros.h
++++ b/libc/include/llvm-libc-macros/sys-wait-macros.h
+@@ -11,6 +11,8 @@
+ 
+ #ifdef __linux__
+ #include "linux/sys-wait-macros.h"
++#elif defined(__unaos__)
++#include "unaos/sys-wait-macros.h"
+ #endif
+ 
+ #endif // LLVM_LIBC_MACROS_SYS_WAIT_MACROS_H
+--- a/libc/include/llvm-libc-macros/time-macros.h
++++ b/libc/include/llvm-libc-macros/time-macros.h
+@@ -5,6 +5,8 @@
+ #include "gpu/time-macros.h"
+ #elif defined(__linux__)
+ #include "linux/time-macros.h"
++#elif defined(__unaos__)
++#include "unaos/time-macros.h"
+ #elif defined(__ELF__)
+ #include "baremetal/time-macros.h"
+ #elif defined(__APPLE__)
+--- a/libc/include/llvm-libc-macros/unistd-macros.h
++++ b/libc/include/llvm-libc-macros/unistd-macros.h
+@@ -3,6 +3,8 @@
+ 
+ #ifdef __linux__
+ #include "linux/unistd-macros.h"
++#elif defined(__unaos__)
++#include "unaos/unistd-macros.h"
+ #endif
+ 
+ #define STDIN_FILENO 0
+--- a/libc/include/llvm-libc-types/__mutex_type.h
++++ b/libc/include/llvm-libc-types/__mutex_type.h
+@@ -14,7 +14,7 @@
+ #include "size_t.h"
+ 
+ typedef struct {
+-#ifdef __linux__
++#if defined(__linux__) || defined(__unaos__)
+   __futex_word __ftxw;
+ #else
+ #error "Mutex type not defined for the target platform."
+--- a/libc/include/llvm-libc-types/once_flag.h
++++ b/libc/include/llvm-libc-types/once_flag.h
+@@ -11,7 +11,7 @@
+ 
+ #include "__futex_word.h"
+ 
+-#ifdef __linux__
++#if defined(__linux__) || defined(__unaos__)
+ typedef __futex_word once_flag;
+ #else
+ #error "Once flag type not defined for the target platform."
+--- a/libc/include/llvm-libc-types/pthread_once_t.h
++++ b/libc/include/llvm-libc-types/pthread_once_t.h
+@@ -11,7 +11,7 @@
+ 
+ #include "__futex_word.h"
+ 
+-#ifdef __linux__
++#if defined(__linux__) || defined(__unaos__)
+ typedef __futex_word pthread_once_t;
+ #else
+ #error "Once flag type not defined for the target platform."
+--- a/libc/include/llvm-libc-types/struct_dirent.h
++++ b/libc/include/llvm-libc-types/struct_dirent.h
+@@ -14,7 +14,7 @@
+ 
+ struct dirent {
+   ino_t d_ino;
+-#ifdef __linux__
++#if defined(__linux__) || defined(__unaos__)
+   off_t d_off;
+   unsigned short d_reclen;
+ #endif
+--- a/libc/include/llvm-libc-types/struct_tm.h
++++ b/libc/include/llvm-libc-types/struct_tm.h
+@@ -25,7 +25,7 @@
+   int tm_wday;  // days since Sunday
+   int tm_yday;  // days since January
+   int tm_isdst; // Daylight Saving Time flag
+-#if defined(__linux__)
++#if defined(__linux__) || defined(__unaos__)
+   long tm_gmtoff;
+   const char *tm_zone;
+ #endif
+--- a/libc/include/llvm-libc-types/struct_utsname.h
++++ b/libc/include/llvm-libc-types/struct_utsname.h
+@@ -9,7 +9,7 @@
+ #ifndef LLVM_LIBC_TYPES_STRUCT_UTSNAME_H
+ #define LLVM_LIBC_TYPES_STRUCT_UTSNAME_H
+ 
+-#if defined(__linux__)
++#if defined(__linux__) || defined(__unaos__)
+ #define __UTS_NAME_LENGTH 65
+ #elif defined(__APPLE__)
+ #define __UTS_NAME_LENGTH 256
+--- a/libc/include/sys/syscall.h.def
++++ b/libc/include/sys/syscall.h.def
+@@ -2365,6 +2365,10 @@
+ #define SYS_writev __NR_writev
+ #endif
+ 
+-#endif // __linux__
++#elif defined(__unaos__)
++
++#include <unaos/syscall.h>
++
++#endif // __unaos__
+ 
+ #endif // LLVM_LIBC_SYS_SYSCALL_H
+--- a/libc/src/CMakeLists.txt
++++ b/libc/src/CMakeLists.txt
+@@ -25,7 +25,7 @@
+ add_subdirectory(wchar)
+ add_subdirectory(wctype)
+ 
+-if(${LIBC_TARGET_OS} STREQUAL "linux")
++if(${LIBC_TARGET_OS} STREQUAL "linux" OR ${LIBC_TARGET_OS} STREQUAL "unaos")
+   add_subdirectory(dirent)
+   add_subdirectory(err)
+   add_subdirectory(fcntl)
+--- a/libc/src/__support/HashTable/CMakeLists.txt
++++ b/libc/src/__support/HashTable/CMakeLists.txt
+@@ -16,7 +16,7 @@
+   message(STATUS "Using getrandom for hashtable randomness")
+   libc_set_definition(randomness_compile_flags LIBC_HASHTABLE_USE_GETRANDOM)
+   set(randomness_extra_depends
+-    libc.src.__support.OSUtil.linux.syscall_wrappers.getrandom
++    libc.src.__support.OSUtil.${LIBC_TARGET_OS}.syscall_wrappers.getrandom
+     libc.hdr.errno_macros)
+ endif()
+ 
+--- a/libc/src/__support/HashTable/randomness.h
++++ b/libc/src/__support/HashTable/randomness.h
+@@ -15,12 +15,23 @@
+ #include "src/__support/macros/config.h"
+ #if defined(LIBC_HASHTABLE_USE_GETRANDOM)
+ #include "hdr/errno_macros.h"
++#if defined(__unaos__)
++#include "src/__support/OSUtil/unaos/syscall_wrappers/getrandom.h"
++#else
+ #include "src/__support/OSUtil/linux/syscall_wrappers/getrandom.h"
+ #endif
++#endif
+ 
+ namespace LIBC_NAMESPACE_DECL {
+ namespace internal {
+ namespace randomness {
++#if defined(LIBC_HASHTABLE_USE_GETRANDOM)
++#if defined(__unaos__)
++namespace syscalls = unaos_syscalls;
++#else
++namespace syscalls = linux_syscalls;
++#endif
++#endif
+ // We need an initial state for the hash function. More entropy are to be added
+ // at the first use and each round of reseeding. The following random numbers
+ // are generated from https://www.random.org/cgi-bin/randbyte?nbytes=64&format=h
+@@ -38,7 +49,7 @@
+     size_t count = sizeof(entropy);
+     uint8_t *buffer = reinterpret_cast<uint8_t *>(entropy);
+     while (count > 0) {
+-      auto len = linux_syscalls::getrandom(buffer, count, 0);
++      auto len = syscalls::getrandom(buffer, count, 0);
+       if (!len.has_value()) {
+         if (len.error() == ENOSYS)
+           break;
+--- a/libc/src/__support/OSUtil/io.h
++++ b/libc/src/__support/OSUtil/io.h
+@@ -28,6 +28,8 @@
+ #include "windows/io.h"
+ #elif defined(__FreeBSD__)
+ #include "freebsd/io.h"
++#elif defined(__unaos__)
++#include "unaos/io.h"
+ #elif defined(__ELF__)
+ // TODO: Ideally we would have LIBC_TARGET_OS_IS_BAREMETAL.
+ #include "baremetal/io.h"
+--- a/libc/src/__support/OSUtil/path.h
++++ b/libc/src/__support/OSUtil/path.h
+@@ -16,6 +16,8 @@
+ 
+ #if defined(__linux__)
+ #include "src/__support/OSUtil/linux/path.h"
++#elif defined(__unaos__)
++#include "src/__support/OSUtil/unaos/path.h"
+ #else
+ #error path.h unavailable on this platfrom
+ #endif
+--- a/libc/src/__support/OSUtil/syscall.h
++++ b/libc/src/__support/OSUtil/syscall.h
+@@ -20,6 +20,8 @@
+ #include "linux/syscall.h"
+ #elif defined(__FreeBSD__)
+ #include "freebsd/syscall.h"
++#elif defined(__unaos__)
++#include "unaos/syscall.h"
+ #endif
+ 
+ #endif // LLVM_LIBC_SRC___SUPPORT_OSUTIL_SYSCALL_H
+--- a/libc/src/__support/StringUtil/platform_errors.h
++++ b/libc/src/__support/StringUtil/platform_errors.h
+@@ -9,7 +9,7 @@
+ #ifndef LLVM_LIBC_SRC___SUPPORT_STRINGUTIL_PLATFORM_ERRORS_H
+ #define LLVM_LIBC_SRC___SUPPORT_STRINGUTIL_PLATFORM_ERRORS_H
+ 
+-#if defined(__linux__) || defined(__Fuchsia__) || defined(__EMSCRIPTEN__)
++#if defined(__linux__) || defined(__unaos__) || defined(__Fuchsia__) || defined(__EMSCRIPTEN__)
+ #include "tables/linux_platform_errors.h"
+ #else
+ #include "tables/minimal_platform_errors.h"
+--- a/libc/src/__support/StringUtil/platform_signals.h
++++ b/libc/src/__support/StringUtil/platform_signals.h
+@@ -9,7 +9,7 @@
+ #ifndef LLVM_LIBC_SRC___SUPPORT_STRINGUTIL_PLATFORM_SIGNALS_H
+ #define LLVM_LIBC_SRC___SUPPORT_STRINGUTIL_PLATFORM_SIGNALS_H
+ 
+-#if defined(__linux__) || defined(__Fuchsia__)
++#if defined(__linux__) || defined(__unaos__) || defined(__Fuchsia__)
+ #include "tables/linux_platform_signals.h"
+ #else
+ #include "tables/minimal_platform_signals.h"
+--- a/libc/src/__support/StringUtil/tables/signal_table.h
++++ b/libc/src/__support/StringUtil/tables/signal_table.h
+@@ -15,7 +15,7 @@
+ #include "src/__support/macros/config.h"
+ #include "stdc_signals.h"
+ 
+-#if defined(__linux__) || defined(__Fuchsia__)
++#if defined(__linux__) || defined(__unaos__) || defined(__Fuchsia__)
+ #define USE_LINUX_PLATFORM_SIGNALS 1
+ #else
+ #define USE_LINUX_PLATFORM_SIGNALS 0
+--- a/libc/src/__support/macros/properties/os.h
++++ b/libc/src/__support/macros/properties/os.h
+@@ -29,4 +29,8 @@
+ #define LIBC_TARGET_OS_IS_FUCHSIA
+ #endif
+ 
++#if defined(__unaos__)
++#define LIBC_TARGET_OS_IS_UNAOS
++#endif
++
+ #endif // LLVM_LIBC_SRC___SUPPORT_MACROS_PROPERTIES_OS_H
+--- a/libc/src/__support/threads/callonce.h
++++ b/libc/src/__support/threads/callonce.h
+@@ -16,7 +16,7 @@
+ // - OnceFlag definition
+ // - callonce_impl::callonce_fastpath for fast path check
+ // - callonce_impl::callonce_slowpath for slow path execution
+-#ifdef __linux__
++#if defined(__linux__) || defined(__unaos__)
+ #include "src/__support/threads/linux/callonce.h"
+ #else
+ #error "callonce is not supported on this platform"
+--- a/libc/src/__support/threads/futex_utils.h
++++ b/libc/src/__support/threads/futex_utils.h
+@@ -13,6 +13,8 @@
+ #include "src/__support/threads/linux/futex_utils.h"
+ #elif defined(__APPLE__)
+ #include "src/__support/threads/darwin/futex_utils.h"
++#elif defined(__unaos__)
++#include "src/__support/threads/unaos/futex_utils.h"
+ #else
+ #error "futex_utils is not supported on this platform"
+ #endif
+--- a/libc/src/__support/threads/identifier.h
++++ b/libc/src/__support/threads/identifier.h
+@@ -16,6 +16,7 @@
+ #include "hdr/types/pid_t.h"
+ #include "src/__support/OSUtil/syscall.h"
+ #include "src/__support/macros/optimization.h"
++#include "src/__support/macros/properties/os.h"
+ #include <sys/syscall.h>
+ 
+ namespace LIBC_NAMESPACE_DECL {
+@@ -23,7 +24,7 @@
+ 
+ LIBC_INLINE pid_t *get_tid_cache() {
+ #ifdef LIBC_FULL_BUILD
+-  return &self.attrib->tid;
++  return &get_self_attributes()->tid;
+ #else
+   // in non-full build mode, we do not control the fork routine. Therefore,
+   // we do not cache tid at all.
+@@ -34,7 +35,11 @@
+ LIBC_INLINE pid_t gettid() {
+   pid_t *cache = get_tid_cache();
+   if (LIBC_UNLIKELY(!cache || *cache <= 0))
++#ifdef LIBC_TARGET_OS_IS_UNAOS
++    return syscall_impl<pid_t>(SYS_QUERY_NUM, UNAOS_NUM_THREAD);
++#else
+     return syscall_impl<pid_t>(SYS_gettid);
++#endif
+   return *cache;
+ }
+ 
+--- a/libc/src/__support/threads/linux/callonce.h
++++ b/libc/src/__support/threads/linux/callonce.h
+@@ -9,7 +9,7 @@
+ #define LLVM_LIBC_SRC___SUPPORT_THREADS_LINUX_CALLONCE_H
+ 
+ #include "src/__support/macros/config.h"
+-#include "src/__support/threads/linux/futex_utils.h"
++#include "src/__support/threads/futex_utils.h"
+ 
+ namespace LIBC_NAMESPACE_DECL {
+ using CallOnceFlag = Futex;
+--- a/libc/src/__support/threads/mutex.h
++++ b/libc/src/__support/threads/mutex.h
+@@ -40,7 +40,7 @@
+ // few global locks. So, to avoid static initialization order fiasco, we
+ // want the constructors of the Mutex classes to be constexprs.
+ 
+-#if defined(__linux__) || defined(__APPLE__)
++#if defined(__linux__) || defined(__APPLE__) || defined(__unaos__)
+ #include "src/__support/threads/unix_mutex.h"
+ #endif
+ 
+--- a/libc/src/__support/threads/thread.cpp
++++ b/libc/src/__support/threads/thread.cpp
+@@ -153,6 +153,16 @@
+   return &atexit_callback_mgr;
+ }
+ 
++static LIBC_THREAD_LOCAL ThreadAttributes adopted_thread_attrib;
++
++ThreadAttributes *adopt_calling_thread() {
++  // The attributes' default state is DetachState::DETACHED. It is the right
++  // one: whoever started the thread also joins it.
++  adopted_thread_attrib.atexit_callback_mgr = &atexit_callback_mgr;
++  self.attrib = &adopted_thread_attrib;
++  return self.attrib;
++}
++
+ void call_atexit_callbacks(ThreadAttributes *attrib) {
+   attrib->atexit_callback_mgr->call();
+   for (size_t i = 0; i < TSS_KEY_COUNT; ++i) {
+@@ -163,7 +173,9 @@
+   }
+ }
+ 
+-extern "C" void __cxa_thread_finalize() { call_atexit_callbacks(self.attrib); }
++extern "C" void __cxa_thread_finalize() {
++  call_atexit_callbacks(get_self_attributes());
++}
+ 
+ } // namespace internal
+ 
+--- a/libc/src/__support/threads/thread.h
++++ b/libc/src/__support/threads/thread.h
+@@ -16,10 +16,15 @@
+ #include "src/__support/CPP/stringstream.h"
+ #include "src/__support/macros/attributes.h"
+ #include "src/__support/macros/config.h"
++#include "src/__support/macros/optimization.h" // For LIBC_LIKELY
+ #include "src/__support/macros/properties/architectures.h"
+ 
++#if defined(__unaos__)
++#include <unaos/param.h> // For EXEC_PAGESIZE.
++#else
+ // TODO: fix this unguarded linux dep
+ #include <linux/param.h> // for exec_pagesize.
++#endif
+ 
+ #include <stddef.h> // For size_t
+ 
+@@ -247,6 +252,18 @@
+ // returned by this function.
+ ThreadAtExitCallbackMgr *get_thread_atexit_callback_mgr();
+ 
++// Give the calling thread its attributes and return them. For a thread which this
++// library did not start, for example one started by the runtime of another
++// language, and which therefore has none.
++ThreadAttributes *adopt_calling_thread();
++
++// Return the attributes of the calling thread, whoever started it.
++LIBC_INLINE ThreadAttributes *get_self_attributes() {
++  if (LIBC_LIKELY(self.attrib != nullptr))
++    return self.attrib;
++  return adopt_calling_thread();
++}
++
+ // Call the currently registered thread specific atexit callbacks. Useful for
+ // implementing the thread_exit function.
+ void call_atexit_callbacks(ThreadAttributes *attrib);
+--- a/libc/src/link/CMakeLists.txt
++++ b/libc/src/link/CMakeLists.txt
+@@ -1,3 +1,7 @@
++if(LIBC_TARGET_OS_IS_LINUX)
++  set(auxv_dep libc.src.__support.OSUtil.linux.auxv)
++endif()
++
+ add_entrypoint_object(
+   dl_iterate_phdr
+   SRCS
+@@ -9,5 +13,5 @@
+     libc.include.elf
+     libc.include.llvm-libc-macros.link_macros
+     libc.src.__support.CPP.span
+-    libc.src.__support.OSUtil.linux.auxv
++    ${auxv_dep}
+ )
+--- a/libc/src/link/dl_iterate_phdr.cpp
++++ b/libc/src/link/dl_iterate_phdr.cpp
+@@ -15,7 +15,9 @@
+ 
+ #include "llvm-libc-macros/link-macros.h"
+ #include "src/__support/CPP/span.h"
++#ifdef __linux__
+ #include "src/__support/OSUtil/linux/auxv.h"
++#endif
+ #include "src/__support/common.h"
+ #include "src/__support/macros/config.h"
+ 
+@@ -48,6 +50,7 @@
+       create_executable_info(executable_header);
+   int executable_return_code =
+       callback(&executable_info, sizeof(executable_info), arg);
++#ifdef __linux__
+   if (executable_return_code != 0)
+     return executable_return_code;
+ 
+@@ -67,6 +70,9 @@
+     }
+   }
+   return callback(&vdso_info, sizeof(vdso_info), arg);
++#else
++  return executable_return_code;
++#endif
+ }
+ 
+ } // namespace LIBC_NAMESPACE_DECL
+--- a/libc/src/pthread/CMakeLists.txt
++++ b/libc/src/pthread/CMakeLists.txt
+@@ -408,7 +408,7 @@
+   DEPENDS
+     libc.src.errno.errno
+     libc.include.pthread
+-    libc.src.__support.threads.linux.barrier
++    libc.src.__support.threads.${LIBC_TARGET_OS}.barrier
+ )
+ 
+ add_entrypoint_object(
+@@ -419,7 +419,7 @@
+     pthread_barrier_destroy.h
+   DEPENDS
+     libc.include.pthread
+-    libc.src.__support.threads.linux.barrier
++    libc.src.__support.threads.${LIBC_TARGET_OS}.barrier
+ )
+ 
+ add_entrypoint_object(
+@@ -430,7 +430,7 @@
+     pthread_barrier_wait.h
+   DEPENDS
+     libc.include.pthread
+-    libc.src.__support.threads.linux.barrier
++    libc.src.__support.threads.${LIBC_TARGET_OS}.barrier
+ )
+ 
+ add_entrypoint_object(
+--- a/libc/src/pthread/pthread_attr_setguardsize.cpp
++++ b/libc/src/pthread/pthread_attr_setguardsize.cpp
+@@ -12,7 +12,11 @@
+ #include "src/__support/libc_errno.h"
+ #include "src/__support/macros/config.h"
+ 
++#if defined(__unaos__)
++#include <unaos/param.h> // For EXEC_PAGESIZE.
++#else
+ #include <linux/param.h> // For EXEC_PAGESIZE.
++#endif
+ #include <pthread.h>
+ 
+ namespace LIBC_NAMESPACE_DECL {
+--- a/libc/src/pthread/pthread_getthreadid_np.cpp
++++ b/libc/src/pthread/pthread_getthreadid_np.cpp
+@@ -21,7 +21,7 @@
+ 
+ LLVM_LIBC_FUNCTION(pthread_id_np_t, pthread_getthreadid_np, ()) {
+   // We assume that unique thread ID is an integer value of a pointer to TCB.
+-  return reinterpret_cast<pthread_id_np_t>(self.attrib);
++  return reinterpret_cast<pthread_id_np_t>(internal::get_self_attributes());
+ }
+ 
+ } // namespace LIBC_NAMESPACE_DECL
+--- a/libc/src/pthread/pthread_self.cpp
++++ b/libc/src/pthread/pthread_self.cpp
+@@ -21,7 +21,7 @@
+ 
+ LLVM_LIBC_FUNCTION(pthread_t, pthread_self, ()) {
+   pthread_t th;
+-  th.__attrib = self.attrib;
++  th.__attrib = internal::get_self_attributes();
+   return th;
+ }
+ 
+--- a/libc/src/stdlib/CMakeLists.txt
++++ b/libc/src/stdlib/CMakeLists.txt
+@@ -419,8 +419,8 @@
+   DEPENDS
+     libc.hdr.errno_macros
+     libc.hdr.fcntl_macros
+-    libc.src.__support.OSUtil.linux.syscall_wrappers.getrandom
+-    libc.src.__support.OSUtil.linux.syscall_wrappers.open
++    libc.src.__support.OSUtil.${LIBC_TARGET_OS}.syscall_wrappers.getrandom
++    libc.src.__support.OSUtil.${LIBC_TARGET_OS}.syscall_wrappers.open
+     libc.src.__support.common
+     libc.src.__support.libc_errno
+     libc.src.__support.macros.config
+--- a/libc/src/stdlib/abort_utils.h
++++ b/libc/src/stdlib/abort_utils.h
+@@ -15,6 +15,8 @@
+ #include "src/stdlib/gpu/abort_utils.h"
+ #elif defined(__linux__)
+ #include "src/stdlib/linux/abort_utils.h"
++#elif defined(__unaos__)
++#include "src/stdlib/unaos/abort_utils.h"
+ #elif defined(__ELF__)
+ // TODO:ELF detection logic is borrowed from io.h (as we are still missing
+ // LIBC_TARGET_OS_IS_BAREMETAL).
+--- a/libc/src/stdlib/exit.cpp
++++ b/libc/src/stdlib/exit.cpp
+@@ -31,10 +31,16 @@
+ //       blocked by https://github.com/llvm/llvm-project/issues/133925.
+ extern "C" [[gnu::weak]] void __cxa_thread_finalize() {}
+ 
++// exit() also has to write out what the streams still hold. The strong
++// implementation is with the platform's File, so that a program which has no
++// streams does not get them from here.
++extern "C" [[gnu::weak]] void __llvm_libc_flush_streams() {}
++
+ // TODO: use recursive mutex to protect this routine.
+ [[noreturn]] LLVM_LIBC_FUNCTION(void, exit, (int status)) {
+   __cxa_thread_finalize();
+   __cxa_finalize(nullptr);
++  __llvm_libc_flush_streams();
+   internal::exit(status);
+ }
+ 
+--- a/libc/src/stdlib/mkstemp.cpp
++++ b/libc/src/stdlib/mkstemp.cpp
+@@ -21,15 +21,27 @@
+ #include "hdr/errno_macros.h"
+ #include "hdr/fcntl_macros.h"
+ #include "src/__support/CPP/string_view.h"
+-#include "src/__support/OSUtil/linux/syscall_wrappers/getrandom.h"
+-#include "src/__support/OSUtil/linux/syscall_wrappers/open.h"
+ #include "src/__support/common.h"
+ #include "src/__support/libc_errno.h"
+ #include "src/__support/macros/config.h"
+ #include "src/__support/macros/null_check.h"
+ 
++#if defined(__unaos__)
++#include "src/__support/OSUtil/unaos/syscall_wrappers/getrandom.h"
++#include "src/__support/OSUtil/unaos/syscall_wrappers/open.h"
++#else
++#include "src/__support/OSUtil/linux/syscall_wrappers/getrandom.h"
++#include "src/__support/OSUtil/linux/syscall_wrappers/open.h"
++#endif
++
+ namespace LIBC_NAMESPACE_DECL {
+ 
++#if defined(__unaos__)
++namespace syscalls = unaos_syscalls;
++#else
++namespace syscalls = linux_syscalls;
++#endif
++
+ LLVM_LIBC_FUNCTION(int, mkstemp, (char *tmpl)) {
+   LIBC_CRASH_ON_NULLPTR(tmpl);
+ 
+@@ -62,7 +74,7 @@
+   while (!file_created) {
+     for (size_t i = 0; i < count; i++) {
+       uint8_t rand_byte;
+-      auto ret = linux_syscalls::getrandom(&rand_byte, 1, 0);
++      auto ret = syscalls::getrandom(&rand_byte, 1, 0);
+       if (!ret.has_value()) {
+         libc_errno = ret.error();
+         return -1;
+@@ -71,7 +83,7 @@
+       suffix[i] = charset[rand_byte % (sizeof(charset) - 1)];
+     }
+ 
+-    auto fd = linux_syscalls::open(tmpl, O_RDWR | O_CREAT | O_EXCL, 0600);
++    auto fd = syscalls::open(tmpl, O_RDWR | O_CREAT | O_EXCL, 0600);
+     if (!fd.has_value()) {
+       if (fd.error() == EEXIST)
+         continue;
+--- a/libc/src/threads/thrd_current.cpp
++++ b/libc/src/threads/thrd_current.cpp
+@@ -20,7 +20,7 @@
+ 
+ LLVM_LIBC_FUNCTION(thrd_t, thrd_current, ()) {
+   thrd_t th;
+-  th.__attrib = self.attrib;
++  th.__attrib = internal::get_self_attributes();
+   return th;
+ }
+ 
+--- a/libc/src/time/time_utils.h
++++ b/libc/src/time/time_utils.h
+@@ -91,7 +91,7 @@
+     return cpp::unexpected(status.error());
+   }
+ 
+-#if defined(__linux__)
++#if defined(__linux__) || defined(__unaos__)
+   result->tm_gmtoff = 0;
+   result->tm_zone = "GMT";
+ #endif
+@@ -107,7 +107,7 @@
+   }
+ 
+   // TODO(zimirza): implement timezone database
+-#if defined(__linux__)
++#if defined(__linux__) || defined(__unaos__)
+   result->tm_gmtoff = 0;
+   result->tm_zone = "UTC";
+ #endif
+@@ -192,7 +192,7 @@
+   ///
+   /// \return Timezone name string, or empty string if not set.
+   LIBC_INLINE constexpr cpp::string_view get_timezone_name() const {
+-#if defined(__linux__)
++#if defined(__linux__) || defined(__unaos__)
+     return timeptr->tm_zone ? timeptr->tm_zone : "";
+ #else
+     return "UTC";
+@@ -377,7 +377,7 @@
+   ///
+   /// \return Timezone offset in microwave time.
+   LIBC_INLINE constexpr int get_timezone_offset() const {
+-#if defined(__linux__)
++#if defined(__linux__) || defined(__unaos__)
+     // TODO: This relies on tm_gmtoff which is currently initialized to 0
+     // by localtime/gmtime until timezone database is implemented.
+     int64_t seconds = timeptr->tm_gmtoff;
