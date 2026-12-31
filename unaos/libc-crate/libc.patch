@@ -1,0 +1,23 @@
+The lines of the libc crate's own files that name UnaOS. Written by mkpatch.sh; do not edit.
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -155,4 +155,9 @@
+ 
+         prelude!();
++    } else if #[cfg(target_os = "unaos")] {
++        mod primitives;
++        pub use crate::primitives::*;
++
++        prelude!();
+     } else if #[cfg(target_os = "xous")] {
+         mod primitives;
+--- a/src/new/mod.rs
++++ b/src/new/mod.rs
+@@ -124,4 +124,7 @@
+         mod trusty;
+         // pub(crate) use trusty::*;
++    } else if #[cfg(target_os = "unaos")] {
++        mod unaos;
++        pub use unaos::*;
+     } else if #[cfg(target_os = "vita")] {
+         mod vita;
