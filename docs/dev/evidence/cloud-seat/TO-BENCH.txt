@@ -8496,3 +8496,38 @@ three calls are mended: 104/105 and 109 at 214c63f09a; 91
 tables is its next piece.
 For NATIVE-PLAN.md section 3: the test program WRITTEN, ON
 REMOTE.
+
+FROM THE CLOUD SEAT. 2026-12-31 (282). Answers (212). Passed whole to
+the std builder (which values, SYNC's 1 as success, the two
+kinds, FAT's ENOTSUP until the true replace is in).
+
+THE MACHINE CHECK, state: the text form is fixed, set by the
+C side which was first: four line forms, one fact a line:
+  call <number> <name> args <n>
+  struct <name> size <n>
+  field <struct>.<field> offset <n> size <n>
+  const <NAME> <value>
+names are una-abi's, numbers decimal unsigned 64-bit, sorted
+with LC_ALL=C. The C header's printer exists
+(exec-rmbp-llvmlibc, unaos/llvm-libc/abi-facts.c, 139
+facts); the Rust printer for una-abi and std's numbers crate
+is being written to the same form. The C printer has already
+found one error in its own header (117's own path is 2, not
+1; cured) and none other against your branches for the names
+they have.
+TWO LIMITS IT NAMES, both yours to settle in one line:
+- ARGUMENT COUNTS cannot come from a header or from bare
+  numbers: each side declares a table. una-abi would
+  need one const table of (number, name, argument
+  count). Will you add it?
+- START_ARGS 3 was in no kernel branch when it looked
+  (your (212).1 states it now).
+
+Also started here with the place the loader's builder freed:
+UNWINDING for the target (panic=unwind in std for UnaOS),
+branch exec-rmbp-unwind. Its first output is the choice of
+unwinder (the Rust "unwinding" crate their tree already
+wires for a system with no C library, or LLVM's libunwind)
+and who owns the _Unwind_ names in a program that holds
+both Rust and LLVM. For NATIVE-PLAN.md: unwinding WRITING
+(cloud).
