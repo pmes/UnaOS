@@ -4,7 +4,7 @@
 //! SR10966: hevc_core's rule for a film with a lost picture, in H.264: it goes on. The lost one and what predicts from it are not shown, everything
 //! else is, with its own samples.
 
-use h264_core::{Budget, Decoder, Frame, LOST_RUN};
+use h264_core::{Budget, Decoder, Frame, LOST_RUN, Refused};
 
 #[path = "common/film.rs"]
 mod kit;
@@ -344,6 +344,26 @@ fn a_sample_that_is_rightly_no_picture_costs_nothing() {
 }
 
 /// Every picture torn: nothing is shown, no more and more is held, and past the bound the film is said to be over. A good IDR behind it is shown.
+/// Work that runs out as the picture is finished is told, though a unit before it was broken: that ends the film, a broken unit does not.
+#[test]
+fn a_refusal_of_work_stands_before_a_broken_unit() {
+    let picture = [sets(), slice(Pic { head: 0x65, slice: 7, frame_num: 0, order: 0, first: 0, id: 0 }, Mbs::Own(50, 4))].concat();
+    let broken = [&[0, 0, 0, 1, 0x67][..], &picture].concat();
+    let refused = |data: &[u8], work| {
+        let r = Decoder::with_budget(Budget { max_work: work, ..Budget::for_host_of(64 << 20) }).decode_sample(&sample(data));
+        r.is_err_and(|e| matches!(e.refusal(), Some(Refused::Work)))
+    };
+    let (mut under, mut enough) = (0, 1 << 24);
+    while enough - under > 1 {
+        let w = (under + enough) / 2;
+        *if refused(&picture, w) { &mut under } else { &mut enough } = w;
+    }
+    assert!(refused(&picture, under) && !refused(&picture, enough));
+    for work in (0..enough).rev().step_by(97) {
+        assert!(refused(&broken, work), "{work} of {enough}");
+    }
+}
+
 #[test]
 fn a_film_torn_all_through_has_an_end() {
     let mut d = decoder();

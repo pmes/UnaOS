@@ -701,7 +701,11 @@ impl VDec {
                         r
                     }
                 };
-                match r.and_then(|()| dec.take_lost().map_or(Ok(()), Err)) {
+                let r = match dec.take_lost() {
+                    Some(e) if r.is_ok() || e.refusal().is_some() => Err(e), // a refusal at its end before all: that is no broken stream
+                    _ => r,
+                };
+                match r {
                     // it cost a picture and not the film: the last one stands (SR10966)
                     Err(h264_core::Error::Invalid(_) | h264_core::Error::Truncated) if dec.goes_on() => {}
                     r => r.map_err(|e| refused(&e, e.refusal(), matches!(e, h264_core::Error::Unsupported(_))))?,

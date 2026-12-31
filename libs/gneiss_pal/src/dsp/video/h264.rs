@@ -121,7 +121,10 @@ impl VideoDecoder for H264Decoder {
     }
 
     fn flush(&mut self) -> Vec<Frame> {
+        // a share of its own, as hevc.rs has it (SR10781)
+        self.dec.set_budget(self.film.packet());
         self.dec.flush();
+        self.film.spent(self.dec.work_done());
         self.dec.take_frames().into_iter().map(to_frame).collect()
     }
 

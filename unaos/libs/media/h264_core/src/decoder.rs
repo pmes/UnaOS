@@ -256,9 +256,10 @@ impl Decoder {
         nal::each_length_prefixed(data, self.nal_length_size, |u| self.next_unit(u, &mut first_err))?;
         self.end_access_unit();
         let lost = self.take_lost(); // told now or not at all: it is not the next sample's (SR10761)
-        match first_err.or(lost) {
-            Some(e) => Err(e),
-            None => Ok(()),
+        match (first_err, lost) {
+            // work that ran out at the end before all: that is no broken stream
+            (Some(e), Some(l)) => Err(if matches!(l.refusal(), Some(Refused::Work | Refused::Stopped)) { l } else { e }),
+            (e, l) => e.or(l).map_or(Ok(()), Err),
         }
     }
 
