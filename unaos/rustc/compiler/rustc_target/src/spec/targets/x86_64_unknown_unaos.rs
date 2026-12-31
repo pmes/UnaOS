@@ -6,18 +6,10 @@ pub(crate) fn target() -> Target {
     base.max_atomic_width = Some(64);
     base.disable_redzone = true;
 
-    // The kernel's loader applies no relocations. A program is linked to run at the one address
-    // where the kernel puts it, in whole pages, and the size of its stack is read from the
-    // `PT_GNU_STACK` header.
+    // Where the kernel puts a program. The size of its stack is read from the `PT_GNU_STACK` header.
     base.pre_link_args = TargetOptions::link_args(
         LinkerFlavor::Gnu(Cc::No, Lld::No),
-        &[
-            "--image-base=0x10000200000",
-            "-z",
-            "max-page-size=0x1000",
-            "-z",
-            "stack-size=0x100000",
-        ],
+        &["--image-base=0x10000200000", "-z", "max-page-size=0x1000", "-z", "stack-size=0x100000"],
     );
 
     Target {
