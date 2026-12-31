@@ -1,0 +1,266 @@
+Making a task can be refused (LEDGER SR11153). NOT applied on exec-linuxmem: sched.rs is everybody's. `git apply` skips this text.
+
+sched.rs: `try_spawn_user_preemptible(…, at_once) -> Option<u64>`. The box for the Task, the 40 KB stack and the run queue's room are asked for
+before the guard page goes; the push asks once more, for others may have taken the room. `spawn_user_inner` calls the same and stops the kernel on
+None, as it did. `at_once` is the most Linux tasks there are at once (`parktab::promised`): each of the four levels gets room for them, 8 bytes a
+task and level, because a task that ages, wakes or is preempted is pushed on a level too, and those pushes cannot refuse. A native task made later
+may use that room up; its own push asks the heap as before.
+
+What the three Linux callers do on None:
+* thread.rs, `clone_thread`: the process no longer waits for that task (`ProcInfo::dismiss`), then as every refusal there (`refused`): -EAGAIN.
+* proc.rs, `fork`: the child is in the table by then. `ProcInfo::never_ran`: nobody finds or waits for it, its memory, files and loan go back, the
+  next sweep takes it out. -EAGAIN. A `vfork` maker is not held: it waits only from after the start on.
+* mod.rs, `run_inner`: the same for the root, the session is reset, and the verb says that there is not enough memory to start a program.
+Left behind on None: a task number, and in `prof` the name under it when the push is what refused.
+
+Ran with it applied: host tests h01 to h07, g09, g12 (h07 is in the patch: the scheduler there is the host's stand-in, so sched.rs itself is type
+checked for x86 and read, not run). No boot.
+
+diff --git a/unaos/crates/kernel/src/arch/x86_64/linuxabi/mod.rs b/unaos/crates/kernel/src/arch/x86_64/linuxabi/mod.rs
+index c4abff8b7..f2c7f2726 100644
+--- a/unaos/crates/kernel/src/arch/x86_64/linuxabi/mod.rs
++++ b/unaos/crates/kernel/src/arch/x86_64/linuxabi/mod.rs
+@@ -553,7 +553,12 @@ fn run_inner(path: &str, argv: &[&str], deadline_ms: u64, interactive: bool, out
+     let t0 = crate::arch::ms();
+     // Pinned to THIS core (not CPU_AUTO): FS_BASE is per-core state; the dispatch hook re-asserts it per switch-in.
+     let cpu = crate::arch::percpu::this_cpu().cpu_index as usize;
+-    let _tid = crate::arch::sched::spawn_user_preemptible(TASK_NAME, plan.entry, sp, cpu, pml4, kill.clone());
++    if crate::arch::sched::try_spawn_user_preemptible(TASK_NAME, plan.entry, sp, cpu, pml4, kill.clone(), crate::drivers::parktab::promised()).is_none() {
++        root.never_ran();
++        proc::reset_session();
++        crate::fs::openobj::reap();
++        return Err(String::from(NO_ROOM));
++    }
+     let deadline = crate::arch::ticks() + deadline_ms;
+     let (mut pend, mut edit) = (String::new(), String::new());
+     let mut ctrl_c = false;
+diff --git a/unaos/crates/kernel/src/arch/x86_64/linuxabi/proc.rs b/unaos/crates/kernel/src/arch/x86_64/linuxabi/proc.rs
+index 85f0d141c..d8b53c49b 100644
+--- a/unaos/crates/kernel/src/arch/x86_64/linuxabi/proc.rs
++++ b/unaos/crates/kernel/src/arch/x86_64/linuxabi/proc.rs
+@@ -119,7 +119,10 @@ pub fn fork(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, child_sp: u64, h
+         return -EAGAIN;
+     }
+     let cpu = crate::arch::percpu::this_cpu().cpu_index as usize;
+-    let _ = crate::arch::sched::spawn_user_preemptible(TASK_NAME, rip, usp, cpu, pml4, kill);
++    if crate::arch::sched::try_spawn_user_preemptible(TASK_NAME, rip, usp, cpu, pml4, kill, crate::drivers::parktab::promised()).is_none() {
++        cinfo.never_ran();
++        return -EAGAIN;
++    }
+     FORKS.fetch_add(1, Ordering::AcqRel);
+     if how & CLONE_VFORK != 0 {
+         info.waits_for(&cinfo); // `replace::call` holds it there
+diff --git a/unaos/crates/kernel/src/arch/x86_64/linuxabi/table.rs b/unaos/crates/kernel/src/arch/x86_64/linuxabi/table.rs
+index 288779039..6196c1a78 100644
+--- a/unaos/crates/kernel/src/arch/x86_64/linuxabi/table.rs
++++ b/unaos/crates/kernel/src/arch/x86_64/linuxabi/table.rs
+@@ -172,6 +172,19 @@ impl ProcInfo {
+         })
+     }
+ 
++    /// The task of `kill` was not made: nobody waits for it.
++    pub fn dismiss(&self, kill: &Arc<KillSwitch>) {
++        self.with_tasks(|t| t.retain(|k| !Arc::ptr_eq(k, kill)));
++    }
++
++    /// It is in the table and its first task was not made: nobody finds it, or waits for it, and what it has goes back. The next sweep takes it out.
++    pub fn never_ran(&self) {
++        self.reaped.store(true, Ordering::Release);
++        self.dismiss(&self.kill);
++        self.give_back(&mut self.lp.lock());
++        self.finish(9);
++    }
++
+     /// Its tasks that are still there.
+     fn running(&self) -> usize {
+         self.with_tasks(|t| t.iter().filter(|k| !k.is_gone()).count())
+diff --git a/unaos/crates/kernel/src/arch/x86_64/linuxabi/thread.rs b/unaos/crates/kernel/src/arch/x86_64/linuxabi/thread.rs
+index 823def24e..46e7e938a 100644
+--- a/unaos/crates/kernel/src/arch/x86_64/linuxabi/thread.rs
++++ b/unaos/crates/kernel/src/arch/x86_64/linuxabi/thread.rs
+@@ -311,13 +311,18 @@ pub fn clone_thread(
+     PEAK.fetch_max(live_threads() as u64, Ordering::AcqRel);
+     let cpu = crate::arch::percpu::this_cpu().cpu_index as usize;
+     // The key must be published before the task is first dispatched: same core, pinned, IF masked here.
+-    x86_64::instructions::interrupts::without_interrupts(|| {
+-        let id = crate::arch::sched::spawn_user_preemptible(TASK_NAME, rip, usp, cpu, info.pml4, kill);
++    let made = x86_64::instructions::interrupts::without_interrupts(|| {
++        let Some(id) = crate::arch::sched::try_spawn_user_preemptible(TASK_NAME, rip, usp, cpu, info.pml4, kill, crate::drivers::parktab::promised()) else { return false };
+         t.task.store(id, Ordering::Release);
+         if !keytab_set(id, key) {
+             t.kill.request(); // it would run as the first thread: it does not run
+         }
++        true
+     });
++    if !made {
++        info.dismiss(&t.kill);
++        return refused(info, key, tid);
++    }
+     SPAWNED.fetch_add(1, Ordering::AcqRel);
+     serial_println!("[linuxabi] thread pid={} tid={} key=+{} rip={:#x} sp={:#x} tls={:#x}", info.pid, tid, idx, rip, usp, fs);
+     tid as i64
+diff --git a/unaos/crates/kernel/src/arch/x86_64/sched.rs b/unaos/crates/kernel/src/arch/x86_64/sched.rs
+index 748056622..0d088f294 100644
+--- a/unaos/crates/kernel/src/arch/x86_64/sched.rs
++++ b/unaos/crates/kernel/src/arch/x86_64/sched.rs
+@@ -1931,6 +1931,10 @@ impl RunQueue {
+     fn with_capacity(cap: usize) -> Self {
+         RunQueue { levels: core::array::from_fn(|_| VecDeque::with_capacity(cap)) }
+     }
++    /// Room for `n` more on every level. `false`: the heap has nothing.
++    fn room(&mut self, n: usize) -> bool {
++        self.levels.iter_mut().all(|l| l.try_reserve(n).is_ok())
++    }
+     /// FRESH ENQUEUE at the task's BASE priority level (FIFO within the level), clamped in range, and
+     /// reset its aging state. Used on spawn and on WAKE (`make_ready`) — a task that just became
+     /// runnable (newly created, or unblocked after doing its work) starts over at base, so strict
+@@ -2731,6 +2735,21 @@ pub fn spawn_user_preemptible(
+     spawn_user_inner(name, user_entry, user_rsp, target_cpu, user_cr3, true, Some(kill))
+ }
+ 
++/// [`spawn_user_preemptible`] that can say no: `None` = the heap has nothing, no task is made, and nothing is left of it but a number (SR11153).
++/// `at_once`: the most such tasks there are at once with this one, for which the run queue has room from here on, whichever level they climb to: then
++/// no wake and no turn of one asks the heap, unless other tasks have used the room up meanwhile.
++pub fn try_spawn_user_preemptible(
++    name: &'static str,
++    user_entry: u64,
++    user_rsp: u64,
++    target_cpu: usize,
++    user_cr3: u64,
++    kill: Arc<KillSwitch>,
++    at_once: usize,
++) -> Option<u64> {
++    try_spawn_user_inner(name, user_entry, user_rsp, target_cpu, user_cr3, true, Some(kill), at_once)
++}
++
+ /// Shared ring-3 spawn: build the user task (cooperative or `preemptible`, with an optional external
+ /// `kill` handshake), enqueue it on `target_cpu`, and poke that CPU. `spawn_user_in_space` passes `kill=None`, and
+ /// `preemptible` for a private space; `spawn_user` (the shared window) stays cooperative.
+@@ -2743,6 +2762,20 @@ fn spawn_user_inner(
+     preemptible: bool,
+     kill: Option<Arc<KillSwitch>>,
+ ) -> u64 {
++    try_spawn_user_inner(name, user_entry, user_rsp, target_cpu, user_cr3, preemptible, kill, 1).expect("no memory for a task")
++}
++
++#[allow(clippy::too_many_arguments)]
++fn try_spawn_user_inner(
++    name: &'static str,
++    user_entry: u64,
++    user_rsp: u64,
++    target_cpu: usize,
++    user_cr3: u64,
++    preemptible: bool,
++    kill: Option<Arc<KillSwitch>>,
++    at_once: usize,
++) -> Option<u64> {
+     // SMPBAL-X86: pin contract from the REQUESTED value; `!preemptible` here means a COOPERATIVE
+     // ring-3 task, which `pick_cpu` must keep off core 0 (the global ms-clock) — and which
+     // `steal_one` must likewise never move onto core 0 later.
+@@ -2750,11 +2783,19 @@ fn spawn_user_inner(
+     let target_cpu = pick_cpu(target_cpu, !preemptible, name);
+     assert!(target_cpu < MAX_CPUS, "spawn_user: target_cpu out of range");
+     // RENDSTACK: guard span below the usable stack, same shape as `spawn_inner`'s.
+-    let mut stack: Box<[u8]> = alloc::vec![0u8; USER_TASK_STACK_SIZE + STACK_GUARD].into_boxed_slice();
++    // All that the heap may refuse comes before the guard page: from there on only `Task`'s drop takes it back (SR11153).
++    let place = Box::<Task>::try_new_uninit().ok()?;
++    let mut stack = alloc::vec::Vec::new();
++    stack.try_reserve_exact(USER_TASK_STACK_SIZE + STACK_GUARD).ok()?;
++    stack.resize(USER_TASK_STACK_SIZE + STACK_GUARD, 0u8);
++    let mut stack: Box<[u8]> = stack.into_boxed_slice(); // full: nothing is asked for
++    if !rq_masked(target_cpu, |q| q.room(at_once)) {
++        return None;
++    }
+     paint_stack(&mut stack); super::stackguard::arm(stack.as_ptr() as u64, stack.len(), name); // SMALLFIX M6 (STACKGUARD): the guard page goes NOT-PRESENT after the paint. ⚠ SAME-LINE fold, line-neutral.
+     let ctx_rsp = build_initial_frame(&mut stack[STACK_GUARD..], user_task_trampoline);
+     let id = NEXT_TID.fetch_add(1, Ordering::Relaxed); crate::prof::note_user_task(id, name);
+-    let task = Box::new(Task {
++    let task = Box::write(place, Task {
+         id,
+         name,
+         state: AtomicU8::new(STATE_READY),
+@@ -2786,11 +2827,15 @@ fn spawn_user_inner(
+     let w4cpu = percpu::this_cpu().cpu_index as usize;
+     #[cfg(feature = "wedge2")]
+     wedge4::enter(w4cpu);
+-    rq_masked(target_cpu, |q| q.push(task));
++    // Others may have taken the room since: the push has the last word.
++    let refused = rq_masked(target_cpu, |q| if q.room(1) { q.push(task); None } else { Some(task) });
+     #[cfg(feature = "wedge2")]
+     wedge4::leave(w4cpu);
++    if refused.is_some() {
++        return None; // its drop, here, maps the guard page back
++    }
+     poke_for(target_cpu, PRIO_NORMAL);
+-    id
++    Some(id)
+ }
+ 
+ // ---------------------------------------------------------------------------------------------
+diff --git a/unaos/crates/kernel/src/drivers/parktab.rs b/unaos/crates/kernel/src/drivers/parktab.rs
+index e1c70f179..8ee4080fb 100644
+--- a/unaos/crates/kernel/src/drivers/parktab.rs
++++ b/unaos/crates/kernel/src/drivers/parktab.rs
+@@ -131,6 +131,11 @@ pub fn take_promised(tid: u64) -> Option<&'static Slot> {
+     (0..BLOCK).find_map(|_| claim(tid))
+ }
+ 
++/// The most Linux tasks at once that were asked for.
++pub fn promised() -> usize {
++    PROMISED.load(Ordering::SeqCst)
++}
++
+ /// From now on `n` tasks at once find a slot by [`take_promised`]. `false`: the heap has nothing for that, and it is as before.
+ #[must_use]
+ pub fn promise(n: usize) -> bool {
+diff --git a/unaos/crates/linuxmem-host/src/arch/sched.rs b/unaos/crates/linuxmem-host/src/arch/sched.rs
+index 7b7ac771f..a60c6cbc9 100644
+--- a/unaos/crates/linuxmem-host/src/arch/sched.rs
++++ b/unaos/crates/linuxmem-host/src/arch/sched.rs
+@@ -58,11 +58,14 @@ static NEXT: AtomicU64 = AtomicU64::new(100);
+ pub static SPAWNED: std::sync::Mutex<Option<(u64, u64, Arc<KillSwitch>)>> = std::sync::Mutex::new(None);
+ /// Set: what the maker does after the start of the task finds the heap as it was before.
+ pub static DRY_AFTER: AtomicBool = AtomicBool::new(false);
+-pub fn spawn_user_preemptible(_: &'static str, _: u64, _: u64, _: usize, cr3: u64, kill: Arc<KillSwitch>) -> u64 {
++/// Set: there is no memory for the next task.
++pub static NO_TASK: AtomicBool = AtomicBool::new(false);
++pub fn try_spawn_user_preemptible(_: &'static str, _: u64, _: u64, _: usize, cr3: u64, kill: Arc<KillSwitch>, _: usize) -> Option<u64> {
++    if NO_TASK.swap(false, SeqCst) { return None }
+     if !DRY_AFTER.load(SeqCst) { crate::LEFT.store(usize::MAX, SeqCst) } // the kernel's own takes a stack here, and has no way to say no
+     let id = NEXT.fetch_add(1, SeqCst);
+     *SPAWNED.lock().unwrap() = Some((id, cr3, kill));
+-    id
++    Some(id)
+ }
+ 
+ unsafe extern "C" {
+diff --git a/unaos/crates/linuxmem-host/src/refusetests.rs b/unaos/crates/linuxmem-host/src/refusetests.rs
+index b5c9b1047..fdd9d0e92 100644
+--- a/unaos/crates/linuxmem-host/src/refusetests.rs
++++ b/unaos/crates/linuxmem-host/src/refusetests.rs
+@@ -121,4 +121,25 @@ tests! {
+         assert_eq!(go(true), 0, "the new program has no first thread");
+         assert_eq!(by(u, || thread::gettid(&p)), p.pid as i64);
+     }
++
++    /// The kernel has no memory for the task itself, whose stack is the largest thing asked for: the last refusal there is, when all else is made.
++    h07_a_task_is_refused_and_nothing_is_left {
++        boot(1024);
++        for (nr, a) in [(57, [0; 6]), (56, [VFORK, 0, 0, 0, 0, 0]), (56, [0x10f00, 0x1000, 0, 0, 0, 0])] {
++            let p = whole("p");
++            let t = task(&p);
++            let was = there();
++            sched::NO_TASK.store(true, SeqCst);
++            assert_eq!(by(t, || l::replace::call(&mut p.lp.lock(), &p, frame(), nr, a)), -11);
++            assert!(!sched::NO_TASK.load(SeqCst) && !p.lends());
++            others();
++            assert_eq!(there(), was, "{nr} {a:?}");
++            assert_eq!(proc::child(&p, -1), (false, None), "a child that never was");
++            let r = by(t, || l::replace::call(&mut p.lp.lock(), &p, frame(), nr, a));
++            assert!(r > 0 || r == RETRY, "{r}");
++            proc::snapshot().iter().for_each(|i| i.end(None));
++            others(); others(); others();
++            assert!(p.freed.load(SeqCst), "one that was never started is waited for");
++        }
++    }
+ }
