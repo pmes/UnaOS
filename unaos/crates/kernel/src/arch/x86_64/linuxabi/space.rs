@@ -56,14 +56,42 @@ pub struct Books {
     /// The bytes of its pages that are others' to answer for: of a page with `n` holders, `n - 1` parts of `n`. Kept as pages come and go;
     /// what the other holders do shows at the next [`AddrSpace::measure`].
     less: AtomicU64,
+    /// Bytes the kernel heap keeps for it: its list of ranges (as of the last [`AddrSpace::measure`]), and what [`Books::keep`] gave out.
+    list: AtomicUsize,
+    kept: AtomicUsize,
+}
+
+/// The most [`Books::keep`] gives out to one program: 256 socket pairs, or folders with some hundred thousand names.
+const KEPT_MOST: usize = 32 << 20;
+
+/// Kernel memory held for a program that made the kernel keep it: a pipe, an open folder. Off its books when dropped (SR10936).
+pub struct Charge {
+    books: Arc<Books>,
+    n: usize,
+}
+
+impl Drop for Charge {
+    fn drop(&mut self) {
+        self.books.kept.fetch_sub(self.n, Ordering::Relaxed);
+    }
 }
 
 impl Books {
-    /// THE SIZE OF A PROGRAM, in bytes: its pages, each divided by the number of its holders, and its page tables. That is what its end
-    /// gives back, or its share of what the end of all holders does (SR10934). A kept page of a file counts the cache as one holder.
+    /// THE SIZE OF A PROGRAM, in bytes: its pages, each divided by the number of its holders, its page tables, and
+    /// what the kernel heap keeps for it. That is what its end gives back, or its share of what the end of all holders does (SR10934). A kept page of a file counts the cache as one holder.
     pub fn size(&self) -> u64 {
         let all = (self.pages.load(Ordering::Relaxed) + self.tables.load(Ordering::Relaxed)) as u64 * PAGE;
-        all.saturating_sub(self.less.load(Ordering::Relaxed))
+        all.saturating_sub(self.less.load(Ordering::Relaxed)) + (self.list.load(Ordering::Relaxed) + self.kept.load(Ordering::Relaxed)) as u64
+    }
+
+    /// `n` bytes of the kernel heap for the program, at most [`KEPT_MOST`] in all and none while the heap is low; `None`: -ENOMEM.
+    /// It answers for them also when another program has the thing by then.
+    pub fn keep(self: &Arc<Self>, n: usize) -> Option<Charge> {
+        if vm::heap_low() {
+            return None;
+        }
+        self.kept.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |k| k.checked_add(n).filter(|k| *k <= KEPT_MOST)).ok()?;
+        Some(Charge { books: self.clone(), n })
     }
 
     fn less_add(&self, n: u64) {
@@ -116,6 +144,7 @@ impl AddrSpace {
     pub fn measure(&self) {
         let less = self.leaves(0, CANON_MAX).filter(|(_, e)| e & OWN != 0).map(|(_, e)| others_part(e & ADDR)).sum();
         self.books.less.store(less, Ordering::Relaxed);
+        self.books.list.store(self.vm.vmas.capacity() * core::mem::size_of::<vm::Vma>(), Ordering::Relaxed);
     }
 
     /// One more page is held, `f`, whose holders are counted with this space.

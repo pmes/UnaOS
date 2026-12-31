@@ -19,6 +19,40 @@ pub struct Pipe {
     pub buf: crate::sync::Mutex<VecDeque<u8>>,
     pub readers: AtomicUsize,
     pub writers: AtomicUsize,
+    /// All it may hold, on the books of the program that made it.
+    _kept: super::Charge,
+}
+
+impl Pipe {
+    /// An empty one with a reader and a writer.
+    pub fn new(kept: super::Charge) -> Arc<Pipe> {
+        Arc::new(Pipe { buf: crate::sync::Mutex::new(VecDeque::new()), readers: AtomicUsize::new(1), writers: AtomicUsize::new(1), _kept: kept })
+    }
+
+    /// `write` of `v`, by `nb` without waiting: the bytes taken, or the errno. When the kernel heap is low or has nothing it takes what
+    /// there is room for; with no room it waits for the reader, and with nothing for a reader to take it is refused (SR10936).
+    pub fn push(&self, v: &[u8], nb: bool) -> i64 {
+        const EPIPE: i64 = 32;
+        const EAGAIN: i64 = 11;
+        const ENOMEM: i64 = 12;
+        if self.readers.load(Ordering::Acquire) == 0 {
+            return -EPIPE;
+        }
+        let mut b = lk(&self.buf);
+        let mut n = v.len().min(PIPE_CAP.saturating_sub(b.len()));
+        let has = b.capacity() - b.len();
+        if n > has && (super::vm::heap_low() || b.try_reserve(n).is_err()) {
+            n = has;
+            if n == 0 && b.is_empty() {
+                return -ENOMEM;
+            }
+        }
+        if n == 0 {
+            return if nb { -EAGAIN } else { super::sys::RETRY };
+        }
+        b.extend(v[..n].iter().copied());
+        n as i64
+    }
 }
 
 pub enum Kind {
@@ -26,7 +60,7 @@ pub enum Kind {
     Console,
     /// SELFBUILD3: no slurped copy — every read/write/mmap goes to the VFS by `path` (all descriptions see one file).
     File { path: String, pos: u64, read: bool, write: bool, pin: crate::fs::openobj::ObjRef }, // PATHAUTH3 R2.5: the object opened, by identity
-    Dir { path: String, ents: Vec<(String, bool)>, pos: usize, pin: crate::fs::openobj::ObjRef }, // PATHAUTH3 R2.14: the directory opened, by identity
+    Dir { path: String, ents: Vec<(String, bool)>, pos: usize, pin: crate::fs::openobj::ObjRef, kept: super::Charge }, // PATHAUTH3 R2.14: the directory opened, by identity
     PipeR(Arc<Pipe>),
     PipeW(Arc<Pipe>),
     /// SELFBUILD2: eventfd / epoll / AF_UNIX socket end (`sys3.rs`).
@@ -85,8 +119,8 @@ impl Drop for Desc {
 }
 
 /// A fresh pipe: `(read end, write end)`.
-pub fn new_pipe(flags: u32) -> (Arc<Desc>, Arc<Desc>) {
-    let p = Arc::new(Pipe { buf: crate::sync::Mutex::new(VecDeque::new()), readers: AtomicUsize::new(1), writers: AtomicUsize::new(1) });
+pub fn new_pipe(flags: u32, kept: super::Charge) -> (Arc<Desc>, Arc<Desc>) {
+    let p = Pipe::new(kept);
     (Desc::new(Kind::PipeR(p.clone()), flags), Desc::new(Kind::PipeW(p), flags))
 }
 

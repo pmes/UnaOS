@@ -310,6 +310,26 @@ tests! {
         assert!(used() - u0 <= 4, "{} pages still held after munmap", used() - u0);
     }
 
+    /// Finding 6: what a program makes the kernel hold in pipes is on its books, bounded, and refused when the kernel heap is out.
+    f06_pipes_are_charged_and_may_be_refused {
+        boot(1024);
+        let p = new("p");
+        let books = p.books.clone();
+        let empty = books.size();
+        let mut ends = vec![];
+        while let Some(k) = books.keep(fd::PIPE_CAP) { ends.push(fd::new_pipe(0, k)) }
+        assert_eq!(ends.len(), 512, "32 MiB of pipes");
+        assert_eq!(books.size() - empty, 32 * MB);
+        let to = |w: &fd::Desc, n: usize| match &*w.k.lock() { fd::Kind::PipeW(p) => { let v = vec![7; n]; DRY.store(true, Relaxed); let r = p.push(&v, false); DRY.store(false, Relaxed); r } _ => 0 };
+        assert_eq!(to(&ends[0].1, 9), -12, "no heap and nothing to read");
+        match &*ends[1].1.k.lock() { fd::Kind::PipeW(p) => assert_eq!(p.push(&[7; 100], false), 100), _ => panic!() }
+        let room = to(&ends[1].1, 60_000);
+        assert!(room == l::sys::RETRY || (1..100).contains(&room), "{room}");
+        assert_eq!(to(&ends[1].1, 60_000), l::sys::RETRY, "it waits for its reader");
+        ends.clear();
+        assert_eq!(books.size(), empty);
+    }
+
     /// Findings 4 and 7: a program's size is what its end gives back, whatever was shared, copied and unmapped before; the tables that go
     /// are those that lead to nothing.
     f07_the_size_is_what_the_end_gives_back {
@@ -332,7 +352,7 @@ tests! {
         let (size, before) = (p.books.size(), used());
         exits(&p);
         others();
-        assert_eq!(size, (before - used()) * PAGE);
+        assert_eq!(size / PAGE, before - used());
     }
 
     /// Finding 5: `munmap` keeps the limit of ranges that `mmap` keeps.

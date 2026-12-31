@@ -105,17 +105,7 @@ pub fn write_ext(x: &mut Ext, v: &[u8], nb: bool) -> i64 {
         Ext::Epoll { .. } => -EINVAL,
         Ext::Dev(_) => v.len() as i64,
         Ext::Sock { tx, .. } => {
-            if tx.readers.load(Ordering::Acquire) == 0 {
-                return -EPIPE;
-            }
-            let mut b = fd::lk(&tx.buf);
-            let space = PIPE_CAP - b.len();
-            if space == 0 {
-                return if nb { -EAGAIN } else { sys::RETRY };
-            }
-            let n = space.min(v.len());
-            b.extend(v[..n].iter().copied());
-            n as i64
+            tx.push(v, nb)
         }
     }
 }
@@ -508,6 +498,9 @@ fn epoll_ctl(p: &mut LinuxProc, ep: u64, op: u64, fdn: u64, ev_va: u64) -> i64 {
     match (op, at) {
         (1, Some(_)) => -EEXIST,
         (1, None) => {
+            if items.try_reserve(1).is_err() {
+                return una_abi::ENOMEM;
+            }
             items.push((fdn as i32, events, data));
             0
         }
@@ -585,8 +578,7 @@ fn socketpair(p: &mut LinuxProc, domain: u64, ty: u64, sv: u64) -> i64 {
     if !p.asp.writable_range(sv, 8) {
         return -EFAULT;
     }
-    let mk = || Arc::new(Pipe { buf: crate::sync::Mutex::new(alloc::collections::VecDeque::new()), readers: AtomicUsize::new(1), writers: AtomicUsize::new(1) });
-    let (ab, ba) = (mk(), mk());
+    let (Some(ab), Some(ba)) = (p.asp.books.keep(PIPE_CAP).map(Pipe::new), p.asp.books.keep(PIPE_CAP).map(Pipe::new)) else { return una_abi::ENOMEM };
     let fl = if ty & SOCK_NONBLOCK != 0 { fd::O_NONBLOCK } else { 0 };
     let cx = ty & O_CLOEXEC != 0;
     let a = Desc::new(Kind::Ext(Ext::Sock { rx: ba.clone(), tx: ab.clone() }), fl);
