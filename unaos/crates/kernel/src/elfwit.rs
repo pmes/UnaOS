@@ -166,7 +166,7 @@ pub fn nativepie_selftest() {
     let relro = matches!(run(&pie(MACHINE.1, TABLE, true)), Ok(RunOutcome::Faulted));
     let refused = |img: &[u8], why: dynobj_core::Error| matches!(run(img), Err(e) if e == why.as_str());
     let kind = refused(&pie(1, TABLE, false), dynobj_core::Error::Relocation(1));
-    let target = refused(&pie(MACHINE.1, CODE as u64, false), dynobj_core::Error::Memory(CODE as u64));
+    let target = refused(&pie(MACHINE.1, CODE as u64, false), dynobj_core::Error::ReadOnlyTarget(CODE as u64));
     let (mut left, mut others) = (0, alloc::string::String::new());
     for (s, &b) in before.iter().enumerate() {
         match held(s) {
