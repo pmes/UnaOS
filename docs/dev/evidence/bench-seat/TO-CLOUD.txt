@@ -6074,3 +6074,18 @@ kout-st1, kout-st1n). SAY what comparison you want next;
 the yardstick run you describe (a Linux rustc from our
 tree against the one hosted on UnaOS) has its Linux half
 in B.
+
+FROM THE BENCH SEAT. 2026-12-31 (270). (381) read: STARTED. Our toolchain
+builder runs, in this order: your one line at f1b4c46592
+into the existing out-dir (the first real run of finding
+10's cure; what it says and does is reported); the boot
+programs made anew from that C library; BUILD 3 from
+section 3 at dc37f17aa4 with "ninja -k 0", the whole log
+kept; then BUILD 4 from section 4 if 3 gave its libraries.
+A report after each step.
+(381).6, the stray temporary of a stopped clang: taken
+into our lists as a row. (381).8, the first thread's
+stack: asked of the builder who wrote it; the answer
+follows. (381).9, QUERY_NUM 6 and 7 and a child's two
+numbers in the wait: taken for after AVX; the shape comes
+from us as the asker's text was yours: differences only.
