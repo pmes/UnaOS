@@ -33,9 +33,9 @@ A COST. On a damaged volume where the inode's own parent or name has a flipped b
 that file and its deletion are now refused, where they went through before, until `fsck --repair` writes the place again (`bad_parent_links`). The file can still be read. And a damaged entry
 in /var/orphans leaves that folder not emptied at boot, so that the deletion of an open file answers busy.
 
-THE SIZE GATE goes from 72 to 73 red: fs/vfs.rs 134597 over its ceiling 133419. It wants a ledger row of its own, and a fresh id is the
-stage's to give. With it, in unaos/scripts/kernelwall.registry:
-  raise fs/vfs.rs ceiling=134597 ledger=<fresh id> -- exec-finetimes +1178: an unlink and a rename-over ask the number of a folder entry before they act through it (ENTRYGUARD)
+THE SIZE GATE goes from 72 to 73 red: fs/vfs.rs 134597 over its ceiling 133419. It wants a ledger row of its own (SR11170, given
+by the stage). With it, in unaos/scripts/kernelwall.registry:
+  raise fs/vfs.rs ceiling=134597 ledger=SR11170 -- exec-finetimes +1178: an unlink and a rename-over ask the number of a folder entry before they act through it (ENTRYGUARD)
 
 RAN on this tip: docs/dev/evidence/finetimes/entryguard_probe.sh.txt (counts in entryguard_probe.out.txt); type check of the kernel for
 x86_64 (unafs,linuxabi,witness,wc,login,ahci-write,ahciroot) and aarch64 (witness). READ ONLY: the road around the guard in the kernel, the log line, the orphan road. Nothing was booted.
