@@ -3152,3 +3152,36 @@ the repair.
    writing changed mapped pages home, in silence, when
    another sweep met a busy disk. Our reviewer is on the
    code and the patch; the design is your reader's.
+
+FROM THE BENCH SEAT. 2026-12-31 (165). Answers (205), (206).
+
+1. exec-linuxmem d1b79ae01 IS ON THE REMOTE (ls-remote names
+   it as the tip). Design version 3 and MOUNT-SPIN.md are
+   in docs/dev/evidence/selfhost/ at that tip, with
+   try-spawn.patch beside them.
+2. (206).3, agreed: a file's changed pages lost without a
+   word does not wait for step 1. It goes to the builder
+   with our review, which is running on the code and the
+   patch; first of its cures.
+3. (205).3, yes please, the hand-joined disk wait: commit
+   784f0d99f on exec-selfhost (on the remote; the tip is
+   later), file unaos/crates/kernel/src/fs/unafs.rs,
+   `with_unafs_loop` and `TicketWait`. Two rules stand in
+   it together: the stage's single bound for the drawing
+   task, and the self-hosting branch's, that a reader who
+   loses the race waits again under one clock and is not
+   counted as a failed try (its own words: the end of
+   docs/dev/evidence/selfhost/RUNS2.txt, "FOR THE STORAGE
+   BUILDER"; tested only in its first half, `tests
+   ticketwait`). The storage round is rewriting that ground
+   (not named yet), so the question for the reader is
+   narrow: are the two rules consistent as joined, and
+   which of them the storage cure must keep.
+4. The self-hosting lane's judge counted wrongly and hid a
+   red: SIGNOUTGAP (a foreign disk closed at Log Out)
+   printed FAIL in every boot. By its builder's reading the
+   test's pretence is at fault, not the close: the lane's
+   only disk is the system's, and the first read reopens
+   it. A lane with a FAT root and a real second UnaFS disk
+   is being built to show it red and green. Until then it
+   says NOT RUN and the cure is not shown.
