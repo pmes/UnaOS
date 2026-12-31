@@ -77,6 +77,8 @@ fn claim_xhci_for_io() -> Result<BlockLoan, BlockError> {
         Err(XhciClaimError::NotReady) => return Err(BlockError::NotReady),
         Err(XhciClaimError::Busy) => {}
     }
+    #[cfg(target_arch = "x86_64")]
+    usbturn::turned_away();
     if crate::arch::irqs_masked() || (cfg!(target_arch = "aarch64") && crate::arch::sched::preemptoff::witness().0) { // PREEMPTOFFARM (zenbook-ledger Z67): an aarch64 preempt-off holder (the FAT/DIR spans) must not hlt-wait on a preemptible holder either (WEDGE-8 F3); x86 unchanged. LINE-NEUTRAL fold
         return masked_park_claim(); // PREEMPTOFFXHCILOAN (Z62): a bounded spin on a RUNNING holder only (was: Busy at once). BLKBUSY (SR10274): re-run per park step, x86 scope owners only (file tail). LINE-NEUTRAL
     }
@@ -89,6 +91,8 @@ fn claim_xhci_for_io() -> Result<BlockLoan, BlockError> {
             Err(XhciClaimError::NotReady) => return Err(BlockError::NotReady),
             Err(XhciClaimError::Busy) => {}
         }
+        #[cfg(target_arch = "x86_64")]
+        usbturn::turned_away();
         if crate::arch::now_cycles().wrapping_sub(start) >= budget {
             return Err(BlockError::Busy);
         }
@@ -5111,7 +5115,11 @@ pub fn xhci_loan_shed_control_us() -> u32 {
 /// XHCILOANPOLLCAP: the xhci-poll task's take of controller 0 as a block loan — `take_block_loan`, nothing else.
 #[cfg(target_arch = "x86_64")]
 pub fn xhci_poll_loan() -> Result<BlockLoan, XhciClaimError> {
-    take_block_loan()
+    let r = take_block_loan();
+    if matches!(r, Err(XhciClaimError::Busy)) {
+        usbturn::turned_away();
+    }
+    r
 }
 
 // ══════════ XHCILOANPTPYIELDPOLLTAKE (zenbook-ledger Z82) — a PTP yield window records WHO closed it: a block claimant or the xhci-poll take ══════════
@@ -6362,7 +6370,7 @@ pub mod usbshort {
     }
 }
 
-// ===================== WAITERASKED (LEDGER SR11150) — a yield window is judged by a waiter that asked in it =====================
+// ===================== WAITERASKED (LEDGER SR11149) — a yield window is judged by a waiter that asked in it =====================
 
 /// `tests preemptaudit`, the word `ptp_yield`: a photo transfer offers the controller for 3 ms. Whether the test's waiter ran at all
 /// in those 3 ms is the host's business. So its asks are counted: one that got the controller, and one that was refused although
@@ -6556,6 +6564,34 @@ pub mod usbturn {
     static CPU: AtomicU32 = AtomicU32::new(0);
     static TID: AtomicU64 = AtomicU64::new(0);
     static WAITING: AtomicU32 = AtomicU32::new(0);
+    /// Somebody was refused while a call had it, and when the last call ended. The next call then waits [`GAP_MS`] from that end:
+    /// everybody who waits asks at least once a millisecond, so saves without a pause cannot keep them all out.
+    static OWED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+    static ENDED: AtomicU64 = AtomicU64::new(0);
+    const GAP_MS: u64 = 2;
+    /// The control of `tests usbturn`: no gap.
+    #[cfg(feature = "witness")]
+    pub static NO_GAP: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+    pub fn turned_away() {
+        if CPU.load(Acquire) != 0 {
+            OWED.store(true, Release);
+        }
+    }
+
+    fn gap() -> bool {
+        #[cfg(feature = "witness")]
+        if NO_GAP.load(Relaxed) {
+            return false;
+        }
+        OWED.load(Acquire) && crate::arch::now_cycles().wrapping_sub(ENDED.load(Acquire)) < wait::cycles_ms(GAP_MS)
+    }
+
+    /// One command's claim, as every other user of the controller makes it.
+    #[cfg(feature = "witness")]
+    pub fn ask() -> bool {
+        super::claim_xhci_for_io().is_ok()
+    }
     /// The tag of a command's loan that came out of [`SLOT`].
     pub(super) const TAG: u32 = u32::MAX;
 
@@ -6568,6 +6604,7 @@ pub mod usbturn {
 
     impl Drop for Turn {
         fn drop(&mut self) {
+            ENDED.store(crate::arch::now_cycles(), Release);
             CPU.store(0, Release);
             TID.store(0, Release);
             if let Some(mut o) = self.outer.take() {
@@ -6610,8 +6647,10 @@ pub mod usbturn {
         };
         let mut waiting = false;
         let got = loop {
-            match take_block_loan() {
+            let r = if !stuck && gap() { Err(XhciClaimError::Busy) } else { take_block_loan() };
+            match r {
                 Ok(mut l) => {
+                    OWED.store(false, Release);
                     let hold = crate::arch::sched::preemptoff::hold();
                     back(l.loan.take());
                     TID.store(park_me().unwrap_or(u64::MAX), Release);
@@ -6647,7 +6686,7 @@ pub mod usbturn {
     /// Before a single command of anybody else: a call that waits is let in between two of them.
     pub(super) fn give_way() {
         for _ in 0..2 {
-            if WAITING.load(Acquire) == 0 || CPU.load(Acquire) != 0 || crate::arch::irqs_masked() || crate::arch::sched::preemptoff::witness().0 {
+            if WAITING.load(Acquire) == 0 || CPU.load(Acquire) != 0 || OWED.load(Acquire) || crate::arch::irqs_masked() || crate::arch::sched::preemptoff::witness().0 {
                 return;
             }
             crate::hlt();

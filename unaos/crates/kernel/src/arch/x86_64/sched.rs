@@ -9711,7 +9711,7 @@ pub mod preemptoff {
         let switched = switched.saturating_add(sdhc_sw);
         let (lw, lw_us) = crate::drivers::block::xhci_loan_wait_kat(); #[cfg(feature = "uvc")] let (pp, py): (&'static str, &'static str) = crate::drivers::xhci::ptp::loan_path_kat(); #[cfg(not(feature = "uvc"))] let (pp, py): (&'static str, &'static str) = ("skip(no-uvc)", "skip(no-uvc)"); let ls = crate::drivers::block::xhci_loan_shed_count(); let lk = crate::drivers::block::xhci_loan_shed_kat(); #[cfg(feature = "unafs")] let ul: &'static str = crate::fs::unafs::unafs_leg(); #[cfg(not(feature = "unafs"))] let ul: &'static str = "skip(no-unafs)"; let pk = crate::drivers::xhci::poll_cap_kat(); let hk = crate::drivers::xhci::pump_holder_kat(); let sk = stale_kat(); let sl = sleep_kat();
         #[cfg(feature = "uvc")]
-        let yc = crate::drivers::block::yieldask::control(); // WAITERASKED (SR11150)
+        let yc = crate::drivers::block::yieldask::control(); // WAITERASKED (SR11149)
         #[cfg(not(feature = "uvc"))]
         let yc = "skip";
         let waited = py != "not-asked" && yc != "not-asked";

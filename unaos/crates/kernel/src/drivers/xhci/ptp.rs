@@ -1946,7 +1946,7 @@ fn loan_yield_kat(c: &mut XhciController, armed: &mut bool) -> &'static str {
         return "poll-closed"; // Z82's closer, valid only after a taken window: Z86 refuses this take, so it is a regression
     }
     let ptp = taken && crate::drivers::block::xhci_loan_yield_closed_by_ptp(); let took = crate::drivers::block::xhci_loan_yield_kat_ptp_took(); let order = crate::drivers::block::xhci_loan_yield_kat_ptp_refused(); // XHCILOANPTPYIELDPTPMARKKAT (Z104): a PTP claimant served inside the window. Z87's class: not the claimant's. XHCILOANPTPYIELDWAITCOUNT (Z108): Z90's refusals counted against the claimants armed
-    // WAITERASKED (SR11150): judged by the waiter's own asks; one that never asked in the window says nothing about the window.
+    // WAITERASKED (SR11149): judged by the waiter's own asks; one that never asked in the window says nothing about the window.
     let (asks, got, _) = crate::drivers::block::yieldask::seen();
     match arm {
         Ok(()) if ptp => "ptp-closed", Ok(()) if took => "ptp-took",

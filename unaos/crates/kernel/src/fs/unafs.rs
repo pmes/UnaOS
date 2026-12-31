@@ -9225,6 +9225,77 @@ pub mod usbturn_wit {
         (ok, shut, max)
     }
 
+    /// Saves without a pause, 100 of 5 ms each, and one that asks for the controller all the while, as a photo transfer or a read
+    /// does. `(how often it had it, its longest wait in ms)`
+    fn stream() -> (u64, u64) {
+        static GOT: AtomicU64 = AtomicU64::new(0);
+        static MAX: AtomicU64 = AtomicU64::new(0);
+        fn asker(_: usize) {
+            while !STOP.load(Ordering::Acquire) {
+                HELD.store(1, Ordering::Release);
+                let t = crate::arch::ms();
+                let ok = block::usbturn::ask();
+                if !STOP.load(Ordering::Acquire) {
+                    GOT.fetch_add(ok as u64, Ordering::AcqRel);
+                    MAX.fetch_max(crate::arch::ms() - t, Ordering::AcqRel);
+                }
+            }
+            OVER.store(true, Ordering::Release);
+        }
+        STOP.store(false, Ordering::Release);
+        OVER.store(false, Ordering::Release);
+        HELD.store(0, Ordering::Release);
+        GOT.store(0, Ordering::Release);
+        MAX.store(0, Ordering::Release);
+        let mut spawned = false;
+        let t0 = crate::arch::ms();
+        for _ in 0..100 {
+            let turn = block::usbturn::take(block::BlockHandle::Global);
+            if !spawned {
+                // It asks for the first time while a save has the controller.
+                spawned = true;
+                let me = crate::arch::percpu::this_cpu().cpu_index as usize;
+                crate::arch::sched::spawn("usbturn-ask", asker, 0, crate::arch::sched::sibling_online_cpu(me), crate::arch::sched::PRIO_NORMAL);
+                while HELD.load(Ordering::Acquire) == 0 && crate::arch::ms() - t0 < 1_000 {
+                    core::hint::spin_loop();
+                }
+            }
+            let _ = block::wait::bounded(5, || false);
+            drop(turn);
+        }
+        let got = GOT.load(Ordering::Acquire);
+        MAX.fetch_max(if got == 0 { crate::arch::ms() - t0 } else { 0 }, Ordering::AcqRel);
+        STOP.store(true, Ordering::Release);
+        while !OVER.load(Ordering::Acquire) && crate::arch::ms() - t0 < 20_000 {
+            crate::arch::sched::sleep_ms(5);
+        }
+        (got, MAX.load(Ordering::Acquire))
+    }
+
+    /// `tests savestream`: 40 s of saves without a pause, by a task of its own, for a test typed after it.
+    pub fn savestream() {
+        static BUSY: AtomicBool = AtomicBool::new(false);
+        fn work(_: usize) {
+            let (t0, mut n, mut bad) = (crate::arch::ms(), 0u32, 0u32);
+            while crate::arch::ms() - t0 < 40_000 {
+                n += 1;
+                bad += !save(n) as u32;
+            }
+            serial_println!(":: SAVESTREAM: saves={} refused={} ms={} ::", n, bad, crate::arch::ms() - t0);
+            BUSY.store(false, Ordering::Release);
+        }
+        let mt = crate::shell::vfs_mount_table();
+        if mt.stat("/var/log/usbturn").is_err() {
+            let _ = mt.create("/var/log/usbturn", crate::fs::vfs::NodeKind::File, crate::fs::vfs::KERNEL_PRINCIPAL);
+        }
+        if BUSY.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let me = crate::arch::percpu::this_cpu().cpu_index as usize;
+        crate::arch::sched::spawn("savestream", work, 0, crate::arch::sched::sibling_online_cpu(me), crate::arch::sched::PRIO_NORMAL);
+        serial_println!("[savestream] begun");
+    }
+
     /// On a task of its own: the one that types it is the one that draws, which has 100 ms for a whole save.
     pub fn selftest() {
         static DONE: AtomicBool = AtomicBool::new(true);
@@ -9259,6 +9330,14 @@ pub mod usbturn_wit {
         let (dead, dead_shut, dead_ms) = run(1, 12_000);
         let again = save(99);
         let _ = crate::shell::vfs_mount_table().unlink("/var/log/usbturn", crate::fs::vfs::KERNEL_PRINCIPAL);
+        block::usbturn::NO_GAP.store(true, Ordering::Release);
+        let (was, was_ms) = stream();
+        block::usbturn::NO_GAP.store(false, Ordering::Release);
+        let (got, got_ms) = stream();
+        serial_println!(
+            ":: USBTURNFAIR: saves=100 control={} control_wait_ms={} others={} wait_ms={} -> {} ::",
+            was, was_ms, got, got_ms, if was < 50 && got >= 80 && got_ms < 40 { "PASS" } else { "FAIL" }
+        );
         let pass = ok == 12 && !shut && dead == 0 && !dead_shut && dead_ms < 9_000 && again;
         serial_println!(
             ":: USBTURN: control={}/12 closed={} saves={}/12 closed={} max_ms={} kept_from_it={} closed={} ms={} after={} -> {} ::",
