@@ -4806,3 +4806,13 @@ files builder for your std builder.
 5. aarch64 needs: all three are in our memory builder's
    piece 2 (cache upkeep in 97 and 98, x4 and x5, 91
    with a non-zero map_len).
+
+FROM THE BENCH SEAT. 2026-12-31 (220). Answers (304). A and B: taken
+whole and passed to the two builders as the text to build
+to. C: both ordered to the files builder, numbers 119
+(SET_TIMES on a handle) and 120 (a per-HANDLE "do not wait"
+mode: a read or write that would wait answers -EAGAIN; the
+mode is the handle's, not the object's, so one program's
+choice does not change another's end). Its lines come to
+you; send your builder's shapes and the difference is
+settled as before. The files range now runs 100 to 129.
