@@ -3209,7 +3209,16 @@ impl<D: BlockDevice> UnaFS<D> {
     /// knows are a later build's, not damage.
     fn of_later_build(&self, mut inode: Inode) -> Inode {
         inode.unread &= !self.read_only();
+        inode.stray &= !self.read_only();
         inode
+    }
+
+    /// FSCKFREE (SR10912): a repair lays the block of an inode with stray bytes down fresh. The caller has seen that nothing of
+    /// it is missing: every block in use has its owner.
+    pub(crate) fn rewrite_stray(&mut self, id: u64) -> Result<(), FileSystemError> {
+        let mut inode = self.read_inode(id)?;
+        (inode.unread, inode.stray) = (false, false);
+        self.write_inode(&inode)
     }
 
     /// An inode and the blocks that hold its own metadata (fsck's walk).
@@ -3363,7 +3372,8 @@ impl<D: BlockDevice> UnaFS<D> {
         if idx >= self.imap.len() {
             return Err(FileSystemError::CorruptVolume("inode id beyond map"));
         }
-        // FSCKFREE (SR10912): written back, the short list would be the only one, and a repair would free what it lost.
+        // FSCKFREE (SR10912): written back, the short list would be the only one, and a repair would free what it lost. Stray
+        // bytes alone do not stop a write: it is what mends them.
         if inode.unread {
             return Err(FileSystemError::CorruptVolume("damaged inode record: it is not rewritten"));
         }

@@ -199,10 +199,15 @@ discriminated by their magic at the exact end of the previous part; zero padding
 magic. A v3–v5 block has no meta trailer; a block without a spill trailer is byte-identical to the
 pre-v4 format.
 
-**What was not read is not nothing** (FSCKFREE, SR10912). After the last part found, the rest of the block is 0. An inode is
-*not read whole* when a byte that is not 0 lies 24 or more bytes after that point (a spill or a versions trailer always has one
-there; a remnant that ends sooner is of the name or the times and names no block), or when its name goes on after a NUL (a name
-whose length grew over a trailer). Such an inode is read as far as it goes. It is never written back; deleting it, or saving a
+**What was not read is not nothing** (FSCKFREE, SR10912). After the last part found, the rest of the block is 0.
+*Stray bytes* are all bytes there that are not 0 (but a times trailer that a build does not know), a name that goes on after a NUL (its
+length grew over a trailer), and one flipped bit in the magic of the meta trailer, which is read as if it were right. An inode is
+*not read whole* when a lost part can be among them: TWO or more bytes that are not 0 lie 24 or more bytes after the last part (what
+names a block has a block number and a length; a remnant that ends sooner is of the name or the times), or its name goes on after a
+NUL. A folder or a system inode whose meta trailer is right behind the record and whose contents go to `size` without a hole has lost
+nothing, whatever follows. **Who may write over stray bytes:** every change of an inode that is read whole (its block is laid down fresh, and
+that is the repair), and `fsck --repair`, also of one not read whole when every block in use has exactly the owners the reference map
+counts. `fsck` names stray bytes and does not call the volume clean. An inode not read whole is read as far as it goes. No other write touches it; deleting it, or saving a
 new file over its name, releases its own block only; a snapshot's list of blocks names only its own block.
 On a volume with a ROCOMPAT bit the reader does not know such bytes are a later build's and no damage; it is read only there (SR10913).
 The extents of a spill index, of a stored `una:versions` payload and of an attribute have no holes, and a ring's payload ends

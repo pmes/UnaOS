@@ -178,6 +178,10 @@ pub struct Inode {
     /// that names blocks can have been (unafs-records.md §R3). What it owns is then not known: it is read as far as it goes,
     /// never rewritten, its blocks never released, and `fsck` holds the whole volume. Read-side only.
     pub unread: bool,
+    /// FSCKFREE (SR10912): the block holds stray bytes, which are of no part (unafs-records.md §R3). Not `unread` as well = no
+    /// part that names blocks can be among them: any write of the inode lays the block down fresh, and that mends it.
+    /// Read-side only.
+    pub stray: bool,
 }
 
 /// FILEVERSIONS (B714): an extent-backed `una:versions` payload (§R17 form 1): `len` bytes across `index`.
@@ -223,9 +227,15 @@ pub const INODE_NS_LEN: usize = 24;
 /// the writers leave zeros there. The spill and the versions trailer both hold a byte that is not 0 at 24 or later (the index
 /// count; the payload's tag or the index count), so a remnant that ends before 24 is of the name or of the times, and names no
 /// block. A name whose length grew can also have swallowed a trailer whole: it then goes on after a NUL.
-fn owner_lost(rest: &[u8], name: Option<&str>) -> bool {
-    let swallowed = |n: &str| n.trim_end_matches('\0').contains('\0');
-    rest.iter().skip(INODE_NS_LEN).any(|b| *b != 0) || name.is_some_and(swallowed)
+///
+/// A lost part leaves TWO such bytes or more, because whatever names a block has a block number and a length, and neither is 0.
+/// One alone is damage to the zeros. The answer: (stray, can hold a lost part).
+fn owner_lost(rest: &[u8], name: Option<&str>) -> (bool, bool) {
+    let swallowed = name.is_some_and(|n| n.trim_end_matches('\0').contains('\0'));
+    let far = rest.iter().skip(INODE_NS_LEN).filter(|b| **b != 0).take(2).count();
+    let times = rest.starts_with(&INODE_NS_MAGIC.to_le_bytes()); // a times trailer this build does not read
+    let near = !times && rest.iter().take(INODE_NS_LEN).any(|b| *b != 0);
+    (swallowed || near || far != 0, swallowed || far > 1)
 }
 
 impl Inode {
@@ -312,6 +322,7 @@ impl Inode {
             versions: Vec::new(),
             versions_store: None,
             unread: false,
+            stray: false,
         }
     }
 
@@ -503,10 +514,20 @@ impl Inode {
     /// the spill trailer, or after the meta trailer when the inode is inline.
     pub fn decode_block(bytes: &[u8]) -> Result<(Self, Option<IndirectTrailer>), InodeError> {
         let (mut inode, mut len): (Self, usize) = crate::codec::deserialize_block_prefix(bytes)?;
+        // FSCKFREE (SR10912): the meta trailer with one bit of its magic flipped is the meta trailer: nothing else a writer puts
+        // there is that near, and without it a folder reads as one that has lost everything behind its record.
+        let mut put_right = Vec::new();
+        let near = bytes.get(len..len + 8).is_some_and(|m| m.iter().zip(INODE_META_MAGIC.to_le_bytes()).map(|(a, b)| (a ^ b).count_ones()).sum::<u32>() == 1);
+        if near {
+            put_right.extend_from_slice(bytes);
+            put_right[len..len + 8].copy_from_slice(&INODE_META_MAGIC.to_le_bytes());
+        }
+        let bytes = if near { &put_right[..] } else { bytes };
+        let mut meta = false;
         if bytes.len() > len
             && let Some(m) = inode.apply_meta(&bytes[len..])?
         {
-            len += m;
+            (len, meta) = (len + m, true);
         }
         let mut spill = None;
         if bytes.len() >= len + 8 {
@@ -521,8 +542,23 @@ impl Inode {
             len += inode.apply_versions(&bytes[len..])?;
             len += inode.apply_ns(bytes.get(len..).unwrap_or_default())?;
         }
-        inode.unread = owner_lost(bytes.get(len..).unwrap_or_default(), inode.name.as_deref());
+        let lost;
+        (inode.stray, lost) = owner_lost(bytes.get(len..).unwrap_or_default(), inode.name.as_deref());
+        inode.stray |= near;
+        // FSCKFREE (SR10912): a folder or a system inode has no holes and keeps no versions that name blocks. With its meta
+        // trailer right behind the record (so the attributes are whole) and contents to the end, nothing of it is missing.
+        inode.unread = lost && !(meta && inode.unbroken() && (spill.is_some() || inode.reach() >= Some(inode.size)));
         Ok((inode, spill))
+    }
+
+    /// FSCKFREE (SR10912): is it of a kind whose contents are always written whole, from 0 and without a hole?
+    pub(crate) fn unbroken(&self) -> bool {
+        matches!(self.kind, FileKind::Directory | FileKind::System)
+    }
+
+    /// How far the contents go from 0 without a hole; `None`: the pieces are not one after the other.
+    pub(crate) fn reach(&self) -> Option<u64> {
+        self.chunks.iter().try_fold(0u64, |at, e| if e.logical_offset == at { at.checked_add(e.length) } else { None })
     }
 
     /// The number of leading extents that stay inline when this inode spills:
@@ -702,6 +738,7 @@ impl Decode for Inode {
             versions: Vec::new(),
             versions_store: None,
             unread: false,
+            stray: false,
         })
     }
 }

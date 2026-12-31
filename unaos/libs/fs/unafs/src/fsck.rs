@@ -94,6 +94,9 @@ pub struct FsckReport {
     pub damaged_inodes: Vec<u64>,
     /// FSCKFREE (SR10912): kept snapshots (by generation) that hold such an inode. The same rule.
     pub damaged_snapshots: Vec<u64>,
+    /// FSCKFREE (SR10912): inodes whose block holds stray bytes after a record that is whole. Nothing is lost: a repair, or the
+    /// next change of the inode, writes them over.
+    pub stray_inodes: Vec<u64>,
     /// FSCKFREE (SR10912): with damage, the blocks in use that no readable record names. They can be the damaged file's, so
     /// they stay in use; `leaked_blocks` is empty then.
     pub held_blocks: Vec<u64>,
@@ -117,6 +120,7 @@ impl FsckReport {
             && !self.dirty_journal
             && self.short_blocks.is_empty()
             && self.damaged_rows.is_empty()
+            && self.stray_inodes.is_empty()
             && !self.in_doubt()
     }
 
@@ -134,6 +138,9 @@ struct Walk {
     /// low 32 bits: the inode map cannot hold more.
     counts: BTreeMap<u64, (u32, u32)>,
     damaged: BTreeSet<u64>,
+    /// Inodes with stray bytes; `unread` of them can have lost a part.
+    stray: BTreeSet<u64>,
+    unread: BTreeSet<u64>,
     snapshots: Vec<u64>,
     /// Where a list of pieces stops short of what follows: the block after the piece, the inode, the attribute.
     ends: Vec<(u64, u64, Option<alloc::string::String>)>,
@@ -268,6 +275,11 @@ impl<D: BlockDevice> UnaFS<D> {
                 }
             }
         }
+        // An inode that can have lost a part has lost none when every block in use has exactly the owners the map counts.
+        if lowers || !short_blocks.is_empty() {
+            walk.damaged.append(&mut walk.unread);
+        }
+        let stray_inodes: Vec<u64> = walk.stray.difference(&walk.damaged).copied().collect();
         let mut damaged_rows = Vec::new();
         for (block, id, key) in core::mem::take(&mut walk.ends) {
             if walk.damaged.contains(&id) {
@@ -301,6 +313,7 @@ impl<D: BlockDevice> UnaFS<D> {
                 damaged_inodes: walk.damaged.into_iter().collect(),
                 damaged_snapshots: walk.snapshots,
                 damaged_rows,
+                stray_inodes,
                 ..FsckReport::default()
             });
         }
@@ -337,6 +350,7 @@ impl<D: BlockDevice> UnaFS<D> {
             versions_flag_missing: census.versions > 0 && self.rocompat() & crate::root::ROOT_FLAG_VERSIONS == 0,
             short_blocks,
             damaged_rows,
+            stray_inodes: stray_inodes.clone(),
             ..FsckReport::default()
         };
 
@@ -351,6 +365,11 @@ impl<D: BlockDevice> UnaFS<D> {
         // `commits` unmoved, standing Unknown and a cause that is not `MustRemount` = its first commit is in doubt; any
         // other `Err` = none landed (the rule on `CommitStats`).
         let repaired = (|| -> Result<(), FileSystemError> {
+            // Phase 0 (FSCKFREE SR10912): stray bytes written over.
+            for id in stray_inodes {
+                self.rewrite_stray(id)?;
+            }
+
             // Phase 1: scrub catalog entries pointing at dead inode ids (their
             // rewrite reshapes the catalog's blocks, hence the re-walk below).
             if !orphan_inodes.is_empty() {
@@ -391,7 +410,7 @@ impl<D: BlockDevice> UnaFS<D> {
             // would under-count shared blocks and a later snapshot drop could then
             // free a block another root still lives on).
             let walk = self.reachability_counts()?;
-            if !walk.damaged.is_empty() || !walk.snapshots.is_empty() {
+            if !walk.damaged.is_empty() || !walk.unread.is_empty() || !walk.snapshots.is_empty() {
                 return Err(FileSystemError::CorruptVolume("a record changed under the repair")); // FSCKFREE (SR10912)
             }
             // UNAFSMAP: leaf by leaf, touching (and pinning) only the leaves whose
@@ -496,7 +515,14 @@ impl<D: BlockDevice> UnaFS<D> {
     fn walk_inode(&mut self, id: u64, pb: u64, walk: &mut Walk) -> Result<(), FileSystemError> {
         let block_count = self.superblock.block_count;
         let (inode, index) = self.read_inode_index(id)?;
-        let mut sound = walk.claim(pb, block_count, id, false) && !inode.unread;
+        let mut sound = walk.claim(pb, block_count, id, false);
+        if inode.stray {
+            walk.stray.insert(id);
+        }
+        if inode.unread {
+            walk.unread.insert(id);
+        }
+        sound &= !inode.unbroken() || inode.reach() == Some(inode.size);
         sound &= walk.claim_all(&inode.chunks, block_count, id, false);
         walk.short_of(&inode.chunks, inode.size, id);
         sound &= walk.claim_all(&index, block_count, id, false);
