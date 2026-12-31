@@ -20,17 +20,20 @@ fields; in a field, \\n, \\t and \\\\ stand for a newline, a tab and a backslash
     <kind>  <folder to run it in>  NAME=value ...  --  <argument> ...
 
 <kind> is `target` for code of the kernel, or `host` for a procedural macro that such code uses, or
-for what that macro is made of: it has to run where rustc runs. Lines that begin with # are for the
-reader. These stand for folders, which are elsewhere on each machine:
+for what that macro is made of: it has to run where rustc runs. A line
+
+    file  <path>  <contents>
+
+is a file to write first: a build script made it, and one of the crates reads it. Lines that begin
+with # are for the reader. These stand for folders, which are elsewhere on each machine:
 
     {REPO}      this repository        {RUST_SRC}  lib/rustlib/src/rust of the toolchain
     {TARGET}    an empty folder        {REGISTRY}  the crates from crates.io, unpacked
     {SYSROOT}   the toolchain          {CARGO}     cargo itself, which nothing here starts
 
 It differs from what cargo does in three ways. Build scripts are not in it: what each one told cargo
-is in the arguments and the environment of the crates after it. A file that one wrote is named by a
-`# file` line and has to be brought along. And the arguments that make rustc report to cargo in JSON
-are left out.
+is in the arguments and the environment of the crates after it, and the files that it wrote for them
+are `file` lines. The arguments that make rustc report to cargo in JSON are left out.
 """
 import collections
 import json
@@ -181,15 +184,15 @@ def make(out, work, target, cargo_args):
         for s in scripts:
             said = [f"{k}={v}" for k in ("cfgs", "env", "linked_libs", "linked_paths") for v in s[k]]
             note(f"build script of {s['package_id'].rpartition('/')[2]}: {' '.join(map(str, said)) or 'nothing'}")
-            for folder, _, files in os.walk(s["out_dir"]):
-                for name in files:
-                    note(f"file {folder}/{name}")
         note("the kernel: " + elf)
+        outs = tuple(os.path.realpath(s["out_dir"]) + "/" for s in scripts)
+        for path in sorted(p for p in sources if p.startswith(outs)):
+            f.write("\t".join(["file", portable(path), portable(open(path).read())]) + "\n")
         for i in sorted(kinds):
             cwd, env, args = calls[i]
             fields = [kinds[i], cwd] + [f"{k}={env[k]}" for k in sorted(env)] + ["--"] + args
             f.write("\t".join(portable(x) for x in fields) + "\n")
-    print(open(out).read().split("\ntarget\t")[0].split("\nhost\t")[0], file=sys.stderr)
+    print(*(line for line in open(out) if line.startswith("#")), sep="", end="", file=sys.stderr)
 
 
 def run(listed, work, wanted):
@@ -213,6 +216,10 @@ def run(listed, work, wanted):
         if line.startswith("#"):
             continue
         fields = [here(unescape(x)) for x in line.rstrip("\n").split("\t")]
+        if fields[0] == "file":
+            os.makedirs(os.path.dirname(fields[1]), exist_ok=True)
+            open(fields[1], "w").write(fields[2])
+            continue
         split = fields.index("--")
         env = dict(base, **dict(x.split("=", 1) for x in fields[2:split]))
         args = fields[split + 1:]
