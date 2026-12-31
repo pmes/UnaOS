@@ -1,0 +1,429 @@
+The lines of the cargo's own files that name UnaOS or make room for it. Written by mkpatch.sh; do not edit.
+Against: 76456a688bc0ed897fa23a677d4ddb5b3fdb575a (1.101.0-nightly (76456a688 2026-10-25))
+--- a/src/tools/cargo/Cargo.lock
++++ b/src/tools/cargo/Cargo.lock
+@@ -466,4 +466,5 @@
+  "thiserror 2.0.18",
+  "time",
++ "unaos-abi",
+  "windows-sys 0.61.2",
+ ]
+@@ -567,4 +568,5 @@
+  "tempfile",
+  "tracing",
++ "unaos-abi",
+  "walkdir",
+  "windows-sys 0.61.2",
+@@ -1168,4 +1170,9 @@
+ 
+ [[package]]
++name = "dynobj_core"
++version = "0.1.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++
++[[package]]
+ name = "either"
+ version = "1.16.0"
+@@ -1449,4 +1456,5 @@
+  "r-efi 6.0.0",
+  "rand_core 0.10.1",
++ "unaos-abi",
+ ]
+ 
+@@ -2900,4 +2908,5 @@
+  "getrandom 0.3.4",
+  "libc",
++ "unaos-abi",
+ ]
+ 
+@@ -2952,4 +2961,5 @@
+ dependencies = [
+  "cfg-if",
++ "unaos-dl",
+  "windows-link",
+ ]
+@@ -3073,4 +3083,5 @@
+ dependencies = [
+  "libc",
++ "unaos-abi",
+ ]
+ 
+@@ -3494,4 +3505,5 @@
+  "redox_syscall",
+  "smallvec",
++ "unaos-abi",
+  "windows-link",
+ ]
+@@ -4892,4 +4904,18 @@
+ 
+ [[package]]
++name = "unaos-abi"
++version = "0.1.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++
++[[package]]
++name = "unaos-dl"
++version = "0.1.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++dependencies = [
++ "dynobj_core",
++ "unaos-abi",
++]
++
++[[package]]
+ name = "unarray"
+ version = "0.1.4"
+--- a/src/tools/cargo/Cargo.toml
++++ b/src/tools/cargo/Cargo.toml
+@@ -119,4 +119,5 @@
+ tracing-chrome = "0.7.2"
+ tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
++unaos-abi = "0.1.0"
+ unicase = "2.9.0"
+ unicode-ident = "1.0.24"
+--- a/src/tools/cargo/crates/cargo-util/Cargo.toml
++++ b/src/tools/cargo/crates/cargo-util/Cargo.toml
+@@ -25,4 +25,7 @@
+ core-foundation.workspace = true
+ 
++[target.'cfg(target_os = "unaos")'.dependencies]
++unaos-abi.workspace = true
++
+ [target.'cfg(unix)'.dependencies]
+ libc.workspace = true
+--- a/src/tools/cargo/crates/cargo-util/src/paths.rs
++++ b/src/tools/cargo/crates/cargo-util/src/paths.rs
+@@ -400,4 +400,9 @@
+         Ok(path.as_os_str().as_bytes())
+     }
++    #[cfg(target_os = "unaos")]
++    {
++        use std::os::unaos::prelude::*;
++        Ok(path.as_os_str().as_bytes())
++    }
+     #[cfg(windows)]
+     {
+@@ -419,4 +424,9 @@
+         Ok(PathBuf::from(OsStr::from_bytes(bytes)))
+     }
++    #[cfg(target_os = "unaos")]
++    {
++        use std::os::unaos::prelude::*;
++        Ok(PathBuf::from(OsStr::from_bytes(bytes)))
++    }
+     #[cfg(windows)]
+     {
+@@ -634,4 +644,12 @@
+         // accidentally relied upon.
+         use std::os::windows::fs::symlink_dir as symlink;
++        // Only for .dSYM directories, see above.
++        #[cfg(target_os = "unaos")]
++        fn symlink(_: &Path, _: &Path) -> io::Result<()> {
++            Err(io::Error::new(
++                io::ErrorKind::Unsupported,
++                "UnaOS has no symbolic links",
++            ))
++        }
+ 
+         let dst_dir = dst.parent().unwrap();
+--- a/src/tools/cargo/crates/cargo-util/src/process_builder.rs
++++ b/src/tools/cargo/crates/cargo-util/src/process_builder.rs
+@@ -751,4 +751,29 @@
+ }
+ 
++#[cfg(target_os = "unaos")]
++mod imp {
++    use super::ProcessBuilder;
++    use anyhow::Result;
++    use std::io;
++    use std::process::ExitStatus;
++
++    pub fn exec_replace(process_builder: &ProcessBuilder) -> Result<()> {
++        // A program cannot be replaced by another. As on Windows, run it as a child; the caller
++        // ends with its exit code.
++        process_builder.exec()
++    }
++
++    pub fn command_line_too_big(err: &io::Error) -> bool {
++        err.kind() == io::ErrorKind::ArgumentListTooLong
++    }
++
++    /// The kernel does not tell how much memory a program has used.
++    pub fn wait_with_peak_rss(
++        mut child: std::process::Child,
++    ) -> io::Result<(ExitStatus, Option<u64>)> {
++        child.wait().map(|status| (status, None))
++    }
++}
++
+ #[cfg(windows)]
+ mod imp {
+--- a/src/tools/cargo/crates/cargo-util/src/process_error.rs
++++ b/src/tools/cargo/crates/cargo-util/src/process_error.rs
+@@ -139,4 +139,10 @@
+     }
+ 
++    // The status itself says how a program ended that did not exit.
++    #[cfg(target_os = "unaos")]
++    fn status_to_string(status: ExitStatus) -> String {
++        status.to_string()
++    }
++
+     #[cfg(windows)]
+     fn status_to_string(status: ExitStatus) -> String {
+--- a/src/tools/cargo/crates/cargo-util/src/read2.rs
++++ b/src/tools/cargo/crates/cargo-util/src/read2.rs
+@@ -82,4 +82,58 @@
+ }
+ 
++#[cfg(target_os = "unaos")]
++mod imp {
++    use std::io;
++    use std::io::prelude::*;
++    use std::os::unaos::prelude::*;
++    use std::process::{ChildStderr, ChildStdout};
++    use unaos_abi::{FUTEX_FOREVER, POLL_READ, PollItem};
++
++    pub fn read2(
++        mut out_pipe: ChildStdout,
++        mut err_pipe: ChildStderr,
++        data: &mut dyn FnMut(bool, &mut Vec<u8>, bool),
++    ) -> io::Result<()> {
++        let mut out = Vec::new();
++        let mut err = Vec::new();
++        let mut out_done = false;
++        let mut err_done = false;
++        let item = |handle: RawHandle| PollItem {
++            handle,
++            want: POLL_READ,
++            ready: 0,
++        };
++        let mut buf = vec![0; 64 * 1024];
++        let mut read = |pipe: &mut dyn Read, to: &mut Vec<u8>| {
++            // This is the only reader, so after `poll` it does not wait.
++            let n = pipe.read(&mut buf)?;
++            to.extend_from_slice(&buf[..n]);
++            io::Result::Ok(n == 0)
++        };
++
++        while !out_done || !err_done {
++            let mut items = [
++                item(out_pipe.as_raw_handle()),
++                item(err_pipe.as_raw_handle()),
++            ];
++            // Without the pipe that has ended: that one is always ready.
++            let range = usize::from(out_done)..2 - usize::from(err_done);
++            let answer = unaos_abi::poll(&mut items[range], FUTEX_FOREVER);
++            if answer < 0 {
++                return Err(io::Error::from_raw_os_error(-answer as i32));
++            }
++            if items[1].ready != 0 {
++                err_done = read(&mut err_pipe, &mut err)?;
++                data(false, &mut err, err_done);
++            }
++            if items[0].ready != 0 {
++                out_done = read(&mut out_pipe, &mut out)?;
++                data(true, &mut out, out_done);
++            }
++        }
++        Ok(())
++    }
++}
++
+ #[cfg(windows)]
+ mod imp {
+--- a/src/tools/cargo/crates/cargo-util-terminal/src/shell.rs
++++ b/src/tools/cargo/crates/cargo-util-terminal/src/shell.rs
+@@ -661,4 +661,19 @@
+ }
+ 
++#[cfg(target_os = "unaos")]
++mod imp {
++    use super::{Shell, TtyWidth};
++
++    /// The kernel does not tell how wide the console is.
++    pub fn stderr_width() -> TtyWidth {
++        TtyWidth::NoTty
++    }
++
++    pub fn err_erase_line(shell: &mut Shell) {
++        // See the one for Unix.
++        let _ = shell.output.stderr().write_all(b"\x1B[K");
++    }
++}
++
+ #[cfg(windows)]
+ mod imp {
+--- a/src/tools/cargo/credential/cargo-credential/Cargo.toml
++++ b/src/tools/cargo/credential/cargo-credential/Cargo.toml
+@@ -15,4 +15,7 @@
+ time.workspace = true
+ 
++[target.'cfg(target_os = "unaos")'.dependencies]
++unaos-abi.workspace = true
++
+ [target.'cfg(unix)'.dependencies]
+ libc.workspace = true
+--- a/src/tools/cargo/credential/cargo-credential/src/stdio.rs
++++ b/src/tools/cargo/credential/cargo-credential/src/stdio.rs
+@@ -1,14 +1,24 @@
+-use std::{fs::File, io::Error};
++#[cfg(not(target_os = "unaos"))]
++use std::fs::File;
++use std::io::Error;
+ 
+ /// Reset stdin and stdout to the attached console / tty for the duration of the closure.
+ /// If no console is available, stdin and stdout will be redirected to null.
++/// UnaOS has no null device; there it is an error.
+ pub fn stdin_stdout_to_console<F, T>(f: F) -> Result<T, Error>
+ where
+     F: FnOnce() -> T,
+ {
+-    let open_write = |f| std::fs::OpenOptions::new().write(true).open(f);
+-
+-    let mut stdin = File::open(imp::IN_DEVICE).or_else(|_| File::open(imp::NULL_DEVICE))?;
+-    let mut stdout = open_write(imp::OUT_DEVICE).or_else(|_| open_write(imp::NULL_DEVICE))?;
++    #[cfg(not(target_os = "unaos"))]
++    let (mut stdin, mut stdout) = {
++        let open_write = |f| std::fs::OpenOptions::new().write(true).open(f);
++
++        (
++            File::open(imp::IN_DEVICE).or_else(|_| File::open(imp::NULL_DEVICE))?,
++            open_write(imp::OUT_DEVICE).or_else(|_| open_write(imp::NULL_DEVICE))?,
++        )
++    };
++    #[cfg(target_os = "unaos")]
++    let (mut stdin, mut stdout) = (imp::open_console()?, imp::open_console()?);
+ 
+     let _stdin_guard = imp::ReplacementGuard::new(Stdio::Stdin, &mut stdin)?;
+@@ -78,4 +88,68 @@
+         }
+     }
++}
++
++#[cfg(target_os = "unaos")]
++mod imp {
++    use super::Stdio;
++    use std::fs::File;
++    use std::io::{self, Error, IsTerminal};
++    use std::os::unaos::io::{AsHandle, AsRawHandle, OwnedHandle, RawHandle};
++
++    /// The console has no name to open it by, but it can be both read and written through any
++    /// handle for it. cargo leaves a credential provider its own standard error.
++    pub fn open_console() -> Result<File, Error> {
++        fn other_handle(stream: impl AsHandle + IsTerminal) -> Option<Result<OwnedHandle, Error>> {
++            stream
++                .is_terminal()
++                .then(|| stream.as_handle().try_clone_to_owned())
++        }
++        other_handle(io::stderr())
++            .or_else(|| other_handle(io::stdin()))
++            .or_else(|| other_handle(io::stdout()))
++            .unwrap_or_else(|| Err(Error::new(io::ErrorKind::NotFound, "there is no console")))
++            .map(File::from)
++    }
++
++    fn dup_onto(handle: RawHandle, onto: RawHandle) -> Result<(), Error> {
++        let answer = unaos_abi::dup_onto(handle, onto);
++        if answer < 0 {
++            return Err(Error::from_raw_os_error(-answer as i32));
++        }
++        Ok(())
++    }
++
++    /// Restores previous stdio when dropped.
++    pub struct ReplacementGuard {
++        std_handle: RawHandle,
++        previous: OwnedHandle,
++    }
++
++    impl ReplacementGuard {
++        pub(super) fn new(stdio: Stdio, replacement: &mut File) -> Result<ReplacementGuard, Error> {
++            let (std_handle, previous) = match stdio {
++                Stdio::Stdin => (
++                    io::stdin().as_raw_handle(),
++                    io::stdin().as_handle().try_clone_to_owned()?,
++                ),
++                Stdio::Stdout => (
++                    io::stdout().as_raw_handle(),
++                    io::stdout().as_handle().try_clone_to_owned()?,
++                ),
++            };
++            dup_onto(replacement.as_raw_handle(), std_handle)?;
++            Ok(ReplacementGuard {
++                std_handle,
++                previous,
++            })
++        }
++    }
++
++    impl Drop for ReplacementGuard {
++        fn drop(&mut self) {
++            // Put the previous stream back
++            let _ = dup_onto(self.previous.as_raw_handle(), self.std_handle);
++        }
++    }
+ }
+ 
+--- a/src/tools/cargo/src/bin/cargo/main.rs
++++ b/src/tools/cargo/src/bin/cargo/main.rs
+@@ -334,5 +334,5 @@
+         .unwrap_or(false)
+ }
+-#[cfg(windows)]
++#[cfg(any(windows, target_os = "unaos"))]
+ fn is_executable<P: AsRef<Path>>(path: P) -> bool {
+     path.as_ref().is_file()
+--- a/src/tools/cargo/src/ops/cargo_clean.rs
++++ b/src/tools/cargo/src/ops/cargo_clean.rs
+@@ -770,4 +770,11 @@
+     }
+ 
++    #[cfg(target_os = "unaos")]
++    fn new_with_link_count(meta: &fs::Metadata, _path: &Path) -> Option<(Self, u64)> {
++        use std::os::unaos::fs::MetadataExt;
++        // There are no hard links.
++        Some((FileId((meta.volume(), meta.file_id())), 1))
++    }
++
+     #[cfg(windows)]
+     fn new_with_link_count(_meta: &fs::Metadata, path: &Path) -> Option<(Self, u64)> {
+--- a/src/tools/cargo/src/util/cache_lock.rs
++++ b/src/tools/cargo/src/util/cache_lock.rs
+@@ -550,4 +550,6 @@
+             #[cfg(unix)]
+             return io.raw_os_error() == Some(libc::EROFS);
++            #[cfg(target_os = "unaos")]
++            return io.kind() == io::ErrorKind::ReadOnlyFilesystem;
+         }
+ 
+--- a/src/tools/cargo/src/util/flock.rs
++++ b/src/tools/cargo/src/util/flock.rs
+@@ -478,4 +478,9 @@
+ }
+ 
++#[cfg(target_os = "unaos")]
++fn error_unsupported(err: &std::io::Error) -> bool {
++    err.kind() == std::io::ErrorKind::Unsupported
++}
++
+ #[cfg(windows)]
+ fn error_unsupported(err: &std::io::Error) -> bool {
+--- a/src/tools/cargo/src/util/job.rs
++++ b/src/tools/cargo/src/util/job.rs
+@@ -48,4 +48,15 @@
+ }
+ 
++/// Nothing stops the rest of the tree on UnaOS yet: there is no way to say that a child ends with
++/// its parent.
++#[cfg(target_os = "unaos")]
++mod imp {
++    pub type Setup = ();
++
++    pub unsafe fn setup() -> Option<()> {
++        Some(())
++    }
++}
++
+ #[cfg(windows)]
+ mod imp {

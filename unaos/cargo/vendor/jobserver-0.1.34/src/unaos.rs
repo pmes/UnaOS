@@ -8,14 +8,15 @@ use std::os::unaos::prelude::*;
 use std::process::Command;
 use std::sync::Arc;
 use std::thread::{Builder, JoinHandle};
-use unaos_abi::{
-    FileStat, PollItem, EAGAIN, FILE_AT_POS_NOWAIT, FILE_KIND_PIPE, FUTEX_FOREVER, POLL_READ,
-};
+use unaos_abi::{FileStat, PollItem, FILE_KIND_PIPE, FUTEX_FOREVER, POLL_READ};
 
 #[derive(Debug)]
 pub struct Client {
     read: PipeReader,
     write: PipeWriter,
+    /// A second handle for `read`, through which a read does not wait. That is a mode of the
+    /// handle, not of the pipe, so nobody else's is changed.
+    read_nowait: PipeReader,
 }
 
 #[derive(Debug)]
@@ -41,7 +42,17 @@ impl Client {
             write.write_all(&BUFFER[..n])?;
             limit -= n;
         }
-        Ok(Client { read, write })
+        Client::from_pipe(read, write)
+    }
+
+    fn from_pipe(read: PipeReader, write: PipeWriter) -> io::Result<Client> {
+        let read_nowait = read.try_clone()?;
+        read_nowait.set_nonblocking(true)?;
+        Ok(Client {
+            read,
+            write,
+            read_nowait,
+        })
     }
 
     pub(crate) unsafe fn open(s: &str, check_pipe: bool) -> Result<Client, FromEnvErrorInner> {
@@ -53,10 +64,12 @@ impl Client {
         let (read, write) = s.split_once(',').ok_or_else(|| {
             FromEnvErrorInner::CannotParse(format!("expected `<read>,<write>`, got `{s}`"))
         })?;
-        Ok(Client {
-            read: inherited(parse(read)?, check_pipe)?.into(),
-            write: inherited(parse(write)?, check_pipe)?.into(),
-        })
+        let (read, write) = (parse(read)?, parse(write)?);
+        let pipe = (
+            inherited(read, check_pipe)?.into(),
+            inherited(write, check_pipe)?.into(),
+        );
+        Client::from_pipe(pipe.0, pipe.1).map_err(|e| FromEnvErrorInner::CannotOpenFd(read, e))
     }
 
     pub fn acquire(&self) -> io::Result<Acquired> {
@@ -66,15 +79,11 @@ impl Client {
     }
 
     pub fn try_acquire(&self) -> io::Result<Option<Acquired>> {
-        let mut byte = 0;
-        let read = self.read.as_raw_handle();
-        // SAFETY: `byte` is one writable byte.
-        match unsafe { unaos_abi::read(read, &mut byte, 1, FILE_AT_POS_NOWAIT) } {
-            EAGAIN => Ok(None),
-            answer => match cvt(answer)? {
-                0 => Err(io::ErrorKind::UnexpectedEof.into()),
-                _ => Ok(Some(Acquired { byte })),
-            },
+        let mut byte = [0];
+        match (&self.read_nowait).read_exact(&mut byte) {
+            Ok(()) => Ok(Some(Acquired { byte: byte[0] })),
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => Ok(None),
+            Err(e) => Err(e),
         }
     }
 
