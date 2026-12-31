@@ -13,6 +13,7 @@
 #   src/ here      our files in cargo's own folders
 #   cargo.patch    the lines of cargo, with its Cargo.lock
 #   vendor.patch   the lines of the crates
+#   ../libc-crate, ../socket2   the libc crate and socket2
 #
 # Edit in <out-dir>; mkpatch.sh takes edits back. For another vendored crate: give it a folder in vendor/ here and lay again.
 set -euo pipefail
@@ -28,6 +29,14 @@ for d in "$here"/vendor/*/; do
     cp -r "$src/vendor/$c" "$out/vendor/$c"
     chmod -R u+w "$out/vendor/$c"
     # Cargo compares each file named here with its sum. The crate's own sum stays: Cargo.lock has it.
+    sed -i 's/"files":{[^}]*}/"files":{}/' "$out/vendor/$c/.cargo-checksum.json"
+done
+# The crates that have UnaOS from a folder of their own, because more than cargo uses them.
+for c in libc-0.2.186 socket2-0.6.4; do
+    from="$here/../${c%%-*}"
+    [ -d "$from" ] || from="$from-crate"
+    rm "$out/vendor/$c"
+    "$from/lay.sh" "$src/vendor/$c" "$out/vendor/$c" > /dev/null
     sed -i 's/"files":{[^}]*}/"files":{}/' "$out/vendor/$c/.cargo-checksum.json"
 done
 for d in vendor src; do [ ! -d "$here/$d" ] || cp -r "$here/$d" "$out/"; done
