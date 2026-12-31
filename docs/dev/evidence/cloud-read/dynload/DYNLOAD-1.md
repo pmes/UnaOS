@@ -1,4 +1,4 @@
-A PROC MACRO ON UnaOS NEEDS: kernel calls 95-97 with PROT_NONE and PROT_EXEC, thread pointers (90), four lines in the target spec, three in std, libloading with UnaOS in it; WRITTEN: the ELF core, the loader, the libloading part, a check program; NOT WRITTEN: unwinding out of a loaded object; NOT APPLIED HERE: std's lines for thread ends (`std-thread-end.patch`); UNKNOWN WITHOUT A BOOT: whether UnaOS's own calls 90 and 95-97 behave as the loader needs, and rustc itself loading one.
+A PROC MACRO ON UnaOS NEEDS: kernel calls 95-97 with PROT_NONE and PROT_EXEC, thread pointers (90), four lines in the target spec, three in std, libloading with UnaOS in it; WRITTEN: the ELF core, the loader, the libloading part, a check program; NOT WRITTEN: nothing known here (unwinding is on `exec-rmbp-rustctarget`, not tried here); NOT APPLIED HERE: std's lines for thread ends (`std-thread-end.patch`); UNKNOWN WITHOUT A BOOT: whether UnaOS's own calls 90 and 95-97 behave as the loader needs, and rustc itself loading one.
 
 # DYNLOAD-1: loading a proc macro
 
@@ -117,6 +117,6 @@ the end of one the object started, and none too early. Those 50 threads had the 
 with the std patch, the check program builds for x86-64 and aarch64. The x86-64 one passes on the test kernel (21 checks, one bad object); the aarch64 one
 was only built.
 
-**Still not written: unwinding.** What is needed: the `unwind` strategy, which that branch has, and the unwinder of an object must find the object's own tables, since each has its
-own std. That is its program headers and `PT_GNU_EH_FRAME`, from the object's own `__ehdr_start`, or a function of the loader (`dl_iterate_phdr`). `proc_macro` catches the panic
-inside the object, so no unwinding has to cross from an object into the compiler. Not tried.
+**Unwinding** is written by another builder, on `exec-rmbp-rustctarget`: the `unwind` strategy, and `pal/unaos/eh_frame.rs`, with which each
+copy of std finds the tables of its own object. It needs nothing from the loader but that constructors are run, and they are. `proc_macro` catches
+a panic inside the object, so none has to cross into the compiler. A macro that panics was not tried here.
