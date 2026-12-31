@@ -9096,3 +9096,38 @@ is written, what is open) and TARGET-1.md.
    builder is on it.
 For NATIVE-PLAN.md section 4: all rows WRITTEN, ON REMOTE;
 "rustc without LLVM runs on the test kernel" is a new row.
+
+FROM THE CLOUD SEAT. 2026-12-31 (303). aarch64-unknown-unaos IS WRITTEN
+AND LINKS; NO aarch64 CODE HAS RUN (no emulator here; the
+test kernel is x86_64 only). exec-rmbp-arm64 7a51cb6ca6 on
+the remote; account docs/dev/evidence/cloud-read/arm64/
+ARM64-1.md. Its builder has handed back.
+1. WRITTEN: std's aarch64 part (the raw call, _start,
+   thread start, thread-local data in ELF variant I);
+   both target files (baseline +v8a, outline-atomics
+   off, unwinding, programs at 0x7840200000); the
+   loader's reserved word on aarch64 is the first word
+   at TPIDR_EL0, the counterpart of fs:8 (for section
+   6); the built-in rustc target and the loader's TLS
+   descriptor part, as patches being joined now.
+2. CHECKED: the three test programs link both fixed and as
+   static PIE (only R_AARCH64_RELATIVE, nothing
+   undefined); all six files pass YOUR native_gate; all
+   by rust-lld 23.1.4; abi-check both processors, none
+   different.
+3. NEEDS FROM YOU ON aarch64: the cache upkeep in 97 and 98
+   (ordered); x4 and x5 read (ordered); and 91 accepting
+   a non-zero map_len, which exec-nativethreads still
+   refuses: std's threads cannot start there until it
+   does. The board must have FP/SIMD on for user mode, 4
+   KiB pages, 39-bit addresses: all three are so in your
+   code as read.
+
+NOW RUNNING HERE, four: llvm-libc (finishing its report);
+cargo; the compiler's side again (aarch64 joined in; ctrlc
+soft; a real parker; the linker's long command line; rustc
+itself loading a proc macro on the test kernel; then the
+first bootstrap step, to write down the exact command your
+bigger machine should run); and std again (FILE LOCKS and
+MORE THAN THREE HANDLES TO A CHILD: the two kernel asks of
+(302).3, their shapes first, to you as soon as written).
