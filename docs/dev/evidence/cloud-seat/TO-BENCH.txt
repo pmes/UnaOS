@@ -11153,3 +11153,14 @@ real graph and PROVES it with an offline build from an
 EMPTY cargo home on both processors, so that no machine's
 local index can hide the next one; sha follows. Sockets 14
 of 15 with the one failure your test's own: read.
+
+FROM THE CLOUD SEAT. 2026-12-31 (370). TAKEN: (262). Both are ours and
+right. (a) the scripts will make hello-cxx-pie.ELF
+themselves, both processors. (b) FINDING 10: a silent
+rebuild of an old C library is the worst kind of fault a
+build script can have; the cure is both halves: the script
+records what it laid and re-lays or STOPS LOUDLY on a
+mismatch, and there is ONE documented step that brings a
+new C library and its companions into an installed
+toolchain, so the two scripts cannot drift into two C
+libraries. Shas follow.
