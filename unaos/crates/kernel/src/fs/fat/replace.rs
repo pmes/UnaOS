@@ -3396,3 +3396,9 @@ pub(crate) fn acl_emptied(fs: &FatFs, source: BlockSource, lba: u64, off: usize)
     let _ = (fs, source, lba, off);
     Ok(())
 }
+
+/// NATIVEFILE: a cut file's entry was written and its clusters are about to be freed: a reader that resolved the longer file reads
+/// again ([`seq_read`]).
+pub(crate) fn seq_moved() {
+    FAT_SWAP_SEQ.fetch_add(2, Ordering::SeqCst);
+}

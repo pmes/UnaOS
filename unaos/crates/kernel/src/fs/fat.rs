@@ -8190,3 +8190,24 @@ pub fn glasswit_sector0() -> Option<alloc::vec::Vec<u8>> {
     read_sector(fs.source(), 0, &mut b).ok()?;
     Some(b.to_vec())
 }
+
+impl FatFs {
+    /// NATIVEFILE: the file at this slot, whose chain starts at `first`, ends at `len` bytes: more than none, fewer than it has. The
+    /// entry goes to the disk first, then the chain is ended and what follows is freed: a power cut between leaves a chain
+    /// longer than its file, or lost clusters. The caller holds the volume lock.
+    pub fn cut_located(&self, dir_lba: u64, dir_off: usize, first: u32, len: u32) -> Result<(), FatError> {
+        let chain = self.chain_clusters(first)?;
+        let keep = (len as usize).div_ceil(self.sec_per_clus as usize * SECTOR_SIZE);
+        if keep == 0 || keep > chain.len() {
+            return Err(FatError::BadChain);
+        }
+        replace::publish_dirent_if(self, first, dir_lba, dir_off, first, len)?;
+        settle_dirent(self.source)?; // the internal card holds an entry back
+        replace::seq_moved();
+        if keep < chain.len() {
+            self.set_fat_entry(chain[keep - 1], 0x0FFF_FFFF)?;
+            self.free_chain(chain[keep])?;
+        }
+        Ok(())
+    }
+}
