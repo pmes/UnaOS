@@ -21,6 +21,7 @@ use super::{InstallError, InstallTarget};
 use crate::drivers::block;
 use crate::fs::readback::Sent;
 use crate::fs::unafs as kunafs;
+use ::unafs::VolumeKey;
 use ::unafs::adapter::{BlockAdapter, PartitionSpan, SectorDevice, SectorError};
 use amber_core::ClonePlan;
 use alloc::format;
@@ -218,12 +219,27 @@ pub fn format_target<T: InstallTarget>(t: &mut T, first_lba: u64, mib: u64) -> R
     ::unafs::UnaFS::format(adapter, mib).map(|fs| fs.superblock().block_count).map_err(|_| "UnaFS::format failed")
 }
 
+/// The volume at `first_lba` (`blocks` 4 KiB blocks) on the target, opened; the copy of a keyed root with that root's key
+/// (KEYCOPY, SR11117). A copy that is keyed where the root is not, or the other way about, is not a copy.
+fn open<'a, T: InstallTarget>(t: &'a mut T, first_lba: u64, blocks: u64, key: Option<&VolumeKey>, said: &'a mut dyn FnMut(u64)) -> Result<::unafs::UnaFS<BlockAdapter<TargetSectors<'a, T>>>, &'static str> {
+    use ::unafs::fs::FileSystemError::KeyRequired;
+    let span = PartitionSpan { base_lba: first_lba, block_count: blocks };
+    let adapter = BlockAdapter::for_partition(TargetSectors { t, said, read: 0 }, &span);
+    let fs = match key {
+        Some(k) => ::unafs::UnaFS::mount_with_key(adapter, k),
+        None => ::unafs::UnaFS::mount(adapter),
+    }
+    .map_err(|e| if matches!(e, KeyRequired) { "the volume is keyed, and the system does not hold its key" } else { "the volume did not mount" })?;
+    if fs.key_slot().is_some() != key.is_some() {
+        return Err("the system's volume is keyed and the copy is not");
+    }
+    Ok(fs)
+}
+
 /// Mount the copy at `first_lba` (`block_count` 4 KiB blocks) on the target and run `fsck(false)`.
 /// `Ok(true)` = clean. The mount is the target's own (another disk than the live mount's), dropped here.
-pub fn fsck_target<T: InstallTarget>(t: &mut T, first_lba: u64, block_count: u64, said: &mut dyn FnMut(u64)) -> Result<bool, &'static str> {
-    let span = PartitionSpan { base_lba: first_lba, block_count };
-    let adapter = BlockAdapter::for_partition(TargetSectors { t, said, read: 0 }, &span);
-    let mut fs = ::unafs::UnaFS::mount(adapter).map_err(|e| if matches!(e, ::unafs::fs::FileSystemError::KeyRequired) { "the volume is keyed: it opens only with its key, which the install does not carry" } else { "the copy did not mount" })?; // KEYBOOT (B688): a keyed copy says so
+pub fn fsck_target<T: InstallTarget>(t: &mut T, first_lba: u64, block_count: u64, key: Option<&VolumeKey>, said: &mut dyn FnMut(u64)) -> Result<bool, &'static str> {
+    let mut fs = open(t, first_lba, block_count, key, said)?;
     let r = fs.fsck(false).map_err(|_| "fsck errored")?;
     Ok(r.is_clean())
 }
@@ -232,10 +248,8 @@ pub fn fsck_target<T: InstallTarget>(t: &mut T, first_lba: u64, block_count: u64
 /// span of `span_blocks` 4 KiB blocks — to `want` blocks (never below its current size: a volume
 /// already that large is left as it is), through the unafs crate's own `UnaFS::grow` (the function
 /// `tools/unafs grow` calls), then `fsck(false)` the result. Returns `(from, to, clean)`.
-pub fn grow_target<T: InstallTarget>(t: &mut T, first_lba: u64, span_blocks: u64, want: u64, said: &mut dyn FnMut(u64)) -> Result<(u64, u64, bool), &'static str> {
-    let span = PartitionSpan { base_lba: first_lba, block_count: span_blocks };
-    let adapter = BlockAdapter::for_partition(TargetSectors { t, said, read: 0 }, &span);
-    let mut fs = ::unafs::UnaFS::mount(adapter).map_err(|e| if matches!(e, ::unafs::fs::FileSystemError::KeyRequired) { "the volume is keyed: it opens only with its key, which the install does not carry" } else { "the volume did not mount" })?; // KEYBOOT (B688): a keyed copy says so
+pub fn grow_target<T: InstallTarget>(t: &mut T, first_lba: u64, span_blocks: u64, want: u64, key: Option<&VolumeKey>, said: &mut dyn FnMut(u64)) -> Result<(u64, u64, bool), &'static str> {
+    let mut fs = open(t, first_lba, span_blocks, key, said)?;
     let from = fs.superblock().block_count;
     let r = fs.grow(want.max(from)).map_err(|_| "the grow was refused")?;
     let clean = fs.fsck(false).map(|rep| rep.is_clean()).unwrap_or(false);

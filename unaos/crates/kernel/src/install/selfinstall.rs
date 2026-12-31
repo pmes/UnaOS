@@ -284,7 +284,9 @@ fn foreseen(tree: &super::clone::SnapTree, plan: &amber_core::Plan) -> Result<()
     super::clone::check(tree, esp).map_err(|e| alloc::format!("cannot be copied: {}", e))?;
     #[cfg(feature = "unafs")]
     if let Some(s) = super::unafsmirror::source().filter(|s| !s.is_ahci()) {
-        if crate::fs::unafs::root_unlocked() || crate::fs::unafs::root_locked() {
+        // KEYCOPY (SR11117): the copy of a keyed volume is opened with the key the system holds.
+        let keyed = crate::fs::unafs::with_unafs_read(|fs| fs.key_slot().is_some()).map_err(|_| String::from("cannot be copied: the system volume could not be read"))?;
+        if keyed && crate::fs::unafs::root_key(s.handle).is_none() {
             return Err(String::from("cannot be copied: the system volume opens only with its key"));
         }
         if plan.part(PartKind::UnaFS).and_then(|d| amber_core::ClonePlan::into_part(s.span.base_lba, s.sectors(), d)).is_none() {
@@ -860,7 +862,7 @@ fn write_ssd_inner(out: &mut dyn FnMut(&str), force: bool, _confirm: Option<&str
     let read = alloc::format!("read back {} of {} MB", thousands(amber_core::sectors_mib(disk.system.0)), thousands(amber_core::sectors_mib(disk.system.1)));
     stage("unafs", &alloc::format!("{}, {}", if unafs_ok { "ok" } else { "fail" }, read));
     stage("fsck", fsck_tag);
-    #[cfg(feature = "unafs")] let unafs_ok = if unafs_ok && fsck_tag == "ok" { drop(tree); let (what, ok) = grow_unafs(&mut disk, &plan, &flush, out); stage("grow", &what); ok } else { stage("grow", "skip (the volume did not fsck clean)"); unafs_ok }; // UNAFSGROW (B347) M2: the volume grows to p2 (the snapshot buffer is freed first: the grown map needs the heap)
+    #[cfg(feature = "unafs")] let unafs_ok = if unafs_ok && fsck_tag == "ok" { drop(tree); let (what, ok) = grow_unafs(&mut disk, &plan, unafs_src, &flush, out); stage("grow", &what); ok } else { stage("grow", "skip (the volume did not fsck clean)"); unafs_ok }; // UNAFSGROW (B347) M2: the volume grows to p2 (the snapshot buffer is freed first: the grown map needs the heap)
     let ms = crate::arch::ticks().wrapping_sub(t0);
     let whole = w.files > 0 && w.verified == w.files && unafs_ok && disk.whole();
     let (same, same_said) = disk.same(&w);
@@ -1050,7 +1052,7 @@ pub fn readback_leg() {
     // The volume's own writes: made, then grown.
     let (mut d, mut sent) = (ram(), Sent::new(FIRST, 1));
     let made = format_target(&mut Noting(&mut d, &mut sent), FIRST, 16) == Ok(16 * 256);
-    let grown = matches!(super::unafsmirror::grow_target(&mut Noting(&mut d, &mut sent), FIRST, 24 * 256, 24 * 256, &mut |_| {}), Ok((_, 6144, true)));
+    let grown = matches!(super::unafsmirror::grow_target(&mut Noting(&mut d, &mut sent), FIRST, 24 * 256, 24 * 256, None, &mut |_| {}), Ok((_, 6144, true)));
     let volume = made && grown && check(&d, &sent).is_ok();
     flip(&mut d, FIRST + 3); // block 0, which the grow wrote again
     let volume_flipped = check(&d, &sent) == Err(Wrong { first: FIRST + 3, last: FIRST + 3, how: "differs" });
@@ -1059,6 +1061,53 @@ pub fn readback_leg() {
     serial_println!(
         ":: READBACK: same={} flipped={}/6 stale={} again={} part={} volume={} volume_flipped={} -> {} ::",
         w(same, "ok"), flipped, w(stale, "named"), w(again, "ok"), w(part, "refused"), w(volume, "ok"), w(volume_flipped, "named"), if pass { "PASS" } else { "FAIL" }
+    );
+}
+
+/// KEYCOPY (SR11117): a keyed volume copied sector by sector, checked and grown with the key the system holds, on disks in memory.
+/// Without the key nothing opens it; after the grow the password and the recovery words give the same key as before.
+/// `:: KEYCOPY: locked=refused checked=ok grown=ok slot=same password=opens words=open wrong=refused unkeyed_copy=refused -> PASS ::`
+#[cfg(all(feature = "ahciroot", feature = "unafs", feature = "witness"))]
+pub fn keycopy_leg() {
+    use super::unafsmirror::{format_target, fsck_target, grow_target};
+    use ::unafs::{KdfParams, KeySlot, Unlock};
+    const FIRST: u64 = 2048;
+    const BLOCKS: u64 = 16 * 256;
+    let ram = || RamDisk { at: alloc::collections::BTreeMap::new(), first: FIRST, head_last: false, size: 1 << 20, left: u64::MAX, dies: false };
+    let sealed = KeySlot::seal(b"keycopy-pw", KdfParams { m_kib: 19 * 1024, t: 2, p: 1 }, &mut |b: &mut [u8]| {
+        let _ = crate::rand::drbg_fill(b);
+    });
+    let mut d = ram();
+    let (Ok((slot, words)), Ok(_)) = (sealed, format_target(&mut d, FIRST, 16)) else {
+        serial_println!(":: KEYCOPY: -> FAIL (no keyed volume could be made) ::");
+        return;
+    };
+    let Ok(key) = slot.unwrap(&Unlock::Password(b"keycopy-pw")) else {
+        serial_println!(":: KEYCOPY: -> FAIL (the slot does not open) ::");
+        return;
+    };
+    let mut quiet = |_: u64| {};
+    let unkeyed = fsck_target(&mut d, FIRST, BLOCKS, Some(&key), &mut quiet).is_err();
+    let mut head = alloc::vec![0u8; 4096];
+    let _ = d.read_sectors(FIRST, &mut head);
+    slot.encode_into(&mut head);
+    let _ = d.write_sectors(FIRST, &head);
+    let mut copy = ram();
+    copy.at = d.at.clone();
+    let locked = fsck_target(&mut copy, FIRST, BLOCKS, None, &mut quiet).is_err() && grow_target(&mut copy, FIRST, 24 * 256, 24 * 256, None, &mut quiet).is_err();
+    let checked = fsck_target(&mut copy, FIRST, BLOCKS, Some(&key), &mut quiet) == Ok(true);
+    let grown = grow_target(&mut copy, FIRST, 24 * 256, 24 * 256, Some(&key), &mut quiet) == Ok((BLOCKS, 24 * 256, true)) && fsck_target(&mut copy, FIRST, 24 * 256, Some(&key), &mut quiet) == Ok(true);
+    let mut after = alloc::vec![0u8; 4096];
+    let _ = copy.read_sectors(FIRST, &mut after);
+    let same = head[super::SECTOR..2 * super::SECTOR] == after[super::SECTOR..2 * super::SECTOR];
+    let now = KeySlot::parse(&after).ok().flatten();
+    let opens = |u: &Unlock<'_>| now.as_ref().and_then(|s| s.unwrap(u).ok()).is_some_and(|k| k.bytes() == key.bytes());
+    let (pw, rc, wrong) = (opens(&Unlock::Password(b"keycopy-pw")), opens(&Unlock::Recovery(words.as_str())), !opens(&Unlock::Password(b"keycopy-pX")));
+    let pass = locked && checked && grown && same && pw && rc && wrong && unkeyed;
+    let w = |b: bool, yes: &'static str| if b { yes } else { "FAIL" };
+    serial_println!(
+        ":: KEYCOPY: locked={} checked={} grown={} slot={} password={} words={} wrong={} unkeyed_copy={} -> {} ::",
+        w(locked, "refused"), w(checked, "ok"), w(grown, "ok"), w(same, "same"), w(pw, "opens"), w(rc, "open"), w(wrong, "refused"), w(unkeyed, "refused"), if pass { "PASS" } else { "FAIL" }
     );
 }
 
@@ -1261,6 +1310,8 @@ pub fn selftest() {
     bootlast_leg();
     #[cfg(all(feature = "ahciroot", feature = "unafs", feature = "witness"))]
     readback_leg();
+    #[cfg(all(feature = "ahciroot", feature = "unafs", feature = "witness"))]
+    keycopy_leg();
     #[cfg(all(feature = "ahci-write", feature = "witness"))]
     longnames_leg();
     #[cfg(all(feature = "ahciroot", feature = "witness"))]
@@ -1415,7 +1466,7 @@ fn mirror_unafs(
     disk.system.0 = n;
     drop(sent);
     begins(out, "Checking the copy.");
-    match super::unafsmirror::fsck_target(disk, dst.first, s.span.block_count, &mut Progress::new(out).checked()) {
+    match super::unafsmirror::fsck_target(disk, dst.first, s.span.block_count, crate::fs::unafs::root_key(s.handle).as_ref(), &mut Progress::new(out).checked()) {
         Ok(true) => (cloned, "ok", true),
         Ok(false) => {
             serial_println!("[install] unafs fsck of the copy: NOT clean");
@@ -1498,7 +1549,7 @@ fn fresh_unafs(disk: &mut AhciDisk, plan: &amber_core::Plan, flush: &dyn Fn() ->
         return (0, "skip", false);
     };
     disk.system = (n, n); // an empty volume: what was written of it
-    match super::unafsmirror::fsck_target(disk, dst.first, blocks, &mut Progress::new(out).checked()) {
+    match super::unafsmirror::fsck_target(disk, dst.first, blocks, None, &mut Progress::new(out).checked()) {
         Ok(true) => (0, "ok", true),
         Ok(false) => (0, "fail", false),
         Err(why) => {
@@ -1600,12 +1651,12 @@ pub fn grow_target_blocks(p2_sectors: u64) -> u64 {
 /// [`grow_target_blocks`] through the held grant and fsck it again. Returns the stage text and whether
 /// the volume is still trustworthy (a refused grow writes nothing and keeps the old size: still `true`).
 #[cfg(all(feature = "unafs", feature = "ahci-write"))]
-fn grow_unafs(disk: &mut AhciDisk, plan: &amber_core::Plan, flush: &dyn Fn() -> bool, out: &mut dyn FnMut(&str)) -> (String, bool) {
+fn grow_unafs(disk: &mut AhciDisk, plan: &amber_core::Plan, src: Option<super::unafsmirror::Source>, flush: &dyn Fn() -> bool, out: &mut dyn FnMut(&str)) -> (String, bool) {
     let Some(dst) = plan.part(amber_core::PartKind::UnaFS) else { return (String::from("skip (no UnaFS partition)"), true) };
     let want = grow_target_blocks(dst.sectors());
     begins(out, "Giving the system the whole partition, and checking it again.");
     let mut sent = crate::fs::readback::Sent::new(dst.first, 1);
-    let grown = super::unafsmirror::grow_target(&mut super::unafsmirror::Noting(disk, &mut sent), dst.first, dst.sectors() / 8, want, &mut Progress::new(out).checked());
+    let grown = super::unafsmirror::grow_target(&mut super::unafsmirror::Noting(disk, &mut sent), dst.first, dst.sectors() / 8, want, src.and_then(|s| crate::fs::unafs::root_key(s.handle)).as_ref(), &mut Progress::new(out).checked());
     if disk.kept(&sent, flush, &mut |_| {}).is_none() {
         return (String::from("fail (the disk does not hold what was written)"), false);
     }
@@ -2075,7 +2126,7 @@ pub fn write_beside(out: &mut dyn FnMut(&str), typed: &str, want: Option<&str>) 
     let (cloned_mib, fsck_tag, unafs_ok) = if unafs_src.is_some() { mirror_unafs(&mut disk, &bp.plan, unafs_src, &flush, out) } else { fresh_unafs(&mut disk, &bp.plan, &flush, out) };
     drop(tree);
     let unafs_ok = if unafs_ok && fsck_tag == "ok" {
-        let (what, ok) = grow_unafs(&mut disk, &bp.plan, &flush, out);
+        let (what, ok) = grow_unafs(&mut disk, &bp.plan, unafs_src, &flush, out);
         serial_println!("[install] beside grow {}", what);
         ok
     } else {

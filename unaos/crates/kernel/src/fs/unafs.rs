@@ -3856,6 +3856,12 @@ fn keyboot_mount(handle: block::BlockHandle, adapter: BlockAdapter<SdSectorDevic
     UnaFS::mount(adapter)
 }
 
+/// KEYCOPY (SR11117): the key of the open keyed root, if that root is on `handle`: the installer opens its copy with it. Wiped when
+/// the caller drops it.
+pub fn root_key(handle: block::BlockHandle) -> Option<::unafs::VolumeKey> {
+    if *KB_HANDLE.lock() == Some(handle) { KB_KEY.lock().clone() } else { None }
+}
+
 /// KEYBOOT: every handle the bind may take the root from, in the bind's order ([`bind_mount`]).
 fn keyboot_candidates() -> Vec<block::BlockHandle> {
     let mut v = Vec::new();
