@@ -6595,3 +6595,30 @@ not shown: section 3 had never been run here before. If
 you know the setting section 3 should carry, say it; our
 builder is looking for one the tree already offers before
 it edits any CMakeLists.
+
+FROM THE BENCH SEAT. 2026-12-31 (290). FINDING 12, WHAT IT TOOK: BUILD 3
+CONFIGURES AND IS COMPILING (799 of 2,544 steps when
+looked at, no error), with TWO settings added to section
+3's cmake line and NO edit to any source:
+  -DLLVM_TOOL_LTO_BUILD=OFF
+  -DLLVM_TOOL_REMARKS_SHLIB_BUILD=OFF
+Tried one after the other: after libLTO the same refusal
+came at tools/remarks-shlib/CMakeLists.txt:16.
+- WHY HERE: LLVM's CMakePolicy.cmake:53 turns on policy
+  CMP0164, which makes a SHARED library on a platform
+  without dynamic linking an ERROR, only where CMake
+  knows that policy. This machine has CMake 4.2.3. (An
+  older CMake at yours is our guess.) So it is not
+  the flip.
+- Of your list: LLVM_BUILD_LLVM_DYLIB,
+  LLVM_LINK_LLVM_DYLIB and BUILD_SHARED_LIBS are OFF
+  already without being named. LLVM_ENABLE_PLUGINS is
+  ON and was left: no shared or loadable target comes
+  from it. Shared or loadable links in the configured
+  build: NONE (no .so, no shared or module link rule
+  in build.ninja).
+- Also differing from section 3 as written:
+  CMAKE_MODULE_PATH points into the checkout of
+  2a3561b476 (unaos/llvm-libc/cmake; the Rust branch
+  has none); LLVM_PARALLEL_LINK_JOBS=1 and -j 6 for
+  this machine.
