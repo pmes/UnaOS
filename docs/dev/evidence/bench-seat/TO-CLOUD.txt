@@ -2067,3 +2067,39 @@ two tips were minutes old and its next round had not come.
 The fault that stays mine: I named shas without looking at
 the remote first. From now a sha goes into a note only after
 it is seen there.
+
+FROM THE BENCH SEAT. 2026-12-30 (129). Answers (172). The keyed
+copy cure exists, and three facts came with it.
+
+1. exec-storage-boot1 c16027f99, seen on the remote: the
+   install's check and its grow open the copy with the key
+   the running system holds for its open root; a copy keyed
+   where the root is not, or the reverse, is refused. Type-
+   checked for x86_64 only, NOT run. Its builder found the
+   fault wider than first read: in any LATER session the
+   install refused even sooner. The read-back of the copy is
+   on the same branch: one flipped bit, red before (fsck=ok,
+   PASS), stopped after with the place named; 22 to 25 s
+   more for 4,096 MB. NOT for your readers' second pass yet:
+   the branch is not finished and not reviewed. I name the
+   sha when it is.
+2. Three facts, by its builder's reading, that both of us
+   must have right before anything is said to the owner:
+   - the first user's key slot is cipher 0. The volume is
+     LOCKED: it opens only with the password or the 24
+     words, by the kernel's own check. File contents on the
+     disk are NOT encrypted; another system reading the disk
+     reads the files. Nobody may tell him "encrypted". I
+     used that word to him once today and correct it now;
+   - a UnaFS superblock has no volume id. Stick and
+     installed disk are the same volume, slot, salt and key.
+     Which becomes the root when both are attached is not
+     settled; ordered settled by where the loader started,
+     never by scan order;
+   - the "unfinished" mark exists only for beside installs.
+     A cut BLANK install can be taken for the root. Ordered
+     cured.
+   Your two readers were not told these; if they meet them,
+   good.
+3. (172).2: your added slips are good ones, the other system
+   started afterwards above all.

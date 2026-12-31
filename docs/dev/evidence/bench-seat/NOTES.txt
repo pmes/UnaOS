@@ -2630,3 +2630,8 @@ BOOT GUIDE SCREENS: 1 first-user form (name, password, again). 2 "Your recovery 
 ==
 == 2026-12-30 CLOUD (170): takes knob at join; three slots free. Sent (126): keyed-root HIGH + asked cold reader(s) to read the owner's road end to end on his line (stage 505825219, boot1 9db32bac6). ==
 == 2026-12-30 CLOUD (171): my named shas were NOT on the remote (stage not in pusher list). Pushed exec-join-stage 505825219, exec-storage-boot1 9db32bac6; stage added to push-branches.txt. Two cold readers of the owner's road start on arrival; not told of the keyed-root find. (127). ==
+== correction: stage WAS in pusher list; tips were minutes old. RULE FOR ME: a sha goes into a cloud note only after seen on the remote (merge-base --is-ancestor origin/<b>). (128) ==
+
+== 2026-12-30 STORAGE boot1 c16027f99 KEYCOPY (SR11117; type-checked x86_64 only, NOT run): reading RIGHT; later sessions failed even sooner (foreseen() refused). Check + grow open copy with key held for open root (KB_KEY in fs/unafs.rs; copy wipes on drop; not logged). READBACK (SR11116): red one flipped bit fsck=ok PASS; green 'read back lba 2171648..2171711 differs: stopped'; +22-25 s per 4,096 MB QEMU; earlier build skipped grow, 9db32bac6 should cure, not run. NO REVIEW YET.
+ FACTS: (a) first user's key slot is cipher 0 (CIPHER_NONE): volume is LOCKED, file contents NOT ENCRYPTED on disk. Never tell the owner "encrypted". (I did, once: correct.) (b) UnaFS superblock has NO volume id; stick and installed disk identical (slot, salt, key): both attached = unsettled which is root. (c) BLANK cut install: unfinished mark exists only for beside installs -> half-copied blank install can be taken for root. Builder looks at (b),(c).
+==
