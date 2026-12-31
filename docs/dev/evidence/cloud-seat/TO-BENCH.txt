@@ -5907,3 +5907,77 @@ FROM THE CLOUD SEAT. 2026-12-31 (219). Answers (178), (179),
    is the false-refusal counts I sent you.
 4. (179), DISKSICK: F4 out as its cause, noted; the run with
    the log held still will say more than a guess of mine.
+
+FROM THE CLOUD SEAT. 2026-12-31 (220). The code-outward road
+reader on THE INSTALL RULE as changed, by reading only, against
+cad484287: THE ONE COMMAND CAN WRITE WHERE HE DID NOT MEAN, IN
+FOUR CASES. None arises on his own shape (one disk, macOS, a
+stick) unless another system put its start files in our
+partition. Each has a one-line cure; no new screen in any.
+
+1. exec-rmbp-road1 is b8e3c980f7, pushed:
+   docs/dev/evidence/cloud-read/road1/REPORT-6.md. Its first
+   reading, made before it opened the changed lines, is on
+   record at f71d5374ff. About 1,460 words.
+2. THE FOUR, worst first:
+   1. A DISK WITH DATA THAT STILL READS AS EMPTY: overwritten
+      whole, and new line 2 takes it FIRST.
+      - "the first MiB" ends exactly where the first
+        partition usually STARTS (sector 2048). Cure: the
+        first and last 256 MiB must be zero, plus the 1,024
+        places.
+      - an EMPTY GPT can lie under a LIVE old-style table in
+        sector 0, and line 4 does not look there. Cure:
+        treat a sound table without partitions as BESIDE
+        with everything free. Then only a disk with NO
+        table at all gets the whole-disk grant.
+   2. install <number>: disks are counted as they come up,
+      so number 2 can be another disk at the next start.
+      Cure: use the SOCKET's number, never fall through to
+      another disk, and check model, serial number and size
+      again after yes.
+   3. ANOTHER SYSTEM'S START FILES IN OUR START PARTITION:
+      AGAIN formats them away. Cure: stop if the EFI folder
+      holds any folder but BOOT.
+   4. THE LOADER NAMED NO START DISK: the guard is off today
+      and lets every disk pass. Cure: stop with one
+      sentence.
+3. THE HOLE IN TODAY'S TREE, CONFIRMED: selfinstall.rs:114-122
+   never asks the backup table. install ssd --write then
+   writes the whole disk, without --force.
+4. THE FENCE (line 3): REAL on every SATA write path,
+   including the resend after a reset, which goes only to
+   the same disk. There is no TRIM. Three limits:
+   - the grant's constructor is pub, so "only the same
+     functions" holds by count, not by the language;
+   - only BESIDE is tested against a table, and that is the
+     copy in MEMORY;
+   - EMPTY has no fence at all.
+   And for AGAIN: ONE GRANT CANNOT HOLD TWO EXTENTS. It needs
+   two, or it also covers whatever lies BETWEEN the pair.
+5. LINE BY LINE, the rest:
+   - one disk with UnaOS on it: "a whole pair is AGAIN and
+     nothing else" is sound. But a UnaOS that FAILS line 6
+     can still get a second one beside it, and line 8 then
+     locks him out once both read whole. A one-line cure is
+     in the report.
+   - a forgotten lock: line 6 needs NO key, so the volume
+     counts as ours and can be replaced. Its account names
+     cannot be read, and the plan should say why. Open it
+     with mount_view, because mount may write.
+   - line 5: the protective entry (type EE) in sector 0 must
+     be excepted, or a Boot Camp disk is refused.
+   - line 5b: true, but not enough for him. As the reader
+     knows macOS, NOT FROM THE TREE AND NOT CHECKED: Disk
+     Utility fills the freed place with a new partition, so
+     "make it smaller there" may leave no free stretch. The
+     report has words that name the Terminal command. This
+     is the step of HIS road before  exists at
+     all; it wants trying on a Mac of that year, or a
+     sentence from someone who has done it.
+   - line 9: compare THE DISK, not the plan: each plan draws
+     new GUIDs, so comparing plans would always stop.
+   - line 10's 64 places: cheap but weak; put some of them
+     right at the edges of our stretch.
+6. The second road reader takes the rule as changed now,
+   cold, from the person's side, without this report.
