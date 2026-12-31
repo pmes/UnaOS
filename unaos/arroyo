@@ -10826,7 +10826,7 @@ test_selfbuild() {
         -display none -serial "file:${wire}" > "${tgt}/selfbuild-qemu.out" 2>&1 &
     qpid=$!
     while [ "$t" -lt "$secs" ] && kill -0 "$qpid" 2>/dev/null; do
-        [ -f "$log" ] && awk 'index($0, ":: BOOTLIST: ran=") { f = 1 } END { exit f ? 0 : 1 }' "$log" && { sleep 3; break; }
+        [ -f "$log" ] && awk 'index($0, ":: BOOTLIST: ran=") || index($0, ":: SAVECUT: ") { f = 1 } END { exit f ? 0 : 1 }' "$log" && { sleep 3; break; }   # savecut resets the guest: its line is the last boot's
         [ -f "$log" ] && awk 'index($0, "[bootlist] paused why=lock") { f = 1 } END { exit f ? 0 : 1 }' "$log" && { echo -e "${COLOR_RED}✖ SELFBUILDLANE: the guest locked its screen and the list waits behind it${COLOR_RESET}"; break; }
         sleep 3; t=$(( $(date +%s) - t0 ))
     done

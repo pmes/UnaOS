@@ -1,0 +1,2 @@
+# The red of SR11074: the old way, a list that must fail. `UNAOS_SELFBUILD_LIST=selfbuild-savered ./arroyo test-selfbuild 300`.
+savequeueold @240

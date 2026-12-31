@@ -563,6 +563,8 @@ fn service_pass() {
         let _ = decisions_flush();
     }
     #[cfg(all(feature = "witness", feature = "tests-at-boot"))] latefix::arm();
+    #[cfg(all(feature = "witness", feature = "wc", feature = "unafs", feature = "tests-at-boot", target_arch = "x86_64"))]
+    queuewit::after_cut();
     reread_pass(); // READSIDE10 (SR10256): the paced re-read, the kept changes, the notice (file tail)
     let now = crate::arch::ms();
     if now.saturating_sub(WATCH_MS.load(Ordering::Relaxed)) >= WATCH_EVERY_MS {
@@ -3874,6 +3876,12 @@ fn defer_masked() -> bool {
 pub fn register_tests() {
     crate::tests::register("prefs", selftest);
     crate::tests::register("prefscap", prefscap_selftest);
+    #[cfg(all(feature = "witness", feature = "wc", feature = "unafs", feature = "tests-at-boot", target_arch = "x86_64"))]
+    {
+        crate::tests::register("savequeue", queuewit::now);
+        crate::tests::register("savequeueold", queuewit::old);
+        crate::tests::register("savecut", queuewit::cut);
+    }
 }
 
 /// The fixtures that need a volume: `tests prefsbusy` here, and the Trash's own.
@@ -3914,6 +3922,10 @@ pub fn put_back_int(k: &str, was: Option<i64>) {
         None => unset(NS, k).is_ok(),
     };
 }
+
+#[cfg(all(feature = "witness", feature = "wc", feature = "unafs", feature = "tests-at-boot", target_arch = "x86_64"))]
+#[path = "prefs_queuewit.rs"]
+pub(crate) mod queuewit;
 
 /// `tests saveturn` (LEDGER SR11073), the store's half: the way it was, the watch's run, and whether a save has its turn now.
 #[cfg(target_arch = "x86_64")]

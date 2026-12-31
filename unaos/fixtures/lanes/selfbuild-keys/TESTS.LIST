@@ -17,6 +17,7 @@ ticketwait @60
 ticketrace @60
 quarrybusy @60
 saveturn @120
+savequeue @180
 indexbuild @120
 listbusy @60
 writeyield @120

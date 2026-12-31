@@ -486,6 +486,15 @@ mod later {
             q.retain(|e| e.dir != dir);
             q.push(Owed { by, dir, view, seq: SEQ.fetch_add(1, Ordering::Relaxed) + 1, failed: 0 });
         }
+        #[cfg(all(feature = "witness", target_arch = "x86_64"))]
+        if crate::prefs::saveturn::OLD.load(Ordering::Relaxed) {
+            // `tests savequeueold`: one try, on the caller, and gone.
+            let e = OWED.lock().pop();
+            if let Some(Owed { by, dir, view: Some(v), .. }) = e {
+                let _ = save(&by, &dir, &v);
+            }
+            return;
+        }
         start();
     }
 
@@ -597,10 +606,6 @@ mod later {
         None
     }
 
-    #[cfg(feature = "witness")]
-    pub(super) fn left() -> (usize, u32) {
-        (OWED.lock().len(), LOST.load(Ordering::Relaxed))
-    }
 }
 
 /// The window's life as the service pass sees it: a new window publishes the `View` menu and gets its folder's
@@ -714,6 +719,30 @@ fn reset() {
     super::attrcols::ATTRS.lock().dir.clear();
     livedir::again(|m| m.settle());
     repaint();
+}
+
+/// `tests savequeue` (SR11074): a view of a folder of its own, changed by the task that draws while the disk is held.
+#[cfg(all(feature = "witness", feature = "wc", feature = "unafs", feature = "tests-at-boot", target_arch = "x86_64"))]
+pub(crate) fn savequeue_leg(hold: impl Fn() -> bool, drawing: impl Fn(&mut dyn FnMut()) -> u64, free: impl Fn() -> bool) -> Option<(u64, bool)> {
+    let a = Actor::upkeep();
+    let dir = "/savequeue";
+    let _ = a.create(dir, crate::fs::vfs::NodeKind::Dir);
+    let mut want = default_view();
+    want.mode = String::from("icons");
+    want.widths.size = 11;
+    let r = (a.stat(dir).is_ok() && hold()).then(|| {
+        let mut v = Some(want.clone());
+        let ms = drawing(&mut || later::put(String::from(dir), v.take()));
+        let _ = free();
+        let t0 = crate::arch::ms();
+        let there = || matches!(a.get_attr(dir, MODE), Ok(AttrValue::Str(s)) if s == "icons");
+        while !there() && crate::arch::ms().saturating_sub(t0) < 8_000 {
+            crate::arch::sched::sleep_ms(20);
+        }
+        (ms, there())
+    });
+    let _ = a.remove_dir(dir);
+    r
 }
 
 // ── `tests folderview` ──────────────────────────────────────────────────────────────────────────
