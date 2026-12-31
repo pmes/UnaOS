@@ -701,7 +701,11 @@ impl VDec {
                         r
                     }
                 };
-                r.and_then(|()| dec.take_lost().map_or(Ok(()), Err)).map_err(|e| refused(&e, e.refusal(), matches!(e, h264_core::Error::Unsupported(_))))?;
+                match r.and_then(|()| dec.take_lost().map_or(Ok(()), Err)) {
+                    // it cost a picture and not the film: the last one stands (SR10966)
+                    Err(h264_core::Error::Invalid(_) | h264_core::Error::Truncated) if dec.goes_on() => {}
+                    r => r.map_err(|e| refused(&e, e.refusal(), matches!(e, h264_core::Error::Unsupported(_))))?,
+                }
                 let Some(fr) = dec.next_frame() else { return Ok(None) };
                 let (w, h) = (fr.width as usize, fr.height as usize);
                 let (sw, sh) = fr.chroma.sub();
