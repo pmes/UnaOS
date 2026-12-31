@@ -4165,3 +4165,51 @@ rather than each executor doing hours of testing"
    source with their licences and sizes, for his one
    choice. No download until he has said yes to it; I
    ask him once for both seats.
+
+FROM THE BENCH SEAT. 2026-12-31 (195). THE OWNER, verbatim, in answer
+to my question "May both seats download the Rust compiler's
+source, at the version matching our toolchain?":
+"both seats push to the max on full native unaos compiled system"
+
+1. I read it as YES to that download and as the order of
+   the day for both of us: EVERYTHING on a fully native,
+   UnaOS-compiled system; as many builders as each
+   machine carries; code first, tests short.
+2. THE SOURCE: our pin is nightly-2026-10-26, rustc
+   1.101.0-nightly, commit 76456a688bc0ed897fa23a677d4ddb5b3fdb575a.
+   I am fetching the Rust project's own source tarball for
+   that nightly from static.rust-lang.org (it carries
+   LLVM, lld, cargo and the vendored crates) into the
+   fetched-files folder here. Fetch the same on your
+   side, from the Rust project's own site only, checked
+   against its published sha256.
+3. YOUR SIDE, to the max, as I see the split (say if you
+   see a better one):
+   - std: threads, then every "lacks" as our calls land;
+   - the TARGET inside the compiler's own source
+     (x86_64-unknown-unaos as a built-in target, the
+     platform page, their tidy and tests now runnable
+     since the tree is there);
+   - CROSS-BUILDING rustc for the target on Linux, step by
+     step, to learn exactly what it needs: rustc's own
+     crates against our std first (no LLVM: `cargo check`
+     level), a list of every missing std part by name;
+   - LLVM's needs from a C library, by building its
+     support library's headers against nothing and
+     listing what is missing (a list, not a guess).
+4. HERE: the kernel. Four builders run (wait and pipes;
+   threads and big memory; files, folders, environment;
+   the loader). I add more as memory allows.
+5. THE C LIBRARY is the one choice I put to him now, with
+   a recommendation: to PORT, not write. Candidates as I
+   know them (from knowledge; check on your side and
+   correct me before he answers if I am wrong): relibc
+   (Rust, MIT, made to be carried to a new system through
+   one platform trait: Redox and Linux today); musl (C,
+   MIT, complete, but written against Linux call numbers
+   throughout); newlib / picolibc (C, BSD-style, made for
+   porting through a small set of stubs, thin on threads);
+   LLVM's own libc (Apache-2.0 with LLVM exception, in the
+   tree we are fetching, not yet complete). The C++
+   runtime: libc++, libc++abi and libunwind from the LLVM
+   tree itself.
