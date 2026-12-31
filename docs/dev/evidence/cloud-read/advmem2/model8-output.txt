@@ -1,0 +1,29 @@
+A flush, as written                               (862, set())
+A read the generation before writing the word     (1127, {'freed page read in ring 3'})
+A record the generation read again AFTER the load (878, set())
+B two last threads exit, look then mark (as now)  (12, {'both gone, process never ended'})
+B look and mark in one hold                       (4, set())
+C one signal, two threads (as now)                (10, {'handler run twice for one signal'})
+C pending looked at again in the taking hold      (9, set())
+D two sweeps of one dead program (as now)         (25, {'given back twice'})
+D freed looked at again under the lock            (23, set())
+E wait of a woken render task, ms: n tasks of the build on that core; a) all in ring 3  b) one in a 57 ms call  c) one in a 72 ms call
+   n= 1    4   61   76
+   n= 2    8   65   80
+   n= 3   12   69   84
+   n= 5   20   77   92
+   n= 6   24   81   96
+   n= 8   32   89  104
+   n=16   64  121  136
+F choice of 72 ms, k other runnable tasks on its core, r table changes a second: ms per try, chance that a try stands
+   k=  0      72 ms  r=0.13: 0.991  r=1: 0.931  r=10: 0.487  r=100: 0.001
+   k=  5     432 ms  r=0.13: 0.945  r=1: 0.649  r=10: 0.013  r=100: 0.000
+   k= 50    3672 ms  r=0.13: 0.620  r=1: 0.025  r=10: 0.000  r=100: 0.000
+   k=200   14472 ms  r=0.13: 0.152  r=1: 0.000  r=10: 0.000  r=100: 0.000
+G munmap flushes if every call finds every other thread in ring 3; s (sender in all / targets in all / share of the 1-job 2657 s / of the 4-job 1340 s)
+   one flush 74 us, 2 cores:   160 /    22 /  6.0 % / 12.0 %
+   one flush 74 us, 4 cores:   173 /    65 /  6.5 % / 12.9 %
+   one flush 74 us, 6 cores:   186 /   108 /  7.0 % / 13.9 %
+   one flush  5 us, 2 cores:    11 /     4 /  0.4 % /  0.8 %
+   one flush  5 us, 4 cores:    13 /    13 /  0.5 % /  1.0 %
+   one flush  5 us, 6 cores:    15 /    22 /  0.6 % /  1.1 %

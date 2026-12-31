@@ -1,0 +1,120 @@
+# Every interleaving (sequentially consistent) of small step machines. No kernel code is run: these are the rules as written.
+import sys
+def explore(init, steps, bad):
+    seen={init}; todo=[init]; hits=set(); stuck=0
+    while todo:
+        s=todo.pop(); b=bad(s)
+        if b: hits.add(b); continue
+        nx=[n for f in steps for n in f(s)]
+        if not nx and not s[0]=='end': stuck+=1
+        for n in nx:
+            if n not in seen: seen.add(n); todo.append(n)
+    return len(seen),hits
+# --- A: section 5. One target core, one sender that unmaps page 0 then page 1.
+# state: tpc,word,seen,reg, tlb(2: 0 none,1 maps), tcalls | spc,round,gen,pte(2),freed(2),ipi,use
+def flush(order='write-read', record='before', send='word'):
+    I=('k',0,0,0,(0,0),0,'s0',0,0,(1,1),(0,0),0,0)
+    def T(s):
+        pc,w,se,reg,tlb,n,sp,r,g,pte,fr,ipi,bad=s; o=[]
+        def mk(**k):
+            d=dict(pc=pc,w=w,se=se,reg=reg,tlb=tlb,n=n,ipi=ipi,bad=bad); d.update(k)
+            return (d['pc'],d['w'],d['se'],d['reg'],d['tlb'],d['n'],sp,r,g,pte,fr,d['ipi'],d['bad'])
+        if pc=='k' and n<3: o.append(mk(pc='a',w=1) if order=='write-read' else mk(pc='a',reg=g))
+        elif pc=='a': o.append(mk(pc='b',reg=g) if order=='write-read' else mk(pc='b',w=1))
+        elif pc=='b': # flush if newer
+            if reg>se: o.append(mk(pc='c',tlb=(0,0)))
+            else: o.append(mk(pc='u'))
+        elif pc=='c': o.append(mk(pc='u',se=reg if record=='before' else g))
+        elif pc=='u': # ring 3
+            for p in (0,1):
+                if tlb[p]: 
+                    if fr[p]: o.append(mk(bad=1))
+                elif pte[p]:
+                    t=list(tlb); t[p]=1; o.append(mk(tlb=tuple(t)))
+            if ipi: o.append(mk(tlb=(0,0),se=g,ipi=0))
+            o.append(mk(pc='k',w=0,n=n+1))
+        return o
+    def S(s):
+        pc,w,se,reg,tlb,n,sp,r,g,pte,fr,ipi,bad=s
+        def mk(**k):
+            d=dict(sp=sp,r=r,g=g,pte=pte,fr=fr,ipi=ipi); d.update(k)
+            return (pc,w,se,reg,tlb,n,d['sp'],d['r'],d['g'],d['pte'],d['fr'],d['ipi'],bad)
+        if r>1: return []
+        z=lambda t:tuple(v if i!=r else 1-v for i,v in enumerate(t))
+        if sp=='s0': return [mk(sp='s1',pte=z(pte))]
+        if sp=='s1': return [mk(sp='s2',g=g+1)]
+        if sp=='s2': return [mk(sp='s3',ipi=1)] if w else [mk(sp='s4')]
+        if sp=='s3': return [mk(sp='s4',ipi=0)] if (se>=g or not w) else []
+        if sp=='s4': return [mk(sp='s0',fr=z(fr),r=r+1)]
+    return explore(I,[T,S],lambda s:'freed page read in ring 3' if s[12] else None)
+print('A flush, as written                              ',flush())
+print('A read the generation before writing the word    ',flush(order='read-write'))
+print('A record the generation read again AFTER the load',flush(record='after'))
+# --- B: two threads end at once (thread.rs on_exit): look for others; if none end the process; else set exited.
+def two(atomic):
+    I=('l','l',0,0,0) # pcs, exited0, exited1, ended
+    def th(i):
+        def f(s):
+            s=list(s); pc=s[i]; oth=s[3-i]
+            if pc=='l':
+                if atomic:
+                    s[i]='d'
+                    if oth: s[4]=1
+                    s[2+i]=1
+                else: s[i]='E' if oth else 'X'
+                return [tuple(s)]
+            if pc=='E': s[i]='d'; s[4]=1; s[2+i]=1; return [tuple(s)]
+            if pc=='X': s[i]='d'; s[2+i]=1; return [tuple(s)]
+            return []
+        return f
+    return explore(I,[th(0),th(1)],lambda s:'both gone, process never ended' if s[0]==s[1]=='d' and not s[4] else None)
+print('B two last threads exit, look then mark (as now) ',two(False)); print('B look and mark in one hold                      ',two(True))
+# --- C: one process-wide signal, two threads: deliverable() in one hold, taken in a second (signal.rs deliver)
+def sig(recheck):
+    I=('p','p',1,0)
+    def th(i):
+        def f(s):
+            s=list(s)
+            if s[i]=='p': s[i]='t' if s[2] else 'd'; return [tuple(s)]
+            if s[i]=='t':
+                s[i]='d'
+                if s[2] or not recheck: s[3]+=1
+                s[2]=0; return [tuple(s)]
+            return []
+        return f
+    return explore(I,[th(0),th(1)],lambda s:'handler run twice for one signal' if s[3]>1 else None)
+print('C one signal, two threads (as now)               ',sig(False)); print('C pending looked at again in the taking hold     ',sig(True))
+# --- D: two sweeps of one dead program (table.rs gc): freed? ; try_lock ; give back ; unlock
+def gc(recheck):
+    I=('f','f',0,0,0) # lock, freed, times given back
+    def th(i):
+        def f(s):
+            s=list(s); p=s[i]
+            if p=='f': s[i]='d' if s[3] else 't'
+            elif p=='t':
+                if s[2]: s[i]='d'
+                else: s[2]=1; s[i]='g'
+            elif p=='g':
+                if not(recheck and s[3]): s[3]=1; s[4]+=1
+                s[i]='u'
+            elif p=='u': s[2]=0; s[i]='d'
+            else: return []
+            return [tuple(s)]
+        return f
+    return explore(I,[th(0),th(1)],lambda s:'given back twice' if s[4]>1 else None)
+print('D two sweeps of one dead program (as now)        ',gc(False)); print('D freed looked at again under the lock           ',gc(True))
+# --- E: key wait on the render core: n runnable equal-priority tasks, quantum 4 ms, each may be in a masked call of m ms.
+print('E wait of a woken render task, ms: n tasks of the build on that core; a) all in ring 3  b) one in a 57 ms call  c) one in a 72 ms call')
+for n in (1,2,3,5,6,8,16): print('   n=%2d  %3d  %3d  %3d'%(n,4*n,4*(n-1)+57+4,4*(n-1)+72+4))
+# --- F: does the choice of section 6 come through? T = choosing time stretched by equal-priority sharing.
+import math
+print('F choice of 72 ms, k other runnable tasks on its core, r table changes a second: ms per try, chance that a try stands')
+for k in (0,5,50,200):
+    t=72*(k+1); print('   k=%3d  %6d ms '%(k,t),'  '.join('r=%g: %.3f'%(r,math.exp(-r*t/1000)) for r in (0.13,1,10,100)))
+# --- G: flush cost. 2,164,693 munmaps; c = cores the program's threads fill; sender waits 74 us (design's one figure) + 3 us a further target; each target loses 10 us.
+print('G munmap flushes if every call finds every other thread in ring 3; s (sender in all / targets in all / share of the 1-job 2657 s / of the 4-job 1340 s)')
+N=2164693
+for base in (74,5):
+    for c in (2,4,6):
+        k=c-1; snd=N*(base+(3 if base==74 else .5)*(k-1))/1e6; tg=N*k*(10 if base==74 else 2)/1e6
+        print('   one flush %2d us, %d cores: %5.0f / %5.0f / %4.1f %% / %4.1f %%'%(base,c,snd,tg,100*snd/2657,100*snd/1340))
