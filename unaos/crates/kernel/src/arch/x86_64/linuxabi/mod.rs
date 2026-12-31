@@ -474,8 +474,9 @@ fn run_inner(path: &str, argv: &[&str], deadline_ms: u64, interactive: bool, out
         }
         (img.full, img.plan)
     };
-    let envp = ["PATH=/apps:/", "HOME=/", "TERM=linux"];
-    let sp = match elf::build_stack(&mut asp, &plan, &full, argv, &envp) {
+    let strings = (elf::Strings::of(argv), elf::Strings::of(&["PATH=/apps:/", "HOME=/", "TERM=linux"]));
+    let built = if let (Some(argv), Some(envp)) = strings { elf::build_stack(&mut asp, &plan, &full, &argv, &envp) } else { Err(NO_ROOM) };
+    let sp = match built {
         Ok(s) => s,
         Err(e) => {
             ldso::forget(asp.pml4);

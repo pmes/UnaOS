@@ -580,7 +580,7 @@ impl AddrSpace {
         true
     }
 
-    /// Read a NUL-terminated string (≤ `max` bytes) from user memory.
+    /// Read a NUL-terminated string (≤ `max` bytes) from user memory. `None` also when the kernel heap has no place for it.
     pub fn read_cstr(&self, va: u64, max: usize) -> Option<Vec<u8>> {
         let mut v = Vec::new();
         let mut a = va;
@@ -591,6 +591,9 @@ impl AddrSpace {
             }
             if b[0] == 0 {
                 return Some(v);
+            }
+            if v.len() == v.capacity() {
+                v.try_reserve(1).ok()?;
             }
             v.push(b[0]);
             a += 1;

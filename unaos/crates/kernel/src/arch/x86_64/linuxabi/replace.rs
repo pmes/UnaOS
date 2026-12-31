@@ -9,7 +9,6 @@
 use super::{elf, proc, table::ProcInfo, sys, LinuxProc, BRK_BASE, CANON_MAX, MMAP_BASE};
 use alloc::string::String;
 use alloc::sync::Arc;
-use alloc::vec::Vec;
 use core::sync::atomic::Ordering;
 
 const EAGAIN: i64 = 11;
@@ -25,8 +24,8 @@ pub struct New {
     pub(super) asked: u64,
     pub(super) said: u64,
     pub(super) full: String,
-    pub(super) args: Vec<String>,
-    pub(super) envs: Vec<String>,
+    pub(super) args: elf::Strings,
+    pub(super) envs: elf::Strings,
     pub(super) pin: crate::fs::openobj::ObjRef,
     /// `None`: a program for the loader.
     pub(super) img: Option<super::exec::Image>,
@@ -104,9 +103,7 @@ fn replace(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64) -> i64 {
         Ok(x) => x,
         Err((full, why)) => return no_way_back(p, info, &full, &why, loader),
     };
-    let argv: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
-    let envp: Vec<&str> = envs.iter().map(|s| s.as_str()).collect();
-    let sp = match elf::build_stack(&mut p.asp, &plan, &full, &argv, &envp) {
+    let sp = match elf::build_stack(&mut p.asp, &plan, &full, &args, &envs) {
         Ok(s) => s,
         Err(e) => return no_way_back(p, info, &full, e, false),
     };

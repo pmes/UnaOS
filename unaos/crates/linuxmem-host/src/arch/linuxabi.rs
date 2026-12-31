@@ -35,6 +35,8 @@ pub fn holders_of(f: u64) -> u32 { cow::holders(f) }
 pub fn stored(a: &AddrSpace, va: u64) { a.mark_dirty(va) }
 /// Two moves in the books: space 63 takes the frame `f` and lets go of it.
 pub fn two_moves(f: u64) { holders::hold(63, f); holders::drop_one(63, f) }
+/// What `execve` has kept of the program to be is dropped; `true`: there was something.
+pub fn forget_next(p: &proc::ProcInfo) -> bool { p.next(|n| n.take().is_some()) }
 pub fn holders_sample() { holders::sample() }
 pub const TASK_NAME: &str = "linuxabi";
 pub static ACTIVE: AtomicBool = AtomicBool::new(true);

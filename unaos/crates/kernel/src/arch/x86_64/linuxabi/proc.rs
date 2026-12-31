@@ -7,7 +7,7 @@
 //! (gc and wait4 snapshot the `Arc`s first). Everything wait4/kill/getppid need lives in [`ProcInfo`]'s atomics, so no
 //! process ever locks another's `lp` except gc freeing a settled zombie.
 
-use super::{sys, tab::{copied, copied_str}, LinuxProc, CANON_MAX, TASK_NAME};
+use super::{elf::Strings, sys, tab::{copied, copied_str}, LinuxProc, CANON_MAX, TASK_NAME};
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -152,12 +152,15 @@ pub fn clone(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, a: [u64; 6]) ->
 // ---------------------------------------------------------------------------------------------
 
 /// What the arguments and the environment of a program may take together, each string with its end and its pointer: they
-/// lie in the 512 KiB of the stack that a program starts with, and count as its memory (SR10805).
+/// lie in the 512 KiB of the stack that a program starts with, and count as its memory (SR10805). Linux allows a quarter of the stack's limit, 2 MiB
+/// of the usual 8: here those 512 KiB are mapped at once and hold it all, so 2 MiB would cost each program, however small, as much more memory.
 const ARG_BYTES: usize = 384 << 10;
+/// What one string may have with its end: Linux's `MAX_ARG_STRLEN`, 32 pages (SR11160). A `sh -c` line of a build is one string.
+const ARG_ONE: usize = 32 * 4096;
 
 /// The strings at `va`; `left` is what may still be taken.
-fn read_strv(p: &LinuxProc, mut va: u64, left: &mut usize) -> Result<Vec<String>, i64> {
-    let mut v = Vec::new();
+fn read_strv(p: &LinuxProc, mut va: u64, left: &mut usize) -> Result<Strings, i64> {
+    let mut v = Strings::default();
     if va == 0 {
         return Ok(v);
     }
@@ -170,15 +173,45 @@ fn read_strv(p: &LinuxProc, mut va: u64, left: &mut usize) -> Result<Vec<String>
         if ptr == 0 {
             return Ok(v);
         }
-        let Some(s) = p.asp.read_cstr(ptr, 32768) else { return Err(-EFAULT) };
-        *left = left.checked_sub(s.len() + 9).ok_or(-E2BIG)?;
-        v.push(String::from_utf8_lossy(&s).into_owned());
+        let n = read_str(p, ptr, left.saturating_sub(8).min(ARG_ONE), &mut v)?;
+        *left -= n + 8;
         va += 8;
+    }
+}
+
+/// The string at `va` to the end of `v`: its bytes with the zero, `most` of them at most.
+fn read_str(p: &LinuxProc, va: u64, most: usize, v: &mut Strings) -> Result<usize, i64> {
+    let mut n = 0;
+    loop {
+        // To the end of its page: what is behind that may not be there.
+        let at = va.checked_add(n as u64).ok_or(-EFAULT)?;
+        let mut b = [0u8; 256];
+        let b = &mut b[..(super::PAGE - at % super::PAGE).min(256) as usize];
+        if !p.asp.copy_in(at, b) {
+            return Err(-EFAULT);
+        }
+        let end = b.iter().position(|b| *b == 0);
+        let k = end.unwrap_or(b.len());
+        n += k + 1;
+        if n > most {
+            return Err(-E2BIG);
+        }
+        if !v.push(&b[..k]) || (end.is_some() && !v.end()) {
+            return Err(-ENOMEM);
+        }
+        if end.is_some() {
+            return Ok(n);
+        }
+        n -= 1;
     }
 }
 
 /// The first part of `execve` ([`super::replace`]). 0: the new program is kept in `info`; else the errno, and nothing has changed.
 pub fn execve(p: &mut LinuxProc, info: &Arc<ProcInfo>, path_va: u64, argv_va: u64, envp_va: u64) -> i64 {
+    // The names and paths below are small, and are asked for without a word: the heap has them, or nothing begins (SR11160).
+    if !super::vm::heap_has(64 << 10) {
+        return -ENOMEM;
+    }
     let mut full = match if super::sys2::is_self_exe(p, path_va) { Ok(p.exe.clone()) } else { sys::resolve(p, sys::AT_FDCWD, path_va) } { // SELFBUILD1: execve("/proc/self/exe") = this image (busybox applets)
         Ok(f) => f,
         Err(e) => return e,
@@ -209,7 +242,7 @@ pub fn execve(p: &mut LinuxProc, info: &Arc<ProcInfo>, path_va: u64, argv_va: u6
         }
     }
     // A script: the program its first line names is run, with the rest of that line, the script's path and the arguments (SR10881).
-    let mut named = p.asp.read_cstr(path_va, 4096).map_or_else(|| full.clone(), |s| String::from_utf8_lossy(&s).into_owned());
+    let mut named = p.asp.read_cstr(path_va, 4096).unwrap_or_else(|| full.clone().into_bytes());
     for depth in 0.. {
         let (interp, arg) = match super::exec::script(&pin) {
             Ok(None) => break,
@@ -217,8 +250,14 @@ pub fn execve(p: &mut LinuxProc, info: &Arc<ProcInfo>, path_va: u64, argv_va: u6
             Ok(Some(x)) => x,
             Err(e) => return e,
         };
-        let rest = if args.is_empty() { Vec::new() } else { args.split_off(1) };
-        args = [Some(interp.clone()), arg, Some(named)].into_iter().flatten().chain(rest).collect();
+        let front = [Some(interp.as_bytes()), arg.as_ref().map(|a| a.as_bytes()), Some(&named)];
+        let mut words = [&[][..]; 3];
+        let n = words.iter_mut().zip(front.into_iter().flatten()).map(|(w, f)| *w = f).count();
+        let Some(more) = args.instead_of_first(&words[..n]) else { return -ENOMEM };
+        args = more;
+        if args.size() + envs.size() > ARG_BYTES {
+            return -E2BIG;
+        }
         full = sys::resolve_str(p, &interp);
         pin = match super::exec::bind(&full, &p.principal) {
             Ok(x) => x,
@@ -227,7 +266,7 @@ pub fn execve(p: &mut LinuxProc, info: &Arc<ProcInfo>, path_va: u64, argv_va: u6
         if let Err(e) = sys::no_run(&full, &p.principal) {
             return e;
         }
-        named = interp;
+        named = interp.into_bytes();
     }
     let dynamic = match super::ldso::wants(&pin) { Ok(d) => d, Err(e) => return e }; // SELFBUILD6: a PT_INTERP program goes through the loader (ldso.rs)
     // SELFBUILD4: read the head only; the image pages in through file VMAs (exec.rs).

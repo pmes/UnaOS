@@ -92,11 +92,18 @@ fn with<R>(f: impl FnOnce(&mut Map) -> R) -> R {
     })
 }
 
-fn of(info: &ProcInfo) -> Vec<Arc<Thr>> {
-    if NTHR.load(Ordering::Acquire) == 0 {
-        return Vec::new();
-    }
-    with(|v| v.range(info.pml4, info.pml4 + KEYS).filter(|(_, t)| t.pid == info.pid).map(|(_, t)| t.clone()).collect())
+/// The threads of `info`, one after another, without the lock between them and without the heap: at some of the places that ask nothing can be refused
+/// (SR11160). One that comes or goes meanwhile may be among them or not, as in a list made at once.
+fn of(info: &ProcInfo) -> impl Iterator<Item = Arc<Thr>> {
+    let (pid, mut from, end) = (info.pid, info.pml4, info.pml4 + KEYS);
+    core::iter::from_fn(move || {
+        if NTHR.load(Ordering::Acquire) == 0 {
+            return None;
+        }
+        let (k, t) = with(|v| v.range(from, end).find(|(_, t)| t.pid == pid).map(|(k, t)| (k, t.clone())))?;
+        from = k + 1;
+        Some(t)
+    })
 }
 
 fn keytab_set(id: u64, key: u64) -> bool {
@@ -479,19 +486,22 @@ pub(super) fn say_awaited(info: &ProcInfo, out: &mut alloc::string::String) {
             out.push_str("runs its own code");
         }
     };
-    for t in of(info).iter().filter(|t| !t.gone() && me.as_ref().is_none_or(|m| !Arc::ptr_eq(m, t))) {
+    for t in of(info).filter(|t| !t.gone() && me.as_ref().is_none_or(|m| !Arc::ptr_eq(m, t))) {
         one("thread", t.tid, &t.call);
     }
     for c in proc::snapshot().iter().filter(|c| c.lender().is_some_and(|o| core::ptr::eq(&*o, info))) {
-        match of(c) {
-            v if v.is_empty() => one("child", c.pid, &c.call),
-            v => v.iter().filter(|t| !t.gone()).for_each(|t| one("child", c.pid, &t.call)),
+        if of(c).next().is_none() {
+            one("child", c.pid, &c.call);
         }
+        of(c).filter(|t| !t.gone()).for_each(|t| one("child", c.pid, &t.call));
     }
 }
 
+/// They are for [`Tasks::say`] alone: those that the heap has no place for are not named.
 pub fn tasks_of(info: &ProcInfo) -> Tasks {
-    Tasks(of(info))
+    let mut v = Vec::new();
+    of(info).take_while(|t| v.try_reserve(1).is_ok() && { v.push(t.clone()); true }).for_each(drop);
+    Tasks(v)
 }
 
 /// A call takes its process's lock. `None`: the task was ended while it waited, by another thread's `execve`, it may be, and then the

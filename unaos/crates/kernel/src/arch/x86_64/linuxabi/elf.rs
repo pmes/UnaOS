@@ -172,14 +172,68 @@ fn finish(entry: u64, segs: Vec<Seg>, phoff: u64, phnum: u64, phent: u64, pie: b
     Ok(Plan { entry, segs, phdr_va, phnum, phent, pie })
 }
 
+/// The arguments of a program, or its environment, as they will lie on its stack: one after another, each with its zero. A list of them, a piece of the
+/// heap for each, was ten times as much for short ones, and some dozen programs with 40,000 could empty the kernel heap (SR11160).
+#[derive(Default, PartialEq)]
+pub struct Strings {
+    bytes: Vec<u8>,
+    n: usize,
+}
+
+impl Strings {
+    pub fn of(v: &[&str]) -> Option<Strings> {
+        let mut s = Strings::default();
+        v.iter().all(|a| s.push(a.as_bytes()) && s.end()).then_some(s)
+    }
+
+    /// `b` goes to the end of the last one, which [`end`](Self::end) closes. `false`: the heap has nothing, or not above what is left to everybody.
+    #[must_use]
+    pub fn push(&mut self, b: &[u8]) -> bool {
+        if self.bytes.capacity() - self.bytes.len() < b.len() {
+            let more = b.len().max(self.bytes.len()).max(256);
+            if !super::vm::heap_has(self.bytes.len() + more) || self.bytes.try_reserve_exact(more).is_err() {
+                return false;
+            }
+        }
+        self.bytes.extend_from_slice(b);
+        true
+    }
+
+    #[must_use]
+    pub fn end(&mut self) -> bool {
+        self.n += 1;
+        self.push(&[0])
+    }
+
+    /// `front` takes the place of the first.
+    pub fn instead_of_first(&self, front: &[&[u8]]) -> Option<Strings> {
+        let mut s = Strings::default();
+        let rest = self.bytes.iter().position(|b| *b == 0).map_or(0, |k| k + 1);
+        let whole = front.iter().all(|f| s.push(f) && s.end()) && s.push(&self.bytes[rest..]);
+        s.n += self.n.saturating_sub(1);
+        whole.then_some(s)
+    }
+
+    /// The bytes and the pointers to them that count against `proc::ARG_BYTES`.
+    pub fn size(&self) -> usize {
+        self.bytes.len() + 8 * self.n
+    }
+
+    /// Where each begins.
+    fn starts(&self) -> impl Iterator<Item = u64> {
+        let ends = self.bytes.iter().enumerate().filter(|(_, b)| **b == 0).map(|(k, _)| k as u64 + 1);
+        core::iter::once(0).chain(ends).take(self.n)
+    }
+}
+
 /// Map the stack and build argc/argv/envp/auxv per the System V x86_64 ABI; returns the entry rsp
-/// (16-byte aligned, pointing at argc).
+/// (16-byte aligned, pointing at argc). Nothing here asks the kernel heap: `execve` comes here when there is no way back (SR11160).
 pub fn build_stack(
     asp: &mut AddrSpace,
     plan: &Plan,
     execfn: &str,
-    argv: &[&str],
-    envp: &[&str],
+    argv: &Strings,
+    envp: &Strings,
 ) -> Result<u64, &'static str> {
     let base = STACK_TOP - STACK_PAGES * PAGE;
     for i in 0..STACK_PAGES {
@@ -202,24 +256,11 @@ pub fn build_stack(
         *b = (t.rotate_left((i as u32) * 7).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 56) as u8;
     }
     let random_p = put(asp, &rnd)?;
-    let mut s = Vec::from(execfn.as_bytes());
-    s.push(0);
-    let execfn_p = put(asp, &s)?;
+    put(asp, &[0])?;
+    let execfn_p = put(asp, execfn.as_bytes())?;
     let platform_p = put(asp, b"x86_64\0")?; // LINUXABI3: AT_PLATFORM
-    let mut env_p = Vec::new();
-    for e in envp.iter().rev() {
-        let mut s = Vec::from(e.as_bytes());
-        s.push(0);
-        env_p.push(put(asp, &s)?);
-    }
-    env_p.reverse();
-    let mut arg_p = Vec::new();
-    for a in argv.iter().rev() {
-        let mut s = Vec::from(a.as_bytes());
-        s.push(0);
-        arg_p.push(put(asp, &s)?);
-    }
-    arg_p.reverse();
+    let env_p = put(asp, &envp.bytes)?;
+    let arg_p = put(asp, &argv.bytes)?;
     let aux: [(u64, u64); 19] = [
         (3, plan.phdr_va),
         (4, plan.phent),
@@ -241,27 +282,21 @@ pub fn build_stack(
         (15, platform_p),          // AT_PLATFORM "x86_64"
         (0, 0),
     ];
-    let mut words: Vec<u64> = Vec::new();
-    words.push(arg_p.len() as u64);
-    words.extend_from_slice(&arg_p);
-    words.push(0);
-    words.extend_from_slice(&env_p);
-    words.push(0);
-    for (k, v) in aux {
-        words.push(k);
-        words.push(v);
-    }
-    let bytes = words.len() as u64 * 8;
-    let sp = (cur - bytes) & !15;
+    let words = core::iter::once(argv.n as u64)
+        .chain(argv.starts().map(|o| arg_p + o))
+        .chain([0])
+        .chain(envp.starts().map(|o| env_p + o))
+        .chain([0])
+        .chain(aux.into_iter().flat_map(|(k, v)| [k, v]));
+    let n = (1 + argv.n + 1 + envp.n + 1 + 2 * aux.len()) as u64;
+    let sp = (cur - n * 8) & !15;
     if sp < base + 4096 {
         return Err("stack overflow building the initial frame");
     }
-    let mut buf = Vec::with_capacity(words.len() * 8);
-    for w in &words {
-        buf.extend_from_slice(&w.to_le_bytes());
-    }
-    if !asp.copy_out(sp, &buf, true) {
-        return Err("stack frame write failed");
+    for (at, w) in (sp..).step_by(8).zip(words) {
+        if !asp.copy_out(at, &w.to_le_bytes(), true) {
+            return Err("stack frame write failed");
+        }
     }
     super::vm::add_stack_vma(asp); // SELFBUILD3: the main stack grows lazily to 8 MiB below the eager pages
     Ok(sp)

@@ -143,4 +143,98 @@ tests! {
         }
         panic!("never made");
     }
+
+    /// One string may have 128 KiB with its end, as on Linux, and all together 384 KiB, each with its pointer. One byte more is E2BIG, and only an
+    /// address that is none is EFAULT.
+    h08_the_limits_of_execves_strings {
+        boot(1024);
+        let (p, path) = caller("p");
+        let v = map(&p, 2 * MB, true) as u64;
+        let (list, text) = (v, v + MB);
+        assert!(p.lp.lock().asp.copy_out(text, &vec![b'x'; 1 << 19], false));
+        // Strings that end where a zero is: of `n` bytes, so many bytes before it.
+        let zero = text + (1 << 19);
+        let go = |lens: &[u64], env: &[u64]| {
+            let at: Vec<u8> = lens.iter().map(|n| zero - n).chain([0]).chain(env.iter().map(|n| zero - n)).chain([0]).flat_map(|a| a.to_le_bytes()).collect();
+            p.store(list, &at);
+            by(task(&p), || proc::execve(&mut p.lp.lock(), &p, path, list, list + 8 * (lens.len() as u64 + 1)))
+        };
+        let forget = || assert!(l::forget_next(&p));
+        for n in [0, 32_767, 32_768, 131_071] { assert_eq!(go(&[1, n], &[]), 0, "{n}"); forget() }
+        for n in [131_072, 200_000] { assert_eq!((go(&[1, n], &[]), go(&[], &[n])), (-7, -7), "{n}") }
+        let last = (384 << 10) - 3 * (131_071 - 1000 + 9) - 9;
+        for (n, r) in [(last, 0), (last + 1, -7)] {
+            assert_eq!(go(&[130_071, 130_071], &[130_071, n]), r, "{n}");
+            if r == 0 { forget() }
+        }
+        assert_eq!(by(task(&p), || proc::execve(&mut p.lp.lock(), &p, path, 0x7000_0000_0000, 0)), -14);
+        p.store(list, &0x7000_0000_0000u64.to_le_bytes());
+        assert_eq!(by(task(&p), || proc::execve(&mut p.lp.lock(), &p, path, list, 0)), -14);
+    }
+
+    /// 38,000 arguments of one byte: the kernel keeps them as the bytes they are, asks for them so that it can be told no, and the new program finds
+    /// them on its stack without one more ask.
+    h09_many_arguments_do_not_empty_the_heap {
+        boot(1024);
+        const N: u64 = 38_000;
+        let (p, path) = caller("p");
+        let v = map(&p, MB, true) as u64;
+        let list: Vec<u8> = (0..N).map(|k| v + 2 * (k % 26)).chain([0]).flat_map(|a| a.to_le_bytes()).collect();
+        p.store(v, &(0..26).flat_map(|k| [b'a' + k, 0]).collect::<Vec<u8>>());
+        p.store(v + PAGE, &list);
+        let k = frame();
+        let go = || by(task(&p), || l::replace::call(&mut p.lp.lock(), &p, k, 59, [path, v + PAGE, 0, 0, 0, 0]));
+        // No large piece to be had; and the heap near the floor that is everybody's.
+        MOST.store(16 << 10, SeqCst);
+        assert_eq!(go(), -12);
+        MOST.store(usize::MAX, SeqCst);
+        allocator::FREE.store((32 << 20) + 1000, SeqCst);
+        assert_eq!(go(), -12);
+        allocator::FREE.store(200 << 20, SeqCst);
+        assert!(!p.is_ending() && p.lp.lock().asp.is_mapped(path), "the old program is gone");
+        // What is kept while it waits for its other threads: no more than the bytes, and as much again for their growth.
+        let u = thread(&p);
+        let before = heap_out();
+        assert_eq!(go(), RETRY);
+        let kept = heap_out() - before;
+        println!("   kept for {N} arguments of one byte: {kept} bytes");
+        assert!(kept < 200 << 10, "{kept}");
+        unsafe { (*u.kill).request() }
+        sched::tick();
+        MOST.store(16 << 10, SeqCst);
+        let r = go();
+        MOST.store(usize::MAX, SeqCst);
+        assert_eq!(r, 0, "refused after the point of no return");
+        let sp = unsafe { *((k - 8) as *const u64) };
+        let word = |va: u64| { let mut w = [0u8; 8]; assert!(p.lp.lock().asp.copy_in(va, &mut w)); u64::from_le_bytes(w) };
+        assert_eq!((word(sp), sp % 16, word(sp + 8 * (N + 1)), word(sp + 8 * (N + 2))), (N, 0, 0, 0));
+        for k in [0, 1, 25, 26, N - 1] {
+            let at = word(sp + 8 * (k + 1));
+            assert_eq!(p.lp.lock().asp.read_cstr(at, 10).unwrap(), [b'a' + (k % 26) as u8], "{k}");
+        }
+    }
+
+    /// The words of a script's first line take the place of the first argument; the others stay as they are, the empty ones too.
+    h10_a_scripts_words_go_before_the_arguments {
+        boot(64);
+        use l::elf::Strings;
+        let of = |v: &[&str]| Strings::of(v).unwrap();
+        for (had, is) in [(&["a", "", "b"][..], &["/bin/sh", "-e", "./x", "", "b"][..]), (&["a"], &["/bin/sh", "-e", "./x"]), (&[], &["/bin/sh", "-e", "./x"])] {
+            assert!(of(had).instead_of_first(&[b"/bin/sh", b"-e", b"./x"]).unwrap() == of(is), "{had:?}");
+        }
+        assert_eq!(of(&["ab", ""]).size(), 4 + 16);
+    }
+
+    /// Who a program's threads are is asked where nothing can be refused: when `execve` ends them, and when a run leaves them behind.
+    h11_its_threads_are_found_with_an_empty_heap {
+        boot(1024);
+        let p = whole("p");
+        let us: Vec<Task> = (0..5).map(|_| thread(&p)).collect();
+        assert!(!by(task(&p), || after(0, || thread::exec_kill_others(&p))));
+        assert!(us.iter().all(|u| unsafe { (*u.kill).is_requested() }) && !asked(&p));
+        after(0, || proc::left_add(&p, 1));
+        assert!(proc::is_left(&p));
+        p.end(None);
+        others();
+    }
 }
