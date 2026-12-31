@@ -13,7 +13,8 @@ Line numbers are of c14c138ce; `fs.rs`, `inode.rs` and `fsck.rs` are the crate's
 In short:
 * **The mark after a given-up change is closed** on every road I found the kernel to have.
 * **The floor is closed only for the file that is written**, not for the volume.
-* **Repair still frees blocks in use.** The road is shut for the live tree's inode records. It is open for snapshots.
+* **Repair still frees blocks in use** at c14c138ce: for snapshots, and for zeroed sectors of live files.
+* **At ad223a026** (last section) that road is shut for every kind but one: the contents of the snapshot index.
 * **The repair cure made a new fault:** a volume with no damage, or with one flipped bit in an unused byte, can no longer be changed or repaired.
 
 Probes: `adv3_probe.rs.txt` (times), `sweep_probe.rs.txt` (one flipped bit), `cases_probe.rs.txt` (k01 to k09), `lift_fat_py.txt` with
@@ -49,7 +50,9 @@ a07, a12, b07, c01, c02, d01, h01, h02, h03, h10, h20: held before, hold now.
 ### F1. One flipped bit still makes repair free blocks in use, then say "clean" (RUN)
 285,030 single flips on a small volume were tried (each bit of each byte that is not zero or follows one that is not, and a 67th of the rest; the
 tree nodes with a checksum and file contents thinned), each on a fresh copy, each followed by a dry check and a repair.
-**No flip in an inode record of the live tree makes repair free anything**: that part of (c) holds. 36 flips elsewhere do:
+In that volume no flip in an inode record of the live tree made repair free anything, but the volume held files with holes, and those make the repair
+hold back. In a second volume without holes (last section) live records are open too: a zeroed sector in a file's inode, and in a small folder's inode
+the one bit that makes its count of pieces 0. In the first volume 36 flips freed blocks:
 
 | record | what the flip does | result |
 | --- | --- | --- |
@@ -211,3 +214,115 @@ SUITE
 ## Not done
 Nothing booted. No reading outside the three paths, so callers in `video/`, `clock.rs`, the syscall layer and `pathauth_core` are unread. Two bits flipped at once
 were not tried. The FAT lift has no second task running. Repair on volumes of versions 3 to 5 was not tried.
+
+# The repair cures at ad223a026
+
+SHUT FOR THE KINDS NAMED, OPEN FOR the contents of the snapshot index
+
+One more road is open past the kinds: a lost piece that is written over (A2). Probes: `sweep2_probe.rs.txt` and `cases2_probe.rs.txt` (w1 to w8), with the older k01 to
+k09. The same probe text ran at c14c138ce ("before") and ad223a026 ("now"), all RUN unless marked. `fs.rs`, `inode.rs`, `fsck.rs`: line numbers of ad223a026.
+
+## Damage by kind, before / now
+A clean volume of 72 objects without any file that has a hole (one such file makes the repair hold back, and would hide a road). Every third bit of the bytes in use;
+"zeroed" = each sector that is not zeros already, and each whole block. The volume is clean before the damage, so each block given back was in use.
+
+| kind | damage | cases | repair freed blocks in use | clean over a loss, dry run | clean over a loss after the repair |
+| --- | --- | --- | --- | --- | --- |
+| file inodes | bit | 8,653 | 0 / 0 | 12 / 12 | 12 / 12 |
+| | zeroed | 147 | **7 / 0** | 0 / 0 | 0 / 0 |
+| folder inodes, the root too | bit | 764 | 0 / 0 | 2 / 0 | 3 / 0 |
+| | zeroed | 6 | 0 / 0 | 0 / 0 | 0 / 0 |
+| system inodes | bit | 775 | **1 / 0** | 0 / 0 | 1 / 0 |
+| | zeroed | 6 | 0 / 0 | 0 / 0 | 0 / 0 |
+| inodes only a snapshot has | bit | 4,351 | **473 / 0** | 15 / 3 | 15 / 3 |
+| | zeroed | 19 | **13 / 0** | 0 / 0 | 3 / 0 |
+| **contents of the snapshot index** | bit | 209 | **1 / 1** | 8 / 8 | 9 / 9 |
+| | zeroed | 2 | **2 / 2** | 0 / 0 | 2 / 2 |
+| folder contents | bit | 16,148 | 0 / 0 | 9 / 4 | 13,097 / 13,092 (A4) |
+| | zeroed | 20 | 0 / 0 | 6 / 6 | 6 / 6 |
+| allocation map and index trees (checksum) | bit, zeroed | 364 | 0 / 0 | 0 / 0 | 0 / 0 |
+| catalog contents, inode map, index blocks | bit | 6,237 | 1 / 0 | 0 / 0 | 1 / 0 |
+| | zeroed | 26 | 0 / 0 | 0 / 0 | 0 / 0 |
+| superblock and root records | bit, zeroed | 564 | 0 / 0 | 0 / 0 | 0 / 0 |
+| attribute stored apart; file contents | bit, zeroed | 322 | 0 / 0 | 0 / 0; the changed bytes are not noticed, as they say | 0 / 0 |
+
+In all: freed in 498 cases before, **3 now**, all three in the snapshot index. No loop, no panic, no case over 3 s. A volume with a file with holes: 492 before, 0 now.
+On small volumes of the older versions 3 to 7, with every bit of each inode block (w5): a small folder's or system inode freed one block before; nothing now.
+
+## Findings
+
+### A1. The snapshot index's contents: one bit, one zeroed sector, and every snapshot is given away
+`snapshot_index()` (`fs.rs:5891`) decodes the list and does not ask whether bytes are left behind it. A count of 1 that reads 0 is "no snapshots".
+`fsck.rs` then finds blocks without an owner, sees no record in doubt, frees them and says clean.
+* The sweep: 168 blocks, all that only the snapshot had. k03: 1,005 blocks. Every bit of the list was tried: 627 flips, 1 frees, 25 end "clean" with the snapshot gone or renumbered.
+* This is the rule they gave their builder, broken: the record that names the blocks was not read whole, and nothing says so.
+* Missing check, cheap: the list must end exactly at `inode.size`. That catches the count and the zeroed sector. The same check on a folder's list
+  catches k08 and the zeroed lists in A4.
+
+### A2. A lost piece written over is damage made permanent (their second question to me: yes, one road)
+w8: one bit makes a piece of a file one block shorter. The check says damage and repair holds, rightly. Then a program writes 4 bytes into that block. The
+write is taken, since a gap alone is not `unread` (`fs.rs:3494`), and a fresh block of zeros fills the hole. Now nothing is short: the check says one block without an owner, repair
+frees it and says clean. **4,092 bytes of the file are zeros for good.** The same before. A write to a file that has a hole AND a volume with ownerless blocks is the state to refuse or log.
+* The road they asked about, stray bytes, is shut as far as I can reach. w3: every bit and sector of seven inodes that the check sees as damage, then one ordinary change
+  (attribute, write, append, new file, times, or a snapshot elsewhere): in no case was the volume then clean and different from what it should be, and repair gave nothing
+  back. Those files have pieces of one block, which is why w3 does not meet w8.
+* READ: with the mark for "unread" lifted for a folder that has its trailer and its full contents (`inode.rs:549`), what a rewrite can drop is a remnant of the times.
+
+### A3. The root: 409 of 32,768 flips refuse every create, not 6
+| inode | refused before | refused now | of these opened by "accept" | still refused |
+| --- | --- | --- | --- | --- |
+| root | 32,163 | **409** | 6 | 403 |
+| ordinary folder | 32,112 | 406 | 6 | 400 |
+| file (a write to it) | 31,794 | 926 | 242 | 684 |
+
+* The 6 are as they say: bits 2 to 7 of byte 20, the low byte of the count of pieces. Their number counts only the refusal by `write_inode`.
+* The other 403 of the root: 64 in its id ("inode id mismatch"), 216 where a length or count breaks the parse, 16 in the length of its name, 107 that read but point elsewhere or have the
+  wrong kind or size. Accept answers with the same error for those that do not read. The volume mounts, no path can be resolved, repair writes nothing, and `forget` is not for a folder. **There is no way out there.** The cure
+  would be a copy or a checksum; the text should say 409.
+* Accept, for the 6: the folder opens, a file can be made in it, no name or file is lost.
+* **But repair stays held afterwards when a snapshot shares that inode block** (w7), as it does from the moment a snapshot is made until the folder changes. Accept lays only the live
+  copy down fresh; the snapshot's copy stays damaged. The person must also give up the snapshot (`forget_snapshots`; READ, not run). For files the same: 234 cases held by the snapshot's copy alone.
+* READ: no kernel file I may open calls `repair_with`, so a person at the machine has none of these ways yet.
+
+### A4. Folder contents: repair writes the damaged name over the good one
+A flipped bit in a name in a folder's list: the inode still holds the right name. The dry run says "wrong name or parent". Repair takes the list for true, stamps the flipped
+name into the inode (`relink_inode`) and says clean. 13,092 of the 16,148 flips end so: the file is there under the wrong name, and the only good copy of the name is gone. The same before.
+When the count falls or the list's sector is zeroed, the names vanish and it is clean at once: for the root too, where every file of the volume is then out of reach.
+Their word "folder ... inodes ... are never called clean" holds for the inodes; the contents are not in it.
+
+### A5. Not repair, and worse: two roads that free live blocks by themselves (as before)
+* k04: one bit in the queue of blocks to be freed: 181 of 3,584 flips make the mount's drain free a live file's blocks, and a new file is written over them.
+* w6: one bit in an inode only a snapshot has, then the snapshot is dropped: a new file then landed on a live one in 33 of 1,120 drops (before: 77 of 615). `reach_of` (`fs.rs:6034`) takes a block number as it reads, and the drop lowers its count.
+  Missing check for both: a drop may only lower a count that the check would find; or run the check before a drop.
+
+### A6. A size that grew reads clean
+A file whose size has one high bit flipped cannot be read ("data size exceeds volume"). The check knows it is short, but says so only while some block has no owner. 41 flips
+of each file inode end clean over a file nobody can open.
+
+## Attacks on "can show that no record names it"
+How it shows it: `fsck.rs`, `fsck_with`: every slot of the inode map is walked (`reachability_counts`), then every snapshot by the same rules (`snapshot_walk`); a count goes down only
+when no inode is damaged and none is short; a second walk just before the write must agree.
+
+| attack | result |
+| --- | --- |
+| a block named only by a record repair cannot read | holds: in doubt, nothing written |
+| two records name one block: a file, a folder or a file with versions, pointed at a live file, a folder's list, the root's list, a snapshot's block, a kept version, block 0, block 1, a free block, past the end (w2, 26 cases) | holds, before too |
+| a record in a sector of zeros, for each inode | holds (22 zeroed cases before, 2 now: A1) |
+| an empty slot where a folder names a file | holds (in the sweep of the map leaves; `walk.damaged` by the name) |
+| two zeroed sectors at once, all 28 pairs of eight small inodes (w4) | holds, before too |
+| a damaged allocation map | holds: it has a checksum, an error is said and nothing is written |
+| named by a snapshot whose own line in the index is gone | **FAILS** (A1) |
+| named by a record that lost the piece and was then written | **FAILS** (A2) |
+
+## My findings at c14c138ce, looked at again
+| finding | at ad223a026 |
+| --- | --- |
+| F4: a name with a NUL | CLOSED: refused at create and rename |
+| F4: one bit in the unused tail of root, index or folder (k06, k09) | CLOSED: changes are taken, repair mends it |
+| F1: a snapshot's inode as zeros or with a flipped id (k05) | CLOSED |
+| F5: a healthy file with a hole holds the repair (k01) | CHANGED: still held by plain repair; accepting that file frees the 41 blocks and the file reads the same (w7). Accepting it while the damaged file is still there frees nothing: right |
+| F1: the index contents (k03); F8 (k08); k04; the owner's name one letter off (k07: 40 flips now, 46 before) | OPEN |
+| the time findings F2, F3, F6, F7, F9 | not run again; READ: the diff touches none of that code |
+
+## Their suite at ad223a026
+Dev, run by me: **492 passed, 0 failed, 17 ignored**, 61 targets. The tests themselves were built with opt-level 2, checks for overflow on, since `replace_logic` takes over 15 minutes even so. The 17 are the same as in section 6.

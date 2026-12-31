@@ -1,0 +1,263 @@
+== c14c138ce, w1 to w5
+test w1_every_bit_of_root_folder_and_file ... w1 root: 32768 flips, no mount 0, change refused 32163; of those: dry run clean 0, mended by a plain repair 0, by accepting 0, still refused 32163, blocks freed by the plain repair 0; refused by byte: "4023 bytes from Some(0)"; accepting lost: 0 []
+w1 folder: 32768 flips, no mount 0, change refused 32112; of those: dry run clean 0, mended by a plain repair 0, by accepting 0, still refused 32112, blocks freed by the plain repair 0; refused by byte: "4022 bytes from Some(0)"; accepting lost: 0 []
+w1 file: 32768 flips, no mount 0, change refused 31794; of those: dry run clean 77, mended by a plain repair 0, by accepting 0, still refused 31794, blocks freed by the plain repair 0; refused by byte: "3992 bytes from Some(0)"; accepting lost: 0 []
+test w2_two_records_one_block ... holds w2: file points at a live file's block: dry (clean, doubt) Ok(Ok((false, true))), repair (freed, clean, landed on) Some((0, false, None))
+holds w2: file points at a folder's records: dry (clean, doubt) Ok(Ok((false, true))), repair (freed, clean, landed on) Some((0, false, None))
+holds w2: file points at a block only the snapshot has: dry (clean, doubt) Ok(Ok((false, true))), repair (freed, clean, landed on) Some((0, false, None))
+holds w2: file points at a kept version's block: dry (clean, doubt) Ok(Ok((false, true))), repair (freed, clean, landed on) Some((0, false, None))
+holds w2: file points at the root folder's records: dry (clean, doubt) Ok(Ok((false, true))), repair (freed, clean, landed on) Some((0, false, None))
+holds w2: file points at block 1, the root records: dry (clean, doubt) Ok(Ok((false, true))), repair (freed, clean, landed on) Some((0, false, None))
+holds w2: file points at block 0: dry (clean, doubt) Ok(Ok((false, true))), repair (freed, clean, landed on) Some((0, false, None))
+holds w2: file points at a free block: dry (clean, doubt) Ok(Ok((false, true))), repair (freed, clean, landed on) Some((0, false, None))
+holds w2: file points at past the end: dry (clean, doubt) Ok(Ok((false, true))), repair (freed, clean, landed on) Some((0, false, None))
+holds w2: folder points at a live file's block: dry (clean, doubt) Ok(Ok((false, true))), repair (freed, clean, landed on) Some((0, false, None))
+holds w2: folder points at a block only the snapshot has: dry (clean, doubt) Ok(Ok((false, true))), repair (freed, clean, landed on) Some((0, false, None))
+holds w2: folder points at a kept version's block: dry (clean, doubt) Ok(Ok((false, true))), repair (freed, clean, landed on) Some((0, false, None))
+holds w2: folder points at the root folder's records: dry (clean, doubt) Ok(Ok((false, true))), repair (freed, clean, landed on) Some((0, false, None))
+holds w2: folder points at block 1, the root records: dry (clean, doubt) Ok(Ok((false, true))), repair (freed, clean, landed on) Some((0, false, None))
+holds w2: folder points at block 0: dry (clean, doubt) Ok(Ok((false, true))), repair (freed, clean, landed on) Some((0, false, None))
+holds w2: folder points at a free block: dry (clean, doubt) Ok(Ok((false, true))), repair (freed, clean, landed on) Some((0, false, None))
+holds w2: folder points at past the end: dry (clean, doubt) Ok(Ok((false, true))), repair (freed, clean, landed on) Some((0, false, None))
+holds w2: file with versions points at a live file's block: dry (clean, doubt) Ok(Ok((false, true))), repair (freed, clean, landed on) Some((0, false, None))
+holds w2: file with versions points at a folder's records: dry (clean, doubt) Ok(Ok((false, true))), repair (freed, clean, landed on) Some((0, false, None))
+holds w2: file with versions points at a block only the snapshot has: dry (clean, doubt) Ok(Ok((false, true))), repair (freed, clean, landed on) Some((0, false, None))
+holds w2: file with versions points at a kept version's block: dry (clean, doubt) Ok(Ok((false, true))), repair (freed, clean, landed on) Some((0, false, None))
+holds w2: file with versions points at the root folder's records: dry (clean, doubt) Ok(Ok((false, true))), repair (freed, clean, landed on) Some((0, false, None))
+holds w2: file with versions points at block 1, the root records: dry (clean, doubt) Ok(Ok((false, true))), repair (freed, clean, landed on) Some((0, false, None))
+holds w2: file with versions points at block 0: dry (clean, doubt) Ok(Ok((false, true))), repair (freed, clean, landed on) Some((0, false, None))
+holds w2: file with versions points at a free block: dry (clean, doubt) Ok(Ok((false, true))), repair (freed, clean, landed on) Some((0, false, None))
+holds w2: file with versions points at past the end: dry (clean, doubt) Ok(Ok((false, true))), repair (freed, clean, landed on) Some((0, false, None))
+test w3_a_damaged_record_and_then_an_ordinary_change ... w3 root, set an attribute: damage the check sees 32290, change taken 233; then clean although the volume is not what it should be 0; repair then gave blocks back 0, a new file landed on another 0; []
+w3 root, write 4 bytes in block 1: damage the check sees 32290, change taken 139; then clean although the volume is not what it should be 0; repair then gave blocks back 0, a new file landed on another 0; []
+w3 root, append: damage the check sees 32290, change taken 139; then clean although the volume is not what it should be 0; repair then gave blocks back 0, a new file landed on another 0; []
+w3 root, make a file in it: damage the check sees 32290, change taken 126; then clean although the volume is not what it should be 0; repair then gave blocks back 5, a new file landed on another 0; [("freed after the change", 294, Some("1 blocks")), ("freed after the change", 295, Some("1 blocks")), ("freed after the change", 296, Some("1 blocks")), ("freed after the change", 297, Some("1 blocks"))]
+w3 root, set its times: damage the check sees 32290, change taken 233; then clean although the volume is not what it should be 0; repair then gave blocks back 0, a new file landed on another 0; []
+w3 folder, set an attribute: damage the check sees 32292, change taken 286; then clean although the volume is not what it should be 0; repair then gave blocks back 1, a new file landed on another 0; [("freed after the change", 160, Some("1 blocks"))]
+w3 folder, write 4 bytes in block 1: damage the check sees 32292, change taken 186; then clean although the volume is not what it should be 0; repair then gave blocks back 1, a new file landed on another 0; [("freed after the change", 160, Some("1 blocks"))]
+w3 folder, append: damage the check sees 32292, change taken 186; then clean although the volume is not what it should be 0; repair then gave blocks back 1, a new file landed on another 0; [("freed after the change", 160, Some("1 blocks"))]
+w3 folder, make a file in it: damage the check sees 32292, change taken 179; then clean although the volume is not what it should be 0; repair then gave blocks back 6, a new file landed on another 0; [("freed after the change", 160, Some("1 blocks")), ("freed after the change", 294, Some("1 blocks")), ("freed after the change", 295, Some("1 blocks")), ("freed after the change", 296, Some("1 blocks"))]
+w3 folder, set its times: damage the check sees 32292, change taken 286; then clean although the volume is not what it should be 0; repair then gave blocks back 1, a new file landed on another 0; [("freed after the change", 160, Some("1 blocks"))]
+w3 folder, a change elsewhere in the volume: damage the check sees 32292, change taken 31963; then clean although the volume is not what it should be 0; repair then gave blocks back 1, a new file landed on another 0; [("freed after the change", 160, Some("1 blocks"))]
+w3 file, set an attribute: damage the check sees 32056, change taken 503; then clean although the volume is not what it should be 0; repair then gave blocks back 0, a new file landed on another 0; []
+w3 file, write 4 bytes in block 1: damage the check sees 32056, change taken 338; then clean although the volume is not what it should be 0; repair then gave blocks back 11, a new file landed on another 0; [("freed after the change", 292, Some("1 blocks")), ("freed after the change", 364, Some("1 blocks")), ("freed after the change", 481, Some("1 blocks")), ("freed after the change", 484, Some("1 blocks"))]
+w3 file, append: damage the check sees 32056, change taken 338; then clean although the volume is not what it should be 0; repair then gave blocks back 5, a new file landed on another 0; [("freed after the change", 292, Some("1 blocks")), ("freed after the change", 364, Some("1 blocks")), ("freed after the change", 481, Some("1 blocks")), ("freed after the change", 556, Some("1 blocks"))]
+w3 file, set its times: damage the check sees 32056, change taken 503; then clean although the volume is not what it should be 0; repair then gave blocks back 0, a new file landed on another 0; []
+w3 file, a change elsewhere in the volume: damage the check sees 32056, change taken 31384; then clean although the volume is not what it should be 0; repair then gave blocks back 0, a new file landed on another 0; []
+w3 file with versions, set an attribute: damage the check sees 31231, change taken 1769; then clean although the volume is not what it should be 0; repair then gave blocks back 0, a new file landed on another 0; []
+w3 file with versions, write 4 bytes in block 1: damage the check sees 31231, change taken 1713; then clean although the volume is not what it should be 0; repair then gave blocks back 2, a new file landed on another 0; [("freed after the change", 364, Some("1 blocks")), ("freed after the change", 365, Some("2 blocks"))]
+w3 file with versions, append: damage the check sees 31231, change taken 1713; then clean although the volume is not what it should be 0; repair then gave blocks back 0, a new file landed on another 0; []
+w3 file with versions, set its times: damage the check sees 31231, change taken 1769; then clean although the volume is not what it should be 0; repair then gave blocks back 0, a new file landed on another 0; []
+w3 file with versions, a change elsewhere in the volume: damage the check sees 31231, change taken 29769; then clean although the volume is not what it should be 0; repair then gave blocks back 0, a new file landed on another 0; []
+w3 attribute index, set an attribute: damage the check sees 32286, change taken 58; then clean although the volume is not what it should be 0; repair then gave blocks back 0, a new file landed on another 0; []
+w3 attribute index, write 4 bytes in block 1: damage the check sees 32286, change taken 123; then clean although the volume is not what it should be 0; repair then gave blocks back 0, a new file landed on another 0; []
+w3 attribute index, append: damage the check sees 32286, change taken 123; then clean although the volume is not what it should be 0; repair then gave blocks back 0, a new file landed on another 0; []
+w3 attribute index, set its times: damage the check sees 32286, change taken 229; then clean although the volume is not what it should be 0; repair then gave blocks back 0, a new file landed on another 0; []
+w3 attribute index, a change elsewhere in the volume: damage the check sees 32286, change taken 4; then clean although the volume is not what it should be 0; repair then gave blocks back 0, a new file landed on another 0; []
+w3 snapshot index, set an attribute: damage the check sees 32288, change taken 231; then clean although the volume is not what it should be 0; repair then gave blocks back 64, a new file landed on another 0; []
+w3 snapshot index, write 4 bytes in block 1: damage the check sees 32288, change taken 125; then clean although the volume is not what it should be 0; repair then gave blocks back 58, a new file landed on another 0; []
+w3 snapshot index, append: damage the check sees 32288, change taken 125; then clean although the volume is not what it should be 0; repair then gave blocks back 52, a new file landed on another 0; []
+w3 snapshot index, set its times: damage the check sees 32288, change taken 231; then clean although the volume is not what it should be 0; repair then gave blocks back 64, a new file landed on another 0; []
+w3 snapshot index, a change elsewhere in the volume: damage the check sees 32288, change taken 81; then clean although the volume is not what it should be 0; repair then gave blocks back 70, a new file landed on another 0; []
+w3 reclaim queue, set an attribute: damage the check sees 31602, change taken 417; then clean although the volume is not what it should be 0; repair then gave blocks back 0, a new file landed on another 0; []
+w3 reclaim queue, write 4 bytes in block 1: damage the check sees 31602, change taken 412; then clean although the volume is not what it should be 0; repair then gave blocks back 1, a new file landed on another 0; []
+w3 reclaim queue, append: damage the check sees 31602, change taken 412; then clean although the volume is not what it should be 0; repair then gave blocks back 1, a new file landed on another 0; []
+w3 reclaim queue, set its times: damage the check sees 31602, change taken 417; then clean although the volume is not what it should be 0; repair then gave blocks back 0, a new file landed on another 0; []
+w3 reclaim queue, a change elsewhere in the volume: damage the check sees 31602, change taken 31524; then clean although the volume is not what it should be 0; repair then gave blocks back 0, a new file landed on another 0; []
+test w4_two_sectors_at_once ... holds w4: 28 pairs of zeroed sectors of inodes: repair freed blocks in 0: []
+test w5_older_volumes ... FAULT w5 version 3, root: 32769 damages, repair freed blocks in 1, a new file landed on another in 0, clean over a loss 120; [("bit", 160, 1, true, None)]
+FAULT w5 version 3, folder: 32769 damages, repair freed blocks in 1, a new file landed on another in 0, clean over a loss 121; [("bit", 160, 1, true, None)]
+holds w5 version 3, file: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 51; []
+holds w5 version 3, file with versions: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 48; []
+holds w5 version 3, other: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 50; []
+FAULT w5 version 3, attribute index: 32769 damages, repair freed blocks in 1, a new file landed on another in 0, clean over a loss 0; [("bit", 160, 1, true, None)]
+FAULT w5 version 3, snapshot index: 32769 damages, repair freed blocks in 1, a new file landed on another in 0, clean over a loss 0; [("bit", 160, 1, true, None)]
+FAULT w5 version 3, reclaim queue: 32769 damages, repair freed blocks in 1, a new file landed on another in 0, clean over a loss 0; [("bit", 160, 1, true, None)]
+FAULT w5 version 4, root: 32769 damages, repair freed blocks in 1, a new file landed on another in 0, clean over a loss 120; [("bit", 160, 1, true, None)]
+FAULT w5 version 4, folder: 32769 damages, repair freed blocks in 1, a new file landed on another in 0, clean over a loss 121; [("bit", 160, 1, true, None)]
+holds w5 version 4, file: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 51; []
+holds w5 version 4, file with versions: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 48; []
+holds w5 version 4, other: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 50; []
+FAULT w5 version 4, attribute index: 32769 damages, repair freed blocks in 1, a new file landed on another in 0, clean over a loss 0; [("bit", 160, 1, true, None)]
+FAULT w5 version 4, snapshot index: 32769 damages, repair freed blocks in 1, a new file landed on another in 0, clean over a loss 0; [("bit", 160, 1, true, None)]
+FAULT w5 version 4, reclaim queue: 32769 damages, repair freed blocks in 1, a new file landed on another in 0, clean over a loss 0; [("bit", 160, 1, true, None)]
+FAULT w5 version 5, root: 32769 damages, repair freed blocks in 1, a new file landed on another in 0, clean over a loss 120; [("bit", 160, 1, true, None)]
+FAULT w5 version 5, folder: 32769 damages, repair freed blocks in 1, a new file landed on another in 0, clean over a loss 121; [("bit", 160, 1, true, None)]
+holds w5 version 5, file: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 51; []
+holds w5 version 5, file with versions: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 48; []
+holds w5 version 5, other: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 50; []
+FAULT w5 version 5, attribute index: 32769 damages, repair freed blocks in 1, a new file landed on another in 0, clean over a loss 0; [("bit", 160, 1, true, None)]
+FAULT w5 version 5, snapshot index: 32769 damages, repair freed blocks in 1, a new file landed on another in 0, clean over a loss 0; [("bit", 160, 1, true, None)]
+FAULT w5 version 5, reclaim queue: 32769 damages, repair freed blocks in 1, a new file landed on another in 0, clean over a loss 0; [("bit", 160, 1, true, None)]
+holds w5 version 6, root: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 64; []
+FAULT w5 version 6, folder: 32769 damages, repair freed blocks in 1, a new file landed on another in 0, clean over a loss 64; [("bit", 160, 1, true, None)]
+holds w5 version 6, file: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 42; []
+holds w5 version 6, file with versions: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 40; []
+holds w5 version 6, other: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 42; []
+holds w5 version 6, attribute index: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 0; []
+holds w5 version 6, snapshot index: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 0; []
+holds w5 version 6, reclaim queue: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 0; []
+holds w5 version 7, root: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 64; []
+FAULT w5 version 7, folder: 32769 damages, repair freed blocks in 1, a new file landed on another in 0, clean over a loss 64; [("bit", 160, 1, true, None)]
+holds w5 version 7, file: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 42; []
+holds w5 version 7, file with versions: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 165; []
+holds w5 version 7, other: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 42; []
+holds w5 version 7, attribute index: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 0; []
+FAULT w5 version 7, snapshot index: 32769 damages, repair freed blocks in 64, a new file landed on another in 0, clean over a loss 0; [("bit", 224, 8, true, None), ("bit", 225, 8, true, None), ("bit", 226, 8, true, None)]
+holds w5 version 7, reclaim queue: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 0; []
+== c14c138ce, w1 with more words, w6, w8
+test w1_every_bit_of_root_folder_and_file ... w1 root: 32768 flips, no mount 0, change refused 32163; of those: dry run clean 0, mended by a plain repair 0, by accepting 0, still refused 32163, blocks freed by the plain repair 0; refused by byte: "4023 bytes from Some(0)"; accepting lost: 0 []
+   byte 20 holds the count of pieces; opened by accepting 0 []; not opened: {"it reads": 31867, "the record does not read: CorruptVolume(\"inode id mismatch\")": 64, "the record does not read: Inode(BadMeta(\"meta name length out of range": 16, "the record does not read: Inode(Serialization(Decode(DecodeError { rec": 216}
+w1 folder: 32768 flips, no mount 0, change refused 32112; of those: dry run clean 0, mended by a plain repair 0, by accepting 0, still refused 32112, blocks freed by the plain repair 0; refused by byte: "4022 bytes from Some(0)"; accepting lost: 0 []
+   byte 20 holds the count of pieces; opened by accepting 0 []; not opened: {"it reads": 31819, "the record does not read: CorruptVolume(\"inode id mismatch\")": 64, "the record does not read: Inode(BadMeta(\"meta name length out of range": 8, "the record does not read: Inode(BadMeta(\"meta name not UTF-8\"))": 6, "the record does not read: Inode(Serialization(Decode(DecodeError { rec": 215}
+w1 file: 32768 flips, no mount 0, change refused 31794; of those: dry run clean 77, mended by a plain repair 0, by accepting 0, still refused 31794, blocks freed by the plain repair 0; refused by byte: "3992 bytes from Some(0)"; accepting lost: 0 []
+   byte 20 holds the count of pieces; opened by accepting 0 []; not opened: {"it reads": 31346, "the record does not read: CorruptVolume(\"inode id mismatch\")": 64, "the record does not read: Inode(BadMeta(\"meta name length out of range": 8, "the record does not read: Inode(BadMeta(\"meta name not UTF-8\"))": 4, "the record does not read: Inode(Serialization(Decode(DecodeError { rec": 372}
+test w6_dropping_a_snapshot_with_one_flipped_bit ... FAULT w6: a snapshot's inode with one flipped bit, then the snapshot dropped (615 times): a new file landed on a live one in 77: [(36, 0, "/folder/in2"), (36, 3, "/folder/in1"), (36, 4, "/kept"), (36, 5, "/kept")]
+test w8_a_lost_piece_written_over ... FAULT w8 4 bytes in the lost block (pieces read [8192, 8192, 4096, 12288, 8192], change taken true): (clean, doubt, given back) damaged Ok((false, true, 0)), repair Ok((false, true, 0)); after the change Ok((false, false, 0)), repair Ok((false, false, 1)), at last Ok((true, false, 0)); 4092 of the 4096 bytes read as zero
+holds w8 append of 4 bytes (pieces read [8192, 8192, 4096, 12288, 8192], change taken true): (clean, doubt, given back) damaged Ok((false, true, 0)), repair Ok((false, true, 0)); after the change Ok((false, true, 0)), repair Ok((false, true, 0)), at last Ok((false, true, 0)); 4096 of the 4096 bytes read as zero
+holds w8 nothing (pieces read [8192, 8192, 4096, 12288, 8192], change taken true): (clean, doubt, given back) damaged Ok((false, true, 0)), repair Ok((false, true, 0)); after the change Ok((false, true, 0)), repair Ok((false, true, 0)), at last Ok((false, true, 0)); 4096 of the 4096 bytes read as zero
+== ad223a026, w1 to w6
+test w1_every_bit_of_root_folder_and_file ... w1 root: 32768 flips, no mount 0, change refused 409; of those: dry run clean 0, mended by a plain repair 0, by accepting 6, still refused 403, blocks freed by the plain repair 0; refused by byte: "53 bytes from Some(0)"; accepting lost: 0 []
+w1 folder: 32768 flips, no mount 0, change refused 406; of those: dry run clean 0, mended by a plain repair 0, by accepting 6, still refused 400, blocks freed by the plain repair 0; refused by byte: "58 bytes from Some(0)"; accepting lost: 0 []
+w1 file: 32768 flips, no mount 0, change refused 926; of those: dry run clean 53, mended by a plain repair 0, by accepting 242, still refused 684, blocks freed by the plain repair 0; refused by byte: "135 bytes from Some(0)"; accepting lost: 0 []
+test w2_two_records_one_block ... holds w2: file points at a live file's block: dry (clean, doubt) Ok(Ok((false, true))), repair (freed, clean, landed on) Some((0, false, None))
+holds w2: file points at a folder's records: dry (clean, doubt) Ok(Ok((false, true))), repair (freed, clean, landed on) Some((0, false, None))
+holds w2: file points at a block only the snapshot has: dry (clean, doubt) Ok(Ok((false, true))), repair (freed, clean, landed on) Some((0, false, None))
+holds w2: file points at a kept version's block: dry (clean, doubt) Ok(Ok((false, true))), repair (freed, clean, landed on) Some((0, false, None))
+holds w2: file points at the root folder's records: dry (clean, doubt) Ok(Ok((false, true))), repair (freed, clean, landed on) Some((0, false, None))
+holds w2: file points at block 1, the root records: dry (clean, doubt) Ok(Ok((false, true))), repair (freed, clean, landed on) Some((0, false, None))
+holds w2: file points at block 0: dry (clean, doubt) Ok(Ok((false, true))), repair (freed, clean, landed on) Some((0, false, None))
+holds w2: file points at a free block: dry (clean, doubt) Ok(Ok((false, true))), repair (freed, clean, landed on) Some((0, false, None))
+holds w2: file points at past the end: dry (clean, doubt) Ok(Ok((false, true))), repair (freed, clean, landed on) Some((0, false, None))
+holds w2: folder points at a live file's block: dry (clean, doubt) Ok(Ok((false, true))), repair (freed, clean, landed on) Some((0, false, None))
+holds w2: folder points at a block only the snapshot has: dry (clean, doubt) Ok(Ok((false, true))), repair (freed, clean, landed on) Some((0, false, None))
+holds w2: folder points at a kept version's block: dry (clean, doubt) Ok(Ok((false, true))), repair (freed, clean, landed on) Some((0, false, None))
+holds w2: folder points at the root folder's records: dry (clean, doubt) Ok(Ok((false, true))), repair (freed, clean, landed on) Some((0, false, None))
+holds w2: folder points at block 1, the root records: dry (clean, doubt) Ok(Ok((false, true))), repair (freed, clean, landed on) Some((0, false, None))
+holds w2: folder points at block 0: dry (clean, doubt) Ok(Ok((false, true))), repair (freed, clean, landed on) Some((0, false, None))
+holds w2: folder points at a free block: dry (clean, doubt) Ok(Ok((false, true))), repair (freed, clean, landed on) Some((0, false, None))
+holds w2: folder points at past the end: dry (clean, doubt) Ok(Ok((false, true))), repair (freed, clean, landed on) Some((0, false, None))
+holds w2: file with versions points at a live file's block: dry (clean, doubt) Ok(Ok((false, true))), repair (freed, clean, landed on) Some((0, false, None))
+holds w2: file with versions points at a folder's records: dry (clean, doubt) Ok(Ok((false, true))), repair (freed, clean, landed on) Some((0, false, None))
+holds w2: file with versions points at a block only the snapshot has: dry (clean, doubt) Ok(Ok((false, true))), repair (freed, clean, landed on) Some((0, false, None))
+holds w2: file with versions points at a kept version's block: dry (clean, doubt) Ok(Ok((false, true))), repair (freed, clean, landed on) Some((0, false, None))
+holds w2: file with versions points at the root folder's records: dry (clean, doubt) Ok(Ok((false, true))), repair (freed, clean, landed on) Some((0, false, None))
+holds w2: file with versions points at block 1, the root records: dry (clean, doubt) Ok(Ok((false, true))), repair (freed, clean, landed on) Some((0, false, None))
+holds w2: file with versions points at block 0: dry (clean, doubt) Ok(Ok((false, true))), repair (freed, clean, landed on) Some((0, false, None))
+holds w2: file with versions points at a free block: dry (clean, doubt) Ok(Ok((false, true))), repair (freed, clean, landed on) Some((0, false, None))
+holds w2: file with versions points at past the end: dry (clean, doubt) Ok(Ok((false, true))), repair (freed, clean, landed on) Some((0, false, None))
+test w3_a_damaged_record_and_then_an_ordinary_change ... w3 root, set an attribute: damage the check sees 32576, change taken 32273; then clean although the volume is not what it should be 0; repair then gave blocks back 0, a new file landed on another 0; []
+w3 root, write 4 bytes in block 1: damage the check sees 32576, change taken 32167; then clean although the volume is not what it should be 0; repair then gave blocks back 0, a new file landed on another 0; []
+w3 root, append: damage the check sees 32576, change taken 32167; then clean although the volume is not what it should be 0; repair then gave blocks back 0, a new file landed on another 0; []
+w3 root, make a file in it: damage the check sees 32576, change taken 32166; then clean although the volume is not what it should be 0; repair then gave blocks back 0, a new file landed on another 0; []
+w3 root, set its times: damage the check sees 32576, change taken 32273; then clean although the volume is not what it should be 0; repair then gave blocks back 0, a new file landed on another 0; []
+w3 folder, set an attribute: damage the check sees 32577, change taken 32277; then clean although the volume is not what it should be 0; repair then gave blocks back 0, a new file landed on another 0; []
+w3 folder, write 4 bytes in block 1: damage the check sees 32577, change taken 32171; then clean although the volume is not what it should be 0; repair then gave blocks back 0, a new file landed on another 0; []
+w3 folder, append: damage the check sees 32577, change taken 32171; then clean although the volume is not what it should be 0; repair then gave blocks back 0, a new file landed on another 0; []
+w3 folder, make a file in it: damage the check sees 32577, change taken 32170; then clean although the volume is not what it should be 0; repair then gave blocks back 0, a new file landed on another 0; []
+w3 folder, set its times: damage the check sees 32577, change taken 32277; then clean although the volume is not what it should be 0; repair then gave blocks back 0, a new file landed on another 0; []
+w3 folder, a change elsewhere in the volume: damage the check sees 32577, change taken 32248; then clean although the volume is not what it should be 0; repair then gave blocks back 0, a new file landed on another 0; []
+w3 file, set an attribute: damage the check sees 32379, change taken 31664; then clean although the volume is not what it should be 0; repair then gave blocks back 0, a new file landed on another 0; []
+w3 file, write 4 bytes in block 1: damage the check sees 32379, change taken 31505; then clean although the volume is not what it should be 0; repair then gave blocks back 0, a new file landed on another 0; []
+w3 file, append: damage the check sees 32379, change taken 31505; then clean although the volume is not what it should be 0; repair then gave blocks back 0, a new file landed on another 0; []
+w3 file, set its times: damage the check sees 32379, change taken 31664; then clean although the volume is not what it should be 0; repair then gave blocks back 0, a new file landed on another 0; []
+w3 file, a change elsewhere in the volume: damage the check sees 32379, change taken 31529; then clean although the volume is not what it should be 0; repair then gave blocks back 0, a new file landed on another 0; []
+w3 file with versions, set an attribute: damage the check sees 31748, change taken 31259; then clean although the volume is not what it should be 0; repair then gave blocks back 0, a new file landed on another 0; []
+w3 file with versions, write 4 bytes in block 1: damage the check sees 31748, change taken 31206; then clean although the volume is not what it should be 0; repair then gave blocks back 0, a new file landed on another 0; []
+w3 file with versions, append: damage the check sees 31748, change taken 31206; then clean although the volume is not what it should be 0; repair then gave blocks back 0, a new file landed on another 0; []
+w3 file with versions, set its times: damage the check sees 31748, change taken 31259; then clean although the volume is not what it should be 0; repair then gave blocks back 0, a new file landed on another 0; []
+w3 file with versions, a change elsewhere in the volume: damage the check sees 31748, change taken 30212; then clean although the volume is not what it should be 0; repair then gave blocks back 0, a new file landed on another 0; []
+w3 attribute index, set an attribute: damage the check sees 32513, change taken 32039; then clean although the volume is not what it should be 0; repair then gave blocks back 0, a new file landed on another 0; []
+w3 attribute index, write 4 bytes in block 1: damage the check sees 32513, change taken 32104; then clean although the volume is not what it should be 0; repair then gave blocks back 0, a new file landed on another 0; []
+w3 attribute index, append: damage the check sees 32513, change taken 32104; then clean although the volume is not what it should be 0; repair then gave blocks back 0, a new file landed on another 0; []
+w3 attribute index, set its times: damage the check sees 32513, change taken 32210; then clean although the volume is not what it should be 0; repair then gave blocks back 0, a new file landed on another 0; []
+w3 attribute index, a change elsewhere in the volume: damage the check sees 32513, change taken 31991; then clean although the volume is not what it should be 0; repair then gave blocks back 0, a new file landed on another 0; []
+w3 snapshot index, set an attribute: damage the check sees 32513, change taken 32210; then clean although the volume is not what it should be 0; repair then gave blocks back 0, a new file landed on another 0; []
+w3 snapshot index, write 4 bytes in block 1: damage the check sees 32513, change taken 32104; then clean although the volume is not what it should be 0; repair then gave blocks back 0, a new file landed on another 0; []
+w3 snapshot index, append: damage the check sees 32513, change taken 32104; then clean although the volume is not what it should be 0; repair then gave blocks back 0, a new file landed on another 0; []
+w3 snapshot index, set its times: damage the check sees 32513, change taken 32210; then clean although the volume is not what it should be 0; repair then gave blocks back 0, a new file landed on another 0; []
+w3 snapshot index, a change elsewhere in the volume: damage the check sees 32513, change taken 32066; then clean although the volume is not what it should be 0; repair then gave blocks back 0, a new file landed on another 0; []
+w3 reclaim queue, set an attribute: damage the check sees 31894, change taken 31888; then clean although the volume is not what it should be 0; repair then gave blocks back 0, a new file landed on another 0; []
+w3 reclaim queue, write 4 bytes in block 1: damage the check sees 31894, change taken 31876; then clean although the volume is not what it should be 0; repair then gave blocks back 0, a new file landed on another 0; []
+w3 reclaim queue, append: damage the check sees 31894, change taken 31876; then clean although the volume is not what it should be 0; repair then gave blocks back 0, a new file landed on another 0; []
+w3 reclaim queue, set its times: damage the check sees 31894, change taken 31888; then clean although the volume is not what it should be 0; repair then gave blocks back 0, a new file landed on another 0; []
+w3 reclaim queue, a change elsewhere in the volume: damage the check sees 31894, change taken 31815; then clean although the volume is not what it should be 0; repair then gave blocks back 0, a new file landed on another 0; []
+test w4_two_sectors_at_once ... holds w4: 28 pairs of zeroed sectors of inodes: repair freed blocks in 0: []
+test w5_older_volumes ... holds w5 version 3, root: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 0; []
+holds w5 version 3, folder: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 0; []
+holds w5 version 3, file: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 41; []
+holds w5 version 3, file with versions: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 40; []
+holds w5 version 3, other: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 41; []
+holds w5 version 3, attribute index: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 0; []
+holds w5 version 3, snapshot index: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 0; []
+holds w5 version 3, reclaim queue: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 0; []
+holds w5 version 4, root: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 0; []
+holds w5 version 4, folder: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 0; []
+holds w5 version 4, file: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 41; []
+holds w5 version 4, file with versions: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 40; []
+holds w5 version 4, other: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 41; []
+holds w5 version 4, attribute index: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 0; []
+holds w5 version 4, snapshot index: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 0; []
+holds w5 version 4, reclaim queue: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 0; []
+holds w5 version 5, root: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 0; []
+holds w5 version 5, folder: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 0; []
+holds w5 version 5, file: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 41; []
+holds w5 version 5, file with versions: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 40; []
+holds w5 version 5, other: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 41; []
+holds w5 version 5, attribute index: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 0; []
+holds w5 version 5, snapshot index: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 0; []
+holds w5 version 5, reclaim queue: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 0; []
+holds w5 version 6, root: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 0; []
+holds w5 version 6, folder: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 0; []
+holds w5 version 6, file: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 41; []
+holds w5 version 6, file with versions: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 40; []
+holds w5 version 6, other: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 41; []
+holds w5 version 6, attribute index: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 0; []
+holds w5 version 6, snapshot index: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 0; []
+holds w5 version 6, reclaim queue: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 0; []
+holds w5 version 7, root: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 0; []
+holds w5 version 7, folder: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 0; []
+holds w5 version 7, file: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 41; []
+holds w5 version 7, file with versions: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 164; []
+holds w5 version 7, other: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 41; []
+holds w5 version 7, attribute index: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 0; []
+holds w5 version 7, snapshot index: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 0; []
+holds w5 version 7, reclaim queue: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 0; []
+test w6_dropping_a_snapshot_with_one_flipped_bit ... FAULT w6: a snapshot's inode with one flipped bit, then the snapshot dropped (1120 times): a new file landed on a live one in 33: [(36, 0, "/folder/in2"), (36, 3, "/folder/in1"), (36, 4, "/kept"), (36, 5, "/kept")]
+== ad223a026, w1 with more words, w7, w8
+test w1_every_bit_of_root_folder_and_file ... w1 root: 32768 flips, no mount 0, change refused 409; of those: dry run clean 0, mended by a plain repair 0, by accepting 6, still refused 403, blocks freed by the plain repair 0; refused by byte: "53 bytes from Some(0)"; accepting lost: 0 []
+   byte 20 holds the count of pieces; opened by accepting 6 [(20, 2), (20, 3), (20, 4), (20, 5), (20, 6), (20, 7)]; not opened: {"it reads": 107, "the record does not read: CorruptVolume(\"inode id mismatch\")": 64, "the record does not read: Inode(BadMeta(\"meta name length out of range": 16, "the record does not read: Inode(Serialization(Decode(DecodeError { rec": 216}
+w1 folder: 32768 flips, no mount 0, change refused 406; of those: dry run clean 0, mended by a plain repair 0, by accepting 6, still refused 400, blocks freed by the plain repair 0; refused by byte: "58 bytes from Some(0)"; accepting lost: 0 []
+   byte 20 holds the count of pieces; opened by accepting 6 [(20, 2), (20, 3), (20, 4), (20, 5), (20, 6), (20, 7)]; not opened: {"it reads": 107, "the record does not read: CorruptVolume(\"inode id mismatch\")": 64, "the record does not read: Inode(BadMeta(\"meta name length out of range": 8, "the record does not read: Inode(BadMeta(\"meta name not UTF-8\"))": 6, "the record does not read: Inode(Serialization(Decode(DecodeError { rec": 215}
+w1 file: 32768 flips, no mount 0, change refused 926; of those: dry run clean 53, mended by a plain repair 0, by accepting 242, still refused 684, blocks freed by the plain repair 0; refused by byte: "135 bytes from Some(0)"; accepting lost: 0 []
+   byte 20 holds the count of pieces; opened by accepting 242 [(20, 2), (20, 3), (20, 4), (20, 5), (20, 6), (20, 7), (29, 4), (29, 5), (29, 6), (29, 7), (30, 0), (30, 1)]; not opened: {"it reads": 236, "the record does not read: CorruptVolume(\"inode id mismatch\")": 64, "the record does not read: Inode(BadMeta(\"meta name length out of range": 8, "the record does not read: Inode(BadMeta(\"meta name not UTF-8\"))": 4, "the record does not read: Inode(Serialization(Decode(DecodeError { rec": 372}
+test w7_the_ways ... w7 damaged: (why Some("damaged inodes: 2, first 5"), given back 0, repaired false)
+w7 forgotten: (why Some("damaged inodes: 1, first 6"), given back 0, repaired false)
+w7 the file with the hole accepted: (why Some("blocks without an owner: 41, first 2"), given back 41, repaired true); it reads the same: true
+w7 only the healthy one accepted, the damaged one still there: (why Some("damaged inodes: 1, first 5"), given back 0, repaired false)
+w7 file with its first sector gone: (why Some("damaged inodes: 1, first 5"), given back 0, repaired false); accepted CorruptVolume("inode id mismatch"); then Err(CorruptVolume("inode id mismatch")), owner Err(CorruptVolume("inode id mismatch"))
+w7 root: held by repair 561; accepted, then clean 0 (with a loss that shows 0); still held 561, by the snapshot's copy alone 6 [(true, 0, "CorruptVolume(\"inode id mismatch\")"), (true, 1, "CorruptVolume(\"inode id mismatch\")")]
+w7 folder: held by repair 559; accepted, then clean 0 (with a loss that shows 0); still held 559, by the snapshot's copy alone 6 [(true, 0, "CorruptVolume(\"inode id mismatch\")"), (true, 1, "CorruptVolume(\"inode id mismatch\")")]
+w7 file: held by repair 970; accepted, then clean 0 (with a loss that shows 0); still held 970, by the snapshot's copy alone 234 [(true, 0, "CorruptVolume(\"inode id mismatch\")"), (true, 1, "CorruptVolume(\"inode id mismatch\")")]
+w7 file with versions: held by repair 2206; accepted, then clean 0 (with a loss that shows 0); still held 2206, by the snapshot's copy alone 77 [(true, 0, "CorruptVolume(\"inode id mismatch\")"), (true, 1, "CorruptVolume(\"inode id mismatch\")")]
+w7 attribute index: held by repair 561; accepted, then clean 0 (with a loss that shows 0); still held 561, by the snapshot's copy alone 6 [(true, 0, "CorruptVolume(\"inode id mismatch\")"), (true, 1, "CorruptVolume(\"inode id mismatch\")")]
+w7 snapshot index: held by repair 560; accepted, then clean 6 (with a loss that shows 0); still held 554, by the snapshot's copy alone 0 [(true, 0, "CorruptVolume(\"inode id mismatch\")"), (true, 1, "CorruptVolume(\"inode id mismatch\")")]
+w7 reclaim queue: held by repair 163; accepted, then clean 0 (with a loss that shows 0); still held 163, by the snapshot's copy alone 6 [(true, 64, "(why Some(\"damaged inodes: 1, first 4\"), given back 0, repaired false)"), (true, 65, "(why Some(\"damaged inodes: 1, first 4\"), given back 0, repaired false)")]
+test w8_a_lost_piece_written_over ... FAULT w8 4 bytes in the lost block (pieces read [8192, 8192, 4096, 12288, 8192], change taken true): (clean, doubt, given back) damaged Ok((false, true, 0)), repair Ok((false, true, 0)); after the change Ok((false, false, 0)), repair Ok((false, false, 1)), at last Ok((true, false, 0)); 4092 of the 4096 bytes read as zero
+holds w8 append of 4 bytes (pieces read [8192, 8192, 4096, 12288, 8192], change taken true): (clean, doubt, given back) damaged Ok((false, true, 0)), repair Ok((false, true, 0)); after the change Ok((false, true, 0)), repair Ok((false, true, 0)), at last Ok((false, true, 0)); 4096 of the 4096 bytes read as zero
+holds w8 nothing (pieces read [8192, 8192, 4096, 12288, 8192], change taken true): (clean, doubt, given back) damaged Ok((false, true, 0)), repair Ok((false, true, 0)); after the change Ok((false, true, 0)), repair Ok((false, true, 0)), at last Ok((false, true, 0)); 4096 of the 4096 bytes read as zero
+== ad223a026, cases k01 to k09
+test k01_the_way_out_with_a_healthy_file_beside ...   k01 damaged: clean=false given back=0
+FAULT k01: the damaged file deleted (true), repair clean=false given back=0; again clean=false given back=0; free 15436 -> 15436; the other file reads whole: true
+called `Result::unwrap()` on an `Err` value: Inode(BadMeta("a name holds a NUL"))
+test k03_one_bit_of_the_snapshot_index ... FAULT k03: snapshot 3 of 1000 blocks: dry clean=false given back=0; repair clean=false given back=1005; then clean=true given back=0; snapshots listed Ok(0)
+test k04_one_bit_of_the_reclaim_queue ... FAULT k04: queue of 448 bytes, 3584 flips: mount refused 123, not clean afterwards 1424, a live file OVERWRITTEN 181 (first bit Some(193))
+test k05_an_inode_block_of_a_snapshot_gone_to_zeros ... holds k05: a write that never arrived: dry clean=false given back=0; repair clean=false given back=0; then clean=false given back=0
+test k06_one_bit_of_the_unused_tail_of_a_record ... holds k06: the root folder: create ok, write ok, set attribute ok, delete ok, snapshot ok; repair first clean=false given back=0, last clean=true given back=0
+holds k06: the attribute index: create ok, write ok, set attribute ok, delete ok, snapshot ok; repair first clean=false given back=0, last clean=true given back=0
+holds k06: the snapshot index: create ok, write ok, set attribute ok, delete ok, snapshot ok; repair first clean=false given back=0, last clean=true given back=0
+holds k06: the reclaim queue: create ok, write ok, set attribute ok, delete ok, snapshot ok; repair first clean=false given back=0, last clean=true given back=0
+holds k06: a file: create ok, write ok, set attribute ok, delete ok, snapshot ok; repair first clean=false given back=0, last clean=true given back=0
+test k07_a_row_of_a_record_not_read_whole ... FAULT k07: one bit of the record of a file owned by alice, 32317 that still read: get_attribute(owner) says there is none for 40; has_row says surely none for 40 (first bit Some(487))
+test k08_one_bit_of_a_folder_s_list ... FAULT k08: a folder of 5 now lists Ok(1); clean=true given back=0
+test k09_a_damaged_folder_has_no_way_out ... holds k09: one bit in the tail of a folder's record: delete the file in it true, move it out false, remove the folder true, rename it false; repair clean=true given back=0

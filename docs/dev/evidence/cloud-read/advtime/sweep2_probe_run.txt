@@ -1,0 +1,554 @@
+== c14c138ce, every third bit
+test s02_no_holes ... == files with holes: false. objects 72, blocks in use 666
+blocks with bytes, not free: 659
+kind                                                             tried nomount   error   doubt   fault   clean  c+lost   c+chg   freed  blocks  r+lost     hit    shut   shut2    slow   panic
+catalog inode 2: contents (records) | bit                          229       0      64       0       0     165       0       0       0       0       0       0      64      64       0       0
+catalog inode 2: contents (records) | block                          1       0       1       0       0       0       0       0       0       0       0       0       1       1       0       0
+catalog inode 2: contents (records) | sector                         1       0       1       0       0       0       0       0       0       0       0       0       1       1       0       0
+catalog inode 2: inode | bit                                       229       0       2     212       0      15       0       0       0       0       0       0     210     210       0       0
+catalog inode 2: inode | block                                       1       0       0       1       0       0       0       0       0       0       0       0       1       1       0       0
+catalog inode 2: inode | sector                                      1       0       0       1       0       0       0       0       0       0       0       0       1       1       0       0
+file in 150 pieces: file contents | bit                             21       0       0       0       0      21       0      21       0       0       0       0       0       0       0       0
+file in 150 pieces: file contents | block                            7       0       0       0       0       7       0       7       0       0       0       0       0       0       0       0
+file in 150 pieces: file contents | sector                          56       0       0       0       0      56       0      56       0       0       0       0       0       0       0       0
+file in 150 pieces: inode | bit                                   2956       0       0    1596     208    1152       3    1144       0       0       3       0       0       0       0       0
+      clean over a loss at block 320 byte 15 bit 0: "/p"
+      clean over a loss at block 320 byte 15 bit 3: "/p"
+file in 150 pieces: inode | block                                    1       0       0       1       0       0       0       0       0       0       0       0       0       0       0       0
+file in 150 pieces: inode | sector                                   8       0       0       3       5       0       0       0       4      86       0       0       0       0       0       0
+      FREED 22 at block 320 sector 2, clean then true, the next file lands on None
+      FREED 21 at block 320 sector 3, clean then true, the next file lands on None
+file in 30 pieces, large attribute: inode | bit                      3       0       0       3       0       0       0       0       0       0       0       0       0       0       0       0
+file in 30 pieces, large attribute: inode | block                    1       0       0       1       0       0       0       0       0       0       0       0       0       0       0       0
+file in 30 pieces, large attribute: inode | sector                   2       0       0       1       1       0       0       0       1      12       0       0       0       0       0       0
+      FREED 12 at block 388 sector 1, clean then true, the next file lands on None
+file in 30 pieces, large attribute: large attribute | bit           57       0       0       0       0      57       0      57       0       0       0       0       0       0       0       0
+file in 30 pieces, large attribute: large attribute | block          3       0       0       0       0       3       0       3       0       0       0       0       0       0       0       0
+file in 30 pieces, large attribute: large attribute | sector        17       0       0       0       0      17       0      17       0       0       0       0       0       0       0       0
+file with a ring stored apart: inode | bit                        2319       0       0    1440     223     656       5     609       0       0       5       0       0       0       0       0
+      clean over a loss at block 494 byte 16 bit 6: "/ring"
+      clean over a loss at block 494 byte 1132 bit 7: "/ring"
+file with a ring stored apart: inode | block                         1       0       0       1       0       0       0       0       0       0       0       0       0       0       0       0
+file with a ring stored apart: inode | sector                        6       0       0       6       0       0       0       0       0       0       0       0       0       0       0       0
+file with attributes and versions: inode | bit                     592       0       0     426      43     123       2      93       0       0       2       0       0       0       0       0
+      clean over a loss at block 459 byte 16 bit 6: "/rich"
+      clean over a loss at block 459 byte 464 bit 7: "/rich"
+file with attributes and versions: inode | block                     1       0       0       1       0       0       0       0       0       0       0       0       0       0       0       0
+file with attributes and versions: inode | sector                    2       0       0       1       1       0       0       0       1       2       0       0       0       0       0       0
+      FREED 2 at block 459 sector 1, clean then true, the next file lands on None
+file with attributes and versions: large attribute | bit            57       0       0       0       0      57       0      57       0       0       0       0       0       0       0       0
+file with attributes and versions: large attribute | block           3       0       0       0       0       3       0       3       0       0       0       0       0       0       0       0
+file with attributes and versions: large attribute | sector         17       0       0       0       0      17       0      17       0       0       0       0       0       0       0       0
+large folder: contents (records) | bit                           15617       0    2426       0   13073     118       4       6       0       0   13024       0       0       0       0       0
+      clean over a loss at block 455 byte 0 bit 3: "/big/052nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn"
+      clean over a loss at block 455 byte 448 bit 2: "/big/000nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn"
+large folder: contents (records) | block                             2       0       1       0       0       1       1       0       0       0       1       0       0       0       0       0
+      clean over a loss at block 455 whole: "/big/000nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn"
+large folder: contents (records) | sector                           14       0      13       0       0       1       1       0       0       0       1       0       0       0       0       0
+      clean over a loss at block 455 sector 0: "/big/000nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn"
+large folder: inode | bit                                          245       0       1     214      16      14       0       7       0       0       0       0       0       0       0       0
+large folder: inode | block                                          1       0       0       1       0       0       0       0       0       0       0       0       0       0       0       0
+large folder: inode | sector                                         1       0       0       1       0       0       0       0       0       0       0       0       0       0       0       0
+maps and trees UNAFSBT1 | bit                                      326       0     326       0       0       0       0       0       0       0       0       0       0       0       0       0
+maps and trees UNAFSBT1 | block                                      7       0       7       0       0       0       0       0       0       0       0       0       0       0       0       0
+maps and trees UNAFSBT1 | sector                                    31       0      31       0       0       0       0       0       0       0       0       0       0       0       0       0
+maps and trees UNAFSCX1 | bit                                      229       0      64       0       0     165       0       0       0       0       0       0       0       0       0       0
+maps and trees UNAFSCX1 | block                                      1       0       1       0       0       0       0       0       0       0       0       0       0       0       0       0
+maps and trees UNAFSCX1 | sector                                     1       0       1       0       0       0       0       0       0       0       0       0       0       0       0       0
+other (map leaf, index block, snapshot's records) | bit           5779       0     734       0       1    5044       0       0       1     167       1       0       0       0       0       0
+      FREED 167 at block 499 byte 1 bit 1, clean then true, the next file lands on None
+other (map leaf, index block, snapshot's records) | block            6       0       2       0       0       4       0       0       0       0       0       0       0       0       0       0
+other (map leaf, index block, snapshot's records) | sector          16       0       3       0       0      13       0       0       0       0       0       0       0       0       0       0
+other small files: inode | bit                                    2519       0       0    1251    1241      27       2      23       0       0       2       0       0       0       0       0
+      clean over a loss at block 383 byte 15 bit 0: "/other"
+      clean over a loss at block 659 byte 15 bit 0: "/q"
+other small files: inode | block                                    61       0       0      61       0       0       0       0       0       0       0       0       0       0       0       0
+other small files: inode | sector                                   62       0       0      61       1       0       0       0       1       9       0       0       0       0       0       0
+      FREED 9 at block 383 sector 1, clean then true, the next file lands on None
+other: file contents | bit                                          15       0       0       0       0      15       0      15       0       0       0       0       0       0       0       0
+other: file contents | block                                         5       0       0       0       0       5       0       5       0       0       0       0       0       0       0       0
+other: file contents | sector                                       40       0       0       0       0      40       0      40       0       0       0       0       0       0       0       0
+plain file: file contents | bit                                      3       0       0       0       0       3       0       3       0       0       0       0       0       0       0       0
+plain file: file contents | block                                    1       0       0       0       0       1       0       1       0       0       0       0       0       0       0       0
+plain file: file contents | sector                                   8       0       0       0       0       8       0       8       0       0       0       0       0       0       0       0
+plain file: inode | bit                                            264       0       0     222      19      23       0      14       0       0       0       0       0       0       0       0
+plain file: inode | block                                            1       0       0       1       0       0       0       0       0       0       0       0       0       0       0       0
+plain file: inode | sector                                           1       0       0       1       0       0       0       0       0       0       0       0       0       0       0       0
+reclaim queue inode 4: inode | bit                                 317      32       0     210      51      24       0       0       0       0       0       0       0       0       0       0
+reclaim queue inode 4: inode | block                                 1       1       0       0       0       0       0       0       0       0       0       0       0       0       0       0
+reclaim queue inode 4: inode | sector                                1       1       0       0       0       0       0       0       0       0       0       0       0       0       0       0
+root folder: contents (records) | bit                              350       0     109       0      78     163       4       4       0       0      70       0      75      75       0       0
+      clean over a loss at block 472 byte 0 bit 0: "/sub"
+      clean over a loss at block 472 byte 0 bit 3: "/few"
+root folder: contents (records) | block                              1       0       0       0       0       1       1       0       0       0       1       0       0       0       0       0
+      clean over a loss at block 472 whole: "/big"
+root folder: contents (records) | sector                             1       0       0       0       0       1       1       0       0       0       1       0       0       0       0       0
+      clean over a loss at block 472 sector 0: "/big"
+root folder: inode | bit                                           229       0       6     212       0      11       1       3       0       0       1       0     211     211       0       0
+      clean over a loss at block 475 byte 33 bit 4: "/big"
+root folder: inode | block                                           1       0       0       1       0       0       0       0       0       0       0       0       1       1       0       0
+root folder: inode | sector                                          1       0       0       1       0       0       0       0       0       0       0       0       1       1       0       0
+root records | bit                                                 356       0       0       0       0     356       0       0       0       0       0       0       0       0       0       0
+root records | block                                                 1       1       0       0       0       0       0       0       0       0       0       0       0       0       0       0
+root records | sector                                                2       0       0       0       0       2       0       0       0       0       0       0       0       0       0       0
+small folder: contents (records) | bit                             181       0      16       0       2     163       1       0       0       0       3       0       0       0       0       0
+      clean over a loss at block 453 byte 0 bit 0: "/sub/x"
+small folder: contents (records) | block                             1       0       0       0       0       1       1       0       0       0       1       0       0       0       0       0
+      clean over a loss at block 453 whole: "/sub/x"
+small folder: contents (records) | sector                            1       0       0       0       0       1       1       0       0       0       1       0       0       0       0       0
+      clean over a loss at block 453 sector 0: "/sub/x"
+small folder: inode | bit                                          290       0       2     230      20      38       1      29       0       0       2       0       0       0       0       0
+      clean over a loss at block 444 byte 33 bit 4: "/sub/x"
+small folder: inode | block                                          1       0       0       1       0       0       0       0       0       0       0       0       0       0       0       0
+small folder: inode | sector                                         1       0       0       1       0       0       0       0       0       0       0       0       0       0       0       0
+snapshot index inode 3: contents (records) | bit                   209       0      26       0       1     182       8       0       1     168       9       0       0       0       0       0
+      FREED 168 at block 491 byte 0 bit 0, clean then true, the next file lands on None
+      clean over a loss at block 491 byte 8 bit 2: "snapshot 553"
+      clean over a loss at block 491 byte 8 bit 5: "snapshot 553"
+snapshot index inode 3: contents (records) | block                   1       0       0       0       1       0       0       0       1     168       1       0       0       0       0       0
+      FREED 168 at block 491 whole, clean then true, the next file lands on None
+snapshot index inode 3: contents (records) | sector                  1       0       0       0       1       0       0       0       1     168       1       0       0       0       0       0
+      FREED 168 at block 491 sector 0, clean then true, the next file lands on None
+snapshot index inode 3: inode | bit                                229       0       3     212       1      13       0       0       1     168       1       0       0       0       0       0
+      FREED 168 at block 495 byte 33 bit 4, clean then true, the next file lands on None
+snapshot index inode 3: inode | block                                1       0       0       1       0       0       0       0       0       0       0       0       0       0       0       0
+snapshot index inode 3: inode | sector                               1       0       0       1       0       0       0       0       0       0       0       0       0       0       0       0
+snapshot: file contents | bit                                        3       0       0       0       0       3       0       3       0       0       0       0       0       0       0       0
+snapshot: file contents | block                                      1       0       0       0       0       1       0       1       0       0       0       0       0       0       0       0
+snapshot: file contents | sector                                     8       0       0       0       0       8       0       8       0       0       0       0       0       0       0       0
+snapshot: inode (or just freed) | bit                             4351       0     514    1140    1418    1279      15    1172     473     493      15       0       0       0       0       0
+      FREED 1 at block 9 byte 36 bit 2, clean then true, the next file lands on None
+      clean over a loss at block 13 byte 0 bit 0: "snapshot 553"
+      clean over a loss at block 13 byte 0 bit 3: "snapshot 553"
+      FREED 1 at block 9 byte 44 bit 3, clean then true, the next file lands on None
+snapshot: inode (or just freed) | block                              6       0       0       2       4       0       0       0       4     162       2       0       0       0       0       0
+      FREED 1 at block 9 whole, clean then true, the next file lands on None
+      FREED 6 at block 13 whole, clean then true, the next file lands on None
+snapshot: inode (or just freed) | sector                            13       0       0       3       9       1       0       0       9     142       1       0       0       0       0       0
+      FREED 1 at block 9 sector 0, clean then true, the next file lands on None
+      FREED 6 at block 13 sector 0, clean then true, the next file lands on None
+superblock | bit                                                   203      42       0       0       0     161       0       0       0       0       0       0       0       0       0       0
+superblock | block                                                   1       1       0       0       0       0       0       0       0       0       0       0       0       0       0       0
+superblock | sector                                                  1       1       0       0       0       0       0       0       0       0       0       0       0       0       0       0
+ok
+test s03_with_holes ... == files with holes: true. objects 73, blocks in use 670
+blocks with bytes, not free: 663
+kind                                                             tried nomount   error   doubt   fault   clean  c+lost   c+chg   freed  blocks  r+lost     hit    shut   shut2    slow   panic
+catalog inode 2: contents (records) | bit                          229       0      64       0       0     165       0       0       0       0       0       0      64      64       0       0
+catalog inode 2: contents (records) | block                          1       0       1       0       0       0       0       0       0       0       0       0       1       1       0       0
+catalog inode 2: contents (records) | sector                         1       0       1       0       0       0       0       0       0       0       0       0       1       1       0       0
+catalog inode 2: inode | bit                                       229       0       3     211       0      15       0       0       0       0       0       0     210     210       0       0
+catalog inode 2: inode | block                                       1       0       0       1       0       0       0       0       0       0       0       0       1       1       0       0
+catalog inode 2: inode | sector                                      1       0       0       1       0       0       0       0       0       0       0       0       1       1       0       0
+file in 150 pieces: inode | bit                                   2956       0       0    1596     208    1152       3    1144       0       0       3       0       0       0       0       0
+      clean over a loss at block 320 byte 15 bit 0: "/p"
+      clean over a loss at block 320 byte 15 bit 3: "/p"
+file in 150 pieces: inode | block                                    1       0       0       1       0       0       0       0       0       0       0       0       0       0       0       0
+file in 150 pieces: inode | sector                                   8       0       0       3       5       0       0       0       4      86       0       0       0       0       0       0
+      FREED 22 at block 320 sector 2, clean then true, the next file lands on None
+      FREED 21 at block 320 sector 3, clean then true, the next file lands on None
+file in 30 pieces, large attribute: file contents | bit              3       0       0       0       0       3       0       3       0       0       0       0       0       0       0       0
+file in 30 pieces, large attribute: file contents | block            1       0       0       0       0       1       0       1       0       0       0       0       0       0       0       0
+file in 30 pieces, large attribute: file contents | sector           8       0       0       0       0       8       0       8       0       0       0       0       0       0       0       0
+file in 30 pieces, large attribute: inode | bit                      3       0       0       3       0       0       0       0       0       0       0       0       0       0       0       0
+file in 30 pieces, large attribute: inode | block                    1       0       0       1       0       0       0       0       0       0       0       0       0       0       0       0
+file in 30 pieces, large attribute: inode | sector                   2       0       0       1       1       0       0       0       1      12       0       0       0       0       0       0
+      FREED 12 at block 388 sector 1, clean then true, the next file lands on None
+file in 30 pieces, large attribute: large attribute | bit           57       0       0       0       0      57       0      57       0       0       0       0       0       0       0       0
+file in 30 pieces, large attribute: large attribute | block          3       0       0       0       0       3       0       3       0       0       0       0       0       0       0       0
+file in 30 pieces, large attribute: large attribute | sector        17       0       0       0       0      17       0      17       0       0       0       0       0       0       0       0
+file with a ring stored apart: inode | bit                        2319       0       0    1435     228     656       5     609       0       0       5       0       0       0       0       0
+      clean over a loss at block 498 byte 16 bit 6: "/ring"
+      clean over a loss at block 498 byte 1132 bit 7: "/ring"
+file with a ring stored apart: inode | block                         1       0       0       1       0       0       0       0       0       0       0       0       0       0       0       0
+file with a ring stored apart: inode | sector                        6       0       0       6       0       0       0       0       0       0       0       0       0       0       0       0
+file with attributes and versions: inode | bit                     609       0       0     445      43     121       3      91       0       0       3       0       0       0       0       0
+      clean over a loss at block 463 byte 16 bit 6: "/rich"
+      clean over a loss at block 463 byte 293 bit 1: "/rich"
+file with attributes and versions: inode | block                     1       0       0       1       0       0       0       0       0       0       0       0       0       0       0       0
+file with attributes and versions: inode | sector                    2       0       0       1       1       0       0       0       1       3       0       0       0       0       0       0
+      FREED 3 at block 463 sector 1, clean then true, the next file lands on None
+file with attributes and versions: large attribute | bit            57       0       0       0       0      57       0      57       0       0       0       0       0       0       0       0
+file with attributes and versions: large attribute | block           3       0       0       0       0       3       0       3       0       0       0       0       0       0       0       0
+file with attributes and versions: large attribute | sector         17       0       0       0       0      17       0      17       0       0       0       0       0       0       0       0
+file with holes: inode | bit                                       271       0       0     223      21      27       0      18       0       0       0       0       0       0       0       0
+file with holes: inode | block                                       1       0       0       1       0       0       0       0       0       0       0       0       0       0       0       0
+file with holes: inode | sector                                      1       0       0       1       0       0       0       0       0       0       0       0       0       0       0       0
+large folder: contents (records) | bit                           15617       0    2425       0   13074     118       4       7       0       0   13024       0       0       0       0       0
+      clean over a loss at block 457 byte 0 bit 3: "/big/052nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn"
+      clean over a loss at block 457 byte 448 bit 2: "/big/000nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn"
+large folder: contents (records) | block                             2       0       1       0       0       1       1       0       0       0       1       0       0       0       0       0
+      clean over a loss at block 457 whole: "/big/000nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn"
+large folder: contents (records) | sector                           14       0      13       0       0       1       1       0       0       0       1       0       0       0       0       0
+      clean over a loss at block 457 sector 0: "/big/000nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn"
+large folder: inode | bit                                          263       0       7     225      15      16       0       7       0       0       0       0       0       0       0       0
+large folder: inode | block                                          1       0       0       1       0       0       0       0       0       0       0       0       0       0       0       0
+large folder: inode | sector                                         1       0       0       1       0       0       0       0       0       0       0       0       0       0       0       0
+maps and trees UNAFSBT1 | bit                                      323       0     323       0       0       0       0       0       0       0       0       0       0       0       0       0
+maps and trees UNAFSBT1 | block                                      7       0       7       0       0       0       0       0       0       0       0       0       0       0       0       0
+maps and trees UNAFSBT1 | sector                                    32       0      32       0       0       0       0       0       0       0       0       0       0       0       0       0
+maps and trees UNAFSCX1 | bit                                      229       0      64       0       0     165       0       0       0       0       0       0       0       0       0       0
+maps and trees UNAFSCX1 | block                                      1       0       1       0       0       0       0       0       0       0       0       0       0       0       0       0
+maps and trees UNAFSCX1 | sector                                     1       0       1       0       0       0       0       0       0       0       0       0       0       0       0       0
+other (map leaf, index block, snapshot's records) | bit           5830       0     750       1       0    5079       0       0       0       0       0       0       0       0       0       0
+other (map leaf, index block, snapshot's records) | block            6       0       2       0       0       4       0       0       0       0       0       0       0       0       0       0
+other (map leaf, index block, snapshot's records) | sector          16       0       3       0       0      13       0       0       0       0       0       0       0       0       0       0
+other small files: inode | bit                                    2519       0       0    1251    1241      27       2      23       0       0       2       0       0       0       0       0
+      clean over a loss at block 383 byte 15 bit 0: "/other"
+      clean over a loss at block 663 byte 15 bit 0: "/q"
+other small files: inode | block                                    61       0       0      61       0       0       0       0       0       0       0       0       0       0       0       0
+other small files: inode | sector                                   62       0       0      61       1       0       0       0       1       9       0       0       0       0       0       0
+      FREED 9 at block 383 sector 1, clean then true, the next file lands on None
+other: file contents | bit                                          15       0       0       0       0      15       0      15       0       0       0       0       0       0       0       0
+other: file contents | block                                         5       0       0       0       0       5       0       5       0       0       0       0       0       0       0       0
+other: file contents | sector                                       40       0       0       0       0      40       0      40       0       0       0       0       0       0       0       0
+plain file: inode | bit                                            264       0       0     222      19      23       0      14       0       0       0       0       0       0       0       0
+plain file: inode | block                                            1       0       0       1       0       0       0       0       0       0       0       0       0       0       0       0
+plain file: inode | sector                                           1       0       0       1       0       0       0       0       0       0       0       0       0       0       0       0
+reclaim queue inode 4: inode | bit                                 317      32       0     210      51      24       0       0       0       0       0       0       0       0       0       0
+reclaim queue inode 4: inode | block                                 1       1       0       0       0       0       0       0       0       0       0       0       0       0       0       0
+reclaim queue inode 4: inode | sector                                1       1       0       0       0       0       0       0       0       0       0       0       0       0       0       0
+root folder: contents (records) | bit                              373       0     121       0      94     158       1       3       0       0      82       0      82      82       0       0
+      clean over a loss at block 476 byte 0 bit 3: "/holes"
+root folder: contents (records) | block                              1       0       0       0       0       1       1       0       0       0       1       0       0       0       0       0
+      clean over a loss at block 476 whole: "/big"
+root folder: contents (records) | sector                             1       0       0       0       0       1       1       0       0       0       1       0       0       0       0       0
+      clean over a loss at block 476 sector 0: "/big"
+root folder: inode | bit                                           229       0       7     212       0      10       1       2       0       0       1       0     212     212       0       0
+      clean over a loss at block 479 byte 33 bit 4: "/big"
+root folder: inode | block                                           1       0       0       1       0       0       0       0       0       0       0       0       1       1       0       0
+root folder: inode | sector                                          1       0       0       1       0       0       0       0       0       0       0       0       1       1       0       0
+root records | bit                                                 356       0       0       0       0     356       0       0       0       0       0       0       0       0       0       0
+root records | block                                                 1       1       0       0       0       0       0       0       0       0       0       0       0       0       0       0
+root records | sector                                                2       0       0       0       0       2       0       0       0       0       0       0       0       0       0       0
+small folder: contents (records) | bit                             181       0      16       0       2     163       1       0       0       0       3       0       0       0       0       0
+      clean over a loss at block 455 byte 0 bit 0: "/sub/x"
+small folder: contents (records) | block                             1       0       0       0       0       1       1       0       0       0       1       0       0       0       0       0
+      clean over a loss at block 455 whole: "/sub/x"
+small folder: contents (records) | sector                            1       0       0       0       0       1       1       0       0       0       1       0       0       0       0       0
+      clean over a loss at block 455 sector 0: "/sub/x"
+small folder: inode | bit                                          290       0       2     230      20      38       1      29       0       0       2       0       0       0       0       0
+      clean over a loss at block 450 byte 33 bit 4: "/sub/x"
+small folder: inode | block                                          1       0       0       1       0       0       0       0       0       0       0       0       0       0       0       0
+small folder: inode | sector                                         1       0       0       1       0       0       0       0       0       0       0       0       0       0       0       0
+snapshot index inode 3: contents (records) | bit                   209       0      26       1       0     182       8       0       0       0       8       0       0       0       0       0
+      clean over a loss at block 495 byte 8 bit 2: "snapshot 557"
+      clean over a loss at block 495 byte 8 bit 5: "snapshot 557"
+snapshot index inode 3: contents (records) | block                   1       0       0       1       0       0       0       0       0       0       0       0       0       0       0       0
+snapshot index inode 3: contents (records) | sector                  1       0       0       1       0       0       0       0       0       0       0       0       0       0       0       0
+snapshot index inode 3: inode | bit                                229       0       3     213       0      13       0       0       0       0       0       0       0       0       0       0
+snapshot index inode 3: inode | block                                1       0       0       1       0       0       0       0       0       0       0       0       0       0       0       0
+snapshot index inode 3: inode | sector                               1       0       0       1       0       0       0       0       0       0       0       0       0       0       0       0
+snapshot: file contents | bit                                       24       0       0       0       0      24       0      24       0       0       0       0       0       0       0       0
+snapshot: file contents | block                                      8       0       0       0       0       8       0       8       0       0       0       0       0       0       0       0
+snapshot: file contents | sector                                    64       0       0       0       0      64       0      64       0       0       0       0       0       0       0       0
+snapshot: inode (or just freed) | bit                             4351       0     514    1139    1419    1279      15    1172     474     494      15       0       0       0       0       0
+      clean over a loss at block 13 byte 0 bit 0: "snapshot 557"
+      clean over a loss at block 13 byte 0 bit 3: "snapshot 557"
+      FREED 1 at block 9 byte 36 bit 2, clean then true, the next file lands on None
+      FREED 1 at block 9 byte 44 bit 3, clean then true, the next file lands on None
+snapshot: inode (or just freed) | block                              6       0       0       3       3       0       0       0       3     156       1       0       0       0       0       0
+      FREED 1 at block 9 whole, clean then true, the next file lands on None
+      FREED 5 at block 475 whole, clean then true, the next file lands on None
+snapshot: inode (or just freed) | sector                            13       0       0       4       8       1       0       0       8     136       0       0       0       0       0       0
+      FREED 1 at block 9 sector 0, clean then true, the next file lands on None
+      FREED 5 at block 475 sector 0, clean then true, the next file lands on None
+superblock | bit                                                   203      42       0       0       0     161       0       0       0       0       0       0       0       0       0       0
+superblock | block                                                   1       1       0       0       0       0       0       0       0       0       0       0       0       0       0       0
+superblock | sector                                                  1       1       0       0       0       0       0       0       0       0       0       0       0       0       0       0
+ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 285.07s
+
+== the same, every bit of two kinds
+== files with holes: false. objects 72, blocks in use 666
+blocks with bytes, not free: 659
+kind                                                             tried nomount   error   doubt   fault   clean  c+lost   c+chg   freed  blocks  r+lost     hit    shut   shut2    slow   panic
+snapshot index inode 3: contents (records) | bit                   627       0      81       0       1     545      24       0       1     168      25       0       0       0       0       0
+      FREED 168 at block 491 byte 0 bit 0, clean then true, the next file lands on None
+      clean over a loss at block 491 byte 8 bit 0: "snapshot 553"
+      clean over a loss at block 491 byte 8 bit 1: "snapshot 553"
+snapshot index inode 3: contents (records) | block                   1       0       0       0       1       0       0       0       1     168       1       0       0       0       0       0
+      FREED 168 at block 491 whole, clean then true, the next file lands on None
+snapshot index inode 3: contents (records) | sector                  1       0       0       0       1       0       0       0       1     168       1       0       0       0       0       0
+      FREED 168 at block 491 sector 0, clean then true, the next file lands on None
+snapshot index inode 3: inode | bit                                686       0       5     633       1      47       0       0       1     168       1       0       0       0       0       0
+      FREED 168 at block 495 byte 33 bit 4, clean then true, the next file lands on None
+snapshot index inode 3: inode | block                                1       0       0       1       0       0       0       0       0       0       0       0       0       0       0       0
+snapshot index inode 3: inode | sector                               1       0       0       1       0       0       0       0       0       0       0       0       0       0       0       0
+test s02_no_holes ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 9.57s
+
+== files with holes: false. objects 72, blocks in use 666
+blocks with bytes, not free: 659
+kind                                                             tried nomount   error   doubt   fault   clean  c+lost   c+chg   freed  blocks  r+lost     hit    shut   shut2    slow   panic
+root folder: inode | bit                                           686       0      16     632       1      37       1      12       0       0       1       0     628     628       0       0
+      clean over a loss at block 475 byte 33 bit 4: "/big"
+root folder: inode | block                                           1       0       0       1       0       0       0       0       0       0       0       0       1       1       0       0
+root folder: inode | sector                                          1       0       0       1       0       0       0       0       0       0       0       0       1       1       0       0
+test s02_no_holes ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 5.14s
+
+== ad223a026, every third bit
+test s02_no_holes ... == files with holes: false. objects 72, blocks in use 666
+blocks with bytes, not free: 659
+kind                                                             tried nomount   error   doubt   fault   clean  c+lost   c+chg   freed  blocks  r+lost     hit    shut   shut2    slow   panic
+catalog inode 2: contents (records) | bit                          229       0       0      64       0     165       0       0       0       0       0       0      64      64       0       0
+catalog inode 2: contents (records) | block                          1       0       0       1       0       0       0       0       0       0       0       0       1       1       0       0
+catalog inode 2: contents (records) | sector                         1       0       0       1       0       0       0       0       0       0       0       0       1       1       0       0
+catalog inode 2: inode | bit                                       229       0       0      43     183       3       0       0       0       0       0       0      32      32       0       0
+catalog inode 2: inode | block                                       1       0       0       1       0       0       0       0       0       0       0       0       1       1       0       0
+catalog inode 2: inode | sector                                      1       0       0       1       0       0       0       0       0       0       0       0       1       1       0       0
+file in 150 pieces: file contents | bit                             21       0       0       0       0      21       0      21       0       0       0       0       0       0       0       0
+file in 150 pieces: file contents | block                            7       0       0       0       0       7       0       7       0       0       0       0       0       0       0       0
+file in 150 pieces: file contents | sector                          56       0       0       0       0      56       0      56       0       0       0       0       0       0       0       0
+file in 150 pieces: inode | bit                                   2956       0       0    2888      53      15       3      11       0       0       3       0       0       0       0       0
+      clean over a loss at block 320 byte 15 bit 0: "/p"
+      clean over a loss at block 320 byte 15 bit 3: "/p"
+file in 150 pieces: inode | block                                    1       0       0       1       0       0       0       0       0       0       0       0       0       0       0       0
+file in 150 pieces: inode | sector                                   8       0       0       7       1       0       0       0       0       0       0       0       0       0       0       0
+file in 30 pieces, large attribute: inode | bit                      3       0       0       2       1       0       0       0       0       0       0       0       0       0       0       0
+file in 30 pieces, large attribute: inode | block                    1       0       0       1       0       0       0       0       0       0       0       0       0       0       0       0
+file in 30 pieces, large attribute: inode | sector                   2       0       0       2       0       0       0       0       0       0       0       0       0       0       0       0
+file in 30 pieces, large attribute: large attribute | bit           57       0       0       0       0      57       0      57       0       0       0       0       0       0       0       0
+file in 30 pieces, large attribute: large attribute | block          3       0       0       0       0       3       0       3       0       0       0       0       0       0       0       0
+file in 30 pieces, large attribute: large attribute | sector        17       0       0       0       0      17       0      17       0       0       0       0       0       0       0       0
+file with a ring stored apart: inode | bit                        2319       0       0    2036     150     133       5      87       0       0       5       0       0       0       0       0
+      clean over a loss at block 494 byte 16 bit 6: "/ring"
+      clean over a loss at block 494 byte 1132 bit 7: "/ring"
+file with a ring stored apart: inode | block                         1       0       0       1       0       0       0       0       0       0       0       0       0       0       0       0
+file with a ring stored apart: inode | sector                        6       0       0       6       0       0       0       0       0       0       0       0       0       0       0       0
+file with attributes and versions: inode | bit                     592       0       0     280     202     110       2      86       0       0       2       0       0       0       0       0
+      clean over a loss at block 459 byte 16 bit 6: "/rich"
+      clean over a loss at block 459 byte 464 bit 7: "/rich"
+file with attributes and versions: inode | block                     1       0       0       1       0       0       0       0       0       0       0       0       0       0       0       0
+file with attributes and versions: inode | sector                    2       0       0       2       0       0       0       0       0       0       0       0       0       0       0       0
+file with attributes and versions: large attribute | bit            57       0       0       0       0      57       0      57       0       0       0       0       0       0       0       0
+file with attributes and versions: large attribute | block           3       0       0       0       0       3       0       3       0       0       0       0       0       0       0       0
+file with attributes and versions: large attribute | sector         17       0       0       0       0      17       0      17       0       0       0       0       0       0       0       0
+large folder: contents (records) | bit                           15617       0       0    2433   13070     114       1       6       0       0   13021       0       0       0       0       0
+      clean over a loss at block 455 byte 0 bit 3: "/big/052nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn"
+large folder: contents (records) | block                             2       0       0       1       0       1       1       0       0       0       1       0       0       0       0       0
+      clean over a loss at block 455 whole: "/big/000nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn"
+large folder: contents (records) | sector                           14       0       0      13       0       1       1       0       0       0       1       0       0       0       0       0
+      clean over a loss at block 455 sector 0: "/big/000nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn"
+large folder: inode | bit                                          245       0       0      47     198       0       0       0       0       0       0       0       0       0       0       0
+large folder: inode | block                                          1       0       0       1       0       0       0       0       0       0       0       0       0       0       0       0
+large folder: inode | sector                                         1       0       0       1       0       0       0       0       0       0       0       0       0       0       0       0
+maps and trees UNAFSBT1 | bit                                      326       0       0     326       0       0       0       0       0       0       0       0       0       0       0       0
+maps and trees UNAFSBT1 | block                                      7       0       0       7       0       0       0       0       0       0       0       0       0       0       0       0
+maps and trees UNAFSBT1 | sector                                    31       0       0      31       0       0       0       0       0       0       0       0       0       0       0       0
+maps and trees UNAFSCX1 | bit                                      229       0       0      64       0     165       0       0       0       0       0       0       0       0       0       0
+maps and trees UNAFSCX1 | block                                      1       0       0       1       0       0       0       0       0       0       0       0       0       0       0       0
+maps and trees UNAFSCX1 | sector                                     1       0       0       1       0       0       0       0       0       0       0       0       0       0       0       0
+other (map leaf, index block, snapshot's records) | bit           5779       0     734       1       0    5044       0       0       0       0       0       0       0       0       0       0
+other (map leaf, index block, snapshot's records) | block            6       0       2       0       0       4       0       0       0       0       0       0       0       0       0       0
+other (map leaf, index block, snapshot's records) | sector          16       0       3       0       0      13       0       0       0       0       0       0       0       0       0       0
+other small files: inode | bit                                    2519       0       0     300    2215       4       2       1       0       0       2       0       0       0       0       0
+      clean over a loss at block 383 byte 15 bit 0: "/other"
+      clean over a loss at block 659 byte 15 bit 0: "/q"
+other small files: inode | block                                    61       0       0      61       0       0       0       0       0       0       0       0       0       0       0       0
+other small files: inode | sector                                   62       0       0      62       0       0       0       0       0       0       0       0       0       0       0       0
+other: file contents | bit                                          15       0       0       0       0      15       0      15       0       0       0       0       0       0       0       0
+other: file contents | block                                         5       0       0       0       0       5       0       5       0       0       0       0       0       0       0       0
+other: file contents | sector                                       40       0       0       0       0      40       0      40       0       0       0       0       0       0       0       0
+plain file: file contents | bit                                      3       0       0       0       0       3       0       3       0       0       0       0       0       0       0       0
+plain file: file contents | block                                    1       0       0       0       0       1       0       1       0       0       0       0       0       0       0       0
+plain file: file contents | sector                                   8       0       0       0       0       8       0       8       0       0       0       0       0       0       0       0
+plain file: inode | bit                                            264       0       0      44     201      19       0      14       0       0       0       0       0       0       0       0
+plain file: inode | block                                            1       0       0       1       0       0       0       0       0       0       0       0       0       0       0       0
+plain file: inode | sector                                           1       0       0       1       0       0       0       0       0       0       0       0       0       0       0       0
+reclaim queue inode 4: inode | bit                                 317      32       0      13     258      14       0       0       0       0       0       0       0       0       0       0
+reclaim queue inode 4: inode | block                                 1       1       0       0       0       0       0       0       0       0       0       0       0       0       0       0
+reclaim queue inode 4: inode | sector                                1       1       0       0       0       0       0       0       0       0       0       0       0       0       0       0
+root folder: contents (records) | bit                              350       0       0     113      77     160       2       3       0       0      68       0      75      75       0       0
+      clean over a loss at block 472 byte 0 bit 0: "/sub"
+      clean over a loss at block 472 byte 0 bit 3: "/few"
+root folder: contents (records) | block                              1       0       0       0       0       1       1       0       0       0       1       0       0       0       0       0
+      clean over a loss at block 472 whole: "/big"
+root folder: contents (records) | sector                             1       0       0       0       0       1       1       0       0       0       1       0       0       0       0       0
+      clean over a loss at block 472 sector 0: "/big"
+root folder: inode | bit                                           229       0       3      43     183       0       0       0       0       0       0       0      33      33       0       0
+root folder: inode | block                                           1       0       0       1       0       0       0       0       0       0       0       0       1       1       0       0
+root folder: inode | sector                                          1       0       0       1       0       0       0       0       0       0       0       0       1       1       0       0
+root records | bit                                                 356       0       0       0       0     356       0       0       0       0       0       0       0       0       0       0
+root records | block                                                 1       1       0       0       0       0       0       0       0       0       0       0       0       0       0       0
+root records | sector                                                2       0       0       0       0       2       0       0       0       0       0       0       0       0       0       0
+small folder: contents (records) | bit                             181       0       0      16       2     163       1       0       0       0       3       0       0       0       0       0
+      clean over a loss at block 453 byte 0 bit 0: "/sub/x"
+small folder: contents (records) | block                             1       0       0       0       0       1       1       0       0       0       1       0       0       0       0       0
+      clean over a loss at block 453 whole: "/sub/x"
+small folder: contents (records) | sector                            1       0       0       0       0       1       1       0       0       0       1       0       0       0       0       0
+      clean over a loss at block 453 sector 0: "/sub/x"
+small folder: inode | bit                                          290       0       0      64     201      25       0      25       0       0       0       0       0       0       0       0
+small folder: inode | block                                          1       0       0       1       0       0       0       0       0       0       0       0       0       0       0       0
+small folder: inode | sector                                         1       0       0       1       0       0       0       0       0       0       0       0       0       0       0       0
+snapshot index inode 3: contents (records) | bit                   209       0      26       0       1     182       8       0       1     168       9       0       0       0       0       0
+      FREED 168 at block 491 byte 0 bit 0, clean then true, the next file lands on None
+      clean over a loss at block 491 byte 8 bit 2: "snapshot 553"
+      clean over a loss at block 491 byte 8 bit 5: "snapshot 553"
+snapshot index inode 3: contents (records) | block                   1       0       0       0       1       0       0       0       1     168       1       0       0       0       0       0
+      FREED 168 at block 491 whole, clean then true, the next file lands on None
+snapshot index inode 3: contents (records) | sector                  1       0       0       0       1       0       0       0       1     168       1       0       0       0       0       0
+      FREED 168 at block 491 sector 0, clean then true, the next file lands on None
+snapshot index inode 3: inode | bit                                229       0       1      42     183       3       0       0       0       0       0       0       0       0       0       0
+snapshot index inode 3: inode | block                                1       0       0       1       0       0       0       0       0       0       0       0       0       0       0       0
+snapshot index inode 3: inode | sector                               1       0       0       1       0       0       0       0       0       0       0       0       0       0       0       0
+snapshot: file contents | bit                                        3       0       0       0       0       3       0       3       0       0       0       0       0       0       0       0
+snapshot: file contents | block                                      1       0       0       0       0       1       0       1       0       0       0       0       0       0       0       0
+snapshot: file contents | sector                                     8       0       0       0       0       8       0       8       0       0       0       0       0       0       0       0
+snapshot: inode (or just freed) | bit                             4351       0       0    3088    1188      75       3      26       0       0       3       0       0       0       0       0
+      clean over a loss at block 321 byte 15 bit 0: "snapshot 553"
+      clean over a loss at block 321 byte 15 bit 3: "snapshot 553"
+snapshot: inode (or just freed) | block                              6       0       0       6       0       0       0       0       0       0       0       0       0       0       0       0
+snapshot: inode (or just freed) | sector                            13       0       0      12       0       1       0       0       0       0       0       0       0       0       0       0
+superblock | bit                                                   203      42       0       0       0     161       0       0       0       0       0       0       0       0       0       0
+superblock | block                                                   1       1       0       0       0       0       0       0       0       0       0       0       0       0       0       0
+superblock | sector                                                  1       1       0       0       0       0       0       0       0       0       0       0       0       0       0       0
+ok
+test s03_with_holes ... == files with holes: true. objects 73, blocks in use 670
+blocks with bytes, not free: 663
+kind                                                             tried nomount   error   doubt   fault   clean  c+lost   c+chg   freed  blocks  r+lost     hit    shut   shut2    slow   panic
+catalog inode 2: contents (records) | bit                          229       0       0      64       0     165       0       0       0       0       0       0      64      64       0       0
+catalog inode 2: contents (records) | block                          1       0       0       1       0       0       0       0       0       0       0       0       1       1       0       0
+catalog inode 2: contents (records) | sector                         1       0       0       1       0       0       0       0       0       0       0       0       1       1       0       0
+catalog inode 2: inode | bit                                       229       0       0      43     183       3       0       0       0       0       0       0      32      32       0       0
+catalog inode 2: inode | block                                       1       0       0       1       0       0       0       0       0       0       0       0       1       1       0       0
+catalog inode 2: inode | sector                                      1       0       0       1       0       0       0       0       0       0       0       0       1       1       0       0
+file in 150 pieces: inode | bit                                   2956       0       0    2888      53      15       3      11       0       0       3       0       0       0       0       0
+      clean over a loss at block 320 byte 15 bit 0: "/p"
+      clean over a loss at block 320 byte 15 bit 3: "/p"
+file in 150 pieces: inode | block                                    1       0       0       1       0       0       0       0       0       0       0       0       0       0       0       0
+file in 150 pieces: inode | sector                                   8       0       0       7       1       0       0       0       0       0       0       0       0       0       0       0
+file in 30 pieces, large attribute: file contents | bit              3       0       0       0       0       3       0       3       0       0       0       0       0       0       0       0
+file in 30 pieces, large attribute: file contents | block            1       0       0       0       0       1       0       1       0       0       0       0       0       0       0       0
+file in 30 pieces, large attribute: file contents | sector           8       0       0       0       0       8       0       8       0       0       0       0       0       0       0       0
+file in 30 pieces, large attribute: inode | bit                      3       0       0       2       1       0       0       0       0       0       0       0       0       0       0       0
+file in 30 pieces, large attribute: inode | block                    1       0       0       1       0       0       0       0       0       0       0       0       0       0       0       0
+file in 30 pieces, large attribute: inode | sector                   2       0       0       2       0       0       0       0       0       0       0       0       0       0       0       0
+file in 30 pieces, large attribute: large attribute | bit           57       0       0       0       0      57       0      57       0       0       0       0       0       0       0       0
+file in 30 pieces, large attribute: large attribute | block          3       0       0       0       0       3       0       3       0       0       0       0       0       0       0       0
+file in 30 pieces, large attribute: large attribute | sector        17       0       0       0       0      17       0      17       0       0       0       0       0       0       0       0
+file with a ring stored apart: inode | bit                        2319       0       0    2036     150     133       5      87       0       0       5       0       0       0       0       0
+      clean over a loss at block 498 byte 16 bit 6: "/ring"
+      clean over a loss at block 498 byte 1132 bit 7: "/ring"
+file with a ring stored apart: inode | block                         1       0       0       1       0       0       0       0       0       0       0       0       0       0       0       0
+file with a ring stored apart: inode | sector                        6       0       0       6       0       0       0       0       0       0       0       0       0       0       0       0
+file with attributes and versions: inode | bit                     609       0       0     297     203     109       3      85       0       0       3       0       0       0       0       0
+      clean over a loss at block 463 byte 16 bit 6: "/rich"
+      clean over a loss at block 463 byte 293 bit 1: "/rich"
+file with attributes and versions: inode | block                     1       0       0       1       0       0       0       0       0       0       0       0       0       0       0       0
+file with attributes and versions: inode | sector                    2       0       0       2       0       0       0       0       0       0       0       0       0       0       0       0
+file with attributes and versions: large attribute | bit            57       0       0       0       0      57       0      57       0       0       0       0       0       0       0       0
+file with attributes and versions: large attribute | block           3       0       0       0       0       3       0       3       0       0       0       0       0       0       0       0
+file with attributes and versions: large attribute | sector         17       0       0       0       0      17       0      17       0       0       0       0       0       0       0       0
+file with holes: inode | bit                                       271       0       0      51     200      20       0      15       0       0       0       0       0       0       0       0
+file with holes: inode | block                                       1       0       0       1       0       0       0       0       0       0       0       0       0       0       0       0
+file with holes: inode | sector                                      1       0       0       1       0       0       0       0       0       0       0       0       0       0       0       0
+large folder: contents (records) | bit                           15617       0       0    2432   13071     114       1       7       0       0   13021       0       0       0       0       0
+      clean over a loss at block 457 byte 0 bit 3: "/big/052nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn"
+large folder: contents (records) | block                             2       0       0       1       0       1       1       0       0       0       1       0       0       0       0       0
+      clean over a loss at block 457 whole: "/big/000nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn"
+large folder: contents (records) | sector                           14       0       0      13       0       1       1       0       0       0       1       0       0       0       0       0
+      clean over a loss at block 457 sector 0: "/big/000nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn"
+large folder: inode | bit                                          263       0       0      66     196       1       0       0       0       0       0       0       0       0       0       0
+large folder: inode | block                                          1       0       0       1       0       0       0       0       0       0       0       0       0       0       0       0
+large folder: inode | sector                                         1       0       0       1       0       0       0       0       0       0       0       0       0       0       0       0
+maps and trees UNAFSBT1 | bit                                      323       0       0     323       0       0       0       0       0       0       0       0       0       0       0       0
+maps and trees UNAFSBT1 | block                                      7       0       0       7       0       0       0       0       0       0       0       0       0       0       0       0
+maps and trees UNAFSBT1 | sector                                    32       0       0      32       0       0       0       0       0       0       0       0       0       0       0       0
+maps and trees UNAFSCX1 | bit                                      229       0       0      64       0     165       0       0       0       0       0       0       0       0       0       0
+maps and trees UNAFSCX1 | block                                      1       0       0       1       0       0       0       0       0       0       0       0       0       0       0       0
+maps and trees UNAFSCX1 | sector                                     1       0       0       1       0       0       0       0       0       0       0       0       0       0       0       0
+other (map leaf, index block, snapshot's records) | bit           5830       0     750       1       0    5079       0       0       0       0       0       0       0       0       0       0
+other (map leaf, index block, snapshot's records) | block            6       0       2       0       0       4       0       0       0       0       0       0       0       0       0       0
+other (map leaf, index block, snapshot's records) | sector          16       0       3       0       0      13       0       0       0       0       0       0       0       0       0       0
+other small files: inode | bit                                    2519       0       0     300    2215       4       2       1       0       0       2       0       0       0       0       0
+      clean over a loss at block 383 byte 15 bit 0: "/other"
+      clean over a loss at block 663 byte 15 bit 0: "/q"
+other small files: inode | block                                    61       0       0      61       0       0       0       0       0       0       0       0       0       0       0       0
+other small files: inode | sector                                   62       0       0      62       0       0       0       0       0       0       0       0       0       0       0       0
+other: file contents | bit                                          15       0       0       0       0      15       0      15       0       0       0       0       0       0       0       0
+other: file contents | block                                         5       0       0       0       0       5       0       5       0       0       0       0       0       0       0       0
+other: file contents | sector                                       40       0       0       0       0      40       0      40       0       0       0       0       0       0       0       0
+plain file: inode | bit                                            264       0       0      44     201      19       0      14       0       0       0       0       0       0       0       0
+plain file: inode | block                                            1       0       0       1       0       0       0       0       0       0       0       0       0       0       0       0
+plain file: inode | sector                                           1       0       0       1       0       0       0       0       0       0       0       0       0       0       0       0
+reclaim queue inode 4: inode | bit                                 317      32       0      13     258      14       0       0       0       0       0       0       0       0       0       0
+reclaim queue inode 4: inode | block                                 1       1       0       0       0       0       0       0       0       0       0       0       0       0       0       0
+reclaim queue inode 4: inode | sector                                1       1       0       0       0       0       0       0       0       0       0       0       0       0       0       0
+root folder: contents (records) | bit                              373       0       0     128      90     155       1       1       0       0      82       0      82      82       0       0
+      clean over a loss at block 476 byte 0 bit 3: "/holes"
+root folder: contents (records) | block                              1       0       0       0       0       1       1       0       0       0       1       0       0       0       0       0
+      clean over a loss at block 476 whole: "/big"
+root folder: contents (records) | sector                             1       0       0       0       0       1       1       0       0       0       1       0       0       0       0       0
+      clean over a loss at block 476 sector 0: "/big"
+root folder: inode | bit                                           229       0       3      43     183       0       0       0       0       0       0       0      34      34       0       0
+root folder: inode | block                                           1       0       0       1       0       0       0       0       0       0       0       0       1       1       0       0
+root folder: inode | sector                                          1       0       0       1       0       0       0       0       0       0       0       0       1       1       0       0
+root records | bit                                                 356       0       0       0       0     356       0       0       0       0       0       0       0       0       0       0
+root records | block                                                 1       1       0       0       0       0       0       0       0       0       0       0       0       0       0       0
+root records | sector                                                2       0       0       0       0       2       0       0       0       0       0       0       0       0       0       0
+small folder: contents (records) | bit                             181       0       0      16       2     163       1       0       0       0       3       0       0       0       0       0
+      clean over a loss at block 455 byte 0 bit 0: "/sub/x"
+small folder: contents (records) | block                             1       0       0       0       0       1       1       0       0       0       1       0       0       0       0       0
+      clean over a loss at block 455 whole: "/sub/x"
+small folder: contents (records) | sector                            1       0       0       0       0       1       1       0       0       0       1       0       0       0       0       0
+      clean over a loss at block 455 sector 0: "/sub/x"
+small folder: inode | bit                                          290       0       0      64     201      25       0      25       0       0       0       0       0       0       0       0
+small folder: inode | block                                          1       0       0       1       0       0       0       0       0       0       0       0       0       0       0       0
+small folder: inode | sector                                         1       0       0       1       0       0       0       0       0       0       0       0       0       0       0       0
+snapshot index inode 3: contents (records) | bit                   209       0      26       1       0     182       8       0       0       0       8       0       0       0       0       0
+      clean over a loss at block 495 byte 8 bit 2: "snapshot 557"
+      clean over a loss at block 495 byte 8 bit 5: "snapshot 557"
+snapshot index inode 3: contents (records) | block                   1       0       0       1       0       0       0       0       0       0       0       0       0       0       0       0
+snapshot index inode 3: contents (records) | sector                  1       0       0       1       0       0       0       0       0       0       0       0       0       0       0       0
+snapshot index inode 3: inode | bit                                229       0       0      43     183       3       0       0       0       0       0       0       0       0       0       0
+snapshot index inode 3: inode | block                                1       0       0       1       0       0       0       0       0       0       0       0       0       0       0       0
+snapshot index inode 3: inode | sector                               1       0       0       1       0       0       0       0       0       0       0       0       0       0       0       0
+snapshot: file contents | bit                                       24       0       0       0       0      24       0      24       0       0       0       0       0       0       0       0
+snapshot: file contents | block                                      8       0       0       0       0       8       0       8       0       0       0       0       0       0       0       0
+snapshot: file contents | sector                                    64       0       0       0       0      64       0      64       0       0       0       0       0       0       0       0
+snapshot: inode (or just freed) | bit                             4351       0       0    3088    1188      75       3      26       0       0       3       0       0       0       0       0
+      clean over a loss at block 321 byte 15 bit 0: "snapshot 557"
+      clean over a loss at block 321 byte 15 bit 3: "snapshot 557"
+snapshot: inode (or just freed) | block                              6       0       0       6       0       0       0       0       0       0       0       0       0       0       0       0
+snapshot: inode (or just freed) | sector                            13       0       0      12       0       1       0       0       0       0       0       0       0       0       0       0
+superblock | bit                                                   203      42       0       0       0     161       0       0       0       0       0       0       0       0       0       0
+superblock | block                                                   1       1       0       0       0       0       0       0       0       0       0       0       0       0       0       0
+superblock | sector                                                  1       1       0       0       0       0       0       0       0       0       0       0       0       0       0       0
+ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 281.68s
+
+== the same, every bit of two kinds
+== files with holes: false. objects 72, blocks in use 666
+blocks with bytes, not free: 659
+kind                                                             tried nomount   error   doubt   fault   clean  c+lost   c+chg   freed  blocks  r+lost     hit    shut   shut2    slow   panic
+snapshot index inode 3: contents (records) | bit                   627       0      81       0       1     545      24       0       1     168      25       0       0       0       0       0
+      FREED 168 at block 491 byte 0 bit 0, clean then true, the next file lands on None
+      clean over a loss at block 491 byte 8 bit 0: "snapshot 553"
+      clean over a loss at block 491 byte 8 bit 1: "snapshot 553"
+snapshot index inode 3: contents (records) | block                   1       0       0       0       1       0       0       0       1     168       1       0       0       0       0       0
+      FREED 168 at block 491 whole, clean then true, the next file lands on None
+snapshot index inode 3: contents (records) | sector                  1       0       0       0       1       0       0       0       1     168       1       0       0       0       0       0
+      FREED 168 at block 491 sector 0, clean then true, the next file lands on None
+snapshot index inode 3: inode | bit                                686       0       2     125     548      11       0       0       0       0       0       0       0       0       0       0
+snapshot index inode 3: inode | block                                1       0       0       1       0       0       0       0       0       0       0       0       0       0       0       0
+snapshot index inode 3: inode | sector                               1       0       0       1       0       0       0       0       0       0       0       0       0       0       0       0
+test s02_no_holes ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 10.07s
+
+== files with holes: false. objects 72, blocks in use 666
+blocks with bytes, not free: 659
+kind                                                             tried nomount   error   doubt   fault   clean  c+lost   c+chg   freed  blocks  r+lost     hit    shut   shut2    slow   panic
+root folder: inode | bit                                           686       0       8     127     548       3       0       1       0       0       0       0      96      96       0       0
+root folder: inode | block                                           1       0       0       1       0       0       0       0       0       0       0       0       1       1       0       0
+root folder: inode | sector                                          1       0       0       1       0       0       0       0       0       0       0       0       1       1       0       0
+test s02_no_holes ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 7.14s
+

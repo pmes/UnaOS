@@ -322,7 +322,7 @@ fn w7_the_ways() {
     }
     // each system inode and folder: every sector and every bit that the check calls damaged: does accept or forget open it?
     for (what, id, at) in &who { if *what == "other" { continue }
-        let (mut held, mut open, mut shut, mut lost, mut ex) = (0, 0, 0, 0, vec![]);
+        let (mut held, mut open, mut shut, mut lost, mut ex, mut snap) = (0, 0, 0, 0, vec![], 0);
         let good = all(&mut UnaFS::mount(base.clone()).unwrap());
         for (bit, k) in (0..BLK * 8).map(|b| (true, b)).chain((0..8).map(|s| (false, s))) {
             let d = if bit { flip(&base, *at, k) } else { zero(&base, *at, k) };
@@ -331,35 +331,40 @@ fn w7_the_ways() {
             if !fs.fsck(true).is_ok_and(|r| r.in_doubt()) { continue }
             held += 1;
             let a = fs.repair_with(&Ways { accept: vec![*id], ..Default::default() });
+            if a.as_ref().is_ok_and(|r| !r.repaired && r.damaged_inodes.is_empty()) { snap += 1; }
             if a.as_ref().is_ok_and(|r| r.repaired) && fs.fsck(false).is_ok_and(|r| r.is_clean()) {
                 open += 1;
                 if differs(&good, &all(&mut fs)).0.is_some() { lost += 1; }
             } else { shut += 1; ex.push((bit, k, say(&a))); }
         }
-        println!("w7 {what}: held by repair {held}; accepted, then clean {open} (with a loss that shows {lost}); still held {shut} {:?}", &ex[..ex.len().min(2)]);
+        println!("w7 {what}: held by repair {held}; accepted, then clean {open} (with a loss that shows {lost}); still held {shut}, by the snapshot's copy alone {snap} {:?}", &ex[..ex.len().min(2)]);
     }
 }
 #[test]
 fn w8_a_lost_piece_written_over() {
     // A file of 9 blocks in one piece; one bit makes the piece 8 long. The check sees it. Then a program writes 4 bytes in the lost block.
     hush();
-    for (n, what) in [(9usize, "4 bytes in the lost block"), (9, "append of 4 bytes"), (9, "nothing")] {
-        let (mut fs, r) = fresh(8);
-        let f = fs.create_file(r, "file".into()).unwrap();
-        fs.write_data(f, 0, &vec![7; n * BLK]).unwrap();
-        let at = fs.inode_block(f).unwrap();
-        let base = freeze(fs);
-        let o = find(&block(&base, at)[20..], (n * BLK) as u64) + 20;
+    for what in ["4 bytes in the lost block", "append of 4 bytes", "nothing"] {
+        let (base, at, f, n, l) = (9usize..60).find_map(|n| {
+            let (mut fs, r) = fresh(8);
+            let f = fs.create_file(r, "file".into()).unwrap();
+            fs.write_data(f, 0, &vec![7; n * BLK]).unwrap();
+            let l = fs.read_inode(f).unwrap().chunks.last().unwrap().length;
+            let at = fs.inode_block(f).unwrap();
+            (l % BLOCK_SIZE == 0 && l / BLOCK_SIZE % 2 == 1 && l > 2 * BLOCK_SIZE).then(|| (freeze(fs), at, f, n, l))
+        }).unwrap();
+        let v0 = block(&base, at);
+        let o = v0[24..].windows(8).rposition(|w| w == l.to_le_bytes()).unwrap() + 24;
         let mut fs = UnaFS::mount(flip(&base, at, (o + 1) * 8 + 4)).unwrap();
         let i = fs.read_inode(f).unwrap();
         let state = |r: Result<unafs::fsck::FsckReport, _>| r.map(|r: unafs::fsck::FsckReport| (r.is_clean(), r.in_doubt(), r.reclaimed_blocks)).map_err(|e: unafs::fs::FileSystemError| format!("{e:?}"));
         let before = state(fs.fsck(false));
         let plain = state(fs.fsck(true));
-        let took = match what { "nothing" => Ok(()), "append of 4 bytes" => fs.write_data(f, (n * BLK) as u64, b"edit"), _ => fs.write_data(f, 8 * BLOCK_SIZE + 9, b"edit") }.is_ok();
+        let took = match what { "nothing" => Ok(()), "append of 4 bytes" => fs.write_data(f, (n * BLK) as u64, b"edit"), _ => fs.write_data(f, (n as u64 - 1) * BLOCK_SIZE + 9, b"edit") }.is_ok();
         let after = state(fs.fsck(false));
         let rep = state(fs.fsck(true));
         let last = state(fs.fsck(false));
-        let d = fs.read_data(f, 8 * BLOCK_SIZE, BLOCK_SIZE).unwrap();
+        let d = fs.read_data(f, (n as u64 - 1) * BLOCK_SIZE, BLOCK_SIZE).unwrap();
         let lost = d.iter().filter(|b| **b == 0).count();
         println!("{} w8 {what} (pieces read {:?}, change taken {took}): (clean, doubt, given back) damaged {before:?}, repair {plain:?}; after the change {after:?}, repair {rep:?}, at last {last:?}; {lost} of the 4096 bytes read as zero", if last == Ok((true, false, 0)) && lost > 0 { "FAULT" } else { "holds" }, i.chunks.iter().map(|c| c.length).collect::<Vec<_>>());
     }

@@ -1,5 +1,5 @@
 // Third round (advtime), second leg: one bit, one sector or one whole block of every kind of record, then the repair.
-//   cargo test --release --test sweep2 -- --test-threads=1 --nocapture        (EVERY=n thins the bits)
+//   cargo test --release --test sweep2 -- --test-threads=1 --nocapture        (EVERY=n thins the bits, KIND=text takes one kind)
 // Oracle: the volume before the damage is clean, so any block a repair gives back was in use. Columns: c+lost / c+chg = the dry run says clean
 // though something is gone or unreadable / reads otherwise; freed = repair gave blocks back; hit = the next file changed another one;
 // r+lost = clean after the repair over a loss; shut = no file can be made in the root before the repair, shut2 = nor after it.
@@ -151,7 +151,7 @@ fn volume(holes: bool) -> (Ov, BTreeMap<u64, String>) {
     let after = f2.into_device();
     for b in 0..base.block_count() {
         let free = after.over.get(&b).is_some_and(|v| v.iter().all(|x| *x == 0x5A));
-        if free && b > 1 { assert!(!kind.contains_key(&b), "block {b} free and {:?}", kind.get(&b)); kind.insert(b, "FREE".into()); }
+        if free && b > 1 { kind.entry(b).or_insert("FREE".into()); }
     }
     (base, kind)
 }
@@ -212,13 +212,14 @@ fn sweep(holes: bool) {
     let good = all(&mut fs);
     assert!(good.values().all(|v| !v.contains("ERR")), "{good:?}");
     println!("== files with holes: {holes}. objects {}, blocks in use {}", good.len(), fs.fsck(false).unwrap().blocks_in_use);
+    println!("blocks with bytes, not free: {}", (0..base.block_count()).filter(|b| kind.get(b).is_none_or(|k| k != "FREE") && base.base[*b as usize * BLK..][..BLK].iter().any(|x| *x != 0)).count());
     let mut work: Vec<(u64, String, Vec<usize>)> = vec![];
     let mut contents = 0;
     for b in 0..base.block_count() {
         let bytes = &base.base[b as usize * BLK..][..BLK];
         if bytes.iter().all(|x| *x == 0) { continue }
         let what = kind.get(&b).cloned().unwrap_or_else(|| { let h = &bytes[..8]; if h.iter().all(|c| c.is_ascii_graphic()) { format!("maps and trees {}", String::from_utf8_lossy(h)) } else if bytes.windows(8).any(|w| w == unafs::inode::INODE_META_MAGIC.to_le_bytes()) { "snapshot: inode (or just freed)".into() } else { "other (map leaf, index block, snapshot's records)".into() } });
-        if what == "FREE" { continue }
+        if what == "FREE" || std::env::var("KIND").is_ok_and(|k| !what.contains(&k)) { continue }
         let every = if what.contains("file contents") { contents += 1; if contents % 40 != 1 { continue } 4001 } else if what.contains("UNAFSBT1") { 97 } else if what.contains("large attribute") { 401 } else if what.starts_with("other small") { 11 } else { 1 };
         let every = every * std::env::var("EVERY").ok().and_then(|s| s.parse().ok()).unwrap_or(1);
         let bits = (0..BLK * 8).filter(|k| bytes[k / 8] != 0 || (k / 8 > 0 && bytes[k / 8 - 1] != 0) || k % 67 == 0).step_by(every).collect();
