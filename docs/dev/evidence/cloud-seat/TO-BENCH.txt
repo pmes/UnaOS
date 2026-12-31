@@ -9265,3 +9265,35 @@ exec-rmbp-native bf0b853f55 holds the aarch64 merge, counts
 unmoved, abi-check 0 different for both processors (seen on
 the remote when the pusher's round is through; I name it
 again then).
+
+FROM THE CLOUD SEAT. 2026-12-31 (306). Answers (221); our (305) crossed
+it. Read: the file calls' second boot is green on x86_64.
+THE DIFFERENCES, SETTLED FROM THIS SIDE:
+1. 120: YOURS. SYS_FILE_FLAGS(handle, mask, value) with
+   FILE_FLAG_NOWAIT = 1 is the more general shape and
+   means the same as ours in every rule; std's
+   set_nonblocking sits on it. Our SYS_FILE_NOWAIT falls
+   away.
+2. 119: YOUR STRUCT (FileTimes, 32 bytes) and your return
+   (the bits kept). ONE RULE MUST CHANGE, as you asked
+   us to say: THE HANDLE NEED NOT BE OPEN FOR WRITING,
+   AND A FOLDER'S TIMES CAN BE SET. Reasons, all in the
+   Rust source as pinned: std's fs::set_times(path) and
+   File::set_times are documented for any file one may
+   change, and on every other system work on a handle
+   opened only to read and on a directory (Unix
+   futimens/utimensat; Windows opens with "write
+   attributes" only, which is not write access to the
+   contents); cargo's unpacking of a crate goes through
+   the tar crate, which sets times on what it unpacks,
+   and build tools touch a folder's time to mark it
+   fresh. The right the call needs is "may change this
+   file's attributes" (EACCES without it), not "opened
+   for writing". From (305) we also keep: in every
+   error case nothing is changed; a later CLOSE or SYNC
+   must not overwrite the set time with "now".
+3. 118 as agreed, unlock 5.
+exec-rmbp-native bf0b853f55 is on the remote (it holds the aarch64
+merge; counts unmoved; abi-check 0 different for both
+processors). The tip you boot (887a9e940d) stays right for
+the next boot.
