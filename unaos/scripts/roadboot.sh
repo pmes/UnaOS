@@ -73,12 +73,23 @@ root_is() { # <disk or nothing>: the system volume is the root. A locked one is 
 told() { # what else the boot said: never judged here, never hidden
     awk '/PANIC|panicked/ { print "ROAD:   ✖ " substr($0, 1, 240); f = 1 } END { exit f }' "$log" || rc=1
     # A person's road: a warning over it is a fault of the road, though every other line is good.
-    awk '/\[notice\] route title=(Saving is paused|Storage read-only)/ { print "ROAD:   ✖ he is told: " substr($0, 1, 160); f = 1 } END { exit f }' "$log" || rc=1
+    # Two are not errors, though they stay like one: the ending, and "Two disks" when two disks with UnaOS are attached.
+    awk -v two="$([ "$KIND" = later-stick ] || [ "$KIND" = later-disk ]; echo $?)" '/\[notice\] route title=/ && / kind=error/ && !/title=UnaOS is installed / && !(two == 0 && /title=Two disks with UnaOS /) { print "ROAD:   ✖ he is told: " substr($0, 1, 160); f = 1 } END { exit f }' "$log" || rc=1
     awk '/\[notice\] route title=UnaOS is installed/ { w = $0 } w != "" && /\[dialog\] open / { w = "" } END { if (w != "") { print "ROAD:   ✖ the ending never came on the screen (no dialog opened after it): " substr(w, 1, 160); exit 1 } }' "$log" || rc=1
+    # A pause nobody was told of is not a warning he saw; it is said here so that it is not lost.
+    awk '/\[unafs\] writes paused/ { print "ROAD:   says: " substr($0, 1, 200) }' "$log"
     awk 'index($0, "-> FAIL") || index($0, "FAIL ::") { n++; if (n <= 12) print "ROAD:   also FAIL: " substr($0, 1, 220) } END { print "ROAD:   other FAIL lines in this boot: " n + 0 }' "$log"
 }
 shot() { # <step>: what a person sees now
     python3 "$HERE/qmp_type.py" --port "$port" --connect-timeout 60 --text '' --wait 1 --postwait 1 --out "$T/road-$KIND-$1.png" >> "$T/road-typist.log" 2>&1 || bad "no picture of $1"
+}
+ending() { # <step>: the ending's own words are in the kept picture; the log's shown=1 is not asked
+    local said held="$HERE/road-ending"
+    said="$(awk '/\[install\] ending shown=/ { s = $0; sub(/.* text=/, "", s); sub(/\r$/, "", s); t = s } END { print t }' "$log")"
+    if [ -z "$said" ]; then bad "the install said no ending"
+    elif [ "$said" != "$(cat "$held.txt")" ]; then bad "the ending has other words than scripts/road-ending.txt: look at $1, then cut a new piece (roadpic.py): $said"
+    elif python3 -B "$HERE/roadpic.py" find "$T/road-$KIND-$1.png" "$held.png" >> "$T/road-typist.log" 2>&1; then good "the ending's words are in the picture $1"
+    else bad "the ending's words are not in the picture $1"; fi
 }
 command_() { # <words>: typed, and seen by the shell
     key --wait "$1" --text "$2" --enter; until_line 90 "cmd=\"$2\"" || bad "the shell never saw: $2"
@@ -134,7 +145,7 @@ write_it() { # types the write the dry run named
     else bad "the dry run printed no token"; return 1; fi
 }
 ended() { local no='beside REFUSED'; [ "$DISK" = beside ] || no='[install] REFUSED target=ahci'
-    until_line "$LEN" ':: SELFINSTALL: files=' "$no" 'table=fail' 'table=not-written' 'esp=fail'; sleep 15; shot "$1-installed"; }
+    until_line "$LEN" ':: SELFINSTALL: files=' "$no" 'table=fail' 'table=not-written' 'esp=fail'; sleep 15; shot "$1-installed"; ending "$1-installed"; }
 both "$T/road-$KIND-1.log"
 if until_line "$LEN" '[login] installer: first-user form open'; then
     good "the first-user form is open"
