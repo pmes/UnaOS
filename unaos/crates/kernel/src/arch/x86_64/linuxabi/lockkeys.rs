@@ -1,7 +1,8 @@
 //! CHARTER: Kernel (tests). `tests lockkeys` (LEDGER SR10899): a key typed at a password field never reaches a running Linux program.
 //!
-//! Every key goes in where a keyboard's does (`pal::push_event`) and takes the desktop's whole road. `linux /apps/MEMHOG.LNX read` is typed
-//! in the shell; it reads its stdin and exits with the number of bytes. (1) `ab` and Enter reach it: 3 bytes. (2) The screen locks, the password is typed once: the screen opens
+//! Every key goes in where a keyboard's does (`pal::push_event`) and takes the desktop's whole road. `linux /apps/MEMHOG.LNX read` runs
+//! on the shell task, as in the shell window; it reads its stdin and exits with the number of bytes. (A guest without the graphics takeover
+//! has the bare console for a shell: its key route is the window's, `main.rs` `handle_key`.) (1) `ab` and Enter reach it: 3 bytes. (2) The screen locks, the password is typed once: the screen opens
 //! at the first try and the program was given 0 bytes. (3) Ctrl-D ends the program: it says 3. (4) Again a program, then Log Out: name and password typed
 //! at the sign-in screen sign in, and no program was given a byte. (5) Ctrl-C ends a program. (6) Closing the shell window
 //! ends one, and `pages_out=` is how many more pages Linux programs hold than before it started. `raw_took=` is step 2 on the old road, for
@@ -42,17 +43,16 @@ fn took() -> u64 {
     keys::TAKEN.load(Relaxed)
 }
 
-/// A program that reads its stdin, started from the shell window by typing.
+/// A program that reads its stdin, on the shell task, as a line typed in the shell window runs it.
 fn start() -> bool {
-    use crate::video::dock::PinnedApp;
-    for _ in 0..3 {
-        crate::video::dock::post_launch(PinnedApp::Shell); // opened, or raised with the keyboard
-        sleep_ms(1500);
-        typed(b"\x7f\x7f\x7f\x7flinux /apps/MEMHOG.LNX read\n");
-        if wait(10_000, keys::open) {
-            sleep_ms(300);
-            return true;
+    let mut con = crate::console::Console::new();
+    con.mark_in_window();
+    for _ in 0..20 {
+        // refused or queued while the shell is busy with the run before: the queue takes one line, and that is enough
+        if crate::shelltask::submit("linux /apps/MEMHOG.LNX read", &mut con) {
+            return wait(20_000, || super::BLOCKED.load(Acquire) == 1 && keys::open());
         }
+        sleep_ms(200);
     }
     false
 }
@@ -74,7 +74,8 @@ fn close_leg() -> (u64, bool) {
     let mut out = (u64::MAX, false);
     for _ in 0..2 {
         // twice: the first run fills what the kernel keeps (tables, kept file pages)
-        sleep_ms(1000);
+        crate::video::dock::post_launch(crate::video::dock::PinnedApp::Shell);
+        sleep_ms(2000);
         let before = PAGES.load(Acquire);
         if !start() {
             return (u64::MAX, false);
@@ -136,6 +137,7 @@ pub fn selftest() {
     ok &= start();
     typed(b"\x03");
     let ctrl_c = wait(5000, || !keys::open());
+    sleep_ms(2000);
     let (out, closed) = close_leg();
     let pass = ok && closed && out == 0 && n == 3 && first && locked == 0 && eof == 3 && signed && signin == 0 && ctrl_c;
     serial_println!(

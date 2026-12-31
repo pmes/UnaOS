@@ -35,9 +35,9 @@ pub fn open() -> bool {
     OPEN.load(Acquire) && crate::arch::ms().saturating_sub(SEEN_MS.load(Acquire)) < STALE_MS
 }
 
-/// The shell window's key route (`main.rs` `handle_key`), after every screen and prompt: `true` = the running program has the key.
-pub fn offer(c: u8, in_window: bool) -> bool {
-    if !in_window || !open() {
+/// The shell's key route (`main.rs` `handle_key`: the shell window, or the bare console where there is no desktop), after every screen and prompt: `true` = the running program has the key.
+pub fn offer(c: u8) -> bool {
+    if !open() {
         return false;
     }
     if c == 3 {
