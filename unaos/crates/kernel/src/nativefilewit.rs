@@ -117,9 +117,9 @@ fn home() -> Option<(String, String)> {
     Some((who, home))
 }
 
-/// The legs on a disk that is busy again and again. `None`: the disk was never refused, or nothing here can make it busy.
-#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
-fn busy_leg(mt: &MountTable, home: &str, who: &str, bytes: &[u8], base: usize, r: &Result<u32, &'static str>) -> Option<bool> {
+/// The same legs on a disk that is busy again and again: the program sees the same answers, later. `None`: no call was refused.
+#[cfg(all(feature = "witness", any(target_arch = "aarch64", feature = "unafs")))]
+fn busy_leg(mt: &MountTable, bytes: &[u8], home: &str, who: &str, base: usize, quiet: &Result<u32, &'static str>) -> Option<bool> {
     let mut fx = crate::fs::fixture::Fx::open_as(mt, home, "FILESBSY", who).ok()?;
     let flaky = crate::fs::unafs::writeheal::flaky::Flaky::start();
     let t0 = crate::arch::ms();
@@ -129,11 +129,11 @@ fn busy_leg(mt: &MountTable, home: &str, who: &str, bytes: &[u8], base: usize, r
     fx.own_tree(mt);
     fx.close(mt);
     serial_println!("[files] leg=busy refused={} ms={} status={:x?}", n, ms, b);
-    (n > 0 && wait(STEP_MS, || orphans(mt) == base)).then(|| b == *r)
+    (n > 0 && wait(STEP_MS, || orphans(mt) == base)).then(|| b == *quiet)
 }
-/// This build has no native volume, and it is that volume's reads that the leg makes fail.
-#[cfg(not(any(target_arch = "aarch64", feature = "unafs")))]
-fn busy_leg(_: &MountTable, _: &str, _: &str, _: &[u8], _: usize, _: &Result<u32, &'static str>) -> Option<bool> {
+/// This build has no UnaFS whose writes could be refused.
+#[cfg(not(all(feature = "witness", any(target_arch = "aarch64", feature = "unafs"))))]
+fn busy_leg(_: &MountTable, _: &[u8], _: &str, _: &str, _: usize, _: &Result<u32, &'static str>) -> Option<bool> {
     None
 }
 
@@ -153,8 +153,7 @@ fn selftest() {
     let base = orphans(&mt);
     let r = run_legs(&bytes, "legs", fx.dir());
     let left = wait(STEP_MS, || orphans(&mt) == base);
-    // The same on a disk that is busy again and again: the program sees the same answers, later.
-    let busy = r.is_ok().then(|| busy_leg(&mt, &home, &who, &bytes, base, &r)).flatten();
+    let busy = r.is_ok().then(|| busy_leg(&mt, &bytes, &home, &who, base, &r)).flatten();
     let kill = r.is_ok().then(|| kill_holding(&mt, &bytes, fx.dir(), base)).flatten();
     let after = orphans(&mt);
     fx.own_tree(&mt);
