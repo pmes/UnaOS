@@ -17,7 +17,8 @@ unaos/arroyo, with cargo.
             text:<binary>:<to>            llvm-objcopy -O binary --only-section=.text
             symbols:<binary>:<to>         llvm-nm -n -C --defined-only
             resources:<folder>:<file>     una-res stamp <folder> <file>, into a file made before
-        They are done here with those tools too, and the list says what came out.
+        <to> is under {OUT}, or in the repository if it starts with unaos/. The steps are done here
+        with those tools too, and the list says what came out.
     rustc-list.py gather <source-root> <list>...
         Copy what the lists read into <source-root> (it must not exist), from this machine.
 
@@ -111,27 +112,29 @@ def environment_read(args):
 
 
 def inputs(folder, calls, scripts):
-    """The files that decide what cargo does, of this repository and of rust-src."""
+    """The files that decide what cargo does, of this repository and of rust-src. Some are not there,
+    and would matter if they were."""
     std = toolchain(folder) + "/lib/rustlib/src/rust"
-    found = set()
+    found = {std + "/library/Cargo.lock"}
 
-    def upwards(start, top, *names):
+    def above(start, top, name):
         while start.startswith(top):
-            found.update(start + "/" + name for name in names)
+            yield start + "/" + name
             start = os.path.dirname(start)
 
-    upwards(folder, REPO, ".cargo/config.toml", "rust-toolchain.toml")
+    found.update(above(folder, REPO, ".cargo/config.toml"))
+    found.update(above(folder, REPO, "rust-toolchain.toml"))
+    found.update(filter(os.path.exists, above(folder, REPO, "Cargo.lock")))
     for _, env, _ in calls:
         package = os.path.realpath(env["CARGO_MANIFEST_DIR"])
         for top in (REPO, std):
             if package.startswith(top + "/"):
                 found.add(package + "/build.rs")
-                upwards(package, top, "Cargo.toml", "Cargo.lock")
+                found.update(filter(os.path.exists, above(package, top, "Cargo.toml")))
     for script in scripts:
         package = re.match(r"path\+file://([^#]*)", script["package_id"])
         if package:
-            places = (os.path.dirname(script["out_dir"]) + "/" + name for name in ("output", "stdout"))
-            for line in next(open(place) for place in places if os.path.exists(place)):
+            for line in open(os.path.dirname(script["out_dir"]) + "/run/stdout"):
                 said = re.match(r"cargo::?rerun-if-changed=(.*)", line)
                 if said:
                     path = os.path.realpath(os.path.join(package[1], said[1]))
@@ -146,21 +149,23 @@ def sha256(path):
     return hashlib.sha256(open(path, "rb").read()).hexdigest()
 
 
-def after(steps, results, target):
+def after(steps, results, work):
     """Do the steps with the tools that unaos/arroyo uses. The records, and the files in order."""
     host = re.search("host: (.*)", subprocess.check_output(["rustc", "-vV"], cwd=REPO, text=True))[1]
     tools = f"{toolchain(REPO)}/lib/rustlib/{host}/bin/"
+    target = work + "/target"
     binaries = {os.path.basename(path): path for path in results}
+    stamp = {k: v for k, v in os.environ.items() if k != "RUSTFLAGS"}
+    stamp["CARGO_TARGET_DIR"] = work + "-una-res"
     records, files = [], []
     for step in steps:
         kind, given, to = step.split(":")
-        to = f"{target}/{to}"
+        to = f"{REPO}/{to}" if to.startswith("unaos/") else f"{target}/{to}"
         os.makedirs(os.path.dirname(to), exist_ok=True)
         if kind == "resources":
             given = f"{REPO}/{given}"
             subprocess.run(["cargo", "run", "--release", "--offline", "-q", "-p", "una-res", "--", "stamp",
-                            given, to], cwd=REPO, check=True, stdout=sys.stderr,
-                           env={k: v for k, v in os.environ.items() if k != "RUSTFLAGS"})
+                            given, to], cwd=REPO, check=True, stdout=sys.stderr, env=stamp)
         else:
             given = binaries[given]
             if kind == "symbols":
@@ -256,7 +261,7 @@ def make(out, work, folder, cargo_args):
         if "bin" in value(calls[i][2], "--crate-type"):
             name = product(calls[i][2])
             results.append(name if os.path.exists(name) else name + ".efi")
-    after_records, after_files = after(steps, results, work + "/target")
+    after_records, after_files = after(steps, results, work)
 
     with open(out, "w") as f:
         def note(text):
@@ -275,6 +280,8 @@ def make(out, work, folder, cargo_args):
         note(f"source read: {len(sources)} files, {sum(sources.values())} bytes")
         ours = {path[len(REPO) + 1:].partition("/")[0] for path in sources if path.startswith(REPO + "/")}
         note("of this repository, in " + " ".join(f"{REPO}/{top}/" for top in sorted(ours)))
+        for path in sorted(p for p in sources if p.startswith(REPO + "/unaos/target/")):
+            note(f"made by another list, to be run before: {path}")
         for name in sorted(read_by):
             note(f"environment read: {name} by {' '.join(sorted(read_by[name]))}")
         for s in scripts:
@@ -283,7 +290,7 @@ def make(out, work, folder, cargo_args):
         for path in results:
             note(f"cargo made {sha256(path)} {os.path.basename(path)}")
         for path in after_files:
-            note(f"then came {sha256(path)} {os.path.relpath(path, work + '/target')}")
+            note(f"then came {sha256(path)} {path[len(work + '/target/'):] if path.startswith(work) else path}")
         outs = tuple(os.path.realpath(s["out_dir"]) + "/" for s in scripts)
         for path in inputs(folder, calls, scripts):
             f.write("\t".join(["input", sha256(path) if os.path.exists(path) else "-", portable(path)]) + "\n")
