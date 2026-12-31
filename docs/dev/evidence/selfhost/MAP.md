@@ -65,8 +65,8 @@ a library, a proc-macro, and a program with a build script, five units; and runs
   `create_dir_all` failed for any target directory straight in the home folder.
 
 ### b. An offline build
-Needs: every crate on the disk. Exists: no vendor folder. The kernel workspace has 87 packages, 45 from the registry, 32 MB unpacked, none from
-git. rust-src for build-std is 80 MB.
+Needs: every crate on the disk. **It is there** (SR10884): `/lib/src/vendor`, laid when `UNAOS_SELFBUILD_KERNEL` is set (section d has the table).
+The kernel workspace has 87 packages, 45 from the registry, 32 MB unpacked, none from git. rust-src for build-std is 80 MB.
 
 The packer (exec-rmbp-selfcard) leaves `docs/dev/evidence` out of SRC.TGZ: 151.5 MB, 5,169 files. By the cloud's count 20 test files
 (aether, doc_core, vugface_core, vug-view) compile evidence files in, so those tests do not build from a card's source. No product code does.
@@ -88,14 +88,11 @@ unless told not to (`UNAOS_NOSMOLNET`, line 1182, an `is_err()` line). So the im
 difference, 32 against 17 MB, was ours: disk blocks and not bytes.
 
 ### c. Memory
-**With today's rule the kernel build needs a machine with 8 GB or more.**
-rustc on the kernel crate peaked at 2,537 MiB resident on our host (one process, 118 s, 6 threads, release, this lane's features).
-The cloud measured 3,019 MiB on theirs, with glibc's shared pages in it, for the image line's features.
-All Linux programs TOGETHER get at most half the frame pool, and the kept file pages count in it: every frame is an ask of
-`usermem::global_room` (`usermem.rs:245`, asked in `linuxabi/vm.rs:201`). The first 96 MiB of a process may come from the kernel heap. In a
-6 GB guest (pool 5,874 MiB) that is about 2,985 MiB: such a rustc fits with little left, or not. On 8 GB it is about 3.9 GiB, on 16 GB about 7.9 GiB.
-An earlier text here said a process may use the whole pool: that is `vm::limit_pages`, which the shared rule overrides. The cloud's reader found it.
-A rustc of that size has not run on UnaOS. The proposed rule is `DESIGN-USERMEM.md`; it is not built.
+**The kernel with the plain features was built in a 6 GB guest: the largest program held 1,118 MiB, all together 1,425 MiB** (SELFBUILD10, RUNS2.txt).
+On the host the same rustc, run through ldrun, peaked at 3,292 MiB resident for the image line's features: ldrun reads whole files into memory,
+UnaOS brings in the pages that are used. Linux programs may now take the frame pool less a reserve of 512 MiB or an eighth of it, the larger
+(SR10809); when that is full the largest Linux program ends, and a card tells the person before. The text that stood here, half the pool and
+"8 GB or more", was the rule before SR10809.
 
 ### d. Disk
 Room: the card builder lays content + 25% + 512 MiB, at least 4 GiB. Needed: tree 282 MB (162 MB is docs), crates 32 MB, rust-src 80 MB,
@@ -176,21 +173,18 @@ a dlopened object, copied at first `__tls_get_addr`: nothing new. Initial-exec o
 ### Last step: install and boot
 Needs: the kernel image written to the boot partition from UnaOS, the old one kept, a restart. Not looked at in this round.
 
-## 4. The next three rungs
+## 4. The rungs since
 
-**SELFBUILD7: rustc is dependable, then cargo runs.** (Round 2; the ledger has the result.) Goal: rustc compiles hello ten times out of ten,
-and the staged cargo builds a two-crate project with a build script, offline. Work: FIONBIO, the E0463 fault, `utimensat`, `linkat`, `statfs`,
-mtime by descriptor, the cargo recipe. Size: medium.
-`:: SELFBUILD7: rustc_runs=10/10 cargo_version=ok build=ok crates=2 build_rs=ok fresh=ok enosys=[] ms=<n> -> PASS ::`
+| rung | what | result (RUNS2.txt has the lines and the sha of each run) |
+|---|---|---|
+| 7 | rustc and cargo of the pin; 300 compiles of hello in one boot | PASS, 300 of 300 |
+| 8 | elf_core with `core`, for the kernel's target | PASS, the host's bytes |
+| 9 | the bootloader | PASS, the host's bytes |
+| 10 | the kernel, plain features | see RUNS2.txt |
+| 11 | the kernel with the image line's features | see RUNS2.txt |
 
-**SELFBUILD8: one real crate of the kernel's tree, fast enough.** Goal: the pinned nightly and build-std compile `core` and one `no_std` crate of the tree
-for the kernel's target, from sources on the volume. Work: the pin's rustc and rust-src staged, the vendor folder, and the time per file page
-measured and cut. Size: medium to large.
-`:: SELFBUILD8: pin=ok build_std=ok crate=<name> out_sha=<8hex> read_mib_s=<n> peak_mib=<n> ms=<n> -> PASS ::`
-
-**SELFBUILD9: the kernel.** Goal: UnaOS builds `kernel.elf` from its own disk, and that kernel boots. Work: the arroyo steps the
-kernel needs, run without bash or replaced; the install and the way back. Size: large.
-`:: SELFBUILD9: crates=<n>/<n> kernel_bytes=<n> sha=<8hex> peak_mib=<n> ms=<n> installed=ok booted=<sha> -> PASS ::`
+Not begun: building the ring-3 programs and the card image on UnaOS (arroyo's steps without bash), and writing the kernel to the boot
+partition and starting it ("Last step" above).
 
 ## 5. The build container
 
