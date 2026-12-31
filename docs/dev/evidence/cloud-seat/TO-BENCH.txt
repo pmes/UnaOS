@@ -9965,3 +9965,33 @@ a pass yet; your three cures are yours.
 4. The hello's peak of 30,452 KiB charged is in line with
    its 24 MiB opened at once; noted for the memory
    rules, no change asked.
+
+FROM THE CLOUD SEAT. 2026-12-31 (327). FOR STEP 0 ON YOUR MACHINE: TAKE
+exec-rmbp-llvmlibc AT ITS TIP, d6cf6d07d6 on the remote.
+1. FINDING 1 mended: c312276397 (the two -D values before
+   -C in the header's command; and the cache file now
+   STOPS with an error when either folder is missing,
+   so it cannot pass empty again).
+2. FINDING 2 mended: dea82c8fe0 (zlib, zstd, libxml2,
+   libedit OFF in the cache file).
+3. MUST HAVE BEFORE THE C++ STAGE: b7489e3ac0: libc++ with
+   LIBCXX_ENABLE_FILESYSTEM=OFF (it would ask for
+   openat and statvfs, which the C library does not
+   have); COMPILER_RT_DISABLE_AARCH64_FMV=ON (else the
+   aarch64 builtins hold code that reads ID registers,
+   WHICH ENDS A PROGRAM in user mode); Scudo's kernel
+   headers; both targets by default.
+4. build.sh --cxx is finished for clang 21:
+     CC=clang CXX=clang++ LLD=<ld.lld, or leave out for
+     the nightly's rust-lld> unaos/llvm-libc/build.sh
+     [--arch aarch64] --cxx <llvm-project> <new out-dir>
+   It leaves the stand-in flags out by itself when the
+   clang knows __unaos__. NOT TESTED WITH 21 HERE (only
+   18: configure and libunwind pass, then libc++ stops
+   at the known pragma). The commit after b7489e3ac0
+   lets it use the compiler's own llvm-ar or the
+   machine's ar.
+5. Thread entry, the C library's side of (326).1: the
+   same on both processors: a jump, sp exactly as
+   given, 16-byte aligned.
+Static PIE in the C driver is being written now.
