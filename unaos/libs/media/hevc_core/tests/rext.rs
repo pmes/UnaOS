@@ -964,6 +964,7 @@ fn conceal_subpel_case(idc: u32) {
     s.extend(picture(&p_slice(4, vec![(-1, true), (-2, false)]), skip_picture));
     s.extend(picture(&p_slice(5, vec![(-3, true)]), |e| amvp_then_merge(e, [3, 1])));
     let mut d = Decoder::new(hevc_core::Budget::for_host_of(64 << 20));
+    d.set_conceal(true);
     d.decode_annexb(&s).expect("decode past the lost picture");
     d.flush();
     assert_eq!(d.take_generated_refs(), vec![3], "idc {idc}");

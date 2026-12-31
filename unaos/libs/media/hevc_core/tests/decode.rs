@@ -251,8 +251,9 @@ fn inter_slices_high_bit_depth_and_422_are_refused_by_name() {
     b.u(0xff, 8);
     s.extend(nal(1, &b.out));
     // HEVCINTER (SR216) decodes P slices: this one's RPS names POC 0, which was never decoded (8.3.2); HEVCINTERCIP
-    // (SR688) generates it (8.3.3.2) instead of the missing-picture Invalid, whatever the slice data then does.
+    // (SR688) generates it (8.3.3.2) where asked to, whatever the slice data then does.
     let mut d = Decoder::new(hevc_core::Budget::for_host_of(64 << 20));
+    d.set_conceal(true);
     let _ = d.decode_annexb(&s);
     assert_eq!(d.take_generated_refs(), vec![0]);
 

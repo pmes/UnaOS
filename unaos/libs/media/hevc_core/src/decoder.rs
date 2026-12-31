@@ -137,7 +137,7 @@ pub struct Decoder {
     dropped: bool,
     /// A picture was lost that may have been an IDR or BLA one, before its header was read: nothing held before it is a reference behind it.
     cut: bool,
-    /// The call going on met a slice of the base layer, read or not.
+    /// The access unit going on met a slice of the base layer, read or not, or its picture is counted lost.
     sliced: bool,
     /// The unit under decoding was not looked into yet.
     unread: bool,
@@ -261,7 +261,8 @@ impl Decoder {
     }
 
     /// SR10875, the one rule for a film with a lost picture: it goes on. The lost one is neither shown nor referred to; every later picture whose
-    /// reference picture set needs one that is not there is lost with it, and its call answers so; the first that needs none of them is decoded
+    /// reference picture set needs one that is not there is lost with it, and its call answers so, also where nobody saw the first one go (a sample
+    /// that is not in the file, SR10879); the first that needs none of them is decoded
     /// and shown, an IDR or BLA one at the latest, or a CRA one with those of its leading pictures that need none. So an error of the kinds
     /// [`Error::Invalid`] and [`Error::Truncated`] costs pictures and not the film, and a player holds the last picture. Not so (false) when more
     /// than [`LOST_RUN`] in a row were lost: the last error is then the film's end.
@@ -274,7 +275,6 @@ impl Decoder {
         self.lost_all += 1;
         self.lost_run += 1;
         self.dropped = true;
-        self.dpb.gap = true;
         match if self.cur.is_none() { self.begun.take() } else { None } {
             Some((poc, true)) => self.dpb.store_lost(poc, self.bump.0, self.bump.1, &mut self.out),
             Some(_) => {}
@@ -304,6 +304,12 @@ impl Decoder {
         self.chroma_420_only = on;
     }
 
+    /// Whether a reference that is not there is made up from the nearest picture held (8.3.3.2, SR700), and what needs it shown over it. Off, the
+    /// default: what needs it is lost (SR10879). Kept across [`Decoder::reset`].
+    pub fn set_conceal(&mut self, on: bool) {
+        self.dpb.conceal = on;
+    }
+
     /// Forget every picture (after a seek); parameter sets and the hvcC configuration stay.
     pub fn reset(&mut self) {
         self.cur = None;
@@ -316,7 +322,7 @@ impl Decoder {
         self.skip_rasl = false;
         self.prev_tid0_poc = 0;
         self.lost = None;
-        (self.lost_run, self.begun, self.dropped, self.cut, self.dpb.gap) = (0, None, false, false, false);
+        (self.lost_run, self.begun, self.dropped, self.cut, self.sliced) = (0, None, false, false, false);
         self.settle();
     }
 
@@ -347,7 +353,7 @@ impl Decoder {
         self.dpb.meter.begin(self.held_bytes())?;
         let units = nal::annexb_units(data);
         let mut lost = None;
-        self.sliced = false;
+        let before = core::mem::take(&mut self.sliced);
         for (i, u) in units.iter().enumerate() {
             let r = self.nal(u);
             if r.is_err() {
@@ -358,6 +364,7 @@ impl Decoder {
                 units[i + 1..].iter().for_each(|u| self.pass_over(u));
                 if !self.sliced {
                     self.lose(None); // whatever these units were, none can be read as a picture's
+                    self.sliced = true;
                 }
             }
             self.settle();
@@ -365,6 +372,7 @@ impl Decoder {
             if let Err(e) = r {
                 return first(lost, Some(e));
             }
+            self.sliced |= before;
             // A picture lost for want of work, or because the caller stopped, does not end the chunk here: the meter does. It refuses whatever is asked
             // after that until the next call, so the next unit is refused before it is read, and that ends it.
             lost = first(lost, l).err();
@@ -379,6 +387,7 @@ impl Decoder {
         let asked = self.dpb.meter.prepay(data.len(), limits::PREFIX).map_err(Error::from);
         if let Err(e) = asked.and_then(|()| Ok(nal::each_length_prefixed(data, self.nal_length_size, |_| {})?)) {
             self.lose(None);
+            self.dropped = false;
             return Err(e);
         }
         self.sliced = false;
@@ -397,17 +406,19 @@ impl Decoder {
                 }
             }
         })?;
-        if first_err.is_some() && !self.sliced {
-            self.lose(None);
-        }
         self.end_access_unit();
         let lost = self.take_lost(); // told now or not at all: it is not the next sample's (SR10761)
         first(first_err, lost)
     }
 
-    /// The current access unit is complete: finish its picture.
+    /// The current access unit is complete: finish its picture. One in which no slice came, for it is empty, or zeros, or parameter sets alone, is a
+    /// lost picture (SR10879): the film has a time for it.
     pub fn end_access_unit(&mut self) {
         self.finish_picture();
+        if !core::mem::take(&mut self.sliced) {
+            self.lose(None);
+            self.lost.get_or_insert(Error::Invalid("an access unit without a picture"));
+        }
         self.dropped = false;
         self.settle();
     }
@@ -744,7 +755,6 @@ impl Decoder {
             self.bump_all();
             self.dpb.clear();
         }
-        self.dpb.gap &= !anew; // nothing before it is needed from here on
         // 7.4.2.4.2: another SPS may be activated only where the DPB is emptied. A stream that changes its size, format or depth
         // elsewhere refers to pictures that cannot stand for its own: they are shown, and none is kept (SR2080).
         if self.dpb.pics.iter().any(|d| !d.pic.same_shape(&pic)) {

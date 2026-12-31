@@ -502,6 +502,7 @@ fn missing_reference_is_generated_and_decoding_continues() {
     s.extend(picture(&p_slice(1, vec![(-1, true)]), skip_picture));
     s.extend(picture(&p_slice(2, vec![(-1, true), (-2, true)]), skip_picture));
     let mut d = Decoder::new(hevc_core::Budget::for_host_of(64 << 20));
+    d.set_conceal(true);
     d.decode_annexb(&s).expect("decode past the missing reference");
     d.flush();
     assert_eq!(d.take_generated_refs(), vec![0]);
@@ -525,6 +526,7 @@ fn lost_picture_is_concealed_from_the_nearest_held_picture() {
     s.extend(picture(&p_slice(1, vec![(-1, true)]), |e| amvp_then_merge(e, [32, 16])));
     s.extend(picture(&p_slice(3, vec![(-1, true)]), skip_picture));
     let mut d = Decoder::new(hevc_core::Budget::for_host_of(64 << 20));
+    d.set_conceal(true);
     d.decode_annexb(&s).expect("decode past the lost picture");
     d.flush();
     assert_eq!(d.take_generated_refs(), vec![2]);
@@ -544,6 +546,7 @@ fn conceal_tie_takes_the_lower_poc() {
     s.extend(picture(&p_slice(2, vec![(-2, true)]), |e| amvp_then_merge(e, [32, 16])));
     s.extend(picture(&p_slice(4, vec![(-3, true)]), skip_picture));
     let mut d = Decoder::new(hevc_core::Budget::for_host_of(64 << 20));
+    d.set_conceal(true);
     d.decode_annexb(&s).expect("decode past the lost picture");
     d.flush();
     assert_eq!(d.take_generated_refs(), vec![1]);
@@ -561,6 +564,7 @@ fn empty_dpb_keeps_the_generated_picture_grey() {
     let mut s = headers(false, true, &PpsInter::default());
     s.extend(picture(&p_slice(1, vec![(-1, true)]), skip_picture));
     let mut d = Decoder::new(hevc_core::Budget::for_host_of(64 << 20));
+    d.set_conceal(true);
     d.decode_annexb(&s).expect("decode past the missing reference");
     d.flush();
     assert_eq!(d.take_generated_refs(), vec![0]);
@@ -585,6 +589,7 @@ fn conceal_projection_scales_by_poc_distance() {
     s.extend(picture(&p_slice(2, vec![(-2, true)]), |e| amvp_then_merge(e, [32, 16])));
     s.extend(picture(&p_slice(4, vec![(-1, true)]), skip_picture));
     let mut d = Decoder::new(hevc_core::Budget::for_host_of(64 << 20));
+    d.set_conceal(true);
     d.decode_annexb(&s).expect("decode past the lost picture");
     d.flush();
     assert_eq!(d.take_generated_refs(), vec![3]);
@@ -645,6 +650,7 @@ fn bidir_conceal_stream(l1_only: bool) -> hevc_core::Decoder {
     }));
     s.extend(picture(&p_slice(6, vec![(-3, true)]), skip_picture));
     let mut d = Decoder::new(hevc_core::Budget::for_host_of(64 << 20));
+    d.set_conceal(true);
     d.decode_annexb(&s).expect("decode past the lost picture");
     d.flush();
     d
@@ -701,6 +707,7 @@ fn conceal_subpel_projects_through_the_interpolation() {
     s.extend(picture(&p_slice(4, vec![(-1, true), (-2, false)]), skip_picture));
     s.extend(picture(&p_slice(5, vec![(-3, true)]), |e| amvp_then_merge(e, [3, 1])));
     let mut d = Decoder::new(hevc_core::Budget::for_host_of(64 << 20));
+    d.set_conceal(true);
     d.decode_annexb(&s).expect("decode past the lost picture");
     d.flush();
     assert_eq!(d.take_generated_refs(), vec![3]);
@@ -737,6 +744,7 @@ fn conceal_weighted_applies_the_source_weights() {
     s.extend(picture(&SliceCfg { weights: Some((6, vec![None])), ..p_slice(4, vec![(-1, true), (-2, false)]) }, skip_picture));
     s.extend(picture(&SliceCfg { weights: /* SR1056 (was fade (32, 10)) */ Some((6, vec![Some((-19, 5))])), ..p_slice(5, vec![(-3, true)]) }, |e| amvp_then_merge(e, [16, 8])));
     let mut d = Decoder::new(hevc_core::Budget::for_host_of(64 << 20));
+    d.set_conceal(true);
     d.decode_annexb(&s).expect("decode past the lost picture");
     d.flush();
     assert_eq!(d.take_generated_refs(), vec![3]);
@@ -771,6 +779,7 @@ fn conceal_forward_refines_from_the_first_referencer() {
     s.extend(picture(&p_slice(5, vec![(-2, false), (-3, true)]), |e| amvp_then_merge(e, [3, 1])));
     s.extend(picture(&p_slice(6, vec![(-3, true)]), skip_picture));
     let mut d = Decoder::new(hevc_core::Budget::for_host_of(64 << 20));
+    d.set_conceal(true);
     d.decode_annexb(&s).expect("decode past the lost picture");
     d.flush();
     assert_eq!(d.take_generated_refs(), vec![3]);
@@ -831,6 +840,7 @@ fn conceal_weighted_bi_mixed_lists_use_one_log2wd() {
     let b7 = SliceCfg { poc_lsb: 7, neg: vec![(-5, true)], pos: vec![], num_ref: Some((1, 1)), weights: /* SR1056 (was (-16, 5)) */ Some((6, vec![Some((-9, 3))])), weights_l1: /* SR1056 (was (-48, -3)) */ Some(vec![Some((64, 2))]), ..b2.clone() };
     s.extend(picture(&b7, |e| bi_body(e, 1, [16, 8], [32, 0])));
     let mut d = Decoder::new(hevc_core::Budget::for_host_of(64 << 20));
+    d.set_conceal(true);
     d.decode_annexb(&s).expect("decode past the lost picture");
     d.flush();
     assert_eq!(d.take_generated_refs(), vec![3]);
@@ -884,6 +894,7 @@ fn conceal_weighted_chroma_applies_the_source_chroma_weights() {
     s.extend(picture(&SliceCfg { weights: Some((6, vec![None])), ..p_slice(4, vec![(-1, true), (-2, false)]) }, skip_picture));
     s.extend(picture(&SliceCfg { weights: /* SR1056 (was fade) */ Some((6, vec![Some((-19, 5))])), chroma_weights: /* SR1056 (was chroma) */ Some((1, vec![Some([(-17, -7), (15, 0)])])), ..p_slice(5, vec![(-3, true)]) }, |e| amvp_then_merge(e, [16, 8])));
     let mut d = Decoder::new(hevc_core::Budget::for_host_of(64 << 20));
+    d.set_conceal(true);
     d.decode_annexb(&s).expect("decode past the lost picture");
     d.flush();
     assert_eq!(d.take_generated_refs(), vec![3]);
@@ -960,6 +971,7 @@ fn conceal_weighted_bi_direct_falls_to_the_surviving_list() {
         let was = if l1_lt { wo[0] } else { wo[1] };
         s.extend(picture(&SliceCfg { weights: Some((6, vec![Some((live.0 - 64, live.1))])), lt_pocs: Some(vec![]), ..p_slice(7, vec![(-5, true)]) }, |e| amvp_then_merge(e, [32, 0])));
         let mut d = Decoder::new(hevc_core::Budget::for_host_of(64 << 20));
+        d.set_conceal(true);
         d.decode_annexb(&s).expect("decode past the lost picture");
         d.flush();
         let what = if l1_lt { "L1 long-term, L0 survives" } else { "L0 long-term, L1 survives" };
@@ -1037,6 +1049,7 @@ fn conceal_bi_direct_forward_refines_through_the_surviving_lists_inverse_weights
         s.extend(picture(&c, |e| bi_ref_body(e, 2, refs, m0, m1)));
         s.extend(picture(&SliceCfg { weights: Some((6, vec![None])), lt_pocs: Some(vec![]), ..p_slice(5, vec![(-2, true)]) }, skip_picture));
         let mut d = Decoder::new(hevc_core::Budget::for_host_of(64 << 20));
+        d.set_conceal(true);
         d.decode_annexb(&s).expect("decode past the lost picture");
         d.flush();
         let what = if l1_lt { "L1 long-term, L0 survives" } else { "L0 long-term, L1 survives" };
@@ -1098,6 +1111,7 @@ fn conceal_forward_bi_inverse_joins_both_lists_weights() {
     s.extend(picture(&c, |e| bi_body(e, 1, st, st)));
     s.extend(picture(&p_slice(5, vec![(-2, true)]), skip_picture));
     let mut d = Decoder::new(hevc_core::Budget::for_host_of(64 << 20));
+    d.set_conceal(true);
     d.decode_annexb(&s).expect("decode past the lost picture");
     d.flush();
     assert_eq!(d.take_generated_refs(), vec![3]);
@@ -1167,6 +1181,7 @@ fn conceal_weighted_chroma_l1_through_the_surviving_list() {
         let live = [(74, -3), (128, 2)][sl]; // SR1056 (was wo[sl])
         s.extend(picture(&SliceCfg { weights: Some((6, vec![Some((live.0 - 64, live.1))])), chroma_weights: Some((1, vec![Some(scd[sl])])) /* SR1056 (was cd[sl]) */, lt_pocs: Some(vec![]), ..p_slice(7, vec![(-5, true)]) }, |e| amvp_then_merge(e, [32, 0])));
         let mut d = Decoder::new(hevc_core::Budget::for_host_of(64 << 20));
+        d.set_conceal(true);
         d.decode_annexb(&s).expect("decode past the lost picture");
         d.flush();
         let what = if l1_lt { "L1 long-term, L0 survives" } else { "L0 long-term, L1 survives" };
@@ -1236,6 +1251,7 @@ fn conceal_forward_bi_inverse_chroma_joins_both_lists() {
     s.extend(picture(&c, |e| bi_body(e, 1, st, st)));
     s.extend(picture(&p_slice(5, vec![(-2, true)]), skip_picture));
     let mut d = Decoder::new(hevc_core::Budget::for_host_of(64 << 20));
+    d.set_conceal(true);
     d.decode_annexb(&s).expect("decode past the lost picture");
     d.flush();
     assert_eq!(d.take_generated_refs(), vec![3]);
@@ -1304,6 +1320,7 @@ fn conceal_weighted_chroma_l0_at(idc: u32) {
     s.extend(picture(&SliceCfg { weights: Some((6, vec![None])), ..p_slice(4, vec![(-1, true), (-2, false)]) }, skip_picture));
     s.extend(picture(&SliceCfg { weights: /* SR1056 (was fade) */ Some((6, vec![Some((-19, 5))])), chroma_weights: /* SR1056 (was chroma) */ Some((1, vec![Some([(-17, -7), (15, 0)])])), ..p_slice(5, vec![(-3, true)]) }, |e| amvp_then_merge(e, [3, 1])));
     let mut d = Decoder::new(hevc_core::Budget::for_host_of(64 << 20));
+    d.set_conceal(true);
     d.decode_annexb(&s).expect("decode past the lost picture");
     d.flush();
     assert_eq!(d.take_generated_refs(), vec![3]);
@@ -1381,6 +1398,7 @@ fn conceal_weighted_chroma_l1_surviving_at(idc: u32) {
         let live = [(74, -3), (128, 2)][sl]; // SR1056 (was wo[sl])
         s.extend(picture(&SliceCfg { weights: Some((6, vec![Some((live.0 - 64, live.1))])), chroma_weights: Some((1, vec![Some(scd[sl])])) /* SR1056 (was cd[sl]) */, lt_pocs: Some(vec![]), ..p_slice(7, vec![(-5, true)]) }, |e| amvp_then_merge(e, [3, 1])));
         let mut d = Decoder::new(hevc_core::Budget::for_host_of(64 << 20));
+        d.set_conceal(true);
         d.decode_annexb(&s).expect("decode past the lost picture");
         d.flush();
         let what = if l1_lt { "L1 long-term, L0 survives" } else { "L0 long-term, L1 survives" };
@@ -1454,6 +1472,7 @@ fn conceal_forward_bi_inverse_chroma_joins_both_lists_at(idc: u32) {
     s.extend(picture(&c4, |e| bi_body(e, 1, st, st)));
     s.extend(picture(&p_slice(5, vec![(-2, true)]), skip_picture));
     let mut d = Decoder::new(hevc_core::Budget::for_host_of(64 << 20));
+    d.set_conceal(true);
     d.decode_annexb(&s).expect("decode past the lost picture");
     d.flush();
     assert_eq!(d.take_generated_refs(), vec![3]);
@@ -1580,6 +1599,7 @@ fn conceal_bidir_averages_both_projections_at(idc: u32) {
     let (sub, (cw, ch), prev) = if idc == 1 { ((2, 2), (16, 16), (2, 2)) } else { fmt_geom(idc) };
     let (s, _) = bidir_conceal_stream_fmt(idc);
     let mut d = Decoder::new(hevc_core::Budget::for_host_of(64 << 20));
+    d.set_conceal(true);
     d.decode_annexb(&s).expect("decode past the lost picture");
     d.flush();
     assert_eq!(d.take_generated_refs(), vec![3], "idc {idc}");
@@ -1708,6 +1728,7 @@ fn conceal_main10_projection_keeps_high_samples() {
     s.extend(picture(&p_slice(2, vec![(-2, true)]), |e| amvp_then_merge(e, [32, 16])));
     s.extend(picture(&p_slice(4, vec![(-1, true)]), skip_picture));
     let mut d = Decoder::new(hevc_core::Budget::for_host_of(64 << 20));
+    d.set_conceal(true);
     d.decode_annexb(&s).expect("decode past the lost picture");
     d.flush();
     assert_eq!(d.take_generated_refs(), vec![3]);
@@ -1732,6 +1753,7 @@ fn conceal_main10_tie_takes_the_lower_poc() {
     s.extend(picture(&p_slice(2, vec![(-2, true)]), |e| amvp_then_merge(e, [32, 16])));
     s.extend(picture(&p_slice(4, vec![(-3, true)]), skip_picture));
     let mut d = Decoder::new(hevc_core::Budget::for_host_of(64 << 20));
+    d.set_conceal(true);
     d.decode_annexb(&s).expect("decode past the lost picture");
     d.flush();
     assert_eq!(d.take_generated_refs(), vec![1]);
@@ -1754,6 +1776,7 @@ fn conceal_main10_bidir_averages_at_10_bits() {
     s.extend(idr10(&gradient10()));
     s.extend_from_slice(&full[head8..]);
     let mut d = Decoder::new(hevc_core::Budget::for_host_of(64 << 20));
+    d.set_conceal(true);
     d.decode_annexb(&s).expect("decode past the lost picture");
     d.flush();
     assert_eq!(d.take_generated_refs(), vec![3]);
@@ -1786,6 +1809,7 @@ fn conceal_main10_weighted_offset_scales_by_bd() {
     s.extend(picture(&SliceCfg { weights: Some((6, vec![None])), ..p_slice(4, vec![(-1, true), (-2, false)]) }, skip_picture));
     s.extend(picture(&SliceCfg { weights: /* SR1056 (was lift (0, 10)) */ Some((6, vec![Some((0, 5))])), ..p_slice(5, vec![(-3, true)]) }, |e| amvp_then_merge(e, [16, 8])));
     let mut d = Decoder::new(hevc_core::Budget::for_host_of(64 << 20));
+    d.set_conceal(true);
     d.decode_annexb(&s).expect("decode past the lost picture");
     d.flush();
     assert_eq!(d.take_generated_refs(), vec![3]);
@@ -1813,6 +1837,7 @@ fn conceal_main10_grey_fill_is_512() {
     let mut s = headers10(&PpsInter::default());
     s.extend(picture(&p_slice(1, vec![(-1, true)]), skip_picture));
     let mut d = Decoder::new(hevc_core::Budget::for_host_of(64 << 20));
+    d.set_conceal(true);
     d.decode_annexb(&s).expect("decode past the missing reference");
     d.flush();
     assert_eq!(d.take_generated_refs(), vec![0]);
@@ -1858,6 +1883,7 @@ fn conceal_main10_high_precision_offset_unshifted() {
         s.extend(picture(&SliceCfg { weights: Some((6, vec![None])), ..p_slice(4, vec![(-1, true), (-2, false)]) }, skip_picture));
         s.extend(picture(&SliceCfg { weights: /* SR1056 (was lift (0, 10)) */ Some((6, vec![Some((0, 5))])), ..p_slice(5, vec![(-3, true)]) }, |e| amvp_then_merge(e, [16, 8])));
         let mut d = Decoder::new(hevc_core::Budget::for_host_of(64 << 20));
+        d.set_conceal(true);
         d.decode_annexb(&s).expect("decode past the lost picture");
         d.flush();
         assert_eq!(d.take_generated_refs(), vec![3], "high {high}");
@@ -1912,6 +1938,7 @@ fn conceal_main10_high_precision_chroma_half_range() {
         s.extend(picture(&SliceCfg { weights: Some((6, vec![None])), ..p_slice(4, vec![(-1, true), (-2, false)]) }, skip_picture));
         s.extend(picture(&SliceCfg { weights: Some((6, vec![None])), chroma_weights: /* SR1056 (was chroma) */ if high { Some((0, vec![Some([(-19, 104), (0, -150)])])) } else { chroma.clone() }, ..p_slice(5, vec![(-3, true)]) }, |e| amvp_then_merge(e, [16, 8])));
         let mut d = Decoder::new(hevc_core::Budget::for_host_of(64 << 20));
+        d.set_conceal(true);
         d.decode_annexb(&s).expect("decode past the lost picture");
         d.flush();
         assert_eq!(d.take_generated_refs(), vec![3], "high {high}");
@@ -1978,6 +2005,7 @@ fn conceal_main10_high_precision_bidir() {
         let b7 = SliceCfg { poc_lsb: 7, neg: vec![(-5, true)], pos: vec![], num_ref: Some((1, 1)), weights: /* SR1056 (was (-16, 5)) */ Some((6, vec![Some(if high { (-9, 3) } else { (-16, 5) })])), weights_l1: /* SR1056 (was (-48, -3)) */ Some(vec![Some(if high { (64, 2) } else { (-48, -3) })]), ..b2.clone() };
         s.extend(picture(&b7, |e| bi_body(e, 1, [16, 8], [32, 0])));
         let mut d = Decoder::new(hevc_core::Budget::for_host_of(64 << 20));
+        d.set_conceal(true);
         d.decode_annexb(&s).expect("decode past the lost picture");
         d.flush();
         assert_eq!(d.take_generated_refs(), vec![3], "high {high}");
@@ -2090,24 +2118,18 @@ fn wp_offset_refused_slice_loses_its_picture_and_what_needs_it() {
     };
     let bad = picture(&SliceCfg { weights: Some((6, vec![Some((0, 128))])), ..p_slice(2, vec![(-1, true)]) }, skip_picture);
     let p3 = picture(&SliceCfg { weights: unit, ..p_slice(3, vec![(-1, true)]) }, skip_picture);
+    // P2 refused, or not in the file at all (SR10879): P3 needs it, and nothing stands for it
     for with_bad in [true, false] {
         let mut d = Decoder::new(hevc_core::Budget::for_host_of(64 << 20));
         d.decode_annexb(&head).expect("the head, the IDR and P1 decode");
         if with_bad {
             assert_eq!(d.decode_annexb(&bad), Err(LUMA_OFF), "P2's out-of-range luma_offset refuses the slice");
-            assert!(d.decode_annexb(&p3).is_err());
-            d.flush();
-            assert!(d.take_generated_refs().is_empty());
-            assert_eq!(d.take_frames().iter().map(|f| f.poc).collect::<Vec<_>>(), vec![0, 1]);
-            continue;
         }
-        d.decode_annexb(&p3).expect("decode past the refused picture");
+        assert!(d.decode_annexb(&p3).is_err(), "with P2 {with_bad}");
         d.flush();
-        assert_eq!(d.take_generated_refs(), vec![2], "with P2 {with_bad}");
-        assert_eq!(d.take_concealed(), vec![hevc_core::dpb::Concealed { poc: 2, src_poc: 1, projected: true, bidir_blocks: 0, forward_blocks: 16 }], "with P2 {with_bad}");
-        let f = d.take_frames();
-        assert_eq!(f.iter().map(|f| f.poc).collect::<Vec<_>>(), vec![0, 1, 3], "with P2 {with_bad}");
-        assert_frame(by_poc(&f, 3), &shifted(&shifted(&i0, 8, 4), 8, 4), "P from the picture concealed from POC 1, advanced by its motion");
+        assert!(d.take_generated_refs().is_empty());
+        assert_eq!(d.take_frames().iter().map(|f| f.poc).collect::<Vec<_>>(), vec![0, 1]);
+        assert_eq!(d.lost_pictures(), 1 + with_bad as u64);
     }
 }
 
@@ -2126,6 +2148,7 @@ fn fade_conceal_stream(lost: i32, verify: (i32, i32)) -> Decoder {
     s.extend(picture(&SliceCfg { weights: Some((6, vec![None])), ..p_slice((lost + 1) as u32, vec![(-1, true), (-lost, false)]) }, skip_picture));
     s.extend(picture(&SliceCfg { weights: Some((6, vec![Some(verify)])), ..p_slice((lost + 2) as u32, vec![(-(lost + 1), true)]) }, |e| amvp_then_merge(e, [16 * k, 8 * k])));
     let mut d = Decoder::new(hevc_core::Budget::for_host_of(64 << 20));
+    d.set_conceal(true);
     d.decode_annexb(&s).expect("decode past the lost picture");
     d.flush();
     d
@@ -2247,6 +2270,7 @@ fn slices_ratio_one(pi: &PpsInter, p2: Vec<u8>, p6: Option<Vec<u8>>) -> (Vec<Fra
         s.extend(p6);
     }
     let mut d = Decoder::new(hevc_core::Budget::for_host_of(64 << 20));
+    d.set_conceal(true);
     d.decode_annexb(&s).expect("decode past the lost picture");
     d.flush();
     (d.take_frames(), d.take_generated_refs(), d.take_concealed())
@@ -2318,6 +2342,7 @@ fn conceal_weighted_slices_distance_scales_per_table() {
     s.extend(two_segments(&SliceCfg { weights: Some((6, vec![None])), ..p_slice(2, neg.clone()) }, &SliceCfg { weights: slices_wp(-32, 10), ..p_slice(2, neg) }, None, [32, 16]));
     s.extend(picture(&SliceCfg { weights: Some((6, vec![None])), ..p_slice(4, vec![(-1, true), (-2, false)]) }, skip_picture));
     let mut d = Decoder::new(hevc_core::Budget::for_host_of(64 << 20));
+    d.set_conceal(true);
     d.decode_annexb(&s).expect("decode past the lost picture");
     d.flush();
     assert_eq!(d.take_generated_refs(), vec![3]);
@@ -2333,6 +2358,7 @@ fn conceal_weighted_slices_distance_scales_per_table() {
 /// Decode `s` and flush: the frames, the generated POCs and the concealment notes.
 fn depth_decode(s: &[u8]) -> (Vec<Frame>, Vec<i32>, Vec<hevc_core::dpb::Concealed>) {
     let mut d = Decoder::new(hevc_core::Budget::for_host_of(64 << 20));
+    d.set_conceal(true);
     d.decode_annexb(s).expect("decode past the lost picture");
     d.flush();
     (d.take_frames(), d.take_generated_refs(), d.take_concealed())

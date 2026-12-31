@@ -84,12 +84,14 @@ fn a_reference_that_is_made_is_asked_for() {
     for (both, room) in [(false, 40), (true, 21)] {
         within("a_reference_that_is_made_is_asked_for", 20, 256, || unlike_what_is_held(both), |b| {
             let mut d = Decoder::new(Budget::for_host_of(64 << 20).with_bytes(room << 20));
+            d.set_conceal(true);
             assert_eq!(d.decode_annexb(b), Err(Error::Refused(Refused::Bytes)), "{} MB held in a room of {room}", d.held_bytes() >> 20);
             assert!(d.held_bytes() <= room << 20);
         });
     }
-    // and with room they are made: what a player conceals
+    // and with room they are made
     let mut d = Decoder::new(Budget::for_host_of(256 << 20));
+    d.set_conceal(true);
     let _ = d.decode_annexb(&unlike_what_is_held(false));
     assert_eq!(d.take_generated_refs().len(), 16);
 }
@@ -509,12 +511,14 @@ fn a_heap_that_ran_out_is_a_refusal() {
     let room = Budget::for_host_of(256 << 20).with_live(Live { free, keep: 0, account: None });
     let s = unlike_what_is_held(false);
     let mut d = Decoder::new(room);
+    d.set_conceal(true);
     assert_eq!(d.decode_annexb(&s), Err(Error::Refused(Refused::Memory)));
     assert_eq!(d.held_bytes() >> 20, 0);
     // its last picture is begun, and the first of the sixteen it lost is not made
     let units: Vec<&[u8]> = hevc_core::nal::annexb_units(&s);
     let (last, sets) = units.split_last().unwrap();
     let mut d = Decoder::new(room.with_live(Live { free: || usize::MAX, keep: 0, account: None }));
+    d.set_conceal(true);
     sets.iter().for_each(|u| d.decode_nal(u).unwrap());
     d.set_budget(room);
     NEXT.store(1 << 30, Relaxed);

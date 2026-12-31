@@ -10,7 +10,11 @@ use hevc_core::{Budget, Decoder, Error};
 /// `n` of the four 16x16 blocks of an intra picture, every luma sample `v`.
 fn intra(ty: u8, poc: u32, v: u8, n: usize) -> Vec<u8> {
     let c = SliceCfg { nal_type: ty, slice_type: 2, poc_lsb: poc, deblocking_disabled: true, ..Default::default() };
-    let mut e = CabacEnc::new(slice_header(&c), 0, 26);
+    blocks(&c, v, n)
+}
+
+fn blocks(c: &SliceCfg, v: u8, n: usize) -> Vec<u8> {
+    let mut e = CabacEnc::new(slice_header(c), 0, 26);
     for k in 0..n {
         e.split_cu(0, false);
         e.pcm_samples_fmt(4, 8, 8, &[v as u16; 256], &[90; 64], &[90; 64], (2, 2));
@@ -18,7 +22,13 @@ fn intra(ty: u8, poc: u32, v: u8, n: usize) -> Vec<u8> {
             e.terminate(0);
         }
     }
-    nal(ty, &e.finish().out)
+    nal(c.nal_type, &e.finish().out)
+}
+
+/// A CRA picture at `poc` that keeps the picture `kept` before it for its leading ones.
+fn cra(poc: u32, v: u8, kept: i32) -> Vec<u8> {
+    let c = SliceCfg { nal_type: 21, slice_type: 2, poc_lsb: poc, neg: vec![(kept, false)], deblocking_disabled: true, ..Default::default() };
+    blocks(&c, v, 4)
 }
 
 /// `n` skipped blocks: a copy of the first reference.
@@ -153,7 +163,7 @@ fn a_cra_ends_the_gap() {
         vec![
             (0, intra(19, 0, 50, 4)),
             (1, inter(1, 1, &[-1], &[], torn)),
-            (4, intra(21, 4, 70, 4)),
+            (4, cra(4, 70, -3)),
             (2, inter(8, 2, &[-1], &[2], 4)),
             (3, inter(6, 3, &[], &[1], 4)),
             (5, inter(1, 5, &[-1], &[], 4)),
@@ -185,18 +195,70 @@ fn a_film_torn_all_through_has_an_end() {
     assert_eq!((d.take_frames().len(), d.goes_on()), (1, true));
 }
 
-/// With no loss a reference that is not there is made up as before (8.3.3.2): a film may begin behind its first picture.
+/// SR10879: a reference that is not there is a lost one, though nothing was seen to go: the film begins behind its first picture, or a sample is not in
+/// the file. It is made up only where the caller asks for that.
 #[test]
-fn a_reference_that_never_was_is_still_made_up() {
+fn a_reference_that_is_not_there_is_a_lost_one() {
     let mut d = decoder(0);
+    assert!(d.decode_sample(&sample(&inter(1, 1, &[-1], &[], 4))).is_err());
+    assert_eq!((d.take_frames().len(), d.take_generated_refs(), d.lost_pictures()), (0, vec![], 1));
+    let mut f = film(3);
+    f.remove(13);
+    let mut d = decoder(0);
+    assert_eq!(play(&mut d, &f), (whole((0..13).chain(20..30)), (14..20).collect()));
+    assert_eq!(d.lost_pictures(), 6);
+    let mut d = decoder(0);
+    d.set_conceal(true);
     assert_eq!(d.decode_sample(&sample(&inter(1, 1, &[-1], &[], 4))), Ok::<(), Error>(()));
     assert_eq!((d.take_generated_refs(), d.lost_pictures()), (vec![0], 0));
-    // after a loss it is not, and a seek forgets the loss
-    let _ = d.decode_sample(&sample(&inter(1, 2, &[-1], &[], 2)));
-    assert!(d.decode_sample(&sample(&inter(1, 3, &[-1], &[], 4))).is_err());
-    d.reset();
-    assert_eq!(d.decode_sample(&sample(&inter(1, 1, &[-1], &[], 4))), Ok(()));
-    assert_eq!(d.lost_pictures(), 2);
+}
+
+/// SR10879: a sample with no slice in it is a lost picture, whatever else it is, on both roads into the decoder. Nothing before it is a reference
+/// behind it, for it may have been an IDR picture.
+#[test]
+fn a_sample_without_a_picture_is_a_lost_one() {
+    let type_of = |mut u: Vec<u8>, ty: u8| {
+        let at = u.windows(3).position(|w| w == [0, 0, 1]).unwrap() + 3;
+        u[at] = ty << 1;
+        u
+    };
+    // (what, prefixed, Annex B)
+    let bad: Vec<(&str, Vec<u8>, Vec<u8>)> = vec![
+        ("nothing", vec![], vec![]),
+        ("zeros", vec![0; 512], vec![0; 512]),
+        ("zeros, not a whole number of lengths", vec![0; 511], vec![0; 511]),
+        ("parameter sets alone", sample(&sets(0)), sets(0)),
+        ("a slice under a reserved type", sample(&type_of(inter(1, 3, &[-1], &[], 4), 12)), type_of(inter(1, 3, &[-1], &[], 4), 12)),
+        ("a supplement alone", sample(&nal(39, &[0x80])), nal(39, &[0x80])),
+    ];
+    for (what, prefixed, annexb) in &bad {
+        for at in [0, 10, 13, 29] {
+            let end = at / 10 * 10 + 10;
+            for by_length in [true, false] {
+                let mut d = decoder(0);
+                d.end_access_unit(); // the parameter sets
+                d.reset();
+                let before = d.lost_pictures();
+                let mut shown = Vec::new();
+                for (tag, data) in &film(3) {
+                    d.set_tag(*tag);
+                    let r = match (by_length, *tag == at) {
+                        (true, true) => d.decode_sample(prefixed),
+                        (true, false) => d.decode_sample(&sample(data)),
+                        (false, bad) => {
+                            let r = d.decode_annexb(if bad { annexb } else { data });
+                            d.end_access_unit();
+                            r.and(d.take_lost().map_or(Ok(()), Err))
+                        }
+                    };
+                    assert_eq!(r.is_err(), (at..end).contains(tag), "{what} at {at}, by length {by_length}: {tag}");
+                    shown.extend(d.take_frames().iter().map(|f| (f.tag, f.planes[0][0])));
+                }
+                assert_eq!(shown, whole((0..at).chain(end..30)), "{what} at {at}, by length {by_length}");
+                assert_eq!(d.lost_pictures() - before, (end - at) as u64, "{what} at {at}, by length {by_length}");
+            }
+        }
+    }
 }
 
 /// SR10878: `n` blocks from block `at` on of an IDR picture; `dep`: a dependent slice segment, its contexts those of the segment before it.

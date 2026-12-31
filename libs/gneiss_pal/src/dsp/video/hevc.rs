@@ -60,9 +60,6 @@ impl VideoDecoder for HevcDecoder {
     }
 
     fn decode(&mut self, pkt: &Packet) -> Result<Option<Frame>, DecodeError> {
-        if pkt.data.is_empty() {
-            return Ok(self.dec.next_frame().map(to_frame));
-        }
         self.dec.set_budget(self.film.packet());
         self.dec.set_tag(self.timebase.to_ns(pkt.pts));
         let r = if self.length_prefixed {

@@ -234,6 +234,7 @@ fn missing_references_are_held_to_the_budget() {
     };
     within("missing_references_are_held_to_the_budget", 20, 128, make, |b| {
         let mut d = Decoder::new(Budget { max_bytes: 64 << 20, ..Budget::for_host_of(64 << 20) });
+        d.set_conceal(true);
         assert_eq!(d.budget().max_bytes, 64 << 20);
         assert_eq!(d.decode_annexb(b), Err(Error::Refused(Refused::Bytes)));
     });
@@ -672,6 +673,7 @@ fn two_picture_orders_at_the_ends_do_not_wrap() {
     };
     within("two_picture_orders_at_the_ends_do_not_wrap", 120, 64, make, |b| {
         let mut d = Decoder::new(Budget::for_host_of(64 << 20));
+        d.set_conceal(true);
         let (mut said, mut shown) = (Vec::new(), 0);
         for u in hevc_core::nal::annexb_units(b) {
             said.push(d.decode_nal(u));
