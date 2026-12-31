@@ -171,6 +171,15 @@ switch for a disk: "Keep this disk writable for older systems". With it on,
 files keep working but Linux-style permissions are not stored on that disk.
 Do you want such a switch, and should it start on or off?
 
+One thing that follows from the design as written, which you should know
+before answering: a disk with no record of the switch counts as ON. Every
+disk that exists today has no such record. So after that update, every
+existing disk, yours included, would go on as today: writable by older
+systems, and storing no Linux-style permissions, until someone turns the
+switch off for it. Only a newly made disk could start the other way. What
+the switch costs when it is on is the permissions and nothing else; Linux
+programs still run.
+
 Details: `exec-finetimes:docs/dev/evidence/finetimes/OWED.md` and the
 cloud's `exec-rmbp-advcures:docs/dev/evidence/cloud-read/advcures/REPORT-4.md`
 section 3, finding 2.
