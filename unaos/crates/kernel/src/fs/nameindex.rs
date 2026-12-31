@@ -15,11 +15,17 @@
 
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
-/// Inodes the next step indexes (one commit). The volume's lock is held with interrupts masked for the length of a step,
-/// so a step is sized by what the last one took: about 30 ms, whatever the disk.
-static CHUNK: AtomicU32 = AtomicU32::new(8);
+/// The longest a step may take, ms (SR11069): a reader of the disk waits for it.
+const STEP_MS: u64 = 10;
+/// Inodes the next step indexes (one commit), by what the last one took. One inode and its commit are the least: on a disk whose flush
+/// alone is longer than the bound a step is that long.
+static CHUNK: AtomicU32 = AtomicU32::new(1);
 /// A step runs on a worker.
 static BUSY: AtomicBool = AtomicBool::new(false);
+
+#[cfg(feature = "witness")]
+#[path = "indexbuildwit.rs"]
+mod wit;
 
 static OWED: AtomicBool = AtomicBool::new(false);
 static STARTED: AtomicBool = AtomicBool::new(false);
@@ -47,19 +53,42 @@ pub fn post_login() {
 /// The steps run on a worker core, never on the one that draws; the volume's own creates/renames keep their facts
 /// meanwhile (the build is idempotent).
 pub fn service() {
+    #[cfg(feature = "witness")]
+    crate::video::lag::gap_draw();
     if !OWED.load(Ordering::Acquire) || BUSY.swap(true, Ordering::AcqRel) {
         return;
     }
-    #[cfg(feature = "login")]
-    if crate::fs::heldhome::post(alloc::boxed::Box::new(|| {
-        while step() {
-            crate::arch::sched::yield_now();
-        }
+    #[cfg(feature = "witness")]
+    if wit::on_the_caller() {
+        step();
         BUSY.store(false, Ordering::Release);
-    })).is_ok() {
         return;
     }
-    step(); // no worker core, or its last job is not taken yet
+    #[cfg(feature = "login")]
+    if crate::fs::heldhome::post(alloc::boxed::Box::new(work)).is_ok() {
+        return;
+    }
+    // No worker core, or its last job is not taken yet: a task of its own. Never here: this is the task that draws (SR11069).
+    if crate::arch::sched::current_id().is_none() {
+        BUSY.store(false, Ordering::Release);
+        return;
+    }
+    const STACK: usize = 48 * 1024; // the worker's
+    #[cfg(target_arch = "x86_64")]
+    crate::arch::sched::spawn_stack("name-index", |_| work(), 0, crate::arch::sched::CPU_AUTO, crate::arch::sched::PRIO_NORMAL, STACK);
+    #[cfg(not(target_arch = "x86_64"))]
+    let _ = crate::arch::sched::spawn_stack("name-index", |_| work(), 0, crate::arch::sched::CPU_AUTO, STACK);
+}
+
+/// The build, step by step, the disk left to others for as long as each step took.
+fn work() {
+    loop {
+        let t0 = crate::arch::ms();
+        if !step() || !OWED.load(Ordering::Acquire) {
+            break;
+        }
+        crate::arch::sched::sleep_ms(crate::arch::ms().saturating_sub(t0).clamp(1, 2 * STEP_MS));
+    }
     BUSY.store(false, Ordering::Release);
 }
 
@@ -102,11 +131,13 @@ fn step() -> bool {
     let from = NEXT.load(Ordering::Acquire);
     let chunk = CHUNK.load(Ordering::Relaxed);
     let t0 = crate::arch::ms();
-    match crate::fs::unafs::with_unafs(|fs| fs.name_index_build_step(from, chunk as usize).and_then(|r| if r.2 { fs.name_index_mark().map(|_| r) } else { Ok(r) })) {
+    match crate::fs::unafs::with_unafs_write(|fs| fs.name_index_build_step(from, chunk as usize).and_then(|r| if r.2 { fs.name_index_mark().map(|_| r) } else { Ok(r) })) {
         Ok(Ok((next, names, done))) => {
             NEXT.store(next, Ordering::Release);
             let ms = crate::arch::ms().saturating_sub(t0);
-            CHUNK.store(if ms > 40 { (chunk / 2).max(1) } else if ms < 20 { (chunk * 2).min(512) } else { chunk }, Ordering::Relaxed);
+            CHUNK.store(if ms > STEP_MS * 4 / 5 { (chunk / 2).max(1) } else if ms < STEP_MS / 3 { (chunk * 2).min(512) } else { chunk }, Ordering::Relaxed);
+            #[cfg(feature = "witness")]
+            wit::stepped(ms);
             let total = NAMES.fetch_add(names as u64, Ordering::AcqRel) + names as u64;
             let chunks = CHUNKS.fetch_add(1, Ordering::AcqRel) + 1;
             if done {
@@ -129,7 +160,7 @@ fn step() -> bool {
 pub fn ensure_tests() {
     static DONE: AtomicBool = AtomicBool::new(false);
     if !DONE.swap(true, Ordering::AcqRel) {
-        crate::tests::register("nameindex", selftest); crate::tests::register("nameindextx", tx_selftest); // NAMEINDEXTX (B680): LINE-NEUTRAL append — `tests nameindextx` (file tail)
+        crate::tests::register("nameindex", selftest); crate::tests::register("nameindextx", tx_selftest); #[cfg(feature = "witness")] crate::tests::register("indexbuild", wit::selftest); // NAMEINDEXTX (B680): LINE-NEUTRAL append — `tests nameindextx` (file tail)
     }
 }
 

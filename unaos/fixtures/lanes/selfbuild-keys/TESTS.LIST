@@ -14,6 +14,7 @@ linuxhistory @300
 linuxnames @120
 ticketwait @60
 quarrybusy @60
+indexbuild @60
 listbusy @60
 writeyield @120
 writeyield @120

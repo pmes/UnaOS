@@ -700,7 +700,44 @@ pub fn hid_gap(ms: u64) {
     if ON {
         SEC_HID_MS.fetch_max(ms, Relaxed);
         MIN_HID_MS.fetch_max(ms, Relaxed);
+        #[cfg(feature = "witness")]
+        {
+            GAP_HID.fetch_max(ms, Relaxed);
+            GAP_HID_AT.store(crate::arch::ms(), Relaxed);
+        }
     }
+}
+
+// `tests indexbuild`: the longest gap of the input pump and of the desktop's service pass since `gaps_begin`, each one's age counted in.
+#[cfg(feature = "witness")]
+static GAP_HID: AtomicU64 = AtomicU64::new(0);
+#[cfg(feature = "witness")]
+static GAP_HID_AT: AtomicU64 = AtomicU64::new(0);
+#[cfg(feature = "witness")]
+static GAP_DRAW: AtomicU64 = AtomicU64::new(0);
+#[cfg(feature = "witness")]
+static GAP_DRAW_AT: AtomicU64 = AtomicU64::new(0);
+
+#[cfg(feature = "witness")]
+pub fn gap_draw() {
+    let now = crate::arch::ms();
+    let was = GAP_DRAW_AT.swap(now, Relaxed);
+    if was != 0 {
+        GAP_DRAW.fetch_max(now.saturating_sub(was), Relaxed);
+    }
+}
+
+#[cfg(feature = "witness")]
+pub fn gaps_begin() {
+    GAP_HID.store(0, Relaxed);
+    GAP_DRAW.store(0, Relaxed);
+}
+
+#[cfg(feature = "witness")]
+pub fn gaps() -> (u64, u64) {
+    let now = crate::arch::ms();
+    let age = |at: &AtomicU64| match at.load(Relaxed) { 0 => 0, t => now.saturating_sub(t) };
+    (GAP_HID.load(Relaxed).max(age(&GAP_HID_AT)), GAP_DRAW.load(Relaxed).max(age(&GAP_DRAW_AT)))
 }
 
 /// `SYS_PROF(OP_NOTE, kind, value)` — a program's own frame note. `NOTE_FRAME`: one presented frame,
