@@ -448,9 +448,8 @@ impl Line {
     }
 }
 
-#[no_mangle]
-#[link_section = ".text.entry"]
-pub extern "C" fn _start() -> ! {
+include!("../../user-entry.rs");
+extern "C" fn main_entry() -> ! {
     // 1. probe: no fulfiller yet -> -ENOENT, an answer and not a hang. (Knob off: the tag is refused at
     //    SYS_MSEND with -EINVAL, and the program says so and exits — nothing to serve.)
     let probe = ask(BUS_VERB_R3PREF_GET, 1, PROBE_KEY);

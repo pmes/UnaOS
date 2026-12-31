@@ -80,6 +80,7 @@ __vec_svc:
     b.ne __vec_svc_fault
     add x0, sp, #560            // -> the SAVE_GPRS base (256 GPR + 528 FP + 32 banked sit below it)
     bl aarch64_svc_handler
+__vec_svc_out:
     ldp x0, x1, [sp]
     ldr x2, [sp, #16]
     add sp, sp, #32
@@ -91,11 +92,12 @@ __vec_svc:
     eret
     // Non-SVC lower-EL synchronous exception (M6b): an EL0 abort/alignment/UNDEF/trapped-sysreg
     // KILLS the offending task, not the kernel — aarch64_el0_fault_handler logs, records, and
-    // sched::exit()s (never returns; the frame is abandoned with the task's stack). The `b .`
-    // guarantees we never fall into the eret tail with a half-restored frame.
+    // sched::exit()s (the frame is abandoned with the task's stack). NATIVEMEMORY: it returns, IRQ-masked, only
+    // when the abort was the first touch of a page that is there now: the whole frame goes back and the
+    // instruction runs again.
 __vec_svc_fault:
     bl aarch64_el0_fault_handler
-    b .
+    b __vec_svc_out
 "#
     };
 }
@@ -796,6 +798,12 @@ const EC0_SAME_PC_CAP: u32 = 32;
 #[unsafe(no_mangle)]
 extern "C" fn aarch64_fault_handler(kind: u64, sp: u64, frame: *mut u64) -> u64 {
     let (esr, elr, far) = syndrome();
+    // NATIVEMEMORY: a system call's copy met a page that another thread of the program took away meanwhile (a data abort
+    // at this level, translation, access or permission; bit 6 = a write).
+    #[cfg(feature = "aarch64_el0")]
+    if kind == 0 && (esr >> 26) & 0x3F == 0x25 && (1..=3).contains(&((esr >> 2) & 0xF)) && crate::usermap::kernel_fault(far, esr & (1 << 6) != 0) {
+        return 1;
+    }
     // STACKGUARDPAGE (SR10306): `tests stackemerg`'s own marked breakpoints.
     if kind == 0 && (esr >> 26) & 0x3F == 0x3C && super::kstack::probe_hit(esr & 0xFFFF, sp, frame) {
         return 1;
@@ -956,12 +964,15 @@ extern "C" fn aarch64_fault_handler(kind: u64, sp: u64, frame: *mut u64) -> u64 
 /// and for PC-alignment faults (0x22); for every other EC it holds a stale value, so print `--`.
 #[cfg(feature = "aarch64_el0")]
 #[unsafe(no_mangle)]
-extern "C" fn aarch64_el0_fault_handler() -> ! {
+extern "C" fn aarch64_el0_fault_handler() {
     let (esr, elr, far): (u64, u64, u64);
     unsafe {
         core::arch::asm!("mrs {}, ESR_EL1", out(reg) esr, options(nomem, nostack, preserves_flags));
         core::arch::asm!("mrs {}, ELR_EL1", out(reg) elr, options(nomem, nostack, preserves_flags));
         core::arch::asm!("mrs {}, FAR_EL1", out(reg) far, options(nomem, nostack, preserves_flags));
+    }
+    if super::syscall::page_filled(esr, far) {
+        return;
     }
     let ec = (esr >> 26) & 0x3F;
     let iss = esr & 0x1FF_FFFF;

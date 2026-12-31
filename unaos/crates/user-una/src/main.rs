@@ -978,9 +978,8 @@ fn workspace() -> (String, Option<String>) {
     }
 }
 
-#[no_mangle]
-#[link_section = ".text.entry"]
-pub extern "C" fn _start() -> ! {
+include!("../../user-entry.rs");
+extern "C" fn main_entry() -> ! {
     let _ = &APP_NOTE;
     let base = landmark_base();
     let win = sys(SYS_WIN_CREATE, W as u64, H as u64, 0, 0);

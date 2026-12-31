@@ -807,6 +807,8 @@ impl Drop for Held {
     }
 }
 pub fn hold(g: Grant) -> Held { Held(Some(g)) }
+/// Nothing was asked for: a large program is not copied (`bigimage.rs`).
+pub fn hold_none() -> Held { Held(None) }
 
 /// MEMROOM (SBRKCEIL A3): the launcher's checks on an image's first 64 bytes, BEFORE the whole file is read:
 /// ELF magic, ELF64, little-endian, `machine`. `Err((errno, why))` in `spawn_path_checked`'s words.

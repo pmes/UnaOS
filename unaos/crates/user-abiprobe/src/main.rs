@@ -174,9 +174,8 @@ impl Line {
     }
 }
 
-#[no_mangle]
-#[link_section = ".text.entry"]
-pub extern "C" fn _start() -> ! {
+include!("../../user-entry.rs");
+extern "C" fn main_entry() -> ! {
     let mut ok = 0u64;
     let mut n = 0u64;
     let mut tick = |good: bool| {

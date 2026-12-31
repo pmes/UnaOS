@@ -158,9 +158,8 @@ fn mode() -> &'static [u8] {
     una_abi::Args::parse(page, va).and_then(|a| a.get(1)).unwrap_or(b"")
 }
 
-#[no_mangle]
-#[link_section = ".text.entry"]
-pub extern "C" fn _start() -> ! {
+include!("../../user-entry.rs");
+extern "C" fn main_entry() -> ! {
     let m = mode();
     let mut l = Line { b: [0; 192], n: 0 };
     l.put(b"MICRING3: mode=");

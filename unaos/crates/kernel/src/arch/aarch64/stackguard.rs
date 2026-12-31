@@ -116,7 +116,7 @@ unsafe fn put(at: *mut u64, desc: u64) {
 
 /// The table below entry `at`, which maps `base`: the one it points to, or `fresh` filled with what the block maps, piece
 /// by piece with its attributes (never the contiguous bit: its neighbours no longer match).
-unsafe fn split(at: *mut u64, base: u64, shift: u32, fresh: Option<*mut u64>) -> Option<(*mut u64, bool)> {
+pub(super) unsafe fn split(at: *mut u64, base: u64, shift: u32, fresh: Option<*mut u64>) -> Option<(*mut u64, bool)> {
     unsafe {
         let d = at.read_volatile();
         match d & TYPE {
@@ -151,8 +151,20 @@ pub unsafe fn punch(l1: *mut u64, root: usize) {
         n3 += used as usize;
         put(l3.add((g >> 12 & 511) as usize), 0);
     });
+    if root == 0 {
+        unsafe { super::kstackmore::split(l1) };
+    }
     unsafe { core::arch::asm!("dsb sy", options(nostack, preserves_flags)) };
     PUNCHED[root].store(l1 as u64, Relaxed);
+}
+
+/// The kernel's own EL1 root, once it is built.
+pub(super) fn el1_root() -> Option<*mut u64> {
+    Some(PUNCHED[0].load(Relaxed) as *mut u64).filter(|p| !p.is_null())
+}
+/// Is `va` absent from this core's own map?
+pub(super) fn is_hole(va: u64) -> bool {
+    crate::arch::without_interrupts(|| !maps(va, regime() != "el1"))
 }
 
 // ── Asking the MMU ───────────────────────────────────────────────────────────────────────────────────────────────────

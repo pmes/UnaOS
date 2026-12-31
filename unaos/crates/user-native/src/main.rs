@@ -8,12 +8,13 @@
 //!   threads  every part below; the exit status has one bit per part that held ([`PARTS`])
 //!   exit     a second thread calls SYS_EXIT(77) while one sibling waits, one spins and the first thread joins
 //!   fault    the same, but the second thread touches address 0
+//!   crowd    200 threads alive at once, each on a stack of SYS_MAP that goes with it; the exit status is how many were joined
 //!   last     the first thread leaves through SYS_THREAD_EXIT; a detached one follows it 30 ms later
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering::*};
 use una_abi::*;
 
 /// How many parts `threads` has.
-const PARTS: u32 = 11;
+const PARTS: u32 = 12;
 const MS: u64 = 1_000_000;
 
 #[cfg(target_arch = "x86_64")]
@@ -50,16 +51,16 @@ fn tls_word() -> u64 {
 
 #[cfg(target_arch = "x86_64")]
 core::arch::global_asm!(
-    // Neither function returns: a jump with the stack as a call would leave it. The entry block is 64 bytes of code
-    // ring 3 can run, which is what scripts/elf-entry-check.sh reads.
-    ".section .text.entry,\"ax\"", ".globl _start", "_start:", "xor ebp, ebp", "and rsp, -16", "push rbp", "jmp {main}",
+    // The kernel enters both as if by a jump, with the stack pointer given: each hands it on and makes the call. The entry
+    // block is 64 bytes of code ring 3 can run, which is what scripts/elf-entry-check.sh reads.
+    ".section .text.entry,\"ax\"", ".globl _start", "_start:", "mov rdi, rsp", "xor ebp, ebp", "call {main}", "2: jmp 2b",
     ".balign 64, 0x90",
-    ".text", ".globl thread_entry", "thread_entry:", "xor ebp, ebp", "push rbp", "jmp {thread}",
+    ".text", ".globl thread_entry", "thread_entry:", "mov rsi, rsp", "xor ebp, ebp", "call {thread}", "2: jmp 2b",
     main = sym main, thread = sym thread);
 #[cfg(target_arch = "aarch64")]
 core::arch::global_asm!(
-    ".section .text.entry,\"ax\"", ".globl _start", "_start:", "mov x29, xzr", "bl {main}", "brk #1",
-    ".text", ".globl thread_entry", "thread_entry:", "mov x29, xzr", "bl {thread}", "brk #1",
+    ".section .text.entry,\"ax\"", ".globl _start", "_start:", "mov x0, sp", "mov x29, xzr", "bl {main}", "brk #1",
+    ".text", ".globl thread_entry", "thread_entry:", "mov x1, sp", "mov x29, xzr", "bl {thread}", "brk #1",
     main = sym main, thread = sym thread);
 unsafe extern "C" {
     fn thread_entry();
@@ -74,6 +75,10 @@ static mut STACKS: Stacks = Stacks([[0; STACK]; THREADS]);
 static TLS: [AtomicU64; THREADS] = [const { AtomicU64::new(0) }; THREADS];
 static WORDS: [AtomicU32; THREADS] = [const { AtomicU32::new(0) }; THREADS];
 static JOBS: [AtomicU64; THREADS] = [const { AtomicU64::new(0) }; THREADS];
+/// The stack pointer the first thread began with.
+static FIRST_SP: AtomicU64 = AtomicU64::new(0);
+/// The stack pointer thread `i` began with.
+static SPS: [AtomicU64; THREADS] = [const { AtomicU64::new(0) }; THREADS];
 static BAD: AtomicU32 = AtomicU32::new(0);
 static DONE: AtomicU32 = AtomicU32::new(0);
 static PID: AtomicU64 = AtomicU64::new(0);
@@ -106,7 +111,8 @@ fn start(i: usize, job: fn(usize)) -> i64 {
 fn join(h: i64) -> i64 {
     sys(SYS_THREAD_JOIN, [h as u64, 0, 0])
 }
-extern "C" fn thread(i: usize) -> ! {
+extern "C" fn thread(i: usize, sp: u64) -> ! {
+    SPS[i].store(sp, Release);
     // SAFETY: `describe` stored a `fn(usize)`.
     let job: fn(usize) = unsafe { core::mem::transmute(JOBS[i].load(Acquire) as usize) };
     job(i);
@@ -200,6 +206,30 @@ fn faults(_: usize) {
 fn follows(_: usize) {
     nap(30);
 }
+static GO: AtomicU32 = AtomicU32::new(0);
+fn stays(_: usize) {
+    DONE.fetch_add(1, AcqRel);
+    while GO.load(Acquire) == 0 {
+        wait_for(&GO, 0, 1_000 * MS);
+    }
+}
+fn crowded() -> u64 {
+    const LEN: u64 = 16 * 1024;
+    let mut h = [0i64; 200];
+    for h in &mut h {
+        let at = sys(SYS_MAP, [0, LEN, PROT_READ | PROT_WRITE]);
+        *h = if at > 0 { start_with(&ThreadStart { sp: at as u64 + LEN, map_addr: at as u64, map_len: LEN, ..describe(0, stays) }) } else { at };
+    }
+    let started = h.iter().filter(|&&h| h >= 0).count() as u32;
+    let end = now() + 10_000 * MS;
+    while DONE.load(Acquire) < started && now() < end {
+        nap(1);
+    }
+    nap(100); // the kernel's half looks at their stacks
+    GO.store(1, Release);
+    wake(&GO);
+    h.iter().filter(|&&h| h >= 0 && join(h) == 0).count() as u64
+}
 
 // ── the parts ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -219,8 +249,8 @@ fn own_pointers() -> bool {
         ok &= tls_word() == 0xABCD;
         sys(SYS_YIELD, [0; 3]);
     }
-    for h in h {
-        ok &= join(h) == 0;
+    for (i, h) in h.into_iter().enumerate() {
+        ok &= join(h) == 0 && SPS[i].load(Acquire) == describe(i, turns).sp;
     }
     ok && tls_word() == 0xABCD && DONE.swap(0, AcqRel) == 4 && BAD.load(Relaxed) == 0
 }
@@ -304,11 +334,64 @@ fn many() -> bool {
     started == THREADS as u32 && joined == THREADS && BAD.load(Relaxed) == 0
 }
 
-extern "C" fn main() -> ! {
+/// CPUID works in user mode: it is executed here, and the line says that it came back, and with what.
+#[cfg(target_arch = "x86_64")]
+fn cpuid() -> bool {
+    #[allow(unused_unsafe)]
+    // SAFETY: every x86_64 processor has it.
+    let (most, one) = unsafe { (core::arch::x86_64::__cpuid(0).eax, core::arch::x86_64::__cpuid(1).ecx) };
+    let mut line = *b"native: cpuid returned: highest leaf=0x........ osxsave=. avx=.\n";
+    let mut nibble = 8;
+    let mut bits = [(one >> 27) & 1, (one >> 28) & 1].into_iter();
+    for c in line.iter_mut().filter(|c| **c == b'.') {
+        *c = if nibble > 0 {
+            nibble -= 1;
+            b"0123456789abcdef"[(most >> (nibble * 4)) as usize & 15]
+        } else {
+            b'0' + bits.next().unwrap_or(0) as u8
+        };
+    }
+    sys(SYS_WRITE, [1, line.as_ptr() as u64, line.len() as u64]) == line.len() as i64 && most >= 1
+}
+
+/// Both kinds of thread begin at a multiple of 16, a started one exactly where it was told. Says what was seen.
+fn entered() -> bool {
+    let h = start(0, ids);
+    let joined = h >= 0 && join(h) == 0;
+    let (first, asked, seen) = (FIRST_SP.load(Relaxed), describe(0, ids).sp, SPS[0].load(Acquire));
+    let mut line = *b"native: at entry: first thread sp=0x................ mod16=., new thread sp=0x................ mod16=. asked=0x................\n";
+    let hex = |line: &mut [u8], mut v: u64, digits: &mut dyn Iterator<Item = usize>| {
+        for i in digits {
+            line[i] = b"0123456789abcdef"[v as usize & 15];
+            v >>= 4;
+        }
+    };
+    let mut dots = [0usize; 50];
+    let mut n = 0;
+    for (i, c) in line.iter().enumerate() {
+        if *c == b'.' && n < dots.len() {
+            dots[n] = i;
+            n += 1;
+        }
+    }
+    let put = |line: &mut [u8], from: usize, len: usize, v: u64| hex(line, v, &mut dots[from..from + len].iter().rev().copied());
+    put(&mut line, 0, 16, first);
+    put(&mut line, 16, 1, first % 16);
+    put(&mut line, 17, 16, seen);
+    put(&mut line, 33, 1, seen % 16);
+    put(&mut line, 34, 16, asked);
+    let said = sys(SYS_WRITE, [1, line.as_ptr() as u64, line.len() as u64]) == line.len() as i64;
+    #[cfg(target_arch = "x86_64")]
+    let said = said && cpuid();
+    n == 50 && said && joined && first != 0 && first % 16 == 0 && seen % 16 == 0 && seen == asked
+}
+
+extern "C" fn main(sp: u64) -> ! {
+    FIRST_SP.store(sp, Relaxed);
     let code = match args().and_then(|a| a.get(1)).and_then(|w| core::str::from_utf8(w).ok()) {
         Some("threads") => {
             let parts: [fn() -> bool; PARTS as usize] = [
-                thread_pointer, own_pointers, one_join, refusals, detach, times_out, differs, is_woken, numbers, sleeps, many,
+                thread_pointer, own_pointers, one_join, refusals, detach, times_out, differs, is_woken, numbers, sleeps, many, entered,
             ];
             parts.iter().enumerate().fold(0u64, |bits, (i, p)| bits | (p() as u64) << i)
         }
@@ -319,6 +402,7 @@ extern "C" fn main() -> ! {
             join(waits);
             1 // the join came back: the program outlived its end
         }
+        Some("crowd") => crowded(),
         Some("last") => {
             let h = start(0, follows);
             sys(SYS_THREAD_DETACH, [h as u64, 0, 0]);

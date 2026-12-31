@@ -129,9 +129,8 @@ fn get_status<T: Transport + ?Sized>(t: &mut T, req: &[u8], head: &mut [u8; 256]
     }
 }
 
-#[no_mangle]
-#[link_section = ".text.entry"]
-pub extern "C" fn _start() -> ! {
+include!("../../user-entry.rs");
+extern "C" fn main_entry() -> ! {
     // 0. argv — RING3ABI2 M2 (B333): the host is argv[1] when given (`net example.com`); merge12 fold onto VEINTLS.
     let args = una_abi::args();
     let argc = args.map(|a| a.argc()).unwrap_or(0);

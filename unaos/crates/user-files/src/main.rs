@@ -617,9 +617,8 @@ const FAT_LEGS: [&[u8]; 9] = [b"open", b"rw", b"append", b"stat", b"length", b"d
 /// The status of a program that could not do its part.
 const COULD_NOT: u64 = 0;
 
-#[no_mangle]
-#[link_section = ".text.entry"]
-pub extern "C" fn _start() -> ! {
+include!("../../user-entry.rs");
+extern "C" fn main_entry() -> ! {
     match arg(1) {
         b"legs" | b"fat" => {
             let fat = arg(1) == b"fat";

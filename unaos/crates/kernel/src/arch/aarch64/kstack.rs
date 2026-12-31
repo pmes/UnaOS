@@ -11,6 +11,9 @@
 //! slot its stack is a heap slab as before: the spawn is not refused, the task is
 //! named, and `:: STACKS:` counts it (`unguarded_now`, `unguarded_peak`; not 0 = FAIL).
 //!
+//! Programs and their threads beyond the pool's [`PROGRAM`] slots have stacks of the same shape from `kstackmore.rs`, as
+//! many as there is memory for.
+//!
 //! ```text
 //! [stack] UNGUARDED task=<name> size=<bytes> now=<n> peak=<n>
 //! [stack] pool slots=193 used=<n> peak=<n> programs=<peak>/128 unguarded=<n> returned=1 blame=4/4   tests stackpool
@@ -20,6 +23,7 @@
 //! [stack] EMERGENCY SPENT cpu=<n> sp=<sp> stack=<lo>..<hi> pc=<elr> fault=<far> esr=<esr> stopped=<n>/<n> -> machine stopped
 //! ```
 
+use super::kstackmore;
 use super::percpu::{self, NUM_CPUS};
 use super::stackguard::Guarded;
 use alloc::boxed::Box;
@@ -83,16 +87,16 @@ pub fn screen(what: core::fmt::Arguments, detail: core::fmt::Arguments) {
 pub const ABSORBER: usize = 3584;
 /// Painted bytes above it: what a neighbour's overrun would cross.
 pub const HIGH_GUARD: usize = 512;
-const EDGES: usize = ABSORBER + HIGH_GUARD;
+pub(super) const EDGES: usize = ABSORBER + HIGH_GUARD;
 
 /// `(usable bytes, slots)`, smallest first; 64 slots a class at most (one bitmap word each). 48 KiB is a program's kernel
 /// stack, 64 a task that runs a window pass, 96 `render`, 256 the players.
 const CLASSES: [(usize, usize); 7] = [(16 << 10, 32), (32 << 10, 16), (PROGRAM, 64), (PROGRAM, 64), (64 << 10, 12), (96 << 10, 3), (256 << 10, 2)];
 pub const SLOTS: usize = before(CLASSES.len()).1;
 /// A program's or a program thread's kernel stack. It never takes a larger slot: those are few, and the desktop's.
-const PROGRAM: usize = 48 << 10;
+pub(super) const PROGRAM: usize = 48 << 10;
 /// Programs at once (`wincap::proc_limit`). Their 128 slots also hold [`THREADS`] program threads, more
-/// while there are fewer programs, and [`KEEP`] for the kernel's own 48 KiB tasks.
+/// while there are fewer programs, and [`KEEP`] for the kernel's own 48 KiB tasks. After them comes `kstackmore`.
 pub const PROGRAMS: usize = 64;
 const KEEP: usize = 4;
 const THREADS: usize = 60;
@@ -139,13 +143,36 @@ static UNGUARDED: AtomicUsize = AtomicUsize::new(0);
 static UNGUARDED_PEAK: AtomicUsize = AtomicUsize::new(0);
 
 /// Whose stack a slot is. Written by the task that spawns, before the new task can run.
-struct Owner {
+pub(super) struct Owner {
     ptr: AtomicUsize,
     len: AtomicUsize,
-    id: AtomicU64,
+    pub(super) id: AtomicU64,
     usable: AtomicUsize,
 }
-static OWNER: [Owner; SLOTS] = [const { Owner { ptr: AtomicUsize::new(0), len: AtomicUsize::new(0), id: AtomicU64::new(0), usable: AtomicUsize::new(0) } }; SLOTS];
+impl Owner {
+    pub(super) const NOBODY: Owner = Owner { ptr: AtomicUsize::new(0), len: AtomicUsize::new(0), id: AtomicU64::new(0), usable: AtomicUsize::new(0) };
+    pub(super) fn begin(&self, name: &'static str, usable: usize) {
+        self.ptr.store(name.as_ptr() as usize, Relaxed);
+        self.len.store(name.len(), Relaxed);
+        self.id.store(0, Relaxed);
+        self.usable.store(usable, Release);
+    }
+    pub(super) fn end(&self) {
+        self.usable.store(0, Relaxed);
+    }
+    /// The task's name, its id, its stack's usable bytes (0 = nobody's).
+    pub(super) fn who(&self) -> (&'static str, u64, usize) {
+        let (usable, p) = (self.usable.load(Acquire), self.ptr.load(Relaxed));
+        let name = if usable == 0 || p == 0 {
+            "nobody"
+        } else {
+            // SAFETY: pointer and length of one `&'static str`, stored before `usable`, by the only owner of the slot.
+            unsafe { core::str::from_utf8_unchecked(core::slice::from_raw_parts(p as *const u8, self.len.load(Relaxed))) }
+        };
+        (name, self.id.load(Relaxed), usable)
+    }
+}
+static OWNER: [Owner; SLOTS] = [const { Owner::NOBODY }; SLOTS];
 
 /// The address of slot `i` of class `c`: its guard page.
 fn slot_at(c: usize, i: usize) -> usize {
@@ -173,16 +200,18 @@ fn programs() -> usize {
 
 /// A slot is left for one more program, or, with `thread`, for one more thread of a program.
 pub fn program_room(thread: bool) -> bool {
-    programs() + if thread { 0 } else { KEEP } < of_size(PROGRAM)
+    programs() + if thread { 0 } else { KEEP } < of_size(PROGRAM) || kstackmore::room(KEEP)
 }
 
 const HEAP: usize = usize::MAX;
+/// One of `kstackmore`'s.
+const MORE: usize = usize::MAX - 1;
 
 /// One task's kernel stack: absorber, usable bytes, high guard. Derefs to all of it; dropping it gives it back.
 pub struct KStack {
     ptr: *mut u8,
     len: usize,
-    /// Class and index in it, or `(HEAP, _)`.
+    /// Class and index in it, or `(HEAP, _)`, `(MORE, _)`.
     class: usize,
     index: usize,
 }
@@ -196,17 +225,14 @@ impl KStack {
         let slot = (0..CLASSES.len()).filter(|&c| bytes <= CLASSES[c].0 && (bytes != PROGRAM || CLASSES[c].0 == PROGRAM)).find_map(|c| take(c).map(|i| (c, i)));
         let mut s = match slot {
             Some((class, index)) => {
-                let o = &OWNER[before(class).1 + index];
-                o.ptr.store(name.as_ptr() as usize, Relaxed);
-                o.len.store(name.len(), Relaxed);
-                o.id.store(0, Relaxed);
-                o.usable.store(bytes, Release);
+                OWNER[before(class).1 + index].begin(name, bytes);
                 USED_PEAK.fetch_max(USED.fetch_add(1, Relaxed) + 1, Relaxed);
                 if CLASSES[class].0 == PROGRAM {
                     PROGRAM_PEAK.fetch_max(programs(), Relaxed);
                 }
                 KStack { ptr: (slot_at(class, index) + PAGE) as *mut u8, len, class, index }
             }
+            None if bytes <= PROGRAM && let Some(ptr) = kstackmore::take(name, bytes) => KStack { ptr, len, class: MORE, index: 0 },
             None => {
                 let ptr = Box::into_raw(alloc::vec![0u8; len].into_boxed_slice()) as *mut u8;
                 let now = UNGUARDED.fetch_add(1, Relaxed) + 1;
@@ -224,8 +250,10 @@ impl KStack {
 
     /// The task's id, once it has one.
     pub fn own(&self, id: u64) {
-        if self.class != HEAP {
-            OWNER[before(self.class).1 + self.index].id.store(id, Relaxed);
+        match self.class {
+            HEAP => {}
+            MORE => kstackmore::own(self.ptr, id),
+            c => OWNER[before(c).1 + self.index].id.store(id, Relaxed),
         }
     }
 }
@@ -268,7 +296,11 @@ impl Drop for KStack {
             UNGUARDED.fetch_sub(1, Relaxed);
             return;
         }
-        OWNER[before(self.class).1 + self.index].usable.store(0, Relaxed);
+        if self.class == MORE {
+            kstackmore::give(self.ptr);
+            return;
+        }
+        OWNER[before(self.class).1 + self.index].end();
         USED.fetch_sub(1, Relaxed);
         TAKEN[self.class].fetch_and(!(1 << self.index), Release);
     }
@@ -284,6 +316,10 @@ fn pool_fixture() {
         let s = KStack::new("stackpool", *size);
         s.own(ID);
         let (class, index, at) = (s.class, s.index, s.as_ptr() as usize);
+        if class == MORE {
+            drop(s);
+            continue; // the pool's slots of this size are out: not this fixture's to judge, and `placed` says so
+        }
         placed += (class != HEAP && CLASSES[class].0 >= *size && (*size != PROGRAM || CLASSES[class].0 == PROGRAM) && at % PAGE == 0 && at == slot_at(class, index) + PAGE) as usize;
         drop(s);
         if class != HEAP {
@@ -388,6 +424,10 @@ fn guard_of(addr: u64) -> Option<Hit> {
     if let Some((name, id, guard, hi)) = super::stackguard::core_guard_of(addr) {
         return Some(Hit { name, id, core: true, guard, lo: guard + PAGE as u64, hi });
     }
+    if let Some(((name, id, usable), guard)) = kstackmore::at(addr as usize) {
+        let lo = (guard + PAGE + ABSORBER) as u64;
+        return ((addr as usize) < guard + PAGE).then_some(Hit { name, id, core: false, guard: guard as u64, lo, hi: lo + usable as u64 });
+    }
     let off = (addr as usize).checked_sub((&raw const KSTACKS) as usize).filter(|&o| o < POOL_BYTES)?;
     let c = (0..CLASSES.len()).rfind(|&c| off >= before(c).0)?;
     let rel = off - before(c).0;
@@ -395,17 +435,10 @@ fn guard_of(addr: u64) -> Option<Hit> {
     if rel % stride(c) >= PAGE {
         return None;
     }
-    let o = &OWNER[before(c).1 + i];
-    let (usable, p) = (o.usable.load(Acquire), o.ptr.load(Relaxed));
-    let name = if usable == 0 || p == 0 {
-        "nobody"
-    } else {
-        // SAFETY: pointer and length of one `&'static str`, stored before `usable`, by the only owner of the slot.
-        unsafe { core::str::from_utf8_unchecked(core::slice::from_raw_parts(p as *const u8, o.len.load(Relaxed))) }
-    };
+    let (name, id, usable) = OWNER[before(c).1 + i].who();
     let guard = slot_at(c, i) as u64;
     let lo = guard + (PAGE + ABSORBER) as u64;
-    Some(Hit { name, id: o.id.load(Relaxed), core: false, guard, lo, hi: lo + usable as u64 })
+    Some(Hit { name, id, core: false, guard, lo, hi: lo + usable as u64 })
 }
 
 /// The guard page of the running task's stack, if it is a slot of the pool. Interrupts masked.

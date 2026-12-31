@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 The Architect & Una
+#
+# NATIVEMEMORY: MEMORY.ELF — the program `tests nativememory` runs (kernel nativetest.rs), on both arches. Position-independent and
+# over 4 MiB, so that the loader for large programs has one to load. UNAOS_MEMORY_MIB=<n> at build: its size (8).
+[workspace]
+
+[package]
+name = "user-nativemem"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "user-nativemem"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = "s"
+panic = "abort"
+lto = true
+codegen-units = 1
+
+[dependencies]
+una-abi = { path = "../una-abi" }

@@ -6646,7 +6646,7 @@ fn parse_num(s: &str) -> Option<u64> {
 /// `mount_us` is now the namespace build (which still does the per-launch FAT re-mount inside
 /// `open_read_volume`), `dirwalk_us` the `stat` that resolves the entry, `read_us` the image read.
 #[cfg(any(all(feature = "aarch64_el0", target_arch = "aarch64"), target_arch = "x86_64"))]
-fn read_el0_image(console: &mut Console, verb: &str, path: &str) -> Option<(alloc::vec::Vec<u8>, crate::usermem::Held)> {
+fn read_el0_image(console: &mut Console, verb: &str, path: &str) -> Option<(crate::bigimage::Loaded, crate::usermem::Held)> {
     use crate::fs::vfs::NodeKind;
     // The hard read ceiling: a file at or under it may still be rejected by the loader, but we never
     // read past it. JETSON-EL0: the aarch64 side goes through the `uslots` facade.
@@ -6685,6 +6685,17 @@ fn read_el0_image(console: &mut Console, verb: &str, path: &str) -> Option<(allo
     if st.size == 0 {
         console.println(&alloc::format!("{}: {}: empty file", verb, path));
         return None;
+    }
+    // NATIVEMEMORY: a large program is opened, not copied; what is no such program goes on to the cap and its words.
+    if st.size >= crate::bigimage::FROM {
+        match crate::bigimage::open(path, mt.who()) {
+            Ok(Some(big)) => return Some((big, crate::usermem::hold_none())),
+            Ok(None) => {}
+            Err(e) => {
+                console.println(&alloc::format!("{}: {}: cannot be opened ({})", verb, path, e));
+                return None;
+            }
+        }
     }
     if st.size > cap {
         console.println(&alloc::format!(
@@ -6769,7 +6780,7 @@ fn read_el0_image(console: &mut Console, verb: &str, path: &str) -> Option<(allo
         cyc_to_us(t_read.saturating_sub(t_resolve)),
         cyc_to_us(t_read.saturating_sub(t_entry)),
     );
-    Some((bytes, copy))
+    Some((crate::bigimage::Loaded::whole(bytes), copy))
 }
 
 
@@ -6788,7 +6799,7 @@ fn cyc_to_us(dt: u64) -> u64 {
 fn run_program(console: &mut Console, path: &str, rest: &[&str]) {
     let Some((bytes, _copy)) = read_el0_image(console, "run", path) else {
         return;
-    }; let canon = vfs_path(path); if !line_or_nobody().launch_gate(&canon) { serial_println!("[run] refused=apptrust path={}", canon); console.println_styled(crate::video::theme::TERM_RED, &alloc::format!("[run] refused=apptrust path={}", canon)); return; } let mut argv = alloc::vec![path]; argv.extend_from_slice(rest); run_image(console, path, bytes, &argv) } #[cfg(any(all(feature = "aarch64_el0", target_arch = "aarch64"), target_arch = "x86_64"))] fn run_image(console: &mut Console, path: &str, bytes: alloc::vec::Vec<u8>, argv: &[&str]) { // EXECNAME (B322) — ⚠ SAME-LINE fold, line-NEUTRAL: `run` is split at its read so the bare-name launch (bare_exec, a foreground program) runs the bytes it already read through this SAME body; `run <path>` is unchanged.
+    }; let canon = vfs_path(path); if !line_or_nobody().launch_gate(&canon) { serial_println!("[run] refused=apptrust path={}", canon); console.println_styled(crate::video::theme::TERM_RED, &alloc::format!("[run] refused=apptrust path={}", canon)); return; } let mut argv = alloc::vec![path]; argv.extend_from_slice(rest); run_image(console, path, bytes, &argv) } #[cfg(any(all(feature = "aarch64_el0", target_arch = "aarch64"), target_arch = "x86_64"))] fn run_image(console: &mut Console, path: &str, bytes: crate::bigimage::Loaded, argv: &[&str]) { // EXECNAME (B322) — ⚠ SAME-LINE fold, line-NEUTRAL: `run` is split at its read so the bare-name launch (bare_exec, a foreground program) runs the bytes it already read through this SAME body; `run <path>` is unchanged.
     // Hand the bytes to the kernel loader: map into a fresh user slot, run co-located, wait (bounded 5 s) for
     // the program to exit or fault. The image length + entry are reported for the witness.
     let n = bytes.len();

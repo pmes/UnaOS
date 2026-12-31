@@ -614,9 +614,8 @@ fn libm_sqrt(x: f64) -> f64 {
     r
 }
 
-#[no_mangle]
-#[link_section = ".text.entry"]
-pub extern "C" fn _start() -> ! {
+include!("../../../user-entry.rs");
+extern "C" fn main_entry() -> ! {
     let _ = &APP_NOTE;
     let base_brk = brk();
     let t0 = now_ms();

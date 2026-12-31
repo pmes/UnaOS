@@ -6921,6 +6921,7 @@ extern "C" fn aarch64_svc_handler(frame: *mut u64) {
     let a1 = unsafe { *frame.add(1) }; // x1
     let a2 = unsafe { *frame.add(2) }; // x2
     let a3 = unsafe { *frame.add(3) }; // x3 (ELF-2: SYS_THREAD_SPAWN placement hint)
+    let (a4, a5) = unsafe { (*frame.add(4), *frame.add(5)) }; // x4, x5: una-abi promises six arguments
 
     // SKILL-1: the syscall kill boundary. A task that has been asynchronously killed must not be granted
     // one more kernel service — least of all a side-effecting one — so the check precedes the dispatch
@@ -6993,6 +6994,7 @@ extern "C" fn aarch64_svc_handler(frame: *mut u64) {
         una_abi::SYS_FUTEX_WAIT_FOR => crate::threads::sys_futex_wait_for(a0, a1, a2),
         una_abi::SYS_THREAD_DETACH => crate::threads::sys_thread_detach(a0),
         una_abi::SYS_QUERY_NUM => crate::threads::sys_query_num(a0), una_abi::SYS_SPAWN_REQ | una_abi::SYS_PIPE | una_abi::SYS_STOP_HANDLE | una_abi::SYS_STOP | una_abi::SYS_CONSOLE_SIZE | una_abi::SYS_HOST_NAME | una_abi::SYS_CONSOLE_SET_SIZE | una_abi::SYS_POLL => sys_childio(nr, [a0, a1, a2, a3]), // CHILDIO
+        una_abi::SYS_MAP..=una_abi::SYS_MAP_FILE => sys_memory(nr, [a0, a1, a2, a3, a4, a5]),
         SYS_INPUT_POLL => sys_input_poll(),
         SYS_INPUT_WAIT => sys_input_wait(),
         SYS_WIN_CREATE => sys_win_create(a0, a1),
@@ -7297,6 +7299,12 @@ const EFAULT: i64 = -14;
 /// this window can only reach that task's OWN frames — validation + that guarantee is the PAN-less software
 /// discipline (A72 is Armv8.0, no FEAT_PAN; on a PAN-capable port this must become an LDTR/unprivileged copy).
 fn user_range_ok(user_va: u64, len: usize, writable: bool) -> bool {
+    if super::umem::holds(user_va) {
+        // NATIVEMEMORY: the program's maps; what was not touched yet is filled here, before the caller copies.
+        let ok = crate::usermap::back(user_va, len as u64, writable);
+        remask_irq();
+        return ok;
+    }
     let (base, size) = super::uslots::user_region();
     let Some(end) = user_va.checked_add(len as u64) else {
         return false; // length wraps the address space
@@ -7602,6 +7610,31 @@ fn sys_sleep_ms(ms: u64) -> i64 {
     0
 }
 
+/// NATIVEMEMORY: una-abi's 95..=98. The bodies are `usermap.rs`, one for both arches; they may sleep.
+fn sys_memory(nr: u64, a: [u64; 6]) -> i64 {
+    let r = match nr {
+        una_abi::SYS_MAP => crate::usermap::sys_map(a[0], a[1], a[2]),
+        una_abi::SYS_UNMAP => crate::usermap::sys_unmap(a[0], a[1]),
+        una_abi::SYS_PROTECT => crate::usermap::sys_protect(a[0], a[1], a[2]),
+        _ => crate::usermap::sys_map_file(a[0], a[1], a[2], a[3]),
+    };
+    remask_irq();
+    r
+}
+
+/// NATIVEMEMORY: a program's abort (`esr`, `far`): was it the first touch of a page of its maps or its stack, and is the
+/// page there now? Interrupts are masked on return.
+pub fn page_filled(esr: u64, far: u64) -> bool {
+    // A translation, access or permission fault; bit 6 = a write, but not for cache upkeep (bit 8).
+    let (ec, code) = ((esr >> 26) & 0x3F, (esr >> 2) & 0xF);
+    if !matches!(ec, 0x20 | 0x24) || !(1..=3).contains(&code) {
+        return false;
+    }
+    let ok = crate::usermap::fault(far, ec == 0x24 && esr & (1 << 6) != 0 && esr & (1 << 8) == 0, ec == 0x20);
+    remask_irq();
+    ok
+}
+
 /// Re-mask IRQ (set PSTATE.I). `yield_now`/`sleep_ticks` unmask on return, but the `__vec_svc` epilogue
 /// after this handler restores the per-core banked ELR_EL1/SPSR_EL1/SP_EL0 and MUST be I-masked — a nested
 /// IRQ between those `msr`s and the `eret` would re-bank them and corrupt the EL0 return (the same
@@ -7786,7 +7819,7 @@ fn load_program_into_slot(name: &str) -> Result<Loaded, SpawnErr> {
     // ELF magic, validates fully BEFORE it allocates a slot (the "slot allocated LAST" invariant), then
     // copies+maps+protects. The mapper is FatKind-free (shared with the shell's `run_user_image`); re-attach
     // the kind here so this loader's `SpawnErr` variants and the m6g/ELF1 log lines stay byte-identical.
-    let mapped = map_image_into_slot(&bytes).map_err(|e| match e {
+    let mapped = map_image_into_slot((&bytes).into()).map_err(|e| match e {
         MapErr::Empty => SpawnErr::Empty(kind),
         MapErr::BadSize(sz) => SpawnErr::BadSize(kind, sz),
         MapErr::BadElf(why) => SpawnErr::BadElf(kind, why),
@@ -7814,6 +7847,8 @@ struct Mapped {
     len: usize,
     is_elf: bool,
     nsegs: u32,
+    /// The image's own identity, over all of its file.
+    who: PrincipalRecord,
 }
 
 /// A FatKind-free mapping failure. `load_program_into_slot` re-attaches the kind to reproduce its exact
@@ -7833,7 +7868,11 @@ enum MapErr {
 /// W^X page permissions (PF_X -> RO+EL0-exec code pages; R/W -> EL0+EL1-RW/never-exec data pages). It
 /// stamps the IMAGE_SHA256 principal over the whole image. The bytes are UNTRUSTED — nothing is trusted
 /// beyond the size bound + per-page permissions; they run only under EL0 + the M6b fault-kill net.
-fn map_image_into_slot(bytes: &[u8]) -> Result<Mapped, MapErr> { crate::prefs::stamp_machine_store(); // MACHINESTORESTAMPRING3 (rmbp-ledger B1162): the no-session settings folder laid and stamped ROOTACL `system` once per boot before the first ring-3 slot (prefs.rs tail; no-op until a native volume is mounted). LINE-NEUTRAL append, code first
+fn map_image_into_slot(bytes: crate::bigimage::Image) -> Result<Mapped, MapErr> { crate::prefs::stamp_machine_store(); // MACHINESTORESTAMPRING3 (rmbp-ledger B1162): the no-session settings folder laid and stamped ROOTACL `system` once per boot before the first ring-3 slot (prefs.rs tail; no-op until a native volume is mounted). LINE-NEUTRAL append, code first
+    if let Some(big) = bytes.file {
+        return map_big(bytes, big);
+    }
+    let bytes: &[u8] = &bytes;
     if bytes.is_empty() {
         return Err(MapErr::Empty);
     }
@@ -7841,8 +7880,9 @@ fn map_image_into_slot(bytes: &[u8]) -> Result<Mapped, MapErr> { crate::prefs::s
     if let Some(r) = super::xwin::place_elf_model(bytes) { // RING3ABI2 M5 (B333): the image asked for the ELF window (lowest PT_LOAD >= una_abi::USER_XWIN_VA_ARM)
         let (slot, entry, sp, nsegs) = r.map_err(MapErr::BadElf)?;
         let ttbr0 = super::uslots::slot_ttbr0(slot);
-        slot_ppid_stamp(ttbr0 >> 48, PrincipalRecord::image_of(bytes)); #[cfg(feature = "login")] session_restamp(ttbr0 >> 48);
-        return Ok(Mapped { base: entry, sp, ttbr0, slot, len: bytes.len(), is_elf: true, nsegs });
+        let who = PrincipalRecord::image_of(bytes);
+        slot_ppid_stamp(ttbr0 >> 48, who); #[cfg(feature = "login")] session_restamp(ttbr0 >> 48);
+        return Ok(Mapped { base: entry, sp, ttbr0, slot, len: bytes.len(), is_elf: true, nsegs, who });
     }
     let elf_plan = if is_elf_image(bytes) {
         Some(validate_elf(bytes, size).map_err(MapErr::BadElf)?)
@@ -7895,7 +7935,8 @@ fn map_image_into_slot(bytes: &[u8]) -> Result<Mapped, MapErr> { crate::prefs::s
     // any 8.3 name — the SOLE mint path, kernel-derived from the untrusted image, never EL0-set. Two
     // byte-identical images share a principal; two different images do not. Hashed over the WHOLE file image
     // (flat or ELF) identically.
-    slot_ppid_stamp(ttbr0 >> 48, PrincipalRecord::image_of(bytes)); #[cfg(feature = "login")] session_restamp(ttbr0 >> 48); // LOGIN M1 — with a session open the slot runs AS THE USER (`user:<name>`, the session principal `users::login` opened) instead of as its image; knob-off the statement is `#[cfg]`-erased. ⚠ LINE-NEUTRAL append.
+    let who = PrincipalRecord::image_of(bytes);
+    slot_ppid_stamp(ttbr0 >> 48, who); #[cfg(feature = "login")] session_restamp(ttbr0 >> 48); // LOGIN M1 — with a session open the slot runs AS THE USER (`user:<name>`, the session principal `users::login` opened) instead of as its image; knob-off the statement is `#[cfg]`-erased. ⚠ LINE-NEUTRAL append.
     Ok(Mapped {
         base: entry,
         sp: (base + size as u64) & !0xF, // 16-aligned window top = initial SP_EL0
@@ -7904,7 +7945,39 @@ fn map_image_into_slot(bytes: &[u8]) -> Result<Mapped, MapErr> { crate::prefs::s
         len: bytes.len(),
         is_elf,
         nsegs,
+        who,
     })
+}
+
+/// NATIVEMEMORY: a large program: maps of its file in the slot's area (`bigimage.rs`). The ELF window is its heap (SYS_SBRK).
+fn map_big(image: crate::bigimage::Image, big: &crate::bigimage::Big) -> Result<Mapped, MapErr> {
+    let p = crate::bigimage::check(image, big).map_err(MapErr::BadElf)?;
+    // IMAGE_SHA256, as for the small ones: over the whole file, which is read by pieces for it.
+    let mut h = crypto_core::sha2::Sha256::new();
+    if !crate::bigimage::each_piece(big, |b| h.update(b)) {
+        return Err(MapErr::BadElf("the file could not be read"));
+    }
+    let who = PrincipalRecord::image_sha256(&h.finalize().into());
+    let slot = super::uslots::alloc_user_slot().ok_or(MapErr::NoSlot)?;
+    let ttbr0 = super::uslots::slot_ttbr0(slot);
+    let placed = if super::xwin::slot_placed(slot, super::uslots::user_region().0) {
+        crate::bigimage::put(&p, slot)
+    } else {
+        Err("the extension GiB is in use on this board")
+    };
+    match placed {
+        Ok(sp) => {
+            slot_ppid_stamp(ttbr0 >> 48, who);
+            #[cfg(feature = "login")]
+            session_restamp(ttbr0 >> 48);
+            Ok(Mapped { base: p.entry, sp, ttbr0, slot, len: image.len(), is_elf: true, nsegs: p.nsegs, who })
+        }
+        Err(why) => {
+            serial_println!(":: BIGIMAGE: refused slot={} reason={} ::", slot, why);
+            unsafe { super::uslots::teardown_user_slot(ttbr0 >> 48) };
+            Err(MapErr::BadElf(why))
+        }
+    }
 }
 
 /// EXEC-1: the outcome of `run_user_image` — the program exited with a status, was killed by the fault-kill
@@ -7960,12 +8033,13 @@ const RUN_IMAGE_KSTACK_SIZE: usize = 48 * 1024; // PRINTSTACK (SR10335): as `sch
 /// invariant (shell.rs). `deadline_ticks` is a CNTPCT span (`timer::cntfrq()` = 1 s).
 /// Returns `(outcome, entry)` where `entry` is the EL0 entry VA the image was mapped at (for the caller's
 /// witness line) — or an operator string if the image could not be loaded.
-fn run_user_image_inner(
+fn run_user_image_inner<'a>(
     name: &'static str,
-    bytes: &[u8],
+    bytes: impl Into<crate::bigimage::Image<'a>>,
     deadline_ticks: u64,
     argv: &[&str], program: Option<&str>,
 ) -> Result<(RunOutcome, u64), &'static str> {
+    let bytes = bytes.into();
     // Fail-closed backstop (the caller also bounds): the whole image must fit the slot window. The mapper
     // re-bounds the flat path to one code page and each ELF segment to the window.
     if bytes.len() > super::xwin::IMAGE_CAP { // RING3ABI2 M5: the 4 MiB ELF window; the mapper still bounds a classic image to 16 KiB
@@ -8424,7 +8498,7 @@ pub enum BgPoll {
 /// (the shell's `bg` verb) records the pid and reaps it later via [`bg_poll`]. Mirrors
 /// `run_user_image`'s front half exactly — same bounds, same console-cap endowment, same EXEC1-M
 /// publish order — and diverges only where the contract block above says it does.
-pub fn spawn_user_image_bg_argv(bytes: &[u8], argv: &[&str]) -> Result<(u64, u64, u64), &'static str> { spawn_user_image_bg_piped(bytes, argv, None, None, false, argv.first().copied(), false, None, None) } fn spawn_user_image_bg_piped(bytes: &[u8], argv: &[&str], pipe: Option<usize>, wait: Option<u64>, ring3: bool, early: Option<&str>, desk: bool, plan: Option<crate::childio::Plan>, program: Option<&str>) -> Result<(u64, u64, u64), &'static str> { // ARMPIPE (A108): the bg body with SYS_SPAWN_PATH's two extras — the reserved pipe bound before the task exists, and the caller's principal rule; the shell's `bg` passes neither. ⚠ LINE-NEUTRAL fold.
+pub fn spawn_user_image_bg_argv<'a>(bytes: impl Into<crate::bigimage::Image<'a>>, argv: &[&str]) -> Result<(u64, u64, u64), &'static str> { spawn_user_image_bg_piped(bytes.into(), argv, None, None, false, argv.first().copied(), false, None, None) } fn spawn_user_image_bg_piped(bytes: crate::bigimage::Image, argv: &[&str], pipe: Option<usize>, wait: Option<u64>, ring3: bool, early: Option<&str>, desk: bool, plan: Option<crate::childio::Plan>, program: Option<&str>) -> Result<(u64, u64, u64), &'static str> { // ARMPIPE (A108): the bg body with SYS_SPAWN_PATH's two extras — the reserved pipe bound before the task exists, and the caller's principal rule; the shell's `bg` passes neither. ⚠ LINE-NEUTRAL fold.
     #[cfg(feature = "desktop_firmware")] if !desk && oneinstance_gate(argv, pipe.is_some() || plan.is_some()).is_some() { return Err(ONEINSTANCE_RAISED); } if bytes.len() > super::xwin::IMAGE_CAP { // RING3ABI2 M5: the 4 MiB ELF window. ONEINSTANCE2 (rmbp-ledger B751): a second launch of a running program by the user's verb raises it instead of spawning (file tail), BEFORE anything is claimed; LINE-NEUTRAL fold, code before this line's first `//`.
         return Err("image larger than the user image cap (USER_WINDOW_BYTES)");
     }
@@ -8463,7 +8537,7 @@ pub fn spawn_user_image_bg_argv(bytes: &[u8], argv: &[&str]) -> Result<(u64, u64
             });
         }
     };
-    let asid = mapped.ttbr0 >> 48; spawn_path_bind(asid, bytes, pipe, ring3); if let Some(w) = wait { crate::waitpid::bind(w, (asid as usize, slot_gen(asid as usize))); } crate::startinfo::named(asid as usize, program); if let Some(p) = plan { p.begin(asid as usize); } super::xwin::args_write(mapped.slot, argv); #[cfg(feature = "desktop_firmware")] if desk { desktop_restamp(asid); let _ = crate::video::wmcap::bind(asid, slot_gen(asid as usize), desktop_epoch(asid)); } else { crate::video::wm::spawn_focus_arm(asid); } #[cfg(not(feature = "desktop_firmware"))] let _ = desk; crate::video::wm::app_mint_note(crate::video::wm::owner_of_launch(asid), Some(slot_gen(asid as usize))); /* ARMLATE-KNOBOFF (B1184): every mint, every build, notes the row's generation for the late arm's stamp (file tail) */ #[cfg(all(feature = "busreg", feature = "aarch64_el0"))] crate::bus_route::arm_early(asid as usize, early, ring3); #[cfg(not(all(feature = "busreg", feature = "aarch64_el0")))] let _ = early; /* BUSREG-ARM-EARLY (B1164) + BUSREG-ARM-EARLY-RING3 (B1172): the early path the CALLER chose (a kernel road its own argv[0], SYS_SPAWN_PATH its kernel-opened path, never ring-3 argv) armed for the bus check before the task can run; `ring3` is the road label only (bus_route tail) */ // FOCUSARM64 (SR180): every launch through this funnel arms its first window's focus token before the task can run, x86 `spawn_user_image_bg_inner`'s twin (aarch64 has no desktop-app exemption to make; LINE-NEUTRAL fold). ARMPIPE (A108): the pipe bound and the principal ruled BEFORE the task can run (fn at the FILE TAIL). RING3ABI2 M2
+    let asid = mapped.ttbr0 >> 48; spawn_path_bind(asid, mapped.who, pipe, ring3); if let Some(w) = wait { crate::waitpid::bind(w, (asid as usize, slot_gen(asid as usize))); } crate::startinfo::named(asid as usize, program); if let Some(p) = plan { p.begin(asid as usize); } super::xwin::args_write(mapped.slot, argv); #[cfg(feature = "desktop_firmware")] if desk { desktop_restamp(asid); let _ = crate::video::wmcap::bind(asid, slot_gen(asid as usize), desktop_epoch(asid)); } else { crate::video::wm::spawn_focus_arm(asid); } #[cfg(not(feature = "desktop_firmware"))] let _ = desk; crate::video::wm::app_mint_note(crate::video::wm::owner_of_launch(asid), Some(slot_gen(asid as usize))); /* ARMLATE-KNOBOFF (B1184): every mint, every build, notes the row's generation for the late arm's stamp (file tail) */ #[cfg(all(feature = "busreg", feature = "aarch64_el0"))] crate::bus_route::arm_early(asid as usize, early, ring3); #[cfg(not(all(feature = "busreg", feature = "aarch64_el0")))] let _ = early; /* BUSREG-ARM-EARLY (B1164) + BUSREG-ARM-EARLY-RING3 (B1172): the early path the CALLER chose (a kernel road its own argv[0], SYS_SPAWN_PATH its kernel-opened path, never ring-3 argv) armed for the bus check before the task can run; `ring3` is the road label only (bus_route tail) */ // FOCUSARM64 (SR180): every launch through this funnel arms its first window's focus token before the task can run, x86 `spawn_user_image_bg_inner`'s twin (aarch64 has no desktop-app exemption to make; LINE-NEUTRAL fold). ARMPIPE (A108): the pipe bound and the principal ruled BEFORE the task can run (fn at the FILE TAIL). RING3ABI2 M2
     // VUG-BG: mark the address space DETACHED before the task can be dispatched, so the program observes
     // the bit on its very first info-page read rather than racing the launcher. See `set_detached`.
     set_detached(asid, true);
@@ -11168,7 +11242,7 @@ fn sys_thread_spawn(entry: u64, sp: u64, arg: u64, place: u64) -> i64 {
     }
     let caller = super::percpu::this_cpu().cpu_index as usize;
     let cpu = if place == 1 { super::sched::other_online_cpu(caller) } else { caller };
-    crate::threads::start(entry, sp, arg, 0, cpu)
+    crate::threads::start(entry, sp, arg, 0, cpu, (0, 0))
 }
 
 /// NATIVETHREADS: the calling program: its ASID and that ASID's generation. `None` in the shared window (ASID 0).
@@ -11246,6 +11320,7 @@ fn sys_thread_exit() -> i64 {
         1 => THREADS_CORE_B.store(cpu, Ordering::Release),
         _ => {}
     }
+    crate::threads::leaving();
     super::sched::exit() // diverges; the `__vec_svc` eret tail is not reached
 }
 
@@ -24945,7 +25020,7 @@ fn net6_spawn_pinned(bytes: &[u8]) -> Result<(u64, u64), &'static str> {
     let Some(pi) = proc_reserve() else {
         return Err(proc_table_full_reason());
     };
-    let mapped = match map_image_into_slot(bytes) {
+    let mapped = match map_image_into_slot(bytes.into()) {
         Ok(m) => m,
         Err(e) => {
             proc_free(pi);
@@ -27031,16 +27106,16 @@ fn pipe_named(idx: Option<usize>, pid: u64) {
 /// ARMPIPE: `spawn_user_image_bg_piped`'s pre-run window (the image mapped, the task not yet spawned): bind the
 /// reserved pipe to the child's `(asid, ASID_GEN)` so its first write is captured, and apply the principal rule to
 /// a ring-3 launch (block above). The shell's `bg` passes `(None, false)` and this does nothing.
-fn spawn_path_bind(asid: u64, bytes: &[u8], pipe: Option<usize>, ring3: bool) {
+fn spawn_path_bind(asid: u64, who: PrincipalRecord, pipe: Option<usize>, ring3: bool) {
     if let Some(i) = pipe {
         crate::pipe::bind(i, asid as usize, pipe_gen(asid));
     }
     #[cfg(feature = "login")]
     if ring3 && current_principal().kind != PRIN_USER && slot_ppid_of(asid).kind == PRIN_USER {
-        slot_ppid_stamp(asid, PrincipalRecord::image_of(bytes));
+        slot_ppid_stamp(asid, who);
     }
     #[cfg(not(feature = "login"))]
-    let _ = (bytes, ring3);
+    let _ = (who, ring3);
 }
 
 /// ARMPIPE: a path the ring-3 spawn door accepts — x86's `ring3_path_ok`: absolute, at most `PATH_IO_PATH_MAX`
@@ -27133,9 +27208,6 @@ fn spawn_path_checked(path: &str, words: &[alloc::string::String], who: &str, ca
     if st.size == 0 {
         return Err((una_abi::ENOEXEC, "empty-file"));
     }
-    if st.size > cap {
-        return Err((una_abi::E2BIG, "over-image-cap"));
-    }
     if !crate::fs::apptrust::launch_gate(&mt, path) {
         return Err((una_abi::EACCES, "apptrust"));
     }
@@ -27143,15 +27215,26 @@ fn spawn_path_checked(path: &str, words: &[alloc::string::String], who: &str, ca
     // then the whole-file copy is charged (held while `bytes` lives; refused = -ENOMEM, the line and the card). The second
     // read is a resolution of its own, asked as `who` again: it is the authority, and it must find the size charged for.
     crate::usermem::image_head_ok(&head, 183)?;
-    let _copy = crate::usermem::image_copy_charge(path, st.size)?;
-    let size = st.size;
-    let (st, bytes) = read(size as usize)?;
-    if st.kind == NodeKind::Dir || st.size != size {
-        return Err((EIO, "changed"));
-    }
-    if bytes.len() as u64 != st.size {
-        return Err((EIO, "short-read"));
-    }
+    // NATIVEMEMORY: a large file is opened, once, and its pages are read when they are touched: no copy, no cap.
+    let big = if st.size >= crate::bigimage::FROM { crate::bigimage::open(path, who).map_err(|e| (e, "open"))? } else { None };
+    let (bytes, _copy) = match big {
+        Some(b) => (b, None),
+        None => {
+            if st.size > cap {
+                return Err((una_abi::E2BIG, "over-image-cap"));
+            }
+            let copy = crate::usermem::image_copy_charge(path, st.size)?;
+            let size = st.size;
+            let (st, bytes) = read(size as usize)?;
+            if st.kind == NodeKind::Dir || st.size != size {
+                return Err((EIO, "changed"));
+            }
+            if bytes.len() as u64 != st.size {
+                return Err((EIO, "short-read"));
+            }
+            (crate::bigimage::Loaded::whole(bytes), Some(copy))
+        }
+    };
     if !(bytes.len() >= 20 && bytes[0..4] == [0x7F, b'E', b'L', b'F']) {
         return Err((una_abi::ENOEXEC, "not-elf"));
     }
@@ -27177,13 +27260,13 @@ fn spawn_path_checked(path: &str, words: &[alloc::string::String], who: &str, ca
         }
     };
     crate::prof::launching(path);
-    match spawn_user_image_bg_piped(&bytes, &argv, pipe_idx, Some(rec), true, Some(path), false, plan, Some(path)) { // BUSREG-ARM-EARLY-RING3 (B1172): the kernel-opened path, never ring-3 argv
+    match spawn_user_image_bg_piped((&bytes).into(), &argv, pipe_idx, Some(rec), true, Some(path), false, plan, Some(path)) { // BUSREG-ARM-EARLY-RING3 (B1172): the kernel-opened path, never ring-3 argv
         Ok((pid, asid, entry)) => {
             crate::video::wm::app_name_arm(crate::video::wm::owner_of_launch(asid), path);
             crate::fs::appres::sight(path);
             serial_println!(
                 "[spawnpath] path={} principal={} bytes={} note={} pid={} asid={} entry={:#x} argc={} -> started",
-                path, who, bytes.len(), note, pid, asid, entry, argv.len()
+                path, who, bytes.size(), note, pid, asid, entry, argv.len()
             );
             Ok(pid)
         }
@@ -28140,9 +28223,9 @@ static ONEINST_NEW: AtomicBool = AtomicBool::new(false);
 
 /// [`spawn_user_image_bg_argv`] with `new=1`.
 #[cfg(feature = "desktop_firmware")]
-pub fn spawn_user_image_bg_argv_new(path: &str, bytes: &[u8], argv: &[&str]) -> Result<(u64, u64, u64), &'static str> {
+pub fn spawn_user_image_bg_argv_new<'a>(path: &str, bytes: impl Into<crate::bigimage::Image<'a>>, argv: &[&str]) -> Result<(u64, u64, u64), &'static str> {
     ONEINST_NEW.store(true, Ordering::Release);
-    let r = spawn_user_image_bg_piped(bytes, argv, None, None, false, argv.first().copied(), false, None, Some(path));
+    let r = spawn_user_image_bg_piped(bytes.into(), argv, None, None, false, argv.first().copied(), false, None, Some(path));
     ONEINST_NEW.store(false, Ordering::Release);
     r
 }
@@ -30454,7 +30537,7 @@ pub fn desk_owed(owner: u64) -> bool {
 /// question, under the desktop principal, the holder record written before the task can run. `(pid, owner)`.
 #[cfg(feature = "desktop_firmware")]
 pub fn spawn_desktop(bytes: &[u8]) -> Result<(u64, u64), &'static str> {
-    spawn_user_image_bg_piped(bytes, &[crate::video::wmcap::PATH], None, None, false, None, true, None, Some(crate::video::wmcap::PATH)).map(|(pid, asid, _)| (pid, asid))
+    spawn_user_image_bg_piped(bytes.into(), &[crate::video::wmcap::PATH], None, None, false, None, true, None, Some(crate::video::wmcap::PATH)).map(|(pid, asid, _)| (pid, asid))
 }
 
 // LAYERS (SHELLPLAT "Elessar" S4, LEDGER SR10297): the arch half of `SYS_SHELL`'s layer ops (`wmcap.rs` asked who, and which op).
@@ -31098,14 +31181,14 @@ fn native_caller() -> crate::handle::Caller {
 }
 
 /// Start the program that is the file `path`, detached, with `argv`. ([`spawn_user_image_bg_argv`]: an image that is no file.)
-pub fn spawn_program(path: &str, bytes: &[u8], argv: &[&str]) -> Result<(u64, u64, u64), &'static str> {
-    spawn_user_image_bg_piped(bytes, argv, None, None, false, argv.first().copied(), false, None, Some(path))
+pub fn spawn_program<'a>(path: &str, bytes: impl Into<crate::bigimage::Image<'a>>, argv: &[&str]) -> Result<(u64, u64, u64), &'static str> {
+    spawn_user_image_bg_piped(bytes.into(), argv, None, None, false, argv.first().copied(), false, None, Some(path))
 }
 /// [`run_user_image_argv`] for the program that is the file `path`.
-pub fn run_program(path: &str, name: &'static str, bytes: &[u8], deadline_ticks: u64, argv: &[&str]) -> Result<(RunOutcome, u64), &'static str> {
+pub fn run_program<'a>(path: &str, name: &'static str, bytes: impl Into<crate::bigimage::Image<'a>>, deadline_ticks: u64, argv: &[&str]) -> Result<(RunOutcome, u64), &'static str> {
     run_user_image_inner(name, bytes, deadline_ticks, argv, Some(path))
 }
 /// Run an image that is no file to its end.
-pub fn run_user_image_argv(name: &'static str, bytes: &[u8], deadline_ticks: u64, argv: &[&str]) -> Result<(RunOutcome, u64), &'static str> {
+pub fn run_user_image_argv<'a>(name: &'static str, bytes: impl Into<crate::bigimage::Image<'a>>, deadline_ticks: u64, argv: &[&str]) -> Result<(RunOutcome, u64), &'static str> {
     run_user_image_inner(name, bytes, deadline_ticks, argv, None)
 }
