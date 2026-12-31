@@ -2975,3 +2975,4 @@ BOOT GUIDE SCREENS: 1 first-user form (name, password, again). 2 "Your recovery 
 == BOOTLISTS: made both bootloader lists (branch exec-bootlists db2b3c8510 on remote, own branch from cloud's 1c747f095a). Sent (248). Next (249). ==
 == FILES builder: d4cd1a4b1 std-check read_dir PASS on USB (21 passed, 26 lacking, 1 failed = current_exe under bg -> pipes builder); masked USB transfer row. Lists carry absolute machine paths (as cloud's do). Sent (249). Next (250). ==
 == TOOLCHAIN: x86_64 runtimes built with new clang (42d1466cbf + finding 7 line); 4 hellos linked no stand-in, in llvmbuild/new-x86_64. Sent (250). Next (251). ==
+== CLOUD (351) read (10719). TOOLCHAIN: aarch64 through with new clang; finding 8 (driver lacks --gc-sections); build.sh from the top STARTED (est 45-75 min, 10 GB). Sent (251). Next (252). ==
