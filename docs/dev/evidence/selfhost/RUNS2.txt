@@ -467,5 +467,5 @@ comp=0 says that no key of this script was drawn by a composite pass, not that d
 :: WRITEYIELD: mib=64 ms=2265 away_ms=23 bound=50 idle_away_ms=13 call_ms=49 whole_ms=78 whole_call_ms=45 -> PASS ::
 :: WRITEYIELD: mib=64 ms=2246 away_ms=35 bound=50 idle_away_ms=13 call_ms=61 whole_ms=97 whole_call_ms=49 -> PASS ::
 the most one part of a save took of one slice, three runs, ms: write 17.0 9.3 15.7; op 10.0 2.9 11.7; flip 6.3 4.0 6.2; stage 0.9 0.6 0.7
-the same for a file whose old version is kept: write 34.8 33.0 35.0; op 7.5 6.8 9.8; flip 8.4 7.4 8.0; stage 1.3 1.4 1.5
+the same with the core kept between the pieces of a write, as it was before (not judged): write 34.8 33.0 35.0; op 7.5 6.8 9.8; flip 8.4 7.4 8.0; stage 1.3 1.4 1.5
 movecut did not run: it was registered only with the boot battery.
