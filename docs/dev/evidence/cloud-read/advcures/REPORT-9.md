@@ -28,3 +28,25 @@ On versions 3 to 5, A is C: 15 stopped, 795 lost. With names of 302 bytes on ver
 I had opened B's patch before this was committed, against the order given; nothing of B had been run.
 
 **Only a boot could show:** the guard inside the kernel's own calls, the log line, the boot's emptying of /var/orphans, and what a refused settings save looks like.
+
+## Second section: version B (join-0d-entryguard-b.patch at 282d0e964)
+
+Section one was committed first (0d95db326). RUN the same way, B's `entry_own` cut out unchanged; `put_temp` is my host copy.
+
+**False refusals: none.** The same 199,691 entries, 19,544 acts and 15,420 cuts: 0 refused. No cut leaves an entry in the new folder with the inode naming the old.
+**The 838:** B's guard stops 39, the crate 16; 783 still destroy another file of the same folder, which is the worst left; none stops the volume mounting.
+**Cost:** 64 bits of the inode block, against A's 152.
+
+**`.new2`:**
+- **A person's sound file named `<name>.new2` is deleted.** When `.new` is refused, `put_temp` calls `put_file` on `.new2`, which removes what is there. The save answers Ok; the log names only `.new`. Versions 6 and 7: any other folder's file, 1 to 4, or a number of nothing behind `.new`; versions 3 to 5: the last two. (`<name>.new` is already treated so today.) Cure: take the first name that is free, `.new2` to `.new9`, and never remove one.
+- Both refused (version 7): an error, `<path>` and the other file whole, 0 commits.
+- `.new` leading to a folder: every save still fails, as they say.
+- `.new` leading to `<path>` itself passes B (same folder): `<path>` is destroyed, this save and the next fail, and the new contents stand only in `.new`. The same happens with no guard; A's name check would refuse it.
+- 1,684 cuts of a save that steps round: `<path>` is always the old file or the new one, whole, and the next save works. `.new2` is left in 980 (706 finished, 274 empty). By vfs.rs's own comment a reader adopts `<path>.new` when `<path>` is absent; nothing in fs/ reads `.new2`. So after a cut FIRST save (350 cuts) the finished contents stand only in `.new2`, unread, while `.new` still shows another file's contents to that reader. prefs is outside my paths: not checked.
+- "Stays where it is until a repair": the repair makes that the other file's end. `.new` led to a letter in another folder; `--repair` called the volume clean and wrote `p.new` into the letter's inode; the next save removed the letter's contents. 4 of 4, and the same under A and with no guard. The header should not point to the repair.
+
+**A middle way, run:** A, but let a name pass that differs from the entry's in one bit or is cut short. It stops 395 of the 838, not 39, for a cost of 66 bits, not 152. My names differ in two digits only, the worst case for it.
+
+I still prefer A; B's predicate is sound and better than none, and with `.new2` cured I have nothing that should hold it back. Only a boot could show the authority `.new2` is made with, the streamed save, and the log line.
+
+AGAINST B: the step round deletes a sound file that happens to be called `<name>.new2`, and says nothing.
