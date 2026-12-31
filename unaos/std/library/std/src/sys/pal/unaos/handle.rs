@@ -48,8 +48,7 @@ impl Handle {
     }
 
     pub fn read_to_end(&self, buf: &mut Vec<u8>) -> io::Result<usize> {
-        let mut me = self;
-        me.read_to_end(buf)
+        Read::read_to_end(&mut &*self, buf)
     }
 
     pub fn write(&self, buf: &[u8]) -> io::Result<usize> {

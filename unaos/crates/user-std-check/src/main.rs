@@ -537,7 +537,7 @@ fn rename_remove() -> Outcome {
 
 /// Whole paths, and a file that is there first, so that "not found" can mean only that.
 fn missing(there: &str) -> Outcome {
-    File::open(there).map(drop).map_err(|e| format!("{there}, to compare with: {e}"))?;
+    File::open(there).map(drop).map_err(said)?;
     let name = Path::new(there).with_file_name("no such file");
     same!(File::open(name).map(drop).map_err(|e| e.kind()), Err(ErrorKind::NotFound));
     Ok(())
