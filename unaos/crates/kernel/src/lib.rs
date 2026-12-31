@@ -353,3 +353,6 @@ pub mod frames; // BIGWIN F1: the physical-frames allocator (granule bitmaps, sp
 pub mod usermem;
 // CALLOUT (SR10671): the kernel's calls out to desktop code, by registered function. Tail statement, so no existing line moves.
 pub mod callout;
+// WAITPID: `tests waitpid` — APPS/WAITPID.ELF as the parent and as every child it waits for. Tail statement, so no existing line moves.
+#[cfg(any(target_arch = "x86_64", feature = "aarch64_el0"))]
+pub mod waitpidwit;
