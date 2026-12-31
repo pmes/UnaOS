@@ -2900,3 +2900,5 @@ BOOT GUIDE SCREENS: 1 first-user form (name, password, again). 2 "Your recovery 
 == CLOUD (291),(292) read (8795 lines): BOOT std tip 1425371933 (not a0748f0bf8); std own tests 419/17/35; C hello LINKED 3ec520d118 w/ Scudo; thread stacks charged whole (2 MiB default) -> row for threads builder. ==
 == CLOUD (293) read (8829 lines): aarch64 kernel must do icache sync in 97/98 w/ PROT_EXEC (ordered to threads builder); aarch64 entry reads only x0..x3 (ordered x0..x5); exec-rmbp-arm64 f6a77bc5db. Sent (216). Next (217). ==
 == CLOUD (294) read (8847 lines): std builds for aarch64-unknown-unaos, 3 test programs link (aabbe47974); nothing aarch64 run. ==
+== CLOUD (295) read (8860 lines): BOOT TIP now 1bc58fab81 (holds); STDCHECK file header updated; builders read the file at boot time. ==
+== CLOUD (296) read (8923 lines): C hello to boot: ac44a7616c docs/dev/evidence/cloud-read/llvmlibc/hello.ELF, 17 expected lines, text at fold/CHELLO-296.txt; needs 2,56,90,95,96,97,102 (+94,100,101,105,108,114); LINK WITH rust-lld never ld.lld 18; trial: std threads ok, libc-started thread faults. To threads builder for piece 2 boot. ==
