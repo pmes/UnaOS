@@ -913,7 +913,7 @@ pub fn openertrust_selftest() {
     let mt = crate::shell::vfs_mount_table();
     let k = KERNEL_PRINCIPAL;
     if !root_takes_attrs(&mt) {
-        serial_println!(":: OPENERTRUST: registrant=skip foreign_path=skip carried=skip -> PASS :: kept=skip foreign=none (the root takes no attributes: no file can carry una:preferred)");
+        serial_println!(":: OPENERTRUST: registrant=skip foreign_path=skip carried=skip -> NOT RUN :: kept=skip foreign=none (the root takes no attributes)");
         return;
     }
     // FIXTURESAFE (SR10275): every probe file is an exclusive create inside a fresh folder OTFX this fixture makes (on

@@ -593,7 +593,7 @@ raise arch/x86_64/linuxabi/selfbuild4.rs ceiling=6815 ledger=SR10343 -- exec-fix
 raise arch/x86_64/linuxabi/selfbuild5.rs ceiling=4744 ledger=SR10344 -- exec-fixturesafe +107: a test fixture works in a folder it made, or skips when its name is taken, and never deletes a person's file
 raise arch/x86_64/linuxabi/selfbuild6.rs ceiling=5424 ledger=SR10345 -- exec-fixturesafe +124: a test fixture works in a folder it made, or skips when its name is taken, and never deletes a person's file
 raise fs/apptrust.rs ceiling=30744 ledger=SR10346 -- exec-fixturesafe +299, exec-readside+exec-quarryprincipal +302: a test fixture works in a folder it made, or skips when its name is taken, and never deletes a person's file; a busy or failed read is told apart from an absent file, and a wait never holds a core (SR10256); the file roads of the desktop act as the person logged in (SR10298)
-raise fs/assoc.rs ceiling=38928 ledger=SR10347 -- r30 +296, r28 +271, r14 +471, exec-fixturesafe +642, exec-readside+exec-quarryprincipal +3328: a test fixture works in a folder it made, or skips when its name is taken, and never deletes a person's file; a busy or failed read is told apart from an absent file, and a wait never holds a core (SR10256); the file roads of the desktop act as the person logged in (SR10298)
+raise fs/assoc.rs ceiling=38902 ledger=SR10347 -- r30 +296, r28 +271, r14 +471, exec-fixturesafe +642, exec-readside+exec-quarryprincipal +3328: a test fixture works in a folder it made, or skips when its name is taken, and never deletes a person's file; a busy or failed read is told apart from an absent file, and a wait never holds a core (SR10256); the file roads of the desktop act as the person logged in (SR10298)
 raise fs/filetype.rs ceiling=15893 ledger=SR10348 -- exec-fixturesafe +136, exec-readside+exec-quarryprincipal +1566: a test fixture works in a folder it made, or skips when its name is taken, and never deletes a person's file; a busy or failed read is told apart from an absent file, and a wait never holds a core (SR10256); the file roads of the desktop act as the person logged in (SR10298)
 raise fs/rootacl.rs ceiling=10862 ledger=SR10349 -- exec-fixturesafe +289, exec-heldhome +79, exec-readside +269: a test fixture works in a folder it made, or skips when its name is taken, and never deletes a person's file; a missing row is not an open one; a busy or failed read is told apart from an absent file, and a wait never holds a core (SR10256)
 raise install/abimage.rs ceiling=22115 ledger=SR10350 -- exec-fixturesafe +379, exec-readside+exec-quarryprincipal +1330: a test fixture works in a folder it made, or skips when its name is taken, and never deletes a person's file; a busy or failed read is told apart from an absent file, and a wait never holds a core (SR10256); the file roads of the desktop act as the person logged in (SR10298)
@@ -1232,18 +1232,18 @@ group AETHER ceiling=11060
 group AULE ceiling=100970
 group CAMERA ceiling=28020
 group COMSCAN ceiling=261501
-group DESKTOP ceiling=4822401
+group DESKTOP ceiling=4817784
 group FACET ceiling=66479
 group GEODE ceiling=13056
 group HOLOCRON ceiling=250586
-group INSTALLER ceiling=339916
+group INSTALLER ceiling=339861
 group LUMEN ceiling=38585
-group MATRIX ceiling=574951
+group MATRIX ceiling=574925
 group MICA ceiling=20726
 group MIDDEN ceiling=641594
 group NET ceiling=45573
 group PRINCIPIA ceiling=499860
-group PULSE ceiling=39248
+group PULSE ceiling=39246
 group SONDE ceiling=126790
 group SOUND ceiling=24249
 group STRIA ceiling=24700
@@ -1252,7 +1252,7 @@ group TESTS ceiling=320681
 group VEIN ceiling=10796
 group VUG ceiling=17424
 group ZIRCON ceiling=173373
-total app-debt-size=8505176
+total app-debt-size=8500476
 
 # ── includes reaching outside crates/kernel/src (data: a row each; code: only the seeded ones, size-ratcheted) ──
 include unaos/crates/kernel/src/arch/aarch64/syscall.rs :: concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/user_blob.bin") -- the ring-3 test blob the aarch64 kernel carries (data, built by arroyo before the kernel)

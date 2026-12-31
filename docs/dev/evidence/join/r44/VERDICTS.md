@@ -242,3 +242,7 @@ Base against stage (part-base2; part-1 on 63da1e2a0 and part-2 on ecc5ad3b6):
   - Red on the base only: CONSOLEPICK SETTINGSMAP SHOTMENU STARFIELD USBSTOR ZOOM. SETTINGSMAP there by another part of the test: `live=bad`, `keys=123/123`. On the stage PASS `keys=121/121` and `124/124`.
   - ZOOM: stage PASS `again=0 moved=0`; base FAIL `px_ok=2 … why=pixel`, the red SR11011 is about, on the kernel without its cure.
   - DISKSICK with every part run: PASS three times on the stage again. Longest polling gaps: 113 ms on the stage, 255 ms on the base. `allocator.rs:130`: one hold of 94 ms on the stage.
+- The sweep for passes with a part left out (SR11016), by the new count on the kept captures, all names judged against the installer's old list:
+  - image-stage: red 24, not run 50, not whole 21, green 264. image-stage2: 21, 49, 24, 264. image-base2: 27, 49, 22, 259. install-m1: 5, 45, 17, 166. Before it, only `-> NOT RUN` was counted as not run (9, 9, 8, 17) and the not-whole ones stood among the green.
+  - No name that both base boots showed is without a line on both stage boots, and none green on both base boots has lost its green on both stage boots. USBSTOR is left out on the stage by the seat's rule (SR11006).
+  - The nine disk checks and the road rest on lines without such a gap (25 captures looked at).
