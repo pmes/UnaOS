@@ -110,34 +110,59 @@ Say yes and it is built on the decoder's branch as its own commit, for you
 to read before it merges. Say no and the Player stays as it is: the film
 plays, and only the editor and the export report say how many were lost.
 
-## 4. How far a time server is believed (bench)
+## 4. How far a time server is believed (bench; corrected 2026-12-31)
 
 Found while curing file dates. A time server's answer is not signed, so a
-wrong or forged one looks like a right one. Read in the code, not run.
+wrong or forged one looks like a right one. Read in the code and worked
+through on paper, not run. The first version of this question had a flaw
+its own author found: the rule held for one answer only, because the first
+wrong answer moved the clock and the second then agreed with it.
 
 **Today:** the answer is believed at once, whatever it says. A file saved
 under a wrong date keeps it. If the date was ahead, that file afterwards
 looks newer than every later edit, and a build tool skips work it should do.
 
-**Proposed** (from the cloud's cold reader, taken up by the builder):
-1. An answer less than a day from the running clock is taken, nobody is
-   asked. So is the first answer on a machine whose clock is not running
-   (no battery), unless it lies before the newest date on its disks.
-2. Any other answer changes the clock on the screen only. File dates go on
-   in order from the last one, and no disk is set back for it.
-3. A person who sets or confirms the time makes it count for files too.
+**Proposed, corrected:**
+1. The computer keeps one time it trusts: its battery clock, or the last
+   time a person set or confirmed.
+2. A server's answer less than a day from that trusted time is taken, and
+   nobody is asked.
+3. Any other answer changes NOTHING that files read. It is kept beside the
+   clock until a person confirms it. A second answer from the same server
+   does not count as confirmation: it is always compared with the trusted
+   time, never with the unconfirmed answer.
+4. On a machine with no battery clock, the first answer is taken, unless it
+   lies before the newest date on the disk the system runs from. A stick
+   that is plugged in does not vote.
 
-**What a person would see,** only in case 2, once:
+**What a person would see,** only in case 3, once:
 "The time server says 3 March 2031. This computer said 30 December 2026.
 Is 3 March 2031 right?" with buttons "Yes" and "Set the time myself".
 
-**Cost:** a computer that was off for days with a clock that ran wrong asks
-once. One that nobody looks at goes on with old dates until someone does.
+**The question, and what each answer costs:**
+- **A person is asked** (recommended). Cost: a computer nobody looks at,
+  whose battery clock is wrong by more than a day, keeps its wrong dates
+  until someone answers. Files stay in the right order all the same, and
+  it says so at every start.
+- **It is only written to the log,** and the answer is taken. Cost: one
+  forged or wrong answer moves every file date with no question, and files
+  made in the wrong time look newer than later work.
 
-**The question:** may a person be asked at all (the dialog above), or should
-case 2 only be written to the log? And are the words right?
+Not caught either way: a first answer that is too far ahead on a machine
+with no battery clock. There is nothing to compare it with.
 
-Details: `exec-finetimes:docs/dev/evidence/finetimes/OWED.md`.
+And are the words of the dialog right?
+
+**One more thing you should know before the build that carries these file
+date cures reaches a disk of yours:** its first save marks the disk so that
+every UnaOS installed today can no longer write to it. One start of the new
+build cannot be undone by starting the old one. This is NOT in the tree for
+your first boot. It will be said again, by name, before any build that
+carries it is put on a card.
+
+Details: `exec-finetimes:docs/dev/evidence/finetimes/OWED.md` and the
+cloud's `exec-rmbp-advcures:docs/dev/evidence/cloud-read/advcures/REPORT-4.md`
+section 3, finding 2.
 
 ## 5. May the seat download the H.264 and HEVC standards' texts (bench)
 
