@@ -336,6 +336,10 @@ impl Decoder {
     /// The limit: a stream that marks nothing, a sample that is not in the file at all, and an empty entry sample in a file that marks every one still show
     /// the older group's picture there, uncounted. To tell, a decoder would need the samples' times (a hole where one is missing), or something in the
     /// stream itself: a recovery point or a delimiter in the lost picture's place says that one was there, not which.
+    /// And while a file has marked every picture so far, an empty marked sample behind an entry one may be a dropped one: with an IDR picture
+    /// that is marked next, or with nothing, it is not counted, though no older picture can answer there; with a marked picture that is no entry one the
+    /// file is one that marks all. A marked sample of parameter sets alone before a marked entry picture is taken for that one's own, so an entry picture
+    /// that is missing just there is not seen either. Any other picture behind such a sample has the older ones let go of, and the missing one counted.
     pub fn set_key(&mut self, on: bool) {
         self.key.marked = on;
     }
