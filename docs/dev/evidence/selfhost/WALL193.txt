@@ -1,0 +1,12 @@
+KERNELWALL on 0d44e59f3: 193 red (baseline 60). Whose, by which commits touched the named file since the branches parted at 63922b7f0. A file is counted once, under one side.
+ 1  77 mine alone, 43 files. The most: allocator.rs, linuxabi/{names,selfbuild7,writeyield}.rs 5 each; linuxabi/{fd,selfbuild8}.rs 4; linuxabi/{filewait,meta}.rs, arch/x86_64/{mod,smp}.rs, hidstall.rs 3.
+ 2     of these 12 are new files without a row, 12 a kernel file past its ceiling, 29 a kernel file that names a test or a program's file (mention/token), 8 items without a class, 14 sizes, 2 others.
+ 3  45 in 20 files both sides changed (a merge's sum): notify.rs, fs/unafs.rs 5; linuxabi/mod.rs, x86 sched.rs, syscall.rs 4; nameindex, sysdisk, main, tests 3; the rest 1 each. 14 of them are sizes added up.
+ 4  20 the stage's alone, 12 files: deskprog.rs 4, usermem.rs 3, prefs.rs, aarch64 syscall.rs, fs/mod.rs 2.
+ 5  47 in files neither side changed since then: 15 are the memory branch's own (callloop, linuxmem, keptpages, memcard), the other 32 stood before (font_core, svg_core, facet, ...).
+ 6   4 are totals and follow from the rest.
+ 7  FIRST to split: the tests out of the files they measure. names, writeyield, fd, filewait, selfbuild7, allocator, sched and smp are red mostly because a kernel file calls a test's counter (spans, cost, steal, wit) by name:
+     one hook file the kernel side may name, with the counters behind it, takes about 25 of the mention/token reds away and touches no behaviour.
+ 8  SECOND: rows for the 12 new files and the 8 items, and the sizes written down: about 35, no code moved. A raised ceiling needs its ledger row; none was raised.
+ 9  THIRD: linuxabi/mod.rs (25,391 bytes): the self-tests' registrations to a file of their own.
+10  This would leave about 30 of my own and of the sums, to be named one by one then. Nothing is split now. The figures of lines 7 to 10 are estimates, not counts.
