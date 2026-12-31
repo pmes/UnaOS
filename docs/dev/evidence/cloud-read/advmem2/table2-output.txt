@@ -1,0 +1,65 @@
+| case | (a) | (b) | (c) | (d) | (e) |
+| 01 a build of 111 programs, 3 at once, one of 3,050 (may: big) | big: 3061 | big: 3061 | big: 3061 | big: 3061 | big: 3061 |
+| 02 a linker of 1,200 under one of three rustc (may: ld) | ld: 1204 | ld: 1204 | ld: 1204 | ld: 1204 | ld: 1204 |
+| 03 a server of 400, and a loop in ( ) that started six jobs of 90 (may: job, loop) | **WRONG** server: 401 | loop, 6 job: 542 | **WRONG** server: 401 | **WRONG** server: 401 | **WRONG** server: 401 |
+| 04 a database of 900 that has run all day, a build of twelve cc of 100 (may: cc, make) | **WRONG** db: 903 | make, 12 cc: 1209 | **WRONG** db: 903 | make, 12 cc: 1209 | 12 cc: 1204 |
+| 05 a browser, its zygote, five tabs, one of 700 (may: bad) | bad: 702 | bad: 702 | **WRONG** zygote, 4 tab, bad: 1084 | bad: 702 | bad: 702 |
+| 06 a web server of 400 loaded before it forked, six workers of 10, one leaks 600 (may: leak) | leak: 603 | leak: 603 | **WRONG** web, 5 w, leak: 1058 | leak: 603 | leak: 603 |
+| 07 the same, the leak is at 380 (may: leak) | leak: 382 | **WRONG** web, 5 w, leak: 838 | **WRONG** web, 5 w, leak: 838 | **WRONG** web, 5 w, leak: 838 | **WRONG** web, 5 w, leak: 838 |
+| 08 a database: 600 of shared memory, ten backends of 20, an editor of 200 (may: pg) | **WRONG** editor: 200 | 11 pg: 855 | 11 pg: 855 | 11 pg: 855 | 11 pg: 855 |
+| 09 a server of 500 whose starter has exited, a build of five rustc of 200 (may: rustc, cargo) | **WRONG** server: 501 | rustc: 200 | **WRONG** server: 501 | rustc: 200 | rustc: 200 |
+| 10 three windows of a terminal server: an editor of 150, six cc of 110, a database of 300 (may: cc, make) | **WRONG** db: 301 | make, 6 cc: 667 | **WRONG** db: 301 | make, 6 cc: 667 | 6 cc: 662 |
+| 11 an editor of 100 with its helpers: 127, 120, 60, 5 (just under F) (may: lsp, ts, lint, git) | lsp; then ts: 247, 2 asks | **WRONG** editor, lsp, ts, lint, git: 413 | lsp; then ts: 247, 2 asks | **WRONG** editor, lsp, ts, lint, git: 413 | lsp, ts, lint, git: 313 |
+| 12 the same, the first helper holds 130 (just over F) (may: lsp, ts, lint, git) | lsp: 130 | lsp: 130 | lsp: 130 | lsp: 130 | lsp: 130 |
+| 13 an editor of 600 and its language server of 550 (may: lsp) | **WRONG** editor: 602 | **WRONG** editor, lsp: 1154 | **WRONG** editor: 602 | **WRONG** editor, lsp: 1154 | **WRONG** editor, lsp: 1154 |
+| 14 the typed program is a notebook server of 140 (over F) with three notebooks: 139, 60, 40 (may: train) | **WRONG** notebook: 140 | **WRONG** notebook, train, notes, draft: 380 | **WRONG** notebook: 140 | **WRONG** notebook, train, notes, draft: 380 | **WRONG** train, notes, draft: 239 |
+| 15 the same, the server holds 120 (under F) (may: train) | train: 139 | train: 139 | train: 139 | train: 139 | train: 139 |
+| 16 make itself is what was typed: twelve cc of 110 (may: cc) | cc: 220, 2 asks | **WRONG** make, 12 cc: 1328 | cc: 220, 2 asks | cc: 220, 2 asks | cc: 220, 2 asks |
+| 17 ten programs of 100 whose starter has exited, a build of three rustc of 110 (may: bee) | **WRONG** rustc: 220, 2 asks | **WRONG** cargo, 3 rustc: 391 | **WRONG** rustc: 220, 2 asks | **WRONG** cargo, 3 rustc: 391 | **WRONG** 3 rustc: 331 |
+| 18 four services under one starter: 300, 200, 60 and a leak of 320 (may: leak) | leak: 321 | leak: 321 | leak: 321 | leak: 321 | leak: 321 |
+| 19 a test that forks itself three times, 300 each, beside a rustc of 400 (may: test) | **WRONG** rustc: 401 | test: 301 | 4 test: 1206 | test: 301 | test: 301 |
+| 20 a person's python of 700 with hours of data starts a solver of 650 (may: solver) | **WRONG** python: 702 | **WRONG** python, solver: 1355 | **WRONG** python: 702 | **WRONG** python, solver: 1355 | **WRONG** python, solver: 1355 |
+| 21 make started from within an editor of 60: ten cc of 100 (may: cc, make, bsh) | cc: 200, 2 asks | make, 10 cc: 1009 | cc: 200, 2 asks | make, 10 cc: 1009 | 10 cc: 1004 |
+| 22 a shell in the shell: an editor of 90, a server of 100, a watcher of 70, a script of 125 (may: script) | script; then server: 225, 2 asks | **WRONG** bash, editor, server, watch, script: 389 | script; then server: 225, 2 asks | **WRONG** bash, editor, server, watch, script: 389 | **WRONG** editor, server, watch, script: 386 |
+| wrong of 22 | 10 | 8 | 11 | 8 | 7 |
+| innocent programs ended | 12 | 21 | 27 | 21 | 17 |
+| a03 as written (may: hog) | hog: 301 | **WRONG** hog, cargo, small: 369 | hog: 301 | **WRONG** hog, cargo, small: 369 | **WRONG** hog, cargo, small: 369 |
+| a03 under a shell (may: hog) | hog: 301 | hog: 301 | hog: 301 | hog: 301 | hog: 301 |
+| a05 as written (may: family) | **WRONG** cargo; then small; then family: 352, 15 asks | **WRONG** 13 family, cargo, small: 352 | 13 family: 308 | **WRONG** 13 family, cargo, small: 352 | **WRONG** 13 family, cargo, small: 352 |
+| a05 under a shell (may: family) | **WRONG** cargo; then small; then sh; then family: 353, 15 asks | 12 family: 307 | 12 family: 307 | 12 family: 307 | 12 family: 307 |
+| a06 as written: cargo is process 1 (may: bomb) | **WRONG** cargo; then bomb: 142, 4 asks | **WRONG** cargo, 12 bomb: 449 | **WRONG** cargo; then bomb: 142, 4 asks | **WRONG** cargo, 12 bomb: 449 | 12 bomb: 409 |
+| a06 the bombs and cargo typed in one shell (may: bomb) | **WRONG** cargo; then bomb: 142, 4 asks | **WRONG** sh, cargo, 12 bomb: 451 | **WRONG** cargo; then bomb: 142, 4 asks | **WRONG** cargo; then bomb: 142, 4 asks | **WRONG** cargo; then bomb: 142, 4 asks |
+| a06 the bombs from one program (may: bomb) | **WRONG** cargo; then bomb: 142, 4 asks | 13 bomb: 410 | **WRONG** cargo; then bomb: 142, 4 asks | 13 bomb: 410 | 12 bomb: 409 |
+| a11 as written (may: mapper) | mapper: 301 | **WRONG** mapper, cargo, small: 510 | mapper: 301 | **WRONG** mapper, cargo, small: 510 | **WRONG** mapper, cargo, small: 510 |
+| a11 under a shell (may: mapper) | mapper: 301 | mapper: 301 | mapper: 301 | mapper: 301 | mapper: 301 |
+| wrong of 9 | 5 | 5 | 3 | 5 | 4 |
+| innocent programs ended | 8 | 9 | 3 | 8 | 7 |
+| T01 shell, one hog of 800, an editor (may: hog) | hog: 803 | hog: 803 | hog: 803 | hog: 803 | hog: 803 |
+| T02 a hog of 490, ten jobs of 51 (may: hog) | hog: 491 | hog: 491 | hog: 491 | hog: 491 | hog: 491 |
+| T03 two hogs of 500 (may: hog) | hog: 501 | hog: 501 | hog: 501 | hog: 501 | hog: 501 |
+| T04 a subshell of 700 (may: subshell) | subshell: 702 | subshell: 702 | **WRONG** sh, subshell: 704 | subshell: 702 | subshell: 702 |
+| T05 build 700 and 200 (may: rustc, cargo) | rustc: 702 | rustc: 702 | rustc: 702 | rustc: 702 | rustc: 702 |
+| T06 eight rustc of 200 (may: rustc, cargo) | rustc: 200 | rustc: 200 | rustc: 200 | rustc: 200 | rustc: 200 |
+| T07 1,525, 800, 800 (may: rustc, cargo) | rustc: 1530 | rustc: 1530 | rustc: 1530 | rustc: 1530 | rustc: 1530 |
+| T08 ten cc of 90, an editor of 100 (may: cc, make) | **WRONG** editor; then cc: 190, 2 asks | make, 10 cc: 908 | **WRONG** editor; then cc: 190, 2 asks | make, 10 cc: 908 | 10 cc: 903 |
+| T09 chain (may: own) | ownA: 514 | ownD, ownE, ownF, ownG, ownH: 129 | ownA: 514 | ownD, ownE, ownF, ownG, ownH: 129 | ownD, ownE, ownF, ownG, ownH: 129 |
+| T10 parent 64, copy 800 (may: child) | child: 803 | child: 803 | **WRONG** parent, child: 867 | child: 803 | child: 803 |
+| T11 family of 13 sharing 300, cargo 40 (may: family) | **WRONG** cargo; then sh; then family: 350, 15 asks | 13 family: 308 | 13 family: 308 | 13 family: 308 | 13 family: 308 |
+| T12 swarm of copies, cargo 40 (may: swarm) | **WRONG** cargo; then swarm: 142, 4 asks | 13 swarm: 410 | 13 swarm: 410 | 13 swarm: 410 | 13 swarm: 410 |
+| T13 swarm of programs, cargo 40 (may: swarm) | **WRONG** cargo; then swarm: 142, 4 asks | 13 swarm: 410 | **WRONG** cargo; then swarm: 142, 4 asks | 13 swarm: 410 | 12 swarm: 409 |
+| T14 twelve jobs, cargo, one shell (may: job, cargo) | cargo; then job: 142, 4 asks | **WRONG** sh, cargo, 12 job: 451 | cargo; then job: 142, 4 asks | cargo; then job: 142, 4 asks | cargo; then job: 142, 4 asks |
+| T15 the same in an inner shell (may: job, cargo) | cargo; then job: 142, 4 asks | **WRONG** bash, cargo, 12 job: 451 | cargo; then job: 142, 4 asks | **WRONG** bash, cargo, 12 job: 451 | cargo, 12 job: 449 |
+| T16 inner shell, hog 600, editor (may: hog) | hog: 602 | hog: 602 | hog: 602 | hog: 602 | hog: 602 |
+| T17 editor 300, its server 800 (may: server) | server: 803 | server: 803 | server: 803 | server: 803 | server: 803 |
+| T18 hog 1,100 with eleven idle copies, cargo 280 (may: hog) | **WRONG** cargo: 281 | 12 hog: 1128 | 12 hog: 1128 | 12 hog: 1128 | 12 hog: 1128 |
+| T19 hog 1,000, helper forked twice (may: hog) | **WRONG** editor; then sh; then hog: 1038, 4 asks | **WRONG** sh, editor, 2 hog: 1038 | 2 hog: 1005 | 2 hog: 1005 | 2 hog: 1005 |
+| T20 hog 1,200, its parent died (may: hog) | hog: 1204 | hog: 1204 | hog: 1204 | hog: 1204 | hog: 1204 |
+| T21 nine orphans of 120, an editor of 100 (may: bee) | bee: 240, 2 asks | **WRONG** sh, editor, 9 bee: 1186 | bee: 240, 2 asks | bee: 240, 2 asks | bee: 240, 2 asks |
+| T23 300 of a file mapped by one, cargo 200 (may: mapper) | mapper: 301 | mapper: 301 | mapper: 301 | mapper: 301 | mapper: 301 |
+| T24 server 64 with ten workers of 100, editor 120 (may: server) | **WRONG** editor; then server: 221, 2 asks | 11 server: 1069 | 11 server: 1069 | 11 server: 1069 | 11 server: 1069 |
+| T25 subshell of 127, editor of 100 (may: subshell) | subshell; then editor: 227, 2 asks | **WRONG** sh, subshell, editor: 229 | **WRONG** sh, subshell: 129 | subshell; then editor: 227, 2 asks | subshell; then editor: 227, 2 asks |
+| T26 hog of 127, editor of 100 (may: hog) | hog; then editor: 227, 2 asks | **WRONG** sh, hog, editor: 229 | hog; then editor: 227, 2 asks | hog; then editor: 227, 2 asks | hog; then editor: 227, 2 asks |
+| T27 hog of 500 gives its child 505 (may: hog, offer) | offer: 506 | offer: 506 | offer: 506 | offer: 506 | offer: 506 |
+| T28 typed hog 700, two children of 60 (may: hog, child) | hog: 702 | hog, 2 child: 823 | hog: 702 | hog, 2 child: 823 | hog, 2 child: 823 |
+| wrong of 27 | 7 | 6 | 5 | 1 | 0 |
+| innocent programs ended | 12 | 15 | 7 | 8 | 7 |

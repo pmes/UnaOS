@@ -1,0 +1,94 @@
+
+// advmem2, second read: the reader's cases through THEIR rules `a` to `d` above (append to a copy of victim.rs), read from cases-mine.txt.
+/// (e) the reader's named change: as (d), but the top of the branch that ends is spared when what hangs under it gives at least F and as
+/// much as the top holds itself.
+fn e(w: &World) -> Vec<usize> {
+    let ks = d(w);
+    let Some(&top) = ks.iter().min_by_key(|k| (w.unit[**k], w.ps[**k].pid)) else { return ks };
+    let u = w.unit[top];
+    if ks.len() < 2 { return ks }
+    let below: u64 = w.under(u).iter().filter(|x| **x != u).map(|x| w.whole[*x]).sum();
+    if below >= w.whole[u].max(F) { ks.into_iter().filter(|k| w.unit[*k] != u).collect() } else { ks }
+}
+fn play(lines: &[&str]) -> Vec<I> {
+    let mut ps: Vec<(String, I)> = vec![];
+    let mut dead = vec![];
+    for l in lines {
+        let t: Vec<&str> = l.split_whitespace().collect();
+        let who = |ps: &Vec<(String, I)>, n: &str| ps.iter().find(|p| p.0 == n).unwrap().1.clone();
+        if t.len() > 2 && t[1] == "=" {
+            let mb: u64 = t[4].parse().unwrap();
+            let name = t[0].trim_end_matches(|c: char| c.is_ascii_digit());
+            let i = if t[2] == "run" { let dad = (t[3] != "-").then(|| who(&ps, t[3])); run(name, dad.as_ref(), mb) } else { copy(name, &who(&ps, t[3]), mb) };
+            ps.push((t[0].into(), i));
+        } else if t[0] == "exit" {
+            let k = ps.iter().position(|p| p.0 == t[1]).unwrap();
+            let i = ps.remove(k).1; exits(&i); drop(i); others(); others();
+        } else if t[0] == "shared" {
+            let i = who(&ps, t[1]); let n: u64 = t[2].parse().unwrap();
+            let v = as_task(&i, || vm::mmap(&mut i.lp.lock(), 0, n * MB, 3, 0x21, u64::MAX, 0)) as u64;
+            (0..n * 256).for_each(|k| assert!(touch(&i, v + k * PAGE)));
+        } else if t[0] == "file" {
+            let i = who(&ps, t[1]); let n: u64 = t[2].parse().unwrap();
+            let f = map_file(&i, n * MB, 1);
+            (0..n * 256).for_each(|k| assert!(as_task(&i, || vm::fault(f + k * PAGE, 4))));
+        } else if t[0] == "passes" {
+            let dad = who(&ps, t[1]);
+            for _ in 0..t[2].parse::<u64>().unwrap() { let i = run("cc", Some(&dad), 1); exits(&i); proc::reap(i.pid); dead.push(i.pid); drop(i); others(); others() }
+        } else { panic!("{l}") }
+    }
+    ps.into_iter().map(|p| p.1).collect()
+}
+tests! {
+    my_table {
+        boot(4096);
+        let rules: [(&str, fn(&World) -> Vec<usize>); 5] = [("a", a), ("b", b), ("c", c), ("d", d), ("e", e)];
+        let (mut wrong, mut innocents, mut n) = ([0; 5], [0; 5], 0);
+        let text = std::fs::read_to_string(std::env::var("CASES").unwrap()).unwrap();
+        println!("\n| case | (a) | (b) | (c) | (d) | (e) |\n|---|---|---|---|---|---|");
+        for case in text.split("\ncase ").skip(1) {
+            let ls: Vec<&str> = case.lines().map(|l| l.trim()).filter(|l| !l.is_empty() && !l.starts_with('#')).collect();
+            let (name, may) = ls[0].rsplit_once('|').unwrap();
+            let may: Vec<&str> = may.trim().split(',').collect();
+            let mut row = format!("| {} (may: {}) |", name.trim(), may.join(", "));
+            n += 1;
+            for (r, (_, rule)) in rules.iter().enumerate() {
+                proc::reset_session();
+                *UNITS.lock().unwrap() = (vec![], vec![]);
+                let v = play(&ls[1..]);
+                let free = frames::free_bytes() + pages::idle_bytes();
+                let (mut back, mut asks, mut said, mut bad) = (0, 0, vec![], false);
+                while back < F && proc::snapshot().iter().any(|i| i.is_live()) {
+                    let w = look();
+                    let picked: Vec<I> = rule(&w).into_iter().map(|k| w.ps[k].clone()).filter(|i| i.is_live()).collect();
+                    assert!(!picked.is_empty());
+                    let guilty = |i: &I| may.contains(&memcard::name(i).to_string().as_str());
+                    let any = w.ps.iter().any(|i| i.is_live() && guilty(i));
+                    let mut names: Vec<(String, usize)> = vec![];
+                    for i in &picked {
+                        let m = memcard::name(i).to_string();
+                        bad |= any && !guilty(i);
+                        innocents[r] += !guilty(i) as u32;
+                        match names.iter_mut().find(|x| x.0 == m) { Some(x) => x.1 += 1, None => names.push((m, 1)) }
+                        i.end(None);
+                    }
+                    drop((w, picked));
+                    others(); others();
+                    back = (frames::free_bytes() + pages::idle_bytes()).saturating_sub(free);
+                    asks += 1;
+                    said.push(names.iter().map(|(n, k)| if *k > 1 { format!("{k} {n}") } else { n.clone() }).collect::<Vec<_>>().join(", "));
+                }
+                drop(v);
+                wrong[r] += bad as u32;
+                said.dedup();
+                row += &format!(" {}{}: {}{} |", if bad { "**WRONG** " } else { "" }, said.join("; then "), back / MB, if asks > 1 { format!(", {asks} asks") } else { String::new() });
+                for i in proc::snapshot() { i.end(None); i.reaped.store(true, SeqCst) }
+                others(); others();
+                assert_eq!(proc::snapshot().iter().count(), 0);
+            }
+            println!("{row}");
+        }
+        println!("| wrong of {n} | {} | {} | {} | {} | {} |", wrong[0], wrong[1], wrong[2], wrong[3], wrong[4]);
+        println!("| innocent programs ended | {} | {} | {} | {} | {} |", innocents[0], innocents[1], innocents[2], innocents[3], innocents[4]);
+    }
+}

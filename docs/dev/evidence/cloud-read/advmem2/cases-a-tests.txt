@@ -1,0 +1,98 @@
+# the reader's own four tests as cases: as they are written (the first program made is process 1, all others hang under it), then with a shell as process 1
+case a03 as written | hog
+hog = run - 300
+cargo = run hog 60
+small = run hog 8
+case a03 under a shell | hog
+sh = run - 2
+hog = run sh 300
+cargo = run sh 60
+small = run sh 8
+case a05 as written | family
+family0 = run - 300
+family1 = copy family0 0
+family2 = copy family0 0
+family3 = copy family0 0
+family4 = copy family0 0
+family5 = copy family0 0
+family6 = copy family0 0
+family7 = copy family0 0
+family8 = copy family0 0
+family9 = copy family0 0
+family10 = copy family0 0
+family11 = copy family0 0
+family12 = copy family0 0
+cargo = run family0 40
+small = run family0 4
+case a05 under a shell | family
+sh = run - 2
+family0 = run sh 300
+family1 = copy family0 0
+family2 = copy family0 0
+family3 = copy family0 0
+family4 = copy family0 0
+family5 = copy family0 0
+family6 = copy family0 0
+family7 = copy family0 0
+family8 = copy family0 0
+family9 = copy family0 0
+family10 = copy family0 0
+family11 = copy family0 0
+cargo = run sh 40
+small = run sh 4
+case a06 as written: cargo is process 1 | bomb
+cargo = run - 40
+bomb1 = run cargo 34
+bomb2 = run cargo 34
+bomb3 = run cargo 34
+bomb4 = run cargo 34
+bomb5 = run cargo 34
+bomb6 = run cargo 34
+bomb7 = run cargo 34
+bomb8 = run cargo 34
+bomb9 = run cargo 34
+bomb10 = run cargo 34
+bomb11 = run cargo 34
+bomb12 = run cargo 34
+case a06 the bombs and cargo typed in one shell | bomb
+sh = run - 2
+cargo = run sh 40
+bomb1 = run sh 34
+bomb2 = run sh 34
+bomb3 = run sh 34
+bomb4 = run sh 34
+bomb5 = run sh 34
+bomb6 = run sh 34
+bomb7 = run sh 34
+bomb8 = run sh 34
+bomb9 = run sh 34
+bomb10 = run sh 34
+bomb11 = run sh 34
+bomb12 = run sh 34
+case a06 the bombs from one program | bomb
+sh = run - 2
+cargo = run sh 40
+bomb0 = run sh 1
+bomb1 = run bomb0 34
+bomb2 = run bomb0 34
+bomb3 = run bomb0 34
+bomb4 = run bomb0 34
+bomb5 = run bomb0 34
+bomb6 = run bomb0 34
+bomb7 = run bomb0 34
+bomb8 = run bomb0 34
+bomb9 = run bomb0 34
+bomb10 = run bomb0 34
+bomb11 = run bomb0 34
+bomb12 = run bomb0 34
+case a11 as written | mapper
+mapper = run - 1
+file mapper 300
+cargo = run mapper 200
+small = run mapper 8
+case a11 under a shell | mapper
+sh = run - 2
+mapper = run sh 1
+file mapper 300
+cargo = run sh 200
+small = run sh 8
