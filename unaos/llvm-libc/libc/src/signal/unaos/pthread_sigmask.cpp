@@ -1,0 +1,22 @@
+//===-- UnaOS implementation of pthread_sigmask ---------------------------===//
+//
+// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+// See https://llvm.org/LICENSE.txt for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+
+#include "src/signal/pthread_sigmask.h"
+#include "hdr/errno_macros.h"
+#include "src/__support/common.h"
+#include "src/__support/macros/config.h"
+
+namespace LIBC_NAMESPACE_DECL {
+
+LLVM_LIBC_FUNCTION(int, pthread_sigmask,
+                   (int, const sigset_t *__restrict, sigset_t *__restrict)) {
+  // There are no signals.
+  return ENOSYS;
+}
+
+} // namespace LIBC_NAMESPACE_DECL

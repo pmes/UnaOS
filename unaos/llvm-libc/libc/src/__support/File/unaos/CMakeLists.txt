@@ -1,0 +1,44 @@
+add_object_library(
+  file
+  SRCS
+    file.cpp
+  HDRS
+    file.h
+  DEPENDS
+    libc.hdr.errno_macros
+    libc.hdr.fcntl_macros
+    libc.hdr.stdio_macros
+    libc.hdr.types.off_t
+    libc.include.sys_syscall
+    libc.src.__support.CPP.new
+    libc.src.__support.File.file
+    libc.src.__support.OSUtil.osutil
+    libc.src.__support.OSUtil.unaos.syscall_wrappers.close
+    libc.src.__support.OSUtil.unaos.syscall_wrappers.lseek
+    libc.src.__support.OSUtil.unaos.syscall_wrappers.open
+    libc.src.__support.OSUtil.unaos.syscall_wrappers.read
+    libc.src.__support.OSUtil.unaos.syscall_wrappers.stat
+    libc.src.__support.OSUtil.unaos.syscall_wrappers.write
+    libc.src.__support.alloc_checker
+    libc.src.__support.error_or
+)
+
+add_object_library(
+  unaos_dir
+  SRCS
+    dir.cpp
+  DEPENDS
+    libc.hdr.errno_macros
+    libc.hdr.fcntl_macros
+    libc.hdr.types.struct_dirent
+    libc.include.sys_syscall
+    libc.src.__support.CPP.span
+    libc.src.__support.File.dir
+    libc.src.__support.OSUtil.osutil
+    libc.src.__support.OSUtil.unaos.syscall_wrappers.close
+    libc.src.__support.OSUtil.unaos.syscall_wrappers.open
+    libc.src.__support.OSUtil.unaos.syscall_wrappers.stat
+    libc.src.__support.error_or
+    libc.src.__support.macros.config
+    libc.src.string.memory_utils.inline_memcpy
+)

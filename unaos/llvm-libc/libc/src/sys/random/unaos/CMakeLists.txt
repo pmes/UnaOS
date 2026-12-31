@@ -1,0 +1,12 @@
+add_entrypoint_object(
+  getrandom
+  SRCS
+    getrandom.cpp
+  HDRS
+    ../getrandom.h
+  DEPENDS
+    libc.src.__support.OSUtil.unaos.syscall_wrappers.getrandom
+    libc.src.__support.common
+    libc.src.__support.macros.config
+    libc.src.errno.errno
+)

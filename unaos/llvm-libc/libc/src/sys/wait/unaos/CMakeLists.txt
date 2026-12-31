@@ -1,0 +1,53 @@
+add_header_library(
+  wait_utils
+  HDRS
+    wait_utils.h
+  DEPENDS
+    libc.hdr.errno_macros
+    libc.hdr.signal_macros
+    libc.include.sys_wait
+    libc.hdr.types.pid_t
+    libc.include.sys_syscall
+    libc.src.__support.OSUtil.osutil
+    libc.src.__support.error_or
+)
+
+add_entrypoint_object(
+  wait
+  SRCS
+    wait.cpp
+  HDRS
+    ../wait.h
+  DEPENDS
+    libc.src.__support.common
+    libc.src.__support.macros.config
+    libc.src.errno.errno
+    libc.src.sys.wait.unaos.wait_utils
+)
+
+add_entrypoint_object(
+  wait4
+  SRCS
+    wait4.cpp
+  HDRS
+    ../wait4.h
+  DEPENDS
+    libc.include.sys_wait
+    libc.src.__support.common
+    libc.src.__support.macros.config
+    libc.src.errno.errno
+    libc.src.sys.wait.unaos.wait_utils
+)
+
+add_entrypoint_object(
+  waitpid
+  SRCS
+    waitpid.cpp
+  HDRS
+    ../waitpid.h
+  DEPENDS
+    libc.src.__support.common
+    libc.src.__support.macros.config
+    libc.src.errno.errno
+    libc.src.sys.wait.unaos.wait_utils
+)

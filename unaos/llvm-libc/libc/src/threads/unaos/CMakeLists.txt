@@ -1,0 +1,89 @@
+add_entrypoint_object(
+  cnd_broadcast
+  SRCS
+    ../linux/cnd_broadcast.cpp
+  HDRS
+    ../cnd_broadcast.h
+  DEPENDS
+    libc.include.threads
+    libc.src.__support.CPP.new
+    libc.src.__support.macros.null_check
+    libc.src.__support.threads.CndVar
+    libc.src.__support.threads.mutex
+    libc.src.__support.time.abs_timeout
+)
+
+add_entrypoint_object(
+  cnd_destroy
+  SRCS
+    ../linux/cnd_destroy.cpp
+  HDRS
+    ../cnd_destroy.h
+  DEPENDS
+    libc.include.threads
+    libc.src.__support.CPP.new
+    libc.src.__support.macros.null_check
+    libc.src.__support.threads.CndVar
+    libc.src.__support.threads.mutex
+    libc.src.__support.time.abs_timeout
+)
+
+add_entrypoint_object(
+  cnd_init
+  SRCS
+    ../linux/cnd_init.cpp
+  HDRS
+    ../cnd_init.h
+  DEPENDS
+    libc.include.threads
+    libc.src.__support.CPP.new
+    libc.src.__support.macros.null_check
+    libc.src.__support.threads.CndVar
+    libc.src.__support.threads.mutex
+    libc.src.__support.time.abs_timeout
+)
+
+add_entrypoint_object(
+  cnd_signal
+  SRCS
+    ../linux/cnd_signal.cpp
+  HDRS
+    ../cnd_signal.h
+  DEPENDS
+    libc.include.threads
+    libc.src.__support.CPP.new
+    libc.src.__support.macros.null_check
+    libc.src.__support.threads.CndVar
+    libc.src.__support.threads.mutex
+    libc.src.__support.time.abs_timeout
+)
+
+add_entrypoint_object(
+  cnd_timedwait
+  SRCS
+    ../linux/cnd_timedwait.cpp
+  HDRS
+    ../cnd_timedwait.h
+  DEPENDS
+    libc.include.threads
+    libc.src.__support.CPP.new
+    libc.src.__support.macros.null_check
+    libc.src.__support.threads.CndVar
+    libc.src.__support.threads.mutex
+    libc.src.__support.time.abs_timeout
+)
+
+add_entrypoint_object(
+  cnd_wait
+  SRCS
+    ../linux/cnd_wait.cpp
+  HDRS
+    ../cnd_wait.h
+  DEPENDS
+    libc.include.threads
+    libc.src.__support.CPP.new
+    libc.src.__support.macros.null_check
+    libc.src.__support.threads.CndVar
+    libc.src.__support.threads.mutex
+    libc.src.__support.time.abs_timeout
+)

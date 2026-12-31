@@ -1,0 +1,44 @@
+add_entrypoint_object(
+  creat
+  SRCS
+    creat.cpp
+  HDRS
+    ../creat.h
+  DEPENDS
+    libc.hdr.fcntl_macros
+    libc.src.__support.OSUtil.unaos.syscall_wrappers.open
+    libc.src.__support.common
+    libc.src.__support.macros.config
+    libc.src.errno.errno
+)
+
+add_entrypoint_object(
+  fcntl
+  SRCS
+    fcntl.cpp
+  HDRS
+    ../fcntl.h
+  DEPENDS
+    libc.hdr.errno_macros
+    libc.hdr.fcntl_macros
+    libc.src.__support.OSUtil.unaos.syscall_wrappers.close
+    libc.src.__support.OSUtil.unaos.syscall_wrappers.dup
+    libc.src.__support.OSUtil.unaos.syscall_wrappers.stat
+    libc.src.__support.common
+    libc.src.__support.error_or
+    libc.src.__support.macros.config
+    libc.src.errno.errno
+)
+
+add_entrypoint_object(
+  open
+  SRCS
+    open.cpp
+  HDRS
+    ../open.h
+  DEPENDS
+    libc.src.__support.OSUtil.unaos.syscall_wrappers.open
+    libc.src.__support.common
+    libc.src.__support.macros.config
+    libc.src.errno.errno
+)

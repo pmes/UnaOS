@@ -1,0 +1,23 @@
+add_entrypoint_object(
+  posix_spawn
+  SRCS
+    posix_spawn.cpp
+  HDRS
+    ../posix_spawn.h
+  DEPENDS
+    libc.hdr.errno_macros
+    libc.hdr.limits_macros
+    libc.hdr.stdint_proxy
+    libc.include.spawn
+    libc.include.sys_syscall
+    libc.src.__support.CPP.new
+    libc.src.__support.CPP.string_view
+    libc.src.__support.OSUtil.osutil
+    libc.src.__support.OSUtil.unaos.syscall_wrappers.close
+    libc.src.__support.OSUtil.unaos.syscall_wrappers.getcwd
+    libc.src.__support.OSUtil.unaos.syscall_wrappers.open
+    libc.src.__support.alloc_checker
+    libc.src.__support.common
+    libc.src.__support.macros.config
+    libc.src.spawn.file_actions
+)

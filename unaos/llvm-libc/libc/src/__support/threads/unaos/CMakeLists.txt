@@ -1,0 +1,81 @@
+if(NOT TARGET libc.src.__support.OSUtil.osutil)
+  return()
+endif()
+
+add_header_library(
+  futex_utils
+  HDRS
+    futex_utils.h
+  DEPENDS
+    libc.hdr.errno_macros
+    libc.hdr.stdint_proxy
+    libc.include.sys_syscall
+    libc.src.__support.OSUtil.osutil
+    libc.src.__support.CPP.atomic
+    libc.src.__support.CPP.limits
+    libc.src.__support.CPP.optional
+    libc.src.__support.time.abs_timeout
+    libc.src.__support.time.clock_gettime
+    libc.src.__support.time.units
+)
+
+add_object_library(
+  tls
+  SRCS
+    tls.cpp
+  HDRS
+    tls.h
+  DEPENDS
+    libc.hdr.elf_proxy
+    libc.hdr.link_macros
+    libc.hdr.stdint_proxy
+    libc.hdr.types.size_t
+    libc.src.__support.common
+    libc.src.__support.macros.config
+    libc.src.string.memory_utils.inline_memcpy
+)
+
+add_object_library(
+  thread
+  SRCS
+    thread.cpp
+  DEPENDS
+    .futex_utils
+    .tls
+    libc.hdr.errno_macros
+    libc.hdr.stdint_proxy
+    libc.hdr.sys_mman_macros
+    libc.include.sys_syscall
+    libc.src.__support.CPP.atomic
+    libc.src.__support.CPP.new
+    libc.src.__support.CPP.string_view
+    libc.src.__support.CPP.stringstream
+    libc.src.__support.OSUtil.osutil
+    libc.src.__support.OSUtil.unaos.syscall_wrappers.mmap
+    libc.src.__support.OSUtil.unaos.syscall_wrappers.mprotect
+    libc.src.__support.OSUtil.unaos.syscall_wrappers.munmap
+    libc.src.__support.common
+    libc.src.__support.error_or
+    libc.src.__support.threads.thread_common
+)
+
+add_header_library(
+  callonce
+  HDRS
+    ../callonce.h
+    ../linux/callonce.h
+  DEPENDS
+    .futex_utils
+    libc.src.__support.macros.optimization
+)
+
+add_object_library(
+  barrier
+  HDRS
+    ../linux/barrier.h
+  SRCS
+    ../linux/barrier.cpp
+  DEPENDS
+    libc.src.__support.threads.CndVar
+    libc.src.__support.threads.mutex
+)

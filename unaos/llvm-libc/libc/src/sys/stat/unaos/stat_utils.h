@@ -1,0 +1,59 @@
+//===-- Conversion between the UnaOS and the POSIX stat ---------*- C++ -*-===//
+//
+// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+// See https://llvm.org/LICENSE.txt for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+
+#ifndef LLVM_LIBC_SRC_SYS_STAT_UNAOS_STAT_UTILS_H
+#define LLVM_LIBC_SRC_SYS_STAT_UNAOS_STAT_UTILS_H
+
+#include "hdr/sys_stat_macros.h"
+#include "hdr/types/struct_stat.h"
+#include "src/__support/common.h"
+#include "src/__support/macros/config.h"
+
+#include <sys/syscall.h> // For unaos_stat.
+
+namespace LIBC_NAMESPACE_DECL {
+
+LIBC_INLINE void from_unaos_stat(const unaos_stat &from, struct stat *to) {
+  // Files have no permission bits and no owner. What the program may do with a
+  // file shows when it does it.
+  constexpr mode_t EVERYTHING = S_IRWXU | S_IRWXG | S_IRWXO;
+
+  *to = {};
+  switch (from.kind) {
+  case UNAOS_KIND_FOLDER:
+    to->st_mode = S_IFDIR | EVERYTHING;
+    break;
+  case UNAOS_KIND_PIPE:
+    to->st_mode = S_IFIFO | EVERYTHING;
+    break;
+  case UNAOS_KIND_CONSOLE:
+  case UNAOS_KIND_NULL:
+    to->st_mode = S_IFCHR | EVERYTHING;
+    break;
+  default:
+    to->st_mode = S_IFREG | EVERYTHING;
+    break;
+  }
+  to->st_dev = static_cast<dev_t>(from.volume);
+  to->st_ino = static_cast<ino_t>(from.id);
+  to->st_nlink = 1;
+  to->st_size = static_cast<off_t>(from.size);
+  to->st_blksize = 4096;
+  to->st_blocks = static_cast<blkcnt_t>((from.size + 511) / 512);
+  // A time which the volume does not keep is 0.
+  to->st_atim.tv_sec = static_cast<time_t>(from.accessed);
+  to->st_atim.tv_nsec = from.accessed_ns;
+  to->st_mtim.tv_sec = static_cast<time_t>(from.modified);
+  to->st_mtim.tv_nsec = from.modified_ns;
+  // The kernel does not tell when the other data of a file were changed.
+  to->st_ctim = to->st_mtim;
+}
+
+} // namespace LIBC_NAMESPACE_DECL
+
+#endif // LLVM_LIBC_SRC_SYS_STAT_UNAOS_STAT_UTILS_H

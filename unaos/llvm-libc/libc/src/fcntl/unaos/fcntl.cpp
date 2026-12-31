@@ -1,0 +1,87 @@
+//===-- UnaOS implementation of fcntl -------------------------------------===//
+//
+// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+// See https://llvm.org/LICENSE.txt for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+
+#include "src/fcntl/fcntl.h"
+#include "hdr/errno_macros.h"
+#include "hdr/fcntl_macros.h"
+#include "src/__support/OSUtil/unaos/syscall_wrappers/close.h"
+#include "src/__support/OSUtil/unaos/syscall_wrappers/dup.h"
+#include "src/__support/OSUtil/unaos/syscall_wrappers/stat.h"
+#include "src/__support/common.h"
+#include "src/__support/error_or.h"
+#include "src/__support/libc_errno.h"
+#include "src/__support/macros/config.h"
+
+#include <stdarg.h>
+
+namespace LIBC_NAMESPACE_DECL {
+
+// Return a copy of |fd| which is not less than |min|. The kernel gives the
+// lowest free number, so take numbers until one is high enough.
+static ErrorOr<int> dup_from(int fd, int min) {
+  if (min < 0)
+    return Error(EINVAL);
+  ErrorOr<int> copy = unaos_syscalls::dup(fd);
+  if (!copy || copy.value() >= min)
+    return copy;
+  ErrorOr<int> result = dup_from(fd, min);
+  unaos_syscalls::close(copy.value());
+  return result;
+}
+
+LLVM_LIBC_FUNCTION(int, fcntl, (int fd, int cmd, ...)) {
+  va_list varargs;
+  va_start(varargs, cmd);
+  const int arg = va_arg(varargs, int);
+  va_end(varargs);
+
+  switch (cmd) {
+  case F_DUPFD:
+  case F_DUPFD_CLOEXEC: {
+    auto result = dup_from(fd, arg);
+    if (!result) {
+      libc_errno = result.error();
+      return -1;
+    }
+    return result.value();
+  }
+  case F_GETFD:
+  case F_SETFD: {
+    unaos_stat buf;
+    auto result = unaos_syscalls::fstat(fd, &buf);
+    if (!result) {
+      libc_errno = result.error();
+      return -1;
+    }
+    // A started program gets only its standard streams, so FD_CLOEXEC is always
+    // set, and cannot be cleared.
+    if (cmd == F_GETFD)
+      return FD_CLOEXEC;
+    if (arg & FD_CLOEXEC)
+      return 0;
+    libc_errno = ENOTSUP;
+    return -1;
+  }
+  case F_GETLK:
+  case F_SETLK:
+  case F_SETLKW:
+    // The kernel has no file locks.
+    libc_errno = ENOLCK;
+    return -1;
+  case F_GETFL:
+  case F_SETFL:
+    // The kernel does not tell or change how a file was opened.
+    libc_errno = ENOSYS;
+    return -1;
+  default:
+    libc_errno = EINVAL;
+    return -1;
+  }
+}
+
+} // namespace LIBC_NAMESPACE_DECL

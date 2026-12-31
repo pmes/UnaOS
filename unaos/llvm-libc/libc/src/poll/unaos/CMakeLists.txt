@@ -1,0 +1,17 @@
+add_entrypoint_object(
+  poll
+  SRCS
+    poll.cpp
+  HDRS
+    ../poll.h
+  DEPENDS
+    libc.hdr.errno_macros
+    libc.include.poll
+    libc.include.sys_syscall
+    libc.src.__support.CPP.new
+    libc.src.__support.OSUtil.osutil
+    libc.src.__support.alloc_checker
+    libc.src.__support.common
+    libc.src.__support.macros.config
+    libc.src.errno.errno
+)
