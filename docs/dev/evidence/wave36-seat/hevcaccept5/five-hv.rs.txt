@@ -1,0 +1,132 @@
+//! hevcaccept4's HEVC films and extras, unchanged, and more of them.
+#[path = "../../../n5/unaos/libs/media/hevc_core/tests/common/mod.rs"]
+#[allow(dead_code, unused_imports)]
+mod common;
+use common::*;
+pub type Au = Vec<Vec<u8>>;
+pub fn ty(u: &[u8]) -> u8 { u.first().map_or(99, |b| b >> 1 & 63) }
+pub fn vcl(u: &[u8]) -> bool { ty(u) < 32 }
+pub fn units(b: &[u8]) -> Vec<Vec<u8>> { hevc_core::nal::annexb_units(b).into_iter().map(|u| u.to_vec()).collect() }
+pub fn sei() -> Au { units(&nal(39, &[1, 0, 0x80])) }
+// ---- films by the crate's own kit, every picture unlike every other ----
+pub fn sets(reorder: u32, dep: bool) -> Au {
+    let cfg = SpsCfg { width: 32, height: 32, log2_ctb: 4, log2_max_tb: 4, pcm: Some((8, 8, 3, 4, true)), ..Default::default() };
+    units(&[vps(false), nal(33, &sps_rbsp_ext(&cfg, &InterSps { max_dec_pic_buffering_minus1: 4, max_num_reorder_pics: reorder, ..Default::default() })), nal(34, &pps_rbsp_ext(&PpsCfg { init_qp: 26, deblocking_disabled: true, ..Default::default() }, &PpsInter { dependent_slices: dep, ..Default::default() }))].concat())
+}
+pub fn intra(ty: u8, poc: u32, v: usize, neg: Vec<(i32, bool)>) -> Au {
+    let c = SliceCfg { nal_type: ty, slice_type: 2, poc_lsb: poc, neg, deblocking_disabled: true, ..Default::default() };
+    let mut e = CabacEnc::new(slice_header(&c), 0, 26);
+    for k in 0..4 {
+        e.split_cu(0, false);
+        let y: Vec<u16> = (0..256).map(|i| ((v * 37 + (i % 16 + k % 2 * 16) * 5 + (i / 16 + k / 2 * 16) * 3) % 256) as u16).collect();
+        e.pcm_samples_fmt(4, 8, 8, &y, &[90; 64], &[90; 64], (2, 2));
+        if k < 3 { e.terminate(0); }
+    }
+    units(&nal(ty, &e.finish().out))
+}
+pub fn p(ty: u8, poc: u32, neg: i32, mv: [i32; 2]) -> Au { units(&picture(&SliceCfg { nal_type: ty, ..p_slice(poc, vec![(neg, true)]) }, |e| amvp_then_merge(e, mv))) }
+/// `pos`: the picture after it that it needs, and one it only keeps.
+pub fn b(ty: u8, poc: u32, neg: i32, pos: &[i32]) -> Au { units(&picture(&SliceCfg { nal_type: ty, slice_type: 0, pos: pos.iter().enumerate().map(|(k, &d)| (d, k == 0)).collect(), ..p_slice(poc, vec![(neg, true)]) }, |e| bi_body(e, 1, [8, 4], [-8, 4]))) }
+pub fn with(mut s: Au, a: Au) -> Au { s.extend(a); s }
+pub fn films() -> Vec<(&'static str, Vec<Au>)> {
+    let mv = |k: usize| [(k as i32 % 5) * 4 - 8, (k as i32 % 3) * 8 - 4];
+    let chain = |n: usize, gop: usize| (0..n).map(|k| if k % gop == 0 { intra(19, 0, k + 1, vec![]) } else { p(1, (k % gop) as u32, -1, mv(k)) }).collect::<Vec<_>>();
+    let head = |mut f: Vec<Au>, s: Au| { f[0] = with(s, f[0].clone()); f };
+    let pyramid = |ty: u8, lead: (u8, u8)| (0..4usize).flat_map(|g| {
+        let at = if ty == 21 { g as u32 * 8 } else { 0 };
+        let mut v = vec![if g == 0 || ty != 21 { intra(if g == 0 { 19 } else { ty }, at, g * 3 + 1, vec![]) } else { intra(21, at, g * 3 + 1, vec![(-4, false)]) }];
+        if g > 0 && ty == 21 { v.push(b(lead.0, at - 2, -2, &[2])); v.push(b(lead.1, at - 3, -1, &[1, 3])); v.push(b(lead.1, at - 1, -1, &[1])); }
+        v.push(p(1, at + 4, -4, mv(g + 1)));
+        v.push(b(1, at + 2, -2, &[2]));
+        v.push(b(0, at + 1, -1, &[1, 3]));
+        v.push(b(0, at + 3, -1, &[1]));
+        v
+    }).collect::<Vec<_>>();
+    let half = |n: usize, dep: Option<bool>| (0..n).map(|k| if k % 6 == 0 { intra(19, 0, k + 1, vec![]) } else { let c = p_slice((k % 6) as u32, vec![(-1, true)]); units(&two_segments(&c, &c, dep, mv(k))) }).collect::<Vec<_>>();
+    let gdr = (0..24usize).map(|k| p(1, k as u32 + 1, -1, mv(k))).collect::<Vec<_>>();
+    vec![
+        ("IDR and trailing, groups of 8", head(chain(24, 8), sets(0, false))),
+        ("IDR and one trailing, groups of 2", head(chain(12, 2), sets(0, false))),
+        ("IDR pictures only", head(chain(8, 1), sets(0, false))),
+        ("one IDR and nothing else", head(chain(1, 1), sets(0, false))),
+        ("one IDR and 39 trailing", head(chain(40, 40), sets(0, false))),
+        ("IDR, B pictures in a pyramid", head(pyramid(19, (0, 0)), sets(2, false))),
+        ("CRA with RASL pictures", head(pyramid(21, (9, 8)), sets(2, false))),
+        ("BLA pictures and trailing, a pyramid", head(pyramid(16, (0, 0)), sets(2, false))),
+        ("two slices a picture", head(half(18, None), sets(0, false))),
+        ("two slices a picture, the second dependent", head(half(18, Some(true)), sets(0, true))),
+        ("IDR and one trailing, the sets before every IDR", chain(12, 2).into_iter().enumerate().map(|(k, a)| if k % 2 == 0 { with(sets(0, false), a) } else { a }).collect()),
+        ("groups of 6, the sets before every IDR", chain(18, 6).into_iter().enumerate().map(|(k, a)| if k % 6 == 0 { with(sets(0, false), a) } else { a }).collect()),
+        ("each needs the picture three before it", head((0..24usize).map(|k| match k % 12 { 0 => intra(19, 0, k + 1, vec![]), g => { let g = g as i32; let set: Vec<(i32, bool)> = (1..=g.min(3)).map(|d| (-d, d == g.min(3))).collect(); units(&picture(&p_slice(g as u32, set), |e| amvp_then_merge(e, mv(k)))) } }).collect(), sets(0, false))),
+        ("groups of 4 that keep their IDR to the end", head((0..16usize).map(|k| match k % 4 { 0 => intra(19, 0, k + 1, vec![]), 1 => p(1, 1, -1, mv(k)), g => { let g = g as i32; units(&picture(&p_slice(g as u32, vec![(-1, true), (-g, false)]), |e| amvp_then_merge(e, mv(k)))) } }).collect(), sets(0, false))),
+        ("no entry picture at all: a film cut from a gradual refresh", head(gdr, sets(0, false))),
+    ]
+}
+
+pub fn extras(film: &[Au]) -> Vec<(String, Au)> {
+    let of = |t: std::ops::RangeInclusive<u8>| -> Au { film.iter().flatten().filter(|u| t.contains(&ty(u))).take(3).cloned().collect() };
+    let one = |t: u8, body: &[u8]| -> Au { units(&nal(t, body)) };
+    let slice = film.iter().flatten().find(|u| vcl(u)).cloned().unwrap_or_default();
+    let other = |mut u: Vec<u8>, l: u8| { if u.len() < 2 { return u } u[1] = u[1] & 7 | l << 3; u };
+    let mut v = vec![
+        ("the parameter sets again".to_string(), of(32..=34)), ("only a VPS".into(), of(32..=32)), ("only an SPS".into(), of(33..=33)), ("only a PPS".into(), of(34..=34)),
+        ("a prefix SEI".into(), one(39, &[1, 0, 0x80])), ("a suffix SEI".into(), one(40, &[132, 1, 0, 0x80])), ("a delimiter".into(), one(35, &[0x50])), ("filler".into(), one(38, &[0xff, 0xff, 0x80])),
+        ("an end of sequence".into(), one(36, &[])), ("an end of bitstream".into(), one(37, &[])), ("nothing: an empty sample".into(), vec![]),
+        ("delimiter, sets, SEI".into(), [one(35, &[0x50]), of(32..=34), one(39, &[1, 0, 0x80])].concat()),
+        ("a slice of layer 1".into(), vec![other(slice.clone(), 1)]), ("sets of layer 1".into(), of(32..=34).into_iter().map(|u| other(u, 1)).collect()),
+    ];
+    for t in [10u8, 11, 22, 24, 31, 41, 44, 47, 48, 55, 56, 62, 63] { v.push((format!("a unit of type {t}"), one(t, &[0x55, 0x80]))); }
+    v
+}
+
+
+fn pr(ty: u8, poc: u32, set: &[(i32, bool)], mv: [i32; 2]) -> Au { units(&picture(&SliceCfg { nal_type: ty, ..p_slice(poc, set.to_vec()) }, |e| amvp_then_merge(e, mv))) }
+/// Groups of one before a CRA picture whose leading one takes the picture between; I pictures that are no entry ones; the last keep what is behind them.
+pub fn more() -> Vec<(&'static str, Vec<Au>)> {
+    let mv = |k: usize| [(k as i32 % 5) * 4 - 8, (k as i32 % 3) * 8 - 4];
+    let head = |mut f: Vec<Au>, s: Au| { f[0] = with(s, f[0].clone()); f };
+    let ones = (0..3usize).flat_map(|g| vec![intra(19, 0, g * 5 + 1, vec![]), intra(19, 0, g * 5 + 2, vec![]), intra(21, 4, g * 5 + 3, vec![(-4, false)]), b(8, 2, -2, &[2]), p(1, 5, -1, mv(g))]).collect();
+    let is = (0..20usize).map(|k| if k == 0 { intra(19, 0, 1, vec![]) } else if k % 5 == 0 { intra(1, k as u32, k + 1, vec![(-1, false)]) } else { p(1, k as u32, -1, mv(k)) }).collect();
+    let cras = (0..20usize).map(|k| if k == 0 { intra(19, 0, 1, vec![]) } else if k % 5 == 0 { intra(21, k as u32, k + 1, vec![(-1, false)]) } else { p(1, k as u32, -1, mv(k)) }).collect();
+    let alone = (0..16usize).map(|k| if k % 4 == 0 { intra(19, 0, k + 1, vec![]) } else { p(0, (k % 4) as u32, -((k % 4) as i32), mv(k)) }).collect();
+    vec![
+        ("groups of one, and a CRA with a leading picture", head(ones, sets(1, false))),
+        ("I pictures that are no entry ones, P", head(is, sets(0, false))),
+        ("CRA pictures without leading ones, P", head(cras, sets(0, false))),
+        ("groups that keep their IDR alone", head(alone, sets(0, false))),
+    ]
+}
+/// A film of groups thrown by dice.
+pub fn thrown(r: &mut dyn FnMut(usize) -> usize) -> Vec<Au> {
+    let (mut f, mut held, mut poc) = (Vec::<Au>::new(), Vec::<i32>::new(), 0i32);
+    for g in 0..3 + r(3) {
+        let v = f.len() + 1;
+        let s = r(4) == 0;
+        let keep = |poc: i32, held: &Vec<i32>| -> Vec<(i32, bool)> { held.iter().rev().take(3).map(|h| (h - poc, false)).collect() };
+        let a = match if g == 0 { 0 } else { r(6) } {
+            0..=2 => { poc = 0; held.clear(); intra([19, 20][r(2)], 0, v, vec![]) }
+            3 => { poc += 1; let k = keep(poc, &held); held.clear(); intra(16 + r(3) as u8, poc as u32, v, k) }
+            4 => { poc += 1; let k = keep(poc, &held); intra(21, poc as u32, v, k) }
+            _ => { poc += 1; let k = keep(poc, &held); intra(1, poc as u32, v, k) }
+        };
+        held.push(poc);
+        f.push(if s && g > 0 { with(sets(0, false), a) } else { a });
+        for _ in 0..r(4) {
+            poc += 1;
+            let v = f.len() + 1;
+            let mut set: Vec<(i32, bool)> = held.iter().rev().take(3).map(|h| (h - poc, false)).collect();
+            let u = r(set.len()); set[u].1 = true;
+            let set_len = r(set.len() - u) + u + 1; set.truncate(set_len);
+            let refd = r(3) > 0;
+            f.push(pr(refd as u8, poc as u32, &set, mv2(v)));
+            held.retain(|h| set.iter().any(|x| x.0 + poc == *h));
+            if refd { held.push(poc); }
+        }
+    }
+    let first = f[0].clone(); f[0] = with(sets(0, false), first);
+    f
+}
+fn mv2(k: usize) -> [i32; 2] { [(k as i32 % 7) * 4 - 12, (k as i32 % 5) * 4 - 8] }
+pub fn kind(a: &Au) -> char {
+    match a.iter().find(|u| vcl(u)) { None => '-', Some(u) => match ty(u) { 19 | 20 => 'R', 16..=18 => 'B', 21 => 'C', _ if u.len() > 1000 => 'I', _ => 'p' } }
+}

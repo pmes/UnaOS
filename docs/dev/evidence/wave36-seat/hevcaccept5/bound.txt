@@ -1,0 +1,242 @@
+-- a refresh of 3 numbers, 1 pictures each: 24 samples, 6d0a670f3 shows 24
+a refresh of 3 numbers, 1 pictures each: whole: 40b0fd397: right 24, wrong 0, counted 0, lead-in 0, plays to its end
+a refresh of 3 numbers, 1 pictures each: whole: f4fc79fb1: right 24, wrong 0, counted 0, lead-in 0, plays to its end
+a refresh of 3 numbers, 1 pictures each: the film begins at the second point: 40b0fd397: right 0, wrong 0, counted 0, lead-in 0, ENDS at sample 8 of 24: Some((8, "h264: invalid (stream starts with a predicted picture)"))
+a refresh of 3 numbers, 1 pictures each: the film begins at the second point: f4fc79fb1: right 13, wrong 0, counted 0, lead-in 3, plays to its end
+a refresh of 3 numbers, 1 pictures each: a seek to the second point: 40b0fd397: right 13, wrong 3, counted 0, lead-in 0, plays to its end
+a refresh of 3 numbers, 1 pictures each: a seek to the second point: f4fc79fb1: right 13, wrong 0, counted 0, lead-in 3, plays to its end
+a refresh of 3 numbers, 1 pictures each: zeros for the last reference before the second point: 40b0fd397: right 20, wrong 3, counted 0, lead-in 0, plays to its end
+a refresh of 3 numbers, 1 pictures each: zeros for the last reference before the second point: f4fc79fb1: right 20, wrong 0, counted 4, lead-in 0, plays to its end
+a refresh of 3 numbers, 1 pictures each: the last reference before the second point not in the file: 40b0fd397: right 20, wrong 3, counted 0, lead-in 0, plays to its end
+a refresh of 3 numbers, 1 pictures each: the last reference before the second point not in the file: f4fc79fb1: right 20, wrong 0, counted 3, lead-in 0, plays to its end
+a refresh of 3 numbers, 1 pictures each: the last reference before the second point of size 0: 40b0fd397: right 20, wrong 3, counted 0, lead-in 0, plays to its end
+a refresh of 3 numbers, 1 pictures each: the last reference before the second point of size 0: f4fc79fb1: right 20, wrong 0, counted 3, lead-in 0, plays to its end
+-- a refresh of 14 numbers, 1 pictures each: 48 samples, 6d0a670f3 shows 48
+a refresh of 14 numbers, 1 pictures each: whole: 40b0fd397: right 48, wrong 0, counted 0, lead-in 0, plays to its end
+a refresh of 14 numbers, 1 pictures each: whole: f4fc79fb1: right 48, wrong 0, counted 0, lead-in 0, plays to its end
+a refresh of 14 numbers, 1 pictures each: the film begins at the second point: 40b0fd397: right 0, wrong 0, counted 0, lead-in 0, ENDS at sample 16 of 48: Some((16, "h264: invalid (stream starts with a predicted picture)"))
+a refresh of 14 numbers, 1 pictures each: the film begins at the second point: f4fc79fb1: right 18, wrong 0, counted 0, lead-in 14, plays to its end
+a refresh of 14 numbers, 1 pictures each: a seek to the second point: 40b0fd397: right 20, wrong 12, counted 0, lead-in 0, plays to its end
+a refresh of 14 numbers, 1 pictures each: a seek to the second point: f4fc79fb1: right 18, wrong 0, counted 0, lead-in 14, plays to its end
+a refresh of 14 numbers, 1 pictures each: zeros for the last reference before the second point: 40b0fd397: right 35, wrong 12, counted 0, lead-in 0, plays to its end
+a refresh of 14 numbers, 1 pictures each: zeros for the last reference before the second point: f4fc79fb1: right 33, wrong 0, counted 15, lead-in 0, plays to its end
+a refresh of 14 numbers, 1 pictures each: the last reference before the second point not in the file: 40b0fd397: right 35, wrong 12, counted 0, lead-in 0, plays to its end
+a refresh of 14 numbers, 1 pictures each: the last reference before the second point not in the file: f4fc79fb1: right 33, wrong 0, counted 14, lead-in 0, plays to its end
+a refresh of 14 numbers, 1 pictures each: the last reference before the second point of size 0: 40b0fd397: right 35, wrong 12, counted 0, lead-in 0, plays to its end
+a refresh of 14 numbers, 1 pictures each: the last reference before the second point of size 0: f4fc79fb1: right 33, wrong 0, counted 14, lead-in 0, plays to its end
+-- a refresh of 14 numbers, 4 pictures each: 192 samples, 6d0a670f3 shows 192
+a refresh of 14 numbers, 4 pictures each: whole: 40b0fd397: right 192, wrong 0, counted 0, lead-in 0, plays to its end
+a refresh of 14 numbers, 4 pictures each: whole: f4fc79fb1: right 192, wrong 0, counted 0, lead-in 0, plays to its end
+a refresh of 14 numbers, 4 pictures each: the film begins at the second point: 40b0fd397: right 0, wrong 0, counted 0, lead-in 0, ENDS at sample 64 of 192: Some((64, "h264: invalid (stream starts with a predicted picture)"))
+a refresh of 14 numbers, 4 pictures each: the film begins at the second point: f4fc79fb1: right 72, wrong 0, counted 0, lead-in 56, plays to its end
+a refresh of 14 numbers, 4 pictures each: a seek to the second point: 40b0fd397: right 80, wrong 48, counted 0, lead-in 0, plays to its end
+a refresh of 14 numbers, 4 pictures each: a seek to the second point: f4fc79fb1: right 72, wrong 0, counted 0, lead-in 56, plays to its end
+a refresh of 14 numbers, 4 pictures each: zeros for the last reference before the second point: 40b0fd397: right 140, wrong 51, counted 0, lead-in 0, plays to its end
+a refresh of 14 numbers, 4 pictures each: zeros for the last reference before the second point: f4fc79fb1: right 132, wrong 0, counted 60, lead-in 0, plays to its end
+a refresh of 14 numbers, 4 pictures each: the last reference before the second point not in the file: 40b0fd397: right 140, wrong 51, counted 0, lead-in 0, plays to its end
+a refresh of 14 numbers, 4 pictures each: the last reference before the second point not in the file: f4fc79fb1: right 132, wrong 0, counted 59, lead-in 0, plays to its end
+a refresh of 14 numbers, 4 pictures each: the last reference before the second point of size 0: 40b0fd397: right 140, wrong 51, counted 0, lead-in 0, plays to its end
+a refresh of 14 numbers, 4 pictures each: the last reference before the second point of size 0: f4fc79fb1: right 132, wrong 0, counted 59, lead-in 0, plays to its end
+-- a refresh of 14 numbers, 5 pictures each: 240 samples, 6d0a670f3 shows 240
+a refresh of 14 numbers, 5 pictures each: whole: 40b0fd397: right 240, wrong 0, counted 0, lead-in 0, plays to its end
+a refresh of 14 numbers, 5 pictures each: whole: f4fc79fb1: right 240, wrong 0, counted 0, lead-in 0, plays to its end
+a refresh of 14 numbers, 5 pictures each: the film begins at the second point: 40b0fd397: right 0, wrong 0, counted 0, lead-in 0, ENDS at sample 80 of 240: Some((80, "h264: invalid (stream starts with a predicted picture)"))
+a refresh of 14 numbers, 5 pictures each: the film begins at the second point: f4fc79fb1: right 90, wrong 0, counted 0, lead-in 70, plays to its end
+a refresh of 14 numbers, 5 pictures each: a seek to the second point: 40b0fd397: right 100, wrong 60, counted 0, lead-in 0, plays to its end
+a refresh of 14 numbers, 5 pictures each: a seek to the second point: f4fc79fb1: right 90, wrong 0, counted 0, lead-in 70, plays to its end
+a refresh of 14 numbers, 5 pictures each: zeros for the last reference before the second point: 40b0fd397: right 175, wrong 64, counted 0, lead-in 0, plays to its end
+a refresh of 14 numbers, 5 pictures each: zeros for the last reference before the second point: f4fc79fb1: right 165, wrong 0, counted 75, lead-in 0, plays to its end
+a refresh of 14 numbers, 5 pictures each: the last reference before the second point not in the file: 40b0fd397: right 175, wrong 64, counted 0, lead-in 0, plays to its end
+a refresh of 14 numbers, 5 pictures each: the last reference before the second point not in the file: f4fc79fb1: right 165, wrong 0, counted 74, lead-in 0, plays to its end
+a refresh of 14 numbers, 5 pictures each: the last reference before the second point of size 0: 40b0fd397: right 175, wrong 64, counted 0, lead-in 0, plays to its end
+a refresh of 14 numbers, 5 pictures each: the last reference before the second point of size 0: f4fc79fb1: right 165, wrong 0, counted 74, lead-in 0, plays to its end
+-- a refresh of 14 numbers, 10 pictures each: 480 samples, 6d0a670f3 shows 480
+a refresh of 14 numbers, 10 pictures each: whole: 40b0fd397: right 480, wrong 0, counted 0, lead-in 0, plays to its end
+a refresh of 14 numbers, 10 pictures each: whole: f4fc79fb1: right 480, wrong 0, counted 0, lead-in 0, plays to its end
+a refresh of 14 numbers, 10 pictures each: the film begins at the second point: 40b0fd397: right 0, wrong 0, counted 0, lead-in 0, ENDS at sample 160 of 480: Some((160, "h264: invalid (stream starts with a predicted picture)"))
+a refresh of 14 numbers, 10 pictures each: the film begins at the second point: f4fc79fb1: right 180, wrong 0, counted 68, lead-in 72, plays to its end
+a refresh of 14 numbers, 10 pictures each: a seek to the second point: 40b0fd397: right 200, wrong 120, counted 0, lead-in 0, plays to its end
+a refresh of 14 numbers, 10 pictures each: a seek to the second point: f4fc79fb1: right 180, wrong 0, counted 68, lead-in 72, plays to its end
+a refresh of 14 numbers, 10 pictures each: zeros for the last reference before the second point: 40b0fd397: right 350, wrong 129, counted 0, lead-in 0, plays to its end
+a refresh of 14 numbers, 10 pictures each: zeros for the last reference before the second point: f4fc79fb1: right 330, wrong 0, counted 150, lead-in 0, plays to its end
+a refresh of 14 numbers, 10 pictures each: the last reference before the second point not in the file: 40b0fd397: right 350, wrong 129, counted 0, lead-in 0, plays to its end
+a refresh of 14 numbers, 10 pictures each: the last reference before the second point not in the file: f4fc79fb1: right 330, wrong 0, counted 149, lead-in 0, plays to its end
+a refresh of 14 numbers, 10 pictures each: the last reference before the second point of size 0: 40b0fd397: right 350, wrong 129, counted 0, lead-in 0, plays to its end
+a refresh of 14 numbers, 10 pictures each: the last reference before the second point of size 0: f4fc79fb1: right 330, wrong 0, counted 149, lead-in 0, plays to its end
+-- a refresh of 60 numbers, 1 pictures each: 192 samples, 6d0a670f3 shows 192
+a refresh of 60 numbers, 1 pictures each: whole: 40b0fd397: right 192, wrong 0, counted 0, lead-in 0, plays to its end
+a refresh of 60 numbers, 1 pictures each: whole: f4fc79fb1: right 192, wrong 0, counted 0, lead-in 0, plays to its end
+a refresh of 60 numbers, 1 pictures each: the film begins at the second point: 40b0fd397: right 0, wrong 0, counted 0, lead-in 0, ENDS at sample 64 of 192: Some((64, "h264: invalid (stream starts with a predicted picture)"))
+a refresh of 60 numbers, 1 pictures each: the film begins at the second point: f4fc79fb1: right 68, wrong 0, counted 0, lead-in 60, plays to its end
+a refresh of 60 numbers, 1 pictures each: a seek to the second point: 40b0fd397: right 82, wrong 46, counted 0, lead-in 0, plays to its end
+a refresh of 60 numbers, 1 pictures each: a seek to the second point: f4fc79fb1: right 68, wrong 0, counted 0, lead-in 60, plays to its end
+a refresh of 60 numbers, 1 pictures each: zeros for the last reference before the second point: 40b0fd397: right 145, wrong 46, counted 0, lead-in 0, plays to its end
+a refresh of 60 numbers, 1 pictures each: zeros for the last reference before the second point: f4fc79fb1: right 131, wrong 0, counted 61, lead-in 0, plays to its end
+a refresh of 60 numbers, 1 pictures each: the last reference before the second point not in the file: 40b0fd397: right 145, wrong 46, counted 0, lead-in 0, plays to its end
+a refresh of 60 numbers, 1 pictures each: the last reference before the second point not in the file: f4fc79fb1: right 131, wrong 0, counted 60, lead-in 0, plays to its end
+a refresh of 60 numbers, 1 pictures each: the last reference before the second point of size 0: 40b0fd397: right 145, wrong 46, counted 0, lead-in 0, plays to its end
+a refresh of 60 numbers, 1 pictures each: the last reference before the second point of size 0: f4fc79fb1: right 131, wrong 0, counted 60, lead-in 0, plays to its end
+-- a refresh of 60 numbers, 4 pictures each: 768 samples, 6d0a670f3 shows 768
+a refresh of 60 numbers, 4 pictures each: whole: 40b0fd397: right 768, wrong 0, counted 0, lead-in 0, plays to its end
+a refresh of 60 numbers, 4 pictures each: whole: f4fc79fb1: right 768, wrong 0, counted 0, lead-in 0, plays to its end
+a refresh of 60 numbers, 4 pictures each: the film begins at the second point: 40b0fd397: right 0, wrong 0, counted 0, lead-in 0, ENDS at sample 256 of 768: Some((256, "h264: invalid (stream starts with a predicted picture)"))
+a refresh of 60 numbers, 4 pictures each: the film begins at the second point: f4fc79fb1: right 272, wrong 0, counted 0, lead-in 240, plays to its end
+a refresh of 60 numbers, 4 pictures each: a seek to the second point: 40b0fd397: right 328, wrong 184, counted 0, lead-in 0, plays to its end
+a refresh of 60 numbers, 4 pictures each: a seek to the second point: f4fc79fb1: right 272, wrong 0, counted 0, lead-in 240, plays to its end
+a refresh of 60 numbers, 4 pictures each: zeros for the last reference before the second point: 40b0fd397: right 580, wrong 187, counted 0, lead-in 0, plays to its end
+a refresh of 60 numbers, 4 pictures each: zeros for the last reference before the second point: f4fc79fb1: right 524, wrong 0, counted 244, lead-in 0, plays to its end
+a refresh of 60 numbers, 4 pictures each: the last reference before the second point not in the file: 40b0fd397: right 580, wrong 187, counted 0, lead-in 0, plays to its end
+a refresh of 60 numbers, 4 pictures each: the last reference before the second point not in the file: f4fc79fb1: right 524, wrong 0, counted 243, lead-in 0, plays to its end
+a refresh of 60 numbers, 4 pictures each: the last reference before the second point of size 0: 40b0fd397: right 580, wrong 187, counted 0, lead-in 0, plays to its end
+a refresh of 60 numbers, 4 pictures each: the last reference before the second point of size 0: f4fc79fb1: right 524, wrong 0, counted 243, lead-in 0, plays to its end
+-- a refresh of 60 numbers, 5 pictures each: 960 samples, 6d0a670f3 shows 960
+a refresh of 60 numbers, 5 pictures each: whole: 40b0fd397: right 960, wrong 0, counted 0, lead-in 0, plays to its end
+a refresh of 60 numbers, 5 pictures each: whole: f4fc79fb1: right 960, wrong 0, counted 0, lead-in 0, plays to its end
+a refresh of 60 numbers, 5 pictures each: the film begins at the second point: 40b0fd397: right 0, wrong 0, counted 0, lead-in 0, ENDS at sample 320 of 960: Some((320, "h264: invalid (stream starts with a predicted picture)"))
+a refresh of 60 numbers, 5 pictures each: the film begins at the second point: f4fc79fb1: right 340, wrong 0, counted 44, lead-in 256, plays to its end
+a refresh of 60 numbers, 5 pictures each: a seek to the second point: 40b0fd397: right 410, wrong 230, counted 0, lead-in 0, plays to its end
+a refresh of 60 numbers, 5 pictures each: a seek to the second point: f4fc79fb1: right 340, wrong 0, counted 44, lead-in 256, plays to its end
+a refresh of 60 numbers, 5 pictures each: zeros for the last reference before the second point: 40b0fd397: right 725, wrong 234, counted 0, lead-in 0, plays to its end
+a refresh of 60 numbers, 5 pictures each: zeros for the last reference before the second point: f4fc79fb1: right 655, wrong 0, counted 305, lead-in 0, plays to its end
+a refresh of 60 numbers, 5 pictures each: the last reference before the second point not in the file: 40b0fd397: right 725, wrong 234, counted 0, lead-in 0, plays to its end
+a refresh of 60 numbers, 5 pictures each: the last reference before the second point not in the file: f4fc79fb1: right 655, wrong 0, counted 304, lead-in 0, plays to its end
+a refresh of 60 numbers, 5 pictures each: the last reference before the second point of size 0: 40b0fd397: right 725, wrong 234, counted 0, lead-in 0, plays to its end
+a refresh of 60 numbers, 5 pictures each: the last reference before the second point of size 0: f4fc79fb1: right 655, wrong 0, counted 304, lead-in 0, plays to its end
+-- a refresh of 60 numbers, 10 pictures each: 1920 samples, 6d0a670f3 shows 1920
+a refresh of 60 numbers, 10 pictures each: whole: 40b0fd397: right 1920, wrong 0, counted 0, lead-in 0, plays to its end
+a refresh of 60 numbers, 10 pictures each: whole: f4fc79fb1: right 1920, wrong 0, counted 0, lead-in 0, plays to its end
+a refresh of 60 numbers, 10 pictures each: the film begins at the second point: 40b0fd397: right 0, wrong 0, counted 0, lead-in 0, ENDS at sample 640 of 1920: Some((640, "h264: invalid (stream starts with a predicted picture)"))
+a refresh of 60 numbers, 10 pictures each: the film begins at the second point: f4fc79fb1: right 680, wrong 0, counted 344, lead-in 256, plays to its end
+a refresh of 60 numbers, 10 pictures each: a seek to the second point: 40b0fd397: right 820, wrong 460, counted 0, lead-in 0, plays to its end
+a refresh of 60 numbers, 10 pictures each: a seek to the second point: f4fc79fb1: right 680, wrong 0, counted 344, lead-in 256, plays to its end
+a refresh of 60 numbers, 10 pictures each: zeros for the last reference before the second point: 40b0fd397: right 1450, wrong 469, counted 0, lead-in 0, plays to its end
+a refresh of 60 numbers, 10 pictures each: zeros for the last reference before the second point: f4fc79fb1: right 630, wrong 0, counted 601, lead-in 0, ENDS at sample 1230 of 1920: Some((1230, "h264: invalid (a picture it needs is lost)"))
+a refresh of 60 numbers, 10 pictures each: the last reference before the second point not in the file: 40b0fd397: right 1450, wrong 469, counted 0, lead-in 0, plays to its end
+a refresh of 60 numbers, 10 pictures each: the last reference before the second point not in the file: f4fc79fb1: right 630, wrong 0, counted 601, lead-in 0, ENDS at sample 1231 of 1920: Some((1231, "h264: invalid (a picture it needs is lost)"))
+a refresh of 60 numbers, 10 pictures each: the last reference before the second point of size 0: 40b0fd397: right 1450, wrong 469, counted 0, lead-in 0, plays to its end
+a refresh of 60 numbers, 10 pictures each: the last reference before the second point of size 0: f4fc79fb1: right 630, wrong 0, counted 601, lead-in 0, ENDS at sample 1231 of 1920: Some((1231, "h264: invalid (a picture it needs is lost)"))
+-- a refresh of 120 numbers, 1 pictures each: 384 samples, 6d0a670f3 shows 384
+a refresh of 120 numbers, 1 pictures each: whole: 40b0fd397: right 384, wrong 0, counted 0, lead-in 0, plays to its end
+a refresh of 120 numbers, 1 pictures each: whole: f4fc79fb1: right 384, wrong 0, counted 0, lead-in 0, plays to its end
+a refresh of 120 numbers, 1 pictures each: the film begins at the second point: 40b0fd397: right 0, wrong 0, counted 0, lead-in 0, ENDS at sample 128 of 384: Some((128, "h264: invalid (stream starts with a predicted picture)"))
+a refresh of 120 numbers, 1 pictures each: the film begins at the second point: f4fc79fb1: right 136, wrong 0, counted 0, lead-in 120, plays to its end
+a refresh of 120 numbers, 1 pictures each: a seek to the second point: 40b0fd397: right 165, wrong 91, counted 0, lead-in 0, plays to its end
+a refresh of 120 numbers, 1 pictures each: a seek to the second point: f4fc79fb1: right 136, wrong 0, counted 0, lead-in 120, plays to its end
+a refresh of 120 numbers, 1 pictures each: zeros for the last reference before the second point: 40b0fd397: right 292, wrong 91, counted 0, lead-in 0, plays to its end
+a refresh of 120 numbers, 1 pictures each: zeros for the last reference before the second point: f4fc79fb1: right 263, wrong 0, counted 121, lead-in 0, plays to its end
+a refresh of 120 numbers, 1 pictures each: the last reference before the second point not in the file: 40b0fd397: right 292, wrong 91, counted 0, lead-in 0, plays to its end
+a refresh of 120 numbers, 1 pictures each: the last reference before the second point not in the file: f4fc79fb1: right 263, wrong 0, counted 120, lead-in 0, plays to its end
+a refresh of 120 numbers, 1 pictures each: the last reference before the second point of size 0: 40b0fd397: right 292, wrong 91, counted 0, lead-in 0, plays to its end
+a refresh of 120 numbers, 1 pictures each: the last reference before the second point of size 0: f4fc79fb1: right 263, wrong 0, counted 120, lead-in 0, plays to its end
+-- a refresh of 120 numbers, 3 pictures each: 1152 samples, 6d0a670f3 shows 1152
+a refresh of 120 numbers, 3 pictures each: whole: 40b0fd397: right 1152, wrong 0, counted 0, lead-in 0, plays to its end
+a refresh of 120 numbers, 3 pictures each: whole: f4fc79fb1: right 1152, wrong 0, counted 0, lead-in 0, plays to its end
+a refresh of 120 numbers, 3 pictures each: the film begins at the second point: 40b0fd397: right 0, wrong 0, counted 0, lead-in 0, ENDS at sample 384 of 1152: Some((384, "h264: invalid (stream starts with a predicted picture)"))
+a refresh of 120 numbers, 3 pictures each: the film begins at the second point: f4fc79fb1: right 408, wrong 0, counted 0, lead-in 360, plays to its end
+a refresh of 120 numbers, 3 pictures each: a seek to the second point: 40b0fd397: right 495, wrong 273, counted 0, lead-in 0, plays to its end
+a refresh of 120 numbers, 3 pictures each: a seek to the second point: f4fc79fb1: right 408, wrong 0, counted 0, lead-in 360, plays to its end
+a refresh of 120 numbers, 3 pictures each: zeros for the last reference before the second point: 40b0fd397: right 876, wrong 275, counted 0, lead-in 0, plays to its end
+a refresh of 120 numbers, 3 pictures each: zeros for the last reference before the second point: f4fc79fb1: right 789, wrong 0, counted 363, lead-in 0, plays to its end
+a refresh of 120 numbers, 3 pictures each: the last reference before the second point not in the file: 40b0fd397: right 876, wrong 275, counted 0, lead-in 0, plays to its end
+a refresh of 120 numbers, 3 pictures each: the last reference before the second point not in the file: f4fc79fb1: right 789, wrong 0, counted 362, lead-in 0, plays to its end
+a refresh of 120 numbers, 3 pictures each: the last reference before the second point of size 0: 40b0fd397: right 876, wrong 275, counted 0, lead-in 0, plays to its end
+a refresh of 120 numbers, 3 pictures each: the last reference before the second point of size 0: f4fc79fb1: right 789, wrong 0, counted 362, lead-in 0, plays to its end
+-- a refresh of 120 numbers, 4 pictures each: 1536 samples, 6d0a670f3 shows 1536
+a refresh of 120 numbers, 4 pictures each: whole: 40b0fd397: right 1536, wrong 0, counted 0, lead-in 0, plays to its end
+a refresh of 120 numbers, 4 pictures each: whole: f4fc79fb1: right 1536, wrong 0, counted 0, lead-in 0, plays to its end
+a refresh of 120 numbers, 4 pictures each: the film begins at the second point: 40b0fd397: right 0, wrong 0, counted 0, lead-in 0, ENDS at sample 512 of 1536: Some((512, "h264: invalid (stream starts with a predicted picture)"))
+a refresh of 120 numbers, 4 pictures each: the film begins at the second point: f4fc79fb1: right 544, wrong 0, counted 0, lead-in 480, plays to its end
+a refresh of 120 numbers, 4 pictures each: a seek to the second point: 40b0fd397: right 660, wrong 364, counted 0, lead-in 0, plays to its end
+a refresh of 120 numbers, 4 pictures each: a seek to the second point: f4fc79fb1: right 544, wrong 0, counted 0, lead-in 480, plays to its end
+a refresh of 120 numbers, 4 pictures each: zeros for the last reference before the second point: 40b0fd397: right 1168, wrong 367, counted 0, lead-in 0, plays to its end
+a refresh of 120 numbers, 4 pictures each: zeros for the last reference before the second point: f4fc79fb1: right 1052, wrong 0, counted 484, lead-in 0, plays to its end
+a refresh of 120 numbers, 4 pictures each: the last reference before the second point not in the file: 40b0fd397: right 1168, wrong 367, counted 0, lead-in 0, plays to its end
+a refresh of 120 numbers, 4 pictures each: the last reference before the second point not in the file: f4fc79fb1: right 1052, wrong 0, counted 483, lead-in 0, plays to its end
+a refresh of 120 numbers, 4 pictures each: the last reference before the second point of size 0: 40b0fd397: right 1168, wrong 367, counted 0, lead-in 0, plays to its end
+a refresh of 120 numbers, 4 pictures each: the last reference before the second point of size 0: f4fc79fb1: right 1052, wrong 0, counted 483, lead-in 0, plays to its end
+-- a refresh of 120 numbers, 5 pictures each: 1920 samples, 6d0a670f3 shows 1920
+a refresh of 120 numbers, 5 pictures each: whole: 40b0fd397: right 1920, wrong 0, counted 0, lead-in 0, plays to its end
+a refresh of 120 numbers, 5 pictures each: whole: f4fc79fb1: right 1920, wrong 0, counted 0, lead-in 0, plays to its end
+a refresh of 120 numbers, 5 pictures each: the film begins at the second point: 40b0fd397: right 0, wrong 0, counted 0, lead-in 0, ENDS at sample 640 of 1920: Some((640, "h264: invalid (stream starts with a predicted picture)"))
+a refresh of 120 numbers, 5 pictures each: the film begins at the second point: f4fc79fb1: right 680, wrong 0, counted 104, lead-in 496, plays to its end
+a refresh of 120 numbers, 5 pictures each: a seek to the second point: 40b0fd397: right 825, wrong 455, counted 0, lead-in 0, plays to its end
+a refresh of 120 numbers, 5 pictures each: a seek to the second point: f4fc79fb1: right 680, wrong 0, counted 104, lead-in 496, plays to its end
+a refresh of 120 numbers, 5 pictures each: zeros for the last reference before the second point: 40b0fd397: right 1460, wrong 459, counted 0, lead-in 0, plays to its end
+a refresh of 120 numbers, 5 pictures each: zeros for the last reference before the second point: f4fc79fb1: right 635, wrong 0, counted 601, lead-in 0, ENDS at sample 1235 of 1920: Some((1235, "h264: invalid (a picture it needs is lost)"))
+a refresh of 120 numbers, 5 pictures each: the last reference before the second point not in the file: 40b0fd397: right 1460, wrong 459, counted 0, lead-in 0, plays to its end
+a refresh of 120 numbers, 5 pictures each: the last reference before the second point not in the file: f4fc79fb1: right 635, wrong 0, counted 601, lead-in 0, ENDS at sample 1236 of 1920: Some((1236, "h264: invalid (a picture it needs is lost)"))
+a refresh of 120 numbers, 5 pictures each: the last reference before the second point of size 0: 40b0fd397: right 1460, wrong 459, counted 0, lead-in 0, plays to its end
+a refresh of 120 numbers, 5 pictures each: the last reference before the second point of size 0: f4fc79fb1: right 635, wrong 0, counted 601, lead-in 0, ENDS at sample 1236 of 1920: Some((1236, "h264: invalid (a picture it needs is lost)"))
+-- a refresh of 120 numbers, 10 pictures each: 3840 samples, 6d0a670f3 shows 3840
+a refresh of 120 numbers, 10 pictures each: whole: 40b0fd397: right 3840, wrong 0, counted 0, lead-in 0, plays to its end
+a refresh of 120 numbers, 10 pictures each: whole: f4fc79fb1: right 3840, wrong 0, counted 0, lead-in 0, plays to its end
+a refresh of 120 numbers, 10 pictures each: the film begins at the second point: 40b0fd397: right 0, wrong 0, counted 0, lead-in 0, ENDS at sample 1280 of 3840: Some((1280, "h264: invalid (stream starts with a predicted picture)"))
+a refresh of 120 numbers, 10 pictures each: the film begins at the second point: f4fc79fb1: right 0, wrong 0, counted 601, lead-in 496, ENDS at sample 2376 of 3840: Some((2376, "h264: invalid (a picture it needs is lost)"))
+a refresh of 120 numbers, 10 pictures each: a seek to the second point: 40b0fd397: right 1650, wrong 910, counted 0, lead-in 0, plays to its end
+a refresh of 120 numbers, 10 pictures each: a seek to the second point: f4fc79fb1: right 0, wrong 0, counted 601, lead-in 496, ENDS at sample 2376 of 3840: Some((2376, "h264: invalid (a picture it needs is lost)"))
+a refresh of 120 numbers, 10 pictures each: zeros for the last reference before the second point: 40b0fd397: right 2920, wrong 919, counted 0, lead-in 0, plays to its end
+a refresh of 120 numbers, 10 pictures each: zeros for the last reference before the second point: f4fc79fb1: right 1270, wrong 0, counted 601, lead-in 0, ENDS at sample 1870 of 3840: Some((1870, "h264: invalid (a picture it needs is lost)"))
+a refresh of 120 numbers, 10 pictures each: the last reference before the second point not in the file: 40b0fd397: right 2920, wrong 919, counted 0, lead-in 0, plays to its end
+a refresh of 120 numbers, 10 pictures each: the last reference before the second point not in the file: f4fc79fb1: right 1270, wrong 0, counted 601, lead-in 0, ENDS at sample 1871 of 3840: Some((1871, "h264: invalid (a picture it needs is lost)"))
+a refresh of 120 numbers, 10 pictures each: the last reference before the second point of size 0: 40b0fd397: right 2920, wrong 919, counted 0, lead-in 0, plays to its end
+a refresh of 120 numbers, 10 pictures each: the last reference before the second point of size 0: f4fc79fb1: right 1270, wrong 0, counted 601, lead-in 0, ENDS at sample 1871 of 3840: Some((1871, "h264: invalid (a picture it needs is lost)"))
+S1: gaps false, points every 8 over 3, sample 5 not in the file (point at 8): 40b0fd397 right 28, wrong {6, 7, 8}, counted 0, to its end; f4fc79fb1 right 26, wrong {}, counted 5, to its end
+S1: gaps false, points every 8 over 3, sample 6 not in the file (point at 8): 40b0fd397 right 28, wrong {7, 8, 9}, counted 0, to its end; f4fc79fb1 right 27, wrong {}, counted 4, to its end
+S1: gaps false, points every 8 over 3, sample 7 not in the file (point at 8): 40b0fd397 right 28, wrong {8, 9, 10}, counted 0, to its end; f4fc79fb1 right 28, wrong {}, counted 3, to its end
+S1: gaps false, points every 8 over 3, sample 8 not in the file (point at 8): 40b0fd397 right 28, wrong {9, 10, 11}, counted 0, to its end; f4fc79fb1 right 21, wrong {}, counted 10, to its end
+S1: gaps false, points every 8 over 3, sample 9 not in the file (point at 8): 40b0fd397 right 28, wrong {10, 11, 12}, counted 0, to its end; f4fc79fb1 right 22, wrong {}, counted 9, to its end
+S1: gaps false, points every 8 over 3, sample 10 not in the file (point at 8): 40b0fd397 right 28, wrong {11, 12, 13}, counted 0, to its end; f4fc79fb1 right 23, wrong {}, counted 8, to its end
+S1: gaps false, points every 8 over 3, sample 11 not in the file (point at 8): 40b0fd397 right 28, wrong {12, 13, 14}, counted 0, to its end; f4fc79fb1 right 24, wrong {}, counted 7, to its end
+S1: gaps false, points every 8 over 3, sample 12 not in the file (point at 8): 40b0fd397 right 28, wrong {13, 14, 15}, counted 0, to its end; f4fc79fb1 right 25, wrong {}, counted 6, to its end
+S1: gaps false, points every 8 over 5, sample 5 not in the file (point at 8): 40b0fd397 right 27, wrong {6, 7, 8, 9}, counted 0, to its end; f4fc79fb1 right 24, wrong {}, counted 7, to its end
+S1: gaps false, points every 8 over 5, sample 6 not in the file (point at 8): 40b0fd397 right 27, wrong {7, 8, 9, 10}, counted 0, to its end; f4fc79fb1 right 25, wrong {}, counted 6, to its end
+S1: gaps false, points every 8 over 5, sample 7 not in the file (point at 8): 40b0fd397 right 26, wrong {8, 9, 10, 11, 12}, counted 0, to its end; f4fc79fb1 right 26, wrong {}, counted 5, to its end
+S1: gaps false, points every 8 over 5, sample 8 not in the file (point at 8): 40b0fd397 right 27, wrong {9, 10, 11, 12}, counted 0, to its end; f4fc79fb1 right 19, wrong {}, counted 12, to its end
+S1: gaps false, points every 8 over 5, sample 9 not in the file (point at 8): 40b0fd397 right 25, wrong {10, 11, 12, 13, 14, 15}, counted 0, to its end; f4fc79fb1 right 20, wrong {}, counted 11, to its end
+S1: gaps false, points every 8 over 5, sample 10 not in the file (point at 8): 40b0fd397 right 24, wrong {11, 12, 13, 14, 15, 16, 17}, counted 0, to its end; f4fc79fb1 right 21, wrong {}, counted 10, to its end
+S1: gaps false, points every 8 over 5, sample 11 not in the file (point at 8): 40b0fd397 right 25, wrong {12, 13, 14, 15, 16, 17}, counted 0, to its end; f4fc79fb1 right 22, wrong {}, counted 9, to its end
+S1: gaps false, points every 8 over 5, sample 12 not in the file (point at 8): 40b0fd397 right 26, wrong {13, 14, 15, 16, 17}, counted 0, to its end; f4fc79fb1 right 23, wrong {}, counted 8, to its end
+S1: gaps false, points every 8 over 5, sample 13 not in the file (point at 8): 40b0fd397 right 27, wrong {14, 15, 16, 17}, counted 0, to its end; f4fc79fb1 right 24, wrong {}, counted 7, to its end
+S1: gaps false, points every 8 over 5, sample 14 not in the file (point at 8): 40b0fd397 right 27, wrong {15, 16, 17, 18}, counted 0, to its end; f4fc79fb1 right 25, wrong {}, counted 6, to its end
+S1: gaps false, points every 8 over 7, sample 5 not in the file (point at 8): 40b0fd397 right 25, wrong {6, 7, 8, 9, 10, 11}, counted 0, to its end; f4fc79fb1 right 22, wrong {}, counted 9, to its end
+S1: gaps false, points every 8 over 7, sample 6 not in the file (point at 8): 40b0fd397 right 26, wrong {7, 8, 9, 10, 11}, counted 0, to its end; f4fc79fb1 right 23, wrong {}, counted 8, to its end
+S1: gaps false, points every 8 over 7, sample 7 not in the file (point at 8): 40b0fd397 right 25, wrong {8, 9, 10, 11, 12, 13}, counted 0, to its end; f4fc79fb1 right 24, wrong {}, counted 7, to its end
+S1: gaps false, points every 8 over 7, sample 8 not in the file (point at 8): 40b0fd397 right 26, wrong {9, 10, 11, 12, 13}, counted 0, to its end; f4fc79fb1 right 17, wrong {}, counted 14, to its end
+S1: gaps false, points every 8 over 7, sample 9 not in the file (point at 8): 40b0fd397 right 25, wrong {10, 11, 12, 13, 14, 15}, counted 0, to its end; f4fc79fb1 right 18, wrong {}, counted 13, to its end
+S1: gaps false, points every 8 over 7, sample 10 not in the file (point at 8): 40b0fd397 right 26, wrong {11, 12, 13, 14, 15}, counted 0, to its end; f4fc79fb1 right 19, wrong {}, counted 12, to its end
+S1: gaps false, points every 8 over 7, sample 11 not in the file (point at 8): 40b0fd397 right 25, wrong {12, 13, 14, 15, 16, 17}, counted 0, to its end; f4fc79fb1 right 20, wrong {}, counted 11, to its end
+S1: gaps false, points every 8 over 7, sample 12 not in the file (point at 8): 40b0fd397 right 26, wrong {13, 14, 15, 16, 17}, counted 0, to its end; f4fc79fb1 right 21, wrong {}, counted 10, to its end
+S1: gaps false, points every 8 over 7, sample 13 not in the file (point at 8): 40b0fd397 right 25, wrong {14, 15, 16, 17, 18, 19}, counted 0, to its end; f4fc79fb1 right 22, wrong {}, counted 9, to its end
+S1: gaps false, points every 8 over 7, sample 14 not in the file (point at 8): 40b0fd397 right 26, wrong {15, 16, 17, 18, 19}, counted 0, to its end; f4fc79fb1 right 23, wrong {}, counted 8, to its end
+S1: gaps false, points every 8 over 7, sample 15 not in the file (point at 8): 40b0fd397 right 25, wrong {16, 17, 18, 19, 20, 21}, counted 0, to its end; f4fc79fb1 right 24, wrong {}, counted 7, to its end
+S1: gaps false, points every 8 over 7, sample 16 not in the file (point at 8): 40b0fd397 right 26, wrong {17, 18, 19, 20, 21}, counted 0, to its end; f4fc79fb1 right 17, wrong {}, counted 14, to its end
+S1: gaps true, points every 8 over 3, sample 5 not in the file (point at 8): 40b0fd397 right 28, wrong {6, 7, 8}, counted 0, to its end; f4fc79fb1 right 26, wrong {}, counted 5, to its end
+S1: gaps true, points every 8 over 3, sample 6 not in the file (point at 8): 40b0fd397 right 28, wrong {7, 8, 9}, counted 0, to its end; f4fc79fb1 right 27, wrong {}, counted 4, to its end
+S1: gaps true, points every 8 over 3, sample 7 not in the file (point at 8): 40b0fd397 right 28, wrong {8, 9, 10}, counted 0, to its end; f4fc79fb1 right 20, wrong {}, counted 11, to its end
+S1: gaps true, points every 8 over 3, sample 8 not in the file (point at 8): 40b0fd397 right 28, wrong {9, 10, 11}, counted 0, to its end; f4fc79fb1 right 21, wrong {}, counted 10, to its end
+S1: gaps true, points every 8 over 3, sample 9 not in the file (point at 8): 40b0fd397 right 28, wrong {10, 11, 12}, counted 0, to its end; f4fc79fb1 right 22, wrong {}, counted 9, to its end
+S1: gaps true, points every 8 over 3, sample 10 not in the file (point at 8): 40b0fd397 right 28, wrong {11, 12, 13}, counted 0, to its end; f4fc79fb1 right 23, wrong {}, counted 8, to its end
+S1: gaps true, points every 8 over 3, sample 11 not in the file (point at 8): 40b0fd397 right 28, wrong {12, 13, 14}, counted 0, to its end; f4fc79fb1 right 24, wrong {}, counted 7, to its end
+S1: gaps true, points every 8 over 3, sample 12 not in the file (point at 8): 40b0fd397 right 28, wrong {13, 14, 15}, counted 0, to its end; f4fc79fb1 right 25, wrong {}, counted 6, to its end
+S1: gaps true, points every 8 over 5, sample 5 not in the file (point at 8): 40b0fd397 right 27, wrong {6, 7, 8, 9}, counted 0, to its end; f4fc79fb1 right 24, wrong {}, counted 7, to its end
+S1: gaps true, points every 8 over 5, sample 6 not in the file (point at 8): 40b0fd397 right 27, wrong {7, 8, 9, 10}, counted 0, to its end; f4fc79fb1 right 25, wrong {}, counted 6, to its end
+S1: gaps true, points every 8 over 5, sample 7 not in the file (point at 8): 40b0fd397 right 26, wrong {8, 9, 10, 11, 12}, counted 0, to its end; f4fc79fb1 right 18, wrong {}, counted 13, to its end
+S1: gaps true, points every 8 over 5, sample 8 not in the file (point at 8): 40b0fd397 right 27, wrong {9, 10, 11, 12}, counted 0, to its end; f4fc79fb1 right 19, wrong {}, counted 12, to its end
+S1: gaps true, points every 8 over 5, sample 9 not in the file (point at 8): 40b0fd397 right 25, wrong {10, 11, 12, 13, 14, 15}, counted 0, to its end; f4fc79fb1 right 20, wrong {}, counted 11, to its end
+S1: gaps true, points every 8 over 5, sample 10 not in the file (point at 8): 40b0fd397 right 24, wrong {11, 12, 13, 14, 15, 16, 17}, counted 0, to its end; f4fc79fb1 right 21, wrong {}, counted 10, to its end
+S1: gaps true, points every 8 over 5, sample 11 not in the file (point at 8): 40b0fd397 right 25, wrong {12, 13, 14, 15, 16, 17}, counted 0, to its end; f4fc79fb1 right 22, wrong {}, counted 9, to its end
+S1: gaps true, points every 8 over 5, sample 12 not in the file (point at 8): 40b0fd397 right 26, wrong {13, 14, 15, 16, 17}, counted 0, to its end; f4fc79fb1 right 23, wrong {}, counted 8, to its end
+S1: gaps true, points every 8 over 5, sample 13 not in the file (point at 8): 40b0fd397 right 27, wrong {14, 15, 16, 17}, counted 0, to its end; f4fc79fb1 right 24, wrong {}, counted 7, to its end
+S1: gaps true, points every 8 over 5, sample 14 not in the file (point at 8): 40b0fd397 right 27, wrong {15, 16, 17, 18}, counted 0, to its end; f4fc79fb1 right 25, wrong {}, counted 6, to its end
+S1: gaps true, points every 8 over 7, sample 5 not in the file (point at 8): 40b0fd397 right 25, wrong {6, 7, 8, 9, 10, 11}, counted 0, to its end; f4fc79fb1 right 22, wrong {}, counted 9, to its end
+S1: gaps true, points every 8 over 7, sample 6 not in the file (point at 8): 40b0fd397 right 26, wrong {7, 8, 9, 10, 11}, counted 0, to its end; f4fc79fb1 right 23, wrong {}, counted 8, to its end
+S1: gaps true, points every 8 over 7, sample 7 not in the file (point at 8): 40b0fd397 right 25, wrong {8, 9, 10, 11, 12, 13}, counted 0, to its end; f4fc79fb1 right 16, wrong {}, counted 15, to its end
+S1: gaps true, points every 8 over 7, sample 8 not in the file (point at 8): 40b0fd397 right 26, wrong {9, 10, 11, 12, 13}, counted 0, to its end; f4fc79fb1 right 17, wrong {}, counted 14, to its end
+S1: gaps true, points every 8 over 7, sample 9 not in the file (point at 8): 40b0fd397 right 25, wrong {10, 11, 12, 13, 14, 15}, counted 0, to its end; f4fc79fb1 right 18, wrong {}, counted 13, to its end
+S1: gaps true, points every 8 over 7, sample 10 not in the file (point at 8): 40b0fd397 right 26, wrong {11, 12, 13, 14, 15}, counted 0, to its end; f4fc79fb1 right 19, wrong {}, counted 12, to its end
+S1: gaps true, points every 8 over 7, sample 11 not in the file (point at 8): 40b0fd397 right 25, wrong {12, 13, 14, 15, 16, 17}, counted 0, to its end; f4fc79fb1 right 20, wrong {}, counted 11, to its end
+S1: gaps true, points every 8 over 7, sample 12 not in the file (point at 8): 40b0fd397 right 26, wrong {13, 14, 15, 16, 17}, counted 0, to its end; f4fc79fb1 right 21, wrong {}, counted 10, to its end
+S1: gaps true, points every 8 over 7, sample 13 not in the file (point at 8): 40b0fd397 right 25, wrong {14, 15, 16, 17, 18, 19}, counted 0, to its end; f4fc79fb1 right 22, wrong {}, counted 9, to its end
+S1: gaps true, points every 8 over 7, sample 14 not in the file (point at 8): 40b0fd397 right 26, wrong {15, 16, 17, 18, 19}, counted 0, to its end; f4fc79fb1 right 23, wrong {}, counted 8, to its end
+S1: gaps true, points every 8 over 7, sample 15 not in the file (point at 8): 40b0fd397 right 25, wrong {16, 17, 18, 19, 20, 21}, counted 0, to its end; f4fc79fb1 right 16, wrong {}, counted 15, to its end
+S1: gaps true, points every 8 over 7, sample 16 not in the file (point at 8): 40b0fd397 right 26, wrong {17, 18, 19, 20, 21}, counted 0, to its end; f4fc79fb1 right 17, wrong {}, counted 14, to its end

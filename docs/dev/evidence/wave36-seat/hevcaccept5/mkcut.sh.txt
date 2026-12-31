@@ -1,0 +1,17 @@
+#!/bin/bash
+# mkcut.sh SHA DIR VERSION: a cut workspace of SHA in DIR; the decoders' version set to VERSION
+set -e
+sha=$1; d=$2; v=$3
+mkdir -p $d
+cd /home/user/exec/lanebench
+git archive $sha libs unaos/libs unaos/crates handlers tools vessels docs Cargo.lock Cargo.toml README.md rust-toolchain.toml | tar x -C $d
+cd $d
+awk '
+/^\[workspace.dependencies\]/{p=1}
+/^\[/{skip=0}
+/^\[profile.dev.package.(aether|quartzite|aether-shell|"aether"|"quartzite"|"aether-shell")\]/{skip=1}
+p&&!skip{print}' Cargo.toml > .tail
+{ echo '[workspace]'; echo 'resolver = "2"'; echo 'members = ["unaos/libs/media/hevc_core","unaos/libs/media/h264_core","libs/gneiss_pal","unaos/libs/media/thumb_core","unaos/libs/media/timeline_core","unaos/libs/media/export_core","handlers/stria","handlers/matrix","tools/nle","tools/play-check"]'; echo; cat .tail; } > Cargo.toml.n
+mv Cargo.toml.n Cargo.toml; rm .tail
+if [ "$v" != 0.1.0 ]; then for c in media/hevc_core media/h264_core sys/crypto_core sys/budget_core; do sed -i "0,/^version = .*/s//version = \"$v\"/" unaos/libs/$c/Cargo.toml; done; fi
+git -C /home/user/exec/lanebench rev-parse $sha > HEAD-OF-COPY
