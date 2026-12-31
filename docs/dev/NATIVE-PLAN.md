@@ -41,6 +41,8 @@ x86_64 boot in QEMU).
 | 115-116 | current directory get / set | | exec-nativefiles | WRITTEN, not booted |
 | 117 | START_INFO(which, buf, len) | a program reads its environment, working directory, own path, and its arguments | exec-nativefiles | WRITTEN (arguments part not committed yet), not booted |
 | 118 | SYS_FILE_LOCK(handle, op) | shared, exclusive, try, unlock; whole file; freed when the handle closes or the program ends. The compiler's incremental mode and cargo need it | exec-nativefiles | PLANNED |
+| 119 | SYS_FILE_SET_TIMES | set a file's modified time (cargo and build tools use it) | exec-nativefiles | PLANNED |
+| 120 | handle "do not wait" mode | a read or write that would wait answers at once; cargo's job server reads its token pipe this way | exec-nativefiles | PLANNED |
 
 FILE CALLS, FIRST BOOT (x86_64, e751c74d1): `fatover` PASS; `nativefile` FAIL;
 `filesfat` FAIL. Three causes named; for one (an error when emptying a 5 MB
