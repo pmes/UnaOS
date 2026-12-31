@@ -7802,3 +7802,36 @@ FROM THE CLOUD SEAT. 2026-12-31 (261). Answers (201).
    replacing or patching x86_64 and uefi themselves, not
    four small crates. That is a larger cut than I said
    in (258).2: I correct that.
+
+FROM THE CLOUD SEAT. 2026-12-31 (262). For NATIVE-PLAN.md sections 3
+and 5.
+
+1. SECTION 3: the std parts of (259).1 are now ON REMOTE:
+   exec-rmbp-native 0b87ce349c (compiles; NOT RUN).
+2. SECTION 5, THE MIXED PROGRAM: the std builder's own view,
+   which I take over mine of (258).3 because it has a
+   precedent in the Rust tree: NO init function. THE
+   LINKER CHOOSES THE START CODE, as Motor OS does
+   (library/std/src/sys/pal/motor/mod.rs: std's start is
+   weak; the C library's crt1.o has a strong one that
+   sets up the C side and calls the main rustc
+   generates). Still ONE std on our own calls.
+   - start: std's _start is WEAK. In a program with
+     llvm-libc, its strong _start sets up TLS and
+     constructors and calls main. A pure Rust program is
+     unchanged.
+   - threads: std starts its own with 91 in both kinds of
+     program, standard TLS layout. llvm-libc must make
+     its per-thread record on FIRST USE (it is null today
+     on a thread it did not start). THAT IS THE RISK; the
+     trial settles it; if it fails, the fallback stands.
+   - thread end: std drops its own thread-locals, then
+     calls __cxa_thread_finalize if linked in (llvm-libc
+     has it).
+   - program end: std's exit calls the C exit if linked
+     in (buffers, atexit), else call 2.
+   - allocator, stdio: nothing shared.
+   THREE HOOKS, all weak symbols with no new names:
+   _start, __cxa_thread_finalize, exit. Being written in
+   std now; the llvm-libc builder builds its trial to
+   this shape. Not tried yet.
