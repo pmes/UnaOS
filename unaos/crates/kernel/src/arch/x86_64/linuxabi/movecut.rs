@@ -10,10 +10,12 @@
 //! read again from the disk; for FAT a directory entry that is still held back counts as not written. (3) The disk of the new file refuses from
 //! one write on, for each write in turn: the mover stops at the first error it is told, and deletes only after none. At every stop one whole copy must be there.
 //!
+//! (2) and (3) go through the mount table and not through a real `mv`; (4) is BusyBox `mv` itself, uncut.
+//!
 //! What is not asked: the drive's own cache (no power is cut), and the MacBook's card reader, whose driver holds the last directory entry back
 //! (`held=` counts it; no guest has that reader).
 //!
-//! `:: MOVECUT: rename=18/18 to_unafs=<cuts>/<lost> to_fat=<cuts>/<lost> refused=<stops>/<lost> unsaid=0 held=0 errs=0 -> PASS|FAIL ::`
+//! `:: MOVECUT: rename=18/18 mv=0/0 to_unafs=<cuts>/<lost> to_fat=<cuts>/<lost> refused=<stops>/<lost> unsaid=0 held=0 errs=0 -> PASS|FAIL ::`
 
 use crate::fs::fat::{self, replace::wrhook};
 use crate::fs::vfs::{MountTable, VfsError, KERNEL_PRINCIPAL as K};
@@ -50,6 +52,7 @@ unsafe extern "C" {
 const PROG: &str = "/home/una/MOVECUT.LNX";
 const FAT: &str = "/boot/MVCUT.TXT";
 const UNA: &str = "/home/una/MVCUT.TXT";
+const SH: &str = "/apps/PROBE.LNX";
 const PIECE: usize = 64 * 1024;
 const LEN: usize = 3 * PIECE + 777;
 
@@ -156,6 +159,24 @@ fn rename_errno(from: &str, to: &str) -> i64 {
     }
 }
 
+/// (4) What a person runs: BusyBox `mv`, as the person who is signed in. The new file is whole and the old one gone, or it says no and the old one is whole.
+/// Its exit code; 1000 more when neither holds.
+fn real_mv(mt: &MountTable, from: &str, to: &str, want: &[u8], who: &str) -> i64 {
+    for p in [from, to] {
+        let _ = mt.unlink(p, K);
+    }
+    if mt.put_file(from, want, who).is_err() {
+        return -3;
+    }
+    let exit = match super::run_path(SH, &["mv", from, to], 30_000, false, &mut |l| serial_println!("[movecut] mv: {}", l)) {
+        Ok(r) => r.exit.parse().unwrap_or(-1),
+        Err(_) => -2,
+    };
+    crate::fs::unafs::force_remount();
+    let kept = if exit == 0 { whole(mt, to, want) && mt.stat(from).is_err() } else { whole(mt, from, want) };
+    if kept { exit } else { exit + 1000 }
+}
+
 pub fn selftest() {
     let skip = |why: &str| serial_println!(":: MOVECUT: -> SKIP reason={} ::", why);
     let mt = crate::fs::bootdisk::live_table();
@@ -186,13 +207,14 @@ pub fn selftest() {
     for at in 0..=want.len().div_ceil(PIECE) {
         refused_unafs(&mt, &want, at, &mut r);
     }
+    let (mv, vm) = (real_mv(&mt, FAT, UNA, &want, &who), real_mv(&mt, UNA, FAT, &want, &who));
     for p in [FAT, UNA] {
         let _ = mt.unlink(p, K);
     }
     let (held, errs) = (a.held + b.held + r.held, a.errs + b.errs + r.errs);
-    let pass = laid && there == 18 && back == 18 && a.lost + b.lost + r.lost + r.unsaid + errs == 0 && at < 200;
+    let pass = laid && there == 18 && back == 18 && mv == 0 && vm == 0 && a.lost + b.lost + r.lost + r.unsaid + errs == 0 && at < 200;
     serial_println!(
-        ":: MOVECUT: rename={}/{} to_unafs={}/{} to_fat={}/{} refused={}/{} unsaid={} held={} errs={} -> {} ::",
-        there, back, a.stops, a.lost, b.stops, b.lost, r.stops, r.lost, r.unsaid, held, errs, if pass { "PASS" } else { "FAIL" }
+        ":: MOVECUT: rename={}/{} mv={}/{} to_unafs={}/{} to_fat={}/{} refused={}/{} unsaid={} held={} errs={} -> {} ::",
+        there, back, mv, vm, a.stops, a.lost, b.stops, b.lost, r.stops, r.lost, r.unsaid, held, errs, if pass { "PASS" } else { "FAIL" }
     );
 }
