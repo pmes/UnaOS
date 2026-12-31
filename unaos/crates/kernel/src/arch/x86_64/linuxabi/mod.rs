@@ -85,6 +85,7 @@ use super::memory;
 
 /// Task name — `syscall_dispatch` and `record_ring3_kill` match on it.
 pub const TASK_NAME: &str = "linuxabi";
+mod slots; // SR11120: what the scheduler looks up for a task
 mod space; // SR10930: the address space, by itself for the host tests
 mod table; // SR10930: the process table, likewise
 mod choice; // SR11028: who ends when memory is full
@@ -124,25 +125,18 @@ pub fn root_exited(code: u64, group: bool) {
     DONE.store(true, Ordering::Release);
 }
 
-// ---- FS_BASE per process (lock-free: read at the scheduler dispatch site) ----
-static FS_TAB: [(AtomicU64, AtomicU64); thread::TASKS] = [const { (AtomicU64::new(0), AtomicU64::new(0)) }; thread::TASKS];
+// ---- FS_BASE per thread key (lock-free: read at the scheduler dispatch site) ----
+static FS_TAB: slots::Slots<AtomicU64> = slots::Slots::new();
 
-pub fn fs_tab_set(cr3: u64, fs: u64) {
-    for (k, v) in FS_TAB.iter() {
-        let cur = k.load(Ordering::Acquire);
-        if cur == cr3 || (cur == 0 && k.compare_exchange(0, cr3, Ordering::AcqRel, Ordering::Acquire).is_ok()) {
-            v.store(fs, Ordering::Release);
-            return;
-        }
-    }
+/// `false`: the kernel heap has no place for it.
+pub fn fs_tab_set(key: u64, fs: u64) -> bool {
+    FS_TAB.take(key, AtomicU64::new(fs)).is_some_and(|s| { s.v.store(fs, Ordering::Release); true })
 }
 
-pub fn fs_tab_clear(cr3: u64) {
-    for (k, v) in FS_TAB.iter() {
-        if k.load(Ordering::Acquire) == cr3 {
-            v.store(0, Ordering::Release);
-            k.store(0, Ordering::Release);
-        }
+pub fn fs_tab_clear(key: u64) {
+    if let Some(s) = FS_TAB.find(key) {
+        s.v.store(0, Ordering::Release);
+        s.free();
     }
 }
 
@@ -151,17 +145,11 @@ pub fn on_dispatch(cr3: u64) {
     if !ACTIVE.load(Ordering::Acquire) {
         return;
     }
-    let cr3 = thread::key_for(cr3); // SELFBUILD2: a thread's FS_BASE lives under its thread key
-    for (k, v) in FS_TAB.iter() {
-        if k.load(Ordering::Acquire) == cr3 {
-            let fs = v.load(Ordering::Acquire);
-            if fs != 0 {
-                if let Ok(va) = x86_64::VirtAddr::try_new(fs) {
-                    x86_64::registers::model_specific::FsBase::write(va);
-                }
-            }
-            return;
-        }
+    // SELFBUILD2: a thread's FS_BASE lives under its thread key
+    if let Some(fs) = fs_tab_get(thread::key_for(cr3)).filter(|fs| *fs != 0)
+        && let Ok(va) = x86_64::VirtAddr::try_new(fs)
+    {
+        x86_64::registers::model_specific::FsBase::write(va);
     }
 }
 
@@ -610,6 +598,7 @@ fn run_inner(path: &str, argv: &[&str], deadline_ms: u64, interactive: bool, out
         exe_obj: Some(pin.clone()),
     });
     let pml4 = root.pml4;
+    fpu::first(pml4); // without a place it ends at its first SSE instruction
     let joined = proc::register(&root, None);
     // F62 (SR10514): the Log Out marks the principal, then walks the table: it saw this process, or the mark is seen here.
     if !joined || session_closed(&principal) {
@@ -891,7 +880,7 @@ pub fn selftest3() {
 
 /// SELFBUILD2: the FS_BASE recorded for thread key `key` (`None` = no entry).
 pub fn fs_tab_get(key: u64) -> Option<u64> {
-    FS_TAB.iter().find(|(k, _)| k.load(Ordering::Acquire) == key).map(|(_, v)| v.load(Ordering::Acquire))
+    FS_TAB.find(key).map(|s| s.v.load(Ordering::Acquire))
 }
 
 /// SELFBUILDMETAL (B367): where the SYSCALL stub parks the user's six ARGUMENT registers on the task's kernel stack, as

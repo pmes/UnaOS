@@ -216,7 +216,7 @@ impl ProcInfo {
     /// futex waiters, signal stacks, the loader.
     pub fn forget_address(&self) {
         super::forget_address(self.pml4);
-        super::thread::release_all(self.pid);
+        super::thread::release_all(self);
     }
 }
 
@@ -481,7 +481,7 @@ static LEFT: crate::sync::Mutex<Vec<Left>> = crate::sync::Mutex::new(Vec::new())
 type Left = (Arc<ProcInfo>, super::thread::Tasks, u64);
 
 pub fn left_add(i: &Arc<ProcInfo>, asked: u64) {
-    let tasks = super::thread::tasks_of(i.pid);
+    let tasks = super::thread::tasks_of(i);
     x86_64::instructions::interrupts::without_interrupts(|| {
         let mut l = LEFT.lock();
         if !l.iter().any(|e| Arc::ptr_eq(&e.0, i)) {

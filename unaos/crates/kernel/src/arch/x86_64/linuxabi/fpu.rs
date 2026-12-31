@@ -22,31 +22,28 @@
 //! - FXSAVE, not XSAVE: XCR0 would be x87|SSE (nothing here saves YMM), which is exactly what FXSAVE covers; CR4.OSXSAVE stays clear,
 //!   so CPUID reports OSXSAVE=0, AVX/VEX is a clean `#UD` and libc dispatchers pick their SSE2 paths. Lazy CR0.TS/#NM is not used:
 //!   the U2.5 first-entry `fninit` scrub in `user_task_trampoline` runs at CPL 0 and would itself trap with TS set.
-//! - One slot per process in a lock-free static table keyed by PML4 (the `FS_TAB` shape) — `fork` copies the parent's state into
-//!   it before the child task exists, which is why a Linux process does not use `Task::fpu`. A process with no slot (table full)
-//!   runs with OSFXSR clear: its first SSE instruction is `#UD` → SIGSEGV zombie. Fail closed.
+//! - One place per thread key in a lock-free table (`slots.rs`, the `FS_TAB` shape) — `fork` copies the parent's state into
+//!   it before the child task exists, which is why a Linux process does not use `Task::fpu`. The dispatch makes no place, for it runs in the
+//!   scheduler: a run's first program has its from [`first`]. A task without one runs with OSFXSR clear: its first SSE instruction is
+//!   `#UD` → SIGSEGV zombie. Fail closed.
 
 use core::cell::UnsafeCell;
-use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicPtr, AtomicU64, Ordering};
 
 use super::super::gdt::MAX_CPUS;
+use super::slots::{Slot, Slots};
 use crate::arch::sched::fpu::{core_init, fxrstor, fxsave, set_osfxsr, FpuArea as Area, INIT};
 pub use crate::arch::sched::fpu::{supported, CR4_FLIPS, MXCSR_INIT};
 
-const SLOTS: usize = super::thread::TASKS;
+struct State(UnsafeCell<Area>);
+// SAFETY: a place's area is touched only by the core its (pinned) process runs on, at dispatch/switch-back with IF=0, or by the
+// fork parent before the child exists; ownership is claimed by CAS on its key.
+unsafe impl Sync for State {}
 
-struct Slot {
-    key: AtomicU64,
-    area: UnsafeCell<Area>,
-}
-// SAFETY: a slot's area is touched only by the core its (pinned) process runs on, at dispatch/switch-back with IF=0, or by the
-// fork parent before the child exists; ownership is claimed by CAS on `key`.
-unsafe impl Sync for Slot {}
-
-static TAB: [Slot; SLOTS] = [const { Slot { key: AtomicU64::new(0), area: UnsafeCell::new(Area([0; 512])) } }; SLOTS];
-/// Per core: PML4 of the Linux process whose FP state is LIVE in this core's registers (0 = none) and its slot index.
+static TAB: Slots<State> = Slots::new();
+/// Per core: PML4 of the Linux process whose FP state is LIVE in this core's registers (0 = none) and its place.
 static LIVE_KEY: [AtomicU64; MAX_CPUS] = [const { AtomicU64::new(0) }; MAX_CPUS];
-static LIVE_IDX: [AtomicUsize; MAX_CPUS] = [const { AtomicUsize::new(0) }; MAX_CPUS];
+static LIVE_AT: [AtomicPtr<Slot<State>>; MAX_CPUS] = [const { AtomicPtr::new(core::ptr::null_mut()) }; MAX_CPUS];
 
 pub static SAVES: AtomicU64 = AtomicU64::new(0);
 pub static RESTORES: AtomicU64 = AtomicU64::new(0);
@@ -57,22 +54,23 @@ pub fn hwcap() -> u64 {
     core::arch::x86_64::__cpuid(1).edx as u64
 }
 
-fn find(cr3: u64) -> Option<usize> {
-    TAB.iter().position(|s| s.key.load(Ordering::Acquire) == cr3)
+fn fresh() -> State {
+    State(UnsafeCell::new(Area([0; 512])))
 }
 
-/// Claim a slot for `cr3` (or return its existing one), seeded with `seed` when newly claimed.
-fn claim(cr3: u64, seed: *const Area) -> Option<usize> {
-    if let Some(i) = find(cr3) {
-        return Some(i);
+/// `key`'s place; with the initial state in it when it had none. Only where `make` says so is one asked of the heap.
+fn claim(key: u64, make: bool) -> Option<&'static Slot<State>> {
+    if let Some(s) = TAB.find(key) {
+        return Some(s);
     }
-    for (i, s) in TAB.iter().enumerate() {
-        if s.key.compare_exchange(0, cr3, Ordering::AcqRel, Ordering::Acquire).is_ok() {
-            unsafe { core::ptr::copy_nonoverlapping(seed, s.area.get(), 1) };
-            return Some(i);
-        }
-    }
-    None
+    let s = if make { TAB.take(key, fresh()) } else { TAB.have(key) }?;
+    unsafe { core::ptr::copy_nonoverlapping(&INIT, s.v.0.get(), 1) };
+    Some(s)
+}
+
+/// A run's first program gets its place, before its task is made. `false`: the heap has nothing.
+pub fn first(pml4: u64) -> bool {
+    claim(pml4, true).is_some()
 }
 
 /// `sched::fpu::dispatch`'s Linux arm (IF=0, before the switch into the task). `true` = `name` is a Linux task and was handled
@@ -83,11 +81,11 @@ pub fn dispatch(cpu: usize, cr3: u64, name: &str) -> bool {
     }
     let cr3 = super::thread::key_for(cr3); // SELFBUILD2: one slot per THREAD key
     if cr3 != 0 && super::ACTIVE.load(Ordering::Acquire) && supported() {
-        if let Some(i) = claim(cr3, &INIT) {
+        if let Some(s) = claim(cr3, false) {
             core_init(cpu);
             set_osfxsr(cpu, true);
-            unsafe { fxrstor(TAB[i].area.get()) };
-            LIVE_IDX[cpu].store(i, Ordering::Relaxed);
+            unsafe { fxrstor(s.v.0.get()) };
+            LIVE_AT[cpu].store(s as *const _ as *mut _, Ordering::Relaxed);
             LIVE_KEY[cpu].store(cr3, Ordering::Relaxed);
             RESTORES.fetch_add(1, Ordering::Relaxed);
             return true;
@@ -108,46 +106,49 @@ pub fn switch_out(cpu: usize) {
         return;
     }
     LIVE_KEY[cpu].store(0, Ordering::Relaxed);
-    let i = LIVE_IDX[cpu].load(Ordering::Relaxed);
-    if TAB[i].key.load(Ordering::Acquire) == k {
-        unsafe { fxsave(TAB[i].area.get()) };
+    // SAFETY: null, or the place `dispatch` or `exec_reset` found; it is never freed.
+    if let Some(s) = unsafe { LIVE_AT[cpu].load(Ordering::Relaxed).as_ref() }.filter(|s| s.is(k)) {
+        unsafe { fxsave(s.v.0.get()) };
         SAVES.fetch_add(1, Ordering::Relaxed);
     }
     unsafe { fxrstor(&INIT) }; // the scrub: no Linux x87/XMM residue reaches the next task
 }
 
 /// `fork`: the parent is current in kernel context, so its live registers ARE its FP state — copy them into the child's slot.
-/// `false` = no slot free (the caller fails the fork with -EAGAIN).
+/// `false` = the heap has no place for it (the caller fails the fork with -EAGAIN).
 pub fn fork_into(child_cr3: u64) -> bool {
     let cpu = crate::arch::percpu::this_cpu().cpu_index as usize;
-    let Some(i) = claim(child_cr3, &INIT) else { return false };
+    let Some(s) = claim(child_cr3, true) else { return false };
     if cpu < MAX_CPUS && LIVE_KEY[cpu].load(Ordering::Relaxed) != 0 {
-        unsafe { fxsave(TAB[i].area.get()) };
+        unsafe { fxsave(s.v.0.get()) };
         FORK_COPIES.fetch_add(1, Ordering::Relaxed);
     }
     true
 }
 
-/// `execve`: the new image starts from the Linux initial FP state.
-pub fn exec_reset() {
+/// `execve`: the new image starts from the Linux initial FP state, and what is live from here on is the place `key`'s: the caller may have been
+/// another thread than the first (SR11122).
+pub fn exec_reset(key: u64) {
     let cpu = crate::arch::percpu::this_cpu().cpu_index as usize;
     if cpu < MAX_CPUS && LIVE_KEY[cpu].load(Ordering::Relaxed) != 0 {
         unsafe { fxrstor(&INIT) };
-    }
-}
-
-/// Free `cr3`'s slot (where `FS_TAB` is cleared: `gc`, session end).
-pub fn release_slot(cr3: u64) {
-    for s in TAB.iter() {
-        if s.key.load(Ordering::Acquire) == cr3 {
-            s.key.store(0, Ordering::Release);
+        if let Some(s) = claim(key, true) {
+            LIVE_AT[cpu].store(s as *const _ as *mut _, Ordering::Relaxed);
+            LIVE_KEY[cpu].store(key, Ordering::Relaxed);
         }
     }
 }
 
-/// Slots in use (the `tests linuxabi3` leak check reads it after the session).
+/// Free `key`'s place (where `FS_TAB` is cleared: `gc`, session end).
+pub fn release_slot(key: u64) {
+    if let Some(s) = TAB.find(key) {
+        s.free();
+    }
+}
+
+/// Places in use (the `tests linuxabi3` leak check reads it after the session).
 pub fn in_use() -> usize {
-    TAB.iter().filter(|s| s.key.load(Ordering::Acquire) != 0).count()
+    TAB.count().1
 }
 
 /// SELFBUILD2 (signal delivery): the CURRENT Linux task's x87/SSE file — live in the registers while it runs in the kernel — as

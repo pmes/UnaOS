@@ -53,15 +53,17 @@ pub fn call(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, nr: u64, a: [u64
     replace(p, info, ktop)
 }
 
-/// So often a line says that `execve` still waits for the other threads.
+/// So often a line says that `execve` still waits, and for whom.
 const SAY_MS: u64 = 10_000;
 
 /// The second part: the caller's other threads end, then the old program does. `RETRY`: not all have left; the lock is given back meanwhile,
 /// for some of them need it to leave (SR11042).
 ///
-/// The wait has no bound, and nothing is told to the caller: there is no caller any more to go back to. What it waits for has bounds: a thread leaves
-/// at the end of its time slice, at the next turn of a call that waits, or when the disk has answered (`diskwait::BOUND_MS`). The wait ends
-/// with the process, by a `kill`, by Ctrl+C or for want of memory.
+/// The wait has no bound, and nothing is told to the caller: there is no caller any more to go back to. A thread that it waits for has bounds: it
+/// leaves at the end of its time slice, at the next turn of a call that waits, or when the disk has answered (`diskwait::BOUND_MS`). A child of
+/// `vfork` that still runs in this memory has none: it lets go when it calls `execve` or ends, and Linux would not wait for it, for there the old
+/// memory outlives the program. The wait ends with the process, by a `kill`, by Ctrl+C or for want of memory; and every ten seconds the log names
+/// each of them and the call it is in (SR11123).
 fn replace(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64) -> i64 {
     let now = crate::arch::ms().max(1);
     if info.next(|n| n.as_ref().is_some_and(|n| Some(n.task) != crate::arch::sched::current_id())) {
@@ -76,8 +78,8 @@ fn replace(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64) -> i64 {
         }));
         if say {
             let mut who = String::new();
-            super::thread::tasks_of(info.pid).say(&mut who);
-            serial_println!("[linuxabi] execve pid={} waits for its other threads:{}", info.pid, who);
+            super::thread::say_awaited(info, &mut who);
+            serial_println!("[linuxabi] execve pid={} waits in_ms={}:{}", info.pid, info.next(|n| n.as_ref().map_or(0, |n| now - n.asked)), who);
         }
         return sys::RETRY;
     }
@@ -109,9 +111,10 @@ fn replace(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64) -> i64 {
     p.exe = full.clone();
     super::memcard::rename(info, &full);
     p.exe_obj = Some(pin); // PATHAUTH3 R2.4 (SR10269): what `/proc/self/exe` executes
-    super::fs_tab_clear(super::thread::key_for(info.pml4)); // SELFBUILD2: the calling thread's key
     super::signal::exec_reset(info); // caught signals back to SIG_DFL
-    super::fpu::exec_reset(); // LINUXABI3: the new image starts from the Linux initial x87/SSE state
+    super::thread::becomes_first(info); // SR11122: whoever called it
+    super::fs_tab_clear(info.pml4);
+    super::fpu::exec_reset(info.pml4); // LINUXABI3: the new image starts from the Linux initial x87/SSE state
     for s in p.fds.iter_mut() {
         if s.as_ref().is_some_and(|e| e.cloexec) {
             *s = None;

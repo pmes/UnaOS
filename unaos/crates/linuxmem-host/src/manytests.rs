@@ -8,8 +8,10 @@ use super::*;
 use l::{signal, sys::RETRY};
 
 /// One thread more of `p`, or the errno.
-fn more(p: &Arc<ProcInfo>) -> Result<Task, i64> {
-    let r = as_task(p, || thread::clone_thread(&mut p.lp.lock(), p, frame(), 0x10f00, 0x1000, 0, 0, 0, [0; 6]));
+fn more(p: &Arc<ProcInfo>) -> Result<Task, i64> { more_by(p, task(p)) }
+/// The same, made by the task `t` of it.
+fn more_by(p: &Arc<ProcInfo>, t: Task) -> Result<Task, i64> {
+    let r = by(t, || thread::clone_thread(&mut p.lp.lock(), p, frame(), 0x10f00, 0x1000, 0, 0, 0, [0; 6]));
     if r <= 0 { return Err(r) }
     let (id, cr3, kill) = sched::SPAWNED.lock().unwrap().take().unwrap();
     Ok(Task { id, cr3, kill: Arc::into_raw(kill), own: true })
@@ -55,7 +57,7 @@ tests! {
         assert!(p.lp.lock().asp.copy_in(at, &mut b));
         assert_eq!(u64::from_le_bytes(b), 1 << 9, "the mask did not stay");
         // It can have threads again, and it ends as any other.
-        let u = thread(&p);
+        let u = more_by(&p, t).unwrap();
         assert_ne!(by(u, || thread::gettid(&p)), p.pid as i64);
         assert!(by(t, || !thread::on_exit(&p, false)), "a thread is left");
         assert!(by(u, || thread::on_exit(&p, false)), "it was the last");

@@ -15,6 +15,7 @@
 #[path = "../../../kernel/src/arch/x86_64/linuxabi/memcard.rs"] pub mod memcard;
 #[path = "../../../kernel/src/arch/x86_64/linuxabi/oom.rs"] pub mod oom;
 #[path = "../../../kernel/src/arch/x86_64/linuxabi/pages.rs"] pub mod pages;
+#[path = "../../../kernel/src/arch/x86_64/linuxabi/slots.rs"] mod slots;
 #[path = "../../../kernel/src/arch/x86_64/linuxabi/space.rs"] mod space;
 #[path = "../../../kernel/src/arch/x86_64/linuxabi/table.rs"] mod table;
 #[path = "../../../kernel/src/arch/x86_64/linuxabi/thread.rs"] pub mod thread;
@@ -41,7 +42,7 @@ pub fn principal_ended(_: &str) -> bool { false }
 pub fn sys_name(_: u64) -> &'static str { "?" }
 pub fn dying() -> bool { false }
 pub fn root_exited(_: u64, _: bool) {}
-pub fn fs_tab_set(k: u64, v: u64) { FS.lock().unwrap().insert(k, v); }
+pub fn fs_tab_set(k: u64, v: u64) -> bool { FS.lock().unwrap().insert(k, v); true }
 pub fn fs_tab_get(k: u64) -> Option<u64> { FS.lock().unwrap().get(&k).copied() }
 pub fn fs_tab_clear(k: u64) { FS.lock().unwrap().remove(&k); }
 static FS: std::sync::Mutex<std::collections::BTreeMap<u64, u64>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
@@ -53,7 +54,7 @@ const ARGS: [u64; 6] = [88, 96, 104, 112, 120, 128];
 pub fn frame_args(ktop: u64) -> [u64; 6] { ARGS.map(|o| unsafe { *((ktop - o) as *const u64) }) }
 pub fn set_frame_args(ktop: u64, v: [u64; 6]) { ARGS.iter().zip(v).for_each(|(o, x)| unsafe { *((ktop - o) as *mut u64) = x }) }
 
-pub mod fpu { pub fn exec_reset() {} pub fn save_live(_: &mut [u8; 512]) -> bool { false } pub fn restore_live(_: &[u8; 512]) -> bool { false } pub fn release_slot(_: u64) {} pub fn hwcap() -> u64 { 0 } pub fn fork_into(_: u64) -> bool { true } }
+pub mod fpu { pub fn exec_reset(_: u64) {} pub fn save_live(_: &mut [u8; 512]) -> bool { false } pub fn restore_live(_: &[u8; 512]) -> bool { false } pub fn release_slot(_: u64) {} pub fn hwcap() -> u64 { 0 } pub fn fork_into(_: u64) -> bool { true } }
 pub mod remap {
     use super::proc::ProcInfo;
     pub fn forget_key(_: u64) {} pub fn forget_pid(_: u32) {} pub fn forget_all() {} pub fn fork_copy(_: &ProcInfo, _: u32, _: u64) {}
