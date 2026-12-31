@@ -11202,15 +11202,13 @@ fn current_ttbr0() -> u64 {
 /// caller's core, 1 = a sibling online core (genuine cross-core parallelism). Returns the thread handle, or a
 /// negative errno (`-EFAULT` bad entry/sp, `-EINVAL` from the shared ASID-0 context, `-EAGAIN` table full).
 fn sys_thread_spawn(entry: u64, sp: u64, arg: u64, place: u64) -> i64 {
-    let (base, size) = super::uslots::user_region();
-    let win_end = base + size as u64;
-    // entry: 4-aligned and inside the window (exec enforcement is left to the page permissions).
-    if entry & 3 != 0 || entry < base || entry >= win_end {
+    // entry: 4-aligned and in the program's memory, the classic window or the ELF window (exec enforcement is left to the
+    // page permissions).
+    if entry & 3 != 0 || !user_range_ok(entry, 4, false) {
         return EFAULT;
     }
-    // sp: 16-aligned, at/below the window top, with at least 16 writable bytes below it (excludes the RO code
-    // page, so a stack aimed at page 0 is refused).
-    if sp & 0xF != 0 || sp > win_end || sp < 16 || !user_range_ok(sp - 16, 16, true) {
+    // sp: 16-aligned, with at least 16 writable bytes below it (so a stack aimed at a code page is refused).
+    if sp & 0xF != 0 || sp < 16 || !user_range_ok(sp - 16, 16, true) {
         return EFAULT;
     }
     let ttbr0 = current_ttbr0();
