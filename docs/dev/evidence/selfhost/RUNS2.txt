@@ -562,3 +562,5 @@ Patch 1 (scheduler cure) over the reviewed LINEWAIT, with the recorder (71a1155b
   In every boot the pump also held the compositor's pass buffers (wm.rs:30501, :30686 to :30690) once for long: 121, 212, 148, 171, 120, 122 ms.
   The two are not tied together by a time in the log: that the pump is drawing the first desktop in the gap is a reading, not a measurement.
   :: LINEWAIT: held=4/1 or 4/2 live=5/0 bound=50 -> PASS :: in six of six. SLEEPWAKE PASS in six of six (shut_ms=618, open_ms=19 or 20, bound 60).
+
+WINDOW2 (row SR11065), read in the join tree's capture r44/serial-sleepwake-tip3.txt, not a boot of mine: `/var/tmp/linux/window2-fixed20m.lnx: refused (-EACCES)`. Cause open.
