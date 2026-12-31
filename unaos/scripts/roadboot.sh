@@ -94,9 +94,15 @@ if [ "$KIND" = later ]; then
     set -- -drive "if=none,id=ssd,format=raw,file=$ssd" -device "ide-hd,drive=ssd$b"
     [ "$WHAT" = words ] || set -- "$@" -drive "if=none,id=card,format=raw,file=$stick" -device "usb-storage,bus=xhci.0,drive=card$a"
     echo "ROAD: later: $WHAT (serial: target/road-$KIND-1.log)"; start "$T/road-$KIND-1.log" "$@"; sign_in
-    awk '/BdsDxe: start|\[bootdisk\]|\[vfs\] root|UNAFSX86: root|\[keyboot\] (hold|root)|\[automount\]|candidate/ { if (n++ < 40) print "ROAD:   says: " substr($0, 1, 260) }' "$log"
-    root_is ""; need '[desktop] built at='; [ "$WHAT" != words ] || need '[keyboot] root unlocked' 'via=words'
-    told; stop; rm -f "$ssd" "$stick"
+    awk '/BdsDxe: start|\[bootdisk\]|\[vfs\] root|UNAFSX86: root|\[keyboot\] (hold|root)|\[automount\]|candidate|twin|TWIN/ { if (n++ < 40) print "ROAD:   says: " substr($0, 1, 260) }' "$log"
+    # TWINROOT (SR11118): the system volume is the one of the disk the computer was started from.
+    case "$WHAT" in stick) root_is global;; *) root_is ahci;; esac; need '[desktop] built at='; [ "$WHAT" != words ] || need '[keyboot] root unlocked' 'via=words'
+    told; stop
+    if [ "$WHAT" = stick ]; then   # the disk's system volume was not written: compared from outside, from its first sector on
+        at="$(awk '/\[install\]   p2 unafs lba / { s = $0; sub(/.* lba /, "", s); sub(/\..*/, "", s); print s; exit }' "$T/road-beside-1.log")"
+        if [ -n "$at" ] && cmp -s -i "$((at * 512))" "$ssd" "$T/road-ssd-beside.img"; then good "the disk's system volume is as it was, every byte"; else bad "the disk's system volume was written, or its place is not known (${at:-none})"; fi
+    fi
+    rm -f "$ssd" "$stick"
     echo "ROAD: kernel $(awk '/match=\/KERNEL.ELF/ { s = $0; sub(/.* sha=/, "", s); sub(/ .*/, "", s); print s; exit }' "$log") later, $WHAT -> $([ "$rc" = 0 ] && echo PASS || echo FAIL)"; exit "$rc"
 fi
 
