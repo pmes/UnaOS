@@ -1,5 +1,5 @@
 //! UnaOS files. A `File` is a kernel handle. What the kernel cannot do is answered "unsupported"
-//! here: links, locks, permissions, and setting times.
+//! here: links and permissions.
 use unaos_abi::{self as abi, *};
 
 use crate::ffi::{OsStr, OsString};
@@ -14,7 +14,7 @@ pub use crate::sys::fs::common::{
 };
 use crate::sys::pal::handle::Handle;
 use crate::sys::pal::path::{Abs, absolute};
-use crate::sys::pal::{cvt, os_err, unsupported, unsupported_err};
+use crate::sys::pal::{cvt, os_err, unsupported};
 use crate::sys::time::SystemTime;
 use crate::sys::{FromInner, IntoInner};
 
@@ -25,6 +25,8 @@ pub struct File(Handle);
 pub struct FileAttr {
     size: u64,
     kind: FileType,
+    volume: u64,
+    id: u64,
     modified: Option<SystemTime>,
     accessed: Option<SystemTime>,
     created: Option<SystemTime>,
@@ -56,7 +58,10 @@ pub struct OpenOptions {
 }
 
 #[derive(Copy, Clone, Debug, Default)]
-pub struct FileTimes {}
+pub struct FileTimes {
+    accessed: Option<SystemTime>,
+    modified: Option<SystemTime>,
+}
 
 /// The kernel reports no permissions and has no read-only mark, so this always says "not
 /// read-only".
@@ -78,6 +83,8 @@ impl From<FileStat> for FileAttr {
         FileAttr {
             size: s.size,
             kind: FileType(s.kind),
+            volume: s.volume,
+            id: s.id,
             modified: time(STAT_HAS_MTIME, s.modified, s.modified_ns),
             accessed: time(STAT_HAS_ACCESSED, s.accessed, s.accessed_ns),
             created: time(STAT_HAS_CREATED, s.created, s.created_ns),
@@ -94,6 +101,14 @@ fn stat_abs(abs: &Abs) -> io::Result<FileAttr> {
 impl FileAttr {
     pub fn size(&self) -> u64 {
         self.size
+    }
+
+    pub fn volume(&self) -> u64 {
+        self.volume
+    }
+
+    pub fn file_id(&self) -> u64 {
+        self.id
     }
 
     pub fn perm(&self) -> FilePermissions {
@@ -131,8 +146,26 @@ impl FilePermissions {
 }
 
 impl FileTimes {
-    pub fn set_accessed(&mut self, _t: SystemTime) {}
-    pub fn set_modified(&mut self, _t: SystemTime) {}
+    pub fn set_accessed(&mut self, t: SystemTime) {
+        self.accessed = Some(t);
+    }
+
+    pub fn set_modified(&mut self, t: SystemTime) {
+        self.modified = Some(t);
+    }
+
+    fn to_kernel(self) -> abi::FileTimes {
+        let mut s = abi::FileTimes::default();
+        if let Some(t) = self.accessed {
+            (s.accessed, s.accessed_ns) = t.to_unix();
+            s.flags |= STAT_HAS_ACCESSED;
+        }
+        if let Some(t) = self.modified {
+            (s.modified, s.modified_ns) = t.to_unix();
+            s.flags |= STAT_HAS_MTIME;
+        }
+        s
+    }
 }
 
 impl FileType {
@@ -322,23 +355,30 @@ impl File {
     }
 
     pub fn lock(&self) -> io::Result<()> {
-        unsupported()
+        cvt(abi::lock(self.0.raw(), FILE_LOCK_EXCLUSIVE)).map(drop)
     }
 
     pub fn lock_shared(&self) -> io::Result<()> {
-        unsupported()
+        cvt(abi::lock(self.0.raw(), FILE_LOCK_SHARED)).map(drop)
     }
 
     pub fn try_lock(&self) -> Result<(), TryLockError> {
-        Err(TryLockError::Error(unsupported_err()))
+        self.lock_now(FILE_TRY_LOCK_EXCLUSIVE)
     }
 
     pub fn try_lock_shared(&self) -> Result<(), TryLockError> {
-        Err(TryLockError::Error(unsupported_err()))
+        self.lock_now(FILE_TRY_LOCK_SHARED)
+    }
+
+    fn lock_now(&self, op: u64) -> Result<(), TryLockError> {
+        match abi::lock(self.0.raw(), op) {
+            EAGAIN => Err(TryLockError::WouldBlock),
+            r => cvt(r).map(drop).map_err(TryLockError::Error),
+        }
     }
 
     pub fn unlock(&self) -> io::Result<()> {
-        unsupported()
+        cvt(abi::lock(self.0.raw(), FILE_UNLOCK)).map(drop)
     }
 
     pub fn truncate(&self, size: u64) -> io::Result<()> {
@@ -403,8 +443,11 @@ impl File {
         if perm.readonly { unsupported() } else { Ok(()) }
     }
 
-    pub fn set_times(&self, _times: FileTimes) -> io::Result<()> {
-        unsupported()
+    pub fn set_times(&self, times: FileTimes) -> io::Result<()> {
+        let times = times.to_kernel();
+        let kept = cvt(abi::set_times(self.0.raw(), &times))? as u32;
+        // A volume may not keep one of them.
+        if kept & times.flags == times.flags { Ok(()) } else { unsupported() }
     }
 }
 
@@ -462,12 +505,14 @@ pub fn set_perm_nofollow(p: &Path, perm: FilePermissions) -> io::Result<()> {
     set_perm(p, perm)
 }
 
-pub fn set_times(_p: &Path, _times: FileTimes) -> io::Result<()> {
-    unsupported()
+pub fn set_times(p: &Path, times: FileTimes) -> io::Result<()> {
+    let mut opts = OpenOptions::new();
+    opts.read(true);
+    File::open(p, &opts)?.set_times(times)
 }
 
-pub fn set_times_nofollow(_p: &Path, _times: FileTimes) -> io::Result<()> {
-    unsupported()
+pub fn set_times_nofollow(p: &Path, times: FileTimes) -> io::Result<()> {
+    set_times(p, times)
 }
 
 /// Nothing on UnaOS is a link.

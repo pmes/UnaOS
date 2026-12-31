@@ -47,6 +47,19 @@ pub unsafe fn spawn(req: &SpawnReq) -> i64 {
     unsafe { call::<SYS_SPAWN_REQ, 2>([req as *const _ as u64, size_of::<SpawnReq>() as u64]) }
 }
 
+/// Start a program that gets `extra` handles beside its three streams.
+///
+/// # Safety
+///
+/// As `spawn`.
+pub unsafe fn spawn_extra(req: &SpawnReq, extra: &[SpawnHandle]) -> i64 {
+    let (at, n) = (extra.as_ptr() as u64, extra.len() as u64);
+    let req = SpawnReqExtra { req: *req, extra: at, extra_len: n };
+    let len = size_of::<SpawnReqExtra>() as u64;
+    // SAFETY: the caller answers for what is in it.
+    unsafe { call::<SYS_SPAWN_REQ, 2>([&raw const req as u64, len]) }
+}
+
 /// How a child ended, into `out`. With `WAIT_NOHANG`, `EAGAIN` while it runs.
 pub fn wait_pid(pid: u64, out: &mut WaitStatus, flags: u64) -> i64 {
     // SAFETY: `out` is a writable WaitStatus.
@@ -298,6 +311,29 @@ pub fn sync(handle: u64) -> i64 {
     unsafe { call::<SYS_FILE_SYNC, 1>([handle]) }
 }
 
+/// Lock the file that `handle` is, or give the lock back: `FILE_LOCK_*`, `FILE_TRY_LOCK_*` and
+/// `FILE_UNLOCK`. The lock belongs to what is open, so duplicates share it, and it ends with the
+/// last of them. It hinders nothing but other locks.
+pub fn lock(handle: u64, op: u64) -> i64 {
+    // SAFETY: no pointers.
+    unsafe { call::<SYS_FILE_LOCK, 2>([handle, op]) }
+}
+
+/// Set those of a file's or a folder's times that `times.flags` names. The answer is the flags of
+/// those that the volume keeps.
+pub fn set_times(handle: u64, times: &FileTimes) -> i64 {
+    let len = size_of::<FileTimes>() as u64;
+    // SAFETY: `times` is a readable FileTimes.
+    unsafe { call::<SYS_FILE_SET_TIMES, 3>([handle, times as *const _ as u64, len]) }
+}
+
+/// Give the flags of `handle` that `mask` names the values they have in `value`. They are this
+/// handle's alone: a duplicate starts without any. The answer is the flags it had.
+pub fn flags(handle: u64, mask: u64, value: u64) -> i64 {
+    // SAFETY: no pointers.
+    unsafe { call::<SYS_FILE_FLAGS, 3>([handle, mask, value]) }
+}
+
 pub fn close(handle: u64) -> i64 {
     // SAFETY: no pointers.
     unsafe { call::<SYS_FILE_CLOSE, 1>([handle]) }
@@ -307,6 +343,12 @@ pub fn close(handle: u64) -> i64 {
 pub fn dup(handle: u64) -> i64 {
     // SAFETY: no pointers.
     unsafe { call::<SYS_FILE_DUP, 2>([handle, FILE_DUP_ANY]) }
+}
+
+/// The same, but under the number `onto`, which is the answer. What was open there is closed.
+pub fn dup_onto(handle: u64, onto: u64) -> i64 {
+    // SAFETY: no pointers.
+    unsafe { call::<SYS_FILE_DUP, 2>([handle, onto]) }
 }
 
 /// The next names of a folder, as whole `ListEntry` records. The bytes written; 0 is the end.

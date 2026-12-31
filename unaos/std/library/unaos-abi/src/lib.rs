@@ -129,6 +129,25 @@ pub struct SpawnReq {
     /// The caller's handles, or `HANDLE_NULL`.
     pub stdio: [u64; 3],
 }
+/// One more handle for a child: a duplicate of the caller's `handle`, as the child's number `child`
+/// (3 or more, below 1024).
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct SpawnHandle {
+    pub child: u64,
+    pub handle: u64,
+}
+/// What `SYS_SPAWN_REQ` reads, by its length, for a child that gets more than three handles.
+///
+/// A kernel that does not know it answers `EINVAL`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct SpawnReqExtra {
+    pub req: SpawnReq,
+    /// `extra_len` `SpawnHandle`s, no `child` twice.
+    pub extra: u64,
+    pub extra_len: u64,
+}
 /// The most that a child's words and variables may be together, each with a zero byte at its end.
 pub const SPAWN_BYTES_MAX: usize = 2 * 1024 * 1024;
 /// Reads end at once; writes are taken and thrown away.
@@ -172,6 +191,20 @@ pub const SYS_PATH_RENAME: u64 = 113;
 pub const SYS_PATH_REMOVE: u64 = 114;
 pub const SYS_FOLDER_GET: u64 = 115;
 pub const SYS_FOLDER_SET: u64 = 116;
+pub const SYS_FILE_LOCK: u64 = 118;
+pub const SYS_FILE_SET_TIMES: u64 = 119;
+pub const SYS_FILE_FLAGS: u64 = 120;
+
+// What `SYS_FILE_LOCK` is to do.
+pub const FILE_LOCK_SHARED: u64 = 1;
+pub const FILE_LOCK_EXCLUSIVE: u64 = 2;
+/// The two above, but `EAGAIN` instead of waiting.
+pub const FILE_TRY_LOCK_SHARED: u64 = 3;
+pub const FILE_TRY_LOCK_EXCLUSIVE: u64 = 4;
+pub const FILE_UNLOCK: u64 = 5;
+
+/// A flag of `SYS_FILE_FLAGS`: what would wait answers `EAGAIN`.
+pub const FILE_FLAG_NOWAIT: u64 = 1;
 
 pub const FILE_O_READ: u64 = 1;
 pub const FILE_O_WRITE: u64 = 2;
@@ -192,6 +225,7 @@ pub const FILE_SEEK_END: u64 = 2;
 // `FileStat::kind`.
 pub const FILE_KIND_FILE: u32 = 0;
 pub const FILE_KIND_FOLDER: u32 = 1;
+pub const FILE_KIND_PIPE: u32 = 2;
 pub const FILE_KIND_CONSOLE: u32 = 3;
 
 /// What precedes each name that `SYS_FILE_LIST` writes.
@@ -296,6 +330,19 @@ pub const STAT_HAS_MTIME: u32 = 2;
 pub const STAT_HAS_CREATED: u32 = 4;
 pub const STAT_HAS_ACCESSED: u32 = 8;
 
+/// What `SYS_FILE_SET_TIMES` reads. Times are as in `FileStat`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct FileTimes {
+    /// Which to set: `STAT_HAS_MTIME`, `STAT_HAS_ACCESSED`. The other stays as it is.
+    pub flags: u32,
+    pub reserved: u32,
+    pub modified: u64,
+    pub accessed: u64,
+    pub modified_ns: u32,
+    pub accessed_ns: u32,
+}
+
 /// Every call of this crate with the names of its arguments in their order. `calls.rs` cannot pass
 /// another number of them, and `abi-check.sh` compares the table with the kernel's.
 pub const CALLS: &[(u64, &str, &[&str])] = &[
@@ -343,5 +390,8 @@ pub const CALLS: &[(u64, &str, &[&str])] = &[
     (SYS_PATH_REMOVE, "SYS_PATH_REMOVE", &["path", "path_len"]),
     (SYS_FOLDER_GET, "SYS_FOLDER_GET", &["buf", "len"]),
     (SYS_FOLDER_SET, "SYS_FOLDER_SET", &["path", "path_len"]),
+    (SYS_FILE_LOCK, "SYS_FILE_LOCK", &["handle", "op"]),
+    (SYS_FILE_SET_TIMES, "SYS_FILE_SET_TIMES", &["handle", "times", "len"]),
+    (SYS_FILE_FLAGS, "SYS_FILE_FLAGS", &["handle", "mask", "value"]),
     (SYS_START_INFO, "SYS_START_INFO", &["which", "buf", "len"]),
 ];

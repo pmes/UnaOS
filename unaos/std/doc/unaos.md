@@ -19,7 +19,7 @@ To be named when the target is offered to the Rust project. Tier 3 needs at leas
 - `core`, `alloc` and `std` build. `std` calls the kernel directly; there is no libc. The calls, their numbers and
   layouts are in the `unaos-abi` crate, the same for both processors.
 - The kernel must have the call that sets a thread's pointer (`SYS_THREAD_PTR`, 90): without it no program of `std`
-  starts. Any other call from 82 to 117 that it does not have is an `Unsupported` error from the part of `std` that
+  starts. Any other call from 82 to 120 that it does not have is an `Unsupported` error from the part of `std` that
   needs it, and never a success that is not true. Memory, sleeping, the console and program arguments then use the
   kernel's older calls.
 - Programs are ELF files, linked by `rust-lld` at a fixed address. The first thread's stack is as
@@ -50,10 +50,13 @@ What `std` does on a kernel that has all of its calls:
 | `env::args`, `env::vars`, `env::current_exe`, `env::set_current_dir` | Supported |
 | `env::current_dir` | Supported. An error in a program that has no folder, as when nobody is logged in |
 | `io::stdin`, `io::stdout`, `io::stderr`, `io::pipe`, `is_terminal` | Supported |
-| `std::os::unaos::io` | The kernel's handles, owned, borrowed and raw, of files, pipes, the standard streams and a child's |
-| `fs`: files, folders, `read_dir`, `rename`, `try_clone`, `set_len`, `sync_all` | Supported, as far as the volume is: `rename` onto a file that exists is Unsupported on a FAT volume. `sync_all` also answers `Ok` for a disk that has everything but cannot say that it is on the medium |
-| `fs`: times of a file | Read, where the volume keeps them. Setting them is Unsupported |
-| `fs`: links, locks, making a file read-only | Unsupported |
+| `std::os::unaos::io` | The kernel's handles, owned, borrowed and raw, of files, pipes, the standard streams and a child's. `HandleExt::set_nonblocking`: a read or a write that would wait is `WouldBlock`, through this handle and not through its duplicates |
+| `std::os::unaos::process` | `CommandExt::handle` gives a child more handles than its three streams, under numbers of the parent's choice. It gets no others |
+| `std::os::unaos::ffi`, `std::os::unaos::fs` | `OsStrExt` and `OsStringExt`, as on Unix; `MetadataExt`: a file's volume and its number there |
+| `fs`: files, folders, `read_dir`, `rename`, `try_clone`, `set_len`, `sync_all` | Supported. `sync_all` also answers `Ok` for a disk that has everything but cannot say that it is on the medium |
+| `fs`: times of a file | Read and set, where the volume keeps them, as finely as it does; Unsupported if it does not |
+| `fs`: `File::lock` and the others | Supported. They hinder only other locks. To make a shared lock exclusive, `lock` gives it back first; a `try_lock` that fails keeps it |
+| `fs`: links, making a file read-only | Unsupported |
 | Paths | UTF-8 only; another path is an `InvalidFilename` error |
 | `process` | Supported: arguments, variables, a folder, all three streams inherited, piped, from files or empty, exit code, `kill`. Arguments and variables together may be 2 MiB, or the error is `ArgumentListTooLong` |
 | `ExitStatus::code` | `None` for a child that was killed or ended by a fault |

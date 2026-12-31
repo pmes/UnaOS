@@ -6,7 +6,7 @@ use crate::collections::BTreeMap;
 pub use crate::ffi::OsString as EnvKey;
 use crate::ffi::{OsStr, OsString};
 use crate::num::NonZero;
-use crate::os::unaos::io::{AsHandle, AsRawHandle};
+use crate::os::unaos::io::{AsHandle, AsRawHandle, OwnedHandle, RawHandle};
 use crate::path::Path;
 use crate::process::StdioPipes;
 use crate::sys::fs::File;
@@ -50,6 +50,8 @@ pub struct Command {
     stdin: Option<Stdio>,
     stdout: Option<Stdio>,
     stderr: Option<Stdio>,
+    /// What the child gets beside its streams, by the child's numbers.
+    handles: BTreeMap<RawHandle, OwnedHandle>,
 }
 
 #[derive(Debug)]
@@ -73,6 +75,7 @@ impl Command {
             stdin: None,
             stdout: None,
             stderr: None,
+            handles: BTreeMap::new(),
         }
     }
 
@@ -98,6 +101,10 @@ impl Command {
 
     pub fn stderr(&mut self, stderr: Stdio) {
         self.stderr = Some(stderr);
+    }
+
+    pub fn handle(&mut self, child: RawHandle, handle: OwnedHandle) {
+        self.handles.insert(child, handle);
     }
 
     pub fn get_program(&self) -> &OsStr {
@@ -175,18 +182,24 @@ impl Command {
         let stdin = self.stdin.as_ref().unwrap_or(default_in).open(0)?;
         let stdout = self.stdout.as_ref().unwrap_or(&default).open(1)?;
         let stderr = self.stderr.as_ref().unwrap_or(&default).open(2)?;
+        let req = SpawnReq {
+            path: spawn_arg(path.as_bytes()),
+            args: args.as_ptr() as u64,
+            args_len: args.len() as u64,
+            env: vars.as_ptr() as u64,
+            env_len: vars.len() as u64,
+            cwd: spawn_arg(cwd.as_bytes()),
+            stdio: [stdin.child, stdout.child, stderr.child],
+        };
+        let extra: Vec<SpawnHandle> = self
+            .handles
+            .iter()
+            .map(|(&child, h)| SpawnHandle { child, handle: h.as_raw_handle() })
+            .collect();
         // SAFETY: all of it is readable and outlives the call. The child's ends of the pipes close
         // here when this function returns: the child has its own by then.
         let pid = cvt(unsafe {
-            abi::spawn(&SpawnReq {
-                path: spawn_arg(path.as_bytes()),
-                args: args.as_ptr() as u64,
-                args_len: args.len() as u64,
-                env: vars.as_ptr() as u64,
-                env_len: vars.len() as u64,
-                cwd: spawn_arg(cwd.as_bytes()),
-                stdio: [stdin.child, stdout.child, stderr.child],
-            })
+            if extra.is_empty() { abi::spawn(&req) } else { abi::spawn_extra(&req, &extra) }
         })?;
         let pipes = StdioPipes { stdin: stdin.ours, stdout: stdout.ours, stderr: stderr.ours };
         Ok((Process { pid, ended: None }, pipes))
@@ -273,6 +286,7 @@ impl fmt::Debug for Command {
                 .field("stdin", &self.stdin)
                 .field("stdout", &self.stdout)
                 .field("stderr", &self.stderr)
+                .field("handles", &self.handles)
                 .finish();
         }
         write!(f, "{:?}", self.program)?;
