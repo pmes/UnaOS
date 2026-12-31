@@ -388,4 +388,83 @@ tests! {
         assert!(touch(&shell, v), "the shell ended for its page");
         assert!(hog.is_ending() && !shell.is_ending(), "hog at {at:#x}");
     }
+    /// The loop of the `linux` verb sweeps with interrupts open: the timer may let a call's sweep in at any place. Whoever has ended gives its memory
+    /// back once, and what goes by the address of its top table is the next program's from then on. With a child of `vfork` and without.
+    v14_two_sweeps_give_back_once {
+        boot(1024);
+        static Q: std::sync::Mutex<Vec<Arc<ProcInfo>>> = std::sync::Mutex::new(Vec::new());
+        fn second() {
+            proc::gc();
+            for _ in 0..4 {
+                let q = new("next");
+                l::fs_tab_set(q.pml4, 77);
+                Q.lock().unwrap().push(q);
+            }
+        }
+        for lent in [false, true] {
+            let mut n = 0;
+            for skip in 0..100 {
+                let (p, _) = caller("p");
+                let c = if lent { vfork(&p, task(&p)).0 } else { p.clone() };
+                let now = NOW.fetch_add(5, SeqCst);
+                assert!(c.mark(now));
+                c.oom.store(now, SeqCst);
+                c.end(None);
+                sched::tick();
+                said();
+                let (a, b) = (Arc::as_ptr(&c) as usize, Arc::as_ptr(&c.lp) as usize);
+                *AT.lock().unwrap() = Some(([(a, a + size_of::<ProcInfo>()), (b, b + 8)], skip, second));
+                proc::gc();
+                let over = AT.lock().unwrap().take().is_some();
+                others();
+                assert!(c.freed.load(SeqCst), "lent={lent} {skip}: it is not given back");
+                let s = said();
+                assert_eq!(s.matches("gave back").count(), 1, "lent={lent} {skip}: {s}");
+                for q in Q.lock().unwrap().drain(..) {
+                    assert_eq!(l::fs_tab_get(q.pml4), Some(77), "lent={lent} {skip}: the next program's registers are gone");
+                    exits(&q);
+                }
+                if lent { exits(&p) }
+                others(); others();
+                if over { break }
+                n += 1;
+            }
+            println!("   lent={lent}: let in at {n} places");
+            assert!(n > 3);
+        }
+    }
+    /// Ctrl-C asks the task of the `linux` verb to end. It is kept to the end of the run, but not when the kernel's heap had no place for that: then it
+    /// may be ended at any tick, and a program it was sweeping would stay half given back. So it sweeps with interrupts masked.
+    v15_who_can_be_ended_does_not_sweep_open {
+        boot(1024);
+        static OPEN: AtomicU64 = AtomicU64::new(0);
+        static SEEN: AtomicU64 = AtomicU64::new(0);
+        fn look() {
+            SEEN.fetch_add(1, SeqCst);
+            OPEN.fetch_add((MASKED.load(SeqCst) == 0) as u64, SeqCst);
+        }
+        let verb = new("verb"); // whoever the task is that sweeps
+        for keeps in [true, false] {
+            crate::drivers::block::KEEPS.store(keeps, SeqCst);
+            OPEN.store(0, SeqCst);
+            for left in [false, true] {
+                let p = new("p");
+                p.end(None);
+                sched::tick();
+                if left {
+                    proc::left_add(&p, 0);
+                    l::proc::reset_session();
+                }
+                let b = Arc::as_ptr(&p.lp) as usize;
+                *AT.lock().unwrap() = Some(([(b, b + 8), (b, b)], 0, look));
+                as_task(&verb, || if left { proc::left_settle(); } else { proc::gc() });
+                assert!(AT.lock().unwrap().take().is_none(), "left={left}: nobody took its lock");
+                assert!(p.freed.load(SeqCst), "left={left}");
+            }
+            println!("   keeps={keeps}: open at {} of the looks", OPEN.load(SeqCst));
+            assert_eq!(OPEN.load(SeqCst), if keeps { 2 } else { 0 }, "keeps={keeps}: it can be ended in the middle, or masks without need");
+        }
+        crate::drivers::block::KEEPS.store(true, SeqCst);
+        assert_eq!(SEEN.load(SeqCst), 4);
+    }
 }

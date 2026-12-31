@@ -609,13 +609,18 @@ fn run_inner(path: &str, argv: &[&str], deadline_ms: u64, interactive: bool, out
         if !i.freed.load(Ordering::Acquire) {
             if i.may_be_freed() {
                 // LNXZEROPAGE (SR10336): a task ended while it slept for the disk may have died holding this: leak, never spin
-                if let Some(mut lp) = i.lp.try_lock() {
-                    lost.join(lp.asp.writeback(0, CANON_MAX, Some(&mut crate::fs::diskwait::Wait::new()))); // the last chance: bounded, then said
-                    i.give_back(&mut lp); // under its lock: `write_home` takes nothing from it any more
-                } else {
-                    i.give_loan_back();
-                    serial_println!("[linuxabi] pid={} ended holding its own lock: its memory is not given back", i.pid);
-                }
+                i.alone(|| {
+                    if i.freed.load(Ordering::Acquire) {
+                        return;
+                    }
+                    if let Some(mut lp) = i.lp.try_lock() {
+                        lost.join(lp.asp.writeback(0, CANON_MAX, Some(&mut crate::fs::diskwait::Wait::new()))); // the last chance: bounded, then said
+                        i.give_back(&mut lp); // under its lock: `write_home` takes nothing from it any more
+                    } else {
+                        i.give_loan_back();
+                        serial_println!("[linuxabi] pid={} ended holding its own lock: its memory is not given back", i.pid);
+                    }
+                });
             } else {
                 proc::left_add(i, crate::arch::ms()); // leak the space rather than free tables a still-live task may be running on; its files go when its call returns (`settle_left`)
             }

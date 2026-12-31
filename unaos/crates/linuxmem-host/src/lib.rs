@@ -94,11 +94,26 @@ pub mod sync {
     impl<T> Mutex<T> {
         pub const fn new(v: T) -> Self { Mutex(std::sync::Mutex::new(v)) }
         pub fn lock(&self) -> MutexGuard<'_, T> { self.try_lock().expect("lock taken: a spin on this core") }
-        pub fn try_lock(&self) -> Option<MutexGuard<'_, T>> { self.0.try_lock().ok().map(|g| MutexGuard(g, core::marker::PhantomData)) }
+        pub fn try_lock(&self) -> Option<MutexGuard<'_, T>> { super::between(self as *const _ as usize); self.0.try_lock().ok().map(|g| MutexGuard(g, core::marker::PhantomData)) }
         pub fn get_mut(&mut self) -> &mut T { self.0.get_mut().unwrap() }
+        pub fn called(&self, _: &'static &'static str) {}
     }
     impl<T: ?Sized, R> core::ops::Deref for MutexGuard<'_, T, R> { type Target = T; fn deref(&self) -> &T { &self.0 } }
     impl<T: ?Sized, R> core::ops::DerefMut for MutexGuard<'_, T, R> { fn deref_mut(&mut self) -> &mut T { &mut self.0 } }
+}
+/// Another task of this core runs just before a lock is asked for: `AT` = the places of the locks that count, `SKIP` = so many of them pass first.
+pub static AT: std::sync::Mutex<Option<([(usize, usize); 2], usize, fn())>> = std::sync::Mutex::new(None);
+fn between(a: usize) {
+    let f = {
+        let mut g = AT.lock().unwrap();
+        let Some((r, skip, f)) = &mut *g else { return };
+        if !r.iter().any(|(lo, hi)| (*lo..*hi).contains(&a)) { return }
+        if *skip > 0 { *skip -= 1; return }
+        let f = *f;
+        *g = None;
+        f
+    };
+    f()
 }
 pub mod callout {
     pub static POSTED: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
@@ -114,7 +129,10 @@ pub mod allocator {
 pub mod tests { pub fn defer(_: &str, _: fn()) -> bool { true } }
 pub mod drivers {
     pub use crate::parktab;
-    pub mod block { pub struct NoPark; impl NoPark { pub fn hold() -> Self { NoPark } } } }
+    /// `KEEPS` = a task that may be asked to end is not ended where it stands: it got a place for that.
+    pub mod block { pub static KEEPS: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(true);
+        pub fn park_keeps(_: u64) -> bool { KEEPS.load(core::sync::atomic::Ordering::SeqCst) }
+        pub struct NoPark; impl NoPark { pub fn hold() -> Self { NoPark } } } }
 /// The disk: one volume whose files are zeros; `BUSY` = it does not answer.
 pub mod fs {
     use core::sync::atomic::{AtomicBool, Ordering::*};

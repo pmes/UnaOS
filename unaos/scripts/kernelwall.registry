@@ -1421,7 +1421,7 @@ mitem arch/x86_64/linuxabi/sys.rs::PIECE_MAX_US kernel -- the Linux ABI at the s
 mitem arch/x86_64/linuxabi/sys.rs::WRITE_MAX_US kernel -- the Linux ABI at the syscall boundary (exec-selfhost, SR10790 to SR10885)
 mitem arch/x86_64/linuxabi/sys.rs::WRITE_WHOLE kernel -- the Linux ABI at the syscall boundary (exec-selfhost, SR10790 to SR10885)
 file arch/x86_64/linuxabi/space.rs KERNEL size=11236 mods=0 mentions=0 tokens=0 ledger=SR10941 -- a Linux program's address space and its size
-file arch/x86_64/linuxabi/table.rs KERNEL size=18218 mods=0 mentions=0 tokens=0 ledger=SR10942 -- the table of Linux programs, and what an ended one leaves
+file arch/x86_64/linuxabi/table.rs KERNEL size=18757 mods=0 mentions=0 tokens=0 ledger=SR10942 -- the table of Linux programs, and what an ended one leaves
 file arch/x86_64/linuxabi/holders.rs KERNEL size=8187 mods=0 mentions=0 tokens=0 ledger=SR10976 -- which Linux address spaces hold each frame
 file arch/x86_64/linuxabi/lines.rs KERNEL size=828 mods=0 mentions=0 tokens=0 ledger=SR10943 -- a Linux program's output cut into the terminal's lines
 raise arch/x86_64/linuxabi/vm.rs ceiling=25289 ledger=SR10952 -- exec-linuxmem +1033: ranges asked for before they are made, pages by a hint, what counts as free (SR10935, SR10937, SR10939)
@@ -1471,3 +1471,5 @@ raise arch/x86_64/linuxabi/ldso.rs ceiling=8002 ledger=SR11134 -- exec-linuxmem 
 raise arch/x86_64/linuxabi/mod.rs ceiling=23147 ledger=SR11133 -- exec-linuxmem +167: tables that can refuse when the kernel heap is empty; what a dead borrower leaves is no failed choice
 raise arch/x86_64/linuxabi/proc.rs ceiling=8318 ledger=SR11135 -- exec-linuxmem +19: tables that can refuse when the kernel heap is empty; what a dead borrower leaves is no failed choice
 raise lib.rs ceiling=3916 ledger=SR11136 -- exec-linuxmem +33: tables that can refuse when the kernel heap is empty; what a dead borrower leaves is no failed choice
+raise arch/x86_64/linuxabi/mod.rs ceiling=23203 ledger=SR11138 -- exec-linuxmem +56: the end of a run sweeps alone
+raise sync.rs ceiling=43293 ledger=SR11139 -- exec-linuxmem +1601: what a lock is, in the [lock] lines
