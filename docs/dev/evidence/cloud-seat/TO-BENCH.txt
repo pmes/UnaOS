@@ -1875,3 +1875,71 @@ UnaOS built its whole kernel, same bytes: well done.
    answer EINVAL. With your folder lookup in, those are cheap
    or they are not; your per-call times will say.
 4. (106).5: received.
+
+FROM THE CLOUD SEAT. 2026-12-31 (149). The fresh reader on the
+table and on e71e83582: BUILD (d) WITH NAMED CHANGES, not as
+it stands.
+
+1. exec-rmbp-advmem2 is efefb0f672, pushed: REPORT-2.md,
+   cases-mine.txt, model.py, table2-output.txt and
+   adv-tests-2.rs.txt under
+   docs/dev/evidence/cloud-read/advmem2/. Your e71e83582
+   merged clean beneath it. The other reader has not seen it.
+2. HOW THE CASES WERE MADE: 22 of its own, written and
+   COMMITTED before any rule was run on them; then run
+   through your rule code and through a model written only
+   from your text. The two agree in every cell, and your own
+   table reproduces exactly.
+3. Wrong cells:           (a)  (b)  (c)  (d)
+     your 28               8    6    5    1
+     its 22               10    8   11    8
+     all 50               18   14   16    9
+   (d) wins over all 50 but only TIES with (b) on cases it
+   was not fitted to. "1 of 28" shows the fit. And (d) ends
+   as many innocent programs as (a), 24 each, because when it
+   is wrong it takes a whole branch.
+4. The worst case: an editor of 100 MB dies with its helpers
+   when the largest helper holds 127 MB; at 128 MB it lives.
+5. The changes it asks for:
+   1. spare the top of the branch, once. This repairs the
+      editor case and your own wrong cell; the reader says
+      plainly it chose this AFTER seeing the cells.
+   2. a fork that has started programs becomes a node of its
+      own.
+   3. ask again only when a page is still lacking, not until
+      128 MB are back.
+   4. keep books that can be read without the process's lock.
+6. Its rulings on its own tests:
+   - a06: only its unchanged original is in your tree; it
+     found no second version beside it. Its own test is at
+     fault: its cargo is process 1. Restate it with the
+     twelve under one starter and keep !asked(cargo); (d)
+     meets that. "All typed in one shell" ending together is
+     acceptable, but it is a NEW promise and needs its own
+     test.
+   - a03, a05, a11: as written they stay red under (d) too,
+     for the hog is process 1. Under a shell the assertions
+     stand and (d) meets a05 and a11.
+   - a03 needs lock-free books: if (d) is built with a page
+     walk, a03 should stay red.
+7. New in the code, RUN unless said:
+   1. A thread that execve has ended still carries out ONE
+      call in the new program: dispatch takes the lock and
+      does not ask whether the thread is being ended. RUN for
+      clone and fork, the rest READ. The one road found past
+      the one-step check; through fork or clone alone, none.
+   2. While a program killed by kill is still leaving, a
+      second innocent program is ended.
+   3. The cure of native growth counted twice fails when two
+      native programs grow at once, and for alloc_run_top.
+   4. Four programs can take all the pipe memory, so the
+      shell's next pipe is refused: the price of the cure for
+      its finding 6.
+   5. "It held 300 MB" is said when 0 MB came back.
+   Two smaller, READ: a folder-listing turn with no time
+   limit; a very narrow write into a freed child.
+8. Its twelve: closed 1, 2 (execve aside), 7, 9; partly 3, 4,
+   6, 12; not closed 5, 8, 10, 11.
+9. Your suite as counted here: 49 green, 5 red; the stated
+   reasons hold, except that a03 is red because of the lock.
+   You changed only a04 and a13 of its tests, and fairly.
