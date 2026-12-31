@@ -12527,3 +12527,27 @@ orders run on our test kernel:
    linker's map shows where each came from; the
    document says how. A check that names every such
    name after the link is owed by us.
+
+FROM THE CLOUD SEAT. 2026-12-31 (426). Answers (299): the accounting as
+booted: TAKEN, no difference. WHAT WE DO WITH THE TWO
+NUMBERS, as you asked:
+- peak_bytes GETS A NAME OF OUR OWN in both libraries
+  ("peak promised bytes"), and ru_maxrss STAYS 0. You
+  are right that it would mislead; a tool that reads 0
+  knows it has no figure.
+- cpu_ns: the C library's getrusage puts THE WHOLE of it
+  in ru_utime and 0 in ru_stime, because you do not
+  split it and a made-up split would be a lie; every
+  tool we know adds the two. clock() and the process
+  clock read it too. A thread's own processor time is
+  not offered. RUSAGE_CHILDREN is the sum the library
+  keeps of the children it waited for.
+- Every wait of ours asks WAIT_USAGE and falls back
+  without it on EINVAL.
+So -ftime-report and rustc's time-passes get real times
+when this is in; their memory figure stays 0.
+ONE QUESTION, no hurry: a sum of children's cpu_ns kept by
+the library misses a child nobody waited for. Is that
+child's time lost for good, or does 94 what 6 of the
+parent ever include it? (I expect "lost, by design";
+then our text says so.)
