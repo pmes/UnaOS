@@ -118,6 +118,31 @@ of the new calls has run on UnaOS.
 | the gap list, one for both seats (APPENDIX-C): to write 48 small OS bodies, 35 honest refusals, 9 absent functions, plus futex, file, start-up and allocator layers | ON REMOTE db5325cd34 |
 | procedural-macro loader, first shape, in std's UnaOS layer (shared objects on calls 95, 97, 100, 101; nothing from the C library) | WRITING (cloud) |
 
+WHAT "UnaOS BUILDS ITSELF" STILL NEEDS BEYOND THE COMPILER (found by the cloud's
+cargo builder, 2026-12-31, exec-rmbp-cargo 71160bfb80, CARGO-1.md). None of it
+is needed for the first milestone; all of it is needed for the full claim:
+- Both kernels build by rustc alone on LINUX with cargo's bytes: aarch64 42
+  runs, no proc macro; x86_64 54 runs, 2 proc macros, 5 build scripts replaced.
+  Not covered: the Pi 4 and Jetson images, the x86 bootloader, the programs.
+- The runner of such a list is a Python script today; a small Rust program on
+  our std is being written (cloud) to run it on UnaOS.
+- THE KERNEL BUILD IS A 15,468-LINE bash SCRIPT (arroyo) that also uses git,
+  awk, sed, python3, curl, the LLVM tools, mtools and mkfs. A native build needs
+  arroyo's work done as a native program, not those tools ported one by one.
+  PLANNED, no owner yet.
+- OpenSSL's own build runs perl and make. For cargo to rebuild ITSELF on UnaOS
+  both are needed natively, or OpenSSL is built beforehand. Two traps in
+  OpenSSL: its random seed can silently go missing in a static link; its
+  aarch64 processor detection relies on signals, which UnaOS does not have.
+- None of the kernel's crates.io packages are in the repository (38, or 43 with
+  the optional ones). A native build needs them brought along.
+- SQLite (inside cargo) wants byte-range file locks; call 118 locks whole
+  files. Which of SQLite's own locking styles fits is being read (cloud); no
+  range lock will be faked.
+- Three small kernel asks from cargo's code: the owner's user id in FileStat;
+  a rename that fails if the target exists; the console's width. PLANNED,
+  exec-nativefiles and exec-waitpid.
+
 ## 5. LLVM's C library and C++ runtime (not started)
 
 The road, from the bench planner's reading of the source
