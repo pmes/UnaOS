@@ -75,8 +75,8 @@ impl FormatStep {
                 params.sectors_per_cluster.unwrap_or_else(|| fat32_format::default_spc(*sectors)),
                 writes.len()
             ),
-            FormatStep::Unafs { part, first, sectors, params, blocks } => {
-                format!("p{} unafs lba {} x{} v{} blocks {}", part + 1, first, sectors, params.version, blocks)
+            FormatStep::Unafs { part, first, sectors, blocks, .. } => {
+                format!("p{} unafs lba {} x{} enciphered blocks {}", part + 1, first, sectors, blocks)
             }
         }
     }

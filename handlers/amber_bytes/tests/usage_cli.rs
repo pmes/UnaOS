@@ -45,7 +45,7 @@ fn image(d: &std::path::Path) -> PathBuf {
     let mut v = VaultTrash::new(fs, "una");
     v.trash("/home/una/scan.png").unwrap();
     let p = d.join("disk.unafs");
-    std::fs::write(&p, v.fs().device.as_bytes()).unwrap();
+    std::fs::write(&p, v.fs().device().as_bytes()).unwrap();
     p
 }
 
