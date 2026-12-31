@@ -1142,3 +1142,25 @@ fn a_film_torn_all_through_holds_no_more_and_more() {
     d.flush();
     assert_eq!(d.take_frames().iter().map(grey).collect::<Vec<_>>(), [(7, 80)]);
 }
+
+/// A film entered at an I picture with leading ones, whatever number that has: 0 and 1 are no gap behind nothing. The leading picture takes one from before
+/// the entry, and that is not the I picture.
+#[test]
+fn a_films_entry_has_nothing_before_it_at_any_number() {
+    for (number, gaps, point) in (0..16).flat_map(|n| [false, true].into_iter().flat_map(move |g| [false, true].map(|p| (n, g, p)))) {
+        let i = slice(p(0x61, 7, number, 20), Mbs::Own(70, 4));
+        let i = if point { [recovery(0), i].concat() } else { i };
+        let f = [(0, i), (1, slice(p(0x01, 6, number + 1, 18), Mbs::Copy(4))), (2, slice(p(0x61, 5, number + 1, 24), Mbs::Copy(4)))];
+        for sought in [false, true] {
+            let mut d = decoder_of(&sets_with(gaps));
+            if sought {
+                play(&mut d, &film(1)[..3]);
+                d.reset();
+            }
+            let mut shown = play(&mut d, &f).0;
+            d.flush();
+            shown.extend(d.take_frames().iter().map(grey));
+            assert_eq!((shown, d.lost_pictures()), (vec![(0, 70), (2, 70)], 0), "number {number}, gaps {gaps}, point {point}, sought {sought}");
+        }
+    }
+}

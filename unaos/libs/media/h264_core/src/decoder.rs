@@ -51,14 +51,14 @@ struct CurPic {
     over: Option<Over>,
     settled: bool,
     /// Its frame_num, counted on over MaxFrameNum and memory_management_control_operation 5.
-    number: u64,
+    number: i64,
 }
 
 /// A recovery point with recovery_frame_cnt above 0 (D.2.8) that is under way: the pictures behind it are made anew a stretch at a time, so each still
 /// predicts from ones before it. Up to the reference picture it names they are decoded over what is lost and not shown if they took any of it.
 struct Point {
     /// The picture it names is the first reference one that is so far on ([`CurPic::number`]).
-    names: u64,
+    names: i64,
     /// The id of the first picture behind it: a frame of a gap made before that is a loss the point is there for (D.2.8: from the point on there may be
     /// references to what is not available). One made behind it, if a block takes it, is a picture lost inside the refresh (8.2.5.2, NOTE 4), and ends it.
     since: i32,
@@ -157,7 +157,7 @@ pub struct Decoder {
     nal_length_size: usize,
     prev_ref_frame_num: u32,
     /// [`CurPic::number`] of the last reference picture.
-    number: u64,
+    number: i64,
     /// (width_mbs, height_mbs) of the frames in the DPB.
     dims: Option<(u32, u32)>,
     rbsp: Vec<u8>, hrd: HrdNotes,
@@ -642,29 +642,38 @@ impl Decoder {
         let max_frame_num = 1u32 << sps.log2_max_frame_num;
         let point = recovery.filter(|&n| !sh.idr && (1..max_frame_num).contains(&n));
         let entry = point.is_some() && self.fresh && self.points.is_empty() && self.whole.is_none();
-        let number = self.number + if sh.idr { 0 } else { ((sh.frame_num + max_frame_num - self.prev_ref_frame_num % max_frame_num) % max_frame_num) as u64 };
+        let number = self.number + if sh.idr { 0 } else { ((sh.frame_num + max_frame_num - self.prev_ref_frame_num % max_frame_num) % max_frame_num) as i64 };
         self.dpb.size = sps.dpb_frames();
         self.dpb.max_reorder = sps.max_num_reorder.map(|v| v as usize);
         let (mb_w, mb_h) = (dims.0 as usize, dims.1 as usize);
         if sh.idr {
             self.no_points();
             self.prev_ref_frame_num = 0;
-        } else if entry {
-            // what came before is not there: one blank frame stands for all of it, and any block that is not made anew takes that
-            self.prev_ref_frame_num = (sh.frame_num + max_frame_num - 2) % max_frame_num;
-            self.fill_frame_num_gap(&sps, sh, mb_w, mb_h)?;
+        } else if self.dpb.pics.iter().all(|p| !p.is_ref()) {
+            // Behind an IDR picture some reference is always held: this is no whole stream's place, and what came before is not there, whatever the
+            // number says (0 and 1 are no gap). As many blank frames stand for it as it may have held, else a picture from behind has its place in the lists
+            let before = sps.max_num_ref_frames.clamp(1, max_frame_num - 1);
+            self.prev_ref_frame_num = (sh.frame_num + max_frame_num - 1 - before) % max_frame_num;
+            self.fill_frame_num_gap(&sps, sh, mb_w, mb_h, !entry)?;
+            self.number = number - 1; // of its last frame
         } else if sh.frame_num != self.prev_ref_frame_num && sh.frame_num != (self.prev_ref_frame_num + 1) % max_frame_num {
             if !sps.gaps_allowed {
                 self.forget();
             }
-            self.fill_frame_num_gap(&sps, sh, mb_w, mb_h)?;
+            self.fill_frame_num_gap(&sps, sh, mb_w, mb_h, !sps.gaps_allowed)?;
+            self.number = number - 1;
         }
         if let Some(count) = point {
-            let mut p = Point { names: number + count as u64, since: self.next_id, entry };
+            let mut p = Point { names: number + count as i64, since: self.next_id, entry };
             while let Some(old) = self.points.pop_back_if(|old| old.names >= p.names) {
                 p.entry |= old.entry;
             }
-            self.points.push_back(p); // bounded: fewer than MaxFrameNum (7.4.3: 65536) of 24 bytes, for `names` is no further on, and [`Self::held_bytes`] has them
+            // of those that name a picture before this one the last is enough too
+            while self.points.get(1).is_some_and(|next| next.names <= number) {
+                let old = self.points.pop_front().is_some_and(|old| old.entry);
+                self.points[0].entry |= old;
+            }
+            self.points.push_back(p); // bounded: `names` grows from one to the next, and less than MaxFrameNum (7.4.3: 65536) past this picture
         }
         let poc = self.poc.compute(&sps, sh)?;
         let mut pic = self.picture(mb_w, mb_h)?;
@@ -696,7 +705,8 @@ impl Decoder {
     /// 8.2.5.2: frames for the skipped frame_num values, short-term references by the sliding
     /// window, never output. Only the last max_num_ref_frames of a long gap can survive the
     /// window, so only those are made, and they share one picture's samples.
-    fn fill_frame_num_gap(&mut self, sps: &Sps, sh: &SliceHeader, mb_w: usize, mb_h: usize) -> Result<()> {
+    /// `missing`: they stand for pictures that were there.
+    fn fill_frame_num_gap(&mut self, sps: &Sps, sh: &SliceHeader, mb_w: usize, mb_h: usize, missing: bool) -> Result<()> {
         let max = 1u32 << sps.log2_max_frame_num;
         // The previous reference frame may have been numbered under another parameter set.
         self.prev_ref_frame_num %= max;
@@ -731,7 +741,7 @@ impl Decoder {
             };
             let mut p = Picture::inferred(blank, self.next_id);
             self.next_id = self.next_id.wrapping_add(1);
-            p.missing = !sps.gaps_allowed || (self.fresh && self.points.is_empty()); // not one of a gap inside the refresh the film was entered at
+            p.missing = missing;
             p.frame_num = n;
             p.poc = poc;
             p.top_poc = poc;
