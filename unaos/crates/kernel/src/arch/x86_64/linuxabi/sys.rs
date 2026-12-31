@@ -247,10 +247,15 @@ fn ask_meta(path: &str, who: &str) -> super::names::Seen {
 /// for a busy disk its own. `list_as` begins again at the first name when one of them meets a busy disk; a compiler's library
 /// folder takes 1.5 s to ask about, so beside another reader it never came to its end and `open` said -EAGAIN after 30 s
 /// (LISTBUSY, SR10808). An answer is kept as `stat`'s is (`names.rs`): it is the same question.
+///
+/// While the kernel heap is low the listing is refused.
 fn show(dir: &str, who: &str, es: Vec<crate::fs::vfs::DirEnt>, v: &mut Vec<(String, bool)>) -> Result<(), i64> {
     let _quiet = crate::fs::pathauth::QuietDoubts::hold();
     let mut hidden = 0;
     for e in es {
+        if v.len() % 256 == 0 && super::vm::heap_low() {
+            return Err(una_abi::ENOMEM);
+        }
         if who != crate::fs::vfs::KERNEL_PRINCIPAL && e.name != "." && e.name != ".." {
             match stat_meta(&alloc::format!("{}/{}", dir.trim_end_matches('/'), e.name), who) {
                 Ok(_) => {}
@@ -270,6 +275,22 @@ fn show(dir: &str, who: &str, es: Vec<crate::fs::vfs::DirEnt>, v: &mut Vec<(Stri
         serial_println!("[pathauth] list filtered path={} hidden={} principal={}", dir, hidden, who);
     }
     Ok(())
+}
+
+/// The turn to build a folder's listing, given back when dropped: whoever has it is not ended while it waits for the disk.
+struct Listing;
+static LISTING: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+impl Listing {
+    fn take() -> Option<Listing> {
+        (!LISTING.swap(true, Ordering::AcqRel)).then_some(Listing)
+    }
+}
+
+impl Drop for Listing {
+    fn drop(&mut self) {
+        LISTING.store(false, Ordering::Release);
+    }
 }
 
 /// `tests listbusy`: the asks about names made so far.
@@ -372,6 +393,14 @@ fn do_open(p: &mut LinuxProc, dirfd: i64, path_va: u64, flags: u64, _mode: u64) 
             if super::vm::heap_low() {
                 return una_abi::ENOMEM;
             }
+            // One list at a time: it is on the program's books only when it is there and its size is known (SR10974).
+            let _turn = loop {
+                match Listing::take() {
+                    Some(t) => break t,
+                    None if crate::fs::diskwait::pause() => return -EINTR,
+                    None => {}
+                }
+            };
             let ents = match list_dir(&full, &who) {
                 Ok(e) => e,
                 Err(e) => return e,

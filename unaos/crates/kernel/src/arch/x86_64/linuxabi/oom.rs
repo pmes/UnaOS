@@ -11,7 +11,7 @@
 use alloc::sync::Arc;
 use core::sync::atomic::{AtomicU64, Ordering};
 
-use super::{proc, proc::ProcInfo, thread, vm, AddrSpace};
+use super::{proc, proc::ProcInfo, vm, AddrSpace};
 use crate::fs::diskwait::Wait;
 
 /// So long is a program that is ending given to give its pages back, before the next largest is asked: the time its changed pages of
@@ -21,38 +21,49 @@ const ENDING_MS: u64 = crate::fs::diskwait::BOUND_MS + 1_000;
 /// Programs ended here since boot.
 pub static ENDED: AtomicU64 = AtomicU64::new(0);
 
+static LOOK: crate::sync::Mutex<()> = crate::sync::Mutex::new(());
+
 /// The current program was refused a page. `true`: some may be free by now, touch it again. `false`: this program is the one that
 /// ends (it goes at its next `kill_check_current`), or none runs here.
 /// `asp` = its address space, when the caller has the process's lock.
-pub(super) fn again(w: &mut Wait, asp: Option<&AddrSpace>) -> bool {
+pub fn again(w: &mut Wait, asp: Option<&AddrSpace>) -> bool {
     let Some(me) = super::is_linux_task().then(proc::cur_info).flatten() else { return false };
     if me.oom.load(Ordering::Acquire) != 0 || crate::arch::sched::current_kill_armed() {
         return false; // it is ending: nobody else ends for its page
     }
-    if me.books.pages.load(Ordering::Relaxed) >= vm::limit_pages() {
+    if vm::past_share(me.books.pages.load(Ordering::Relaxed)) {
         end(&me);
         return false;
     }
     let (now, all) = (crate::arch::ms(), proc::snapshot());
     let ending = |i: &Arc<ProcInfo>| {
         let t = i.oom.load(Ordering::Acquire);
-        !i.freed.load(Ordering::Acquire)
+        i.books.tables.load(Ordering::Acquire) != 0 // the last table goes when all is given back
             && if t != 0 { now < t + ENDING_MS } else { !i.is_live() && crate::arch::ticks() < i.exit_tick.load(Ordering::Acquire) + ENDING_MS }
     };
-    if !all.iter().any(ending) {
+    // One at a time looks for the largest: the look rests now and then (SR10956), and two would end two.
+    if !all.iter().any(ending) && let Some(_one) = LOOK.try_lock() {
+        let _kept = crate::fs::diskwait::kept(); // a task that is ended while it has another's lock would keep it
         if let Some(a) = asp {
             a.measure();
         }
-        let most = all.iter().filter(|i| i.is_live() && i.oom.load(Ordering::Acquire) == 0).max_by_key(|i| {
-            // Interrupts off: a task that is ended while it has another's lock would keep it. One in a call has its own: its last reckoning stands.
-            x86_64::instructions::interrupts::without_interrupts(|| if let Some(lp) = i.lp.try_lock() { lp.asp.measure() });
-            (i.books.size(), i.pid)
-        });
-        match most {
-            Some(i) if i.pid != me.pid => end(i),
-            _ => {
-                end(&me);
-                return false;
+        let lives = || all.iter().filter(|i| i.is_live() && i.oom.load(Ordering::Acquire) == 0);
+        for i in lives() {
+            // One in a call has its own lock: its last reckoning stands.
+            if let Some(lp) = i.lp.try_lock() {
+                lp.asp.measure();
+            }
+        }
+        if crate::arch::sched::current_kill_armed() {
+            return false;
+        }
+        if !all.iter().any(ending) {
+            match lives().max_by_key(|i| (i.books.share(), i.pid)) {
+                Some(i) if i.pid != me.pid => end(i),
+                _ => {
+                    end(&me);
+                    return false;
+                }
             }
         }
     }
@@ -82,6 +93,5 @@ fn end(i: &Arc<ProcInfo>) {
     i.killsig.store(9, Ordering::Release);
     serial_println!("[linuxabi] memory full: pid={} ended, held_mib={} pool_pages={} free_mib={}", i.pid, mib, vm::POOL_PAGES_USED.load(Ordering::Relaxed), crate::frames::free_bytes() >> 20);
     super::memcard::ended(i);
-    i.kill.request();
-    thread::kill_group(i.pid);
+    i.end(None);
 }

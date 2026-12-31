@@ -14,7 +14,7 @@
 //!
 //! Lifetimes: `exit` (60) of a thread ends that task only (CHILD_CLEARTID: zero the word, FUTEX_WAKE one); the LAST live thread's
 //! `exit`, or any `exit_group` (231), ends the process — the others are killed at their next kill boundary, and the address space
-//! is freed only when every thread task is gone ([`all_gone`]). A fatal signal or a ring-3 fault takes the whole group.
+//! is freed only when every task is gone (`ProcInfo::gone`). A fatal signal or a ring-3 fault takes the whole group.
 //!
 //! Futex: a per-session wait table keyed by `(PML4, uaddr)` — private futexes; every thread of a process is on one core and a
 //! syscall runs with IF masked under the process mutex, so "check the word, then queue" is atomic against every waker. A
@@ -58,7 +58,7 @@ pub struct Thr {
 
 impl Thr {
     fn gone(&self) -> bool {
-        self.exited.load(Ordering::Acquire) || self.kill.is_reaped()
+        self.exited.load(Ordering::Acquire) || self.kill.is_gone()
     }
 }
 
@@ -258,7 +258,7 @@ pub fn clone_thread(
     if flags & SETTLS != 0 && x86_64::VirtAddr::try_new(tls).is_err() {
         return -EINVAL;
     }
-    if live_threads() >= MAX_THREADS {
+    if info.is_ending() || live_threads() >= MAX_THREADS {
         return -EAGAIN;
     }
     let _leader = ensure_leader(info);
@@ -291,6 +291,11 @@ pub fn clone_thread(
         let _ = put_u32(p, ctid, tid);
     }
     let kill = Arc::new(KillSwitch::new());
+    if !info.admit(&kill) {
+        super::fs_tab_clear(key); // the process was ended while one of these stores waited (SR10970)
+        super::fpu::release_slot(key);
+        return -EAGAIN;
+    }
     let t = Arc::new(Thr {
         pid: info.pid,
         tid,
@@ -386,8 +391,7 @@ pub fn on_exit(info: &ProcInfo, group: bool) -> bool {
     let mut others = false;
     each(info.pid, |t| others |= other(t));
     if group || !others || me.is_none() {
-        // The siblings leave at their next kill boundary.
-        each(info.pid, |t| if other(t) { t.kill.request() });
+        info.end(Some(me.as_ref().map_or(&info.kill, |m| &m.kill))); // the siblings leave at their next kill boundary
         if let Some(m) = &me {
             m.exited.store(true, Ordering::Release);
         }
@@ -405,37 +409,14 @@ pub fn on_exit(info: &ProcInfo, group: bool) -> bool {
     false
 }
 
-/// A fatal signal / ring-3 fault takes the whole thread group.
-pub fn kill_group(pid: u32) {
-    each(pid, |t| if !t.gone() { t.kill.request() });
-}
-
 /// A ring-3 fault in the current task (it leaves through `ring3_fault_kill`, not a reap): mark it gone, then take the group.
 pub fn fault_current(info: &ProcInfo) {
-    if let Some(m) = cur(info) {
+    let me = cur(info);
+    if let Some(m) = &me {
         m.exited.store(true, Ordering::Release);
-        release_key(&m);
+        release_key(m);
     }
-    kill_group(info.pid);
-}
-
-/// gc's "was this process killed": the leader's switch alone without threads; with threads, every task gone and one reaped.
-pub fn proc_reaped(info: &ProcInfo) -> bool {
-    let ts = of_pid(info.pid);
-    if ts.is_empty() {
-        return info.kill.is_reaped();
-    }
-    ts.iter().any(|t| t.kill.is_reaped()) && ts.iter().all(|t| t.gone())
-}
-
-/// May the address space of `pid` be freed (no thread task can still run on it)?
-pub fn all_gone(pid: u32) -> bool {
-    tasks_of(pid).gone().unwrap_or(true)
-}
-
-/// F67 (LEDGER SR10524): is any task of `info` still there? Its leader's exit does not say so of its threads.
-pub fn still_there(info: &ProcInfo) -> bool {
-    tasks_of(info.pid).gone().map_or(info.is_live() && !info.kill.is_reaped(), |gone| !gone)
+    info.end(Some(me.as_ref().map_or(&info.kill, |m| &m.kill)));
 }
 
 /// SR10522: the current task is in kernel call `nr`.
@@ -475,10 +456,6 @@ impl Drop for FaultMark {
 pub struct Tasks(Vec<Arc<Thr>>);
 
 impl Tasks {
-    /// `None`: a process without threads, whose own record says it.
-    pub fn gone(&self) -> Option<bool> {
-        (!self.0.is_empty()).then(|| self.0.iter().all(|t| t.gone()))
-    }
     pub fn say(&self, out: &mut alloc::string::String) {
         self.0.iter().filter(|t| !t.gone()).for_each(|t| t.call.say(out));
     }
@@ -497,20 +474,6 @@ pub fn release_all(pid: u32, pml4: u64) {
     x86_64::instructions::interrupts::without_interrupts(|| LEADER_CTID.lock().retain(|(p, _)| *p != pid));
     fx(|v| v.retain(|w| w.pml4 != pml4));
     super::signal::forget(pid);
-}
-
-/// Session teardown: kill every thread still running and wait (until `deadline` ticks) for each to be gone.
-pub fn wait_all(deadline: u64) -> bool {
-    let all = with(|v| v.clone());
-    for t in all.iter().filter(|t| !t.gone()) {
-        t.kill.request();
-    }
-    for t in all.iter() {
-        while !t.gone() && crate::arch::ticks() < deadline {
-            crate::arch::sched::yield_now();
-        }
-    }
-    all.iter().all(|t| t.gone())
 }
 
 /// `execve` from a threaded process: every other thread dies (Linux de-threads on exec).

@@ -13,11 +13,12 @@ static PASS: AtomicU64 = AtomicU64::new(1);
 /// The others have run once: who was asked to end before is gone.
 pub fn tick() { PASS.fetch_add(1, SeqCst); }
 
-pub struct KillSwitch { asked: AtomicU64, gone: AtomicBool }
+pub struct KillSwitch { asked: AtomicU64, gone: AtomicBool, left: AtomicBool }
 impl KillSwitch {
-    pub fn new() -> Self { KillSwitch { asked: AtomicU64::new(0), gone: AtomicBool::new(false) } }
+    pub fn new() -> Self { KillSwitch { asked: AtomicU64::new(0), gone: AtomicBool::new(false), left: AtomicBool::new(false) } }
     pub fn request(&self) { let _ = self.asked.compare_exchange(0, PASS.load(SeqCst), SeqCst, SeqCst); }
     pub fn is_requested(&self) -> bool { self.asked.load(SeqCst) != 0 }
+    pub fn is_gone(&self) -> bool { self.is_reaped() || self.left.load(SeqCst) }
     pub fn is_reaped(&self) -> bool { self.gone.load(SeqCst) || (self.is_requested() && self.asked.load(SeqCst) < PASS.load(SeqCst)) }
 }
 
@@ -59,6 +60,8 @@ unsafe extern "C" {
 
 /// The task ends here. Its stack is given back as it is: no destructor of it runs, as in the kernel (`sched::exit`, `reap_killed`).
 pub fn exit() -> ! {
+    // SAFETY: a switch outlives the task that has it.
+    if let Some(t) = current() { unsafe { (*t.kill).left.store(true, SeqCst) } }
     // SAFETY: the bare `exit` of this one thread; `on_stack` waits for it.
     unsafe { syscall(60, 0i64) };
     unreachable!()

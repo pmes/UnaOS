@@ -131,12 +131,17 @@ impl Vm {
     pub fn room(&mut self, lo: u64, hi: u64, add: usize, drops: bool) -> bool {
         let cuts = [lo, hi].into_iter().filter(|a| self.find(*a).is_some_and(|v| v.start < *a)).count();
         let after = self.vmas.len() + cuts + add - if drops { self.over(lo, hi).len() } else { 0 };
-        (after <= self.vmas.len() || (after <= VMAS_MOST && !heap_low())) && self.vmas.try_reserve(cuts + add).is_ok()
+        // The list doubles when it is full.
+        let more = if after > self.vmas.capacity() { 2 * after * core::mem::size_of::<Vma>() } else { 0 };
+        (after <= self.vmas.len() || (after <= VMAS_MOST && heap_has(more))) && self.vmas.try_reserve(cuts + add).is_ok()
     }
 
     /// The same list for a fork's child; `None` = no memory for it.
     pub fn copy(&self) -> Option<Vm> {
         let mut vmas = Vec::new();
+        if !heap_has(self.vmas.len() * core::mem::size_of::<Vma>()) {
+            return None;
+        }
         vmas.try_reserve_exact(self.vmas.len()).ok()?;
         vmas.extend(self.vmas.iter().cloned());
         Some(Vm { vmas, refused: self.refused.clone(), disk: self.disk.clone(), who: self.who.clone() })
@@ -284,9 +289,15 @@ pub(super) fn no_room(len: u64) -> bool {
 
 /// Is the kernel heap so low that a program may make the kernel keep nothing more? Then the call answers -ENOMEM.
 pub fn heap_low() -> bool {
-    let n = crate::allocator::heap_free();
-    HEAP_LEAST.fetch_min(n, Ordering::Relaxed);
-    n < HEAP_FLOOR
+    !heap_has(0)
+}
+
+/// May a Linux program make the kernel keep `n` bytes more? Asked where they are taken, with no rest between the two: programs that all
+/// asked first and took later passed the floor together (SR10974).
+pub(super) fn heap_has(n: usize) -> bool {
+    let free = crate::allocator::heap_free();
+    HEAP_LEAST.fetch_min(free, Ordering::Relaxed);
+    free >= HEAP_FLOOR.saturating_add(n)
 }
 
 /// The least [`heap_low`] has seen (`tests linuxmem`).
@@ -334,6 +345,12 @@ pub fn free_frame(f: u64) {
         unsafe { alloc::alloc::dealloc(f as *mut u8, l) };
         crate::usermem::release_what(crate::usermem::SLOT_NONE, crate::usermem::Pool::Heap, crate::usermem::What::Linux, PAGE); // MEMROOM: the heap frame leaves ring 3's H
     }
+}
+
+/// Has a process with `have` pages all it may have? Only on a machine without a pool. Where there is one, the room that all Linux programs
+/// have is the limit: a page that is mapped several times is one frame (SR10975).
+pub(super) fn past_share(have: usize) -> bool {
+    pool_total() == 0 && have >= HEAP_SHARE
 }
 
 /// The most pages a process can hold: the whole pool (what all programs together may take of it is `usermem`'s).
@@ -419,7 +436,7 @@ impl AddrSpace {
     pub(super) fn take_frame(&self, va: u64) -> Result<u64, Refuse> {
         let have = self.pages();
         let limit = limit_pages();
-        let f = if have >= limit { None } else { frame() };
+        let f = if past_share(have) { None } else { frame() };
         match f {
             Some(f) => Ok(f),
             None => {
@@ -1095,9 +1112,10 @@ impl Stale {
 }
 
 /// Drop every page of `[lo, hi)`, some hundred at a time: their entries, then the translations, and only then the frames, which are
-/// another program's from that moment on.
-fn drop_pages(asp: &AddrSpace, lo: u64, hi: u64) {
-    let (mut out, mut from) = ([0u64; 256], lo);
+/// another program's from that moment on. `false` = the task is being ended and the rest of them stays, for the end to give back (SR10956).
+#[must_use]
+fn drop_pages(asp: &AddrSpace, lo: u64, hi: u64) -> bool {
+    let (mut out, mut from, mut pace) = ([0u64; 256], lo, super::space::Pace::default());
     loop {
         let (mut n, mut stale) = (0, Stale::new());
         for (va, e) in asp.leaves(from, hi) {
@@ -1115,19 +1133,22 @@ fn drop_pages(asp: &AddrSpace, lo: u64, hi: u64) {
         out[..n].iter().for_each(|f| free_frame(*f));
         if n < out.len() {
             asp.prune(lo, hi);
-            return;
+            return true;
+        }
+        if pace.due(n as u64) && crate::fs::diskwait::pause() {
+            return false;
         }
     }
 }
 
 /// Write back, unmap and forget `[lo, hi)`. `false` = a changed page of a mapped file did not reach the disk but may: NOTHING was
-/// unmapped (LNXZEROPAGE SR10336: the pages are the only copy; the caller answers -EIO and the program may try again).
+/// unmapped (LNXZEROPAGE SR10336: the pages are the only copy; the caller answers -EIO and the program may try again). Or the program is
+/// being ended, and nobody reads the answer.
 #[must_use]
 pub(super) fn unmap_range(p: &mut LinuxProc, lo: u64, hi: u64) -> bool {
-    if !p.asp.may_go(lo, hi) {
+    if !p.asp.may_go(lo, hi) || !drop_pages(&p.asp, lo, hi) {
         return false;
     }
-    drop_pages(&p.asp, lo, hi);
     p.asp.vm.remove(lo, hi);
     true
 }
@@ -1189,7 +1210,9 @@ pub fn madvise(p: &mut LinuxProc, addr: u64, len: u64, advice: u64) -> i64 {
             return -EIO;
         }
         for v in p.asp.vm.over(addr, end) {
-            drop_pages(&p.asp, v.start.max(addr), v.end.min(end));
+            if !drop_pages(&p.asp, v.start.max(addr), v.end.min(end)) {
+                return -EIO;
+            }
         }
     }
     0
@@ -1268,7 +1291,9 @@ pub fn brk(p: &mut LinuxProc, want: u64) -> i64 {
         p.asp.vm.remove(BRK_BASE, cur_end);
         p.asp.vm.insert(Vma::anon(BRK_BASE, end, true));
     } else if end < cur_end {
-        drop_pages(&p.asp, end, cur_end);
+        if !drop_pages(&p.asp, end, cur_end) {
+            return p.brk as i64;
+        }
         p.asp.vm.remove(end, cur_end);
     }
     p.brk_mapped = end;

@@ -7,6 +7,7 @@
 //! (LEDGER SR10930) so that the host tests of `crates/linuxmem-host` compile this text itself. Lock order: `proc.rs`'s head note.
 
 use super::{AddrSpace, LinuxProc, CANON_MAX};
+use crate::arch::sched::KillSwitch;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -27,8 +28,14 @@ pub struct ProcInfo {
     pub exit_tick: AtomicU64,
     pub killsig: AtomicU32,
     pub reaped: AtomicBool,
+    /// Its parent has ended: it is under the first process, which did not start it and does not wait for it. Nobody does.
+    pub orphan: AtomicBool,
     pub freed: AtomicBool,
-    pub kill: Arc<crate::arch::sched::KillSwitch>,
+    pub kill: Arc<KillSwitch>,
+    /// The switch of every task it was given: its memory goes back when none of them is left, and not before.
+    tasks: crate::sync::Mutex<Vec<Arc<KillSwitch>>>,
+    /// Set before anyone of it is asked to end, and never taken back: it gets no new task and no child.
+    ending: AtomicBool,
     pub lp: Arc<crate::sync::Mutex<LinuxProc>>,
     /// LNXZEROPAGE (SR10336): `LinuxProc::principal`, which never changes, readable while a syscall holds `lp` for the disk.
     pub owner: String,
@@ -88,10 +95,53 @@ impl ProcInfo {
     pub fn is_live(&self) -> bool {
         self.state.load(Ordering::Acquire) == LIVE
     }
-    /// Record the final status once (first writer wins).
+    /// Record the final status once (first writer wins). However it ended, its children pass on.
     pub fn finish(&self, status: i64) {
         if self.state.compare_exchange(LIVE, status, Ordering::AcqRel, Ordering::Acquire).is_ok() {
             self.exit_tick.store(crate::arch::ticks(), Ordering::Release);
+            orphans(self.pid);
+        }
+    }
+}
+
+/// ENDING IS A STATE (SR10970). A run or a process is marked before anybody of it is asked to end. A task or a child that is just being
+/// made asks for the mark in the one step that makes it part of the process ([`ProcInfo::admit`]) or of the run ([`register`]): it is
+/// in the list that the ender goes through, or it is not made. So no one is missed, and memory waits for the last task to have left.
+impl ProcInfo {
+    fn with_tasks<R>(&self, f: impl FnOnce(&mut Vec<Arc<KillSwitch>>) -> R) -> R {
+        x86_64::instructions::interrupts::without_interrupts(|| f(&mut self.tasks.lock()))
+    }
+
+    pub fn is_ending(&self) -> bool {
+        self.ending.load(Ordering::Acquire)
+    }
+
+    /// No task of it is left on any core, nor will be.
+    pub fn gone(&self) -> bool {
+        self.with_tasks(|t| t.iter().all(|k| k.is_gone()))
+    }
+
+    /// One more task, which the caller starts next. `false`: the process ends, or there is no memory for the record; it is not started.
+    pub fn admit(&self, kill: &Arc<KillSwitch>) -> bool {
+        self.with_tasks(|t| {
+            if self.is_ending() {
+                return false;
+            }
+            t.retain(|k| !k.is_gone() || Arc::ptr_eq(k, &self.kill));
+            t.try_reserve(1).is_ok() && { t.push(kill.clone()); true }
+        })
+    }
+
+    /// The process ends: every task of it but `but`, which leaves by itself. Nothing here asks the heap (SR10933).
+    pub fn end(&self, but: Option<&Arc<KillSwitch>>) {
+        self.with_tasks(|_| self.ending.store(true, Ordering::Release));
+        let mut k = 0;
+        // The list does not change any more. The switch is thrown without its lock: that takes the scheduler's.
+        while let Some(t) = self.with_tasks(|t| t.get(k).cloned()) {
+            if !t.is_gone() && but.is_none_or(|b| !Arc::ptr_eq(b, &t)) {
+                t.request();
+            }
+            k += 1;
         }
     }
 }
@@ -118,10 +168,12 @@ impl ProcInfo {
 
 /// The most records at once: the live ([`super::proc::MAX_PROCS`]), and those that ended some milliseconds ago and still have their memory.
 const RECORDS: usize = 64;
-/// The most ended children nobody has waited for.
-const DEAD_MOST: usize = 4096;
+/// The most ended children one program has not waited for.
+pub const DEAD_MOST: usize = 4096;
 
 struct Table {
+    /// The run is over: no process joins it.
+    over: bool,
     procs: Vec<Arc<ProcInfo>>,
     dead: Vec<Dead>,
 }
@@ -134,7 +186,7 @@ struct Dead {
     status: i32,
 }
 
-static TABLE: crate::sync::Mutex<Table> = crate::sync::Mutex::new(Table { procs: Vec::new(), dead: Vec::new() });
+static TABLE: crate::sync::Mutex<Table> = crate::sync::Mutex::new(Table { over: false, procs: Vec::new(), dead: Vec::new() });
 static NEXT_PID: AtomicU32 = AtomicU32::new(1);
 pub static FORKS: AtomicU64 = AtomicU64::new(0);
 pub static CHILD_EXIT_OK: AtomicU64 = AtomicU64::new(0);
@@ -174,6 +226,11 @@ pub fn snapshot() -> Procs {
     })
 }
 
+/// Has `me` left as many ended children alone as it may? Then it makes no more (SR10972).
+pub fn waits_for_none(me: &ProcInfo) -> bool {
+    table(|t| t.dead.iter().filter(|d| d.ppid == me.pid).count() >= DEAD_MOST)
+}
+
 pub fn live_count() -> usize {
     with_table(|t| t.iter().filter(|i| i.is_live()).count())
 }
@@ -181,7 +238,7 @@ pub fn live_count() -> usize {
 /// May a process be made now? `Some(0)`: yes. `Some(errno)`: no. `None`: when one that has ended has given its memory back; ask again.
 pub fn room_for_one() -> Option<i64> {
     table(|t| match t.procs.iter().filter(|i| i.is_live()).count() {
-        n if n >= super::proc::MAX_PROCS || t.dead.len() >= DEAD_MOST => Some(11), // EAGAIN
+        n if n >= super::proc::MAX_PROCS => Some(11), // EAGAIN
         _ if t.procs.len() >= RECORDS => None,
         _ => Some(0),
     })
@@ -200,7 +257,7 @@ pub fn child(me: &ProcInfo, sel: i64) -> (bool, Option<(u32, i64)>) {
             }
     };
     table(|t| {
-        let live = t.procs.iter().filter(|c| !c.reaped.load(Ordering::Acquire) && named(c.pid, c.ppid.load(Ordering::Acquire), c.pgid.load(Ordering::Acquire)));
+        let live = t.procs.iter().filter(|c| !c.reaped.load(Ordering::Acquire) && !c.orphan.load(Ordering::Acquire) && named(c.pid, c.ppid.load(Ordering::Acquire), c.pgid.load(Ordering::Acquire)));
         let all = t.dead.iter().filter(|d| named(d.pid, d.ppid, d.pgid)).map(|d| (d.pid, d.status as i64)).chain(live.map(|c| (c.pid, c.state.load(Ordering::Acquire))));
         let (mut any, mut z) = (false, None);
         for c in all {
@@ -231,12 +288,13 @@ pub fn dead_group(pid: u32, to: Option<u32>) -> Option<u32> {
     })
 }
 
-/// `me` ends: its children are the first process's now, and those that have ended nobody's: no one is left to wait for them.
+/// `me` has ended: its children are under the first process now, and no one is left to wait for any of them: ended, they leave nothing.
 fn orphans(me: u32) {
     table(|t| {
         t.dead.retain(|d| d.ppid != me);
         t.procs.iter().filter(|c| c.ppid.load(Ordering::Acquire) == me && c.pid != me).for_each(|c| {
-            if c.is_live() { c.ppid.store(1, Ordering::Release) } else { c.reaped.store(true, Ordering::Release) }
+            c.ppid.store(1, Ordering::Release);
+            c.orphan.store(true, Ordering::Release);
         });
     })
 }
@@ -261,7 +319,7 @@ pub fn reset_session() {
     NEXT_PID.store(1, Ordering::Release);
     FORKS.store(0, Ordering::Release);
     CHILD_EXIT_OK.store(0, Ordering::Release);
-    table(|t| *t = Table { procs: Vec::new(), dead: Vec::new() });
+    table(|t| *t = Table { over: false, procs: Vec::new(), dead: Vec::new() });
     if !left_in_call() {
         super::sys3::flock_reset(); // F75 (SR10530): no Linux process is left, so no lock has an owner
     }
@@ -302,8 +360,8 @@ pub fn is_left(i: &Arc<ProcInfo>) -> bool {
 }
 
 /// Is every task of it gone?
-fn left_gone((i, t, _): &Left) -> bool {
-    t.gone().unwrap_or(i.kill.is_reaped() || (!i.is_live() && crate::arch::ticks() >= i.exit_tick.load(Ordering::Acquire) + 50))
+fn left_gone(e: &Left) -> bool {
+    e.0.gone()
 }
 
 /// Is a task of any of them still there? Not so for one that is listed only until its files can be closed (F78).
@@ -352,8 +410,19 @@ pub fn left_say() {
     serial_println!("[linuxabi] killed at Log Out, a call still finishing:{}", out);
 }
 
-pub fn register(i: Arc<ProcInfo>) {
-    with_table(|t| t.push(i));
+/// `i`, a child of `parent` or the first of a run, joins the table; the caller starts its task next. `false`: the run or the parent
+/// ends, or the table has no room: nothing is started, and the caller gives back what it made.
+pub fn register(i: &Arc<ProcInfo>, parent: Option<&ProcInfo>) -> bool {
+    table(|t| {
+        let may = !t.over && parent.is_none_or(|p| !p.is_ending() && p.is_live()) && t.procs.len() < RECORDS && t.procs.iter().filter(|i| i.is_live()).count() < super::proc::MAX_PROCS;
+        may && t.procs.try_reserve(1).is_ok() && { t.procs.push(i.clone()); true }
+    })
+}
+
+/// The run is over: no process joins it from now on, and every one there is ends.
+pub fn end_run() {
+    table(|t| t.over = true);
+    snapshot().iter().for_each(|i| i.end(None));
 }
 
 pub fn make_info(
@@ -361,7 +430,7 @@ pub fn make_info(
     ppid: u32,
     pgid: u32,
     asp: AddrSpace,
-    kill: Arc<crate::arch::sched::KillSwitch>,
+    kill: Arc<KillSwitch>,
     lp_fill: impl FnOnce(AddrSpace) -> LinuxProc,
 ) -> Arc<ProcInfo> {
     let pml4 = asp.pml4;
@@ -376,7 +445,10 @@ pub fn make_info(
         exit_tick: AtomicU64::new(0),
         killsig: AtomicU32::new(0),
         reaped: AtomicBool::new(false),
+        orphan: AtomicBool::new(false),
         freed: AtomicBool::new(false),
+        tasks: crate::sync::Mutex::new(alloc::vec![kill.clone()]),
+        ending: AtomicBool::new(false),
         kill,
         owner: lp.principal.clone(),
         wait_t0: AtomicU64::new(0),
@@ -388,18 +460,17 @@ pub fn make_info(
     })
 }
 
-/// Sweep: a task the scheduler reaped (kill) becomes a zombie; a zombie that has settled (its task has left the CR3) has its
+/// Sweep: a task the scheduler reaped (kill) becomes a zombie; a zombie whose last task has left has its
 /// address space and descriptors released. Called from every dispatch retry and from the verb loop.
 pub fn gc() {
     let now = crate::arch::ticks();
     let mut lost: Option<(alloc::string::String, super::vm::Home)> = None; // a run's processes are one person's
     for i in snapshot() {
-        if i.is_live() && super::thread::proc_reaped(&i) { // SELFBUILD2: with threads, every task gone
+        if i.is_live() && i.gone() {
             let sig = i.killsig.load(Ordering::Acquire);
             i.finish(if sig == 0 { 9 } else { sig as i64 });
-            orphans(i.pid);
         }
-        if !i.is_live() && !i.freed.load(Ordering::Acquire) && now >= i.exit_tick.load(Ordering::Acquire) + 50 && super::thread::all_gone(i.pid) {
+        if !i.is_live() && !i.freed.load(Ordering::Acquire) && i.gone() {
             if let Some(mut lp) = i.lp.try_lock() {
                 lp.fds.clear(); // pipe EOF for the peers
                 lp.exe_obj = None;
@@ -419,12 +490,12 @@ pub fn gc() {
         h.tell(&who);
     }
     // Of a process that has given its memory back stays what a wait asks for, when its parent may still ask.
-    table(|Table { procs, dead }| {
+    table(|Table { procs, dead, .. }| {
         procs.retain(|i| {
-            if !i.freed.load(Ordering::Acquire) {
-                return true;
+            if !i.freed.load(Ordering::Acquire) || i.books.tables.load(Ordering::Acquire) != 0 {
+                return true; // it has its memory, or another task is giving it back just now (SR10956)
             }
-            if i.reaped.load(Ordering::Acquire) || i.ppid.load(Ordering::Acquire) == 0 {
+            if i.reaped.load(Ordering::Acquire) || i.orphan.load(Ordering::Acquire) || i.ppid.load(Ordering::Acquire) == 0 {
                 return false;
             }
             if dead.try_reserve(1).is_err() {
@@ -472,13 +543,14 @@ pub fn killed<T>(held: T) -> ! {
 fn end(info: &Arc<ProcInfo>, code: u64, group: bool) {
     super::fd::lk(&info.lp).fds = Vec::new();
     super::reclock::release(info.pid, None);
-    orphans(info.pid);
     let is_root = info.pid == ROOT_PID.load(Ordering::Acquire);
     if !is_root && code & 0xff == 0 {
         CHILD_EXIT_OK.fetch_add(1, Ordering::AcqRel);
     }
     info.finish(exit_status_for(code));
-    super::signal::post(info.ppid.load(Ordering::Acquire), 17); // SELFBUILD2: SIGCHLD to a parent that catches it
+    if !info.orphan.load(Ordering::Acquire) {
+        super::signal::post(info.ppid.load(Ordering::Acquire), 17); // SELFBUILD2: SIGCHLD to a parent that catches it
+    }
     if is_root {
         super::root_exited(code, group);
     }

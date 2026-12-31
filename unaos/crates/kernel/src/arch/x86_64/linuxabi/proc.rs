@@ -44,6 +44,9 @@ pub fn fork(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, child_sp: u64) -
         Some(e) => return -e,
         None => return sys::RETRY,
     }
+    if info.is_ending() || waits_for_none(info) {
+        return -EAGAIN;
+    }
     // SELFBUILD4: copy-on-write — the child SHARES the parent's frames (cow.rs), so the 64 MiB eager bound is gone.
     let Some(mut casp) = p.asp.fork_cow() else { return -ENOMEM };
     if !super::fpu::fork_into(casp.pml4) {
@@ -84,12 +87,15 @@ pub fn fork(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, child_sp: u64) -
         exe_obj: p.exe_obj.clone(), // PATHAUTH3 R2.4: the child runs the same image object
     });
     let pml4 = cinfo.pml4;
-    register(cinfo);
     super::ldso::fork_copy(info.pml4, pml4); // SELFBUILD6: the child inherits the loader's tables (same objects, COW)
     super::fs_tab_set(pml4, fs_base);
     super::push_fork_regs(pml4, &regs);
     super::signal::fork_copy(info, pid); // SELFBUILD2: handlers + mask inherited
     super::remap::fork_copy(info, pid, pml4); // SELFBUILD5: the calling thread's alternate stack is inherited
+    if !register(&cinfo, Some(info)) {
+        cinfo.give_back(&mut cinfo.lp.lock()); // the run or the parent ended while the child was made (SR10970), or others were first
+        return -EAGAIN;
+    }
     let cpu = crate::arch::percpu::this_cpu().cpu_index as usize;
     let _ = crate::arch::sched::spawn_user_preemptible(TASK_NAME, rip, usp, cpu, pml4, kill);
     FORKS.fetch_add(1, Ordering::AcqRel);
@@ -206,6 +212,9 @@ pub fn execve(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, path_va: u64, 
     // LNXZEROPAGE (SR10336): the old image's changed mapped pages go home while there is still a program to tell.
     if !p.asp.may_go(0, CANON_MAX) {
         return -5;
+    }
+    if info.is_ending() {
+        return -EAGAIN;
     }
     // ---- point of no return: the old image is gone (same PML4, so Task.user_cr3 stays valid) ----
     p.asp.reset();
@@ -355,8 +364,7 @@ pub fn kill(me: &Arc<ProcInfo>, pid: i64, sig: u64) -> i64 {
         }
         if sig != 0 && fatal_sig(sig) {
             t.killsig.store(sig as u32, Ordering::Release);
-            t.kill.request(); // ends the task at its next kill boundary; gc turns it into a signalled zombie
-            super::thread::kill_group(t.pid); // SELFBUILD2: every thread of it
+            t.end(None); // every task of it, at its next kill boundary; gc turns it into a signalled zombie
         }
     }
     0

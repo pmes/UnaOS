@@ -237,6 +237,9 @@ pub fn wait_clock(now: u64) -> Option<u64> {
 /// Called from `record_ring3_kill` when a Linux task faults.
 pub fn note_fault(vec: u8, err: u64, cr2: u64) {
     if let Some(i) = proc::cur_info() {
+        if crate::arch::sched::current_kill_armed() {
+            return; // it was on its way out: a thread that `execve` ends says nothing about the process, and who ended a process has said why
+        }
         fault_line(&i, vec, err, cr2); // SELFBUILDMETAL (B367): rip/cr2/vma/path/last syscall, so a metal-only fault names itself
         if i.pid == proc::ROOT_PID.load(Ordering::Acquire) {
             FAULT_CR2.store(cr2, Ordering::Release);
@@ -465,12 +468,11 @@ fn pump_keys(edit: &mut String, pend: &mut String, out: &mut dyn FnMut(&str)) ->
                     }
                 }
                 b'\n' | b'\r' => {
-                    pend.push_str(edit);
-                    pend.push('\n'); // the echo: prompt-so-far + what was typed
+                    drain_out(pend, out, false);
+                    lines::echo(pend, edit, out);
                     let mut l = core::mem::take(edit);
                     l.push('\n');
                     fd::stdin_push(l.as_bytes());
-                    drain_out(pend, out, false);
                 }
                 8 | 0x7f => {
                     edit.pop();
@@ -539,6 +541,7 @@ fn run_inner(path: &str, argv: &[&str], deadline_ms: u64, interactive: bool, out
     let sp = match elf::build_stack(&mut asp, &plan, &full, argv, &envp) {
         Ok(s) => s,
         Err(e) => {
+            ldso::forget(asp.pml4);
             asp.free_frames();
             return Err(String::from(e));
         }
@@ -583,9 +586,9 @@ fn run_inner(path: &str, argv: &[&str], deadline_ms: u64, interactive: bool, out
         exe_obj: Some(pin.clone()),
     });
     let pml4 = root.pml4;
-    proc::register(root.clone());
+    let joined = proc::register(&root, None);
     // F62 (SR10514): the Log Out marks the principal, then walks the table: it saw this process, or the mark is seen here.
-    if session_closed(&principal) {
+    if !joined || session_closed(&principal) {
         {
             let mut lp = root.lp.lock();
             root.give_back(&mut lp);
@@ -624,32 +627,18 @@ fn run_inner(path: &str, argv: &[&str], deadline_ms: u64, interactive: bool, out
     }
     let timed_out = root.is_live();
     let blocked = if timed_out { blocked_tag() } else { String::new() };
-    // Let the finishing tasks leave their CR3 (sched::exit) before any table is freed.
+    // What the finishing tasks still print.
     let settle = crate::arch::ticks() + 50;
     while crate::arch::ticks() < settle {
         drain_out(&mut pend, out, false);
         crate::arch::sched::yield_now();
     }
     // The session is the root's lifetime: end every survivor.
-    let all = proc::snapshot();
-    for i in all.iter().filter(|i| i.is_live()) {
-        i.kill.request();
-    }
+    // Nobody joins it any more; its memory goes back below when the last task of a process has left, and else stays (SR10970).
+    proc::end_run();
     let kd = crate::arch::ticks() + 500;
-    let mut safe_to_free = true;
-    for i in all.iter() {
-        let was_killed = !i.freed.load(Ordering::Acquire) && i.state.load(Ordering::Acquire) == -1;
-        if was_killed {
-            while !i.kill.is_reaped() && crate::arch::ticks() < kd {
-                crate::arch::sched::yield_now();
-            }
-            if !i.kill.is_reaped() {
-                safe_to_free = false;
-            }
-        }
-    }
-    if !thread::wait_all(kd) {
-        safe_to_free = false; // SELFBUILD2: a thread task still on the tables
+    while crate::arch::ticks() < kd && proc::snapshot().iter().any(|i| !i.gone()) {
+        crate::arch::sched::yield_now();
     }
     let ms = crate::arch::ms().saturating_sub(t0);
     drain_out(&mut pend, out, true);
@@ -670,7 +659,7 @@ fn run_inner(path: &str, argv: &[&str], deadline_ms: u64, interactive: bool, out
     let mut lost = vm::Home::default();
     for i in proc::snapshot() {
         if !i.freed.load(Ordering::Acquire) {
-            if safe_to_free {
+            if i.gone() {
                 // LNXZEROPAGE (SR10336): a task ended while it slept for the disk may have died holding this: leak, never spin
                 if let Some(mut lp) = i.lp.try_lock() {
                     lost.join(lp.asp.writeback(0, CANON_MAX, Some(&mut crate::fs::diskwait::Wait::new()))); // the last chance: bounded, then said
@@ -963,7 +952,7 @@ fn fault_line(i: &proc::ProcInfo, vec: u8, err: u64, cr2: u64) {
 ///
 /// Every pass asks the leader AND every other thread (review dfa26850e C1: each thread has its own kill switch, and a
 /// threaded program's siblings outlive a reaped leader). A process is left while any task of it is still there
-/// ([`thread::still_there`]). Whose it is is read outside its `lp` lock, which a syscall may hold for as long
+/// (`ProcInfo::gone`). Whose it is is read outside its `lp` lock, which a syscall may hold for as long
 /// as the disk keeps it waiting (LNXZEROPAGE SR10336).
 /// Returns (distinct processes asked, processes left at the bound).
 pub fn end_for(closing: &str) -> (usize, usize) {
@@ -977,7 +966,7 @@ pub fn end_for(closing: &str) -> (usize, usize) {
     let mut asked: Vec<u32> = Vec::new();
     loop {
         let mut left = 0usize;
-        for i in proc::snapshot().iter().filter(|i| thread::still_there(i)) {
+        for i in proc::snapshot().iter().filter(|i| !i.gone()) {
             if !asked.contains(&i.pid) {
                 if i.owner != closing {
                     continue;
@@ -985,8 +974,7 @@ pub fn end_for(closing: &str) -> (usize, usize) {
                 asked.push(i.pid);
             }
             left += 1;
-            i.kill.request();
-            thread::kill_group(i.pid);
+            i.end(None);
         }
         if left == 0 {
             write_home(closing);
@@ -1016,8 +1004,7 @@ fn write_home(closing: &str) {
             if i.freed.load(Ordering::Acquire) {
                 break; // its run wrote them, and said what was lost
             }
-            let over = thread::proc_reaped(i) || (!i.is_live() && now >= i.exit_tick.load(Ordering::Acquire) + 50 && thread::all_gone(i.pid));
-            if over {
+            if i.gone() {
                 if let Some(lp) = i.lp.try_lock() {
                     if i.freed.load(Ordering::Acquire) {
                         break;
@@ -1060,9 +1047,8 @@ fn session_closed(principal: &str) -> bool {
 /// SR10515, SR10528: a sign-in never waits for the last session. A killed program does not get back to its own code; what can
 /// still be alive is the one kernel call it is in, which ends as the person it was started for. The log names those calls.
 pub fn left_behind() {
-    for i in proc::snapshot().iter().filter(|i| principal_ended(&i.owner) && thread::still_there(i)) {
-        i.kill.request();
-        thread::kill_group(i.pid);
+    for i in proc::snapshot().iter().filter(|i| principal_ended(&i.owner) && !i.gone()) {
+        i.end(None);
         proc::left_add(i, crate::arch::ms());
     }
     if hung() {

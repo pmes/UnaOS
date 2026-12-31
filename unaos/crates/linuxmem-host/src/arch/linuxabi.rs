@@ -4,6 +4,8 @@
 //! The Linux personality for the host tests: the memory files are the kernel's, by path; below them is what stands in for the rest.
 
 #[path = "../../../kernel/src/arch/x86_64/linuxabi/cow.rs"] pub mod cow;
+#[path = "../../../kernel/src/arch/x86_64/linuxabi/elf.rs"] pub mod elf;
+#[path = "../../../kernel/src/arch/x86_64/linuxabi/exec.rs"] pub mod exec;
 #[path = "../../../kernel/src/arch/x86_64/linuxabi/fd.rs"] pub mod fd;
 #[path = "../../../kernel/src/arch/x86_64/linuxabi/lines.rs"] pub mod lines;
 #[path = "../../../kernel/src/arch/x86_64/linuxabi/memcard.rs"] pub mod memcard;
@@ -19,6 +21,8 @@ use space::{ADDR, CANON_MAX, NX, OWN, P, PS, U, W};
 use super::memory;
 use core::sync::atomic::{AtomicBool, Ordering};
 
+/// Who holds the frame `f`, the cache of file pages with them.
+pub fn holders_of(f: u64) -> u32 { cow::holders(f) }
 pub const TASK_NAME: &str = "linuxabi";
 pub static ACTIVE: AtomicBool = AtomicBool::new(true);
 
@@ -40,7 +44,7 @@ pub mod proc {
     pub const MAX_PROCS: usize = 16;
     pub fn clone(_: &mut super::LinuxProc, _: &alloc::sync::Arc<ProcInfo>, _: u64, _: [u64; 6]) -> i64 { -38 }
 }
-pub mod fpu { pub fn release_slot(_: u64) {} pub fn fork_into(_: u64) -> bool { true } }
+pub mod fpu { pub fn release_slot(_: u64) {} pub fn hwcap() -> u64 { 0 } pub fn fork_into(_: u64) -> bool { true } }
 pub mod remap { pub fn forget_key(_: u64) {} }
 pub mod ldso { pub fn forget(_: u64) {} }
 pub mod dev { pub fn up_of_wall(ms: u64) -> u64 { ms } pub struct Dev; }
@@ -53,6 +57,10 @@ pub mod signal {
 pub mod sys {
     pub const RETRY: i64 = i64::MIN;
     pub fn who() -> String { "a".into() }
+    pub fn pin<T>(f: impl FnMut() -> Result<T, crate::fs::vfs::VfsError>) -> Result<T, crate::fs::vfs::VfsError> { { let mut f = f; f() } }
+    pub fn hide(_: &str, _: &str, e: i64) -> i64 { e }
+    pub fn errno(_: crate::fs::vfs::VfsError, e: i64) -> i64 { e }
+    pub fn look_errno(_: crate::fs::vfs::VfsError) -> i64 { -5 }
     pub fn losses(_: &crate::fs::openobj::ObjRef) -> u32 { 0 }
     pub fn get(p: &super::LinuxProc, fd: u64) -> Option<alloc::sync::Arc<super::fd::Desc>> { p.fds.get(fd as usize).and_then(|s| s.as_ref()).map(|e| e.d.clone()) }
 }

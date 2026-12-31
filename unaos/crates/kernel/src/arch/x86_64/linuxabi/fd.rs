@@ -29,8 +29,8 @@ impl Pipe {
         Arc::new(Pipe { buf: crate::sync::Mutex::new(VecDeque::new()), readers: AtomicUsize::new(1), writers: AtomicUsize::new(1), _kept: kept })
     }
 
-    /// `write` of `v`, by `nb` without waiting: the bytes taken, or the errno. When the kernel heap is low or has nothing it takes what
-    /// there is room for; with no room it waits for the reader, and with nothing for a reader to take it is refused (SR10936).
+    /// `write` of `v`, by `nb` without waiting: the bytes taken, or the errno. The first write takes the whole buffer, exactly what the
+    /// pipe is charged with, or is refused; no later one asks the kernel heap (SR10936, SR10974).
     pub fn push(&self, v: &[u8], nb: bool) -> i64 {
         const EPIPE: i64 = 32;
         const EAGAIN: i64 = 11;
@@ -39,14 +39,10 @@ impl Pipe {
             return -EPIPE;
         }
         let mut b = lk(&self.buf);
-        let mut n = v.len().min(PIPE_CAP.saturating_sub(b.len()));
-        let has = b.capacity() - b.len();
-        if n > has && (super::vm::heap_low() || b.try_reserve(n).is_err()) {
-            n = has;
-            if n == 0 && b.is_empty() {
-                return -ENOMEM;
-            }
+        if b.capacity() == 0 && (!super::vm::heap_has(PIPE_CAP) || b.try_reserve_exact(PIPE_CAP).is_err()) {
+            return -ENOMEM;
         }
+        let n = v.len().min(PIPE_CAP.saturating_sub(b.len()));
         if n == 0 {
             return if nb { -EAGAIN } else { super::sys::RETRY };
         }
@@ -213,6 +209,11 @@ pub fn out_take(to: &mut [u8]) -> usize {
         o.drain(..n);
         n
     })
+}
+
+/// How many bytes wait to be shown.
+pub fn out_len() -> usize {
+    x86_64::instructions::interrupts::without_interrupts(|| OUT.lock().len())
 }
 
 pub fn out_clear() {
