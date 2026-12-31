@@ -24,14 +24,23 @@ static ON: AtomicBool = AtomicBool::new(false);
 static MARKS: MaskedMutex<Marks> = MaskedMutex::new(Marks { first: 0, sectors: 0, bits: Vec::new() });
 
 fn mark(lba: u64, n: u64) {
-    if !ON.load(Acquire) || n == 0 {
+    if ON.load(Acquire) && n != 0 {
+        mark_locked(lba, n);
+    }
+}
+
+/// The watch may have ended since [`mark`] saw it on: asked again under the lock, where it ends.
+fn mark_locked(lba: u64, n: u64) {
+    let mut m = MARKS.lock();
+    if !ON.load(Acquire) {
         return;
     }
-    let mut m = MARKS.lock();
     let (from, to) = (lba.max(m.first), lba.saturating_add(n).min(m.first + m.sectors));
     if from < to {
         for s in (from - m.first) / STRETCH..=(to - 1 - m.first) / STRETCH {
-            m.bits[(s / 64) as usize] |= 1 << (s % 64);
+            if let Some(w) = m.bits.get_mut((s / 64) as usize) {
+                *w |= 1 << (s % 64);
+            }
         }
     }
 }
@@ -96,9 +105,12 @@ impl Watch {
 
 impl Drop for Watch {
     fn drop(&mut self) {
-        ON.store(false, Release);
-        let old = core::mem::replace(&mut MARKS.lock().bits, Vec::new());
-        drop(old);
+        let old = {
+            let mut m = MARKS.lock();
+            ON.store(false, Release);
+            core::mem::replace(&mut *m, Marks { first: 0, sectors: 0, bits: Vec::new() })
+        };
+        drop(old); // its memory is given back outside the lock
     }
 }
 
@@ -125,7 +137,7 @@ pub fn settle<E>(watch: &Watch, mut copy: impl FnMut(&[(u64, u64)]) -> Result<()
 }
 
 /// A volume in memory, saved to while it is copied: behind the copy, ahead of it, across two stretches, and during the rounds.
-/// `:: COPYWATCH: saves=5 same=1 rounds=3 unwatched_same=0 restless=1 second_watch=refused -> PASS ::`
+/// `:: COPYWATCH: saves=5 same=1 rounds=3 unwatched_same=0 restless=1 second_watch=refused late_write=ok -> PASS ::`
 #[cfg(feature = "witness")]
 pub fn leg() {
     use core::cell::RefCell;
@@ -169,11 +181,16 @@ pub fn leg() {
         Some((same, r.ok().map(|x| x.0), n, second))
     };
     let (good, blind, restless) = (run(true, false), run(false, false), run(true, true));
-    let ok = good == Some((true, Some(3), 5, true)) && blind.is_some_and(|b| !b.0) && restless.is_some_and(|r| r.1.is_none());
+    // A writer that saw the watch on, and got the lock when it was over: it marks nothing, and it is no panic.
+    let late = Watch::over(FIRST, N).map(drop).is_some() && {
+        mark_locked(FIRST, 1);
+        MARKS.lock().bits.is_empty()
+    };
+    let ok = late && good == Some((true, Some(3), 5, true)) && blind.is_some_and(|b| !b.0) && restless.is_some_and(|r| r.1.is_none());
     let g = good.unwrap_or((false, None, 0, false));
     serial_println!(
-        ":: COPYWATCH: saves={} same={} rounds={} unwatched_same={} restless={} second_watch={} -> {} ::",
+        ":: COPYWATCH: saves={} same={} rounds={} unwatched_same={} restless={} second_watch={} late_write={} -> {} ::",
         g.2, g.0 as u8, g.1.unwrap_or(0), blind.is_none_or(|b| b.0) as u8, restless.is_some_and(|r| r.1.is_none()) as u8,
-        if g.3 { "refused" } else { "given" }, if ok { "PASS" } else { "FAIL" }
+        if g.3 { "refused" } else { "given" }, if late { "ok" } else { "FAIL" }, if ok { "PASS" } else { "FAIL" }
     );
 }
