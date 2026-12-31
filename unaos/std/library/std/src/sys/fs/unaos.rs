@@ -1,6 +1,5 @@
 //! UnaOS files. A `File` is a kernel handle. What the kernel cannot do is answered "unsupported"
-//! here: links and permissions. Locks and setting times are calls that the kernel does not have yet,
-//! and says so itself.
+//! here: links and permissions.
 use unaos_abi::{self as abi, *};
 
 use crate::ffi::{OsStr, OsString};
@@ -155,8 +154,8 @@ impl FileTimes {
         self.modified = Some(t);
     }
 
-    fn to_kernel(self) -> FileStat {
-        let mut s = FileStat::default();
+    fn to_kernel(self) -> abi::FileTimes {
+        let mut s = abi::FileTimes::default();
         if let Some(t) = self.accessed {
             (s.accessed, s.accessed_ns) = t.to_unix();
             s.flags |= STAT_HAS_ACCESSED;
@@ -364,22 +363,22 @@ impl File {
     }
 
     pub fn try_lock(&self) -> Result<(), TryLockError> {
-        self.lock_now(FILE_LOCK_EXCLUSIVE)
+        self.lock_now(FILE_TRY_LOCK_EXCLUSIVE)
     }
 
     pub fn try_lock_shared(&self) -> Result<(), TryLockError> {
-        self.lock_now(FILE_LOCK_SHARED)
+        self.lock_now(FILE_TRY_LOCK_SHARED)
     }
 
-    fn lock_now(&self, how: u64) -> Result<(), TryLockError> {
-        match abi::lock(self.0.raw(), how | FILE_LOCK_NOWAIT) {
+    fn lock_now(&self, op: u64) -> Result<(), TryLockError> {
+        match abi::lock(self.0.raw(), op) {
             EAGAIN => Err(TryLockError::WouldBlock),
             r => cvt(r).map(drop).map_err(TryLockError::Error),
         }
     }
 
     pub fn unlock(&self) -> io::Result<()> {
-        cvt(abi::lock(self.0.raw(), FILE_LOCK_NONE)).map(drop)
+        cvt(abi::lock(self.0.raw(), FILE_UNLOCK)).map(drop)
     }
 
     pub fn truncate(&self, size: u64) -> io::Result<()> {
@@ -445,7 +444,10 @@ impl File {
     }
 
     pub fn set_times(&self, times: FileTimes) -> io::Result<()> {
-        cvt(abi::set_times(self.0.raw(), &times.to_kernel())).map(drop)
+        let times = times.to_kernel();
+        let kept = cvt(abi::set_times(self.0.raw(), &times))? as u32;
+        // A volume may not keep one of them.
+        if kept & times.flags == times.flags { Ok(()) } else { unsupported() }
     }
 }
 

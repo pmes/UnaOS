@@ -1,10 +1,20 @@
 //! The part of the UnaOS system call interface that `std` uses: numbers, flags and memory layouts.
 //!
-//! A call puts its number in `rax` and its arguments in `rdi`, `rsi`, `rdx` and `r10`, and its
-//! answer in `rax`: zero or more for success, one of the errors below for failure.
+//! How a call is made is the processor's part, in `arch`:
+//!
+//! | | instruction | number | arguments | answer |
+//! | --- | --- | --- | --- | --- |
+//! | x86_64 | `syscall` | rax | rdi, rsi, rdx, r10 | rax |
+//! | aarch64 | `svc #0` | x8 | x0 to x5 | x0 |
+//!
+//! No call has more than four arguments yet.
+//! An answer is zero or more for success, one of the errors below for failure.
 
 #![no_std]
 
+#[cfg_attr(target_arch = "x86_64", path = "arch/x86_64.rs")]
+#[cfg_attr(target_arch = "aarch64", path = "arch/aarch64.rs")]
+mod arch;
 mod calls;
 
 pub use calls::*;
@@ -62,7 +72,7 @@ pub const SYS_MAP_FILE: u64 = 98;
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct ThreadStart {
-    /// Entered with `arg` in rdi and `sp` in rsp.
+    /// Entered with `sp` as its stack pointer and `arg` as a function's first argument.
     pub entry: u64,
     /// The stack's upper end, a multiple of 16.
     pub sp: u64,
@@ -119,23 +129,24 @@ pub struct SpawnReq {
     /// The caller's handles, or `HANDLE_NULL`.
     pub stdio: [u64; 3],
 }
-/// One more handle for a child: the caller's `from`, as the child's number `to`, 3 or more.
+/// One more handle for a child: a duplicate of the caller's `handle`, as the child's number `child`
+/// (3 or more, below 1024).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct SpawnHandle {
-    pub from: u64,
-    pub to: u64,
+    pub child: u64,
+    pub handle: u64,
 }
-/// What `SYS_SPAWN_REQ` reads for a child that gets more than three handles.
+/// What `SYS_SPAWN_REQ` reads, by its length, for a child that gets more than three handles.
 ///
-/// Kernel call not in yet: today the kernel answers `EINVAL` for a request of this length.
+/// A kernel that does not know it answers `EINVAL`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
-pub struct SpawnReqHandles {
+pub struct SpawnReqExtra {
     pub req: SpawnReq,
-    /// `handles_len` `SpawnHandle`s.
-    pub handles: u64,
-    pub handles_len: u64,
+    /// `extra_len` `SpawnHandle`s, no `child` twice.
+    pub extra: u64,
+    pub extra_len: u64,
 }
 /// The most that a child's words and variables may be together, each with a zero byte at its end.
 pub const SPAWN_BYTES_MAX: usize = 2 * 1024 * 1024;
@@ -180,18 +191,20 @@ pub const SYS_PATH_RENAME: u64 = 113;
 pub const SYS_PATH_REMOVE: u64 = 114;
 pub const SYS_FOLDER_GET: u64 = 115;
 pub const SYS_FOLDER_SET: u64 = 116;
-/// `(handle, how)`: lock a file. The lock is the open object's, so a duplicate handle shares it; it
-/// ends when the last of them is closed. Kernel call not in yet, and neither is the next.
 pub const SYS_FILE_LOCK: u64 = 118;
-/// `(handle, *const FileStat, len)`: set the times that `flags` names.
 pub const SYS_FILE_SET_TIMES: u64 = 119;
+pub const SYS_FILE_FLAGS: u64 = 120;
 
-// The second argument of `SYS_FILE_LOCK`.
-pub const FILE_LOCK_NONE: u64 = 0;
+// What `SYS_FILE_LOCK` is to do.
 pub const FILE_LOCK_SHARED: u64 = 1;
 pub const FILE_LOCK_EXCLUSIVE: u64 = 2;
-/// With one of the two above: answer `EAGAIN` instead of waiting.
-pub const FILE_LOCK_NOWAIT: u64 = 4;
+/// The two above, but `EAGAIN` instead of waiting.
+pub const FILE_TRY_LOCK_SHARED: u64 = 3;
+pub const FILE_TRY_LOCK_EXCLUSIVE: u64 = 4;
+pub const FILE_UNLOCK: u64 = 5;
+
+/// A flag of `SYS_FILE_FLAGS`: what would wait answers `EAGAIN`.
+pub const FILE_FLAG_NOWAIT: u64 = 1;
 
 pub const FILE_O_READ: u64 = 1;
 pub const FILE_O_WRITE: u64 = 2;
@@ -205,9 +218,6 @@ pub const FILE_O_CREATE_NEW: u64 = 16;
 pub const FILE_O_TRUNCATE: u64 = 32;
 /// As an offset: where the handle is.
 pub const FILE_AT_POS: u64 = u64::MAX;
-/// The same, for reading a pipe or the console: answer `EAGAIN` instead of waiting. Kernel call not
-/// in yet: today it answers `ESPIPE`.
-pub const FILE_AT_POS_NOWAIT: u64 = u64::MAX - 1;
 pub const FILE_SEEK_START: u64 = 0;
 pub const FILE_SEEK_CURRENT: u64 = 1;
 pub const FILE_SEEK_END: u64 = 2;
@@ -270,6 +280,8 @@ pub const EINPROGRESS: i64 = -115;
 // strings, each ending in a zero byte.
 #[cfg(target_arch = "x86_64")]
 pub const USER_ARGS_VA: u64 = 0x100_001f_f000;
+#[cfg(target_arch = "aarch64")]
+pub const USER_ARGS_VA: u64 = 0x78_401f_f000;
 pub const USER_ARGS_BYTES: usize = 4096;
 pub const ARGS_MAGIC: u32 = u32::from_le_bytes(*b"ARGS");
 pub const ARGS_HDR_LEN: usize = 16;
@@ -285,6 +297,8 @@ pub struct UserInfo {
 }
 #[cfg(target_arch = "x86_64")]
 pub const GETINFO_TICK_HZ: u64 = 1000;
+#[cfg(target_arch = "aarch64")]
+pub const GETINFO_TICK_HZ: u64 = 250;
 
 // `SYS_WHOAMI` writes `[uid u32][gid u32][name length u16][home length u16][0 u32][name][home]`.
 pub const WHOAMI_HDR_LEN: usize = 16;
@@ -315,6 +329,19 @@ pub struct FileStat {
 pub const STAT_HAS_MTIME: u32 = 2;
 pub const STAT_HAS_CREATED: u32 = 4;
 pub const STAT_HAS_ACCESSED: u32 = 8;
+
+/// What `SYS_FILE_SET_TIMES` reads. Times are as in `FileStat`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct FileTimes {
+    /// Which to set: `STAT_HAS_MTIME`, `STAT_HAS_ACCESSED`. The other stays as it is.
+    pub flags: u32,
+    pub reserved: u32,
+    pub modified: u64,
+    pub accessed: u64,
+    pub modified_ns: u32,
+    pub accessed_ns: u32,
+}
 
 /// Every call of this crate with the names of its arguments in their order. `calls.rs` cannot pass
 /// another number of them, and `abi-check.sh` compares the table with the kernel's.
@@ -363,7 +390,8 @@ pub const CALLS: &[(u64, &str, &[&str])] = &[
     (SYS_PATH_REMOVE, "SYS_PATH_REMOVE", &["path", "path_len"]),
     (SYS_FOLDER_GET, "SYS_FOLDER_GET", &["buf", "len"]),
     (SYS_FOLDER_SET, "SYS_FOLDER_SET", &["path", "path_len"]),
-    (SYS_FILE_LOCK, "SYS_FILE_LOCK", &["handle", "how"]),
+    (SYS_FILE_LOCK, "SYS_FILE_LOCK", &["handle", "op"]),
     (SYS_FILE_SET_TIMES, "SYS_FILE_SET_TIMES", &["handle", "times", "len"]),
+    (SYS_FILE_FLAGS, "SYS_FILE_FLAGS", &["handle", "mask", "value"]),
     (SYS_START_INFO, "SYS_START_INFO", &["which", "buf", "len"]),
 ];

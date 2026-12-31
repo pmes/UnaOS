@@ -1,6 +1,10 @@
-//! One thread's `#[thread_local]` data, laid out as the x86-64 ELF rules say (their variant II):
-//! the data ends at the thread pointer, and the word at the thread pointer is its own address. C
-//! and C++ objects in the same program find theirs the same way.
+//! One thread's `#[thread_local]` data, laid out as the processor's ELF rules say. C and C++ objects
+//! in the same program find theirs the same way.
+//!
+//! - x86_64, variant II: the data ends at the thread pointer. The word there is its own address, and
+//!   the next is left zero for whoever loads shared objects.
+//! - aarch64, variant I: two words at the thread pointer, then the data. The first is left zero for
+//!   whoever loads shared objects, and nobody has the second yet.
 use crate::{mem, ptr, slice};
 
 /// What the program file says of its thread-local data.
@@ -9,8 +13,10 @@ struct Template {
     start: *const u8,
     /// The bytes the file has.
     filled: usize,
-    /// From the start of the data to the thread pointer. What the file does not have is zero.
-    below: usize,
+    /// All of it. What the file does not have is zero.
+    size: usize,
+    /// How far the data's address is from a multiple of `align`, in the file and in each thread.
+    skew: usize,
     align: usize,
 }
 
@@ -56,29 +62,53 @@ fn template() -> Template {
         (base.addr(), slice::from_raw_parts(at, (*base).program_header_count as usize))
     };
     let Some(tls) = table.iter().find(|p| p.kind == TLS) else {
-        return Template { start: ptr::dangling(), filled: 0, below: 0, align: 1 };
+        return Template { start: ptr::dangling(), filled: 0, size: 0, skew: 0, align: 1 };
     };
     // How far the program was moved from the addresses in its file.
     let first = table.iter().find(|p| p.kind == LOAD && p.offset == 0);
     let moved = base.wrapping_sub(first.map_or(0, |p| p.address as usize));
-    let (address, size) = (tls.address as usize, tls.size as usize);
+    let address = tls.address as usize;
     let align = tls.align.max(1) as usize;
     Template {
         start: ptr::with_exposed_provenance(moved.wrapping_add(address)),
         filled: tls.filled as usize,
-        below: size + (0usize.wrapping_sub(address).wrapping_sub(size) & (align - 1)),
+        size: tls.size as usize,
+        skew: address & (align - 1),
         align,
     }
 }
 
-/// From the thread pointer on: its own address, then zeros. Compiled C may look for its stack guard
-/// in the sixth word.
-const ABOVE: usize = 64;
+/// Where a thread's data is, as the linker counted on.
+struct Layout {
+    /// The bytes below the thread pointer, and from it on.
+    below: usize,
+    above: usize,
+    /// From the start of all this to the data.
+    data: usize,
+    /// The thread pointer is a multiple of this.
+    align: usize,
+}
+
+#[cfg(target_arch = "x86_64")]
+fn layout(t: &Template) -> Layout {
+    let align = t.align.max(mem::align_of::<usize>());
+    let below = t.size + (0usize.wrapping_sub(t.skew).wrapping_sub(t.size) & (t.align - 1));
+    // Compiled C may look for its stack guard in the sixth word from the thread pointer.
+    Layout { below, above: 64, data: 0, align }
+}
+
+#[cfg(target_arch = "aarch64")]
+fn layout(t: &Template) -> Layout {
+    let align = t.align.max(mem::align_of::<usize>());
+    let words = 2 * mem::size_of::<usize>();
+    let data = words + (t.skew.wrapping_sub(words) & (t.align - 1));
+    Layout { below: 0, above: data + t.size, data, align }
+}
 
 /// The bytes `init` needs, wherever they begin.
 pub fn room() -> usize {
-    let t = template();
-    t.below + t.align.max(mem::align_of::<usize>()) + ABOVE
+    let l = layout(&template());
+    l.below + l.align + l.above
 }
 
 /// Lay a thread's data out in the `room()` bytes at `at`. Its thread pointer.
@@ -87,12 +117,14 @@ pub fn room() -> usize {
 /// `at` is writable for `room()` bytes, all of them zero, and nobody else uses them.
 pub unsafe fn init(at: *mut u8) -> u64 {
     let t = template();
-    let align = t.align.max(mem::align_of::<usize>());
+    let l = layout(&t);
     // SAFETY: `room` counted all of this.
     unsafe {
-        let tp = at.add(t.below).map_addr(|a| a.next_multiple_of(align));
-        ptr::copy_nonoverlapping(t.start, tp.sub(t.below), t.filled);
-        tp.cast::<usize>().write(tp.expose_provenance());
-        tp.addr() as u64
+        let tp = at.add(l.below).map_addr(|a| a.next_multiple_of(l.align));
+        ptr::copy_nonoverlapping(t.start, tp.sub(l.below).add(l.data), t.filled);
+        if cfg!(target_arch = "x86_64") {
+            tp.cast::<usize>().write(tp.expose_provenance());
+        }
+        tp.expose_provenance() as u64
     }
 }

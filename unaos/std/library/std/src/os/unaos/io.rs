@@ -51,6 +51,31 @@ pub struct OwnedHandle {
     handle: RawHandle,
 }
 
+/// What only UnaOS can do with a handle.
+#[stable(feature = "rust1", since = "1.0.0")]
+pub impl(self) trait HandleExt: AsHandle {
+    /// Moves the handle into or out of nonblocking mode.
+    ///
+    /// In nonblocking mode a read from a pipe or the console, or a write to a pipe, that would wait
+    /// fails with [`io::ErrorKind::WouldBlock`] instead. Everything else is as before.
+    ///
+    /// The mode belongs to this handle alone: not to its duplicates, in this program or a child,
+    /// which start out waiting.
+    #[stable(feature = "rust1", since = "1.0.0")]
+    fn set_nonblocking(&self, nonblocking: bool) -> io::Result<()>;
+}
+
+#[stable(feature = "rust1", since = "1.0.0")]
+impl<T: AsHandle + ?Sized> HandleExt for T {
+    fn set_nonblocking(&self, nonblocking: bool) -> io::Result<()> {
+        let value = if nonblocking { abi::FILE_FLAG_NOWAIT } else { 0 };
+        match abi::flags(self.as_handle().as_raw_handle(), abi::FILE_FLAG_NOWAIT, value) {
+            r if r < 0 => Err(io::Error::from_raw_os_error(-r as i32)),
+            _ => Ok(()),
+        }
+    }
+}
+
 impl BorrowedHandle<'_> {
     /// Returns a `BorrowedHandle` holding the given raw handle.
     ///

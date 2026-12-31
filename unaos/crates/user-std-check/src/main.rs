@@ -339,10 +339,16 @@ fn cpus() -> Outcome {
 fn ask(number: u64, a: u64, b: u64, c: u64) -> io::Error {
     let r: i64;
     // SAFETY: all callers pass memory that is theirs or none, and the registers are the ones the kernel does not keep.
+    #[cfg(target_arch = "x86_64")]
     unsafe {
         core::arch::asm!("syscall", inlateout("rax") number => r, inlateout("rdi") a => _, inlateout("rsi") b => _,
             inlateout("rdx") c => _, lateout("rcx") _, lateout("r8") _, lateout("r9") _, lateout("r10") _,
             lateout("r11") _, options(nostack))
+    };
+    // SAFETY: as above; the kernel keeps all but x0.
+    #[cfg(target_arch = "aarch64")]
+    unsafe {
+        core::arch::asm!("svc #0", in("x8") number, inlateout("x0") a => r, in("x1") b, in("x2") c, options(nostack))
     };
     io::Error::from_raw_os_error(-r as i32)
 }

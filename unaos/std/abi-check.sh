@@ -10,6 +10,10 @@
 #
 # Without arguments: this tree's una-abi, and target/abi-check. The folder is made anew; the prints stay in it.
 #
+# The prints are x86_64's. aarch64 has a few values of its own (cfg in both crates), and its programs do not run here:
+# there the compiler compares everything that both sides have, for that target. A difference is a compile error that
+# names it, and exit 1.
+#
 # A call's arguments come from `CALLS` in each crate: the number, the name, the arguments' names in their order. For a
 # call that is not in una-abi's, only how many there are, from its comment there: `SYS_X(a, b) -> `.
 set -euo pipefail
@@ -91,5 +95,42 @@ awk 'NR == FNR { if ($1 == "call") seen[$3] = 1; next }
             seen[n] = 1
         }' "$w/kernel_side.txt" "$una" > "$w/counts"
 cat "$w/counts" >> "$w/kernel_side.txt"
-for f in "$w"/*_side.txt; do LC_ALL=C sort -o "$f" "$f"; done
-awk -v side=std -f "$here/abi-diff.awk" "$w/kernel_side.txt" "$w/std_side.txt"
+for f in "$w"/*_side.txt; do LC_ALL=C sort -u -o "$f" "$f"; done
+said=0
+awk -v side=std -f "$here/abi-diff.awk" "$w/kernel_side.txt" "$w/std_side.txt" || said=$?
+[ "$said" -eq 0 ] || [ "$said" -eq 3 ] || exit "$said"
+
+# aarch64. Only metadata is made: nothing is linked, so of compiler_builtins the compiler wants no more than the name.
+a="$w/aarch64"
+mkdir "$a"
+arm() { rustc --edition "$1" --crate-name "$2" --crate-type rlib --emit metadata --cap-lints allow -Zunstable-options \
+    -Cpanic=abort --target "$here/../aarch64-unknown-unaos.json" -L "$a" -o "$a/lib$2.rmeta" "$3"; }
+core="$(rustc --print sysroot)/lib/rustlib/src/rust/library/core/src/lib.rs"
+arm 2024 core "$core"
+printf '#![feature(compiler_builtins)]\n#![compiler_builtins]\n#![no_std]\n' > "$a/builtins.rs"
+arm 2024 compiler_builtins "$a/builtins.rs"
+arm 2024 std_side "$ours"
+arm 2021 kernel_side "$una"
+awk 'BEGIN {
+        print "// Made by abi-check.sh.\n#![no_std]\nextern crate kernel_side;\nextern crate std_side;"
+        print "const fn size<S, F>(_: fn(&S) -> &F) -> usize {\n    size_of::<F>()\n}"
+    }
+    function same(what, name) {
+        gsub(/@/, "std_side::", what)
+        other = what
+        gsub(/std_side::/, "kernel_side::", other)
+        printf "const _: () = assert!(%s == %s, \"abi-check: %s differs on aarch64\");\n", what, other, name
+    }
+    NR == FNR { kernel[$1, $2] = 1; next }
+    !(($1, $2) in kernel) || ($1, $2) in done { next }
+    { done[$1, $2] = 1 }
+    $1 == "const" { same("@" $2 " as u64", $2) }
+    $1 == "struct" { same("size_of::<@" $2 ">()", "size of " $2) }
+    $1 == "field" {
+        split($2, f, ".")
+        same("core::mem::offset_of!(@" f[1] ", " f[2] ")", "place of " $2)
+        same("size(|s: &@" f[1] "| &s." f[2] ")", "size of " $2)
+    }' "$w/kernel_side.txt" "$w/std_side.txt" > "$a/same.rs"
+arm 2024 same "$a/same.rs"
+echo "abi-check: aarch64: $(grep -c '^const _' "$a/same.rs") comparisons, none different"
+exit "$said"

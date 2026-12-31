@@ -19,32 +19,15 @@ const fn args_of(number: u64) -> usize {
 
 /// One UnaOS call: `N` with `ARGS` arguments, which must be as many as `CALLS` says.
 ///
-/// The kernel zeroes rdi, rsi, rdx, r8, r9 and r10 on every return and `syscall` itself takes rcx
-/// and r11, so all of them are declared lost.
-///
 /// # Safety
 /// Pointer arguments are valid for what the call does with them.
-#[cfg(target_arch = "x86_64")]
 #[inline]
 unsafe fn call<const N: u64, const ARGS: usize>(args: [u64; ARGS]) -> i64 {
     const { assert!(args_of(N) == ARGS) };
     let mut a = [0; 4];
     a[..ARGS].copy_from_slice(&args);
-    let r: i64;
-    // SAFETY: the caller answers for the pointers; the clobbers are the kernel's whole contract.
-    unsafe {
-        core::arch::asm!(
-            "syscall",
-            inlateout("rax") N => r,
-            inlateout("rdi") a[0] => _,
-            inlateout("rsi") a[1] => _,
-            inlateout("rdx") a[2] => _,
-            inlateout("r10") a[3] => _,
-            lateout("rcx") _, lateout("r11") _, lateout("r8") _, lateout("r9") _,
-            options(nostack),
-        )
-    };
-    r
+    // SAFETY: the caller's.
+    unsafe { arch::call(N, a) }
 }
 
 fn path_call<const N: u64>(path: &str) -> i64 {
@@ -64,18 +47,15 @@ pub unsafe fn spawn(req: &SpawnReq) -> i64 {
     unsafe { call::<SYS_SPAWN_REQ, 2>([req as *const _ as u64, size_of::<SpawnReq>() as u64]) }
 }
 
-/// Start a program that gets more handles than its three streams. Kernel call not in yet.
+/// Start a program that gets `extra` handles beside its three streams.
 ///
 /// # Safety
 ///
 /// As `spawn`.
-pub unsafe fn spawn_with(req: &SpawnReq, handles: &[SpawnHandle]) -> i64 {
-    let req = SpawnReqHandles {
-        req: *req,
-        handles: handles.as_ptr() as u64,
-        handles_len: handles.len() as u64,
-    };
-    let len = size_of::<SpawnReqHandles>() as u64;
+pub unsafe fn spawn_extra(req: &SpawnReq, extra: &[SpawnHandle]) -> i64 {
+    let (at, n) = (extra.as_ptr() as u64, extra.len() as u64);
+    let req = SpawnReqExtra { req: *req, extra: at, extra_len: n };
+    let len = size_of::<SpawnReqExtra>() as u64;
     // SAFETY: the caller answers for what is in it.
     unsafe { call::<SYS_SPAWN_REQ, 2>([&raw const req as u64, len]) }
 }
@@ -158,7 +138,7 @@ pub fn who_am_i(out: &mut [u8]) -> i64 {
 
 // ---- threads and memory ----
 
-/// Set the calling thread's thread pointer (FS base).
+/// Set the calling thread's thread pointer: the FS base on x86_64, TPIDR_EL0 on aarch64.
 ///
 /// # Safety
 /// Code of this program that uses thread-local data finds it there.
@@ -331,18 +311,27 @@ pub fn sync(handle: u64) -> i64 {
     unsafe { call::<SYS_FILE_SYNC, 1>([handle]) }
 }
 
-/// Lock a file, or end the lock: `FILE_LOCK_*`. Kernel call not in yet.
-pub fn lock(handle: u64, how: u64) -> i64 {
+/// Lock the file that `handle` is, or give the lock back: `FILE_LOCK_*`, `FILE_TRY_LOCK_*` and
+/// `FILE_UNLOCK`. The lock belongs to what is open, so duplicates share it, and it ends with the
+/// last of them. It hinders nothing but other locks.
+pub fn lock(handle: u64, op: u64) -> i64 {
     // SAFETY: no pointers.
-    unsafe { call::<SYS_FILE_LOCK, 2>([handle, how]) }
+    unsafe { call::<SYS_FILE_LOCK, 2>([handle, op]) }
 }
 
-/// Set those of a file's times that `times.flags` names; the rest of `times` is not looked at.
-/// Kernel call not in yet.
-pub fn set_times(handle: u64, times: &FileStat) -> i64 {
-    let len = size_of::<FileStat>() as u64;
-    // SAFETY: `times` is a readable FileStat.
+/// Set those of a file's or a folder's times that `times.flags` names. The answer is the flags of
+/// those that the volume keeps.
+pub fn set_times(handle: u64, times: &FileTimes) -> i64 {
+    let len = size_of::<FileTimes>() as u64;
+    // SAFETY: `times` is a readable FileTimes.
     unsafe { call::<SYS_FILE_SET_TIMES, 3>([handle, times as *const _ as u64, len]) }
+}
+
+/// Give the flags of `handle` that `mask` names the values they have in `value`. They are this
+/// handle's alone: a duplicate starts without any. The answer is the flags it had.
+pub fn flags(handle: u64, mask: u64, value: u64) -> i64 {
+    // SAFETY: no pointers.
+    unsafe { call::<SYS_FILE_FLAGS, 3>([handle, mask, value]) }
 }
 
 pub fn close(handle: u64) -> i64 {
@@ -354,6 +343,12 @@ pub fn close(handle: u64) -> i64 {
 pub fn dup(handle: u64) -> i64 {
     // SAFETY: no pointers.
     unsafe { call::<SYS_FILE_DUP, 2>([handle, FILE_DUP_ANY]) }
+}
+
+/// The same, but under the number `onto`, which is the answer. What was open there is closed.
+pub fn dup_onto(handle: u64, onto: u64) -> i64 {
+    // SAFETY: no pointers.
+    unsafe { call::<SYS_FILE_DUP, 2>([handle, onto]) }
 }
 
 /// The next names of a folder, as whole `ListEntry` records. The bytes written; 0 is the end.

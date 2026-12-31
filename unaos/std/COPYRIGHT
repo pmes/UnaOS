@@ -4,7 +4,8 @@ What in this folder is for the Rust project's tree is licensed as that tree is, 
   library/                 UnaOS's files of std, and the unaos-abi crate
   std.patch                the lines of the Rust project's own files that name UnaOS
   doc/                     the platform-support page
-  ../x86_64-unknown-unaos.json   the target, and ../static-pie/, the same for a kernel that relocates
+  ../x86_64-unknown-unaos.json, ../aarch64-unknown-unaos.json
+                           the targets, and ../static-pie/, the same for a kernel that relocates
 
 As in the Rust tree, those files carry no header of their own; the crate's manifest and this file say it.
 

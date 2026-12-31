@@ -10,19 +10,19 @@ use crate::sys::AsInnerMut;
 /// UnaOS-specific extensions to the [`process::Command`] builder.
 #[stable(feature = "process_extensions", since = "1.2.0")]
 pub impl(self) trait CommandExt {
-    /// Gives the child one more handle, `old_handle`, under the number `new_handle`.
+    /// Gives the child a duplicate of `handle` as its handle number `child`.
     ///
     /// A child gets its three standard streams and what is named here, and nothing else. It has no
     /// way of its own to learn of the handle: tell it the number, in a word or a variable.
     ///
-    /// `new_handle` is 3 or more, and below the most handles a program can have; spawning fails
-    /// otherwise. If a number is given twice, the later handle counts. The command keeps
-    /// `old_handle` open until it is dropped.
+    /// `child` is 3 or more, and below the most handles a program can have; spawning fails
+    /// otherwise. If a number is given twice, the later handle counts. The command keeps `handle`
+    /// open until it is dropped.
     #[stable(feature = "process_extensions", since = "1.2.0")]
     fn handle<H: Into<OwnedHandle>>(
         &mut self,
-        new_handle: RawHandle,
-        old_handle: H,
+        child: RawHandle,
+        handle: H,
     ) -> &mut process::Command;
 }
 
@@ -30,10 +30,10 @@ pub impl(self) trait CommandExt {
 impl CommandExt for process::Command {
     fn handle<H: Into<OwnedHandle>>(
         &mut self,
-        new_handle: RawHandle,
-        old_handle: H,
+        child: RawHandle,
+        handle: H,
     ) -> &mut process::Command {
-        self.as_inner_mut().handle(new_handle, old_handle.into());
+        self.as_inner_mut().handle(child, handle.into());
         self
     }
 }

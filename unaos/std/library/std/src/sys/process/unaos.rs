@@ -103,8 +103,8 @@ impl Command {
         self.stderr = Some(stderr);
     }
 
-    pub fn handle(&mut self, new: RawHandle, old: OwnedHandle) {
-        self.handles.insert(new, old);
+    pub fn handle(&mut self, child: RawHandle, handle: OwnedHandle) {
+        self.handles.insert(child, handle);
     }
 
     pub fn get_program(&self) -> &OsStr {
@@ -141,8 +141,12 @@ impl Command {
             return Err(pal::os_err(ENOENT));
         }
         let folders = env.get(OsStr::new("PATH")).map_or(OsStr::new(PROGRAMS), |p| &**p);
+        // As the shell does, which finds a program by its name without the `.ELF` of its file.
+        let mut with_suffix = self.program.clone();
+        with_suffix.push(crate::env::consts::EXE_SUFFIX);
         crate::env::split_paths(folders)
-            .filter_map(|f| absolute(&f.join(&self.program)).ok())
+            .flat_map(|f| [f.join(&self.program), f.join(&with_suffix)])
+            .filter_map(|p| absolute(&p).ok())
             .find(|p| crate::fs::metadata(&p.path).is_ok_and(|m| m.is_file()))
             .map(|p| p.path)
             .ok_or_else(|| pal::os_err(ENOENT))
@@ -187,15 +191,15 @@ impl Command {
             cwd: spawn_arg(cwd.as_bytes()),
             stdio: [stdin.child, stdout.child, stderr.child],
         };
-        let handles: Vec<SpawnHandle> = self
+        let extra: Vec<SpawnHandle> = self
             .handles
             .iter()
-            .map(|(&to, from)| SpawnHandle { from: from.as_raw_handle(), to })
+            .map(|(&child, h)| SpawnHandle { child, handle: h.as_raw_handle() })
             .collect();
         // SAFETY: all of it is readable and outlives the call. The child's ends of the pipes close
         // here when this function returns: the child has its own by then.
         let pid = cvt(unsafe {
-            if handles.is_empty() { abi::spawn(&req) } else { abi::spawn_with(&req, &handles) }
+            if extra.is_empty() { abi::spawn(&req) } else { abi::spawn_extra(&req, &extra) }
         })?;
         let pipes = StdioPipes { stdin: stdin.ours, stdout: stdout.ours, stderr: stderr.ours };
         Ok((Process { pid, ended: None }, pipes))
