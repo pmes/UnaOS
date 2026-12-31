@@ -78,7 +78,7 @@ Nothing needed: `walkdir` (through same-file), `hostname`/`gethostname`, `rand`,
 - `os_info` says "Unknown": seen only in `cargo version --verbose` and bug reports.
 - `opener` (`cargo doc --open`) starts `xdg-open`, or a shell script it carries. It fails with an error on UnaOS until there is a way to open a page.
 - `shell-escape` quotes the Windows way on what is not Unix. It only changes how commands are printed.
-- `supports-hyperlinks` reads environment variables. Terminal width is not known, so the progress bar uses its default.
+- `supports-hyperlinks` reads environment variables. The terminal's width comes from std (CARGO-2.md, section 5).
 - `cargo-credential-libsecret`, `-macos-keychain`, `-wincred` are built for their own systems only. `cargo:token` and `cargo:token-from-stdout` work anywhere.
 
 ### Questions that were asked
@@ -98,9 +98,7 @@ Ordered or written already, and cargo's parts are written to them: 83 with extra
 
 | Ask | For | Until then |
 | --- | --- | --- |
-| The owner's user id in `FileStat` | gix-sec: git's rule not to trust another user's repository | says "not owned", so git asks for `safe.directory` |
-| Rename that fails if the target exists (a flag) | tempfile's `persist_noclobber` | Unsupported; I found no call of it in cargo or its gix crates |
-| The console's width | the progress bar | default width |
+| Whether a file is the caller's own, a rename that fails if the target exists, the console's width | CARGO-2.md, section 5 | numbered, and written in std; in no kernel yet |
 | Sockets, 121 to 132 | all downloads, `cargo fix` | see below |
 | Peak memory of a child (optional) | a figure cargo reports for each rustc (`compiler/mod.rs:529`) | left out |
 
@@ -168,12 +166,11 @@ The real edit is that `openssl-sys` is a dependency under `cfg(unix)` in curl (C
 
 ## 5. The kernel compiled by rustc alone
 
-`unaos/cargo/kernel-rustc-list.py` lets cargo build the kernel, writes down every rustc that cargo starts, and leaves a plain list: one line, one rustc, with its environment. Its `run` runs a list without
-cargo. It is for the first native compile only; the file says so.
+**CARGO-2.md continues this: the lists have a new form there and more programs, and a program of ours runs them.** `unaos/cargo/rustc-list.py` lets cargo build the kernel, writes down every rustc that cargo starts, and leaves a plain list. It is for the first native compile only; the file says so.
 
 | | aarch64 | x86_64 |
 | --- | --- | --- |
-| List | `unaos/cargo/kernel/aarch64.list` | `unaos/cargo/kernel/x86_64.list` |
+| List | `unaos/cargo/lists/kernel-aarch64.list` | `unaos/cargo/lists/kernel-x86_64.list` |
 | Features (arroyo's defaults) | `sdwrite` | `ehcihid,kbdwit,sdw,sdhcblk,smolnet,sdwrite` |
 | rustc runs | **42** | **54** |
 | of them for the host: procedural macros | **0** | **2** (`const_fn`, `rustversion`) |
@@ -198,10 +195,10 @@ What the build scripts do, and whether fixed flags can replace them. In the list
 Variables that our crates read while compiling: `UNAOS_GIT_SHA`, `UNAOS_PPI`, `UNAOS_XHCI_PICK` (x86), and `OUT_DIR` in const_fn, rustversion and smoltcp. rustc writes these into its dep-info, so this is complete for `env!` and `option_env!`; a
 procedural macro could read others unseen. `CARGO_PKG_*` and `CARGO_MANIFEST_DIR` are passed as cargo does. The list holds the git id of the day it was made.
 
-What the UnaOS machine needs for the aarch64 list: rustc, **`rust-lld`** (the last rustc starts it as a program), rust-src, 12 unpacked crates, this repository (the kernel even reads `unaos/arroyo`, `tests.rs:2901`), and something that reads the list; `run` is Python.
+What the UnaOS machine needs for the aarch64 list: rustc, **`rust-lld`** (the last rustc starts it as a program), rust-src, 12 unpacked crates, this repository (the kernel even reads `unaos/arroyo`, `tests.rs:2901`), and the runner.
 x86_64 needs also: rustc loading two procedural macros as dynamic libraries.
 
-Not covered: the Pi 4 image and the armed Jetson image. They include `target/user_blob.bin` (`arch/aarch64/syscall.rs:3327`), a program that arroyo builds first with cargo and `llvm-objcopy`. The x86 bootloader and the ring-3 programs have no list either.
+The Pi 4 image, the bootloaders and the ring-3 programs are in CARGO-2.md. Not covered: the armed Jetson image.
 
 ## 6. WHAT ELSE THE KERNEL BUILD RUNS
 
