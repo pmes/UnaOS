@@ -2248,6 +2248,41 @@ impl FatFs {
     }
 
     /// Extent-checked [`write_sectors`].
+    /// Write a run of file data, one device operation at a time. A busy disk is waited for AT the refused piece (`busy_park`, when
+    /// the caller may sleep), so what is written stays written; a caller that may not wait gets `Busy`, never `Io`, and writes the
+    /// same bytes again.
+    fn wr_waiting(&self, lba: u64, buf: &[u8]) -> Result<(), FatError> {
+        let step = crate::drivers::block::MAX_BLOCKS_PER_OP * SECTOR_SIZE;
+        for (i, piece) in buf.chunks(step).enumerate() {
+            let at = lba + (i * crate::drivers::block::MAX_BLOCKS_PER_OP) as u64;
+            let mut waits = 0u32;
+            loop {
+                match self.wr_sectors(at, piece) {
+                    Err(FatError::Busy) => {}
+                    r => {
+                        if waits > 0 && i > 0 {
+                            serial_println!("[fat] data: the disk was busy at piece={} lba={} waits={} ok={}", i, at, waits, r.is_ok());
+                        }
+                        r?;
+                        break;
+                    }
+                }
+                match crate::drivers::block::busy_park(crate::drivers::block::PARK_SITE_RMW) {
+                    crate::drivers::block::ParkStep::Slept => waits += 1,
+                    _ => return Err(FatError::Busy),
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// A FAT copy other than the first one written met a busy disk: said, the caller asks again.
+    fn busy_copy(&self, what: &str, f: u64, sec: u64) {
+        if f + 1 < self.num_fats as u64 {
+            serial_println!("[fat] {}: the disk was busy at copy={} of the FAT with {} written: sector={} asked again", what, f, self.num_fats as u64 - 1 - f, sec);
+        }
+    }
+
     fn wr_sectors(&self, lba: u64, buf: &[u8]) -> Result<(), FatError> {
         if buf.is_empty() || buf.len() % SECTOR_SIZE != 0 {
             return Err(FatError::Io);
@@ -2420,7 +2455,9 @@ impl FatFs {
         }
         let within = (offset % SECTOR_SIZE as u64) as usize;
         let mut secs: alloc::vec::Vec<[u8; SECTOR_SIZE]> = alloc::vec::Vec::new(); let mut olds: alloc::vec::Vec<u32> = alloc::vec::Vec::new(); for f in 0..self.num_fats as u64 { let mut b = [0u8; SECTOR_SIZE]; self.rd_sector(self.fat_start + f * self.fat_sz as u64 + sec, &mut b)?; olds.push(if self.kind == FatKind::Fat16 { u16le(&b, within) as u32 } else { u32le(&b, within) }); secs.push(b); } // R14 (B) each copy's word before, for the rollback; R15 (review 3): EVERY copy is read before ANY is written, so a read failure leaves all copies as they were
-        for f in 0..self.num_fats as u64 {
+        // Copy 0 last, as `free_in_sector`: it is the one that is read. A disk that is busy half way has changed nothing a reader
+        // sees; the caller is asked again from the start and writes the same.
+        for f in (0..self.num_fats as u64).rev() {
             let lba = self.fat_start + f * self.fat_sz as u64 + sec;
             let mut buf = secs[f as usize];
             match self.kind {
@@ -2434,7 +2471,7 @@ impl FatFs {
                     buf[within..within + 4].copy_from_slice(&v.to_le_bytes());
                 }
             }
-            if let Err(e) = self.wr_sector(lba, &buf) { if f == 0 && e == FatError::Busy { return Err(e); } /* READSIDE9 (SR10256): copy 0's claim refused = nothing written: a retry (`with_fat_lock_src`), never a rollback on the same busy device, which answered Io */ return Err(self.fat_word_rollback(sec, within, &olds[..=f as usize], e)); } // R14 (B): a failed copy (it may have landed) and every copy before it get their old word back
+            if let Err(e) = self.wr_sector(lba, &buf) { if e == FatError::Busy { self.busy_copy("entry", f, sec); return Err(e); } return Err(self.fat_word_rollback(sec, within, &olds, e)); } // R14 (B): a failed copy (it may have landed) and every copy get their old word back
             FAT_WRITES.fetch_add(1, core::sync::atomic::Ordering::Relaxed); // SDHCMULTI2
         }
         Ok(())
@@ -2463,10 +2500,7 @@ impl FatFs {
         let mut done = 0u64;
         while done < self.sec_per_clus as u64 {
             let n = core::cmp::min(step as u64, self.sec_per_clus as u64 - done);
-            self.wr_sectors(
-                self.cluster_lba(cluster) + done,
-                &zeros[..n as usize * SECTOR_SIZE],
-            )?;
+            self.wr_waiting(self.cluster_lba(cluster) + done, &zeros[..n as usize * SECTOR_SIZE])?;
             done += n;
         }
         Ok(())
@@ -3101,7 +3135,7 @@ impl FatFs {
                 let take = core::cmp::min(remaining, SECTOR_SIZE - in_sec);
                 self.rd_sector(lba, &mut buf)?;
                 buf[in_sec..in_sec + take].copy_from_slice(&data[done..done + take]);
-                self.wr_sector(lba, &buf)?;
+                self.wr_waiting(lba, &buf)?;
                 done += take;
                 pos += take;
                 continue;
@@ -3112,7 +3146,7 @@ impl FatFs {
                 // TAIL: fewer than a whole sector left — read, patch, write back.
                 self.rd_sector(lba, &mut buf)?;
                 buf[..remaining].copy_from_slice(&data[done..]);
-                self.wr_sector(lba, &buf)?;
+                self.wr_waiting(lba, &buf)?;
                 done += remaining;
                 pos += remaining;
                 continue;
@@ -3123,7 +3157,7 @@ impl FatFs {
             let run = core::cmp::min(full, self.contiguous_sectors(clusters, ci, s0));
             let bytes = run as usize * SECTOR_SIZE;
             note_run_blocks(run as u32); // SDHCMULTI2 M3 witness: the longest contiguous request
-            self.wr_sectors(lba, &data[done..done + bytes])?;
+            self.wr_waiting(lba, &data[done..done + bytes])?;
             done += bytes;
             pos += bytes;
         }
@@ -3418,9 +3452,9 @@ impl FatFs {
                 let covered = (start as usize) <= cs && end >= cs + clus_bytes;
                 WRITE_RUN_CLUSTERS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
                 if covered { WRITE_RUN_ZERO_SKIPPED.fetch_add(1, core::sync::atomic::Ordering::Relaxed); }
-                else if !link_now { self.zero_cluster(n)?; } // zero BEFORE the link below (disclosure invariant)
+                else if !link_now { if let Err(e) = self.zero_cluster(n) { self.give_back(&run); return Err(e); } } // zero BEFORE the link below (disclosure invariant)
             }
-            if !link_now { if let Some(&tail) = chain.last() { self.set_fat_entry(tail, run[0])?; } }
+            if !link_now { if let Some(&tail) = chain.last() { if let Err(e) = self.set_fat_entry(tail, run[0]) { if e == FatError::Busy { self.give_back(&run); } return Err(e); } } }
             if chain.is_empty() { new_first = run[0]; }
             chain.extend_from_slice(&run);
         }
@@ -7209,6 +7243,16 @@ impl FatFs {
         r
     }
 
+    /// Clusters claimed for a file that never got them: free again. The caller knows that no chain points at them. A disk that refuses this too leaves them lost, which is said.
+    fn give_back(&self, run: &[u32]) {
+        let per = (SECTOR_SIZE / if self.kind == FatKind::Fat32 { 4 } else { 2 }) as u32;
+        for list in run.chunk_by(|a, b| a / per == b / per) {
+            if let Err(e) = self.free_in_sector(list) {
+                serial_println!("[fat] clusters lost: first={} count={} ({:?})", list[0], list.len(), e);
+            }
+        }
+    }
+
     /// SDHCMULTI2 M1: claim a contiguous run of up to `want` free clusters (>= 1), chain them to each other
     /// and terminate the last with EOC, and when `tail` is `Some` and `link_now`, link the old tail onto
     /// the run's head in the same FAT write. The search is unlocked; the commit re-reads the touched FAT
@@ -7219,6 +7263,8 @@ impl FatFs {
         let eb: u64 = if self.kind == FatKind::Fat32 { 4 } else { 2 };
         let last = self.count_of_clusters + 2;
         if last <= 2 || want == 0 { return Err(FatError::NoSpace); }
+        // The run's FAT sectors fit one device operation, so a refused write of them wrote nothing.
+        let want = want.min((crate::drivers::block::MAX_BLOCKS_PER_OP - 1) * SECTOR_SIZE / eb as usize);
         let rd_entry = |buf: &[u8; SECTOR_SIZE], within: usize| -> u32 {
             match self.kind { FatKind::Fat16 => u16le(buf, within) as u32, FatKind::Fat32 => u32le(buf, within) & 0x0FFF_FFFF }
         };
@@ -7245,8 +7291,12 @@ impl FatFs {
             }
             if run.is_empty() { return Err(FatError::NoSpace); }
             let lk = if link_now { tail } else { None };
-            let undone = core::cell::Cell::new(false); // BUSYKERNEL (SR10235) + FATREPLACE R14: a busy AFTER a write, every copy rolled back: answered busy, never re-run
+            // The run is claimed in every copy; a re-run after a busy disk has only the tail's link left to write.
+            let claimed = core::cell::Cell::new(false);
             self.fsinfo_unknown(); let ok = with_fat_lock_src(self.source, "claim_run", || -> Result<bool, FatError> {
+                if claimed.get() {
+                    return lk.map_or(Ok(()), |t| self.set_fat_entry_inner(t, run[0])).map(|()| true);
+                }
                 let sec_of = |cl: u32| cl as u64 * eb / SECTOR_SIZE as u64;
                 let lo = sec_of(run[0]);
                 let hi = sec_of(*run.last().unwrap());
@@ -7275,20 +7325,29 @@ impl FatFs {
                 if let Some(t) = lk {
                     if self.valid_cluster(t) && sec_of(t) >= lo && sec_of(t) <= hi { put(&mut sb, t, run[0]); } else { tail_sep = Some(t); }
                 }
-                // THE CHECK that tells "nothing was written" from "something was": a `Busy` from `wr_sectors` for copy 0. `write_sectors`
-                // answers Busy only when its FIRST chunk's claim was refused, and copy 0 is this claim's first write: `with_fat_lock_src`
-                // re-runs the closure. Any later failure (busy included) is rolled back and NOT re-run: busy when every copy reads as before, else Io.
-                let undo = |copies: u32, e: FatError| -> Result<bool, FatError> {
-                    match self.fat_span_rollback(lo, &orig, copies, e) { FatError::Busy => { undone.set(true); Ok(false) } e => Err(e) }
-                };
-                for f in 0..self.num_fats as u64 {
-                    if let Err(e) = self.wr_sectors(self.fat_start + f * self.fat_sz as u64 + lo, &sb) { if f == 0 && e == FatError::Busy { return Err(e); } return undo(f as u32 + 1, e); } // R14 (B)
+                // Copy 0 last: it says which clusters are free, and the claim above reads it. Until it is written the run is
+                // free, so a disk that is busy half way is asked again from the start (`with_fat_lock_src`). Any other failure
+                // puts every copy back.
+                for f in (0..self.num_fats as u64).rev() {
+                    if let Err(e) = self.wr_sectors(self.fat_start + f * self.fat_sz as u64 + lo, &sb) {
+                        if e == FatError::Busy { self.busy_copy("claim", f, lo); return Err(e); }
+                        return Err(self.fat_span_rollback(lo, &orig, self.num_fats as u32, e)); // R14 (B)
+                    }
                     FAT_WRITES.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
                 }
-                if let Some(t) = tail_sep { if let Err(e) = self.set_fat_entry_inner(t, run[0]) { return undo(self.num_fats as u32, e); } } // R14 (B): the tail link failed (its own copies rolled back): the run's copies too
+                if let Some(t) = tail_sep {
+                    if let Err(e) = self.set_fat_entry_inner(t, run[0]) {
+                        if e == FatError::Busy { claimed.set(true); return Err(e); }
+                        return Err(self.fat_span_rollback(lo, &orig, self.num_fats as u32, e)); // R14 (B): the tail link failed (its own copies rolled back): the run's copies too
+                    }
+                }
                 Ok(true)
-            })?;
-            if undone.get() { return Err(FatError::Busy); }
+            });
+            // Only a busy disk says for certain that the tail does not point at the run: the link's copy 0 is its last write.
+            if ok == Err(FatError::Busy) && claimed.get() {
+                self.give_back(&run);
+            }
+            let ok = ok?;
             if ok {
                 let l = *run.last().unwrap();
                 ALLOC_HINT.store(if l + 1 >= last { 2 } else { l + 1 }, Ordering::Relaxed);

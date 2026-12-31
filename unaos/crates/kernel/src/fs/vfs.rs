@@ -5673,6 +5673,7 @@ impl FatBackend {
                     KeptWhy::NotAFile | KeptWhy::Changed(_) => VfsError::Backend("changed"),
                     KeptWhy::Claim(fatswap_core::Fault::NoSpace) => VfsError::Backend("nospace"),
                     KeptWhy::Claim(fatswap_core::Fault::Busy) | KeptWhy::Publish(fatswap_core::Fault::Busy) | KeptWhy::ReadEntry(fatswap_core::Fault::Busy) | KeptWhy::Barrier(fatswap_core::Fault::Busy) => VfsError::Backend("busy"),
+                    KeptWhy::Claim(f) | KeptWhy::Write(f) | KeptWhy::ReadBack(f) | KeptWhy::ReadEntry(f) if matches!(f, fatswap_core::Fault::Busy | fatswap_core::Fault::Device(crate::fs::fat::FatError::Busy)) => VfsError::Backend(BUSY), // a busy disk, nothing published: asked again, never `io`
                     KeptWhy::Mismatch { .. } => VfsError::Backend("read-back"),
                     KeptWhy::Barrier(_) => VfsError::Backend("barrier"),
                     _ => VfsError::Backend("io"),
@@ -5719,6 +5720,7 @@ impl FatBackend {
                     CreateKept::DirFull | CreateKept::NoRoom => VfsError::Backend("dir-full"),
                     CreateKept::Claim(fatswap_core::Fault::NoSpace) => VfsError::Backend("nospace"),
                     CreateKept::Claim(fatswap_core::Fault::Busy) | CreateKept::Publish(fatswap_core::Fault::Busy) | CreateKept::Lookup(fatswap_core::Fault::Busy) | CreateKept::Stage(fatswap_core::Fault::Busy) | CreateKept::StageBarrier(fatswap_core::Fault::Busy) | CreateKept::Barrier(fatswap_core::Fault::Busy) => VfsError::Backend("busy"),
+                    CreateKept::Lookup(f) | CreateKept::Claim(f) | CreateKept::Write(f) | CreateKept::ReadBack(f) | CreateKept::Link(f) if matches!(f, fatswap_core::Fault::Busy | fatswap_core::Fault::Device(crate::fs::fat::FatError::Busy)) => VfsError::Backend(BUSY), // a busy disk, nothing published: asked again, never `io`
                     CreateKept::Disturbed => VfsError::Backend("changed"),
                     CreateKept::Mismatch { .. } | CreateKept::ZeroMismatch { .. } => VfsError::Backend("read-back"),
                     _ => VfsError::Backend("io"),
