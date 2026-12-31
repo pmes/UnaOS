@@ -58,7 +58,8 @@ flags="$flags -ffile-prefix-map=$out/=/unaos/ -ffile-prefix-map=$here/=/unaos/"
 # The clang's own, else this machine's: either makes an archive of objects.
 tool() { command -v "$("$cc" -print-prog-name="llvm-$1")" || command -v "llvm-$1" || command -v "$1"; }
 triples="-DCMAKE_C_COMPILER_TARGET=$triple -DCMAKE_CXX_COMPILER_TARGET=$triple -DCMAKE_ASM_COMPILER_TARGET=$triple"
-common=(-G Ninja -DCMAKE_INSTALL_PREFIX="$out/sysroot"
+# compiler-rt looks for an LLVM with find_package. The machine's own is another version, and not for this target.
+common=(-G Ninja -DCMAKE_INSTALL_PREFIX="$out/sysroot" -DCMAKE_DISABLE_FIND_PACKAGE_LLVM=ON
     -DCMAKE_SYSTEM_NAME=UnaOS -DCMAKE_MODULE_PATH="$here/cmake" -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY
     -DCMAKE_C_COMPILER="$cc" -DCMAKE_CXX_COMPILER="$cxxc"
     -DCMAKE_AR="$(tool ar)" -DCMAKE_RANLIB="$(tool ranlib)"

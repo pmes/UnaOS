@@ -40,6 +40,8 @@ foreach(target ${UNAOS_TARGETS})
   set(BUILTINS_${target}_CMAKE_SYSTEM_NAME Generic CACHE STRING "")
   set(BUILTINS_${target}_CMAKE_BUILD_TYPE Release CACHE STRING "")
   set(BUILTINS_${target}_CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY CACHE STRING "")
+  # The LLVM of this build, never one that is installed on the machine.
+  set(BUILTINS_${target}_LLVM_DIR "${CMAKE_BINARY_DIR}/lib/cmake/llvm" CACHE PATH "")
   # The builtins come before the C library: its headers are not there yet.
   set(BUILTINS_${target}_COMPILER_RT_BAREMETAL_BUILD ON CACHE BOOL "")
   # It reads the processor's registers, which the kernel does not let a program
