@@ -127,7 +127,7 @@ file arch/x86_64/linuxabi/fd.rs KERNEL size=4838 mods=0 mentions=0 tokens=0 ledg
 file arch/x86_64/linuxabi/fpu.rs KERNEL size=3306 mods=0 mentions=0 tokens=0 -- Linux personality FPU state (scheduling)
 file arch/x86_64/linuxabi/remap.rs KERNEL size=7085 mods=0 mentions=0 tokens=0 ledger=SR10956 -- Linux personality mremap (memory)
 file arch/x86_64/linuxabi/signal.rs KERNEL size=10007 mods=0 mentions=0 tokens=0 ledger=SR10970 -- Linux personality signal delivery (the syscall boundary)
-file arch/x86_64/linuxabi/thread.rs KERNEL size=14932 mods=0 mentions=0 tokens=1 ledger=SR10982 -- Linux personality threads (scheduling)
+file arch/x86_64/linuxabi/thread.rs KERNEL size=15197 mods=0 mentions=0 tokens=1 ledger=SR10982 -- Linux personality threads (scheduling)
 file arch/x86_64/memory.rs KERNEL size=67357 mods=0 mentions=0 tokens=0 -- x86 page tables and the frame allocator (memory); its mentions are syscall hand-offs
 file arch/x86_64/mod.rs KERNEL size=3426 mods=18 mentions=0 tokens=0 -- the x86 arch module root
 file arch/x86_64/pci.rs KERNEL size=19173 mods=0 mentions=0 tokens=1 -- x86 PCI configuration access (bus driver)
@@ -868,6 +868,8 @@ mitem arch/x86_64/linuxabi/proc.rs::PAGE_FAULT kernel -- the number a page fault
 mitem arch/x86_64/linuxabi/proc.rs::cur_info kernel -- the process of the current task
 mitem arch/x86_64/linuxabi/proc.rs::left_say kernel -- names the calls a closing session hangs in (SR10522)
 mitem arch/x86_64/linuxabi/proc.rs::is_left kernel -- is this killed process still in a kernel call (SR10528)
+mitem arch/x86_64/linuxabi/proc.rs::last_sweep kernel -- what an ended program leaves when its run is over goes back (SR11151)
+mitem arch/x86_64/linuxabi/proc.rs::write_home kernel -- changed mapped pages reach their files before a Log Out (SR11151)
 mitem arch/x86_64/linuxabi/proc.rs::left_any kernel -- is any killed process still listed (SR10528)
 mitem arch/x86_64/linuxabi/proc.rs::left_in_call kernel -- is any killed process still in a kernel call (SR10533)
 mitem arch/x86_64/linuxabi/proc.rs::left_settle kernel -- a killed process whose call has returned gives its files back (SR10528)
@@ -1420,8 +1422,8 @@ mitem arch/x86_64/linuxabi/vm.rs::POOL_PEAK kernel -- the Linux ABI at the sysca
 mitem arch/x86_64/linuxabi/sys.rs::PIECE_MAX_US kernel -- the Linux ABI at the syscall boundary (exec-selfhost, SR10790 to SR10885)
 mitem arch/x86_64/linuxabi/sys.rs::WRITE_MAX_US kernel -- the Linux ABI at the syscall boundary (exec-selfhost, SR10790 to SR10885)
 mitem arch/x86_64/linuxabi/sys.rs::WRITE_WHOLE kernel -- the Linux ABI at the syscall boundary (exec-selfhost, SR10790 to SR10885)
-file arch/x86_64/linuxabi/space.rs KERNEL size=11236 mods=0 mentions=0 tokens=0 ledger=SR10941 -- a Linux program's address space and its size
-file arch/x86_64/linuxabi/table.rs KERNEL size=18757 mods=0 mentions=0 tokens=0 ledger=SR10942 -- the table of Linux programs, and what an ended one leaves
+file arch/x86_64/linuxabi/space.rs KERNEL size=11321 mods=0 mentions=0 tokens=0 ledger=SR10941 -- a Linux program's address space and its size
+file arch/x86_64/linuxabi/table.rs KERNEL size=20584 mods=0 mentions=0 tokens=0 ledger=SR10942 -- the table of Linux programs, and what an ended one leaves
 file arch/x86_64/linuxabi/holders.rs KERNEL size=8187 mods=0 mentions=0 tokens=0 ledger=SR10976 -- which Linux address spaces hold each frame
 file arch/x86_64/linuxabi/lines.rs KERNEL size=828 mods=0 mentions=0 tokens=0 ledger=SR10943 -- a Linux program's output cut into the terminal's lines
 raise arch/x86_64/linuxabi/vm.rs ceiling=25289 ledger=SR10952 -- exec-linuxmem +1033: ranges asked for before they are made, pages by a hint, what counts as free (SR10935, SR10937, SR10939)
@@ -1436,7 +1438,7 @@ mitem arch/x86_64/linuxabi/vm.rs::frame kernel -- a frame for a page or a page t
 mitem arch/x86_64/linuxabi/vm.rs::told_reset kernel -- the end of a run: its lost-file list is emptied (LNXZEROPAGE SR10336)
 mitem arch/x86_64/linuxabi/proc.rs::MAX_PROCS kernel -- the most Linux programs at once
 mitem arch/x86_64/linuxabi/sys3.rs::flock_reset kernel -- no Linux process is left, so no file lock has an owner (SR10530)
-file drivers/parktab.rs KERNEL size=2113 mods=0 mentions=0 tokens=0 ledger=SR10984 -- who waits for a busy disk, a slot each
+file drivers/parktab.rs KERNEL size=3041 mods=0 mentions=0 tokens=0 ledger=SR10984 -- who waits for a busy disk, a slot each
 raise arch/x86_64/linuxabi/exec.rs ceiling=5877 ledger=SR10985 -- exec-linuxmem +34: the image's pieces reckoned, no map of its pages
 raise arch/x86_64/sched.rs ceiling=152898 ledger=SR10987 -- exec-linuxmem +186: a task says that it has left; the tree before it +5331
 raise arch/x86_64/linuxabi/sys.rs ceiling=34987 ledger=SR10974 -- exec-linuxmem +455: one check with the taking of heap memory
@@ -1453,9 +1455,9 @@ raise arch/x86_64/linuxabi/sys.rs ceiling=35490 ledger=SR11022 -- exec-linuxmem 
 raise arch/x86_64/linuxabi/vm.rs ceiling=26246 ledger=SR11024 -- exec-linuxmem +222: smaller pieces to the disk
 file arch/x86_64/linuxabi/folder.rs KERNEL size=1177 mods=0 mentions=0 tokens=0 ledger=SR11027 -- a folder's names in windows, and the turn to read them
 file arch/x86_64/linuxabi/choice.rs KERNEL size=5740 mods=0 mentions=0 tokens=0 ledger=SR11030 -- who ends when Linux programs have no memory left
-file arch/x86_64/linuxabi/loan.rs KERNEL size=2713 mods=0 mentions=0 tokens=0 ledger=SR11048 -- a child of vfork in its maker's memory
-file arch/x86_64/linuxabi/replace.rs KERNEL size=3597 mods=0 mentions=0 tokens=0 ledger=SR11045 -- one pass of a Linux call, and the second part of execve
-raise arch/x86_64/linuxabi/vm.rs ceiling=26503 ledger=SR11049 -- exec-linuxmem +257: a page fault of a child of vfork
+file arch/x86_64/linuxabi/loan.rs KERNEL size=2868 mods=0 mentions=0 tokens=0 ledger=SR11048 -- a child of vfork in its maker's memory
+file arch/x86_64/linuxabi/replace.rs KERNEL size=3671 mods=0 mentions=0 tokens=0 ledger=SR11045 -- one pass of a Linux call, and the second part of execve
+raise arch/x86_64/linuxabi/vm.rs ceiling=26462 ledger=SR11049 -- exec-linuxmem +257: a page fault of a child of vfork
 file arch/x86_64/linuxabi/slots.rs KERNEL size=1715 mods=0 mentions=0 tokens=0 ledger=SR11120 -- places for each task in lists that grow
 file arch/x86_64/linuxabi/who.rs KERNEL size=1218 mods=0 mentions=0 tokens=0 ledger=SR11121 -- a set of programs
 file arch/x86_64/linuxabi/callloop.rs KERNEL size=2435 mods=0 mentions=0 tokens=0 ledger=SR11127 -- the life of one Linux system call
@@ -1466,10 +1468,13 @@ raise arch/x86_64/linuxabi/sys.rs ceiling=35516 ledger=SR11130 -- exec-linuxmem 
 mitem arch/x86_64/linuxabi/proc.rs::gc_in_turn kernel -- the sweep of ended programs, once a millisecond
 mitem arch/x86_64/linuxabi/sys.rs::write_desc kernel -- a write to an open description
 mitem arch/x86_64/linuxabi/exec.rs::fits kernel -- whether an image's segments can lie where they want
-file arch/x86_64/linuxabi/tab.rs KERNEL size=1148 mods=0 mentions=0 tokens=0 ledger=SR11131 -- a table in the order of its keys that can refuse
+file arch/x86_64/linuxabi/tab.rs KERNEL size=1717 mods=0 mentions=0 tokens=0 ledger=SR11131 -- a table in the order of its keys that can refuse
 raise arch/x86_64/linuxabi/ldso.rs ceiling=8002 ledger=SR11134 -- exec-linuxmem +23: tables that can refuse when the kernel heap is empty; what a dead borrower leaves is no failed choice
-raise arch/x86_64/linuxabi/mod.rs ceiling=23147 ledger=SR11133 -- exec-linuxmem +167: tables that can refuse when the kernel heap is empty; what a dead borrower leaves is no failed choice
+raise arch/x86_64/linuxabi/mod.rs ceiling=22464 ledger=SR11133 -- exec-linuxmem +167: tables that can refuse when the kernel heap is empty; what a dead borrower leaves is no failed choice
 raise arch/x86_64/linuxabi/proc.rs ceiling=8318 ledger=SR11135 -- exec-linuxmem +19: tables that can refuse when the kernel heap is empty; what a dead borrower leaves is no failed choice
 raise lib.rs ceiling=3916 ledger=SR11136 -- exec-linuxmem +33: tables that can refuse when the kernel heap is empty; what a dead borrower leaves is no failed choice
-raise arch/x86_64/linuxabi/mod.rs ceiling=23203 ledger=SR11138 -- exec-linuxmem +56: the end of a run sweeps alone
+raise arch/x86_64/linuxabi/mod.rs ceiling=22464 ledger=SR11138 -- exec-linuxmem +56: the end of a run sweeps alone
 raise sync.rs ceiling=43293 ledger=SR11139 -- exec-linuxmem +1601: what a lock is, in the [lock] lines
+raise arch/x86_64/linuxabi/ldso.rs ceiling=8033 ledger=SR11154 -- exec-linuxmem +31: a fork's copy of the loader can be refused
+raise arch/x86_64/linuxabi/proc.rs ceiling=8676 ledger=SR11155 -- exec-linuxmem +358: a fork and an execve refused by an empty heap give back what they had
+raise drivers/block.rs ceiling=112033 ledger=SR11156 -- exec-linuxmem +199: a Linux task that waits takes one of the promised slots
