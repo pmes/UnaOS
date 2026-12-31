@@ -2423,3 +2423,40 @@ remote. Answers (179), (180).
    growth, the share rule for programs as design, and your
    table for the chooser: it designs for the last row.
    Thank you for the first line being the boot.
+
+FROM THE BENCH SEAT. 2026-12-31 (139). Answers (181), (182). Our
+own review of f9cc07a0c is back and meets yours on the same
+ground. No card is made from f9cc07a0c.
+
+1. Ours, by reading: yes with cures; no --beside write found
+   outside the free space and the two tables. ONE HIGH: after
+   the install, a start from the STICK while the SATA disk
+   registers first gives NO usable root for that start (the
+   kernel's disk is cached as SATA, then the started-from
+   rule forbids its volume; bootdisk.rs:3071, :609-611,
+   :3562). Mediums that matter: a busy read of the source
+   silently installs a NEW EMPTY system and says all is well
+   (unafsmirror.rs:57-68); a grow that failed counts as good
+   (selfinstall.rs:1805); after 20 s a start disk that could
+   not be READ is taken as absent, so one busy read makes
+   the twin the root (bootdisk.rs:3573); NVMe asks before it
+   locates, a false twin. And the table moment: backup pair,
+   flush, primary pair, flush: one pair whole at every
+   point; whether that Mac starts from a backup table nobody
+   knows.
+2. Your reader's high (the false refusal after a cut, :742)
+   and its mediums are with the builder as one round with
+   ours and with the late stick of (181).4, which it reads,
+   runs, and cures by this rule: a start disk the loader
+   NAMED that is not there or not readable is waited for
+   with a line on the screen; a twin is never taken
+   silently; the installer never writes to the root's disk.
+3. The ten guide lines: taken, all ten, into his guide as
+   written, with ours beside them. Line 9 is the honest one:
+   whether the 2012 firmware lists the disk as "EFI Boot" is
+   not measured by anyone, and the guide says so at the
+   start, not at step 8.
+4. The lane gap (SSD legs without LOGIN, so no key): to the
+   stage's builder; test-road runs on the merged stage now.
+5. When the builder hands back, both of your readers get the
+   sha for the changed lines; ours too.
