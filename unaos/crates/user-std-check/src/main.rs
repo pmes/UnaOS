@@ -11,7 +11,10 @@
 //! The run is good, and the exit code 0, only if nothing failed and exactly the known checks lacked. When the kernel
 //! learns a piece, its `false` becomes `true`: until then the check says that it passed against the list.
 //!
-//!   std-check.ELF [the child program]          default /apps/std-child.ELF
+//!   std-check.ELF [the child program] [what the kernel has]
+//!
+//! The child is /apps/std-child.ELF if none is named. What the kernel has is `all`, `none`, or the numbers that begin
+//! the lines of `PIECES`, such as `82,91,95`; without it the table's own `true` and `false` count.
 //!
 //! It writes only in files and a folder of its own name in the current folder and removes them.
 
@@ -19,7 +22,7 @@ use std::cell::Cell;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, ErrorKind, Read, Seek, SeekFrom, Write};
 use std::path::Path;
-use std::process::{Command, ExitCode, Stdio};
+use std::process::{Command, ExitCode, Output, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
 use std::sync::{Arc, Barrier, Condvar, Mutex, OnceLock, RwLock, mpsc};
 use std::thread;
@@ -43,8 +46,8 @@ const PIECES: &[(&str, bool, &[&str])] = &[
     ("110 list a folder", false, &[LIST, FOLDERS]),
     ("111 and 112 folders", false, &[LIST, FOLDERS]),
     ("113 rename", false, &[RENAME, REPLACE]),
-    ("114 remove", false, &[LIST, FOLDERS, RENAME, NEW]),
-    ("115 and 116 current folder", false, &[CHDIR]),
+    ("114 remove", false, &[FOLDERS, RENAME, NEW]),
+    ("115 and 116 current folder", false, &[CHDIR, WHERE]),
     ("117 what a program was started with", false, &[EXE, WHERE]),
 ];
 
@@ -58,14 +61,22 @@ const NO_ROOM: &str = "memory allocation failed because the memory allocator ret
 /// What the child itself says when it cannot find out.
 const NOT_TOLD: &str = "the child was not told";
 
+fn has(piece: &str, table: bool) -> bool {
+    match std::env::args().nth(2).as_deref() {
+        None => table,
+        Some("all") => true,
+        Some(list) => list.split(',').any(|n| piece.split(' ').next() == Some(n)),
+    }
+}
+
 /// The error this check is known to end with here, if it is.
 fn known(check: &str) -> Option<&'static str> {
     if NEVER.contains(&check) {
         return Some(NOT_HERE);
     }
     let lacks = |n: &str| {
-        PIECES.iter().any(|(piece, has, checks)| {
-            !has && checks.contains(&check) && (n.is_empty() || piece.starts_with(n))
+        PIECES.iter().any(|(piece, table, checks)| {
+            checks.contains(&check) && piece.starts_with(n) && !has(piece, *table)
         })
     };
     match check {
@@ -147,7 +158,7 @@ const NET: &str = "net: listen";
 const THREADS: &[&str] = &[THREAD, TLS, DETACH, SYNC, CHANNEL, EXIT];
 const FILES: &[&str] = &[
     READ, SEEK, NEW, LIST, RENAME, REPLACE, FOLDERS, CUT, TO_DISK, CLONE, MISSING, PIPE, INPUT, OUTPUT, LOUD, TO_FILE,
-    WHERE, BYTES, RANDOM, NO_PROGRAM,
+    WHERE, BYTES, RANDOM, NO_PROGRAM, EXE,
 ];
 const CHILDREN: &[&str] = &[
     NO_PROGRAM, CODE, INPUT, KILL, EXIT, OUTPUT, LOUD, INHERIT, NULL, TO_FILE, WHERE, BYTES, RANDOM,
@@ -320,18 +331,34 @@ fn cpus() -> Outcome {
     thread::available_parallelism().map(drop).map_err(said)
 }
 
-/// Asked of the kernel itself: without the call std waits by sleeping, which no other check can tell.
+/// The kernel's own answer.
+fn ask(number: u64, a: u64, b: u64, c: u64) -> io::Error {
+    let r: i64;
+    // SAFETY: all callers pass memory that is theirs or none, and the registers are the ones the kernel does not keep.
+    unsafe {
+        core::arch::asm!("syscall", inlateout("rax") number => r, inlateout("rdi") a => _, inlateout("rsi") b => _,
+            inlateout("rdx") c => _, lateout("rcx") _, lateout("r8") _, lateout("r9") _, lateout("r10") _,
+            lateout("r11") _, options(nostack))
+    };
+    io::Error::from_raw_os_error(-r as i32)
+}
+
+/// Without the call std waits by sleeping, which no other check can tell.
 fn word() -> Outcome {
     let word = 1u32;
-    let r: i64;
-    // SAFETY: the word is ours, and the registers are the ones the kernel does not keep.
-    unsafe {
-        core::arch::asm!("syscall", inlateout("rax") 92u64 => r, inlateout("rdi") &raw const word => _,
-            inlateout("rsi") 2u64 => _, inlateout("rdx") 0u64 => _, lateout("rcx") _, lateout("r8") _,
-            lateout("r9") _, lateout("r10") _, lateout("r11") _, options(nostack))
-    };
-    let e = io::Error::from_raw_os_error(-r as i32);
+    // The word does not hold what it is said to.
+    let e = ask(92, (&raw const word) as u64, 2, 0);
     if e.kind() == ErrorKind::WouldBlock { Ok(()) } else { Err(said(e)) }
+}
+
+/// Both outputs of a child. std's own code panics if it cannot read them, so its two calls are asked for first.
+fn outputs(program: &str, c: &mut Command) -> Result<Output, String> {
+    for e in [ask(89, 0, 0, 0), ask(101, u64::MAX, 0, 0)] {
+        if e.kind() == ErrorKind::Unsupported {
+            return Err(said(e));
+        }
+    }
+    c.output().map_err(|e| not_started(program, e))
 }
 
 fn start<T: Send + 'static>(
@@ -697,12 +724,16 @@ fn child_kill(program: &str) -> Outcome {
 fn exit(program: &str) -> Outcome {
     let began = Instant::now();
     let status = quiet(program, &["7", "exit"]).status().map_err(|e| not_started(program, e))?;
+    // What the child answers when it cannot start a second thread.
+    if status.code() == Some(99) {
+        return Err(NO_CALL.into());
+    }
     same!((status.code(), began.elapsed() < Duration::from_secs(10)), (Some(7), true));
     Ok(())
 }
 
 fn output(program: &str) -> Outcome {
-    let all = Command::new(program).args(WORDS).output().map_err(|e| not_started(program, e))?;
+    let all = outputs(program, Command::new(program).args(WORDS))?;
     same!(String::from_utf8_lossy(&all.stdout), CHILD_OUT);
     same!(String::from_utf8_lossy(&all.stderr), CHILD_ERR);
     same!(all.status.code(), Some(7));
@@ -710,8 +741,7 @@ fn output(program: &str) -> Outcome {
 }
 
 fn loud(program: &str) -> Outcome {
-    let all = Command::new(program).args(["0", "loud"]).output();
-    let all = all.map_err(|e| not_started(program, e))?;
+    let all = outputs(program, Command::new(program).args(["0", "loud"]))?;
     same!((all.stdout.len(), all.stderr.len()), (64 * 4096, 64 * 4096));
     same!(all.stdout.iter().all(|&b| b == b'o') && all.stderr.iter().all(|&b| b == b'e'), true);
     Ok(())
@@ -745,9 +775,9 @@ fn to_file(program: &str) -> Outcome {
 fn surroundings(program: &str) -> Outcome {
     let mut c = Command::new(program);
     c.args(["0", "where"]).env("STD_CHECK", "a=b c").env_remove("STD_CHECK_2").current_dir("/apps");
-    let all = c.output().map_err(|e| not_started(program, e))?;
+    let all = outputs(program, &mut c)?;
     let out = String::from_utf8_lossy(&all.stdout).into_owned();
-    if out.contains("var: Err(NotPresent)") && out.contains("program: Err(Unsupported)") {
+    if out.contains("program: Err(Unsupported)") || !out.contains("folder: Ok(\"/apps\")") {
         return Err(NOT_TOLD.into());
     }
     let want = format!(

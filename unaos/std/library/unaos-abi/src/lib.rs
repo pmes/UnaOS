@@ -56,6 +56,7 @@ pub const SYS_QUERY_NUM: u64 = 94;
 pub const SYS_MAP: u64 = 95;
 pub const SYS_UNMAP: u64 = 96;
 pub const SYS_PROTECT: u64 = 97;
+pub const SYS_MAP_FILE: u64 = 98;
 
 /// What `SYS_THREAD_START` reads.
 #[repr(C)]
@@ -144,6 +145,8 @@ pub const SYS_FILE_SET_LEN: u64 = 106;
 pub const SYS_FILE_SYNC: u64 = 107;
 pub const SYS_FILE_CLOSE: u64 = 108;
 pub const SYS_FILE_DUP: u64 = 109;
+/// As the second argument of `SYS_FILE_DUP`: whichever number is free.
+pub const ANY_HANDLE: u64 = u64::MAX;
 pub const SYS_FOLDER_LIST: u64 = 110;
 pub const SYS_FOLDER_MAKE: u64 = 111;
 pub const SYS_FOLDER_REMOVE: u64 = 112;

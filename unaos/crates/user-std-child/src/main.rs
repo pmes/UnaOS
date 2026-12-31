@@ -7,6 +7,9 @@ use std::io::{Write, stderr, stdin, stdout};
 use std::process::ExitCode;
 use std::time::Duration;
 
+/// The exit code when there is no second thread to end the program.
+const NO_THREAD: u8 = 99;
+
 fn main() -> ExitCode {
     let words: Vec<String> = std::env::args().skip(1).collect();
     let code = words.first().and_then(|w| w.parse::<u8>().ok());
@@ -42,7 +45,10 @@ fn main() -> ExitCode {
         }
         // The end of the program is asked for by a thread that is not the first.
         Some("exit") => {
-            std::thread::spawn(move || std::process::exit(code.unwrap_or(1).into()));
+            let end = move || std::process::exit(code.unwrap_or(1).into());
+            if std::thread::Builder::new().spawn(end).is_err() {
+                return ExitCode::from(NO_THREAD);
+            }
             std::thread::sleep(Duration::from_secs(20));
             println!("child: still here");
         }
