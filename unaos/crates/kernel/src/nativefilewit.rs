@@ -311,7 +311,7 @@ fn net_selftest() {
     let program = NET.iter().enumerate().map(|(i, n)| (*n, (ran >> i & 1 == 1).then_some(passed >> i & 1 == 1)));
     let (mut line, bad, missing) = verdict(program.chain([("left", Some(left))]));
     // The longest a call held the stack, masked, and the longest turn of its task, which is not.
-    line.push_str(&alloc::format!("masked_us={} turn_us={} ", crate::netstack::MASKED_MOST.load(Relaxed) / 1000, crate::netstack::TURN_MOST.load(Relaxed) / 1000));
+    line.push_str(&alloc::format!("masked_us={} masked_at={} turn_us={} ", crate::netstack::MASKED_MOST.load(Relaxed) / 1000, crate::netstack::MASKED_AT.load(Relaxed), crate::netstack::TURN_MOST.load(Relaxed) / 1000));
     match (bad, missing) {
         (true, _) => serial_println!(":: NATIVENET: {}-> FAIL ::", line),
         (false, Some(leg)) => serial_println!(":: NATIVENET: {}-> NOT RUN reason=leg {} did not run ::", line, leg),

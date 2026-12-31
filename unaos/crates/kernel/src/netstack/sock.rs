@@ -184,6 +184,21 @@ impl Sock {
         self.opt[option as usize]
     }
 
+    /// Its connect did not become a connection.
+    fn failed(&mut self, e: i64) {
+        if let What::Stream(t) = &mut self.what {
+            (t.at, t.phase, self.err) = (None, Phase::Failed, Some(e));
+        }
+        if !self.bound {
+            self.local = None;
+        }
+    }
+
+    /// Its last handle is gone and the task has not closed it yet: it is in nobody's way.
+    pub fn gone(&self) -> bool {
+        self.mark.gone.load(Acquire)
+    }
+
     pub fn is_stream(&self) -> bool {
         self.mark.stream
     }
@@ -324,7 +339,7 @@ impl Stack {
         for i in 0..self.socks.len() {
             let (Some(me), Some(s)) = (&self.socks[id.0], &self.socks[i]) else { continue };
             let there = match &s.what {
-                _ if i == id.0 || s.port() != at.port() || s.is_stream() != me.is_stream() => false,
+                _ if i == id.0 || s.gone() || s.port() != at.port() || s.is_stream() != me.is_stream() => false,
                 What::Listener(_) => true,
                 What::Stream(t) => t.phase == Phase::Fresh,
                 What::Datagram(_) => s.o(NET_OPT_SHARE_PORT) == 0 || me.o(NET_OPT_SHARE_PORT) == 0,
@@ -565,22 +580,41 @@ impl Stack {
             p => p,
         };
         let here = SocketAddr::new(from, port);
-        if self.link(on).find(here, to).is_some_and(|(_, st)| st != State::TimeWait) {
+        let dialing = self.socks.iter().flatten().any(|s| s.local == Some(here) && matches!(&s.what, What::Stream(Stream { phase: Phase::Connecting { .. }, peer, .. }) if *peer == Some(to)));
+        if dialing || self.link(on).find(here, to).is_some_and(|(_, st)| st != State::TimeWait) {
             return Err(EADDRINUSE);
         }
         let s = self.sock(id)?;
-        let sizes = (s.o(NET_OPT_RECV_SIZE) as usize, s.o(NET_OPT_SEND_SIZE) as usize);
-        let of = s.charge.more(0)?;
-        let (mut t, charge) = self.buffers(&of, sizes.0, sizes.1)?;
-        let l = self.link(on);
-        t.connect(l.iface.context(), smoltcp::wire::IpEndpoint::from(to), smoltcp::wire::IpEndpoint::from(here)).map_err(|_| EADDRNOTAVAIL)?;
-        let h = l.set.add(t);
-        let s = self.sock(id)?;
         s.local = Some(here);
         s.err = None;
-        s.what = What::Stream(Stream { phase: Phase::Connecting { since: now_ms() }, at: Some((on, h, charge)), peer: Some(to), was: State::SynSent, ..Stream::new() });
+        s.what = What::Stream(Stream { phase: Phase::Connecting { since: now_ms() }, at: None, peer: Some(to), was: State::SynSent, ..Stream::new() });
         self.rung = true;
         Ok(())
+    }
+
+    /// The task's half of [`connect`](Self::connect): the buffers are its work, since a call has the stack masked.
+    pub(super) fn dial(&mut self) {
+        for i in 0..self.socks.len() {
+            let Some(mut s) = self.socks[i].take() else { continue }; // back below
+            if let What::Stream(Stream { phase: Phase::Connecting { .. }, at: None, peer: Some(to), .. }) = s.what {
+                match self.dial_one(&s, to) {
+                    Ok(at) => if let What::Stream(t) = &mut s.what {
+                        t.at = Some(at);
+                    },
+                    Err(e) => s.failed(e),
+                }
+            }
+            self.socks[i] = Some(s);
+        }
+    }
+
+    fn dial_one(&mut self, s: &Sock, to: SocketAddr) -> Result<(On, SocketHandle, Charge), i64> {
+        let here = s.local.ok_or(EADDRNOTAVAIL)?;
+        let (on, _) = self.way(to.ip())?;
+        let (mut t, charge) = self.buffers(&s.charge, s.o(NET_OPT_RECV_SIZE) as usize, s.o(NET_OPT_SEND_SIZE) as usize)?;
+        let l = self.link(on);
+        t.connect(l.iface.context(), smoltcp::wire::IpEndpoint::from(to), smoltcp::wire::IpEndpoint::from(here)).map_err(|_| EADDRNOTAVAIL)?;
+        Ok((on, l.set.add(t), charge))
     }
 
     pub fn connected(&mut self, id: Id) -> Look<()> {
@@ -792,7 +826,7 @@ impl Stack {
         let all = group.is_some() || self.is_broadcast(to.ip());
         let score = |s: &Sock| {
             let What::Datagram(d) = &s.what else { return None };
-            if s.port() != to.port() || d.peer.is_some_and(|p| p != from) {
+            if s.gone() || s.port() != to.port() || d.peer.is_some_and(|p| p != from) {
                 return None;
             }
             let any = s.local.is_some_and(|l| l.ip().is_unspecified());
@@ -976,12 +1010,9 @@ impl Stack {
                                     _ if now_ms().saturating_sub(since) >= CONNECT_MS => Some(ETIMEDOUT),
                                     _ => None,
                                 };
-                                if e.is_some() {
+                                if let Some(e) = e {
                                     self.link(on).set.remove(h);
-                                    (t.at, t.phase, s.err) = (None, Phase::Failed, e);
-                                    if !s.bound {
-                                        s.local = None;
-                                    }
+                                    s.failed(e);
                                 }
                             }
                             _ => t.phase = Phase::Open,
@@ -989,8 +1020,8 @@ impl Stack {
                         _ if st == State::Closed && !matches!(t.was, State::Closed | State::LastAck | State::Closing | State::TimeWait) => s.err = Some(why),
                         _ => {}
                     }
-                    t.was = st;
-                    if t.at.is_some() {
+                    if let What::Stream(t @ Stream { at: Some(_), .. }) = &mut s.what {
+                        t.was = st;
                         s.dress(self.link(on).tcp(h), s.local.is_some_and(|l| l.is_ipv6()));
                     }
                 }

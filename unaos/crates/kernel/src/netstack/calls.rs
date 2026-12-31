@@ -31,6 +31,7 @@ impl Drop for NetSocket {
 }
 
 /// `f` on the stack, and whoever waits for this socket is told what changed.
+#[track_caller]
 fn on<T>(id: Id, f: impl FnOnce(&mut Stack) -> T) -> T {
     with(|s| {
         let r = f(s);
@@ -40,6 +41,7 @@ fn on<T>(id: Id, f: impl FnOnce(&mut Stack) -> T) -> T {
 }
 
 /// Ask `f` until it has an answer: at most as long as the option `limit` says, then `late`.
+#[track_caller]
 fn wait<T>(c: &Caller, id: Id, limit: u64, late: i64, mut f: impl FnMut(&mut Stack) -> Look<T>) -> Result<T, i64> {
     let mut until = None;
     loop {
@@ -121,10 +123,10 @@ impl NetSocket {
         }
         let to = to.ok_or(EINVAL)?;
         on(id, |s| s.connect(id, to))?;
-        match wait(c, id, NET_OPT_WRITE_TIMEOUT, EINPROGRESS, |s| s.connected(id)) {
-            Err(EAGAIN) if c.nowait => Err(EINPROGRESS),
-            r => r,
+        if c.nowait {
+            return Err(EINPROGRESS); // however it went by now: the poll and ERROR say
         }
+        wait(c, id, NET_OPT_WRITE_TIMEOUT, EINPROGRESS, |s| s.connected(id))
     }
 
     fn accept(&self, c: &Caller) -> Result<(u64, SocketAddr), i64> {

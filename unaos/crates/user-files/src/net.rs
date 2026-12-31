@@ -406,6 +406,14 @@ fn leg_names(l: &mut Leg) {
 
 /// As many sockets as handles, and all of them given back.
 fn leg_many(l: &mut Leg) {
+    // Nothing of the legs before is left open.
+    for h in 3..FILE_HANDLES_MAX as i64 {
+        let (r, s) = stat(h);
+        l.yes(b"left-open", r < 0);
+        if r >= 0 {
+            Line::new().put(b"[files] left open: handle=").dec(h).put(b" kind=").dec(s.kind as i64).say();
+        }
+    }
     for _ in 0..2 {
         let mut n = 3;
         let last = loop {

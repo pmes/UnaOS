@@ -53,6 +53,8 @@ static FREE: AtomicU32 = AtomicU32::new(0);
 static GONE: AtomicBool = AtomicBool::new(false);
 /// The longest hold in nanoseconds: by a call, which is masked, and by the task, which is not.
 pub static MASKED_MOST: AtomicU64 = AtomicU64::new(0);
+/// The line of `calls.rs` that was the longest masked one.
+pub static MASKED_AT: AtomicU32 = AtomicU32::new(0);
 pub static TURN_MOST: AtomicU64 = AtomicU64::new(0);
 /// Counted up when there is something to do.
 static BELL: AtomicU32 = AtomicU32::new(0);
@@ -122,9 +124,9 @@ impl Drop for Charge {
     }
 }
 
-/// Sockets there are.
+/// Sockets there are that somebody has a handle of.
 pub fn sockets() -> usize {
-    with(|s| s.socks.iter().flatten().count())
+    with(|s| s.socks.iter().flatten().filter(|s| !s.gone()).count())
 }
 
 pub fn now_ms() -> u64 {
@@ -177,9 +179,6 @@ fn leave(g: Held) {
 fn run_on<R>(mut g: Held, most: &AtomicU64, f: impl FnOnce(&mut Stack) -> R) -> R {
     let t = crate::arch::boot_ns();
     let s = g.get_or_insert_with(|| Box::new(Stack::new()));
-    if GONE.swap(false, AcqRel) {
-        s.reap();
-    }
     let r = f(s);
     let (woken, rung) = (s.woken.take(), core::mem::take(&mut s.rung));
     leave(g);
@@ -192,9 +191,15 @@ fn run_on<R>(mut g: Held, most: &AtomicU64, f: impl FnOnce(&mut Stack) -> R) -> 
 }
 
 /// `f` on the stack, for a call: no more than a look, or the copy of one piece.
+#[track_caller]
 fn with<R>(f: impl FnOnce(&mut Stack) -> R) -> R {
     let (g, _mask) = enter();
-    run_on(g, &MASKED_MOST, f)
+    let before = MASKED_MOST.load(Relaxed);
+    let r = run_on(g, &MASKED_MOST, f);
+    if MASKED_MOST.load(Relaxed) > before {
+        MASKED_AT.store(core::panic::Location::caller().line(), Relaxed);
+    }
+    r
 }
 
 fn word_key(word: &'static AtomicU32) -> u64 {
@@ -360,6 +365,10 @@ impl Stack {
     /// One turn: what came in, what it means for the sockets, what goes out. Milliseconds until the next; `None`: until the bell.
     fn run(&mut self) -> Option<u64> {
         let t = now();
+        if GONE.swap(false, AcqRel) {
+            self.reap();
+        }
+        self.dial();
         for on in LINKS {
             for _ in 0..AT_ONCE {
                 if !self.take_in(on, t) {
