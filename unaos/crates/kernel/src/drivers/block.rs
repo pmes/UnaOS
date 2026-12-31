@@ -4317,7 +4317,17 @@ impl Drop for BlockLoan {
         if self.tag == usbturn::LENT {
             return usbturn::returned(self.loan.take());
         }
-        #[cfg(target_arch = "x86_64")] let shed = loan_shed_take(); #[cfg(feature = "witness")] let late = usbturn::holdlate(); #[cfg(not(feature = "witness"))] let late = false; /* HOLDWORD (SR11149): this loan's hold leaves its word BEFORE the controller is given back: the next holder writes its own there */ let held = if shed || late || self.tag == 0 { None } else { loan_held_take() }; drop(self.loan.take()); // XHCILOANFAILHOLD (Z66): the shed mark is read BEFORE the put (still held: no other block loan can exist to clear it)
+        #[cfg(target_arch = "x86_64")]
+        let (shed, late, held) = {
+            let shed = loan_shed_take(); // XHCILOANFAILHOLD (Z66): the shed mark is read BEFORE the put (still held: no other block loan can exist to clear it)
+            #[cfg(feature = "witness")]
+            let late = usbturn::holdlate();
+            #[cfg(not(feature = "witness"))]
+            let late = false;
+            // HOLDWORD (SR11149): this loan's hold leaves its word BEFORE the controller is given back: the next holder writes its own there.
+            (shed, late, if shed || late || self.tag == 0 { None } else { loan_held_take() })
+        };
+        drop(self.loan.take());
         #[cfg(target_arch = "x86_64")]
         { if self.tag == 0 { return; } if shed { return; } // XHCILOANPTPCOPY (Z69): a demoted (claim-only) loan holds no count and no publication. XHCILOANFAILHOLD (Z66): a shed loan already withdrew its publication and released its count (`xhci_loan_shed`)
             let _ = BLOCK_LOAN_CPU.compare_exchange(
