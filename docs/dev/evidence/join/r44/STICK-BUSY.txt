@@ -105,3 +105,8 @@ THE BLANK CUT LEG (kernel 2499fd2ef, the lane of 09d974936): both its boots from
   serial-road-m2-cut-blank-1.txt      09:16:27, 4 s after `install ssd --dry-run` was typed; writes open again 09:16:38; no dialog
   serial-road-m2-cut-blank-again.txt  09:19:33, 10 s after the install had ended; the capture ends without "open again"
 COUNT NOW: 7 of 9 boots from the stick with an install typed.
+
+A FRESH CARD OF 4595a749f (road-m3-beside, kernel and lane of that commit; host load 5.7 at its start): paused twice in one boot,
+at 10:21:42 (the second its desktop was built; open again 10:21:43) and at 10:22:12, 5 s after the install was begun (open again
+10:22:27). No refused account this time. The install ended whole and the ending's words are in the picture.
+COUNT NOW: 8 of 10 boots from the stick with an install typed, all on kernels without the storage branch's cure.

@@ -161,8 +161,9 @@ fn take_census(prev_pres: &mut [u32; NPRES], dt_ms: u64) -> Census {
             c.n_proc += 1;
         }
     }
-    c.heap_used = crate::allocator::heap_used(); // not the census: that walks the heap some sixteen times (SR11060)
-    c.heap_free = crate::allocator::heap_free();
+    use crate::allocator as a;
+    c.heap_used = a::heap_used(); // not the census: that walks the heap some sixteen times (SR11060)
+    c.heap_free = a::heap_free();
     c.wins = wm::live_window_count();
     #[cfg(all(target_arch = "x86_64", feature = "wc"))]
     { c.workers = super::wcpar::workers(); }
