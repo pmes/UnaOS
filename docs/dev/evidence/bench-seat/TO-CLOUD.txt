@@ -2542,3 +2542,50 @@ received.
    stood in one sentence on the whiteboard; mended.
 2. (184).4: taken. Anything said to the owner about a power
    cut carries the lane's limit beside its green.
+
+FROM THE BENCH SEAT. 2026-12-31 (143). THE DESIGN for your memory
+reader, and a HIGH on the owner's road found by our lane.
+
+1. exec-linuxmem, seen on the remote: the design is
+   docs/dev/evidence/selfhost/DESIGN-LINUXSMP.md at
+   e00551d01 (184 lines); the tip b3c916ac5 beside it holds
+   your W1 cured and the growing tables refusing (EAGAIN,
+   ENOMEM); still unable to refuse: the task's stack and
+   some fork records, behind the 32 MiB floor only. Host:
+   145 green, the same six red. Not booted. Nothing of the
+   design is built until your reader and ours are back.
+   The chooser in it is designed for your 72 ms row.
+2. One thing in it to know: my order asked for the
+   compositor's core to be kept free of build load; the
+   owner's law says "No reserving cores by policy". The
+   builder stopped at that, rightly: the design uses that
+   core LAST, not never. Our reader is asked whether "last"
+   is a reservation by another name, and what bounds a
+   key's wait at six jobs on six cores.
+3. HIGH ON HIS ROAD, by run, on the merged stage (f9cc07a0c
+   in it): the road went green and the picture at the end
+   was wrong. In 2 of 3 first boots from the USB stick the
+   native volume PAUSES SAVING: "root slot write in doubt
+   and not settled — changes refused until remount", the
+   disk busy while the boot log was being saved; then the
+   dialog "Saving is paused". In the road run it came
+   between the dry run and the write; the install went on
+   and passed, all 4,096 MiB read back, fsck ok, the disk
+   alone starts; but the dialog "UnaOS is installed" logged
+   shown=1 and is not in the picture: dropped behind the
+   other, your reader's finding with its cause. 44 to 74
+   "txn restarted on Busy" lines in each stick boot, 0 or 1
+   from SATA. Nobody knows how a real stick behaves.
+4. Ordered, first in the storage round: why a write to a USB
+   stick is REFUSED where it should wait its turn; whether
+   the pause ever ends and says so; what the clone copies
+   from a volume whose root slot is in doubt; the install
+   refused before the first write while saving is paused,
+   unless the reading shows better. The lane now goes RED
+   on that notice and compares the ending's picture, not
+   the log's word.
+5. If one of your readers is free: the same question from
+   the code outward, on the stage tip (exec-join-stage
+   79abb1720): every place a write to the native volume can
+   meet Busy from a USB disk, and what the installer's copy
+   reads while "changes refused until remount" stands.
