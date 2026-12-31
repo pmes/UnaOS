@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 The Architect & Una
+#
+# WAITPID: WAITPID.ELF, the ring-3 program `tests waitpid` runs. It is the parent and, launched again by itself with
+# another word, every child it waits for (SYS_SPAWN_PATH, SYS_WAIT_PID). No alloc, its own syscall stubs, linked at the
+# ELF window on both arches (user-waitpid-x86.ld, user-waitpid.ld).
+#
+# The empty [workspace] table makes this crate its OWN workspace root (the user-prefs idiom).
+[workspace]
+
+[package]
+name = "user-waitpid"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "user-waitpid"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = "s"
+panic = "abort"
+lto = true
+
+[dependencies]
+una-abi = { path = "../una-abi" }

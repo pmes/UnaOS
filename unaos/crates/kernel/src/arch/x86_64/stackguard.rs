@@ -245,6 +245,8 @@ extern "C" fn overflow_exit() -> ! {
     if crate::video::panicscreen::under_way() {
         crate::video::panicscreen::finish_out_of_stack(); // F17 (SR10446): a panic was under way here; its promised restart comes
     }
+    super::syscall::program_faults(if df != 0 { DOUBLE_FAULT } else { PAGE_FAULT }); // WAITPID: a program's thread ends its program
+    super::sched::end_siblings();
     super::sched::exit()
 }
 
@@ -800,3 +802,7 @@ pub fn shootdown_g() -> (u32, u32, u64, u32) {
 pub fn tlb_behind(missing: u32, g: u64) -> bool {
     missing != 0 && behind(missing, g) != 0
 }
+
+/// WAITPID: the vectors a guard page is found by.
+const DOUBLE_FAULT: u64 = 8;
+const PAGE_FAULT: u64 = 14;

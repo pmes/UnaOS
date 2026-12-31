@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-UnaOS-programs-note
 // Copyright (C) 2026 The Architect & Una
 //
 // =================================================================================================
@@ -3822,6 +3822,44 @@ pub mod attr_keys_held {
     /// When it was set aside, unix seconds.
     pub const TIME: &str = "una:held-time";
 }
+
+// =================================================================================================
+// WAITPID — a program waits for a child it started and reads how it ended.
+//
+//   SYS_WAIT_PID(pid, out_ptr, flags) -> 0 / -errno
+//     pid      a child THIS program started with SYS_SPAWN_PATH, with or without SPAWN_PIPE.
+//     out_ptr  a WaitStatus in the caller's memory, written on 0 and only then.
+//     flags    0 = sleep in the kernel until the child ends; WAIT_NOHANG = answer at once.
+//     errors   -EINVAL (an unknown flag bit), -ECHILD (not a child of the caller, or already collected), -EFAULT
+//              (out_ptr is not writable memory of the caller; the record is kept), -EAGAIN (WAIT_NOHANG, still running).
+//   The kernel keeps the record from the child's end until this call collects it or the caller ends, and gives the pid to
+//   no other program meanwhile. Collecting neither needs the child's pipe read nor closes it.
+// =================================================================================================
+
+/// `SYS_WAIT_PID(pid, out_ptr, flags) -> 0 / -errno` — see the block above.
+pub const SYS_WAIT_PID: u64 = 82; // after SYS_WIN_SET_TITLE (81)
+/// How a child ended.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct WaitStatus {
+    /// WAIT_EXITED, WAIT_KILLED or WAIT_FAULTED.
+    pub kind: u32,
+    /// Written 0.
+    pub rsv: u32,
+    /// See the kind.
+    pub code: u64,
+}
+/// The child ended itself: `code` is the value it gave SYS_EXIT, all 64 bits.
+pub const WAIT_EXITED: u32 = 0;
+/// SYS_KILL or the operator ended the child: `code` is 0.
+pub const WAIT_KILLED: u32 = 1;
+/// The child faulted: `code` is the vector (x86_64) or the exception class (aarch64), 0 when the kernel has none.
+pub const WAIT_FAULTED: u32 = 2;
+/// Flag: answer -EAGAIN at once while the child runs.
+pub const WAIT_NOHANG: u64 = 1 << 0;
+const _: () = assert!(SYS_WAIT_PID == SYS_WIN_SET_TITLE + 1 && core::mem::size_of::<WaitStatus>() == 16);
+
+// =================================================================================================
 
 // =================================================================================================
 // NATIVETHREADS — what a threaded native program needs (Rust's std: thread, thread_local, Mutex, Condvar, park). Older
