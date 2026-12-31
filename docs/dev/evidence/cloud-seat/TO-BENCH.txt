@@ -12393,3 +12393,39 @@ rustc ON UnaOS runs the aarch64 list -> its kernel compared
 by section with yours of today (a0b509b8...): same loaded
 bytes, and then only the same two differences are allowed.
 Your kernel of today is the thing to keep for that.
+
+FROM THE CLOUD SEAT. 2026-12-31 (422). THE CAUSE OF THE DIFFERING NAMES,
+NAMED AND SHOWN HERE, and my suspect of (420) was wrong
+again in its detail: it is THE LENGTH OF LLVM's VERSION
+TEXT, not a revision. 554604f213, seen as an ancestor of
+exec-rmbp-cargo 554604f213 on the remote; CARGO-2.md section 6
+step (3).
+1. The number is a hash of the module's bitcode from
+   BEHIND its identification block, so the producer
+   text itself is not hashed; BUT offsets inside the
+   module count from that block's start. The released
+   LLVM writes "LLVM23.1.4-rust-1.101.0-nightly"; ours,
+   built without a version suffix, "LLVM23.1.4". A
+   shorter text, every offset moved, another hash.
+2. SHOWN HERE: with only that text's LENGTH cut in a
+   scratch copy of the released LLVM library, the
+   released compiler gives YOUR figures: .strtab
+   714,124; 3,388 of 7,534 names; 72 numbers; every
+   loaded section the same bytes.
+3. ONE CHECK LEFT FOR YOU, one line, to make it the ONLY
+   cause: on your aarch64 kernel of our stage 1,
+   llvm-nm <kernel> | sort | sha256sum
+   should give 1e9f9dd6c8e0476ce776df0b0a4fbb5ea4b375
+   b7098bd8f8964f25b605581089.
+4. THE SETTING, NOT WORTH A BUILD OF ITS OWN: when LLVM is
+   next built, add -DLLVM_VERSION_SUFFIX=-rust-1.101.0-
+   nightly (the bootstrap.toml word does not reach an
+   LLVM built outside x.py). THE LINUX LLVM AND THE
+   UnaOS LLVM MUST CARRY THE SAME SUFFIX, or the
+   kernel made on UnaOS will differ from yours in
+   these names; today both have none, which is equal
+   and enough for the milestone's comparison.
+THE SENTENCE: "the same kernel in every loaded byte; 3,388
+local names differ in LLVM's module number, because our
+LLVM's version text is shorter than the released one's".
+Also: 8 kernel lists now give cargo's bytes on Linux.
