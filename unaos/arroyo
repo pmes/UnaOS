@@ -10242,9 +10242,6 @@ esp_x86_unafs_card() {
     # bunker> stages the four onto the ESP tree at FW/KEPLER/ (p1 — R99), where `tests kgr` reads them (drivers/gpu/kepler_ucode.rs;
     # never at boot, R80), pinned by firmware/kepler.pins; the kernel uploads only a set whose four rows match. FWSTAGEONE (B984).
     fw_stage_pinned KEPLER-FW "${UNAOS_KEPLER_FW_PATH:-}" UNAOS_KEPLER_FW_PATH "$esp_t" FW/KEPLER kepler.pins fuc409c:fecs_code fuc409d:fecs_data fuc41ac:gpccs_code fuc41ad:gpccs_data || return 1
-    # SR11003: the installer can copy only 8.3 names off the boot partition; until it can copy the rest, no card carries one.
-    python3 -B "${WORKSPACE_DIR}/scripts/esp-short-names.py" --skip APPS --skip LIB --skip system "$esp_t" "$data_t" || {
-        echo -e "${COLOR_RED}❌ SR11003: a long name on the boot partition — no card image${COLOR_RESET}"; return 1; }
     # SELFINSTALL2 (B310): the card's GPT is laid by `tools/una-card` over `amber_core` — the SAME core the
     # kernel's `install ssd --write` lays the SSD with (it replaced scripts/make-x86-card.py, byte-identical).
     # NVME4KN-FIXTURE (zenbook-ledger Z40): UNAOS_NVME_4K=1 lays the SAME card at 4096-byte LBAs (`--lba 4096`, amber_core `Plan::gpt_lba`) — the QEMU 4Kn NVMe lane's UNAOS_NVME_DISK, never a 512 B card to dd; unset => the token is empty and the card byte-identical.
@@ -10772,7 +10769,7 @@ install_ssd_boot() { # $1 = leg label, $2 = wall seconds
         -display none -serial "file:${log}" >/dev/null 2>&1 &
     qpid=$!
     while [ "$t" -lt "$secs" ] && kill -0 "$qpid" 2>/dev/null; do
-        if [ -f "$log" ] && awk 'index($0, ":: UNAFSX86:") { f = 1 } END { exit f ? 0 : 1 }' "$log"; then
+        if [ -f "$log" ] && awk 'index($0, ":: UNAFSX86:") || index($0, "No bootable option") { f = 1 } END { exit f ? 0 : 1 }' "$log"; then
             sleep 5; break
         fi
         sleep 2; t=$((t + 2))
@@ -10839,6 +10836,23 @@ PY
 
 # The volume serial of the EFI partition the installer added, off the image, as the kernel prints it (`0x%08x`): the entry
 # named UNAOS-ESP.
+INSTALL_SSD_LONG="ucode29_mimo.fw ht0initvals29.fw ht0bsinitvals29.fw"
+# SR11003: the long names of the card are on the boot partition the installer made, with their bytes (read by mtools, not by us).
+install_ssd_long_names() { # $1 = the written image
+    local f at
+    at=$(python3 - "$1" <<'PY'
+import struct, sys
+f = open(sys.argv[1], 'rb'); f.seek(1024); a = f.read(128 * 128)
+print(next(struct.unpack_from('<Q', a, i + 32)[0] * 512 for i in range(0, 128 * 128, 128) if a[i + 56:i + 128].decode('utf-16-le', 'replace').rstrip('\0') == 'UNAOS-ESP'))
+PY
+    ) || return 1
+    for f in $INSTALL_SSD_LONG; do
+        mcopy -i "$1@@${at}" "::FIRMWARE/$f" - 2>/dev/null | cmp -s - "${WORKSPACE_DIR}/target/ssd-firmware/$f" \
+            || { echo -e "${COLOR_RED}  ✖ long names: FIRMWARE/$f is not on the new boot partition as it was on the card${COLOR_RESET}"; return 1; }
+    done
+    echo -e "${COLOR_GREEN}  ✔ long names: the three Wi-Fi firmware names are on the new boot partition, bytes the same${COLOR_RESET}"
+}
+
 install_ssd_our_serial() { # $1 = the written image
     python3 - "$1" <<'PY'
 import struct, sys
@@ -10929,7 +10943,7 @@ test_install_ssd() { # $1 = each leg's wall
     if [ "$r3" -eq 0 ]; then
         r4=0 r5=0
         "${clean[@]}" "${knobs[@]}" UNAOS_AHCI_DISK="$stranger" "$0" test-install-ssd beside "$secs" || r3=1
-        install_ssd_beside_image "$stranger" "${tgt}/ahcifixture.img" || r4=1
+        install_ssd_beside_image "$stranger" "${tgt}/ahcifixture.img" && install_ssd_long_names "${tgt}/ahcifixture.img" || r4=1
         install_ssd_boot beside "$secs" || r5=1
     fi
     if [ "$r3" -eq 0 ] && [ -z "${UNAOS_INSTALL_LEGS:-}" ]; then
@@ -10938,7 +10952,7 @@ test_install_ssd() { # $1 = each leg's wall
         "${clean[@]}" "${knobs[@]}" UNAOS_AHCI_DISK="$stranger" "$0" test-install-ssd cut "$secs" || r6=1
         cp -f --reflink=auto "${tgt}/ahcifixture.img" "$cut" || r6=1
         "${clean[@]}" "${knobs[@]}" UNAOS_AHCI_DISK="$cut" "$0" test-install-ssd rerun "$secs" || r7=1
-        install_ssd_beside_image "$stranger" "${tgt}/ahcifixture.img" || r8=1
+        install_ssd_beside_image "$stranger" "${tgt}/ahcifixture.img" && install_ssd_long_names "${tgt}/ahcifixture.img" || r8=1
         install_ssd_boot rerun "$secs" || r9=1
         rm -f "$cut"
     fi
@@ -15926,7 +15940,17 @@ case "${1:-}" in
             build_user_midden_x86; build_user_una_x86; build_user_aether_x86; build_user_net_x86; build_user_diag_x86
             build_user_holocron_x86; build_user_prefs_x86; build_user_big_x86; build_user_micring3_x86; build_user_elessar_x86
             ensure_kfont_noto; (cd "$WORKSPACE_DIR/builder" && UNAOS_PACKAGE_ONLY=1 cargo run --release) || exit $?
-            esp_x86_unafs_card || exit $?
+            # SR11003: the owner's card holds the Wi-Fi firmware under these names. Stand-ins, off the ESP folder again after.
+            local f fw="${WORKSPACE_DIR}/target/x86_64_esp/FIRMWARE" keep="${WORKSPACE_DIR}/target/x86-firmware.kept" crc=0
+            # A real set that a build left there is moved aside and put back, never deleted.
+            [ ! -e "$keep" ] || { echo -e "${COLOR_RED}❌ test-install: ${keep} is there from a run that was cut: put it back first${COLOR_RESET}"; exit 1; }
+            [ ! -e "$fw" ] || mv "$fw" "$keep" || exit 1
+            mkdir -p "$fw"
+            for f in $INSTALL_SSD_LONG; do python3 -c 'import sys; sys.stdout.write((sys.argv[1] + " stands in\n") * 3000)' "$f" > "$fw/$f"; done
+            rm -rf "${WORKSPACE_DIR}/target/ssd-firmware"; cp -r "$fw" "${WORKSPACE_DIR}/target/ssd-firmware"
+            esp_x86_unafs_card || crc=$?
+            rm -rf "$fw"; [ ! -e "$keep" ] || mv "$keep" "$fw"
+            [ "$crc" -eq 0 ] || exit "$crc"
         else
             install_ssd_leg "${2:-blank}" "${3:-600}"
         fi
