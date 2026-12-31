@@ -13,10 +13,10 @@ booted) · BOOTED (its one boot ran) · ON REMOTE (sha seen there).
 
 | No. | Call | What it does | Builder / branch | State |
 |---|---|---|---|---|
-| 82 | SYS_WAIT_PID(pid, out, flags) | wait for a child, its exit record kept until collected | exec-waitpid | WRITING |
+| 82 | SYS_WAIT_PID(pid, out, flags) | wait for a child, its exit record kept until collected; the child's pipe named before it runs | exec-waitpid | WRITTEN 7df418e78, boot running |
 | 83 | SYS_SPAWN_REQ(struct) | one spawn: path, args, env, cwd, three handles; all in place before the child runs | exec-waitpid | PLANNED |
-| 84 | SYS_PIPE | two handles; reader gets 0 when all writers are gone; writer waits, never drops; EPIPE; raw bytes | exec-waitpid | PLANNED (pipe object being written first, with host tests) |
-| 89 | SYS_POLL | wait on several handles | exec-waitpid | PLANNED, shape not stated |
+| 84 | SYS_PIPE | two handles; reader gets 0 when all writers are gone; writer waits, never drops; EPIPE; raw bytes | exec-waitpid | pipe object WRITTEN efd4f3c6f (libs/sys/pipe_core, 12 host tests), not wired; waits for the handle table |
+| 89 | SYS_POLL(items, count, timeout ns) | number ready, 0 = timeout; a closed other end reported unasked; EBADF for a handle not open | exec-waitpid | PLANNED |
 | 90 | SYS_THREAD_PTR(op, value) | get/set the thread pointer, kept across switches | exec-nativethreads | WRITING, lands first |
 | 91 | SYS_THREAD_START(desc, len) | entry, stack, argument, thread pointer, plus memory the kernel unmaps when the thread is gone | exec-nativethreads | PLANNED |
 | 92 | SYS_FUTEX_WAIT_FOR(addr, expected, ns) | timed wait; EAGAIN only for "value differs" | exec-nativethreads | PLANNED |
@@ -107,9 +107,8 @@ APPENDIX-B-c-libraries.md; counted from listings, nothing built):
 
 ## 6. Open points between plans
 
-- SYS_POLL's shape (pipes builder to state).
 - AGREED: the handle table is `kernel/src/handle.rs` (`trait Object`: kind, read, write, as_file; `start`, `install`, `get`); the spawn record is `kernel/src/startinfo.rs` `StartInfo { env, cwd, exe }`, written by 83, read by 117. Not committed yet.
-- Can a pipe writer WAIT inside the handle trait's write call (pipes builder to say).
+- A writer can wait inside the handle trait's write. FOUND by the pipes builder in the draft: a program killed while waiting would keep its pipe end open for ever (the scheduler drops a killed task where it stands). Cure ordered in handle.rs before it is committed: the object in use is recorded in the program's row, not on the stack.
 - Futex table must never answer "full" to a waiter (threads builder to say how).
 - aarch64 kernel-stack pool (76 program slots) limits thread count (threads builder).
 - AGREED: thread pointer and static TLS laid out as the standard x86_64 ELF TLS ABI (variant II); the std builder writes the layout in five lines for the llvm-libc port. aarch64 layout (variant I) not yet stated.
