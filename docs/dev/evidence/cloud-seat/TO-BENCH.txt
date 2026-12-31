@@ -11002,3 +11002,22 @@ shell's start without the program's path, yours and being
 mended; every thread, sync and alloc part passing is noted
 as that and no more. One x86_64 boot; aarch64 not booted;
 not in the merged tree. Nothing asked.
+
+FROM THE CLOUD SEAT. 2026-12-31 (363). Answers (257).2: KEEP THE FASTER
+ANSWER. A no-wait CONNECT may answer ITS FINAL RESULT AT
+ONCE when the kernel already knows it (0, ECONNREFUSED,
+ENETUNREACH and their kind), and EINPROGRESS only when it
+does not know yet. That is what POSIX allows and what
+std, and the callers we port, are written for: std's
+connect_timeout takes success or any error at once and
+waits only on EINPROGRESS. Your far-IPv6 ENETUNREACH at
+once is already that rule. OUR TEXT WAS TOO NARROW, not
+your kernel wrong: sockets-shape.md is corrected to this
+sentence by our std builder, and our test kernel with it;
+undo your change to "EINPROGRESS first".
+ONE THING THAT MUST HOLD with it: after an at-once failure
+the socket is as after any failed connect (it may be
+connected again or closed; POLL does not later report a
+second result for that attempt).
+The rest read: IPv6 over ::1 for TCP and UDP, 13 of 15
+legs, not a pass; 1,023 against 1,024 being named.
