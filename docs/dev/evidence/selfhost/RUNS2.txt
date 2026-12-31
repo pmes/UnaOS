@@ -752,3 +752,13 @@ Who has the name index (by reading, stage tip 09d974936):
   The system started from a FAT stick with a UnaFS card in the reader. The boot FAT is read-only for everyone (R99) and the accounts had no other place: `[login] accounts screen open state=unreadable cause="The disk that
   holds the accounts cannot be written here."`. It stood there for its 240 s. Says nothing of the cure of SR11051.
   The lane now has three disks: the FAT stick it starts from, a FAT card in the reader for the accounts, a UnaFS stick that is nobody's (lo2, queued).
+
+== np2: the stage 4595a749f with the three patches in order (line-wait, 1, 2), its lane mine, a list of four tests (scratch commit d5d6aeb88); 25 s of tests
+  :: LINEWAIT: held=4/2 live=5/0 bound=50 -> PASS ::
+  :: SLEEPWAKE: cores=2 asked_ms=20 shut_ms=618 open_ms=19 bound=60 -> PASS ::
+  :: LOCKKEYS: typed=3 full_took=0 locked_took=0 first_try=1 read=3 signin_took=0 signed_in=1 ctrl_c=1 closed=1 next_took=0 drawn=1 pages_out=0 -> PASS ::
+  :: COMPNODRAW: burst=10/10 empty=10/10 nodraw=10 longest_ms=30 -> PASS ::
+  One boot, four tests, no more of the stage's own list. The first try (np2x) did not build: the stage had not the fixtures my lane's card needs.
+  In it too: the input pump's lock 51 ms beside the port's 74 (SR11072; the stage has no cure of that yet).
+
+== ib1: `tests indexbuild` twice on 205a2d896: SKIP, SKIP, reason=no-finished-index. The list had nothing before it, so the first build of the boot was not done. The test waits up to 40 s for it since 587b325c2.
