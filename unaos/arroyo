@@ -12429,7 +12429,15 @@ build_user_el0_elf_images() {
     build_user_pie aarch64 user-prefs PREFS.ELF "Principia prefs fulfiller"
 }
 
+lane_firmware() {   # LANENET (SR11320): a closed lane stops before its builds, not after them
+    local f
+    lane_closed || return 0
+    for f in start4.elf fixup4.dat bcm2711-rpi-4-b.dtb overlays/miniuart-bt.dtbo; do
+        [ -s "$FW_CACHE/$f" ] || lane_need "the Pi firmware file $f (raspberrypi/firmware ${FW_TAG})" "$FW_CACHE/$f"
+    done
+}
 kernel8() {
+    lane_firmware
     k8_lock_acquire
     local TOOLBIN; TOOLBIN="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | awk '/host/{print $2}')/bin"
 
@@ -13487,11 +13495,11 @@ kernel8() {
     # fetched from the OFFICIAL raspberrypi/firmware repo at the pinned FW_TAG (see the FW_* vars above)
     # and cached under target/. These are the same blobs stock RPi OS ships; the VideoCore does its normal
     # power-on VL805/PCIe bring-up from them before it hands off to kernel8.img.
-    if lane_closed; then for f in start4.elf fixup4.dat bcm2711-rpi-4-b.dtb overlays/miniuart-bt.dtbo; do [ -s "$FW_CACHE/$f" ] || lane_need "the Pi firmware file $f (raspberrypi/firmware ${FW_TAG})" "$FW_CACHE/$f"; done; fi   # LANENET (SR11320)
     if [ ! -d "$FW_CACHE" ]; then
         echo -e "${COLOR_CYAN}⚡ Fetching official Pi firmware (raspberrypi/firmware ${FW_TAG})...${COLOR_RESET}"
         mkdir -p "$FW_CACHE/overlays"
         for f in start4.elf fixup4.dat bcm2711-rpi-4-b.dtb overlays/miniuart-bt.dtbo; do
+            lane_need "the Pi firmware file $f" "$FW_CACHE/$f"   # LANENET (SR11320): lane_firmware asked before the builds
             curl -sfL -o "$FW_CACHE/$f" "$FW_RAW/$f" || { echo "firmware fetch failed: $f" >&2; rm -rf "$FW_CACHE"; exit 1; }
         done
     fi
