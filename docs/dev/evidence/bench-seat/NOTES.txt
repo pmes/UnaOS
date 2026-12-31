@@ -2912,3 +2912,4 @@ BOOT GUIDE SCREENS: 1 first-user form (name, password, again). 2 "Your recovery 
 == CLOUD (304) read (9205 lines): shapes for 118 and longer 83 (len 104, extra items) agree with ours, details at fold/LOCKSPAWN-304.txt; two more asks: non-waiting pipe read; set file times (ordered 119 set_times, 120 handle no-wait flag to files builder). ==
 == sent (220). Next (221). ==
 == FILES builder: SECOND BOOT 19c820054 x86: nativefile, fatover, filesfat all PASS (5 MB EIO: passes, cause not shown); merged 92330f822 at b561e95b5; shapes 119 SET_TIMES, 120 FILE_FLAGS(NOWAIT) -> cloud (221). Next (222). ==
+== PIPES builder: 717461f12: tests childio (11 legs) + waitpid PASS on x86 AND aarch64 raspi4b (two test lines, arroyo itself TRUNCATED); longer 83 written; 85/86 plan accepted (stop.rs; 86 SYS_STOP(pid)); abi-check 202/0/13. 119/120 settled = cloud's shapes. Sent (222). Next (223). ==
