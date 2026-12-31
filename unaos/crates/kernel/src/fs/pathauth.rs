@@ -200,6 +200,11 @@ pub fn may_write_at(mt: &crate::fs::vfs::MountTable, path: &str, who: &str, inte
 /// [`may_write_at`] with the refusal's reason. A busy answer to any `stat` it asks is the answer: taken for "absent" it
 /// moved the question to an ancestor, another object (join review 4, SR10256).
 pub fn may_write(mt: &crate::fs::vfs::MountTable, path: &str, who: &str, intent: Intent) -> Result<(), crate::fs::vfs::VfsError> {
+    // The kernel's folders are made and stamped before anybody looks which folder is there: else the first write of a boot asks
+    // about the folder above the one it is meant for, which is the kernel's by the time of the answer.
+    if who != crate::fs::vfs::KERNEL_PRINCIPAL && unstamped_refuses(mt) {
+        return Err(crate::fs::vfs::VfsError::Denied);
+    }
     let mut busy = None;
     let mut there = |p: &str| match mt.stat(p) {
         Ok(_) => true,
