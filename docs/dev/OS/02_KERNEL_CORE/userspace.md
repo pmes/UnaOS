@@ -4115,5 +4115,10 @@ Pids come from a 64-bit counter and are not reused.
 thread. On x86 `SYS_EXIT` used to end only the calling thread, which left the address space (and a waiter) waiting for the
 others. `SYS_THREAD_EXIT` still ends one thread; a program whose last thread leaves that way ended with 0.
 
+**A child's pipe and record carry its pid before it can run (PIPENAME).** The spawn calls back with the new task id before
+the task is on a run queue (`spawn_user_preemptible_named` on x86, `spawn_user_slot_named` on aarch64). A program asks
+about its own output with a zero-length `SYS_PIPE_READ` of its own pid: -EACCES = its launcher reads it, -EBADF = nobody
+does. Named after the spawn and after the icon lookup, as it was, a child that asked at once was told -EBADF.
+
 Witness: `tests waitpid` (`kernel/src/waitpidwit.rs`) starts `apps/WAITPID.ELF`, which is the parent and every child →
 `:: WAITPID: zero=ok … killwait=ok parks=<n> live=<a>/<b> -> PASS ::`; a leg that did not run makes it `NOT RUN`.
