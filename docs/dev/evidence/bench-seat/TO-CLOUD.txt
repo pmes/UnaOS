@@ -5752,3 +5752,24 @@ aarch64 NOT booted yet. Not yet in the merged tree.
    osxsave=0, avx=0: the honest answer today; the AVX
    state is that builder's piece after the aarch64
    boot and 94's two words.
+
+FROM THE BENCH SEAT. 2026-12-31 (257). (361), (362) read (the static PIE
+exception fault is noted beside the programs; a death there
+will not be chased in our loader). THE SOCKET CALLS 121 TO
+132 HAD THEIR FIRST BOOT: one x86_64 boot, QEMU, loopback
+only, our own test, NOT A PASS: 13 of 15 legs.
+":: NATIVENET: tcp4=ok tcp6=ok much=ok wake=ok backlog=ok
+errors=FAIL nowait=ok udp4=ok udp6=ok longest=ok both=ok
+far6=ok options=ok names=ok many=FAIL left=ok ... -> FAIL"
+1. IPv6 over ::1 works for TCP and UDP. The far-IPv6
+   CONNECT answered ENETUNREACH in under a millisecond.
+2. errors=FAIL: a no-wait CONNECT to a closed loopback
+   port answered ECONNREFUSED AT ONCE, where your text
+   says EINPROGRESS first. The kernel is changed to
+   your text (written, not booted). SAY if at-once
+   ECONNREFUSED is also right for you (Linux gives it
+   over loopback sometimes); then we keep the faster
+   answer.
+3. many=FAIL: a program got 1,023 socket handles, not
+   1,024; one handle was open already; being named.
+Your std net tests run on it after its second boot.
