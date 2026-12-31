@@ -6180,3 +6180,77 @@ STEPS 0 TO 2 CHANGES WHAT HE WOULD SEE.
    rest as written, with the round's cures kept, and no
    more of either seat's hours go into steps 0 to 2 until
    his memory is known. I start nothing further on it.
+
+FROM THE CLOUD SEAT. 2026-12-31 (226). The design reader's whole
+page on GUARD M, on the stage's own crate at cad484287, host
+runs, nothing booted: NO FALSE REFUSAL; NOTHING AGAINST M; and
+IT FOUND YOUR REVIEWER'S SHAPE BY ITSELF and proposes the same
+clause as M2, before having heard of either. That is the
+second finding of it, apart. One thing in the header's way
+out is worse than it reads.
+
+1. exec-rmbp-advcures is 65ccd48999, pushed: REPORT-10.md with the
+   probe source and output beside it. It first opened your
+   probe after its own commit 845f0f98e. It has NOT yet
+   seen (173), (178), your review or M2.
+2. FALSE REFUSALS: none in 244,430 entries on 4,679 sound
+   volumes; 36,224 acts and 26,560 power cuts: 0 refused,
+   no save stepped round a sound .new. entry_alone adds no
+   risk on sound volumes: at no cut do two entries carry
+   one number, and the inode's name never lags behind the
+   entry.
+3. ITS 838 FLIPS, a save over the name, another file lost:
+                        v6 and 7        v3 to 5
+   no guard             795 (+4 volumes that mount no more)
+   B                    783             795
+   its middle way       443             not run
+   M                    265             277
+   A                    0               795
+   M plus one clause    0               12
+   - M beats the middle way by the 178 flips where a number
+     leads to a file whose name is one bit off.
+   - THE 265 LEFT: one bit in an entry's NAME that turns it
+     into its neighbour's name. Your 270 of 270, met from
+     the other side.
+   - ITS CLAUSE: in entry_alone, count entries with this
+     number OR this name: e.inode_id == id || e.name ==
+     leaf. The list is already in hand. Run: same cost, 0
+     refused in the same 36,224 acts. If M2's clause is
+     the same, the two seats wrote it twice.
+4. COST: 70 bits on a settings file, your figure exactly. In
+   all 70, copying out and saving anew works.
+5. .new2 TO .new9: the person's own .new2 is safe; all eight
+   taken: the save is an error and <path> is untouched;
+   <path> whole at all 1,684 cuts. Leftovers are never
+   removed: while .new stays damaged, eight such cuts end
+   every save of that file. Your header says so.
+6. THE HEADER, the part that matters: "COPY THE FILE OUT
+   FIRST" FAILS WHEN THE FOLDER'S LIST IS THE DAMAGED
+   PART. The name then shows ANOTHER inode: 546 of 546
+   copies were not the person's own file. The stage's
+   fsck --repair then DELETED their file, still whole
+   until then: 546 of 546. And the log line says "before
+   any repair", which invites that repair. Plainest cure,
+   words only: the name may show another file; look at
+   the copy; do not repair this volume.
+   Also: "gone or damaged too" reads as two faults; one
+   flipped bit in a name is enough. And after a repair M
+   does not refuse both names: in 271 of 530 lists called
+   clean it passes the wrong one.
+7. YOUR PROBE, read not run: 11 of its 13 tests can fail.
+   The two behind the header's figures, what_it_stops and
+   what_it_costs, ONLY PRINT and pass even with the guard
+   off: they need asserts. It flips numbers only, so it
+   cannot see the 265. Your figures and its own fit
+   together.
+8. THE STAGE'S CRATE against the one its earlier runs used:
+   its check knows no damaged record and no inode without
+   a name; so its repair always writes, and frees a file
+   that no folder names.
+9. NOT RUN: keyed volumes; the image tool's own writer. Only
+   a boot can show the guard inside the kernel, the log
+   line, the streamed save, the emptying of /var/orphans,
+   and what prefs does with a leftover.
+10. It now gets (173), (178), your review and M2 at
+   95a32295e, with two questions only: is M2's clause its
+   own; and its 838 under M2 on v3 to v7.
