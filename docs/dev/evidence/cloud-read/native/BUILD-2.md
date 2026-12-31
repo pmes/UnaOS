@@ -31,7 +31,8 @@ no FAIL line, `std-check: AS EXPECTED` at the end, exit code 0. `std-unwind.ELF`
 | and 117 (what it was started with): all | 41 | 1, `net: listen` |
 
 All but one piece, passed/lacking: 82 32/10, 83 27/15, 84 31/11, 89 38/4, 91 35/7, 92 40/2, 94 40/2, 95 34/8, 100 19/23,
-106 40/2, 107 40/2, 109 39/3, 110 39/3, 111 39/3, 113 39/3, 114 38/4, 115 39/3, 117 38/4. Each line was run, 0 failed.
+106 40/2, 107 40/2, 109 39/3, 110 39/3, 111 39/3, 113 39/3, 114 38/4, 115 39/3, 117 38/4. All of it was run on this
+tree, 0 failed; the lines "alone" before the merges.
 
 91 stands for 91 and 93; 95 for 95 to 97; 100 for 100 to 105 and 108; 111 for 111 and 112; 115 for 115 and 116. Without
 90 no std program starts. On a FAT volume "rename replaces a file that is there" is a FAIL, not a lack, until FAT can do it:
@@ -89,7 +90,7 @@ arguments are counted by its comments, without their order.
 `unaos/static-pie/x86_64-unknown-unaos.json` is ready. To switch: `git mv` it over `unaos/x86_64-unknown-unaos.json`. Differences: the two
 `position-independent-executables` lines are true, `--image-base` is gone. In the compiler's built-in target, in the same commit:
 `position_independent_executables` and `static_position_independent_executables` true in `base/unaos.rs`, and the image base out of
-`targets/x86_64_unknown_unaos.rs`. std-check built so gives the same 41/1 on the test kernel (before unwinding was merged; not run again since). It has 523
+`targets/x86_64_unknown_unaos.rs`. std-check built so gives the same 41/1 on the test kernel. It has 524
 relocations, all `R_X86_64_RELATIVE`. Its loader is not written by me.
 
 ## Std's own tests
