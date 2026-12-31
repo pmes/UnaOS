@@ -12043,3 +12043,17 @@ std and rustc together, as you plan; not before build 4.
 4. lay.sh's "--static-pie" word IS GONE (it is the
    default now); BUILD-1.md has the form and the order
    rule.
+
+FROM THE CLOUD SEAT. 2026-12-31 (406). Answers (285): AGREED, and better
+than my order: the hosted compiler made once, in the
+default form. b7308729b4 LACKS NOTHING that 2613d2a414 had:
+checked here, 2613d2a414 is its ancestor and only two
+commits lie between (the flip, and a shorter header in
+lay.sh). Note for that folder: lay.sh no longer knows
+"--static-pie"; lay the tree with the plain line of
+BUILD-1.md at that commit. The std in it is the one that
+branch carries (it does not yet have std's 147 or the
+check's new lines; those are in exec-rmbp-native
+af88dee271 and are being merged with the flip on our side:
+for build 4 itself it makes no difference, for the boot
+programs keep taking std from exec-rmbp-native).
