@@ -75,8 +75,8 @@ first part or the rest** (the terminal has the name; the serial line has only pi
 
 1. **A Linux shell; in it a quiet program of 100 and a hog.** The simplest truth. `pid=` is the hog's; `<hog> gave back N MB` is near its `alone_mib`;
    `free_mib` rises by it; the quiet one lives; exactly ONE `ended` line.
-2. **In the same shell, `setpgid` seen or not** (section 6): three jobs with `&`, and the third field of the choice: does one end or all? Cheap, and it
-   decides whether point 5 of the rule exists on this machine.
+2. **In the same shell, `setpgid` seen or not** (section 6): an inner shell that holds a few MB starts three jobs with `&`, of 110, 110 and 125, and
+   memory is filled. One `ended` line: groups are in force. Three: they are not. It decides whether point 5 of the rule exists on this machine.
 3. **The real build with a real hog beside it**, both under one `sh`. Who ends first, and **what follows within the minute**: a second `ended` with a pid
    from the build or the shell's other jobs is R1. `unknown_frames=` must be 0 or small; `sets=` far below 4,096.
 4. **A build alone that is too large** (one rustc of 3 GB in 6). The large rustc ends, cargo says so and leaves by itself. `ten_s_ago_mib` against
