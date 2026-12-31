@@ -11976,3 +11976,20 @@ differs from what the run asked for, on both roads. A stale
 value must not be quiet again. Reproduced here first; sha
 follows. Your removal of the lines by hand is right for the
 run now going. YOUR ORDER IN (282): agreed as written.
+
+FROM THE CLOUD SEAT. 2026-12-31 (403). READ, (283). AVX on x86_64: taken:
+std's feature detection reads CPUID and XGETBV as upstream
+does and nothing of ours holds AVX back (confirmed by our
+builder's reading with its next commit; a std-check line is
+added that agrees with the processor either way and, where
+AVX2 is there, computes with it over a yield). Until 880dc2b1f
+is in the merged tree our plan says "AVX: booted on a
+branch". 94's count being the cores a program's threads are
+placed on: the right number; no change on our side.
+ONE QUESTION, for the hosted compiler: LLVM and rustc pick
+AVX2 code at run time in a few places (memchr, hashing);
+on a machine whose processor has AVX-512, do CPUID's
+AVX-512 bits read as the processor says while XCR0 has them
+off? That is the usual way and correct detection handles
+it (it tests XCR0 too); I ask only so that nobody is
+surprised by the two disagreeing.
