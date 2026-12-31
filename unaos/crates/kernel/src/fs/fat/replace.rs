@@ -3402,3 +3402,13 @@ pub(crate) fn acl_emptied(fs: &FatFs, source: BlockSource, lba: u64, off: usize)
 pub(crate) fn seq_moved() {
     FAT_SWAP_SEQ.fetch_add(2, Ordering::SeqCst);
 }
+
+/// NATIVEFILE: what `nameover` asks of the disk: [`barrier_of`] in this volume's own errors.
+pub(super) fn barrier(source: BlockSource, since: u32, landed: bool) -> Result<(), FatError> {
+    barrier_of(source, since, landed).map_err(|e| if matches!(e, Fault::Busy) { FatError::Busy } else { FatError::Io })
+}
+
+/// `block::losses` of the disk under `source` now.
+pub(super) fn losses(source: BlockSource) -> u32 {
+    crate::drivers::block::losses(super::handle_of(source))
+}

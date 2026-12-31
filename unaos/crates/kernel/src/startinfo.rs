@@ -14,6 +14,8 @@ use una_abi::*;
 
 use crate::procslot::SlotVec;
 
+/// Every word and every variable is here with its zero byte, so `env.len() + args.len()` is the number that a spawn holds against its
+/// 2 MiB (-E2BIG), counted as std's `Command` counts it.
 #[derive(Default)]
 pub struct StartInfo {
     /// Each `NAME=value` ended by a zero byte.

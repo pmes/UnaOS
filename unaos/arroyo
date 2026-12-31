@@ -11302,7 +11302,8 @@ test_splash() {
 # the marker, the platform, UNAOS_CENSUS (gop-ignite's line is census_println) and UNAOS_USBSERIAL (twoboot-knobs.env:
 # QEMU attaches the FTDI the metal wire is). `tests-at-boot` stays OFF (this verb is not in the head arming case): the
 # metal shape, as twoboot boots it.
-# NATIVEFILE: UNAOS_ZENBOOK_ONLY=<name> makes the boot list that one fixture; nothing is typed after the first-user form.
+# NATIVEFILE: UNAOS_ZENBOOK_ONLY=<name>[,<name>...] makes the boot list those fixtures, with a second stick (a FAT) in the machine;
+# nothing is typed after the first-user form.
 # SECOND PASS: twoboot's arm, three idioms: a fresh card (target/sdcard.img deleted, so the store is empty and the boot
 # reaches the first-user form), the lane's own spec as X86_TEST_SPEC (its COMPLETE ends FASTTEST's wall; its REQUIREs are
 # scored by `x86_test_completion` and replayed by `x86_spec_replay`), and SELFBUILD's toolchain staging stubbed (the line
@@ -11324,11 +11325,16 @@ test_zenbook() {
         exec env UNAOS_ZENBOOKLANE=1 UNAOS_PLATFORM=zenbook_um5606w UNAOS_CENSUS=1 UNAOS_USBSERIAL=1 ${UNAOS_ZENBOOK_ACCT:+UNAOS_ACCTBUSY=seat:600000} "$0" test-zenbook "$secs"   # READSIDE4 (SR10256): UNAOS_ZENBOOK_ACCT=1 holds the native seat busy for the whole run, so the accounts screen opens
     fi
     echo -e "${COLOR_CYAN}⚡ ZENBOOKLANE: the Zenbook line as zenbook_um5606w on a fresh card, the first-user form typed, then twelve typed verbs (${secs}s wall, spec ${X86_ZENBOOK_SPEC#${WORKSPACE_DIR}/})${COLOR_RESET}"
-    rm -f "${WORKSPACE_DIR}/target/sdcard.img"; zenbook_bootlist_carry; [ -z "${UNAOS_ZENBOOK_ONLY:-}" ] || printf '%s\n' "$UNAOS_ZENBOOK_ONLY" > "${UNAOS_BOOTLIST_STAGE}/TESTS.LIST"; zenbook_boot2_card; zenbook_unafs_root   # READSIDE3 (SR10256): UNAOS_ZENBOOK_BOOT2=1 boots the card boot 1 WROTE (zenbook_boot2_card, below). ZENBOOKLANELIST (Z19): the lane's own list, staged by the ONE stager, carried onto the ESP by the builder. UNAFSLANEQEMU (Z102): then the lane's native NVMe root, laid over this lane's own ESP (after the carry, so the lane list rides onto p1)
+    rm -f "${WORKSPACE_DIR}/target/sdcard.img"; zenbook_bootlist_carry; [ -z "${UNAOS_ZENBOOK_ONLY:-}" ] || printf '%s\n' ${UNAOS_ZENBOOK_ONLY//,/ } > "${UNAOS_BOOTLIST_STAGE}/TESTS.LIST"; zenbook_boot2_card; zenbook_unafs_root   # READSIDE3 (SR10256): UNAOS_ZENBOOK_BOOT2=1 boots the card boot 1 WROTE (zenbook_boot2_card, below). ZENBOOKLANELIST (Z19): the lane's own list, staged by the ONE stager, carried onto the ESP by the builder. UNAFSLANEQEMU (Z102): then the lane's native NVMe root, laid over this lane's own ESP (after the carry, so the lane list rides onto p1)
     X86_TEST_SPEC="$X86_ZENBOOK_SPEC"
     if [ -n "${UNAOS_ZENBOOK_ONLY:-}" ]; then
         X86_TEST_SPEC="${WORKSPACE_DIR}/target/zenbook-only.spec"
-        printf 'REQUIRE :: BOOTLIST: ran=1 pass=1 fail=0 \nCOMPLETE :: BOOTLIST: ran=\n' > "$X86_TEST_SPEC"
+        local _n; rm -f "${WORKSPACE_DIR}/target/only-stick.img"; truncate -s 64M "${WORKSPACE_DIR}/target/only-stick.img"; mformat -i "${WORKSPACE_DIR}/target/only-stick.img" -F -v FILESFAT :: || return 1
+        local _m="${WORKSPACE_DIR}/target/only-many" _i   # 5000 files in 50 folders: what a walk of the volume costs (`tests fatover`)
+        rm -rf "$_m"; for _i in $(seq 50); do mkdir -p "$_m/MANY/D$_i"; (cd "$_m/MANY/D$_i" && for _n in $(seq 100); do echo "$_n" > "F$_n.TXT"; done); done
+        mcopy -s -i "${WORKSPACE_DIR}/target/only-stick.img" "$_m/MANY" :: || return 1
+        export UNAOS_USB2="${WORKSPACE_DIR}/target/only-stick.img"; _n="$(wc -l < "${UNAOS_BOOTLIST_STAGE}/TESTS.LIST")"
+        printf 'REQUIRE :: BOOTLIST: ran=%s pass=%s fail=0 \nCOMPLETE :: BOOTLIST: ran=\n' "$_n" "$_n" > "$X86_TEST_SPEC"
     fi
     build_selfbuild_x86() { echo "   ZENBOOKLANE: SELFBUILD staging not entered (build_selfbuild_x86 stubbed, as the twoboot arm does)"; }
     zenbook_lane_typed "$secs"   # ZENBOOKLANETYPED (Z16): the typist + test_x86_64; its rc is this verb's

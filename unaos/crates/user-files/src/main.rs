@@ -491,6 +491,9 @@ const LEGS: [(&[u8], fn(&mut Leg)); 15] = [
     (b"console", leg_console),
 ];
 
+/// Those that ask for nothing a FAT does not have (it keeps no lower case in short names, and no file without a name grows on it).
+const FAT_LEGS: [&[u8]; 9] = [b"open", b"rw", b"append", b"stat", b"length", b"dup", b"folders", b"many", b"replace"];
+
 /// The status of a program that could not do its part.
 const COULD_NOT: u64 = 0;
 
@@ -498,9 +501,16 @@ const COULD_NOT: u64 = 0;
 #[link_section = ".text.entry"]
 pub extern "C" fn _start() -> ! {
     match arg(1) {
-        b"legs" => {
+        b"legs" | b"fat" => {
+            let fat = arg(1) == b"fat";
+            if fat && path1(SYS_FOLDER_SET, arg(2)) != 0 {
+                exit(COULD_NOT);
+            }
             let mut bits = 0u64;
             for (i, (name, f)) in LEGS.iter().enumerate() {
+                if fat && !FAT_LEGS.contains(name) {
+                    continue;
+                }
                 if i == 1 && path1(SYS_FOLDER_SET, arg(2)) != 0 {
                     break; // the rest has no place to work in
                 }

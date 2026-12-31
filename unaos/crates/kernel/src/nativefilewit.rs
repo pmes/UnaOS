@@ -44,6 +44,9 @@ pub fn ensure() {
     static DONE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
     if !DONE.swap(true, core::sync::atomic::Ordering::AcqRel) {
         crate::tests::register_root("nativefile", selftest);
+        crate::tests::register_root("filesfat", fat_selftest);
+        #[cfg(feature = "witness")]
+        crate::tests::register_root("fatover", crate::fs::fat::nameover::fixture::selftest);
     }
 }
 
@@ -53,8 +56,8 @@ fn orphans(t: &MountTable) -> usize {
 }
 
 /// `files legs <dir>` to its end: its exit status, or why there is none.
-fn run_legs(bytes: &[u8], dir: &str) -> Result<u32, &'static str> {
-    let (pid, slot, _) = sc::spawn_user_image_bg_argv(bytes, &["files", "legs", dir])?;
+fn run_legs(bytes: &[u8], mode: &str, dir: &str) -> Result<u32, &'static str> {
+    let (pid, slot, _) = sc::spawn_user_image_bg_argv(bytes, &["files", mode, dir])?;
     // What the spawn call will record; the program waits for it. More words than the argument page can hold.
     let args = b"files\0".iter().copied().chain((0..WORDS).flat_map(|i| [b'w', b'a' + (i % 26) as u8, 0])).collect();
     crate::startinfo::set(slot as usize, crate::startinfo::StartInfo {
@@ -115,7 +118,7 @@ fn selftest() {
         Err(why) => return not_run(&why),
     };
     let base = orphans(&mt);
-    let r = run_legs(&bytes, fx.dir());
+    let r = run_legs(&bytes, "legs", fx.dir());
     let left = wait(STEP_MS, || orphans(&mt) == base);
     let kill = r.is_ok().then(|| kill_holding(&mt, &bytes, fx.dir(), base)).flatten();
     let after = orphans(&mt);
@@ -127,10 +130,20 @@ fn selftest() {
     };
 
     let (ran, passed) = (status >> RAN_SHIFT, status & ((1 << RAN_SHIFT) - 1));
-    let mut line = String::new();
-    let (mut bad, mut missing) = (false, None);
     let program = LEGS.iter().enumerate().map(|(i, n)| (*n, (ran >> i & 1 == 1).then_some(passed >> i & 1 == 1)));
-    for (name, r) in program.chain([("left", Some(left)), ("kill", kill)]) {
+    let (mut line, bad, missing) = verdict(program.chain([("left", Some(left)), ("kill", kill)]));
+    line.push_str(&alloc::format!("orphans={}/{} ", base, after));
+    match (bad, missing) {
+        (true, _) => serial_println!(":: NATIVEFILE: {}-> FAIL ::", line),
+        (false, Some(leg)) => serial_println!(":: NATIVEFILE: {}-> NOT RUN reason=leg {} did not run ::", line, leg),
+        (false, None) => serial_println!(":: NATIVEFILE: {}-> PASS ::", line),
+    }
+}
+
+/// `<leg>=<ok|FAIL|not-run> ` for each; did one fail; the first that did not run.
+fn verdict(legs: impl Iterator<Item = (&'static str, Option<bool>)>) -> (String, bool, Option<&'static str>) {
+    let (mut line, mut bad, mut missing) = (String::new(), false, None);
+    for (name, r) in legs {
         let word = match r {
             Some(true) => "ok",
             Some(false) => "FAIL",
@@ -142,10 +155,41 @@ fn selftest() {
         }
         line.push_str(&alloc::format!("{}={} ", name, word));
     }
-    line.push_str(&alloc::format!("orphans={}/{} ", base, after));
+    (line, bad, missing)
+}
+
+/// The program's legs that a FAT disk can be asked for (`FAT_LEGS` there).
+const FAT_LEGS: [&str; 9] = ["open", "rw", "append", "stat", "length", "dup", "folders", "many", "replace"];
+
+/// `tests filesfat`: the same program as the person, in a fresh folder of the removable FAT disk that is there.
+fn fat_selftest() {
+    let not_run = |why: &str| serial_println!(":: FILESFAT: -> NOT RUN reason={} ::", why);
+    let mt = crate::shell::vfs_mount_table();
+    let Some((who, _)) = home() else { return not_run("nobody is logged in, and a program that is nobody's may write nowhere") };
+    let Some(vol) = crate::fs::removable::mounted_names().into_iter().find(|n| crate::fs::removable::source_named(n).is_some_and(|s| crate::fs::fat::mount_source(s).is_ok())) else {
+        return not_run("no removable FAT disk");
+    };
+    let bytes = match mt.stat(PATH).and_then(|st| mt.read(PATH, 0, st.size as usize)) {
+        Ok(b) if !b.is_empty() => b,
+        _ => return not_run("/apps/FILES.ELF could not be read"),
+    };
+    let mut fx = match crate::fs::fixture::Fx::open_as(&mt, &alloc::format!("/volumes/{}", vol), "FILESFAT", &who) {
+        Ok(fx) => fx,
+        Err(why) => return not_run(&why),
+    };
+    let r = run_legs(&bytes, "fat", fx.dir());
+    fx.own_tree(&mt);
+    fx.close(&mt);
+    let status = match r {
+        Ok(s) => s,
+        Err(why) => return not_run(why),
+    };
+    let (ran, passed) = (status >> RAN_SHIFT, status & ((1 << RAN_SHIFT) - 1));
+    let legs = LEGS.iter().enumerate().filter(|(_, n)| FAT_LEGS.contains(n));
+    let (line, bad, missing) = verdict(legs.map(|(i, n)| (*n, (ran >> i & 1 == 1).then_some(passed >> i & 1 == 1))));
     match (bad, missing) {
-        (true, _) => serial_println!(":: NATIVEFILE: {}-> FAIL ::", line),
-        (false, Some(leg)) => serial_println!(":: NATIVEFILE: {}-> NOT RUN reason=leg {} did not run ::", line, leg),
-        (false, None) => serial_println!(":: NATIVEFILE: {}-> PASS ::", line),
+        (true, _) => serial_println!(":: FILESFAT: {}-> FAIL ::", line),
+        (false, Some(leg)) => serial_println!(":: FILESFAT: {}-> NOT RUN reason=leg {} did not run ::", line, leg),
+        (false, None) => serial_println!(":: FILESFAT: {}-> PASS ::", line),
     }
 }

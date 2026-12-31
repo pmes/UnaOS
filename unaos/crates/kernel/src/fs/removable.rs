@@ -844,6 +844,7 @@ impl crate::fs::vfs::VfsBackend for RemFat {
     fn unlink(&self, rel: &str, p: &str) -> Result<(), crate::fs::vfs::VfsError> { self.mutate(|| self.inner.unlink(rel, p)) }
     fn write_veto(&self) -> Option<&'static str> { self.inner.write_veto() }
     fn rename(&self, from: &str, to: &str, p: &str) -> Result<(), crate::fs::vfs::VfsError> { self.mutate(|| self.inner.rename(from, to, p)) }
+    fn rename_over(&self, from: &str, to: &str, p: &str, who: &str, keep: crate::fs::vfs::Keep) -> Result<(), crate::fs::vfs::VfsError> { self.mutate(|| self.inner.rename_over(from, to, p, who, keep)) }
     fn remove_dir(&self, rel: &str, p: &str) -> Result<(), crate::fs::vfs::VfsError> { self.mutate(|| self.inner.remove_dir(rel, p)) }
     fn remove_attr(&self, rel: &str, key: &str, p: &str) -> Result<(), crate::fs::vfs::VfsError> { self.mutate(|| self.inner.remove_attr(rel, key, p)) }
     fn set_attr(&self, rel: &str, key: &str, value: crate::fs::vfs::AttrValue, p: &str) -> Result<(), crate::fs::vfs::VfsError> { self.mutate(|| self.inner.set_attr(rel, key, value, p)) }

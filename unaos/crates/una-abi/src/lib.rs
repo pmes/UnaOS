@@ -3879,7 +3879,13 @@ pub const SYS_FOLDER_REMOVE: u64 = 112;
 /// `SYS_PATH_RENAME(from, from_len, to, to_len) -> 0`: rename or move a file or folder on one volume, in one step. A file `to` is
 /// replaced by a file, an empty folder `to` by a folder, and at no time is there no `to`; who has the old `to` open keeps it. The
 /// name keeps the access rows of the file it had. The same name twice does nothing. -EXDEV: two volumes. -EISDIR, -ENOTDIR,
-/// -ENOTEMPTY. -EINVAL: into itself. -ENOTSUP: `to` exists on a volume that cannot replace in one step (a FAT).
+/// -ENOTEMPTY. -EINVAL: into itself. -ENOTSUP: `to` exists on a volume that cannot replace in one step.
+/// After a power cut `to` is whole, the old one or the new one, on UnaFS and on FAT: one write is the step.
+/// On FAT a cut may leave the name `from` beside the new `to`, which this system mends when it next mounts the disk, and the room of
+/// the old one lost until a checker frees it. If another system wrote to the disk between, the mended file may have the name `from`
+/// and not `to`: a name is lost then, not the contents. Another system's checker may cut one of the two short. A FAT on a disk
+/// that does not tell when a write is on the medium, a USB stick, promises the order of the writes only as far as the disk keeps it.
+/// A folder on FAT keeps its parent.
 pub const SYS_PATH_RENAME: u64 = 113;
 /// `SYS_PATH_REMOVE(path, path_len) -> 0`: remove a file (-EISDIR for a folder). Who has it open keeps it until the last close.
 pub const SYS_PATH_REMOVE: u64 = 114;
