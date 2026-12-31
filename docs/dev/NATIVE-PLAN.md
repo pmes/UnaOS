@@ -70,16 +70,33 @@ owns the table; the pipes builder plugs the pipe object into it.
 
 ## 5. LLVM's C library and C++ runtime (not started)
 
-| Piece | State |
-|---|---|
-| the port's road read from the source (PLAN.md): UnaOS part file by file, gap list, build tools | WRITING (planner, bench) |
-| llvm-libc UnaOS part; a C hello running natively | PLANNED |
-| malloc, stdio, threads on our calls | PLANNED |
-| libunwind, libc++abi, libc++; a C++ hello | PLANNED |
-| LLVM support library and one small LLVM tool native | PLANNED |
-| lld native | PLANNED |
-| rustc with LLVM native; the kernel compiled and booted from it | PLANNED |
-| cargo and proc macros | PLANNED |
+The road, from the bench planner's reading of the source
+(`docs/dev/evidence/bench-seat/reviews/llvmlibc/PLAN.md`; nothing built):
+
+| Step | Piece | Size | State |
+|---|---|---|---|
+| 0 | build tools; clang knowing a `unaos` target | medium | BLOCKED: clang, cmake, ninja not on the bench machine (owner's yes) |
+| a | llvm-libc UnaOS part; a C hello running natively | small to medium | PLANNED |
+| b1 | memory (LLVM's Scudo allocator on calls 95-97) | medium | PLANNED |
+| b2 | files and stdio on the handle calls | large | PLANNED |
+| b3 | threads on calls 90-93 | medium to large | PLANNED; who owns start code and threads in a program holding both std and llvm-libc is NOT decided |
+| b4 | the rest of C | medium | PLANNED |
+| c | libunwind, libc++abi, libc++ (threads, exceptions, RTTI, locale turned on) | medium to large | PLANNED |
+| d | a C++ hello | small | PLANNED |
+| e | one small LLVM tool native (llvm-nm) | medium | PLANNED |
+| f | lld native | medium | PLANNED |
+| g | rustc without procedural macros; the kernel compiled and booted from it | large | PLANNED |
+| g2 | procedural macros: needs shared libraries loaded at run time; llvm-libc has no dynamic linker, we would write the first | large | PLANNED, the biggest risk |
+| h | cargo | large | PLANNED |
+
+Gap, bench planner's count: 9 functions LLVM always calls are missing or off
+(sinh, cosh, tanh, erf, getpwnam_r, getpwuid_r, umask, usleep, realpath); 75
+more exist only as Linux code and need UnaOS versions; the five dl* are stubs.
+
+Kernel needs this adds beyond section 1: programs far above 64 MiB (the Linux
+libLLVM is 208 MB, the rustc library 165 MB); a first stack above 1 MiB;
+reserving address space without memory and giving pages back; a thread's own
+id; later, making loaded code executable, and file locks.
 
 Measured by the cloud's planner in the source (exec-rmbp-rustcplan c918f9784d,
 APPENDIX-B-c-libraries.md; counted from listings, nothing built):
