@@ -33329,7 +33329,7 @@ pub fn bigwin_selftest() {
     let mut titled = false; // BIG's second window reads `<name> - big.txt`, asked while it is up
     let mut edge = "fail(unseen)"; // the largest CREATE2 window's box against the work area, read while it is up
     let (mut bits, mut reuse, mut sizes, mut swaps, mut stuck_kb) = (0u64, "0", [(0u32, 0u32); 3], 0, 0);
-    for round in 0..2 {
+    for _ in 0..2 {
         surface::test_record(true);
         let swaps0 = surface::SWAPS.load(Ordering::Acquire);
         let mut asked = false;
@@ -33360,7 +33360,8 @@ pub fn bigwin_selftest() {
         sizes = [(e.w, e.h), (g.w, g.h), (b.w, b.h)];
         let ours = runs.iter().filter(|r| r.before >= a.freed && r.before < b.before).count() as u64;
         reuse = if a.freed > b.before { "0" } else if b.before - a.freed != ours { "raced" } else if a.pa == b.pa { "1" } else { "0" };
-        if reuse != "raced" || round == 1 {
+        // An equal count says no net change, not that nobody took and gave a run in between: one more round is asked.
+        if reuse == "1" {
             break;
         }
     }

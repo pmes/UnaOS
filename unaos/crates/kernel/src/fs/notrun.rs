@@ -16,6 +16,9 @@ mod kelfwit;
 /// `tests deskfloor`.
 #[cfg(all(target_arch = "x86_64", feature = "installdemo", feature = "wc", feature = "witness"))]
 mod floorwit;
+/// `tests fontcalm`.
+#[cfg(all(target_arch = "x86_64", feature = "quarry", feature = "wc", feature = "witness"))]
+mod fontwit;
 
 /// `tests::call` and the partition fixture ask this through `pathwit`: no file of an ordinary image names this one. `port`:
 /// the disk the fixture would use.
@@ -38,6 +41,8 @@ pub fn register() {
         crate::tests::register_root("updateui", updwit::updateui_selftest);
         crate::tests::register("deskfloor", floorwit::selftest);
     }
+    #[cfg(all(target_arch = "x86_64", feature = "quarry", feature = "wc"))]
+    crate::tests::register("fontcalm", fontwit::selftest);
     // the card's type registry may be built already, and then nothing of this boot stamps it
     crate::tests::register_root("rootacl", crate::fs::rootacl::selftest);
 }

@@ -1558,7 +1558,7 @@ fn text_to(px: &mut [u32], x: usize, y: usize, s: &[u8], ink: u32, clip: usize) 
 /// The faces as the dialog was last painted: a restyle moves this, and so does a word that fell to the bitmap face
 /// because the font lock was busy (FONTLOCKBUSY, SR10546).
 fn face_seen() -> u32 {
-    super::text::epoch() ^ (super::text::contended() as u32) << 12
+    super::text::epoch() ^ (super::strip::fell() as u32) << 12
 }
 
 /// The service pass: when the faces were restyled since the open dialog was painted, paint it once more.

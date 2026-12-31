@@ -385,7 +385,7 @@ pub fn paint(name: &str, r: Rect, mut compose_row: impl FnMut(&mut [u32], usize)
         // noticed goes on the line so the reader knows which path reached it first.
         if !NOWORD_SAID.swap(true, Ordering::Relaxed) {
             serial_println!(
-                "[strip] decline reason=not-word4 first={} — no strip composed on this surface",
+                "[strip] decline reason=not-word4 first={}",
                 name
             );
         }
@@ -1563,7 +1563,7 @@ pub fn vacate_selftest() {
     let (pw, ph) = {
         let fb = *super::WRITER.lock();
         if !fb.is_ready() || !fb.word4() {
-            serial_println!(":: STRIPVAC: fixture — no word4 surface :: SKIP ::");
+            serial_println!(":: STRIPVAC: no word4 surface :: SKIP ::");
             return;
         }
         let i = fb.info();
@@ -1575,7 +1575,7 @@ pub fn vacate_selftest() {
     // erase cannot land on a live strip's pixels; and the handback this fixture is testing is itself
     // what asks for those 64 px back.
     if pw < 32 || ph < 16 {
-        serial_println!(":: STRIPVAC: fixture — panel {}x{} too small :: SKIP ::", pw, ph);
+        serial_println!(":: STRIPVAC: panel {}x{} too small :: SKIP ::", pw, ph);
         return;
     }
     let old: Rect = (0, ph - 8, 16, 8);
@@ -1602,7 +1602,7 @@ pub fn vacate_selftest() {
     // so a contended scratch cannot read as the defect.
     if !erased {
         serial_println!(
-            ":: STRIPVAC: erase declined (owed, retried next pass) uncovered={} :: SKIP ::",
+            ":: STRIPVAC: erase declined uncovered={} :: SKIP ::",
             du
         );
         return;
@@ -1676,7 +1676,7 @@ pub fn login_press_fixture(name: &[u8], password: &[u8]) -> bool {
         (i.width, i.height)
     };
     if pw < 256 || ph < 256 {
-        serial_println!(":: LOGIN-PRESS: panel={}x{} -> SKIP — no panel to mint a row on ::", pw, ph);
+        serial_println!(":: LOGIN-PRESS: panel={}x{} -> SKIP ::", pw, ph);
         return true;
     }
     let ctrl = wm::create_at(
@@ -1691,7 +1691,7 @@ pub fn login_press_fixture(name: &[u8], password: &[u8]) -> bool {
         ph / 2,
     );
     let Some(info) = wm::info(ctrl) else {
-        serial_println!(":: LOGIN-PRESS: no stand-in row (create refused) -> SKIP ::");
+        serial_println!(":: LOGIN-PRESS: no stand-in row -> SKIP ::");
         return true;
     };
     let (px, py) = ((info.x + 4) as i32, (info.y + 4) as i32);
@@ -1914,20 +1914,20 @@ fn lock_decline(name: &str, lock: usize) -> bool {
     LAST_HOLDER_TAG[k].store(h.tag, Ordering::Relaxed);
     LAST_HOLDER_SITE[k].store(h.site.map(|l| l as *const _ as usize).unwrap_or(0), Ordering::Relaxed);
     if latch(holder_key(k as u64 + 1, lock, &h)) {
-        serial_println!(
-            "[{}] paint-declined lock={} holder={} site={} core={} irq={} since_us={} n={} -> {}",
-            name,
-            LOCK_NAMES[lock],
-            Who(h),
-            Site(h.site),
-            Core(h.core),
-            if h.site.is_none() { "-" } else if h.masked { "masked" } else { "open" },
-            held_us(&h),
-            n,
-            if h.site.is_none() { "UNHELD" } else { "NAMED" }
-        );
+        say_declined(name, "paint", lock, &h, n);
     }
     bar_decline(name, DECL_LOCK)
+}
+
+/// The one line of both refusals.
+fn say_declined(name: &str, what: &str, lock: usize, h: &super::Holder, n: u64) {
+    serial_println!(
+        "[{}] {}-declined lock={} holder={} site={} core={} irq={} since_us={} n={} -> {}",
+        name, what, LOCK_NAMES[lock], Who(*h), Site(h.site), Core(h.core),
+        if h.site.is_none() { "-" } else if h.masked { "masked" } else { "open" },
+        held_us(h), n,
+        if h.site.is_none() { "UNHELD" } else { "NAMED" }
+    );
 }
 
 /// MENULOCK — the same, for [`erase_rect`] (no tenant: `vacate` is its census). Always `false`.
@@ -1935,17 +1935,7 @@ fn erase_declined(lock: usize) -> bool {
     let h = holder_of(lock);
     let n = ERASE_DECL[lock].fetch_add(1, Ordering::Relaxed) + 1;
     if latch(holder_key(0, lock, &h)) {
-        serial_println!(
-            "[strip] erase-declined lock={} holder={} site={} core={} irq={} since_us={} n={} -> {}",
-            LOCK_NAMES[lock],
-            Who(h),
-            Site(h.site),
-            Core(h.core),
-            if h.site.is_none() { "-" } else if h.masked { "masked" } else { "open" },
-            held_us(&h),
-            n,
-            if h.site.is_none() { "UNHELD" } else { "NAMED" }
-        );
+        say_declined("strip", "erase", lock, &h, n);
     }
     false
 }
@@ -2000,10 +1990,9 @@ pub fn uncovered_bands(old: Rect, new: Rect) -> ([Rect; 4], usize) {
         return (out, 1);
     }
     let mut n = 0;
-    if y0 > oy { out[n] = (ox, oy, ow, y0 - oy); n += 1; }
-    if oy + oh > y1 { out[n] = (ox, y1, ow, oy + oh - y1); n += 1; }
-    if x0 > ox { out[n] = (ox, y0, x0 - ox, y1 - y0); n += 1; }
-    if ox + ow > x1 { out[n] = (x1, y0, ox + ow - x1, y1 - y0); n += 1; }
+    for r in [(ox, oy, ow, y0 - oy), (ox, y1, ow, oy + oh - y1), (ox, y0, x0 - ox, y1 - y0), (x1, y0, ox + ow - x1, y1 - y0)] {
+        if r.2 != 0 && r.3 != 0 { out[n] = r; n += 1; }
+    }
     (out, n)
 }
 
@@ -2014,8 +2003,7 @@ pub fn bands_check(old: Rect, new: Rect) -> (usize, u64, bool) {
     let mut clear = true;
     for r in b[..n].iter() {
         px += (r.2 as u64) * (r.3 as u64);
-        let meets = r.0 < new.0 + new.2 && new.0 < r.0 + r.2 && r.1 < new.1 + new.3 && new.1 < r.1 + r.3;
-        clear &= !meets;
+        clear &= r.0 >= new.0 + new.2 || new.0 >= r.0 + r.2 || r.1 >= new.1 + new.3 || new.1 >= r.1 + r.3;
     }
     (n, px, clear && px == bar_uncovered(old, Some(new)))
 }
@@ -2043,7 +2031,22 @@ pub fn wall_gen() -> u64 {
 }
 /// FONTLOCKBUSY (SR10546): a strip whose words fell to the bitmap face is painted again at its next pass (0 = none has).
 fn fell_gen() -> u64 {
-    super::text::contended().wrapping_mul(0x9E37_79B9_7F4A_7C15)
+    fell().wrapping_mul(0x9E37_79B9_7F4A_7C15)
+}
+/// FONTLOCKCALM (SR10998): `text::contended` as the painters see it: it moves at most twice a second. A paint that finds the
+/// font lock busy counts words too, so painting again at each move kept the lock busy; a move that is held back is owed
+/// and seen by the first pass after the half second.
+pub fn fell() -> u64 {
+    static SEEN: AtomicU64 = AtomicU64::new(0);
+    static AT: AtomicU64 = AtomicU64::new(0);
+    let ms = crate::arch::ms();
+    if ms.wrapping_sub(AT.load(Ordering::Relaxed)) > 500 {
+        let n = super::text::contended();
+        if SEEN.swap(n, Ordering::Relaxed) != n {
+            AT.store(ms, Ordering::Relaxed);
+        }
+    }
+    SEEN.load(Ordering::Relaxed)
 }
 
 // =================================================================================================

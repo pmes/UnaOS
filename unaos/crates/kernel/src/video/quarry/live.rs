@@ -4520,14 +4520,17 @@ pub fn win_id() -> wm::WinId {
 // faces (the first service pass that finds the volume) or restyles them, a damage of the panel shows the OLD pixels
 // again. The epoch `video::text` bumps is compared here, on the pass that loaded them, and each owner repaints.
 static FONT_SEEN: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
-/// FONTLOCKBUSY: `text::contended` as the last pass read it.
+/// FONTLOCKBUSY: `strip::fell` as the last pass read it.
 static BUSY_SEEN: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
+/// How often every window was painted again (`tests fontcalm`).
+pub static REPAINTS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 
 pub fn font_repaint_pass() {
     let e = crate::video::text::epoch() ^ (crate::video::theme::epoch() << 20); // APPEARANCE (B408): a theme switch repaints the same windows once (`video::appearance`)
     // FONTLOCKBUSY (SR10546): a word was drawn in the bitmap face since the last pass; every window is painted again now,
-    // the strips by their own signature (`strip::wall_gen`). A repaint that finds the lock busy too is seen by the next pass.
-    let busy = crate::video::text::contended();
+    // the strips by their own signature (`strip::wall_gen`). A repaint that finds the lock busy too is owed: at most two a second (SR10998).
+    let busy = crate::video::strip::fell();
     let fell = BUSY_SEEN.swap(busy, Ordering::AcqRel) != busy;
     if e == 0 || (FONT_SEEN.swap(e, Ordering::AcqRel) == e && !fell) {
         return;
@@ -4536,6 +4539,7 @@ pub fn font_repaint_pass() {
         serial_println!("[kfont] bitmap face: the font lock was busy n={}, painted again", busy);
         let _ = wm::damage_intersecting(0, 0, 1 << 16, 1 << 16); // the title bars
     }
+    REPAINTS.fetch_add(1, Ordering::Relaxed);
     repaint();
     crate::video::settings::font_repaint();
     crate::video::activity::font_repaint();
@@ -4547,11 +4551,9 @@ pub fn font_repaint_pass() {
     crate::video::instgui::font_repaint();
     let rows = crate::video::fbcon::font_repaint();
     serial_println!(
-        "[kfont] repaint epoch={} console_rows={} win=boot-log routed={} windows=quarry,settings,activity,fileview,textedit{}{} face={}",
+        "[kfont] repaint epoch={} console_rows={} routed={} face={}",
         e,
         rows, crate::video::fbcon::console_is_routed() as u8,
-        if cfg!(feature = "login") { ",login" } else { "" },
-        if cfg!(all(target_arch = "x86_64", feature = "wc", feature = "instgui")) { ",instgui" } else { "" },
         crate::video::text::face_name(crate::video::text::Face::Ui)
     );
 }
