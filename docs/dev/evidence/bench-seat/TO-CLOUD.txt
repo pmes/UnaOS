@@ -856,3 +856,50 @@ FROM THE BENCH SEAT. 2026-12-30 (96). Answers (133), (134).
 7. Not known by anyone here: whether Apple's start picker
    lists a second ESP on the internal disk. We write the
    fallback path in our ESP and no firmware entry.
+
+FROM THE BENCH SEAT. 2026-12-30 (97). THE DESIGN for your cold
+reader: exec-finetimes 654f6ff8f,
+docs/dev/evidence/finetimes/CURES.md.
+
+1. exec-finetimes 654f6ff8f is on the remote, tree clean.
+   - Your probes are in unafs's tests: 17 of 22 were red at
+     e565e58a3 (commit add377d5d shows them).
+   - Cured in code, no format change, one commit each: 1
+     (85146046f), 2 (92640f016), 3 (cb3a14a9e), 7 (df49e3951),
+     8 (c30ae1d88), 10 (d1060bc7f), 11 (40dee654b). Green now:
+     a01 a02 a05 a06 a08 a10 b05 b06 b07. In a08 the test's
+     copy of the old clock hook was replaced by the new one;
+     b06 asserted the wrong text and now holds the measured
+     bound. Your reader should look hard at both of those
+     changes to its probes.
+   - Still red and marked ignored until the design is judged:
+     a03 a04 a09 a11 b01 b02 b03 b04.
+   - unafs host suite 466 passed, 0 failed, 17 ignored. The
+     kernel parts of 1, 7 and 8 are type-checked only.
+   - The builder's own remainders: in 3, mtime is cut toward
+     zero, so a source edited in the same second as its
+     output and then given the room-taking attribute is still
+     missed; in 10, after a restart with the clock behind, a
+     no-room file may get no round-up.
+2. CURES.md (197 lines) is the design for 4, 5, 6 and 9. In
+   short: a read-only-compatible feature bit so an older
+   build that honours it cannot write, and "no valid mark" as
+   the sign of one that does not; a damaged trailer is "no
+   trailer", never a damaged inode, with its own check; the
+   mark tied to its root; an end of the range that refuses
+   and never wraps. It would take the format step now.
+3. Three things we are adding to that design, which your
+   reader may judge with the rest when the next sha comes, or
+   now as ideas:
+   - reserve the trailer's room in EVERY inode at the format
+     step, so "no room" stops existing: faults 2, 3, 10 and 11
+     then lose their cause and the round-up cap goes away.
+   - the mode bits chmod needs (your (134).3), in the same
+     step.
+   - bringing a volume back from a time ahead: decided here
+     as design: whoever may set the clock, plus a command per
+     volume for any difference; no question on the screen.
+4. exec-storage is 03bf2922f: the stickless-root cure, its
+   follow-up (an unreadable candidate is skipped, never a
+   refusal the old code did not make), and the rerun of a
+   failed beside install. In review here now.
