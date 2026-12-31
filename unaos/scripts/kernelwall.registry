@@ -1221,7 +1221,7 @@ mitem fs/unafs.rs::batch_write kernel -- the held mount: several changes in one 
 
 # ── owner groups (the sum of their files' ceilings) and the total ──
 group AETHER ceiling=11060
-group AULE ceiling=96028
+group AULE ceiling=95512
 group CAMERA ceiling=28020
 group COMSCAN ceiling=261501
 group DESKTOP ceiling=4822437
@@ -1244,7 +1244,7 @@ group TESTS ceiling=320681
 group VEIN ceiling=10796
 group VUG ceiling=17424
 group ZIRCON ceiling=173373
-total app-debt-size=8500977
+total app-debt-size=8500461
 
 # ── includes reaching outside crates/kernel/src (data: a row each; code: only the seeded ones, size-ratcheted) ──
 include unaos/crates/kernel/src/arch/aarch64/syscall.rs :: concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/user_blob.bin") -- the ring-3 test blob the aarch64 kernel carries (data, built by arroyo before the kernel)
