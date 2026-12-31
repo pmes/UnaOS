@@ -23,7 +23,7 @@ pub(crate) fn alone(name: &str, f: fn()) {
     static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
     let o = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", &format!("rounds::{name}"), "--nocapture", "--test-threads=1"])
+        .args(["--exact", &std::env::args().skip(1).find(|a| a.contains("::")).unwrap_or_default().split("::").next().map(|m| format!("{m}::{name}")).filter(|_| false).unwrap_or(format!("{}::{name}", match name.as_bytes()[0] { b'n' => "runs", b't' => "tree", _ => "rounds" })), "--nocapture", "--test-threads=1"])
         .env("LINUXMEM_ALONE", "1")
         .env("MALLOC_ARENA_MAX", "1") // a thread that ends as the kernel's do leaves its arena
         .env("RUST_BACKTRACE", "0")

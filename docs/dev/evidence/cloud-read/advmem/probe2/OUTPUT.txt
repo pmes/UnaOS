@@ -130,3 +130,47 @@ test originals::o_threads ... ok
    it ends; 768 pages (3 MB) are kept: free=2042 MB
    2 MiB pieces a window surface can have: 256 = 512 MB
 test originals::o_frag ... ok
+
+### the new rule, and roads past an ending (runs.rs)
+test runs::n1_the_file_cache_is_a_holder ...    a run with 100 MB of its own and a library of 301 MB mapped: 100 MB if the cache is an outside holder, 401 MB if it is not
+test runs::n1_two_runs_that_share ...    hog 1,100 MB with 11 idle children as ONE run: 1125 MB; cargo's run: 280 MB
+   the same twelve as twelve runs: Some(2) MB each
+   as two runs, the parent and the eleven: 2 and 23 MB
+      run 1 of 12 ended: 2 MB came back
+      run 2 of 12 ended: 2 MB came back
+      run 11 of 12 ended: 2 MB came back
+      run 12 of 12 ended: 1104 MB came back
+test runs::n5_a_program_in_a_call_cannot_be_walked ...    its lock can be taken by the counter: false
+test runs::n5_what_the_count_costs ...    one program of 3,050 MB: 45.522708ms (5 MB); with three children that share it: 70.995722ms (3073 MB); scratch 2048 KB for a pool of 4 GiB
+test runs::n6_a_thread_made_while_its_process_is_ended ...    clone answers 3; its process was asked to end: true; the new thread was asked to end: Some(false)
+   a minute later: the process is live=true freed=false, 300 MB still held; may it be chosen again: false
+test runs::n6_fork_after_the_kill ...    a program already asked to end goes on in fork_cow and gets a child: true
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 32 filtered out; finished in 3.38s
+
+### the rule over the tree (tree.rs)
+test tree::t1_a_chain_of_halves ...    each holds no more than all below it: [sh 1028 > own512 1027 > own256 514 > own128 257 > own64 129 > own32 65 > own16 33 > own8 17 > own9 9] ends ["own9"], 9 MB back
+   each holds no more than all below it: [sh 1019 > own512 1018] ends ["own512", "own256", "own128", "own64", "own32", "own16", "own8"], 1020 MB back
+   2 endings to have 1029 MB back
+test tree::t1_a_hog_of_49_percent ...    a shell with a hog of 490 MB and ten jobs of 51: [sh 1004] ends ["sh", "hog", "job0", "job1", "job2", "job3", "job4", "job5", "job6", "job7", "job8", "job9"], 1006 MB back
+test tree::t1_a_parent_that_offers_a_child ...    the hog keeps 500 MB and gives a child 505: [sh 1028 > hog 1006 > offer 506] ends ["offer"], 506 MB back
+   the hog keeps 500 MB and gives a child 505: [sh 1028 > hog 1006 > offer 506] ends ["offer"], 506 MB back
+   the hog keeps 500 MB and gives a child 505: [sh 1028 > hog 1006 > offer 506] ends ["offer"], 506 MB back
+      the hog lives: true
+test tree::t1_like_ones ...    three compilers alike: [sh 1144 > cargo 1112] ends ["cargo", "rustc0", "rustc1", "rustc2"], 1114 MB back
+test tree::t1_two_hogs ...    a shell with two hogs alike: [sh 1014] ends ["sh", "hog1", "hog2", "editor"], 1016 MB back
+test tree::t1_two_thirds ...    a build, half size: the largest 1,525 and two of 800: [sh 3233 > cargo 3231] ends ["cargo", "rustc1", "rustc2", "rustc3"], 3237 MB back
+test tree::t1_what_they_say ...    one runaway compiler under wrappers: [sh 1009 > make 966 > cargo 961 > rustc1 701] ends ["rustc1"], 702 MB back
+test tree::t2_a_swarm_of_orphans ...    nine programs that made themselves orphans, 120 MB each: [sh 1184] ends ["sh", "editor", "bee0", "bee1", "bee2", "bee3", "bee4", "bee5", "bee6", "bee7", "bee8"], 1186 MB back
+test tree::t2_an_idle_orphan ...    before its middle child exits: [sh 1037 > hog 1005] 3 programs
+      the helper's parent is now 1
+   a hog whose helper was forked twice and wrote nothing: [sh 1036] ends ["sh", "editor", "hog", "helper"], 1038 MB back
+test tree::t2_lost_by_a_fault ...    the hog's parent is 3, which is no more
+   a hog of 1,200 MB whose parent died of a fault: [sh 102 > editor 100] ends ["editor"], 100 MB back
+      the hog lives: true
+test tree::t3_a_zombie_on_its_way ...    a child that shared all has ended and is not swept yet: [sh 103 > editor 100]
+   50 ms later: [sh 903 > hog 801]
+test tree::t4_the_cost ...    5 programs, 5502 MB mapped in all: 54.023018ms for every node at once; 3072 KB of scratch
+test tree::t6_present_code_waits ...    the page came 120 ms after the ending, ended in all 1; b asked: false
+test tree::t7_the_layout_of_f07 ...    their test f07, all started by one shell: [sh 495] ends ["sh", "parent", "private", "small", "child", "child", "child", "child", "child", "child", "child", "child", "child", "child"], 495 MB back
+test tree::t7_the_layout_of_r07 ...    my r07: 1,100 MB with 11 idle children, beside cargo: [sh 1406 > hog 1125] ends ["hog", "idle", "idle", "idle", "idle", "idle", "idle", "idle", "idle", "idle", "idle", "idle"], 1128 MB back
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 38 filtered out; finished in 9.55s
