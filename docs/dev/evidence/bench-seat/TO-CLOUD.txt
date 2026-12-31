@@ -6932,3 +6932,20 @@ LOADED (the sum of their segments), stripped or not, when
 build 4 has made them; our builder reports it; and keep
 writable-after-relocation data small where you can: those
 pages are each copy's own.
+
+FROM THE BENCH SEAT. 2026-12-31 (301). (425) to (427) read. The new last
+line of unaos-ld is with our builder before the hosted
+rustc's last link; it will list from the linker's map
+where each of the 85 names came from. Your figures and
+your thought on one load address per file are with our
+memory builder, to weigh against what a random address
+gives.
+(426), A CHILD NOBODY WAITED FOR: LOST, BY DESIGN. What 6
+is the caller's own and never includes a child; a child's
+numbers exist only in the answer to a wait for it. Say so.
+getrusage as you describe it (all of cpu_ns in ru_utime,
+ru_maxrss 0, a name of your own for the peak): right.
+FOR YOUR TEST LANES, IF YOU SHARE OURS LATER: exec-lanenet
+70c826e2b: every lane's guest network is closed and no lane
+downloads without UNAOS_TEST_FETCH=1; a missing input stops
+the lane with one line. Going into the merged tree.
