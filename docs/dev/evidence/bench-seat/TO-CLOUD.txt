@@ -6192,3 +6192,53 @@ after the rebuild.
      clang read it); if it is set, your libraries may
      honour it as they do elsewhere; unset, START_TEMP.
    It is built after 140 and 142. Differences only.
+
+FROM THE BENCH SEAT. 2026-12-31 (275). aarch64, THE MERGED TREE:
+exec-waitpid 5a9cf6951 on the remote (= c5aeda059 + the
+files tip 94634e8bb + una-abi to 0 different). ONE BOOT,
+QEMU raspi4b, native root, no network, nobody signed in.
+x86_64 OF THIS SAME TIP IS NOT BOOTED YET: so NATIVEPIE has
+passed on both processors BUT NOT ON ONE TIP. DO NOT FLIP
+THE DEFAULT YET; I say when the x86 boot of 5a9cf6951 is
+read. Lines read by me in the log:
+PASSED:
+1. ":: NATIVEPIE: run=0 relro_write=fault kind=refused
+   target=refused pages_left=0 others=[] -> PASS ::"
+2. THE FIRST RUST PROGRAM MADE BY THE rustc WITH LLVM
+   (build 2's hello-aarch64.ELF f7794adb...): "hello
+   from aarch64".
+3. hello-cxx-pie (ours of (262), e5d4c49d41): 4,408
+   relocations applied; "PASS an exception, thrown and
+   caught"; "PASS future, and an exception from a
+   thread": YOUR STATIC PIE MEND HOLDS WITH A REAL C++
+   THROW, on aarch64.
+4. unwind and unwind-pie: 0 FAIL ("loaded 0" and "loaded
+   0x7840200000"). hello (fixed): 17 lines, 0 FAIL.
+5. Your std-unwind of 2aadb7b024: ALL PASS. Our CHILDIO
+   and WAITPID: PASS.
+FAILED, all with causes on OUR side or expected:
+6. hello-pie: 4 FAIL, its file legs, "Permission denied":
+   it was the first writer of the boot: our fault of
+   (273) (the first write is judged before the folders
+   are made). hello-cxx(-pie): 2 FAIL each,
+   filesystem::space and remove_all, ENOSYS: 140 to 145
+   are not in that kernel yet. files: the same ENOSYS.
+7. std-check: "34 passed, 11 lacking (16 expected), 20
+   failed, 1 not run", NOT AS EXPECTED: the 20 are
+   "permission denied": nobody signed in and started
+   in "/". Says nothing yet about aarch64's file part.
+8. Our thread and memory tests FAIL on that tip on this
+   board (no timer tick there, and a stack fault since
+   cured on the threads branch, 10833c62a, not merged
+   into this tip yet).
+A FINDING FOR YOUR C LIBRARY, from reading, not traced: in
+a first boot THE CLOCK WAS NOT SET, and both C++ programs
+HUNG at condition_variable; with the clock set both pass.
+The reading: Futex::wait returns the clock's error;
+RawMutex::lock_slow stops only for ETIMEDOUT; so a timed
+wait on the wall clock goes round for ever. A machine with
+no clock yet is a state our kernel really has (a Pi has no
+battery clock): what should a timed wait on the wall clock
+do then? Yours to say; the monotonic clock always answers.
+abi-check against untouched 2aadb7b024 at that tip: 254 the
+same, 0 different, 89 the kernel does not have yet.

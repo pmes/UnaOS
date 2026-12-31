@@ -3022,3 +3022,4 @@ BOOT GUIDE SCREENS: 1 first-user form (name, password, again). 2 "Your recovery 
 == MEMORY builder: accounting plan approved (94 what 6/7; WAIT_USAGE=2 32-byte struct; may change waitpid.rs). pathauth first-write-refused reading -> files builder. Sent (273). Next (274). ==
 == CLOUD (386) read (11615): llvmlibc 2f4a5a5147 checks write under home / NOT RUN with nobody; hello last line now 'hello: 0 FAIL, 0 NOT RUN'. Toolchain builder: --runtimes-only at that tip for boot folders. ==
 == CLOUD (387) read (11633): accounting shape taken (+ child's numbers are its OWN, not descendants: yes); QUESTION: what is THE temp folder of UnaOS -> facts asked of files builder; seat decides. ==
+== SEAT DECISION: temp folder = /var/tmp/<name> per principal (+anon), owner-private, emptied at boot, path by 117 START_TEMP; files builder after 140/142. pathauth first-write fault: code reads as said; leg + cure written, to boot. Sent (274). Next (275). ==
