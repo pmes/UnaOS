@@ -10,6 +10,7 @@
 //   more <folder>     as `legs`, for locks, times and handle flags; fatmore the same on a FAT
 //   keep <file>       lock the file alone, write "k" to its end, and wait for a key: the kernel test kills it there
 //   wait <file>       lock the file alone, waiting for it, and write "x" to its end; waits: the same shared, with "s"
+//   first <file>     make the file and write "first" to it; the status is the errno, 0 = made
 //   hold <folder>     open a file, remove it, say so, and wait for a key: the kernel test kills it there
 use una_abi::*;
 
@@ -666,6 +667,11 @@ pub extern "C" fn _start() -> ! {
         b"wait" => exit((locked(arg(2), FILE_LOCK_EXCLUSIVE, b"x") >= 0) as u64),
         b"waits" => exit((locked(arg(2), FILE_LOCK_SHARED, b"s") >= 0) as u64),
         b"append" => exit((records(arg(2), b'C') == REC as i64) as u64),
+        b"first" => {
+            let h = open(arg(2), FILE_O_WRITE | FILE_O_CREATE_NEW);
+            let n = if h < 0 { h } else { write(h, b"first", FILE_AT_POS) };
+            exit(if n == 5 { 0 } else { n.min(-1).unsigned_abs() })
+        }
         b"hold" => {
             path1(SYS_FOLDER_SET, arg(2));
             if !make(b"held", b"held") {

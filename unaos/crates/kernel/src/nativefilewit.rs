@@ -45,6 +45,7 @@ pub fn ensure() {
     if !DONE.swap(true, core::sync::atomic::Ordering::AcqRel) {
         crate::tests::register_root("nativefile", selftest);
         crate::tests::register_root("filesfat", fat_selftest);
+        crate::tests::register_root("firstwrite", first_selftest);
         crate::tests::register_root("filelock", lock_selftest);
         crate::tests::register_root("stdcheck", std_selftest);
         #[cfg(feature = "witness")]
@@ -190,6 +191,38 @@ fn verdict(legs: impl Iterator<Item = (&'static str, Option<bool>)>) -> (String,
         line.push_str(&alloc::format!("{}={} ", name, word));
     }
     (line, bad, missing)
+}
+
+/// `tests firstwrite`: with nobody signed in, the first write that anybody asks for in this boot is a program's, in the public
+/// scratch folder, which the kernel has not made yet. It must be let in there, and still not into the kernel's own folder above.
+fn first_selftest() {
+    let not_run = |why: &str| serial_println!(":: FIRSTWRITE: -> NOT RUN reason={} ::", why);
+    let mt = crate::shell::vfs_mount_table();
+    if !matches!(mt.volume_name("/"), Ok(v) if v == "native") {
+        return not_run("the root is not a UnaFS volume");
+    }
+    if crate::fs::pathauth::session_principal().is_some() {
+        return not_run("somebody is signed in");
+    }
+    if crate::fs::pathauth::stamp_asked() {
+        return not_run("not the first write of this boot: the kernel's folders are stamped already");
+    }
+    let bytes = match mt.stat(PATH).and_then(|st| mt.read(PATH, 0, st.size as usize)) {
+        Ok(b) if !b.is_empty() => b,
+        _ => return not_run("/apps/FILES.ELF could not be read"),
+    };
+    let new = !crate::fs::pathauth::stamp_asked() && mt.stat(pathauth_core::PUBLIC_SCRATCH).is_err();
+    let (mine, above) = (alloc::format!("{}/FIRSTWRT.TST", pathauth_core::PUBLIC_SCRATCH), "/var/FIRSTWRT.TST");
+    let run1 = |p: &str| run(&bytes, &["files", "first", p], crate::startinfo::StartInfo { env: b"\0".to_vec(), args: b"files\0".to_vec(), folder: Some("/".to_string()), program: Some(PATH.to_string()) });
+    let (a, b) = (run1(&mine), run1(above));
+    let there = file(&mt, &mine).is_some_and(|b| b == b"first");
+    let kept_out = mt.stat(above).is_err();
+    for p in [mine.as_str(), above] {
+        let _ = mt.unlink(p, crate::fs::vfs::KERNEL_PRINCIPAL);
+    }
+    let (Ok(a), Ok(b)) = (a, b) else { return not_run("the program did not end by itself") };
+    let ok = a == 0 && there && b == 13 && kept_out;
+    serial_println!(":: FIRSTWRITE: scratch_was_absent={} scratch=errno {} file={} var=errno {} kept_out={} -> {} ::", new as u8, a, there as u8, b, kept_out as u8, if ok { "PASS" } else { "FAIL" });
 }
 
 /// The program's legs that a FAT disk can be asked for (`FAT_LEGS` there).

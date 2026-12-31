@@ -271,6 +271,12 @@ pub const FAT_FIXTURES: &[&str] = &pathauth_core::FIXTURE_LEAVES;
 #[cfg(not(all(feature = "witness", feature = "tests-at-boot")))]
 pub const FAT_FIXTURES: &[&str] = &[];
 
+/// Did anybody ask yet, this boot, for the kernel's folders to be made and stamped?
+#[cfg(any(target_arch = "x86_64", feature = "aarch64_el0"))]
+pub fn stamp_asked() -> bool {
+    STAMP_STATE.load(core::sync::atomic::Ordering::Acquire) != 0
+}
+
 /// [`stamp_trees_once`]'s state: 0 not yet, 1 running, 2 done, 3 FAILED — latched for the boot (PATHAUTH3 rev1).
 static STAMP_STATE: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
 /// The latched failure's reason, an index into [`STAMP_WHY`].
