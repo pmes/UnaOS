@@ -754,7 +754,7 @@ pub fn ino_at(path: &str) -> u64 {
     let vol = mt.volume_id(path).ok().flatten().unwrap_or(0);
     #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
     if vol == crate::fs::vfs::NATIVE_VOL {
-        if let Some(id) = crate::fs::vfs::native_volume_abs(&mt, path).ok().and_then(|abs| crate::fs::vfs::native_obj_id(&abs)) {
+        if let Some(id) = crate::fs::vfs::native_volume_abs(&mt, path).ok().and_then(|abs| crate::fs::vfs::native_obj_id(&abs).ok().flatten()) {
             return ino_hash(&[vol, 0, id]);
         }
     }
@@ -775,10 +775,10 @@ pub fn current_path(pin: &Pin) -> Result<String, VfsError> {
         ObjKey::Native(id) => {
             gone_check(*id)?;
             let abs = crate::fs::vfs::native_volume_abs(&mt, &pin.path)?;
-            if crate::fs::vfs::native_obj_id(&abs) == Some(*id) {
+            if crate::fs::vfs::native_obj_id(&abs)? == Some(*id) {
                 return Ok(pin.path.clone());
             }
-            let now = crate::fs::vfs::native_obj_path(*id).ok_or(VfsError::NoSuchPath)?;
+            let now = crate::fs::vfs::native_obj_path(*id)?.ok_or(VfsError::NoSuchPath)?;
             // The mount prefix of the opening path, then the object's volume path.
             let prefix = pin.path.strip_suffix(abs.as_str()).unwrap_or("");
             Ok(if prefix.is_empty() { now } else if now == "/" { String::from(prefix) } else { alloc::format!("{}{}", prefix, now) })
