@@ -1,60 +1,49 @@
-//! UnaOS: std's own dlmalloc over `SYS_SBRK`. The heap is one piece that grows upward; dlmalloc
-//! joins each new piece to the last. No lock: this target has one thread, and std's `thread_local`
-//! relies on the same fact.
+//! UnaOS: std's own dlmalloc over the kernel's memory mappings, behind a lock.
 #![allow(static_mut_refs)]
-
-use unaos_abi::SYS_SBRK;
+use unaos_abi::{self as abi, ENOSYS, PAGE, PROT_READ, PROT_WRITE};
 
 use crate::alloc::Layout;
 use crate::ptr;
-use crate::sys::pal::call;
+use crate::sys::sync::Mutex;
 
-const PAGE: usize = 4096;
+static mut HEAP: dlmalloc::Dlmalloc<Maps> = dlmalloc::Dlmalloc::new_with_allocator(Maps);
+/// Not `std::sync::Mutex`, which counts panics in a thread-local.
+static LOCK: Mutex = Mutex::new();
 
-static mut HEAP: dlmalloc::Dlmalloc<Sbrk> = dlmalloc::Dlmalloc::new_with_allocator(Sbrk);
+struct Maps;
 
-struct Sbrk;
-
-fn sbrk(delta: i64) -> Option<usize> {
-    // SAFETY: no pointers; growing the break touches no memory the program already has.
-    let r = unsafe { call(SYS_SBRK, delta as u64, 0, 0, 0) };
-    (r >= 0).then_some(r as usize)
-}
-
-unsafe impl dlmalloc::Allocator for Sbrk {
+unsafe impl dlmalloc::Allocator for Maps {
     fn alloc(&self, size: usize) -> (*mut u8, usize, u32) {
-        const NONE: (*mut u8, usize, u32) = (ptr::null_mut(), 0, 0);
-        let Some(brk) = sbrk(0) else { return NONE };
-        // The break starts on a page; this keeps it on one if anything else ever moves it.
-        let pad = brk.wrapping_neg() % PAGE;
-        let Some(size) = size.checked_next_multiple_of(PAGE) else { return NONE };
-        let Some(grow) = size.checked_add(pad).and_then(|g| i64::try_from(g).ok()) else {
-            return NONE;
+        let r = match abi::map(size, PROT_READ | PROT_WRITE) {
+            // A kernel that cannot map has the old heap. `size` is whole pages, so it stays aligned.
+            ENOSYS => abi::grow_heap(size),
+            r => r,
         };
-        match sbrk(grow) {
-            Some(old) => ((old + pad) as *mut u8, size, 0),
-            None => NONE,
+        if r < 0 {
+            return (ptr::null_mut(), 0, 0);
         }
+        (ptr::with_exposed_provenance_mut(r as usize), size, 0)
     }
 
     fn remap(&self, _ptr: *mut u8, _old: usize, _new: usize, _can_move: bool) -> *mut u8 {
         ptr::null_mut()
     }
 
-    fn free_part(&self, _ptr: *mut u8, _old: usize, _new: usize) -> bool {
-        false
+    fn free_part(&self, ptr: *mut u8, old: usize, new: usize) -> bool {
+        self.free(ptr.wrapping_add(new), old - new)
     }
 
-    fn free(&self, _ptr: *mut u8, _size: usize) -> bool {
-        false
+    fn free(&self, ptr: *mut u8, size: usize) -> bool {
+        // SAFETY: dlmalloc gives back only what it had from `alloc` and no longer uses.
+        unsafe { abi::unmap(ptr.addr(), size) == 0 }
     }
 
     fn can_release_part(&self, _flags: u32) -> bool {
-        false
+        true
     }
 
     fn allocates_zeros(&self) -> bool {
-        true // SYS_SBRK maps zeroed pages, and this heap never gives one back
+        true
     }
 
     fn page_size(&self) -> usize {
@@ -62,26 +51,44 @@ unsafe impl dlmalloc::Allocator for Sbrk {
     }
 }
 
+struct Locked;
+
+fn lock() -> Locked {
+    LOCK.lock();
+    Locked
+}
+
+impl Drop for Locked {
+    fn drop(&mut self) {
+        // SAFETY: `lock` locked it.
+        unsafe { LOCK.unlock() }
+    }
+}
+
 #[inline]
 pub unsafe fn alloc(layout: Layout) -> *mut u8 {
-    // SAFETY: one thread, so the heap is never entered twice; the rest is the caller's contract.
+    let _lock = lock();
+    // SAFETY: the lock gives us the heap alone; the rest is the caller's contract.
     unsafe { HEAP.malloc(layout.size(), layout.align()) }
 }
 
 #[inline]
 pub unsafe fn alloc_zeroed(layout: Layout) -> *mut u8 {
+    let _lock = lock();
     // SAFETY: as in `alloc`.
     unsafe { HEAP.calloc(layout.size(), layout.align()) }
 }
 
 #[inline]
 pub unsafe fn dealloc(ptr: *mut u8, layout: Layout) {
+    let _lock = lock();
     // SAFETY: as in `alloc`.
     unsafe { HEAP.free(ptr, layout.size(), layout.align()) }
 }
 
 #[inline]
 pub unsafe fn realloc(ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+    let _lock = lock();
     // SAFETY: as in `alloc`.
     unsafe { HEAP.realloc(ptr, layout.size(), layout.align(), new_size) }
 }

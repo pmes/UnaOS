@@ -1,124 +1,23 @@
-//! UnaOS files, over the kernel's whole-path calls (`SYS_STAT`, `SYS_PATH_READ`, `SYS_PATH_WRITE`).
-//!
-//! There is no open-file handle behind a `File`: it is a path, a position and what it was opened
-//! for. A file renamed or replaced while open is found by its name again. What the kernel cannot do
-//! is answered "unsupported" here: making a folder by itself or removing one, cutting a file to a
-//! length other than zero, links, locks, permissions, setting times, and a flush to the disk that
-//! can be waited for. A rename onto a file that exists is `AlreadyExists`.
-use unaos_abi::*;
+//! UnaOS files. A `File` is a kernel handle. What the kernel cannot do is answered "unsupported"
+//! here: links, locks, permissions, and setting times.
+use unaos_abi::{self as abi, *};
 
-use crate::ffi::OsString;
+use crate::ffi::{OsStr, OsString};
 use crate::fmt;
 use crate::fs::TryLockError;
 use crate::io::{self, BorrowedCursor, IoSlice, IoSliceMut, SeekFrom};
 use crate::path::{Path, PathBuf};
 use crate::sync::Arc;
-use crate::sync::atomic::Ordering::Relaxed;
-use crate::sync::atomic::{Atomic, AtomicU64};
-pub use crate::sys::fs::common::{Dir, ExtraHomeDirs, ExtraMediaDirs, copy, exists};
+pub use crate::sys::fs::common::{
+    Dir, ExtraHomeDirs, ExtraMediaDirs, copy, exists, remove_dir_all,
+};
+use crate::sys::pal::handle::Handle;
 use crate::sys::pal::path::{Abs, absolute};
-use crate::sys::pal::{call, cvt, os_err, retry_busy, unsupported, unsupported_err};
+use crate::sys::pal::{cvt, os_err, retry_busy, unsupported, unsupported_err};
 use crate::sys::time::SystemTime;
 
-fn request(path: &str, flags: u16, offset: u64, data: &[u8]) -> Vec<u8> {
-    let mut q = Vec::with_capacity(PATH_IO_HDR_LEN + path.len() + data.len());
-    q.extend_from_slice(&(path.len() as u16).to_le_bytes());
-    q.extend_from_slice(&flags.to_le_bytes());
-    q.extend_from_slice(&0u32.to_le_bytes());
-    q.extend_from_slice(&offset.to_le_bytes());
-    q.extend_from_slice(path.as_bytes());
-    q.extend_from_slice(data);
-    q
-}
-
-fn read_call(path: &str, flags: u16, offset: u64, out: &mut [u8]) -> io::Result<usize> {
-    let q = request(path, flags, offset, &[]);
-    let cap = out.len().min(PATH_IO_MAX);
-    // SAFETY: `q` is readable and `out` writable for the lengths given.
-    let r = retry_busy(|| unsafe {
-        call(SYS_PATH_READ, q.as_ptr() as u64, q.len() as u64, out.as_mut_ptr() as u64, cap as u64)
-    });
-    cvt(r).map(|n| n as usize)
-}
-
-/// One write request. The answer is the raw one: `File::write` looks at the errno.
-fn write_call(path: &str, flags: u16, offset: u64, data: &[u8]) -> i64 {
-    let q = request(path, flags, offset, data);
-    // SAFETY: `q` is readable for its length.
-    let once = || unsafe { call(SYS_PATH_WRITE, q.as_ptr() as u64, q.len() as u64, 0, 0) };
-    // A rename or unlink that landed but answered "busy" must not be asked twice.
-    if flags & (PATH_W_RENAME | PATH_W_UNLINK) != 0 { once() } else { retry_busy(once) }
-}
-
-fn stat_call(path: &str) -> io::Result<FileAttr> {
-    let mut s = UserStat::default();
-    // SAFETY: `path` is readable for its length and `s` is a writable UserStat.
-    cvt(retry_busy(|| unsafe {
-        call(SYS_STAT, path.as_ptr() as u64, path.len() as u64, (&raw mut s) as u64, 0)
-    }))?;
-    Ok(FileAttr {
-        size: s.size,
-        kind: FileType { dir: s.kind == 1 },
-        modified: (s.flags & STAT_HAS_MTIME != 0).then(|| SystemTime::from_unix(s.mtime)),
-    })
-}
-
-fn stat_abs(abs: &Abs) -> io::Result<FileAttr> {
-    let a = stat_call(&abs.path)?;
-    if abs.folder && !a.kind.dir { Err(os_err(ENOTDIR)) } else { Ok(a) }
-}
-
-/// Make the empty file `path`, or `AlreadyExists`, in one step. The kernel's only call that creates
-/// also empties a file that is there, so the new file gets a random name beside `path` and is
-/// renamed to it, which the kernel refuses when `path` exists. Volumes without rename (FAT) answer
-/// `Unsupported`.
-fn create_absent(path: &str) -> io::Result<()> {
-    if exists(Path::new(path))? {
-        return Err(os_err(EEXIST));
-    }
-    let mut r = [0u8; 8];
-    crate::sys::random::fill_bytes(&mut r);
-    let folder = &path[..path.rfind('/').map_or(0, |i| i + 1)];
-    let temp = format!("{folder}.new-{:016x}", u64::from_ne_bytes(r));
-    if temp.len() > PATH_IO_PATH_MAX {
-        return Err(io::const_error!(
-            io::ErrorKind::InvalidFilename,
-            "the folder's path leaves no room to create a file safely",
-        ));
-    }
-    cvt(write_call(&temp, PATH_W_TRUNC, 0, &[]))?;
-    match cvt(write_call(&temp, PATH_W_RENAME, 0, path.as_bytes())) {
-        Ok(_) => Ok(()),
-        Err(e) => {
-            write_call(&temp, PATH_W_UNLINK, 0, &[]);
-            Err(e)
-        }
-    }
-}
-
-/// Zeros from `from` up to `to`, as a file grown past its end reads.
-fn fill_zeros(path: &str, mut from: u64, to: u64) -> io::Result<()> {
-    let zeros = vec![0u8; (to - from).min(PATH_IO_MAX as u64) as usize];
-    while from < to {
-        let n = (to - from).min(zeros.len() as u64) as usize;
-        match cvt(write_call(path, 0, from, &zeros[..n]))? {
-            0 => return Err(io::Error::WRITE_ALL_EOF),
-            w => from += w,
-        }
-    }
-    Ok(())
-}
-
-pub struct File(Arc<Open>);
-
-/// Shared by a `File` and its `try_clone`s, which share one position.
-struct Open {
-    path: String,
-    pos: Atomic<u64>,
-    read: bool,
-    write: bool,
-    append: bool,
-}
+#[derive(Debug)]
+pub struct File(Handle);
 
 #[derive(Clone)]
 pub struct FileAttr {
@@ -128,13 +27,17 @@ pub struct FileAttr {
 }
 
 pub struct ReadDir {
-    root: PathBuf,
-    names: crate::vec::IntoIter<String>,
+    root: Arc<PathBuf>,
+    /// `None` after the end or an error.
+    folder: Option<Handle>,
+    /// Whole records of the kernel's, and how far they are read.
+    records: Vec<u8>,
+    at: usize,
 }
 
 pub struct DirEntry {
-    root: PathBuf,
-    name: String,
+    root: Arc<PathBuf>,
+    name: OsString,
     kind: FileType,
 }
 
@@ -159,12 +62,26 @@ pub struct FilePermissions {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub struct FileType {
-    dir: bool,
-}
+pub struct FileType(u32);
 
 #[derive(Debug)]
 pub struct DirBuilder {}
+
+impl From<UserStat> for FileAttr {
+    fn from(s: UserStat) -> FileAttr {
+        FileAttr {
+            size: s.size,
+            kind: FileType(s.kind),
+            modified: (s.flags & STAT_HAS_MTIME != 0).then(|| SystemTime::from_unix(s.mtime)),
+        }
+    }
+}
+
+fn stat_abs(abs: &Abs) -> io::Result<FileAttr> {
+    let mut s = UserStat::default();
+    cvt(retry_busy(|| abi::path_stat(&abs.path, &mut s)))?;
+    if abs.folder && s.kind != KIND_FOLDER { Err(os_err(ENOTDIR)) } else { Ok(s.into()) }
+}
 
 impl FileAttr {
     pub fn size(&self) -> u64 {
@@ -212,11 +129,11 @@ impl FileTimes {
 
 impl FileType {
     pub fn is_dir(&self) -> bool {
-        self.dir
+        self.0 == KIND_FOLDER
     }
 
     pub fn is_file(&self) -> bool {
-        !self.dir
+        self.0 == KIND_FILE
     }
 
     pub fn is_symlink(&self) -> bool {
@@ -232,7 +149,7 @@ impl ReadDir {
 
 impl fmt::Debug for ReadDir {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        fmt::Debug::fmt(&self.root, f)
+        fmt::Debug::fmt(&*self.root, f)
     }
 }
 
@@ -240,13 +157,40 @@ impl Iterator for ReadDir {
     type Item = io::Result<DirEntry>;
 
     fn next(&mut self) -> Option<io::Result<DirEntry>> {
-        let mut name = self.names.next()?;
-        let dir = name.ends_with('/');
-        if dir {
-            name.pop();
+        if self.at == self.records.len() {
+            let folder = self.folder.as_ref()?;
+            self.records.resize(8 * 1024, 0);
+            self.at = 0;
+            let n = cvt(retry_busy(|| abi::list(folder.raw(), &mut self.records)));
+            self.records.truncate(*n.as_ref().unwrap_or(&0) as usize);
+            if self.records.is_empty() {
+                self.folder = None;
+                return n.err().map(Err);
+            }
         }
-        Some(Ok(DirEntry { root: self.root.clone(), name, kind: FileType { dir } }))
+        let Some((entry, name)) = record(&self.records[self.at..]) else {
+            self.folder = None;
+            self.at = self.records.len();
+            return Some(Err(io::const_error!(
+                io::ErrorKind::InvalidData,
+                "the kernel's list of the folder was not understood",
+            )));
+        };
+        self.at += entry.size as usize;
+        // SAFETY: on this target an OsStr is any bytes.
+        let name = unsafe { OsStr::from_encoded_bytes_unchecked(name) }.to_owned();
+        Some(Ok(DirEntry { root: Arc::clone(&self.root), name, kind: FileType(entry.kind) }))
     }
+}
+
+/// The first of the kernel's records in `b`, and its name.
+fn record(b: &[u8]) -> Option<(ListEntry, &[u8])> {
+    const HEADER: usize = size_of::<ListEntry>();
+    let header = b.first_chunk::<HEADER>()?;
+    // SAFETY: a ListEntry is plain numbers without padding.
+    let entry = unsafe { header.as_ptr().cast::<ListEntry>().read_unaligned() };
+    let name = b.get(..entry.size as usize)?.get(HEADER..)?.get(..entry.name_len as usize)?;
+    Some((entry, name))
 }
 
 impl DirEntry {
@@ -255,7 +199,7 @@ impl DirEntry {
     }
 
     pub fn file_name(&self) -> OsString {
-        OsString::from(&self.name)
+        self.name.clone()
     }
 
     pub fn metadata(&self) -> io::Result<FileAttr> {
@@ -298,84 +242,64 @@ impl OpenOptions {
         self.create_new = create_new;
     }
 
-    /// The combinations std documents as errors.
-    fn check(&self) -> io::Result<()> {
+    fn flags(&self) -> io::Result<u64> {
         let writing = self.write || self.append;
         let making = self.truncate || self.create || self.create_new;
+        // The combinations std documents as errors.
         if !(self.read || writing)
             || (making && !writing)
             || (self.append && self.truncate && !self.create_new)
         {
             return Err(os_err(EINVAL));
         }
-        Ok(())
+        let mut flags = 0;
+        for (asked, flag) in [
+            (self.read, OPEN_READ),
+            (writing, OPEN_WRITE),
+            (self.append, OPEN_APPEND),
+            (self.create_new, OPEN_CREATE_NEW),
+            (self.create && !self.create_new, OPEN_CREATE),
+            (self.truncate && !self.create_new, OPEN_TRUNCATE),
+        ] {
+            if asked {
+                flags |= flag;
+            }
+        }
+        Ok(flags)
     }
 }
 
 impl File {
     pub fn open(path: &Path, opts: &OpenOptions) -> io::Result<File> {
-        opts.check()?;
+        let flags = opts.flags()?;
         let abs = absolute(path)?;
-        let writing = opts.write || opts.append;
-        if writing && abs.folder {
+        if abs.folder && flags != OPEN_READ {
             return Err(os_err(EISDIR));
         }
-        let path = &*abs.path;
-        let mut fresh = false;
-        if opts.create_new {
-            create_absent(path)?;
-            fresh = true;
-        } else if opts.create && opts.truncate {
-            // The kernel's one call for exactly this, on every volume.
-            cvt(write_call(path, PATH_W_TRUNC, 0, &[]))?;
-            fresh = true;
-        } else {
-            match stat_abs(&abs) {
-                Ok(_) => {}
-                Err(e) if e.kind() == io::ErrorKind::NotFound && opts.create => {
-                    match create_absent(path) {
-                        Ok(()) => fresh = true,
-                        // Another program made it since the question: it is an existing file now.
-                        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
-                        Err(e) => return Err(e),
-                    }
-                }
-                Err(e) => return Err(e),
-            }
+        let once = || abi::open(&abs.path, flags);
+        // Asked twice, a file made the first time would be "already there".
+        let r = if opts.create_new { once() } else { retry_busy(once) };
+        let file = File(Handle::from_answer(r)?);
+        if abs.folder && !file.file_attr()?.kind.is_dir() {
+            return Err(os_err(ENOTDIR));
         }
-        // Ask for each right now, so a refusal is `open`'s and not the first read's or write's.
-        if writing && !fresh {
-            let flags = if opts.truncate { PATH_W_TRUNC } else { 0 };
-            cvt(write_call(path, flags, 0, &[]))?;
-        }
-        if opts.read {
-            match read_call(path, 0, 0, &mut [0u8; 1]) {
-                Ok(_) => {}
-                // A folder may be opened for reading, as elsewhere; its bytes may not be read.
-                Err(e) if e.kind() == io::ErrorKind::IsADirectory && !writing => {}
-                Err(e) => return Err(e),
-            }
-        }
-        Ok(File(Arc::new(Open {
-            path: abs.path,
-            pos: AtomicU64::new(0),
-            read: opts.read,
-            write: writing,
-            append: opts.append,
-        })))
+        Ok(file)
+    }
+
+    pub fn handle(&self) -> &Handle {
+        &self.0
     }
 
     pub fn file_attr(&self) -> io::Result<FileAttr> {
-        stat_call(&self.0.path)
+        self.0.stat().map(Into::into)
     }
 
-    /// The kernel has no call that says "it is on the disk now", so this cannot promise it.
     pub fn fsync(&self) -> io::Result<()> {
-        unsupported()
+        cvt(retry_busy(|| abi::sync(self.0.raw()))).map(drop)
     }
 
     pub fn datasync(&self) -> io::Result<()> {
-        unsupported()
+        self.fsync()
     }
 
     pub fn lock(&self) -> io::Result<()> {
@@ -398,78 +322,36 @@ impl File {
         unsupported()
     }
 
-    /// To nothing, or longer. The kernel cannot cut a file in the middle.
     pub fn truncate(&self, size: u64) -> io::Result<()> {
-        if !self.0.write {
-            return Err(os_err(EINVAL));
-        }
-        let now = stat_call(&self.0.path)?.size;
-        match size {
-            s if s == now => Ok(()),
-            0 => cvt(write_call(&self.0.path, PATH_W_TRUNC, 0, &[])).map(drop),
-            s if s > now => fill_zeros(&self.0.path, now, s),
-            _ => unsupported(),
-        }
+        cvt(retry_busy(|| abi::set_len(self.0.raw(), size))).map(drop)
     }
 
     pub fn read(&self, buf: &mut [u8]) -> io::Result<usize> {
-        if !self.0.read {
-            return Err(os_err(EBADF));
-        }
-        if buf.is_empty() {
-            return Ok(0);
-        }
-        let pos = self.0.pos.load(Relaxed);
-        let n = read_call(&self.0.path, 0, pos, buf)?;
-        self.0.pos.store(pos + n as u64, Relaxed);
-        Ok(n)
+        self.0.read(buf)
     }
 
     pub fn read_vectored(&self, bufs: &mut [IoSliceMut<'_>]) -> io::Result<usize> {
-        io::default_read_vectored(|b| self.read(b), bufs)
+        self.0.read_vectored(bufs)
     }
 
     pub fn is_read_vectored(&self) -> bool {
-        false
+        self.0.is_read_vectored()
     }
 
     pub fn read_buf(&self, cursor: BorrowedCursor<'_, u8>) -> io::Result<()> {
-        io::default_read_buf(|b| self.read(b), cursor)
+        self.0.read_buf(cursor)
     }
 
-    /// Appending asks for the size and then writes there: two calls, so two programs appending to
-    /// one file at the same moment can write over each other.
     pub fn write(&self, buf: &[u8]) -> io::Result<usize> {
-        let f = &*self.0;
-        if !f.write {
-            return Err(os_err(EBADF));
-        }
-        if buf.is_empty() {
-            return Ok(0);
-        }
-        let pos = if f.append { stat_call(&f.path)?.size } else { f.pos.load(Relaxed) };
-        let part = &buf[..buf.len().min(PATH_IO_MAX)];
-        let mut r = write_call(&f.path, 0, pos, part);
-        if r == EINVAL {
-            // The kernel refuses a write that starts past the end; std's rule is that the gap reads
-            // as zeros.
-            let size = stat_call(&f.path)?.size;
-            if size < pos {
-                fill_zeros(&f.path, size, pos)?;
-                r = write_call(&f.path, 0, pos, part);
-            }
-        }
-        let n = cvt(r)?;
-        f.pos.store(pos + n, Relaxed);
-        Ok(n as usize)
+        self.0.write(buf)
     }
 
     pub fn write_vectored(&self, bufs: &[IoSlice<'_>]) -> io::Result<usize> {
-        io::default_write_vectored(|b| self.write(b), bufs)
+        self.0.write_vectored(bufs)
     }
 
     pub fn is_write_vectored(&self) -> bool {
-        false
+        self.0.is_write_vectored()
     }
 
     /// Nothing is held back in the program.
@@ -478,14 +360,12 @@ impl File {
     }
 
     pub fn seek(&self, to: SeekFrom) -> io::Result<u64> {
-        let pos = match to {
-            SeekFrom::Start(n) => Some(n),
-            SeekFrom::Current(d) => self.0.pos.load(Relaxed).checked_add_signed(d),
-            SeekFrom::End(d) => stat_call(&self.0.path)?.size.checked_add_signed(d),
+        let (offset, from) = match to {
+            SeekFrom::Start(n) => (i64::try_from(n).map_err(|_| os_err(EINVAL))?, SEEK_START),
+            SeekFrom::Current(d) => (d, SEEK_CURRENT),
+            SeekFrom::End(d) => (d, SEEK_END),
         };
-        let pos = pos.ok_or(os_err(EINVAL))?;
-        self.0.pos.store(pos, Relaxed);
-        Ok(pos)
+        cvt(abi::seek(self.0.raw(), offset, from))
     }
 
     pub fn size(&self) -> Option<io::Result<u64>> {
@@ -493,11 +373,11 @@ impl File {
     }
 
     pub fn tell(&self) -> io::Result<u64> {
-        Ok(self.0.pos.load(Relaxed))
+        self.seek(SeekFrom::Current(0))
     }
 
     pub fn duplicate(&self) -> io::Result<File> {
-        Ok(File(Arc::clone(&self.0)))
+        self.0.try_clone().map(File)
     }
 
     pub fn set_permissions(&self, perm: FilePermissions) -> io::Result<()> {
@@ -509,78 +389,27 @@ impl File {
     }
 }
 
-impl fmt::Debug for File {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("File")
-            .field("path", &self.0.path)
-            .field("read", &self.0.read)
-            .field("write", &self.0.write)
-            .finish()
-    }
-}
-
 impl DirBuilder {
     pub fn new() -> DirBuilder {
         DirBuilder {}
     }
 
-    pub fn mkdir(&self, _p: &Path) -> io::Result<()> {
-        unsupported()
+    pub fn mkdir(&self, p: &Path) -> io::Result<()> {
+        cvt(abi::make_folder(&absolute(p)?.path)).map(drop)
     }
-}
-
-/// A folder's names as the kernel writes them. One call gives at most `PATH_IO_MAX` bytes, and the
-/// kernel makes the listing afresh for each call, so a folder that changes between two calls would
-/// give a listing it never had. A listing of more than one call is therefore read until two
-/// readings in a row agree.
-fn listing(path: &str) -> io::Result<Vec<u8>> {
-    let mut part = vec![0u8; PATH_IO_MAX];
-    let mut last = None;
-    for _ in 0..8 {
-        let mut all = Vec::new();
-        let mut calls = 0;
-        // An answer shorter than was asked for is the listing's end.
-        loop {
-            let n = read_call(path, PATH_R_LIST, all.len() as u64, &mut part)?;
-            all.extend_from_slice(&part[..n]);
-            calls += 1;
-            if n < part.len() {
-                break;
-            }
-        }
-        if calls == 1 || last.as_ref() == Some(&all) {
-            return Ok(all);
-        }
-        last = Some(all);
-    }
-    Err(io::const_error!(
-        io::ErrorKind::ResourceBusy,
-        "the folder kept changing while it was being listed",
-    ))
 }
 
 pub fn readdir(p: &Path) -> io::Result<ReadDir> {
     let abs = absolute(p)?;
-    if !stat_abs(&abs)?.kind.dir {
+    if !stat_abs(&abs)?.kind.is_dir() {
         return Err(os_err(ENOTDIR));
     }
-    let all = listing(&abs.path)?;
-    let all = String::from_utf8(all).map_err(|_| {
-        io::const_error!(io::ErrorKind::InvalidData, "the folder's listing is not UTF-8")
-    })?;
-    let names: Vec<String> = all.split_terminator('\n').map(String::from).collect();
-    // A name with a line break in it, made by another program, comes as several. The kernel does
-    // not say so; these are the cases that can be told.
-    let mut seen = crate::collections::BTreeSet::new();
-    if !names.iter().all(|n| !n.is_empty() && n != "/" && seen.insert(n.trim_end_matches('/'))) {
-        return Err(io::const_error!(
-            io::ErrorKind::InvalidData,
-            "the folder holds a name with a line break, which UnaOS cannot list",
-        ));
-    }
-    drop(seen);
-    Ok(ReadDir { root: p.to_owned(), names: names.into_iter() })
+    let folder = Handle::from_answer(retry_busy(|| abi::open(&abs.path, OPEN_READ)))?;
+    let root = Arc::new(p.to_owned());
+    Ok(ReadDir { root, folder: Some(folder), records: Vec::new(), at: 0 })
 }
+
+// What follows may land and still answer "busy", so it is asked once.
 
 pub fn unlink(p: &Path) -> io::Result<()> {
     let abs = absolute(p)?;
@@ -588,24 +417,23 @@ pub fn unlink(p: &Path) -> io::Result<()> {
         stat_abs(&abs)?;
         return Err(os_err(EISDIR));
     }
-    cvt(write_call(&abs.path, PATH_W_UNLINK, 0, &[])).map(drop)
+    cvt(abi::remove(&abs.path)).map(drop)
 }
 
-/// The kernel's rename never replaces, so where std would, this answers `AlreadyExists` and changes
-/// nothing.
 pub fn rename(old: &Path, new: &Path) -> io::Result<()> {
-    if absolute(old)?.path == absolute(new)?.path {
-        return stat(old).map(drop); // std: a file renamed to itself is a success that does nothing
-    }
-    rename_noreplace(old, new)
-}
-
-pub fn rename_noreplace(old: &Path, new: &Path) -> io::Result<()> {
     let (old, new) = (absolute(old)?, absolute(new)?);
-    if (old.folder || new.folder) && !stat_call(&old.path)?.kind.dir {
+    if (old.folder || new.folder) && !stat_abs(&old)?.kind.is_dir() {
         return Err(os_err(ENOTDIR));
     }
-    cvt(write_call(&old.path, PATH_W_RENAME, 0, new.path.as_bytes())).map(drop)
+    cvt(abi::rename(&old.path, &new.path)).map(drop)
+}
+
+pub fn rename_noreplace(_old: &Path, _new: &Path) -> io::Result<()> {
+    unsupported()
+}
+
+pub fn rmdir(p: &Path) -> io::Result<()> {
+    cvt(abi::remove_folder(&absolute(p)?.path)).map(drop)
 }
 
 pub fn set_perm(p: &Path, perm: FilePermissions) -> io::Result<()> {
@@ -622,15 +450,6 @@ pub fn set_times(_p: &Path, _times: FileTimes) -> io::Result<()> {
 }
 
 pub fn set_times_nofollow(_p: &Path, _times: FileTimes) -> io::Result<()> {
-    unsupported()
-}
-
-pub fn rmdir(_p: &Path) -> io::Result<()> {
-    unsupported()
-}
-
-/// Refused whole: the files could be removed but the folders could not.
-pub fn remove_dir_all(_p: &Path) -> io::Result<()> {
     unsupported()
 }
 

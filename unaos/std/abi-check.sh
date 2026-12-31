@@ -7,22 +7,30 @@
 #
 #   unaos/std/abi-check.sh <una-abi lib.rs> <empty work dir>
 #
-# SYS_WAIT_PID and its names may be missing from una-abi (the kernel half is being built): said, not hidden. Any other
-# missing name fails.
+# The names in `pending` may be missing from una-abi (their kernel half is being built): said, not hidden. Any other
+# missing name fails. A name is compared as soon as una-abi has it; take it off the list then.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 [ "$#" -eq 2 ] || { echo "usage: $0 <una-abi lib.rs> <empty work dir>" >&2; exit 2; }
 una="$1" w="$2" ours="$here/library/unaos-abi/src/lib.rs"
-pending=" SYS_WAIT_PID WAIT_NOHANG WAIT_EXITED WAIT_KILLED WAIT_FAULTED WaitStatus "
+pending=" SYS_WAIT_PID WAIT_NOHANG WAIT_EXITED WAIT_KILLED WAIT_FAULTED WaitStatus
+ SYS_SPAWN_REQ SpawnReq HANDLE_NULL SYS_PIPE SYS_POLL PollItem POLL_READ SYS_START_INFO START_ENV START_EXE
+ SYS_THREAD_PTR THREAD_PTR_SET SYS_THREAD_START ThreadStart SYS_FUTEX_WAIT_FOR SYS_THREAD_DETACH SYS_QUERY_NUM
+ NUM_CPUS NUM_CLOCK NUM_PID SYS_MAP SYS_UNMAP SYS_PROTECT PAGE PROT_NONE PROT_READ PROT_WRITE NO_TIMEOUT
+ SYS_FILE_OPEN SYS_FILE_READ SYS_FILE_WRITE SYS_FILE_SEEK SYS_FILE_STAT SYS_PATH_STAT SYS_FILE_SET_LEN SYS_FILE_SYNC
+ SYS_FILE_CLOSE SYS_FILE_DUP SYS_FOLDER_LIST ListEntry SYS_FOLDER_MAKE SYS_FOLDER_REMOVE SYS_PATH_RENAME
+ SYS_PATH_REMOVE SYS_CWD_GET SYS_CWD_SET OPEN_READ OPEN_WRITE OPEN_APPEND OPEN_CREATE OPEN_CREATE_NEW OPEN_TRUNCATE
+ AT_POSITION SEEK_START SEEK_CURRENT SEEK_END KIND_FILE KIND_FOLDER KIND_CONSOLE
+ EXDEV EMFILE ESPIPE ENAMETOOLONG ENOTEMPTY ETIMEDOUT "
 {
     echo '#![allow(clippy::all)]'
     # Constants: same type (the array) and same value.
-    awk -v pending="$pending" '
+    awk -v pending="${pending//$'\n'/}" '
         NR == FNR { if ($1 == "pub" && ($2 == "const" || $2 == "struct")) { n = $3; sub(/[:<].*/, "", n); has[n] = 1 } next }
         $1 == "pub" && ($2 == "const" || $2 == "struct") {
             n = $3; sub(/[:<].*/, "", n)
             if (!has[n]) {
-                if (index(pending, " " n " ")) { print "abi-check: una-abi does not have " n " yet" > "/dev/stderr"; next }
+                if (index(pending, " " n " ")) { late = late " " n; next }
                 print "abi-check: una-abi has no " n > "/dev/stderr"; bad = 1; next
             }
             if ($2 == "const") printf "const _: () = { let a = [ours::%s, una::%s]; assert!(a[0] == a[1], \"%s\") };\n", n, n, n
@@ -35,7 +43,7 @@ pending=" SYS_WAIT_PID WAIT_NOHANG WAIT_EXITED WAIT_KILLED WAIT_FAULTED WaitStat
         s && /^}/ {
             printf "const _: () = assert!(size_of::<ours::%s>() == size_of::<una::%s>(), \"%s\");\n", s, s, s; s = ""
         }
-        END { exit bad }' "$una" "$ours"
+        END { if (late) print "abi-check: una-abi does not have these yet:" late > "/dev/stderr"; exit bad }' "$una" "$ours"
 } > "$w/check.rs"
 cd "$here"
 rustc --edition 2021 --crate-type rlib --crate-name una --cap-lints allow --emit metadata -o "$w/libuna.rmeta" "$una"
