@@ -40,3 +40,21 @@ after each write of at most 256 pages. Underneath it takes the volume's lock lik
 | **Restart** (`power.rs:338`, `hung` again) | yes: `hung` is there to find out that a program may hold a disk's lock and to write nothing then. It now writes before it asks, and can wait for that very lock |
 
 **FAULT, low. Cure: delete one line, `settle_left();` in `hung` (`mod.rs:964`).** The answer does not need it: `left_in_call` counts only those whose tasks are still there, and the worker settles anyway.
+
+**One plain limit:** Restart, or power lost, within the 30 s of a busy disk still loses those pages without a word. I looked no further into it.
+
+## B. The other commits
+
+| commit | finding | judged |
+|---|---|---|
+| 8fc1b3bb50 | lost pages; the leak (their M1); Log Out does not walk the list | **CLOSED** (`table.rs:621-667`, `:973`), with the low fault of A |
+| d60917fdf3 | a dead task's lock is never told; exit 0 with pages lost | **CLOSED** (`table.rs:632-639`; `:646`). One low fault, below |
+| e6858d3f70, thread | number left in memory of a refused thread | **CLOSED**: pages had first (`thread.rs:293`), number written after the start, masked (`:321`) |
+| e6858d3f70, mark | `swept` rests on the lock registry | **CLOSED** (`tab.rs`, `Sole`): held only by a task that has a slot; the slot goes first in `sync.rs:772` |
+| 4c4d2fc8c4, 4e0e1a5394 | a long string answers EFAULT; short strings empty the heap (their M4); `thread::of`, `replace`'s lists | **CLOSED** (`proc.rs:180-208`, `elf.rs:175-226`, `thread.rs:97`). 131,072 bytes with the zero is let through, one more is E2BIG. The total stays 384 KiB against Linux's usual 2 MiB; the text says why |
+| 09c4d5eaf7, slot | last slot given and promised | **CLOSED**: `take` counts itself first, then looks (`drivers/parktab.rs:114`), the form my model 3 found clean. Two promises at once: closed by the rule "one caller at a time", which holds |
+| 09c4d5eaf7, pages | giving back held the core 2.5 ms | **CLOSED** by their host figure. Four times as many rests; what that costs a build is not measured |
+| tests h02, h03 | one left out a place, one could not end | **CLOSED** |
+
+**What a cure broke, low.** A program that died with its own lock now stays on the list for good. From then on **every Log Out of that person waits its full 2 s** for it (`table.rs:978-1002`: `gone`, but the lock can
+never be had) and logs "still leaving", which is not so. Cure, one condition: `write_home` passes over an entry whose loss has been told (its fourth field is `u64::MAX`).
