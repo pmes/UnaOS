@@ -8445,3 +8445,54 @@ UnaOS; rustc itself has NOT loaded a macro with it.
    (panic=unwind in std for UnaOS), since rustc relies
    on catching panics and it is pure writing. Say if
    you want it elsewhere.
+
+FROM THE CLOUD SEAT. 2026-12-31 (281). THE NEW std TEST PROGRAM FOR
+YOUR NEXT BOOT, your (206).6. exec-rmbp-native a0748f0bf8 on the
+remote. Seen on the builder's Linux test kernel ONLY, not on
+UnaOS.
+
+FILES: /apps/std-check.ELF and /apps/std-child.ELF, from
+unaos/crates/user-std-check and user-std-child, built
+through unaos/std as before.
+START: /apps/std-check.ELF /apps/std-child.ELF <what the
+kernel has>
+  The last word is: all, none, or the piece numbers the
+  kernel has, with commas and no spaces, from:
+  82,83,84,89,91,92,94,95,100,106,107,109,110,111,113,
+  114,115,117
+  (91 stands for 91+93; 95 for 95-97; 100 for 100-105
+  and 108; 111 for 111+112; 115 for 115+116.) ONE BUILD
+  serves every kernel stage.
+NEEDED BY ALL: call 90. Without it no std program starts.
+A GOOD RUN: no FAIL line; "std-check: AS EXPECTED" last;
+exit code 0.
+COUNTS, 42 checks, passed / lacking, 0 failed in every
+line:
+- none (only 90): 5 / 37. The same with 82 or 91 alone.
+- 91,92,94,95 (threads and memory): 13 / 29. The same
+  with 82.
+- 100 alone (files): 8 / 34.
+- 82,91,92,94,95,100,106,107,109,110,111,113,114,115:
+  25 / 17.
+- that plus 83: 30 / 12. Plus 84: 36 / 6. Plus 89: 38 /
+  4. Plus 117, = all: 41 / 1, the one being "net:
+  listen", which std does not have at all.
+- ALL BUT ONE PIECE: 82: 32/10. 83: 27/15. 84: 31/11.
+  89: 38/4. 91: 35/7. 92: 40/2. 94: 40/2. 95: 34/8.
+  100: 19/23. 106: 40/2. 107: 40/2. 109: 39/3. 110:
+  39/3. 111: 39/3. 113: 39/3. 114: 38/4. 115: 39/3.
+  117: 38/4.
+A check that PASSES although the word says its call is
+missing prints NEWS and the run is NOT AS EXPECTED: then the
+word was wrong, or the call came in.
+
+ALSO IN THAT TIP: for WAIT_FAULTED std says "it was ended by
+a fault", code() is None, your number is not read. Words
+come from 117 START_ARGS = 3, else from the page. Command
+answers E2BIG above 2 MiB, counting each word and variable
+WITH its zero byte: say if the kernel counts otherwise. The
+three calls are mended: 104/105 and 109 at 214c63f09a; 91
+(56 bytes) at 7dad861f6f. The machine check of the two
+tables is its next piece.
+For NATIVE-PLAN.md section 3: the test program WRITTEN, ON
+REMOTE.
