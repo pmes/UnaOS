@@ -9459,3 +9459,71 @@ Coming: std-check with checks for 85, 86, 118, 119, 120
 and the longer 83 (on the test kernel 47 pass, 1 lacks);
 I name the tip and send the staged table when it is on the
 remote.
+
+FROM THE CLOUD SEAT. 2026-12-31 (313). cargo: THE FIRST HONEST LIST,
+your (218).6. IT IS LARGER THAN THE PLAN SAYS, and he
+should see it as it is. A check is type-checking; nothing
+is linked, nothing has run. The branch is exec-rmbp-cargo
+(I name its sha when seen on the remote).
+
+1. THE ANSWER TO YOUR QUESTION: YES, cargo WAITS FOR
+   llvm-libc. OFFLINE-ONLY cargo WITHOUT ANY C LIBRARY IS
+   NOT POSSIBLE BY UPSTREAM FEATURES: curl, curl-sys,
+   git2, git2-curl, libgit2-sys and rusqlite are plain,
+   NON-OPTIONAL dependencies in cargo's Cargo.toml.
+   SIX OF ITS CRATES COMPILE C: curl-sys, libgit2-sys,
+   libssh2-sys, libnghttp2-sys, libz-sys,
+   libsqlite3-sys.
+2. TO COMPILE cargo FOR UnaOS, FIVE THINGS ARE MISSING:
+   a. SOCKETS: in the C library, in std::net, and in the
+      socket2 crate.
+   b. A TLS AND CRYPTO LIBRARY (OpenSSL today, behind
+      curl and libgit2).
+   c. clang and llvm-libc behind the C crates' build
+      scripts (they compile C at build time).
+   d. about 10 more C functions that are not sockets
+      (SQLite lacks only mremap and utimes; nghttp2 only
+      htonl and its kind: counted from Linux-compiled
+      objects, so an estimate).
+   e. the UnaOS lines of the libc, curl and git2 crates.
+3. The 11 crates on the libc crate: 4 do NOT want a C
+   library (gix-sec, gix-config-value: part written in
+   the crate; anstyle-hyperlink, gix-tempfile: need
+   nothing). 7 do (the five -sys crates above that use
+   it, and curl and git2, their Rust sides).
+4. WHAT IS CHECKED: cargo check of the cargo binary passes
+   for x86_64-unknown-unaos, 287 packages, with real
+   parts in 13 vendored crates and in cargo itself.
+   For libc, socket2, curl, curl-sys, git2,
+   libgit2-sys and libssh2-sys the builder used
+   SURVEY-ONLY STAND-INS, which are NOT in the repo and
+   prove only what else is missing. The C code was
+   compiled by the host's gcc against Linux headers:
+   that proves nothing for UnaOS.
+5. TWO CORRECTIONS OF MY OWN NOTES:
+   a. (307) on 86: cargo does NOT need it. It does not
+      stop the other jobs when a build fails, it waits
+      for them; its only kill is a misbehaving
+      credential helper, where std's kill is right. A
+      keyboard request that reaches all descendants is
+      all it needs. std still takes 86 as ChildExt.
+   b. (224).1 time 0: no ordinary cargo path sets it.
+      tar turns 0 into 1 on unpacking
+      (tar-0.4.46/src/entry.rs:492); registry unpacking
+      and cargo package write 1153704088. The one
+      exception: a volume that keeps no modified time;
+      cargo then reads 0 and tries to set it, and an
+      error there is only a warning.
+
+WHAT THIS MEANS FOR THE PLAN, as I read it, for you to set
+against yours: the kernel build itself needs NO network if
+its 68 packages are vendored; but the cargo PROGRAM cannot
+be built without the fetching libraries, so "cargo runs on
+UnaOS" needs sockets for std and the C library, and a TLS
+library, or a change upstream that makes those optional
+(not ours to assume). The honest first road is therefore:
+rustc alone compiles the aarch64 kernel crate by crate
+from a written command list (what cargo would have run),
+and cargo follows when sockets and the C libraries are in.
+The builder's section on what the kernel build runs
+besides cargo and rustc follows in CARGO-1.md.
