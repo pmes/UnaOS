@@ -1048,12 +1048,12 @@ pub fn readback_leg() {
     let _ = d.write_sectors(FIRST + 2 * 64, &data(2, 0xA0));
     let again = check(&d, &sent).is_ok();
     // The volume's own writes: made, then grown.
-    let (mut d, mut sent) = (ram(), Sent::new(FIRST, 8));
+    let (mut d, mut sent) = (ram(), Sent::new(FIRST, 1));
     let made = format_target(&mut Noting(&mut d, &mut sent), FIRST, 16) == Ok(16 * 256);
     let grown = matches!(super::unafsmirror::grow_target(&mut Noting(&mut d, &mut sent), FIRST, 24 * 256, 24 * 256, &mut |_| {}), Ok((_, 6144, true)));
     let volume = made && grown && check(&d, &sent).is_ok();
     flip(&mut d, FIRST + 3); // block 0, which the grow wrote again
-    let volume_flipped = check(&d, &sent) == Err(Wrong { first: FIRST, last: FIRST + 7, how: "differs" });
+    let volume_flipped = check(&d, &sent) == Err(Wrong { first: FIRST + 3, last: FIRST + 3, how: "differs" });
     let pass = same && flipped == 6 && stale && again && part && volume && volume_flipped;
     let w = |b: bool, yes: &'static str| if b { yes } else { "FAIL" };
     serial_println!(
@@ -1483,7 +1483,7 @@ fn fresh_unafs(disk: &mut AhciDisk, plan: &amber_core::Plan, flush: &dyn Fn() ->
     let mib = super::ahciroot::FRESH_UNAFS_MIB;
     serial_println!("[install] unafs fresh: UnaFS::format {} MiB at lba={} (p2 {}..{}, scratch tail {} sectors)", mib, dst.first, dst.first, dst.last, super::ahciroot::SCRATCH_SECTORS);
     begins(out, "Making an empty system volume.");
-    let mut sent = crate::fs::readback::Sent::new(dst.first, 8);
+    let mut sent = crate::fs::readback::Sent::new(dst.first, 1);
     super::ahciroot::root_changes();
     let blocks = match super::unafsmirror::format_target(&mut super::unafsmirror::Noting(disk, &mut sent), dst.first, mib) {
         Ok(n) => n,
@@ -1604,7 +1604,7 @@ fn grow_unafs(disk: &mut AhciDisk, plan: &amber_core::Plan, flush: &dyn Fn() -> 
     let Some(dst) = plan.part(amber_core::PartKind::UnaFS) else { return (String::from("skip (no UnaFS partition)"), true) };
     let want = grow_target_blocks(dst.sectors());
     begins(out, "Giving the system the whole partition, and checking it again.");
-    let mut sent = crate::fs::readback::Sent::new(dst.first, 8);
+    let mut sent = crate::fs::readback::Sent::new(dst.first, 1);
     let grown = super::unafsmirror::grow_target(&mut super::unafsmirror::Noting(disk, &mut sent), dst.first, dst.sectors() / 8, want, &mut Progress::new(out).checked());
     if disk.kept(&sent, flush, &mut |_| {}).is_none() {
         return (String::from("fail (the disk does not hold what was written)"), false);

@@ -41,7 +41,7 @@ pub struct Wrong {
 }
 
 impl Sent {
-    /// `unit` divides [`RUN`].
+    /// `unit` divides [`RUN`]. A volume writes single sectors too (its roots): its own writes are noted by one.
     pub fn new(first: u64, unit: u64) -> Self {
         Sent { first, unit, pieces: BTreeMap::new() }
     }
