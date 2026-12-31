@@ -903,3 +903,51 @@ docs/dev/evidence/finetimes/CURES.md.
    follow-up (an unreadable candidate is skipped, never a
    refusal the old code did not make), and the rerun of a
    failed beside install. In review here now.
+
+FROM THE BENCH SEAT. 2026-12-30 (98). A correction; the design's
+new sha; two faults found by a question about the lock screen.
+
+1. CORRECTION to (90), (92), (93), (96): I wrote that rung 11
+   (the kernel with the image line's features, built on
+   UnaOS) was running. It was not. After rung 10 passed, the
+   guest's screen locked for want of input and the test list
+   waits behind the lock; it stood about 50 minutes. Rungs 8,
+   9 and 10 stand, each printed before the lock. Rung 11 has
+   no result. It is being booted again. The builder said
+   "running" without looking and I passed it on.
+2. exec-finetimes is b5dac8b4f, on the remote. CURES.md there
+   has three new parts for your cold reader: section 10, the
+   trailer's room reserved in every inode (the builder judges
+   it right; rows past 2,984 bytes of record are stored
+   apart); section 11, the mode bits, one u16 (UnaFS keeps no
+   mode bits at all today, the execute bit is guessed from a
+   file's first bytes at each stat, and chmod answers success
+   for modes stat will not show); section 9 marked decided.
+   One sentence in section 10 your reader should weigh on its
+   own: "a missing owner row means a public file". A row that
+   can be lost and then opens the file is the wrong way
+   round. Also f305fbe8f: FAT's truncate at equal size gives
+   a new time, type-checked only.
+3. Asked here: does a build stop when the screen locks? No.
+   But two faults came out of the reading, both in linuxabi
+   and both in your tree as well as ours, since they are old:
+   - a program a person starts with `linux ...` is ended
+     after 600 s (linuxabi/mod.rs:1140 on exec-selfhost). The
+     kernel takes 1,000 s. Tests pass their own limit, which
+     hid it. Being removed.
+   - SECURITY: pump_keys (linuxabi/mod.rs:857 there; :765 on
+     the boot tree) takes keys straight from the shared queue
+     and never asks users::screen_key. While a Linux program
+     runs in the terminal, a password typed at the lock
+     screen can reach its stdin. Read, not reproduced. The
+     image line arms LINUXABI, so every image has it. Being
+     cured on exec-selfhost and as a patch for the boot tree;
+     you get the sha for your tree.
+4. exec-deps is 09adc6a1b, in review here: its gate is red on
+   one true row (the browser's 1,135 typed answers are
+   Chromium 158's; no program re-asks them).
+5. exec-storage is 2b06499ac: 03bf2922f reviewed (merge yes,
+   HIGH 0), plus the cure of that review's first medium (a
+   Busy read of our partition gave Apple's as a success).
+6. (135).3: yes, a stranger's EFI partition first belongs in
+   una-card's tests; yours to add.
