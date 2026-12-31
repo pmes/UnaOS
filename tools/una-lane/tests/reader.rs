@@ -195,6 +195,27 @@ fn a_condition_does_not_stand_for_the_number() {
     assert!(p.iter().any(|l| l.contains("does not know: `n if n > 400")), "{p:#?}");
 }
 
+/// Both stood in the bench's copy at e565e58a3, and the reader told the first as an end of the process and the second not at all.
+#[test]
+fn what_stands_around_the_tables_is_named() {
+    let d = changed("around", &[
+        ("mod.rs", "    let rc = signal::deliver(", "    if nr == 24 {\n        crate::arch::sched::yield_now();\n    }\n    let rc = signal::deliver("),
+        ("sys.rs", "nr: u64, a: [u64; 6]) -> i64 {\n    match nr {", "nr: u64, a: [u64; 6]) -> i64 {\n    if matches!(nr, 9 | 56) && low() {\n        return -12;\n    }\n    match nr {"),
+    ]);
+    let p = table(&d, &hand()).unwrap_err();
+    assert_eq!(p.len(), 2, "{p:#?}");
+    assert!(p.iter().any(|l| l.contains("fn dispatch does more for call 24 (sched_yield)") && l.contains("no line `24` of fn dispatch")), "{p:#?}");
+    assert!(p.iter().any(|l| l.contains("before its table") && l.contains("matches ! (nr , 9 | 56) && low ()")), "{p:#?}");
+    let g = print_of(&p, "sys-if");
+    let h = format!("{}sys-if\tnote\tsys.rs:1\tguard\t{g}\tread\tno memory\n24\tlinux\tmod.rs:1\tdispatch\tDISPATCH\t-\tyields\n", hand());
+    let p = table(&d, &h).unwrap_err();
+    assert_eq!(p.len(), 1, "{p:#?}");
+    let now = p[0].split(" -> ").nth(1).unwrap()[..16].to_string();
+    let t = table(&d, &h.replace("DISPATCH", &now)).unwrap_or_else(|p| panic!("{}", p.join("\n")));
+    assert_eq!((t.acts[&24].kind.clone(), t.acts[&60].kind.clone(), t.acts[&231].kind.clone()), (Kind::Linux, Kind::Linux, Kind::Linux));
+    assert!(una_lane::report::table_text(&t).contains("before the table, if matches ! (nr , 9 | 56) && low (): sys.rs:"));
+}
+
 /// The bench's copy has a fourth table; a list of three files hid it.
 #[test]
 fn every_table_is_followed() {

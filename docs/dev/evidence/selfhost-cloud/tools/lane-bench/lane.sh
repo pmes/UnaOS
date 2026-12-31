@@ -16,4 +16,4 @@ C
 while [ "$(df -Pm / | awk 'NR==2{print $4}')" -lt 5000 ]; do echo "no disk"; sleep 30; done
 cd "$d"; exec env -i PATH=/usr/bin:/bin HOME=$H CARGO_HOME=$H/.cargo CARGO_NET_OFFLINE=true CARGO_INCREMENTAL=0 CARGO_BUILD_JOBS=1 CARGO_TARGET_DIR=${TD:-$H/target} TMPDIR=$H/tmp LANG=C \
   CARGO_UNSTABLE_HOST_CONFIG=true CARGO_UNSTABLE_TARGET_APPLIES_TO_HOST=true CARGO_TARGET_APPLIES_TO_HOST=false ${EXTRA:-} \
-  $S/sealed.sh /usr/bin/env -u SEALED PATH=$TC/bin $S/una-lane run ${LAYER---linuxabi $S/bench9/unaos/crates/kernel/src/arch/x86_64/linuxabi --hand /home/user/exec/lanebench/tools/una-lane/hand-bench.tsv} --home $H --report $S/runs/$n.report --log $S/runs/$n.log "$@" > $S/runs/$n.out 2>&1
+  $S/sealed.sh /usr/bin/env -u SEALED PATH=$TC/bin $S/una-lane run ${LAYER---set stamps-ns --linuxabi $S/benche/unaos/crates/kernel/src/arch/x86_64/linuxabi --hand /home/user/exec/lanebench/tools/una-lane/hand-bench.tsv} --home $H --report $S/runs/$n.report --log $S/runs/$n.log "$@" > $S/runs/$n.out 2>&1

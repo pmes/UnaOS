@@ -134,13 +134,13 @@ fn times_of(m: &std::fs::Metadata) -> Times {
     [(m.atime() as u64, m.atime_nsec() as u32), (m.mtime() as u64, m.mtime_nsec() as u32), (m.ctime() as u64, m.ctime_nsec() as u32)]
 }
 
-/// `runs` (dev.rs): would `execve` there run the file? By its name, then its first bytes.
+/// `runs` (dev.rs at e565e58a3): would `execve` there run the file? By its name, then its first bytes.
 fn runs(path: &str) -> bool {
     use std::io::Read;
     use std::os::unix::fs::OpenOptionsExt;
     let named = match path.rsplit('/').next().unwrap_or("").rsplit_once('.') {
         None => true,
-        Some((stem, ext)) => !stem.is_empty() && ["lnx", "so", "sh"].iter().any(|e| ext.eq_ignore_ascii_case(e)),
+        Some((stem, ext)) => !stem.is_empty() && !["rs", "rlib", "rmeta", "o", "a", "d", "h", "c", "toml", "lock", "json", "txt", "md"].iter().any(|e| ext.eq_ignore_ascii_case(e)),
     };
     let mut b = Vec::new();
     // the lane's own look must not move the access time the program is told
@@ -337,6 +337,35 @@ impl Sup<'_> {
                 }
                 Reply::Value(0)
             }
+            // the execute bit is what `stat` shows (SR10881)
+            "access+mode" => {
+                let (dfd, pva, mode) = if c.nr == 21 { (AT_FDCWD, a[0], a[1]) } else { (at(0), a[1], a[2]) };
+                let path = match self.resolve(c, dfd, pva) {
+                    Ok(p) => p,
+                    Err(e) => return Reply::Value(e),
+                };
+                if mode & !7 != 0 {
+                    return Reply::Value(-EINVAL);
+                }
+                if let Some(r) = self.absent(c, &path) {
+                    return r;
+                }
+                let Ok(m) = std::fs::metadata(&path) else { return Reply::Value(-ENOENT) };
+                if mode & 1 != 0 && !m.is_dir() {
+                    let there = !self.device(&path) && runs(&path);
+                    let v = if there { 0 } else { -EACCES };
+                    if there != (m.permissions().mode() & 0o111 != 0) && self.rule("access.exec", c, format!("access \"{path}\" X_OK, by its contents"), v, cite) && !there {
+                        return Reply::Value(v);
+                    }
+                    if !there && m.permissions().mode() & 0o111 == 0 {
+                        return Reply::Value(-EACCES);
+                    }
+                }
+                if mode & 2 != 0 && !self.may_write(&path) && !self.device(&path) {
+                    return self.differs("access.write", c, format!("access \"{path}\" W_OK"), -EACCES, cite);
+                }
+                Reply::Value(0)
+            }
             "path" => match self.resolve(c, AT_FDCWD, a[0]) {
                 Ok(p) => self.absent(c, &p).unwrap_or(Reply::Linux),
                 Err(e) => Reply::Value(e),
@@ -437,7 +466,7 @@ impl Sup<'_> {
                 Reply::Linux
             }
             // over a file, in one step; the layer keeps an open file by its identity, so only the one replaced must be free
-            "rename+over" => {
+            "rename+over" | "rename+open" => {
                 let (f, to) = match (self.resolve(c, AT_FDCWD, a[0]), self.resolve(c, AT_FDCWD, a[1])) {
                     (Ok(f), Ok(t)) => (f, t),
                     (Err(e), _) | (_, Err(e)) => return Reply::Value(e),
@@ -455,7 +484,7 @@ impl Sup<'_> {
                         let vfs = t.extra.get("rename-exists").map_or(cite.to_string(), |x| format!("{cite}, {}", x.cite));
                         return self.differs("rename.exists", c, call, -EACCES, &vfs);
                     }
-                    if let Some(how) = self.holder(&to) {
+                    if let Some(how) = self.holder(&to).filter(|_| s == "rename+over") {
                         let vfs = t.extra.get("rename-over").map_or(cite.to_string(), |x| format!("{cite}, {}", x.cite));
                         return self.differs("rename.open", c, format!("{call}, {how}"), -EBUSY, &vfs);
                     }
@@ -557,7 +586,7 @@ impl Sup<'_> {
                 1 => self.differs("fallocate", c, "fallocate(KEEP_SIZE)".into(), 0, cite),
                 m => self.differs("fallocate", c, format!("fallocate(mode {m:#x})"), -EOPNOTSUPP, cite),
             },
-            "execve" => self.execve(c, cite),
+            "execve" | "execve+mode" => self.execve(c, cite, s == "execve+mode"),
             "clone" => self.clone_call(c, cite),
             "kill" => {
                 let (tid, sig) = if c.nr == 234 { (a[1], a[2]) } else { (a[0], a[1]) };
@@ -651,7 +680,7 @@ impl Sup<'_> {
                 self.unshaped("resident-budget", c, "sysinfo".into());
                 Reply::Linux
             }
-            "ioctl" => self.ioctl(c, cite),
+            "ioctl" | "ioctl+con" => self.ioctl(c, cite, s == "ioctl"),
             "fcntl" | "prctl" | "arch_prctl" | "futex" => self.request(s, c, cite),
             "socketpair" => {
                 let ty = a[1] & 0xf;
@@ -681,6 +710,15 @@ impl Sup<'_> {
                 let p = self.fd_path(c, a[0]).unwrap_or_default();
                 self.unshaped("fsync", c, format!("{n} \"{p}\""));
                 self.differs(n, c, format!("{n} \"{p}\""), 0, cite)
+            }
+            // the disk is asked for its own flush, of a folder too (SR10880); Linux does the same, and every one is told in the log
+            "fsync+flush" => {
+                let (n, p) = (names::name(c.nr), self.fd_path(c, a[0]).unwrap_or_default());
+                self.unshaped("fsync", c, format!("{n} \"{p}\""));
+                if self.fd_meta(c, a[0]).is_some_and(|m| m.is_dir()) {
+                    self.unshaped("fsync-folder", c, format!("{n} \"{p}\", a folder"));
+                }
+                Reply::Linux
             }
             "msync" => {
                 self.unshaped("msync", c, format!("msync({} bytes, flags {:#x})", a[1], a[2]));
@@ -910,7 +948,8 @@ impl Sup<'_> {
         }
     }
 
-    fn execve(&mut self, c: &Call, cite: &str) -> Reply {
+    /// `by_mode`: the execute bit `stat` shows is asked for, and a script is run by its first line, as Linux runs it.
+    fn execve(&mut self, c: &Call, cite: &str, by_mode: bool) -> Reply {
         let p = self.tgid(c.tid);
         let me = self.cstr(c, c.a[0], 64).is_some_and(|s| s == b"/proc/self/exe");
         let path = if me {
@@ -943,11 +982,19 @@ impl Sup<'_> {
             }
         }
         let Ok(m) = std::fs::metadata(&path) else { return Reply::Value(-ENOENT) };
+        if by_mode && !me && (m.is_dir() || self.device(&path) || !runs(&path)) {
+            // the lane's own answer where Linux says the same: no bit there, none here
+            if m.is_dir() || self.device(&path) || m.permissions().mode() & 0o111 == 0 {
+                return Reply::Value(-EACCES);
+            }
+            return self.differs("exec.mode", c, format!("execve \"{path}\", no program by its name and contents"), -EACCES, cite);
+        }
         if m.is_dir() {
             return self.differs("exec.dir", c, format!("execve \"{path}\", a directory"), -ENOENT, cite);
         }
         let base = path.rsplit('/').next().unwrap_or("").to_string();
         match image(&path, self.t.limits.window_lo, self.t.limits.window_hi) {
+            Image::Other if by_mode => self.note(c.tid, &format!("a script: {path}")),
             Image::Other => {
                 if self.rule("exec.script", c, format!("execve \"{path}\", not an ELF program"), -ENOEXEC, cite) {
                     return Reply::Value(-ENOEXEC);
@@ -1032,7 +1079,8 @@ impl Sup<'_> {
         Reply::Linux
     }
 
-    fn ioctl(&mut self, c: &Call, cite: &str) -> Reply {
+    /// `any_std`: descriptors 0 to 2 have a window's size whatever they are.
+    fn ioctl(&mut self, c: &Call, cite: &str, any_std: bool) -> Reply {
         let (fd, req) = (c.a[0], c.a[1] & 0xffff_ffff);
         let Some(m) = self.fd_meta(c, fd) else { return Reply::Value(-EBADF) };
         let con = self.is_console(&m);
@@ -1048,7 +1096,7 @@ impl Sup<'_> {
                 }
                 return self.give(c, c.a[2], &[0; 36], 0);
             }
-            Some(Kind::Shape(_)) if req == 0x5413 && (fd < 3 || con) => {
+            Some(Kind::Shape(_)) if req == 0x5413 && (con || (any_std && fd < 3)) => {
                 if !self.rule("console", c, call, 0, cite) {
                     return Reply::Linux;
                 }

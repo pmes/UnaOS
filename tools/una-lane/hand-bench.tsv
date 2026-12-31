@@ -1,4 +1,4 @@
-# hand-bench.tsv: hand.tsv for the bench's copy of linuxabi (branch exec-selfhost, read at 4c3af92d6; the same source at 9c41ff594).
+# hand-bench.tsv: hand.tsv for the bench's copy of linuxabi (branch exec-selfhost, read at e565e58a3).
 # una-lane table --linuxabi <their linuxabi> --hand tools/una-lane/hand-bench.tsv
 # One line per function or arm, seven fields between tabs:
 #   calls (by commas; nr/request for a call read a level deeper; a word for code no number names)
@@ -10,35 +10,35 @@
 #   the answer, in one sentence
 #   an arm with a condition (`72 if .. =>`) has the key 72-if and the function `guard`; `path:` before a name under /dev the source has:
 #   linux = served, note = known and not served
-0,17	read	sys.rs:429	do_read	82ef9055dcc0fd57	read	at most 1 MiB a call; a descriptor opened by path reads what is at that path now
-1,18	write	sys.rs:490	do_write	5de39d378c243b87	read	at most 1 MiB a call; to the volume in pieces of 256 KiB, each a commit; a program that is ended has written what the answer says
-desc-write	note	sys.rs:504	write_desc	71dc6d32056b6740	read	a pipe takes what fits and returns, also when blocking; the open object is written, whatever its name is now; O_APPEND asks the size anew
-19,20	iov	sys.rs:574	iov_io	277d66c5de452517	read	each element clamped to 1 MiB; ends at the first short one
-2,257	open+place	sys.rs:308	do_open	704deb51e885399b	read	existence first, then the volume's access list (EACCES); O_CREAT with O_EXCL on what is there EEXIST; O_TRUNC in place; still no O_NOFOLLOW, O_TMPFILE, O_PATH, O_SYNC (dropped)
-write-rule	note	sys.rs:873	may_write	cba89560270c48c6	read	the volume's access list as the session's user: the home, the public scratch /var/tmp; never /dev or a name under it. The lane shows the home alone
-home	note	sys.rs:72	home_prefix	444c1a1c52a62213	read	/home/<user>/ of the logged-in user; with no session /var/tmp/linux/
-path	note	sys.rs:137	resolve	18aa627c334750e1	read	a path is normalised by its letters, at most 4096 bytes; a folder's descriptor may come as a 32-bit number
-4,5,6,262	stat+kept	sys.rs:407	stat_out	e5ed8068d9d9a8dd	read	one answer for all five numbers: 0755 for a program by its name and first bytes, else 0644; times with nanoseconds as the volume keeps them; link count 1, owner 0; the number is the object's
-stat-path	note	sys3.rs:227	meta_at	b0d8231636ef907d	read	stat, lstat, newfstatat and statx by path; lstat is stat
-stat-fd	note	sys3.rs:205	fd_meta	edc5be9b3e12038c	read	by descriptor: console 0020620, pipe 0010600 with the bytes waiting, a device 0020666, a file as by its path
-ino	note	sys.rs:402	ino_of	fbe9b53629295658	read	the object's identity: it stays with a rename; by the path's letters only where a volume has none
-332	stat+kept	sys3.rs:242	statx	c78b8a8661b8dc68	read	as stat; mask 0x7ff
-3	linux	sys.rs:990	arm	517ed77b1083d3bc	-	close; it gives up the process's record locks on the file, as POSIX has it
-7,271	poll	sys.rs:789	do_poll	a520634bb35e6e75	read	EINVAL over 256 descriptors; ppoll ignores its mask
-ready	note	sys.rs:755	poll_ready	6d93edcca47a71aa	-	what is ready, by kind of descriptor
-8	lseek	sys.rs:652	do_lseek	b9bd809542da6e14	read	SET, CUR and END only; a directory only to 0
-9	mmap	vm.rs:917	mmap	2bf4572500ddf2f7	read	EACCES for writable and executable; the address hint is ignored; MAP_FIXED only inside its windows
-10	mprotect	vm.rs:1031	mprotect	0622d124182a1bea	read	EACCES for writable and executable
-11	linux	vm.rs:1016	munmap	5a0564b40c678a98	-	munmap; EIO, and nothing unmapped, when a changed page cannot reach the disk
-12	linux	vm.rs:1133	brk	b9ccc4ad82ef9931	-	brk, up to 1008 MiB
-26	msync	vm.rs:1080	msync	de0a5bdf0b827ce8	read	writes the pages of a shared map to the file, EIO if one did not go; no device flush
-74,75	fsync	sys.rs:1186	arm	2881ec60a52c73f6	read	the changed mapped pages go home, and the directory entry on FAT; no device flush; EIO when one did not go
-27	linux	vm.rs:1112	mincore	b1cc133f2cd50feb	-	mincore
-28	madvise	vm.rs:1056	madvise	08c92f1f1baa583f	read	DONTNEED and FREE drop the pages; every other advice answers 0
-page	note	vm.rs:378	populate	c4f80997eae49b12	read	an unread page is an error and no longer zeroes; past the end SIGBUS; the pages of files are kept between programs
-25	linux	remap.rs:67	mremap	19a2e5009124fae6	-	mremap
-131	linux	remap.rs:234	sigaltstack	ce3a32fa8c75a0bf	-	sigaltstack, per thread
-309	getcpu	remap.rs:320	getcpu	9b0ec6c479bf1294	read	always core 0
+0,17	read	sys.rs:545	do_read	56b8e1e9319a2faa	read	at most 1 MiB a call, in pieces of 256 KiB with the core given up between them; one call at a time moves the place of an open file
+1,18	write	sys.rs:613	do_write	5de39d378c243b87	read	at most 1 MiB a call; to the volume in pieces of 256 KiB, each a commit; a program that is ended has written what the answer says
+desc-write	note	sys.rs:627	write_desc	3e92f039659704ca	read	a pipe takes what fits and returns, also when blocking; a file is written in pieces of 16 to 256 KiB, each a commit, by the disk's speed; O_APPEND asks the size anew
+19,20	iov	sys.rs:705	iov_io	277d66c5de452517	read	each element clamped to 1 MiB; ends at the first short one
+2,257	open+place	sys.rs:349	do_open	704deb51e885399b	read	existence first, then the volume's access list (EACCES); O_CREAT with O_EXCL on what is there EEXIST; O_TRUNC in place; still no O_NOFOLLOW, O_TMPFILE, O_PATH, O_SYNC (dropped)
+write-rule	note	sys.rs:1143	may_write	cba89560270c48c6	read	the volume's access list as the session's user: the home, the public scratch /var/tmp; never /dev or a name under it. The lane shows the home alone
+home	note	sys.rs:73	home_prefix	444c1a1c52a62213	read	/home/<user>/ of the logged-in user; with no session /var/tmp/linux/
+path	note	sys.rs:138	resolve	198ee312f6e9325e	read	a path is normalised by its letters, at most 4096 bytes; a folder's descriptor and AT_FDCWD are read as 32-bit numbers, whatever the upper half
+4,5,6,262	stat+kept	sys.rs:448	stat_out	e5ed8068d9d9a8dd	read	one answer for all five numbers: 0755 for a program by its name and first bytes, else 0644; times with nanoseconds as the volume keeps them; link count 1, owner 0; the number is the object's
+stat-path	note	sys3.rs:233	meta_at	b0d8231636ef907d	read	stat, lstat, newfstatat and statx by path; lstat is stat
+stat-fd	note	sys3.rs:205	fd_meta	1723e69a53ee9f71	read	by descriptor: console 0020620, pipe 0010600 with the bytes waiting, a device 0020666, a file as by its path
+ino	note	sys.rs:443	ino_of	fbe9b53629295658	read	the object's identity: it stays with a rename; by the path's letters only where a volume has none
+332	stat+kept	sys3.rs:248	statx	c78b8a8661b8dc68	read	as stat; mask 0x7ff
+3	linux	sys.rs:1264	arm	517ed77b1083d3bc	-	close; it gives up the process's record locks on the file, as POSIX has it
+7,271	poll	sys.rs:937	do_poll	a520634bb35e6e75	read	EINVAL over 256 descriptors; ppoll ignores its mask
+ready	note	sys.rs:903	poll_ready	6d93edcca47a71aa	-	what is ready, by kind of descriptor
+8	lseek	sys.rs:791	do_lseek	f1f5665bf856d6f1	read	SET, CUR and END only; a directory only to 0
+9	mmap	vm.rs:975	mmap	a8cbf0539581f83d	read	EACCES for writable and executable; the hint is ignored; ENOMEM for more writable memory than Linux programs may have now, but with MAP_NORESERVE, and past 65,530 ranges
+10	mprotect	vm.rs:1136	mprotect	9fb9e38c1e0b00b3	read	EACCES for writable and executable
+11	linux	vm.rs:1118	munmap	5ec59362e9e44b26	-	munmap; EIO, and nothing unmapped, when a changed page cannot reach the disk
+12	linux	vm.rs:1241	brk	4c00c3d3e2c141c7	-	brk, up to 1008 MiB; it does not grow past the memory Linux programs may have
+26	msync	vm.rs:1182	msync	de0a5bdf0b827ce8	read	writes the pages of a shared map to the file, EIO if one did not go; no device flush
+74,75	fsync+flush	sys.rs:1458	arm	2b2fb9da5d0bd24a	read	the changed mapped pages of the file go home, then the disk's own flush, for a folder too; EIO once to each open file; a pipe EINVAL; a disk that cannot be asked (USB) answers 0, said once in the log
+27	linux	vm.rs:1214	mincore	a5a7830a209b44ce	-	mincore
+28	madvise	vm.rs:1162	madvise	d8e59cb09637fc28	read	DONTNEED and FREE drop the pages; every other advice answers 0
+page	note	vm.rs:450	populate	d04ebf4c310ec525	read	an unread page is an error; past the end SIGBUS; with the memory full the largest Linux program is ended by signal 9, and that is said
+25	linux	remap.rs:67	mremap	069e31d5128fecc0	-	mremap; ENOMEM before anything has moved
+131	linux	remap.rs:247	sigaltstack	ce3a32fa8c75a0bf	-	sigaltstack, per thread
+309	getcpu	remap.rs:333	getcpu	9b0ec6c479bf1294	read	always core 0
 13	linux	signal.rs:137	sigaction	e4089c30705712e1	-	rt_sigaction
 14	linux	signal.rs:177	sigprocmask	1747f9e85e69c3dc	-	a mask for each thread; a new thread takes its maker's
 15	sigreturn	signal.rs:391	sigreturn	55ba16ce66b739f2	-	rt_sigreturn
@@ -46,63 +46,63 @@ page	note	vm.rs:378	populate	c4f80997eae49b12	read	an unread page is an error an
 deliver	note	signal.rs:312	deliver	27fce91fb7932b7e	read	a handler is entered at the end of a system call only
 interrupts	note	signal.rs:278	interrupts	6ce784447b204093	read	a signal sent to a thread is taken by it; one sent to the process by the first thread that does not block it
 post	note	signal.rs:236	post	1dd41e4c0d8c7ef0	read	a signal is queued once, for the process
-16	ioctl	sys.rs:1024	arm	6a4079e3d879dba2	read	fd_ioctl first: FIONBIO, FIONREAD, FIOCLEX, FIONCLEX on any descriptor; then a terminal's TCGETS and TIOCGWINSZ; everything else ENOTTY
-16/0x5401	ioctl	sys.rs:1024	arm	6a4079e3d879dba2	read	TCGETS on the console: 36 zero bytes
-16/0x5413	ioctl	sys.rs:1024	arm	6a4079e3d879dba2	read	TIOCGWINSZ on descriptors 0 to 2 whatever they are, and on the console
-22,293	linux	sys.rs:686	do_pipe	8648a4b2c0468acf	-	pipe, pipe2
-pipe	note	fd.rs:66	new_pipe	e39e05579452758f	-	a ring of 64 KiB, as Linux's default
-32,33,292	linux	sys.rs:708	do_dup	e7cb7eea0b8f04bc	-	dup, dup2, dup3
-fds	note	sys.rs:52	install	28995e6eacc4d641	read	EMFILE at 256 descriptors
-35,230	sleep	sys.rs:838	do_sleep	85c8fe7205188e76	read	a span in whole ms, at most an hour; the absolute flag is not read
-39	linux	sys.rs:1069	arm	3b99bcbc8885ce11	-	getpid
-34	linux	sys.rs:1074	arm	5e58799ac7bd4d3b	-	pause
+16	ioctl+con	sys.rs:1298	arm	0f35224c9506825c	read	fd_ioctl first: FIONBIO, FIONREAD, FIOCLEX, FIONCLEX on any descriptor; then TCGETS and TIOCGWINSZ of the console alone; everything else ENOTTY
+16/0x5401	ioctl+con	sys.rs:1298	arm	0f35224c9506825c	read	TCGETS on the console: 36 zero bytes
+16/0x5413	ioctl+con	sys.rs:1298	arm	0f35224c9506825c	read	TIOCGWINSZ on the console alone, whatever the descriptor
+22,293	linux	sys.rs:834	do_pipe	8648a4b2c0468acf	-	pipe, pipe2
+pipe	note	fd.rs:88	new_pipe	e39e05579452758f	-	a ring of 64 KiB, as Linux's default
+32,33,292	linux	sys.rs:856	do_dup	e7cb7eea0b8f04bc	-	dup, dup2, dup3
+fds	note	sys.rs:53	install	28995e6eacc4d641	read	EMFILE at 256 descriptors
+35,230	linux	sys.rs:988	do_sleep	fd709ec9ea953da4	-	the flags are read: until a time of that clock with TIMER_ABSTIME; what is left is told after a signal; in ms, rounded up; the clock of processor time EOPNOTSUPP
+39	linux	sys.rs:1341	arm	3b99bcbc8885ce11	-	getpid
+34	linux	sys.rs:1346	arm	5e58799ac7bd4d3b	-	pause
 186	linux	thread.rs:183	gettid	949ce0679f21e9c4	-	gettid
 218	linux	thread.rs:188	set_tid_address	e7839df4630b5668	-	set_tid_address
 202	futex	thread.rs:656	futex	84270cf4090232e7	read	six operations; keyed by address space
 202/0,202/1,202/3,202/4,202/9,202/10	linux	thread.rs:604	wait	67c0fe98e7ffac6f	-	WAIT_BITSET with a deadline on the real-time clock is measured on the wall clock
 wake	note	thread.rs:555	wake	3a04ae760c7dccfb	-	FUTEX_WAKE
 435	clone	thread.rs:323	clone3	90d7c63be608a3d2	read	reads 64 bytes of the struct; no CLONE_PIDFD
-56	clone	proc.rs:404	clone	14d56cc2e6bcaf34	read	CLONE_VM with CLONE_VFORK is a plain fork; CLONE_VM alone ENOSYS
-57,58	clone	proc.rs:347	fork	6e2ded8a572b5728	read	copy on write; the parent does not wait for a vfork; EAGAIN at 16 processes
+56	clone	proc.rs:414	clone	14d56cc2e6bcaf34	read	CLONE_VM with CLONE_VFORK is a plain fork; CLONE_VM alone ENOSYS
+57,58	clone	proc.rs:357	fork	6e2ded8a572b5728	read	copy on write; the parent does not wait for a vfork; EAGAIN at 16 processes
 threads	note	thread.rs:234	clone_thread	eca6ca8a40e6b622	read	EAGAIN at 64 threads of a session that are not the first of their process
 exit	note	thread.rs:368	on_exit	768db4ea5c85f10a	-	a thread's end clears its word and wakes one waiter
-110	linux	sys.rs:1077	arm	a7b9335f22f9b26b	-	getppid
-111	linux	sys.rs:1087	arm	c68e2964e01d1470	-	getpgrp
-121	linux	proc.rs:693	getpgid	9bbd1ddac235050c	-	getpgid
-109	linux	proc.rs:679	setpgid	12e6d9f74a8c5505	-	setpgid
-112	linux	sys.rs:1089	arm	4d86d0a9e8eb20be	-	setsid
-124	linux	sys.rs:1093	arm	c68e2964e01d1470	-	getsid
-59	execve	proc.rs:450	execve	fb871b48a17711f1	read	384 KiB for the arguments and the environment together, 9 bytes beside each string; not ELF is ENOEXEC, a script too (though stat calls it a program); no execute bit is asked for
-strings	note	proc.rs:429	read_strv	ab06c44b89b7fdcd	read	E2BIG past the 384 KiB, EFAULT for one string of 32768 bytes or more
-image	note	exec.rs:70	image	2b870e4189dfc2c3	read	the head of a static program, from the open object
+110	linux	sys.rs:1349	arm	a7b9335f22f9b26b	-	getppid
+111	linux	sys.rs:1359	arm	c68e2964e01d1470	-	getpgrp
+121	linux	proc.rs:731	getpgid	9bbd1ddac235050c	-	getpgid
+109	linux	proc.rs:717	setpgid	12e6d9f74a8c5505	-	setpgid
+112	linux	sys.rs:1361	arm	4d86d0a9e8eb20be	-	setsid
+124	linux	sys.rs:1365	arm	c68e2964e01d1470	-	getsid
+59	execve+mode	proc.rs:460	execve	b7d5acd128b975f2	read	EACCES without the execute bit that stat shows; a script runs by its first line, four deep; 384 KiB for the arguments and the environment together, 9 bytes beside each string
+strings	note	proc.rs:439	read_strv	ab06c44b89b7fdcd	read	E2BIG past the 384 KiB, EFAULT for one string of 32768 bytes or more
+image	note	exec.rs:89	image	2b870e4189dfc2c3	read	the head of a static program, from the open object
 ldso	note	ldso.rs:234	load	0cec26a0bbea4bf9	read	a program with an interpreter goes through UnaOS's own loader
-61	wait4	proc.rs:574	wait4	1a81469a490eb5e8	read	WNOHANG only; resource use is not written
-247	waitid	proc.rs:594	waitid	2c93cc2e43fe95a0	read	all, one process or one group; no pidfd
-62	linux	proc.rs:635	kill	ae666572b2eb4de9	-	kill: the process
-63	uname	sys.rs:1094	arm	b37f667f336f210d	read	release 6.1.0-unaos
-72	fcntl	sys.rs:725	do_fcntl	67bdfe146204b269	read	DUPFD, GETFD, SETFD, GETFL, SETFL; every other EINVAL, locks with them
-72/0,72/1030,72/1,72/2,72/3,72/4	linux	sys.rs:725	do_fcntl	67bdfe146204b269	-	the five served
-79	linux	sys.rs:1103	arm	3ac90aa3ba398154	-	getcwd
-80	path	sys.rs:1111	arm	5be551c2cf08f71d	-	chdir
-82	rename+over	sys.rs:932	do_rename	b4fefac2e06e4933	read	over an existing file on a UnaFS volume, in one step; EBUSY if the file it replaces is open or mapped anywhere; EACCES over a folder, on a FAT volume, and for /dev
+61	wait4	proc.rs:612	wait4	1a81469a490eb5e8	read	WNOHANG only; resource use is not written
+247	waitid	proc.rs:632	waitid	2c93cc2e43fe95a0	read	all, one process or one group; no pidfd
+62	linux	proc.rs:673	kill	ae666572b2eb4de9	-	kill: the process
+63	uname	sys.rs:1366	arm	b37f667f336f210d	read	release 6.1.0-unaos
+72	fcntl	sys.rs:873	do_fcntl	67bdfe146204b269	read	DUPFD, GETFD, SETFD, GETFL, SETFL; every other EINVAL, locks with them
+72/0,72/1030,72/1,72/2,72/3,72/4	linux	sys.rs:873	do_fcntl	67bdfe146204b269	-	the five served
+79	linux	sys.rs:1375	arm	3ac90aa3ba398154	-	getcwd
+80	path	sys.rs:1383	arm	5be551c2cf08f71d	-	chdir
+82	rename+over	sys.rs:1202	do_rename	b4fefac2e06e4933	read	over an existing file on a UnaFS volume, in one step; EBUSY if the file it replaces is open or mapped anywhere; EACCES over a folder, on a FAT volume, and for /dev
 rename-exists	note	^fs/vfs.rs:2397	rename#3	bccd51c481d431d0	read	a folder renamed onto a name that is there is still refused ("exists")
 rename-exists-fat	note	^fs/vfs.rs:1809	rename#2	37a1c700140419af	read	so is a file on a FAT volume, which has no rename over a name (vfs.rs:397)
-83,258	mkdir+seen	sys.rs:880	do_mkdir	cfadafd117b3db35	read	EEXIST for what is there, then EACCES outside the home and for /dev
-84,87,263	unlink+seen	sys.rs:908	do_unlink	3e556049d2e74db2	read	ENOENT for what is not there, then EACCES outside the home and for /dev; an open file lives until its last close
+83,258	mkdir+seen	sys.rs:1150	do_mkdir	cfadafd117b3db35	read	EEXIST for what is there, then EACCES outside the home and for /dev
+84,87,263	unlink+seen	sys.rs:1178	do_unlink	3e556049d2e74db2	read	ENOENT for what is not there, then EACCES outside the home and for /dev; an open file lives until its last close
 89,267	readlink	sys2.rs:57	readlink	c4f5d1ee66f8f026	read	there are no links: EINVAL for all that exists, but /proc/self/exe
 self-exe	note	sys2.rs:27	is_self_exe	678663197749db6b	read	the one path of /proc that is known, to readlink and execve
-95	linux	sys.rs:1132	arm	450214703ab6ea6d	-	umask
-96	clock+wall	sys.rs:1137	arm	e4a3f78b34d2cbb7	read	the date, cut to ms
-228	clock+wall	sys.rs:972	now_ts	cc6699884e70c289	read	REALTIME, its COARSE and ALARM kin and TAI tell the date, every other clock the uptime; cut to ms. The date may be behind by less than a second
+95	linux	sys.rs:1404	arm	450214703ab6ea6d	-	umask
+96	clock+wall	sys.rs:1409	arm	e4a3f78b34d2cbb7	read	the date, cut to ms
+228	clock+wall	sys.rs:1242	now_ts	cc6699884e70c289	read	REALTIME, its COARSE and ALARM kin and TAI tell the date, every other clock the uptime; cut to ms. The date may be behind by less than a second
 201	clock+wall	sys2.rs:159	arm	c57b2af061aa7837	read	the date in seconds
 229	clock	sys2.rs:166	arm	f8d32fde4d19255c	read	one ms
-97	rlimit	sys.rs:1144	arm	fd8d2e22ede99c77	read	stack 8 MiB, files 256, everything else without bound
-302	rlimit+fixed	sys.rs:1147	arm	b45fe65c53fc3667	read	a new limit is EPERM unless it is the one in force
-99	sysinfo	sys.rs:1153	arm	fe01506a2d817fcf	read	the page budget of the process as the machine's memory
-217	getdents	sys.rs:611	getdents	c8f42f2f8736b76a	read	. and .. first, then the volume's order; the names of the moment of the open; a listing that meets a busy disk is asked again, never short
-158	arch_prctl	sys.rs:1164	arm	1070671a2765734a	read	the FS base only
-158/0x1002,158/0x1003	linux	sys.rs:1164	arm	1070671a2765734a	-	ARCH_SET_FS, ARCH_GET_FS
-318	linux	meta.rs:230	getrandom	462c2da31168b3f8	-	from the kernel's generator, up to 32 MiB a call
+97	rlimit	sys.rs:1416	arm	fd8d2e22ede99c77	read	stack 8 MiB, files 256, everything else without bound
+302	rlimit+fixed	sys.rs:1419	arm	b45fe65c53fc3667	read	a new limit is EPERM unless it is the one in force
+99	sysinfo	sys.rs:1425	arm	fe01506a2d817fcf	read	the page budget of the process as the machine's memory
+217	getdents	sys.rs:742	getdents	955f77fe6303fa08	read	. and .. first, then the volume's order; the names of the moment of the open; each name is asked for by itself, so a busy disk does not begin the listing anew
+158	arch_prctl	sys.rs:1436	arm	1070671a2765734a	read	the FS base only
+158/0x1002,158/0x1003	linux	sys.rs:1436	arm	1070671a2765734a	-	ARCH_SET_FS, ARCH_GET_FS
+318	linux	meta.rs:248	getrandom	462c2da31168b3f8	-	from the kernel's generator, up to 32 MiB a call
 204	affinity	sys2.rs:119	arm	5b3db93fcc440fca	read	one core
 90,268	chmod+rw	sys2.rs:129	arm	6fe9985bf1298edb	read	EPERM for a mode without the owner's read and write; else 0, and nothing is kept
 157	prctl	sys2.rs:146	arm	1fb6d853a5d6a0ac	read	the thread's name only; every other EINVAL
@@ -110,32 +110,32 @@ self-exe	note	sys2.rs:27	is_self_exe	678663197749db6b	read	the one path of /proc
 98	zeros	sys2.rs:151	arm	58e625a370446231	read	getrusage is all zero
 100	times	sys2.rs:152	arm	6ed7393f30689491	read	zero, and uptime in ticks
 51,52	notsock	sys2.rs:177	arm	24b2714032cec7c8	read	ENOTSOCK, on a socketpair too
-77	ftruncate	sys3.rs:347	ftruncate	b47e24cad0f5b245	read	EFBIG over 128 MiB
-76	ftruncate	sys3.rs:360	truncate_path	0ad4bcdc279a3252	read	EFBIG over 128 MiB, EACCES where the person may not write
-size	note	sys3.rs:270	set_len	70a3c289549baef1	read	where the 128 MiB is held; a file grows by 1 MiB at a time
-285	fallocate	sys3.rs:381	fallocate	13ab3c445b101ec4	read	mode 0 grows the file; KEEP_SIZE does nothing; the others EOPNOTSUPP
-73	linux	sys3.rs:436	flock	2e8809338ce76f69	-	flock, by open description and by the file's identity
-290,284	linux	sys3.rs:468	eventfd	2388791b086db7dd	-	eventfd
-291,213	linux	sys3.rs:476	epoll_create	e7b5a8678e39649d	-	epoll_create
-233	linux	sys3.rs:483	epoll_ctl	f9188eaae2ebfe4f	-	epoll_ctl
-232,281	linux	sys3.rs:519	epoll_wait	8b0b5a6b6348ea97	read	edge triggering is served as level
-53	socketpair	sys3.rs:569	socketpair	9ec18226899f3b61	read	AF_UNIX; datagram and seqpacket are byte streams
-44,45	linux	sys3.rs:602	is_sock	77da81e4aa884167	-	on a socketpair's end
-40	linux	sys3.rs:609	sendfile	57fc57d09eab325a	-	from a file
+77	ftruncate	sys3.rs:355	ftruncate	b47e24cad0f5b245	read	EFBIG over 128 MiB
+76	ftruncate	sys3.rs:368	truncate_path	0ad4bcdc279a3252	read	EFBIG over 128 MiB, EACCES where the person may not write
+size	note	sys3.rs:276	set_len	70a3c289549baef1	read	where the 128 MiB is held; a file grows by 1 MiB at a time
+285	fallocate	sys3.rs:389	fallocate	13ab3c445b101ec4	read	mode 0 grows the file; KEEP_SIZE does nothing; the others EOPNOTSUPP
+73	linux	sys3.rs:444	flock	2e8809338ce76f69	-	flock, by open description and by the file's identity
+290,284	linux	sys3.rs:476	eventfd	2388791b086db7dd	-	eventfd
+291,213	linux	sys3.rs:484	epoll_create	e7b5a8678e39649d	-	epoll_create
+233	linux	sys3.rs:491	epoll_ctl	f9188eaae2ebfe4f	-	epoll_ctl
+232,281	linux	sys3.rs:527	epoll_wait	8b0b5a6b6348ea97	read	edge triggering is served as level
+53	socketpair	sys3.rs:577	socketpair	9ec18226899f3b61	read	AF_UNIX; datagram and seqpacket are byte streams
+44,45	linux	sys3.rs:610	is_sock	77da81e4aa884167	-	on a socketpair's end
+40	linux	sys3.rs:617	sendfile	0c060ae7b3f4a1a4	-	from a file
 7504,7505,7506,7507	absent	ldso.rs:295	gate	4a78233c3f601466	-	UnaOS's own loader's calls: ENOSYS to a program that it did not load
 60,231	linux	thread.rs:368	on_exit	768db4ea5c85f10a	-	exit, exit_group
-1st-session	note	mod.rs:830	run_inner	ba89a5925b4f93e2	read	the session ends with its first program: what is left is killed
+1st-session	note	mod.rs:895	run_inner	9dd5050de01e7e6f	read	the session ends with its first program: what is left is killed; the card "memory is nearly full" can stop it
 mounts	note	^shell.rs:7637	vfs_mount_table	f61226ddd0696519	inferred	the mounts are /, /boot, /apps, /lib, the data and hot-plug volumes; none serves /dev, /proc or /sys. A folder of that name on the root volume would show. dev.rs answers three names under /dev
 binds	note	^fs/bootdisk.rs:1390	bind	fadbf80fabc3c6e7	read	where those mounts are made
 normal	note	^shell.rs:60	normalize_path	9e2bde621f9b31a1	read	the letters of a path, without asking the disk
-21,269,439	access	sys.rs:856	do_access	27aae32f96d1f36c	read	there, and for writing as the access list says; no execute permission is judged; faccessat2 with its flags unread
-200,234	linux	proc.rs:668	tgkill	182caa54f7b814ba	-	to that thread; a default action takes the process
+21,269,439	access+mode	sys.rs:1117	do_access	274666f0a1d1c49b	read	X_OK by the bit that stat shows, writing as the access list says; EINVAL for other bits; the flags of faccessat2 unread
+200,234	linux	proc.rs:706	tgkill	182caa54f7b814ba	-	to that thread; a default action takes the process
 16/0x5421	linux	sys3.rs:149	fd_ioctl	a476522c90acbee7	-	FIONBIO: the open description's O_NONBLOCK
 16/0x5450,16/0x5451	linux	sys3.rs:149	fd_ioctl	a476522c90acbee7	-	FIONCLEX, FIOCLEX
 16/0x541b	linux	sys3.rs:149	fd_ioctl	a476522c90acbee7	-	FIONREAD
-72-if	note	sys.rs:1101	guard	d38988d1d5f9bf07	read	F_GETLK, F_SETLK and F_SETLKW go to the record locks before the switch
+72-if	note	sys.rs:1373	guard	d38988d1d5f9bf07	read	F_GETLK, F_SETLK and F_SETLKW go to the record locks before the switch
 72/5,72/6,72/7	linux	reclock.rs:58	fcntl	9eb941b9591bd52d	-	record locks: by range, by process, gone at any close of the file; no EDEADLK; ENOLCK at 1024 ranges of all programs
-228-if	note	sys.rs:1182	guard	fa8905cf58844248	read	a clock past 11 is EINVAL, so are the clocks of one process or thread by number
+228-if	note	sys.rs:1454	guard	fa8905cf58844248	read	a clock past 11 is EINVAL, so are the clocks of one process or thread by number
 91-if,93-if	note	sys2.rs:136	guard	25c66650e9f28658	-	EBADF for a descriptor that is not open
 91	chmod+rw	sys2.rs:137	arm	fe20d16bd8f3e980	read	as chmod
 93	chown	sys2.rs:138	arm	29b5a1c603bfb277	read	as chown
@@ -144,17 +144,27 @@ chmod-mode	note	sys2.rs:36	chmod	bf48299cf9465f9e	read	what chmod and fchmod ans
 chown-ids	note	sys2.rs:41	chown	3ca31adbeec463ac	read	what chown and its kin answer to a pair
 160	rlimit+fixed	sys2.rs:46	setrlimit	baac5b00bbe7098e	read	EPERM unless it is the limit in force
 86,265	link	meta.rs:179	linkat	af2c1366af613500	read	no volume keeps two names for one file: ENOENT and EEXIST first, then EPERM
-137	statfs	meta.rs:211	statfs	885707b27aa06e77	read	type UNAF, blocks of 4096, no count of files; ENOSYS on a volume that is not UnaFS
-138	statfs	meta.rs:223	fstatfs	7f5a9f359d1cfe68	read	the same by descriptor; ENOSYS for a pipe
-room	note	meta.rs:194	room	51780c2de026cdf4	read	the numbers of statfs
-235-if	note	meta.rs:259	guard	59eb0a4ee2eb4480	-	EFAULT for no path
+137	statfs	meta.rs:225	statfs	93bfd962ae75bac2	read	type UNAF, blocks of 4096, no count of files; ENOSYS on a volume that is not UnaFS
+138	statfs	meta.rs:238	fstatfs	377113a28ca1e839	read	the same by descriptor; ENOSYS for a pipe
+room	note	meta.rs:195	room	26cc5ed7262fcff3	read	the numbers of statfs; the terminal is told when a file below the folder was written without room for exact times
+235-if	note	meta.rs:277	guard	59eb0a4ee2eb4480	-	EFAULT for no path
 280,261,235	utimens	meta.rs:141	utimensat	f69a615f094c91c7	read	the two times are set, with nanoseconds, on UnaFS; EPERM on FAT and where the person may not write
 set-times	note	meta.rs:98	set_times	7bf071afc34622e5	read	"now" is the volume's next stamp
 stat-times	note	meta.rs:44	times_of	add8b2306729fcd0	read	three times with nanoseconds on UnaFS; elsewhere one, in whole seconds
-stat-mode	note	dev.rs:71	runs	4ef423ff9eb66f6f	read	a program: no extension, or .lnx .so .sh, and it begins with an ELF header or #!
+stat-mode	note	dev.rs:71	runs	1b79be24a0d292ff	read	a program begins with an ELF header or #!; a file named .rs .rlib .rmeta .o .a .d .h .c .toml .lock .json .txt .md is never one
 path:/dev/null,path:/dev/zero,path:/dev/urandom	linux	dev.rs:30	at	6f66dd52fc657ba8	read	three devices; /dev/urandom only where the processor makes random numbers (the lane shows it)
 path:/dev,path:/dev/	note	dev.rs:45	ours	f3a7d3fda9e3ebcf	read	no other name is there, and no program makes, renames or removes one: EACCES
 wall-clock	note	dev.rs:113	now_ms	7ca1b3ada37a185d	read	uptime and the difference to the clock file stamps are written by
-rename-over	note	^fs/vfs.rs:2430	rename_over#2	d9f4878e8f52c3ad	read	"in use" when the replaced file has a pin: any open descriptor or map; both must be the person's to write
-memory	note	^usermem.rs:245	global_room	c4ec08ba8329838d	read	a frame is given while what programs hold is under half of the free pool: all Linux programs together get half the pool and 96 MiB
+rename-over	note	^fs/vfs.rs:2430	rename_over#2	2d3a747c13f93005	read	an open file that is replaced lives on without a name until its last close (SR10883); "in use" only when it has versions, or before the boot has made the place for such files
+memory	note	^usermem.rs:293	global_room	df8e8e37434951fb	read	Linux programs may take all of the frame pool but a reserve: 512 MiB or an eighth of it, at most a half; anyone else is asked as if they held nothing
 names	note	names.rs:49	of	43a7f64fce4d1e0a	-	what a name was is kept while the volume's root is the same
+24	linux	mod.rs:645	dispatch	597b193503e42c91	-	sched_yield: 0, and the core is given up once no lock is held
+162	linux	sys.rs:1099	sync_all	95a7da38930523b5	-	sync: every disk's flush; 0 always, a failure is said in the log
+306	linux	sys.rs:1065	sync_fd	2d4447bee72e3e0e	-	syncfs: the flush of the descriptor's disk
+sys-if	note	sys.rs:1252	guard	80334f51ae24f5ac	read	ENOMEM for a new map, process, thread, pipe, socketpair, eventfd or epoll while the kernel heap has under 32 MiB
+heap-low	note	vm.rs:275	heap_low	47062b7890632112	read	the 32 MiB
+no-room	note	vm.rs:268	no_room	ad49b73d5f37c57e	read	more writable memory than there is for Linux programs: the pages of files that are kept count as free
+oom	note	oom.rs:25	again	4481701f03942b32	read	who is ended when the memory is full: the one that holds the most, the younger of two alike; never a program of UnaOS
+script	note	exec.rs:70	script	cc6daf579ccfd4cf	read	256 bytes of the first line, one argument, as Linux
+no-run	note	sys.rs:1112	no_run	bf277715ea1d2e12	read	EACCES for a folder and for a file whose mode shows no execute bit
+reserve	note	^usermem.rs:251	reserve	679e7c084b74f3b9	read	512 MiB or an eighth of the pool, and never more than a half of it

@@ -1,0 +1,34 @@
+start 00:38:09 load 3.55 2.92 2.07
+hello-e rc=0 built=hello from rustc
+hello hello-e rc=0 s=.5534281 target=M
+end 00:38:14
+start 00:38:14 load 3.42 2.91 2.07
+core core-e rc=0 s=.7892298 target=1M
+end 00:38:19
+start 00:38:20 load 3.39 2.91 2.07
+builder builder-e rc=0 s=96.64831 target=36M
+end 00:40:00
+start 00:40:00 load 3.39 3.04 2.21
+boot boot-e rc=0 s=44.34508 target=177M
+end 00:40:45
+start 00:40:45 load 3.49 3.12 2.28
+kernel kernel-e rc=0 s=460.3295 target=466M
+end 00:48:27
+663b32eac8599b255ef2c5cc372ae8ead2d61f6c61324dbb3f23999e510d278f  w/home/una/target/x86_64-unaos/release/unaos-kernel
+CHAIN-END
+
+hello hello-m rc=0 s=5.0094 target=M
+pm pm-m rc=0 s=5.0092 target=M
+core core-m rc=0 s=5.0096 target=1M
+builder builder-m rc=0 s=185.28 target=37M
+boot boot-m rc=0 s=105.18 target=178M
+musl (answers of trunk):  edit 1: exit 0, compiled 1, prints n=111  edit 2: exit 0, compiled 1, prints n=222  edit 3: exit 0, compiled 1, prints n=333
+| musl | stamps-ns | 8 | 8 | 0 | 0 | 0 | 0 ms | 0 | 0 |
+MUSL-SMALL-END
+kernel kernel-m rc=0 s=866.84 target=467M
+MUSL-END
+start 01:09:40 load 0.88 1.13 1.53
+kernel kern-off-e rc=0 s=453.7353 target=273M
+end 01:17:16
+663b32eac8599b255ef2c5cc372ae8ead2d61f6c61324dbb3f23999e510d278f  w/home/una/target/x86_64-unaos/release/unaos-kernel
+OFF-END

@@ -20,6 +20,8 @@ pub const SHAPES: &[&str] = &[
     // the bench's copy (hand-bench.tsv): existence before permission, files by identity, times and dates kept
     "stat+kept", "open+place", "mkdir+seen", "unlink+seen", "rename+over", "chmod+rw", "chown", "clock+wall", "rlimit+fixed", "link",
     "utimens", "statfs",
+    // and at e565e58a3: the execute bit counts, a script runs, a flush is asked, only a terminal has a size, an open file is replaced
+    "access+mode", "execve+mode", "fsync+flush", "ioctl+con", "rename+open",
 ];
 
 /// Calls whose arms are read a level deeper: (nr, function holding the inner `match`, its scrutinee; `None` = the arm itself).
@@ -105,7 +107,8 @@ struct Func {
 }
 
 struct Guard {
-    nr: u32,
+    /// `None`: what `fn handle` of `file` does before its table, for whatever numbers.
+    nr: Option<u32>,
     file: String,
     line: usize,
     text: String,
@@ -385,6 +388,26 @@ impl Source {
         c.3
     }
 
+    /// The numbers `dispatch` names: those that end the process (an `if` whose body calls `exit_current`), and any other.
+    fn dispatched(&self, f: &Func) -> (Vec<u64>, Vec<u64>) {
+        struct C(Vec<syn::ExprIf>);
+        impl<'ast> Visit<'ast> for C {
+            fn visit_expr_if(&mut self, i: &'ast syn::ExprIf) {
+                self.0.push(i.clone());
+                visit::visit_expr_if(self, i);
+            }
+        }
+        let mut c = C(Vec::new());
+        c.visit_block(&f.block);
+        let mut ends = Vec::new();
+        for i in c.0.iter().filter(|i| text(&i.then_branch).contains("exit_current (")) {
+            let cond = &i.cond;
+            ends.extend(self.compared(&Func { file: f.file.clone(), line: f.line, print: String::new(), block: syn::parse_quote!({ #cond }) }, "nr"));
+        }
+        let more = self.compared(f, "nr").into_iter().filter(|n| !ends.contains(n)).collect();
+        (ends, more)
+    }
+
     fn call_args(&self, f: &Func, callee: &str) -> Vec<Vec<syn::Expr>> {
         struct C<'a>(&'a str, Vec<Vec<syn::Expr>>);
         impl<'ast> Visit<'ast> for C<'_> {
@@ -472,6 +495,12 @@ pub fn table(dir: &Path, hand_text: &str) -> Result<Table, Vec<String>> {
             pr.push(format!("{file}:{}: fn handle has {} `match nr`, 1 wanted", f.line, m.out.len()));
             continue;
         }
+        // what stands before the table may answer instead of it
+        for (k, st) in f.block.stmts.iter().filter(|s| before_table(s)).enumerate() {
+            let key = format!("{}-if{}", file.trim_end_matches(".rs"), if k == 0 { String::new() } else { format!("#{}", k + 1) });
+            let said = if let syn::Stmt::Expr(syn::Expr::If(i), _) = st { text(&*i.cond) } else { text(st) };
+            guards.insert(key, Guard { nr: None, file: file.clone(), line: st.span().start().line, text: said, print: fingerprint(st.to_token_stream()) });
+        }
         for a in src.arms(&file, &m.out[0], "the syscall table", true, &mut pr) {
             if a.wild {
                 next = table_after(&a.body);
@@ -489,7 +518,7 @@ pub fn table(dir: &Path, hand_text: &str) -> Result<Table, Vec<String>> {
                             key = format!("{n}-if#{k}");
                         }
                         let body = &a.body;
-                        guards.insert(key, Guard { nr: n as u32, file: file.clone(), line: a.line, text: text(g), print: fingerprint(quote::quote!(if #g => #body)) });
+                        guards.insert(key, Guard { nr: Some(n as u32), file: file.clone(), line: a.line, text: text(g), print: fingerprint(quote::quote!(if #g => #body)) });
                     }
                     None => {
                         served.insert(n as u32, (file.clone(), a.line, a.body.clone()));
@@ -499,14 +528,20 @@ pub fn table(dir: &Path, hand_text: &str) -> Result<Table, Vec<String>> {
         }
     }
     for (k, g) in &guards {
-        if !served.contains_key(&g.nr) {
-            pr.push(format!("{}:{}: call {} ({}) is served only `if {}`: the reader does not know what it answers otherwise", g.file, g.line, g.nr, crate::names::name(g.nr), clip(&g.text)));
+        if let Some(n) = g.nr.filter(|n| !served.contains_key(n)) {
+            pr.push(format!("{}:{}: call {n} ({}) is served only `if {}`: the reader does not know what it answers otherwise", g.file, g.line, crate::names::name(n), clip(&g.text)));
         }
         t.guards.insert(k.clone(), (format!("{}:{}", g.file, g.line), g.text.clone()));
     }
     match src.func("mod.rs", "dispatch") {
         Some(f) => {
-            let ends = src.compared(f, "nr");
+            let (ends, more) = src.dispatched(f);
+            // a call it does more for than end the process: the answer is the table's, the rest a hand line of `dispatch` says
+            for n in more {
+                if !hand.iter().any(|r| r.func == "dispatch" && keys(&r.keys).contains(&Ok((n as u32, None)))) {
+                    pr.push(format!("mod.rs:{}: fn dispatch does more for call {n} ({}) than ask the table, and hand.tsv has no line `{n}` of fn dispatch for it", f.line, crate::names::name(n as u32)));
+                }
+            }
             if ends.is_empty() {
                 pr.push(format!("mod.rs:{}: fn dispatch names no exit number", f.line));
             }
@@ -579,10 +614,13 @@ pub fn table(dir: &Path, hand_text: &str) -> Result<Table, Vec<String>> {
 
     for (k, g) in &guards {
         if !hand.iter().any(|r| r.func == "guard" && r.keys.split(',').any(|x| x == k)) {
-            pr.push(format!(
-                "{}:{}: call {} ({}) has an arm with a condition and hand.tsv has no line `{k}` for it: `if {}` ({})",
-                g.file, g.line, g.nr, crate::names::name(g.nr), clip(&g.text), g.print
-            ));
+            pr.push(match g.nr {
+                Some(n) => format!(
+                    "{}:{}: call {n} ({}) has an arm with a condition and hand.tsv has no line `{k}` for it: `if {}` ({})",
+                    g.file, g.line, crate::names::name(n), clip(&g.text), g.print
+                ),
+                None => format!("{}:{}: fn handle does something before its table and hand.tsv has no line `{k}` for it: `{}` ({})", g.file, g.line, clip(&g.text), g.print),
+            });
         }
     }
     for (n, (file, line, body)) in &served {
@@ -660,7 +698,7 @@ pub fn table(dir: &Path, hand_text: &str) -> Result<Table, Vec<String>> {
             }
         }
         // the requests that an arm with a condition takes before the switch: the hand lines name them
-        if guards.values().any(|g| g.nr == *n) {
+        if guards.values().any(|g| g.nr == Some(*n)) {
             for ((_, s), r) in by_key.range((*n, Some(0))..=(*n, Some(u64::MAX))) {
                 if let Some(s) = s {
                     t.sub.entry((*n, *s)).or_insert_with(|| entry(r));
@@ -926,4 +964,11 @@ fn table_after(e: &syn::Expr) -> Option<String> {
     let mut c = C(None);
     c.visit_expr(e);
     c.0
+}
+
+/// A statement of `fn handle` that is neither its table nor a name thrown away (`let _ = info;`).
+fn before_table(s: &syn::Stmt) -> bool {
+    let mut m = Matches { want: "nr", out: Vec::new() };
+    m.visit_stmt(s);
+    m.out.is_empty() && !matches!(s, syn::Stmt::Local(l) if matches!(l.pat, syn::Pat::Wild(_)))
 }

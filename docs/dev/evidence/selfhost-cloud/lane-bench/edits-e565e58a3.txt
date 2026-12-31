@@ -1,0 +1,8 @@
+== edit.sh, the bench's answers at e565e58a3, --set stamps-ns, nothing waived
+first rc=0  1 Compiling proj; -> n=1
+again rc=0  -> n=1
+edited rc=0  1 Compiling proj; -> n=2
+samesec rc=0  1 Compiling proj; -> n=3
+samesec2 rc=0  -> n=3
+== sec.sh, the same
+edited in the build's own second: 8 of 8; old program kept: 0
