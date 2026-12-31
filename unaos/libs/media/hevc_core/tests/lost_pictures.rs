@@ -509,6 +509,25 @@ fn a_marked_picture_that_is_no_entry_does_not_end_the_marks() {
     }
 }
 
+/// SR10967: a missing entry picture is counted with the next that is lost, or by a seek, whichever is first.
+#[test]
+fn a_missing_picture_is_counted_with_the_next_loss_or_by_a_seek() {
+    let head = [(true, intra(19, 0, 50, 4)), (true, vec![]), (false, intra(1, 1, 60, 4))];
+    for seek in [false, true] {
+        let mut d = decoder(0);
+        for (key, data) in &head {
+            d.set_key(*key);
+            assert_eq!((d.decode_sample(&sample(data)), d.lost_pictures()), (Ok(()), 0));
+        }
+        if seek {
+            d.reset();
+        } else {
+            assert!(d.decode_sample(&sample(&inter(1, 2, &[-1], &[], 2))).is_err());
+        }
+        assert_eq!(d.lost_pictures(), if seek { 1 } else { 2 });
+    }
+}
+
 /// The first sample of a film is empty, and the decoder was set back before it (a player's open): lost there and then, not with the next one.
 #[test]
 fn a_missing_first_picture_is_lost_at_its_own_time() {

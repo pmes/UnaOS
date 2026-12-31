@@ -344,6 +344,16 @@ fn a_refresh_without_an_end_is_not_passed_over_for_ever() {
     assert_eq!((d.lead_in_pictures(), d.lost_pictures(), d.goes_on()), (603, 697, false));
 }
 
+/// The blank frame a film entered at a refresh begins over is not the named picture's to take.
+#[test]
+fn the_named_picture_does_not_take_the_blank_frame() {
+    let mut f = refresh(true)[8..].to_vec();
+    f[3].1 = slice_with(p(0x61, 5, 11, 11), Mbs::Copy(4), Some(4), &[]);
+    let mut d = decoder();
+    let (shown, failed) = play(&mut d, &f);
+    assert_eq!((shown, failed, d.lost_pictures()), ((19..40).map(|k| (k, 50)).collect(), (11..19).collect(), 8));
+}
+
 /// A long refresh with many pictures that are no references between its own is a lead-in to its end, however many those are.
 #[test]
 fn a_long_refresh_is_a_lead_in_to_its_end() {
@@ -360,6 +370,22 @@ fn a_long_refresh_is_a_lead_in_to_its_end() {
         assert!(shown.len() as u32 >= 4 * (more + 1), "{count} numbers, {more} more each");
         assert_eq!(d.lead_in_pictures(), (count * (more + 1)) as u64, "{count} numbers, {more} more each");
     }
+}
+
+/// In temporal direct prediction the co-located block's picture that is in no list is not another one either.
+#[test]
+fn temporal_direct_does_not_take_another_picture() {
+    let mut f = refresh(true);
+    f.truncate(11);
+    f.push((11, slice(p(0x61, 5, 11, 11), Mbs::Own(80, 4))));
+    f.push((12, slice_with(p(0x61, 5, 12, 13), Mbs::Copy(4), Some(3), &[]))); // all of it from 9
+    let mut b = Bits::default();
+    // a B slice of four skipped blocks, direct_spatial_mv_pred_flag 0
+    b.ue(0).ue(6).ue(0).u(4, 13).u(8, 24).u(1, 0).u(1, 0).u(2, 0).ue(0).ue(4).u(1, 1).align();
+    f.push((13, raw(0x01, &b.0)));
+    let mut d = decoder();
+    let (shown, failed) = play(&mut d, &f);
+    assert_eq!((shown.iter().map(|s| s.0).collect::<Vec<_>>(), failed, d.lost_pictures()), ((0..13).collect(), vec![13], 1));
 }
 
 /// Nor are pictures that would be shown before a film's entry.
@@ -748,6 +774,25 @@ fn a_marked_picture_that_is_no_entry_does_not_end_the_marks() {
         assert_eq!(keyed(&mut d, &[(true, sets()), (false, own()), (false, copy(2, 4))]), (vec![(1, 60), (2, 60)], vec![], 0), "at the start, set back {back}");
     }
     assert_eq!(keyed(&mut decoder(), &[(true, idr(0, 50, 4)), (false, copy(1, 4)), (true, sets()), (false, idr(1, 60, 4))]), (vec![(0, 50), (1, 50), (3, 60)], vec![], 0));
+}
+
+/// SR10967: a missing entry picture is counted with the next that is lost, or by a seek, whichever is first.
+#[test]
+fn a_missing_picture_is_counted_with_the_next_loss_or_by_a_seek() {
+    let head = [(true, idr(0, 50, 4)), (true, vec![]), (false, slice(p(0x61, 5, 1, 1), Mbs::Own(60, 4)))];
+    for seek in [false, true] {
+        let mut d = decoder();
+        for (key, data) in &head {
+            d.set_key(*key);
+            assert_eq!((d.decode_sample(&sample(data)), d.lost_pictures()), (Ok(()), 0));
+        }
+        if seek {
+            d.reset();
+        } else {
+            assert!(d.decode_sample(&sample(&copy(2, 2))).is_err());
+        }
+        assert_eq!(d.lost_pictures(), if seek { 1 } else { 2 });
+    }
 }
 
 /// The first sample of a film is empty, and the decoder was set back before it (a player's open): lost there and then, not with the next one.
