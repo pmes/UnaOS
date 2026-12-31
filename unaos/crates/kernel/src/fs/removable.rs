@@ -494,7 +494,6 @@ pub fn mounted_names() -> Vec<String> {
 }
 
 /// The block source of the disk mounted as `name`.
-#[cfg(feature = "witness")]
 pub fn source_named(name: &str) -> Option<BlockSource> {
     MOUNTED.lock().iter().find(|v| v.name == name).map(|v| v.source())
 }
