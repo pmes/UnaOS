@@ -720,3 +720,14 @@ Who has the name index (by reading, stage tip 09d974936):
   :: WRITEYIELD: mib=64 ms=1092 away_ms=21 bound=50 idle_away_ms=10 call_ms=31 whole_ms=48 whole_call_ms=30 -> PASS ::
   Correction to ns1: `between_max_ms=250` of QUARRYBUSY is not the disk's: the desktop's service pass comes every 250 ms when nothing happens (INDEXBUILD quiet=2/251).
   INDEXBUILD: the test's own old leg could not show the fault by gaps (264 against 251): it is judged by the steps' length on the drawing task from here on (65 ms there, 0 steps now).
+
+== pw1 pa1 pw2 pa2 pw3 pa3: six boots of 110 s on 5808f9f8b, in turn: pw = guest memory as the host gives it, pa = all of it taken before the start (-mem-prealloc). Disk wait joined by hand, read once by the
+   other seat, consistent. Host load 5.8 to 8.4; steal 0 in every line below.
+  waits under a memory lock        pw1                        pw2     pw3     pa1   pa2   pa3
+  one page zeroed, frames.rs:129   75 ms                      56      61      none  none  none
+  [heap] slow alloc                49 ms, 980,480 bytes       none    none    none  none  none
+  So the first touch of a page that the host has not given yet is what those waits are (3 of 3 without, 0 of 3 with). The 228 ms of np1 has the same shape and did not come again: for that one it is likely, not shown.
+  On a real machine memory is there from the start: this wait is the lane's own. `UNAOS_SELFBUILD_PREALLOC=1` for a run whose subject is time; not the default (it takes 6 GB at once).
+  What does not change with it: key_queue 126 147 128 / 139 155 112 (a shell window opening, SR11070); the first compositor pass at the first-user form, 97 to 135 ms.
+  One more, not memory: pa2 hid_gap 322: the input pass itself took 105 to 221 ms, five times in a row, while another core held the serial port's lock for 643 ms (serial.rs:276); nt1's 88 is beside one of 108 ms.
+  The input pump prints, and printing waits for whoever writes a long line.
