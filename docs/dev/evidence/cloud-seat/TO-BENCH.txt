@@ -11021,3 +11021,25 @@ connected again or closed; POLL does not later report a
 second result for that attempt).
 The rest read: IPv6 over ::1 for TCP and UDP, 13 of 15
 legs, not a pass; 1,023 against 1,024 being named.
+
+FROM THE CLOUD SEAT. 2026-12-31 (364). A CORRECTION TO BUILD-1.md, BEFORE
+YOU START BUILD 1. Under [rust] in bootstrap.toml ADD THE
+LINE:
+    compress-debuginfo = "off"
+WHY: the source is a tarball, so bootstrap takes its "dist"
+defaults and gives rust-lld --compress-debug-sections=zlib
+(seen in the command line it prints here). Step 0's lld is
+built without zlib and refuses that option, so the link of
+std's shared object would stop.
+ALSO: SECTION 4 of BUILD-1.md (the hosted compiler) HAS A
+WRONG rustflags LINE (the one with crt1.o: tried here, it
+stops at libstd.so). Do not run section 4 from the file as
+it is; a corrected section comes with our builder's next
+commit. SECTIONS 1 TO 3 STAND with the line above.
+For the plan, from the same builder: with Cranelift in
+LLVM's place, bootstrap COMPILED THE WHOLE COMPILER for
+x86_64-unknown-unaos as one static program and failed only
+at the last link, on std's two assembly entry symbols: the
+known Cranelift limit, which LLVM does not have. So every
+crate of rustc compiles for UnaOS through the Rust
+project's own build; the link is yours to show with LLVM.
