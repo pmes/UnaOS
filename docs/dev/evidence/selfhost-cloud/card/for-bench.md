@@ -423,3 +423,36 @@ STEP 8. The card.
 14. The builder compiles unafs as the kernel links it. Since the
     join that asks for nothing from the registry but what the
     lock already had.
+
+DISKS THAT ARE NOT OURS ALONE (UnaOS beside macOS)
+You were right: no disk of our tests had a stranger on it. Now
+four have, made by our own GPT and FAT writers:
+unaos/libs/sys/amber_core/tests/beside/mod.rs
+  1. Apple's ESP, an APFS partition, our ESP, our UnaFS
+  2. ours first, then Apple's two
+  3. our ESP, our UnaFS, a second ESP of ours
+  4. that second ESP first
+What our readers go by, before and after:
+  reader               goes by                on all four
+  una-card p2, and     the type UnaFS, any    finds ours
+  the self-check       slot; two: refused
+  una-card resalt      two partitions alone,  refuses
+                       slot, type and name
+  guard of -o DEVICE   the same as resalt     foreign, with a
+                                              list of what is
+                                              there
+  una-card show        all, by slot           lists all
+  builder card         asks una-card          finds ours
+None went by "the first FAT" or "the first partition". One
+change: resalt's refusal now says what the disk holds.
+resalt on a disk beside macOS is refused on purpose. The disk's
+GUID belongs to all who are on it. Such a disk is no copy of
+another card, so it needs no salt from us.
+YOURS: the kernel's reader. The fixture is there for it. Its
+second and fourth layouts matter too: with ours first a reader
+by order looks right, and with two ESPs of ours the first is
+not always the one that was loaded from.
+ONE THING SEEN, not judged: install beside macOS gives its two
+partitions fixed GUIDs (install/selfinstall.rs:966-967,
+UNAOS-BESIDE-ESP and -UFS). Two laptops installed so have equal
+partition GUIDs; their disks' own GUIDs differ.

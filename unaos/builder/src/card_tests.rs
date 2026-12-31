@@ -11,6 +11,9 @@ use std::process::Command;
 use std::time::{Duration, SystemTime};
 use unafs::{BlockDevice, FileKind};
 
+#[path = "../../libs/sys/amber_core/tests/beside/mod.rs"]
+mod beside;
+
 const DAY: u64 = 1_790_000_000;
 
 fn put(f: PathBuf, data: impl AsRef<[u8]>) {
@@ -99,6 +102,14 @@ impl Drop for Small {
     }
 }
 
+/// The one partition of that type, in whatever slot it stands.
+fn part(card: &[u8], kind: amber_core::plan::PartKind) -> amber_core::gpt::Entry {
+    let t = amber_core::gpt::parse_image(card).unwrap();
+    let all: Vec<_> = t.entries.iter().map(|e| e.1).filter(|e| e.type_guid == kind.type_guid()).collect();
+    assert_eq!(all.len(), 1);
+    all[0]
+}
+
 /// p2 of a card, as a file of its own.
 fn p2(card: &Path, to: &Path) -> PathBuf {
     let _ = fs::remove_file(to);
@@ -161,7 +172,7 @@ fn a_card_has_what_was_staged_and_twice_the_same_bytes() {
     assert!(t.keys().any(|k| k.starts_with("/jobs/status/ST")), "no jobs");
     // On p1: the boot files and the list, and nothing that lives on p2.
     let card = fs::read(s.card()).unwrap();
-    let e = amber_core::gpt::parse_image(&card).unwrap().entries[0].1.clone();
+    let e = part(&card, amber_core::plan::PartKind::Esp);
     let mut esp = amber_core::block::MemBlock::from_bytes(card[e.first_lba as usize * 512..(e.last_lba as usize + 1) * 512].to_vec());
     amber_core::fat32_check::check(&mut esp).unwrap();
     let on = fatfs::FileSystem::new(std::io::Cursor::new(esp.data), fatfs::FsOptions::new()).unwrap();
@@ -331,6 +342,28 @@ fn a_damaged_volume_is_found() {
     assert!(e.contains("the jobs: the volume's export differs"), "{e}");
 }
 
+/// CARDBESIDE (LEDGER SR2243): a volume the builder made, on a disk that has others on it, Apple's EFI partition first. It is found and
+/// passes the builder's check; where there are two UnaFS partitions, neither is guessed.
+#[test]
+fn the_volume_is_found_and_checked_beside_macos() {
+    let s = Small::new("beside");
+    s.lay().unwrap();
+    let ours = fs::read(p2(&s.card(), &s.at("p2"))).unwrap();
+    let (root, target) = (s.at("root"), s.at("target"));
+    let a = Ask { root: &root, target: &target, out: &s.card(), bootlist: false, date: None, knob: &|_| None, room: (16, 1), dry: false, erase_foreign: false, say: &|_| () };
+    let jobs = Jobs::read(&root).unwrap();
+    for kinds in [&beside::BESIDE_MACOS[..], &beside::OURS_FIRST, &beside::TWO_FATS_OF_OURS, &beside::SECOND_FAT_FIRST] {
+        let d = beside::disk(kinds, &ours);
+        fs::write(s.at("disk"), &d.data).unwrap();
+        let v = p2(&s.at("disk"), &s.at("found"));
+        assert!(fs::read(&v).unwrap() == ours, "{kinds:?}");
+        assert_eq!(check(&a, &mut FileBlock::open(&v).unwrap(), &jobs), Ok(()), "{kinds:?}");
+    }
+    let d = beside::disk(&[beside::Kind::OurVolume, beside::Kind::TheirEsp, beside::Kind::OurVolume], &ours);
+    fs::write(s.at("disk"), &d.data).unwrap();
+    assert!(una_card::take_p2(&s.at("disk"), &s.at("none")).unwrap_err().contains("no table with one UnaFS partition"));
+}
+
 /// The volume's commits reach the disk: what unafs flushes, the seam under it flushes.
 #[test]
 fn a_flush_is_passed_down() {
@@ -492,8 +525,7 @@ fn the_builders_card_is_the_tools_card() {
         s.heard(l);
     }
     let (a, b) = (fs::read(&theirs).unwrap(), fs::read(s.card()).unwrap());
-    let t = amber_core::gpt::parse_image(&a).unwrap();
-    let v = &t.entries[1].1;
+    let v = part(&a, amber_core::plan::PartKind::UnaFS);
     let at = v.first_lba as usize * 512..(v.last_lba as usize + 1) * 512;
     assert!(a.len() == b.len() && a[..at.start] == b[..at.start] && a[at.end..] == b[at.end..], "outside p2 the cards differ");
     let (a, b) = (p2(Path::new(&theirs), &s.at("p2a")), p2(&s.card(), &s.at("p2b")));

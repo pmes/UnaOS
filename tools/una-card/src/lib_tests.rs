@@ -4,6 +4,9 @@
 // CARDSTRAIGHT (LEDGER SR2228): the straight road beside the old one, what a refusal leaves, and what a run that stops leaves. For a
 // device: a loop device over a file of this test's own, asked for that file before it is written; and nothing else, ever.
 use super::*;
+use beside::Kind;
+#[path = "../../../unaos/libs/sys/amber_core/tests/beside/mod.rs"]
+mod beside;
 use amber_core::block::MemBlock;
 use std::cell::Cell;
 use std::process::Command;
@@ -429,4 +432,82 @@ fn a_mounted_device_is_refused() {
     assert!(e.contains("it, or a part of it, is mounted at ") && e.contains("mnt"), "{e}");
     assert!(s.unwrap_err().contains("is mounted at "));
     assert!(l.holds() == before);
+}
+
+// CARDBESIDE (LEDGER SR2242): disks that are not ours alone. The first FAT on such a disk may be Apple's.
+const LAYOUTS: [&[Kind]; 4] = [&beside::BESIDE_MACOS, &beside::OURS_FIRST, &beside::TWO_FATS_OF_OURS, &beside::SECOND_FAT_FIRST];
+
+/// p2 is found by its type, in whatever slot; and what is taken out of the disk is ours to the byte.
+#[test]
+fn p2_is_found_by_what_it_is_and_not_by_its_place() {
+    let b = Bench::new("beside-p2");
+    for kinds in LAYOUTS {
+        let d = beside::disk(kinds, &volume());
+        let total = d.data.len() as u64 / SECTOR;
+        let want = (d.first(Kind::OurVolume), volume().len() as u64 / SECTOR);
+        assert_eq!(find_p2(&mut MemBlock::from_bytes(d.data.clone()), total, 512), Ok(want), "{kinds:?}");
+        let (disk, to) = (b.at("disk"), b.at("taken"));
+        fs::write(&disk, &d.data).unwrap();
+        assert!(take_p2(&disk, &to).unwrap().contains(&format!("from sector {}", want.0)));
+        assert!(fs::read(&to).unwrap() == volume());
+        fs::remove_file(&to).unwrap();
+
+        // The self-check: at the place its plan says, it is content, whatever stands before; at another it is not.
+        let mut plan = Plan::for_image(b"x", &[PartReq { kind: PartKind::Esp, size: Size::Sectors(40 * 2048), name: "a", seed: b"a" }, PartReq { kind: PartKind::UnaFS, size: Size::Sectors(want.1), name: "b", seed: b"b" }]).unwrap();
+        plan.disk_sectors = total;
+        (plan.parts[1].first, plan.parts[1].last) = (want.0, want.0 + want.1 - 1);
+        assert_eq!(look_again(&disk, &plan, 512, Some(&mut check)), Ok(()), "{kinds:?}");
+        (plan.parts[1].first, plan.parts[1].last) = (want.0 + 2048, want.0 + 2048 + want.1 - 1);
+        assert!(look_again(&disk, &plan, 512, Some(&mut check)).unwrap_err().contains("puts p2 at"));
+    }
+    // None, or two: neither is guessed.
+    for kinds in [&[Kind::TheirEsp, Kind::TheirVolume, Kind::OurEsp][..], &[Kind::OurVolume, Kind::TheirEsp, Kind::OurVolume]] {
+        let d = beside::disk(kinds, &volume());
+        fs::write(b.at("disk"), &d.data).unwrap();
+        assert!(take_p2(&b.at("disk"), &b.at("taken")).unwrap_err().contains("no table with one UnaFS partition"), "{kinds:?}");
+        assert!(!b.at("taken").exists());
+    }
+}
+
+/// Neither resalt nor the guard of `-o <device>` takes such a disk for a card, and both say what is on it.
+#[test]
+fn a_disk_that_is_not_ours_alone_is_no_card() {
+    let b = Bench::new("beside-card");
+    for kinds in LAYOUTS {
+        let d = beside::disk(kinds, &volume());
+        let names: Vec<String> = kinds.iter().map(|k| match k {
+            Kind::TheirEsp => "EFI System Partition (esp, 40 MiB)",
+            Kind::TheirVolume => "Macintosh HD (other, 3 MiB)",
+            Kind::OurEsp | Kind::OurSecondEsp => "UNAOS-ESP (esp, 40 MiB)",
+            Kind::OurVolume => "UNAOS-UNAFS (unafs, 6 MiB)",
+        }.to_string()).collect();
+        let found = format!("a GPT that una-card did not write, with {} partitions: {}", names.len(), names.join(", "));
+        assert_eq!(device::holds(&mut MemBlock::from_bytes(d.data.clone())), Ok(device::Holds::Foreign(found.clone())));
+        let f = b.at("disk");
+        fs::write(&f, &d.data).unwrap();
+        for dry in [true, false] {
+            let e = twins::resalt(&f, dry).unwrap_err();
+            assert!(e.contains("not UNAOS-ESP and UNAOS-UNAFS alone") && e.contains(&found) && e.ends_with("the card is untouched"), "{e}");
+        }
+        assert!(fs::read(&f).unwrap() == d.data, "{kinds:?}: written to");
+    }
+}
+
+/// The same on a real block device: Apple's partition first, ours behind. Refused, unchanged; erased only when that is said.
+#[test]
+fn a_disk_beside_macos_is_not_overwritten() {
+    let b = Bench::new("beside-loop");
+    let (t, p2) = (b.trees(), b.at("p2"));
+    for kinds in LAYOUTS {
+        let d = beside::disk(kinds, &volume());
+        fs::write(b.at("disk"), &d.data).unwrap();
+        let Some(l) = Loop::new(b.at("disk")) else { return test_fetch::skipped(NO_LOOP) };
+        let e = make(b.order(&t, P2::File(&p2), &l.dev)).unwrap_err();
+        assert!(e.contains("it holds a GPT that una-card did not write") && e.contains("UNAOS-ESP (esp") && e.contains("--erase-foreign-disk"), "{e}");
+        assert!(l.holds() == d.data, "{kinds:?}: a refusal wrote to the disk");
+        let said = make(Order { dry: true, ..b.order(&t, P2::File(&p2), &l.dev) }).unwrap().join("\n");
+        assert!(said.contains("it would be refused: it holds a GPT") && l.holds() == d.data, "{said}");
+        make(Order { erase_foreign: true, ..b.order(&t, P2::File(&p2), &l.dev) }).unwrap();
+        assert_eq!(device::holds(&mut MemBlock::from_bytes(l.holds()[..].to_vec())), Ok(device::Holds::OurCard));
+    }
 }

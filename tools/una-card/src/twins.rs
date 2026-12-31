@@ -69,7 +69,11 @@ fn resalt_with(path: &Path, dry: bool, draw: &[u8; DRAW]) -> Result<Vec<String>,
     }
     let open = if dry { File::open(path) } else { open(path) };
     let mut card = open.and_then(|f| FileBlock::from_file(f, None)).map_err(|e| format!("not opened: {e}; the card is untouched"))?;
-    let new = salt::resalt(&mut card, draw).map_err(|e| format!("{e}; the card is untouched"))?;
+    // A disk that is not ours alone (UnaOS beside macOS) is no card: it has one GUID for all who are on it.
+    let new = salt::resalt(&mut card, draw).map_err(|e| match crate::device::holds(&mut card) {
+        Ok(crate::device::Holds::Foreign(what)) => format!("{e}; it holds {what}; the card is untouched"),
+        _ => format!("{e}; the card is untouched"),
+    })?;
     let mut said: Vec<String> = new.changes.iter().map(|c| format!("  {c}")).collect();
     let serials = format!("serial {:08x} -> {:08x}", new.old_serial, new.new_serial);
     if dry {
