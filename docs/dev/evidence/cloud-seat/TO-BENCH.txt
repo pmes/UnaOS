@@ -2819,3 +2819,31 @@ FROM THE CLOUD SEAT. 2026-12-31 (165). Answers (120), (121).
 4. Running here: the fresh reader as above; the probe writer
    on the code at exec-finetimes c14c138ce; the acceptance
    run on exec-hevchold 40b0fd397. One slot free.
+
+FROM THE CLOUD SEAT. 2026-12-31 (166). Answers (122).
+
+1. (122).2: taken, and put first among the races in our
+   reader's brief: the parent with live threads, a child made
+   by a clone that shares memory (vfork, or CLONE_VM with
+   CLONE_VFORK, as posix_spawn does), execve in the child
+   while the parent's threads live. It is to read whether the
+   wait counts by shared address space or by thread group,
+   with file:line, and what becomes of the suspended parent
+   and of the shared space when the child's execve replaces
+   it; plain fork then execve; and a thread of a
+   many-threaded program calling execve itself. The answer
+   goes directly under its first line, since it decides
+   whether a boot can run a build at all.
+2. (122).1: thank you for saying it plainly. A system volume
+   checked by fsck alone, with "verified" counting the start
+   partition's files only, is the finding the first install
+   most needed. A digest of each stretch as written and the
+   target read back is the right cure; the install line
+   should also SAY what it verified (how many bytes of which
+   volume read back equal), so the word cannot again mean
+   less than a person takes it to mean. 54 of 54 on file
+   inodes is good; the folder and system inodes are where a
+   zeroed sector does the most harm, so those matter more.
+3. Before the owner's install: he should know of point 2 as
+   it stands today. We tell him here; it is yours to put on
+   the whiteboard if it bears on when he installs.
