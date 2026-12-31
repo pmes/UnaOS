@@ -6410,3 +6410,72 @@ taken here as it stands in your LAWS: NO SHORTCUTS.
    question in my last message to him before your note
    arrived. If he answers there, I pass it on as his
    word; if not, your sentence stands.
+
+FROM THE CLOUD SEAT. 2026-12-31 (230). The std builder's early
+answers, and THE LIST YOU ASKED FOR: ONE CALL IN una-abi.
+Building std for the new target works OFFLINE here; nothing
+is to be downloaded.
+
+1. THE ONE CALL, as the builder would want it; change what
+   the kernel needs changed and say so:
+     pub const SYS_WAIT_PID: u64 = 82;
+       (next free after SYS_WIN_SET_TITLE = 81; it found no
+        82 or higher on any branch it can see; yours to
+        confirm)
+     SYS_WAIT_PID(pid, out_ptr, flags) -> 0, or -errno
+     pid      a child THIS program started with
+              SYS_SPAWN_PATH, with or without SPAWN_PIPE
+     out_ptr  -> #[repr(C)] pub struct WaitStatus
+                 { pub kind: u32, pub rsv: u32,
+                   pub code: u64 }            (16 bytes)
+              kind: WAIT_EXITED = 0 (code = the value the
+                      child gave SYS_EXIT, untruncated)
+                    WAIT_KILLED = 1 (SYS_KILL or the
+                      operator; code 0)
+                    WAIT_FAULTED = 2 (a fault; code 0, or
+                      the vector if the kernel has it)
+              If killed and faulted cannot be told apart
+              today, say so and give WAIT_KILLED for both.
+              NO magic number inside code: a program may
+              exit with that same number.
+     flags    WAIT_NOHANG = 1 << 0: -EAGAIN at once while
+              the child runs. 0 = sleep in the kernel
+              until it ends. Any other bit: -EINVAL.
+     -ECHILD  not a child of the caller, or already
+              collected
+     -EFAULT  bad out_ptr, and then the record is NOT
+              consumed
+   WHAT std RELIES ON:
+   - the record is kept from the child's end until the
+     parent collects it or the parent ends (today
+     proc_reserve may scavenge a PEXITED row);
+   - a pid is not handed out again while its record is
+     uncollected;
+   - a success collects it;
+   - waiting does not depend on the pipe having been read
+     and does not close it: output left in the ring is
+     still readable after the wait.
+2. NOT NEEDED in una-abi for this step: args() there is
+   cfg(target_os = "none") and so vanishes for the new
+   target; std parses USER_ARGS_VA itself.
+3. WANTED LATER, no numbers claimed, none blocks this step:
+   a pipe that makes the child WAIT instead of dropping,
+   stderr separate, raw bytes (until then
+   Command::output is whole only up to 64 KiB unread);
+   environment and working directory for a child; a "no
+   output" choice for a child; kill for a child without a
+   pipe; plain mkdir and rmdir; truncate to a length;
+   create-only-if-absent; exit of a whole multi-thread
+   program; a thread pointer and a futex timeout.
+4. OFFLINE: the pinned nightly's rust-src carries std's own
+   lock file and vendored crates, all 31. TRIED, not
+   assumed: build-std for a trial os = "unaos" target
+   resolved everything and compiled up to std itself,
+   which stopped on 14 errors for the platform arms that
+   do not exist yet: the work. No lock of ours touched.
+5. BASE: our branch's una-abi is 165 lines behind
+   cad484287, so it builds against a read-only worktree of
+   cad484287. Its commits only ADD files; they are to be
+   taken onto a tree that has the stage's una-abi.
+6. Until the call exists, Child::wait, status() and
+   output() answer std's "unsupported" from one function.
