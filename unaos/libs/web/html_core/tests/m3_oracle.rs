@@ -181,6 +181,8 @@ fn chromium_domparser_on_html5lib_corpus() {
     assert_eq!(outs.len(), inputs.len());
     let mut agree = 0;
     let mut diffs = Vec::new();
+    // Aether parses its pages with `processing_instructions` off (QUEUE HTMLPIDEFAULT): the same documents in that setting too
+    let (mut product, mut product_pi) = (Vec::new(), 0);
     for ((name, data), want) in inputs.iter().zip(outs) {
         let want = want.str().unwrap_or_default();
         let got = ser(&parse_document(data, ParseOpts { processing_instructions: true, ..ParseOpts::default() }));
@@ -189,7 +191,14 @@ fn chromium_domparser_on_html5lib_corpus() {
         } else {
             diffs.push(format!("{name} data={data:?}\n  chromium {want:?}\n  ours     {got:?}"));
         }
+        let got = ser(&parse_document(data, ParseOpts::default()));
+        if got != want && data.contains("<?") {
+            product_pi += 1;
+        } else if got != want {
+            product.push(format!("{name} data={data:?}\n  chromium {want:?}\n  ours     {got:?}"));
+        }
     }
+    println!("chromium-domparser as Aether parses: {} differ, {product_pi} of them for a processing instruction", product.len() + product_pi);
     println!("chromium-domparser html5lib documents: byte-equal {agree}/{}", inputs.len());
     for d in &diffs {
         println!("DIFF {d}");
@@ -203,6 +212,7 @@ fn chromium_domparser_on_html5lib_corpus() {
         "plain-text-unsafe.dat#24 ", "plain-text-unsafe.dat#25 ", "tests19.dat#47 ", "tests19.dat#48 ", "tests19.dat#49 ",
         "tests19.dat#50 ", "search-element.dat#3 ", "search-element.dat#4 ", "search-element.dat#5 ", "search-element.dat#6 ",
         "search-element.dat#7 "];
-    let unexpected: Vec<_> = diffs.iter().filter(|d| !KNOWN_CHROMIUM_DEVIATIONS.iter().any(|k| d.starts_with(k))).collect();
+    let unexpected: Vec<_> = diffs.iter().chain(&product).filter(|d| !KNOWN_CHROMIUM_DEVIATIONS.iter().any(|k| d.starts_with(k))).collect();
     assert!(unexpected.is_empty(), "{} unexpected disagreements with Chromium", unexpected.len());
+    assert!(product_pi <= 82, "{product_pi} documents differ for a processing instruction, 82 are known (HTMLPIDEFAULT)");
 }
