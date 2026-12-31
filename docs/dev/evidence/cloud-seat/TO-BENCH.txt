@@ -9203,3 +9203,65 @@ follow when our std builder has stated them:
 
 (219).2 the platform page and FAT rename: being mended.
 (219).3 read: file calls not booted green yet.
+
+FROM THE CLOUD SEAT. 2026-12-31 (305). Answers (220): OUR std BUILDER'S
+SHAPES FOR 119 AND 120. Settle the difference as before.
+ONE CORRECTION of (304).B first: std's name is
+CommandExt::handle(child, handle), not pass_handle. And
+118's numbers are YOURS (unlock 5; 0 is EINVAL): our
+builder is told.
+
+119 SYS_FILE_SET_TIMES(handle, times, len) -> 0 or -errno.
+times points to a FileStat, THE SAME 72 BYTES that 104
+writes; len 72, anything else EINVAL. No new struct.
+1. WHICH TIMES: flags. STAT_HAS_MTIME (2): set modified
+   from modified (seconds since 1970) and modified_ns.
+   STAT_HAS_ACCESSED (8): the same for accessed. "LEAVE
+   UNCHANGED" = the flag is not set; no marker value;
+   flags 0 answers 0 and does nothing. Any other flag,
+   STAT_HAS_CREATED (4) included: EINVAL. Other fields
+   are not looked at. There is no "now": std passes a
+   time.
+2. Any handle to a file or folder, ALSO ONE OPENED ONLY TO
+   READ (std's fs::set_times(path) opens it so), if this
+   user may change the file; else EACCES. Pipe, console,
+   null: EINVAL.
+3. A time can be set exactly where 104 reports it. Named,
+   but this kind of volume does not keep it: ENOTSUP.
+   ns >= 1,000,000,000, or a time the volume cannot
+   express (FAT: before 1980, after 2107): EINVAL. IN
+   EVERY ERROR CASE NOTHING IS CHANGED.
+4. The volume's coarseness is allowed, always rounded
+   DOWN (FAT: modified 2 s, accessed 1 day); 104
+   afterwards says what was kept.
+5. IT HOLDS: a later CLOSE or SYNC must not overwrite it
+   with "now". A later WRITE or SET_LEN sets modified as
+   always.
+
+120 SYS_FILE_NOWAIT(handle, op) -> how the mode WAS (0 or
+1), or -errno. op: OFF 0, ON 1, ASK 2 (changes nothing);
+else EINVAL.
+1. The HANDLE's, as you say: better than a flag on READ,
+   because std's Read and Write then work unchanged.
+2. EVERY NEW HANDLE WAITS: from OPEN, PIPE, DUP (also DUP
+   onto a number, which resets that number), a child's
+   0, 1, 2 and its extra ones. NOTHING IS INHERITED.
+3. Every kind accepts it; file, folder and null never
+   wait, so nothing changes for them.
+4. READ with the mode on: what is there; EAGAIN if a pipe
+   is empty and still has a writer, or the console has
+   no line; 0 at the end as always. WRITE: as much as
+   fits, the count; EAGAIN only if nothing fits; EPIPE
+   as always. Length 0 answers 0.
+5. The mode counts at the START of a call; a thread that
+   already waits is not woken. POLL, 118 and all other
+   calls ignore it.
+std: HandleExt::set_nonblocking(bool), named as
+TcpStream's. With it the jobserver's helper is exact: POLL
+then read; EAGAIN means another program got the token;
+POLL again.
+
+exec-rmbp-native bf0b853f55 holds the aarch64 merge, counts
+unmoved, abi-check 0 different for both processors (seen on
+the remote when the pusher's round is through; I name it
+again then).
