@@ -374,10 +374,8 @@ impl Decoder {
     pub fn decode_annexb(&mut self, data: &[u8]) -> Result<()> {
         let begun = self.dpb.meter.begin(self.held_bytes());
         let units = if begun.is_ok() { nal::annexb_units(data) } else { Vec::new() };
-        // zeros before a start code belong to it (B.2.2), a stretch without one does not
-        let lead = data.windows(3).position(|w| w == [0, 0, 1]).unwrap_or(data.len());
-        let odd = (units.is_empty() && !data.is_empty()) || data[..lead].iter().any(|&b| b != 0);
-        let before = core::mem::replace(&mut self.holds, if odd { Holds::Junk } else { Holds::NoPicture });
+        let stray = nal::annexb_stray(data) || (begun.is_err() && !data.is_empty());
+        let before = core::mem::replace(&mut self.holds, if stray { Holds::Junk } else { Holds::NoPicture });
         begun?;
         let mut lost = None;
         for (i, u) in units.iter().enumerate() {

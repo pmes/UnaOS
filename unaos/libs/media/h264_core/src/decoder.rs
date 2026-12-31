@@ -98,6 +98,8 @@ pub struct Decoder {
     /// pictures shown before it may need some from before the start, and are passed over in silence.
     fresh: bool,
     entry: Option<i32>,
+    /// The sequence parameter set the latest picture begun names.
+    shown_sps: usize,
     /// recovery_frame_cnt of the recovery point the next picture is.
     recovery: Option<u32>,
     mend: Option<Mend>,
@@ -126,6 +128,7 @@ impl Decoder {
             counted: false,
             fresh: true,
             entry: None,
+            shown_sps: 0,
             recovery: None,
             mend: None,
         }
@@ -195,9 +198,9 @@ impl Decoder {
         }
     }
 
-    /// The size a picture is shown at, by the SPS of the one under decoding, else of the lowest-id stored one: known before any picture is.
+    /// The size a picture is shown at, by the SPS of the latest one begun, else the first there is: known before any picture is.
     pub fn shown_size(&self) -> Option<(u32, u32)> {
-        let s = self.cur.as_ref().map(|c| &c.sps).or_else(|| self.sps.iter().flatten().next())?;
+        let s = self.cur.as_ref().map(|c| &c.sps).or_else(|| self.sps.get(self.shown_sps)?.as_ref()).or_else(|| self.sps.iter().flatten().next())?;
         let (_, _, w, h) = s.crop_rect();
         Some((w, h)).filter(|&(w, h)| w > 0 && h > 0)
     }
@@ -468,6 +471,7 @@ impl Decoder {
     fn start_picture(&mut self, sh: &SliceHeader) -> Result<()> {
         let pps = self.pps[sh.pps_id as usize].clone().ok_or(Error::Invalid("missing PPS"))?; // bounded: one parameter set, of fixed size
         let sps = self.sps[pps.sps_id as usize].clone().ok_or(Error::Invalid("missing SPS"))?; // bounded: one parameter set: 255 offsets at most
+        self.shown_sps = sps.id as usize;
         let dims = (sps.width_mbs, sps.height_mbs());
         if self.dims != Some(dims) {
             // A new frame size: everything held is output first (C.4.4, inferred

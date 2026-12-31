@@ -63,7 +63,7 @@ fn a_small_picture_is_answered() {
         let mut d = Decoder::with_budget(Budget::for_host_of(16 << 30));
         let _ = d.decode_annexb(b);
         d.flush();
-        assert_eq!(d.take_frames().len(), 1, "the picture was started");
+        assert_eq!((d.take_frames().len(), d.lost_pictures()), (0, 1), "the picture was started, and not finished (SR10966)");
     });
 }
 
@@ -229,7 +229,7 @@ fn a_frame_number_under_another_count_is_answered() {
     within("a_frame_number_under_another_count_is_answered", 20, 32, Vec::new, |_| {
         let (a, b) = (Say { frame_num_bits: 16, ..Say::default() }, Say::default());
         let s = [sets(&a, 4, 4), flat(&a, 0, 16), skipped(&a, 60_000, 16, &[]), sets(&b, 4, 4), skipped(&b, 3, 16, &[])].concat();
-        assert!(answer(&s).is_ok());
+        assert!(answer(&s).unwrap_err().refusal().is_none()); // a gap nobody allowed: its picture is lost (SR10966)
     });
 }
 
@@ -247,17 +247,15 @@ fn a_macroblock_is_decoded_once() {
 }
 
 /// CODECSIZE (SR10635): sixteen frames missing from frame_num are sixteen names for one picture of samples (1.4 MB each,
-/// 22 MB if every one had its own), and what is predicted from them is what it was.
+/// 22 MB if every one had its own), and what is predicted from them is lost (SR10966).
 #[test]
 fn a_gap_is_one_picture_however_long() {
     within("a_gap_is_one_picture_however_long", 20, 10, Vec::new, |_| {
         let say = Say { sps: Some((4, 16)), frame_num_bits: 8, ..Say::default() };
         let mut d = Decoder::with_budget(Budget::for_host_of(16 << 30));
-        d.decode_annexb(&[sets(&say, 60, 34), flat(&say, 0, 2040), skipped(&say, 100, 2040, &[]), skipped(&say, 200, 2040, &[])].concat()).unwrap();
+        d.decode_annexb(&[sets(&say, 60, 34), flat(&say, 0, 2040), skipped(&say, 100, 2040, &[]), skipped(&say, 200, 2040, &[])].concat()).unwrap_err();
         d.flush();
-        let f = d.take_frames();
-        assert_eq!(f.len(), 3);
-        assert!(f[1..].iter().all(|f| f.planes[0].iter().all(|&v| v == 0) && f.planes[1].iter().all(|&v| v == 128)));
+        assert_eq!((d.take_frames().len(), d.lost_pictures()), (1, 2));
     });
 }
 

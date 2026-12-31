@@ -225,7 +225,7 @@ fn a_torn_picture_costs_its_run_and_no_more() {
 /// Coded 0 4 2 1 3 8, shown 0 1 2 3 4 8, and 5 to 7 are not there: what takes no block of the lost ones is shown.
 #[test]
 fn only_what_needs_a_lost_picture_is_lost() {
-    let p = |head, slice, frame_num, order| Pic { head, slice, frame_num, order: order * 2, first: 0, id: 0 };
+    let p = |head, slice, frame_num, order: u32| Pic { head, slice, frame_num, order: order * 2, first: 0, id: 0 };
     let group = |torn: i64| {
         let n = |k| if k == torn { 2 } else { 4 };
         vec![
@@ -285,7 +285,7 @@ fn a_gap_nobody_allowed_loses_what_needs_a_picture() {
 /// entry is passed over without a word.
 #[test]
 fn a_film_may_be_entered_at_a_picture_that_is_no_idr() {
-    let p = |head, slice, frame_num, order| Pic { head, slice, frame_num, order: order * 2, first: 0, id: 0 };
+    let p = |head, slice, frame_num, order: u32| Pic { head, slice, frame_num, order: order * 2, first: 0, id: 0 };
     let own = slice(p(0x61, 7, 5, 9), Mbs::Own(70, 4));
     let lead = slice(p(0x01, 6, 6, 8), Mbs::Copy(4));
     let next = slice(p(0x61, 5, 6, 12), Mbs::Copy(4));
