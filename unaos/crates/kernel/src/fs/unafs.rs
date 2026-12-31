@@ -8795,7 +8795,7 @@ pub fn diskslow_file_leg() -> &'static str {
         Ok(None) => make(),
         m => m,
     };
-    let Ok(Some((var, id))) = made else { return "skip(no-file)" };
+    let Ok(Some((var, id))) = made else { return "NOT-RUN(no-file)" };
     let mut why = "";
     let (mut met, mut told) = (0, 0);
     let mut last = [0u8; 6000];
@@ -8856,7 +8856,7 @@ pub fn disksick_sector(_: &mut [u8; 512]) -> Option<u64> {
 pub fn disksick_leg() -> (&'static str, &'static str) {
     use crate::drivers::diskcmd::inject;
     let mut b = [0u8; 512];
-    let Some(lba) = disksick_sector(&mut b) else { return ("skip", "skip") };
+    let Some(lba) = disksick_sector(&mut b) else { return ("NOT-RUN(no-sector)", "NOT-RUN(no-sector)") };
     with_unafs(|fs| {
         let mut d = SdSectorDevice::open_on(fs.device().sector_device().handle).ok()?;
         let mut block = alloc::vec![0u8; 4096];
@@ -8896,5 +8896,5 @@ pub fn disksick_leg() -> (&'static str, &'static str) {
     })
     .ok()
     .flatten()
-    .unwrap_or(("FAIL(no-device)", "skip"))
+    .unwrap_or(("FAIL(no-device)", "NOT-RUN(no-device)"))
 }
