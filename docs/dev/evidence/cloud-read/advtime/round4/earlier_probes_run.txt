@@ -1,0 +1,155 @@
+== adv
+thread 'a01_an_attribute_moves_the_mtime_of_an_output_past_a_later_edit' (3073) panicked at tests/adv.rs:122:5:
+the edit is now older than the output: missed
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+thread 'a02_touch_of_a_file_without_room_goes_back' (3074) panicked at tests/adv.rs:148:5:
+assertion failed: s < o
+thread 'a04_the_fallback_looks_at_the_wrong_file' (3076) panicked at tests/adv.rs:235:5:
+assertion `left == right` failed
+thread 'a05_a_fresh_volume_without_a_clock_has_no_order' (3077) panicked at tests/adv.rs:248:5:
+assertion `left == right` failed
+thread 'a06_each_mount_gives_two_more_roundings' (3078) panicked at tests/adv.rs:264:5:
+assertion failed: l.secs - T - 60 >= 90
+thread 'a10_the_volume_s_own_rounding_sets_off_the_day_exception' (3082) panicked at tests/adv.rs:295:5:
+assertion failed: m(&mut fs, h) < was
+thread 'b03_one_bad_ns_shuts_the_file_and_the_checker' (3087) panicked at tests/adv.rs:415:5:
+assertion failed: f1.is_err() && f2.is_err()
+thread 'b05_truncate_of_an_empty_file_is_no_change' (3089) panicked at tests/adv.rs:475:5:
+assertion `left == right` failed
+test d01_lookup ... d01 create: [("", Ok(6)), ("a/b", Ok(7)), ("nul\0x", Err("Inode error: Malformed inode meta trailer: a name holds a NUL")), (".", Ok(8)), ("..", Ok(9)), ("e\u{301}", Ok(10)), ("é", Ok(11)), ("A", Ok(12)), ("a", Ok(13))]
+thread 'd01_lookup' (3094) panicked at tests/adv.rs:609:5:
+assertion `left == right` failed
+test result: FAILED. 13 passed; 9 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.94s
+error: test failed, to rerun pass `--test adv`
+error: test failed, to rerun pass `--test adv`
+== adv2
+thread 'e08_no_mark_and_no_reading_gives_the_system_s_day' (3192) panicked at tests/adv2.rs:373:9:
+assertion failed: m(&mut fs, a) < was
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+thread 'e12_an_abandoned_change_can_now_lose_the_mark' (3204) panicked at tests/adv2.rs:354:9:
+assertion failed: m(&mut fs, src) < m(&mut fs, out)
+test result: FAILED. 10 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.02s
+error: test failed, to rerun pass `--test adv2`
+error: test failed, to rerun pass `--test adv2`
+== adv3
+test f01_the_newest_file_in_the_same_folder_is_not_looked_at ... FAULT f01: held lock=true, one folder: out T+200.000000000 src edited after it T+0.000000014
+FAULT f01: held lock=false, one folder: out T+200.000000000 src edited after it T+0.000000014
+test f02_the_second_mount ... FAULT f02: held lock=true, after one more mount: b was T+500.000000000 edited T+100.000000015
+FAULT f02: held lock=false, after one more mount: b was T+500.000000000 edited T+100.000000015
+test f03_a_program_s_time_feeds_the_mark ... FAULT f03: the clock runs at T+0, set by someone=false: a new file is dated T+2280908800.000000002
+holds f03: the clock runs at T+0, set by someone=true: a new file is dated T+0.000000000
+test f04_touch_as_the_kernel_calls_it ... FAULT f04: held lock=true: a was T+100.000000000 touched T+0.000000011
+FAULT f04: held lock=false: a was T+100.000000000 touched T+0.000000011
+test f05_no_mark_and_a_clock_that_reads_behind ... holds f05: marked=true, clock back not at all: out T+100000.000000000 src edited T+100000.000000001 out again T+100000.000000002
+FAULT f05: marked=false, clock back not at all: out T+100000.000000000 src edited T+100000.000000000 out again T+100000.000000001
+holds f05: marked=true, clock back one tick: out T+100000.000000000 src edited T+100000.000000001 out again T+100000.000000002
+FAULT f05: marked=false, clock back one tick: out T+100000.000000000 src edited T+99999.999999999 out again T+100000.000000000
+holds f05: marked=true, clock back 1 s: out T+100000.000000000 src edited T+100000.000000001 out again T+100000.000000002
+FAULT f05: marked=false, clock back 1 s: out T+100000.000000000 src edited T+99999.000000000 out again T+99999.000000001
+holds f05: marked=true, clock back 3 hours: out T+100000.000000000 src edited T+100000.000000001 out again T+100000.000000002
+FAULT f05: marked=false, clock back 3 hours: out T+100000.000000000 src edited T+89200.000000000 out again T+89200.000000001
+test f06_two_volumes_and_a_clock_set_later ... holds f06: two volumes: a T+0.000000008 -> T+0.000000011, b T+9000.000000000 -> T+9000.000000003
+holds f06: mounted before the clock is set: y T-22774400.001000011 then x T+0.000000000
+test f07_the_folders_a_file_was_moved_from_or_a_time_past_2100 ... note  f07: a file dated 2100 (a program's time) edited with no reading: T+100.000000012
+test f08_the_ordinary_mounted_volume_over_clock_steps ... holds f08: 1296 writes on a marked volume, clock back by 0, 1 tick, 1 s, 3 h, held, none, in every order: 0 went back
+test g01_a_change_given_up_at_every_device_call ... holds g01: 576 points given up in 9 operations x reload, go on, mount (35 had landed, 0 could not be read again): 0 lost the mark, first []
+test g02_a_refused_change_inside_a_batch ... FAULT g02: a lone stamp (touch whose record is refused) (it took a time: true): out T+100.000000000 src edited T+99.000000000
+holds g02: create over a taken name (it took a time: false): out T+100.000000000 src edited T+100.000000001
+holds g02: rename onto a taken name (it took a time: false): out T+100.000000000 src edited T+100.000000001
+holds g02: mkdir over a taken name (it took a time: false): out T+100.000000000 src edited T+100.000000001
+holds g02: write past the end of the disk (it took a time: false): out T+100.000000000 src edited T+100.000000001
+FAULT g02: attribute too large (it took a time: true): out T+100.000000000 src edited T+99.000000000
+holds g02: remove an attribute that is not there (it took a time: false): out T+100.000000000 src edited T+100.000000001
+test g03_a_lone_stamp_then_a_commit ... FAULT g03: a stamp, then an empty commit (it wrote a root: true), a mount: out T+100.000000000 src T+99.000000000
+test g04_a_change_that_landed_is_not_undone ... holds g04: 5 ways a going-back lands; the wrong date came back in 0
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.74s
+== hook
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+== cases
+test k01_the_way_out_with_a_healthy_file_beside ...   k01 damaged: clean=false given back=0
+FAULT k01: the damaged file deleted (true), repair clean=false given back=0; again clean=false given back=0; free 15436 -> 15436; the other file reads whole: true
+thread 'k02_a_name_with_a_nul_in_it' (3592) panicked at tests/cases.rs:79:46:
+called `Result::unwrap()` on an `Err` value: Inode(BadMeta("a name holds a NUL"))
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test k03_one_bit_of_the_snapshot_index ... holds k03: snapshot 3 of 1000 blocks: dry clean=false given back=0; repair clean=false given back=0; then clean=false given back=0; snapshots listed Err(CorruptVolume("a damaged list: it ends before its contents do"))
+test k04_one_bit_of_the_reclaim_queue ... FAULT k04: queue of 448 bytes, 3584 flips: mount refused 0, not clean afterwards 1551, a live file OVERWRITTEN 181 (first bit Some(193))
+test k05_an_inode_block_of_a_snapshot_gone_to_zeros ... holds k05: a write that never arrived: dry clean=false given back=0; repair clean=false given back=0; then clean=false given back=0
+test k06_one_bit_of_the_unused_tail_of_a_record ... holds k06: the root folder: create ok, write ok, set attribute ok, delete ok, snapshot ok; repair first clean=true given back=0, last clean=true given back=0
+holds k06: the attribute index: create ok, write ok, set attribute ok, delete ok, snapshot ok; repair first clean=true given back=0, last clean=true given back=0
+holds k06: the snapshot index: create ok, write ok, set attribute ok, delete ok, snapshot ok; repair first clean=true given back=0, last clean=true given back=0
+holds k06: the reclaim queue: create ok, write ok, set attribute ok, delete ok, snapshot ok; repair first clean=true given back=0, last clean=true given back=0
+holds k06: a file: create ok, write ok, set attribute ok, delete ok, snapshot ok; repair first clean=true given back=0, last clean=true given back=0
+test k07_a_row_of_a_record_not_read_whole ... FAULT k07: one bit of the record of a file owned by alice, 32317 that still read: get_attribute(owner) says there is none for 40; has_row says surely none for 40 (first bit Some(487))
+test k08_one_bit_of_a_folder_s_list ... holds k08: a folder of 5 now lists Err(CorruptVolume("a damaged list: it ends before its contents do")); clean=false given back=0
+test k09_a_damaged_folder_has_no_way_out ... holds k09: one bit in the tail of a folder's record: delete the file in it true, move it out false, remove the folder true, rename it false; repair clean=true given back=0
+test result: FAILED. 8 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 383.97s
+error: test failed, to rerun pass `--test cases`
+error: test failed, to rerun pass `--test cases`
+== cases2 w1
+test w1_every_bit_of_root_folder_and_file ... w1 root: 32768 flips, no mount 0, change refused 496; of those: dry run clean 0, mended by a plain repair 0, by accepting 494, still refused 2, blocks freed by the plain repair 0; refused by byte: "62 bytes from Some(0)"; accepting lost: 488 [(0, 0, Some
+w1 folder: 32768 flips, no mount 0, change refused 494; of those: dry run clean 0, mended by a plain repair 0, by accepting 492, still refused 2, blocks freed by the plain repair 0; refused by byte: "67 bytes from Some(0)"; accepting lost: 486 [(0, 0, Some("/folder/in0"), Ok(0)), (0, 1, Some("/folde
+w1 file: 32768 flips, no mount 0, change refused 926; of those: dry run clean 53, mended by a plain repair 0, by accepting 242, still refused 684, blocks freed by the plain repair 0; refused by byte: "135 bytes from Some(0)"; accepting lost: 0 []
+== cases2 w2
+== cases2 w4
+== cases2 w5
+test w5_older_volumes ... holds w5 version 3, root: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 0; []
+holds w5 version 3, folder: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 0; []
+holds w5 version 3, file: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 41; []
+holds w5 version 3, file with versions: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 40; []
+holds w5 version 3, other: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 41; []
+holds w5 version 3, attribute index: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 0; []
+holds w5 version 3, snapshot index: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 0; []
+holds w5 version 3, reclaim queue: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 0; []
+holds w5 version 4, root: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 0; []
+holds w5 version 4, folder: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 0; []
+holds w5 version 4, file: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 41; []
+holds w5 version 4, file with versions: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 40; []
+holds w5 version 4, other: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 41; []
+holds w5 version 4, attribute index: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 0; []
+holds w5 version 4, snapshot index: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 0; []
+holds w5 version 4, reclaim queue: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 0; []
+holds w5 version 5, root: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 0; []
+holds w5 version 5, folder: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 0; []
+holds w5 version 5, file: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 41; []
+holds w5 version 5, file with versions: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 40; []
+holds w5 version 5, other: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 41; []
+holds w5 version 5, attribute index: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 0; []
+holds w5 version 5, snapshot index: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 0; []
+holds w5 version 5, reclaim queue: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 0; []
+holds w5 version 6, root: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 0; []
+holds w5 version 6, folder: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 0; []
+holds w5 version 6, file: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 41; []
+holds w5 version 6, file with versions: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 40; []
+holds w5 version 6, other: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 41; []
+holds w5 version 6, attribute index: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 0; []
+holds w5 version 6, snapshot index: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 0; []
+holds w5 version 6, reclaim queue: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 0; []
+holds w5 version 7, root: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 0; []
+holds w5 version 7, folder: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 0; []
+holds w5 version 7, file: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 41; []
+holds w5 version 7, file with versions: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 164; []
+holds w5 version 7, other: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 41; []
+holds w5 version 7, attribute index: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 0; []
+holds w5 version 7, snapshot index: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 0; []
+holds w5 version 7, reclaim queue: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 0; []
+== cases2 w6
+== cases2 w7
+test w7_the_ways ... w7 damaged: (why Some("damaged inodes: 2, first 5"), given back 0, repaired false)
+w7 forgotten: (why Some("damaged inodes: 1, first 6"), given back 0, repaired false)
+w7 the file with the hole accepted: (why Some("blocks without an owner: 41, first 2"), given back 41, repaired true); it reads the same: true
+w7 only the healthy one accepted, the damaged one still there: (why Some("damaged inodes: 1, first 5"), given back 0, repaired false)
+w7 file with its first sector gone: (why Some("damaged inodes: 1, first 5"), given back 0, repaired false); accepted CorruptVolume("a file whose record cannot be read: it can only be forgotten"); then Err(CorruptVolume("inode id mismatch")), owner Err(CorruptVolume("inode id mismatch"))
+w7 root: held by repair 561; accepted, then clean 554 (with a loss that shows 554); still held 7, of all these held by the snapshot's copy alone, until it is given up 554 [(true, 293, "(why Some(\"damaged inodes: 1, first 13\"), given back 0, repaired false)")]
+w7 folder: held by repair 559; accepted, then clean 553 (with a loss that shows 553); still held 6, of all these held by the snapshot's copy alone, until it is given up 553 [(true, 293, "(why Some(\"damaged inodes: 1, first 9\"), given back 0, repaired false)")]
+w7 file: held by repair 970; accepted, then clean 267 (with a loss that shows 251); still held 703, of all these held by the snapshot's copy alone, until it is given up 251 [(false, 0, "CorruptVolume(\"a file whose record cannot be read: it can only be forgotten\")")]
+w7 file with versions: held by repair 2206; accepted, then clean 139 (with a loss that shows 80); still held 2067, of all these held by the snapshot's copy alone, until it is given up 83 [(false, 0, "CorruptVolume(\"a file whose record cannot be read: it can only be forgotten\")")]
+w7 attribute index: held by repair 561; accepted, then clean 555 (with a loss that shows 555); still held 6, of all these held by the snapshot's copy alone, until it is given up 555 [(true, 293, "(why Some(\"damaged inodes: 1, first 8\"), given back 0, repaired false)")]
+w7 snapshot index: held by repair 561; accepted, then clean 559 (with a loss that shows 530); still held 2, of all these held by the snapshot's copy alone, until it is given up 0 [(true, 65, "(why Some(\"damaged inodes: 1, first 3\"), given back 0, repaired false)")]
+w7 reclaim queue: held by repair 677; accepted, then clean 617 (with a loss that shows 612); still held 60, of all these held by the snapshot's copy alone, until it is given up 612 [(true, 415, "(why Some(\"damaged inodes: 4, first 2\"), given back 0, repaired false)")]
+== cases2 w8
+test w8_a_lost_piece_written_over ... FAULT w8 4 bytes in the lost block (pieces read [8192, 8192, 4096, 12288, 8192], change taken true): (clean, doubt, given back) damaged Ok((false, true, 0)), repair Ok((false, true, 0)); after the change Ok((false, false, 0)), repair Ok((false, false, 1)), at la
+holds w8 append of 4 bytes (pieces read [8192, 8192, 4096, 12288, 8192], change taken true): (clean, doubt, given back) damaged Ok((false, true, 0)), repair Ok((false, true, 0)); after the change Ok((false, true, 0)), repair Ok((false, true, 0)), at last Ok((false, true, 0)); 4096 of the 4096 bytes 
+holds w8 nothing (pieces read [8192, 8192, 4096, 12288, 8192], change taken true): (clean, doubt, given back) damaged Ok((false, true, 0)), repair Ok((false, true, 0)); after the change Ok((false, true, 0)), repair Ok((false, true, 0)), at last Ok((false, true, 0)); 4096 of the 4096 bytes read as ze
+== cases2 w9
+test w9_a_folder_whose_list_reads_as_a_hole ... holds w9 root: 64 flips; repair held 64; the folder of 4 lists nothing and no error 0; a file made all the same 0, after which the others are gone from the list 0, and the volume is clean 0; first (byte, bit, names before, names after, given back, clea
+holds w9 folder: 64 flips; repair held 64; the folder of 5 lists nothing and no error 0; a file made all the same 0, after which the others are gone from the list 0, and the volume is clean 0; first (byte, bit, names before, names after, given back, clean) None

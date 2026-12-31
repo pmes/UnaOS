@@ -1,0 +1,33 @@
+     Running `/root/unaos-bench/scratch/cloud/wave36/advtime/tgt-r4-fat/debug/fatlift`
+truncate                            stops    ok err,done  err,old   BROKEN lost clus  FATs != no time
+same size, 3000 bytes Fat16            10    10        0        0        0         0        0       8   None
+same size, 3000 bytes Fat32            10    10        0        0        0         0        0       8   None
+same size, empty file Fat16            10    10        0        0        0         0        0       8   None
+same size, empty file Fat32            10    10        0        0        0         0        0       8   None
+3000 to 0 Fat16                        45     0       27       18        0         3        2       0   None
+3000 to 0 Fat32                        45     0       27       18        0         3        2       0   None
+0 to 5000 Fat16                        90     0        2       88        0         5        7       0   None
+0 to 5000 Fat32                        90     0        2       88        0         5        7       0   None
+3000 to 9000 Fat16                    130     0        2      128        0         1        9       0   None
+3000 to 9000 Fat32                    130     0        2      128        0         1        9       0   None
+3000 to 3050 (same cluster) Fat16      25     0        2       23        0         0        0       0   None
+3000 to 3050 (same cluster) Fat32      25     0        2       23        0         0        0       0   None
+3000 to 9000, disk full Fat16          35     0        0       35        0         0        2       0   None
+3000 to 9000, disk full Fat32          35     0        0       35        0         0        2       0   None
+no failure: 3000 -> 3000: Ok(()) size 3000 time new
+no failure: 0 -> 0: Ok(()) size 0 time new
+no failure: 3000 -> 0: Ok(()) size 0 time new
+no failure: 3000 -> 9000: Ok(()) size 9000 time new
+said 40 lines, first Some("[fat] a truncate to the same size kept the old time: Ok(Missed(Io))")
+== hook check
+passes    as it is
+RED tail  tail: a remembered reading when the look is missed
+RED return/static a static in the hook
+RED return/static a second return
+passes    the hook in place given over to another function; the old text left in a comment
+passes    another hook set right after it
+passes    a second kernel_now under another cfg, below the first
+passes    the test switch's return gives a remembered time in every kernel
+passes    LOOKS = 0: every reading is a miss
+RED tail  a local unix_fine_within before the tail? (module `crate::clock` is named in full)
+RED tail  the closure `set` widened: a battery's clock counts as set

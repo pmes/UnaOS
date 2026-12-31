@@ -1,0 +1,175 @@
+// Fourth round (advtime), items 3 and 4: x = an entry's inode number, y = the times trailer, z = a folder's size, n = the roads made since ad223a026.
+include!("/root/unaos-bench/scratch/cloud/wave36/advtime/r4/gen.rs");
+use std::collections::BTreeSet;
+use unafs::{FileKind, fs::FileSystemError, fsck::Ways};
+type Fs = UnaFS<Mem>;
+fn img(b: &[u8]) -> Mem { Mem { b: b.to_vec(), log: None, cap: 0 } }
+fn hook() { unafs::clock::set_fine_clock_hook(|| unafs::clock::Now { at: unafs::clock::Stamp { secs: 1_800_000_000, ns: 123_456_789 }, fine: true, sure: true }) }
+/// inode -> what it holds (contents, kind), whatever its name is; and path -> inode
+fn holds(fs: &mut Fs) -> (BTreeMap<u64, String>, BTreeMap<String, u64>) {
+    let (mut h, mut p) = (BTreeMap::new(), BTreeMap::new()); let mut todo = vec![(String::new(), fs.superblock().root_inode)]; let mut was = BTreeSet::new();
+    while let Some((path, id)) = todo.pop() { p.insert(path.clone(), id); if !was.insert(id) { continue }
+        let s = match fs.read_inode(id) { Err(e) => format!("ERR {e}"), Ok(i) => if i.kind == FileKind::Directory { match fs.ls(id) { Err(e) => format!("ERR {e}"), Ok(v) => { for e in v { todo.push((format!("{path}/{}", e.name), e.inode_id)) } "folder".into() } } } else { match fs.read_data(id, 0, i.size) { Err(e) => format!("ERR {e}"), Ok(d) => format!("{} bytes {:x} {:?}", d.len(), unafs::hash::hash_bytes(&d), i.attributes) } } };
+        h.insert(id, s); }
+    (h, p)
+}
+/// a root with files and two folders; versions 6 and 7 stamp the parent in the inode
+fn vol(v: u32, snap: bool) -> (Vec<u8>, u64, u64) {
+    let mut fs = UnaFS::format_with_version(Mem::new(4), 4, v).unwrap(); let r = fs.superblock().root_inode;
+    let d = fs.mkdir(r, "folder".into()).unwrap(); let e = fs.mkdir(r, "second".into()).unwrap();
+    for k in 0..40u64 { let f = fs.create_file(d, format!("name{k:02}")).unwrap(); fs.write_data(f, 0, &vec![k as u8 + 1; 3000 + 200 * k as usize]).unwrap(); }
+    for k in 0..4u64 { let f = fs.create_file(e, format!("s{k}")).unwrap(); fs.write_data(f, 0, &vec![200 + k as u8; 6000]).unwrap(); let f = fs.create_file(r, format!("top{k}")).unwrap(); fs.write_data(f, 0, &vec![100 + k as u8; 9000]).unwrap(); }
+    if snap { fs.snapshot_create("s".into(), "p".into(), 1).unwrap(); }
+    assert!(fs.fsck(false).unwrap().is_clean()); (fs.into_device().b, r, d)
+}
+/// Every bit of a folder's list. A list that is accepted although a name now leads to another inode; what the check says; and what a delete, an
+/// overwrite, a rename and an rmdir through that name do to what stands under OTHER names.
+#[test] fn x_every_bit_of_a_list() {
+    hook();
+    for v in [5u32, 7] { let (base, r, d) = vol(v, false);
+        for (what, dir) in [("folder of 40", d), ("root of 6", r)] {
+            let mut good = UnaFS::mount(img(&base)).unwrap(); let (h0, p0) = holds(&mut good); let i = good.read_inode(dir).unwrap(); let (at, len) = (i.chunks[0].physical_block as usize * BLK, i.size as usize); let want = good.ls(dir).unwrap();
+            let pre = if dir == d { "/folder/" } else { "/" };
+            let (mut refused, mut same, mut newname, mut newkind, mut other, mut dangling, mut clean) = (0, 0, 0, 0, 0, 0, 0); let mut act: BTreeMap<&str, [u32; 6]> = BTreeMap::new(); let mut ex = vec![];
+            for bit in 0..len * 8 { let mut b = base.clone(); b[at + bit / 8] ^= 1 << (bit % 8);
+                let Ok(mut fs) = UnaFS::mount(img(&b)) else { refused += 1; continue }; let Ok(now) = fs.ls(dir) else { refused += 1; continue };
+                let c = fs.fsck(false).is_ok_and(|c| c.is_clean());
+                let Some((k, e)) = now.iter().enumerate().find(|(k, e)| want.get(*k).is_none_or(|w| w.inode_id != e.inode_id)) else { if now.iter().zip(&want).any(|(a, b)| a.name != b.name) { newname += 1 } else if now.iter().zip(&want).any(|(a, b)| a.kind != b.kind) { newkind += 1 } else { same += 1 } continue };
+                clean += c as u32; let name = e.name.clone(); let old = want[k].inode_id; let to = e.inode_id; if !h0.contains_key(&to) { dangling += 1 } else { other += 1 }
+                for act_ in ["delete", "overwrite", "rename away", "replace", "rmdir"] {
+                    let mut fs = UnaFS::mount(img(&b)).unwrap();
+                    let ok = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match act_ { "delete" => fs.unlink(dir, &name).is_ok(), "rmdir" => fs.rmdir(dir, &name).is_ok(), "overwrite" => fs.resolve_path(&format!("{pre}{name}")).and_then(|i| fs.write_data(i, 0, b"new text")).is_ok(), "replace" => done(fs.replace_fresh(dir, &name, &BTreeMap::new(), b"new text")).is_ok(), _ => fs.rename(dir, &name, r, "moved").is_ok() })).unwrap_or(false);
+                    let a = act.entry(act_).or_default(); a[0] += 1; if !ok { a[1] += 1; continue }
+                    let Ok(mut fs) = UnaFS::mount(fs.into_device()) else { a[2] += 1; if ex.len() < 4 { ex.push((bit, act_, "the volume does not open".to_string())) } continue };
+                    // what every other name led to before the damage
+                    let (h, p) = holds(&mut fs); let lost: Vec<_> = p0.iter().filter(|(q, i)| **i != old && ***q != format!("{pre}{name}") && !q.starts_with(&format!("{pre}{name}/")) && (p.get(*q) != Some(i) || h.get(i) != h0.get(i))).map(|x| x.0.clone()).collect();
+                    if !lost.is_empty() { a[3] += 1; a[4] += (lost.len() > 10) as u32; if ex.len() < 4 { ex.push((bit, act_, format!("{} names, first {}", lost.len(), lost[0]))) } }
+                    a[5] += fs.fsck(false).is_ok_and(|c| c.is_clean()) as u32;
+                }
+            }
+            println!("{} x v{v} {what}: {} bits; refused {refused}; another name {newname}, another kind {newkind}, nothing seen {same}; a name leads to ANOTHER inode {} ({dangling} to none), the check calls {clean} of these clean", if other + dangling > 0 { "FAULT" } else { "holds" }, len * 8, other + dangling);
+            for (k, a) in act { println!("note  x v{v} {what}, {k}: tried {}, refused {}, the volume no longer opens {}, something under another name lost or changed {} (more than 10 names {}), clean afterwards {}", a[0], a[1], a[2], a[3], a[4], a[5]); }
+            println!("note  {ex:?}");
+        } }
+}
+/// Every bit of the 24 bytes of a times trailer, by field, in six kinds of file.
+#[test] fn y_every_bit_of_the_times_trailer() {
+    hook();
+    let mut fs = UnaFS::format(Mem::new(4), 4).unwrap(); let r = fs.superblock().root_inode; let mut who = vec![];
+    let f = fs.create_file(r, "plain".into()).unwrap(); fs.write_data(f, 0, &[1; 9000]).unwrap(); who.push(("plain file", f));
+    let f = fs.create_file(r, "empty".into()).unwrap(); who.push(("empty file", f));
+    let f = fs.create_file(r, "holes".into()).unwrap(); fs.write_data(f, 9000, &[1; 900]).unwrap(); who.push(("file with a hole", f));
+    let f = fs.create_file(r, "attr".into()).unwrap(); fs.write_data(f, 0, &[1; 90]).unwrap(); fs.set_attribute(f, "owner".into(), A::String("alice".into())).unwrap(); fs.set_attribute(f, "l".into(), A::Blob(vec![4; 9000])).unwrap(); who.push(("file with attributes", f));
+    fs.set_versioning(true); let f = fs.create_file(r, "kept".into()).unwrap(); for k in 0..3 { fs.write_data(f, 0, &[k; 5000]).unwrap(); } fs.set_versioning(false); who.push(("file with versions", f));
+    let f = fs.mkdir(r, "dir".into()).unwrap(); fs.create_file(f, "in".into()).unwrap(); who.push(("folder", f)); who.push(("root", r));
+    assert!(fs.fsck(false).unwrap().is_clean()); let spots: Vec<_> = who.iter().map(|(w, i)| (*w, *i, fs.inode_block(*i).unwrap() as usize * BLK)).collect(); let (h0, p0) = holds(&mut fs); let base = fs.into_device().b;
+    for (w, id, at) in spots { let t = at + base[at..at + BLK].windows(8).position(|x| x == b"UNAFSNS1" || x == 0x3153_4E53_4641_4E55u64.to_le_bytes()).expect("trailer");
+        for (part, from, to) in [("magic", 0, 8), ("LENGTH", 8, 12), ("the times", 12, 24)] {
+            let (mut noread, mut clean, mut doubt, mut shut, mut mended, mut lost, mut acc, mut acclost, mut accno, mut freed) = (0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+            for bit in from * 8..to * 8 { let mut b = base.clone(); b[t + bit / 8] ^= 1 << (bit % 8);
+                let mut fs = UnaFS::mount(img(&b)).unwrap(); let bad = |fs: &mut Fs| { let (h, p) = holds(fs); p0 != p || h0.iter().any(|(k, v)| h.get(k) != Some(v)) };
+                noread += bad(&mut fs) as u32; let c = fs.fsck(false).unwrap(); clean += c.is_clean() as u32; doubt += c.in_doubt() as u32;
+                shut += (if w == "folder" || w == "root" { fs.create_file(id, "n".into()).map(|_| ()) } else { fs.set_attribute(id, "z".into(), A::Int(1)) }.is_err()) as u32;
+                let mut fs = UnaFS::mount(img(&b)).unwrap(); freed += fs.fsck(true).map_or(0, |x| x.reclaimed_blocks); mended += fs.fsck(false).unwrap().is_clean() as u32; lost += bad(&mut fs) as u32;
+                if bad(&mut fs) || !fs.fsck(false).unwrap().is_clean() { let x = fs.repair_with(&Ways { accept: vec![id], ..Default::default() }); if x.is_ok() { let _ = fs.fsck(true); } if x.is_ok() && fs.fsck(false).unwrap().is_clean() { acc += 1; acclost += bad(&mut fs) as u32 } else { accno += 1 } }
+            }
+            println!("{} y {w}, {part}: {} bits; contents or names do not read {noread}; the check clean {clean}, in doubt {doubt}; a change refused {shut}; after a plain repair clean {mended}, still not reading {lost}, blocks given back {freed}; then by accept: clean {acc} (with something lost {acclost}), no way {accno}", if noread + acclost + accno > 0 { "FAULT" } else { "holds" }, (to - from) * 8);
+        } }
+}
+/// A folder's size: every bit; 0; one entry's end; and what a create does next.
+#[test] fn z_a_folder_s_size() {
+    hook();
+    for v in [5u32, 7] { let (base, r, d) = vol(v, false); let mut g = UnaFS::mount(img(&base)).unwrap(); let (h0, p0) = holds(&mut g);
+        for (what, id) in [("folder", d), ("root", r)] { let at = g.inode_block(id).unwrap() as usize * BLK + 12; let n = g.ls(id).unwrap().len(); let size = g.read_inode(id).unwrap().size;
+            for (how, tries) in [("every bit", (0..64).map(|b| size ^ (1 << b)).collect::<Vec<u64>>()), ("size 0", vec![0]), ("sizes 1 to size-1", (1..size).collect())] {
+                let (mut refused, mut empty, mut short, mut clean, mut wiped, mut wipedclean, mut fixed, mut names) = (0, 0, 0, 0, 0, 0, 0, 0); let k = tries.len();
+                for s in tries { let mut b = base.clone(); b[at..at + 8].copy_from_slice(&s.to_le_bytes()); let Ok(mut fs) = UnaFS::mount(img(&b)) else { refused += 1; continue };
+                    let c = fs.fsck(false).unwrap().is_clean(); clean += c as u32; match fs.ls(id) { Err(_) => refused += 1, Ok(l) => { empty += l.is_empty() as u32; short += (!l.is_empty() && l.len() < n) as u32 } }
+                    if fs.create_file(id, "made".into()).is_ok() && fs.ls(id).unwrap().len() < n { wiped += 1; wipedclean += fs.fsck(false).unwrap().is_clean() as u32; }
+                    fs.fsck(true).ok(); let (h, p) = holds(&mut fs); if fs.fsck(false).unwrap().is_clean() { fixed += 1; names += (p0.iter().any(|(q, i)| p.get(q) != Some(i)) || h0.iter().any(|(q, i)| h.get(q) != Some(i))) as u32 }
+                }
+                println!("{} z v{v} {what}, {how}: {k} tried; list refused {refused}, reads EMPTY without an error {empty}, short {short}; the check clean {clean}; the next create leaves the old names out {wiped} (clean then {wipedclean}); a repair after that create: clean {fixed}, of these with a name or a file lost {names}", if empty + short > 0 { "FAULT" } else { "holds" });
+            } } }
+}
+/// Every record block, one bit: everything the check names is accepted, the snapshots it names forgotten, up to four times. What of the OTHER files is lost.
+#[test] fn n1_accept_everything_named() {
+    hook();
+    let every: usize = std::env::var("EVERY").ok().and_then(|v| v.parse().ok()).unwrap_or(1);
+    for snap in [false, true] { let mut fs = UnaFS::format(Mem::new(4), 4).unwrap(); let r = fs.superblock().root_inode; let d = fs.mkdir(r, "folder".into()).unwrap(); let e = fs.mkdir(d, "deep".into()).unwrap();
+        fs.set_versioning(true); for k in 0..5u64 { for (x, y) in [(d, "in"), (e, "deep"), (r, "top")] { let f = fs.create_file(x, format!("{y}{k}")).unwrap(); fs.write_data(f, 0, &vec![(k * 3 + x) as u8; 5000]).unwrap(); if k == 1 { fs.write_data(f, 0, b"edited").unwrap(); fs.set_attribute(f, "owner".into(), A::String("alice".into())).unwrap(); } } } fs.set_versioning(false);
+        if snap { fs.snapshot_create("s".into(), "p".into(), 1).unwrap(); let t = fs.resolve_path("/top2").unwrap(); fs.write_data(t, 0, &[77; 7000]).unwrap(); }
+        assert!(fs.fsck(false).unwrap().is_clean()); let (h0, _) = holds(&mut fs); let mut spots = vec![];
+        let t1 = fs.resolve_path("/top1").unwrap(); for (w, i) in [("root", r), ("folder", d), ("deep folder", e), ("attribute index", 2), ("snapshot list", 3), ("reclaim queue", 4), ("file with versions", t1)] { let n = fs.read_inode(i).unwrap(); spots.push((format!("{w}: record"), i, fs.inode_block(i).unwrap(), 900)); if i < 5 && n.size > 0 || n.kind == FileKind::Directory { spots.push((format!("{w}: contents"), i, n.chunks[0].physical_block, n.size.min(BLOCK_SIZE) as usize)); } }
+        let base = fs.into_device().b;
+        for (w, id, b, len) in spots { let (mut seen, mut plain, mut ok, mut stuck, mut lost, mut hit, mut panics, mut low, mut nomount) = (0, 0, 0, 0, 0, 0, 0, 0, 0); let mut why: BTreeMap<String, u32> = BTreeMap::new(); let mut ex = vec![];
+            for (k, sector) in (0..len * 8).step_by(every).map(|b| (b, false)).chain((0..8).map(|s| (s, true))) { let mut x = base.clone(); if sector { x[b as usize * BLK + k * 512..][..512].fill(0) } else { x[b as usize * BLK + k / 8] ^= 1 << (k % 8) } if x == base { continue }
+                let Ok(mut fs) = UnaFS::mount(img(&x)) else { nomount += 1; continue }; if fs.fsck(false).is_ok_and(|c| c.is_clean()) { continue } seen += 1; if fs.fsck(true).is_ok() && fs.fsck(false).is_ok_and(|c| c.is_clean()) { plain += 1; }
+                else { let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<bool, String> { for _ in 0..4 { let c = fs.fsck(false).map_err(|e| format!("check: {e}"))?; if c.is_clean() { return Ok(true) } fs.repair_with(&Ways { accept: c.damaged_inodes.clone(), forget_snapshots: c.damaged_snapshots.clone(), ..Default::default() }).map_err(|e| format!("{e}"))?; } let c = fs.fsck(false).unwrap(); if c.is_clean() { Ok(true) } else { Err(format!("still: {:?}", c.why())) } }));
+                    match done { Err(_) => { panics += 1; continue } Ok(Err(e)) => { stuck += 1; *why.entry(e.chars().filter(|c| !c.is_ascii_digit()).take(90).collect()).or_default() += 1; continue } Ok(Ok(_)) => ok += 1 } }
+                let gone = |fs: &mut Fs| { let (h, _) = holds(fs); h0.iter().filter(|(i, s)| **i != id && h.get(i) != Some(s)).map(|x| *x.0).collect::<Vec<_>>() };
+                let l = gone(&mut fs); if !l.is_empty() { lost += 1; if ex.len() < 5 { ex.push((k, sector, l)) } }
+                let before = holds(&mut fs).0; let r = fs.superblock().root_inode; if let Ok(f) = fs.create_file(r, "over".into()) { let (mut at, mut z) = (0, 64 * BLK); while z >= BLK { match fs.write_data(f, at, &vec![0xD4; z]) { Ok(_) => at += z as u64, Err(_) => z /= 2 } } let _ = fs.unlink(r, "over"); }
+                hit += (holds(&mut fs).0 != before) as u32; if let Ok(mut fs) = UnaFS::mount(fs.into_device()) { low += (!fs.fsck(false).is_ok_and(|c| c.is_clean())) as u32 } else { low += 1 }
+            }
+            println!("{} n1 snapshot={snap} {w}: not opened {nomount}, called unclean {seen}: clean after a plain repair {plain}, after accepting what is named {ok}, no way out {stuck}, panics {panics}; clean although another inode's contents are gone {lost}; a file written after it lands on another {hit}; unclean after a start {low}; {why:?} {ex:?}", if stuck + panics + lost + hit + low > 0 { "FAULT" } else { "holds" });
+        } }
+}
+/// Names given back: collisions, circles, a parent that is gone, a full folder.
+#[test] fn n2_names_given_back() {
+    hook();
+    let mut fs = UnaFS::format(Mem::new(4), 4).unwrap(); let r = fs.superblock().root_inode; let d = fs.mkdir(r, "d".into()).unwrap(); let e = fs.mkdir(d, "e".into()).unwrap(); let mut ids = vec![];
+    for k in 0..6 { let f = fs.create_file(d, format!("found-{}", 100 + k)).unwrap(); fs.write_data(f, 0, &[k as u8 + 1; 5000]).unwrap(); ids.push(f); } let i = fs.create_file(e, "x".into()).unwrap(); fs.write_data(i, 0, &[9; 50]).unwrap();
+    let (h0, _) = holds(&mut fs); let (dl, el, rl) = (fs.read_inode(d).unwrap(), fs.read_inode(e).unwrap(), fs.read_inode(r).unwrap()); let _ = (&el, ids); let base = fs.into_device().b;
+    // every pair of entries of d's list: the second's inode number becomes the first's
+    let list = |b: &[u8]| UnaFS::mount(img(b)).unwrap().ls(d).unwrap(); let at = dl.chunks[0].physical_block as usize * BLK; let l = list(&base); let (mut n, mut bad, mut unclean) = (0, 0, 0);
+    let off = |b: &[u8], name: &str| { let w = b[at..at + dl.size as usize].windows(name.len()).position(|w| w == name.as_bytes()).unwrap(); at + w + name.len() };
+    for a in &l { for c in &l { if a.name == c.name { continue } let mut b = base.clone(); let o = off(&b, &a.name); if b[o..o + 8] != a.inode_id.to_le_bytes() { println!("note n2: the inode number is not where it was thought"); return } b[o..o + 8].copy_from_slice(&c.inode_id.to_le_bytes()); n += 1;
+        let mut fs = UnaFS::mount(img(&b)).unwrap(); let _ = fs.fsck(true); let clean = fs.fsck(false).unwrap(); unclean += !clean.is_clean() as u32; let h = holds(&mut fs).0; if h0.iter().any(|(k, v)| h.get(k) != Some(v)) { if bad < 14 { println!("note  n2 {} -> {}: {:?}", a.name, c.name, clean.why()) } bad += 1 } } }
+    println!("{} n2: {n} entries that lead to a neighbour: after a plain repair unclean {unclean}, an inode's contents not to be reached {bad}", if unclean + bad > 0 { "FAULT" } else { "holds" });
+    // the whole list of d read as nothing: accept, then repair
+    let _ = rl; let mut fs = UnaFS::mount(img(&base)).unwrap(); let k = fs.inode_block(d).unwrap() as usize * BLK; let mut b = base.clone(); b[k..k + BLK].fill(0); fs = UnaFS::mount(img(&b)).unwrap(); let c = fs.fsck(false).unwrap();
+    let x = fs.repair_with(&Ways { accept: c.damaged_inodes.clone(), ..Default::default() }); let (h, p) = holds(&mut fs); let lost: Vec<_> = h0.iter().filter(|(k, v)| h.get(k) != Some(v)).map(|x| *x.0).collect(); let owner = fs.get_attribute(d, "owner"); println!("{} n2: a folder's record all zeros, accepted {:?}: {:?}; names now {:?}; owner {owner:?}; lost {lost:?}", if lost.is_empty() { "holds" } else { "FAULT" }, c.damaged_inodes, x.map(|x| (x.reclaimed_blocks, x.why())).map_err(|e: FileSystemError| format!("{e}")), p.keys().collect::<Vec<_>>());
+}
+/// A damaged file with versions is deleted: does the repair come to an end, with and without a snapshot.
+#[test] fn n3_a_deleted_damaged_file_with_versions() {
+    hook(); let (mut n, mut held, mut dirty, mut hole) = (0, 0, 0, 0); let mut why: BTreeMap<String, (u32, usize)> = BTreeMap::new();
+    for how in ["alone", "with a healthy file with a hole"] { let mut fs = UnaFS::format(Mem::new(4), 4).unwrap(); let r = fs.superblock().root_inode; if how != "alone" { let h = fs.create_file(r, "hole".into()).unwrap(); fs.write_data(h, 9000, b"x").unwrap(); } fs.set_versioning(true); let f = fs.create_file(r, "v".into()).unwrap(); for k in 0..4 { fs.write_data(f, 0, &[k; 9000]).unwrap(); }
+        let at = fs.inode_block(f).unwrap() as usize * BLK; let base = fs.into_device().b; for bit in 0..500 * 8 { let mut b = base.clone(); b[at + bit / 8] ^= 1 << (bit % 8); let mut fs = UnaFS::mount(img(&b)).unwrap(); if !fs.fsck(false).unwrap().in_doubt() { continue } if fs.unlink(r, "v").is_err() { continue } n += 1; let x = fs.fsck(true); let y = fs.fsck(false).unwrap(); if how == "alone" { held += x.is_ok_and(|x| x.in_doubt()) as u32; dirty += !y.is_clean() as u32; if !y.is_clean() { *why.entry(format!("{:?} {:?}", y.why(), y.damaged_inodes)).or_insert((0, bit)) = (why.get(&format!("{:?} {:?}", y.why(), y.damaged_inodes)).map_or(1, |w: &(u32, usize)| w.0 + 1), bit); } } else { hole += !y.is_clean() as u32 } } }
+    println!("{} n3: {n} times a damaged file with versions was deleted: alone: repair held {held}, unclean for good {dirty}; beside a healthy file with a hole: unclean for good {hole}; {why:?}", if held + dirty + hole > 0 { "FAULT" } else { "holds" });
+}
+/// The clock jumps ahead and comes back while changes are given up: a time already given must not come again below another.
+#[test] fn n4_times_not_landed() {
+    use std::sync::atomic::{AtomicU64, Ordering::SeqCst}; static T: AtomicU64 = AtomicU64::new(1_800_000_000);
+    unafs::clock::set_fine_clock_hook(|| unafs::clock::Now { at: unafs::clock::Stamp { secs: T.load(SeqCst), ns: 5 }, fine: true, sure: true });
+    for (tag, batch) in [("each change saved", false), ("a batch: seen by a reader, not saved", true)] { T.store(1_800_000_000, SeqCst); let mut fs = UnaFS::format(Mem::new(4), 4).unwrap(); let r = fs.superblock().root_inode; let src = fs.create_file(r, "src".into()).unwrap(); let out = fs.create_file(r, "out".into()).unwrap(); if batch { fs.set_autocommit(false); }
+        T.fetch_add(90_000, SeqCst); fs.write_data(out, 0, b"built").unwrap(); let o = fs.stat(out).unwrap(); T.fetch_sub(90_000 - 60, SeqCst); if batch { let _ = fs.set_attribute(out, "x".repeat(5000), A::Int(1)); let _ = fs.create_file(r, "out".into()); } fs.write_data(src, 0, b"edited").unwrap(); let s = fs.stat(src).unwrap(); let later = (s.mtime, s.mtime_ns) > (o.mtime, o.mtime_ns); println!("{} n4 {tag}: out {}.{:09} then src {}.{:09}", if later { "holds" } else { "FAULT" }, o.mtime, o.mtime_ns, s.mtime, s.mtime_ns); }
+}
+/// No repair at all: a file with one flipped bit is deleted (or written over), then a new file is written over all that is free.
+#[test] fn n5_an_ordinary_delete() {
+    hook(); let mut fs = UnaFS::format(Mem::new(4), 4).unwrap(); let r = fs.superblock().root_inode; let d = fs.mkdir(r, "d".into()).unwrap(); let mut who = vec![];
+    for k in 0..6u64 { let f = fs.create_file(d, format!("other{k}")).unwrap(); fs.write_data(f, 0, &vec![k as u8 + 1; 9000]).unwrap(); }
+    let f = fs.create_file(r, "plain".into()).unwrap(); fs.write_data(f, 0, &[7; 9000]).unwrap(); who.push(("plain", f)); let f = fs.create_file(r, "attr".into()).unwrap(); fs.set_attribute(f, "a".into(), A::Blob(vec![5; 9000])).unwrap(); who.push(("attr", f));
+    fs.set_versioning(true); let f = fs.create_file(r, "v".into()).unwrap(); for k in 0..4 { fs.write_data(f, 0, &[k; 9000]).unwrap(); } fs.set_versioning(false); who.push(("v", f));
+    let (h0, _) = holds(&mut fs); let spots: Vec<_> = who.iter().map(|(n, i)| (*n, *i, fs.inode_block(*i).unwrap() as usize * BLK)).collect(); let base = fs.into_device().b;
+    for (name, id, at) in spots { for act in ["delete", "write over", "truncate to 0"] { let (mut n, mut hit, mut gone, mut ex) = (0, 0, 0, vec![]);
+        for bit in 0..600 * 8 { let mut b = base.clone(); b[at + bit / 8] ^= 1 << (bit % 8); let mut fs = UnaFS::mount(img(&b)).unwrap(); let dry = fs.fsck(false).is_ok_and(|c| c.is_clean());
+            if !(match act { "delete" => fs.unlink(r, name).is_ok(), "write over" => fs.write_data(id, 0, &[9; 9000]).is_ok(), _ => fs.truncate_data(id, 0).is_ok() }) { continue } n += 1;
+            if let Ok(f) = fs.create_file(r, "over".into()) { let (mut at, mut z) = (0, 64 * BLK); while z >= BLK { match fs.write_data(f, at, &vec![0xD4; z]) { Ok(_) => at += z as u64, Err(_) => z /= 2 } } }
+            match UnaFS::mount(fs.into_device()) { Err(_) => { gone += 1; if ex.len() < 3 { ex.push((bit / 8, bit % 8, dry, 0)) } } Ok(mut fs) => { let h = holds(&mut fs).0; if let Some(x) = h0.iter().find(|(i, s)| **i != id && h.get(i) != Some(s)) { hit += 1; if ex.len() < 3 { ex.push((bit / 8, bit % 8, dry, *x.0)) } } } } }
+        println!("{} n5 {name}, one bit, then {act}: taken {n}; ANOTHER file lost or overwritten {hit}, the volume no longer opens {gone}; first (byte, bit, the check was clean, inode) {ex:?}", if hit + gone > 0 { "FAULT" } else { "holds" }); } }
+}
+/// After the top folder is accepted the check itself must still come to an end.
+#[cfg(feature = "ways")] #[test] fn n6_the_check_after_the_root_was_accepted() {
+    hook(); let mut fs = UnaFS::format(Mem::new(4), 4).unwrap(); let r = fs.superblock().root_inode; let d = fs.mkdir(r, "folder".into()).unwrap(); for k in 0..3 { let f = fs.create_file(d, format!("in{k}")).unwrap(); fs.write_data(f, 0, &[k; 5000]).unwrap(); fs.create_file(r, format!("top{k}")).unwrap(); } let at = fs.inode_block(r).unwrap() as usize * BLK; let base = fs.into_device().b; let mut m: BTreeMap<String, Vec<(usize, usize)>> = BTreeMap::new();
+    for bit in 0..900 * 8 { let mut b = base.clone(); b[at + bit / 8] ^= 1 << (bit % 8); let mut fs = UnaFS::mount(img(&b)).unwrap(); let c = match fs.fsck(false) { Ok(c) => c, Err(e) => { let r = fs.read_inode(1).map(|i| i.kind); let ls = fs.ls(1).map(|l| l.len()).map_err(|e| format!("{e}")); let z = fs.repair_with(&Ways { accept: vec![1], ..Default::default() }).map(|x| x.why()).map_err(|e| format!("{e}")); m.entry(format!("the FIRST check: {e}; the root reads {r:?}, lists {ls:?}; accept of it {z:?}")).or_default().push((bit / 8, bit % 8)); continue } }; if c.damaged_inodes.is_empty() { continue } let x = fs.repair_with(&Ways { accept: c.damaged_inodes.clone(), ..Default::default() }); let y = fs.fsck(false); let n = UnaFS::mount(fs.into_device()).map(|mut f| { let (h, p) = holds(&mut f); (h.len(), p.len(), f.create_file(r, "z".into()).is_ok(), f.fsck(true).map(|c| c.reclaimed_blocks).map_err(|e| format!("{e}"))) }).map_err(|e| format!("{e}"));
+        m.entry(format!("ids {:?}; accept {:?}; check {:?}; next start (inodes read, names, create ok, repair) {n:?}", c.damaged_inodes, x.map(|x| x.why()).map_err(|e| format!("{e}")), y.map(|y| y.why()).map_err(|e| format!("{e}")))).or_default().push((bit / 8, bit % 8)); }
+    for (k, v) in m { println!("note  n6 {} bits, first {:?}: {k}", v.len(), &v[..v.len().min(3)]); }
+}
+/// An entry that leads to no inode: accept refuses ("Entry not found"); forgetting the name, does the file come back?
+#[cfg(feature = "ways")] #[test] fn n7_a_name_that_leads_to_nothing() {
+    hook(); let (base, _r, d) = vol(7, false); let mut g = UnaFS::mount(img(&base)).unwrap(); let (h0, _) = holds(&mut g); let i = g.read_inode(d).unwrap(); let (at, len) = (i.chunks[0].physical_block as usize * BLK, i.size as usize); let (mut n, mut acc, mut ok, mut lost, mut dirty, mut no) = (0, 0, 0, 0, 0, 0);
+    for bit in 0..len * 8 { let mut b = base.clone(); b[at + bit / 8] ^= 1 << (bit % 8); let mut fs = UnaFS::mount(img(&b)).unwrap(); let Ok(l) = fs.ls(d) else { continue }; let Some(e) = l.iter().find(|e| fs.inode_block(e.inode_id).is_none()) else { continue }; n += 1;
+        let c = fs.fsck(false).unwrap(); acc += fs.repair_with(&Ways { accept: c.damaged_inodes, ..Default::default() }).is_ok() as u32; let e = e.name.clone();
+        match fs.repair_with(&Ways { forget: vec![(d, e)], ..Default::default() }) { Err(_) => { no += 1; continue } Ok(_) => ok += 1 } let _ = fs.fsck(true); dirty += !fs.fsck(false).unwrap().is_clean() as u32; let h = holds(&mut fs).0; lost += h0.iter().any(|(k, v)| h.get(k) != Some(v)) as u32; }
+    println!("{} n7: {n} names that lead to no inode: accept taken {acc}; the name forgotten {ok}, refused {no}; then unclean {dirty}, a file still missing {lost}", if dirty + lost + no > 0 { "FAULT" } else { "holds" });
+}

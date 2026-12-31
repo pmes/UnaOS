@@ -1,0 +1,88 @@
+// Fourth round (advtime): which road leads to a reclaim queue that waits, and to blocks freed twice.
+include!("/root/unaos-bench/scratch/cloud/wave36/advtime/r4/gen.rs");
+use std::sync::atomic::{AtomicI64, Ordering::SeqCst};
+type Fs = UnaFS<Mem>;
+fn data<D: BlockDevice>(fs: &mut UnaFS<D>, p: &str) -> Result<Vec<u8>, String> { let i = fs.resolve_path(p).map_err(|e| format!("{e}"))?; let z = fs.read_inode(i).map_err(|e| format!("{e}"))?.size; fs.read_data(i, 0, z).map_err(|e| format!("{e}")) }
+fn base(fill: bool, second: bool) -> (Fs, u64) {
+    let mut fs = UnaFS::format(Mem::new(4), 4).unwrap(); let r = fs.superblock().root_inode;
+    let a = fs.create_file(r, "alive".into()).unwrap(); fs.write_data(a, 0, &vec![0xA1; 20 * BLK]).unwrap();
+    let g = fs.create_file(r, "gone".into()).unwrap(); fs.write_data(g, 0, &vec![0xB2; 30 * BLK]).unwrap();
+    let s = fs.snapshot_create("s".into(), "p".into(), 1).unwrap(); fs.unlink(r, "gone").unwrap();
+    if second { fs.snapshot_create("t".into(), "p".into(), 2).unwrap(); }
+    if fill { let f = fs.create_file(r, "fill".into()).unwrap(); let (mut at, mut z) = (0, 64 * BLK); while z >= BLK { match fs.write_data(f, at, &vec![0xE5; z]) { Ok(_) => at += z as u64, Err(_) => z /= 2 } } }
+    (fs, s)
+}
+fn img(b: Vec<u8>) -> Mem { Mem { b, log: None, cap: 0 } }
+/// fsck(true) in this instance, a start, a new file over all that is free: does "alive" still read, is anything counted too low.
+fn repair_and_start(mut fs: Fs) -> (Option<u64>, usize, bool) { let g = fs.fsck(true).ok().map(|x| x.reclaimed_blocks); start(fs, g) }
+fn start(fs: Fs, g: Option<u64>) -> (Option<u64>, usize, bool) {
+    let r = fs.superblock().root_inode;
+    let Ok(mut fs) = UnaFS::mount(fs.into_device()) else { return (g, usize::MAX, true) };
+    let low = fs.fsck(false).map_or(usize::MAX, |c| c.short_blocks.len());
+    if let Ok(f) = fs.create_file(r, "over".into()) { let (mut at, mut z) = (0, 64 * BLK); while z >= BLK { match fs.write_data(f, at, &vec![0xD4; z]) { Ok(_) => at += z as u64, Err(_) => z /= 2 } } }
+    (g, low, data(&mut fs, "/alive").is_ok_and(|d| d.len() == 20 * BLK && d.iter().all(|b| *b == 0xA1)))
+}
+fn queue<D: BlockDevice>(fs: &mut UnaFS<D>) -> usize { fs.reclaim_queue().map_or(usize::MAX, |q| q.len()) }
+#[test] fn r1_constructors() {
+    for fill in [false, true] {
+        let (mut fs, s) = base(fill, false); fs.snapshot_drop_enqueue(s).unwrap(); println!("note r1 full={fill}: snapshot_drop_enqueue in a writable mount: queue {} in that instance", queue(&mut fs));
+        let b = fs.device().b.clone(); let (g, low, whole) = repair_and_start(fs); println!("{} r1 full={fill}: fsck(true) IN THAT INSTANCE gave back {g:?}; UnaFS::mount after it: {low} counted too low, alive whole {whole}", if low == 0 && whole { "holds" } else { "FAULT" });
+        match UnaFS::mount(img(b.clone())) { Err(e) => println!("FAULT r1 full={fill}: UnaFS::mount: {e}"), Ok(mut m) => { let q = queue(&mut m); let c = m.fsck(false).unwrap().is_clean(); let x = repair_and_start(m); println!("{} r1 full={fill}: UnaFS::mount: queue {q}, clean {c}, fsck(true) after it gave back {:?}, then {} too low, alive whole {}", if q == 0 && c && x == (Some(0), 0, true) { "holds" } else { "FAULT" }, x.0, x.1, x.2) } }
+        let mut v = UnaFS::mount_view(img(b)).unwrap(); println!("note r1 full={fill}: UnaFS::mount_view: queue {}, read_only {}, clean {}, fsck(true) {:?}", queue(&mut v), v.read_only(), v.fsck(false).unwrap().is_clean(), v.fsck(true).map(|x| x.reclaimed_blocks).map_err(|e| format!("{e}")));
+    }
+}
+#[test] fn r2_power_cut_at_every_write_of_the_drain() {
+    let mut rng = Rng(99);
+    for fill in [false, true] { for road in ["the drain of UnaFS::mount", "the whole of snapshot_drop"] { for lose in [0, 1, 2, 3] {
+        let (mut fs, s) = base(fill, fill); let mut m; let log;
+        if road.starts_with("the drain") { fs.snapshot_drop_enqueue(s).unwrap(); m = fs.into_device(); m.log = Some(vec![]); let b = m.b.clone(); let f = UnaFS::mount(m).unwrap(); log = f.into_device().log.unwrap(); m = img(b); }
+        else { m = fs.into_device(); let b = m.b.clone(); m.log = Some(vec![]); let mut f = UnaFS::mount(m).unwrap(); f.snapshot_drop(s).unwrap(); log = f.into_device().log.unwrap(); m = img(b); }
+        let (mut waits, mut unclean, mut gave, mut low, mut lost, mut nomount) = (0, 0, 0, 0, 0, 0);
+        for cut in 0..=log.len() {
+            let last = log[..cut].iter().rposition(|w| w.is_none()).unwrap_or(0); let mut b = m.b.clone();
+            for (k, w) in log[..cut].iter().enumerate() { if let Some((id, d)) = w { if lose > 0 && k >= last && rng.n(2) == 0 { continue } b[*id as usize * BLK..][..BLK].copy_from_slice(d); } }
+            let Ok(mut f) = UnaFS::mount(img(b)) else { nomount += 1; continue };
+            waits += (queue(&mut f) != 0) as u32; unclean += !f.fsck(false).unwrap().is_clean() as u32;
+            let x = repair_and_start(f); gave += (x.0 != Some(0)) as u32; low += (x.1 != 0) as u32; lost += !x.2 as u32;
+        }
+        println!("{} r2 full={fill}, {road}, run {lose} (0 = nothing of the last flush lost, else half): {} cuts; not mounted {nomount}; queue still waits after the next UnaFS::mount {waits}; unclean {unclean}; repair gave back {gave}; counted too low later {low}; alive damaged {lost}", if nomount + waits + unclean + gave + low + lost == 0 { "holds" } else { "FAULT" }, log.len() + 1);
+    } } }
+}
+static LEFT: AtomicI64 = AtomicI64::new(i64::MAX);
+#[derive(Default)] struct W(Mem, bool);
+impl W { fn out(&self) -> bool { let l = LEFT.fetch_sub(1, SeqCst); if self.1 { l <= 0 } else { l == 0 } } }
+impl BlockDevice for W { fn read_block(&mut self, i: u64, b: &mut [u8]) -> Result<(), Error> { self.0.read_block(i, b) } fn write_block(&mut self, i: u64, b: &[u8]) -> Result<(), Error> { if self.out() { return Err(Error::Io("write failed".into())); } self.0.write_block(i, b) } fn block_count(&self) -> u64 { self.0.block_count() } fn flush(&mut self) -> Result<(), Error> { if self.out() { return Err(Error::Io("flush failed".into())); } Ok(()) } }
+/// A device call (write or flush) of the drain fails, the machine goes on: does an instance stay whose queue waits, and what does fsck(true) do there.
+#[test] fn r3_a_failed_device_call() {
+    for (road, enq) in [("UnaFS::mount with a waiting queue", true), ("snapshot_drop on a writable mount", false)] { for all in [false, true] {
+        let (mut fs, s) = base(false, false); if enq { fs.snapshot_drop_enqueue(s).unwrap(); } let m = fs.into_device();
+        let (mut err, mut waits, mut took, mut freed_twice, mut lost, mut clean) = (0, 0, 0, 0, 0, 0); let mut n = 0;
+        loop {
+            LEFT.store(if enq { n } else { i64::MAX }, SeqCst); let g = UnaFS::mount(W(m.clone(), all)); let mut bad = g.is_err();
+            if let Ok(mut g) = g { if !enq { LEFT.store(n, SeqCst); bad = g.snapshot_drop(s).is_err(); } let used = LEFT.load(SeqCst); LEFT.store(i64::MAX, SeqCst);
+                if used > 0 { break } err += bad as u32;
+                if queue(&mut g) != 0 && queue(&mut g) != usize::MAX { waits += 1; if let Ok(x) = g.fsck(true) { took += (x.reclaimed_blocks > 0) as u32; clean += (g.fsck(false).is_ok_and(|c| c.is_clean())) as u32; let (_, low, whole) = start(UnaFS::mount(img(g.into_device().0.b)).unwrap(), None); freed_twice += (low != 0) as u32; lost += !whole as u32; } }
+            } else { err += 1; LEFT.store(i64::MAX, SeqCst); }
+            n += 1; if n > 200 { break }
+        }
+        println!("{} r3 {road}, {}: {n} calls; answered an error {err}; the instance lives on with a queue that waits {waits}; fsck(true) there gave blocks back {took}, clean after {clean}; after the next start blocks counted too low {freed_twice}, alive overwritten {lost}", if freed_twice + lost == 0 { "holds" } else { "FAULT" }, if all { "every call from that one on fails" } else { "that one call fails" });
+    } }
+}
+/// A volume with a waiting queue and one flipped bit in a record: which UnaFS::mount returns with the queue still there.
+#[cfg(feature = "ways")]
+#[test] fn r4_one_bit_and_an_ordinary_mount() {
+    let (mut fs, s) = base(false, true); fs.snapshot_drop_enqueue(s).unwrap(); let mut spots = vec![];
+    for (what, id) in [("snapshot list", 3u64), ("reclaim queue", 4), ("root folder", 1)] { let i = fs.read_inode(id).unwrap(); spots.push((format!("{what}: inode"), fs.inode_block(id).unwrap(), 200)); spots.push((format!("{what}: contents"), i.chunks[0].physical_block, i.size.min(400) as usize)); }
+    let m = fs.into_device();
+    for (what, b, len) in spots {
+        let (mut nomount, mut waits, mut plain, mut plainlow, mut acc, mut acclow, mut acclost, mut shut) = (0, 0, 0, 0, 0, 0, 0, 0);
+        for bit in 0..len * 8 { let mut x = img(m.b.clone()); x.b[b as usize * BLK + bit / 8] ^= 1 << (bit % 8);
+            let Ok(mut f) = UnaFS::mount(x.clone()) else { nomount += 1; continue }; if queue(&mut f) == 0 { continue } waits += 1;
+            let y = repair_and_start(f); plain += (y.0.is_some_and(|g| g > 0)) as u32; plainlow += (y.1 != 0 && y.1 != usize::MAX) as u32;
+            let mut f = UnaFS::mount(x).unwrap(); let c = f.fsck(false).unwrap(); if c.damaged_inodes.is_empty() { continue }
+            match f.repair_with(&unafs::fsck::Ways { accept: c.damaged_inodes.clone(), forget_snapshots: c.damaged_snapshots.clone(), ..Default::default() }) { Ok(r) => acc += (r.reclaimed_blocks > 0) as u32, Err(_) => { shut += 1; continue } }
+            let y = repair_and_start(f); acclow += (y.1 != 0) as u32; acclost += !y.2 as u32;
+        }
+        println!("{} r4 {what}: {} bits; no mount {nomount}; UnaFS::mount returns with the queue waiting {waits}; fsck(true) there gave back {plain}, later counted too low {plainlow}; after accept: refused {shut}, gave back {acc}, counted too low {acclow}, alive overwritten {acclost}", if plain + plainlow + acclow + acclost == 0 { "holds" } else { "FAULT" }, len * 8);
+    }
+}

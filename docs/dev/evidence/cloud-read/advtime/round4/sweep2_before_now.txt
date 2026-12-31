@@ -1,0 +1,48 @@
+s02
+| attribute stored apart | bit | 114 | 0 / 0 | 0 / 0 | 0 / 0 | 0 0 0 0
+| attribute stored apart | zeroed | 40 | 0 / 0 | 0 / 0 | 0 / 0 | 0 0 0 0
+| catalog contents, other blocks | bit | 6237 | 0 / 0 | 0 / 0 | 0 / 0 | 0 0 0 0
+| catalog contents, other blocks | zeroed | 26 | 0 / 0 | 0 / 0 | 0 / 0 | 0 0 0 0
+| file contents, all | bit | 42 | 0 / 0 | 0 / 0 | 0 / 0 | 0 0 0 0
+| file contents, all | zeroed | 126 | 0 / 0 | 0 / 0 | 0 / 0 | 0 0 0 0
+| file inodes | bit | 8653 | 0 / 0 | 12 / 12 | 12 / 12 | 0 0 0 0
+| file inodes | zeroed | 147 | 0 / 0 | 0 / 0 | 0 / 0 | 0 0 0 0
+| folder contents | bit | 16148 | 0 / 0 | 4 / 0 | 13092 / 13088 | 0 0 0 0
+| folder contents | zeroed | 20 | 0 / 0 | 6 / 0 | 6 / 0 | 0 0 0 0
+| folder inodes, root too | bit | 764 | 0 / 0 | 0 / 0 | 0 / 0 | 0 0 0 0
+| folder inodes, root too | zeroed | 6 | 0 / 0 | 0 / 0 | 0 / 0 | 0 0 0 0
+| maps and trees (checksum) | bit | 326 | 0 / 0 | 0 / 0 | 0 / 0 | 0 0 0 0
+| maps and trees (checksum) | zeroed | 38 | 0 / 0 | 0 / 0 | 0 / 0 | 0 0 0 0
+| snapshot index, contents | bit | 209 | 1 / 0 | 8 / 8 | 9 / 8 | 0 0 0 0
+| snapshot index, contents | zeroed | 2 | 2 / 0 | 0 / 0 | 2 / 0 | 0 0 0 0
+| snapshot's inodes | bit | 4351 | 0 / 0 | 3 / 3 | 3 / 3 | 0 0 0 0
+| snapshot's inodes | zeroed | 19 | 0 / 0 | 0 / 0 | 0 / 0 | 0 0 0 0
+| superblock, root records | bit | 559 | 0 / 0 | 0 / 0 | 0 / 0 | 0 0 0 0
+| superblock, root records | zeroed | 5 | 0 / 0 | 0 / 0 | 0 / 0 | 0 0 0 0
+| system inodes | bit | 775 | 0 / 0 | 0 / 0 | 0 / 0 | 0 0 0 0
+| system inodes | zeroed | 6 | 0 / 0 | 0 / 0 | 0 / 0 | 0 0 0 0
+{('bit', 'new'): [38178, 74, 764, 11907, 18366, 7067, 27, 415, 1, 168, 13116, 0, 204, 204, 0, 0], ('bit', 'new2'): [38178, 42, 3, 12705, 15423, 10005, 23, 406, 
+s03
+| attribute stored apart | bit | 114 | 0 / 0 | 0 / 0 | 0 / 0 | 0 0 0 0
+| attribute stored apart | zeroed | 40 | 0 / 0 | 0 / 0 | 0 / 0 | 0 0 0 0
+| catalog contents, other blocks | bit | 6288 | 0 / 0 | 0 / 0 | 0 / 0 | 0 0 0 0
+| catalog contents, other blocks | zeroed | 26 | 0 / 0 | 0 / 0 | 0 / 0 | 0 0 0 0
+| file contents, all | bit | 42 | 0 / 0 | 0 / 0 | 0 / 0 | 0 0 0 0
+| file contents, all | zeroed | 126 | 0 / 0 | 0 / 0 | 0 / 0 | 0 0 0 0
+| file inodes | bit | 8941 | 0 / 0 | 13 / 13 | 13 / 13 | 0 0 0 0
+| file inodes | zeroed | 149 | 0 / 0 | 0 / 0 | 0 / 0 | 0 0 0 0
+| folder contents | bit | 16171 | 0 / 0 | 3 / 0 | 13106 / 13103 | 0 0 0 0
+| folder contents | zeroed | 20 | 0 / 0 | 6 / 0 | 6 / 0 | 0 0 0 0
+| folder inodes, root too | bit | 782 | 0 / 0 | 0 / 0 | 0 / 0 | 0 0 0 0
+| folder inodes, root too | zeroed | 6 | 0 / 0 | 0 / 0 | 0 / 0 | 0 0 0 0
+| maps and trees (checksum) | bit | 323 | 0 / 0 | 0 / 0 | 0 / 0 | 0 0 0 0
+| maps and trees (checksum) | zeroed | 39 | 0 / 0 | 0 / 0 | 0 / 0 | 0 0 0 0
+| snapshot index, contents | bit | 209 | 0 / 0 | 8 / 8 | 8 / 8 | 0 0 0 0
+| snapshot index, contents | zeroed | 2 | 0 / 0 | 0 / 0 | 0 / 0 | 0 0 0 0
+| snapshot's inodes | bit | 4351 | 0 / 0 | 3 / 3 | 3 / 3 | 0 0 0 0
+| snapshot's inodes | zeroed | 19 | 0 / 0 | 0 / 0 | 0 / 0 | 0 0 0 0
+| superblock, root records | bit | 559 | 0 / 0 | 0 / 0 | 0 / 0 | 0 0 0 0
+| superblock, root records | zeroed | 5 | 0 / 0 | 0 / 0 | 0 / 0 | 0 0 0 0
+| system inodes | bit | 775 | 0 / 0 | 0 / 0 | 0 / 0 | 0 0 0 0
+| system inodes | zeroed | 6 | 0 / 0 | 0 / 0 | 0 / 0 | 0 0 0 0
+{('bit', 'new'): [38555, 74, 779, 12007, 18578, 7117, 27, 428, 0, 0, 13130, 0, 212, 212, 0, 0], ('bit', 'new2'): [38555, 42, 3, 12818, 15477, 10215, 24, 420, 0,
