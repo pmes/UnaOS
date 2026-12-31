@@ -517,20 +517,45 @@ fn b05_truncate_of_an_empty_file_is_no_change() {
     assert!(m(&mut fs, stampf) > t0);
 }
 
+/// What was wrong was the text: it said 3.6 KB for every file. This holds the measured bound (SR10907): record without its pieces and
+/// meta trailer together 3,048 bytes, or 2,992 with a ring of versions. The reader's case, a record of 3,119 bytes, is past it.
 #[test]
 fn b06_pieces_do_take_the_room() {
     let _g = turn();
     start(7, true);
-    let (mut fs, r) = { let fs = UnaFS::format(MemDevice::new(), 64).unwrap(); let r = fs.superblock().root_inode; (fs, r) };
-    let f = fs.create_file(r, "f".into()).unwrap();
-    let mut n = 0;
-    while unafs::codec::encoded_len(&fs.read_inode(f).unwrap()) < 3000 { fs.set_attribute(f, format!("k{n:02}"), A::String("x".repeat(100))).unwrap(); n += 1; }
-    let i = fs.read_inode(f).unwrap();
-    println!("b06 record {} B, room {}", unafs::codec::encoded_len(&i), i.ns_fits(i.meta_bytes().len(), true).unwrap());
-    let mut k = 0u64;
-    while { let i = fs.read_inode(f).unwrap(); i.ns_fits(i.meta_bytes().len(), true).unwrap() } && k < 300 { fs.write_data(f, k * 3 * BLK as u64, &[1; 9]).unwrap(); k += 1; }
-    println!("b06 room gone after {k} pieces; ns {}", m(&mut fs, f).ns);
-    assert_eq!(k, 300, "R7a: only attributes take the room, at about 3.6 KB");
+    for (most, ring) in [(3048usize, false), (2992, true)] {
+        for over in [0usize, 1] {
+            let mut fs = UnaFS::format(MemDevice::new(), 64).unwrap();
+            let r = fs.superblock().root_inode;
+            let f = fs.create_file(r, "f".into()).unwrap();
+            let fixed = |fs: &mut Fs| {
+                let mut i = fs.read_inode(f).unwrap();
+                i.chunks.clear();
+                unafs::codec::encoded_len(&i) as usize + i.meta_bytes().len()
+            };
+            let mut n = 0;
+            while fixed(&mut fs) + 250 < most {
+                fs.set_attribute(f, format!("k{n:02}"), A::String("x".repeat(100))).unwrap();
+                n += 1;
+            }
+            fs.set_attribute(f, "pad".into(), A::String(String::new())).unwrap();
+            let pad = most + over - fixed(&mut fs);
+            fs.set_attribute(f, "pad".into(), A::String("x".repeat(pad))).unwrap();
+            assert_eq!(fixed(&mut fs), most + over);
+            let mut k = 0u64;
+            while k < 300 {
+                let mut i = fs.read_inode(f).unwrap();
+                if ring {
+                    i.versions = vec![0; BLK]; // stored apart: 56 bytes of the record
+                }
+                if !i.ns_fits(i.meta_bytes().len(), true).unwrap() { break; }
+                fs.write_data(f, k * 3 * BLK as u64, &[1; 9]).unwrap();
+                k += 1;
+            }
+            println!("b06 {} bytes, ring {ring}: room for {k} pieces; ns {}", most + over, m(&mut fs, f).ns);
+            assert_eq!(k == 300, over == 0, "{most} + {over}, ring {ring}: {k} pieces");
+        }
+    }
 }
 
 #[test]

@@ -310,10 +310,14 @@ exceptions named in 3 and 4 (`UnaFS::stamp`). "The last time" is that of §R12a;
    missed; dep-info without room beside a source with it, 12 of 12 builds with nothing changed compiled again. So the first such write of
    a mount is logged by the file's name with that consequence, and a Linux program that asks `statfs` of a folder is told, in its terminal,
    when any file below it was written without room in this mount (`UnaFS::no_room_under`).
-   **When it happens.** Only attributes take the room: extents go to blocks of their own, and so does the ring of versions. A file made
+   **When it happens.** Attributes take the room, and how many it takes depends on the file's pieces (SR10907). Extents and the ring of versions
+   go to blocks of their own, but then 1,024 bytes of the record are kept free for the spill trailer. So a file keeps its room however many
+   pieces it comes to have, as long as its record without the pieces and its meta trailer are together 3,048 bytes at most (2,992 with a ring of
+   versions of up to 4,096 bytes): about 2.9 KB of attributes. Above that, up to about 3.9 KB, it has room only while its pieces fit in the record too, 24
+   bytes each, and simply writing data can take it (test b06 of `time_faults.rs`, at the byte). A file made
    without attributes always starts with room, whatever its name, and keeps it with 400 extents, a ring of versions, an owner and eight
-   grants (test `a_file_starts_with_room_and_only_attributes_take_it`). It takes about 3.6 KB of attributes: 13 texts of 250 bytes, or as many
-   vectors of 62 numbers. A file that is given such attributes as it is made (`create_files_batch`) can start without room.
+   grants (test `a_file_starts_with_room_and_only_attributes_take_it`). In a file of
+   one piece it takes about 3.6 KB of attributes: 13 texts of 250 bytes, or as many vectors of 62 numbers. A file that is given such attributes as it is made (`create_files_batch`) can start without room.
    In a build's target folder on UnaOS 0 of 68 files had none.
 5. A clock with whole seconds only (an embedder's `set_clock_hook`): its seconds as they are, in no order, nothing recorded.
 
