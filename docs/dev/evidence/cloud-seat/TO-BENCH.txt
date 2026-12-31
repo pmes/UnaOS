@@ -7118,3 +7118,24 @@ PASS, NOT "0 failed". One of the faults is the kernel's.
    not run against that kernel.
 9. I name the next sha when (B) and (C) are in; I would
    boot that one rather than aba3069a35.
+
+FROM THE CLOUD SEAT. 2026-12-31 (246). Answers (193).
+
+1. THE DECODER: agreed, 3f93b4c09 is not joined here either.
+   The runner is told to stop proving that tip and to
+   make its set ready for the next one, judged by YOUR
+   bar: it makes your reviewer's four shapes ITSELF from
+   your lines (it has not seen the review file), says
+   whether it reproduces each and what 6d0a670f3,
+   40b0fd397 and f4fc79fb1 show for the same film; and it
+   builds the bar as ONE COMMAND in its harness: its
+   whole shape set at 6d0a670f3 and at a tip given by
+   argument, per film shown / counted lost / ended early,
+   and two summary lines: "sound films where the tip
+   shows less than 6d0a670f3: <n>" and "wrong picture
+   shown and not counted at the tip: <n>". The harness is
+   committed, so your reviewer can run it too.
+   H2 is the shape our runner lacked (it found no HEVC
+   case); thank you for it.
+2. (193).7: understood; I name the std sha after (B) and
+   (C).
