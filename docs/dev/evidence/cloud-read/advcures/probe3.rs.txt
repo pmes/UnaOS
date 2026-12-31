@@ -1,0 +1,161 @@
+//! advcures, third read: probes for version 2 of CURES.md, against the unafs crate as it is at c14c138ce (sources unchanged).
+//! DESIGN = a rule of the text that has no code yet, written here from its sentence. The rest is the crate itself.
+use std::collections::{BTreeMap, HashMap};
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering::SeqCst};
+use unafs::clock::{self, Now, Stamp};
+use unafs::codec::encoded_len;
+use unafs::storage::{BLOCK_SIZE, BlockDevice, MemDevice};
+use unafs::{AttributeValue as A, Extent, FileKind, Inode, RootRecord, UnaFS};
+const BLK: usize = BLOCK_SIZE as usize;
+const T: u64 = 1_790_000_000;
+const Y2099: u64 = 4_080_000_000;
+const BOUND: usize = 4096 - 1024 - 40 - 56;
+static SECS: AtomicU64 = AtomicU64::new(T);
+static HOW: AtomicU8 = AtomicU8::new(0); // 0 a clock someone set, 1 a battery clock, 2 none is set, 3 its lock is held
+fn now() -> Now { let at = Stamp { secs: SECS.load(SeqCst), ns: 5 }; match HOW.load(SeqCst) { 0 => Now { at, fine: true, sure: true }, 1 => Now { at, fine: true, sure: false }, 2 => Now { at: Stamp::default(), fine: true, sure: false }, _ => Now::UNREAD } }
+fn clk(how: u8, s: u64) { HOW.store(how, SeqCst); SECS.store(s, SeqCst) }
+type Fs = UnaFS<MemDevice>;
+fn vol(mb: u64) -> (Fs, u64) { let fs = UnaFS::format(MemDevice::new(), mb).unwrap(); let r = fs.superblock().root_inode; (fs, r) }
+fn s(x: &str) -> A { A::String(x.into()) }
+fn rd(d: &mut MemDevice, b: u64) -> Vec<u8> { let mut v = vec![0u8; BLK]; d.read_block(b, &mut v).unwrap(); v }
+fn say<X, E: std::fmt::Display>(r: Result<X, E>) -> String { r.map_or_else(|e| e.to_string(), |_| "ok".into()) }
+fn ct(fs: &mut Fs, id: u64) -> Stamp { let i = fs.read_inode(id).unwrap(); Stamp { secs: i.ctime, ns: i.ctime_ns } }
+/// A volume without a mark, as an older build leaves it.
+fn strip(fs: Fs) -> Fs { let mut d = fs.into_device(); let mut b = rd(&mut d, 1); for o in [80, 592] { b[o..o + 40].fill(0); } d.write_block(1, &b).unwrap(); UnaFS::mount(d).unwrap() }
+struct R(u64);
+impl R { fn n(&mut self, m: usize) -> usize { self.0 ^= self.0 << 13; self.0 ^= self.0 >> 7; self.0 ^= self.0 << 17; (self.0 >> 11) as usize % m } }
+
+// ---- DESIGN section 2 and 3: CRC-32C, one flip put right.
+fn tab() -> [u32; 256] { let mut t = [0; 256]; for i in 0..256u32 { let mut c = i; for _ in 0..8 { c = if c & 1 != 0 { c >> 1 ^ 0x82F6_3B78 } else { c >> 1 }; } t[i as usize] = c; } t }
+struct Seal { t: [u32; 256], len: usize, at: HashMap<u32, usize> }
+impl Seal {
+    /// Of a record of `len` bytes, its check in the last four.
+    fn new(len: usize) -> Self { let mut z = Seal { t: tab(), len, at: HashMap::new() }; let base = z.crc(&vec![0; len - 4]);
+        for b in 0..(len - 4) * 8 { let mut v = vec![0u8; len - 4]; v[b / 8] ^= 1 << (b % 8); let c = z.crc(&v) ^ base; z.at.insert(c, b); } for k in 0..32 { z.at.insert(1 << k, (len - 4) * 8 + k); } z }
+    fn crc(&self, b: &[u8]) -> u32 { !b.iter().fold(!0u32, |c, x| c >> 8 ^ self.t[((c ^ *x as u32) & 255) as usize]) }
+    fn syn(&self, b: &[u8]) -> u32 { self.crc(&b[..self.len - 4]) ^ u32::from_le_bytes(b[self.len - 4..self.len].try_into().unwrap()) }
+    fn put(&self, b: &mut [u8]) { let c = self.crc(&b[..self.len - 4]); b[self.len - 4..self.len].copy_from_slice(&c.to_le_bytes()); }
+}
+#[derive(PartialEq, Eq, PartialOrd, Ord, Debug, Clone, Copy)]
+enum Open { Good, Mended, Damaged, Old }
+/// Section 2, "Opening a block", (a) to (d), on a volume that may still hold old inodes. The block comes back as it would be used.
+fn open(z: &Seal, b: &[u8]) -> (Open, Vec<u8>) { let mut b = b.to_vec(); let y = z.syn(&b); if y == 0 { return (Open::Good, b); }
+    if let Some(&k) = z.at.get(&y) { b[k / 8] ^= 1 << (k % 8); if b[4056..4064] == *b"UNAFSEA1" { return (Open::Mended, b); } b[k / 8] ^= 1 << (k % 8); }
+    if b[4056..4064] == *b"UNAFSEA1" { (Open::Damaged, b) } else { (Open::Old, b) } }
+/// A sealed inode block: record and meta trailer as the crate writes them, then the seal.
+fn sealed(z: &Seal, i: &Inode, mode: u16) -> Vec<u8> { let mut b = i.to_bytes().unwrap(); b.extend(i.meta_bytes()); assert!(b.len() <= 4056); b.resize(BLK, 0); b[4056..4064].copy_from_slice(b"UNAFSEA1");
+    for (k, n) in [i.ctime_ns, i.mtime_ns, i.atime_ns].iter().enumerate() { b[4064 + k * 4..4068 + k * 4].copy_from_slice(&n.to_le_bytes()); } b[4076..4078].copy_from_slice(&(mode | 0x8000).to_le_bytes()); z.put(&mut b); b }
+fn private() -> Inode { let mut i = Inode::new(77, FileKind::File); (i.ctime, i.mtime, i.atime, i.ctime_ns, i.mtime_ns, i.atime_ns) = (T, T, T, 1, 2, 3); i.name = Some("secret".into()); i.parent = 9; i.size = 5;
+    i.attributes.insert("owner".into(), s("user:ann#1")); i.chunks = vec![Extent { logical_offset: 0, physical_block: 500, length: 5 }]; i }
+
+fn r1(z: &Seal) {
+    let b = sealed(z, &private(), 0o444); let mut n = BTreeMap::new();
+    for k in 0..BLK * 8 { let mut x = b.clone(); x[k / 8] ^= 1 << (k % 8); let (o, y) = open(z, &x); *n.entry((o, y == b)).or_insert(0) += 1; }
+    println!("R1 DESIGN one flip, each of 32768 bits, (state, block as it was): {n:?}");
+    // The check is linear: flips are judged by the sum of their single answers. Flips never in the magic.
+    let one: HashMap<usize, u32> = z.at.iter().map(|(c, b)| (*b, *c)).collect(); let mut r = R(0x9E37_79B9);
+    for w in [2usize, 3, 4, 5] { let tries = 6_000_000u32; let (mut good, mut mend) = (0, 0); for _ in 0..tries { let mut y = 0; let mut had = [usize::MAX; 5]; let mut k = 0; while k < w { let p = r.n(BLK * 8); if (4056 * 8..4064 * 8).contains(&p) || had.contains(&p) { continue; } had[k] = p; y ^= one[&p]; k += 1; }
+        if y == 0 { good += 1 } else if z.at.contains_key(&y) { mend += 1 } }
+        println!("R1 DESIGN {w} flips, {tries} draws: taken for good {good}, 'put right' into something it never was {mend}"); }
+}
+fn r2(z: &Seal) {
+    let key: Vec<u8> = (0..64).collect(); let x = crypto_core::xts::Xts::new(&key).unwrap(); let b = sealed(z, &private(), 0o444); let mut c = b.clone(); x.encrypt_unit(1234, &mut c).unwrap();
+    let mut n = BTreeMap::new(); let mut lost = BTreeMap::new();
+    for k in 0..BLK * 8 { let at = k / 8 / 16 * 16; let mut y = b.clone(); let mut p = c[at..at + 16].to_vec(); p[k / 8 - at] ^= 1 << (k % 8); x.decrypt_unit_at(1234, at / 512 * 512, &mut { let mut q = c[at / 512 * 512..at / 512 * 512 + 512].to_vec(); q[k / 8 % 512] ^= 1 << (k % 8); let r = x.decrypt_unit_at(1234, at / 512 * 512, &mut q); y[at / 512 * 512..at / 512 * 512 + 512].copy_from_slice(&q); r.unwrap(); p }).ok();
+        let (o, y) = open(z, &y); *n.entry(o).or_insert(0) += 1; if o == Open::Old { let i = Inode::decode_block(&y); *lost.entry(match i { Err(_) => "does not parse", Ok((i, _)) if i.unread => "parses, with SR10912's word 'not read whole'", Ok(_) => "parses and is believed" }).or_insert(0) += 1; } }
+    println!("R2 DESIGN a ciphered volume (the crate's AES-XTS), one bit of the medium, each of 32768: {n:?} ; the ones read as old: {lost:?}");
+    // the slot: section 3
+    let z = Seal::new(120); let mut a = vec![0u8; 512]; a[..80].copy_from_slice(&RootRecord { generation: 9, imap_block: 40, imap_leaves: 1, next_inode: 99, refmap_block: 41, refmap_leaves: 1, free_blocks: 3000, flags: 1 << 33, last: Stamp::default() }.to_bytes());
+    a[80..88].copy_from_slice(b"UNAFSHS2"); a[88..96].copy_from_slice(&T.to_le_bytes()); a[96..100].copy_from_slice(&7u32.to_le_bytes()); z.put(&mut a[..120]); let mut c = a.clone(); x.encrypt_unit_at(1, 0, &mut c).unwrap();
+    let (mut kept, mut gone, mut today) = (0, 0, 0); for k in 0..512 * 8 { let mut y = c.clone(); y[k / 8] ^= 1 << (k % 8); x.decrypt_unit_at(1, 0, &mut y).unwrap(); let q = z.syn(&y); if q == 0 || z.at.contains_key(&q) { kept += 1 } else { gone += 1 } today += RootRecord::from_sector(&y).is_none() as u32; }
+    println!("R2 DESIGN one bit of a landed slot's sector on such a volume, each of 4096: commit kept {kept}, commit gone {gone} (today's rule loses it in {today})");
+}
+fn r3(z: &Seal) {
+    let b = sealed(z, &private(), 0o444); let show = |x: &[u8]| { let (o, y) = open(z, x); let i = Inode::decode_block(&y); (o, match i { Err(e) => e.to_string(), Ok((i, _)) => format!("read; owner {:?} ns {:?} SR10912 says unread: {}", i.attributes.get("owner"), (i.ctime_ns, i.mtime_ns), i.unread) }) };
+    for (what, from) in [("the last sector (512 bytes) zero", 3584usize), ("the last 40 bytes zero", 4056)] { let mut x = b.clone(); x[from..].fill(0); println!("R3 DESIGN a sealed 0444 file, {what}: {:?}", show(&x)); }
+    let mut x = b.clone(); x[4056] ^= 1; x[20] ^= 1; println!("R3 DESIGN one bit of the magic and one of the record: {:?}", show(&x));
+}
+/// Make the record undecodable (its lists' lengths), so that the inode answers an error on every road.
+fn bad(x: &mut [u8]) { for k in 9..x.len() { let was = x[k]; x[k] ^= 0x80; if Inode::decode_block(x).is_err() { return; } x[k] = was; } panic!() }
+/// A snapshot holds the inode blocks of its day.
+fn r4() {
+    clk(0, T); let (mut fs, r) = vol(16); let ids: Vec<u64> = (0..5).map(|k| { let f = fs.create_file(r, format!("f{k}")).unwrap(); fs.write_data(f, 0, &[k as u8; 9000]).unwrap(); f }).collect();
+    let was: Vec<u64> = ids.iter().map(|i| fs.inode_block(*i).unwrap()).collect(); let g = fs.snapshot_create("before".into(), "kernel".into(), T).unwrap();
+    for f in &ids { fs.set_attribute(*f, "sealed-now".into(), A::Int(1)).unwrap(); } // every live inode rewritten, as `--repair` would
+    let same = ids.iter().zip(&was).filter(|(i, w)| fs.inode_block(**i) == Some(**w)).count(); let mut d = fs.test_device_mut().clone();
+    let old = was.iter().filter(|b| { let x = rd(&mut d, **b); Inode::decode_block(&x).unwrap().0.attributes.is_empty() }).count();
+    println!("R4 5 files, a snapshot, every live inode rewritten: {same} live inodes still in their old block, {old} of 5 old blocks still there for the snapshot, never rewritten");
+    // damage in a block only the snapshot holds: an inode that answers an error, which is what section 2 makes of damage
+    let mut x = rd(&mut d, was[2]); bad(&mut x); d.write_block(was[2], &x).unwrap(); let mut fs = UnaFS::mount(d).unwrap(); println!("R4 one of those blocks damaged: is it an error {} ; live files read {}", Inode::decode_block(&x).is_err(), say(fs.read_data(ids[2], 0, 9)));
+    let f = fs.fsck(true); println!("R4 fsck --repair: {} ; drop the snapshot: {}", f.map_or_else(|e| format!("error: {e}"), |f| format!("damaged inodes {:?} snapshots {:?} repaired {}", f.damaged_inodes, f.damaged_snapshots, f.repaired)), say(fs.snapshot_drop(g)));
+    // the same with the live file still sharing the block
+    let (mut fs, r) = vol(16); let f = fs.create_file(r, "f".into()).unwrap(); fs.write_data(f, 0, &[1; 9000]).unwrap(); let at = fs.inode_block(f).unwrap(); let g = fs.snapshot_create("s".into(), "kernel".into(), T).unwrap();
+    let mut d = fs.into_device(); let mut x = rd(&mut d, at); bad(&mut x); d.write_block(at, &x).unwrap(); let mut fs = UnaFS::mount(d).unwrap();
+    println!("R4 a block that the live file and a snapshot share, damaged: delete the file: {} ; drop the snapshot: {} ; {}", say(fs.unlink(r, "f")), say(fs.snapshot_drop(g)), fs.fsck(true).map_or_else(|e| format!("fsck error: {e}"), |f| format!("fsck: inodes {:?} snapshots {:?} repaired {}", f.damaged_inodes, f.damaged_snapshots, f.repaired)));
+}
+fn r5() {
+    clk(0, T); let (mut fs, r) = vol(16); let f = fs.create_file(r, "from-an-archive".into()).unwrap(); let n = fs.stamp(); fs.set_stamps(f, n, Stamp { secs: Y2099, ns: 0 }, n).unwrap();
+    println!("R5 a program sets mtime 2099: mark {} (T is {T})", fs.last_stamp().secs); let mut fs = strip(fs); clk(2, 0); fs.write_data(f, 0, b"x").unwrap(); let m = fs.last_stamp().secs;
+    clk(1, T + 60); let g = fs.create_file(r, "later".into()).unwrap(); println!("R5 no mark, no clock, that file is written: mark {m} ; then a battery clock at T+60, a new file gets {}", ct(&mut fs, g).secs);
+}
+fn r6() {
+    clk(0, T); let (mut a, ra) = vol(16); let src = a.create_file(ra, "main.rs".into()).unwrap(); clk(0, T + 7200); let (mut b, rb) = vol(16); let out = b.create_file(rb, "main.o".into()).unwrap();
+    clk(3, 0); a.write_data(src, 0, b"edit").unwrap(); let (e, o) = (ct(&mut a, src), ct(&mut b, out)); println!("R6 source and output on two volumes, the edit after the build, the clock's lock held at the edit: source T+{} output T+{} : the edit looks {}", e.secs - T, o.secs - T, if e > o { "newer" } else { "OLDER" });
+}
+fn r7() {
+    clk(0, T + 3600); let (mut fs, r) = vol(16); let src = fs.create_file(r, "main.rs".into()).unwrap(); let out = fs.create_file(r, "main.o".into()).unwrap(); let mut fs = strip(fs);
+    for (how, what) in [(0u8, "a clock a server set"), (1, "a battery clock")] { clk(how, T); let mut g = strip(UnaFS::mount(fs.test_device_mut().clone()).unwrap()); g.write_data(src, 0, b"edit").unwrap(); let (e, o) = (ct(&mut g, src), ct(&mut g, out));
+        println!("R7 a volume not adopted yet, {what} an hour behind its newest file: edited source T+{} output T+{} : the edit looks {}", e.secs - T, o.secs - T, if e > o { "newer" } else { "OLDER" }); }
+}
+fn r8() {
+    clk(1, T); let (mut fs, r) = vol(16); fs.create_file(r, "a".into()).unwrap(); let m = fs.last_stamp(); clk(1, Y2099); fs.set_autocommit(false); fs.create_file(r, "b".into()).unwrap(); fs.reload().unwrap(); clk(1, T + 9);
+    println!("R8 a change under a wrong battery clock (2099) is given up: the last commit's mark {} , this mount's {}", m.secs, fs.last_stamp().secs); let c = fs.create_file(r, "c".into()).unwrap(); println!("R8 the clock is right again (T+9): the next file gets {}", ct(&mut fs, c).secs);
+}
+/// DESIGN section 5, the check's piece of length 0, under today's crate.
+fn r9() {
+    clk(0, T); for crc in [5u64, 0xFFFF_FFFF] { let (mut fs, r) = vol(16); let f = fs.create_file(r, "f".into()).unwrap(); fs.set_attribute(f, "note".into(), s(&"n".repeat(9000))).unwrap(); let at = fs.inode_block(f).unwrap(); let mut i = fs.read_inode(f).unwrap(); let e = i.large_attributes.get_mut("note").unwrap(); let len: u64 = e.iter().map(|x| x.length).sum(); e.push(Extent { logical_offset: len, physical_block: crc, length: 0 });
+        let mut d = fs.into_device(); let mut b = i.to_bytes().unwrap(); b.extend(i.meta_bytes()); b.resize(BLK, 0); d.write_block(at, &b).unwrap(); let mut fs = UnaFS::mount(d).unwrap(); let free = fs.free_blocks();
+        let read = matches!(fs.get_attribute(f, "note"), Ok(Some(A::String(x))) if x.len() == 9000); let c = fs.fsck(false).unwrap(); let g = fs.snapshot_create("s".into(), "k".into(), T); let sn = say(g.as_ref().map(|_| ()).map_err(|e| e.to_string())); let dr = say(fs.snapshot_drop(g.unwrap_or(0))); let ren = say(fs.rename(r, "f", r, "g")); let un = say(fs.unlink(r, "g")); let e = fs.fsck(false).unwrap();
+        println!("R9 a row with the check's piece ({crc:#x}): read {read} fsck clean {} snapshot {sn} drop {dr} rename {ren} delete {un}, then clean {} free {free} -> {}", c.is_clean(), e.is_clean(), fs.free_blocks()); }
+}
+fn r10() {
+    clk(0, T); let mut out = vec![]; let (mut hit, mut n) = (0, 0);
+    for pieces in [40u64, 100, 150, 400] { let (mut fs, r) = vol(64); let f = fs.create_file(r, "precious".into()).unwrap(); for k in 0..pieces { fs.write_data(f, k * 3 * BLOCK_SIZE, &[k as u8 | 1; 4096]).unwrap(); }
+        let at = fs.inode_block(f).unwrap(); let own: Vec<u64> = fs.read_inode(f).unwrap().chunks.iter().map(|e| e.physical_block).collect(); let d = fs.into_device();
+        for sec in 0..8 { let mut d = d.clone(); let mut b = rd(&mut d, at); if b[sec * 512..sec * 512 + 512].iter().all(|x| *x == 0) { continue; } n += 1; b[sec * 512..sec * 512 + 512].fill(0); d.write_block(at, &b).unwrap(); let mut fs = UnaFS::mount(d).unwrap();
+            let Ok(i) = fs.read_inode(f) else { continue }; let dry = fs.fsck(false).unwrap(); let Ok(rep) = fs.fsck(true) else { continue }; if rep.reclaimed_blocks == 0 { continue; } hit += 1;
+            let mine = dry.leaked_blocks.iter().filter(|b| own.contains(b)).count(); let clean = fs.fsck(false).unwrap().is_clean();
+            let g = fs.create_file(r, "new".into()).unwrap(); fs.write_data(g, 0, &vec![0xEE; 200 * BLK]).unwrap(); let taken = { let n = fs.read_inode(g).unwrap(); own.iter().filter(|b| n.chunks.iter().any(|e| (e.physical_block..e.physical_block + e.length.div_ceil(BLOCK_SIZE)).contains(b))).count() };
+            out.push(format!("{pieces} pieces, sector {sec}: {} pieces read, 'unread' {}, inodes named damaged {:?} ; repair freed {} blocks, {mine} of them the file's own ; then clean {clean} ; the next file written lies on {taken} of them", i.chunks.len(), i.unread, dry.damaged_inodes, rep.reclaimed_blocks)); } }
+    println!("R10 old-form inodes, one sector of the block zero, {n} cases, a repair freed the file's blocks in {hit}: {out:#?}");
+}
+fn r11() {
+    clk(0, T); let (mut fs, r) = vol(16); for n in [85usize, 86] { let f = fs.create_file(r, format!("acl-{n}")).unwrap(); fs.set_attribute(f, "name".into(), s(&"\u{6f22}".repeat(n))).unwrap(); fs.set_attribute(f, "owner".into(), s("user:ann#1")).unwrap(); let i = fs.read_inode(f).unwrap();
+        println!("R11 the owner row of a FAT file whose name is {n} characters of 3 bytes ({} bytes): row(\"name\") {}", n * 3, i.row("name").map_or_else(|_| "in doubt: refused".into(), |v| format!("in place {}", v.is_some()))); }
+    println!("R11 fsck clean {}", fs.fsck(false).unwrap().is_clean());
+}
+fn fixed(i: &Inode) -> usize { let mut j = i.clone(); j.chunks.clear(); encoded_len(&j) + i.meta_bytes().len() }
+fn r12() {
+    let grant = |n: usize| (format!("grants:user:{n:0>59}"), s("rw")); let with = |n: usize, name: &str| { let mut i = Inode::new(5, FileKind::File); i.name = Some(name.into()); i.attributes.insert("owner".into(), s(&format!("user:{:0>59}", 1))); for (k, v) in (0..n).map(grant) { i.attributes.insert(k, v); } i };
+    let most = (0..60).take_while(|n| fixed(&with(*n, "shared.txt")) <= BOUND).last().unwrap(); println!("R12 DESIGN bound {BOUND}: at most {most} grants of a 64-byte principal beside an owner row ({} bytes)", fixed(&with(most, "shared.txt")));
+    println!("R12 a safe save of a file with 41 grants: the new file as made, 'shared.txt.new' with its owner row, {} bytes; after it takes the old file's rows {} bytes, over {BOUND}; bytes left of the 4096 before pieces {} (a seal needs 40)", fixed(&with(0, "shared.txt.new")), fixed(&with(41, "shared.txt")), 4096 - fixed(&with(41, "shared.txt")));
+}
+fn r13() {
+    clk(0, T); let (mut fs, r) = vol(16); fs.create_file(r, "a".into()).unwrap(); let at: Vec<u64> = (1..=4).map(|i| fs.inode_block(i).unwrap()).collect(); let d = fs.into_device();
+    for (k, who) in ["1 root folder", "2 catalog", "3 snapshot index", "4 reclaim queue"].iter().enumerate() { let mut d = d.clone(); let mut b = rd(&mut d, at[k]); b[0..8].fill(0xFF); d.write_block(at[k], &b).unwrap();
+        match UnaFS::mount(d) { Err(e) => println!("R13 inode {who} answers an error: mount: {e}"), Ok(mut fs) => { let c = say(fs.create_file(r, "b".into())); let u = say(fs.unlink(r, "a")); let f = fs.fsck(true).map_or_else(|e| format!("error {e}"), |f| format!("damaged {:?} repaired {}", f.damaged_inodes, f.repaired)); println!("R13 inode {who} answers an error: mount ok, create {c}, delete {u}, fsck --repair {f}"); } } }
+}
+/// A slot cut in the middle of the second try of one generation, over the first try.
+fn r14() {
+    let z = Seal::new(120); let slot = |g: u64, secs: u64, ns: u32| { let mut a = vec![0u8; 120]; a[..80].copy_from_slice(&RootRecord { generation: g, imap_block: 40 + g % 3, imap_leaves: 1, next_inode: 99, refmap_block: 41, refmap_leaves: 1, free_blocks: 3000, flags: 1 << 33, last: Stamp::default() }.to_bytes()); a[80..88].copy_from_slice(b"UNAFSHS2"); a[88..96].copy_from_slice(&secs.to_le_bytes()); a[96..100].copy_from_slice(&ns.to_le_bytes()); z.put(&mut a); a };
+    let good = |b: &[u8]| -> Option<Vec<u8>> { let y = z.syn(b); let mut b = b.to_vec(); if y != 0 { let k = *z.at.get(&y)?; b[k / 8] ^= 1 << (k % 8); } (b[80..88] == *b"UNAFSHS2").then_some(b) };
+    let (mut mix, mut n) = (0, 0); let mut r = R(77); for _ in 0..200 { let (x, y) = (slot(9, T + r.n(99) as u64, r.n(1_000_000_000) as u32), slot(9, T + r.n(99) as u64, r.n(1_000_000_000) as u32)); for cut in 0..=120 { let mut b = x.clone(); b[..cut].copy_from_slice(&y[..cut]); n += 1; if let Some(g) = good(&b) { mix += (g != x && g != y) as u32; } } }
+    println!("R14 DESIGN two tries of one generation with other marks, the second cut at each byte: {n} cases, taken for a mix {mix}");
+    let (mut lost, mut wrong) = (0, 0); let x = slot(9, T, 5); for a in 0..960 { let mut b = x.clone(); b[a / 8] ^= 1 << (a % 8); match good(&b) { None => lost += 1, Some(g) if g != x => wrong += 1, _ => {} } } println!("R14 DESIGN each of the 960 bits of a slot: lost {lost}, wrong {wrong}");
+}
+/// The damaged folder.
+fn r15() {
+    clk(0, T); let (mut fs, r) = vol(16); let dir = fs.mkdir(r, "work".into()).unwrap(); let f = fs.create_file(dir, "thesis".into()).unwrap(); fs.write_data(f, 0, b"text").unwrap(); let at = fs.inode_block(dir).unwrap(); let mut d = fs.into_device(); let mut b = rd(&mut d, at); b[0..8].fill(0xFF); d.write_block(at, &b).unwrap(); let mut fs = UnaFS::mount(d).unwrap();
+    println!("R15 a folder that answers an error, with a file in it: reach the file by name {} , by number {} ; rmdir {} ; unlink {} ; repair {:?}", say(fs.resolve_path("/work/thesis")), say(fs.read_data(f, 0, 4)), say(fs.rmdir(r, "work")), say(fs.unlink(r, "work")), fs.fsck(true).map(|x| (x.damaged_inodes, x.repaired)).map_err(|e| e.to_string()));
+}
+fn main() { clock::set_fine_clock_hook(now); let z = Seal::new(BLK); println!("crc-32c of 123456789 = {:#x}", z.crc(b"123456789")); r1(&z); r2(&z); r3(&z); r4(); r5(); r6(); r7(); r8(); r9(); r10(); r11(); r12(); r13(); r14(); r15(); }

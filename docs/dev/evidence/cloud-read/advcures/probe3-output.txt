@@ -1,0 +1,43 @@
+load-gate: load 2.66 avail 15371 MB disk 45771 MB at 05:26:20
+crc-32c of 123456789 = 0xe3069283
+R1 DESIGN one flip, each of 32768 bits, (state, block as it was): {(Mended, true): 32768}
+R1 DESIGN 2 flips, 6000000 draws: taken for good 0, 'put right' into something it never was 0
+R1 DESIGN 3 flips, 6000000 draws: taken for good 0, 'put right' into something it never was 70
+R1 DESIGN 4 flips, 6000000 draws: taken for good 0, 'put right' into something it never was 0
+R1 DESIGN 5 flips, 6000000 draws: taken for good 0, 'put right' into something it never was 93
+R2 DESIGN a ciphered volume (the crate's AES-XTS), one bit of the medium, each of 32768: {Mended: 1, Damaged: 32639, Old: 128} ; the ones read as old: {"parses, with SR10912's word 'not read whole'": 128}
+R2 DESIGN one bit of a landed slot's sector on such a volume, each of 4096: commit kept 3072, commit gone 1024 (today's rule loses it in 640)
+R3 DESIGN a sealed 0444 file, the last sector (512 bytes) zero: (Old, "read; owner Some(String(\"user:ann#1\")) ns (0, 0) SR10912 says unread: false")
+R3 DESIGN a sealed 0444 file, the last 40 bytes zero: (Old, "read; owner Some(String(\"user:ann#1\")) ns (0, 0) SR10912 says unread: false")
+R3 DESIGN one bit of the magic and one of the record: (Old, "Serialization error: decode error: Inode: field `Inode.large_attributes` at byte 36: needs 8000 bytes, 4052 remain")
+R4 5 files, a snapshot, every live inode rewritten: 0 live inodes still in their old block, 5 of 5 old blocks still there for the snapshot, never rewritten
+R4 one of those blocks damaged: is it an error true ; live files read ok
+R4 fsck --repair: error: Inode error: Serialization error: decode error: Inode: field `Inode.kind` at byte 8: no variant 32768 ; drop the snapshot: Inode error: Serialization error: decode error: Inode: field `Inode.kind` at byte 8: no variant 32768
+R4 a block that the live file and a snapshot share, damaged: delete the file: Inode error: Serialization error: decode error: Inode: field `Inode.kind` at byte 8: no variant 32768 ; drop the snapshot: Inode error: Serialization error: decode error: Inode: field `Inode.kind` at byte 8: no variant 32768 ; fsck: inodes [5] snapshots [3] repaired false
+R5 a program sets mtime 2099: mark 1790000000 (T is 1790000000)
+R5 no mark, no clock, that file is written: mark 4080000000 ; then a battery clock at T+60, a new file gets 4080000000
+R6 source and output on two volumes, the edit after the build, the clock's lock held at the edit: source T+0 output T+7200 : the edit looks OLDER
+R7 a volume not adopted yet, a clock a server set an hour behind its newest file: edited source T+0 output T+3600 : the edit looks OLDER
+R7 a volume not adopted yet, a battery clock an hour behind its newest file: edited source T+0 output T+3600 : the edit looks OLDER
+R8 a change under a wrong battery clock (2099) is given up: the last commit's mark 1790000000 , this mount's 4080000000
+R8 the clock is right again (T+9): the next file gets 4080000000
+R9 a row with the check's piece (0x5): read true fsck clean true snapshot ok drop ok rename ok delete ok, then clean true free 3995 -> 3999
+R9 a row with the check's piece (0xffffffff): read true fsck clean true snapshot ok drop ok rename ok delete ok, then clean true free 3995 -> 3999
+R10 old-form inodes, one sector of the block zero, 23 cases, a repair freed the file's blocks in 4: [
+    "100 pieces, sector 3: 100 pieces read, 'unread' false, inodes named damaged [] ; repair freed 21 blocks, 21 of them the file's own ; then clean true ; the next file written lies on 11 of them",
+    "150 pieces, sector 3: 150 pieces read, 'unread' false, inodes named damaged [] ; repair freed 21 blocks, 21 of them the file's own ; then clean true ; the next file written lies on 11 of them",
+    "150 pieces, sector 6: 150 pieces read, 'unread' false, inodes named damaged [] ; repair freed 21 blocks, 21 of them the file's own ; then clean true ; the next file written lies on 11 of them",
+    "400 pieces, sector 3: 400 pieces read, 'unread' false, inodes named damaged [] ; repair freed 21 blocks, 21 of them the file's own ; then clean true ; the next file written lies on 11 of them",
+]
+R11 the owner row of a FAT file whose name is 85 characters of 3 bytes (255 bytes): row("name") in place true
+R11 the owner row of a FAT file whose name is 86 characters of 3 bytes (258 bytes): row("name") in doubt: refused
+R11 fsck clean true
+R12 DESIGN bound 2976: at most 30 grants of a 64-byte principal beside an owner row (2975 bytes)
+R12 a safe save of a file with 41 grants: the new file as made, 'shared.txt.new' with its owner row, 189 bytes; after it takes the old file's rows 3998 bytes, over 2976; bytes left of the 4096 before pieces 98 (a seal needs 40)
+R13 inode 1 root folder answers an error: mount ok, create Corrupt volume: inode id mismatch, delete Corrupt volume: inode id mismatch, fsck --repair damaged [1] repaired false
+R13 inode 2 catalog answers an error: mount ok, create Corrupt volume: inode id mismatch, delete Corrupt volume: inode id mismatch, fsck --repair damaged [2] repaired false
+R13 inode 3 snapshot index answers an error: mount ok, create ok, delete ok, fsck --repair damaged [3] repaired false
+R13 inode 4 reclaim queue answers an error: mount: Corrupt volume: inode id mismatch
+R14 DESIGN two tries of one generation with other marks, the second cut at each byte: 24200 cases, taken for a mix 0
+R14 DESIGN each of the 960 bits of a slot: lost 0, wrong 0
+R15 a folder that answers an error, with a file in it: reach the file by name Corrupt volume: inode id mismatch , by number ok ; rmdir Corrupt volume: inode id mismatch ; unlink Is a directory ; repair Ok(([5], false))
