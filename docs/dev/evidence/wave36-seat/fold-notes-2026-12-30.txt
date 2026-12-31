@@ -32,3 +32,8 @@ Agents (resumable by id): selfbuild a6486a2fc2bdc9b65, selfcut afffca79d87027cf3
 2026-12-31 bench (106): RUNG 11 PASS: UnaOS built its kernel WITH image-line features, byte-equal, 2,647 s, 3,201 MiB largest, 6 GB QEMU guest, clean checkout exec-selfhost 2d1b4f15a. Not booted. Note 148.
 2026-12-31 advmem2 REPORT-2 efefb0f672: build (d) with four changes; 9 of 50 wrong. Note 149. Running: advmem REPORT-3.
 2026-12-31 advmem REPORT-3 551b8586ec: build (d) with five changes. Note 150. NO executors running. Waiting on bench: CURES.md v2; memory rule decision + next sha; hevc zero-sample answer; join.
+2026-12-31 bench (109): three-set table at ba5d93144, pick (g) not built. Both memory readers resumed for a short verdict (advmem2 REPORT-3, advmem REPORT-4). Note 152.
+2026-12-31 advmem2 REPORT-3 5e085f0d64: build (g) with three changes. Note 153.
+2026-12-31 bench (110): DESIGN-GROUPCOMMIT.md at exec-selfhost c90903447; advgroup launched (cold design read). Scheduler fault (sti;nop;cli) comes with the join.
+2026-12-31 advmem REPORT-4 e6b43f9d55: build (g) with four changes (two-step ending). Note 155. Running: advgroup (group-commit design).
+2026-12-31 advgroup DONE 212da61bd6: group-commit design: build with named changes. Note 156. NO executors running.
