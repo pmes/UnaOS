@@ -135,7 +135,9 @@ Stria, your hunks (three files we never changed)
    `takes` says. probe.txt.
 13. Other suites: hevc_core 236, of which 20 not run (vectors);
    gneiss_pal 171; play-check 11; Facet 44; thumb_core 79;
-   still_core 20; Matrix 186. No red. suites.txt.
+   still_core 20: no red. Matrix 186, no red; run again at
+   the end it had one, a test of the keyboard that waits 2 s
+   by the clock; alone it passed three times. suites.txt.
 14. Locks: the root one alone. budget_core enters, and is named
    by gneiss_pal, hevc_core and still_core. 26 of 26
    workspaces resolve --locked. Gates 26 run, 25 green; the

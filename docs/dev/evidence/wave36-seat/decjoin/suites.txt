@@ -1,5 +1,5 @@
 DECJOIN, 2026-12-31. Sealed to loopback, ulimit -v 6000000, dev profile, one cargo job at a time. `passed` is the green lines; a test that says NOT RUN is
-among them and is counted apart. "Before" is 671d52ace. "After" is the join; Matrix was run a second time on the last tree (still_core's move in it).
+among them and is counted apart. "Before" is 671d52ace. "After" is the join; Matrix's row is the run before still_core's move; the run after it is told below.
 
 crate (features)              before: passed failed ignored NOT RUN    after: passed failed ignored NOT RUN
 hevc_core                      -                                        236    0      0       20
@@ -15,6 +15,10 @@ budget_core (std)              -                                        30     1
 
 Stria: test for test the same, and one more, a_packet_too_heavy_is_left_out_and_the_film_goes_on. The red is striaentryusage_bare_word_refused_with_usage,
 red before too (this container's fonts). `still_core` "before" is on the new decoder and the old Budget.
+Matrix, whole, on the last tree: 185 passed, 1 failed: tests/keyboard.rs keyboard_every_road_without_a_pointer, "Tabula opens texts, but it is not running
+here." where the words of the last key were awaited. No picture and no decoder is in that test. Those words come when 2 s passed without an answer
+(handlers/matrix/src/face.rs:103), and other work ran on the machine then. Alone, three times after: 5 of 5 each. Taken for a race of the clock in the
+test, and not cured: it is not this arc's.
 budget_core's red: tests::buffers_beside_the_meter_say_their_bound (src/lib.rs:1139), "only 2 crates read".
 cargo check --locked --tests of all 43 workspace members that reach hevc_core, budget_core, still_core or gneiss_pal: exit 0.
 cargo metadata --locked --offline: 26 of 26 workspaces, the kernel's and every ring-3 program's among them.
