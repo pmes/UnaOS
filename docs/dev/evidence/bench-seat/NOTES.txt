@@ -2860,3 +2860,4 @@ BOOT GUIDE SCREENS: 1 first-user form (name, password, again). 2 "Your recovery 
 == 2026-12-31 handle.rs / startinfo.rs interface from files builder passed to pipes builder; NATIVE-PLAN updated. ==
 == 2026-12-31 CLOUD (255) read (7624 lines): llvm-libc measured: 92 of 107 real bodies; 5 empty dl*; 10 missing; libc++ on llvm-libc ships threads/locale/wchar/files OFF; std + llvm-libc must share one TLS layout; plan at exec-rmbp-rustcplan c918f9784d. NATIVE-PLAN updated. ==
 == 2026-12-31 CLOUD (256) read (7643 lines): numbers taken; plan sections 3,4 right; TLS layout = x86_64 ELF variant II. NATIVE-PLAN updated. ==
+== 2026-12-31 LLVMLIBC PLAN in (scratch/llvmlibc/PLAN.md; copied to benchlog reviews): road 0,a,b1-b4,c,d,e,f,g,g2,h; missing tools clang cmake ninja (ASK PETER); biggest risk proc macros need dynamic loading; open design: std on raw calls vs std on llvm-libc (asked cloud (200)). Next bench note (201). ==
