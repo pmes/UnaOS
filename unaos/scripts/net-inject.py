@@ -6,7 +6,7 @@
 # `UNAOS_NET=socket` mode (QEMU `-netdev socket,listen=127.0.0.1:5555`): QEMU listens,
 # this script connects and exchanges raw Ethernet frames with the guest. It sends an
 # ARP request and an ICMP echo request to the guest (10.0.2.15) and validates the
-# responder's replies — no root/TAP/vmnet needed.
+# responder's replies — no root/TAP/vmnet needed. A test lane refuses that mode (LANENET, LEDGER SR11320): use it with `./arroyo x86`.
 #
 # QEMU socket (TCP) framing: each frame is a 4-byte big-endian length + raw frame bytes.
 #

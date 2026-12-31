@@ -939,7 +939,8 @@ pub fn net_gate_asid(asid: u64, ip: [u8; 4], port: u16, stream: bool) -> Result<
 }
 
 /// The program the caller's address space runs, by the launcher's name (the note above); `None` = a kernel fixture blob.
-#[cfg(all(feature = "net6", target_arch = "aarch64"))]
+#[cfg(all(feature = "net6", target_arch = "aarch64", not(feature = "aarch64_el0")))] fn net_app_of_asid(_: u64) -> Option<String> { None } // no programs in this kernel
+#[cfg(all(feature = "net6", target_arch = "aarch64", feature = "aarch64_el0"))]
 fn net_app_of_asid(asid: u64) -> Option<String> {
     if asid == 0 {
         return None;
