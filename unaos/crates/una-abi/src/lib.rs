@@ -3860,8 +3860,6 @@ pub const WAIT_NOHANG: u64 = 1 << 0;
 const _: () = assert!(SYS_WAIT_PID == SYS_WIN_SET_TITLE + 1 && core::mem::size_of::<WaitStatus>() == 16);
 
 // =================================================================================================
-
-// =================================================================================================
 // NATIVETHREADS — what a threaded native program needs (Rust's std: thread, thread_local, Mutex, Condvar, park). Older
 // programs are unchanged: 21/22/23 (spawn, exit, join) and 26 (futex) keep their meaning. On both arches SYS_EXIT ends
 // the whole program, and so does a fault in any thread. SYS_THREAD_EXIT ends the calling thread; the last thread to leave

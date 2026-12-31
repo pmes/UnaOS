@@ -2,7 +2,7 @@
 // CHARTER: Kernel — scheduler (NATIVETHREADS: the thread calls of native programs; no preference, no store)
 //! NATIVETHREADS — the bodies of the thread calls, one for both arches: SYS_THREAD_SPAWN's second half, SYS_THREAD_START,
 //! SYS_THREAD_JOIN, SYS_THREAD_DETACH, SYS_THREAD_PTR, SYS_FUTEX_WAIT_FOR, SYS_QUERY_NUM. What an arch supplies is in its
-//! `syscall.rs` (`thread_home`, `thread_gen`, `thread_memory_ok`, `thread_spawn`, `futex_word`) and its `sched.rs` (the
+//! `syscall.rs` (`thread_home`, `slot_gen`, `thread_memory_ok`, `thread_spawn`, `futex_word`) and its `sched.rs` (the
 //! thread pointer and the wait).
 //!
 //! A row is a handle. It belongs to one program, named by its address-space slot and that slot's generation: a slot is
@@ -30,7 +30,7 @@ fn free_row(rows: &mut Vec<Option<Row>>) -> Option<usize> {
         return Some(i);
     }
     for r in rows.iter_mut() {
-        if r.as_ref().is_some_and(|r| syscall::thread_gen(r.owner) != r.tenant) {
+        if r.as_ref().is_some_and(|r| syscall::slot_gen(r.owner) != r.tenant) {
             *r = None;
         }
     }

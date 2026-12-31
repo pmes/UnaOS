@@ -3545,9 +3545,7 @@ const PORPHANED: u8 = 3;
 ///     is desktop-level, not a wm row), so 6 windowed bg programs sit inside the compositor table with
 ///     room to spare, and the tiler's wrap-and-stack keeps every box clear of the `ui_status` chrome.
 ///   * SHELL side fits. `shell::BG_JOBS` is 8 rows, still strictly above this cap.
-///   * COST is two more static rows (`Proc` is two atomics, a status, a state byte and a `Semaphore`) plus
-///     the two extra `done.init()` waiter reservations of `WAIT_CAPACITY` boxes — a few hundred bytes of
-///     BSS and heap, entirely off the per-slot `SLOT_BACKING` budget, which `USER_SLOTS` governs and this
+///   * COST is two more static rows (`Proc` is two atomics, a status, a state byte and a `Semaphore`), entirely off the per-slot `SLOT_BACKING` budget, which `USER_SLOTS` governs and this
 ///     change does not touch.
 // WINDOWCAP3 (B399, R90): there is no MAX_PROCS — `PROCS` is a heap-grown `SegVec` (a row appended when none is free), and the live limit is memory's (`video::wincap::proc_limit`, asked by `proc_reserve`).
 struct Proc {
@@ -3570,7 +3568,7 @@ static PROCS: crate::video::rowstore::SegVec<Proc> = crate::video::rowstore::Seg
     status: AtomicI32::new(0),
     state: AtomicU8::new(PFREE),
     asid: AtomicU64::new(0),
-    done: { let d = super::sched::Semaphore::new(0); d.init(); d }, // waiter capacity reserved at the row's birth (process context)
+    done: { let d = super::sched::Semaphore::new(0); d.init(); d },
 });
 /// WINDOWCAP3: rows the process table has grown to — every `Proc` sweep's bound.
 #[inline]
@@ -3855,8 +3853,8 @@ fn proc_reserve() -> Option<usize> {
     // KILLBOUND — no FREE row and no EXITED corpse. The last resort is a PORPHANED row: a row whose
     // owner timed out or was killed WITHOUT the kill confirming, parked terminal-but-owned. Pre-arc such
     // a row was IMMORTAL unless the victim happened to die through one of the two reclaim hooks
-    // (`note_killed_task_retired`, which needs an ARMED kill slot, or the orphan's own SYS_EXIT). Neither
-    // fires when the kill table was exhausted at arm time (`KILL_EXHAUSTED`), so `MAX_PROCS` such rows wedge
+    // (`note_killed_task_retired`, which needs an ARMED kill slot, or the orphan's own SYS_EXIT). A
+    // victim that reaches neither leaves its row, and `MAX_PROCS` such rows wedge
     // `bg` for the rest of the boot — the hard, user-visible end of the P60 report.
     //
     // SMP SAFETY — the reclaim is gated on a POSITIVE QUIESCENCE WITNESS, never on elapsed time and
@@ -7030,10 +7028,6 @@ extern "C" fn aarch64_svc_handler(frame: *mut u64) {
                 let asid = current_asid();
                 if asid != 0 {
                     let live = super::sched::asid_live_threads(asid);
-                    // NATIVETHREADS: a second thread that gets here finds the program's row settled and has nothing to say.
-                    if super::sched::program_ending() && proc_find_running(super::sched::program_id()).is_none() {
-                        super::sched::exit();
-                    }
                     if live > 1 {
                         // Race-free positive witness for the SPINHUNT leg. A poller on another core
                         // cannot reliably catch the "leader + 2 workers all live" instant — the whole
@@ -7041,16 +7035,11 @@ extern "C" fn aarch64_svc_handler(frame: *mut u64) {
                         // state it exactly, here, at the only moment it is true.
                         ORPHAN_LAST_ASID.store(asid, Ordering::Release);
                         ORPHAN_LAST_COUNT.store((live - 1) as u64, Ordering::Release);
-                        let armed = super::sched::orphan_kill(asid);
+                        super::sched::orphan_kill(asid);
                         serial_println!(
-                            "[spinhunt] SYS_EXIT asid={} — {} sibling thread(s) left unjoined; orphan-reap {}",
+                            "[spinhunt] SYS_EXIT asid={} — {} sibling thread(s) left unjoined; orphan-reap armed (address-space scoped, owner-less)",
                             asid,
-                            live - 1,
-                            if armed {
-                                "armed (address-space scoped, owner-less)"
-                            } else {
-                                "NOT ARMED: kill request table full — the orphans will spin"
-                            }
+                            live - 1
                         );
                     }
                 }
@@ -8275,19 +8264,7 @@ pub fn run_user_image_argv(
             // and killing only `pid` would leave its siblings running — still spinning, still rendering —
             // under a row we were about to report reaped. The request names the address space, so every
             // sibling is caught, and `sched` withholds the confirmation until the last of them retires.
-            let t = super::sched::kill(pid, asid);
-            if t.is_none() {
-                // Exhaustion must never be silent: four un-settleable requests (see `kill_detach`'s limits)
-                // retire the primitive for the rest of the boot, and the only visible symptom would be
-                // timeouts quietly going back to orphaning. Once per boot is enough to name the cause.
-                if !KILL_EXHAUSTED.swap(true, Ordering::AcqRel) {
-                    serial_println!(
-                        "[skill] slot table EXHAUSTED — reverting to PORPHANED (all {} kill requests consumed by targets that never reached a boundary)",
-                        crate::procslot::SLOT_ID_MAX
-                    );
-                }
-            }
-            t
+            super::sched::kill(pid, asid)
         } else {
             None
         };
@@ -11199,12 +11176,7 @@ fn sys_thread_spawn(entry: u64, sp: u64, arg: u64, place: u64) -> i64 {
 /// NATIVETHREADS: the calling program: its ASID and that ASID's generation. `None` in the shared window (ASID 0).
 pub fn thread_home() -> Option<(usize, u64)> {
     let asid = current_asid() as usize;
-    (asid != 0).then(|| (asid, thread_gen(asid)))
-}
-
-/// The generation ASID `a` is at.
-pub fn thread_gen(a: usize) -> u64 {
-    ASID_GEN[a].load(Ordering::Acquire)
+    (asid != 0).then(|| (asid, slot_gen(asid)))
 }
 
 /// May a thread begin at `entry` with its stack's top at `sp`? Whether `entry` can be executed is the page's to say.
@@ -13246,12 +13218,6 @@ pub const TAKEOVER_STALE_SECS: u64 = 2;
 /// fallen back to exactly the pre-SKILL-1 behaviour.
 const KILL_CONFIRM_SECS: u64 = 2;
 
-/// SKILL-1: latched once the kill-request table has been observed FULL. The table is small and every
-/// ordinary path returns its slot, so exhaustion can only mean targets that reached no boundary at all
-/// (see `sched::kill_detach`'s documented limits) — a condition whose only other symptom would be timeouts
-/// silently reverting to orphaning. One line per boot names it.
-static KILL_EXHAUSTED: AtomicBool = AtomicBool::new(false);
-
 /// EXEC1-M: latched the first time the SYS_EXIT late-publish rescue resolves a Proc row by ASID because the
 /// pid had not been stored yet (see `proc_find_unpublished`). One line per boot: it is the metal telemetry
 /// for the preemption window that made EXEC1 fail on hardware and pass in QEMU. Its ABSENCE alongside an
@@ -14187,13 +14153,7 @@ fn wc_close_click(win: crate::video::wm::WinId, owner: u64) -> &'static str { //
         return "noproc";
     };
     let Some(ticket) = super::sched::kill(pid, owner) else {
-        if !KILL_EXHAUSTED.swap(true, Ordering::AcqRel) {
-            serial_println!(
-                "[skill] slot table EXHAUSTED — close-box kill for asid={} not armed",
-                owner
-            );
-        }
-        return "exhausted";
+        return "noproc"; // the row has no pid yet
     };
     // Bounded cooperative confirm wait — the SKILL-1 shape. Short in practice: the arm's own
     // `kill_wake_parked` has already evicted a parked fleet, so the boundary is one dispatch away.
@@ -31096,7 +31056,7 @@ pub fn fault_ends(ec: u64) {
         return;
     }
     let asid = current_asid();
-    if asid != 0 && super::sched::asid_live_threads(asid) > 1 && !super::sched::orphan_kill(asid) {
-        serial_println!("[waitpid] fault asid={}: the kill request table is full, its other threads run on", asid);
+    if asid != 0 && super::sched::asid_live_threads(asid) > 1 {
+        super::sched::orphan_kill(asid);
     }
 }

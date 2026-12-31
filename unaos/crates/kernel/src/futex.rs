@@ -252,6 +252,59 @@ impl<T: Parks> Table<T> {
     }
 }
 
+/// A wait queue's sleepers, oldest first. The list runs through the tasks themselves ([`Link`]; a task sleeps in one place
+/// at a time), so a sleeper costs no memory and there is no number of them that is too many. The queue's lock guards it.
+pub struct Line<T> {
+    head: Option<Box<T>>,
+    /// The last task of `head`'s list, null while it is empty.
+    last: *mut T,
+    len: usize,
+}
+// SAFETY: `last` points into `head`'s own list, which moves with it.
+unsafe impl<T: Send> Send for Line<T> {}
+
+impl<T: Parks> Line<T> {
+    pub const fn new() -> Self {
+        Line { head: None, last: core::ptr::null_mut(), len: 0 }
+    }
+    pub fn len(&self) -> usize {
+        self.len
+    }
+    pub fn push_back(&mut self, mut t: Box<T>) {
+        t.link_mut().next = None;
+        let at: *mut T = &mut *t;
+        if self.last.is_null() {
+            self.head = Some(t);
+        } else {
+            // SAFETY: `last` is the live last task of this list, and `&mut self` is the only way to it.
+            unsafe { (*self.last).link_mut().next = Some(t) };
+        }
+        self.last = at;
+        self.len += 1;
+    }
+    pub fn pop_front(&mut self) -> Option<Box<T>> {
+        self.take_first(&|_| true)
+    }
+    /// Unlink the oldest sleeper `f` picks.
+    pub fn take_first(&mut self, f: &dyn Fn(&T) -> bool) -> Option<Box<T>> {
+        let mut before: *mut T = core::ptr::null_mut();
+        let mut at = &mut self.head;
+        while !f(at.as_deref()?) {
+            let t = at.as_deref_mut()?;
+            before = t;
+            // SAFETY: `t` is a live task of this list; the pointer is `before`'s, taken again so that both can be kept.
+            at = unsafe { &mut (*before).link_mut().next };
+        }
+        let mut t = at.take()?;
+        *at = t.link_mut().next.take();
+        if at.is_none() {
+            self.last = before;
+        }
+        self.len -= 1;
+        Some(t)
+    }
+}
+
 /// The key of a wait on a kernel word (a finished thread, an ended child). Bits 63 and 62: no user key and no input-ring
 /// key has both.
 pub fn kernel_key(word: *const u8) -> u64 {

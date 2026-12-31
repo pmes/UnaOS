@@ -286,11 +286,6 @@ const PARK_WAITQ: u8 = 1; // hand the Box to a wait queue, then release that que
 const PARK_FUTEX: u8 = 3; // put the Box in its locked futex bucket, then unlock it (NATIVETHREADS)
 const PARK_SLEEP: u8 = 2; // push the Box onto this CPU's sleeper list with a wake deadline
 
-/// Pre-reserved waiter capacity per `Semaphore`. The scheduler pushes a blocked task's Box into the
-/// waiter list WHILE holding the semaphore's spinlock (the lock-handoff); a reallocating push there
-/// would take the heap lock UNDER the semaphore lock. So the list is pre-reserved (`Semaphore::init`)
-/// and `wait()` asserts it never exceeds this, making the park-side push provably allocation-free.
-const WAIT_CAPACITY: usize = 32;
 
 /// Initial DAIF planted in a fresh task's frame: IRQ masked (I bit). The task starts masked so the
 /// switch-in is atomic; `task_trampoline` unmasks before running the body (so the timer can preempt
@@ -456,7 +451,7 @@ struct SchedCpu {
     park_kind: AtomicU8,
     /// PARK_SLEEP: the wake deadline, in THIS CPU's local timer ticks (`percpu.ticks`).
     park_deadline: AtomicU64,
-    /// PARK_WAITQ: the wait queue's `*mut VecDeque<Box<Task>>` (the scheduler pushes the Box here).
+    /// PARK_WAITQ: the wait queue's `*mut futex::Line<Task>` (the scheduler pushes the Box here).
     park_waiters: AtomicU64,
     /// PARK_WAITQ: the wait queue's `*const AtomicBool` lock (the scheduler releases it AFTER the
     /// push — the lock-handoff that makes the wakeup lost-proof).
@@ -4042,7 +4037,7 @@ pub fn spawn_user_thread(
     };
     assert!(cpu < NUM_CPUS, "spawn_user_thread: cpu out of range");
     let done = Arc::new(Semaphore::new(0));
-    done.init(); // reserve the waiter list BEFORE the thread can run + post (alloc-free park)
+    done.init();
     // EL0STK: painted — see `spawn_user_inner`. Threads retire through the same `exit()` funnel, so
     // `el0_stk_report` reads their stacks too.
     let mut stack = KStack::new(name, EL0_KSTACK_SIZE);
@@ -4189,7 +4184,7 @@ pub fn other_online_cpu(not: usize) -> usize {
 /// only pay it when you actually need to join.
 pub fn spawn_joinable(name: &'static str, entry: fn(usize), arg: usize, cpu: usize) -> JoinHandle {
     let done = Arc::new(Semaphore::new(0));
-    done.init(); // reserve the waiter list BEFORE the task can run + post (alloc-free park)
+    done.init();
     let id = spawn_inner(name, entry, arg, cpu, PRIO_NORMAL, Some(done.clone()), TASK_STACK_SIZE);
     JoinHandle { done, id }
 }
@@ -4634,7 +4629,7 @@ pub fn run_queue_len(cpu: usize) -> usize {
 // screen, starving every later run), and the only containment was parking its `Proc` row PORPHANED.
 //
 // The design deliberately does NO cross-CPU register surgery. A kill is a REQUEST published in a
-// tiny fixed table keyed by task id; the target retires ITSELF, on its own core, at a boundary where
+// table keyed by task id; the target retires ITSELF, on its own core, at a boundary where
 // switching away is already proven safe:
 //
 //   (a) OFF-CPU — `dispatch_next` checks the request table after popping a task and BEFORE switching
@@ -4655,39 +4650,12 @@ pub fn run_queue_len(cpu: usize) -> usize {
 // retiring side settles the slot as its LAST act before switching away for good / before its Box is
 // dropped, so `KILL_DONE` means "torn down; nothing of this task will execute again".
 //
-// FAIL-CLOSED throughout: no free slot, or a kill that does not confirm inside the caller's bounded
+// FAIL-CLOSED throughout: a kill that does not confirm inside the caller's bounded
 // wait, degrades to exactly the pre-arc PORPHANED behaviour — never to freeing a row under a live task.
 // =============================================================================================
 
-/// How many kills may be in flight at once. Small on purpose: the requesters are the `run_user_image`
-/// deadline path and the shell's `kill`, and the `Proc` table bounds how many rows can be at risk.
-/// Exhaustion returns `None` and the caller falls back to PORPHANED — it never grows the table on demand
-/// (a STOP tripwire).
-///
-/// PROCS-6 — this is now DERIVED from `MAX_PROCS` rather than written down beside it, because the old
-/// literal 4 was not an independent choice: it was the process table's size, and the comment said so.
-/// Once the cap rose to 6 the two numbers silently decoupled, and the decoupling is not benign — the
-/// tables are COUPLED in the failure direction. Six killable rows against four kill slots means an
-/// operator hammering `kill` across a full panel of vugs exhausts the kill table first; every request
-/// past the fourth arms nothing, falls back to PORPHANED, and parks a row. Those parked rows are then
-/// reclaimable only through KILLBOUND's quiescence witness, which is the narrower path (it needs the
-/// victim's ASID drained to zero live EL0 tasks) — so the shortfall converts confirmable kills into
-/// rows that wedge until their tasks happen to retire. That is the exact shape of the P60 wedge this
-/// machinery exists to prevent, re-introduced by a capacity change one file away.
-///
-/// Keeping the slots `>=` the rows makes the shortfall unrepresentable: every row that can be killed
-/// has a slot to be killed through, so `KILL_EXHAUSTED` can only ever be reached by concurrent
-/// requesters racing on the SAME rows, never by capacity.
-///
-/// It is a literal rather than `= syscall::MAX_PROCS` for a boring reason: `syscall` is gated behind
-/// `baremetal` and this module is not, so the constant cannot NAME the process table in every build
-/// that compiles it. The coupling is enforced instead by a `const` assert in `syscall.rs` — the one
-/// module that can see both constants, and the only configuration in which a `Proc` table exists at
-/// all, hence the only one where a shortfall could mean anything. Drift fails the build there. The
-/// assert is an inequality rather than an equality on purpose: a future arc may want kill headroom
-/// ABOVE the row count, but never below it.
-// WINDOWCAP3 (B399, R90): there is no MAX_KILL_REQS — `KILLS` is a heap-grown `SegVec`; `kill` appends a
-// row when none is free, bounded by the ASID TYPE (one request per process at most is ever outstanding).
+// There is no number of kills in flight that is too many: `KILLS` is a heap-grown `SegVec`, and `kill` appends a row when
+// none is free.
 
 const KILL_FREE: u8 = 0;
 /// Armed and owned by a live requester; the retiring task publishes `KILL_DONE` for it to observe.
@@ -4739,6 +4707,8 @@ static ASID_THREADS: crate::procslot::SlotVec<AtomicU32> = crate::procslot::Slot
 fn asid_thread_enter(user_ttbr0: u64) {
     let asid = (user_ttbr0 >> 48) as usize;
     if asid != 0 && asid <= crate::procslot::SLOT_ID_MAX {
+        #[cfg(feature = "aarch64_el0")]
+        ASID_DOOMED.warm(asid); // here, in task context: a fault's end of the program allocates nothing
         ASID_THREADS[asid].fetch_add(1, Ordering::AcqRel);
     }
 }
@@ -4767,6 +4737,34 @@ pub fn asid_live_threads(asid: u64) -> u32 {
     ASID_THREADS.peek(a).map_or(0, |n| n.load(Ordering::Acquire))
 }
 
+/// The address spaces whose program has ended by its own act (SYS_EXIT, a fault) while other threads of it were left:
+/// the generation it ended at, plus 1. The mark names one tenant, so nothing has to take it off when the ASID is given to
+/// the next, and there is one for every ASID, so it cannot run out as a table of requests can.
+#[cfg(feature = "aarch64_el0")]
+static ASID_DOOMED: crate::procslot::SlotVec<AtomicU64> = crate::procslot::SlotVec::new_asid(|| AtomicU64::new(0), AtomicU64::new(0));
+
+/// Has the program of `user_ttbr0` ended by its own act?
+fn asid_doomed(user_ttbr0: u64) -> bool {
+    #[cfg(feature = "aarch64_el0")]
+    {
+        let asid = (user_ttbr0 >> 48) as usize;
+        asid != 0 && ASID_DOOMED.peek(asid).is_some_and(|d| {
+            let at = d.load(Ordering::Acquire);
+            at != 0 && at == super::syscall::slot_gen(asid).wrapping_add(1)
+        })
+    }
+    #[cfg(not(feature = "aarch64_el0"))]
+    {
+        let _ = user_ttbr0;
+        false
+    }
+}
+
+/// Must this task die at its next kill boundary: an armed request names it, or its program has ended?
+fn owed_death(tid: u64, user_ttbr0: u64) -> bool {
+    asid_doomed(user_ttbr0) || kill_slot_for(tid, user_ttbr0).is_some()
+}
+
 /// A requester's claim on one `KILLS` slot. Not `Copy`: it must be surrendered exactly once, via
 /// `kill_release` (confirmed) or `kill_detach` (gave up), so a slot can never be double-freed.
 pub struct KillTicket {
@@ -4775,8 +4773,7 @@ pub struct KillTicket {
 
 /// The index of the ARMED kill request naming this task, if any — matched by TID, or by ASID when the
 /// request is address-space scoped (so every sibling thread of a killed process is caught by the same
-/// request). Lock-free scan of a 4-entry table: in the common case every entry is `KILL_FREE` and this is
-/// four acquire loads, cheap enough for the dispatch fast path.
+/// request). A lock-free scan of the rows ever used, `KILL_FREE` in the common case: cheap enough for the dispatch path.
 fn kill_slot_for(tid: u64, user_ttbr0: u64) -> Option<usize> {
     let asid = user_ttbr0 >> 48;
     (0..KILLS.hwm()).find(|&i| {
@@ -4799,21 +4796,21 @@ fn kill_slot_for(tid: u64, user_ttbr0: u64) -> Option<usize> {
 /// The state transition is a **compare_exchange, not a load-then-store**. It races `kill_detach`, and does
 /// so at precisely the worst moment — the requester's bounded wait expiring is exactly when a slow kill
 /// lands. A load-then-store would read PENDING, lose to the detach's CAS, then stamp `KILL_DONE` over
-/// `KILL_DETACHED`, stranding the slot in a terminal state with no owner left to release it: a permanently
-/// consumed entry, four of which retire the primitive for the rest of the boot. With the CAS, losing the
+/// `KILL_DETACHED`, stranding the slot in a terminal state with no owner left to release it: a row
+/// lost for the rest of the boot. With the CAS, losing the
 /// race means the state is `KILL_DETACHED` and the slot is freed inline here — the owner-less path.
 ///
 /// The `Proc`-row hook runs FIRST, while the slot is still un-settled: it reclaims a row that was parked
 /// PORPHANED because this very kill did not confirm in time. Restricted to PORPHANED rows, so it can
 /// never race the confirmed path (where the row is still PRUNNING and the requester frees it itself).
-fn kill_settle(idx: usize, tid: u64, remaining: u32) {
+fn kill_settle(idx: usize, program: u64, remaining: u32) {
     if remaining > 0 {
         return; // siblings still live under this ASID — the request stays armed for them
     }
     #[cfg(feature = "aarch64_el0")]
-    super::syscall::note_killed_task_retired(tid);
-    #[cfg(not(feature = "baremetal"))]
-    let _ = tid;
+    super::syscall::note_killed_task_retired(program); // the row is the program's: its last thread may not be its first
+    #[cfg(not(feature = "aarch64_el0"))]
+    let _ = program;
     if KILLS[idx]
         .state
         .compare_exchange(KILL_PENDING, KILL_DONE, Ordering::AcqRel, Ordering::Acquire)
@@ -4832,8 +4829,18 @@ fn kill_settle(idx: usize, tid: u64, remaining: u32) {
     }
 }
 
-/// Request that a task be killed. Returns a ticket to confirm against, or `None` if the request table is
-/// full (the caller MUST fail closed — see `KILL_EXHAUSTED`). Pokes every online core so a killed task
+/// Settle EVERY request that names this retired task. Two may: the operator's kill of a program whose deadline has passed.
+/// One left armed by ASID would kill the ASID's next tenant.
+fn settle_requests(tid: u64, program: u64, user_ttbr0: u64, remaining: u32) {
+    while let Some(idx) = kill_slot_for(tid, user_ttbr0) {
+        kill_settle(idx, program, remaining);
+        if remaining > 0 {
+            return; // they stay armed for the siblings
+        }
+    }
+}
+
+/// Request that a task be killed. Returns a ticket to confirm against, or `None` for task 0; the table grows. Pokes every online core so a killed task
 /// sitting in an idle core's run queue is dispatched — and thus reaped — promptly rather than at that
 /// core's next tick.
 ///
@@ -4848,7 +4855,7 @@ pub fn kill(tid: u64, asid: u64) -> Option<KillTicket> {
     if tid == 0 {
         return None;
     }
-    for i in 0..=KILLS.hwm().min(crate::procslot::SLOT_ID_MAX) { // WINDOWCAP3: the free rows, then ONE new row (task context — a grown row is born here, never on the dispatch path)
+    for i in 0.. { // the free rows, then a new one (task context: a row is born here, never on the dispatch path)
         if KILLS[i]
             .state
             .compare_exchange(KILL_FREE, KILL_PENDING, Ordering::AcqRel, Ordering::Acquire)
@@ -4864,22 +4871,29 @@ pub fn kill(tid: u64, asid: u64) -> Option<KillTicket> {
             // the evicted task already on its run queue and retires it in that same dispatch pass). A
             // parked task reaches neither SKILL-1 boundary on its own; without this the request stays
             // armed forever and the row it owns is immortal. See `futex_wake_killed`.
-            let evicted = kill_wake_parked();
+            let evicted = reach_killed();
             if evicted > 0 {
                 serial_println!(
                     "[killbound] kill tid={} asid={} — {} task(s) evicted from a kernel wait to reach the boundary",
                     tid, asid, evicted
                 );
             }
-            for cpu in 0..NUM_CPUS {
-                if ONLINE_MASK[cpu].load(Ordering::Acquire) {
-                    poke_cpu(cpu);
-                }
-            }
             return Some(KillTicket { idx: i });
         }
     }
     None
+}
+
+/// A death is owed from now on: ready the tasks that sleep in a kernel wait and owe it, then have every core look. How
+/// many slept.
+fn reach_killed() -> u32 {
+    let evicted = kill_wake_parked();
+    for cpu in 0..NUM_CPUS {
+        if ONLINE_MASK[cpu].load(Ordering::Acquire) {
+            poke_cpu(cpu);
+        }
+    }
+    evicted
 }
 
 /// Has the target of `ticket` provably retired? `true` means it is off every CPU, its address-space
@@ -4904,7 +4918,7 @@ pub fn kill_release(ticket: KillTicket) {
 /// that nothing is left alive to kill (for `run_user_image`: the `Proc` row reached `PEXITED` and the slot
 /// holds no live threads). Without this, a request armed in the sampling gap between "row reads PRUNNING"
 /// and `kill` — during which the task can complete its entire `SYS_EXIT` — could never be settled by
-/// anyone, and four such leaks would exhaust the table for the rest of the boot.
+/// anyone, and would stay armed against the ASID's next tenant.
 ///
 /// CAS from `KILL_PENDING`, never a blind store: a retirement may be settling this very slot concurrently.
 /// If the CAS fails the state is `KILL_DONE` (the kill landed after all) and the slot is freed anyway —
@@ -4941,8 +4955,7 @@ pub fn kill_retract(ticket: KillTicket) {
 ///     on it always makes progress.
 ///   * A task that **never reaches any boundary at all** — no yield, no syscall, and no timer (the QEMU
 ///     case; on metal the quantum tick always arrives). This one is genuine and remains.
-/// Both are bounded and visible rather than silent: the table is four entries, and the exhaustion that
-/// results is witnessed once per boot by the caller (`KILL_EXHAUSTED`). Every OTHER path returns its slot
+/// Such a request keeps one row of a table that grows; it costs no other request its place. Every OTHER path returns its slot
 /// — a confirmed kill via `kill_release`, a detached-then-landed kill inline in `kill_settle`, and a
 /// request armed against an already-dead task via the requester's own post-arm re-check.
 pub fn kill_detach(ticket: KillTicket) {
@@ -4959,12 +4972,7 @@ pub fn kill_detach(ticket: KillTicket) {
     }
 }
 
-/// SPINHUNT — the sentinel `tid` an ORPHAN-REAP request is armed with. Task ids are handed out by a
-/// monotone counter that starts at 1, so `u64::MAX` can never name a live task: the request therefore
-/// matches purely on its ASID, which is exactly its scope (every sibling thread of a dead leader).
-const ORPHAN_KILL_TID: u64 = u64::MAX;
-
-/// SPINHUNT — arm an OWNER-LESS, address-space-scoped kill against everything still alive under `asid`.
+/// SPINHUNT — the calling program (`asid`) has ended: everything still alive under `asid` is owed its death.
 ///
 /// THE HOLE THIS CLOSES. `SYS_THREAD_SPAWN` gives an EL0 process several tasks under one slot, and
 /// `boot::slot_thread_retain` keeps that slot alive until the LAST of them exits. Nothing in the kernel
@@ -4981,41 +4989,25 @@ const ORPHAN_KILL_TID: u64 = u64::MAX;
 /// unrecyclable, and the core stays pegged. Exactly the sustained one-core load with a clean `jobs`
 /// table (the leader's `Proc` row IS reaped; an orphaned worker never had one) that P61 observed.
 ///
-/// WHY THE EXISTING MACHINERY, AND WHY DETACHED. `kill(_, asid)` is already address-space scoped: every
-/// sibling is matched by the one request at its own next boundary (an EL0 syscall — a yield-polling
-/// worker reaches one every pass — or a preemption on metal), and `kill_settle` withholds settlement
-/// while any sibling is still live. But there is no requester here to confirm to and none to hand the
-/// slot back: the leader is on its way into `exit()`. So the ticket is DETACHED immediately, which is
-/// the owner-less path `kill_settle` already implements — `kill_slot_for` still matches a `KILL_DETACHED`
-/// request, and the LAST orphan out CASes the slot `KILL_DETACHED -> KILL_FREE` inline. The request
-/// therefore returns to the four-entry pool exactly once, with nobody holding it.
+/// A MARK, NOT A REQUEST. Nobody waits for this kill to be confirmed, so it takes no row of `KILLS`: `ASID_DOOMED` marks
+/// the tenant, `owed_death` reads the mark at every boundary a request is read at, and each sibling retires there.
 ///
 /// QUIESCENCE IS PRESERVED, NOT WEAKENED. Nothing is reclaimed here. Each orphan retires through its own
 /// `exit()`/`retire_killed`, decrementing `SLOT_REFCOUNT` itself; only when that reaches zero does
 /// `teardown_user_slot` bump `ASID_GEN`, and only then does the KILLBOUND scavenge consider the row dead.
 /// This fix makes that edge REACHABLE; it does not move it earlier.
-///
-/// Returns `true` if a request was armed. `false` means the four-entry table is full — the honest,
-/// bounded failure the caller must WITNESS rather than paper over (the orphans then live on until some
-/// later kill happens to name their ASID, exactly as before this fix).
-pub fn orphan_kill(asid: u64) -> bool {
+#[cfg(feature = "aarch64_el0")]
+pub fn orphan_kill(asid: u64) {
     if asid == 0 {
-        return false;
+        return;
     }
-    match kill(ORPHAN_KILL_TID, asid) {
-        Some(ticket) => {
-            // Surrender it at once: the request stays ARMED (`KILL_DETACHED` matches in
-            // `kill_slot_for`) and frees itself when the last orphan under this ASID retires.
-            kill_detach(ticket);
-            true
-        }
-        None => false,
-    }
+    ASID_DOOMED[asid as usize].store(super::syscall::slot_gen(asid as usize).wrapping_add(1), Ordering::Release);
+    let _ = reach_killed();
 }
 
 /// ON-CPU kill boundary. If the task running on THIS core has been killed, retire it here and now —
 /// `exit()` never returns, which is exactly what the M6b EL0 fault-kill path already does from the
-/// synchronous exception handler. No-op (and just four relaxed loads) otherwise.
+/// synchronous exception handler. No-op (and a few loads) otherwise.
 ///
 /// Callers must be at a point where switching away for good is safe: IRQ-masked, on the task's own
 /// kernel stack, holding no scheduler lock. `timer_preempt`, `yield_now` and the SVC dispatcher all
@@ -5027,7 +5019,7 @@ pub fn kill_check_current() {
         return;
     }
     let (id, ttbr0) = unsafe { ((*raw).id, (*raw).user_ttbr0) };
-    if kill_slot_for(id, ttbr0).is_some() {
+    if owed_death(id, ttbr0) {
         exit();
     }
 }
@@ -5044,7 +5036,7 @@ pub fn kill_check_current() {
 /// core reclaims the Box. The guarantee both arms actually make, and the only one a requester may rely on,
 /// is: **the address-space slot is torn down, the joiner is released, and the task will never execute
 /// again.** Kernel-stack reclamation is scheduler-internal and is NOT part of the confirmation contract.
-fn retire_killed(idx: usize, task: Box<Task>) {
+fn retire_killed(task: Box<Task>) {
     let tid = task.id; crate::callout::task_gone(tid as u64); // MEMROOM: a killed SYS_KDF waiter leaves the one waiter word (condition 2). SAME-LINE fold
     let (ttbr0, program) = (task.user_ttbr0, task.program);
     // SPREAD-3: the off-CPU reap arm — release this task's committed EL0 residency. Mirrors the
@@ -5097,7 +5089,7 @@ fn retire_killed(idx: usize, task: Box<Task>) {
     if remaining == 0 && !kill_asked(tid, ttbr0) {
         settle_program(program, ttbr0);
     }
-    kill_settle(idx, tid, remaining);
+    settle_requests(tid, program, ttbr0, remaining);
 }
 
 /// Terminate the current task: mark it finished and switch to the scheduler for good (which frees
@@ -5108,6 +5100,7 @@ pub fn exit() -> ! {
     let raw = SCHED[cpu].current.load(Ordering::Acquire) as *mut Task;
     assert!(!raw.is_null(), "exit: no current task"); crate::callout::task_gone(unsafe { (*raw).id } as u64); // MEMROOM: a task that ends while it is the SYS_KDF waiter leaves the waiter word (condition 2). SAME-LINE fold
     unsafe {
+        let doomed = asid_doomed((*raw).user_ttbr0); // read before the teardown below moves the generation on
         // M6d (baremetal only): if this task owns a private address-space slot (ASID != 0), tear it down
         // HERE — repoint this core's TTBR0 off the dead slot root and broadcast-invalidate its ASID (see
         // `boot::teardown_user_slot`). Done before the switch-away, on the task's own kernel stack, which
@@ -5166,7 +5159,7 @@ pub fn exit() -> ! {
         // published; the scheduler reclaims the Box a moment later, after the `switch_context` below.
         // What IS guaranteed at this point — and all the requester's contract claims — is that the
         // address-space slot is retired, the joiner is released, and this task will never execute again.
-        if let Some(idx) = kill_slot_for((*raw).id, (*raw).user_ttbr0) {
+        if doomed || kill_slot_for((*raw).id, (*raw).user_ttbr0).is_some() {
             // EL0-LIVE: the ON-CPU kill arm of the reap ledger, taken at the lookup this path
             // ALREADY performs. Deliberately not hoisted next to the residency release above: this
             // read must stay after `asid_thread_leave`, because a kill armed in the window between
@@ -5175,7 +5168,7 @@ pub fn exit() -> ! {
             if (*raw).user_entry != 0 {
                 EL0_REAPED.kill_oncpu.fetch_add(1, Ordering::Relaxed);
             }
-            kill_settle(idx, (*raw).id, remaining);
+            settle_requests((*raw).id, (*raw).program, (*raw).user_ttbr0, remaining);
         }
         // DRAINRESCUE — release any window-manager drain barrier this task raised and can no longer
         // lower. THE ON-CPU ARM, and it is the one the DRAGFIX M2 ledger names: `yield_now()` and
@@ -5475,8 +5468,8 @@ fn dispatch_next(cpu: usize) -> bool {
     // target at all, and it covers ready, sleeping and wait-queued tasks alike: they all come back
     // through a dispatch. IRQ is masked and the run-queue lock was dropped above, so the teardown inside
     // is on the same footing as `exit()`'s. Returning `true` re-enters the loop for a real pass.
-    if let Some(idx) = kill_slot_for(task.id, task.user_ttbr0) {
-        retire_killed(idx, task);
+    if owed_death(task.id, task.user_ttbr0) {
+        retire_killed(task);
         return true; // leaves IRQ MASKED, exactly like the ordinary busy return below
     }
     CPU_BUSY[cpu].fetch_add(1, Ordering::Relaxed); // M3b CPU-pulse meter (introspection)
@@ -5743,9 +5736,8 @@ fn park_blocked(cpu: usize, park: u8, mut task: Box<Task>) {
             // switch; WE push its Box into the waiter list and THEN release that lock — strictly in
             // that order. Releasing only AFTER the push is what makes the wakeup lost-proof: a
             // `post()` on another core spins on the lock and so cannot observe the queue until the
-            // Box is in it. The waiter list is pre-reserved (see `Semaphore::wait`), so this
-            // `push_back` never reallocates and so never takes the heap lock under the held lock.
-            let waiters = SCHED[cpu].park_waiters.load(Ordering::Relaxed) as *mut VecDeque<Box<Task>>;
+            // Box is in it. The list runs through the tasks, so this push allocates nothing.
+            let waiters = SCHED[cpu].park_waiters.load(Ordering::Relaxed) as *mut crate::futex::Line<Task>;
             let lock = SCHED[cpu].park_lock.load(Ordering::Relaxed) as *const AtomicBool;
             unsafe {
                 (*waiters).push_back(task);
@@ -6770,7 +6762,7 @@ pub fn run_secondary_work(cpu: usize) {
 /// (from the join work) kept alive behind an `Arc` whose clones every party holds across the
 /// park/post window.
 ///
-/// Soundness of `UnsafeCell<VecDeque>` + `unsafe impl Sync`: EVERY access to `waiters` (and `count`)
+/// Soundness of `UnsafeCell<Line>` + `unsafe impl Sync`: EVERY access to `waiters` (and `count`)
 /// is gated by the `locked` spinlock, and the park-side push is performed by the scheduler while the
 /// blocker's lock is still held — before it releases it — establishing happens-before with the next
 /// `post()`. The lock-handoff (hold `locked` across the switch into the scheduler; the scheduler
@@ -6781,8 +6773,8 @@ pub struct Semaphore {
     locked: AtomicBool,
     /// Permit count; touched only under `locked` (Relaxed — the lock provides ordering). Always >= 0.
     count: AtomicI64,
-    /// FIFO waiter list; touched only under `locked`. Pre-reserved to `WAIT_CAPACITY` by `init()`.
-    waiters: UnsafeCell<VecDeque<Box<Task>>>,
+    /// FIFO waiter list; touched only under `locked`.
+    waiters: UnsafeCell<crate::futex::Line<Task>>,
 }
 
 // SAFETY: every access to the interior `waiters`/`count` is serialised by the `locked` spinlock; see
@@ -6809,17 +6801,12 @@ impl Semaphore {
         Semaphore {
             locked: AtomicBool::new(false),
             count: AtomicI64::new(initial),
-            waiters: UnsafeCell::new(VecDeque::new()),
+            waiters: UnsafeCell::new(crate::futex::Line::new()),
         }
     }
 
-    /// Reserve the waiter list's capacity so the scheduler's park-side push never reallocates under
-    /// the held lock. Call once on the BSP before any task can block on this semaphore.
-    pub fn init(&self) {
-        self.lock_raw();
-        unsafe { (*self.waiters.get()).reserve(WAIT_CAPACITY) };
-        self.unlock_raw();
-    }
+    /// Nothing to do: the waiter list runs through the waiting tasks ([`crate::futex::Line`]) and needs no room of its own.
+    pub fn init(&self) {}
 
     #[inline]
     fn lock_raw(&self) {
@@ -6885,17 +6872,10 @@ impl Semaphore {
         // own kernel stack. RELEASE the raw lock first: `exit()` never returns, and a lock held across
         // it would wedge every future waiter/poster on this semaphore.
         let (id, ttbr0) = unsafe { ((*raw).id, (*raw).user_ttbr0) };
-        if kill_slot_for(id, ttbr0).is_some() {
+        if owed_death(id, ttbr0) {
             self.unlock_raw();
             exit(); // diverges
         }
-
-        // The lock is held continuously until the scheduler pushes, so the length cannot change
-        // before then; asserting it here proves the park-side push won't reallocate.
-        assert!(
-            unsafe { (*self.waiters.get()).len() } < WAIT_CAPACITY,
-            "Semaphore waiter overflow (raise WAIT_CAPACITY)"
-        );
 
         unsafe {
             debug_assert_eq!((*raw).cpu as usize, cpu, "Semaphore::wait: task on the wrong CPU");
@@ -6961,9 +6941,7 @@ impl Semaphore {
             self.lock_raw();
             let found = unsafe {
                 let q = &mut *self.waiters.get();
-                q.iter()
-                    .position(|t| kill_slot_for(t.id, t.user_ttbr0).is_some())
-                    .and_then(|i| q.remove(i))
+                q.take_first(&|t| owed_death(t.id, t.user_ttbr0))
             };
             self.unlock_raw();
             match found {
@@ -7081,7 +7059,7 @@ fn futex_wait_masked(key: u64, uaddr: u64, expected: u32, until: u64) -> FutexWa
     }
     // KILLBOUND — the PRE-PARK kill boundary, the `Semaphore::wait` twin. The bucket is released before the
     // never-returning `exit()`.
-    if kill_slot_for(unsafe { (*raw).id }, unsafe { (*raw).user_ttbr0 }).is_some() {
+    if owed_death(unsafe { (*raw).id }, unsafe { (*raw).user_ttbr0 }) {
         drop(bucket);
         exit(); // diverges
     }
@@ -7146,11 +7124,6 @@ pub fn program_id() -> u64 {
     irq_masked(|| unsafe { here().as_ref() }.map_or(0, |t| t.program))
 }
 
-/// Has the running program's end been ordered?
-pub fn program_ending() -> bool {
-    irq_masked(|| unsafe { here().as_ref() }.is_some_and(|t| kill_slot_for(t.id, t.user_ttbr0).is_some()))
-}
-
 /// Cores that dispatch programs.
 pub fn program_cores() -> usize {
     (0..NUM_CPUS).filter(|&c| ONLINE_MASK[c].load(Ordering::Acquire) && el1_core(c)).count()
@@ -7162,7 +7135,7 @@ fn kill_asked(tid: u64, ttbr0: u64) -> bool {
     (0..KILLS.hwm()).any(|i| {
         let st = KILLS[i].state.load(Ordering::Acquire);
         let t = KILLS[i].tid.load(Ordering::Acquire);
-        (st == KILL_PENDING || st == KILL_DETACHED) && t != ORPHAN_KILL_TID && (t == tid || (asid != 0 && KILLS[i].asid.load(Ordering::Acquire) == asid))
+        (st == KILL_PENDING || st == KILL_DETACHED) && (t == tid || (asid != 0 && KILLS[i].asid.load(Ordering::Acquire) == asid))
     })
 }
 
@@ -7279,7 +7252,7 @@ pub fn fluid3_drain() -> (u64, u64, u64, [u32; FL3_BUCKETS]) {
 }
 
 /// KILLBOUND — sweep every wait an EL0 task can be parked in and evict the ones an armed kill names.
-/// Called by `kill` once the request is published, so the predicate (`kill_slot_for`) already matches.
+/// Called by `reach_killed` once the request or the mark is published, so the predicate (`owed_death`) already matches.
 ///
 /// The set is enumerable because every blocking wait an EL0 program can reach is one of exactly two
 /// shapes: a futex bucket (`SYS_FUTEX`), or a `Semaphore` the syscall layer owns (`SYS_THREAD_JOIN`'s
@@ -7287,7 +7260,7 @@ pub fn fluid3_drain() -> (u64, u64, u64, [u32; FL3_BUCKETS]) {
 /// here; the semaphore half is delegated to `syscall`, which owns those tables — the same hook shape
 /// `note_killed_task_retired` already uses.
 fn kill_wake_parked() -> u32 {
-    let mut n = irq_masked(|| FUTEX.evict(|t| kill_slot_for(t.id, t.user_ttbr0).is_some(), make_ready)) as u32;
+    let mut n = irq_masked(|| FUTEX.evict(|t| owed_death(t.id, t.user_ttbr0), make_ready)) as u32;
     #[cfg(feature = "aarch64_el0")]
     {
         n += super::syscall::kill_wake_parked_semaphores();
@@ -7326,7 +7299,7 @@ impl<T> Mutex<T> {
         Mutex { sem: Semaphore::new(1), data: UnsafeCell::new(value) }
     }
 
-    /// Reserve the underlying semaphore's waiter capacity. Call once on the BSP before use.
+    /// Initialise the underlying semaphore. Call once on the BSP before use.
     pub fn init(&self) {
         self.sem.init();
     }
@@ -7410,7 +7383,7 @@ impl<T> Channel<T> {
         }
     }
 
-    /// Reserve the underlying primitives' waiter capacity. Call once on the BSP before use. (Does
+    /// Initialise the underlying primitives. Call once on the BSP before use. (Does
     /// not lock the buffer — `Mutex::lock` requires a scheduler context, which the BSP is not.)
     pub fn init(&self) {
         self.slots.init();
@@ -7465,8 +7438,8 @@ pub struct Condvar {
     /// Raw spinlock guarding `waiters`. Same role as `Semaphore::locked`; no count (notifications
     /// are not stored).
     locked: AtomicBool,
-    /// FIFO waiter list; touched only under `locked`. Pre-reserved to `WAIT_CAPACITY` by `init()`.
-    waiters: UnsafeCell<VecDeque<Box<Task>>>,
+    /// FIFO waiter list; touched only under `locked`.
+    waiters: UnsafeCell<crate::futex::Line<Task>>,
 }
 
 // SAFETY: every access to `waiters` is serialized by `locked`; the park-side push happens while the
@@ -7477,16 +7450,11 @@ unsafe impl Sync for Condvar {}
 impl Condvar {
     /// Construct an empty condition variable. `const` so it can initialise a `static`.
     pub const fn new() -> Self {
-        Condvar { locked: AtomicBool::new(false), waiters: UnsafeCell::new(VecDeque::new()) }
+        Condvar { locked: AtomicBool::new(false), waiters: UnsafeCell::new(crate::futex::Line::new()) }
     }
 
-    /// Reserve the waiter list so the scheduler's park-side push never reallocates under the held
-    /// lock. Call once on the BSP before any task can block on this condvar.
-    pub fn init(&self) {
-        self.lock_raw();
-        unsafe { (*self.waiters.get()).reserve(WAIT_CAPACITY) };
-        self.unlock_raw();
-    }
+    /// Nothing to do: the waiter list runs through the waiting tasks ([`crate::futex::Line`]) and needs no room of its own.
+    pub fn init(&self) {}
 
     #[inline]
     fn lock_raw(&self) {
@@ -7529,13 +7497,6 @@ impl Condvar {
         //     A notifier that flips the predicate after our release still cannot notify an empty
         //     queue, because notify needs this lock, which we now hold across the switch.
         self.lock_raw();
-
-        // (e) Prove the park-side push stays allocation-free: the lock is held continuously through
-        //     the switch, so this length cannot change before park_blocked pushes.
-        assert!(
-            unsafe { (*self.waiters.get()).len() } < WAIT_CAPACITY,
-            "Condvar waiter overflow (raise WAIT_CAPACITY)"
-        );
 
         unsafe {
             // (f) Block, and (g) install the PARK_WAITQ hand-off onto THIS condvar's queue + lock.
@@ -7638,11 +7599,6 @@ struct RwState {
 ///
 /// MUST be `'static` (or Arc-kept-alive) like its parts; call `init()` once on the BSP before use.
 ///
-/// PRECONDITION (load-bearing): at most `WAIT_CAPACITY` (32) tasks may be simultaneously blocked on
-/// the reader condvar — or on the writer condvar — of a single `RwLock`. Unlike the other primitives
-/// (whose waiter counts are naturally bounded by producer/consumer/holder count), an `RwLock`'s
-/// reader queue is unbounded BY DESIGN, so a caller MUST bound its concurrent-reader population.
-///
 /// NOT REENTRANT. A task must hold AT MOST ONE guard (read or write) on a given `RwLock` at a time.
 /// All four re-entries DEADLOCK PERMANENTLY (the condvars have no timer backstop):
 ///   * read-then-read — the 2nd `read()` yields to a queued writer that waits for `readers == 0`,
@@ -7677,7 +7633,7 @@ impl<T> RwLock<T> {
         }
     }
 
-    /// Reserve all three sub-primitives' waiter capacity. Call once on the BSP before use.
+    /// Initialise all three sub-primitives. Call once on the BSP before use.
     pub fn init(&self) {
         self.inner.init();
         self.readers_ok.init();
@@ -9491,7 +9447,7 @@ pub fn start_aps(online: &[usize]) {
         spawn("sleeper", sleep_demo_body, c, c);
     }
     if online.len() >= 3 {
-        // Reserve every primitive's waiter capacity on the BSP before any task can block on it.
+        // Initialise every primitive on the BSP before any task can block on it.
         CAP_SEM.init();
         CAP_MTX.init();
         CAP_CHAN.init();
@@ -10109,7 +10065,7 @@ pub fn prio_mix_witness(cpu: usize) {
 /// clears I), but with the timer disabled and the JC2 SMP SGIs long quiescent there is no IRQ source.
 pub fn run_capstone_boot_core(cpu: usize) -> ! {
     assert!(cpu < NUM_CPUS, "run_capstone_boot_core: cpu out of range");
-    // Reserve every primitive's waiter capacity on the boot core before any task can block on it.
+    // Initialise every primitive on the boot core before any task can block on it.
     CAP_SEM.init();
     CAP_MTX.init();
     CAP_CHAN.init();
@@ -11142,7 +11098,7 @@ pub fn slot_tables_warm(asid: usize) {
 /// task). A size passed here MUST come with its reason at the call site (`spawn_stack`'s rule).
 pub fn spawn_joinable_stack(name: &'static str, entry: fn(usize), arg: usize, cpu: usize, stack_bytes: usize) -> JoinHandle {
     let done = Arc::new(Semaphore::new(0));
-    done.init(); // reserve the waiter list BEFORE the task can run + post (alloc-free park)
+    done.init();
     let id = spawn_inner(name, entry, arg, cpu, PRIO_NORMAL, Some(done.clone()), stack_bytes);
     JoinHandle { done, id }
 }
@@ -12215,7 +12171,7 @@ impl Semaphore {
             Some(Park::Ready)
         } else if raw.is_null() {
             Some(Park::NoTask)
-        } else if unsafe { kill_slot_for((*raw).id, (*raw).user_ttbr0) }.is_some() {
+        } else if unsafe { owed_death((*raw).id, (*raw).user_ttbr0) } {
             Some(Park::Killed) // tested under the lock the kill's sweep takes, so an armed kill is never slept through
         } else {
             None
@@ -12225,10 +12181,6 @@ impl Semaphore {
             irq_restore(daif);
             return why;
         }
-        assert!(
-            unsafe { (*self.waiters.get()).len() } < WAIT_CAPACITY,
-            "wait queue overflow (raise WAIT_CAPACITY)"
-        );
         // SAFETY: `wait`'s park: the scheduler pushes this task's Box on the list, then releases the lock held here.
         unsafe {
             (*raw).state.store(STATE_BLOCKED, Ordering::Release);
