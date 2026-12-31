@@ -592,6 +592,34 @@ add_entrypoint_object(
 )
 
 add_entrypoint_object(
+  unaos_fd_from_handle
+  SRCS
+    unaos_fd_from_handle.cpp
+  HDRS
+    unaos_fd_from_handle.h
+  DEPENDS
+    libc.hdr.errno_macros
+    libc.hdr.limits_macros
+    libc.src.__support.common
+    libc.src.__support.macros.config
+    libc.src.errno.errno
+)
+
+add_entrypoint_object(
+  unaos_handle_from_fd
+  SRCS
+    unaos_handle_from_fd.cpp
+  HDRS
+    unaos_handle_from_fd.h
+  DEPENDS
+    libc.hdr.errno_macros
+    libc.include.sys_syscall
+    libc.src.__support.common
+    libc.src.__support.macros.config
+    libc.src.errno.errno
+)
+
+add_entrypoint_object(
   unlink
   SRCS
     unlink.cpp

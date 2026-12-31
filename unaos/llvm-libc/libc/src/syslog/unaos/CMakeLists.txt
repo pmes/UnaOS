@@ -1,0 +1,93 @@
+add_header_library(
+  log
+  HDRS
+    log.h
+  DEPENDS
+    libc.src.__support.common
+    libc.src.__support.macros.config
+    libc.src.__support.threads.mutex
+)
+
+add_entrypoint_object(
+  closelog
+  SRCS
+    closelog.cpp
+  HDRS
+    ../closelog.h
+  DEPENDS
+    .log
+    .vsyslog
+    libc.src.__support.CPP.mutex
+    libc.src.__support.common
+    libc.src.__support.macros.config
+    libc.src.errno.errno
+)
+
+add_entrypoint_object(
+  openlog
+  SRCS
+    openlog.cpp
+  HDRS
+    ../openlog.h
+  DEPENDS
+    .log
+    .vsyslog
+    libc.src.__support.CPP.mutex
+    libc.src.__support.common
+    libc.src.__support.macros.config
+    libc.src.errno.errno
+)
+
+add_entrypoint_object(
+  setlogmask
+  SRCS
+    setlogmask.cpp
+  HDRS
+    ../setlogmask.h
+  DEPENDS
+    .log
+    .vsyslog
+    libc.src.__support.CPP.mutex
+    libc.src.__support.common
+    libc.src.__support.macros.config
+    libc.src.errno.errno
+)
+
+add_entrypoint_object(
+  syslog
+  SRCS
+    syslog.cpp
+  HDRS
+    ../syslog.h
+  DEPENDS
+    .log
+    .vsyslog
+    libc.src.__support.CPP.mutex
+    libc.src.__support.common
+    libc.src.__support.macros.config
+    libc.src.errno.errno
+)
+
+add_entrypoint_object(
+  vsyslog
+  SRCS
+    vsyslog.cpp
+  HDRS
+    ../vsyslog.h
+  DEPENDS
+    .log
+    libc.hdr.types.pid_t
+    libc.hdr.types.size_t
+    libc.hdr.unistd_macros
+    libc.include.llvm-libc-macros.syslog_macros
+    libc.src.__support.CPP.mutex
+    libc.src.__support.CPP.string_view
+    libc.src.__support.OSUtil.unaos.syscall_wrappers.write
+    libc.src.__support.common
+    libc.src.__support.integer_to_string
+    libc.src.__support.macros.config
+    libc.src.errno.errno
+    libc.src.stdio.vsnprintf
+    libc.src.string.memory_utils.inline_memcpy
+    libc.src.unistd.getpid
+)

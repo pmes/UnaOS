@@ -115,10 +115,19 @@ Against: src/llvm-project of rust 76456a688bc0ed897fa23a677d4ddb5b3fdb575a
    sys_ioctl
    ../libc/include/sys/ioctl.yaml
    sys/ioctl.h
-@@ -916,6 +926,17 @@
+@@ -916,6 +926,26 @@
      .llvm-libc-types.struct_ifreq
  )
  
++add_header_macro(
++  syslog
++  ../libc/include/syslog.yaml
++  syslog.h
++  DEPENDS
++    .llvm_libc_common_h
++    .llvm-libc-macros.syslog_macros
++)
++
 +add_header_macro(
 +  netdb
 +  ../libc/include/netdb.yaml
@@ -133,7 +142,7 @@ Against: src/llvm-project of rust 76456a688bc0ed897fa23a677d4ddb5b3fdb575a
  # TODO: This should be conditional on POSIX networking being included.
  file(MAKE_DIRECTORY ${LIBC_INCLUDE_DIR}/netinet)
  
-@@ -1041,6 +1062,18 @@
+@@ -1041,6 +1071,18 @@
  )
  
  add_header_macro(
@@ -205,10 +214,16 @@ Against: src/llvm-project of rust 76456a688bc0ed897fa23a677d4ddb5b3fdb575a
    sys_ioctl_macros
    HDR
      sys-ioctl-macros.h
-@@ -321,6 +327,12 @@
+@@ -321,6 +327,18 @@
  )
  
  add_macro_header(
++  syslog_macros
++  HDR
++    syslog-macros.h
++)
++
++add_macro_header(
 +  netdb_macros
 +  HDR
 +    netdb-macros.h
@@ -733,7 +748,12 @@ Against: src/llvm-project of rust 76456a688bc0ed897fa23a677d4ddb5b3fdb575a
  add_subdirectory(netinet)
  add_subdirectory(stdbit)
  add_subdirectory(stdfix)
-@@ -25,12 +26,13 @@
+@@ -21,16 +22,18 @@
+ add_subdirectory(stdlib)
+ add_subdirectory(string)
+ add_subdirectory(strings)
++add_subdirectory(syslog)
+ add_subdirectory(time)
  add_subdirectory(wchar)
  add_subdirectory(wctype)
  

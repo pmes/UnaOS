@@ -496,6 +496,11 @@ set(TARGET_LIBC_ENTRYPOINTS
     libc.src.strings.rindex
     libc.src.strings.strcasecmp
     libc.src.strings.strncasecmp
+    libc.src.syslog.closelog
+    libc.src.syslog.openlog
+    libc.src.syslog.setlogmask
+    libc.src.syslog.syslog
+    libc.src.syslog.vsyslog
     libc.src.strings.strcasecmp_l
     libc.src.strings.strncasecmp_l
 
@@ -655,6 +660,8 @@ set(TARGET_LIBC_ENTRYPOINTS
     libc.src.unistd.unlinkat
     libc.src.unistd.usleep
     libc.src.unistd.write
+    libc.src.unistd.unaos.unaos_fd_from_handle
+    libc.src.unistd.unaos.unaos_handle_from_fd
     libc.src.unistd.__llvm_libc_syscall
     libc.src.unistd._exit
     libc.src.unistd.environ

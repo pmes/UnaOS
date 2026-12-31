@@ -21,6 +21,8 @@
 #include <sys/time.h>
 #include <sys/utsname.h>
 #include <time.h>
+#include <syslog.h>
+#include <unaos/io.h>
 #include <unaos/time.h>
 #include <unistd.h>
 
@@ -107,6 +109,54 @@ static void timed_waits(void) {
             pthread_create(&thread, NULL, read_it, &end) == 0 &&
             pthread_join(thread, &result) == 0 && (size_t)result == ETIMEDOUT);
   pthread_rwlock_unlock(&written);
+}
+
+/* A descriptor is the kernel's handle. */
+static void handles(void) {
+  int ends[2] = {-1, -1};
+  char text[4] = "";
+  check("a handle from a descriptor, and back",
+        pipe(ends) == 0 &&
+            unaos_handle_from_fd(ends[1]) == (unsigned long long)ends[1] &&
+            unaos_fd_from_handle(unaos_handle_from_fd(ends[1])) == ends[1] &&
+            unaos_handle_from_fd(STDOUT_FILENO) == 1);
+  check("no handles and no descriptors",
+        fails(unaos_fd_from_handle(~0ull), EBADF) &&
+            fails(unaos_fd_from_handle(1ull << 32), EBADF) &&
+            unaos_handle_from_fd(-1) == ~0ull && errno == EBADF);
+  const int fd = unaos_fd_from_handle(unaos_handle_from_fd(ends[1]));
+  check("close closes the handle, once",
+        write(ends[1], "abc", 3) == 3 && close(fd) == 0 &&
+            fails(close(ends[1]), EBADF) && read(ends[0], text, 4) == 3 &&
+            read(ends[0], text, 4) == 0);
+  close(ends[0]);
+}
+
+/* syslog goes to the standard error output: read it back through a pipe. */
+static void messages(void) {
+  int ends[2] = {-1, -1};
+  char text[256] = "", wanted[256];
+  const int old = dup(STDERR_FILENO);
+  pipe(ends);
+  dup2(ends[1], STDERR_FILENO);
+  errno = ENOENT;
+  openlog("check", LOG_PID | LOG_NDELAY, LOG_USER);
+  syslog(LOG_ERR, "%s %d: %m", "number", 7);
+  setlogmask(LOG_UPTO(LOG_WARNING));
+  syslog(LOG_DEBUG, "nobody asked for this");
+  closelog();
+  syslog(LOG_WARNING, "one line\n");
+  dup2(old, STDERR_FILENO);
+  close(old);
+  close(ends[1]);
+  size_t length = 0;
+  ssize_t part;
+  while ((part = read(ends[0], text + length, sizeof(text) - 1 - length)) > 0)
+    length += part;
+  close(ends[0]);
+  snprintf(wanted, sizeof(wanted), "check[%d]: number 7: %s\none line\n",
+           (int)getpid(), strerror(ENOENT));
+  check("syslog", strcmp(text, wanted) == 0);
 }
 
 static void files_and_locks(const char *file, uid_t uid) {
@@ -212,6 +262,8 @@ int main(int argc, char **argv) {
                           20 * 1000 * 1000);
   check("sleep(0)", sleep(0) == 0);
   timed_waits();
+  handles();
+  messages();
 
   const char *file = argc > 1 ? argv[1] : place("system-c", "");
   if (file != NULL)
