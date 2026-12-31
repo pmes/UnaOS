@@ -6,8 +6,11 @@ THIS IS NOT THE GUARD AGAINST ANOTHER FILE LOST IN THE SAME FOLDER on versions 3
 What stops most of it there is the second question below, which ordered cure 2 grew into. On versions 3 to 5 a number of a file of ANOTHER
 folder is not stopped at all. On versions 6 and 7 see the figures.
 
-A REFUSAL: COPY THE FILE OUT FIRST; NO REPAIR ON THIS VOLUME UNTIL THE FULL CURE. With the folder's list damaged, today's `fsck --repair`
-writes the wrong name into the other file's inode and calls the volume clean, and the next save destroys that file.
+A REFUSAL: DO NOT REPAIR THIS VOLUME, AND LOOK AT WHAT THE NAME SHOWS. Where the folder's list is the damaged part, the name can show ANOTHER
+file, and a copy made by that name is a copy of that other file (546 of 546 in the other seat's run). The person's own file is still whole
+then, but has no name; the stage's `fsck --repair` DELETES it (546 of 546). So: open the copy and see whether it is the right one, and
+wait for the full cure. After such a repair the guard can pass the wrong name too: of 530 lists that the repair called clean, 271 pass the wrong
+name and refuse the true one (REPORT-10, section 3).
 
 WHAT IT ASKS, on the native volume, before an unlink or a rename-over hands an entry to the crate (the file deleted, the file replaced, the
 file moved over it, an orphan freed at its last close). Refused = an I/O error (`Backend("unafs-damaged")`), one line on the serial log, the
@@ -33,10 +36,11 @@ A sound `<path>.new` is replaced, as today.
 FIGURES. Theirs (REPORT-9, one list of 92 names in one folder, version 7, 838 flips of the list that lead a name to something, a save over
 the name): no guard 795 another file lost and 4 volumes that mount no more; B stops 39 by its guard, 783 lost; the middle way (question 1
 alone) stops 395, 443 lost; A stops 838. False refusals of A and B on sound volumes: none in 199,691 entries, 19,544 acts, 15,420 cuts.
-Cost, bits of one settings file's inode block that make a save fail: A 152, B 64, the middle way 66.
-Of M, on the stage's own crate, their first counts: no sound act refused in 244,430 entries on 4,679 volumes, 36,224 acts, 26,560 cuts.
-They have not run this patch.
-Ours (entryguard_m_probe, 92 names `letter NN` beside a folder of 12 files, 582 flips of the NUMBERS alone that lead to a file or to 2, 3
+Cost, bits of one settings file's inode block that make a save fail: A 152, B 64, the middle way 66 (70 on the stage's crate).
+REPORT-10, on the stage's own crate: M loses 265 of the same 838 on versions 6 and 7 and 277 on versions 3 to 5; with the clause of this patch,
+which they wrote by themselves ("N"), 0 and 12. No sound act refused by either in 36,224 acts, nor in 26,560 cuts; M in 244,430 entries on
+4,679 volumes. They have not run this patch as it stands here.
+Ours (entryguard_m2_probe, 92 names `letter NN` beside a folder of 12 files, 582 flips of the NUMBERS alone that lead to a file or to 2, 3
 or 4; not the same mix as theirs):
                       no guard                             question 1 alone            the patch
   version 6 and 7     570 lost, 4 mount no more            486 stopped, 96 lost        582 stopped, 0 lost
@@ -57,7 +61,8 @@ Cost by our count: 70 bits of the inode block of a file of 12 letters, 64 of the
 
 WHAT IT DOES NOT CATCH.
   - versions 3 to 5: a number of a file of another folder.
-  - a file of the same folder whose own entry is gone or damaged too, and whose name passes 1.
+  - ONE flipped bit in a name, where no other entry has the new name: the file shows under that wrong name, the name passes 1, and a save or a
+    deletion by it acts on that file.
   - a flipped name that stands behind the right entry, on versions 6 and 7 (above).
   - a person's save of an existing file (`replace_contents`: TextEdit, the shell), a plain write or truncate, a plain rename, a removed
     folder: none of them asks.
@@ -78,16 +83,16 @@ COSTS.
 HARD LINKS, MOVES, SNAPSHOTS: as in version b. The crate has no call that makes a second entry; a move writes entry and inode in one
 transaction; a snapshot has its own map.
 
-THE SIZE GATE: fs/vfs.rs 135532 over its ceiling 133419, one red of 64 on this tip. It wants the ledger row SR11170, and in kernelwall.registry:
-  raise fs/vfs.rs ceiling=135532 ledger=SR11170 -- exec-finetimes +2113: an unlink and a rename-over ask the number of a folder entry before they act through it (ENTRYGUARD)
+THE SIZE GATE: fs/vfs.rs 135567 over its ceiling 133419, one red of 64 on this tip. It wants the ledger row SR11170, and in kernelwall.registry:
+  raise fs/vfs.rs ceiling=135567 ledger=SR11170 -- exec-finetimes +2148: an unlink and a rename-over ask the number of a folder entry before they act through it (ENTRYGUARD)
 
-RAN on this tip: entryguard_m2_probe.sh.txt, 14 of 14; red without the guard (5), with question 1 alone (3), with version b's `.new2` (2), and
+RAN on this tip: entryguard_m2_probe.sh.txt, 14 of 14; red without the guard (8), with question 1 alone (5), with version b's `.new2` (2), and
 with M's question 2 (1, the name flips); counts in entryguard_m2_probe.out.txt. Type check of the kernel for x86_64
 (unafs,linuxabi,witness,wc,login,ahci-write,ahciroot) and aarch64 (witness).
 READ ONLY: the road around the guard in the kernel, `put_temp` itself (the probe has a copy), the log line, the orphan road. Nothing was booted.
 
 diff --git a/unaos/crates/kernel/src/fs/vfs.rs b/unaos/crates/kernel/src/fs/vfs.rs
-index f6df5a148..2a34b82fd 100644
+index f6df5a148..3fcceac4f 100644
 --- a/unaos/crates/kernel/src/fs/vfs.rs
 +++ b/unaos/crates/kernel/src/fs/vfs.rs
 @@ -2034,6 +2034,47 @@ fn native_parent(
@@ -130,7 +135,7 @@ index f6df5a148..2a34b82fd 100644
 +    static SAID: [core::sync::atomic::AtomicU64; 16] = [const { core::sync::atomic::AtomicU64::new(0) }; 16];
 +    let h = (::unafs::hash::hash_bytes(leaf.as_bytes()) ^ parent.rotate_left(32) ^ id) | 1;
 +    if SAID[(h >> 1) as usize % SAID.len()].swap(h, core::sync::atomic::Ordering::Relaxed) != h {
-+        serial_println!("[unafs] damaged entry: '{}' in folder inode {} says inode {}, which can be another file's; not deleted or replaced. Copy the file out before any repair", leaf, parent, id);
++        serial_println!("[unafs] damaged entry: '{}' in folder inode {} says inode {}, which can be another file's; not deleted or replaced. The name can show another file: look at what is in it. Do not repair this volume", leaf, parent, id);
 +    }
 +    Err(VfsError::Backend("unafs-damaged"))
 +}

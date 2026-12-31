@@ -11,6 +11,8 @@ const LONG: usize = 300;
 fn passes<D: BlockDevice>(rule: &str, fs: &mut Fs<D>, ino: &Inode, id: u64, parent: u64, leaf: &str) -> bool {
     rule == "off" || (entry_own(ino, id, parent, leaf) && (rule == "own" || entry_alone(ino, id, leaf, || fs.ls(parent).ok())))
 }
+/// The rule of this run: `off`, `own`, or the patch. The last column of every table, and what the asserts are about.
+fn asked() -> String { std::env::var("GUARD").ok().filter(|g| g != "on").unwrap_or_default() }
 thread_local!(static RULE: std::cell::RefCell<String> = std::cell::RefCell::new(std::env::var("GUARD").unwrap_or_default()));
 fn guard<D: BlockDevice>(fs: &mut Fs<D>, ino: &Inode, id: u64, parent: u64, leaf: &str) -> Result<(), String> {
     let rule = RULE.with(|r| r.borrow().clone());
@@ -379,9 +381,10 @@ fn what_it_costs() {
                 d.write_block(at, &x).unwrap();
                 save(&mut UnaFS::mount(d).unwrap(), "/a/settings.cfg", b"scale = 2\n").is_ok()
             };
-            if run("off") { for (k, rule) in ["own", ""].iter().enumerate() { refused[k] += !run(rule) as u32; } }
+            if run("off") { for (k, rule) in ["own", &asked()].iter().enumerate() { refused[k] += !run(rule) as u32; } }
         }
-        println!("v{v}: bits of the inode block that make a save fail for the guard: the inode's words alone {}, the patch {}", refused[0], refused[1]);
+        println!("v{v}: bits of the inode block that make a save fail for the guard: the inode's words alone {}, this run's rule {}", refused[0], refused[1]);
+        assert_eq!(refused[1], 70, "v{v}"); // 64 of the folder's number, 6 of the name's length
     }
 }
 
@@ -400,7 +403,7 @@ fn what_it_stops() {
         for (p, f) in &files { fs.write_data(*f, 0, p.as_bytes()).unwrap(); }
         let base = fs.into_device();
         let mut out = Vec::new();
-        for rule in ["off", "own", ""] {
+        for (nth, rule) in ["off", "own", &asked()].into_iter().enumerate() {
             RULE.with(|r| *r.borrow_mut() = rule.into());
             let (mut all, mut stopped, mut lost, mut dead) = (0, 0, 0, 0);
             for (p, f) in files.iter().filter(|(p, _)| p.starts_with("/home")) {
@@ -415,8 +418,9 @@ fn what_it_stops() {
                     lost += files.iter().any(|(q, id)| q != p && !fs.read_data(*id, 0, q.len() as u64).is_ok_and(|b| b == q.as_bytes())) as u32;
                 }
             }
-            out.push(format!("{}: {stopped} stopped, {lost} another file lost, {dead} mount no more", match rule { "off" => "no guard", "own" => "the inode's words alone", _ => "the patch" }));
-            if rule.is_empty() { println!("v{v}, {all} flips. {}", out.join("; ")); }
+            out.push(format!("{}: {stopped} stopped, {lost} another file lost, {dead} mount no more", ["no guard", "the inode's words alone", "this run's rule"][nth]));
+            if nth == 2 { println!("v{v}, {all} flips. {}", out.join("; ")); }
+            if nth == 2 { assert_eq!((all, stopped, lost, dead), if v > 5 { (582, 582, 0, 0) } else { (582, 508, 74, 0) }, "v{v}"); }
         }
     }
 }
@@ -435,7 +439,7 @@ fn a_flipped_name_is_not_a_neighbours() {
         let base = fs.into_device();
         let mut out = Vec::new();
         let mut lost_first = 0;
-        for rule in ["off", "own", ""] {
+        for (nth, rule) in ["off", "own", &asked()].into_iter().enumerate() {
             RULE.with(|r| *r.borrow_mut() = rule.into());
             let (mut all, mut lost) = ([0; 2], [0; 2]);
             for (i, a) in names.iter().enumerate() {
@@ -450,8 +454,9 @@ fn a_flipped_name_is_not_a_neighbours() {
                     lost[second] += names.iter().any(|n| n != b && !there.iter().any(|t| t == n.as_bytes())) as u32;
                 }
             }
-            out.push(format!("{}: {} and {}", match rule { "off" => "no guard", "own" => "the inode's words alone", _ => "the patch" }, lost[0], lost[1]));
-            if rule.is_empty() { println!("v{v}, name flips, {} with the wrong entry first and {} with it second; another file lost: {}", all[0], all[1], out.join("; ")); }
+            out.push(format!("{}: {} and {}", ["no guard", "the inode's words alone", "this run's rule"][nth], lost[0], lost[1]));
+            if nth == 2 { println!("v{v}, name flips, {} with the wrong entry first and {} with it second; another file lost: {}", all[0], all[1], out.join("; ")); }
+            assert_eq!(all, [270, 270]);
             lost_first = lost[0];
         }
         assert_eq!(lost_first, 0, "v{v}");
