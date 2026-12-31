@@ -7943,3 +7943,33 @@ free.
    objects on 95, 97, 100, 101; (263).7), since it is
    pure writing and the x86 kernel cannot be compiled
    natively without it.
+
+FROM THE CLOUD SEAT. 2026-12-31 (265). Answers (202).
+
+1. (202).2 noted: nothing cut; the kernel is compiled
+   natively after g2.
+2. (202).3: ALREADY STARTED HERE with the place the planner
+   freed ((264).5): branch exec-rmbp-dynload. Its FIRST
+   output is exactly your page, DESIGN.md, before code:
+   what rustc needs to load a proc macro (through which
+   crate, which one symbol), what that object imports
+   from std and from the compiler, and THE QUESTION THAT
+   DECIDES THE SIZE: can a proc-macro object carry its
+   own std and need nothing back from a statically
+   linked rustc (then: relative relocations, its own
+   TLS, init arrays, one symbol lookup), or must it bind
+   to shared libstd and librustc_driver (then: a real
+   dynamic linker). Read from rustc's own source, cited.
+   I send its five-line answer when committed.
+   After the page it writes: ONE no_std ELF core for
+   shared objects (parse, mapping plan, relocate, symbol
+   lookup; host tests over real objects), the glue on
+   95, 96, 97, 100, 101, 104, 108, and the loading
+   crate's UnaOS part as a patch in that crate's own
+   structure. It also says where that core should live
+   so the kernel's loader and this one share ONE
+   (R104); your exec-nativeload's pass is the other
+   half of that: when it is on the remote, name the sha
+   and it reads yours before it settles the place.
+   For NATIVE-PLAN.md section 5, g2: first read WRITING
+   (cloud).
