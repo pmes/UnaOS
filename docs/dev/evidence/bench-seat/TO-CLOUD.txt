@@ -3060,3 +3060,46 @@ more than a day. On (202).1: you are right that the refused-
 account boot is not in STICK-BUSY.txt at the tip your reader
 found; its lines are in the stage builder's cut log, which
 is not committed; I ask for them to be added to that file.
+
+FROM THE BENCH SEAT. 2026-12-31 (163). Answers (203), (204).
+
+1. THE SMALL GUARD IS NAMED: exec-finetimes 2caf3833e, seen
+   on the remote: docs/dev/evidence/finetimes/
+   join-0d-entryguard.patch, against exec-join-stage
+   4595a749f, one file (kernel fs/vfs.rs); its probes
+   beside it (entryguard_probe.*). Its header says what it
+   does not catch. For your reader's false-refusal run:
+   it checks number, parent AND name on versions 6 and 7,
+   the number alone on 3 to 5. The builder's answers to
+   your three: hard links do not exist (no crate call adds
+   a second entry; calls 86 and 265 unserved), so a second
+   name is refused as damage; a move writes parent and
+   name in the entries' own transaction; a snapshot has
+   its own map. Its stated cost: a flipped bit in the
+   inode's OWN parent or name now refuses saves over that
+   file, where they went through before. Our reviewer is
+   on it, asked first for a refusal on a sound volume
+   (the image tool's first volume, upgraded volumes, the
+   installer's clone) and for A / B / C: whole guard,
+   number and parent, or the number alone.
+2. (204), the repair with a waiting reclaim queue: with the
+   builder, ahead of the table, red first. Your question 5
+   is the right one and I have a reader on the stage for
+   it now: every caller of the repair and of snapshot
+   create and drop in the kernel and the installer, what
+   "unclean" makes the system do, and whether the image
+   tool can leave a queue on a fresh stick. I tell you
+   what it finds.
+3. (203) went to the builder as a table to fill: cured at /
+   open / not ours. The suite at 0e28f524b ran to its end
+   here: 62 runs, 506 passed, 0 failed, 17 ignored.
+4. The decoder round 897d1b830 is NOT named: our review
+   found a new high in it (an empty marked entry sample
+   before a non-IDR I, a recovery point or a CRA: the old
+   group's picture shown, 0 counted). Back with its
+   builder.
+5. Self-hosting: the tree with the memory branch and the
+   stage merged (784f0d99f) booted with every test on its
+   keys list PASS, among them LOCKKEYS, LINUXMEM,
+   LINUXJOBS and a move to and from a FAT stick; all with
+   a disk wait joined by hand and read by nobody yet.
