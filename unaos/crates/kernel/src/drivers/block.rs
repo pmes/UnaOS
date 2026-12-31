@@ -4276,7 +4276,8 @@ impl Drop for BlockLoan {
     fn drop(&mut self) {
         // The put first (XhciLoan's masked O(1) put), while this CPU is still preempt-off; then the publication is
         // withdrawn (only if it is still ours) and the count released.
-        #[cfg(target_arch = "x86_64")] let shed = loan_shed_take(); drop(self.loan.take()); // XHCILOANFAILHOLD (Z66): the shed mark is read BEFORE the put (still held: no other block loan can exist to clear it)
+        #[cfg(target_arch = "x86_64")] let (shed, held) = (loan_shed_take(), loan_held_take()); drop(self.loan.take()); // LOANHOLD (SR10997): the hold is read before the put too: once the loan is free, another CPU's take writes ITS hold in the one word, and this CPU's count would never be given back
+        // XHCILOANFAILHOLD (Z66): the shed mark is read BEFORE the put (still held: no other block loan can exist to clear it)
         #[cfg(target_arch = "x86_64")]
         { if self.tag == 0 { return; } if shed { return; } // XHCILOANPTPCOPY (Z69): a demoted (claim-only) loan holds no count and no publication. XHCILOANFAILHOLD (Z66): a shed loan already withdrew its publication and released its count (`xhci_loan_shed`)
             let _ = BLOCK_LOAN_CPU.compare_exchange(
@@ -4285,7 +4286,7 @@ impl Drop for BlockLoan {
                 core::sync::atomic::Ordering::AcqRel,
                 core::sync::atomic::Ordering::Relaxed,
             );
-            loan_held_put(); // PREEMPTOFFX86STALEDROP (rmbp-ledger B1069): the take's hold, epoch carried
+            held.map(crate::arch::sched::preemptoff::put); // PREEMPTOFFX86STALEDROP (rmbp-ledger B1069): the take's hold, epoch carried
         }
         #[cfg(not(target_arch = "x86_64"))]
         let _ = self.tag;
@@ -4514,7 +4515,7 @@ impl BlockLoan {
                     core::sync::atomic::Ordering::Relaxed,
                 );
                 self.tag = 0;
-                loan_held_put(); // PREEMPTOFFX86STALEDROP (rmbp-ledger B1069)
+                loan_held_take().map(crate::arch::sched::preemptoff::put); // PREEMPTOFFX86STALEDROP (rmbp-ledger B1069)
             }
         }
     }
@@ -4730,7 +4731,7 @@ fn say_loan_refusal(who: &str, code: u8, t0: u64) {
     if !LOAN_REFUSAL_SAID.swap(true, core::sync::atomic::Ordering::AcqRel) {
         let us = crate::arch::now_cycles().wrapping_sub(t0).saturating_mul(1000) / wait::cycles_ms(1).max(1);
         serial_println!(
-            "[xhci] loan masked claim -> Busy who={} why={} waited_us={} (PREEMPTOFFXHCILOAN Z62, first refusal, once)",
+            "[xhci] loan masked claim -> Busy who={} why={} waited_us={}",
             who,
             loan_why_word(code),
             us
@@ -4797,11 +4798,11 @@ pub fn xhci_loan_shed(rung: &'static str, gate_ms: u64) {
     if BLOCK_LOAN_CPU.compare_exchange(me, 0, Ordering::AcqRel, Ordering::Relaxed).is_err() {
         return;
     }
-    loan_held_put(); // PREEMPTOFFX86STALEDROP (rmbp-ledger B1069): the take's hold, from the static (the shed never sees the BlockLoan)
+    loan_held_take().map(crate::arch::sched::preemptoff::put); // PREEMPTOFFX86STALEDROP (rmbp-ledger B1069): the take's hold, from the static (the shed never sees the BlockLoan)
     LOAN_SHED.store(true, Ordering::Release);
     if LOAN_SHED_N.fetch_add(1, Ordering::Relaxed) == 0 {
         serial_println!(
-            "[xhci] loan shed cpu={} rung={} waited_ms={} (XHCILOANFAILHOLD Z66, first shed, once)",
+            "[xhci] loan shed cpu={} rung={} waited_ms={}",
             me - 1,
             rung,
             waited_ms
@@ -5270,7 +5271,7 @@ fn loan_ptp_yield_wait() -> bool {
             if let Some(t) = crate::arch::sched::current_id() {
                 if loan_ptp_marked(t) && t != LOAN_YIELD_HOLDER.load(Ordering::Acquire) { loan_ptp_refused_note(t); // XHCILOANPTPYIELDPTPMARKMANY (Z100): the mark set. XHCILOANPTPYIELDWAITCOUNT (Z108): the refused task's mark slot bit (LINE-NEUTRAL)
                     if !PTP_WAIT_SAID.swap(true, Ordering::Relaxed) {
-                        serial_println!("[xhci] ptp wait why=ptp-yield who=ptp (XHCILOANPTPYIELDPTPWAIT Z90, first wait, once)");
+                        serial_println!("[xhci] ptp wait why=ptp-yield who=ptp");
                     }
                     return true;
                 }
@@ -5300,14 +5301,11 @@ fn loan_held_set(h: crate::arch::sched::preemptoff::Held) {
     LOAN_HELD.store(h.into_word(), core::sync::atomic::Ordering::Release);
 }
 
-/// B1069: give the live block loan's hold back (once: the word is swapped to 0), through `preemptoff::put`.
+/// B1069: the live block loan's hold, to give back through `preemptoff::put` (once: the word is swapped to 0). Read only
+/// while the loan is still held (SR10997).
 #[cfg(target_arch = "x86_64")]
-#[inline]
-fn loan_held_put() {
-    let w = LOAN_HELD.swap(0, core::sync::atomic::Ordering::AcqRel);
-    if let Some(h) = crate::arch::sched::preemptoff::Held::from_word(w) {
-        crate::arch::sched::preemptoff::put(h);
-    }
+fn loan_held_take() -> Option<crate::arch::sched::preemptoff::Held> {
+    crate::arch::sched::preemptoff::Held::from_word(LOAN_HELD.swap(0, core::sync::atomic::Ordering::AcqRel))
 }
 
 // ══════════ XHCILOANPTPYIELDPTPMARKMANY (zenbook-ledger Z100) — the PTP yield mark is a set of task ids, not one word ══════════
