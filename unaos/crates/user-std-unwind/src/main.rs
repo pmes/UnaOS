@@ -1,8 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 The Architect & Una
 //
-//! Panics that unwind, on UnaOS's std. `std-unwind` runs the checks; the last three start this program again with a
+//! Panics that unwind, and backtraces, on UnaOS's std. `std-unwind` runs the checks; the last four start this program again with a
 //! word, because what they show ends a program.
+//!
+//!   std-unwind.ELF [without-98]
+//!
+//! `without-98` is for a kernel that cannot map a file: there a full backtrace has addresses and no names,
+//! and a short one, which leaves out what has no name, has nothing.
 
 use std::hint::black_box;
 use std::panic::{AssertUnwindSafe, catch_unwind, panic_any, resume_unwind};
@@ -115,6 +120,24 @@ impl Drop for PanicsInDrop {
     }
 }
 
+/// Where `traced` panics.
+const TRACED: u32 = line!() + 3;
+#[inline(never)]
+fn traced(n: usize) -> usize {
+    panic!("traced {n}")
+}
+
+/// Whether a backtrace has this function of this program, and this line under it.
+fn shows(trace: &str, function: &str, line: u32) -> bool {
+    let place = format!("main.rs:{line}:");
+    let mut lines = trace.lines();
+    lines.any(|l| l.contains(function)) && lines.next().is_some_and(|l| l.contains(&place))
+}
+
+fn only_addresses(trace: &str) -> bool {
+    trace.contains("- <unknown>") && !trace.contains("             at ")
+}
+
 fn text(e: &(dyn std::any::Any + Send)) -> &str {
     e.downcast_ref::<&str>()
         .copied()
@@ -122,11 +145,12 @@ fn text(e: &(dyn std::any::Any + Send)) -> &str {
         .unwrap_or("")
 }
 
-/// Starts this program again with a word. Its output, and whether it ended well.
-fn again(word: &str) -> (String, std::process::ExitStatus) {
+/// Starts this program again with a word and a `RUST_BACKTRACE`. Its output, and whether it ended well.
+fn again(word: &str, trace: &str) -> (String, std::process::ExitStatus) {
     let me = std::env::args().next().unwrap();
     let o = Command::new(me)
         .arg(word)
+        .env("RUST_BACKTRACE", trace)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -152,6 +176,11 @@ fn main() {
             });
             println!("CAUGHT {}", r.is_err());
             return;
+        }
+        Some("traced") => {
+            let t = thread::spawn(|| black_box(traced(black_box(1))));
+            let _ = t.join();
+            black_box(traced(black_box(2)));
         }
         Some("uncaught") => {
             let list = Mutex::new(Vec::new());
@@ -277,17 +306,46 @@ fn main() {
         caught == 1600 && dropped.into_inner() == want,
     );
 
-    let (out, status) = again("cross");
+    let names = std::env::args().nth(1).as_deref() != Some("without-98");
+    let trace = std::backtrace::Backtrace::force_capture();
+    let trace = if names { format!("{trace}") } else { format!("{trace:#}") };
+    check(
+        "a backtrace has names and lines",
+        if names {
+            shows(&trace, "main", line!() - 5)
+        } else {
+            only_addresses(&trace)
+        },
+    );
+    let (out, status) = again("traced", if names { "1" } else { "full" });
+    let parts: Vec<&str> = out.split("traced 2").collect();
+    check(
+        "RUST_BACKTRACE: a panic shows where it was, in a thread and in main",
+        status.code() == Some(101)
+            && parts.len() == 2
+            && parts.iter().all(|p| {
+                if names {
+                    shows(p, "std_unwind::traced", TRACED)
+                } else {
+                    only_addresses(p)
+                }
+            }),
+    );
+    // For the eye. Without the calls to open and map its own file (98, 100, 101, 104, 108, 117) a program has only
+    // addresses to show.
+    print!("{trace}{out}");
+
+    let (out, status) = again("cross", "0");
     check(
         "a panic does not leave extern \"C\"",
         !status.success() && status.code() != Some(101) && !out.contains("CAUGHT"),
     );
-    let (out, status) = again("twice");
+    let (out, status) = again("twice", "0");
     check(
         "a second panic while unwinding ends the program",
         !status.success() && !out.contains("CAUGHT"),
     );
-    let (out, status) = again("uncaught");
+    let (out, status) = again("uncaught", "0");
     check(
         "out of main: destructors, then exit code 101",
         status.code() == Some(101) && out.contains("DROPPED"),

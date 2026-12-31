@@ -1,23 +1,25 @@
 //! UnaOS files. A `File` is a kernel handle. What the kernel cannot do is answered "unsupported"
 //! here: links and permissions.
+mod dir;
+
 use unaos_abi::{self as abi, *};
 
+pub use self::dir::Dir;
 use crate::ffi::{OsStr, OsString};
 use crate::fmt;
 use crate::fs::TryLockError;
 use crate::io::{self, BorrowedCursor, IoSlice, IoSliceMut, SeekFrom};
-use crate::os::unaos::io::{AsHandle, BorrowedHandle, OwnedHandle};
+use crate::os::unaos::io::{AsHandle, BorrowedHandle, OwnedHandle, RawHandle};
 use crate::path::{Path, PathBuf};
 use crate::sync::Arc;
-pub use crate::sys::fs::common::{
-    Dir, ExtraHomeDirs, ExtraMediaDirs, copy, exists, remove_dir_all,
-};
+use crate::sys::fs::common;
+pub use crate::sys::fs::common::{ExtraHomeDirs, ExtraMediaDirs, copy, exists};
+use crate::sys::helpers::ignore_notfound;
 use crate::sys::pal::handle::Handle;
-use crate::sys::pal::path::{Abs, absolute};
+use crate::sys::pal::path::{Abs, absolute, relative};
 use crate::sys::pal::{cvt, os_err, unsupported};
 use crate::sys::time::SystemTime;
 use crate::sys::{FromInner, IntoInner};
-
 #[derive(Debug)]
 pub struct File(Handle);
 
@@ -189,8 +191,18 @@ impl FileType {
 }
 
 impl ReadDir {
+    fn new(root: PathBuf, folder: Handle) -> ReadDir {
+        ReadDir { root: Arc::new(root), folder: Some(folder), records: Vec::new(), at: 0 }
+    }
+
     pub fn dir(&self) -> io::Result<Dir> {
-        Dir::open_for_traversal(&self.root)
+        match &self.folder {
+            // Not a duplicate: that would share the place in the list.
+            Some(folder) => {
+                Handle::from_answer(abi::open_at(folder.raw(), "", FILE_O_READ)).map(Dir)
+            }
+            None => Dir::open_for_traversal(&self.root),
+        }
     }
 }
 
@@ -336,12 +348,19 @@ impl FromInner<OwnedHandle> for File {
 
 impl File {
     pub fn open(path: &Path, opts: &OpenOptions) -> io::Result<File> {
+        File::open_by(abi::open, absolute(path)?, opts)
+    }
+
+    fn open_by(
+        call: impl FnOnce(&str, u64) -> i64,
+        abs: Abs,
+        opts: &OpenOptions,
+    ) -> io::Result<File> {
         let flags = opts.flags()?;
-        let abs = absolute(path)?;
         if abs.folder && flags != FILE_O_READ {
             return Err(os_err(EISDIR));
         }
-        let file = File(Handle::from_answer(abi::open(&abs.path, flags))?);
+        let file = File(Handle::from_answer(call(&abs.path, flags))?);
         if abs.folder && !file.file_attr()?.kind.is_dir() {
             return Err(os_err(ENOTDIR));
         }
@@ -473,8 +492,7 @@ pub fn readdir(p: &Path) -> io::Result<ReadDir> {
         return Err(os_err(ENOTDIR));
     }
     let folder = Handle::from_answer(abi::open(&abs.path, FILE_O_READ))?;
-    let root = Arc::new(p.to_owned());
-    Ok(ReadDir { root, folder: Some(folder), records: Vec::new(), at: 0 })
+    Ok(ReadDir::new(p.to_owned(), folder))
 }
 
 pub fn unlink(p: &Path) -> io::Result<()> {
@@ -504,6 +522,58 @@ pub fn rename_noreplace(old: &Path, new: &Path) -> io::Result<()> {
 
 pub fn rmdir(p: &Path) -> io::Result<()> {
     cvt(abi::remove_folder(&absolute(p)?.path)).map(drop)
+}
+
+pub fn remove_dir_all(p: &Path) -> io::Result<()> {
+    match remove_dir_all_recursive(None, &absolute(p)?.path) {
+        // A kernel without the calls from a folder's handle. It has them all or none.
+        Err(e) if e.raw_os_error() == Some(-ENOSYS as i32) => common::remove_dir_all(p),
+        r => r,
+    }
+}
+
+/// Never by a whole path below the first folder: whoever puts another folder in the place of one
+/// that is being emptied must not have that one's files removed.
+///
+/// `parent` being `None` indicates that this is the root where we start. In that case, `name` is a
+/// whole path, and will only be deleted if it is a folder. Otherwise, this will delete anything.
+fn remove_dir_all_recursive(parent: Option<RawHandle>, name: &str) -> io::Result<()> {
+    let folder = Handle::from_answer(match parent {
+        Some(parent) => abi::open_at(parent, name, FILE_O_READ),
+        None => abi::open(name, FILE_O_READ),
+    })?;
+    if folder.stat()?.kind != FILE_KIND_FOLDER {
+        return match parent {
+            Some(parent) => cvt(abi::remove_at(parent, name, REMOVE_FILE)).map(drop),
+            None => Err(os_err(ENOTDIR)),
+        };
+    }
+    // It stays open until the list has ended. The root is needed only for whole paths.
+    let raw = folder.raw();
+    for child in ReadDir::new(PathBuf::new(), folder) {
+        let result: io::Result<()> = try {
+            let child = child?;
+            let name = relative(child.name.as_ref())?.path;
+            if child.kind.is_dir() {
+                remove_dir_all_recursive(Some(raw), &name)?;
+            } else {
+                cvt(abi::remove_at(raw, &name, REMOVE_FILE))?;
+            }
+        };
+        // Someone else may have been faster.
+        if let Err(e) = &result
+            && e.kind() != io::ErrorKind::NotFound
+        {
+            return result;
+        }
+    }
+    ignore_notfound(
+        cvt(match parent {
+            Some(parent) => abi::remove_at(parent, name, REMOVE_FOLDER),
+            None => abi::remove_folder(name),
+        })
+        .map(drop),
+    )
 }
 
 pub fn set_perm(p: &Path, perm: FilePermissions) -> io::Result<()> {

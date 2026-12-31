@@ -19,7 +19,7 @@ To be named when the target is offered to the Rust project. Tier 3 needs at leas
 - `core`, `alloc` and `std` build. `std` calls the kernel directly; there is no libc. The calls, their numbers and
   layouts are in the `unaos-abi` crate, the same for both processors.
 - The kernel must have the call that sets a thread's pointer (`SYS_THREAD_PTR`, 90): without it no program of `std`
-  starts. Any other call from 82 to 132 that it does not have is an `Unsupported` error from the part of `std` that
+  starts. Any other call from 82 to 145 that it does not have is an `Unsupported` error from the part of `std` that
   needs it, and never a success that is not true. Memory, sleeping, the console and program arguments then use the
   kernel's older calls.
 - Programs are ELF files, linked by `rust-lld` at a fixed address. The first thread's stack is as
@@ -51,12 +51,16 @@ What `std` does on a kernel that has all of its calls:
 | `alloc` | Supported: `std`'s own dlmalloc over memory mappings, given back when free |
 | `thread`, `thread_local!`, `sync`, `available_parallelism` | Supported. A thread's name is not told to the kernel |
 | `env::args`, `env::vars`, `env::current_exe`, `env::set_current_dir` | Supported |
-| `env::current_dir` | Supported. An error in a program that has no folder, as when nobody is logged in |
+| `env::home_dir` | The signed-in user's, as the kernel says it; `HOME` is not asked. `None` when nobody is signed in: such a program has no home, its current folder is `/`, and its files belong to `anon` |
+| `env::current_dir` | Supported. An error if the kernel knows no folder for the program |
 | `io::stdin`, `io::stdout`, `io::stderr`, `io::pipe`, `is_terminal` | Supported |
 | `std::os::unaos::io` | The kernel's handles, owned, borrowed and raw, of files, pipes, sockets, the standard streams and a child's. `HandleExt::set_nonblocking`: a read or a write that would wait is `WouldBlock`, through this handle and not through its duplicates. `HandleExt::terminal_size`: the console's lines and columns, as far as the kernel knows them |
 | `std::os::unaos::process` | `CommandExt::handle` gives a child more handles than its three streams, under numbers of the parent's choice. It gets no others. `ChildExt::stop` asks a child and all that comes from it to stop, as Ctrl-C does; `kill` ends the child itself |
-| `std::os::unaos::ffi`, `std::os::unaos::fs` | `OsStrExt` and `OsStringExt`, as on Unix; `MetadataExt`: a file's volume, its number there, and whether it is the user's own |
+| `std::os::unaos::ffi`, `std::os::unaos::fs` | `OsStrExt` and `OsStringExt`, as on Unix; `MetadataExt`: a file's volume, its number there, and whether it is the user's own (`is_owned`). `volume_stat`: how much a volume holds, and how much of that is free |
+| `MetadataExt::is_owned` | A new file is its maker's, with three exceptions: in a folder of the system's it is the system's; a file that was there keeps its owner when it is opened with `create`; and a file renamed over another gets the other's owner. `None` on a volume without owners, such as FAT |
 | `fs`: files, folders, `read_dir`, `rename`, `rename_noreplace`, `try_clone`, `set_len`, `sync_all` | Supported. `sync_all` also answers `Ok` for a disk that has everything but cannot say that it is on the medium |
+| `fs::Dir` | A folder's handle, which stays with the folder when it is renamed. A path that leads out of the folder by `..` is an `InvalidInput` error; an absolute one begins at `/`. Folders are only read, so opening one for writing is an `IsADirectory` error |
+| `fs::remove_dir_all` | Goes from handle to handle, so a folder that someone puts in the place of another is not emptied for it. On a kernel without those calls (`SYS_FILE_OPEN_AT`, 140, to `SYS_RENAME_AT`, 144) it goes by whole paths |
 | `fs`: times of a file | Read and set, where the volume keeps them, as finely as it does; Unsupported if it does not. A time that the volume cannot express is an `InvalidInput` error: outside 1980 to 2107 on FAT, and the very first second of 1970 on UnaOS's own volume |
 | `fs`: `File::lock` and the others | Supported. They hinder only other locks. To make a shared lock exclusive, `lock` gives it back first; a `try_lock` that fails keeps it |
 | `fs`: links, making a file read-only | Unsupported |
@@ -70,7 +74,7 @@ What `std` does on a kernel that has all of its calls:
 | `net::hostname` | Supported |
 | `is_aarch64_feature_detected!` | What the kernel says. On one that does not, only what every program of the target may use |
 | Unwinding | Supported, by the `unwinding` crate. It finds the tables of the program or shared object it is linked into, and of no other |
-| Backtraces | Unsupported |
+| Backtraces | Supported, with names and lines from the program's own file and those of the objects it loaded, if they are not stripped and have the build ID of the code that runs (the linker's `--build-id`). A loader makes its objects known by the C function `dl_iterate_phdr`. Where there are no names, `RUST_BACKTRACE=full` shows addresses and `RUST_BACKTRACE=1` leaves the frames out |
 
 ## Building the target
 

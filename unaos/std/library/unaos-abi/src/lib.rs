@@ -111,6 +111,7 @@ pub const SYS_PIPE: u64 = 84;
 pub const SYS_STOP_HANDLE: u64 = 85;
 pub const SYS_STOP: u64 = 86;
 pub const SYS_CONSOLE_SIZE: u64 = 88;
+pub const SYS_CONSOLE_SET_SIZE: u64 = 146;
 pub const SYS_POLL: u64 = 89;
 pub const SYS_START_INFO: u64 = 117;
 
@@ -202,6 +203,16 @@ pub const SYS_FOLDER_SET: u64 = 116;
 pub const SYS_FILE_LOCK: u64 = 118;
 pub const SYS_FILE_SET_TIMES: u64 = 119;
 pub const SYS_FILE_FLAGS: u64 = 120;
+pub const SYS_FILE_OPEN_AT: u64 = 140;
+pub const SYS_STAT_AT: u64 = 141;
+pub const SYS_REMOVE_AT: u64 = 142;
+pub const SYS_FOLDER_MAKE_AT: u64 = 143;
+pub const SYS_RENAME_AT: u64 = 144;
+pub const SYS_VOLUME_STAT: u64 = 145;
+
+// What `SYS_REMOVE_AT` is to remove.
+pub const REMOVE_FILE: u64 = 0;
+pub const REMOVE_FOLDER: u64 = 1;
 
 // What `SYS_FILE_LOCK` is to do.
 pub const FILE_LOCK_SHARED: u64 = 1;
@@ -483,6 +494,45 @@ pub struct FileTimes {
     pub accessed_ns: u32,
 }
 
+/// What `SYS_RENAME_AT` reads.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RenameAt {
+    pub from_folder: u64,
+    pub from_ptr: u64,
+    pub from_len: u64,
+    pub to_folder: u64,
+    pub to_ptr: u64,
+    pub to_len: u64,
+    pub flags: u32,
+    pub reserved: u32,
+}
+/// `EEXIST` if anything has the new name.
+pub const RENAME_NEW: u32 = 1;
+
+/// What `SYS_VOLUME_STAT` writes.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct VolumeStat {
+    /// Bytes: all, those not in use, and those of them that the caller may use.
+    pub total: u64,
+    pub free: u64,
+    pub available: u64,
+    /// As in `FileStat`.
+    pub volume: u64,
+    pub files_total: u64,
+    pub files_free: u64,
+    /// The volume gives room to files in pieces of so many bytes.
+    pub block: u32,
+    /// The most bytes in one name.
+    pub name_max: u32,
+    pub flags: u32,
+    pub reserved: u32,
+}
+pub const VOLUME_READ_ONLY: u32 = 1;
+/// `files_total` and `files_free` are known.
+pub const VOLUME_HAS_FILES: u32 = 2;
+
 /// Every call of this crate with the names of its arguments in their order. `calls.rs` cannot pass
 /// another number of them, and `abi-check.sh` compares the table with the kernel's.
 pub const CALLS: &[(u64, &str, &[&str])] = &[
@@ -506,6 +556,7 @@ pub const CALLS: &[(u64, &str, &[&str])] = &[
     (SYS_STOP, "SYS_STOP", &["pid"]),
     (SYS_FILE_RENAME_NEW, "SYS_FILE_RENAME_NEW", &["old", "old_len", "new", "new_len"]),
     (SYS_CONSOLE_SIZE, "SYS_CONSOLE_SIZE", &["handle"]),
+    (SYS_CONSOLE_SET_SIZE, "SYS_CONSOLE_SET_SIZE", &["pid", "size"]),
     (SYS_POLL, "SYS_POLL", &["items", "count", "ns"]),
     (SYS_THREAD_PTR, "SYS_THREAD_PTR", &["op", "value"]),
     (SYS_THREAD_START, "SYS_THREAD_START", &["desc", "len"]),
@@ -537,6 +588,12 @@ pub const CALLS: &[(u64, &str, &[&str])] = &[
     (SYS_FILE_LOCK, "SYS_FILE_LOCK", &["handle", "op"]),
     (SYS_FILE_SET_TIMES, "SYS_FILE_SET_TIMES", &["handle", "times", "FILE_TIMES_LEN"]),
     (SYS_FILE_FLAGS, "SYS_FILE_FLAGS", &["handle", "mask", "value"]),
+    (SYS_FILE_OPEN_AT, "SYS_FILE_OPEN_AT", &["folder", "name", "len", "flags"]),
+    (SYS_STAT_AT, "SYS_STAT_AT", &["folder", "name", "len", "out"]),
+    (SYS_REMOVE_AT, "SYS_REMOVE_AT", &["folder", "name", "len", "what"]),
+    (SYS_FOLDER_MAKE_AT, "SYS_FOLDER_MAKE_AT", &["folder", "name", "len"]),
+    (SYS_RENAME_AT, "SYS_RENAME_AT", &["req", "size"]),
+    (SYS_VOLUME_STAT, "SYS_VOLUME_STAT", &["handle", "out", "size"]),
     (SYS_START_INFO, "SYS_START_INFO", &["which", "buf", "len"]),
     (SYS_NET_SOCKET, "SYS_NET_SOCKET", &["family", "kind"]),
     (SYS_NET_BIND, "SYS_NET_BIND", &["handle", "addr", "len"]),
