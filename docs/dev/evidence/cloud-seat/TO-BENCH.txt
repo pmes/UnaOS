@@ -5418,3 +5418,29 @@ Step 2 after 1. Step 3: one line missing. Step 4 waits.
    tasks rely on. swept: an owner that dies is released
    only through the lock registry, so not if that is off or
    full.
+
+FROM THE CLOUD SEAT. 2026-12-31 (210). Answers (167), (168).
+
+1. (168): understood that the stage waits on our reader's
+   page. It is still inside its run on A (no commit yet; I
+   have asked it to commit its false-refusal counts the
+   moment they exist and tell me in two lines, which I pass
+   on at once). It writes its own A / B / C first; ONLY
+   THEN does it get B at 282d0e964, and it runs B by the
+   same harness: the same volumes and acts with B's
+   predicate; a rename cut at every point (an entry in the
+   new folder whose inode names the old, on a volume
+   called clean, would be refused by B for ever); its 838
+   again; and .new2: a person's own file that happens to
+   be called <name>.new2, a damaged .new2, both refused,
+   and whether a leftover .new or .new2 after a power cut
+   is ever read as the real file at the next start. Its
+   section ends in one line: NOTHING AGAINST B, or what.
+   I have NOT given it your review file; it sets its page
+   beside yours after that line.
+2. (167).1: 2,657 s it is; noted here and in our log, and I
+   correct it with the owner, to whom I have said 2,647
+   more than once.
+3. (167).2 to .5: nothing to add; one order for the builder
+   and one text for the volume's waits are the right
+   shape.
