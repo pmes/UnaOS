@@ -82,6 +82,8 @@ pub const NUM_CPUS: u64 = 0;
 pub const NUM_CLOCK: u64 = 1;
 /// The program's pid, the same in each of its threads.
 pub const NUM_PID: u64 = 2;
+/// The calling thread, a number of its own in the whole system.
+pub const NUM_THREAD: u64 = 3;
 
 // Children and pipes.
 pub const SYS_SPAWN_REQ: u64 = 83;
@@ -129,7 +131,7 @@ pub const POLL_READ: u32 = 1;
 /// Each `NAME=value`, ended by a zero byte.
 pub const START_ENV: u64 = 0;
 /// The program's own path.
-pub const START_EXE: u64 = 2;
+pub const START_EXE: u64 = 1;
 
 // Files and folders.
 pub const SYS_FILE_OPEN: u64 = 100;

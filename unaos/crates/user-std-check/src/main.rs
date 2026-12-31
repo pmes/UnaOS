@@ -4,150 +4,79 @@
 //! Checks Rust's std on UnaOS from inside a Rust program: every line compares what std did with what std promises.
 //!
 //!   PASS   std kept its promise
-//!   LACKS  UnaOS cannot do it yet: the check is in `KNOWN` below, and std refused with exactly the error named there
+//!   LACKS  UnaOS cannot do it yet: the check is under a piece in `PIECES` that the kernel does not have, or in
+//!          `NEVER`, and std refused with exactly the error known for that
 //!   FAIL   anything else, any other "unsupported" too
 //!
 //! The run is good, and the exit code 0, only if nothing failed and exactly the known checks lacked. When the kernel
-//! learns something, its line in `KNOWN` has to go: until then the check says that it passed against the list.
+//! learns a piece, its `false` becomes `true`: until then the check says that it passed against the list.
 //!
 //!   std-check.ELF [the child program]          default /apps/std-child.ELF
 //!
-//! It writes only in files of its own name in the user's home folder and removes them.
-#![feature(unaos_ext)]
+//! It writes only in files and a folder of its own name in the current folder and removes them.
 
+use std::cell::Cell;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, ErrorKind, Read, Seek, SeekFrom, Write};
-use std::os::unaos::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, ExitCode, Stdio};
+use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
+use std::sync::{Arc, Barrier, Condvar, Mutex, OnceLock, RwLock, mpsc};
+use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-// The file and not the crate: cargo mixes a dependency's folder into what it builds, and the program's bytes would
-// depend on where the repo is.
-#[allow(dead_code, unused_attributes)]
-#[path = "../../una-abi/src/lib.rs"]
-#[rustfmt::skip]
-mod una_abi;
-
-/// The kernel this list is for answers SYS_WAIT_PID. Set to true with the kernel that does.
-const KERNEL_WAITS: bool = false;
-
-/// When a check is known to lack.
-#[derive(Clone, Copy, PartialEq)]
-enum When {
-    Always,
-    NoWait,
-    Wait,
-    /// This program's output is read by the program that started it.
-    Piped,
-    /// The home folder is on a volume other than UnaFS, such as FAT.
-    HomeNotUnafs,
-}
-
-const NEVER: &str = "operation not supported on this platform (Unsupported)";
-const NO_WAIT: &str = "this kernel does not have the call (os error 38) (Unsupported)";
-const NO_RENAME: &str = "not supported here (os error 95) (Unsupported)";
-
-/// What UnaOS is known to lack, and std's exact words for it. The first line that fits a check counts.
-const KNOWN: &[(&str, When, &str)] = &[
-    ("fs: create_new refuses a file that is there", When::HomeNotUnafs, NO_RENAME),
-    ("fs: rename, then remove", When::HomeNotUnafs, NO_RENAME),
-    ("fs: rename replaces a file that is there", When::HomeNotUnafs, NO_RENAME),
-    (
-        "fs: rename replaces a file that is there",
-        When::Always,
-        "it already exists (os error 17) (AlreadyExists)",
-    ),
-    (
-        "fs: a name with a line break",
-        When::Always,
-        "UnaOS file names cannot contain a line break (InvalidFilename)",
-    ),
-    ("fs: make and remove a folder", When::Always, NEVER),
-    ("fs: cut a file short", When::Always, NEVER),
-    ("fs: sync_all", When::Always, NEVER),
-    ("process: child's exit code", When::NoWait, NO_WAIT),
-    ("process: Command::output, stderr with stdout", When::NoWait, NO_WAIT),
-    ("process: kill, and how it ended", When::NoWait, NO_WAIT),
-    ("process: Command::output, stderr apart", When::NoWait, NO_WAIT),
-    (
-        "process: Command::output, stderr apart",
-        When::Wait,
-        "UnaOS cannot keep a child's stdout and stderr apart yet, so it cannot pipe one of them \
-         (std::os::unaos::process::CommandExt::stderr_to_stdout pipes both as one) (Unsupported)",
-    ),
-    (
-        "process: child inherits this program's output",
-        When::Piped,
-        "this program's output is read by the program that started it, and UnaOS cannot give a child the same output \
-         yet (Unsupported)",
-    ),
-    ("process: child inherits this program's output", When::NoWait, NO_WAIT),
-    (
-        "process: child inherits this program's input",
-        When::Always,
-        "UnaOS cannot share a program's input with a child yet: give the child Stdio::null() or Stdio::piped() as \
-         stdin (Unsupported)",
-    ),
-    ("stdout: bytes that are not text", When::Always, "the UnaOS console takes UTF-8 text only"),
-    ("thread: spawn and join", When::Always, NEVER),
-    ("net: listen", When::Always, NEVER),
+/// The kernel's pieces: its calls, whether the kernel this list is for has them, and the checks that need them.
+/// Without `SYS_THREAD_PTR` (90) no program of std starts at all.
+const PIECES: &[(&str, bool, &[&str])] = &[
+    ("82 how a child ended", false, &[CODE, KILL, EXIT, OUTPUT, LOUD, INHERIT, NULL, TO_FILE, WHERE]),
+    ("83 start a program", false, CHILDREN),
+    ("84 pipe", false, &[PIPE, NO_PROGRAM, INPUT, KILL, OUTPUT, LOUD, BYTES, RANDOM, WHERE]),
+    ("89 wait for several", false, &[OUTPUT, LOUD, WHERE]),
+    ("91 and 93 threads", false, THREADS),
+    ("92 wait on a word", false, &[WAIT]),
+    ("94 numbers", false, &[CPUS]),
+    ("95 to 97 memory", false, &[THREAD, TLS, DETACH, SYNC, CHANNEL, BIG]),
+    ("100 to 105, 108 files", false, FILES),
+    ("106 set the length", false, &[CUT]),
+    ("107 to the disk", false, &[TO_DISK]),
+    ("109 a second handle", false, &[CLONE, TO_FILE]),
+    ("110 list a folder", false, &[LIST, FOLDERS]),
+    ("111 and 112 folders", false, &[LIST, FOLDERS]),
+    ("113 rename", false, &[RENAME, REPLACE]),
+    ("114 remove", false, &[LIST, FOLDERS, RENAME, NEW]),
+    ("115 and 116 current folder", false, &[CHDIR]),
+    ("117 what a program was started with", false, &[EXE, WHERE]),
 ];
+
+/// Not in std for UnaOS at all.
+const NEVER: &[&str] = &[NET];
+
+const NO_CALL: &str = "this kernel does not have the call (os error 38) (Unsupported)";
+const NOT_HERE: &str = "operation not supported on this platform (Unsupported)";
+/// A list is refused memory as a whole, without the kernel's reason.
+const NO_ROOM: &str = "memory allocation failed because the memory allocator returned an error";
+/// What the child itself says when it cannot find out.
+const NOT_TOLD: &str = "the child was not told";
 
 /// The error this check is known to end with here, if it is.
 fn known(check: &str) -> Option<&'static str> {
-    KNOWN.iter().find(|(name, when, _)| *name == check && holds(*when)).map(|k| k.2)
-}
-
-fn holds(when: When) -> bool {
-    match when {
-        When::Always => true,
-        When::NoWait => !KERNEL_WAITS,
-        When::Wait => KERNEL_WAITS,
-        When::Piped => kernel::output_is_piped(),
-        When::HomeNotUnafs => {
-            std::env::current_dir().is_ok_and(|h| kernel::cannot_rename_in(&h.to_string_lossy()))
-        }
+    if NEVER.contains(&check) {
+        return Some(NOT_HERE);
+    }
+    let lacks = |n: &str| {
+        PIECES.iter().any(|(piece, has, checks)| {
+            !has && checks.contains(&check) && (n.is_empty() || piece.starts_with(n))
+        })
+    };
+    match check {
+        _ if !lacks("") => None,
+        BIG => Some(NO_ROOM),
+        WHERE if !["82", "83", "84", "89", "100"].iter().any(|n| lacks(n)) => Some(NOT_TOLD),
+        _ => Some(NO_CALL),
     }
 }
 
-/// Two questions to the kernel itself. What std says of them is what is being checked.
-mod kernel {
-    use super::una_abi::*;
-
-    fn call(n: u64, a: u64, b: u64, c: u64, d: u64) -> i64 {
-        let r;
-        // SAFETY: both callers pass memory that is theirs, and the registers are the ones the kernel does not keep.
-        unsafe {
-            core::arch::asm!("syscall", inlateout("rax") n => r, inlateout("rdi") a => _, inlateout("rsi") b => _,
-                inlateout("rdx") c => _, inlateout("r10") d => _, lateout("rcx") _, lateout("r11") _, lateout("r8") _,
-                lateout("r9") _, options(nostack))
-        };
-        r
-    }
-
-    /// A question about the pipe that carries this program's own output: only its reader may ask, and without a pipe
-    /// there is nothing to ask about.
-    pub fn output_is_piped() -> bool {
-        let mut me = [0u64; 2]; // pid, ticks
-        call(SYS_GETINFO, me.as_mut_ptr() as u64, 0, 0, 0);
-        call(SYS_PIPE_READ, me[0], 0, 0, 0) != EBADF
-    }
-
-    /// Rename a file that is not there. The kernel looks at the volume first.
-    pub fn cannot_rename_in(folder: &str) -> bool {
-        let (from, to) = (format!("{folder}/std-check.none"), format!("{folder}/std-check.none2"));
-        let mut q = Vec::new();
-        q.extend((from.len() as u16).to_le_bytes());
-        q.extend(PATH_W_RENAME.to_le_bytes());
-        q.extend([0; 12]);
-        q.extend(from.as_bytes());
-        q.extend(to.as_bytes());
-        call(SYS_PATH_WRITE, q.as_ptr() as u64, q.len() as u64, 0, 0) == ENOTSUP
-    }
-}
-
-/// An error in the words `KNOWN` is compared with.
+/// An error in the words that are compared.
 type Outcome = Result<(), String>;
 
 macro_rules! same {
@@ -178,52 +107,101 @@ fn not_started(program: &str, e: io::Error) -> String {
     format!("{program} did not start: {hint} ({e})")
 }
 
+const BIG: &str = "alloc: 100 MiB at once";
+const CPUS: &str = "thread: available_parallelism";
+const WAIT: &str = "sync: the kernel waits on a word";
+const THREAD: &str = "thread: spawn and join";
+const TLS: &str = "thread: each has its own thread_local, dropped at its end";
+const DETACH: &str = "thread: one that nobody joins";
+const SYNC: &str = "sync: Mutex, RwLock, Condvar, Barrier";
+const CHANNEL: &str = "sync: channel and park, with a timeout";
+const NEW: &str = "fs: create_new refuses a file that is there";
+const LIST: &str = "fs: read_dir";
+const RENAME: &str = "fs: rename, then remove";
+const REPLACE: &str = "fs: rename replaces a file that is there";
+const FOLDERS: &str = "fs: make and remove folders";
+const CUT: &str = "fs: cut a file short";
+const TO_DISK: &str = "fs: sync_all";
+const CLONE: &str = "fs: try_clone shares the position";
+const READ: &str = "fs: write, read_to_string";
+const SEEK: &str = "fs: seek, append, grow, metadata";
+const MISSING: &str = "fs: a missing file is NotFound";
+const CHDIR: &str = "env: set_current_dir";
+const EXE: &str = "env: current_exe";
+const PIPE: &str = "io: pipe";
+const NO_PROGRAM: &str = "process: a missing program is NotFound";
+const CODE: &str = "process: child's exit code";
+const INPUT: &str = "process: child's input and its end";
+const KILL: &str = "process: kill, and how it ended";
+const EXIT: &str = "process: exit from a second thread";
+const OUTPUT: &str = "process: Command::output, stderr apart";
+const LOUD: &str = "process: more output than two pipes hold";
+const INHERIT: &str = "process: child inherits all three";
+const NULL: &str = "process: child with no outputs";
+const TO_FILE: &str = "process: child's outputs in one file";
+const WHERE: &str = "process: child's variables, folder and program";
+const BYTES: &str = "process: bytes that are not text";
+const RANDOM: &str = "random: two programs get different hash seeds";
+const NET: &str = "net: listen";
+
+const THREADS: &[&str] = &[THREAD, TLS, DETACH, SYNC, CHANNEL, EXIT];
+const FILES: &[&str] = &[
+    READ, SEEK, NEW, LIST, RENAME, REPLACE, FOLDERS, CUT, TO_DISK, CLONE, MISSING, PIPE, INPUT, OUTPUT, LOUD, TO_FILE,
+    WHERE, BYTES, RANDOM, NO_PROGRAM,
+];
+const CHILDREN: &[&str] = &[
+    NO_PROGRAM, CODE, INPUT, KILL, EXIT, OUTPUT, LOUD, INHERIT, NULL, TO_FILE, WHERE, BYTES, RANDOM,
+];
+
 fn main() -> ExitCode {
     let child = std::env::args().nth(1).unwrap_or_else(|| "/apps/std-child.ELF".into());
     println!("std-check: Rust's std on {} {}", std::env::consts::OS, std::env::consts::ARCH);
     match std::env::current_dir() {
         Ok(home) => println!("std-check: in {}", home.display()),
-        Err(e) => println!("std-check: NO HOME FOLDER, so the fs checks will fail: {e}"),
-    }
-    if holds(When::HomeNotUnafs) {
-        println!(
-            "std-check: the home folder is not on UnaFS (FAT?): the kernel cannot rename there, so three checks lack"
-        );
-    }
-    if let Err(e) = fs::metadata(&child) {
-        println!("std-check: NO CHILD PROGRAM, so the process checks will fail: {child}: {e}");
+        Err(e) => println!("std-check: NO CURRENT FOLDER, so the fs checks will fail: {e}"),
     }
 
     let checks: &[(&str, &dyn Fn() -> Outcome)] = &[
         ("args: the program has a name", &args),
         ("alloc: grow, move, free", &alloc),
+        (BIG, &big),
         ("env: set, read, remove", &env),
         ("time: Instant runs with sleep", &instant),
-        ("fs: write, read_to_string", &read_back),
-        ("fs: seek, append, grow, metadata", &positions),
-        ("fs: create_new refuses a file that is there", &create_new),
-        ("fs: read_dir lists the file", &listing),
-        ("fs: rename, then remove", &rename_remove),
-        ("fs: a missing file is NotFound", &|| missing(&child)),
-        ("fs: rename replaces a file that is there", &rename_over),
-        ("fs: a name with a line break", &line_break),
-        ("fs: make and remove a folder", &folder),
-        ("fs: cut a file short", &cut),
-        ("fs: sync_all", &sync),
-        ("process: a missing program is NotFound", &|| no_program(&child)),
-        ("process: child's output, stderr with stdout", &|| child_output(&child)),
-        ("process: child's input and its end", &|| child_input(&child)),
-        ("process: child's exit code", &|| child_code(&child)),
-        ("process: Command::output, stderr with stdout", &|| child_all(&child)),
-        ("process: kill, and how it ended", &|| child_kill(&child)),
-        ("process: Command::output, stderr apart", &|| child_apart(&child)),
-        ("process: child inherits this program's output", &|| inherit_output(&child)),
-        ("process: child inherits this program's input", &|| inherit_input(&child)),
-        ("stdout: half a character is an error until it is whole", &|| half(&child)),
-        ("stdout: bytes that are not text", &|| bytes(&child)),
-        ("random: two programs get different hash seeds", &|| random(&child)),
-        ("thread: spawn and join", &thread),
-        ("net: listen", &net),
+        (CPUS, &cpus),
+        (WAIT, &word),
+        (THREAD, &spawn_join),
+        (TLS, &locals),
+        (DETACH, &detach),
+        (SYNC, &sync),
+        (CHANNEL, &channel),
+        (READ, &read_back),
+        (SEEK, &positions),
+        (NEW, &create_new),
+        (LIST, &listing),
+        (RENAME, &rename_remove),
+        (REPLACE, &rename_over),
+        (FOLDERS, &folder),
+        (CUT, &cut),
+        (TO_DISK, &to_disk),
+        (CLONE, &clone),
+        (MISSING, &|| missing(&child)),
+        (CHDIR, &chdir),
+        (EXE, &exe),
+        (PIPE, &pipe),
+        (NO_PROGRAM, &|| no_program(&child)),
+        (CODE, &|| code(&child)),
+        (INPUT, &|| input(&child)),
+        (KILL, &|| child_kill(&child)),
+        (EXIT, &|| exit(&child)),
+        (OUTPUT, &|| output(&child)),
+        (LOUD, &|| loud(&child)),
+        (INHERIT, &|| inherit(&child)),
+        (NULL, &|| null(&child)),
+        (TO_FILE, &|| to_file(&child)),
+        (WHERE, &|| surroundings(&child)),
+        (BYTES, &|| bytes(&child)),
+        (RANDOM, &|| random(&child)),
+        (NET, &net),
         ("time: SystemTime is after 2025", &system_time),
     ];
     let (mut passed, mut lacks, mut listed, mut failed, mut news) = (0, 0, 0, 0u8, 0u8);
@@ -248,9 +226,7 @@ fn main() -> ExitCode {
             (Ok(()), Some(_)) => {
                 passed += 1;
                 news += 1;
-                println!(
-                    "PASS  {name}: NEWS, this was known to lack: change KNOWN or KERNEL_WAITS"
-                );
+                println!("PASS  {name}: NEWS, this was known to lack: change PIECES");
             }
             (Err(why), Some(k)) if why == k => {
                 lacks += 1;
@@ -274,9 +250,10 @@ fn main() -> ExitCode {
 
 const FILE: &str = "std-check.tmp";
 const MOVED: &str = "std-check-2.tmp";
+const FOLDER: &str = "std-check.dir";
 const TEXT: &str = "first line\nzweite Zeile: äöü €\n";
 
-/// Removes this program's files however a check ends.
+/// Removes what this program made however a check ends.
 struct Clean;
 
 impl Drop for Clean {
@@ -284,6 +261,7 @@ impl Drop for Clean {
         for name in [FILE, MOVED] {
             let _ = fs::remove_file(name);
         }
+        let _ = fs::remove_dir_all(FOLDER);
     }
 }
 
@@ -300,9 +278,9 @@ fn alloc() -> Outcome {
         all.push((0..i * 7).collect());
     }
     all.retain(|v| v.len() % 2 == 0);
-    let mut big: Vec<u8> = vec![1; 3 << 20];
-    big.resize(5 << 20, 2);
-    same!(big.iter().map(|&b| b as u64).sum::<u64>(), (3u64 << 20) + (4 << 20));
+    let mut large: Vec<u8> = vec![1; 3 << 20];
+    large.resize(5 << 20, 2);
+    same!(large.iter().map(|&b| b as u64).sum::<u64>(), (3u64 << 20) + (4 << 20));
     for v in &all {
         same!(v.iter().enumerate().all(|(i, &x)| i as u32 == x), true);
     }
@@ -310,8 +288,19 @@ fn alloc() -> Outcome {
     Ok(())
 }
 
+/// Several times over: what is given back has to be there again.
+fn big() -> Outcome {
+    for round in 1..=20 {
+        let mut v: Vec<u8> = Vec::new();
+        v.try_reserve_exact(100 << 20).map_err(|e| e.to_string())?;
+        v.resize(100 << 20, round);
+        same!((v[0], v[(100 << 20) - 1]), (round, round));
+    }
+    Ok(())
+}
+
 fn env() -> Outcome {
-    // SAFETY: this program has one thread.
+    // SAFETY: no other thread runs yet.
     unsafe { std::env::set_var("STD_CHECK", "a value") };
     same!(std::env::var("STD_CHECK"), Ok("a value".to_string()));
     // SAFETY: as above.
@@ -322,10 +311,144 @@ fn env() -> Outcome {
 
 fn instant() -> Outcome {
     let start = Instant::now();
-    std::thread::sleep(Duration::from_millis(30));
-    let took = start.elapsed();
-    // Not less than asked, give or take the clock's one-millisecond step.
-    same!(took >= Duration::from_millis(29), true);
+    thread::sleep(Duration::from_millis(30));
+    same!(start.elapsed() >= Duration::from_millis(30), true);
+    Ok(())
+}
+
+fn cpus() -> Outcome {
+    thread::available_parallelism().map(drop).map_err(said)
+}
+
+/// Asked of the kernel itself: without the call std waits by sleeping, which no other check can tell.
+fn word() -> Outcome {
+    let word = 1u32;
+    let r: i64;
+    // SAFETY: the word is ours, and the registers are the ones the kernel does not keep.
+    unsafe {
+        core::arch::asm!("syscall", inlateout("rax") 92u64 => r, inlateout("rdi") &raw const word => _,
+            inlateout("rsi") 2u64 => _, inlateout("rdx") 0u64 => _, lateout("rcx") _, lateout("r8") _,
+            lateout("r9") _, lateout("r10") _, lateout("r11") _, options(nostack))
+    };
+    let e = io::Error::from_raw_os_error(-r as i32);
+    if e.kind() == ErrorKind::WouldBlock { Ok(()) } else { Err(said(e)) }
+}
+
+fn start<T: Send + 'static>(
+    f: impl FnOnce() -> T + Send + 'static,
+) -> Result<thread::JoinHandle<T>, String> {
+    thread::Builder::new().spawn(f).map_err(said)
+}
+
+fn spawn_join() -> Outcome {
+    // One after another, so that what a thread leaves behind would run out.
+    for i in 0..300 {
+        same!(start(move || i * 2)?.join().ok(), Some(i * 2));
+    }
+    // And many at a time.
+    let mut all = Vec::new();
+    for i in 0..32u64 {
+        all.push(start(move || (0..10_000).map(|n| n * i).collect::<Vec<u64>>())?);
+    }
+    for (i, t) in all.into_iter().enumerate() {
+        let sum = t.join().map_err(|_| "a thread panicked")?.iter().sum::<u64>();
+        same!(sum, 49_995_000 * i as u64);
+    }
+    Ok(())
+}
+
+#[repr(align(64))]
+struct Aligned(Cell<u32>);
+
+struct Counted;
+
+static DROPPED: AtomicU32 = AtomicU32::new(0);
+
+impl Drop for Counted {
+    fn drop(&mut self) {
+        DROPPED.fetch_add(1, SeqCst);
+    }
+}
+
+thread_local! {
+    static NUMBER: Aligned = const { Aligned(Cell::new(7)) };
+    static NAME: String = "made when first asked".to_string();
+    static COUNTED: Counted = const { Counted };
+}
+
+fn locals() -> Outcome {
+    let look = || {
+        let at = NUMBER.with(|n| (&raw const *n).addr() % 64);
+        COUNTED.with(|_| ());
+        (at, NUMBER.with(|n| n.0.replace(8)), NAME.with(|n| n.len()))
+    };
+    DROPPED.store(0, SeqCst);
+    let first = (start(look)?.join().ok(), start(look)?.join().ok());
+    same!(first, (Some((0, 7, 21)), Some((0, 7, 21))));
+    same!(DROPPED.load(SeqCst), 2);
+    same!(look(), (0, 7, 21));
+    same!(look(), (0, 8, 21));
+    Ok(())
+}
+
+fn detach() -> Outcome {
+    let (tx, rx) = mpsc::channel();
+    for i in 0..100u32 {
+        let tx = tx.clone();
+        drop(start(move || tx.send(i).unwrap())?);
+    }
+    drop(tx);
+    same!(rx.iter().sum::<u32>(), 4950);
+    Ok(())
+}
+
+fn sync() -> Outcome {
+    let count = Arc::new((Mutex::new(0u32), Condvar::new(), RwLock::new(0u32), Barrier::new(8)));
+    let once = Arc::new(OnceLock::new());
+    let mut all = Vec::new();
+    for i in 0..8 {
+        let (count, once) = (Arc::clone(&count), Arc::clone(&once));
+        all.push(start(move || {
+            count.3.wait();
+            for _ in 0..2000 {
+                *count.0.lock().unwrap() += 1;
+                *count.2.write().unwrap() += 1;
+                drop(count.2.read().unwrap());
+            }
+            count.1.notify_all();
+            *once.get_or_init(|| i)
+        })?);
+    }
+    let (n, late) = count
+        .1
+        .wait_timeout_while(count.0.lock().unwrap(), Duration::from_secs(20), |n| *n < 16_000)
+        .unwrap();
+    same!((*n, late.timed_out()), (16_000, false));
+    drop(n);
+    let winners: Vec<_> = all.into_iter().map(|t| t.join().ok()).collect();
+    same!(winners.iter().all(|w| *w == once.get().copied()), true);
+    same!(*count.2.read().unwrap(), 16_000);
+    // Nobody wakes this one.
+    let began = Instant::now();
+    let n = count.0.lock().unwrap();
+    let late = count.1.wait_timeout_while(n, Duration::from_millis(30), |_| true).unwrap().1;
+    same!((late.timed_out(), began.elapsed() >= Duration::from_millis(30)), (true, true));
+    Ok(())
+}
+
+fn channel() -> Outcome {
+    let (tx, rx) = mpsc::sync_channel(4);
+    let t = start(move || {
+        thread::park();
+        (0..1000u32).try_for_each(|i| tx.send(i)).is_ok()
+    })?;
+    same!(
+        rx.recv_timeout(Duration::from_millis(20)).map_err(|e| e.to_string()),
+        Err("timed out waiting on channel".to_string())
+    );
+    t.thread().unpark();
+    same!(rx.iter().sum::<u32>(), 499_500);
+    same!(t.join().ok(), Some(true));
     Ok(())
 }
 
@@ -356,10 +479,20 @@ fn positions() -> Outcome {
     same!(fs::read(FILE).map_err(said)?, b"0123XY6789\0\0!");
     let mut a = OpenOptions::new().append(true).open(FILE).map_err(said)?;
     a.write_all(b"end").map_err(said)?;
-    same!(fs::metadata(FILE).map_err(said)?.len(), 16);
-    f.set_len(0).map_err(said)?;
     let m = f.metadata().map_err(said)?;
-    same!((m.len(), m.is_file(), m.is_dir()), (0, true, false));
+    same!((m.len(), m.is_file(), m.is_dir()), (16, true, false));
+    same!(fs::metadata(".").map_err(said)?.is_dir(), true);
+    Ok(())
+}
+
+fn create_new() -> Outcome {
+    let _clean = Clean;
+    fs::write(FILE, TEXT).map_err(said)?;
+    same!(File::create_new(FILE).map(drop).map_err(|e| e.kind()), Err(ErrorKind::AlreadyExists));
+    same!(fs::read_to_string(FILE).map_err(said)?, TEXT);
+    fs::remove_file(FILE).map_err(said)?;
+    File::create_new(FILE).map(drop).map_err(said)?;
+    same!(fs::metadata(FILE).map_err(said)?.len(), 0);
     Ok(())
 }
 
@@ -376,17 +509,18 @@ fn listing() -> Outcome {
         }
     }
     same!(found, 1);
-    Ok(())
-}
-
-fn create_new() -> Outcome {
-    let _clean = Clean;
-    fs::write(FILE, TEXT).map_err(said)?;
-    same!(File::create_new(FILE).map(drop).map_err(|e| e.kind()), Err(ErrorKind::AlreadyExists));
-    same!(fs::read_to_string(FILE).map_err(said)?, TEXT);
-    fs::remove_file(FILE).map_err(said)?;
-    File::create_new(FILE).map(drop).map_err(said)?;
-    same!(fs::metadata(FILE).map_err(said)?.len(), 0);
+    // More names than one call of the kernel gives.
+    fs::create_dir(FOLDER).map_err(said)?;
+    let names: Vec<String> = (0..300).map(|i| format!("a name of some length {i:03}")).collect();
+    for n in &names {
+        fs::write(Path::new(FOLDER).join(n), "").map_err(said)?;
+    }
+    let mut got: Vec<String> = Vec::new();
+    for entry in fs::read_dir(FOLDER).map_err(said)? {
+        got.push(entry.map_err(said)?.file_name().to_string_lossy().into_owned());
+    }
+    got.sort();
+    same!(got == names, true);
     Ok(())
 }
 
@@ -413,114 +547,144 @@ fn rename_over() -> Outcome {
     let _clean = Clean;
     fs::write(FILE, TEXT).map_err(said)?;
     fs::write(MOVED, "old").map_err(said)?;
-    match fs::rename(FILE, MOVED) {
-        Err(e) if e.kind() == ErrorKind::AlreadyExists => {
-            same!(fs::read_to_string(FILE).map_err(said)?, TEXT);
-            same!(fs::read_to_string(MOVED).map_err(said)?, "old");
-            return Err(said(e)); // refused, and both files are as they were
-        }
-        r => r.map_err(said)?,
-    }
+    let mut open = File::open(MOVED).map_err(said)?;
+    fs::rename(FILE, MOVED).map_err(said)?;
+    same!(fs::exists(FILE).map_err(said)?, false);
     same!(fs::read_to_string(MOVED).map_err(said)?, TEXT);
-    Ok(())
-}
-
-fn line_break() -> Outcome {
-    const NAME: &str = "std-check\n.tmp";
-    fs::write(NAME, TEXT).map_err(said)?;
-    let listed =
-        fs::read_dir(".").map_err(said)?.flatten().filter(|e| e.file_name() == NAME).count();
-    fs::remove_file(NAME).map_err(said)?;
-    same!(listed, 1);
+    // An open file is the file, not its name.
+    let mut old = String::new();
+    open.read_to_string(&mut old).map_err(said)?;
+    same!(old, "old");
     Ok(())
 }
 
 fn folder() -> Outcome {
-    fs::create_dir("std-check.dir").map_err(said)?;
-    same!(fs::metadata("std-check.dir").map_err(said)?.is_dir(), true);
-    fs::remove_dir("std-check.dir").map_err(said)
+    let _clean = Clean;
+    let inner = Path::new(FOLDER).join("a/b");
+    fs::create_dir_all(&inner).map_err(said)?;
+    same!(fs::metadata(&inner).map_err(said)?.is_dir(), true);
+    same!(fs::create_dir(FOLDER).map_err(|e| e.kind()), Err(ErrorKind::AlreadyExists));
+    fs::write(inner.join("c\nd"), TEXT).map_err(said)?;
+    same!(fs::remove_dir(&inner).map_err(|e| e.kind()), Err(ErrorKind::DirectoryNotEmpty));
+    let names: Vec<_> = fs::read_dir(&inner).map_err(said)?.flatten().map(|e| e.file_name()).collect();
+    same!(names, ["c\nd"]);
+    fs::remove_dir_all(FOLDER).map_err(said)?;
+    same!(fs::exists(FOLDER).map_err(said)?, false);
+    Ok(())
 }
 
 fn cut() -> Outcome {
     let _clean = Clean;
     fs::write(FILE, "0123456789").map_err(said)?;
     let f = OpenOptions::new().write(true).open(FILE).map_err(said)?;
-    let r = f.set_len(4);
-    same!(fs::read(FILE).map_err(said)?, if r.is_ok() { "0123" } else { "0123456789" }.as_bytes());
-    r.map_err(said)
+    f.set_len(4).map_err(said)?;
+    f.set_len(6).map_err(said)?;
+    same!(fs::read(FILE).map_err(said)?, b"0123\0\0");
+    Ok(())
 }
 
-fn sync() -> Outcome {
+fn to_disk() -> Outcome {
     let _clean = Clean;
     let mut f = File::create(FILE).map_err(said)?;
     f.write_all(TEXT.as_bytes()).map_err(said)?;
     f.sync_all().map_err(said)
 }
 
-/// The child with `words`, no input, and both its outputs in one pipe.
-fn child(program: &str, words: &[&str]) -> Command {
+fn clone() -> Outcome {
+    let _clean = Clean;
+    fs::write(FILE, "0123456789").map_err(said)?;
+    let mut a = File::open(FILE).map_err(said)?;
+    let mut b = a.try_clone().map_err(said)?;
+    let mut four = [0; 4];
+    a.read_exact(&mut four).map_err(said)?;
+    drop(a);
+    b.read_exact(&mut four).map_err(said)?;
+    same!(four, *b"4567");
+    Ok(())
+}
+
+fn chdir() -> Outcome {
+    let before = std::env::current_dir().map_err(said)?;
+    std::env::set_current_dir("/apps/../apps").map_err(said)?;
+    same!(std::env::current_dir().map_err(said)?, Path::new("/apps"));
+    std::env::set_current_dir(before).map_err(said)
+}
+
+fn exe() -> Outcome {
+    let exe = std::env::current_exe().map_err(said)?;
+    same!(exe.is_absolute() && fs::metadata(&exe).map_err(said)?.is_file(), true);
+    Ok(())
+}
+
+fn pipe() -> Outcome {
+    let (mut r, mut w) = io::pipe().map_err(said)?;
+    let w2 = w.try_clone();
+    w.write_all(TEXT.as_bytes()).map_err(said)?;
+    drop((w, w2));
+    same!(io::read_to_string(&mut r).map_err(said)?, TEXT);
+    let (r, mut w) = io::pipe().map_err(said)?;
+    drop(r);
+    same!(w.write_all(b"x").map_err(|e| e.kind()), Err(ErrorKind::BrokenPipe));
+    Ok(())
+}
+
+/// The child with `words`, no input, and a pipe for its stdout.
+fn one_pipe(program: &str, words: &[&str]) -> Command {
     let mut c = Command::new(program);
-    c.args(words).stdin(Stdio::null()).stdout(Stdio::piped()).stderr_to_stdout();
+    c.args(words).stdin(Stdio::null()).stdout(Stdio::piped());
     c
 }
 
-/// What a child with `words` writes.
-fn read_child(program: &str, words: &[&str]) -> Result<String, String> {
-    let mut c = child(program, words).spawn().map_err(|e| not_started(program, e))?;
-    let mut out = String::new();
-    c.stdout.take().ok_or("no pipe".to_string())?.read_to_string(&mut out).map_err(said)?;
+/// What a child with `words` writes on stdout.
+fn read_child(program: &str, words: &[&str]) -> Result<Vec<u8>, String> {
+    let mut c = one_pipe(program, words).spawn().map_err(|e| not_started(program, e))?;
+    let mut out = Vec::new();
+    c.stdout.take().ok_or("no pipe")?.read_to_end(&mut out).map_err(said)?;
     Ok(out)
 }
 
 /// The same command with a program that is there first, so that "not found" can mean only that.
 fn no_program(there: &str) -> Outcome {
-    read_child(there, &["0"])?;
-    let r = child("/apps/no-such-program", &["0"]).spawn().map(drop).map_err(|e| e.kind());
+    read_child(there, &["0", "random"])?;
+    let r = one_pipe("/apps/no-such-program", &["0"]).spawn().map(drop).map_err(|e| e.kind());
     same!(r, Err(ErrorKind::NotFound));
     Ok(())
 }
 
-const WORDS: [&str; 2] = ["7", "two words"];
-const CHILD_OUT: &str = "child: 2 words: [\"7\", \"two words\"]\n";
+const WORDS: [&str; 3] = ["7", "two words", ""];
+const CHILD_OUT: &str = "child: 3 words: [\"7\", \"two words\", \"\"]\n";
 const CHILD_ERR: &str = "child: this line is on stderr\n";
 
-fn child_output(program: &str) -> Outcome {
-    same!(read_child(program, &WORDS)?, format!("{CHILD_OUT}{CHILD_ERR}"));
-    Ok(())
+/// The child with `words`, no input, and no outputs.
+fn quiet(program: &str, words: &[&str]) -> Command {
+    let mut c = Command::new(program);
+    c.args(words).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    c
 }
 
-fn child_input(program: &str) -> Outcome {
-    let mut c = child(program, &["0", "repeat"]);
-    let mut c = c.stdin(Stdio::piped()).spawn().map_err(|e| not_started(program, e))?;
-    // The pipe closes at the end of this line, which is how the child learns its input is over.
-    let mut input = c.stdin.take().ok_or("no input pipe".to_string())?;
-    input.write_all("eins zwei €\n".as_bytes()).map_err(said)?;
-    drop(input);
-    let mut out = String::new();
-    c.stdout.take().ok_or("no output pipe".to_string())?.read_to_string(&mut out).map_err(said)?;
-    same!(out, "child: input: \"eins zwei €\\n\"\n");
-    Ok(())
-}
-
-fn child_code(program: &str) -> Outcome {
+fn code(program: &str) -> Outcome {
     for want in [7, 0] {
-        let mut c = child(program, &[&want.to_string()]);
-        let mut c = c.spawn().map_err(|e| not_started(program, e))?;
-        let status = c.wait().map_err(said)?;
+        let status = quiet(program, &[&want.to_string()]).status();
+        let status = status.map_err(|e| not_started(program, e))?;
         same!((status.success(), status.code()), (want == 0, Some(want)));
     }
     Ok(())
 }
 
-fn child_all(program: &str) -> Outcome {
-    let all = child(program, &WORDS).output().map_err(|e| not_started(program, e))?;
-    same!(String::from_utf8_lossy(&all.stdout), format!("{CHILD_OUT}{CHILD_ERR}"));
-    same!((all.status.code(), all.stderr.len()), (Some(7), 0));
+fn input(program: &str) -> Outcome {
+    let mut c = one_pipe(program, &["0", "repeat"]);
+    let mut c = c.stdin(Stdio::piped()).spawn().map_err(|e| not_started(program, e))?;
+    let mut input = c.stdin.take().ok_or("no input pipe")?;
+    input.write_all("eins\u{4}zwei €\n".as_bytes()).map_err(said)?;
+    // Closing the pipe is how the child learns that its input is over.
+    drop(input);
+    let out = io::read_to_string(c.stdout.take().ok_or("no output pipe")?).map_err(said)?;
+    same!(out, "child: input: \"eins\\u{4}zwei €\\n\"\n");
     Ok(())
 }
 
 fn child_kill(program: &str) -> Outcome {
-    let mut c = child(program, &["0", "repeat"]);
+    let mut c = one_pipe(program, &["0", "repeat"]);
     let mut c = c.stdin(Stdio::piped()).spawn().map_err(|e| not_started(program, e))?;
     let running = c.try_wait();
     c.kill().map_err(said)?;
@@ -530,7 +694,14 @@ fn child_kill(program: &str) -> Outcome {
     Ok(())
 }
 
-fn child_apart(program: &str) -> Outcome {
+fn exit(program: &str) -> Outcome {
+    let began = Instant::now();
+    let status = quiet(program, &["7", "exit"]).status().map_err(|e| not_started(program, e))?;
+    same!((status.code(), began.elapsed() < Duration::from_secs(10)), (Some(7), true));
+    Ok(())
+}
+
+fn output(program: &str) -> Outcome {
     let all = Command::new(program).args(WORDS).output().map_err(|e| not_started(program, e))?;
     same!(String::from_utf8_lossy(&all.stdout), CHILD_OUT);
     same!(String::from_utf8_lossy(&all.stderr), CHILD_ERR);
@@ -538,51 +709,63 @@ fn child_apart(program: &str) -> Outcome {
     Ok(())
 }
 
-/// Whether the line arrives where this program's own lines go is for the reader to see.
-fn inherit_output(program: &str) -> Outcome {
-    let mut c = Command::new(program);
-    let mut c = c.args(WORDS).stdin(Stdio::null()).spawn().map_err(|e| not_started(program, e))?;
-    same!(c.wait().map_err(said)?.code(), Some(7));
+fn loud(program: &str) -> Outcome {
+    let all = Command::new(program).args(["0", "loud"]).output();
+    let all = all.map_err(|e| not_started(program, e))?;
+    same!((all.stdout.len(), all.stderr.len()), (64 * 4096, 64 * 4096));
+    same!(all.stdout.iter().all(|&b| b == b'o') && all.stderr.iter().all(|&b| b == b'e'), true);
     Ok(())
 }
 
-/// std's default, with nothing said about stdin.
-fn inherit_input(program: &str) -> Outcome {
+/// Whether the lines arrive where this program's own lines go is for the reader to see.
+fn inherit(program: &str) -> Outcome {
     let status = Command::new(program).args(WORDS).status().map_err(|e| not_started(program, e))?;
     same!(status.code(), Some(7));
     Ok(())
 }
 
-fn half(program: &str) -> Outcome {
-    same!(
-        read_child(program, &["0", "half"])?,
-        "é\nchild: half refused: true, whole written: true\n"
+fn null(program: &str) -> Outcome {
+    let status = quiet(program, &["3", "loud"]).status().map_err(|e| not_started(program, e))?;
+    same!(status.code(), Some(3));
+    Ok(())
+}
+
+fn to_file(program: &str) -> Outcome {
+    let _clean = Clean;
+    let mut f = File::create(FILE).map_err(said)?;
+    f.write_all(b"before\n").map_err(said)?;
+    let mut c = quiet(program, &WORDS);
+    c.stdout(f.try_clone().map_err(said)?).stderr(f);
+    let status = c.status().map_err(|e| not_started(program, e))?;
+    same!(status.code(), Some(7));
+    same!(fs::read_to_string(FILE).map_err(said)?, format!("before\n{CHILD_OUT}{CHILD_ERR}"));
+    Ok(())
+}
+
+fn surroundings(program: &str) -> Outcome {
+    let mut c = Command::new(program);
+    c.args(["0", "where"]).env("STD_CHECK", "a=b c").env_remove("STD_CHECK_2").current_dir("/apps");
+    let all = c.output().map_err(|e| not_started(program, e))?;
+    let out = String::from_utf8_lossy(&all.stdout).into_owned();
+    if out.contains("var: Err(NotPresent)") && out.contains("program: Err(Unsupported)") {
+        return Err(NOT_TOLD.into());
+    }
+    let want = format!(
+        "var: Ok(\"a=b c\")\nother: Err(NotPresent)\nfolder: Ok(\"/apps\")\nprogram: Ok({program:?})\n"
     );
+    same!(out, want);
     Ok(())
 }
 
 fn bytes(program: &str) -> Outcome {
-    let mut c = child(program, &["0", "bytes"]).spawn().map_err(|e| not_started(program, e))?;
-    let mut out = Vec::new();
-    c.stdout.take().ok_or("no pipe".to_string())?.read_to_end(&mut out).map_err(said)?;
-    let text = String::from_utf8_lossy(&out);
-    if let Some(why) = text.strip_prefix("<child: refused: ") {
-        return Err(why.trim_end().to_string());
-    }
-    same!(out, b"<\xff>");
+    same!(read_child(program, &["0", "bytes"])?, b"<\xff\x04>\n");
     Ok(())
 }
 
 fn random(program: &str) -> Outcome {
     let (a, b) = (read_child(program, &["0", "random"])?, read_child(program, &["0", "random"])?);
-    same!(a.trim_end().parse::<u64>().is_ok(), true);
+    same!(a.len() > 5, true);
     same!(a == b, false);
-    Ok(())
-}
-
-fn thread() -> Outcome {
-    let t = std::thread::Builder::new().spawn(|| 5).map_err(said)?;
-    same!(t.join().ok(), Some(5));
     Ok(())
 }
 

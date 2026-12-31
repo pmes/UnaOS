@@ -242,8 +242,8 @@ pub unsafe fn read(handle: u64, buf: *mut u8, len: usize, offset: u64) -> i64 {
     unsafe { call(SYS_FILE_READ, handle, buf as u64, len as u64, offset) }
 }
 
-/// Write, as `read` reads. Any bytes, to the console too. How many bytes, at least one. A handle opened with `OPEN_APPEND` writes
-/// at the end whatever the offset is.
+/// Write, as `read` reads. Any bytes, to the console too. How many bytes, at least one. A handle
+/// opened with `OPEN_APPEND` writes at the end whatever the offset is.
 pub fn write(handle: u64, buf: &[u8], offset: u64) -> i64 {
     // SAFETY: `buf` is readable for its length.
     unsafe { call(SYS_FILE_WRITE, handle, buf.as_ptr() as u64, buf.len() as u64, offset) }

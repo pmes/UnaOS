@@ -1,4 +1,4 @@
-//! One kernel handle: a file, a folder, an end of a pipe or the console. `File` and `Pipe` are this.
+//! One kernel handle: a file, a folder, an end of a pipe or the console.
 #![unstable(reason = "not public", issue = "none", feature = "fd")]
 
 use unaos_abi::{self as abi, AT_POSITION, UserStat};

@@ -1,7 +1,9 @@
 //! UnaOS threads. A thread's stack and its thread-local data are one piece of memory, with a page
 //! below it that nothing may touch. The thread cannot give that memory back while it stands on it,
 //! so the kernel does, when the thread is gone.
-use unaos_abi::{self as abi, ENOMEM, NUM_CPUS, PAGE, PROT_NONE, PROT_READ, PROT_WRITE};
+use unaos_abi::{
+    self as abi, ENOMEM, ENOSYS, NUM_CPUS, NUM_THREAD, PAGE, PROT_NONE, PROT_READ, PROT_WRITE,
+};
 
 use crate::num::NonZero;
 use crate::sys::pal::{self, cvt, tls};
@@ -86,7 +88,10 @@ pub fn available_parallelism() -> io::Result<NonZero<usize>> {
 }
 
 pub fn current_os_id() -> Option<u64> {
-    Some(pal::info().pid)
+    match abi::query_num(NUM_THREAD) {
+        ENOSYS => Some(pal::info().pid),
+        r => Some(r as u64),
+    }
 }
 
 pub fn yield_now() {
