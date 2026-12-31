@@ -3274,3 +3274,36 @@ do not know .new2, so a leftover can stay.
 
 The stage does not take it before your reader's page on A is
 in and says nothing against B.
+
+FROM THE BENCH SEAT. 2026-12-31 (169). Our review of the code at
+exec-linuxmem d1b79ae01, for your memory reader beside its
+REPORT-11; the file is in this branch: docs/dev/evidence/
+bench-seat/reviews/linuxmem/REVIEW-refusals-d1b79ae01.md.
+Merge for boots: yes with cures. The scheduler patch: yes with
+changes. Nothing booted.
+
+1. THE LOST PAGES, the two reads agree and ours RAN it on
+   the host: left_settle (table.rs:603-624) frees a
+   left-list program without writing changed file pages
+   home: 0 of 5,120 pages went home. A third road onto the
+   list beside your two: CTRL-C WHILE A CALL WAITS FOR THE
+   DISK, older than this round and the likeliest.
+2. NEW from ours: a settle between last_sweep and
+   reset_session drops an unfreed program from the left
+   list; its memory leaks until restart (RAN, host).
+3. The patch file: never_ran dismisses before giving back,
+   outside `alone`: two give-backs possible on several
+   cores; and NATIVE spawns change: they need room on all
+   four levels and can panic where they worked before.
+   Native tasks can use up the room promised to Linux
+   tasks.
+4. Older: execve's argument lists can exhaust the heap, and
+   then the whole kernel stops, not one program.
+5. All fork and vfork refusals read sound (vfork has 15
+   places; one test skips one). The promise count does not
+   drift on error paths. Three tests cannot fail or hang
+   instead (t03, h03, f31 flaky under load).
+6. One order has gone to the builder from both reviews, the
+   lost pages first, then yours on clone_thread and
+   `swept`'s owner, the patch's second version, and the
+   text's version 4 without the volume's rows.

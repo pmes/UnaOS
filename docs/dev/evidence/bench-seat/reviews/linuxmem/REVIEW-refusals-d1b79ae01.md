@@ -79,7 +79,7 @@ a. *New in this range.*
    4. The flight recorder's worker calls `removable::service` -> `settle_left` (`fs/removable.rs:196`). P is not in the table, so it is freed.
    5. `write_home` finds `freed` and stops, with the comment "its run wrote them, and said what was lost" (`:907-909`). Nobody did either.
 
-   RAN (z01): of 5120 changed pages, 0 went home, and the serial log was empty. The same run without step 4 brought all 5120 home.
+   RAN (z01): of 5120 changed pages, 0 went home, and the serial log was empty (the host does not record notices to the person; READ: no `tell` is called for them). The same run without step 4 brought all 5120 home.
    Reach: it needs a Log Out during a run's end AND a busy disk within the same 2 s. Narrow, but this machine's disks do answer busy.
    Before the range that memory was leaked rather than freed, so `write_home` could still try again: for data this is a step back.
 
@@ -140,7 +140,9 @@ the heap and walks all programs under the table's lock with interrupts off, at e
 
 ## 4. try-spawn.patch
 
-RAN: it applies to this tip (one hunk one line off).
+RAN: it applies to this tip (one hunk one line off). The full host suite with it applied: 160 passed, 7 failed: the six known, and f31. h07 is green.
+f31 measures time (its limit is about 2.5 ms). Run alone it failed 3 of 3 with the patch, then 1 of 4 without it, then passed 2 of 2 with it; other work was
+running on the machine (load 11-12). I read that as the machine's load, not the patch. `sched.rs` itself does not run on the host.
 
 **Is None returned with everything undone?** Yes (READ). The task's place, the stack and the queue room are asked for before the guard page is armed. If the last
 push is refused, the task is dropped and its `Drop` (`sched.rs:7838`) maps the guard page back. A task number and a `prof` name remain, as the patch says.
@@ -189,7 +191,8 @@ program.** The heap is 256 MiB. The 32 MiB floor (`L/vm.rs:47`) is asked for in 
 
 ## 6. The host tests
 
-RAN, full suite at the tip: 160 passed, 6 failed: a03, a04, a05, a07, a11, b04. These are the six known ones; no others.
+RAN, full suite at the tip: 160 passed, 6 failed: a03, a04, a05, a07, a11, b04. These are the six known ones; no others in that run. f31, a timing
+test, went red once in four later runs of the unchanged tip under load (section 4).
 
 RAN, `ldso_core`: 23 passed in three test programs. `the_real_rustc_and_cargo_work_under_the_loader` failed: its fixture script does not link on this host
 (`ld.lld: duplicate symbol: __modf_sse41`). cargo stopped there, so whatever would have come after it did not run. I did not run it at the base commit; the
