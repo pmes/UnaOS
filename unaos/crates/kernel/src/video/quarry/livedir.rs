@@ -295,9 +295,22 @@ fn relist_cached(m: &mut Model) -> usize {
     m.list.len()
 }
 
-/// The service pass (rides `live::service`): one atomic compare when nothing changed.
+/// The service pass (rides `live::service`): one atomic compare when nothing changed. It draws the screen, so it never waits for a
+/// disk: a reader task ([`Reader`]) is asked, the window shows what it showed, and a later pass takes the answer in (SR10885, review H1).
 pub fn service() {
-    let _ = nav_now(); // NAVREAD (B834): a navigation the router deferred reads off MODEL here, before the live compare
+    #[cfg(feature = "witness")]
+    let _t = busywit::Pass::new();
+    let task = crate::arch::sched::current_id().is_some(); // no scheduler (one processor): nobody to ask, the pass reads by itself
+    nav_pass(task);
+    if super::columns::painting() {
+        return;
+    }
+    if let Some(r) = LISTER.take() {
+        if is_open() && !toolbar::search_active() {
+            let _ = relist_land(r, false);
+        }
+        return;
+    }
     let ng = volume_gen();
     let seen = SEEN.load(Ordering::Acquire);
     if ng == seen || !is_open() {
@@ -313,27 +326,195 @@ pub fn service() {
     if toolbar::search_active() {
         return; // the list shows search hits; relisting would end the search
     }
-    relist_now(ng, now);
+    if !task {
+        relist_now(ng, now);
+        return;
+    }
+    if LISTER.going() || LIST_REST.on() {
+        return;
+    }
+    LAST_MS.store(now, Ordering::Relaxed);
+    if let Some(plan) = relist_plan(ng) {
+        LISTER.start(plan, list_task);
+    }
 }
 
 /// QUARRYRELIST (B824): plan under one short MODEL take, read with no Quarry lock, install under one short take —
-/// never inside a paint (the change stays pending), and a read the generation outlived is dropped (retried next pass).
+/// never inside a paint (the change stays pending), and a read the generation outlived is dropped (retried next pass). In one
+/// go, on the calling task: the fixtures' road, and that of a machine without a scheduler.
 fn relist_now(ng: u64, now: u64) -> Option<(String, usize)> {
-    if super::columns::painting() {
-        return None;
-    }
-    if busy_rest() {
+    if super::columns::painting() || LIST_REST.on() {
         return None;
     }
     LAST_MS.store(now, Ordering::Relaxed);
-    let plan = relist_plan(ng)?;
-    BUSY_AT.store(0, Ordering::Release);
-    let read = relist_read(plan);
-    if met_busy("relist", &read.plan.cwd) {
-        return None; // SEEN is unmoved: a later pass lists again
+    relist_land(relist_read(relist_plan(ng)?), true)
+}
+
+/// Take a read in. What a disk did not answer stays as it is shown, and is asked again after a rest that grows; `SEEN` is then unmoved.
+/// `strict`: a read that any change outlived is dropped. Else it is shown as of its plan and listed again after [`SETTLE_MS`]: while a
+/// build makes files all the time, no read would ever be in time.
+fn relist_land(r: RelistRead, strict: bool) -> Option<(String, usize)> {
+    let (dir, at_gen, word) = (r.plan.cwd.clone(), r.plan.at_gen, r.word);
+    let cwd_held = r.held.iter().any(|p| *p == dir);
+    let whole = r.held.is_empty() && !r.side_owed;
+    LIST_REST.said("relist", &dir, whole);
+    say_held(&dir, word.filter(|_| cwd_held));
+    if cwd_held {
+        return None;
     }
-    let r = relist_install(read)?;
-    relist_done(ng, r)
+    relist_done(at_gen, relist_install(r, strict)?, whole)
+}
+
+/// The window's own word that its list may be old, in the path bar, while the disk does not answer about its folder.
+fn say_held(dir: &str, word: Option<&'static str>) {
+    let changed = {
+        let mut g = MODEL.lock();
+        let Some(m) = g.as_mut() else { return };
+        let ours = m.status.as_deref().is_some_and(|s| s == BUSY_SAYS || s == DISK_SAYS);
+        let new = word.filter(|_| m.cwd == dir);
+        let changes = match new {
+            Some(w) => m.status.is_none() || (ours && m.status.as_deref() != Some(w)),
+            None => ours,
+        };
+        if changes {
+            m.status = new.map(String::from);
+        }
+        changes
+    };
+    if changed {
+        repaint();
+    }
+}
+const BUSY_SAYS: &str = "the disk is busy: this list may be old";
+const DISK_SAYS: &str = "the disk did not answer: this list may be old";
+
+#[cfg(feature = "witness")]
+#[path = "busywit.rs"]
+mod busywit;
+
+// ── The readers (SR10885, review H1) ──
+
+/// One read at a time on a task of its own: what to read goes in, what was read comes out, no lock is held meanwhile.
+struct Reader<P, R> {
+    name: &'static str,
+    going: core::sync::atomic::AtomicBool,
+    ask: crate::sync::Mutex<Option<P>>,
+    got: crate::sync::Mutex<Option<R>>,
+}
+
+impl<P, R> Reader<P, R> {
+    const fn new(name: &'static str) -> Self {
+        Reader { name, going: core::sync::atomic::AtomicBool::new(false), ask: crate::sync::Mutex::new(None), got: crate::sync::Mutex::new(None) }
+    }
+
+    fn going(&self) -> bool {
+        self.going.load(Ordering::Acquire)
+    }
+
+    fn start(&self, plan: P, task: fn(usize)) {
+        if self.going.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        *self.ask.lock() = Some(plan);
+        #[cfg(target_arch = "x86_64")]
+        crate::arch::sched::spawn_stack(self.name, task, 0, crate::arch::sched::CPU_AUTO, crate::arch::sched::PRIO_NORMAL, READER_STACK);
+        #[cfg(not(target_arch = "x86_64"))]
+        let _ = crate::arch::sched::spawn_prio_stack(self.name, task, 0, crate::arch::sched::CPU_AUTO, crate::arch::sched::PRIO_NORMAL, READER_STACK);
+    }
+
+    /// The task's body.
+    fn work(&self, read: fn(P) -> R) {
+        let plan = self.ask.lock().take();
+        let got = plan.map(read);
+        *self.got.lock() = got;
+        self.going.store(false, Ordering::Release);
+    }
+
+    /// The answer, once.
+    fn take(&self) -> Option<R> {
+        if self.going() {
+            return None;
+        }
+        self.got.lock().take()
+    }
+}
+
+/// The drawing task's own size: these reads ran on it before.
+const READER_STACK: usize = 64 * 1024;
+static LISTER: Reader<RelistPlan, RelistRead> = Reader::new("quarry-list");
+static OPENER: Reader<NavPlan, NavRead> = Reader::new("quarry-open");
+
+fn list_task(_: usize) {
+    LISTER.work(relist_read);
+}
+
+fn open_task(_: usize) {
+    OPENER.work(nav_read);
+}
+
+/// Is the calling task one of the readers?
+pub(super) fn on_reader() -> bool {
+    crate::arch::sched::current_name().is_some_and(|n| n == LISTER.name || n == OPENER.name)
+}
+
+/// How long a disk that did not answer is left alone: 1, 2, 4, then 8 s.
+struct Rest {
+    until: AtomicU64,
+    step: AtomicU64,
+}
+
+impl Rest {
+    const fn new() -> Self {
+        Rest { until: AtomicU64::new(0), step: AtomicU64::new(0) }
+    }
+
+    fn on(&self) -> bool {
+        crate::arch::ms() < self.until.load(Ordering::Acquire)
+    }
+
+    fn clear(&self) {
+        self.step.store(0, Ordering::Release);
+        self.until.store(0, Ordering::Release);
+    }
+
+    /// A read came back, `whole` or not. Said once per stretch.
+    fn said(&self, what: &str, dir: &str, whole: bool) {
+        let was = self.step.load(Ordering::Acquire);
+        if whole {
+            self.clear();
+        } else {
+            let step = (was * 2).clamp(1000, 8000);
+            self.step.store(step, Ordering::Release);
+            self.until.store(crate::arch::ms() + step, Ordering::Release);
+        }
+        if whole != (was == 0) {
+            serial_println!("[quarry] {} dir={} {}", what, dir, if whole { "the disk answers again" } else { "a disk does not answer: kept as shown, asked again" });
+        }
+    }
+}
+
+static LIST_REST: Rest = Rest::new();
+static OPEN_REST: Rest = Rest::new();
+
+/// The generation an install shows, plus one, while it runs under MODEL (0: none): the volume may move on meanwhile, and what is
+/// asked in the install is then still answered from what was read, not from the disk.
+static AS_OF: AtomicU64 = AtomicU64::new(0);
+
+pub(super) fn as_of() -> Option<u64> {
+    AS_OF.load(Ordering::Acquire).checked_sub(1)
+}
+
+struct AsOf;
+impl AsOf {
+    fn at(at_gen: u64) -> AsOf {
+        AS_OF.store(at_gen.wrapping_add(1), Ordering::Release);
+        AsOf
+    }
+}
+impl Drop for AsOf {
+    fn drop(&mut self) {
+        AS_OF.store(0, Ordering::Release);
+    }
 }
 
 // ── The fixture ─────────────────────────────────────────────────────────────────────────────────
@@ -341,6 +522,8 @@ fn relist_now(ng: u64, now: u64) -> Option<(String, usize)> {
 /// `tests quarrylive` registration (rides `quarry3_tests`, no tests.rs line).
 pub fn tests() {
     crate::tests::register("quarrylive", selftest);
+    #[cfg(all(feature = "witness", feature = "wc", feature = "unafs", target_arch = "x86_64"))]
+    crate::tests::register("quarrybusy", busywit::selftest);
 }
 
 fn listed(name: &str) -> bool {
@@ -436,6 +619,7 @@ pub fn selftest() {
 /// the cwd first, then the expanded inline folders (List view), then every expanded tree row; at most `MAX_CACHE`.
 struct RelistPlan {
     at_gen: u64,
+    at_hard: u64,
     cwd: String,
     paths: Vec<String>,
 }
@@ -444,6 +628,10 @@ struct RelistPlan {
 struct RelistRead {
     plan: RelistPlan,
     ents: Vec<CacheEnt>,
+    /// The paths no disk answered about, and what to say of it.
+    held: Vec<String>,
+    word: Option<&'static str>,
+    side_owed: bool,
     /// RELISTREAD (B853) SHOWFOLDERIO: the shows' folder-level answers, read here with no Quarry lock.
     pre: Vec<Pre>,
     read_ms: u64,
@@ -470,6 +658,7 @@ enum Install {
 }
 
 fn relist_plan(ng: u64) -> Option<RelistPlan> {
+    let at_hard = hard_gen();
     let g = MODEL.lock();
     let m = g.as_ref()?;
     let cwd = m.cwd.clone();
@@ -485,86 +674,105 @@ fn relist_plan(ng: u64) -> Option<RelistPlan> {
     let mut seen: Vec<String> = Vec::new();
     paths.retain(|p| if seen.iter().any(|s| s == p) { false } else { seen.push(p.clone()); true });
     paths.truncate(MAX_CACHE);
-    Some(RelistPlan { at_gen: ng, cwd, paths })
+    Some(RelistPlan { at_gen: ng, at_hard, cwd, paths })
 }
 
 /// The reads — no Quarry lock is taken here. The sidebar re-derives its rows now (its own lock), so the install's
 /// `toolbar::after_show` finds the generation already seen.
 fn relist_read(plan: RelistPlan) -> RelistRead {
-    super::sidebar::refresh(false);
+    let side_owed = !super::sidebar::refresh_as(plan.at_gen, false);
     let up = if plan.cwd != "/" { Some(parent(&plan.cwd)) } else { None }; // the fallback `navigate` target
-    let (ents, read_ms, read_cycles) = read_paths(&plan.paths, up.clone());
+    let Paths { ents, held, word, read_ms, read_cycles } = read_paths(&plan.paths, up.clone());
+    if held.iter().any(|p| *p == plan.cwd) {
+        return RelistRead { plan, ents, held, word, side_owed, pre: Vec::new(), read_ms, read_cycles }; // not installed: no more is asked of that disk
+    }
     let mut pre = alloc::vec![pre_read(&plan.cwd)]; // RELISTREAD (B853): the cwd's show, and the parent's when the cwd is gone
     if let Some(u) = up.filter(|_| ents.iter().any(|e| e.path == plan.cwd && e.err.is_some())) {
         pre.push(pre_read(&u));
     }
-    RelistRead { plan, ents, pre, read_ms, read_cycles }
+    RelistRead { plan, ents, held, word, side_owed, pre, read_ms, read_cycles }
 }
 
-/// When a read of this pass last met a busy disk (ms; 0: none). A busy disk says nothing about a folder: the read is not
-/// installed, the window keeps what it shows, and the pass asks again after [`BUSY_AGAIN_MS`] (LEDGER SR10885).
-static BUSY_AT: AtomicU64 = AtomicU64::new(0);
-const BUSY_AGAIN_MS: u64 = 1000;
+/// The last rows of each folder the window had from a disk: shown on for one that does not answer now (a leaf). With the
+/// [`hard_gen`] they were read at: one person's rows are not the next one's.
+static KEPT: crate::sync::Mutex<(u64, Vec<CacheEnt>)> = crate::sync::Mutex::new((0, Vec::new()));
 
-/// Is it too soon to ask a busy disk again?
-fn busy_rest() -> bool {
-    let at = BUSY_AT.load(Ordering::Acquire);
-    at != 0 && crate::arch::ms().saturating_sub(at) < BUSY_AGAIN_MS
-}
-
-/// Did the read just made meet a busy disk? Said once per stretch.
-fn met_busy(what: &str, dir: &str) -> bool {
-    static SAID: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
-    let busy = BUSY_AT.load(Ordering::Acquire) != 0;
-    if busy != SAID.swap(busy, Ordering::AcqRel) {
-        serial_println!("[quarry] {} dir={} {}", what, dir, if busy { "the disk is busy: kept as shown, asked again" } else { "the disk answers again" });
-    }
-    busy
+/// What [`read_paths`] brings: the folders that were answered, and those no disk answered about.
+struct Paths {
+    ents: Vec<CacheEnt>,
+    held: Vec<String>,
+    word: Option<&'static str>,
+    read_ms: u64,
+    read_cycles: u64,
 }
 
 /// The ONE off-lock directory read (QUARRYRELIST's, shared by NAVREAD): every path through `collect`, no Quarry lock
 /// taken; `up` is read too when the first path fails and it is not already planned. `(entries, read_ms, read_cycles)`.
 /// RELISTREAD (B853) RELISTERR: a failed read is an entry too — NEGATIVE (`err`), installed in the one take and
 /// stamped with the read's generation, so the install's `show` answers the error from the cache instead of re-reading.
-fn read_paths(paths: &[String], up: Option<String>) -> (Vec<CacheEnt>, u64, u64) {
+/// SR10885: a folder no disk answered about is no entry but `held`, and no more is asked of that volume in this read.
+fn read_paths(paths: &[String], up: Option<String>) -> Paths {
     let (t0, c0) = (crate::arch::ms(), crate::arch::now_cycles());
-    let ent = |p: &str| match super::collect_or(p) {
-        Ok((is_dir, rows)) => CacheEnt { path: String::from(p), is_dir, rows, err: None },
-        Err((busy, e)) => {
-            if busy {
-                BUSY_AT.store(crate::arch::ms().max(1), Ordering::Release);
-            }
-            CacheEnt { path: String::from(p), is_dir: false, rows: Vec::new(), err: Some(e) }
+    let volume = |p: &str| crate::fs::bootdisk::live_table().volume_name(p).unwrap_or_default();
+    let mut out = Paths { ents: Vec::new(), held: Vec::new(), word: None, read_ms: 0, read_cycles: 0 };
+    let mut silent: Vec<String> = Vec::new();
+    let mut read = |p: &str| {
+        let v = volume(p);
+        if silent.iter().any(|s| *s == v) {
+            out.held.push(String::from(p));
+            return false;
         }
+        let (is_dir, rows, err) = match super::collect_or(p) {
+            Ok((is_dir, rows)) => (is_dir, rows, None),
+            Err((Miss::Not, e)) => (false, Vec::new(), Some(e)),
+            Err((miss, _)) => {
+                out.word = Some(if miss == Miss::Busy { BUSY_SAYS } else { DISK_SAYS });
+                out.held.push(String::from(p));
+                silent.push(v);
+                return false;
+            }
+        };
+        let gone = err.is_some();
+        out.ents.push(CacheEnt { path: String::from(p), is_dir, rows, err });
+        gone
     };
-    let mut ents: Vec<CacheEnt> = Vec::new();
     let mut extra: Option<String> = None;
     for (k, p) in paths.iter().enumerate() {
-        let e = ent(p);
-        if k == 0 && e.err.is_some() {
+        if read(p) && k == 0 {
             extra = up.clone();
         }
-        ents.push(e);
     }
     if let Some(p) = extra.filter(|p| !paths.iter().any(|q| q == p)) {
-        ents.push(ent(&p));
+        read(&p);
     }
-    ents.truncate(MAX_CACHE);
-    let read_cycles = crate::arch::now_cycles().saturating_sub(c0);
-    (ents, crate::arch::ms().saturating_sub(t0), read_cycles)
+    out.ents.truncate(MAX_CACHE);
+    out.read_cycles = crate::arch::now_cycles().saturating_sub(c0);
+    out.read_ms = crate::arch::ms().saturating_sub(t0);
+    out
 }
 
 /// ONE MODEL take: the read installs only into the generation and folder it was planned in.
-fn relist_install(r: RelistRead) -> Option<Install> {
+/// A folder that no disk answered about is installed as it was last read, or empty where it never was.
+fn relist_install(mut r: RelistRead, strict: bool) -> Option<Install> {
     let mut g = MODEL.lock();
     let c0 = crate::arch::now_cycles();
     let m = g.as_mut()?;
     let now_gen = volume_gen();
-    if now_gen != r.plan.at_gen || m.cwd != r.plan.cwd {
+    if (strict && now_gen != r.plan.at_gen) || hard_gen() != r.plan.at_hard || m.cwd != r.plan.cwd {
         return Some(Install::Dropped(r.plan.cwd, r.plan.at_gen, now_gen));
     }
+    let _as_of = AsOf::at(r.plan.at_gen);
     m.reads += r.ents.len();
     m.read_cycles = m.read_cycles.saturating_add(r.read_cycles);
+    {
+        let mut kept = KEPT.lock();
+        for p in r.held.iter() {
+            let was = kept.1.iter().find(|e| e.path == *p && kept.0 == r.plan.at_hard);
+            r.ents.push(CacheEnt { path: p.clone(), is_dir: true, rows: was.map(|e| e.rows.clone()).unwrap_or_default(), err: None });
+        }
+        kept.0 = r.plan.at_hard;
+        kept.1 = r.ents.iter().filter(|e| e.err.is_none()).map(|e| CacheEnt { path: e.path.clone(), is_dir: e.is_dir, rows: e.rows.clone(), err: None }).collect();
+    }
     m.cache = r.ents;
     m.cache_gen = r.plan.at_gen;
     let reads0 = m.reads;
@@ -582,10 +790,12 @@ fn relist_install(r: RelistRead) -> Option<Install> {
 
 /// The pass's tail: the generation is seen, the wire, the repaint — or the drop line (SEEN unmoved: the next pass after
 /// `SETTLE_MS` re-lists at the new generation).
-fn relist_done(ng: u64, r: Install) -> Option<(String, usize)> {
+fn relist_done(ng: u64, r: Install, whole: bool) -> Option<(String, usize)> {
     match r {
         Install::Done(d) => {
-            SEEN.store(ng, Ordering::Release);
+            if whole {
+                SEEN.store(ng, Ordering::Release);
+            }
             RELISTS.fetch_add(1, Ordering::Relaxed);
             serial_println!("[quarry] live dir={} gen={} relisted={}", d.dir, ng, d.rows);
             serial_println!(
@@ -626,7 +836,7 @@ pub(super) fn relist_probe(bump: &dyn Fn()) -> RelistProbe {
         Some(plan) => {
             let read = relist_read(plan);
             bump();
-            matches!(relist_install(read), Some(Install::Dropped(..)))
+            matches!(relist_install(read, true), Some(Install::Dropped(..)))
         }
         None => false,
     };
@@ -755,6 +965,7 @@ const DOOR_TRAVEL: u8 = 2;
 static DOOR: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(DOOR_DOWN);
 
 fn next_seq() -> u64 {
+    OPEN_REST.clear(); // a person asked: at once
     NAV_SEQ.fetch_add(1, Ordering::Relaxed) + 1
 }
 
@@ -923,11 +1134,14 @@ pub(super) fn nav_select(path: &str, name: &str) {
 struct NavPlan {
     intent: NavIntent,
     at_gen: u64,
+    at_hard: u64,
 }
 
 /// What the plan read, with no Quarry lock held.
 struct NavRead {
     plan: NavPlan,
+    /// What of the intent no disk answered about: it stays pending.
+    left: Option<NavIntent>,
     ents: Vec<CacheEnt>,
     /// RELISTREAD (B853) SHOWFOLDERIO: the navigation's folder-level answers, read here with no Quarry lock.
     pre: Vec<Pre>,
@@ -997,15 +1211,28 @@ pub(super) enum NavStep {
 /// The pending intent, cloned under NAV only.
 fn nav_plan() -> Option<NavPlan> {
     let intent = NAV.lock().as_ref().cloned()?;
-    Some(NavPlan { intent, at_gen: volume_gen() })
+    let at_hard = hard_gen();
+    Some(NavPlan { intent, at_gen: volume_gen(), at_hard })
 }
 
 /// The read — every folder of the intent in ONE `read_paths` call; no Quarry lock is taken here.
-fn nav_read(plan: NavPlan) -> NavRead {
+/// The sidebar's rows are read here too, for the show asks for them.
+fn nav_read(mut plan: NavPlan) -> NavRead {
     let paths = plan.intent.paths();
-    let (ents, read_ms, read_cycles) = read_paths(&paths, None);
+    let Paths { ents, held, read_ms, read_cycles, .. } = read_paths(&paths, None);
+    let waits = |p: &String| held.iter().any(|h| h == p);
+    let left = (!held.is_empty()).then(|| {
+        let i = &mut plan.intent;
+        let go = if i.go.as_ref().is_some_and(|g| waits(&g.path)) { i.go.take() } else { None };
+        let open: Vec<String> = i.open.iter().filter(|p| waits(p)).cloned().collect();
+        i.open.retain(|p| !waits(p));
+        NavIntent { seq: i.seq, go, open }
+    });
+    if plan.intent.go.is_some() {
+        let _ = super::sidebar::refresh_as(plan.at_gen, false);
+    }
     let pre = plan.intent.go.as_ref().map(|g| alloc::vec![pre_read(&g.path)]).unwrap_or_default(); // RELISTREAD (B853)
-    NavRead { plan, ents, pre, read_ms, read_cycles }
+    NavRead { plan, left, ents, pre, read_ms, read_cycles }
 }
 
 /// ONE MODEL take, timed: the read installs only for the intent and generation it was planned in; the tree rows
@@ -1025,11 +1252,12 @@ fn nav_install(r: NavRead) -> NavInstall {
             return NavInstall::Dropped(label, "superseded");
         }
         let now_gen = volume_gen();
-        if now_gen != r.plan.at_gen {
+        if hard_gen() != r.plan.at_hard {
             return NavInstall::Retry(label, r.plan.at_gen, now_gen);
         }
-        *nav = None;
+        *nav = r.left;
     }
+    let _as_of = AsOf::at(r.plan.at_gen); // another file made meanwhile does not hold a person's click: the pass lists again after it
     m.reads += r.ents.len();
     m.read_cycles = m.read_cycles.saturating_add(r.read_cycles);
     for e in r.ents {
@@ -1178,21 +1406,56 @@ fn nav_done(r: NavInstall) -> NavStep {
     }
 }
 
-/// The service pass's NAVREAD step: never inside a paint (the intent stays pending); nothing pending is one leaf lock.
+/// NAVREAD in one go on the calling task (the fixtures' road, and that of a machine without a scheduler): never inside a paint (the
+/// intent stays pending); nothing pending is one leaf lock.
 pub(super) fn nav_now() -> NavStep {
     if super::columns::painting() {
         return NavStep::Declined;
     }
-    let Some(plan) = nav_plan() else { return NavStep::Idle };
-    if busy_rest() {
+    if NAV.lock().is_some() && OPEN_REST.on() {
         return NavStep::Retry;
     }
-    BUSY_AT.store(0, Ordering::Release);
-    let read = nav_read(plan);
-    if met_busy("navigate", &read.plan.intent.label()) {
-        return NavStep::Retry; // the intent stays: the path bar says "opening ..." until the disk answers
+    match nav_plan() {
+        Some(plan) => nav_land(nav_read(plan)),
+        None => NavStep::Idle,
     }
-    nav_done(nav_install(read))
+}
+
+/// The service pass's NAVREAD step: the reader is asked, or its answer taken in.
+fn nav_pass(task: bool) {
+    if !task {
+        let _ = nav_now();
+        return;
+    }
+    if super::columns::painting() {
+        return;
+    }
+    if let Some(r) = OPENER.take() {
+        let _ = nav_land(r);
+        return;
+    }
+    if NAV.lock().is_none() || OPENER.going() || OPEN_REST.on() {
+        return;
+    }
+    if MODEL.lock().is_none() {
+        *NAV.lock() = None; // the window went, and the wish with it (review L9)
+        return;
+    }
+    if let Some(plan) = nav_plan() {
+        OPENER.start(plan, open_task);
+    }
+}
+
+/// Take a read in; what no disk answered about stays pending, and the path bar says "opening ..." until one does.
+fn nav_land(r: NavRead) -> NavStep {
+    let dir = r.left.as_ref().map_or_else(|| r.plan.intent.label(), NavIntent::label);
+    if NAV.lock().as_ref().map(|n| n.seq) == Some(r.plan.intent.seq) {
+        OPEN_REST.said("navigate", &dir, r.left.is_none());
+    }
+    if r.left.is_some() && r.plan.intent.go.is_none() && r.plan.intent.open.is_empty() {
+        return NavStep::Retry;
+    }
+    nav_done(nav_install(r))
 }
 
 /// The last installed navigation's account (the fixture reads it; a leaf lock).

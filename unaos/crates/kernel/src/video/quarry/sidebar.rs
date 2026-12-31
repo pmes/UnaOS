@@ -118,13 +118,30 @@ fn rect_for(g: &Geom, n: usize) -> Rect {
 
 /// Re-derive the rows when the volume generation moved (or never ran). Called on the listing pass.
 pub(super) fn refresh(force: bool) {
-    let vg = super::volume_gen();
+    let _ = refresh_as(super::volume_gen(), force);
+}
+
+/// A read met a disk that did not answer: the rows are as they were, and the reader asks again.
+static OWED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// [`refresh`] for the generation `vg`. `false`: a disk did not answer; what it was asked is shown as it was.
+pub(super) fn refresh_as(vg: u64, force: bool) -> bool {
+    let force = force || OWED.load(Ordering::Acquire);
     if !force && GEN.load(Ordering::Relaxed) == vg {
-        return;
+        return true;
     }
     GEN.store(vg, Ordering::Relaxed);
+    let was = SIDE.lock().clone();
+    let owed = core::cell::Cell::new(false);
     let mt = crate::fs::pathauth::Actor::person().ok(); // QUARRYPRINCIPAL C3 (SR10298): as the person; nobody: no favourite is there
-    let is_dir = |p: &str| mt.as_ref().is_some_and(|a| matches!(a.stat(p), Ok(s) if matches!(s.kind, crate::fs::vfs::NodeKind::Dir)));
+    let is_dir = |p: &str| mt.as_ref().is_some_and(|a| match a.stat(p) {
+        Ok(s) => matches!(s.kind, crate::fs::vfs::NodeKind::Dir),
+        Err(e) if crate::fs::vfs::is_disk(&e) => {
+            owed.set(true);
+            was.iter().any(|w| w.path == p && w.present)
+        }
+        Err(_) => false,
+    });
     let mut rows: Vec<Ent> = Vec::new();
     rows.push(Ent { label: String::from("Favorites"), path: String::new(), removable: false, present: false });
     for (l, p) in favorites().iter() {
@@ -137,7 +154,12 @@ pub(super) fn refresh(force: bool) {
     }
     rows.push(Ent { label: String::from("Locations"), path: String::new(), removable: false, present: false });
     let removable = crate::fs::removable::mounted_names();
-    if let Ok((true, vols)) = super::collect(crate::fs::bootdisk::VOLUMES) {
+    let vols = super::collect_or(crate::fs::bootdisk::VOLUMES);
+    if matches!(vols, Err((super::Miss::Busy | super::Miss::Disk, _))) {
+        owed.set(true);
+        rows.extend(was.iter().filter(|w| w.path.starts_with(crate::fs::bootdisk::VOLUMES)).cloned());
+    }
+    if let Ok((true, vols)) = vols {
         for v in vols.iter() {
             let path = alloc::format!("{}/{}", crate::fs::bootdisk::VOLUMES, v.name);
             rows.push(Ent { label: v.name.clone(), path, removable: removable.iter().any(|r| *r == v.name), present: true });
@@ -145,6 +167,8 @@ pub(super) fn refresh(force: bool) {
     }
     ROWS.store(rows.len(), Ordering::Relaxed);
     *SIDE.lock() = rows;
+    OWED.store(owed.get(), Ordering::Release);
+    !owed.get()
 }
 
 /// The rows now (a copy, for the fixture and the witness).

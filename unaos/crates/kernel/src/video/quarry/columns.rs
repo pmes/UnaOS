@@ -730,6 +730,10 @@ pub(super) fn painting() -> bool {
 /// the Quarry locks held at it (`is_locked` is global — see the fixture's honest limit).
 pub(super) fn io_note() {
     let me = here();
+    if super::livedir::on_reader() {
+        IO_OTHER.fetch_add(1, Ordering::Relaxed); // a reader holds no lock of Quarry's: one held now is the painter's
+        return;
+    }
     if PAINTER.load(Ordering::Acquire) == me {
         IO_PAINT.fetch_add(1, Ordering::Relaxed);
     } else if SERVICER.load(Ordering::Acquire) == me {

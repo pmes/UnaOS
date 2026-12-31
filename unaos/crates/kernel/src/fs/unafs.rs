@@ -4558,31 +4558,50 @@ pub mod splitwrite {
     /// `(answered, waited ms)`.
     #[cfg(feature = "witness")]
     pub fn slow_commit_leg(old: bool) -> (bool, u64) {
-        static HAS: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
-        fn holder(_: usize) {
-            let me = crate::arch::sched::current_id().unwrap_or(0);
-            let took = ticket_take(me);
-            HAS.store(true, Ordering::Release);
-            if took {
-                crate::arch::sched::sleep_ms(3000);
-                TICKET.store(0, Ordering::Release);
-            }
-        }
-        HAS.store(false, Ordering::Release);
-        let cpu = crate::arch::percpu::this_cpu().cpu_index as usize;
-        crate::arch::sched::spawn("ticketwait", holder, 0, cpu, crate::arch::sched::PRIO_NORMAL);
-        while !HAS.load(Ordering::Acquire) {
-            crate::arch::sched::sleep_ms(1);
+        if !hold_as_a_commit(3000) {
+            return (false, 0);
         }
         OLD_BOUND.store(old, Ordering::Release);
         let t0 = now_us();
         let r = super::with_unafs_read(|fs| fs.resolve_path("/").is_ok());
         let ms = now_us().saturating_sub(t0) / 1000;
         OLD_BOUND.store(false, Ordering::Release);
-        while TICKET.load(Ordering::Acquire) != 0 {
+        while held_as_a_commit() {
             crate::arch::sched::sleep_ms(10); // the holder of this leg is done before the next begins
         }
         (matches!(r, Ok(true)), ms)
+    }
+
+    /// The tests' slow commit: 0 none, 1 asked for, 2 it holds the ticket, 3 it did not get it.
+    #[cfg(feature = "witness")]
+    static HELD: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
+
+    /// Another task holds the ticket for `ms`. `false`: it did not get it.
+    #[cfg(feature = "witness")]
+    pub fn hold_as_a_commit(ms: usize) -> bool {
+        fn holder(ms: usize) {
+            let took = ticket_take(crate::arch::sched::current_id().unwrap_or(0));
+            HELD.store(if took { 2 } else { 3 }, Ordering::Release);
+            if took {
+                crate::arch::sched::sleep_ms(ms as u64);
+                TICKET.store(0, Ordering::Release);
+            }
+            HELD.store(0, Ordering::Release);
+        }
+        if HELD.compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire).is_err() {
+            return false;
+        }
+        let cpu = crate::arch::percpu::this_cpu().cpu_index as usize;
+        crate::arch::sched::spawn("ticketwait", holder, ms, cpu, crate::arch::sched::PRIO_NORMAL);
+        while HELD.load(Ordering::Acquire) == 1 {
+            crate::arch::sched::sleep_ms(1);
+        }
+        HELD.load(Ordering::Acquire) == 2
+    }
+
+    #[cfg(feature = "witness")]
+    pub fn held_as_a_commit() -> bool {
+        HELD.load(Ordering::Acquire) != 0
     }
 
     /// Runs of the op when its stage is `Lost` (another mount bound during the write phase).
