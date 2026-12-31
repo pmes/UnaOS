@@ -548,6 +548,19 @@ pub fn register(i: &Arc<ProcInfo>, parent: Option<&ProcInfo>) -> bool {
     })
 }
 
+/// Everyone of `all` whose bit is in `part` is marked, and whom they have forked since `all` was taken, all in one hold of the table's lock.
+/// That is the lock under which a fork joins the table and is refused when its maker ends ([`register`]): it is there and is found here, or
+/// it is not made (SR11038).
+pub fn mark_all(all: &Procs, part: u64, marked: impl Fn(&ProcInfo) -> bool, mark: impl Fn(&Arc<ProcInfo>)) {
+    table(|t| {
+        (0..RECORDS).filter(|k| part >> k & 1 != 0).filter_map(|k| all.get(k)).for_each(&mark);
+        let new = |i: &&Arc<ProcInfo>| !i.is_ending() && !all.iter().any(|a| Arc::ptr_eq(a, i)) && t.procs.iter().any(|m| marked(m) && i.made_by(m));
+        while let Some(i) = t.procs.iter().find(new) {
+            mark(i);
+        }
+    })
+}
+
 /// `i` runs a program of its own from now on (`execve`): it begins a node, and so does the fork it came from, if that had none (SR11028).
 pub fn starts(i: &ProcInfo) {
     i.execed.store(true, Ordering::Release);

@@ -8,7 +8,8 @@
 //! waits for a busy disk, holding nothing, and touches again. A program of UnaOS itself is never ended for a Linux one.
 //!
 //! The question whether memory is on its way, the choice, the marks of all that end together, and what is remembered for the next choice are
-//! ONE step: masked, under [`REST`], on the one core where all of these programs run.
+//! ONE step, masked, under the lock [`REST`]; the marks are set in one hold of the process table's lock, under which a fork joins or is refused
+//! (`table.rs::mark_all`). Who holds what comes from the books, which count on it that all of these programs run on one core.
 
 use alloc::sync::Arc;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -263,16 +264,10 @@ fn choose() -> Did {
         let now = ms.max(CHOSEN_AT.load(Ordering::Relaxed) + 1);
         CHOSEN_AT.store(now, Ordering::Relaxed);
         rest.of = now;
-        // Parents are before their children in the table. A child that is made meanwhile is refused (`register`) or found by the second look.
-        (0..64).filter(|k| part >> k & 1 != 0).filter_map(|k| all.get(k)).for_each(|i| { mark(i, now); });
-        let mut seen = proc::snapshot();
-        loop {
-            let new = |i: &&Arc<ProcInfo>| !i.is_ending() && !all.iter().any(|a| Arc::ptr_eq(a, i)) && seen.iter().any(|m| m.oom.load(Ordering::Acquire) == now && i.made_by(m));
-            let Some(i) = seen.iter().find(new) else { break };
-            mark(i, now);
-            seen = proc::snapshot();
-        }
-        let who = (0..64).filter(|k| seen.get(*k).is_some_and(|i| i.oom.load(Ordering::Acquire) == now)).fold(0, |m, k| m | 1 << k);
+        let chosen = |i: &ProcInfo| i.oom.load(Ordering::Acquire) == now;
+        proc::mark_all(&all, part, chosen, |i| { mark(i, now); });
+        let seen = proc::snapshot();
+        let who = (0..64).filter(|k| seen.get(*k).is_some_and(|i| chosen(i))).fold(0, |m, k| m | 1 << k);
         Did::Chose(seen, who)
     })
 }

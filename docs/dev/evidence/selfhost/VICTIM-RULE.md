@@ -29,7 +29,8 @@ no boot has run it. What each candidate did in each case is kept apart, in `runs
    ended by itself, is no choice, however long it is stuck (SR11036). Whoever asks waits 30 s at a time and begins again 3 times, 10 times while files
    are written, as long as anything is ending; after that, about 2 minutes or 5.5, it ends itself, though nobody chose it.
 
-The question whether memory is coming, the choice, the marks of the whole part and the memory of the rest are one step, masked, under one lock.
+The question whether memory is coming, the choice, the marks and the memory of the rest are one masked step under the lock `REST` (`oom.rs`); all marks
+of one choice are set in one hold of `TABLE`, the process table's lock, under which `register` lets a fork in or refuses it (SR11038).
 On a machine without a frame pool there are no books, and the program with the largest share ends, as before.
 
 ## The last table
