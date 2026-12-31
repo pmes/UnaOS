@@ -269,6 +269,7 @@ impl<'a> SliceCtx<'a> {
 
     /// Reset the per-4x4 state of macroblock `addr` before it is parsed.
     pub fn begin_mb(&mut self, addr: usize) {
+        self.st.begun += 1;
         self.st.info[addr] = MbInfo { slice: self.slice, qp: self.qp as u8, ..MbInfo::default() };
         for y in 0..4 {
             for x in 0..4 {

@@ -742,7 +742,7 @@ impl Decoder {
 
 impl CurPic {
     fn is_whole(&self) -> bool {
-        self.st.info.iter().all(|i| i.slice != u32::MAX)
+        self.st.begun == self.st.info.len()
     }
 }
 

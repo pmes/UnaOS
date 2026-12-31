@@ -233,6 +233,22 @@ fn a_frame_number_under_another_count_is_answered() {
     });
 }
 
+/// The largest picture there is, all but its last macroblock, and then a megabyte of slices whose headers cannot be read: none of them looks the
+/// picture through. (As many as 200,000 times 139,264 macroblocks.)
+#[test]
+fn an_unreadable_slice_costs_its_own_bytes() {
+    let make = || {
+        let say = Say::default();
+        [sets(&say, 512, 272), flat(&say, 0, 512 * 272 - 1), [0, 0, 1, 0x65, 0x80].repeat(200_000)].concat()
+    };
+    within("an_unreadable_slice_costs_its_own_bytes", 10, 512, make, |b| {
+        let mut d = Decoder::with_budget(Budget::for_host_of(16 << 30));
+        assert!(d.decode_annexb(b).is_err());
+        d.flush();
+        assert_eq!((d.take_frames().len(), d.lost_pictures()), (0, 1));
+    });
+}
+
 /// Slices that each begin one macroblock before the last and run to the end of the picture.
 #[test]
 fn a_macroblock_is_decoded_once() {

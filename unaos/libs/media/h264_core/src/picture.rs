@@ -252,6 +252,8 @@ impl Picture {
 /// Per-picture decoding state that does not outlive the picture.
 pub struct PicState {
     pub info: Vec<MbInfo>,
+    /// The macroblocks a slice has reached: each once (decoder.rs `undecoded`).
+    pub begun: usize,
     /// Intra4x4PredMode / Intra8x8PredMode per 4x4 block (2 = DC for any other macroblock).
     pub intra_modes: Vec<i8>,
     /// Absolute mvd per 4x4 block, [list][component], saturated (9.3.3.1.1.7 only compares the
@@ -265,6 +267,6 @@ impl PicState {
 
     pub fn new(m: &Meter, mb_w: usize, mb_h: usize) -> Result<PicState> {
         let n = mb_w * mb_h * 16;
-        Ok(PicState { info: m.filled(mb_w * mb_h, MbInfo::default())?, intra_modes: m.filled(n, 2)?, mvd: m.filled(n, [[0; 2]; 2])? })
+        Ok(PicState { begun: 0, info: m.filled(mb_w * mb_h, MbInfo::default())?, intra_modes: m.filled(n, 2)?, mvd: m.filled(n, [[0; 2]; 2])? })
     }
 }
