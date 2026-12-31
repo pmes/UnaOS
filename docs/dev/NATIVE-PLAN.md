@@ -238,6 +238,15 @@ gets a declared table of calls with argument NAMES so a swapped pair is caught
 too: WRITING (bench, exec-waitpid). Against our merged exec-waitpid
 3513589503: 201 facts the same, 0 different, 14 not there yet.
 
+ROW (responsiveness, x86_64; from reading, nothing measured): a program's disk
+call on a USB volume holds its processor core with interrupts off for the
+length of one USB transfer, because the USB driver polls for the end of its
+own transfer. SMALL STEP (files builder, after the compiler-road calls):
+interrupts on during that polling, for both volumes, with the longest masked
+span measured before and after. FULL CURE: the transfer's end comes by
+interrupt and wakes the sleeping task; that is in the USB controller driver,
+a guarded file, so it needs the owner's leave when its turn comes.
+
 ROW (speed, aarch64): the kernel leaves `dc zva` off for programs, so the C
 library's memset takes its plain loop for large blocks. Safe; slower. Turning
 it on needs device memory mapped for programs in a way that tolerates it.
