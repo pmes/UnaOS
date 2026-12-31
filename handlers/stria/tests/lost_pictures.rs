@@ -7,6 +7,8 @@
 mod common;
 #[path = "common/hevc_film.rs"]
 mod hevc_film;
+#[path = "common/h264_film.rs"]
+mod h264_film;
 
 use std::sync::{Arc, Mutex};
 
@@ -137,6 +139,56 @@ fn a_zeroed_sample_is_held_over() {
     }
 }
 
+/// SR10966: the same rule in H.264: a picture torn, all zeros, or not whole in its lengths is held over by the render and the Player, an empty sample
+/// costs nothing but the pictures that miss the one it should have held, and who asked is told.
+#[test]
+fn an_h264_film_goes_on_over_a_loss() {
+    let clean = render_of(30, &h264_film::film(30, &|_| None));
+    assert_eq!((clean.0.0.len(), clean.1.unwrap().lost_pictures), (30, 0));
+    assert!((1..30).all(|k| clean.0.0[k] != clean.0.0[k - 1]));
+    let black = [0u8, 0, 0, 255].repeat(32 * 32);
+    for (at, lost) in [(13, 13..20), (10, 10..20), (0, 0..10), (29, 29..30)] {
+        for bad in [h264_film::coded(at, true), vec![0; 512], vec![0x55; 64]] {
+            let film = h264_film::film(30, &|k| (k == at).then(|| bad.clone()));
+            let (got, r) = render_of(30, &film);
+            let r = r.unwrap_or_else(|e| panic!("{at}: {e}"));
+            assert_eq!((got.0.len(), got.1, r.lost_pictures), (30, clean.0.1, lost.len() as u64), "{at}");
+            let time = ManualTime::new();
+            let mut p = Player::open(film, Arc::new(time.clone()), None, 60).unwrap();
+            p.play();
+            let mut sink = Shown(Vec::new(), 0);
+            for _ in 0..150 {
+                if p.tick(&mut sink) == Tick::Ended {
+                    break;
+                }
+                time.advance(16_666_667);
+            }
+            assert_eq!((sink.0.len(), p.stopped(), p.info().lost_pictures), (30, None, lost.len() as u64), "{at}");
+            for k in 0..30 {
+                let want = stands(k, &lost).map_or(&black, |g| &clean.0.0[g]);
+                assert!(got.0[k] == *want, "lost {at}: frame {k} of the render is {:?}", &got.0[k][..4]);
+                assert!(sink.0[k].2 == *want, "lost {at}: frame {k} of the Player is {:?}", &sink.0[k].2[..4]);
+            }
+        }
+    }
+    let (got, r) = render_of(30, &h264_film::film(30, &|k| (k == 19).then(Vec::new)));
+    assert_eq!((got.0.len(), r.unwrap().lost_pictures), (30, 0));
+    assert!(got.0[19] == clean.0.0[18] && got.0[20] == clean.0.0[20]);
+
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("stria-lost-h264-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut f = face_over(&dir, &h264_film::film(30, &|k| (k == 13).then(|| h264_film::coded(13, true))));
+    for (t, lost) in [(12, false), (15, true), (20, false)] {
+        f.state.seek(t);
+        let _ = f.frames();
+        assert_eq!(f.frame_lost(), lost, "the preview at {t}"); // the row may still hold the line of the still before
+        assert!(!lost || f.message_text().is_some_and(|m| m.starts_with("frame (stands for a lost picture)")), "{:?}", f.message_text());
+        assert!(f.verb(&format!("frame {}", dir.join("still.png").display())));
+        assert_eq!(f.frame_message().is_some_and(|m| m.ends_with("(stands for a lost picture)")), lost, "the still at {t}");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// Pictures coded out of order: the lost ones take their places in the film's order, and none that is good is hidden by them.
 #[test]
 fn a_loss_among_reordered_pictures_keeps_the_order() {
@@ -236,8 +288,12 @@ fn a_film_torn_all_through_ends() {
 
 /// The editor's face over a film whose 14th picture is torn.
 fn face(dir: &std::path::Path) -> stria::nle_face::Face {
+    face_over(dir, &film(30, &|k| k == 13))
+}
+
+fn face_over(dir: &std::path::Path, film: &[u8]) -> stria::nle_face::Face {
     use stria::nle_face::{EditorState, PixelOrder};
-    let (tl, src) = Sources::from_media("A", &film(30, &|k| k == 13), 25).unwrap().unwrap();
+    let (tl, src) = Sources::from_media("A", film, 25).unwrap().unwrap();
     stria::nle_face::Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false).with_doc(Some(&dir.join("reel.edl")))
 }
 
