@@ -7,6 +7,7 @@
  *   small  a child takes all there is and rests; this one then touches 64 MiB it mapped before: the child, the largest, is ended by
  *          signal 9 and this one goes on with all its bytes. "memhog ok small"
  *   write <file>  64 MiB in one writev of 64 pieces, then the length and the last bytes looked at. "memhog ok write"
+ *   read  its stdin to the end; the exit code is the number of bytes (200 at most)
  * Else "memhog fail at=<id> rc=<errno> ..." and exit 1.
  */
 typedef unsigned long u64;
@@ -137,6 +138,11 @@ void cmain(u64 *sp)
     i64 pid[15], p[1], st;
     int fd[2];
     const char *a = sp[0] > 1 ? (const char *)sp[2] : "0";
+    if (*a == 'r') {
+        char c[64];
+        while ((st = S3(0, 0, c, 64)) > 0) want += (u64)st;
+        S1(231, st < 0 ? 255 : want < 200 ? want : 200);
+    }
     if (*a == 't' || *a == 's' || *a == 'w') {
         if (*a == 't') two(); else if (*a == 's') small(); else writes((const char *)sp[3]);
         if (bad) { outn((u64)bad); out(" rc="); outn((u64)(bad_rc < 0 ? -bad_rc : bad_rc)); out("\n"); }

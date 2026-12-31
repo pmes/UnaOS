@@ -1,14 +1,15 @@
 //! CHARTER: Kernel (tests). `tests lockkeys` (LEDGER SR10899): a key typed at a password field never reaches a running Linux program.
 //!
-//! Every key goes in where a keyboard's does (`pal::push_event`) and takes the desktop's whole road. `linux /apps/BUSYBOX.LNX wc -c` is typed
-//! in the shell and reads its stdin. (1) `ab` and Enter reach it: 3 bytes. (2) The screen locks, the password is typed once: the screen opens
-//! at the first try and the program was given 0 bytes. (3) Ctrl-D ends the program. (4) Again a program, then Log Out: name and password typed
-//! at the sign-in screen sign in, and no program was given a byte. (5) Ctrl-C ends a program. `raw_took=` is step 2 on the old road, for
+//! Every key goes in where a keyboard's does (`pal::push_event`) and takes the desktop's whole road. `linux /apps/MEMHOG.LNX read` is typed
+//! in the shell; it reads its stdin and exits with the number of bytes. (1) `ab` and Enter reach it: 3 bytes. (2) The screen locks, the password is typed once: the screen opens
+//! at the first try and the program was given 0 bytes. (3) Ctrl-D ends the program: it says 3. (4) Again a program, then Log Out: name and password typed
+//! at the sign-in screen sign in, and no program was given a byte. (5) Ctrl-C ends a program. (6) Closing the shell window
+//! ends one, and `pages_out=` is how many more pages Linux programs hold than before it started. `raw_took=` is step 2 on the old road, for
 //! comparison; it is shown and not judged. The account is the lane's own test account; with any other person signed in the test does not run.
 //!
-//! `:: LOCKKEYS: typed=3 locked_took=0 first_try=1 eof_exit=0 signin_took=0 signed_in=1 ctrl_c=1 raw_took= -> PASS|FAIL ::`
+//! `:: LOCKKEYS: typed=3 locked_took=0 first_try=1 read=3 signin_took=0 signed_in=1 ctrl_c=1 closed=1 pages_out=0 raw_took= -> PASS|FAIL ::`
 
-use super::keys;
+use super::{keys, vm::POOL_PAGES_USED as PAGES};
 use crate::arch::{ms, sched::sleep_ms};
 use crate::fs::users;
 use crate::video::{crystal::login, lock};
@@ -47,7 +48,7 @@ fn start() -> bool {
     for _ in 0..3 {
         crate::video::dock::post_launch(PinnedApp::Shell); // opened, or raised with the keyboard
         sleep_ms(1500);
-        typed(b"\x7f\x7f\x7f\x7flinux /apps/BUSYBOX.LNX wc -c\n");
+        typed(b"\x7f\x7f\x7f\x7flinux /apps/MEMHOG.LNX read\n");
         if wait(10_000, keys::open) {
             sleep_ms(300);
             return true;
@@ -68,6 +69,26 @@ fn through_lock() -> (bool, u64) {
     (open && lock::wrong_count() == wrong, took() - t)
 }
 
+/// Close the shell's window under a program: did it end, and how many pages are held that were not before?
+fn close_leg() -> (u64, bool) {
+    let mut out = (u64::MAX, false);
+    for _ in 0..2 {
+        // twice: the first run fills what the kernel keeps (tables, kept file pages)
+        sleep_ms(1000);
+        let before = PAGES.load(Acquire);
+        if !start() {
+            return (u64::MAX, false);
+        }
+        let shell = (1..=crate::video::wm::slots() as u32).find(|&id| crate::video::wm::owner_of(id) == Some(crate::video::wm::KERNEL_OWNER_DESKTOP));
+        let Some(id) = shell else { return (u64::MAX, false) };
+        crate::video::wm::close(id);
+        let ended = wait(10_000, || !keys::open());
+        sleep_ms(3000);
+        out = (PAGES.load(Acquire).saturating_sub(before), ended);
+    }
+    out
+}
+
 pub fn selftest() {
     if !me() || !users::verify(ME, PW) || lock::active() || login::is_open() {
         serial_println!(":: LOCKKEYS: -> SKIP reason=not-the-test-account ::");
@@ -79,6 +100,11 @@ pub fn selftest() {
     ok &= wait(3000, || took() - t >= 3);
     let n = took() - t;
     let (first, locked) = through_lock();
+    typed(b"\x04");
+    ok &= wait(10_000, || !keys::open());
+    let eof = super::EXIT_CODE.load(Acquire);
+
+    ok &= start();
     keys::RAW.store(true, Release);
     let (_, raw) = through_lock();
     keys::RAW.store(false, Release);
@@ -88,11 +114,8 @@ pub fn selftest() {
         typed(b"\n");
         ok &= wait(20_000, || !lock::active());
     }
-    typed(b"\x04");
-    sleep_ms(500);
-    typed(b"\x04"); // a half line that the old road left there took the first
+    typed(b"\x03");
     ok &= wait(10_000, || !keys::open());
-    let eof = super::EXIT_CODE.load(Acquire);
 
     ok &= start();
     let t = took();
@@ -113,9 +136,10 @@ pub fn selftest() {
     ok &= start();
     typed(b"\x03");
     let ctrl_c = wait(5000, || !keys::open());
-    let pass = ok && n == 3 && first && locked == 0 && eof == 0 && signed && signin == 0 && ctrl_c;
+    let (out, closed) = close_leg();
+    let pass = ok && closed && out == 0 && n == 3 && first && locked == 0 && eof == 3 && signed && signin == 0 && ctrl_c;
     serial_println!(
-        ":: LOCKKEYS: typed={} locked_took={} first_try={} eof_exit={} signin_took={} signed_in={} ctrl_c={} raw_took={} -> {} ::",
-        n, locked, first as u8, eof, signin, signed as u8, ctrl_c as u8, raw, if pass { "PASS" } else { "FAIL" }
+        ":: LOCKKEYS: typed={} locked_took={} first_try={} read={} signin_took={} signed_in={} ctrl_c={} closed={} pages_out={} raw_took={} -> {} ::",
+        n, locked, first as u8, eof, signin, signed as u8, ctrl_c as u8, closed as u8, out, raw, if pass { "PASS" } else { "FAIL" }
     );
 }
