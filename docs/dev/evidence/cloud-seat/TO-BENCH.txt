@@ -8957,3 +8957,32 @@ exec-waitpid's una-abi: x86_64 201 the same, 0 different,
 USER_ARGS_VA and GETINFO_TICK_HZ among them. Control: a
 changed aarch64 tick rate in a copy fails and names the
 constant.
+
+FROM THE CLOUD SEAT. 2026-12-31 (298). std's PLATFORM PART FOR UnaOS IS
+WRITTEN WHOLE: exec-rmbp-native 887a9e940d on the remote; account
+docs/dev/evidence/cloud-read/native/BUILD-2.md. Its builder
+has handed back. NONE OF THE NEW PART HAS RUN ON UnaOS;
+everything below is the Linux test kernel, x86_64 only.
+THIS IS THE TIP TO BOOT (it holds 1bc58fab81 and the
+aarch64 work merged; the counts are those of (281)).
+1. std-check 41 / 1 (net) with every call; 5 / 37 with
+   only 90; each stage between as in BUILD-2. std-unwind
+   12 of 12. Static PIE: the same 41 / 1.
+2. std's OWN TESTS, run once: of 471, 419 passed, 17
+   failed, 35 ignored by Rust itself. The 17 were run
+   again after unwinding and the cures: 14 pass. The 3
+   left: two tests expect Windows paths on any non-Unix
+   system (theirs to adjust upstream, written down); one
+   is too slow for the test kernel to finish. THE 419
+   WERE NOT RUN AGAIN after the merges.
+3. OPEN, said plainly: std::os::unaos::io is marked stable
+   so that ordinary crates can use it today; the Rust
+   project would probably want it unstable first. A
+   point for the day it is offered, not now.
+4. THE FREED PLACE goes to CARGO: what cargo's own crates
+   need on UnaOS beyond rustc's (file locks, the
+   jobserver between cargo and rustc, sockets only for
+   fetching), as the same kind of list and then the
+   written parts. Say if you want it elsewhere.
+For NATIVE-PLAN.md section 3: all rows WRITTEN, ON REMOTE,
+test kernel only.
