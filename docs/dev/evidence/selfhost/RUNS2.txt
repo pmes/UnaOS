@@ -762,3 +762,12 @@ Who has the name index (by reading, stage tip 09d974936):
   In it too: the input pump's lock 51 ms beside the port's 74 (SR11072; the stage has no cure of that yet).
 
 == ib1: `tests indexbuild` twice on 205a2d896: SKIP, SKIP, reason=no-finished-index. The list had nothing before it, so the first build of the boot was not done. The test waits up to 40 s for it since 587b325c2.
+
+== lk1, lk2: which locks are held across a call to the volume, and which of them the drawing task takes (census, scratch commit a50050bb3; the keys list and the moves list)
+  Two locks, no more, in both lists:
+  fs/users.rs:377 TABLE, the accounts, taken at :802 (create_row), held across the write of the accounts file (vfs.rs:2404, flush). THE DRAWING TASK TAKES IT: users.rs:656 user_count, :761 home_of. Red by reading, no time measured.
+    By reading: the same lock is also held over the password's stretching when an account is made with a password. The settings' owner is read through it with interrupts off (prefs.rs Owner::of).
+  linuxabi/table.rs:756, one program's own open files, taken at vm.rs:958 and fd.rs:250: the drawing task never took it.
+  A census sees what a list does: a lock that no test of these two lists takes is not in it. SAVE_LOCK (prefs.rs:225, SR11073) was found by reading and is not in it.
+  :: TICKETRACE: lost=answered/59/12 endless=busy/1501 drawing=busy/101 drawing_save=busy/1500 masked=busy/0 failed=[4] -> FAIL ::   (step 4, the expected red: SR11071, the storage builder's cure)
+  lk1 tests_ok=17 failed=[ticketrace] beside_failed=[INPUTSTALLx1] (155 / 51 / 98, then PASS 42 / 0 / 5); lk2 every test passed by its own line.
