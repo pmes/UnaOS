@@ -332,7 +332,9 @@ pub fn run(name: Option<&str>) -> usize {
         if let Some(want) = name { if want != n { continue; } }
         serial_println!(":: TESTS: run {} ::", n);
         *CUR.lock() = n;
+        let stolen = crate::steal::mark(); // HOSTSTEAL (SR11059): a measure beside the verdict, never the verdict
         crate::serial_line::tail_arm(); let vb = verdicts(); /* FIXTURERETAIN (B1017): `call` tags the fixture's blocks */ { let _l = crate::fs::pathauth::LineLift::enter(); let _k = crate::fs::pathauth::FixtureMark::typed(); /* QUARRYPRINCIPAL C2 (SR10298) */ call(n, f); } skip_note(n, vb); verdict_note(n); #[cfg(all(feature = "witness", target_arch = "x86_64"))] { fixture_stack_note(n); } // QUIETBOOT3 (B352): the fixture's own wire tail, for the glass.
+        crate::steal::say_test(n, &stolen);
         if RUN_GEN.load(Ordering::Acquire) == my_gen { *CUR.lock() = ""; } // BOOTLIST (B817): a superseded run leaves CUR to the run that replaced it (LINE-NEUTRAL)
         ran += 1;
     }

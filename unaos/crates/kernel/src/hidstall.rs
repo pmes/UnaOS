@@ -1478,13 +1478,18 @@ pub fn gap_split(t0_prev: u64, end_prev: u64, now: u64) -> Option<(u64, u64)> {
 pub fn pass_begin() {
     let now = crate::arch::ms(); phase_open(); // F39SHIMBEAMPAN (B1137) HID-PASS-PHASE: this pass's phase accumulators open (file tail). LINE-NEUTRAL fold, code first
     let t0 = PASS_T0_MS.swap(now, Relaxed); let who = wait_who_gap(); // F39HIDPLACESVC (B1109) HID-WAIT-WHO: the T0 swap shut the tick's gate; take the ended gap's majority task (file tail). LINE-NEUTRAL fold, code first
+    // HOSTSTEAL (SR11059): what the host took from this core since the last pass. The pump stays on its core.
+    static STOLEN: AtomicU64 = AtomicU64::new(u64::MAX);
+    let ns = crate::steal::here_ns();
+    let was = STOLEN.swap(ns.unwrap_or(u64::MAX), Relaxed);
+    let stolen = crate::steal::Here(ns.filter(|_| was != u64::MAX).map(|n| n.saturating_sub(was)));
     let Some((pass, wait)) = gap_split(t0, PASS_END_MS.load(Relaxed), now) else { return };
     let gap = pass.saturating_add(wait);
     let w = split_pack(gap, pass, wait);
     if SPLIT_WORST.fetch_max(w, Relaxed) < w { wait_who_keep(who); phase_keep_min(); } // F39SHIMBEAMPAN (B1137): and its pass's longest phase. F39HIDPLACESVC (B1109): the minute's worst gap keeps its own `who`, as it keeps its own split
     if SPLIT_BOOT.fetch_max(w, Relaxed) < w { phase_keep_boot(); } // F39SHIMBEAMPAN (B1137): the boot-worst gap keeps its pass's longest phase (file tail)
     if gap >= 50 {
-        serial_println!("[hid] gap ended at_ms={} pass_ms={} wait_ms={} who={}", now, pass, wait, WaitWho(who.0, who.1, pass < wait));
+        serial_println!("[hid] gap ended at_ms={} pass_ms={} wait_ms={} who={} steal_ms={}", now, pass, wait, WaitWho(who.0, who.1, pass < wait), stolen);
     }
     SPLIT_PASS_MAX.fetch_max(pass, Relaxed);
     SPLIT_WAIT_MAX.fetch_max(wait, Relaxed);

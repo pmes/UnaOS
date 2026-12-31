@@ -777,6 +777,8 @@ fn sec_roll(now_ms: u64) {
         return;
     }
     let nu = now_us();
+    static SECOND: crate::steal::Window = crate::steal::Window::new();
+    let stolen = SECOND.take(); // HOSTSTEAL (SR11059): this second, beside the stall it may explain
     let mut st = [0u64; 5];
     for (k, v) in st.iter_mut().enumerate() {
         *v = SEC_STAGE_US[k].swap(0, Relaxed);
@@ -863,13 +865,13 @@ fn sec_roll(now_ms: u64) {
                 (ms_str(draw), ms_str(pre))
             };
             serial_println!(
-                "[lag] stall at_ms={} span_ms={} stage={} stage_ms={} queue={} wm={} app={} comp={} present={} draw={} pre={} render={} render_ms={} passes={} pass_ms_max={} rows={} full={} beam_ms={} beam_max_ms={} capped={} yielded={} valve={} hid_gap_ms={} strand={}/{} handler={} handler_ms={} pump={} pump_ms={} masked_ms={} masked_by={} masked_sites={} holder={} hold_ms={} fixture={}{}{}",
+                "[lag] stall at_ms={} span_ms={} stage={} stage_ms={} queue={} wm={} app={} comp={} present={} draw={} pre={} render={} render_ms={} passes={} pass_ms_max={} rows={} full={} beam_ms={} beam_max_ms={} capped={} yielded={} valve={} hid_gap_ms={} strand={}/{} handler={} handler_ms={} pump={} pump_ms={} masked_ms={} masked_by={} masked_sites={} holder={} hold_ms={} fixture={}{}{} steal_ms={}",
                 t0, now_ms.saturating_sub(t0), w_name, w_ms,
                 ms_str(st[0]), ms_str(st[1]), ms_str(st[2]), ms_str(st[3]), ms_str(st[4]), dw, pr,
                 ["route", "handler", "composite"][rw], ms_str(r[rw]),
                 passes, ms_str(pass_max), beam[3], beam[4], beam[0] / 1000, ms_str(beam[1]), beam[5], yields,
                 valve_word(), hid, strands, frames, seg_h, ms_str(seg_hu), seg_p, ms_str(seg_pu), masked, masked_by, masked_sites.when(masked >= STALL_MS),
-                crate::hidstall::HolderName(hold_ix), hold_ms, crate::tests::running_verb(), QsField(w_name, masked), crate::video::loginrender::StallWhat(w_name == "render-handler", t0) // QUEUESLEEP (B512): ` pump_what= pump_wait=` when the stage is pump or queue; LOGINRENDER (B514): the trailing ` handler_what=<name>:<ms>` token stays LAST; DESKTOPHIDGAP (B1020): ` fixture=<verb|->` after `hold_ms=`
+                crate::hidstall::HolderName(hold_ix), hold_ms, crate::tests::running_verb(), QsField(w_name, masked), crate::video::loginrender::StallWhat(w_name == "render-handler", t0), stolen // QUEUESLEEP (B512): ` pump_what= pump_wait=` when the stage is pump or queue; LOGINRENDER (B514): the trailing ` handler_what=<name>:<ms>` token stays LAST; DESKTOPHIDGAP (B1020): ` fixture=<verb|->` after `hold_ms=`
             );
         }
     }
@@ -887,14 +889,16 @@ fn sec_roll(now_ms: u64) {
     let hg = MIN_HID_MS.swap(0, Relaxed);
     let fr = MIN_FRAMES.swap(0, Relaxed) as u64;
     let sd = MIN_STRANDS.swap(0, Relaxed) as u64;
+    static MINUTE: crate::steal::Window = crate::steal::Window::new();
+    let minute_stolen = MINUTE.take(); // HOSTSTEAL (SR11059)
     if ev == 0 {
         return;
     }
     let pct = strand_pct(sd, fr);
     serial_println!(
-        ":: INPUTSTALL: key_queue_max_ms={} comp_max_ms={} hid_gap_max_ms={} strand_pct={} bound={} -> {} :: events={} frames={} strands={} strand_bound_pct={} span={}s",
+        ":: INPUTSTALL: key_queue_max_ms={} comp_max_ms={} hid_gap_max_ms={} strand_pct={} bound={} -> {} :: events={} frames={} strands={} strand_bound_pct={} span={}s steal_ms={}",
         kq, cm, hg, pct, STALL_MS, crate::tests::boot_word(verdict(kq, cm, hg, pct)), // SMALLFIX7 (B501): the minute's line is a record before the deferral point
-        ev, fr, sd, STRAND_PCT_BOUND, now_ms.saturating_sub(m0) / 1000
+        ev, fr, sd, STRAND_PCT_BOUND, now_ms.saturating_sub(m0) / 1000, minute_stolen
     );
 }
 

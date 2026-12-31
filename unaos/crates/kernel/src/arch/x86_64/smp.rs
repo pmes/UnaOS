@@ -691,6 +691,7 @@ pub extern "C" fn ap_entry(cpu_index: u64) -> ! {
     // Per-CPU data + GS base before enabling interrupts, so this AP's timer/IPI handlers can
     // resolve `this_cpu()`.
     percpu::init_cpu(idx, apic_id);
+    crate::steal::arm(idx); // HOSTSTEAL (SR11059)
     // U1a: this AP's SYSCALL/SYSRET MSRs + NX/SMEP (after its GDT + per-CPU data, before `sti`), so
     // a ring-3 task dispatched onto this AP can trap back in.
     syscall::init();
@@ -845,6 +846,7 @@ pub fn start_aps() {
     // WXN-x86 M1: the rollup, against the count SMP itself just published — so a core that came
     // online without NXE shows as `cores > nxe` on the same screen as the count it contradicts.
     wxn_nxe_report(AP_ONLINE.load(Ordering::SeqCst) + 1);
+    crate::steal::say_armed();
 
     // Publish the online AP indices so the scheduler can spawn work onto exactly the cores that
     // actually came up (not just "1..cpu_count").

@@ -31,6 +31,7 @@ pub fn init() {
     // Per-CPU data for the BSP (logical CPU 0). Must precede `sti` so the timer/IPI handlers
     // can resolve `this_cpu()` via the GS base.
     percpu::init_cpu(0, apic::apic_id_u32());
+    crate::steal::arm(0); // HOSTSTEAL (SR11059)
     // U1a: SYSCALL/SYSRET MSRs + NX/SMEP for the BSP. After gdt (STAR needs the selectors) and
     // percpu (GS base + KERNEL_GS_BASE); before `sti`.
     syscall::init();
