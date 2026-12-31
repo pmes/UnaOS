@@ -62,7 +62,7 @@ owns the table; the pipes builder plugs the pipe object into it.
 | Piece | State |
 |---|---|
 | Rust source for our pin on both machines (sha256 9cb193c3...c1cf) | DONE |
-| x86_64-unknown-unaos as a built-in target in rustc's tree (2 new source files, the platform page, +15 -4 lines of theirs in 10 files); their tidy passes; rustc_target's test passes for all 342 targets; no LLVM built | WRITING again: 7325c6671f passes their tests but cannot link a program (wrong relocation model); being changed to position-independent code and linked as the test |
+| x86_64-unknown-unaos as a built-in target in rustc's tree (2 new source files, the platform page, +15 -4 lines of theirs in 10 files); their tidy passes; rustc_target's test passes for all 342 targets; no LLVM built | ON REMOTE exec-rmbp-rustctarget 2c67249419 (corrected: position-independent code, thread-locals on; a program with threads, files, a child and thread-locals LINKS against std 0b87ce349c; not run) |
 | check rustc's own crates against our std: the list of what is missing by name | WRITING |
 | two-page plan, ten steps (PLAN-RUSTC.md), its own estimate: 34 to 62 seat-weeks, six months to a year with two seats | ON REMOTE exec-rmbp-rustcplan db5325cd34 |
 | the gap list, one for both seats (APPENDIX-C): to write 48 small OS bodies, 35 honest refusals, 9 absent functions, plus futex, file, start-up and allocator layers | ON REMOTE db5325cd34 |
