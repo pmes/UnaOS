@@ -325,7 +325,8 @@ What a volume ahead of the clock costs: a source brought in with its own date (`
 the outputs, and is not built. The window is under 2 s by rule 4 and the whole set-back by rule 3.
 
 **A truncate is a change** (SR10901): also one to the size the file already has, so `: > stamp` and `File::create` on an empty stamp file give
-it new times (ctime, mtime, atime), as Linux does. It keeps no version: no byte was replaced.
+it new times (ctime, mtime, atime), as Linux does. It keeps no version: no byte was replaced. A file on a FAT volume gets its one last-write
+time so too (SR10908), when a clock is set.
 
 Times a program sets (`set_times`, `set_stamps`; `utimensat`, `futimens`) are stored exactly as given, never raised, earlier or later than
 the clock; only where there is no room is the part below the second cut. That is the one place where a stored time is lower than the one
