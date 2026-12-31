@@ -1,6 +1,6 @@
 //! JSCORE gate: the Chromium oracle. Each page's DOM after scripts (js_core on the tiny DOM host) must equal the
 //! recorded `chromium --dump-dom` of the same page (tests/oracle/page*.chromium.html, from `js_core-oracle
-//! --record`).
+//! --record`, last with chrome-headless-shell 159.0.8154.112).
 
 #[path = "oracle/host.rs"]
 mod host;

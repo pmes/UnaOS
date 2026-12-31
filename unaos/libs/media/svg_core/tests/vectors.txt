@@ -385,7 +385,7 @@ painting	tests/painting/marker/with-a-text-child.svg	322f5a085c18d64ae4d8649b93e
 painting	tests/painting/marker/with-an-image-child.svg	9df13c78770729838091757e4dc85b08daf1378dd7dbb02530b548f7600a78cb	300	300
 painting	tests/painting/marker/with-invalid-markerUnits.svg	1c24c46d72c87ad1007cb3fd6ec1285bd9f007514ed59aef5056e65f6840367b	300	300
 painting	tests/painting/marker/with-markerUnits=userSpaceOnUse.svg	8f246567365f52d7c81d0d67a6468e87764106457e994c6323995f1c15fca1df	300	300
-painting	tests/painting/marker/with-viewBox-1.svg	4e3b9f3f66ca88ffebab7b7dbbe79a35610067a7b8868967782eb87dfb98c3e5	300	300
+painting	tests/painting/marker/with-viewBox-1.svg	9a5ad9c9b604c48ecfadf6ff2f4bcac152269987c7d26ef6cbc38f94d3a3fb75	300	300
 painting	tests/painting/marker/with-viewBox-2.svg	a01dcb33fb7d26d39a74b789d156ea7f1cc39c567b8cbb6f6495e4964187b81b	300	300
 painting	tests/painting/marker/zero-length-path-1.svg	5228b93f272e3904c821bc0b06aa4b96a7f05525cf87671670a0ea708071190a	300	300
 painting	tests/painting/marker/zero-length-path-2.svg	a31b51c8be26b8fc3beae1122740138bf31f1dd73f489304946a06e27f1ae9e8	300	300
@@ -710,7 +710,7 @@ text	tests/text/font-weight/bolder.svg	228836fde939e641a42f04594a093b44dde0f1160
 text	tests/text/font-weight/inherit.svg	585851af83f72cac9688de75c1f3dc12219a9d60625f7256815cc5af5fc2570b	300	300
 text	tests/text/font-weight/invalid-number-1.svg	ac2a05740dfa803de46523a3c0fabf5284cbda5d2884f72b53eafdb9bc6683d1	300	300
 text	tests/text/font-weight/lighter-with-clamping.svg	b57b8635af450058de8cf2db4f11e6ad56ec87b8721f5a6c2048a77599d054da	300	300
-text	tests/text/font-weight/lighter-without-parent.svg	94c7570a9ef4827be633befbeea870b070e3d23c2fd67af8ff21fc563b088e29	300	300
+text	tests/text/font-weight/lighter-without-parent.svg	43b8b020b373db48b7daae55068ec45d9cbe774d1c5d007094d48997c9b8933b	300	300
 text	tests/text/font-weight/lighter.svg	ef9d9f30948f877e39fad751146975c309d21836144fcf242977cef65c35420e	300	300
 text	tests/text/font-weight/normal.svg	9ec41753386f72b75f519c68c5e711c910c40c4a0caf69f749c071f8ab92e1df	300	300
 text	tests/text/font-style/inherit.svg	ad6036080511418a7e11dc9281be20ace2e3c21de765d2807441734ae204bb3f	300	300

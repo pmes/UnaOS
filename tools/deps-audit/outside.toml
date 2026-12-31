@@ -378,7 +378,7 @@ at = "b923c756ac3fbbbac9d456a1485bdd8158438b7f"
 read = "https://github.com/linebender/resvg.git"
 probe = "tags"
 match = 'v(\d+\.\d+\.\d+)'
-how = "commit id and SHA-256"
+how = "commit id and SHA-256 of 1,537 files: when the commit moves, run fetch-vectors.sh; it names a file that changed"
 
 [[outside]]
 name = "wycheproof vectors"
@@ -527,13 +527,13 @@ probe = "bytes"
 how = "SHA-256 for each file"
 
 [[outside]]
-name = "infer_core model and UCD 8 and 9 (test)"
+name = "infer_core model and UCD 8, 16 and 17 (test)"
 pinned = "SHA-256 list"
 file = "unaos/libs/ml/infer_core/vectors.txt"
 at = "ucd-8.0.0"
 read = "the address on each line"
 probe = "bytes"
-how = "SHA-256; the model was made with those two UCD versions"
+how = "SHA-256; the versions tokenizers 1.0.1 has inside"
 
 [[outside]]
 name = "HTML entity list"
@@ -949,3 +949,187 @@ read = "https://googlechromelabs.github.io/chrome-for-testing/last-known-good-ve
 probe = "page"
 match = '"Stable","version":"([0-9.]+)"'
 how = "1,135 answers typed beside the tests; no program asks for them again (QUEUE AETHERCHROMIUM159)"
+
+[[outside]]
+name = "onnxruntime (infer_core answers)"
+pinned = "1.32.0"
+file = "unaos/libs/ml/infer_core/tests/oracle.rs"
+at = "onnxruntime 1.32.0"
+read = "https://pypi.org/pypi/onnxruntime/json"
+probe = "page"
+match = '"version": ?"(\d+\.\d+\.\d+)"'
+how = "release; its 100 vectors are in the tree (kat/record.py)"
+
+[[outside]]
+name = "tokenizers (infer_core answers)"
+pinned = "1.0.1"
+file = "unaos/libs/ml/infer_core/tests/tokenizer_kat.rs"
+at = "`tokenizers` 1.0.1"
+read = "https://pypi.org/pypi/tokenizers/json"
+probe = "page"
+match = '"version": ?"(\d+\.\d+\.\d+)"'
+how = "release; its ids for 2,000 strings are in the tree, and a digest of what it makes of every code point (kat/record.py)"
+
+[[outside]]
+name = "safetensors (writes infer_core's test file)"
+pinned = "0.8.0"
+file = "unaos/libs/ml/infer_core/tests/safetensors_kat.rs"
+at = "`safetensors` 0.8.0"
+read = "https://pypi.org/pypi/safetensors/json"
+probe = "page"
+match = '"version": ?"(\d+\.\d+\.\d+)"'
+how = "release; the file is in the tree (kat/record.py)"
+
+[[outside]]
+name = "candle (infer_core answers)"
+pinned = "0.11.1"
+file = "unaos/libs/ml/infer_core/tests/oracle.rs"
+at = "candle 0.11.1"
+read = "https://crates.io/api/v1/crates/candle-core"
+probe = "page"
+match = '"max_stable_version": ?"(\d+\.\d+\.\d+)"'
+how = "release; its 100 vectors are in the tree (kat/record_candle.rs)"
+
+[[outside]]
+name = "onnxruntime (gneiss_pal answers)"
+pinned = "1.32.0"
+file = "libs/gneiss_pal/tests/fixtures/minilm_golden.json"
+at = "onnxruntime 1.32.0"
+read = "https://pypi.org/pypi/onnxruntime/json"
+probe = "page"
+match = '"version": ?"(\d+\.\d+\.\d+)"'
+how = "release; 20 of infer_core's vectors, to six places"
+
+[[outside]]
+name = "tokenizers (gneiss_pal answers)"
+pinned = "1.0.1"
+file = "libs/gneiss_pal/tests/fixtures/minilm_golden.json"
+at = "tokenizers 1.0.1"
+read = "https://pypi.org/pypi/tokenizers/json"
+probe = "page"
+match = '"version": ?"(\d+\.\d+\.\d+)"'
+how = "release; the ids of 20 sentences"
+
+[[outside]]
+name = "libvorbis (audio_core answers)"
+pinned = "1.3.7"
+file = "unaos/libs/media/audio_core/oracle/gen-vorbis.sh"
+at = "libvorbis 1.3.7"
+read = "https://github.com/xiph/vorbis.git"
+probe = "tags"
+match = 'v(\d+\.\d+\.\d+)'
+how = "release; its ten streams are in the tree, its decodes are made for the test"
+
+[[outside]]
+name = "libogg (audio_core answers)"
+pinned = "1.3.6"
+file = "unaos/libs/media/audio_core/oracle/gen-vorbis.sh"
+at = "libogg\n# 1.3.6"
+read = "https://github.com/xiph/ogg.git"
+probe = "tags"
+match = 'v(\d+\.\d+\.\d+)'
+how = "release; the container of the same ten streams"
+
+[[outside]]
+name = "fdk-aac (writes the audio_core AAC streams)"
+pinned = "3.0.0"
+file = "unaos/libs/media/audio_core/oracle/gen-aac.sh"
+at = "fdk-aac 3.0.0"
+read = "https://github.com/mstorsjo/fdk-aac.git"
+probe = "tags"
+match = 'v(\d+\.\d+\.\d+)'
+how = "release; its twelve streams are in the tree"
+
+[[outside]]
+name = "hpack (http_core Huffman table)"
+pinned = "4.2.0"
+file = "unaos/libs/net/http_core/src/h2/huffman_table.rs"
+at = "python-hyper/hpack 4.2.0"
+read = "https://pypi.org/pypi/hpack/json"
+probe = "page"
+match = '"version": ?"(\d+\.\d+\.\d+)"'
+how = "release; the table of RFC 7541 Appendix B, copied from it"
+
+[[outside]]
+name = "cryptography (tls_core certificates)"
+pinned = "51.0.1"
+file = "unaos/libs/sys/tls_core/vectors.txt"
+at = "Python cryptography 51.0.1"
+read = "https://pypi.org/pypi/cryptography/json"
+probe = "page"
+match = '"version": ?"(\d+\.\d+\.\d+)"'
+how = "release; 28 certificates in the tree (tests/gen_x509_fixtures.py)"
+
+[[outside]]
+name = "OpenSSL (crypto_core XTS vectors)"
+pinned = "4.1.1"
+file = "unaos/libs/sys/crypto_core/tests/xts.rs"
+at = "openssl-4.1.1"
+read = "https://github.com/openssl/openssl.git"
+probe = "tags"
+match = 'openssl-(\d+\.\d+\.\d+)'
+how = "tag; the IEEE 1619 vectors as OpenSSL carries them"
+
+[[outside]]
+name = "OpenSSL (tls_core and pdf_core key files)"
+pinned = "4.1.1"
+file = "unaos/libs/sys/tls_core/tests/key.rs"
+at = "OpenSSL 4.1.1"
+read = "https://github.com/openssl/openssl.git"
+probe = "tags"
+match = 'openssl-(\d+\.\d+\.\d+)'
+how = "tag; key files made by 3.0.13, and what 4.1.1 reads from them"
+
+[[outside]]
+name = "CPython (writes the zip_core archive)"
+pinned = "3.15.3"
+file = "unaos/libs/fs/zip_core/tests/zip.rs"
+at = "CPython 3.15.3"
+read = "https://github.com/python/cpython.git"
+probe = "tags"
+match = 'v(\d+\.\d+\.\d+)'
+how = "release; the archive is in the test"
+
+[[outside]]
+name = "CPython (writes the pixel_core gzip files)"
+pinned = "3.15.3"
+file = "unaos/libs/media/pixel_core/tests/fixtures/README.txt"
+at = "CPython 3.15.3"
+read = "https://github.com/python/cpython.git"
+probe = "tags"
+match = 'v(\d+\.\d+\.\d+)'
+how = "release; the two files are in the tree"
+
+[[outside]]
+name = "Chromium (js_core pages)"
+pinned = "159.0.8154.112"
+file = "unaos/libs/web/js_core/tests/oracle.rs"
+at = "chrome-headless-shell 159.0.8154.112"
+read = "https://googlechromelabs.github.io/chrome-for-testing/last-known-good-versions.json"
+probe = "page"
+match = '"Stable","version":"([0-9.]+)"'
+how = "its DOM of three pages, asked again"
+
+[[outside]]
+name = "Chromium (svg_core scores)"
+pinned = "159.0.8154.112"
+file = "unaos/libs/media/svg_core/tests/digests.txt"
+at = "chrome-headless-shell 159.0.8154.112"
+read = "https://googlechromelabs.github.io/chrome-for-testing/last-known-good-versions.json"
+probe = "page"
+match = '"Stable","version":"([0-9.]+)"'
+how = "how near our 1,516 pictures are to its own, asked again (QUEUE SVGCHROMIUM159)"
+
+[[outside]]
+name = "Claude Code (gneiss_pal's recorded lines)"
+pinned = "2.1.289"
+file = "libs/gneiss_pal/src/api/claudecode.rs"
+at = "Claude Code 2.1.289"
+read = "https://registry.npmjs.org/@anthropic-ai/claude-code/latest"
+probe = "page"
+match = '"version": ?"(\d+\.\d+\.\d+)"'
+how = "what the program printed in four runs, in tests/fixtures/claudecode"
+held = "recording again needs a signed-in account, and one is the owner's"
+needs = "the owner's files"
+releases = "the owner"
+since = "2026-12-30"

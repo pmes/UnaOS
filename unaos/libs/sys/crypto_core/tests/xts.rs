@@ -6,7 +6,7 @@
 // 1-19: 1-9 XTS-AES-128 (32 B and 512 B data units), 10-14 XTS-AES-256 (512 B data units, data-unit numbers
 // ff, ffff, ffffff, ffffffff, ffffffffff), 15-18 XTS-AES-128 with ciphertext stealing (17, 18, 19, 20 bytes),
 // 19 XTS-AES-128 (512 B). Transcribed from the copy OpenSSL carries as "AES XTS test vectors from IEEE Std
-// 1619-2007" (openssl-3.0.13 test/recipes/30-test_evp_data/evpciph_aes_common.txt); the key column is
+// 1619-2007" (openssl-4.1.1 test/recipes/30-test_evp_data/evpciph_aes_common.txt); the key column is
 // Key1 ‖ Key2 and the IV column is the 128-bit data-unit number, little-endian (§5.1). Every vector runs
 // both ways, whole and (for whole-block units) as 16-byte-aligned slices through `*_unit_at`.
 

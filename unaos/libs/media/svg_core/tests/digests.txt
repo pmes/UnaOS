@@ -1,4 +1,4 @@
-# relpath	crc32(rgba)	chromium mean |err|	chromium share within 8 levels
+# relpath	crc32(rgba)	chromium mean |err|	chromium share within 8 levels   (chrome-headless-shell 159.0.8154.112)
 tests/shapes/rect/cap-values.svg	4528b284	0.007	1.0000
 tests/shapes/rect/ch-values.svg	77638138	0.007	1.0000
 tests/shapes/rect/em-values.svg	5cf7c5e5	0.042	0.9982
@@ -69,12 +69,12 @@ tests/shapes/polyline/ignore-odd-points.svg	ce22ae17	0.062	0.9975
 tests/shapes/polyline/missing-points-attribute.svg	4528b284	0.007	1.0000
 tests/shapes/polyline/not-enough-points.svg	4528b284	0.007	1.0000
 tests/shapes/polyline/simple-case.svg	ce22ae17	0.062	0.9975
-tests/shapes/polyline/stop-processing-on-invalid-data.svg	ce22ae17	0.062	0.9975
+tests/shapes/polyline/stop-processing-on-invalid-data.svg	ce22ae17	1.082	0.9874
 tests/shapes/polygon/ignore-odd-points.svg	eb5e6d74	0.063	0.9962
 tests/shapes/polygon/missing-points-attribute.svg	4528b284	0.007	1.0000
 tests/shapes/polygon/not-enough-points.svg	4528b284	0.007	1.0000
 tests/shapes/polygon/simple-case.svg	eac68798	0.097	0.9961
-tests/shapes/polygon/stop-processing-on-invalid-data.svg	eb5e6d74	0.063	0.9962
+tests/shapes/polygon/stop-processing-on-invalid-data.svg	eb5e6d74	23.155	0.8164
 tests/shapes/path/A.svg	4528b284	0.007	1.0000
 tests/shapes/path/M-A-s.svg	cd1d2dbf	0.137	0.9935
 tests/shapes/path/M-A-t.svg	d46d1b0c	0.132	0.9931
@@ -563,7 +563,7 @@ tests/paint-servers/pattern/with-viewBox.svg	2fc50fce	0.068	0.9974
 tests/paint-servers/pattern/with-x-and-y.svg	a8bac4b2	0.090	0.9977
 tests/text/text/bidi-reordering.svg	44a06f5a	0.232	0.9922
 tests/text/text/complex-grapheme-split-by-tspan.svg	235b778a	0.888	0.9937
-tests/text/text/complex-graphemes-and-coordinates-list.svg	4daf4637	0.030	0.9995
+tests/text/text/complex-graphemes-and-coordinates-list.svg	4daf4637	0.724	0.9964
 tests/text/text/complex-graphemes.svg	e806bcf7	0.032	0.9995
 tests/text/text/dx-and-dy-instead-of-x-and-y.svg	8e95b5ed	0.165	0.9938
 tests/text/text/dx-and-dy-with-less-values-than-characters.svg	33504027	0.170	0.9935
@@ -586,7 +586,7 @@ tests/text/text/percent-value-on-dx-and-dy.svg	0cc40ee2	0.207	0.9925
 tests/text/text/percent-value-on-x-and-y.svg	0cc40ee2	0.207	0.9925
 tests/text/text/real-text-height.svg	d9524209	0.142	0.9938
 tests/text/text/rotate-on-Arabic.svg	9f807073	0.151	0.9947
-tests/text/text/rotate-with-an-invalid-angle.svg	a8f7a013	6.362	0.9645
+tests/text/text/rotate-with-an-invalid-angle.svg	a8f7a013	0.108	0.9961
 tests/text/text/rotate-with-less-values-than-characters.svg	d7176b2f	0.181	0.9928
 tests/text/text/rotate-with-more-values-than-characters.svg	62f72161	0.178	0.9931
 tests/text/text/rotate-with-multiple-values-and-complex-text.svg	60bce486	2.257	0.9832
@@ -653,19 +653,19 @@ tests/text/letter-spacing/-3.svg	cb47c47a	0.165	0.9937
 tests/text/letter-spacing/0.svg	c5aa776e	0.166	0.9936
 tests/text/letter-spacing/1mm.svg	20268481	0.121	0.9954
 tests/text/letter-spacing/3.svg	4ce2fe40	0.165	0.9937
-tests/text/letter-spacing/5percent.svg	c5aa776e	0.166	0.9936
+tests/text/letter-spacing/5percent.svg	c5aa776e	10.810	0.9504
 tests/text/letter-spacing/filter-bbox.svg	03b5ff70	1.283	0.9930
 tests/text/letter-spacing/large-negative.svg	08b2c62e	0.380	0.9980
 tests/text/letter-spacing/mixed-scripts.svg	2e7255e0	3.840	0.9777
 tests/text/letter-spacing/mixed-spacing.svg	3877dedd	0.126	0.9951
 tests/text/letter-spacing/non-ASCII-character.svg	d2983980	0.039	0.9992
 tests/text/letter-spacing/normal.svg	c5aa776e	0.166	0.9936
-tests/text/letter-spacing/on-Arabic.svg	38f929d6	2.451	0.9843
+tests/text/letter-spacing/on-Arabic.svg	38f929d6	2.375	0.9848
 tests/text/word-spacing/-5.svg	37659087	0.172	0.9934
 tests/text/word-spacing/0.svg	ae2723a5	0.173	0.9931
 tests/text/word-spacing/10.svg	7c482ebe	0.173	0.9931
 tests/text/word-spacing/2mm.svg	e98df58e	0.165	0.9936
-tests/text/word-spacing/5percent.svg	ae2723a5	0.173	0.9931
+tests/text/word-spacing/5percent.svg	ae2723a5	2.444	0.9820
 tests/text/word-spacing/large-negative.svg	08b2c62e	0.819	0.9957
 tests/text/word-spacing/normal.svg	ae2723a5	0.173	0.9931
 tests/text/font-size/em-nested-and-mixed.svg	a4b2b31d	0.092	0.9965
@@ -710,7 +710,7 @@ tests/text/font-weight/bolder.svg	d76340e3	0.143	0.9956
 tests/text/font-weight/inherit.svg	3c0e5a38	0.178	0.9921
 tests/text/font-weight/invalid-number-1.svg	3c0e5a38	0.178	0.9921
 tests/text/font-weight/lighter-with-clamping.svg	6c53f262	0.181	0.9927
-tests/text/font-weight/lighter-without-parent.svg	6c53f262	1.884	0.9832
+tests/text/font-weight/lighter-without-parent.svg	6c53f262	0.181	0.9927
 tests/text/font-weight/lighter.svg	d76340e3	0.143	0.9956
 tests/text/font-weight/normal.svg	3c0e5a38	0.178	0.9921
 tests/text/font-style/inherit.svg	35d23609	0.102	0.9959
@@ -933,7 +933,7 @@ tests/structure/symbol/with-overflow-visible.svg	b6a5392e	0.007	1.0000
 tests/structure/symbol/with-size-on-use-and-relative-units.svg	c6ee82e5	0.007	1.0000
 tests/structure/symbol/with-transform-on-use-no-size.svg	e643f4f9	0.026	0.9999
 tests/structure/symbol/with-transform-on-use.svg	280b25f1	0.015	0.9999
-tests/structure/symbol/with-transform.svg	b6a5392e	0.007	1.0000
+tests/structure/symbol/with-transform.svg	b6a5392e	64.915	0.6914
 tests/structure/symbol/with-viewBox-and-custom-use-rect.svg	73d7ec1f	0.007	1.0000
 tests/structure/symbol/with-viewBox-and-custom-use-size.svg	d1132e6f	0.007	1.0000
 tests/structure/symbol/with-viewBox.svg	1aa50073	0.007	1.0000
@@ -1144,7 +1144,7 @@ tests/filters/filter/invalid-filterUnits.svg	332651cc	0.007	1.0000
 tests/filters/filter/invalid-primitive-1.svg	332651cc	0.007	1.0000
 tests/filters/filter/invalid-primitive-2.svg	4528b284	0.007	1.0000
 tests/filters/filter/invalid-region.svg	4528b284	0.007	1.0000
-tests/filters/filter/invalid-subregion.svg	62b46023	0.002	1.0000
+tests/filters/filter/invalid-subregion.svg	62b46023	166.636	0.0132
 tests/filters/filter/invalid-xlink-href.svg	332651cc	0.007	1.0000
 tests/filters/filter/multiple-primitives-1.svg	d771d606	0.007	1.0000
 tests/filters/filter/multiple-primitives-2.svg	d771d606	0.007	1.0000
@@ -1190,7 +1190,7 @@ tests/filters/filter/with-subregion-2.svg	bb2ab335	0.007	1.0000
 tests/filters/filter/with-subregion-3.svg	0617468f	0.014	1.0000
 tests/filters/filter/with-transform-outside-of-canvas.svg	cdf65eb1	0.091	1.0000
 tests/filters/filter/without-region-and-filterUnits=userSpaceOnUse.svg	332651cc	0.007	1.0000
-tests/filters/filter/zero-sized-subregion.svg	62b46023	0.002	1.0000
+tests/filters/filter/zero-sized-subregion.svg	62b46023	166.636	0.0132
 tests/filters/filter-functions/blur-function-mm-value.svg	a745aa40	0.007	1.0000
 tests/filters/filter-functions/blur-function-negative-value.svg	0cdad6ee	0.007	1.0000
 tests/filters/filter-functions/blur-function-no-values.svg	0cdad6ee	0.007	1.0000
@@ -1304,7 +1304,7 @@ tests/filters/feComponentTransfer/type=linear-with-large-values.svg	99ab46b8	0.0
 tests/filters/feComponentTransfer/type=table-and-tableValues=1-0-1.svg	d8793772	0.007	1.0000
 tests/filters/feComponentTransfer/type=table-and-tableValues=1.svg	99ab46b8	0.007	1.0000
 tests/filters/feComponentTransfer/type=table-and-tableValues=100--100.svg	d3d5d6d1	0.007	1.0000
-tests/filters/feComponentTransfer/type=table-and-tableValues=1px.svg	99ab46b8	0.007	1.0000
+tests/filters/feComponentTransfer/type=table-and-tableValues=1px.svg	99ab46b8	10.887	0.3600
 tests/filters/feComponentTransfer/type=table-on-alpha.svg	9b93c59a	0.502	1.0000
 tests/filters/feComponentTransfer/type=table-on-blue-twice.svg	855e645d	0.007	1.0000
 tests/filters/feComponentTransfer/type=table-on-blue-with-sRGB-interpolation.svg	d3d5d6d1	0.007	1.0000
@@ -1428,7 +1428,7 @@ tests/filters/feImage/link-to-use.svg	dc64ae59	0.015	1.0000
 tests/filters/feImage/preserveAspectRatio=none.svg	1f5d3266	0.628	0.9663
 tests/filters/feImage/recursive-links-1.svg	ce8b0fa6	33.774	0.8379
 tests/filters/feImage/recursive-links-2.svg	ce8b0fa6	33.774	0.8379
-tests/filters/feImage/self-recursive.svg	9237a33b	0.007	1.0000
+tests/filters/feImage/self-recursive.svg	9237a33b	5.379	0.9684
 tests/filters/feImage/simple-case.svg	4528b284	0.007	1.0000
 tests/filters/feImage/svg.svg	4528b284	0.007	1.0000
 tests/filters/feImage/with-subregion-1.svg	af8eabf0	0.232	0.9886

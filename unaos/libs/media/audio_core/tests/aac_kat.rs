@@ -1,4 +1,4 @@
-//! AAC-LC known-answer tests. Twelve ADTS streams made with fdk-aac 2.0.3 (8–96 kHz, mono, stereo, 3 and 5.1
+//! AAC-LC known-answer tests. Twelve ADTS streams made with fdk-aac 3.0.0 (8–96 kHz, mono, stereo, 3 and 5.1
 //! channels, 12–256 kb/s CBR and a VBR stream; between them: intensity stereo, M/S, PNS, short windows and
 //! TNS), and four MP4 wrappings of them (edit list, iTunSMPB with the moov after the mdat, fragmented, plain)
 //! made by `oracle/adts2mp4.py`. The reference is faad2 2.11.4 — a decoder independent of ours — stored as

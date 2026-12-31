@@ -3,7 +3,7 @@
 
 use zip_core::{Method, Refusal, Writer, read};
 
-/// Written by CPython 3.11.17's `zipfile` (an independent writer; the generator, run once and inlined):
+/// Written by CPython 3.15.3's `zipfile` (an independent writer; the generator, run once and inlined):
 /// `ZipInfo('hello.txt', (1980,1,1,0,0,0))` stored `b"hello, zip\n"` and `ZipInfo('dir/text.txt', ...)` deflated
 /// `b"the quick brown fox jumps over the lazy dog. " * 8`, 278 bytes.
 const CPYTHON: &[u8] = &[

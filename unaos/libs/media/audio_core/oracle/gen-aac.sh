@@ -1,6 +1,6 @@
 #!/bin/sh
-# AUDIOCODEC (SR30): how tests/data/aac/ was made. Encoder: fdk-aac 2.0.3 (github.com/mstorsjo/fdk-aac,
-# its aac-enc example, ADTS out). Reference decoder: faad2 2.11.4 (github.com/knik0/faad2, float build), a
+# AUDIOCODEC (SR30): how tests/data/aac/ was made. Encoder: fdk-aac 3.0.0 (github.com/mstorsjo/fdk-aac;
+# 2.0.3 writes the same twelve streams; its aac-enc example, ADTS out). Reference decoder: faad2 2.11.4 (github.com/knik0/faad2, float build), a
 # decoder written independently of ours and of fdk's; its 16-bit output is stored as FLAC (xiph flac 1.4,
 # -8) next to each stream as <name>.ref.flac. tests/aac_kat.rs decodes the FLAC with our own (bit-exact) FLAC
 # decoder and holds our AAC decode to it. adts2mp4.py (next to this script) wraps an ADTS stream into an

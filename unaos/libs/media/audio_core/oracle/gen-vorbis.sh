@@ -1,6 +1,6 @@
 #!/bin/sh
-# AUDIOCODEC (SR30): how tests/data/vorbis/ was made. libvorbis (github.com/xiph/vorbis) + libogg
-# (github.com/xiph/ogg) built from source; venc.c / vdec.c (next to this script) are 40-line programs over
+# AUDIOCODEC (SR30): how tests/data/vorbis/ was made. libvorbis 1.3.7 (github.com/xiph/vorbis) + libogg
+# 1.3.6 (github.com/xiph/ogg) built from source; venc.c / vdec.c (next to this script) are 40-line programs over
 # vorbisenc / vorbisfile: venc encodes raw s16 at a given channel count, rate and VBR quality (or managed
 # bitrate), vdec writes libvorbis's own float decode (interleaved f32) — the reference our decoder is
 # measured against (tests/lossy_oracle.rs::vs_reference_library with AUDIO_CORE_LIBREF=<dir>).

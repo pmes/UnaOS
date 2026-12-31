@@ -5,8 +5,8 @@ Upstreams asked 2026-12-30 or later. Line numbers are as at the writing. Crates 
 
 | name | pinned | where | source, and address read | how the bytes are pinned | latest stable | state |
 |---|---|---|---|---|---|---|
-| Rust toolchain | nightly-2026-12-30 | `rust-toolchain.toml:5` | https://static.rust-lang.org/dist/channel-rust-nightly.toml | one date with the two rows below | 2026-12-30 | current |
-| rustc and musl std staged for the self-build | 2026-12-30 | `unaos/arroyo:4336` | https://static.rust-lang.org/dist/channel-rust-nightly.toml | two tarballs by SHA-256; moves with the toolchain | 2026-12-30 | current |
+| Rust toolchain | nightly-2026-12-30 | `rust-toolchain.toml:5` | https://static.rust-lang.org/dist/channel-rust-nightly.toml | one date with the two rows below | 2026-12-31 | **behind**: pinned nightly-2026-12-30, latest stable 2026-12-31 |
+| rustc and musl std staged for the self-build | 2026-12-30 | `unaos/arroyo:4336` | https://static.rust-lang.org/dist/channel-rust-nightly.toml | two tarballs by SHA-256; moves with the toolchain | 2026-12-31 | **behind**: pinned 2026-12-30, latest stable 2026-12-31 |
 | LLVM (LLD.LNX) | 23.1.8 | `unaos/arroyo:4177` | https://github.com/llvm/llvm-project.git | source tarball by SHA-256; follows the compiler | 23.1.8 | current |
 | musl | 1.2.6 | `unaos/arroyo:3992` | https://git.musl-libc.org/git/musl | commit id; fetched from github.com/kraj/musl | 1.2.6 | current |
 | busybox | 1.38.0 | `unaos/arroyo:3987` | https://busybox.net/ | tag by commit id; busybox.net calls 1.38.0 unstable. The tree was on a snapshot of 2024-07 before | 1.36.1 | held since 2026-12-30: ahead of the newest stable (1.36.1); returns to stable at the first stable release at or above it (the seat) |
@@ -38,7 +38,7 @@ Upstreams asked 2026-12-30 or later. Line numbers are as at the writing. Crates 
 | pyca/cryptography vectors | 51.0.1 | `unaos/libs/sys/crypto_core/kat/vectors.txt:10` | https://github.com/pyca/cryptography.git | commit id and SHA-256 | 51.0.1 | current |
 | NIST ACVP vectors | 1.1.0.44 | `unaos/libs/sys/crypto_core/kat/vectors.txt:91` | https://github.com/usnistgov/ACVP-Server.git | commit id of the tag and SHA-256 | 1.1.0.44 | current |
 | rust-cssparser vectors | 0.38.0 | `unaos/libs/web/css_core/tests/vectors.txt:3` | https://github.com/servo/rust-cssparser.git | commit id and SHA-256 | 0.38.0 | current |
-| resvg vectors | 0.51.0 | `unaos/libs/media/svg_core/tests/vectors.txt:1` | https://github.com/linebender/resvg.git | commit id and SHA-256 | 0.51.0 | current |
+| resvg vectors | 0.51.0 | `unaos/libs/media/svg_core/tests/vectors.txt:1` | https://github.com/linebender/resvg.git | commit id and SHA-256 of 1,537 files: when the commit moves, run fetch-vectors.sh; it names a file that changed | 0.51.0 | current |
 | wycheproof vectors | 2026-11-09 d5f724a21e44 | `unaos/libs/sys/crypto_core/kat/vectors.txt:49` | https://github.com/C2SP/wycheproof | commit id and SHA-256 | commit 2026-11-09 d5f724a21e44 | current |
 | html5lib-tests | 2026-11-05 c5495c539ca8 | `unaos/libs/web/html_core/vectors.txt:12` | https://github.com/html5lib/html5lib-tests | commit id and SHA-256 | commit 2026-11-05 c5495c539ca8 | current |
 | test262 | 2026-12-20 3bdf15a6e251 | `unaos/libs/web/js_core/tests/test262.rs:19` | https://github.com/tc39/test262 | commit id | commit 2026-12-20 3bdf15a6e251 | current |
@@ -55,7 +55,7 @@ Upstreams asked 2026-12-30 or later. Line numbers are as at the writing. Crates 
 | play-check audio files | SHA-256 list | `tools/play-check/tests/data/audio-vectors.txt:10` | the address on each line | SHA-256 for each file | same | current |
 | audio track files (in the tree) | SHA-256 list | `libs/gneiss_pal/tests/data/audiotrack-vectors.txt:5` | the address on each line | SHA-256 for each file | same | current |
 | demux_core files (in the tree) | SHA-256 list | `unaos/libs/media/demux_core/tests/data/vectors.txt:4` | the address on each line | SHA-256 for each file | same | current |
-| infer_core model and UCD 8 and 9 (test) | SHA-256 list | `unaos/libs/ml/infer_core/vectors.txt:8` | the address on each line | SHA-256; the model was made with those two UCD versions | same; 1 of 4 are over 4 MB and were only asked for | current |
+| infer_core model and UCD 8, 16 and 17 (test) | SHA-256 list | `unaos/libs/ml/infer_core/vectors.txt:8` | the address on each line | SHA-256; the versions tokenizers 1.0.1 has inside | same; 1 of 5 are over 4 MB and were only asked for | current |
 | HTML entity list | SHA-256 list | `unaos/libs/web/html_core/vectors.txt:11` | the address on each line | SHA-256 for each file | same | current |
 | font_core Noto and Indic cluster files (test) | SHA-256 list | `unaos/libs/text/font_core/oracle/vectors.txt:35` | the address on each line | SHA-256 for each file | same | current |
 | merkle proof vectors | 2026-07-27 5362033c6992 | `unaos/libs/sys/tls_core/vectors.txt:44` | https://github.com/transparency-dev/merkle | commit id and SHA-256 | commit 2026-07-27 5362033c6992 | current |
@@ -98,3 +98,21 @@ Upstreams asked 2026-12-30 or later. Line numbers are as at the writing. Crates 
 | Mesa (Raspberry Pi 4 shader words) | 26.3.3 | `scripts/pi-v3d9-qpu-gen.c:1` | https://gitlab.freedesktop.org/mesa/mesa.git | words by scripts/pi-v3d*-qpu-gen.c, the same as the recorded ones | 26.3.3 | current |
 | Chromium (aether: scripts, forms, innerText, text widths) | 159.0.8154.112 | `handlers/aether/tests/script_oracle.rs:10` | https://googlechromelabs.github.io/chrome-for-testing/last-known-good-versions.json | 20 pages, 7 forms, the innerText pages and 200 widths, asked again | 159.0.8154.112 | current |
 | Chromium (aether engine tests) | 158.0.8127.36 | `handlers/aether/src/engine_tests.rs:30972` | https://googlechromelabs.github.io/chrome-for-testing/last-known-good-versions.json | 1,135 answers typed beside the tests; no program asks for them again (QUEUE AETHERCHROMIUM159) | 159.0.8154.112 | **behind**: pinned 158.0.8127.36, latest stable 159.0.8154.112 |
+| onnxruntime (infer_core answers) | 1.32.0 | `unaos/libs/ml/infer_core/tests/oracle.rs:7` | https://pypi.org/pypi/onnxruntime/json | release; its 100 vectors are in the tree (kat/record.py) | 1.32.0 | current |
+| tokenizers (infer_core answers) | 1.0.1 | `unaos/libs/ml/infer_core/tests/tokenizer_kat.rs:4` | https://pypi.org/pypi/tokenizers/json | release; its ids for 2,000 strings are in the tree, and a digest of what it makes of every code point (kat/record.py) | 1.0.1 | current |
+| safetensors (writes infer_core's test file) | 0.8.0 | `unaos/libs/ml/infer_core/tests/safetensors_kat.rs:5` | https://pypi.org/pypi/safetensors/json | release; the file is in the tree (kat/record.py) | 0.8.0 | current |
+| candle (infer_core answers) | 0.11.1 | `unaos/libs/ml/infer_core/tests/oracle.rs:11` | https://crates.io/api/v1/crates/candle-core | release; its 100 vectors are in the tree (kat/record_candle.rs) | 0.11.1 | current |
+| onnxruntime (gneiss_pal answers) | 1.32.0 | `libs/gneiss_pal/tests/fixtures/minilm_golden.json:1` | https://pypi.org/pypi/onnxruntime/json | release; 20 of infer_core's vectors, to six places | 1.32.0 | current |
+| tokenizers (gneiss_pal answers) | 1.0.1 | `libs/gneiss_pal/tests/fixtures/minilm_golden.json:1` | https://pypi.org/pypi/tokenizers/json | release; the ids of 20 sentences | 1.0.1 | current |
+| libvorbis (audio_core answers) | 1.3.7 | `unaos/libs/media/audio_core/oracle/gen-vorbis.sh:2` | https://github.com/xiph/vorbis.git | release; its ten streams are in the tree, its decodes are made for the test | 1.3.7 | current |
+| libogg (audio_core answers) | 1.3.6 | `unaos/libs/media/audio_core/oracle/gen-vorbis.sh:2` | https://github.com/xiph/ogg.git | release; the container of the same ten streams | 1.3.6 | current |
+| fdk-aac (writes the audio_core AAC streams) | 3.0.0 | `unaos/libs/media/audio_core/oracle/gen-aac.sh:2` | https://github.com/mstorsjo/fdk-aac.git | release; its twelve streams are in the tree | 3.0.0 | current |
+| hpack (http_core Huffman table) | 4.2.0 | `unaos/libs/net/http_core/src/h2/huffman_table.rs:2` | https://pypi.org/pypi/hpack/json | release; the table of RFC 7541 Appendix B, copied from it | 4.2.0 | current |
+| cryptography (tls_core certificates) | 51.0.1 | `unaos/libs/sys/tls_core/vectors.txt:30` | https://pypi.org/pypi/cryptography/json | release; 28 certificates in the tree (tests/gen_x509_fixtures.py) | 51.0.1 | current |
+| OpenSSL (crypto_core XTS vectors) | 4.1.1 | `unaos/libs/sys/crypto_core/tests/xts.rs:9` | https://github.com/openssl/openssl.git | tag; the IEEE 1619 vectors as OpenSSL carries them | 4.1.1 | current |
+| OpenSSL (tls_core and pdf_core key files) | 4.1.1 | `unaos/libs/sys/tls_core/tests/key.rs:2` | https://github.com/openssl/openssl.git | tag; key files made by 3.0.13, and what 4.1.1 reads from them | 4.1.1 | current |
+| CPython (writes the zip_core archive) | 3.15.3 | `unaos/libs/fs/zip_core/tests/zip.rs:6` | https://github.com/python/cpython.git | release; the archive is in the test | 3.15.3 | current |
+| CPython (writes the pixel_core gzip files) | 3.15.3 | `unaos/libs/media/pixel_core/tests/fixtures/README.txt:5` | https://github.com/python/cpython.git | release; the two files are in the tree | 3.15.3 | current |
+| Chromium (js_core pages) | 159.0.8154.112 | `unaos/libs/web/js_core/tests/oracle.rs:3` | https://googlechromelabs.github.io/chrome-for-testing/last-known-good-versions.json | its DOM of three pages, asked again | 159.0.8154.112 | current |
+| Chromium (svg_core scores) | 159.0.8154.112 | `unaos/libs/media/svg_core/tests/digests.txt:1` | https://googlechromelabs.github.io/chrome-for-testing/last-known-good-versions.json | how near our 1,516 pictures are to its own, asked again (QUEUE SVGCHROMIUM159) | 159.0.8154.112 | current |
+| Claude Code (gneiss_pal's recorded lines) | 2.1.289 | `libs/gneiss_pal/src/api/claudecode.rs:34` | https://registry.npmjs.org/@anthropic-ai/claude-code/latest | what the program printed in four runs, in tests/fixtures/claudecode | 2.1.358 | held since 2026-12-30: recording again needs a signed-in account, and one is the owner's (the owner) |

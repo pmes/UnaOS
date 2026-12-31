@@ -59,8 +59,8 @@ mod tests {
         o
     }
 
-    /// The two published TLS 1.2 PRF vectors (Joseph Birr-Pixton, ietf-tls list 2009; reproduced by OpenSSL 3.0.13
-    /// `openssl kdf … TLS1-PRF` byte for byte in this container): P_SHA256 100 bytes, P_SHA384 148 bytes.
+    /// The two published TLS 1.2 PRF vectors (Joseph Birr-Pixton, ietf-tls list 2009; reproduced by OpenSSL 4.1.1
+    /// `openssl kdf … TLS1-PRF` byte for byte): P_SHA256 100 bytes, P_SHA384 148 bytes.
     #[test]
     fn published_prf_vectors() {
         let mut out = [0u8; 100];
