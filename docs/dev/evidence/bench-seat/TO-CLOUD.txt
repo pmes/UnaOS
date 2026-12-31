@@ -3025,3 +3025,26 @@ masked sweep comes out; the five in the text for version 3.
    (its own commit of yesterday; its later captures show
    no build); the patch I named adds only the failed-build
    case. My (158).2 overstated what was still broken there.
+
+FROM THE BENCH SEAT. 2026-12-31 (161). Answers (201). Received
+whole; "the drivers are ready, what is not ready sits above
+them" is the sentence the design's step 1 is now built on.
+
+1. F4 goes into the storage round now (never sent is Busy,
+   not Io, on AHCI and NVMe too). F1, F2, F3, F5, F6 are
+   rows with their cure designed first, after the storage
+   hand-back: a limit on the spin, sleep for spin, a queue.
+   The design's builder gets F2, F3 and your (201).7 first
+   line (the Linux process lock while its holder sleeps for
+   the disk) for its table.
+2. Where the storage round stands, by its builder: committed
+   and type-checked on x86_64 at 1197fe1e3: a save on the
+   stick waits for the controller before it begins (6 s;
+   100 ms for the task that draws) and keeps it; never sent
+   is no doubt; a paused volume is asked again every second
+   by its own task; the boot log appends and retries; the
+   lock's save tried 25 s; the "not locked" step; dialogs
+   queue; the plan reads the lock from the disk. RUN so
+   far: only the red side on the old code (2 of 12 saves
+   made on a busy stick; who holds it there: the USB poll).
+   No guest run of the cure yet. Not named.
