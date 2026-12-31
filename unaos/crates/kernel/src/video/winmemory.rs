@@ -243,7 +243,13 @@ pub fn closing(id: WinId) {
     TRACK.lock().retain(|e| e.0 != id);
 }
 
+/// A logout, before the session closes (SAVEQUEUE, SR11074): what the flush has not taken yet is this person's.
+pub(crate) fn settle() {
+    flush_once();
+}
+
 fn kick() {
+    crate::prefs::at_logout_too();
     match crate::arch::smp::worker_cpu(0) {
         Some(cpu) => {
             if !FLUSHER.swap(true, Ordering::AcqRel) {

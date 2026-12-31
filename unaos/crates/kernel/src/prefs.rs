@@ -488,6 +488,11 @@ fn at_logout(s: crate::fs::pathauth::Logout) -> Option<&'static pathauth_core::N
     None
 }
 
+/// A setting waits for `prefs-apply`: the logout's step must know of it.
+pub(crate) fn at_logout_too() {
+    crate::fs::pathauth::on_logout(at_logout);
+}
+
 /// `users::logout`, before the session closes: a decision not yet saved is saved as the person who made it. One that could
 /// not be saved waits for that person's next login ([`Queued`]) and never answers for the next ([`decision_value`]).
 fn session_ending() {
@@ -495,10 +500,21 @@ fn session_ending() {
         let _ = decisions_flush();
     }
     // F12 (SR10448): a change kept because another save held the turn is saved while its person's session still stands.
+    // SAVEQUEUE (SR11074): first what `prefs-apply` still holds; then, for a task that does not write, the worker does it.
+    crate::prefs_client::settle();
+    #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
+    crate::video::wm::winmemory::settle();
     let t0 = crate::arch::ms();
-    while kept_here() {
-        kept_flush();
-        if !kept_here() {
+    while kept_here() || MIRROR_OWED.load(Ordering::Acquire) {
+        if hands_off() {
+            if !REREADING.swap(true, Ordering::AcqRel) {
+                reread_start();
+            }
+        } else {
+            mirror_owed();
+            kept_flush();
+        }
+        if !kept_here() && !MIRROR_OWED.load(Ordering::Acquire) {
             break;
         }
         if crate::arch::ms().saturating_sub(t0) >= 2_000 {
@@ -547,7 +563,7 @@ fn service_pass() {
         let _ = decisions_flush();
     }
     #[cfg(all(feature = "witness", feature = "tests-at-boot"))] latefix::arm();
-    mirror_owed(); reread_pass(); // READSIDE10 (SR10256): the paced re-read, the kept changes, the notice (file tail)
+    reread_pass(); // READSIDE10 (SR10256): the paced re-read, the kept changes, the notice (file tail)
     let now = crate::arch::ms();
     if now.saturating_sub(WATCH_MS.load(Ordering::Relaxed)) >= WATCH_EVERY_MS {
         WATCH_MS.store(now, Ordering::Relaxed);
@@ -650,12 +666,19 @@ fn save_domain_of(who: &str, d: &str) -> Result<usize, String> {
         Ok(t) if t == want || t.to_toml() == want.to_toml() => {} // re-emit equality covers a NaN value
         _ => return Err(String::from("render does not parse to the tree")),
     }
+    #[cfg(all(feature = "witness", target_arch = "x86_64"))]
+    if saveturn::REFUSE.load(Ordering::Relaxed) {
+        return Err(String::from("refused by the test"));
+    }
     ensure_dirs(&own);
     // `<d>.new` written, read back byte-equal, then renamed over the domain file; a volume with no rename is written direct.
     if !store_mt().put_store_atomic(&p, text.as_bytes(), crate::fs::vfs::KERNEL_PRINCIPAL).map_err(|e| alloc::format!("swap {}: {:?}", p, e))? {
         serial_println!("[prefs] swap=direct (the volume has no rename)");
     }
     on_disk_add(d);
+    for e in KEPT.lock().iter_mut().filter(|e| e.user == who && prefs_core::files::domain_of(&e.ns, &e.k) == d) {
+        (e.was, e.failed) = (want.get(&e.ns, &e.k).cloned(), 0); // SAVEQUEUE: what a kept change goes back to is what the file holds
+    }
     SAVED_N.store(n as u32, Ordering::Relaxed);
     serial_println!("[prefs] saved settings/{} keys={} by={}", d, n, by);
     witness(true);
@@ -775,6 +798,8 @@ struct KernelPersist {
     /// READSIDE10 (SR10256): the key this write is about, and what the tree held for it after the write.
     key: (String, String),
     val: Option<PrefValue>,
+    /// SAVEQUEUE (SR11074): what the tree held before this write (`None` outside = not looked yet).
+    was: Option<Option<PrefValue>>,
     /// READSIDE11 (SR10256): who made the write (the session when it was asked), and whether the first [`with_tree`] had
     /// that person's tree. When it did not, the closure runs on an empty tree and the change is kept for `who`.
     who: String,
@@ -785,7 +810,7 @@ struct KernelPersist {
 
 impl KernelPersist {
     fn new(who: String, ns: &str, k: &str) -> Self {
-        KernelPersist { err: None, domain: Some(prefs_core::files::domain_of(ns, k)), key: (String::from(ns), String::from(k)), val: None, who, real: None, away: false }
+        KernelPersist { err: None, domain: Some(prefs_core::files::domain_of(ns, k)), key: (String::from(ns), String::from(k)), val: None, was: None, who, real: None, away: false }
     }
 }
 
@@ -797,6 +822,9 @@ impl prefs_core::wire::Persist for KernelPersist {
         let mut none = PrefTree::new();
         let mut g = real.then(|| TREE.lock());
         let t: &mut PrefTree = g.as_deref_mut().unwrap_or(&mut none);
+        if self.was.is_none() {
+            self.was = Some(t.get(&self.key.0, &self.key.1).cloned());
+        }
         let r = f(t);
         self.val = t.get(&self.key.0, &self.key.1).cloned();
         r
@@ -807,8 +835,14 @@ impl prefs_core::wire::Persist for KernelPersist {
             // READSIDE10: a domain not read yet, or a tree that is not this person's, keeps the change (file tail).
             Some(d) => {
                 let mut r = Err(String::from(MOVED));
+                let (ns, k) = (self.key.0.clone(), self.key.1.clone());
+                let was = self.was.clone().flatten();
+                let hold = |v: Option<&PrefValue>, turn: bool| keep(&self.who, &d, &ns, &k, v, was.as_ref(), turn);
+                let (off, late) = (hands_off(), firm(&ns, &k) || worker_writes());
+                let seq = KEPT_SEQ.load(Ordering::Acquire);
                 for _ in 0..2 {
-                    match keep(&self.who, &d, &self.key.0, &self.key.1, self.val.as_ref(), false) {
+                    // SAVEQUEUE (SR11074): the task that draws and the input pumps never write; the worker does.
+                    match hold(self.val.as_ref(), off) {
                         Keep::No => {}
                         k => {
                             self.away = matches!(k, Keep::Away);
@@ -817,7 +851,8 @@ impl prefs_core::wire::Persist for KernelPersist {
                     }
                     r = save_domain_of(&self.who, &d);
                     // READSIDE13: another save holds the turn and cannot be waited out here: the pass saves this change.
-                    if matches!(&r, Err(e) if e == SAVING) && !matches!(keep(&self.who, &d, &self.key.0, &self.key.1, self.val.as_ref(), true), Keep::No) {
+                    // SAVEQUEUE: a decision, and what a worker writes for a pane, is asked again whatever the refusal was.
+                    if matches!(&r, Err(e) if e == SAVING || (late && e != MOVED)) && !matches!(hold(self.val.as_ref(), true), Keep::No) {
                         return Ok(());
                     }
                     if !matches!(&r, Err(e) if e == MOVED) {
@@ -825,7 +860,7 @@ impl prefs_core::wire::Persist for KernelPersist {
                     }
                 }
                 match &r {
-                    Ok(_) => kept_drop(&self.who, &self.key.0, &self.key.1),
+                    Ok(_) => kept_drop(&self.who, &self.key.0, &self.key.1, seq),
                     Err(_) => not_saved(&d),
                 }
                 r
@@ -1881,7 +1916,8 @@ pub fn decisions() -> Vec<Decision> {
 }
 
 /// Revoke the decision at `key` (a [`Decision::key`]): it leaves the queue and the tree and its domain file is saved, so
-/// the next ask asks. A failed save puts it back (store and RAM never disagree). `true` = a decision was dropped.
+/// the next ask asks. SAVEQUEUE (SR11074): it is gone from memory at once and never comes back because a save failed: the
+/// removal is kept and asked again until the file has it. `true` = a decision was dropped.
 pub fn revoke(key: &str) -> bool {
     use prefs_core::wire::Persist as _;
     let who = session_user();
@@ -1894,16 +1930,10 @@ pub fn revoke(key: &str) -> bool {
     };
     let mut kp = KernelPersist::new(who, NS, key); // READSIDE11: the one write road (the tree's owner, the kept removal)
     let old = kp.with_tree(|t| t.remove(NS, key));
-    let kept = old.is_none() && kp.real == Some(true) && !matches!(keep(&kp.who, &prefs_core::files::domain_of(NS, key), NS, key, None, false), Keep::No);
+    let kept = old.is_none() && kp.real == Some(true) && !matches!(keep(&kp.who, &prefs_core::files::domain_of(NS, key), NS, key, None, None, false), Keep::No);
     if old.is_some() || kp.real == Some(false) {
         if kp.save().is_err() {
-            kp.with_tree(|t| {
-                if let Some(v) = &old {
-                    let _ = t.set(NS, key, v.clone());
-                }
-            });
-            serial_println!("[decision] revoke key={} ok=0 why={} (kept)", key, kp.err.unwrap_or_default());
-            return false;
+            serial_println!("[decision] revoke key={} why={} (gone from memory, not from the file)", key, kp.err.take().unwrap_or_default());
         }
     }
     let ok = queued || old.is_some() || kept || kp.away;
@@ -2137,10 +2167,13 @@ fn machine_mirror(ns: &str, k: &str, v: Option<&PrefValue>) {
     if !OWNER.lock().as_ref().is_some_and(|o| !o.home.is_empty() && o.user == session_user()) {
         return;
     }
+    if hands_off() {
+        return mirror_later(); // SAVEQUEUE (SR11074)
+    }
     let d = prefs_core::files::domain_of(ns, k);
     let dir = alloc::format!("/{}", prefs_core::files::DIR);
     let p = alloc::format!("{}/{}", dir, d);
-    let Some(_g) = save_turn() else { MIRROR_OWED.store(true, Ordering::Release); return }; // READSIDE13: the pass mirrors it
+    let Some(_g) = save_turn() else { return mirror_later() }; // READSIDE13: the pass mirrors it
     let mut t = match read_got(&p) {
         Ok(Some(b)) => match parse_said(&p, &b) {
             Ok(t) => t,
@@ -2152,7 +2185,7 @@ fn machine_mirror(ns: &str, k: &str, v: Option<&PrefValue>) {
         Ok(None) => PrefTree::new(),
         Err(e) => {
             serial_println!("[prefs] machine settings/{} unreadable ({:?}): not mirrored", d, e); // BUSYKERNEL (SR10235): never a one-key file over the store
-            return;
+            return mirror_refused(&d);
         }
     };
     if t.get(ns, k) == v {
@@ -2170,6 +2203,9 @@ fn machine_mirror(ns: &str, k: &str, v: Option<&PrefValue>) {
     let mt = store_mt();
     let _ = lay_machine_dir(&mt, &dir, "mirror"); let ok = mt.put_store_atomic(&p, text.as_bytes(), crate::fs::vfs::KERNEL_PRINCIPAL).is_ok(); // MACHINESTOREONELAY (rmbp-ledger B1167): the machine folder is laid and stamped ROOTACL `system` by the ONE lay before its swap (file tail; was MACHINESTOREACL B1150's own create + stamp). Named in-place hunk
     serial_println!("[prefs] machine settings/{} {}.{}={} wrote={}", d, ns, k, shown, ok as u8);
+    if !ok {
+        mirror_refused(&d);
+    }
 }
 
 // ── MACHINESTOREPLANT (rmbp-ledger B1156, BP-storage-11) — TAIL-APPENDED ───────────────────────────────────────────────
@@ -2220,7 +2256,7 @@ pub fn unset(ns: &str, k: &str) -> Result<bool, SetError> {
     let mut kp = KernelPersist::new(who, ns, k);
     let old = kp.with_tree(|t| t.remove(ns, k));
     if old.is_none() && kp.real == Some(true) {
-        if !matches!(keep(&kp.who, &prefs_core::files::domain_of(ns, k), ns, k, None, false), Keep::No) {
+        if !matches!(keep(&kp.who, &prefs_core::files::domain_of(ns, k), ns, k, None, None, false), Keep::No) {
             return Ok(true); // READSIDE10: its file is not read yet, so whether it holds the key is not known: the unset is kept
         }
         serial_println!("[prefs] unset {}.{} ok=1 was=unset", ns, k);
@@ -2920,6 +2956,11 @@ struct Kept {
     v: Option<PrefValue>,
     /// The order it was kept in: a save drops only what it wrote.
     seq: u64,
+    /// SAVEQUEUE (SR11074): what the file holds for it: the value goes back to this when the worker gives up ([`kept_refused`]).
+    was: Option<PrefValue>,
+    /// When the worker's write of it was first refused (`0`: not yet), and whether the person was told.
+    failed: u64,
+    told: bool,
 }
 
 /// READSIDE11 (SR10256, review C1): whose settings these are. The user's name (empty = no session) and their home.
@@ -3139,7 +3180,7 @@ enum Keep {
 /// Keep `who`'s change (`None` = an unset) when it cannot be saved yet. On [`Keep::No`] the tree is made to hold the change
 /// first (a re-read may have replaced it since the write).
 /// READSIDE13: `turn` = keep it whatever the domain's state: the save's turn was not to be had.
-fn keep(who: &str, d: &str, ns: &str, k: &str, v: Option<&PrefValue>, turn: bool) -> Keep {
+fn keep(who: &str, d: &str, ns: &str, k: &str, v: Option<&PrefValue>, was: Option<&PrefValue>, turn: bool) -> Keep {
     let mut g = KEPT.lock();
     let away = !owner_is(who) || session_user() != who;
     let not_read = unread(d);
@@ -3147,16 +3188,16 @@ fn keep(who: &str, d: &str, ns: &str, k: &str, v: Option<&PrefValue>, turn: bool
     if wait {
         crate::fs::pathauth::on_logout(at_logout); // F12: saved at the latest when the session ends
         let old = g.iter().position(|e| e.user == who && e.ns == ns && e.k == k);
-        if old.is_none() && g.len() >= KEPT_MAX {
+        if old.is_none() && g.len() >= KEPT_MAX && !firm(ns, k) {
             return Keep::No;
         }
-        let e = Kept { user: String::from(who), ns: String::from(ns), k: String::from(k), v: v.cloned(), seq: KEPT_SEQ.fetch_add(1, Ordering::Relaxed) + 1 };
+        let seq = KEPT_SEQ.fetch_add(1, Ordering::AcqRel) + 1;
         match old {
-            Some(i) => g[i] = e,
-            None => g.push(e),
+            Some(i) => (g[i].v, g[i].seq) = (v.cloned(), seq),
+            None => g.push(Kept { user: String::from(who), ns: String::from(ns), k: String::from(k), v: v.cloned(), seq, was: was.cloned(), failed: 0, told: false }),
         }
         if away || !not_read {
-            REREAD_OWED.store(true, Ordering::Release);
+            pass_due();
         } else {
             let _ = KEPT_SAY.compare_exchange(0, 1, Ordering::AcqRel, Ordering::Relaxed);
         }
@@ -3176,16 +3217,103 @@ fn keep(who: &str, d: &str, ns: &str, k: &str, v: Option<&PrefValue>, turn: bool
         return Keep::Away;
     }
     if wait {
-        serial_println!("[prefs] kept {}.{} (settings/{} {})", ns, k, d, if not_read { "is not read yet" } else { "is being saved: the next pass saves this" });
+        serial_println!("[prefs] kept {}.{} (settings/{} {})", ns, k, d, if not_read { "is not read yet" } else { "is saved by the next pass" });
         return Keep::Unread;
     }
     Keep::No
 }
 
-/// The key was saved by an ordinary write: nothing kept for it is owed.
-fn kept_drop(who: &str, ns: &str, k: &str) {
-    KEPT.lock().retain(|e| !(e.user == who && e.ns == ns && e.k == k));
+/// The key was saved by an ordinary write: nothing kept for it up to `seq` is owed (a change kept during the write is).
+fn kept_drop(who: &str, ns: &str, k: &str, seq: u64) {
+    KEPT.lock().retain(|e| !(e.user == who && e.ns == ns && e.k == k && e.seq <= seq));
 }
+
+// ── SAVEQUEUE (LEDGER SR11074): the task that draws and the input pumps hand their settings to the worker ──
+
+/// The worker asks this long for a kept change its disk refuses, counted from the first refusal; then the value goes back and
+/// the person is told.
+const GIVE_UP_MS: u64 = 30_000;
+
+/// Is this one of the tasks the screen or the keys wait for? They change the setting in memory, and `prefs-reread` writes it.
+pub(crate) fn hands_off() -> bool {
+    #[cfg(target_arch = "x86_64")]
+    return !saveturn::old() && crate::arch::smp::worker_cpu(0).is_some() && (crate::drivers::diskcmd::on_render() || matches!(crate::arch::sched::current_name(), Some("hid-pump" | "usb-pump")));
+    #[cfg(not(target_arch = "x86_64"))]
+    false
+}
+
+/// A worker that writes what such a task asked for: a refused write is kept too, not lost with the worker's one try.
+fn worker_writes() -> bool {
+    cfg!(target_arch = "x86_64") && matches!(crate::arch::sched::current_name(), Some("prefs-apply" | "winmem-flush"))
+}
+
+/// A person's answer to an ask. One taken back must not come back because a disk was slow, so none ever goes back.
+fn firm(ns: &str, k: &str) -> bool {
+    ns == NS && k.strip_prefix(DECISIONS).is_some_and(|r| r.starts_with('.'))
+}
+
+/// Something waits for the worker: at the next pass, or at the pace already running.
+fn pass_due() {
+    if !REREAD_OWED.swap(true, Ordering::AcqRel) {
+        REREAD_GAP.store(REREAD_MIN_MS, Ordering::Relaxed);
+        REREAD_AT.store(0, Ordering::Relaxed);
+    }
+}
+
+/// The volume refused the worker's write of `d`. Within [`GIVE_UP_MS`] it is asked again (`true`); after it the values go back
+/// to what the file holds and the person is told, once. A decision ([`firm`]) stays as it was given: told, and asked again.
+fn kept_refused(own: &Owner, d: &str) -> bool {
+    let now = crate::arch::ms().max(1);
+    let give_up = GIVE_UP_MS;
+    #[cfg(all(feature = "witness", target_arch = "x86_64"))]
+    let give_up = saveturn::GIVE_UP.load(Ordering::Relaxed).min(give_up);
+    let (mut back, mut tell, mut owed) = (0usize, false, false);
+    let old = {
+        let mut g = KEPT.lock();
+        if OWNER.lock().as_ref() != Some(own) {
+            return true;
+        }
+        let mut t = TREE.lock();
+        let old = t.clone();
+        g.retain_mut(|e| {
+            if e.user != own.user || prefs_core::files::domain_of(&e.ns, &e.k) != d {
+                return true;
+            }
+            if e.failed == 0 {
+                e.failed = now;
+            }
+            let over = now.saturating_sub(e.failed) >= give_up;
+            if over && !e.told {
+                (e.told, tell) = (true, true);
+            }
+            if !over || firm(&e.ns, &e.k) {
+                owed = true;
+                return true;
+            }
+            if t.get(&e.ns, &e.k) == e.v.as_ref() {
+                let _ = match &e.was {
+                    Some(v) => t.set(&e.ns, &e.k, v.clone()).is_ok(),
+                    None => t.remove(&e.ns, &e.k).is_some(),
+                };
+            }
+            back += 1;
+            false
+        });
+        old
+    };
+    if back > 0 {
+        let n = GAVE_UP.fetch_add(back as u32, Ordering::Relaxed) + back as u32;
+        serial_println!("[prefs] kept settings/{} given up keys={} (this boot {}): the values go back", d, back, n);
+        let _ = reload_post(&old, crate::arch::ms());
+    }
+    if tell {
+        not_saved(d);
+    }
+    owed
+}
+
+/// Changes the worker gave up, this boot.
+static GAVE_UP: AtomicU32 = AtomicU32::new(0);
 
 /// This user's kept changes over `t` (one domain's, or all).
 fn kept_over(kept: &[Kept], t: &mut PrefTree, user: &str, only: Option<&str>) {
@@ -3247,7 +3375,7 @@ fn kept_flush() {
             }
             Err(e) => {
                 serial_println!("[prefs] kept settings/{} not saved yet: {}", d, e);
-                owed = true;
+                owed |= e == MOVED || kept_refused(&own, &d);
             }
         }
     }
@@ -3270,6 +3398,11 @@ fn reread_pass() {
     if !REREAD_OWED.load(Ordering::Acquire) || crate::arch::ms() < REREAD_AT.load(Ordering::Relaxed) || REREADING.swap(true, Ordering::AcqRel) {
         return;
     }
+    reread_start();
+}
+
+/// The caller has taken [`REREADING`].
+fn reread_start() {
     #[cfg(target_arch = "x86_64")]
     if let Some(cpu) = crate::arch::smp::worker_cpu(0) {
         crate::arch::sched::spawn_stack("prefs-reread", reread_task, cpu, cpu, crate::arch::sched::PRIO_NORMAL, crate::arch::sched::RENDER_PATH_STACK_SIZE);
@@ -3280,6 +3413,7 @@ fn reread_pass() {
 
 fn reread_task(_cpu: usize) {
     REREAD_OWED.store(false, Ordering::Release);
+    mirror_owed();
     reread();
     if REREAD_OWED.load(Ordering::Acquire) {
         let gap = REREAD_GAP.load(Ordering::Relaxed);
@@ -3685,12 +3819,37 @@ fn gone_files(mt: &crate::fs::vfs::MountTable, own: &Owner) -> Vec<String> {
 
 /// A machine mirror found no turn: every machine key is mirrored again from the tree by the next pass.
 static MIRROR_OWED: AtomicBool = AtomicBool::new(false);
+/// When the machine's copy was first refused (`0`: it is not), and how often it was given up, this boot.
+static MIRROR_FAILED: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+static MIRROR_LOST: AtomicU32 = AtomicU32::new(0);
+
+fn mirror_later() {
+    MIRROR_OWED.store(true, Ordering::Release);
+    pass_due();
+}
+
+/// The volume refused the machine's copy: asked again as a kept change is, then counted and told, once.
+fn mirror_refused(d: &str) {
+    let now = crate::arch::ms().max(1);
+    let since = MIRROR_FAILED.compare_exchange(0, now, Ordering::AcqRel, Ordering::Acquire).err().unwrap_or(now);
+    if now.saturating_sub(since) < GIVE_UP_MS {
+        return mirror_later();
+    }
+    MIRROR_FAILED.store(0, Ordering::Release);
+    let n = MIRROR_LOST.fetch_add(1, Ordering::Relaxed) + 1;
+    serial_println!("[prefs] machine settings/{} given up (this boot {}): the next change of it asks again", d, n);
+    not_saved(d);
+}
 
 fn mirror_owed() {
     if MIRROR_OWED.swap(false, Ordering::AcqRel) {
         for k in MACHINE_KEYS {
             machine_mirror(NS, k, get(NS, k).as_ref());
+            if MIRROR_OWED.load(Ordering::Acquire) {
+                return; // refused: one wait a pass
+            }
         }
+        MIRROR_FAILED.store(0, Ordering::Release);
     }
 }
 
@@ -3761,6 +3920,11 @@ pub fn put_back_int(k: &str, was: Option<i64>) {
 pub mod saveturn {
     #[cfg(feature = "witness")]
     pub static OLD: super::AtomicBool = super::AtomicBool::new(false);
+    /// `tests savequeue` (SR11074): a shorter time to give up after, and the volume's refusal of every settings write.
+    #[cfg(feature = "witness")]
+    pub static GIVE_UP: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(u64::MAX);
+    #[cfg(feature = "witness")]
+    pub static REFUSE: super::AtomicBool = super::AtomicBool::new(false);
 
     #[inline]
     pub(super) fn old() -> bool {

@@ -522,6 +522,7 @@ fn defer_core() -> Option<usize> {
 fn defer_set(k: &str, v: PrefValue) -> Option<PrefValue> {
     let Some(cpu) = flush_core() else { return Some(v) }; // PREFS-FLUSH-KNOBOFF (rmbp-ledger B1203): the core pick is `flush_core` on every build, both arches (x86 = defer_core, aarch64 = the render task on a worker core; B1200 tail). LINE-NEUTRAL fold
     {
+        crate::prefs::at_logout_too();
         let mut q = DEFERRED.lock();
         if q.is_empty() {
             DEFER_T0_MS.store(crate::arch::ms(), Ordering::Relaxed);
@@ -2151,6 +2152,13 @@ fn applier_cpu() -> usize {
 
 /// `prefs_apply`'s loop head: run every deferred PrefSet through the one flush body (no drain gate held).
 // PREFS-FLUSH-KNOBOFF (rmbp-ledger B1203): every build (was cfg(busreg)); the loop-head flush. Named in-place hunk
+pub(crate) fn settle() {
+    // SAVEQUEUE (SR11074): a logout; what the applier has not run yet is this person's, not the next one's.
+    if !DEFERRED.lock().is_empty() {
+        prefs_flush(0);
+    }
+}
+
 fn flush_deferred() {
     let n = DEFERRED.lock().len();
     if n == 0 {

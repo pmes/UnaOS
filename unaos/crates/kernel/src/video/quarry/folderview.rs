@@ -212,6 +212,21 @@ pub fn resolve(mt: &Actor, dir: &str) -> (View, String, bool) {
     let mut cur = Some(dir);
     for depth in 0..WALK_MAX {
         let Some(d) = cur else { break };
+        // SAVEQUEUE (SR11074): a view that waits for its write is the folder's view; one being taken off is not.
+        if let Some(w) = later::waiting(d) {
+            let Some(mut w) = w else {
+                if depth == 0 {
+                    writable = mt.may_write(d);
+                }
+                cur = parent(d);
+                continue;
+            };
+            let src = if depth == 0 { String::from("own") } else { alloc::format!("inherit:{}", d) };
+            if depth > 0 {
+                w.attr_sort = None;
+            }
+            return (w, src, if depth == 0 { mt.may_write(d) } else { writable });
+        }
         match mt.list_attrs(d) {
             Ok(attrs) => {
                 if depth == 0 {
@@ -430,18 +445,161 @@ pub fn service() {
 
 fn drain() {
     let batch: Vec<(String, View)> = core::mem::take(&mut FV.lock().pending);
-    if batch.is_empty() {
-        return;
+    for (dir, v) in batch {
+        later::put(dir, Some(v));
     }
-    let Ok(mt) = Actor::person() else { return }; // nobody at the glass: the change is dropped
-    for (dir, v) in batch.iter() {
-        let r = save(&mt, dir, v);
-        serial_println!(
-            "[folderview] save dir={} mode={} cols={} sort={} frame={} ok={}",
-            dir, v.mode, enc_columns(&v.widths), enc_sort(v),
-            v.frame.map(enc_frame).unwrap_or_else(|| String::from("-")),
-            match &r { Ok(()) => String::from("1"), Err(e) => alloc::format!("0({:?})", e) }
-        );
+}
+
+/// SAVEQUEUE (LEDGER SR11074): the folders' views are written by a worker, never by the task that draws. One entry a folder, the
+/// later one wins; written as the person who made it, in their session only. A refused write is asked again for 30 s, then
+/// counted and told. A logout, a restart and a shutdown wait for it, two seconds at most.
+mod later {
+    use super::*;
+    use core::sync::atomic::{AtomicBool, AtomicU64};
+
+    struct Owed {
+        by: Actor,
+        dir: String,
+        /// `None`: the folder's own view is taken off.
+        view: Option<View>,
+        seq: u64,
+        failed: u64,
+    }
+
+    static OWED: crate::sync::Mutex<Vec<Owed>> = crate::sync::Mutex::new(Vec::new());
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    static LIVE: AtomicBool = AtomicBool::new(false);
+    static LOST: AtomicU32 = AtomicU32::new(0);
+    static TOLD_AT: AtomicU64 = AtomicU64::new(0);
+    const GIVE_UP_MS: u64 = 30_000;
+    const AT_LOGOUT_MS: u64 = 2_000;
+
+    pub(super) fn put(dir: String, view: Option<View>) {
+        // The lock screen may have come up since the person changed it: `upkeep` is that person still.
+        let by = Actor::upkeep();
+        if by.ended() {
+            return; // nobody is signed in: there is no view of theirs
+        }
+        crate::fs::pathauth::on_logout(at_logout);
+        {
+            let mut q = OWED.lock();
+            q.retain(|e| e.dir != dir);
+            q.push(Owed { by, dir, view, seq: SEQ.fetch_add(1, Ordering::Relaxed) + 1, failed: 0 });
+        }
+        start();
+    }
+
+    /// The view that waits for `dir`'s write (`Some(None)`: it is being taken off).
+    pub(super) fn waiting(dir: &str) -> Option<Option<View>> {
+        OWED.lock().iter().find(|e| e.dir == dir && !e.by.ended()).map(|e| e.view.clone())
+    }
+
+    fn start() {
+        match crate::arch::smp::worker_cpu(0) {
+            Some(cpu) => {
+                if !LIVE.swap(true, Ordering::AcqRel) {
+                    crate::arch::sched::spawn_stack("folderview-save", run, 0, cpu, crate::arch::sched::PRIO_NORMAL, crate::arch::sched::RENDER_PATH_STACK_SIZE);
+                }
+            }
+            None => {
+                pass();
+            }
+        }
+    }
+
+    fn run(_: usize) {
+        let mut gap = 1_000;
+        loop {
+            if pass() {
+                LIVE.store(false, Ordering::Release);
+                if OWED.lock().is_empty() || LIVE.swap(true, Ordering::AcqRel) {
+                    return;
+                }
+                gap = 1_000;
+                continue;
+            }
+            crate::arch::sched::sleep_ms(gap);
+            gap = (gap * 2).min(8_000);
+        }
+    }
+
+    /// Write what waits, oldest first. `true`: nothing is left. The first refusal by the device ends the pass.
+    fn pass() -> bool {
+        loop {
+            let Some((by, dir, view, seq)) = OWED.lock().first().map(|e| (e.by.again(), e.dir.clone(), e.view.clone(), e.seq)) else { return true };
+            let r = match &view {
+                _ if by.ended() => Err(VfsError::Denied),
+                Some(v) => save(&by, &dir, v),
+                None => clear(&by, &dir),
+            };
+            match &view {
+                Some(v) => serial_println!(
+                    "[folderview] save dir={} mode={} cols={} sort={} frame={} ok={}",
+                    dir, v.mode, enc_columns(&v.widths), enc_sort(v),
+                    v.frame.map(enc_frame).unwrap_or_else(|| String::from("-")),
+                    match &r { Ok(()) => String::from("1"), Err(e) => alloc::format!("0({:?})", e) }
+                ),
+                None => serial_println!("[folderview] cleared dir={} ok={}", dir, r.is_ok() as u8),
+            }
+            let now = crate::arch::ms().max(1);
+            let mut q = OWED.lock();
+            let Some(i) = q.iter().position(|e| e.seq == seq) else { continue }; // a later view of this folder took its place
+            let again = matches!(r, Err(VfsError::Backend(_))) && !by.ended();
+            if again {
+                if q[i].failed == 0 {
+                    q[i].failed = now;
+                }
+                if now.saturating_sub(q[i].failed) < GIVE_UP_MS {
+                    return false;
+                }
+            }
+            q.remove(i);
+            drop(q);
+            match r {
+                Ok(()) | Err(VfsError::NoSuchPath) => {} // a folder that is gone has no view to lose
+                Err(e) => lost(&dir, &e, now),
+            }
+        }
+    }
+
+    fn lost(dir: &str, e: &VfsError, now: u64) {
+        let n = LOST.fetch_add(1, Ordering::Relaxed) + 1;
+        serial_println!("[folderview] view of {} NOT saved: {:?} (this boot {})", dir, e, n);
+        let last = TOLD_AT.load(Ordering::Relaxed);
+        if last == 0 || now.saturating_sub(last) >= 60_000 {
+            TOLD_AT.store(now, Ordering::Relaxed);
+            let _ = crate::video::notify::post_full(b"system", b"Folder view not saved", b"The disk refused it. The folder may open as before.", b"", crate::video::notify::ACT_NONE, &[]);
+        }
+    }
+
+    fn at_logout(s: crate::fs::pathauth::Logout) -> Option<&'static pathauth_core::Notice> {
+        if matches!(s, crate::fs::pathauth::Logout::Save) {
+            // What the window still holds back for its latch goes too.
+            let last = {
+                let attr = attr_sort_key();
+                let st = COLS.lock();
+                let mut f = FV.lock();
+                (core::mem::take(&mut f.dirty) && f.writable && !f.dir.is_empty()).then(|| (f.dir.clone(), snapshot(&st, &f, attr)))
+            };
+            drain();
+            if let Some((d, v)) = last {
+                put(d, Some(v));
+            }
+            let t0 = crate::arch::ms();
+            while !OWED.lock().is_empty() {
+                if crate::arch::ms().saturating_sub(t0) >= AT_LOGOUT_MS || crate::arch::sched::current_id().is_none() || crate::arch::irqs_masked() {
+                    serial_println!("[folderview] {} view(s) NOT saved at the end of the session", OWED.lock().len());
+                    break;
+                }
+                crate::arch::sched::sleep_ms(10);
+            }
+        }
+        None
+    }
+
+    #[cfg(feature = "witness")]
+    pub(super) fn left() -> (usize, u32) {
+        (OWED.lock().len(), LOST.load(Ordering::Relaxed))
     }
 }
 
@@ -544,12 +702,10 @@ fn reset() {
         f.pending.retain(|(p, _)| *p != d);
         (d, f.writable)
     };
-    let r = if writable { Some(Actor::person().map_err(VfsError::from).and_then(|a| clear(&a, &dir))) } else { None };
-    serial_println!(
-        "[folderview] menu reset dir={} cleared={}",
-        dir,
-        match &r { Some(Ok(())) => String::from("1"), Some(Err(e)) => alloc::format!("0({:?})", e), None => String::from("0(no-attributes)") }
-    );
+    serial_println!("[folderview] menu reset dir={} cleared={}", dir, if writable { "asked" } else { "0(no-attributes)" });
+    if writable {
+        later::put(dir, None);
+    }
     {
         let mut f = FV.lock();
         f.dir.clear();
