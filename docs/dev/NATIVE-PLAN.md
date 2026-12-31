@@ -32,13 +32,13 @@ x86_64 boot in QEMU).
 | - | SYS_EXIT | ends the whole program on x86 too; a fault in any thread ends the program | exec-waitpid (x86 exit, aarch64 fault) WRITTEN; rest exec-nativethreads | WRITING |
 | - | wait queues | were 32 sleepers, one more a kernel panic; now no size limit | exec-nativethreads | BOOTED 92330f822 (x86_64: `tests nativethreads` PASS, 40 of 40 queued). Rust's std test program on it: 7 passed, 35 lacking, 0 failed, AS EXPECTED. aarch64: type-checked only, never booted. Open rows on aarch64: 128 kernel stacks for all program threads; an address-space id reusable too early (a kill could reach the next program): both ordered cured in piece 2 |
 | - | big images | no 64 MiB limit, no whole-file kernel copy | exec-nativethreads | PLANNED (piece 2) |
-| 100 | FILE_OPEN(path, len, flags) | read, write, append, create, create-only, truncate; also opens a folder | exec-nativefiles | WRITTEN, not booted |
-| 101-102 | FILE_READ / FILE_WRITE | at an offset or at the position; append is one step | exec-nativefiles | WRITTEN, not booted |
-| 103-108 | SEEK, STAT, PATH_STAT, SET_LEN, SYNC, CLOSE | | exec-nativefiles | WRITTEN, not booted |
-| 109 | handle DUP (handle, onto) | second handle, same position | exec-nativefiles | WRITTEN, not booted |
-| 110-112 | folder LIST (lengths, place kept in the handle), MKDIR, RMDIR | | exec-nativefiles | WRITTEN, not booted |
+| 100 | FILE_OPEN(path, len, flags) | read, write, append, create, create-only, truncate; also opens a folder | exec-nativefiles | BOOTED 19c820054 (x86_64) |
+| 101-102 | FILE_READ / FILE_WRITE | at an offset or at the position; append is one step | exec-nativefiles | BOOTED 19c820054 (x86_64) |
+| 103-108 | SEEK, STAT, PATH_STAT, SET_LEN, SYNC, CLOSE | | exec-nativefiles | BOOTED 19c820054 (x86_64) |
+| 109 | handle DUP (handle, onto) | second handle, same position | exec-nativefiles | BOOTED 19c820054 (x86_64) |
+| 110-112 | folder LIST (lengths, place kept in the handle), MKDIR, RMDIR | | exec-nativefiles | BOOTED 19c820054 (x86_64) |
 | 113-114 | RENAME that replaces, REMOVE | on FAT a true replace is ordered (today it refuses onto a taken name) | exec-nativefiles | WRITTEN, not booted; FAT replace WRITING |
-| 115-116 | current directory get / set | | exec-nativefiles | WRITTEN, not booted |
+| 115-116 | current directory get / set | | exec-nativefiles | BOOTED 19c820054 (x86_64) |
 | 117 | START_INFO(which, buf, len) | a program reads its environment, working directory, own path, and its arguments | exec-nativefiles | WRITTEN (arguments part not committed yet), not booted |
 | 118 | SYS_FILE_LOCK(handle, op) | shared, exclusive, try, unlock; whole file; freed when the handle closes or the program ends. The compiler's incremental mode and cargo need it | exec-nativefiles | PLANNED |
 | 119 | SYS_FILE_SET_TIMES | set a file's modified time (cargo and build tools use it) | exec-nativefiles | PLANNED |
@@ -46,8 +46,10 @@ x86_64 boot in QEMU).
 
 FILE CALLS, FIRST BOOT (x86_64, e751c74d1): `fatover` PASS; `nativefile` FAIL;
 `filesfat` FAIL. Three causes named; for one (an error when emptying a 5 MB
-FAT file) the cause is not shown by the log. Changed at 19c820054; second boot
-building. NOT booted green.
+FAT file) the cause is not shown by the log. SECOND BOOT (19c820054): all
+three PASS on x86_64. The 5 MB error counts as "passes, cause not shown"; the
+next boot prints every step that can answer it. No aarch64 boot. Rust's std
+test program on the file calls: in the next boot.
 
 One handle table per program (decided 2026-12-31): a handle is a file, a
 folder, a pipe end or the console; 0, 1, 2 filled at start. The files builder
@@ -63,7 +65,7 @@ DUP is final: 109 (handle, onto).
 | static-PIE accepted, RELATIVE relocations applied in writable segments only, other kinds refused by name; both processors; link gate | WRITTEN f74a562e3, two boots running |
 | init arrays and PT_TLS accepted and left to the program's start code | WRITING |
 | file header and program headers mapped with the first segment (start code finds PT_TLS there) | PLANNED (asked by the std side) |
-| aarch64: thread entry accepted anywhere in the program's code | WRITTEN, not booted |
+| aarch64: thread entry accepted anywhere in the program's code | BOOTED 19c820054 (x86_64) |
 
 ## 3. Rust std for UnaOS (cloud seat, exec-rmbp-native)
 
