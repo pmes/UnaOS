@@ -2,9 +2,9 @@
 // Copyright (C) 2026 The Architect & Una
 
 //! CHARTER: Kernel. `tests sleepwake` (LEDGER SR10885): a task asleep wakes in time beside one that yields with interrupts off, which is how a
-//! Linux call waits. Each worker core has its turns. With the scheduler's interrupt window shut on that core (`shut_ms`, the shortest wait of any
-//! core) the sleeper must be late by half the yielder's run at least, or the fault was not made and the run says nothing; with it open
-//! (`open_ms`, the longest wait) it must be in time.
+//! Linux call waits. Each worker core has its turns. With the scheduler's interrupt window shut on that core (`shut_ms`, the longest wait of any
+//! core) a sleeper must be late by half the yielder's run at least, or the fault was not made and the run says nothing. One core is enough: on
+//! another a task that runs with interrupts on may take the ticks. With the window open (`open_ms`, the longest wait) every core must be in time.
 //!
 //! `:: SLEEPWAKE: cores=<n> asked_ms=20 shut_ms=<n> open_ms=<n> bound=60 -> PASS|FAIL|SKIP ::`
 
@@ -60,12 +60,12 @@ fn turn(cpu: usize, shut: bool) -> Option<u64> {
 
 pub fn selftest() {
     let here = crate::arch::percpu::this_cpu().cpu_index as usize;
-    let (mut cores, mut late, mut worst, mut lost) = (0, u64::MAX, 0, false);
+    let (mut cores, mut late, mut worst, mut lost) = (0, 0, 0, false);
     for cpu in (0..crate::arch::gdt::MAX_CPUS).map_while(crate::arch::smp::worker_cpu).filter(|&c| c != here && c != 0) {
         cores += 1;
         for shut in [true, false] {
             match turn(cpu, shut) {
-                Some(ms) if shut => late = late.min(ms),
+                Some(ms) if shut => late = late.max(ms),
                 Some(ms) => worst = worst.max(ms),
                 None => lost = true,
             }

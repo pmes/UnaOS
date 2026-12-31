@@ -6862,7 +6862,7 @@ fn x86_render_service(cpu: usize) {
                                         break;
                                     }
                                 } else if unaos_kernel::serialdoor::take_door() { unaos_kernel::serialdoor::key(c); }
-                            } else if handle_key(c, &mut console, &mut pal) {
+                            } else if { let took = handle_key(c, &mut console, &mut pal); unaos_kernel::video::lag::consumed(); took } { // INPUTSTALL (SR10899): this layer is drawn by `pal.render()` below, and no composite pass ever ends the key's timing
                                 break;
                             }
                         }
