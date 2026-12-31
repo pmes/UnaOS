@@ -1421,7 +1421,7 @@ mitem arch/x86_64/linuxabi/sys.rs::WRITE_WHOLE kernel -- the Linux ABI at the sy
 file arch/x86_64/linuxabi/space.rs KERNEL size=9468 mods=0 mentions=0 tokens=0 ledger=SR10941 -- a Linux program's address space and its size
 file arch/x86_64/linuxabi/table.rs KERNEL size=10006 mods=0 mentions=0 tokens=0 ledger=SR10942 -- the table of Linux programs, and what an ended one leaves
 file arch/x86_64/linuxabi/lines.rs KERNEL size=572 mods=0 mentions=0 tokens=0 ledger=SR10943 -- a Linux program's output cut into the terminal's lines
-raise arch/x86_64/linuxabi/vm.rs ceiling=25150 ledger=SR10952 -- exec-linuxmem +894: ranges asked for before they are made, pages by a hint, what counts as free (SR10935, SR10937, SR10939)
+raise arch/x86_64/linuxabi/vm.rs ceiling=25130 ledger=SR10952 -- exec-linuxmem +874: ranges asked for before they are made, pages by a hint, what counts as free (SR10935, SR10937, SR10939)
 raise arch/x86_64/linuxabi/sys.rs ceiling=34532 ledger=SR10953 -- exec-linuxmem +339: writes, pipes and folders that may be refused (SR10936)
 raise arch/x86_64/linuxabi/ldso.rs ceiling=7797 ledger=SR10954 -- exec-linuxmem +51: the loader asks for the room of a range (SR10935)
 raise video/wm.rs ceiling=474563 ledger=SR10955 -- exec-linuxmem +70: a surface looks again after kept pages went back (SR10938)

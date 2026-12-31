@@ -28,7 +28,6 @@
 //! EOF (pages wholly beyond EOF read as zeroes); lazy `execve` images (the ELF is still read whole and mapped eagerly).
 
 use alloc::string::String;
-use alloc::sync::Arc;
 use alloc::vec::Vec;
 use crate::fs::{diskwait::Wait, vfs::is_busy};
 use core::cell::Cell;
