@@ -14,3 +14,4 @@ NOT COMPLETE. Each file says at its end what was not read (large parts of
 drivers, video, the file system, the host-side folders, the installer were
 searched by word only). About 920 marker lines ("for now", "TODO") were not
 judged one by one. The cloud seat adds what its readers know, one line each.
+- `CLOUD-ADDITIONS.md`: ten more from the cloud seat's readers (file system losses, the installer hole, the decoder, the new work's own marked stand-ins).

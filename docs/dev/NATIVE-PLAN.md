@@ -9,6 +9,10 @@ as a native program and compiles UnaOS. C library: LLVM's own (owner's choice).
 State words: PLANNED (stated, no code) · WRITING · WRITTEN (committed, not
 booted) · BOOTED (its one boot ran) · ON REMOTE (sha seen there).
 
+WRITTEN means it compiles or links. It does NOT mean it has run. Of all the
+new work, only the wait call and the first std layer have run on UnaOS (one
+x86_64 boot in QEMU).
+
 ## 1. Kernel calls (bench seat)
 
 | No. | Call | What it does | Builder / branch | State |
