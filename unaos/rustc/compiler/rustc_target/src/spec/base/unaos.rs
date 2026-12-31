@@ -1,6 +1,4 @@
-use crate::spec::{
-    Cc, LinkerFlavor, Lld, Os, PanicStrategy, RelocModel, StackProbeType, TargetOptions,
-};
+use crate::spec::{Cc, LinkerFlavor, Lld, Os, RelocModel, StackProbeType, TargetOptions};
 
 pub(crate) fn opts() -> TargetOptions {
     TargetOptions {
@@ -8,7 +6,6 @@ pub(crate) fn opts() -> TargetOptions {
         exe_suffix: ".ELF".into(),
         linker: Some("rust-lld".into()),
         linker_flavor: LinkerFlavor::Gnu(Cc::No, Lld::Yes),
-        panic_strategy: PanicStrategy::Abort,
         // A program is one static file at a fixed address above 4 GiB, out of reach for the 32-bit
         // addresses of the static model. What it may load are self-contained objects, such as proc
         // macros, and those need `Pic`.
