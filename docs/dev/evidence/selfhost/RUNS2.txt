@@ -801,3 +801,10 @@ Who has the name index (by reading, stage tip 09d974936):
   :: SETTINGSFLOW: changes=1000 notices=0 refused=0 draw_max_ms=1 writes=18 write_max_ms=233 on_disk=24/24 after_ms=990 bound=50 -> PASS ::
   :: SAVECUT: first=3/0/0 second=2/1/0 -> PASS ::   reset with twelve changes waiting: three whole old files; reset while they were written: two whole old, one whole new, none torn
   :: SAVEQUEUE: way=now -> NOT RUN ::   its other legs ran; PREFS.ELF was killed at its start (SR11077) and the test wanted it. That leg is `tests prefself` now.
+
+== sq4, sq5 (7d7adfdf8)
+  sq4: NOT RUN: the guest never left its firmware (113 bytes on the serial line in 3 minutes, one core busy; nothing of ours had run). Ended by hand, to be booted again.
+  sq5, the reds:
+  :: PUMPSERIAL: way=old pump=529 draw=689 masked=0 said=3 lost=0 bound=50 -> FAIL ::
+  :: SAVETURN: way=old draw=2440 bound=50 on_disk=6/6 back=6/6 after_ms=37 -> FAIL ::
+  :: SAVEQUEUE: way=old -> NOT RUN ::   the test made its folder in the root, which is not the person's to write in; in their home now

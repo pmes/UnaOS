@@ -750,12 +750,12 @@ fn reset() {
 #[cfg(all(feature = "witness", feature = "wc", feature = "unafs", target_arch = "x86_64"))]
 pub(crate) fn savequeue_leg(hold: impl Fn() -> bool, drawing: impl Fn(&mut dyn FnMut()) -> u64, free: impl Fn() -> bool) -> Option<(u64, bool)> {
     let a = Actor::upkeep();
-    let dir = "/savequeue";
-    let _ = a.create(dir, crate::fs::vfs::NodeKind::Dir);
+    let dir = viewkept::folder("savequeue")?;
+    let dir = dir.as_str();
     let mut want = default_view();
     want.mode = String::from("icons");
     want.widths.size = 11;
-    let r = (a.stat(dir).is_ok() && hold()).then(|| {
+    let r = hold().then(|| {
         let mut v = Some(want.clone());
         let ms = drawing(&mut || later::put(String::from(dir), v.take()));
         let _ = free();
@@ -775,8 +775,9 @@ pub(crate) fn savequeue_leg(hold: impl Fn() -> bool, drawing: impl Fn(&mut dyn F
 pub(crate) mod viewkept {
     use super::*;
 
-    pub fn folder() -> Option<String> {
-        let dir = alloc::format!("{}/viewkept", crate::prefs::home().filter(|h| !h.is_empty())?);
+    /// A folder of the signed-in person's own, in their home: the root is not theirs to write in.
+    pub fn folder(name: &str) -> Option<String> {
+        let dir = alloc::format!("{}/{}", crate::prefs::home().filter(|h| !h.is_empty())?, name);
         let a = Actor::upkeep();
         let _ = a.create(&dir, crate::fs::vfs::NodeKind::Dir);
         (!a.is_kernel() && a.stat(&dir).is_ok() && a.may_write(&dir) && !has(&dir)).then_some(dir)

@@ -154,7 +154,9 @@ fn run(old: bool) {
     let _ = unset(D, "n");
     let _ = store_mt().unlink(&domain_path(D), crate::fs::vfs::KERNEL_PRINCIPAL);
 
-    let (Some(_), Some(view), Some(end)) = (pins, view, end) else { return not_run("the disk was not held for each leg, or there is no folder for a view") };
+    let (Some(_), Some(view), Some(end)) = (pins, view, end) else {
+        return not_run(&alloc::format!("pins={} view={} end={}: the disk was not held for that leg, or the person has no folder for a view", pins.is_some() as u8, view.is_some() as u8, end.is_some() as u8));
+    };
     let ok = press <= BOUND && order == 2 && back_now == "asks" && back_file == "out" && pump <= BOUND && took && gaveup == 2 && told == 1 && firm == "asks" && late
         && view.0 <= BOUND && view.1 && end.0 <= 2_500 && end.1 == 0 && end.2;
     serial_println!(
@@ -242,7 +244,7 @@ pub(super) fn view_kept() {
         return;
     }
     let _ = crate::fs::pathauth::glasswit_lift(); // this task acts as the person at the screen from here on
-    let Some(dir) = viewkept::folder() else {
+    let Some(dir) = viewkept::folder("viewkept") else {
         serial_println!(":: VIEWKEPT: -> NOT RUN reason=no-folder-of-theirs ::");
         return;
     };
