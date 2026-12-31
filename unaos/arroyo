@@ -2,7 +2,7 @@
 # ARROYO: The Stream that Feeds the River
 # "Ad Astra Per Aspera"
 #
-# Usage:   (BOOTLIST B817/B874: `esp-x86`, `esp-arm`, `esp-jetson[-img]` and `kernel8` stage unaos/fixtures/TESTS.LIST and TESTS.HEAVY onto the boot FAT when present — `bootlist_stage`, before each verb's card image; the list the kernel runs at [desktop] built)
+# Usage:   (BOOTLIST B817/B874: `esp-x86`, `esp-arm`, `esp-jetson[-img]` and `kernel8` stage unaos/fixtures/TESTS.LIST and TESTS.HEAVY onto the boot FAT when present — `bootlist_stage`, before each verb's card image; the list the kernel runs at [desktop] built; UNAOS_BOOTLIST=0 leaves it off)
 #   ./arroyo              Interactive menu
 #   ./arroyo x86           Build & boot x86_64 (GUI window + serial on stdio)
 #   ./arroyo arm           Build & boot aarch64
@@ -11467,6 +11467,12 @@ banner_cert_arm() {   # banner_cert_arm <artifact>
 bootlist_stage() {
     [ "${_BOOTLIST_MEDIA:-}" = "1" ] || return 0
     local dir="$1" src="${2:-${WORKSPACE_DIR}/fixtures}" _bl
+    # UNAOS_BOOTLIST=0 (SR11012): a card whose first act is an install carries no list, or its disk and lock-screen tests would run beside it.
+    if [ "${UNAOS_BOOTLIST:-1}" = 0 ]; then
+        rm -f "${dir}/TESTS.LIST" "${dir}/TESTS.HEAVY"
+        echo "   BOOTLIST: UNAOS_BOOTLIST=0, the test list is left off ${dir#${WORKSPACE_DIR}/} (the boot says: [bootlist] list=absent path=/boot/TESTS.LIST (nothing runs))"
+        return 0
+    fi
     for _bl in TESTS.LIST TESTS.HEAVY; do
         if [ -f "${src}/${_bl}" ]; then
             cp "${src}/${_bl}" "${dir}/${_bl}" && echo "   BOOTLIST (B817/B874): staged ${_bl} onto ${dir#${WORKSPACE_DIR}/} (the kernel runs it at [desktop] built; @board lines filtered there)"
@@ -16104,6 +16110,17 @@ case "${1:-}" in
             esp_x86_unafs_card || exit $?
         else
             bash "$WORKSPACE_DIR/scripts/twoboot.sh" "$WORKSPACE_DIR" "${@:2}" || exit $?   # `--judge <log1> [<log2>]` reads captures only; `--card` adds boots 3-4 on a native card (KEYBOOT4 B864). NOT a host gate: a fold leg beside foldleg (PLAYBOOK §2)
+        fi
+        ;;
+    test-road)
+        # ROADBOOT (SR11012): the first boot's road: the card by scripts/image-line.env with the boot list off, the first-user form, a
+        # typed install on a blank SATA disk, a start from that disk alone. `--stage` is the script's own re-entry: `esp-x86` as the media
+        # verb runs it, SELFBUILD's staging stubbed as twoboot stubs it.
+        if [ "${2:-}" = --stage ]; then
+            build_selfbuild_x86() { echo "   ROADBOOT: SELFBUILD staging not entered (stubbed: no fetch, no LLD, no LIB)"; }
+            _BOOTLIST_MEDIA=1 esp_x86
+        else
+            bash "$WORKSPACE_DIR/scripts/roadboot.sh" "$WORKSPACE_DIR" "${@:2}" || exit $?
         fi
         ;;
     foldleg)

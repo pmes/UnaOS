@@ -94,7 +94,9 @@ The Pi desktop (PIDESK-SPEC B878): `./arroyo kernel8-test --desk 300` (= `UNAOS_
    cluster count; from a USB reader it always did.
 7. The list (BOOTLIST B817, R132; BOOTLISTARM B874): the flight's fixtures ride every board's card as `TESTS.LIST` (ONE file,
    `unaos/fixtures/TESTS.LIST`, staged verbatim by `esp-x86`, `esp-arm`, `esp-jetson[-img]` and `kernel8` before each card image is
-   built; the QEMU lanes never stage it; `TESTS.HEAVY` = `boot2` moves the HEAVY tier to boot 2); the kernel runs it at `[desktop] built`
+   built; the QEMU lanes never stage it; `UNAOS_BOOTLIST=0` on the verb leaves it off, for a card whose first act is an install:
+   `set -a; . unaos/scripts/image-line.env; set +a; UNAOS_BOOTLIST=0 ./arroyo esp-x86`, and the boot says
+   `[bootlist] list=absent path=/boot/TESTS.LIST (nothing runs)`; `TESTS.HEAVY` = `boot2` moves the HEAVY tier to boot 2); the kernel runs it at `[desktop] built`
    on the rMBP, the Pi and the Orin. Grammar, one fixture per line: `[tests] <verb> [<one arg>] [@<n>[s]] [@<board> …]` — `@<n>` the
    budget in seconds (default 60, max 3600; an overrun is ABANDONED: `:: <VERB>: -> SKIP(budget <n>s) ::` + `[bootlist] abandoned …`,
    a later return `[bootlist] late … late=<n>`); `@<board>` (a letter first: `rmbp12`, `pi4`, `orin` = the kernel's `boot::OLDEST`)
