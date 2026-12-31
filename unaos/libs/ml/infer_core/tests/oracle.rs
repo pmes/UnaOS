@@ -4,7 +4,7 @@
 //! M2/M3 oracle: all-MiniLM-L6-v2 through INFERCORE vs the reference.
 //!
 //! Reference (`kat/minilm_ort.f32`, sha-pinned, recorded once by kat/record.py): HF `tokenizers`
-//! 0.23.2 (truncation 256) → onnxruntime 1.30.0 on the SAME pinned model.onnx → masked mean →
+//! 1.0.1 (truncation 256) → onnxruntime 1.32.0 on the SAME pinned model.onnx → masked mean →
 //! L2 normalise, in f32 — sentence-transformers' recipe. 100 sentences (kat/sentences.txt).
 //! Gate: every sentence cosine ≥ 0.9999 and max |diff| ≤ 1e-4 (f32 weights). The f16 weight paths
 //! are measured and gated more loosely (the weights themselves differ by up to 2^-11 relative).

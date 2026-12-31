@@ -6,9 +6,9 @@
 //! algorithm, then the canonical ordering of combining marks).
 //!
 //! **Versions.** The ids this tokenizer must reproduce are the reference's (HF `tokenizers`), and
-//! the reference's categories come from UnicodeData.txt 8.0.0 and its NFD from 9.0.0 — so the
-//! tables in `unicode_tables.rs` are generated (by `tools/gen_unicode.py`, data only) from those
-//! two releases. Whitespace and lowercase come from `core` (`char::is_whitespace`,
+//! the reference's (1.0.1) categories come from UnicodeData.txt 8.0.0, its punctuation from 16.0.0 and its NFD
+//! from 17.0.0 — so the tables in `unicode_tables.rs` are generated (by `tools/gen_unicode.py`, data only) from
+//! those three releases. Whitespace and lowercase come from `core` (`char::is_whitespace`,
 //! `char::to_lowercase`), as they do in the reference.
 
 use alloc::vec::Vec;
@@ -39,12 +39,12 @@ pub fn is_mark_nonspacing(c: char) -> bool {
     in_ranges(MARK_NONSPACING, c)
 }
 
-/// P* (UnicodeData 8.0.0).
+/// P* (UnicodeData 16.0.0).
 pub fn is_punctuation(c: char) -> bool {
     in_ranges(PUNCTUATION, c)
 }
 
-/// Canonical_Combining_Class (UnicodeData 9.0.0).
+/// Canonical_Combining_Class (UnicodeData 17.0.0).
 pub fn ccc(c: char) -> u8 {
     let c = c as u32;
     match CCC.binary_search_by(|&(a, b, _)| {

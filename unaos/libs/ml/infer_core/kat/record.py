@@ -6,7 +6,7 @@
 #
 #   PYTHONPATH=<site> python3 kat/record.py <dir with tokenizer.json + model.onnx>
 #
-# Needs `tokenizers`, `onnxruntime`, `numpy` (pip). Writes, next to this script:
+# Needs tokenizers 1.0.1, onnxruntime 1.32.0, safetensors 0.8.0, ml_dtypes 0.7.0, numpy 2.6.0 (PyPI). Writes, next to this script:
 #   tokenizer_kat_{0,1}.txt  2000 strings → HF `tokenizers` ids (no truncation), one per line:
 #                            <JSON string> TAB <ids space-separated>   (two files: < 200 KB each)
 #   sentences.txt            the 100 oracle sentences, one JSON string per line
@@ -17,19 +17,19 @@
 #   reader_kat.safetensors   a small file written by HF's own `safetensors` writer (F32, F16, BF16,
 #                            I64; plus `__metadata__`), whose metadata carries, per float tensor,
 #                            the f32 bit patterns numpy / ml_dtypes give for its stored values.
-import json, os, random, sys
+import hashlib, json, os, random, sys
 import numpy as np
 import ml_dtypes
 import safetensors.numpy
 import onnxruntime as ort
-from tokenizers import Tokenizer
+from tokenizers import Tokenizer, Truncation, models, normalizers, pre_tokenizers
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 model_dir = sys.argv[1]
 
-tok = Tokenizer.from_file(os.path.join(model_dir, 'tokenizer.json'))
-tok.no_truncation()
-tok.no_padding()
+tok_file = Tokenizer.from_file(os.path.join(model_dir, 'tokenizer.json'))
+tok_file.truncation = tok_file.padding = None
+tok = tok_file.compile()
 vocab = [w for w, _ in sorted(tok.get_vocab().items(), key=lambda kv: kv[1]) if w.isalpha() and not w.startswith('##')]
 
 # ---- the 2000 tokenizer strings (deterministic) ----
@@ -119,6 +119,37 @@ for part in range(2):
     with open(os.path.join(HERE, f'tokenizer_kat_{part}.txt'), 'w') as f:
         f.write('\n'.join(lines[part * 1000:(part + 1) * 1000]) + '\n')
 
+# ---- what the library makes of every code point: prints a line for tests/unicode_kat.rs ----
+# One byte per code point (1 punctuation, 2 removed by the clean-up, 4 a stripped accent), then the NFD of each one that
+# changes, then the NFD of 'a' + each combining mark on each side of one mark of every combining class.
+cps = [c for c in range(0x110000) if not 0xD800 <= c <= 0xDFFF]
+chars = models.BPE(vocab={chr(c): i for i, c in enumerate(cps)}, merges=[])
+def through(normalizer, strings):
+    t = Tokenizer(chars)
+    t.normalizer = normalizer
+    return [''.join(chr(cps[i]) for i in e.ids) for e in t.compile().encode_batch(strings, add_special_tokens=False)]
+def bert(**on):
+    return normalizers.BertNormalizer(**{**dict.fromkeys(('clean_text', 'handle_chinese_chars', 'strip_accents', 'lowercase'), False), **on})
+words = Tokenizer(models.WordLevel(vocab={'[UNK]': 0, 'a': 1}, unk_token='[UNK]'))
+words.pre_tokenizer = pre_tokenizers.BertPreTokenizer()
+split = [len(e.ids) == 3 for e in words.compile().encode_batch(['a' + chr(c) + 'a' for c in cps])]
+gone = [s == 'aa' for s in through(bert(clean_text=True), ['a' + chr(c) + 'a' for c in cps])]
+accent = [s == 'a' for s in through(bert(strip_accents=True), ['a' + chr(c) for c in cps])]
+nfd = through(normalizers.NFD(), [chr(c) for c in cps])
+MARKS = [
+    0x0334, 0x16FF0, 0x093C, 0x3099, 0x094D, 0x05B0, 0x05B1, 0x05B2, 0x05B3, 0x05B4, 0x05B5, 0x05B6, 0x05B7, 0x05B8, 0x05B9, 0x05BB,
+    0x05BC, 0x05BD, 0x05BF, 0x05C1, 0x05C2, 0xFB1E, 0x064B, 0x064C, 0x064D, 0x0618, 0x0619, 0x061A, 0x0651, 0x0652, 0x0670, 0x0711, 0x0C55,
+    0x0C56, 0x0E38, 0x0E48, 0x0EB8, 0x0EC8, 0x0F71, 0x0F72, 0x0F74, 0x0321, 0x1DCE, 0x031B, 0x302A, 0x0316, 0x059A, 0x302E, 0x1D16D,
+    0x05AE, 0x0300, 0x0315, 0x035C, 0x035D, 0x0345,
+]
+moves = through(normalizers.NFD(), ['a' + chr(MARKS[-1]) + chr(c) + chr(MARKS[0]) for c in cps])   # a class of its own: all three change places
+marks = [c for c, s in zip(cps, moves) if s == 'a' + chr(MARKS[0]) + chr(c) + chr(MARKS[-1])]
+pairs = [t for m in MARKS for c in marks for t in ('a' + chr(c) + chr(m), 'a' + chr(m) + chr(c))]
+h = hashlib.sha256(bytes(p + 2 * g + 4 * m for p, g, m in zip(split, gone, accent)))
+h.update('\n'.join(s for c, s in zip(cps, nfd) if s != chr(c)).encode())
+h.update('\n'.join(through(normalizers.NFD(), pairs)).encode())
+print('unicode_kat', sum(split), sum(gone), sum(accent), sum(s != chr(c) for c, s in zip(cps, nfd)), len(pairs), h.hexdigest())
+
 # ---- the 100 oracle sentences ----
 golden = json.load(open(os.path.join(HERE, '..', '..', '..', '..', '..', 'libs', 'gneiss_pal', 'tests', 'fixtures', 'minilm_golden.json')))
 sents = [s['text'] for s in golden['sentences']]
@@ -157,9 +188,8 @@ with open(os.path.join(HERE, 'sentences.txt'), 'w') as f:
     f.write('\n'.join(json.dumps(s, ensure_ascii=True) for s in sents) + '\n')
 
 sess = ort.InferenceSession(os.path.join(model_dir, 'model.onnx'), providers=['CPUExecutionProvider'])
-trunc = Tokenizer.from_file(os.path.join(model_dir, 'tokenizer.json'))
-trunc.enable_truncation(256)
-trunc.no_padding()
+tok_file.truncation = Truncation(max_length=256)
+trunc = tok_file.compile()
 out = []
 for s in sents:
     e = trunc.encode(s)

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // Copyright (C) 2026 The Architect & Una
 //
-//! M1 oracle: the tokenizer against HF `tokenizers` 0.23.2 on 2000 strings (kat/record.py
+//! M1 oracle: the tokenizer against HF `tokenizers` 1.0.1 on 2000 strings (kat/record.py
 //! recorded the reference ids once; the files are sha256-pinned). Byte-equal ids or the test fails.
 
 mod common;
@@ -11,7 +11,7 @@ use infer_core::tokenizer::Tokenizer;
 
 const KAT: [(&str, &str); 2] = [
     ("tokenizer_kat_0.txt", "7d78a2be047444c41621de368d20428632027cfe885ac781ecbb6c7c614b73d6"),
-    ("tokenizer_kat_1.txt", "43aed5913b47583e9c4598866da2c5d4225f70a3ac74e3d87e880b2d5228229d"),
+    ("tokenizer_kat_1.txt", "bfe36b60597f937ad70561a5cc2b97c13a14bd3de0eada12618b55302b7ed763"),
 ];
 
 fn cases() -> Vec<(String, Vec<u32>)> {
