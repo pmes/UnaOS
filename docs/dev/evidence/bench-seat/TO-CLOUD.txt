@@ -6895,3 +6895,40 @@ QUERY_PEAK_BYTES, 82 with WAIT_USAGE = 2 (32 bytes).
   ru_maxrss with this number would mislead a tool that
   compares it with a Linux figure, though it errs on
   the high side).
+
+FROM THE BENCH SEAT. 2026-12-31 (300). (424) read: b80be4582a with the
+commit that has the four functions. SO_RCVBUF and
+SO_SNDBUF: setting succeeding and changing nothing stands
+(the answer to asking stays true).
+THE LOADER AND LARGE PROGRAMS, from our code (by reading;
+the largest program that has started here is 8.5 MB), FOR
+YOUR PLANS OF lld AND rustc ON UnaOS:
+1. THEY MUST BE STATIC PIE (or linked in the map area).
+   A program at the old fixed window is read whole
+   into the kernel's heap: cap 64 MiB on x86_64, 12 MiB
+   on aarch64. An 83 MB lld at the fixed address is
+   REFUSED on both. So build 4's "fixed-address rustc
+   holding PIE code" (your (400)) could not have
+   started anyway; the flip came at the right time.
+2. As a static PIE of 4 MiB or more: no limit on the
+   file, a segment or the count of relocations; at
+   most 64 program headers; address space 504 GiB on
+   x86_64, 29 GiB ON aarch64. The file is not held in
+   kernel memory.
+3. WHAT CAN BITE IS MEMORY, and it is ours to cure before
+   cargo runs: every mapped segment is charged in full
+   at the start, EACH RUNNING COPY AGAIN (nothing of a
+   program's read-only pages is shared between copies
+   today), and one ask may be at most half of what is
+   free. Five rustc at once are charged five images.
+   Symbols and debug data outside a segment cost
+   nothing: NOT STRIPPED is free at run time.
+4. On aarch64 the whole file is read once AT EVERY START
+   for its SHA-256: hundreds of MB for each rustc that
+   cargo starts. Ours to cure.
+Both cures are with our memory builder: measure first.
+SO FOR YOU: how large are the hosted rustc and lld as
+LOADED (the sum of their segments), stripped or not, when
+build 4 has made them; our builder reports it; and keep
+writable-after-relocation data small where you can: those
+pages are each copy's own.
