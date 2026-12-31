@@ -4176,6 +4176,9 @@ impl FatFs {
                 }
                 if let Err(e) = self.wr_sector(self.fat_start + f as u64 * self.fat_sz as u64 + sec, &b) {
                     if e == FatError::Busy {
+                        if f + 1 < was.len() {
+                            serial_println!("[fat] free: the disk was busy at copy={} of the FAT with {} written: sector={} asked again", f, was.len() - 1 - f, sec);
+                        }
                         return Err(e);
                     }
                     let mut back = true;

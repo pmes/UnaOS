@@ -6199,13 +6199,14 @@ impl FatBackend {
             return Ok(first);
         }
         // To nothing: the steps of `truncate(0)` (R16, R17), and the open files of this slot stay open.
-        fs.chain_clusters(first).map_err(fat_err)?;
+        fs.chain_clusters(first).map_err(|e| { serial_println!("[openobj] fat to nothing: the chain {} cannot be walked err={:?}", first, e); fat_err(e) })?;
         let ns = replace::ns_hold(self.source);
         let mut adm = replace::admit_old(&ns, slot.0, slot.1).map_err(|_| VfsError::Backend(BUSY))?;
         replace::acl_emptied(fs, self.source, slot.0, slot.1).map_err(row_err)?;
         crate::fs::openobj::fat_first_is(self.source, slot, 0); // before the entry says so: no reader takes it for another file
         if let Err(e) = fs.empty_located(slot.0, slot.1, first) {
             crate::fs::openobj::fat_first_is(self.source, slot, first);
+            serial_println!("[openobj] fat to nothing: the entry was not written err={:?}", e);
             return Err(fat_err(e));
         }
         replace::seq_moved();

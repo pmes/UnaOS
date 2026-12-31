@@ -554,8 +554,12 @@ fn fat_truncate(pin: &Pin, len: u64) -> Result<(), VfsError> {
         return Ok(());
     }
     let len: u32 = len.try_into().map_err(|_| VfsError::Backend("nospace"))?; // a FAT holds a length in 32 bits
+    let said = |step: &str, e: VfsError| {
+        serial_println!("[openobj] fat length {} -> {} step={} err={:?}", size, len, step, e);
+        e
+    };
     if len < size {
-        return fat_put(pin, FatPinOp::Cut(len)).map(|_| ());
+        return fat_put(pin, FatPinOp::Cut(len)).map(|_| ()).map_err(|e| said("cut", e));
     }
     // In pieces: the zeros of one step are in memory. A step that fails takes the others back.
     const STEP: u32 = 1 << 20;
@@ -566,7 +570,7 @@ fn fat_truncate(pin: &Pin, len: u64) -> Result<(), VfsError> {
             if to - size > STEP {
                 let _ = fat_put(pin, FatPinOp::Cut(size));
             }
-            return Err(e);
+            return Err(said("grow", e));
         }
     }
     Ok(())
