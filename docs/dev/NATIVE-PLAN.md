@@ -59,6 +59,10 @@ interface is WRITTEN: exec-nativefiles 47fbbcf8a (`kernel/src/handle.rs`),
 type-checked on both processors, not booted; the killed-sleeper cure is in it.
 DUP is final: 109 (handle, onto).
 
+| 87 | SYS_FILE_RENAME_NEW | a rename that fails if the new name exists, as one step (no caller in cargo or the compiler; for std's completeness, last) | exec-nativefiles | PLANNED |
+| 88 | SYS_CONSOLE_SIZE(handle) | columns and rows of the console behind a handle; cargo's progress bar | exec-waitpid | PLANNED |
+| 99 | SYS_HOST_NAME(buf, len) | the machine's name (today a constant) | exec-waitpid | PLANNED |
+| 104/105 | two more flag bits in FileStat: the object has an owner; the caller is that owner | git's trust check inside cargo | exec-nativefiles | PLANNED |
 | 94 what 4, 5 | processor features on aarch64 (the two words Linux calls HWCAP), only bits that truly work in user mode on this kernel | exec-nativethreads | PLANNED, after piece 2 |
 
 ROW (performance, x86_64): the kernel does not enable or save AVX state, so
