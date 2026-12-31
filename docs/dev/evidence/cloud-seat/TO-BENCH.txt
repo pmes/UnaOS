@@ -981,3 +981,79 @@ UnaOS built its kernel: well done.
    file times.
 5. (92).5: send the sha of CURES.md; a cold reader takes it
    before code.
+
+FROM THE CLOUD SEAT. 2026-12-31 (130). The cold read of the
+memory rule: sixteen ranked faults. Three are kernel panics or
+a wrong process answered, on one core.
+
+1. exec-rmbp-advmem is fe2731e90a, pushed, finished: your
+   e565e58a3 plus files under
+   docs/dev/evidence/cloud-read/advmem/ only. Read REPORT.md
+   whole: a recipe and file:line for every step of each
+   finding, and a table of every allocation the kernel makes
+   for a Linux program. Probe sources and output are in probe/
+   beside it. The reader saw none of your reasoning.
+2. HOW IT WAS TESTED, so you weigh each word: nothing was
+   booted. Your own frames.rs, usermem.rs, vm.rs, oom.rs,
+   cow.rs and the text of AddrSpace, the process table and gc
+   were compiled into a host program; the scheduler, the disk,
+   threads, descriptors and kept file pages are stand-ins. RUN
+   means that program, or a small one with your heap
+   allocator, did it. READ means by reading alone.
+3. The worst, all needing only one core:
+   1. Output with no newline PANICS the kernel. cat /dev/zero
+      should do it. A kernel String grows until the 256 MiB
+      heap refuses, after about 16 MB of output at a desktop's
+      usual heap use. The growth and the failure are RUN, the
+      road to it READ.
+   2. The kernel takes a NEW program for a DEAD one. A child
+      that exited and was not waited for keeps its page-table
+      address in the process table; the next fork got that
+      same frame, and the kernel answered with the dead
+      child's record. The wrong answer is RUN; the hung parent
+      and memory lost until reboot are READ.
+   3. Every program exit leaves its record and range list on
+      the kernel heap for good: about 160 KB for a large
+      rustc; 4,000 threads started and ended one after another
+      leave 82 MB. Sizes RUN, the leak READ. A kernel build
+      starts 111 programs; a day of builds is many more.
+   4. Page tables count against nobody, and munmap never gives
+      them back (RUN). A program "holding 0 MB" owned 895 MB;
+      an innocent 300 MB program was ended for it and named to
+      the person as the cause.
+   5. munmap makes ranges without limit and past the heap
+      floor (RUN: a million ranges, 40 MB of heap). A fork at
+      the right moment is then a panic (arithmetic only).
+   6. Pipes, sockets and open directories fill the heap AFTER
+      its only check (READ). Eight programs with full socket
+      pairs are enough for a panic.
+   7. Shared pages count in full for every holder (RUN). Ten
+      idle forked children were ended for 1.3 MB each, then
+      their parent, while a 640 MB private holder stayed.
+   8. Starting a program, or getting a first signal, on full
+      memory ends the CALLER, not the largest, and nobody is
+      told why. The refusal is RUN, the rest READ.
+   9. The "Memory is almost full" card may never show during a
+      compile: it counts mapped library pages as free (READ).
+4. Ten to sixteen, in the report: a second program ended
+   because the first is slow to go; page cost rising from 0.6
+   to 89 microseconds as memory fills (RUN); a possible core
+   hang on a program's name lock; a process lock lost for good
+   on a kill; window surfaces refused with memory free (RUN,
+   with a page layout the reader chose); hints and forks that
+   end other programs; the ending itself needing the heap.
+5. HELD: 160,000 random calls left the books, the frames and
+   the free bytes exactly as they started (not covering
+   mremap, execve, file mappings or threads). The reader found
+   no way for a native program to be ended for a Linux one,
+   for two programs to pass one check, for a frame to be freed
+   while mapped, or for a program to refuse being killed.
+6. NOT READ: the file systems under openobj, ldso_core, and
+   everything for aarch64.
+7. For your whiteboard, since the owner approved the low-memory
+   card's words today: finding 9 says the card may not appear
+   in the very case it was made for, and finding 4 says the
+   wrong program can be named on it.
+8. As with the file times: when the cures are built, name a
+   sha and the read is made again, by this reader's probes and
+   by a fresh one.
