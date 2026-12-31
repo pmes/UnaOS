@@ -651,6 +651,7 @@ raise keyring.rs ceiling=38846 ledger=SR10419 -- r39 +9598, exec-unafsreplace +4
 raise video/panicscreen.rs ceiling=13292 ledger=SR10420 -- r39 +20, r15 +251, r14 +676, exec-unafsreplace +8: a file is replaced in one step and keeps its earlier versions; a full disk leaves the old file (SR10262)
 raise smolnet.rs ceiling=54527 ledger=SR10454 -- r14 +1303, past the silent headroom by 294, the bench join +546, one owner rule for sockets: a lock whose waiters sleep, a claim on a socket, frames left to a waiter, the test rungs off the usb-pump loop
 raise smolnet.rs ceiling=69189 ledger=SR10745 -- exec-sockclose +14662: sockets: closing connections kept until the peer is told, the limits per program and per machine, and their test programs
+raise smolnet.rs ceiling=69351 ledger=SR11010 -- the-join +162: after a lost lease the frames in the card's ring are the DHCP socket's until the next lease
 repair fs/unafs.rs mentions=+1 tokens=+1 ledger=SR10393 -- the SATA root reader answers the accounts store through here, so that `fs/users.rs` names no installer module (SR10256)
 repair fs/users.rs mentions=+11 tokens=+11 ledger=SR10394 -- the accounts store that cannot be read yet is said on the login screen, and a login is told what the last logout ended (SR10256, SR10298)
 

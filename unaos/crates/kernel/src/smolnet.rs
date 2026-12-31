@@ -743,6 +743,7 @@ fn dhcp_apply(stack: &mut SmolStack, cidr: Ipv4Cidr, router: Option<Ipv4Address>
         GATEWAY_IP[3],
     ));
     apply_ipv4_config(stack, cidr, gw);
+    UNLEASED.store(false, Ordering::Release);
     LEASED.store(true, Ordering::Relaxed); { let o = cidr.address().octets(); LEASE_IP.store(u32::from_be_bytes([o[0], o[1], o[2], o[3]]), Ordering::Relaxed); } // STATUSTRAY (B426): the leased address, for the network item's menu
     // SOCK-8: record the leased DNS server (if any) so the resolver targets the real nameserver.
     if let Some(d) = dns_srv {
@@ -772,10 +773,14 @@ static CLOSING_UNTIL_MS: AtomicI64 = AtomicI64::new(0);
 /// share are sent again.
 const CLOSING_SHARE_MS: i64 = 750;
 
+/// The lease is lost and no new one is here (SR11010): the machine has no address, so every frame is the DHCP socket's. The
+/// other engine took each offer and dropped it.
+static UNLEASED: AtomicBool = AtomicBool::new(false);
+
 /// `e1000::service_net` asks: are the frames in the ring a waiter's?
 pub fn waiting() -> bool {
     let now = now_ms();
-    WAIT_UNTIL_MS.iter().chain([&WAIT_MORE_MS]).any(|w| now < w.load(Ordering::Acquire))
+    UNLEASED.load(Ordering::Acquire) || WAIT_UNTIL_MS.iter().chain([&WAIT_MORE_MS]).any(|w| now < w.load(Ordering::Acquire))
         || (now < CLOSING_UNTIL_MS.load(Ordering::Acquire) && now.rem_euclid(1_000) < CLOSING_SHARE_MS)
 }
 
@@ -2955,6 +2960,7 @@ fn dhcp_lost(stack: &mut SmolStack) {
     }
     stack.iface.update_ip_addrs(|addrs| addrs.clear());
     let _ = stack.iface.routes_mut().remove_default_ipv4_route();
+    UNLEASED.store(true, Ordering::Release);
     LEASED.store(false, Ordering::Relaxed);
     LEASE_IP.store(0, Ordering::Relaxed);
     CURRENT_GW.store(0, Ordering::Relaxed);
