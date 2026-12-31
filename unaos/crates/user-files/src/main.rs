@@ -1,0 +1,541 @@
+#![no_std]
+#![no_main]
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The Architect & Una
+//
+// NATIVEFILE: FILES.ELF, a program that uses every call of una-abi's NATIVEFILE block. `tests nativefile` launches it:
+//
+//   legs <folder>     every leg below, in that empty folder; one line for each that is not good; exit(ran << 15 | passed)
+//   append <file>     write RECORDS records of its own to the end of the file, then end
+//   hold <folder>     open a file, remove it, say so, and wait for a key: the kernel test kills it there
+use una_abi::*;
+
+#[cfg(target_arch = "aarch64")]
+#[inline(always)]
+unsafe fn sys4(n: u64, a0: u64, a1: u64, a2: u64, a3: u64) -> i64 {
+    let r: u64;
+    unsafe { core::arch::asm!("svc #0", inout("x0") a0 => r, in("x1") a1, in("x2") a2, in("x3") a3, in("x8") n, options(nostack)) };
+    r as i64
+}
+
+#[cfg(target_arch = "x86_64")]
+#[inline(always)]
+unsafe fn sys4(n: u64, a0: u64, a1: u64, a2: u64, a3: u64) -> i64 {
+    let r: u64;
+    unsafe {
+        core::arch::asm!("syscall", inlateout("rax") n => r, inlateout("rdi") a0 => _, inlateout("rsi") a1 => _,
+            inlateout("rdx") a2 => _, inlateout("r10") a3 => _, lateout("rcx") _, lateout("r11") _, lateout("r8") _,
+            lateout("r9") _, options(nostack))
+    };
+    r as i64
+}
+
+/// The kernel's answer, negative = errno.
+#[inline(never)]
+fn sys(n: u64, a0: u64, a1: u64, a2: u64, a3: u64) -> i64 {
+    unsafe { sys4(n, a0, a1, a2, a3) }
+}
+
+fn exit(code: u64) -> ! {
+    sys(SYS_EXIT, code, 0, 0, 0);
+    loop {
+        core::hint::spin_loop();
+    }
+}
+
+// ── the calls ──
+
+fn path1(n: u64, p: &[u8]) -> i64 {
+    sys(n, p.as_ptr() as u64, p.len() as u64, 0, 0)
+}
+fn open(p: &[u8], flags: u64) -> i64 {
+    sys(SYS_FILE_OPEN, p.as_ptr() as u64, p.len() as u64, flags, 0)
+}
+fn read(h: i64, b: &mut [u8], at: u64) -> i64 {
+    sys(SYS_FILE_READ, h as u64, b.as_mut_ptr() as u64, b.len() as u64, at)
+}
+fn write(h: i64, b: &[u8], at: u64) -> i64 {
+    sys(SYS_FILE_WRITE, h as u64, b.as_ptr() as u64, b.len() as u64, at)
+}
+fn seek(h: i64, off: i64, whence: u64) -> i64 {
+    sys(SYS_FILE_SEEK, h as u64, off as u64, whence, 0)
+}
+fn close(h: i64) -> i64 {
+    sys(SYS_FILE_CLOSE, h as u64, 0, 0, 0)
+}
+fn dup(h: i64, onto: u64) -> i64 {
+    sys(SYS_FILE_DUP, h as u64, onto, 0, 0)
+}
+fn set_len(h: i64, n: u64) -> i64 {
+    sys(SYS_FILE_SET_LEN, h as u64, n, 0, 0)
+}
+fn rename(a: &[u8], b: &[u8]) -> i64 {
+    sys(SYS_PATH_RENAME, a.as_ptr() as u64, a.len() as u64, b.as_ptr() as u64, b.len() as u64)
+}
+fn stat(h: i64) -> (i64, FileStat) {
+    let mut s = FileStat::default();
+    let r = sys(SYS_FILE_STAT, h as u64, &mut s as *mut FileStat as u64, FILE_STAT_LEN as u64, 0);
+    // SAFETY: a live local; read as the kernel left it.
+    (r, unsafe { core::ptr::read_volatile(&s) })
+}
+fn path_stat(p: &[u8]) -> (i64, FileStat) {
+    let mut s = FileStat::default();
+    let r = sys(SYS_PATH_STAT, p.as_ptr() as u64, p.len() as u64, &mut s as *mut FileStat as u64, FILE_STAT_LEN as u64);
+    // SAFETY: as `stat`.
+    (r, unsafe { core::ptr::read_volatile(&s) })
+}
+
+const RW: u64 = FILE_O_READ | FILE_O_WRITE;
+
+/// A new file `p` with `data` in it.
+fn make(p: &[u8], data: &[u8]) -> bool {
+    let h = open(p, FILE_O_WRITE | FILE_O_CREATE_NEW);
+    let ok = h >= 0 && write(h, data, FILE_AT_POS) == data.len() as i64;
+    close(h);
+    ok
+}
+/// Does the file `p` hold exactly `data`?
+fn holds(p: &[u8], data: &[u8]) -> bool {
+    let h = open(p, FILE_O_READ);
+    let r = h >= 0 && holds_h(h, data);
+    close(h);
+    r
+}
+fn holds_h(h: i64, data: &[u8]) -> bool {
+    let mut b = [0xEEu8; 256];
+    let n = read(h, &mut b, 0);
+    n == data.len() as i64 && b[..data.len()] == *data
+}
+
+// ── words ──
+
+struct Line {
+    b: [u8; 160],
+    n: usize,
+}
+impl Line {
+    fn new() -> Line {
+        Line { b: [0; 160], n: 0 }
+    }
+    fn put(&mut self, s: &[u8]) -> &mut Line {
+        let n = s.len().min(self.b.len() - self.n);
+        self.b[self.n..self.n + n].copy_from_slice(&s[..n]);
+        self.n += n;
+        self
+    }
+    fn dec(&mut self, v: i64) -> &mut Line {
+        if v < 0 {
+            self.put(b"-");
+        }
+        let (mut u, mut d, mut i) = (v.unsigned_abs(), [0u8; 20], 20);
+        loop {
+            i -= 1;
+            d[i] = b'0' + (u % 10) as u8;
+            u /= 10;
+            if u == 0 {
+                return self.put(&d[i..]);
+            }
+        }
+    }
+    fn say(&mut self) {
+        self.put(b"\n");
+        write(1, &self.b[..self.n], FILE_AT_POS);
+    }
+}
+
+/// argv[i] from the kernel-written args page (empty when absent).
+fn arg(i: usize) -> &'static [u8] {
+    let va = USER_ARGS_VA;
+    // SAFETY: the launcher maps this process's 4 KiB args page (ring-3 read-only) at `USER_ARGS_VA`.
+    let page = unsafe { core::slice::from_raw_parts(va as *const u8, 4096) };
+    Args::parse(page, va).and_then(|a| a.get(i)).unwrap_or(b"")
+}
+
+// ── the legs ──
+
+/// The steps of one leg: the first that is not as it must be is said, with what it answered.
+struct Leg {
+    name: &'static [u8],
+    ok: bool,
+}
+impl Leg {
+    fn is(&mut self, step: &[u8], got: i64, want: i64) -> &mut Leg {
+        if got != want && self.ok {
+            self.ok = false;
+            Line::new().put(b"[files] leg=").put(self.name).put(b" step=").put(step).put(b" got=").dec(got).put(b" want=").dec(want).say();
+        }
+        self
+    }
+    fn yes(&mut self, step: &[u8], ok: bool) -> &mut Leg {
+        self.is(step, ok as i64, 1)
+    }
+}
+
+fn leg_open(l: &mut Leg) {
+    l.is(b"absent", open(b"a", FILE_O_READ), ENOENT);
+    l.is(b"no-parent", open(b"none/a", FILE_O_WRITE | FILE_O_CREATE), ENOENT);
+    l.is(b"no-flags", open(b"a", 0), EINVAL);
+    l.is(b"create-to-read", open(b"a", FILE_O_READ | FILE_O_CREATE), EINVAL);
+    let h = open(b"a", RW | FILE_O_CREATE);
+    l.is(b"first-free", h, 3);
+    l.is(b"new-taken", open(b"a", FILE_O_WRITE | FILE_O_CREATE_NEW), EEXIST);
+    l.is(b"folder-to-write", open(b".", RW), EISDIR);
+    l.is(b"write", write(h, b"12345", FILE_AT_POS), 5);
+    let t = open(b"a", FILE_O_WRITE | FILE_O_TRUNCATE);
+    l.is(b"emptied", stat(h).1.size as i64, 0);
+    l.is(b"read-a-writer", read(t, &mut [0; 4], FILE_AT_POS), EBADF);
+    l.is(b"close", close(h), 0).is(b"closed", close(h), EBADF).is(b"free-again", open(b"a", FILE_O_READ), h);
+    l.is(b"write-a-reader", write(h, b"x", FILE_AT_POS), EBADF);
+    l.is(b"bad-pointer", sys(SYS_FILE_OPEN, 8, 4, FILE_O_READ, 0), EFAULT);
+    close(h);
+    close(t);
+}
+
+fn leg_rw(l: &mut Leg) {
+    let h = open(b"rw", RW | FILE_O_CREATE_NEW);
+    let mut b = [0u8; 16];
+    l.is(b"write", write(h, b"0123456789", FILE_AT_POS), 10);
+    l.is(b"at", write(h, b"AB", 2), 2).is(b"kept", seek(h, 0, FILE_SEEK_CURRENT), 10);
+    l.is(b"back", seek(h, -8, FILE_SEEK_END), 2).is(b"read", read(h, &mut b[..4], FILE_AT_POS), 4).yes(b"bytes", b[..4] == *b"AB45");
+    l.is(b"moved", seek(h, 0, FILE_SEEK_CURRENT), 6).is(b"read-at", read(h, &mut b[..2], 0), 2).is(b"unmoved", seek(h, 0, FILE_SEEK_CURRENT), 6);
+    l.is(b"before-0", seek(h, -1, FILE_SEEK_START), EINVAL).is(b"past", seek(h, 14, FILE_SEEK_START), 14);
+    l.is(b"end", read(h, &mut b, FILE_AT_POS), 0).is(b"gap", write(h, b"Z", FILE_AT_POS), 1);
+    l.yes(b"zeros", holds(b"rw", b"01AB456789\0\0\0\0Z"));
+    l.is(b"sync", (sys(SYS_FILE_SYNC, h as u64, 0, 0, 0) >= 0) as i64, 1);
+    l.is(b"bad-buffer", sys(SYS_FILE_READ, h as u64, 8, 4, 0), EFAULT);
+    close(h);
+}
+
+fn leg_append(l: &mut Leg) {
+    let f = FILE_O_WRITE | FILE_O_APPEND | FILE_O_CREATE;
+    let (a, b) = (open(b"ap", f), open(b"ap", f));
+    l.is(b"a", write(a, b"one", FILE_AT_POS), 3).is(b"b", write(b, b"two", FILE_AT_POS), 3);
+    l.is(b"a2", write(a, b"three", FILE_AT_POS), 5).is(b"offset", write(b, b"!", 0), 1);
+    l.yes(b"bytes", holds(b"ap", b"onetwothree!"));
+    close(a);
+    close(b);
+}
+
+const RECORDS: usize = 100;
+const REC: usize = 16;
+
+/// `RECORDS` records of `who` to the end of `p`. The first answer that is not `REC`, or `REC`.
+fn records(p: &[u8], who: u8) -> i64 {
+    let h = open(p, FILE_O_WRITE | FILE_O_APPEND);
+    if h < 0 {
+        return h;
+    }
+    let mut r = REC as i64;
+    for _ in 0..RECORDS {
+        r = write(h, &[who; REC], FILE_AT_POS);
+        if r != REC as i64 {
+            break;
+        }
+    }
+    close(h);
+    r
+}
+
+fn leg_two(l: &mut Leg) {
+    const ME: &[u8] = b"/apps/FILES.ELF";
+    // The child has a current folder of its own: it is given the whole path.
+    let mut p = [0u8; 200];
+    let n = sys(SYS_FOLDER_GET, p.as_mut_ptr() as u64, 190, 0, 0).clamp(0, 190) as usize;
+    p[n..n + 4].copy_from_slice(b"/two");
+    let p = &p[..n + 4];
+    l.yes(b"make", make(b"two", b""));
+    let w = |s: &[u8]| SpawnArg { ptr: s.as_ptr() as u64, len: s.len() as u64 };
+    let v = [w(ME), w(b"append"), w(p)];
+    let pid = sys(SYS_SPAWN_PATH, ME.as_ptr() as u64, ME.len() as u64, v.as_ptr() as u64, 3);
+    l.yes(b"child", pid > 0);
+    l.is(b"mine", records(b"two", b'P'), REC as i64);
+    let all = (2 * RECORDS * REC) as i64;
+    let h = open(b"two", FILE_O_READ);
+    for _ in 0..600 {
+        if stat(h).1.size as i64 >= all {
+            break;
+        }
+        sys(SYS_SLEEP_MS, 50, 0, 0, 0);
+    }
+    l.is(b"length", stat(h).1.size as i64, all);
+    let (mut mine, mut its, mut torn) = (0, 0, 0);
+    let mut b = [0u8; REC];
+    while read(h, &mut b, FILE_AT_POS) == REC as i64 {
+        match b[0] {
+            _ if b != [b[0]; REC] => torn += 1,
+            b'P' => mine += 1,
+            b'C' => its += 1,
+            _ => torn += 1,
+        }
+    }
+    l.is(b"torn", torn, 0).is(b"mine-kept", mine, RECORDS as i64).is(b"its-kept", its, RECORDS as i64);
+    close(h);
+}
+
+fn leg_stat(l: &mut Leg) {
+    l.yes(b"make", make(b"st", b"1234567"));
+    let h = open(b"st", FILE_O_READ);
+    let ((r, s), (q, p)) = (stat(h), path_stat(b"st"));
+    l.is(b"rc", r, 0).is(b"path-rc", q, 0).yes(b"same", s == p);
+    l.is(b"kind", s.kind as i64, FILE_KIND_FILE as i64).is(b"size", s.size as i64, 7);
+    l.yes(b"id", s.flags & STAT_HAS_ID != 0 && s.id != 0).yes(b"time", s.flags & STAT_HAS_MTIME == 0 || s.modified > 0);
+    l.is(b"folder", path_stat(b".").1.kind as i64, FILE_KIND_FOLDER as i64).is(b"absent", path_stat(b"none").0, ENOENT);
+    let mut u = [0xAAu8; 40];
+    l.is(b"short", sys(SYS_FILE_STAT, h as u64, u.as_mut_ptr() as u64, 32, 0), 0);
+    // SAFETY: a live local; read as the kernel left it.
+    l.yes(b"no-more", unsafe { core::ptr::read_volatile(&u) }[32..] == [0xAA; 8]);
+    l.is(b"too-short", sys(SYS_FILE_STAT, h as u64, u.as_mut_ptr() as u64, 31, 0), EINVAL);
+    close(h);
+}
+
+fn leg_length(l: &mut Leg) {
+    l.yes(b"make", make(b"ln", b"abcdef"));
+    let h = open(b"ln", RW);
+    l.is(b"cut", set_len(h, 3), 0).yes(b"cut-bytes", holds_h(h, b"abc"));
+    l.is(b"grow", set_len(h, 6), 0).yes(b"grown", holds_h(h, b"abc\0\0\0")).is(b"still", seek(h, 0, FILE_SEEK_CURRENT), 0);
+    l.is(b"far", set_len(h, 5 << 20), 0).is(b"far-size", stat(h).1.size as i64, 5 << 20);
+    let mut b = [9u8; 4];
+    l.is(b"far-read", read(h, &mut b, (5 << 20) - 4), 4).yes(b"far-zeros", b == [0; 4]);
+    l.is(b"none", set_len(h, 0), 0).is(b"empty", stat(h).1.size as i64, 0);
+    close(h);
+}
+
+fn leg_dup(l: &mut Leg) {
+    l.yes(b"make", make(b"du", b"abcdef"));
+    let h = open(b"du", FILE_O_READ);
+    let d = dup(h, FILE_DUP_ANY);
+    let mut b = [0u8; 2];
+    l.is(b"lowest", d, h + 1).is(b"first", read(h, &mut b, FILE_AT_POS), 2);
+    l.is(b"second", read(d, &mut b, FILE_AT_POS), 2).yes(b"one-position", b == *b"cd").is(b"close", close(h), 0);
+    l.is(b"lives", read(d, &mut b, FILE_AT_POS), 2).yes(b"last", b == *b"ef");
+    l.is(b"onto", dup(d, 40), 40).is(b"onto-itself", dup(40, 40), 40).is(b"past", dup(d, FILE_HANDLES_MAX as u64), EBADF);
+    let o = open(b"du", FILE_O_READ);
+    l.is(b"onto-open", dup(o, 40), 40).is(b"its-position", seek(40, 0, FILE_SEEK_CURRENT), 0).is(b"other-stays", seek(d, 0, FILE_SEEK_CURRENT), 6);
+    l.is(b"not-open", dup(41, FILE_DUP_ANY), EBADF);
+    close(d);
+    close(o);
+    close(40);
+}
+
+fn leg_folders(l: &mut Leg) {
+    l.is(b"make", path1(SYS_FOLDER_MAKE, b"d"), 0).is(b"again", path1(SYS_FOLDER_MAKE, b"d"), EEXIST);
+    l.is(b"no-parent", path1(SYS_FOLDER_MAKE, b"none/d"), ENOENT).yes(b"file", make(b"d/f", b"x"));
+    l.is(b"full", path1(SYS_FOLDER_REMOVE, b"d"), ENOTEMPTY).is(b"a-file", path1(SYS_FOLDER_REMOVE, b"d/f"), ENOTDIR);
+    l.is(b"as-file", path1(SYS_PATH_REMOVE, b"d"), EISDIR).is(b"rm", path1(SYS_PATH_REMOVE, b"d/f"), 0);
+    l.is(b"remove", path1(SYS_FOLDER_REMOVE, b"d"), 0).is(b"gone", path_stat(b"d").0, ENOENT);
+}
+
+const NAMES: usize = 60;
+
+fn name(i: usize) -> [u8; 5] {
+    [b'l', b'/', b'n', b'0' + (i / 10) as u8, b'0' + (i % 10) as u8]
+}
+
+fn leg_list(l: &mut Leg) {
+    l.is(b"folder", path1(SYS_FOLDER_MAKE, b"l"), 0);
+    for i in 0..NAMES {
+        l.yes(b"make", make(&name(i), b""));
+    }
+    l.yes(b"line-break", make(b"l/a\nb", b""));
+    let h = open(b"l", FILE_O_READ);
+    // Twice over: the second time from the start again.
+    for turn in 0..2 {
+        let (mut seen, mut broken, mut other, mut calls) = ([0u8; NAMES], 0, 0, 0);
+        let mut b = [0u8; LIST_MIN];
+        loop {
+            let n = sys(SYS_FILE_LIST, h as u64, b.as_mut_ptr() as u64, b.len() as u64, 0);
+            if n <= 0 {
+                l.is(b"end", n, 0);
+                break;
+            }
+            calls += 1;
+            let mut at = 0;
+            while at + LIST_ENTRY_LEN <= n as usize {
+                let word = |i: usize| u16::from_le_bytes([b[at + i], b[at + i + 1]]) as usize;
+                let (size, len) = (word(8), word(10));
+                let nm = &b[at + LIST_ENTRY_LEN..at + LIST_ENTRY_LEN + len];
+                match nm {
+                    b"a\nb" => broken += 1,
+                    [b'n', t, o] => seen[(t - b'0') as usize * 10 + (o - b'0') as usize] += 1,
+                    _ => other += 1,
+                }
+                at += size;
+            }
+            if calls == 1 && turn == 0 {
+                l.is(b"meanwhile-gone", path1(SYS_PATH_REMOVE, &name(30)), 0).yes(b"meanwhile-new", make(b"l/zz", b""));
+            }
+        }
+        let once = (0..NAMES).filter(|&i| i != 30 && seen[i] == 1).count();
+        l.is(b"each-once", once as i64, NAMES as i64 - 1).is(b"line-break-once", broken, 1).yes(b"pieces", calls >= 2);
+        l.yes(b"changed", seen[30] <= (turn == 0) as u8 && other <= 1);
+        l.is(b"again", seek(h, 0, FILE_SEEK_START), 0);
+    }
+    l.is(b"too-short", sys(SYS_FILE_LIST, h as u64, [0u8; 8].as_mut_ptr() as u64, 8, 0), EINVAL);
+    close(h);
+    // Not the program's own folder: where the programs are.
+    let h = open(b"/apps", FILE_O_READ);
+    let mut b = [0u8; LIST_MIN];
+    l.yes(b"apps", sys(SYS_FILE_LIST, h as u64, b.as_mut_ptr() as u64, b.len() as u64, 0) > 0);
+    close(h);
+    for i in (0..NAMES).filter(|i| *i != 30) {
+        l.is(b"clean", path1(SYS_PATH_REMOVE, &name(i)), 0);
+    }
+    l.is(b"clean-a", path1(SYS_PATH_REMOVE, b"l/a\nb"), 0).is(b"clean-z", path1(SYS_PATH_REMOVE, b"l/zz"), 0);
+    l.is(b"empty", path1(SYS_FOLDER_REMOVE, b"l"), 0);
+}
+
+fn leg_many(l: &mut Leg) {
+    l.yes(b"make", make(b"my", b"m"));
+    let mut n = 3;
+    let last = loop {
+        let h = open(b"my", FILE_O_READ);
+        if h < 0 {
+            break h;
+        }
+        n += 1;
+    };
+    l.is(b"errno", last, EMFILE).is(b"count", n, FILE_HANDLES_MAX as i64);
+    for h in 3..n {
+        l.is(b"close", close(h), 0);
+    }
+}
+
+fn leg_replace(l: &mut Leg) {
+    l.yes(b"old", make(b"to", b"old")).yes(b"new", make(b"from", b"newer"));
+    let (o, f) = (open(b"to", RW), open(b"from", FILE_O_READ));
+    l.is(b"rename", rename(b"from", b"to"), 0).yes(b"name", holds(b"to", b"newer")).is(b"gone", path_stat(b"from").0, ENOENT);
+    l.yes(b"open-old", holds_h(o, b"old")).is(b"write-old", write(o, b"O", 0), 1).yes(b"apart", holds(b"to", b"newer") && holds_h(o, b"Old"));
+    l.yes(b"follows", holds_h(f, b"newer"));
+    close(o);
+    close(f);
+    l.yes(b"closed-target", make(b"from", b"3rd")).is(b"rename-2", rename(b"from", b"to"), 0).yes(b"name-2", holds(b"to", b"3rd"));
+    l.is(b"itself", rename(b"to", b"to"), 0).is(b"absent", rename(b"none", b"to"), ENOENT).yes(b"kept", holds(b"to", b"3rd"));
+    path1(SYS_FOLDER_MAKE, b"r1");
+    path1(SYS_FOLDER_MAKE, b"r2");
+    l.yes(b"inside", make(b"r1/x", b"x")).is(b"file-on-folder", rename(b"to", b"r2"), EISDIR).is(b"folder-on-file", rename(b"r2", b"to"), ENOTDIR);
+    l.is(b"folder-on-full", rename(b"r2", b"r1"), ENOTEMPTY).is(b"into-itself", rename(b"r1", b"r1/y"), EINVAL);
+    l.is(b"folder-on-empty", rename(b"r1", b"r2"), 0).yes(b"moved", holds(b"r2/x", b"x")).is(b"r1-gone", path_stat(b"r1").0, ENOENT);
+    l.is(b"clean", path1(SYS_PATH_REMOVE, b"r2/x") | path1(SYS_FOLDER_REMOVE, b"r2"), 0);
+}
+
+fn leg_remove(l: &mut Leg) {
+    l.yes(b"make", make(b"rm", b"here"));
+    let h = open(b"rm", RW);
+    l.is(b"remove", path1(SYS_PATH_REMOVE, b"rm"), 0).is(b"again", path1(SYS_PATH_REMOVE, b"rm"), ENOENT);
+    l.yes(b"open-lives", holds_h(h, b"here")).is(b"grows", write(h, b"!", 4), 1).yes(b"new-of-name", make(b"rm", b"other"));
+    l.yes(b"apart", holds_h(h, b"here!") && holds(b"rm", b"other"));
+    close(h);
+}
+
+fn leg_folder(l: &mut Leg) {
+    let dir = arg(2);
+    let mut b = [0u8; 200];
+    let get = |b: &mut [u8]| sys(SYS_FOLDER_GET, b.as_mut_ptr() as u64, b.len() as u64, 0, 0);
+    l.is(b"length", get(&mut b), dir.len() as i64).yes(b"is", b[..dir.len()] == *dir).is(b"no-room", get(&mut b[..1]), dir.len() as i64);
+    l.is(b"make", path1(SYS_FOLDER_MAKE, b"in"), 0).is(b"set", path1(SYS_FOLDER_SET, b"in"), 0).yes(b"file", make(b"f", b"1"));
+    l.is(b"file-as-folder", path1(SYS_FOLDER_SET, b"f"), ENOTDIR).is(b"none", path1(SYS_FOLDER_SET, b"none"), ENOENT);
+    l.is(b"up", path1(SYS_FOLDER_SET, b"./x/../.."), 0).is(b"back", get(&mut b), dir.len() as i64).yes(b"there", holds(b"in/f", b"1"));
+    l.is(b"clean", path1(SYS_PATH_REMOVE, b"in/f") | path1(SYS_FOLDER_REMOVE, b"in"), 0);
+}
+
+/// Words the kernel test records after `files`: `wa`, `wb`, ... More than the argument page holds.
+const WORDS: usize = 3000;
+
+fn leg_start(l: &mut Leg) {
+    let mut b = [0u8; 200];
+    let info = |w: u64, b: &mut [u8]| sys(SYS_START_INFO, w, b.as_mut_ptr() as u64, b.len() as u64, 0);
+    // The kernel test records it beside the start, as the spawn call will before it: wait for it.
+    for _ in 0..500 {
+        if info(START_ENV, &mut b) != 0 {
+            break;
+        }
+        sys(SYS_SLEEP_MS, 10, 0, 0, 0);
+    }
+    l.is(b"env-length", info(START_ENV, &mut b), 16).yes(b"env", b[..16] == *b"A=1\0LONG=a\nb =\0\0");
+    let n = info(START_FOLDER, &mut b);
+    l.is(b"folder-length", n, 1).yes(b"folder", b[0] == b'/');
+    l.is(b"program", info(START_PROGRAM, &mut b), 15).yes(b"program-is", b[..15] == *b"/apps/FILES.ELF");
+    l.is(b"unknown", info(99, &mut b), EINVAL);
+    const ALL: usize = 6 + 3 * WORDS;
+    let mut a = [0u8; ALL + 1];
+    l.is(b"args-length", info(START_ARGS, &mut []), ALL as i64).is(b"args", info(START_ARGS, &mut a), ALL as i64);
+    let good = (0..WORDS).all(|i| a[6 + 3 * i..9 + 3 * i] == [b'w', b'a' + (i % 26) as u8, 0]);
+    l.yes(b"args-first", a[..6] == *b"files\0").yes(b"args-words", good && a[ALL] == 0);
+}
+
+fn leg_console(l: &mut Leg) {
+    for h in 0..3 {
+        l.is(b"kind", stat(h).1.kind as i64, FILE_KIND_CONSOLE as i64);
+    }
+    l.is(b"seek", seek(1, 0, FILE_SEEK_START), ESPIPE).is(b"offset", write(1, b"x", 0), ESPIPE);
+    l.is(b"sync", sys(SYS_FILE_SYNC, 1, 0, 0, 0), EINVAL).is(b"list", sys(SYS_FILE_LIST, 1, 0, 0, 0), ENOTDIR);
+    // A character cut between two writes, and a byte that is none.
+    l.is(b"cut", write(1, b"[files] cut \xC3", FILE_AT_POS), 13).is(b"rest", write(1, b"\xA9 \xFF\n", FILE_AT_POS), 4);
+}
+
+const LEGS: [(&[u8], fn(&mut Leg)); 15] = [
+    (b"start", leg_start),
+    (b"folder", leg_folder),
+    (b"open", leg_open),
+    (b"rw", leg_rw),
+    (b"append", leg_append),
+    (b"two", leg_two),
+    (b"stat", leg_stat),
+    (b"length", leg_length),
+    (b"dup", leg_dup),
+    (b"folders", leg_folders),
+    (b"list", leg_list),
+    (b"many", leg_many),
+    (b"replace", leg_replace),
+    (b"remove", leg_remove),
+    (b"console", leg_console),
+];
+
+/// The status of a program that could not do its part.
+const COULD_NOT: u64 = 0;
+
+#[no_mangle]
+#[link_section = ".text.entry"]
+pub extern "C" fn _start() -> ! {
+    match arg(1) {
+        b"legs" => {
+            let mut bits = 0u64;
+            for (i, (name, f)) in LEGS.iter().enumerate() {
+                if i == 1 && path1(SYS_FOLDER_SET, arg(2)) != 0 {
+                    break; // the rest has no place to work in
+                }
+                let mut l = Leg { name, ok: true };
+                f(&mut l);
+                bits |= (1 << 15 | l.ok as u64) << i;
+            }
+            exit(bits)
+        }
+        b"append" => exit((records(arg(2), b'C') == REC as i64) as u64),
+        b"hold" => {
+            path1(SYS_FOLDER_SET, arg(2));
+            if !make(b"held", b"held") {
+                exit(COULD_NOT);
+            }
+            let h = open(b"held", FILE_O_READ);
+            if h != 3 || path1(SYS_PATH_REMOVE, b"held") != 0 {
+                exit(COULD_NOT);
+            }
+            read(0, &mut [0; 8], FILE_AT_POS);
+            exit(COULD_NOT)
+        }
+        _ => {
+            Line::new().put(b"FILES.ELF: run it with `tests nativefile`").say();
+            exit(COULD_NOT)
+        }
+    }
+}
+
+#[panic_handler]
+fn panic(_: &core::panic::PanicInfo) -> ! {
+    exit(COULD_NOT)
+}
+
+/// EXECNAME (B322, R82): a console program.
+#[used]
+#[link_section = ".note.unaos.app"]
+static APP_NOTE: AppNote = AppNote::new(0);

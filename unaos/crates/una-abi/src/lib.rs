@@ -4037,6 +4037,31 @@ pub const SYS_FOLDER_MAKE: u64 = 111;
 /// `SYS_FOLDER_REMOVE(path, path_len) -> 0`: an empty folder. -ENOTEMPTY, -ENOTDIR.
 pub const SYS_FOLDER_REMOVE: u64 = 112;
 
+/// `SYS_PATH_RENAME(from, from_len, to, to_len) -> 0`: rename or move a file or folder on one volume, in one step. A file `to` is
+/// replaced by a file, an empty folder `to` by a folder, and at no time is there no `to`; who has the old `to` open keeps it. The
+/// name keeps the access rows of the file it had. The same name twice does nothing. -EXDEV: two volumes. -EISDIR, -ENOTDIR,
+/// -ENOTEMPTY. -EINVAL: into itself. -ENOTSUP: `to` exists on a volume that cannot replace in one step (a FAT).
+pub const SYS_PATH_RENAME: u64 = 113;
+/// `SYS_PATH_REMOVE(path, path_len) -> 0`: remove a file (-EISDIR for a folder). Who has it open keeps it until the last close.
+pub const SYS_PATH_REMOVE: u64 = 114;
+/// `SYS_FOLDER_GET(buf, len) -> length`: the program's current folder, where relative paths start: the whole length, of which at
+/// most `len` bytes are written. At the start it is the folder its launcher gave it, or its person's home, or `/`.
+pub const SYS_FOLDER_GET: u64 = 115;
+/// `SYS_FOLDER_SET(path, path_len) -> 0`: a folder the program may read (-ENOTDIR). For all its threads.
+pub const SYS_FOLDER_SET: u64 = 116;
+/// `SYS_START_INFO(which, buf, len) -> length`: `START_*`, what the program was started with: the whole length, of which at most
+/// `len` bytes are written. It does not change while the program runs. -ENOENT: there is none.
+pub const SYS_START_INFO: u64 = 117;
+/// Its environment: each `NAME=value` ended by a zero byte.
+pub const START_ENV: u64 = 0;
+/// The folder it was started in: its launcher's word, or its person's home.
+pub const START_FOLDER: u64 = 1;
+/// The path of the program itself.
+pub const START_PROGRAM: u64 = 2;
+/// Its arguments, its name first, each ended by a zero byte: all of them, where the page at `USER_ARGS_VA` has them only when they
+/// fit. -ENOENT: its launcher recorded none here, and they are on the page.
+pub const START_ARGS: u64 = 3;
+
 pub const FILE_O_READ: u64 = 1 << 0;
 pub const FILE_O_WRITE: u64 = 1 << 1;
 /// Every write goes to the end (needs WRITE).
@@ -4116,6 +4141,8 @@ pub const POLL_WRITE: u32 = 2;
 /// The other end is closed: reading gives what is left and then 0.
 pub const POLL_END: u32 = 4;
 
+/// The two paths are on different volumes.
+pub const EXDEV: i64 = -18;
 /// The program has its share of handles.
 pub const EMFILE: i64 = -24;
 /// A pipe or the console has no places.
@@ -4125,4 +4152,4 @@ pub const ENOTEMPTY: i64 = -39;
 
 const _: () = assert!(core::mem::size_of::<FileStat>() == FILE_STAT_LEN && core::mem::offset_of!(FileStat, volume) == USER_STAT_LEN);
 const _: () = assert!(core::mem::size_of::<ListEntry>() == LIST_ENTRY_LEN);
-const _: () = assert!(SYS_FILE_OPEN == 100 && SYS_FOLDER_REMOVE == 112);
+const _: () = assert!(SYS_FILE_OPEN == 100 && SYS_START_INFO == 117);

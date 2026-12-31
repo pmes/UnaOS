@@ -125,6 +125,7 @@ fn begin(row: usize, objs: [ObjectRef; 3], anew: bool) {
 /// The slot is claimed: its row exists before anything runs in it.
 pub fn warm(row: usize) {
     ROWS.warm(row);
+    crate::startinfo::warm(row);
 }
 
 /// A new program's 0, 1 and 2, before it can run. A console is the child's own: what its launcher had half typed or half
@@ -135,6 +136,7 @@ pub fn start(row: usize, objs: [ObjectRef; 3]) {
 
 /// The program is gone: every handle it had is closed. Interrupts may be masked; no I/O.
 pub fn forget(row: usize) {
+    crate::startinfo::forget(row);
     let Some(r) = ROWS.peek(row) else { return };
     let gone = crate::arch::without_interrupts(|| {
         let mut r = r.lock();
@@ -436,16 +438,16 @@ fn path_arg(c: &Caller, ptr: u64, len: u64) -> Result<String, i64> {
     }
     let mut b = crate::usermem::try_zeroed(n).ok_or(ENOMEM)?;
     (c.copy_in)(&mut b, ptr)?;
-    let p = nativefile::full_path(&cwd(c.row), core::str::from_utf8(&b).map_err(|_| EINVAL)?)?;
+    let p = nativefile::full_path(|| crate::startinfo::folder(c.row, &(c.who)()), core::str::from_utf8(&b).map_err(|_| EINVAL)?)?;
     match (c.held)(&p) {
         Some(e) => Err(e),
         None => Ok(p),
     }
 }
 
-/// The folder relative names start from.
-fn cwd(_row: usize) -> String {
-    String::from("/")
+/// As much of `b` as the program has room for; the answer is its whole length.
+fn text_out(c: &Caller, va: u64, len: u64, b: &[u8]) -> Result<i64, i64> {
+    (c.copy_out)(va, &b[..b.len().min(usize::try_from(len).unwrap_or(usize::MAX))]).map(|()| b.len() as i64)
 }
 
 fn stat_out(c: &Caller, va: u64, len: u64, s: FileStat) -> Result<i64, i64> {
@@ -554,6 +556,28 @@ fn fulfil(nr: u64, [a0, a1, a2, a3]: [u64; 4], c: &Caller) -> Result<i64, i64> {
         SYS_FOLDER_REMOVE => {
             let _disk = disk();
             nativefile::folder_remove(&path(a0, a1)?, &who()).map(|()| 0)
+        }
+        SYS_PATH_RENAME => {
+            let _disk = disk();
+            nativefile::rename(&path(a0, a1)?, &path(a2, a3)?, &who()).map(|()| 0)
+        }
+        SYS_PATH_REMOVE => {
+            let _disk = disk();
+            nativefile::remove(&path(a0, a1)?, &who()).map(|()| 0)
+        }
+        SYS_FOLDER_GET => text_out(c, a0, a1, crate::startinfo::folder(c.row, &who()).as_bytes()),
+        SYS_FOLDER_SET => {
+            let _disk = disk();
+            let p = path(a0, a1)?;
+            if nativefile::stat_path(&p, &who())?.kind != FILE_KIND_FOLDER {
+                return Err(ENOTDIR);
+            }
+            crate::startinfo::folder_set(c.row, p);
+            Ok(0)
+        }
+        SYS_START_INFO => {
+            let room = usize::try_from(a2).unwrap_or(usize::MAX);
+            crate::startinfo::get(c.row, a0, &who(), room, |at, b| (c.copy_out)(a1.checked_add(at as u64).ok_or(EFAULT)?, b)).map(|n| n as i64)
         }
         _ => Err(ENOSYS),
     }
