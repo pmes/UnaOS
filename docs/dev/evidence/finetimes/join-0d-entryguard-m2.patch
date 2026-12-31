@@ -34,7 +34,8 @@ FIGURES. Theirs (REPORT-9, one list of 92 names in one folder, version 7, 838 fl
 the name): no guard 795 another file lost and 4 volumes that mount no more; B stops 39 by its guard, 783 lost; the middle way (question 1
 alone) stops 395, 443 lost; A stops 838. False refusals of A and B on sound volumes: none in 199,691 entries, 19,544 acts, 15,420 cuts.
 Cost, bits of one settings file's inode block that make a save fail: A 152, B 64, the middle way 66.
-They have not run question 2, nor this patch.
+Of M, on the stage's own crate, their first counts: no sound act refused in 244,430 entries on 4,679 volumes, 36,224 acts, 26,560 cuts.
+They have not run this patch.
 Ours (entryguard_m_probe, 92 names `letter NN` beside a folder of 12 files, 582 flips of the NUMBERS alone that lead to a file or to 2, 3
 or 4; not the same mix as theirs):
                       no guard                             question 1 alone            the patch
@@ -46,7 +47,7 @@ with the wrong entry found first, 270 with it second:
                       no guard          question 1 alone      M (c4ff0ef0f)       this patch
   version 6 and 7     270 and 270       270 and 270           270 and 270 (*)     0 and 270
   version 3 to 5      270 and 270       270 and 270           270 and 270         0 and 0
-(*) RAN here on version 3 only, where the test stops; on version 7 it is the reviewer's run, 270 and 270.
+(*) M's column: RAN here on version 3 only, where the test stops, and by the reviewer on version 7. Versions 4, 5 and 6 were not run with M.
 Found second, on version 6 and 7: the right file is found, its inode says the name, nothing is asked, and the crate drops both entries of the
 name. No guard here stops that; it is the crate's (`retain`).
 The reviewer's runs (REVIEW-entryguard-2caf3833e.md, third look), of M: no sound entry of 148,629 and of 44,078 files on 9 images refused; of
