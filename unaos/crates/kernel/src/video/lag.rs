@@ -353,8 +353,9 @@ impl Drop for PassGuard {
         }
         let now = now_us();
         sec_pass(self.0, now, self.1); #[cfg(all(target_arch = "x86_64", feature = "wc"))] { rt_pass(self.0, now); } // INPUTSTALL M1. LOGINCOMP (B1104): a pass that began after a QUEUE slot's in-route present request carried its frame (LINE-NEUTRAL, body at the tail)
-        for s in &SLOTS {
+        for (c, s) in SLOTS.iter().enumerate() {
             if s.stage.compare_exchange(COMP, IDLE, AcqRel, Relaxed).is_ok() {
+                FRAMED[c].fetch_add(1, Relaxed);
                 s.t[5].store(now, Relaxed);
                 finish(s, None);
             }
@@ -1578,6 +1579,9 @@ pub fn route_age_us() -> Option<u64> {
 /// The key or press routed last started the timing its slot holds; a coalesced one did not, and may not end another's.
 #[cfg(all(target_arch = "x86_64", feature = "wc"))]
 static KEY_OWNS: [core::sync::atomic::AtomicBool; 2] = [const { core::sync::atomic::AtomicBool::new(false) }; 2];
+
+/// Timings a composite pass has ended since boot: the keys (0) and presses (1) that were drawn. `tests lockkeys` asks that a drawn key is still timed.
+pub static FRAMED: [AtomicU32; 2] = [const { AtomicU32::new(0) }; 2];
 
 /// The key being handled behind its route owes no frame of a composite pass: it drew nothing, or it is on a layer no pass draws. Its
 /// timing ends here. An earlier key's that still waits for its frame goes on.
