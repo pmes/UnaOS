@@ -7,7 +7,7 @@ import time
 def get_latest_version(crate_name):
     url = f"https://crates.io/api/v1/crates/{crate_name}"
     try:
-        req = urllib.request.Request(url, headers={'User-Agent': 'UnaOS/1.0'})
+        req = urllib.request.Request(url, headers={'User-Agent': 'deps-audit'})
         with urllib.request.urlopen(req) as response:
             data = json.loads(response.read())
             return data['crate']['max_version']

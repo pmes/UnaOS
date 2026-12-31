@@ -70,6 +70,8 @@ The Pi desktop (PIDESK-SPEC B878): `./arroyo kernel8-test --desk 300` (= `UNAOS_
 `scripts/specs/pi4-desktop.spec` (the armed desktop's REQUIREs); a new `desktop_firmware` line goes OPTIONAL+FORBID in the first and REQUIRE in the second.
 
 ## 4. Stage and card (Orin)
+0. Once on each build host, before its first image: `./arroyo fonts-fetch` and `tools/trust-bundle` (a build fetches
+   nothing by itself).
 1. Stage the tree (never a `target/` path to Peter):
    `UNAOS_SEAT="<who — the tool still calls it a seat>" ~/unaos-bench/tools/stage-orin.sh unaos/target/aarch64_esp <prefix> <sha40> <branch> "<KNOBS>" "<effective-features from the banner>" "<one-line header>"`
    → `~/unaos-bench/flash/orin/<prefix>-<UTC>-<sha7>/` + MANIFEST + `max_vaddr` (the boot's identity).

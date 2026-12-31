@@ -318,4 +318,6 @@ fn light_autohint_matches_freetype_per_glyph() {
     // The hinter is FreeType's to the 1/64 px on the Latin core of DejaVu Sans, and on ≥ 99 % of everything.
     assert_eq!(dejavu_latin.0, dejavu_latin.1, "DejaVu Sans Latin glyphs must hint point-identically");
     assert!(total.1 * 100 >= total.0 * 99, "point-exact share {:.2} % < 99 %", pc(total.1));
+    // docs/dev/evidence/deps/hint-2.15.0.txt: 582 of 449,493 over the faces it names; a run of all of them may not have more.
+    assert!(!full || total.0 - total.1 <= 582, "{} glyphs differ, 582 are known (HINT9985)", total.0 - total.1);
 }

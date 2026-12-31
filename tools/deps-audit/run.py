@@ -8,7 +8,7 @@ workspace's Cargo.lock actually resolved, classifies the crate as UTILITY or CHI
 
     run.py --refresh       THE ONLY PART THAT FETCHES (SR10829): asks crates.io and every upstream
                            in outside.toml, and saves the answers and the date in crates.json and
-                           outside.toml. One that does not answer makes the gate red until a
+                           outside.json. One that does not answer makes the gate red until a
                            whole refresh passes.
     run.py                 write docs/dev/DEPS.md
     run.py --check         gate, offline: exit 1 when a crate is behind latest stable beyond --policy
@@ -509,7 +509,8 @@ def render(rows: list[Row]) -> str:
     L.append("consumer's workspace `Cargo.lock` resolved (`—` = optional/target-gated dep not in the lock, or a manifest")
     L.append("outside any workspace); **stable** / **pre** are crates.io's latest non-yanked release and newer pre-release;")
     L.append("**delta** is `=` when every declaration admits and every lock holds the latest stable, `lock` when only a")
-    L.append("`cargo update` is owed, `minor`/`major` when a manifest edit is owed (`major` = semver-incompatible).\n")
+    L.append("`cargo update` is owed, `minor`/`major` when a manifest edit is owed (`major` = semver-incompatible).")
+    L.append("Only the crates a manifest names are here; what those crates bring in themselves is in the lock files and is not audited.\n")
     L.append("## Inventory\n")
     L.append("| crate | kind | declared | locked | stable | pre | delta | consumers |")
     L.append("|---|---|---|---|---|---|---|---|")
