@@ -90,8 +90,8 @@ pub fn poll(items: &mut [PollItem], timeout: u64) -> i64 {
 }
 
 /// How many characters the console has in a line, and in the upper half how many lines; 0 is not
-/// known. `ENOTTY` if `handle` is not the console, or is one whose output goes to a program that has
-/// not said how large it is: `stat` says that that is a pipe.
+/// known. `ENOTTY` if `handle` is not the console, or is one whose output goes to a program that
+/// has not said how large it is: `stat` says that that is a pipe.
 pub fn console_size(handle: u64) -> i64 {
     // SAFETY: no pointers.
     unsafe { call::<SYS_CONSOLE_SIZE, 1>([handle]) }
@@ -129,6 +129,13 @@ pub fn sleep_ms(ms: u64) -> i64 {
 pub fn time() -> i64 {
     // SAFETY: no pointers.
     unsafe { call::<SYS_TIME, 0>([]) }
+}
+
+/// The time since 1970, and whether the machine's clock was set.
+pub fn wall_time(out: &mut WallTime) -> i64 {
+    let len = size_of::<WallTime>() as u64;
+    // SAFETY: `out` is writable for the length given.
+    unsafe { call::<SYS_WALL_TIME, 2>([out as *mut _ as u64, len]) }
 }
 
 pub fn get_info(out: &mut UserInfo) -> i64 {

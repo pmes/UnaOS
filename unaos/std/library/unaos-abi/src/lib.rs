@@ -112,6 +112,7 @@ pub const SYS_STOP_HANDLE: u64 = 85;
 pub const SYS_STOP: u64 = 86;
 pub const SYS_CONSOLE_SIZE: u64 = 88;
 pub const SYS_CONSOLE_SET_SIZE: u64 = 146;
+pub const SYS_WALL_TIME: u64 = 147;
 pub const SYS_POLL: u64 = 89;
 pub const SYS_START_INFO: u64 = 117;
 
@@ -494,6 +495,17 @@ pub struct FileTimes {
     pub accessed_ns: u32,
 }
 
+/// What `SYS_WALL_TIME` writes: the time since 1970, UTC. The kernel answers also when nobody has
+/// told it the time: then it is the time since the machine started, and `flags` says `WALL_NOT_SET`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct WallTime {
+    pub secs: u64,
+    pub nanos: u32,
+    pub flags: u32,
+}
+pub const WALL_NOT_SET: u32 = 1;
+
 /// What `SYS_RENAME_AT` reads.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
@@ -557,6 +569,7 @@ pub const CALLS: &[(u64, &str, &[&str])] = &[
     (SYS_FILE_RENAME_NEW, "SYS_FILE_RENAME_NEW", &["old", "old_len", "new", "new_len"]),
     (SYS_CONSOLE_SIZE, "SYS_CONSOLE_SIZE", &["handle"]),
     (SYS_CONSOLE_SET_SIZE, "SYS_CONSOLE_SET_SIZE", &["pid", "size"]),
+    (SYS_WALL_TIME, "SYS_WALL_TIME", &["out_ptr", "len"]),
     (SYS_POLL, "SYS_POLL", &["items", "count", "ns"]),
     (SYS_THREAD_PTR, "SYS_THREAD_PTR", &["op", "value"]),
     (SYS_THREAD_START, "SYS_THREAD_START", &["desc", "len"]),

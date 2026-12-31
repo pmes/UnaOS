@@ -67,7 +67,7 @@ What `std` does on a kernel that has all of its calls:
 | Paths | UTF-8 only; another path is an `InvalidFilename` error |
 | `process` | Supported: arguments, variables, a folder, all three streams inherited, piped, from files or empty, exit code, `kill`. Arguments and variables together may be 2 MiB, or the error is `ArgumentListTooLong` |
 | `ExitStatus::code` | `None` for a child that was killed or ended by a fault |
-| `time` | Supported. `SystemTime` steps by 1 s, and `SystemTime::now` panics if the clock was never set |
+| `time` | Supported. `SystemTime` is as fine as the kernel tells it (147; without that call whole seconds). While the clock is not set it begins with 1970 at the machine's start and runs on, and jumps when the clock is set: `std::os::unaos::time::wall_clock_is_set()` |
 | `net`: TCP, UDP, timeouts, options, multicast | Supported, IPv4 and IPv6, as far as the machine has them: `::1` always. A read that takes too long is `WouldBlock`, as on Unix. A listener needs no option to take the port of an old connection, and never takes another listener's |
 | `net`: whether a program may | The person at the machine is asked before a program reaches another one. No is a `PermissionDenied` error |
 | `net`: names | The kernel resolves them, and knows `localhost` |

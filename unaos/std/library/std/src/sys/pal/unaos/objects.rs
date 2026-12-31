@@ -127,8 +127,8 @@ pub fn each<B>(mut f: impl FnMut(Object) -> ControlFlow<B>) -> Option<B> {
         _: usize,
         state: *mut c_void,
     ) -> c_int {
-        // SAFETY: the state is what `each` gives below, and nobody else uses it now. The information
-        // is good for this call, and what it points to for as long as the object, which stays.
+        // SAFETY: the state is what `each` gives below, and nobody else uses it now. The
+        // information is good for this call, and what it points to for as long as the object, which stays.
         let (info, state) = unsafe { (&*info, &mut *state.cast::<State<F, B>>()) };
         if info.dlpi_phdr.is_null() {
             return 0;

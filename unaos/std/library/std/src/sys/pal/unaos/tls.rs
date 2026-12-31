@@ -1,8 +1,8 @@
-//! One thread's `#[thread_local]` data, laid out as the processor's ELF rules say. C and C++ objects
-//! in the same program find theirs the same way.
+//! One thread's `#[thread_local]` data, laid out as the processor's ELF rules say. C and C++
+//! objects in the same program find theirs the same way.
 //!
-//! - x86_64, variant II: the data ends at the thread pointer. The word there is its own address, and
-//!   the next is left zero for whoever loads shared objects.
+//! - x86_64, variant II: the data ends at the thread pointer. The word there is its own address,
+//!   and the next is left zero for whoever loads shared objects.
 //! - aarch64, variant I: two words at the thread pointer, then the data. The first is left zero for
 //!   whoever loads shared objects, and nobody has the second yet.
 use crate::{mem, ptr, slice};
@@ -131,8 +131,8 @@ pub unsafe fn init(at: *mut u8) -> u64 {
 
 /// Give up what loaders of shared objects keep for this thread, and run the destructors in there.
 ///
-/// A loader has one word of the thread for itself, the one that the processor's ELF rules give it: the
-/// second from the thread pointer on x86_64, the first on aarch64. If it is not zero it points to a
+/// A loader has one word of the thread for itself, the one that the processor's ELF rules give
+/// it: the second from the thread pointer on x86_64, the first on aarch64. If it is not zero it points to a
 /// structure that begins with a function, to be called with this pointer until the word is zero.
 ///
 /// # Safety
@@ -144,7 +144,11 @@ pub unsafe fn end_loaded() {
         // SAFETY: `init` made the word, and only loaders write it.
         unsafe {
             #[cfg(target_arch = "x86_64")]
-            crate::arch::asm!("mov {}, fs:[8]", out(reg) first, options(nostack, preserves_flags, readonly));
+            crate::arch::asm!(
+                "mov {}, fs:[8]",
+                out(reg) first,
+                options(nostack, preserves_flags, readonly),
+            );
             #[cfg(target_arch = "aarch64")]
             crate::arch::asm!(
                 "mrs {0}, TPIDR_EL0",

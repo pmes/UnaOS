@@ -31,6 +31,7 @@ use std::net::{Ipv4Addr, Ipv6Addr, Shutdown, TcpListener, TcpStream, ToSocketAdd
 use std::os::unaos::fs::{MetadataExt, volume_stat};
 use std::os::unaos::io::{FromRawHandle, HandleExt, IntoRawHandle, OwnedHandle};
 use std::os::unaos::process::{ChildExt, CommandExt};
+use std::os::unaos::time::wall_clock_is_set;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Output, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
@@ -91,7 +92,7 @@ const NOT_TOLD: &str = "the child was not told";
 const NO_OWNER: &str = "nothing is said of an owner";
 /// The reasons not to run a check.
 const NO_HOME: &str = "nobody is signed in, so no folder may be written to";
-const NO_CLOCK: &str = "this machine's clock was never set, so its time begins with 1970 at the start";
+const NO_CLOCK: &str = "this machine's clock is not set yet";
 
 fn has(piece: &str, table: bool) -> bool {
     match std::env::args().nth(2).as_deref() {
@@ -304,6 +305,7 @@ fn main() -> ExitCode {
         (HOST, &host),
         (NET_NAMES, &names),
         (NET_CHILD, &|| net_child(&child)),
+        ("time: whether the machine's clock is set", &clock_set),
         ("time: SystemTime is after 2025", &system_time),
     ];
     let (mut passed, mut lacks, mut listed, mut failed, mut news, mut not_run) = (0, 0, 0, 0u8, 0u8, 0);
@@ -1387,16 +1389,29 @@ fn net_child(program: &str) -> Outcome {
     Ok(())
 }
 
-/// `SystemTime::now` can answer nothing but a time.
+fn since_1970() -> Result<Duration, String> {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_err(|e| e.to_string())
+}
+
+/// Good either way: it says which. Not set, the time is that since the start, and goes on.
+fn clock_set() -> Outcome {
+    if wall_clock_is_set() {
+        println!("      it is set: {} s since 1970", since_1970()?.as_secs());
+        return Ok(());
+    }
+    let first = since_1970()?;
+    println!("      it is NOT SET: {} s since the start", first.as_secs());
+    thread::sleep(Duration::from_millis(20));
+    let then = since_1970()?;
+    // Somebody may set it just now.
+    same!(wall_clock_is_set() || then >= first + Duration::from_millis(20) && then.as_secs() < 365 * 86_400, true);
+    Ok(())
+}
+
 fn system_time() -> Outcome {
-    let since = |t: SystemTime| t.duration_since(UNIX_EPOCH).map_err(|e| e.to_string());
-    let now = since(SystemTime::now())?;
-    if now < Duration::from_secs(365 * 86_400) {
-        // Then it goes on from there.
-        thread::sleep(Duration::from_millis(20));
-        same!(since(SystemTime::now())? >= now + Duration::from_millis(20), true);
+    if !wall_clock_is_set() {
         return Err(NO_CLOCK.into());
     }
-    same!(now.as_secs() > 1_735_689_600, true);
+    same!(since_1970()?.as_secs() > 1_735_689_600, true);
     Ok(())
 }

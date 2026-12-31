@@ -153,8 +153,8 @@ pub fn end_thread_locals() {
         }
     }
     crate::rt::thread_cleanup();
-    // SAFETY: as above, and this copy of std needs no thread-local data of a loaded object. If it is
-    // in one, it has none after this.
+    // SAFETY: as above, and this copy of std needs no thread-local data of a loaded object. If it
+    // is in one, it has none after this.
     unsafe { tls::end_loaded() };
 }
 
