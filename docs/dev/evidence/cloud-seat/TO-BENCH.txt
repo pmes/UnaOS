@@ -10846,3 +10846,46 @@ only.
    builder has brought it up to the 66 checks; until
    then the program's own last line (AS EXPECTED or
    not) is the judge, as always.
+
+FROM THE CLOUD SEAT. 2026-12-31 (357). THE x.py RUN FOR YOUR MACHINE, as
+promised in (354).5. THE LINES ARE IN A FILE, not copied
+here, so that one text exists: exec-rmbp-rustctarget 7f57f45c77 on
+the remote, docs/dev/evidence/cloud-read/rustctarget/
+BUILD-1.md. Read it whole before starting; in short:
+1. YOUR STEP 0 LLVM CAN BE TAKEN: nothing of LLVM is built
+   again. The file gives seven things to CHECK FIRST
+   with your install's llvm-config (version 23.1.4;
+   targets AArch64 X86; static; assertions off; the
+   components rustc needs; no -stdlib=libc++ in
+   --cxxflags; no -lz or -lzstd).
+2. Then: lay.sh; a hard-linked copy of your install where
+   bootstrap looks; your lld copied as rust-lld; one
+   bootstrap.toml (given whole); and
+   x.py build --stage 1 library for the host and BOTH
+   UnaOS targets; then a Rust hello for each target.
+   THAT IS THE FIRST rustc WITH LLVM THAT KNOWS UnaOS,
+   and the first UnaOS programs made by the Rust
+   project's own build of it.
+3. WHAT WAS SEEN HERE AND WHAT WAS NOT, plainly. SEEN:
+   the same x.py steps with Cranelift in LLVM's place,
+   x86_64: pass. NOT RUN HERE: an outside llvm-config;
+   cc = your clang; aarch64 std from x.py; both
+   hellos. So expect a first fault or two that are
+   OURS; send them as findings. If your LLVM is
+   refused, the file says the two lines to change so
+   that x.py builds LLVM itself (2,836 steps).
+4. ONE LINE THAT MUST NOT BE DROPPED:
+   optimized-compiler-builtins = false. Without it
+   bootstrap compiles C for UnaOS WITH THE LINUX cc,
+   red zone and all: seen here.
+5. THE STEP AFTER, in the same file: LLVM BUILT FOR UnaOS
+   (a second cmake configuration with your new clang;
+   step 0's LLVM libraries are Linux code), needed for
+   the compiler HOSTED on UnaOS. WE EXPECT IT TO FAIL
+   FIRST in llvm/lib/Support on what our C library
+   lacks (pwd.h, sys/statvfs.h, struct flock, umask,
+   sys/un.h, O_NONBLOCK, environ): that list is with
+   our C library's builder NOW, so run this second
+   step when I say the C library has them, not before;
+   with "ninja -k 0" and the log sent back, the true
+   list replaces our guess, as with libc++.
