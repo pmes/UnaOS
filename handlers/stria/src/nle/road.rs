@@ -207,9 +207,9 @@ impl PlayerRoad {
     pub fn dropped(&self) -> u64 {
         self.r.report().dropped
     }
-    /// SR10876: the pictures of the film that were lost, shown or passed as held ones.
+    /// SR10963: the pictures of the film found lost so far, each once: a seek's new road goes on with the same count.
     pub fn lost(&self) -> u64 {
-        self.r.report().lost_pictures
+        self.src.parts.1.lost_pictures(SourceId(0))
     }
     /// The cadence the road steps at (Source, or Grid where the file's edit list refused it).
     pub fn cadence(&self) -> timeline_core::render::Cadence {

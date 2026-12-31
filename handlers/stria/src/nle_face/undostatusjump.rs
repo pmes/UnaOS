@@ -830,7 +830,7 @@ impl timeline_core::face::NoteFacts for HostFacts<'_> {
     fn reel_summary(&self, ed: &EditorState, c: &Clip) -> Option<String> {
         let f = self;
         let s = if f.sources.is_seq(c.src) { f.sources.summary_in(&ed.timeline, c.src) } else { f.pcache.summary(f.sources, c.src) }; // STRIAPERFPREVIEWCACHE (SR918): read once per reel; fold3 r6: a sequence reel's line reads `Sources::summary_in` uncached
-        s.map(|s| s + &seq_marks_fact(f.seq_count_cache, &ed.timeline, c.src)) // STRIASEQHOLESCOUNTALL (SR9842): SR9194's mark counts on the line
+        s.map(|s| crate::media::lost_fact(&s, f.sources.lost_pictures(c.src)) + &seq_marks_fact(f.seq_count_cache, &ed.timeline, c.src)) // SR10963: the count grows as the reel is read, so it is not in the kept line; STRIASEQHOLESCOUNTALL (SR9842): SR9194's mark counts on the line
     }
     fn doc_path(&self) -> Option<String> {
         self.doc_path.as_deref().map(|p| p.to_string_lossy().into_owned())

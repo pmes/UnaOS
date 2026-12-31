@@ -163,7 +163,11 @@ struct Media {
     walk: Option<walk::Walker>,
     /// RENDER-SIZE-FROM-PICTURE (LEDGER SR1538): a track that states no size: its first decoded picture's (engine.rs).
     pic_size: std::sync::OnceLock<(u32, u32)>,
+    lost: LostAt,
 }
+
+/// SR10963: the times of a reel's pictures its runs found lost, each once however often it is played: at most one a sample.
+type LostAt = Arc<std::sync::Mutex<std::collections::BTreeSet<i64>>>;
 
 impl Media {
     /// DEMUXWIRE (SR213): the editor's open — by the file's own index when it has one (an index open that declares no
@@ -227,7 +231,7 @@ impl Media {
         let origin = |i: Option<usize>| i.and_then(|i| first_ns(&demux, i)).unwrap_or(0); // TABLE-CALLERS (SR1508): demux_core's first_pts, an index open its window
         let (v0, a0) = (origin(video), origin(audio));
         let walk = walk::walker(&demux); // NOCUES-PLAYER (SR1535): a cue-less reel walks through a share of its demuxer
-        Ok(Media { demux, video, audio, v0, a0, sets: Default::default(), park: Default::default(), bare: None, live: None, table_fault: Default::default(), walk, pic_size: Default::default() })
+        Ok(Media { demux, video, audio, v0, a0, sets: Default::default(), park: Default::default(), bare: None, live: None, table_fault: Default::default(), walk, pic_size: Default::default(), lost: Default::default() })
     }
     fn stream(&self, kind: Kind) -> Option<(usize, i64)> {
         match kind {
@@ -274,6 +278,10 @@ impl Sources {
         self.note_open(id, &m); // NLE-STANDIN-OPEN (SR353): a reel no decoder fits opens as a stand-in reel
         self.media.retain(|(s, _)| *s != id); self.seqs.retain(|q| q.0 != id); // STRIAIMPORTIMAGESEQUENCE (SR888): a re-added id forgets its sequence
         self.media.push((id, m));
+    }
+    /// SR10963: how many of source `id`'s pictures were found lost so far.
+    pub fn lost_pictures(&self, id: SourceId) -> u64 {
+        self.get(id).ok().and_then(|m| Some(m.lost.lock().ok()?.len() as u64)).unwrap_or(0)
     }
     fn get(&self, id: SourceId) -> Result<&Media, RenderError> {
         self.media.iter().find(|(s, _)| *s == id).map(|(_, m)| m).ok_or(RenderError::NoSource(id))
@@ -451,6 +459,7 @@ pub(crate) struct Vid {
     /// SR10876: the lost pictures' times that are not in `pending` yet, each with the packets read since ([`Vid::stand`]); whether the last picture
     /// handed out stands for a lost one.
     lost: Vec<(i64, usize)>,
+    lost_at: LostAt,
     pub(crate) last_lost: bool,
     /// PLAYERFACE (SR1454): per pending frame, whether the real decoder made it (not the stand-in); the last popped one's.
     pending_real: VecDeque<bool>,
@@ -493,7 +502,7 @@ impl Vid {
         if let Some(hit) = swap.reseed(&mut dec, track, &cursor, origin + key_ns) { // SWAPBACKSEEK (SR353): the run's keyframe with every set in effect there
             log::info!("[STRIA] :: nle reseed reel={} cache={}", src.0, if hit { "hit" } else { "miss" });
         }
-        Ok(Vid { origin, track_id: track.id, cursor, track: track.clone(), swap, stood_in: !dec.is_real(), park: m.park.clone(), dec, pending: VecDeque::new(), held: None, lost: Vec::new(), last_lost: false, pending_real: VecDeque::new(), last_real: true, shown: None, busy_waits: false, busy: false, src, live: m.live.clone().map(|s| LiveRun::new(s, i, origin + key_ns)), done: false, proxied: false, planes: false })
+        Ok(Vid { origin, track_id: track.id, cursor, track: track.clone(), swap, stood_in: !dec.is_real(), park: m.park.clone(), dec, pending: VecDeque::new(), held: None, lost: Vec::new(), lost_at: m.lost.clone(), last_lost: false, pending_real: VecDeque::new(), last_real: true, shown: None, busy_waits: false, busy: false, src, live: m.live.clone().map(|s| LiveRun::new(s, i, origin + key_ns)), done: false, proxied: false, planes: false })
     }
     /// SR10876: the lost pictures due before the picture at `until` (`None`: before any that can still come) take their place in `pending`, in order: a
     /// time that goes backwards would hide good pictures. No H.26x stream holds more than 16 back (A.4.2), so one 16 packets old is due.
@@ -515,6 +524,9 @@ impl Vid {
             if let Some(f) = self.pending.pop_front() {
                 self.last_real = self.pending_real.pop_front().unwrap_or(true);
                 self.last_lost = f.is_err();
+                if let (Err(at), Ok(mut all)) = (&f, self.lost_at.lock()) {
+                    all.insert(*at);
+                }
                 let (f, at) = match (f, &self.held) {
                     (Ok(f), _) => {
                         let at = f.pts_ns;

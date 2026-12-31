@@ -156,7 +156,16 @@ pub fn open_line(i: &MediaInfo) -> String {
 
 /// `<video codec> <W>x<H> <profile tokens> <bit rate>`, empty parts dropped (an audio-only file: its `~` rate alone; none: "").
 pub fn summary_line(i: &MediaInfo) -> String {
-    summary_parts(&i.video, i.width, i.height, &i.video_profile, &i.bitrate, &i.audio_decoder, &i.audio_bitrate) // STRIAINFOREEL (SR743) / STRIAINFOREELAUDIO (SR761): the ONE formatter (file tail)
+    lost_fact(&summary_parts(&i.video, i.width, i.height, &i.video_profile, &i.bitrate, &i.audio_decoder, &i.audio_bitrate), i.lost_pictures) // STRIAINFOREEL (SR743) / STRIAINFOREELAUDIO (SR761): the ONE formatter (file tail)
+}
+
+/// SR10963: a media line with one more fact, ` | <n> pictures lost`; the line itself at none.
+pub fn lost_fact(line: &str, lost: u64) -> String {
+    match lost {
+        0 => line.to_string(),
+        1 => format!("{line} | 1 picture lost"),
+        n => format!("{line} | {n} pictures lost"),
+    }
 }
 
 // ---- STRIAINFOAUDIOBITRATE (LEDGER SR742): MediaInfo's audio bit rate (named tail block) ----

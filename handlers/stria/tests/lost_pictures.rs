@@ -245,3 +245,41 @@ fn a_saved_still_says_that_it_stands_for_a_lost_picture() {
     }
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// SR10963: the lines that say what a film is say how many of its pictures were found lost, each counted once however often it is played.
+#[test]
+fn the_media_line_counts_the_lost_pictures_once() {
+    let dir = std::env::temp_dir().join(format!("stria-lost-line-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut f = face(&dir);
+    f.state.select(0, 0).unwrap();
+    let line = |f: &stria::nle_face::Face| f.reel_line().expect("a reel's line");
+    let plain = line(&f);
+    assert!(!plain.contains("lost"), "{plain}");
+    for (t, more) in [(12, ""), (13, " | 1 picture lost"), (15, " | 3 pictures lost"), (14, " | 3 pictures lost"), (25, " | 3 pictures lost"), (19, " | 7 pictures lost")] {
+        f.state.seek(t);
+        assert!(f.verb(&format!("frame {}", dir.join("still.png").display())));
+        assert_eq!(line(&f), format!("{plain}{more}"), "at {t}");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    let time = ManualTime::new();
+    let mut p = Player::open(film(30, &|k| k == 13), Arc::new(time.clone()), None, 60).unwrap();
+    let plain = stria::media::summary_line(p.info());
+    for _ in 0..2 {
+        p.seek(0);
+        p.play();
+        for _ in 0..200 {
+            if p.tick(&mut Nothing) == Tick::Ended {
+                break;
+            }
+            time.advance(16_666_667);
+        }
+        assert_eq!(stria::media::summary_line(p.info()), format!("{plain} | 7 pictures lost"));
+    }
+}
+
+struct Nothing;
+impl FrameSink for Nothing {
+    fn present(&mut self, _: i64, _: u32, _: u32, _: &[u8]) {}
+}

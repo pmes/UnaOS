@@ -82,9 +82,7 @@ impl Player {
             let d = r.dropped();
             self.sched.stats.dropped += d.saturating_sub(self.road_dropped);
             self.road_dropped = d;
-            let l = r.lost();
-            self.info.lost_pictures += l.saturating_sub(self.road_lost);
-            self.road_lost = l;
+            self.info.lost_pictures = r.lost();
         }
     }
 

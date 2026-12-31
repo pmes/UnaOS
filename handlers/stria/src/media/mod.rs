@@ -121,7 +121,7 @@ pub struct MediaInfo {
     /// origin), in ns: > 0 when the audio track starts later than the video (the player fills
     /// that lead with silence so the device clock stays the media clock).
     pub audio_start_ns: i64,
-    /// SR10876: the pictures lost so far in this play, each held over by the one before it ("n pictures lost"); grows as it plays.
+    /// SR10876: the film's pictures found lost so far, each held over by the one before it; grows as it plays ([`summary_line`] says it, SR10963).
     pub lost_pictures: u64,
     /// STRIAINFOBITRATE (SR728): the stream's bit rate as a person reads it ([`bitrate_of`]: the MP4 btrt's avg, the H.264
     /// SPS HRD rate in parentheses, else `~` the file's bytes over its duration; "" when none is known).
@@ -276,7 +276,6 @@ pub struct Player {
     road_clips: Vec<timeline_core::Clip>,
     /// PLAYERFACE (SR1454): the road's drops already counted into the scheduler's stats (a new road starts at 0).
     road_dropped: u64,
-    road_lost: u64,
     /// PLAYERFACE (SR1454): `MediaInfo`'s decoder names, real and stand-in (the picture presented says which plays).
     decoder_names: (String, String),
     /// PLAYERFACE (SR1454, D6): EARLY, the ONE time bend: a picture is due at `now + early_ns` (half a display period, the
@@ -566,7 +565,6 @@ impl Player {
             road_clips: host.as_ref().map(|r| r.programme().1.to_vec()).unwrap_or_default(),
             road: host,
             road_dropped: 0,
-            road_lost: 0,
             decoder_names,
             vpts,
             video_end: false,
@@ -725,7 +723,6 @@ impl Player {
         self.clock.seek(ns);
         self.video_end = false;
         self.road_dropped = 0;
-        self.road_lost = 0;
         if self.walk_defer(ns) {
             return; // NOCUES-PLAYER (SR1535): the road is rebuilt once the target's stretch is walked
         }
