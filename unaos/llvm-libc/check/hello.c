@@ -1,9 +1,9 @@
 /* SPDX-License-Identifier: MIT OR Apache-2.0 */
-/* One program with LLVM's C library: arguments, environment, stdio, the
- * allocator, a file, thread local variables, a destructor. Ends with 0 when all
- * of it is right, and otherwise with the number of the first thing that is not.
+/* One C program on LLVM's C library, for the first boot. One line for each
+ * thing it tries, PASS or FAIL; it goes on after a FAIL. Its exit code is the
+ * number of FAIL lines.
  *
- *   hello.ELF [a file it may write]
+ *   hello.ELF [a file it may write and remove; else hello-c.txt in its folder]
  */
 #include <errno.h>
 #include <stdint.h>
@@ -12,74 +12,137 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <time.h>
-#include <unistd.h>
+
+static int failed;
+
+static void check(const char *name, int right) {
+  if (right) {
+    printf("PASS  %s\n", name);
+    return;
+  }
+  printf("FAIL  %s (errno %d: %s)\n", name, errno, strerror(errno));
+  ++failed;
+}
 
 static _Thread_local int counter = 41;
 static int constructed;
-
 __attribute__((constructor)) static void construct(void) { constructed = 1; }
 
-/* Shown by exit(), without a newline before the end. */
-static void at_exit(void) { printf("hello: atexit ran, flushed by exit"); }
+/* The last line has no newline: only exit() writes it out. */
+static void at_exit(void) { printf("PASS  exit: this line was in a buffer"); }
 
-#define CHECK(number, what)                                                    \
-  do {                                                                         \
-    if (!(what)) {                                                             \
-      printf("hello: %d FAILED: %s (errno %d: %s)\n", number, #what, errno,    \
-             strerror(errno));                                                 \
-      exit(number);                                                            \
-    }                                                                          \
-  } while (0)
+/* 1000 blocks of a size at once, each with its own content to the last byte. */
+static int blocks(size_t size) {
+  static unsigned char *block[1000];
+  int right = 1;
+  for (int i = 0; i < 1000; ++i) {
+    block[i] = malloc(size);
+    if (block[i] == NULL)
+      return 0;
+    memset(block[i], i, size);
+  }
+  for (int i = 0; i < 1000; ++i) {
+    right &= block[i][0] == (unsigned char)i &&
+             block[i][size - 1] == (unsigned char)i;
+    free(block[i]);
+  }
+  return right;
+}
+
+static int one_large(void) {
+  const size_t size = 8 << 20;
+  char *block = malloc(size);
+  if (block == NULL)
+    return 0;
+  int right = 1;
+  for (size_t i = 0; i < size; i += 4096)
+    block[i] = 1;
+  strcpy(block, "kept");
+  block = realloc(block, 2 * size);
+  right = block != NULL && strcmp(block, "kept") == 0;
+  free(block);
+  return right;
+}
+
+static int zeroed(void) {
+  int *numbers = calloc(5000, sizeof(int));
+  int right = numbers != NULL;
+  for (int i = 0; right && i < 5000; ++i)
+    right = numbers[i] == 0;
+  free(numbers);
+  return right;
+}
+
+static int aligned(void) {
+  void *block = aligned_alloc(4096, 8192);
+  int right = block != NULL && (uintptr_t)block % 4096 == 0;
+  free(block);
+  return right;
+}
+
+static int write_file(const char *path) {
+  FILE *file = fopen(path, "w");
+  if (file == NULL)
+    return 0;
+  int right = fprintf(file, "written by C, %d\n", counter) == 17;
+  return (fclose(file) == 0) & right;
+}
+
+static int size_of_file(const char *path) {
+  struct stat status;
+  return stat(path, &status) == 0 && S_ISREG(status.st_mode) &&
+         status.st_size == 17;
+}
+
+static int read_file(const char *path) {
+  char line[64] = "";
+  FILE *file = fopen(path, "r");
+  if (file == NULL)
+    return 0;
+  int right = fgets(line, sizeof(line), file) != NULL &&
+              strcmp(line, "written by C, 42\n") == 0;
+  return (fclose(file) == 0) & right;
+}
+
+static int remove_file(const char *path) {
+  if (remove(path) != 0)
+    return 0;
+  errno = 0;
+  return fopen(path, "r") == NULL && errno == ENOENT;
+}
+
+static int sleep_20_ms(void) {
+  struct timespec before, after, nap = {0, 20000000};
+  return clock_gettime(CLOCK_MONOTONIC, &before) == 0 &&
+         nanosleep(&nap, NULL) == 0 &&
+         clock_gettime(CLOCK_MONOTONIC, &after) == 0 &&
+         (after.tv_sec - before.tv_sec) * 1000000000LL + after.tv_nsec -
+                 before.tv_nsec >=
+             20000000;
+}
 
 int main(int argc, char **argv) {
+  const char *path = argc > 1 ? argv[1] : "hello-c.txt";
+  char text[80];
+
+  printf("hello: C on UnaOS\n");
   atexit(at_exit);
-  printf("hello from C: pi %.3f, %s, %#llx, %d words, name %s\n", 3.14159265,
-         "a string", 0x123456789abcULL, argc, argc > 0 ? argv[0] : "(none)");
-  CHECK(1, constructed);
-  CHECK(2, ++counter == 42);
-
-  char *a = malloc(100);
-  CHECK(3, a != NULL);
-  strcpy(a, "kept by realloc");
-  a = realloc(a, 300000); /* from a small block to one with a mapping */
-  CHECK(4, a != NULL && strcmp(a, "kept by realloc") == 0);
-  int *zero = calloc(1000, sizeof(int));
-  CHECK(5, zero != NULL);
-  for (int i = 0; i < 1000; ++i)
-    CHECK(6, zero[i] == 0);
-  void *aligned = aligned_alloc(4096, 8192);
-  CHECK(7, aligned != NULL && (uintptr_t)aligned % 4096 == 0);
-  free(aligned);
-  free(zero);
-  free(a);
-
-  const char *path = argc > 1 ? argv[1] : "hello.txt";
-  FILE *file = fopen(path, "w");
-  CHECK(8, file != NULL);
-  CHECK(9, fprintf(file, "written by C, %d\n", counter) == 17);
-  CHECK(10, fclose(file) == 0);
-  struct stat status;
-  CHECK(11, stat(path, &status) == 0 && S_ISREG(status.st_mode) &&
-                status.st_size == 17);
-  file = fopen(path, "r");
-  CHECK(12, file != NULL);
-  char line[64];
-  CHECK(13, fgets(line, sizeof(line), file) != NULL &&
-                strcmp(line, "written by C, 42\n") == 0);
-  CHECK(14, fclose(file) == 0);
-  CHECK(15, remove(path) == 0);
-  errno = 0;
-  CHECK(16, fopen(path, "r") == NULL && errno == ENOENT);
-
-  struct timespec before, after, nap = {0, 20000000};
-  CHECK(17, clock_gettime(CLOCK_MONOTONIC, &before) == 0);
-  CHECK(18, nanosleep(&nap, NULL) == 0);
-  CHECK(19, clock_gettime(CLOCK_MONOTONIC, &after) == 0);
-  CHECK(20, (after.tv_sec - before.tv_sec) * 1000000000LL + after.tv_nsec -
-                    before.tv_nsec >=
-                20000000);
-  const char *home = getenv("HOME");
-  printf("hello: HOME is %s, time is %lld\n", home ? home : "not set",
-         (long long)time(NULL));
-  return 0;
+  snprintf(text, sizeof(text), "%.3f %s %#llx %5d|%-5d|", 3.14159265, "text",
+           0x123456789abcULL, -42, 42);
+  check("printf", strcmp(text, "3.142 text 0x123456789abc   -42|42   |") == 0);
+  check("the words it was started with", argc >= 1 && argv[argc] == NULL);
+  check("a constructor", constructed);
+  check("a thread-local variable", ++counter == 42);
+  check("malloc and free, 1000 of 24 bytes", blocks(24));
+  check("malloc and free, 1000 of 5000 bytes", blocks(5000));
+  check("malloc and realloc, 8 MiB to 16 MiB", one_large());
+  check("calloc", zeroed());
+  check("aligned_alloc", aligned());
+  check("a file, written", write_file(path));
+  check("a file, its size", size_of_file(path));
+  check("a file, read back", read_file(path));
+  check("a file, removed", remove_file(path));
+  check("the clock and a sleep", sleep_20_ms());
+  printf("hello: %d FAIL\n", failed);
+  return failed;
 }

@@ -841,6 +841,19 @@ Against: src/llvm-project of rust 76456a688bc0ed897fa23a677d4ddb5b3fdb575a
      // TODO: This relies on tm_gmtoff which is currently initialized to 0
      // by localtime/gmtime until timezone database is implemented.
      int64_t seconds = timeptr->tm_gmtoff;
+--- a/compiler-rt/cmake/config-ix.cmake
++++ b/compiler-rt/cmake/config-ix.cmake
+@@ -918,8 +918,8 @@
+ if (SCUDO_STANDALONE_SUPPORTED_ARCH AND
+     COMPILER_RT_BUILD_SANITIZERS AND
+     "scudo_standalone" IN_LIST COMPILER_RT_SANITIZERS_TO_BUILD AND
+-    OS_NAME MATCHES "Linux" AND
+-    COMPILER_RT_HAS_AUXV)
++    ((OS_NAME MATCHES "Linux" AND COMPILER_RT_HAS_AUXV) OR
++     OS_NAME MATCHES "UnaOS"))
+   set(COMPILER_RT_HAS_SCUDO_STANDALONE TRUE)
+ else()
+   set(COMPILER_RT_HAS_SCUDO_STANDALONE FALSE)
 --- a/compiler-rt/lib/scudo/standalone/CMakeLists.txt
 +++ b/compiler-rt/lib/scudo/standalone/CMakeLists.txt
 @@ -79,6 +79,7 @@
@@ -873,6 +886,63 @@ Against: src/llvm-project of rust 76456a688bc0ed897fa23a677d4ddb5b3fdb575a
    )
  
  # Temporary hack until LLVM libc supports inttypes.h print format macros
+--- a/compiler-rt/lib/scudo/standalone/allocator_config.h
++++ b/compiler-rt/lib/scudo/standalone/allocator_config.h
+@@ -190,6 +190,45 @@
+ 
+   template <typename Config> using SecondaryT = MapAllocator<Config>;
+ };
++
++struct UnaOSConfig {
++  static const bool MaySupportMemoryTagging = false;
++  template <class A> using TSDRegistryT = TSDRegistryExT<A>; // Exclusive
++
++  struct Primary {
++    using SizeClassMap = DefaultSizeClassMap;
++#if defined(__aarch64__)
++    // Support 39-bit VMA for aarch64, of which a program has 29 gigabytes.
++    static const uptr RegionSizeLog = 28U;
++    static const uptr GroupSizeLog = 19U;
++    static const bool EnableContiguousRegions = false;
++#else
++    static const uptr RegionSizeLog = 32U;
++    static const uptr GroupSizeLog = 21U;
++#endif
++    typedef uptr CompactPtrT;
++    static const uptr CompactPtrScale = 0;
++    static const bool EnableRandomOffset = true;
++    static const uptr MapSizeIncrement = 1UL << 18;
++    static const s32 MinReleaseToOsIntervalMs = INT32_MIN;
++    static const s32 MaxReleaseToOsIntervalMs = INT32_MAX;
++  };
++  template <typename Config> using PrimaryT = SizeClassAllocator64<Config>;
++
++  struct Secondary {
++    struct Cache {
++      static const u32 EntriesArraySize = 32U;
++      static const u32 QuarantineSize = 0U;
++      static const u32 DefaultMaxEntriesCount = 32U;
++      static const uptr DefaultMaxEntrySize = 1UL << 19;
++      static const s32 MinReleaseToOsIntervalMs = INT32_MIN;
++      static const s32 MaxReleaseToOsIntervalMs = INT32_MAX;
++    };
++    template <typename Config> using CacheT = MapAllocatorCache<Config>;
++  };
++
++  template <typename Config> using SecondaryT = MapAllocator<Config>;
++};
+ #endif
+ 
+ #ifndef SCUDO_USE_CUSTOM_CONFIG
+@@ -200,6 +239,8 @@
+ typedef FuchsiaConfig Config;
+ #elif SCUDO_TRUSTY
+ typedef TrustyConfig Config;
++#elif SCUDO_UNAOS
++typedef UnaOSConfig Config;
+ #else
+ typedef DefaultConfig Config;
+ #endif
 --- a/compiler-rt/lib/scudo/standalone/common.h
 +++ b/compiler-rt/lib/scudo/standalone/common.h
 @@ -14,6 +14,7 @@
@@ -944,17 +1014,6 @@ Against: src/llvm-project of rust 76456a688bc0ed897fa23a677d4ddb5b3fdb575a
  #if defined(__riscv) && (__riscv_xlen == 64)
  #define SCUDO_RISCV64 1
  #else
-@@ -61,7 +67,9 @@
- #endif
- 
- #ifndef SCUDO_CAN_USE_PRIMARY64
--#define SCUDO_CAN_USE_PRIMARY64 (SCUDO_WORDSIZE == 64U)
-+// The 64-bit primary reserves more than a hundred gigabytes of addresses at the
-+// start. UnaOS has none to reserve without mapping them.
-+#define SCUDO_CAN_USE_PRIMARY64 (SCUDO_WORDSIZE == 64U && !SCUDO_UNAOS)
- #endif
- 
- #ifndef SCUDO_CAN_USE_MTE
 --- a/compiler-rt/lib/scudo/standalone/report_linux.cpp
 +++ b/compiler-rt/lib/scudo/standalone/report_linux.cpp
 @@ -8,7 +8,7 @@
