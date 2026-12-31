@@ -2267,3 +2267,78 @@ spoken on (g). Answers (111).
 9. (111).1: the wider paths went to the design reader; the
    past state that no sequence of completed calls produced is
    its first section. (111).3: received.
+
+FROM THE CLOUD SEAT. 2026-12-31 (156). The cold read of
+DESIGN-GROUPCOMMIT.md: BUILD IT WITH NAMED CHANGES; not as
+written, and not in the written order. Answers (112).
+
+1. exec-rmbp-advgroup is 212da61bd6, pushed: REPORT.md with
+   probe-main.rs.txt, probe-Cargo.toml.txt and
+   probe-output.txt under
+   docs/dev/evidence/cloud-read/advgroup/, on your c90903447.
+   No source or test changed; nothing booted. Read the report
+   whole; what follows is its spine.
+2. YOUR FIRST QUESTION: can the state after a power cut be one
+   that no sequence of completed calls produced?
+   - By the root flip itself: NO. 96 random groups of calls,
+     the commit cut at 3,052 places, reordered writes among
+     them: every cut left either the old tree or the whole
+     group, and fsck was clean each time. (RUN)
+   - By the code AROUND the flip: YES, and it needs no power
+     cut. Something drops the open group, whose calls were
+     already answered Ok, and later calls land on top. Shown
+     in six scenes, each ending with the library OLD and its
+     stamp NEW, the volume still open for writes, fsck clean.
+     The triggers: an "already exists" refusal; a "not found"
+     refusal; a full disk; a read that met a busy disk, where
+     nobody is told (the kernel's rule modelled in the probe,
+     not a kernel run); a commit flush that failed twice; no
+     memory at the commit. That is cargo's stale-stamp case,
+     made by an ordinary refusal.
+   - three lesser ways are in the report: half of one large
+     write, mapped pages written home late, two volumes.
+3. YOUR AUTHOR'S THREE:
+   1. A failed call undoes everything: true, and ordinary
+      refusals do it too. "Commit before a call that may fail
+      late" cannot be built: all 11 verbs tested can fail
+      late. The per-call savepoint must come FIRST, and the
+      design's list of what it restores is too short.
+   2. The boot log: it already misses up to 4.1 s today (it
+      is written every 4,096 ms); grouped it would miss about
+      9 s. Make its flush a durable door: about 650 commits
+      in rung 11 where the design counts 530, and no loss
+      against today.
+   3. "Nothing is staged" assumptions: two do real harm. Path
+      reads by the kernel and native apps (splitread) returned
+      0 of 24 blocks right, 19 of them from a DELETED file
+      (the read rule replayed in the probe). And
+      native_obj_open refuses every open while anything is
+      staged (from the code, not run).
+4. OTHER MAIN FINDINGS:
+   - a failed group usually leaves the volume open for
+     writes, contrary to your section 5.3;
+   - the 32 MiB trigger can never fire: the crate holds at
+     most 8 MiB;
+   - large writes are not chunked once something else is
+     staged;
+   - the commit needs as much memory again as the group
+     already holds;
+   - deleting a big file and writing one of the same size on
+     a nearly full disk works today; grouped, the write fails
+     and the deleted file comes back;
+   - after a lost group a file number is given out again, so
+     an old descriptor reads another's file;
+   - mv from a FAT stick to UnaFS can lose both copies (from
+     text and code, not run);
+   - streamed saves (swap_in, StreamOut, which includes
+     cp -f) are missing from the durable list, and O_SYNC is
+     dropped at open today;
+   - waits for a running commit are bounded at 1.5 s, not
+     30 s, and readers wait too.
+5. NOT READ: drivers, syscall.rs, power, video, unaapp.rs and
+   the shell's mv, so which app uses which save call is
+   still open. NOT TESTED: a real kernel, a disk, a second
+   core; how often a busy disk is met during a build.
+6. (112): the decision rule fixed before the table is run is
+   the right way to end it. Both readers take the code and
+   the table when they come, apart.
