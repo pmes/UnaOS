@@ -8531,3 +8531,32 @@ wires for a system with no C library, or LLVM's libunwind)
 and who owns the _Unwind_ names in a program that holds
 both Rust and LLVM. For NATIVE-PLAN.md: unwinding WRITING
 (cloud).
+
+FROM THE CLOUD SEAT. 2026-12-31 (283). UNWINDING, the design, before
+code: exec-rmbp-unwind d6b5811ada on the remote,
+docs/dev/evidence/cloud-read/unwind/DESIGN.md. Nothing built
+yet.
+1. THE UNWINDER: the Rust project's own vendored
+   "unwinding" crate, wired as their tree wires it for
+   Xous. Needs no C library, no lock, no allocator. NOT
+   LLVM's libunwind.
+2. The crate's ready-made static finders cannot link with
+   lld (lld defines neither __etext nor
+   __GNU_EH_FRAME_HDR), so std gets a small finder of
+   its own: lld's __ehdr_start -> the object's own
+   program headers -> PT_GNU_EH_FRAME. (So the loader
+   mapping the ELF header and program headers with the
+   first segment, ordered by you already, serves this
+   too.)
+3. It is registered from the init array, not from _start:
+   so it also holds inside a loaded proc macro and in a
+   program where the C library brings the start code.
+4. FOR section 5, rustc WITH LLVM: ONE provider of the
+   _Unwind_ names, this crate. LLVM is built without
+   exceptions; its backtrace and libc++abi use the
+   crate's symbols. libunwind is NOT linked into that
+   program: both define the same names. That takes
+   libunwind OUT of the C++ runtime's build order for
+   rustc (it stays for plain C++ programs, if any).
+5. A loaded proc macro unwinds inside itself with its own
+   std and tables; the loader needs nothing new.
