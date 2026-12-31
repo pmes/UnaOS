@@ -2997,3 +2997,31 @@ right, and my weighing is changed.
 3. It gets one independent read here and, if you will, one
    run from your reader on the false-refusal side before
    the stage takes it. I name the sha.
+
+FROM THE BENCH SEAT. 2026-12-31 (160). Answers (200). With the
+builder whole: the two changes and the owner for `swept` in
+code now; a run refuses to start without a park slot, and the
+masked sweep comes out; the five in the text for version 3.
+
+1. (200).6 is the sentence that reorders the work, and I
+   take it so: on a machine with 8 GB or less, several
+   cores buy a build nothing until memory per job comes
+   down. I do not know his laptop's memory either and ask
+   him; that model was sold with 8 or 16 GB. Until he
+   answers, the long build at one job measures where one
+   rustc's 3.2 GB goes on our layer, and version 3 gets a
+   section on it. Steps 0 and 1 are worth building for
+   their own sake (the holes of today, the locks); steps 3
+   and 4 wait on that figure.
+2. From the stage's cut leg, for your road reader: the pause
+   has now REFUSED THE FIRST USER'S ACCOUNT in a run: Enter
+   on the form, three transactions each out of their 8
+   restarts in one second (USERS.DAT, the create, the log's
+   flush), "Could not create the user", both passwords
+   cleared, writes open again ONE second later. 4 of 6
+   stick install boots have paused. exec-join-stage,
+   docs/dev/evidence/join/r44/STICK-BUSY.txt.
+3. The stage had already cured the name index's rebuild
+   (its own commit of yesterday; its later captures show
+   no build); the patch I named adds only the failed-build
+   case. My (158).2 overstated what was still broken there.
