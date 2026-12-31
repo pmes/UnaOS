@@ -3241,9 +3241,15 @@ impl<D: BlockDevice> UnaFS<D> {
         {
             self.note_no_room(inode);
             let mut i = inode.clone();
-            for (secs, ns) in [(&mut i.ctime, &mut i.ctime_ns), (&mut i.mtime, &mut i.mtime_ns), (&mut i.atime, &mut i.atime_ns)] {
-                (*secs, *ns) = (self.whole(Stamp { secs: *secs, ns: *ns }), 0);
-            }
+            // FINETIMES2 (SR10902): only a time this change gave is rounded up. It is the volume's last one, or the ctime of a
+            // change not committed yet. Another one, of an earlier change or of a program, keeps its second.
+            let (last, c) = (self.last, Stamp { secs: i.ctime, ns: i.ctime_ns });
+            let given = |t: Stamp| t == last || (t == c && c > self.root.last);
+            let (m, a) = (Stamp { secs: i.mtime, ns: i.mtime_ns }, Stamp { secs: i.atime, ns: i.atime_ns });
+            let (up_m, up_a) = (given(m), given(a));
+            (i.ctime, i.ctime_ns) = (self.whole(c), 0);
+            (i.mtime, i.mtime_ns) = (if up_m { self.whole(m) } else { m.secs }, 0);
+            (i.atime, i.atime_ns) = (if up_a { self.whole(a) } else { a.secs }, 0);
             whole = Some(i);
         }
         let block = self.encode_inode_block(whole.as_ref().unwrap_or(inode))?;

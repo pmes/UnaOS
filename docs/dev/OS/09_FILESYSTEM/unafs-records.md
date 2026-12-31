@@ -293,6 +293,11 @@ exceptions named in 3 and 4 (`UnaFS::stamp`). "The last time" is that of §R12a;
    nanosecond. With the clock in second S: the first such change gets S+1, the second S+2, all others S+2 again. So such files never put the volume
    2 s ahead (beside rule 2's nanoseconds), however many they are and however long it goes on. After the cap the order AMONG such files,
    and between one of them and a file with nanoseconds in the same second, is lost, and each mount says so once.
+   Only a time given by the change itself is rounded up (SR10902). When an attribute, a longer name or many pieces take the last room, the contents time
+   (mtime) keeps its second and loses the part below it: it is never raised, so an output never becomes newer than an edit made after it, and
+   no time a program set is raised. The change time (ctime) is rounded up, since the change gave it.
+   What is left: a source edited in the second its output was made in, and given the last attribute BEFORE it is built, reads
+   as made at that second's start, and that edit is missed. The record has no room to say more; the log names the file.
    **What that costs a build**, both ways (the cloud's lane, 2026-12-30, 12 rounds each): outputs AND source without room, 11 of 12 edits
    missed; dep-info without room beside a source with it, 12 of 12 builds with nothing changed compiled again. So the first such write of
    a mount is logged by the file's name with that consequence, and a Linux program that asks `statfs` of a folder is told, in its terminal,
