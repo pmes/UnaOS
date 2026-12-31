@@ -96,14 +96,14 @@ this disk — stop and report.
 Then ONE of two blocks:
 
 **(a) there is room** — `plan=beside(free=<a>..<b> <MiB> MiB: esp 512 MiB + unafs <MiB> MiB in empty
-slots <i>,<j>; the <n> existing partitions untouched) then --write --beside BESIDE-0-<sectors>`, and:
+slots <i>,<j>; the <n> existing partitions untouched) then --write --beside BESIDE-0-<sectors>-<8 hex>`, and:
 
 ```
 [install] beside free=<a>..<b> (<MiB> MiB) slots=<i>,<j> existing=<n> — LBA 0 and every existing partition stay outside every write
 [install] plan: 2 parts on <sectors> sectors (<MiB> MiB)
 [install]   p1 esp   lba <a>..<b> 512 MiB UNAOS-ESP
 [install]   p2 unafs lba <a>..<b> <MiB> MiB UNAOS-UNAFS
-[install] beside token=BESIDE-0-<sectors>
+[install] beside token=BESIDE-0-<sectors>-<8 hex>
 :: INSTALL4: beside port=0 free=<a>..<b> esp=512 unafs=<MiB> slots=<i>,<j> existing=<n> -> DRY ::
 ```
 
@@ -138,7 +138,7 @@ Only with §0.3 green, block (a) printed, and the administrator logged in. Type 
 the dry run printed it (letter case does not matter):
 
 ```
-install ssd --write --beside BESIDE-0-<sectors>
+install ssd --write --beside BESIDE-0-<sectors>-<8 hex>
 ```
 
 Read, in this order:
@@ -166,8 +166,17 @@ before the first write and again after the last: **it is the line that says macO
 The mirror copies the card's UnaFS volume sector by sector at the SATA write rate — minutes.
 
 The console's last line: `install ssd --write --beside: read back and the same: <n> of <n> start files, <MB> of <MB> MB of the
-system; UnaFS fsck=ok, the first 4 KB of the <n> existing partitions as before — reboot holding Option and pick EFI Boot`, and a
-dialog that stays: `UnaOS is installed`.
+system; UnaFS fsck=ok, the first 4 KB of the <n> existing partitions as before. Shut down and remove the stick. To start UnaOS, hold
+Option at the start and pick EFI Boot.` (from a card: `remove the card`), and a dialog that stays says the same: `UnaOS is installed`.
+If the screen is locked, or another dialog is up, it comes when that is over.
+
+**Keep the charger in.** If the power goes, or the install stops half way, start from the stick again and type
+`install ssd --dry-run`, then the command it prints: it is the same command and it finishes the copy. While an install runs,
+Restart, Shut Down and Log Out are refused.
+
+**What "read back and the same" does not say.** The disk is compared with what was read from the stick, once. A stick that gives
+wrong bytes and calls them good is not seen. The source read twice, or sums of the files kept in its volume, would show it; neither
+is built.
 
 **ABORT A4** — any `:: INSTALL4: beside REFUSED reason=<token> — nothing written ::` (boot-device,
 grant-slot-held, token-mismatch, not-a-stranger, source-on-target, snapshot-failed, grant-refused, …):
@@ -179,26 +188,20 @@ before.
 `untouched` short): the two NEW partitions are not trustworthy. Do not boot them. Read `untouched=`
 first: if it is short, report it at once. Recovery §7.
 
-## 5. The first boot off the SSD — card IN
+## 5. The first boot off the SSD — stick (or card) OUT
 
-Shut down. **Leave the card in** (the card-less boot is owed: §8). Power on holding ⌥. The picker
-should show Macintosh HD, the card's "EFI Boot" and a second "EFI Boot" for the SSD's ESP (whether this
-firmware lists a second EFI partition on the internal disk is a firmware fact no wire has carried yet —
-this boot measures it). Pick the INTERNAL disk's EFI Boot (the internal-disk icon, not the SD card's).
+Shut down. **Remove the stick or the card**, as the screen says. Power on holding ⌥. The picker should show Macintosh HD and an
+"EFI Boot" for the SSD's ESP (whether this firmware lists a second EFI partition on the internal disk is a firmware fact no wire has
+carried yet; this boot measures it). Pick EFI Boot.
 
 Read:
 
 ```
 :: install: boot volume serial=0x<serial> — INSTALL-SELF boot-device guard ARMED ::
-:: UNAFSX86: root=unafs src=ahci:0 blocks=<n> gen=<n> home=/home boot=sdhc -> PASS ::
+:: UNAFSX86: root=unafs src=ahci:0 blocks=<n> gen=<n> home=/home boot=<…> -> PASS ::
 ```
 
-`src=ahci:0` is `/` on the SSD's UnaFS. `boot=sdhc` is expected with the card in: the kernel finds
-itself BY CONTENT and the card carries the same kernel the SSD's loader started; on this disk the
-Mac's own EFI partition is the first FAT volume, and today's FAT layer offers bootdisk only that one
-(AUDIT row 12). Which loader ran is the picker choice plus the serial: if §1's serial differs from this
-one, the SSD's loader ran. If they are equal (both ESPs carry amber_core's serial, AUDIT row 15), the
-picker choice is the only witness — say so in the flight record.
+`src=ahci:0` is `/` on the SSD's UnaFS. With the stick out nothing else can be it. This has run in QEMU only.
 
 **ABORT A7:** the picker lists no second EFI Boot — record it (it is the firmware fact this boot
 exists to measure). The install is on the disk; `bless` from macOS is the operator's option (R3,
@@ -207,9 +210,12 @@ R29), measured at the bench, not given here.
 Then, read-only: `install ssd --dry-run` → `verdict=stranger … plan=REFUSE(stranger: beside-present …
 — never a wipe)` (the SSD now carries our UnaFS beside macOS).
 
-**After this install, a card boot on this image also roots `/` on the SSD** (AHCIROOT's design:
-`:: UNAFSX86: root=unafs src=ahci:0 … boot=sdhc`). The card's own UnaFS root comes back only by
-removing the UnaOS partitions (§7) or a build with `UNAOS_ROOT_PREFER=sdhc`.
+**With both in the computer, the disk it was started from is the system** (TWINROOT, LEDGER SR11118): from the stick, `/` is the
+stick's. If the stick does not answer at first, the screen says "Waiting for the disk this computer started from." for up to two
+minutes before the internal system is taken (LATESTICK, SR11145).
+
+**A finished install cannot be replaced from UnaOS**, and the recovery words do not sign in: with the password forgotten, the two
+partitions have to be deleted from macOS (§7) and UnaOS installed again.
 
 ## 6. Abort points at a glance
 
@@ -234,9 +240,8 @@ removing the UnaOS partitions (§7) or a build with `UNAOS_ROOT_PREFER=sdhc`.
 - **Removing UnaOS from the SSD** (Peter's act, in macOS): `diskutil list` shows `UNAOS-ESP` and
   `UNAOS-UNAFS` by name; `sudo diskutil eraseVolume free none <each one>` returns them to free space;
   `sudo diskutil apfs resizeContainer disk0s2 0` gives it back to macOS. (macOS's tools; not UnaOS's
-  wire.) After that a card boot roots on the card again.
-- **A failed install that left a UnaFS superblock** may still be taken as `/` by a card boot (AHCIROOT
-  roots on any one UNAFS-typed UnaFS partition): if that boot misbehaves, remove the partitions as above.
+  wire.)
+- **An install that stopped half way** is not called installed: `install ssd --dry-run` from the stick prints the command that finishes it.
 
 ## 8. What stays refused (this flight)
 
@@ -244,8 +249,6 @@ removing the UnaOS partitions (§7) or a build with `UNAOS_ROOT_PREFER=sdhc`.
   macOS. It is an explicit operator act R25 permits, and it needs Peter's own fresh word; it is not part
   of this procedure.
 - `install <disk> <slot>` (INSTALLVERB) onto the SSD — it writes a synthetic test tree, not this system.
-- The card-less boot off the SSD — owed: `fs/fat.rs` mounts only a GPT disk's FIRST FAT volume (the
-  Mac's EFI), so the kernel cannot find itself on the SSD's ESP without the card.
 - Any `BootOrder`/`BootNext` write (R29) — the startup disk is ⌥ (R3) or `bless` from macOS.
 - The installer window (`UNAOS_INSTGUI`) — it opens at every boot (R86); and its stranger screen offers
   only the whole-disk erase (a beside screen is owed).

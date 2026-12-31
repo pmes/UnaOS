@@ -4088,19 +4088,135 @@ fn keyboot_key_root(name: &[u8], password: &[u8]) {
             Some(Err(_)) => return why("seal"), None => return why("no-keyring"), // no `lumen`: no keyring module, so no slot is sealed
         };
         let seal_ms = crate::arch::ms().saturating_sub(t0); crate::fs::unafs::keyboot_adopt(h, slot.unwrap(&::unafs::Unlock::Recovery(words.as_str())).ok()); // crawl B 2: the open root's key, parked BEFORE the slot lands (the words' HKDF unwrap, no second Argon2id), so this boot's rebinds open the keyed root
-        #[cfg(all(feature = "witness", feature = "tests-at-boot", feature = "unafs"))]
-        let _busy = SlotBusy::for_name(name);
-        if !crate::fs::unafs::with_unafs(|fs| fs.set_key_slot(slot.clone()).is_ok()).unwrap_or(false) {
-            crate::fs::unafs::keyboot_adopt(h, None); return why("slot-write"); // crawl B 2: not keyed — the key goes (wiped)
+        *KB_OWED.lock() = Some(Owed { slot, words, handle: h, name: name.to_vec() });
+        if keyboot_save_owed() {
+            serial_println!(
+                "[keyboot] root keyed user={} handle={:?} kdf=argon2id m={}KiB t={} p={} seal_ms={} words=held-for-the-glass (shown once there; never on the wire)",
+                wire_name(name), h, kdf.m_kib, kdf.t, kdf.p, seal_ms
+            );
         }
-        *KB_WORDS.lock() = Some(words);
-        serial_println!(
-            "[keyboot] root keyed user={} handle={:?} kdf=argon2id m={}KiB t={} p={} seal_ms={} words=held-for-the-glass (shown once there; never on the wire)",
-            wire_name(name), h, kdf.m_kib, kdf.t, kdf.p, seal_ms
-        );
     }
     #[cfg(not(all(feature = "login", any(all(target_arch = "x86_64", feature = "wc", feature = "unafs"), all(target_arch = "aarch64", feature = "desktop_firmware")))))]
     let _ = (name, password);
+}
+
+/// NOLOCK (LEDGER SR11149): a lock that was made and is not known to be on the disk, with its words, until it is there or the person goes
+/// on without it.
+#[cfg(all(feature = "login", any(all(target_arch = "x86_64", feature = "wc", feature = "unafs"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
+struct Owed {
+    slot: ::unafs::KeySlot,
+    words: ::unafs::RecoveryWords,
+    handle: crate::drivers::block::BlockHandle,
+    name: alloc::vec::Vec<u8>,
+}
+#[cfg(all(feature = "login", any(all(target_arch = "x86_64", feature = "wc", feature = "unafs"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
+static KB_OWED: Mutex<Option<Owed>> = Mutex::new(None);
+
+/// Is there a lock that was not saved?
+pub fn keyboot_owed() -> bool {
+    #[cfg(all(feature = "login", any(all(target_arch = "x86_64", feature = "wc", feature = "unafs"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
+    return KB_OWED.lock().is_some();
+    #[allow(unreachable_code)]
+    false
+}
+
+/// Write the owed lock, on a task that may sleep, until it is on the disk or [`KB_SAVE_MS`] are over; then its words are for the
+/// glass. The disk itself says whether it is there (a paused volume reads it again when it opens), so an answer that was lost on the
+/// way costs neither the lock nor the words.
+pub fn keyboot_save_owed() -> bool {
+    #[cfg(all(feature = "login", any(all(target_arch = "x86_64", feature = "wc", feature = "unafs"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
+    {
+        const KB_SAVE_MS: u64 = 25_000;
+        let Some((slot, handle, name)) = KB_OWED.lock().as_ref().map(|o| (o.slot.clone(), o.handle, o.name.clone())) else { return false };
+        #[cfg(all(target_arch = "x86_64", feature = "witness", feature = "unafs"))]
+        let _busy = SlotBusy::for_name(&name);
+        let t0 = crate::arch::ms();
+        let (mut tries, mut said) = (0u32, false);
+        loop {
+            tries += 1;
+            let saved = crate::fs::unafs::with_unafs(|fs| match fs.key_slot() {
+                Some(s) => Ok(*s == slot),
+                None => fs.set_key_slot(slot.clone()).map(|()| true),
+            });
+            match saved {
+                Ok(Ok(true)) => {
+                    if let Some(o) = KB_OWED.lock().take() {
+                        *KB_WORDS.lock() = Some(o.words);
+                    }
+                    serial_println!("[keyboot] lock saved user={} tries={} ms={}", wire_name(&name), tries, crate::arch::ms().saturating_sub(t0));
+                    return true;
+                }
+                // Another lock is on it: this one can never be.
+                Ok(Ok(false)) => {
+                    *KB_OWED.lock() = None;
+                    crate::fs::unafs::keyboot_adopt(handle, None);
+                    serial_println!("[keyboot] root not keyed user={} reason=already-keyed (the volume is unchanged)", wire_name(&name));
+                    return false;
+                }
+                _ => {}
+            }
+            if crate::arch::ms().saturating_sub(t0) >= KB_SAVE_MS || crate::fs::unafs::writeheal::latched() {
+                break;
+            }
+            if !core::mem::replace(&mut said, true) {
+                serial_println!("[keyboot] lock not saved yet user={} (it is tried again for {} s)", wire_name(&name), KB_SAVE_MS / 1000);
+            }
+            crate::fs::unafs::nap(500);
+        }
+        serial_println!("[keyboot] lock NOT saved user={} tries={} ms={}", wire_name(&name), tries, crate::arch::ms().saturating_sub(t0));
+    }
+    #[allow(unreachable_code)]
+    false
+}
+
+/// The person goes on without a lock. `false` = it is on the disk after all (its words are for the glass): a volume that opens only by
+/// a password must not come about by our own doubt.
+pub fn keyboot_give_up() -> bool {
+    #[cfg(all(feature = "login", any(all(target_arch = "x86_64", feature = "wc", feature = "unafs"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
+    {
+        let Some((slot, handle)) = KB_OWED.lock().as_ref().map(|o| (o.slot.clone(), o.handle)) else { return true };
+        let on_disk = crate::fs::unafs::lock_on_disk(handle);
+        let owed = KB_OWED.lock().take();
+        if matches!(&on_disk, Ok(Some(s)) if *s == slot) {
+            *KB_WORDS.lock() = owed.map(|o| o.words);
+            return false;
+        }
+        // Not read: it may be there, and then the key opens it for as long as this start lasts.
+        if on_disk.is_ok() {
+            crate::fs::unafs::keyboot_adopt(handle, None);
+        }
+        serial_println!("[keyboot] goes on without a lock: on the disk={}", if on_disk.is_ok() { "none" } else { "not known" });
+    }
+    #[allow(unreachable_code)]
+    true
+}
+
+/// The leaf that says the 24 words of this volume's lock were on the glass and answered.
+const WORDS_SHOWN: &str = "words-shown";
+
+/// Keep that they were (on a task of its own: the task that draws does not wait for the disk).
+pub fn keyboot_words_seen() {
+    #[cfg(feature = "unafs")]
+    {
+        fn keep(_: usize) {
+            for _ in 0..30 {
+                if crate::fs::sysleaf::write(WORDS_SHOWN, b"1\n").is_ok() {
+                    return serial_println!("[keyboot] recovery words: shown and answered, kept on the disk");
+                }
+                crate::fs::unafs::nap(2_000);
+            }
+            serial_println!("[keyboot] recovery words: that they were shown could NOT be kept on the disk");
+        }
+        #[cfg(target_arch = "x86_64")]
+        crate::arch::sched::spawn_stack("words-seen", keep, 0, crate::arch::smp::worker_cpu(0).unwrap_or(0), crate::arch::sched::PRIO_NORMAL, crate::arch::sched::STORE_STACK_SIZE);
+        #[cfg(not(target_arch = "x86_64"))]
+        let _ = keep;
+    }
+}
+
+/// Is it on the disk that they were?
+pub fn keyboot_words_were_seen() -> bool {
+    matches!(crate::fs::sysleaf::read(WORDS_SHOWN, 16), crate::fs::sysleaf::Leaf::Kernel(_))
 }
 
 /// KEYBOOT: the recovery words for the glass — `Some` once after the keying, `None` ever after (the screen holds
@@ -6280,25 +6396,25 @@ fn seat_leave_unreadable(next: seatm::Screen) {
     ACCT_UNREAD_PENDING.store(false, Ordering::Release);
 }
 
-/// NOLOCK (LEDGER SR11147), the lane's fault: for a first user named `nolock` the disk is busy whenever the lock is written, twice.
-#[cfg(all(feature = "witness", feature = "tests-at-boot", feature = "unafs"))]
+/// NOLOCK (LEDGER SR11149), the lane's fault, in a guest only: for a first user named `nolock` the disk is busy whenever the lock is written, twice.
+#[cfg(all(target_arch = "x86_64", feature = "witness", feature = "unafs"))]
 struct SlotBusy;
 
-#[cfg(all(feature = "witness", feature = "tests-at-boot", feature = "unafs"))]
+#[cfg(all(target_arch = "x86_64", feature = "witness", feature = "unafs"))]
 impl SlotBusy {
     fn for_name(name: &[u8]) -> Option<SlotBusy> {
         static ROUND: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
-        if name != b"nolock" || ROUND.fetch_add(1, core::sync::atomic::Ordering::Relaxed) >= 2 {
+        if name != b"nolock" || core::arch::x86_64::__cpuid(1).ecx & (1 << 31) == 0 || ROUND.fetch_add(1, core::sync::atomic::Ordering::Relaxed) >= 2 {
             return None;
         }
-        crate::fs::unafs::writeheal::slot_busy(true);
+        crate::fs::unafs::usbturn_wit::slot_busy(true);
         Some(SlotBusy)
     }
 }
 
-#[cfg(all(feature = "witness", feature = "tests-at-boot", feature = "unafs"))]
+#[cfg(all(target_arch = "x86_64", feature = "witness", feature = "unafs"))]
 impl Drop for SlotBusy {
     fn drop(&mut self) {
-        crate::fs::unafs::writeheal::slot_busy(false);
+        crate::fs::unafs::usbturn_wit::slot_busy(false);
     }
 }

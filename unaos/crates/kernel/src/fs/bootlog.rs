@@ -20,7 +20,7 @@
 
 use alloc::string::String;
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
 /// Boot logs kept in `/var/log`.
 pub const KEEP: u32 = 16;
@@ -39,6 +39,7 @@ static ITERS: AtomicUsize = AtomicUsize::new(0);
 static LAST_LEN: AtomicUsize = AtomicUsize::new(usize::MAX);
 /// The chosen `<n>` (0 = not chosen yet).
 static N: AtomicU32 = AtomicU32::new(0);
+/// A flush that failed was said.
 static FAILED: AtomicBool = AtomicBool::new(false);
 
 fn num(name: &str) -> Option<u32> {
@@ -96,7 +97,7 @@ pub fn divert(snapshot: fn() -> Option<(Vec<u8>, usize)>) -> bool {
     if off_pump(snapshot) {
         return true; // SMALLFIX8 (B516): the flush is the `bootlog-flush` worker's, off the hid pump's core
     }
-    if FAILED.load(Ordering::Relaxed) || ITERS.fetch_add(1, Ordering::Relaxed) % EVERY != 0 {
+    if ITERS.fetch_add(1, Ordering::Relaxed) % EVERY != 0 {
         return true;
     }
     flush(snapshot);
@@ -119,14 +120,14 @@ fn off_pump(snapshot: fn() -> Option<(Vec<u8>, usize)>) -> bool {
     true
 }
 
-/// `bootlog-flush`: one flush per [`FLUSH_MS`] for the session (a flush with nothing new returns at once); exits only
-/// when a flush failed (the log stays in RAM, said once by [`flush`]).
+/// `bootlog-flush`: one flush per [`FLUSH_MS`] for the session (a flush with nothing new returns at once); it
+/// never exits.
 #[cfg(all(feature = "unafs", target_arch = "x86_64"))]
 fn flusher(snap: usize) {
     // SAFETY: `snap` is the `fn() -> Option<(Vec<u8>, usize)>` `off_pump` passed as its spawn argument, unchanged.
     let snapshot: fn() -> Option<(Vec<u8>, usize)> = unsafe { core::mem::transmute::<usize, fn() -> Option<(Vec<u8>, usize)>>(snap) };
     let mut said = false;
-    while !FAILED.load(Ordering::Relaxed) {
+    loop {
         let t0 = crate::arch::ms();
         let before = LAST_LEN.load(Ordering::Relaxed);
         flush(snapshot);
@@ -144,14 +145,23 @@ fn table() -> crate::fs::vfs::MountTable {
     crate::shell::vfs_mount_table()
 }
 
-/// One flush: the snapshot written over `/var/log/boot-<n>.log` when it grew (`<n>` chosen on the first).
+/// The most one save of the log writes, and the most the file holds before it begins again with the newest four pieces.
+const PIECE: usize = 64 * 1024;
+const FILE_MAX: u64 = 1024 * 1024;
+/// How far the file is, and how much of what the ring ever took is in it. One flusher at a time uses them.
+static AT: AtomicU64 = AtomicU64::new(0);
+static SEEN: AtomicU64 = AtomicU64::new(0);
+
+/// BOOTAPPEND (LEDGER SR11149): one flush adds to `/var/log/boot-<n>.log` what the ring took since the last one (`<n>` chosen on
+/// the first), a piece at a time. The log is the least important write on the volume: it waits while saving is paused, and one that
+/// fails is tried again at the next flush.
 fn flush(snapshot: fn() -> Option<(Vec<u8>, usize)>) {
     let mt = table();
     if !mt.volume_name("/").map(|n| n == "native").unwrap_or(false) {
         return;
     }
-    let Some((body, len)) = snapshot() else { return };
-    if len == LAST_LEN.load(Ordering::Relaxed) {
+    let Some(total) = crate::boot_ring::total() else { return };
+    if total as usize == LAST_LEN.load(Ordering::Relaxed) || paused() {
         return;
     }
     let n = match N.load(Ordering::Relaxed) {
@@ -160,25 +170,64 @@ fn flush(snapshot: fn() -> Option<(Vec<u8>, usize)>) {
                 N.store(n, Ordering::Relaxed);
                 n
             }
-            None => {
-                FAILED.store(true, Ordering::Relaxed);
-                serial_println!("[boot] log NOT written: {} could not be made on the root (the log stays in RAM) ::", DIR);
-                return;
-            }
+            None => return not_now(&alloc::format!("{} could not be made", DIR)),
         },
         n => n,
     };
     let path: String = alloc::format!("{}/boot-{}{}", DIR, n, ".log");
     let k = crate::fs::vfs::KERNEL_PRINCIPAL;
-    match mt.write(&path, 0, &body, k) {
-        Ok(_) => {
-            let _ = mt.truncate(&path, body.len() as u64, k);
-            LAST_LEN.store(len, Ordering::Relaxed); #[cfg(feature = "unafs")] written_once(&path, body.len()); // BOOTLOGCARD (B549): the one written witness (LINE-NEUTRAL fold, code first)
+    if AT.load(Ordering::Relaxed) == 0 {
+        // The two lines that name the boot and the file; the log follows them.
+        let Some((image, _)) = snapshot() else { return };
+        let head = image.split_inclusive(|&b| b == b'\n').take(2).map(|l| l.len()).sum::<usize>();
+        if let Err(e) = mt.write(&path, 0, &image[..head], k) {
+            return not_now(&alloc::format!("{:?}", e));
         }
-        Err(e) => {
-            FAILED.store(true, Ordering::Relaxed);
-            serial_println!("[boot] log flush failed path={} err={:?} (the log stays in RAM) ::", path, e);
+        AT.store(head as u64, Ordering::Relaxed);
+    }
+    while SEEN.load(Ordering::Relaxed) < total {
+        let seen = SEEN.load(Ordering::Relaxed);
+        if AT.load(Ordering::Relaxed) >= FILE_MAX {
+            if let Err(e) = mt.truncate(&path, 0, k) {
+                return not_now(&alloc::format!("{:?}", e));
+            }
+            AT.store(0, Ordering::Relaxed);
+            SEEN.store(total.saturating_sub(4 * PIECE as u64), Ordering::Relaxed);
+            return; // the next flush begins it again
         }
+        let Some((from, mut piece)) = crate::boot_ring::since(seen, PIECE) else { return };
+        if piece.is_empty() {
+            break;
+        }
+        let took = from + piece.len() as u64;
+        if from > seen {
+            let mut note = alloc::format!("\n:: FLIGHTRING: ---- {} byte(s) rolled out before they were saved ---- ::\n", from - seen).into_bytes();
+            note.append(&mut piece);
+            piece = note;
+        }
+        let at = AT.load(Ordering::Relaxed);
+        if let Err(e) = mt.write(&path, at, &piece, k) {
+            return not_now(&alloc::format!("{:?}", e));
+        }
+        AT.store(at + piece.len() as u64, Ordering::Relaxed);
+        SEEN.store(took, Ordering::Relaxed);
+    }
+    LAST_LEN.store(total as usize, Ordering::Relaxed);
+    #[cfg(feature = "unafs")]
+    written_once(&path, AT.load(Ordering::Relaxed) as usize); // BOOTLOGCARD (B549): the one written witness
+}
+
+fn paused() -> bool {
+    #[cfg(feature = "unafs")]
+    return crate::fs::unafs::writeheal::shut();
+    #[cfg(not(feature = "unafs"))]
+    false
+}
+
+/// The log could not be written now (said once).
+fn not_now(why: &str) {
+    if !FAILED.swap(true, Ordering::Relaxed) {
+        serial_println!("[boot] log not saved now: {} (it stays in RAM and is tried again) ::", why);
     }
 }
 
@@ -216,7 +265,7 @@ pub fn divert_on_worker(snapshot: fn() -> Option<(Vec<u8>, usize)>) {
     if !CADENCE.swap(true, Ordering::AcqRel) {
         serial_println!("[boot] log flush on=flightrec every_passes={} (BOOTLOGCARD: no global slot — the flightrec worker writes the boot log to UnaFS, never the FAT) ::", EVERY);
     }
-    if FAILED.load(Ordering::Relaxed) || ITERS.fetch_add(1, Ordering::Relaxed) % EVERY != 0 {
+    if ITERS.fetch_add(1, Ordering::Relaxed) % EVERY != 0 {
         return;
     }
     flush(snapshot);

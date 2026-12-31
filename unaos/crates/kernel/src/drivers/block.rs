@@ -70,6 +70,8 @@ pub enum BlockError {
 /// every healthy BOT transaction: the driver itself budgets a first attempt at 3× this wait (`BOT_BUDGET_SCALE_FIRST` in `xhci/mod.rs`), so a slow-but-healthy transfer can hold the loan past this whole wait, and `Busy` is then a NORMAL, RETRYABLE outcome — not a wedge verdict (`usb_xhci.md` §32.3).
 /// Still short enough that a wedged 25 s failing-transfer hold surfaces as `Busy` instead of hanging the caller forever.
 fn claim_xhci_for_io() -> Result<BlockLoan, BlockError> {
+    #[cfg(target_arch = "x86_64")]
+    usbturn::give_way();
     match take_block_loan() { // PREEMPTOFFXHCILOAN (Z62): the take holds this CPU's preempt-off count and publishes the holder
         Ok(l) => return Ok(l),
         Err(XhciClaimError::NotReady) => return Err(BlockError::NotReady),
@@ -4303,6 +4305,10 @@ impl Drop for BlockLoan {
     fn drop(&mut self) {
         // The put first (XhciLoan's masked O(1) put), while this CPU is still preempt-off; then the publication is
         // withdrawn (only if it is still ours) and the count released.
+        #[cfg(target_arch = "x86_64")]
+        if self.tag == usbturn::TAG {
+            return usbturn::back(self.loan.take());
+        }
         #[cfg(target_arch = "x86_64")] let shed = loan_shed_take(); drop(self.loan.take()); // XHCILOANFAILHOLD (Z66): the shed mark is read BEFORE the put (still held: no other block loan can exist to clear it)
         #[cfg(target_arch = "x86_64")]
         { if self.tag == 0 { return; } if shed { return; } // XHCILOANPTPCOPY (Z69): a demoted (claim-only) loan holds no count and no publication. XHCILOANFAILHOLD (Z66): a shed loan already withdrew its publication and released its count (`xhci_loan_shed`)
@@ -4354,6 +4360,10 @@ fn loan_why_word(code: u8) -> &'static str {
 #[cfg(target_arch = "x86_64")]
 fn take_block_loan() -> Result<BlockLoan, XhciClaimError> {
     let held = crate::arch::sched::preemptoff::hold(); // PREEMPTOFFX86STALEDROP (rmbp-ledger B1069): the hold carries its CPU and epoch
+    if let Some(l) = usbturn::mine() {
+        crate::arch::sched::preemptoff::put(held);
+        return Ok(BlockLoan { loan: Some(l), tag: usbturn::TAG });
+    }
     match xhci::claim() {
         Ok(l) => {
             if loan_poll_yield_skip() || loan_ptp_yield_wait() { drop(l); crate::arch::sched::preemptoff::put(held); return Err(XhciClaimError::Busy); } let tag = crate::arch::percpu::this_cpu().cpu_index.saturating_add(1); loan_shed_arm(); loan_held_set(held); loan_yield_close(); // XHCILOANPTPYIELDPOLLSKIP (Z86): the xhci-poll take inside an open PTP yield window goes straight back (unpublished, the closer left OPEN). XHCILOANFAILHOLD (Z66): the loan's age starts here, its shed mark cleared. XHCILOANPTPYIELDPOLLTAKE (Z82): an open PTP yield window records its closer BEFORE the publish below. XHCILOANPTPYIELDPTPWAIT (Z90): so does a second PTP claimant's take (claim_only's mark, not the window's holder), which then waits the window out in claim_xhci_for_io's hlt loop
@@ -4537,7 +4547,7 @@ impl BlockLoan {
     fn demote(&mut self) {
         #[cfg(target_arch = "x86_64")]
         {
-            if self.tag != 0 {
+            if self.tag != 0 && self.tag != usbturn::TAG {
                 let _ = BLOCK_LOAN_CPU.compare_exchange(
                     self.tag,
                     0,
@@ -6335,12 +6345,125 @@ pub mod usbshort {
 
 // ===================== USBTURN (LEDGER SR11149) — a save on a USB disk waits its turn, it does not spend tries =====================
 
-/// Who has the USB controller, and who had it when a save was last refused.
+/// A call on the mount runs with interrupts off, so none of its commands can wait for the controller. It waits before it begins,
+/// where it may sleep, and has the controller until it ends. Also: who has the controller, and who had it when a save was last
+/// refused.
 #[cfg(target_arch = "x86_64")]
 pub mod usbturn {
     use super::*;
-    #[cfg(feature = "witness")]
-    use core::sync::atomic::Ordering::Relaxed;
+    use core::sync::atomic::{AtomicU32, AtomicU64, Ordering::{AcqRel, Acquire, Relaxed, Release}};
+
+    /// The controller between two commands of the call that has it.
+    static SLOT: crate::drivers::masklock::MaskedMutex<Option<XhciLoan>> = crate::drivers::masklock::MaskedMutex::new(None);
+    /// The core (+1) and the task whose call has it. The call holds preemption off, so on that core only it runs.
+    static CPU: AtomicU32 = AtomicU32::new(0);
+    static TID: AtomicU64 = AtomicU64::new(0);
+    static WAITING: AtomicU32 = AtomicU32::new(0);
+    /// The tag of a command's loan that came out of [`SLOT`].
+    pub(super) const TAG: u32 = u32::MAX;
+
+    pub struct Turn {
+        /// Its controller is in [`SLOT`]; it keeps the publication and the first hold.
+        outer: Option<BlockLoan>,
+        /// Its own: a slow command gives the first one back (`xhci_loan_shed`).
+        hold: Option<crate::arch::sched::preemptoff::Held>,
+    }
+
+    impl Drop for Turn {
+        fn drop(&mut self) {
+            CPU.store(0, Release);
+            TID.store(0, Release);
+            if let Some(mut o) = self.outer.take() {
+                o.loan = SLOT.lock().take();
+                drop(o);
+            }
+            if let Some(h) = self.hold.take() {
+                crate::arch::sched::preemptoff::put(h);
+            }
+        }
+    }
+
+    /// The controller, if this task's call has it (asked with preemption off).
+    pub(super) fn mine() -> Option<XhciLoan> {
+        let c = CPU.load(Acquire);
+        if c == 0 || c != crate::arch::percpu::this_cpu().cpu_index.saturating_add(1) {
+            return None;
+        }
+        SLOT.lock().take()
+    }
+
+    pub(super) fn back(l: Option<XhciLoan>) {
+        *SLOT.lock() = l;
+    }
+
+    /// Wait for the controller before a call on the disk of `h` begins, and keep it: `None` = that disk needs no turn. A caller
+    /// that may sleep waits as long as one command may legally take; the task that draws, and a caller with interrupts off, a
+    /// moment. `Busy` = not had, and nothing was begun.
+    pub fn take(h: BlockHandle) -> Result<Option<Turn>, BlockError> {
+        if !on_usb(h) || TID.load(Acquire) != 0 && Some(TID.load(Acquire)) == park_me() {
+            return Ok(None);
+        }
+        let t0 = crate::arch::now_cycles();
+        let stuck = crate::arch::irqs_masked() || crate::arch::sched::preemptoff::witness().0;
+        let drawing = crate::drivers::diskcmd::on_render();
+        let bound = match (stuck, drawing) {
+            (true, _) => wait::cycles_ms(LOAN_MASKED_WAIT_MS),
+            (_, true) => wait::cycles_ms(crate::drivers::diskcmd::RENDER_CALL_MS),
+            _ => crate::arch::hw_wait_budget().saturating_mul(3),
+        };
+        let mut waiting = false;
+        let got = loop {
+            match take_block_loan() {
+                Ok(mut l) => {
+                    let hold = crate::arch::sched::preemptoff::hold();
+                    back(l.loan.take());
+                    TID.store(park_me().unwrap_or(u64::MAX), Release);
+                    CPU.store(l.tag, Release);
+                    break Ok(Some(Turn { outer: Some(l), hold: Some(hold) }));
+                }
+                Err(XhciClaimError::NotReady) => break Ok(None),
+                Err(XhciClaimError::Busy) => {}
+            }
+            if crate::arch::now_cycles().wrapping_sub(t0) >= bound || crate::drivers::diskcmd::save_over() {
+                break Err(BlockError::Busy);
+            }
+            if !waiting {
+                waiting = true;
+                WAITING.fetch_add(1, AcqRel);
+            }
+            if stuck {
+                core::hint::spin_loop();
+            } else {
+                crate::hlt();
+            }
+        };
+        if waiting {
+            WAITING.fetch_sub(1, AcqRel);
+        }
+        crate::drivers::diskcmd::drawing_waited(t0);
+        got
+    }
+
+    /// Before a single command of anybody else: a call that waits is let in between two of them.
+    pub(super) fn give_way() {
+        for _ in 0..2 {
+            if WAITING.load(Acquire) == 0 || CPU.load(Acquire) != 0 || crate::arch::irqs_masked() || crate::arch::sched::preemptoff::witness().0 {
+                return;
+            }
+            crate::hlt();
+        }
+    }
+
+    /// The task `tid` died in its call: the controller goes back.
+    pub fn dead(tid: u64) {
+        if tid != 0 && TID.compare_exchange(tid, 0, AcqRel, Relaxed).is_ok() {
+            let tag = CPU.swap(0, AcqRel);
+            let l = SLOT.lock().take();
+            let _ = loan_shed_take();
+            drop(l);
+            let _ = BLOCK_LOAN_CPU.compare_exchange(tag, 0, AcqRel, Relaxed);
+        }
+    }
 
     #[cfg(feature = "witness")]
     static HAS: crate::drivers::masklock::MaskedMutex<&'static str> = crate::drivers::masklock::MaskedMutex::new("-");

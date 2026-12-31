@@ -165,6 +165,8 @@ impl Dlg {
 struct St {
     cur: Option<Dlg>,
     pend: Option<Dlg>,
+    /// The system's own that came while one was waiting already, in their order.
+    more: [Option<Dlg>; MORE],
     win: wm::WinId,
     deadline: u64,
     shown_s: u32,
@@ -172,7 +174,26 @@ struct St {
     at: (usize, usize),
 }
 
-static ST: crate::sync::Mutex<St> = crate::sync::Mutex::new(St { cur: None, pend: None, win: wm::WIN_NONE, deadline: 0, shown_s: 0, slide: 0, at: (0, 0) });
+const MORE: usize = 6;
+
+impl St {
+    /// The next one moves up.
+    fn next(&mut self) {
+        if self.pend.is_none() {
+            self.pend = self.more[0].take();
+            self.more.rotate_left(1);
+            let mut n = 0;
+            for i in 0..MORE {
+                if let Some(d) = self.more[i].take() {
+                    self.more[n] = Some(d);
+                    n += 1;
+                }
+            }
+        }
+    }
+}
+
+static ST: crate::sync::Mutex<St> = crate::sync::Mutex::new(St { cur: None, pend: None, more: [None; MORE], win: wm::WIN_NONE, deadline: 0, shown_s: 0, slide: 0, at: (0, 0) });
 /// The fixture's model-only mode: no `wm` row, no focus change.
 static HEADLESS: AtomicBool = AtomicBool::new(false);
 static OPENED: AtomicU32 = AtomicU32::new(0);
@@ -191,7 +212,8 @@ fn surf() -> &'static mut [u32] {
     metrics::login_surf(&SURF_AT, n) // SECREVIEW F1: grows with the live scale (was sized once, then sliced at the new scale)
 }
 
-/// Queue a dialog (QUEUE ONLY: `try_lock`, no heap, no `wm`). One pending behind the one on the glass; more are dropped, counted.
+/// Queue a dialog (QUEUE ONLY: `try_lock`, no heap, no `wm`). One pending behind the one on the glass; the system's own wait behind
+/// that one ([`MORE`]), any other is dropped, counted.
 pub fn post(mut d: Dlg) -> bool {
     crate::procslot::on_tenant_gone(owner_gone, gone_service); // JOINHOOK (SR10295): the teardown listener, registered before the first dialog can exist
     d.tenant_gen = gen_of(d.owner); // VUGF2 B3: every user-owned dialog reaches the queue here (bus_fulfil, refused_by, notice, the apptrust net ask), so the stamp is taken once, at post
@@ -200,7 +222,18 @@ pub fn post(mut d: Dlg) -> bool {
         return false;
     };
     // LNXZEROPAGE (SR10336): a queued "File not saved" gives way to a newer one, which names its files too.
+    g.next();
     if g.pend.as_ref().is_some_and(|p| !(p.title() == b"File not saved" && d.title() == p.title())) {
+        let same = |o: &Dlg| o.title() == d.title() && o.message() == d.message() && o.info == d.info;
+        if d.owner == 0 && matches!(d.act, Act::None) {
+            if g.pend.as_ref().is_some_and(same) || g.more.iter().flatten().any(same) {
+                return true;
+            }
+            if let Some(free) = g.more.iter_mut().find(|m| m.is_none()) {
+                *free = Some(d);
+                return true;
+            }
+        }
         DROPPED.fetch_add(1, Ordering::Relaxed);
         return false;
     }
@@ -341,6 +374,11 @@ fn drop_where(dead: &dyn Fn(&Dlg) -> bool) -> (bool, bool) {
     let (cur, pend, win) = {
         let mut g = ST.lock();
         let pend = g.pend.filter(|d| dead(d));
+        for m in g.more.iter_mut() {
+            if m.as_ref().is_some_and(|d| dead(d)) {
+                *m = None;
+            }
+        }
         if pend.is_some() {
             g.pend = None;
         }
@@ -447,10 +485,16 @@ fn left_s(deadline: u64) -> u32 {
     (deadline.saturating_sub(now).div_ceil(1000)) as u32
 }
 
+/// The title bar has room for [`wm::MAX_TITLE`] characters; a longer title stands whole in the dialog itself.
+fn bar_title(d: &Dlg) -> &[u8] {
+    if d.title().len() > wm::MAX_TITLE { b"UnaOS" } else { d.title() }
+}
+
 /// Open the pending dialog (window-safe callers): the row, its placement, the focus rule, the witness.
 fn open_pending() {
     let (d, deadline) = {
         let Some(mut g) = ST.try_lock() else { return };
+        g.next();
         if g.cur.is_some() || g.pend.is_none() {
             return;
         }
@@ -482,7 +526,7 @@ fn open_pending() {
             paint(&d, d.countdown_s);
             let (sw, sh) = (metrics::size(W), metrics::size(H()));
             let start_y = y.saturating_sub(slide as usize * metrics::size(SLIDE_PX));
-            win = wm::create_at_native(OWNER, surf().as_mut_ptr() as usize, sw * metrics::size(DLG_CAP.load(Ordering::Relaxed)) * 4, sw as u32, sh as u32, (sw * 4) as u32, d.title(), x, start_y); metrics::leaked_surf_retire(&SURF_AT, "dialog");
+            win = wm::create_at_native(OWNER, surf().as_mut_ptr() as usize, sw * metrics::size(DLG_CAP.load(Ordering::Relaxed)) * 4, sw as u32, sh as u32, (sw * 4) as u32, bar_title(&d), x, start_y); metrics::leaked_surf_retire(&SURF_AT, "dialog");
             if win != wm::WIN_NONE {
                 if d.screen {
                     wm::set_modal_top(win); // DIALOG2: over the login screen — the ceiling is the dialog's while it is up
@@ -574,16 +618,16 @@ pub fn answer(a: Answer) {
 /// Log Out: what is up and what waits was put to the person who leaves; the next one sees neither, and neither can block their
 /// dialogs. A question's asker hears no (with no button named, so nothing is kept as an answer); a program's has ended.
 pub fn session_end() {
-    let (d, win) = {
+    let (d, more, win) = {
         let mut g = ST.lock();
         g.deadline = 0;
-        ([g.cur.take(), g.pend.take()], core::mem::replace(&mut g.win, wm::WIN_NONE))
+        ([g.cur.take(), g.pend.take()], core::mem::replace(&mut g.more, [None; MORE]), core::mem::replace(&mut g.win, wm::WIN_NONE))
     };
     if win != wm::WIN_NONE {
         wm::clear_modal_top(win);
         wm::close(win);
     }
-    for d in d.into_iter().flatten() {
+    for d in d.into_iter().chain(more).flatten() {
         if d.keep.is_some() {
             let mut k = KEPT.lock();
             if !k.iter().any(|o| o.keep == d.keep && o.title() == d.title() && o.message() == d.message() && o.info == d.info) {
@@ -1732,7 +1776,7 @@ fn rescaled(d: &Dlg, win: wm::WinId, shown: u32) -> bool {
     seat_open();
     paint(d, shown);
     let (sw, sh, cap) = (metrics::size(W), metrics::size(H()), DLG_CAP.load(Ordering::Relaxed));
-    let new = wm::create_at_native(OWNER, surf().as_mut_ptr() as usize, sw * metrics::size(cap) * 4, sw as u32, sh as u32, (sw * 4) as u32, d.title(), i.x, i.y); metrics::leaked_surf_retire(&SURF_AT, "dialog");
+    let new = wm::create_at_native(OWNER, surf().as_mut_ptr() as usize, sw * metrics::size(cap) * 4, sw as u32, sh as u32, (sw * 4) as u32, bar_title(d), i.x, i.y); metrics::leaked_surf_retire(&SURF_AT, "dialog");
     if new != wm::WIN_NONE {
         if d.screen {
             wm::set_modal_top(new);

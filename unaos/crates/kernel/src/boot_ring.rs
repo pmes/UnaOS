@@ -476,6 +476,28 @@ pub fn file_image(budget: usize) -> Option<(Vec<u8>, u64)> {
     Some((out, core.total()))
 }
 
+/// The captured bytes from the absolute offset `from` on, at most `max`: (the offset they begin at, the bytes). It begins later
+/// than `from` when that has rolled out. `None` while contended.
+pub fn since(from: u64, max: usize) -> Option<(u64, Vec<u8>)> {
+    let ring = RING.try_lock()?;
+    let core = ring.core;
+    let head = &ring.head[..core.head_len];
+    if from < head.len() as u64 {
+        let h = &head[from as usize..];
+        return Some((from, h[..h.len().min(max)].to_vec()));
+    }
+    let at = from.max(core.roll_from()).min(core.total());
+    let mut skip = (at - core.roll_from()) as usize;
+    let (a, b) = core.roll_segs(ring.roll());
+    let mut out = Vec::with_capacity(max.min((core.total() - at) as usize));
+    for s in [a, b] {
+        let t = &s[skip.min(s.len())..];
+        skip -= skip.min(s.len());
+        out.extend_from_slice(&t[..t.len().min(max - out.len())]);
+    }
+    Some((at, out))
+}
+
 static ARMED: AtomicBool = AtomicBool::new(false);
 static ARMED_KIB: AtomicU64 = AtomicU64::new(0);
 

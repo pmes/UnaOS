@@ -185,6 +185,12 @@ pub trait BlockDevice {
         self.flush()
     }
 
+    /// The last write answered an error, and the device KNOWS that it sent nothing of it: the medium is as it was. Never said by a
+    /// device that cannot tell.
+    fn write_unsent(&self) -> bool {
+        false
+    }
+
     /// Write ONE 512 B sector inside block `id` (`sector` in `0..8`), leaving
     /// the block's other sectors untouched. This is the K8a root-flip
     /// primitive: the commit's atomic point must be a single-sector device

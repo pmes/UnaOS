@@ -2234,7 +2234,10 @@ impl<D: BlockDevice> UnaFS<D> {
     /// bytes back once (write, flush, read back) — then `Old` (or `New`), else `AtRisk` (with the SHA-256 of `new`). `self.b0`
     /// follows the medium (`New` installs `new`).
     fn rewrite_block0(&mut self, new: Vec<u8>) -> Block0 {
-        let first = self.device.write_block(0, &new).and_then(|_| self.device.flush());
+        let first = match self.device.write_block(0, &new) {
+            Err(e) if self.device.write_unsent() => return Block0::Old(e.into()), // USBTURN (SR11149): nothing was sent
+            w => w.and_then(|_| self.device.flush()),
+        };
         let Err(e) = first else {
             self.b0 = new;
             return Block0::New;
@@ -2564,12 +2567,17 @@ impl<D: BlockDevice> UnaFS<D> {
         self.armed = Some(Armed { old: self.root, new: new_root, write_failed: false });
         // UNAFSCONTRACT2 (SR10246): counted BEFORE the write is called, whatever it answers.
         self.stats.slot_writes_issued += 1;
+        let owed = self.flush_owed;
         self.flush_owed = true; // UNWINDPOISON (SR10338): from here, also when the write fails: the disk may have taken it
         // 5. The atomic point: ONE 512 B write to the INACTIVE slot.
         if let Err(e) = crate::root::write_slot(&mut self.device, slot, &new_root) {
             // UNAFSCONTRACT4 (SR10258): the write itself failed — on a read-modify-write device it may have left other
             // bytes over BOTH slots; the settle reads the block back and puts the old record back (R0).
-            if let Some(a) = self.armed.as_mut() {
+            if self.device.write_unsent() {
+                // USBTURN (SR11149): nothing was sent, so there is no doubt: the old root is on the medium, untouched.
+                self.armed = None;
+                self.flush_owed = owed;
+            } else if let Some(a) = self.armed.as_mut() {
                 a.write_failed = true;
             }
             return Err(e.into());

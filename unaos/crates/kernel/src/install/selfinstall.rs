@@ -1553,6 +1553,7 @@ pub fn plan_lines() -> Option<alloc::vec::Vec<String>> {
     if let (Some(s), Some(dst)) = (ufs, plan.part(amber_core::PartKind::UnaFS)) {
         if let Some(cp) = amber_core::ClonePlan::into_part(s.span.base_lba, s.sectors(), dst) {
             lines.push(alloc::format!("  then: mirror the ESP files, {}", cp));
+            lines.push(String::from(lock_line(&s)));
         }
     }
     lines.push(alloc::format!("  {}", from_words(p.port, None)));
@@ -1590,6 +1591,7 @@ fn print_plan(p: &Probe, out: &mut dyn FnMut(&str)) {
                 out(&alloc::format!("  unafs: {} — about {} s at the measured {} KiB/s", cp, eta.unwrap_or(0) / 1000, rate.map_or(0, |r| r / 1024)));
                 cloned = amber_core::sectors_mib(cp.sectors);
             }
+            out(lock_line(&s));
         }
         _ => {
             #[cfg(feature = "ahciroot")] { serial_println!("[install] unafs: fresh {} MiB volume (UnaFS::format, the `unafs init` code) + {} scratch sectors — the running system has no UnaFS root to mirror", super::ahciroot::FRESH_UNAFS_MIB, super::ahciroot::SCRATCH_SECTORS); out("  unafs: a fresh UnaFS volume (UnaFS::format) — the running system has no UnaFS root to mirror"); }
@@ -1868,7 +1870,22 @@ pub fn ssd_plan_layout(disk_sectors: u64, esp_sectors: u64, p2: Option<u64>, una
 /// one that is there and does not answer is not "none".
 #[cfg(feature = "unafs")]
 fn mirror_source() -> Result<Option<super::unafsmirror::Source>, &'static str> {
+    // The copy is made of what the disk has, so a pause does no harm to it; but the disk must be taking writes again before a long copy.
+    if !crate::fs::unafs::writeheal::wait_open(20_000) {
+        return Err("cannot be copied: saving to its disk is paused");
+    }
     super::unafsmirror::source_now().map(|s| s.filter(|s| !s.is_ahci())).map_err(|()| "cannot be copied: the system volume could not be read")
+}
+
+/// The lock that a copy of `s` will have, as the disk has it now.
+#[cfg(feature = "unafs")]
+fn lock_line(s: &super::unafsmirror::Source) -> &'static str {
+    match crate::fs::unafs::lock_on_disk(s.handle) {
+        Ok(Some(_)) if crate::fs::users::keyboot_words_were_seen() => "  its lock: the same as here, and its 24 recovery words were shown",
+        Ok(Some(_)) => "  its lock: the same as here; nothing says that its 24 recovery words were shown",
+        Ok(None) => "  its lock: none, this system is not locked",
+        Err(()) => "  its lock: not known, the disk could not be read",
+    }
 }
 
 /// The running UnaFS volume's sectors when there is one to mirror (the layout screen's minimum).
@@ -1915,7 +1932,7 @@ fn grow_unafs(disk: &mut AhciDisk, plan: &amber_core::Plan, src: Option<super::u
     #[cfg(not(feature = "witness"))]
     let refused = false;
     let grown = if refused { Err("the grow was refused") } else { super::unafsmirror::grow_target(&mut note, dst.first, span, want, key.as_ref(), &mut Progress::new(out).checked()) };
-    // GROWCHECK (SR11149): it can fail when it has begun, so the volume is checked again as it is now.
+    // GROWCHECK (SR11148): it can fail when it has begun, so the volume is checked again as it is now.
     let grown = grown.map_err(|why| (why, super::unafsmirror::fsck_target(&mut note, dst.first, span, key.as_ref(), &mut Progress::new(out).checked()) == Ok(true)));
     if disk.kept(&sent, flush, &mut |_| {}).is_none() {
         return (String::from("fail (the disk does not hold what was written)"), false);
@@ -2199,7 +2216,7 @@ fn print_beside(p: &Probe, beside: &Result<BesidePlan, String>, out: &mut dyn Fn
             }
             #[cfg(feature = "unafs")]
             out(&match mirror_source() {
-                Ok(Some(s)) => alloc::format!("  the system: a copy of this one, {} MB", thousands(amber_core::sectors_mib(s.sectors()))),
+                Ok(Some(s)) => alloc::format!("  the system: a copy of this one, {} MB\n{}", thousands(amber_core::sectors_mib(s.sectors())), lock_line(&s)),
                 Ok(None) => String::from("  the system: new and empty"),
                 Err(why) => alloc::format!("  the system {}", why),
             });
@@ -2229,6 +2246,10 @@ fn beside_lines(p: &Probe) -> alloc::vec::Vec<String> {
     match beside_for(p) {
         Ok(b) => {
             let mut v = b.plan.lines();
+            #[cfg(feature = "unafs")]
+            if let Some(s) = super::unafsmirror::source() {
+                v.push(String::from(lock_line(&s)));
+            }
             v.push(alloc::format!("  beside: the {} existing partitions stay; `install ssd --dry-run` checks everything and prints the command", b.existing));
             v
         }

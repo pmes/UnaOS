@@ -114,6 +114,8 @@ pub fn release_dead(tid: u64) -> u32 {
             out |= 1 << UART;
         }
         #[cfg(feature = "unafs")]
+        #[cfg(target_arch = "x86_64")]
+        crate::drivers::block::usbturn::dead(tid);
         if held_by(UNAFS, tid) {
             clear(UNAFS);
             let poisoned = crate::fs::unafs::lockowner_release(); // POISON2 (B846): the mount is MARKED before its force-unlock

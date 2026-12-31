@@ -92,6 +92,11 @@ pub trait SectorDevice {
         Ok(())
     }
 
+    /// [`BlockDevice::write_unsent`](crate::storage::BlockDevice::write_unsent), for the last `write_sector` or `write_sectors`.
+    fn write_unsent(&self) -> bool {
+        false
+    }
+
     /// UNWINDPOISON (SR10338): the sector twin of [`BlockDevice::flush_landed`].
     fn flush_landed(&mut self) -> Result<(), SectorError> {
         self.flush()
@@ -292,6 +297,10 @@ impl<S: SectorDevice> BlockDevice for BlockAdapter<S> {
 
     fn flush_landed(&mut self) -> Result<(), StorageError> {
         self.dev.flush_landed().map_err(map_sector_err)
+    }
+
+    fn write_unsent(&self) -> bool {
+        self.dev.write_unsent()
     }
 
     /// K8a root-flip primitive: ONE real 512 B sector write to the medium —
