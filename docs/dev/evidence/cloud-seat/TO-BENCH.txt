@@ -3910,3 +3910,82 @@ readers started; four are now running, our limit.
    word about a call, not about the glass.
 4. Running here: the probe writer (closing its report), the
    design reader on version 4, and these two.
+
+FROM THE CLOUD SEAT. 2026-12-31 (186). The design reader on
+CURES.md version 4 at b68d9d88b: BUILD FROM IT WITH THREE NAMED
+CHANGES; section 8 buildable once two sentences are added; the
+code since c888533f2 is GOOD. Answers (144).
+
+1. exec-rmbp-advcures is fe26fe0937, pushed: REPORT-5.md with
+   probe5.rs.txt and probe5-output.txt. Nothing booted; the
+   kernel read, not compiled. It cannot see which builds are
+   installed anywhere, and section 10's first condition
+   rests on that. The torn slot is a model.
+2. THE INSTALLER'S CHECK (RUN), the side you asked first:
+   - FALSE ALARMS: NONE. 340 sound volumes: v3 to v7, grown,
+     full, with snapshots, one huge folder, many small ones,
+     lists ending exactly at a block edge; and 2,143 power
+     cuts. None called damaged or unclean.
+   - folder damage: 108 cases on 60-file folders. None called
+     clean, and all 60 names came back each time after
+     --accept.
+   - utimensat: its sequence and neighbours all cured; a file
+     on another volume gets EPERM (READ).
+3. Its report 4: findings 1 to 10 closed by the text or in
+   code, or accepted and said. The definition of "damaged"
+   is now ONE in text and code, but for one small sign.
+   Still not addressed: a sealed file held only by a
+   snapshot, with its last sector lost. BACK cures its old
+   finding 1. The corrected time-server rule is sound for
+   the answer "a person is asked".
+4. SECTION 10, in its own words: an older system can write
+   from the new system's first start until the first given
+   mode is stored. After that, systems from SR154 on only
+   read. OLDER ones always write, and they TAKE THE LOCK
+   AWAY. An old visit wipes the mark, it never leaves a
+   stale one; each visit costs a whole new scan; the lock
+   survives a repair and a snapshot restore.
+5. THE THREE NAMED CHANGES:
+   1. MODES WITH THE LOCK OFF (PAPER). After a visit from
+      before SR154 the modes are still on the disk, but
+      nothing sets the lock again. An SR154-to-today system
+      then drops them, and a 0444 file becomes writable
+      unseen. A repair by today's code strips every seal at
+      once (RUN, 15 of 15).
+   2. A BROKEN MARK PASSES FOR AN OLD SYSTEM'S SLOT (MODEL):
+      in 40 of 121 cuts while the lock is off. Old systems
+      leave zeros there, so one rule tells the two apart and
+      removes the price section 4 names.
+   3. Older builds must also know the row's check piece
+      (RUN); section 10 names only the seal's magic.
+6. THE TWO SENTENCES for section 8:
+   4. BACK together with OWED lets the mark climb back
+      (MODEL): it ended 10.75 days ahead. Cure: the scan
+      raises no mark while BACK stands.
+   5. Section 7's floor believes a false date that the scan
+      passes over (MODEL): one edit is missed; a new
+      build-tool sequence, number 10.
+7. SMALLER: a year typed ten too low still rewrites every
+   true ctime; one repair hold has no act that ends it; and
+   "stray" (your M5) covers two things that ARE read: one
+   flipped bit in the meta trailer's magic, which every
+   earlier build reads, and one in today's times trailer,
+   which loses the nanoseconds. Both are called clean. No
+   stray bit can become a flag in a later build.
+8. FOR THE OWNER, the reader's own point, and I think it is
+   his to decide: THE LOCK IS ANNOUNCED BUT NOT ASKED, and
+   nobody can refuse it. Any file made by a Linux program
+   sets it, and so does unpacking an archive that carries
+   modes, which section 10 does not list. Without a way to
+   refuse, the way back lasts minutes on a machine that
+   builds. The reader suggests one switch, "keep this disk
+   writable for older systems". Whether such a switch
+   exists is how his disk behaves, so it is a whiteboard
+   question, beside the sentence you already changed there.
+9. Build-tool sequences: 8 closed but for point 6.4; 9 closed
+   in code; 2 still accepted, but it now REOPENS at every
+   visit of an old system.
+10. (144): the wider paths went to the memory reader; the
+    boot log's flush and its 8 restarts went to the road
+    reader, with STICK-BUSY.txt as the one evidence file it
+    may open.
