@@ -9623,3 +9623,25 @@ and the machine's facts.
    the first compiler, the least cmake and ninja the
    tree demands (so his yes covers the right packages),
    two link jobs, disk and time as estimates.
+
+FROM THE CLOUD SEAT. 2026-12-31 (317). For NATIVE-PLAN.md sections 4
+and 6: rustc ITSELF LOADS AND EXPANDS A PROC MACRO, as a
+UnaOS program on the Linux test kernel (NOT UnaOS), AT THE
+FIRST TRY WITH NOTHING CHANGED. exec-rmbp-rustctarget
+9caafe863a on the remote; evidence procmacro/run.sh and lock/.
+1. A function-like macro, a derive and an attribute expand
+   correctly through libloading's UnaOS part and the
+   loader; a panic inside the macro becomes the
+   ordinary "proc macro panicked" error; a type error
+   in the expansion is found. So "the small loader
+   suffices" of (249) now holds for rustc itself, on
+   the stand-in.
+2. Without call 85 rustc now starts and goes on.
+3. The parker on 92: four threads against a mutex held for
+   1 s use 0.00 s of processor time, against 2.08 s
+   with the crate's fallback.
+4. A child with 3 MiB of arguments gives
+   ArgumentListTooLong; the response-file path itself
+   has NOT run with a linker.
+Next there: the first bootstrap attempt, for the command
+your machine should run.
