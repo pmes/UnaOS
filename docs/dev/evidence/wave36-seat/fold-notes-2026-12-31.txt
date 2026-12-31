@@ -313,3 +313,36 @@ Agents (resumable by id): selfbuild a6486a2fc2bdc9b65, selfcut afffca79d87027cf3
 2026-12-31 rustctarget: rustdoc/rustfmt/clippy/proc-macro-srv/rust-analyzer cargo-check for both UnaOS hosts; 2613d2a414 (rustc_driver_rlib for tools); libc crate d52b688ec0 merged.
 2026-12-31 native e2502c5473 (e2502c5473): std-check writes in home/NOT RUN; SystemTime::now() no panic on unset clock (1970+elapsed); socket2 d1482b9d22. Note 391 (asked kernel to own unset-clock time).
 2026-12-31 bench (276): kernel will own unset-clock time (1970+boot, NOT SET flag, one jump); temp_dir /var/tmp fallback stands; build 4 takes 2613d2a414. Note 392.
+2026-12-31 bench (277): 147 SYS_WALL_TIME(out,16): secs u64, nanos u32, flags u32 WALL_NOT_SET=1; 63 stays (-EAGAIN unset). Note 393 taken; to native + llvmlibc.
+2026-12-31 llvmlibc c2760582c1: timed waits: clock error was ignored (uninit memory) upstream; mended; libc++ told of cond_clockwait; C++ hang NOT reproduced (asked bench for log lines). UPSTREAM REPORT OWED (kept). Note 394.
+2026-12-31 bench (278): C++ 'hang' was an abort (libc++abi terminating: timespec_get EAGAIN): our reading right, cause CLOSED by reading; START_TEMP = 117 what 4 (to be named again with commit). No note needed.
+2026-12-31 llvmlibc 8057c98cf3 (8057c98cf3): C reads 147 (fallback 63); unaos_wall_clock_is_set; UPSTREAM-timed-wait-clock-error.md kept NOT SENT. Note 395.
+2026-12-31 bench (279): aarch64 sockets (exec-nativenet 01ee9d6bb, QEMU): std net tests 75 passed/0 failed/1 ignored; bench's own 14/15 (kernel heap per socket: theirs, being changed: ENOBUFS/ENOMEM charged to program); at-once ECONNREFUSED booted. No note needed.
+2026-12-31 cargo 82fac57eb0: cargo type-checks both UnaOS hosts with REAL libc 0.2.186 + socket2 0.6.4; stand-ins left: curl-sys, curl, libssh2-sys, libgit2-sys, git2, OpenSSL (need fd_set in libc crate; handle->C fd function).
+2026-12-31 bench (280): NATIVEPIE both processors on ONE tip 5a9cf6951: FLIP ALLOWED. Rust hello ran on x86_64 too; std-check 50/16 lacking AS EXPECTED. Flip ordered to rustctarget + llvmlibc builders. Note 396.
+2026-12-31 native af88dee271 (9415287098): std reads 147; wall_clock_is_set; std-check +1 line (67). Note 397.
+2026-12-31 CORRECTION note 398: 147 commit is 941528709e (tip af88dee271); note 397 named a sha that does not exist (seat's fault: not checked on remote first).
+2026-12-31 llvmlibc 2a3561b476 (2a3561b476): clang default static PIE; -no-pie fixed; checks built both ways. Note 399.
+2026-12-31 bench (281): builds 3/4 not started; will use flipped clang; socket buffers 131072 fixed. Note 400 (order rule: Rust flip never over old build 3).
+2026-12-31 note 401: corrected 400's reason (LLVM is -fPIC by default; no link failure); rule = one form per build folder.
+2026-12-31 bench (282): FINDING 11: stale RUNTIMES_ cache values (CACHE STRING without FORCE) -> rebuild failed after 2372 s with old kernel headers. To llvmlibc builder first priority. Note 402.
+2026-12-31 bench (283): AVX on x86_64 booted on branch 880dc2b1f (not remote/merged); 94 what 0 = cores for program threads. Note 403.
+2026-12-31 native: FD_CLR bug in llvm-libc sys-select-macros.h (unbracketed __FD_MASK) SEEN; libc crate gains fd_set/select/sockets/netdb (not committed yet); socklen_t now 4 bytes, rusage +14 fields: libc-crate d52b688ec0 does NOT fit present C library. Rust+C program needs crt1.o (getenv faults without). To llvmlibc builder.
+2026-12-31 bench (284): flipped toolchain built (rc 0, 290 s); 24 boot programs sound; default = static-pie byte-equal; finding 11 extra place (CMake*Compiler.cmake implicit include dirs); AVX 880dc2b1f on remote. Note 404.
+2026-12-31 rustctarget b7308729b4 (b7308729b4): Rust default static PIE + full RELRO; fixed via link-args --no-pie --image-base. Note 405.
+2026-12-31 bench (285): build 4 from b7308729b4 in own folder (default form). Note 406 agreed.
+2026-12-31 note 407: corrected 406: b7308729b4 lacks e2502c5473 + 941528709e (std unset clock / 147); build 4 to wait for merged sha.
+2026-12-31 bench (286): build 4 HELD for merged sha; exec-nativefiles 60bbd6859: 140-144+87 on FAT ok, START_TEMP=4 path /var/tmp/<name>.<uid>; exFAT ENOTSUP. Both builders told. Note 408.
+2026-12-31 rustctarget 5bad6b29f2 (merge native + flip) = build 4 commit. bench (287): USB boot NATIVEPIE FAIL pages_left=3 (cause not shown); 147 written. Note 409.
+2026-12-31 note 410: build 4 bootstrap.toml needs tools=[...] (else wasm-component-ld built for UnaOS).
+2026-12-31 bench (288),(289): stage 1 prints plain version (746 s); temp name safe (<=28 bytes); FINDING 12: build 3 configure stops on shared libLTO. To rustctarget builder. Note 411.
+2026-12-31 note 412: finding 12 cure: -DLLVM_TOOL_LTO_BUILD=OFF -DLLVM_TOOL_REMARKS_SHLIB_BUILD=OFF -DLLVM_ENABLE_PLUGINS=OFF; cause CMP0164 (CMake>=3.30 errors; ours 3.28 warned, unreported).
+2026-12-31 bench (290): BUILD 3 configures and compiles (799/2544, no error) with two settings. Note 413.
+2026-12-31 rustctarget 7abd7e9829: BUILD-1 two checkouts U/V, -j 6; TOOLS-1.md + section 6. Note 414.
+2026-12-31 bench (291): FINDING 13 strerror_r GNU form -> LLVM prints empty errors; always-failing names make configure say yes. DECIDED: never-names ABSENT (fork/exec/signals/dlopen/sbrk). Asked symlink/link. Note 415.
+2026-12-31 llvmlibc 28a31e3bff: finding 11 cured as a kind (no old cache, folders anew, readback.cmake); SHA256SUMS; not stripped deliberate. Note 416.
+2026-12-31 bench (292): KERNEL COMPARISON aarch64: stage 1 from our tree vs nightly: all memory sections SAME BYTES; only .comment/.symtab/.strtab differ. Absent-for-good agreed. Note 417; cargo builder finds symtab cause.
+2026-12-31 native b99ad5e672: temp_dir (117 what 4), PIE merge, libc crate sockets, AVX2 line; std-check 69. Note 418.
+2026-12-31 bench (293): hard links NEVER (absent); symlinks UNDECIDED = OWNER'S decision (bench asks him). Note 419.
+2026-12-31 bench (294): symtab diff = only .llvm.<hash> suffix of 3388 promoted locals (72 modules); crate ids equal. Cargo builder names what enters the hash. Note 420.
+2026-12-31 bench (295): KERNEL COMPARISON COMPLETE both processors: loaded bytes equal; 41/41 rmeta equal to UnaOS-hosted rustc's (test kernel). Note 421.
