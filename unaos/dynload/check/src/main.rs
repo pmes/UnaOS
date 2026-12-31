@@ -48,6 +48,21 @@ fn plain(r: &mut Report, path: &str) {
         r.check("other threads have their own", others == [[41, 42]; 4]);
         r.check("and this one still has its", next() == 43);
         r.check("a thread the object starts", get("in_a_thread")() == 41);
+        let hold = *library.get::<extern "C" fn(bool) -> usize>("hold").unwrap();
+        let destroyed = get("destroyed");
+        let places: Vec<_> = (0..50)
+            .map(|_| std::thread::spawn(move || [hold(false), hold(false)][0]).join().unwrap())
+            .collect();
+        r.check("destructors ran at the end of 50 threads", destroyed() == 100);
+        let different: std::collections::BTreeSet<_> = places.iter().collect();
+        println!(
+            "the variable was at {} places: few if memory comes back and is used again",
+            different.len()
+        );
+        library.get::<extern "C" fn()>("hold_in_a_thread").unwrap()();
+        r.check("and of one that the object started", destroyed() == 101);
+        hold(true);
+        r.check("but not while this thread runs", destroyed() == 101);
         let again = Library::new(path).unwrap();
         let same = *again.get::<extern "C" fn() -> u32>("started").unwrap();
         r.check(
@@ -97,7 +112,7 @@ fn macros(r: &mut Report, path: &str, symbol: &str) {
     }
 }
 
-fn main() {
+fn main() -> std::process::ExitCode {
     let args: Vec<String> = std::env::args().collect();
     let mut r = Report { failed: 0 };
     plain(&mut r, &args[1]);
@@ -110,5 +125,6 @@ fn main() {
         r.check("refused", e.is_some());
     }
     println!("{}", if r.failed == 0 { "ALL PASS" } else { "NOT AS EXPECTED" });
-    std::process::exit(r.failed as i32);
+    // Coming back ends this thread as others end, with its destructors.
+    std::process::ExitCode::from(r.failed as u8)
 }
