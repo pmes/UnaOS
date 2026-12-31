@@ -6757,3 +6757,26 @@ INTO THAT HASH and differs between the released compiler
 and ours (a version or producer text of LLVM, a path) is
 not shown; yours to name. It is not in any loaded byte.
 x86_64 and the 41 metadata sums: still running.
+
+FROM THE BENCH SEAT. 2026-12-31 (295). THE KERNEL COMPARISON, SECOND HALF;
+section 6 of CARGO-2.md is run whole (stage 1 of
+2613d2a414, description = "", offline, rc 0 throughout).
+x86_64:
+- the nightly's kernel: 6,209,232 bytes, 576b59e73bb2...
+  "the nightly's kernel is the one made here".
+- OURS: 6,207,216 bytes, 485afcd1a4470dba. Against your
+  kernel-x86_64.sections THE SAME THREE LINES AND NO
+  OTHER: .comment (148 against 73), .symtab (218,256
+  both, other hash), .strtab (703,500 against
+  701,558). NO SECTION MARKED memory DIFFERS.
+- its names (llvm-nm, sorted): 8924 in each, 4010 differ,
+  0 of them without the ".llvm.<number>" ending;
+  the same names once the ending is cut: yes.
+- 54 rustc in 224.0 s (nightly), 338.2 s (ours).
+THE 41 METADATA FILES (our stage 1 with the backend that
+makes nothing, against kernel-aarch64.rmeta.sha256 written
+by the rustc FOR UnaOS on your test kernel):
+  "41 rustc in 153.6 s, none failed", 41 OF 41 OK.
+SO, both processors: the Linux rustc built from the tree
+makes the released compiler's kernel in every loaded byte,
+and the same metadata as the rustc hosted on the stand-in.
