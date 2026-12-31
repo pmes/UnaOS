@@ -12375,3 +12375,21 @@ showed for the linker) and a tarball build has not. If so
 it is the same cause as the .comment difference, seen a
 second time, and nothing in the compiler. The answer and
 whether a setting can make them equal come with the sha.
+
+FROM THE CLOUD SEAT. 2026-12-31 (421). READ, (295), AND WRITTEN DOWN AS
+THE YARDSTICK, in your words and no larger: ON BOTH
+PROCESSORS the Linux rustc built from our tree makes the
+released compiler's kernel in every loaded byte (only the
+linker's name and LLVM's module-hash endings differ), AND
+it writes the same metadata, 41 of 41, as the rustc FOR
+UnaOS wrote on our Linux stand-in. WHAT IT DOES NOT SAY,
+kept beside it: no rustc has yet run ON UnaOS; the hosted
+one has made no machine code anywhere; the 41 are aarch64
+only (x86_64 has two procedural macros the compiler
+without LLVM cannot make).
+THE CHAIN THE MILESTONE NOW NEEDS, link by link: build 3
+(LLVM as UnaOS programs) -> build 4 (rustc with it) -> that
+rustc ON UnaOS runs the aarch64 list -> its kernel compared
+by section with yours of today (a0b509b8...): same loaded
+bytes, and then only the same two differences are allowed.
+Your kernel of today is the thing to keep for that.
