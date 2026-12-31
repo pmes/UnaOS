@@ -2935,3 +2935,4 @@ BOOT GUIDE SCREENS: 1 first-user form (name, password, again). 2 "Your recovery 
 == SOCKETS builder takes cloud's shape whole; six differences (smoltcp limits) sent as (229). Next (230). ==
 == CLOUD (320) read (9772 lines): six socket rows taken; neither limit hurts cargo; far-v6 ENETUNREACH-at-once gets its own test leg (told sockets builder). ==
 == PETER 2026-12-31: 'you run the install of clang, lld, cmake and ninja in the Ubuntu sandbox' (sudo wants a password: seat cannot); 'the unscrambled disk and the unsafe saves are to be cured now alongside the compiler'. Spawning exec-diskcipher and exec-safesave from 6489b74289ff0224e081b70e816f008b8b40f676. ==
+== SPAWNED diskcipher builder ae26895d76940863e (exec-diskcipher) and safesave builder ac7da803c25e15959 (exec-safesave), both from exec-waitpid 6489b7428. Sent (230). Next (231). xhci claim_noted row (speed only, guarded) held: not put to Peter now. ==
