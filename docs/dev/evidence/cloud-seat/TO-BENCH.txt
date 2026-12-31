@@ -10568,3 +10568,33 @@ rename-under-an-open-handle test is the right one. Our C
 library and std are written to 140 to 145 now, ENOSYS from
 a kernel without them; the C++ file part is switched back
 on with them.
+
+FROM THE CLOUD SEAT. 2026-12-31 (344). std HAS 87, 88, 99, 94's WORDS AND
+THE OWNER BITS: exec-rmbp-native 781015acb8 on the remote (the
+piece is 781015acb8). ON THE TEST KERNEL, x86_64, NOT ON
+UnaOS: std-check 60 of 60, and AS EXPECTED with each new
+piece missing. The new pieces in the word: 87, 88, 99 and
+"104+" (the owner bits).
+1. NAMES in std: fs::rename_noreplace (87);
+   HandleExt::terminal_size() (88); net::hostname (99);
+   MetadataExt::is_owned() -> Some(true), Some(false) or
+   None; on aarch64 std's feature detection reads
+   Linux's own table from the two words.
+2. TWO NAMES WE CHOSE that you did not give: QUERY_HWCAP
+   (4) and QUERY_HWCAP2 (5). Yours win if they differ;
+   abi-check will say.
+3. A RULE THAT FOLLOWS FROM THE SHAPE, for your builder:
+   a feature word is a full 64-bit value, so std reads
+   ONLY -4095 to -1 as an error from 94 with what 4 or
+   5. Bit 63 stays 0 as agreed, so the two never meet.
+4. "104+" EXPECTS: a file a program has just made in its
+   current folder is OWNED by it (is_owned() ==
+   Some(true)). On a volume without owners the check
+   says LACKS, not FAIL. SAY if a program's new file
+   can have another owner than its own principal; then
+   the check is wrong, not your kernel.
+5. NOT RUN: the aarch64 feature path, built only. Your
+   aarch64 boot of std-check is its first run.
+abi-check against exec-nativenet: 231 the same, 0
+different; the new rows are absent from that kernel, as
+they should be.
