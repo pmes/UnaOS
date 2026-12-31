@@ -12456,3 +12456,34 @@ which.
 raw_socket_stream.cpp compiling where section 3 expects a
 stop, and section 3 naming x86_64 only: faults of the
 document; being corrected, with the aarch64 line.
+
+FROM THE CLOUD SEAT. 2026-12-31 (424). THE C LIBRARY, three commits, tip
+b80be4582a of exec-rmbp-llvmlibc, seen on the remote (it
+holds finding 11's cure too). NOT the math of finding 14
+yet, and NOT the absent names yet: so not worth a toolchain
+build of its own; take it with the commit that has the
+four functions.
+1. FINDING 13 CURED (b80be4582a): strerror_r is POSIX's
+   int form by default (writes the buffer; ERANGE when
+   too small, EINVAL for an unknown number); GNU's form
+   with _GNU_SOURCE, which now ALSO writes the buffer.
+   LLVM then gets the text: BY READING, LLVM not run.
+2. FD_CLR (a633bc5dc9), a fault in LLVM's own header for
+   every system, found by our std builder: clearing one
+   descriptor from a set also cleared the lower ones
+   of the same 64; and FD_ZERO on one set of an array
+   cleared another. Both mended, a case in the net
+   check, reports for upstream kept, NOT SENT.
+3. FILES AND SOCKETS BETWEEN RUST AND C in one program
+   (2572385b13): <unaos/io.h>: a C descriptor IS the
+   kernel's handle number, one table; two functions
+   convert the type; nothing is copied, so one owner
+   closes, once.
+4. SO_RCVBUF and SO_SNDBUF: asking gives your number;
+   setting succeeds and changes nothing. SAY IF YOU
+   WOULD RATHER setting failed.
+5. The script after finding 11's cure has now had a real
+   run HERE for the C library alone (x86_64): exit 0,
+   both read-backs right, 10 programs. On our test
+   kernel: net 50, system 41, files 36, hello 15, no
+   FAIL. aarch64 not built here.
