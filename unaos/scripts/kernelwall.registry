@@ -18,7 +18,7 @@ dep fatswap_core path:unaos/libs/fs/fatswap_core KERNEL size=60826 seat:SR10300 
 dep pathauth_core path:unaos/libs/sys/pathauth_core KERNEL size=69312 seat:SR10311 ledger=SR10698 cite=fs/pathauth.rs:43 features=- -- who may read, write, create and leave at a path: the access decision of the file layer, KERNEL by the seat (SR10311)
 dep fdt crates.io KERNEL cite=arch/aarch64/pci.rs:45 features=- -- the flattened device tree reader
 dep font8x8 crates.io KERNEL cite=pal.rs:177 features=- -- the 8x8 glyphs of the boot and panic console
-dep font_core path:unaos/libs/text/font_core APP-DEBT owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 size=943756 cite=video/dpi.rs:60 features=- -- the outline font rasteriser and shaping beyond the boot console
+dep font_core path:unaos/libs/text/font_core APP-DEBT owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 size=946119 cite=video/dpi.rs:60 features=- -- the outline font rasteriser and shaping beyond the boot console
 dep geode_core path:unaos/libs/fs/geode_core APP-DEBT owner=GEODE queue=KWOUT-GEODE ruled:R142 size=11381 cite=fs/geodew.rs:41 features=- -- the .geode archive codec
 dep holocron_core path:unaos/libs/sys/holocron_core APP-DEBT owner=HOLOCRON queue=KWOUT-HOLOCRON ruled:R142 size=105949 cite=keyring.rs:33 features=default -- the keyring core (seal, wipe); a key service
 dep icc_core path:unaos/libs/media/icc_core APP-DEBT owner=FACET queue=KWOUT-FACET ruled:R142 size=52654 cite=video/colour.rs:37 features=- -- ICC colour transforms
