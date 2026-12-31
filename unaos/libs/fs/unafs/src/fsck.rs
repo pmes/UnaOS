@@ -43,6 +43,7 @@
 //! [`UnaFS::fsck`]'s root set before it lands (standing STOP-class note).
 
 use crate::fs::{FileSystemError, UnaFS};
+use crate::inode::{ExtentList, FileKind, Inode};
 use crate::root::ROOT_BLOCK;
 use crate::storage::{BLOCK_SIZE, BlockDevice};
 use alloc::collections::{BTreeMap, BTreeSet};
@@ -94,6 +95,9 @@ pub struct FsckReport {
     pub damaged_inodes: Vec<u64>,
     /// FSCKFREE (SR10912): kept snapshots (by generation) that hold such an inode. The same rule.
     pub damaged_snapshots: Vec<u64>,
+    /// FSCKFREE (SR10912): kept snapshots that hold an inode with stray bytes. Nothing is lost, and a snapshot is never written:
+    /// the bytes go when it is dropped.
+    pub stray_snapshots: Vec<u64>,
     /// FSCKFREE (SR10912): inodes whose block holds stray bytes after a record that is whole. Nothing is lost: a repair, or the
     /// next change of the inode, writes them over.
     pub stray_inodes: Vec<u64>,
@@ -121,6 +125,7 @@ impl FsckReport {
             && self.short_blocks.is_empty()
             && self.damaged_rows.is_empty()
             && self.stray_inodes.is_empty()
+            && self.stray_snapshots.is_empty()
             && !self.in_doubt()
     }
 
@@ -131,30 +136,47 @@ impl FsckReport {
     }
 }
 
-/// FSCKFREE (SR10912): what the walk saw.
+/// FSCKFREE (SR10912): what the walk of one root saw: the live one, or a snapshot's.
 #[derive(Default)]
 struct Walk {
-    /// Block → (how many roots and records name it, the live inode that named it first; 0 = the volume's own maps). The id's
-    /// low 32 bits: the inode map cannot hold more.
+    /// Block → (how many records name it, the inode that named it first; 0 = the volume's own maps). The id's low 32 bits: the
+    /// inode map cannot hold more.
     counts: BTreeMap<u64, (u32, u32)>,
+    /// Inodes whose record is wrong whatever else is true.
     damaged: BTreeSet<u64>,
-    /// Inodes with stray bytes; `unread` of them can have lost a part.
+    /// Inodes that can have lost a piece or a part: a hole, an end before `size`, a row stored apart that does not decode, bytes
+    /// not read, no meta trailer, fewer versions than the ledger says. All of it can be right; but while the map counts
+    /// something that no record names, it can be theirs, and no count goes down.
+    short: BTreeSet<u64>,
+    /// Inodes with stray bytes.
     stray: BTreeSet<u64>,
-    unread: BTreeSet<u64>,
-    snapshots: Vec<u64>,
-    /// Where a list of pieces stops short of what follows: the block after the piece, the inode, the attribute.
-    ends: Vec<(u64, u64, Option<alloc::string::String>)>,
+    rows: Vec<(u64, alloc::string::String)>,
+    /// Versions by inode, as the rings have them and as the ledger says.
+    rings: BTreeMap<u64, u64>,
+    ledger: Vec<(u64, u64)>,
+    /// The kind of each inode, and the kind each folder entry gives for the inode it names.
+    kinds: BTreeMap<u64, FileKind>,
+    names: Vec<(u64, FileKind)>,
+    /// Kept snapshots (generation) that hold an inode of the first three kinds.
+    snapshots: BTreeSet<u64>,
+    short_snapshots: BTreeSet<u64>,
+    stray_snapshots: BTreeSet<u64>,
 }
 
 /// Is this error about what the bytes say (and not about reading them, or about this machine)?
-fn of_the_record(e: &FileSystemError) -> bool {
+pub(crate) fn of_the_record(e: &FileSystemError) -> bool {
     use FileSystemError as E;
     matches!(e, E::Inode(_) | E::Serialization(_) | E::CorruptVolume(_) | E::InvalidAttributeData)
 }
 
-/// The block after a piece's last one.
-fn piece_end(e: &crate::inode::Extent) -> Option<u64> {
-    e.physical_block.checked_add(e.length.div_ceil(BLOCK_SIZE))
+/// Do the pieces leave a hole, or end before `size`? Both are legal, and both are what a lost piece looks like.
+fn gaps(pieces: &[crate::inode::Extent], size: u64) -> bool {
+    let mut at = 0u64;
+    pieces.iter().any(|e| {
+        let gap = e.logical_offset > at;
+        at = e.logical_offset.saturating_add(e.length);
+        gap
+    }) || at < size
 }
 
 impl Walk {
@@ -181,15 +203,16 @@ impl Walk {
         })
     }
 
-    /// Note every place where the contents have a hole, or end before `size`. A hole is legal; a hole with blocks nobody
-    /// owns right behind the piece before it is a piece that was longer.
-    fn short_of(&mut self, extents: &[crate::inode::Extent], size: u64, id: u64) {
-        for (i, e) in extents.iter().enumerate() {
-            let next = extents.get(i + 1).map_or(size, |n| n.logical_offset);
-            if e.logical_offset.checked_add(e.length).is_some_and(|end| end < next)
-                && let Some(b) = piece_end(e)
-            {
-                self.ends.push((b, id, None));
+    /// The records against the volume's own books: the folders and the version ledger.
+    fn settle(&mut self) {
+        for (id, kind) in core::mem::take(&mut self.names) {
+            if self.kinds.get(&id).is_some_and(|k| *k != kind) {
+                self.damaged.insert(id);
+            }
+        }
+        for (id, n) in core::mem::take(&mut self.ledger) {
+            if self.rings.get(&id).copied().unwrap_or(0) < n {
+                self.short.insert(id);
             }
         }
     }
@@ -264,45 +287,31 @@ impl<D: BlockDevice> UnaFS<D> {
             }
         }
 
-        // FSCKFREE (SR10912): a count goes down only when nothing speaks for another reading. A record that names blocks the map
-        // did not give it, while other blocks have lost their owner, points at the wrong ones; and a list that stops short,
-        // with blocks nobody owns right behind it, was longer.
+        // FSCKFREE (SR10912): a count goes down only when no record can have named what it counts. A record that names blocks
+        // the map did not give it points at the wrong ones; one that can have lost a piece can be the owner that is missing.
         if lowers {
             for b in &short_blocks {
-                match walk.counts.get(b) {
-                    Some((_, id)) if *id != 0 => drop(walk.damaged.insert(*id as u64)),
-                    _ => {}
+                if let Some((_, id)) = walk.counts.get(b)
+                    && *id != 0
+                {
+                    walk.damaged.insert(*id as u64);
                 }
             }
-        }
-        // An inode that can have lost a part has lost none when every block in use has exactly the owners the map counts.
-        if lowers || !short_blocks.is_empty() {
-            walk.damaged.append(&mut walk.unread);
+            if !short_blocks.is_empty() {
+                for snap in self.snapshot_index()? {
+                    if let Ok(s) = self.snapshot_walk(&snap)
+                        && short_blocks.iter().any(|b| s.counts.contains_key(b))
+                    {
+                        walk.snapshots.insert(snap.generation);
+                    }
+                }
+            }
+            walk.damaged.append(&mut walk.short);
+            walk.snapshots.append(&mut walk.short_snapshots);
         }
         let stray_inodes: Vec<u64> = walk.stray.difference(&walk.damaged).copied().collect();
-        let mut damaged_rows = Vec::new();
-        for (block, id, key) in core::mem::take(&mut walk.ends) {
-            if walk.damaged.contains(&id) {
-                continue;
-            }
-            let lost = match key {
-                None => true,
-                Some(k) => {
-                    let lost = match self.get_attribute(id, &k) {
-                        Ok(_) => false,
-                        Err(e) if of_the_record(&e) => true,
-                        Err(e) => return Err(e),
-                    };
-                    if lost || k == "owner" || k.starts_with("grants:") {
-                        damaged_rows.push((id, k));
-                    }
-                    lost
-                }
-            };
-            if lost && leaked_blocks.binary_search(&block).is_ok() {
-                walk.damaged.insert(id);
-            }
-        }
+        let stray_snapshots: Vec<u64> = walk.stray_snapshots.difference(&walk.snapshots).copied().collect();
+        let damaged_rows = core::mem::take(&mut walk.rows);
         if !walk.damaged.is_empty() || !walk.snapshots.is_empty() {
             // The other checks read every record too; what they would say of this volume is no ground to write on it.
             return Ok(FsckReport {
@@ -311,9 +320,10 @@ impl<D: BlockDevice> UnaFS<D> {
                 held_blocks: leaked_blocks,
                 short_blocks,
                 damaged_inodes: walk.damaged.into_iter().collect(),
-                damaged_snapshots: walk.snapshots,
+                damaged_snapshots: walk.snapshots.into_iter().collect(),
                 damaged_rows,
                 stray_inodes,
+                stray_snapshots,
                 ..FsckReport::default()
             });
         }
@@ -351,6 +361,7 @@ impl<D: BlockDevice> UnaFS<D> {
             short_blocks,
             damaged_rows,
             stray_inodes: stray_inodes.clone(),
+            stray_snapshots,
             ..FsckReport::default()
         };
 
@@ -410,7 +421,7 @@ impl<D: BlockDevice> UnaFS<D> {
             // would under-count shared blocks and a later snapshot drop could then
             // free a block another root still lives on).
             let walk = self.reachability_counts()?;
-            if !walk.damaged.is_empty() || !walk.unread.is_empty() || !walk.snapshots.is_empty() {
+            if !walk.damaged.is_empty() || !walk.snapshots.is_empty() {
                 return Err(FileSystemError::CorruptVolume("a record changed under the repair")); // FSCKFREE (SR10912)
             }
             // UNAFSMAP: leaf by leaf, touching (and pinning) only the leaves whose
@@ -467,42 +478,40 @@ impl<D: BlockDevice> UnaFS<D> {
             .collect();
         for id in ids {
             let pb = self.imap_ref()[id as usize];
-            if let Err(e) = self.walk_inode(id, pb, &mut walk) {
+            let r = match self.read_inode_index(id) {
+                Ok((inode, index)) => self.walk_record(&inode, &index, id, pb, None, &mut walk),
+                Err(e) => Err(e),
+            };
+            if let Err(e) = r {
                 if !of_the_record(&e) {
                     return Err(e);
                 }
                 walk.damaged.insert(id);
             }
         }
-        // v6: the catalog's two index trees are owned by the catalog inode.
-        let catalog = self.superblock.catalog_inode;
-        if !walk.damaged.contains(&catalog) {
-            for b in self.catalog_tree_blocks()? {
-                if !walk.claim(b, block_count, catalog, false) {
-                    walk.damaged.insert(catalog);
-                }
-            }
-        }
+        walk.settle();
 
         // --- Every retained snapshot root (K8b) ---
-        // A snapshot holds one reference to each block its inode-map tree
-        // reaches; `snapshot_reach` enumerates exactly that set (the same set
-        // `snapshot_create` increfed and `snapshot_drop` decrefs), so bumping
-        // once per listed block reproduces the runtime refcounts precisely.
+        // A snapshot holds one reference to each block its inode-map tree reaches: a walk of its own, by the same rules, and its
+        // counts added to the live ones.
         if !walk.damaged.contains(&crate::superblock::SNAP_INDEX_INODE_ID) {
             for snap in self.snapshot_index()? {
-                match self.snapshot_reach_seen(snap.imap_block, snap.imap_leaves) {
-                    Ok((blocks, whole)) => {
-                        for b in blocks {
-                            Self::bump_block(b, block_count, &mut walk.counts);
-                        }
-                        if !whole {
-                            walk.snapshots.push(snap.generation);
-                        }
+                let s = match self.snapshot_walk(&snap) {
+                    Ok(s) => s,
+                    Err(e) if of_the_record(&e) => {
+                        walk.snapshots.insert(snap.generation);
+                        continue;
                     }
-                    // Often the live file's own block. A snapshot that cannot be walked for another reason is an error, as before.
-                    Err(e) if of_the_record(&e) && !walk.damaged.is_empty() => walk.snapshots.push(snap.generation),
                     Err(e) => return Err(e),
+                };
+                for (b, (n, _)) in s.counts {
+                    let c = walk.counts.entry(b).or_insert((0, 0));
+                    c.0 = c.0.saturating_add(n);
+                }
+                for (found, into) in [(s.damaged, &mut walk.snapshots), (s.short, &mut walk.short_snapshots), (s.stray, &mut walk.stray_snapshots)] {
+                    if !found.is_empty() {
+                        into.insert(snap.generation);
+                    }
                 }
             }
         }
@@ -510,34 +519,97 @@ impl<D: BlockDevice> UnaFS<D> {
         Ok(walk)
     }
 
-    /// One live inode's claims. The INDIRECT index blocks that hold a spilled extent list, and an extent-backed ring's storage,
-    /// are inode metadata outside `chunks`: named too, or a repair would free them.
-    fn walk_inode(&mut self, id: u64, pb: u64, walk: &mut Walk) -> Result<(), FileSystemError> {
+    /// FSCKFREE (SR10912): what one kept snapshot names, by the rules of the live walk.
+    fn snapshot_walk(&mut self, snap: &crate::fs::SnapshotEntry) -> Result<Walk, FileSystemError> {
         let block_count = self.superblock.block_count;
-        let (inode, index) = self.read_inode_index(id)?;
+        let (imap, own) = self.snapshot_map(snap.imap_block, snap.imap_leaves)?;
+        let mut walk = Walk::default();
+        for b in own {
+            Self::bump_block(b, block_count, &mut walk.counts);
+        }
+        for (id, &pb) in imap.iter().enumerate().filter(|s| *s.1 != 0) {
+            let id = id as u64;
+            if pb >= block_count {
+                walk.damaged.insert(id);
+                continue;
+            }
+            let r = match self.read_inode_index_in(&imap, id) {
+                Ok((inode, index)) => self.walk_record(&inode, &index, id, pb, Some(&imap), &mut walk),
+                Err(e) => Err(e),
+            };
+            if let Err(e) = r {
+                if !of_the_record(&e) {
+                    return Err(e);
+                }
+                walk.damaged.insert(id);
+            }
+        }
+        walk.settle();
+        Ok(walk)
+    }
+
+    /// One inode's claims. The INDIRECT index blocks that hold a spilled extent list, and an extent-backed ring's storage, are
+    /// inode metadata outside `chunks`: named too, or a repair would free them. `imap` = the snapshot's, or the live one.
+    fn walk_record(&mut self, inode: &Inode, index: &ExtentList, id: u64, pb: u64, imap: Option<&[u64]>, walk: &mut Walk) -> Result<(), FileSystemError> {
+        let block_count = self.superblock.block_count;
         let mut sound = walk.claim(pb, block_count, id, false);
+        walk.kinds.insert(id, inode.kind.clone());
+        sound &= id != self.superblock.root_inode || inode.kind == FileKind::Directory;
         if inode.stray {
             walk.stray.insert(id);
         }
-        if inode.unread {
-            walk.unread.insert(id);
+        let bare = self.superblock.indexed() && id >= crate::superblock::FIRST_USER_INODE_ID && (inode.parent, inode.ctime) == (0, 0);
+        if inode.unread || bare || gaps(&inode.chunks, inode.size) {
+            walk.short.insert(id);
         }
         sound &= !inode.unbroken() || inode.reach() == Some(inode.size);
-        sound &= walk.claim_all(&inode.chunks, block_count, id, false);
-        walk.short_of(&inode.chunks, inode.size, id);
-        sound &= walk.claim_all(&index, block_count, id, false);
+        sound &= Inode::rising(&inode.chunks) && walk.claim_all(&inode.chunks, block_count, id, false);
+        sound &= index.iter().all(|e| e.length != 0) && walk.claim_all(index, block_count, id, false);
         for (key, extents) in &inode.large_attributes {
-            sound &= walk.claim_all(extents, block_count, id, false);
-            Self::no_hole(extents, extents.iter().fold(0u64, |n, e| n.saturating_add(e.length)))?;
-            if let Some(end) = extents.last().and_then(piece_end) {
-                walk.ends.push((end, id, Some(key.clone())));
+            sound &= Inode::rising(extents) && walk.claim_all(extents, block_count, id, false);
+            let len = extents.iter().fold(0u64, |n, e| n.saturating_add(e.length));
+            Self::no_hole(extents, len)?;
+            // ROWDOUBT (SR10913): does the value decode, and is it an access row, which is never stored apart?
+            let lost = match self.bytes_of(extents, len).and_then(|b| Ok(crate::codec::deserialize::<crate::AttributeValue>(&b)?)) {
+                Ok(_) => false,
+                Err(e) if of_the_record(&e) => true,
+                Err(e) => return Err(e),
+            };
+            if lost {
+                walk.short.insert(id);
+            }
+            if imap.is_none() && (lost || key == "owner" || key.starts_with("grants:")) {
+                walk.rows.push((id, key.clone()));
             }
         }
         // FILEVERSIONS (B714): every kept version holds one reference on each block it names, and shares blocks with the live
         // contents and with other versions of the same file.
-        for v in crate::fs::versions::decode_ring(&inode.versions)? {
-            sound &= walk.claim_all(&v.extents, block_count, id, true);
-            walk.short_of(&v.extents, v.size, id);
+        if id == crate::superblock::RECLAIM_INODE_ID {
+            walk.ledger = crate::fs::versions::decode_ledger(&inode.versions).map(|l| l.rows.iter().map(|r| (r.inode, r.count)).collect()).unwrap_or_default();
+        } else {
+            let ring = crate::fs::versions::decode_ring(&inode.versions)?;
+            walk.rings.insert(id, ring.len() as u64);
+            for v in ring {
+                sound &= Inode::rising(&v.extents) && walk.claim_all(&v.extents, block_count, id, true);
+                if gaps(&v.extents, v.size) {
+                    walk.short.insert(id);
+                }
+            }
+        }
+        // v6: the catalog's two index trees are owned by the catalog inode.
+        if id == self.superblock.catalog_inode && self.superblock.indexed() {
+            for b in self.catalog_blocks_of(inode)? {
+                sound &= walk.claim(b, block_count, id, false);
+            }
+        }
+        // A name whose inode is not in the map is damage, not absence: its file was there.
+        if inode.kind == FileKind::Directory && inode.size > 0 {
+            for e in crate::codec::deserialize::<Vec<crate::fs::DirEntry>>(&self.bytes_of(&inode.chunks, inode.size)?)? {
+                if imap.unwrap_or(self.imap_ref()).get(e.inode_id as usize).is_none_or(|pb| *pb == 0) {
+                    walk.damaged.insert(e.inode_id);
+                }
+                walk.names.push((e.inode_id, e.kind));
+            }
         }
         if sound { Ok(()) } else { Err(FileSystemError::CorruptVolume("inode record")) }
     }

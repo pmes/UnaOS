@@ -211,7 +211,15 @@ counts. `fsck` names stray bytes and does not call the volume clean. An inode no
 new file over its name, releases its own block only; a snapshot's list of blocks names only its own block.
 On a volume with a ROCOMPAT bit the reader does not know such bytes are a later build's and no damage; it is read only there (SR10913).
 The extents of a spill index, of a stored `una:versions` payload and of an attribute have no holes, and a ring's payload ends
-with its last version; anything else is damage.
+with its last version; anything else is damage. So is a piece of length 0, at block 0, or that starts before the one before it ends:
+a sector that reads as zeros parses as such pieces, and an inode with one is not read whole.
+
+**A repair lowers a count only when no record can have named what it counts.** It lowers none, and frees nothing, while (a) an inode, live
+or of a kept snapshot, is damaged: it does not parse, it names a block that is not its own, its kind is not the one its folder gives,
+or a folder names it and the inode map has no such inode; or (b) something is counted that no record names, and an inode can have lost
+a piece: a hole or an end before `size`, a row stored apart that does not decode, no meta trailer, fewer versions than the ledger says.
+Those of (b) are legal, so on a volume where every count fits they are no fault. `fsck` names the inodes and the snapshots. The name
+of a damaged file can be deleted and a damaged snapshot dropped; neither releases a block on the word of such a record.
 
 **`fsck --repair` is all or nothing.** It lowers a count only when every record of the volume says for certain what it owns.
 An inode is damaged (`damaged_inodes`) when it does not parse or is not read whole, when it names a block past the volume or one

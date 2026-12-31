@@ -3229,6 +3229,42 @@ impl<D: BlockDevice> UnaFS<D> {
         Ok((self.of_later_build(i), index))
     }
 
+    /// FSCKFREE (SR10912): a retained inode map: its slots, and its own blocks.
+    pub(crate) fn snapshot_map(&mut self, top: u64, leaves: u64) -> Result<(Vec<u64>, Vec<u64>), FileSystemError> {
+        let (imap, tree) = Self::load_imap_via(&mut self.device, self.superblock.block_count, top, leaves, None, None)?;
+        Ok((imap, tree.blocks().collect()))
+    }
+
+    /// [`read_inode_index`](Self::read_inode_index) through a retained inode map.
+    pub(crate) fn read_inode_index_in(&mut self, imap: &[u64], id: u64) -> Result<(Inode, ExtentList), FileSystemError> {
+        let bc = self.superblock.block_count;
+        let (i, index) = Self::read_inode_full_via(&mut self.device, &self.fresh_held, bc, imap, id)?;
+        Ok((self.of_later_build(i), index))
+    }
+
+    /// The bytes that `pieces` hold, from 0 to `len` (fsck's walk: a folder's entries, a row stored apart).
+    pub(crate) fn bytes_of(&mut self, pieces: &ExtentList, len: u64) -> Result<Vec<u8>, FileSystemError> {
+        Self::read_from_extents_via(&mut self.device, &self.fresh_held, self.superblock.block_count, pieces, 0, len, len)
+    }
+
+    /// The nodes of the two index trees a catalog inode names.
+    pub(crate) fn catalog_blocks_of(&mut self, catalog: &Inode) -> Result<Vec<u64>, FileSystemError> {
+        Self::catalog_tree_blocks_via(&mut self.device, &self.fresh_held, self.superblock.block_count, catalog)
+    }
+
+    /// FSCKFREE (SR10912): the inode a name is about to lose. One whose record does not parse is given as an empty one, not read
+    /// whole: the name goes, and nothing is released on its word.
+    fn read_doomed(&mut self, id: u64) -> Result<Inode, FileSystemError> {
+        match self.read_inode(id) {
+            Err(e) if crate::fsck::of_the_record(&e) => {
+                let mut husk = Inode::new(id, FileKind::File);
+                husk.unread = true;
+                Ok(husk)
+            }
+            r => r,
+        }
+    }
+
     /// Read an Inode by LOGICAL id, resolving the id through an EXPLICIT inode
     /// map rather than `self.imap`. The single physical read primitive shared by
     /// the live mount (`imap == self.imap`) and a retained-root
@@ -3324,6 +3360,7 @@ impl<D: BlockDevice> UnaFS<D> {
             Self::no_hole(&store.index, store.len)?;
             index.extend(store.index.iter().cloned());
         }
+        inode.unread |= !Inode::rising(&inode.chunks) || !inode.large_attributes.values().all(|e| Inode::rising(e)); // SR10912
         Ok((inode, index))
     }
 
@@ -5251,7 +5288,7 @@ impl<D: BlockDevice> UnaFS<D> {
         let inode_id = entries[pos].inode_id;
 
         // Read the doomed inode up front.
-        let inode = self.read_inode(inode_id)?;
+        let inode = self.read_doomed(inode_id)?;
 
         // 1. Scrub the attribute index (by the inode's own keys) and the name index.
         let removes = self.unlink_facts(&inode, inode_id, name)?;
@@ -5900,32 +5937,42 @@ impl<D: BlockDevice> UnaFS<D> {
                 // blocks (in the completed `chunks`) and its INDIRECT index
                 // blocks — a snapshot references every block its root reaches,
                 // and missing either would let a later drop free live storage.
-                let (inode, index) = Self::reconstruct_inode(&mut self.device, &self.fresh_held, block_count, &ib)?;
-                if inode.unread && !self.read_only() {
-                    whole = false;
-                    continue;
-                }
-                Self::push_extent_blocks(&inode.chunks, block_count, &mut blocks)?;
-                Self::push_extent_blocks(&index, block_count, &mut blocks)?;
-                for extents in inode.large_attributes.values() {
-                    Self::push_extent_blocks(extents, block_count, &mut blocks)?;
-                }
-                // FILEVERSIONS (B714): a retained root pins its files' versions too (one entry per version,
-                // matching the one reference each holds; the ring's storage is in `index`).
-                Self::push_extent_blocks(&versions::ring_extents(&inode.versions)?, block_count, &mut blocks)?;
-                // v6: the catalog inode owns its two index trees' nodes — a
-                // snapshot pins the index AS-OF, exactly like file data.
-                if inode.id == CATALOG_INODE_ID && self.superblock.indexed() {
-                    blocks.extend(Self::catalog_tree_blocks_via(
-                        &mut self.device,
-                        &self.fresh_held,
-                        block_count,
-                        &inode,
-                    )?);
+                let upto = blocks.len();
+                match self.reach_of(&ib, &mut blocks) {
+                    Ok(true) => {}
+                    Ok(false) => whole = false,
+                    Err(e) if crate::fsck::of_the_record(&e) => {
+                        blocks.truncate(upto); // FSCKFREE (SR10912): a record that does not parse names nothing
+                        whole = false;
+                    }
+                    Err(e) => return Err(e),
                 }
             }
         }
         Ok((blocks, whole))
+    }
+
+    /// The blocks one inode block of a snapshot names, beside itself. `false` (and none) = it was not read whole.
+    fn reach_of(&mut self, ib: &[u8], blocks: &mut Vec<u64>) -> Result<bool, FileSystemError> {
+        let block_count = self.superblock.block_count;
+        let (inode, index) = Self::reconstruct_inode(&mut self.device, &self.fresh_held, block_count, ib)?;
+        if inode.unread && !self.read_only() {
+            return Ok(false);
+        }
+        Self::push_extent_blocks(&inode.chunks, block_count, blocks)?;
+        Self::push_extent_blocks(&index, block_count, blocks)?;
+        for extents in inode.large_attributes.values() {
+            Self::push_extent_blocks(extents, block_count, blocks)?;
+        }
+        // FILEVERSIONS (B714): a retained root pins its files' versions too (one entry per version,
+        // matching the one reference each holds; the ring's storage is in `index`).
+        Self::push_extent_blocks(&versions::ring_extents(&inode.versions)?, block_count, blocks)?;
+        // v6: the catalog inode owns its two index trees' nodes — a
+        // snapshot pins the index AS-OF, exactly like file data.
+        if inode.id == CATALOG_INODE_ID && self.superblock.indexed() {
+            blocks.extend(self.catalog_blocks_of(&inode)?);
+        }
+        Ok(true)
     }
 
     /// Append every block an extent list covers to `out`, bounded to the

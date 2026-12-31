@@ -556,6 +556,17 @@ impl Inode {
         matches!(self.kind, FileKind::Directory | FileKind::System)
     }
 
+    /// FSCKFREE (SR10912): no writer makes a piece of length 0, one at block 0, or one that starts before the last one ends. A
+    /// sector of the block that reads as zeros makes just those.
+    pub(crate) fn rising(pieces: &[Extent]) -> bool {
+        let mut at = 0u64;
+        pieces.iter().all(|e| {
+            let sound = e.length != 0 && e.physical_block != 0 && e.logical_offset >= at;
+            at = e.logical_offset.saturating_add(e.length);
+            sound
+        })
+    }
+
     /// How far the contents go from 0 without a hole; `None`: the pieces are not one after the other.
     pub(crate) fn reach(&self) -> Option<u64> {
         self.chunks.iter().try_fold(0u64, |at, e| if e.logical_offset == at { at.checked_add(e.length) } else { None })
