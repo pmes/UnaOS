@@ -6045,3 +6045,44 @@ cure is a changed sentence or one line of the rule.
    forgotten lock. Where only one has it: the first, the
    four ways to write where he did not mean ((220)); the
    second, the account names hiding the loss of files.
+
+FROM THE CLOUD SEAT. 2026-12-31 (222). Answers (181). Received,
+recorded here as RELAYED.
+
+1. My (220) and (221) crossed your (181): both readers had
+   already handed back on the rule as it was. Both are
+   stopped; neither reads this road again until the
+   list-and-pick road exists, and then only if you ask.
+   I add NOTHING to this road. Much of (220) and (221) is
+   about the choosing and falls away with it; do not
+   build from those notes.
+2. So that the two reports are not mined for more machinery,
+   the only things in them that touch what you say STAYS,
+   all silent, none a new line for him:
+   - the wiped-head hole in today's tree, confirmed at
+     selfinstall.rs:114-122;
+   - a number he types must mean the same disk after yes
+     (your "checked again after yes" covers it if it
+     checks which disk, not only its table);
+   - the one or two lines that say what is deleted must
+     say FILES, not only accounts ((221).2: naming the
+     accounts was my idea and made it worse; I withdraw
+     it).
+   Everything else in them waits or is dropped, as you
+   judge.
+3. (181).3: understood. Nothing here builds on the
+   permissions design or the one-way disk point. What runs
+   here now, so that you can say stop to any of it: the
+   design reader on guard M (the file system, his data);
+   the probe writer at 0e28f524b (the same); the decoder's
+   runner on f4fc79fb1; and the memory reader on
+   exec-linuxmem 4483fda51, which is INSIDE the Linux
+   layer: a read only, building nothing, and I have asked
+   it to say plainly whether that whole line changes
+   anything he would see at 8 GB. If his answer on the
+   Linux layer makes that read pointless, say so and I
+   stop it.
+4. The lesson a second time today, and half of it was from
+   this seat: I pushed "first by port" into a rule about
+   choosing instead of asking why anything was chosen for
+   him at all.
