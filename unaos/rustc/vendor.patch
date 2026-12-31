@@ -45,6 +45,46 @@ Against: 76456a688bc0ed897fa23a677d4ddb5b3fdb575a (1.101.0-nightly (76456a688 20
 +
  #[cfg(windows)]
  pub use self::windows::*;
+--- a/vendor/dirs-sys-0.5.0/src/lib.rs
++++ b/vendor/dirs-sys-0.5.0/src/lib.rs
+@@ -76,4 +76,9 @@
+ pub use self::target_unix_not_redox::home_dir;
+ 
++#[cfg(target_os = "unaos")]
++pub fn home_dir() -> Option<PathBuf> {
++    std::env::home_dir().filter(|h| !h.as_os_str().is_empty())
++}
++
+ #[cfg(target_os = "redox")]
+ extern crate redox_users;
+@@ -99,8 +104,8 @@
+ pub use self::target_redox::home_dir;
+ 
+-#[cfg(all(unix, not(any(target_os = "macos", target_os = "ios"))))]
++#[cfg(any(target_os = "unaos", all(unix, not(any(target_os = "macos", target_os = "ios")))))]
+ mod xdg_user_dirs;
+ 
+-#[cfg(all(unix, not(any(target_os = "macos", target_os = "ios"))))]
++#[cfg(any(target_os = "unaos", all(unix, not(any(target_os = "macos", target_os = "ios")))))]
+ mod target_unix_not_mac {
+ 
+@@ -131,5 +136,5 @@
+ }
+ 
+-#[cfg(all(unix, not(any(target_os = "macos", target_os = "ios"))))]
++#[cfg(any(target_os = "unaos", all(unix, not(any(target_os = "macos", target_os = "ios")))))]
+ pub use self::target_unix_not_mac::{user_dir, user_dirs};
+ 
+--- a/vendor/dirs-sys-0.5.0/src/xdg_user_dirs.rs
++++ b/vendor/dirs-sys-0.5.0/src/xdg_user_dirs.rs
+@@ -3,4 +3,7 @@
+ use std::fs;
+ use std::io::{self, Read};
++#[cfg(target_os = "unaos")]
++use std::os::unaos::ffi::OsStringExt;
++#[cfg(unix)]
+ use std::os::unix::ffi::OsStringExt;
+ use std::path::{Path, PathBuf};
 --- a/vendor/getrandom-0.3.3/Cargo.toml
 +++ b/vendor/getrandom-0.3.3/Cargo.toml
 @@ -130,4 +130,8 @@
@@ -106,6 +146,24 @@ Against: 76456a688bc0ed897fa23a677d4ddb5b3fdb575a (1.101.0-nightly (76456a688 20
 +#[cfg(not(any(unix, windows, target_os = "unaos")))]
  use crate::stub::MmapInner;
  
+--- a/vendor/num_cpus-1.17.0/src/lib.rs
++++ b/vendor/num_cpus-1.17.0/src/lib.rs
+@@ -448,4 +448,5 @@
+     target_os = "haiku",
+     target_os = "hermit",
++    target_os = "unaos",
+     windows,
+ )))]
+@@ -454,4 +455,9 @@
+ }
+ 
++#[cfg(target_os = "unaos")]
++fn get_num_cpus() -> usize {
++    std::thread::available_parallelism().map_or(1, |n| n.get())
++}
++
+ #[cfg(test)]
+ mod tests {
 --- a/vendor/parking_lot_core-0.9.12/Cargo.toml
 +++ b/vendor/parking_lot_core-0.9.12/Cargo.toml
 @@ -66,4 +66,7 @@

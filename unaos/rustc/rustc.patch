@@ -42,25 +42,43 @@ Against: 76456a688bc0ed897fa23a677d4ddb5b3fdb575a (1.101.0-nightly (76456a688 20
 + "unaos-abi",
   "windows-link 0.2.1",
  ]
-@@ -3810,5 +3820,4 @@
+@@ -3556,4 +3566,5 @@
+  "rustc_driver",
+  "rustc_driver_impl",
++ "rustc_driver_rlib",
+  "rustc_public",
+  "rustc_public_bridge",
+@@ -3810,5 +3821,4 @@
   "gimli 0.34.0",
   "itertools",
 - "libc",
   "libloading",
   "measureme",
-@@ -4398,5 +4407,4 @@
+@@ -4012,4 +4022,11 @@
+ 
+ [[package]]
++name = "rustc_driver_rlib"
++version = "0.0.0"
++dependencies = [
++ "rustc_driver_impl",
++]
++
++[[package]]
+ name = "rustc_error_codes"
+ version = "0.0.0"
+@@ -4398,5 +4415,4 @@
  dependencies = [
   "cc",
 - "libc",
   "shlex 1.3.0",
  ]
-@@ -4798,5 +4806,4 @@
+@@ -4798,5 +4814,4 @@
  dependencies = [
   "bitflags",
 - "libc",
   "rustc_abi",
   "rustc_attr_ir",
-@@ -6149,4 +6156,18 @@
+@@ -6149,4 +6164,18 @@
  ]
  
 +[[package]]
@@ -81,19 +99,22 @@ Against: 76456a688bc0ed897fa23a677d4ddb5b3fdb575a (1.101.0-nightly (76456a688 20
  name = "unic-langid"
 --- a/compiler/rustc/Cargo.toml
 +++ b/compiler/rustc/Cargo.toml
-@@ -11,5 +11,5 @@
+@@ -11,6 +11,7 @@
  rustc_codegen_ssa = { path = "../rustc_codegen_ssa" }
  
 -rustc_driver = { path = "../rustc_driver" }
 +rustc_driver = { path = "../rustc_driver", optional = true }
  rustc_driver_impl = { path = "../rustc_driver_impl" }
++rustc_driver_rlib = { path = "../rustc_driver_rlib", optional = true }
  
-@@ -36,4 +36,7 @@
+ rustc_public = { path = "../rustc_public" }
+@@ -36,4 +37,8 @@
  # tidy-alphabetical-start
  check_only = ['rustc_driver_impl/check_only']
 +# Take the compiler from the `rustc_driver` dynamic library, which tools can share. bootstrap turns this
 +# on for every target that has dynamic libraries and does not link programs statically. Without it the whole compiler is in the executable.
 +driver_dylib = ['dep:rustc_driver']
++driver_rlib = ['dep:rustc_driver_rlib']
  jemalloc = ['dep:tikv-jemalloc-sys', 'rustc_driver_impl/jemalloc']
  llvm = ['rustc_driver_impl/llvm']
 --- a/compiler/rustc/src/main.rs
@@ -101,7 +122,7 @@ Against: 76456a688bc0ed897fa23a677d4ddb5b3fdb575a (1.101.0-nightly (76456a688 20
 @@ -4,4 +4,7 @@
  use std::process::ExitCode;
  
-+#[cfg(not(feature = "driver_dylib"))]
++#[cfg(not(any(feature = "driver_dylib", feature = "driver_rlib")))]
 +use rustc_driver_impl as rustc_driver;
 +
  // A note about jemalloc: rustc uses jemalloc when built for CI and
@@ -620,8 +641,8 @@ Against: 76456a688bc0ed897fa23a677d4ddb5b3fdb575a (1.101.0-nightly (76456a688 20
  use crate::core::backend::CodegenBackendKind;
  use crate::core::build_steps::compile::{
 -    ArtifactKeepMode, add_to_sysroot, run_cargo, rustc_cargo, std_cargo, std_crates_for_make_run,
-+    ArtifactKeepMode, add_to_sysroot, run_cargo, rustc_cargo, rustc_driver_is_dylib, std_cargo,
-+    std_crates_for_make_run,
++    ArtifactKeepMode, add_to_sysroot, is_other_rustc_driver, run_cargo, rustc_cargo,
++    rustc_driver_is_dylib, std_cargo, std_crates_for_make_run,
  };
  use crate::core::build_steps::tool;
 @@ -383,5 +384,9 @@
@@ -629,7 +650,7 @@ Against: 76456a688bc0ed897fa23a677d4ddb5b3fdb575a (1.101.0-nightly (76456a688 20
          // than just the leaf crate.
 +        let driver_dylib = rustc_driver_is_dylib(builder, build_compiler, target);
          for krate in &*self.crates {
-+            if krate == "rustc_driver" && !driver_dylib {
++            if is_other_rustc_driver(krate, driver_dylib) {
 +                continue;
 +            }
              cargo.arg("-p").arg(krate);
@@ -641,7 +662,7 @@ Against: 76456a688bc0ed897fa23a677d4ddb5b3fdb575a (1.101.0-nightly (76456a688 20
  
 +        let driver_dylib = rustc_driver_is_dylib(builder, build_compiler, target);
          for krate in &*self.crates {
-+            if krate == "rustc_driver" && !driver_dylib {
++            if is_other_rustc_driver(krate, driver_dylib) {
 +                continue;
 +            }
              cargo.arg("-p").arg(krate);
@@ -658,7 +679,7 @@ Against: 76456a688bc0ed897fa23a677d4ddb5b3fdb575a (1.101.0-nightly (76456a688 20
 +
                  if filename.contains("jemalloc_sys")
                      || filename.contains("rustc_public_bridge")
-@@ -1205,4 +1214,31 @@
+@@ -1205,4 +1214,37 @@
  }
  
 +/// Whether `rustc_driver` is a dynamic library on `target`. On a target that has none, and on one whose
@@ -688,16 +709,21 @@ Against: 76456a688bc0ed897fa23a677d4ddb5b3fdb575a (1.101.0-nightly (76456a688 20
 +    has("dylib") && !has("target_feature=\"crt-static\"")
 +}
 +
++/// Two packages have the crate `rustc_driver`: one makes the dynamic library, the other an rlib. Whether
++/// `package` is the one that this target does not have.
++pub fn is_other_rustc_driver(package: &str, driver_dylib: bool) -> bool {
++    package == if driver_dylib { "rustc_driver_rlib" } else { "rustc_driver" }
++}
++
  pub fn rustc_cargo(
      builder: &Builder<'_>,
-@@ -1213,7 +1249,13 @@
+@@ -1213,7 +1255,12 @@
  ) {
      let kind = cargo.kind();
 +    let mut features = builder.rustc_features(kind, target, crates);
-+    if (crates.is_empty() || crates.iter().any(|c| c == "rustc-main"))
-+        && rustc_driver_is_dylib(builder, *build_compiler, target)
-+    {
-+        features.push_str(" driver_dylib");
++    if crates.is_empty() || crates.iter().any(|c| c == "rustc-main") {
++        let dylib = rustc_driver_is_dylib(builder, *build_compiler, target);
++        features.push_str(if dylib { " driver_dylib" } else { " driver_rlib" });
 +    }
      cargo
          .arg("--features")
@@ -842,6 +868,24 @@ Against: 76456a688bc0ed897fa23a677d4ddb5b3fdb575a (1.101.0-nightly (76456a688 20
 +[[package]]
  name = "unicode-ident"
  version = "1.0.18"
+--- a/src/tools/clippy/src/main.rs
++++ b/src/tools/clippy/src/main.rs
+@@ -98,13 +98,7 @@
+ 
+     fn path() -> PathBuf {
+-        let mut path = env::current_exe()
++        env::current_exe()
+             .expect("current executable path invalid")
+-            .with_file_name("clippy-driver");
+-
+-        if cfg!(windows) {
+-            path.set_extension("exe");
+-        }
+-
+-        path
++            .with_file_name(format!("clippy-driver{}", env::consts::EXE_SUFFIX))
+     }
+ 
 --- a/src/tools/rust-analyzer/Cargo.lock
 +++ b/src/tools/rust-analyzer/Cargo.lock
 @@ -1737,4 +1737,5 @@
@@ -850,7 +894,13 @@ Against: 76456a688bc0ed897fa23a677d4ddb5b3fdb575a (1.101.0-nightly (76456a688 20
 + "unaos-abi",
   "windows-link",
  ]
-@@ -3140,4 +3141,9 @@
+@@ -2709,4 +2710,5 @@
+  "miow",
+  "tracing",
++ "unaos-abi",
+  "windows-sys 0.61.2",
+ ]
+@@ -3140,4 +3142,9 @@
  
  [[package]]
 +name = "unaos-abi"
@@ -860,6 +910,86 @@ Against: 76456a688bc0ed897fa23a677d4ddb5b3fdb575a (1.101.0-nightly (76456a688 20
 +[[package]]
  name = "unarray"
  version = "0.1.4"
+--- a/src/tools/rust-analyzer/crates/proc-macro-srv/src/dylib.rs
++++ b/src/tools/rust-analyzer/crates/proc-macro-srv/src/dylib.rs
+@@ -107,5 +107,5 @@
+ }
+ 
+-#[cfg(unix)]
++#[cfg(not(windows))]
+ fn ensure_file_with_lock_free_access(path: Utf8PathBuf) -> NamedTempFile {
+     NamedTempFile::from_path(path.into_std_path_buf())
+--- a/src/tools/rust-analyzer/crates/stdx/Cargo.toml
++++ b/src/tools/rust-analyzer/crates/stdx/Cargo.toml
+@@ -25,4 +25,7 @@
+ libc.workspace = true
+ 
++[target.'cfg(target_os = "unaos")'.dependencies]
++unaos-abi = "0.1"
++
+ [target.'cfg(windows)'.dependencies]
+ miow = "0.6.0"
+--- a/src/tools/rust-analyzer/crates/stdx/src/process.rs
++++ b/src/tools/rust-analyzer/crates/stdx/src/process.rs
+@@ -152,4 +152,58 @@
+ }
+ 
++#[cfg(target_os = "unaos")]
++mod imp {
++    use std::io;
++    use std::io::prelude::*;
++    use std::os::unaos::prelude::*;
++    use std::process::{ChildStderr, ChildStdout};
++    use unaos_abi::{FUTEX_FOREVER, POLL_READ, PollItem};
++
++    pub(crate) fn read2(
++        mut out_pipe: ChildStdout,
++        mut err_pipe: ChildStderr,
++        data: &mut dyn FnMut(bool, &mut Vec<u8>, bool),
++    ) -> io::Result<()> {
++        let mut out = Vec::new();
++        let mut err = Vec::new();
++        let mut out_done = false;
++        let mut err_done = false;
++        let item = |handle: RawHandle| PollItem {
++            handle,
++            want: POLL_READ,
++            ready: 0,
++        };
++        let mut buf = vec![0; 64 * 1024];
++        let mut read = |pipe: &mut dyn Read, to: &mut Vec<u8>| {
++            // This is the only reader, so after `poll` it does not wait.
++            let n = pipe.read(&mut buf)?;
++            to.extend_from_slice(&buf[..n]);
++            io::Result::Ok(n == 0)
++        };
++
++        while !out_done || !err_done {
++            let mut items = [
++                item(out_pipe.as_raw_handle()),
++                item(err_pipe.as_raw_handle()),
++            ];
++            // Without the pipe that has ended: that one is always ready.
++            let range = usize::from(out_done)..2 - usize::from(err_done);
++            let answer = unaos_abi::poll(&mut items[range], FUTEX_FOREVER);
++            if answer < 0 {
++                return Err(io::Error::from_raw_os_error(-answer as i32));
++            }
++            if items[1].ready != 0 {
++                err_done = read(&mut err_pipe, &mut err)?;
++                data(false, &mut err, err_done);
++            }
++            if items[0].ready != 0 {
++                out_done = read(&mut out_pipe, &mut out)?;
++                data(true, &mut out, out_done);
++            }
++        }
++        Ok(())
++    }
++}
++
+ #[cfg(windows)]
+ mod imp {
 --- a/src/tools/rustbook/Cargo.lock
 +++ b/src/tools/rustbook/Cargo.lock
 @@ -1016,4 +1016,5 @@
@@ -902,6 +1032,15 @@ Against: 76456a688bc0ed897fa23a677d4ddb5b3fdb575a (1.101.0-nightly (76456a688 20
 +[[package]]
  name = "unicode-bidi"
  version = "0.3.18"
+--- a/src/tools/rustfmt/src/cargo-fmt/main.rs
++++ b/src/tools/rustfmt/src/cargo-fmt/main.rs
+@@ -171,5 +171,5 @@
+         None => env::current_exe()
+             .expect("current executable path invalid")
+-            .with_file_name("rustfmt"),
++            .with_file_name(format!("rustfmt{}", env::consts::EXE_SUFFIX)),
+     };
+ 
 --- a/src/tools/tidy/src/deps.rs
 +++ b/src/tools/tidy/src/deps.rs
 @@ -352,4 +352,5 @@

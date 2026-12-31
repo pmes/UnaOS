@@ -3,7 +3,8 @@
 # Copyright (C) 2026 The Architect & Una
 #
 # The Rust project's whole source tree with UnaOS in it: its two targets built into rustc, UnaOS's part of std, and UnaOS's
-# part of the crates from crates.io that rustc uses.
+# part of the crates from crates.io that rustc, rustdoc, rustfmt, clippy and the proc-macro server use. Three of these
+# walk folders with same-file, whose part is in unaos/cargo: to build the tools, lay with unaos/cargo/lay.sh.
 # Fetches nothing and does not write to the source it is given.
 #
 #   unaos/rustc/lay.sh <rustc-src> <out-dir>     # out-dir must not exist, and must not be inside the repo
@@ -15,7 +16,7 @@
 #   <out-dir>    a copy of it + compiler/ and src/ here (our files) + rustc.patch (their lines),
 #                + unaos/std/library in library/ + unaos/std/std.patch,
 #                + vendor/ here in vendor/ (our files in a crate's own folders) + vendor.patch (the crate's lines),
-#                + libloading's from unaos/dynload,
+#                + libloading's from unaos/dynload, + libc's from unaos/libc-crate (the C library's names, for stacker in rustdoc),
 #                + the three UnaOS crates that these use, in vendor/ as if crates.io had them (it does not yet): unaos-abi
 #                from unaos/std/library, unaos-dl from unaos/dynload, dynobj_core from unaos/libs/sys
 #
@@ -58,6 +59,9 @@ patch -d "$out" -p1 --fuzz=0 --no-backup-if-mismatch --quiet < "$here/vendor.pat
 own libloading-0.9.0
 cp -r "$here/../dynload/libloading/src" "$out/vendor/libloading-0.9.0/"
 patch -d "$out/vendor/libloading-0.9.0" -p1 --fuzz=0 --no-backup-if-mismatch --quiet < "$here/../dynload/libloading.patch"
+rm "$out/vendor/libc-0.2.191"
+"$here/../libc-crate/lay.sh" "$src/vendor/libc-0.2.191" "$out/vendor/libc-0.2.191" > /dev/null
+sed -i 's/"files":{[^}]*}/"files":{}/' "$out/vendor/libc-0.2.191/.cargo-checksum.json"
 for c in std/library/unaos-abi dynload/unaos-dl libs/sys/dynobj_core; do
     v="$out/vendor/$(basename "$c")-0.1.0"
     mkdir "$v"
