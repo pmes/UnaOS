@@ -3793,6 +3793,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "poll_core"
+version = "0.1.0"
+
+[[package]]
 name = "pollster"
 version = "1.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4805,6 +4809,13 @@ dependencies = [
  "libc",
  "pango-sys",
  "system-deps 7.0.8",
+]
+
+[[package]]
+name = "spawn_core"
+version = "0.1.0"
+dependencies = [
+ "una-abi",
 ]
 
 [[package]]
