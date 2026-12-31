@@ -89,8 +89,15 @@ name = "diag_core"
 version = "0.1.0"
 
 [[package]]
+name = "dynobj_core"
+version = "0.1.0"
+
+[[package]]
 name = "elf_core"
 version = "0.1.0"
+dependencies = [
+ "dynobj_core",
+]
 
 [[package]]
 name = "exfat_core"
@@ -544,6 +551,7 @@ dependencies = [
  "crypto_core",
  "demux_core",
  "diag_core",
+ "dynobj_core",
  "elf_core",
  "exfat_core",
  "fatswap_core",

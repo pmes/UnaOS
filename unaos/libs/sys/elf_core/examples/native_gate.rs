@@ -9,7 +9,7 @@
 //! `cargo run -p elf_core --example native_gate -- --flat <linked>...` the linked ELF (`--emit-relocs`) a flat blob
 //!                                                                      is cut from
 //!
-//! The rule is the loaders' own (`elf_core::reloc`), so a build cannot stage what a launch would refuse:
+//! The rule is the loaders' own (`elf_core::native`), so a build cannot stage what a launch would refuse:
 //!   * a position-independent program (`ET_DYN`): every relocation is the machine's RELATIVE kind, inside a writable
 //!     segment, and the read-only-after part ends at a page's end;
 //!   * a fixed program (`ET_EXEC`): it is linked where it runs, in the ELF window. One linked anywhere else would be
@@ -17,19 +17,17 @@
 //!   * a flat blob has no table a loader could read, so no relocation of an absolute address may be in it.
 //! One line per file; exit 1 if any is refused.
 
-use elf_core::reloc::{self, RelocErr};
+use elf_core::native::{self, Refused};
 
 fn rd(b: &[u8], o: u64, n: usize) -> u64 {
     let o = o as usize;
     b.get(o..o + n).map_or(0, |s| s.iter().rev().fold(0, |v, &c| v << 8 | c as u64))
 }
 
-fn why(e: RelocErr) -> String {
+fn why(e: Refused) -> String {
     match e {
-        RelocErr::Kind(k) => format!("{} (kind {} symbol {})", e.as_str(), k & 0xFFFF_FFFF, k >> 32),
-        RelocErr::Tag(t) => format!("{} (dynamic tag {t})", e.as_str()),
-        RelocErr::Target(a) => format!("{} (at {a:#x})", e.as_str()),
-        _ => e.as_str().into(),
+        Refused::File(e) => e.to_string(), // with its number
+        _ => format!("{} ({:#x})", e.as_str(), e.value()),
     }
 }
 
@@ -37,11 +35,11 @@ fn program(b: &[u8], window: u64) -> Result<String, String> {
     let mut segs = [elf_core::Seg::default(); elf_core::MAX_SEGS];
     let (n, stack) = elf_core::read_phdrs(b, &mut segs).ok_or("not an ELF64 program with at most 8 segments")?;
     let lo = segs[..n].iter().map(|s| s.vaddr).min().ok_or("no PT_LOAD segments")?;
-    reloc::place(b, window).map_err(why)?; // all that the loaders ask
-    let count = reloc::relocate(b, 0, &mut |_, _| true).map_err(why)?;
-    let ro = reloc::relro(b).map_err(why)?;
+    let to = native::place(b, window).map_err(why)?; // all that the loaders ask
+    // counted here for a fixed program too: the loaders apply none to it
+    let count = native::relocate(b, 0, |_, _| true).map_err(|e| why(e.into()))?;
     match rd(b, 16, 2) {
-        3 if lo == 0 => Ok(format!("model=pie relocations={count} relro={} stack={stack}", ro.hi - ro.lo)),
+        3 if lo == 0 => Ok(format!("model=pie relocations={count} relro={} stack={stack}", to.relro.hi - to.relro.lo)),
         3 => Err(format!("position-independent but linked at {lo:#x}, not at 0")),
         2 if lo == window && count == 0 => Ok(format!("model=fixed at={lo:#x} stack={stack}")),
         2 if count != 0 => Err(format!("a fixed program with {count} load-time relocations")),
@@ -54,8 +52,8 @@ fn program(b: &[u8], window: u64) -> Result<String, String> {
 /// it, and the low twelve bits of one.
 fn moves(machine: u64, kind: u64) -> bool {
     match machine as u16 {
-        reloc::EM_X86_64 => matches!(kind, 0 | 2 | 4 | 13 | 15 | 24), // NONE PC32 PLT32 PC16 PC8 PC64
-        reloc::EM_AARCH64 => matches!(kind, 0 | 256 | 260..=262 | 273..=280 | 282..=286 | 299),
+        62 => matches!(kind, 0 | 2 | 4 | 13 | 15 | 24), // EM_X86_64: NONE PC32 PLT32 PC16 PC8 PC64
+        183 => matches!(kind, 0 | 256 | 260..=262 | 273..=280 | 282..=286 | 299), // EM_AARCH64
         _ => false,
     }
 }

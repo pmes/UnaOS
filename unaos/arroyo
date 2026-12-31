@@ -3832,7 +3832,7 @@ USER_XWIN_VA_X86=$((0x10000200000))
 #   elf model:   span + stack (PT_GNU_STACK p_memsz, default 64 KiB) + one guard page <= USER_WINDOW_BYTES
 # and the file itself must be <= USER_WINDOW_BYTES (the readers' cap). Prints the model and the numbers.
 # NATIVEPIE (SR11077): the link gate. What a launch would refuse, a build does not stage: the kernel's own relocation reader
-# (elf_core::reloc) reads the program here. `--at <window> <program>...`, or `--flat <linked with --emit-relocs>...`.
+# (elf_core::native) reads the program here. `--at <window> <program>...`, or `--flat <linked with --emit-relocs>...`.
 native_gate() {
     ( cd "${WORKSPACE_DIR}/.." && cargo run --release -q -p elf_core --example native_gate -- "$@" ) \
       || { echo -e "${COLOR_RED}ERROR: a native program carries addresses its loader cannot put right (NATIVEGATE above)${COLOR_RESET}"; exit 1; }

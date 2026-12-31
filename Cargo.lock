@@ -1425,6 +1425,9 @@ dependencies = [
 [[package]]
 name = "elf_core"
 version = "0.1.0"
+dependencies = [
+ "dynobj_core",
+]
 
 [[package]]
 name = "elliptic-curve"

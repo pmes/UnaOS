@@ -10,7 +10,7 @@
 //! its code, is refused by name and leaves no page behind.
 //! `tests elfbss` (STORMFAULT, rmbp-ledger B351), x86_64: moved here from the loader, unchanged.
 
-use elf_core::reloc;
+use elf_core::native::ET_DYN;
 
 const EHDR_SIZE: usize = 64;
 const PHDR_SIZE: usize = 56;
@@ -80,16 +80,16 @@ fn code(write: bool) -> alloc::vec::Vec<u8> {
 }
 
 #[cfg(target_arch = "x86_64")]
-const MACHINE: (u16, u64) = (reloc::EM_X86_64, reloc::R_X86_64_RELATIVE);
+const MACHINE: (u16, u64) = (62, 8); // EM_X86_64, R_X86_64_RELATIVE
 #[cfg(target_arch = "aarch64")]
-const MACHINE: (u16, u64) = (reloc::EM_AARCH64, reloc::R_AARCH64_RELATIVE);
+const MACHINE: (u16, u64) = (183, 1027); // EM_AARCH64, R_AARCH64_RELATIVE
 
 /// The whole file: text with its relocation table, the address table's page, the word's page.
 fn pie(kind: u64, at: u64, write: bool) -> alloc::vec::Vec<u8> {
     let mut b = alloc::vec![0u8; TEXT_END + 8];
     let mut w = |o: usize, n: usize, v: u64| b[o..o + n].copy_from_slice(&v.to_le_bytes()[..n]);
     w(0, 8, IDENT);
-    w(16, 2, reloc::ET_DYN as u64);
+    w(16, 2, ET_DYN as u64);
     w(18, 2, MACHINE.0 as u64);
     w(20, 4, 1);
     w(24, 8, CODE as u64);
@@ -164,9 +164,9 @@ pub fn nativepie_selftest() {
         Err(e) => alloc::format!("refused({})", e),
     };
     let relro = matches!(run(&pie(MACHINE.1, TABLE, true)), Ok(RunOutcome::Faulted));
-    let refused = |img: &[u8], why: reloc::RelocErr| matches!(run(img), Err(e) if e == why.as_str());
-    let kind = refused(&pie(1, TABLE, false), reloc::RelocErr::Kind(1));
-    let target = refused(&pie(MACHINE.1, CODE as u64, false), reloc::RelocErr::Target(0));
+    let refused = |img: &[u8], why: dynobj_core::Error| matches!(run(img), Err(e) if e == why.as_str());
+    let kind = refused(&pie(1, TABLE, false), dynobj_core::Error::Relocation(1));
+    let target = refused(&pie(MACHINE.1, CODE as u64, false), dynobj_core::Error::Memory(CODE as u64));
     let (mut left, mut others) = (0, alloc::string::String::new());
     for (s, &b) in before.iter().enumerate() {
         match held(s) {
@@ -215,8 +215,8 @@ fn elfbss_image(bss: u64) -> alloc::vec::Vec<u8> {
     img[4] = 2;
     img[5] = 1;
     img[6] = 1;
-    img[16..18].copy_from_slice(&reloc::ET_EXEC.to_le_bytes());
-    img[18..20].copy_from_slice(&reloc::EM_X86_64.to_le_bytes());
+    img[16..18].copy_from_slice(&2u16.to_le_bytes());
+    img[18..20].copy_from_slice(&62u16.to_le_bytes());
     img[20..24].copy_from_slice(&1u32.to_le_bytes());
     img[24..32].copy_from_slice(&(xwin + CODE_OFF as u64).to_le_bytes());
     img[32..40].copy_from_slice(&(EHDR_SIZE as u64).to_le_bytes());

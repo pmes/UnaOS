@@ -578,11 +578,11 @@ pub fn place_elf_model(b: &[u8]) -> Option<Result<(usize, u64, u64, u32), &'stat
 pub fn elf_model(b: &[u8]) -> bool {
     b.len() >= 64
         && b[0..4] == [0x7F, b'E', b'L', b'F']
-        && (rd(b, 16, 2) == Some(elf_core::reloc::ET_DYN as u64) || min_vaddr(b).is_some_and(|lo| lo >= una_abi::USER_XWIN_VA_ARM))
+        && (rd(b, 16, 2) == Some(elf_core::native::ET_DYN as u64) || min_vaddr(b).is_some_and(|lo| lo >= una_abi::USER_XWIN_VA_ARM))
 }
 
 /// NATIVEPIE: a program refused for its type or its relocations, named on the wire with the kind, tag or address.
-fn unplaced(e: elf_core::reloc::RelocErr) -> &'static str {
+fn unplaced(e: elf_core::native::Refused) -> &'static str {
     serial_println!(":: NATIVEPIE: refused reason={} value={:#x} ::", e.as_str(), e.value());
     e.as_str()
 }
@@ -608,7 +608,7 @@ pub fn plan(b: &[u8]) -> Result<Plan, &'static str> {
         return Err("not EM_AARCH64");
     }
     // NATIVEPIE (SR11077): where the program goes; its relocations are checked here, before a slot is claimed.
-    let (bias, relro) = elf_core::reloc::place(b, una_abi::USER_XWIN_VA_ARM).map_err(unplaced)?;
+    let elf_core::native::Placed { bias, relro, .. } = elf_core::native::place(b, una_abi::USER_XWIN_VA_ARM).map_err(unplaced)?;
     let entry = rd(b, 24, 8).and_then(|v| v.checked_add(bias)).ok_or("bad e_entry")?;
     let (phoff, phent, phnum) = (
         rd(b, 32, 8).ok_or("bad e_phoff")? as usize,
@@ -755,10 +755,10 @@ fn place(b: &[u8]) -> Result<(usize, u64, u64, u32), &'static str> {
         }
     }
     if bias != 0 {
-        let mut put = |at: u64, v: u64| copy_in(s, XWIN_OFF + at as usize, &v.to_le_bytes());
-        match elf_core::reloc::relocate(b, bias, &mut put) {
+        let put = |at: u64, v: u64| copy_in(s, XWIN_OFF + at as usize, &v.to_le_bytes());
+        match elf_core::native::relocate(b, bias, put) {
             Ok(k) => serial_println!(":: NATIVEPIE: slot={} relocations={} relro={} ::", s, k, relro.hi - relro.lo),
-            Err(e) => return fail(g, unplaced(e)),
+            Err(e) => return fail(g, unplaced(e.into())),
         }
     }
     let mut p = stack_lo;

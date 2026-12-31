@@ -19,7 +19,7 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
-pub mod reloc; // NATIVEPIE (SR11077): a position-independent program's relocations
+pub mod native; // NATIVEPIE (SR11077): where a native program goes, and its relocations
 
 /// `p_type` — a loadable segment.
 pub const PT_LOAD: u32 = 1;

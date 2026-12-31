@@ -23,7 +23,7 @@
 //! Pi-4-only, and `crates/user-stat` had nowhere to land.
 //!
 //! DELIBERATELY MINIMAL, and exactly as minimal as the aarch64 twin: static programs only, no dynamic linking, no
-//! interpreter: `ET_EXEC`, and `ET_DYN` with RELATIVE relocations (NATIVEPIE, SR11077: `elf_core::reloc`). Every rejection
+//! interpreter: `ET_EXEC`, and `ET_DYN` with RELATIVE relocations (NATIVEPIE, SR11077: `elf_core::native`). Every rejection
 //! the aarch64 validator makes, this one makes, with the same message — the two were written against the
 //! same checklist so a program accepted on one arch is accepted on the other for the same reasons.
 //!
@@ -99,7 +99,7 @@ pub struct ElfPlan {
 }
 
 /// NATIVEPIE: a program refused for its type or its relocations, named on the wire with the kind, tag or address.
-fn unplaced(e: elf_core::reloc::RelocErr) -> &'static str {
+fn unplaced(e: elf_core::native::Refused) -> &'static str {
     serial_println!(":: NATIVEPIE: refused reason={} value={:#x} ::", e.as_str(), e.value());
     e.as_str()
 }
@@ -143,7 +143,7 @@ pub fn validate_elf(b: &[u8], win_size: usize) -> Result<ElfPlan, &'static str> 
         return Err("not little-endian (EI_DATA != 1)");
     }
     // NATIVEPIE (SR11077): a position-independent program goes into the ELF window; its relocations are checked here.
-    let (bias, relro) = elf_core::reloc::place(b, una_abi::USER_XWIN_VA_X86).map_err(unplaced)?;
+    let elf_core::native::Placed { bias, relro, .. } = elf_core::native::place(b, una_abi::USER_XWIN_VA_X86).map_err(unplaced)?;
     if rd_u16(b, 18) != Some(EM_X86_64) {
         return Err("not EM_X86_64");
     }
@@ -502,11 +502,11 @@ fn map_elf_model(bytes: &[u8], plan: &ElfPlan) -> Result<Mapped, MapErr> {
             return fail(g, "RING3WIN: segment copy hit an unmapped page");
         }
     }
-    if rd_u16(bytes, 16) == Some(elf_core::reloc::ET_DYN) {
-        let mut put = |at: u64, v: u64| memory::xwin_copy_in(slot, memory::XWIN_OFF + at as usize, &v.to_le_bytes());
-        match elf_core::reloc::relocate(bytes, una_abi::USER_XWIN_VA_X86, &mut put) {
+    if rd_u16(bytes, 16) == Some(elf_core::native::ET_DYN) {
+        let put = |at: u64, v: u64| memory::xwin_copy_in(slot, memory::XWIN_OFF + at as usize, &v.to_le_bytes());
+        match elf_core::native::relocate(bytes, una_abi::USER_XWIN_VA_X86, put) {
             Ok(n) => serial_println!(":: NATIVEPIE: slot={} relocations={} relro={} ::", slot, n, plan.relro.hi - plan.relro.lo),
-            Err(e) => return fail(g, unplaced(e)),
+            Err(e) => return fail(g, unplaced(e.into())),
         }
     }
     let top = (memory::XWIN_OFF + memory::XWIN_BYTES) as u64;
