@@ -1,0 +1,16 @@
+What a streamed save promises when it returns, on this tree. Read from the code, not booted for this note.
+The saves meant: a whole file written beside the old one and then put in its place (`swap_in`, `StreamOut`, `cp -f`).
+
+Volume   What happens at the end                                What "saved" means at return
+UnaFS    the new file's blocks are written, then one commit     the bytes and the name are in one committed state. A cut before
+         gives it the old one's name (`rename_over`)            it leaves the old file whole, after it the new one whole.
+FAT      the old name is taken away, then the new one renamed   NOT one step: a cut between the two leaves the bytes under the
+                                                                temporary name and nothing under the person's name.
+Copy     where a volume answers Unsupported to the rename,      the old file is overwritten in place: a cut leaves a part.
+road     the bytes are copied over
+
+Can a person be told "saved" before the bytes are safe? Yes, in two ways:
+1. A drive with a write cache may still hold the last blocks when the save returns, unless it was asked to flush. FAT asks for no flush.
+2. On FAT, a power cut between the two steps, after which the person finds the temporary name.
+What is coming: `fs::diskflush::run(Which)` on exec-storage answers Ok(Medium), Ok(Sent) or Err. The word "saved" should wait for Ok, and say
+so when it is only Sent. That branch is not merged here, by order, and nothing of it is built on this tip.
