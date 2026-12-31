@@ -282,6 +282,23 @@ impl<S: SectorDevice> BlockDevice for BlockAdapter<S> {
         self.dev.write_sectors(first, buf).map_err(map_sector_err)
     }
 
+    fn write_run(&mut self, id: u64, buf: &[u8]) -> Result<(), StorageError> {
+        let blocks = buf.len() as u64 / BLOCK_SIZE;
+        if buf.len() as u64 % BLOCK_SIZE != 0 {
+            return Err(StorageError::BadBlockSize(buf.len(), BLOCK_SIZE));
+        }
+        if self.cipher.is_some() {
+            // each block is sealed under its own number
+            return buf.chunks(BLOCK_SIZE as usize).enumerate().try_for_each(|(i, b)| self.write_block(id + i as u64, b));
+        }
+        if id.checked_add(blocks).is_none_or(|end| end > self.block_count) {
+            return Err(StorageError::OutOfBounds(id));
+        }
+        let first = self.first_lba(id)?;
+        first.checked_add(blocks * SECTORS_PER_BLOCK).ok_or(StorageError::OutOfBounds(id))?;
+        self.dev.write_sectors(first, buf).map_err(map_sector_err)
+    }
+
     fn block_count(&self) -> u64 {
         self.block_count
     }

@@ -172,6 +172,15 @@ pub trait BlockDevice {
     /// * `buf` - The buffer to write. Must be exactly `BLOCK_SIZE` bytes.
     fn write_block(&mut self, id: u64, buf: &[u8]) -> Result<(), Error>;
 
+    /// SR10885: write the blocks from `id` on, `buf` whole blocks long, in as few device commands as the device can. An error may leave any
+    /// of them written. The default writes one by one.
+    fn write_run(&mut self, id: u64, buf: &[u8]) -> Result<(), Error> {
+        for (i, b) in buf.chunks(BLOCK_SIZE as usize).enumerate() {
+            self.write_block(id + i as u64, b)?;
+        }
+        Ok(())
+    }
+
     /// Return the total number of blocks in the device.
     fn block_count(&self) -> u64;
 

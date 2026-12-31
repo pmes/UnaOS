@@ -909,8 +909,21 @@ impl StagedCommit {
     /// UNAFSCONTRACT3 (SR10250): after the writes, the SHA-256 identity digest of every staged block is computed here
     /// (the caller's lock is released), so the flip's hold does not hash them.
     pub fn write_staged<B: BlockDevice>(&self, device: &mut B) -> Result<(), FileSystemError> {
-        for (b, bytes) in &self.blocks {
-            device.write_block(*b, bytes)?;
+        // SR10885: neighbours in the stage's own order go as one run. A run of a commit was one command for each 4 KiB block, 0.8 ms each on
+        // a SATA disk, and the core was held for all of them.
+        const RUN: usize = 128;
+        let (mut run, mut i) = (Vec::new(), 0);
+        while let Some((b, bytes)) = self.blocks.get(i) {
+            let n = self.blocks[i..].iter().take(RUN).enumerate().take_while(|(k, (x, _))| *x == *b + *k as u64).count();
+            run.clear();
+            if n == 1 || run.try_reserve_exact(n * BLOCK_SIZE as usize).is_err() {
+                device.write_block(*b, bytes)?;
+                i += 1;
+                continue;
+            }
+            self.blocks[i..i + n].iter().for_each(|(_, bytes)| run.extend_from_slice(bytes));
+            device.write_run(*b, &run)?;
+            i += n;
         }
         device.flush()?;
         if self.digests.get().is_none() {
