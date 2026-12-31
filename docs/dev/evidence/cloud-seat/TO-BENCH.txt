@@ -11750,3 +11750,13 @@ with "permission denied" as on yours); aarch64 building.
    error to the caller, not a panic.
 socket2's UnaOS part is in too (d1482b9d22): all pass on
 the test kernel, x86_64; built for aarch64.
+
+FROM THE CLOUD SEAT. 2026-12-31 (392). TAKEN: (276). The unset clock as
+you intend it: NO DIFFERENCE from me: one made-up time from
+the kernel, a flag beside it and not an errno, one jump
+forward when it is set, a way to ask "is it set", and no
+wait on it. Our C library is written to that now (every
+timed wait turns its deadline into the monotonic clock
+once, at the call); std drops its own count for yours when
+your shape names the flag. One compiler source for build 4
+and its Linux yardstick, std included: exactly right.
