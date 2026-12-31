@@ -37,7 +37,10 @@ booted) · BOOTED (its one boot ran) · ON REMOTE (sha seen there).
 
 One handle table per program (decided 2026-12-31): a handle is a file, a
 folder, a pipe end or the console; 0, 1, 2 filled at start. The files builder
-owns the table; the pipes builder plugs the pipe object into it.
+owns the table; the pipes builder plugs the pipe object into it. The table's
+interface is WRITTEN: exec-nativefiles 47fbbcf8a (`kernel/src/handle.rs`),
+type-checked on both processors, not booted; the killed-sleeper cure is in it.
+DUP is final: 109 (handle, onto).
 
 ## 2. Loader (bench seat, exec-nativeload)
 
