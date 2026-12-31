@@ -334,6 +334,26 @@ fn many() -> bool {
     started == THREADS as u32 && joined == THREADS && BAD.load(Relaxed) == 0
 }
 
+/// CPUID works in user mode: it is executed here, and the line says that it came back, and with what.
+#[cfg(target_arch = "x86_64")]
+fn cpuid() -> bool {
+    #[allow(unused_unsafe)]
+    // SAFETY: every x86_64 processor has it.
+    let (most, one) = unsafe { (core::arch::x86_64::__cpuid(0).eax, core::arch::x86_64::__cpuid(1).ecx) };
+    let mut line = *b"native: cpuid returned: highest leaf=0x........ osxsave=. avx=.\n";
+    let mut nibble = 8;
+    let mut bits = [(one >> 27) & 1, (one >> 28) & 1].into_iter();
+    for c in line.iter_mut().filter(|c| **c == b'.') {
+        *c = if nibble > 0 {
+            nibble -= 1;
+            b"0123456789abcdef"[(most >> (nibble * 4)) as usize & 15]
+        } else {
+            b'0' + bits.next().unwrap_or(0) as u8
+        };
+    }
+    sys(SYS_WRITE, [1, line.as_ptr() as u64, line.len() as u64]) == line.len() as i64 && most >= 1
+}
+
 /// Both kinds of thread begin at a multiple of 16, a started one exactly where it was told. Says what was seen.
 fn entered() -> bool {
     let h = start(0, ids);
@@ -361,6 +381,8 @@ fn entered() -> bool {
     put(&mut line, 33, 1, seen % 16);
     put(&mut line, 34, 16, asked);
     let said = sys(SYS_WRITE, [1, line.as_ptr() as u64, line.len() as u64]) == line.len() as i64;
+    #[cfg(target_arch = "x86_64")]
+    let said = said && cpuid();
     n == 50 && said && joined && first != 0 && first % 16 == 0 && seen % 16 == 0 && seen == asked
 }
 
