@@ -45,10 +45,10 @@ rm -rf "${t:?}/$src"
 cp -r "$out/library" "$t/$src"
 
 # 3. Only in the toolchain's copy: std's outside crates come from library/vendor, where rust-src carries them. Cargo
-#    would otherwise look in the user's registry and then on the network. The ones left out are not in this target's
-#    graph (cargo warns about a patch nothing uses, and so it does about the five of std's feature `backtrace` when a
-#    program is built without that).
-unused=" cc find-msvc-tools rand rand_core rand_xorshift shlex "
+#    would otherwise look in the user's registry and then on the network. The ones left out are used by std's own tests
+#    and by nothing that is built here. Of the others cargo warns about each that a build does not use: three are for
+#    std's feature `profiler`, five for its feature `backtrace`.
+unused=" rand rand_core rand_xorshift "
 lib="$t/$src"
 names=" "
 : > "$out/vendor.toml"
