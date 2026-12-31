@@ -4,8 +4,8 @@ Tree read: e565e58a3 (the bench seat's `exec-selfhost`). Nothing in the tree was
 
 **RUN** = made to happen in a host test: 22 probes in `adv_probe.rs.txt` (its `Cargo.toml` beside it), output in
 `adv_probe_run.txt`. The probes link the real `unafs` crate, built without its `std` feature, with a clock the probe sets. The
-repository's own workspace was not resolved; a one-crate scratch workspace with the tree's lock was, offline. A probe named `held_`
-in its title shows a property; every other passing probe shows a fault.
+repository's own workspace was not resolved; a one-crate scratch workspace with the tree's lock was, offline. The probes
+a07, c01, c02 and d01 show that something holds, and a12 what a copy tool does; every other passing probe shows a fault.
 **READ** = by reading alone. All kernel files are READ: no kernel code was run here.
 
 Short names: `fs.rs`, `inode.rs`, `root.rs`, `fsck.rs` are in `unaos/libs/fs/unafs/src/`; `kernel/` is `unaos/crates/kernel/src/`.
@@ -107,7 +107,7 @@ roots in `look` without the mark.
 `LAST_SECS` is only ever raised (`fetch_max`, line 40).
 Order of events: the clock is a day or more ahead; files are written; a time server or a person corrects it. The volume follows the clock
 down, as R7a rule 3 says. `LAST_SECS` stays at the wrong date until the machine restarts. The next stamp taken while the lock is held
-gets that date, which is "past the mark", so it is given and becomes the mark. The stamp after it goes back down, with two warnings more.
+gets that date, which is "past the mark", so it is given and becomes the mark. The stamp after it goes back down, with one warning more.
 * Probe a08: the source is dated T, the output written in the busy moment is dated three years ahead, and later edits are at T+5.
 
 Cost: that one file keeps the wrong date. If it is an output, no later edit is ever seen as newer until the file is written again. How often
