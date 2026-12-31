@@ -97,7 +97,8 @@ The road, from the bench planner's reading of the source
 | e | one small LLVM tool native (llvm-nm) | medium | PLANNED |
 | f | lld native | medium | PLANNED |
 | g | rustc without procedural macros; compiles our programs that use none | large | PLANNED |
-| g2 | procedural macros: a small loader is enough, and it is the Rust project's own design (a proc macro always carries its own std, exports one symbol, needs nothing back from rustc: DESIGN.md, exec-rmbp-dynload 73cc48a543). No full dynamic linker. One shared core for this loader and the kernel's (`libs/sys/dynobj_core`); THEN the kernel compiled and booted | medium | design ON REMOTE; core, glue and the loading crate's UnaOS part WRITING (cloud) |
+| g2 | procedural macros: a small loader is enough, and it is the Rust project's own design (a proc macro always carries its own std, exports one symbol, needs nothing back from rustc: DESIGN.md, exec-rmbp-dynload 73cc48a543). No full dynamic linker. One shared core for this loader and the kernel's (`libs/sys/dynobj_core`); THEN the kernel compiled and booted | medium | WRITTEN, ON REMOTE exec-rmbp-dynload 933a63e993: core, loader, the loading crate's UnaOS part (28 lines of theirs). On the cloud builder's stand-in kernel (NOT UnaOS) a macro built for UnaOS loads and expands, 21 of 21 checks; rustc itself has not loaded one. NOT WRITTEN: unwinding (a macro that panics ends the compiler), cleanup of a loaded object's thread data, aarch64 |
+| u | unwinding for the target (panic=unwind in std for UnaOS; rustc relies on catching panics) | medium | WRITING (cloud) |
 | h | cargo | large | PLANNED |
 
 Gap, bench planner's count: 9 functions LLVM always calls are missing or off
