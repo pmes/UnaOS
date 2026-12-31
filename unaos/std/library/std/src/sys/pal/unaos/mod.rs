@@ -11,6 +11,8 @@ use crate::{io, ptr};
 #[cfg(not(test))]
 mod eh_frame;
 pub mod handle;
+#[cfg(not(test))]
+pub mod objects;
 pub mod path;
 pub mod tls;
 

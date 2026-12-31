@@ -90,10 +90,19 @@ pub fn poll(items: &mut [PollItem], timeout: u64) -> i64 {
 }
 
 /// How many characters the console has in a line, and in the upper half how many lines; 0 is not
-/// known. `ENOTTY` if `handle` is not the console.
+/// known. `ENOTTY` if `handle` is not the console, or is one whose output goes to a program that has
+/// not said how large it is: `stat` says that that is a pipe.
 pub fn console_size(handle: u64) -> i64 {
     // SAFETY: no pointers.
     unsafe { call::<SYS_CONSOLE_SIZE, 1>([handle]) }
+}
+
+/// Say that this program shows what its children write, and how large it is, as `console_size`
+/// answers it to them. `pid` is a running child, or 0 for all that are started from now on. Size 0
+/// with `pid` 0 takes it back. A program cannot say it for itself.
+pub fn console_set_size(pid: u64, size: u64) -> i64 {
+    // SAFETY: no pointers.
+    unsafe { call::<SYS_CONSOLE_SET_SIZE, 2>([pid, size]) }
 }
 
 /// What the program was started with (`START_`). The whole length, of which `out` gets what it

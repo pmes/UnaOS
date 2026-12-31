@@ -111,6 +111,7 @@ pub const SYS_PIPE: u64 = 84;
 pub const SYS_STOP_HANDLE: u64 = 85;
 pub const SYS_STOP: u64 = 86;
 pub const SYS_CONSOLE_SIZE: u64 = 88;
+pub const SYS_CONSOLE_SET_SIZE: u64 = 146;
 pub const SYS_POLL: u64 = 89;
 pub const SYS_START_INFO: u64 = 117;
 
@@ -555,6 +556,7 @@ pub const CALLS: &[(u64, &str, &[&str])] = &[
     (SYS_STOP, "SYS_STOP", &["pid"]),
     (SYS_FILE_RENAME_NEW, "SYS_FILE_RENAME_NEW", &["old", "old_len", "new", "new_len"]),
     (SYS_CONSOLE_SIZE, "SYS_CONSOLE_SIZE", &["handle"]),
+    (SYS_CONSOLE_SET_SIZE, "SYS_CONSOLE_SET_SIZE", &["pid", "size"]),
     (SYS_POLL, "SYS_POLL", &["items", "count", "ns"]),
     (SYS_THREAD_PTR, "SYS_THREAD_PTR", &["op", "value"]),
     (SYS_THREAD_START, "SYS_THREAD_START", &["desc", "len"]),

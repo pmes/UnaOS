@@ -1,63 +1,69 @@
-// The kernel puts a program in memory as one object, with nothing shared, and
-// tells it the path of its file. An object that the program loads by itself
-// later is not in the kernel's knowledge, and has its own copy of this code,
-// which looks only at that object: so the list has one entry at most, the
-// object that this code is in, which it finds through the ELF header that the
-// linker names `__ehdr_start`.
+// Which objects there are is known to std, whose unwinder needs it too.
+//
+// Names are taken from a file only if it is the one that the code came from,
+// which its GNU build ID says. The linker puts that where it is loaded, too. An
+// object without one is left out, so its frames have addresses and no names.
 
-use alloc::vec;
+use alloc::borrow::ToOwned;
 use alloc::vec::Vec;
-use core::{mem, slice};
+use core::ops::ControlFlow;
 
 use object::NativeEndian;
-use object::elf::{FileHeader64, PT_LOAD, ProgramHeader64};
+use object::elf::{ELF_NOTE_GNU, FileHeader64, NT_GNU_BUILD_ID};
+use object::read::elf::{FileHeader, ProgramHeader};
 
 use super::mystd::env;
-use super::mystd::fs::File;
-use super::mystd::io::Read;
-use super::{Library, LibrarySegment};
-
-const HEADER: usize = mem::size_of::<FileHeader64<NativeEndian>>();
+use super::mystd::ffi::OsStr;
+use super::mystd::os::unaos::ffi::OsStrExt;
+use super::mystd::sys::objects;
+use super::{Library, LibrarySegment, Mapping};
 
 pub(super) fn native_libraries() -> Vec<Library> {
-    this_object().map_or_else(Vec::new, |library| vec![library])
+    let mut libs = Vec::new();
+    objects::each::<()>(|object| {
+        libs.extend(library(object));
+        ControlFlow::Continue(())
+    });
+    libs
 }
 
-fn this_object() -> Option<Library> {
-    unsafe extern "C" {
-        static __ehdr_start: FileHeader64<NativeEndian>;
-    }
-    let start = &raw const __ehdr_start;
-
-    // The program's file is only of use if it is what this code came from. It
-    // is not in a loaded object, or if there is another file by that name now.
-    let name = env::current_exe().ok()?;
-    let mut in_file = [0; HEADER];
-    File::open(&name).ok()?.read_exact(&mut in_file).ok()?;
-    // SAFETY: the ELF header is mapped readable for as long as this code is.
-    if in_file != unsafe { *start.cast::<[u8; HEADER]>() } {
-        return None;
-    }
-
-    // SAFETY: the program headers are mapped with the ELF header.
-    let headers = unsafe {
-        let header = &*start;
-        let first = start.byte_add(header.e_phoff.get(NativeEndian) as usize);
-        slice::from_raw_parts(
-            first.cast::<ProgramHeader64<NativeEndian>>(),
-            header.e_phnum.get(NativeEndian).into(),
-        )
-    };
-    let loads = || headers.iter().filter(|h| h.p_type.get(NativeEndian) == PT_LOAD);
-    let stated = loads().find(|h| h.p_offset.get(NativeEndian) == 0)?.p_vaddr.get(NativeEndian);
+fn library(object: objects::Object) -> Option<Library> {
     Some(Library {
-        name: name.into_os_string(),
-        segments: loads()
-            .map(|h| LibrarySegment {
-                stated_virtual_memory_address: h.p_vaddr.get(NativeEndian) as usize,
-                len: h.p_memsz.get(NativeEndian) as usize,
+        name: match object.name {
+            Some(name) => OsStr::from_bytes(name.to_bytes()).to_owned(),
+            None => env::current_exe().ok()?.into_os_string(),
+        },
+        build_id: build_id(object.start()?)?,
+        segments: object
+            .segments()
+            .map(|segment| LibrarySegment {
+                stated_virtual_memory_address: segment.p_vaddr as usize,
+                len: segment.p_memsz as usize,
             })
             .collect(),
-        bias: start.addr().wrapping_sub(stated as usize),
+        bias: object.bias,
     })
+}
+
+/// Asks the file that was mapped, and not the path again, which can name
+/// another one from one moment to the next.
+pub(super) fn create_mapping(lib: &Library) -> Option<Mapping> {
+    let mapping = Mapping::new(lib.name.as_ref())?;
+    (build_id(&mapping._map) == Some(lib.build_id)).then_some(mapping)
+}
+
+/// The build ID in a file, or in as much of its beginning as there is.
+fn build_id(data: &[u8]) -> Option<&[u8]> {
+    let file = FileHeader64::<NativeEndian>::parse(data).ok()?;
+    for header in file.program_headers(NativeEndian, data).ok()? {
+        let Ok(Some(mut notes)) = header.notes(NativeEndian, data) else {
+            continue;
+        };
+        while let Ok(Some(note)) = notes.next() {
+            if note.name() == ELF_NOTE_GNU && note.n_type(NativeEndian) == NT_GNU_BUILD_ID {
+                return Some(note.desc());
+            }
+        }
+    }
+    None
 }

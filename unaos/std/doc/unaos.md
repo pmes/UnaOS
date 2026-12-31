@@ -74,7 +74,7 @@ What `std` does on a kernel that has all of its calls:
 | `net::hostname` | Supported |
 | `is_aarch64_feature_detected!` | What the kernel says. On one that does not, only what every program of the target may use |
 | Unwinding | Supported, by the `unwinding` crate. It finds the tables of the program or shared object it is linked into, and of no other |
-| Backtraces | Supported, with names and lines from the program's own file, if it was not stripped. That needs the kernel to open and map files; without, `RUST_BACKTRACE=full` shows addresses and `RUST_BACKTRACE=1`, which leaves out what has no name, no frames. A loaded object has no names either |
+| Backtraces | Supported, with names and lines from the program's own file and those of the objects it loaded, if they are not stripped and have the build ID of the code that runs (the linker's `--build-id`). A loader makes its objects known by the C function `dl_iterate_phdr`. Where there are no names, `RUST_BACKTRACE=full` shows addresses and `RUST_BACKTRACE=1` leaves the frames out |
 
 ## Building the target
 

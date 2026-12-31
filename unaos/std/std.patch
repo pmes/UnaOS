@@ -78,6 +78,21 @@ Against: rustc 1.101.0-nightly (76456a688 2026-10-25)
 +        use libs_unaos::native_libraries;
      } else {
          // Everything else should doesn't know how to load native libraries.
+@@ -297,4 +303,7 @@
+     /// mmapped, not the whole `libfoo.a`.
+     member_name: OsString,
++    #[cfg(target_os = "unaos")]
++    /// What the file at `name` must have, or it is another one by now.
++    build_id: &'static [u8],
+     /// Segments of this library loaded into memory, and where they're loaded.
+     segments: Vec<LibrarySegment>,
+@@ -322,4 +331,6 @@
+         } else if #[cfg(target_os = "android")] {
+             Mapping::new_android(lib.name.as_ref(), lib.zip_offset)
++        } else if #[cfg(target_os = "unaos")] {
++            libs_unaos::create_mapping(lib)
+         } else {
+             Mapping::new(lib.name.as_ref())
 --- a/backtrace/src/symbolize/mod.rs
 +++ b/backtrace/src/symbolize/mod.rs
 @@ -439,5 +439,5 @@

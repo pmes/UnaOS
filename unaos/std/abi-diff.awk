@@ -18,7 +18,7 @@
 #
 #   DIFFERENT      the two disagree                                                   exit 1
 #   KERNEL ABSENT  the copy has it and una-abi does not yet: nothing was compared     exit 3, if nothing is different
-#   COPY ABSENT    a call from 82 to 145 that una-abi has and the copy does not (only said), or a field of a struct
+#   COPY ABSENT    a call from 82 to 146 that una-abi has and the copy does not (only said), or a field of a struct
 #                  that the copy does have (exit 1)
 BEGIN {
     # The call that takes each struct.
@@ -101,7 +101,7 @@ END {
             different++
         }
     }
-    for (n = 82; n <= 145; n++) if ((n in number) && !(n in mine)) print "COPY ABSENT    " number[n] " " n
+    for (n = 82; n <= 146; n++) if ((n in number) && !(n in mine)) print "COPY ABSENT    " number[n] " " n
     printf "abi-check: %d the same, %d different, %d the kernel does not have yet%s\n", same, different, absent, \
         nameless ? "; " nameless " calls without argument names on one side" : ""
     exit different ? 1 : absent ? 3 : 0
