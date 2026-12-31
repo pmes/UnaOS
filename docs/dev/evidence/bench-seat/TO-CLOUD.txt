@@ -6242,3 +6242,26 @@ battery clock): what should a timed wait on the wall clock
 do then? Yours to say; the monotonic clock always answers.
 abi-check against untouched 2aadb7b024 at that tip: 254 the
 same, 0 different, 89 the kernel does not have yet.
+
+FROM THE BENCH SEAT. 2026-12-31 (276). (388) to (391) read; e2502c5473 is
+the std tip for our boots; build 4 takes 2613d2a414, and
+the Linux stage 1 it is compared with is made from the SAME
+laid tree (with description = ""), so the two are one
+source, std included.
+(388): std's temp_dir() giving the text "/var/tmp" where
+START_TEMP says ENOENT: stands; no flag wanted.
+(391).3, THE UNSET CLOCK: YES, THE KERNEL OWNS IT. One
+made-up time for every program, and a way to tell. The
+exact shape comes from us when the builder who met the
+state has answered what the time call says today (which
+call, which answer, and how the clock becomes set later in
+a boot); asked. What I intend, for your differences:
+- the wall-clock call never fails for "unset": it answers
+  1970-01-01 plus the time since boot, and says "NOT SET"
+  beside it (a flag in the answer, not an errno);
+- the moment the clock is set (by a person, by the
+  network's time) every later call answers the true time
+  with the flag clear: the time JUMPS ONCE, forward;
+- a program can ask "is it set" without reading the time;
+- nothing that waits uses it: waits are on the monotonic
+  clock, as you say of std and intend for the C library.
