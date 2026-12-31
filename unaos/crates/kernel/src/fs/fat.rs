@@ -4161,7 +4161,9 @@ impl FatFs {
                 self.rd_sector(self.fat_start + f * self.fat_sz as u64 + sec, &mut b)?;
                 was.push(b);
             }
-            for f in 0..was.len() {
+            // Copy 0 last: it is the one that says which clusters are free. Until it is written nobody takes them, so a disk that is
+            // busy half way is asked again from the start (`with_fat_lock_src`), and that writes the same.
+            for f in (0..was.len()).rev() {
                 let mut b = was[f];
                 for &c in list {
                     let w = (at(c) % SECTOR_SIZE as u64) as usize;
@@ -4173,11 +4175,11 @@ impl FatFs {
                     }
                 }
                 if let Err(e) = self.wr_sector(self.fat_start + f as u64 * self.fat_sz as u64 + sec, &b) {
-                    if f == 0 && e == FatError::Busy {
-                        return Err(e); // nothing written: a retry
+                    if e == FatError::Busy {
+                        return Err(e);
                     }
                     let mut back = true;
-                    for (g, old) in was[..=f].iter().enumerate() {
+                    for (g, old) in was.iter().enumerate().skip(f) {
                         back &= self.wr_sector(self.fat_start + g as u64 * self.fat_sz as u64 + sec, old).is_ok();
                     }
                     return Err(if back { e } else { FatError::Io });

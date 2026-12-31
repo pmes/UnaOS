@@ -52,6 +52,16 @@ pub struct Caller {
     pub ending: fn() -> bool,
 }
 
+impl Caller {
+    /// Nothing to copy asks nothing of the address: an empty slice of Rust has one that points nowhere.
+    fn take_in(&self, b: &mut [u8], va: u64) -> Result<(), i64> {
+        if b.is_empty() { Ok(()) } else { (self.copy_in)(b, va) }
+    }
+    fn give_out(&self, va: u64, b: &[u8]) -> Result<(), i64> {
+        if b.is_empty() { Ok(()) } else { (self.copy_out)(va, b) }
+    }
+}
+
 /// What a handle names.
 ///
 /// A `read` or `write` may be ended for good at any sleep or yield, and nothing on its stack is dropped then: it holds no
@@ -437,7 +447,7 @@ fn path_arg(c: &Caller, ptr: u64, len: u64) -> Result<String, i64> {
         return Err(ENOENT);
     }
     let mut b = crate::usermem::try_zeroed(n).ok_or(ENOMEM)?;
-    (c.copy_in)(&mut b, ptr)?;
+    c.take_in(&mut b, ptr)?;
     let p = nativefile::full_path(|| crate::startinfo::folder(c.row, &(c.who)()), core::str::from_utf8(&b).map_err(|_| EINVAL)?)?;
     match (c.held)(&p) {
         Some(e) => Err(e),
@@ -447,7 +457,7 @@ fn path_arg(c: &Caller, ptr: u64, len: u64) -> Result<String, i64> {
 
 /// As much of `b` as the program has room for; the answer is its whole length.
 fn text_out(c: &Caller, va: u64, len: u64, b: &[u8]) -> Result<i64, i64> {
-    (c.copy_out)(va, &b[..b.len().min(usize::try_from(len).unwrap_or(usize::MAX))]).map(|()| b.len() as i64)
+    c.give_out(va, &b[..b.len().min(usize::try_from(len).unwrap_or(usize::MAX))]).map(|()| b.len() as i64)
 }
 
 fn stat_out(c: &Caller, va: u64, len: u64, s: FileStat) -> Result<i64, i64> {
@@ -464,7 +474,7 @@ fn stat_out(c: &Caller, va: u64, len: u64, s: FileStat) -> Result<i64, i64> {
     for (i, v) in [s.modified_ns, s.created_ns, s.accessed_ns, 0].into_iter().enumerate() {
         b[56 + i * 4..60 + i * 4].copy_from_slice(&v.to_le_bytes());
     }
-    (c.copy_out)(va, &b[..n]).map(|()| 0)
+    c.give_out(va, &b[..n]).map(|()| 0)
 }
 
 /// For the part of a call that works on a disk: a busy device is waited for in it (BLKBUSY, SR10274), and a task that is ended
@@ -500,7 +510,7 @@ fn fulfil(nr: u64, [a0, a1, a2, a3]: [u64; 4], c: &Caller) -> Result<i64, i64> {
         }
         SYS_FILE_READ => {
             let u = using(Vec::new())?;
-            let mut out = |b: &[u8]| (c.copy_out)(a1, b);
+            let mut out = |b: &[u8]| c.give_out(a1, b);
             match u.object().as_file() {
                 Some(f) => {
                     let _disk = disk();
@@ -513,7 +523,7 @@ fn fulfil(nr: u64, [a0, a1, a2, a3]: [u64; 4], c: &Caller) -> Result<i64, i64> {
         }
         SYS_FILE_WRITE => {
             let mut b = crate::usermem::try_zeroed(len(a2)).ok_or(ENOMEM)?;
-            (c.copy_in)(&mut b, a1)?;
+            c.take_in(&mut b, a1)?;
             let u = using(b)?;
             match u.object().as_file() {
                 Some(f) => {
@@ -548,7 +558,7 @@ fn fulfil(nr: u64, [a0, a1, a2, a3]: [u64; 4], c: &Caller) -> Result<i64, i64> {
             (o, h) => install_at(c.row, h, o),
         }
         .map(|h| h as i64),
-        SYS_FILE_LIST => on_file(ENOTDIR, &|f| f.list(len(a2), &mut |b| (c.copy_out)(a1, b)).map(|n| n as i64)),
+        SYS_FILE_LIST => on_file(ENOTDIR, &|f| f.list(len(a2), &mut |b| c.give_out(a1, b)).map(|n| n as i64)),
         SYS_FOLDER_MAKE => {
             let _disk = disk();
             nativefile::folder_make(&path(a0, a1)?, &who()).map(|()| 0)
@@ -577,7 +587,7 @@ fn fulfil(nr: u64, [a0, a1, a2, a3]: [u64; 4], c: &Caller) -> Result<i64, i64> {
         }
         SYS_START_INFO => {
             let room = usize::try_from(a2).unwrap_or(usize::MAX);
-            crate::startinfo::get(c.row, a0, &who(), room, |at, b| (c.copy_out)(a1.checked_add(at as u64).ok_or(EFAULT)?, b)).map(|n| n as i64)
+            crate::startinfo::get(c.row, a0, &who(), room, |at, b| c.give_out(a1.checked_add(at as u64).ok_or(EFAULT)?, b)).map(|n| n as i64)
         }
         _ => Err(ENOSYS),
     }

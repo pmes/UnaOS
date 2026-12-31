@@ -6212,7 +6212,10 @@ impl FatBackend {
         let held = replace::defer_old(&ns, &mut adm, self.source, slot.0, slot.1, first, false);
         drop(ns);
         if first != 0 && !held {
-            fs.free_chain(first).map_err(fat_err)?;
+            fs.free_chain(first).map_err(|e| {
+                serial_println!("[openobj] fat emptied, but the chain {} was not freed err={:?} (lost clusters)", first, e);
+                fat_err(e)
+            })?;
         }
         Ok(0)
     }

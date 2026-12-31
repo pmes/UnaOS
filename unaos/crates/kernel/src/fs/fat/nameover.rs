@@ -58,8 +58,13 @@ pub(super) fn stays_first(x: &[u8], y: &[u8]) -> Option<bool> {
 impl FatFs {
     fn end(&self, dir: u32, leaf: &str) -> Result<(End, bool), VfsError> {
         let (de, lba, off) = self.locate_in_dir(dir, leaf).map_err(fat_err)?;
-        let (name, first) = replace::slot_read(self, lba, off).map_err(fat_err)?.ok_or(VfsError::NoSuchPath)?;
-        Ok((End { at: SlotAt { lba, off, name }, first, size: de.size }, de.is_dir))
+        let raw = self.entry_raw_at(lba, off).map_err(fat_err)?;
+        if !replace::slot_entry_is(&raw, 0, None, Some(de.first_cluster())) {
+            return Err(VfsError::Backend(BUSY)); // another entry than the one located: asked again
+        }
+        let mut name = [0u8; 11];
+        name.copy_from_slice(&raw[..11]);
+        Ok((End { at: SlotAt { lba, off, name }, first: de.first_cluster(), size: de.size }, de.is_dir))
     }
 
     /// What the name says now: `Some(true)` it has these contents, `Some(false)` it has not, `None` it cannot be read.
