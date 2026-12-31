@@ -609,6 +609,31 @@ tests! {
         assert!(asked(&p));
     }
 
+    /// SR11036: a program that a person has killed, or that ended by itself, and is stuck is no choice that came to nothing. One that was chosen is
+    /// stuck too: another is chosen, not whoever asks, and nobody says that the disk is at fault. After two choices the disk is.
+    f58_a_kill_by_hand_is_no_failed_choice {
+        boot(2048);
+        let s = sh();
+        let killed = run("killed", Some(&s), 100);
+        let (h, h2, h3) = (run("hog", Some(&s), 400), run("hog2", Some(&s), 300), run("hog3", Some(&s), 200));
+        let (a, b) = (run("asker", Some(&s), 0), run("asker2", Some(&s), 0));
+        let asks = |a: &I| as_task(a, || oom::again(&mut fs::diskwait::Wait::alone(), None));
+        killed.end(None);
+        let l1 = killed.lp.lock();
+        NOW.fetch_add(31_000, Relaxed);
+        let l2 = h.lp.lock();
+        assert!(asks(&a) && asked(&h) && !asked(&h2));
+        NOW.fetch_add(31_000, Relaxed);
+        let _ = said();
+        let l3 = h2.lp.lock();
+        let r = asks(&a);
+        println!("   one killed and one chosen are stuck: asker ends={}, the next hog ends={}", asked(&a), asked(&h2));
+        assert!(r && !asked(&a) && asked(&h2), "{}", said());
+        NOW.fetch_add(31_000, Relaxed);
+        assert!(!asks(&b) && asked(&b) && !asked(&h3), "two choices came to nothing");
+        drop((l1, l2, l3));
+    }
+
     /// SR11033: what one run remembers is nothing to the next, whose programs have the same pids. A family of the first run ends in part; within the
     /// minute the second run is full, and the pid that was to go next is a make that did nothing.
     f54_a_run_forgets_the_last_one {

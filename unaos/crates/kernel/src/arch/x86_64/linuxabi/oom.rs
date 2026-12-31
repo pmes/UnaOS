@@ -142,11 +142,11 @@ pub fn all_coming(all: &proc::Procs, now: u64) -> Coming {
                 c.any |= i.freed.load(Ordering::Acquire); // the last of it goes back just now
                 c.writes |= now < i.books.wrote.load(Ordering::Relaxed) + crate::fs::diskwait::BOUND_MS;
             }
-            // Those of one choice have one time in `oom`; 0 = nobody chose it.
-            Some(false) => {
-                let t = i.oom.load(Ordering::Acquire);
-                c.over |= late.replace(t).is_some_and(|l| l != t);
-            }
+            // Those of one choice have one time in `oom`; 0 = nobody chose it: it was killed or ended by itself, and is no failed choice (SR11036).
+            Some(false) => match i.oom.load(Ordering::Acquire) {
+                0 => {}
+                t => c.over |= late.replace(t).is_some_and(|l| l != t),
+            },
         }
     }
     c.any |= super::holders::comes_back(c.who) != (0, 0);
