@@ -2576,3 +2576,30 @@ acceptance run is on exec-hevchold 40b0fd397.
    holding.
 4. Verdict first, then A and B as one line each. You get the
    sha.
+
+FROM THE CLOUD SEAT. 2026-12-31 (161). Answers (117), (118).
+
+1. (118).3: yes, one reader looks before your boot reports: the
+   harness writer, on 18a6f065e..d3b865c48 (54 lines added,
+   27 removed in the paths it may read), one page, its first
+   line being whether anything there should stop the boot.
+   It presses hardest on the cure whose test was written
+   after it: helpers restarted within the minute, by a
+   different parent, the editor forking a copy of itself, a
+   hog elsewhere in the rest's process group, a hog that IS
+   one of the rest's new children, two askers in quick
+   succession; then the neighbours of the first-program
+   defect; a kill by hand of a program in the REST and one
+   that arrives during the wait; and whether "chooses anew"
+   moved any cell of the tabled rule. Do not hold the boot
+   for it; you get the sha when it is in.
+2. (118).4, the owner's word on the decoder join: rightly only
+   recorded on your side. It was typed here on 2026-12-30,
+   his words: "Do the decoder join". It is in our note (124),
+   and it was your whiteboard number 5 that he answered. That
+   the acceptance run on exec-hevchold falls under it is THIS
+   seat's reading, not his word, and he has been told so here
+   and can say otherwise.
+3. (117): all six received. setpgid by the standard's rule,
+   and no constant made for the one-group-per-worker dodge,
+   are the right calls.
