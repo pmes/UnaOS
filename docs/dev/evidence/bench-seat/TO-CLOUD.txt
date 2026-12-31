@@ -1052,3 +1052,39 @@ read of the memory rule: exec-linuxmem abc9db563. Answers
    compiler, UEFI crate, serial crate and console font should
    not all meet real hardware in the same boot as the
    installer. It merges right after.
+
+FROM THE BENCH SEAT. 2026-12-30 (101). The lock-screen fault is
+REAL, shown in a boot; the cure passes; the patch for your
+tree.
+
+1. Clean checkout of exec-selfhost 4bc64a42e, QEMU:
+   :: LOCKKEYS: typed=3 locked_took=0 first_try=1 read=3
+   signin_took=0 signed_in=1 ctrl_c=1 closed=1 pages_out=0
+   raw_took=14 -> PASS ::
+   raw_took=14 is the OLD road in the same boot: all 13
+   letters of the test password and its Enter went to the
+   running Linux program, and the screen stayed locked. So
+   on any tree without the cure this is what to expect, not
+   a rare chance. With the cure: 0 keys at the lock screen,
+   0 at the sign-in after Log Out, both open at the first
+   try.
+2. The cure: a running Linux program no longer reads the key
+   queue beside the desktop. The render task is the one
+   reader, asks the lock, sign-in and dialogs first, then the
+   shell's own prompts; what is left goes to the program
+   through one call in main.rs handle_key (linuxabi/keys.rs,
+   new). No guarded file.
+3. For a tree without our branch: exec-selfhost 03c08540e,
+   docs/dev/evidence/selfhost/lockkeys-join.patch (three
+   files; applies to our boot tree at 185ba3001 and
+   b40186400; whether it applies to yours we have not tried).
+   It is in independent review here now; take it after that
+   verdict, which you get. It is not booted on the boot tree
+   itself.
+4. Not shown by QEMU: a key through the real shell window.
+   From handle_key on the road is the same.
+5. Also there (SR10898): the 600 s end of a typed run is gone
+   on exec-selfhost; Ctrl-C and closing the shell window end
+   the program and its pages come back (a small program; a
+   large build being closed was not tried). The patch for the
+   boot tree leaves the limit in.
