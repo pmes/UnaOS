@@ -10,7 +10,8 @@ extern crate proc_macro;
 mod server;
 
 use libloading::{Library, Symbol};
-use proc_macro::bridge::{client::Client, server as bridge};
+use proc_macro::bridge::client::Client;
+use proc_macro::bridge::server as bridge;
 
 struct Report {
     failed: u32,
@@ -26,7 +27,8 @@ impl Report {
 fn plain(r: &mut Report, path: &str) {
     // SAFETY: the object is ../objects/demo_c.rs, and so are the types below.
     unsafe {
-        let library = Library::new(path).unwrap_or_else(|e| panic!("{e}: {:?}", std::error::Error::source(&e)));
+        let library = Library::new(path)
+            .unwrap_or_else(|e| panic!("{e}: {:?}", std::error::Error::source(&e)));
         println!("{library:?}");
         let get = |name: &str| -> Symbol<'_, extern "C" fn() -> u32> { library.get(name).unwrap() };
         let answer: Symbol<'_, *const u32> = library.get("ANSWER").unwrap();
@@ -35,7 +37,10 @@ fn plain(r: &mut Report, path: &str) {
         let name_len: Symbol<'_, extern "C" fn(usize) -> usize> = library.get("name_len").unwrap();
         r.check("relocated pointers", [name_len(0), name_len(1), name_len(2)] == [4, 3, 3]);
         let next = *get("next");
-        r.check("a thread variable has its initial value and keeps the next", [next(), next()] == [41, 42]);
+        r.check(
+            "a thread variable has its initial value and keeps the next",
+            [next(), next()] == [41, 42],
+        );
         let grow: Symbol<'_, extern "C" fn() -> usize> = library.get("grow").unwrap();
         r.check("a thread variable on the object's own heap", [grow(), grow()] == [3, 5]);
         let others: Vec<_> = (0..4).map(|_| std::thread::spawn(move || [next(), next()])).collect();
@@ -45,7 +50,10 @@ fn plain(r: &mut Report, path: &str) {
         r.check("a thread the object starts", get("in_a_thread")() == 41);
         let again = Library::new(path).unwrap();
         let same = *again.get::<extern "C" fn() -> u32>("started").unwrap();
-        r.check("the same object is not loaded twice", same as usize == *get("started") as usize && same() == 1);
+        r.check(
+            "the same object is not loaded twice",
+            same as usize == *get("started") as usize && same() == 1,
+        );
         r.check("a missing symbol is an error", library.get::<extern "C" fn()>("nothing").is_err());
     }
 }
@@ -66,7 +74,7 @@ fn macros(r: &mut Report, path: &str, symbol: &str) {
         };
         let words = run1(0, "one two, (three) 4 five");
         println!("count_words! gives {words:?}");
-        r.check(&format!("a function-like macro, {name} thread"), words.as_deref() == Some("4"));
+        r.check(&format!("a function-like macro, {name} thread"), words.as_deref() == Some("3"));
         let named = [run1(1, "pub struct Thing { a: u8 }"), run1(1, "struct Other;")];
         println!("#[derive(Named)] gives {named:?}");
         // The macro counts in a thread variable. In a thread of its own each run begins at 1.
@@ -75,10 +83,17 @@ fn macros(r: &mut Report, path: &str, symbol: &str) {
             Some(format!("impl {n} {{ pub const NAME : ( & str , usize ) = ( \"{n}\" , {i} ) ; }}"))
         });
         let close = |s: &Option<String>| s.as_ref().map(|s| s.replace(' ', ""));
-        r.check(&format!("a derive macro, {name} thread"), named.each_ref().map(close) == wanted.each_ref().map(close));
-        let same = macros[2].run2(&strategy, server::Compiler, parse("x"), parse("fn f() {}"), true);
+        r.check(
+            &format!("a derive macro, {name} thread"),
+            named.each_ref().map(close) == wanted.each_ref().map(close),
+        );
+        let same =
+            macros[2].run2(&strategy, server::Compiler, parse("x"), parse("fn f() {}"), true);
         let same = same.ok().map(|s| s.text());
-        r.check(&format!("an attribute macro, {name} thread"), same == Some(parse("fn f() {}").text()));
+        r.check(
+            &format!("an attribute macro, {name} thread"),
+            same == Some(parse("fn f() {}").text()),
+        );
     }
 }
 

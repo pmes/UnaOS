@@ -1,8 +1,9 @@
 //! The compiler's side of the `proc_macro` bridge, as small as it can be: token streams are lists,
 //! and every span is the same.
-use proc_macro::bridge::*;
-use proc_macro::Delimiter;
 use std::ops::{Bound, Range};
+
+use proc_macro::Delimiter;
+use proc_macro::bridge::*;
 
 type Tree = TokenTree<Stream, u32, String>;
 
@@ -85,7 +86,9 @@ fn read(text: &[u8], at: &mut usize, end: Option<u8>) -> Result<Stream, String> 
                 TokenTree::Ident(Ident { sym: part(start, *at), kind: IdentKind::Normal, span })
             }
             _ => {
-                let joint = text.get(*at).is_some_and(|c| c.is_ascii_punctuation() && !b"([{\"".contains(c));
+                let joint = text
+                    .get(*at)
+                    .is_some_and(|c| c.is_ascii_punctuation() && !b"([{\"".contains(c));
                 TokenTree::Punct(Punct { ch: c, joint, span })
             }
         });

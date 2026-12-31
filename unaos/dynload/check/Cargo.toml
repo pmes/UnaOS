@@ -1,5 +1,6 @@
 # A UnaOS program that loads objects as rustc does, through libloading. See the head of src/main.rs. Its own workspace
-# root, like every user-*. `libloading` is the tree that ../lay.sh lays: build.sh names it.
+# root, like every user-*. Give cargo the tree that ../lay.sh laid:
+#   --config "patch.crates-io.libloading.path='<out-dir>'"
 [workspace]
 
 [package]

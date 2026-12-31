@@ -29,7 +29,7 @@ use core::sync::atomic::{AtomicBool, Ordering};
 use core::{fmt, ptr};
 
 use dynobj_core::{Dynamic, FileHeader, Headers, Machine, Memory, Name, Outside};
-use unaos_abi::{self as abi, KIND_FILE, OPEN_READ, PAGE, UserStat};
+use unaos_abi::{self as abi, FILE_KIND_FILE, FILE_O_READ, FileStat, PAGE};
 
 use crate::memory::Place;
 use crate::tls::Module;
@@ -91,8 +91,14 @@ struct Object {
     dynamic: Dynamic,
 }
 
-/// Its number, its length and when it was changed.
-type FileId = (u64, u64, u64);
+/// What tells one file from another, and from itself before a change.
+#[derive(Clone, Copy, Default, PartialEq)]
+struct FileId {
+    volume: u64,
+    id: u64,
+    size: u64,
+    modified: (u64, u32),
+}
 
 /// All that is loaded. Whoever adds to it has the lock from before the file is read until the
 /// object is ready.
@@ -225,15 +231,20 @@ struct File {
 
 impl File {
     fn open(path: &str) -> Result<File, Error> {
-        let handle = cvt("open the file", abi::open(path, OPEN_READ))?;
-        let mut file = File { handle, len: 0, id: (0, 0, 0) };
-        let mut stat = UserStat::default();
+        let handle = cvt("open the file", abi::open(path, FILE_O_READ))?;
+        let mut file = File { handle, len: 0, id: FileId::default() };
+        let mut stat = FileStat::default();
         cvt("ask about the file", abi::stat(handle, &mut stat))?;
-        if stat.kind != KIND_FILE {
+        if stat.kind != FILE_KIND_FILE {
             return Err(Error::Path);
         }
         file.len = stat.size;
-        file.id = (stat.id, stat.size, stat.mtime);
+        file.id = FileId {
+            volume: stat.volume,
+            id: stat.id,
+            size: stat.size,
+            modified: (stat.modified, stat.modified_ns),
+        };
         Ok(file)
     }
 
