@@ -8,7 +8,8 @@ third-party ones, against UnaOS's std at `67f1a0f1a7`. So std itself lacks nothi
 check generates no code and links nothing: BUILT, LINKED and RUN are NOT RUN. The second table is what I read in the
 code about running.
 
-Again, from nothing: `survey/survey.sh <rustc-src> <new dir>`; with `--bare`, without the stand-ins.
+**Since then all eight are written, the whole compiler passes the check with nothing stood in for, and without LLVM it links and runs on
+a test kernel (a Linux program, not UnaOS): section 5.** Sections 1 to 4 are the list as it was found. Again, from nothing: `survey/survey.sh <rustc-src> <new dir>`.
 
 ## 1. Stops the compile
 
@@ -86,6 +87,81 @@ At `67f1a0f1a7`. "Written" means std calls the kernel for it; it is not a claim 
 
 rustc's crates at `76456a688bc0`, checked by the matching installed nightly with `-Zbuild-std`, the target file at
 `67f1a0f1a7`, and the variables bootstrap sets. `RUST_CHECK=1` is bootstrap's own way to check `rustc_llvm` without an LLVM.
-The third-party crates' code is read for the versions that rustc's lock file pins. The stand-ins are in
-`survey/stubs.patch`; they do nothing and are not a start for the real parts. Build scripts and proc macros ran on Linux:
+The third-party crates' code is read for the versions that rustc's lock file pins. The stand-ins of that first run are in
+`survey/stubs.patch` at `e0ce50b417`; they are gone from the tree. Build scripts and proc macros ran on Linux:
 building rustc **on** UnaOS also needs section 1's libloading, and cargo.
+
+## 5. Written since
+
+In `unaos/rustc/`, each in its owner's own structure: new files in `vendor/<crate>/`, the crate's lines in `vendor.patch`, rustc's in
+`rustc.patch`. **Nothing here has run on UnaOS.** What was checked, linked, and run on the test kernel is at the end.
+
+| # | Written | What it does, and what to know |
+| --- | --- | --- |
+| 1 | `memmap2`: `src/unaos.rs` | Files read-only or private through call 98, anonymous memory through 95, `unmap`, `protect`. Shared writable maps and executable maps are refused by name. `flush` has nothing to do, as no map is both writable and shared |
+| 2 | `getrandom`: `src/backends/unaos.rs` | SYS_GETRANDOM, 256 bytes a call |
+| 3 | `dll_path` | the running executable. `$sysroot/bin/rustc` is as deep as `$sysroot/lib/librustc_driver.so`, so the sysroot comes out right |
+| 4 | `libloading` | not ours: `lay.sh` takes the file and the patch from `unaos/dynload` |
+| 5 | C names | `std::ffi` in the three crates, `c_size_t` for `size_t`, and `free` declared where it is called. `libc` is out of their `Cargo.toml` |
+| 6 | `ctrlc`: `src/platform/unaos/mod.rs` | call 85: opens the handle, and its thread waits on it. **THE KERNEL HAS NO CALL 85 YET.** Until it does, `install_ctrlc_handler` gets ENOSYS and stops rustc at its start |
+| 7 | `path_to_c_string` | takes the Windows arm, as UnaOS paths are UTF-8 |
+| 8 | a static `rustc_driver` | below |
+
+`unaos-abi`, `unaos-dl` and `dynobj_core` are laid into `vendor/` as if crates.io had them. **It does not**: before upstream can take any
+of this, those three have to be published. Their names are in tidy's lists and in the lock files of rustc, cargo, rustc-perf and
+the GCC and Cranelift backends.
+
+### The static `rustc_driver`
+
+`rustc-main` gets an optional feature, `driver_dylib`. With it nothing changes: the compiler is in `librustc_driver.so`. Without it
+`rustc-main` uses `rustc_driver_impl` itself, and everything is in the executable. Bootstrap turns the feature on unless the target
+has no dynamic libraries, or links programs statically by default (`--print=supported-crate-types --print=cfg`). No target is named.
+
+| Target | Answer |
+| --- | --- |
+| x86_64-unknown-linux-gnu, x86_64-pc-windows-msvc, aarch64-apple-darwin | dylib, as today |
+| x86_64-unknown-linux-musl with `crt-static = false`, as their own builds set it | dylib, as today |
+| x86_64-unknown-linux-musl otherwise | static. Today that build fails |
+| x86_64-unknown-unaos | static |
+
+Why not `crate-type = ["dylib", "rlib"]`, which std has: tried on three small crates of the same shape, and Linux's `rustc` then takes the
+rlib and becomes static without a word. With `-Cprefer-dynamic` it does not, but that flag is ignored where the C runtime is static, as
+their MSVC builds have it.
+
+No host in their tree is built this way, so there is no precedent. UNPROVEN: the bootstrap step itself (it compiles, tidy passes, the
+question gives the answers above; no `x.py build` was run); tools such as clippy and miri, which link `librustc_driver` and
+would have to link the rlibs that bootstrap now keeps for such a target; LLVM linked statically into it, which is bootstrap's
+default (`llvm.link-shared = false`).
+
+### Checks
+
+| Check | Result |
+| --- | --- |
+| `cargo check` of the whole compiler with LLVM's binding, for UnaOS, on std at `exec-rmbp-native` 1425371933 | PASS, nothing stood in for |
+| the same for Linux with `driver_dylib`, before ctrlc, libloading and the unwinding line were added | PASS |
+| three crates in the compiler's shape, for UnaOS and for Linux | UnaOS: one static program. Linux: needs `libdriver.so`, as before |
+| `cargo build -p rustc-main` for UnaOS, everything but LLVM, unoptimised, with unwinding | links in 6 minutes: one static file, 353 MB, no interpreter, no relocations, `elf-entry-check.sh` PASS |
+| that rustc on UnaOS, or with LLVM | NOT RUN |
+
+### That rustc on the test kernel
+
+The test kernel is the std builder's `tk2.py`, **a Linux program that answers UnaOS's calls**, not in the repo
+(`/root/unaos-bench/scratch/cloud/wave36/native/testkernel/`); calls 85 and 98 are added by `survey/tk2-85-98.diff`, and nothing ever
+asks the program to stop there. The codegen backend is rustc's own `dummy`, which makes no code; the sysroot's std is given by `--extern`.
+
+| Command | Result |
+| --- | --- |
+| `--version --verbose` | the version, `host: x86_64-unknown-unaos`, then "failed to find a `codegen-backends` folder": LLVM is not in it. Exit 1 |
+| `--print sysroot`, `--print target-list` | `/sysroot`, found from its own path; the list has `x86_64-unknown-unaos` |
+| a program with a derive, closures, iterators and `println!`, `--emit=metadata`, against our std | checked in 0.75 s, with the right warning (a field never read). Exit 0 |
+| the same with two type errors | both found, E0277 and E0609, with their help. Exit 1, by unwinding |
+| a generic library to `.rmeta`, then a program that uses it | both pass |
+| with `-C incremental` | the fatal error of 2.6: the folder "does not appear to support locking" |
+
+So threads, unwinding, file maps, random names, renames and the sysroot search work together there. NOT TRIED: a proc macro of the
+user's, a linker, more than one job.
+
+## 6. Still open
+
+Of section 2, nobody has these in hand as far as I know: file locks (incremental builds stop with a fatal error without them, now seen), a
+thread parker for `parking_lot_core` (its locks spin), the arm for a linker command that is too long, and the jobserver.

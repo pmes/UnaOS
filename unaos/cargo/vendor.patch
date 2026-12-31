@@ -158,26 +158,6 @@ Against: 76456a688bc0ed897fa23a677d4ddb5b3fdb575a (1.101.0-nightly (76456a688 20
 +)]
  mod os;
  use crate::os::{file_len, MmapInner};
---- a/vendor/parking_lot_core-0.9.12/Cargo.toml
-+++ b/vendor/parking_lot_core-0.9.12/Cargo.toml
-@@ -66,4 +66,7 @@
- version = "0.5"
- 
-+[target.'cfg(target_os = "unaos")'.dependencies.unaos-abi]
-+version = "0.1"
-+
- [target."cfg(unix)".dependencies.libc]
- version = "0.2.95"
---- a/vendor/parking_lot_core-0.9.12/src/thread_parker/mod.rs
-+++ b/vendor/parking_lot_core-0.9.12/src/thread_parker/mod.rs
-@@ -64,4 +64,7 @@
-         #[path = "redox.rs"]
-         mod imp;
-+    } else if #[cfg(target_os = "unaos")] {
-+        #[path = "unaos.rs"]
-+        mod imp;
-     } else if #[cfg(all(target_env = "sgx", target_vendor = "fortanix"))] {
-         #[path = "sgx.rs"]
 --- a/vendor/same-file-1.0.6/src/lib.rs
 +++ b/vendor/same-file-1.0.6/src/lib.rs
 @@ -76,14 +76,28 @@

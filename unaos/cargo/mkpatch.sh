@@ -20,8 +20,14 @@ fi
 src="$(cd "$1" && pwd)"
 out="$(cd "$2" && pwd)"
 w="$(mktemp -d "$out/../mkpatch.XXXXXX")"
-trap 'rm -f "$w/a" "$w/b" "$w/patch" "$w/cargo" "$w/vendor"; rmdir "$w"' EXIT
-ln -s "$src" "$w/a"
+trap 'rm -rf "$w/a"; rm -f "$w/b" "$w/patch" "$w/cargo" "$w/vendor"; rmdir "$w"' EXIT
+# Ours come on top of unaos/rustc's, which has lines in cargo's Cargo.lock too.
+mkdir -p "$w/a/src/tools"
+cp -r "$src/src/tools/cargo" "$w/a/src/tools/"
+chmod -R u+w "$w/a"
+awk '/^--- /{on = index($2, "a/src/tools/cargo/") == 1} on' "$here/../rustc/rustc.patch" |
+    patch -d "$w/a" -p1 --fuzz=0 --no-backup-if-mismatch --quiet
+ln -s "$src/vendor" "$w/a/vendor"
 ln -s "$out" "$w/b"
 crates=()
 for c in "$here"/vendor/*/; do crates+=("vendor/$(basename "$c")"); done

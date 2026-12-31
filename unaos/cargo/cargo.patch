@@ -14,65 +14,24 @@ Against: 76456a688bc0ed897fa23a677d4ddb5b3fdb575a (1.101.0-nightly (76456a688 20
 + "unaos-abi",
   "walkdir",
   "windows-sys 0.61.2",
-@@ -1168,4 +1170,9 @@
- 
- [[package]]
-+name = "dynobj_core"
-+version = "0.1.0"
-+source = "registry+https://github.com/rust-lang/crates.io-index"
-+
-+[[package]]
- name = "either"
- version = "1.16.0"
-@@ -1449,4 +1456,5 @@
+@@ -1454,4 +1456,5 @@
   "r-efi 6.0.0",
   "rand_core 0.10.1",
 + "unaos-abi",
  ]
  
-@@ -2900,4 +2908,5 @@
+@@ -2905,4 +2908,5 @@
   "getrandom 0.3.4",
   "libc",
 + "unaos-abi",
  ]
  
-@@ -2952,4 +2961,5 @@
- dependencies = [
-  "cfg-if",
-+ "unaos-dl",
-  "windows-link",
- ]
-@@ -3073,4 +3083,5 @@
+@@ -3079,4 +3083,5 @@
  dependencies = [
   "libc",
 + "unaos-abi",
  ]
  
-@@ -3494,4 +3505,5 @@
-  "redox_syscall",
-  "smallvec",
-+ "unaos-abi",
-  "windows-link",
- ]
-@@ -4892,4 +4904,18 @@
- 
- [[package]]
-+name = "unaos-abi"
-+version = "0.1.0"
-+source = "registry+https://github.com/rust-lang/crates.io-index"
-+
-+[[package]]
-+name = "unaos-dl"
-+version = "0.1.0"
-+source = "registry+https://github.com/rust-lang/crates.io-index"
-+dependencies = [
-+ "dynobj_core",
-+ "unaos-abi",
-+]
-+
-+[[package]]
- name = "unarray"
- version = "0.1.4"
 --- a/src/tools/cargo/Cargo.toml
 +++ b/src/tools/cargo/Cargo.toml
 @@ -119,4 +119,5 @@

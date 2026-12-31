@@ -1,9 +1,8 @@
-What in this folder is for the Rust project's tree is licensed as that tree is, MIT OR Apache-2.0, at your option
-(LICENSE-MIT, LICENSE-APACHE, both copied from the Rust project):
+What in this folder is for the Rust project's tree is licensed as the code that it goes into:
 
-  compiler/, src/          UnaOS's files of rustc: the target and its platform-support page
-  rustc.patch              the lines of the Rust project's own files that name UnaOS
+  src/, cargo.patch        cargo: MIT OR Apache-2.0, at your option (LICENSE-MIT, LICENSE-APACHE)
+  vendor/, vendor.patch    each crate's own licence, as its Cargo.toml and its licence files say
 
-As in the Rust tree, those files carry no header of their own; this file says it.
+As in those trees, the files carry no header of their own beyond what the crate's other files have; this file says it.
 
 The rest is part of UnaOS and GPL-3.0-or-later, as its headers say: lay.sh, mkpatch.sh.

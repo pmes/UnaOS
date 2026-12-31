@@ -3,7 +3,8 @@
 # Copyright (C) 2026 The Architect & Una
 #
 # The Rust project's source tree with UnaOS in it, as unaos/rustc/lay.sh lays it, and UnaOS's part of cargo on top: of
-# cargo itself (src/tools/cargo) and of the crates from crates.io that only cargo uses, or that nobody else has done yet.
+# cargo itself (src/tools/cargo) and of the crates from crates.io that only cargo uses.
+# Those that rustc uses too are unaos/rustc's, for the versions that both have.
 # Fetches nothing and does not write to the source it is given.
 #
 #   unaos/cargo/lay.sh <rustc-src> <out-dir>     # out-dir must not exist, and must not be inside the repo

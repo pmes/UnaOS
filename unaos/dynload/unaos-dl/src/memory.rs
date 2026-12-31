@@ -59,6 +59,9 @@ impl Place {
     }
 
     /// Reads one segment in. If it is not for writing, it is final after this.
+    ///
+    /// On aarch64 the instruction cache does not see what was written, and a program may not clean the
+    /// caches on UnaOS: the call that makes pages executable does it.
     pub fn fill(&mut self, load: Load, file: &File) -> Result<(), Error> {
         self.protect(&load.pages, PROT_READ | PROT_WRITE)?;
         // SAFETY: the plan has checked that the bytes are inside the segment, and it is ours.

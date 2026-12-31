@@ -1,0 +1,21 @@
+--- a/tk2.py
++++ b/tk2.py
+@@ -191,6 +191,18 @@
+         if cwd and not os.path.isdir(root+cwd): return -2
+         return spawn(f,arr(q[2],q[3]),arr(q[4],q[5]),cwd,hs,p.id)
+     if n==84: k=[bytearray(),0,0]; r,w=End(k,0),End(k,1); wr(p,a,struct.pack('<QQ',p.put(r),p.put(w))); return 0
++    if n==85: k=[bytearray(),0,1]; return p.put(End(k,0))
++    if n==98:
++        o=p.h.get(a)
++        if not isinstance(o,File) or o.kind: return -9
++        size=os.fstat(o.fd).st_size
++        if b&4095 or c==0 or b>=size: return -22
++        v=s64(host(t,9,0,c,3,0x22,M,0)); at=0
++        while at<c:
++            x=os.pread(o.fd,min(c-at,1<<26),b+at)
++            if not x: break
++            wr(p,v+at,x); at+=len(x)
++        host(t,10,v,c,d); return v
+     if n==89:
+         end=None if c==M else time.monotonic()+c/1e9
+         def q():
