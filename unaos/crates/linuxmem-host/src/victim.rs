@@ -178,14 +178,15 @@ fn pick(w: &World, how: How, groups: bool, kept: &mut Kept) -> Vec<usize> {
     // One copy that holds twice what any other does.
     let odd = |h: u32| { let c = copies(h); c.first().filter(|x| (x.0 >= F || h == first) && c.get(1).is_none_or(|y| x.0 >= 2 * y.0)).map(|x| vec![x.1]) };
     // What hangs under `top` and holds as much: is it of several groups? Then the largest.
-    let group = |top: u32| {
+    let groups_of = |top: u32| {
         let mut of: Vec<(u32, Vec<usize>)> = vec![];
         for c in kids(top) {
             let g = w.ps.iter().find(|i| i.pid == c).unwrap_or(&w.ps[members(c)[0]]).pgid.load(SeqCst);
             match of.iter_mut().find(|x| x.0 == g) { Some(x) => x.1.extend(branch(c)), None => of.push((g, branch(c))) }
         }
-        (groups && of.len() > 1 && w.back(&hang(top)) >= own(top)).then(|| of.into_iter().max_by_key(|x| (w.back(&x.1), x.0)).unwrap().1)
+        (groups && of.len() > 1 && w.back(&hang(top)) >= own(top)).then_some(of)
     };
+    let group = |top: u32| groups_of(top).map(|of| of.into_iter().max_by_key(|x| (w.back(&x.1), x.0)).unwrap().1);
     let mut top = first;
     while let Some((a, c)) = big(top) {
         if top == first {
@@ -198,8 +199,9 @@ fn pick(w: &World, how: How, groups: bool, kept: &mut Kept) -> Vec<usize> {
     }
     if let Some(k) = odd(top) { return k }
     if how == How::Steps {
-        let (all, mut v) = (branch(top), top);
+        let (mut all, mut v) = (branch(top), top);
         while let Some((_, c)) = big(v).filter(|x| x.0 >= F) {
+            if let Some(of) = groups_of(v) { all = of.into_iter().map(|x| x.1).find(|g| branch(c).iter().all(|k| g.contains(k))).unwrap() }
             v = c;
             if let Some(k) = odd(v) { kept.rest = all.iter().filter(|x| !k.contains(x)).map(|x| w.ps[*x].pid).collect(); return k }
         }
@@ -696,6 +698,23 @@ tests! {
                 assert!(e.is_live());
             }
             others(); others();
+        }
+    }
+
+    /// SR11039: a notebook server, the first program, of 140 with notebooks of 139, 60 and 40, each in a group of its own. The first ends, and the
+    /// server and the others are not next for what comes later. In one group they are.
+    f61_nobody_is_next_across_groups {
+        boot(1024);
+        for own in [true, false] {
+            clean();
+            let n = run("notebook", None, 140);
+            let v: Vec<I> = [139, 60, 40].iter().map(|m| run("kernel", Some(&n), *m)).collect();
+            if !own { v.iter().for_each(|i| i.pgid.store(n.pid, SeqCst)) }
+            let all = proc::snapshot();
+            let (part, rest) = l::choice::pick(&all, 0b1111, 0);
+            println!("   a group each={own}: ends {part:#b}, next {rest:#b}");
+            assert_eq!((part, rest), (0b10, if own { 0 } else { 0b1101 }));
+            drop((n, v, all));
         }
     }
 

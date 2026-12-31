@@ -17,8 +17,9 @@ no boot has run it. What each candidate did in each case is kept apart, in `runs
    everyone whom the new choice names is of the rest, or was forked by one of it since; then the whole rest goes. When the new choice names anybody else,
    that one goes by the ordinary rule, and the old rest is forgotten (SR11034). The rest does not go when the first part gave nothing for a fault of
    its own, and one run remembers nothing of another (SR11033). The tables below stop after the first part: none of them has tried this step.
-5. **Process groups:** what hangs under one program and holds as much as it is no swarm when it is of several process groups. The largest
-   group ends alone, and nobody is next. A program sets its own group and that of its children until they call `execve`, no others' (SR11037).
+5. **Process groups:** what hangs under one program and holds as much as it is no swarm when it is of several process groups. When no
+   single branch there gives F, the largest group ends alone and nobody is next. When one does, it is chosen as in 4, and only what is of its own
+   group can be next (SR11039). A program sets its own group and that of its children until they call `execve`, no others' (SR11037).
    Today a shell gives its jobs no groups, because the terminal does not answer its question (`JOBCONTROL-NEED.md`): until it does, the column of the
    table that counts for typed jobs is "(g2)" without groups.
 6. **The first program:** its end is the end of the run. While it holds less than F, the largest of its branches and of its own copies goes,
