@@ -916,3 +916,23 @@ fn e16_a_volume_written_with_fine_times_is_clean() {
     let rep = fs.fsck(false).unwrap();
     assert!(rep.is_clean() && rep.stray_inodes.is_empty() && rep.stray_snapshots.is_empty(), "{rep:?}");
 }
+
+/// The other seat's F6: a program's own time for a file (`touch -d`) does not become the volume's, with no last time and no clock.
+#[test]
+fn e17_a_programs_time_is_not_the_volumes() {
+    let _g = turn();
+    start(100 * S1, true);
+    clock::set_fine_clock_hook(held);
+    let (mut fs, r) = vol();
+    let a = fs.create_file(r, "a".into()).unwrap();
+    let far = Stamp { secs: 4_070_908_800 - 86_400, ns: 5 }; // 2098
+    let now = fs.stamp();
+    fs.set_stamps(a, now, far, far).unwrap();
+    let mut fs = no_mark(fs);
+    HELD.store(true, SeqCst);
+    fs.write_data(a, 0, b"x").unwrap();
+    let n = fs.create_file(r, "new".into()).unwrap();
+    HELD.store(false, SeqCst);
+    println!("e17 a {} new {}", p(m(&mut fs, a)), p(m(&mut fs, n)));
+    assert!(m(&mut fs, a) > now && m(&mut fs, a).secs < T + 200 && m(&mut fs, n) > m(&mut fs, a) && m(&mut fs, n).secs < T + 200);
+}

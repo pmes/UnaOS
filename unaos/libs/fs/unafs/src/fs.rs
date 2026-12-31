@@ -2228,14 +2228,14 @@ impl<D: BlockDevice> UnaFS<D> {
     }
 
     /// MARKFLOOR (SR10915): no reading, and no last time from the disk: the times go on from the highest that the file, its folder
-    /// and the root folder show, when that is past the system's day. A time of 2100 or later is taken for damage.
+    /// and the root folder show, when that is past the system's day. A time of 2100 or later is taken for damage. Asked is `ctime`, which
+    /// every change sets and no program gives: `mtime` can be a program's (`touch -d`), and that is not the volume's.
     fn look_first(&mut self, now: crate::clock::Now, inode: Option<&Inode>) {
         if !self.unmarked || !now.fine || now.is_reading() {
             return;
         }
         let of = |i: &Inode| {
-            let t = [Stamp { secs: i.ctime, ns: i.ctime_ns }, Stamp { secs: i.mtime, ns: i.mtime_ns }];
-            t.into_iter().filter(|t| t.secs < YEAR_2100).max().unwrap_or_default()
+            Some(Stamp { secs: i.ctime, ns: i.ctime_ns }).filter(|t| t.secs < YEAR_2100).unwrap_or_default()
         };
         let mut shown = inode.map(of).unwrap_or_default();
         for id in [inode.map_or(0, |i| i.parent), ROOT_INODE_ID] {
@@ -2306,7 +2306,7 @@ impl<D: BlockDevice> UnaFS<D> {
     fn stamp_after(&mut self, inode: &Inode) -> Stamp {
         let now = crate::clock::read();
         if now.fine && self.last == Stamp::default() {
-            let own = Stamp { secs: inode.ctime, ns: inode.ctime_ns }.max(Stamp { secs: inode.mtime, ns: inode.mtime_ns });
+            let own = Stamp { secs: inode.ctime, ns: inode.ctime_ns }; // not mtime: see `look_first`
             if own.since(now.at) < 2 * SECOND {
                 self.last = own;
             }

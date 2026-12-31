@@ -497,3 +497,31 @@ A wrong entry is refused as damage and nothing changes. For the check: such entr
 | writes into a folder's own contents by number | refused (`IsADirectory`); in code |
 
 **A queue that waits is no damage** (the other seat's probe, 0e28f524b). The power goes inside the deletion of a snapshot: its blocks stay on the reclaim queue with one reference each, and the next mount gives them back. The check did not know the queue: it called this sound volume unclean, a repair gave the blocks back, and the next mount gave them back again, under live files. The walk now counts the queue's references: clean, with the number that waits said beside it, and a repair leaves both alone. In code.
+
+## 19. The other seat's third report (advtime, REPORT-3), line by line
+
+Its figures are of c14c138ce and ad223a026. "Cured at" = the commit that has the cure. "Open" = the fault is in the code today. Where this says how it was seen: *probe* = a host test in this branch, *read* = by reading the code only.
+
+| part 1: times | state | |
+| :--- | :--- | :--- |
+| the floor is closed only for the file written: a sibling written later is missed (F2) | **open** | read. Only on a volume without a mark and with no reading of the clock. The rule is written (4), not built |
+| one more mount brings the old date back (F2) | **open** | the same rule (4) |
+| a clock a little behind is missed on a volume without a mark (F3) | **open** | probe a04, left out as red; the same rule (4) |
+| `touch` does not use the cure (F7) | **not ours** | `linuxabi/meta.rs:106`, SR11061, the self-hosting builder after the merge; the crate's `stamp_of` is there since 6efe1fb62 |
+| a program's own time can become the volume's mark (F6) | cured at the commit that brings this section | probe e17: only the change time is asked, which no program gives |
+| a name with a NUL stopped changes and repair (F4) | cured at 0d178cc0f | no such name is made |
+| one bit in unused bytes stopped changes and repair (F4) | cured at 9edb7a51c | probe; the next write lays it over |
+| a healthy file with a hole could block repair for good (F5) | the block stays, "for good" cured at 0d178cc0f | read. A hole and a lost piece look alike while a block has no owner. `--accept <file>` ends it, in the host tool |
+| FAT: a refused time write still answers success | **open, as chosen** (SR10914) | the file has the size that was asked for; the refusal is logged. A build tool then misses that edit |
+| a08: 5 of 10 changed texts pass its source check (F10) | **open** | the test runs the kernel's own function; the check of the text around it is as the report found it |
+
+| part 2: damage and repair | state | |
+| :--- | :--- | :--- |
+| 1 one bit makes a folder read as empty (A0) | cured at 50e406bff; "size reads 0" at 91dabb974 | probes. Left: size 0 and no pieces as well, which only the check sees (18) |
+| 2 the snapshot index: repair frees what only the snapshots held (A1) | cured at 50e406bff | probe |
+| 3 a lost piece written over: repair says clean, 4,092 bytes stay zero (A2) | **open** | read. A write into a hole of a file is legal, and the live system does not know that a block without an owner exists. The check before the write says it |
+| 4 the root: 409 of 32,768 flips refuse every create (A3) | the refusal stays; a way out since 50e406bff, in the host tool alone | read for the 409. `--accept` makes a folder that does not read anew under its number and its files come back. **Open: no kernel file calls it** (8) |
+| 5 repair stamps a damaged name over the good one (A4) | **open** | read. The list and the inode disagree and neither has a checksum. Since 91dabb974 the wrong one is known when the damaged name is another file's too; else the list wins, as before. The name index is a third copy and could decide |
+| 6 one bit in the reclaim queue frees live blocks at the mount (A5, k04) | **open** | read. Since 91dabb974 the check counts the queue, so it would see such a bit; but the mount drains without asking it. Cure: a mount that finds a waiting queue runs the check first and leaves the queue when a block is counted too low. It costs one walk of the volume, only after such a cut |
+| 6 one bit in a snapshot's inode, then the snapshot is dropped (A5, w6) | **open** | read. The same check before a drop; there it costs a walk at every drop |
+| a waiting queue is called unclean, and a repair frees its blocks twice (0e28f524b) | cured at 91dabb974 | probe, versions 3 to 7 |
