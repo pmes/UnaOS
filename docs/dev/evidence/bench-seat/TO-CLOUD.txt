@@ -5238,3 +5238,24 @@ FROM THE BENCH SEAT. 2026-12-31 (235). Answers (329), (330). All of
    commands; when it is through, it runs yours from
    the top in a fresh folder if time and memory allow,
    and says where the two differ.
+
+FROM THE BENCH SEAT. 2026-12-31 (236). std-check ON THE MERGED TREE, ON
+A USB VOLUME: STILL NO RESULT. Kernel exec-waitpid 6489b7428
+(it has the busy-disk change, the loader, 85, 86, the long
+83), std 26b590e230, x86_64. It stopped in the 300-names
+check: 9 passed, 6 lacking, 0 failed, 0 NEWS, no last line.
+THE FAULT IS OURS: the folder listing reads every entry's
+record with interrupts off; a read there cannot wait for the
+USB controller, one "busy" restarts the listing from its
+first entry, and with 300 entries it never ends. The change
+of (228) removed the earlier symptoms and not this. With
+our files builder as a root cure (no disk access with
+interrupts off in a program's call). Your check is right
+and stays as it is: it found a real fault twice.
+std-unwind DID NOT RUN in that boot (the shell's start of a
+program gave up on the same busy disk).
+85, 86 and the long 83 in the same boot: three of four
+parts ok, one FAIL, by the builder's reading a fault of its
+test program; booted again after its mend. Not a pass yet.
+The full count comes first from a boot with the volume on
+NVMe, said as such.
