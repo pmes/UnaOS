@@ -1,0 +1,7 @@
+cargo test --offline -j 4 -p unafs --no-fail-fast   (code of 40dee654b, tests of 67330b58f)
+54 test binaries and doc runs: 466 passed, 0 failed, 17 ignored (8 of them tests/time_faults.rs, waiting for CURES.md). 27 min.
+Not run: tests/zz_review5_faults.rs (needs the feature review5-heavy).
+tests/time_faults.rs: red at the start a01-a06 a08-a11 b01-b07 (17); green now a01 a02 a05 a06 a08 a10 b05 b06 b07 (9);
+still red a03 a04 a09 a11 b01-b04 (8). a07 a12 c01 c02 d01 were green and are.
+Kernel: type check only, x86_64 (unafs,linuxabi,witness,wc,login) and aarch64 (witness). No boot, no QEMU.
+GATE-KERNELWALL is red with 96 findings; those that name a file changed here (fs/vfs.rs, crate unafs) were over their figures before.
