@@ -1,0 +1,160 @@
+/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* The UnaOS system call interface, for C: numbers, flags and memory layouts.
+ *
+ * x86_64: the number in rax, the arguments in rdi, rsi, rdx and r10, then
+ * `syscall`. The answer is in rax: zero or more for success, a negated errno
+ * for failure. The kernel gives rdi, rsi, rdx, r8, r9 and r10 back as zero and
+ * the instruction itself takes rcx and r11.
+ */
+#ifndef _UNAOS_SYSCALL_H
+#define _UNAOS_SYSCALL_H
+
+/* The console, time, chance, the user. */
+#define SYS_WRITE 1
+#define SYS_EXIT 2 /* (code): ends the program, with every thread of it */
+#define SYS_YIELD 4
+#define SYS_SLEEP_MS 5
+#define SYS_GETRANDOM 56 /* (buf, len): at most UNAOS_GETRANDOM_MAX bytes */
+#define UNAOS_GETRANDOM_MAX 256
+#define SYS_WHOAMI 61
+#define SYS_TIME 63 /* () -> seconds since 1970, EAGAIN if never set */
+#define SYS_KILL 72 /* (pid) */
+
+/* Children. */
+#define SYS_WAIT_PID 82 /* (pid, struct unaos_wait_status *, flags) */
+#define UNAOS_WAIT_NOHANG 1
+#define UNAOS_WAIT_EXITED 0
+#define UNAOS_WAIT_KILLED 1
+#define UNAOS_WAIT_FAULTED 2
+struct unaos_wait_status {
+  unsigned kind;
+  unsigned rsv;
+  unsigned long long code;
+};
+#define SYS_SPAWN_REQ 83 /* (struct unaos_spawn_req *, size) -> pid */
+struct unaos_spawn_arg {
+  unsigned long long ptr;
+  unsigned long long len;
+};
+struct unaos_spawn_req {
+  struct unaos_spawn_arg path;
+  unsigned long long args; /* struct unaos_spawn_arg[args_len] */
+  unsigned long long args_len;
+  unsigned long long env; /* struct unaos_spawn_arg[env_len], NAME=value */
+  unsigned long long env_len;
+  struct unaos_spawn_arg cwd;
+  unsigned long long stdio[3];
+};
+#define UNAOS_HANDLE_NULL (~0ull)
+#define SYS_PIPE 84 /* (unsigned long long[2]): read end, write end */
+#define SYS_POLL 89 /* (struct unaos_poll_item *, count, timeout ns) */
+struct unaos_poll_item {
+  unsigned long long handle;
+  unsigned want;
+  unsigned ready;
+};
+#define UNAOS_POLL_READ 1
+
+/* Threads. */
+#define SYS_THREAD_EXIT 22
+#define SYS_THREAD_JOIN 23 /* (handle): back when its memory is unmapped */
+#define SYS_FUTEX 26       /* (word, UNAOS_FUTEX_WAKE, count) -> woken */
+#define UNAOS_FUTEX_WAKE 1
+#define SYS_THREAD_PTR 90 /* (op, value): the thread pointer, FS base */
+#define UNAOS_THREAD_PTR_GET 0
+#define UNAOS_THREAD_PTR_SET 1
+#define SYS_THREAD_START 91 /* (struct unaos_thread_start *, size) -> handle */
+struct unaos_thread_start {
+  unsigned long long entry;
+  unsigned long long stack; /* its upper end */
+  unsigned long long arg;   /* in rdi at entry */
+  unsigned long long thread_pointer;
+  unsigned long long map; /* unmapped by the kernel after the thread */
+  unsigned long long map_len;
+};
+#define SYS_FUTEX_WAIT_FOR 92 /* (word, expected, timeout ns) */
+#define UNAOS_NO_TIMEOUT (~0ull)
+#define SYS_THREAD_DETACH 93 /* (handle) */
+
+#define SYS_QUERY_NUM 94 /* (what) */
+#define UNAOS_NUM_CPUS 0
+#define UNAOS_NUM_CLOCK 1 /* nanoseconds since boot */
+#define UNAOS_NUM_PID 2
+#define UNAOS_NUM_THREAD 3 /* the calling thread's own id */
+
+/* Memory. */
+#define SYS_MAP 95     /* (0, len, prot) -> zeroed pages */
+#define SYS_UNMAP 96   /* (addr, len) */
+#define SYS_PROTECT 97 /* (addr, len, prot) */
+#define UNAOS_PROT_NONE 0
+#define UNAOS_PROT_READ 1
+#define UNAOS_PROT_WRITE 2
+
+/* Files and folders. Paths are absolute, with no empty, `.` or `..` part. */
+#define SYS_FILE_OPEN 100 /* (path, len, flags) -> handle */
+#define UNAOS_OPEN_READ 1
+#define UNAOS_OPEN_WRITE 2
+#define UNAOS_OPEN_APPEND 4
+#define UNAOS_OPEN_CREATE 8
+#define UNAOS_OPEN_CREATE_NEW 16
+#define UNAOS_OPEN_TRUNCATE 32
+#define SYS_FILE_READ 101  /* (handle, buf, len, offset) */
+#define SYS_FILE_WRITE 102 /* (handle, buf, len, offset) */
+#define UNAOS_AT_POSITION (~0ull)
+#define SYS_FILE_SEEK 103 /* (handle, offset, from) */
+#define UNAOS_SEEK_START 0
+#define UNAOS_SEEK_CURRENT 1
+#define UNAOS_SEEK_END 2
+#define SYS_FILE_STAT 104 /* (handle, struct unaos_stat *) */
+#define SYS_PATH_STAT 105 /* (path, len, struct unaos_stat *) */
+struct unaos_stat {
+  unsigned kind;
+  unsigned flags;
+  unsigned long long size;
+  unsigned long long id;
+  unsigned long long mtime;
+};
+#define UNAOS_KIND_FILE 0
+#define UNAOS_KIND_FOLDER 1
+#define UNAOS_KIND_CONSOLE 3
+#define UNAOS_STAT_HAS_ID 1
+#define UNAOS_STAT_HAS_MTIME 2
+#define SYS_FILE_SET_LEN 106 /* (handle, len) */
+#define SYS_FILE_SYNC 107    /* (handle) */
+#define SYS_FILE_CLOSE 108   /* (handle) */
+#define SYS_FILE_DUP 109     /* (handle) -> handle */
+#define SYS_FOLDER_LIST 110  /* (handle, buf, len) */
+struct unaos_list_entry {
+  unsigned long long id;
+  unsigned short size; /* from this record to the next */
+  unsigned short name_len;
+  unsigned kind;
+  /* the name follows, not ended by a zero byte */
+};
+#define SYS_FOLDER_MAKE 111   /* (path, len) */
+#define SYS_FOLDER_REMOVE 112 /* (path, len) */
+#define SYS_PATH_RENAME 113   /* (from, len, to, len) */
+#define SYS_PATH_REMOVE 114   /* (path, len) */
+#define SYS_CWD_GET 115       /* (buf, len) -> the whole length */
+#define SYS_CWD_SET 116       /* (path, len) */
+
+/* What the program was started with. */
+#define SYS_START_INFO 117 /* (what, buf, len) -> the whole length */
+#define UNAOS_START_ENV 0  /* each NAME=value, ended by a zero byte */
+#define UNAOS_START_CWD 1
+#define UNAOS_START_EXE 2
+
+/* The arguments page, mapped in every program: this, then argc pointers and a
+ * null pointer, then the strings. */
+struct unaos_args_page {
+  unsigned magic;
+  unsigned argc;
+  unsigned long long window;
+  char *argv[];
+};
+#define UNAOS_ARGS_MAGIC 0x53475241u /* "ARGS" */
+#if defined(__x86_64__)
+#define UNAOS_ARGS_PAGE 0x100001ff000ull
+#endif
+
+#endif /* _UNAOS_SYSCALL_H */
