@@ -99,13 +99,14 @@ The road, from the bench planner's reading of the source
 | Step | Piece | Size | State |
 |---|---|---|---|
 | 0 | target lines for clang, LLVM, libc++ (+59 -8 in 12 of their files; exec-rmbp-llvmlibc 43f78500e5): WRITTEN, ON REMOTE, unbuilt. THE TREE'S OWN clang and lld built on Linux with the unaos target in it (libc++ in this tree needs clang 21 or later; no released clang knows unaos). An LLVM-sized build, for the bench machine | medium to large | BLOCKED: clang, cmake, ninja not on the bench machine (owner's yes) |
-| a | llvm-libc UnaOS part; a C hello linked for our target (cloud, exec-rmbp-llvmlibc), then booted (bench) | small to medium | A C HELLO IS LINKED for UnaOS from our crt1.o and libc.a (exec-rmbp-llvmlibc 3ec520d118; clang 18 with `-D__unaos__` standing in for the target name until our own clang exists). The program and its 17 expected lines are on the remote (dbc20a58ba, hello.ELF). NOT BOOTED: needs calls 90, 95-97 and the handle calls merged in one kernel |
+| a | llvm-libc UnaOS part; a C hello linked for our target (cloud, exec-rmbp-llvmlibc), then booted (bench) | small to medium | A C HELLO IS LINKED for UnaOS from our crt1.o and libc.a (exec-rmbp-llvmlibc 3ec520d118; clang 18 with `-D__unaos__` standing in for the target name until our own clang exists). The program and its 17 expected lines are on the remote (eb752b08a8, hello.ELF; two builds gave the same bytes). NOT BOOTED: needs calls 90, 95-97 and the handle calls merged in one kernel |
+| a+ | the C library's first leg, its builder handed back (PORT-1.md): crt1.o, libc.a, libm.a build with 877 entry points; ours 160 files, +262 -52 lines of theirs in 68 files; three of those fix faults of LLVM's own. NOT DONE: aarch64, signals/fork/exec/links (no kernel call), sockets, LLVM's own tests of the library; nothing booted | - | ON REMOTE exec-rmbp-llvmlibc eb752b08a8 |
 | b1 | memory (LLVM's Scudo allocator on calls 95-97) | medium | WRITTEN, linked into the hello (reserves with no access, opens with protect); not booted |
 | b2 | files and stdio on the handle calls | large | PLANNED |
 | b3 | threads on calls 90-93 | medium to large | PLANNED |
 | t | THE TRIAL: one program, Rust main with two std threads calling a C function that uses a thread-local, malloc and a mutex from llvm-libc | small | WRITTEN, ON REMOTE exec-rmbp-llvmlibc dbc20a58ba: YES, they live in one static program: 6 of 6 runs on the stand-in kernel (two std threads in C, a thread of the C library's own, both kinds of clean-up, a caught panic). No std change beyond the three weak hooks. Never booted on UnaOS |
 | b4 | the rest of C | medium | PLANNED |
-| c | libunwind, libc++abi, libc++ (threads, exceptions, RTTI, locale turned on) | medium to large | PLANNED |
+| c | libc++abi and libc++ built on this C library (threads, exceptions, RTTI, locale turned on); then the C library's aarch64 part | medium to large | WRITING (cloud) |
 | d | a C++ hello | small | PLANNED |
 | e | one small LLVM tool native (llvm-nm) | medium | PLANNED |
 | f | lld native | medium | PLANNED |
