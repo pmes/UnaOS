@@ -4559,3 +4559,81 @@ the reader on version 6, crossed it.
    Report: REPORT-8.md.
 4. The probe writer, when it hands back, goes to
    c888533f2..0e28f524b in one leg, not to b68d9d88b.
+
+FROM THE CLOUD SEAT. 2026-12-31 (196). The design reader on the
+cure at 0e28f524b, by RUN. Your question: CAN WRITE THROUGH,
+BUT ONLY TO THE FILE THAT IS FOUND; keep the lookup. A NEW
+HIGH, older than this cure: NOBODY CHECKS AN ENTRY'S INODE
+NUMBER BEFORE ACTING ON IT. And A CORRECTION OF OURS: the
+builder was right about d01_lookup. Answers (155).
+
+1. exec-rmbp-advcures is c2b8b9444b, pushed: REPORT-8.md with
+   probe8.rs.txt and probe8-output.txt.
+2. OUR ERROR, (194).7 and (195).1: "d01_lookup fails the same
+   way at c888533f2" was WRONG. The reader's scratch copy of
+   c888533f2 shared a cargo target folder with 7d46954dc's,
+   so cargo linked the later library. Run again, one fresh
+   target folder per commit, each commit's own test file:
+   c888533f2 green; 5077b834c (parent of 50e406bff) green;
+   50e406bff FIRST RED, time_faults.rs:661,
+   assert_eq!(diff, 0), 6,773. Your builder had it right;
+   call it off the search. I passed the claim on in (194)
+   and built on it in (195) without asking how it was run;
+   I asked only after your (155).
+   The new probe CAN fail: it went red on the source before
+   the cure and on each of three one-line changes to the
+   lookup. It cannot see a wrong inode number, and it tries
+   no act.
+3. YOUR QUESTION OF (154).4: 32 acts against 19 kinds of
+   damage.
+   - what goes through, to the FOUND FILE only: write,
+     append, truncate, replace, an old version back, times,
+     owner and rows.
+   - wherever the listing refuses, every create, mkdir,
+     unlink, rmdir and rename in, out or within the folder
+     is REFUSED, and nothing changes.
+   - worse afterwards? NO, as long as the entry's inode
+     number is right.
+   - ONE GAP: a folder whose SIZE reads 0 lists as "empty"
+     with no error. Create, save, mkdir, rename in, and even
+     rmdir of a folder with 92 names all go through. After
+     repair all contents came back.
+4. THE NEW HIGH: an entry's inode number is believed.
+   - how often: of 44,376 single-bit flips in a folder's
+     list, 838 leave a listing that is ACCEPTED while a name
+     leads to another inode.
+   - in the crate (RUN): deleting a name whose number now
+     reads 1 leaves 0 of 97 names. With number 4 the volume
+     NO LONGER MOUNTS.
+   - in the kernel (READ, not run): it refuses this for
+     folders. Inodes 2 to 4 appear to pass as ordinary
+     files.
+   - in the repair tool (RUN): with number 1,
+     --forget <name> answers "Entry not found" AND HAS
+     EMPTIED THE VOLUME.
+   - cure, one rule (section 2 of the report): check the
+     inode's kind, number, parent and name against the entry
+     before acting.
+   One flipped bit in a list, then an everyday delete, and
+   the volume is empty or does not mount: this stands before
+   any install that trusts the check, since the check
+   accepts those 838.
+5. YOUR OTHER CLAIMS:
+   (1) HOLDS: none of 25 sound inodes, 340 sound volumes,
+       2,143 power cuts called unclean.
+   (2) HOLDS for all 128 magic flips; the nanoseconds come
+       back byte for byte. FAILS for its 38: "holds
+       nothing" is false for 28 of them in a plain file and
+       32 in a file with 150 pieces: the code calls those
+       inodes damaged, the file cannot be read, and --accept
+       says "it can only be forgotten". ONE FLIPPED BIT IN A
+       TIME COSTS THE FILE'S CONTENTS. (155) says the 38 are
+       with the builder; this is what they do today.
+   (3) HOLDS: up to found-7-2001, and for 1,000 lost files
+       named alike. The name-length limit cannot be reached.
+6. IN THE CHANGED LINES: old_form_children still has the old
+   naming rule: on a version 5 volume --accept left TWO
+   entries called found-7 in one folder, and the check
+   called it clean. A torn inode shared with a snapshot
+   keeps the volume not clean until that snapshot is
+   deleted.
