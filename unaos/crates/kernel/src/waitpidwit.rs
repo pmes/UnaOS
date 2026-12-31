@@ -11,6 +11,7 @@
 //! PASS needs every leg to have run and passed. A leg that did not run makes it NOT RUN, unless another one failed.
 
 use crate::arch::syscall::{self as sc, BgPoll};
+use crate::waitpid::{counts, Counts};
 use alloc::string::String;
 
 const PATH: &str = "/apps/WAITPID.ELF";
@@ -29,18 +30,6 @@ const RUN_MS: u64 = 60_000;
 const STEP_MS: u64 = 5_000;
 /// Under the 3 s its child naps: a record freed in this time went with its parent, not with the child.
 const FREED_MS: u64 = 1_500;
-
-/// What the record table says of itself.
-struct Counts {
-    live: u64,
-    dropped: u64,
-    parks: u64,
-}
-
-/// This kernel keeps no record of a program's children.
-fn counts() -> Option<Counts> {
-    None
-}
 
 fn wait(ms: u64, f: impl Fn() -> bool) -> bool {
     let t0 = crate::arch::ms();
@@ -78,12 +67,11 @@ fn run_legs(bytes: &[u8]) -> Result<u32, &'static str> {
 
 /// Launch `waitpid waiter`, let it fall asleep in the call, kill it: the kill is confirmed and its record goes with it.
 fn kill_waiting(bytes: &[u8], base: &Counts) -> Option<bool> {
-    let live = |max: u64| counts().is_some_and(|c| c.live <= max);
     let (pid, slot, _) = sc::spawn_user_image_bg_argv(bytes, &["waitpid", "waiter"]).ok()?;
-    let parked = wait(STEP_MS, || counts().is_some_and(|c| c.parks > base.parks && c.live > base.live));
+    let parked = wait(STEP_MS, || counts().parks > base.parks && counts().live > base.live);
     let said = sc::bg_kill(pid, slot);
     let _ = sc::bg_poll(pid, true);
-    let freed = wait(FREED_MS, || live(base.live));
+    let freed = wait(FREED_MS, || counts().live <= base.live);
     serial_println!("[waitpid] leg=killwait parked={} freed={} kill=\"{}\"", parked as u8, freed as u8, said);
     parked.then_some(said.starts_with("killed") && freed)
 }
@@ -103,15 +91,13 @@ fn selftest() {
         Err(why) => return not_run(why),
     };
     let (ran, passed) = (status >> RAN_SHIFT, status & ((1 << RAN_SHIFT) - 1));
-    let freed = base.as_ref().map(|b| {
-        wait(STEP_MS, || counts().is_some_and(|c| c.live <= b.live && c.dropped >= b.dropped + LEFT_BEHIND))
-    });
-    let killwait = counts().and_then(|now| kill_waiting(&bytes, &now));
+    let freed = wait(STEP_MS, || counts().live <= base.live && counts().dropped >= base.dropped + LEFT_BEHIND);
+    let killwait = kill_waiting(&bytes, &counts());
 
     let mut line = String::new();
     let (mut bad, mut missing) = (false, None);
     let program = LEGS.iter().enumerate().map(|(i, n)| (*n, (ran >> i & 1 == 1).then_some(passed >> i & 1 == 1)));
-    for (name, r) in program.chain([("freed", freed), ("killwait", killwait)]) {
+    for (name, r) in program.chain([("freed", Some(freed)), ("killwait", killwait)]) {
         let word = match r {
             Some(true) => "ok",
             Some(false) => "FAIL",
@@ -123,9 +109,8 @@ fn selftest() {
         }
         line.push_str(&alloc::format!("{}={} ", name, word));
     }
-    if let (Some(b), Some(n)) = (&base, counts()) {
-        line.push_str(&alloc::format!("parks={} live={}/{} ", n.parks - b.parks, b.live, n.live));
-    }
+    let now = counts();
+    line.push_str(&alloc::format!("parks={} live={}/{} ", now.parks - base.parks, base.live, now.live));
     match (bad, missing) {
         (true, _) => serial_println!(":: WAITPID: {}-> FAIL ::", line),
         (false, Some(leg)) => serial_println!(":: WAITPID: {}-> NOT RUN reason=leg {} did not run ::", line, leg),

@@ -356,3 +356,5 @@ pub mod callout;
 // WAITPID: `tests waitpid` — APPS/WAITPID.ELF as the parent and as every child it waits for. Tail statement, so no existing line moves.
 #[cfg(any(target_arch = "x86_64", feature = "aarch64_el0"))]
 pub mod waitpidwit;
+#[cfg(any(target_arch = "x86_64", feature = "aarch64_el0"))]
+pub mod waitpid; // the records SYS_WAIT_PID reads

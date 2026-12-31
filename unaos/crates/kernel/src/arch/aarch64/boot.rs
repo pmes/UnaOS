@@ -996,6 +996,7 @@ pub unsafe fn teardown_user_slot(asid: u64) {
     // table); both modules are `#[cfg(feature = "baremetal")]`, so the call is always available here. The dead
     // ASID is already off this core's live TTBR0 (repointed above), and no task runs under it (the owner is
     // exiting), so nothing observes a torn intermediate state.
+    let dying = super::syscall::slot_gen(asid as usize); // WAITPID: read before the row moves on
     super::syscall::clear_handle_row(asid);
     // VUG-BG teardown-clear: same funnel, same ordering rationale, same reason. The DETACHED bit is
     // per-ASID state, and ASIDs are RECYCLED — so a slot last used by a `bg` spawn would otherwise hand
@@ -1014,6 +1015,7 @@ pub unsafe fn teardown_user_slot(asid: u64) {
     super::syscall::clear_hidden(asid);
     unsafe { super::xwin::slot_free((asid - 1) as usize) }; // RING3ABI2 M5 (B333): the ELF window's frames go back to the heap and the extension GiB is uninstalled — after the ASID flush, before the slot is claimable
     SLOT_USED[(asid - 1) as usize].store(false, Ordering::Release);
+    crate::waitpid::ended((asid as usize, dying)); // WAITPID: the program is gone and its slot is free
 }
 
 /// Deterministic, on-metal detector for the nG discipline (the arc's #1 metal risk) — the M6d analogue

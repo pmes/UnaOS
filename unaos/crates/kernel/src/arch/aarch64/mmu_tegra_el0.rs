@@ -1035,11 +1035,13 @@ pub unsafe fn teardown_user_slot(asid: u64) {
     // load-bearing — clear BEFORE releasing the used-flag, not after: once `SLOT_USED` goes false
     // another core's `alloc_user_slot` may claim this same slot (same ASID) and begin populating its
     // row, and a clear placed after the release could wipe the NEW owner's state.
+    let dying = super::syscall::slot_gen(asid as usize); // WAITPID: read before the row moves on
     super::syscall::clear_handle_row(asid);
     super::syscall::clear_detached(asid);
     super::syscall::clear_hidden(asid);
     unsafe { super::xwin::slot_free((asid - 1) as usize) }; // RING3ABI2 M5 (B333): the ELF window's frames go back to the heap and the extension GiB is uninstalled — after the ASID flush, before the slot is claimable
     SLOT_USED[(asid - 1) as usize].store(false, Ordering::Release);
+    crate::waitpid::ended((asid as usize, dying)); // WAITPID: the program is gone and its slot is free
 }
 
 /// Deterministic on-metal detector for the nG discipline (this arc's #1 metal risk, and the one thing

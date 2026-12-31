@@ -6619,7 +6619,7 @@ fn reap_killed(task: Box<Task>) { let tid = task.id; crate::callout::task_gone(t
         // Armed here rather than at the requester — a `bg_kill` names a pid, and the set of tasks that
         // pid's program owns is knowable only from the slot. Idempotent, so a sibling reaping after us
         // simply re-arms the same flag; the flag is cleared on the slot's real free edge.
-        doom_address_space(task.user_cr3); term_stash(task.user_cr3, 0, Cause::Kill); // APPFAULT (B700): a reaped task ends as `cause=kill` unless a fault/OOM already named the slot (first cause wins)
+        doom_address_space(task.user_cr3); term_stash(task.user_cr3, 0, Cause::Kill); if let Some(s) = cr3_slot(task.user_cr3) { crate::waitpid::note((s, crate::arch::syscall::slot_gen(s)), una_abi::WAIT_KILLED, 0); } /* WAITPID: a no-op when the program already said how it ends */ // APPFAULT (B700): a reaped task ends as `cause=kill` unless a fault/OOM already named the slot (first cause wins)
         crate::arch::memory::restore_kernel_cr3();
         // VUGSPREAD: keep the `cr3_live` shadow honest across a teardown restore — see `SchedCpu::cr3_live`.
         SCHED[percpu::this_cpu().cpu_index as usize]
@@ -6735,7 +6735,7 @@ pub fn kill_check_current() {
 fn kill_wake_parked() -> u32 {
     let was_enabled = x86_64::instructions::interrupts::are_enabled();
     x86_64::instructions::interrupts::disable();
-    let mut evicted = 0u32;
+    let mut evicted = crate::waitpid::wake_killed(); // WAITPID: the sleepers of SYS_WAIT_PID, whose queues have a registry
 
     // (a) PARK_SLEEP — the per-CPU sleeper lists. Same lock-then-release-then-`make_ready` shape as
     // `drain_due_sleepers`, one victim per pass so the lock is never held across the re-ready.
@@ -8884,6 +8884,11 @@ pub fn note_oom(kb: u64) {
 /// last holder reaches [`term_release_edge`]. Never returns.
 pub fn terminate(id: u64, cause: Cause) -> ! {
     let name = current_name().unwrap_or("-");
+    match cause { // WAITPID: an OOM end has no exception vector
+        Cause::Fault { vec, .. } => { crate::arch::syscall::program_faults(vec as u64); }
+        Cause::Oom { .. } => { crate::arch::syscall::program_faults(0); }
+        Cause::Exit | Cause::Kill => {}
+    }
     match cause {
         Cause::Fault { vec, err, cr2, .. } => crate::arch::syscall::record_ring3_kill(name, vec, err, cr2),
         Cause::Oom { kb } => crate::arch::syscall::record_ring3_kill(name, VEC_OOM, 0, kb),
@@ -8927,7 +8932,7 @@ fn term_release_edge(s: usize, cr3: u64, id: u64) {
     let freed_kb = crate::arch::memory::xwin_slot_pages(s) * 4;
     let mut nm = [0u8; crate::video::wm::MAX_TITLE];
     let n = crate::video::wm::app_name_of(owner, &mut nm);
-    crate::arch::memory::free_user_space_by_cr3(cr3);
+    let who = (s, crate::arch::syscall::slot_gen(s)); crate::arch::memory::free_user_space_by_cr3(cr3); crate::waitpid::ended(who); // WAITPID: the program is gone and its slot is free; the generation is read before the free moves it
     if s >= TERM_SLOTS {
         return;
     }
@@ -10831,4 +10836,122 @@ pub mod aside {
 /// PIXELSIZE (SR10623): does `cpu` run tasks (the boot core does once it has joined)?
 pub fn dispatches(cpu: usize) -> bool {
     SCHED.get(cpu).is_some_and(|c| c.scheduler_rsp.load(Ordering::Acquire) != 0)
+}
+
+// ══ WAITPID — a wait queue out of a `Semaphore`: its lock, its list and the scheduler's lock-handoff park, no permits. ══
+// SYS_WAIT_PID's sleepers (`crate::waitpid`) all look again when a child ends, so the wake is for all of them and hands
+// nothing over; what they wait for is looked at under the queue's lock, which the wake takes.
+
+/// WAITPID: what [`Semaphore::park_unless`] did.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Park {
+    /// What the caller waits for is there; it never slept.
+    Ready,
+    /// It slept and was woken: look again.
+    Woken,
+    /// The task is owed its death; it did not sleep.
+    Killed,
+    /// No task runs here, so there is nothing to put to sleep.
+    NoTask,
+}
+
+impl Semaphore {
+    /// WAITPID: sleep in this queue until [`Self::wake_all`], unless `ready` says there is no need. `ready` runs under
+    /// the queue's lock with interrupts masked: it takes no lock a waker of this queue holds.
+    #[track_caller]
+    pub fn park_unless(&self, ready: impl FnOnce() -> bool) -> Park {
+        let was_enabled = x86_64::instructions::interrupts::are_enabled();
+        x86_64::instructions::interrupts::disable(); yieldsite::note();
+        self.lock_raw();
+        let cpu = percpu::this_cpu().cpu_index as usize;
+        let raw = SCHED[cpu].current.load(Ordering::Acquire) as *mut Task;
+        let awake = if ready() {
+            Some(Park::Ready)
+        } else if raw.is_null() {
+            Some(Park::NoTask)
+        } else if unsafe { task_kill_armed(&*raw) } {
+            Some(Park::Killed) // tested under the lock the kill's sweep takes, so an armed kill is never slept through
+        } else {
+            None
+        };
+        if let Some(why) = awake {
+            self.unlock_raw();
+            if was_enabled {
+                x86_64::instructions::interrupts::enable();
+            }
+            return why;
+        }
+        assert!(
+            unsafe { (*self.waiters.get()).len() } < WAIT_CAPACITY,
+            "wait queue overflow (raise WAIT_CAPACITY)"
+        );
+        // SAFETY: `wait`'s park: the scheduler pushes this task's Box on the list, then releases the lock held here.
+        unsafe {
+            (*raw).state.store(STATE_BLOCKED, Ordering::Release);
+            SCHED[cpu].park_waiters.store(self.waiters.get() as u64, Ordering::Relaxed);
+            SCHED[cpu].park_lock.store(&self.locked as *const AtomicBool as u64, Ordering::Relaxed);
+            SCHED[cpu].park_kind.store(PARK_WAITQ, Ordering::Relaxed);
+            switch_context(&raw mut (*raw).ctx_rsp, SCHED[cpu].scheduler_rsp.load(Ordering::Acquire));
+        }
+        if was_enabled {
+            x86_64::instructions::interrupts::enable();
+        }
+        Park::Woken
+    }
+
+    /// WAITPID: ready every task asleep here now. One that sleeps again meanwhile is left alone.
+    pub fn wake_all(&self) {
+        let was_enabled = x86_64::instructions::interrupts::are_enabled();
+        x86_64::instructions::interrupts::disable();
+        self.lock_raw();
+        let asleep = unsafe { (*self.waiters.get()).len() };
+        self.unlock_raw();
+        for _ in 0..asleep {
+            self.lock_raw();
+            let task = unsafe { (*self.waiters.get()).pop_front() };
+            self.unlock_raw(); // before `make_ready`, as `post`: the run-queue lock never nests under this one
+            match task {
+                Some(t) => make_ready(t),
+                None => break,
+            }
+        }
+        if was_enabled {
+            x86_64::instructions::interrupts::enable();
+        }
+    }
+
+    /// WAITPID: ready every task asleep here that an armed kill names (TEARDOWN-1's sweep, as over a futex bucket).
+    pub fn wake_killed(&self) -> u32 {
+        let was_enabled = x86_64::instructions::interrupts::are_enabled();
+        x86_64::instructions::interrupts::disable();
+        let mut evicted = 0;
+        loop {
+            self.lock_raw();
+            let doomed = unsafe {
+                let w = &mut *self.waiters.get();
+                w.iter().position(|t| task_kill_armed(t)).and_then(|i| w.remove(i))
+            };
+            self.unlock_raw();
+            let Some(task) = doomed else { break };
+            make_ready(task);
+            evicted += 1;
+        }
+        if was_enabled {
+            x86_64::instructions::interrupts::enable();
+        }
+        evicted
+    }
+}
+
+/// WAITPID: SYS_EXIT ends the PROGRAM, as on aarch64 (SPINHUNT): the calling task's sibling threads follow it out at their
+/// next kill boundary, parked ones are woken to reach it. Nothing to do for a program with one thread.
+pub fn end_siblings() {
+    let cr3 = current_user_cr3().unwrap_or(0);
+    let Some(s) = cr3_slot(cr3) else { return };
+    if USER_SPACE_REFS[s].load(Ordering::Acquire) == 0 {
+        return;
+    }
+    term_stash(cr3, current_id().unwrap_or(0), Cause::Exit);
+    doom_address_space(cr3);
+    let _ = kill_wake_parked();
 }
