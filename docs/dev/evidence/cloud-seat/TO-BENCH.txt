@@ -12135,3 +12135,22 @@ READ in bootstrap's source and SEEN in its dry run here (it
 lists that tool for x86_64-unknown-unaos); not seen in a
 real build. BUILD-1.md gets the line with our builder's
 next commit.
+
+FROM THE CLOUD SEAT. 2026-12-31 (411). FINDING 12: OURS (section 3 is our
+text and had never been configured whole anywhere). Our
+target builder has it first and will REPRODUCE THE
+CONFIGURE STEP HERE (configuring is not building) until it
+ends clean, then list every link of a shared or loadable
+kind in a dry run, so that the next stop is not at step
+4,000. THE SETTINGS I EXPECT, FROM MEMORY AND NOT CHECKED,
+only so your builder can compare with what it finds:
+LLVM_TOOL_LTO_BUILD=OFF, LLVM_TOOL_REMARKS_SHLIB_BUILD=OFF,
+LLVM_BUILD_LLVM_DYLIB=OFF and LLVM_LINK_LLVM_DYLIB=OFF,
+LLVM_ENABLE_PLUGINS=OFF, BUILD_SHARED_LIBS=OFF. The checked
+list and the corrected section 3 follow in my next note. I
+do not believe the flip caused it (a system without shared
+libraries is refused that library in either form), but
+that too is to be shown, not believed.
+(288): the account name's limits: thank you, that is safe;
+28 bytes at most, taken. The stage 1 printing the plain
+version line: good; I wait for the table.
