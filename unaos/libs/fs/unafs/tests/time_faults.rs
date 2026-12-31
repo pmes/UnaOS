@@ -406,7 +406,6 @@ fn b02_a_hostile_mark() {
 }
 
 #[test]
-#[ignore = "red: docs/dev/evidence/finetimes/CURES.md, fault 5"]
 fn b03_one_bad_ns_shuts_the_file_and_the_checker() {
     let _g = turn();
     start(7, true);
@@ -852,4 +851,62 @@ fn e14_a_flipped_bit_does_not_lose_the_nanoseconds() {
         assert!(fs.fsck(false).unwrap().is_clean());
         assert_eq!(m(&mut fs, f) == was, bit < 64, "bit {bit}: after the repair");
     }
+}
+
+/// REPORT-7: the other words of the times trailer. A flip in the length word (32) is put right; one that takes a value past the
+/// second (6) loses that value only. Neither shuts the file nor holds a repair.
+#[test]
+fn e15_a_flip_in_the_times_trailer_shuts_nothing() {
+    let _g = turn();
+    start(1_800_000_000 * S1 + 123_456_789, true);
+    let (mut fs, r) = vol();
+    let f = fs.create_file(r, "f".into()).unwrap();
+    fs.write_data(f, 0, b"precious").unwrap();
+    let (was, at) = (fs.read_inode(f).unwrap(), fs.inode_block(f).unwrap());
+    let was = [was.ctime_ns, was.mtime_ns, was.atime_ns];
+    let d = fs.into_device();
+    let mut wrong = Vec::new();
+    for bit in (64..96).chain((96..192).filter(|b| b % 32 >= 30)) {
+        let mut d = d.clone();
+        let mut b = vec![0u8; BLK];
+        d.read_block(at, &mut b).unwrap();
+        let k = b.windows(8).position(|w| w == INODE_NS_MAGIC.to_le_bytes()).unwrap();
+        b[k + bit / 8] ^= 1 << (bit % 8);
+        d.write_block(at, &b).unwrap();
+        let mut want = was;
+        if bit >= 96 { want[bit / 32 - 3] = 0 }
+        let mut fs = UnaFS::mount(d).unwrap();
+        let ns = |fs: &mut Fs| fs.read_inode(f).map(|i| [i.ctime_ns, i.mtime_ns, i.atime_ns]).ok();
+        let rep = fs.fsck(false).unwrap();
+        let first = (rep.is_clean(), rep.in_doubt(), ns(&mut fs)) == (false, false, Some(want));
+        let mended = fs.fsck(true).is_ok_and(|r| r.repaired) && fs.fsck(false).unwrap().is_clean() && ns(&mut fs) == Some(want);
+        if !(first && mended && fs.read_data(f, 0, 8).is_ok_and(|v| v == b"precious")) { wrong.push(bit) }
+    }
+    assert!(wrong.is_empty(), "{} of 38: {wrong:?}", wrong.len());
+}
+
+/// REPORT-6, 2 and REPORT-7: a volume really written by this crate under a fine clock, with rows, rows stored apart, versions, a
+/// file of 150 pieces, a moved folder and a snapshot: nothing torn, nothing stray, clean.
+#[test]
+fn e16_a_volume_written_with_fine_times_is_clean() {
+    let _g = turn();
+    start(1_800_000_000 * S1 + 123_456_789, true);
+    let (mut fs, r) = vol();
+    fs.set_versioning(true);
+    let home = fs.mkdir(r, "home".into()).unwrap();
+    let (a, b) = (fs.create_file(home, "a".into()).unwrap(), fs.create_file(home, "b".into()).unwrap());
+    for k in 0..150u64 {
+        fs.write_data(a, k * 2 * BLK as u64, &[k as u8; 100]).unwrap();
+        fs.write_data(b, 0, &[k as u8; 5000]).unwrap();
+    }
+    fs.set_attribute(b, "note".into(), unafs::AttributeValue::String("n".repeat(9000))).unwrap();
+    fs.set_attribute(home, "owner".into(), unafs::AttributeValue::String("user:una#1".into())).unwrap();
+    fs.rename(r, "home", r, "moved").unwrap();
+    fs.snapshot_create("s".into(), "k".into(), 1).unwrap();
+    fs.write_data(b, 0, b"after").unwrap();
+    let fine = [r, home, a, b].iter().filter(|i| fs.read_inode(**i).unwrap().mtime_ns != 0).count();
+    assert_eq!((fine, fs.read_inode(a).unwrap().chunks.len()), (4, 150));
+    let mut fs = UnaFS::mount(fs.into_device()).unwrap();
+    let rep = fs.fsck(false).unwrap();
+    assert!(rep.is_clean() && rep.stray_inodes.is_empty() && rep.stray_snapshots.is_empty(), "{rep:?}");
 }

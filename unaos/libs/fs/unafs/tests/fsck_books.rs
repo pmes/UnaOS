@@ -18,6 +18,7 @@
 
 use unafs::fsck::Ways;
 use unafs::storage::{BLOCK_SIZE, BlockDevice, MemDevice};
+use unafs::fs::Replaced;
 use unafs::{AttributeValue as A, UnaFS};
 
 const BLK: usize = BLOCK_SIZE as usize;
@@ -312,5 +313,191 @@ fn a_whole_times_trailer_is_no_damage() {
     assert!(rep.is_clean() && rep.stray_inodes.is_empty(), "{rep:?}");
     fs.fsck(true).unwrap();
     assert_eq!(fs.free_blocks(), free);
+    assert_eq!(fs.read_data(f, 0, 5000).unwrap(), [5; 5000]);
+}
+
+/// A name found in the readable part of a damaged folder is for copying the file out. While the folder is damaged nothing is made,
+/// renamed or deleted in it, nothing is written into it, and not one byte of the volume changes.
+#[test]
+fn a_damaged_folder_is_only_read() {
+    let (mut fs, r) = vol(16);
+    let (home, other) = (fs.mkdir(r, "home".into()).unwrap(), fs.mkdir(r, "other".into()).unwrap());
+    let out = fs.create_file(other, "out".into()).unwrap();
+    let ids: Vec<u64> = (0..60).map(|k| fs.create_file(home, format!("file {k}")).unwrap()).collect();
+    fs.write_data(ids[0], 0, &[7; 5000]).unwrap();
+    let sub = fs.mkdir(home, "sub".into()).unwrap();
+    let (list, rec) = (contents(&mut fs, home), fs.inode_block(home).unwrap());
+    let d = fs.into_device();
+    let count = with(&d, list, |b| b[0] -= 1);
+    let zeros = with(&d, list, |b| b[..512].fill(0));
+    let size = with(&d, rec, |b| b[12..20].fill(0)); // id 8, kind 4, then the size
+    for (what, bad) in [("count", count), ("zeros", zeros), ("size 0", size)] {
+        let mut fs = UnaFS::mount(bad).unwrap();
+        if what == "count" {
+            assert_eq!(fs.resolve_path("/home/file 0").unwrap(), ids[0]);
+            assert_eq!(fs.read_data(ids[0], 0, 5000).unwrap(), [7; 5000]);
+        }
+        let (free, generation) = (fs.free_blocks(), fs.root_generation());
+        let mut tries: Vec<(&str, bool)> = Vec::new();
+        tries.push(("create", fs.create_file(home, "new".into()).is_ok()));
+        tries.push(("mkdir", fs.mkdir(home, "new".into()).is_ok()));
+        tries.push(("save in one step", matches!(fs.replace_fresh(home, "file 0", &Default::default(), b"x"), Replaced::Landed(_))));
+        tries.push(("rename inside", fs.rename(home, "file 0", home, "x").is_ok()));
+        tries.push(("rename out", fs.rename(home, "file 0", other, "x").is_ok()));
+        tries.push(("rename in", fs.rename(other, "out", home, "x").is_ok()));
+        tries.push(("rename over", matches!(fs.rename_over(other, "out", home, "file 0", true, &[]), Replaced::Landed(_))));
+        tries.push(("unlink", fs.unlink(home, "file 0").is_ok()));
+        tries.push(("rmdir in it", fs.rmdir(home, "sub").is_ok()));
+        tries.push(("rmdir of it", fs.rmdir(r, "home").is_ok()));
+        tries.push(("write", fs.write_data(home, 0, b"x").is_ok()));
+        tries.push(("truncate", fs.truncate_data(home, 0).is_ok()));
+        tries.push(("replace", matches!(fs.replace_data(home, b"x", false), Replaced::Landed(_))));
+        let went: Vec<_> = tries.iter().filter(|t| t.1).map(|t| t.0).collect();
+        assert!(went.is_empty(), "{what}: not refused: {went:?}");
+        assert_eq!((fs.free_blocks(), fs.root_generation()), (free, generation), "{what}: something was written");
+        assert!(fs.inode_block(out).is_some() && fs.inode_block(sub).is_some());
+    }
+}
+
+/// A folder /home of 90 files and 2 folders, its list's bytes on the disk, and every name with its number.
+fn crowded() -> (MemDevice, u64, Vec<u64>, usize, Vec<(String, u64)>) {
+    let (mut fs, r) = vol(16);
+    let home = fs.mkdir(r, "home".into()).unwrap();
+    let mut names: Vec<(String, u64)> = (0..90).map(|k| {
+        let f = fs.create_file(home, format!("file {k}")).unwrap();
+        fs.write_data(f, 0, &f.to_le_bytes()).unwrap();
+        (format!("file {k}"), f)
+    }).collect();
+    for n in ["sub", "tub"] {
+        names.push((n.into(), fs.mkdir(home, n.into()).unwrap()));
+    }
+    let i = fs.read_inode(home).unwrap();
+    let at = i.chunks.iter().flat_map(|e| (0..e.length.div_ceil(4096)).map(|k| e.physical_block + k)).collect();
+    (fs.into_device(), home, at, i.size as usize, names)
+}
+/// Every name leads to its file and the file has its contents.
+fn all_there(fs: &mut Fs, names: &[(String, u64)]) -> bool {
+    names.iter().all(|(n, id)| fs.resolve_path(&format!("/home/{n}")).is_ok_and(|i| i == *id) && (n.ends_with("ub") || fs.read_data(*id, 0, 8).unwrap() == id.to_le_bytes()))
+}
+
+/// REPORT-8: every bit of the list flipped once. Where the list is still taken as whole and a name has another number: not clean, no
+/// verb acts through that name and nothing changes; the repair gives every file its name back, with no word from a person.
+#[test]
+fn the_number_of_an_entry_is_not_believed() {
+    let (d, home, at, size, names) = crowded();
+    let (mut astray, mut wrong) = (0, Vec::new());
+    for bit in 0..size * 8 {
+        let bad = with(&d, at[bit / 8 / BLK], |b| b[bit / 8 % BLK] ^= 1 << (bit % 8));
+        let mut fs = UnaFS::mount(bad).unwrap();
+        let Ok(list) = fs.ls(home) else { continue };
+        let Some((name, id)) = names.iter().find(|(n, id)| list.iter().any(|e| e.name == *n && e.inode_id != *id)) else { continue };
+        astray += 1;
+        let mut faults = Vec::new();
+        let (free, generation) = (fs.free_blocks(), fs.root_generation());
+        faults.push(("clean", fs.fsck(false).unwrap().is_clean()));
+        faults.push(("found", fs.resolve_path(&format!("/home/{name}")).is_ok()));
+        faults.push(("unlink", fs.unlink(home, name).is_ok()));
+        faults.push(("rmdir", fs.rmdir(home, name).is_ok()));
+        faults.push(("rename", fs.rename(home, name, home, "x").is_ok()));
+        faults.push(("rename over", matches!(fs.rename_over(home, if name == "file 1" { "file 2" } else { "file 1" }, home, name, false, &[]), Replaced::Landed(_))));
+        faults.push(("save", matches!(fs.replace_fresh(home, name, &Default::default(), b"x"), Replaced::Landed(_))));
+        faults.push(("changed", (free, generation) != (fs.free_blocks(), fs.root_generation())));
+        if faults.iter().all(|f| !f.1) && astray % 9 == 0 { // the repair of every ninth: each reads 92 files twice
+            let rep = fs.fsck(true).unwrap();
+            faults.push(("held", !rep.repaired));
+            faults.push(("not mended", !fs.fsck(false).unwrap().is_clean() || !all_there(&mut fs, &names)));
+        }
+        if faults.iter().any(|f| f.1) {
+            wrong.push((bit, name.clone(), *id, faults.iter().filter(|f| f.1).map(|f| f.0).collect::<Vec<_>>()));
+        }
+    }
+    println!("{astray} of {} flips lead a name astray", size * 8);
+    assert!(astray > 500 && wrong.is_empty(), "{} of {astray}, first {:?}", wrong.len(), &wrong[..wrong.len().min(4)]);
+}
+
+/// The disk with the entry `name` of /home saying `number`.
+fn renumbered(d: &MemDevice, at: &[u64], name: &str, number: u64) -> MemDevice {
+    let mut d = d.clone();
+    for at in at {
+        d = with(&d, *at, |b| {
+            if let Some(k) = b.windows(name.len() + 8).position(|w| w[..8] == (name.len() as u64).to_le_bytes() && &w[8..] == name.as_bytes()) {
+                b[k + 8 + name.len()..][..8].copy_from_slice(&number.to_le_bytes());
+            }
+        });
+    }
+    d
+}
+
+/// A name whose number reads 1, 2, 3, 4, its own folder or another folder: deleting it is refused and nothing is lost.
+#[test]
+fn a_delete_never_reaches_the_volumes_own() {
+    let (d, home, at, _, names) = crowded();
+    let sub = names[90].1;
+    for number in [1, 2, 3, 4, home, sub] {
+        let mut fs = UnaFS::mount(renumbered(&d, &at, "file 7", number)).unwrap();
+        assert!(fs.unlink(home, "file 7").is_err(), "{number}: deleted");
+        let mut fs = UnaFS::mount(fs.into_device()).unwrap_or_else(|e| panic!("{number}: {e}"));
+        assert!(!fs.fsck(false).unwrap().is_clean(), "{number}");
+        assert!(fs.fsck(true).unwrap().repaired, "{number}");
+        assert!(fs.fsck(false).unwrap().is_clean() && all_there(&mut fs, &names), "{number}");
+    }
+}
+
+/// `--forget` of such a name takes the name, never the inode it leads to.
+#[test]
+fn forget_of_a_wrong_name_takes_the_name_only() {
+    let (d, home, at, _, names) = crowded();
+    for number in [1, 4, names[20].1, names[90].1] {
+        let mut fs = UnaFS::mount(renumbered(&d, &at, "file 7", number)).unwrap();
+        let rep = fs.repair_with(&Ways { forget: vec![(home, "file 7".into())], ..Ways::default() });
+        assert!(rep.is_ok_and(|r| r.repaired), "{number}");
+        let mut fs = UnaFS::mount(fs.into_device()).unwrap();
+        assert!(fs.fsck(false).unwrap().is_clean() && all_there(&mut fs, &names), "{number}");
+    }
+}
+
+/// Before version 6 no inode says its place: two names of one file are named, and a person takes one away. And a folder made anew
+/// there gives no name twice (REPORT-8, 5.1).
+#[test]
+fn an_old_volume_with_a_wrong_number() {
+    let mut fs = UnaFS::format_with_version(MemDevice::new(), 16, 5).unwrap();
+    let r = fs.superblock().root_inode;
+    let home = fs.mkdir(r, "home".into()).unwrap();
+    let ids = ["a", "b", "c"].map(|n| fs.create_file(home, n.into()).unwrap());
+    fs.write_data(ids[1], 0, b"bee").unwrap();
+    fs.create_file(home, format!("found-{}", ids[0])).unwrap();
+    let at = contents(&mut fs, home);
+    let mut fs = UnaFS::mount(renumbered(&fs.into_device(), &[at], "a", ids[1])).unwrap();
+    assert!(!fs.fsck(false).unwrap().is_clean(), "two names of one inode");
+    assert!(fs.repair_with(&Ways { forget: vec![(home, "a".into())], ..Ways::default() }).unwrap().repaired);
+    assert!(fs.fsck(false).unwrap().is_clean());
+    assert_eq!(fs.read_data(ids[1], 0, 3).unwrap(), b"bee");
+    // The file that was called "a" has no name now. The list of the folder is lost as well: it is made anew.
+    let at = contents(&mut fs, home);
+    let mut fs = UnaFS::mount(with(&fs.into_device(), at, |b| b[0] ^= 1)).unwrap();
+    assert!(fs.repair_with(&accept(&[home])).unwrap().repaired);
+    let list = fs.ls(home).unwrap();
+    let names: std::collections::BTreeSet<_> = list.iter().map(|e| &e.name).collect();
+    assert_eq!((list.len(), names.len()), (4, 4), "{names:?}");
+    assert!(fs.fsck(false).unwrap().is_clean());
+}
+
+/// REPORT-8, 5.2: a torn inode that a snapshot holds too: the volume is clean again once a person gives the snapshot up.
+#[test]
+fn a_torn_inode_in_a_snapshot_goes_with_it() {
+    let (mut fs, r) = vol(16);
+    let f = fs.create_file(r, "f".into()).unwrap();
+    fs.write_data(f, 0, &[5; 5000]).unwrap();
+    let g = fs.snapshot_create("s".into(), "k".into(), 1).unwrap();
+    let at = fs.inode_block(f).unwrap();
+    let bad = with(&fs.into_device(), at, |b| {
+        let k = b.windows(8).position(|w| w == b"UNAFSMT1").unwrap();
+        b[k] ^= 1;
+    });
+    let mut fs = UnaFS::mount(bad).unwrap();
+    assert!(fs.fsck(true).unwrap().repaired);
+    assert_eq!(fs.fsck(false).unwrap().torn_snapshots, [g]);
+    assert!(fs.repair_with(&Ways { forget_snapshots: vec![g], ..Ways::default() }).unwrap().repaired);
+    assert!(fs.fsck(false).unwrap().is_clean());
     assert_eq!(fs.read_data(f, 0, 5000).unwrap(), [5; 5000]);
 }
