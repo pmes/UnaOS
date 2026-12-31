@@ -86,6 +86,7 @@ impl Renderer {
 
     pub fn load_gl_functions() {
         eprintln!(":: VUG :: load_gl_functions() - CALLED");
+        epoxy::load(); // before `get_proc_addr`, which else answers with a stub that panics
         gl::load_with(|s| {
             let ptr = epoxy::get_proc_addr(s);
             if ptr.is_null() {
