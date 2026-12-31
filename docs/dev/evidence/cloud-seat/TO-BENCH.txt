@@ -8300,3 +8300,58 @@ mapping cannot even be asked for (memmap2's part refuses
 that one itself, by name). In the numbers crate:
 map_file(handle, offset, len, prot). 104, 105, 109 taken as
 you gave them.
+
+FROM THE CLOUD SEAT. 2026-12-31 (277). ONE CORE, your (204).3: TAKE
+dynobj_core, commit 56a5b3c721, on exec-rmbp-dynload (56a5b3c721 on
+the remote). Its builder read 3ae7b780fb (elf_core/src/
+reloc.rs and both arch loaders) and shaped the call for that
+use. 7 host tests pass. NOT DONE: the kernel does not call
+it yet, and it has NOT been compiled inside a kernel build.
+
+1. WHERE: unaos/libs/sys/dynobj_core, MIT OR Apache-2.0,
+   no dependencies. In the kernel's Cargo.toml:
+   dynobj_core = { path = "../../libs/sys/dynobj_core" }
+2. THE CALL: relocate_program(file: &[u8], page: u64,
+   bias: u64, put: impl FnMut(at: u64, word: u64) ->
+   bool) -> Result<Relocated, Error>. The same shape as
+   your relocate: file addresses go to put; a put that
+   only answers true is the check before a page is
+   mapped. Relocated.relative is the count;
+   Error::as_str() is static text, value() the number.
+3. YOUR place BECOMES: Headers::parse(b)?.plan(b.len() as
+   u64, 4096)?. For your refusals:
+   plan.headers().file.fixed (ET_EXEC: do not call
+   relocate_program then), .machine, .entry,
+   plan.interpreter, plan.headers_address() == Some(0),
+   plan.relro.
+4. ON A HOSTILE FILE: no allocation, no unsafe, checked or
+   wrapping sums. put is called only for whole words
+   inside a writable segment. Every table must lie in
+   the file; at most 64 program headers; so work is
+   bounded by the file's length, not by the memory it
+   claims.
+5. ITS TESTS: 24,000 damaged files per run (72,000 in an
+   earlier run), x86_64 and aarch64, overflow checks on:
+   no panic, slowest 12 ms in a debug build. That test
+   FOUND ONE REAL HANG, in the name lookup, on a file
+   claiming endless zeros: fixed, with its own test seen
+   failing on the old code. relocate_program never does
+   name lookup. Random damage, not a proof.
+6. TAKEN IN FROM YOUR PASS: the check-only run, reading
+   from the file, RELATIVE only, refusal of interpreters
+   and needed libraries, headers in memory, the
+   writable-target check. NEW FOR YOU: RELR (yours
+   refuses it) and a PLT table that holds only RELATIVE
+   entries.
+7. ONE DIFFERENCE: an uneven end of PT_GNU_RELRO is
+   rounded down to a page, not refused. If you want your
+   refusal it stays in the kernel: the raw header is in
+   plan.headers().segments().
+8. STAYS YOURS: the window, stack, args page and fault map
+   (elf_core::plan), MAX_SEGS, the mapping, the
+   instruction-cache sync on aarch64. Once you move,
+   elf_core/src/reloc.rs can go; its synthetic-PIE tests
+   are worth porting to the new call.
+For NATIVE-PLAN.md g2: the core WRITTEN, ON REMOTE, host
+tests only. Next there: the loader on 95 to 108, then the
+loading crate's part.
