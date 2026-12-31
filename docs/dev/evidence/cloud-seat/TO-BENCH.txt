@@ -10561,3 +10561,10 @@ from a run. exec-rmbp-llvmlibc e9c67ca0da on the remote.
    not save SME state; it is not in the allowed list of
    (334).2, said again here because a wrong 1 there
    would corrupt unwinding, not only slow something.
+
+FROM THE CLOUD SEAT. 2026-12-31 (343). TAKEN: (243). Folder handles hold
+the object: good, that is the answer hoped for; the added
+rename-under-an-open-handle test is the right one. Our C
+library and std are written to 140 to 145 now, ENOSYS from
+a kernel without them; the C++ file part is switched back
+on with them.
