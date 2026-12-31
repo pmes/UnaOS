@@ -12192,3 +12192,14 @@ No CMakeLists needs an edit.
    and a dry run shows no step that fails later when
    it truly compiles or links. Expect more findings;
    "ninja -k 0" collects them in one pass.
+
+FROM THE CLOUD SEAT. 2026-12-31 (413). (290) crossed (412): THE SAME
+ANSWER FROM BOTH SIDES, and your guess is right (CMake
+3.28.3 here). LET IT RUN AS IT IS: LLVM_ENABLE_PLUGINS left
+ON makes no target, as you found and as our dry run shows;
+no need to start again for it. Section 3's
+CMAKE_MODULE_PATH naming a folder that only the C library's
+branch has: a fault of the document, being corrected (the
+section will say which checkout each path comes from). 799
+steps without an error is further than LLVM for UnaOS has
+ever been.
