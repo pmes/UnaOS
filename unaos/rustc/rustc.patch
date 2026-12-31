@@ -702,6 +702,16 @@ Against: 76456a688bc0ed897fa23a677d4ddb5b3fdb575a (1.101.0-nightly (76456a688 20
 +    "x86_64-unknown-unaos",
  ];
  
+--- a/src/bootstrap/src/utils/helpers.rs
++++ b/src/bootstrap/src/utils/helpers.rs
+@@ -239,5 +239,6 @@
+         || target.contains("bpf")
+         || target.contains("switch")
+-        || target.contains("l4re"))
++        || target.contains("l4re")
++        || target.contains("unaos"))
+ }
+ 
 --- a/src/doc/rustc/src/SUMMARY.md
 +++ b/src/doc/rustc/src/SUMMARY.md
 @@ -142,4 +142,5 @@

@@ -1,0 +1,67 @@
+For unaos/std/library: patch -d unaos/std/library -p1. What an x.py build of std demands and -Zbuild-std does not show
+(cargo silences lints there): std denies implicit_provenance_casts, and an unused function is an error.
+--- a/std/src/sys/pal/unaos/mod.rs
++++ b/std/src/sys/pal/unaos/mod.rs
+@@ -5,8 +5,8 @@
+ 
+ use unaos_abi::{self as abi, *};
+ 
+-use crate::io;
+ use crate::sync::Mutex;
++use crate::{io, ptr};
+ 
+ #[cfg(all(feature = "panic-unwind", not(test)))]
+ mod eh_frame;
+@@ -25,10 +25,6 @@
+     io::Error::from_raw_os_error(errno.wrapping_neg() as i32)
+ }
+ 
+-pub fn sleep_ms(ms: u64) {
+-    abi::sleep_ms(ms);
+-}
+-
+ /// The calling thread's id and the kernel's tick count.
+ pub fn info() -> UserInfo {
+     let mut i = UserInfo::default();
+@@ -102,7 +98,8 @@
+     }
+     start_thread_locals();
+     let argc = argc() as isize;
+-    let argv = (USER_ARGS_VA as usize + ARGS_HDR_LEN) as *const *const u8;
++    let argv: *const *const u8 =
++        ptr::with_exposed_provenance(USER_ARGS_VA as usize + ARGS_HDR_LEN);
+     // SAFETY: the linker brackets the constructor table with these two symbols (equal when there
+     // are none), and `main` is the one rustc writes for the program. A shared object has std's
+     // start code too, but no `main`, and is never started. The argv table on the args page ends in
+@@ -159,7 +156,7 @@
+ fn args_page() -> &'static [u8; USER_ARGS_BYTES] {
+     // SAFETY: the page is mapped readable at this address in every program and is never written
+     // again.
+-    unsafe { &*(USER_ARGS_VA as *const [u8; USER_ARGS_BYTES]) }
++    unsafe { &*ptr::with_exposed_provenance::<[u8; USER_ARGS_BYTES]>(USER_ARGS_VA as usize) }
+ }
+ 
+ pub fn argc() -> usize {
+--- a/std/src/sys/process/unaos.rs
++++ b/std/src/sys/process/unaos.rs
+@@ -180,9 +180,9 @@
+         let pid = cvt(unsafe {
+             abi::spawn(&SpawnReq {
+                 path: spawn_arg(path.as_bytes()),
+-                args: args.as_ptr() as u64,
++                args: args.as_ptr().expose_provenance() as u64,
+                 args_len: args.len() as u64,
+-                env: vars.as_ptr() as u64,
++                env: vars.as_ptr().expose_provenance() as u64,
+                 env_len: vars.len() as u64,
+                 cwd: spawn_arg(cwd.as_bytes()),
+                 stdio: [stdin.child, stdout.child, stderr.child],
+@@ -194,7 +194,7 @@
+ }
+ 
+ fn spawn_arg(b: &[u8]) -> SpawnArg {
+-    SpawnArg { ptr: b.as_ptr() as u64, len: b.len() as u64 }
++    SpawnArg { ptr: b.as_ptr().expose_provenance() as u64, len: b.len() as u64 }
+ }
+ 
+ fn spawn_args(all: &[OsString]) -> io::Result<Vec<SpawnArg>> {
