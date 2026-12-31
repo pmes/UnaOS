@@ -79,3 +79,227 @@ P3 v7 a save with sound .new and .new2 there: 60 writes, 1028 cuts: no mount 0, 
 P3 v7 a file of a long name: 17 writes, 301 cuts: no mount 0, not clean 0, a file named twice in the two folders 0, a name the guard refuses 0 ; before 291, after or between 10
 P3 v7 five moves in one commit: 57 writes, 621 cuts: no mount 0, not clean 0, a file named twice in the two folders 0, a name the guard refuses 0 ; before 611, after or between 10
 P3 all: 26560 cuts; entries whose inode says another name than the entry 0, saves that stepped round 0
+=== 4
+P4 number flips not among the hits: 0 []
+P4 ids [9, 10, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100, 101]
+P4 flips 838 ; hits by how often the name stands in that block {0: 6, 1: 619, 2: 213} ; order [12, 13, 14, 15]
+P4 v7: 838 flips of 44376 leave a list that is taken while a name leads elsewhere: {"1 to 4": 15, "elsewhere": 24, "same folder": 799}
+P4   A save: {"refused by the guard, 1 to 4": 15, "refused by the guard, elsewhere": 24, "refused by the guard, same folder": 799} ; of those that went through: {}
+P4   A delete: {"refused by something else, 1 to 4": 4, "refused by something else, elsewhere": 8, "refused by something else, same folder": 8, "refused by the guard, 1 to 4": 11, "refused by the guard, elsewhere": 16, "refused by the guard, same folder": 791} ; of those that went through: {}
+P4   B save: {"refused by something else, same folder": 16, "refused by the guard, 1 to 4": 15, "refused by the guard, elsewhere": 24, "went through, same folder": 783} ; of those that went through: {"ONE OTHER FILE LOST": 783}
+P4   B delete: {"refused by something else, 1 to 4": 4, "refused by something else, elsewhere": 8, "refused by something else, same folder": 16, "refused by the guard, 1 to 4": 11, "refused by the guard, elsewhere": 16, "went through, same folder": 783} ; of those that went through: {"ONE OTHER FILE LOST": 783}
+P4   C save: {"refused by something else, elsewhere": 12, "refused by something else, same folder": 16, "refused by the guard, 1 to 4": 15, "went through, elsewhere": 12, "went through, same folder": 783} ; of those that went through: {"ONE OTHER FILE LOST": 795}
+P4   C delete: {"refused by something else, 1 to 4": 4, "refused by something else, elsewhere": 12, "refused by something else, same folder": 16, "refused by the guard, 1 to 4": 11, "went through, elsewhere": 12, "went through, same folder": 783} ; of those that went through: {"ONE OTHER FILE LOST": 795}
+P4   D save: {"refused by the guard, 1 to 4": 15, "refused by the guard, elsewhere": 24, "refused by the guard, same folder": 356, "went through, same folder": 443} ; of those that went through: {"ONE OTHER FILE LOST": 443}
+P4   D delete: {"refused by something else, 1 to 4": 4, "refused by something else, elsewhere": 8, "refused by something else, same folder": 8, "refused by the guard, 1 to 4": 11, "refused by the guard, elsewhere": 16, "refused by the guard, same folder": 348, "went through, same folder": 443} ; of those that went through: {"ONE OTHER FILE LOST": 443}
+P4   M save: {"refused by the guard, 1 to 4": 15, "refused by the guard, elsewhere": 24, "refused by the guard, same folder": 534, "went through, same folder": 265} ; of those that went through: {"ONE OTHER FILE LOST": 265}
+P4   M delete: {"refused by something else, 1 to 4": 4, "refused by something else, elsewhere": 8, "refused by something else, same folder": 8, "refused by the guard, 1 to 4": 11, "refused by the guard, elsewhere": 16, "refused by the guard, same folder": 526, "went through, same folder": 265} ; of those that went through: {"ONE OTHER FILE LOST": 265}
+P4   N save: {"refused by the guard, 1 to 4": 15, "refused by the guard, elsewhere": 24, "refused by the guard, same folder": 799} ; of those that went through: {}
+P4   N delete: {"refused by something else, 1 to 4": 4, "refused by something else, elsewhere": 8, "refused by something else, same folder": 8, "refused by the guard, 1 to 4": 11, "refused by the guard, elsewhere": 16, "refused by the guard, same folder": 791} ; of those that went through: {}
+P4   - save: {"refused by something else, 1 to 4": 5, "refused by something else, elsewhere": 12, "refused by something else, same folder": 16, "went through, 1 to 4": 10, "went through, elsewhere": 12, "went through, same folder": 783} ; of those that went through: {"MOUNTS NO MORE": 4, "ONE OTHER FILE LOST": 795, "no other file lost": 6}
+P4   - delete: {"refused by something else, 1 to 4": 5, "refused by something else, elsewhere": 12, "refused by something else, same folder": 16, "went through, 1 to 4": 10, "went through, elsewhere": 12, "went through, same folder": 783} ; of those that went through: {"MOUNTS NO MORE": 4, "ONE OTHER FILE LOST": 795, "no other file lost": 6}
+P4   v7 after `fsck --repair` alone:
+P4       12 a save under M then destroys the other file false, clean before false, clean after the repair false, one file under two names false, the guard now passes the WRONG name false, a name it refuses false
+P4       11 a save under M then destroys the other file false, clean before false, clean after the repair false, one file under two names true, the guard now passes the WRONG name false, a name it refuses false
+P4        3 a save under M then destroys the other file false, clean before true, clean after the repair true, one file under two names false, the guard now passes the WRONG name false, a name it refuses true
+P4      276 a save under M then destroys the other file false, clean before true, clean after the repair true, one file under two names true, the guard now passes the WRONG name false, a name it refuses true
+P4      265 a save under M then destroys the other file true, clean before false, clean after the repair true, one file under two names false, the guard now passes the WRONG name true, a name it refuses false
+P4      271 a save under M then destroys the other file true, clean before false, clean after the repair true, one file under two names true, the guard now passes the WRONG name true, a name it refuses true
+P4     such as ["0sub in 5 -> 1 which says (no name) in 0", "a file with a rather lon in 5 -> 13 which says a file with a rather lon in 5"]
+P4 flips 838 ; hits by how often the name stands in that block {0: 6, 1: 619, 2: 213} ; order [12, 13, 14, 15]
+P4 v6: 838 flips of 44376 leave a list that is taken while a name leads elsewhere: {"1 to 4": 15, "elsewhere": 24, "same folder": 799}
+P4   A save: {"refused by the guard, 1 to 4": 15, "refused by the guard, elsewhere": 24, "refused by the guard, same folder": 799} ; of those that went through: {}
+P4   A delete: {"refused by something else, 1 to 4": 4, "refused by something else, elsewhere": 8, "refused by something else, same folder": 8, "refused by the guard, 1 to 4": 11, "refused by the guard, elsewhere": 16, "refused by the guard, same folder": 791} ; of those that went through: {}
+P4   B save: {"refused by something else, same folder": 16, "refused by the guard, 1 to 4": 15, "refused by the guard, elsewhere": 24, "went through, same folder": 783} ; of those that went through: {"ONE OTHER FILE LOST": 783}
+P4   B delete: {"refused by something else, 1 to 4": 4, "refused by something else, elsewhere": 8, "refused by something else, same folder": 16, "refused by the guard, 1 to 4": 11, "refused by the guard, elsewhere": 16, "went through, same folder": 783} ; of those that went through: {"ONE OTHER FILE LOST": 783}
+P4   C save: {"refused by something else, elsewhere": 12, "refused by something else, same folder": 16, "refused by the guard, 1 to 4": 15, "went through, elsewhere": 12, "went through, same folder": 783} ; of those that went through: {"ONE OTHER FILE LOST": 795}
+P4   C delete: {"refused by something else, 1 to 4": 4, "refused by something else, elsewhere": 12, "refused by something else, same folder": 16, "refused by the guard, 1 to 4": 11, "went through, elsewhere": 12, "went through, same folder": 783} ; of those that went through: {"ONE OTHER FILE LOST": 795}
+P4   D save: {"refused by the guard, 1 to 4": 15, "refused by the guard, elsewhere": 24, "refused by the guard, same folder": 356, "went through, same folder": 443} ; of those that went through: {"ONE OTHER FILE LOST": 443}
+P4   D delete: {"refused by something else, 1 to 4": 4, "refused by something else, elsewhere": 8, "refused by something else, same folder": 8, "refused by the guard, 1 to 4": 11, "refused by the guard, elsewhere": 16, "refused by the guard, same folder": 348, "went through, same folder": 443} ; of those that went through: {"ONE OTHER FILE LOST": 443}
+P4   M save: {"refused by the guard, 1 to 4": 15, "refused by the guard, elsewhere": 24, "refused by the guard, same folder": 534, "went through, same folder": 265} ; of those that went through: {"ONE OTHER FILE LOST": 265}
+P4   M delete: {"refused by something else, 1 to 4": 4, "refused by something else, elsewhere": 8, "refused by something else, same folder": 8, "refused by the guard, 1 to 4": 11, "refused by the guard, elsewhere": 16, "refused by the guard, same folder": 526, "went through, same folder": 265} ; of those that went through: {"ONE OTHER FILE LOST": 265}
+P4   N save: {"refused by the guard, 1 to 4": 15, "refused by the guard, elsewhere": 24, "refused by the guard, same folder": 799} ; of those that went through: {}
+P4   N delete: {"refused by something else, 1 to 4": 4, "refused by something else, elsewhere": 8, "refused by something else, same folder": 8, "refused by the guard, 1 to 4": 11, "refused by the guard, elsewhere": 16, "refused by the guard, same folder": 791} ; of those that went through: {}
+P4   - save: {"refused by something else, 1 to 4": 5, "refused by something else, elsewhere": 12, "refused by something else, same folder": 16, "went through, 1 to 4": 10, "went through, elsewhere": 12, "went through, same folder": 783} ; of those that went through: {"MOUNTS NO MORE": 4, "ONE OTHER FILE LOST": 795, "no other file lost": 6}
+P4   - delete: {"refused by something else, 1 to 4": 5, "refused by something else, elsewhere": 12, "refused by something else, same folder": 16, "went through, 1 to 4": 10, "went through, elsewhere": 12, "went through, same folder": 783} ; of those that went through: {"MOUNTS NO MORE": 4, "ONE OTHER FILE LOST": 795, "no other file lost": 6}
+P4   v6 after `fsck --repair` alone:
+P4       12 a save under M then destroys the other file false, clean before false, clean after the repair false, one file under two names false, the guard now passes the WRONG name false, a name it refuses false
+P4       11 a save under M then destroys the other file false, clean before false, clean after the repair false, one file under two names true, the guard now passes the WRONG name false, a name it refuses false
+P4        3 a save under M then destroys the other file false, clean before true, clean after the repair true, one file under two names false, the guard now passes the WRONG name false, a name it refuses true
+P4      276 a save under M then destroys the other file false, clean before true, clean after the repair true, one file under two names true, the guard now passes the WRONG name false, a name it refuses true
+P4      265 a save under M then destroys the other file true, clean before false, clean after the repair true, one file under two names false, the guard now passes the WRONG name true, a name it refuses false
+P4      271 a save under M then destroys the other file true, clean before false, clean after the repair true, one file under two names true, the guard now passes the WRONG name true, a name it refuses true
+P4     such as ["0sub in 5 -> 1 which says (no name) in 0", "a file with a rather lon in 5 -> 13 which says a file with a rather lon in 5"]
+P4 flips 838 ; hits by how often the name stands in that block {0: 6, 1: 619, 2: 213} ; order [12, 13, 14, 15]
+P4 v5: 838 flips of 44376 leave a list that is taken while a name leads elsewhere: {"1 to 4": 15, "elsewhere": 24, "same folder": 799}
+P4   A save: {"refused by something else, elsewhere": 12, "refused by something else, same folder": 16, "refused by the guard, 1 to 4": 15, "went through, elsewhere": 12, "went through, same folder": 783} ; of those that went through: {"ONE OTHER FILE LOST": 795}
+P4   A delete: {"refused by something else, 1 to 4": 4, "refused by something else, elsewhere": 12, "refused by something else, same folder": 16, "refused by the guard, 1 to 4": 11, "went through, elsewhere": 12, "went through, same folder": 783} ; of those that went through: {"ONE OTHER FILE LOST": 795}
+P4   B save: {"refused by something else, elsewhere": 12, "refused by something else, same folder": 16, "refused by the guard, 1 to 4": 15, "went through, elsewhere": 12, "went through, same folder": 783} ; of those that went through: {"ONE OTHER FILE LOST": 795}
+P4   B delete: {"refused by something else, 1 to 4": 4, "refused by something else, elsewhere": 12, "refused by something else, same folder": 16, "refused by the guard, 1 to 4": 11, "went through, elsewhere": 12, "went through, same folder": 783} ; of those that went through: {"ONE OTHER FILE LOST": 795}
+P4   C save: {"refused by something else, elsewhere": 12, "refused by something else, same folder": 16, "refused by the guard, 1 to 4": 15, "went through, elsewhere": 12, "went through, same folder": 783} ; of those that went through: {"ONE OTHER FILE LOST": 795}
+P4   C delete: {"refused by something else, 1 to 4": 4, "refused by something else, elsewhere": 12, "refused by something else, same folder": 16, "refused by the guard, 1 to 4": 11, "went through, elsewhere": 12, "went through, same folder": 783} ; of those that went through: {"ONE OTHER FILE LOST": 795}
+P4   D save: {"refused by something else, elsewhere": 12, "refused by something else, same folder": 16, "refused by the guard, 1 to 4": 15, "went through, elsewhere": 12, "went through, same folder": 783} ; of those that went through: {"ONE OTHER FILE LOST": 795}
+P4   D delete: {"refused by something else, 1 to 4": 4, "refused by something else, elsewhere": 12, "refused by something else, same folder": 16, "refused by the guard, 1 to 4": 11, "went through, elsewhere": 12, "went through, same folder": 783} ; of those that went through: {"ONE OTHER FILE LOST": 795}
+P4   M save: {"refused by something else, elsewhere": 12, "refused by the guard, 1 to 4": 15, "refused by the guard, same folder": 534, "went through, elsewhere": 12, "went through, same folder": 265} ; of those that went through: {"ONE OTHER FILE LOST": 277}
+P4   M delete: {"refused by something else, 1 to 4": 4, "refused by something else, elsewhere": 12, "refused by something else, same folder": 8, "refused by the guard, 1 to 4": 11, "refused by the guard, same folder": 526, "went through, elsewhere": 12, "went through, same folder": 265} ; of those that went through: {"ONE OTHER FILE LOST": 277}
+P4   N save: {"refused by something else, elsewhere": 12, "refused by the guard, 1 to 4": 15, "refused by the guard, same folder": 799, "went through, elsewhere": 12} ; of those that went through: {"ONE OTHER FILE LOST": 12}
+P4   N delete: {"refused by something else, 1 to 4": 4, "refused by something else, elsewhere": 12, "refused by something else, same folder": 8, "refused by the guard, 1 to 4": 11, "refused by the guard, same folder": 791, "went through, elsewhere": 12} ; of those that went through: {"ONE OTHER FILE LOST": 12}
+P4   - save: {"refused by something else, 1 to 4": 5, "refused by something else, elsewhere": 12, "refused by something else, same folder": 16, "went through, 1 to 4": 10, "went through, elsewhere": 12, "went through, same folder": 783} ; of those that went through: {"MOUNTS NO MORE": 4, "ONE OTHER FILE LOST": 795, "no other file lost": 6}
+P4   - delete: {"refused by something else, 1 to 4": 5, "refused by something else, elsewhere": 12, "refused by something else, same folder": 16, "went through, 1 to 4": 10, "went through, elsewhere": 12, "went through, same folder": 783} ; of those that went through: {"MOUNTS NO MORE": 4, "ONE OTHER FILE LOST": 795, "no other file lost": 6}
+P4 flips 838 ; hits by how often the name stands in that block {0: 6, 1: 619, 2: 213} ; order [12, 13, 14, 15]
+P4 v3: 838 flips of 44376 leave a list that is taken while a name leads elsewhere: {"1 to 4": 15, "elsewhere": 24, "same folder": 799}
+P4   A save: {"refused by something else, elsewhere": 12, "refused by something else, same folder": 16, "refused by the guard, 1 to 4": 15, "went through, elsewhere": 12, "went through, same folder": 783} ; of those that went through: {"ONE OTHER FILE LOST": 795}
+P4   A delete: {"refused by something else, 1 to 4": 4, "refused by something else, elsewhere": 12, "refused by something else, same folder": 16, "refused by the guard, 1 to 4": 11, "went through, elsewhere": 12, "went through, same folder": 783} ; of those that went through: {"ONE OTHER FILE LOST": 795}
+P4   B save: {"refused by something else, elsewhere": 12, "refused by something else, same folder": 16, "refused by the guard, 1 to 4": 15, "went through, elsewhere": 12, "went through, same folder": 783} ; of those that went through: {"ONE OTHER FILE LOST": 795}
+P4   B delete: {"refused by something else, 1 to 4": 4, "refused by something else, elsewhere": 12, "refused by something else, same folder": 16, "refused by the guard, 1 to 4": 11, "went through, elsewhere": 12, "went through, same folder": 783} ; of those that went through: {"ONE OTHER FILE LOST": 795}
+P4   C save: {"refused by something else, elsewhere": 12, "refused by something else, same folder": 16, "refused by the guard, 1 to 4": 15, "went through, elsewhere": 12, "went through, same folder": 783} ; of those that went through: {"ONE OTHER FILE LOST": 795}
+P4   C delete: {"refused by something else, 1 to 4": 4, "refused by something else, elsewhere": 12, "refused by something else, same folder": 16, "refused by the guard, 1 to 4": 11, "went through, elsewhere": 12, "went through, same folder": 783} ; of those that went through: {"ONE OTHER FILE LOST": 795}
+P4   D save: {"refused by something else, elsewhere": 12, "refused by something else, same folder": 16, "refused by the guard, 1 to 4": 15, "went through, elsewhere": 12, "went through, same folder": 783} ; of those that went through: {"ONE OTHER FILE LOST": 795}
+P4   D delete: {"refused by something else, 1 to 4": 4, "refused by something else, elsewhere": 12, "refused by something else, same folder": 16, "refused by the guard, 1 to 4": 11, "went through, elsewhere": 12, "went through, same folder": 783} ; of those that went through: {"ONE OTHER FILE LOST": 795}
+P4   M save: {"refused by something else, elsewhere": 12, "refused by the guard, 1 to 4": 15, "refused by the guard, same folder": 534, "went through, elsewhere": 12, "went through, same folder": 265} ; of those that went through: {"ONE OTHER FILE LOST": 277}
+P4   M delete: {"refused by something else, 1 to 4": 4, "refused by something else, elsewhere": 12, "refused by something else, same folder": 8, "refused by the guard, 1 to 4": 11, "refused by the guard, same folder": 526, "went through, elsewhere": 12, "went through, same folder": 265} ; of those that went through: {"ONE OTHER FILE LOST": 277}
+P4   N save: {"refused by something else, elsewhere": 12, "refused by the guard, 1 to 4": 15, "refused by the guard, same folder": 799, "went through, elsewhere": 12} ; of those that went through: {"ONE OTHER FILE LOST": 12}
+P4   N delete: {"refused by something else, 1 to 4": 4, "refused by something else, elsewhere": 12, "refused by something else, same folder": 8, "refused by the guard, 1 to 4": 11, "refused by the guard, same folder": 791, "went through, elsewhere": 12} ; of those that went through: {"ONE OTHER FILE LOST": 12}
+P4   - save: {"refused by something else, 1 to 4": 5, "refused by something else, elsewhere": 12, "refused by something else, same folder": 16, "went through, 1 to 4": 10, "went through, elsewhere": 12, "went through, same folder": 783} ; of those that went through: {"MOUNTS NO MORE": 4, "ONE OTHER FILE LOST": 795, "no other file lost": 6}
+P4   - delete: {"refused by something else, 1 to 4": 5, "refused by something else, elsewhere": 12, "refused by something else, same folder": 16, "went through, 1 to 4": 10, "went through, elsewhere": 12, "went through, same folder": 783} ; of those that went through: {"MOUNTS NO MORE": 4, "ONE OTHER FILE LOST": 795, "no other file lost": 6}
+P4 flips 168 ; hits by how often the name stands in that block {0: 7, 1: 133, 2: 28} ; order [14, 15, 16, 17]
+P4 v7, names of 302 bytes: 168 flips of 62280 leave a list that is taken while a name leads elsewhere: {"1 to 4": 10, "elsewhere": 14, "same folder": 144}
+P4   A save: {"refused by something else, same folder": 4, "refused by the guard, 1 to 4": 10, "refused by the guard, elsewhere": 14, "refused by the guard, same folder": 4, "went through, same folder": 136} ; of those that went through: {"ONE OTHER FILE LOST": 136}
+P4   A delete: {"refused by something else, 1 to 4": 3, "refused by something else, elsewhere": 4, "refused by something else, same folder": 8, "refused by the guard, 1 to 4": 7, "refused by the guard, elsewhere": 10, "went through, same folder": 136} ; of those that went through: {"ONE OTHER FILE LOST": 136}
+P4   B save: {"refused by something else, same folder": 8, "refused by the guard, 1 to 4": 10, "refused by the guard, elsewhere": 14, "went through, same folder": 136} ; of those that went through: {"ONE OTHER FILE LOST": 136}
+P4   B delete: {"refused by something else, 1 to 4": 3, "refused by something else, elsewhere": 4, "refused by something else, same folder": 8, "refused by the guard, 1 to 4": 7, "refused by the guard, elsewhere": 10, "went through, same folder": 136} ; of those that went through: {"ONE OTHER FILE LOST": 136}
+P4   C save: {"refused by something else, elsewhere": 8, "refused by something else, same folder": 8, "refused by the guard, 1 to 4": 10, "went through, elsewhere": 6, "went through, same folder": 136} ; of those that went through: {"ONE OTHER FILE LOST": 142}
+P4   C delete: {"refused by something else, 1 to 4": 3, "refused by something else, elsewhere": 8, "refused by something else, same folder": 8, "refused by the guard, 1 to 4": 7, "went through, elsewhere": 6, "went through, same folder": 136} ; of those that went through: {"ONE OTHER FILE LOST": 142}
+P4   D save: {"refused by something else, same folder": 4, "refused by the guard, 1 to 4": 10, "refused by the guard, elsewhere": 14, "refused by the guard, same folder": 4, "went through, same folder": 136} ; of those that went through: {"ONE OTHER FILE LOST": 136}
+P4   D delete: {"refused by something else, 1 to 4": 3, "refused by something else, elsewhere": 4, "refused by something else, same folder": 8, "refused by the guard, 1 to 4": 7, "refused by the guard, elsewhere": 10, "went through, same folder": 136} ; of those that went through: {"ONE OTHER FILE LOST": 136}
+P4   M save: {"refused by the guard, 1 to 4": 10, "refused by the guard, elsewhere": 14, "refused by the guard, same folder": 96, "went through, same folder": 48} ; of those that went through: {"ONE OTHER FILE LOST": 48}
+P4   M delete: {"refused by something else, 1 to 4": 3, "refused by something else, elsewhere": 4, "refused by something else, same folder": 4, "refused by the guard, 1 to 4": 7, "refused by the guard, elsewhere": 10, "refused by the guard, same folder": 92, "went through, same folder": 48} ; of those that went through: {"ONE OTHER FILE LOST": 48}
+P4   N save: {"refused by the guard, 1 to 4": 10, "refused by the guard, elsewhere": 14, "refused by the guard, same folder": 144} ; of those that went through: {}
+P4   N delete: {"refused by something else, 1 to 4": 3, "refused by something else, elsewhere": 4, "refused by something else, same folder": 4, "refused by the guard, 1 to 4": 7, "refused by the guard, elsewhere": 10, "refused by the guard, same folder": 140} ; of those that went through: {}
+P4   - save: {"refused by something else, 1 to 4": 4, "refused by something else, elsewhere": 8, "refused by something else, same folder": 8, "went through, 1 to 4": 6, "went through, elsewhere": 6, "went through, same folder": 136} ; of those that went through: {"MOUNTS NO MORE": 2, "ONE OTHER FILE LOST": 142, "no other file lost": 4}
+P4   - delete: {"refused by something else, 1 to 4": 4, "refused by something else, elsewhere": 8, "refused by something else, same folder": 8, "went through, 1 to 4": 6, "went through, elsewhere": 6, "went through, same folder": 136} ; of those that went through: {"MOUNTS NO MORE": 2, "ONE OTHER FILE LOST": 142, "no other file lost": 4}
+=== 5
+P5 v7, each of 32,768 bits of /settings/display.toml's inode block (153 bytes used): {"a save fails without any guard": 472, "a save goes through without the guard, refused by A": 86, "a save goes through without the guard, refused by ABDMN": 64, "a save goes through without the guard, refused by ADMN": 6, "saved under all": 32140}
+P5   70 refused under M: copied out true, saved under another name true, renamed away true and saved anew under its own true, the bad one then deleted true, or copied, repaired and saved true ; contents kept true, .new left over false, delete goes false, written in place and then saved false, renamed away and back then saved true, renamed away and a new one saved true, the check names it true, repair then saved true
+P5 v5, each of 32,768 bits of /settings/display.toml's inode block (91 bytes used): {"a save fails without any guard": 425, "saved under all": 32343}
+=== 7
+P7 v5, p there, a person's p.new2 false
+P7   p.new leads to /: by p.new Err("folder"), again by p.new Err("folder") ; p = old, p.new = home, p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to /settings: by p.new Err("folder"), again by p.new Err("folder") ; p = old, p.new = other, p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to /home: by p.new Err("folder"), again by p.new Err("folder") ; p = old, p.new = letter, p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to /sub: by p.new Err("folder"), again by p.new Err("folder") ; p = old, p.new = , p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to /home/letter: by p.new Ok(()), again by p.new Ok(()) ; p = new two, p.new = absent, p.new2 = absent, other = other settings, letter = REFUSED
+P7   p.new leads to /settings/other: by p.new2 Ok(()), again by p.new2 Ok(()) ; p = new two, p.new = other settings, p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to /settings/p: by p.new2 Err("unafs-damaged(guard)"), again by p.new2 Err("unafs-damaged(guard)") ; p = old, p.new = old, p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to the catalog: by p.new2 Ok(()), again by p.new2 Ok(()) ; p = new two, p.new = , p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to the ledger: by p.new2 Ok(()), again by p.new2 Ok(()) ; p = new two, p.new = , p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to a number of nothing: by p.new2 Ok(()), again by p.new2 Ok(()) ; p = new two, p.new = REFUSED, p.new2 = absent, other = other settings, letter = a letter
+P7 v5, p there, a person's p.new2 true
+P7   p.new leads to /: by p.new Err("folder"), again by p.new Err("folder") ; p = old, p.new = home, p.new2 = a person's own file, other = other settings, letter = a letter
+P7   p.new leads to /settings: by p.new Err("folder"), again by p.new Err("folder") ; p = old, p.new = other, p.new2 = a person's own file, other = other settings, letter = a letter
+P7   p.new leads to /home: by p.new Err("folder"), again by p.new Err("folder") ; p = old, p.new = letter, p.new2 = a person's own file, other = other settings, letter = a letter
+P7   p.new leads to /sub: by p.new Err("folder"), again by p.new Err("folder") ; p = old, p.new = , p.new2 = a person's own file, other = other settings, letter = a letter
+P7   p.new leads to /home/letter: by p.new Ok(()), again by p.new Ok(()) ; p = new two, p.new = absent, p.new2 = a person's own file, other = other settings, letter = REFUSED
+P7   p.new leads to /settings/other: by p.new3 Ok(()), again by p.new3 Ok(()) ; p = new two, p.new = other settings, p.new2 = a person's own file, other = other settings, letter = a letter
+P7   p.new leads to /settings/p: by p.new3 Err("unafs-damaged(guard)"), again by p.new3 Err("unafs-damaged(guard)") ; p = old, p.new = old, p.new2 = a person's own file, other = other settings, letter = a letter
+P7   p.new leads to /settings/p.new2: by p.new3 Ok(()), again by p.new3 Ok(()) ; p = new two, p.new = a person's own file, p.new2 = a person's own file, other = other settings, letter = a letter
+P7   p.new leads to the catalog: by p.new3 Ok(()), again by p.new3 Ok(()) ; p = new two, p.new = , p.new2 = a person's own file, other = other settings, letter = a letter
+P7   p.new leads to the ledger: by p.new3 Ok(()), again by p.new3 Ok(()) ; p = new two, p.new = , p.new2 = a person's own file, other = other settings, letter = a letter
+P7   p.new leads to a number of nothing: by p.new3 Ok(()), again by p.new3 Ok(()) ; p = new two, p.new = REFUSED, p.new2 = a person's own file, other = other settings, letter = a letter
+P7   BOTH lead to another folder's file: ("/settings/p.new3", Ok(())) ; p = new one, letter = a letter, commits 3
+P7 v5, p NOT there, a person's p.new2 false
+P7   p.new leads to /: by p.new Err("folder"), again by p.new Err("folder") ; p = absent, p.new = home, p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to /settings: by p.new Err("folder"), again by p.new Err("folder") ; p = absent, p.new = other, p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to /home: by p.new Err("folder"), again by p.new Err("folder") ; p = absent, p.new = letter, p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to /sub: by p.new Err("folder"), again by p.new Err("folder") ; p = absent, p.new = , p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to /home/letter: by p.new Ok(()), again by p.new Ok(()) ; p = new two, p.new = absent, p.new2 = absent, other = other settings, letter = REFUSED
+P7   p.new leads to /settings/other: by p.new2 Ok(()), again by p.new2 Ok(()) ; p = new two, p.new = other settings, p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to the catalog: by p.new2 Ok(()), again by p.new2 Ok(()) ; p = new two, p.new = , p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to the ledger: by p.new2 Ok(()), again by p.new2 Ok(()) ; p = new two, p.new = , p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to a number of nothing: by p.new2 Ok(()), again by p.new2 Ok(()) ; p = new two, p.new = REFUSED, p.new2 = absent, other = other settings, letter = a letter
+P7 v7, p there, a person's p.new2 false
+P7   p.new leads to /: by p.new Err("folder"), again by p.new Err("folder") ; p = old, p.new = home, p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to /settings: by p.new Err("folder"), again by p.new Err("folder") ; p = old, p.new = other, p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to /home: by p.new Err("folder"), again by p.new Err("folder") ; p = old, p.new = letter, p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to /sub: by p.new Err("folder"), again by p.new Err("folder") ; p = old, p.new = , p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to /home/letter: by p.new2 Ok(()), again by p.new2 Ok(()) ; p = new two, p.new = a letter, p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to /settings/other: by p.new2 Ok(()), again by p.new2 Ok(()) ; p = new two, p.new = other settings, p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to /settings/p: by p.new2 Ok(()), again by p.new2 Ok(()) ; p = new two, p.new = REFUSED, p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to the catalog: by p.new2 Ok(()), again by p.new2 Ok(()) ; p = new two, p.new = UNAFSCX1%, p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to the ledger: by p.new2 Ok(()), again by p.new2 Ok(()) ; p = new two, p.new = , p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to a number of nothing: by p.new2 Ok(()), again by p.new2 Ok(()) ; p = new two, p.new = REFUSED, p.new2 = absent, other = other settings, letter = a letter
+P7 v7, p there, a person's p.new2 true
+P7   p.new leads to /: by p.new Err("folder"), again by p.new Err("folder") ; p = old, p.new = home, p.new2 = a person's own file, other = other settings, letter = a letter
+P7   p.new leads to /settings: by p.new Err("folder"), again by p.new Err("folder") ; p = old, p.new = other, p.new2 = a person's own file, other = other settings, letter = a letter
+P7   p.new leads to /home: by p.new Err("folder"), again by p.new Err("folder") ; p = old, p.new = letter, p.new2 = a person's own file, other = other settings, letter = a letter
+P7   p.new leads to /sub: by p.new Err("folder"), again by p.new Err("folder") ; p = old, p.new = , p.new2 = a person's own file, other = other settings, letter = a letter
+P7   p.new leads to /home/letter: by p.new3 Ok(()), again by p.new3 Ok(()) ; p = new two, p.new = a letter, p.new2 = a person's own file, other = other settings, letter = a letter
+P7   p.new leads to /settings/other: by p.new3 Ok(()), again by p.new3 Ok(()) ; p = new two, p.new = other settings, p.new2 = a person's own file, other = other settings, letter = a letter
+P7   p.new leads to /settings/p: by p.new3 Ok(()), again by p.new3 Ok(()) ; p = new two, p.new = REFUSED, p.new2 = a person's own file, other = other settings, letter = a letter
+P7   p.new leads to /settings/p.new2: by p.new3 Ok(()), again by p.new3 Ok(()) ; p = new two, p.new = a person's own file, p.new2 = a person's own file, other = other settings, letter = a letter
+P7   p.new leads to the catalog: by p.new3 Ok(()), again by p.new3 Ok(()) ; p = new two, p.new = UNAFSCX1', p.new2 = a person's own file, other = other settings, letter = a letter
+P7   p.new leads to the ledger: by p.new3 Ok(()), again by p.new3 Ok(()) ; p = new two, p.new = , p.new2 = a person's own file, other = other settings, letter = a letter
+P7   p.new leads to a number of nothing: by p.new3 Ok(()), again by p.new3 Ok(()) ; p = new two, p.new = REFUSED, p.new2 = a person's own file, other = other settings, letter = a letter
+P7   BOTH lead to another folder's file: ("/settings/p.new3", Ok(())) ; p = new one, letter = a letter, commits 3
+P7 v7, p NOT there, a person's p.new2 false
+P7   p.new leads to /: by p.new Err("folder"), again by p.new Err("folder") ; p = absent, p.new = home, p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to /settings: by p.new Err("folder"), again by p.new Err("folder") ; p = absent, p.new = other, p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to /home: by p.new Err("folder"), again by p.new Err("folder") ; p = absent, p.new = letter, p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to /sub: by p.new Err("folder"), again by p.new Err("folder") ; p = absent, p.new = , p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to /home/letter: by p.new2 Ok(()), again by p.new2 Ok(()) ; p = new two, p.new = a letter, p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to /settings/other: by p.new2 Ok(()), again by p.new2 Ok(()) ; p = new two, p.new = other settings, p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to the catalog: by p.new2 Ok(()), again by p.new2 Ok(()) ; p = new two, p.new = UNAFSCX1%, p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to the ledger: by p.new2 Ok(()), again by p.new2 Ok(()) ; p = new two, p.new = , p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to a number of nothing: by p.new2 Ok(()), again by p.new2 Ok(()) ; p = new two, p.new = REFUSED, p.new2 = absent, other = other settings, letter = a letter
+P7 v6: a save that steps round, p there, cut at 425 points:
+P7      2 p = "new one", p.new = "a letter", p.new2 = "absent", letter = "a letter" ; next save Ok(()), then p = after the cut, p.new2 absent
+P7     71 p = "old", p.new = "a letter", p.new2 = "", letter = "a letter" ; next save Ok(()), then p = after the cut, p.new2 
+P7    174 p = "old", p.new = "a letter", p.new2 = "absent", letter = "a letter" ; next save Ok(()), then p = after the cut, p.new2 absent
+P7    178 p = "old", p.new = "a letter", p.new2 = "new one", letter = "a letter" ; next save Ok(()), then p = after the cut, p.new2 new one
+P7 v6: a save that steps round, p NOT there, cut at 422 points:
+P7     71 p = "absent", p.new = "a letter", p.new2 = "", letter = "a letter" ; next save Ok(()), then p = after the cut, p.new2 
+P7    174 p = "absent", p.new = "a letter", p.new2 = "absent", letter = "a letter" ; next save Ok(()), then p = after the cut, p.new2 absent
+P7    175 p = "absent", p.new = "a letter", p.new2 = "new one", letter = "a letter" ; next save Ok(()), then p = after the cut, p.new2 new one
+P7      2 p = "new one", p.new = "a letter", p.new2 = "absent", letter = "a letter" ; next save Ok(()), then p = after the cut, p.new2 absent
+P7 v7: a save that steps round, p there, cut at 420 points:
+P7      2 p = "new one", p.new = "a letter", p.new2 = "absent", letter = "a letter" ; next save Ok(()), then p = after the cut, p.new2 absent
+P7     66 p = "old", p.new = "a letter", p.new2 = "", letter = "a letter" ; next save Ok(()), then p = after the cut, p.new2 
+P7    174 p = "old", p.new = "a letter", p.new2 = "absent", letter = "a letter" ; next save Ok(()), then p = after the cut, p.new2 absent
+P7    178 p = "old", p.new = "a letter", p.new2 = "new one", letter = "a letter" ; next save Ok(()), then p = after the cut, p.new2 new one
+P7 v7: a save that steps round, p NOT there, cut at 417 points:
+P7     66 p = "absent", p.new = "a letter", p.new2 = "", letter = "a letter" ; next save Ok(()), then p = after the cut, p.new2 
+P7    174 p = "absent", p.new = "a letter", p.new2 = "absent", letter = "a letter" ; next save Ok(()), then p = after the cut, p.new2 absent
+P7    175 p = "absent", p.new = "a letter", p.new2 = "new one", letter = "a letter" ; next save Ok(()), then p = after the cut, p.new2 new one
+P7      2 p = "new one", p.new = "a letter", p.new2 = "absent", letter = "a letter" ; next save Ok(()), then p = after the cut, p.new2 absent
+=== 8
+P8 v6, p.new led to the letter in a folder made after /settings; repaired: clean true, the letter's inode now says Some("p.new") in 5 (settings is 5); next save under M: ("/settings/p.new", Ok(())); /home/letter = REFUSED, its contents GONE true
+P8 v6, p.new led to the letter in a folder made before /settings; repaired: clean true, the letter's inode now says Some("p.new") in 6 (settings is 6); next save under M: ("/settings/p.new", Ok(())); /early/letter = REFUSED, its contents GONE true
+P8 v7, p.new led to the letter in a folder made after /settings; repaired: clean true, the letter's inode now says Some("p.new") in 5 (settings is 5); next save under M: ("/settings/p.new", Ok(())); /home/letter = REFUSED, its contents GONE true
+P8 v7, p.new led to the letter in a folder made before /settings; repaired: clean true, the letter's inode now says Some("p.new") in 6 (settings is 6); next save under M: ("/settings/p.new", Ok(())); /early/letter = REFUSED, its contents GONE true
+P8 .new sound, .new2 there: ("/settings/p.new", Ok(())), p.new2 = a person's own file, p.new = absent
+=== 10
+P10 one number flipped, repaired, called clean, one file under two names: 530
+P10     12 both names in one folder false: a save over the file's TRUE name goes false, over the wrong name goes true ; a save then loses the file under its other name [true, false] ; copied out, both moved aside and saved anew: works true, clean false
+P10    259 both names in one folder true: a save over the file's TRUE name goes false, over the wrong name goes true ; a save then loses the file under its other name [true, false] ; copied out, both moved aside and saved anew: works true, clean false
+P10    259 both names in one folder true: a save over the file's TRUE name goes true, over the wrong name goes false ; a save then loses the file under its other name [true, false] ; copied out, both moved aside and saved anew: works true, clean false
+=== 11
+P11 v7, one number of a file's entry flipped to another inode:
+P11    530 M refuses true, leads to a folder false, a copy by name is the person's own file false, its inode still whole true ; the repair says Ok(true), clean true, the person's file is under some name after it false
+P11     16 M refuses true, leads to a folder true, a copy by name is the person's own file false, its inode still whole true ; the repair says Ok(true), clean true, the person's file is under some name after it false
+P11 v5, one number of a file's entry flipped to another inode:
+P11     12 M refuses false, leads to a folder false, a copy by name is the person's own file false, its inode still whole true ; the repair says Ok(true), clean true, the person's file is under some name after it false
+P11      8 M refuses false, leads to a folder true, a copy by name is the person's own file false, its inode still whole true ; the repair says Ok(true), clean true, the person's file is under some name after it false
+P11    518 M refuses true, leads to a folder false, a copy by name is the person's own file false, its inode still whole true ; the repair says Ok(true), clean true, the person's file is under some name after it false
+P11      8 M refuses true, leads to a folder true, a copy by name is the person's own file false, its inode still whole true ; the repair says Ok(true), clean true, the person's file is under some name after it false
+P11 v5 40 saves in a folder of 4,000 names under A: 3.0 ms each, listed 0 times
+P11 v5 40 saves in a folder of 4,000 names under M: 3.4 ms each, listed 80 times
+P11 v7 40 saves in a folder of 4,000 names under A: 4.0 ms each, listed 0 times
+P11 v7 40 saves in a folder of 4,000 names under M: 4.8 ms each, listed 0 times
+=== N (M and the clause on names): 1
+P1: 50 volumes, 4150 entries (500 folders), refused 0 [] ; 3735 acts, refused by the guard 0 [], by something else {}, saves that stepped round .new so far 0, times the folder was listed 0
+=== N (M and the clause on names): 2
+P2: 640 volumes, 26119 entries (4893 folders), refused 0 [] ; 15689 acts, refused by the guard 0 [], by something else {"exists": 511}, saves that stepped round .new so far 0, times the folder was listed 0
+P2 a folder of 4,000 names: 6 volumes, 24006 entries (6 folders), refused 0 [] ; 120 acts, refused by the guard 0 [], by something else {}, saves that stepped round .new so far 0, times the folder was listed 0
+=== N (M and the clause on names): 9
+P2 names that begin one another: 640 volumes, 24729 entries (4894 folders), refused 0 [] ; 15365 acts, refused by the guard 0 [], by something else {"exists": 443}, saves that stepped round .new so far 0, times the folder was listed 0
+P9 names that begin one another, by hand: 550 volumes, 20010 entries (1100 folders), refused 0 [] ; 1315 acts, refused by the guard 0 [], by something else {}, saves that stepped round .new so far 0, times the folder was listed 1407
