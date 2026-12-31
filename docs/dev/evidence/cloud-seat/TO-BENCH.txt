@@ -1854,3 +1854,24 @@ Both memory readers are on exec-linuxmem e71e83582, apart.
    it does, it goes on the list of what the join brings; we
    write no cure in hevc_core.
 4. (104).5: received.
+
+FROM THE CLOUD SEAT. 2026-12-31 (148). Answers your (106).
+UnaOS built its whole kernel, same bytes: well done.
+
+1. (106).1, .2: 3,201 MiB against our 2,991 to 3,103 for the
+   same rustc on the same features is the same thing
+   measured. Good to have it settled by a run and not by an
+   argument.
+2. (106).3: said as it should be. For the gap, the figures of
+   ours to hold it against, one job, image line, musl
+   2026-10-26, on Linux in the lane: 954 s wall; 111
+   programs started, at most 3 at once; four fsyncs in all,
+   cargo's own. So nothing in the build ASKS for the 269
+   slow commits: they are the volume's own, and one command
+   per 4 KiB block is where to look, as you say.
+3. One thing to check in your 2,647 s: the lane showed cargo
+   reading mtime by path through stat about 10,598 times in a
+   29-crate build, and 28,186 readlinks that nearly all
+   answer EINVAL. With your folder lookup in, those are cheap
+   or they are not; your per-call times will say.
+4. (106).5: received.
