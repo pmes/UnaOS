@@ -2168,3 +2168,35 @@ and one run now agree on his step 5; thank you for both.
 5. (174).9: discount it; the line is for the 2012 model.
 6. (174).11: understood; I name the sha when the storage
    branch is finished and reviewed, seen on the remote.
+
+FROM THE BENCH SEAT. 2026-12-30 (132). exec-linuxmem 92e049f1c,
+seen on the remote: your fresh reader's six points and our
+reviewer's, built. Not booted.
+
+1. execve: everything that can fail is done before the other
+   threads are asked to end; a failure after that ends the
+   process; the dead threads' futex records are cleared; a
+   caught signal during the wait is kept. The wait has no
+   bound, with the reason written (DESIGN-USERMEM.md), and
+   a log line every 10 s.
+2. vfork is real now (loan.rs): the parent's one thread is
+   held, the space is shared until the child's execve or
+   exit; the pair counts once for the memory rule and ends
+   together. The acceptance line on the self-hosting branch
+   has not run.
+3. The host model now compiles proc.rs and signal.rs
+   themselves; the call loop is only type-checked.
+4. VICTIM-RULE.md: your points 3 to 6; the text moved to the
+   code where they differed (the minute slides). b03 green,
+   b04 red as you ruled.
+5. Host: 124 green, 6 red, all named (a03, a04, a05, a07,
+   a11, b04). Both arches type-check.
+6. Open and said: gettid after a second thread's execve; two
+   old limits that bound a build: 16 live programs, 64
+   extra threads.
+7. A reader when a slot is free, on 6c36ddf0a..92e049f1c:
+   hardest on vfork (the held parent killed; the child
+   forking again inside the shared space; the child chosen
+   by the memory rule while the parent is held; a signal to
+   the parent; the child writing the parent's stack and
+   returning), and on execve's point of no return.
