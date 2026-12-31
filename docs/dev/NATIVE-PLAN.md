@@ -20,6 +20,7 @@ x86_64 boot in QEMU).
 | 82 | SYS_WAIT_PID(pid, out, flags) | wait for a child, its exit record kept until collected; the child's pipe named before it runs | exec-waitpid | BOOTED, ON REMOTE efd4f3c6f0: `tests waitpid` PASS on x86_64; Rust's std test program ran natively: 20 passed, 10 lacking (10 expected), 0 failed. No aarch64 boot. Not reviewed |
 | 83 | SYS_SPAWN_REQ(struct) | one spawn: path, args, env, cwd, three handles; all in place before the child runs | exec-waitpid | PLANNED |
 | 84 | SYS_PIPE | two handles; reader gets 0 when all writers are gone; writer waits, never drops; EPIPE; raw bytes | exec-waitpid | pipe object WRITTEN efd4f3c6f (libs/sys/pipe_core, 12 host tests), not wired; waits for the handle table |
+| 85 | SYS_STOP_HANDLE | how a program is asked to stop (Ctrl-C), no Unix signals: a pollable handle, one record per request; the request reaches the program and all its descendants at once; a program without the handle is ended as today | exec-waitpid | PLANNED, after the pipes |
 | 89 | SYS_POLL(items, count, timeout ns) | number ready, 0 = timeout; a closed other end reported unasked; EBADF for a handle not open | exec-waitpid | PLANNED |
 | 90 | SYS_THREAD_PTR(op, value) | get/set the thread pointer, kept across switches | exec-nativethreads | WRITING, lands first |
 | 91 | SYS_THREAD_START(desc, len) | entry, stack, argument, thread pointer, plus memory the kernel unmaps when the thread is gone | exec-nativethreads | PLANNED |
@@ -27,7 +28,7 @@ x86_64 boot in QEMU).
 | 93 | SYS_THREAD_DETACH(handle) | | exec-nativethreads | PLANNED |
 | 94 | SYS_QUERY_NUM(what) | CPU count, nanoseconds since boot, own pid | exec-nativethreads | PLANNED |
 | 95-97 | map / unmap / protect | anonymous zeroed pages, any page range, guard pages, several GB | exec-nativethreads | PLANNED (piece 2) |
-| 98 | map a file | a file handle mapped read-only or private, filled on fault; rustc reads crate metadata this way | exec-nativethreads | PLANNED |
+| 98 | map a file (handle, offset, len, prot) | a file handle mapped read-only or private, filled on fault; rustc reads crate metadata this way | exec-nativethreads | PLANNED |
 | - | SYS_EXIT | ends the whole program on x86 too; a fault in any thread ends the program | exec-waitpid (x86 exit, aarch64 fault) WRITTEN; rest exec-nativethreads | WRITING |
 | - | wait queues | today 32 sleepers, one more is a kernel panic; made to grow | exec-nativethreads | PLANNED |
 | - | big images | no 64 MiB limit, no whole-file kernel copy | exec-nativethreads | PLANNED (piece 2) |
@@ -72,7 +73,7 @@ DUP is final: 109 (handle, onto).
 |---|---|
 | Rust source for our pin on both machines (sha256 9cb193c3...c1cf) | DONE |
 | x86_64-unknown-unaos as a built-in target in rustc's tree (2 new source files, the platform page, +15 -4 lines of theirs in 10 files); their tidy passes; rustc_target's test passes for all 342 targets; no LLVM built | ON REMOTE exec-rmbp-rustctarget 2c67249419 (corrected: position-independent code, thread-locals on; a program with threads, files, a child and thread-locals LINKS against std 0b87ce349c; not run) |
-| check of the WHOLE compiler for the target against std 0b87ce349c (type-check only): EIGHT things missing: file memory maps (kernel call 98), dynamic loading (g2), random numbers (small), Ctrl-C (kernel has no way to ask a program to stop: OPEN), a static rustc_driver (a change in their build), and three small ones. No vendored Rust crate needs a C library: only LLVM does | first list WRITTEN; file MISSING-1.md WRITING |
+| check of the WHOLE compiler for the target against std 0b87ce349c (type-check only): EIGHT things missing: file memory maps (kernel call 98), dynamic loading (g2), random numbers (small), Ctrl-C (kernel call 85, planned), a static rustc_driver (a change in their build), and three small ones. No vendored Rust crate needs a C library: only LLVM does | first list WRITTEN; file MISSING-1.md WRITING |
 | two-page plan, ten steps (PLAN-RUSTC.md), its own estimate: 34 to 62 seat-weeks, six months to a year with two seats | ON REMOTE exec-rmbp-rustcplan db5325cd34 |
 | the gap list, one for both seats (APPENDIX-C): to write 48 small OS bodies, 35 honest refusals, 9 absent functions, plus futex, file, start-up and allocator layers | ON REMOTE db5325cd34 |
 | procedural-macro loader, first shape, in std's UnaOS layer (shared objects on calls 95, 97, 100, 101; nothing from the C library) | WRITING (cloud) |
