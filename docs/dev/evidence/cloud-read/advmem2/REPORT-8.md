@@ -23,7 +23,7 @@ taken (`sync.rs`, `Mutex::new`, `held-too-long`). `table.rs:723` (at `83afb5a1f`
 
 **So these are not stalls of every core.** In steps 1 and 2 the waiters are on the holder's own core. In step 4 they are 1.2 s stalls of the program's other threads, and all its calls and faults go one after another through this
 lock: for one rustc, step 4 gains only in ring 3. The design says "right" and does not say this. Cure for `:755`: take the memory and files out of the record under the lock, do the work without it. The real table lock: longest hold by
-reading is the marking, the 7 ms I measured at 1,000 programs. The drawing side does take it: `video/activity.rs:173` through `quarry/live.rs:3187`, in the once-a-second census.
+reading is the marking, the 7 ms I measured at 1,000 programs. The drawing side does take it: `video/activity.rs:173` through `quarry/live.rs:3187`, in the once-a-second census, while the Activity window is open.
 
 ## 1. What is correct today only because all Linux tasks share one core
 
@@ -87,8 +87,8 @@ the full stretch; the NMI gets through. So steps 1 and 2 are not "0 words to oth
 
 ### Changes asked for steps 0 to 2
 
-N1 F1. N2 F5. **N3** the first program and `cargo` itself: `run_inner` starts it on the core of the verb, which is the shell, which is the render task (`main.rs:1552-1556`). So the program that lives longest sits on the very core that was to be last. Place it as an `execve` is placed.
-**N4 the third way to die with a lock** (section 7 asks): `fd::lk` yields even when `kept()` got NO park slot (`block.rs:5679-5685`, "table full"; `diskwait::breathe` checks this, `lk` does not), and the scheduler then ends the task where it stands with `lp` held. And the verb's task sweeps unmasked and not kept
+N1 F1. N2 F5. **N3** the first program and `cargo` itself: `run_inner` starts it on the core of the verb, which is the shell, which is the render task (`main.rs:1542`). So the program that lives longest sits on the very core that was to be last. Place it as an `execve` is placed.
+**N4 the third way to die with a lock** (section 7 asks): `fd::lk` yields even when `kept()` got NO park slot (`block.rs:5679-5685`, `drivers/parktab.rs:83`: refused when the kernel heap is full, so in just the shortage that ends programs; `diskwait::breathe` checks this, `lk` does not), and the scheduler then ends the task where it stands with `lp` held. And the verb's task sweeps unmasked and not kept
 until the first rest: if that task can be asked to end, as `mod.rs:560` supposes, a tick there leaves the lock taken. **N5** lines 142 and 146 contradict each other: "no program has begun a node, else again" and "one that begins a node is left out, the rest stands". Two builders will build two things; I would take 146.
 **N6** "under way" must be cleared by `forget()` at a run's end, and the design must say who waits for it. **N7** "each other allowed core has one" cannot be had from `pick_cpu`: it counts the queue, not the running task, so a core with one busy rustc reads 0, as an idle one does; the busy percent lags 250 ms.
 Count the Linux programs at home on each core. **N8** a program is placed once, so one put on the render core stays there after the others have ended, and two on one core stay together beside idle ones. Say it, or move again at a later call.
