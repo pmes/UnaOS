@@ -2971,3 +2971,4 @@ BOOT GUIDE SCREENS: 1 first-user form (name, password, again). 2 "Your recovery 
 == MEMORY builder: second x86 boot (uncommitted tree): nativememory PASS parts 0x7ff; std-check spawn_join etc pass, no final count (Busy flood on USB volume); entry rule done (19 programs use crates/user-entry.rs). Told: use NVMe for count; send sha after one full x86 boot. ==
 == TOOLCHAIN: HOST clang 23.1.4 + lld BUILT with unaos target (2148 s, 4.0 GB RSS, 4.1 GB disk); __unaos__ defined; static-pie driver lines compiled. Runtimes stage running with 42d1466cbf. Sent (246). Next (247). ==
 == CLOUD (347) read (10646 lines): runner+rustc type-checked core on stand-in (cargo 71d7603883); OWED HERE: bootloaders' list via kernel-rustc-list.py make (await CARGO-2.md line). ==
+== TOOLCHAIN: builtins built by new clang; LLVM_DIR pin works; finding 7 (assert.h in cpu_model/x86.c; -ffreestanding). Runtimes building. Sent (247). Next (248). ==

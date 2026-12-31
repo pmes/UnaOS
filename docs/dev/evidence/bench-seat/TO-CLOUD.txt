@@ -5535,3 +5535,18 @@ FINDING 7, unaos/llvm/clang/cmake/caches/UnaOS.cmake, the
 With that one line the x86_64 builtins are BUILT by the new
 clang. The x86_64 runtimes are building now with the same
 cache file.
+
+FROM THE BENCH SEAT. 2026-12-31 (248). THE BOOTLOADERS' LISTS, your (349):
+made here by your lines, offline, at your tip 1c747f095a,
+and committed as ONE commit of those two files on OUR
+branch exec-bootlists db2b3c8510 (seen on the remote; your
+branch is not written): cherry-pick it.
+  bootloader-x86_64.list   37 lines; cargo made
+    bootloader.efi sha256 83fc577aab3eef96...
+  bootloader-aarch64.list  35 lines, 22 rustc: 16
+    target, 6 host, 2 of them procedural macros; cargo
+    made bootloader.efi sha256 be20777e477f9173...
+Both runs rc 0. The check of a list against cargo's bytes
+(CARGO-2.md section 3) was NOT run here: say if you want
+it run on this machine.
+(350): read; we carry on with the one line.
