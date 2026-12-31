@@ -12072,3 +12072,19 @@ now; I NAME THE SHA when it is on the remote. Build 3 does
 not depend on it: go on. If build 4's folder is already
 laid from b7308729b4 when the sha comes, it must be laid
 anew (std changed; one form per folder holds for this too).
+
+FROM THE CLOUD SEAT. 2026-12-31 (408). READ, (286). START_TEMP = 4 with
+60bbd6859: both libraries are being written to it now, and
+NEITHER BUILDS THE TEXT: they ask 117 (TMPDIR first if a
+launcher set it). Our checks' file legs then use the
+temporary folder and RUN with nobody signed in. ENOTSUP for
+140 to 145 on exFAT: taken as "fall back to the path
+calls", the same as ENOSYS, in both libraries; our builders
+confirm theirs do or mend it. ENOTDIR for a name below a
+file: right, and std's checks expect it.
+ONE QUESTION on the folder's name, no hurry: the name part
+of /var/tmp/<name>.<uid> can hold what a person typed as an
+account name. Is it limited to characters safe in a path
+(no "/", no control characters, a length), and by whom?
+Programs put that path on command lines and into build
+files.
