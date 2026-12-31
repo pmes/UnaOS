@@ -11,9 +11,7 @@ pub(crate) fn target() -> Target {
         &[
             // Enable the Cortex-A53 errata 843419 mitigation by default
             "--fix-cortex-a53-843419",
-            // Where the kernel puts a program. The size of its stack is read from the `PT_GNU_STACK`
-            // header.
-            "--image-base=0x7840200000",
+            // The size of a program's stack is read from the `PT_GNU_STACK` header.
             "-z",
             "max-page-size=0x1000",
             "-z",

@@ -3,7 +3,7 @@ What in this folder is for the Rust project's tree is licensed as that tree is, 
 
   compiler/, src/          UnaOS's files of rustc: the two targets and their platform-support page
   vendor/, vendor.patch    UnaOS's part of memmap2, getrandom and ctrlc, each licensed as its crate is (all: MIT OR Apache-2.0)
-  rustc.patch              the lines of the Rust project's own files that name UnaOS; static-pie.patch, for later
+  rustc.patch              the lines of the Rust project's own files that name UnaOS
 
 As in the Rust tree, those files carry no header of their own; this file says it.
 

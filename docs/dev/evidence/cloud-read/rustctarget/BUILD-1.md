@@ -119,7 +119,9 @@ No C in it, so nothing of step 0 but `rust-lld`:
     printf 'fn main() { println!("hello from {}", std::env::consts::ARCH); }\n' > "$W/hello.rs"
     for a in x86_64 aarch64; do "$R" -O --target $a-unknown-unaos "$W/hello.rs" -o "$W/hello-$a.ELF"; done
 
-Expected: static, no interpreter, at 0x10000200000 and 0x7840200000. NOT RUN here with this rustc.
+Expected: static PIEs (`Type: DYN`, no interpreter, every relocation relative), which the kernel puts where it likes. NOT RUN here with this rustc.
+For a kernel without that loader: `-C link-args="--no-pie --image-base=0x10000200000"` (aarch64: `0x7840200000`), with the same std.
+Before the flip to static PIE the default was that fixed address.
 
 With C or C++ in the program, step 0's libraries go on the line, as in `unaos/llvm-libc/check/trial/build.sh`, whose C half ran on the test kernel.
 `crt1.o` brings the C library's `_start` over std's weak one, and it runs the C++ constructors:
@@ -173,6 +175,12 @@ finishes, `install` is 2551 steps, and it finds `posix_spawn`, `dlopen`, `sigalt
 
 The list is from names; the compiler may find more. **At `exec-rmbp-llvmlibc` 3879b17814 all but `sys/un.h` are there** (looked up by name, not compiled here).
 `raw_socket_stream.cpp` is then the one file I expect to stop; nothing else in LLVM's libraries or in lld uses it, so a tree for UnaOS can leave it out.
+
+**Order.** The clang whose default is static PIE (`exec-rmbp-llvmlibc` 2a3561b476), then this section, then a tree laid with the flipped Rust targets
+in a new build folder, stage 1 std, and section 4. Never std or rustc from before and after Rust's flip in one build folder. No line here or in section 4 needs the fixed
+address. LLVM's objects are position-independent whatever clang's default is: `LLVM_ENABLE_PIC` is on and gives every file `-fPIC`, the earlier clang made such code
+by itself, `rustc_llvm`'s C++ gets `-fPIC` from the `cc` crate, `crt1.o` and the C library are `-fPIE`. So LLVM's libraries from an earlier clang should
+link too; only `lld.ELF` would be at the fixed address. That is read in the sources, not linked. The linker says `recompile with -fPIC` if it is wrong.
 
 ## 4. rustc as a UnaOS program
 
