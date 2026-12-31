@@ -86,16 +86,31 @@
 // RUN:   | FileCheck %s --check-prefix=PLT
 // PLT-NOT: "-fno-plt"
 
-/// Nothing relocates a program at run time.
+/// There is no dynamic linker.
 // RUN: not %clang -### %s --target=x86_64-unknown-unaos -shared 2>&1 \
 // RUN:   | FileCheck %s --check-prefix=SHARED
 // SHARED: error: unsupported option '-shared' for target 'x86_64-unknown-unaos'
 // RUN: not %clang -### %s --target=x86_64-unknown-unaos -pie 2>&1 \
 // RUN:   | FileCheck %s --check-prefix=PIE
 // PIE: error: unsupported option '-pie' for target 'x86_64-unknown-unaos'
-// RUN: not %clang -### %s --target=x86_64-unknown-unaos -static-pie 2>&1 \
+
+/// The kernel relocates a static PIE: it has the same start code.
+// RUN: %clang -### %s --target=x86_64-unknown-unaos -static-pie \
+// RUN:   --sysroot=%S/Inputs/unaos_tree 2>&1 \
 // RUN:   | FileCheck %s --check-prefix=STATIC-PIE
-// STATIC-PIE: error: unsupported option '-static-pie' for target 'x86_64-unknown-unaos'
+// RUN: %clang -### %s --target=aarch64-unknown-unaos -static-pie \
+// RUN:   --sysroot=%S/Inputs/unaos_tree 2>&1 \
+// RUN:   | FileCheck %s --check-prefix=STATIC-PIE
+// STATIC-PIE:      ld.lld"
+// STATIC-PIE-SAME: "-static" "-pie" "--no-dynamic-linker" "-z" "text"
+// STATIC-PIE-NOT:  "--image-base
+// STATIC-PIE-SAME: "{{[^"]+}}/lib/crt1.o"
+// RUN: %clang -### %s --target=x86_64-unknown-unaos -no-pie 2>&1 \
+// RUN:   | FileCheck %s --check-prefix=NO-PIE
+// NO-PIE: "-static" "--image-base=0x10000200000"
+// RUN: not %clang -### %s --target=x86_64-unknown-unaos -static-pie -no-pie \
+// RUN:   2>&1 | FileCheck %s --check-prefix=MIX
+// MIX: error: cannot specify '{{-?}}nopie' along with '{{-?}}static-pie'
 
 /// -static is what is done anyway, and is no unused argument.
 // RUN: %clang -### %s --target=x86_64-unknown-unaos -static -pthread 2>&1 \

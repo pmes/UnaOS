@@ -1,10 +1,11 @@
 # UnaOS in LLVM's C library
 
-`build.sh <llvm-project> <out-dir>` builds `crt1.o`, `libc.a`, `libm.a` and `check/hello.c`. `lay.sh` only makes the
+`build.sh [--arch aarch64] [--cxx] <llvm-project> <out-dir>` builds `crt1.o`, `libc.a`, `libm.a`, compiler-rt's
+builtins and `check/hello.c`; with `--cxx` the C++ libraries and `check/hello.cpp`. `lay.sh` only makes the
 tree. `mkpatch.sh --list` prints the numbers below. Our files are in `libc/` and `compiler-rt/` at the paths they have
 in LLVM's tree; the nearest system in it is Linux, and the shape is Linux's.
 
-## Every line of theirs that changed (+262 -52, 68 files)
+## Every line of theirs that changed (+733 -65, 76 files)
 
 Files under `libc/`:
 
@@ -30,6 +31,9 @@ Files under `libc/`:
 | `src/__support/threads/thread.h` | +17 | **Threads that this library did not start**: `get_self_attributes()`, and our page size. |
 | `src/__support/threads/{CMakeLists.txt,thread.cpp}` | +31 -6 | The same: `adopt_calling_thread()`. And **destructors in rounds**, below. |
 | `src/pthread/{pthread_self,pthread_getthreadid_np}.cpp`, `src/threads/thrd_current.cpp` | +3 -3 | The same: they ask `get_self_attributes()`. |
+| `src/wchar/{swprintf.cpp,CMakeLists.txt}`, `test/src/wchar/swprintf_test.cpp` | +450 -12 | **`swprintf`**, below. |
+| `src/unistd/CMakeLists.txt`, `include/unistd.yaml` | +13 | `getegid`, which no system had. |
+| `include/stdio.yaml`, `include/llvm-libc-macros/stdio-macros.h` | +4 | `FILENAME_MAX`. |
 | `src/stdlib/exit.cpp` | +6 | **`exit` writes out the streams**, below. |
 
 Files under `compiler-rt/`:
@@ -38,12 +42,13 @@ Files under `compiler-rt/`:
 |---|---|---|
 | `cmake/config-ix.cmake` | +2 -2 | Scudo can be built for UnaOS, which has no auxiliary vector. |
 | `lib/scudo/standalone/CMakeLists.txt` | +4 | Our four files. |
+| `lib/scudo/standalone/checksum.cpp` | +4 -1 | The kernel does not tell what an aarch64 processor has: the checksum in software. |
 | `lib/scudo/standalone/platform.h` | +6 | `SCUDO_UNAOS`. |
 | `lib/scudo/standalone/{common.h,mem_map.h,mutex.h,report_linux.h,report_linux.cpp}` | +11 -5 | One branch each. The mutex is a futex, and reports go to handle 2, as on Linux. |
 | `lib/scudo/standalone/allocator_config.h` | +41 | `UnaOSConfig`: see its comments. |
 | `lib/scudo/standalone/flags.inc` | +1 -1 | Pages are not given back while a size class is in use: only protection 0 gives them back. |
 
-## Three of them are for every system
+## Five of them are for every system
 
 Each can go to LLVM alone, before UnaOS.
 
@@ -52,13 +57,24 @@ Each can go to LLVM alone, before UnaOS.
 2. **Thread-specific destructors ran once, with the value still set.** POSIX sets it to null first and goes round again
    while a destructor sets new values, up to `PTHREAD_DESTRUCTOR_ITERATIONS`. Scudo counts on it to be last: without
    it a thread's cache stayed in Scudo's list after the thread's memory was gone, and the next thread crashed.
-3. **A thread that the library did not start** had no attributes: `pthread_self` gave null, and recursive mutexes and
+3. **`swprintf` was a stub** that returned -1, always. libc++'s `to_wstring(double)` would go round for ever on it.
+   It is whole now but for `%1$d`, with the converters of `snprintf`.
+4. `getegid` and `FILENAME_MAX` were missing.
+5. **A thread that the library did not start** had no attributes: `pthread_self` gave null, and recursive mutexes and
    the end of a thread read through it. Now it gets them on first use. Rust's std starts its threads itself on UnaOS.
+
+## aarch64
+
+The call, `_start`, the thread entry and the TLS layout are written for both processors; the rest is one. On aarch64
+the thread-local data is after the thread pointer and two words, and the first of these words stays zero for the
+loader. `memset` asks `DCZID_EL0` before it uses `DC ZVA`; the kernel keeps that off, so it stores. `__clear_cache`
+is in the builtins, but the kernel ends a program that calls it. Atomics are the ARMv8.0 loops.
 
 ## What an installed clang needs told
 
 clang 18 builds all of it, with no version check changed. It does not know the name `unaos`, so `build.sh` gives it
-what `../llvm` makes clang do by itself: `-D__unaos__ -fPIE -fno-plt -mno-red-zone`. CMake does not know UnaOS either:
+what `../llvm` makes clang do by itself: `-D__unaos__ -fPIE -fno-plt`, `-mno-red-zone` on x86_64 and `-mno-outline-atomics` on aarch64. With a
+clang that knows the name it gives none. CMake does not know UnaOS either:
 `cmake/Platform/UnaOS.cmake`, for the CMake project one day, not for LLVM.
 
 The linker must not be LLD 18. It cuts addresses short, without a word, when it relaxes a GOT load in a

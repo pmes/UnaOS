@@ -53,8 +53,9 @@ public:
 
   const char *getDefaultLinker() const override { return "ld.lld"; }
 
-  // A program is linked for a fixed address, but one above 4 GiB: only
-  // position independent code reaches its own data there.
+  // The kernel relocates a static PIE. A program that is linked for a fixed
+  // address has one above 4 GiB, where only position independent code reaches
+  // its own data.
   bool isPICDefault() const override { return true; }
   bool isPIEDefault(const llvm::opt::ArgList &Args) const override {
     return true;

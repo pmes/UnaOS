@@ -21,7 +21,11 @@ using namespace clang::driver::toolchains;
 using namespace clang;
 using namespace llvm::opt;
 
-/// Where the kernel puts a program. Its loader applies no relocations.
+/// Whether a program is a static PIE, which the kernel relocates, without
+/// -static-pie or -no-pie. Else it is linked for a fixed address.
+static constexpr bool StaticPIEDefault = false;
+
+/// Where the kernel puts a program that is linked for a fixed address.
 static const char *getImageBase(const llvm::Triple &Triple) {
   return Triple.isAArch64() ? "--image-base=0x7840200000"
                             : "--image-base=0x10000200000";
@@ -35,6 +39,9 @@ void tools::unaos::Linker::ConstructJob(Compilation &C, const JobAction &JA,
   const auto &TC = static_cast<const toolchains::UnaOS &>(getToolChain());
   const Driver &D = TC.getDriver();
   const bool IsRelocatable = Args.hasArg(options::OPT_r);
+  const bool IsNoPIE = Args.hasArg(options::OPT_no_pie);
+  const bool IsStaticPIE =
+      getStaticPIE(Args, TC) || (StaticPIEDefault && !IsNoPIE);
   ArgStringList CmdArgs;
 
   // Silence warning for "clang -g foo.o -o foo"
@@ -45,9 +52,8 @@ void tools::unaos::Linker::ConstructJob(Compilation &C, const JobAction &JA,
   // handled somewhere else.
   Args.ClaimAllArgs(options::OPT_w);
 
-  // There is no dynamic linker, and nothing else that would relocate a program.
-  if (const Arg *A = Args.getLastArg(options::OPT_shared, options::OPT_pie,
-                                     options::OPT_static_pie))
+  // There is no dynamic linker.
+  if (const Arg *A = Args.getLastArg(options::OPT_shared, options::OPT_pie))
     D.Diag(diag::err_drv_unsupported_opt_for_target)
         << A->getAsString(Args) << TC.getTriple().str();
 
@@ -58,7 +64,14 @@ void tools::unaos::Linker::ConstructJob(Compilation &C, const JobAction &JA,
     CmdArgs.push_back("-r");
   } else {
     CmdArgs.push_back("-static");
-    CmdArgs.push_back(getImageBase(TC.getTriple()));
+    if (IsStaticPIE) {
+      CmdArgs.push_back("-pie");
+      CmdArgs.push_back("--no-dynamic-linker");
+      CmdArgs.push_back("-z");
+      CmdArgs.push_back("text");
+    } else {
+      CmdArgs.push_back(getImageBase(TC.getTriple()));
+    }
     CmdArgs.push_back("-z");
     CmdArgs.push_back("max-page-size=0x1000");
     // The kernel reads the size of the first thread's stack from PT_GNU_STACK.
@@ -73,7 +86,8 @@ void tools::unaos::Linker::ConstructJob(Compilation &C, const JobAction &JA,
     CmdArgs.push_back(Output.getFilename());
   }
 
-  // The C library runs the constructors itself: no crtbegin.o or crtend.o.
+  // The C library runs the constructors itself: no crtbegin.o or crtend.o. The
+  // kernel relocates a static PIE, so crt1.o serves it too.
   if (!Args.hasArg(options::OPT_nostdlib, options::OPT_nostartfiles,
                    options::OPT_r))
     CmdArgs.push_back(Args.MakeArgString(TC.GetFilePath("crt1.o")));

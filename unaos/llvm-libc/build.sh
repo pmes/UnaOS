@@ -11,7 +11,7 @@
 #   --arch          x86_64 without it
 #   <llvm-project>  src/llvm-project of the Rust project's pinned source; read only
 #   <out-dir>/sysroot/include/<arch>-unknown-unaos, <out-dir>/sysroot/lib/<arch>-unknown-unaos/{crt1.o,libc.a,libm.a,libclang_rt.builtins.a}
-#   <out-dir>/hello.ELF, <out-dir>/hello-cxx.ELF
+#   <out-dir>/hello.ELF, <out-dir>/hello-pie.ELF (the same as a static PIE), <out-dir>/hello-cxx.ELF
 #
 # CC=, CXX=: another clang than the one in PATH.
 # LLD=<file>: another linker than the nightly's rust-lld. Not LLD 18: it breaks static programs above 2 GiB.
@@ -45,8 +45,8 @@ include="$out/sysroot/include/$triple" lib="$out/sysroot/lib/$triple"
 # function, and no red zone (which aarch64 never has).
 flags="-D__unaos__ -fPIE -fno-plt"
 case "$arch" in
-    x86_64) flags="$flags -mno-red-zone" link="--image-base=0x10000200000" ;;
-    aarch64) flags="$flags -mno-outline-atomics" link="--image-base=0x7840200000 --fix-cortex-a53-843419" ;;
+    x86_64) flags="$flags -mno-red-zone" fixed="--image-base=0x10000200000" link= ;;
+    aarch64) flags="$flags -mno-outline-atomics" fixed="--image-base=0x7840200000" link="--fix-cortex-a53-843419" ;;
     *) echo "build.sh: no UnaOS on $arch" >&2; exit 2 ;;
 esac
 # The tree's own clang does know it.
@@ -109,15 +109,20 @@ fi
 "$cc" --target=$triple $flags -O2 -Wall -nostdlibinc -isystem "$include" -c "$here/check/hello.c" -o "$out/hello.o"
 link="-flavor gnu -static $link -z max-page-size=0x1000 -z stack-size=0x100000 --gc-sections --strip-all"
 # shellcheck disable=SC2086
-"$lld" $link "$lib/crt1.o" "$out/hello.o" -L"$lib" -lc -lm -lclang_rt.builtins -o "$out/hello.ELF"
+"$lld" $link $fixed "$lib/crt1.o" "$out/hello.o" -L"$lib" -lc -lm -lclang_rt.builtins -o "$out/hello.ELF"
 echo "$out/hello.ELF"
+# The kernel relocates it, so its start code is the same.
+# shellcheck disable=SC2086
+"$lld" $link -pie --no-dynamic-linker -z text "$lib/crt1.o" "$out/hello.o" -L"$lib" -lc -lm -lclang_rt.builtins \
+    -o "$out/hello-pie.ELF"
+echo "$out/hello-pie.ELF"
 if [ -n "$cxx" ]; then
     # shellcheck disable=SC2086
     "$cxxc" --target=$triple $flags -O2 -Wall -std=c++20 -nostdinc++ -nostdlibinc \
         -isystem "$include/c++/v1" -isystem "$out/sysroot/include/c++/v1" -isystem "$include" \
         -c "$here/check/hello.cpp" -o "$out/hello-cxx.o"
     # shellcheck disable=SC2086
-    "$lld" $link --eh-frame-hdr "$lib/crt1.o" "$out/hello-cxx.o" -L"$lib" -lc++ -lunwind -lc -lm \
+    "$lld" $link $fixed --eh-frame-hdr "$lib/crt1.o" "$out/hello-cxx.o" -L"$lib" -lc++ -lunwind -lc -lm \
         -lclang_rt.builtins -o "$out/hello-cxx.ELF"
     echo "$out/hello-cxx.ELF"
 fi

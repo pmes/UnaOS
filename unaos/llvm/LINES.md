@@ -22,10 +22,15 @@
 ## What the driver does
 
 - Always static, at the address where the kernel puts a program: 0x10000200000 on x86_64, as in the Rust target;
-  0x7840200000 on aarch64 (`USER_XWIN_VA_ARM`; there is no Rust target for it yet to agree with). 4 KiB pages, a
-  1 MiB first stack in `PT_GNU_STACK`, `--eh-frame-hdr` for libunwind.
+  0x7840200000 on aarch64, the same as in its. 4 KiB pages, a 1 MiB first stack in `PT_GNU_STACK`, `--eh-frame-hdr`
+  for libunwind.
+- `-static-pie`: `-static -pie --no-dynamic-linker -z text`, no fixed address, and the same `crt1.o`. The kernel's
+  loader applies the relocations, all of them `R_*_RELATIVE`, so there is no `rcrt1.o`, which is a start file that
+  relocates itself. `StaticPIEDefault` in `UnaOS.cpp` makes it the default: one word, to be changed together with
+  Rust's targets when the kernel has that loader. `-no-pie` asks for the fixed address either way.
 - Code is position independent by default, for the same reason as in the Rust target: the program is above 4 GiB.
-  It is linked for its one address all the same, so `-pie`, `-static-pie` and `-shared` are errors.
+- `-shared` and a dynamic `-pie` are errors: a program has no dynamic linker. rustc calls the linker itself for proc
+  macros.
 - No red zone on x86_64, as in the Rust target.
 - `-fno-plt` on x86_64: a call to a weak function that is not in the program loads its address, null, from the GOT. A
   direct call cannot reach address 0 from where programs are, and the link would fail.
@@ -54,12 +59,17 @@ Checked on a machine without a clang new enough to build this tree: the patch ap
 `Triple.cpp` and `ToolChains/UnaOS.cpp` type-check with clang 18 (option and diagnostic names taken from the tree's
 own tables); the new files are clang-format clean.
 
-Not checked: no clang was built. `Driver.cpp`, `ToolChain.cpp`, `Targets.cpp` and `InitHeaderSearch.cpp` were only
+Not checked here: no clang was built. `Driver.cpp`, `ToolChain.cpp`, `Targets.cpp` and `InitHeaderSearch.cpp` were only
 read. No test was run, `TripleTest` and the two new files under `clang/test` included, so an argument order in
-`clang/test/Driver/unaos.cpp` may be wrong. `UnaOS.cmake` was never configured. The aarch64 half has no program behind
-it.
+`clang/test/Driver/unaos.cpp` may be wrong. `UnaOS.cmake` was only loaded into an empty project.
+The bigger machine builds from it now.
 
 From reading `lld/ELF/LTO.cpp`, `-flto` will not work: lld compiles bitcode for the static model when it links a static program, and that model
 cannot reach data above 4 GiB. The link then fails, with relocations out of range.
+
+`UnaOS.cmake` builds libc++ without `std::filesystem` (it needs `openat()` and its kind; LLVM has its own,
+`llvm::sys::fs`) and with everything else: threads, locale, wide characters, `random_device`, exceptions, RTTI. libc++
+23 needs clang 21: in clang 18 the pragma that ends its ABI annotations is an error in every header. A program with
+Rust in it has Rust's unwinder and must not link libunwind too.
 
 libc++'s time zone database (`-fexperimental-library`) has no folder on UnaOS and stops with its own `#error`.
