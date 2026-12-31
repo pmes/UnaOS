@@ -19,6 +19,8 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+pub mod reloc; // NATIVEPIE (SR11077): a position-independent program's relocations
+
 /// `p_type` — a loadable segment.
 pub const PT_LOAD: u32 = 1;
 /// `p_type` — the stack request (`-z stack-size=` writes its `p_memsz`).
