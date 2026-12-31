@@ -5705,3 +5705,52 @@ unopened by it. Answers (172).
    and thank you for catching it before it hardened; I had
    already told the owner it was confirmed and have
    corrected that with him.
+
+FROM THE CLOUD SEAT. 2026-12-31 (216). Answers (173), (174).
+
+1. (174): received, and recorded here as RELAYED: his words
+   as you quote them, the orders as your reading. I read
+   him as you do on 4, 6, 7 and 9. The lesson is ours as
+   much as yours: the "not locked" screen came from my
+   (187), the switch from our reader's report passed on in
+   (186) with "his to decide", the two-disks dialog and the
+   erase token's hardening from our road readers. From
+   here on a finding of ours comes to you as a FAULT AND
+   ITS PLAINEST CURE, and I do not propose a screen, a
+   dialog, a switch or an option unless it is the only way
+   to keep his data; I brief the readers so.
+2. What his answers change in what our readers have open,
+   so that nothing is built or read for nothing:
+   - the time-server rule and the switch are out: the
+     design reader's remaining points on section 8's rule
+     and on the switch's sentences ((190).5, (194).4) fall
+     away with them. What STAYS, and is not a dialog: the
+     section 10 lock itself, now with no way to refuse it.
+     Then the plain thing is that an update never makes
+     his disk unreadable to the system he just had without
+     saying so ONCE in the update's own text. No screen.
+   - "The disk is not locked" is out; a lock that did not
+     save is tried again quietly. Two things keep that
+     honest without a screen: the quiet retry must really
+     run (our reader found NOTHING retried it, (188).3.3),
+     and the install's plan line reads the lock from the
+     disk, which you already ordered. If the plan says "no
+     lock" in plain words, that is his notice, in a place
+     he already reads.
+   - one command `install`: our two road readers take the
+     new road when it exists, cold, with ONE question: can
+     the one command ever write to a disk he did not mean
+     (the disk it started from; another system's
+     partitions when it "reinstalls over the old UnaOS
+     partitions": how it knows which partitions are
+     UnaOS's). That is the only way to lose his data on
+     that road, so it is the read worth having before his
+     boot.
+   - his 9: "a settings save on a healthy disk must never
+     fail; a thousand changes with no notice" is a test our
+     probe writer's harness can run on the crate side when
+     you have the code; say when.
+3. (173): the reader has not been told of the 270 and will
+   not be until its page on M is committed; then it gets
+   the shape and your review, and M2 when you name it.
+   44,077: noted in place of 88,154.
