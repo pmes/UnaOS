@@ -113,6 +113,8 @@ static HELD: [[AtomicU64; N]; 2] = [const { [const { AtomicU64::new(0) }; N] }; 
 // TOT_P by `slot_end`, so a grant whose task was reaped mid-grant cannot leave the global term short for good. A
 // grant made before its slot's last `slot_end` is stale after it (`SGEN`): its settle / cancel touch nothing.
 static PEND: [[AtomicU64; N]; 2] = [const { [const { AtomicU64::new(0) }; N] }; 2];
+/// The most a slot held at once, both pools together, since its program began. Only [`settle`] adds to `HELD`.
+static PEAK: [AtomicU64; N] = [const { AtomicU64::new(0) }; N];
 static SGEN: [AtomicU64; N] = [const { AtomicU64::new(0) }; N];
 // Per cap class (Heap, Surface), per slot: held and pending, for the cap term.
 static HC: [[AtomicU64; N]; 2] = [const { [const { AtomicU64::new(0) }; N] }; 2];
@@ -224,6 +226,7 @@ pub fn slot_end(s: usize) {
             }
         }
         SGEN[s].fetch_add(1, Relaxed);
+        PEAK[s].store(0, Relaxed);
         if back != 0 {
             PEND_RETURNED.fetch_add(back, Relaxed);
         }
@@ -369,6 +372,7 @@ pub fn settle(g: Grant, used: u64) {
         K[i].fetch_add(g.kernel_extra, Relaxed);
         if g.slot < N {
             HELD[i][g.slot].fetch_add(used, Relaxed);
+            PEAK[g.slot].fetch_max(HELD[0][g.slot].load(Relaxed) + HELD[1][g.slot].load(Relaxed), Relaxed);
             if let Some(c) = g.class {
                 HC[c as usize][g.slot].fetch_add(used, Relaxed);
             }
@@ -469,6 +473,11 @@ pub fn release_kernel(pool: Pool, bytes: u64) {
 /// Bytes slot `s` holds in `pool` now (read-only; 0 for a slotless or unknown slot).
 pub fn held(s: usize, pool: Pool) -> u64 {
     if s < N { HELD[pool as usize][s].load(Acquire) } else { 0 }
+}
+
+/// The most slot `s` held at once since its program began, both pools together.
+pub fn peak(s: usize) -> u64 {
+    if s < N { PEAK[s].load(Acquire) } else { 0 }
 }
 
 /// Every slot's held bytes in `pool`, and the kernel's registered draw on it.

@@ -3831,7 +3831,7 @@ pub mod attr_keys_held {
 //   SYS_WAIT_PID(pid, out_ptr, flags) -> 0 / -errno
 //     pid      a child THIS program started with SYS_SPAWN_PATH, with or without SPAWN_PIPE.
 //     out_ptr  a WaitStatus in the caller's memory, written on 0 and only then.
-//     flags    0 = sleep in the kernel until the child ends; WAIT_NOHANG = answer at once.
+//     flags    0 = sleep in the kernel until the child ends; WAIT_NOHANG = answer at once; WAIT_USAGE = with what it used.
 //     errors   -EINVAL (an unknown flag bit), -ECHILD (not a child of the caller, or already collected), -EFAULT
 //              (out_ptr is not writable memory of the caller; the record is kept), -EAGAIN (WAIT_NOHANG, still running).
 //   The kernel keeps the record from the child's end until this call collects it or the caller ends, and gives the pid to
@@ -3859,6 +3859,18 @@ pub const WAIT_KILLED: u32 = 1;
 pub const WAIT_FAULTED: u32 = 2;
 /// Flag: answer -EAGAIN at once while the child runs.
 pub const WAIT_NOHANG: u64 = 1 << 0;
+/// Flag: `out_ptr` is a [`WaitUsage`], which is written whole. A kernel that does not know it answers -EINVAL.
+pub const WAIT_USAGE: u64 = 1 << 1;
+/// How a child ended and what it used, however it ended: [`QUERY_CPU_NS`] and [`QUERY_PEAK_BYTES`] at its end. Its own
+/// children's are not in it.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct WaitUsage {
+    pub status: WaitStatus,
+    pub cpu_ns: u64,
+    pub peak_bytes: u64,
+}
+const _: () = assert!(core::mem::size_of::<WaitUsage>() == 32);
 const _: () = assert!(SYS_WAIT_PID == SYS_WIN_SET_TITLE + 1 && core::mem::size_of::<WaitStatus>() == 16);
 
 // =================================================================================================
@@ -4030,6 +4042,15 @@ pub const QUERY_TID: u64 = 3;
 /// `-EINVAL` on x86_64, where CPUID answers.
 pub const QUERY_HWCAP: u64 = 4;
 pub const QUERY_HWCAP2: u64 = 5;
+/// Nanoseconds of processor time the program used up to now: all its threads, those that ended too, in user mode and in the
+/// kernel for it. Never goes back. `-ENOTSUP` for a program without an address space of its own.
+pub const QUERY_CPU_NS: u64 = 6;
+/// The most bytes counted against the program at once, up to now. Not what it touched: memory counts whole from the moment
+/// it has a right, maps of files too (read-only ones, and a large program's own segments), so a thread's stack from
+/// [`SYS_MAP`] counts whole. Only the first stack counts as it is touched. In it are also the program image, the page tables
+/// for all this, windows, pipes it made, and the kernel's records of its maps and children. Not in it: memory without
+/// rights, the kernel's stacks for its threads, sockets and open files. `-ENOTSUP` as above.
+pub const QUERY_PEAK_BYTES: u64 = 7;
 pub const ETIMEDOUT: i64 = -110;
 
 /// What [`SYS_THREAD_START`] starts.

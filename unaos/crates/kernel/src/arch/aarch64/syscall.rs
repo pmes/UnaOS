@@ -31070,9 +31070,10 @@ pub fn program_ends(kind: u32, code: u64, status: i32) -> Ends {
 /// child is looked at, and written before the record is collected, so no failure loses a record.
 fn sys_wait_pid(pid: u64, out: u64, flags: u64) -> i64 {
     use crate::waitpid::{self, Look};
-    if flags & !una_abi::WAIT_NOHANG != 0 {
+    if flags & !(una_abi::WAIT_NOHANG | una_abi::WAIT_USAGE) != 0 {
         return EINVAL;
     }
+    let len = crate::waitpid::record_len(flags);
     let asid = current_asid();
     if asid == 0 {
         return ECHILD; // the shared window starts nobody by path
@@ -31081,7 +31082,7 @@ fn sys_wait_pid(pid: u64, out: u64, flags: u64) -> i64 {
     if waitpid::look(me, pid) == Look::NotMine {
         return ECHILD;
     }
-    if !user_range_ok(out, core::mem::size_of::<una_abi::WaitStatus>(), true) {
+    if !user_range_ok(out, len, true) {
         return EFAULT;
     }
     loop {
@@ -31097,8 +31098,8 @@ fn sys_wait_pid(pid: u64, out: u64, flags: u64) -> i64 {
                     super::sched::Park::Ready | super::sched::Park::Woken => {}
                 }
             }
-            Look::Ended(kind, code) => {
-                if { let b = waitpid::bytes(kind, code); copy_to_user(out, &b, b.len()) }.is_err() {
+            Look::Ended(kind, code, used) => {
+                if copy_to_user(out, &waitpid::bytes(kind, code, used), len).is_err() {
                     return EFAULT;
                 }
                 return if waitpid::collect(me, pid) { 0 } else { ECHILD };

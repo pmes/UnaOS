@@ -5604,6 +5604,9 @@ fn dispatch_next(cpu: usize) -> bool {
     // reuses the `busy_t0` this path already took), no ordering constraint on the switch. It is
     // cleared by the fold below (`account`). This single store is the whole cost of the fix on the
     // context-switch path.
+    if want_ttbr0 >> 48 != 0 {
+        crate::progstat::on(cpu, (want_ttbr0 >> 48) as usize);
+    }
     ACCT[cpu].run_t0.store(busy_t0, Ordering::Relaxed);
     // SPIN-8: the last store before the core leaves the scheduler. It stands for the whole span the
     // dispatched task runs, so a healthy busy core reads phase=6 — and a wedged core reading 6 with a
@@ -5626,6 +5629,7 @@ fn dispatch_next(cpu: usize) -> bool {
     // Fold this task's execution span into the rolling load window; SPREAD-9 — tag the span with its
     // band so `el0_busy_pct` can subtract service time from what EL0 placement weighs.
     ACCT[cpu].account(busy_cyc, 0, if svc_band { busy_cyc } else { 0 });
+    crate::progstat::off(cpu);
     // SCHED-7: publish this pass's busy span so `run()` can subtract it from the pass's total wall
     // span and fold the remainder (scheduler overhead, then the WFI/poll-spin) in as idle.
     PASS_BUSY_CYC[cpu].store(busy_cyc, Ordering::Relaxed);

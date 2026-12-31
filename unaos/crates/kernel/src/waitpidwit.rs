@@ -20,12 +20,12 @@ use alloc::string::String;
 
 const PATH: &str = "/apps/WAITPID.ELF";
 /// The program's legs, in the order of their bits (crates/user-waitpid/src/main.rs).
-const LEGS: [&str; 15] = [
+const LEGS: [&str; 16] = [
     "zero", "big", "nohang", "block", "twice", "stranger", "pointer", "flags", "killed", "fault", "reuse", "pipe",
-    "threads", "leave", "relay",
+    "threads", "leave", "relay", "usage",
 ];
 /// The status packs `ran` above `passed`, this many bits each.
-const RAN_SHIFT: u32 = 15;
+const RAN_SHIFT: u32 = 16;
 const _: () = assert!(LEGS.len() <= RAN_SHIFT as usize && IO_LEGS.len() <= IO_RAN_SHIFT as usize);
 const IO_LEGS: [&str; 16] = ["full", "apart", "closed", "gone", "broken", "inherit", "poll", "started", "refused", "killed", "console", "extra", "told", "untold", "window", "named"];
 const IO_RAN_SHIFT: u32 = 16;

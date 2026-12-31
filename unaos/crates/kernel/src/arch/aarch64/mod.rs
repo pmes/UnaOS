@@ -353,6 +353,23 @@ pub fn boot_ns() -> u64 {
     (now_cycles() as u128 * 1_000_000_000 / timer::cntfrq().max(1) as u128) as u64
 }
 
+/// NATIVETHREADS (`progstat`): the clock the time of programs is counted on, one for all cores, and its ticks in nanoseconds.
+pub fn run_clock() -> u64 {
+    now_cycles()
+}
+pub fn run_ns(ticks: u64) -> u64 {
+    (ticks as u128 * 1_000_000_000 / timer::cntfrq().max(1) as u128) as u64
+}
+pub const CORES_MAX: usize = percpu::NUM_CPUS;
+/// The slot of a program's row, which is its ASID.
+pub fn row_slot(row: usize) -> usize {
+    row.wrapping_sub(1)
+}
+/// The other way; `None` for no slot.
+pub fn slot_row(slot: usize) -> Option<usize> {
+    (slot != crate::usermem::SLOT_NONE).then(|| slot + 1)
+}
+
 /// Free-running virtual cycle counter (CNTVCT_EL0). Monotonic and interrupt-flag-independent, like
 /// x86 rdtsc — the portable timebase for bounding hardware busy-waits (see `now_cycles` on x86_64).
 /// Runs at CNTFRQ_EL0 (~62.5 MHz under QEMU virt, 54 MHz on the Pi 4), NOT GHz, so its budget is in

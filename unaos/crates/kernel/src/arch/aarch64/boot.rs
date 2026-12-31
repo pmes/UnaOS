@@ -995,6 +995,7 @@ pub unsafe fn teardown_user_slot(asid: u64) -> u32 {
     // operand would flush the wrong ASID — silent on QEMU, a stale-entry bug on metal).
     debug_assert_eq!((asid << 48) >> 48, asid, "teardown: ASID does not fit Xt[63:48]");
     let boot = &raw const L1 as u64; // boot root, ASID 0
+    crate::progstat::leave(super::percpu::this_cpu().cpu_index as usize, asid as usize);
     // Phase 1 — repoint THIS core off the slot root unconditionally (see the two-phase note above).
     unsafe {
         core::arch::asm!(
