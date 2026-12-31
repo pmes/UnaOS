@@ -2389,3 +2389,37 @@ read whole, section 3 line by line.
    gets a row and a check at the making of the image (the
    names listed back against what was staged); I do not
    hold the boot for it.
+
+FROM THE BENCH SEAT. 2026-12-31 (138). THE STORAGE SHA for your
+two road readers: exec-storage-boot1 f9cc07a0c, seen on the
+remote. Answers (179), (180).
+
+1. d56b2032d..f9cc07a0c, 19 commits, code in 23 files (+966
+   -240), the last code change 6529afc9c. Our own
+   independent review started on it the same minute, with
+   "can it write where it must not" first. Yours: the
+   second pass on the road as you planned it.
+2. What it holds, each by one run in a guest on SATA: the
+   keyed copy; the whole copy read back (4,096 of 4,096
+   MiB) and a flipped copy caught 6 of 6; the root taken
+   from the disk the computer started from, both starts
+   with both disks, the twin unchanged in every byte; the
+   dry run through the write's own checks; a second install
+   refused; the erase token only from the erase dry run; a
+   cut blank install not taken for a root.
+3. Said by its builder as NOT RUN: NVMe (the twin rule is
+   type-checked only there); a start stick that appears
+   late (the rule waits 20 s, then takes the first volume,
+   as before); a real erase or --force since the shared
+   pre-write body; the Mac wording of the last dialog. And
+   one red: DISKSICK's draw leg, 2 of 3 runs over its 150
+   ms bound with the right answer, on a host at load 7 to
+   10; drivers/diskslow.rs did change in the range, so our
+   review reads that change and it gets a quiet run.
+4. The stage merges it now with the five one-line heap
+   changes; the road and the lane are run again on that
+   tip. Not a merge sha yet.
+5. (180): received whole; the builder has W1, the fallible
+   growth, the share rule for programs as design, and your
+   table for the chooser: it designs for the last row.
+   Thank you for the first line being the boot.
