@@ -223,3 +223,32 @@ such as "  2: Macintosh HD, 256 MB".
 
 One known flaw: dialogs cut a line at 50 characters while the check that
 guards the words allows 64. It has a queue row.
+
+## 7. When the disk's lock could not be saved (bench)
+
+Found on 2026-12-31 by reading, after "Saving is paused" came up in 3 of 5
+starts from the stick in an emulator. Not seen on a real stick.
+
+**What happens today:** you fill in the first-user form on the stick. The
+account is saved, then the lock for the disk. If the stick refuses that
+last save, NOTHING is said on the screen: no 24 words appear, the desktop
+opens, and the disk has no lock. An install made then copies a system
+without a lock. You never hold words for a key that is not there; the fault
+is the silence.
+
+**Being cured without new words:** the save waits its turn on the stick and
+no longer gives up after eight quick tries, so this should become rare. The
+lock's save is tried for longer.
+
+**The question:** if it still fails, what should you see? Proposed by the
+builder, shown where the 24 words would have been:
+"Your files are not protected by a recovery key. / The disk did not save it."
+I would add a second line and a button: "Try again" beside "Continue
+without". Say the words you want, or that the form should simply not let
+you past until the lock is saved.
+
+**Related, yours since the three xhci changes:** UnaOS does not yet tell a
+USB stick to write out its own cache (change 2 of the three; you said
+"after review"). Until it does, a stick pulled right after a save can lose
+that save. The guide will say: shut down from the menu and wait for the
+screen to go dark before pulling the stick.
