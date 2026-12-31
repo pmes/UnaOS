@@ -606,7 +606,7 @@ fn with_ctrl<R>(lba: u64, bytes: usize, f: impl FnOnce(&mut Ctrl) -> Result<R, N
     // if open { irqwait_yield(); }   (NVMEIRQWAIT Z49; retired by NVMEPREEMPTOFF Z52)
     let at_once = diskcmd::on_render() || diskcmd::turning(); // SDHOLD (SR10844): the task that draws never waits for a held disk
     if diskcmd::save_over() {
-        return Err(if diskcmd::on_render() { NvmeErr::Busy } else { NvmeErr::Io }); // SAVEBOUND (SR10860): nothing is sent
+        return Err(NvmeErr::Busy); // SAVEBOUND (SR10860): nothing is sent, and what was never sent is not an error of the disk (SR11149)
     }
     let t0 = crate::arch::now_cycles();
     crate::drivers::block::hold::with(

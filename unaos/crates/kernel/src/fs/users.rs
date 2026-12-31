@@ -3273,6 +3273,14 @@ pub fn installer_create_user(name: &[u8], password: &[u8]) -> Result<(), &'stati
     if !matches!(boot_stage(), BootStage::Installer) || !TABLE.lock().loaded || !acct_known() { // BUSYACCOUNTS (SR10241): the store must be READ
         return Err("not the create-user stage");
     }
+    #[cfg(all(target_arch = "x86_64", feature = "witness", feature = "unafs"))]
+    if name == b"busylog" && core::arch::x86_64::__cpuid(1).ecx & (1 << 31) != 0 {
+        // The lane's fault, in a guest only: Enter while another keeps the stick, longer than one save waits.
+        static ONCE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+        if !ONCE.swap(true, core::sync::atomic::Ordering::Relaxed) {
+            crate::fs::unafs::usbturn_wit::hold_for(15_000);
+        }
+    }
     // F11 (SR10447): what an earlier try on this form left. An account that was finished is simply logged in; half of one goes.
     let half = FIRST_HALF.load(core::sync::atomic::Ordering::Acquire);
     if half != 0 && user_count() == 1 {
@@ -3287,19 +3295,48 @@ pub fn installer_create_user(name: &[u8], password: &[u8]) -> Result<(), &'stati
     create_user_rules(name, password)?;
     let made = adduser_as(name, true).map_err(|e| match e {
         "accounts-on-another-disk" => "Another disk holds accounts. Restart.",
-        "another-disk-busy" => "A disk is busy. Try again.",
-        _ => "Could not create the user",
+        "another-disk-busy" => DISK_BUSY,
+        _ => NOT_CREATED,
     })?;
     FIRST_HALF.store(made.0, core::sync::atomic::Ordering::Release);
     mark_admin(name); // FIRSTUSER (R100): the first user is the ADMINISTRATOR — the role rides the password's flush below
     if set_first_password(name, password).is_err() {
         serial_println!("[login] installer: create-user user={} row made but the password was NOT written (the form stays)", wire_name(name));
         let _ = first_undo(made.0); // a refusal is asked again at the next submit
-        return Err("Could not save the password");
+        return Err(NOT_SAVED);
     }
     keyboot_key_root(name, password); serial_println!("[login] installer: create-user user={} id={} home_created={}", wire_name(name), made.0, made.1); // KEYBOOT (B688): the first administrator's password keys the bound native root (LINE-NEUTRAL append, before this comment; body at the tail)
     Ok(())
 }
+
+/// FORMAGAIN (LEDGER SR11149): a first account that the disk did not take is not the person's to try again: this does, for
+/// [`FORM_AGAIN_MS`], and only then says it. A second try knows what the first one left.
+pub fn installer_create_user_patiently(name: &[u8], password: &[u8]) -> Result<(), &'static str> {
+    const FORM_AGAIN_MS: u64 = 25_000;
+    let t0 = crate::arch::ms();
+    let mut tries = 1u32;
+    loop {
+        let r = installer_create_user(name, password);
+        let over = crate::arch::ms().saturating_sub(t0) >= FORM_AGAIN_MS;
+        match r {
+            Err(why) if disk_refused(why) && !over => {
+                tries += 1;
+                serial_println!("[login] installer: create-user user={} not saved ({}): the form tries again, {}", wire_name(name), why, tries);
+                #[cfg(feature = "unafs")]
+                crate::fs::unafs::nap(500);
+            }
+            _ => return r,
+        }
+    }
+}
+
+/// Was it the disk, not what was typed? Then the form keeps what was typed.
+pub fn disk_refused(why: &str) -> bool {
+    matches!(why, NOT_CREATED | NOT_SAVED | DISK_BUSY)
+}
+const NOT_CREATED: &str = "Could not create the user";
+const NOT_SAVED: &str = "Could not save the password";
+const DISK_BUSY: &str = "A disk is busy. Try again.";
 
 /// The uid of the account the create-user form made in this boot.
 static FIRST_HALF: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
@@ -3318,7 +3355,7 @@ fn first_undo(uid: u32) -> Result<(), &'static str> {
     }
     let r = delete_user_as(name.as_bytes(), Some(uid));
     serial_println!("[login] installer: half-made account uid={} removed={}", uid, r.is_ok());
-    r.map(|_| ()).map_err(|_| "Could not save the password")
+    r.map(|_| ()).map_err(|_| NOT_SAVED)
 }
 
 /// After the create-user form logged the new user in: the desktop ignites for them.

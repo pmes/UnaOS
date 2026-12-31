@@ -1436,7 +1436,7 @@ pub mod dongle {
     pub(super) fn with_port<R>(port_ix: usize, lba: u64, bytes: usize, f: impl FnOnce(&AhciPort) -> Result<R, PortErr>) -> Result<R, PortErr> {
         let render = on_render();
         if diskcmd::save_over() {
-            return Err(if render { PortErr::Busy } else { PortErr::Io }); // SAVEBOUND (SR10860): nothing is sent
+            return Err(PortErr::Busy); // SAVEBOUND (SR10860): nothing is sent, and what was never sent is not an error of the disk (SR11149)
         }
         let t0 = crate::arch::now_cycles();
         crate::drivers::block::hold::with(

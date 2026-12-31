@@ -1177,7 +1177,9 @@ fn apply_create(n: &[u8], made: Result<(), &'static str>, session: bool) {
         serial_println!("[login] installer: create-user user={} refused ({})", who, why);
         let mut f = FORM.lock();
         f.message = why;
-        clear_passwords(&mut f);
+        if !users::disk_refused(why) {
+            clear_passwords(&mut f); // FORMAGAIN (SR11149): after a refusal of the disk, Enter is all it takes
+        }
         return;
     }
     match session {
@@ -2470,6 +2472,8 @@ struct Done {
 static WORK: crate::sync::Mutex<Option<Work>> = crate::sync::Mutex::new(None);
 static DONE: crate::sync::Mutex<Option<Done>> = crate::sync::Mutex::new(None);
 static BUSY: AtomicBool = AtomicBool::new(false);
+/// The submit under way is one that tries again while the disk is busy.
+static PATIENT: AtomicBool = AtomicBool::new(false);
 static BUSY_T0_MS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 /// The longest a submit may be on the worker before the form is released (adduser + two KDFs measured 2.2 s).
 pub(crate) const SUBMIT_BOUND_MS: u64 = 15_000;
@@ -2534,7 +2538,7 @@ fn compute(w: &Work) -> (Outcome, u64, u64) {
         }
         Job::Create => {
             let t = ms();
-            let made = if claim(w.n) { users::installer_create_user(n, p) } else { Err("given up") };
+            let made = if claim(w.n) { users::installer_create_user_patiently(n, p) } else { Err("given up") };
             let add = ms().saturating_sub(t);
             let t = ms();
             let session = made.is_ok() && users::login(n, p).is_ok();
@@ -2622,6 +2626,7 @@ fn dispatch_old(job: Job, n: &[u8], p: &[u8], o: &[u8]) {
     if windowed && kb_worker(job).is_some() && !BUSY.swap(true, Ordering::AcqRel) { // KEYBOOT3 (B856): `kb_worker` — x86 `worker_core()` for every job (unchanged); the Pi's unlock on a worker core (tail). LINE-NEUTRAL
         let _ = DONE.lock().take(); kb_woke_clear(); // a late outcome of a released submit is never applied to this one. KEYBOOT4 (B864): nor labelled by its late wake (LINE-NEUTRAL, body at the tail)
         BUSY_T0_MS.store(t0, Ordering::Relaxed);
+        PATIENT.store(matches!(job, Job::Create | Job::SaveLock), Ordering::Relaxed);
         let num = NUMBER.fetch_add(1, Ordering::Relaxed).wrapping_add(1).max(1);
         OPENS.store(matches!(job, Job::User | Job::Create | Job::Root | Job::SetPw { login_after: true, .. }), Ordering::Release);
         LIVE.store((num as u64) << 1, Ordering::Release);
@@ -2704,7 +2709,7 @@ pub fn submit_drain() { crate::video::lock::service(); civil_tick(); // CLOCKPAI
         let bound = SUBMIT_BOUND_MS;
         #[cfg(feature = "loginst")]
         let bound = late::BOUND.load(Ordering::Relaxed);
-        let bound = if users::keyboot_owed() { bound + 45_000 } else { bound }; // NOLOCK (SR11149): its lock is being written, which has a bound of its own
+        let bound = if PATIENT.load(Ordering::Relaxed) { bound + 105_000 } else { bound }; // FORMAGAIN, NOLOCK (SR11149): these try again, within bounds of their own
         if crate::arch::ms().saturating_sub(t0) > bound {
             let l = LIVE.load(Ordering::Acquire);
             if l == 0 {

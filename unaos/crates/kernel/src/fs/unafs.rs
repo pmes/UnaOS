@@ -414,13 +414,24 @@ fn losses_seen(handle: block::BlockHandle) -> &'static core::sync::atomic::Atomi
 }
 
 impl SdSectorDevice {
-    /// [`handle_write_multi`]. A block on a USB disk is one command: refused before it, none of the block is on the disk.
+    /// [`handle_write_multi`]. A block is one command on a USB, a SATA and an NVMe disk: `Busy` is said before it only.
     fn write_run(&mut self, lba: u64, buf: &[u8]) -> Result<(), SectorError> {
         #[cfg(target_arch = "x86_64")]
-        if block::usbturn::on_usb(self.handle) && buf.len() == 4096 {
-            let r = if self.handle == block::BlockHandle::Usb { block::write_blocks_usb(lba, buf) } else { block::write_blocks(lba, buf) };
-            self.unsent = matches!(r, Err(BlockError::Busy));
-            return r.map_err(|e| map_write_err(self.handle, lba, e));
+        if buf.len() == 4096 {
+            let r = match self.handle {
+                block::BlockHandle::Global => Some(block::write_blocks(lba, buf)),
+                block::BlockHandle::Usb => Some(block::write_blocks_usb(lba, buf)),
+                #[cfg(feature = "ahci")]
+                block::BlockHandle::Ahci { port } => Some(block::write_blocks_ahci_port(port, lba, buf)),
+                #[cfg(feature = "nvme")]
+                block::BlockHandle::Nvme => Some(block::write_sectors_nvme(lba, buf)),
+                #[allow(unreachable_patterns)]
+                _ => None,
+            };
+            if let Some(r) = r {
+                self.unsent = matches!(r, Err(BlockError::Busy));
+                return r.map_err(|e| map_write_err(self.handle, lba, e));
+            }
         }
         handle_write_multi(self.handle, lba, buf)
     }
@@ -1102,6 +1113,10 @@ fn with_unafs_attempt<R>(f: &mut impl FnMut(&mut KernelUnaFS) -> R, arm: bool, #
             Attempt::Restart => {}
         }
         restarts += 1;
+        #[cfg(target_arch = "x86_64")]
+        if crate::drivers::diskcmd::save_over() {
+            break; // the disk is not asked any more for this save
+        }
         if restarts >= TXN_BUSY_ATTEMPTS || crate::arch::now_cycles().wrapping_sub(start) >= budget {
             break;
         }
@@ -9060,6 +9075,21 @@ pub mod usbturn_wit {
             crate::arch::sched::sleep_ms(3);
         }
         OVER.store(true, Ordering::Release);
+    }
+
+    /// Another task keeps the controller for `ms`, from now on.
+    pub fn hold_for(ms: u64) {
+        fn once(ms: usize) {
+            block::blkbusy_hold_loan(ms as u64, &HELD);
+        }
+        HELD.store(0, Ordering::Release);
+        let me = crate::arch::percpu::this_cpu().cpu_index as usize;
+        crate::arch::sched::spawn("busylog", once, ms as usize, crate::arch::sched::sibling_online_cpu(me), crate::arch::sched::PRIO_NORMAL);
+        let t0 = crate::arch::ms();
+        while HELD.load(Ordering::Acquire) != 1 && crate::arch::ms() - t0 < 10_000 {
+            crate::arch::sched::sleep_ms(1);
+        }
+        serial_println!("[usbturn] the controller is kept for {} ms", ms);
     }
 
     /// The task whose writes of block 0, where the lock of a volume is, answer busy (0 = none), and the block's first sector.
