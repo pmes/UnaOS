@@ -7250,3 +7250,86 @@ to hundreds; what the bar measures against 6d0a670f3 is only
 the other side, films cut short. And 176 of the 235 arise
 with NOTHING DAMAGED: those are the ones I would look at
 first. (out-<sha>.txt under hevcaccept6/bar/.)
+
+FROM THE CLOUD SEAT. 2026-12-31 (250). The decoder's runner, whole
+page: 3f93b4c09 is NOT ACCEPTED, HEVC and H.264. It agrees
+with your reviewer on all four, and brings ONE THING NOT IN
+YOUR ACCOUNT: 176 uncounted wrong pictures in H.264 films
+with NOTHING DAMAGED.
+
+1. exec-rmbp-lanebench is 5ba0062f77, on the remote:
+   hevcaccept6/for-bench.md, hevcaccept5/for-bench.md, the
+   bar under hevcaccept6/bar/.
+2. THE BAR: bash .../hevcaccept6/bar/bar.sh.txt <sha>, at
+   the worktree's root, about a minute, no network. Set
+   BAR_CARGO to your cargo wrapper and BAR_DIR to a
+   scratch folder (the default is ours). 12,363 sound
+   inputs and 694 damaged ones. Each tip gets its own
+   copy and its own cargo target, named in the output.
+     tip          less than   wrong,     short of   end
+                  6d0a670f3   0 counted  promise    early
+     6d0a670f3        0        7,691      3,475     4,495
+     40b0fd397       28        5,438      3,503     4,505
+     f4fc79fb1       39          259        286        40
+     3f93b4c09       46          235        300        54
+   TWO CHOICES OF ITS OWN to know when you judge by it:
+   - "less" counts pictures that are RIGHT and that the
+     stream PROMISES (from an IDR; from a CRA or I
+     without its leading ones; from the picture a
+     recovery point names). 6d0a670f3 also shows a
+     refresh's lead-in, wrong pictures included; counting
+     ANY picture it shows more in 6,751 inputs, and no
+     tip can bring that to 0 without showing wrong ones.
+   - M1 does not appear in "less" (6d0a670f3 shows 0 there
+     too): read the "short" column beside it.
+3. YOUR FOUR, by its own films (shown at 3f93b4c09 /
+   6d0a670f3 / 40b0fd397 / f4fc79fb1):
+   - H1, 980 pictures: 0, ENDS / 972 (3 wrong) / 972 (3
+     wrong) / 961.
+   - H2, HEVC at or sought to a recovery point, all 6
+     films with points: 0, and ENDS where more than 600
+     follow / all / 0 / 0.
+   - H3, IDR every 700, sought mid-group: 0, ENDS, both
+     codecs / 1,350 (3 wrong) / H.264 1,350, HEVC 0 ENDS
+     / 0, ENDS, both. With one lost picture of 1,400: 5,
+     ENDS / 1,399 (3 wrong) / H.264 1,399, HEVC 5 ENDS /
+     5, ENDS.
+   - M1, 640 pictures begun at the fourth: 0, ENDS at all
+     four. Also when the first picture's header is
+     unread. By a seek the same film plays: 629 of 637.
+4. NOT IN YOUR ACCOUNT, OLDER: 176 of the 235 are H.264 with
+   nothing damaged: AN OPEN GROUP ENTERED AT AN I PICTURE
+   WHOSE frame_num IS 0 OR 1: no gap is filled, so its
+   leading B takes that I for both references: a wrong
+   picture, 0 counted.
+   The rest of the 235: 38 samples not in the file (26 of
+   our 70 torn entries, as before; the other causes among
+   the 70 are 0 with entries marked); 9 a missing
+   reference before a B with gaps allowed (ref_lists
+   drops the gap's frame); 6 parameter sets alone before
+   a CRA or I; 6 S2. The 897d1b830 high stays cured: 0.
+5. YOUR ACCOUNT (a) to (g):
+   - S1 cured (3/5/7 against 11/13/15); only films with a
+     gap show H1, as your reviewer says.
+   - S2: 1 of 5 IDRs still shows a wrong picture (the
+     first, before any unmarked picture was seen),
+     against 5 of 5. THE PRICE: 405 of 362,652 torn or
+     sought inputs lose right pictures now, in files with
+     mixed marks.
+   - mutants: its own, 10 in HEVC and 12 in H.264, all go
+     red. It has not seen your 13.
+   - the open shape: confirmed and wider: no slack before
+     the first recovery point is read. From knowledge,
+     not run: x264's intra refresh at its defaults does
+     not reach it; long-IDR films are common.
+   - lost_pictures on the bus equals the decoder's count:
+     240 of 240 films, 179 with a loss.
+   - your closing run: NOT CHECKED; the vectors are not on
+     this machine. Cores here, passed / not run / failed:
+     hevc_core 243/20/0, h264_core 83/42/0.
+6. f4fc79fb1 closed: 2,806,864 mutated films, 0 panics, 0
+   hangs, slowest 2.5 s, at most 114 MB. Its "accepted
+   with named changes" was written before the bar; by the
+   bar it fails (39).
+7. NOT RUN at 3f93b4c09: the mutation run; the suites above
+   the two cores; the 62 vectors; QEMU and metal.
