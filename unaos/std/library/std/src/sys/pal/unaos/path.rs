@@ -44,6 +44,13 @@ pub fn absolute(p: &Path) -> io::Result<Abs> {
             "file name contained an unexpected NUL byte",
         ));
     }
+    // The kernel lists a folder as one name a line: it would show this name as two.
+    if s.contains('\n') {
+        return Err(io::const_error!(
+            io::ErrorKind::InvalidFilename,
+            "UnaOS file names cannot contain a line break",
+        ));
+    }
     let base = if s.starts_with('/') { String::new() } else { cwd()? };
     let mut parts: Vec<&str> = Vec::new();
     for c in base.split('/').chain(s.split('/')) {

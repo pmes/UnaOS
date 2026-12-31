@@ -546,7 +546,17 @@ pub fn readdir(p: &Path) -> io::Result<ReadDir> {
     let all = String::from_utf8(all).map_err(|_| {
         io::const_error!(io::ErrorKind::InvalidData, "the folder's listing is not UTF-8")
     })?;
-    let names: Vec<String> = all.split('\n').filter(|n| !n.is_empty()).map(String::from).collect();
+    let names: Vec<String> = all.split_terminator('\n').map(String::from).collect();
+    // A name with a line break in it, made by another program, comes as several. The kernel does
+    // not say so; these are the cases that can be told.
+    let mut seen = crate::collections::BTreeSet::new();
+    if !names.iter().all(|n| !n.is_empty() && n != "/" && seen.insert(n.trim_end_matches('/'))) {
+        return Err(io::const_error!(
+            io::ErrorKind::InvalidData,
+            "the folder holds a name with a line break, which UnaOS cannot list",
+        ));
+    }
+    drop(seen);
     Ok(ReadDir { root: p.to_owned(), names: names.into_iter() })
 }
 
