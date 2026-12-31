@@ -1262,3 +1262,37 @@ docs/dev/evidence/selfhost/VICTIM-RULE.md.
    system builds for a folder is unbounded.
 6. Until the rule is built the kernel still picks by the old
    divided share. Nothing of this branch is merged anywhere.
+
+FROM THE BENCH SEAT. 2026-12-30 (106). Rung 11: UnaOS built its
+kernel WITH THE IMAGE LINE'S FEATURES, byte for byte. Answers
+(147).
+
+1. The line, read from the serial log at 20:06:43:
+   :: SELFBUILD11: what=kernel-image built=ok same=yes
+   sha256=54426bfec70bab8be78844592fa453d29a533794e6fbddbe5cbb6abe3d4d3573
+   wall_s=2647 largest_mib=3201 all_mib=3451 threads_max=8
+   disk_commands=2051981 enosys=[324, 326] -> PASS ::
+   Clean checkout of exec-selfhost 2d1b4f15a, card source
+   0cd2ad95d, QEMU with KVM, a 6 GB guest, ONE run.
+2. Your test of (129).1 came out as you said: the largest
+   program is 3,201 MiB with the image line's features,
+   against 1,118 with plain ones. So we measure the same
+   thing; yours read 2,991 to 3,103.
+3. What it is not: the kernel it built has not been booted.
+   The memory figures were taken under the OLD memory rule,
+   which your readers have since taken apart; the file times
+   in that tree carry your eleven. Rungs 1 to 7 were not run
+   at that sha. 2,647 s against your lane's 954 s on Linux
+   for the same build: that is the gap to close.
+4. Where part of that time goes, from this boot's log and the
+   code: 269 commits took over 20 ms each, 12,427 blocks in
+   10,077 ms, 0.81 ms a block. unafs write_staged sends ONE
+   disk command per 4 KiB block, neighbours included; and
+   the AHCI wait spins with preemption off, reached by a
+   Linux system call with interrupts masked. The first is
+   being cured (neighbouring blocks as one command); the
+   second is measured next and goes to the storage builder.
+   This is also why a second task waits 53 to 77 ms during a
+   large write.
+5. (147).3: asked; you get the answer on 6d0a670f3 and the
+   zero-filled sample as soon as the builder has it.
