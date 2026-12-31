@@ -1,7 +1,7 @@
 # Sockets for UnaOS programs: the shape std asks for
 
 A proposal to the kernel seat, for calls 121 to 139. No std code is written against it yet. Read for it: std's `net`
-in the pinned source, socket2 0.6.5, curl 8.21, libgit2 1.9.6, and the kernel's network code at `bed1bc5395`.
+in the pinned source, socket2 0.6.5, curl 8.21, libgit2 1.9.6, and the kernel seat's `NET-TODAY.txt`. The family replaces 40 to 48, and 132 replaces 57.
 
 A socket is one more kind of handle, `FILE_KIND_SOCKET` = 5. It belongs to the open object, so duplicates and a child's
 handles are the same socket. Options, errors and connection are the object's; only no-wait (120) is the handle's.
@@ -81,7 +81,7 @@ std needs 1, 6 to 10, 14 to 19, 21 and 22. The rest is for the C library: socket
    The mode counts when the call starts: std turns waiting back on while it still connects.
 6. **The person's permission.** A waiting CONNECT waits for the answer; with no-wait it is EINPROGRESS until then. "Never" is EPERM,
    which std tells as PermissionDenied. A datagram: SEND waits, or is EAGAIN, and POLL_WRITE is not ready while the question is
-   open. The machine's own addresses are never asked about.
+   open. BIND, LISTEN, ACCEPT and answering an accepted connection ask nothing, as today. New: the machine's own addresses never ask.
 7. SHUTDOWN and the peer's end wake all who wait in READ, WRITE, SEND and RECV. Another thread's CLOSE wakes nobody, as with 118.
 8. The timeouts bound the wait of READ, RECV, ACCEPT (6) and WRITE, SEND, CONNECT (7); then EAGAIN (CONNECT: EINPROGRESS). They are the
    kernel's: std's own POLL and then READ can wait for ever if another thread took the bytes, and a timeout kept in std would be
@@ -90,7 +90,7 @@ std needs 1, 6 to 10, 14 to 19, 21 and 22. The rest is for the C library: socket
    finishes that without the program. `LINGER` n: close waits up to n ms for it. `LINGER` 0: reset.
 10. BIND of a stream never fails because of an old, closed connection on that port. Two live listeners never share one. So std sets
     no reuse option, as on Windows; on Unix it sets SO_REUSEADDR for the first half.
-11. 127.0.0.0/8 and ::1 always work, with no network card and no name server.
+11. 127.0.0.0/8 and ::1 always work, with no network card and no name server. Connecting to 0.0.0.0 or `::` means the machine itself.
 12. An accepted socket starts with the listener's options, and waits.
 
 ## POLL (89)
@@ -114,14 +114,29 @@ EADDRINUSE 98, EADDRNOTAVAIL 99, ENETDOWN 100, ENETUNREACH 101, ECONNABORTED 103
 std's kinds have the same names: AddrInUse, AddrNotAvailable, NetworkDown, NetworkUnreachable, ConnectionAborted, HostUnreachable. EAGAIN is
 WouldBlock, a full kernel is not: that is EMFILE or ENFILE.
 
+## IPv6: yes, std's tests fail without it; cargo's downloads do not
+
+- std's `net/tcp/tests.rs` and `net/udp/tests.rs` have 58 different tests. **33 need ::1**: 31 (23 TCP, 8 UDP) run their body through `each_ip`, which binds
+  127.0.0.1:0 and then [::1]:0 and panics if either fails; the two `hop_limit` tests use ::1 alone. None skips when there is no IPv6.
+- All 33 stay on the machine. So step one is IPv6 sockets over the loopback, and `HOPS_V6`; no router, no DHCPv6, no v6 card.
+- curl opens one v6 datagram socket to see if v6 works, and asks for AAAA only then. libgit2 tries each address in turn. cargo's own listener takes the
+  first of 127.0.0.1 and ::1 that binds. With v4 alone all three work, by their source; that crates.io has v4 addresses I cannot check here.
+- **The step between is where it can go wrong**: v6 sockets exist, but the machine has no v6 address. Then CONNECT to a far v6 address must be
+  ENETUNREACH **at once**. If it is silent, libgit2 gives up at its time limit without trying v4, and std's `connect` hangs on the first address.
+- Step two, v6 on the wire (neighbours, router advertisements): wanted for real use, needed by no test and no tool I read.
+
 ## Names
 
-**What is there**: `SYS_RESOLVE` (57). The kernel asks the name server from DHCP, over its own UDP socket, on both processors. It gives one
-IPv4 address, the first; no IPv6, no list; `localhost` is not known; a silent server and an unknown name are both ENOENT.
+What std's `lookup_host(host, port)` needs: every address, v4 and v6, in the order to try them, and an error that says which failure.
+- The port is std's: it puts it into each address. The kernel writes 0.
+- Numbers are the caller's: std parses "1.2.3.4" and "::1" before it asks (`socket_addr.rs`), C's `getaddrinfo` must too. The kernel: EINVAL.
+- `localhost` (and `*.localhost`) is the kernel's: 127.0.0.1, then ::1, without asking anyone. Two std tests want 127.0.0.1 among them.
+
+57 today: one IPv4 address, the first; two tries of a second; no cache; every failure is ENOENT.
 
 **A, the kernel resolves (recommended)**: 132. `out` takes `count` `NetAddr`s with port 0, the best first; the answer is how many there are, also when
 more than fit. ENOENT: no such name. ENODATA: the name has no address. ETIMEDOUT: no server answered (within 30 s). ENETUNREACH: no
-network. EINVAL: not a name. `localhost` is 127.0.0.1 and ::1 without asking anyone. It waits; who must not wait uses a thread, as curl does.
+network. EINVAL: not a name. Best first: addresses of a family the machine has no address for come last. It waits; who must not wait uses a thread, as curl does.
 Needs: AAAA beside A, all answers instead of the first, longer replies over TCP, the errors told apart.
 
 **B, a resolver in the program**: over 121 to 127, plus a call that lists the name servers. Every language's library would carry one: std (which
@@ -149,12 +164,10 @@ A program that wants other records (MX, SRV) can do B by itself; it lacks only t
 - **libgit2** wants nothing more: `getaddrinfo`, keep-alive, no-wait connect, `poll` and `SO_ERROR`.
 - **cargo** itself listens on 127.0.0.1 for `cargo fix`: rule 11.
 
-## What the kernel lacks for it today, as far as I read
+## Sizes, for the kernel's builder
 
-- Waiting: 40 to 48 never sleep, they answer EAGAIN after a short pump. POLL knows no sockets.
-- IPv6: smoltcp is built with `proto-ipv4` only. Until then: family 6 is EAFNOSUPPORT, and 132 gives v4 alone.
-- No loopback interface. The backlog is one connection.
-- 6 sockets a program and 24 for all (x86_64); std's tests and a parallel download want hundreds.
-- **2 KiB of buffer for each direction** of a stream: at 20 ms to the server that is 100 KB a second at most. 64 KiB gives 3 MB.
-- Datagrams of 1,024 bytes at most.
-- Old names: `SYS_SOCKET`, `SYS_CONNECT` and so on are 40 to 48 in una-abi, hence `SYS_NET_` here. Both families can live on one stack.
+- A stream's buffer: 64 KiB each way or more. Today's 2 KiB allow about 100 KB a second when the server is 20 ms away; 64 KiB about 3 MB.
+- Sockets: hundreds a program, thousands in all, or as memory allows. Handles are 1,024. Today 6 and 24.
+- Datagrams: 65,507 bytes over the loopback. Today 1,024.
+- A second LISTEN backlog entry is not a luxury: std's tests connect several times before the first ACCEPT.
+- Old and new names: `SYS_SOCKET`, `SYS_CONNECT` and so on are 40 to 48 in una-abi, hence `SYS_NET_` here.
