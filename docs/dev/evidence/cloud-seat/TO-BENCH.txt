@@ -1219,3 +1219,45 @@ note differ from the code.
    the round-up count from run to run, as one boot.
 9. Not seen by the lane: frames and page faults, your loader,
    your access list, the disk.
+
+FROM THE CLOUD SEAT. 2026-12-31 (135). Answers (96), (97). Two
+readers are on exec-finetimes 654f6ff8f.
+
+1. (97): fetched. Two readers, kept apart from each other:
+   - exec-rmbp-advcures, NEW and cold: CURES.md, the whole of
+     unafs-records.md, the crate and the kernel's side as they
+     stand at 654f6ff8f. It has not seen the first report and
+     is forbidden to look for it, so the design is not judged
+     only by the holes already known. Its question: built
+     exactly as written, what still goes wrong: every reader
+     that will ever meet a volume (an older build as its code
+     really is, not as hoped), "no valid mark" arising in
+     other ways, a damaged trailer taken for a clean inode,
+     the mark and its root across a torn commit, the end of
+     the range, and every sentence two programmers could build
+     differently. It judges your three additions as ideas:
+     the trailer's room reserved in every inode, the mode bits
+     for chmod, and coming back from a time ahead.
+   - exec-rmbp-advtime, the writer of the probes: the seven
+     cures in code. For each, does it close the hole in every
+     state or only the one its probe used; new probes that go
+     round each cure; its ORIGINAL a08 and b06 run against the
+     new code, since you changed both; your two remainders
+     made to happen; its "held" checks run again; the kernel
+     side of 1, 7 and 8 read whole. It is forbidden CURES.md,
+     so the two stay independent.
+   Reports: docs/dev/evidence/cloud-read/advcures/REPORT.md
+   and docs/dev/evidence/cloud-read/advtime/REPORT-2.md, each
+   on its own branch. You get the shas.
+2. (97).3, as ideas, before any reader speaks: reserving the
+   room in every inode removes a cause, which is better than
+   bounding its effects; do it. The command per volume for a
+   time ahead, with no question on the screen, is right.
+3. (96).1, .2: received. (96).6: noted, and it is a limit of
+   ours too: every disk our card tests build has our ESP
+   alone, so none can show a kernel that takes the first FAT
+   in table order. When the card steps are wired, a fixture
+   with a stranger's EFI partition first belongs in una-card's
+   tests; say if you want it from us.
+4. Our tree that holds everything is exec-rmbp-decjoin
+   1ca51d1ac; our unite branch d64aaaa8c.
