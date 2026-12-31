@@ -78,6 +78,7 @@ pub const PAGE: usize = 4096;
 pub const PROT_NONE: u64 = 0;
 pub const PROT_READ: u64 = 1;
 pub const PROT_WRITE: u64 = 2;
+pub const PROT_EXEC: u64 = 4;
 pub const FUTEX_FOREVER: u64 = u64::MAX;
 /// How many threads of this program can run at one time.
 pub const QUERY_CPUS: u64 = 0;
@@ -280,3 +281,53 @@ pub struct FileStat {
 pub const STAT_HAS_MTIME: u32 = 2;
 pub const STAT_HAS_CREATED: u32 = 4;
 pub const STAT_HAS_ACCESSED: u32 = 8;
+
+/// Every call of this crate and how many arguments it has. `calls.rs` cannot pass another number
+/// of them, and `abi-check.sh` compares the table with the kernel's.
+pub const CALLS: &[(u64, &str, u8)] = &[
+    (SYS_WRITE, "SYS_WRITE", 3),
+    (SYS_EXIT, "SYS_EXIT", 1),
+    (SYS_YIELD, "SYS_YIELD", 0),
+    (SYS_SLEEP_MS, "SYS_SLEEP_MS", 1),
+    (SYS_GETINFO, "SYS_GETINFO", 1),
+    (SYS_THREAD_EXIT, "SYS_THREAD_EXIT", 0),
+    (SYS_THREAD_JOIN, "SYS_THREAD_JOIN", 1),
+    (SYS_FUTEX, "SYS_FUTEX", 3),
+    (SYS_GETRANDOM, "SYS_GETRANDOM", 2),
+    (SYS_SBRK, "SYS_SBRK", 1),
+    (SYS_WHOAMI, "SYS_WHOAMI", 2),
+    (SYS_TIME, "SYS_TIME", 0),
+    (SYS_KILL, "SYS_KILL", 1),
+    (SYS_WAIT_PID, "SYS_WAIT_PID", 3),
+    (SYS_SPAWN_REQ, "SYS_SPAWN_REQ", 2),
+    (SYS_PIPE, "SYS_PIPE", 1),
+    (SYS_STOP_HANDLE, "SYS_STOP_HANDLE", 0),
+    (SYS_POLL, "SYS_POLL", 3),
+    (SYS_THREAD_PTR, "SYS_THREAD_PTR", 2),
+    (SYS_THREAD_START, "SYS_THREAD_START", 2),
+    (SYS_FUTEX_WAIT_FOR, "SYS_FUTEX_WAIT_FOR", 3),
+    (SYS_THREAD_DETACH, "SYS_THREAD_DETACH", 1),
+    (SYS_QUERY_NUM, "SYS_QUERY_NUM", 1),
+    (SYS_MAP, "SYS_MAP", 3),
+    (SYS_UNMAP, "SYS_UNMAP", 2),
+    (SYS_PROTECT, "SYS_PROTECT", 3),
+    (SYS_MAP_FILE, "SYS_MAP_FILE", 4),
+    (SYS_FILE_OPEN, "SYS_FILE_OPEN", 3),
+    (SYS_FILE_READ, "SYS_FILE_READ", 4),
+    (SYS_FILE_WRITE, "SYS_FILE_WRITE", 4),
+    (SYS_FILE_SEEK, "SYS_FILE_SEEK", 3),
+    (SYS_FILE_STAT, "SYS_FILE_STAT", 3),
+    (SYS_PATH_STAT, "SYS_PATH_STAT", 4),
+    (SYS_FILE_SET_LEN, "SYS_FILE_SET_LEN", 2),
+    (SYS_FILE_SYNC, "SYS_FILE_SYNC", 1),
+    (SYS_FILE_CLOSE, "SYS_FILE_CLOSE", 1),
+    (SYS_FILE_DUP, "SYS_FILE_DUP", 2),
+    (SYS_FILE_LIST, "SYS_FILE_LIST", 3),
+    (SYS_FOLDER_MAKE, "SYS_FOLDER_MAKE", 2),
+    (SYS_FOLDER_REMOVE, "SYS_FOLDER_REMOVE", 2),
+    (SYS_PATH_RENAME, "SYS_PATH_RENAME", 4),
+    (SYS_PATH_REMOVE, "SYS_PATH_REMOVE", 2),
+    (SYS_FOLDER_GET, "SYS_FOLDER_GET", 2),
+    (SYS_FOLDER_SET, "SYS_FOLDER_SET", 2),
+    (SYS_START_INFO, "SYS_START_INFO", 3),
+];
