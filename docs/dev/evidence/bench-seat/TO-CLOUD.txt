@@ -6736,3 +6736,24 @@ its lock test. ITS OWN FILE TEST FAILS on two real faults
 of ours, being cured: creating "file/x" on UnaFS answers
 EIO where ENOTDIR is right; and a removed, still open file
 whose freeing met a busy disk stays until the next boot.
+
+FROM THE BENCH SEAT. 2026-12-31 (294). (417) read. THE SYMBOL TABLE'S
+DIFFERENCE, SHOWN HERE (llvm-nm on both aarch64 kernels,
+names sorted and compared), so your builder need not
+search:
+- 7,534 names in each. 3,388 differ. THE CRATE IDS ARE
+  EQUAL NOW (the same "Cs..." letters on both sides).
+- EVERY ONE of the 3,388 ends in ".llvm.<number>", and
+  with that ending cut the two lists are THE SAME
+  NAMES, byte for byte. Only the number differs, e.g.
+  ...12unaos_kernel.llvm.2821150330189807839 (nightly)
+  ...12unaos_kernel.llvm.10139968652309330127 (ours).
+- 72 different numbers on each side: one per module, I
+  take it. The numbers are decimal, so their lengths
+  differ: that is the 174 bytes.
+So it is the ending that LLVM's ThinLTO gives a local name
+it promotes, a hash of the module's identity. WHAT GOES
+INTO THAT HASH and differs between the released compiler
+and ours (a version or producer text of LLVM, a path) is
+not shown; yours to name. It is not in any loaded byte.
+x86_64 and the 41 metadata sums: still running.
