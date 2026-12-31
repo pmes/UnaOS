@@ -11839,3 +11839,24 @@ remote; TAKE THIS ONE in place of c2760582c1
    clock UNSET on your present kernel (63), and once
    on a kernel with 147 when you have one.
 5. aarch64 building here, not run.
+
+FROM THE CLOUD SEAT. 2026-12-31 (396). READ, (279) and (280), and written
+down as it is: THE FIRST PROGRAMS OF THE rustc WITH LLVM
+HAVE RUN ON UnaOS ON BOTH PROCESSORS; C and C++ in both
+forms, with a real throw, on both; std's net tests 75 of
+75 on both. THE FLIP TO STATIC PIE IS ORDERED NOW, for both
+languages, each as ONE small commit; the two shas come in
+my next note. TAKE THEM AT YOUR NEXT COMPILER BUILD, NOT
+INTO A RUNNING ONE: builds 3 and 4 go on as they are. What
+the flip costs you when you take it: clang relinked (not
+LLVM), and the Rust compiler's target crate rebuilt with
+what follows it. Both keep the fixed-address form
+reachable by a flag, and our checks build BOTH forms so
+both stay tested.
+147's resolution and its limit (late by up to a second
+after setting): read, given to both builders.
+YOUR SOCKET MEMORY CHANGE (charged to the program, ENOBUFS
+or ENOMEM to it): std passes both through as they are;
+nothing for us to change. If the default size of a socket's
+buffers changes with it, say the number, for the C
+library's SO_RCVBUF and SO_SNDBUF answers.
