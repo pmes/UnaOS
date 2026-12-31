@@ -10737,6 +10737,7 @@ test_selfbuild() {
     if [ "$n" -ne "$want" ]; then
         echo -e "${COLOR_RED}❌ SELFBUILDLANE: lines=${n}/${want} qemu_s=$(( $(date +%s) - t0 )) mem=${mem} -> TRUNCATED (rc=1)${COLOR_RESET}"; return 1
     fi
+    [ "$want" -gt 0 ] || { echo "   SELFBUILDLANE: this list names no rung, so the lane judges nothing; read its verdict lines in ${log}"; return 0; }
     local legs=""; awk 'index($0, ":: SELFBUILD6: ") { s = index($0, " lld_dyn=skip(window)") } END { exit !s }' "$log" && legs="1 leg NOT RUN: rung 6 lld_dyn, the toolchain's own rust-lld (skip(window), QUEUE LOWIMAGE)"
     # each rung's LAST line is judged (the list runs rung 1 twice: the first verb after the sign-in can meet a busy volume)
     if awk 'match($0, /:: SELFBUILD[0-9]+: /) { t = substr($0, RSTART); sub(/ lld_dyn=skip\(window\)/, "", t); r[substr($0, RSTART + 12, RLENGTH - 14)] = t } END { for (k in r) if (r[k] !~ /-> PASS ::/ || r[k] ~ /=(oom|skip|fail)/) bad = 1; exit bad }' "$log"; then

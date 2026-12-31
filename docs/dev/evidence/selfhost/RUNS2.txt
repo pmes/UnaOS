@@ -311,3 +311,17 @@ Lane rR had no LLD.LNX in the clean tree: its four builds ended at "linker `/app
    (same boot, clean checkout of e565e58a3.) DIRFIND's gain on this rung: 1,307 s before (lane rQ), 1,000 s with it, one run each, the second on the
    busier host. Time inside system calls 828 s before, 395 s with it. Path looks over 20 ms: 5,285 lines and 175 s before; now slow looks 0 ms 0.
    largest_mib and all_mib in every line above were measured under the memory rule as it was at e565e58a3, which is under review (exec-linuxmem).
+
+== Rung 11 did NOT run in lane rS
+The guest's screen locked for want of input during SELFBUILD10 (log line 8067), and the test list waits while it is locked (`[bootlist] paused
+why=lock`, tests.rs `blocker`). The guest was ended by hand. SELFBUILD10 itself ran behind the lock and passed: the lock stops no program.
+Since then the lane builds with UNAOS_LOCK_IDLE_MIN=0 and fails when its list waits on the lock.
+
+== The keyboard while a Linux program runs (SR10899, SR10898; list selfbuild-keys), clean checkout of 4bc64a42e, lane rV, QEMU
+:: LOCKKEYS: typed=3 locked_took=0 first_try=1 read=3 signin_took=0 signed_in=1 ctrl_c=1 closed=1 pages_out=0 raw_took=14 -> PASS ::
+   raw_took=14 is the old road in the same boot: all 13 characters of the test password and its Enter went to the program (its read returned 14)
+   and the screen stayed locked. With the cure the program got 0 and the screen opened at the first try.
+   Not shown here: a key through the real shell window. QEMU has no graphics takeover, so the shell there is the bare console; from
+   `handle_key` on the road is the same.
+Before it: lane rT (a9fb32497) FAIL, the fixture named a program that is not on this image. Lane rU (59ee69dcf) FAIL, the program ran on the
+render task itself (the bare console's way): locked_took=0 there too, but the screen opened only when the program had ended.
