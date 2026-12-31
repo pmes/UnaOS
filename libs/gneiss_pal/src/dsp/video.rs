@@ -485,7 +485,7 @@ mod tests {
 
     /// H264CORE (SR133): an avc1 track gets the real decoder (its avcC read at construction), a
     /// sample it cannot parse is a lost picture, never a stand-in frame, and an empty one is
-    /// nothing.
+    /// nothing, unless the file marks it as a key sample.
     #[test]
     fn h264_track_gets_h264_core() {
         let mut t = build::test_pattern_track(1, 320, 240, 10, 10, 10).spec;
@@ -503,8 +503,11 @@ mod tests {
         assert_eq!(dec.name(), "h264 (h264_core)");
         let pkt = crate::dsp::demux::Packet { track: vt.id, pts: 0, dts: 0, duration: 0, keyframe: true, data: vec![0x55; 16], discard_ns: 0 };
         assert_eq!((dec.decode(&pkt), dec.lost_pictures()), (Ok(None), 1)); // SR10966: the film goes on
-        let empty = crate::dsp::demux::Packet { data: vec![], ..pkt };
-        assert_eq!((dec.decode(&empty), dec.lost_pictures()), (Ok(None), 1));
+        // an empty one: nothing in a group, a lost entry picture where the file marks one (SR10967)
+        for (keyframe, lost) in [(false, 1), (true, 2)] {
+            let empty = crate::dsp::demux::Packet { data: vec![], keyframe, ..pkt.clone() };
+            assert_eq!((dec.decode(&empty), dec.lost_pictures()), (Ok(None), lost));
+        }
         assert!(dec.flush().is_empty());
     }
 
