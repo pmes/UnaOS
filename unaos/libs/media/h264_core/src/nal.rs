@@ -81,6 +81,12 @@ pub fn annexb_iter(data: &[u8]) -> impl Iterator<Item = &[u8]> {
     })
 }
 
+/// Whether an Annex B chunk has bytes that are no unit's: some but zeros before its first start code, or bytes and no unit at all (SR10966).
+pub fn annexb_stray(data: &[u8]) -> bool {
+    let lead = data.windows(3).position(|w| w == [0, 0, 1]).unwrap_or(data.len());
+    data[..lead].iter().any(|&b| b != 0) || (!data.is_empty() && annexb_iter(data).next().is_none())
+}
+
 /// The NAL units of one length-prefixed sample (ISO/IEC 14496-15 §5.3.2): each unit is preceded
 /// by its size as a `len_size`-byte big-endian integer.
 pub fn length_prefixed_units(data: &[u8], len_size: usize) -> Result<Vec<&[u8]>> {

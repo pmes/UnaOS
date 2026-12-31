@@ -179,6 +179,9 @@ pub struct Picture {
     pub output_needed: bool,
     /// A frame inferred by the frame_num gap process (8.2.5.2): never output.
     pub non_existing: bool,
+    /// SR10966: it stands for a picture that was lost, or that the decoder never had: a block that predicts from it loses its picture. What waits
+    /// for output is shown all the same.
+    pub lost: bool,
     pub idr: bool,
     pub mmco5: bool,
     /// The caller's tag (a presentation time) for the access unit the picture came from.
@@ -204,7 +207,7 @@ impl Picture {
         let empty = || Plane { data: Vec::new(), w: 0, h: 0 };
         let motion = Motion { w4: 0, mv: Vec::new(), ref_idx: Vec::new(), ref_id: Vec::new(), mb_intra: Vec::new() };
         let (mb_w, mb_h) = (blank.mb_w, blank.mb_h);
-        Picture { non_existing: true, blank: Some(blank), ..Self::of([empty(), empty(), empty()], motion, mb_w, mb_h, id) }
+        Picture { non_existing: true, lost: true, blank: Some(blank), ..Self::of([empty(), empty(), empty()], motion, mb_w, mb_h, id) }
     }
 
     /// What a later picture predicts from: the samples and the motion, its own or the shared ones.
@@ -229,6 +232,7 @@ impl Picture {
             reference: RefState::Unused,
             output_needed: false,
             non_existing: false,
+            lost: false,
             idr: false,
             mmco5: false,
             tag: 0,

@@ -39,7 +39,7 @@
 //! groups), data partitioning and SP/SI slices (Extended profile), 4:0:0, 4:2:2 and 4:4:4 chroma,
 //! bit depths above 8, the lossless transform bypass, and a picture past the caller's [`Budget`] (CODECSIZE, LEDGER
 //! SR10631: nothing a stream states sizes a buffer before it is held to a level and to that). Not attempted: error concealment of
-//! missing slices (an absent macroblock stays unfilled) and the SVC / MVC extensions (their NAL
+//! missing slices (such a picture is lost, SR10966) and the SVC / MVC extensions (their NAL
 //! unit types are ignored, the base layer decodes).
 
 #![no_std]
@@ -125,7 +125,7 @@ pub type Result<T> = core::result::Result<T, Error>;
 
 pub use budget_core::{Budget, Refused};
 pub use limits::picture_work;
-pub use decoder::Decoder;
+pub use decoder::{Decoder, LOST_RUN};
 
 /// A decoded frame in output order, cropped (7.4.2.1.1): 8-bit Y, Cb, Cr planes (4:2:0 for h264_core; hevc_core: `chroma`), each
 /// row-major without padding.

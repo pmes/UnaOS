@@ -14,6 +14,7 @@
 use crate::mb::{mb_partitions, num_parts, part_rect, sub_partitions, sub_pos, Mb, SliceCtx, SHAPE_16X8, SHAPE_8X16, SHAPE_8X8};
 use crate::picture::{blk_at, MbKind, Mv, Plane, Picture};
 use crate::ps::SliceType;
+use crate::dpb::ABSENT;
 use crate::{Error, Result};
 
 /// A neighbouring partition's motion for one list (8.4.1.3.2): availability, refIdxLXN (-1 when
@@ -106,7 +107,7 @@ impl<'a> SliceCtx<'a> {
     /// The DPB id of RefPicListX[r].
     fn ref_pic(&self, list: usize, r: i32) -> Result<&'a Picture> {
         let idx = *self.lists[list].get(r as usize).ok_or(Error::Invalid("refIdx beyond the reference list"))?;
-        self.dpb.get(idx).ok_or(Error::Invalid("reference list entry is \"no reference picture\""))
+        self.dpb.get(idx).filter(|p| !p.lost).ok_or(ABSENT)
     }
 
     /// Store the motion of a rectangle (x, y, w, h in 4x4 units) of macroblock `addr`.
@@ -206,7 +207,7 @@ impl<'a> SliceCtx<'a> {
                         break;
                     }
                 }
-                found.ok_or(Error::Invalid("temporal direct: co-located reference not in RefPicList0"))?
+                found.ok_or(ABSENT)?
             };
             let p0 = self.ref_pic(0, r0)?;
             let p1 = self.ref_pic(1, 0)?;

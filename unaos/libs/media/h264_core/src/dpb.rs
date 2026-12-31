@@ -18,6 +18,9 @@ use crate::{Error, Frame, Refused, Result};
 /// "no reference picture" in a reference list.
 pub const NO_REF: usize = usize::MAX;
 
+/// The word of a picture that needs one that is lost or was never there (SR10966).
+pub const ABSENT: Error = Error::Invalid("a picture it needs is lost");
+
 /// The state 8.2.1 carries from picture to picture.
 #[derive(Clone, Debug, Default)]
 pub struct PocState {
@@ -297,13 +300,13 @@ impl Dpb {
                     let num = if nowrap > curn { nowrap - max } else { nowrap };
                     let pic = (0..self.pics.len())
                         .find(|&i| self.pics[i].reference == RefState::Short && self.pics[i].frame_num_wrap as i64 == num)
-                        .ok_or(Error::Invalid("ref_pic_list_modification names a missing short-term picture"))?;
+                        .unwrap_or(NO_REF); // missing: it matters if a block takes it (SR10966)
                     (pic, false, num)
                 }
                 2 => {
                     let pic = (0..self.pics.len())
                         .find(|&i| self.pics[i].reference == RefState::Long && self.pics[i].long_term_frame_idx == v)
-                        .ok_or(Error::Invalid("ref_pic_list_modification names a missing long-term picture"))?;
+                        .unwrap_or(NO_REF);
                     (pic, true, v as i64)
                 }
                 _ => return Err(Error::Invalid("modification_of_pic_nums_idc")),
@@ -339,6 +342,11 @@ impl Dpb {
     /// The picture every inferred frame held shares ([`Picture::inferred`]).
     pub fn blank(&self) -> Option<&Arc<Picture>> {
         self.pics.iter().find_map(|p| p.blank.as_ref())
+    }
+
+    /// None of the references held is one any more for what comes (SR10966); each keeps its place in the lists.
+    pub fn forget(&mut self) {
+        self.pics.iter_mut().for_each(|p| p.lost = true);
     }
 
     fn count_refs(&self) -> usize {

@@ -21,7 +21,7 @@ use crate::bits::BitReader;
 use crate::budget::{Budget, Meter, Refused};
 use crate::cabac::Cabac;
 use crate::deblock::{deblock_row, SliceDeblock};
-use crate::dpb::{Dpb, Outbox, PocResult, PocState};
+use crate::dpb::{ABSENT, Dpb, Outbox, PocResult, PocState};
 use crate::limits;
 use crate::intra::{filter_8x8_edges, pred_16x16, pred_chroma, pred_nxn, Edges};
 use crate::mb::{Entropy, Mb, SliceCtx};
@@ -44,6 +44,23 @@ struct CurPic {
     poc: PocResult,
     slices: Vec<SliceDeblock>,
     scale: LevelScale,
+    /// Why it is lost, though it began (SR10966).
+    torn: Option<Error>,
+}
+
+/// The most pictures lost one after another that a film goes on over ([`Decoder::goes_on`], SR10966): hevc_core's number.
+pub const LOST_RUN: u64 = 600;
+
+/// What the units of the access unit going on were so far; of two the later named counts (hevc_core's rule, SR10967).
+#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+enum Holds {
+    /// No unit at all, or well-formed ones that are no picture's: parameter sets, supplements, delimiters, filler, ends.
+    #[default]
+    NoPicture,
+    /// Bytes that are neither those nor a slice.
+    Junk,
+    /// A slice, read or not.
+    Slice,
 }
 
 /// An H.264 decoder for one stream.
@@ -61,6 +78,16 @@ pub struct Decoder {
     /// (width_mbs, height_mbs) of the frames in the DPB.
     dims: Option<(u32, u32)>,
     rbsp: Vec<u8>, hrd: HrdNotes,
+    /// Pictures lost: all of them, and those since the last good one.
+    lost_all: u64,
+    lost_run: u64,
+    holds: Holds,
+    /// A lost picture of the access unit going on is counted.
+    counted: bool,
+    /// No picture was good or lost since the start or the last [`Self::reset`]; and the order count of the first, if it was good and not an IDR one:
+    /// pictures shown before it may need some from before the start, and are passed over in silence.
+    fresh: bool,
+    entry: Option<i32>,
 }
 
 impl Decoder {
@@ -80,6 +107,12 @@ impl Decoder {
             prev_ref_frame_num: 0,
             dims: None,
             rbsp: Vec::new(), hrd: HrdNotes::default(),
+            lost_all: 0,
+            lost_run: 0,
+            holds: Holds::NoPicture,
+            counted: false,
+            fresh: true,
+            entry: None,
         }
     }
 
@@ -109,6 +142,48 @@ impl Decoder {
         self.out.meter.release_to(self.held_bytes());
         self.prev_ref_frame_num = 0;
         self.dims = None;
+        (self.lost_run, self.holds, self.counted, self.fresh, self.entry) = (0, Holds::NoPicture, false, true, None);
+    }
+
+    /// How many pictures were lost so far: refused, torn, or in need of a lost one. [`Self::reset`] does not set it back.
+    pub fn lost_pictures(&self) -> u64 {
+        self.lost_all
+    }
+
+    /// SR10966, hevc_core's rule (SR10875) for H.264: a film with a lost picture goes on. The lost one is not shown. H.264 names no set of pictures a
+    /// picture needs, so the blocks say it: one that predicts from a lost picture, or from one that was never there, loses its own picture, and that
+    /// call answers so; a picture none of whose blocks does is right to the bit, and shown. A lost picture whose header was read keeps its place among
+    /// the references. One whose header was not, or a gap in frame_num that the stream does not allow, may stand for any number of them: then all that
+    /// is held is lost as references, up to an IDR picture or another that predicts from none. So an error of the kinds [`Error::Invalid`] and
+    /// [`Error::Truncated`] costs pictures and not the film, and a player holds the last picture. Not so (false) when more than [`LOST_RUN`] in a row
+    /// were lost: the last error is then the film's end.
+    pub fn goes_on(&self) -> bool {
+        self.lost_run <= LOST_RUN
+    }
+
+    fn count_lost(&mut self) {
+        if !core::mem::replace(&mut self.counted, true) {
+            self.lost_all += 1;
+            self.lost_run += 1;
+        }
+        self.fresh = false;
+    }
+
+    /// A picture was lost before it began; `needed`: others may refer to it.
+    fn lose(&mut self, needed: bool) {
+        self.count_lost();
+        if needed {
+            self.dpb.flush(&mut self.out); // the order counts behind it may be another cycle's
+            self.dpb.forget();
+            self.entry = None;
+        }
+    }
+
+    /// The size a picture is shown at, by the SPS of the one under decoding, else of the lowest-id stored one: known before any picture is.
+    pub fn shown_size(&self) -> Option<(u32, u32)> {
+        let s = self.cur.as_ref().map(|c| &c.sps).or_else(|| self.sps.iter().flatten().next())?;
+        let (_, _, w, h) = s.crop_rect();
+        Some((w, h)).filter(|&(w, h)| w > 0 && h > 0)
     }
 
     /// Read an AVCDecoderConfigurationRecord (MP4 `avcC`, Matroska CodecPrivate): its parameter
@@ -129,36 +204,37 @@ impl Decoder {
     }
 
     /// Decode an Annex B byte stream chunk (whole NAL units with start codes). A picture whose
-    /// last slice is in this chunk finishes when the next access unit begins or on [`flush`].
+    /// last slice is in this chunk finishes when the next access unit begins or on [`flush`]. A unit that fails costs its own picture: the ones after
+    /// it are read, and the first error is the answer.
     ///
     /// [`flush`]: Decoder::flush
     pub fn decode_annexb(&mut self, data: &[u8]) -> Result<()> {
-        self.out.meter.begin(self.held_bytes())?;
-        let r = nal::annexb_iter(data).try_for_each(|u| self.unit(u));
+        let begun = self.out.meter.begin(self.held_bytes());
+        if begun.is_err() || nal::annexb_stray(data) {
+            self.holds = self.holds.max(Holds::Junk);
+        }
+        begun?;
+        let mut first_err = None;
+        nal::annexb_iter(data).for_each(|u| self.next_unit(u, &mut first_err));
         self.settle();
-        r
+        first_err.map_or(Ok(()), Err)
     }
 
     /// Decode one length-prefixed sample (one access unit, ISO/IEC 14496-15) and finish its
     /// picture.
     pub fn decode_sample(&mut self, data: &[u8]) -> Result<()> {
-        self.out.meter.begin(self.held_bytes())?;
         // Every length is read before the first unit is decoded: a sample cut short decodes nothing.
-        nal::each_length_prefixed(data, self.nal_length_size, |_| ())?;
+        let begun = self.out.meter.begin(self.held_bytes()).map_err(Error::from);
+        let mut told = 0;
+        if let Err(e) = begun.and_then(|()| nal::each_length_prefixed(data, self.nal_length_size, |u| told += self.nal_length_size + u.len())) {
+            self.lose(true);
+            self.counted = false;
+            return Err(e);
+        }
+        // a length of 0 is no unit: a sample of zeros is made of them, and so is what a damaged file has where the slices were
+        self.holds = if told == data.len() { Holds::NoPicture } else { Holds::Junk };
         let mut first_err = None;
-        nal::each_length_prefixed(data, self.nal_length_size, |u| {
-            // A unit past the work, or that the caller stopped, is the last one looked at.
-            let last = |e: &Error| matches!(e.refusal(), Some(Refused::Work | Refused::Stopped));
-            if first_err.as_ref().is_some_and(last) {
-                return;
-            }
-            if let Err(e) = self.unit(u) {
-                if last(&e) {
-                    first_err = None;
-                }
-                first_err.get_or_insert(e);
-            }
-        })?;
+        nal::each_length_prefixed(data, self.nal_length_size, |u| self.next_unit(u, &mut first_err))?;
         self.end_access_unit();
         let lost = self.take_lost(); // told now or not at all: it is not the next sample's (SR10761)
         match first_err.or(lost) {
@@ -167,15 +243,37 @@ impl Decoder {
         }
     }
 
-    /// The current access unit is complete: finish its picture.
+    /// One unit of several, whose first error is `first_err`; after one past the work, or that the caller stopped, none is looked at.
+    fn next_unit(&mut self, u: &[u8], first_err: &mut Option<Error>) {
+        let last = |e: &Error| matches!(e.refusal(), Some(Refused::Work | Refused::Stopped));
+        if first_err.as_ref().is_some_and(last) {
+            return;
+        }
+        if let Err(e) = self.unit(u) {
+            if last(&e) {
+                *first_err = None;
+            }
+            first_err.get_or_insert(e);
+        }
+    }
+
+    /// The current access unit is complete: finish its picture. One that has bytes but no slice is a lost picture, for the film has a time for it,
+    /// unless it is made of nothing but well-formed units of the other kinds: such a one, and one of no bytes at all, shows nothing, loses nothing, and
+    /// leaves the references as they are (SR10966).
     pub fn end_access_unit(&mut self) {
         self.finish_picture();
+        if core::mem::take(&mut self.holds) == Holds::Junk {
+            self.lose(true);
+            self.out.lost.get_or_insert(Error::Invalid("an access unit without a picture"));
+        }
+        self.counted = false;
         self.settle();
     }
 
     /// End of stream: finish the current picture and output every frame still held.
     pub fn flush(&mut self) {
         self.finish_picture();
+        (self.holds, self.counted) = (Holds::NoPicture, false);
         self.dpb.flush(&mut self.out);
         self.settle();
     }
@@ -230,6 +328,10 @@ impl Decoder {
     /// One unit of the call going on.
     fn unit(&mut self, data: &[u8]) -> Result<()> {
         let r = self.nal(data);
+        let other = data.first().is_some_and(|&b| b & 0x80 == 0 && matches!(b & 31, nal::NAL_SEI..=13 | 15));
+        if r.is_err() || !other {
+            self.holds = self.holds.max(Holds::Junk);
+        }
         match self.take_lost() {
             Some(e) => r.and(Err(e)),
             None => r,
@@ -296,7 +398,7 @@ impl Decoder {
 
     fn decode_slice(&mut self, nal_type: u8, ref_idc: u8, rbsp: &[u8]) -> Result<()> {
         let mut r = BitReader::new(rbsp);
-        let sh = {
+        let read = {
             let (pps, sps) = (&self.pps, &self.sps);
             ps::parse_slice_header(
                 &mut r,
@@ -304,7 +406,23 @@ impl Decoder {
                 ref_idc,
                 |id| pps.get(id as usize).and_then(|p| p.as_ref()),
                 |id| sps.get(id as usize).and_then(|s| s.as_ref()),
-            )?
+            )
+        };
+        let (idr, needed) = (nal_type == NAL_IDR, ref_idc != 0);
+        let sh = match read {
+            Ok(sh) => sh,
+            Err(e) => {
+                self.holds = Holds::Slice;
+                match &mut self.cur {
+                    // a slice of the picture under decoding, or of another behind it
+                    Some(c) if !c.is_whole() && (c.sh.idr, c.sh.nal_ref_idc != 0) == (idr, needed) => c.torn = c.torn.take().or(Some(e.clone())), // bounded: an error, no buffer
+                    _ => {
+                        self.finish_picture();
+                        self.lose(needed);
+                    }
+                }
+                return Err(e);
+            }
         };
         if sh.redundant_pic_cnt > 0 {
             // A redundant coded picture: the primary one is decoded (it is never needed here).
@@ -313,12 +431,20 @@ impl Decoder {
         if let Some(cur) = &self.cur {
             if new_picture(&cur.sh, &sh, &cur.sps) || cur.st.info.get(sh.first_mb as usize).is_none_or(|i| i.slice != u32::MAX) {
                 self.finish_picture();
+                self.counted = false;
             }
         }
+        self.holds = Holds::Slice;
         if self.cur.is_none() {
-            self.start_picture(&sh)?;
+            if let Err(e) = self.start_picture(&sh) {
+                self.lose(needed);
+                return Err(e);
+            }
         }
-        self.slice_data(&sh, rbsp)
+        let r = self.slice_data(&sh, rbsp);
+        let (Err(e), Some(cur)) = (&r, &mut self.cur) else { return r };
+        cur.torn.get_or_insert(e.clone()); // bounded: an error, no buffer
+        if passed_over(cur, self.entry) { Ok(()) } else { r }
     }
 
     /// 7.4.1.2.4 is not repeated for the slices of the picture; the parameter sets are those the
@@ -345,6 +471,9 @@ impl Decoder {
         if sh.idr {
             self.prev_ref_frame_num = 0;
         } else if sh.frame_num != self.prev_ref_frame_num && sh.frame_num != (self.prev_ref_frame_num + 1) % max_frame_num {
+            if !sps.gaps_allowed {
+                self.dpb.forget(); // pictures are missing, and nobody knows what they said of the references (SR10966)
+            }
             self.fill_frame_num_gap(&sps, sh, mb_w, mb_h)?;
         }
         let poc = self.poc.compute(&sps, sh)?;
@@ -360,7 +489,7 @@ impl Decoder {
         pic.crop = sps.crop_rect();
         pic.full_range = sps.full_range;
         let scale = LevelScale::new(&pps.scaling(&sps));
-        self.cur = Some(CurPic { pic, st, sh: sh.clone(), sps, pps, poc, slices: Vec::new(), scale }); // bounded: one slice header: 67 operations a list
+        self.cur = Some(CurPic { pic, st, sh: sh.clone(), sps, pps, poc, slices: Vec::new(), scale, torn: None }); // bounded: one slice header: 67 operations a list
         Ok(())
     }
 
@@ -417,17 +546,34 @@ impl Decoder {
         Ok(())
     }
 
-    /// Deblock, mark and store the picture under decoding.
+    /// Deblock, mark and store the picture under decoding. One that is torn, or has not all its macroblocks, is lost: it is marked and stored as its
+    /// header says, so that the references stand as the stream means them, but it is not shown, and what predicts from it is lost too (SR10966).
     fn finish_picture(&mut self) {
         let Some(mut cur) = self.cur.take() else { return };
         let (mb_w, mb_h) = (cur.pic.mb_w, cur.pic.mb_h);
+        if !cur.is_whole() {
+            cur.torn.get_or_insert(Error::Invalid("a picture without all its macroblocks"));
+        }
         for row in self.out.meter.steps(mb_h, mb_w as u64 * limits::END) {
             match row {
+                Ok(_) if cur.torn.is_some() => {}
                 Ok(y) => deblock_row(&mut cur.pic.planes, &cur.pic.motion, &cur.st.info, &cur.slices, mb_w, y, cur.pps.chroma_qp_offset),
                 Err(e) => {
-                    self.out.lost = Some(e.into()); // bounded: an error, no buffer
-                    return;
+                    cur.torn = Some(e.into()); // bounded: an error, no buffer
+                    break;
                 }
+            }
+        }
+        cur.pic.lost = cur.torn.is_some();
+        if passed_over(&cur, self.entry) {
+        } else if let Some(e) = cur.torn.take() {
+            self.count_lost();
+            self.out.lost = Some(e);
+        } else {
+            self.lost_run = 0;
+            self.counted = false;
+            if core::mem::take(&mut self.fresh) || cur.sh.idr {
+                self.entry = (!cur.sh.idr).then_some(cur.pic.poc);
             }
         }
         drop(cur.st);
@@ -456,7 +602,7 @@ impl Decoder {
                 self.out.beside -= own;
             }
         }
-        cur.pic.output_needed = true;
+        cur.pic.output_needed = !cur.pic.lost;
         self.dpb.store(cur.pic, &mut self.out);
     }
 
@@ -555,6 +701,17 @@ impl Decoder {
         }
         Ok(())
     }
+}
+
+impl CurPic {
+    fn is_whole(&self) -> bool {
+        self.st.info.iter().all(|i| i.slice != u32::MAX)
+    }
+}
+
+/// SR10966: whether `cur` is lost to nobody: it is shown before the picture the film was entered at, `entry`, and needs one from before that.
+fn passed_over(cur: &CurPic, entry: Option<i32>) -> bool {
+    cur.torn == Some(ABSENT) && entry.is_some_and(|e| cur.pic.poc < e)
 }
 
 /// CODECSIZE (SR10631): a macroblock is in one slice of a primary coded picture (7.4.1.2.4). Without this a picture's slices,
