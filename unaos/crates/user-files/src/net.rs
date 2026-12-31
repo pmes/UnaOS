@@ -200,6 +200,23 @@ pub fn peer(p: &[u8]) -> u64 {
     (ok && write(h, b"ping", FILE_AT_POS) == 4) as u64
 }
 
+/// Wait for a datagram that never comes: by the old call 43, which has its own time, and by the new one with a timeout. 1: both
+/// waited, 2: the new one did, and the old calls have no card here.
+pub fn hush() -> u64 {
+    let (old, mut b) = (sys(SYS_SOCKET, 2, 2, 0, 0), [0u8; 64]);
+    let bound = sys(SYS_BIND, old as u64, 5_353, 0, 0);
+    let r = sys(SYS_RECVFROM, old as u64, b.as_mut_ptr() as u64, b.len() as u64, 0);
+    let h = socket(NET_V4, NET_DATAGRAM);
+    let (c, t) = (bind(h, v4(HOME4, 0)), set(h, NET_OPT_READ_TIMEOUT, S / 2));
+    let (n, _) = recv(h, &mut b, 0);
+    let waited = old >= 0 && bound == 0 && r == EAGAIN;
+    let ok = (waited || old == ENODEV) && h >= 0 && c == 0 && t == 0 && n == EAGAIN;
+    if !ok || !waited {
+        Line::new().put(b"[files] hush old=").dec(old).put(b" bind=").dec(bound).put(b" recvfrom=").dec(r).put(b" new=").dec(h).put(b" bind=").dec(c).put(b" timeout=").dec(t).put(b" recv=").dec(n).say();
+    }
+    if ok && !waited { 2 } else { ok as u64 }
+}
+
 /// Every address of a name, then the page on its first one: over the network, so the person is asked.
 pub fn get(name: &[u8], port: &[u8]) -> u64 {
     let mut a = [NetAddr::default(); 8];

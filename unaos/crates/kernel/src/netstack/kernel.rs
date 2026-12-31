@@ -7,7 +7,7 @@
 
 use alloc::vec::Vec;
 use core::net::{IpAddr, Ipv4Addr, SocketAddr};
-use core::sync::atomic::{fence, AtomicBool, AtomicU32, Ordering::*};
+use core::sync::atomic::{fence, AtomicBool, AtomicU32, AtomicU64, Ordering::*};
 
 use smoltcp::iface::SocketHandle;
 use smoltcp::phy::ChecksumCapabilities;
@@ -33,10 +33,14 @@ pub(super) fn changed() {
     }
 }
 
+/// How often who waits has looked, here and in `calls.rs`: a waiter that does not sleep shows (the witness's).
+pub static LOOKS: AtomicU64 = AtomicU64::new(0);
+
 /// Ask `f` until it has an answer, for at most `ms`. `None`: it has none, or this task is to end.
 pub fn until<T>(ms: u64, mut f: impl FnMut(&mut Stack) -> Option<T>) -> Option<T> {
     let end = now_ms().saturating_add(ms);
     loop {
+        LOOKS.fetch_add(1, Relaxed);
         // Both under the lock: whoever changes something after this look finds the wish, and the number is new.
         let (v, seen) = look(|s| {
             let v = f(s);

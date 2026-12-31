@@ -316,6 +316,68 @@ const NET: [&str; 15] = [
     "tcp4", "tcp6", "much", "wake", "backlog", "errors", "nowait", "udp4", "udp6", "longest", "both", "far6", "options", "names", "many",
 ];
 
+/// Who waits for the network with nothing to come leaves its core to others. Two parts: a task that waits as a system call
+/// does, interrupts masked, beside this one on the same core, which counts how often it has the core meanwhile; and
+/// `files nethush`, which waits by the old call 43 and by the new 127. Neither may look at the stack more than once a
+/// millisecond: it is asked again only when something changed. `None`: the task was taken to another core, five times.
+#[cfg(feature = "netstack")]
+fn net_asleep(bytes: &[u8]) -> (Option<bool>, String) {
+    use crate::netstack::kernel::{Socket, LOOKS};
+    use core::sync::atomic::{AtomicU64, Ordering::*};
+    const NAP_MS: u64 = 500;
+    /// 0: not begun, 1: it waits, 2: over, 3: over, and it went wrong.
+    static STATE: AtomicU64 = AtomicU64::new(0);
+    static CPU: AtomicU64 = AtomicU64::new(0);
+    let here = || u64::from(crate::arch::percpu::this_cpu().cpu_index);
+    fn waiter(_: usize) {
+        let Ok(s) = Socket::datagram() else { return STATE.store(3, Release) };
+        // SAFETY: only this core's mask, and the end of this function undoes it.
+        #[cfg(target_arch = "x86_64")]
+        x86_64::instructions::interrupts::disable();
+        #[cfg(target_arch = "aarch64")]
+        unsafe { core::arch::asm!("msr daifset, #2", options(nomem, nostack)) };
+        CPU.store(u64::from(crate::arch::percpu::this_cpu().cpu_index), Relaxed);
+        STATE.store(1, Release);
+        let quiet = s.recv_from(NAP_MS).is_none();
+        STATE.store(if quiet { 2 } else { 3 }, Release);
+        #[cfg(target_arch = "x86_64")]
+        x86_64::instructions::interrupts::enable();
+        #[cfg(target_arch = "aarch64")]
+        unsafe { core::arch::asm!("msr daifclr, #2", options(nomem, nostack)) };
+    }
+    let mut own = None;
+    for _ in 0..5 {
+        STATE.store(0, Release);
+        let (cpu, looks) = (here(), LOOKS.load(Relaxed));
+        #[cfg(target_arch = "x86_64")]
+        crate::arch::sched::spawn("net-hush", waiter, 0, cpu as usize, crate::arch::sched::PRIO_NORMAL);
+        #[cfg(target_arch = "aarch64")]
+        crate::arch::sched::spawn("net-hush", waiter, 0, cpu as usize);
+        let (mut laps, mut since, mut took) = (0u64, None, 0);
+        let over = wait(STEP_MS, || STATE.load(Acquire) != 0) && {
+            let t = *since.get_or_insert(crate::arch::ms());
+            while STATE.load(Acquire) == 1 && crate::arch::ms().saturating_sub(t) < STEP_MS {
+                laps += u64::from(here() == cpu);
+                crate::arch::sched::yield_now();
+            }
+            took = crate::arch::ms().saturating_sub(t);
+            STATE.load(Acquire) == 2
+        };
+        let looks = LOOKS.load(Relaxed) - looks;
+        if CPU.load(Relaxed) == cpu && here() == cpu || !over {
+            own = Some((over && laps > 0 && looks <= NAP_MS, laps, looks, took));
+            break;
+        }
+    }
+    let (looks, t) = (LOOKS.load(Relaxed), crate::arch::ms());
+    let quiet = run(bytes, &["files", "nethush"], crate::startinfo::StartInfo { env: alloc::vec::Vec::new(), args: b"files\0nethush\0".to_vec(), folder: None, program: Some(PATH.to_string()) });
+    let (looks, took) = (LOOKS.load(Relaxed) - looks, crate::arch::ms().saturating_sub(t));
+    let program = matches!(quiet, Ok(1 | 2)) && looks <= took;
+    let (laps, own_looks, own_ms) = own.map_or((0, 0, 0), |o| (o.1, o.2, o.3));
+    let said = alloc::format!("nap_laps={} nap_looks={}/{}ms hush_looks={}/{}ms{} ", laps, own_looks, own_ms, looks, took, if quiet == Ok(2) { " (call 43 not asked: no card)" } else { "" });
+    (if program { own.map(|o| o.0) } else { Some(false) }, said)
+}
+
 /// `tests nativenet`: the sockets of una-abi 121 to 132 inside the machine, and nothing is left of them when the program is gone.
 #[cfg(feature = "netstack")]
 fn net_selftest() {
@@ -330,10 +392,12 @@ fn net_selftest() {
         Ok(s) => s,
         Err(why) => return not_run(why),
     };
+    let (asleep, said) = net_asleep(&bytes);
     let left = wait(STEP_MS, || crate::netstack::sockets() == base && crate::netstack::parting() == 0);
     let (ran, passed) = (status >> RAN_SHIFT, status & ((1 << RAN_SHIFT) - 1));
     let program = NET.iter().enumerate().map(|(i, n)| (*n, (ran >> i & 1 == 1).then_some(passed >> i & 1 == 1)));
-    let (mut line, bad, missing) = verdict(program.chain([("left", Some(left))]));
+    let (mut line, bad, missing) = verdict(program.chain([("asleep", asleep), ("left", Some(left))]));
+    line.push_str(&said);
     // The longest a call held the stack, masked, and the longest turn of its task, which is not.
     line.push_str(&alloc::format!("end_bytes={} masked_us={} masked_at={} turn_us={} ", crate::netstack::END_COST.load(Relaxed), crate::netstack::MASKED_MOST.load(Relaxed) / 1000, crate::netstack::MASKED_AT.load(Relaxed), crate::netstack::TURN_MOST.load(Relaxed) / 1000));
     match (bad, missing) {

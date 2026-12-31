@@ -51,6 +51,7 @@ fn on<T>(id: Id, f: impl FnOnce(&mut Stack) -> T) -> T {
 fn wait<T>(c: &Caller, id: Id, limit: u64, late: i64, mut f: impl FnMut(&mut Stack) -> Look<T>) -> Result<T, i64> {
     let mut until = None;
     loop {
+        super::kernel::LOOKS.fetch_add(1, Relaxed);
         let seen = childio::seen(c);
         let (got, end) = on(id, |s| {
             let r = f(s);
