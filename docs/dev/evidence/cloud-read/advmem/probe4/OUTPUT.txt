@@ -1,0 +1,110 @@
+### u1
+R1 a kernel build at its peak: cargo 300, rustc 3,050, two small ones, an editor 60 | rustc = 3061 | rustc = 3061 | rustc = 3061 | rustc = 3061 |
+R2 linking: rustc 1,500 waits for cc, whose ld has 900 | cc ld rustc = 2414 | cc ld rustc = 2414 | cc ld rustc = 2414 | cc ld rustc = 2414 |
+R3 a database of 400 kept running, a test runner with eight jobs of 60 | 8 job test = 492 | 8 job = 481 | 8 job test = 492 | 8 job = 481 |
+R4 a browser of 250 with ten forked tabs of 40, one tab runs to 500, an editor 200 | wild = 502 | wild = 502 | wild = 502 | wild = 502 |
+R5 the same browser, the wild tab at 240 | **W10** browser 9 tab wild = 858 | **W10** browser 9 tab wild = 858 | wild = 241 | wild = 241 |
+R6 a database master with 500 shared, eight backends of 10, one query of 450, an editor 300 | **W9** 8 backend db query = 1042 | **W9** 8 backend db query = 1042 | query = 452 | query = 452 |
+R7 a store of 900 saves through a forked copy while 540 of it are rewritten | **W1** save store = 1446 | **W1** save store = 1446 | save = 541 | save = 541 |
+R8 python with 600 loaded and three forked workers of 90, an editor 200 | py 3 pyworker = 876 | py 3 pyworker = 876 | py 3 pyworker = 876 | py 3 pyworker = 876 |
+R9 a debugger of 350 with the program it debugs, 300 and growing | **W1** app gdb = 652 | **W1** app gdb = 652 | **W1** app gdb = 652 | **W1** app gdb = 652 |
+R10 a launcher starts a tool of 700 and is gone, a file server 120 | tool = 702 | tool = 702 | tool = 702 | tool = 702 |
+R11 an editor of 500 with a terminal in it, there cargo 50 and two rustc of 150 | **W2** cargo editor esh 2 rustc = 855 | **W2** cargo editor esh 2 rustc = 855 | **W2** cargo editor esh 2 rustc = 855 | **W2** cargo editor esh 2 rustc = 855 |
+R12 an editor of 150, its language server 1,200 which runs cargo 60 and rustc 340 | cargo lsp rustc = 1606 | cargo lsp rustc = 1606 | cargo lsp rustc = 1606 | cargo lsp rustc = 1606 |
+R13 tmux gone to the background with three shells: vim 60; cargo 150, rustc 3 x 150; node 120 | rustc = 150 | rustc = 150 | rustc = 150 | rustc = 150 |
+R14 xargs with eight converters of 45, an editor 100 | 8 conv xargs = 362 | 8 conv = 361 | 8 conv xargs = 362 | 8 conv = 361 |
+R15 a server of 200 whose first process has gone: five copies of 60 and one of 400 stay | runaway = 401 | runaway = 401 | runaway = 401 | runaway = 401 |
+R16 make in make: three cc of 200 deep down, a test server 150 beside | cc = 200 | cc = 200 | cc = 200 | cc = 200 |
+   d e f g, wrong/innocents: [[5, 23], [5, 23], [2, 3], [2, 3]]
+### u3
+E1 nine orphans of 110, an editor of 120 (their row had 120 and 100) | **W1** editor; bee = 230 | **W1** editor = 120 | **W1** editor; bee = 230 | **W1** editor = 120 |
+E2 three cc of 127 under make with 5, an editor 60 | 3 cc make = 387 | 3 cc = 382 | 3 cc make = 387 | 3 cc = 382 |
+E3 the first program is python with 126, its tool 120 | tool; python = 246 | tool = 120 | tool; python = 246 | tool = 120 |
+E4 the first program is python with 130, its tool 125 | **W1** python tool = 256 | **W1** python tool = 256 | **W1** python tool = 256 | **W1** python tool = 256 |
+E5 an editor of 130 with one tool of 129 | **W1** editor tool = 260 | **W1** editor tool = 260 | **W1** editor tool = 260 | **W1** editor tool = 260 |
+E6 a server of 200, a copy of 199 of its own | **W1** runaway srv = 400 | **W1** runaway srv = 400 | runaway = 200 | runaway = 200 |
+E7 a server of 200, a copy of 203 of its own | runaway = 204 | runaway = 204 | runaway = 204 | runaway = 204 |
+E8 a hog of 900 in seven copies of itself, 128.5 each, by a parent with nothing; cargo 100 | hogcopy = 129 | hogcopy = 129 | hog 7 hogcopy = 906 | hog 7 hogcopy = 906 |
+   d e f g, wrong/innocents: [[4, 4], [4, 4], [3, 3], [3, 3]]
+### u4
+   helper 126, (e): 4 helper
+   helper 126, (f): editor 4 helper
+   helper 126, (g): 4 helper
+   helper 127, (d): editor 4 helper
+   helper 127, (e): 4 helper
+   helper 127, (f): editor 4 helper
+   helper 127, (g): 4 helper
+   helper 128, (d): helper
+   helper 128, (e): helper
+   helper 128, (f): helper
+   helper 128, (g): helper
+   helper 129, (d): helper
+   helper 129, (e): helper
+   helper 129, (f): helper
+   helper 129, (g): helper
+### u5
+   after they went: back 313 MB, the editor lives true
+   no mark: first [4 helper], on its way 312 MB, back 0 MB; asked again at once [4 helper]
+   after they went: back 313 MB, the editor lives true
+### u6
+   shortage 2, all four started anew since: (g) ends [editor 4 server]
+### u7
+   at 120: (d) editor (e) editor (f) editor (g) editor (g, growth counted twice) editor
+   at 129: (d) editor (e) editor (f) editor (g) editor (g, growth counted twice) editor
+   at 131: (d) editor (e) editor (f) editor (g) editor (g, growth counted twice) grower
+   at 140: (d) editor (e) editor (f) editor (g) editor (g, growth counted twice) grower
+   at 149: (d) editor (e) editor (f) editor (g) editor (g, growth counted twice) grower
+   at 151: (d) grower (e) grower (f) grower (g) grower (g, growth counted twice) grower
+### u9
+   my 16: R9 a debugger of 350 with the program it debugs, 300 and growing: (g) app gdb = 652 **W1** | (g2) app = 301 | (g3) app = 301 | (g4) app = 301
+   my 16: R11 an editor of 500 with a terminal in it, there cargo 50 and two rustc of 150: (g) cargo editor esh 2 rustc = 855 **W2** | (g2) cargo esh 2 rustc = 353 **W1** | (g3) rustc = 150 | (g4) rustc = 150
+   my 16: R12 an editor of 150, its language server 1,200 which runs cargo 60 and rustc 340: (g) cargo lsp rustc = 1606 | (g2) cargo rustc = 401 | (g3) rustc = 341 | (g4) rustc = 341
+   my 16: wrong/innocents g g2 g3 g4 [[2, 3], [1, 1], [0, 0], [0, 0]]
+   their 28: wrong/innocents g g2 g3 g4 [[0, 0], [0, 0], [0, 0], [0, 0]]
+   my edges: E5 an editor of 130 with one tool of 129: (g) editor tool = 260 **W1** | (g2) tool = 129 | (g3) tool = 129 | (g4) tool = 129
+   my edges: wrong/innocents g g2 g3 g4 [[3, 3], [2, 2], [2, 2], [2, 2]]
+   shapes named in the text, and mine against g2 and g3: S1 a parent of 400 and its child of 380, which is the wild one, an editor 100: (g) child parent = 783 **W1** | (g2) child = 381 | (g3) child = 381 | (g4) child = 381
+   shapes named in the text, and mine against g2 and g3: S2 eight workers of 60 whose starter has gone; cargo 60 with three rustc of 100: (g) 3 rustc = 301 **W3** | (g2) 3 rustc = 301 **W3** | (g3) 3 rustc = 301 **W3** | (g4) 3 rustc = 301 **W3**
+   shapes named in the text, and mine against g2 and g3: S3 in an inner shell: editor 120, server 110, wild 125: (g) editor server wild = 356 **W2** | (g2) editor server wild = 356 **W2** | (g3) editor server wild = 356 **W2** | (g4) editor server wild = 356 **W2**
+   shapes named in the text, and mine against g2 and g3: S4 a subshell (a fork) runs three jobs of 100, an editor 150: (g) 3 job = 301 | (g2) 3 job = 301 | (g3) 3 job = 301 | (g4) 3 job = 301
+   shapes named in the text, and mine against g2 and g3: S5 an idle editor of 150, one of 140 that grows: (g) editor = 150 **W1** | (g2) editor = 150 **W1** | (g3) editor = 150 **W1** | (g4) editor = 150 **W1**
+   shapes named in the text, and mine against g2 and g3: S6 against g2, g3: a hog of 300 started a tool of 130; an editor 350: (g) hog tool = 431 | (g2) tool = 130 | (g3) tool = 130 | (g4) tool = 130
+   shapes named in the text, and mine against g2 and g3: S7 against g3: a wild ide of 900 with a build of 150 the person wants: (g) build ide = 1054 **W1** | (g2) build = 150 **W1** | (g3) build = 150 **W1** | (g4) build = 150 **W1**
+   shapes named in the text, and mine against g2 and g3: wrong/innocents g g2 g3 g4 [[5, 8], [4, 7], [4, 7], [4, 7]]
+   until 300 MB: S1 a parent of 400 and its child of 380, which is the wild one, an editor 100: (g) child parent | (g2) child | (g3) child | (g4) child
+   until 300 MB: S2 eight workers of 60 whose starter has gone; cargo 60 with three rustc of 100: (g) 3 rustc | (g2) 3 rustc | (g3) 3 rustc | (g4) 3 rustc
+   until 300 MB: S3 in an inner shell: editor 120, server 110, wild 125: (g) editor server wild | (g2) editor server wild | (g3) editor server wild | (g4) editor server wild
+   until 300 MB: S4 a subshell (a fork) runs three jobs of 100, an editor 150: (g) 3 job | (g2) 3 job | (g3) 3 job | (g4) 3 job
+   until 300 MB: S5 an idle editor of 150, one of 140 that grows: (g) editor; grower; only the shell is left | (g2) editor; grower; only the shell is left | (g3) editor; grower; only the shell is left | (g4) editor; grower; only the shell is left
+   until 300 MB: S6 against g2, g3: a hog of 300 started a tool of 130; an editor 350: (g) hog tool | (g2) tool; editor | (g3) tool; editor | (g4) tool; hog
+   until 300 MB: S7 against g3: a wild ide of 900 with a build of 150 the person wants: (g) build ide | (g2) build; ide | (g3) build; ide | (g4) build; ide
+### u2
+shell, one hog of 800, an editor | hog = 803 | hog = 803 | hog = 803 | hog = 803 |
+shell, a hog of 490, ten jobs of 51 | hog = 491 | hog = 491 | hog = 491 | hog = 491 |
+shell, two hogs of 500, an editor | hog = 501 | hog = 501 | hog = 501 | hog = 501 |
+shell, a hog that is a copy of it (a subshell) | subshell = 702 | subshell = 702 | subshell = 702 | subshell = 702 |
+build: rustc 700 and 200 | rustc = 702 | rustc = 702 | rustc = 702 | rustc = 702 |
+build: eight rustc of 200 | rustc = 200 | rustc = 200 | rustc = 200 | rustc = 200 |
+build: 1,525, 800, 800 | rustc = 1530 | rustc = 1530 | rustc = 1530 | rustc = 1530 |
+build: ten cc of 90 under make, an editor of 100 | 10 cc make = 908 | 10 cc = 903 | 10 cc make = 908 | 10 cc = 903 |
+chain of eight, 512 to 8 and 9 | own16 own32 own64 own8 own9 = 129 | own16 own32 own64 own8 own9 = 129 | own16 own32 own64 own8 own9 = 129 | own16 own32 own64 own8 own9 = 129 |
+parent of 64, its forked child 800 | child = 803 | child = 803 | child = 803 | child = 803 |
+family of 13 sharing 300, cargo 40 | 13 family = 308 | 13 family = 308 | 13 family = 308 | 13 family = 308 |
+swarm of twelve 34, copies of one, cargo 40 | 13 swarm = 409 | 13 swarm = 409 | 13 swarm = 409 | 13 swarm = 409 |
+swarm of twelve 34, each its own program, cargo 40 | 13 swarm = 409 | 12 swarm = 409 | 13 swarm = 409 | 12 swarm = 409 |
+twelve jobs of 34 and cargo 40, all typed in one shell | cargo; job; job; job = 142 | cargo = 40 | cargo; job; job; job = 142 | cargo = 40 |
+a shell in the shell, there twelve jobs of 34, cargo 40 | **W1** cargo 12 job sh2 = 451 | cargo 12 job = 449 | **W1** cargo 12 job sh2 = 451 | cargo 12 job = 449 |
+a shell in the shell, there a hog of 600 and an editor | hog = 602 | hog = 602 | hog = 602 | hog = 602 |
+an editor of 300, its server (a child) of 800 | server = 803 | server = 803 | server = 803 | server = 803 |
+hog of 1,100 with eleven idle copies, cargo 280 | 12 hog = 1128 | 12 hog = 1128 | 12 hog = 1128 | 12 hog = 1128 |
+hog of 1,000, its helper forked twice | 2 hog = 1005 | 2 hog = 1005 | 2 hog = 1005 | 2 hog = 1005 |
+hog of 1,200 whose parent died of a fault | hog = 1204 | hog = 1204 | hog = 1204 | hog = 1204 |
+nine orphans of 120, an editor of 100 | bee; bee = 240 | bee = 120 | bee; bee = 240 | bee = 120 |
+a copy of a hog of 800 has ended, not swept | hog = 804 | hog = 804 | hog = 804 | hog = 804 |
+300 of a file mapped by one, cargo 200 | mapper = 300 | mapper = 300 | mapper = 300 | mapper = 300 |
+server of 64 with ten workers of 100, an editor of 120 | 11 server = 1069 | 11 server = 1069 | 11 server = 1069 | 11 server = 1069 |
+just under F: subshell of 127, an editor of 100 | subshell; editor = 227 | subshell = 127 | subshell; editor = 227 | subshell = 127 |
+just under F: hog of 127, an editor of 100 | hog; editor = 227 | hog = 127 | hog; editor = 227 | hog = 127 |
+hog of 500 gives its child 505, an editor | offer = 506 | offer = 506 | offer = 506 | offer = 506 |
+the typed program is the hog: 700, two children of 60 | 2 child hog = 823 | 2 child hog = 823 | 2 child hog = 823 | 2 child hog = 823 |
+   d e f g, wrong/innocents: [[1, 1], [0, 0], [1, 1], [0, 0]]
