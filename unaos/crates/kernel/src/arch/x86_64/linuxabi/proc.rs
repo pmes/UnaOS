@@ -97,12 +97,13 @@ pub fn fork(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, child_sp: u64, h
         cinfo.borrows((how & CLONE_VM != 0).then(|| info.lender().unwrap_or_else(|| info.clone())));
     }
     let pml4 = cinfo.pml4;
-    super::ldso::fork_copy(info.pml4, pml4); // SELFBUILD6: the child inherits the loader's tables (same objects, COW)
-    super::fs_tab_set(pml4, fs_base);
-    super::push_fork_regs(pml4, &regs);
-    super::signal::fork_copy(info, pid); // SELFBUILD2: handlers + mask inherited
-    super::remap::fork_copy(info, pid, pml4); // SELFBUILD5: the calling thread's alternate stack is inherited
-    if !register(&cinfo, Some(info)) {
+    let kept = super::ldso::fork_copy(info.pml4, pml4) // SELFBUILD6: the child inherits the loader's tables (same objects, COW)
+        && super::fs_tab_set(pml4, fs_base)
+        && super::push_fork_regs(pml4, &regs)
+        && super::signal::fork_copy(info, pid) // SELFBUILD2: handlers + mask inherited
+        && super::remap::fork_copy(info, pid, pml4); // SELFBUILD5: the calling thread's alternate stack is inherited
+    // Without all of these it would run as somebody else: it is not made (SR11131).
+    if !kept || !register(&cinfo, Some(info)) {
         cinfo.give_back(&mut cinfo.lp.lock()); // the run or the parent ended while the child was made (SR10970), or others were first
         return -EAGAIN;
     }

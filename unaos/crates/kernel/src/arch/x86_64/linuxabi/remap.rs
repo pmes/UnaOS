@@ -199,12 +199,13 @@ fn alt_of(key: u64) -> Option<Alt> {
     x86_64::instructions::interrupts::without_interrupts(|| ALTS.lock().iter().find(|a| a.key == key).copied())
 }
 
-fn alt_set(a: Alt) {
+/// `false`: the heap has nothing.
+fn alt_set(a: Alt) -> bool {
     x86_64::instructions::interrupts::without_interrupts(|| {
         let mut g = ALTS.lock();
         g.retain(|x| x.key != a.key);
-        g.push(a);
-    });
+        g.try_reserve(1).is_ok() && { g.push(a); true }
+    })
 }
 
 /// A new thread starts with no alternate stack (its key may be a dead thread's).
@@ -223,11 +224,9 @@ pub fn forget_all() {
 }
 
 /// fork: the child's leader (key = its PML4) inherits the forking thread's alternate stack.
-pub fn fork_copy(parent: &ProcInfo, child_pid: u32, child_key: u64) {
+pub fn fork_copy(parent: &ProcInfo, child_pid: u32, child_key: u64) -> bool {
     forget_key(child_key);
-    if let Some(a) = alt_of(super::thread::key_for(parent.pml4)) {
-        alt_set(Alt { pid: child_pid, key: child_key, ..a });
-    }
+    alt_of(super::thread::key_for(parent.pml4)).is_none_or(|a| alt_set(Alt { pid: child_pid, key: child_key, ..a }))
 }
 
 /// Linux's `on_sig_stack`: `sp` is inside `(ss_sp, ss_sp + ss_size]`.
@@ -283,14 +282,12 @@ pub fn sigaltstack(p: &mut LinuxProc, info: &ProcInfo, ktop: u64, ss: u64, oss: 
         return -EINVAL;
     }
     if mode == SS_DISABLE {
-        alt_set(Alt { pid: info.pid, key, sp: 0, size: 0, autodisarm: false, armed: false });
-        return 0;
+        return if alt_set(Alt { pid: info.pid, key, sp: 0, size: 0, autodisarm: false, armed: false }) { 0 } else { -ENOMEM };
     }
     if size < MINSIGSTKSZ {
         return -ENOMEM;
     }
-    alt_set(Alt { pid: info.pid, key, sp, size, autodisarm: fl & SS_AUTODISARM != 0, armed: true });
-    0
+    if alt_set(Alt { pid: info.pid, key, sp, size, autodisarm: fl & SS_AUTODISARM != 0, armed: true }) { 0 } else { -ENOMEM }
 }
 
 /// `signal::deliver`'s question: where does the frame go for a handler with `act_flags`, interrupted at `usp`?
@@ -306,7 +303,7 @@ pub fn sig_stack(info: &ProcInfo, usp: u64, act_flags: u64) -> (u64, [u8; 24]) {
     match cur {
         Some(a) if act_flags & SA_ONSTACK != 0 && a.armed && !on(&a, usp) => {
             if a.autodisarm {
-                alt_set(Alt { armed: false, ..a });
+                let _ = alt_set(Alt { armed: false, ..a }); // in its own place
             }
             ALTSTACK_DELIVERIES.fetch_add(1, Ordering::Relaxed);
             (a.sp + a.size, uc)
@@ -329,7 +326,7 @@ pub fn sigreturn_restore(info: &ProcInfo, uc_stack: &[u8]) {
     let sp = u64::from_le_bytes(uc_stack[0..8].try_into().unwrap_or([0; 8]));
     let size = u64::from_le_bytes(uc_stack[16..24].try_into().unwrap_or([0; 8]));
     if size >= MINSIGSTKSZ {
-        alt_set(Alt { pid: info.pid, key, sp, size, autodisarm: true, armed: true });
+        let _ = alt_set(Alt { pid: info.pid, key, sp, size, autodisarm: true, armed: true }); // in its own place
     }
 }
 

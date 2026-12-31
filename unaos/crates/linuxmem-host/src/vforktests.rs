@@ -358,4 +358,34 @@ tests! {
         others(); others();
         assert!(p.freed.load(SeqCst), "its maker's memory never comes back");
     }
+    /// Two such children that ended for want of memory, at two times. Their makers' memory is back and nothing of it is awaited: that is not
+    /// two choices that came to nothing, and the next shortage ends who holds the memory, not who asks.
+    v13_two_that_died_with_their_locks_are_no_failed_choices {
+        boot(1024);
+        let shell = holding("shell", 2);
+        for _ in 0..2 {
+            let (p, _) = caller("p");
+            let t = task(&p);
+            let (c, _) = vfork(&p, t);
+            std::mem::forget(c.lp.lock());
+            let now = NOW.fetch_add(5, SeqCst);
+            assert!(c.mark(now));
+            c.oom.store(now, SeqCst);
+            c.killsig.store(9, SeqCst);
+            c.end(None);
+            for _ in 0..4 { others() }
+            assert!(c.gone() && !c.is_live() && !p.lends());
+            exits(&p);
+            others(); others();
+            assert!(p.freed.load(SeqCst));
+        }
+        NOW.fetch_add(40_000, SeqCst);
+        assert!(!oom::all_coming(&proc::snapshot(), NOW.load(SeqCst)).over, "they count for ever");
+        let hog = new("hog");
+        let at = fill(&hog);
+        full(0);
+        let v = map(&shell, MB, true) as u64;
+        assert!(touch(&shell, v), "the shell ended for its page");
+        assert!(hog.is_ending() && !shell.is_ending(), "hog at {at:#x}");
+    }
 }

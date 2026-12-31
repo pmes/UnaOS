@@ -24,7 +24,6 @@
 use super::proc::{self, ProcInfo};
 use super::{fd, slots::Slots, sys, vm, LinuxProc, TASK_NAME};
 use crate::arch::sched::KillSwitch;
-use alloc::collections::BTreeMap;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -69,7 +68,7 @@ impl Thr {
 }
 
 /// By thread key: those of one program are together, the first before the others.
-type Map = BTreeMap<u64, Arc<Thr>>;
+type Map = super::tab::Tab<u64, Arc<Thr>>;
 static THREADS: crate::sync::Mutex<Map> = crate::sync::Mutex::new(Map::new());
 static NTHR: AtomicUsize = AtomicUsize::new(0);
 /// Scheduler task id -> thread key, for non-leader threads (lock-free: read at the dispatch site).
@@ -97,7 +96,7 @@ fn of(info: &ProcInfo) -> Vec<Arc<Thr>> {
     if NTHR.load(Ordering::Acquire) == 0 {
         return Vec::new();
     }
-    with(|v| v.range(info.pml4..info.pml4 + KEYS).filter(|(_, t)| t.pid == info.pid).map(|(_, t)| t.clone()).collect())
+    with(|v| v.range(info.pml4, info.pml4 + KEYS).filter(|(_, t)| t.pid == info.pid).map(|(_, t)| t.clone()).collect())
 }
 
 fn keytab_set(id: u64, key: u64) -> bool {
@@ -133,37 +132,36 @@ pub fn cur(info: &ProcInfo) -> Option<Arc<Thr>> {
     }
     let id = crate::arch::sched::current_id()?;
     let key = key_for(info.pml4);
-    with(|v| v.get(&key).filter(|t| t.pid == info.pid && t.task.load(Ordering::Acquire) == id).cloned())
+    with(|v| v.get(key).filter(|t| t.pid == info.pid && t.task.load(Ordering::Acquire) == id).cloned())
 }
 
-fn ensure_leader(info: &Arc<ProcInfo>) -> Arc<Thr> {
+/// `None`: the heap has nothing.
+fn ensure_leader(info: &Arc<ProcInfo>) -> Option<Arc<Thr>> {
+    if let Some(t) = with(|v| v.get(info.pml4).filter(|t| t.pid == info.pid).cloned()) {
+        return Some(t);
+    }
     let id = crate::arch::sched::current_id().unwrap_or(0);
-    let ctid = x86_64::instructions::interrupts::without_interrupts(|| {
-        let mut l = LEADER_CTID.lock();
-        let i = l.iter().position(|(p, _)| *p == info.pid);
-        i.map(|i| l.swap_remove(i).1).unwrap_or(0)
-    });
-    with(|v| {
-        if let Some(t) = v.get(&info.pml4).filter(|t| t.pid == info.pid) {
-            return t.clone();
-        }
-        let t = Arc::new(Thr {
-            pid: info.pid,
-            tid: info.pid,
-            leader: true,
-            task: AtomicU64::new(id),
-            key: info.pml4,
-            key_live: AtomicBool::new(true),
-            kill: info.kill.clone(),
-            asked: AtomicBool::new(false),
-            clear_tid: AtomicU64::new(ctid),
-            exited: AtomicBool::new(false),
-            sleep: AtomicU64::new(0),
-            call: super::proc::InCall::new(),
-        });
-        v.insert(t.key, t.clone());
-        t
+    let ctid = x86_64::instructions::interrupts::without_interrupts(|| LEADER_CTID.lock().iter().find(|(p, _)| *p == info.pid).map_or(0, |e| e.1));
+    let t = Arc::try_new(Thr {
+        pid: info.pid,
+        tid: info.pid,
+        leader: true,
+        task: AtomicU64::new(id),
+        key: info.pml4,
+        key_live: AtomicBool::new(true),
+        kill: info.kill.clone(),
+        asked: AtomicBool::new(false),
+        clear_tid: AtomicU64::new(ctid),
+        exited: AtomicBool::new(false),
+        sleep: AtomicU64::new(0),
+        call: super::proc::InCall::new(),
     })
+    .ok()?;
+    if !with(|v| v.put(t.key, t.clone())) {
+        return None;
+    }
+    x86_64::instructions::interrupts::without_interrupts(|| LEADER_CTID.lock().retain(|(p, _)| *p != info.pid)); // its record has it now
+    Some(t)
 }
 
 /// The process (tgid) a thread id belongs to (`tgkill`/`tkill` name threads).
@@ -188,8 +186,8 @@ pub fn set_tid_address(info: &ProcInfo, va: u64) -> i64 {
     x86_64::instructions::interrupts::without_interrupts(|| {
         let mut l = LEADER_CTID.lock();
         l.retain(|(p, _)| *p != info.pid);
-        if va != 0 {
-            l.push((info.pid, va));
+        if va != 0 && l.try_reserve(1).is_ok() {
+            l.push((info.pid, va)); // else nobody is woken when it ends: the call has no way to say so
         }
     });
     info.pid as i64
@@ -257,9 +255,9 @@ pub fn clone_thread(
         return -EAGAIN;
     }
     give_back_ended();
-    let _leader = ensure_leader(info);
+    let Some(_leader) = ensure_leader(info) else { return -EAGAIN };
     // The first key that nobody has: those in use come in their order.
-    let (idx, own) = with(|v| v.range(info.pml4..info.pml4 + KEYS).fold((0, 0), |(i, n), (k, _)| (i + (*k == info.pml4 + i) as u64, n + 1)));
+    let (idx, own) = with(|v| v.range(info.pml4, info.pml4 + KEYS).fold((0, 0), |(i, n), (k, _)| (i + (k == info.pml4 + i) as u64, n + 1)));
     if idx >= KEYS || !vm::heap_has(if own > FEW { TASK + LEFT } else { TASK }) {
         return -EAGAIN;
     }
@@ -280,20 +278,17 @@ pub fn clone_thread(
         fw(ktop, 40), fw(ktop, 48), fw(ktop, 56), fw(ktop, 64), fw(ktop, 72), fw(ktop, 80),
         regs[0], regs[1], regs[2], regs[3], regs[4], regs[5],
     ];
-    super::push_fork_regs(key, &r);
+    if !super::push_fork_regs(key, &r) {
+        return refused(info, key, tid);
+    }
     if flags & PARENT_SETTID != 0 && ptid != 0 {
         let _ = put_u32(p, ptid, tid);
     }
     if flags & CHILD_SETTID != 0 && ctid != 0 {
         let _ = put_u32(p, ctid, tid);
     }
-    let kill = Arc::new(KillSwitch::new());
-    if crate::arch::sched::current_kill_armed() || !info.admit(&kill) {
-        super::fs_tab_clear(key); // the process or this thread was ended while one of these stores waited (SR10970)
-        super::fpu::release_slot(key);
-        return -EAGAIN;
-    }
-    let t = Arc::new(Thr {
+    let Ok(kill) = Arc::try_new(KillSwitch::new()) else { return refused(info, key, tid) };
+    let t = Arc::try_new(Thr {
         pid: info.pid,
         tid,
         leader: false,
@@ -307,8 +302,12 @@ pub fn clone_thread(
         sleep: AtomicU64::new(0),
         call: super::proc::InCall::new(),
     });
-    with(|v| v.insert(key, t.clone()));
-    super::signal::thread_new(info, tid);
+    // Everything that the heap may refuse comes first: once the process has admitted a task it waits for it (SR11131). Or the process or this
+    // thread was ended while one of these stores waited (SR10970).
+    let Ok(t) = t else { return refused(info, key, tid) };
+    if !with(|v| v.put(key, t.clone())) || !super::signal::thread_new(info, tid) || crate::arch::sched::current_kill_armed() || !info.admit(&kill) {
+        return refused(info, key, tid);
+    }
     PEAK.fetch_max(live_threads() as u64, Ordering::AcqRel);
     let cpu = crate::arch::percpu::this_cpu().cpu_index as usize;
     // The key must be published before the task is first dispatched: same core, pinned, IF masked here.
@@ -322,6 +321,16 @@ pub fn clone_thread(
     SPAWNED.fetch_add(1, Ordering::AcqRel);
     serial_println!("[linuxabi] thread pid={} tid={} key=+{} rip={:#x} sp={:#x} tls={:#x}", info.pid, tid, idx, rip, usp, fs);
     tid as i64
+}
+
+/// The thread `tid` is not made: what was put down for it under `key` goes.
+fn refused(info: &ProcInfo, key: u64, tid: u32) -> i64 {
+    with(|v| v.remove(key));
+    super::signal::thread_end(info.pid, tid);
+    super::forget_regs(key);
+    super::fs_tab_clear(key);
+    super::fpu::release_slot(key);
+    -EAGAIN
 }
 
 /// `clone3(cl_args, size)` (435): CLONE_THREAD = a thread, else the fork-shaped `clone` with the struct's fields.
@@ -372,7 +381,7 @@ fn clear_tid_wake(info: &ProcInfo, t: &Thr) {
 /// when the heap may be empty too (SR10933).
 fn each(info: &ProcInfo, mut f: impl FnMut(&Arc<Thr>)) {
     let mut k = info.pml4;
-    while let Some((n, t)) = with(|v| v.range(k..info.pml4 + KEYS).next().map(|(k, t)| (*k + 1, t.clone()))) {
+    while let Some((n, t)) = with(|v| v.range(k, info.pml4 + KEYS).next().map(|(k, t)| (k + 1, t.clone()))) {
         if t.pid == info.pid {
             f(&t);
         }
@@ -403,7 +412,7 @@ pub fn on_exit(info: &ProcInfo, group: bool) -> bool {
         super::signal::thread_end(info.pid, m.tid);
         release_key(m);
         if !m.leader {
-            with(|v| v.remove(&m.key)); // the leader's says who the process is
+            with(|v| v.remove(m.key)); // the leader's says who the process is
         }
     }
     false
@@ -502,7 +511,10 @@ pub fn give_back_ended() {
     }
     let mut k = 0;
     // One after another, with nothing asked of the heap.
-    while let Some(t) = with(|v| v.range(k..).find(|(_, t)| !t.leader && t.kill.is_gone()).map(|(k, _)| *k).and_then(|k| v.remove(&k))) {
+    while let Some(t) = with(|v| {
+        let gone = v.from(k).find(|(_, t)| !t.leader && t.kill.is_gone()).map(|(k, _)| k);
+        gone.and_then(|k| v.remove(k))
+    }) {
         k = t.key;
         super::signal::thread_end(t.pid, t.tid);
         release_key(&t);
@@ -515,7 +527,7 @@ pub fn release_all(info: &ProcInfo) {
     let pid = info.pid;
     each(info, |t| {
         release_key(t);
-        with(|v| v.remove(&t.key));
+        with(|v| v.remove(t.key));
     });
     x86_64::instructions::interrupts::without_interrupts(|| LEADER_CTID.lock().retain(|(p, _)| *p != pid));
     forget_waits(pid);
@@ -564,8 +576,8 @@ pub(super) fn becomes_first(info: &ProcInfo) {
         call: super::proc::InCall::new(),
     });
     with(|v| {
-        v.remove(&me.key);
-        v.insert(t.key, t);
+        v.remove(me.key);
+        let _ = v.put(t.key, t); // in the place of the other
     });
     super::signal::renumber(info.pid, me.tid);
 }
@@ -697,7 +709,9 @@ fn wait(p: &mut LinuxProc, pid: u32, pml4: u64, a: [u64; 6], bitset_op: bool) ->
             return -ETIMEDOUT;
         }
     }
-    fx(|v| v.push(Waiter { pid, pml4, uaddr: a[0], bitset, task, woken: false, deadline }));
+    if !fx(|v| v.try_reserve(1).is_ok() && { v.push(Waiter { pid, pml4, uaddr: a[0], bitset, task, woken: false, deadline }); true }) {
+        return -EAGAIN; // as when the word has changed: every caller looks at it again
+    }
     FUTEX_BLOCKED.fetch_add(1, Ordering::AcqRel);
     sys::RETRY
 }

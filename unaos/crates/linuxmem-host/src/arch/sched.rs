@@ -56,6 +56,7 @@ static NEXT: AtomicU64 = AtomicU64::new(100);
 /// The task made last.
 pub static SPAWNED: std::sync::Mutex<Option<(u64, u64, Arc<KillSwitch>)>> = std::sync::Mutex::new(None);
 pub fn spawn_user_preemptible(_: &'static str, _: u64, _: u64, _: usize, cr3: u64, kill: Arc<KillSwitch>) -> u64 {
+    crate::LEFT.store(usize::MAX, SeqCst); // the kernel's own takes a stack here, and has no way to say no
     let id = NEXT.fetch_add(1, SeqCst);
     *SPAWNED.lock().unwrap() = Some((id, cr3, kill));
     id

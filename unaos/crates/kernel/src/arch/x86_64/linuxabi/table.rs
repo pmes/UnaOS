@@ -9,7 +9,6 @@
 use super::{who::{Who, MOST}, AddrSpace, LinuxProc, CANON_MAX};
 use crate::arch::sched::KillSwitch;
 use alloc::boxed::Box;
-use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -231,12 +230,12 @@ struct Table {
     /// in which they were made.
     procs: Procs,
     /// The same by the address of the top page table: every call and every fault asks who runs.
-    tops: BTreeMap<u64, Arc<ProcInfo>>,
+    tops: super::tab::Tab<u64, Arc<ProcInfo>>,
     dead: Vec<Dead>,
 }
 
 impl Table {
-    const EMPTY: Table = Table { over: false, procs: Procs(None), tops: BTreeMap::new(), dead: Vec::new() };
+    const EMPTY: Table = Table { over: false, procs: Procs(None), tops: super::tab::Tab::new(), dead: Vec::new() };
 }
 
 /// What is left of a process that has given its memory back, until its parent waits for it (SR10933).
@@ -286,7 +285,12 @@ impl Procs {
     /// `false`: the heap has nothing, and the list is as it was.
     fn change(&mut self, more: usize, f: impl FnOnce(&mut Vec<Arc<ProcInfo>>, &[Arc<ProcInfo>])) -> bool {
         let mut v = Vec::new();
-        v.try_reserve_exact(self.len() + more).is_ok() && { f(&mut v, self); self.0 = Some(Arc::new(v)); true }
+        if v.try_reserve_exact(self.len() + more).is_err() {
+            return false;
+        }
+        let Ok(mut a) = Arc::try_new(v) else { return false };
+        // Nothing is asked of the heap any more: what `f` does beside the list is done once.
+        Arc::get_mut(&mut a).is_some_and(|v| { f(v, self); true }) && { self.0 = Some(a); true }
     }
 
     fn same(&self, o: &Procs) -> bool {
@@ -485,7 +489,7 @@ pub fn cur_info() -> Option<Arc<ProcInfo>> {
     if cr3 == 0 {
         return None;
     }
-    table(|t| t.tops.get(&cr3).filter(|i| !i.freed.load(Ordering::Acquire)).cloned())
+    table(|t| t.tops.get(cr3).filter(|i| !i.freed.load(Ordering::Acquire)).cloned())
 }
 
 pub fn find(pid: u32) -> Option<Arc<ProcInfo>> {
@@ -597,14 +601,14 @@ pub fn left_say() {
 pub fn register(i: &Arc<ProcInfo>, parent: Option<&ProcInfo>) -> bool {
     table(|t| {
         let may = !t.over && parent.is_none_or(|p| !p.is_ending() && p.is_live() && !crate::arch::sched::current_kill_armed()) && t.procs.len() < MOST && t.procs.iter().filter(|i| i.is_live()).count() < super::proc::MAX_PROCS;
-        may && t.procs.change(1, |v, old| { v.extend_from_slice(old); v.push(i.clone()) }) && {
+        may && t.tops.room() && t.procs.change(1, |v, old| { v.extend_from_slice(old); v.push(i.clone()) }) && {
             if let Some(p) = parent {
                 i.unit.store(p.unit.load(Ordering::Acquire), Ordering::Release);
                 i.above.store(p.above.load(Ordering::Acquire), Ordering::Release);
                 i.maker.store(p.pid, Ordering::Release);
                 i.sid.store(p.sid.load(Ordering::Acquire), Ordering::Release);
             }
-            t.tops.insert(i.pml4, i.clone());
+            let _ = t.tops.put(i.pml4, i.clone()); // there is room
             super::holders::made(i.books.number);
             true
         }
@@ -761,7 +765,13 @@ pub fn gc() {
                 super::reclock::release(i.pid, None);
                 i.give_back(&mut lp);
             } else {
-                i.give_loan_back(); // the task that had it may have been ended with it, and then it is never free (SR11125)
+                // The task that had it may have been ended with it, and then it is never free (SR11125). When it ran in another's memory, that is
+                // back now: nobody waits for anything of it, and it is no choice that came to nothing (SR11132).
+                let lent = i.lender().is_some();
+                i.give_loan_back();
+                if lent {
+                    i.oom.store(0, Ordering::Release);
+                }
             }
         }
     }
@@ -781,8 +791,8 @@ pub fn gc() {
                     v.push(i.clone());
                     continue;
                 }
-                if tops.get(&i.pml4).is_some_and(|t| Arc::ptr_eq(t, i)) {
-                    tops.remove(&i.pml4); // the address may be another's by now
+                if tops.get(i.pml4).is_some_and(|t| Arc::ptr_eq(t, i)) {
+                    tops.remove(i.pml4); // the address may be another's by now
                 }
                 if !(i.reaped.load(Ordering::Acquire) || i.orphan.load(Ordering::Acquire) || i.ppid.load(Ordering::Acquire) == 0) {
                     dead.push(Dead { pid: i.pid, ppid: i.ppid.load(Ordering::Acquire), pgid: i.pgid.load(Ordering::Acquire), sid: i.sid.load(Ordering::Acquire), execed: i.execed.load(Ordering::Acquire), status: i.state.load(Ordering::Acquire) as i32 });

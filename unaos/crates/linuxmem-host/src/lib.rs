@@ -7,6 +7,7 @@
 //!
 //! The pool is made once in a process, so each test runs in a process of its own ([`alone`]), one at a time: some touch 600 MB.
 #![cfg(all(test, target_arch = "x86_64", target_os = "linux"))]
+#![feature(allocator_ext)]
 #![allow(dead_code, unused_imports, clippy::all)]
 
 extern crate alloc;
@@ -61,10 +62,20 @@ static OUT: AtomicUsize = AtomicUsize::new(0);
 pub static DRY: AtomicBool = AtomicBool::new(false);
 /// Allocations of more than this many bytes are refused.
 pub static MOST: AtomicUsize = AtomicUsize::new(usize::MAX);
+/// So many allocations are answered still, then none ([`after`]).
+pub static LEFT: AtomicUsize = AtomicUsize::new(usize::MAX);
+/// `f` with a heap that answers `n` allocations and no more.
+pub fn after<R>(n: usize, f: impl FnOnce() -> R) -> R {
+    LEFT.store(n, SeqCst);
+    let r = f();
+    LEFT.store(usize::MAX, SeqCst);
+    r
+}
 // SAFETY: the system's allocator, with a count beside it.
 unsafe impl GlobalAlloc for Heap {
     unsafe fn alloc(&self, l: Layout) -> *mut u8 {
         if DRY.load(Relaxed) || l.size() > MOST.load(Relaxed) { return core::ptr::null_mut() }
+        if LEFT.load(Relaxed) != usize::MAX && LEFT.fetch_update(SeqCst, SeqCst, |n| n.checked_sub(1)).is_err() { return core::ptr::null_mut() }
         OUT.fetch_add(l.size(), Relaxed);
         unsafe { System.alloc(l) }
     }

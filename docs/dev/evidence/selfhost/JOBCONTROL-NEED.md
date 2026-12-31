@@ -79,6 +79,22 @@ places were arrays because a page fault and the entry of a call read them with i
 earlier, so that others can still start. A program is refused for the same reason, or as the 1,001st. Nobody ends for a refusal. Want of pages is another matter: that is the
 rule of `VICTIM-RULE.md`. One program can have 4,095 threads, by the bits its keys have.
 
+**When the kernel heap has nothing at all**, past that floor, the tables of programs, threads, signals, waits for a word, signal stacks and loaders refuse too, and the call answers
+-EAGAIN or -ENOMEM (SR11131). They were trees that cannot refuse, and the kernel would have stopped. What still cannot refuse on the way of a `fork` or a thread, so that there the floor is the
+only fence: the task's own stack of 40 KB and its record (`sched.rs`), and in a `fork` the copies of the descriptor list, the names, the loader's record and the process's own record.
+
+**A share for programs (design, not built).** One program that forks without end takes all 1,000 places, and then the shell cannot start `kill`. The rule for threads, said for programs:
+1. While 128 places or more are free nobody is counted, and nothing changes. A build of 200 programs never meets the rule.
+2. Below that, a job that has 64 living programs or more gets no other: -EAGAIN. A smaller one does. Nobody ends.
+3. A job is what the first program of the run, the shell, has started: from the asker up through the nodes that the choice of who ends keeps (`unit`, `above`: SR11028), the last one before the shell's.
+4. Not the process group and not the session: a program may give each child a group or a session of its own, and each would be a small one. A node hangs under its maker's whatever it calls itself.
+5. The shell's own node is no job: its forks are counted by themselves, and it can always start one while a place is free.
+6. It is asked in `register`, under the table's lock, in the step that joins: two who ask at once cannot both have the last place. One pass over the table, and only when places are few.
+7. The heap: a job of 64 or more leaves 64 MB, as a program with 64 threads does, by the same test at the same place.
+8. Known limits: 64 + 128 places let two such jobs and a small one live; a third finds less. What runs under one `tmux` or one script is one job. `Ctrl+C` or `kill` ends it as now.
+9. Tests, red first: a job forks until it is refused, then the shell starts one and ends the job; the same with `setsid` in each child, and with makers that end at once; 200 programs beside nobody.
+10. Open: whether a job started by a daemon that has left the shell's tree hangs under the first program; `emptied` says so, and a test must.
+
 **What looks at all of them**, on the host, at 1,000 programs or 1,024 threads:
 
 | walk | when | cost |

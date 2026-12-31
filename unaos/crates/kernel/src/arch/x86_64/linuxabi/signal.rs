@@ -25,12 +25,13 @@
 use super::proc::ProcInfo;
 use super::{fd, sys, LinuxProc};
 use alloc::boxed::Box;
-use alloc::collections::BTreeMap;
+use super::tab::Tab;
 use core::sync::atomic::{AtomicU64, Ordering};
 
 const EINTR: i64 = 4;
 const EFAULT: i64 = 14;
 const EINVAL: i64 = 22;
+const ENOMEM: i64 = 12;
 const SA_RESTORER: u64 = 0x0400_0000;
 const SA_RESTART: u64 = 0x1000_0000;
 const SA_NODEFER: u64 = 0x4000_0000;
@@ -64,7 +65,7 @@ struct SigProc {
     /// Sent to the process: the first thread that does not block it takes it.
     pending: u64,
     /// By their numbers.
-    threads: BTreeMap<u32, SigThr>,
+    threads: Tab<u32, SigThr>,
 }
 
 /// SELFBUILD7 (SR10799): what a thread has alone. With one mask for all, a thread that ended with every signal blocked (as every
@@ -80,11 +81,15 @@ struct SigThr {
 
 impl SigProc {
     fn look(&self, tid: u32) -> SigThr {
-        self.threads.get(&tid).copied().unwrap_or_default()
+        self.threads.get(tid).copied().unwrap_or_default()
     }
 
-    fn thr(&mut self, tid: u32) -> &mut SigThr {
-        self.threads.entry(tid).or_default()
+    /// Its record, made when there is none. `None`: the heap has nothing.
+    fn thr(&mut self, tid: u32) -> Option<&mut SigThr> {
+        if self.threads.get(tid).is_none() && !self.threads.put(tid, SigThr::default()) {
+            return None;
+        }
+        self.threads.get_mut(tid)
     }
 }
 
@@ -93,20 +98,24 @@ fn me(info: &ProcInfo) -> u32 {
     super::thread::gettid(info) as u32
 }
 
-static SIGS: crate::sync::Mutex<BTreeMap<u32, Box<SigProc>>> = crate::sync::Mutex::new(BTreeMap::new());
+static SIGS: crate::sync::Mutex<Tab<u32, Box<SigProc>>> = crate::sync::Mutex::new(Tab::new());
 pub static DELIVERED: AtomicU64 = AtomicU64::new(0);
 pub static RETURNS: AtomicU64 = AtomicU64::new(0);
 
-fn with<R>(pid: u32, f: impl FnOnce(&mut SigProc) -> R) -> R {
+/// `None`: the heap has nothing for the record that `f` needs.
+fn with<R>(pid: u32, f: impl FnOnce(&mut SigProc) -> Option<R>) -> Option<R> {
     x86_64::instructions::interrupts::without_interrupts(|| {
         let mut g = SIGS.lock();
-        f(g.entry(pid).or_insert_with(|| Box::new(SigProc { acts: [Act::default(); 64], pending: 0, threads: BTreeMap::new() })))
+        if g.get(pid).is_none() && !g.put(pid, Box::try_new(SigProc { acts: [Act::default(); 64], pending: 0, threads: Tab::new() }).ok()?) {
+            return None;
+        }
+        f(g.get_mut(pid)?)
     })
 }
 
 fn peek<R>(pid: u32, f: impl FnOnce(Option<&SigProc>) -> R) -> R {
     x86_64::instructions::interrupts::without_interrupts(|| {
-        f(SIGS.lock().get(&pid).map(|s| &**s))
+        f(SIGS.lock().get(pid).map(|s| &**s))
     })
 }
 
@@ -147,13 +156,17 @@ pub fn sigaction(p: &mut LinuxProc, info: &ProcInfo, a: [u64; 6]) -> i64 {
         }
     }
     if let Some(n) = new {
-        with(info.pid, |s| {
+        let kept = with(info.pid, |s| {
             s.acts[(sig - 1) as usize] = n;
             if n.handler == 1 {
                 s.pending &= !bit(sig); // SIG_IGN discards a pending one
                 s.threads.values_mut().for_each(|t| t.pending &= !bit(sig));
             }
+            Some(())
         });
+        if kept.is_none() {
+            return -ENOMEM;
+        }
     }
     0
 }
@@ -181,14 +194,18 @@ pub fn sigprocmask(p: &mut LinuxProc, info: &ProcInfo, a: [u64; 6]) -> i64 {
     }
     if let Some(v) = set {
         let how = a[0];
-        with(info.pid, |s| {
-            let t = s.thr(tid);
+        let kept = with(info.pid, |s| {
+            let t = s.thr(tid)?;
             t.mask = match how {
                 0 => t.mask | v,
                 1 => t.mask & !v,
                 _ => v,
             } & !UNBLOCKABLE;
+            Some(())
         });
+        if kept.is_none() {
+            return -ENOMEM;
+        }
     }
     0
 }
@@ -208,11 +225,15 @@ pub fn sigsuspend(p: &mut LinuxProc, info: &ProcInfo, a: [u64; 6]) -> i64 {
         return -EFAULT;
     }
     let m = u64::from_le_bytes(b) & !UNBLOCKABLE;
-    with(info.pid, |s| {
-        let t = s.thr(tid);
+    let kept = with(info.pid, |s| {
+        let t = s.thr(tid)?;
         t.suspend_saved = Some(t.mask);
         t.mask = m;
+        Some(())
     });
+    if kept.is_none() {
+        return -ENOMEM;
+    }
     sys::RETRY
 }
 
@@ -229,14 +250,14 @@ pub fn post_to(pid: u32, tid: Option<u32>, sig: u64) -> bool {
     }
     x86_64::instructions::interrupts::without_interrupts(|| {
         let mut g = SIGS.lock();
-        let Some(s) = g.get_mut(&pid) else { return false };
+        let Some(s) = g.get_mut(pid) else { return false };
         match s.acts[(sig - 1) as usize].handler {
             0 => false,
             1 => true,
             _ => {
                 match tid {
-                    Some(t) => s.thr(t).pending |= bit(sig),
-                    None => s.pending |= bit(sig),
+                    Some(t) if let Some(t) = s.thr(t) => t.pending |= bit(sig),
+                    _ => s.pending |= bit(sig), // or there is no memory for the thread's record: any thread of it takes it, and it is not lost
                 }
                 true
             }
@@ -300,9 +321,9 @@ fn ensure_tramp(p: &mut LinuxProc) -> bool {
 pub fn deliver(info: &ProcInfo, ktop: u64, a: [u64; 6], rc: i64) -> i64 {
     let Some((sig, _)) = deliverable(info) else { return rc };
     let tid = me(info);
-    let (act, oldmask) = with(info.pid, |s| {
+    let taken = with(info.pid, |s| {
         let act = s.acts[(sig - 1) as usize];
-        let t = s.thr(tid);
+        let t = s.thr(tid)?;
         let old = t.suspend_saved.take().unwrap_or(t.mask);
         let to_me = t.pending & bit(sig) != 0; // one of the two is taken: the thread's own first
         t.pending &= !bit(sig);
@@ -316,8 +337,9 @@ pub fn deliver(info: &ProcInfo, ktop: u64, a: [u64; 6], rc: i64) -> i64 {
         if !to_me {
             s.pending &= !bit(sig);
         }
-        (act, old)
+        Some((act, old))
     });
+    let Some((act, oldmask)) = taken else { return rc }; // it stays pending, and is asked for again after the next call
     if act.handler < 2 {
         // Reset since it was posted, by the program or by its `execve`: now it does what it does by itself (SR11047).
         if act.handler == 0 && super::proc::fatal_sig(sig) {
@@ -412,7 +434,7 @@ pub fn sigreturn(p: &mut LinuxProc, info: &ProcInfo, ktop: u64) -> i64 {
     super::remap::sigreturn_restore(info, &uc[16..40]); // SELFBUILD5: re-arm an SS_AUTODISARM stack
     let mask = u64_at(&uc, 296) & !UNBLOCKABLE;
     let tid = me(info);
-    with(info.pid, |s| s.thr(tid).mask = mask);
+    let _ = with(info.pid, |s| s.thr(tid).map(|t| t.mask = mask)); // the delivery made the record
     if fp_ok {
         super::fpu::restore_live(&img);
     }
@@ -421,37 +443,39 @@ pub fn sigreturn(p: &mut LinuxProc, info: &ProcInfo, ktop: u64) -> i64 {
     if rax == sys::RETRY { 0 } else { rax }
 }
 
-/// fork: the child inherits the handler table and the calling thread's mask (not the pending set).
-pub fn fork_copy(parent: &ProcInfo, child: u32) {
+/// fork: the child inherits the handler table and the calling thread's mask (not the pending set). `false`: the heap has nothing.
+pub fn fork_copy(parent: &ProcInfo, child: u32) -> bool {
     let tid = me(parent);
     let st = peek(parent.pid, |s| s.map(|s| (s.acts, s.look(tid).mask)));
-    if let Some((acts, mask)) = st {
-        with(child, |s| {
+    st.is_none_or(|(acts, mask)| {
+        let kept = with(child, |s| {
             s.acts = acts;
-            s.thr(child).mask = mask;
+            s.thr(child).map(|t| t.mask = mask)
         });
-    }
+        kept.is_some()
+    })
 }
 
-/// clone: a new thread starts with its creator's mask and nothing pending.
-pub fn thread_new(info: &ProcInfo, tid: u32) {
+/// clone: a new thread starts with its creator's mask and nothing pending. `false`: the heap has nothing.
+pub fn thread_new(info: &ProcInfo, tid: u32) -> bool {
     let by = me(info);
-    with(info.pid, |s| {
+    let kept = with(info.pid, |s| {
         let mask = s.look(by).mask;
-        s.thr(tid).mask = mask;
+        s.thr(tid).map(|t| t.mask = mask)
     });
+    kept.is_some()
 }
 
 /// A thread ended: its mask ends with it.
 pub fn thread_end(pid: u32, tid: u32) {
-    x86_64::instructions::interrupts::without_interrupts(|| SIGS.lock().get_mut(&pid).and_then(|s| s.threads.remove(&tid)));
+    x86_64::instructions::interrupts::without_interrupts(|| SIGS.lock().get_mut(pid).and_then(|s| s.threads.remove(tid)));
 }
 
 /// The thread `tid` is its process's first from now on (`thread::becomes_first`).
 pub fn renumber(pid: u32, tid: u32) {
     x86_64::instructions::interrupts::without_interrupts(|| {
-        if let Some(s) = SIGS.lock().get_mut(&pid) && let Some(t) = s.threads.remove(&tid) {
-            s.threads.insert(pid, t);
+        if let Some(s) = SIGS.lock().get_mut(pid) && let Some(t) = s.threads.remove(tid) {
+            let _ = s.threads.put(pid, t); // in the place of the other
         }
     });
 }
@@ -461,13 +485,13 @@ pub fn exec_reset(info: &ProcInfo) {
     let (pid, tid) = (info.pid, me(info));
     x86_64::instructions::interrupts::without_interrupts(|| {
         let mut g = SIGS.lock();
-        if let Some(s) = g.get_mut(&pid) {
+        if let Some(s) = g.get_mut(pid) {
             for a in s.acts.iter_mut() {
                 if a.handler > 1 {
                     *a = Act::default();
                 }
             }
-            s.threads.retain(|t, _| *t == tid);
+            s.threads.retain(|t| t == tid);
             s.threads.values_mut().for_each(|t| t.suspend_saved = None);
         }
     });
@@ -476,7 +500,7 @@ pub fn exec_reset(info: &ProcInfo) {
 
 pub fn forget(pid: u32) {
     super::remap::forget_pid(pid); // SELFBUILD5
-    x86_64::instructions::interrupts::without_interrupts(|| drop(SIGS.lock().remove(&pid)));
+    x86_64::instructions::interrupts::without_interrupts(|| drop(SIGS.lock().remove(pid)));
 }
 
 pub fn reset() {
