@@ -74,6 +74,7 @@ int main(void) {
   CALL(SYS_PATH_REMOVE, "SYS_PATH_REMOVE", 2, "path,path_len");
   CALL(SYS_CWD_GET, "SYS_FOLDER_GET", 2, "buf,len");
   CALL(SYS_CWD_SET, "SYS_FOLDER_SET", 2, "path,path_len");
+  CALL(SYS_FILE_SET_TIMES, "SYS_FILE_SET_TIMES", 3, "handle,times,len");
   CALL(SYS_START_INFO, "SYS_START_INFO", 3, "which,buf,len");
 
   STRUCT(unaos_wait_status, "WaitStatus");
@@ -107,6 +108,14 @@ int main(void) {
   FIELD(unaos_thread_start, map, "ThreadStart.map_addr");
   FIELD(unaos_thread_start, map_len, "ThreadStart.map_len");
   FIELD(unaos_thread_start, flags, "ThreadStart.flags");
+
+  STRUCT(unaos_times, "FileTimes");
+  FIELD(unaos_times, flags, "FileTimes.flags");
+  FIELD(unaos_times, reserved, "FileTimes.reserved");
+  FIELD(unaos_times, modified, "FileTimes.modified");
+  FIELD(unaos_times, accessed, "FileTimes.accessed");
+  FIELD(unaos_times, modified_ns, "FileTimes.modified_ns");
+  FIELD(unaos_times, accessed_ns, "FileTimes.accessed_ns");
 
   STRUCT(unaos_stat, "FileStat");
   FIELD(unaos_stat, kind, "FileStat.kind");

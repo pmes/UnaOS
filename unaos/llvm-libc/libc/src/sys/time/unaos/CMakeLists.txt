@@ -1,0 +1,21 @@
+add_entrypoint_object(
+  utimes
+  SRCS
+    utimes.cpp
+  HDRS
+    ../utimes.h
+  DEPENDS
+    libc.hdr.errno_macros
+    libc.hdr.fcntl_macros
+    libc.hdr.time_macros
+    libc.hdr.types.struct_timespec
+    libc.hdr.types.struct_timeval
+    libc.include.sys_syscall
+    libc.src.__support.OSUtil.osutil
+    libc.src.__support.OSUtil.unaos.syscall_wrappers.close
+    libc.src.__support.OSUtil.unaos.syscall_wrappers.open
+    libc.src.__support.common
+    libc.src.__support.macros.config
+    libc.src.__support.time.clock_gettime
+    libc.src.errno.errno
+)

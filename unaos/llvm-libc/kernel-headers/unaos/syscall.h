@@ -95,8 +95,8 @@ struct unaos_thread_start {
 #define UNAOS_PROT_READ 1
 #define UNAOS_PROT_WRITE 2
 
-/* Files and folders. A path is UTF-8, from `/` or from the program's current
- * folder. The kernel resolves `.` and `..` by the text: there are no links. */
+/* Files and folders. A path is UTF-8, from `/`, and has no empty, `.` or `..`
+ * part. There are no links. */
 #define UNAOS_PATH_MAX 4096
 #define SYS_FILE_OPEN 100 /* (path, len, flags) -> handle, the lowest free */
 #define UNAOS_OPEN_READ 1
@@ -158,6 +158,15 @@ struct unaos_list_entry {
 #define SYS_PATH_REMOVE 114   /* (path, len) */
 #define SYS_CWD_GET 115       /* (buf, len) -> the whole length */
 #define SYS_CWD_SET 116       /* (path, len) */
+#define SYS_FILE_SET_TIMES 119 /* (handle, struct unaos_times *, size) */
+struct unaos_times {
+  unsigned flags; /* which to set: UNAOS_STAT_HAS_MODIFIED, _ACCESSED */
+  unsigned reserved;
+  unsigned long long modified; /* seconds since 1970 */
+  unsigned long long accessed;
+  unsigned modified_ns;
+  unsigned accessed_ns;
+};
 
 /* What the program was started with. */
 #define SYS_START_INFO 117   /* (what, buf, len) -> the whole length */

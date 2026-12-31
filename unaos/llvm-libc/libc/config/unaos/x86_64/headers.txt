@@ -1,4 +1,5 @@
 set(TARGET_PUBLIC_HEADERS
+    libc.include.arpa_inet
     libc.include.assert
     libc.include.complex
     libc.include.ctype
@@ -18,6 +19,7 @@ set(TARGET_PUBLIC_HEADERS
     libc.include.link
     libc.include.locale
     libc.include.math
+    libc.include.netinet_in
     libc.include.nl_types
     libc.include.poll
     libc.include.pthread
@@ -37,6 +39,7 @@ set(TARGET_PUBLIC_HEADERS
     libc.include.sys_queue
     libc.include.sys_random
     libc.include.sys_resource
+    libc.include.sys_socket
     libc.include.sys_stat
     libc.include.sys_syscall
     libc.include.sys_time

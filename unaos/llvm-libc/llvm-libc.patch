@@ -910,6 +910,507 @@ Against: src/llvm-project of rust 76456a688bc0ed897fa23a677d4ddb5b3fdb575a
      // TODO: This relies on tm_gmtoff which is currently initialized to 0
      // by localtime/gmtime until timezone database is implemented.
      int64_t seconds = timeptr->tm_gmtoff;
+--- a/libc/src/wchar/CMakeLists.txt
++++ b/libc/src/wchar/CMakeLists.txt
+@@ -732,10 +732,24 @@
+   HDRS
+     swprintf.h
+   DEPENDS
++    libc.hdr.errno_macros
++    libc.hdr.stdint_proxy
+     libc.hdr.types.size_t
+     libc.hdr.types.wchar_t
+-    libc.hdr.errno_macros
++    libc.hdr.types.wint_t
++    libc.src.__support.CPP.bit
++    libc.src.__support.CPP.limits
++    libc.src.__support.CPP.string_view
++    libc.src.__support.arg_list
+     libc.src.__support.common
++    libc.src.__support.error_or
++    libc.src.__support.libc_errno
+     libc.src.__support.macros.config
+-    libc.src.errno.errno
++    libc.src.__support.wchar.mbrtowc
++    libc.src.__support.wchar.mbstate
++    libc.src.stdio.printf_core.converter
++    libc.src.stdio.printf_core.core_structs
++    libc.src.stdio.printf_core.error_mapper
++    libc.src.stdio.printf_core.parser
++    libc.src.stdio.printf_core.writer
+ )
+--- a/libc/src/wchar/swprintf.cpp
++++ b/libc/src/wchar/swprintf.cpp
+@@ -14,23 +14,407 @@
+ #include "src/wchar/swprintf.h"
+ 
+ #include "hdr/errno_macros.h"
++#include "hdr/stdint_proxy.h"
+ #include "hdr/types/size_t.h"
+ #include "hdr/types/wchar_t.h"
++#include "hdr/types/wint_t.h"
++#include "src/__support/CPP/bit.h"
++#include "src/__support/CPP/limits.h"
++#include "src/__support/CPP/string_view.h"
++#include "src/__support/arg_list.h"
+ #include "src/__support/common.h"
++#include "src/__support/error_or.h"
+ #include "src/__support/libc_errno.h"
+ #include "src/__support/macros/config.h"
++#include "src/__support/wchar/mbrtowc.h"
++#include "src/__support/wchar/mbstate.h"
++#include "src/stdio/printf_core/converter.h"
++#include "src/stdio/printf_core/core_structs.h"
++#include "src/stdio/printf_core/error_mapper.h"
++#include "src/stdio/printf_core/parser.h"
++#include "src/stdio/printf_core/writer.h"
+ 
+ #include <stdarg.h>
++#include <stddef.h> // ptrdiff_t
+ 
+ namespace LIBC_NAMESPACE_DECL {
++namespace {
++
++using printf_core::FormatFlags;
++using printf_core::FormatSection;
++using printf_core::LengthModifier;
++
++// Counts every character and keeps those that fit.
++struct WideBuffer {
++  wchar_t *const buffer;
++  const size_t size;
++  size_t count = 0;
++
++  void write(wchar_t c) {
++    if (count < size)
++      buffer[count] = c;
++    ++count;
++  }
++  void write(wchar_t c, size_t times) {
++    for (; times > 0; --times)
++      write(c);
++  }
++};
++
++class WideFormatter {
++  const wchar_t *format;
++  internal::ArgList &args;
++  WideBuffer &out;
++
++  // The null character for what no conversion specification has.
++  static char narrow(wchar_t c) {
++    return c > 0 && c < 128 ? static_cast<char>(c) : '\0';
++  }
++
++  bool skip(wchar_t c) {
++    if (*format != c)
++      return false;
++    ++format;
++    return true;
++  }
++
++  FormatFlags parse_flags() {
++    int flags = 0;
++    for (;; ++format) {
++      switch (*format) {
++      case L'-':
++        flags |= FormatFlags::LEFT_JUSTIFIED;
++        break;
++      case L'+':
++        flags |= FormatFlags::FORCE_SIGN;
++        break;
++      case L' ':
++        flags |= FormatFlags::SPACE_PREFIX;
++        break;
++      case L'#':
++        flags |= FormatFlags::ALTERNATE_FORM;
++        break;
++      case L'0':
++        flags |= FormatFlags::LEADING_ZEROES;
++        break;
++      default:
++        return static_cast<FormatFlags>(flags);
++      }
++    }
++  }
++
++  // A decimal number or `*`.
++  ErrorOr<int> parse_number() {
++    if (skip(L'*'))
++      return args.next_var<int>();
++    int number = 0;
++    for (; *format >= L'0' && *format <= L'9'; ++format) {
++      const int digit = static_cast<int>(*format - L'0');
++      if (number > (cpp::numeric_limits<int>::max() - digit) / 10)
++        return Error(EOVERFLOW);
++      number = number * 10 + digit;
++    }
++    return number;
++  }
++
++  LengthModifier parse_length_modifier() {
++    if (skip(L'h'))
++      return skip(L'h') ? LengthModifier::hh : LengthModifier::h;
++    if (skip(L'l'))
++      return skip(L'l') ? LengthModifier::ll : LengthModifier::l;
++    if (skip(L'L'))
++      return LengthModifier::L;
++    if (skip(L'j'))
++      return LengthModifier::j;
++    if (skip(L'z'))
++      return LengthModifier::z;
++    if (skip(L't'))
++      return LengthModifier::t;
++    return LengthModifier::none;
++  }
++
++  // One conversion specification without its argument. |format| is after the
++  // percent sign.
++  ErrorOr<FormatSection> parse() {
++    FormatSection section = {};
++    section.has_conv = true;
++    section.flags = parse_flags();
++
++    ErrorOr<int> width = parse_number();
++    if (!width)
++      return Error(width.error());
++    section.min_width = width.value();
++    // A negative width argument is a flag and a width.
++    if (section.min_width < 0) {
++      if (section.min_width == cpp::numeric_limits<int>::min())
++        return Error(EOVERFLOW);
++      section.min_width = -section.min_width;
++      section.flags =
++          static_cast<FormatFlags>(section.flags | FormatFlags::LEFT_JUSTIFIED);
++    }
++
++    section.precision = -1;
++    if (skip(L'.')) {
++      ErrorOr<int> precision = parse_number();
++      if (!precision)
++        return Error(precision.error());
++      // A negative precision argument is as no precision.
++      if (precision.value() >= 0)
++        section.precision = precision.value();
++    }
++
++    section.length_modifier = parse_length_modifier();
++    section.conv_name = narrow(*format);
++    if (section.conv_name == '\0')
++      return Error(EINVAL);
++    ++format;
++    return section;
++  }
++
++  template <typename T> void next_value(FormatSection &section) {
++    section.conv_val_raw = static_cast<decltype(section.conv_val_raw)>(
++        cpp::bit_cast<printf_core::int_type_of_v<T>>(args.next_var<T>()));
++  }
++
++  void next_integer(FormatSection &section) {
++    switch (section.length_modifier) {
++    case LengthModifier::l:
++      return next_value<long>(section);
++    case LengthModifier::ll:
++    case LengthModifier::L:
++      return next_value<long long>(section);
++    case LengthModifier::j:
++      return next_value<intmax_t>(section);
++    case LengthModifier::z:
++      return next_value<size_t>(section);
++    case LengthModifier::t:
++      return next_value<ptrdiff_t>(section);
++    default:
++      return next_value<int>(section);
++    }
++  }
++
++  // The digits are the same as in a string of bytes.
++  ErrorOr<int> convert_number(const FormatSection &section) {
++    char buffer[64];
++    printf_core::FlushingBuffer wb(
++        buffer, sizeof(buffer),
++        [](cpp::string_view str, void *target) -> int {
++          for (char c : str)
++            static_cast<WideBuffer *>(target)->write(
++                static_cast<unsigned char>(c));
++          return printf_core::WRITE_OK;
++        },
++        &out);
++    printf_core::Writer writer(wb);
++    int result = printf_core::convert(&writer, section);
++    if (result >= 0)
++      result = wb.flush_to_stream();
++    if (result < 0)
++      return Error(printf_core::internal_error_to_errno(-result));
++    return 0;
++  }
++
++  // Call |write| for each of the wide characters which |next| returns, up to a
++  // null character or the precision.
++  template <typename Next>
++  ErrorOr<int> convert_string(const FormatSection &section, Next make_next) {
++    const size_t limit = section.precision < 0
++                             ? cpp::numeric_limits<size_t>::max()
++                             : static_cast<size_t>(section.precision);
++    size_t length = 0;
++    for (auto next = make_next(); length < limit; ++length) {
++      ErrorOr<wchar_t> c = next();
++      if (!c)
++        return Error(c.error());
++      if (c.value() == L'\0')
++        break;
++    }
++    const size_t width = static_cast<size_t>(section.min_width);
++    const bool is_left = section.flags & FormatFlags::LEFT_JUSTIFIED;
++    const size_t padding = width > length ? width - length : 0;
++    if (!is_left)
++      out.write(L' ', padding);
++    auto next = make_next();
++    for (size_t i = 0; i < length; ++i)
++      out.write(next().value());
++    if (is_left)
++      out.write(L' ', padding);
++    return 0;
++  }
++
++  void convert_character(const FormatSection &section, wchar_t c) {
++    const bool is_left = section.flags & FormatFlags::LEFT_JUSTIFIED;
++    const size_t padding =
++        section.min_width > 1 ? static_cast<size_t>(section.min_width - 1) : 0;
++    if (!is_left)
++      out.write(L' ', padding);
++    out.write(c);
++    if (is_left)
++      out.write(L' ', padding);
++  }
++
++  template <typename T> void store_count() {
++    *args.next_var<T *>() = static_cast<T>(out.count);
++  }
++
++  void store_count(LengthModifier length_modifier) {
++    switch (length_modifier) {
++    case LengthModifier::hh:
++      return store_count<signed char>();
++    case LengthModifier::h:
++      return store_count<short>();
++    case LengthModifier::l:
++      return store_count<long>();
++    case LengthModifier::ll:
++    case LengthModifier::L:
++      return store_count<long long>();
++    case LengthModifier::j:
++      return store_count<intmax_t>();
++    case LengthModifier::z:
++      return store_count<size_t>();
++    case LengthModifier::t:
++      return store_count<ptrdiff_t>();
++    default:
++      return store_count<int>();
++    }
++  }
++
++  ErrorOr<int> convert(FormatSection &section) {
++    const bool is_wide = section.length_modifier == LengthModifier::l;
++    switch (section.conv_name) {
++    case '%':
++      out.write(L'%');
++      return 0;
++    case 'c': {
++      if (is_wide) {
++        convert_character(section,
++                          static_cast<wchar_t>(args.next_var<wint_t>()));
++        return 0;
++      }
++      const char byte = static_cast<char>(args.next_var<int>());
++      wchar_t c = L'\0';
++      internal::mbstate state;
++      ErrorOr<size_t> result = internal::mbrtowc(&c, &byte, 1, &state);
++      if (!result || result.value() > 1)
++        return Error(EILSEQ);
++      convert_character(section, c);
++      return 0;
++    }
++    case 's': {
++      if (is_wide) {
++        const wchar_t *string = args.next_var<const wchar_t *>();
++        if (string == nullptr)
++          string = L"(null)";
++        return convert_string(section, [=] {
++          return [string]() mutable -> ErrorOr<wchar_t> { return *string++; };
++        });
++      }
++      const char *string = args.next_var<const char *>();
++      if (string == nullptr)
++        string = "(null)";
++      return convert_string(section, [=] {
++        return [string]() mutable -> ErrorOr<wchar_t> {
++          // A byte at a time: nothing after the null character may be read.
++          wchar_t c = L'\0';
++          internal::mbstate state;
++          for (;;) {
++            const bool is_end = *string == '\0';
++            ErrorOr<size_t> result = internal::mbrtowc(&c, string, 1, &state);
++            if (!result)
++              return Error(result.error());
++            if (!is_end)
++              ++string;
++            if (result.value() <= 1)
++              return c;
++          }
++        };
++      });
++    }
++    case 'n':
++      store_count(section.length_modifier);
++      return 0;
++    case 'p':
++      section.conv_val_ptr = args.next_var<void *>();
++      return convert_number(section);
++    case 'd':
++    case 'i':
++    case 'o':
++    case 'u':
++    case 'x':
++    case 'X':
++    case 'b':
++    case 'B':
++      next_integer(section);
++      return convert_number(section);
++    case 'a':
++    case 'A':
++    case 'e':
++    case 'E':
++    case 'f':
++    case 'F':
++    case 'g':
++    case 'G':
++      if (section.length_modifier == LengthModifier::L)
++        next_value<long double>(section);
++      else
++        next_value<double>(section);
++      return convert_number(section);
++    default:
++      return Error(EINVAL);
++    }
++  }
++
++public:
++  WideFormatter(const wchar_t *format, internal::ArgList &args, WideBuffer &out)
++      : format(format), args(args), out(out) {}
++
++  ErrorOr<int> run() {
++    while (*format != L'\0') {
++      if (*format != L'%') {
++        out.write(*format++);
++        continue;
++      }
++      ++format;
++      ErrorOr<FormatSection> section = parse();
++      if (!section)
++        return Error(section.error());
++      ErrorOr<int> result = convert(section.value());
++      if (!result)
++        return result;
++    }
++    return 0;
++  }
++};
++
++} // anonymous namespace
+ 
+ LLVM_LIBC_FUNCTION(int, swprintf,
+-                   ([[maybe_unused]] wchar_t *__restrict buffer,
+-                    [[maybe_unused]] size_t bufsz,
+-                    [[maybe_unused]] const wchar_t *__restrict format, ...)) {
+-  libc_errno = ENOSYS;
+-  // Always returns -1 for now
+-  return -1;
++                   (wchar_t *__restrict buffer, size_t bufsz,
++                    const wchar_t *__restrict format, ...)) {
++  va_list vlist;
++  va_start(vlist, format);
++  internal::ArgList args(vlist); // This holder class allows for easier copying
++                                 // and pointer semantics, as well as handling
++                                 // destruction automatically.
++  va_end(vlist);
++
++  // One for the null character.
++  WideBuffer out{buffer, bufsz > 0 ? bufsz - 1 : 0};
++  ErrorOr<int> result = WideFormatter(format, args, out).run();
++  if (bufsz > 0)
++    buffer[out.count < out.size ? out.count : out.size] = L'\0';
++  if (!result) {
++    libc_errno = result.error();
++    return -1;
++  }
++  // Unlike snprintf, it is an error if not everything fits.
++  if (out.count >= bufsz ||
++      out.count > static_cast<size_t>(cpp::numeric_limits<int>::max())) {
++    libc_errno = EOVERFLOW;
++    return -1;
++  }
++  return static_cast<int>(out.count);
+ }
+ 
+ } // namespace LIBC_NAMESPACE_DECL
+--- a/libc/test/src/wchar/swprintf_test.cpp
++++ b/libc/test/src/wchar/swprintf_test.cpp
+@@ -20,9 +20,49 @@
+ 
+ using LlvmLibcSwprintfTest = LIBC_NAMESPACE::testing::ErrnoCheckingTest;
+ 
+-TEST_F(LlvmLibcSwprintfTest, StubReturnsMinusOne) {
++TEST_F(LlvmLibcSwprintfTest, Text) {
+   wchar_t buf[10];
+-  int result = LIBC_NAMESPACE::swprintf(buf, 10, L"test");
+-  ASSERT_EQ(result, -1);
+-  ASSERT_ERRNO_EQ(ENOSYS);
++  EXPECT_EQ(LIBC_NAMESPACE::swprintf(buf, 10, L"test 100%%"), 9);
++  EXPECT_STREQ(buf, L"test 100%");
++}
++
++TEST_F(LlvmLibcSwprintfTest, Numbers) {
++  wchar_t buf[64];
++  EXPECT_EQ(LIBC_NAMESPACE::swprintf(buf, 64, L"%5d|%-*u|%#06llx|%+.2f", -42, 4,
++                                     7u, 0xabULL, 1.5),
++            23);
++  EXPECT_STREQ(buf, L"  -42|7   |0x00ab|+1.50");
++}
++
++TEST_F(LlvmLibcSwprintfTest, Strings) {
++  wchar_t buf[64];
++  // Width and precision count wide characters.
++  EXPECT_EQ(LIBC_NAMESPACE::swprintf(buf, 64, L"%4.2s|%-3ls|%c%lc",
++                                     "\xc3\xa9\xe2\x82\xac.", L"a", 'b',
++                                     static_cast<wint_t>(L'\u20ac')),
++            11);
++  EXPECT_STREQ(buf, L"  \u00e9\u20ac|a  |b\u20ac");
++}
++
++TEST_F(LlvmLibcSwprintfTest, Count) {
++  wchar_t buf[10];
++  long count = 0;
++  EXPECT_EQ(LIBC_NAMESPACE::swprintf(buf, 10, L"abc%ln.", &count), 4);
++  EXPECT_EQ(count, 3L);
++}
++
++TEST_F(LlvmLibcSwprintfTest, DoesNotFit) {
++  wchar_t buf[4];
++  EXPECT_EQ(LIBC_NAMESPACE::swprintf(buf, 4, L"%d", 1234), -1);
++  ASSERT_ERRNO_EQ(EOVERFLOW);
++  EXPECT_STREQ(buf, L"123");
++  EXPECT_EQ(LIBC_NAMESPACE::swprintf(buf, 4, L"%d", 123), 3);
++}
++
++TEST_F(LlvmLibcSwprintfTest, Invalid) {
++  wchar_t buf[10];
++  EXPECT_EQ(LIBC_NAMESPACE::swprintf(buf, 10, L"%s", "\xff"), -1);
++  ASSERT_ERRNO_EQ(EILSEQ);
++  EXPECT_EQ(LIBC_NAMESPACE::swprintf(buf, 10, L"%"), -1);
++  ASSERT_ERRNO_EQ(EINVAL);
+ }
 --- a/compiler-rt/cmake/config-ix.cmake
 +++ b/compiler-rt/cmake/config-ix.cmake
 @@ -918,8 +918,8 @@

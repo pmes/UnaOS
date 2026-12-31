@@ -1,4 +1,12 @@
 set(TARGET_LIBC_ENTRYPOINTS
+    # arpa/inet.h entrypoints
+    libc.src.arpa.inet.htonl
+    libc.src.arpa.inet.htons
+    libc.src.arpa.inet.inet_addr
+    libc.src.arpa.inet.inet_aton
+    libc.src.arpa.inet.ntohl
+    libc.src.arpa.inet.ntohs
+
     # assert.h entrypoints
     libc.src.assert.__assert_fail
 
@@ -502,6 +510,9 @@ set(TARGET_LIBC_ENTRYPOINTS
     libc.src.sys.stat.mkdir
     libc.src.sys.stat.stat
 
+    # sys/time.h entrypoints
+    libc.src.sys.time.utimes
+
     # sys/utsname.h entrypoints
     libc.src.sys.utsname.uname
 
@@ -621,6 +632,7 @@ set(TARGET_LIBC_ENTRYPOINTS
     libc.src.wchar.mbsrtowcs
     libc.src.wchar.putwc
     libc.src.wchar.putwchar
+    libc.src.wchar.swprintf
     libc.src.wchar.ungetwc
     libc.src.wchar.wcpcpy
     libc.src.wchar.wcpncpy
