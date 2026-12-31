@@ -199,9 +199,9 @@ fn main() {
 }
 
 /// SR10964: the JSON line's last key where frames stand for lost pictures: how many; a run without any prints the line as ever.
-/// SR11083: `lead_in` the same for the frames before a clip's first good picture; they are no loss.
+/// SR11083: `lead_in_frames` the same for the frames before a clip's first good picture; they are no loss. (`lead_in` of play-check is pictures of the film.)
 fn lost_json(lost: u64, lead_in: u64) -> String {
-    [("lost", lost), ("lead_in", lead_in)].iter().filter(|f| f.1 > 0).map(|(k, n)| format!(",\"{k}\":{n}")).collect()
+    [("lost", lost), ("lead_in_frames", lead_in)].iter().filter(|f| f.1 > 0).map(|(k, n)| format!(",\"{k}\":{n}")).collect()
 }
 
 /// NLE5 (SR204): the `export` verb — plumbing only; the export is `stria::nle_export`'s. STRIAEXPORTWORDS (SR1419): `c` is THE
