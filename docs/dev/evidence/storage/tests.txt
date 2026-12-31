@@ -496,3 +496,32 @@ The late runs were late everywhere: the 8,000 ms read took 9,538, 8,060 and 8,46
 [desktop] built at=login ok bar_ms=61 battery=absent dock=painted pins=7 held_ms=1 batt_ms=47 gap_max_ms=47 heap_kb=28670 high_kb=28670 furniture_kb=347 high_delta_pct=0
 Kernel wall at 96b0dc131: 56 findings, as before this branch. aarch64: type check only, rc=0 at dbeee8bd8.
 NOT RUN in this round: NVMe (the twin rule there is type-checked only), `tests selfinstall` in the boot battery (READBACK, KEYCOPY and DRYSAME are typed), a start disk that comes late, the mark of a blank install without the started-from rule, metal.
+
+######## exec-storage-boot1, round 8 (after the review of f9cc07a0c). QEMU only. Each block names the commit its image was built from.
+== the old code (red)
+usbturn: 2 of 12 saves made. First user with the controller held: "Could not create the user". A first save that was cut: "The accounts file is damaged." A stick 25 s late: the internal twin is the root at 20 s, nothing said.
+== 42138b9ac: the late stick, an install, the first user
+stick 25 s late: waited for 24,414 ms, it is the root, unlocked, signed in; the internal image unchanged. Stick that never came: the internal system at 121,733 ms, root unlocked; no sign-in was seen in that run.
+install beside: PASS, files=10, 113,623 ms, 4096/4096 MiB read back.
+:: TICKETDRAW: control_ms=1500 busy=1 ms=100 ten_more_ms=0 after=ok -> PASS ::
+== 46a48f6be: the controller's turn; DISKSICK red
+:: USBTURN: control=1/12 closed=0 saves=12/12 closed=0 max_ms=192 kept_from_it=refused closed=0 ms=5985 after=made -> PASS ::
+:: USBTURNFAIR: saves=100 control=0 control_wait_ms=501 others=423364 wait_ms=7 -> PASS ::
+DISKSICK FAIL 2 of 2 (save too-long 35,017 ms; write_missed no-device), DISKSLOW FAIL once (other= held=1 answer=1 ms=0): the boot log's own save took the faults the test had laid out, and its turn.
+PREEMPTAUDIT, 4 cores: PASS nine times with ptp_yield=skip(order), that is nothing tested. From a4c7c50c3 on a skip is NOT RUN.
+== a4c7c50c3: the log held still while the test runs; SATA root alone; DISKSICK 3 of 3 PASS, DISKSLOW 3 of 3 PASS
+:: DISKSICK: disk=ahci read=ok(8018) flush=ok(12008) draw=busy(102) after=ok flush_missed=err write_missed=told window=disk fat=busy-then-waits buffer=kept slow_reset=ok(ms=7306 calls=3 resets=1) save=ok(ms=18017 draw_ms=81 beat_ms=20) over=ok(ms=60038) reset_save=ok(ms=17131 resets=1) -> PASS ::
+:: DISKSICK: ... draw=busy(104) ... save=ok(ms=18018 draw_ms=119 beat_ms=24) over=ok(ms=58038) reset_save=ok(ms=17046 resets=1) -> PASS ::
+:: DISKSICK: ... draw=busy(102) ... save=ok(ms=18020 draw_ms=98 beat_ms=20) over=ok(ms=58034) reset_save=ok(ms=17049 resets=1) -> PASS ::
+[disksick] an overwrite by the task that draws: said=refused file=old-whole    (5 of 5, red runs included)
+PREEMPTAUDIT, 8 cores, 2 GB, 9 runs a leg; no run says ptp-*:
+  idle          7 PASS  2 NOT RUN
+  host loaded   4 PASS  2 NOT RUN  3 FAIL loan-wait
+  saves         3 PASS  2 NOT RUN  2 FAIL loan-wait  2 FAIL unafs-leg
+  both          1 PASS             1 FAIL loan-wait  7 FAIL unafs-leg
+  From a5ca0c5a1 on, holder-preemptible and a busy volume are NOT RUN reason=another-has-it: the lane is not green. refused-masked-timeout stays FAIL.
+:: SAVESTREAM: saves=4038 refused=0, 3355/187, 3171/0; with host load 1156/3, 1077/0, 1204/97 ::    why refused: open
+== 570955eec: the lock that is saved later
+refused at the form 25,061 ms (49 tries); login ok, desktop, nothing said; a second round refused 25,084 ms; `[keyboot] lock saved user=nolock tries=1`; log out, sign in: the words screen; restart: root=keyed, the unlock form is up.
+:: TICKETDRAW: control_ms=1500 busy=1 ms=100 ten_more_ms=0 after=ok -> PASS ::
+:: USBTURN: control=0/12 closed=1 saves=12/12 closed=0 max_ms=131 kept_from_it=refused closed=0 ms=6000 after=made -> PASS ::
