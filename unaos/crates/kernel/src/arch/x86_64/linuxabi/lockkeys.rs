@@ -5,12 +5,13 @@
 //! has the bare console for a shell: its key route is the window's, `main.rs` `handle_key`.) (1) `ab` and Enter reach it, 3 bytes, though its run
 //! is held up for three seconds while they are typed (SR10929). (2) The screen locks, the password is typed once: the screen opens
 //! at the first try and the program was given 0 bytes. (3) Ctrl-D ends the program: it says 3. (4) Again a program, then Log Out: name and password typed
-//! at the sign-in screen sign in, and no program was given a byte. (5) Ctrl-C ends a program. (6) Closing the shell window
+//! at the sign-in screen sign in, and no program was given a byte. (5) Ctrl-C ends a program; pressed again and again while it ends
+//! (`again=`, SR10930) it does not end the shell task, and the next program starts. (6) Closing the shell window
 //! ends one, and `pages_out=` is how many more pages Linux programs hold than before it started. `raw_took=` is step 2 on the old road, for
 //! comparison; it is shown and not judged. `full_took=` (SR10928): while the program runs, another window has the keyboard and its ring is
 //! full; what is typed then is dropped, and the program gets none of it. The account is the lane's own test account; with any other person signed in the test does not run.
 //!
-//! `:: LOCKKEYS: typed=3 full_took=0 locked_took=0 first_try=1 read=3 signin_took=0 signed_in=1 ctrl_c=1 closed=1 pages_out=0 raw_took= -> PASS|FAIL ::`
+//! `:: LOCKKEYS: typed=3 full_took=0 locked_took=0 first_try=1 read=3 signin_took=0 signed_in=1 ctrl_c=1 again=1 closed=1 pages_out=0 raw_took= -> PASS|FAIL ::`
 
 use super::{keys, vm::POOL_PAGES_USED as PAGES};
 use crate::arch::{ms, sched::sleep_ms};
@@ -69,6 +70,25 @@ fn through_lock() -> (bool, u64) {
     typed(b"\n");
     let open = wait(20_000, || !lock::active());
     (open && lock::wrong_count() == wrong, took() - t)
+}
+
+/// Ctrl-C and Command+. three times without a pause, then a program again: does it start, and does the shell task still live?
+fn pressed_twice() -> bool {
+    sleep_ms(500);
+    if !start() {
+        return false;
+    }
+    let shell = crate::shelltask::job_tid();
+    let mut con = crate::console::Console::new();
+    con.mark_in_window();
+    typed(b"\x03");
+    let took = (0..3).all(|_| crate::shelltask::interrupt(&mut con));
+    let ended = wait(5000, || !keys::open());
+    let lived = !crate::shelltask::aborting() && crate::shelltask::job_tid() == shell;
+    sleep_ms(500);
+    let next = start();
+    typed(b"\x03");
+    took && ended && lived && next && wait(5000, || !keys::open())
 }
 
 /// Close the shell's window under a program: did it end, and how many pages are held that were not before?
@@ -149,11 +169,12 @@ pub fn selftest() {
     ok &= start();
     typed(b"\x03");
     let ctrl_c = wait(5000, || !keys::open());
+    let again = pressed_twice();
     sleep_ms(2000);
     let (out, closed) = close_leg();
-    let pass = ok && closed && out == 0 && n == 3 && full == 0 && first && locked == 0 && eof == 3 && signed && signin == 0 && ctrl_c;
+    let pass = ok && closed && out == 0 && n == 3 && full == 0 && first && locked == 0 && eof == 3 && signed && signin == 0 && ctrl_c && again;
     serial_println!(
-        ":: LOCKKEYS: typed={} full_took={} locked_took={} first_try={} read={} signin_took={} signed_in={} ctrl_c={} closed={} pages_out={} raw_took={} -> {} ::",
-        n, full, locked, first as u8, eof, signin, signed as u8, ctrl_c as u8, closed as u8, out, raw, if pass { "PASS" } else { "FAIL" }
+        ":: LOCKKEYS: typed={} full_took={} locked_took={} first_try={} read={} signin_took={} signed_in={} ctrl_c={} again={} closed={} pages_out={} raw_took={} -> {} ::",
+        n, full, locked, first as u8, eof, signin, signed as u8, ctrl_c as u8, again as u8, closed as u8, out, raw, if pass { "PASS" } else { "FAIL" }
     );
 }

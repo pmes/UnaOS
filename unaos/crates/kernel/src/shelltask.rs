@@ -508,6 +508,10 @@ mod imp {
         ABORT_GEN.store(LIVE.load(Acquire).wrapping_sub(1), Release);
         ABORT_T0.store(crate::arch::ms(), Release);
         ABORT_TID.store(tid.max(1), SeqCst);
+        if linux_stop() {
+            ABORT_TID.store(0, Release); // a Linux program began this moment: it ends itself, and the shell task lives (SR10930)
+            return true;
+        }
         k.request();
         PENDING.store(true, Release);
         true
