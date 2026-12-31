@@ -3,15 +3,16 @@
 //! UnaOS has no dynamic linker of its own: programs are linked statically and the kernel starts
 //! them. This crate is for a program that takes in more code while it runs, as `rustc` does with
 //! procedural macros. An object it loads brings all it needs, its own copy of `std` included. The one
-//! symbol it finds here is `__tls_get_addr`, which on every ELF system belongs to the loader.
+//! symbol it finds here is `__tls_get_addr`, which on every ELF system belongs to the loader. On
+//! aarch64 it has no use for that and calls a function that its relocations ask for.
 //!
 //! What is loaded stays until the program ends.
 
 #![no_std]
 #![deny(unsafe_op_in_unsafe_fn)]
 
-#[cfg(not(all(target_os = "unaos", target_arch = "x86_64")))]
-compile_error!("unaos-dl: only UnaOS on x86-64 has its calls and thread-local data so far");
+#[cfg(not(target_os = "unaos"))]
+compile_error!("unaos-dl is for UnaOS");
 
 extern crate alloc;
 
@@ -73,6 +74,12 @@ impl From<dynobj_core::Error> for Error {
         Error::Object(e)
     }
 }
+
+/// The processor whose code can run here, and the other one's number in an ELF header.
+#[cfg(target_arch = "x86_64")]
+const MACHINE: (Machine, u16) = (Machine::X86_64, 183);
+#[cfg(target_arch = "aarch64")]
+const MACHINE: (Machine, u16) = (Machine::Aarch64, 62);
 
 /// A call's answer, or what was asked for and why not.
 fn cvt(what: &'static str, answer: i64) -> Result<u64, Error> {
@@ -158,8 +165,8 @@ unsafe fn load(path: String, file: &File) -> Result<Object, Error> {
     let mut start = [0; FileHeader::LEN];
     file.read(&mut start, 0)?;
     let header = FileHeader::parse(&start)?;
-    if header.machine != Machine::X86_64 {
-        return Err(dynobj_core::Error::WrongMachine(183).into());
+    if header.machine != MACHINE.0 {
+        return Err(dynobj_core::Error::WrongMachine(MACHINE.1).into());
     }
     if header.fixed {
         return Err(dynobj_core::Error::WrongKind(2).into());
@@ -181,7 +188,11 @@ unsafe fn load(path: String, file: &File) -> Result<Object, Error> {
         return Err(Error::Needs(name.to_string()));
     }
     let bias = place.bias();
-    let mut ours = Ours { module: plan.tls.map(|tls| Box::new(Module::new(&tls, bias))) };
+    let mut ours = Ours {
+        module: plan.tls.map(|tls| Box::new(Module::new(&tls, bias))),
+        #[cfg(target_arch = "aarch64")]
+        indexes: Vec::new(),
+    };
     dynamic.relocate(&mut place, bias, &mut ours).map_err(|e| match e {
         dynobj_core::Error::Undefined(i) => match dynamic.name(&place, i) {
             Ok(name) => Error::Undefined(name.to_string()),
@@ -194,8 +205,12 @@ unsafe fn load(path: String, file: &File) -> Result<Object, Error> {
     }
     let initialisers = dynamic.initialisers(&place, bias).collect::<Result<Vec<_>, _>>()?;
     // From here on nothing fails, and code that may keep addresses of the object is about to run.
-    // The address of its module is in the object already.
+    // The addresses of its module and indexes are in the object already.
     ours.module.map(Box::leak);
+    #[cfg(target_arch = "aarch64")]
+    for index in ours.indexes {
+        Box::leak(index);
+    }
     place.keep();
     for f in initialisers {
         let f = ptr::with_exposed_provenance::<()>(f as usize);
@@ -209,6 +224,9 @@ unsafe fn load(path: String, file: &File) -> Result<Object, Error> {
 /// What an object gets from this program.
 struct Ours {
     module: Option<Box<Module>>,
+    /// One for each TLS descriptor.
+    #[cfg(target_arch = "aarch64")]
+    indexes: Vec<Box<tls::Index>>,
 }
 
 impl Outside for Ours {
@@ -219,6 +237,15 @@ impl Outside for Ours {
 
     fn tls_module(&mut self) -> Option<u64> {
         self.module.as_deref().map(|m| ptr::from_ref(m).expose_provenance() as u64)
+    }
+
+    #[cfg(target_arch = "aarch64")]
+    fn tls_descriptor(&mut self, offset: u64) -> Option<[u64; 2]> {
+        let index = Box::new(tls::Index::new(self.module.as_deref()?, offset));
+        let address = ptr::from_ref(&*index).expose_provenance() as u64;
+        self.indexes.push(index);
+        let f = tls::descriptor as unsafe extern "C" fn();
+        Some([f as usize as u64, address])
     }
 }
 
