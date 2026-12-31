@@ -1,0 +1,57 @@
+STICK-BUSY: the `txn restarted on Busy` lines of the boots that run from the USB stick
+2026-12-31. For the storage builder. Read from kept captures, no new run. All in QEMU without KVM, the owner's
+image line, the test list OFF (UNAOS_BOOTLIST=0), so no test wrote or read anything in any of them.
+
+CAPTURES (dir /home/pmes/src/github.com/pmes/exec/scratch/join/r44/)
+  file                          kernel      saving paused   UNAFSTXN lines   restarts   mount reloaded
+  serial-road-beside-1-1.txt    505825219   yes, 06:44:35   45 (1 EXHAUSTED)    57         1 after the pause, same second
+  serial-road-m1-beside-1.txt   2499fd2ef   yes, 08:22:29   75 (1 EXHAUSTED)    91         1 before the pause
+  serial-road-trial-1-1.txt     d7a650570   no              59 (0 EXHAUSTED)    70         0
+  serial-road-trial-2-1.txt     cd11bff64   no              71 (0 EXHAUSTED)    78         2
+  Boots of the same images from the SATA disk alone: 0 or 1 line.
+So the count does not separate the paused boots from the others: 45 paused, 59 and 71 not. What the two paused
+boots share is ONE transaction that used up its 8 restarts.
+
+THE TWO PAUSES: in both, the next line says the write that failed was the BOOT LOG's flush
+  beside-1-1:
+    [06:44:35Z] UNAFS: [UNAFS] :: txn unwind reload failed — allocator poisoned closed until remount
+    [06:44:35Z] [unafs] writes paused: the disk was busy when a failed write was undone; ...
+    [06:44:35Z] :: UNAFSTXN: ... restarts=8 verdict=EXHAUSTED boot_txns_restarted=7 boot_restarts=14 ...
+    [06:44:35Z] [boot] log flush failed path=/var/log/boot-1.log err=Backend("busy") (the log stays in RAM)
+    [06:44:35Z] [unafs] mount reloaded n=1, three lines later. Saving worked again by 06:44:47: the first user's account was written.
+  m1-beside-1:
+    [08:22:23Z] :: UNAFSTXN: ... restarts=2 verdict=recovered boot_txns_restarted=74 boot_restarts=83 ...
+    [08:22:23Z] [unafs] mount reloaded n=2 ...
+    [08:22:29Z] UNAFS: [UNAFS] :: root slot write in doubt and not settled — changes refused until remount
+    [08:22:29Z] [unafs] writes paused: ...
+    [08:22:29Z] :: UNAFSTXN: ... restarts=8 verdict=EXHAUSTED boot_txns_restarted=75 boot_restarts=91 ...
+    [08:22:29Z] [boot] log flush failed path=/var/log/boot-1.log err=Backend("busy") (the log stays in RAM)
+    [08:22:39Z] [notice] route title=Saving is paused kind=error -> dialog
+    No line says that saving came back, up to the end of the capture at 08:23:53.
+  The two first lines differ (unwind reload failed; root slot write in doubt): two ways into the pause.
+
+RESTART LINES BY STEP OF THE ROAD (UNAFSTXN lines, not restarts)
+                                       beside-1  m1-beside-1  trial-1-1  trial-2-1
+  start to the first-user form              6        10            7         14
+  form open to the account made            14        26           11         20
+  words, sign-in, to the desktop            4         6            7          8
+  desktop to the typed dry run             21      31           27         27
+  dry run to the typed write                0         2            2          0
+  from the typed write on                   0         0            5          2
+
+WHAT ELSE USED THE STICK
+  Named by a line:
+  - the boot log's flush, every 4096 passes of the flightrec worker, first file written ~8 s after the start;
+    it is the write that failed in both pauses.
+  - one refused claim of the USB controller in each boot, 1 to 2 s after the log's worker starts:
+    `[xhci] loan masked claim -> Busy who=block why=holder-preemptible waited_us=79..221`.
+  - reads: the CJK font file from the stick (65536-byte pieces; 1 to 4 `[unafslock] read` lines), five programs
+    (`[unafs] exec read`), ten wallpaper probes.
+  - the first-user form: at 06:44:33 it had just opened, 2 s before the first pause; nothing was typed yet
+    (the account is written at 06:44:47), so the form's own write was not in it.
+  - `install ssd --dry-run` in m1: reads 12 boot files, 113870934 bytes, 08:22:18 to 08:22:20. It had ended 9 s
+    before the pause; between 08:22:20 and 08:22:29 no line names another user of the stick.
+  Not in it: the test list (off), the install's copy (typed at 08:22:38, after the pause).
+  NOT KNOWN from these captures: who held the bus or the volume at each restart. The UNAFSTXN line does not name
+  the holder or the write that restarted, so for all but the last transaction of the two pauses the writer is not
+  known. A `who=` and a `path=` on that line would answer it in one boot.
