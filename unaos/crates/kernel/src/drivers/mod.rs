@@ -87,3 +87,5 @@ pub mod masklock; // AHCIREGLOCK (LEDGER SR10337): the lock whose holder cannot 
 pub mod diskcmd; // DISKSLOW (LEDGER SR10840): how long an SSD command may take, who holds the disk, what a miss costs.
 #[cfg(all(target_arch = "x86_64", feature = "witness", any(feature = "ahci", feature = "nvme")))]
 pub mod diskslow; // `tests diskslow` (SR10840)
+#[cfg(target_arch = "x86_64")]
+pub mod parktab; // who waits for a busy disk (SR10957)

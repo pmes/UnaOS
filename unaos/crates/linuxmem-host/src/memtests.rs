@@ -35,14 +35,17 @@ fn alone(name: &str, f: fn()) {
 macro_rules! tests { ($($(#[$m:meta])* $n:ident $b:block)*) => { $($(#[$m])* #[test] fn $n() { fn body() $b alone(stringify!($n), body) })* } }
 
 /// The pool: `mib` MiB at a fixed place, taken page by page as they are touched.
-fn boot(mib: u64) {
+fn boot(mib: u64) { boot_in(mib, 0, 0) }
+/// The same with the lowest `short` ranges `each` MiB long, a 2 MiB hole after each.
+fn boot_in(mib: u64, short: u64, each: u64) {
     unsafe extern "C" { fn mmap(a: *mut u8, l: usize, p: i32, f: i32, fd: i32, o: i64) -> *mut u8; }
     // SAFETY: a fresh anonymous mapping at an address nothing of this process uses (MAP_FIXED_NOREPLACE).
     let a = unsafe { mmap(0x10_0000_0000 as *mut u8, (mib * MB) as usize, 3, 0x22 | 0x4000 | 0x100000, -1, 0) } as u64;
     assert_eq!(a, 0x10_0000_0000);
     let k = Box::leak(vec![0u64; 1024].into_boxed_slice());
     arch::memory::KPML4.set((k.as_ptr() as u64 + 4095) & !4095).unwrap();
-    arch::memory::POOL.set((a, a + mib * MB)).unwrap();
+    let at = |k: u64| a + k * (each + 2) * MB;
+    arch::memory::POOL.set((0..short).map(|k| (at(k), at(k) + each * MB)).chain([(at(short), a + mib * MB)]).collect()).unwrap();
     frames::init();
     assert!(fd::out_room());
 }
@@ -558,6 +561,26 @@ tests! {
         assert!(!r && asked(&big));
         let said = said();
         assert!(said.contains("big was stopped: the memory for programs is full. It held "), "{said:?}");
+    }
+
+    /// The table of who waits for the disk has a slot for each task that asks, also when the heap has nothing for a while (SR10957).
+    f18_every_sleeper_has_a_slot {
+        use drivers::parktab::{self, BLOCK};
+        let take = |t: u64| { let s = parktab::take(t); if let Some(s) = s { s.keep.store(true, SeqCst) } s.is_some() };
+        assert!((1..=1000).all(take), "a task without a slot");
+        assert!((1..=1000).all(|t| parktab::of(t).is_some_and(|s| s.keep.load(SeqCst))));
+        (1..=1000).for_each(|t| assert_eq!(parktab::dead(t), 1));
+        let n = parktab::size();
+        for round in 0..100u64 { (1..=900).for_each(|t| { let t = 2000 + round * 1000 + t; let s = parktab::take(t).unwrap(); assert!(!s.keep.load(SeqCst)); s.give(t) }) }
+        assert_eq!(parktab::size(), n, "it grew with nobody waiting");
+        // The heap refuses: those that are left are given out, and the next asks again.
+        (1..=n as u64 - 40).for_each(|t| assert!(take(t)));
+        DRY.store(true, Relaxed);
+        let more = (10_000..10_100).take_while(|t| take(*t)).count();
+        DRY.store(false, Relaxed);
+        assert_eq!(more, 40);
+        assert!(take(20_000), "the heap has room again");
+        assert!(parktab::size() == n + BLOCK);
     }
 
     /// What the reader tried and could not break: every page is charged once and given back, over random calls.
