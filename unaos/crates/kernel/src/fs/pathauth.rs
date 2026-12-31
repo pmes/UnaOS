@@ -1588,7 +1588,7 @@ impl Drop for FixtureMark {
 }
 
 /// `tests glassauth` runs the glass's roads as real people: lift this task's fixture mark for its length.
-#[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+#[cfg(feature = "witness")]
 pub fn glasswit_lift() -> Option<usize> {
     let t = fixture_id()?;
     let i = FIXTURE_TIDS.iter().position(|s| s.load(core::sync::atomic::Ordering::Acquire) == t)?;

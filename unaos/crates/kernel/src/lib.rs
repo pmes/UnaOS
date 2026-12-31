@@ -267,6 +267,8 @@ pub mod net_fetch;
 pub mod net_tick;
 // PREFS (rmbp-ledger B300): the kernel side of Principia's ONE preference store (prefs_core shared core); both arches. Tail statement, so no existing line moves.
 pub mod prefs;
+#[cfg(all(target_arch = "x86_64", feature = "witness", feature = "wc", feature = "login"))]
+pub mod seatwit;
 // LUMENAPP (rmbp-ledger B323): `tests lumen`, the ring-3-free fixture for the one-program Lumen (APPS/LUMEN.ELF). Tail statement, so no existing line moves.
 #[cfg(feature = "lumen")]
 pub mod lumen;

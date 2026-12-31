@@ -70,8 +70,6 @@ mod echowit; // SR10929: `tests linuxecho`
 #[cfg(feature = "witness")]
 mod roomwit;
 #[cfg(feature = "witness")]
-mod sleepwake; // SR10885: `tests sleepwake`
-#[cfg(feature = "witness")]
 mod namewit; // SR10795: `tests linuxnames`
 #[cfg(all(feature = "witness", feature = "unafs"))]
 mod movecut; // `tests movecut`
@@ -309,21 +307,11 @@ pub fn register_selfbuild(f: fn(&'static str, fn())) {
     f("linuxmem", linuxmem::selftest);
     f("writeyield", writeyield::selftest);
     #[cfg(feature = "witness")]
-    f("sleepwake", sleepwake::selftest);
-    #[cfg(feature = "witness")]
     f("linuxnames", namewit::selftest);
-    #[cfg(all(feature = "witness", feature = "wc"))]
-    f("ticketwait", namewit::ticketwait);
-    #[cfg(all(feature = "witness", feature = "wc"))]
-    f("ticketrace", namewit::ticketrace);
     #[cfg(all(feature = "witness", feature = "unafs"))]
     f("movecut", movecut::selftest);
     #[cfg(all(feature = "witness", feature = "wc", feature = "login"))]
     f("lockkeys", lockkeys::selftest);
-    #[cfg(feature = "wc")]
-    f("compnodraw", lockkeys::nodraw_selftest);
-    #[cfg(feature = "unafs")]
-    f("logoutdisk", lockkeys::logoutdisk_selftest);
     #[cfg(all(feature = "witness", feature = "wc", feature = "login"))]
     f("linuxecho", echowit::selftest);
     f("linuxexec", selfbuild7::exec_selftest);

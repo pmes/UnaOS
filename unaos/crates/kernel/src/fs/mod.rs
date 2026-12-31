@@ -260,3 +260,5 @@ pub mod diskflush; // DISKFLUSH (SR10842)
 pub mod copywatch; // COPYWATCH
 #[cfg(all(target_arch = "x86_64", feature = "unafs"))]
 pub mod readback; // READBACK (SR11116): what was written, read back and compared
+#[cfg(all(target_arch = "x86_64", feature = "witness", feature = "wc", feature = "unafs"))]
+pub mod ticketwit;

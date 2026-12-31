@@ -228,27 +228,14 @@ pub(super) fn flow() {
 
 // ── a folder's view across a Log Out ──
 
-const ME: &[u8] = b"una";
-const PW: &[u8] = b"correct-horse"; // the lane's own account
-
-fn me() -> bool {
-    let mut nb = [0u8; crate::fs::users::NAME_MAX];
-    matches!(crate::fs::users::whoami(&mut nb), Some(n) if &nb[..n] == ME)
-}
-
-fn typed(s: &[u8]) {
-    for &b in s {
-        crate::pal::push_event(crate::pal::Event::Key(b));
-    }
-}
-
 /// `tests viewkept` (LEDGER SR11074): a folder's view changed just before a Log Out, the disk held for longer than the Log Out waits: it stays kept
 /// for that person, nobody at the sign-in screen gets it written, and after their next sign-in the folder has it.
 /// `:: VIEWKEPT: left=<0|1> away=<0|1> signed_in=<0|1> back=<0|1> after_ms=<n> -> PASS|FAIL|NOT RUN|SKIP ::`
 #[cfg(feature = "login")]
 pub(super) fn view_kept() {
     use crate::fs::users;
-    use crate::video::login;
+    use crate::seatwit::{me, typed, ME, PW};
+    use crate::video::crystal::login;
     use crate::video::quarry::live::folderview::viewkept;
     if !me() || !users::verify(ME, PW) || crate::video::lock::active() || login::is_open() {
         serial_println!(":: VIEWKEPT: -> SKIP reason=not-the-test-account ::");
