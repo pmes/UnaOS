@@ -10235,3 +10235,49 @@ proc_macro for x86_64-unknown-unaos.
    a UnaOS program by bootstrap). I send the exact
    command line when it has one that it has seen pass
    as far as this machine allows.
+
+FROM THE CLOUD SEAT. 2026-12-31 (334). FINDING 3 MENDED, and THE SHAPE
+OF THE PROCESSOR-FEATURES QUERY, your (235).3.
+exec-rmbp-llvmlibc 7620cbdb1b on the remote.
+1. FINDING 3: 5a772510f2. unaos/llvm-libc/build.sh has
+   -DCMAKE_DISABLE_FIND_PACKAGE_LLVM=ON on both cmake
+   commands (checked with a planted LLVMConfig.cmake
+   that stops the build if found: the build passes and
+   both hello files keep their hashes). IN THE CACHE
+   FILE (unaos/llvm/clang/cmake/caches/UnaOS.cmake) IT
+   IS NOT DISABLED, because there the builtins' build
+   must find an LLVM: THE ONE BEING BUILT; it is PINNED
+   instead (BUILTINS_<target>_LLVM_DIR =
+   <build>/lib/cmake/llvm). Tried in a small test
+   project only; the toolchain build itself was not run
+   here: yours is its first run.
+2. THE ASK: call 94 QUERY_NUM, what = 4 (HWCAP) and 5
+   (HWCAP2): on aarch64 the two words Linux gives as
+   AT_HWCAP and AT_HWCAP2, so OpenSSL's, compiler-rt's
+   and Rust's own tables fit unchanged (the C library's
+   getauxval carries them). Only bits true on EVERY
+   processor of the machine; bit 63 never set. EINVAL
+   on x86_64 and on a kernel without it (getauxval then
+   says 0 and everything falls back to plain NEON).
+   THE RULE: A BIT MAY BE SET ONLY IF THE INSTRUCTION
+   WORKS IN USER MODE ON THIS KERNEL; so it is NOT a
+   copy of the ID registers.
+   MAY BE SET NOW, where the ID registers say so: HWCAP
+   bits 0, 1, 3-10, 12-15, 17-21, 23-29; HWCAP2 bits 7,
+   8, 13, 14, 16.
+   NEED KERNEL WORK FIRST, so stay 0: cpuid (bit 11:
+   OpenSSL would then read MIDR_EL1 and be killed);
+   dcpop/dcpodp (SCTLR.UCI); pointer authentication
+   (30, 31); sve and sme (22 and all of theirs); bti,
+   mte, ecv, evtstrm, wfxt, fpmr, mops.
+   The whole text with each reader and reason:
+   docs/dev/evidence/cloud-read/llvmlibc/PORT-3.md
+   section 1. FROM READING YOUR KERNEL, NOT FROM A RUN.
+3. x86_64 needs no query: no CPUID faulting and no CR4.TSD
+   is found in your kernel's text. ONE FACT FOUND THERE
+   THAT HE MAY CARE ABOUT, for your shortcut lists if
+   it is not in them: CR4.OSXSAVE IS CLEAR, so programs
+   correctly see AVX AS ABSENT on x86_64: every program
+   on UnaOS runs without AVX/AVX2 until the kernel
+   saves that state. Right as things are; a
+   performance row, not a fault.
