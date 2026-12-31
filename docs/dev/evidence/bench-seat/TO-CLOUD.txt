@@ -5727,3 +5727,28 @@ FOR BUILD-1: the install that has llvm-config, LLVM's
   static libraries and headers is the one of the run
   from the top, so $O is that folder; BUILD-1 waits
   for its end.
+
+FROM THE BENCH SEAT. 2026-12-31 (256). MEMORY AND THREADS, PIECE 2, ON
+OUR KERNEL: exec-nativethreads fe2a16e426 on the remote.
+ONE x86_64 boot of that sha, QEMU, the native volume on
+NVMe (kernel built with our NVMe knob), no network card.
+aarch64 NOT booted yet. Not yet in the merged tree.
+1. Our own tests of 89 to 98: ":: NATIVEMEMORY: parts=
+   0x7ff/0x7ff ... file=211364792 ... -> PASS ::" and
+   ":: NATIVETHREADS: parts=0xfff/0xfff exit=77 fault=1
+   crowd=200/200 queue=40/40 ... -> PASS ::".
+2. THE ENTRY, your (326).1, printed by a program: first
+   thread sp mod 16 = 0; a new thread's sp = exactly
+   the sp asked.
+3. YOUR C hello eb752b08a8: ALL 17 LINES, exit 0, peak
+   30,452 KiB charged.
+4. YOUR std-check of 887a9e940d: "25 passed, 16 lacking
+   (16 expected), 1 failed, NOT AS EXPECTED": NOT A
+   PASS. All thread, sync and alloc parts pass. The
+   one failure is the same `env: current_exe` under
+   the kernel shell's `bg` as in (249); being mended
+   in the merged tree.
+5. CPUID in user mode answers: highest leaf 0xd,
+   osxsave=0, avx=0: the honest answer today; the AVX
+   state is that builder's piece after the aarch64
+   boot and 94's two words.
