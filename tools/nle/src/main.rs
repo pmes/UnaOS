@@ -558,8 +558,8 @@ fn frame_verb(args: &[String]) {
         let tc = tl.fps().map_or_else(|| t.to_string(), |f| edl::timecode(t, f));
         stria::nle_face::frame_path(Some(std::path::Path::new(path)), &tc)
     });
-    match stria::nle_face::save_frame(&tl, &sources, t, &out) {
-        Ok((w, h)) => println!("nle: frame {t} {w}x{h} -> {}", out.display()),
+    match stria::nle_face::save_frame_told(&tl, &sources, t, &out) {
+        Ok(((w, h), told)) => println!("nle: frame {t} {w}x{h} -> {}{told}", out.display()),
         Err(e) => die(format!("frame: {e}")),
     }
 }

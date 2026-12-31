@@ -648,11 +648,20 @@ pub fn frame_path(doc: Option<&std::path::Path>, tc: &str) -> std::path::PathBuf
 /// STRIAEXPORTFRAME (SR830): the frame tick `t` shows ([`preview_as`] with the proxy off, SR10142: an attached proxy never reaches the file) as one PNG ([`gneiss_pal::dsp::image::encode_rgba`]) at
 /// `path`; its size. Nothing is written when the render or the encoder refuses.
 pub fn save_frame(tl: &Timeline, sources: &Sources, t: i64, path: &std::path::Path) -> Result<(u32, u32), FrameError> {
+    save_frame_told(tl, sources, t, path).map(|(size, _)| size)
+}
+
+/// What a saved frame's line ends with where the film's own picture at its time is lost, and the one before it (or black) was saved (SR10962).
+pub const FRAME_LOST: &str = " (stands for a lost picture)";
+
+/// [`save_frame`], and what its line must end with: [`FRAME_LOST`] or nothing.
+pub fn save_frame_told(tl: &Timeline, sources: &Sources, t: i64, path: &std::path::Path) -> Result<((u32, u32), &'static str), FrameError> {
     frame_format(path)?;
-    let still = preview_as(tl, sources, t, false).map_err(FrameError::Render)?.ok_or(FrameError::NoFrame(t))?; // STRIAPROXYSAVEFRAME (SR10142): a saved frame reads the original (file tail)
+    let (still, lost) = preview_told(tl, sources, t, false).map_err(FrameError::Render)?;
+    let still = still.ok_or(FrameError::NoFrame(t))?; // STRIAPROXYSAVEFRAME (SR10142): a saved frame reads the original (file tail)
     let png = gneiss_pal::dsp::image::encode_rgba(still.width, still.height, &still.rgba).map_err(FrameError::Png)?;
     std::fs::write(path, &png).map_err(|e| FrameError::Io(path.to_path_buf(), e))?;
-    Ok((still.width, still.height))
+    Ok(((still.width, still.height), if lost { FRAME_LOST } else { "" }))
 }
 
 impl Face {
@@ -676,10 +685,10 @@ impl Face {
             self.frame_saved = None;
             return Some(true);
         };
-        match save_frame(&self.state.timeline, &self.sources, ph, &path) {
-            Ok(_) => {
+        match save_frame_told(&self.state.timeline, &self.sources, ph, &path) {
+            Ok((_, told)) => {
                 let name = path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned());
-                self.track_gain_note(Some(format!("frame: {name}"))); // STRIAFACENOTEUSERS (SR9938): the success line is the face note (file tail)
+                self.track_gain_note(Some(format!("frame: {name}{told}"))); // STRIAFACENOTEUSERS (SR9938): the success line is the face note (file tail)
                 self.frame_saved = Some(path);
             }
             Err(e) => {

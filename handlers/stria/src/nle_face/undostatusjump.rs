@@ -329,20 +329,30 @@ impl Face {
 /// STRIAPROXYSAVEFRAME (SR10142): the frame tick `t` shows over the timeline's video projection (the playing view, its one
 /// copy), an attached proxy decoding when `proxy` (the preview) and never otherwise (a saved frame).
 pub fn preview_as(tl: &Timeline, sources: &Sources, t: i64, proxy: bool) -> Result<Option<Still>, RenderError> {
+    preview_told(tl, sources, t, proxy).map(|(still, _)| still)
+}
+
+/// [`preview_as`], and whether the frame stands for a lost picture of the film (SR10962).
+pub(super) fn preview_told(tl: &Timeline, sources: &Sources, t: i64, proxy: bool) -> Result<(Option<Still>, bool), RenderError> {
     let video = video_of(&tl.playing()); // STRIAPERFMORE (SR974): the one video projection the still depends on (file tail); STRIACLIPOFFMORE (SR9219): the preview's one copy is the playing view (timeline_core `Timeline::playing`)
-    frame_in(&video, sources, t, proxy) // STRIACLIPONKERNEL (SR9264): the one render-a-tick body
+    frame_told(&video, sources, t, proxy) // STRIACLIPONKERNEL (SR9264): the one render-a-tick body
 }
 
 /// STRIAPROXYSAVEFRAME (SR10142): the render-a-tick body (moved from `preview_in`): `video` holds only video tracks; `None`
 /// when it has no track or nothing sizes a frame there. `proxy` is the sink's answer to `RenderSink::proxy`.
 pub(super) fn frame_in(video: &Timeline, sources: &Sources, t: i64, proxy: bool) -> Result<Option<Still>, RenderError> {
+    frame_told(video, sources, t, proxy).map(|(still, _)| still)
+}
+
+/// [`frame_in`], and whether the frame stands for a lost picture of the film (SR10962).
+fn frame_told(video: &Timeline, sources: &Sources, t: i64, proxy: bool) -> Result<(Option<Still>, bool), RenderError> {
     if video.tracks.is_empty() {
-        return Ok(None);
+        return Ok((None, false));
     }
     let mut sink = OneFrame(None, proxy);
     match render(video, t..t + 1, sources, &mut sink) {
-        Ok(_) => Ok(sink.0),
-        Err(RenderError::NoSize) => Ok(None),
+        Ok(r) => Ok((sink.0, r.lost_pictures > 0)),
+        Err(RenderError::NoSize) => Ok((None, false)),
         Err(e) => Err(e),
     }
 }

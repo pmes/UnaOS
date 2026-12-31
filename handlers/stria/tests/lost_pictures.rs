@@ -224,3 +224,24 @@ fn a_film_torn_all_through_ends() {
     assert!(matches!(r, Err(RenderError::Decode(_))), "{r:?}");
     assert!((500..=600).contains(&got.0.len()), "{} frames", got.0.len());
 }
+
+/// The editor's face over a film whose 14th picture is torn.
+fn face(dir: &std::path::Path) -> stria::nle_face::Face {
+    use stria::nle_face::{EditorState, PixelOrder};
+    let (tl, src) = Sources::from_media("A", &film(30, &|k| k == 13), 25).unwrap().unwrap();
+    stria::nle_face::Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false).with_doc(Some(&dir.join("reel.edl")))
+}
+
+/// SR10962: a still saved where the film's picture is lost says that it stands for one.
+#[test]
+fn a_saved_still_says_that_it_stands_for_a_lost_picture() {
+    let dir = std::env::temp_dir().join(format!("stria-lost-still-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut f = face(&dir);
+    for (t, line) in [(12, "frame: still.png"), (15, "frame: still.png (stands for a lost picture)"), (20, "frame: still.png")] {
+        f.state.seek(t);
+        assert!(f.verb(&format!("frame {}", dir.join("still.png").display())));
+        assert_eq!(f.frame_message(), Some(line), "at {t}");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
