@@ -6,6 +6,7 @@
 // WAITPID: WAITPID.ELF, a program that starts children with SYS_SPAWN_PATH and reads how they ended with SYS_WAIT_PID
 // (una-abi's WAITPID block). `tests waitpid` launches it and reads its exit status. argv[1] picks the part it plays:
 //
+//   io, and its children: io.rs
 //   legs          the parent: every leg below, one `[waitpid] leg=...` line each, then exit(ran << 15 | passed)
 //   exit <hex>    end with that value
 //   nap <ms> <hex>   sleep, then end with that value
@@ -19,11 +20,12 @@
 //   relay         ask at once whether a launcher reads this program's output, start `say`, and if one does pass on what
 //                 `say` wrote; end with 1 if one does, 0 if not
 //   waiter        start a `nap` child and sleep in SYS_WAIT_PID until it ends (the kernel test kills it there)
+mod io;
 use core::sync::atomic::{AtomicU64, Ordering};
 use una_abi::{
     SpawnArg, WaitStatus, EACCES, EAGAIN, ECHILD, EFAULT, EINVAL, SPAWN_PIPE, SYS_EXIT, SYS_GETINFO, SYS_KILL, SYS_PIPE_READ,
-    SYS_SLEEP_MS, SYS_SPAWN_PATH, SYS_THREAD_JOIN, SYS_THREAD_SPAWN, SYS_WAIT_PID, SYS_WRITE, SYS_YIELD, WAIT_EXITED,
-    WAIT_FAULTED, WAIT_KILLED, WAIT_NOHANG,
+    SYS_SLEEP_MS, SYS_SPAWN_PATH, SYS_THREAD_JOIN, SYS_QUERY_NUM, SYS_THREAD_START, SYS_WAIT_PID, SYS_WRITE, SYS_YIELD, WAIT_EXITED,
+    QUERY_BOOT_NS, WAIT_FAULTED, WAIT_KILLED, WAIT_NOHANG,
 };
 
 #[cfg(target_arch = "aarch64")]
@@ -59,8 +61,17 @@ fn exit(code: u64) -> ! {
     }
 }
 
+/// Nanoseconds since boot.
+fn now() -> u64 {
+    sys(SYS_QUERY_NUM, QUERY_BOOT_NS, 0, 0, 0) as u64
+}
+
+/// By the clock: SYS_SLEEP_MS comes back at once on a machine whose timer does not tick (QEMU's raspi4b).
 fn nap(ms: u64) {
-    sys(SYS_SLEEP_MS, ms, 0, 0, 0);
+    let t = now();
+    while now() - t < ms * 1_000_000 {
+        sys(SYS_SLEEP_MS, ms, 0, 0, 0);
+    }
 }
 
 /// This program's pid, 0 if the kernel does not say.
@@ -148,12 +159,16 @@ fn unhex(s: &[u8]) -> u64 {
     s.iter().fold(0, |v, &c| v << 4 | (c as char).to_digit(16).unwrap_or(0) as u64)
 }
 
-/// argv[i] from the kernel-written args page (empty when absent).
+/// argv[i] from the kernel-written args page, or from SYS_START_INFO when the page has none (empty when absent).
 fn arg(i: usize) -> &'static [u8] {
     let va = una_abi::USER_ARGS_VA;
     // SAFETY: the launcher maps this process's 4 KiB args page (ring-3 read-only) at `USER_ARGS_VA`.
     let page = unsafe { core::slice::from_raw_parts(va as *const u8, 4096) };
-    una_abi::Args::parse(page, va).and_then(|a| a.get(i)).unwrap_or(b"")
+    let word = match una_abi::Args::parse(page, va) {
+        Some(a) if a.argc() > 0 => a.get(i),
+        _ => io::started_with(una_abi::START_ARGS).split(|c| *c == 0).nth(i),
+    };
+    word.unwrap_or(b"")
 }
 
 /// Start this program again with `words` after its name. The pid, or -errno.
@@ -416,10 +431,11 @@ unsafe impl Sync for Stack {}
 static WORKER: Stack = Stack(core::cell::UnsafeCell::new([0; STACK]));
 static STARTED: AtomicU64 = AtomicU64::new(0);
 
-/// Start `f(arg)` as a second thread on a sibling core and wait until it runs. Its handle, or -errno.
+/// Start `f(arg)` as a second thread and wait until it runs. Its handle, or -errno.
 fn thread(f: extern "C" fn(u64) -> !, arg: u64) -> i64 {
     let top = WORKER.0.get() as u64 + STACK as u64;
-    let h = sys(SYS_THREAD_SPAWN, f as *const () as u64, top, arg, 1);
+    let t = una_abi::ThreadStart { entry: f as *const () as u64, sp: top, arg, tp: 0, map_addr: 0, map_len: 0, flags: 0 };
+    let h = sys(SYS_THREAD_START, &t as *const una_abi::ThreadStart as u64, core::mem::size_of_val(&t) as u64, 0, 0);
     while h >= 0 && STARTED.load(Ordering::Acquire) == 0 {
         sys(SYS_YIELD, 0, 0, 0, 0);
     }
@@ -445,8 +461,10 @@ const COULD_NOT: u64 = 0xBAD;
 #[no_mangle]
 #[link_section = ".text.entry"]
 pub extern "C" fn _start() -> ! {
+    io::part(arg(1));
     match arg(1) {
         b"legs" => legs(),
+        b"io" => io::legs(),
         b"exit" => exit(unhex(arg(2))),
         b"nap" => {
             nap(arg(2).iter().fold(0, |v, &c| v * 10 + (c - b'0') as u64));

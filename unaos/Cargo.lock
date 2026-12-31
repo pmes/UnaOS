@@ -259,6 +259,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "pipe_core"
+version = "0.1.0"
+
+[[package]]
 name = "pixel_core"
 version = "0.1.0"
 dependencies = [
@@ -267,6 +271,10 @@ dependencies = [
  "vp8_core",
  "yuv_core",
 ]
+
+[[package]]
+name = "poll_core"
+version = "0.1.0"
 
 [[package]]
 name = "prefs_core"
@@ -351,6 +359,13 @@ dependencies = [
  "cfg-if",
  "heapless",
  "managed",
+]
+
+[[package]]
+name = "spawn_core"
+version = "0.1.0"
+dependencies = [
+ "una-abi",
 ]
 
 [[package]]
@@ -563,11 +578,14 @@ dependencies = [
  "noto-sans-mono-bitmap",
  "palette_core",
  "pathauth_core",
+ "pipe_core",
  "pixel_core",
+ "poll_core",
  "prefs_core",
  "probe_core",
  "rast",
  "smoltcp",
+ "spawn_core",
  "spin 0.12.3",
  "trash_core",
  "type_core",
