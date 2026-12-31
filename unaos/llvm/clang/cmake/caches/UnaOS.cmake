@@ -2,15 +2,26 @@
 # clang and lld for the host, and for each UnaOS target compiler-rt's builtins,
 # LLVM's C library, libunwind, libc++abi and libc++, all of them static.
 #
-#   cmake -G Ninja -C clang/cmake/caches/UnaOS.cmake \
+#   cmake -G Ninja -S llvm -B <build> \
 #     -DUNAOS_KERNEL_HEADERS=<the folder that has unaos/syscall.h> \
-#     -DUNAOS_CMAKE_MODULES=<the folder that has Platform/UnaOS.cmake> llvm
+#     -DUNAOS_CMAKE_MODULES=<the folder that has Platform/UnaOS.cmake> \
+#     -C clang/cmake/caches/UnaOS.cmake
 #
-# CMake itself does not know UnaOS, so it needs the second folder.
+# CMake reads its arguments in order, so the two folders are before -C. CMake
+# itself does not know UnaOS, so it needs the second one. In a program
+# with Rust in it, Rust's unwinder is the only one: such a program does not link
+# libunwind.
 
-set(UNAOS_TARGETS "x86_64-unknown-unaos" CACHE STRING "")
+set(UNAOS_TARGETS "x86_64-unknown-unaos;aarch64-unknown-unaos" CACHE STRING "")
 set(UNAOS_KERNEL_HEADERS "" CACHE PATH "")
 set(UNAOS_CMAKE_MODULES "" CACHE PATH "")
+
+if(NOT EXISTS "${UNAOS_KERNEL_HEADERS}/unaos/syscall.h")
+  message(FATAL_ERROR "No unaos/syscall.h in UNAOS_KERNEL_HEADERS, which is \"${UNAOS_KERNEL_HEADERS}\". It must be before -C.")
+endif()
+if(NOT EXISTS "${UNAOS_CMAKE_MODULES}/Platform/UnaOS.cmake")
+  message(FATAL_ERROR "No Platform/UnaOS.cmake in UNAOS_CMAKE_MODULES, which is \"${UNAOS_CMAKE_MODULES}\". It must be before -C.")
+endif()
 
 set(CMAKE_BUILD_TYPE Release CACHE STRING "")
 set(LLVM_TARGETS_TO_BUILD "AArch64;X86" CACHE STRING "")
