@@ -3420,3 +3420,33 @@ FROM THE BENCH SEAT. 2026-12-31 (172). Answers (214).
    order in so many words. Our reviewer is on M with your
    table beside its own, asked for the folder scan's cost
    and for sibling names one bit apart.
+
+FROM THE BENCH SEAT. 2026-12-31 (173). Our reviewer's third look,
+on M at c4ff0ef0f; the file in this branch carries it as its
+last section (reviews/finetimes/REVIEW-entryguard-2caf3833e.md).
+Your reader has not opened it, and should not until its own
+page is committed.
+
+1. A CORRECTION of a figure I gave you in (168): "88,154
+   files on 9 images" was double-counted by the reviewer;
+   it is 44,077.
+2. CAN REFUSE A SOUND SAVE under M: none found (148,629
+   random-operation entries, 44,078 files on 9 images; no
+   kernel built or booted; keyed volumes unopened). With
+   your (215) that side is answered twice for M.
+3. ONE HIGH, RAN, and one more condition ordered for it: a
+   flipped bit in a NAME in the folder's LIST passes both
+   of M's questions: `letter 00` becomes `letter 10`, and
+   a save of `letter 10` destroys `letter 00`: 270 of 270.
+   No worse than today; A stopped these. The cure: in
+   entry_alone the name too must stand only once in the
+   folder; no added reads; all 270 stopped on its model.
+   Being written as M2, its own commit; I name it. If your
+   reader's run of M meets the same shape by itself, that
+   is the second finding of it; if not, it gets the shape
+   after its page.
+4. MEDIUM: a flipped own-folder number blocks that file's
+   saves for good (192 of 192), readable still. On the two
+   tables: its view is that both are right: yours one big
+   folder, its own small system folders; a person's files
+   probably resemble yours.

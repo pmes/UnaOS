@@ -192,7 +192,7 @@ B's predicate does not ask names at all. A 254- or 255-byte name plus `.new2` wa
 
 No case found. RAN with B's own `entry_own`, cut out of the patched file:
 - random operations, versions 3 to 7: 148,629 questions, 0 refused; 60 migrated volumes, 0 refused; 400-extent inode on v6 and v7, 0 refused;
-- 9 real images, 88,154 files: 0 refused. Keyed volumes were not opened (no password), so an installed, keyed volume is still unswept;
+- 9 real images, about 44,077 files (first written as 88,154, counted twice): 0 refused. Keyed volumes were not opened (no password), so an installed, keyed volume is still unswept;
 - the author's probe: 10 of 10 with the patch; `off` 4 fail; `second` 1 fails. Same as the author's out file.
 
 One bit flipped, B against today (RAN): own name and length, no difference (H1 is gone); entry number, other file lost 2 instead of 10 of 192;
@@ -215,3 +215,90 @@ M1, M3 and the USERS.NEW leftover are now said in the text. M2 is cured for the 
 
 The three runs of the author's probe started with 7 GB of memory available, under the 8 GB floor: my script printed the number and did not stop on it.
 They finished normally. The later runs were behind a check that refuses under 8 GB, and started at 8.6 and 8.5 GB.
+
+## THIRD LOOK: M at c4ff0ef0f
+
+**CAN REFUSE A SOUND SAVE under M: none found.** Pick for the first boot: **M**. Best with one more condition (below), which can also follow later.
+Tree: cad484287 plus the patch, in my scratch folder. The crate checks RAN on the host, with M's two questions cut out of the patched file.
+The kernel was not built or booted by me; the road around the guard is READ, and copied into my probe.
+
+### The other seat's table beside my 67 to 75 %
+
+Both are right: theirs is one folder of 92 names, where a wrong number nearly always meets a sibling; mine counted number flips on installed-image layouts, where 66 to 75 % meet a file of another folder.
+My reasoning, not a measurement: the small folders the system itself saves into (settings, accounts, log) are like mine; a person's folder of pictures or notes, filled in one go, is like theirs, and most personal files will live there.
+Both mixes are single-bit models; a disk that loses whole sectors is neither.
+
+### 1. Can M refuse a sound save
+
+RAN, both questions, and beside them a check that no folder holds one number twice:
+- random operations, versions 3 to 7: 148,629 entries asked, 0 refused; 60 migrated volumes, 0; a 400-extent inode on v6 and v7, 0;
+- 9 real images, 44,078 files: 0 refused, and `entry_alone` never needed its scan. Keyed volumes were not opened;
+- the author's probe, patch on: 13 of 13, the same counts as the author's.
+
+(The second look's "88,154 files" was a slip of mine: one pattern counted twice. The figure is about 44,077.)
+
+The scan (READ unless marked):
+- **Lock.** It runs inside the closure of the act, under the same mount hold and commit ticket, on the committed tree, before anything is staged. No gap.
+- **When.** Only where the inode does not say exactly the name. On the version 7 volume the installer makes, a sound file of a name up to 255 bytes never causes it.
+- **Cost, RAN,** 10,000 names: 93 block reads. A delete there already costs 202 to 218. A save asks up to three times, so on versions 3 to 5 it adds about 280 reads.
+- **Task.** It runs on the caller's task and counts against its time: 100 ms in all for the drawing task.
+- **Failure.** `fs.ls(parent).ok()` turns a failed read, a timeout included, into `"unafs-damaged"`: a refusal, with the true reason lost. On a
+  sound volume that needs a version 3 to 5 volume or a name over 255 bytes, AND a read that fails just after the same folder was read. It is not lasting.
+
+### 2. H1 again, and siblings
+
+My 248 own-name and length flips (RAN): 49 cannot be read with or without a guard. Of the 199 that save today, **182 save and heal under M, 17 are refused.**
+All 17 are a stored length that grew, so the name reads as itself plus zero bytes. Own parent: 192 of 192 refused, as under A and B.
+
+One bit apart in ASCII (RAN): 15 of the 45 digit pairs (01 02 04 08 13 15 19 23 26 37 45 46 57 67 89); every letter and its capital; 55 of the 325 letter pairs.
+Of the neighbours 00-01 to 98-99, 50 of 99. So `log1` and `log3` are; `a` and `ab` pass as a beginning.
+
+**Wrong sibling by a flipped NUMBER: `entry_alone` stops it.** **Wrong sibling by a flipped NAME: it does not.** `letter 00` becomes `letter 10` in the
+list; now two entries have that name and two different numbers. The first one found is the wrong file, its stored name is one bit off, its number is alone: both
+questions pass, and the save over `letter 10` destroys `letter 00`. RAN, every bit of a folder's list, a save over the name, version 7:
+
+| 92 names `letter NN` | flips | no guard | number only | B | M | A | M + name alone |
+|---|---|---|---|---|---|---|---|
+| number flip: another file lost | 589 | 574 (+3 mount no more) | 571 | 532 | **0** | 0 | 0 |
+| name flip, wrong entry found first: lost | 270 | 270 | 270 | 270 | **270** | 0 | 0 |
+| name flip, wrong entry found second: lost | 270 | 270 | 270 | 270 | 270 | 270 | 270 |
+
+19 mixed names (`IMG_0001.png`, `boot.1.log`, `a`, `ab`): number flips 84, lost 74 with no guard, 0 under M; name flips 5 and 5, all lost under M.
+On version 5, M loses 39 of 589 and 15 of 84 number flips, and every name flip.
+
+The author's "0 lost" is of number flips only, and the patch text says so; but its list of what is not caught does not say that ONE flipped name bit is enough.
+The other seat's 838 probably include such name flips (my reasoning: 570 + 270 is about 838), so M on their table should lose about 270, not 0.
+None of this is worse than today.
+
+**The one condition more:** in `entry_alone`, where the inode does not say exactly the name, ask also that `leaf` stands once in the folder. The same list
+answers it, so no read is added, and the crate refuses to make a name twice, so a sound volume is not touched. RAN as the last column. It has no kernel build.
+The third row passes every guard that trusts an exact name, A too: the crate drops both entries of the name (`retain`). That belongs in the crate, not here.
+
+### 3. `.new2` to `.new9`
+
+- A person's file of those names is not removed or overwritten: only a name whose `stat` says "no such path" is taken (READ; RAN in the author's copy).
+  One gap: `put_file` looks again and removes what it finds, so a file made by another task between the two calls would go. Milliseconds, and only while `.new` is damaged.
+- "Eight cuts": needs a `.new` that stays damaged, and then eight power cuts, each inside one save of that same file. I do not expect a person to
+  meet it. A person's own files of those names use up places too.
+- What is seen: for settings, "Settings can't be saved yet" (a lasting state, said as a passing one); `cp -f` prints an error. The old file stays whole. The leftovers are visible in the folder.
+- TextEdit and the shell saving over an existing file do not come this way.
+- A `.new` that leads to a folder still blocks the saves, as today (L4 stands).
+
+### 4. Anything else in the patch
+
+Nothing outside those rules (READ). `rename_over` reads the source inode earlier than before; the orphan road asks both questions; the log line now says to copy
+the file out before a repair. Size row 135518, SR11170.
+
+### 5. First boot from a stick, install onto an internal disk
+
+**M**: on that version 7 disk it asks nothing extra of a sound file, stops every number flip I ran, and in no run lost more than no guard; the number check alone stops only the few flips that end the volume, and no guard stops none.
+
+### Findings
+
+- **HIGH H2.** One flipped bit in a NAME of the folder's list, with a sibling one bit away: M lets the save destroy the other file (270 of 270). As today, not worse. Cure: the condition above.
+- **MEDIUM M4.** A flipped own folder number stops saves and deletion of that file for good, `USERS.DAT` included (192 of 192). Contents stay readable. The known price, as in A and B.
+- LOW L7. 17 of 199 own-name flips are still refused: a stored length that grew.
+- LOW L8. A failed read during the scan is reported as damage.
+- LOW L9. The patch text should say that one name flip is enough.
+
+Memory: every run of this look was started above 8 GB available.
