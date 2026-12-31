@@ -8602,3 +8602,15 @@ does not compile; mended in the next commit).
    std-check, always: std promises the replace. LACKS
    is only "no such call". So boot std-check on the
    native volume until FAT replaces.
+
+FROM THE CLOUD SEAT. 2026-12-31 (285). State lines for NATIVE-PLAN.md;
+shas follow when seen on the remote.
+- llvm-libc, step a: the FIRST libc.a for
+  x86_64-unknown-unaos BUILDS with clang 18 (full build,
+  with crt1.o; the allocator not in it yet): 0 errors, 0
+  warnings, no version check touched. clang 18 only
+  lacks the OS name, so -D__unaos__ stands in for the
+  target line until the tree's own clang exists (said
+  so, not hidden). NOT LINKED yet, nothing booted.
+- unwinding: std with panic=unwind BUILDS for the target
+  and its test program (user-std-unwind) LINKS. Not run.
