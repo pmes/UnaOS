@@ -1,50 +1,7 @@
---- a/std/src/os/mod.rs
-+++ b/std/src/os/mod.rs
-@@ -136,4 +136,6 @@
- #[cfg(target_os = "solid_asp3")]
- pub mod solid;
-+#[cfg(target_os = "unaos")]
-+pub mod unaos;
- #[cfg(target_os = "trusty")]
- pub mod trusty;
---- a/std/src/os/unaos/io.rs
-+++ b/std/src/os/unaos/io.rs
-@@ -0,0 +1,25 @@
-+//! UnaOS-specific extensions to I/O: the kernel's handles.
-+#![stable(feature = "rust1", since = "1.0.0")]
-+
-+use crate::fs;
-+use crate::sys::AsInner;
-+
-+/// The number by which the kernel knows an open file, folder or end of a pipe in this program.
-+#[stable(feature = "rust1", since = "1.0.0")]
-+pub type RawHandle = u64;
-+
-+/// Extracts the kernel's handle.
-+#[stable(feature = "rust1", since = "1.0.0")]
-+pub trait AsRawHandle {
-+    /// The handle, still owned by `self` and closed with it.
-+    #[stable(feature = "rust1", since = "1.0.0")]
-+    fn as_raw_handle(&self) -> RawHandle;
-+}
-+
-+#[stable(feature = "rust1", since = "1.0.0")]
-+impl AsRawHandle for fs::File {
-+    #[inline]
-+    fn as_raw_handle(&self) -> RawHandle {
-+        self.as_inner().raw_handle()
-+    }
-+}
---- a/std/src/os/unaos/mod.rs
-+++ b/std/src/os/unaos/mod.rs
-@@ -0,0 +1,4 @@
-+//! UnaOS-specific definitions.
-+#![stable(feature = "rust1", since = "1.0.0")]
-+
-+pub mod io;
+What memmap2's UnaOS part calls and unaos/std does not have: a file's handle, for crates outside std.
 --- a/std/src/sys/fs/unaos.rs
 +++ b/std/src/sys/fs/unaos.rs
-@@ -271,4 +271,8 @@
+@@ -277,4 +277,8 @@
  
  impl File {
 +    pub fn raw_handle(&self) -> u64 {
@@ -53,18 +10,3 @@
 +
      pub fn open(path: &Path, opts: &OpenOptions) -> io::Result<File> {
          let flags = opts.flags()?;
---- a/unaos-abi/src/calls.rs
-+++ b/unaos-abi/src/calls.rs
-@@ -206,4 +206,12 @@
- }
- 
-+/// The whole pages of an open file from `offset` on, which is a multiple of `PAGE`, read when they are
-+/// first touched. With `PROT_WRITE` what is written stays this program's own. The mapping keeps the
-+/// file open. Its address.
-+pub fn map_file(handle: u64, offset: u64, len: usize, prot: u64) -> i64 {
-+    // SAFETY: new memory touches none the program already has.
-+    unsafe { call(SYS_MAP_FILE, handle, offset, len as u64, prot) }
-+}
-+
- /// Give back whole pages that `map` gave: any of them, and across the border of two maps that lie
- /// side by side.

@@ -1,5 +1,42 @@
 The lines of the crates from crates.io that name UnaOS or make room for it. Written by mkpatch.sh; do not edit.
 Against: 76456a688bc0ed897fa23a677d4ddb5b3fdb575a (1.101.0-nightly (76456a688 2026-10-25))
+--- a/vendor/ctrlc-3.5.1/Cargo.toml
++++ b/vendor/ctrlc-3.5.1/Cargo.toml
+@@ -73,4 +73,7 @@
+ version = "0.3"
+ 
++[target.'cfg(target_os = "unaos")'.dependencies.unaos-abi]
++version = "0.1"
++
+ [target."cfg(unix)".dependencies.nix]
+ version = "0.30"
+--- a/vendor/ctrlc-3.5.1/src/error.rs
++++ b/vendor/ctrlc-3.5.1/src/error.rs
+@@ -25,5 +25,5 @@
+ impl From<platform::Error> for Error {
+     fn from(e: platform::Error) -> Error {
+-        #[cfg(not(windows))]
++        #[cfg(not(any(windows, target_os = "unaos")))]
+         if e == platform::Error::EEXIST {
+             return Error::MultipleHandlers;
+--- a/vendor/ctrlc-3.5.1/src/platform/mod.rs
++++ b/vendor/ctrlc-3.5.1/src/platform/mod.rs
+@@ -11,4 +11,7 @@
+ mod unix;
+ 
++#[cfg(target_os = "unaos")]
++mod unaos;
++
+ #[cfg(windows)]
+ mod windows;
+@@ -17,4 +20,7 @@
+ pub use self::unix::*;
+ 
++#[cfg(target_os = "unaos")]
++pub use self::unaos::*;
++
+ #[cfg(windows)]
+ pub use self::windows::*;
 --- a/vendor/getrandom-0.3.3/Cargo.toml
 +++ b/vendor/getrandom-0.3.3/Cargo.toml
 @@ -130,4 +130,8 @@

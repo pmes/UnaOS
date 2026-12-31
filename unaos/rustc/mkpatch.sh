@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 The Architect & Una
 #
-# Write rustc.patch and vendor.patch again from an edited <out-dir> (see lay.sh): every line of the Rust project's own
+# Write rustc.patch and vendor.patch again from an edited <out-dir> (see lay.sh; libloading has its own in unaos/dynload): every line of the Rust project's own
 # files, outside library/, and of the vendored crates that differs from the pinned source. Our added files are not in it: each one that is here is copied back
 # from <out-dir>, and one that is only in <out-dir> is named, to be copied by hand. library/ belongs to unaos/std.
 #
@@ -35,7 +35,7 @@ compare() {
 }
 compare "$w/rustc" Cargo.lock Cargo.toml compiler src tests
 crates=()
-for c in "$out"/vendor/*/; do [ -L "${c%/}" ] || crates+=("vendor/$(basename "$c")"); done
+for c in "$here"/vendor/*/; do crates+=("vendor/$(basename "$c")"); done
 compare "$w/vendor" "${crates[@]}"
 for p in rustc vendor; do
     {

@@ -12,11 +12,13 @@
 #   <rustc-src>  the source of the pinned nightly (rustc-nightly-src, whose git-commit-hash is COMMIT below)
 #   <out-dir>    a copy of it + compiler/ and src/ here (our files) + rustc.patch (their lines),
 #                + unaos/std/library in library/ + unaos/std/std.patch,
-#                + vendor/ here in vendor/ (our files in a crate's own folders) + vendor.patch (the crate's lines)
+#                + vendor/ here in vendor/ (our files in a crate's own folders) + vendor.patch (the crate's lines),
+#                + libloading's from unaos/dynload,
+#                + the three UnaOS crates that these use, in vendor/ as if crates.io had them (it does not yet): unaos-abi
+#                from unaos/std/library, unaos-dl from unaos/dynload, dynobj_core from unaos/libs/sys
 #
-# Only the vendored crates that have a folder in vendor/ here are copies; the others and src/llvm-project are links to
-# the source. Edit in <out-dir>; mkpatch.sh takes edits back. For another vendored crate: replace its link in <out-dir>
-# by a copy, and give it a folder in vendor/ here.
+# Only the vendored crates that have UnaOS in them are copies; the others and src/llvm-project are links to the source. Edit in <out-dir>; mkpatch.sh takes edits back. For another vendored crate: give it a folder in
+# vendor/ here and lay again.
 set -euo pipefail
 COMMIT=76456a688bc0ed897fa23a677d4ddb5b3fdb575a
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -34,18 +36,27 @@ out="$(cd "$out" && pwd)"
 chmod -R u+w "$out"
 mkdir "$out/vendor"
 ln -s "$src"/vendor/* "$out/vendor/"
-for c in "$here"/vendor/*/; do
-    c="$(basename "$c")"
-    [ -d "$src/vendor/$c" ] || { echo "lay.sh: $src has no vendor/$c" >&2; exit 1; }
-    rm "$out/vendor/$c"
-    cp -r "$src/vendor/$c" "$out/vendor/$c"
-    chmod -R u+w "$out/vendor/$c"
+own() {
+    [ -d "$src/vendor/$1" ] || { echo "lay.sh: $src has no vendor/$1" >&2; exit 1; }
+    rm "$out/vendor/$1"
+    cp -r "$src/vendor/$1" "$out/vendor/$1"
+    chmod -R u+w "$out/vendor/$1"
     # Cargo compares each file named here with its sum. The crate's own sum stays: Cargo.lock has it.
-    sed -i 's/"files":{[^}]*}/"files":{}/' "$out/vendor/$c/.cargo-checksum.json"
-done
+    sed -i 's/"files":{[^}]*}/"files":{}/' "$out/vendor/$1/.cargo-checksum.json"
+}
+for c in "$here"/vendor/*/; do own "$(basename "$c")"; done
 cp -r "$here/vendor" "$out/"
 patch -d "$out" -p1 --fuzz=0 --no-backup-if-mismatch --quiet < "$here/vendor.patch"
-ln -s "$src/src/llvm-project" "$out/src/llvm-project"
+own libloading-0.9.0
+cp -r "$here/../dynload/libloading/src" "$out/vendor/libloading-0.9.0/"
+patch -d "$out/vendor/libloading-0.9.0" -p1 --fuzz=0 --no-backup-if-mismatch --quiet < "$here/../dynload/libloading.patch"
+for c in std/library/unaos-abi dynload/unaos-dl libs/sys/dynobj_core; do
+    v="$out/vendor/$(basename "$c")-0.1.0"
+    mkdir "$v"
+    cp -r "$here/../$c/src" "$v/"
+    sed -E 's/^([a-z_-]+) = \{ path = "[^"]*" \}$/\1 = "0.1"/' "$here/../$c/Cargo.toml" > "$v/Cargo.toml"
+    echo '{"files":{}}' > "$v/.cargo-checksum.json"
+done
 
 cp -r "$here/compiler" "$here/src" "$out/"
 patch -d "$out" -p1 --fuzz=0 --no-backup-if-mismatch --quiet < "$here/rustc.patch"
