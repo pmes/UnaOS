@@ -67,3 +67,8 @@ Agents (resumable by id): selfbuild a6486a2fc2bdc9b65, selfcut afffca79d87027cf3
 2026-12-31 bench (138): exec-storage-boot1 f9cc07a0c; road1 and road2 resumed for second pass (REPORT-2 each). Note 181. THREE running: advtime, road1, road2.
 2026-12-31 road2 REPORT-2 d25e59b8be: YES WITH NAMED RISKS; false 'already installed' after power cut (selfinstall.rs:742). Note 182. TWO running: advtime, road1.
 2026-12-31 road1 REPORT-2 bc2dfbc429: YES WITH NAMED RISKS. Bench review (139): one high (no root when SATA registers first), no card from f9cc07a0c. Note 183. ONE running: advtime. Waiting: storage cure sha (road1, road2), hevchold sha, CURES text, multi-core design.
+2026-12-31 08:25 bench (141): CURES v4 at exec-finetimes b68d9d88b -> advcures resumed (REPORT-5). OWED: advtime on hand-back goes to c888533f2..b68d9d88b, false-alarm side first. Note 184. TWO running: advtime, advcures.
+2026-12-31 bench (143): DESIGN-LINUXSMP.md at exec-linuxmem b3c916ac5 -> advmem2 (REPORT-8); 'Saving is paused' on stick boots, stage 79abb1720 -> road1 (REPORT-3). Note 185. FOUR running: advtime, advcures, advmem2, road1.
+2026-12-31 advcures REPORT-5 fe26fe0937: v4 build with three changes; installer check 0 false alarms in 340 volumes. Note 186. THREE running: advtime, advmem2, road1.
+2026-12-31 bench (145): account safe, KEY can fail silently (no words, unkeyed, install copies it); Busy comes from the USB controller claim, 8 refusals in ms; no flush to stick; 635 ms table lock hold. Passed to road1 and advmem2. Note 187.
+2026-12-31 road1 REPORT-3 d5ab3e0657: pause is a false alarm about the write; the lock (key, words) can be lost silently; 8 restarts gone in ~17 ms. Bench (146),(147) read. Note 188. TWO running: advtime, advmem2.
