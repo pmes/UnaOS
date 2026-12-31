@@ -447,3 +447,25 @@ Not seen by itself on the base: the 111-140 ms comp at the sign-in screen after 
 
 join-1-sched.patch = 63da1e2a0..16ea8d64d (the scheduler cure with `tests sleepwake`). Applies to a53f4a7b6 (git apply rc=0) and type-checks
 there, x86_64 rc=0. Not booted without patch 2, and not booted on a53f4a7b6.
+
+== rM: clean checkout of 3d227ff7a (exec-join-stage 63da1e2a0 + patches 1 and 2 with key_done + my lane). LANE rc=1
+:: SLEEPWAKE: cores=2 asked_ms=20 shut_ms=616 open_ms=19 bound=60 -> PASS ::
+:: LOCKKEYS: typed=3 full_took=0 locked_took=0 first_try=1 read=3 signin_took=0 signed_in=1 ctrl_c=1 closed=1 next_took=0 pages_out=0 -> PASS ::  (three runs, the same)
+:: INPUTSTALL: key_queue_max_ms=114 comp_max_ms=0 hid_gap_max_ms=1102 strand_pct=0 bound=50 -> FAIL :: events=124 frames=0 strands=0 strand_bound_pct=1 span=60s
+comp=0 says that no key of this script was drawn by a composite pass, not that drawing is fast: `drawn=` was added to the test for it.
+
+== rL: clean checkout of c85b8bd56 (my branch). LANE rc=1
+:: SLEEPWAKE: cores=2 asked_ms=20 shut_ms=582 open_ms=21 bound=60 -> PASS ::
+:: SIGNOUTGAP: old=open now=open -> FAIL ::   the probe's fault: a UnaFS root is never let go, and the probe did not say that it stood for another disk
+:: LOCKKEYS: typed=3 full_took=0 locked_took=0 first_try=1 read=3 signin_took=0 signed_in=1 ctrl_c=1 again=1 closed=1 next_took=0 pages_out=0 -> PASS ::
+:: LINUXECHO: exit=63 key=1 erased=1 hidden=1 again=1 prompt=1 -> PASS ::
+:: LINUXHIST: before=2 write=3 map=4 trunc=5 cut=6 rename=7 open=8/ok whole=ok owner=ok fresh=0 direct=8 -> PASS ::
+:: LINUXNAMES: legs=10 stale_seen=10 wrong=0 unmoved=0 failed=0 kept=1 reads=0 -> PASS ::
+:: INPUTSTALL: key_queue_max_ms=235 comp_max_ms=0 hid_gap_max_ms=540 strand_pct=0 bound=50 -> FAIL :: events=95 frames=0 strands=0 strand_bound_pct=1 span=60s
+:: TICKETWAIT: held_ms=3000 old=busy/1500 now=answered/3061 -> PASS ::
+:: WRITEYIELD: mib=64 ms=2900 away_ms=37 bound=50 idle_away_ms=23 call_ms=67 whole_ms=95 whole_call_ms=50 -> PASS ::
+:: WRITEYIELD: mib=64 ms=2265 away_ms=23 bound=50 idle_away_ms=13 call_ms=49 whole_ms=78 whole_call_ms=45 -> PASS ::
+:: WRITEYIELD: mib=64 ms=2246 away_ms=35 bound=50 idle_away_ms=13 call_ms=61 whole_ms=97 whole_call_ms=49 -> PASS ::
+the most one part of a save took of one slice, three runs, ms: write 17.0 9.3 15.7; op 10.0 2.9 11.7; flip 6.3 4.0 6.2; stage 0.9 0.6 0.7
+the same for a file whose old version is kept: write 34.8 33.0 35.0; op 7.5 6.8 9.8; flip 8.4 7.4 8.0; stage 1.3 1.4 1.5
+movecut did not run: it was registered only with the boot battery.
