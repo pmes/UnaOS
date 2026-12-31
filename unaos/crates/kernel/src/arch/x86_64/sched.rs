@@ -9628,6 +9628,14 @@ pub mod preemptoff {
         }
     }
 
+    /// LINEWAIT (SR11058): this CPU's count is held. Masked, so that the CPU read and its count belong together.
+    pub fn held() -> bool {
+        x86_64::instructions::interrupts::without_interrupts(|| {
+            let cpu = this_cpu();
+            cpu < MAX_CPUS && OFF[cpu].load(Ordering::Relaxed) != 0
+        })
+    }
+
     /// Spans that deferred a due preempt this boot, over every CPU.
     pub fn deferred_total() -> u32 {
         DEFERRED.iter().fold(0u32, |a, d| a.wrapping_add(d.load(Ordering::Relaxed)))

@@ -11313,6 +11313,11 @@ pub mod preemptoff {
     /// The FAT/DIR spans converted from `without_interrupts` (the aarch64 audit's `converted_fat=`).
     pub const CONVERTED_FAT: u32 = 2;
 
+    /// LINEWAIT (SR11058): this core's count is held.
+    pub fn held() -> bool {
+        crate::arch::without_interrupts(|| nopreempt_held(meter_current_cpu()))
+    }
+
     static ENABLE_ZERO_SAID: AtomicBool = AtomicBool::new(false);
 
     /// PREEMPTOFFARMQUANTUM (Z89): this core's holder — the task (0 = no task) and the site of the outermost take. Written

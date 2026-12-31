@@ -505,3 +505,15 @@ core's tasks kept from running, not a slow host.
 VERDICT ON PATCH 1: OPEN. The long gap (over 500 ms) came in 3 of 5 boots with both patches (rL 517, rM 1102, n21 2544), in 0 of 3 with patch 1 alone and 0 of 3 on
 the base. Three clean boots do not clear patch 1: at that rate three clean ones in a row are to be expected about once in fifteen. And no line of patch 2 is known to
 run on core 5 before the first sign-in, while patch 1 is in that core's loop. Next: a probe of core 5 inside the gap, and more boots of each side.
+
+THE CAUSE of the long gap (LEDGER SR11058). A recorder on the pump's core (scratch, never merged; it writes down each pass's task, length, interrupts and
+end, and prints when a gap over 300 ms closes). Six short boots with both patches (dae88516c): none over 200 ms. First boot with patch 1 alone (d29723c01):
+  [gapwit] gap ended at_ms=2875 gap=1394 samples=14 runs=4 lost=0
+  [gapwit] over=16 ms=1497 ticks=1195 switches=169 cur=8 rip=0x7b02fbcc off=1@4357 ready=[100000003, 0, 0, 0, 0, 0] asleep=[7, 4, 0, 0, 0, 0]
+  [gaprun] task=8 left=self-on blocked=1 passes=1 us=1395737 longest_us=1395737
+  [lock] held-too-long name=serial.rs:30 at=serial.rs:276 by=3@cpu5 ms=1423 released=1
+One pass of xhci-poll (8), 1,395 ms long, no task switch in it, preemption held off by the USB loan (block.rs:4357). usb-pump (3) ready, hid-pump asleep and due.
+The sampled address is the loop on `LINE_BUSY` in `serial_line::emit_src`; the turn was usb-pump's, put aside by the tick inside a print. The bound of that loop is
+4,194,304 rounds a line. So 16 keys were NOT decoded at their true times in n21, as written above: 146 ms is the bound, one line a key, and 16 x 146 is the gap.
+Neither patch is the cause: the loop, the loan and the tick are as on the base. The gap at 3,274 ms in the same boot (399 ms) is the recorder's own printing.
+The other short boots were stopped: the cause was found.
