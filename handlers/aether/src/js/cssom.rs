@@ -2401,14 +2401,14 @@ mod border_image_tests {
         let b = Block::parse(
             "border-image-source: url(a.png); border-image-slice: 30; border-image-width: 10px; border-image-outset: 0; border-image-repeat: round",
         );
-        assert_eq!(b.serialize(), "border-image: url(\"a.png\") 30 / 10px round;");
+        assert_eq!(b.serialize(), "border-image: url(\"a.png\") 30 / 10px / 0 round;");
     }
 
     #[test]
     fn border_image_keeps_the_border_reset_guard() {
         let b = Block::parse("border: 1px solid red; border-image: url(a.png) 30");
         assert_eq!(b.get("border"), "");
-        assert_eq!(b.serialize(), "border-width: 1px; border-style: solid; border-color: red; border-image: url(\"a.png\") 30;");
+        assert_eq!(b.serialize(), "border-width: 1px; border-style: solid; border-color: red; border-image: url(\"a.png\") 30 / 1 / 0 stretch;");
     }
 }
 
