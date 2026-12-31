@@ -10679,8 +10679,10 @@ test_install() {
     test_x86_64 "$secs" || rc=$?
     # INSTALL4 (B619): the partition leg's capture is kept beside the SSD legs', which write their own logs.
     cp -f "$SERIAL_LOG" "${WORKSPACE_DIR}/target/serial-install-part.log" 2>/dev/null || true
-    # Which of the failed boot tests are written down already (scripts/old-red.install), and which are new. rc is not touched.
-    local reds; reds=$(python3 -B "${WORKSPACE_DIR}/scripts/old-red.py" "$SERIAL_LOG" "${WORKSPACE_DIR}/scripts/old-red.install") || true
+    # MBENCH's FAIL above mixes the installer with the boot tests' own FAIL lines: these last lines count the two apart, and
+    # the failed tests that are written down already (scripts/old-red.install) apart from the new. It can only add a red.
+    python3 -B "${WORKSPACE_DIR}/scripts/old-red.py" --selftest || rc=1
+    local reds; reds=$(python3 -B "${WORKSPACE_DIR}/scripts/old-red.py" "$SERIAL_LOG" "${WORKSPACE_DIR}/scripts/old-red.install" "${WORKSPACE_DIR}/scripts/specs/x86-install.spec") || { [ "$rc" != 0 ] || rc=1; }
     if [ "${UNAOS_INSTALL_LEGS:-}" = part ]; then
         echo "$reds"
         echo -e "${COLOR_YELLOW}test-install: only the partition leg ran (rc ${rc}); the disk legs -> NOT RUN${COLOR_RESET}"
