@@ -66,7 +66,7 @@ Here the holder is named by the lines around it: the install's own copy was read
 copy went on (saved_meanwhile=1 rounds=1 again_kib=832), ended with fsck=ok, and the ending was on the screen.
 So: 3 of 5 boots from the stick paused, and each time the write that gave up was the boot log's flush.
 
-A SIXTH BOOT, road cut on 09d974936 (serial-road-m2-cut-1.txt): paused, and THE FIRST USER'S ACCOUNT WAS REFUSED
+A SIXTH BOOT, road cut, kernel 2499fd2ef, the lane of 09d974936 (serial-road-m2-cut-1.txt): paused, and THE FIRST USER'S ACCOUNT WAS REFUSED
     [09:02:29Z] UNAFS: [UNAFS] :: txn unwind reload failed — allocator poisoned closed until remount
     [09:02:29Z] [unafs] writes paused: ...
     [09:02:29Z] :: UNAFSTXN: ... restarts=8 verdict=EXHAUSTED ...      (three transactions in this second)
@@ -96,3 +96,7 @@ The picture in the tree: docs/dev/evidence/join/r44/road/m2-cut-1-refused.png
     [09:02:30Z] UNAFS: [UNAFS] :: the last saved state was read again: the volume takes writes
     [09:02:30Z] [unafs] writes open again
     [09:02:30Z] :: UNAFSTXN: unafs txn restarted on Busy — restarts=1 verdict=recovered boot_txns_restarted=42 boot_restarts=75 declined_durable=0 ::
+
+THE CUT LEG WENT ON: the stick started again after the cut (serial-road-m2-cut-again.txt) paused too, at 09:11:38,
+9 s after its desktop was built. That boot signs in, it makes no account; its install ended and its disk starts alone.
+COUNT NOW: 5 of 7 boots from the stick with an install typed. The boot of `later stick` (no install) did not pause.

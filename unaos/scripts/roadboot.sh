@@ -219,5 +219,6 @@ if [ "$(du -k "$SSD" | cut -f1)" -gt 4096 ]; then
     told; stop
 else echo "ROAD: boot 2 -> NOT RUN"; fi
 rm -f "$SSD.mac"   # the stick and the disk stay for `test-road later`
-echo "ROAD: $(git -C "$U" rev-parse --short HEAD) boot list off, typed install ($KIND), start from the disk alone -> $([ "$rc" = 0 ] && echo PASS || echo FAIL)"
+# The kernel is the card's own (--keep takes a former build's), named by itself; the lane's commit beside it.
+echo "ROAD: kernel $(awk '/match=\/KERNEL.ELF/ { s = $0; sub(/.* sha=/, "", s); sub(/ .*/, "", s); print s; exit }' "$T/road-$KIND-1.log") lane $(git -C "$U" rev-parse --short HEAD) boot list off, typed install ($KIND), start from the disk alone -> $([ "$rc" = 0 ] && echo PASS || echo FAIL)"
 exit "$rc"
