@@ -8228,3 +8228,24 @@ impl FatFs {
         Ok(())
     }
 }
+
+impl FatFs {
+    /// NATIVEFILE: the last change `(time, date)` and the day of the last access of the live file at this slot, whose chain is `first`.
+    pub fn times_located(&self, lba: u64, off: usize, first: u32, modified: Option<(u16, u16)>, accessed: Option<u16>) -> Result<(), FatError> {
+        with_dir_lock_src(self.source, "times_located", || {
+            let mut b = [0u8; SECTOR_SIZE];
+            self.rd_sector(lba, &mut b)?;
+            if !replace::slot_entry_is(&b, off, None, Some(first)) {
+                return Err(FatError::Stale);
+            }
+            if let Some(day) = accessed {
+                b[off + 18..off + 20].copy_from_slice(&day.to_le_bytes());
+            }
+            if let Some((time, date)) = modified {
+                b[off + 22..off + 24].copy_from_slice(&time.to_le_bytes());
+                b[off + 24..off + 26].copy_from_slice(&date.to_le_bytes());
+            }
+            self.wr_sector(lba, &b)
+        })
+    }
+}

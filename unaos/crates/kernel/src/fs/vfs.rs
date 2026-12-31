@@ -5914,10 +5914,24 @@ pub fn native_obj_read(id: u64, off: u64, len: usize) -> Result<Vec<u8>, VfsErro
 
 /// `(is_dir, size, mtime)` of the bound native object `id`.
 #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
-pub fn native_obj_stat(id: u64) -> Result<(bool, u64, Option<u64>), VfsError> {
+pub fn native_obj_times(id: u64) -> Result<(bool, u64, Option<u64>, u64), VfsError> {
     crate::fs::unafs::with_unafs_read(|fs| {
         let ino = fs.read_inode(id).map_err(obj_gone)?;
-        Ok((matches!(native_kind(ino.kind), NodeKind::Dir), ino.size, if ino.mtime == 0 { None } else { Some(ino.mtime) }))
+        Ok((matches!(native_kind(ino.kind), NodeKind::Dir), ino.size, if ino.mtime == 0 { None } else { Some(ino.mtime) }, ino.atime))
+    })
+    .map_err(unafs_err)?
+}
+
+/// NATIVEFILE: set the times that are given of the bound native object, as [`native_obj_write`] writes to it.
+#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+pub fn native_obj_set_times(id: u64, modified: Option<u64>, accessed: Option<u64>, principal: &str, named: bool, abs: Option<&str>) -> Result<(), VfsError> {
+    crate::fs::unafs::with_unafs_write(|fs| {
+        if named {
+            let p = abs.filter(|a| fs.resolve_path(a).ok() == Some(id));
+            native_write_or_say(fs, id, principal, pathauth_core::Want::Modify, p)?;
+        }
+        let ino = fs.read_inode(id).map_err(obj_gone)?;
+        fs.set_times(id, ino.ctime, modified.unwrap_or(ino.mtime), accessed.unwrap_or(ino.atime)).map_err(truncate_err)
     })
     .map_err(unafs_err)?
 }
@@ -6114,6 +6128,8 @@ pub enum FatPinOp<'a> {
     Grow(u32),
     /// The file ends at this length (a shorter file is left alone).
     Cut(u32),
+    /// The last change and the last access, in Unix seconds that [`fat_when`] has a form for.
+    Times(Option<u64>, Option<u64>),
 }
 
 /// Where a [`FatPinWrite`] wrote and how much, and the file's first cluster now.
@@ -6167,6 +6183,10 @@ impl FatBackend {
             FatPinOp::Cut(len) => return self.fat_pin_cut(&fs, slot, cluster, len).map(|first| FatPut { at: len, n: 0, first }),
             FatPinOp::Grow(len) if len <= size => return Ok(still),
             FatPinOp::Grow(len) => { zeros = crate::usermem::try_zeroed((len - size) as usize).ok_or(VfsError::Backend("nomem"))?; (size, &zeros[..]) }
+            FatPinOp::Times(m, a) => {
+                let form = |t: Option<u64>| t.and_then(fat_when);
+                return if named { fs.times_located(slot.0, slot.1, cluster, form(m), form(a).map(|w| w.1)).map(|()| still).map_err(fat_err) } else { Err(VfsError::Unsupported) };
+            }
             FatPinOp::At(off, data) => (off, data),
             FatPinOp::End(data) => (size, data),
         };
@@ -6587,4 +6607,11 @@ fn native_replace_dir(fs: &mut crate::fs::unafs::KernelUnaFS, old: u64, from: (u
         Err(FileSystemError::NoSpace) => Err(VfsError::Backend("nospace")),
         Err(_) => Err(VfsError::Backend("unafs-rename")),
     }
+}
+
+/// NATIVEFILE: a Unix second as a FAT writes it, `(time, date)`, to the 2 s below. `None`: before 1980 or after 2107.
+pub fn fat_when(secs: u64) -> Option<(u16, u16)> {
+    let (y, mo, d, h, mi, s) = crate::clock::civil_from_unix(secs.min(1 << 40));
+    let y = u16::try_from(y - 1980).ok().filter(|y| *y < 128)?;
+    Some(((h << 11 | mi << 5 | s / 2) as u16, y << 9 | (mo << 5 | d) as u16))
 }

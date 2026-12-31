@@ -36,6 +36,8 @@ pub struct Caller {
     pub row: usize,
     /// The principal its files are asked for as.
     pub who: fn() -> String,
+    /// `FILE_FLAG_NOWAIT` of the handle this call names ([`syscall`] fills it in): a read or write that would wait is -EAGAIN.
+    pub nowait: bool,
     /// Fill the buffer from the program's memory.
     pub copy_in: fn(&mut [u8], u64) -> Result<(), i64>,
     pub copy_out: fn(u64, &[u8]) -> Result<(), i64>,
@@ -86,8 +88,20 @@ pub trait Object: Send + Sync {
 }
 pub type ObjectRef = Arc<dyn Object>;
 
+/// One handle.
+struct Slot {
+    obj: ObjectRef,
+    /// `FILE_FLAG_*`.
+    flags: u64,
+}
+impl Slot {
+    fn new(obj: ObjectRef) -> Slot {
+        Slot { obj, flags: 0 }
+    }
+}
+
 struct Row {
-    files: Vec<Option<ObjectRef>>,
+    files: Vec<Option<Slot>>,
     /// 0, 1 and 2 were put in.
     begun: bool,
     /// What the calls under way hold.
@@ -113,7 +127,7 @@ static ROWS: SlotVec<crate::sync::Mutex<Row>> = SlotVec::new_asid(row_new, row_n
 static ROWS: SlotVec<crate::sync::Mutex<Row>> = SlotVec::new(row_new, row_new());
 
 /// The row's table, held for a moment with interrupts off (the teardown takes it so).
-fn with<R>(row: usize, f: impl FnOnce(&mut Vec<Option<ObjectRef>>) -> R) -> R {
+fn with<R>(row: usize, f: impl FnOnce(&mut Vec<Option<Slot>>) -> R) -> R {
     let begun = crate::arch::without_interrupts(|| ROWS[row].lock().begun);
     if !begun {
         begin(row, [console(), console(), console()], false);
@@ -122,7 +136,7 @@ fn with<R>(row: usize, f: impl FnOnce(&mut Vec<Option<ObjectRef>>) -> R) -> R {
 }
 
 fn begin(row: usize, objs: [ObjectRef; 3], anew: bool) {
-    let mut v: Vec<Option<ObjectRef>> = objs.into_iter().map(Some).collect();
+    let mut v: Vec<Option<Slot>> = objs.into_iter().map(|o| Some(Slot::new(o))).collect();
     crate::arch::without_interrupts(|| {
         let mut r = ROWS[row].lock();
         if anew || !r.begun {
@@ -188,7 +202,21 @@ fn sweeper_start() {
 /// What `h` names in `row`.
 pub fn get(row: usize, h: u64) -> Result<ObjectRef, i64> {
     let h = usize::try_from(h).map_err(|_| EBADF)?;
-    with(row, |v| v.get(h).cloned().flatten()).ok_or(EBADF)
+    with(row, |v| v.get(h).and_then(|s| s.as_ref()).map(|s| s.obj.clone())).ok_or(EBADF)
+}
+
+/// The `FILE_FLAG_*` that `h` had; those in `mask` are `value`'s now.
+fn flags(row: usize, h: u64, mask: u64, value: u64) -> Result<u64, i64> {
+    let h = usize::try_from(h).map_err(|_| EBADF)?;
+    with(row, |v| {
+        let s = v.get_mut(h).and_then(Option::as_mut).ok_or(EBADF)?;
+        if mask & !FILE_FLAG_NOWAIT != 0 {
+            return Err(EINVAL);
+        }
+        let was = s.flags;
+        s.flags = was & !mask | value & mask;
+        Ok(was)
+    })
 }
 
 /// The running task, as `left` and [`Turn`] name it. Never 0.
@@ -255,7 +283,7 @@ pub fn install(row: usize, o: ObjectRef) -> Result<u64, i64> {
                 v.len() - 1
             }
         };
-        v[h] = Some(o.clone());
+        v[h] = Some(Slot::new(o.clone()));
         Ok(h as u64)
     })
 }
@@ -268,7 +296,7 @@ pub fn install_at(row: usize, h: u64, o: ObjectRef) -> Result<u64, i64> {
             v.try_reserve(i + 1 - v.len()).map_err(|_| ENOMEM)?;
             v.resize_with(i + 1, || None);
         }
-        Ok::<_, i64>(v[i].replace(o.clone()))
+        Ok::<_, i64>(v[i].replace(Slot::new(o.clone())))
     })?;
     drop(was); // outside the row's lock
     Ok(h)
@@ -290,6 +318,14 @@ impl<'a> Turn<'a> {
             crate::arch::sched::yield_now();
         }
         Turn(busy)
+    }
+
+    /// [`take`](Self::take) for a call that may not wait (`nowait`): -EAGAIN when another one has it.
+    pub fn ask(busy: &'a AtomicU64, nowait: bool) -> Result<Turn<'a>, i64> {
+        if nowait {
+            return busy.compare_exchange(0, me(), Acquire, Relaxed).map(|_| Turn(busy)).map_err(|_| EAGAIN);
+        }
+        Ok(Turn::take(busy))
     }
 
     /// Give back the turn a task that was ended still has.
@@ -361,7 +397,7 @@ impl Object for Console {
         if len == 0 {
             return Ok(0);
         }
-        let _one = Turn::take(&self.reading);
+        let _one = Turn::ask(&self.reading, c.nowait)?;
         let (mut got, mut have) = ([0u8; MOST + 4], 0); // on the stack: a wait may be the task's end
         let mut put = |b: &[u8], have: &mut usize| {
             got[*have..*have + b.len()].copy_from_slice(b);
@@ -376,8 +412,8 @@ impl Object for Console {
                 if have > 0 {
                     break;
                 }
-                if (c.ending)() {
-                    return Err(EAGAIN); // nobody sees it
+                if c.nowait || (c.ending)() {
+                    return Err(EAGAIN); // an ending program does not see it
                 }
                 if (c.wait)() < 0 {
                     return Err(EIO); // a caller with no input of its own
@@ -406,7 +442,10 @@ impl Object for Console {
     /// Any bytes: a character cut between two writes is shown when it is whole, and what is no UTF-8 as U+FFFD.
     fn write(&self, c: &Caller, data: &[u8]) -> Result<usize, i64> {
         let data = &data[..data.len().min(64 * 1024)];
-        let _one = Turn::take(&self.writing);
+        if data.is_empty() {
+            return Ok(0);
+        }
+        let _one = Turn::ask(&self.writing, c.nowait)?;
         let old = *self.shown.lock();
         let mut all = Vec::new();
         all.try_reserve(old.n + data.len()).map_err(|_| ENOMEM)?;
@@ -502,6 +541,8 @@ fn fulfil(nr: u64, [a0, a1, a2, a3]: [u64; 4], c: &Caller) -> Result<i64, i64> {
         u.object().as_file().map_or(Err(no), f)
     };
     let (who, path) = (|| (c.who)(), |p, n| path_arg(c, p, n));
+    // The caller, as the handle has it: may it wait?
+    let patient = |h| flags(c.row, h, 0, 0).map(|f| Caller { nowait: f & FILE_FLAG_NOWAIT != 0, ..*c });
     match nr {
         SYS_FILE_OPEN => {
             let _disk = disk();
@@ -517,7 +558,7 @@ fn fulfil(nr: u64, [a0, a1, a2, a3]: [u64; 4], c: &Caller) -> Result<i64, i64> {
                     f.read_at(a3, len(a2), &mut out)
                 }
                 None if a3 != FILE_AT_POS => Err(ESPIPE),
-                None => u.object().read(c, len(a2), &mut out),
+                None => u.object().read(&patient(a0)?, len(a2), &mut out),
             }
             .map(|n| n as i64)
         }
@@ -531,7 +572,7 @@ fn fulfil(nr: u64, [a0, a1, a2, a3]: [u64; 4], c: &Caller) -> Result<i64, i64> {
                     f.write_at(a3, u.bytes())
                 }
                 None if a3 != FILE_AT_POS => Err(ESPIPE),
-                None => u.object().write(c, u.bytes()),
+                None => u.object().write(&patient(a0)?, u.bytes()),
             }
             .map(|n| n as i64)
         }
@@ -550,6 +591,21 @@ fn fulfil(nr: u64, [a0, a1, a2, a3]: [u64; 4], c: &Caller) -> Result<i64, i64> {
             stat_out(c, a2, a3, nativefile::stat_path(&path(a0, a1)?, &who())?)
         }
         SYS_FILE_SET_LEN => on_file(EINVAL, &|f| f.set_len(a1).map(|()| 0)),
+        SYS_FILE_LOCK => {
+            let u = using(Vec::new())?;
+            u.object().as_file().ok_or(EINVAL)?.lock(a1).map(|()| 0)
+        }
+        SYS_FILE_SET_TIMES => {
+            let mut b = [0u8; FILE_TIMES_LEN];
+            if a2 != b.len() as u64 {
+                return Err(EINVAL);
+            }
+            c.take_in(&mut b, a1)?;
+            // SAFETY: `FileTimes` is plain numbers, of this size: any bytes are one.
+            let t: FileTimes = unsafe { core::ptr::read_unaligned(b.as_ptr().cast()) };
+            on_file(EINVAL, &|f| f.set_times(&t).map(|kept| kept as i64))
+        }
+        SYS_FILE_FLAGS => flags(c.row, a0, a1, a2).map(|f| f as i64),
         SYS_FILE_SYNC => on_file(EINVAL, &|f| f.sync()),
         SYS_FILE_CLOSE => close(c.row, a0).map(|()| 0),
         SYS_FILE_DUP => match (get(c.row, a0)?, a1) {
