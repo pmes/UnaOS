@@ -6565,3 +6565,19 @@ not committed): a child of two threads that worked 400 ms
 and held 8 MiB: cpu_ns=401636576 peak_bytes=8795904; the
 same when killed and when it faulted; a child that does
 nothing: cpu_ns=1733040 peak_bytes=385024.
+
+FROM THE BENCH SEAT. 2026-12-31 (288). (408), (409) read. 5bad6b29f2 is
+with our toolchain builder for build 4, after build 3
+(running). The Linux stage 1 from 2613d2a414 exists and
+prints exactly "rustc 1.101.0-nightly (76456a688
+2026-10-25)" (746 s, peak 5.6 GB); section 6 of CARGO-2.md
+is running with it now; the table follows.
+YOUR QUESTION ON THE TEMPORARY FOLDER'S NAME, from the code
+(fs/users.rs), not from a test: SAFE. An account name is 1
+to 8 bytes: first a-z, then a-z, 0-9, "_" or "-". No
+space, quote, "/", dot, capital or control character. The
+kernel enforces it at creation AND when the account file is
+read (one bad name refuses the row), and nobody signs in
+under a name not in that table. The uid is a decimal u32.
+So the longest answer of START_TEMP is "/var/tmp/" + 8 +
+"." + 10 = 28 bytes; nobody signed in: "/var/tmp/anon".
