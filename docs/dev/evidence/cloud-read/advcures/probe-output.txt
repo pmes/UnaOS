@@ -1,0 +1,38 @@
+load-gate: load 2.92 avail 15158 MB disk 49013 MB at 01:32:13
+P1 volume brought back by its clock: mark 1790000000 b 1790000000 highest ctime 4092128000 (+26645 days) fsck clean true
+P1 DESIGN mark_low = true ; repair or a scan would write 4092128000 (file a 4092128000)
+P2 step 1 after a landed commit and one that did not land, 108 shapes: too low without a word 0, right 1, a sum failed (step 2) 107
+P2b example files=2 size=1 warm=0 last save f0, lost save f1: no sum failed; mark rebuilt T+0.000000015, file f0 says T+100.000000000; mounts, fsck clean true
+P2b files=2 size=1: too low without a word 24, right 12, a sum failed 0
+P2b files=2 size=5000: too low without a word 24, right 12, a sum failed 0
+P2b files=2 size=20000: too low without a word 23, right 12, a sum failed 1
+P2b files=3 size=1: too low without a word 20, right 10, a sum failed 6
+P2b files=3 size=5000: too low without a word 20, right 10, a sum failed 6
+P2b files=3 size=20000: too low without a word 22, right 11, a sum failed 3
+P2b files=8 size=1: too low without a word 24, right 12, a sum failed 0
+P2b files=8 size=5000: too low without a word 24, right 12, a sum failed 0
+P2b files=8 size=20000: too low without a word 20, right 12, a sum failed 4
+P2b files=200 size=1: too low without a word 24, right 12, a sum failed 0
+P2b files=200 size=5000: too low without a word 24, right 12, a sum failed 0
+P2b files=200 size=20000: too low without a word 24, right 12, a sum failed 0
+P2b in all: too low 273, right 139, a sum failed 20
+P3 DESIGN trailer, each of 224 bits flipped: seen 159; reads as 'no trailer at all' 64 (bits 0..=63); accepted as good [(66, true)] (bit, values right)
+P3 with len at 24, a second flip in the values is accepted in 88 of 96 places
+P3 present crate, one bit of the magic: Stamp { secs: 1790000000, ns: 900000000 } -> Stamp { secs: 1790000000, ns: 0 }, fsck clean true
+P4 one bit (40) of a ctime's seconds: highest ctime 1101301627776 fsck clean true
+P4 of the 64 bits: highest ctime past the last second in 26, more than a day ahead in 14
+P5 two different commits on one tree: the 80 bytes of the root equal true, marks 10 and 9000 s
+P6 set_times(ctime 253402300799) ok true ; kept 253402300799 ; as i64 253402300799 ; mark still 1790000000 ; fsck clean true
+P6 set_times(ctime 18446744073709551615) ok true ; kept 18446744073709551615 ; as i64 -1 ; mark still 1790000000 ; fsck clean true
+P6 DESIGN highest ctime by scan 18446744073709551615
+P7 a delete gives a new time to inodes [1, 2] (1 the folder, 2 the catalog, 4 the queue and version ledger)
+P7 a mount with a queue left gives a time: mark 50 -> 99
+P8 bytes in the record, 3-letter key: Int in place 23 , any value stored apart 43 ; a text gains room only from 21 bytes on
+P9 gap 543
+P9 a file with nanoseconds (500000000) and 2 bytes left after its trailer of 24: 28 do not fit
+P10 one bit of the name's length: pieces 400 -> 123 ns 0 size true data at the end Some(0)
+P10 fsck: leaked 279 bad links [5]
+P10 repair: Ok(279)
+P10 after repair: fsck clean true, pieces 123, data at the end Some(0)
+P11 a change marks a ROCOMPAT bit (1) and the mark (T+9); abandoned: bit 0 mark T+9
+P12 whole-second clock: b T+500 ; mark after it T+0 ; a later file c T+0
