@@ -10,7 +10,8 @@
 //! * From the first program down into the largest branch, while that holds what its top holds and [`F`]: the branch that ends. One copy that
 //!   holds [`F`] and twice what any other copy of its node does ends alone.
 //! * It ends in two steps: first the deepest part of it that gives [`F`], then, if a page is lacking still, the rest.
-//! * What hangs under one program and holds as much as it is no swarm when it is of several process groups: the largest group ends alone.
+//! * What hangs under one program and holds as much as it is no swarm when it is of several process groups: the largest group ends alone, and
+//!   when one branch of it is chosen nobody of another group is next.
 //!
 //! It runs in a page fault, when the kernel heap may have nothing: no allocation. A set of processes is a word, a bit for each record of the
 //! table. All sums are the books' (`holders.rs`): frames and page tables. The kernel heap does not come back as pages.
@@ -127,18 +128,19 @@ impl<'a> World<'a> {
         a.filter(|a| a.0 >= F && b.is_none_or(|b| a.0 >= 2 * b.0)).map(|a| 1 << a.1)
     }
 
-    /// What hangs under `n` holds as much as it and is of several process groups: the largest of them.
-    fn group(&self, n: usize) -> Option<u64> {
+    /// What hangs under `n` holds as much as it and is of several process groups: that of `k`, which hangs there.
+    fn apart(&self, n: usize, k: usize) -> Option<u64> {
         let key = |k: usize| {
             let id = self.id(k);
             self.all.iter().find(|i| i.pid == id).or(self.all.get(k)).map_or(0, |i| i.pgid.load(Acquire))
         };
-        let first = key(self.kids(n).next()?);
-        if self.kids(n).all(|k| key(k) == first) || self.back(self.under(n)) < self.own(n) {
-            return None;
-        }
-        let of = |g: u32| self.kids(n).filter(|k| key(*k) == g).fold(0, |m, k| m | self.branch[k]);
-        self.kids(n).map(|k| (self.back(of(key(k))), key(k))).max().map(|x| of(x.1))
+        let g = self.kids(n).filter(|o| key(*o) == key(k)).fold(0, |m, o| m | self.branch[o]);
+        (g != self.under(n) && self.back(self.under(n)) >= self.own(n)).then_some(g)
+    }
+
+    /// The largest of these groups.
+    fn group(&self, n: usize) -> Option<u64> {
+        self.kids(n).filter_map(|k| self.apart(n, k)).map(|g| (self.back(g), g)).max().map(|x| x.1)
     }
 }
 
@@ -168,8 +170,9 @@ pub fn pick(all: &Procs, on: u64, going: u64) -> (u64, u64) {
     if let Some(c) = w.odd(top) {
         return (c, 0);
     }
-    let whole = w.branch[top];
+    let mut whole = w.branch[top];
     while let Some((_, _, k)) = w.largest(top).filter(|x| x.0 >= F) {
+        whole = w.apart(top, k).unwrap_or(whole); // the other groups have nothing to do with it (SR11039)
         top = k;
         if let Some(c) = w.odd(top) {
             return (c, whole & !c);

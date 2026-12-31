@@ -14,11 +14,16 @@ no boot has run it. What each candidate did in each case is kept apart, in `runs
    F is 128 MB. One copy that holds F and twice what any other copy of its node does ends alone.
 4. **Two steps:** first the deepest part of the branch that gives F. What is left of the branch is remembered for a minute after the first part
    came back (the minute is a judgement, not measured). When a page is lacking again the choice is made anew, among all. The rest goes only if
-   everyone whom the new choice names is of the rest, or was forked by one of it since; then the whole rest goes. When the new choice names anybody else,
+   everyone whom the new choice names is of the rest, or was forked by one of it since. If those named give F by themselves they go alone, once, and the
+   others stay remembered (SR11044); the next time the whole rest goes. When the new choice names anybody else,
    that one goes by the ordinary rule, and the old rest is forgotten (SR11034). The rest does not go when the first part gave nothing for a fault of
-   its own, and one run remembers nothing of another (SR11033). The tables below stop after the first part: none of them has tried this step.
-5. **Process groups:** what hangs under one program and holds as much as it is no swarm when it is of several process groups. The largest
-   group ends alone, and nobody is next.
+   its own, and one run remembers nothing of another (SR11033). The last table
+   stops after the first part; the one after it is of this step.
+5. **Process groups:** what hangs under one program and holds as much as it is no swarm when it is of several process groups. When no
+   single branch there gives F, the largest group ends alone and nobody is next. When one does, it is chosen as in 4, and only what is of its own
+   group can be next (SR11039). A program sets its own group and that of its children until they call `execve`, no others' (SR11037).
+   Today a shell gives its jobs no groups, because the terminal does not answer its question (`JOBCONTROL-NEED.md`): until it does, the column of the
+   table that counts for typed jobs is "(g2)" without groups.
 6. **The first program:** its end is the end of the run. While it holds less than F, the largest of its branches and of its own copies goes,
    however small, also when there is no branch (SR11035). It holds what does not come back when all of its copies end: what it shares with them is its
    own, what each has alone is not. A server of 300 with six copies that share it holds 300, and no small helper ends for it: the run does.
@@ -27,7 +32,8 @@ no boot has run it. What each candidate did in each case is kept apart, in `runs
    ended by itself, is no choice, however long it is stuck (SR11036). Whoever asks waits 30 s at a time and begins again 3 times, 10 times while files
    are written, as long as anything is ending; after that, about 2 minutes or 5.5, it ends itself, though nobody chose it.
 
-The question whether memory is coming, the choice, the marks of the whole part and the memory of the rest are one step, masked, under one lock.
+The question whether memory is coming, the choice, the marks and the memory of the rest are one masked step under the lock `REST` (`oom.rs`); all marks
+of one choice are set in one hold of `TABLE`, the process table's lock, under which `register` lets a fork in or refuses it (SR11038).
 On a machine without a frame pool there are no books, and the program with the largest share ends, as before.
 
 ## The last table
@@ -47,6 +53,21 @@ The rule of decision: the fewest wrong on the set a candidate was NOT chosen on,
 then the fewest innocents over all; then the shorter text. Without groups that is 2 against 2, and 6 innocents against 13. With groups 1 against 2.
 Groups break no cell on any set. So: two steps, with groups. Which programs give their children groups is an assumption of the cases (shells,
 a terminal server, a notebook server); an editor or a launcher that does it for its helpers loses them one group at a time.
+
+The second step was decided apart. Two shortages within the minute, wrong cells / innocents, the first program asking; in most cells nothing guilty is
+left at the second, so the numbers are higher:
+
+| set | the whole rest at the second | what gives F alone, once |
+|---|---|---|
+| our 28 | 2/19 | 2/19 |
+| fresh 22 | 5/38 | 5/38 |
+| harness 16 | 3/42 | **2/40** |
+| an editor of 100 starts a hog of 600 | hog and editor | the hog |
+| an editor of 500, in its terminal cargo and two rustc | rustc; editor, shell, cargo, rustc | rustc; rustc |
+| an editor starts its four helpers again for ever | the editor goes at the second | at the third |
+
+No cell gets worse. The count is 1: with none the first two cases stay wrong, without a bound the last never ends, and 2 gains nothing here and lets
+that one go on once more. The number is the readers' to argue.
 
 The shapes that both readers named:
 
@@ -68,9 +89,55 @@ editor with its server and python with its solver and breaks no cell.
 
 * **Who grows.** An idle editor of 150 goes before one of 110 that is growing. No rule over the sizes of one moment can tell. The log has, at every
   ending, what each of the eight largest held about ten seconds before, when 128 MB were left, and then. The choice does not go by it.
-* **A swarm whose starter has gone** is many small programs under the first one; a build beside it is one branch, and larger than any of them.
+* **A swarm whose starter has gone. Still wrong** (LEDGER SR11043). It is many small programs under the first one, and a build beside it is one
+  branch, larger than any of them. An editor's helpers that the shell starts again are the same case. When a starter ends, what it started hangs one
+  higher, and nothing says any more that they are of one kind. The kernel would have to keep that: the id of the node they were started from, after
+  its last process has ended, for as long as one of them lives, and count those who have the same dead starter as one branch. That is one number for
+  each process and no new constant. It must not count those whom a living shell started, nor a program that a launcher started and left, one alone.
+  What it breaks is not known: a login that starts a person's programs and ends makes one swarm of them all. Not built, not tabled.
+* **At the line of 128 MB. Still wrong at a constant.** The first program is Python with eight workers of 200. When Python holds 126, one worker ends.
+  When it holds 130, the whole run ends. The rule asks only whether the first program is itself worth ending. To be smooth there it would have to
+  know what the end of one worker gives against what is lacking now. One worker gives 200 on both sides of the line, and the first program's own
+  size would then matter only when no branch and no copy gives enough. No new constant is proposed.
+* **The helper before the hog.** A hog of 1,500 has started a program of 200: the helper goes first, the hog when a page is lacking again. It is the
+  price of sparing an editor whose server is the hog.
+* **The price of choosing anew.** The harness writer had promised that the rest of a branch goes second. A hog of 300 with a tool of 130, beside an idle editor of 350:
+
+  | | first | second |
+  |---|---|---|
+  | the rest goes unasked (18a6f065e) | the tool | the hog |
+  | chosen anew (since 09ffbcf17) | the tool | **the idle editor** |
+
+  In its words: "This is the price of choosing anew. I think it is the better side of the trade, for a hog elsewhere is the likelier case."
+* **Groups used against the rule. Still wrong:**
+
+  | case | ends | should end |
+  |---|---|---|
+  | a starter of 1 fills up to six workers of 60, all in one group | the six; then the starter with the next seven | the same |
+  | the same, each worker in a group of its own | one worker at each choice, six times of six; the starter lives, nobody else ends | the starter with all |
+  | a program joins the group of a neighbour, which the standard allows in one session (read, not run) | both, if their group is the largest | the one that joined |
+
+  What would cure the second: what a starter's branch has given at the choices of the last minute counts as that branch's when the next choice falls on
+  something it has forked since. That is the memory of the rest, kept for a group too, and no new constant. But then nobody can tell a shell
+  in which a person starts the next job from a program that evades. For the third: the group that a program was in at its `execve` counts, not one
+  it joined later. Neither is built.
 * **Sums when sets run out:** 4,096 choices of holders are kept. What a program holds alone is always known. Shared pages may find no set; then the
   sums say the most it can be, and the log says how many frames that concerns.
+
+## Two probes that are red, for the readers to rule on
+
+Both are about native programs' grants and not about who ends. Sizes in MB; the pool is 2,048, its reserve 512.
+
+**Probe 1: two native growths are counted once.** A Linux program holds 700, a small one has a page still to touch. The kernel takes memory until Linux
+programs have 122 left. Two native programs ask for 60 each; the first takes its 60, the second gives up. 61 are left, as there should be. Then
+the probe takes those until nothing is left, and the small program touches its page. It demands that the program of 700 is not asked to end.
+*Our argument:* the count is right, 61 of 61. The last step takes the room away by itself, and with none left somebody has to end for the page.
+The same probe with the page touched while the 61 are there is green.
+
+**Probe 2: the reserve holds while a grant is open.** Linux programs have 200 left. A native program asks for 60 and takes nothing yet. In the same task the
+kernel takes 60 without a grant. A Linux program then takes all it can. The probe demands that 570 are free afterwards: the reserve and the promised 60.
+*Our argument:* one task asks for 60 and takes 60, which is exactly what a window's surface does, so the kernel holds the promise for drawn. It
+could tell the two apart only if the grant were handed along with the taking. With the taking in another task the probe is green.
 
 ## Time
 

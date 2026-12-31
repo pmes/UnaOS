@@ -10,7 +10,7 @@ What is known only from memory of its source is marked (memory): bash.
 ## What happens today
 
 * `setpgid`, `getpgrp`, `getpgid`, `setsid`, `getsid` are answered, and a fork inherits the group. They are not why jobs have no groups.
-  `setpgid` still allows more than Linux: any process, any group number, also after `execve`. That is about to change, see below.
+  `setpgid` and `setsid` follow the standard's rule since a0bf1d7dd (SR11037), see below.
 * `PROBE.LNX sh` first asks `isatty(0)` and `isatty(1)`. glibc since 2.42 asks that with **TCGETS2**, which the console answers -ENOTTY, so the shell takes
   itself for a script: no prompt, no job control. Run with that refusal: 0 calls of `setpgid`; with it answered: 8 for the same three lines.
 * `sh -i` goes on, finds no `/dev/tty`, tries descriptors 2, 1, 0 with `isatty`, and says `can't access tty; job control turned off`. If only `/dev/tty`
@@ -35,8 +35,8 @@ bash, dash and BusyBox `ash` all ask TIOCGPGRP once at their start, when job con
 | TCGETS2 | ioctl 0x802C542A | as TCGETS 0x5401, but 44 bytes: 4 words of flags, `c_line`, 19 of `c_cc`, two speeds |
 | TIOCGPGRP | ioctl 0x540F | writes an `int`: the group in front. Before anybody has set one: the group of the first program. See "no stop" for a caller that is not in front |
 | TIOCSPGRP | ioctl 0x5410 | reads an `int`: that group is in front from now on. -EFAULT; -EINVAL below 1; -ESRCH if no process of the run, nor one that has ended and is not waited for, has it. Allowed from a group that is not in front: the shell calls it so after every job, with SIGTTOU ignored |
-| TIOCGSID | ioctl 0x5429 | (memory) the session: the first program's pid. No shell here was seen to ask |
-| `setpgid` 109 | | in the personality's own code, not the terminal's. To come, NOT in force yet: only oneself or one's own child that has not called `execve` (-EACCES after it, -ESRCH for anybody else), and only a group of one's own number or one that a process of the run has (-EPERM). Parent and child both call it, in either order |
+| TIOCGSID | ioctl 0x5429 | (memory) the session: what `getsid(0)` says. No shell here was seen to ask |
+| `setpgid` 109 | | in the personality's own code, not the terminal's; in force since a0bf1d7dd: only oneself or one's own child that has not called `execve` (-EACCES after it, -ESRCH for anybody else), and only a group of one's own number or one that a process of the same session has or had until it was waited for (-EPERM). The head of a session keeps its group. `setsid` is refused (-EPERM) to a program that heads a group. Parent and child both call it, in either order |
 | `wait4` 61 | | as today; `WUNTRACED` is accepted and never reports a stop |
 | `kill(-group)`, `kill(0)` | | as today |
 

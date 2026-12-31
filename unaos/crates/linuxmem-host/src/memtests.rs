@@ -1358,10 +1358,23 @@ tests! {
         let of = |i: &Arc<ProcInfo>| *r.iter().find(|x| x.0 == i.pid).unwrap();
         assert_eq!(r[0].0, hog.pid);
         let (h, i) = (of(&hog), of(&idle));
-        let least = usermem::reserve(1024 * MB) / 4 / PAGE;
+        let least = 128 * MB / PAGE; // SR11040
         assert!((least - 512..least + 512).contains(&(h.3 - h.2)), "{h:?}, {least}");
         assert!(i.2 == i.3 && i.3 >= 100 * 256);
         assert!(i.1 == i.3 && h.1 == 0, "ten seconds ago");
+    }
+
+    /// SR11040: "when 128 MB were left" is 128 MB on a larger machine too, where a quarter of the reserve is 160.
+    f62_the_record_is_of_128_mb {
+        boot(5120); // the host's own limit does not allow 6 GB
+        full(700);
+        let _first = new("first");
+        let (hog, late) = (new("hog"), new("late"));
+        fill(&hog);
+        assert!(as_task(&late, || oom::again(&mut fs::diskwait::Wait::alone(), None)) && asked(&hog));
+        let h = oom::record()[0];
+        println!("   the hog took {} MB after the record", (h.3 - h.2) / 256);
+        assert!((126..130).contains(&((h.3 - h.2) / 256)));
     }
 
     /// The reader's b04 with the kernel's taking in another task than the one that asked: it is no part of the promise (SR11021).
@@ -1435,6 +1448,20 @@ tests! {
         *sched::YIELD.lock().unwrap() = Some(ends);
         assert!(as_task(&p, || thread::begin(&p.lp).is_none()));
         assert!(p.lp.try_lock().is_some(), "the lock is still held");
+    }
+
+    /// SR11042: `execve` may take the old program away when no other thread is left, not when they have been asked to end.
+    f63_execve_waits_for_the_other_threads {
+        boot(1024);
+        let p = new("p");
+        let alone = || as_task(&p, || thread::exec_kill_others(&p));
+        assert!(alone(), "a program without threads waits for nobody");
+        let ktop = Box::leak(vec![0u64; 64].into_boxed_slice()).as_ptr() as u64 + 512;
+        assert!(as_task(&p, || thread::clone_thread(&mut p.lp.lock(), &p, ktop, 0x10f00, 0x1000, 0, 0, 0, [0; 6])) > 0);
+        let (id, cr3, kill) = sched::SPAWNED.lock().unwrap().take().unwrap();
+        assert!(!alone() && kill.is_requested() && !alone());
+        on_stack(Task { id, cr3, kill: Arc::as_ptr(&kill), own: true }, exit_call, p.pid as u64);
+        assert!(alone() && !p.is_ending() && !asked(&p));
     }
 
     /// SR11022: a write for a child that has ended and given its memory back goes nowhere.

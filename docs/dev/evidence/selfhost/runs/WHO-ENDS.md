@@ -223,3 +223,23 @@ The kernel's own choice was held against the last column in every cell, both ste
 | R16 make in make: three cc of 200 deep down, a test server 150 beside | cc | cc | cc | cc | cc | cc |
 | wrong of 16 | 2 | 2 | 0 | 2 | 2 | 0 |
 | innocents ended | 3 | 3 | 0 | 3 | 3 | 0 |
+
+## Two shortages within the minute (SR11044)
+
+The whole rest at the second shortage (0), or first the part that gives 128 MB alone (1: once, 2: twice). By `oom::again`, host.
+
+```
+ours: wrong/innocents after two shortages: all the rest 2/19, one part spared 2/19
+fresh: wrong/innocents after two shortages: all the rest 5/38, one part spared 5/38
+R11 an editor of 500 with a terminal in it, there cargo 50 and two rustc of 150 | WRONG rustc; then editor,esh,cargo,rustc | rustc; then rustc
+harness: wrong/innocents after two shortages: all the rest 3/42, one part spared 2/40
+parts that may go alone=0, an editor starts a hog of 600: helper,helper,helper,helper; then editor,hog
+parts that may go alone=0, an editor has cargo and two rustc of 150 in its terminal: rustc; then editor,esh,cargo,rustc
+parts that may go alone=0, an editor starts four helpers again for ever: helper,helper,helper,helper; then editor,helper,helper,helper,helper
+parts that may go alone=1, an editor starts a hog of 600: helper,helper,helper,helper; then hog
+parts that may go alone=1, an editor has cargo and two rustc of 150 in its terminal: rustc; then rustc
+parts that may go alone=1, an editor starts four helpers again for ever: helper,helper,helper,helper; then helper,helper,helper,helper; then editor,helper,helper,helper,helper
+parts that may go alone=2, an editor starts a hog of 600: helper,helper,helper,helper; then hog
+parts that may go alone=2, an editor has cargo and two rustc of 150 in its terminal: rustc; then rustc
+parts that may go alone=2, an editor starts four helpers again for ever: helper,helper,helper,helper; then helper,helper,helper,helper; then helper,helper,helper,helper; then editor,helper,helper,helper,helper
+```

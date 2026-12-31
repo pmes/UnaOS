@@ -84,6 +84,9 @@ tests! {
         assert!(!asked(&cargo));
     }
 
+    /// Stays red. When its reader judged it, cargo ended for the family, because what the first program shares with its copies counted for nobody.
+    /// Since SR11035 it counts: the family of 300 is the first program, it is what ends, and its end is the end of the run, cargo too.
+    /// Under a shell the family ends and cargo lives (r05).
     a05_the_family_that_holds_the_memory_ends {
         boot(1024);
         let parent = holding("parent", 300);
@@ -178,6 +181,8 @@ tests! {
         assert_eq!(proc::room_for_one(), Some(0));
     }
 
+    /// Stays red, and not because the run ends: cargo ends and the mapper lives. The mapper is the first program and has started cargo, and of a branch the
+    /// deepest part that gives 128 MB goes first: cargo with its 200. The mapper would be next. Under a shell the mapper ends and cargo lives (r11).
     a11_the_mapper_of_a_file_is_reckoned_at_what_its_end_gives {
         boot(4096);
         let m = new("mapper");

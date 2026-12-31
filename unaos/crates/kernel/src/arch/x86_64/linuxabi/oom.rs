@@ -8,11 +8,13 @@
 //! waits for a busy disk, holding nothing, and touches again. A program of UnaOS itself is never ended for a Linux one.
 //!
 //! The question whether memory is on its way, the choice, the marks of all that end together, and what is remembered for the next choice are
-//! ONE step: masked, under [`REST`], on the one core where all of these programs run.
+//! ONE step, masked, under the lock [`REST`]; the marks are set in one hold of the process table's lock, under which a fork joins or is refused
+//! (`table.rs::mark_all`). Who holds what comes from the books, which count on it that all of these programs run on one core.
 
 use alloc::sync::Arc;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
+use super::choice::F;
 use super::{proc, proc::ProcInfo, vm, AddrSpace};
 use crate::fs::diskwait::Wait;
 
@@ -26,23 +28,22 @@ const RENEWALS: [u8; 2] = [3, 10];
 /// Programs ended here since boot.
 pub static ENDED: AtomicU64 = AtomicU64::new(0);
 
-/// Is the room so small that the memory card speaks, and [`look_early`] has looked?
+/// Is the room below [`F`], and has [`look_early`] looked?
 static LOW: AtomicBool = AtomicBool::new(false);
 
-/// `(pid, pages it had to itself about ten seconds ago, the same when the room first fell below a quarter of the reserve, and now)`.
+/// `(pid, pages it had to itself about ten seconds ago, the same when the room first fell below 128 MB, and now)`.
 type Row = (u32, u64, u64, u64);
 /// The programs as they were when the last one was chosen to end, the largest first (SR11026). The rule does not go by it: it is there so that a later
 /// one can be judged by real endings, who took the last of the memory and who sat still.
 static RECORD: crate::sync::Mutex<[Row; 8]> = crate::sync::Mutex::new([(0, 0, 0, 0); 8]);
 
-/// Asked where pages are given out, at every MiB: a look now and then would come too late for a fast program. Below a quarter of the
-/// reserve what each program has is kept, once, until there is twice that room again.
+/// Asked where pages are given out, at every MiB: a look now and then would come too late for a fast program. Below [`F`]
+/// what each program has is kept, once, until there is twice that room again (SR11040).
 pub(super) fn look_early() {
-    let reserve = crate::usermem::reserve(crate::frames::pool_total());
     let room = crate::usermem::room_linux() + super::pages::idle_bytes();
-    if room > reserve / 2 {
+    if room > 2 * F {
         LOW.store(false, Ordering::Relaxed);
-    } else if room < reserve / 4 && !LOW.swap(true, Ordering::Relaxed) {
+    } else if room < F && !LOW.swap(true, Ordering::Relaxed) {
         super::holders::note();
     }
 }
@@ -81,8 +82,12 @@ struct Rest {
     who: [u64; 64],
     n: usize,
     of: u64,
+    /// So often has a part of it gone alone since the first part did.
+    spared: u8,
 }
-static REST: crate::sync::Mutex<Rest> = crate::sync::Mutex::new(Rest { who: [0; 64], n: 0, of: 0 });
+/// So often it may: the least with which a program that starts its helpers again for ever comes to its end (SR11044).
+const SPARED: u8 = 1;
+static REST: crate::sync::Mutex<Rest> = crate::sync::Mutex::new(Rest { who: [0; 64], n: 0, of: 0, spared: 0 });
 /// It is forgotten so long after the memory of the first part came back: after that it is another shortage.
 const REST_MS: u64 = 60_000;
 static GAVE_BACK: AtomicU64 = AtomicU64::new(0);
@@ -93,7 +98,7 @@ static CHOSEN_AT: AtomicU64 = AtomicU64::new(0);
 pub(super) fn forget() {
     crate::arch::without_interrupts(|| {
         let mut r = REST.lock();
-        (r.n, r.of) = (0, 0);
+        (r.n, r.of, r.spared) = (0, 0, 0);
         *RECORD.lock() = [(0, 0, 0, 0); 8];
     });
     GAVE_BACK.store(0, Ordering::Release);
@@ -174,9 +179,9 @@ pub fn again(w: &mut Wait, asp: Option<&AddrSpace>) -> bool {
     }
     match choose() {
         Did::Wait => {}
-        Did::Chose(all, who) => {
+        Did::Chose(all, who, part) => {
             say_record();
-            (0..64).filter(|k| who >> k & 1 != 0).filter_map(|k| all.get(k)).for_each(|i| go(i, false));
+            (0..64).filter(|k| who >> k & 1 != 0).filter_map(|k| all.get(k)).for_each(|i| go(i, false, part));
             if me.is_ending() {
                 return false;
             }
@@ -205,8 +210,8 @@ pub fn again(w: &mut Wait, asp: Option<&AddrSpace>) -> bool {
 enum Did {
     /// Memory is on its way.
     Wait,
-    /// These are marked, a bit for each record.
-    Chose(proc::Procs, u64),
+    /// These are marked, a bit for each record; are they a first part or the rest.
+    Chose(proc::Procs, u64, &'static str),
     /// There is nobody, or it helps no more: then whoever asks ends. `true`: the disk does not take the changes.
     Nobody(bool),
 }
@@ -240,17 +245,25 @@ fn choose() -> Did {
             });
         }
         rest.n = 0;
-        let mut part = 0;
+        let (mut part, mut again) = (0, false);
         if on != 0 {
-            let after;
+            let mut after;
             (part, after) = if crate::frames::pool_total() != 0 { super::choice::pick(&all, on, c.who) } else { (by_share(&all, on), 0) };
-            // Always chosen anew, among all. The rest goes too when everyone chosen is of it; when somebody else holds the memory it is
+            // Always chosen anew, among all. The rest may go too when everyone chosen is of it; when somebody else holds the memory it is
             // spared (SR11034).
-            let its_own = part != 0 && part & !next == 0;
-            if its_own {
-                part = next;
+            again = part != 0 && part & !next == 0;
+            // What of it was chosen gives enough by itself: the others stay remembered, once (SR11044).
+            let spaces = (0..64).filter(|k| part >> k & 1 != 0).filter_map(|k| all.get(k)).fold(c.who, |m, i| m | 1 << i.books.number);
+            if again && rest.spared < SPARED && super::holders::comes_back(spaces).0 * super::PAGE >= F {
+                (after, again) = (next & !part, false);
+                rest.spared += 1;
+            } else {
+                rest.spared = 0;
+                if again {
+                    part = next;
+                }
             }
-            for i in (0..64).filter(|k| !its_own && after >> k & 1 != 0).filter_map(|k| all.get(k)) {
+            for i in (0..64).filter(|k| !again && after >> k & 1 != 0).filter_map(|k| all.get(k)) {
                 let n = rest.n;
                 rest.who[n] = i.born;
                 rest.n += 1;
@@ -263,17 +276,11 @@ fn choose() -> Did {
         let now = ms.max(CHOSEN_AT.load(Ordering::Relaxed) + 1);
         CHOSEN_AT.store(now, Ordering::Relaxed);
         rest.of = now;
-        // Parents are before their children in the table. A child that is made meanwhile is refused (`register`) or found by the second look.
-        (0..64).filter(|k| part >> k & 1 != 0).filter_map(|k| all.get(k)).for_each(|i| { mark(i, now); });
-        let mut seen = proc::snapshot();
-        loop {
-            let new = |i: &&Arc<ProcInfo>| !i.is_ending() && !all.iter().any(|a| Arc::ptr_eq(a, i)) && seen.iter().any(|m| m.oom.load(Ordering::Acquire) == now && i.made_by(m));
-            let Some(i) = seen.iter().find(new) else { break };
-            mark(i, now);
-            seen = proc::snapshot();
-        }
-        let who = (0..64).filter(|k| seen.get(*k).is_some_and(|i| i.oom.load(Ordering::Acquire) == now)).fold(0, |m, k| m | 1 << k);
-        Did::Chose(seen, who)
+        let chosen = |i: &ProcInfo| i.oom.load(Ordering::Acquire) == now;
+        proc::mark_all(&all, part, chosen, |i| { mark(i, now); });
+        let seen = proc::snapshot();
+        let who = (0..64).filter(|k| seen.get(*k).is_some_and(|i| chosen(i))).fold(0, |m, k| m | 1 << k);
+        Did::Chose(seen, who, if again { "rest" } else { "first" })
     })
 }
 
@@ -294,15 +301,15 @@ fn mark(i: &Arc<ProcInfo>, now: u64) -> bool {
 /// `me` ends by itself. `disk`: memory that should have come back did not.
 fn end_me(me: &Arc<ProcInfo>, disk: bool) {
     if mark(me, crate::arch::ms().max(1)) {
-        go(me, disk);
+        go(me, disk, "asker");
     }
 }
 
 /// `i` is marked: say why in the terminal it runs in, and ask its tasks to end.
-fn go(i: &Arc<ProcInfo>, disk: bool) {
+fn go(i: &Arc<ProcInfo>, disk: bool, part: &str) {
     let mib = i.books.size() >> 20; // with what others hold too
     ENDED.fetch_add(1, Ordering::Relaxed);
-    serial_println!("[linuxabi] memory full: pid={} ended, held_mib={} pool_pages={} free_mib={} disk={}", i.pid, mib, vm::POOL_PAGES_USED.load(Ordering::Relaxed), crate::frames::free_bytes() >> 20, disk as u8);
+    serial_println!("[linuxabi] memory full: pid={} ended, held_mib={} pool_pages={} free_mib={} disk={} part={} name={}", i.pid, mib, vm::POOL_PAGES_USED.load(Ordering::Relaxed), crate::frames::free_bytes() >> 20, disk as u8, part, super::memcard::name(i));
     super::memcard::ended(i, disk);
     i.end(None);
 }

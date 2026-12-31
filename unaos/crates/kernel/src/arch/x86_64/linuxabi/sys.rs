@@ -1428,11 +1428,8 @@ pub fn handle(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, nr: u64, a: [u
         109 => proc::setpgid(info, a[0], a[1]),
         111 => info.pgid.load(Ordering::Acquire) as i64,
         121 => proc::getpgid(info, a[0]),
-        112 => {
-            info.pgid.store(info.pid, Ordering::Release);
-            info.pid as i64
-        }
-        124 => info.pgid.load(Ordering::Acquire) as i64,
+        112 => proc::setsid(info),
+        124 => proc::getsid(info, a[0]),
         63 => {
             let mut u = [0u8; 390];
             for (i, s) in ["Linux", "unaos", "6.1.0-unaos", "#1 UnaOS linuxabi", "x86_64", "(none)"].iter().enumerate() {

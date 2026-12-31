@@ -178,14 +178,15 @@ fn pick(w: &World, how: How, groups: bool, kept: &mut Kept) -> Vec<usize> {
     // One copy that holds twice what any other does.
     let odd = |h: u32| { let c = copies(h); c.first().filter(|x| (x.0 >= F || h == first) && c.get(1).is_none_or(|y| x.0 >= 2 * y.0)).map(|x| vec![x.1]) };
     // What hangs under `top` and holds as much: is it of several groups? Then the largest.
-    let group = |top: u32| {
+    let groups_of = |top: u32| {
         let mut of: Vec<(u32, Vec<usize>)> = vec![];
         for c in kids(top) {
             let g = w.ps.iter().find(|i| i.pid == c).unwrap_or(&w.ps[members(c)[0]]).pgid.load(SeqCst);
             match of.iter_mut().find(|x| x.0 == g) { Some(x) => x.1.extend(branch(c)), None => of.push((g, branch(c))) }
         }
-        (groups && of.len() > 1 && w.back(&hang(top)) >= own(top)).then(|| of.into_iter().max_by_key(|x| (w.back(&x.1), x.0)).unwrap().1)
+        (groups && of.len() > 1 && w.back(&hang(top)) >= own(top)).then_some(of)
     };
+    let group = |top: u32| groups_of(top).map(|of| of.into_iter().max_by_key(|x| (w.back(&x.1), x.0)).unwrap().1);
     let mut top = first;
     while let Some((a, c)) = big(top) {
         if top == first {
@@ -198,8 +199,9 @@ fn pick(w: &World, how: How, groups: bool, kept: &mut Kept) -> Vec<usize> {
     }
     if let Some(k) = odd(top) { return k }
     if how == How::Steps {
-        let (all, mut v) = (branch(top), top);
+        let (mut all, mut v) = (branch(top), top);
         while let Some((_, c)) = big(v).filter(|x| x.0 >= F) {
+            if let Some(of) = groups_of(v) { all = of.into_iter().map(|x| x.1).find(|g| branch(c).iter().all(|k| g.contains(k))).unwrap() }
             v = c;
             if let Some(k) = odd(v) { kept.rest = all.iter().filter(|x| !k.contains(x)).map(|x| w.ps[*x].pid).collect(); return k }
         }
@@ -532,8 +534,8 @@ tests! {
         }
     }
 
-    /// SR11034: who goes when a page is lacking again, after four cc of a make have ended. Another four of the same make: they and the make,
-    /// within the minute; they alone, later. A hog elsewhere: the hog, and the make lives.
+    /// SR11034: who goes when a page is lacking again, after four cc of a make have ended. Another four of the same make: they alone, and
+    /// when there are four more within the minute the make goes with them. A hog elsewhere: the hog, and the make lives.
     f55_the_rest_goes_only_for_its_own_doing {
         for (what, after) in [("its own", 40_000), ("its own", 61_000), ("a hog", 1_000)] {
             if arch::memory::POOL.get().is_none() { boot(2048) } else { clean() }
@@ -551,12 +553,20 @@ tests! {
             assert!(asks());
             println!("   {what}, {after} ms later: new ones end={}, make ends={}, editor ends={}", new.iter().filter(|i| asked(i)).count(), asked(&make), asked(&e));
             assert!(new.iter().all(asked) && !asked(&e));
-            assert_eq!(asked(&make), what == "its own" && after < 60_000);
+            assert!(!asked(&make), "what was chosen gives enough alone, once (SR11044)");
             others(); others();
+            if what == "its own" {
+                let new = four();
+                NOW.fetch_add(after, Relaxed);
+                assert!(asks() && new.iter().all(asked) && !asked(&e));
+                println!("   and once more: make ends={}", asked(&make));
+                assert_eq!(asked(&make), after < 60_000);
+                others(); others();
+            }
         }
     }
 
-    /// SR11034, the harness writer's case: an editor starts its four helpers again at once. The next shortage ends it with the new ones, and no swarm
+    /// SR11034, the harness writer's case: an editor starts its four helpers again at once. The next shortage but one ends it with the new ones, and no swarm
     /// without a starter is left, for which somebody of 90 would end.
     f56_the_rest_goes_with_what_it_started_since {
         boot(2048);
@@ -567,6 +577,9 @@ tests! {
         let asks = || as_task(&a, || oom::again(&mut fs::diskwait::Wait::alone(), None));
         let v = four();
         assert!(asks() && v.iter().all(asked) && !asked(&e));
+        others(); others();
+        let v = four();
+        assert!(asks() && v.iter().all(asked) && !asked(&e), "they give enough alone, once (SR11044)");
         others(); others();
         let v = four();
         assert!(asks());
@@ -632,6 +645,135 @@ tests! {
         NOW.fetch_add(31_000, Relaxed);
         assert!(!asks(&b) && asked(&b) && !asked(&h3), "two choices came to nothing");
         drop((l1, l2, l3));
+    }
+
+    /// SR11037: a program puts only itself and its own children that have not called `execve` into a group, one that is there in its session.
+    f59_who_may_set_a_group {
+        #[allow(non_snake_case)]
+        let (ESRCH, EPERM, EACCES, EINVAL): (i64, i64, i64, i64) = (-3, -1, -13, -22);
+        boot(1024);
+        let set = |me: &I, pid: u32, g: i64| proc::setpgid(me, pid as u64, g as u64);
+        let of = |i: &I| i.pgid.load(SeqCst);
+        let s = sh();
+        let child = |dad: &I| { let c = fork(dad, "c").unwrap(); c.pgid.store(of(dad), SeqCst); c };
+        // As a shell does it, from both sides and in either order.
+        let (a, b) = (child(&s), child(&s));
+        assert_eq!((set(&s, a.pid, a.pid as i64), set(&a, 0, a.pid as i64), set(&a, 0, 0)), (0, 0, 0));
+        assert_eq!((set(&b, 0, a.pid as i64), set(&s, b.pid, a.pid as i64)), (0, 0));
+        assert_eq!((of(&s), of(&a), of(&b)), (s.pid, a.pid, a.pid));
+        // After its execve the child does it itself or nobody does.
+        proc::starts(&a);
+        assert_eq!((set(&s, a.pid, s.pid as i64), set(&a, 0, s.pid as i64)), (EACCES, 0));
+        // Others' programs, one's parent, a grandchild, nobody.
+        let g = child(&b);
+        assert_eq!((set(&a, b.pid, 0), set(&b, s.pid, 0), set(&s, g.pid, 0), set(&s, 999, 0)), (ESRCH, ESRCH, ESRCH, ESRCH));
+        // A group that is not there, and no number.
+        assert_eq!((set(&b, 0, 999), set(&b, 0, -5), of(&b)), (EPERM, EINVAL, a.pid));
+        // The first of a pipe has ended and is not waited for: its group is there still. When it is waited for it is not.
+        let (x, y) = (child(&s), child(&s));
+        assert_eq!(set(&s, x.pid, 0), 0);
+        let gone = x.pid;
+        exits(&x); drop(x); others(); others();
+        assert_eq!((set(&s, gone, gone as i64), set(&y, 0, gone as i64), set(&s, y.pid, gone as i64)), (0, 0, 0));
+        // Another session: its members are out of reach, and it is of theirs.
+        assert_eq!((proc::setsid(&s), proc::setsid(&b)), (EPERM, b.pid as i64));
+        assert_eq!((set(&s, b.pid, s.pid as i64), set(&b, 0, s.pid as i64), set(&b, 0, 0), proc::getsid(&s, b.pid as u64)), (EPERM, EPERM, EPERM, b.pid as i64));
+        assert_eq!(set(&y, 0, b.pid as i64), EPERM);
+        let c = child(&b);
+        assert_eq!((proc::getsid(&c, 0), set(&c, 0, 0)), (b.pid as i64, 0));
+    }
+
+    /// SR11037, the harness writer's two cases. A wild program puts a server into an editor's group. And a starter gives each of its workers a group of
+    /// its own: one worker goes at each choice, which is not cured (`VICTIM-RULE.md`).
+    f60_groups_are_no_weapon {
+        boot(4096);
+        for (what, own) in [("wild", true), ("dodge", false), ("dodge", true)] {
+            clean();
+            let s = sh();
+            let ask = |a: &I| { assert!(as_task(a, || oom::again(&mut fs::diskwait::Wait::alone(), None))); };
+            if what == "wild" {
+                let i = run("sh2", Some(&s), 2);
+                let v = [run("wild", Some(&i), 118), run("editor", Some(&i), 60), run("server", Some(&i), 62)];
+                let r = proc::setpgid(&v[0], v[2].pid as u64, v[1].pid as u64);
+                ask(&s);
+                println!("   wild 118 sets the group of a server of 62 to an editor's of 60: {r}; end: wild {}, editor {}, server {}", asked(&v[0]), asked(&v[1]), asked(&v[2]));
+                assert!(asked(&v[0]) && !asked(&v[1]) && !asked(&v[2]));
+            } else {
+                let (e, b) = (run("editor", Some(&s), 100), run("bomb", Some(&s), 1));
+                let bees = |n: usize| (0..n).for_each(|_| { let i = run("bee", Some(&b), 60); if own { assert_eq!(proc::setpgid(&i, 0, 0), 0) } });
+                let live = || proc::snapshot().iter().filter(|i| i.is_live()).count();
+                bees(6);
+                let mut n = vec![];
+                while n.len() < 6 && b.is_live() { let was = live(); ask(&s); others(); others(); n.push(was - live()); if b.is_live() { bees(9 - live()) } }
+                println!("   a starter fills up to six workers of 60, a group each={own}: so many end at each choice {n:?}; the starter lives={}, the editor lives={}", b.is_live(), e.is_live());
+                assert!(e.is_live());
+            }
+            others(); others();
+        }
+    }
+
+    /// SR11039: a notebook server, the first program, of 140 with notebooks of 139, 60 and 40, each in a group of its own. The first ends, and the
+    /// server and the others are not next for what comes later. In one group they are.
+    f61_nobody_is_next_across_groups {
+        boot(1024);
+        for own in [true, false] {
+            clean();
+            let n = run("notebook", None, 140);
+            let v: Vec<I> = [139, 60, 40].iter().map(|m| run("kernel", Some(&n), *m)).collect();
+            if !own { v.iter().for_each(|i| i.pgid.store(n.pid, SeqCst)) }
+            let all = proc::snapshot();
+            let (part, rest) = l::choice::pick(&all, 0b1111, 0);
+            println!("   a group each={own}: ends {part:#b}, next {rest:#b}");
+            assert_eq!((part, rest), (0b10, if own { 0 } else { 0b1101 }));
+            drop((n, v, all));
+        }
+    }
+
+    /// Two shortages within the minute, by the kernel's road, over all sets. What it was with the whole rest at the second is in `runs/WHO-ENDS.md`.
+    victims_two_shortages {
+        boot(4608);
+        for (set, cases) in [("ours", mine()), ("fresh", readers()), ("harness", harness())] {
+            let mut total = [0; 2];
+            for case in &cases {
+                clean();
+                let v = (case.make)();
+                let (mut bad, mut log) = (false, vec![]);
+                for _ in 0..2 {
+                    let ps: Vec<I> = proc::snapshot().into_iter().filter(|i| i.is_live() && !i.is_ending()).collect();
+                    let Some(first) = ps.iter().find(|i| i.pid == 1) else { break };
+                    let any = ps.iter().any(|i| case.guilty(i));
+                    as_task(first, || oom::again(&mut fs::diskwait::Wait::alone(), None));
+                    let gone: Vec<&I> = ps.iter().filter(|i| asked(first) || asked(i)).collect();
+                    bad |= any && gone.iter().any(|i| !case.guilty(i));
+                    total[1] += gone.iter().filter(|i| !case.guilty(i)).count();
+                    log.push(gone.iter().map(|i| memcard::name(i).to_string()).collect::<Vec<_>>().join(","));
+                    others(); others();
+                }
+                drop(v);
+                total[0] += bad as usize;
+                println!("   {}{} | {}", if bad { "WRONG " } else { "" }, case.name, log.join("; then "));
+            }
+            println!("   {set}: wrong {}, innocents {} after two shortages", total[0], total[1]);
+        }
+        {
+            for what in ["starts a hog of 600", "has cargo and two rustc of 150 in its terminal", "starts four helpers again for ever"] {
+                clean();
+                let s = sh();
+                let e = run("editor", Some(&s), if what.starts_with("has") { 500 } else { 100 });
+                let four = || (0..4).for_each(|_| { run("helper", Some(&e), 75); });
+                if what.starts_with("has") { let t = run("esh", Some(&e), 2); let g = run("cargo", Some(&t), 50); (0..2).for_each(|_| { run("rustc", Some(&g), 150); }) } else { four() }
+                let mut log = vec![];
+                for n in 0..6 {
+                    let ps: Vec<I> = proc::snapshot().into_iter().filter(|i| i.is_live()).collect();
+                    assert!(as_task(&s, || oom::again(&mut fs::diskwait::Wait::alone(), None)));
+                    log.push(ps.iter().filter(|i| asked(i)).map(|i| memcard::name(i).to_string()).collect::<Vec<_>>().join(","));
+                    others(); others();
+                    if !e.is_live() || what.starts_with("has") && n == 1 { break }
+                    if what.contains("hog") { if n == 1 { break } run("hog", Some(&e), 600); } else if what.contains("ever") { four() }
+                }
+                println!("   an editor {what}: {}", log.join("; then "));
+            }
+        }
     }
 
     /// SR11033: what one run remembers is nothing to the next, whose programs have the same pids. A family of the first run ends in part; within the
