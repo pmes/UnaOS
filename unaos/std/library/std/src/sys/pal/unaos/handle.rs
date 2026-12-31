@@ -41,8 +41,15 @@ impl Handle {
         cvt(r).map(|n| n as usize)
     }
 
-    pub fn read_buf(&self, cursor: BorrowedCursor<'_, u8>) -> io::Result<()> {
-        io::default_read_buf(|b| self.read(b), cursor)
+    pub fn read_buf(&self, mut cursor: BorrowedCursor<'_, u8>) -> io::Result<()> {
+        let len = cursor.capacity();
+        // SAFETY: the kernel only writes there, at most `len` bytes, and its answer is how many.
+        unsafe {
+            let at = cursor.as_mut().as_mut_ptr().cast();
+            let n = cvt(abi::read(self.raw(), at, len, FILE_AT_POS))?;
+            cursor.advance(n as usize);
+        }
+        Ok(())
     }
 
     pub fn read_vectored(&self, bufs: &mut [IoSliceMut<'_>]) -> io::Result<usize> {

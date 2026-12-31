@@ -3,8 +3,8 @@
 //! Every answer is the kernel's: zero or more, or an error of this crate. A kernel that does not
 //! have a call yet answers `ENOSYS`. Paths are UTF-8; one that does not begin with `/` begins in
 //! the current folder. Times are in nanoseconds, with `FUTEX_FOREVER` for none. A handle names a
-//! file, a folder, one end of a pipe, the console or a socket; a program starts with 0 its input, 1 its
-//! output and 2 its error output.
+//! file, a folder, one end of a pipe, the console or a socket; a program starts with 0 its input, 1
+//! its output and 2 its error output.
 
 use crate::*;
 
@@ -409,8 +409,9 @@ pub fn net_bind(handle: u64, addr: &NetAddr) -> i64 {
     }
 }
 
-/// Connect a stream, and wait for it: on a handle that does not wait, `EINPROGRESS`, and the socket can be written when
-/// it is known how it went. A datagram socket only remembers the address; of family 0 it forgets it.
+/// Connect a stream, and wait for it: on a handle that does not wait, `EINPROGRESS`, and the socket
+/// can be written when it is known how it went. A datagram socket only remembers the address; of
+/// family 0 it forgets it.
 pub fn net_connect(handle: u64, addr: &NetAddr) -> i64 {
     // SAFETY: `addr` is readable for the length given.
     unsafe {
@@ -489,8 +490,8 @@ pub fn net_group(handle: u64, op: u64, group: &NetGroup) -> i64 {
     }
 }
 
-/// The addresses of the machine `name`, the best first and with port 0. How many there are, also when `out` has no room
-/// for all.
+/// The addresses of the machine `name`, the best first and with port 0. How many there are, also
+/// when `out` has no room for all.
 pub fn net_resolve(name: &str, out: &mut [NetAddr]) -> i64 {
     // SAFETY: `name` is readable and `out` writable for the lengths given.
     unsafe {

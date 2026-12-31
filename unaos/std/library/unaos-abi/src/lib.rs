@@ -241,7 +241,8 @@ pub struct ListEntry {
     pub kind: u32,
 }
 
-// Sockets. A socket is a handle: reading, writing, closing, duplicating, polling and not waiting are the calls above.
+// Sockets. A socket is a handle: reading, writing, closing, duplicating, polling and not waiting
+// are the calls above.
 pub const SYS_NET_SOCKET: u64 = 121;
 pub const SYS_NET_BIND: u64 = 122;
 pub const SYS_NET_CONNECT: u64 = 123;
@@ -345,8 +346,8 @@ pub struct NetMsg {
     /// To whom; family 0 is the connected peer. `SYS_NET_RECV` writes who sent it.
     pub addr: NetAddr,
 }
-/// What `SYS_NET_GROUP` reads: a multicast group, and on which interface. That is an address of its own for IPv4, and
-/// `scope` for IPv6; 0 is the kernel's choice.
+/// What `SYS_NET_GROUP` reads: a multicast group, and on which interface. That is an address of its
+/// own for IPv4, and `scope` for IPv6; 0 is the kernel's choice.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct NetGroup {
@@ -519,7 +520,7 @@ pub const CALLS: &[(u64, &str, &[&str])] = &[
     (SYS_FOLDER_GET, "SYS_FOLDER_GET", &["buf", "len"]),
     (SYS_FOLDER_SET, "SYS_FOLDER_SET", &["path", "path_len"]),
     (SYS_FILE_LOCK, "SYS_FILE_LOCK", &["handle", "op"]),
-    (SYS_FILE_SET_TIMES, "SYS_FILE_SET_TIMES", &["handle", "times", "len"]),
+    (SYS_FILE_SET_TIMES, "SYS_FILE_SET_TIMES", &["handle", "times", "FILE_TIMES_LEN"]),
     (SYS_FILE_FLAGS, "SYS_FILE_FLAGS", &["handle", "mask", "value"]),
     (SYS_START_INFO, "SYS_START_INFO", &["which", "buf", "len"]),
     (SYS_NET_SOCKET, "SYS_NET_SOCKET", &["family", "kind"]),

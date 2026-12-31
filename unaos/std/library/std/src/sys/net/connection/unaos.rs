@@ -1,6 +1,6 @@
-//! UnaOS: a socket is one more kind of kernel handle. Its options, its timeouts among them, and its error are the
-//! kernel's, so that duplicates of the handle and other code in the program see the same. Only not waiting belongs to
-//! one handle.
+//! UnaOS: a socket is one more kind of kernel handle. Its options, its timeouts among them, and its
+//! error are the kernel's, so that duplicates of the handle and other code in the program see the
+//! same. Only not waiting belongs to one handle.
 use unaos_abi::{self as abi, *};
 
 use crate::io::{self, BorrowedCursor, IoSlice, IoSliceMut};
@@ -317,8 +317,8 @@ pub struct TcpListener(Socket);
 
 impl TcpListener {
     pub fn bind<A: ToSocketAddrs>(addr: A) -> io::Result<TcpListener> {
-        // An old connection on the port does not hinder this, and another listener always does: there is no option to
-        // set for it.
+        // An old connection on the port does not hinder this, and another listener always does:
+        // there is no option to set for it.
         each_addr(addr, |addr| {
             let s = Socket::new(addr, NET_STREAM)?;
             s.bind(addr)?;

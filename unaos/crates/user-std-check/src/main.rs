@@ -4,8 +4,8 @@
 //! Checks Rust's std on UnaOS from inside a Rust program: every line compares what std did with what std promises.
 //!
 //!   PASS   std kept its promise
-//!   LACKS  UnaOS cannot do it yet: the check is under a piece in `PIECES` that the kernel does not have, or in
-//!          `NEVER`, and std refused with exactly the error known for that
+//!   LACKS  UnaOS cannot do it yet: the check is under a piece in `PIECES` that the kernel does not have, and std
+//!          refused with exactly the error known for that
 //!   FAIL   anything else, any other "unsupported" too
 //!
 //! The run is good, and the exit code 0, only if nothing failed and exactly the known checks lacked. When the kernel
@@ -21,6 +21,7 @@
 use std::cell::Cell;
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{self, BufRead, BufReader, ErrorKind, IsTerminal, Read, Seek, SeekFrom, Write};
+use std::net::{Ipv4Addr, Ipv6Addr, Shutdown, TcpListener, TcpStream, ToSocketAddrs, UdpSocket};
 use std::os::unaos::io::{FromRawHandle, HandleExt, IntoRawHandle, OwnedHandle};
 use std::os::unaos::process::{ChildExt, CommandExt};
 use std::path::Path;
@@ -33,13 +34,13 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 /// The kernel's pieces: its calls, whether the kernel this list is for has them, and the checks that need them.
 /// Without `SYS_THREAD_PTR` (90) no program of std starts at all.
 const PIECES: &[(&str, bool, &[&str])] = &[
-    ("82 how a child ended", false, &[CODE, KILL, EXIT, OUTPUT, LOUD, INHERIT, NULL, TO_FILE, WHERE, STOP]),
+    ("82 how a child ended", false, &[CODE, KILL, EXIT, OUTPUT, LOUD, INHERIT, NULL, TO_FILE, WHERE, STOP, NET_CHILD]),
     ("83 start a program", false, CHILDREN),
     ("83+ and give it more than three handles", false, &[HANDLES]),
     ("84 pipe", false, &[PIPE, NO_PROGRAM, INPUT, KILL, OUTPUT, LOUD, BYTES, RANDOM, WHERE, MANY, HANDLES, STOP, HOLD, NO_WAIT]),
     ("85 be asked to stop", false, &[STOP]),
     ("86 ask a child to stop", false, &[STOP]),
-    ("89 wait for several", false, &[OUTPUT, LOUD, WHERE]),
+    ("89 wait for several", false, &[OUTPUT, LOUD, WHERE, NET_TIME]),
     ("91 and 93 threads", false, THREADS),
     ("92 wait on a word", false, &[WAIT]),
     ("94 numbers", false, &[CPUS]),
@@ -47,7 +48,7 @@ const PIECES: &[(&str, bool, &[&str])] = &[
     ("100 to 105, 108 files", false, FILES),
     ("106 set the length", false, &[CUT]),
     ("107 to the disk", false, &[TO_DISK]),
-    ("109 a second handle", false, &[CLONE, TO_FILE, LOCK, NO_WAIT]),
+    ("109 a second handle", false, &[CLONE, TO_FILE, LOCK, NO_WAIT, NET_CHILD]),
     ("110 list a folder", false, &[LIST, FOLDERS]),
     ("111 and 112 folders", false, &[LIST, FOLDERS, TIMES]),
     ("113 rename", false, &[RENAME, REPLACE]),
@@ -56,14 +57,14 @@ const PIECES: &[(&str, bool, &[&str])] = &[
     ("117 what a program was started with", false, &[EXE, WHERE, MANY]),
     ("118 lock a file", false, &[LOCK, HOLD]),
     ("119 set a file's times", false, &[TIMES]),
-    ("120 not wait", false, &[NO_WAIT]),
+    ("120 not wait", false, &[NO_WAIT, NET_TIME]),
+    ("121 to 129 sockets", false, NETS),
+    ("130 their options", false, &[NET_TIME, NET_OPTIONS]),
+    ("131 groups of machines", false, &[NET_GROUP]),
+    ("132 names of machines", false, &[NET_NAMES]),
 ];
 
-/// Not in std for UnaOS at all.
-const NEVER: &[&str] = &[NET];
-
 const NO_CALL: &str = "this kernel does not have the call (os error 38) (Unsupported)";
-const NOT_HERE: &str = "operation not supported on this platform (Unsupported)";
 /// The kernel knows no request of that length.
 const NO_REQUEST: &str = "invalid argument (os error 22) (InvalidInput)";
 /// A list is refused memory as a whole, without the kernel's reason.
@@ -81,9 +82,6 @@ fn has(piece: &str, table: bool) -> bool {
 
 /// The error this check is known to end with here, if it is.
 fn known(check: &str) -> Option<&'static str> {
-    if NEVER.contains(&check) {
-        return Some(NOT_HERE);
-    }
     let lacks = |n: &str| {
         PIECES.iter().any(|(piece, table, checks)| {
             let named = n.is_empty() || piece.split(' ').next() == Some(n);
@@ -173,17 +171,26 @@ const HANDLES: &str = "process: child gets two more handles, and no others";
 const STOP: &str = "process: ask a child to stop";
 const HOLD: &str = "process: wait for a lock that a child holds until it ends";
 const RANDOM: &str = "random: two programs get different hash seeds";
-const NET: &str = "net: listen";
+const TCP4: &str = "net: TCP in this machine, IPv4";
+const TCP6: &str = "net: TCP in this machine, IPv6";
+const REFUSED: &str = "net: a closed port, a port in use, another machine's address";
+const UDP: &str = "net: UDP, datagrams whole, empty, cut short";
+const NET_TIME: &str = "net: timeouts, and not waiting";
+const NET_OPTIONS: &str = "net: options";
+const NET_GROUP: &str = "net: a group, joined and left";
+const NET_NAMES: &str = "net: localhost has a name";
+const NET_CHILD: &str = "net: a child answers on a connection";
 
 const THREADS: &[&str] = &[THREAD, TLS, DETACH, SYNC, CHANNEL, EXIT];
 const FILES: &[&str] = &[
     READ, SEEK, NEW, LIST, RENAME, REPLACE, FOLDERS, CUT, TO_DISK, CLONE, MISSING, PIPE, INPUT, OUTPUT, LOUD, TO_FILE,
     WHERE, BYTES, RANDOM, NO_PROGRAM, EXE, MANY,
-    LOCK, TIMES, NO_WAIT, HANDLES, STOP, HOLD,
+    LOCK, TIMES, NO_WAIT, HANDLES, STOP, HOLD, TCP4, TCP6, NET_TIME, NET_CHILD,
 ];
+const NETS: &[&str] = &[TCP4, TCP6, REFUSED, UDP, NET_TIME, NET_OPTIONS, NET_GROUP, NET_CHILD];
 const CHILDREN: &[&str] = &[
     NO_PROGRAM, CODE, INPUT, KILL, EXIT, OUTPUT, LOUD, INHERIT, NULL, TO_FILE, WHERE, BYTES, RANDOM, MANY,
-    HANDLES, STOP, HOLD,
+    HANDLES, STOP, HOLD, NET_CHILD,
 ];
 
 fn main() -> ExitCode {
@@ -241,7 +248,15 @@ fn main() -> ExitCode {
         (HANDLES, &|| handles(&child)),
         (STOP, &|| stop(&child)),
         (HOLD, &|| hold(&child)),
-        (NET, &net),
+        (TCP4, &|| tcp(Ipv4Addr::LOCALHOST)),
+        (TCP6, &|| tcp(Ipv6Addr::LOCALHOST)),
+        (REFUSED, &refused),
+        (UDP, &udp),
+        (NET_TIME, &net_time),
+        (NET_OPTIONS, &net_options),
+        (NET_GROUP, &group),
+        (NET_NAMES, &names),
+        (NET_CHILD, &|| net_child(&child)),
         ("time: SystemTime is after 2025", &system_time),
     ];
     let (mut passed, mut lacks, mut listed, mut failed, mut news) = (0, 0, 0, 0u8, 0u8);
@@ -1020,8 +1035,134 @@ fn hold(program: &str) -> Outcome {
     f.lock().map_err(said)
 }
 
-fn net() -> Outcome {
-    std::net::TcpListener::bind("127.0.0.1:0").map(drop).map_err(said)
+/// Both ends of a connection in this program. No second thread: a connection waits for `accept`.
+fn connected(ip: impl Into<std::net::IpAddr>) -> io::Result<(TcpListener, TcpStream, TcpStream)> {
+    let l = TcpListener::bind((ip.into(), 0))?;
+    let ours = TcpStream::connect(l.local_addr()?)?;
+    let (theirs, from) = l.accept()?;
+    assert_eq!(from, ours.local_addr()?);
+    Ok((l, ours, theirs))
+}
+
+fn tcp(ip: impl Into<std::net::IpAddr>) -> Outcome {
+    let ip = ip.into();
+    let (l, mut ours, mut theirs) = connected(ip).map_err(said)?;
+    let at = l.local_addr().map_err(said)?;
+    same!((at.ip(), at.port() != 0), (ip, true));
+    same!(ours.peer_addr().map_err(said)?, at);
+    ours.write_all(b"a question").map_err(said)?;
+    ours.shutdown(Shutdown::Write).map_err(said)?;
+    same!(io::read_to_string(&theirs).map_err(said)?, "a question");
+    theirs.write_all(b"an answer").map_err(said)?;
+    let mut two = [0; 2];
+    same!((ours.peek(&mut two).map_err(said)?, &two), (2, b"an"));
+    drop(theirs);
+    let mut text = String::new();
+    ours.read_to_string(&mut text).map_err(said)?;
+    same!(text, "an answer");
+    Ok(())
+}
+
+fn refused() -> Outcome {
+    let l = TcpListener::bind("127.0.0.1:0").map_err(said)?;
+    let at = l.local_addr().map_err(said)?;
+    let kind = |r: io::Result<TcpListener>| r.map(drop).map_err(|e| e.kind());
+    same!(kind(TcpListener::bind(at)), Err(ErrorKind::AddrInUse));
+    // An address that is given to nobody, for texts.
+    same!(kind(TcpListener::bind("192.0.2.1:0")), Err(ErrorKind::AddrNotAvailable));
+    drop(l);
+    same!(TcpStream::connect(at).map(drop).map_err(|e| e.kind()), Err(ErrorKind::ConnectionRefused));
+    Ok(())
+}
+
+fn udp() -> Outcome {
+    let a = UdpSocket::bind("127.0.0.1:0").map_err(said)?;
+    let b = UdpSocket::bind("127.0.0.1:0").map_err(said)?;
+    let (at, from) = (b.local_addr().map_err(said)?, a.local_addr().map_err(said)?);
+    let long = vec![7; 1472];
+    for text in [&b"one"[..], b"", b"three", &long] {
+        same!(a.send_to(text, at).map_err(said)?, text.len());
+    }
+    let mut buf = [0; 2000];
+    same!(b.peek_from(&mut buf).map_err(said)?, (3, from));
+    same!(b.recv_from(&mut buf).map_err(said)?, (3, from));
+    same!(b.recv_from(&mut buf).map_err(said)?, (0, from));
+    // The rest of this one is gone.
+    same!(b.recv_from(&mut buf[..2]).map_err(said)?, (2, from));
+    same!(&buf[..2], b"th");
+    b.connect(from).map_err(said)?;
+    same!(b.peer_addr().map_err(said)?, from);
+    let n = b.recv(&mut buf).map_err(said)?;
+    same!(buf[..n] == long[..], true);
+    same!(b.send(b"back").map_err(said)?, 4);
+    same!(a.recv_from(&mut buf).map_err(said)?, (4, at));
+    Ok(())
+}
+
+fn net_time() -> Outcome {
+    let (l, ours, _theirs) = connected(Ipv4Addr::LOCALHOST).map_err(said)?;
+    let limit = Duration::from_millis(100);
+    ours.set_read_timeout(Some(limit)).map_err(said)?;
+    same!(ours.read_timeout().map_err(said)?, Some(limit));
+    let (start, r) = (Instant::now(), (&ours).read(&mut [0]));
+    same!(r.map_err(|e| e.kind()), Err(ErrorKind::WouldBlock));
+    same!(start.elapsed() >= limit, true);
+    l.set_nonblocking(true).map_err(said)?;
+    same!(l.accept().map(drop).map_err(|e| e.kind()), Err(ErrorKind::WouldBlock));
+    let at = l.local_addr().map_err(said)?;
+    let third = TcpStream::connect_timeout(&at, Duration::from_secs(10)).map_err(said)?;
+    same!(l.accept().map_err(said)?.1, third.local_addr().map_err(said)?);
+    drop(l);
+    let r = TcpStream::connect_timeout(&at, Duration::from_secs(10)).map(drop);
+    same!(r.map_err(|e| e.kind()), Err(ErrorKind::ConnectionRefused));
+    Ok(())
+}
+
+fn net_options() -> Outcome {
+    let (_l, s, _theirs) = connected(Ipv4Addr::LOCALHOST).map_err(said)?;
+    s.set_nodelay(true).map_err(said)?;
+    same!(s.nodelay().map_err(said)?, true);
+    s.set_ttl(9).map_err(said)?;
+    same!(s.ttl().map_err(said)?, 9);
+    same!(s.take_error().map_err(said)?.is_none(), true);
+    let u = UdpSocket::bind("127.0.0.1:0").map_err(said)?;
+    same!(u.broadcast().map_err(said)?, false);
+    u.set_broadcast(true).map_err(said)?;
+    same!(u.broadcast().map_err(said)?, true);
+    u.set_multicast_ttl_v4(3).map_err(said)?;
+    same!((u.multicast_ttl_v4().map_err(said)?, u.multicast_loop_v4().map_err(said)?), (3, true));
+    Ok(())
+}
+
+fn group() -> Outcome {
+    let (all, here) = (Ipv4Addr::new(224, 0, 0, 251), Ipv4Addr::LOCALHOST);
+    let s = UdpSocket::bind("127.0.0.1:0").map_err(said)?;
+    s.join_multicast_v4(&all, &here).map_err(said)?;
+    s.leave_multicast_v4(&all, &here).map_err(said)?;
+    let again = s.leave_multicast_v4(&all, &here).map_err(|e| e.kind());
+    same!(again, Err(ErrorKind::AddrNotAvailable));
+    Ok(())
+}
+
+fn names() -> Outcome {
+    let mut all = ("localhost", 80).to_socket_addrs().map_err(said)?;
+    same!(all.any(|a| a == (Ipv4Addr::LOCALHOST, 80).into()), true);
+    Ok(())
+}
+
+fn net_child(program: &str) -> Outcome {
+    let (_l, ours, theirs) = connected(Ipv4Addr::LOCALHOST).map_err(said)?;
+    let back = theirs.try_clone().map_err(said)?;
+    let mut c = Command::new(program);
+    c.args(["7", "repeat"]).stdin(OwnedHandle::from(theirs)).stdout(OwnedHandle::from(back));
+    let mut child = c.spawn().map_err(|e| not_started(program, e))?;
+    // The command has the child's end still.
+    drop(c);
+    (&ours).write_all(b"over there").map_err(said)?;
+    ours.shutdown(Shutdown::Write).map_err(said)?;
+    same!(io::read_to_string(&ours).map_err(said)?, "child: input: \"over there\"\n");
+    same!(child.wait().map_err(said)?.code(), Some(7));
+    Ok(())
 }
 
 fn system_time() -> Outcome {
