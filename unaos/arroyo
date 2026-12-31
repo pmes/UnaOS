@@ -10652,8 +10652,9 @@ test_install() {
     # 600 s: the boot tests take about 160 s of it before the typist's first marker; at 180 s nothing could be typed.
     local secs="${1:-600}"
     # SR11002: UNAOS_INSTALL_LEGS=beside runs only the install beside another system and the start from it. Never a pass (rc 2).
-    if [ -n "${UNAOS_INSTALL_LEGS:-}" ]; then
-        [ "$UNAOS_INSTALL_LEGS" = beside ] || { echo "test-install: UNAOS_INSTALL_LEGS knows only 'beside'"; return 1; }
+    # `part` runs only the partition leg, and is never a pass either.
+    if [ -n "${UNAOS_INSTALL_LEGS:-}" ] && [ "$UNAOS_INSTALL_LEGS" != part ]; then
+        [ "$UNAOS_INSTALL_LEGS" = beside ] || { echo "test-install: UNAOS_INSTALL_LEGS knows only 'beside' and 'part'"; return 1; }
         test_install_ssd "${UNAOS_INSTALL_SSD_SECS:-1800}" || return 1
         echo -e "${COLOR_YELLOW}test-install: only the beside legs ran; the partition, blank, cut and rerun legs -> NOT RUN${COLOR_RESET}"
         return 2
@@ -10678,6 +10679,11 @@ test_install() {
     test_x86_64 "$secs" || rc=$?
     # INSTALL4 (B619): the partition leg's capture is kept beside the SSD legs', which write their own logs.
     cp -f "$SERIAL_LOG" "${WORKSPACE_DIR}/target/serial-install-part.log" 2>/dev/null || true
+    if [ "${UNAOS_INSTALL_LEGS:-}" = part ]; then
+        echo -e "${COLOR_YELLOW}test-install: only the partition leg ran (rc ${rc}); the disk legs -> NOT RUN${COLOR_RESET}"
+        [ "$rc" = 0 ] && rc=2
+        return "$rc"
+    fi
     echo -e "${COLOR_CYAN}⚡ INSTALL4: the SSD legs — blank install, reboot off it, beside a stranger, reboot off it${COLOR_RESET}"
     test_install_ssd "${UNAOS_INSTALL_SSD_SECS:-1800}" || rc=1
     return "$rc"
