@@ -33578,6 +33578,7 @@ fn sys_wait_pid(pid: u64, out: u64, flags: u64) -> i64 {
 /// The row says what `run` and `jobs` read for a fault; whoever calls this ends the threads.
 pub fn program_faults(vec: u64) {
     let _ = program_ends(una_abi::WAIT_FAULTED, vec, EXEC_KILLED_STATUS);
+}
 
 /// NATIVEFILE: una-abi's 100..=119, the handles of native programs. The body is `handle.rs`, one for both arches.
 fn sys_nativefile(nr: u64, a: [u64; 4]) -> i64 {

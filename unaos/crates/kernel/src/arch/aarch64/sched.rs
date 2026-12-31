@@ -12258,6 +12258,7 @@ impl Semaphore {
         }
         irq_restore(daif);
     }
+}
 
 /// NATIVEFILE: is the running task being ended? For a call that waits in a loop; [`kill_check_current`] retires it at the way out.
 pub fn current_kill_armed() -> bool {

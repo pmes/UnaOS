@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // Copyright (C) 2026 The Architect & Una
 //! POLLCORE's steps one by one against a scripted world, then with real threads.
-use poll_core::{Done, Item, Sleeper, Things, Watchers, wait};
+use poll_core::{Done, Sleeper, Things, Watchers, wait};
 use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
 use std::sync::{Arc, Condvar, Mutex};
@@ -40,22 +40,34 @@ impl World {
         }
     }
     fn run(&self, want: &[(u64, u32)], timeout: Option<u64>) -> (Done<&'static str>, Vec<u32>) {
-        let mut items: Vec<Item> = want.iter().map(|&(handle, want)| Item { handle, want, ready: 99 }).collect();
-        let done = wait(&mut items, self, self, timeout);
-        (done, items.iter().map(|i| i.ready).collect())
+        let asked = Asked { w: self, want, ready: RefCell::new(vec![99; want.len()]) };
+        let done = wait(&asked, self, timeout);
+        (done, asked.ready.into_inner())
     }
 }
 
-impl Things for World {
+struct Asked<'a> {
+    w: &'a World,
+    want: &'a [(u64, u32)],
+    ready: RefCell<Vec<u32>>,
+}
+
+impl Things for Asked<'_> {
     type Error = &'static str;
-    fn ready(&self, h: u64, want: u32) -> Result<u32, &'static str> {
-        let r = self.bits.borrow().get(h as usize).copied().flatten().ok_or("closed").map(|b| b & (want | END));
-        self.step("look");
-        r
+    fn look(&self) -> Result<usize, &'static str> {
+        for (i, &(h, want)) in self.want.iter().enumerate() {
+            let r = self.w.bits.borrow().get(h as usize).copied().flatten().ok_or("closed").map(|b| b & (want | END));
+            self.w.step("look");
+            self.ready.borrow_mut()[i] = r?;
+        }
+        Ok(self.ready.borrow().iter().filter(|r| **r != 0).count())
     }
-    fn watch(&self, h: u64) -> Result<(), &'static str> {
-        self.step("watch");
-        self.bits.borrow().get(h as usize).copied().flatten().ok_or("closed").map(drop)
+    fn watch(&self) -> Result<(), &'static str> {
+        for &(h, _) in self.want {
+            self.w.step("watch");
+            self.w.bits.borrow().get(h as usize).copied().flatten().ok_or("closed")?;
+        }
+        Ok(())
     }
 }
 
@@ -159,7 +171,8 @@ struct Real {
     start: Instant,
 }
 
-struct Me<'a>(&'a Real, usize);
+/// A poller and the things it waits for.
+struct Me<'a>(&'a Real, usize, &'a [usize]);
 
 impl Real {
     fn give(&self, h: usize) {
@@ -179,11 +192,11 @@ impl Real {
 
 impl Things for Me<'_> {
     type Error = ();
-    fn ready(&self, h: u64, _: u32) -> Result<u32, ()> {
-        Ok(u32::from(self.0.things[h as usize].lock().unwrap().0 > 0))
+    fn look(&self) -> Result<usize, ()> {
+        Ok(self.2.iter().filter(|h| self.0.things[**h].lock().unwrap().0 > 0).count())
     }
-    fn watch(&self, h: u64) -> Result<(), ()> {
-        self.0.things[h as usize].lock().unwrap().1.add(self.1).then_some(()).ok_or(())
+    fn watch(&self) -> Result<(), ()> {
+        self.2.iter().all(|h| self.0.things[*h].lock().unwrap().1.add(self.1)).then_some(()).ok_or(())
     }
 }
 
@@ -219,10 +232,10 @@ fn threads_that_give_and_threads_that_poll_lose_no_wake() {
         thread::spawn(move || {
             let mut left = EACH * mine.len() as u32;
             while left > 0 {
-                let mut items: Vec<Item> = mine.iter().map(|&h| Item { handle: h as u64, want: READ, ready: 0 }).collect();
-                assert!(matches!(wait(&mut items, &Me(&r, me), &Me(&r, me), None), Done::Ready(1..)));
-                for i in items.iter().filter(|i| i.ready != 0) {
-                    left -= std::mem::take(&mut r.things[i.handle as usize].lock().unwrap().0);
+                let me = Me(&r, me, mine);
+                assert!(matches!(wait(&me, &me, None), Done::Ready(1..)));
+                for h in mine {
+                    left -= std::mem::take(&mut r.things[*h].lock().unwrap().0);
                 }
             }
         })

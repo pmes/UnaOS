@@ -31099,6 +31099,7 @@ pub fn fault_ends(ec: u64) {
     if asid != 0 && super::sched::asid_live_threads(asid) > 1 && !super::sched::orphan_kill(asid) {
         serial_println!("[waitpid] fault asid={}: the kill request table is full, its other threads run on", asid);
     }
+}
 
 /// NATIVEFILE: una-abi's 100..=119, the handles of native programs. The body is `handle.rs`, one for both arches.
 fn sys_nativefile(nr: u64, a: [u64; 4]) -> i64 {

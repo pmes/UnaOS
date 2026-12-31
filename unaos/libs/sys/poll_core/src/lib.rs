@@ -21,21 +21,13 @@ extern crate alloc;
 
 use alloc::vec::Vec;
 
-/// One thing waited for. `ready` is written by [`wait`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Item {
-    pub handle: u64,
-    pub want: u32,
-    pub ready: u32,
-}
-
-/// The things, by their handles.
+/// All the things of one wait. The list of them stays in the program's memory.
 pub trait Things {
     type Error;
-    /// What of `want` would not wait now, and what is told unasked.
-    fn ready(&self, handle: u64, want: u32) -> Result<u32, Self::Error>;
-    /// Put the caller on the thing's [`Watchers`]; nothing for a thing that is always ready.
-    fn watch(&self, handle: u64) -> Result<(), Self::Error>;
+    /// Look at each, write down what it is ready for, and say how many are ready for anything.
+    fn look(&self) -> Result<usize, Self::Error>;
+    /// Put the caller on the [`Watchers`] of each.
+    fn watch(&self) -> Result<(), Self::Error>;
 }
 
 /// The caller: its count of events, its clock and its sleep.
@@ -58,9 +50,9 @@ pub enum Done<E> {
     Failed(E),
 }
 
-/// Wait until an item is ready, at most `timeout` nanoseconds (`None`: for ever).
-pub fn wait<T: Things>(items: &mut [Item], things: &T, sleeper: &impl Sleeper, timeout: Option<u64>) -> Done<T::Error> {
-    match look(items, things) {
+/// Wait until one of `things` is ready, at most `timeout` nanoseconds (`None`: for ever).
+pub fn wait<T: Things>(things: &T, sleeper: &impl Sleeper, timeout: Option<u64>) -> Done<T::Error> {
+    match things.look() {
         Ok(0) if timeout != Some(0) => {}
         Ok(n) => return Done::Ready(n),
         Err(e) => return Done::Failed(e),
@@ -69,12 +61,10 @@ pub fn wait<T: Things>(items: &mut [Item], things: &T, sleeper: &impl Sleeper, t
     let until = timeout.and_then(|t| sleeper.now().checked_add(t));
     loop {
         let seen = sleeper.events();
-        for i in items.iter() {
-            if let Err(e) = things.watch(i.handle) {
-                return Done::Failed(e);
-            }
+        if let Err(e) = things.watch() {
+            return Done::Failed(e);
         }
-        match look(items, things) {
+        match things.look() {
             Ok(0) => {}
             Ok(n) => return Done::Ready(n),
             Err(e) => return Done::Failed(e),
@@ -86,15 +76,6 @@ pub fn wait<T: Things>(items: &mut [Item], things: &T, sleeper: &impl Sleeper, t
             return Done::Ended;
         }
     }
-}
-
-fn look<T: Things>(items: &mut [Item], things: &T) -> Result<usize, T::Error> {
-    let mut n = 0;
-    for i in items {
-        i.ready = things.ready(i.handle, i.want)?;
-        n += usize::from(i.ready != 0);
-    }
-    Ok(n)
 }
 
 /// Who watches one thing, each once. Kept under the thing's own lock.

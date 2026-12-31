@@ -66,6 +66,8 @@ pub struct Pipe {
     ring: Box<[u8]>,
     head: usize,
     len: usize,
+    /// Bytes taken so far.
+    taken: u64,
     readers: u32,
     writers: u32,
 }
@@ -74,7 +76,7 @@ impl Pipe {
     /// A pipe over `ring`, with one holder of each end. `None` if the ring is too small for a [`WHOLE`] write, which could
     /// then never go in.
     pub fn new(ring: Box<[u8]>) -> Option<Pipe> {
-        (ring.len() >= WHOLE).then_some(Pipe { ring, head: 0, len: 0, readers: 1, writers: 1 })
+        (ring.len() >= WHOLE).then_some(Pipe { ring, head: 0, len: 0, taken: 0, readers: 1, writers: 1 })
     }
 
     fn holders(&mut self, end: End) -> &mut u32 {
@@ -120,16 +122,42 @@ impl Pipe {
         if out.is_empty() {
             return Read::Got(0);
         }
-        if self.len == 0 {
-            return if self.writers == 0 { Read::End } else { Read::Wait };
+        let (place, n) = self.peek(out);
+        match self.look() {
+            Read::Got(_) if self.take(place, n) => Read::Got(n),
+            other => other,
         }
+    }
+
+    /// How many bytes there are, [`Read::End`] or [`Read::Wait`]. Takes none.
+    pub fn look(&self) -> Read {
+        match self.len {
+            0 if self.writers == 0 => Read::End,
+            0 => Read::Wait,
+            n => Read::Got(n),
+        }
+    }
+
+    /// Copy the oldest bytes without taking them: where they are, for [`Pipe::take`], and how many. With the two a reader
+    /// can hand the bytes on without the pipe's lock, and they are still here if that fails.
+    pub fn peek(&self, out: &mut [u8]) -> (u64, usize) {
         let n = out.len().min(self.len);
         let first = n.min(self.ring.len() - self.head);
         out[..first].copy_from_slice(&self.ring[self.head..self.head + first]);
         out[first..n].copy_from_slice(&self.ring[..n - first]);
-        self.head = (self.head + n) % self.ring.len();
-        self.len -= n;
-        Read::Got(n)
+        (self.taken, n)
+    }
+
+    /// Take the `n` bytes [`Pipe::peek`] gave at `place`. `false`: another reader took some meanwhile; look again.
+    #[must_use]
+    pub fn take(&mut self, place: u64, n: usize) -> bool {
+        let here = place == self.taken && n <= self.len;
+        if here {
+            self.head = (self.head + n) % self.ring.len();
+            self.len -= n;
+            self.taken += n as u64;
+        }
+        here
     }
 
     /// Put bytes in: all of them if there are at most [`WHOLE`], else as many as fit.
