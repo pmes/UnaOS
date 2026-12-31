@@ -3607,4 +3607,4 @@ pub fn twin_tell() {
 #[cfg(all(target_arch = "x86_64", feature = "unafs"))]
 const TWIN_TITLE: &[u8] = b"Two disks with UnaOS";
 #[cfg(all(target_arch = "x86_64", feature = "unafs"))]
-const TWIN_TEXT: &[u8] = b"Only the one this computer was started from is in use.\nThe other is left as it is.\nTo use the other, start the computer from it.";
+const TWIN_TEXT: &[u8] = b"Only the disk this computer was started from\nis in use. The other is left as it is.\nTo use the other, start the computer from it.";

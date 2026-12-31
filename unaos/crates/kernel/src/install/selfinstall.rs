@@ -558,28 +558,30 @@ const RESTARTED: &str = "The disk stopped answering and had to be restarted, and
 /// What a person reads when the disk did not say that everything is on it.
 const NOT_SAVED: &str = "The disk did not confirm that it saved everything. Do not start from it; run the install again.";
 
-/// A second install after one that finished (SR11119): the same first sentence on every road.
+/// A second install after one that finished (SR11141): the same first sentence on every road.
 const ALREADY: &str = "UnaOS is already installed on this disk.";
 /// Beside another system there is no second install yet.
 #[cfg(feature = "ahciroot")]
 const BESIDE_PRESENT: &str = "beside-present (UnaOS is already installed on this disk. This version cannot install it a second time next to another system)";
 
-/// INSTALLEND (SR11119): the end of an install that passed, in a dialog that stays until it is answered: what was read back, and
+/// INSTALLEND (SR11140): the end of an install that passed, in a dialog that stays until it is answered: what was read back, and
 /// how UnaOS is started from the disk.
 #[cfg(feature = "ahci-write")]
-fn ending(disk: &AhciDisk, w: &partition::Written, src: BlockSource) {
+fn ending(src: BlockSource) {
     let away = match src {
         BlockSource::Usb | BlockSource::UsbN(_) => " and remove the stick",
+        // The first stick is `global` as well.
+        BlockSource::Default if fat::source_unit(src).is_some() => " and remove the stick",
         #[cfg(feature = "sdhcblk")]
         BlockSource::Sdhc => " and remove the card",
         _ => "",
     };
-    let how = if crate::hw::is_mac() {
-        "To start UnaOS, hold Option\nwhile the computer starts, and choose EFI Boot."
+    // The dialog cuts a line at 50 characters.
+    let text = if crate::hw::is_mac() {
+        alloc::format!("The copy was read back and is the same.\nShut down{}. To start UnaOS,\nhold Option at the start and pick EFI Boot.", away)
     } else {
-        "When the computer starts,\nchoose this disk in its start menu (often F12, F10 or Esc)."
+        alloc::format!("The copy was read back and is the same.\nShut down{}. Then start, and\npick this disk in the start menu (often F12).", away)
     };
-    let text = alloc::format!("{} MB and {} start files were read back and are the same.\nShut down{}. {}", thousands(amber_core::sectors_mib(disk.system.0)), w.verified, away, how);
     serial_println!("[install] ending shown={} text={:?}", crate::fs::pathauth::notice(b"UnaOS is installed", text.as_bytes()) as u8, text);
 }
 
@@ -941,7 +943,7 @@ fn write_ssd_inner(out: &mut dyn FnMut(&str), force: bool, _confirm: Option<&str
     ));
     stage("done", if pass { "PASS" } else { "FAIL" });
     if pass {
-        ending(&disk, &w, src_id);
+        ending(src_id);
     }
     oc(true, pass, if pass { "the SSD carries UnaOS" } else if !saved { NOT_SAVED } else { disk.stopped().unwrap_or("the install is NOT trustworthy") })
 }
@@ -1622,7 +1624,7 @@ pub fn stranger_token(port: u8, sectors: u64) -> String {
     alloc::format!("ERASE-{}-{}", port, sectors)
 }
 
-/// `install ssd --erase-stranger`: writes nothing. Lists what an erase would lose, and only then prints the command.
+/// ERASEAPART (SR11141): `install ssd --erase-stranger` writes nothing. Lists what an erase would lose, and only then prints the command.
 #[cfg(feature = "ahciroot")]
 fn erase_dry(out: &mut dyn FnMut(&str), want: Option<&str>) {
     let Some((port, sel)) = first_ahci() else { return out("install ssd: no AHCI disk registered") };
@@ -2317,12 +2319,12 @@ pub fn write_beside(out: &mut dyn FnMut(&str), typed: &str, want: Option<&str>) 
         w.files, w.bytes, ms, same, if pass { "PASS" } else { "FAIL" }
     );
     out(&alloc::format!(
-        "install ssd --write --beside: {}; UnaFS fsck={}, the {} existing partitions {}{}",
+        "install ssd --write --beside: {}; UnaFS fsck={}, the first 4 KB of the {} existing partitions {}{}",
         same_said, fsck_tag, rt.entries.len(),
-        if untouched == before.len() { "byte-identical" } else { "CHANGED" },
+        if untouched == before.len() { "as before" } else { "CHANGED" },
         if pass { " — reboot holding Option and pick EFI Boot" } else { " — NOT trustworthy" }
     ));
     if pass {
-        ending(&disk, &w, src);
+        ending(src);
     }
 }

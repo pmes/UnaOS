@@ -115,7 +115,8 @@ never a wipe)` and `:: INSTALL4: beside port=0 reason=no-free-space -> REFUSED :
 
 The other refusals stop the flight here (nothing was written; report the line):
 `gpt-not-standard` (**ABORT A3**: macOS's two copies of the table disagree, or an array is not where a
-standard table keeps it), `no-free-slot`, `beside-present` (a UnaFS partition is already on the disk).
+standard table keeps it), `no-free-slot`, `beside-present` (UnaOS is already installed on the disk). The dry run now makes every
+check the write makes before its first write, so any reason of ABORT A4 but `token-mismatch` can appear here.
 
 ### 3a. Making room — in macOS, Peter's act (only after (b))
 
@@ -164,8 +165,9 @@ Read, in this order:
 before the first write and again after the last: **it is the line that says macOS was not touched.**
 The mirror copies the card's UnaFS volume sector by sector at the SATA write rate — minutes.
 
-The console's last line: `install ssd --write --beside: <n> files verified <n>/<n>, UnaFS fsck=ok, the
-<n> existing partitions byte-identical — reboot holding Option and pick EFI Boot`.
+The console's last line: `install ssd --write --beside: read back and the same: <n> of <n> start files, <MB> of <MB> MB of the
+system; UnaFS fsck=ok, the first 4 KB of the <n> existing partitions as before — reboot holding Option and pick EFI Boot`, and a
+dialog that stays: `UnaOS is installed`.
 
 **ABORT A4** — any `:: INSTALL4: beside REFUSED reason=<token> — nothing written ::` (boot-device,
 grant-slot-held, token-mismatch, not-a-stranger, source-on-target, snapshot-failed, grant-refused, …):

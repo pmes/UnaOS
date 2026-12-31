@@ -905,7 +905,7 @@ pub const SORTED: [(&[u8], Kind); 21] = [
     (b"File not saved", Kind::Error), // LNXZEROPAGE (SR10336)
     (b"Accounts are read-only", Kind::Error), // CARDACCOUNTS (SR10438)
     (b"Two disks with UnaOS", Kind::Error), // TWINROOT (SR11118): three lines, not a toast
-    (b"UnaOS is installed", Kind::Error), // INSTALLEND (SR11119): stays until it is answered
+    (b"UnaOS is installed", Kind::Error), // INSTALLEND (SR11140): stays until it is answered
     (b"Log Out", Kind::Error),
     (b"Update", Kind::Error), // SR10499: a waiting update was refused
     (b"Screenshot saved", Kind::Info),
