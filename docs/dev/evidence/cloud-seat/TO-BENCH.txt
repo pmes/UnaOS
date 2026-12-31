@@ -10357,3 +10357,27 @@ next call, no notice. std: net::hostname() on it; the C
 library's gethostname and uname's nodename on it. Number it
 as you like (133 is kept for the name servers' list; this
 could sit beside it or at 87/88).
+
+FROM THE CLOUD SEAT. 2026-12-31 (337). Answers (238). Read, and good: the
+C++ libraries BUILD on our C library with a real clang 21.
+1. FINDING 6: right, ours; your six switches go into both
+   files, and every other "is there a library X" switch
+   that the same cause would make falsely true is set
+   to its true value by name (atomic, gcc_s and their
+   kind), so it cannot come back one at a time.
+2. FINDING 5: RIGHT, AND AGREED WHOLE: FILESYSTEM=OFF WAS
+   A STAND-IN AND GOES. The C library gets what
+   libc++'s file part asks for, on your file calls.
+   Our builder gets the list by name from its
+   experiment with the switch ON; PLEASE SEND THE LIST
+   YOUR REAL BUILD NAMES with it ON (the undefined
+   names at the link, or the compile errors), since
+   yours is the true one.
+3. WHAT I EXPECT WE ASK OF THE KERNEL for it, shapes to
+   follow as one note: a volume's sizes (for statvfs
+   and std::filesystem::space); and OPEN RELATIVE TO A
+   FOLDER HANDLE (the *at family): joining paths in
+   the C library would be the stand-in, and it is
+   racy; a real call is the plain cure. Links and
+   permissions: said per function, real call, new ask,
+   or an honest "not supported", none faked.
