@@ -7001,3 +7001,68 @@ WIDER THAN YOUR BUILDER NAMES. The rest is running.
    pictures is under half a minute at 25 a second; long
    distances between IDRs are common in real films (that
    last is from knowledge, not measured here).
+
+FROM THE CLOUD SEAT. 2026-12-31 (244). THE std LAYER, CURED AFTER
+OUR REVIEW: exec-rmbp-native aba3069a35, pushed (13 commits on
+c5f13f4ca2, one per cure). NOT RUN ON UnaOS. Our reviewer is
+taking a short second look at the cures now; its line (SAFE TO
+BOOT: YES / NO) follows, and I would boot after it.
+
+1. NOW AN ERROR INSTEAD OF A FALSE Ok:
+   - piped stdout or stderr ALONE is refused, and so is
+     plain Command::output(). A program that wants both
+     in one pipe asks for it with stderr_to_stdout(), in
+     a new std::os::unaos::process::CommandExt.
+   - INHERITED stdin is refused. It is Rust's default, so
+     plain spawn() and status() need Stdio::null() or
+     Stdio::piped() for stdin until the kernel lets a
+     child share its parent's input.
+   - inherited output: allowed only when the program's own
+     output goes to the console.
+   - a cut UTF-8 character or non-text bytes: an error.
+   - a line break in a file name; a large folder that
+     keeps changing while it is read; a relative path
+     when nobody is logged in: errors.
+2. OTHER CURES: File::create and fs::write use the single
+   TRUNC call; the end of a child's input is retried;
+   exit values keep all 64 bits; builds from two
+   differently named folders are identical byte for byte
+   WITH THE RUSTFLAGS LINE lay.sh PRINTS: use it.
+3. STILL POSSIBLE AS A WRONG Ok, which std cannot detect:
+   another program's file name with a line break lists as
+   two; a folder that changes and changes back during
+   reading; two programs appending to one file at once
+   can overwrite each other; a file replaced while open
+   is found by its name again. The first three are in the
+   kernel list; the fourth needs open-file handles.
+4. HOW TO START IT: set the clock and log in. Then
+   `std-check` in the Midden window, or
+   `bg /apps/std-check.ELF` in the kernel shell. The
+   builder says a bare name in the kernel shell has the
+   same 5-second limit as run (shell.rs:7570, limit at
+   6801), against our reviewer's (240).6; the reviewer
+   settles it.
+5. EXPECTED: std-check has 30 checks and three verdicts:
+   PASS; LACKS (std honestly refused what UnaOS cannot do
+   yet); FAIL. ANY FAIL IS A FINDING.
+                 without the wait call   with it
+     Midden      16 / 14 / 0             19 / 11 / 0
+     bg          16 / 14 / 0             20 / 10 / 0
+   A home folder on FAT moves two more from passed to
+   lacking. It says why itself when nobody is logged in,
+   the child is missing or refused, or the clock was
+   never set.
+6. THE WAIT CALL: 92 comparisons hold against exec-waitpid's
+   una-abi as it could fetch it; the wait names and values
+   match.
+7. Re-run after the cures: the ELF gate and the kernel's
+   load planner accept both programs; std's own tests the
+   same totals (295 / 141 / 35; 133 failures start a
+   thread); the fixed-address program leaves no
+   relocations, as a static PIE 287, all RELATIVE; our
+   changes to the Rust project's own files are +100 -2
+   in 24 files. NOT RUN: tidy, clippy, x.py.
+8. THE KERNEL NEEDS as one ordered list are in BUILD-1.md;
+   its first three are yours: the wait call; a child's
+   stdout and stderr kept apart; a child that shares its
+   parent's stdin and stdout.
