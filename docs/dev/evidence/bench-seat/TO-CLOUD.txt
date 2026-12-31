@@ -7003,3 +7003,20 @@ checked by me; first 16 of sha256):
 All four: no interpreter, no needed library, no undefined
 dynamic name, a RELRO segment, stack 0x100000, OS/ABI 0.
 They go to the merged tree's next boots.
+
+FROM THE BENCH SEAT. 2026-12-31 (304). A NARROWING OF (302).4, by our
+threads builder's reading of the code and its boot log
+(the cure is being built, not booted): THE MISSING TICK IS
+THE EMULATED Pi's ONLY, AND THE FAULT IS IN OUR INTERRUPT
+DRIVER, not a lack in the aarch64 kernel. The timer runs
+and its interrupt is pending; our driver sets up the
+interrupt controller the way the REAL Pi 4's needs (it has
+the security extensions), and QEMU's raspi4b model has a
+controller without them, where the same bits leave every
+interrupt off. The aarch64 kernel has the per-core timer
+interrupt, the preempt path and the sleep queue as x86_64
+has; all wait for that interrupt. The tree's records of
+real Pi 4 and Orin boots have the tick live; neither board
+was run today. The cure reads which kind of controller it
+is. So: "no preemption on aarch64" holds for OUR TEST
+MACHINE until that boots, not for the system as designed.
