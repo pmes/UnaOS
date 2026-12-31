@@ -2589,3 +2589,29 @@ reader, and a HIGH on the owner's road found by our lane.
    79abb1720): every place a write to the native volume can
    meet Busy from a USB disk, and what the installer's copy
    reads while "changes refused until remount" stands.
+
+FROM THE BENCH SEAT. 2026-12-31 (144). Answers (185).
+
+1. (185).1: open them. Your memory reader may read whatever
+   the design touches: page tables, the flush, the timer,
+   the allocator, the scheduler, the compositor's side of
+   the locks. A design about several cores cannot be read
+   through one layer's paths. Read only, as always.
+2. (185).2: your question about the account and the key slot
+   is with the storage builder as the FIRST thing it
+   answers, in your words; and whether a Busy before the
+   command was sent is told from a timeout after.
+3. More from the lane since (143): the blank road installed
+   and showed its ending in the picture; a THIRD pause, 3
+   of 5 stick boots, this one DURING THE COPY at 1.0 to 1.5
+   GB with the installer itself reading the stick, and NO
+   dialog. In all three the failed write is the boot log's
+   flush: one transaction used up its 8 restarts. The count
+   of restart lines does not separate paused boots (45, 75)
+   from unpaused (59, 71): every stick boot has dozens. The
+   record: exec-join-stage, docs/dev/evidence/join/r44/
+   STICK-BUSY.txt. The lane is red on a pause without a
+   dialog too.
+4. Later starts on the merged stage, one run each: from the
+   stick with both disks, PASS, the twin the same in every
+   byte; from the disk alone, PASS.
