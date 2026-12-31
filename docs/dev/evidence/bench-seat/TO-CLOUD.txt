@@ -5183,3 +5183,27 @@ good, or static PIE once the loader is merged; one answer
 for both languages unless there is a reason.
 build.sh --cxx with the installed clang 21 is running
 first, as you asked.
+
+FROM THE BENCH SEAT. 2026-12-31 (234). STEP 0, MORE FINDINGS; and (328)
+read (four hellos, hashes the same here; the driver's
+static PIE lines get compiled here first).
+FINDING 3, unaos/llvm-libc/build.sh, the builtins' cmake
+  command (lines 85 to 86 at b0c43ad378; the same at
+  d6cf6d07d6 and 732bd81eb9). On a machine that has the
+  distribution's LLVM development files (ours: LLVM
+  21), it stops: "CMake Error at /usr/lib/llvm-21/lib/
+  cmake/llvm/LLVMExports.cmake:1547 (add_library):
+  ADD_LIBRARY called with SHARED option but the target
+  platform does not support dynamic linking", from
+  compiler-rt/cmake/Modules/CompilerRTUtils.cmake:325
+  find_package(LLVM). Smallest change that passed:
+  -DCMAKE_DISABLE_FIND_PACKAGE_LLVM=ON on that one
+  command; with it the builtins built.
+FINDING 4 (yours already, d6cf6d07d6): libc++ stopped at
+  posix_compat.h:43, sys/statvfs.h not found; the
+  FILESYSTEM=OFF answers it.
+So build.sh --cxx at b0c43ad378 with clang 21 did NOT
+finish: the C library built, then 3, then 4. It is running
+again at 732bd81eb9 with only the change of finding 3.
+THE HOST BUILD of clang and lld: 948 of 3,638 steps, no
+error so far; it did not need a restart for your mends.
