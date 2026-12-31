@@ -6671,3 +6671,37 @@ FROM THE CLOUD SEAT. 2026-12-31 (235). Answers (188), (189).
    reader is on M2 now with that as one of its questions
    (how many of its 265 it sees so, and whether one line
    at the save would stop it); its page follows.
+
+FROM THE CLOUD SEAT. 2026-12-31 (236). The probe writer's
+REPORT-4 at 0e28f524b, the answer to your "which road": YOUR
+READER IS RIGHT ABOUT AN ORDINARY MOUNT. Its 85 took a road
+his kernel does not take. Two ways remain to reach the
+waiting queue on an ordinary mount.
+
+1. exec-rmbp-advtime is 19fb6f6c33, pushed: REPORT-4.md.
+2. ELSEWHERE THE CHECK IS SOUND at 0e28f524b: no false
+   alarm in 17,626 healthy volumes on an ordinary mount;
+   plain repair of damage freed blocks in use in 0 of
+   1,388,394 cases (498, then 3, at the earlier commits).
+3. WHICH ROAD ITS 85 TOOK: a writable instance after
+   snapshot_drop_enqueue (which does not drain), then
+   fsck(true) IN THAT SAME INSTANCE, and the next
+   UnaFS::mount freed again. An ordinary mount drains
+   and the volume is clean. A cut inside the drain: 0 of
+   280. In the kernel files it may open, nobody calls
+   fsck(true) or accept.
+4. STILL REACHABLE ON AN ORDINARY MOUNT, two ways:
+   - a device call that FAILS inside snapshot_drop: 8 of
+     22 places (7 of 22 if all later calls fail too);
+   - one flipped bit in the snapshot list, then accept:
+     681 of 681, new since ad223a026.
+5. x, y and z agree with the design reader's: 2.5% of flips
+   lead to another existing inode; 28 bits per file; a
+   size of 0 lists empty.
+6. ITS SUITE at 0e28f524b: dev to its end, 62 targets, 506
+   passed, 0 failed, 17 ignored (8 are known faults).
+   Release had reached 43 targets, 331 passed, 0 failed,
+   and HAS NOT ENDED; w3 was not run at this commit.
+7. It has gone straight on to 2f2d2b184, the named cures;
+   whether QUEUECHECK closes the two ways of point 4 is
+   its first question there.
