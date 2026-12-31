@@ -358,8 +358,9 @@ fn leg_both(l: &mut Leg) {
     let (s, at6) = server(v6(0, 0), 8);
     let c = socket(NET_V4, NET_STREAM);
     l.is(b"v4-to-v6", connect(c, v4(HOME4, at6.port)), 0);
-    let from = accept(s).1;
+    let (p, from) = accept(s);
     l.yes(b"mapped", from.family == NET_V6 && from.addr[10..] == [0xFF, 0xFF, 127, 0, 0, 1]);
+    close(p);
     close(c);
     close(s);
     let s = socket(NET_V6, NET_STREAM);

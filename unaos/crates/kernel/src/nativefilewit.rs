@@ -48,6 +48,8 @@ pub fn ensure() {
         crate::tests::register_root("filelock", lock_selftest);
         crate::tests::register_root("stdcheck", std_selftest);
         #[cfg(feature = "netstack")]
+        crate::tests::register_root("stdnet", stdnet_selftest);
+        #[cfg(feature = "netstack")]
         crate::tests::register_root("nativenet", net_selftest);
         #[cfg(feature = "witness")]
         crate::tests::register_root("fatover", crate::fs::fat::nameover::fixture::selftest);
@@ -316,6 +318,25 @@ fn net_selftest() {
         (true, _) => serial_println!(":: NATIVENET: {}-> FAIL ::", line),
         (false, Some(leg)) => serial_println!(":: NATIVENET: {}-> NOT RUN reason=leg {} did not run ::", line, leg),
         (false, None) => serial_println!(":: NATIVENET: {}-> PASS ::", line),
+    }
+}
+
+/// `tests stdnet`: the net tests of Rust's own std, one program (unaos/std/net-tests.sh). Its last line counts them; its status is
+/// 0 when none failed.
+#[cfg(feature = "netstack")]
+fn stdnet_selftest() {
+    const TESTS: &str = "/apps/net-tests.ELF";
+    let not_run = |why: &str| serial_println!(":: STDNET: -> NOT RUN reason={} ::", why);
+    let mt = crate::shell::vfs_mount_table();
+    let Some(bytes) = file(&mt, TESTS) else { return not_run("no /apps/net-tests.ELF on this volume: it is built with unaos/std/net-tests.sh") };
+    let base = crate::netstack::sockets();
+    let info = crate::startinfo::StartInfo { env: alloc::vec::Vec::new(), args: b"net-tests\0".to_vec(), folder: None, program: Some(TESTS.to_string()) };
+    match run(&bytes, &["net-tests"], info) {
+        Ok(status) => {
+            let left = wait(STEP_MS, || crate::netstack::sockets() == base);
+            serial_println!(":: STDNET: exit={} left={} -> {} ::", status, if left { "ok" } else { "FAIL" }, if status == 0 && left { "PASS" } else { "FAIL" });
+        }
+        Err(why) => not_run(why),
     }
 }
 
