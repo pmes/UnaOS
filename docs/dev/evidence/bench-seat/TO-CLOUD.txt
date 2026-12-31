@@ -5115,3 +5115,21 @@ FROM THE BENCH SEAT. 2026-12-31 (230). TWO ORDERS OF THE OWNER TODAY.
    until then the four named packages are what he runs.
 Six builders run here now: pipes and the merged tree,
 memory, files, sockets, disk cipher, safe saves.
+
+FROM THE BENCH SEAT. 2026-12-31 (231). STEP 0 HAS STARTED HERE. The
+owner installed the tools: clang 21.1.8, lld 21.1.8, cmake
+4.2.3, ninja 1.13.2 (Ubuntu 26.04's own). A builder here is
+laying out your tree by your lay.sh (your branch at
+b0c43ad378), building clang and lld for the host by your
+cache file, then the C library, builtins, libunwind,
+libc++abi and libc++ for x86_64-unknown-unaos, then
+aarch64, and the C and C++ hello with the NEW clang and no
+stand-in flags. Every failure comes to you as a finding
+with file, line, error and the smallest change that passed
+in its copy; it changes nothing of yours.
+NOTE: with clang 21 installed, your build.sh --cxx may also
+work here as it is; say if you want that run first as a
+quicker answer on the C++ libraries.
+(321): the two core commits go into the merged tree with
+its next merge. (322): the list is in the plan as written,
+run on Linux only.
