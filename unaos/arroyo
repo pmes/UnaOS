@@ -6110,7 +6110,7 @@ x86_vugcad_typist() { # $1 = QMP port, $2 = the capture arroyo is about to write
 # BESIDE (a stranger fixture): the dry run prints `[install] beside token=BESIDE-<port>-<sectors>`; the plain write
 # must REFUSE; the token is read back off the capture and typed. `qmp_type.py` types letters lower-case, which is
 # why the kernel compares the token without regard to case (`selfinstall::beside_consent`).
-x86_install_ssd_typist() { # $1 = QMP port, $2 = the capture, $3 = the wall, $4 = blank|beside
+x86_install_ssd_typist() { # $1 = QMP port, $2 = the capture, $3 = the wall, $4 = blank|beside|cut|rerun (cut, rerun: as beside)
     local port="$1" log="$2" secs="$3" mode="$4" budget tok
     budget=$(( secs > 40 ? secs - 20 : secs ))
     local -a q=(python3 "${WORKSPACE_DIR}/scripts/qmp_type.py" --port "$port" --connect-timeout 900
@@ -6129,6 +6129,20 @@ x86_install_ssd_typist() { # $1 = QMP port, $2 = the capture, $3 = the wall, $4 
     fi
     "${q[@]}" --marker 'cmd="install ssd --write" ->' --wait 10 --text "install ssd --write --beside ${tok}" --enter || return $?
     echo "[typist] install ssd sequence typed (beside): --dry-run, --write (refused), --write --beside ${tok}" >&2
+    [ "$mode" = cut ] || return 0
+    # The machine goes off in the middle: the emulator is ended as soon as the new table is on the disk.
+    python3 - "$port" "$log" "$budget" <<'PY' >&2
+import json, socket, sys, time
+port, log, end = int(sys.argv[1]), sys.argv[2], time.time() + float(sys.argv[3])
+while b'[install] beside table=ok' not in open(log, 'rb').read():
+    if time.time() > end: sys.exit('[typist] the table was never written: not cut')
+    time.sleep(0.02)
+c = socket.create_connection(('127.0.0.1', port), 10); f = c.makefile('rwb')
+f.readline()
+for q in ('qmp_capabilities', 'quit'):
+    f.write(json.dumps({'execute': q}).encode() + b'\n'); f.flush(); f.readline()
+print('[typist] cut: the machine went off after the table was written')
+PY
 }
 
 test_x86_64() {
@@ -10619,7 +10633,7 @@ test_install() {
 }
 
 # ── INSTALL4 (rmbp-ledger B619): the SSD legs of `test-install` ────────────────────────────────────────────────
-# FOUR LEGS after the spec'd partition leg, each verdict an `awk` on its own capture (no spec: these lines are new
+# FIVE STEPS after the spec'd partition leg, each verdict an `awk` on its own capture (no spec: these lines are new
 # and a spec nobody has watched pass is the defect the replay rule names):
 #   1. ssd-blank   a sparse 6 GiB BLANK virtual SSD on ide.1; typed `install ssd --dry-run` (verdict=blank,
 #                  plan=gpt+esp512M+clone) and `install ssd --write` (`:: SELFINSTALL: … -> PASS`, `:: SELFINSTALL2:
@@ -10638,6 +10652,9 @@ test_install() {
 #                  serial is that of the ESP the installer made. As on the rMBP the Mac's own EFI is the disk's FIRST
 #                  FAT, so a kernel that takes the first FAT has no root here (AUDIT row 12). Which loader Apple's
 #                  firmware offers is not shown: OVMF finds ours at the fallback path, the only one on the disk.
+#   5. ssd-cut     the beside install again, the emulator ended as soon as the new table is on the disk; ssd-rerun runs the
+#                  install on the disk that left (`[install] beside again=1`), rerun-image and boot-rerun judge it as 3 and 4
+#                  do. The cut keeps every write the guest had made: what a disk loses from its own cache is not shown.
 # The SSD legs build WITHOUT witness / tests-at-boot / census (`env -u`): the unattended install fixture must not
 # race the typist for the virtual SSD (it writes nothing without tests-at-boot, INSTALL4 M1), and the verb is what
 # is under test. Each leg's wall is UNAOS_INSTALL_SSD_SECS (default 600; full wall — the builder has no spec here, and the per-sector WRITE DMA of a 4 GiB volume under TCG is minutes).
@@ -10671,7 +10688,7 @@ install_ssd_faults() { # $1 = leg label, $2 = log — a panic or a CPU exception
 # One typed SSD leg (blank|beside). Entered ONLY through `test_install_ssd`'s sub-invocation `"$0" test-install-ssd`,
 # which carries the knobs in the environment BEFORE dispatch (the `_feats` map is read at script load — the re-exec
 # lesson `test_install` records).
-install_ssd_leg() { # $1 = blank|beside, $2 = wall seconds
+install_ssd_leg() { # $1 = blank|beside|cut|rerun, $2 = wall seconds
     local mode="$1" secs="${2:-300}" tgt="${WORKSPACE_DIR}/target" port="" pid="" rc=0
     local log="${tgt}/serial-install-ssd-${mode}.log" tlog="${tgt}/install-ssd-${mode}-typist.log"
     build_user_hello_x86; build_user_stat_x86; build_user_vug_x86; build_user_pulse_x86; build_user_lumen_x86
@@ -10697,10 +10714,15 @@ install_ssd_leg() { # $1 = blank|beside, $2 = wall seconds
         install_ssd_need "ssd-blank" "$log" 'cmd="install ssd --write"' || rc=1
         install_ssd_need "ssd-blank" "$log" ':: SELFINSTALL: files=' '-> PASS ::' || rc=1
         install_ssd_need "ssd-blank" "$log" ':: SELFINSTALL2: plan=2' 'fsck=ok' '-> PASS ::' || rc=1
+    elif [ "$mode" = cut ]; then
+        install_ssd_need "ssd-cut" "$tlog" '[typist] cut: the machine went off' || rc=1
+        install_ssd_need "ssd-cut" "$log" '[install] beside table=ok' || rc=1
+        if install_ssd_has "$log" ':: SELFINSTALL: files='; then echo -e "${COLOR_RED}  ✖ ssd-cut: the install had ended before the cut${COLOR_RESET}"; rc=1; fi
     else
-        install_ssd_need "ssd-beside" "$log" ':: INSTALL4: beside port=' 'existing=2' '-> DRY ::' || rc=1
-        install_ssd_need "ssd-beside" "$log" '[install] REFUSED target=ahci:' 'verdict=stranger' || rc=1
-        install_ssd_need "ssd-beside" "$log" ':: INSTALL4: beside port=' 'table=ok' '-> PASS ::' || rc=1
+        [ "$mode" != rerun ] || install_ssd_need "ssd-rerun" "$log" '[install] beside again=1' || rc=1
+        install_ssd_need "ssd-${mode}" "$log" ':: INSTALL4: beside port=' 'existing=2' '-> DRY ::' || rc=1
+        install_ssd_need "ssd-${mode}" "$log" '[install] REFUSED target=ahci:' 'verdict=stranger' || rc=1
+        install_ssd_need "ssd-${mode}" "$log" ':: INSTALL4: beside port=' 'table=ok' '-> PASS ::' || rc=1
     fi
     install_ssd_faults "ssd-${mode}" "$log" || rc=1
     return "$rc"
@@ -10866,8 +10888,8 @@ PY
 }
 
 test_install_ssd() { # $1 = each leg's wall
-    local secs="${1:-300}" tgt="${WORKSPACE_DIR}/target" rc=0 r1=0 r2=0 r3=0 r4=0 r5=0
-    local blank="${tgt}/ssd-blank.img" stranger="${tgt}/ssd-stranger.img"
+    local secs="${1:-300}" tgt="${WORKSPACE_DIR}/target" rc=0 r1=0 r2=0 r3=0 r4=0 r5=0 r6=0 r7=0 r8=0 r9=0
+    local blank="${tgt}/ssd-blank.img" stranger="${tgt}/ssd-stranger.img" cut="${tgt}/ssd-cut.img"
     local -a clean=(env -u UNAOS_WITNESS -u UNAOS_TESTS_AT_BOOT -u UNAOS_CENSUS -u UNAOS_INSTTYPIST -u UNAOS_INSTGUI
                     -u UNAOS_INSTALLDEMO -u UNAOS_PART_DISK -u UNAOS_QEMU_EXTRA -u UNAOS_QMP_SHOT)
     local -a knobs=(UNAOS_WC=1 UNAOS_AHCI=1 UNAOS_AHCI_WRITE=1 UNAOS_AHCIROOT=1 UNAOS_QEMU_FULL=1)
@@ -10880,8 +10902,15 @@ test_install_ssd() { # $1 = each leg's wall
         "${clean[@]}" "${knobs[@]}" UNAOS_AHCI_DISK="$stranger" "$0" test-install-ssd beside "$secs" || r3=1
         install_ssd_beside_image "$stranger" "${tgt}/ahcifixture.img" || r4=1
         install_ssd_boot beside "$secs" || r5=1
+        # The same install, cut off after the table edit, then run again on the disk it left, then started from.
+        "${clean[@]}" "${knobs[@]}" UNAOS_AHCI_DISK="$stranger" "$0" test-install-ssd cut "$secs" || r6=1
+        cp -f --reflink=auto "${tgt}/ahcifixture.img" "$cut" || r6=1
+        "${clean[@]}" "${knobs[@]}" UNAOS_AHCI_DISK="$cut" "$0" test-install-ssd rerun "$secs" || r7=1
+        install_ssd_beside_image "$stranger" "${tgt}/ahcifixture.img" || r8=1
+        install_ssd_boot rerun "$secs" || r9=1
+        rm -f "$cut"
     fi
-    for v in "ssd-blank:$r1" "boot-blank:$r2" "ssd-beside:$r3" "beside-image:$r4" "boot-beside:$r5"; do
+    for v in "ssd-blank:$r1" "boot-blank:$r2" "ssd-beside:$r3" "beside-image:$r4" "boot-beside:$r5" "ssd-cut:$r6" "ssd-rerun:$r7" "rerun-image:$r8" "boot-rerun:$r9"; do
         if [ "${v##*:}" -eq 0 ]; then echo -e "${COLOR_GREEN}  ✔ INSTALL4 ${v%%:*} -> PASS${COLOR_RESET}"; else echo -e "${COLOR_RED}  ✖ INSTALL4 ${v%%:*} -> FAIL${COLOR_RESET}"; rc=1; fi
     done
     return "$rc"
