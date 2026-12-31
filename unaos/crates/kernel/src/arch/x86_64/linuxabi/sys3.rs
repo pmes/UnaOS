@@ -159,16 +159,23 @@ pub fn fd_ioctl(p: &mut LinuxProc, fdn: u64, req: u32, arg: u64) -> Option<i64> 
             0
         }
         0x541B => {
-            let n = match &*fd::lk(&d.k) {
+            let mut file = None; // the disk is asked when the descriptor's lock is given back (SR10940)
+            let mut n = match &*fd::lk(&d.k) {
                 Kind::Console => x86_64::instructions::interrupts::without_interrupts(|| fd::STDIN.lock().len()) as u64,
                 Kind::PipeR(pp) | Kind::PipeW(pp) => fd::lk(&pp.buf).len() as u64,
                 Kind::Ext(Ext::Sock { rx, .. }) => fd::lk(&rx.buf).len() as u64,
-                Kind::File { pin, pos, .. } => match sys::obj_size(pin) {
-                    Ok(n) => n.saturating_sub(*pos),
-                    Err(e) => return Some(e),
-                },
+                Kind::File { pin, pos, .. } => {
+                    file = Some((pin.clone(), *pos));
+                    0
+                }
                 _ => return Some(-ENOTTY),
             };
+            if let Some((pin, pos)) = file {
+                n = match sys::obj_size(&pin) {
+                    Ok(n) => n.saturating_sub(pos),
+                    Err(e) => return Some(e),
+                };
+            }
             if p.asp.copy_out(arg, &(n.min(i32::MAX as u64) as i32).to_le_bytes(), false) { 0 } else { -EFAULT }
         }
         _ => return None,

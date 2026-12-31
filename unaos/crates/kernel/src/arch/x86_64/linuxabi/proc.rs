@@ -242,7 +242,7 @@ pub fn execve(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, path_va: u64, 
     p.mmap_next = MMAP_BASE;
     p.fs_base = 0;
     p.exe = full.clone();
-    *info.name.lock() = full.clone();
+    super::memcard::rename(info, &full);
     p.exe_obj = Some(pin); // PATHAUTH3 R2.4 (SR10269): what `/proc/self/exe` executes
     super::fs_tab_clear(super::thread::key_for(info.pml4)); // SELFBUILD2: the calling thread's key
     super::thread::exec_kill_others(info); // SELFBUILD2: exec de-threads the process

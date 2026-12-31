@@ -64,24 +64,26 @@ pub fn fcntl(p: &LinuxProc, pid: u32, fdn: u64, cmd: u64, va: u64) -> i64 {
     let half = |i: usize| i16::from_le_bytes([b[i], b[i + 1]]);
     let word = |i: usize| i64::from_le_bytes([b[i], b[i + 1], b[i + 2], b[i + 3], b[i + 4], b[i + 5], b[i + 6], b[i + 7]]);
     let (kind, whence, start, len) = (half(0), half(2), word(8), word(16));
-    let (ino, base) = match &*super::fd::lk(&d.k) {
+    let (pin, pos) = match &*super::fd::lk(&d.k) {
         Kind::File { pin, pos, read, write, .. } => {
             if cmd != 5 && ((kind == 0 && !*read) || (kind == 1 && !*write)) {
                 return -EBADF;
             }
-            let base = match whence {
-                0 => 0,
-                1 => *pos,
-                2 => match sys::obj_size(pin) {
-                    Ok(n) => n,
-                    Err(e) => return e,
-                },
-                _ => return -EINVAL,
-            };
-            (crate::fs::openobj::ino(pin), base as i64)
+            (pin.clone(), *pos)
         }
         _ => return -EINVAL,
     };
+    // The disk is asked when the descriptor's lock is given back (SR10940).
+    let base = match whence {
+        0 => 0,
+        1 => pos,
+        2 => match sys::obj_size(&pin) {
+            Ok(n) => n,
+            Err(e) => return e,
+        },
+        _ => return -EINVAL,
+    } as i64;
+    let ino = crate::fs::openobj::ino(&pin);
     let Some(at) = base.checked_add(start) else { return -EINVAL };
     let (from, to) = match len {
         0 => (at, i64::MAX),

@@ -36,7 +36,7 @@ pub struct ProcInfo {
     /// waits for the disk share one bound (`diskwait::Wait`). Set back at the start and end of each pass (`dispatch`).
     pub wait_t0: AtomicU64,
     /// The program file it runs, readable without its lock.
-    pub name: crate::sync::Mutex<String>,
+    pub name: crate::sync::Mutex<super::memcard::Name>,
     /// What it is charged with.
     pub books: Arc<super::space::Books>,
     /// SR10809: `arch::ms` when it was ended because the machine's memory was full, 0 = not ([`super::oom`]).
@@ -384,7 +384,7 @@ pub fn make_info(
         owner: lp.principal.clone(),
         wait_t0: AtomicU64::new(0),
         call: InCall::new(),
-        name: crate::sync::Mutex::new(lp.exe.clone()),
+        name: crate::sync::Mutex::new(super::memcard::Name::of(&lp.exe)),
         books,
         oom: AtomicU64::new(0),
         lp: Arc::new(crate::sync::Mutex::new(lp)),

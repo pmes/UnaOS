@@ -220,12 +220,24 @@ pub fn out_clear() {
 }
 
 /// Lock that never spins against a PREEMPTED holder on this core (IF can be open after a `yield_now` inside a syscall): on contention,
-/// yield and retry.
+/// yield and retry. The waiter may hold its process's lock, and a task that is ended while it is off the core drops nothing: that lock
+/// would stay taken and the program's memory lost (SR10940). So it is not ended here but at its call's next kill boundary; the holder's
+/// hold is short, as no disk is asked under a descriptor's lock. After [`BOUND_MS`](crate::fs::diskwait::BOUND_MS) it may be ended all
+/// the same: then the holder is gone, and nobody gives the lock back.
 pub fn lk<T>(m: &crate::sync::Mutex<T>) -> crate::sync::MutexGuard<'_, T, spin::Spin> {
+    let (mut kept, mut t0) = (None, 0);
     loop {
         if let Some(g) = m.try_lock() {
             return g;
         }
+        let now = crate::arch::ms();
+        if t0 == 0 {
+            t0 = now.max(1);
+            kept = Some(crate::fs::diskwait::kept());
+        } else if now > t0 + crate::fs::diskwait::BOUND_MS {
+            kept = None;
+        }
+        let _ = &kept;
         crate::arch::sched::yield_now();
     }
 }

@@ -123,6 +123,7 @@ pub mod fs {
     pub mod pathauth { pub fn session_principal() -> Option<String> { None } pub fn notice(_: &[u8], _: &[u8]) -> bool { false } pub fn notice_over(_: &[u8]) {} }
     pub mod users { pub fn lost_later(_: &str, _: String) {} }
     pub mod diskwait {
+        pub struct Kept; pub fn kept() -> Kept { Kept }
         pub const BOUND_MS: u64 = 30_000;
         pub fn pause() -> bool { false }
         /// One sleep: the other tasks of the core run ([`crate::others`]).
