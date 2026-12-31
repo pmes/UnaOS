@@ -140,7 +140,7 @@ fn a_zeroed_sample_is_held_over() {
 }
 
 /// SR10966: the same rule in H.264: a picture torn, all zeros, or not whole in its lengths is held over by the render and the Player, an empty sample
-/// costs nothing but the pictures that miss the one it should have held, and who asked is told.
+/// costs nothing but the pictures that miss the one it should have held, and who asked is told; an export says how many of its frames are held ones.
 #[test]
 fn an_h264_film_goes_on_over_a_loss() {
     let clean = render_of(30, &h264_film::film(30, &|_| None));
@@ -177,6 +177,14 @@ fn an_h264_film_goes_on_over_a_loss() {
 
     let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("stria-lost-h264-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
+    for (torn, words) in [(99, ""), (29, "; 1 frame stands for a lost picture of the film"), (13, "; 7 frames stand for lost pictures of the film"), (0, "; 10 frames stand for lost pictures of the film")] {
+        use stria::nle_export::{AudioOut, I420Raw, export};
+        let (tl, src) = Sources::from_media("A", &h264_film::film(30, &|k| (k == torn).then(|| h264_film::coded(k, true))), 25).unwrap().unwrap();
+        let to = dir.join(torn.to_string());
+        std::fs::create_dir_all(&to).unwrap();
+        let r = export(&tl, 0..30, &src, &to, Box::new(I420Raw::default()), AudioOut::Wav).unwrap();
+        assert_eq!((r.frames, r.lost_words()), (30, words.to_string()), "the export, lost {torn}");
+    }
     let mut f = face_over(&dir, &h264_film::film(30, &|k| (k == 13).then(|| h264_film::coded(13, true))));
     for (t, lost) in [(12, false), (15, true), (20, false)] {
         f.state.seek(t);

@@ -69,6 +69,8 @@
 extern crate alloc;
 
 mod ahead;
+#[cfg(feature = "h264")]
+mod avc;
 mod bar;
 mod budget;
 mod desk;

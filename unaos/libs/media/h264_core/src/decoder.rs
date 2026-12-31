@@ -330,6 +330,11 @@ impl Decoder {
         self.out.bytes() > 0
     }
 
+    /// The tag of the frame [`Self::next_frame`] gives next.
+    pub fn next_tag(&self) -> Option<i64> {
+        self.out.next().map(|f| f.tag)
+    }
+
     /// The most units of work between two asks so far ([`crate::budget::STEP`]).
     pub fn widest_step(&self) -> u64 {
         self.out.meter.widest()

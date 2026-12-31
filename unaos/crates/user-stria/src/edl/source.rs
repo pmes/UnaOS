@@ -19,7 +19,7 @@ use timeline_core::render::{NOT_YET, AudioFacts, AudioRun, Error, Event, Facts, 
 use timeline_core::{Kind, SourceId, SourceIndex, Timebase, Timeline, TitleStyle};
 
 use crate::budget::words::{self, LeftOut, Cause};
-use crate::media::{self, Planes, VDec};
+use crate::media::{self, Planes, VDec, Waiting};
 use crate::reader::{seek, table_cost, FileAt, Found, Given};
 use super::seq::{Decoded, File, Seq};
 use crate::desk::{Desk, Got, Seat, Work};
@@ -547,7 +547,10 @@ impl Film {
         seek(&mut self.dmx, i, at).map_err(|e| failed(e.why(), alloc::format!("{}", e)))?;
         self.from = None;
         match VDec::new(&self.track) {
-            Ok(d) => self.dec = Some(d),
+            Ok(mut d) => {
+                d.hold();
+                self.dec = Some(d);
+            }
             Err(why) => {
                 self.none.store(true, Relaxed);
                 self.damaged.grey.fetch_add(1, Relaxed); // the whole clip
@@ -575,41 +578,60 @@ impl Film {
     fn pull(&mut self) -> Result<Option<Pic>, Error> {
         self.open()?;
         loop {
+            // what H.264 has ready, and its lost pictures' times, in order
+            match self.dec.as_mut().map_or(Ok(None), |d| d.waiting(self.drained)) {
+                Ok(Some(Waiting::Picture(p))) => return Ok(Some(self.hand(p))),
+                Ok(Some(Waiting::Held(at))) => return Ok(Some(self.hold(at))),
+                Ok(None) if self.drained => return Ok(None),
+                Ok(None) => {}
+                Err(e) => {
+                    self.damaged.refused(None, &e); // no memory for that one
+                    continue;
+                }
+            }
             // a read fault is the run's error (`edl stop`), never its end
             let p = self.dmx.try_next_packet().map_err(|e| failed(e.why(), alloc::format!("{}", e)))?;
             self.damaged.went(&self.way);
-            let Some(p) = p else { break };
+            let Some(p) = p else {
+                // the track's end: one empty call has a reordering decoder give out the pictures it holds (H.264)
+                self.drained = true;
+                if let Some(dec) = self.dec.as_mut() {
+                    match dec.decode_pic(&[], 0) {
+                        Ok(Some(pl)) => return Ok(Some(self.hand(pl))),
+                        Ok(None) => {}
+                        Err(e) if e.stopped => {}
+                        Err(e) => self.damaged.refused(None, &e),
+                    }
+                    if let Some(why) = dec.take_loss() {
+                        self.damaged.note(b"picture", None, &why);
+                    }
+                }
+                continue;
+            };
             if p.track != self.track.id {
                 continue;
             }
             let pts = self.track.to_ns(p.pts);
             // `next_packet` hands the payload with the track's `frame_prefix` already in front (demux_core packet_at)
             let Some(dec) = self.dec.as_mut() else { return Ok(Some(self.hold(pts))) };
-            match dec.decode_pic(&p.data, pts) {
+            let r = dec.decode_pic(&p.data, pts);
+            // the film goes on over it (H.264), and this is what it cost
+            if let Some(why) = dec.take_loss() {
+                self.damaged.note(b"picture", Some(pts - self.origin), &why);
+            }
+            match r {
                 Ok(Some(pl)) => return Ok(Some(self.hand(pl))),
-                Ok(None) => continue,
+                Ok(None) => {}
+                // stopped: the clip was given up, so nobody sees this, and nothing is damaged
+                Err(e) if e.stopped => return Ok(Some(self.hold(pts))),
                 Err(e) => {
-                    // stopped: the clip was given up, so nobody sees this, and nothing is damaged
-                    if !e.stopped {
-                        self.damaged.refused(Some(pts - self.origin), &e);
+                    self.damaged.refused(Some(pts - self.origin), &e);
+                    if !dec.owe(pts) {
+                        return Ok(Some(self.hold(pts)));
                     }
-                    return Ok(Some(self.hold(pts)));
                 }
             }
         }
-        // the track's end: one empty call drains a reordering decoder's held pictures (H.264)
-        if !self.drained {
-            if let Some(dec) = self.dec.as_mut() {
-                match dec.decode_pic(&[], 0) {
-                    Ok(Some(pl)) => return Ok(Some(self.hand(pl))),
-                    Ok(None) => {}
-                    Err(e) if e.stopped => {}
-                    Err(e) => self.damaged.refused(None, &e),
-                }
-            }
-            self.drained = true;
-        }
-        Ok(None)
     }
 }
 

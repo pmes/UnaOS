@@ -140,7 +140,7 @@ mod media {
         Shown(u64),
         Dropped(u64),
     }
-    /// A packet's bytes are its picture's number and how it behaves: 1 = it goes on until it is stopped.
+    /// A packet's bytes are its picture's number and how it behaves: 1 = it goes on until it is stopped, 2 = its picture is lost.
     #[derive(Default)]
     pub struct VDec {
         pub draw_ms: u64,
@@ -150,6 +150,7 @@ mod media {
         pub keep: usize,
         pub held: std::collections::VecDeque<(i64, u32)>,
         pub ending: bool,
+        pub loss: Option<String>,
     }
     impl VDec {
         pub fn reset(&mut self) {
@@ -158,6 +159,9 @@ mod media {
         }
         pub fn sought(&mut self) {
             self.reset();
+        }
+        pub fn take_loss(&mut self) -> Option<String> {
+            self.loss.take()
         }
         pub fn pending(&self) -> bool {
             self.ending && !self.held.is_empty()
@@ -175,7 +179,11 @@ mod media {
                     }
                     super::sys::sleep_ms(1);
                 }
-                self.held.push_back((pts, *n as u32));
+                if *how == 2 {
+                    self.loss = Some("torn".into()); // its picture is lost, and one that waited may come out all the same
+                } else {
+                    self.held.push_back((pts, *n as u32));
+                }
             }
             if self.held.len() <= if self.ending { 0 } else { self.keep } {
                 return Ok(Out::None);
@@ -260,6 +268,22 @@ fn a_film_is_shown_whole_with_buffers_and_without() {
         let mut p = Pictures::new(film(&times, None, keep), (W, H), left).unwrap();
         assert_eq!(Win::new().play(&mut p, 0, 1, 20), numbers(0..60), "left {left} keep {keep}");
         assert!(p.done());
+    }
+}
+
+/// SR10966 (review H2): a lost picture is counted, whether or not another comes out of the decoder with it, and the film goes on.
+#[test]
+fn a_lost_picture_is_counted() {
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    for (keep, lost) in [(0, vec![0, 13]), (3, vec![13, 14, 29])] {
+        let samples = (0..30usize).map(|i| SampleSpec { data: vec![i as u8, 2 * lost.contains(&i) as u8], dts: i as i64 * 1000, pts: i as i64 * 1000, duration: 1000, keyframe: i % 10 == 0 }).collect();
+        let d = demux_core::Demuxer::open(mkv(&[MediaTrack { spec: TrackSpec::test_pattern(1, W as u16, H as u16, 25), samples }], &MkvOptions::default())).unwrap();
+        let vt = d.video_track().unwrap().clone();
+        let mut p = Pictures::new(Pics::new(d, media::VDec { keep, ..Default::default() }, vt, 0, 40), (W, H), 1 << 30).unwrap();
+        let got = Win::new().play(&mut p, 0, 1, 20);
+        assert_eq!(got, numbers(0..30).into_iter().filter(|(_, n)| !lost.contains(&(*n as usize))).collect::<Vec<_>>());
+        let n = p.counts();
+        assert_eq!((p.done(), n.lost, n.errs, n.decoded), (true, lost.len() as u64, lost.len() as u64, 30 - lost.len() as u64), "keep {keep}");
     }
 }
 

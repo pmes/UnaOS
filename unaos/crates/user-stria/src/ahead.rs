@@ -218,6 +218,10 @@ impl Pics {
             }
         }
         self.n.say = self.dec.say;
+        // SR10966: a lost H.264 picture is no error of the film's, and another may have come out with it
+        if let Some(why) = self.dec.take_loss() {
+            self.lose(&why, pts_ms);
+        }
         match r {
             Ok(Out::Shown(t)) => {
                 self.n.decoded += 1;
@@ -235,16 +239,21 @@ impl Pics {
             }
             Ok(Out::None) => Turn::Passed,
             Err(e) => {
-                self.n.errs += 1;
-                if pts_ms >= skip {
-                    self.n.seen_ms = self.n.seen_ms.max(pts_ms); // its film time went by with no picture
-                    self.n.lost += 1;
-                }
-                if self.n.errs <= 3 {
-                    Line::new(b":: STRIA: decode error pts_ms=").dec(pts_ms as i64).put(b" ").put(ui::fit(&e, 80).as_bytes()).put(b" ::").wire();
-                }
+                self.lose(&e, pts_ms);
                 Turn::Passed
             }
+        }
+    }
+
+    /// The packet at `pts_ms` gave no picture, for this reason: the last one stands.
+    fn lose(&mut self, why: &str, pts_ms: u64) {
+        self.n.errs += 1;
+        if pts_ms >= self.skip {
+            self.n.seen_ms = self.n.seen_ms.max(pts_ms); // its film time went by with no picture
+            self.n.lost += 1;
+        }
+        if self.n.errs <= 3 {
+            Line::new(b":: STRIA: decode error pts_ms=").dec(pts_ms as i64).put(b" ").put(ui::fit(why, 80).as_bytes()).put(b" ::").wire();
         }
     }
 

@@ -4,7 +4,7 @@
 //! SR10966: an H.264 film of 32x32 pictures with sound, any picture of which may be another's bytes.
 
 #[path = "../../../../unaos/libs/media/h264_core/tests/common/film.rs"]
-mod kit;
+pub mod kit;
 
 use gneiss_pal::dsp::demux::build::{self, MediaTrack, Mp4Extras, Mp4Options, SampleSpec, TrackSpec};
 use kit::{Mbs, Pic, sets, slice};

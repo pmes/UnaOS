@@ -375,7 +375,7 @@ enum Pic {
     #[cfg(feature = "av1")]
     Av1(Box<av1_core::image::StreamDecoder>),
     #[cfg(feature = "h264")]
-    Avc { dec: Box<h264_core::Decoder>, lp: bool },
+    Avc(crate::avc::Avc),
     /// No decoder here fits the track: the labelled stand-in draws every picture ([`VDec::open`]).
     None,
 }
@@ -464,6 +464,27 @@ pub struct Refused {
     pub why: String,
 }
 
+fn no_room() -> Refused {
+    Refused { unsupported: false, large: true, stopped: false, limit: Some(Limit::Memory), why: String::from("out of memory for the picture") }
+}
+
+/// What [`VDec::waiting`] has: a picture, or the time of a lost one, where the last is shown again.
+pub enum Waiting {
+    Picture(Planes),
+    Held(i64),
+}
+
+#[cfg(feature = "h264")]
+fn avc_picture<R>(fr: &h264_core::Frame, how: How, f: &mut dyn FnMut(PicRef<'_>, i64, How) -> R) -> R {
+    let (w, h) = (fr.width as usize, fr.height as usize);
+    let (sw, sh) = fr.chroma.sub();
+    let (ss, mono) = (((sw >> 1) as u32, (sh >> 1) as u32), fr.chroma == h264_core::ChromaFormat::Mono);
+    match &fr.planes16 {
+        Some(p16) => f(PicRef::U16(planes(&p16[0][..], &p16[1][..], &p16[2][..], w, w / sw, w, h, ss, mono, fr.bit_depth as u32)), fr.tag, how),
+        None => f(PicRef::U8(planes(&fr.planes[0][..], &fr.planes[1][..], &fr.planes[2][..], w, w / sw, w, h, ss, mono, 8)), fr.tag, how),
+    }
+}
+
 /// A core's own words (each but av1_core's begins with its codec), the limit it was refused by, and whether it is a stream of a
 /// kind the core does not decode (its `Error::Unsupported`).
 fn refused(why: impl core::fmt::Display, limit: Option<Limit>, kind: bool) -> Refused {
@@ -497,14 +518,7 @@ impl VDec {
             #[cfg(feature = "av1")]
             Codec::Av1 => av1_core::image::StreamDecoder::with_budget(&t.config, room).map(|d| Pic::Av1(Box::new(d))).map_err(|e| format!("av1: {}", e))?,
             #[cfg(feature = "h264")]
-            Codec::Avc => {
-                let mut dec = Box::new(h264_core::Decoder::with_budget(room));
-                let lp = !t.config.is_empty();
-                if lp {
-                    dec.configure_avcc(&t.config).map_err(|e| format!("{}", e))?;
-                }
-                Pic::Avc { dec, lp }
-            }
+            Codec::Avc => Pic::Avc(crate::avc::Avc::new(&t.config, room).map_err(|e| format!("{}", e))?),
             ref c => return Err(format!("no-decoder codec={}", tok(c))),
         };
         Ok(VDec { pic, colour: t.colour, stand_in: false, frame_ns: demux_core::build::stand_in_frame_ns(t), size: (t.width as usize, t.height as usize), draw_ms: 0, room, allow, picture, say: None })
@@ -541,7 +555,7 @@ impl VDec {
             #[cfg(feature = "av1")]
             Pic::Av1(d) => d.reset(),
             #[cfg(feature = "h264")]
-            Pic::Avc { dec, .. } => dec.reset(),
+            Pic::Avc(a) => a.reset(),
             Pic::None => {}
         }
     }
@@ -617,7 +631,7 @@ impl VDec {
     /// edl/source.rs), `pts_ns` the picture's presentation time (H.264: its own tag). `Ok(None)`: no picture came out.
     pub fn decode_pic(&mut self, data: &[u8], pts_ns: i64) -> Result<Option<Planes>, Refused> {
         match self.each(data, pts_ns, &mut |p, t, how| Planes::from_ref(&p, t, how))? {
-            Some(None) => Err(Refused { unsupported: false, large: true, stopped: false, limit: Some(Limit::Memory), why: String::from("out of memory for the picture") }),
+            Some(None) => Err(no_room()),
             r => Ok(r.flatten()),
         }
     }
@@ -631,7 +645,7 @@ impl VDec {
             #[cfg(feature = "av1")]
             Pic::Av1(d) => d.dec.set_budget(room),
             #[cfg(feature = "h264")]
-            Pic::Avc { dec, .. } => dec.set_budget(room),
+            Pic::Avc(a) => a.dec.set_budget(room),
             Pic::None => {}
         }
         let r = self.each_in(data, pts_ns, f);
@@ -641,7 +655,7 @@ impl VDec {
             #[cfg(feature = "av1")]
             Pic::Av1(d) => d.dec.work_done(),
             #[cfg(feature = "h264")]
-            Pic::Avc { dec, .. } => dec.work_done(),
+            Pic::Avc(a) => a.dec.work_done(),
             Pic::None => 0,
         });
         r
@@ -687,38 +701,59 @@ impl VDec {
                 Ok(Some(f(PicRef::U16(av1_core::image::picture(&p)), pts_ns, how)))
             }
             #[cfg(feature = "h264")]
-            Pic::Avc { dec, lp } => {
-                let r = if data.is_empty() {
-                    dec.flush();
-                    Ok(())
-                } else {
-                    dec.set_tag(pts_ns);
-                    if *lp {
-                        dec.decode_sample(data)
-                    } else {
-                        let r = dec.decode_annexb(data);
-                        dec.end_access_unit();
-                        r
-                    }
-                };
-                let r = match dec.take_lost() {
-                    Some(e) if r.is_ok() || e.refusal().is_some() => Err(e), // a refusal at its end before all: that is no broken stream
-                    _ => r,
-                };
-                match r {
-                    // it cost a picture and not the film: the last one stands (SR10966)
-                    Err(h264_core::Error::Invalid(_) | h264_core::Error::Truncated) if dec.goes_on() => {}
-                    r => r.map_err(|e| refused(&e, e.refusal(), matches!(e, h264_core::Error::Unsupported(_))))?,
+            Pic::Avc(a) => {
+                a.feed(data, pts_ns).map_err(|e| refused(&e, e.refusal(), matches!(e, h264_core::Error::Unsupported(_))))?;
+                if a.holds() {
+                    return Ok(None); // `waiting` has it, in its turn
                 }
-                let Some(fr) = dec.next_frame() else { return Ok(None) };
-                let (w, h) = (fr.width as usize, fr.height as usize);
-                let (sw, sh) = fr.chroma.sub();
-                let (ss, mono) = (((sw >> 1) as u32, (sh >> 1) as u32), fr.chroma == h264_core::ChromaFormat::Mono);
-                Ok(Some(match &fr.planes16 {
-                    Some(p16) => f(PicRef::U16(planes(&p16[0][..], &p16[1][..], &p16[2][..], w, w / sw, w, h, ss, mono, fr.bit_depth as u32)), fr.tag, how),
-                    None => f(PicRef::U8(planes(&fr.planes[0][..], &fr.planes[1][..], &fr.planes[2][..], w, w / sw, w, h, ss, mono, 8)), fr.tag, how),
-                }))
+                Ok(a.dec.next_frame().map(|fr| avc_picture(&fr, how, f)))
             }
+        }
+    }
+
+    /// Why the last packet's picture is lost, once, where the film goes on over that (SR10966: H.264).
+    pub fn take_loss(&mut self) -> Option<String> {
+        match &mut self.pic {
+            #[cfg(feature = "h264")]
+            Pic::Avc(a) => a.take_loss().map(|e| format!("{}", e)),
+            _ => None,
+        }
+    }
+
+    /// The caller shows the last picture at a lost one's time: what is to be shown, and when, is then [`Self::waiting`]'s to say, where it can.
+    pub fn hold(&mut self) {
+        #[cfg(feature = "h264")]
+        if let Pic::Avc(a) = &mut self.pic {
+            a.hold();
+        }
+    }
+
+    /// No picture will come for `at`: `true` where [`Self::waiting`] says when its turn is, `false` where it is now.
+    pub fn owe(&mut self, at: i64) -> bool {
+        match &mut self.pic {
+            #[cfg(feature = "h264")]
+            Pic::Avc(a) => {
+                a.owe(at);
+                true
+            }
+            _ => {
+                let _ = at;
+                false
+            }
+        }
+    }
+
+    /// Behind [`Self::hold`], what a decoder that gives pictures later than their packets has ready; `end`: no packet follows.
+    pub fn waiting(&mut self, end: bool) -> Result<Option<Waiting>, Refused> {
+        let _ = end;
+        match &mut self.pic {
+            #[cfg(feature = "h264")]
+            Pic::Avc(a) => match a.waiting(end) {
+                None => Ok(None),
+                Some(crate::avc::Next::Held(at)) => Ok(Some(Waiting::Held(at))),
+                Some(crate::avc::Next::Picture(fr)) => avc_picture(&fr, (self.colour, yuv_core::Chroma::Nearest), &mut |p, t, how| Planes::from_ref(&p, t, how)).map(|p| Some(Waiting::Picture(p))).ok_or_else(no_room),
+            },
+            _ => Ok(None),
         }
     }
 
@@ -726,7 +761,7 @@ impl VDec {
     pub fn pending(&self) -> bool {
         match &self.pic {
             #[cfg(feature = "h264")]
-            Pic::Avc { dec, .. } => dec.frame_ready(),
+            Pic::Avc(a) => a.dec.frame_ready(),
             _ => false,
         }
     }

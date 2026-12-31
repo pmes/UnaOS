@@ -193,6 +193,10 @@ impl Outbox {
         Some(f)
     }
 
+    pub fn next(&self) -> Option<&Frame> {
+        self.frames.front()
+    }
+
     pub fn bytes(&self) -> u64 {
         self.bytes
     }
