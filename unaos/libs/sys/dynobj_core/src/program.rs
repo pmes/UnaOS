@@ -60,7 +60,7 @@ impl<B: Bytes, F: FnMut(u64, u64) -> bool> Memory for File<'_, B, F> {
     }
 }
 
-impl<F> File<'_, F> {
+impl<B, F> File<'_, B, F> {
     /// The segment that has the whole word at `at`.
     fn segment(&self, at: u64) -> Option<Load> {
         let end = at.checked_add(8)?;

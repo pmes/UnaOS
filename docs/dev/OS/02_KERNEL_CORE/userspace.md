@@ -4150,6 +4150,21 @@ starts is marked with it. Ctrl-C does this in the x86 kernel shell for the progr
 Una's console for the newest job. The typed `kill` is still the end of one program. The aarch64 kernel shell has no key that
 reaches a running foreground program: its shell does not run on a task of its own.
 
+**What a console is (88 `SYS_CONSOLE_SIZE`, 146 `SYS_CONSOLE_SET_SIZE`).** The output of a program started with SPAWN_PIPE goes to
+its launcher. Whether that is a terminal only the launcher knows, so only the launcher can say it, with 146: before the start (`pid` 0,
+for all it starts from then on) or later for one of its children. Until then the handle is a plain pipe: `SYS_FILE_STAT` says
+FILE_KIND_PIPE and 88 answers -ENOTTY. After it, both see a console of that size, and so does every program that shares it. A program
+cannot say it of itself. Midden says it for each start, but not for a stage whose output the next stage takes; Una's console says it at
+its first picture and when the pane changes. A program started without a pipe writes to the kernel's console and gets its size, 0 before
+the first picture. Handle 0 of a later pipeline stage answers as its output does: a program cannot see there that its input is a stage.
+
+**The machine's name (99 `SYS_HOST_NAME`).** `kernel/src/hostname.rs` is the one source for the call, the status strip and the name
+service. No machine has a name of its own yet; one would be kept in `/system`, beside `USERS.DAT`, as it is the machine's and no person's.
+
+**A program's own path.** The one body on each processor that starts a program from a file takes the path and fills START_PROGRAM before
+the program can run: `run`, `bg`, a bare name, the dock, Quarry, the login's Holocron, the desktop's own programs, 21 and 83. An image
+that is no file (the built-in test images) has none, and the call answers -ENOENT.
+
 Witness: `tests childio` (`kernel/src/waitpidwit.rs`, the program is WAITPID.ELF) →
 `:: CHILDIO: full=ok … told=ok untold=ok ctrlc=ok -> PASS ::`; on aarch64 the line says `ctrlc=no-such-key-here`.
 
