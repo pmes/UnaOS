@@ -1,0 +1,106 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// Copyright (C) 2026 The Architect & Una
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Lesser General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Lesser General Public License for more details.
+//
+// You should have received a copy of the GNU Lesser General Public License
+
+//! NAMEFLIP (SR10912): one flipped bit in a NAME of a folder's list. The name also stands in the file's own inode and in the name index,
+//! so the list is outvoted, two to one. Until now the repair wrote the list's name into the inode, over the good one.
+
+use unafs::storage::{BLOCK_SIZE, BlockDevice, MemDevice};
+use unafs::UnaFS;
+
+const BLK: usize = BLOCK_SIZE as usize;
+type Fs = UnaFS<MemDevice>;
+
+fn vol(mb: u64) -> (Fs, u64) {
+    let fs = UnaFS::format(MemDevice::new(), mb).unwrap();
+    let r = fs.superblock().root_inode;
+    (fs, r)
+}
+fn with(base: &MemDevice, at: u64, change: impl FnOnce(&mut [u8])) -> MemDevice {
+    let mut d = base.clone();
+    let mut b = vec![0u8; BLK];
+    d.read_block(at, &mut b).unwrap();
+    change(&mut b);
+    d.write_block(at, &b).unwrap();
+    d
+}
+/// 40 files `file 0` to `file 39` in /home, each holding its own number.
+fn crowded() -> (MemDevice, u64, Vec<u64>, usize, Vec<(String, u64)>) {
+    let (mut fs, r) = vol(16);
+    let home = fs.mkdir(r, "home".into()).unwrap();
+    let names = (0..40).map(|k| {
+        let f = fs.create_file(home, format!("file {k}")).unwrap();
+        fs.write_data(f, 0, &f.to_le_bytes()).unwrap();
+        (format!("file {k}"), f)
+    }).collect();
+    let i = fs.read_inode(home).unwrap();
+    let at = i.chunks.iter().flat_map(|e| (0..e.length.div_ceil(4096)).map(|k| e.physical_block + k)).collect();
+    (fs.into_device(), home, at, i.size as usize, names)
+}
+fn has(fs: &mut Fs, id: u64) -> bool {
+    fs.read_data(id, 0, 8).is_ok_and(|d| d == id.to_le_bytes())
+}
+
+#[test]
+fn the_list_does_not_outvote_the_inode_and_the_index() {
+    let (d, home, at, size, names) = crowded();
+    let (mut flips, mut twins, mut case, mut wrong) = (0, 0, 0, Vec::new());
+    for bit in 0..size * 8 {
+        let bad = with(&d, at[bit / 8 / BLK], |b| b[bit / 8 % BLK] ^= 1 << (bit % 8));
+        let mut fs = UnaFS::mount(bad.clone()).unwrap();
+        let Ok(list) = fs.ls(home) else { continue };
+        // Only a name is another one: every number is still there.
+        let Some((name, id)) = names.iter().find(|(n, id)| list.iter().any(|e| e.inode_id == *id && e.name != *n)) else { continue };
+        let now = list.iter().find(|e| e.inode_id == *id).unwrap().name.clone();
+        flips += 1;
+        let mut faults = Vec::new();
+        faults.push(("clean", fs.fsck(false).unwrap().is_clean()));
+        if list.iter().filter(|e| e.name == now).count() > 1 {
+            twins += 1;
+            // Whatever a person does under that name, refused or done: the file whose name was flipped keeps an entry.
+            let other = if now == "file 1" { "file 2" } else { "file 1" };
+            for act in ["unlink", "rename", "rename over", "save"] {
+                let mut fs = UnaFS::mount(bad.clone()).unwrap();
+                match act {
+                    "unlink" => drop(fs.unlink(home, &now)),
+                    "rename" => drop(fs.rename(home, &now, home, "x")),
+                    "rename over" => drop(fs.rename_over(home, other, home, &now, false, &[])),
+                    _ => drop(fs.replace_fresh(home, &now, &Default::default(), b"x")),
+                }
+                let mut fs = UnaFS::mount(fs.into_device()).unwrap();
+                faults.push((act, !has(&mut fs, *id) || !fs.ls(home).unwrap().iter().any(|e| e.inode_id == *id)));
+            }
+            fs = UnaFS::mount(bad).unwrap();
+        }
+        // The index is written in small letters: of a capital it says nothing, and there the list stands as before.
+        let capital = now.eq_ignore_ascii_case(name);
+        case += capital as u32;
+        if capital || flips % 5 == 0 || list.iter().filter(|e| e.name == now).count() > 1 {
+            let done = fs.fsck(true).is_ok_and(|r| r.repaired);
+            faults.push(("held", !done));
+            faults.push(("not clean", !fs.fsck(false).unwrap().is_clean()));
+            faults.push(("contents", !names.iter().all(|n| has(&mut fs, n.1))));
+            let names_back = names.iter().all(|(n, i)| (capital && i == id) || fs.resolve_path(&format!("/home/{n}")).is_ok_and(|x| x == *i));
+            faults.push(("names", !names_back || fs.ls(home).unwrap().len() != names.len()));
+        }
+        if faults.iter().any(|f| f.1) {
+            wrong.push((bit, name.clone(), now, faults.iter().filter(|f| f.1).map(|f| f.0).collect::<Vec<_>>()));
+        }
+    }
+    println!("{flips} flips of a name, {twins} of them another file's name, {case} only a capital; {} go wrong", wrong.len());
+    for f in ["clean", "unlink", "rename", "rename over", "save", "held", "not clean", "contents", "names"] {
+        println!("  {f}: {}", wrong.iter().filter(|w| w.3.contains(&f)).count());
+    }
+    assert!(flips > 500 && twins > 50 && wrong.is_empty(), "{} of {flips}, first {:?}", wrong.len(), &wrong[..wrong.len().min(4)]);
+}

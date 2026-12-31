@@ -1,0 +1,47 @@
+exec(open('/home/pmes/src/github.com/pmes/exec/scratch/finetimes/h1.py').read().split("R='unaos")[0])
+F='unaos/libs/fs/unafs/src/fs.rs'; K='unaos/libs/fs/unafs/src/fsck.rs'
+sub(F,("            src_entries.retain(|e| e.name != new_name || e.inode_id == moved.inode_id);\n",
+"            src_entries.retain(|e| e.name != new_name || e.inode_id == moved.inode_id || !over_it(e));\n"),
+("            dst_entries.retain(|e| e.name != new_name);\n            dst_entries.push(DirEntry {",
+"            dst_entries.retain(|e| e.name != new_name || !over_it(e));\n            dst_entries.push(DirEntry {"),
+("        if same_dir {\n            src_entries[pos].name = new_name.into();",
+"""        // NAMEFLIP (SR10912): only the entry of the file that is replaced goes. Another one of that name is another file's, its name damaged.
+        let over_it = |e: &DirEntry| taken.as_ref().is_some_and(|d| d.inode_id == e.inode_id);
+        if same_dir {
+            src_entries[pos].name = new_name.into();"""),
+("    /// One entry goes, by name and number; the inode is not touched.\n",
+"""    /// NAMEFLIP (SR10912): the entry `name` of inode `id` in folder `dir` gets the name the inode has, `own`, unless another entry has it.
+    pub(crate) fn entry_named_as(&mut self, dir: u64, name: &str, id: u64, own: &str) -> Result<bool, FileSystemError> {
+        let mut entries = self.ls(dir)?;
+        if own.is_empty() || entries.iter().any(|e| e.name == own) {
+            return Ok(false);
+        }
+        let Some(e) = entries.iter_mut().find(|e| e.name == name && e.inode_id == id) else { return Ok(false) };
+        e.name = own.into();
+        entries.sort_by(|a, b| a.name.cmp(&b.name));
+        let bytes = crate::codec::serialize(&entries)?;
+        self.rewrite_data_inner(dir, &bytes)?;
+        Ok(true)
+    }
+
+    /// One entry goes, by name and number; the inode is not touched.
+"""))
+sub(K,("""            for (child, dir, name) in link_faults {
+                self.relink_inode(child, dir, &name)?;
+""","""            // NAMEFLIP (SR10912): a name stands in the list, in the inode and in the name index. Where the index has the inode's
+            // and not the list's, the list is the damaged one. The index knows no capitals and not the end
+            // of a long name: where it cannot tell the two apart, and without it, the list stands.
+            let keys = |fs: &Self, n: &str| fs.name_facts(0, n).iter().map(|f| f.ord_key()).collect::<Vec<_>>();
+            for (child, dir, name) in link_faults {
+                let inode = self.read_inode(child)?;
+                if let Some(own) = inode.name.filter(|_| inode.parent == dir)
+                    && names.ready
+                    && !names.missing.contains(&child)
+                    && !names.stale.contains(&child)
+                    && keys(self, &own) != keys(self, &name)
+                    && self.entry_named_as(dir, &name, child, &own)?
+                {
+                    continue;
+                }
+                self.relink_inode(child, dir, &name)?;
+"""))
