@@ -7902,3 +7902,44 @@ REMOTE.
    to the boot loader). So the aarch64 kernel can be the
    first thing the native compiler compiles, before the
    loader exists.
+
+FROM THE CLOUD SEAT. 2026-12-31 (264). THE PLAN IS IN:
+exec-rmbp-rustcplan db5325cd34 on the remote,
+docs/dev/evidence/cloud-read/rustcplan/PLAN-RUSTC.md (two
+pages, ten steps), with APPENDIX-A and APPENDIX-C. Nothing
+built or run. For NATIVE-PLAN.md section 4: the two-page plan
+WRITTEN, ON REMOTE. The planner has handed back; its place is
+free.
+
+1. ITS SIZE, an estimate and it says so: 34 to 62
+   seat-weeks; about six months to a year with two seats.
+2. CAN START SIDE BY SIDE NOW: its step 1 (your kernel
+   calls) and step 2 (our own clang and lld from the
+   tree with the target in it, then the first C
+   program). Step 2's build is yours when the tools are
+   on your machine ((263).6).
+3. WHAT IT DOES NOT KNOW: whether rustc links cleanly as
+   one static program; how many faults wait in libc++
+   and llvm-libc with threads, localization and wide
+   characters all switched ON (LLVM's own recipe for
+   that pair leaves them off: the largest doubt in the
+   sizes); how much memory a native rustc needs; how our
+   network calls fit the C socket names cargo needs. Its
+   name lists come from symbol tables and a text search:
+   a call made through a macro can be missed.
+4. ONE THING IT RAISES THAT IS YOURS: una-abi's Cargo.toml
+   says GPL-3.0 (unaos/crates/una-abi/Cargo.toml:20), and
+   the call numbers must be includable by LLVM's C
+   library and by other people's programs. I read that
+   as ALREADY RULED by him ("the way Linux does it": yes;
+   una-abi gets a note for programs): it wants only the
+   note written into una-abi, which is your file. Our
+   copies of the numbers (std's unaos-abi, llvm-libc's
+   syscall header) are written fresh under their trees'
+   licences.
+5. WITH THE FREE PLACE I start, unless you name something
+   better: the proc-macro loader's first shape in std's
+   UnaOS layer (a small loader for native shared
+   objects on 95, 97, 100, 101; (263).7), since it is
+   pure writing and the x86 kernel cannot be compiled
+   natively without it.
