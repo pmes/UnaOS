@@ -23,10 +23,20 @@ use core::sync::atomic::{AtomicBool, Ordering};
 
 #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
 static INSTALLED: AtomicBool = AtomicBool::new(false);
-/// The hook body and nothing else, so that a host test of the crate runs this same text (`unafs/tests/kernel_hook.rs`, SR10918).
 #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
-#[path = "unafshook.rs"]
-mod unafshook;
+const LOOKS: u32 = 200;
+
+/// The hook body: one look at the clock, bounded. What a look means is the crate's (`of_look`), so that a host test runs it (SR10918).
+#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+fn kernel_now() -> ::unafs::clock::Now {
+    use crate::clock::ClockSource;
+    #[cfg(feature = "witness")]
+    if let secs @ 1.. = HOLD.load(Ordering::Relaxed) {
+        return ::unafs::clock::of_look(Some(Some((secs, 0, false))));
+    }
+    let set = |s| matches!(s, ClockSource::Manual | ClockSource::Sntp { .. });
+    ::unafs::clock::of_look(crate::clock::unix_fine_within(LOOKS).map(|r| r.map(|(secs, ns, source)| (secs, ns, set(source)))))
+}
 
 /// A test holds the volumes' clock at this second; 0 = it runs.
 #[cfg(all(feature = "witness", any(target_arch = "aarch64", feature = "unafs")))]
@@ -52,7 +62,7 @@ const BUILT: u64 = {
 pub fn install_clock_hook() {
     if !INSTALLED.swap(true, Ordering::AcqRel) {
         ::unafs::clock::set_floor(BUILT);
-        ::unafs::clock::set_fine_clock_hook(unafshook::kernel_now);
+        ::unafs::clock::set_fine_clock_hook(kernel_now);
     }
 }
 

@@ -66,7 +66,7 @@ pub struct AttrState {
     pending: VecDeque<String>,
     /// STRIACUT (SR10301): the films and sounds among them, as they were found (path, size, mtime): the media program reads
     /// them, one at a time.
-    media: VecDeque<(String, u64, i64)>,
+    media: VecDeque<(String, u64, (i64, u32))>,
     queued_dir: String,
     wrote: u32,
     /// [`all_facts`] is running; it has ended since the last pass.
@@ -345,7 +345,7 @@ fn all_facts() {
                 ATTRS.lock().wrote += 1;
                 serial_println!("[attrfacts] path={} facts={} (ATTRCOLUMNS)", p, n);
             }
-            af::Refresh::Media { size, mtime } => ATTRS.lock().media.push_back((p, size, mtime)),
+            af::Refresh::Media { size, mtime, ns } => ATTRS.lock().media.push_back((p, size, (mtime, ns))),
             _ => {}
         }
     }
@@ -355,7 +355,7 @@ fn all_facts() {
 fn media_step(mt: &Actor) -> u32 {
     use super::poster::{self, Facts};
     let Some((path, size, mtime)) = ATTRS.lock().media.front().cloned() else { return 0 };
-    let (r, all) = match poster::facts(&(&path, size, mtime)) {
+    let (r, all) = match poster::facts(&(&path, size, mtime.0)) {
         Facts::Wait => return 0,
         Facts::Made(lines) => (mt.keep_facts(&path, size, mtime, &lines), false),
         Facts::No(why) => (af::Refresh::Failed(why), false),
@@ -382,12 +382,12 @@ fn media_step(mt: &Actor) -> u32 {
 }
 
 /// `tests attrcolumns`: one media file's facts, asked and waited for (this task drives the poster too: it may be the desktop's).
-pub fn selftest_media(mt: &crate::fs::vfs::MountTable, path: &str, size: u64, mtime: i64) -> af::Refresh {
+pub fn selftest_media(mt: &crate::fs::vfs::MountTable, path: &str, size: u64, mtime: (i64, u32)) -> af::Refresh {
     use super::poster::{self, Facts};
     let t0 = crate::arch::ms();
     // the turns are counted too: a clock that stands still would not end this
     for _ in 0..40_000_000u32 {
-        match poster::facts(&(path, size, mtime)) {
+        match poster::facts(&(path, size, mtime.0)) {
             Facts::Wait if crate::arch::ms().saturating_sub(t0) > 20_000 => break,
             Facts::Wait => {}
             Facts::Made(lines) => return af::keep(mt, path, size, mtime, &lines),

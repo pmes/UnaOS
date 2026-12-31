@@ -349,11 +349,11 @@ fn from_cache(mt: &MountTable, key: &str, path: &str, stamp: &str) -> Option<App
 /// **First sight** of the program at `path`: the memo if its stamp is unchanged, else the attribute cache,
 /// else the program's own block (written to the cache). `None` when the path does not stat.
 pub fn sight_in(mt: &MountTable, path: &str) -> Option<App> {
-    let st = mt.stat(path).ok()?;
-    if !matches!(st.kind, NodeKind::File) {
+    let st = mt.stat_fine(path).ok()?;
+    if !matches!(st.0.kind, NodeKind::File) {
         return None;
     }
-    let stamp = alloc::format!("{}:{}", st.mtime.unwrap_or(0), st.size);
+    let stamp = crate::fs::vfs::time_size(&st); // FULLTIME (SR10917)
     if let Some(a) = REG.lock().iter().find(|a| a.path == path && a.stamp == stamp) {
         return Some(a.clone());
     }

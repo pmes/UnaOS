@@ -69,6 +69,17 @@ impl Now {
     }
 }
 
+/// What one bounded look at a clock behind a lock means (SR10918; the kernel's hook is this over its own look): `None` = the lock was
+/// held, `Some(None)` = no clock is set, else seconds, nanoseconds and whether someone set it. A held lock is no reading: never
+/// a time remembered from before, for the clock may have been corrected since (SR10904).
+pub fn of_look(look: Option<Option<(u64, u32, bool)>>) -> Now {
+    match look {
+        None => Now::UNREAD,
+        Some(None) => Now { at: Stamp::default(), fine: true, sure: false },
+        Some(Some((secs, ns, sure))) => Now { at: Stamp { secs, ns }, fine: true, sure },
+    }
+}
+
 /// 2026-01-01: below any true time of a volume that keeps nanoseconds.
 const FLOOR_LEAST: u64 = 1_767_225_600;
 static FLOOR: AtomicU64 = AtomicU64::new(FLOOR_LEAST);

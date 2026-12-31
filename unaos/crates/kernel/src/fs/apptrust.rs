@@ -150,8 +150,8 @@ pub fn bind_of(mt: &MountTable, prog: &str) -> Result<Bind, crate::fs::vfs::VfsE
         Err(crate::fs::vfs::VfsError::NoSuchPath | crate::fs::vfs::VfsError::NoSuchVolume) => None, // no such volume: absent (stamp `-` below), as before
         Err(e) => return Err(e),
     };
-    let stamp = match mt.stat(prog) {
-        Ok(s) => alloc::format!("{}:{}", s.mtime.unwrap_or(0), s.size),
+    let stamp = match mt.stat_fine(prog) {
+        Ok(s) => crate::fs::vfs::time_size(&s), // FULLTIME (SR10917)
         Err(crate::fs::vfs::VfsError::NoSuchPath | crate::fs::vfs::VfsError::NoSuchVolume) => String::from("-"),
         Err(e) => return Err(e),
     };

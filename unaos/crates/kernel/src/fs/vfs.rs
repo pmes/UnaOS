@@ -115,6 +115,13 @@ pub struct Stat {
     pub mtime: Option<u64>,
 }
 
+/// FULLTIME (SR10917): a file's time and size as one word, for whoever remembers what it saw of the file. With nanoseconds: while the
+/// clock is behind, or there is none, every change of a volume falls in one second.
+pub fn time_size((st, ns): &(Stat, u32)) -> String {
+    let secs = st.mtime.unwrap_or(0);
+    if *ns == 0 { alloc::format!("{}:{}", secs, st.size) } else { alloc::format!("{}.{:09}:{}", secs, ns, st.size) }
+}
+
 /// A wall-clock stamp as the VFS presents it — the fields a listing renders, and
 /// nothing else. VFS-owned on purpose: the FAT backend decodes its on-disk
 /// `DirEntry::mtime()` into this, so no FAT type crosses the trait boundary, and a
@@ -249,6 +256,11 @@ pub trait VfsBackend: Send + Sync {
 
     /// Metadata for the node at `rel`.
     fn stat(&self, rel: &str) -> Result<Stat, VfsError>;
+
+    /// FULLTIME (SR10917): [`stat`](Self::stat) and the nanoseconds inside the second of its mtime, of one look; 0 where the medium keeps none.
+    fn stat_fine(&self, rel: &str) -> Result<(Stat, u32), VfsError> {
+        self.stat(rel).map(|s| (s, 0))
+    }
 
     /// Read up to `len` bytes from the file at `rel` starting at `offset`.
     /// [`VfsError::IsADirectory`] if `rel` is a directory.
@@ -698,6 +710,12 @@ impl MountTable {
     pub fn stat(&self, path: &str) -> Result<Stat, VfsError> {
         let (b, rel) = self.resolve(path)?;
         vfs_busy("stat", path, || b.stat(rel))
+    }
+
+    /// FULLTIME (SR10917): [`VfsBackend::stat_fine`].
+    pub fn stat_fine(&self, path: &str) -> Result<(Stat, u32), VfsError> {
+        let (b, rel) = self.resolve(path)?;
+        vfs_busy("stat", path, || b.stat_fine(rel))
     }
 
     pub fn read(&self, path: &str, offset: u64, len: usize) -> Result<Vec<u8>, VfsError> {
@@ -2218,16 +2236,20 @@ impl VfsBackend for NativeBackend {
 
 
     fn stat(&self, rel: &str) -> Result<Stat, VfsError> {
+        self.stat_fine(rel).map(|s| s.0)
+    }
+
+    fn stat_fine(&self, rel: &str) -> Result<(Stat, u32), VfsError> {
         let path = native_abs(rel); let mut tx = TxCost::default();
         crate::fs::unafs::with_unafs_read(|fs| {
             tx.start(); let id = fs.resolve_path(&path); tx.resolved(fs.root_generation()); let id = id.map_err(native_miss)?;
             let ino = fs.read_inode(id).map_err(native_miss)?;
-            Ok(Stat {
+            Ok((Stat {
                 kind: native_kind(ino.kind),
                 size: ino.size,
                 id: Some(id), // ATTRSURF (B294): the inode id is the object's identity
                 mtime: if ino.mtime == 0 { None } else { Some(ino.mtime) }, // UNAFSTIME (B308): the inode's stamp
-            })
+            }, ino.mtime_ns))
         })
         .map_err(unafs_err).and_then(|r| { tx.report("resolve", &path); r }) // VFSTXCOST (B522): `[vfs] tx` over 20 ms, after the hold
     }
