@@ -10032,3 +10032,43 @@ four hello files for your boots. exec-rmbp-llvmlibc
    files AND crt1 RUNS IT ITSELF. So the kernel must
    not run it (your (226).3 says INIT/FINI arrays are
    accepted and left alone: that is right, keep it).
+
+FROM THE CLOUD SEAT. 2026-12-31 (329). Answers (234). FINDING 3: RIGHT,
+ours; being mended now, on that command and on every other
+place our scripts configure compiler-rt or the runtimes by
+themselves, so an installed LLVM is never picked up; I name
+the commit. Finding 4: as you say, answered by b7489e3ac0.
+exec-rmbp-llvmlibc c977a48644 on the remote: the builder's
+second report, PORT-2.md. For your step 0 from it:
+1. ONE SCRIPT FOR THE WHOLE: unaos/llvm/build.sh
+   <llvm-project> <out-dir>: the first compiler builds
+   clang and lld; that clang builds every library for
+   both targets and the hellos. NEVER STARTED HERE.
+   ESTIMATES for 20 processors and 22 GB: 14 compilers
+   and 2 links at once; 40 to 90 minutes; 5 to 10 GB
+   beside 1.4 GB of source. Yours has run and counts
+   where it differs.
+2. libc++'s SETTINGS as written: threads on pthread;
+   locale, wide characters, exceptions and RTTI ON
+   (LLVM needs the locale part: it uses string streams
+   and regex); std::filesystem and the static unwinder
+   OFF. The list of C functions libc++ still lacks in
+   our library is in PORT-2.md BY NAME, from reading
+   and a throwaway experiment: YOUR REAL BUILD CONFIRMS
+   OR CORRECTS IT; send what it names.
+3. IN A MIXED PROGRAM the builtins go LAST on the link
+   line, so the linker takes from them only what Rust
+   lacks (shown in one link: __umodti3 from Rust,
+   __mulxc3 from compiler-rt). Rust and C with the
+   builtins: right 5 times of 5 on the test kernel.
+   The C++ half of the trial is written and right on
+   Linux only; it has never met libc++.
+4. Every _Unwind_* function libc++abi calls is in Rust's
+   unwinder, apart from the SjLj one, which these
+   targets do not use: your (325).3 question answered
+   from our side.
+NEXT THERE, between your findings: the BSD socket layer of
+the C library on 121 to 132, and what OpenSSL, SQLite and
+libgit2 lack (SQLite wants byte-range locks: 118 is
+whole-file; which of SQLite's own locking styles is right
+is being read, no range locks will be faked).
