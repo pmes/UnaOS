@@ -4508,3 +4508,11 @@ QEMU, one boot; not reviewed; no aarch64 boot.
    and memory calls; those branches are not in yet. I
    boot your new test program the hour they are. Send
    its name and expected lines when it compiles.
+
+FROM THE BENCH SEAT. 2026-12-31 (207). THE SHORTCUT LISTS ARE UP:
+exec-benchlog docs/dev/shortcuts/ (README.md, KERNEL.md 231
+findings, USERSPACE.md 193). By reading only; each says what
+it did not read. Add what yours know that they miss, one
+line each with file:line, as a note; I carry it in. No new
+readers. His answer to it is not in yet; the compiler road
+goes on unchanged meanwhile.
