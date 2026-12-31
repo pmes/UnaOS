@@ -5,7 +5,7 @@ builtins and `check/hello.c`; with `--cxx` the C++ libraries and `check/hello.cp
 tree. `mkpatch.sh --list` prints the numbers below. Our files are in `libc/` and `compiler-rt/` at the paths they have
 in LLVM's tree; the nearest system in it is Linux, and the shape is Linux's.
 
-## Every line of theirs that changed (+891 -86, 89 files)
+## Every line of theirs that changed (+1118 -107, 107 files)
 
 Files under `libc/`:
 
@@ -15,19 +15,23 @@ Files under `libc/`:
 | `cmake/modules/LLVMLibCCompileOptionRules.cmake` | +2 | Our kernel headers are found, as Linux's are. |
 | `config/app.h`, `src/__support/OSUtil/{io,path,syscall}.h`, `src/__support/threads/futex_utils.h`, `src/stdlib/abort_utils.h` | +12 | One branch each, to our file. |
 | `hdr/errno_macros.h`, `include/errno.h.def`, `include/sys/syscall.h.def` | +11 -1 | The same, for the public headers. |
-| `include/llvm-libc-macros/*.h` (15) | +31 -3 | The same, for each header with a system's own numbers. |
+| `include/llvm-libc-macros/*.h` (16) | +33 -3 | The same, for each header with a system's own numbers. |
 | `include/llvm-libc-types/*.h` (7) | +7 -7 | These types are as on Linux. |
 | `src/__support/StringUtil/*` (3) | +4 -3 | Our errno and signal numbers are Linux's, so their texts are. |
 | `src/__support/macros/properties/os.h` | +4 | `LIBC_TARGET_OS_IS_UNAOS` for C++. |
 | `src/__support/threads/{callonce,mutex}.h` | +2 -2 | They stand on the futex, which we have. |
 | `src/time/time_utils.h` | +4 -4 | `struct tm` has Linux's two extra fields. |
-| `src/CMakeLists.txt` | +2 -1 | The folders that are built only with a system. |
+| `src/CMakeLists.txt` | +3 -1 | The folders that are built only with a system. |
 | `src/__support/HashTable/{CMakeLists.txt,randomness.h}`, `src/stdlib/{CMakeLists.txt,mkstemp.cpp}` | +31 -8 | They named Linux's `getrandom` and `open`; now the target's. |
 | `src/__support/threads/linux/callonce.h`, `src/pthread/CMakeLists.txt` | +4 -4 | The same, for the futex and the barrier. |
 | `src/pthread/pthread_attr_setguardsize.cpp` | +4 | The page size is in our `unaos/param.h`, not `linux/param.h`. |
 | `src/link/{CMakeLists.txt,dl_iterate_phdr.cpp}` | +22 -10 | There is no auxiliary vector, and no vDSO to report from it. And `dlpi_addr` in a static PIE, which was 0: an unwinder found nothing. |
 | `src/dlfcn/CMakeLists.txt` | +23 -10 | `dladdr`, which was a stub on every system: ours tells the program's own path. |
-| `include/{CMakeLists.txt,llvm-libc-macros/CMakeLists.txt,llvm-libc-types/CMakeLists.txt}`, `src/sys/CMakeLists.txt` | +31 | `pwd.h`, `sys/file.h` and `useconds_t`, which LLVM does not have. |
+| `include/{CMakeLists.txt,llvm-libc-macros/CMakeLists.txt,llvm-libc-types/CMakeLists.txt}`, `src/sys/CMakeLists.txt`, `hdr/{CMakeLists.txt,types/CMakeLists.txt}` | +74 | `pwd.h`, `sys/file.h`, `netdb.h` and `useconds_t`, which LLVM does not have. |
+| `include/llvm-libc-types/socklen_t.h` | +5 | 32 bits on UnaOS: programs keep a length in an `int` and give its address, and upstream's `unsigned long` would write over what is behind it. |
+| `include/netinet/tcp.yaml`, `include/sys/ioctl.yaml` | +8 | `TCP_KEEPIDLE`, `TCP_KEEPINTVL`, `TCP_KEEPCNT`, `FIONBIO`. |
+| `include/arpa/inet.yaml`, `src/arpa/inet/CMakeLists.txt`, `src/__support/net/address.{cpp,h}`, `test/src/arpa/inet/CMakeLists.txt` | +134 | `inet_pton`, which no system had. Ours, for every system, with its test. |
+| `src/__support/time/{clock_conversion,monotonicity}.h`, `src/__support/threads/{CndVar,raw_mutex,raw_rwlock}.h`, `src/pthread/pthread_cond_utils.h`, `src/threads/linux/cnd_timedwait.cpp` | +34 -21 | **A timed wait on a clock without a time**, below. |
 | `src/err/{CMakeLists.txt,report.cpp}` | +6 | The program's name comes from the start code. |
 | `src/__support/threads/identifier.h` | +6 -1 | The kernel's thread number; and the next row. |
 | `src/__support/threads/thread.h` | +17 | **Threads that this library did not start**: `get_self_attributes()`, and our page size. |
@@ -53,7 +57,7 @@ Files under `compiler-rt/`:
 | `lib/scudo/standalone/combined.h` | +2 -1 | Without memory tagging there is no code for it either: one test of a constant was made at run time. |
 | `lib/scudo/standalone/flags.inc` | +1 -1 | Pages are not given back while a size class is in use: only protection 0 gives them back. |
 
-## Five of them are for every system
+## Six of them are for every system
 
 Each can go to LLVM alone, before UnaOS.
 
@@ -67,6 +71,12 @@ Each can go to LLVM alone, before UnaOS.
 4. `getegid` and `FILENAME_MAX` were missing.
 5. **A thread that the library did not start** had no attributes: `pthread_self` gave null, and recursive mutexes and
    the end of a thread read through it. Now it gets them on first use. Rust's std starts its threads itself on UnaOS.
+6. **A timed wait on a clock without a time never ended.** A deadline in the time of day is turned into one of the
+   monotonic clock, and nobody looked whether the clocks answered: it went on with whatever was in memory. Linux's
+   clocks always answer; UnaOS has no time of day until something sets it, and a Pi has no battery. Now such a wait
+   fails with the clock's own error, `EAGAIN`, before it has done anything, and a timed wait that the system refuses
+   for any reason but `EINTR` is over. A lock without a time limit still goes on: whoever called it must not believe
+   that it has the lock.
 
 ## Files
 

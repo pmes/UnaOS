@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT OR Apache-2.0 */
-/* The user, the machine, the terminal, locks of files and the program's own
- * place, on LLVM's C library. As hello.c: PASS or FAIL, and the number of FAIL
- * lines is the exit code.
+/* The user, the machine, the terminal, timed waits, locks of files and the
+ * program's own place, on LLVM's C library. As hello.c: PASS or FAIL, and the
+ * number of FAIL lines is the exit code.
  *
  *   system.ELF [a file it may make and remove; else a new one in the home]
  */
@@ -10,6 +10,7 @@
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <pwd.h>
 #include <stdio.h>
 #include <string.h>
@@ -42,6 +43,57 @@ static int record_lock(int fd, int cmd, short type, off_t start, off_t len) {
   lock.l_start = start;
   lock.l_len = len;
   return fcntl(fd, cmd, &lock);
+}
+
+/* 20 ms from now, or in 2027 if the clock has no time. */
+static struct timespec soon(clockid_t clock) {
+  struct timespec time = {1800000000, 0};
+  clock_gettime(clock, &time);
+  time.tv_nsec += 20 * 1000 * 1000;
+  if (time.tv_nsec >= 1000000000) {
+    time.tv_nsec -= 1000000000;
+    ++time.tv_sec;
+  }
+  return time;
+}
+
+static pthread_rwlock_t written = PTHREAD_RWLOCK_INITIALIZER;
+static void *read_it(void *end) {
+  return (void *)(size_t)pthread_rwlock_timedrdlock(&written, end);
+}
+
+/* The machine may have no time of day: then such a wait must fail, and not wait
+ * for ever. */
+static void timed_waits(void) {
+  pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
+  pthread_cond_t condition = PTHREAD_COND_INITIALIZER;
+  struct timespec end;
+  const int unset =
+      clock_gettime(CLOCK_REALTIME, &end) == -1 && errno == EAGAIN;
+  if (unset)
+    printf("      the machine's clock is not set\n");
+  pthread_mutex_lock(&mutex);
+  end = soon(CLOCK_MONOTONIC);
+  check("pthread_cond_clockwait, 20 ms",
+        pthread_cond_clockwait(&condition, &mutex, CLOCK_MONOTONIC, &end) ==
+            ETIMEDOUT);
+  end = soon(CLOCK_REALTIME);
+  check(unset ? "pthread_cond_timedwait without a clock: EAGAIN"
+              : "pthread_cond_timedwait, 20 ms",
+        pthread_cond_timedwait(&condition, &mutex, &end) ==
+            (unset ? EAGAIN : ETIMEDOUT));
+  pthread_mutex_unlock(&mutex);
+
+  pthread_t thread;
+  void *result = NULL;
+  end = soon(CLOCK_REALTIME);
+  check(unset ? "pthread_rwlock_timedrdlock without a clock: EAGAIN"
+              : "pthread_rwlock_timedrdlock, 20 ms",
+        pthread_rwlock_wrlock(&written) == 0 &&
+            pthread_create(&thread, NULL, read_it, &end) == 0 &&
+            pthread_join(thread, &result) == 0 &&
+            (size_t)result == (size_t)(unset ? EAGAIN : ETIMEDOUT));
+  pthread_rwlock_unlock(&written);
 }
 
 static void files_and_locks(const char *file, uid_t uid) {
@@ -146,6 +198,7 @@ int main(int argc, char **argv) {
                               after.tv_nsec - before.tv_nsec >=
                           20 * 1000 * 1000);
   check("sleep(0)", sleep(0) == 0);
+  timed_waits();
 
   const char *file = argc > 1 ? argv[1] : place("system-c", "");
   if (file != NULL)

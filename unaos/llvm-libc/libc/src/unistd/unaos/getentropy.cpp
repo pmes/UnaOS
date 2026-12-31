@@ -25,8 +25,8 @@ LLVM_LIBC_FUNCTION(int, getentropy, (void *buffer, size_t length)) {
   char *cursor = static_cast<char *>(buffer);
   while (length != 0) {
     auto result = unaos_syscalls::getrandom(cursor, length, 0);
-    if (!result) {
-      libc_errno = result.error() == ENOSYS ? ENOSYS : EIO;
+    if (!result || result.value() == 0) {
+      libc_errno = !result && result.error() == ENOSYS ? ENOSYS : EIO;
       return -1;
     }
     length -= static_cast<size_t>(result.value());

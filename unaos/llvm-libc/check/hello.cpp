@@ -31,6 +31,7 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <time.h>
 #include <typeinfo>
 #include <vector>
 
@@ -238,8 +239,11 @@ static bool clocks() {
   const auto before = std::chrono::steady_clock::now();
   std::this_thread::sleep_for(std::chrono::milliseconds(20));
   return std::chrono::steady_clock::now() - before >=
-             std::chrono::milliseconds(20) &&
-         std::chrono::system_clock::now().time_since_epoch().count() > 0;
+         std::chrono::milliseconds(20);
+}
+
+static bool time_of_day() {
+  return std::chrono::system_clock::now().time_since_epoch().count() > 0;
 }
 
 static bool random_numbers() {
@@ -277,7 +281,8 @@ static bool folders(const std::string &name) {
   // Over a file which is there: it gets the length and the mode of the other.
   fs::copy_file(folder / "a" / "one", folder / "a" / "b" / "two",
                 fs::copy_options::overwrite_existing);
-  const auto time = fs::file_time_type::clock::now() - std::chrono::hours(48);
+  const auto time =
+      fs::last_write_time(folder / "a" / "one") - std::chrono::hours(48);
   fs::last_write_time(folder / "a" / "one", time);
   int entries = 0;
   for (const auto &entry : fs::recursive_directory_iterator(folder))
@@ -324,7 +329,15 @@ int main(int argc, char **argv) {
   check("string streams", streams);
   check("wide characters", wide);
   check("regex", regular_expression);
-  check("the clocks and a sleep", clocks);
+  check("the steady clock and a sleep", clocks);
+  // now() cannot fail, so without a time of day it ends the program.
+  timespec time;
+  if (clock_gettime(CLOCK_REALTIME, &time) == 0) {
+    check("system_clock", time_of_day);
+  } else {
+    std::cout << "NOT RUN  system_clock: the machine's clock is not set\n";
+    ++not_run;
+  }
   check("random_device", random_numbers);
   check_file("a file, written, read and removed", file, path);
   check_file("folders and files by std::filesystem", folders, path);

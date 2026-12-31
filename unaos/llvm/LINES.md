@@ -3,7 +3,7 @@
 `build.sh <llvm-project> <out-dir>` builds the toolchain. `lay.sh` makes only its tree; `clang/cmake/caches/UnaOS.cmake` in it is the configuration.
 `mkpatch.sh --list` prints the numbers. Written like Serenity, Fuchsia and Managarm, the nearest systems in the tree.
 
-## Every line of theirs that changed (+121 -13, 20 files)
+## Every line of theirs that changed (+124 -15, 21 files)
 
 | File | Lines | Why |
 |---|---|---|
@@ -23,7 +23,7 @@
 | `llvm/lib/Support/Unix/Threading.inc` | +5 -2 | `pthread_t` is a struct in LLVM's C library on every system, so `get_threadid` asks for the number, as the function beside it does. A thread's name has 16 bytes, as on Linux. |
 | `llvm/lib/Support/raw_socket_stream.cpp` | +23 -1 | There are no UNIX domain sockets: "address family not supported". LLVM takes every system but Windows to have them, with no check; in this tree only its own test uses the file. |
 | `llvm/lib/Support/Unix/Path.inc` | +3 | No file is on another machine, as on Emscripten. |
-| `libcxx/include/__config` | +3 -2 | Threads are pthreads; `random_device` uses `getentropy` (there is no `/dev/urandom`). |
+| `libcxx/include/__config`, `libcxx/include/__cxx03/__config` | +6 -4 | Threads are pthreads; `random_device` uses `getentropy` (there is no `/dev/urandom`). `condition_variable::wait_for` uses `pthread_cond_clockwait` and the steady clock, as with glibc: the time of day may not be set. |
 | `libcxxabi/include/cxxabi.h`, `libcxxabi/src/cxa_thread_atexit.cpp` | +4 -4 | `__cxa_thread_atexit`, for destructors of `thread_local`, on llvm-libc's `__cxa_thread_atexit_impl`. |
 
 ## What the driver does

@@ -120,6 +120,27 @@ Against: src/llvm-project of rust 76456a688bc0ed897fa23a677d4ddb5b3fdb575a
  // clang-format on
  #      undef _LIBCPP_HAS_THREAD_API_PTHREAD
  #      define _LIBCPP_HAS_THREAD_API_PTHREAD 1
+@@ -237,7 +238,8 @@
+ 
+ #  if !_LIBCPP_HAS_THREAD_API_PTHREAD
+ #    define _LIBCPP_HAS_COND_CLOCKWAIT 0
+-#  elif (defined(__ANDROID__) && __ANDROID_API__ >= 30) || _LIBCPP_GLIBC_PREREQ(2, 30)
++#  elif (defined(__ANDROID__) && __ANDROID_API__ >= 30) || _LIBCPP_GLIBC_PREREQ(2, 30) ||                      \
++      defined(__unaos__)
+ #    define _LIBCPP_HAS_COND_CLOCKWAIT 1
+ #  else
+ #    define _LIBCPP_HAS_COND_CLOCKWAIT 0
+--- a/libcxx/include/__cxx03/__config
++++ b/libcxx/include/__cxx03/__config
+@@ -691,7 +691,7 @@
+ #  endif   // _LIBCPP_HAS_NO_THREADS
+ 
+ #  if defined(_LIBCPP_HAS_THREAD_API_PTHREAD)
+-#    if defined(__ANDROID__) && __ANDROID_API__ >= 30
++#    if (defined(__ANDROID__) && __ANDROID_API__ >= 30) || defined(__unaos__)
+ #      define _LIBCPP_HAS_COND_CLOCKWAIT
+ #    elif defined(_LIBCPP_GLIBC_PREREQ)
+ #      if _LIBCPP_GLIBC_PREREQ(2, 30)
 --- a/libcxxabi/include/cxxabi.h
 +++ b/libcxxabi/include/cxxabi.h
 @@ -179,8 +179,8 @@

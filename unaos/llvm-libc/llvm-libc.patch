@@ -973,6 +973,36 @@ Against: src/llvm-project of rust 76456a688bc0ed897fa23a677d4ddb5b3fdb575a
        libc.hdr.stdint_proxy
        libc.src.__support.common
        libc.src.__support.fixedvector
+--- a/libc/src/__support/threads/CndVar.h
++++ b/libc/src/__support/threads/CndVar.h
+@@ -30,6 +30,7 @@
+   Success,
+   MutexError,
+   Timeout,
++  NoClock, // The clock of the timeout has no time. Nothing was done.
+ };
+ 
+ class CndVar {
+@@ -254,8 +255,8 @@
+   LIBC_INLINE CndVarResult wait(Mutex *mutex,
+                                 cpp::optional<Timeout> timeout = cpp::nullopt) {
+ #ifdef LIBC_COPT_TIMEOUT_ENSURE_MONOTONICITY
+-    if (timeout)
+-      ensure_monotonicity(*timeout);
++    if (timeout && !ensure_monotonicity(*timeout))
++      return CndVarResult::NoClock;
+ #endif
+ 
+     if (LIBC_UNLIKELY(is_shared)) {
+@@ -266,7 +267,7 @@
+           shared_futex.wait(old_val, timeout, /*is_pshared=*/true);
+       shared_waiters.fetch_sub(1);
+       MutexError mutex_result = mutex->lock();
+-      if (!result.has_value() && result.error() == ETIMEDOUT)
++      if (timeout && !result.has_value() && result.error() != EINTR)
+         return CndVarResult::Timeout;
+       return mutex_result == MutexError::NONE ? CndVarResult::Success
+                                               : CndVarResult::MutexError;
 --- a/libc/src/__support/threads/callonce.h
 +++ b/libc/src/__support/threads/callonce.h
 @@ -16,7 +16,7 @@
@@ -1048,6 +1078,69 @@ Against: src/llvm-project of rust 76456a688bc0ed897fa23a677d4ddb5b3fdb575a
  #include "src/__support/threads/unix_mutex.h"
  #endif
  
+--- a/libc/src/__support/threads/raw_mutex.h
++++ b/libc/src/__support/threads/raw_mutex.h
+@@ -62,7 +62,7 @@
+   }
+ 
+   // Return true if the lock is acquired. Return false if timeout happens before
+-  // the lock is acquired.
++  // the lock is acquired, or if there is no clock to tell.
+   LIBC_INLINE bool lock_slow(cpp::optional<Futex::Timeout> timeout,
+                              bool is_pshared, unsigned spin_count) {
+     FutexWordType state = spin(spin_count);
+@@ -73,8 +73,8 @@
+       return true;
+ #ifdef LIBC_COPT_TIMEOUT_ENSURE_MONOTONICITY
+     /* ADL should kick in */
+-    if (timeout)
+-      ensure_monotonicity(*timeout);
++    if (timeout && !ensure_monotonicity(*timeout))
++      return false;
+ #endif
+     for (;;) {
+       // Try to grab the lock if it is unlocked. Mark the contention flag if it
+@@ -84,7 +84,9 @@
+         return true;
+       // Contention persists. Park the thread and wait for further notification.
+       ErrorOr<int> res = futex.wait(IN_CONTENTION, timeout, is_pshared);
+-      if (!res.has_value() && res.error() == ETIMEDOUT)
++      // Without a timeout this goes on whatever happens: the caller must not
++      // believe that it has the lock.
++      if (timeout && !res.has_value() && res.error() != EINTR)
+         return false;
+ 
+       // Continue to spin after waking up.
+--- a/libc/src/__support/threads/raw_rwlock.h
++++ b/libc/src/__support/threads/raw_rwlock.h
+@@ -38,6 +38,7 @@
+   Success = 0,
+   TimedOut = ETIMEDOUT,
+   Overflow = EAGAIN,
++  NoClock = EAGAIN,
+   Busy = EBUSY,
+   Deadlock = EDEADLOCK,
+   PermissionDenied = EPERM,
+@@ -358,8 +359,8 @@
+             unsigned spin_count = LIBC_COPT_RWLOCK_DEFAULT_SPIN_COUNT) {
+ #ifdef LIBC_COPT_TIMEOUT_ENSURE_MONOTONICITY
+     // Phase 2: convert the timeout if necessary.
+-    if (timeout)
+-      ensure_monotonicity(*timeout);
++    if (timeout && !ensure_monotonicity(*timeout))
++      return LockResult::NoClock;
+ #endif
+ 
+     // Phase 3: spin to get the initial state. We ignore the timing due to
+@@ -403,7 +404,7 @@
+         ErrorOr<int> wait_result =
+             queue.wait<role>(serial_number, timeout, is_pshared);
+         timeout_flag =
+-            (!wait_result.has_value() && wait_result.error() == ETIMEDOUT);
++            timeout && !wait_result.has_value() && wait_result.error() != EINTR;
+       }
+ 
+       // Phase 7: unregister ourselves as a pending reader/writer.
 --- a/libc/src/__support/threads/thread.cpp
 +++ b/libc/src/__support/threads/thread.cpp
 @@ -7,6 +7,7 @@
@@ -1142,6 +1235,63 @@ Against: src/llvm-project of rust 76456a688bc0ed897fa23a677d4ddb5b3fdb575a
  // Call the currently registered thread specific atexit callbacks. Useful for
  // implementing the thread_exit function.
  void call_atexit_callbacks(ThreadAttributes *attrib);
+--- a/libc/src/__support/time/clock_conversion.h
++++ b/libc/src/__support/time/clock_conversion.h
+@@ -35,16 +35,18 @@
+ // @param input The timestamp to convert
+ // @param from Clock ID of the original timestamp (e.g. CLOCK_MONOTONIC).
+ // @param to Clock ID of the desired timestamp (e.g. CLOCK_REALTIME).
+-// @return The converted timespec
++// @return The converted timespec, or the error of a clock which has no time
+ //
+-LIBC_INLINE timespec convert_clock(timespec input, clockid_t from,
+-                                   clockid_t to) {
++LIBC_INLINE ErrorOr<timespec> convert_clock(timespec input, clockid_t from,
++                                            clockid_t to) {
+   using namespace time_units;
+   timespec from_time;
+   timespec to_time;
+   timespec output;
+-  internal::clock_gettime(from, &from_time);
+-  internal::clock_gettime(to, &to_time);
++  if (auto result = internal::clock_gettime(from, &from_time); !result)
++    return Error(result.error());
++  if (auto result = internal::clock_gettime(to, &to_time); !result)
++    return Error(result.error());
+   output.tv_sec = input.tv_sec - from_time.tv_sec + to_time.tv_sec;
+   output.tv_nsec = input.tv_nsec - from_time.tv_nsec + to_time.tv_nsec;
+ 
+--- a/libc/src/__support/time/monotonicity.h
++++ b/libc/src/__support/time/monotonicity.h
+@@ -24,12 +24,15 @@
+ // realtime clocks for timeouts. However, due to non-monotoncity, realtime
+ // clocks reportedly lead to undesired behaviors. Therefore, we also provide a
+ // method to convert the timespec to a monotonic clock relative to the time of
+-// function call.
+-LIBC_INLINE void ensure_monotonicity(AbsTimeout &timeout) {
++// function call. If a clock has no time, the timeout stays as it is and the
++// result is the error.
++LIBC_INLINE ErrorOr<int> ensure_monotonicity(AbsTimeout &timeout) {
+   if (timeout.is_realtime()) {
+-    auto res = AbsTimeout::from_timespec(
+-        convert_clock(timeout.get_timespec(), CLOCK_REALTIME, CLOCK_MONOTONIC),
+-        false);
++    auto converted =
++        convert_clock(timeout.get_timespec(), CLOCK_REALTIME, CLOCK_MONOTONIC);
++    if (!converted)
++      return Error(converted.error());
++    auto res = AbsTimeout::from_timespec(converted.value(), false);
+ 
+     // Clamp the timeout to epoch if becomes negative after the conversion.
+     if (!res.has_value() && res.error() == AbsTimeout::Error::BeforeEpoch)
+@@ -41,6 +44,7 @@
+ 
+     timeout = *res;
+   }
++  return 0;
+ }
+ } // namespace internal
+ } // namespace LIBC_NAMESPACE_DECL
 --- a/libc/src/arpa/inet/CMakeLists.txt
 +++ b/libc/src/arpa/inet/CMakeLists.txt
 @@ -74,6 +74,24 @@
@@ -1368,6 +1518,26 @@ Against: src/llvm-project of rust 76456a688bc0ed897fa23a677d4ddb5b3fdb575a
  #include <pthread.h>
  
  namespace LIBC_NAMESPACE_DECL {
+--- a/libc/src/pthread/pthread_cond_utils.h
++++ b/libc/src/pthread/pthread_cond_utils.h
+@@ -9,7 +9,7 @@
+ #ifndef LLVM_LIBC_SRC_PTHREAD_PTHREAD_COND_UTILS_H
+ #define LLVM_LIBC_SRC_PTHREAD_PTHREAD_COND_UTILS_H
+ 
+-#include "hdr/errno_macros.h" // EINVAL, ETIMEDOUT
++#include "hdr/errno_macros.h" // EAGAIN, EINVAL, ETIMEDOUT
+ #include "hdr/time_macros.h"  // CLOCK_MONOTONIC, CLOCK_REALTIME
+ #include "include/llvm-libc-types/clockid_t.h"
+ #include "include/llvm-libc-types/pthread_cond_t.h"
+@@ -66,6 +66,8 @@
+     return ETIMEDOUT;
+   case CndVarResult::MutexError:
+     return EINVAL;
++  case CndVarResult::NoClock:
++    return EAGAIN;
+   }
+   __builtin_unreachable();
+ }
 --- a/libc/src/pthread/pthread_getthreadid_np.cpp
 +++ b/libc/src/pthread/pthread_getthreadid_np.cpp
 @@ -21,7 +21,7 @@
@@ -1545,6 +1715,16 @@ Against: src/llvm-project of rust 76456a688bc0ed897fa23a677d4ddb5b3fdb575a
    utimensat
    ALIAS
    DEPENDS
+--- a/libc/src/threads/linux/cnd_timedwait.cpp
++++ b/libc/src/threads/linux/cnd_timedwait.cpp
+@@ -49,6 +49,7 @@
+   case CndVarResult::Timeout:
+     return thrd_timedout;
+   case CndVarResult::MutexError:
++  case CndVarResult::NoClock:
+     return thrd_error;
+   }
+   __builtin_unreachable();
 --- a/libc/src/threads/thrd_current.cpp
 +++ b/libc/src/threads/thrd_current.cpp
 @@ -20,7 +20,7 @@

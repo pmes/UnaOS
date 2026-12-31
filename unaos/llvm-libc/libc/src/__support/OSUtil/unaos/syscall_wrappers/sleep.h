@@ -53,7 +53,10 @@ LIBC_INLINE ErrorOr<int> sleep(const timespec &req) {
     if (seconds > SECONDS_MAX)
       seconds = SECONDS_MAX;
     const long nanoseconds = seconds * 1_s_ns + end.tv_nsec - now.tv_nsec;
-    syscall_impl<long>(SYS_SLEEP_MS, (nanoseconds + 1_ms_ns - 1) / 1_ms_ns);
+    auto slept = syscall_checked<long>(SYS_SLEEP_MS,
+                                       (nanoseconds + 1_ms_ns - 1) / 1_ms_ns);
+    if (!slept)
+      return Error(slept.error());
 
     result = internal::clock_gettime(CLOCK_MONOTONIC, &now);
     if (!result) {
