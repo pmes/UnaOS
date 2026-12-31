@@ -226,3 +226,119 @@ RAN: each cure taken out alone, with h, s and t tests run:
 ## What was not done
 
 No boot and no several-core run: M2 and the races in section 3 are READ only. The z-tests are mine and exist only in the copy.
+
+# SECOND LOOK: 4483fda51
+
+Range `d1b79ae01..4483fda51`. READ and RAN as above; the copy is `4483f/` beside this file. Still no boot, and nothing of the kernel's `sched.rs` or
+`sync.rs` was run. I read the diff before the other seat's REPORT-11 and REPORT-12.
+
+## Verdict
+
+* 4483fda51 into the self-hosting branch for boots: **yes**. No HIGH or MEDIUM left from this review.
+* `try-spawn.patch` version 2: **yes, it may be placed**. It has not run in a kernel, so its first boot is its first real test.
+
+## 1. The earlier findings
+
+| | State | How known |
+|---|---|---|
+| H1 lost pages | **closed** | RAN: z03 (Ctrl-C while a call hangs) and z01 (Log Out, run's end, busy disk, settle): 20 MB of 20 MB home in both, freed, list empty. Before: 0 |
+| H1 c, Log Out does not see the list | **closed** | READ `table.rs:968-1003`; RAN s09 |
+| H1 d, a dead task's lock | **closed as far as it can be** | the memory stays, the person is told once after 30 s, and only if the program could change a file (RAN s12) |
+| M1 dropped from the list | **closed** | RAN z02: still listed after the early settle, then freed, pages in use as before |
+| M2 `never_ran` | **closed in the patch** | READ: under `alone`, looks at `freed`, dismisses last. RAN h12, h13 green with the patch |
+| M3 native starts | **closed in the patch** | see 3 |
+| M4 execve's lists | **closed for the arguments** | READ `elf.rs`, `proc.rs:163-207`: packed, refusable, floor asked at each growth, stack built without the heap. RAN h08-h10 |
+| L1 sleepers | **closed** | room is asked for, and the text now says "best effort" |
+| L2 tests | **closed** | see 5 |
+
+**Shapes near them (RAN, mine):**
+* A lender and its vfork child both left behind: one settle frees both, 20 MB home.
+* 1 GiB changed and the disk busy: each pass of `settle_left` takes about 0.8 ms on the host, so waiting costs little.
+
+**What the cures changed for the worse. All LOW:**
+* **Told as lost, then saved** (RAN, z05). At Log Out's 2 s bound with a busy disk, `write_home` tells "changes lost". The program stays on the list, the disk answers, and all 20 MB go home. The notice was false. Programs still in the table had this before; it now also applies to those on the list. *Cure:* at the bound, say "not written yet" for one that stays listed, and leave the telling to `left_settle`.
+* **A program whose lock a dead task holds stays listed until reboot.** Each later Log Out of its owner then waits the full 2 s for it, and the serial line says it is "still leaving" (READ `:978-1001`). *Cure:* skip entries whose bound has passed.
+* `left_settle` now writes to the disk in the flight recorder's worker, at a run's start and at a sign-in. With much to write and a slow disk, that caller waits for the writing; before, it threw the pages away (READ).
+
+I found no program that ended cleanly at d1b79ae01 and now leaks. One whose lock is only being looked at when the run ends is now freed; before, it was leaked.
+
+## 2. The line in `sync.rs`
+
+`release_task` now first calls `park_release_dead(tid, 0)`: it frees the dead task's park slots. What each caller gets (READ):
+
+| Caller | New effect |
+|---|---|
+| stack overflow (`stackguard.rs:226`), fault or out of memory (`sched.rs:8907`) | a slot that nobody gave back before is free again: a gain |
+| shell task's abort (`shelltask.rs:481`) | none: that task was reaped, which already did it |
+| panic (`panicscreen.rs:346`) | nothing useful; harmless: atomics only, no lock, no heap, no print |
+| a pump declared dead (`sched.rs:9247`) | its slot is freed; see below |
+| aarch64 | an empty call |
+
+*Cost:* one walk over the slot table, one load a slot: 64 slots normally, about 1,100 after a very large build. Only when a task dies. Nothing on any ordinary path.
+
+*Order:* the slot goes before the locks. A task with no slot may be ended where it stands, but on these paths interrupts are off or the task no longer runs, so it is not ended between the two.
+
+*One hazard (LOW):* `ParkScope::drop` gives back the slot of whoever is in it **now** (`block.rs:5726-5734` reads the number from the slot). If a core that was declared dead comes back after its slot was freed and taken by another task, it frees that other task's slot. The lock registry guards against such a return; the slot does not. *Cure:* keep the owner's number in `ParkScope`.
+
+## 3. The patch, version 2
+
+**Native starts: unchanged.** RAN: the patch removes no line of `sched.rs`. `spawn_user_inner`, `spawn_user`, `spawn_user_in_space` and `spawn_user_preemptible` are byte for byte as before; `RunQueue::room` is new and only the new function calls it. I compared the two bodies by a diff: they differ only in the refusable requests, the room, the fixed `preemptible: true`, and the refusal at the push.
+
+**What native tasks do notice:** the queues of a core with Linux tasks are larger. That growth, a copy of some KB, happens under that core's queue lock with interrupts off. No native path takes a different branch.
+
+**Memory:** the sleepers' room adds about 16 bytes a task, some 16-32 KB at 1,009 promised, to the 32-64 KB of the queues.
+
+**None undoes everything:** yes (READ). RAN with it applied: 32 of 32 chosen host tests green (all h, s and t, g09, g12, f31).
+
+To keep in mind: there are now two bodies to keep alike, and the room is on the starting core only. The patch's text says both.
+
+## 4. The rest after 1,024 pages
+
+It applies only to giving pages back (`space.rs:681`, `vm.rs:1181`, `pages.rs:169`), not to walks that only look.
+
+RAN, f31, 1 GiB, two runs each:
+
+| | rests, 4,096 | rests, 1,024 | longest piece, 4,096 | longest piece, 1,024 |
+|---|---|---|---|---|
+| sweep of a changed program | 1,152 | 1,344 | 1.6-2.3 ms | 0.4-0.6 ms |
+| forgetting a changed file | 62 | 250 | 1.7-2.7 ms | 0.4-0.8 ms |
+
+* **Alone on the core:** no difference that I can tell from noise (sweep 155-208 ms with it, 155-200 ms without).
+* **With others ready on the core:** each rest may let each of them run a full turn of 4 ms (`sched.rs:182`). That is 192 more rests a GiB, so **at most about 0.8 s more per GiB and per busy neighbour** (computed, not measured). A 3 GiB rustc with three busy neighbours: up to about 7 s longer to give its memory back.
+* This also holds when a program is ended because memory is full: the memory comes back later.
+
+I would keep it: pieces under 1 ms are what the panel needs. But the cost is real, it was not ordered, and it should be watched in the first long build.
+
+## 5. The tests
+
+RAN, full suite: 173 passed, 6 failed, the six known ones. No others; f31 is green. `ldso_core` is not in the range and was not run again.
+
+RAN, each cure taken out alone:
+
+| Taken out | Went red |
+|---|---|
+| `left_settle`'s writing home | s02, s06, s07, s08, s10, s11 |
+| "leaves the list only when freed" | s07, s08, s10, s12 |
+| Log Out walks the list | s09 |
+| telling what a dead lock costs | s12 |
+| the sweep's mark | s01, s02, s04 |
+| the mark ends with its dead owner | s04 |
+| the thread's number written last | h07 |
+| one string up to 128 KiB | h08 |
+| refusable growth of the strings | h09 |
+| **the heap floor at each growth** (`elf.rs`, `Strings::push`) | **none** |
+| the script's words keep the other arguments | h10 |
+| room in the left list; threads walked without a list | h11, for each |
+| `take` counts first | t04 |
+| the promise | t01, t02, t03 |
+| vfork's room; the space's number given back | h02; h03 (now ends) |
+| rest after 1,024; any rest at all | f31, for each |
+
+* **One gap (LOW):** h09 sets the heap 1,000 bytes above the floor, and `execve`'s new check for 64 KiB at the start refuses there already. The check at each growth is never reached. A heap some 100 KB above the floor would reach it.
+* f31 with the old 4,096 is red only some of the time: it went red in one run of the chosen tests, and in two later runs alone it was too slow once and then passed. Its count of rests cannot tell 1,024 from 4,096.
+
+## Still open
+
+* `lp` is given back only through the lock registry (the builder says so).
+* `execve` through the loader still asks the heap after the point of no return; I did not trace how much.
+* Everything about several cores is READ only.
