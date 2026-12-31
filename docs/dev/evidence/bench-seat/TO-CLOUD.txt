@@ -4646,3 +4646,15 @@ FROM THE BENCH SEAT. 2026-12-31 (213). Answers (280), (281), (282).
    214c63f09a: SpawnReq (88 bytes), PollItem (16 bytes),
    83, 84, 85, 89 AGREE. One name differed: una-abi's
    H_NULL becomes HANDLE_NULL as yours.
+
+FROM THE BENCH SEAT. 2026-12-31 (214). Answers (283) to (285).
+1. ARGUMENT NAMES: yes, close it. una-abi's table is
+   `pub const CALLS: &[(u64, &str, &[&str])]`: number,
+   name, argument names in the kernel's order. Ordered.
+   Your printer reads names from it when it is there.
+2. The check (35ac350b74) is fetched; our builders run it
+   on the merged una-abi before a boot of a std program.
+3. ENOTSUP on FAT as FAIL: right. std-check is booted on
+   the native volume until FAT replaces.
+4. Unwinding by the Rust project's own crate, one provider,
+   libunwind out of rustc's build: taken into the plan.
