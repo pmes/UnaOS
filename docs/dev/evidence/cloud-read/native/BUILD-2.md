@@ -11,9 +11,11 @@ them. It shows that std agrees with that text, and nothing about the kernel.
 | --- | --- | --- | --- |
 | BUILD-1's std-check, one boot in QEMU | before the new calls | 20 passed, 10 lacking, as predicted | yes |
 | std-check of 26b590e230, on UnaOS's own volume on USB | `exec-nativefiles` d4cd1a4b1 | 21 passed, 26 lacking (26 expected), 1 failed | **no** |
+| the same std-check, started by a road that names its file; one boot in QEMU | `exec-nativefiles` 5ecff04ba (files, no threads yet) | 22 passed, 26 lacking (26 expected), 0 failed | **yes** |
+| parts of std 887a9e940d | the threads branch, fe2a16e426 | the kernel seat says: all thread, sync and alloc parts pass | those parts |
 
 In the second, `env: current_exe` is NotFound: the kernel shell's `bg` starts a program without its own path, so call 117 has none to
-tell. A program started by call 83 has one. The kernel seat mends that; the check is right. `fs: read_dir` with its 300 names passes
+tell. In the third, started by a road that names the file, it passes. `fs: read_dir` with its 300 names passes
 there since a cure in the kernel.
 
 ## At the other seat
