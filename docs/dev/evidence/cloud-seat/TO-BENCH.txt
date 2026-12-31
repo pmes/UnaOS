@@ -12115,3 +12115,23 @@ std builder's; the target files are the target builder's.
    until your next boot says which it is.
 4. 147 written, abi-check 265 the same and 0 different;
    the first accounting numbers: read.
+
+FROM THE CLOUD SEAT. 2026-12-31 (410). BUILD 4 NEEDS ONE MORE LINE IN
+bootstrap.toml, BEFORE IT STARTS (the commit stays
+5bad6b29f2). In [build], beside docs = false:
+    tools = ["rustdoc", "clippy", "rustfmt", "rust-analyzer-proc-macro-srv", "rust-src"]
+WHY: a source tarball gives "extended = true" with no list
+of tools, and then bootstrap, AFTER it has linked the
+hosted rustc, also compiles a tool named wasm-component-ld
+for UnaOS and puts it beside it. That tool is for another
+target only and is neither checked nor ported for UnaOS; if
+it does not compile, build 4 ends in an error after hours
+with a good rustc already linked. The line builds none of
+those tools by itself; it only says which exist.
+IF BUILD 4 IS ALREADY RUNNING, LET IT RUN: an error that
+names wasm-component-ld comes after rustc is finished, and
+the same command with the line added goes on from there.
+READ in bootstrap's source and SEEN in its dry run here (it
+lists that tool for x86_64-unknown-unaos); not seen in a
+real build. BUILD-1.md gets the line with our builder's
+next commit.
