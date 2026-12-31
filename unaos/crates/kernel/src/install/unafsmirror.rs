@@ -189,3 +189,29 @@ pub fn grow_target<T: InstallTarget>(t: &mut T, first_lba: u64, span_blocks: u64
     let clean = fs.fsck(false).map(|rep| rep.is_clean()).unwrap_or(false);
     Ok((from, r.to, clean))
 }
+
+/// Does the system's own device tell the watch what it writes? The volume's first block is written with the bytes it has, by one
+/// sector and by a run, with the mount held; a read marks nothing. `:: COPYWATCHDEV: sector=1 run=1 read=0 -> PASS ::`
+#[cfg(feature = "witness")]
+pub fn watched_leg() {
+    let Some(src) = source() else {
+        serial_println!(":: COPYWATCHDEV: -> SKIP reason=no-unafs-root ::");
+        return;
+    };
+    let at = src.span.base_lba;
+    let r = kunafs::with_unafs(|_| {
+        let mut dev = kunafs::SdSectorDevice::open_on(src.handle).ok()?;
+        let watch = crate::fs::copywatch::Watch::over(at, 8)?;
+        let mut b = alloc::vec![0u8; 4096];
+        dev.read_sectors(at, &mut b).ok()?;
+        let read = watch.take()?.len();
+        dev.write_sector(at, &b[..512]).ok()?;
+        let sector = watch.take()?.len();
+        dev.write_sectors(at, &b).ok()?;
+        let run = watch.take()?.len();
+        dev.flush().ok()?;
+        Some((sector, run, read))
+    }).ok().flatten();
+    let (sector, run, read) = r.unwrap_or((9, 9, 9));
+    serial_println!(":: COPYWATCHDEV: sector={} run={} read={} -> {} ::", sector, run, read, if r == Some((1, 1, 0)) { "PASS" } else { "FAIL" });
+}

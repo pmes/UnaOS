@@ -376,22 +376,31 @@ impl InstallTarget for AhciDisk {
     }
 }
 
-/// The lane's faults for the next typed install, on its real road: `install ssd --write .. --fixture slow|reset`.
+/// The lane's faults for the next typed install, on its real road: `install ssd --write .. --fixture slow|reset|name`.
 #[cfg(all(feature = "ahci-write", feature = "witness"))]
 mod fixture {
     use crate::drivers::diskcmd::inject;
+    use alloc::string::String;
     use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
-    /// Writes until the fault, and which: 1 slow, 2 reset; 0 none.
+    /// Writes until the fault, and which: 1 slow, 2 reset, 3 a name no FAT volume can have; 0 none.
     static LEFT: AtomicU32 = AtomicU32::new(0);
     static WHAT: AtomicU32 = AtomicU32::new(0);
 
     pub fn arm(what: &str) {
-        WHAT.store(match what { "slow" => 1, "reset" => 2, _ => 0 }, Relaxed);
+        WHAT.store(match what { "slow" => 1, "reset" => 2, "name" => 3, _ => 0 }, Relaxed);
         LEFT.store(3_000, Relaxed); // past the start partition, in the system's copy
         serial_println!("[install] fixture {} armed", what);
     }
+    pub fn spoil(mut t: crate::install::clone::SnapTree) -> crate::install::clone::SnapTree {
+        if WHAT.compare_exchange(3, 0, Relaxed, Relaxed).is_ok() {
+            if let Some(f) = t.root.files.last_mut() {
+                f.name = String::from("a|b.txt");
+            }
+        }
+        t
+    }
     pub fn write<R>(f: impl FnOnce() -> R) -> R {
-        if WHAT.load(Relaxed) == 0 || LEFT.fetch_sub(1, Relaxed) != 1 {
+        if !matches!(WHAT.load(Relaxed), 1 | 2) || LEFT.fetch_sub(1, Relaxed) != 1 {
             return f();
         }
         serial_println!("[install] fixture fires");
@@ -629,7 +638,10 @@ fn write_ssd_inner(out: &mut dyn FnMut(&str), force: bool, _confirm: Option<&str
         stage("snapshot", "fail (already running from the SSD)");
         return oc(false, false, "already running from the SSD");
     }
-    let tree = match read_source(src_id, want) {
+    let tree = read_source(src_id, want);
+    #[cfg(feature = "witness")]
+    let tree = tree.map(fixture::spoil);
+    let tree = match tree {
         Ok(t) => t,
         Err(e) => {
             serial_println!("[install] snapshot of {} failed err={:?} why={}", src_id.name(), e.err, e);
@@ -1016,7 +1028,10 @@ pub fn beside_rerun_leg() {
 #[cfg(all(feature = "ahci-write", feature = "witness"))]
 pub fn longnames_leg() {
     #[cfg(feature = "unafs")]
-    crate::fs::copywatch::leg();
+    {
+        crate::fs::copywatch::leg();
+        super::unafsmirror::watched_leg();
+    }
     use super::clone::{SnapDir, SnapFile, SnapTree};
     const FIRST: u64 = 2048;
     const SECTORS: u64 = 40 << 11;
@@ -1778,7 +1793,10 @@ pub fn write_beside(out: &mut dyn FnMut(&str), typed: &str, want: Option<&str>) 
     if source_on_port(src, port) {
         return beside_refuse(out, "source-on-target (the running volume is on this disk)");
     }
-    let tree = match read_source(src, want) {
+    let tree = read_source(src, want);
+    #[cfg(feature = "witness")]
+    let tree = tree.map(fixture::spoil);
+    let tree = match tree {
         Ok(t) if tree_has_boot_files(&t) => t,
         Ok(_) => return beside_refuse(out, "not-bootable (the running volume lacks EFI/BOOT/BOOTX64.EFI or kernel.elf)"),
         Err(e) => return beside_refuse(out, &alloc::format!("snapshot-failed (the running volume could not be read whole: {})", e)),
