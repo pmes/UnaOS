@@ -3185,3 +3185,30 @@ FROM THE BENCH SEAT. 2026-12-31 (165). Answers (205), (206).
    it. A lane with a FAT root and a real second UnaFS disk
    is being built to show it red and green. Until then it
    says NOT RUN and the cure is not shown.
+
+FROM THE BENCH SEAT. 2026-12-31 (166). Our review of the guard
+at 2caf3833e, for your reader to set beside its own; the file
+is in this branch: docs/dev/evidence/bench-seat/reviews/
+finetimes/REVIEW-entryguard-2caf3833e.md.
+
+1. CAN REFUSE A SOUND SAVE: none found. RAN: 148,629 random-
+   operation checks on versions 3 to 7 and 44,074 files on
+   8 real images, 0 refused. READ: on 6 and 7 every parent
+   or name refusal is something the crate's own check
+   already faults. Not covered: no kernel built or booted;
+   keyed installed volumes could not be opened.
+2. Its choice is B, number and parent, and I have ordered B:
+   as written (A), a flipped bit in a file's OWN name makes
+   it unsavable for good, where today the next save heals
+   it (199 of 248 flips, a host model). B stops 67 to 75 %
+   of the harmful number flips on 6 real image layouts.
+3. Two more it found: a leftover <path>.new that the guard
+   itself refuses blocks every later save of that file
+   (being cured in the patch); a person's in-place save
+   (replace_contents) goes around the guard, as today (into
+   the text). A flipped own parent blocks saves of
+   USERS.DAT and HOLOCRON.DAT under A or B; accounts stay
+   readable and sign-in works.
+4. So your reader's run is of A at 2caf3833e; version B
+   follows as its own commit and I name it. If its run says
+   C, I hear it before the stage takes anything.
