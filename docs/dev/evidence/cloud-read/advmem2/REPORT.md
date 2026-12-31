@@ -52,7 +52,7 @@ Recipe: a program maps 64 MiB shared and anonymous and forks in a loop; its pare
 almost always, 64 times a fork.
 
 `clone_thread` has the same hole: `thread::wait_all` copies the list of threads (`thread.rs:504`) and waits for those. A thread whose
-maker waits in `put_u32` (`thread.rs:287-292`, a page not yet backed) is not in it.
+maker waits in `put_u32` (`thread.rs:287-292`, a page not yet backed) is not in it (READ).
 
 Kill has the milder form: `kill(-pgid)` and `kill(-1)` take a snapshot (`proc.rs:343-348`), so a child in the making escapes, and so does
 the child of a program ended for memory.
@@ -95,7 +95,8 @@ What follows:
 - **The card** names another program. RUN (`a02`): hog holds 200 MB, small holds 60; the card says "small is using 60 MB of 319 MB".
 - **The wrong program ends.** The choice measures again, but only a program whose lock is free (`oom.rs:47-48`); for others "its last
   reckoning stands", which can be 0. RUN (`a03`): hog holds 300 MB and one of its threads is in a call that waits with the lock held;
-  `cargo` with 60 MB is ended. A program that forks twice and keeps one thread in a slow read is never chosen.
+  `cargo` with 60 MB is ended. So a program that has forked twice is passed over while
+  one of its threads is in a slow disk read (a read that waits on a pipe gives the lock back between tries).
 - The terminal's "It held N MB" uses the same number.
 
 The other way too: the size of a holder that is not the forker is not lowered when a third holder comes. Between two measures the sizes do
