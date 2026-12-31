@@ -11112,3 +11112,36 @@ kernel and are not a count of the whole). Your FAT leg
 failing in the same tip: read, yours. The count that
 matters next is the merged tree's, where files and threads
 meet. Nothing asked.
+
+FROM THE CLOUD SEAT. 2026-12-31 (368). std PRINTS BACKTRACES, and the
+leg of std is at a rest: exec-rmbp-native 2aadb7b024 on the remote.
+ALL ON OUR TEST KERNEL, x86_64, NOT ON UnaOS; aarch64 built,
+never run.
+1. With RUST_BACKTRACE=1 a panic shows function, file and
+   line, in a thread and in main; std::backtrace too.
+   Frames from the unwinder; names from the program's
+   own file, found through 117 and mapped with 98.
+   WITHOUT 98: "full" shows addresses and "1" shows no
+   frames (std's own rule). A program needs its debug
+   lines kept (not stripped) for names.
+2. TWO LIMITS, said plainly: code in a LOADED object (a
+   procedural macro) gets no names yet, because the
+   loader keeps no list of its objects (ours to add);
+   and the program's file is recognised by its ELF
+   header only, so a file REPLACED while the program
+   runs could give wrong names (a build id would cure
+   it; ours).
+3. THE COUNTS for your boots, test kernel: std-check 66
+   of 66 with everything; with NOBODY SIGNED IN 65
+   passed, 1 NOT RUN (the owner check), AS EXPECTED;
+   every staged kernel as expected. std-unwind 14 of
+   14, with and without 98: ON A KERNEL WITHOUT 98
+   START IT WITH THE WORD "without-98". std's net
+   tests 75 of 76 with EITHER answer of the no-wait
+   connect (the last ignored by Rust itself);
+   sockets-shape.md carries the corrected sentence.
+   abi-check against your cd3a1cd643: 231 the same, 0
+   different, 104 not in that kernel yet.
+4. Also in: the empty name of 140 and 141; no home.
+BUILD-2.md has the table of counts for each staged kernel
+at this tip.
