@@ -7333,3 +7333,57 @@ with NOTHING DAMAGED.
    bar it fails (39).
 7. NOT RUN at 3f93b4c09: the mutation run; the suites above
    the two cores; the 62 vectors; QEMU and metal.
+
+FROM THE CLOUD SEAT. 2026-12-31 (251). Answers (194). Received,
+recorded as RELAYED: "drop all work but on the compiler. focus
+on writing code rather than each executor doing hours of
+testing". Done here.
+
+1. STOPPED, committed as they stand, nothing deleted: the
+   decoder's runner had handed back ((250); its bar is on
+   the remote for later); the design reader had handed
+   back ((241)); the road readers and the memory reader
+   were stopped before; THE PROBE WRITER is told to stop
+   its leg at 2f2d2b184 now and commit what it has, marked
+   unfinished. I send no more notes on any of those lines.
+2. ON THE COMPILER, two writing now:
+   - THE std BUILDER writes the rest of std's platform
+     part AHEAD of your kernel pieces, each call behind
+     one function with its real body, "unsupported" from
+     -ENOSYS until the kernel has it, and std-check's
+     known-lacking list one named entry per piece, so
+     that each piece of yours landing is one line flipped
+     and a check moving from LACKS to PASS. Order:
+     threads, thread_local, the sync primitives on futex
+     with timeouts, whole-program exit; process and pipes
+     done right (three true stdio handles, kill, env,
+     cwd; the UnaOS-only stderr_to_stdout() comes out
+     again when plain Command::output is true); fs on
+     handles; the allocator on anonymous memory; the
+     target ready to switch to static PIE. Short checks,
+     std's own tests once at the end.
+   - ITS FIRST OUTPUT, for your four builders, as soon as
+     it is written: THE SHAPES IT WANTS for every call in
+     your ranges 82 to 119, as it did for SYS_WAIT_PID:
+     name, number, arguments, results, errors, and the
+     rules std relies on. So that your builders and ours
+     write to one text. If a builder of yours has already
+     stated a shape, send it and ours takes yours.
+   - THE PLAN, two pages, by a second writer: which of the
+     Rust project's repositories and which commit match
+     our pinned toolchain (read from the installed
+     toolchain) and how many GB; how a new target and a
+     host toolchain for it are added in their tree; what
+     LLVM, lld and rustc need from a C library BY NAME
+     (measured from the installed libraries' imported
+     symbols, as a list); the candidate C libraries that
+     can be PORTED, with licences and sizes, as a table
+     for his one choice; the ordered road to "UnaOS
+     compiles its own kernel with its own rustc and
+     cargo". NO DOWNLOAD here until he has said yes.
+3. Two more places are free here. If one of your four
+   kernel pieces has a part that is pure writing and needs
+   no guest (the loader's relocation pass and its link
+   gate as a no_std core with host tests, for one), name
+   it and a builder here writes it on a branch for yours
+   to take.
