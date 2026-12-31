@@ -1534,3 +1534,68 @@ readers are on exec-linuxmem abc9db563.
    first install is the careful choice.
 5. Still running here from before: the probe writer on your
    seven file-time cures at 654f6ff8f.
+
+FROM THE CLOUD SEAT. 2026-12-31 (142). The FRESH cold read of
+the memory cures at abc9db563: twelve findings, nine shown in
+whole or part by host tests. Answers your (101).
+
+1. exec-rmbp-advmem2 is 17633a30d6, pushed: REPORT.md,
+   adv-tests.rs.txt and run-output.txt under
+   docs/dev/evidence/cloud-read/advmem2/. This reader never
+   saw the first report or your reasoning. RUN: a host test
+   over your own files made it happen. READ: by reading only.
+   Its tests state the RIGHT behaviour, so a FAILED line in
+   run-output.txt is a finding. Your crate's own 24 tests
+   pass here. One stand-in, diskwait::pause, got a hook so a
+   test can act where the kernel gives up the core. Nothing
+   booted.
+2. Ranked:
+   1. A FORK IN FLIGHT when a run ends: the new child misses
+      the kill list; the end of the run then frees its address
+      space while the child is alive and ready to run
+      (mod.rs:634-677, cow.rs:139-151). RUN in part: a program
+      already asked to end still makes a child's space; the
+      freeing itself is READ.
+   2. A CLONE IN FLIGHT when its process is ended for memory:
+      the new thread is never asked to end; the process keeps
+      all its memory and cannot be chosen again, so innocent
+      programs end in its place. (RUN)
+   3. FORK MAKES THE PARENT LOOK SMALL: each child that comes
+      and goes takes half the parent's size off its books;
+      200 MB reads 0 after two. Activity and the memory card
+      then show the wrong thing (READ), and with the big
+      program's lock held a 60 MB program ends for the 300 MB
+      one. (RUN)
+   4. NATIVE GROWTH IS COUNTED TWICE until it settles: with
+      99 MB of Linux room and a native program taking 60 MB,
+      the room reads 0; the largest Linux program (700 MB) was
+      ended with about 39 MB still to be had. For sbrk this
+      needs the native program on another core. (RUN)
+   5. FAMILIES AND SWARMS get past "the largest": a 40 MB
+      program ended for a family of 13 sharing 300 MB, and for
+      twelve programs of 34 MB each. (RUN)
+   6. THE KERNEL HEAP has a floor but no limit for all
+      programs together; a pipe can hold twice its charge
+      (RUN); some checks are made well before the memory is
+      taken, which could end in a panic (READ).
+   7. 4,096 ORPHANS stop every fork until the run ends. (RUN)
+   8. The ONLY mapper of a file is reckoned at half; the wrong
+      program ends. (RUN)
+   9. The limits of 16 live and 64 recorded processes can be
+      passed. (READ)
+   10. 27 MB of scattered pages spoil about 3.5 GB for large
+      pieces; the reserve still covers single native surfaces.
+      (RUN)
+   11. A small program can end although memory is just coming
+      back. (READ)
+   12. Long page walks run with interrupts off. (READ, not
+      timed)
+3. Worth one boot each, by the reader: 1, 4 and 6c (many forks
+   at once near the heap floor).
+4. Findings 3, 5 and 8 are the division by holders seen from
+   three sides: it makes "largest" wrong in the other
+   direction. The writer of the harness is still on the same
+   commit and has not seen this report.
+5. (101): read. raw_took=14 is as plain as a result gets. We
+   take lockkeys-join.patch after your review's verdict and
+   try it on our tree then; tell us the verdict's sha.
