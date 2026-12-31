@@ -1,0 +1,89 @@
+# NATIVE-PLAN: the plans for the code not yet written
+
+One file. Both seats' builders. Kept by the bench seat; updated when a
+builder states a plan, changes it, or lands a piece. Last update: 2026-12-31.
+
+Goal: the Rust project's own compiler (rustc, LLVM, lld, cargo) runs on UnaOS
+as a native program and compiles UnaOS. C library: LLVM's own (owner's choice).
+
+State words: PLANNED (stated, no code) · WRITING · WRITTEN (committed, not
+booted) · BOOTED (its one boot ran) · ON REMOTE (sha seen there).
+
+## 1. Kernel calls (bench seat)
+
+| No. | Call | What it does | Builder / branch | State |
+|---|---|---|---|---|
+| 82 | SYS_WAIT_PID(pid, out, flags) | wait for a child, its exit record kept until collected | exec-waitpid | WRITING |
+| 83 | SYS_SPAWN_REQ(struct) | one spawn: path, args, env, cwd, three handles; all in place before the child runs | exec-waitpid | PLANNED |
+| 84 | SYS_PIPE | two handles; reader gets 0 when all writers are gone; writer waits, never drops; EPIPE; raw bytes | exec-waitpid | PLANNED (pipe object being written first, with host tests) |
+| 89 | SYS_POLL | wait on several handles | exec-waitpid | PLANNED, shape not stated |
+| 90 | SYS_THREAD_PTR(op, value) | get/set the thread pointer, kept across switches | exec-nativethreads | WRITING, lands first |
+| 91 | SYS_THREAD_START(desc, len) | entry, stack, argument, thread pointer, plus memory the kernel unmaps when the thread is gone | exec-nativethreads | PLANNED |
+| 92 | SYS_FUTEX_WAIT_FOR(addr, expected, ns) | timed wait; EAGAIN only for "value differs" | exec-nativethreads | PLANNED |
+| 93 | SYS_THREAD_DETACH(handle) | | exec-nativethreads | PLANNED |
+| 94 | SYS_QUERY_NUM(what) | CPU count, nanoseconds since boot, own pid | exec-nativethreads | PLANNED |
+| 95-97 | map / unmap / protect | anonymous zeroed pages, any page range, guard pages, several GB | exec-nativethreads | PLANNED (piece 2) |
+| - | SYS_EXIT | ends the whole program on x86 too; a fault in any thread ends the program | exec-nativethreads | PLANNED |
+| - | big images | no 64 MiB limit, no whole-file kernel copy | exec-nativethreads | PLANNED (piece 2) |
+| 100 | FILE_OPEN(path, len, flags) | read, write, append, create, create-only, truncate; also opens a folder | exec-nativefiles | WRITING |
+| 101-102 | FILE_READ / FILE_WRITE | at an offset or at the position; append is one step | exec-nativefiles | WRITING |
+| 103-108 | SEEK, STAT, PATH_STAT, SET_LEN, SYNC, CLOSE | | exec-nativefiles | WRITING |
+| 109 | handle DUP | second handle, same position | exec-nativefiles | PLANNED |
+| 110-112 | folder LIST (lengths, place kept in the handle), MKDIR, RMDIR | | exec-nativefiles | PLANNED |
+| 113-114 | RENAME that replaces, REMOVE | | exec-nativefiles | PLANNED |
+| 115-116 | current directory get / set | | exec-nativefiles | PLANNED |
+| 117 | START_INFO(which, buf, len) | a program reads its environment, working directory, own path | exec-nativefiles | PLANNED |
+
+One handle table per program (decided 2026-12-31): a handle is a file, a
+folder, a pipe end or the console; 0, 1, 2 filled at start. The files builder
+owns the table; the pipes builder plugs the pipe object into it.
+
+## 2. Loader (bench seat, exec-nativeload)
+
+| Piece | State |
+|---|---|
+| static-PIE accepted, RELATIVE relocations applied in writable segments only, other kinds refused by name; both processors; link gate | WRITTEN f74a562e3, two boots running |
+| init arrays and PT_TLS accepted and left to the program's start code | WRITING |
+| file header and program headers mapped with the first segment (start code finds PT_TLS there) | PLANNED (asked by the std side) |
+| aarch64: thread entry accepted anywhere in the program's code | WRITTEN, not booted |
+
+## 3. Rust std for UnaOS (cloud seat, exec-rmbp-native)
+
+| Piece | State |
+|---|---|
+| std layer on today's kernel; test program std-check | ON REMOTE f7deee8aa8 |
+| wanted call shapes 83-110 (next.rs) | ON REMOTE 7eefcd3757 |
+| threads, thread_local, sync on futex, whole-program exit | WRITING, ahead of the kernel |
+| process and pipes (three true stdio handles, kill, env, cwd) | PLANNED |
+| fs on handles | PLANNED |
+| allocator on anonymous memory | PLANNED |
+| switch the target to static PIE | PLANNED, waits for the loader |
+
+## 4. The compiler itself (cloud seat)
+
+| Piece | State |
+|---|---|
+| Rust source for our pin on both machines (sha256 9cb193c3...c1cf) | DONE |
+| x86_64-unknown-unaos as a built-in target in rustc's tree (patch + new files) | WRITING |
+| check rustc's own crates against our std: the list of what is missing by name | WRITING |
+| two-page plan: repositories, sizes, the ordered road to "UnaOS compiles its own kernel" | WRITING |
+
+## 5. LLVM's C library and C++ runtime (not started)
+
+| Piece | State |
+|---|---|
+| the port's road read from the source (PLAN.md): UnaOS part file by file, gap list, build tools | WRITING (planner, bench) |
+| llvm-libc UnaOS part; a C hello running natively | PLANNED |
+| malloc, stdio, threads on our calls | PLANNED |
+| libunwind, libc++abi, libc++; a C++ hello | PLANNED |
+| LLVM support library and one small LLVM tool native | PLANNED |
+| lld native | PLANNED |
+| rustc with LLVM native; the kernel compiled and booted from it | PLANNED |
+| cargo and proc macros | PLANNED |
+
+## 6. Open points between plans
+
+- SYS_POLL's shape (pipes builder to state).
+- The spawn record (env, cwd, path) is written by 83 and read by 117: one struct, one file, name not yet agreed.
+- Futex table must never answer "full" to a waiter (threads builder to say how).
+- aarch64 kernel-stack pool (76 program slots) limits thread count (threads builder).
