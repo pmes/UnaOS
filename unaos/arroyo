@@ -6119,7 +6119,8 @@ x86_install_ssd_typist() { # $1 = QMP port, $2 = the capture, $3 = the wall, $4 
     if [ "$mode" = blank ]; then
         "${q[@]}" --marker 'cmd="install ssd --dry-run"' --wait 15 --text 'install ssd --write' --enter || return $?
         echo "[typist] install ssd sequence typed (blank): --dry-run, --write" >&2
-        return 0
+        x86_install_ssd_off "$port" "$log" "$budget" 10 ':: SELFINSTALL2: plan=2 -> PASS' ':: SELFINSTALL -> FAIL'
+        return $?
     fi
     "${q[@]}" --marker '[install] beside token=' --wait 5 --text 'install ssd --write' --enter || return $?
     tok=$(awk 'index($0, "[install] beside token=") { s = substr($0, index($0, "token=") + 6); sub(/[ \t\r].*$/, "", s); print s; exit }' "$log")
@@ -6129,19 +6130,28 @@ x86_install_ssd_typist() { # $1 = QMP port, $2 = the capture, $3 = the wall, $4 
     fi
     "${q[@]}" --marker 'cmd="install ssd --write" ->' --wait 10 --text "install ssd --write --beside ${tok}" --enter || return $?
     echo "[typist] install ssd sequence typed (beside): --dry-run, --write (refused), --write --beside ${tok}" >&2
-    [ "$mode" = cut ] || return 0
-    # The machine goes off in the middle: the emulator is ended as soon as the new table is on the disk.
-    python3 - "$port" "$log" "$budget" <<'PY' >&2
+    # `cut`: the machine goes off in the middle, as soon as the new table is on the disk. Else: once the install has ended.
+    if [ "$mode" = cut ]; then x86_install_ssd_off "$port" "$log" "$budget" 0 '[install] beside table=ok'
+    else x86_install_ssd_off "$port" "$log" "$budget" 10 ':: INSTALL4: beside port= -> PASS' ':: INSTALL4: beside port= -> FAIL' ':: INSTALL4: beside REFUSED'; fi
+}
+
+# End the emulator <hold> s after a line that starts with a word group and ends with another ("a -> b": both on one line).
+x86_install_ssd_off() { # $1 = QMP port, $2 = the capture, $3 = seconds to wait, $4 = hold, $5.. = lines
+    python3 - "$@" <<'PY' >&2
 import json, socket, sys, time
-port, log, end = int(sys.argv[1]), sys.argv[2], time.time() + float(sys.argv[3])
-while b'[install] beside table=ok' not in open(log, 'rb').read():
-    if time.time() > end: sys.exit('[typist] the table was never written: not cut')
-    time.sleep(0.02)
+port, log, end, hold = int(sys.argv[1]), sys.argv[2], time.time() + float(sys.argv[3]), float(sys.argv[4])
+want = [[p.encode() for p in w.split(' -> ')] for w in sys.argv[5:]]
+def seen():
+    return next((b' -> '.join(w).decode() for l in open(log, 'rb') for w in want if all(p in l for p in w)), None)
+while not (hit := seen()):
+    if time.time() > end: sys.exit('[typist] the install never came to its line: the emulator is left to its wall')
+    time.sleep(0.02 if hold == 0 else 1)
+time.sleep(hold)
 c = socket.create_connection(('127.0.0.1', port), 10); f = c.makefile('rwb')
 f.readline()
 for q in ('qmp_capabilities', 'quit'):
     f.write(json.dumps({'execute': q}).encode() + b'\n'); f.flush(); f.readline()
-print('[typist] cut: the machine went off after the table was written')
+print('[typist] %s: %s' % ('cut: the machine went off' if hold == 0 else 'off, the install has ended', hit))
 PY
 }
 
@@ -10613,7 +10623,7 @@ test_install() {
     # SR11002: UNAOS_INSTALL_LEGS=beside runs only the install beside another system and the start from it. Never a pass (rc 2).
     if [ -n "${UNAOS_INSTALL_LEGS:-}" ]; then
         [ "$UNAOS_INSTALL_LEGS" = beside ] || { echo "test-install: UNAOS_INSTALL_LEGS knows only 'beside'"; return 1; }
-        test_install_ssd "${UNAOS_INSTALL_SSD_SECS:-600}" || return 1
+        test_install_ssd "${UNAOS_INSTALL_SSD_SECS:-1800}" || return 1
         echo -e "${COLOR_YELLOW}test-install: only the beside legs ran; the partition, blank, cut and rerun legs -> NOT RUN${COLOR_RESET}"
         return 2
     fi
@@ -10638,7 +10648,7 @@ test_install() {
     # INSTALL4 (B619): the partition leg's capture is kept beside the SSD legs', which write their own logs.
     cp -f "$SERIAL_LOG" "${WORKSPACE_DIR}/target/serial-install-part.log" 2>/dev/null || true
     echo -e "${COLOR_CYAN}⚡ INSTALL4: the SSD legs — blank install, reboot off it, beside a stranger, reboot off it${COLOR_RESET}"
-    test_install_ssd "${UNAOS_INSTALL_SSD_SECS:-600}" || rc=1
+    test_install_ssd "${UNAOS_INSTALL_SSD_SECS:-1800}" || rc=1
     return "$rc"
 }
 
@@ -10667,7 +10677,7 @@ test_install() {
 #                  do. The cut keeps every write the guest had made: what a disk loses from its own cache is not shown.
 # The SSD legs build WITHOUT witness / tests-at-boot / census (`env -u`): the unattended install fixture must not
 # race the typist for the virtual SSD (it writes nothing without tests-at-boot, INSTALL4 M1), and the verb is what
-# is under test. Each leg's wall is UNAOS_INSTALL_SSD_SECS (default 600; full wall — the builder has no spec here, and the per-sector WRITE DMA of a 4 GiB volume under TCG is minutes).
+# is under test. Each leg's wall is UNAOS_INSTALL_SSD_SECS (default 1800, ended when the install has; copying 4 GiB off the emulated stick takes about 15 minutes, 600 s cut it at 2.5 GiB — the builder has no spec here, and the per-sector WRITE DMA of a 4 GiB volume under TCG is minutes).
 install_ssd_has() { # $1 = log, $2.. = substrings that must ALL be on one line
     local f="$1"; shift
     awk -v a="${1:-}" -v b="${2:-}" -v c="${3:-}" '(a == "" || index($0, a)) && (b == "" || index($0, b)) && (c == "" || index($0, c)) { f = 1 } END { exit f ? 0 : 1 }' "$f"
