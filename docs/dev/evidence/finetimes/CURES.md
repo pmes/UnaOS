@@ -1,6 +1,8 @@
 # The next step of the UnaFS inode record: times, mode, room, damage (design, no code)
 
-Version 7 (the eighth text). It answers the seventh cold read, `docs/dev/evidence/cloud-read/advcures/REPORT-7.md` (section 17). Version 6 answered REPORT-6 ("G1" to "G6"; section 16). Version 5 answered REPORT-5 ("E1" to "E8"; section 15). Version 4 answered REPORT-4 ("D1" to "D10"; section 14) and the second look at the join patch. Version 3 answered REPORT-3 ("C1" to "C17"; section 13). The seventh read calls the step buildable as written, and section 8 with the change of one word, which is made. "In code" means at the commit that brings this version, on exec-finetimes; each such mark was held against the code. The time server's rule waits for the owner. Answered before: the two cold reads, `docs/dev/evidence/cloud-read/advcures/REPORT.md` ("A1" to
+Version 8. Taken out, by the owner's word: the rule that holds a time server's answer back, its question to a person, and the switch "keep this disk writable for older systems". Nothing of them was built. A time server's answer is taken as every desktop system takes it. The floor and the mark need no person and stay. No new screen, question, switch or option comes with this step: what is said below is said in the log.
+
+Version 7 (the eighth text). It answers the seventh cold read, `docs/dev/evidence/cloud-read/advcures/REPORT-7.md` (section 17). Version 6 answered REPORT-6 ("G1" to "G6"; section 16). Version 5 answered REPORT-5 ("E1" to "E8"; section 15). Version 4 answered REPORT-4 ("D1" to "D10"; section 14) and the second look at the join patch. Version 3 answered REPORT-3 ("C1" to "C17"; section 13). The seventh read calls the step buildable as written, and section 8 with the change of one word, which is made. "In code" means at the commit that brings this version, on exec-finetimes; each such mark was held against the code.  Answered before: the two cold reads, `docs/dev/evidence/cloud-read/advcures/REPORT.md` ("A1" to
 "A18") and `REPORT-2.md` ("B1" to "B14") on `exec-rmbp-advcures`, and the read of the seven code cures, `docs/dev/evidence/cloud-read/advtime/REPORT-2.md` ("F1" to "F8") on `exec-rmbp-advtime`. RUN = seen in a host program. READ = read in code. The rest is a proposal.
 All numbers on the disk are little-endian. "The clock" is `clock::Now`; `sure` = a person or a time server set it.
 
@@ -232,17 +234,15 @@ Step 1,000 ns instead: it costs 1 ms for 1,000 changes and cures both.
 * What it does: ONE commit, with the clock's time as mark and `BACK` set. Rule 1 of section 7 does the same. From that commit on every change has the clock's time.
 * **While `BACK` stands** a ctime that lies 86,400 s or more past the mark is false, under any clock or none: it raises no mark, it is no floor for rule 3, and the scan gives its inode a new ctime, the mark's next, 256 to a commit. An inode that is written for another reason gets a new ctime anyway. `ALLSEALED` stays set meanwhile. When the scan has seen every inode of the live tree, a commit clears `BACK`.
   A ctime less than a day past the mark stays: it is late by less than a day, and soon passed.
-* Cut anywhere: `BACK` is on the disk, and the next mount goes on. With an unsure clock too: the bit judges, not the clock. If the mark itself is then moved forward by a clock (rule 2), ctimes between are no longer "past the mark by a day": they are then in the past, and true or false they mislead nobody. A clock that jumps to the false year again is what the owner's rule on servers is for.
+* Cut anywhere: `BACK` is on the disk, and the next mount goes on. With an unsure clock too: the bit judges, not the clock. If the mark itself is then moved forward by a clock (rule 2), ctimes between are no longer "past the mark by a day": they are then in the past, and true or false they mislead nobody.
 * **A clock set too low by a person's typing error** (E6), ten years say, makes every true ctime false: the scan replaces them, and they are gone. Files not touched since keep their mtimes, so builds of them stay right; a backup that goes by ctime takes everything again. So the scan waits until `BACK` has stood for an hour of running time in this mount before it replaces the first one, and **before each batch of replacements it moves the mark to the clock by rule 2**, in the batch's own commit (G4: the bit judges by the mark, and on a disk where nothing is changed after the correction the mark would still be the wrong one). By the right mark the true dates are no longer false.
-  `BACK` stays and goes on. What the hour costs when the clock is put right in it: a file written meanwhile has a ctime AND an mtime ten years low, and keeps them. **A source edited in that time looks older than what was built from it, and a build misses the edit**: that is said on the SCREEN at the moment the clock is put RIGHT, not when it was set wrong: "The clock was wrong until now. 3 files were saved with a wrong date. Save them again before you build." The files are known in that mount: their ctime lies between the low mark and the mark before the correction. Their names go to the log. It is a notice where the disk-full notice stands, and it stays until it is closed.
+  `BACK` stays and goes on. What the hour costs when the clock is put right in it: a file written meanwhile has a ctime AND an mtime ten years low, and keeps them. **A source edited in that time looks older than what was built from it, and a build misses the edit**: that is said in the log at the moment the clock is put RIGHT, not when it was set wrong: "The clock was wrong until now. 3 files were saved with a wrong date. Save them again before you build." The files are known in that mount: their ctime lies between the low mark and the mark before the correction. Their names go to the log.
   A build that runs with nobody there is not helped by it. A restart begins the hour anew; a machine that never runs an hour keeps `BACK`, which harms no order. Only the replacing waits: reading, sealing and
   the end of `OWED` go on meanwhile. The change of mark and what it will do is said at once.
-* mtimes stay: they are a program's. So the message says: "delete what was built in the wrong time". Rule 1 gives the same message; it does not ask, because its clock was set by a person or is trusted, and the same person can be asked only where one is.
+* mtimes stay: they are a program's. So the message says: "delete what was built in the wrong time". Rule 1 gives the same message; it does not ask.
 * No epoch number is needed: "this volume went back" is that bit, and it is cleared when nothing is left that says otherwise. The second place where one was missed (a set mtime taken for the mark) is closed by asking ctimes only.
 * It needs a clock that gives a time; a battery clock is one, since the person says it is right. With a change of someone else open or staged it answers "busy". It works while `OWED` stands too: `BACK` makes the scan pass over the false ones.
-* **A time server.** The owner decides (`OWED.md`), nothing of it is built. The rule put to them: there is ONE trusted time, given by a person or by a battery clock, or by an answer that fits it. An answer is compared with the trusted time only, never with a clock that an earlier answer moved (D2). One that lies less than 86,400 s from it is taken, and is `sure`.
-  Another one moves nothing that a file system reads: it is kept beside the clock until a person has said which is right. With no trusted time (no battery), an answer is taken if it is not before the mark of the volume the system runs from; other disks and sticks have no vote; it is not `sure`. Not caught: a first answer too far ahead there, and a person's own typing error.
-  The 86,400 s here, in the scan and in rule 1 are one constant.
+* **A time server's** answer is `sure`, as one a person gives. A wrong one is put right by the next right one, by rule 1 of section 7.
 
 ## 9. Who may read: a row that is not there
 
@@ -285,20 +285,8 @@ So bit 33 is set as soon as a GIVEN MODE is on the volume (section 4), not by th
 which only native programs save stays open.
 A program that comes in an archive with `una:mode` gives a mode too. A visit costs: whole seconds for what was written, and one more scan.
 *Three conditions.* Before a build with SR10912 is installed anywhere it must know (a) the magic at 4056: else it calls every sealed inode damaged and refuses to write it; (b) the piece of length 0 that ends a row stored apart, section 5: else it calls the row damaged, holds the repair, and `--accept` drops the row (E3). **This is a condition for SHIPPING and no rule of the program**, for no build can know which others are installed: the new build is not given out before every build with SR10912 that was given out knows (a) and (b).
-(c) Going back by starting the old system works only until that first mode: the screen says it once, before: "From now on older versions of UnaOS can read this disk, but not write on it."
+(c) Going back by starting the old system works only until that first mode: the log says it. **For the join:** the first file with a mode shuts the disk for writing to every older build, for good.
 
-**OPTION, not decided and not built: "keep this disk writable for older systems".** The line above tells, it does not ask, and a program can give the first mode with nobody at the screen.
-1. One switch for each volume: the row `una:older-may-write` on its top folder, an `Int` (1 = on, 0 = off). There is no Bool, and a new type there would make the top folder unreadable to every build of today (RUN by the reader). Only who may set the clock may change it.
-2. On: `chmod` answers as on v3 to v6, `open(O_CREAT)` and `mkdir` store no mode, an archive's `una:mode` is left out and counted. `stat` shows today's guess. Bit 33 stays clear.
-3. Off: as this text has it everywhere else.
-4. It can be turned on only when the volume holds no mode, which is exactly `OWED` clear and bit 33 clear: `OWED` is not cleared before a found mode has set the bit (section 4), and a mode stored meanwhile sets it in its own commit. No new state. While `OWED` stands: "Not yet: 12,000 of 100,000 files of this disk have been read."
-5. **Bit 33 set means off, always**, whatever the row says and also when the last file with a mode is gone. With the bit clear, no row, a row that cannot be read or a top folder made anew counts as ON. Before the scan has ended it is ON too, but a mode that is already on an inode is kept, and sets the bit when it is found.
-   What follows, plainly: **no volume that exists today has the row, so after the update every one of them keeps NO file permissions that programs set, until a person turns the switch off.** The other choice (no row = off) shuts every such disk to older systems at the first program that sets one. The owner decides.
-6. A volume formatted by the new tools has the row at 0.
-7. Turned off by a person: "Older versions of UnaOS will no longer be able to write on this disk once a program sets file permissions. This cannot be undone." *Turn off* / *Keep*.
-8. At EVERY start at which it is on for want of a row (so a row lost later is never silent), and once when a person has turned it on: "Older versions of UnaOS can still write on this disk. File permissions set by programs are not kept until you turn this off." Turning it on when a mode is there is refused: "Files on this disk already have permissions that an older version would lose."
-9. Price while on: a build that sets 0755 gets the guess (section 6), and a 0444 file is writable for its owner. Seals, nanoseconds and the mark stay until an older system writes. An older build keeps the row (RUN by the reader as an `Int`: through changes, a repair, growing). The installer copies the volume sector by sector (READ, `install/unafsmirror.rs`, `clone_span`), so the new disk has the row, the bit and the modes of the old one.
-10. Test: with it on, no path stores a mode and the bit stays clear through a build, a repair and a scan; the row lost, the top folder made anew, and a visit that cleared the bit over modes.
 
 ## 11. The findings, one by one
 
@@ -330,7 +318,7 @@ A program that comes in an archive with `una:mode` gives a mode too. A visit cos
 | F6 an equal truncate on FAT | yes | in code since f305fbe8f; its write error no longer fails the truncate, SR10914 |
 | F7 the kernel's watchers compare seconds | yes | in code, SR10917 |
 | F8 a day with no upper bound; two commits for a log | in part | the day comes from our own commit and a set clock takes it back; the second commit stays, a truncate is a change. ctime no longer rises by itself (no round-ups) |
-| A(c) a time server may take a volume back | in part | not in the file system: a rule for the clock (8) |
+| A(c) a time server may take a volume back | in part | not in the file system; it stays so (the owner) |
 | B3 a native save goes round read-only | yes | `Save` or `Move` (6) |
 | B4 31 to 41 grants | yes | only what grows is refused (5) |
 | B5 a damaged row apart locks its file | yes | SR10913 in code; a check per row (5) |
@@ -403,7 +391,7 @@ taken: without it the first commits had to be written in the old form, which los
 | # | the rule now |
 | :--- | :--- |
 | D1 a volume brought back goes forward again | `BACK`, in the commit that moves the mark (8). Not built before it is read |
-| D2 the server's second answer is believed | one trusted time (8, `OWED.md`). Not built before the owner has answered |
+| D2 the server's second answer is believed | yes, and so it stays (the owner) |
 | D3 a folder that reads empty is clean | in code: a list ends where its size ends; an inode its folder does not name (2). Also the list of snapshots and the queue |
 | D4 `utimensat` far ahead | in code |
 | D5 a row's check is damage | excepted (2), and built with the check (5) |
@@ -428,7 +416,7 @@ taken: without it the first commits had to be written in the old form, which los
 | E7 two kinds of stray bytes are read | *torn*, not clean, written whole by the repair (2; in code) |
 | E8 a hold without an act | `found-<n>-2` (2; in code) |
 | A sealed file only a snapshot holds, last sector lost | the mark says since when all is sealed (2, 3); accepted for older snapshots |
-| The lock is told, not asked | an option (10), for the owner |
+| The lock is told, not asked | told, in the log |
 | Sequence 2, now once for each visit | **accepted**, said at the start of the scan |
 | Sequence 10, an old visit with a clock far ahead, then a right one | closed by E5 for the file, its folder and the root folder |
 
@@ -438,7 +426,7 @@ taken: without it the first commits had to be written in the old form, which los
 | :--- | :--- |
 | G1 one bit in an old slot's zeros costs a commit | one bit passes as zero (3) |
 | G2 *torn* fits every inode with fine times | a whole `UNAFSNS1` trailer is known and passed over (2) |
-| G3, G5 the switch | an `Int`; lost = on; on only after a finished scan without a mode; words for the person (10). An option |
+| G3, G5 the switch | taken out |
 | G4 the hour | the mark goes to the clock before each batch of replacements; a source edited in that hour must be saved again, and that is said (8) |
 | G6 a condition that is no rule | a condition for shipping (10) |
 | The window after a visit from before SR154 | open; a repair by today's code drops all modes, and the mount's line says that permissions may be gone (4) |
@@ -449,13 +437,13 @@ taken: without it the first commits had to be written in the old form, which los
 | its finding | the rule now |
 | :--- | :--- |
 | 1 a year put right after the first batch | the mark goes to the clock before EACH batch (8) |
-| 2 the switch | bit set = off, always; the line at every start for want of a row; ON until the scan has ended; "no mode" = `OWED` clear and bit 33 clear; what it means for every disk of today is said (10). An option, for the owner |
+| 2 the switch | taken out |
 | 3 a flip in the old mark's own magic; "never answered as landed" | said; struck (3) |
 | 4 the marks "in code" | true since 0e28f524b, and for the length word and the values since the commit that brings this version |
 | 5 "save again": said where | on the screen when the clock is put right, with the number of files (8) |
 | the times trailer's other words | torn, not damaged (2; in code) |
 
-**Everything a person reads, in one place** (proposed words; none is built but the fsck lines of the host tool):
+**Everything that is said, in one place** (log lines, proposed; built are only the fsck lines of the host tool):
 
 | when | words |
 | :--- | :--- |
@@ -463,10 +451,7 @@ taken: without it the first commits had to be written in the old form, which los
 | the time goes back by a day or more | "Files made in the wrong time will look newer than new ones. Delete what was built in that time." |
 | an older system has written | "An older system has written on this disk. File permissions may be gone." |
 | the scan runs | "File times of this disk are being read. Until then a build can miss an edit if the clock is behind." |
-| before the first permission is stored, switch off | "From now on older versions of UnaOS can read this disk, but not write on it." |
-| the switch is on for want of a choice | "Older versions of UnaOS can still write on this disk. File permissions set by programs are not kept until you turn this off." |
-| turning the switch off | "Older versions of UnaOS will no longer be able to write on this disk once a program sets file permissions. This cannot be undone." |
-| turning it on too early, too late | "Not yet: 12,000 of 100,000 files of this disk have been read." / "Files on this disk already have permissions that an older version would lose." |
+| before the first permission is stored | "From now on older versions of UnaOS can read this disk, but not write on it." |
 | a damaged file | "This file is damaged; an administrator can take it away." |
 
 ## 18. The eighth read, one by one
@@ -539,3 +524,18 @@ Its figures are of c14c138ce and ad223a026. "Cured at" = the commit that has the
 | under what, in the kernel | read. `prebind` mounts before it takes the `MOUNT` lock, with interrupts open, holding the commit ticket (x86) or the bind latch; a caller with a small stack waits for the task `unafs-bind`, at most 1.5 s. The look ends after 1 s. **Whoever asks first for the volume waits that long**, a drawing task too. Under the lock or masked it is not made and the queue waits; at boot before there is a task it is made |
 | what that leaves | a volume too large for 1 s is never drained by the kernel. The blocks stay in use, nothing is lost, and `unafs fsck --repair` on the host drains when it mounts. To mend it: a worker that looks in pieces and starts again when the volume changed. **A row, not built** |
 | the drop in the kernel | `snap drop` runs under the volume lock, masked. It walks the dropped snapshot there already (2,999, 7,126, 23,804 reads on the same images); the look is as much again, and once more for every other snapshot kept. Not made there. The same worker would do it: the drop only queues, the worker looks and drains. **A row, not built** |
+
+**At the start of the computer** (read; no start was run). The first mount is the boot step "Mounting the system volume" (`boot80_root_and_seed`, `fs/users.rs`), before there is a desktop. A person sees that line on the boot screen for up to a second longer; nothing else. It is so only after a power cut inside a typed `snap drop`. A later mount, after a disk that stopped answering, would hold a drawing task as long.
+It can be put off until the desktop is up, but not by itself: under the volume lock the drain does not look, so something must do it after. That is the worker below.
+
+**The worker (design; SR11171, SR11172; not built)**
+1. A mount never looks and never drains. It leaves the queue and notes that work waits. `snap drop` queues, and notes the same. Nothing is asked and nothing is shown.
+2. The worker is a step of the background pass that builds the name index (`fs/nameindex.rs`), after the desktop is up, and only while work waits.
+3. It copies the queue's blocks, sorted, and notes the root's generation.
+4. It takes the lock for 32 inodes at a time, and marks which queued blocks they name. Then it lets go.
+5. A commit of somebody else moves the generation. The inodes changed since are known by their change numbers (`change_of`); those are looked at again, at the end, in one hold. More than 256 of them: once more from 4.
+6. The kept snapshots do not change: each is looked at once.
+7. The last hold asks the counts and drains in one commit, or leaves the queue, by the rule above.
+8. A block's old owner can only go, never come: a queued block is counted, so nobody new is given it. So what was looked at and not changed stays true.
+9. Cut anywhere: nothing was written, and the next start begins again.
+10. Then the 1 s limit, the look at the mount and the hook for its clock go.
