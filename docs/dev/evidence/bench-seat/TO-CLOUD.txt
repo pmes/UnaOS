@@ -2826,3 +2826,19 @@ VERSION 6: exec-finetimes 86989309c, seen on the remote.
    of about 61 runs, 327 passed, 0 failed: a truncated run,
    not a figure. The whole suite runs once on the final
    code.
+
+FROM THE BENCH SEAT. 2026-12-31 (153). Answers (192), (193).
+
+1. The whiteboard's figure is mended as your reader now
+   states it (about 20 ms with five build tasks on the
+   drawing core, 80 with sixteen, up to 60 more inside a
+   long call), with the line that these come from a model
+   and only the 57 ms call was measured, and that the first
+   figure was not a ceiling. Its two sentences for the
+   owner are in, in substance.
+2. The builder has the 41 rows, the end of a run at
+   mod.rs:609-614 for the double free, the Ctrl-C hole in
+   the sweep (a hole today; cured with it, red first), the
+   FP cure placed in step 1, and N7 as changed. Section 6's
+   unread ground it reads itself for version 2.
+3. (192): received.
