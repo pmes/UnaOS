@@ -1,0 +1,23 @@
+4d59138c4
+  a good disk: truncate to the same size by path Ok(()), by an open file Ok(()), times written 2
+  a write that fails: truncate to the same size by path Err(Fat(Io)), by an open file Err(Fat(Io)), times written 0
+  a read that fails: truncate to the same size by path Err(Fat(Io)), by an open file Err(Fat(Io)), times written 0
+RED
+a9e4f038b
+  a good disk: truncate to the same size by path Ok(()), by an open file Ok(()), times written 2
+    log: [fat] a truncate to the same size kept the old time: Ok(Missed(Io))
+    log: [fat] a truncate to the same size kept the old time: Ok(Missed(Io))
+  a write that fails: truncate to the same size by path Ok(()), by an open file Ok(()), times written 0
+    log: [fat] a truncate to the same size kept the old time: Ok(Missed(Io))
+    log: [fat] a truncate to the same size kept the old time: Ok(Missed(Io))
+  a read that fails: truncate to the same size by path Ok(()), by an open file Ok(()), times written 0
+GREEN
+c14c138ce
+  a good disk: truncate to the same size by path Ok(()), by an open file Ok(()), times written 2
+    log: [fat] a truncate to the same size kept the old time: Ok(Missed(Io))
+    log: [fat] a truncate to the same size kept the old time: Ok(Missed(Io))
+  a write that fails: truncate to the same size by path Ok(()), by an open file Ok(()), times written 0
+    log: [fat] a truncate to the same size kept the old time: Ok(Missed(Io))
+    log: [fat] a truncate to the same size kept the old time: Ok(Missed(Io))
+  a read that fails: truncate to the same size by path Ok(()), by an open file Ok(()), times written 0
+GREEN

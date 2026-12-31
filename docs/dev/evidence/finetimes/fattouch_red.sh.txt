@@ -1,0 +1,51 @@
+#!/bin/bash
+# fattouch_red.sh.txt <commit> <empty work folder>: SR10914 on the host. Cuts the kernel's own text out of <commit>, unchanged: `touch_located`
+# (fs/fat.rs) and the two places that answer a truncate to the same size with it (fs/vfs.rs, by path and by an open file), puts a disk under
+# it whose reads or writes fail, and says what the truncate answers. Run in the repository; it uses rustc alone.
+set -e
+C=$1; O=$2; F=unaos/crates/kernel/src/fs
+{
+cat <<'R'
+#![allow(dead_code, unused_imports, unused_variables)]
+use std::cell::Cell;
+const SECTOR_SIZE: usize = 512;
+#[derive(Debug, Clone, Copy, PartialEq)] pub enum FatError { Io, Stale }
+#[derive(Debug, PartialEq)] pub enum VfsError { Fat(FatError) }
+fn fat_err(e: FatError) -> VfsError { VfsError::Fat(e) }
+macro_rules! serial_println { ($($t:tt)*) => { println!("    log: {}", format!($($t)*)) } }
+mod clock { pub fn fat_stamp() -> (u16, u16) { (0x6000, 0x5a21) } }
+mod replace { pub fn slot_entry_is(_: &[u8], _: usize, _: Option<u8>, _: Option<u32>) -> bool { true } }
+fn with_dir_lock_src<R>(_: u8, _: &str, f: impl FnOnce() -> R) -> R { f() }
+pub struct FatFs { source: u8, bad_read: bool, bad_write: bool, wrote: Cell<u32> }
+struct Entry; impl Entry { fn first_cluster(&self) -> u32 { 5 } }
+struct W { slot: (u64, usize), zero_to: Option<u32> }
+impl FatFs {
+    fn rd_sector(&self, _: u64, b: &mut [u8; 512]) -> Result<(), FatError> { if self.bad_read { Err(FatError::Io) } else { b.fill(7); Ok(()) } }
+    fn wr_sector(&self, _: u64, _: &[u8; 512]) -> Result<(), FatError> { if self.bad_write { return Err(FatError::Io) } self.wrote.set(self.wrote.get() + 1); Ok(()) }
+R
+git show "$C:$F/fat.rs" | awk '/^    pub fn touch_located\(/{f=1} f{print} f&&/^    }$/{exit}'
+echo '}'
+echo 'fn by_path(fs: &FatFs, size: u64, cur: u64) -> Result<(), VfsError> { let (dir_lba, dir_off, de) = (9u64, 64usize, Entry);'
+git show "$C:$F/vfs.rs" | awk '/^        if size == cur \{$/{f=1} f{print} f&&/^        }$/{exit}'
+echo 'panic!("another size") }'
+echo 'fn by_handle(fs: &FatFs, w: W, size: u32) -> Result<(u32, u32), VfsError> { let (named, cluster) = (true, 5u32); match w.zero_to {'
+git show "$C:$F/vfs.rs" | awk '/^ *Some\(len\) if len == size && named =>/{print; exit}'
+cat <<'R'
+_ => panic!("another size") } }
+fn main() {
+    let mut bad = 0;
+    for (what, r, w) in [("a good disk", false, false), ("a write that fails", false, true), ("a read that fails", true, false)] {
+        let fs = FatFs { source: 0, bad_read: r, bad_write: w, wrote: Cell::new(0) };
+        let a = by_path(&fs, 40, 40);
+        let b = by_handle(&fs, W { slot: (9, 64), zero_to: Some(40) }, 40).map(|_| ());
+        println!("  {what}: truncate to the same size by path {a:?}, by an open file {b:?}, times written {}", fs.wrote.get());
+        bad += (a.is_err() || b.is_err()) as i32;
+    }
+    println!("{}", if bad == 0 { "GREEN" } else { "RED" });
+}
+R
+} > "$O/lift.rs"
+git show "$C:unaos/libs/fs/fatswap_core/src/lib.rs" > "$O/core.rs"
+rustc --edition 2024 -A warnings --crate-type rlib --crate-name fatswap_core -o "$O/libfatswap_core.rlib" "$O/core.rs"
+rustc --edition 2024 -A warnings --extern fatswap_core="$O/libfatswap_core.rlib" -o "$O/lift" "$O/lift.rs"
+echo "$(git rev-parse --short=9 "$C")"; "$O/lift"

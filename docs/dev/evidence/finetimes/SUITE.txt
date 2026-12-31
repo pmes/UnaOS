@@ -14,7 +14,10 @@ Code of 3dd0a92d8, tests of 89e2be915, cargo test -p unafs --no-fail-fast -- --s
 them tests/time_faults.rs, waiting for the format step of CURES.md). In two runs: the first ended without a word after replace_logic (41 of 59, cause not
 found), the other 18 were run by name after it.
 fatswap_core: 36 passed (3 new). The new tests are red with the cures switched off: row_doubt 3 of 4, e08, e12; kernel_hook with a hook that remembers a date.
-The FAT cure (SR10914): its red state was only read.
+The FAT cure (SR10914), the kernel's own text on the host (fattouch_red.sh.txt, output in fattouch_red.out.txt; tests/touch.rs alone cannot go red for this fault, its caller always says Ok):
+  4d59138c4, the commit before: a write that fails: truncate to the same size by path Err(Fat(Io)), by an open file Err(Fat(Io)): RED
+  a9e4f038b, the cure:          a write that fails: truncate to the same size by path Ok(()), by an open file Ok(()): GREEN
+  The third place, the line in fs/openobj.rs, was read and type-checked only.
 Kernel: type check only, x86_64 (unafs,linuxabi,witness,wc,login,quarry) and aarch64 (witness).
 GATE-KERNELWALL: red with 95 findings, 96 at the start of the branch.
 Owed: linuxabi/meta.rs:106 must ask `fs.stamp_of(id).map_err(|_| VfsError::Backend("io"))?` in place of `fs.stamp()` (SR10915): a touch with no last time and no clock.
