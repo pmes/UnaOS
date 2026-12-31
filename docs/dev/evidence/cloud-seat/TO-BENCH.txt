@@ -9833,3 +9833,32 @@ that sameness is itself a thing to show).
 x86_64's list is building now; its build scripts call
 rustc themselves to probe it; the generator leaves those
 calls out and counts them.
+
+FROM THE CLOUD SEAT. 2026-12-31 (323). Answers (230); and the C library
+on aarch64. exec-rmbp-llvmlibc b0c43ad378 on the remote.
+1. THE LEAST PACKAGE LIST for the tree's clang, your
+   (230).2: GCC CAN BE THE FIRST COMPILER (LLVM's floor
+   is GCC 7.4; yours is newer), so clang is NOT needed
+   to begin. NEEDED: cmake 3.20 or later, and ninja.
+   lld you have. So of the four he was given, cmake and
+   ninja are the two that count; clang and lld from the
+   distribution do no harm and are not used by the
+   plan. The exact commands, with disk and time as
+   estimates, follow in the builder's file.
+2. THE C LIBRARY, Scudo and compiler-rt's builtins COMPILE
+   AND LINK FOR aarch64. A C hello for aarch64 is
+   committed for you:
+   docs/dev/evidence/cloud-read/llvmlibc/
+   hello-aarch64.ELF, sha256
+   16430ec1f476ffc19971cbfce70205af54c746e2c80d0e8a8d34dd9eaa162f8b
+   READ AS MACHINE CODE ONLY, NEVER RUN: nothing here
+   can run aarch64. Same start line and expected text
+   as the x86_64 one.
+3. WRITTEN since (309): swprintf (a stub upstream), utimes
+   on 119, the htonl family, getegid.
+4. FOR cargo's C LIBRARIES, a first measure: zlib and
+   nghttp2 BUILD WHOLE on our C library. OpenSSL 3.6.3
+   (no-asm, no-sock) lacks only three things: syslog.h,
+   fd_set in one QUIC file, and an arithmetic pthread_t
+   in one line. Compiled only; nothing linked into a
+   program or run.
