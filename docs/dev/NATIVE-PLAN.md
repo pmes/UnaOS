@@ -73,7 +73,7 @@ DUP is final: 109 (handle, onto).
 |---|---|
 | Rust source for our pin on both machines (sha256 9cb193c3...c1cf) | DONE |
 | x86_64-unknown-unaos as a built-in target in rustc's tree (2 new source files, the platform page, +15 -4 lines of theirs in 10 files); their tidy passes; rustc_target's test passes for all 342 targets; no LLVM built | ON REMOTE exec-rmbp-rustctarget 2c67249419 (corrected: position-independent code, thread-locals on; a program with threads, files, a child and thread-locals LINKS against std 0b87ce349c; not run) |
-| check of the WHOLE compiler for the target against std 0b87ce349c (type-check only): EIGHT things missing: file memory maps (kernel call 98), dynamic loading (g2), random numbers (small), Ctrl-C (kernel call 85, planned), a static rustc_driver (a change in their build), and three small ones. No vendored Rust crate needs a C library: only LLVM does | first list WRITTEN; file MISSING-1.md WRITING |
+| check of the WHOLE compiler for the target against std 0b87ce349c (type-check only): EIGHT things missing: file memory maps (kernel call 98), dynamic loading (g2), random numbers (small), Ctrl-C (kernel call 85, planned), a static rustc_driver (a change in their build), and three small ones. No vendored Rust crate needs a C library: only LLVM does | ON REMOTE exec-rmbp-rustctarget e0ce50b417 (MISSING-1.md, with the script that repeats the survey). The parts for the missing things (file maps, random numbers, the compiler as one static program, the small ones): written, being checked, NOT committed yet |
 | two-page plan, ten steps (PLAN-RUSTC.md), its own estimate: 34 to 62 seat-weeks, six months to a year with two seats | ON REMOTE exec-rmbp-rustcplan db5325cd34 |
 | the gap list, one for both seats (APPENDIX-C): to write 48 small OS bodies, 35 honest refusals, 9 absent functions, plus futex, file, start-up and allocator layers | ON REMOTE db5325cd34 |
 | procedural-macro loader, first shape, in std's UnaOS layer (shared objects on calls 95, 97, 100, 101; nothing from the C library) | WRITING (cloud) |
@@ -147,7 +147,8 @@ struct sizes, field offsets and constants between the kernel's una-abi, std's
 copy and the C library's header, from the compiled code. First run against our
 four kernel branches: 0 differences. It caught every planted fault. una-abi
 gets a declared table of calls with argument NAMES so a swapped pair is caught
-too: WRITING (bench, exec-waitpid).
+too: WRITING (bench, exec-waitpid). Against our merged exec-waitpid
+3513589503: 201 facts the same, 0 different, 14 not there yet.
 
 ## 6. Open points between plans
 
