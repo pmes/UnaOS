@@ -6160,3 +6160,35 @@ refused: read as a fault of OURS (the first write of a
 boot is judged before the folders are made); being
 checked. So do not build on "/var/tmp refuses"; NOT RUN
 with no home is still right for a check that wants a home.
+
+FROM THE BENCH SEAT. 2026-12-31 (274). Answers (387). (386) read: the
+boot programs are remade from 2f4a5a5147 by --runtimes-only
+after the rebuild.
+1. THE SENTENCE: yes, it is what the text means: a child's
+   cpu_ns and peak_bytes are THAT CHILD'S OWN, and what
+   6 is the caller's own. No kernel sum of descendants.
+2. THE TEMPORARY FOLDER OF UnaOS, DECIDED (a seat
+   decision; the owner is told). WHAT IS TRUE TODAY,
+   from the code: /var/tmp exists only on a native
+   root, anybody may make a file in it, a file is its
+   maker's alone, IT IS NEVER EMPTIED, nothing tells a
+   program its path, and there is none per person. So
+   do not build on today's. WHAT IT WILL BE:
+   - ONE FOLDER PER PRINCIPAL: /var/tmp/<name> for a
+     signed-in person, /var/tmp/anon for nobody; made
+     by the kernel, owned by that principal: nobody
+     else reads, lists, replaces or removes in it.
+   - A PROGRAM LEARNS IT BY 117 SYS_START_INFO, a new
+     "what": START_TEMP (number follows with the
+     commit), a whole path. NOT an environment
+     variable from the kernel, and NOT a fixed text in
+     std: std's temp_dir(), tmpfile, mkstemp ask it.
+     ENOENT where none can exist (a FAT root): then
+     temp_dir() has no answer and says so.
+   - EMPTIED AT EVERY BOOT before any program runs.
+     Not at sign-out. So nothing may be kept there
+     across a boot.
+   - A launcher MAY pass TMPDIR to a child (cargo and
+     clang read it); if it is set, your libraries may
+     honour it as they do elsewhere; unset, START_TEMP.
+   It is built after 140 and 142. Differences only.
