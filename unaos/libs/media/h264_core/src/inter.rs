@@ -109,8 +109,8 @@ impl<'a> SliceCtx<'a> {
         let idx = *self.lists[list].get(r as usize).ok_or(Error::Invalid("refIdx beyond the reference list"))?;
         match (self.dpb.get(idx), self.over) {
             (Some(p), _) if !p.lost => Ok(p),
-            (p, Some(over)) if !p.map_or(over.settled, |p| p.non_existing && (over.settled || !p.missing && p.id > over.since)) => {
-                over.took.set(true);
+            (p, Some(over)) => {
+                over.take(p.map_or(Some(i32::MIN), |p| p.non_existing.then_some(p.id)));
                 p.or(self.dpb.first()).ok_or(ABSENT)
             }
             _ => Err(ABSENT),
@@ -214,10 +214,10 @@ impl<'a> SliceCtx<'a> {
                         break;
                     }
                 }
-                match self.over.filter(|o| !o.settled) {
+                match self.over {
                     None => found.ok_or(ABSENT)?,
                     Some(over) => found.unwrap_or_else(|| {
-                        over.took.set(true);
+                        over.take(Some(i32::MIN));
                         0
                     }),
                 }

@@ -14,6 +14,7 @@
 //!   reconstruction of each macroblock (8.3 intra, 8.4 inter, 8.5 residual).
 //! - Picture end: deblocking (8.7), marking (8.2.5), DPB storage and output (C.4).
 
+use alloc::collections::VecDeque;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -46,29 +47,29 @@ struct CurPic {
     scale: LevelScale,
     /// Why it is lost, though it began (SR10966).
     torn: Option<Error>,
-    /// It may predict from lost pictures, and whether it did ([`Mend`]).
+    /// It may predict from lost pictures, and whether it did ([`Point`]); and whether it is behind the picture a point named ([`Whole`]).
     over: Option<Over>,
+    settled: bool,
+    /// Its frame_num, counted on over MaxFrameNum and memory_management_control_operation 5.
+    number: u64,
 }
 
-/// A recovery point with recovery_frame_cnt above 0 (D.2.8): the pictures behind it are made anew a stretch at a time, so each still predicts from ones
-/// before it. Up to the reference picture whose frame_num is `count` past `start` they are decoded over what is lost and not shown if they took any of
-/// it; from that one's order count on, `from`, the stream says that they are right, whatever they take.
-struct Mend {
-    start: u32,
-    count: u32,
-    from: Option<i32>,
+/// A recovery point with recovery_frame_cnt above 0 (D.2.8) that is under way: the pictures behind it are made anew a stretch at a time, so each still
+/// predicts from ones before it. Up to the reference picture it names they are decoded over what is lost and not shown if they took any of it.
+struct Point {
+    /// The picture it names is the first reference one that is so far on ([`CurPic::number`]).
+    names: u64,
     /// The id of the first picture behind it: a frame of a gap made before that is a loss the point is there for (D.2.8: from the point on there may be
-    /// references to what is not available). One made behind it, if a block takes it, is a picture lost inside the refresh (8.2.5.2, NOTE 4).
+    /// references to what is not available). One made behind it, if a block takes it, is a picture lost inside the refresh (8.2.5.2, NOTE 4), and ends it.
     since: i32,
-    /// The film was entered here: what is not shown before `from` is lost to nobody (SR11083).
+    /// The film was entered here: what is not shown up to the picture it names is lost to nobody (SR11083).
     entry: bool,
 }
 
-impl Mend {
-    /// Whether the picture `sh` begins is the one the point names, or one behind it.
-    fn names(&self, sh: &SliceHeader, max_frame_num: u32) -> bool {
-        sh.nal_ref_idc != 0 && sh.frame_num.wrapping_sub(self.start) % max_frame_num >= self.count
-    }
+/// The picture a point named came: from its order count on the stream says that pictures are right, whatever they take.
+struct Whole {
+    from: i32,
+    entry: bool,
 }
 
 /// What the units of the access unit going on were so far; of two the later named counts (hevc_core's rule, SR10967).
@@ -155,6 +156,8 @@ pub struct Decoder {
     next_id: i32,
     nal_length_size: usize,
     prev_ref_frame_num: u32,
+    /// [`CurPic::number`] of the last reference picture.
+    number: u64,
     /// (width_mbs, height_mbs) of the frames in the DPB.
     dims: Option<(u32, u32)>,
     rbsp: Vec<u8>, hrd: HrdNotes,
@@ -172,7 +175,10 @@ pub struct Decoder {
     shown_sps: usize,
     /// recovery_frame_cnt of the recovery point the next picture is.
     recovery: Option<u32>,
-    mend: Option<Mend>,
+    /// The refreshes under way, the earliest first. Each names a later picture than the one before it, for one that is there no later makes the older
+    /// one needless: so they are fewer than MaxFrameNum.
+    points: VecDeque<Point>,
+    whole: Option<Whole>,
     /// The film was entered inside a refresh, and the pictures that were not shown for it, all of them.
     led: bool,
     lead_in: u64,
@@ -193,6 +199,7 @@ impl Decoder {
             next_id: 0,
             nal_length_size: 4,
             prev_ref_frame_num: 0,
+            number: 0,
             dims: None,
             rbsp: Vec::new(), hrd: HrdNotes::default(),
             lost_all: 0,
@@ -203,7 +210,8 @@ impl Decoder {
             entry: None,
             shown_sps: 0,
             recovery: None,
-            mend: None,
+            points: VecDeque::new(),
+            whole: None,
             led: false,
             lead_in: 0,
         }
@@ -236,7 +244,8 @@ impl Decoder {
         self.prev_ref_frame_num = 0;
         self.dims = None;
         (self.holds, self.counted, self.fresh, self.entry) = (Holds::NoPicture, false, true, None);
-        (self.recovery, self.mend) = (None, None);
+        self.recovery = None;
+        self.no_points();
         self.led = false;
         let k = self.key;
         self.lost_all += u64::from(k.missing);
@@ -285,7 +294,13 @@ impl Decoder {
     fn forget(&mut self) {
         self.dpb.flush(&mut self.out);
         self.dpb.forget();
-        (self.entry, self.mend) = (None, None);
+        self.entry = None;
+        self.no_points();
+    }
+
+    /// No refresh is under way or over.
+    fn no_points(&mut self) {
+        (self.points, self.whole) = (VecDeque::new(), None);
     }
 
     /// The size a picture is shown at, by the SPS of the latest one begun, else the first there is: known before any picture is.
@@ -433,7 +448,7 @@ impl Decoder {
     /// Bytes of pictures, macroblock records, output frames and the unit read last held now.
     pub fn held_bytes(&self) -> u64 {
         let cur = self.cur.as_ref().map_or(0, |c| (c.pic.mb_w * c.pic.mb_h * (Picture::MB + PicState::MB)) as u64);
-        self.dpb.bytes() + self.out.bytes() + cur + self.out.beside
+        self.dpb.bytes() + self.out.bytes() + cur + self.out.beside + (self.points.capacity() * core::mem::size_of::<Point>()) as u64
     }
 
     /// Whether [`Self::next_frame`] has one.
@@ -626,19 +641,15 @@ impl Decoder {
         self.out.meter.output(dims.0 as u64 * dims.1 as u64 * 256)?;
         let max_frame_num = 1u32 << sps.log2_max_frame_num;
         let point = recovery.filter(|&n| !sh.idr && (1..max_frame_num).contains(&n));
-        let entry = point.is_some() && self.fresh && self.mend.is_none();
-        // nothing was ever decoded: a point begins the film all the same, though pictures before it were lost for want of a first one
-        let bare = !sh.idr && self.next_id == 0 && self.prev_ref_frame_num == 0 && self.dpb.pics.iter().all(|p| !p.is_ref());
-        if bare && point.is_none() && sh.slice_type != SliceType::I {
-            return Err(Error::Invalid("stream starts with a predicted picture"));
-        }
+        let entry = point.is_some() && self.fresh && self.points.is_empty() && self.whole.is_none();
+        let number = self.number + if sh.idr { 0 } else { ((sh.frame_num + max_frame_num - self.prev_ref_frame_num % max_frame_num) % max_frame_num) as u64 };
         self.dpb.size = sps.dpb_frames();
         self.dpb.max_reorder = sps.max_num_reorder.map(|v| v as usize);
         let (mb_w, mb_h) = (dims.0 as usize, dims.1 as usize);
         if sh.idr {
-            self.mend = None;
+            self.no_points();
             self.prev_ref_frame_num = 0;
-        } else if entry || (bare && point.is_some()) {
+        } else if entry {
             // what came before is not there: one blank frame stands for all of it, and any block that is not made anew takes that
             self.prev_ref_frame_num = (sh.frame_num + max_frame_num - 2) % max_frame_num;
             self.fill_frame_num_gap(&sps, sh, mb_w, mb_h)?;
@@ -647,12 +658,13 @@ impl Decoder {
                 self.forget();
             }
             self.fill_frame_num_gap(&sps, sh, mb_w, mb_h)?;
-            if point.is_some() {
-                self.mend = None; // this one mends the gap, and an earlier one does not
-            }
         }
-        if let (Some(count), None) = (point, &self.mend) {
-            self.mend = Some(Mend { start: sh.frame_num, count, from: None, since: self.next_id, entry });
+        if let Some(count) = point {
+            let mut p = Point { names: number + count as u64, since: self.next_id, entry };
+            while let Some(old) = self.points.pop_back_if(|old| old.names >= p.names) {
+                p.entry |= old.entry;
+            }
+            self.points.push_back(p); // bounded: fewer than MaxFrameNum (7.4.3: 65536) of 24 bytes, for `names` is no further on, and [`Self::held_bytes`] has them
         }
         let poc = self.poc.compute(&sps, sh)?;
         let mut pic = self.picture(mb_w, mb_h)?;
@@ -667,8 +679,9 @@ impl Decoder {
         pic.crop = sps.crop_rect();
         pic.full_range = sps.full_range;
         let scale = LevelScale::new(&pps.scaling(&sps));
-        let over = self.mend.as_ref().filter(|m| m.from.is_none_or(|p| pic.poc >= p)).map(|m| Over { took: core::cell::Cell::new(false), settled: m.from.is_some() || m.names(sh, max_frame_num), since: m.since });
-        self.cur = Some(CurPic { pic, st, sh: sh.clone(), sps, pps, poc, slices: Vec::new(), scale, torn: None, over }); // bounded: one slice header: 67 operations a list
+        let settled = self.whole.as_ref().is_some_and(|w| pic.poc >= w.from);
+        let over = (settled || self.whole.is_none() && !self.points.is_empty()).then(Over::default);
+        self.cur = Some(CurPic { pic, st, sh: sh.clone(), sps, pps, poc, slices: Vec::new(), scale, torn: None, over, settled, number }); // bounded: one slice header: 67 operations a list
         Ok(())
     }
 
@@ -718,7 +731,7 @@ impl Decoder {
             };
             let mut p = Picture::inferred(blank, self.next_id);
             self.next_id = self.next_id.wrapping_add(1);
-            p.missing = !sps.gaps_allowed || (self.fresh && self.mend.is_none()); // not one of a gap inside the refresh the film was entered at
+            p.missing = !sps.gaps_allowed || (self.fresh && self.points.is_empty()); // not one of a gap inside the refresh the film was entered at
             p.frame_num = n;
             p.poc = poc;
             p.top_poc = poc;
@@ -748,21 +761,14 @@ impl Decoder {
                 }
             }
         }
-        let max = 1u32 << cur.sps.log2_max_frame_num;
-        let mut silent = false;
-        if let (Some(m @ Mend { from: None, .. }), None) = (&mut self.mend, &cur.torn) {
-            if m.names(&cur.sh, max) {
-                m.from = Some(cur.pic.poc);
-                if m.entry {
-                    self.fresh = true; // the film begins at this one
-                }
-            } else if cur.over.as_ref().is_some_and(|o| o.took.get()) {
-                cur.torn = Some(ABSENT);
-                silent = m.entry;
+        let silent = if cur.torn.is_none() {
+            self.mend(&mut cur)
+        } else {
+            if cur.sh.nal_ref_idc != 0 {
+                self.no_points(); // it holds none of what was to be made anew
             }
-        } else if cur.torn.is_some() && cur.sh.nal_ref_idc != 0 {
-            self.mend = None;
-        }
+            false
+        };
         cur.pic.lost = cur.torn.is_some();
         if silent || passed_over(&cur, self.entry) {
             self.lead_in += u64::from(silent || self.led);
@@ -773,7 +779,7 @@ impl Decoder {
             self.counted = false;
             if core::mem::take(&mut self.fresh) || cur.sh.idr {
                 self.entry = (!cur.sh.idr).then_some(cur.pic.poc);
-                self.led = self.mend.as_ref().is_some_and(|m| m.entry);
+                self.led = self.whole.as_ref().is_some_and(|w| w.entry);
             }
         }
         drop(cur.st);
@@ -790,14 +796,14 @@ impl Decoder {
             // 7.4.3: it had frame_num 0, for all that comes; and all that comes is shown behind it
             cur.pic.frame_num = 0;
             self.entry = None;
-            if let Some(m) = &mut self.mend {
-                let gone = cur.sh.frame_num.wrapping_sub(m.start) % max;
-                *m = Mend { start: (max - gone) % max, from: m.from.map(|_| i32::MIN), ..*m };
+            if let Some(w) = &mut self.whole {
+                w.from = i32::MIN;
             }
         }
         self.poc.finish(&cur.sps, &cur.sh, &cur.poc, mmco5, top_after);
         if cur.sh.nal_ref_idc != 0 {
             self.prev_ref_frame_num = if mmco5 { 0 } else { cur.sh.frame_num };
+            self.number = cur.number;
         }
         if cur.sh.idr || mmco5 {
             if cur.sh.idr && cur.sh.no_output_of_prior_pics {
@@ -811,6 +817,33 @@ impl Decoder {
         }
         cur.pic.output_needed = !cur.pic.lost;
         self.dpb.store(cur.pic, &mut self.out);
+    }
+
+    /// What the refreshes say of the picture `cur`, whose own blocks are all there: whether one that took what is lost is right all the same. If not it is
+    /// torn, and the answer is whether that is lost to nobody.
+    fn mend(&mut self, cur: &mut CurPic) -> bool {
+        let named = cur.sh.nal_ref_idc != 0;
+        let reached = |p: &mut Point| named && p.names <= cur.number;
+        let (took, gap) = cur.over.as_ref().map_or((false, None), |o| (o.took.get(), o.gap.get()));
+        let mut right = !took;
+        if took {
+            // what was never there is lost in a refresh that began before it, and behind any that is over
+            if let Some(id) = gap {
+                while self.points.pop_front_if(|p| p.since < id).is_some() {}
+                self.whole = None;
+                while self.points.pop_front_if(reached).is_some() {}
+            }
+            right = gap.is_none() && (cur.settled || self.points.front_mut().is_some_and(reached));
+        }
+        if !right {
+            cur.torn = Some(ABSENT);
+            return self.points.front().is_some_and(|p| p.entry);
+        }
+        while let Some(p) = self.points.pop_front_if(reached) {
+            self.fresh |= p.entry; // the film begins at this one
+            self.whole.get_or_insert(Whole { from: cur.pic.poc, entry: p.entry });
+        }
+        false
     }
 
     /// slice_data() (7.3.4) of one slice.

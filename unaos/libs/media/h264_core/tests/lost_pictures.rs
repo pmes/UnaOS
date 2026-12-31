@@ -196,6 +196,78 @@ fn refresh(points: bool) -> Vec<(i64, Vec<u8>)> {
     (0..40).map(|k| (k, one(k as u32))).collect()
 }
 
+/// Every picture makes a quarter anew over the one before, and a point stands at every eighth that names the `count`th behind it: refreshes that overlap
+/// from 8 on. `dropped`: the picture right before such a point is not in the file, and none refers to it (gaps are allowed).
+fn overlapping(total: u32, count: u32, dropped: &dyn Fn(u32) -> bool) -> Vec<(i64, Vec<u8>)> {
+    let one = |k: u32| {
+        let back = (k > 1 && dropped(k - 1)).then_some(2);
+        let part = slice_with(p(0x61, 5, k % 16, 2 * k % 256), Mbs::One(50, k % 4), back, &[]);
+        if k == 0 { idr(0, 50, 4) } else if k % 8 == 0 { [recovery(count), part].concat() } else { part }
+    };
+    (0..total).filter(|&k| !dropped(k)).map(|k| (k as i64, one(k))).collect()
+}
+
+/// A refresh goes on though the next begins before its end, and a gap no picture misses stands before that one: at a seek, at the film's beginning and
+/// behind a loss.
+#[test]
+fn a_refresh_goes_on_over_the_beginning_of_the_next() {
+    for count in [3, 7, 12, 15] {
+        for all in [true, false] {
+            let dropped = |k: u32| k > 0 && k % 8 == 7 && (all || k == 23);
+            let f = overlapping(400, count, &dropped);
+            let at = f.iter().position(|x| x.0 == 16).unwrap();
+            // the pictures at 23 and 31 are not in the file; the refresh is `count` numbers long, and each of these has one
+            let right = |from: i64| f.iter().map(|x| (x.0, 50)).filter(|x| x.0 >= from).collect::<Vec<_>>();
+            for sought in [false, true] {
+                let mut d = decoder_of(&sets_with(true));
+                if sought {
+                    let _ = play(&mut d, &f[..12]);
+                    d.reset();
+                }
+                let shown = play(&mut d, &f[at..]).0;
+                let named = 16 + count as i64 + i64::from(all && count == 15 && dropped(31));
+                assert_eq!(shown, right(named), "count {count}, all {all}, sought {sought}");
+                let before = f[at..].iter().filter(|x| x.0 < named).count() as u64;
+                assert_eq!((d.lost_pictures(), d.lead_in_pictures()), (0, before), "count {count}, all {all}, sought {sought}");
+            }
+            // a loss behind the point at 8 is mended by the one at 16
+            let mut g = f.clone();
+            let i = f.iter().position(|x| x.0 == 13).unwrap();
+            g[i].1 = raw(0x61, &[0x80]);
+            let mut d = decoder_of(&sets_with(true));
+            let shown = play(&mut d, &g).0;
+            let named = 16 + count as i64 + i64::from(all && count == 15);
+            assert_eq!(shown, right(0).into_iter().filter(|x| !(13..named).contains(&x.0)).collect::<Vec<_>>(), "count {count}, all {all}, a loss");
+        }
+    }
+}
+
+/// A picture that is truly missing right before a point ends the refreshes that began before it, and not the point's own.
+#[test]
+fn a_loss_before_an_overlapping_point_costs_that_ones_refresh() {
+    for (count, gone, back) in [(3, 15, 19), (7, 15, 23), (12, 15, 28), (12, 23, 36)] {
+        let mut f = overlapping(200, count, &|_| false);
+        f.remove(gone);
+        let mut d = decoder_of(&sets_with(true));
+        let want: Vec<_> = (0..200).filter(|k| !(gone as i64..back).contains(k)).map(|k| (k, 50)).collect();
+        assert_eq!((play(&mut d, &f).0, d.lost_pictures()), (want, back as u64 - gone as u64 - 1), "count {count}, {gone} gone");
+    }
+}
+
+/// D.2.8: a recovery_frame_cnt of 0 says that the picture is right by itself. Made of intra blocks, though its slices are P ones, it begins a film.
+#[test]
+fn a_film_may_begin_at_a_p_picture_of_intra_blocks() {
+    for first in [0u32, 9] {
+        for point in [true, false] {
+            let own = slice(p(0x61, 5, first, 0), Mbs::Own(50, 4));
+            let mut f = vec![(0, if point { [recovery(0), own].concat() } else { own })];
+            f.extend((1..40).map(|k| (k as i64, slice(p(0x61, 5, (first + k) % 16, 2 * k), Mbs::Copy(4)))));
+            let mut d = decoder();
+            assert_eq!((play(&mut d, &f).0, d.lost_pictures()), ((0..40).map(|k| (k, 50)).collect(), 0), "frame_num {first}, a point {point}");
+        }
+    }
+}
+
 /// The recovery point names a reference picture. One before it that is none has the same frame_num, and is not whole yet.
 #[test]
 fn the_picture_a_recovery_point_names_is_a_reference() {

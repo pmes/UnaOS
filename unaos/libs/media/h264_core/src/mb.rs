@@ -198,16 +198,21 @@ impl Default for Mb {
     }
 }
 
-/// A picture decoded over what is lost, because a refresh is under way or over (SR11080).
+/// What a picture took of what is lost: it is decoded over it, because a refresh is under way or over (SR11080).
+#[derive(Default)]
 pub struct Over {
-    /// A block took some of what is lost.
+    /// A block took some of it.
     pub took: core::cell::Cell<bool>,
-    /// It is the picture the recovery point names, or one behind it: the stream says that it is right. A block that takes what was never there, a frame
-    /// of a gap or a picture that is not held, then loses it like any other. One of a gap the stream allows does so in the refresh too: that had
-    /// nothing in its place that could be missed, so no whole stream takes it. But one of a gap before the recovery point, with an id below `since`, is
-    /// like any other loss there.
-    pub settled: bool,
-    pub since: i32,
+    /// And some of that was never there: the latest id of a frame of a gap, or `i32::MIN` for a picture that is not held. One of a gap the stream allows
+    /// had nothing in its place that could be missed, so no whole stream takes it.
+    pub gap: core::cell::Cell<Option<i32>>,
+}
+
+impl Over {
+    pub fn take(&self, gap: Option<i32>) {
+        self.took.set(true);
+        self.gap.set(self.gap.get().max(gap));
+    }
 }
 
 /// Everything decoding the macroblocks of one slice reads and writes.
