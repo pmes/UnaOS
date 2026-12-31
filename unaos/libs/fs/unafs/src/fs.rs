@@ -7269,7 +7269,9 @@ impl<D: BlockDevice> UnaFS<D> {
         self.txn_guard(|fs| fs.set_times_staged(inode_id, at(ctime), at(mtime), at(atime)))
     }
 
-    /// [`set_times`](Self::set_times) with nanoseconds. A file whose inode has no room for them keeps the seconds given.
+    /// [`set_times`](Self::set_times) with nanoseconds. A file whose inode has no room for them keeps the seconds given, which
+    /// is said. "Now" is [`stamp`](Self::stamp), asked in the same hold and handed on unchanged: a time equal to
+    /// [`last_stamp`](Self::last_stamp) is the volume's own, and without room it is the next whole second, as for every change.
     pub fn set_stamps(&mut self, inode_id: u64, ctime: Stamp, mtime: Stamp, atime: Stamp) -> Result<(), FileSystemError> {
         self.txn_guard(|fs| fs.set_times_staged(inode_id, ctime, mtime, atime))
     }
@@ -7279,12 +7281,19 @@ impl<D: BlockDevice> UnaFS<D> {
             return Err(InodeError::BadMeta("nanoseconds past the second").into());
         }
         let mut inode = self.read_inode(inode_id)?;
-        (inode.ctime, inode.mtime, inode.atime) = (ctime.secs, mtime.secs, atime.secs);
-        if inode.ns_fits(inode.meta_bytes().len(), self.superblock.spill_capable())? {
-            (inode.ctime_ns, inode.mtime_ns, inode.atime_ns) = (ctime.ns, mtime.ns, atime.ns);
-        } else {
-            (inode.ctime_ns, inode.mtime_ns, inode.atime_ns) = (0, 0, 0);
+        let mut t = [ctime, mtime, atime];
+        if self.superblock.indexed() && !inode.ns_fits(inode.meta_bytes().len(), self.superblock.spill_capable())? {
+            // FINETIMES2 (SR10903): "now" is the time the volume gave last: `write_inode` rounds it up. One a program chose is cut.
+            let mut cut = false;
+            for t in t.iter_mut().filter(|t| **t != self.last && t.ns != 0) {
+                (t.ns, cut) = (0, true);
+            }
+            if cut {
+                self.note_no_room(&inode);
+            }
         }
+        (inode.ctime, inode.mtime, inode.atime) = (t[0].secs, t[1].secs, t[2].secs);
+        (inode.ctime_ns, inode.mtime_ns, inode.atime_ns) = (t[0].ns, t[1].ns, t[2].ns);
         self.write_inode(&inode)?;
         self.maybe_commit()
     }

@@ -316,7 +316,10 @@ the outputs, and is not built. The window is under 2 s by rule 4 and the whole s
 it new times (ctime, mtime, atime), as Linux does. It keeps no version: no byte was replaced.
 
 Times a program sets (`set_times`, `set_stamps`; `utimensat`, `futimens`) are stored exactly as given, never raised, earlier or later than
-the clock; only where there is no room is the part below the second cut. They do not move the last time.
+the clock; only where there is no room is the part below the second cut. That is the one place where a stored time is lower than the one
+asked for, and the log names the file. They do not move the last time.
+"Now" (`touch`, `UTIME_NOW`) is not such a time (SR10903): the volume gives it, by the rules above, and rule 4 rounds it up. `set_stamps`
+knows it because it is the last time given, to the nanosecond.
 A v3 to v5 volume keeps no times (§R7): every one reads 0, so there is no order to keep and none is claimed. A FAT volume keeps them to 2 s:
 a file changed within two seconds of a build is not built again.
 
