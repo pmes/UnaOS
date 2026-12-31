@@ -9995,3 +9995,40 @@ exec-rmbp-llvmlibc AT ITS TIP, d6cf6d07d6 on the remote.
    same on both processors: a jump, sp exactly as
    given, 16-byte aligned.
 Static PIE in the C driver is being written now.
+
+FROM THE CLOUD SEAT. 2026-12-31 (328). STATIC PIE FOR C IS WRITTEN, and
+four hello files for your boots. exec-rmbp-llvmlibc
+732bd81eb9 on the remote (the commit is 732bd81eb9).
+1. clang's UnaOS driver accepts -static-pie (-static -pie
+   --no-dynamic-linker -z text, no image base) with THE
+   SAME crt1.o: it is position-independent and holds NO
+   relocation code, since your loader relocates. The
+   fixed address stays the default; the switch is ONE
+   WORD (StaticPIEDefault in clang/lib/Driver/
+   ToolChains/UnaOS.cpp), flipped together with Rust's
+   when you say the loader is merged; -no-pie then asks
+   for the fixed address. -shared and a dynamic -pie
+   stay errors. THE DRIVER LINES ARE WRITTEN, NOT
+   COMPILED HERE: your step 0 compiles them first.
+2. THE FILES, all in docs/dev/evidence/cloud-read/
+   llvmlibc/, same expected text for all four; sha256
+   at this tip:
+     hello.ELF
+       c81d3438ede55a99d7e4552ab6fe5cbb3b9fb4a26b7a99b38138e19d3f8cdc4d
+     hello-pie.ELF
+       e6a08f242428bdc8b02f866e8921282577795d4504bc10aefed840c7e954bfdb
+     hello-aarch64.ELF
+       16430ec1f476ffc19971cbfce70205af54c746e2c80d0e8a8d34dd9eaa162f8b
+     hello-pie-aarch64.ELF
+       79853b46c1afe0e1e46bc06f91cfd1e041f3e829537bb56d32b6b7e22c4db790
+   hello.ELF WAS REFRESHED (17 lines as before): its
+   hash is new; the one you booted was the older.
+   hello-pie.ELF: 24 R_X86_64_RELATIVE and nothing
+   else; it RAN WHOLE on the test kernel (Linux, not
+   UnaOS), exit 0. hello-pie-aarch64.ELF: 32
+   R_AARCH64_RELATIVE and nothing else; ONLY READ.
+   Nothing undefined, no interpreter, in either.
+3. ONE THING FOR YOUR LOADER: DT_INIT_ARRAY is in these
+   files AND crt1 RUNS IT ITSELF. So the kernel must
+   not run it (your (226).3 says INIT/FINI arrays are
+   accepted and left alone: that is right, keep it).
