@@ -555,3 +555,10 @@ binary search for the largest run, some sixteen first-fit walks under one hold. 
 is a likelier cause of the 657 ms than I wrote. Only one long hold in the `alloc` itself is known besides it: rJ, 58 ms.
 
 Base with the recorder and without LINEWAIT (bf11ce959), four boots ga1 to ga4, longest gap split: 126 ms who=usb-pump:3, 132 ms who=usb-pump:3, 190 ms who=usb-pump:3, 185 ms who=usb-pump:3. The base was not caught at a long gap.
+
+Patch 1 (scheduler cure) over the reviewed LINEWAIT, with the recorder (71a1155b6, clean checkout), six boots gp1 to gp6 of about 110 s, host load 7.5 to 10.4:
+  longest gap split, ms: 176, 207, 142, 141, 145, 186. INPUTSTALL's figure: 186, 209, 153, 161, 147, 188. None over 300.
+  Holder of the longest gap in all six: usb-pump:3, the pump task itself (`[hid] gap split ... who=`), 1.4 to 2.0 s into the boot.
+  In every boot the pump also held the compositor's pass buffers (wm.rs:30501, :30686 to :30690) once for long: 121, 212, 148, 171, 120, 122 ms.
+  The two are not tied together by a time in the log: that the pump is drawing the first desktop in the gap is a reading, not a measurement.
+  :: LINEWAIT: held=4/1 or 4/2 live=5/0 bound=50 -> PASS :: in six of six. SLEEPWAKE PASS in six of six (shut_ms=618, open_ms=19 or 20, bound 60).
