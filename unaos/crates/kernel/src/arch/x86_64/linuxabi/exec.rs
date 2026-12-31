@@ -22,10 +22,7 @@
 
 use super::{elf, AddrSpace, PAGE};
 use super::vm::Vma;
-use alloc::collections::BTreeMap;
 use alloc::string::String;
-use alloc::sync::Arc;
-use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU64, Ordering};
 
 /// The head read at exec: enough for the ELF header and a program-header table that starts in the first page.
@@ -134,85 +131,75 @@ enum Kind {
     Eager,
 }
 
-/// Map `img` into `asp` (empty, or just `reset`): lazy VMAs + the eager boundary pages (module note).
-pub fn load(asp: &mut AddrSpace, img: &Image) -> Result<(), &'static str> {
-    let segs = &img.plan.segs;
-    // Every image page -> (writable, executable, segments touching it).
-    let mut pages: BTreeMap<u64, (bool, bool, Vec<usize>)> = BTreeMap::new();
-    for (i, s) in segs.iter().enumerate() {
-        let (w, x) = (s.flags & 2 != 0, s.flags & 1 != 0);
-        let mut a = s.vaddr & !(PAGE - 1);
-        let end = (s.vaddr + s.memsz + PAGE - 1) & !(PAGE - 1);
-        while a < end {
-            let e = pages.entry(a).or_insert((false, false, Vec::new()));
-            e.0 |= w;
-            e.1 |= x;
-            e.2.push(i);
-            a += PAGE;
-        }
-    }
-    let (Some(&lo), Some(&last)) = (pages.keys().next(), pages.keys().next_back()) else { return Err("no PT_LOAD segments") };
-    if !img.plan.pie && !elf::low_window_ok(lo, last + PAGE - lo) {
-        return Err("load range is not free RAM on this machine (would overlay the kernel or its heap)"); // WINDOW2: a static-PIE sits at elf::PIE_BASE in PML4[2], not RAM
-    }
-    let classify = |va: u64, segs_here: &[usize]| -> Kind {
-        if segs_here.len() != 1 {
-            return Kind::Eager;
-        }
-        let i = segs_here[0];
-        let s = &segs[i];
+/// The image's pages `[from, to)`, all alike: the same segments touch each of them in the same way.
+#[derive(Clone, Copy)]
+struct Piece {
+    from: u64,
+    to: u64,
+    kind: Kind,
+    w: bool,
+    x: bool,
+}
+
+/// The pieces of an image in address order, reckoned from the ends of its segments (at most 16) and nothing kept: it was a
+/// map with an entry for every page, some 25 MB of kernel heap for the largest image, on nobody's books (SR10958).
+fn pieces(segs: &[elf::Seg]) -> impl Iterator<Item = Piece> + '_ {
+    let down = |a: u64| a & !(PAGE - 1);
+    let up = move |a: u64| down(a + PAGE - 1);
+    let ends = move |s: &elf::Seg| (down(s.vaddr), up(s.vaddr + s.memsz));
+    let first = segs.iter().map(|s| ends(s).0).min();
+    let next = move |a: u64| segs.iter().flat_map(|s| [down(s.vaddr), up(s.vaddr), down(s.vaddr + s.filesz), up(s.vaddr + s.filesz), up(s.vaddr + s.memsz)]).filter(|e| *e > a).min();
+    core::iter::successors(first.and_then(|a| Some((a, next(a)?))), move |(_, a)| Some((*a, next(*a)?))).filter_map(move |(from, to)| {
+        let mut here = segs.iter().enumerate().filter(|(_, s)| (ends(s).0..ends(s).1).contains(&from));
+        let (i, s) = here.next()?;
         let file_end = s.vaddr + s.filesz;
-        if va >= s.vaddr && va + PAGE <= file_end {
+        let (mut w, mut x) = (s.flags & 2 != 0, s.flags & 1 != 0);
+        let mut kind = if from >= s.vaddr && from + PAGE <= file_end {
             Kind::File(i)
-        } else if va >= file_end {
+        } else if from >= file_end {
             Kind::Anon(i)
         } else {
             Kind::Eager
+        };
+        for (_, s) in here {
+            (w, x, kind) = (w | (s.flags & 2 != 0), x | (s.flags & 1 != 0), Kind::Eager);
         }
-    };
+        Some(Piece { from, to, kind, w, x })
+    })
+}
+
+/// Map `img` into `asp` (empty, or just `reset`): lazy VMAs + the eager boundary pages (module note).
+pub fn load(asp: &mut AddrSpace, img: &Image) -> Result<(), &'static str> {
+    let segs = &img.plan.segs;
+    let (Some(lo), Some(end)) = (pieces(segs).next().map(|p| p.from), pieces(segs).last().map(|p| p.to)) else { return Err("no PT_LOAD segments") };
+    if !img.plan.pie && !elf::low_window_ok(lo, end - lo) {
+        return Err("load range is not free RAM on this machine (would overlay the kernel or its heap)"); // WINDOW2: a static-PIE sits at elf::PIE_BASE in PML4[2], not RAM
+    }
     let file = img.pin.clone(); // PATHAUTH3 R2.5: the image's file VMAs hold the bound object
     let (mut lazy, mut eager, mut vmas) = (0u64, 0u64, 0u64);
-    let mut run: Option<(Kind, u64, u64)> = None; // (kind, start, end)
-    let flush_run = |asp: &mut AddrSpace, run: &mut Option<(Kind, u64, u64)>, vmas: &mut u64| {
-        if let Some((k, start, end)) = run.take() {
-            let v = match k {
-                Kind::File(i) => {
-                    let s = &segs[i];
-                    Vma { start, end, r: true, w: s.flags & 2 != 0, x: s.flags & 1 != 0, shared: false, file: Some(file.clone()), foff: s.off + (start - s.vaddr) }
-                }
-                Kind::Anon(i) => {
-                    let s = &segs[i];
-                    Vma { start, end, r: true, w: s.flags & 2 != 0, x: s.flags & 1 != 0, shared: false, file: None, foff: 0 }
-                }
-                Kind::Eager => return,
-            };
-            asp.vm.insert(v);
-            *vmas += 1;
-        }
-    };
-    for (&va, (w, x, here)) in &pages {
-        if *w && *x {
+    for Piece { from, to, kind, w, x } in pieces(segs) {
+        if w && x {
             return Err("segments share a page with conflicting W/X");
         }
-        let k = classify(va, here);
-        if k != Kind::Eager && asp.is_mapped(va) {
-            return Err("image page already mapped USER (not free for this process)");
-        }
-        match run {
-            Some((rk, _, ref mut end)) if rk == k && *end == va && k != Kind::Eager => *end = va + PAGE,
-            _ => {
-                flush_run(asp, &mut run, &mut vmas);
-                if k != Kind::Eager {
-                    run = Some((k, va, va + PAGE));
-                }
+        if let Kind::File(i) | Kind::Anon(i) = kind {
+            if (from..to).step_by(PAGE as usize).any(|va| asp.is_mapped(va)) {
+                return Err("image page already mapped USER (not free for this process)");
             }
+            if !asp.vm.grow() {
+                return Err("no memory for the image's ranges");
+            }
+            let s = &segs[i];
+            let (file, foff) = if matches!(kind, Kind::File(_)) { (Some(file.clone()), s.off + (from - s.vaddr)) } else { (None, 0) };
+            asp.vm.insert(Vma { start: from, end: to, r: true, w, x, shared: false, file, foff });
+            vmas += 1;
+            lazy += (to - from) / PAGE;
+            continue;
         }
-        if k == Kind::Eager {
-            if !asp.map_new(va, *w, *x) {
+        for va in (from..to).step_by(PAGE as usize) {
+            if !asp.map_new(va, w, x) {
                 return Err("out of pages mapping the image");
             }
-            for &i in here {
-                let s = &segs[i];
+            for s in segs {
                 let (a, b) = (va.max(s.vaddr), (va + PAGE).min(s.vaddr + s.filesz));
                 if a >= b {
                     continue;
@@ -227,11 +214,8 @@ pub fn load(asp: &mut AddrSpace, img: &Image) -> Result<(), &'static str> {
                 LAST_READ_BYTES.fetch_add(b - a, Ordering::Relaxed);
             }
             eager += 1;
-        } else {
-            lazy += 1;
         }
     }
-    flush_run(asp, &mut run, &mut vmas);
     LAZY_EXECS.fetch_add(1, Ordering::Relaxed);
     LAST_FILE_BYTES.store(img.size, Ordering::Relaxed);
     LAST_LAZY_PAGES.store(lazy, Ordering::Relaxed);

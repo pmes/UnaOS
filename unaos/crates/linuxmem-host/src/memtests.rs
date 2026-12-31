@@ -583,6 +583,64 @@ tests! {
         assert!(parktab::size() == n + BLOCK);
     }
 
+    /// The image of a program is laid out as the page-by-page map did it, and the largest one keeps nothing of the kernel heap (SR10958).
+    f19_an_image_needs_no_list_of_its_pages {
+        use l::{elf::{Plan, Seg, PIE_BASE}, exec};
+        boot(1024);
+        let img = |segs: Vec<Seg>| exec::Image {
+            full: "/x".into(), pin: Arc::new(fs::openobj::Pin { key: fs::openobj::ObjKey::Native(9), path: "/x".into() }),
+            plan: Plan { entry: 0, segs, phdr_va: 0, phnum: 0, phent: 56, pie: true }, size: 4 << 30, read: 64,
+        };
+        let seg = |off, at, filesz, memsz, flags| Seg { off, vaddr: PIE_BASE + at, filesz, memsz, flags };
+        // 1 GiB in one segment: the kernel heap gives no piece of more than 4 KB meanwhile.
+        let mut a = AddrSpace::new().unwrap();
+        MOST.store(4096, Relaxed);
+        let before = heap_out();
+        let i = img(vec![seg(0, 0, 0x1234, 1 << 30, 6)]);
+        assert_eq!(exec::load(&mut a, &i), Ok(()));
+        MOST.store(usize::MAX, Relaxed);
+        assert!(heap_out() - before < 4096, "{} bytes", heap_out() - before);
+        a.free_frames();
+        // Images by chance, against the rule stated page by page.
+        let mut s = 99u64;
+        let mut rnd = move |n: u64| { s ^= s << 13; s ^= s >> 7; s ^= s << 17; s % n };
+        for round in 0..400 {
+            let mut at = 0;
+            let segs: Vec<Seg> = (0..1 + rnd(5)).map(|k| {
+                let start = at + rnd(3) * 4096 + [0, rnd(4096)][rnd(2) as usize];
+                let filesz = [0, rnd(30_000), 4096 * rnd(6)][rnd(3) as usize];
+                let memsz = filesz + [0, rnd(30_000)][rnd(2) as usize];
+                at = start + memsz;
+                seg(k * 100_000 + start % 4096, start, filesz, memsz, 4 | 2 * (rnd(2) as u32))
+            }).collect();
+            let mut a = AddrSpace::new().unwrap();
+            let i = img(segs.clone());
+            let r = exec::load(&mut a, &i);
+            if segs.iter().all(|s| s.memsz == 0 && s.vaddr % 4096 == 0) { assert!(r.is_err()); a.free_frames(); continue }
+            assert_eq!(r, Ok(()), "round {round}");
+            for va in (PIE_BASE..PIE_BASE + at + 8192).step_by(4096) {
+                let here: Vec<&Seg> = segs.iter().filter(|s| va >= s.vaddr & !4095 && va < (s.vaddr + s.memsz + 4095) & !4095).collect();
+                let v = a.vm.find(va);
+                if here.is_empty() { assert!(v.is_none() && !a.is_mapped(va)); continue }
+                let w = here.iter().any(|s| s.flags & 2 != 0);
+                assert_eq!(v.map_or_else(|| a.pte(va).unwrap() & 2 != 0, |v| v.w), w);
+                let mut got = [0u8; 4096];
+                if v.is_some_and(|v| v.file.is_some()) {
+                    let v = v.unwrap();
+                    got = std::array::from_fn(|k| ((v.foff + va - v.start + k as u64) % 251) as u8);
+                } else {
+                    assert!(a.copy_in(va, &mut got));
+                }
+                for (k, g) in got.iter().enumerate() {
+                    let b = va + k as u64;
+                    let from = segs.iter().rfind(|s| b >= s.vaddr && b < s.vaddr + s.filesz);
+                    assert_eq!(*g, from.map_or(0, |s| ((s.off + b - s.vaddr) % 251) as u8), "round {round}, byte {:#x}", b - PIE_BASE);
+                }
+            }
+            a.free_frames();
+        }
+    }
+
     /// What the reader tried and could not break: every page is charged once and given back, over random calls.
     books_every_page_is_counted_once {
         boot(1024);
