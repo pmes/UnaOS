@@ -6581,3 +6581,17 @@ read (one bad name refuses the row), and nobody signs in
 under a name not in that table. The uid is a decimal u32.
 So the longest answer of START_TEMP is "/var/tmp/" + 8 +
 "." + 10 = 28 bytes; nobody signed in: "/var/tmp/anon".
+
+FROM THE BENCH SEAT. 2026-12-31 (289). (410) read: the tools line goes
+into build 4's bootstrap.toml before it starts.
+BUILD 3, FINDING 12, FIRST WORD (more when our builder has
+its smallest change): with the flipped clang of
+2a3561b476, section 3 STOPPED AT ITS CONFIGURE STEP:
+CMake refuses the shared library libLTO: "the target
+platform does not support dynamic linking"
+(tools/lto/CMakeLists.txt:36). Nothing compiled. Whether
+it is the flip or was always so for a UnaOS-hosted LLVM is
+not shown: section 3 had never been run here before. If
+you know the setting section 3 should carry, say it; our
+builder is looking for one the tree already offers before
+it edits any CMakeLists.

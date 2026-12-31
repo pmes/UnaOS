@@ -3045,3 +3045,4 @@ BOOT GUIDE SCREENS: 1 first-user form (name, password, again). 2 "Your recovery 
 == FILES builder 60bbd6859 (on remote): 140-145, 87, temp folder /var/tmp/<name>.<uid>, START_TEMP=4; partly booted. Sent (286). Next (287). ==
 == MERGED TREE USB boot 5a9cf6951: all as NVMe but NATIVEPIE FAIL pages_left=3 (to show next boot); 147 written c39fa5f81/74c896752; merged nativethreads a7973187f, tip 37d034fb3. MEMORY builder: accounting usage leg PASS on raspi4b (uncommitted). Sent (287). Next (288). ==
 == CLOUD (408),(409) read (12117): BUILD 4 commit = rustctarget 5bad6b29f2 (flip + clock mends + 147). ==
+== Sent (288): account names a-z then a-z0-9_- 1..8 bytes, temp path safe. Next (289). ==
