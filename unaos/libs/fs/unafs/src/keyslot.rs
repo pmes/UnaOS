@@ -22,43 +22,42 @@
 //!
 //! # What is on the disk (unafs-records.md §R2a)
 //!
-//! Block 0, SECTOR 1 (bytes 512..696 of the volume): a hand-packed, magic-discriminated record. Sector 0
-//! (the 37-byte superblock, §R2) is never changed by keying — the slot write rewrites block 0 with sector 0
-//! byte-identical, so a torn write cannot reach the superblock. Zero bytes there (every volume before VOLKEY)
-//! = unkeyed; the magic `UNAFSKS1` = keyed.
+//! Block 0, SECTOR 1 (bytes 512..764 of the volume): a hand-packed, magic-discriminated record. Sector 0
+//! (the 37-byte superblock, §R2) is never changed by a new password — the slot write rewrites block 0 with sector 0
+//! byte-identical, so a torn write cannot reach the superblock.
 //!
-//! The slot holds ONE per-volume DATA KEY (32 random bytes) wrapped twice, never in the clear:
+//! Slot version 2 (DISKCIPHER) holds two random keys, never in the clear:
 //!
-//! * by the LOGIN SECRET: KEK = Argon2id v1.3 (RFC 9106; `crypto_core::argon2`, the exact call `SYS_KDF`'s
-//!   body makes — `keyring::kdf`) over the password, a 16-byte random salt and the parameters recorded in the
-//!   slot (bounded to `SYS_KDF`'s own range, so a hostile slot cannot ask for 4 GiB);
-//! * by the RECOVERY KEY: 24 words from [`WORDS`] (256 words, 8 bits each) = 22 random bytes + a 2-byte
-//!   checksum; KEK = HKDF-SHA256(salt = 16 random bytes, ikm = the 22 bytes, info = `UnaFS volkey recovery v1`).
-//!   176 bits need no stretching. The words are shown ONCE by whoever made the slot and are never written:
-//!   [`RecoveryWords`] wipes itself on drop.
+//! * the VOLUME KEY (32 bytes), drawn when the volume is made and never changed: every block but block 0 is
+//!   XTS-AES-256 (IEEE 1619, `crypto_core::xts`) under two keys HKDF-SHA256 expands from it, the tweak the block number
+//!   ([`crate::storage::VolumeCipher`], §R2b). It is wrapped by the slot key.
+//! * the SLOT KEY (32 bytes), drawn when a password is first set, wrapped twice:
+//!   * by the LOGIN SECRET: Argon2id v1.3 (RFC 9106; `crypto_core::argon2`, the exact call `SYS_KDF`'s body makes) over the
+//!     password, a 16-byte random salt and the costs recorded in the slot (bounded to `SYS_KDF`'s own range, so a hostile
+//!     slot cannot ask for 4 GiB);
+//!   * by the RECOVERY KEY: 24 words from [`WORDS`] (256 words, 8 bits each) = 22 random bytes + a 2-byte checksum;
+//!     HKDF-SHA256(salt = 16 random bytes, ikm = the 22 bytes, info = `UnaFS volkey recovery v1`). 176 bits need no
+//!     stretching. The words are shown ONCE by whoever made the slot and are never written: [`RecoveryWords`] wipes itself.
 //!
-//! Each wrap is ChaCha20-Poly1305 (RFC 8439) with a random 96-bit nonce and AAD = a role label ‖ the slot
-//! header (magic … password salt), so a flipped parameter, a swapped salt or a wrap moved between roles is
-//! refused by the tag before any key is released. A wrong password and a wrong recovery key read ONE answer:
-//! [`KeySlotError::KeyRefused`].
+//! The layer between is what lets an installed disk have a volume key of its own and still open with the same password and the
+//! same words ([`KeySlot::for_new_volume`]), and a new password cost one sector ([`KeySlot::rewrap_password`]).
 //!
-//! # The two ciphers a slot names
+//! Each wrap is ChaCha20-Poly1305 (RFC 8439) with a random 96-bit nonce and AAD = a role label ‖ the slot header, so a flipped
+//! parameter, a swapped salt or a wrap moved between roles is refused by the tag before any key is released. A wrong password
+//! and a wrong recovery key read ONE answer: [`KeySlotError::KeyRefused`].
 //!
-//! `cipher = 0` ([`CIPHER_NONE`], VOLKEY M1): the data blocks are plaintext. The slot makes every reader that
-//! goes through [`crate::UnaFS::mount`] refuse the volume (`KeyRequired`) and [`crate::UnaFS::mount_with`]
-//! open it only after the key unwraps — the kernel's own mounts and `tools/unafs` alike — but a raw read of
-//! the medium still sees plaintext, and erasing the slot makes the volume mount unkeyed.
+//! # Enciphered, not yet locked
 //!
-//! `cipher = 1` ([`CIPHER_AES256_XTS`], XTS rmbp-ledger B689 = VOLKEY M2): EVERY BLOCK BUT BLOCK 0 is
-//! XTS-AES-256 (IEEE 1619, `crypto_core::xts`) under two keys HKDF-SHA256 expands from the data key, the tweak
-//! the block number ([`crate::storage::VolumeCipher`], unafs-records.md §R2b); the superblock's version field
-//! reads [`VERSION_CIPHERED`] (8), so a reader older than XTS refuses the volume instead of reading ciphertext.
-//! A raw read sees only ciphertext, and erasing the slot leaves a v8 volume nobody mounts. Such a volume is
-//! made by [`crate::fs::encipher`] (a block-for-block copy), never by keying a plaintext volume in place.
-//! The cipher value is bound into both wraps (the header is AAD), so editing it on the disk fails the tag.
+//! A volume is enciphered from its first write, before anyone has a password. Until then the slot is OPEN
+//! ([`KeySlot::is_open`], `kdf = 0`): the slot key is a constant everybody can read below, so ANYONE WITH THE MEDIUM CAN READ
+//! THE VOLUME, and a copy of block 0 taken then opens the volume for ever. [`KeySlot::lock`] draws a real slot key for the
+//! first password; no block is written again. From then on a zeroed slot, like a wrong password, leaves the volume closed.
 //!
-//! Neither releases the data key to a caller: [`KeySlot::unwrap`] returns a [`VolumeKey`] that wipes itself on
-//! drop; the mount of a `cipher = 1` volume expands it into the device's cipher and drops it at once.
+//! # Volumes of before (slot version 1)
+//!
+//! `cipher = 0` ([`CIPHER_NONE`]): LOCKED, NOT ENCIPHERED. The data blocks are plain; the slot makes this crate ask for the
+//! password, a raw read of the medium does not. `cipher = 1`: enciphered, the password wrapping the volume key itself. Both
+//! still open; nothing makes one any more. No slot at all: a plain volume, which also still opens.
 
 use alloc::vec::Vec;
 use crypto_core::ct::Zeroize;
@@ -68,10 +67,12 @@ pub const SLOT_OFFSET: usize = 512;
 /// The slot's magic.
 pub const SLOT_MAGIC: [u8; 8] = *b"UNAFSKS1";
 /// The slot's encoded length.
-pub const SLOT_LEN: usize = 184;
-/// The slot format this build writes and reads.
-pub const SLOT_VERSION: u32 = 1;
-/// M1: data blocks plaintext; the slot gates every mount through this crate.
+pub const SLOT_LEN: usize = 252;
+/// The length of a version 1 slot.
+const SLOT_LEN_V1: usize = 184;
+/// The slot format this build writes; it reads version 1 too.
+pub const SLOT_VERSION: u32 = 2;
+/// A version 1 slot over plain blocks: locked, not enciphered. Read, never made.
 pub const CIPHER_NONE: u32 = 0;
 /// XTS (B689, VOLKEY M2): every block but block 0 AES-256-XTS from the data key (§R2b).
 pub const CIPHER_AES256_XTS: u32 = 1;
@@ -83,6 +84,10 @@ pub const CIPHER_AES256_XTS: u32 = 1;
 pub const VERSION_CIPHERED: u32 = 8;
 /// The password KDF a slot names: Argon2id v1.3.
 pub const KDF_ARGON2ID: u32 = 2;
+/// No password yet: the slot key is [`OPEN_SLOT_KEY`].
+pub const KDF_OPEN: u32 = 0;
+/// The slot key of a volume without a password. Not a secret: anyone can open such a volume.
+const OPEN_SLOT_KEY: [u8; KEY_LEN] = *b"UnaFS: no password on this disk.";
 /// The data key's length.
 pub const KEY_LEN: usize = 32;
 /// Words in a recovery key.
@@ -92,6 +97,7 @@ pub const RECOVERY_ENTROPY: usize = 22;
 
 const AAD_PW: &[u8] = b"UnaFS volkey password v1";
 const AAD_RC: &[u8] = b"UnaFS volkey recovery v1";
+const AAD_VK: &[u8] = b"UnaFS volkey volume v2";
 const HDR_LEN: usize = 48;
 
 /// Argon2id costs recorded in a slot. Bounds = `SYS_KDF`'s (una-abi `KDF_*_MIN`/`MAX`): the floor is the OWASP
@@ -135,8 +141,12 @@ pub enum KeySlotError {
     Unsupported,
     /// The KDF's memory could not be reserved.
     NoMemory,
-    /// The volume already carries a slot (re-wrapping is a separate operation).
+    /// The volume already has a password (a new one goes through the old one or the words).
     AlreadyKeyed,
+    /// No random bytes to make a key of.
+    NoEntropy,
+    /// The volume is not enciphered, so a password would protect nothing: none is set.
+    NotEnciphered,
 }
 
 impl core::fmt::Display for KeySlotError {
@@ -146,7 +156,9 @@ impl core::fmt::Display for KeySlotError {
             KeySlotError::BadRecovery => "not a recovery key (24 words of the list, checksum)",
             KeySlotError::Unsupported => "key slot version, cipher or KDF not supported by this build",
             KeySlotError::NoMemory => "no memory for the key derivation",
-            KeySlotError::AlreadyKeyed => "the volume already has a key slot",
+            KeySlotError::AlreadyKeyed => "the volume already has a password",
+            KeySlotError::NoEntropy => "no random bytes to make a key of",
+            KeySlotError::NotEnciphered => "the volume is not enciphered",
         })
     }
 }
@@ -161,21 +173,25 @@ pub enum Unlock<'a> {
     Recovery(&'a str),
 }
 
-/// The unwrapped data key. Wiped on drop; its one consumer is [`crate::storage::VolumeCipher::new`] (a
-/// `cipher = 1` volume's block path).
+/// The keys of an open volume: the volume key ([`crate::storage::VolumeCipher::new`] reads with it) and the slot key it is
+/// wrapped under. Wiped on drop.
 #[derive(Clone)]
-pub struct VolumeKey([u8; KEY_LEN]); // a copy is wiped on its own drop
+pub struct VolumeKey {
+    volume: [u8; KEY_LEN],
+    slot: [u8; KEY_LEN],
+}
 
 impl VolumeKey {
-    /// The key bytes (the block path's HKDF; `tests volkey`'s never-on-disk scan).
+    /// The volume key's bytes (the block path's HKDF; `tests volkey`'s never-on-disk scan).
     pub fn bytes(&self) -> &[u8; KEY_LEN] {
-        &self.0
+        &self.volume
     }
 }
 
 impl Drop for VolumeKey {
     fn drop(&mut self) {
-        self.0.zeroize();
+        self.volume.zeroize();
+        self.slot.zeroize();
     }
 }
 
@@ -203,10 +219,14 @@ impl Drop for RecoveryWords {
 /// The key slot (§R2a). Holds only wrapped material, salts and nonces: nothing in it is secret.
 #[derive(Clone, PartialEq, Eq)]
 pub struct KeySlot {
-    /// [`CIPHER_NONE`] (M1) or [`CIPHER_AES256_XTS`] (XTS, B689).
+    /// [`CIPHER_AES256_XTS`], or [`CIPHER_NONE`] on a version 1 slot.
     pub cipher: u32,
-    /// The password KDF's costs.
+    /// The password KDF's costs (zero while [`is_open`](Self::is_open)).
     pub kdf: KdfParams,
+    version: u32,
+    /// The version and cipher of the header the password and the words were wrapped under: of a version 1 slot's, on the
+    /// volume installed from it ([`for_new_volume`](Self::for_new_volume)).
+    sealed_as: (u32, u32),
     salt: [u8; 16],
     pw_nonce: [u8; 12],
     pw_wrapped: [u8; KEY_LEN],
@@ -215,11 +235,17 @@ pub struct KeySlot {
     rc_nonce: [u8; 12],
     rc_wrapped: [u8; KEY_LEN],
     rc_tag: [u8; 16],
+    vk_nonce: [u8; 12],
+    vk_wrapped: [u8; KEY_LEN],
+    vk_tag: [u8; 16],
 }
 
 impl core::fmt::Debug for KeySlot {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        write!(f, "KeySlot {{ cipher: {}, kdf: argon2id m={}KiB t={} p={} }}", self.cipher, self.kdf.m_kib, self.kdf.t, self.kdf.p)
+        if self.is_open() {
+            return write!(f, "KeySlot {{ v{} cipher: {}, no password }}", self.version, self.cipher);
+        }
+        write!(f, "KeySlot {{ v{} cipher: {}, kdf: argon2id m={}KiB t={} p={} }}", self.version, self.cipher, self.kdf.m_kib, self.kdf.t, self.kdf.p)
     }
 }
 
@@ -337,43 +363,40 @@ pub fn parse_recovery(words: &str) -> Result<[u8; RECOVERY_ENTROPY], KeySlotErro
     Ok(e)
 }
 
-impl KeySlot {
-    /// Make a slot: a fresh data key, wrapped by `password` (Argon2id at `kdf`) and by a fresh recovery key.
-    /// `rng` fills buffers from the caller's entropy source (the kernel's DRBG, the host's `/dev/urandom`).
-    /// Returns the slot and the recovery words — show them ONCE, then drop them. The data key never leaves
-    /// this function.
-    pub fn seal(password: &[u8], kdf: KdfParams, rng: &mut dyn FnMut(&mut [u8])) -> Result<(KeySlot, RecoveryWords), KeySlotError> {
-        Self::seal_cipher(password, kdf, CIPHER_NONE, rng).map(|(slot, words, key)| {
-            drop(key);
-            (slot, words)
-        })
-    }
-
-    /// XTS (B689): make a `cipher = 1` slot — as [`seal`](Self::seal), and the fresh data key is returned too
-    /// (wiped on drop), because the one thing such a slot is for is [`crate::fs::encipher`], which writes the
-    /// volume's blocks under it. Show the words once, encipher, drop the key.
-    pub fn seal_ciphered(
-        password: &[u8],
-        kdf: KdfParams,
-        rng: &mut dyn FnMut(&mut [u8]),
-    ) -> Result<(KeySlot, RecoveryWords, VolumeKey), KeySlotError> {
-        Self::seal_cipher(password, kdf, CIPHER_AES256_XTS, rng)
-    }
-
-    fn seal_cipher(
-        password: &[u8],
-        kdf: KdfParams,
-        cipher: u32,
-        rng: &mut dyn FnMut(&mut [u8]),
-    ) -> Result<(KeySlot, RecoveryWords, VolumeKey), KeySlotError> {
-        if !kdf.valid() || !cipher_known(cipher) {
-            return Err(KeySlotError::Unsupported);
+/// `key` under `kek` for `role`.
+fn wrap(kek: &[u8; KEY_LEN], nonce: &[u8; 12], aad: &[u8], key: &[u8; KEY_LEN]) -> Result<([u8; KEY_LEN], [u8; 16]), KeySlotError> {
+    let mut buf = *key;
+    match crypto_core::chacha20poly1305::seal_in_place(kek, nonce, aad, &mut buf) {
+        Ok(tag) => Ok((buf, tag)),
+        Err(_) => {
+            buf.zeroize();
+            Err(KeySlotError::Unsupported)
         }
-        let mut key = [0u8; KEY_LEN];
-        let mut entropy = [0u8; RECOVERY_ENTROPY];
+    }
+}
+
+fn open_wrap(kek: &[u8; KEY_LEN], nonce: &[u8; 12], aad: &[u8], wrapped: &[u8; KEY_LEN], tag: &[u8; 16]) -> Result<[u8; KEY_LEN], KeySlotError> {
+    let mut buf = *wrapped;
+    match crypto_core::chacha20poly1305::open_in_place(kek, nonce, aad, &mut buf, tag) {
+        Ok(()) => Ok(buf),
+        Err(_) => {
+            buf.zeroize();
+            Err(KeySlotError::KeyRefused)
+        }
+    }
+}
+
+impl KeySlot {
+    /// The slot of a new volume nobody has a password for: a fresh volume key under [`KDF_OPEN`]. `rng` fills buffers from the
+    /// caller's entropy source ([`crate::entropy::fill`]).
+    pub fn open(rng: &mut dyn FnMut(&mut [u8])) -> Result<(KeySlot, VolumeKey), KeySlotError> {
+        let mut key = VolumeKey { volume: [0; KEY_LEN], slot: OPEN_SLOT_KEY };
+        rng(&mut key.volume);
         let mut slot = KeySlot {
-            cipher,
-            kdf,
+            cipher: CIPHER_AES256_XTS,
+            kdf: KdfParams { m_kib: 0, t: 0, p: 0 },
+            version: SLOT_VERSION,
+            sealed_as: (SLOT_VERSION, CIPHER_AES256_XTS),
             salt: [0; 16],
             pw_nonce: [0; 12],
             pw_wrapped: [0; KEY_LEN],
@@ -382,45 +405,138 @@ impl KeySlot {
             rc_nonce: [0; 12],
             rc_wrapped: [0; KEY_LEN],
             rc_tag: [0; 16],
+            vk_nonce: [0; 12],
+            vk_wrapped: [0; KEY_LEN],
+            vk_tag: [0; 16],
         };
-        rng(&mut key);
-        rng(&mut entropy);
-        rng(&mut slot.salt);
-        rng(&mut slot.pw_nonce);
-        rng(&mut slot.rc_salt);
-        rng(&mut slot.rc_nonce);
-        let r = slot.wrap_both(password, &key, &entropy);
-        let vk = VolumeKey(key);
-        key.zeroize();
-        let words = recovery_words(&entropy);
-        entropy.zeroize();
-        r.map(|()| (slot, words, vk))
+        slot.wrap_volume(&key, rng)?;
+        Ok((slot, key))
     }
 
-    fn wrap_both(&mut self, password: &[u8], key: &[u8; KEY_LEN], entropy: &[u8; RECOVERY_ENTROPY]) -> Result<(), KeySlotError> {
-        let hdr = self.header();
+    /// No password yet: anyone can open the volume.
+    pub fn is_open(&self) -> bool {
+        self.version != 1 && self.kdf.m_kib == 0
+    }
+
+    /// Are the volume's blocks ciphertext?
+    pub fn enciphered(&self) -> bool {
+        self.cipher == CIPHER_AES256_XTS
+    }
+
+    /// A password for the volume `held` opens: a fresh slot key wrapped by `password` (Argon2id at `kdf`) and by a fresh
+    /// recovery key, the volume key unchanged under it. Returns the slot, the recovery words (show them ONCE, then drop them)
+    /// and the keys as they are once the slot is written ([`crate::UnaFS::replace_key_slot`]). Only from an open slot.
+    pub fn lock(
+        &self,
+        held: &VolumeKey,
+        password: &[u8],
+        kdf: KdfParams,
+        rng: &mut dyn FnMut(&mut [u8]),
+    ) -> Result<(KeySlot, RecoveryWords, VolumeKey), KeySlotError> {
+        if !self.enciphered() {
+            return Err(KeySlotError::NotEnciphered);
+        }
+        if !self.is_open() {
+            return Err(KeySlotError::AlreadyKeyed);
+        }
+        if !kdf.valid() {
+            return Err(KeySlotError::Unsupported);
+        }
+        let mut key = held.clone();
+        rng(&mut key.slot);
+        let mut s = self.clone();
+        s.kdf = kdf;
+        rng(&mut s.salt);
+        rng(&mut s.rc_salt);
+        rng(&mut s.rc_nonce);
+        let mut entropy = [0u8; RECOVERY_ENTROPY];
+        rng(&mut entropy);
+        let mut kek = recovery_kek(&entropy, &s.rc_salt);
+        let words = recovery_words(&entropy);
+        entropy.zeroize();
+        let r = wrap(&kek, &s.rc_nonce, &aad(AAD_RC, &s.sealed_header(), &s.rc_salt), &key.slot);
+        kek.zeroize();
+        (s.rc_wrapped, s.rc_tag) = r?;
+        s.wrap_password(password, &key.slot, rng)?;
+        s.wrap_volume(&key, rng)?;
+        Ok((s, words, key))
+    }
+
+    /// The slot of a volume that has a password from its first write: [`open`](Self::open), then [`lock`](Self::lock).
+    pub fn seal_ciphered(
+        password: &[u8],
+        kdf: KdfParams,
+        rng: &mut dyn FnMut(&mut [u8]),
+    ) -> Result<(KeySlot, RecoveryWords, VolumeKey), KeySlotError> {
+        let (slot, key) = Self::open(rng)?;
+        slot.lock(&key, password, kdf, rng)
+    }
+
+    /// The slot of ANOTHER volume that opens as this one does: a fresh volume key of its own under the slot key `held` has, so
+    /// the same password and the same words (or nobody's, when this slot is open) open both. The copy an install makes. From a
+    /// version 1 slot too, plain or enciphered: what its password released is the new volume's slot key. `again`: the key the
+    /// copy already has, when this slot changed while it was made (a new password meanwhile).
+    pub fn for_new_volume(&self, held: &VolumeKey, again: Option<&VolumeKey>, rng: &mut dyn FnMut(&mut [u8])) -> Result<(KeySlot, VolumeKey), KeySlotError> {
+        self.release(&held.slot)?;
+        let mut key = held.clone();
+        match again {
+            Some(k) => key.volume = k.volume,
+            None => rng(&mut key.volume),
+        }
+        let mut s = self.clone();
+        s.version = SLOT_VERSION;
+        s.cipher = CIPHER_AES256_XTS;
+        s.wrap_volume(&key, rng)?;
+        Ok((s, key))
+    }
+
+    fn wrap_password(&mut self, password: &[u8], slot_key: &[u8; KEY_LEN], rng: &mut dyn FnMut(&mut [u8])) -> Result<(), KeySlotError> {
+        rng(&mut self.pw_nonce);
         let mut kek = password_kek(password, &self.salt, self.kdf)?;
-        let mut buf = *key;
-        let t = crypto_core::chacha20poly1305::seal_in_place(&kek, &self.pw_nonce, &aad(AAD_PW, &hdr, &[]), &mut buf);
+        let r = wrap(&kek, &self.pw_nonce, &aad(AAD_PW, &self.sealed_header(), &[]), slot_key);
         kek.zeroize();
-        self.pw_wrapped = buf;
-        self.pw_tag = t.map_err(|_| KeySlotError::Unsupported)?;
-        let mut kek = recovery_kek(entropy, &self.rc_salt);
-        let mut buf = *key;
-        let t = crypto_core::chacha20poly1305::seal_in_place(&kek, &self.rc_nonce, &aad(AAD_RC, &hdr, &self.rc_salt), &mut buf);
-        kek.zeroize();
-        self.rc_wrapped = buf;
-        self.rc_tag = t.map_err(|_| KeySlotError::Unsupported)?;
+        (self.pw_wrapped, self.pw_tag) = r?;
         Ok(())
     }
 
-    /// Unwrap the data key with `unlock`. A wrong password, a wrong (but well-formed) recovery key and a
-    /// tampered slot all answer [`KeySlotError::KeyRefused`].
+    fn wrap_volume(&mut self, key: &VolumeKey, rng: &mut dyn FnMut(&mut [u8])) -> Result<(), KeySlotError> {
+        rng(&mut self.vk_nonce);
+        (self.vk_wrapped, self.vk_tag) = wrap(&key.slot, &self.vk_nonce, &aad(AAD_VK, &self.header(), &self.rest()), &key.volume)?;
+        Ok(())
+    }
+
+    /// The keys, given the slot key.
+    fn release(&self, slot_key: &[u8; KEY_LEN]) -> Result<VolumeKey, KeySlotError> {
+        if self.version == 1 {
+            return Ok(VolumeKey { volume: *slot_key, slot: *slot_key });
+        }
+        let volume = open_wrap(slot_key, &self.vk_nonce, &aad(AAD_VK, &self.header(), &self.rest()), &self.vk_wrapped, &self.vk_tag)?;
+        Ok(VolumeKey { volume, slot: *slot_key })
+    }
+
+    /// Does this slot, once written, still lead to the volume key `held` has? (A version 1 slot cannot be asked: `true`.)
+    pub fn leads_to(&self, held: &VolumeKey) -> bool {
+        self.release(&held.slot).is_ok_and(|k| crypto_core::ct::ct_eq(&k.volume, &held.volume))
+    }
+
+    /// The keys of an OPEN slot, which need nothing.
+    pub fn unwrap_open(&self) -> Result<VolumeKey, KeySlotError> {
+        if !self.is_open() {
+            return Err(KeySlotError::KeyRefused);
+        }
+        self.release(&OPEN_SLOT_KEY)
+    }
+
+    /// Unwrap the keys with `unlock`. A wrong password, a wrong (but well-formed) recovery key and a tampered slot all answer
+    /// [`KeySlotError::KeyRefused`]. An open slot asks nothing.
     pub fn unwrap(&self, unlock: &Unlock<'_>) -> Result<VolumeKey, KeySlotError> {
+        if self.is_open() {
+            return self.unwrap_open();
+        }
         if !cipher_known(self.cipher) || !self.kdf.valid() {
             return Err(KeySlotError::Unsupported);
         }
-        let hdr = self.header();
+        let hdr = self.sealed_header();
         let (mut kek, nonce, wrapped, tag, a) = match unlock {
             Unlock::Password(pw) => (password_kek(pw, &self.salt, self.kdf)?, self.pw_nonce, self.pw_wrapped, self.pw_tag, aad(AAD_PW, &hdr, &[])),
             Unlock::Recovery(words) => {
@@ -430,35 +546,29 @@ impl KeySlot {
                 (k, self.rc_nonce, self.rc_wrapped, self.rc_tag, aad(AAD_RC, &hdr, &self.rc_salt))
             }
         };
-        let mut buf = wrapped;
-        let r = crypto_core::chacha20poly1305::open_in_place(&kek, &nonce, &a, &mut buf, &tag);
+        let r = open_wrap(&kek, &nonce, &a, &wrapped, &tag);
         kek.zeroize();
-        match r {
-            Ok(()) => Ok(VolumeKey(buf)),
-            Err(_) => {
-                buf.zeroize();
-                Err(KeySlotError::KeyRefused)
-            }
-        }
+        let mut slot_key = r?;
+        let keys = self.release(&slot_key);
+        slot_key.zeroize();
+        keys
     }
 
-    /// KEYBOOT (B688): the same slot with its PASSWORD wrap re-made for `new` — the data key unwrapped with `old`
-    /// (the current password or the recovery words; a wrong one answers [`KeySlotError::KeyRefused`]) and sealed under
-    /// Argon2id(`new`) with a fresh nonce. Bytes 0..48 (version, cipher, costs, salt) are kept, because the recovery
-    /// wrap's AAD binds them: the recovery words and the data key are unchanged. The key is wiped before returning.
+    /// KEYBOOT (B688): the same slot with its PASSWORD wrap re-made for `new` — the slot key unwrapped with `old` (the current
+    /// password or the recovery words; a wrong one answers [`KeySlotError::KeyRefused`]) and sealed under Argon2id(`new`) with
+    /// a fresh nonce. The salt and the costs are kept, because the recovery wrap's AAD binds them: the recovery words and the
+    /// volume key are unchanged. An open slot has no password to change: [`lock`](Self::lock).
     pub fn rewrap_password(&self, old: &Unlock<'_>, new: &[u8], rng: &mut dyn FnMut(&mut [u8])) -> Result<KeySlot, KeySlotError> {
+        if self.is_open() {
+            return Err(KeySlotError::Unsupported);
+        }
         let key = self.unwrap(old)?;
         let mut s = self.clone();
-        rng(&mut s.pw_nonce);
-        let hdr = s.header();
-        let mut kek = password_kek(new, &s.salt, s.kdf)?;
-        let mut buf = *key.bytes();
-        drop(key);
-        let t = crypto_core::chacha20poly1305::seal_in_place(&kek, &s.pw_nonce, &aad(AAD_PW, &hdr, &[]), &mut buf);
-        kek.zeroize();
-        s.pw_wrapped = buf;
-        buf.zeroize();
-        s.pw_tag = t.map_err(|_| KeySlotError::Unsupported)?;
+        s.wrap_password(new, &key.slot, rng)?;
+        // The volume wrap's AAD holds the password wrap: made again.
+        if s.version != 1 {
+            s.wrap_volume(&key, rng)?;
+        }
         Ok(s)
     }
 
@@ -468,13 +578,22 @@ impl KeySlot {
         &self.salt
     }
 
-    /// The first 48 bytes (magic … password salt): bound into both wraps.
+    /// The first 48 bytes (magic … password salt).
     fn header(&self) -> [u8; HDR_LEN] {
+        self.header_as(self.version, self.cipher)
+    }
+
+    /// The header the password's and the words' wraps are bound to.
+    fn sealed_header(&self) -> [u8; HDR_LEN] {
+        self.header_as(self.sealed_as.0, self.sealed_as.1)
+    }
+
+    fn header_as(&self, version: u32, cipher: u32) -> [u8; HDR_LEN] {
         let mut h = [0u8; HDR_LEN];
         h[0..8].copy_from_slice(&SLOT_MAGIC);
-        h[8..12].copy_from_slice(&SLOT_VERSION.to_le_bytes());
-        h[12..16].copy_from_slice(&self.cipher.to_le_bytes());
-        h[16..20].copy_from_slice(&KDF_ARGON2ID.to_le_bytes());
+        h[8..12].copy_from_slice(&version.to_le_bytes());
+        h[12..16].copy_from_slice(&cipher.to_le_bytes());
+        h[16..20].copy_from_slice(&(if self.is_open() { KDF_OPEN } else { KDF_ARGON2ID }).to_le_bytes());
         h[20..24].copy_from_slice(&self.kdf.m_kib.to_le_bytes());
         h[24..28].copy_from_slice(&self.kdf.t.to_le_bytes());
         h[28..32].copy_from_slice(&self.kdf.p.to_le_bytes());
@@ -482,21 +601,37 @@ impl KeySlot {
         h
     }
 
+    /// Bytes 48..184 and 244..252: the two wraps of the slot key and what they were sealed as.
+    fn rest(&self) -> [u8; 144] {
+        let mut r = [0u8; 144];
+        r[0..12].copy_from_slice(&self.pw_nonce);
+        r[12..44].copy_from_slice(&self.pw_wrapped);
+        r[44..60].copy_from_slice(&self.pw_tag);
+        r[60..76].copy_from_slice(&self.rc_salt);
+        r[76..88].copy_from_slice(&self.rc_nonce);
+        r[88..120].copy_from_slice(&self.rc_wrapped);
+        r[120..136].copy_from_slice(&self.rc_tag);
+        r[136..140].copy_from_slice(&self.sealed_as.0.to_le_bytes());
+        r[140..144].copy_from_slice(&self.sealed_as.1.to_le_bytes());
+        r
+    }
+
     /// Write the slot into `block0` (a whole 4096-byte block 0) at [`SLOT_OFFSET`].
     pub fn encode_into(&self, block0: &mut [u8]) {
         let s = &mut block0[SLOT_OFFSET..SLOT_OFFSET + SLOT_LEN];
+        let r = self.rest();
         s[0..HDR_LEN].copy_from_slice(&self.header());
-        s[48..60].copy_from_slice(&self.pw_nonce);
-        s[60..92].copy_from_slice(&self.pw_wrapped);
-        s[92..108].copy_from_slice(&self.pw_tag);
-        s[108..124].copy_from_slice(&self.rc_salt);
-        s[124..136].copy_from_slice(&self.rc_nonce);
-        s[136..168].copy_from_slice(&self.rc_wrapped);
-        s[168..184].copy_from_slice(&self.rc_tag);
+        s[HDR_LEN..SLOT_LEN_V1].copy_from_slice(&r[..136]);
+        if self.version != 1 {
+            s[184..196].copy_from_slice(&self.vk_nonce);
+            s[196..228].copy_from_slice(&self.vk_wrapped);
+            s[228..244].copy_from_slice(&self.vk_tag);
+            s[244..252].copy_from_slice(&r[136..]);
+        }
     }
 
-    /// Read the slot from `block0`: `Ok(None)` when the magic is absent (an unkeyed volume, every volume
-    /// before VOLKEY), [`KeySlotError::Unsupported`] for a slot this build cannot read.
+    /// Read the slot from `block0`: `Ok(None)` when the magic is absent (a plain volume of before),
+    /// [`KeySlotError::Unsupported`] for a slot this build cannot read.
     pub fn parse(block0: &[u8]) -> Result<Option<KeySlot>, KeySlotError> {
         let Some(s) = block0.get(SLOT_OFFSET..SLOT_OFFSET + SLOT_LEN) else {
             return Ok(None);
@@ -505,13 +640,27 @@ impl KeySlot {
             return Ok(None);
         }
         let kdf = KdfParams { m_kib: u32_at(s, 20), t: u32_at(s, 24), p: u32_at(s, 28) };
-        let cipher = u32_at(s, 12);
-        if u32_at(s, 8) != SLOT_VERSION || !cipher_known(cipher) || u32_at(s, 16) != KDF_ARGON2ID || !kdf.valid() {
+        let (version, cipher, kind) = (u32_at(s, 8), u32_at(s, 12), u32_at(s, 16));
+        let sealed_as = if version == 1 { (1, cipher) } else { (u32_at(s, 244), u32_at(s, 248)) };
+        let known = match version {
+            1 => cipher_known(cipher),
+            SLOT_VERSION => cipher == CIPHER_AES256_XTS && (1..=SLOT_VERSION).contains(&sealed_as.0) && cipher_known(sealed_as.1),
+            _ => false,
+        };
+        let asks = match kind {
+            KDF_ARGON2ID => kdf.valid(),
+            KDF_OPEN => version != 1 && kdf == (KdfParams { m_kib: 0, t: 0, p: 0 }),
+            _ => false,
+        };
+        if !known || !asks {
             return Err(KeySlotError::Unsupported);
         }
+        let v2 = version != 1;
         Ok(Some(KeySlot {
             cipher,
             kdf,
+            version,
+            sealed_as,
             salt: arr(s, 32),
             pw_nonce: arr(s, 48),
             pw_wrapped: arr(s, 60),
@@ -520,6 +669,9 @@ impl KeySlot {
             rc_nonce: arr(s, 124),
             rc_wrapped: arr(s, 136),
             rc_tag: arr(s, 168),
+            vk_nonce: if v2 { arr(s, 184) } else { [0; 12] },
+            vk_wrapped: if v2 { arr(s, 196) } else { [0; KEY_LEN] },
+            vk_tag: if v2 { arr(s, 228) } else { [0; 16] },
         }))
     }
 }

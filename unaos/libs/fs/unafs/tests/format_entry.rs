@@ -2,14 +2,14 @@
 // Copyright (C) 2026 The Architect & Una
 //
 //! AMBER1 (SR34): `unafs::format` — the one format entry `tools/unafs init`, Amber Bytes and the
-//! installer share. KATs: byte-identical to `UnaFS::format_with_version` under a pinned clock; the
+//! installer share. The same tree as `UnaFS::format`, under a key of its own; the
 //! volume mounts, is generation 1 and fsck-clean; a volume narrower than its device records the
 //! volume and leaves the rest untouched; a partition format at an LBA offset touches nothing outside
 //! the partition and mounts through `BlockAdapter`; every refusal writes nothing.
 
 use unafs::adapter::{BlockAdapter, MemSectorDevice, SectorDevice};
 use unafs::format::{MIN_BLOCKS, volume_blocks};
-use unafs::superblock::{MIN_SUPPORTED_VERSION, VERSION};
+use unafs::superblock::VERSION;
 use unafs::{BLOCK_SIZE, BlockDevice, FormatParams, MemDevice, Superblock, UnaFS};
 
 const EPOCH: u64 = 1_790_000_000;
@@ -34,23 +34,17 @@ fn dump(d: &mut impl BlockDevice) -> Vec<u8> {
 }
 
 #[test]
-fn format_is_the_reference_format_byte_for_byte() {
+fn format_is_unafs_format_at_the_size_asked_for() {
     unafs::clock::set_clock_hook(pinned);
-    for version in MIN_SUPPORTED_VERSION..=VERSION {
-        let mut a = device(2048);
-        let rep = unafs::format(&mut a, &FormatParams { version, blocks: None }).unwrap();
-        assert_eq!((rep.version, rep.blocks, rep.generation), (version, 2048, 1));
-        let reference = UnaFS::format_with_version(device(2048), 8, version).unwrap();
-        let mut r = MemDevice::new();
-        // Copy the reference volume out through its device.
-        let mut fsdev = reference;
-        let mut buf = vec![0u8; BLOCK_SIZE as usize];
-        for i in 0..2048 {
-            fsdev.test_device_mut().read_block(i, &mut buf).unwrap();
-            r.write_block(i, &buf).unwrap();
-        }
-        assert_eq!(dump(&mut a), dump(&mut r), "v{version}: format differs from format_with_version");
-    }
+    let mut a = device(2048);
+    let rep = unafs::format(&mut a, &FormatParams::default()).unwrap();
+    assert_eq!((rep.version, rep.blocks, rep.generation), (VERSION, 2048, 1));
+    // Every volume has a key of its own: the same tree, never the same bytes.
+    let mut one = UnaFS::mount(a.clone()).unwrap();
+    let two = UnaFS::format(device(2048), 8).unwrap();
+    assert_eq!((one.root_generation(), one.free_blocks()), (two.root_generation(), two.free_blocks()));
+    assert!(one.fsck(false).unwrap().is_clean());
+    assert_ne!(dump(&mut a), two.device().as_bytes());
 }
 
 #[test]
@@ -77,7 +71,7 @@ fn narrower_volume_records_itself_and_leaves_the_rest() {
     assert_eq!(rep.blocks, 1024);
     let mut b0 = vec![0u8; BLOCK_SIZE as usize];
     d.read_block(0, &mut b0).unwrap();
-    assert_eq!(Superblock::from_bytes(&b0).unwrap().block_count, 1024);
+    assert_eq!(Superblock::from_block0(&b0).unwrap().block_count, 1024);
     let mut b = vec![0u8; BLOCK_SIZE as usize];
     d.read_block(3000, &mut b).unwrap();
     assert_eq!(b, junk, "a block past the volume was touched");
@@ -100,7 +94,7 @@ fn partition_format_stays_inside_the_partition() {
     let used_end = (base + rep.blocks * 8) as usize * 512;
     assert!(bytes[..base as usize * 512].iter().all(|&x| x == 0xEE), "wrote before the partition");
     assert!(bytes[used_end..].iter().all(|&x| x == 0xEE), "wrote after the volume");
-    let sb = Superblock::from_bytes(&bytes[base as usize * 512..base as usize * 512 + BLOCK_SIZE as usize]).unwrap();
+    let sb = Superblock::from_block0(&bytes[base as usize * 512..base as usize * 512 + BLOCK_SIZE as usize]).unwrap();
     assert_eq!(sb.block_count, 2048);
     let adapter = BlockAdapter::new(&mut dev, base, rep.blocks);
     let mut fs = UnaFS::mount(adapter).unwrap();
@@ -111,10 +105,8 @@ fn partition_format_stays_inside_the_partition() {
 fn refusals_write_nothing() {
     unafs::clock::set_clock_hook(pinned);
     let cases = [
-        FormatParams { version: MIN_SUPPORTED_VERSION - 1, blocks: None },
-        FormatParams { version: VERSION + 1, blocks: None },
-        FormatParams { version: VERSION, blocks: Some(4097) },
-        FormatParams { version: VERSION, blocks: Some(MIN_BLOCKS - 1) },
+        FormatParams { blocks: Some(4097) },
+        FormatParams { blocks: Some(MIN_BLOCKS - 1) },
     ];
     for p in cases {
         let mut d = device(4096);

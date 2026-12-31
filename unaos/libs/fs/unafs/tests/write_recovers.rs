@@ -81,7 +81,7 @@ fn volume() -> (UnaFS<Flaky>, Flaky, u64) {
     d.1.flush_after.set(-1);
     d.1.write_after.set(-1);
     d.0.borrow_mut().write_block(3999, &vec![0u8; BLOCK_SIZE as usize]).unwrap();
-    let mut fs = UnaFS::format(d.clone(), 20).unwrap();
+    let mut fs = UnaFS::format_with_version(d.clone(), 20, unafs::superblock::VERSION).unwrap();
     let id = fs.create_file(fs.superblock().root_inode, "keep.txt".into()).unwrap();
     fs.write_data(id, 0, b"committed").unwrap();
     drop(fs);
@@ -300,7 +300,7 @@ fn a_cut_after_a_refused_flush_keeps_a_whole_tree() {
             let d = Cached { seen: blank(), medium: blank(), pending: Rc::default(), k: Knobs::default() };
             d.k.flush_after.set(-1);
             d.k.write_after.set(-1);
-            let mut fs = UnaFS::format(d.clone(), 20).unwrap();
+            let mut fs = UnaFS::format_with_version(d.clone(), 20, unafs::superblock::VERSION).unwrap();
             let id = fs.create_file(fs.superblock().root_inode, "keep.txt".into()).unwrap();
             fs.write_data(id, 0, &[b'a'; 9000]).unwrap();
             assert!(d.pending.borrow().is_empty(), "the last flush was answered");

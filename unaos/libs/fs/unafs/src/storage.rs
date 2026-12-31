@@ -68,11 +68,18 @@ pub enum Error {
 ///
 /// CONSTANT-TIME: `crypto_core::xts` is. The expanded key schedules live as long as the mount and are wiped
 /// when the device (and so this) is dropped.
-#[derive(Clone)]
+///
+/// A clone shares the key schedule (DISKCIPHER): a read or a commit that goes past the mount's own device takes one.
 pub struct VolumeCipher {
-    xts: crypto_core::xts::Xts,
-    /// Ciphertext staging for writes (the caller's buffer is borrowed immutably). Holds no secret.
+    xts: alloc::sync::Arc<crypto_core::xts::Xts>,
+    /// Ciphertext staging for writes (the caller's buffer is borrowed immutably), made by the first. Holds no secret.
     scratch: Vec<u8>,
+}
+
+impl Clone for VolumeCipher {
+    fn clone(&self) -> Self {
+        Self { xts: self.xts.clone(), scratch: Vec::new() }
+    }
 }
 
 /// XTS (B689): the HKDF `info` the volume's XTS keys are expanded under.
@@ -82,6 +89,8 @@ impl VolumeCipher {
     /// Expand `key` (the slot's unwrapped data key) into the volume cipher.
     pub fn new(key: &crate::keyslot::VolumeKey) -> Result<Self, Error> {
         use crypto_core::ct::Zeroize;
+        #[cfg(feature = "std")]
+        crypto_core::aes_hw::enable(|f| f()); // a program may use the vector registers when it likes
         let mut okm = [0u8; 64];
         // 64 bytes of HKDF-SHA256 output is inside RFC 5869's 255 × 32 bound: this cannot fail.
         let _ = crypto_core::hkdf::hkdf::<crypto_core::sha2::Sha256>(&[], key.bytes(), XTS_INFO, &mut okm);
@@ -89,7 +98,7 @@ impl VolumeCipher {
         let xts = crypto_core::xts::Xts::new(&okm);
         okm.zeroize();
         match xts {
-            Ok(xts) if distinct => Ok(Self { xts, scratch: alloc::vec![0u8; BLOCK_SIZE as usize] }),
+            Ok(xts) if distinct => Ok(Self { xts: alloc::sync::Arc::new(xts), scratch: Vec::new() }),
             _ => Err(Error::NoCipher),
         }
     }
@@ -111,10 +120,16 @@ impl VolumeCipher {
             return Ok(buf);
         }
         Self::fit(offset, buf.len())?;
+        self.scratch.resize(BLOCK_SIZE as usize, 0);
         let out = &mut self.scratch[..buf.len()];
         out.copy_from_slice(buf);
         self.xts.encrypt_unit_at(id, offset, out).map_err(|_| Error::BadBlockSize(buf.len(), BLOCK_SIZE))?;
         Ok(&self.scratch[..buf.len()])
+    }
+
+    /// Do the processor's AES instructions do the work?
+    pub fn hardware(&self) -> bool {
+        self.xts.hardware()
     }
 
     fn fit(offset: usize, len: usize) -> Result<(), Error> {

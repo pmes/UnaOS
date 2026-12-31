@@ -30,7 +30,7 @@ const NV: u64 = 4096;
 /// A volume with a.txt and b.txt, each one block, no versioning.
 fn two_files() -> (Arc<Vec<u8>>, u64, u64, u64) {
     clock();
-    let mut fs = UnaFS::format(Dev::blank(NV), 0).unwrap();
+    let mut fs = UnaFS::format_with_version(Dev::blank(NV), 0, unafs::superblock::VERSION).unwrap();
     let root = fs.superblock().root_inode;
     let a = fs.create_file(root, "a.txt".into()).unwrap();
     fs.write_data(a, 0, &pattern(1, BLK)).unwrap();
@@ -810,7 +810,7 @@ fn r15_a_valid_record_that_is_neither_old_nor_new_is_unknown() {
 #[test]
 fn grow_whose_grow_commit_lands_by_read_back_finishes() {
     clock();
-    let mut fs = UnaFS::format(Dev::blank(NV), 0).unwrap();
+    let mut fs = UnaFS::format_with_version(Dev::blank(NV), 0, unafs::superblock::VERSION).unwrap();
     let root = fs.superblock().root_inode;
     fs.create_file(root, "g.txt".into()).unwrap();
     let mut img = (*fs.test_device_mut().flatten()).clone();

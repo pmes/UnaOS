@@ -45,7 +45,7 @@ fn fresh_fs(block_count: u64) -> UnaFS<MemDevice> {
     let mut device = MemDevice::new();
     let empty_block = vec![0u8; BLOCK_SIZE as usize];
     device.write_block(block_count - 1, &empty_block).expect("size the disk");
-    UnaFS::format(device, 20).expect("format")
+    UnaFS::format_with_version(device, 20, unafs::superblock::VERSION).expect("format")
 }
 
 /// A committed baseline file, then autocommit off (the kernel's HOLD 1 shape).
@@ -528,7 +528,7 @@ fn drive(fs: &mut UnaFS<MemDevice>, stop: usize, mut op: impl FnMut(&mut UnaFS<M
 
 /// A nearly full versioned volume: `doc` holds 30 blocks of tag 2 and ONE version (30 blocks of tag 1).
 fn full_versioned() -> (UnaFS<MemDevice>, u64) {
-    let mut fs = UnaFS::format(MemDevice::with_blocks(512), 0).expect("format");
+    let mut fs = UnaFS::format_with_version(MemDevice::with_blocks(512), 0, unafs::superblock::VERSION).expect("format");
     fs.set_versioning(true);
     let root = fs.superblock().root_inode;
     let doc = fs.create_file(root, "doc.bin".into()).unwrap();

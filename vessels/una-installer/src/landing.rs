@@ -843,8 +843,8 @@ mod tests {
                     *x = (i as u8).wrapping_mul(37).wrapping_add(11);
                 }
             };
-            let (slot, _words) = unafs::KeySlot::seal(k.as_bytes(), unafs::KdfParams::FLOOR, &mut rng).unwrap();
-            fs.set_key_slot(slot).unwrap();
+            let (slot, _words, held) = fs.key_slot().unwrap().lock(fs.volume_key().unwrap(), k.as_bytes(), unafs::KdfParams::FLOOR, &mut rng).unwrap();
+            fs.replace_key_slot(slot, &held).unwrap();
         }
     }
 

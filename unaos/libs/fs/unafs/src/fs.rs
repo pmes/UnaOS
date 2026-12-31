@@ -521,6 +521,9 @@ pub struct UnaFS<D: BlockDevice> {
     /// VOLKEY (B684): the key slot read from block 0 sector 1 at mount (`None` = unkeyed). Every rewrite of
     /// block 0 (grow, migration) carries it, so neither can drop a volume's key.
     key_slot: Option<crate::keyslot::KeySlot>,
+    /// DISKCIPHER: the open volume's keys and its cipher; `None` on a volume without a slot, no cipher on a plain one.
+    volume_key: Option<crate::keyslot::VolumeKey>,
+    cipher: Option<crate::storage::VolumeCipher>,
     /// FILEVERSIONS (B714): keep a VERSION of a file when a write replaces its data
     /// ([`set_versioning`](Self::set_versioning); off on a fresh mount — the kernel's bound mount and
     /// `tools/unafs` turn it on).
@@ -854,6 +857,8 @@ pub struct StagedCommit {
     /// (outside the caller's lock) from these same bytes after every block was written, filled at most once and only
     /// read by [`UnaFS::flip`]; empty when `write_staged` did not finish (the flip then digests `blocks` itself).
     digests: core::cell::OnceCell<Vec<[u8; 32]>>,
+    /// DISKCIPHER: the volume's cipher, for the device the blocks go through.
+    cipher: Option<crate::storage::VolumeCipher>,
 }
 
 impl StagedCommit {
@@ -874,13 +879,13 @@ impl StagedCommit {
     }
 
     /// Write every staged block to `device`, then flush — the commit's pre-flip barrier. `device` must address
-    /// the same volume as the mount that staged (same partition offset; a ciphered volume's device must carry its
-    /// cipher). The root sector is not touched: a cut anywhere in here leaves the committed tree whole, the
+    /// the same volume as the mount that staged (same partition offset); it is given the volume's cipher here. The root sector is not touched: a cut anywhere in here leaves the committed tree whole, the
     /// written blocks free in it.
     ///
     /// UNAFSCONTRACT3 (SR10250): after the writes, the SHA-256 identity digest of every staged block is computed here
     /// (the caller's lock is released), so the flip's hold does not hash them.
     pub fn write_staged<B: BlockDevice>(&self, device: &mut B) -> Result<(), FileSystemError> {
+        device.set_cipher(self.cipher.clone())?;
         for (b, bytes) in &self.blocks {
             device.write_block(*b, bytes)?;
         }
@@ -1339,8 +1344,13 @@ impl<D: BlockDevice> UnaFS<D> {
     /// [`crate::superblock::MAX_BLOCK_COUNT`] blocks = 1 TiB) via a second
     /// refcount-map index level; a volume of ≤ 2 GiB stays single-level and
     /// byte-identical to v4 apart from the version stamp.
+    ///
+    /// DISKCIPHER: the volume is ENCIPHERED from its first write (§R2b), under a key drawn here ([`crate::entropy`]), and has
+    /// no password yet: the slot is open, [`mount`](Self::mount) opens it and so can anyone with the medium, until
+    /// [`KeySlot::lock`](crate::keyslot::KeySlot::lock).
     pub fn format(device: D, size_mb: u64) -> Result<Self, FileSystemError> {
-        Self::format_with_version(device, size_mb, crate::superblock::VERSION)
+        let (slot, key) = crate::entropy::with(crate::keyslot::KeySlot::open).map_err(FileSystemError::KeySlot)?;
+        Self::format_keyed(device, size_mb, crate::superblock::VERSION, Some((slot, key)))
     }
 
     /// Format with an EXPLICIT on-disk version in
@@ -1349,10 +1359,18 @@ impl<D: BlockDevice> UnaFS<D> {
     /// genuine old-format fixtures the migration and compatibility tests run
     /// against. Everything the chosen version does not declare is simply not
     /// written (no trees, no trailers, no spill on v3).
-    pub fn format_with_version(
+    ///
+    /// The volume is PLAIN, as the volumes of before are: for fixtures that need one of those. Every maker of a volume
+    /// somebody will use calls [`format`](Self::format).
+    pub fn format_with_version(device: D, size_mb: u64, version: u32) -> Result<Self, FileSystemError> {
+        Self::format_keyed(device, size_mb, version, None)
+    }
+
+    fn format_keyed(
         mut device: D,
         size_mb: u64,
         version: u32,
+        keyed: Option<(crate::keyslot::KeySlot, crate::keyslot::VolumeKey)>,
     ) -> Result<Self, FileSystemError> {
         if !(crate::superblock::MIN_SUPPORTED_VERSION..=crate::superblock::VERSION).contains(&version) {
             return Err(SuperblockError::InvalidVersion(version).into());
@@ -1367,10 +1385,13 @@ impl<D: BlockDevice> UnaFS<D> {
         superblock.version = version;
         superblock.validate()?;
 
+        // The cipher first: no block but block 0 is ever written plain.
+        let (key_slot, volume_key) = keyed.unzip();
+        let cipher = volume_key.as_ref().map(crate::storage::VolumeCipher::new).transpose()?;
+        device.set_cipher(cipher.clone())?;
+
         // Static identity: block 0, written once.
-        let sb_bytes = superblock.to_bytes()?;
-        let mut sb_block = alloc::vec![0u8; BLOCK_SIZE as usize];
-        sb_block[..sb_bytes.len()].copy_from_slice(&sb_bytes);
+        let sb_block = block0_of(&superblock, key_slot.as_ref())?;
         device.write_block(0, &sb_block)?;
 
         // Zero the root area so neither slot parses as valid until the format
@@ -1422,7 +1443,9 @@ impl<D: BlockDevice> UnaFS<D> {
             root_flags: 0,
             migrate_pending: false,
             map_budget: crate::refmap::DEFAULT_CACHE_BYTES,
-            key_slot: None,
+            key_slot,
+            volume_key,
+            cipher,
             versioning: false,
             rocompat: 0,
             in_flight: false,
@@ -1534,7 +1557,7 @@ impl<D: BlockDevice> UnaFS<D> {
         // XTS (B689): a ciphered slot sits under a v8 stamp and the layout beneath is v7's; any other pairing
         // (a v8 stamp without the slot, a ciphered slot under 3..=7) is refused, never read.
         let key_slot = crate::keyslot::KeySlot::parse(&sb_block).map_err(FileSystemError::KeySlot)?;
-        let ciphered = key_slot.as_ref().is_some_and(|s| s.cipher == crate::keyslot::CIPHER_AES256_XTS);
+        let ciphered = key_slot.as_ref().is_some_and(|s| s.enciphered());
         if ciphered {
             if stamp_of(&sb_block) != crate::keyslot::VERSION_CIPHERED {
                 return Err(FileSystemError::CorruptVolume("a ciphered key slot under a superblock not stamped v8"));
@@ -1576,22 +1599,23 @@ impl<D: BlockDevice> UnaFS<D> {
     /// The mount without the drain: reads only.
     fn open_committed(mut device: D, unlock: Option<&crate::keyslot::Unlock<'_>>, key: Option<&crate::keyslot::VolumeKey>) -> Result<Self, FileSystemError> {
         let (superblock, key_slot, ciphered, b0_raw) = Self::read_block0(&mut device)?;
-        if let (Some(slot), None) = (&key_slot, key) {
-            let Some(u) = unlock else {
-                return Err(FileSystemError::KeyRequired);
-            };
-            let key = slot.unwrap(u).map_err(FileSystemError::KeySlot)?;
-            if ciphered {
-                device.set_cipher(Some(crate::storage::VolumeCipher::new(&key)?))?;
-            }
-            drop(key);
-        }
-        // KEYBOOT x XTS (the fold): the pre-unwrapped key of a ciphered volume installs the cipher the same way.
-        if let (Some(_), Some(k)) = (&key_slot, key) {
-            if ciphered {
-                device.set_cipher(Some(crate::storage::VolumeCipher::new(k)?))?;
-            }
-        }
+        // DISKCIPHER: an open slot opens itself, whatever key came along; a locked one opens by the key given, asked of the slot
+        // where the slot can answer, or by the password or the words.
+        let volume_key = match &key_slot {
+            None => None,
+            Some(slot) if slot.is_open() => Some(slot.unwrap_open().map_err(FileSystemError::KeySlot)?),
+            Some(slot) => Some(match (key, unlock) {
+                (Some(k), _) if slot.leads_to(k) => k.clone(),
+                (Some(_), _) => return Err(FileSystemError::KeySlot(crate::keyslot::KeySlotError::KeyRefused)),
+                (None, Some(u)) => slot.unwrap(u).map_err(FileSystemError::KeySlot)?,
+                (None, None) => return Err(FileSystemError::KeyRequired),
+            }),
+        };
+        let cipher = match &volume_key {
+            Some(k) if ciphered => Some(crate::storage::VolumeCipher::new(k)?),
+            _ => None,
+        };
+        device.set_cipher(cipher.clone())?;
 
         let loaded = Self::load_committed(&mut device, &superblock)?;
 
@@ -1619,6 +1643,8 @@ impl<D: BlockDevice> UnaFS<D> {
             migrate_pending: loaded.migrate,
             map_budget: crate::refmap::DEFAULT_CACHE_BYTES,
             key_slot,
+            volume_key,
+            cipher,
             versioning: false,
             rocompat: loaded.root.rocompat(),
             in_flight: false,
@@ -2312,17 +2338,7 @@ impl<D: BlockDevice> UnaFS<D> {
     /// key slot in sector 1 (§R2a). The ONE builder every block-0 rewrite uses, so a grow or a migration
     /// keeps the slot.
     fn block0(&self, sb: &Superblock) -> Result<Vec<u8>, FileSystemError> {
-        let sb_bytes = sb.to_bytes()?;
-        let mut sb_block = alloc::vec![0u8; BLOCK_SIZE as usize];
-        sb_block[..sb_bytes.len()].copy_from_slice(&sb_bytes);
-        if let Some(slot) = &self.key_slot {
-            slot.encode_into(&mut sb_block);
-            // XTS (B689): a ciphered volume's superblock carries the v8 stamp on the disk on every rewrite.
-            if slot.cipher == crate::keyslot::CIPHER_AES256_XTS {
-                set_stamp(&mut sb_block, crate::keyslot::VERSION_CIPHERED);
-            }
-        }
-        Ok(sb_block)
+        block0_of(sb, self.key_slot.as_ref())
     }
 
     /// VOLKEY (B684): the volume's key slot, `None` when unkeyed.
@@ -2330,46 +2346,46 @@ impl<D: BlockDevice> UnaFS<D> {
         self.key_slot.as_ref()
     }
 
-    /// VOLKEY (B684): KEY an unkeyed volume — write `slot` (made by
-    /// [`KeySlot::seal`](crate::keyslot::KeySlot::seal)) into block 0 sector 1 and flush. Sector 0 (the
-    /// superblock) is rewritten byte-identical, so under S ([`Doubt`]: each sector lands whole or not) a torn write cannot
-    /// change it; a cut before the write lands leaves the volume unkeyed. Not a commit: `Err` = block 0 may hold the old
-    /// or the new slot (UNAFSCONTRACT3, SR10250). From the next mount on, [`mount`](Self::mount) refuses the volume and
-    /// [`mount_with`](Self::mount_with) opens it. A keyed volume is refused (`AlreadyKeyed`): changing the
-    /// password re-wraps the slot, a separate operation.
-    ///
-    /// XTS (B689): a `cipher = 1` slot is refused here (`Unsupported`) — this volume's blocks are plaintext and
-    /// keying writes block 0 only; a ciphered volume is made by [`encipher`].
-    pub fn set_key_slot(&mut self, slot: crate::keyslot::KeySlot) -> Result<(), FileSystemError> {
-        self.write_gate()?; // VERSIONSCOMPAT (SR154); a closed volume takes no key change either (SR10338)
-        if self.key_slot.is_some() {
-            return Err(FileSystemError::KeySlot(crate::keyslot::KeySlotError::AlreadyKeyed));
-        }
-        if slot.cipher != crate::keyslot::CIPHER_NONE {
-            return Err(FileSystemError::KeySlot(crate::keyslot::KeySlotError::Unsupported));
-        }
-        let sb = self.superblock.clone();
-        self.key_slot = Some(slot);
-        let wrote = self.block0(&sb).map(|b| self.rewrite_block0_op(b));
-        let wrote = wrote.and_then(|r| r);
-        if wrote.is_err() {
-            self.key_slot = None;
-        }
-        wrote
+    /// The keys of this open volume ([`KeySlot::lock`](crate::keyslot::KeySlot::lock) and
+    /// [`KeySlot::for_new_volume`](crate::keyslot::KeySlot::for_new_volume) want them); `None` on a volume without a slot.
+    pub fn volume_key(&self) -> Option<&crate::keyslot::VolumeKey> {
+        self.volume_key.as_ref()
     }
 
-    /// KEYBOOT (B688): REPLACE a keyed volume's slot (a password change: [`KeySlot::rewrap_password`](crate::keyslot::KeySlot::rewrap_password))
-    /// — [`set_key_slot`](Self::set_key_slot) without the `AlreadyKeyed` refusal: block 0 rewritten with sector 0
-    /// byte-identical, then flushed; a failed write leaves the previous slot in RAM (under S, [`Doubt`], the disk holds the
-    /// old or the new slot). Not a commit (UNAFSCONTRACT3, SR10250).
-    pub fn replace_key_slot(&mut self, slot: crate::keyslot::KeySlot) -> Result<(), FileSystemError> {
+    /// Are this volume's blocks ciphertext on the medium? `false`: a volume of before, whatever its slot says.
+    pub fn enciphered(&self) -> bool {
+        self.cipher.is_some()
+    }
+
+    /// The cipher of an enciphered volume, for a reader of its raw blocks beside the mount (it shares the key schedule).
+    pub fn cipher(&self) -> Option<crate::storage::VolumeCipher> {
+        self.cipher.clone()
+    }
+
+    /// KEYBOOT (B688), DISKCIPHER: write another slot for the SAME volume key: the first password
+    /// ([`KeySlot::lock`](crate::keyslot::KeySlot::lock), with the keys it returned) or a new one
+    /// ([`KeySlot::rewrap_password`](crate::keyslot::KeySlot::rewrap_password), with [`volume_key`](Self::volume_key)). A slot
+    /// that does not lead to this volume's key is refused (`KeyRefused`), so no slot can shut the volume for good; a volume
+    /// without a slot is not enciphered and gets none (`NotEnciphered`). Block 0 is rewritten with sector 0 byte-identical, then
+    /// flushed, and no other block is touched; a failed write leaves the previous slot in RAM (under S, [`Doubt`], the disk
+    /// holds the old or the new slot). Not a commit (UNAFSCONTRACT3, SR10250).
+    pub fn replace_key_slot(&mut self, slot: crate::keyslot::KeySlot, held: &crate::keyslot::VolumeKey) -> Result<(), FileSystemError> {
+        use crate::keyslot::KeySlotError;
         self.write_gate()?; // VERSIONSCOMPAT (SR154); a closed volume takes no key change either (SR10338)
+        let (Some(now), Some(key)) = (&self.key_slot, &self.volume_key) else {
+            return Err(FileSystemError::KeySlot(KeySlotError::NotEnciphered));
+        };
+        if slot.enciphered() != now.enciphered() || !slot.leads_to(held) || !crypto_core::ct::ct_eq(held.bytes(), key.bytes()) {
+            return Err(FileSystemError::KeySlot(KeySlotError::KeyRefused));
+        }
         let sb = self.superblock.clone();
         let prev = self.key_slot.replace(slot);
         let wrote = self.block0(&sb).map(|b| self.rewrite_block0_op(b));
         let wrote = wrote.and_then(|r| r);
         if wrote.is_err() {
             self.key_slot = prev;
+        } else {
+            self.volume_key = Some(held.clone());
         }
         wrote
     }
@@ -2652,6 +2668,7 @@ impl<D: BlockDevice> UnaFS<D> {
         };
         self.in_flight = true;
         Ok(Some(StagedCommit {
+            cipher: self.cipher.clone(),
             blocks,
             root,
             slot,
@@ -7051,6 +7068,31 @@ impl<D: BlockDevice> UnaFS<D> {
 /// sits on the disk.
 fn stamp_of(block0: &[u8]) -> u32 {
     u32::from_le_bytes([block0[5], block0[6], block0[7], block0[8]])
+}
+
+/// VOLKEY (B684): block 0 as it must be on disk — the superblock in sector 0 and, on a volume with one, the key slot in
+/// sector 1 (§R2a); an enciphered volume's superblock carries the v8 stamp (XTS, B689). The ONE builder.
+fn block0_of(sb: &Superblock, slot: Option<&crate::keyslot::KeySlot>) -> Result<Vec<u8>, FileSystemError> {
+    let sb_bytes = sb.to_bytes()?;
+    let mut b0 = alloc::vec![0u8; BLOCK_SIZE as usize];
+    b0[..sb_bytes.len()].copy_from_slice(&sb_bytes);
+    if let Some(slot) = slot {
+        slot.encode_into(&mut b0);
+        if slot.enciphered() {
+            set_stamp(&mut b0, crate::keyslot::VERSION_CIPHERED);
+        }
+    }
+    Ok(b0)
+}
+
+/// DISKCIPHER: block 0 of a copy of the volume whose raw block 0 is `src`, `slot` in place of its own: what an install writes.
+/// `src` must be of the current layout (a volume of before is brought to it by its first save).
+pub fn block0_for_copy(src: &[u8], slot: &crate::keyslot::KeySlot) -> Result<Vec<u8>, FileSystemError> {
+    let sb = Superblock::from_block0(src)?;
+    if sb.version != crate::superblock::VERSION_PAGED_MAPS {
+        return Err(SuperblockError::InvalidVersion(sb.version).into());
+    }
+    block0_of(&sb, Some(slot))
 }
 
 /// XTS (B689): write the superblock's `version` field in place.

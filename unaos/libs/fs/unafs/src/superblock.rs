@@ -244,6 +244,19 @@ impl Superblock {
         Ok(sb)
     }
 
+    /// The superblock in a raw block 0 as it is on the medium: of a plain volume, and of an enciphered one (stamped v8, a key
+    /// slot in sector 1), whose sizes are read as well as anyone can. For a reader that does not mount.
+    pub fn from_block0(block0: &[u8]) -> Result<Self, SuperblockError> {
+        let slot = crate::keyslot::KeySlot::parse(block0).ok().flatten();
+        let mut head = [0u8; 512];
+        let n = head.len().min(block0.len());
+        head[..n].copy_from_slice(&block0[..n]);
+        if slot.is_some_and(|s| s.enciphered()) && head[5..9] == crate::keyslot::VERSION_CIPHERED.to_le_bytes() {
+            head[5..9].copy_from_slice(&VERSION_PAGED_MAPS.to_le_bytes());
+        }
+        Self::from_bytes(&head)
+    }
+
     /// Bound every on-disk-derived field against the volume span the
     /// superblock itself declares (BEFS-HARDEN). The volume is untrusted
     /// input: a physically swapped or corrupted card reaches this parser

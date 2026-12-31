@@ -7,40 +7,32 @@
 //! format entry of its own. [`format`] is that entry, over ANY [`BlockDevice`] — a host file, a
 //! [`MemDevice`](crate::MemDevice), or a partition of a 512 B-sector medium through
 //! [`BlockAdapter`] ([`format_partition`]). `tools/unafs init` and `handlers/amber_bytes` both call
-//! it; the bytes it writes are exactly those of [`UnaFS::format_with_version`] (it is that function
-//! behind a parameter block and a geometry check).
+//! it; it is [`UnaFS::format`] behind a parameter block and a geometry check, so the volume is enciphered
+//! from its first write (DISKCIPHER) and has no password yet.
 //!
 //! Determinism: the format writes the clock ([`crate::clock::now`]) into the reserved inodes'
-//! timestamps; with a clock hook installed the format is byte-reproducible (the KATs pin it).
+//! timestamps, and a key of its own into the slot: no two formats write the same bytes.
 
 use crate::adapter::{BlockAdapter, SECTORS_PER_BLOCK, SectorDevice};
 use crate::fs::{FileSystemError, UnaFS};
 use crate::storage::{BLOCK_SIZE, BlockDevice};
-use crate::superblock::{MAX_BLOCK_COUNT, MIN_SUPPORTED_VERSION, SuperblockError, VERSION};
+use crate::superblock::{MAX_BLOCK_COUNT, SuperblockError, VERSION};
 
 /// The smallest volume [`format`] accepts, in 4096 B blocks (1 MiB): the superblock, the root
 /// area, the reserved inodes, the maps and the catalog trees with room to spare.
 pub const MIN_BLOCKS: u64 = 256;
 
 /// What to make.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct FormatParams {
-    /// On-disk version, in `MIN_SUPPORTED_VERSION..=VERSION` (default: the current one).
-    pub version: u32,
     /// Volume size in blocks; `None` = the whole device.
     pub blocks: Option<u64>,
-}
-
-impl Default for FormatParams {
-    fn default() -> Self {
-        Self { version: VERSION, blocks: None }
-    }
 }
 
 impl FormatParams {
     /// The current version, sized to `size_mb` MiB (the `tools/unafs init --size-mb` spelling).
     pub fn sized_mb(size_mb: u64) -> Self {
-        Self { version: VERSION, blocks: Some(size_mb.saturating_mul(1024 * 1024) / BLOCK_SIZE) }
+        Self { blocks: Some(size_mb.saturating_mul(1024 * 1024) / BLOCK_SIZE) }
     }
 }
 
@@ -51,9 +43,6 @@ fn refuse(why: &'static str) -> FileSystemError {
 
 /// The volume size [`format`] will use on a device of `device_blocks` blocks.
 pub fn volume_blocks(device_blocks: u64, p: &FormatParams) -> Result<u64, FileSystemError> {
-    if !(MIN_SUPPORTED_VERSION..=VERSION).contains(&p.version) {
-        return Err(SuperblockError::InvalidVersion(p.version).into());
-    }
     let n = match p.blocks {
         Some(b) if device_blocks != 0 && b > device_blocks => {
             return Err(refuse("the volume is larger than the device"));
@@ -93,6 +82,9 @@ impl<D: BlockDevice> BlockDevice for Bounded<'_, D> {
     fn flush(&mut self) -> Result<(), crate::storage::Error> {
         self.dev.flush()
     }
+    fn set_cipher(&mut self, cipher: Option<crate::storage::VolumeCipher>) -> Result<(), crate::storage::Error> {
+        self.dev.set_cipher(cipher)
+    }
     fn write_sector_in_block(&mut self, id: u64, sector: usize, buf: &[u8]) -> Result<(), crate::storage::Error> {
         if id >= self.blocks {
             return Err(crate::storage::Error::OutOfBounds(id));
@@ -112,19 +104,20 @@ pub struct Formatted {
 }
 
 /// Format `block` with a fresh UnaFS (see the module doc) and flush it. Refuses — before writing —
-/// a version outside the supported range, a volume larger than the device, or one outside
+/// a volume larger than the device, or one outside
 /// `MIN_BLOCKS..=MAX_BLOCK_COUNT`. The volume is committed (generation 1) when this returns; mount
 /// it with [`UnaFS::mount`].
 pub fn format<D: BlockDevice>(block: &mut D, params: &FormatParams) -> Result<Formatted, FileSystemError> {
     let blocks = volume_blocks(block.block_count(), params)?;
-    let fs = UnaFS::format_with_version(Bounded { dev: block, blocks }, 0, params.version)?;
+    let fs = UnaFS::format(Bounded { dev: block, blocks }, 0)?;
     let rep = Formatted {
-        version: params.version,
+        version: VERSION,
         blocks,
         generation: fs.root_generation(),
         free_blocks: fs.free_blocks(),
     };
     drop(fs); // Drop flushes the device.
+    block.set_cipher(None)?; // the caller's device reads the medium again, as before the call
     block.flush()?;
     Ok(rep)
 }

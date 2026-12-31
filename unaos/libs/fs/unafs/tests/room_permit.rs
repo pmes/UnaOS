@@ -29,7 +29,7 @@ use unafs::inode::AttributeValue;
 use unafs::{BLOCK_SIZE, MemDevice, Replaced, RoomPermit, UnaFS};
 
 fn vol(blocks: u64) -> UnaFS<MemDevice> {
-    let mut fs = UnaFS::format(MemDevice::with_blocks(blocks), 0).expect("format");
+    let mut fs = UnaFS::format_with_version(MemDevice::with_blocks(blocks), 0, unafs::superblock::VERSION).expect("format");
     fs.set_versioning(true);
     fs
 }
@@ -478,7 +478,7 @@ fn spill_attrs() -> BTreeMap<String, AttributeValue> {
 /// of long-named entries whose rewrite nearly spends the reserve), filled to `top` usable blocks.
 fn threshold_base(bigdir: bool, top: u64) -> (std::sync::Arc<Vec<u8>>, u64, u64, u64, Vec<(u64, u64)>) {
     clock();
-    let mut fs = UnaFS::format(Dev::blank(2048), 0).expect("format");
+    let mut fs = UnaFS::format_with_version(Dev::blank(2048), 0, unafs::superblock::VERSION).expect("format");
     let root = fs.superblock().root_inode;
     let parent = if bigdir {
         let d = fs.mkdir(root, "d".into()).unwrap();
@@ -668,7 +668,7 @@ fn permit_frees_equals_what_drop_versions_reports() {
 #[test]
 fn replace_fresh_on_the_review_volume_never_drops_then_refuses() {
     let base = |left: u64| {
-        let mut fs = UnaFS::format(MemDevice::with_blocks(512), 0).unwrap();
+        let mut fs = UnaFS::format_with_version(MemDevice::with_blocks(512), 0, unafs::superblock::VERSION).unwrap();
         let root = fs.superblock().root_inode;
         let d = fs.create_file(root, "doc.txt".into()).unwrap();
         fs.set_versioning(true);
@@ -714,7 +714,7 @@ fn replace_fresh_on_the_review_volume_never_drops_then_refuses() {
 /// versions stay (they free nothing), a drop that lands is followed by a landed write, and a refusal removed nothing.
 #[test]
 fn a_snapshot_never_makes_the_drop_land_and_the_save_refuse() {
-    let mut base = UnaFS::format(Dev::blank(1024), 0).unwrap();
+    let mut base = UnaFS::format_with_version(Dev::blank(1024), 0, unafs::superblock::VERSION).unwrap();
     base.set_versioning(true);
     let root = base.superblock().root_inode;
     let mut pinned_files = Vec::new();

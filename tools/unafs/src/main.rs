@@ -120,41 +120,36 @@ fn mount_dev(device: FileDevice, key: &Key) -> Result<FileSystem> {
     })
 }
 
-/// VOLKEY (B684): a keyed volume's raw views (`dump`) need the key too: the slot in block 0 is read and, when
-/// present, unwrapped with the key on stdin before anything else is read.
-fn key_gate_raw(img: &str, key: &Key) -> Result<()> {
+/// The key of a volume for its raw view (`dump`): with the password or the words on stdin where it has one, without where it has none yet;
+/// `None` for a volume that is not enciphered.
+fn raw_key(img: &str, key: &Key) -> Result<Option<unafs::VolumeKey>> {
     use std::io::Read;
     let mut b0 = vec![0u8; unafs::BLOCK_SIZE as usize];
     std::fs::File::open(img).and_then(|mut f| f.read_exact(&mut b0)).context("reading block 0")?;
-    let slot = unafs::KeySlot::parse(&b0).map_err(|e| anyhow::anyhow!("key slot: {e}"))?;
-    if let Some(slot) = slot {
+    let Some(slot) = unafs::KeySlot::parse(&b0).map_err(|e| anyhow::anyhow!("key slot: {e}"))? else {
+        return Ok(None);
+    };
+    let held = if slot.is_open() {
+        slot.unwrap_open()
+    } else {
         let Some(u) = key.unlock() else {
-            anyhow::bail!("this volume is KEYED (VOLKEY): it opens only with its key — pass --password-stdin or --recovery-stdin and the key on stdin");
+            anyhow::bail!("this volume has a password: pass --password-stdin or --recovery-stdin and the key on stdin");
         };
-        drop(slot.unwrap(&u).map_err(|e| anyhow::anyhow!("key slot: {e}"))?);
-        // XTS (B689): `dump` reads the raw medium; a ciphered volume's blocks there are ciphertext (§R2b).
-        anyhow::ensure!(
-            slot.cipher != unafs::keyslot::CIPHER_AES256_XTS,
-            "this volume is ENCIPHERED (XTS): its raw blocks are ciphertext — the mounted commands (ls, cat, …) read it with the key"
-        );
-    }
-    Ok(())
+        slot.unwrap(&u)
+    };
+    let held = held.map_err(|e| anyhow::anyhow!("key slot: {e}"))?;
+    Ok(slot.enciphered().then_some(held))
 }
 
 #[derive(Subcommand)]
 enum Commands {
-    /// VOLKEY (B684): KEY an unkeyed volume with the password on stdin (`--password-stdin`): a fresh data key
-    /// is wrapped by Argon2id(password) and by a fresh recovery key, the slot goes into block 0 sector 1, and
-    /// the 24 recovery words are printed ONCE (never written anywhere). From then on every command refuses the
-    /// volume without its key. Without `--cipher` the data blocks stay plaintext (unafs-records.md §R2a).
+    /// Put the password on stdin (`--password-stdin`) on a volume that has none. The 24 recovery words are printed ONCE and written
+    /// nowhere; from then on every command needs the password or the words. A volume is enciphered from its creation, so only its
+    /// key slot is written. One made by an older version is not: it is enciphered as a copy (`<img>.xts-tmp`) renamed over the image, so
+    /// a cut leaves the old image whole; that needs free disk for one copy.
     Key {
         #[arg(short, long, default_value = "unafs.img")]
         img: String,
-        /// XTS (B689): also ENCIPHER the volume — every block but block 0 AES-256-XTS under the data key
-        /// (§R2b, superblock stamped v8). Done as a copy (`<img>.xts-tmp`, block 0 last, flushed) renamed over
-        /// the image, so a cut leaves the plaintext image whole. Needs a v7 volume and free disk for one copy.
-        #[arg(long)]
-        cipher: bool,
     },
     /// Initialize a new unafs.img vault
     Init {
@@ -863,13 +858,13 @@ async fn main() -> Result<()> {
     let vkey = Key::read(&cli)?; // VOLKEY: not `key` — attribute commands bind a field of that name
 
     match &cli.command {
-        Commands::Key { img, cipher } => {
+        Commands::Key { img } => {
             let Key::Password(pw) = &vkey else {
                 anyhow::bail!("key: pass the new password with --password-stdin");
             };
             let device = FileDevice::open(img).context("Failed to open device")?;
             let mut fs = FileSystem::mount(device).map_err(|e| match e {
-                unafs::fs::FileSystemError::KeyRequired => anyhow::anyhow!("'{img}' is already keyed"),
+                unafs::fs::FileSystemError::KeyRequired => anyhow::anyhow!("'{img}' already has a password"),
                 e => anyhow::Error::new(e),
             })?;
             let mut urandom = std::fs::File::open("/dev/urandom").context("opening /dev/urandom")?;
@@ -877,8 +872,14 @@ async fn main() -> Result<()> {
                 use std::io::Read;
                 urandom.read_exact(b).expect("/dev/urandom read");
             };
-            let words = if *cipher {
-                // XTS (B689): the mount above proved the volume unkeyed and drained its reclaim queue; every op
+            let words = if let (true, Some(open), Some(held)) = (fs.enciphered(), fs.key_slot().cloned(), fs.volume_key().cloned()) {
+                let (slot, words, key) = open
+                    .lock(&held, pw, unafs::KdfParams::HOST, &mut fill)
+                    .map_err(|e| anyhow::anyhow!("key slot: {e}"))?;
+                fs.replace_key_slot(slot, &key).context("writing the key slot")?;
+                words
+            } else {
+                // XTS (B689): the mount above proved the volume has no key and drained its reclaim queue; every op
                 // commits, so the image on disk is the committed volume once the mount is dropped (flushed).
                 drop(fs);
                 let (slot, words, key) = unafs::KeySlot::seal_ciphered(pw, unafs::KdfParams::HOST, &mut fill)
@@ -897,22 +898,14 @@ async fn main() -> Result<()> {
                 })?;
                 drop((key, src, dst));
                 std::fs::rename(&tmp, img).with_context(|| format!("renaming '{tmp}' over '{img}'"))?;
-                println!("'{img}' is keyed and ENCIPHERED: {n} blocks, every block but block 0 AES-256-XTS (superblock v8).");
-                words
-            } else {
-                let (slot, words) = unafs::KeySlot::seal(pw, unafs::KdfParams::HOST, &mut fill)
-                    .map_err(|e| anyhow::anyhow!("key slot: {e}"))?;
-                fs.set_key_slot(slot).context("writing the key slot")?;
+                println!("'{img}' was not enciphered and now is: {n} blocks.");
                 words
             };
-            println!("'{img}' is keyed (argon2id m=64MiB t=3 p=4). Its RECOVERY KEY, shown this once and stored nowhere:");
+            println!("'{img}' is enciphered (all but its first block) and opens with the password (argon2id m=64MiB t=3 p=4). Its RECOVERY KEY, shown this once and stored nowhere:");
             println!();
             println!("    {}", words.as_str());
             println!();
             println!("Write it down. It opens the volume (--recovery-stdin) if the password is lost.");
-            if !*cipher {
-                println!("The slot gates every UnaFS reader; the data blocks are plaintext (--cipher enciphers them).");
-            }
         }
         Commands::Init { path, size_mb } => {
             println!(
@@ -1221,8 +1214,8 @@ async fn main() -> Result<()> {
         }
         Commands::Dump { records, img } => {
             anyhow::ensure!(*records, "dump: pass --records (the only view today)");
-            key_gate_raw(img, &vkey)?; // VOLKEY (B684): a keyed volume's records need its key too
-            print!("{}", dump::dump_records(img)?);
+            let held = raw_key(img, &vkey)?;
+            print!("{}", dump::dump_records(img, held.as_ref())?);
         }
         Commands::Fsck { img, repair } => {
             let device = FileDevice::open(img).context("Failed to open device")?;

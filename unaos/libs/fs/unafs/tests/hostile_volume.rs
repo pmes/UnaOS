@@ -42,7 +42,7 @@ fn sized_device(size_mb: u64) -> MemDevice {
 
 /// Format a small valid volume on an in-memory device.
 fn formatted(size_mb: u64) -> UnaFS<MemDevice> {
-    UnaFS::format(sized_device(size_mb), size_mb).expect("format must succeed")
+    UnaFS::format_with_version(sized_device(size_mb), size_mb, unafs::superblock::VERSION).expect("format must succeed")
 }
 
 /// Format a small valid volume and hand back the raw device.

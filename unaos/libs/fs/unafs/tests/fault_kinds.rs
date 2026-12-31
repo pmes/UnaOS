@@ -771,7 +771,7 @@ fn resolve_through_another_volume_is_unknown() {
     let older = d.resolve(&mut Dev::over(later.clone(), sc.blocks));
     let behind = d.resolve(&mut Dev::over(sc.base.clone(), sc.blocks));
     clock();
-    let other_vol = UnaFS::format(Dev::blank(sc.blocks), 0).unwrap().test_device_mut().flatten();
+    let other_vol = UnaFS::format_with_version(Dev::blank(sc.blocks), 0, unafs::superblock::VERSION).unwrap().test_device_mut().flatten();
     let other = d.resolve(&mut Dev::over(other_vol, sc.blocks));
     let why = |l: &Landing| match l {
         Landing::Unknown(u) => format!("Unknown({:?})", u.why()),

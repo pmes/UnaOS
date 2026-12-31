@@ -220,7 +220,7 @@ pub fn probe_part(dev: &mut dyn Block, first: u64, sectors: u64) -> String {
     }
     if sectors >= 8 {
         if let Ok(b0) = amber_core::block::read_vec(dev, first, 8) {
-            if let Ok(sb) = unafs::Superblock::from_bytes(&b0) {
+            if let Ok(sb) = unafs::Superblock::from_block0(&b0) {
                 let blocks = sb.block_count.min(sectors / 8);
                 return match unafs_probe(dev, first, blocks) {
                     Ok(s) => format!("unafs v{} {} blocks: {s}", sb.version, sb.block_count),

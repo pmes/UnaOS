@@ -129,7 +129,7 @@ fn rv_enum(name: &str, base: &Arc<Vec<u8>>, blocks: u64, path: Path, versioning:
 
 fn small_vol(blocks: u64) -> UnaFS<Dev> {
     clock();
-    UnaFS::format(Dev::blank(blocks), 0).expect("format")
+    UnaFS::format_with_version(Dev::blank(blocks), 0, unafs::superblock::VERSION).expect("format")
 }
 
 /// A caller's own transaction around `f` (autocommit off), ended by the caller's commit: the commit's fate is its own
@@ -761,7 +761,7 @@ mod fingerprint {
         unafs::clock::set_clock_hook(|| 1_790_000_000);
         let mut d = MemDevice::new();
         d.write_block(2047, &vec![0u8; BLOCK_SIZE as usize]).unwrap();
-        let mut fs = UnaFS::format(Rec { inner: d, log: Vec::new() }, 0).unwrap();
+        let mut fs = UnaFS::format_with_version(Rec { inner: d, log: Vec::new() }, 0, unafs::superblock::VERSION).unwrap();
         fs.set_versioning(true);
         let root = fs.superblock().root_inode;
         let x = fs.create_file(root, "x".into()).unwrap();

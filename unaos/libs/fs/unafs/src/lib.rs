@@ -37,6 +37,7 @@ extern crate alloc;
 pub mod adapter;
 pub mod btree;
 pub mod clock;
+pub mod entropy; // DISKCIPHER: where a new volume's key comes from
 pub mod catalog;
 pub mod codec;
 pub mod format;

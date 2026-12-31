@@ -396,10 +396,11 @@ fn walk_imap(
     Ok(slots)
 }
 
-/// The whole dump. Reads the image only (never mounts, never writes).
-pub fn dump_records(img: &str) -> Result<String> {
+/// The whole dump. Reads the image only (never mounts, never writes), through the cipher of an enciphered volume (`key`).
+pub fn dump_records(img: &str, key: Option<&unafs::VolumeKey>) -> Result<String> {
     let mut out = String::new();
     let mut raw = FileDevice::open_read_only(img)?;
+    raw.set_cipher(key.map(unafs::storage::VolumeCipher::new).transpose()?)?;
     let mut block = vec![0u8; BS];
     raw.read_block(0, &mut block)?;
     let version = dump_superblock(&block, &mut out)?;

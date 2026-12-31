@@ -449,7 +449,7 @@ pub struct Scene {
 /// holding `old` (its rows `old_attrs`, one earlier version) — or no `doc.txt`.
 pub fn scene(old: Option<&[u8]>) -> Scene {
     clock();
-    let mut fs = UnaFS::format(Dev::blank(VOL), 0).expect("format");
+    let mut fs = UnaFS::format_with_version(Dev::blank(VOL), 0, unafs::superblock::VERSION).expect("format");
     fs.set_versioning(true);
     let root = fs.superblock().root_inode;
     let o = fs.create_file(root, "other.txt".into()).unwrap();
@@ -495,7 +495,7 @@ pub fn scene_like(sc: &Scene) -> Scene {
 /// `doc.txt` of `doc_blocks` blocks, then a filler until at most `left` usable blocks remain (a 512-block volume).
 pub fn full(doc_blocks: usize, left: u64, versioned_doc: bool) -> (UnaFS<Dev>, u64) {
     clock();
-    let mut fs = UnaFS::format(Dev::blank(512), 0).expect("format");
+    let mut fs = UnaFS::format_with_version(Dev::blank(512), 0, unafs::superblock::VERSION).expect("format");
     let root = fs.superblock().root_inode;
     let doc = fs.create_file(root, DOC.into()).unwrap();
     fs.set_attribute(doc, "owner".into(), s("alice")).unwrap();

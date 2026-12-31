@@ -25,7 +25,7 @@ use unafs::fs::FileSystemError;
 use unafs::{BLOCK_SIZE, BlockDevice, FileKind, Inode, MemDevice, RING_MAX, ReclaimEntry, UnaFS};
 
 fn vol(blocks: u64) -> UnaFS<MemDevice> {
-    let mut fs = UnaFS::format(MemDevice::with_blocks(blocks), 0).expect("format");
+    let mut fs = UnaFS::format_with_version(MemDevice::with_blocks(blocks), 0, unafs::superblock::VERSION).expect("format");
     fs.set_versioning(true);
     fs
 }

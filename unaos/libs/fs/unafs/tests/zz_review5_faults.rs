@@ -444,7 +444,7 @@ fn base_small(version: Option<u32>) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
     let dev = MemDevice::with_blocks(512);
     let mut fs = match version {
         Some(v) => UnaFS::format_with_version(dev, 0, v).unwrap(),
-        None => UnaFS::format(dev, 0).unwrap(),
+        None => UnaFS::format_with_version(dev, 0, unafs::superblock::VERSION).unwrap(),
     };
     let root = fs.superblock().root_inode;
     let other = pattern(1, 2 * BLK + 5);
@@ -459,7 +459,7 @@ fn base_small(version: Option<u32>) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
 
 fn base_multi() -> (Vec<u8>, Vec<u8>, Vec<u8>) {
     set_clock(1_790_000_000);
-    let mut fs = UnaFS::format(MemDevice::with_blocks(512), 0).unwrap();
+    let mut fs = UnaFS::format_with_version(MemDevice::with_blocks(512), 0, unafs::superblock::VERSION).unwrap();
     let root = fs.superblock().root_inode;
     let o = fs.create_file(root, "other.txt".into()).unwrap();
     let d = fs.create_file(root, "doc.txt".into()).unwrap();
@@ -1607,7 +1607,7 @@ fn r5_big_replace_sampled() {
     eprintln!("[r4] big seed={seed}");
     let mut rng = Rng(seed);
     set_clock(1_790_000_000);
-    let mut fs = UnaFS::format(MemDevice::with_blocks(12288), 0).unwrap();
+    let mut fs = UnaFS::format_with_version(MemDevice::with_blocks(12288), 0, unafs::superblock::VERSION).unwrap();
     let root = fs.superblock().root_inode;
     let other = pattern(1, 2 * BLK + 5);
     let o = fs.create_file(root, "other.txt".into()).unwrap();
@@ -1666,7 +1666,7 @@ fn r5_notlanded_after_a_version_drop_landed() {
     // the second volume: the oldest kept version belongs to another file (ver.bin), doc.txt has a newer one
     let base_other_oldest = || {
         set_clock(1_790_000_000);
-        let mut fs = UnaFS::format(MemDevice::with_blocks(512), 0).unwrap();
+        let mut fs = UnaFS::format_with_version(MemDevice::with_blocks(512), 0, unafs::superblock::VERSION).unwrap();
         let root = fs.superblock().root_inode;
         fs.set_versioning(true);
         let v = fs.create_file(root, "ver.bin".into()).unwrap();
@@ -2112,9 +2112,9 @@ fn r5_doubt_volume_binding() {
         e_img[BLK..2 * BLK].copy_from_slice(&pristine[BLK..2 * BLK]);
         let e = through(e_img);
         // F: another volume of the same geometry, freshly formatted; G: a blank disk; H: a volume of another size
-        let f = through(UnaFS::format(MemDevice::with_blocks(512), 0).unwrap().into_device().into_bytes());
+        let f = through(UnaFS::format_with_version(MemDevice::with_blocks(512), 0, unafs::superblock::VERSION).unwrap().into_device().into_bytes());
         let g = through(vec![0u8; 512 * BLK]);
-        let hh = through(UnaFS::format(MemDevice::with_blocks(768), 0).unwrap().into_device().into_bytes());
+        let hh = through(UnaFS::format_with_version(MemDevice::with_blocks(768), 0, unafs::superblock::VERSION).unwrap().into_device().into_bytes());
         // I: the same volume restored to its state TWO saves earlier is 'pristine' here; J: the real medium itself
         let j = through(real.clone());
         for (name, l, must_be_unknown) in [
@@ -2372,7 +2372,7 @@ fn r5_x10_x11_a_read_fault_belongs_to_the_call_that_met_it() {
 #[test]
 fn r5_x12_a_read_fault_inside_a_callers_open_transaction() {
     set_clock(1_790_000_000);
-    let mut fs = UnaFS::format(MemDevice::with_blocks(40960), 0).unwrap(); // 40 refcount leaves; the cache is cut to 16
+    let mut fs = UnaFS::format_with_version(MemDevice::with_blocks(40960), 0, unafs::superblock::VERSION).unwrap(); // 40 refcount leaves; the cache is cut to 16
     let root = fs.superblock().root_inode;
     let a = fs.create_file(root, "a.bin".into()).unwrap();
     fs.write_data(a, 0, &pattern(1, 8 * BLK)).unwrap();
@@ -2528,13 +2528,18 @@ fn r5_grow_under_write_faults() {
     assert!(falses.is_empty(), "{} grow answer(s) contradicted by a fresh mount", falses.len());
 }
 
-/// `set_key_slot` (one block-0 rewrite, not a commit) under the same faults. Ok = every cut image is the keyed volume
-/// (a plain mount answers KeyRequired); Err(VolumeAtRisk) = anything; any other Err = every cut image is the unkeyed
-/// volume, mounting plain with the file ("block 0 holds the old bytes").
+/// `replace_key_slot` (one block-0 rewrite, not a commit) under the same faults: a new password on a locked volume. Ok =
+/// every cut image holds the new slot; Err(VolumeAtRisk) = anything; any other Err = every cut image holds the old one
+/// ("block 0 holds the old bytes"). Either way the volume key opens the volume and the file reads.
 #[test]
-fn r5_set_key_slot_under_write_faults() {
+fn r5_replace_key_slot_under_write_faults() {
+    /// A slot of before (version 1, not enciphered), password `old-disk-pw`: this device carries no cipher.
+    const V1: &str = "554e4146534b5331010000000000000002000000004c00000200000001000000024b90610ea7fc9ddac32899669f1455b23bc0d1be972c0d8ab358094a4e1f8c2a17add81f70ec4d7871280c15991f3409e0012710654a00c9eb7ef9c2c1905a8a23c6712ea1089aea955359168f44c5622bf0416e875c7d3aa38879c67f7435121b20b11e778ceda0a3fccf58b2e010426c68b46f315ea40d1512168193d701142096a60ddd9e4177d2a5ba75689aee5f3f10eaa65b2920";
     let mut rng = Rng(seed() ^ 0x5107);
-    let (img, old, _other) = base_small(None);
+    let (mut img, old, _other) = base_small(None);
+    for (i, b) in img[SEC..SEC + V1.len() / 2].iter_mut().enumerate() {
+        *b = u8::from_str_radix(&V1[2 * i..2 * i + 2], 16).unwrap();
+    }
     let mut n = 0u8;
     let mut fill = |b: &mut [u8]| {
         for x in b.iter_mut() {
@@ -2542,20 +2547,27 @@ fn r5_set_key_slot_under_write_faults() {
             *x = n;
         }
     };
-    let slot = unafs::KeySlot::seal(b"pw", unafs::KdfParams::FLOOR, &mut fill).expect("slot").0;
+    let was = unafs::KeySlot::parse(&img[..BLK]).expect("slot").expect("slot");
+    let pw = unafs::Unlock::Password(b"old-disk-pw");
+    let held = was.unwrap(&pw).expect("key");
+    let slot = was.rewrap_password(&pw, b"pw", &mut fill).expect("rewrap");
     #[derive(Debug, PartialEq, Clone)]
     enum K {
-        Unkeyed,
-        Keyed,
+        Old,
+        New,
         Broken(String),
     }
     let seen = |i: &[u8]| -> K {
-        match UnaFS::mount(MemDevice::from_bytes(i.to_vec())) {
+        let which = match unafs::KeySlot::parse(&i[..BLK]) {
+            Ok(Some(s)) if s.to_bytes() == slot.to_bytes() => K::New,
+            Ok(Some(s)) if s.to_bytes() == was.to_bytes() => K::Old,
+            o => return K::Broken(format!("another slot: {}", o.is_ok())),
+        };
+        match UnaFS::mount_with_key(MemDevice::from_bytes(i.to_vec()), &held) {
             Ok(mut m) => match m.resolve_path("/doc.txt").and_then(|id| m.read_data(id, 0, old.len() as u64)) {
-                Ok(d) if d == old => K::Unkeyed,
-                o => K::Broken(format!("unkeyed, doc: {:?}", o.map(|d| d.len()))),
+                Ok(d) if d == old => which,
+                o => K::Broken(format!("doc: {:?}", o.map(|d| d.len()))),
             },
-            Err(FileSystemError::KeyRequired) => K::Keyed,
             Err(e) => K::Broken(format!("{e:?}")),
         }
     };
@@ -2564,18 +2576,18 @@ fn r5_set_key_slot_under_write_faults() {
     for (through, rmw) in [(true, false), (false, false)] {
         let sites = BTreeSet::from([0u64]);
         for plan in fault_plans(&sites, 1) {
-            let what = format!("[set_key_slot through={through} w={:?} post={:?}]", plan.w, plan.post);
+            let what = format!("[replace_key_slot through={through} w={:?} post={:?}]", plan.w, plan.post);
             let h = H::new(Core::new(img.clone(), through, rmw));
-            let mut fs = UnaFS::mount(h.clone()).unwrap();
+            let mut fs = UnaFS::mount_with_key(h.clone(), &held).unwrap();
             h.0.borrow_mut().arm(plan);
-            let r = fs.set_key_slot(slot.clone());
+            let r = fs.replace_key_slot(slot.clone(), &held);
             runs += 1;
             let all: Vec<K> = h.0.borrow().cut_images(&mut rng, 2).iter().map(|(_, i)| seen(i)).collect();
             match &r {
                 Ok(()) => {
                     ok += 1;
                     // a cut may still drop an unflushed cache only if the call did not flush: Ok means flushed
-                    if !all.iter().all(|k| *k == K::Keyed) {
+                    if !all.iter().all(|k| *k == K::New) {
                         falses.push(format!("{what}: Ok; fresh mounts: {all:?}"));
                     }
                 }
@@ -2587,7 +2599,7 @@ fn r5_set_key_slot_under_write_faults() {
                 }
                 Err(e) => {
                     err += 1;
-                    if !all.iter().all(|k| *k == K::Unkeyed) {
+                    if !all.iter().all(|k| *k == K::Old) {
                         falses.push(format!("{what}: Err({e:?}) standing={:?} key_slot in RAM={}; fresh mounts: {all:?}", fs.standing(), fs.key_slot().is_some()));
                     }
                 }
@@ -2598,7 +2610,7 @@ fn r5_set_key_slot_under_write_faults() {
     for l in falses.iter().take(12) {
         eprintln!("[r5 key]   FALSE: {l}");
     }
-    assert!(falses.is_empty(), "{} set_key_slot answer(s) contradicted by a fresh mount", falses.len());
+    assert!(falses.is_empty(), "{} replace_key_slot answer(s) contradicted by a fresh mount", falses.len());
 }
 
 /// `recover` (fsck with repair: its commits) under the same faults, three device shapes. Ok or any Err but VolumeAtRisk
@@ -2844,7 +2856,7 @@ fn r6_whole_unchecked_damaged_are_true() {
 #[test]
 fn r6_ring_cap_drop_is_counted() {
     set_clock(1_790_000_000);
-    let mut fs = UnaFS::format(MemDevice::with_blocks(2048), 0).unwrap();
+    let mut fs = UnaFS::format_with_version(MemDevice::with_blocks(2048), 0, unafs::superblock::VERSION).unwrap();
     let root = fs.superblock().root_inode;
     fs.set_versioning(true);
     let id = fs.create_file(root, "doc.txt".into()).unwrap();
@@ -2865,7 +2877,7 @@ fn r6_ring_cap_drop_is_counted() {
     assert_eq!(reported, 1);
 }
 
-/// What a caller holds in the at-risk states that carry NO doubt: a Result op under autocommit, `grow`, `set_key_slot`.
+/// What a caller holds in the at-risk states that carry NO doubt: a Result op under autocommit, `grow`, `replace_key_slot`.
 /// Prints, for each, the error, the standing, and whether anything in the answer can be resolved (nothing asserted
 /// beyond the answer being at risk only when its look failed or saw damage).
 #[test]

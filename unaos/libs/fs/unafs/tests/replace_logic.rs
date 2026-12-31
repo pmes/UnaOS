@@ -545,7 +545,7 @@ fn a_kept_version_larger_than_the_bound_is_kept_and_reported() {
     // UNAFSPERMIT (SR10262, R2-5): the 10 % bound of a 4096-block volume is 409 blocks: a replace that keeps a 450-block
     // old file keeps it, and ANOTHER file's older version stays; the bound is a reported figure.
     clock();
-    let mut fs = UnaFS::format(Dev::blank(4096), 0).unwrap();
+    let mut fs = UnaFS::format_with_version(Dev::blank(4096), 0, unafs::superblock::VERSION).unwrap();
     fs.set_versioning(true);
     let root = fs.superblock().root_inode;
     let other = fs.create_file(root, "other.txt".into()).unwrap();

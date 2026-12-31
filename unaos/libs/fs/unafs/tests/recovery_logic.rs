@@ -39,7 +39,7 @@ fn fresh_fs(block_count: u64) -> UnaFS<MemDevice> {
     device
         .write_block(block_count - 1, &empty_block)
         .expect("Failed to set disk size");
-    UnaFS::format(device, 20).expect("Format failed")
+    UnaFS::format_with_version(device, 20, unafs::superblock::VERSION).expect("Format failed")
 }
 
 // --- R1: power cut BEFORE the root flip → the old tree, whole ---------------
@@ -515,7 +515,7 @@ fn a_failed_reload_changes_nothing_and_a_later_one_succeeds() {
     let mut device = MemDevice::new();
     device.write_block(4999, &vec![0u8; BLOCK_SIZE as usize]).unwrap();
     let fail = std::rc::Rc::new(std::cell::Cell::new(false));
-    let mut fs = UnaFS::format(Failing { inner: device, fail: fail.clone() }, 20).unwrap();
+    let mut fs = UnaFS::format_with_version(Failing { inner: device, fail: fail.clone() }, 20, unafs::superblock::VERSION).unwrap();
     let root = fs.superblock().root_inode;
     let gen0 = fs.root_generation();
     fs.set_autocommit(false);

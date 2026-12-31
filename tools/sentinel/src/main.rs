@@ -84,9 +84,15 @@ fn main() -> Result<()> {
         if let Ok(mut device) = FileDevice::open_read_only(&vault_path) {
             let mut sb_block = vec![0u8; BLOCK_SIZE as usize];
             if device.read_block(0, &mut sb_block).is_ok() {
-                if let Ok(sb) = Superblock::from_bytes(&sb_block) {
+                if let Ok(sb) = Superblock::from_block0(&sb_block) {
                     let total_mb = (sb.block_count * BLOCK_SIZE) / (1024 * 1024);
                     println!("   [PASS] Vault Signature Valid: UNAFS v{}", sb.version);
+                    // An enciphered vault without a password opens by itself; one with a password keeps its free space to itself.
+                    if let Ok(Some(slot)) = unafs::KeySlot::parse(&sb_block) {
+                        if let (true, Ok(key)) = (slot.enciphered(), slot.unwrap_open()) {
+                            let _ = unafs::storage::VolumeCipher::new(&key).and_then(|c| device.set_cipher(Some(c)));
+                        }
+                    }
                     // Free space lives in the active root record since format v3
                     // (the superblock no longer carries a mutable free count).
                     match unafs::root::read_active(&mut device) {

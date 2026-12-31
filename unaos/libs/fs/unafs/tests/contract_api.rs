@@ -107,6 +107,9 @@ const CLASSES: &[(&str, Class)] = &[
     ("map_shape", Accessor),
     ("map_block_total", Accessor),
     ("key_slot", Accessor),
+    ("volume_key", Accessor),
+    ("enciphered", Accessor),
+    ("cipher", Accessor),
     ("has_staged", Accessor),
     ("holds_staged", Accessor),
     ("fresh_held", Accessor),
@@ -114,7 +117,6 @@ const CLASSES: &[(&str, Class)] = &[
     ("versioning", Accessor),
     ("version_bound_blocks", Accessor),
     ("last_permitted", Accessor), // UNAFSPERMIT (SR10262)
-    ("set_key_slot", Mutate),
     ("replace_key_slot", Mutate),
     ("commit", Mutate),
     ("commit_answer", Mutate),
@@ -191,7 +193,7 @@ const CLASSES: &[(&str, Class)] = &[
 
 /// Pinned counts per class: a change here is a deliberate classification, never an accident.
 const PINNED: &[(Class, usize)] =
-    &[(Mutate, 42), (Read, 31), (Accessor, 28), (Config, 8), (Lifecycle, 14), (Trait, 2), (TestOnly, 2), (Resolve, 1)];
+    &[(Mutate, 41), (Read, 31), (Accessor, 31), (Config, 8), (Lifecycle, 14), (Trait, 2), (TestOnly, 2), (Resolve, 1)];
 
 /// UNAFSCONTRACT3 (SR10250): names that must not exist on the type — an instance-level doubt or resolve could hand a
 /// caller another commit's fate as its own (D1); `last_commit` was SR10246's.
@@ -1001,8 +1003,10 @@ fn mutations(sc: &Scene, id: u64, ver: u64) -> Vec<(&'static str, MutOp)> {
     };
     let (s1, s2) = (staged.clone(), staged.clone());
     vec![
-        ("set_key_slot", Box::new(|fs: &mut UnaFS<Dev>| mr(fs.set_key_slot(test_slot())))),
-        ("replace_key_slot", Box::new(|fs: &mut UnaFS<Dev>| mr(fs.replace_key_slot(test_slot())))),
+        ("replace_key_slot", Box::new(|fs: &mut UnaFS<Dev>| {
+            let (slot, held) = unafs::KeySlot::open(&mut |b: &mut [u8]| b.fill(7)).expect("slot");
+            mr(fs.replace_key_slot(slot, &held))
+        })),
         ("commit", Box::new(|fs: &mut UnaFS<Dev>| mr(fs.commit()))),
         ("commit_answer", Box::new(|fs: &mut UnaFS<Dev>| refused(fs.commit_answer()))),
         ("stage", Box::new(|fs: &mut UnaFS<Dev>| mr(fs.stage().map(|s| s.is_some())))),
@@ -1057,23 +1061,6 @@ fn mutations(sc: &Scene, id: u64, ver: u64) -> Vec<(&'static str, MutOp)> {
         ("fsck", Box::new(|fs: &mut UnaFS<Dev>| mr(fs.fsck(true)))),
         ("recover", Box::new(|fs: &mut UnaFS<Dev>| mr(fs.recover()))),
     ]
-}
-
-/// A plaintext key slot (`cipher = 0`), made once (Argon2id is slow) and cloned.
-fn test_slot() -> unafs::KeySlot {
-    use std::sync::OnceLock;
-    static SLOT: OnceLock<unafs::KeySlot> = OnceLock::new();
-    SLOT.get_or_init(|| {
-        let mut n = 0u8;
-        let mut rng = |b: &mut [u8]| {
-            for x in b {
-                n = n.wrapping_add(1);
-                *x = n;
-            }
-        };
-        unafs::KeySlot::seal(b"pw", unafs::KdfParams::FLOOR, &mut rng).expect("slot").0
-    })
-    .clone()
 }
 
 type ReadOp = Box<dyn Fn(&mut UnaFS<Dev>) -> String>;

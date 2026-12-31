@@ -104,7 +104,7 @@ fn ciphered_volume_round_trip() {
     let w3 = witness("three");
 
     // ── a plaintext v7 volume with a witness ────────────────────────────────────────────────────────────────
-    let mut fs = UnaFS::format(MemDevice::with_blocks(BLOCKS), 0).unwrap();
+    let mut fs = UnaFS::format_with_version(MemDevice::with_blocks(BLOCKS), 0, unafs::superblock::VERSION).unwrap();
     put(&mut fs, "a.txt", &w1);
     let plain = medium(fs);
     assert!(count(&plain, &needle("one")) > 0, "the scan finds plaintext when it is there");
@@ -115,11 +115,6 @@ fn ciphered_volume_round_trip() {
     let mut dst = MemDevice::new();
     assert_eq!(encipher(&mut MemDevice::from_bytes(plain.clone()), &mut dst, &slot, &key).unwrap(), BLOCKS);
     // The slot never names a key an unkeyed mount could use, and a plaintext volume cannot be keyed with it.
-    let mut other = UnaFS::format(MemDevice::with_blocks(256), 0).unwrap();
-    assert!(matches!(
-        other.set_key_slot(slot.clone()),
-        Err(FileSystemError::KeySlot(KeySlotError::Unsupported))
-    ));
     drop(key);
     let raw = dst.into_bytes();
     let b0 = &raw[..BLOCK_SIZE as usize];
@@ -221,7 +216,7 @@ fn cipher_shape() {
 #[test]
 fn a_reload_of_a_ciphered_volume_needs_no_key() {
     let w1 = witness("one");
-    let mut fs = UnaFS::format(MemDevice::with_blocks(BLOCKS), 0).unwrap();
+    let mut fs = UnaFS::format_with_version(MemDevice::with_blocks(BLOCKS), 0, unafs::superblock::VERSION).unwrap();
     put(&mut fs, "a.txt", &w1);
     let plain = medium(fs);
     let (slot, _words, key) = KeySlot::seal_ciphered(PW, KdfParams::FLOOR, &mut rng()).unwrap();

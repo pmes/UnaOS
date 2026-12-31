@@ -407,7 +407,7 @@ fn base_small(version: Option<u32>) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
     let dev = MemDevice::with_blocks(512);
     let mut fs = match version {
         Some(v) => UnaFS::format_with_version(dev, 0, v).unwrap(),
-        None => UnaFS::format(dev, 0).unwrap(),
+        None => UnaFS::format_with_version(dev, 0, unafs::superblock::VERSION).unwrap(),
     };
     let root = fs.superblock().root_inode;
     let other = pattern(1, 2 * BLK + 5);
@@ -422,7 +422,7 @@ fn base_small(version: Option<u32>) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
 
 fn base_multi() -> (Vec<u8>, Vec<u8>, Vec<u8>) {
     set_clock(1_790_000_000);
-    let mut fs = UnaFS::format(MemDevice::with_blocks(512), 0).unwrap();
+    let mut fs = UnaFS::format_with_version(MemDevice::with_blocks(512), 0, unafs::superblock::VERSION).unwrap();
     let root = fs.superblock().root_inode;
     let o = fs.create_file(root, "other.txt".into()).unwrap();
     let d = fs.create_file(root, "doc.txt".into()).unwrap();
@@ -1517,7 +1517,7 @@ fn r4_big_replace_sampled() {
     eprintln!("[r4] big seed={seed}");
     let mut rng = Rng(seed);
     set_clock(1_790_000_000);
-    let mut fs = UnaFS::format(MemDevice::with_blocks(12288), 0).unwrap();
+    let mut fs = UnaFS::format_with_version(MemDevice::with_blocks(12288), 0, unafs::superblock::VERSION).unwrap();
     let root = fs.superblock().root_inode;
     let other = pattern(1, 2 * BLK + 5);
     let o = fs.create_file(root, "other.txt".into()).unwrap();

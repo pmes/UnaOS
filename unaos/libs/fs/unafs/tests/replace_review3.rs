@@ -30,7 +30,7 @@ const NV: u64 = 4096;
 
 fn two_files() -> (Arc<Vec<u8>>, u64, u64, u64) {
     clock();
-    let mut fs = UnaFS::format(Dev::blank(NV), 0).unwrap();
+    let mut fs = UnaFS::format_with_version(Dev::blank(NV), 0, unafs::superblock::VERSION).unwrap();
     let root = fs.superblock().root_inode;
     let a = fs.create_file(root, "a.txt".into()).unwrap();
     fs.write_data(a, 0, &pattern(1, BLK)).unwrap();
@@ -725,7 +725,7 @@ fn multi_commit_census() {
 #[ignore]
 fn digest_cost_4mib_replace() {
     use std::time::Instant;
-    let mut fs = UnaFS::format(unafs::MemDevice::with_blocks(32768), 0).unwrap();
+    let mut fs = UnaFS::format_with_version(unafs::MemDevice::with_blocks(32768), 0, unafs::superblock::VERSION).unwrap();
     let root = fs.superblock().root_inode;
     let id = fs.create_file(root, "f".into()).unwrap();
     fs.write_data(id, 0, &vec![1u8; 4 << 20]).unwrap();
