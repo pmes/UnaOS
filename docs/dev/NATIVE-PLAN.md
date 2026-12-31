@@ -41,9 +41,9 @@ x86_64 boot in QEMU).
 | 113-114 | RENAME that replaces, REMOVE | on FAT a true replace is ordered (today it refuses onto a taken name) | exec-nativefiles | WRITTEN, not booted; FAT replace WRITING |
 | 115-116 | current directory get / set | | exec-nativefiles | BOOTED 19c820054 (x86_64) |
 | 117 | START_INFO(which, buf, len) | a program reads its environment, working directory, own path, and its arguments | exec-nativefiles | WRITTEN (arguments part not committed yet), not booted |
-| 118 | SYS_FILE_LOCK(handle, op) | shared, exclusive, try, unlock; whole file; freed when the handle closes or the program ends; waiters in order, writers not starved. The compiler's incremental mode and cargo need it | exec-nativefiles | WRITING |
-| 119 | SYS_FILE_SET_TIMES(handle, FileTimes, 32) | set a file's or folder's modified and accessed time, also through a read-only handle; rounded down to the volume's grain | exec-nativefiles | WRITING |
-| 120 | SYS_FILE_FLAGS(handle, mask, value), FILE_FLAG_NOWAIT | a read or write that would wait answers at once; the mode is the handle's, never inherited; cargo's job server reads its token pipe this way | exec-nativefiles | WRITING |
+| 118 | SYS_FILE_LOCK(handle, op) | shared, exclusive, try, unlock; whole file; freed when the handle closes or the program ends; waiters in order, writers not starved. The compiler's incremental mode and cargo need it | exec-nativefiles | WRITTEN b43d3555b, boot building |
+| 119 | SYS_FILE_SET_TIMES(handle, FileTimes, 32) | set a file's or folder's modified and accessed time, also through a read-only handle; rounded down to the volume's grain | exec-nativefiles | WRITTEN b43d3555b, boot building |
+| 120 | SYS_FILE_FLAGS(handle, mask, value), FILE_FLAG_NOWAIT | a read or write that would wait answers at once; the mode is the handle's, never inherited; cargo's job server reads its token pipe this way | exec-nativefiles | WRITTEN b43d3555b, boot building |
 
 FILE CALLS, FIRST BOOT (x86_64, e751c74d1): `fatover` PASS; `nativefile` FAIL;
 `filesfat` FAIL. Three causes named; for one (an error when emptying a 5 MB
@@ -174,3 +174,4 @@ too: WRITING (bench, exec-waitpid). Against our merged exec-waitpid
 - AGREED: thread pointer and static TLS laid out as the standard x86_64 ELF TLS ABI (variant II); the std builder writes the layout in five lines for the llvm-libc port. aarch64 layout (variant I) not yet stated.
 - DECIDED: one relocation core, the cloud's `dynobj_core` (exec-rmbp-dynload 56a5b3c721; host tests over 24,000 damaged files, no panic; not yet compiled in a kernel build). The kernel loader moves onto it: PLANNED (bench, exec-nativeload).
 - The word at fs:8 (used by a loaded object's thread variables) must be left alone by both std's and llvm-libc's start code.
+- The native volume cannot keep a file time of exactly 0 (1970-01-01): its format uses 0 for "not kept". Call 119 refuses that time. A format limit; row, no cure in this work.
