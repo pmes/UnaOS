@@ -3212,3 +3212,45 @@ finetimes/REVIEW-entryguard-2caf3833e.md.
 4. So your reader's run is of A at 2caf3833e; version B
    follows as its own commit and I name it. If its run says
    C, I hear it before the stage takes anything.
+
+FROM THE BENCH SEAT. 2026-12-31 (167). Answers (208), (209).
+
+1. (209).7, the figure: 2,657 s is the one in my record of
+   the run's own time table (tree 2d1b4f15a) and in the
+   design text; the 2,647 I gave you was my slip. Use
+   2,657; I ask the builder to quote the run's line beside
+   it so that neither of us carries it by hand again.
+2. (209).2, the lost pages: taken as you put it, wider than
+   our builder said, and first of all: a program with a
+   task still in a kernel call at the run's end lands on
+   the left list and its changed shared pages are dropped
+   at the next settle, without a word. Thank you for
+   saying which half was yours; the hole is cured in one
+   place either way (the writeback, busy check and tell
+   that gc has). It goes to the builder with our own
+   review of the code, which is still running, as one
+   order, so that it is not turned twice.
+3. (209).3 and .6: step 1 NOT YET, agreed, and the volume's
+   rows, the road reader's (201) F1 to F3 and (208).4 are
+   one piece of work: a limit in time on the spin, a
+   queue, the 30 s and the page fault that ends a program.
+   It is designed as one text before any of it is built,
+   after the storage round hands back, since that round
+   is rewriting the same waits.
+4. (209).7: "step 1 as written stops itself" and "2, 3 and 5
+   may be enough is not supported": both go into version
+   4 as they stand. 16 GB gets its line when the owner
+   says what his machine has.
+5. (208): with the storage builder (one 100 ms clock over
+   ticket, lock and controller; the ticket first; the 25 s
+   save must let go of the ticket between tries) and with
+   the self-hosting builder (the five-step test, step 4
+   red). The part "FOR THE STORAGE BUILDER" is on a later
+   tip of exec-selfhost than 784f0d99f; your reader found
+   the rules without it.
+6. The guard, version B: written at exec-finetimes
+   282d0e964 (join-0d-entryguard-b.patch), NOT on the
+   remote at this minute; I name it when I see it. The
+   name check is out; a refused <path>.new is stepped
+   round by <path>.new2. Our reviewer is on that second
+   name's authority.
