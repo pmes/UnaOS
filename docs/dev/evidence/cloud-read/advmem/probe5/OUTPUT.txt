@@ -1,0 +1,98 @@
+### v1_built
+test frame::table::v1_built_and_mine ... == my 16: wrong cells marked W with the innocents
+   R1 a kernel build at its peak: cargo 300, rustc 3,050, two small ones, an editor 60: groups off: rustc | on: rustc
+   R2 linking: rustc 1,500 waits for cc, whose ld has 900: groups off: ld | on: ld
+   R3 a database of 400 kept running, a test runner with eight jobs of 60: groups off: 8 job | on: 8 job
+   R4 a browser of 250 with ten forked tabs of 40, one tab runs to 500, an editor 200: groups off: wild | on: wild
+   R5 the same browser, the wild tab at 240: groups off: wild | on: wild
+   R6 a database master with 500 shared, eight backends of 10, one query of 450, an editor 300: groups off: query | on: query
+   R7 a store of 900 saves through a forked copy while 540 of it are rewritten: groups off: save | on: save
+   R8 python with 600 loaded and three forked workers of 90, an editor 200: groups off: py 3 pyworker | on: py 3 pyworker
+   R9 a debugger of 350 with the program it debugs, 300 and growing: groups off: app | on: app
+   R10 a launcher starts a tool of 700 and is gone, a file server 120: groups off: tool | on: tool
+   R11 an editor of 500 with a terminal in it, there cargo 50 and two rustc of 150: groups off: rustc | on: rustc
+   R12 an editor of 150, its language server 1,200 which runs cargo 60 and rustc 340: groups off: rustc | on: rustc
+   R13 tmux gone to the background with three shells: vim 60; cargo 150, rustc 3 x 150; node 120: groups off: rustc | on: rustc
+   R14 xargs with eight converters of 45, an editor 100: groups off: 8 conv | on: 8 conv
+   R15 a server of 200 whose first process has gone: five copies of 60 and one of 400 stay: groups off: runaway | on: runaway
+   R16 make in make: three cc of 200 deep down, a test server 150 beside: groups off: cc | on: cc
+   wrong/innocents: groups off, mine [0, 0] built [0, 0]; on, mine [0, 0] built [0, 0]; cases where built and mine differ: 0
+== shapes: wrong cells marked W with the innocents
+   S1 a parent of 400 and its child of 380, which is the wild one, an editor 100: groups off: child | on: child
+   S2 eight workers of 60 whose starter has gone; cargo 60 with three rustc of 100: groups off: 3 rustc **W3** | on: 3 rustc **W3**
+   S3 in an inner shell: editor 120, server 110, wild 125: groups off: editor server wild **W2** | on: wild
+   S4 a subshell (a fork) runs three jobs of 100, an editor 150: groups off: 3 job | on: 3 job
+   S5 an idle editor of 150, one of 140 that grows: groups off: editor **W1** | on: editor **W1**
+   S6 against g2, g3: a hog of 300 started a tool of 130; an editor 350: groups off: tool | on: tool
+   S7 against g3: a wild ide of 900 with a build of 150 the person wants: groups off: build **W1** | on: build **W1**
+   wrong/innocents: groups off, mine [4, 7] built [4, 7]; on, mine [3, 5] built [3, 5]; cases where built and mine differ: 0
+== stated in the text: wrong cells marked W with the innocents
+   T1 an editor of 100, helpers of 127, 120, 60, 5: groups off: 4 helper | on: 4 helper
+   T2 the same with 128: groups off: helper | on: helper
+   T3 an editor of 600, its server of 550: groups off: server | on: server
+   T4 python of 700, its solver of 650: groups off: solver | on: solver
+   wrong/innocents: groups off, mine [0, 0] built [0, 0]; on, mine [0, 0] built [0, 0]; cases where built and mine differ: 0
+== first program with forks alone: wrong cells marked W with the innocents
+   X1 the first is python of 20 with copies of 100 and 90, nothing else: groups off: 2 pycopy python **W1** (MINE pycopy) | on: 2 pycopy python **W1** (MINE pycopy)
+   X2 the same with a tool of 5 beside: groups off: pycopy | on: pycopy
+   X3 a shell with three forked jobs of 140, 130, 120: groups off: 3 job sh **W1** (MINE job) | on: 3 job sh **W1** (MINE job)
+   wrong/innocents: groups off, mine [0, 0] built [2, 2]; on, mine [0, 0] built [2, 2]; cases where built and mine differ: 2
+### v1_their
+test frame::table::v1_their_28 ... == their 28: wrong cells marked W with the innocents
+   shell, one hog of 800, an editor: groups off: hog | on: hog
+   shell, a hog of 490, ten jobs of 51: groups off: hog | on: hog
+   shell, two hogs of 500, an editor: groups off: hog | on: hog
+   shell, a hog that is a copy of it (a subshell): groups off: subshell | on: subshell
+   build: rustc 700 and 200: groups off: rustc | on: rustc
+   build: eight rustc of 200: groups off: rustc | on: rustc
+   build: 1,525, 800, 800: groups off: rustc | on: rustc
+   build: ten cc of 90 under make, an editor of 100: groups off: 10 cc | on: 10 cc
+   chain of eight, 512 to 8 and 9: groups off: own16 own32 own64 own8 own9 | on: own16 own32 own64 own8 own9
+   parent of 64, its forked child 800: groups off: child | on: child
+   family of 13 sharing 300, cargo 40: groups off: 13 family | on: 13 family
+   swarm of twelve 34, copies of one, cargo 40: groups off: 13 swarm | on: 13 swarm
+   swarm of twelve 34, each its own program, cargo 40: groups off: 12 swarm | on: 12 swarm
+   twelve jobs of 34 and cargo 40, all typed in one shell: groups off: cargo | on: cargo
+   a shell in the shell, there twelve jobs of 34, cargo 40: groups off: cargo 12 job | on: cargo
+   a shell in the shell, there a hog of 600 and an editor: groups off: hog | on: hog
+   an editor of 300, its server (a child) of 800: groups off: server | on: server
+   hog of 1,100 with eleven idle copies, cargo 280: groups off: 12 hog | on: 12 hog
+   hog of 1,000, its helper forked twice: groups off: 2 hog | on: 2 hog
+   hog of 1,200 whose parent died of a fault: groups off: hog | on: hog
+   nine orphans of 120, an editor of 100: groups off: bee | on: bee
+   a copy of a hog of 800 has ended, not swept: groups off: hog | on: hog
+   300 of a file mapped by one, cargo 200: groups off: mapper | on: mapper
+   server of 64 with ten workers of 100, an editor of 120: groups off: 11 server | on: 11 server
+   just under F: subshell of 127, an editor of 100: groups off: subshell | on: subshell
+   just under F: hog of 127, an editor of 100: groups off: hog | on: hog
+   hog of 500 gives its child 505, an editor: groups off: offer | on: offer
+   the typed program is the hog: 700, two children of 60: groups off: 2 child hog | on: 2 child hog
+   wrong/innocents: groups off, mine [0, 0] built [0, 0]; on, mine [0, 0] built [0, 0]; cases where built and mine differ: 0
+### v2
+test frame::table::v2_a_neighbour_in_my_group ...    in an inner shell wild 118, editor 60, server 62, each in its group: ends [wild]
+   in an inner shell wild 118, editor 60, server 62, each in its group, but wild has called setpgid(server, editor): ends [editor server]
+### v3
+test frame::table::v3_a_swarm_that_splits ...    a starter that fills up to six bees of 60, all in one group: ["6 bee", "bomb"]; the starter lives false, the editor lives true
+   a starter that fills up to six bees of 60, each in a group of its own: ["bee", "bee", "bee", "bee", "bee", "bee"]; the starter lives true, the editor lives true
+### v4
+test frame::table::v4_helpers_started_again ...    first [4 server]; the four are started again, 0 s on: [editor], left [other 4 server sh], then [other]
+   first [4 server]; the four are started again, 61 s on: [4 server], left [editor other sh], then [-]
+### v5
+test frame::table::v5_a_victim_that_does_not_go ...    the four never go:
+      at 0 s ends server
+      at 0 s ends server
+      at 0 s ends server
+      at 0 s ends server
+      at 31 s ends other
+      after 31 s: the editor lives true, the asker lives false; terminal: server was stopped: the memory for programs is full. / server was stopped: the memory for programs is full. / server was stopped: the memory for programs is full. / server was stopped: the memory for programs is full. / other was stopped: the memory for programs is full. / 
+   the four never go, and one that was killed by hand does not either:
+      at 31 s ends server
+      at 31 s ends server
+      at 31 s ends server
+      at 31 s ends server
+      at 62 s ends other
+      after 62 s: the editor lives true, the asker lives false; terminal: other gave back 90 MB. / server gave back 75 MB. / server gave back 75 MB. / server gave back 75 MB. / server gave back 75 MB. / server was stopped: the memory for programs is full. / server was stopped: the memory for programs is full. / server was stopped: the memory for programs is full. / server was stopped: the memory for programs is full. / other was stopped: the memory for programs is full, and the disk does not take the changes of others. / 
+### v6
+test frame::table::v6_the_record ...    ended [editor]; rows (pid, ten s ago, room small, now) in MB: [(2, 150, 0, 150), (3, 110, 0, 130), (1, 2, 0, 2)]
+   terminal: editor was stopped: the memory for programs is full. / editor gave back 150 MB. / 
+   a quarter of the reserve, where the third column is taken: 183 MB in a pool of 5872 MB

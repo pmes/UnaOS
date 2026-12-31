@@ -1,0 +1,49 @@
+179c179
+<         pub struct Wait(u64);
+---
+>         pub struct Wait(u64, u8);
+181,182c181,183
+<             pub const fn new() -> Self { Wait(0) }
+<             pub const fn alone() -> Self { Wait(0) }
+---
+>             pub const fn new() -> Self { Wait(0, 0) }
+>             pub const fn alone() -> Self { Wait(0, 0) }
+>             pub fn renew(&mut self, most: u8) -> bool { if self.1 >= most { return false } self.1 += 1; self.0 = 0; true }
+7,17c7,20
+< #[path = "/home/user/exec/advmem/unaos/crates/kernel/src/arch/x86_64/linuxabi/elf.rs"] pub mod elf;
+< #[path = "/home/user/exec/advmem/unaos/crates/kernel/src/arch/x86_64/linuxabi/exec.rs"] pub mod exec;
+< #[path = "/home/user/exec/advmem/unaos/crates/kernel/src/arch/x86_64/linuxabi/fd.rs"] pub mod fd;
+< #[path = "/home/user/exec/advmem/unaos/crates/kernel/src/arch/x86_64/linuxabi/lines.rs"] pub mod lines;
+< #[path = "/home/user/exec/advmem/unaos/crates/kernel/src/arch/x86_64/linuxabi/memcard.rs"] pub mod memcard;
+< #[path = "/home/user/exec/advmem/unaos/crates/kernel/src/arch/x86_64/linuxabi/oom.rs"] pub mod oom;
+< #[path = "/home/user/exec/advmem/unaos/crates/kernel/src/arch/x86_64/linuxabi/pages.rs"] pub mod pages;
+< #[path = "/home/user/exec/advmem/unaos/crates/kernel/src/arch/x86_64/linuxabi/space.rs"] mod space;
+< #[path = "/home/user/exec/advmem/unaos/crates/kernel/src/arch/x86_64/linuxabi/table.rs"] mod table;
+< #[path = "/home/user/exec/advmem/unaos/crates/kernel/src/arch/x86_64/linuxabi/thread.rs"] pub mod thread;
+< #[path = "/home/user/exec/advmem/unaos/crates/kernel/src/arch/x86_64/linuxabi/vm.rs"] pub mod vm;
+---
+> #[path = "/root/unaos-bench/scratch/cloud/wave36/advmem/r5/k/elf.rs"] pub mod elf;
+> #[path = "/root/unaos-bench/scratch/cloud/wave36/advmem/r5/k/choice.rs"] pub mod choice;
+> #[path = "/root/unaos-bench/scratch/cloud/wave36/advmem/r5/k/holders.rs"] pub mod holders;
+> #[path = "/root/unaos-bench/scratch/cloud/wave36/advmem/r5/k/folder.rs"] pub mod folder;
+> #[path = "/root/unaos-bench/scratch/cloud/wave36/advmem/r5/k/exec.rs"] pub mod exec;
+> #[path = "/root/unaos-bench/scratch/cloud/wave36/advmem/r5/k/fd.rs"] pub mod fd;
+> #[path = "/root/unaos-bench/scratch/cloud/wave36/advmem/r5/k/lines.rs"] pub mod lines;
+> #[path = "/root/unaos-bench/scratch/cloud/wave36/advmem/r5/k/memcard.rs"] pub mod memcard;
+> #[path = "/root/unaos-bench/scratch/cloud/wave36/advmem/r5/k/oom.rs"] pub mod oom;
+> #[path = "/root/unaos-bench/scratch/cloud/wave36/advmem/r5/k/pages.rs"] pub mod pages;
+> #[path = "/root/unaos-bench/scratch/cloud/wave36/advmem/r5/k/space.rs"] mod space;
+> #[path = "/root/unaos-bench/scratch/cloud/wave36/advmem/r5/k/table.rs"] mod table;
+> #[path = "/root/unaos-bench/scratch/cloud/wave36/advmem/r5/k/thread.rs"] pub mod thread;
+> #[path = "/root/unaos-bench/scratch/cloud/wave36/advmem/r5/k/vm.rs"] pub mod vm;
+48c51
+< #[path = "/home/user/exec/advmem/unaos/crates/kernel/src/arch/x86_64/linuxabi/remap.rs"] pub mod remap;
+---
+> #[path = "/root/unaos-bench/scratch/cloud/wave36/advmem/r5/k/remap.rs"] pub mod remap;
+85c88,89
+< pub fn is_kept(f: u64) -> bool { cow::kept_mark(f) }
+---
+> pub fn is_kept(f: u64) -> bool { cow::is_kept(f) }
+> pub fn sample5() { holders::sample() }
+24a25
+>     if dad.is_some() { proc::starts(&i) } // round 5: the kernel's own record of nodes
