@@ -151,6 +151,8 @@ pub struct Decoder {
     /// picture held from before it could answer to another's: none is a reference any more (SR10960).
     cut: bool,
     holds: Holds,
+    /// The sequence parameter set the latest picture begun names (SR10968).
+    shown_sps: usize,
     /// The unit under decoding was not looked into yet.
     unread: bool,
     /// The picture under decoding has all its slices, and waits for the work its end costs (SR10777).
@@ -226,6 +228,7 @@ impl Decoder {
             dropped: false,
             cut: false,
             holds: Holds::NoPicture,
+            shown_sps: 0,
             unread: false,
             whole: false,
             rbsp_bytes: 0,
@@ -267,7 +270,8 @@ impl Decoder {
         self.lost.take().or(out)
     }
 
-    /// How many pictures were lost so far: refused, torn, or in need of a lost one. [`Self::reset`] does not set it back.
+    /// How many pictures were lost so far: refused, torn, or in need of a lost one, but for those whose header says they are not to be shown (SR10968).
+    /// [`Self::reset`] does not set it back.
     pub fn lost_pictures(&self) -> u64 {
         self.lost_all
     }
@@ -284,14 +288,16 @@ impl Decoder {
 
     /// A picture is lost: the one under decoding if none is left there, or one of NAL unit type `ty` (`None`: not known) that did not begin.
     fn lose(&mut self, ty: Option<u8>) {
-        self.lost_all += 1;
+        let begun = if self.cur.is_none() { self.begun.take() } else { None };
+        self.lost_all += u64::from(!matches!(begun, Some((_, false))));
         self.lost_run += 1;
         self.dropped = true;
-        match if self.cur.is_none() { self.begun.take() } else { None } {
+        match begun {
             Some((poc, true)) => self.dpb.store_lost(poc, self.bump.0, self.bump.1, &mut self.out),
             Some(_) => {}
             None => {
-                self.cut = true;
+                // the order count of none goes by one of these types, and none is an entry (8.3.1; SR10968)
+                self.cut |= !matches!(ty, Some(0 | 2 | 4 | 6..=9));
                 self.skip_rasl &= ty.is_some_and(|t| t != CRA_NUT); // a lost CRA's leading pictures are not the last one's: they are lost, and counted
             }
         }
@@ -320,7 +326,8 @@ impl Decoder {
     }
 
     /// Whether a reference that is not there is made up from the nearest picture held (8.3.3.2, SR700), and what needs it shown over it. Off, the
-    /// default: what needs it is lost (SR10879). Kept across [`Decoder::reset`].
+    /// default: what needs it is lost (SR10879), at an entry picture too (SR10968). No product road turns it on, so none reaches the concealment: the
+    /// rule of the held picture took its place. It is kept for its tests. Kept across [`Decoder::reset`].
     pub fn set_conceal(&mut self, on: bool) {
         self.dpb.conceal = on;
     }
@@ -672,6 +679,7 @@ impl Decoder {
                 crate::level::check_level(&sps, &pps)?;
             }
             check_supported(&sps, &pps)?;
+            self.shown_sps = sps.id as usize;
             if self.chroma_420_only && sps.chroma_format_idc > 1 {
                 return Err(Error::Unsupported("chroma 4:2:2 / 4:4:4 not displayable yet (COLOURONE-422)"));
             }
@@ -926,9 +934,9 @@ fn first(a: Option<Error>, b: Option<Error>) -> Result<()> {
 }
 
 impl Decoder {
-    /// SR10961: the size a picture is shown at, by the SPS [`Decoder::profile_tier_level`] reads: known before any picture is.
+    /// SR10961: the size a picture is shown at, by the SPS of the latest one begun, else the first there is: known before any picture is.
     pub fn shown_size(&self) -> Option<(u32, u32)> {
-        let s = self.cur.as_ref().map(|c| &c.sps).or_else(|| self.sps.iter().flatten().next())?;
+        let s = self.cur.as_ref().map(|c| &c.sps).or_else(|| self.sps(self.shown_sps)).or_else(|| self.sps.iter().flatten().next())?;
         let (sub_w, sub_h) = s.chroma_format()?.sub();
         let [l, r, t, b] = s.conf_win.map(u64::from);
         let size = |of: u32, cut: u64| u32::try_from((of as u64).checked_sub(cut)?).ok().filter(|&n| n > 0);

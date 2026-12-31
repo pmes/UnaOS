@@ -91,7 +91,8 @@ pub struct Dpb {
     /// HEVCCONCEALFORWARD (SR754): the PicOrderCntVal of every picture [`Dpb::conceal_from`] concealed, until
     /// [`Dpb::conceal_forward`] refines it at each later picture end from that picture's motion; HEVCCONCEALFORWARDDEPTH (SR1073): with one refine count per 8x8 block, kept while it is in the DPB and some block's count < [`CONCEAL_FORWARD_DEPTH`].
     pub forward: Vec<(i32, Vec<u8>)>,
-    /// Make up a reference that is not there (8.3.3.2, and conceal it), where the picture that needs it is lost otherwise (SR10879).
+    /// Make up a reference that is not there (8.3.3.2, and conceal it), where the picture that needs it is lost otherwise (SR10879). No product road
+    /// reaches the concealment, for the rule of the held picture took its place (SR10968); kept, with its tests.
     pub(crate) conceal: bool,
     /// The PicOrderCntVal of the lost pictures that would wait for output: they go out in turn with the others, as nothing, so that a good
     /// picture before them is not held back by the gap.
@@ -132,9 +133,10 @@ impl Dpb {
 
     /// 8.3.2 for the current picture (PicOrderCntVal `poc`) whose first slice header is `sh`. An IRAP picture with
     /// NoRaslOutputFlag 1 first marks every picture unused. A picture of StCurrBefore / StCurrAfter / LtCurr that is
-    /// not in the DPB is generated (8.3.3.2, [`Dpb::generate_missing`] at the picture geometry `geo`; HEVCINTERCIP
-    /// SR688) for such an IRAP picture, or where [`Dpb::conceal`] asks for it; otherwise it is a lost one, whether its loss was seen or not, and so
-    /// is this picture (SR10879). Missing Foll pictures are allowed. The budget is asked before each is made (SR10757).
+    /// not in the DPB is a lost one, whether its loss was seen or not, and so is this picture (SR10879), be it an IRAP one, whose set names none by
+    /// the standard (SR10968). Where [`Dpb::conceal`] asks for it, which no product road does, it is generated instead (8.3.3.2,
+    /// [`Dpb::generate_missing`] at the picture geometry `geo`; HEVCINTERCIP SR688), the budget asked before each (SR10757). Missing Foll pictures
+    /// are allowed.
     pub fn apply_rps(&mut self, sh: &SliceHeader, sps: &Sps, geo: &Geometry, poc: i32, irap_no_rasl: bool) -> Result<Rps> {
         if irap_no_rasl {
             self.unmark_all();
@@ -174,7 +176,7 @@ impl Dpb {
         let find_lt = |pics: &[DpbPic], (p, msb): (i32, bool)| {
             pics.iter().position(|d| d.is_ref() && if msb { d.pic.poc == p } else { d.pic.poc & (max_lsb - 1) == p })
         };
-        let (makes, mut needs_lost) = (irap_no_rasl || self.conceal, false);
+        let (makes, mut needs_lost) = (self.conceal, false);
         let mut keep_lt = Vec::new();
         let mut lt_curr_poc = Vec::new();
         for &e in lt_curr.iter() {

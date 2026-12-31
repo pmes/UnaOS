@@ -529,6 +529,8 @@ pub struct InterSps {
     pub temporal_mvp: bool,
     /// HEVCCONCEALWEIGHTEDBIDIRECT (SR774): long_term_ref_pics_present_flag (num_long_term_ref_pics_sps 0).
     pub long_term_refs: bool,
+    /// sps_seq_parameter_set_id (SR10968).
+    pub id: u32,
 }
 
 pub fn sps_rbsp_ext(c: &SpsCfg, x: &InterSps) -> Vec<u8> {
@@ -542,7 +544,7 @@ pub fn sps_rbsp_scc(c: &SpsCfg, x: &InterSps, scc: Option<&SpsScc>) -> Vec<u8> {
     b.u(0, 3);
     b.bit(1);
     ptl(&mut b, 0);
-    b.ue(0);
+    b.ue(x.id);
     b.ue(c.chroma_format_idc);
     if c.chroma_format_idc == 3 {
         b.flag(c.separate_colour_plane);
@@ -694,6 +696,9 @@ pub struct PpsInter {
     pub lists_modification: bool,
     /// HEVCCONCEALWEIGHTEDSLICES (SR1067): dependent_slice_segments_enabled_flag.
     pub dependent_slices: bool,
+    /// pps_seq_parameter_set_id, output_flag_present_flag (SR10968).
+    pub sps_id: u32,
+    pub output_flag: bool,
 }
 
 pub fn pps_rbsp_ext(c: &PpsCfg, x: &PpsInter) -> Vec<u8> {
@@ -727,9 +732,9 @@ pub fn pps_rbsp_rext(c: &PpsCfg, x: &PpsInter, r: &PpsRext) -> Vec<u8> {
 pub fn pps_rbsp_scc(c: &PpsCfg, x: &PpsInter, r: &PpsRext, scc: Option<&PpsScc>) -> Vec<u8> {
     let mut b = BitWriter::default();
     b.ue(0);
-    b.ue(0);
+    b.ue(x.sps_id);
     b.flag(x.dependent_slices); // dependent_slice_segments_enabled_flag
-    b.bit(0); // output_flag_present_flag
+    b.flag(x.output_flag); // output_flag_present_flag
     b.u(0, 3);
     b.flag(c.sign_hiding);
     b.bit(0); // cabac_init_present_flag
@@ -882,6 +887,8 @@ pub struct SliceCfg {
     pub sps_sao: bool,
     pub deblocking_override: bool,
     pub chroma_qp_offset: Option<[i32; 2]>,
+    /// pic_output_flag, when the PPS says it is there (SR10968).
+    pub output: Option<bool>,
 }
 
 pub fn slice_header(c: &SliceCfg) -> BitWriter {
@@ -899,6 +906,9 @@ pub fn slice_header_scc(c: &SliceCfg, s: &SliceScc) -> BitWriter {
     }
     b.ue(0); if segment_head(&mut b, c) { b.trailing(); return b; }
     b.ue(c.slice_type);
+    if let Some(on) = c.output {
+        b.flag(on);
+    }
     if !idr {
         b.u(c.poc_lsb as u64, 8);
         b.bit(0); // short_term_ref_pic_set_sps_flag

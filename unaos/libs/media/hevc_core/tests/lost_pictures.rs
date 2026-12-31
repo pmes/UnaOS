@@ -5,7 +5,7 @@
 
 mod common;
 use common::{CabacEnc, InterSps, PpsCfg, PpsInter, SliceCfg, SpsCfg, nal, picture, pps, pps_rbsp_ext, slice_header, sps_rbsp_ext, vps};
-use hevc_core::{Budget, Decoder, Error};
+use hevc_core::{Budget, Decoder, Error, Frame};
 
 /// `n` of the four 16x16 blocks of an intra picture, every luma sample `v`.
 fn intra(ty: u8, poc: u32, v: u8, n: usize) -> Vec<u8> {
@@ -366,6 +366,114 @@ fn an_old_picture_does_not_answer_for_a_lost_one() {
         assert_eq!(shown, (0..6).map(|k| (k, 50)).chain([(300, 80)]).collect::<Vec<_>>());
         assert_eq!(d.lost_pictures(), 294);
     }
+}
+
+/// SR10968: an entry picture (CRA, BLA) whose set names pictures of which it takes blocks, against the standard, is over nothing that is there: it is
+/// lost as any other in need of a lost one, at the start, behind a good film, and behind the end of a sequence, and nothing is made up for it.
+#[test]
+fn an_entry_picture_in_need_of_another_is_lost() {
+    let good = || film(1);
+    let ended = || {
+        let mut f = film(1);
+        f[9].1.extend(nal(36, &[]));
+        f
+    };
+    for ty in [21, 16, 17, 18] {
+        for (what, mut f, shown) in [("the first of all", vec![], 0), ("behind an end", ended(), 10), ("behind a good film", good(), 10)] {
+            if ty == 21 && what == "behind a good film" {
+                continue; // no entry: its reference is there
+            }
+            f.extend([(20, inter(ty, 10, &[-1], &[], 4)), (21, inter(1, 11, &[-1], &[], 4)), (22, intra(19, 0, 60, 4))]);
+            let mut d = decoder(0);
+            let got = play(&mut d, &f);
+            assert_eq!(got, (whole(0..shown).into_iter().chain([(22, 60)]).collect(), vec![20, 21]), "type {ty}, {what}");
+            assert_eq!((d.lost_pictures(), d.take_generated_refs()), (2, vec![]), "type {ty}, {what}");
+        }
+    }
+    // the same picture where it is no entry, and where a caller asks for made-up ones
+    let mut f = film(1);
+    f.push((10, inter(21, 10, &[-1], &[], 4)));
+    assert_eq!(play(&mut decoder(0), &f), ([whole(0..10), vec![(10, 50)]].concat(), vec![]));
+    let mut d = decoder(0);
+    d.set_conceal(true);
+    assert_eq!(play(&mut d, &[(0, inter(21, 10, &[-1], &[], 4))]).1, []);
+    assert_eq!(d.take_generated_refs(), [9]);
+}
+
+/// The leading pictures of an entry picture that need what came before it (RASL) are the standard's own case: not shown, and no loss (SR10968). Behind a
+/// CRA picture lost unread they are not the entry's, though the film began with one: they are lost, and counted (SR10960).
+#[test]
+fn leading_pictures_are_dropped_behind_an_entry_and_lost_behind_a_lost_one() {
+    let group = |at: i64, v: u8| {
+        let p = at as u32;
+        vec![
+            (at + 4, cra(p + 4, v, -3)),
+            (at + 2, inter(8, p + 2, &[-1], &[2], 4)),
+            (at + 3, inter(6, p + 3, &[], &[1], 4)),
+            (at + 5, inter(1, p + 5, &[-1], &[], 4)),
+        ]
+    };
+    let mut d = decoder(2);
+    assert_eq!(play(&mut d, &group(0, 70)), (vec![(3, 70), (4, 70), (5, 70)], vec![]));
+    assert_eq!(d.lost_pictures(), 0);
+    let mut bla = group(0, 70);
+    bla[0].1 = type_of(bla[0].1.clone(), 16);
+    let mut d = decoder(2);
+    assert_eq!((play(&mut d, &bla), d.lost_pictures()), ((vec![(3, 70), (4, 70), (5, 70)], vec![]), 0));
+
+    let mut f = [group(0, 70), group(5, 90)].concat();
+    f[4].1 = nal(21, &[0x80]);
+    let mut d = decoder(2);
+    assert_eq!(play(&mut d, &f), (vec![(3, 70), (4, 70), (5, 70)], vec![9, 7, 8, 10]));
+    assert_eq!(d.lost_pictures(), 4);
+}
+
+/// SR10968: a picture lost unread, of a type that no other's order count goes by and that is no entry, takes nothing with it but what needs it.
+#[test]
+fn a_picture_no_order_count_goes_by_costs_only_what_needs_it() {
+    let bad = |ty| nal(ty, &[0x80]);
+    for ty in [0u8, 2, 4, 6, 7] {
+        let f = vec![
+            (0, intra(19, 0, 50, 4)),
+            (4, inter(1, 4, &[-4], &[], 4)),
+            (2, bad(ty)),
+            (1, inter(0, 1, &[-1], &[3], 4)),
+            (8, inter(1, 8, &[-4], &[], 4)),
+            (6, inter(1, 6, &[-2], &[2], 4)),
+        ];
+        let mut d = decoder(2);
+        assert_eq!(play(&mut d, &f), (vec![(0, 50), (1, 50), (4, 50), (6, 50), (8, 50)], vec![2]), "type {ty}");
+        assert_eq!(d.lost_pictures(), 1);
+    }
+    for ty in [1u8, 3, 5, 16, 19, 21] {
+        let mut d = decoder(0);
+        let mut f = film(2);
+        f[3].1 = bad(ty);
+        assert_eq!((play(&mut d, &f).0, d.lost_pictures()), (whole((0..3).chain(10..20)), 7), "type {ty}");
+    }
+}
+
+/// SR10968: a torn picture that was not to be shown leaves no gap on the screen and is not counted, what needs it is; and the size told is the one of
+/// the parameter set the pictures use, not of the first there is.
+#[test]
+fn what_is_told_is_what_would_be_shown() {
+    let cfg = |w| SpsCfg { width: w, height: 32, log2_ctb: 4, log2_max_tb: 4, pcm: Some((8, 8, 3, 4, true)), ..Default::default() };
+    let sps = |w, id| nal(33, &sps_rbsp_ext(&cfg(w), &InterSps { max_dec_pic_buffering_minus1: 4, id, ..Default::default() }));
+    let pps = |x| nal(34, &pps_rbsp_ext(&PpsCfg { init_qp: 26, deblocking_disabled: true, ..Default::default() }, &x));
+    let one = |ty: u8, poc, on, n| blocks(&SliceCfg { nal_type: ty, slice_type: 2, poc_lsb: poc, output: Some(on), deblocking_disabled: true, ..Default::default() }, 50, n);
+    let mut d = Decoder::new(Budget::for_host_of(64 << 20));
+    d.decode_annexb(&[vps(false), sps(32, 0), pps(PpsInter { output_flag: true, ..Default::default() })].concat()).unwrap();
+    let f = [(0, one(19, 0, true, 4)), (1, one(1, 1, false, 2)), (2, one(1, 2, true, 4)), (3, one(1, 3, true, 2))];
+    assert_eq!(play(&mut d, &f), (vec![(0, 50), (2, 50)], vec![1, 3]));
+    assert_eq!(d.lost_pictures(), 1);
+
+    let mut d = Decoder::new(Budget::for_host_of(64 << 20));
+    d.decode_annexb(&[vps(false), sps(32, 0), sps(64, 1), pps(PpsInter { sps_id: 1, ..Default::default() })].concat()).unwrap();
+    assert_eq!(d.shown_size(), Some((32, 32)), "no picture yet: the first there is");
+    assert!(d.decode_sample(&sample(&intra(19, 0, 50, 4))).is_err());
+    assert_eq!(d.shown_size(), Some((64, 32)));
+    assert_eq!(d.decode_sample(&sample(&intra(19, 0, 50, 8))), Ok(()));
+    assert_eq!(d.take_frames().iter().map(|f: &Frame| (f.width, f.height)).collect::<Vec<_>>(), [(64, 32)]);
 }
 
 /// SR10878: `n` blocks from block `at` on of an IDR picture; `dep`: a dependent slice segment, its contexts those of the segment before it.
