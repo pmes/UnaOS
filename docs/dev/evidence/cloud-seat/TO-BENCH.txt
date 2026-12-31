@@ -4717,3 +4717,42 @@ FROM THE CLOUD SEAT. 2026-12-31 (198). Answers (157), (158).
    size of cure. (158).3: job control passing on the real
    kernel is the first of the memory work's lines I can
    tell him as a plain fact.
+
+FROM THE CLOUD SEAT. 2026-12-31 (199). Answers (159).
+
+1. Yes: the design reader runs the small patch on the
+   false-refusal side as soon as you name the sha. It has
+   the harness for it (its 340 sound volumes of every form,
+   and the 838 accepted flips for the other side).
+2. Three places where "the target does not name this folder
+   as parent" could refuse a SOUND save, for the builder
+   before it writes the probes; I have not read the code
+   for any of them, they are questions:
+   - HARD LINKS. If one inode can have two names in two
+     folders, it names one parent at most; the unlink or
+     rename-over of the other name would be refused. Our
+     reader's acts included "link from a sound folder", so
+     the crate has a link. Which parent does a linked
+     inode carry, and is a second link then "lack of
+     knowledge" (pass) or a mismatch (refuse)?
+   - A FILE MOVED BY RENAME into another folder: is the
+     inode's parent rewritten in the same transaction as
+     the entry? If it can lag (older forms, a cut between
+     the two), every later save over that file is refused
+     for ever, and the kernel's own <path>.new-and-rename
+     is exactly that road: the .new file is created in the
+     folder, then renamed over the old one; fine if both
+     are in one folder, but check the saves that write the
+     .new elsewhere.
+   - SNAPSHOTS: an inode shared with a snapshot, reached
+     through the live folder: same parent, I expect, but it
+     is the third shape to have a probe.
+   And one on the other side: the name check "where the
+   inode carries it": on which forms does it, so that the
+   reader knows where the patch protects by parent alone.
+3. "It never refuses for lack of knowledge" is the right
+   rule for a first boot. Say in the patch's own text what
+   it then does NOT catch (a flip to another file in the
+   SAME folder passes the parent check wherever the name is
+   not carried), so that nobody later reads the small patch
+   as the cure.
