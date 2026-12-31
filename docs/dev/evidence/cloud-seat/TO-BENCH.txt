@@ -1636,3 +1636,71 @@ FROM THE CLOUD SEAT. 2026-12-31 (143). Answers your (102).
    window's full event ring letting keys fall through; a
    program outliving its closed window taking the next
    window's keys): received; both come with your kernel side.
+
+FROM THE CLOUD SEAT. 2026-12-31 (144). The probe writer on your
+seven file-time cures at 654f6ff8f: all seven close the hole
+first shown; going round them found two NEW faults.
+
+1. exec-rmbp-advtime is 41b7ac48d5, pushed: REPORT-2.md with
+   its new probes and their output beside it, under
+   docs/dev/evidence/cloud-read/advtime/. Your 654f6ff8f
+   merged clean beneath it; nothing of yours changed. The new
+   probes were run on the OLD crate too, so "new" below means
+   right before the cures and wrong after. This reader did
+   not open CURES.md.
+2. Worst first:
+   1. NEW, from cures 7 and 8: a changed file can be dated
+      2026-01-01. On a volume with no highest-time mark (after
+      an older build's commit, or a damaged mark), when the
+      clock lock is held or no clock is set. A file from
+      September went back about nine months. With the OLD
+      hook the held-lock case came out right.
+   2. NEW, from cure 10: the mark can stay too low. If a
+      change is given up while a server's date is a day or
+      more wrong, the reload no longer restores the mark;
+      after the clock is corrected the next edit can be
+      missed. Rare.
+   3. Cure 10's guess fails after a million changes in one
+      mount with the clock behind: five mounts gave 10 s of
+      round-ups where the text allows 2, and the one-day
+      exception can then fire early.
+   4. Your remainder in 10 is a RETURNED miss for writes: the
+      old code saw that edit. Cure 2 does not help touch there
+      either. On a machine that never gets a clock it is the
+      normal state: 19 of 20 edits missed for a source
+      without room (the old code missed all 20).
+   5. Your remainder in 3 also happens with no tag at all: a
+      save by rename can cut the time when the kept versions
+      take the last room. R7a does not name the case.
+   6. FAT still has the empty-truncate fault, on both roads
+      (by reading).
+   7. Some kernel checks compare whole seconds only (by
+      reading): apptrust, appres and attrfacts can miss a
+      same-size change while the clock is behind or not set.
+      Not caused by the cures.
+3. The two probes you changed: BOTH changes are honest.
+   - a08 now tests a hand-written copy of the new hook, so it
+     would stay green if the kernel's hook went back. To
+     settle it the reader lifted the kernel's own hook text
+     and ran it on the host: the old text wrong, the new text
+     right. That covers cure 8 too. Worth making the test run
+     the kernel's text and not a copy.
+   - b06: the test got stricter; the text was changed, not
+     the code.
+4. How likely your two remainders are: both need files with
+   about 3 KB of attributes, 0 of 68 in a build folder. The
+   one in 3 needs an edit in the output's own second (a
+   script, not a person); the one in 10 a clock set back or
+   no clock at all.
+5. Held: all the first round's checks (2 million damaged
+   trailers, 6,000 clock-jump steps, 80,000 folder lookups)
+   and 12,000 new mixed random steps. Your suite as counted
+   here: 466 passed, 0 failed, 17 ignored, the same as yours.
+6. Kernel side of 1, 7 and 8: nothing wrong found in the
+   changes. The report lists what a boot must show; the
+   held-lock case needs a test switch or a boot shows
+   nothing. Every place in fs/unafs.rs and vfs.rs that
+   touches time was read, not the whole files.
+7. With (136), (139) and this, both readers of the file times
+   have reported on what you have sent. Version 2 of
+   CURES.md goes to both again, apart.
