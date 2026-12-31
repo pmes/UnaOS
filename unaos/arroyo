@@ -13436,7 +13436,10 @@ kernel8() {
             curl -sfL -o "$FW_CACHE/$f" "$FW_RAW/$f" || { echo "firmware fetch failed: $f" >&2; rm -rf "$FW_CACHE"; exit 1; }
         done
     fi
-    (cd "$FW_CACHE" && sha256sum --quiet -c <<<"$FW_SHA256") || { echo "Pi firmware ${FW_TAG} in $FW_CACHE is not the pinned bytes (FW_SHA256); remove that folder to fetch it again" >&2; exit 1; }
+    local fw_sum fw_file
+    while read -r fw_sum fw_file; do
+        [ "$(sha256_of "$FW_CACHE/$fw_file")" = "$fw_sum" ] || { echo "Pi firmware ${FW_TAG}: $FW_CACHE/$fw_file is not the pinned bytes (FW_SHA256); remove that folder to fetch it again" >&2; exit 1; }
+    done <<<"$FW_SHA256"
     cp "$FW_CACHE/start4.elf" "$FW_CACHE/fixup4.dat" "$FW_CACHE/bcm2711-rpi-4-b.dtb" "$KERNEL8_DIR/"
     cp "$FW_CACHE/overlays/miniuart-bt.dtbo" "$KERNEL8_DIR/overlays/"
     echo -e "${COLOR_GREEN}✅ Boot files: ${KERNEL8_DIR} (firmware raspberrypi/firmware ${FW_TAG})${COLOR_RESET}"
