@@ -579,7 +579,10 @@ pub fn tests() {
     #[cfg(all(feature = "witness", feature = "wc", feature = "unafs", target_arch = "x86_64"))]
     crate::tests::register("quarrybusy", busywit::selftest);
     #[cfg(all(feature = "wc", feature = "unafs", feature = "witness", target_arch = "x86_64"))]
-    crate::tests::register("saveturn", savewit::selftest);
+    {
+        crate::tests::register("saveturn", savewit::selftest);
+        crate::tests::register("saveturnold", savewit::selftest_old);
+    }
 }
 
 fn listed(name: &str) -> bool {

@@ -3,10 +3,10 @@
 
 //! CHARTER: Kernel (tests). `tests saveturn` (LEDGER SR11073): the disk is held as a slow commit holds it, the watch of the settings files has
 //! the save's turn and waits for that disk, and then "Use as Default" is asked for with six changed values. The task that draws saves them: its
-//! longest stay there is measured, `old` as it was (it waits for the turn), `now` as it is. When the disk is free again the six must be in the
-//! files, read back from the volume, in both rounds. The values from before are written back at the end.
+//! longest stay there is measured (`saveturnold`: as it was, it waits for the turn). When the disk is free again the six must be in the
+//! files, read back from the volume. The values from before are written back at the end.
 //!
-//! `:: SAVETURN: old=<ms> now=<ms> bound=50 on_disk=<n>/<n> back=<n> after_ms=<ms> -> PASS|FAIL|NOT RUN ::`
+//! `:: SAVETURN: way=<now|old> draw=<ms> bound=50 on_disk=<n>/6 back=<n>/6 after_ms=<ms> -> PASS|FAIL|NOT RUN ::`
 
 use super::super::columns::six;
 use core::sync::atomic::{AtomicU64, Ordering::{Relaxed, SeqCst}};
@@ -73,28 +73,26 @@ fn round(v: &six::Six, old: bool) -> Option<(u64, usize, u64)> {
 }
 
 pub(super) fn selftest() {
+    run(false);
+}
+
+/// `tests saveturnold`, the red: a list of its own (the picture stands meanwhile, and the minute's INPUTSTALL counts it).
+pub(super) fn selftest_old() {
+    run(true);
+}
+
+fn run(old: bool) {
     const BOUND: u64 = 50;
     let was = six::now();
-    let first = six::other(&was);
-    let second = six::other(&first);
-    let old = round(&first, true);
-    let now = round(&second, false);
+    let r = round(&six::other(&was), old);
     six::put(&was);
     let _ = until(10_000, || !six::asked());
     let back = on_disk(&was).0;
-    let (Some(old), Some(now)) = (old, now) else {
-        serial_println!(":: SAVETURN: old={:?} now={:?} back={} -> NOT RUN (the turn was not held across the held disk) ::", old, now, back);
+    let way = if old { "old" } else { "now" };
+    let Some((ms, n, after)) = r else {
+        serial_println!(":: SAVETURN: way={} back={} -> NOT RUN (the turn was not held across the held disk) ::", way, back);
         return;
     };
-    let word = if now.0 > BOUND || now.1 != 6 || back != 6 {
-        "FAIL"
-    } else if old.0 <= BOUND {
-        "NOT RUN (the old way did not wait)"
-    } else {
-        "PASS"
-    };
-    serial_println!(
-        ":: SAVETURN: old={} now={} bound={} on_disk={}/{} back={} after_ms={} -> {} ::",
-        old.0, now.0, BOUND, old.1, now.1, back, now.2, word
-    );
+    let word = if ms > BOUND || n != 6 || back != 6 { "FAIL" } else { "PASS" };
+    serial_println!(":: SAVETURN: way={} draw={} bound={} on_disk={}/6 back={}/6 after_ms={} -> {} ::", way, ms, BOUND, n, back, after, word);
 }

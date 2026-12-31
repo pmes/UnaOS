@@ -216,6 +216,49 @@ pub fn logoutdisk_selftest() {
     );
 }
 
+/// `tests viewkept` (LEDGER SR11074): a folder's view changed just before a Log Out, the disk held for longer than the Log Out waits: it stays kept
+/// for that person, nobody at the sign-in screen gets it written, and after their next sign-in the folder has it.
+/// `:: VIEWKEPT: left=<0|1> away=<0|1> signed_in=<0|1> back=<0|1> after_ms=<n> -> PASS|FAIL|NOT RUN ::`
+#[cfg(all(feature = "witness", feature = "wc", feature = "unafs", feature = "quarry", feature = "tests-at-boot"))]
+pub fn viewkept_selftest() {
+    use crate::fs::unafs::splitwrite::{held_as_a_commit, hold_as_a_commit};
+    use crate::video::quarry::live::folderview::viewkept;
+    if !me() || !users::verify(ME, PW) || lock::active() || login::is_open() {
+        serial_println!(":: VIEWKEPT: -> SKIP reason=not-the-test-account ::");
+        return;
+    }
+    let _ = crate::fs::pathauth::glasswit_lift(); // this task acts as the person at the screen from here on
+    let Some(dir) = viewkept::folder() else {
+        serial_println!(":: VIEWKEPT: -> NOT RUN reason=no-folder-of-theirs ::");
+        return;
+    };
+    if !hold_as_a_commit(6000) {
+        serial_println!(":: VIEWKEPT: -> NOT RUN reason=disk-not-held ::");
+        return;
+    }
+    crate::drivers::diskcmd::as_render(|| viewkept::put(&dir));
+    let _ = users::logout();
+    if !login::is_open() {
+        login::reopen_after_logout();
+    }
+    let up = wait(5000, login::is_open);
+    let left = viewkept::left(&dir);
+    let free = wait(20_000, || !held_as_a_commit());
+    sleep_ms(3000); // nobody is signed in, the disk is free: it must go on waiting
+    let away = viewkept::left(&dir);
+    typed(ME);
+    typed(b"\t");
+    typed(PW);
+    typed(b"\n");
+    let signed = wait(30_000, || me() && !login::is_open());
+    let t0 = crate::arch::ms();
+    let back = wait(20_000, || !viewkept::left(&dir) && viewkept::has(&dir));
+    let ms = crate::arch::ms() - t0;
+    viewkept::clean(&dir);
+    let word = if !left || !up || !free { "NOT RUN (the view was written before the Log Out ended)" } else if away && signed && back { "PASS" } else { "FAIL" };
+    serial_println!(":: VIEWKEPT: left={} away={} signed_in={} back={} after_ms={} -> {} ::", left as u8, away as u8, signed as u8, back as u8, ms, word);
+}
+
 /// `tests compnodraw` (LEDGER SR11066): in an idle shell window every key's timing ends, soon: ten bursts of four keys that are drawn together, and ten
 /// Ctrl-Bs, which the line editor has no use for: they draw nothing and are counted apart.
 /// `:: COMPNODRAW: burst=10/10 empty=10/10 nodraw=<n> longest_ms=<n> -> PASS|FAIL ::`

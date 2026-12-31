@@ -504,6 +504,11 @@ mod later {
         OWED.lock().iter().find(|e| e.dir == dir && e.by.who() == who).map(|e| e.view.clone())
     }
 
+    #[cfg(all(feature = "witness", feature = "wc", feature = "unafs", feature = "tests-at-boot", target_arch = "x86_64"))]
+    pub(super) fn owed(dir: &str) -> bool {
+        OWED.lock().iter().any(|e| e.dir == dir)
+    }
+
     /// From the service pass: what a person left at a logout is written when they are back.
     pub(super) fn look() {
         if LIVE.load(Ordering::Acquire) || OWED.try_lock().is_none_or(|q| q.is_empty()) {
@@ -762,6 +767,33 @@ pub(crate) fn savequeue_leg(hold: impl Fn() -> bool, drawing: impl Fn(&mut dyn F
     });
     let _ = a.remove_dir(dir);
     r
+}
+
+/// `tests viewkept` (SR11074): the person at the screen changes the view of a folder of theirs; what waits; whether the folder has it.
+#[cfg(all(feature = "witness", feature = "wc", feature = "unafs", feature = "tests-at-boot", target_arch = "x86_64"))]
+pub(crate) mod viewkept {
+    use super::*;
+
+    pub fn folder() -> Option<String> {
+        let dir = alloc::format!("{}/viewkept", crate::prefs::home().filter(|h| !h.is_empty())?);
+        let a = Actor::upkeep();
+        let _ = a.create(&dir, crate::fs::vfs::NodeKind::Dir);
+        (!a.is_kernel() && a.stat(&dir).is_ok() && a.may_write(&dir) && !has(&dir)).then_some(dir)
+    }
+    pub fn put(dir: &str) {
+        let mut v = default_view();
+        v.mode = String::from("icons");
+        later::put(String::from(dir), Some(v));
+    }
+    pub fn left(dir: &str) -> bool {
+        later::owed(dir)
+    }
+    pub fn has(dir: &str) -> bool {
+        matches!(Actor::upkeep().get_attr(dir, MODE), Ok(AttrValue::Str(s)) if s == "icons")
+    }
+    pub fn clean(dir: &str) {
+        let _ = Actor::upkeep().remove_dir(dir);
+    }
 }
 
 // ── `tests folderview` ──────────────────────────────────────────────────────────────────────────

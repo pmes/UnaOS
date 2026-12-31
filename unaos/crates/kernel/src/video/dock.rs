@@ -3483,10 +3483,10 @@ pub fn dockpin_service() {
     }
     if DP_SAVE_OWED.swap(false, Ordering::AcqRel) {
         let m = DP_MASK.load(Ordering::Acquire);
-        #[cfg(all(feature = "witness", feature = "wc", feature = "unafs", feature = "tests-at-boot", target_arch = "x86_64"))]
+        #[cfg(all(feature = "witness", feature = "wc", feature = "unafs", feature = "quarry", feature = "tests-at-boot", target_arch = "x86_64"))]
         let t0 = crate::arch::ms();
         let r = dp_write(m).map(|b| b as i64);
-        #[cfg(all(feature = "witness", feature = "wc", feature = "unafs", feature = "tests-at-boot", target_arch = "x86_64"))]
+        #[cfg(all(feature = "witness", feature = "wc", feature = "unafs", feature = "quarry", feature = "tests-at-boot", target_arch = "x86_64"))]
         crate::prefs::queuewit::pumped(crate::arch::ms().saturating_sub(t0));
         match r {
             Ok(b) => DP_SAVED.store(b, Ordering::Relaxed),
@@ -3497,7 +3497,7 @@ pub fn dockpin_service() {
 }
 
 /// `tests savequeue` (SR11074): the first pin turned over (`true`) or put back, and the save owed to the pump.
-#[cfg(all(feature = "witness", feature = "wc", feature = "unafs", feature = "tests-at-boot", target_arch = "x86_64"))]
+#[cfg(all(feature = "witness", feature = "wc", feature = "unafs", feature = "quarry", feature = "tests-at-boot", target_arch = "x86_64"))]
 pub(crate) fn savequeue_ask(over: bool) {
     static WAS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
     if over {

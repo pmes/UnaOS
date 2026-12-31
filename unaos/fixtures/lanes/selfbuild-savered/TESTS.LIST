@@ -1,2 +1,4 @@
-# The red of SR11074: the old way, a list that must fail. `UNAOS_SELFBUILD_LIST=selfbuild-savered ./arroyo test-selfbuild 300`.
+# The reds of SR11072, SR11073 and SR11074: the old ways, a list in which every test must fail. `UNAOS_SELFBUILD_LIST=selfbuild-savered ./arroyo test-selfbuild 420`.
+pumpserialold @60
+saveturnold @120
 savequeueold @240

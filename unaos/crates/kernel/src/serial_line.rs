@@ -703,6 +703,8 @@ fn serline_arm() {
         crate::tests::register("linewait", linewait_selftest);
         #[cfg(all(target_arch = "x86_64", feature = "witness"))]
         crate::tests::register("pumpserial", pumpserial::selftest);
+        #[cfg(all(target_arch = "x86_64", feature = "witness"))]
+        crate::tests::register("pumpserialold", pumpserial::selftest_old);
     }
 }
 
@@ -896,7 +898,7 @@ pub fn linewait_selftest() {
 /// `tests pumpserial` (LEDGER SR11072): the input pump, the task that draws and a masked core print while another task has the printers'
 /// turn AND the port, and sleeps on them for [`HOLD_MS`]. `old`: as it was (they wait), `now`: as it is. The pump is the real one: it prints
 /// from its own pass, and the figure is the longest gap between two of its passes.
-/// `:: PUMPSERIAL: old=<pump>/<draw> now=<pump>/<draw>/<masked> said=<n> lost=<n> bound=<ms> -> PASS|FAIL|NOT RUN ::` (all in ms)
+/// `:: PUMPSERIAL: way=<now|old> pump=<ms> draw=<ms> masked=<ms> said=<n> lost=<n> bound=<ms> -> PASS|FAIL|NOT RUN ::` (all in ms)
 #[cfg(all(target_arch = "x86_64", feature = "witness"))]
 pub mod pumpserial {
     use super::*;
@@ -961,29 +963,36 @@ pub mod pumpserial {
     }
 
     pub fn selftest() {
+        run(false);
+    }
+
+    /// `tests pumpserialold`: the way it was, the red. A list of its own: the pump stands for as long as the port is held, and the minute's
+    /// INPUTSTALL counts that against every test beside it.
+    pub fn selftest_old() {
+        run(true);
+    }
+
+    fn run(old: bool) {
         const ROUNDS: u32 = 3;
         let lost = || crate::serial_ring::NOW_LOST.load(Relaxed);
         SAID.store(0, Relaxed);
-        OLD.store(true, Release);
-        let old = round(ROUNDS);
-        OLD.store(false, Release);
         let l0 = lost();
-        let now = round(ROUNDS);
+        OLD.store(old, Release);
+        let r = round(ROUNDS);
+        OLD.store(false, Release);
         ASK.store(false, Release);
-        let (Some(old), Some(now)) = (old, now) else {
+        let Some(r) = r else {
             serial_println!(":: PUMPSERIAL: -> NOT RUN reason=port-never-free ::");
             return;
         };
         let (said, lost) = (SAID.load(Acquire), lost() - l0);
-        let word = if said < 2 * ROUNDS {
+        let word = if said < ROUNDS {
             "NOT RUN (the pump was not asked each time)"
-        } else if now.0 > BOUND_MS || now.1 > BOUND_MS || now.2 > BOUND_MS || lost != 0 {
+        } else if r.0 > BOUND_MS || r.1 > BOUND_MS || (r.2 > BOUND_MS && !old) || lost != 0 {
             "FAIL"
-        } else if old.0 <= BOUND_MS || old.1 <= BOUND_MS {
-            "NOT RUN (the old way did not wait)"
         } else {
             "PASS"
         };
-        serial_println!(":: PUMPSERIAL: old={}/{} now={}/{}/{} said={} lost={} bound={} -> {} ::", old.0, old.1, now.0, now.1, now.2, said, lost, BOUND_MS, word);
+        serial_println!(":: PUMPSERIAL: way={} pump={} draw={} masked={} said={} lost={} bound={} -> {} ::", if old { "old" } else { "now" }, r.0, r.1, r.2, said, lost, BOUND_MS, word);
     }
 }
