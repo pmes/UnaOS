@@ -178,7 +178,7 @@ pub enum Keep {
 /// it forwards `rel` verbatim so each backend applies its own on-disk rule.
 pub trait VfsBackend: Send + Sync {
     /// The volume's own name (`"native"`, `"usb"`, …) — for tracing/listing.
-    fn volume_name(&self) -> &str; fn fat_slot(&self, _rel: &str) -> Option<Result<FatSlot, VfsError>> { None } fn fat_pin_write(&self, _rel: &str, _w: FatPinWrite<'_>) -> Result<(usize, u32), VfsError> { Err(VfsError::Unsupported) } // PATHAUTH3 R2.6 (SR10269): FAT open objects (vfs.rs tail)
+    fn volume_name(&self) -> &str; fn fat_slot(&self, _rel: &str) -> Option<Result<FatSlot, VfsError>> { None } fn fat_pin_write(&self, _rel: &str, _w: FatPinWrite<'_>) -> Result<FatPut, VfsError> { Err(VfsError::Unsupported) } // PATHAUTH3 R2.6 (SR10269): FAT open objects (vfs.rs tail)
 
     /// LAYOUT (orin 18): the VOLUME-relative directory this mount is rooted at, or `""` when the
     /// mount IS the volume root.
@@ -1465,7 +1465,7 @@ impl VfsBackend for FatBackend {
         self.desk_admits(rel, principal) // QUARRYPRINCIPAL C10 (SR10298)
     }
 
-    fn fat_slot(&self, rel: &str) -> Option<Result<FatSlot, VfsError>> { Some(self.fat_slot_of(rel)) } fn fat_pin_write(&self, rel: &str, w: FatPinWrite<'_>) -> Result<(usize, u32), VfsError> { self.fat_pin_write_of(rel, w) } fn volume_name(&self) -> &str { // PATHAUTH3 R2.6 (SR10269)
+    fn fat_slot(&self, rel: &str) -> Option<Result<FatSlot, VfsError>> { Some(self.fat_slot_of(rel)) } fn fat_pin_write(&self, rel: &str, w: FatPinWrite<'_>) -> Result<FatPut, VfsError> { self.fat_pin_write_of(rel, w) } fn volume_name(&self) -> &str { // PATHAUTH3 R2.6 (SR10269)
         &self.volume
     } fn replace(&self, rel: &str, data: &[u8], principal: &str, opts: ReplaceOpts) -> ReplaceAnswer { self.replace_whole(rel, data, principal, opts) } fn fat_source(&self) -> Option<crate::fs::fat::BlockSource> { Some(self.source) } // FATREPLACE (SR10253): the chain swap (file tail). LINE-NEUTRAL fold
 
@@ -4255,7 +4255,7 @@ impl MountTable {
         if st.kind != NodeKind::Dir {
             return Err(VfsError::NotADirectory);
         }
-        self.read_dir(path).map(|v| self.list_filter(path, v, principal)) // PATHAUTH3 R2.7 (SR10269): per entry
+        self.list_filter(path, self.read_dir(path)?, principal) // PATHAUTH3 R2.7 (SR10269): per entry
     }
 
     /// MEMROOM (SBRKCEIL D1): [`list_as`](Self::list_as)'s ACL, then the backend's [`VfsBackend::list_window`] —
@@ -5883,9 +5883,10 @@ pub fn native_obj_stat(id: u64) -> Result<(bool, u64, Option<u64>), VfsError> {
     .map_err(unafs_err)?
 }
 
-/// Write the bound native object `id` as `principal`; the ACL is asked again while the object has a name (`named`).
+/// Write the bound native object `id` as `principal`; the ACL is asked again while the object has a name (`named`). `off` `None`
+/// (NATIVEFILE): at the end the file has inside this hold. Where the bytes went, and how many.
 #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
-pub fn native_obj_write(id: u64, off: u64, data: &[u8], principal: &str, named: bool, abs: Option<&str>, spent: &AtomicBool) -> Result<usize, VfsError> {
+pub fn native_obj_write(id: u64, off: Option<u64>, data: &[u8], principal: &str, named: bool, abs: Option<&str>, spent: &AtomicBool) -> Result<(u64, usize), VfsError> {
     let mut kept = false; // the history rule of a program's open (UNLINKRING-SAVE SR10262, [`kept_by`])
     let r = crate::fs::unafs::with_unafs_write(|fs| {
         kept = false;
@@ -5894,8 +5895,9 @@ pub fn native_obj_write(id: u64, off: u64, data: &[u8], principal: &str, named: 
             native_write_or_say(fs, id, principal, pathauth_core::Want::Modify, p)?;
         }
         let size = fs.read_inode(id).map_err(obj_gone)?.size;
+        let off = off.unwrap_or(size);
         kept_by(fs, id, off < size, Some(spent), &mut kept, |fs| crate::fs::unafs::diskfull::write_root(fs, "native", id, off, data))?;
-        Ok(data.len())
+        Ok((off, data.len()))
     })
     .map_err(unafs_err)
     .and_then(|r| {
@@ -5923,8 +5925,7 @@ pub fn native_obj_truncate(id: u64, size: u64, principal: &str, named: bool, abs
             return Ok(());
         }
         if size > ino.size {
-            let zeros = alloc::vec![0u8; (size - ino.size) as usize];
-            return crate::fs::unafs::diskfull::write_root(fs, "native", id, ino.size, &zeros);
+            return crate::fs::unafs::diskfull::write_root(fs, "native", id, size - 1, &[0]); // NATIVEFILE: the blocks between are holes and read as zeros
         }
         kept_by(fs, id, true, Some(spent), &mut kept, |fs| fs.truncate_data(id, size)).map_err(truncate_err)
     })
@@ -5998,12 +5999,30 @@ pub struct FatPinWrite<'a> {
     /// `(named, first cluster, size)` of the pinned object, asked AFTER the volume lock is taken: facts read before it may
     /// describe a chain a replace or unlink has since freed to another file.
     pub now: &'a dyn Fn() -> Result<(bool, u32, u32), VfsError>,
-    pub off: u32,
-    pub data: &'a [u8],
-    /// `Some(len)`: zeros from the size found under the lock up to `len` (`off` and `data` unused).
-    pub zero_to: Option<u32>,
+    pub op: FatPinOp<'a>,
     pub who: &'a str,
     pub named: bool,
+}
+
+/// NATIVEFILE: what a [`FatPinWrite`] does. "The size" is the one found under the volume lock.
+#[derive(Clone, Copy)]
+pub enum FatPinOp<'a> {
+    /// The bytes at this offset.
+    At(u32, &'a [u8]),
+    /// The bytes at the end the file has now.
+    End(&'a [u8]),
+    /// Zeros from the size up to this length (a longer file is left alone).
+    Grow(u32),
+    /// The file ends at this length (a shorter file is left alone).
+    Cut(u32),
+}
+
+/// Where a [`FatPinWrite`] wrote and how much, and the file's first cluster now.
+#[derive(Clone, Copy)]
+pub struct FatPut {
+    pub at: u32,
+    pub n: usize,
+    pub first: u32,
 }
 
 impl MountTable {
@@ -6018,7 +6037,7 @@ impl MountTable {
 
     /// A write through a FAT pin opened at `path` (the mount it was opened on).
     #[allow(clippy::too_many_arguments)]
-    pub fn fat_pin_write(&self, path: &str, w: FatPinWrite<'_>) -> Result<(usize, u32), VfsError> {
+    pub fn fat_pin_write(&self, path: &str, w: FatPinWrite<'_>) -> Result<FatPut, VfsError> {
         let (b, rel) = self.resolve(path)?;
         b.fat_pin_write(rel, w)
     }
@@ -6033,7 +6052,7 @@ impl FatBackend {
         Ok((self.source, lba, off, raw))
     }
 
-    fn fat_pin_write_of(&self, rel: &str, w: FatPinWrite<'_>) -> Result<(usize, u32), VfsError> {
+    fn fat_pin_write_of(&self, rel: &str, w: FatPinWrite<'_>) -> Result<FatPut, VfsError> {
         if w.named {
             self.authorize_write(rel, w.who, pathauth_core::Want::Modify)?;
         }
@@ -6043,23 +6062,60 @@ impl FatBackend {
         fs.ns_pub = true; // R16: as `write` (NAMESPACE only around write_grow's publish, which compares the slot)
         let (named, cluster, size) = (w.now)()?;
         let zeros;
-        let (off, data) = match w.zero_to {
-            Some(len) if len <= size => return Ok((0, cluster)),
-            Some(len) => { zeros = alloc::vec![0u8; (len - size) as usize]; (size, &zeros[..]) }
-            None => (w.off, w.data),
+        let still = FatPut { at: size, n: 0, first: cluster };
+        let (off, data) = match w.op {
+            FatPinOp::Cut(len) if len >= size || !named => return Ok(still), // an orphan's length is the table's alone
+            FatPinOp::Cut(len) => return self.fat_pin_cut(&fs, w.slot, cluster, len).map(|first| FatPut { at: len, n: 0, first }),
+            FatPinOp::Grow(len) if len <= size => return Ok(still),
+            FatPinOp::Grow(len) => { zeros = crate::usermem::try_zeroed((len - size) as usize).ok_or(VfsError::Backend("nomem"))?; (size, &zeros[..]) }
+            FatPinOp::At(off, data) => (off, data),
+            FatPinOp::End(data) => (size, data),
         };
         if !named {
             if off as u64 + data.len() as u64 > size as u64 {
                 serial_println!("[openobj] fat orphan grow refused");
                 return Err(VfsError::Backend("io"));
             }
-            return fs.write_at(cluster, size, off, data).map(|n| (n, cluster)).map_err(fat_err);
+            return fs.write_at(cluster, size, off, data).map(|n| FatPut { at: off, n, first: cluster }).map_err(fat_err);
         }
         match fs.write_grow(cluster, size, w.slot.0, w.slot.1, off, data) {
-            Ok((n, _, first)) => Ok((n, first)),
+            Ok((n, _, first)) => {
+                crate::fs::openobj::fat_first_is(self.source, w.slot, first); // while the volume lock is held: a cut after it is not undone in the table
+                Ok(FatPut { at: off, n, first })
+            }
             Err(crate::fs::fat::FatError::BadChain) if off > size => Err(VfsError::Unsupported),
             Err(e) => Err(fat_err(e)),
         }
+    }
+}
+
+impl FatBackend {
+    /// NATIVEFILE: cut the pinned, named file at `slot` to `len` bytes, less than it has. The volume lock is held. The entry is
+    /// written before any cluster is freed, so a power cut leaves clusters nobody names, never a file over free ones. The
+    /// new first cluster.
+    fn fat_pin_cut(&self, fs: &crate::fs::fat::FatFs, slot: (u64, usize), first: u32, len: u32) -> Result<u32, VfsError> {
+        use crate::fs::fat::replace;
+        if len > 0 {
+            fs.cut_located(slot.0, slot.1, first, len).map_err(fat_err)?;
+            return Ok(first);
+        }
+        // To nothing: the steps of `truncate(0)` (R16, R17), and the open files of this slot stay open.
+        fs.chain_clusters(first).map_err(fat_err)?;
+        let ns = replace::ns_hold(self.source);
+        let mut adm = replace::admit_old(&ns, slot.0, slot.1).map_err(|_| VfsError::Backend(BUSY))?;
+        replace::acl_emptied(fs, self.source, slot.0, slot.1).map_err(row_err)?;
+        crate::fs::openobj::fat_first_is(self.source, slot, 0); // before the entry says so: no reader takes it for another file
+        if let Err(e) = fs.empty_located(slot.0, slot.1, first) {
+            crate::fs::openobj::fat_first_is(self.source, slot, first);
+            return Err(fat_err(e));
+        }
+        replace::seq_moved();
+        let held = replace::defer_old(&ns, &mut adm, self.source, slot.0, slot.1, first, false);
+        drop(ns);
+        if first != 0 && !held {
+            fs.free_chain(first).map_err(fat_err)?;
+        }
+        Ok(0)
     }
 }
 
@@ -6096,22 +6152,31 @@ pub fn native_obj_path(id: u64) -> Option<String> {
 }
 
 /// PATHAUTH3 R2.7 (SR10269): a listing shows its caller only the entries it may read (each entry asked through the
-/// same read door; a Doubt hides it). The kernel sees every entry.
+/// same read door; a Doubt hides it). The kernel sees every entry. LISTBUSY (SR10792): a busy disk is no answer about an
+/// entry: the whole listing answers busy and is asked again; it never comes back short.
 impl MountTable {
-    fn list_filter(&self, path: &str, ents: Vec<DirEnt>, principal: &str) -> Vec<DirEnt> {
-        if principal == KERNEL_PRINCIPAL {
-            return ents;
+    fn shows(&self, dir: &str, name: &str, who: &str) -> Result<bool, VfsError> {
+        match self.open_read(&alloc::format!("{}/{}", dir.trim_end_matches('/'), name), who) {
+            Err(STORAGE_BUSY) => Err(STORAGE_BUSY),
+            r => Ok(pathauth_core::list_entry_visible(Some(r.is_ok()))),
         }
-        let before = ents.len(); let _quiet = crate::fs::pathauth::QuietDoubts::hold();
-        let base = path.trim_end_matches('/');
-        let kept: Vec<DirEnt> = ents
-            .into_iter()
-            .filter(|e| e.name == "." || e.name == ".." || pathauth_core::list_entry_visible(Some(self.open_read(&alloc::format!("{}/{}", base, e.name), principal).is_ok())))
-            .collect();
-        if kept.len() != before {
-            serial_println!("[pathauth] list filtered path={} hidden={} principal={}", path, before - kept.len(), principal);
+    }
+
+    fn list_filter(&self, path: &str, ents: Vec<DirEnt>, who: &str) -> Result<Vec<DirEnt>, VfsError> {
+        if who == KERNEL_PRINCIPAL {
+            return Ok(ents);
         }
-        kept
+        let n = ents.len(); let _quiet = crate::fs::pathauth::QuietDoubts::hold();
+        let mut kept = Vec::new();
+        for e in ents {
+            if e.name == "." || e.name == ".." || self.shows(path, &e.name, who)? {
+                kept.push(e);
+            }
+        }
+        if kept.len() != n {
+            serial_println!("[pathauth] list filtered path={} hidden={} principal={}", path, n - kept.len(), who);
+        }
+        Ok(kept)
     }
 }
 

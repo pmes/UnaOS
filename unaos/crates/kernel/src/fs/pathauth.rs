@@ -1778,3 +1778,10 @@ fn screen_now() -> bool {
 /// `screen` leg has run with it up.
 #[cfg(all(feature = "witness", feature = "tests-at-boot"))]
 pub static GLASSWIT_DOWN: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// NATIVEFILE: the file at `path` is about to change through an open handle: a copy of it the kernel keeps no longer stands for it.
+pub fn changed(path: &str) {
+    #[cfg(feature = "selfdiag")]
+    face_forget(path);
+    let _ = path;
+}
