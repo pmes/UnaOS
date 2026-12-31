@@ -1,0 +1,141 @@
+//! advcures, second read: probes for sections 9, 10 and 11 of CURES.md at b5dac8b4f. The crate's sources did not move since
+//! 654f6ff8f. DESIGN = a rule of the text written here from its sentence. WALK = the kernel's `effective_row` (fs/unafs.rs:7163)
+//! by parent ids, written here in short; the decisions are the real `pathauth_core`.
+use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
+use pathauth_core::{Eff, WALK_MAX, Want, nearest_row, owner_reads_public, owner_write};
+use unafs::clock::{self, Now, Stamp};
+use unafs::codec::encoded_len;
+use unafs::hash::hash_bytes;
+use unafs::storage::{BLOCK_SIZE, BlockDevice, MemDevice};
+use unafs::{AttributeValue as A, Extent, FileKind, Inode, UnaFS};
+const BLK: usize = BLOCK_SIZE as usize;
+const T: u64 = 1_790_000_000;
+const BOUND: usize = 4096 - 1024 - 32 - 56;
+static SECS: AtomicU64 = AtomicU64::new(T);
+fn now() -> Now { Now { at: Stamp { secs: SECS.load(SeqCst), ns: 5 }, fine: true, sure: true } }
+type Fs = UnaFS<MemDevice>;
+fn vol() -> (Fs, u64) { let fs = UnaFS::format(MemDevice::new(), 16).unwrap(); let r = fs.superblock().root_inode; (fs, r) }
+fn s(x: &str) -> A { A::String(x.into()) }
+fn rd(d: &mut MemDevice, b: u64) -> Vec<u8> { let mut v = vec![0u8; BLK]; d.read_block(b, &mut v).unwrap(); v }
+fn own(fs: &mut Fs, id: u64, w: &str) { fs.set_attribute(id, "owner".into(), s(w)).unwrap(); }
+
+/// WALK: the row that governs `id`; Err = doubt.
+fn row(fs: &mut Fs, id: u64) -> Result<Option<String>, ()> {
+    let (mut cur, mut end, mut held) = (id, false, None);
+    let e = nearest_row(core::iter::from_fn(|| { if end { return None; }
+        let Ok(i) = fs.read_inode(cur) else { end = true; return Some(Err(())) };
+        if i.id == 1 { end = true } else { cur = i.parent; if cur == 0 { end = true } }
+        let has = i.attributes.contains_key("owner"); if has { held = Some(match i.attributes.get("owner") { Some(A::String(x)) => x.clone(), _ => String::new() }); } Some(Ok(has)) }), WALK_MAX);
+    match e { Eff::Row(_) => Ok(held), Eff::None => Ok(None), Eff::Doubt => Err(()) }
+}
+fn who(fs: &mut Fs, id: u64, p: &str) -> String { match row(fs, id) { Err(()) => "refused (doubt)".into(), Ok(r) => { let r = r.as_deref();
+    format!("read {} write {}", if owner_reads_public(r) || r == Some(p) { "YES" } else { "no" }, if owner_write(r, p, Want::Modify).permitted() { "YES" } else { "no" }) } } }
+fn q1() {
+    let (mut fs, r) = vol(); let home = fs.mkdir(r, "home".into()).unwrap(); let a = fs.mkdir(home, "ann".into()).unwrap();
+    let f = fs.create_file(a, "secret".into()).unwrap(); let g = fs.create_file(a, "from-bob".into()).unwrap();
+    for (i, w) in [(r, "machine"), (home, "machine"), (a, "user:ann#1"), (f, "user:ann#1"), (g, "user:bob#2")] { own(&mut fs, i, w); }
+    let c = "user:cat#3";
+    println!("Q1 all rows there: cat on ann's file: {}", who(&mut fs, f, c));
+    fs.remove_attribute(f, "owner").unwrap(); println!("Q1 the file's row gone: cat: {} ; ann: {}", who(&mut fs, f, c), who(&mut fs, f, "user:ann#1"));
+    fs.remove_attribute(g, "owner").unwrap(); println!("Q1 bob's file in ann's folder, its row gone: bob: {} ; ann: {}", who(&mut fs, g, "user:bob#2"), who(&mut fs, g, "user:ann#1"));
+    fs.remove_attribute(a, "owner").unwrap(); println!("Q1 the home folder's row gone too: cat on ann's file: {}", who(&mut fs, f, c));
+    own(&mut fs, a, "sealed"); println!("Q1 a set-aside home: cat: {}", who(&mut fs, f, c)); fs.remove_attribute(a, "owner").unwrap(); println!("Q1 its sealed row gone: cat: {}", who(&mut fs, f, c));
+    fs.remove_attribute(home, "owner").unwrap(); fs.remove_attribute(r, "owner").unwrap(); println!("Q1 a volume with no row on its root (a stick): cat: {}", who(&mut fs, f, c));
+    own(&mut fs, f, &format!("user:{}", "x".repeat(300))); let i = fs.read_inode(f).unwrap();
+    println!("Q1 an owner row over 256 bytes: in place {} apart {} ; cat: {}", i.attributes.contains_key("owner"), i.large_attributes.contains_key("owner"), who(&mut fs, f, c));
+    own(&mut fs, f, "user:ann#1"); let good = fs.read_inode(f).unwrap(); fs.set_attribute(f, "owner".into(), A::Int(1)).unwrap(); println!("Q1 an owner row that is not a text: cat: {} (row was {:?})", who(&mut fs, f, c), good.attributes.get("owner"));
+}
+fn q2() {
+    let (mut fs, r) = vol(); own(&mut fs, r, "machine"); let f = fs.create_file(r, "secret".into()).unwrap(); own(&mut fs, f, "user:ann#1"); fs.set_attribute(f, "grants:user:bob#2".into(), s("r")).unwrap(); fs.write_data(f, 0, b"x").unwrap();
+    let at = fs.inode_block(f).unwrap(); let i = fs.read_inode(f).unwrap(); let len = encoded_len(&i); let mut d = fs.into_device(); let b = rd(&mut d, at);
+    let (mut bad, mut gone, mut other, mut same, mut nobody, mut lost) = (0, 0, 0, 0, 0, vec![]);
+    let mut grant = 0;
+    for bit in 0..len * 8 { let mut x = b.clone(); x[bit / 8] ^= 1 << (bit % 8); d.write_block(at, &x).unwrap();
+        let mut fs = UnaFS::mount(d.clone()).unwrap();
+        match fs.read_inode(f) { Err(_) => bad += 1, Ok(j) => { match j.attributes.get("owner") { None => { gone += 1; if lost.len() < 3 && fs.fsck(false).is_ok_and(|r| r.is_clean()) { lost.push(who(&mut fs, f, "user:cat#3")); } } Some(A::String(o)) if o == "user:ann#1" => { same += 1; if j.attributes.get("grants:user:bob#2") != i.attributes.get("grants:user:bob#2") { grant += 1; } } Some(A::String(_)) => other += 1, _ => nobody += 1 } } } }
+    println!("Q2 each bit of a private file's record ({len} bytes): cannot be read {bad}, owner row gone {gone}, another owner {other}, not a text {nobody}, owner as it was {same} (grant changed or gone in {grant})");
+    println!("Q2 with the row gone, fsck clean, a stranger: {lost:?}");
+}
+fn q3() {
+    let (mut fs, r) = vol(); let f = fs.create_file(r, "f".into()).unwrap(); fs.set_attribute(f, "note".into(), s(&"n".repeat(300))).unwrap(); fs.set_attribute(f, "k".into(), A::Int(1)).unwrap();
+    let e = fs.read_inode(f).unwrap().large_attributes["note"][0].clone(); let mut d = fs.into_device(); let b = rd(&mut d, e.physical_block);
+    let (mut err, mut val, mut hold) = (0, 0, 0);
+    for bit in 0..e.length as usize * 8 { let mut x = b.clone(); x[bit / 8] ^= 1 << (bit % 8); d.write_block(e.physical_block, &x).unwrap(); let mut fs = UnaFS::mount(d.clone()).unwrap();
+        match fs.get_attribute(f, "note") { Err(_) => err += 1, Ok(v) if v == Some(s(&"n".repeat(300))) => hold += 1, Ok(_) => val += 1 } }
+    println!("Q3 each bit of a row stored apart ({} bytes): refused {err}, another value taken as good {val}, unchanged {hold}", e.length);
+    let mut x = b.clone(); x[0] ^= 0x80; d.write_block(e.physical_block, &x).unwrap(); let mut fs = UnaFS::mount(d).unwrap();
+    let say = |r: Result<(), unafs::fs::FileSystemError>| r.map_or_else(|e| e.to_string(), |_| "ok".into());
+    println!("Q3 one bad apart row: fsck clean {} ; read data {} ; other row {}", fs.fsck(false).unwrap().is_clean(), say(fs.read_data(f, 0, 0).map(|_| ())), say(fs.get_attribute(f, "k").map(|_| ())));
+    println!("Q3 set the row anew: {} ; remove it: {}", say(fs.set_attribute(f, "note".into(), s("new"))), say(fs.remove_attribute(f, "note")));
+    println!("Q3 delete the file: {} ; fsck --repair: {} ; delete again: {}", say(fs.unlink(r, "f").map(|_| ())), say(fs.fsck(true).map(|_| ())), say(fs.unlink(r, "f").map(|_| ())));
+}
+/// DESIGN section 10: record without pieces plus meta trailer; while past the bound, the largest row goes apart.
+fn fixed(i: &Inode) -> usize { let mut j = i.clone(); j.chunks.clear(); encoded_len(&j) + i.meta_bytes().len() }
+fn cost(k: &str, v: &A) -> usize { let e = Inode::new(1, FileKind::File); let mut j = e.clone(); j.attributes.insert(k.into(), v.clone()); encoded_len(&j) - encoded_len(&e) }
+fn never(k: &str) -> bool { k == "owner" || k.starts_with("grants:") }
+fn writer(i: &mut Inode, how: u8) -> (bool, usize, usize) { let (mut moved, mut worse) = (0, 0);
+    while fixed(i) > BOUND { let was = fixed(i);
+        let pick = i.attributes.iter().filter(|(k, _)| !never(k)).max_by_key(|(k, v)| match how { 0 => cost(k, v), 1 => cost("", v), _ => (cost(k, v) as i64 - 40 - k.len() as i64).max(0) as usize }).map(|(k, _)| k.clone());
+        let Some(k) = pick else { return (false, moved, worse) }; if how == 2 && cost(&k, &i.attributes[&k]) <= 40 + k.len() { return (false, moved, worse); }
+        i.attributes.remove(&k); i.large_attributes.insert(k, vec![Extent { logical_offset: 0, physical_block: 9, length: 99 }]); moved += 1; if fixed(i) >= was { worse += 1; } }
+    (true, moved, worse) }
+fn q4() {
+    let file = |rows: &[(String, A)]| { let mut i = Inode::new(5, FileKind::File); i.name = Some("n".repeat(10)); for (k, v) in rows { i.attributes.insert(k.clone(), v.clone()); } i };
+    let mut rows: Vec<(String, A)> = (0..10).map(|n| (format!("k{n:02}"), s(&"x".repeat(240)))).collect(); rows.push(("pad".into(), s("")));
+    let pad = BOUND - fixed(&file(&rows)); println!("Q4 bound {BOUND}: 10 rows of 240 and one of {pad} fill it");
+    for over in [-1i64, 0, 1] { rows[10].1 = s(&"x".repeat((pad as i64 + over) as usize)); let mut i = file(&rows); let at = fixed(&i); let r = writer(&mut i, 0); println!("Q4 at {at}: fits {} moved {} then {}", r.0, r.1, fixed(&i)); }
+    // long keys with small values beside short keys with texts
+    let mut rows: Vec<(String, A)> = (0..14).map(|n| (format!("{n:02}{}", "K".repeat(118)), A::Int(n))).collect(); rows.extend((0..9).map(|n| (format!("t{n}"), s(&"x".repeat(100)))));
+    for (how, name) in [(0u8, "largest row, key and value"), (1, "largest value"), (2, "largest gain")] { let mut i = file(&rows); let was = fixed(&i); let r = writer(&mut i, how); println!("Q4 '{name}': {was} -> {} fits {} rows moved {} of which made it no smaller {}", fixed(&i), r.0, r.1, r.2); }
+    // a record that grows over the bound and shrinks back
+    let g = |n: usize| (format!("grants:{}", "p".repeat(n)), s("rw"));
+    let _ = g; let grant = |n: usize| (format!("grants:user:{:0>59}", n), s("rw")); println!("Q5 one grant, a principal of 64 bytes, 'rw': {} bytes", cost(&grant(1).0, &grant(1).1));
+    let with = |n: usize| { let mut v: Vec<(String, A)> = (0..n).map(grant).collect(); v.push(("owner".into(), s(&format!("user:{:0>59}", 1)))); file(&v) };
+    let most = (0..60).take_while(|n| fixed(&with(*n)) <= BOUND).last().unwrap(); let today = (0..60).take_while(|n| fixed(&with(*n)) + 24 + 24 <= BLK).last().unwrap();
+    println!("Q5 owner and grants, name of 10: at most {most} grants under the bound, {today} in a record of one piece today");
+    let mut one = with(today); one.attributes.remove(&grant(0).0); println!("Q5 a file with {today} grants, one taken back: record {} , bound {BOUND}: writer finds room {}", fixed(&one), writer(&mut one, 0).0);
+    let mut long = with(most); long.name = Some("n".repeat(255)); println!("Q5 {most} grants, renamed to 255 bytes: record {} : writer finds room {}", fixed(&long), writer(&mut long, 0).0);
+}
+/// Does the crate itself hold a file past the bound with only owner and grants today, and does taking one back work?
+fn q5() {
+    let (mut fs, r) = vol(); let f = fs.create_file(r, "shared.txt".into()).unwrap(); fs.write_data(f, 0, b"x").unwrap(); own(&mut fs, f, &format!("user:{:0>59}", 1));
+    let mut n = 0; while fs.set_attribute(f, format!("grants:user:{n:0>59}"), s("rw")).is_ok() { n += 1; }
+    let i = fs.read_inode(f).unwrap(); println!("Q5 today's crate takes {n} grants, record {} ; one taken back: {}", fixed(&i), fs.remove_attribute(f, &format!("grants:user:{:0>59}", 3)).is_ok());
+}
+fn q6() {
+    let mut i = Inode::new(5, FileKind::File); i.name = Some("f".into()); i.attributes.insert("a".into(), s(&"x".repeat(200)));
+    let bare = fixed(&i); let mut rows = 0; while fixed(&i) + 270 < BOUND { rows += 1; i.attributes.insert(format!("r{rows:02}"), s(&"x".repeat(250))); }
+    i.chunks = vec![Extent { logical_offset: 0, physical_block: 9, length: 4096 }; 400]; let mut out = vec![];
+    for kb in [4usize, 8, 40, 76, 160] { i.versions = vec![1; kb * 1024]; out.push((kb, i.ns_fits(i.meta_bytes().len(), true).unwrap())); }
+    println!("Q6 record {} (bare {bare}) under the bound, 400 pieces, a ring of versions of so many KB: room said by ns_fits, for 24 bytes, ring in the worst pieces: {out:?}", fixed(&i));
+}
+fn q7() {
+    let (id, secs, ns, mode) = (77u64, [T, T, T], [1u32, 2, 3], 0x8000u16 | 0o444);
+    let sum = |id: u64, secs: [u64; 3], b: &[u8]| { let mut v = id.to_le_bytes().to_vec(); for x in secs { v.extend(x.to_le_bytes()); } v.extend(&b[..28]); let h = hash_bytes(&v); (h >> 32) as u32 ^ h as u32 };
+    let mut b = b"UNAFSNS1".to_vec(); b.extend(32u32.to_le_bytes()); for n in ns { b.extend(n.to_le_bytes()); } b.extend(mode.to_le_bytes()); b.extend([0, 0]); let c = sum(id, secs, &b); b.extend(c.to_le_bytes());
+    let read = |secs: [u64; 3], b: &[u8]| -> (&'static str, Option<u16>) { let w = |o: usize| u32::from_le_bytes(b[o..o + 4].try_into().unwrap());
+        if b[..8] != *b"UNAFSNS1" { return ("absent", None); } let len = w(8); if len < 24 || len as usize > b.len() || [w(12), w(16), w(20)].iter().any(|n| *n >= 1_000_000_000) { return ("bad", None); }
+        if len == 24 { return ("old", None); } if len < 32 || sum(id, secs, b) != w(28) { return ("bad", None); } ("good", Some(u16::from_le_bytes([b[24], b[25]]))) };
+    let mut n = std::collections::BTreeMap::new(); let mut kept = 0;
+    for bit in 0..256 { let mut x = b.clone(); x.resize(600, 0); x[bit / 8] ^= 1 << (bit % 8); let r = read(secs, &x); *n.entry(r.0).or_insert(0) += 1; kept += (r.1 == Some(mode)) as u32; }
+    for bit in 0..192 { let mut t = secs; t[bit / 64] ^= 1 << (bit % 64); let mut x = b.clone(); x.resize(600, 0); let r = read(t, &x); *n.entry(if r.0 == "bad" { "bad, by a flip in the seconds" } else { r.0 }).or_insert(0) += 1; kept += (r.1 == Some(mode)) as u32; }
+    println!("Q7 DESIGN trailer of a file of mode 0444, each of 256 bits and of the 192 of the seconds flipped: {n:?} ; the mode survives in {kept}");
+    let mut i = Inode::new(77, FileKind::File); (i.ctime, i.mtime, i.atime) = (T, T, T); i.name = Some("n".into()); let mut blk = i.to_bytes().unwrap(); blk.extend(i.meta_bytes()); blk.extend(&b); blk.resize(BLK, 0);
+    let (j, _) = Inode::decode_block(&blk).unwrap(); println!("Q8 today's crate reads a trailer of 32: ns {:?}", (j.ctime_ns, j.mtime_ns, j.atime_ns));
+}
+fn q9() {
+    SECS.store(T + 73 * 365 * 86_400, SeqCst); let (mut fs, r) = vol(); fs.create_file(r, "a".into()).unwrap(); let before = fs.last_stamp();
+    SECS.store(T, SeqCst); fs.create_file(r, "b".into()).unwrap(); let after = fs.last_stamp(); let mut d = fs.into_device(); let b = rd(&mut d, 1);
+    let recs: Vec<_> = [0, 512].iter().map(|o| unafs::RootRecord::from_sector(&b[*o..*o + 512]).unwrap()).collect(); let old = recs.iter().min_by_key(|r| r.generation).unwrap();
+    println!("Q9 brought back: mark was {} is {} ; the other slot still says {} : step 1 takes the later of the two", before.secs, after.secs, old.last.secs);
+}
+/// The native store of a FAT file's owner row: `native_acl_row_of` (kernel fs/unafs.rs:1548) answers "public" when `name` is not in place.
+fn q10() {
+    let acl = |fat_name: usize, n: usize| { let mut i = Inode::new(5, FileKind::File); i.name = Some("acl-00001234-0060".into());
+        i.attributes.insert("name".into(), s(&"F".repeat(fat_name))); i.attributes.insert("fc".into(), A::Int(77)); i.attributes.insert("owner".into(), s(&format!("user:{:0>59}", 1)));
+        for g in 0..n { i.attributes.insert(format!("grants:user:{g:0>59}"), s("rw")); } i };
+    for fat_name in [12usize, 60, 120, 250] { let mut hit = vec![]; for n in 0..41 { let mut i = acl(fat_name, n); let was = fixed(&i); let (fits, _, _) = writer(&mut i, 0);
+        if fits && was > BOUND && !i.attributes.contains_key("name") { hit.push(n); } }
+        println!("Q10 owner row of a FAT file whose name has {fat_name} bytes: `name` leaves its place at {hit:?} grants"); }
+}
+fn main() { clock::set_fine_clock_hook(now); q1(); q2(); q3(); q4(); q5(); q6(); q7(); q9(); q10(); }

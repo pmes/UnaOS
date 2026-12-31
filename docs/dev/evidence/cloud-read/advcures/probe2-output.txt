@@ -1,0 +1,36 @@
+load-gate: load 4.83 avail 14529 MB disk 48908 MB at 01:43:26
+Q1 all rows there: cat on ann's file: read no write no
+Q1 the file's row gone: cat: read no write no ; ann: read YES write YES
+Q1 bob's file in ann's folder, its row gone: bob: read no write no ; ann: read YES write YES
+Q1 the home folder's row gone too: cat on ann's file: read YES write no
+Q1 a set-aside home: cat: read no write no
+Q1 its sealed row gone: cat: read YES write no
+Q1 a volume with no row on its root (a stick): cat: read YES write YES
+Q1 an owner row over 256 bytes: in place false apart true ; cat: read YES write YES
+Q1 an owner row that is not a text: cat: read no write no (row was Some(String("user:ann#1")))
+Q2 each bit of a private file's record (141 bytes): cannot be read 632, owner row gone 40, another owner 70, not a text 1, owner as it was 385 (grant changed or gone in 127)
+Q2 with the row gone, fsck clean, a stranger: ["read YES write no", "read YES write no", "read YES write no"]
+Q3 each bit of a row stored apart (312 bytes): refused 390, another value taken as good 2106, unchanged 0
+Q3 one bad apart row: fsck clean true ; read data ok ; other row ok
+Q3 set the row anew: Invalid Attribute Data ; remove it: Invalid Attribute Data
+Q3 delete the file: Invalid Attribute Data ; fsck --repair: ok ; delete again: Invalid Attribute Data
+Q4 bound 2984: 10 rows of 240 and one of 235 fill it
+Q4 at 2983: fits true moved 0 then 2983
+Q4 at 2984: fits true moved 0 then 2984
+Q4 at 2985: fits true moved 1 then 2765
+Q4 'largest row, key and value': 3154 -> 2954 fits true rows moved 20 of which made it no smaller 14
+Q4 'largest value': 3154 -> 2914 fits true rows moved 3 of which made it no smaller 0
+Q4 'largest gain': 3154 -> 2914 fits true rows moved 3 of which made it no smaller 0
+Q5 one grant, a principal of 64 bytes, 'rw': 93 bytes
+Q5 owner and grants, name of 10: at most 30 grants under the bound, 41 in a record of one piece today
+Q5 a file with 41 grants, one taken back: record 3905 , bound 2984: writer finds room false
+Q5 30 grants, renamed to 255 bytes: record 3220 : writer finds room false
+Q5 today's crate takes 41 grants, record 3998 ; one taken back: true
+Q6 record 2765 (bare 308) under the bound, 400 pieces, a ring of versions of so many KB: room said by ns_fits, for 24 bytes, ring in the worst pieces: [(4, true), (8, true), (40, true), (76, false), (160, false)]
+Q7 DESIGN trailer of a file of mode 0444, each of 256 bits and of the 192 of the seconds flipped: {"absent": 64, "bad": 192, "bad, by a flip in the seconds": 192} ; the mode survives in 0
+Q8 today's crate reads a trailer of 32: ns (1, 2, 3)
+Q9 brought back: mark was 4092128000 is 1790000000 ; the other slot still says 4092128000 : step 1 takes the later of the two
+Q10 owner row of a FAT file whose name has 12 bytes: `name` leaves its place at [] grants
+Q10 owner row of a FAT file whose name has 60 bytes: `name` leaves its place at [29] grants
+Q10 owner row of a FAT file whose name has 120 bytes: `name` leaves its place at [29] grants
+Q10 owner row of a FAT file whose name has 250 bytes: `name` leaves its place at [27, 28, 29] grants
