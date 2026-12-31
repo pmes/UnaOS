@@ -1,0 +1,14 @@
+[workspace]
+[package]
+name = "advprobe"
+version = "0.0.0"
+edition = "2024"
+[features]
+default = ["unafs", "new"]
+new = []
+unafs = []
+witness = []
+[dependencies]
+unafs = { path = "/root/unaos-bench/scratch/cloud/wave36/advtime/r3/tree/unaos/libs/fs/unafs", default-features = false, features = ["test-device"] }
+[profile.dev.package."*"]
+opt-level = 2

@@ -1,0 +1,72 @@
+// Third round (advtime): FAT truncate stopped at every sector operation, on the kernel's own text (src/lib.rs, made by lift_fat.py).
+use fatlift::{fs::fat::*, fs::vfs::*, *};
+const DIR: u64 = 40;
+fn disk(kind: FatKind, size: u32, used: u32) -> (FatFs, De) {
+    // 64 clusters of 2 sectors, two FATs of 1 sector at 10, the entry in sector 40, data from 50
+    let f = FatFs { kind, sec_per_clus: 2, num_fats: 2, fat_sz: 1, fat_start: 10, data_start: 50, count_of_clusters: 60, source: BlockSource::Default, ns_pub: false, disk: Disk { d: vec![0xAA; 200 * 512], n: 0, fail_at: u64::MAX, after: false, dead: false, busy: false }.into() };
+    let mut d = f.disk.borrow().d.clone();
+    d[10 * 512..12 * 512].fill(0);
+    d[DIR as usize * 512..][..512].fill(0);
+    let n = size.div_ceil(1024);
+    let w = if kind == FatKind::Fat32 { 4 } else { 2 };
+    let put = |d: &mut Vec<u8>, c: u32, v: u32| for t in 0..2 { let o = (10 + t) * 512 + c as usize * w; d[o..o + w].copy_from_slice(&v.to_le_bytes()[..w]) };
+    for k in 0..n { put(&mut d, 5 + k, if k + 1 == n { 0x0FFF_FFFF } else { 6 + k }); }
+    for k in 0..used { put(&mut d, 61 - k, 0x0FFF_FFFF); } // another file's
+    let e = DIR as usize * 512 + 32;
+    d[e..e + 11].copy_from_slice(b"FILE    TXT"); d[e + 11] = 0x20;
+    let first = if n == 0 { 0 } else { 5 };
+    d[e + 26..e + 28].copy_from_slice(&(first as u16).to_le_bytes());
+    d[e + 28..e + 32].copy_from_slice(&size.to_le_bytes());
+    d[e + 22..e + 26].copy_from_slice(&[1, 0, 1, 0]);
+    f.disk.borrow_mut().d = d;
+    hint(2);
+    (f, De { size, first })
+}
+/// (size, first, chain or why not, time, blocks used and named by nothing)
+fn look(f: &FatFs, used: u32) -> (u32, u32, Result<usize, FatError>, u32, usize, bool) {
+    { let mut d = f.disk.borrow_mut(); d.fail_at = u64::MAX; d.dead = false; }
+    let mut b = [0; 512];
+    f.rd_sector(DIR, &mut b).unwrap();
+    let e = &b[32..64];
+    let (size, first) = (u32::from_le_bytes(e[28..32].try_into().unwrap()), u16::from_le_bytes(e[26..28].try_into().unwrap()) as u32);
+    let ch = f.chain_clusters(first);
+    let d = f.disk.borrow();
+    let (a, c) = (&d.d[10 * 512..11 * 512], &d.d[11 * 512..12 * 512]);
+    let w = if f.kind == FatKind::Fat32 { 4 } else { 2 };
+    let inuse = (2..62).filter(|k| a[k * w..k * w + w].iter().any(|x| *x != 0)).count();
+    (size, first, ch.clone().map(|v| v.len()), u32::from_le_bytes(e[22..26].try_into().unwrap()), inuse.saturating_sub(used as usize + ch.map_or(0, |v| v.len())), a == c)
+}
+fn main() {
+    STAMP.with(|s| s.set((7, 7)));
+    println!("{:<34} {:>6} {:>5} {:>8} {:>8} {:>8} {:>9} {:>8} {:>7}", "truncate", "stops", "ok", "err,done", "err,old", "BROKEN", "lost clus", "FATs !=", "no time");
+    for (name, size, to, used) in [("same size, 3000 bytes", 3000u32, 3000u64, 0u32), ("same size, empty file", 0, 0, 0), ("3000 to 0", 3000, 0, 0), ("0 to 5000", 0, 5000, 0), ("3000 to 9000", 3000, 9000, 0), ("3000 to 3050 (same cluster)", 3000, 3050, 0), ("3000 to 9000, disk full", 3000, 9000, 55)] {
+        for kind in [FatKind::Fat16, FatKind::Fat32] {
+            let (mut n, mut ok, mut done, mut old, mut broken, mut lost, mut fats, mut notime) = (0, 0, 0, 0, vec![], 0usize, 0, 0);
+            for (after, dead, busy) in [(false, false, false), (true, false, false), (false, true, false), (true, true, false), (false, true, true)] {
+                for at in 0..500 {
+                    let (f, de) = disk(kind, size, used);
+                    { let mut d = f.disk.borrow_mut(); d.fail_at = at; d.after = after; d.dead = dead; d.busy = busy; }
+                    let r = FatBackend { source: BlockSource::Default }.truncate(&f, &de, DIR, 32, to);
+                    if f.disk.borrow().n <= at { break; }
+                    n += 1;
+                    let (s, first, ch, t, l, same) = look(&f, used);
+                    let fits = ch.as_ref().is_ok_and(|c| *c >= (s as usize).div_ceil(1024)) && (s == 0) >= (first == 0);
+                    if !fits { broken.push((at, after, dead, s, first, ch)); }
+                    match (r.is_ok(), s as u64 == to) { (true, true) => ok += 1, (true, false) => broken.push((at, after, dead, s, first, Err(FatError::Io))), (false, true) => done += 1, (false, false) => old += 1 }
+                    lost = lost.max(l);
+                    fats += !same as u32;
+                    notime += (r.is_ok() && t == 0x0001_0001) as u32;
+                }
+            }
+            println!("{:<34} {n:>6} {ok:>5} {done:>8} {old:>8} {:>8} {lost:>9} {fats:>8} {notime:>7}   {:?}", format!("{name} {kind:?}"), broken.len(), broken.first());
+        }
+    }
+    // and with nothing failing
+    for (size, to) in [(3000u32, 3000u64), (0, 0), (3000, 0), (3000, 9000)] {
+        let (f, de) = disk(FatKind::Fat32, size, 0);
+        let r = FatBackend { source: BlockSource::Default }.truncate(&f, &de, DIR, 32, to);
+        let l = look(&f, 0);
+        println!("no failure: {size} -> {to}: {r:?} size {} time {}", l.0, if l.3 == 0x0001_0001 { "OLD" } else { "new" });
+    }
+    println!("said {} lines, first {:?}", SAID.with(|s| s.borrow().len()), SAID.with(|s| s.borrow().first().cloned()));
+}

@@ -1,0 +1,419 @@
+// Third round (advtime): the floor and the mark at c14c138ce. The same file is built against 654f6ff8f. Run with --test-threads=1 --nocapture. Each prints a line
+// "FAULT" or "holds"; nothing asserts, so that one run gives the whole table on either crate.
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
+use std::sync::Mutex;
+use unafs::clock::{self, Now, Stamp};
+use unafs::hash::hash_bytes;
+use unafs::inode::{INODE_NS_MAGIC, Inode};
+use unafs::storage::{BlockDevice, Error, MemDevice, BLOCK_SIZE};
+use unafs::{AttributeValue as A, UnaFS};
+
+const BLK: usize = BLOCK_SIZE as usize;
+const T: u64 = 1_790_000_000;
+const S1: i64 = 1_000_000_000;
+static NS: AtomicU64 = AtomicU64::new(0);
+static ZERO: AtomicBool = AtomicBool::new(false);
+static SURE: AtomicBool = AtomicBool::new(true);
+static SAID: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+fn now() -> Now {
+    if ZERO.load(SeqCst) {
+        return Now { at: Stamp::default(), fine: true, sure: false }; // what the kernel hook answers with no clock
+    }
+    let n = NS.load(SeqCst);
+    Now { at: Stamp { secs: n / 1_000_000_000, ns: (n % 1_000_000_000) as u32 }, fine: true, sure: SURE.load(SeqCst) }
+}
+fn set(ns: i64) { NS.store((T as i64 * S1 + ns) as u64, SeqCst); }
+fn start(ns: i64, sure: bool) {
+    ZERO.store(false, SeqCst);
+    SURE.store(sure, SeqCst);
+    set(ns);
+    clock::set_fine_clock_hook(now);
+    SAID.lock().unwrap().clear();
+    unafs::warnlog::set_warn_hook(|l| SAID.lock().unwrap().push(l.into()));
+}
+type Fs = UnaFS<MemDevice>;
+fn vol() -> (Fs, u64) {
+    let fs = UnaFS::format(MemDevice::new(), 16).unwrap();
+    let r = fs.superblock().root_inode;
+    (fs, r)
+}
+fn m<D: BlockDevice>(fs: &mut UnaFS<D>, id: u64) -> Stamp { let s = fs.stat(id).unwrap(); Stamp { secs: s.mtime, ns: s.mtime_ns } }
+fn c(fs: &mut Fs, id: u64) -> Stamp { let s = fs.stat(id).unwrap(); Stamp { secs: s.ctime, ns: s.ctime_ns } }
+fn again(fs: Fs) -> Fs { UnaFS::mount(fs.into_device()).unwrap() }
+fn p(t: Stamp) -> String { format!("T{:+}.{:09}", t.secs as i128 - T as i128, t.ns) }
+/// Fill until exactly the next small attribute would take the room; returns with room still there.
+fn nearly(fs: &mut Fs, id: u64) {
+    let mut n = 0;
+    loop {
+        let i = fs.read_inode(id).unwrap();
+        let mut j = i.clone();
+        j.attributes.insert(format!("f{n:03}"), A::String("x".repeat(200)));
+        if !j.ns_fits(j.meta_bytes().len(), true).unwrap() { return; }
+        fs.set_attribute(id, format!("f{n:03}"), A::String("x".repeat(200))).unwrap();
+        n += 1;
+    }
+}
+fn take_room(fs: &mut Fs, id: u64) {
+    for l in (1..=250).step_by(1) {
+        let i = fs.read_inode(id).unwrap();
+        let mut j = i.clone();
+        j.attributes.insert("last".into(), A::String("x".repeat(l)));
+        if !j.ns_fits(j.meta_bytes().len(), true).unwrap() {
+            fs.set_attribute(id, "last".into(), A::String("x".repeat(l))).unwrap();
+            return;
+        }
+    }
+    panic!("no");
+}
+fn full(fs: &mut Fs, id: u64) { fs.write_data(id, 0, &[0]).unwrap(); nearly(fs, id); take_room(fs, id); }
+/// The kernel's utimensat(NOW, NOW) (meta.rs:106-112).
+fn touch(fs: &mut Fs, id: u64) -> Stamp { let n = fs.stamp(); fs.set_stamps(id, n, n, n).unwrap(); n }
+/// What an older build's commit leaves: neither slot's sector holds the last time; `strip` = the inodes it rewrote.
+fn older(fs: Fs, strip: &[u64]) -> Fs {
+    let at: Vec<u64> = strip.iter().map(|i| fs.inode_block(*i).unwrap()).collect();
+    let mut d = fs.into_device();
+    let mut b = vec![0u8; BLK];
+    d.read_block(1, &mut b).unwrap();
+    for s in [0, 512] { b[s + 80..s + 512].fill(0); }
+    d.write_block(1, &b).unwrap();
+    for a in at {
+        d.read_block(a, &mut b).unwrap();
+        let pos = b.windows(8).position(|w| w == INODE_NS_MAGIC.to_le_bytes()).unwrap();
+        b[pos..pos + 24].fill(0);
+        d.write_block(a, &b).unwrap();
+    }
+    UnaFS::mount(d).unwrap()
+}
+fn poke_last(fs: Fs, secs: u64, ns: u32, good: bool) -> MemDevice {
+    let mut d = fs.into_device();
+    let mut b = vec![0u8; BLK];
+    d.read_block(1, &mut b).unwrap();
+    for s in [0usize, 512] {
+        if b[s..s + 8] != *b"UNAFSRT1" { continue; }
+        b[s + 80..s + 88].copy_from_slice(b"UNAFSHS1");
+        b[s + 88..s + 96].copy_from_slice(&secs.to_le_bytes());
+        b[s + 96..s + 100].copy_from_slice(&ns.to_le_bytes());
+        b[s + 100..s + 104].fill(0);
+        let h = hash_bytes(&b[s + 80..s + 104]) ^ (!good as u64);
+        b[s + 104..s + 112].copy_from_slice(&h.to_le_bytes());
+    }
+    d.write_block(1, &b).unwrap();
+    d
+}
+
+
+static UNREAD: AtomicBool = AtomicBool::new(false);
+/// The hook with a held lock too (UNREAD), as the kernel's.
+fn hook3() -> Now { if UNREAD.load(SeqCst) { Now::UNREAD } else { now() } }
+fn start3(ns: i64, sure: bool) { start(ns, sure); UNREAD.store(false, SeqCst); clock::set_fine_clock_hook(hook3); }
+fn warned(w: &str) -> usize { SAID.lock().unwrap().iter().filter(|l| l.contains(w)).count() }
+
+
+fn verdict(name: &str, bad: bool, what: String) { println!("{} {name}: {what}", if bad { "FAULT" } else { "holds" }); }
+
+// ---- the floor: no mark on the volume and no reading of the clock
+#[test]
+fn f01_the_newest_file_in_the_same_folder_is_not_looked_at() {
+    for unread in [true, false] {
+        start3(0, true);
+        let (mut fs, r) = vol();
+        let src = fs.create_file(r, "src".into()).unwrap();
+        let out = fs.create_file(r, "out".into()).unwrap();
+        set(200 * S1);
+        fs.write_data(out, 0, b"built").unwrap(); // the folder keeps its own older time
+        let mut fs = older(fs, &[]);
+        UNREAD.store(unread, SeqCst); ZERO.store(!unread, SeqCst);
+        fs.write_data(src, 0, b"edit").unwrap();
+        let (s, o) = (m(&mut fs, src), m(&mut fs, out));
+        verdict("f01", s <= o, format!("held lock={unread}, one folder: out {} src edited after it {}", p(o), p(s)));
+    }
+}
+#[test]
+fn f02_the_second_mount() {
+    for unread in [true, false] {
+        start3(100 * S1, true);
+        let (mut fs, r) = vol();
+        let a = fs.create_file(r, "a".into()).unwrap();
+        let b = fs.create_file(r, "b".into()).unwrap();
+        set(500 * S1);
+        fs.write_data(b, 0, b"later").unwrap();
+        let was = m(&mut fs, b);
+        let mut fs = older(fs, &[]);
+        UNREAD.store(unread, SeqCst); ZERO.store(!unread, SeqCst);
+        fs.write_data(a, 0, b"edit").unwrap(); // gives the volume a mark, from a and its folder
+        let mut fs = again(fs);
+        fs.write_data(b, 0, b"edit").unwrap(); // now "marked": b's own time is not asked
+        verdict("f02", m(&mut fs, b) <= was, format!("held lock={unread}, after one more mount: b was {} edited {}", p(was), p(m(&mut fs, b))));
+    }
+}
+#[test]
+fn f03_a_program_s_time_feeds_the_mark() {
+    // R7a: a time a program gives does not feed the volume's mark. No clock at first, then a clock.
+    for sure in [false, true] {
+        start3(0, sure);
+        ZERO.store(true, SeqCst);
+        let (mut fs, r) = vol();
+        let f = fs.create_file(r, "f".into()).unwrap();
+        let g = Stamp { secs: 4_070_908_800, ns: 0 }; // 2099-01-01, by touch -d
+        let n = fs.stamp();
+        fs.set_stamps(f, n, g, g).unwrap();
+        fs.write_data(f, 0, b"x").unwrap();
+        ZERO.store(false, SeqCst);
+        let mut fs = again(fs);
+        let h = fs.create_file(r, "h".into()).unwrap();
+        verdict("f03", m(&mut fs, h).secs > T + 86_400, format!("the clock runs at T+0, set by someone={sure}: a new file is dated {}", p(m(&mut fs, h))));
+    }
+}
+#[test]
+fn f04_touch_as_the_kernel_calls_it() {
+    // meta.rs:106 asks fs.stamp(), not stamp_of(id).
+    for unread in [true, false] {
+        start3(0, true);
+        let (mut fs, r) = vol();
+        let d = fs.mkdir(r, "d".into()).unwrap();
+        set(100 * S1);
+        let a = fs.create_file(d, "a".into()).unwrap();
+        let was = m(&mut fs, a);
+        let mut fs = older(fs, &[]);
+        UNREAD.store(unread, SeqCst); ZERO.store(!unread, SeqCst);
+        touch(&mut fs, a);
+        verdict("f04", m(&mut fs, a) <= was, format!("held lock={unread}: a was {} touched {}", p(was), p(m(&mut fs, a))));
+    }
+}
+#[test]
+fn f05_no_mark_and_a_clock_that_reads_behind() {
+    for (what, back) in [("not at all", 0), ("one tick", 1), ("1 s", S1), ("3 hours", 3 * 3600 * S1)] {
+        start3(0, false);
+        let (mut fs, r) = vol();
+        let src = fs.create_file(r, "src".into()).unwrap();
+        let out = fs.create_file(r, "out".into()).unwrap();
+        set(100_000 * S1);
+        fs.write_data(out, 0, b"built").unwrap();
+        for marked in [true, false] {
+            let mut fs = if marked { UnaFS::mount(fs.device().clone()).unwrap() } else { older(UnaFS::mount(fs.device().clone()).unwrap(), &[]) };
+            set(100_000 * S1 - back);
+            fs.write_data(src, 0, b"edit").unwrap();
+            let (s, o) = (m(&mut fs, src), m(&mut fs, out));
+            let was = m(&mut fs, out);
+            fs.write_data(out, 0, b"again").unwrap();
+            verdict("f05", s <= o || m(&mut fs, out) <= was, format!("marked={marked}, clock back {what}: out {} src edited {} out again {}", p(o), p(s), p(m(&mut fs, out))));
+        }
+    }
+}
+#[test]
+fn f06_two_volumes_and_a_clock_set_later() {
+    start3(0, true);
+    let (mut a, ra) = vol();
+    let (mut b, rb) = vol();
+    let fa = a.create_file(ra, "a".into()).unwrap();
+    set(9_000 * S1);
+    let fb = b.create_file(rb, "b".into()).unwrap();
+    let mut a = older(a, &[]);
+    let mut b = older(b, &[]);
+    UNREAD.store(true, SeqCst);
+    let (wa, wb) = (m(&mut a, fa), m(&mut b, fb));
+    a.write_data(fa, 0, b"x").unwrap();
+    b.write_data(fb, 0, b"x").unwrap();
+    UNREAD.store(false, SeqCst);
+    let ok = m(&mut a, fa) > wa && m(&mut b, fb) > wb && m(&mut a, fa) < wb;
+    verdict("f06", !ok, format!("two volumes: a {} -> {}, b {} -> {}", p(wa), p(m(&mut a, fa)), p(wb), p(m(&mut b, fb))));
+    // mounted with no clock, first write, then the clock is set
+    start3(0, true);
+    ZERO.store(true, SeqCst);
+    let (fs, r) = vol();
+    let mut fs = again(fs);
+    let x = fs.create_file(r, "x".into()).unwrap();
+    let y = fs.create_file(r, "y".into()).unwrap();
+    ZERO.store(false, SeqCst);
+    fs.write_data(x, 0, b"1").unwrap();
+    let ok = m(&mut fs, x) == Stamp { secs: T, ns: 0 } && m(&mut fs, y) < m(&mut fs, x);
+    verdict("f06", !ok, format!("mounted before the clock is set: y {} then x {}", p(m(&mut fs, y)), p(m(&mut fs, x))));
+}
+#[test]
+fn f07_the_folders_a_file_was_moved_from_or_a_time_past_2100() {
+    start3(100 * S1, true);
+    let (mut fs, r) = vol();
+    let a = fs.create_file(r, "a".into()).unwrap();
+    let g = Stamp { secs: 4_102_444_800, ns: 5 };
+    let n = fs.stamp();
+    fs.set_stamps(a, n, g, g).unwrap();
+    let mut fs = older(fs, &[]);
+    UNREAD.store(true, SeqCst);
+    fs.write_data(a, 0, b"x").unwrap();
+    println!("note  f07: a file dated 2100 (a program's time) edited with no reading: {}", p(m(&mut fs, a)));
+}
+#[test]
+fn f08_the_ordinary_mounted_volume_over_clock_steps() {
+    // marked; the clock steps back by zero, one tick, hours, held, none, in all orders of three: never lower.
+    let moves: [i64; 6] = [0, 1, S1, 3 * 3600 * S1, -1, -2];
+    let mut n = 0;
+    let mut bad = 0;
+    for a in moves { for b in moves { for c3 in moves { for first in [true, false] {
+        start3(100_000 * S1, true);
+        let (mut fs, r) = vol();
+        let f = fs.create_file(r, "f".into()).unwrap();
+        if first { fs = again(fs); }
+        let mut top = m(&mut fs, f);
+        for s in [a, b, c3] {
+            UNREAD.store(s == -1, SeqCst); ZERO.store(s == -2, SeqCst);
+            if s >= 0 { set(100_000 * S1 - s); }
+            fs.write_data(f, 0, b"x").unwrap();
+            let t = m(&mut fs, f);
+            if t <= top { bad += 1; }
+            top = t; n += 1;
+        }
+    } } } }
+    verdict("f08", bad > 0, format!("{n} writes on a marked volume, clock back by 0, 1 tick, 1 s, 3 h, held, none, in every order: {bad} went back"));
+}
+
+// ---- the mark after a change given up
+static FAIL_AT: AtomicU64 = AtomicU64::new(u64::MAX);
+static SEEN: AtomicU64 = AtomicU64::new(0);
+#[derive(Clone)]
+#[derive(Default)]
+struct Flaky(MemDevice);
+fn hit() -> Result<(), Error> { if SEEN.fetch_add(1, SeqCst) == FAIL_AT.load(SeqCst) { Err(Error::Io("probe".into())) } else { Ok(()) } }
+impl BlockDevice for Flaky {
+    fn read_block(&mut self, id: u64, b: &mut [u8]) -> Result<(), Error> { hit()?; self.0.read_block(id, b) }
+    fn write_block(&mut self, id: u64, b: &[u8]) -> Result<(), Error> { hit()?; self.0.write_block(id, b) }
+    fn block_count(&self) -> u64 { self.0.block_count() }
+    fn flush(&mut self) -> Result<(), Error> { hit()?; self.0.flush() }
+}
+#[test]
+fn g01_a_change_given_up_at_every_device_call() {
+    type F = UnaFS<Flaky>;
+    let ops: [(&str, fn(&mut F, u64, u64) -> bool); 9] = [
+        ("write", |f, s, _| f.write_data(s, 0, &[5u8; 9000]).is_ok()),
+        ("create", |f, _, r| f.create_file(r, "new".into()).is_ok()),
+        ("truncate", |f, s, _| f.truncate_data(s, 1).is_ok()),
+        ("attribute", |f, s, _| f.set_attribute(s, "k".into(), A::String("v".repeat(300))).is_ok()),
+        ("rename", |f, _, r| f.rename(r, "src", r, "src2").is_ok()),
+        ("delete", |f, _, r| f.unlink(r, "gone").is_ok()),
+        ("touch", |f, s, _| { let n = f.stamp(); f.set_stamps(s, n, n, n).is_ok() }),
+        ("save over", |f, _, r| matches!(f.rename_over(r, "tmp", r, "gone", true, &[]), unafs::Replaced::Landed(_))),
+        ("stage, write, flip", |f, s, _| {
+            f.set_autocommit(false); f.hold_fresh(true);
+            let r = f.write_data(s, 0, &[6u8; 5000]).is_ok() && match f.stage() {
+                Ok(Some(st)) => { let w = st.write_staged(f.test_device_mut()).is_ok(); w && matches!(f.flip(&st), Ok(unafs::fs::FlipOutcome::Landed)) }
+                _ => false,
+            };
+            f.set_autocommit(true); f.hold_fresh(false);
+            r
+        }),
+    ];
+    let (mut points, mut landed, mut bad, mut open) = (0, 0, vec![], 0);
+    for (name, op) in ops { for then in ["reload", "go on", "mount"] { for at in 0..400u64 {
+        FAIL_AT.store(u64::MAX, SeqCst);
+        start3(0, true);
+        let mut fs = UnaFS::format(Flaky(MemDevice::new()), 16).unwrap();
+        let r = fs.superblock().root_inode;
+        let src = fs.create_file(r, "src".into()).unwrap();
+        fs.write_data(src, 0, b"0").unwrap();
+        fs.create_file(r, "gone".into()).unwrap();
+        fs.create_file(r, "tmp".into()).unwrap();
+        let out = fs.create_file(r, "out".into()).unwrap();
+        set(100 * S1);
+        fs.write_data(out, 0, b"built").unwrap();
+        let g0 = fs.root_generation();
+        set(100 * S1 - 2 * 86_400 * S1);
+        SEEN.store(0, SeqCst);
+        FAIL_AT.store(at, SeqCst);
+        let ok = op(&mut fs, src, r);
+        let reached = SEEN.load(SeqCst) > at;
+        FAIL_AT.store(u64::MAX, SeqCst);
+        if !reached { break; }
+        points += 1;
+        let kept = !ok && then == "go on" && fs.has_staged(); // not given up: it is still staged and lands with the next commit
+        set(99 * S1); // the clock is put right, 1 s behind
+        match then { "reload" => { if fs.reload().is_err() { open += 1; continue; } } "mount" => fs = UnaFS::mount(fs.into_device()).unwrap(), _ => {} }
+        if ok || kept || fs.root_generation() > g0 { landed += 1; continue; } // it landed: the volume went back, as the text says
+        if fs.write_data(src, 0, b"edit").is_err() { // a mount shut for writes: ask the disk again
+            if fs.reload().is_err() { open += 1; continue; }
+            if fs.root_generation() > g0 { landed += 1; continue; }
+            fs.write_data(src, 0, b"edit").unwrap();
+        }
+        let (s, o) = (m(&mut fs, src), m(&mut fs, out));
+        if s <= o { bad.push((name, then, at)); }
+        let mut fs = UnaFS::mount(fs.into_device()).unwrap();
+        fs.write_data(src, 0, b"edit2").unwrap();
+        if m(&mut fs, src) <= m(&mut fs, out) && s > o { bad.push((name, "after a remount", at)); }
+    } } }
+    verdict("g01", !bad.is_empty(), format!("{points} points given up in 9 operations x reload, go on, mount ({landed} had landed, {open} could not be read again): {} lost the mark, first {:?}", bad.len(), &bad[..bad.len().min(4)]));
+}
+#[test]
+fn g02_a_refused_change_inside_a_batch() {
+    // One batch (autocommit off, as the kernel's batch_write and set_attrs): a file is written, then a change that takes a time is refused
+    // without staging anything, then the batch is committed. The clock was two days wrong only for the refused one.
+    for (what, op) in [
+        ("a lone stamp (touch whose record is refused)", (|f: &mut Fs, _: u64, _: u64| { let _ = f.stamp(); }) as fn(&mut Fs, u64, u64)),
+        ("create over a taken name", |f, r, _| assert!(f.create_file(r, "src".into()).is_err())),
+        ("rename onto a taken name", |f, r, _| assert!(f.rename(r, "src", r, "tmp").is_err())),
+        ("mkdir over a taken name", |f, r, _| assert!(f.mkdir(r, "src".into()).is_err())),
+        ("write past the end of the disk", |f, _, s| assert!(f.write_data(s, u64::MAX - 5, &[1; 3]).is_err())),
+        ("attribute too large", |f, _, s| assert!(f.set_attribute(s, "k".repeat(300), A::Int(1)).is_err())),
+        ("remove an attribute that is not there", |f, _, s| assert!(f.remove_attribute(s, "none").is_err())),
+    ] {
+        start3(0, true);
+        let (mut fs, r) = vol();
+        let src = fs.create_file(r, "src".into()).unwrap();
+        fs.create_file(r, "tmp".into()).unwrap();
+        let out = fs.create_file(r, "out".into()).unwrap();
+        set(100 * S1);
+        fs.set_autocommit(false);
+        fs.write_data(out, 0, b"built").unwrap();
+        set(100 * S1 - 2 * 86_400 * S1);
+        let l0 = fs.last_stamp();
+        op(&mut fs, r, src);
+        let went = fs.last_stamp() < l0;
+        set(99 * S1);
+        fs.commit().unwrap();
+        fs.set_autocommit(true);
+        fs.write_data(src, 0, b"edit").unwrap();
+        let (s, o) = (m(&mut fs, src), m(&mut fs, out));
+        verdict("g02", s <= o, format!("{what} (it took a time: {went}): out {} src edited {}", p(o), p(s)));
+    }
+}
+#[test]
+fn g03_a_lone_stamp_then_a_commit() {
+    start3(0, true);
+    let (mut fs, r) = vol();
+    let src = fs.create_file(r, "src".into()).unwrap();
+    let out = fs.create_file(r, "out".into()).unwrap();
+    set(100 * S1);
+    fs.write_data(out, 0, b"built").unwrap();
+    set(100 * S1 - 2 * 86_400 * S1);
+    fs.stamp();
+    set(99 * S1);
+    let g = fs.root_generation();
+    fs.commit().unwrap();
+    let mut fs = again(fs);
+    fs.write_data(src, 0, b"edit").unwrap();
+    verdict("g03", m(&mut fs, src) <= m(&mut fs, out), format!("a stamp, then an empty commit (it wrote a root: {}), a mount: out {} src {}", fs.root_generation() > g + 1, p(m(&mut fs, out)), p(m(&mut fs, src))));
+}
+#[test]
+fn g04_a_change_that_landed_is_not_undone() {
+    // The volume goes back with a clock that is right now; the change lands; later failed changes must not bring the wrong date back.
+    let mut bad = 0;
+    let mut n = 0;
+    for how in 0..5 {
+        start3(3 * 86_400 * S1, true);
+        let (mut fs, r) = vol();
+        let f = fs.create_file(r, "f".into()).unwrap();
+        set(0);
+        match how {
+            0 => fs.write_data(f, 0, b"1").unwrap(),
+            1 => { touch(&mut fs, f); }
+            2 => { fs.set_autocommit(false); fs.write_data(f, 0, b"1").unwrap(); fs.commit().unwrap(); fs.set_autocommit(true); }
+            3 => { fs.set_autocommit(false); fs.hold_fresh(true); fs.write_data(f, 0, b"1").unwrap(); let st = fs.stage().unwrap().unwrap(); st.write_staged(fs.test_device_mut()).unwrap(); assert!(fs.has_staged()); fs.create_file(r, "during".into()).unwrap(); assert!(!matches!(fs.flip(&st), Ok(unafs::fs::FlipOutcome::Landed))); fs.commit().unwrap(); fs.set_autocommit(true); fs.hold_fresh(false); }
+            _ => { fs.set_autocommit(false); touch(&mut fs, f); fs.write_data(f, 0, b"1").unwrap(); fs.commit().unwrap(); fs.set_autocommit(true); }
+        }
+        assert!(fs.create_file(r, "f".into()).is_err());
+        UNREAD.store(true, SeqCst);
+        let g = fs.create_file(r, "g".into()).unwrap();
+        UNREAD.store(false, SeqCst);
+        n += 1;
+        if m(&mut fs, g).secs > T + 100 || m(&mut fs, f).secs > T + 100 { bad += 1; println!("  how {how}: f {} g {}", p(m(&mut fs, f)), p(m(&mut fs, g))); }
+    }
+    verdict("g04", bad > 0, format!("{n} ways a going-back lands; the wrong date came back in {bad}"));
+}

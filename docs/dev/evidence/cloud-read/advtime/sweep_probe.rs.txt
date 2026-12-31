@@ -1,0 +1,233 @@
+// Third round (advtime): one bit of every kind of record, then the repair. Run in release:
+//   cargo test --release --test sweep -- --nocapture
+// Oracle: the volume before the flip has no leak, so any block a repair gives back was in use.
+use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
+use unafs::storage::{BLOCK_SIZE, BlockDevice, Error};
+use unafs::{AttributeValue as A, FileKind, UnaFS};
+const BLK: usize = BLOCK_SIZE as usize;
+#[derive(Default, Clone)]
+struct Ov { base: Arc<Vec<u8>>, over: HashMap<u64, Vec<u8>> }
+impl BlockDevice for Ov {
+    fn read_block(&mut self, id: u64, b: &mut [u8]) -> Result<(), Error> {
+        if id >= self.block_count() { return Err(Error::Io("past the end".into())); }
+        match self.over.get(&id) { Some(v) => b.copy_from_slice(v), None => b.copy_from_slice(&self.base[id as usize * BLK..][..BLK]) }
+        Ok(())
+    }
+    fn write_block(&mut self, id: u64, b: &[u8]) -> Result<(), Error> {
+        if id >= self.block_count() { return Err(Error::Io("past the end".into())); }
+        self.over.insert(id, b.to_vec());
+        Ok(())
+    }
+    fn block_count(&self) -> u64 { (self.base.len() / BLK) as u64 }
+    fn flush(&mut self) -> Result<(), Error> { Ok(()) }
+}
+type Fs = UnaFS<Ov>;
+fn freeze(fs: Fs) -> Ov {
+    let mut d = fs.into_device();
+    let mut all = vec![0u8; d.block_count() as usize * BLK];
+    for (i, c) in all.chunks_mut(BLK).enumerate() { d.read_block(i as u64, c).unwrap(); }
+    Ov { base: Arc::new(all), over: HashMap::new() }
+}
+fn fresh(mb: usize) -> (Fs, u64) {
+    let d = Ov { base: Arc::new(vec![0; mb << 20]), over: HashMap::new() };
+    let fs = UnaFS::format(d, mb as u64).unwrap();
+    let r = fs.superblock().root_inode;
+    (fs, r)
+}
+fn pieces(fs: &mut Fs, dir: u64, name: &str, n: u64) -> u64 {
+    let f = fs.create_file(dir, name.into()).unwrap();
+    for k in 0..n { fs.write_data(f, k * 3 * BLOCK_SIZE, &[7; 16]).unwrap(); }
+    f
+}
+fn rich() -> (Ov, BTreeMap<u64, String>) {
+    let (mut fs, r) = fresh(16);
+    let mut names = vec![(0u64, "")];
+    let plain = fs.create_file(r, "plain".into()).unwrap();
+    fs.write_data(plain, 0, &vec![3; 5 * BLK + 9]).unwrap();
+    names.push((plain, "plain file"));
+    let p = pieces(&mut fs, r, "pieces", 200);
+    names.push((p, "file in pieces"));
+    let big = fs.mkdir(r, "big".into()).unwrap();
+    for k in 0..60 { fs.create_file(big, format!("{k:03}{}", "n".repeat(90))).unwrap(); }
+    names.push((big, "large folder"));
+    let sub = fs.mkdir(r, "sub".into()).unwrap();
+    fs.create_file(sub, "x".into()).unwrap();
+    names.push((sub, "small folder"));
+    fs.set_versioning(true);
+    let v = fs.create_file(r, "rich".into()).unwrap();
+    for n in 0..4u8 { fs.write_data(v, 0, &vec![n; 3 * BLK]).unwrap(); }
+    fs.set_attribute(v, "small".into(), A::Int(4)).unwrap();
+    fs.set_attribute(v, "large".into(), A::Blob(vec![9; 2 * BLK])).unwrap();
+    fs.set_attribute(v, "owner".into(), A::String("alice".into())).unwrap();
+    names.push((v, "file with attributes and versions"));
+    let w = fs.create_file(r, "ring".into()).unwrap();
+    for n in 0..12u8 { for k in 0..14u64 { fs.write_data(w, k * 2 * BLOCK_SIZE, &[n; 100]).unwrap(); } }
+    names.push((w, "file with a ring stored apart"));
+    fs.set_versioning(false);
+    fs.snapshot_create("s".into(), "p".into(), 1).unwrap();
+    fs.write_data(plain, 0, b"after the snapshot").unwrap();
+    fs.reindex_names().unwrap();
+    assert!(fs.fsck(false).unwrap().is_clean());
+    let mut kind = BTreeMap::new();
+    kind.insert(0, "superblock".to_string());
+    kind.insert(1, "root records".to_string());
+    let mut put = |kind: &mut BTreeMap<u64, String>, e: &[unafs::Extent], what: String| for x in e { for i in 0..x.length.div_ceil(BLOCK_SIZE) { kind.entry(x.physical_block + i).or_insert(what.clone()); } };
+    names.remove(0);
+    for (id, what) in [(1, "root folder"), (2, "catalog inode 2"), (3, "snapshot index inode 3"), (4, "reclaim queue inode 4")] { if !names.iter().any(|n| n.0 == id) { names.push((id, what)); } }
+    for (id, what) in names {
+        let Ok(i) = fs.read_inode(id) else { continue };
+        kind.insert(fs.inode_block(id).unwrap(), format!("{what}: inode"));
+        let sys = i.kind == FileKind::Directory || id < 5;
+        put(&mut kind, &i.chunks, format!("{what}: {}", if sys { "contents (records)" } else { "contents" }));
+        for (_, e) in &i.large_attributes { put(&mut kind, e, format!("{what}: large attribute")); }
+        if let Some(s) = &i.versions_store { put(&mut kind, &s.index, format!("{what}: ring stored apart")); }
+        for v in unafs::fs::versions::decode_ring(&i.versions).unwrap() { put(&mut kind, &v.extents, format!("{what}: old contents")); }
+    }
+    (freeze(fs), kind)
+}
+/// Everything a user of the volume can see: name -> what it says.
+fn all(fs: &mut Fs) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    let r = fs.superblock().root_inode;
+    let mut todo = vec![("".to_string(), r)];
+    let mut n = 0;
+    while let Some((path, id)) = todo.pop() {
+        n += 1;
+        if n > 300 { break; }
+        let i = match fs.read_inode(id) { Ok(i) => i, Err(e) => { out.insert(path, format!("ERR {e:?}")); continue } };
+        let mut s = format!("{:?} {} {}.{} ", i.kind, i.size, i.mtime, i.mtime_ns);
+        for k in i.attributes.keys().chain(i.large_attributes.keys()) {
+            match fs.get_attribute(id, k) { Ok(v) => s += &format!("{k}={:x} ", unafs::hash::hash_bytes(format!("{v:?}").as_bytes())), Err(e) => s += &format!("ERR attr {e:?}") }
+        }
+        if i.kind == FileKind::Directory {
+            match fs.ls(id) { Ok(v) => for e in v { todo.push((format!("{path}/{}", e.name), e.inode_id)); }, Err(e) => s += &format!("ERR ls {e:?}") }
+        } else {
+            match fs.read_data(id, 0, i.size.min(1 << 24)) { Ok(d) => s += &format!("{:x}", unafs::hash::hash_bytes(&d)), Err(e) => s += &format!("ERR data {e:?}") }
+            match fs.versions(id) { Ok(v) => for (k, x) in v.iter().enumerate() { match fs.read_version(id, k, 0, x.size.min(1 << 24)) { Ok(d) => s += &format!(" v{k}:{:x}", unafs::hash::hash_bytes(&d)), Err(e) => s += &format!("ERR v {e:?}") } }, Err(e) => s += &format!("ERR versions {e:?}") }
+        }
+        out.insert(path, s);
+    }
+    match fs.snapshot_index() {
+        Ok(v) => for e in v {
+            let s = match fs.open_snapshot(e.generation) {
+                Ok(mut w) => match w.ls(r) { Ok(l) => { let mut t = String::new(); for x in l { t += &x.name; if let Ok(i) = w.read_inode(x.inode_id) { if i.kind != FileKind::Directory { match w.read_data(x.inode_id, 0, i.size.min(1 << 24)) { Ok(d) => t += &format!("{:x} ", unafs::hash::hash_bytes(&d)), Err(e) => t += &format!("ERR {e:?}") } } } else { t += "ERR inode "; } } t } Err(e) => format!("ERR {e:?}") },
+                Err(e) => format!("ERR {e:?}"),
+            };
+            out.insert(format!("snapshot {}", e.generation), s);
+        },
+        Err(e) => { out.insert("snapshot index".into(), format!("ERR {e:?}")); }
+    }
+    out
+}
+#[derive(Default, Clone, Debug)]
+struct Tally { tried: u64, no_mount: u64, err: u64, doubt: u64, faults_said: u64, repaired: u64, clean: u64, clean_lost: u64, clean_changed: u64, freed: u64, late: u64, slow: u64, panics: u64, first: Vec<String> }
+fn try_one(d: Ov, good: &BTreeMap<String, String>, t: &mut Tally, at: &str) {
+    t.tried += 1;
+    let began = std::time::Instant::now();
+    let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let mut t = Tally::default();
+        let Ok(mut fs) = UnaFS::mount(d) else { t.no_mount += 1; return t };
+        let r = fs.superblock().root_inode;
+        let dry = fs.fsck(false);
+        match &dry {
+            Err(_) => t.err += 1,
+            Ok(x) if x.in_doubt() => t.doubt += 1,
+            Ok(x) if x.is_clean() => {
+                t.clean += 1;
+                let now = all(&mut fs);
+                let lost: Vec<_> = good.iter().filter(|(k, v)| now.get(*k).is_none_or(|n| n.contains("ERR") && !v.contains("ERR"))).map(|x| x.0.clone()).collect();
+                if !lost.is_empty() { t.clean_lost += 1; t.first.push(format!("clean over a loss at {at}: {:?} now {:?}", lost[0], now.get(&lost[0]))); } else if now != *good { t.clean_changed += 1; }
+            }
+            Ok(_) => t.faults_said += 1,
+        }
+        let before = fs.free_blocks();
+        let rep = fs.fsck(true);
+        if rep.as_ref().is_ok_and(|r| r.reclaimed_blocks > 0) || fs.free_blocks() > before + 2 { t.freed += 1; t.first.push(format!("FREED at {at}: {:?} {} -> {}", rep.as_ref().map(|r| r.reclaimed_blocks), before, fs.free_blocks())); }
+        if rep.is_ok_and(|r| r.repaired) { t.repaired += 1; }
+        let _ = fs.create_file(r, "between".into());
+        let before = fs.free_blocks();
+        let rep = fs.fsck(true);
+        if t.freed == 0 && (rep.as_ref().is_ok_and(|r| r.reclaimed_blocks > 0) || fs.free_blocks() > before + 2) { t.late += 1; t.first.push(format!("FREED LATER at {at}: {:?}", rep.map(|r| r.reclaimed_blocks))); }
+        t
+    }));
+    match res {
+        Ok(x) => { t.no_mount += x.no_mount; t.err += x.err; t.doubt += x.doubt; t.faults_said += x.faults_said; t.repaired += x.repaired; t.clean += x.clean; t.clean_lost += x.clean_lost; t.clean_changed += x.clean_changed; t.freed += x.freed; t.late += x.late; if t.first.len() < 3 { t.first.extend(x.first); } }
+        Err(_) => { t.panics += 1; if t.first.len() < 3 { t.first.push(format!("PANIC at {at}")); } }
+    }
+    if began.elapsed().as_millis() > 2000 { t.slow += 1; }
+}
+#[test]
+fn s01_one_bit_of_every_kind() {
+    let (base, kind) = rich();
+    let mut fs = UnaFS::mount(base.clone()).unwrap();
+    let good = all(&mut fs);
+    assert!(good.values().all(|v| !v.contains("ERR")), "{good:?}");
+    println!("objects {}, blocks in use {}, named kinds {}", good.len(), fs.fsck(false).unwrap().blocks_in_use, kind.len());
+    // blocks in use that no name covers: map nodes, spill indexes, index trees, the snapshot's own
+    let used: Vec<u64> = (0..base.block_count()).filter(|b| base.base[*b as usize * BLK..][..BLK].iter().any(|x| *x != 0)).collect();
+    let mut work: Vec<(u64, String, Vec<usize>)> = vec![];
+    let mut seen_contents = 0;
+    for b in used {
+        let what = kind.get(&b).cloned().unwrap_or_else(|| { let h = &base.base[b as usize * BLK..][..8]; format!("not named: {}", if h.iter().all(|c| c.is_ascii_graphic()) { String::from_utf8_lossy(h).into_owned() } else if base.base[b as usize * BLK..][..BLK].windows(8).any(|w| w == unafs::inode::INODE_META_MAGIC.to_le_bytes()) { "inode of a snapshot, or a freed one".into() } else { "no magic (map leaf, spill index or freed)".into() }) });
+        let bytes = &base.base[b as usize * BLK..][..BLK];
+        let contents = what.ends_with(": contents") || what.ends_with("old contents");
+        let step = if contents { seen_contents += 1; if seen_contents > 6 { continue } 997 } else { 1 };
+        let bits: Vec<usize> = (0..BLK * 8).step_by(step).filter(|k| bytes[k / 8] != 0 || (k / 8 > 0 && bytes[k / 8 - 1] != 0) || k % 67 == 0).collect();
+        work.push((b, what, bits));
+    }
+    let total: usize = work.iter().map(|w| w.2.len()).sum();
+    println!("blocks {} flips {total}", work.len());
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let sum = std::sync::Mutex::new(BTreeMap::<String, Tally>::new());
+    std::panic::set_hook(Box::new(|_| {}));
+    let cap: usize = std::env::var("CAP").ok().and_then(|s| s.parse().ok()).unwrap_or(4000);
+    std::thread::scope(|s| for _ in 0..3 { s.spawn(|| loop {
+        let n = next.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let Some((b, what, bits)) = work.get(n) else { break };
+        let mut t = Tally::default();
+        let every = bits.len().div_ceil(if what.contains("UNAFSBT1") { 200 } else { cap }).max(1);
+        for bit in bits.iter().step_by(every) {
+            let mut d = base.clone();
+            let mut v = base.base[*b as usize * BLK..][..BLK].to_vec();
+            v[bit / 8] ^= 1 << (bit % 8);
+            d.over.insert(*b, v);
+            try_one(d, &good, &mut t, &format!("block {b} byte {} bit {}", bit / 8, bit % 8));
+        }
+        // the whole block gone to zeros
+        let mut d = base.clone();
+        d.over.insert(*b, vec![0; BLK]);
+        try_one(d, &good, &mut t, &format!("block {b} all zeros"));
+        let mut g = sum.lock().unwrap();
+        let e = g.entry(what.clone()).or_default();
+        e.tried += t.tried; e.no_mount += t.no_mount; e.err += t.err; e.doubt += t.doubt; e.faults_said += t.faults_said; e.repaired += t.repaired; e.clean += t.clean; e.clean_lost += t.clean_lost; e.clean_changed += t.clean_changed; e.freed += t.freed; e.late += t.late; e.slow += t.slow; e.panics += t.panics;
+        if e.first.len() < 4 { e.first.extend(t.first.into_iter().take(2)); }
+    }); });
+    println!("{:<52} {:>7} {:>8} {:>6} {:>6} {:>6} {:>6} {:>7} {:>6} {:>7} {:>5} {:>5} {:>4} {:>6}", "kind", "tried", "nomount", "error", "doubt", "fault", "repair", "clean", "lost", "changed", "FREED", "LATER", "slow", "panics");
+    for (k, t) in sum.lock().unwrap().iter() {
+        println!("{k:<52} {:>7} {:>8} {:>6} {:>6} {:>6} {:>6} {:>7} {:>6} {:>7} {:>5} {:>5} {:>4} {:>6}", t.tried, t.no_mount, t.err, t.doubt, t.faults_said, t.repaired, t.clean, t.clean_lost, t.clean_changed, t.freed, t.late, t.slow, t.panics);
+        for f in &t.first { println!("      {}", &f[..f.len().min(220)]); }
+    }
+}
+#[test]
+fn s00_which_blocks() {
+    let (base, _) = rich();
+    let mut fs = UnaFS::mount(base.clone()).unwrap();
+    let snap = fs.snapshot_index().unwrap();
+    println!("snapshots {snap:?}; live inode blocks {:?}", (1..12).map(|i| (i, fs.inode_block(i))).collect::<Vec<_>>());
+    println!("active root {:?}", unafs::root::read_active(&mut base.clone()).unwrap().unwrap());
+    for b in [9u64, 13, 306, 307, 315, 288] {
+        println!("block {b}: {:?} ...", &base.base[b as usize * BLK..][..96]);
+    }
+    for (b, byte, bit) in [(306u64, 0usize, 0u32), (306, 1, 4), (315, 0, 0), (9, 9999, 0)] {
+        let mut d = base.clone();
+        let mut v = base.base[b as usize * BLK..][..BLK].to_vec();
+        if byte < BLK { v[byte] ^= 1 << bit } else { v.fill(0) }
+        d.over.insert(b, v);
+        let mut fs = UnaFS::mount(d).unwrap();
+        println!("block {b} byte {byte}: dry {:?}", fs.fsck(false));
+        println!("   repair {:?}", fs.fsck(true).map(|r| (r.reclaimed_blocks, r.repaired)));
+        println!("   dry after {:?}", fs.fsck(false).map(|r| (r.is_clean(), r.leaked_blocks, r.short_blocks)));
+        println!("   snapshots {:?}", fs.snapshot_index());
+    }
+}

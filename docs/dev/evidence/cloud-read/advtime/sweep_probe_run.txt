@@ -1,0 +1,64 @@
+running 1 test
+objects 69, blocks in use 345, named kinds 262
+blocks 113 flips 402209
+test s01_one_bit_of_every_kind has been running for over 60 seconds
+kind                                                   tried  nomount  error  doubt  fault repair   clean   lost changed FREED LATER slow panics
+catalog inode 2: contents (records)                      686        0    193      0      0    493     493      0       0     0     0    0      0
+catalog inode 2: inode                                   687        0     12    625      1     50      49      0       0     0     0    0      0
+file in pieces: inode                                   7576        0      0   4535     59   3041    2982      9    2957     0     0    0      0
+      clean over a loss at block 222 byte 15 bit 0: "/pieces" now Some("File 19222544 0.0 ERR data CorruptVolume(\"data size exceeds volume\")")
+      clean over a loss at block 222 byte 15 bit 1: "/pieces" now Some("File 35999760 0.0 ERR data CorruptVolume(\"data size exceeds volume\")")
+file with a ring stored apart: inode                    8612        0      0   4980    666   3632    2966     78    2650     0     0    0      0
+      clean over a loss at block 329 byte 15 bit 0: "/ring" now Some("File 16883812 0.0 ERR data CorruptVolume(\"data size exceeds volume\") v0:f4093e5e455f2bd9 v1:10c74a999ff3ef45 v2:914cb4f3f849d341 v3:244716520059ea2d v4:1d
+      clean over a loss at block 329 byte 15 bit 1: "/ring" now Some("File 33661028 0.0 ERR data CorruptVolume(\"data size exceeds volume\") v0:f4093e5e455f2bd9 v1:10c74a999ff3ef45 v2:914cb4f3f849d341 v3:244716520059ea2d v4:1d
+file with attributes and versions: inode                1912        0      0   1395    136    517     381      2     294     0     0    0      0
+      clean over a loss at block 292 byte 16 bit 6: "/rich" now Some("File 274877919232 0.0 owner=dc58ae3433bb8ad4 small=4d6505d3bc3f9d86 large=57247193325b5ef2 ERR data CorruptVolume(\"data size exceeds volume\") v0:c8bbbf440
+      clean over a loss at block 292 byte 427 bit 1: "/rich" now Some("File 12288 0.0 owner=dc58ae3433bb8ad4 small=4d6505d3bc3f9d86 large=57247193325b5ef2 40c305838e329325 v0:c8bbbf44090e2325ERR v CorruptVolume(\"data size exc
+file with attributes and versions: large attribute     66068        0      0      0     30  66068   66038      0   65542     0     0    0      0
+file with attributes and versions: old contents           34        0      0      0      0     34      34      0      34     0     0    0      0
+large folder: contents (records)                       46853        0   7271      0  39231  39582     351     12       9     0     0    0      0
+      clean over a loss at block 291 byte 2454 bit 6: "/big/000nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn" now None
+      clean over a loss at block 290 byte 0 bit 2: "/big/056nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn" now None
+      clean over a loss at block 290 byte 0 bit 3: "/big/052nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn" now None
+large folder: inode                                      735        0      8    636     46     91      45      1      20     0     0    0      0
+      clean over a loss at block 293 byte 33 bit 4: "/big/000nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn" now None
+not named: UNAFSBT1                                     1773        0   1773      0      0      0       0      0       0     0     0    0      0
+not named: UNAFSCX1                                      686        0    193      0      0    493     493      0       0     0     0    0      0
+not named: inode of a snapshot, or a freed one         83365        0    188  41334  40631  41843    1212     78     139    28     0    0      0
+      FREED at block 9 byte 37 bit 1: Ok(1) 3670 -> 3670
+      FREED at block 9 byte 37 bit 2: Ok(1) 3670 -> 3669
+      clean over a loss at block 13 byte 0 bit 0: "snapshot 444" now Some("bigpieces500d1d262ca454e5 plainERR inode rich40c305838e329325 ringe8127ee7119aa7d sub")
+      clean over a loss at block 13 byte 0 bit 1: "snapshot 444" now Some("bigpieces500d1d262ca454e5 plainERR inode rich40c305838e329325 ringe8127ee7119aa7d sub")
+not named: no magic (map leaf, spill index or freed)   58173     3233   7782   2545      5  44613   44608      0   34598     5     0    0      0
+      FREED at block 334 byte 0 bit 5: Ok(11) 3670 -> 3680
+      FREED at block 334 byte 0 bit 7: Ok(11) 3670 -> 3680
+plain file: contents                                     138        0      0      0      0    138     138      0     138     0     0    0      0
+plain file: inode                                        917        0      0    724     71    193     122      1      96     0     0    0      0
+      clean over a loss at block 338 byte 16 bit 6: "/plain" now Some("File 274877927433 0.0 ERR data CorruptVolume(\"data size exceeds volume\")")
+reclaim queue inode 4: inode                             952       89      0    635    151    228      77      0       0     0     0    0      0
+root folder: contents (records)                          920        0    244      0    191    676     485      5       5     0     0    0      0
+      clean over a loss at block 307 byte 0 bit 1: "/ring" now None
+      clean over a loss at block 307 byte 0 bit 2: "/plain" now None
+root folder: inode                                       687        0     15    633      1     39      38      1      13     0     5    0      0
+      clean over a loss at block 310 byte 33 bit 4: "/big" now None
+      FREED LATER at block 310 byte 36 bit 6: Ok(1)
+root records                                            1068        1      0      0      0   1067    1067      0       0     0     0    0      0
+small folder: contents (records)                         544        0     44      0      8    500     492      3       2     0     0    0      0
+      clean over a loss at block 288 byte 0 bit 0: "/sub/x" now None
+      clean over a loss at block 288 byte 17 bit 0: "/big" now None
+small folder: inode                                      719        0      7    628     46     84      38      1      13     0     0    0      0
+      clean over a loss at block 295 byte 33 bit 4: "/sub/x" now None
+snapshot index inode 3: contents (records)               628        0     81      0      2    547     545     24       0     2     0    0      0
+      FREED at block 315 byte 0 bit 0: Ok(12) 3670 -> 3682
+      clean over a loss at block 315 byte 8 bit 0: "snapshot 444" now None
+snapshot index inode 3: inode                            687        0      6    633      1     48      47      0       0     1     0    0      0
+      FREED at block 330 byte 33 bit 4: Ok(12) 3670 -> 3682
+superblock                                               610      125      0      0      0    485     485      0       0     0     0    0      0
+test s01_one_bit_of_every_kind ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 760.55s
+
+
+real	12m45.033s
+user	35m5.544s
+sys	0m0.808s

@@ -1,0 +1,97 @@
+# Cuts the kernel's own FAT truncate (vfs.rs FatBackend::truncate from "let cur", fat.rs, fat/replace.rs) and what it calls out of a tree,
+# unchanged, and puts a RAM disk that fails at the n-th sector operation under it. usage: lift_fat.py <tree> <crate dir>
+import sys,re
+tree,out=sys.argv[1:]
+K=tree+'/unaos/crates/kernel/src/fs/'
+fat=open(K+'fat.rs').read().split('\n'); rep=open(K+'fat/replace.rs').read().split('\n'); vfs=open(K+'vfs.rs').read().split('\n')
+def item(L,pat,ind='    ',opt=False):
+    for i,l in enumerate(L):
+        if l.startswith(ind+pat):
+            if l.rstrip().endswith('}') and l.count('{')==l.count('}'): return l
+            j=i
+            while not (L[j]==ind+'}' ): j+=1
+            return '\n'.join(L[i:j+1])
+    if opt: return ''
+    raise SystemExit('no '+pat)
+m=[item(fat,p) for p in ['fn valid_cluster(','fn cluster_lba(','fn is_eoc(','fn is_bad(','fn eoc_value(','fn set_fat_entry(','fn set_fat_entry_inner(','fn zero_cluster(','pub fn chain_clusters(','fn write_dir_entry_fields_mtime(','pub fn write_grow(','fn write_span(','fn claim_run(','fn fat_word_rollback(','fn fat_span_rollback(','fn contiguous_sectors(','pub fn free_chain(','fn free_in_sector(','pub fn empty_located(']]
+m.append(item(fat,'pub fn touch_located(',opt=True))
+r=[item(rep,p,'') for p in ['pub(crate) fn slot_first(','fn slot_size(','fn slot_live_file(','pub(super) fn slot_entry_is(','pub(crate) fn slot_matches(','fn slot_put(','pub(crate) fn publish_dirent_if(','fn publish_if_inner(']]
+i=next(i for i,l in enumerate(vfs) if l.startswith('    fn truncate(&self, rel: &str, size: u64, principal') and 'FATREPLACE' in vfs[i+1])
+a=next(j for j in range(i,i+20) if 'let cur = de.size as u64;' in vfs[j]); b=next(j for j in range(a,a+80) if vfs[j]=='    }')
+body='\n'.join(vfs[a:b])
+src='''// Made by lift_fat.py: every function between the marks is the kernel's text.
+#![allow(unused, non_snake_case)]
+extern crate alloc;
+macro_rules! serial_println { ($($t:tt)*) => { crate::SAID.with(|s| s.borrow_mut().push(format!($($t)*))) } }
+thread_local! { pub static SAID: std::cell::RefCell<Vec<String>> = Default::default(); pub static STAMP: std::cell::Cell<(u16,u16)> = std::cell::Cell::new((0,0)); }
+pub mod clock { pub fn fat_stamp() -> (u16, u16) { crate::STAMP.with(|s| s.get()) } }
+pub mod drivers { pub mod block { pub const MAX_BLOCKS_PER_OP: usize = 128; } }
+pub mod fs {
+ pub mod openobj { pub fn fat_chain_gone(_: super::fat::BlockSource, _: u32) {} }
+ pub mod diskwait { pub fn over(_: super::fat::BlockSource) -> bool { false } }
+ pub mod removable { pub fn not_clean(_: super::fat::BlockSource) -> bool { false } }
+ pub mod vfs {
+  pub const BUSY: &str = "busy";
+  #[derive(Debug, PartialEq, Clone, Copy)] pub enum VfsError { Backend(&'static str), Unsupported, IsADirectory }
+  fn fat_err(e: crate::fs::fat::FatError) -> VfsError { VfsError::Backend(match e { crate::fs::fat::FatError::Io => "io", crate::fs::fat::FatError::NoSpace => "nospace", crate::fs::fat::FatError::Busy => BUSY, crate::fs::fat::FatError::BadChain => "badchain", _ => "other" }) }
+  fn row_err(_: i64) -> VfsError { VfsError::Backend("row") }
+  pub struct De { pub size: u32, pub first: u32 }
+  impl De { pub fn first_cluster(&self) -> u32 { self.first } }
+  pub struct FatBackend { pub source: super::fat::BlockSource }
+  impl FatBackend {
+   /// The body of FatBackend::truncate after the lock, the mount and the locate.
+   pub fn truncate(&self, fs: &crate::fs::fat::FatFs, de: &De, dir_lba: u64, dir_off: usize, size: u64) -> Result<(), VfsError> {
+// ---- vfs.rs
+'''+body+'''
+// ----
+   }
+  }
+ }
+ pub mod fat {
+  use core::sync::atomic::Ordering;
+  pub const SECTOR_SIZE: usize = 512;
+  #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum FatError { Io, BadChain, NoSpace, Busy, Stale, Unsupported }
+  #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum BlockSource { Default }
+  #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum FatKind { Fat16, Fat32 }
+  static ALLOC_HINT: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(2);
+  static FAT_WRITES: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+  static DIRENT_WRITES: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+  static WRITE_RUN_CLUSTERS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+  static WRITE_RUN_ZERO_SKIPPED: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+  pub fn hint(n: u32) { ALLOC_HINT.store(n, Ordering::SeqCst) }
+  fn note_run_blocks(_: u32) {} fn write_run_note(_: usize) {}
+  /// The kernel's busy retry: up to 4 tries here.
+  fn with_fat_lock_src<R>(_: BlockSource, _: &str, mut f: impl FnMut() -> Result<R, FatError>) -> Result<R, FatError> { for _ in 0..4 { match f() { Err(FatError::Busy) => {} o => return o } } Err(FatError::Busy) }
+  fn with_dir_lock_src<R>(s: BlockSource, n: &str, f: impl FnMut() -> Result<R, FatError>) -> Result<R, FatError> { with_fat_lock_src(s, n, f) }
+  fn u16le(b: &[u8], off: usize) -> u16 { u16::from_le_bytes([b[off], b[off + 1]]) }
+  fn u32le(b: &[u8], off: usize) -> u32 { u32::from_le_bytes([b[off], b[off + 1], b[off + 2], b[off + 3]]) }
+  /// The RAM disk. `fail_at`: that sector operation fails; `after`: the write reaches the disk all the same; `dead`: all later ones fail too.
+  #[derive(Clone)] pub struct Disk { pub d: Vec<u8>, pub n: u64, pub fail_at: u64, pub after: bool, pub dead: bool, pub busy: bool }
+  impl Disk { fn step(&mut self) -> bool { let k = self.n; self.n += 1; k == self.fail_at || (self.dead && k > self.fail_at) } }
+  pub struct FatFs { pub kind: FatKind, pub sec_per_clus: u32, pub num_fats: u32, pub fat_sz: u32, pub fat_start: u64, pub data_start: u64, pub count_of_clusters: u32, pub source: BlockSource, pub ns_pub: bool, pub disk: std::cell::RefCell<Disk> }
+  impl FatFs {
+   fn err(&self) -> FatError { if self.disk.borrow().busy { FatError::Busy } else { FatError::Io } }
+   fn rd_sectors(&self, lba: u64, buf: &mut [u8]) -> Result<(), FatError> { if self.disk.borrow_mut().step() { return Err(self.err()); } let o = lba as usize * 512; buf.copy_from_slice(&self.disk.borrow().d[o..o + buf.len()]); Ok(()) }
+   fn wr_sectors(&self, lba: u64, buf: &[u8]) -> Result<(), FatError> { let bad = self.disk.borrow_mut().step(); let o = lba as usize * 512; if !bad || (self.disk.borrow().after) { self.disk.borrow_mut().d[o..o + buf.len()].copy_from_slice(buf); } if bad { Err(self.err()) } else { Ok(()) } }
+   pub fn rd_sector(&self, lba: u64, buf: &mut [u8; 512]) -> Result<(), FatError> { self.rd_sectors(lba, buf) }
+   fn wr_sector(&self, lba: u64, buf: &[u8; 512]) -> Result<(), FatError> { self.wr_sectors(lba, buf) }
+   fn fsinfo_unknown(&self) {}
+// ---- fat.rs
+'''+'\n'.join(m)+'''
+// ----
+  }
+  pub mod replace {
+   use super::{with_dir_lock_src, BlockSource, FatError, FatFs, SECTOR_SIZE}; use core::sync::atomic::Ordering;
+   pub fn ns_hold(_: BlockSource) -> Option<()> { None }
+   pub fn admit_old(_: &Option<()>, _: u64, _: usize) -> Result<Option<()>, ()> { Ok(None) }
+   pub fn acl_emptied(_: &FatFs, _: BlockSource, _: u64, _: usize) -> Result<(), i64> { Ok(()) }
+   pub fn defer_old(_: &Option<()>, _: &mut Option<()>, _: BlockSource, _: u64, _: usize, _: u32, _: bool) -> bool { false }
+   fn stale_note(_: u64) {}
+// ---- fat/replace.rs
+'''+'\n'.join(r)+'''
+// ----
+  }
+ }
+}
+'''
+open(out+'/src/lib.rs','w').write(src)
