@@ -1,0 +1,5 @@
+4096 bytes: 32768 of 32768 single flips put right; of 199993 double flips 199993 refused, 0 taken
+4096 bytes: 15.3 us a check, byte by byte (0)
+120 bytes: 960 of 960 single flips put right; of 199784 double flips 199784 refused, 0 taken
+120 bytes: 0.4 us a check, byte by byte (0)
+a slot cut at each of 121 places: the old one 9, the new one 1, no valid slot 111

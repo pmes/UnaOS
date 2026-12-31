@@ -1,0 +1,27 @@
+//! Model for CURES.md version 2, sections 2 and 3: the check of an inode block and of a root slot. Not code of the tree.
+//! rustc -O seal_model.rs.txt && ./seal_model
+use std::time::Instant;
+fn table() -> [u32; 256] { let mut t = [0u32; 256]; for i in 0..256u32 { let mut c = i; for _ in 0..8 { c = if c & 1 != 0 { (c >> 1) ^ 0x82F6_3B78 } else { c >> 1 } } t[i as usize] = c } t }
+fn crc(t: &[u32; 256], b: &[u8]) -> u32 { !b.iter().fold(!0u32, |c, x| t[((c ^ *x as u32) & 255) as usize] ^ (c >> 8)) }
+#[derive(Debug, PartialEq, Clone, Copy)] enum Seen { Good, Mended(usize), Bad }
+/// `b` ends with its check. One flipped bit, the check's own bits included, is found by its syndrome and put right.
+fn open(t: &[u32; 256], b: &mut [u8]) -> Seen {
+    let n = b.len() - 4; let have = u32::from_le_bytes(b[n..].try_into().unwrap()); let s = have ^ crc(t, &b[..n]);
+    if s == 0 { return Seen::Good }
+    if s.count_ones() == 1 { let k = s.trailing_zeros() as usize; b[n + k / 8] ^= 1 << (k % 8); return Seen::Mended(n * 8 + k) }
+    // From the last data bit back: a flip in bit 7 of the last byte leaves the polynomial, each bit before it one step more.
+    let mut c = 0x82F6_3B78u32;
+    for bit in (0..n * 8).rev() { if c == s { b[bit / 8] ^= 1 << (bit % 8); return Seen::Mended(bit) } c = if c & 1 != 0 { (c >> 1) ^ 0x82F6_3B78 } else { c >> 1 } }
+    Seen::Bad }
+fn rnd(s: &mut u64) -> u64 { *s ^= *s << 13; *s ^= *s >> 7; *s ^= *s << 17; *s }
+fn main() { let t = table(); assert_eq!(crc(&t, b"123456789"), 0xE306_9283); let mut r = 0x9E37_79B9_7F4A_7C15u64;
+    for len in [4096usize, 120] { let mut good: Vec<u8> = (0..len).map(|_| rnd(&mut r) as u8).collect(); let c = crc(&t, &good[..len - 4]); good[len - 4..].copy_from_slice(&c.to_le_bytes());
+        let mut one = 0; for bit in 0..len * 8 { let mut b = good.clone(); b[bit / 8] ^= 1 << (bit % 8); if open(&t, &mut b) == Seen::Mended(bit) && b == good { one += 1 } }
+        let (mut bad, mut wrong) = (0u32, 0u32); let tries = 200_000; for _ in 0..tries { let (i, j) = (rnd(&mut r) as usize % (len * 8), rnd(&mut r) as usize % (len * 8)); if i == j { continue } let mut b = good.clone(); for k in [i, j] { b[k / 8] ^= 1 << (k % 8) } if open(&t, &mut b) == Seen::Bad { bad += 1 } else { wrong += 1 } }
+        println!("{len} bytes: {one} of {} single flips put right; of {} double flips {bad} refused, {wrong} taken", len * 8, bad + wrong);
+        let (mut b, n, at) = (good.clone(), 20_000, Instant::now()); let mut x = 0u32; for _ in 0..n { x ^= (open(&t, &mut b) == Seen::Good) as u32 } let us = at.elapsed().as_secs_f64() * 1e6 / n as f64; println!("{len} bytes: {us:.1} us a check, byte by byte ({x})"); }
+    // A slot of 120 bytes over an older one of the same place, cut at every byte: never a whole new record with another mark.
+    let mk = |g: u64, mark: u64| { let mut b = vec![0u8; 120]; b[..8].copy_from_slice(&g.to_le_bytes()); for i in 8..80 { b[i] = (g as u8).wrapping_mul(i as u8) } b[80..88].copy_from_slice(&mark.to_le_bytes()); let c = crc(&t, &b[..116]); b[116..].copy_from_slice(&c.to_le_bytes()); b };
+    let (old, new) = (mk(40, 1_000), mk(42, 9_000)); let mut seen = [0; 3];
+    for cut in 0..=120 { let mut b = new[..cut].to_vec(); b.extend(&old[cut..]); let s = open(&t, &mut b); if s == Seen::Bad { seen[2] += 1 } else if b == old { seen[0] += 1 } else if b == new { seen[1] += 1 } else { panic!("a mix was taken at {cut}") } }
+    println!("a slot cut at each of 121 places: the old one {}, the new one {}, no valid slot {}", seen[0], seen[1], seen[2]); }
