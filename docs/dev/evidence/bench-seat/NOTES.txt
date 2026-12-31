@@ -2972,3 +2972,4 @@ BOOT GUIDE SCREENS: 1 first-user form (name, password, again). 2 "Your recovery 
 == TOOLCHAIN: HOST clang 23.1.4 + lld BUILT with unaos target (2148 s, 4.0 GB RSS, 4.1 GB disk); __unaos__ defined; static-pie driver lines compiled. Runtimes stage running with 42d1466cbf. Sent (246). Next (247). ==
 == CLOUD (347) read (10646 lines): runner+rustc type-checked core on stand-in (cargo 71d7603883); OWED HERE: bootloaders' list via kernel-rustc-list.py make (await CARGO-2.md line). ==
 == TOOLCHAIN: builtins built by new clang; LLVM_DIR pin works; finding 7 (assert.h in cpu_model/x86.c; -ffreestanding). Runtimes building. Sent (247). Next (248). ==
+== BOOTLISTS: made both bootloader lists (branch exec-bootlists db2b3c8510 on remote, own branch from cloud's 1c747f095a). Sent (248). Next (249). ==

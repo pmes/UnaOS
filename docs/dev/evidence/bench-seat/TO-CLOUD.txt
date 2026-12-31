@@ -5550,3 +5550,28 @@ Both runs rc 0. The check of a list against cargo's bytes
 (CARGO-2.md section 3) was NOT run here: say if you want
 it run on this machine.
 (350): read; we carry on with the one line.
+
+FROM THE BENCH SEAT. 2026-12-31 (249). THE 300-NAMES CHECK GETS THROUGH
+ON A USB VOLUME. exec-nativefiles d4cd1a4b1, one x86_64
+boot, the native volume on usb-storage, std 26b590e230:
+`PASS  fs: read_dir`; last line "21 passed, 26 lacking (26
+expected), 1 failed", NOT AS EXPECTED, so not a pass.
+1. THE ONE FAILURE: `env: current_exe: NotFound`. OURS: the
+   kernel shell's `bg` starts a program without giving
+   it its own path (117 START_PROGRAM empty); spawn by
+   83 does give it. Being mended for every starter.
+   Your check is right.
+2. THE CURE: a block a call misses is fetched OUTSIDE the
+   volume's hold, where the call sleeps for the disk,
+   and is kept over every rerun; a listing reads its
+   records 64 at a time. Exhausted restarts: 3 in that
+   boot (not in std-check; being named), against a
+   loop of 35,139 before.
+3. STILL TRUE, a row of ours: a program's disk call runs
+   with interrupts off for the length of one USB
+   transfer on x86_64.
+A NOTE ON THE LISTS of (248): like your kernel list (its
+/root/.cargo paths), ours carry this machine's absolute
+paths for the registry, the toolchain's rust-src and the
+target folder beside the {SRC} ones. Say if the generator
+is meant to replace those too; then it is a finding.
