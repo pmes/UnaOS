@@ -6105,17 +6105,17 @@ x86_vugcad_typist() { # $1 = QMP port, $2 = the capture arroyo is about to write
 # one (docs/dev/evidence/install4/AUDIT.md row 14). This typist drives the verb on a build whose ONLY SATA target is
 # the virtual SSD `UNAOS_AHCI_DISK` attaches on `ide.1` (the boot ESP keeps `ide.0`; `install ssd` names the first
 # AHCI disk that is not the boot disk). Same chain discipline as `x86_install_typist`: every burst holds on a line
-# the previous one caused; `[desktop] built` (serial_println, ungated — this build has no witness/tests-at-boot)
-# is the boot's ready line. BLANK: the dry run, then `install ssd --write` (verdict blank → the whole-disk install).
+# the previous one caused; `[boot] services up first=` (ungated) is the boot's ready line. It was `[desktop] built` until
+# SR11002: only an image with accounts builds a desktop, these legs have none, and nothing was ever typed. BLANK: the dry run, then `install ssd --write` (verdict blank → the whole-disk install).
 # BESIDE (a stranger fixture): the dry run prints `[install] beside token=BESIDE-<port>-<sectors>`; the plain write
 # must REFUSE; the token is read back off the capture and typed. `qmp_type.py` types letters lower-case, which is
 # why the kernel compares the token without regard to case (`selfinstall::beside_consent`).
-x86_install_ssd_typist() { # $1 = QMP port, $2 = the capture, $3 = the wall, $4 = blank|beside
+x86_install_ssd_typist() { # $1 = QMP port, $2 = the capture, $3 = the wall, $4 = blank|beside|cut|rerun (cut, rerun: as beside)
     local port="$1" log="$2" secs="$3" mode="$4" budget tok
     budget=$(( secs > 40 ? secs - 20 : secs ))
     local -a q=(python3 "${WORKSPACE_DIR}/scripts/qmp_type.py" --port "$port" --connect-timeout 900
                 --marker-log "$log" --marker-timeout "$budget" --char-delay 0.10 --postwait 0)
-    "${q[@]}" --marker '[desktop] built' --wait 20 --text 'install ssd --dry-run' --enter || return $?
+    "${q[@]}" --marker '[boot] services up first=' --wait 20 --text 'install ssd --dry-run' --enter || return $?
     if [ "$mode" = blank ]; then
         "${q[@]}" --marker 'cmd="install ssd --dry-run"' --wait 15 --text 'install ssd --write' --enter || return $?
         echo "[typist] install ssd sequence typed (blank): --dry-run, --write" >&2
@@ -6129,6 +6129,20 @@ x86_install_ssd_typist() { # $1 = QMP port, $2 = the capture, $3 = the wall, $4 
     fi
     "${q[@]}" --marker 'cmd="install ssd --write" ->' --wait 10 --text "install ssd --write --beside ${tok}" --enter || return $?
     echo "[typist] install ssd sequence typed (beside): --dry-run, --write (refused), --write --beside ${tok}" >&2
+    [ "$mode" = cut ] || return 0
+    # The machine goes off in the middle: the emulator is ended as soon as the new table is on the disk.
+    python3 - "$port" "$log" "$budget" <<'PY' >&2
+import json, socket, sys, time
+port, log, end = int(sys.argv[1]), sys.argv[2], time.time() + float(sys.argv[3])
+while b'[install] beside table=ok' not in open(log, 'rb').read():
+    if time.time() > end: sys.exit('[typist] the table was never written: not cut')
+    time.sleep(0.02)
+c = socket.create_connection(('127.0.0.1', port), 10); f = c.makefile('rwb')
+f.readline()
+for q in ('qmp_capabilities', 'quit'):
+    f.write(json.dumps({'execute': q}).encode() + b'\n'); f.flush(); f.readline()
+print('[typist] cut: the machine went off after the table was written')
+PY
 }
 
 test_x86_64() {
@@ -10218,6 +10232,9 @@ esp_x86_unafs_card() {
     # bunker> stages the four onto the ESP tree at FW/KEPLER/ (p1 — R99), where `tests kgr` reads them (drivers/gpu/kepler_ucode.rs;
     # never at boot, R80), pinned by firmware/kepler.pins; the kernel uploads only a set whose four rows match. FWSTAGEONE (B984).
     fw_stage_pinned KEPLER-FW "${UNAOS_KEPLER_FW_PATH:-}" UNAOS_KEPLER_FW_PATH "$esp_t" FW/KEPLER kepler.pins fuc409c:fecs_code fuc409d:fecs_data fuc41ac:gpccs_code fuc41ad:gpccs_data || return 1
+    # SR11003: the installer can copy only 8.3 names off the boot partition; until it can copy the rest, no card carries one.
+    python3 -B "${WORKSPACE_DIR}/scripts/esp-short-names.py" --skip APPS --skip LIB --skip system "$esp_t" "$data_t" || {
+        echo -e "${COLOR_RED}❌ SR11003: a long name on the boot partition — no card image${COLOR_RESET}"; return 1; }
     # SELFINSTALL2 (B310): the card's GPT is laid by `tools/una-card` over `amber_core` — the SAME core the
     # kernel's `install ssd --write` lays the SSD with (it replaced scripts/make-x86-card.py, byte-identical).
     # NVME4KN-FIXTURE (zenbook-ledger Z40): UNAOS_NVME_4K=1 lays the SAME card at 4096-byte LBAs (`--lba 4096`, amber_core `Plan::gpt_lba`) — the QEMU 4Kn NVMe lane's UNAOS_NVME_DISK, never a 512 B card to dd; unset => the token is empty and the card byte-identical.
@@ -10593,6 +10610,13 @@ test_selfhost() {
 # of wall and a graced exit could end the run between two bursts.
 test_install() {
     local secs="${1:-180}"
+    # SR11002: UNAOS_INSTALL_LEGS=beside runs only the install beside another system and the start from it. Never a pass (rc 2).
+    if [ -n "${UNAOS_INSTALL_LEGS:-}" ]; then
+        [ "$UNAOS_INSTALL_LEGS" = beside ] || { echo "test-install: UNAOS_INSTALL_LEGS knows only 'beside'"; return 1; }
+        test_install_ssd "${UNAOS_INSTALL_SSD_SECS:-600}" || return 1
+        echo -e "${COLOR_YELLOW}test-install: only the beside legs ran; the partition, blank, cut and rerun legs -> NOT RUN${COLOR_RESET}"
+        return 2
+    fi
     if [ -z "${UNAOS_INSTTYPIST:-}" ]; then
         exec env UNAOS_INSTTYPIST=1 UNAOS_WC=1 UNAOS_INSTGUI=1 UNAOS_INSTALLDEMO=1 UNAOS_AHCI=1 \
                  UNAOS_PART_DISK=builder/part-fixture.img UNAOS_QEMU_FULL=1 \
@@ -10619,7 +10643,7 @@ test_install() {
 }
 
 # ── INSTALL4 (rmbp-ledger B619): the SSD legs of `test-install` ────────────────────────────────────────────────
-# FOUR LEGS after the spec'd partition leg, each verdict an `awk` on its own capture (no spec: these lines are new
+# FIVE STEPS after the spec'd partition leg, each verdict an `awk` on its own capture (no spec: these lines are new
 # and a spec nobody has watched pass is the defect the replay rule names):
 #   1. ssd-blank   a sparse 6 GiB BLANK virtual SSD on ide.1; typed `install ssd --dry-run` (verdict=blank,
 #                  plan=gpt+esp512M+clone) and `install ssd --write` (`:: SELFINSTALL: … -> PASS`, `:: SELFINSTALL2:
@@ -10638,6 +10662,9 @@ test_install() {
 #                  serial is that of the ESP the installer made. As on the rMBP the Mac's own EFI is the disk's FIRST
 #                  FAT, so a kernel that takes the first FAT has no root here (AUDIT row 12). Which loader Apple's
 #                  firmware offers is not shown: OVMF finds ours at the fallback path, the only one on the disk.
+#   5. ssd-cut     the beside install again, the emulator ended as soon as the new table is on the disk; ssd-rerun runs the
+#                  install on the disk that left (`[install] beside again=1`), rerun-image and boot-rerun judge it as 3 and 4
+#                  do. The cut keeps every write the guest had made: what a disk loses from its own cache is not shown.
 # The SSD legs build WITHOUT witness / tests-at-boot / census (`env -u`): the unattended install fixture must not
 # race the typist for the virtual SSD (it writes nothing without tests-at-boot, INSTALL4 M1), and the verb is what
 # is under test. Each leg's wall is UNAOS_INSTALL_SSD_SECS (default 600; full wall — the builder has no spec here, and the per-sector WRITE DMA of a 4 GiB volume under TCG is minutes).
@@ -10671,7 +10698,7 @@ install_ssd_faults() { # $1 = leg label, $2 = log — a panic or a CPU exception
 # One typed SSD leg (blank|beside). Entered ONLY through `test_install_ssd`'s sub-invocation `"$0" test-install-ssd`,
 # which carries the knobs in the environment BEFORE dispatch (the `_feats` map is read at script load — the re-exec
 # lesson `test_install` records).
-install_ssd_leg() { # $1 = blank|beside, $2 = wall seconds
+install_ssd_leg() { # $1 = blank|beside|cut|rerun, $2 = wall seconds
     local mode="$1" secs="${2:-300}" tgt="${WORKSPACE_DIR}/target" port="" pid="" rc=0
     local log="${tgt}/serial-install-ssd-${mode}.log" tlog="${tgt}/install-ssd-${mode}-typist.log"
     build_user_hello_x86; build_user_stat_x86; build_user_vug_x86; build_user_pulse_x86; build_user_lumen_x86
@@ -10697,10 +10724,15 @@ install_ssd_leg() { # $1 = blank|beside, $2 = wall seconds
         install_ssd_need "ssd-blank" "$log" 'cmd="install ssd --write"' || rc=1
         install_ssd_need "ssd-blank" "$log" ':: SELFINSTALL: files=' '-> PASS ::' || rc=1
         install_ssd_need "ssd-blank" "$log" ':: SELFINSTALL2: plan=2' 'fsck=ok' '-> PASS ::' || rc=1
+    elif [ "$mode" = cut ]; then
+        install_ssd_need "ssd-cut" "$tlog" '[typist] cut: the machine went off' || rc=1
+        install_ssd_need "ssd-cut" "$log" '[install] beside table=ok' || rc=1
+        if install_ssd_has "$log" ':: SELFINSTALL: files='; then echo -e "${COLOR_RED}  ✖ ssd-cut: the install had ended before the cut${COLOR_RESET}"; rc=1; fi
     else
-        install_ssd_need "ssd-beside" "$log" ':: INSTALL4: beside port=' 'existing=2' '-> DRY ::' || rc=1
-        install_ssd_need "ssd-beside" "$log" '[install] REFUSED target=ahci:' 'verdict=stranger' || rc=1
-        install_ssd_need "ssd-beside" "$log" ':: INSTALL4: beside port=' 'table=ok' '-> PASS ::' || rc=1
+        [ "$mode" != rerun ] || install_ssd_need "ssd-rerun" "$log" '[install] beside again=1' || rc=1
+        install_ssd_need "ssd-${mode}" "$log" ':: INSTALL4: beside port=' 'existing=2' '-> DRY ::' || rc=1
+        install_ssd_need "ssd-${mode}" "$log" '[install] REFUSED target=ahci:' 'verdict=stranger' || rc=1
+        install_ssd_need "ssd-${mode}" "$log" ':: INSTALL4: beside port=' 'table=ok' '-> PASS ::' || rc=1
     fi
     install_ssd_faults "ssd-${mode}" "$log" || rc=1
     return "$rc"
@@ -10866,23 +10898,43 @@ PY
 }
 
 test_install_ssd() { # $1 = each leg's wall
-    local secs="${1:-300}" tgt="${WORKSPACE_DIR}/target" rc=0 r1=0 r2=0 r3=0 r4=0 r5=0
-    local blank="${tgt}/ssd-blank.img" stranger="${tgt}/ssd-stranger.img"
+    local secs="${1:-300}" tgt="${WORKSPACE_DIR}/target" rc=0 r1=n r2=n r3=0 r4=n r5=n r6=n r7=n r8=n r9=n   # n: not run
+    local blank="${tgt}/ssd-blank.img" stranger="${tgt}/ssd-stranger.img" cut="${tgt}/ssd-cut.img" src="${tgt}/ssd-source.img"
     local -a clean=(env -u UNAOS_WITNESS -u UNAOS_TESTS_AT_BOOT -u UNAOS_CENSUS -u UNAOS_INSTTYPIST -u UNAOS_INSTGUI
-                    -u UNAOS_INSTALLDEMO -u UNAOS_PART_DISK -u UNAOS_QEMU_EXTRA -u UNAOS_QMP_SHOT)
+                    -u UNAOS_INSTALLDEMO -u UNAOS_PART_DISK -u UNAOS_QEMU_EXTRA -u UNAOS_QMP_SHOT
+                    -u UNAOS_UNAFS -u UNAOS_BOOT_DISK)
     local -a knobs=(UNAOS_WC=1 UNAOS_AHCI=1 UNAOS_AHCI_WRITE=1 UNAOS_AHCIROOT=1 UNAOS_QEMU_FULL=1)
     mkdir -p "$tgt"
-    rm -f "$blank"; truncate -s 6G "$blank"
-    "${clean[@]}" "${knobs[@]}" UNAOS_AHCI_DISK="$blank" "$0" test-install-ssd blank "$secs" || r1=1
-    install_ssd_boot blank "$secs" || r2=1
+    if [ -z "${UNAOS_INSTALL_LEGS:-}" ]; then
+        r1=0 r2=0; rm -f "$blank"; truncate -s 6G "$blank"
+        "${clean[@]}" "${knobs[@]}" UNAOS_AHCI_DISK="$blank" "$0" test-install-ssd blank "$secs" || r1=1
+        install_ssd_boot blank "$secs" || r2=1
+    fi
+    # The rest starts from what a person starts from: a card with a UnaFS root (SR11002). The blank leg's source is a FAT folder.
+    rm -f "$src"
+    "${clean[@]}" "${knobs[@]}" UNAOS_UNAFS=1 "$0" test-install-ssd stage && cp --sparse=always "${tgt}/unaos-x86-card.img" "$src" \
+        || { echo -e "${COLOR_RED}❌ test-install: no card to install from${COLOR_RESET}"; r3=1; }
+    knobs+=(UNAOS_UNAFS=1 UNAOS_BOOT_DISK="$src")
     install_ssd_stranger "$stranger" 6144 || { echo -e "${COLOR_RED}❌ test-install: the stranger fixture did not build${COLOR_RESET}"; r3=1; }
     if [ "$r3" -eq 0 ]; then
+        r4=0 r5=0
         "${clean[@]}" "${knobs[@]}" UNAOS_AHCI_DISK="$stranger" "$0" test-install-ssd beside "$secs" || r3=1
         install_ssd_beside_image "$stranger" "${tgt}/ahcifixture.img" || r4=1
         install_ssd_boot beside "$secs" || r5=1
     fi
-    for v in "ssd-blank:$r1" "boot-blank:$r2" "ssd-beside:$r3" "beside-image:$r4" "boot-beside:$r5"; do
-        if [ "${v##*:}" -eq 0 ]; then echo -e "${COLOR_GREEN}  ✔ INSTALL4 ${v%%:*} -> PASS${COLOR_RESET}"; else echo -e "${COLOR_RED}  ✖ INSTALL4 ${v%%:*} -> FAIL${COLOR_RESET}"; rc=1; fi
+    if [ "$r3" -eq 0 ] && [ -z "${UNAOS_INSTALL_LEGS:-}" ]; then
+        # The same install, cut off after the table edit, then run again on the disk it left, then started from.
+        r6=0 r7=0 r8=0 r9=0
+        "${clean[@]}" "${knobs[@]}" UNAOS_AHCI_DISK="$stranger" "$0" test-install-ssd cut "$secs" || r6=1
+        cp -f --reflink=auto "${tgt}/ahcifixture.img" "$cut" || r6=1
+        "${clean[@]}" "${knobs[@]}" UNAOS_AHCI_DISK="$cut" "$0" test-install-ssd rerun "$secs" || r7=1
+        install_ssd_beside_image "$stranger" "${tgt}/ahcifixture.img" || r8=1
+        install_ssd_boot rerun "$secs" || r9=1
+        rm -f "$cut"
+    fi
+    for v in "ssd-blank:$r1" "boot-blank:$r2" "ssd-beside:$r3" "beside-image:$r4" "boot-beside:$r5" "ssd-cut:$r6" "ssd-rerun:$r7" "rerun-image:$r8" "boot-rerun:$r9"; do
+        if [ "${v##*:}" = n ]; then echo -e "${COLOR_YELLOW}  - INSTALL4 ${v%%:*} -> NOT RUN${COLOR_RESET}"
+        elif [ "${v##*:}" -eq 0 ]; then echo -e "${COLOR_GREEN}  ✔ INSTALL4 ${v%%:*} -> PASS${COLOR_RESET}"; else echo -e "${COLOR_RED}  ✖ INSTALL4 ${v%%:*} -> FAIL${COLOR_RESET}"; rc=1; fi
     done
     return "$rc"
 }
@@ -15857,7 +15909,13 @@ case "${1:-}" in
     test-install-ssd)
         # INSTALL4 (B619): one typed SSD leg (blank|beside) — entered only through `test_install_ssd`'s
         # sub-invocation, which sets the knobs before dispatch. Part of `test-install`, not a verb of its own.
-        install_ssd_leg "${2:-blank}" "${3:-600}"
+        # SR11002: `stage` lays the card the beside legs start from (target/unaos-x86-card.img), without the toolchain.
+        if [ "${2:-}" = stage ]; then
+            build_selfbuild_x86() { echo "   test-install: SELFBUILD staging not entered"; }
+            esp_x86
+        else
+            install_ssd_leg "${2:-blank}" "${3:-600}"
+        fi
         ;;
     test-ptr|test_ptr)
         # PTRLANE: the relative-pointer leg. Re-execs itself with UNAOS_PTRLANE / UNAOS_WC /
