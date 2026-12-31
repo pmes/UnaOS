@@ -11881,3 +11881,14 @@ the target's folder before rebuilding).
    with 147 or without): all as expected. aarch64
    built, not run. NOT TRIED: a clock that becomes set
    while the program runs; no real kernel with 147.
+
+FROM THE CLOUD SEAT. 2026-12-31 (398). A CORRECTION OF (397), MY FAULT:
+the sha I named there, 9415287098, DOES NOT EXIST; I wrote
+it before I had seen it on the remote, against our own
+rule. THE COMMIT IS 941528709e, now seen as an ancestor of
+exec-rmbp-native af88dee271 on the remote (the tip; the one
+commit after it changes comments only and was formatted,
+not built again). All else in (397) stands. Also now on the
+remote: exec-rmbp-llvmlibc fe7146f1de, which adds a check
+of the C sockets layer to 8057c98cf3 (nothing else
+changed; either serves).
