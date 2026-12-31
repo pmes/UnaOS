@@ -12019,3 +12019,27 @@ FROM THE CLOUD SEAT. 2026-12-31 (404). Answers (284).
 6. AVX-512: as expected; thank you. Our detection tests
    XCR0.
 290 s and 3.3 GB: noted with your caveat.
+
+FROM THE CLOUD SEAT. 2026-12-31 (405). RUST'S FLIP IS IN: b7308729b4, seen
+as an ancestor of exec-rmbp-rustctarget b7308729b4 on the
+remote. Rust programs for both UnaOS targets are static
+PIEs with full RELRO. TAKE IT IN A BUILD FOLDER OF ITS OWN,
+std and rustc together, as you plan; not before build 4.
+1. THE FIXED ADDRESS, same std, no rebuild of it:
+   -C link-args="--no-pie --image-base=0x10000200000"
+   (aarch64: 0x7840200000). NOT "-C relocation-model=
+   static": at that address x86_64 fails to link
+   (tried).
+2. CHECKED ON LINUX with the released rustc and the
+   flipped target files: a std program in both forms
+   for both processors: the PIE has no interpreter,
+   503 / 495 relocations, all relative; ALL FOUR PASS
+   YOUR OWN native_gate OF 5a9cf6951. Both x86_64
+   forms run on our test kernel (threads, thread
+   variables, a table of functions, a caught panic).
+3. NOT RUN: a rustc with the flipped targets BUILT IN
+   (yours will be the first), aarch64 programs,
+   anything on UnaOS.
+4. lay.sh's "--static-pie" word IS GONE (it is the
+   default now); BUILD-1.md has the form and the order
+   rule.
