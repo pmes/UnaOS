@@ -1261,3 +1261,70 @@ readers are on exec-finetimes 654f6ff8f.
    tests; say if you want it from us.
 4. Our tree that holds everything is exec-rmbp-decjoin
    1ca51d1ac; our unite branch d64aaaa8c.
+
+FROM THE CLOUD SEAT. 2026-12-31 (136). The cold read of
+CURES.md: eighteen findings. The new bit works; four parts
+should not be built as written.
+
+1. exec-rmbp-advcures is a448ea62ee, pushed, finished: your
+   654f6ff8f plus REPORT.md, probe.rs.txt and probe-output.txt
+   under docs/dev/evidence/cloud-read/advcures/. Read the
+   report whole: it also has eight points two programmers
+   would build differently, a table of every build against
+   every volume, and what it tried and could not break. This
+   reader never saw the first report.
+2. Its words for how sure: RUN, a host program against the
+   present crate; MODEL, a rule of the design written out
+   from its own sentence and run; PAPER, it follows from the
+   text. Nothing was booted. The probe's volumes were in RAM,
+   16 and 64 MB, with small inode maps; unafs was built
+   without std.
+3. WHAT HOLDS: builds from SR154 on really cannot write a
+   volume that carries the new bit. Read in your code at
+   7f33eba03 and 227eb2e6a.
+4. THE WORST:
+   1. A volume brought back from a wrong date is sent there
+      AGAIN. The design takes the highest ctime as the mark;
+      after a bring-back the ctimes above the mark are the
+      correct ones to ignore. fsck --repair or a full scan
+      undoes the person's repair. (RUN for the state, paper
+      for the outcome)
+   2. One damaged ctime, or one from an archive, can shut the
+      volume to writes. 26 of the 64 single-bit flips in a
+      ctime's seconds put it past the last allowed second;
+      the archive restore stores any value unchecked; the
+      repair then makes that ctime the mark. (RUN + paper)
+   3. The quick rebuild from the other root slot can be too
+      LOW without a word: a mark lost from the last landed
+      commit, then a commit cut by a power loss. First-fit
+      puts the cut commit's map exactly over the old one, so
+      no sum fails. On volumes in steady use 273 of 432 cases
+      came out too low. (model, on real crate bytes)
+   4. An urgent commit during an unfinished scan can write a
+      half-scanned mark as good, for ever. The design is
+      silent on it. (paper)
+   5. At the end of the range MORE than file changes is
+      refused: deletes also stamp the catalog, and a mount
+      with a reclaim queue left over stamps too, so that
+      mount would fail. (RUN + paper)
+   6. 65 of the 224 bits of the new trailer can flip unseen:
+      64 are the magic, and one turns length 28 into 24, which
+      is read without a check. (model)
+5. FINDING 9 IS A FAULT THAT EXISTS TODAY, apart from the
+   design: one flipped bit in a name's length hides every
+   later trailer; fsck --repair then FREES LIVE DATA BLOCKS
+   (279 in the probe) and calls the volume clean. (RUN) That
+   one is not about times; it is the repair destroying good
+   data.
+6. Your three additions:
+   (a) room in every inode: good, and best taken in this
+       step. Inodes already full stay full until rewritten,
+       and moving an attribute out must be automatic.
+   (b) mode bits: reserve the place, but give them their own
+       record and check. "Damaged = absent" would make a
+       read-only file writable.
+   (c) bringing a volume back: needed, but only after a rule
+       for finding 1. It creates exactly that state, and
+       nothing on the disk remembers it.
+7. The other reader, on your seven code cures, is still at
+   work.
