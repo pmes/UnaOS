@@ -504,15 +504,63 @@ fn over_leg(d: &Disk) -> (&'static str, u64) {
         return ("FAIL(no-file)", 0);
     }
     let (saved, ms) = inject::slow(500, || ms_of(|| put(2)));
-    let whole = matches!(mt.read(P, 0, 20_000), Ok(b) if b.len() == 20_000 && b.iter().all(|&x| x == 2));
+    let now = left_of(&mt, P, 2, 1);
+    // The task that draws gives a command up after 100 ms: its overwrite may be refused, and says so, and the old file is whole.
+    let drawn = if now == "new" {
+        let (said, _) = inject::slow(500, || ms_of(|| super::diskcmd::as_render(|| put(3))));
+        let l = left_of(&mt, P, 3, 2);
+        serial_println!("[disksick] an overwrite by the task that draws: said={} file={}", if said { "saved" } else { "refused" }, l);
+        l == if said { "new" } else { "old-whole" }
+    } else {
+        true
+    };
     let _ = mt.unlink(P, who);
     let why = match () {
-        _ if !whole => "FAIL(file-lost)",
+        _ if now == "old-whole" => "FAIL(old-whole)",
+        _ if now == "unread" => "FAIL(unread)",
+        _ if now != "new" => "FAIL(file-lost)",
+        _ if !drawn => "FAIL(drawn)",
         _ if !saved => "FAIL(said-failed)",
         _ if ms <= super::diskcmd::SAVE_MS => "FAIL(too-short-to-say)",
         _ => "ok",
     };
     (why, ms)
+}
+
+/// What is at `p`, once saving is open again: all `new`, all `old`, neither (`lost`), or it could not be read.
+#[cfg(feature = "unafs")]
+fn left_of(mt: &crate::fs::vfs::MountTable, p: &str, new: u8, old: u8) -> &'static str {
+    let _ = crate::fs::unafs::writeheal::wait_open(20_000);
+    for _ in 0..20 {
+        match mt.read(p, 0, 20_001) {
+            Ok(b) if b.len() == 20_000 && b.iter().all(|&x| x == new) => return "new",
+            Ok(b) if b.len() == 20_000 && b.iter().all(|&x| x == old) => return "old-whole",
+            Ok(_) | Err(crate::fs::vfs::VfsError::NoSuchPath) => return "lost",
+            Err(_) => crate::arch::sched::sleep_ms(250),
+        }
+    }
+    "unread"
+}
+
+/// Typed at the desktop these run on the task that draws, where a command is given up after 100 ms by design, and they ask for
+/// waits of seconds: they get a task of their own, and the caller waits for the verdict.
+fn off_drawing(which: usize) {
+    static DONE: AtomicBool = AtomicBool::new(true);
+    fn work(which: usize) {
+        [selftest_here, sick_here][which & 1]();
+        DONE.store(true, Release);
+    }
+    if !super::diskcmd::on_render() {
+        return [selftest_here, sick_here][which & 1]();
+    }
+    if !DONE.swap(false, AcqRel) {
+        return serial_println!(":: {}: -> SKIP reason=running ::", ["DISKSLOW", "DISKSICK"][which & 1]);
+    }
+    let me = crate::arch::percpu::this_cpu().cpu_index as usize;
+    crate::arch::sched::spawn_stack("diskslow", work, which, crate::arch::sched::sibling_online_cpu(me), crate::arch::sched::PRIO_NORMAL, 64 * 1024);
+    while !DONE.load(Acquire) {
+        crate::arch::sched::sleep_ms(20);
+    }
 }
 
 #[cfg(not(feature = "unafs"))]
@@ -584,6 +632,14 @@ fn save_leg(_: &Disk) -> (&'static str, u64, u64, u64) {
 }
 
 pub fn sick_selftest() {
+    off_drawing(1);
+}
+
+pub fn selftest() {
+    off_drawing(0);
+}
+
+fn sick_here() {
     let mut any = false;
     #[cfg(feature = "ahci")]
     if let Some(d) = ahci() {
@@ -600,7 +656,7 @@ pub fn sick_selftest() {
     }
 }
 
-pub fn selftest() {
+fn selftest_here() {
     let mut any = false;
     #[cfg(feature = "ahci")]
     if let Some(d) = ahci() {

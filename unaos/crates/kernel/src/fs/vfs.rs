@@ -4701,26 +4701,33 @@ impl MountTable {
             if let Err(e) = self.unlink(path, principal) {
                 // A FAT unlink marks the entry deleted before it frees the chain, so an error can come after the file is
                 // gone: only a stat that still finds it says nothing changed.
-                let still = matches!(self.stat(path), Ok(st) if st.kind != NodeKind::Dir);
-                return Err(self.put_cut(path, e, !still, had));
+                // A stat that could not be read says neither.
+                return Err(match self.stat(path) {
+                    Ok(st) if st.kind != NodeKind::Dir => PutFail { err: e, cut: false },
+                    Ok(_) | Err(VfsError::NoSuchPath) => self.put_cut(path, e, "unlink stat=absent", true),
+                    Err(s) => {
+                        serial_println!("[vfs] put_file path={} FAILED step=unlink stat={} ({:?}): whether the old file is still there could not be read", path, if matches!(s, VfsError::Backend("busy")) { "busy" } else { "error" }, e);
+                        PutFail { err: e, cut: true }
+                    }
+                });
             }
         }
         let made = self.create(path, NodeKind::File, principal);
         if let Err(e) = made {
-            return Err(self.put_cut(path, e, had, had));
+            return Err(if had { self.put_cut(path, e, "create", true) } else { PutFail { err: e, cut: false } });
         }
-        self.write_all_at(path, 0, data, principal).map_err(|e| self.put_cut(path, e, true, had))
+        self.write_all_at(path, 0, data, principal).map_err(|e| self.put_cut(path, e, "write", had))
     }
 
     /// READSIDEFIX (SR10249, F5c): the line names what happened — "after the old file was removed" only when there WAS an
     /// old file (`had`); a NEW file begun and then refused is "may be absent or cut".
-    fn put_cut(&self, path: &str, err: VfsError, cut: bool, had: bool) -> PutFail {
-        if cut && had {
-            serial_println!("[vfs] put_file path={} FAILED after the old file was removed ({:?}): the file may be lost or cut", path, err);
-        } else if cut {
-            serial_println!("[vfs] put_file path={} FAILED after a new file was begun ({:?}): it may be absent or cut", path, err);
+    fn put_cut(&self, path: &str, err: VfsError, step: &str, had: bool) -> PutFail {
+        if had {
+            serial_println!("[vfs] put_file path={} FAILED step={} after the old file was removed ({:?}): the file may be lost or cut", path, step, err);
+        } else {
+            serial_println!("[vfs] put_file path={} FAILED step={} after a new file was begun ({:?}): it may be absent or cut", path, step, err);
         }
-        PutFail { err, cut }
+        PutFail { err, cut: true }
     }
 
     /// All of `data` at `off` of the existing file `path`, in 64 KiB writes (the export's chunk: one backend call stays
