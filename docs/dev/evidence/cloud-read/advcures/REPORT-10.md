@@ -1,6 +1,6 @@
 # Tenth read: the entry guard, version M
 
-**FALSE REFUSALS ON SOUND VOLUMES (stage's crate): NONE IN 244,430 ENTRIES / 4,679 VOLUMES.** Verdict and section 5 follow in the next commit.
+**FALSE REFUSALS ON SOUND VOLUMES (stage's crate): NONE IN 244,430 ENTRIES / 4,679 VOLUMES.** **NOTHING AGAINST M**: in no run did it lose or refuse anything that no guard would have kept, beyond its stated 70 bits. Two changes I would make: one clause (section 2, N) and the wording of the way out (section 5).
 
 RUN on the crate at cad484287, M's `entry_own` and `entry_alone` cut out of the patch (c4ff0ef0f) unchanged; the road and `put_temp` are my host copies. Own cargo target folder `tgt10`. Counts: probe10-output.txt.
 **What differs in the stage's crate and matters:** its check knows no damaged record and no inode without a name, so its repair always writes, and frees a file that no folder names. The rename writes parent and name in the entries' transaction there too, as section 1 shows.
@@ -28,3 +28,8 @@ M beats the middle way by the 178 flips where a NUMBER leads to a file whose nam
 
 **4. `.new2` to `.new9`.** A person's `.new2` is safe in every case. All eight taken: an error, 0 commits, `<path>` whole; deleting one frees the way. `.new` leading to `<path>` itself: refused; version 7 then saves by `.new2`; on version 5 every save of `<path>` fails, contents kept. `.new` leading to a folder: every save fails, as before.
 1,684 cuts: `<path>` always the old file or the new, whole. **Leftovers pile up:** 980 cuts leave a `.newN`, and no later save removes it. While `.new` stays damaged, eight such cuts end every save of that file; a repair does not free the names. That is bounded and says an error, but nobody is told which files to delete. After a cut first save the only finished copy is `.newN`, which nothing in fs/ reads.
+
+**5. The header** (opened after sections 1 to 4 were committed, at 7fbae7f34). Most of it agrees with my runs: versions 3 to 5, the save in place, the eight cuts, the unread `.newN`, `.new` leading to `<path>` on version 5. What it should not say, or should add:
+- **"COPY THE FILE OUT FIRST", and the log line's "Copy the file out before any repair".** Right when the inode is damaged. When the list is, the copy is another file's, and a person who then repairs deletes their own. Say: "the name may show another file; look at the copy; do not repair this volume". The header does say no repair until the full cure; the log line, which is what a person sees, does not.
+- **"a file of the same folder whose own entry is gone or damaged too".** "Too" reads as two faults. One flipped bit in one entry's name is enough: 265 of my 838. Its table flips numbers only, so its "0 lost" on versions 6 and 7 does not show this. N closes it.
+- "the middle way 66": 66 on the crate at 2caf3833e, 70 on the stage's.
