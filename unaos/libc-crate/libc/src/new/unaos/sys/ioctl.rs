@@ -12,6 +12,8 @@ s! {
 }
 
 pub const TIOCGWINSZ: c_ulong = 0x5413;
+pub const FIONREAD: c_ulong = 0x541b;
+pub const FIONBIO: c_ulong = 0x5421;
 
 extern "C" {
     pub fn ioctl(fd: c_int, request: c_ulong, ...) -> c_int;

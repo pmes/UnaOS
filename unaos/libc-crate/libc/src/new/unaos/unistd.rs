@@ -6,6 +6,7 @@ use crate::{
     off_t,
     pid_t,
     uid_t,
+    useconds_t,
 };
 
 pub const STDIN_FILENO: c_int = 0;
@@ -83,11 +84,13 @@ extern "C" {
     pub fn readlink(path: *const c_char, buf: *mut c_char, bufsz: size_t) -> ssize_t;
     pub fn rmdir(path: *const c_char) -> c_int;
     pub fn setsid() -> pid_t;
+    pub fn sleep(seconds: c_uint) -> c_uint;
     pub fn swab(from: *const c_void, to: *mut c_void, n: ssize_t);
     pub fn symlink(path1: *const c_char, path2: *const c_char) -> c_int;
     pub fn sysconf(name: c_int) -> c_long;
     pub fn truncate(path: *const c_char, length: off_t) -> c_int;
     pub fn unlink(c: *const c_char) -> c_int;
     pub fn unlinkat(dirfd: c_int, pathname: *const c_char, flags: c_int) -> c_int;
+    pub fn usleep(usec: useconds_t) -> c_int;
     pub fn write(fd: c_int, buf: *const c_void, count: size_t) -> ssize_t;
 }

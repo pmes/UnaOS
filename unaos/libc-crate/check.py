@@ -28,9 +28,10 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 HEADERS = """arpa/inet.h ctype.h dirent.h dlfcn.h elf.h err.h errno.h fcntl.h inttypes.h libgen.h limits.h link.h locale.h
-nl_types.h netinet/in.h poll.h pthread.h pwd.h sched.h signal.h spawn.h stddef.h stdint.h stdio.h stdlib.h string.h
-strings.h sys/auxv.h sys/file.h sys/ioctl.h sys/mman.h sys/random.h sys/resource.h sys/socket.h sys/stat.h
-sys/statvfs.h sys/time.h sys/types.h sys/uio.h sys/utsname.h sys/wait.h time.h unistd.h wchar.h wctype.h""".split()
+netdb.h netinet/in.h netinet/tcp.h nl_types.h poll.h pthread.h pwd.h sched.h signal.h spawn.h stddef.h stdint.h stdio.h
+stdlib.h string.h strings.h sys/auxv.h sys/file.h sys/ioctl.h sys/mman.h sys/random.h sys/resource.h sys/select.h
+sys/socket.h sys/stat.h sys/statvfs.h sys/time.h sys/types.h sys/uio.h sys/utsname.h sys/wait.h time.h unaos/time.h
+unistd.h wchar.h wctype.h""".split()
 
 # Where the crate differs from the header on purpose, as it does on every Unix: the C type to compare with.
 ON_PURPOSE = {
@@ -39,6 +40,8 @@ ON_PURPOSE = {
 }
 # One place with two names. Rust has the second, with the type of a signal's handler.
 FIELD = {("sigaction", "sa_sigaction"): "sa_handler"}
+# Variables in the C library. The crate has them as constants, as on every Unix: compared with the header's initialisers.
+VARIABLES = {"in6addr_any": "IN6ADDR_ANY_INIT", "in6addr_loopback": "IN6ADDR_LOOPBACK_INIT"}
 PRIMITIVES = {
     "c_char": "char", "c_schar": "signed char", "c_uchar": "unsigned char", "c_short": "short",
     "c_ushort": "unsigned short", "c_int": "int", "c_uint": "unsigned int", "c_long": "long",
@@ -73,7 +76,7 @@ class Crate:
     def read(self, path):
         text = re.sub(r"//.*", "", open(path).read())
         for m in re.finditer(r"\bpub const (\w+): ([^=;]+) = ", text):
-            (self.initialisers if m[1].endswith(("_INITIALIZER", "_INIT")) else self.consts)[m[1]] = m[2]
+            (self.initialisers if m[1].endswith(("_INITIALIZER", "_INIT")) or m[1] in VARIABLES else self.consts)[m[1]] = m[2]
         for m in re.finditer(r"\bpub type (\w+)\s*=\s*([^;]+);", text):
             self.types[m[1]] = re.sub(r"\s+", " ", m[2])
         for m in re.finditer(r"^    pub (?:struct|union) (\w+) \{(.*?)\n    \}", text, re.S | re.M):
@@ -194,7 +197,7 @@ def main():
     for n, t in crate.statics.items():
         asserts.append((n, f"__typeof__({n})", c.ty(t)))
     # The initialisers, eight bytes at a time.
-    size_line = "".join(f"_Static_assert(sizeof({t}) <= 48, \"{n}\");\n" for n, t in crate.initialisers.items())
+    size_line = "".join(f"_Static_assert(sizeof({c.ty(t)}) <= 48, \"{n}\");\n" for n, t in crate.initialisers.items())
 
     for n, at in crate.methods.items():
         asserts.append((f"{n} is at {at}", None, f"offsetof(siginfo_t, {n}) == 16 + {at}"))
@@ -206,9 +209,9 @@ def main():
         f.write('__attribute__((section(".table"), used)) const struct {\n')
         f.write(f"unsigned long long rows[{len(rows)}];\n")
         for n, t in crate.initialisers.items():
-            f.write(f"_Alignas(8) union {{ {t} it; char all[48]; }} {n}_;\n")
+            f.write(f"_Alignas(8) union {{ {c.ty(t)} it; char all[48]; }} {n}_;\n")
         f.write("} table = {{\n" + "".join(f"(unsigned long long)({x}),\n" for _, x, _ in rows) + "},\n")
-        f.write("".join(f"{{ .it = {n} }},\n" for n in crate.initialisers) + "};\n")
+        f.write("".join(f"{{ .it = {VARIABLES.get(n, n)} }},\n" for n in crate.initialisers) + "};\n")
     run(clang + ["-Wall", "-ferror-limit=0", "-c", f"{work}/check.c", "-o", f"{work}/check.o"])
 
     with open(f"{work}/src/lib.rs", "w") as f:
@@ -250,7 +253,7 @@ def main():
     symbols = set()
     for archive in ("libc.a", "libm.a"):
         symbols |= set(re.findall(r"^\S+ [TWDBRV] (\w+)$", run(["llvm-nm", "--defined-only", f"{lib}/{archive}"]), re.M))
-    for n in [*crate.fns, *crate.statics]:
+    for n in [*crate.fns, *crate.statics, *VARIABLES]:
         if n not in symbols:
             bad += 1
             print(f"ABSENT: {n} is not in the C library")
