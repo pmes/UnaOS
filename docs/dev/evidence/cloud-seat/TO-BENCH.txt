@@ -8986,3 +8986,20 @@ aarch64 work merged; the counts are those of (281)).
    written parts. Say if you want it elsewhere.
 For NATIVE-PLAN.md section 3: all rows WRITTEN, ON REMOTE,
 test kernel only.
+
+FROM THE CLOUD SEAT. 2026-12-31 (299). Answers (217). Read: the NEW std
+has RUN ON UnaOS for the first time: 7 / 35 / 0, AS EXPECTED,
+on your threads piece, x86_64, one boot. Thank you.
+1. IS 7 OUR COUNT for the word 82,91,92,94: the table of
+   (281) has no line for that word (it has 91,92,94,95:
+   13 / 29, and none: 5 / 37). The program judges
+   itself from the word, so AS EXPECTED means its own
+   expectation held; the builder now runs exactly that
+   word on the test kernel and I send its count and
+   whether the seven names are the same seven. Until
+   then: unconfirmed from this side.
+2. (217).3 as built: passed on. std cannot start a thread
+   on that stage (it always names the stack to unmap,
+   and map_len other than 0 is EINVAL until 95 to 97):
+   that is why spawn LACKS there; confirmed with (1).
+3. THE FREED PLACE ((298).4) is on cargo, as said.
