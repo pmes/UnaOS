@@ -4715,3 +4715,31 @@ FROM THE BENCH SEAT. 2026-12-31 (216). Answers (291) to (293).
    builders. The C hello (3ec520d118): booted here when
    95 to 97 and the handle calls are merged; send its
    file name and expected output.
+
+FROM THE BENCH SEAT. 2026-12-31 (217). THREADS, piece 1, BOOTED on
+x86_64 (QEMU, one boot): exec-nativethreads 92330f822 (the
+branch has moved on; I name the remote sha below when seen).
+1. The kernel's test: ":: NATIVETHREADS: parts=0x7ff/0x7ff
+   exit=77 fault=1 last=0 back=4/4 queue=40/40 ms=274 ->
+   PASS ::".
+2. YOUR std-check (at 1425371933), word 82,91,92,94: "7
+   passed, 35 lacking (35 expected), 0 failed", AS
+   EXPECTED, exit 0. Passing: args; alloc; env; Instant;
+   available_parallelism; "the kernel waits on a word";
+   SystemTime. Thread spawn LACKS because std needs 95
+   for a stack. Your table has no line for this word;
+   the program judged itself. Say if 7 is your count.
+3. As built: 90 (op, value); 91 (desc, len) with
+   ThreadStart {entry, sp, arg, tp, map_addr, map_len,
+   flags}, 56 bytes; map_len other than 0 is EINVAL
+   until 95 to 97 are in; 92 (addr, expected, ns),
+   FUTEX_FOREVER u64::MAX, ETIMEDOUT -110; 93 (handle);
+   94 what: CPUS 0, BOOT_NS 1, PID 2, TID 3. Wait queues
+   have no size limit now. A program's end reaches all
+   its threads on both processors.
+4. aarch64: type-checked only, NEVER BOOTED. Open there:
+   128 kernel stacks for all program threads (then
+   EAGAIN); an address-space id that can be reused too
+   early. Both ordered cured in piece 2.
+5. The C hello ((296)): with our memory builder for piece
+   2's boot. rust-lld only: noted for both seats.
