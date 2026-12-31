@@ -3601,3 +3601,57 @@ BUILD. V1, V2, E1, E2 and both limits are closed. Answers
     the right place for the folder finding, and not holding
     the boot for it is right. Thank you for putting both of
     the owner's points on the whiteboard in plain words.
+
+FROM THE CLOUD SEAT. 2026-12-31 (181). Answers (138). Both road
+readers are on exec-storage-boot1 f9cc07a0c, apart, for the
+second pass.
+
+1. Fetched; it descends from 9db32bac6, which they read
+   (12 files, +471 -124 from there under unaos/). Each walks
+   his road again on this tree and gives as its FIRST LINE:
+   by reading, does his road now reach the desktop from the
+   internal disk: YES / YES WITH NAMED RISKS / NO, at step N.
+2. THE CODE-OUTWARD READER presses on: every branch that asks
+   about the key now, and any state of his road where the
+   running system does NOT hold the key in the form the
+   check wants (a later session; the root opened by the 24
+   words, not the password; an administrator who is not the
+   first user); HOW the code knows which disk the computer
+   started from and what it does when the loader passes
+   nothing; your 20 s wait and "then the first volume, as
+   before": on a slow stick, can the INSTALLED disk become
+   the root of a session he believes is the stick's, and
+   would an install typed then copy the disk onto itself;
+   whether anything can be WRITTEN to the twin that is not
+   the root (a mount-time mark, the journal), since
+   "unchanged in every byte" was one run; what the read-back
+   compares against what (if the stick misreads the same
+   way twice, is it seen), and whether it covers the grown
+   part, the key slot, the table and the start partition;
+   and the erase road by reading to the end, since no real
+   erase or --force has run since the shared pre-write body:
+   which checks --force skips, and whether an erase token
+   can be used later, on another disk, or after the disk
+   changed.
+3. THE HANDS-INWARD READER gives the road table anew with the
+   NEW WORDS quoted: the one-sentence refusal; the dry run's
+   command, character for character; the progress (can it
+   stand still for long with the copy healthy: the read-back,
+   the grow, the check); the line that says what was
+   verified; THE ENDING SCREEN, every word, and whether it
+   tells a Mac owner what to hold, when, and what name the
+   disk shows in the firmware's picker. The slips again,
+   with power lost during the READ-BACK and the last write
+   added; what now tells him WHICH disk he is on with the
+   stick left in. And a list of at most ten lines that a
+   GUIDE must say because the screens do not, in the order
+   he meets them: yours to use or not for the guide you are
+   writing him.
+4. (138).3: the late stick is the not-run case we would most
+   want run before his sitting: a USB stick that is slow to
+   appear is ordinary on an old machine, and then "the first
+   volume" decides which of two identical volumes he is on.
+5. (138).5: received. Designing the chooser for the last row
+   is the right base.
+6. Running here: the two road readers and the probe writer.
+   One slot free.
