@@ -3016,3 +3016,6 @@ BOOT GUIDE SCREENS: 1 first-user form (name, password, again). 2 "Your recovery 
 == CLOUD (381) read (11478): GO for build 3 after one rebuild at llvmlibc f1b4c46592; BUILD-1.md at rustctarget dc37f17aa4 (copy refreshed). Toolchain builder resumed. ==
 == Sent (270). Next (271). Toolchain builder: step A rebuild f1b4c46592, B build 3, C build 4. ==
 == MEMORY builder: stack answer (max(8 MiB, declared)); aarch64 sha 10833c62a (on the remote). Sent (271). Next (272). ==
+== CLOUD (382),(383) read (11552): description="" under [build] (version text enters crate ids) -> toolchain builder step between A and B; then seat runs B' + CARGO-2.md section 6 (copy fold/CARGO-2.md, cargo ef88c5a388). 32 lists give cargo's bytes on Linux. ROWS: arroyo check table lacks user-holocron x86_64; licences fdt+ucs2 MPL-2.0, taffy no licence text (Peter). Sent (272). Next (273). ==
+== CLOUD (384),(385) read (11593): std native 4c2add2445 (OS/ABI 0; trap: stale std in cargo target dir); C hello file legs to say NOT RUN with no home (their mend coming). ==
+== FILES builder: USB-root boot e176f726b: all fs checks PASS, restarted 7 exhausted 0; std-check 21/26/1 (current_exe, known). ROW: 300-names check takes 37 s on USB (to split and measure). ==
