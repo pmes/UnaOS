@@ -2913,3 +2913,7 @@ BOOT GUIDE SCREENS: 1 first-user form (name, password, again). 2 "Your recovery 
 == sent (220). Next (221). ==
 == FILES builder: SECOND BOOT 19c820054 x86: nativefile, fatover, filesfat all PASS (5 MB EIO: passes, cause not shown); merged 92330f822 at b561e95b5; shapes 119 SET_TIMES, 120 FILE_FLAGS(NOWAIT) -> cloud (221). Next (222). ==
 == PIPES builder: 717461f12: tests childio (11 legs) + waitpid PASS on x86 AND aarch64 raspi4b (two test lines, arroyo itself TRUNCATED); longer 83 written; 85/86 plan accepted (stop.rs; 86 SYS_STOP(pid)); abi-check 202/0/13. 119/120 settled = cloud's shapes. Sent (222). Next (223). ==
+== CLOUD (306) read (9299 lines): crossed notes on 119/120; FINAL = (306): 120 SYS_FILE_FLAGS, 119 FileTimes 32 bytes + any handle incl read-only/folders. Builder re-told. Sent (223) with a tie rule for crossed notes. Next (224). ==
+== CLOUD (307),(308) read (9332 lines): crossed a second time, then (308) TAKEN: (223) is the text (120 SYS_FILE_FLAGS; 119 FileTimes 32 bytes; any handle). Matches what files builder was last told. std wants 86 as ChildExt; cargo too. CLOSED. ==
+== CLOUD (309) read (9380 lines): llvm-libc first leg done eb752b08a8 (PORT-1.md; 877 entry points; 3 upstream LLVM faults fixed); hello.ELF FINAL sha 6254169b... (CHELLO file header updated; computed same); free place -> libc++/libc++abi. ==
+== CLOUD (310) read (9394 lines): std has 118-120, 104-byte 83, dup-onto at exec-rmbp-native 61cb3942fb (not run); boot tip stays 887a9e940d. ==
