@@ -491,3 +491,17 @@ Task 14 on core 2 held the heap's lock for 141 ms (allocator.rs:130), and xhci-p
 usb-pump, task 3 on core 5, held the serial lock for 368 ms (serial.rs:276). So who= names the task found spinning, not the cause. That boot was slow as a whole there:
 the port's enumeration took 602 ms, where rK, n12 and n13 print 111, 93 and 171. By place it resembles the memory builder's 663 ms (4,824 ms, holder=usb-pump:flight-recorder),
 which came without the scheduler cure. rM's 1,102 ms has no time printed; its capture shows only a serial hold of 60 ms at that place, so its cause is not known.
+
+Both patches: clean checkout of 0a65cf49f. LANE rc=1 three times; `:: SLEEPWAKE:` PASS three times (shut_ms=618, open_ms=19, 20, 20).
+n21  9.11 -> 9.99    2,544 ms  who=xhci-poll:8
+n22  9.99 -> 9.51      189 ms  who=usb-pump:3
+n23  9.51 -> 11.45     222 ms  who=usb-pump:3
+INPUTSTALL: key_queue_max_ms=2330 comp_max_ms=0 hid_gap_max_ms=2544; 150 / 0 / 189; 131 / 0 / 222. All FAIL (bound 50).
+LOCKKEYS in all three: typed=3 full_took=0 locked_took=0 signin_took=0 ctrl_c=1 next_took=0 drawn=0 -> NOT RUN. Its drawn leg measured nothing.
+n21's gap, from the capture: it began near 16.7 s, as `[console] ftdi not up after 15029 ms` and the BOOTLOG lines were printed by usb-pump (step=bootlog), and
+ended near 19.2 s, during the typing of the first password. Sixteen keys were decoded and stamped at their true times, 146 ms apart, and all handed over at the end
+(latency 2,329 ms for the first, 20 ms for the last). So core 5 was alive and the keyboard was read; hid-pump and usb-pump, both on core 5, did not run. That is one
+core's tasks kept from running, not a slow host.
+VERDICT ON PATCH 1: OPEN. The long gap (over 500 ms) came in 3 of 5 boots with both patches (rL 517, rM 1102, n21 2544), in 0 of 3 with patch 1 alone and 0 of 3 on
+the base. Three clean boots do not clear patch 1: at that rate three clean ones in a row are to be expected about once in fifteen. And no line of patch 2 is known to
+run on core 5 before the first sign-in, while patch 1 is in that core's loop. Next: a probe of core 5 inside the gap, and more boots of each side.
