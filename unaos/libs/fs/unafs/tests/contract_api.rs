@@ -178,6 +178,7 @@ const CLASSES: &[(&str, Class)] = &[
     ("snapshot_blocks", Read), // UNAFSPERMIT (SR10262, R3-D)
     ("permit_frees", Read), // UNAFSPERMIT (SR10262): the cloud seat's estimate
     ("replace_fresh_room", Read), // UNAFSPERMIT (SR10262, review A1): replace_fresh's charge
+    ("versions_hand_over", Mutate), // SR10927
     ("rename_over_room", Read), // UNLINKRING-SAVE (SR10262, review N1): rename_over's charge
     ("name_index_ready", Read),
     ("name_index_count", Read),
@@ -1021,6 +1022,7 @@ fn mutations(sc: &Scene, id: u64, ver: u64) -> Vec<(&'static str, MutOp)> {
             Replaced::NotLanded { cause: FileSystemError::MustRemount, unwound: false } => Ok(()),
             o => Err(format!("{o:?}")),
         })),
+        ("versions_hand_over", Box::new(move |fs: &mut UnaFS<Dev>| mr(fs.versions_hand_over(id, id + 1)))),
         ("rename_over", Box::new(move |fs: &mut UnaFS<Dev>| match fs.rename_over(root, "other.txt", root, DOC, true, &[]) {
             Replaced::NotLanded { cause: FileSystemError::MustRemount, unwound: false } => Ok(()),
             o => Err(format!("{o:?}")),
