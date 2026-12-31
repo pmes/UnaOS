@@ -561,3 +561,105 @@ fn a_waiting_queue_is_no_damage_and_a_repair_leaves_it_alone() {
         }
     }
 }
+
+/// QUEUECHECK (SR10912): the blocks on the disk that hold `pat`.
+fn holding(d: &mut MemDevice, pat: &[u8]) -> Vec<(u64, usize)> {
+    let mut b = vec![0u8; BLK];
+    (2..d.block_count()).filter_map(|n| {
+        d.read_block(n, &mut b).unwrap();
+        b.windows(pat.len()).position(|w| w == pat).map(|at| (n, at))
+    }).collect()
+}
+/// Eight files; a snapshot; four of them written anew after it.
+fn eight(mb: u64) -> (Fs, u64, Vec<u64>, u64) {
+    let (mut fs, r) = vol(mb);
+    let ids: Vec<u64> = (0..8u8).map(|k| {
+        let f = fs.create_file(r, format!("f{k}")).unwrap();
+        fs.write_data(f, 0, &[k; 20000]).unwrap();
+        f
+    }).collect();
+    let g = fs.snapshot_create("s".into(), "k".into(), 1).unwrap();
+    for (k, f) in ids.iter().enumerate().skip(4) {
+        fs.write_data(*f, 0, &[k as u8 + 100; 20000]).unwrap();
+    }
+    (fs, r, ids, g)
+}
+/// New files over whatever is free; then: are the eight still themselves?
+fn whole_after_new_files(fs: &mut Fs, r: u64, ids: &[u64]) -> bool {
+    for k in 0..12u8 {
+        let Ok(f) = fs.create_file(r, format!("n{k}")) else { break };
+        if fs.write_data(f, 0, &[200; 200_000]).is_err() { break }
+    }
+    ids.iter().enumerate().all(|(k, f)| fs.read_data(*f, 0, 20000).is_ok_and(|d| d == [if k < 4 { k } else { k + 100 } as u8; 20000]))
+}
+
+/// REPORT-3, 6 (A5): one flipped bit in a waiting queue names a live block; the mount's drain gave it back.
+#[test]
+fn a_flipped_queue_frees_no_live_block_at_the_mount() {
+    let (mut fs, r, ids, g) = eight(4);
+    fs.snapshot_drop_enqueue(g).unwrap(); // the power goes here
+    let queued = fs.reclaim_queue().unwrap()[0].blocks.clone();
+    let pat: Vec<u8> = queued[..4].iter().flat_map(|b| b.to_le_bytes()).collect();
+    let mut d = fs.into_device();
+    let at = holding(&mut d, &pat);
+    assert_eq!(at.len(), 1);
+    let (n, from) = at[0];
+    let (mut lost, mut held, mut mended) = (vec![], 0, 0);
+    for bit in (0..queued.len()).flat_map(|k| (0..10).map(move |b| k * 64 + b)) {
+        let bad = with(&d, n, |b| b[from + bit / 8] ^= 1 << (bit % 8));
+        let mut fs = UnaFS::mount(bad.clone()).expect("a queue never refuses the mount");
+        let waits = !fs.reclaim_queue().unwrap().is_empty();
+        held += waits as u32;
+        if !whole_after_new_files(&mut fs, r, &ids) {
+            lost.push(bit);
+        }
+        if waits && bit % 64 < 4 {
+            // The way out: the check names what the queue points at, a person takes it as it reads, the next mount drains.
+            let mut fs = UnaFS::mount(bad).unwrap();
+            let rep = fs.fsck(false).unwrap();
+            assert!(rep.waiting_blocks != 0);
+            let ways = Ways { accept: rep.damaged_inodes.clone(), ..Ways::default() };
+            if rep.damaged_snapshots.is_empty() && fs.repair_with(&ways).is_ok_and(|r| r.repaired) {
+                let mut fs = UnaFS::mount(fs.into_device()).unwrap();
+                assert!(fs.reclaim_queue().unwrap().is_empty(), "bit {bit}: drained after the repair");
+                let rep = fs.fsck(false).unwrap();
+                assert!(rep.is_clean(), "bit {bit}: {:?}", rep.why());
+                assert!(whole_after_new_files(&mut fs, r, &ids), "bit {bit}: after the repair");
+                mended += 1;
+            }
+        }
+    }
+    println!("{} flips: {held} held back, {mended} mended, {} lost a live block", queued.len() * 10, lost.len());
+    assert!(lost.is_empty(), "{} flips lost a live block, the first {:?}", lost.len(), lost.first());
+    assert!(held > 0 && mended > 0);
+}
+
+/// The same for the pointer in a snapshot's inode, before the snapshot is dropped.
+#[test]
+fn a_flipped_snapshot_inode_frees_no_live_block_at_the_drop() {
+    let (mut fs, r, ids, g) = eight(4);
+    // The snapshot's own inode of file 5: in what the drop would free, and in no live record.
+    let old = {
+        let mut c = UnaFS::mount(fs.device().clone()).unwrap();
+        c.snapshot_drop_enqueue(g).unwrap();
+        c.reclaim_queue().unwrap()[0].blocks.clone()
+    };
+    let mut d = fs.device().clone();
+    let live = contents(&mut fs, ids[5]);
+    let first = { let mut b = vec![0u8; BLK]; *old.iter().find(|n| { d.read_block(**n, &mut b).unwrap(); **n != live && b[..200] == [5u8; 200] }).unwrap() };
+    let at: Vec<_> = holding(&mut d, &first.to_le_bytes()).into_iter().filter(|h| old.contains(&h.0)).collect();
+    assert_eq!(at.len(), 1, "{at:?}");
+    let (mut lost, mut held) = (vec![], 0);
+    for bit in 0..10 {
+        let mut fs = UnaFS::mount(with(&d, at[0].0, |b| b[at[0].1 + bit / 8] ^= 1 << (bit % 8))).unwrap();
+        if fs.snapshot_drop(g).is_err() {
+            continue;
+        }
+        held += !fs.reclaim_queue().unwrap().is_empty() as u32;
+        if !whole_after_new_files(&mut fs, r, &ids) {
+            lost.push(bit);
+        }
+    }
+    println!("drop: {held} of 10 held back, {} lost a live block", lost.len());
+    assert!(lost.is_empty(), "bits {lost:?} lost a live block");
+}

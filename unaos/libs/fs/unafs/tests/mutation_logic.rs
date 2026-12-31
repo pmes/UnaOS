@@ -683,22 +683,18 @@ fn rmdir_refuses_files_missing_names_and_the_volume_root() {
     ));
 
     // THE ROOT IS NEVER REMOVABLE. It is unnameable in any parent listing, so
-    // the only way to aim at it is to plant its id under a name — which is what
-    // a corrupt listing would look like — and the guard must hold there too.
-    let mut entries = fs.ls(root_id).unwrap();
-    entries.push(unafs::fs::DirEntry {
-        name: "loop".to_string(),
-        inode_id: root_id,
-        kind: FileKind::Directory,
-    });
-    entries.sort_by(|a, b| a.name.cmp(&b.name));
-    let data = unafs::codec::serialize(&entries).unwrap();
-    // The planted listing is strictly longer than the one it replaces, so a
-    // write at offset 0 overwrites every old byte and grows the directory.
-    fs.write_data(root_id, 0, &data).unwrap();
+    // the only way to aim at it is an entry with its number on the disk (the
+    // crate itself writes no bytes into a folder), and the guard must hold there.
+    fs.mkdir(root_id, "loop".to_string()).unwrap();
+    let at = fs.read_inode(root_id).unwrap().chunks[0].physical_block;
+    let mut block = vec![0u8; BLOCK_SIZE as usize];
+    fs.test_device_mut().read_block(at, &mut block).unwrap();
+    let id = block.windows(4).position(|w| w == b"loop").unwrap() + 4;
+    block[id..id + 8].copy_from_slice(&root_id.to_le_bytes());
+    fs.test_device_mut().write_block(at, &block).unwrap();
     assert!(matches!(
         fs.rmdir(root_id, "loop"),
-        Err(FileSystemError::IsADirectory)
+        Err(FileSystemError::CorruptVolume(_))
     ));
 
     // No refusal disturbed anything: home, plain.txt and the planted name.
