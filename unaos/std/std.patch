@@ -28,6 +28,14 @@ Against: rustc 1.101.0-nightly (76456a688 2026-10-25)
 +        || cfg.target_triple.contains("unaos")
      {
          println!("cargo:rustc-cfg=feature=\"mem\"");
+--- a/panic_unwind/src/lib.rs
++++ b/panic_unwind/src/lib.rs
+@@ -37,4 +37,5 @@
+         target_os = "psp",
+         target_os = "xous",
++        target_os = "unaos",
+         target_os = "solid_asp3",
+         all(target_family = "unix", not(any(target_os = "espidf", target_os = "nuttx"))),
 --- a/std/Cargo.toml
 +++ b/std/Cargo.toml
 @@ -63,5 +63,5 @@
@@ -191,6 +199,14 @@ Against: rustc 1.101.0-nightly (76456a688 2026-10-25)
 +    }
      target_family = "unix" => {
          mod unix;
+--- a/std/src/sys/personality/mod.rs
++++ b/std/src/sys/personality/mod.rs
+@@ -30,4 +30,5 @@
+         target_os = "psp",
+         target_os = "xous",
++        target_os = "unaos",
+         target_os = "solid_asp3",
+         all(target_family = "unix", not(target_os = "espidf"), not(target_os = "nuttx")),
 --- a/std/src/sys/pipe/mod.rs
 +++ b/std/src/sys/pipe/mod.rs
 @@ -10,4 +10,8 @@
@@ -339,3 +355,32 @@ Against: rustc 1.101.0-nightly (76456a688 2026-10-25)
 +    }
      target_os = "vexos" => {
          mod vexos;
+--- a/unwind/Cargo.toml
++++ b/unwind/Cargo.toml
+@@ -20,4 +20,7 @@
+ unwinding = { version = "0.2.7", features = ['rustc-dep-of-std', 'unwinder', 'fde-custom'], default-features = false }
+ 
++[target.'cfg(target_os = "unaos")'.dependencies]
++unwinding = { version = "0.2.7", features = ['rustc-dep-of-std', 'unwinder', 'fde-custom', 'dwarf-expr'], default-features = false }
++
+ [features]
+ 
+--- a/unwind/src/lib.rs
++++ b/unwind/src/lib.rs
+@@ -31,4 +31,5 @@
+         all(target_os = "wasi", panic = "unwind"),
+         target_os = "xous",
++        target_os = "unaos",
+     ) => {
+         mod libunwind;
+--- a/unwind/src/libunwind.rs
++++ b/unwind/src/libunwind.rs
+@@ -3,6 +3,6 @@
+ use core::ffi::{c_int, c_void};
+ 
+-// Use the unwinding crate as unwinder on Xous
+-#[cfg(target_os = "xous")]
++// Use the unwinding crate as unwinder on Xous and UnaOS
++#[cfg(any(target_os = "xous", target_os = "unaos"))]
+ pub use unwinding::custom_eh_frame_finder::{
+     EhFrameFinder, FrameInfo, FrameInfoKind, set_custom_eh_frame_finder,

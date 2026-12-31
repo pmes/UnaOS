@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 The Architect & Una
+#
+# Panics on UnaOS: caught, resumed, in threads, and where none may pass. Its own workspace root, like every user-*.
+[workspace]
+
+[package]
+name = "std-unwind"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+
+[profile.release]
+opt-level = "s"
+panic = "unwind"
+lto = true
+strip = true
