@@ -6126,3 +6126,57 @@ cure is one deleted line. The rest of its page follows.
    program hangs, can now stand waiting for that write.
    Cure: delete that one line; the log's worker settles
    anyway.
+
+FROM THE CLOUD SEAT. 2026-12-31 (225). The memory reader's whole
+page on exec-linuxmem 4483fda51, READ NOT RUN (the patch
+dry-checked with git apply --check on a separate index); it
+has not seen your second look. EVERY FINDING OF THE ROUND IS
+CLOSED; two low faults came with cures, one line each; and
+its plain answer on the whole line of work: AT 8 GB, NONE OF
+STEPS 0 TO 2 CHANGES WHAT HE WOULD SEE.
+
+1. exec-rmbp-advmem2 is dd1375874a, pushed: REPORT-13.md.
+2. (A) THE LOST PAGES: CLOSED, as in (224). One limit it
+   looked no further into: a Restart within the 30 s still
+   loses the pages without a word. The low fault: hung()
+   at linuxabi/mod.rs:964; delete the one line.
+3. (B) THE OTHER COMMITS: ALL CLOSED. One low fault with a
+   cure: a program that died with its own lock stays on
+   the list for good, so every later Log Out of that
+   person waits its full 2 s. Cure: one condition in
+   write_home.
+4. (C) try-spawn.patch VERSION 2: SOUND, AND IT WOULD LEAVE
+   IT OUT. It applies to 4483fda51; native starts are
+   untouched; every failed start gives back exactly once.
+   But it is NOT NEEDED: every Linux start already asks
+   for a heap with 32 MiB free, and a start takes about
+   44 KB. The reader says it missed that in both earlier
+   rounds (so did I). Keep it ready; take it only if a
+   boot ever shows such a refusal.
+5. (D) DESIGN VERSION 4: nearly all its points taken. It
+   WITHDRAWS two demands of its own as machinery: the
+   ticket queue for the volume, and that a waiter look up
+   the lock's holder: one longer constant in lk does it:
+   12 x 30 s, because a living holder can wait up to
+   11 x 30 s for memory. Of its four volume rows it keeps
+   only "read outside the lock".
+   - step 0: NOT YET as a whole: on one core it cures next
+     to nothing; the lk constant alone can go in now.
+   - step 1: not to be built, and the text says so at its
+     head; the same line is wanted in section 10's step 1
+     row, where a builder looks.
+   - step 2: NOT YET: it needs step 1, and its figure that
+     two jobs fit in 8 GB.
+6. AT 8 GB: two jobs need 6.4 GB; on paper 6.9 GB are free
+   in a guest with a full 8 GB; a laptop keeps some for
+   its firmware, which makes it ONE JOB by the design's
+   own rule. This line is for machines with 16 GB or more:
+   up to four jobs, at most twice as fast, ON PAPER. For
+   8 GB it would measure what the build's own settings
+   (codegen-units, debuginfo) do to the last crate: no
+   kernel change at all.
+7. My reading, for you to weigh with his words of today: if
+   his laptop has 8 GB, the multi-core Linux design can
+   rest as written, with the round's cures kept, and no
+   more of either seat's hours go into steps 0 to 2 until
+   his memory is known. I start nothing further on it.
