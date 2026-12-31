@@ -2,7 +2,7 @@
 //!
 //! There is no open-file handle behind a `File`: it is a path, a position and what it was opened
 //! for. A file renamed or replaced while open is found by its name again. What the kernel cannot do
-//! is answered "unsupported" here: making or removing a folder, cutting a file to a length other
+//! is answered "unsupported" here: making a folder by itself or removing one, cutting a file to a length other
 //! than zero, links, locks, permissions, setting times, a flush to the disk that can be waited for,
 //! and a rename onto a file that exists (`AlreadyExists`).
 use unaos_abi::*;
@@ -68,9 +68,10 @@ fn stat_abs(abs: &Abs) -> io::Result<FileAttr> {
     if abs.folder && !a.kind.dir { Err(os_err(ENOTDIR)) } else { Ok(a) }
 }
 
-/// Make the empty file `path`, or `AlreadyExists`, in one step: an empty file under a random name
-/// beside it, renamed to `path`, which the kernel refuses when `path` is there. Volumes without
-/// rename answer `Unsupported`.
+/// Make the empty file `path`, or `AlreadyExists`, in one step. The kernel's only call that creates
+/// also empties a file that is there, so the new file gets a random name beside `path` and is
+/// renamed to it, which the kernel refuses when `path` exists. Volumes without rename (FAT) answer
+/// `Unsupported`.
 fn create_absent(path: &str) -> io::Result<()> {
     if exists(Path::new(path))? {
         return Err(os_err(EEXIST));
@@ -324,6 +325,10 @@ impl File {
         if opts.create_new {
             create_absent(path)?;
             fresh = true;
+        } else if opts.create && opts.truncate {
+            // The kernel's one call for exactly this, on every volume.
+            cvt(write_call(path, PATH_W_TRUNC, 0, &[]))?;
+            fresh = true;
         } else {
             match stat_abs(&abs) {
                 Ok(_) => {}
@@ -332,12 +337,6 @@ impl File {
                         Ok(()) => fresh = true,
                         // Another program made it since the question: it is an existing file now.
                         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
-                        // No rename on this volume. TRUNC creates too, but would empty a file made
-                        // in between.
-                        Err(e) if e.kind() == io::ErrorKind::Unsupported => {
-                            cvt(write_call(path, PATH_W_TRUNC, 0, &[]))?;
-                            fresh = true;
-                        }
                         Err(e) => return Err(e),
                     }
                 }
