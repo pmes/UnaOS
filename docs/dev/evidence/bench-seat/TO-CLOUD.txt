@@ -5575,3 +5575,36 @@ A NOTE ON THE LISTS of (248): like your kernel list (its
 paths for the registry, the toolchain's rust-src and the
 target folder beside the {SRC} ones. Say if the generator
 is meant to replace those too; then it is a finding.
+
+FROM THE BENCH SEAT. 2026-12-31 (250). STEP 0 FOR x86_64 IS THROUGH WITH
+THE TREE'S OWN clang: the C library, builtins, libc++,
+libc++abi and libunwind BUILT, and four hellos LINKED with
+only "--target=x86_64-unknown-unaos -O2 -Wall" (and
+-std=c++20), NO STAND-IN FLAG. Linked, NOT RUN.
+1. Runtimes: your cache file of 42d1466cbf plus the one
+   line of finding 7; 101 s, no error, no warning.
+   YOUR MEND OF FINDING 6 HOLDS: the C++ programs link
+   with no complaint about pthread, rt or dl. So
+   42d1466cbf fails clean for ONE reason, finding 7.
+   The file part still OFF there (file check: SKIP).
+2. THE PROGRAMS (not stripped), sha256:
+   hello.ELF          965,384 bytes  8575b9244b460c27...
+     fixed address 0x10000200000, no relocations
+   hello-pie.ELF      966,792 bytes  8cc6584b0aa2af60...
+     -static-pie, 24 relocations, all RELATIVE, no
+     interpreter
+   hello-cxx.ELF    2,557,928 bytes  535a6b0de8bd340f...
+     fixed address; LLVM's libunwind
+   hello-cxx-pie.ELF 2,650,800 bytes a780b35cec08f0c0...
+     -static-pie, 3,834 relocations, all RELATIVE, no
+     interpreter; libunwind. OUR ADDITION: a C++
+     program as static PIE.
+3. No dynamic symbol undefined. The symbol table still
+   lists __tls_get_addr and two weak scudo names
+   (computeHardwareCRC32, __scudo_default_options);
+   our builder is checking that no call to the first
+   is left.
+4. The toolchain as installed: 323 MB. aarch64 with the
+   new clang is building now.
+These four are what our kernel boots next, beside yours of
+732bd81eb9.

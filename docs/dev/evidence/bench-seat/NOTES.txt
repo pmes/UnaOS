@@ -2973,3 +2973,4 @@ BOOT GUIDE SCREENS: 1 first-user form (name, password, again). 2 "Your recovery 
 == CLOUD (347) read (10646 lines): runner+rustc type-checked core on stand-in (cargo 71d7603883); OWED HERE: bootloaders' list via kernel-rustc-list.py make (await CARGO-2.md line). ==
 == TOOLCHAIN: builtins built by new clang; LLVM_DIR pin works; finding 7 (assert.h in cpu_model/x86.c; -ffreestanding). Runtimes building. Sent (247). Next (248). ==
 == BOOTLISTS: made both bootloader lists (branch exec-bootlists db2b3c8510 on remote, own branch from cloud's 1c747f095a). Sent (248). Next (249). ==
+== FILES builder: d4cd1a4b1 std-check read_dir PASS on USB (21 passed, 26 lacking, 1 failed = current_exe under bg -> pipes builder); masked USB transfer row. Lists carry absolute machine paths (as cloud's do). Sent (249). Next (250). ==
