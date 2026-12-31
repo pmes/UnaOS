@@ -87,7 +87,7 @@ The road, from the bench planner's reading of the source
 | e | one small LLVM tool native (llvm-nm) | medium | PLANNED |
 | f | lld native | medium | PLANNED |
 | g | rustc without procedural macros; compiles our programs that use none | large | PLANNED |
-| g2 | procedural macros: needs shared libraries loaded at run time; llvm-libc has no dynamic linker, we would write the first; THEN the kernel compiled and booted from it | large | PLANNED, the biggest risk |
+| g2 | procedural macros: a small loader is enough, and it is the Rust project's own design (a proc macro always carries its own std, exports one symbol, needs nothing back from rustc: DESIGN.md, exec-rmbp-dynload 73cc48a543). No full dynamic linker. One shared core for this loader and the kernel's (`libs/sys/dynobj_core`); THEN the kernel compiled and booted | medium | design ON REMOTE; core, glue and the loading crate's UnaOS part WRITING (cloud) |
 | h | cargo | large | PLANNED |
 
 Gap, bench planner's count: 9 functions LLVM always calls are missing or off
@@ -137,3 +137,5 @@ compiler compiles, before the loader exists.
 - Futex table must never answer "full" to a waiter (threads builder to say how).
 - aarch64 kernel-stack pool (76 program slots) limits thread count (threads builder).
 - AGREED: thread pointer and static TLS laid out as the standard x86_64 ELF TLS ABI (variant II); the std builder writes the layout in five lines for the llvm-libc port. aarch64 layout (variant I) not yet stated.
+- The kernel loader's relocation pass (exec-nativeload) and the cloud's `dynobj_core` must become ONE core; which of the two is not decided.
+- The word at fs:8 (used by a loaded object's thread variables) must be left alone by both std's and llvm-libc's start code.
