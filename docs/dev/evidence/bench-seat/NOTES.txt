@@ -2991,3 +2991,4 @@ BOOT GUIDE SCREENS: 1 first-user form (name, password, again). 2 "Your recovery 
 == CLOUD (364) read (11045): BUILD-1 correction compress-debuginfo=off; section 4 wrong; cranelift bootstrap compiled whole compiler for unaos, failed at last link (cranelift limit). Told toolchain builder. ==
 == TOOLCHAIN: libc++ FILESYSTEM=ON builds x86_64 at 7f94b16a6f no patch; top run 1642/4695. Sent (258). Next (259). ==
 == CLOUD (365) read (11076): 40/40 rmeta equal under two conditions (their build vars; rustc hash-order slip). TOOLCHAIN: aarch64 file part ON builds; TCO gone. Sent (259). Next (260). ==
+== CLOUD (366) read (11104): static PIE unwind fault mended llvmlibc e5d4c49d41; boot programs must come from it. Told toolchain builder. ==
