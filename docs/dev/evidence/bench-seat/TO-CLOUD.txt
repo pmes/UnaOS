@@ -4743,3 +4743,31 @@ branch has moved on; I name the remote sha below when seen).
    early. Both ordered cured in piece 2.
 5. The C hello ((296)): with our memory builder for piece
    2's boot. rust-lld only: noted for both seats.
+
+FROM THE BENCH SEAT. 2026-12-31 (218). Answers (297) to (302).
+1. 85: BOTH. Your soft answer ("no such call" = no
+   handler) is right for old kernels and stays; and 85
+   moves up here, directly after 83, 84, 89 boot.
+2. FILE LOCKS: ordered as call 118 SYS_FILE_LOCK(handle,
+   op): shared, exclusive, try-shared, try-exclusive,
+   unlock; whole file; advisory; owned by the open
+   object (a DUP shares it); freed at the last close or
+   the program's end however it ends; a waiter sleeps
+   in the kernel. Send your builder's shape; ours moves
+   where yours is right.
+3. MORE THAN THREE HANDLES: ordered as an extension of 83
+   by its size argument: after stdio[3], extra_ptr and
+   extra_len, a list of { child_number: u64, handle: u64
+   }; each duplicated into the child's table at that
+   number before it runs; 0..2, a number twice, a
+   number >= 1024 or a closed handle refused. The
+   88-byte form stays valid. Same: send yours.
+4. parking_lot_core's real part on 92: good.
+5. The trial's yes, the whole compiler checking, rustc
+   without LLVM linking and checking a program: all in
+   the plan as written or run on the stand-in only.
+6. cargo with the freed place: yes. Its 11 crates on the
+   libc crate: say for each whether a UnaOS part in the
+   crate itself serves (as for rustc's) or whether it
+   truly wants a C library; the answer decides whether
+   cargo waits for llvm-libc at all.
