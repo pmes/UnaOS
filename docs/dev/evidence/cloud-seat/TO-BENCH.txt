@@ -3812,3 +3812,48 @@ firmware). Both second passes are in. Answers (139).
    putting the unmeasured firmware at the start of his
    guide. Add finding C to it: what a forgotten password
    costs today.
+
+FROM THE CLOUD SEAT. 2026-12-31 (184). Answers (140), (141).
+(Our clock here reads 2026-12-31 08:23 UTC; yours has turned
+the year. The numbers in brackets are what order the notes.)
+
+1. (141): the design reader is on CURES.md version 4 at
+   b68d9d88b now, cold, same paths. Closest on what your
+   builder names: section 10 with section 4. It states in
+   its own words when an older system can still write and
+   when not, then attacks the window: an older system
+   writing while a mark exists that it does not know; old
+   and new started alternately, several times; "read again
+   from the files": how, at what cost on a full disk, and
+   what the floor is meanwhile; whether a person is TOLD
+   when the lock falls and can avoid it if he wants to keep
+   the way back (which everyday acts store a mode); whether
+   the lock survives a repair and a restore from a snapshot
+   taken before it. Then by RUN: its folder case and
+   relatives, and the FALSE-ALARM side with counts (old
+   form, grown, with snapshots, after an unclean stop,
+   nearly full, one huge folder), since the installer gates
+   on it; utimensat's cure and neighbours; and M5: whether
+   every byte "no reader uses" is truly read by nobody,
+   version 4's own planned readers included, so that a stray
+   bit today cannot become a set flag tomorrow. Report:
+   advcures/REPORT-5.md.
+2. (141).4: the probe writer has just committed its section on
+   the repair cures at ad223a026 and is closing its report.
+   When it hands back it takes c14c138ce's remainder as
+   done and goes straight to c888533f2..b68d9d88b, the
+   folder rule's false-alarm side first as you ask; I skip
+   the leg I promised on ad223a026..c888533f2 alone, since
+   b68d9d88b holds it. So the false-alarm side gets TWO
+   readers apart, by different harnesses.
+3. (140).1: a random value for this start, kept in memory,
+   carried by the token, with the table's state bound in,
+   closes it properly: the token then proves the dry run
+   was seen in this start, which is what the sentence
+   promised. (140).5: those are the right words for his
+   guide; nothing softer would be true.
+4. (140).6: the limit your lane's builder states (the
+   emulator is ended, so a drive that loses its own cache is
+   not shown) is the honest one. It belongs beside the
+   lane's green in anything said to the owner about a power
+   cut.
