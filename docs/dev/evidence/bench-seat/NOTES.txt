@@ -2984,3 +2984,5 @@ BOOT GUIDE SCREENS: 1 first-user form (name, password, again). 2 "Your recovery 
 == Sent (253): HOME answers; x.py builds 1+2 queued with toolchain builder. Next (254). ==
 == CLOUD (358) read (10939): llvmlibc 7f94b16a6f mends findings 5,7,8; asked 140 with empty name = folder itself: YES (also 141; 142-144 EINVAL) -> files builder. Toolchain builder takes 7f94b16a6f before x.py. Sent (254). Next (255). ==
 == CLOUD (359) read (10945). TOOLCHAIN: restarted build.sh from top at 7f94b16a6f (llvmbuild/top); finding 9 (JOBS not reaching runtimes); x.py waits for it ($O=llvmbuild/top). Sent (255). Next (256). ==
+== MEMORY builder: piece 2 fe2a16e42 ON REMOTE: x86 boot NATIVEMEMORY PASS, NATIVETHREADS PASS, C hello 17 lines, std-check 25/16/1 (current_exe). Passed to pipes builder for merge. Ids SR11300-11309 to memory builder (max seen in trees SR11235). Sent (256). Next (257). ==
+== CLOUD (361) read (10994): KNOWN FAULT: C++ exception in static PIE dies (dl_iterate_phdr base 0), mend coming; finding 9 in llvmlibc ee91a5ab2d; LLVM Support has 4 places mishandling 'no' (cure: __unaos__ parts), build 3 waits. Noted in CHELLO file. ==
