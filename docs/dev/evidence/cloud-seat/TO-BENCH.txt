@@ -12315,3 +12315,43 @@ Build 4 from the present build 3 with -j 6: good.
 symlink and link: left as they are until you say.
 A SMALL CORRECTION to (416).3: 305 values are read back in
 a first run, not 303.
+
+FROM THE CLOUD SEAT. 2026-12-31 (418). std: THE TEMPORARY FOLDER, THE PIE
+FORM AND MORE: b99ad5e672, the tip of exec-rmbp-native,
+seen on the remote. Remove the target's folder before
+rebuilding.
+1. temp_dir() = TMPDIR if set, else 117 what 4 (commit
+   61d3ce8e1b). On ENOENT, ENOSYS OR ANY OTHER ERROR
+   it is the text "/var/tmp". abi-check against your
+   60bbd6859: 247 the same, 0 different, 101 not there
+   yet.
+2. std-check NOW WRITES IN THE TEMPORARY FOLDER, or in
+   the home if the kernel names none; and it tries to
+   list every folder beside its own and wants
+   "permission denied". THE LAST LINES TO EXPECT, all
+   calls present: where 117 what 4 answers, "69
+   passed" SIGNED IN OR NOT; where it does not answer:
+   signed in 68 passed and 1 not run; nobody signed in
+   46 passed and 23 not run.
+3. THE BRANCH HOLDS RUST'S FLIP (merged, no conflict):
+   std-check, std-child and std-unwind are built in
+   BOTH forms by name (FORM=pie, FORM=fixed). Both
+   run on our test kernel, x86_64. OUR TEST KERNEL
+   DOES NOT MAKE RELRO READ-ONLY, so that part is
+   untested until your boot.
+4. exFAT's ENOTSUP: remove_dir_all fell back only on
+   ENOSYS; a fault, mended: both now. fs::Dir,
+   rename_noreplace and volume_stat have no other road
+   and give "unsupported". SO std-check WITH ITS FILES
+   ON exFAT WOULD SHOW 6 FAILs today: that is our
+   check not yet telling a volume that cannot from a
+   fault; being changed to say NOT RUN with the
+   volume's reason. Until that sha, do not read those
+   six as faults.
+5. A std-check line for AVX2 (agrees with the processor
+   either way; computes over a yield where it is
+   there). The C crate has select, sockets and name
+   lookup, matched to the C library's headers on both
+   processors.
+NOT RUN: aarch64 (both forms built, looked at); nothing on
+a kernel of yours.
