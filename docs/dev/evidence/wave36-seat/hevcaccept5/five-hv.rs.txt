@@ -103,14 +103,23 @@ pub fn thrown(r: &mut dyn FnMut(usize) -> usize) -> Vec<Au> {
         let v = f.len() + 1;
         let s = r(4) == 0;
         let keep = |poc: i32, held: &Vec<i32>| -> Vec<(i32, bool)> { held.iter().rev().take(3).map(|h| (h - poc, false)).collect() };
-        let a = match if g == 0 { 0 } else { r(6) } {
+        let sort = if g == 0 { 0 } else { r(6) };
+        let lead = sort == 4 && r(3) > 0;
+        let before = held.clone();
+        let a = match sort {
             0..=2 => { poc = 0; held.clear(); intra([19, 20][r(2)], 0, v, vec![]) }
             3 => { poc += 1; let k = keep(poc, &held); held.clear(); intra(16 + r(3) as u8, poc as u32, v, k) }
-            4 => { poc += 1; let k = keep(poc, &held); intra(21, poc as u32, v, k) }
+            4 => { poc += 1 + lead as i32; let k = keep(poc, &held); intra(21, poc as u32, v, k) }
             _ => { poc += 1; let k = keep(poc, &held); intra(1, poc as u32, v, k) }
         };
         held.push(poc);
-        f.push(if s && g > 0 { with(sets(0, false), a) } else { a });
+        f.push(if s && g > 0 { with(sets(1, false), a) } else { a });
+        if lead {
+            let v = f.len() + 1;
+            let mut set: Vec<(i32, bool)> = before.iter().rev().take(3).map(|h| (h - (poc - 1), false)).collect();
+            let u = r(set.len()); set[u].1 = true;
+            f.push(units(&picture(&SliceCfg { nal_type: 8, pos: vec![(1, false)], ..p_slice((poc - 1) as u32, set) }, |e| amvp_then_merge(e, mv2(v)))));
+        }
         for _ in 0..r(4) {
             poc += 1;
             let v = f.len() + 1;
@@ -123,7 +132,7 @@ pub fn thrown(r: &mut dyn FnMut(usize) -> usize) -> Vec<Au> {
             if refd { held.push(poc); }
         }
     }
-    let first = f[0].clone(); f[0] = with(sets(0, false), first);
+    let first = f[0].clone(); f[0] = with(sets(1, false), first);
     f
 }
 fn mv2(k: usize) -> [i32; 2] { [(k as i32 % 7) * 4 - 12, (k as i32 % 5) * 4 - 8] }

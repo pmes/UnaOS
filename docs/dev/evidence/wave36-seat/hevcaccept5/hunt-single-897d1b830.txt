@@ -1,0 +1,584 @@
+# the same films, one tear each, with the decoders of 897d1b830 (target tgt-five8)
+     2  H.264 1 WRONG, 0 COUNTED | marks Entry | R EMPTY before C
+     2  H.264 1 WRONG, 0 COUNTED | marks Entry | R EMPTY before I
+     1  H.264 1 WRONG, 0 COUNTED | marks Entry | R all zeros before C
+     1  H.264 1 WRONG, 0 COUNTED | marks Entry | R all zeros before I
+     3  H.264 1 WRONG, 0 COUNTED | marks Entry | R not in the file before C
+     3  H.264 1 WRONG, 0 COUNTED | marks Entry | R not in the file before I
+   166  H.264 1 WRONG, 0 COUNTED | marks Entry | R not in the file before p
+     3  H.264 1 WRONG, 0 COUNTED | marks Entry | R sets only before C
+     3  H.264 1 WRONG, 0 COUNTED | marks Entry | R sets only before I
+     6  H.264 1 WRONG, 0 COUNTED | marks Every | R EMPTY before C
+     6  H.264 1 WRONG, 0 COUNTED | marks Every | R EMPTY before I
+   332  H.264 1 WRONG, 0 COUNTED | marks Every | R EMPTY before p
+     1  H.264 1 WRONG, 0 COUNTED | marks Every | R all zeros before C
+     1  H.264 1 WRONG, 0 COUNTED | marks Every | R all zeros before I
+     3  H.264 1 WRONG, 0 COUNTED | marks Every | R not in the file before C
+     3  H.264 1 WRONG, 0 COUNTED | marks Every | R not in the file before I
+   166  H.264 1 WRONG, 0 COUNTED | marks Every | R not in the file before p
+     3  H.264 1 WRONG, 0 COUNTED | marks Every | R sets only before C
+     3  H.264 1 WRONG, 0 COUNTED | marks Every | R sets only before I
+   166  H.264 1 WRONG, 0 COUNTED | marks Every | R sets only before p
+     2  H.264 1 WRONG, 0 COUNTED | marks Idr | R EMPTY before C
+     2  H.264 1 WRONG, 0 COUNTED | marks Idr | R EMPTY before I
+     1  H.264 1 WRONG, 0 COUNTED | marks Idr | R all zeros before C
+     1  H.264 1 WRONG, 0 COUNTED | marks Idr | R all zeros before I
+     3  H.264 1 WRONG, 0 COUNTED | marks Idr | R not in the file before C
+     3  H.264 1 WRONG, 0 COUNTED | marks Idr | R not in the file before I
+   166  H.264 1 WRONG, 0 COUNTED | marks Idr | R not in the file before p
+     3  H.264 1 WRONG, 0 COUNTED | marks Idr | R sets only before C
+     3  H.264 1 WRONG, 0 COUNTED | marks Idr | R sets only before I
+     6  H.264 1 WRONG, 0 COUNTED | marks Mixed | R EMPTY before C
+     6  H.264 1 WRONG, 0 COUNTED | marks Mixed | R EMPTY before I
+   172  H.264 1 WRONG, 0 COUNTED | marks Mixed | R EMPTY before p
+     1  H.264 1 WRONG, 0 COUNTED | marks Mixed | R all zeros before C
+     1  H.264 1 WRONG, 0 COUNTED | marks Mixed | R all zeros before I
+     3  H.264 1 WRONG, 0 COUNTED | marks Mixed | R not in the file before C
+     3  H.264 1 WRONG, 0 COUNTED | marks Mixed | R not in the file before I
+   166  H.264 1 WRONG, 0 COUNTED | marks Mixed | R not in the file before p
+     3  H.264 1 WRONG, 0 COUNTED | marks Mixed | R sets only before C
+     3  H.264 1 WRONG, 0 COUNTED | marks Mixed | R sets only before I
+    98  H.264 1 WRONG, 0 COUNTED | marks Mixed | R sets only before p
+     8  H.264 1 WRONG, 0 COUNTED | marks None | R EMPTY before C
+     8  H.264 1 WRONG, 0 COUNTED | marks None | R EMPTY before I
+   332  H.264 1 WRONG, 0 COUNTED | marks None | R EMPTY before p
+     1  H.264 1 WRONG, 0 COUNTED | marks None | R all zeros before C
+     1  H.264 1 WRONG, 0 COUNTED | marks None | R all zeros before I
+     4  H.264 1 WRONG, 0 COUNTED | marks None | R not in the file before C
+     4  H.264 1 WRONG, 0 COUNTED | marks None | R not in the file before I
+   166  H.264 1 WRONG, 0 COUNTED | marks None | R not in the file before p
+     4  H.264 1 WRONG, 0 COUNTED | marks None | R sets only before C
+     4  H.264 1 WRONG, 0 COUNTED | marks None | R sets only before I
+   166  H.264 1 WRONG, 0 COUNTED | marks None | R sets only before p
+     6  H.264 1 WRONG, 0 COUNTED | marks WithI | R EMPTY before C
+     2  H.264 1 WRONG, 0 COUNTED | marks WithI | R EMPTY before I
+     1  H.264 1 WRONG, 0 COUNTED | marks WithI | R all zeros before C
+     1  H.264 1 WRONG, 0 COUNTED | marks WithI | R all zeros before I
+     3  H.264 1 WRONG, 0 COUNTED | marks WithI | R not in the file before C
+     3  H.264 1 WRONG, 0 COUNTED | marks WithI | R not in the file before I
+   166  H.264 1 WRONG, 0 COUNTED | marks WithI | R not in the file before p
+     3  H.264 1 WRONG, 0 COUNTED | marks WithI | R sets only before C
+     3  H.264 1 WRONG, 0 COUNTED | marks WithI | R sets only before I
+     2  H.264 1 WRONG, some counted | marks Entry | R EMPTY before C
+     2  H.264 1 WRONG, some counted | marks Entry | R EMPTY before I
+     4  H.264 1 WRONG, some counted | marks Entry | R EMPTY before p
+     1  H.264 1 WRONG, some counted | marks Entry | R all zeros before C
+     1  H.264 1 WRONG, some counted | marks Entry | R all zeros before I
+     2  H.264 1 WRONG, some counted | marks Entry | R all zeros before p
+     2  H.264 1 WRONG, some counted | marks Entry | R header unreadable before C
+     2  H.264 1 WRONG, some counted | marks Entry | R header unreadable before I
+     2  H.264 1 WRONG, some counted | marks Entry | R header unreadable before p
+     1  H.264 1 WRONG, some counted | marks Entry | R not in the file before C
+     1  H.264 1 WRONG, some counted | marks Entry | R not in the file before I
+     2  H.264 1 WRONG, some counted | marks Entry | R not in the file before p
+     1  H.264 1 WRONG, some counted | marks Entry | R sets only before C
+     1  H.264 1 WRONG, some counted | marks Entry | R sets only before I
+     2  H.264 1 WRONG, some counted | marks Entry | R sets only before p
+     2  H.264 1 WRONG, some counted | marks Every | R EMPTY before C
+     2  H.264 1 WRONG, some counted | marks Every | R EMPTY before I
+     4  H.264 1 WRONG, some counted | marks Every | R EMPTY before p
+     1  H.264 1 WRONG, some counted | marks Every | R all zeros before C
+     1  H.264 1 WRONG, some counted | marks Every | R all zeros before I
+     2  H.264 1 WRONG, some counted | marks Every | R all zeros before p
+     2  H.264 1 WRONG, some counted | marks Every | R header unreadable before C
+     2  H.264 1 WRONG, some counted | marks Every | R header unreadable before I
+     2  H.264 1 WRONG, some counted | marks Every | R header unreadable before p
+     1  H.264 1 WRONG, some counted | marks Every | R not in the file before C
+     1  H.264 1 WRONG, some counted | marks Every | R not in the file before I
+     2  H.264 1 WRONG, some counted | marks Every | R not in the file before p
+     1  H.264 1 WRONG, some counted | marks Every | R sets only before C
+     1  H.264 1 WRONG, some counted | marks Every | R sets only before I
+     2  H.264 1 WRONG, some counted | marks Every | R sets only before p
+     2  H.264 1 WRONG, some counted | marks Idr | R EMPTY before C
+     2  H.264 1 WRONG, some counted | marks Idr | R EMPTY before I
+     4  H.264 1 WRONG, some counted | marks Idr | R EMPTY before p
+     1  H.264 1 WRONG, some counted | marks Idr | R all zeros before C
+     1  H.264 1 WRONG, some counted | marks Idr | R all zeros before I
+     2  H.264 1 WRONG, some counted | marks Idr | R all zeros before p
+     2  H.264 1 WRONG, some counted | marks Idr | R header unreadable before C
+     2  H.264 1 WRONG, some counted | marks Idr | R header unreadable before I
+     2  H.264 1 WRONG, some counted | marks Idr | R header unreadable before p
+     1  H.264 1 WRONG, some counted | marks Idr | R not in the file before C
+     1  H.264 1 WRONG, some counted | marks Idr | R not in the file before I
+     2  H.264 1 WRONG, some counted | marks Idr | R not in the file before p
+     1  H.264 1 WRONG, some counted | marks Idr | R sets only before C
+     1  H.264 1 WRONG, some counted | marks Idr | R sets only before I
+     2  H.264 1 WRONG, some counted | marks Idr | R sets only before p
+     2  H.264 1 WRONG, some counted | marks Mixed | R EMPTY before C
+     2  H.264 1 WRONG, some counted | marks Mixed | R EMPTY before I
+     4  H.264 1 WRONG, some counted | marks Mixed | R EMPTY before p
+     1  H.264 1 WRONG, some counted | marks Mixed | R all zeros before C
+     1  H.264 1 WRONG, some counted | marks Mixed | R all zeros before I
+     2  H.264 1 WRONG, some counted | marks Mixed | R all zeros before p
+     2  H.264 1 WRONG, some counted | marks Mixed | R header unreadable before C
+     2  H.264 1 WRONG, some counted | marks Mixed | R header unreadable before I
+     2  H.264 1 WRONG, some counted | marks Mixed | R header unreadable before p
+     1  H.264 1 WRONG, some counted | marks Mixed | R not in the file before C
+     1  H.264 1 WRONG, some counted | marks Mixed | R not in the file before I
+     2  H.264 1 WRONG, some counted | marks Mixed | R not in the file before p
+     1  H.264 1 WRONG, some counted | marks Mixed | R sets only before C
+     1  H.264 1 WRONG, some counted | marks Mixed | R sets only before I
+     2  H.264 1 WRONG, some counted | marks Mixed | R sets only before p
+     4  H.264 1 WRONG, some counted | marks None | R EMPTY before p
+     1  H.264 1 WRONG, some counted | marks None | R all zeros before C
+     1  H.264 1 WRONG, some counted | marks None | R all zeros before I
+     2  H.264 1 WRONG, some counted | marks None | R all zeros before p
+     2  H.264 1 WRONG, some counted | marks None | R header unreadable before C
+     2  H.264 1 WRONG, some counted | marks None | R header unreadable before I
+     2  H.264 1 WRONG, some counted | marks None | R header unreadable before p
+     2  H.264 1 WRONG, some counted | marks None | R not in the file before p
+     2  H.264 1 WRONG, some counted | marks None | R sets only before p
+     2  H.264 1 WRONG, some counted | marks WithI | R EMPTY before C
+     2  H.264 1 WRONG, some counted | marks WithI | R EMPTY before I
+     4  H.264 1 WRONG, some counted | marks WithI | R EMPTY before p
+     1  H.264 1 WRONG, some counted | marks WithI | R all zeros before C
+     1  H.264 1 WRONG, some counted | marks WithI | R all zeros before I
+     2  H.264 1 WRONG, some counted | marks WithI | R all zeros before p
+     2  H.264 1 WRONG, some counted | marks WithI | R header unreadable before C
+     2  H.264 1 WRONG, some counted | marks WithI | R header unreadable before I
+     2  H.264 1 WRONG, some counted | marks WithI | R header unreadable before p
+     1  H.264 1 WRONG, some counted | marks WithI | R not in the file before C
+     1  H.264 1 WRONG, some counted | marks WithI | R not in the file before I
+     2  H.264 1 WRONG, some counted | marks WithI | R not in the file before p
+     1  H.264 1 WRONG, some counted | marks WithI | R sets only before C
+     1  H.264 1 WRONG, some counted | marks WithI | R sets only before I
+     2  H.264 1 WRONG, some counted | marks WithI | R sets only before p
+     4  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Entry | C not in the file before p
+     4  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Entry | I EMPTY before C
+     8  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Entry | I EMPTY before p
+     2  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Entry | I not in the file before C
+     4  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Entry | I not in the file before p
+     2  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Entry | I sets only before C
+     4  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Entry | I sets only before p
+     2  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Entry | R EMPTY before C
+    14  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Entry | R EMPTY before I
+     1  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Entry | R all zeros before C
+     5  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Entry | R all zeros before I
+     1  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Entry | R not in the file before C
+    11  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Entry | R not in the file before I
+    70  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Entry | R not in the file before p
+     1  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Entry | R sets only before C
+    11  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Entry | R sets only before I
+    16  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Entry | p EMPTY before C
+    16  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Entry | p EMPTY before I
+   124  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Entry | p EMPTY before p
+     8  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Entry | p not in the file before C
+     8  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Entry | p not in the file before I
+    62  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Entry | p not in the file before p
+     8  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Entry | p sets only before C
+     8  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Entry | p sets only before I
+    62  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Entry | p sets only before p
+     8  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Every | C EMPTY before p
+     4  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Every | C not in the file before p
+     4  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Every | C sets only before p
+     4  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Every | I EMPTY before C
+     8  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Every | I EMPTY before p
+     2  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Every | I not in the file before C
+     4  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Every | I not in the file before p
+     2  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Every | I sets only before C
+     4  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Every | I sets only before p
+     2  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Every | R EMPTY before C
+    22  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Every | R EMPTY before I
+   140  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Every | R EMPTY before p
+     1  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Every | R all zeros before C
+     5  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Every | R all zeros before I
+     1  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Every | R not in the file before C
+    11  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Every | R not in the file before I
+    70  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Every | R not in the file before p
+     1  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Every | R sets only before C
+    11  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Every | R sets only before I
+    70  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Every | R sets only before p
+    16  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Every | p EMPTY before C
+    16  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Every | p EMPTY before I
+   124  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Every | p EMPTY before p
+     8  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Every | p not in the file before C
+     8  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Every | p not in the file before I
+    62  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Every | p not in the file before p
+     8  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Every | p sets only before C
+     8  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Every | p sets only before I
+    62  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Every | p sets only before p
+     8  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Idr | C EMPTY before p
+     4  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Idr | C not in the file before p
+     4  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Idr | C sets only before p
+     4  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Idr | I EMPTY before C
+     8  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Idr | I EMPTY before p
+     2  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Idr | I not in the file before C
+     4  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Idr | I not in the file before p
+     2  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Idr | I sets only before C
+     4  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Idr | I sets only before p
+     2  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Idr | R EMPTY before C
+    14  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Idr | R EMPTY before I
+     1  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Idr | R all zeros before C
+     5  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Idr | R all zeros before I
+     1  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Idr | R not in the file before C
+    11  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Idr | R not in the file before I
+    70  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Idr | R not in the file before p
+     1  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Idr | R sets only before C
+    11  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Idr | R sets only before I
+    16  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Idr | p EMPTY before C
+    16  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Idr | p EMPTY before I
+   124  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Idr | p EMPTY before p
+     8  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Idr | p not in the file before C
+     8  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Idr | p not in the file before I
+    62  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Idr | p not in the file before p
+     8  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Idr | p sets only before C
+     8  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Idr | p sets only before I
+    62  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Idr | p sets only before p
+     8  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Mixed | C EMPTY before p
+     4  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Mixed | C not in the file before p
+     4  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Mixed | C sets only before p
+     4  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Mixed | I EMPTY before C
+     8  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Mixed | I EMPTY before p
+     2  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Mixed | I not in the file before C
+     4  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Mixed | I not in the file before p
+     2  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Mixed | I sets only before C
+     4  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Mixed | I sets only before p
+     2  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Mixed | R EMPTY before C
+    22  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Mixed | R EMPTY before I
+   100  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Mixed | R EMPTY before p
+     1  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Mixed | R all zeros before C
+     5  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Mixed | R all zeros before I
+     1  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Mixed | R not in the file before C
+    11  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Mixed | R not in the file before I
+    70  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Mixed | R not in the file before p
+     1  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Mixed | R sets only before C
+    11  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Mixed | R sets only before I
+    56  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Mixed | R sets only before p
+    16  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Mixed | p EMPTY before C
+    12  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Mixed | p EMPTY before I
+    96  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Mixed | p EMPTY before p
+     8  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Mixed | p not in the file before C
+     8  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Mixed | p not in the file before I
+    62  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Mixed | p not in the file before p
+     8  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Mixed | p sets only before C
+     8  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Mixed | p sets only before I
+    48  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Mixed | p sets only before p
+     8  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks None | C EMPTY before p
+     4  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks None | C not in the file before p
+     4  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks None | C sets only before p
+     4  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks None | I EMPTY before C
+     8  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks None | I EMPTY before p
+     2  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks None | I not in the file before C
+     4  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks None | I not in the file before p
+     2  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks None | I sets only before C
+     4  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks None | I sets only before p
+     4  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks None | R EMPTY before C
+    32  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks None | R EMPTY before I
+   140  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks None | R EMPTY before p
+     1  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks None | R all zeros before C
+     5  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks None | R all zeros before I
+     2  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks None | R not in the file before C
+    16  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks None | R not in the file before I
+    70  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks None | R not in the file before p
+     2  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks None | R sets only before C
+    16  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks None | R sets only before I
+    70  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks None | R sets only before p
+    16  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks None | p EMPTY before C
+    16  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks None | p EMPTY before I
+   124  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks None | p EMPTY before p
+     8  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks None | p not in the file before C
+     8  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks None | p not in the file before I
+    62  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks None | p not in the file before p
+     8  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks None | p sets only before C
+     8  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks None | p sets only before I
+    62  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks None | p sets only before p
+     4  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks WithI | C not in the file before p
+     4  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks WithI | I EMPTY before C
+     2  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks WithI | I not in the file before C
+     4  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks WithI | I not in the file before p
+     2  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks WithI | I sets only before C
+     2  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks WithI | R EMPTY before C
+    14  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks WithI | R EMPTY before I
+     1  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks WithI | R all zeros before C
+     5  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks WithI | R all zeros before I
+     1  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks WithI | R not in the file before C
+    11  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks WithI | R not in the file before I
+    70  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks WithI | R not in the file before p
+     1  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks WithI | R sets only before C
+    11  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks WithI | R sets only before I
+    16  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks WithI | p EMPTY before C
+    16  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks WithI | p EMPTY before I
+   124  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks WithI | p EMPTY before p
+     8  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks WithI | p not in the file before C
+     8  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks WithI | p not in the file before I
+    62  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks WithI | p not in the file before p
+     8  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks WithI | p sets only before C
+     8  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks WithI | p sets only before I
+    62  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks WithI | p sets only before p
+    26  H.264, gaps allowed, 1 WRONG, some counted | marks Entry | C not in the file before p
+    64  H.264, gaps allowed, 1 WRONG, some counted | marks Entry | I EMPTY before p
+     2  H.264, gaps allowed, 1 WRONG, some counted | marks Entry | I all zeros before C
+     2  H.264, gaps allowed, 1 WRONG, some counted | marks Entry | I all zeros before p
+     2  H.264, gaps allowed, 1 WRONG, some counted | marks Entry | I half the sample before C
+     2  H.264, gaps allowed, 1 WRONG, some counted | marks Entry | I half the sample before p
+     2  H.264, gaps allowed, 1 WRONG, some counted | marks Entry | I header unreadable before C
+     2  H.264, gaps allowed, 1 WRONG, some counted | marks Entry | I header unreadable before p
+    32  H.264, gaps allowed, 1 WRONG, some counted | marks Entry | I not in the file before p
+    32  H.264, gaps allowed, 1 WRONG, some counted | marks Entry | I sets only before p
+     2  H.264, gaps allowed, 1 WRONG, some counted | marks Entry | R EMPTY before C
+    14  H.264, gaps allowed, 1 WRONG, some counted | marks Entry | R EMPTY before I
+    28  H.264, gaps allowed, 1 WRONG, some counted | marks Entry | R EMPTY before p
+     1  H.264, gaps allowed, 1 WRONG, some counted | marks Entry | R all zeros before C
+     7  H.264, gaps allowed, 1 WRONG, some counted | marks Entry | R all zeros before I
+    14  H.264, gaps allowed, 1 WRONG, some counted | marks Entry | R all zeros before p
+     2  H.264, gaps allowed, 1 WRONG, some counted | marks Entry | R half the sample before I
+     2  H.264, gaps allowed, 1 WRONG, some counted | marks Entry | R header unreadable before C
+    12  H.264, gaps allowed, 1 WRONG, some counted | marks Entry | R header unreadable before I
+    14  H.264, gaps allowed, 1 WRONG, some counted | marks Entry | R header unreadable before p
+     1  H.264, gaps allowed, 1 WRONG, some counted | marks Entry | R not in the file before C
+     5  H.264, gaps allowed, 1 WRONG, some counted | marks Entry | R not in the file before I
+    14  H.264, gaps allowed, 1 WRONG, some counted | marks Entry | R not in the file before p
+     1  H.264, gaps allowed, 1 WRONG, some counted | marks Entry | R sets only before C
+     5  H.264, gaps allowed, 1 WRONG, some counted | marks Entry | R sets only before I
+    14  H.264, gaps allowed, 1 WRONG, some counted | marks Entry | R sets only before p
+    84  H.264, gaps allowed, 1 WRONG, some counted | marks Entry | p EMPTY before p
+     6  H.264, gaps allowed, 1 WRONG, some counted | marks Entry | p all zeros before C
+     8  H.264, gaps allowed, 1 WRONG, some counted | marks Entry | p all zeros before I
+     2  H.264, gaps allowed, 1 WRONG, some counted | marks Entry | p all zeros before p
+     6  H.264, gaps allowed, 1 WRONG, some counted | marks Entry | p half the sample before C
+     8  H.264, gaps allowed, 1 WRONG, some counted | marks Entry | p half the sample before I
+     2  H.264, gaps allowed, 1 WRONG, some counted | marks Entry | p half the sample before p
+     6  H.264, gaps allowed, 1 WRONG, some counted | marks Entry | p header unreadable before C
+     8  H.264, gaps allowed, 1 WRONG, some counted | marks Entry | p header unreadable before I
+     2  H.264, gaps allowed, 1 WRONG, some counted | marks Entry | p header unreadable before p
+    42  H.264, gaps allowed, 1 WRONG, some counted | marks Entry | p not in the file before p
+    42  H.264, gaps allowed, 1 WRONG, some counted | marks Entry | p sets only before p
+    52  H.264, gaps allowed, 1 WRONG, some counted | marks Every | C EMPTY before p
+    26  H.264, gaps allowed, 1 WRONG, some counted | marks Every | C not in the file before p
+    26  H.264, gaps allowed, 1 WRONG, some counted | marks Every | C sets only before p
+    64  H.264, gaps allowed, 1 WRONG, some counted | marks Every | I EMPTY before p
+     2  H.264, gaps allowed, 1 WRONG, some counted | marks Every | I all zeros before C
+     2  H.264, gaps allowed, 1 WRONG, some counted | marks Every | I all zeros before p
+     2  H.264, gaps allowed, 1 WRONG, some counted | marks Every | I half the sample before C
+     2  H.264, gaps allowed, 1 WRONG, some counted | marks Every | I half the sample before p
+     2  H.264, gaps allowed, 1 WRONG, some counted | marks Every | I header unreadable before C
+     2  H.264, gaps allowed, 1 WRONG, some counted | marks Every | I header unreadable before p
+    32  H.264, gaps allowed, 1 WRONG, some counted | marks Every | I not in the file before p
+    32  H.264, gaps allowed, 1 WRONG, some counted | marks Every | I sets only before p
+     2  H.264, gaps allowed, 1 WRONG, some counted | marks Every | R EMPTY before C
+    10  H.264, gaps allowed, 1 WRONG, some counted | marks Every | R EMPTY before I
+    28  H.264, gaps allowed, 1 WRONG, some counted | marks Every | R EMPTY before p
+     1  H.264, gaps allowed, 1 WRONG, some counted | marks Every | R all zeros before C
+     7  H.264, gaps allowed, 1 WRONG, some counted | marks Every | R all zeros before I
+    14  H.264, gaps allowed, 1 WRONG, some counted | marks Every | R all zeros before p
+     2  H.264, gaps allowed, 1 WRONG, some counted | marks Every | R half the sample before I
+     2  H.264, gaps allowed, 1 WRONG, some counted | marks Every | R header unreadable before C
+    12  H.264, gaps allowed, 1 WRONG, some counted | marks Every | R header unreadable before I
+    14  H.264, gaps allowed, 1 WRONG, some counted | marks Every | R header unreadable before p
+     1  H.264, gaps allowed, 1 WRONG, some counted | marks Every | R not in the file before C
+     5  H.264, gaps allowed, 1 WRONG, some counted | marks Every | R not in the file before I
+    14  H.264, gaps allowed, 1 WRONG, some counted | marks Every | R not in the file before p
+     1  H.264, gaps allowed, 1 WRONG, some counted | marks Every | R sets only before C
+     5  H.264, gaps allowed, 1 WRONG, some counted | marks Every | R sets only before I
+    14  H.264, gaps allowed, 1 WRONG, some counted | marks Every | R sets only before p
+    84  H.264, gaps allowed, 1 WRONG, some counted | marks Every | p EMPTY before p
+     6  H.264, gaps allowed, 1 WRONG, some counted | marks Every | p all zeros before C
+     8  H.264, gaps allowed, 1 WRONG, some counted | marks Every | p all zeros before I
+     2  H.264, gaps allowed, 1 WRONG, some counted | marks Every | p all zeros before p
+     6  H.264, gaps allowed, 1 WRONG, some counted | marks Every | p half the sample before C
+     8  H.264, gaps allowed, 1 WRONG, some counted | marks Every | p half the sample before I
+     2  H.264, gaps allowed, 1 WRONG, some counted | marks Every | p half the sample before p
+     6  H.264, gaps allowed, 1 WRONG, some counted | marks Every | p header unreadable before C
+     8  H.264, gaps allowed, 1 WRONG, some counted | marks Every | p header unreadable before I
+     2  H.264, gaps allowed, 1 WRONG, some counted | marks Every | p header unreadable before p
+    42  H.264, gaps allowed, 1 WRONG, some counted | marks Every | p not in the file before p
+    42  H.264, gaps allowed, 1 WRONG, some counted | marks Every | p sets only before p
+    52  H.264, gaps allowed, 1 WRONG, some counted | marks Idr | C EMPTY before p
+    26  H.264, gaps allowed, 1 WRONG, some counted | marks Idr | C not in the file before p
+    26  H.264, gaps allowed, 1 WRONG, some counted | marks Idr | C sets only before p
+    64  H.264, gaps allowed, 1 WRONG, some counted | marks Idr | I EMPTY before p
+     2  H.264, gaps allowed, 1 WRONG, some counted | marks Idr | I all zeros before C
+     2  H.264, gaps allowed, 1 WRONG, some counted | marks Idr | I all zeros before p
+     2  H.264, gaps allowed, 1 WRONG, some counted | marks Idr | I half the sample before C
+     2  H.264, gaps allowed, 1 WRONG, some counted | marks Idr | I half the sample before p
+     2  H.264, gaps allowed, 1 WRONG, some counted | marks Idr | I header unreadable before C
+     2  H.264, gaps allowed, 1 WRONG, some counted | marks Idr | I header unreadable before p
+    32  H.264, gaps allowed, 1 WRONG, some counted | marks Idr | I not in the file before p
+    32  H.264, gaps allowed, 1 WRONG, some counted | marks Idr | I sets only before p
+     2  H.264, gaps allowed, 1 WRONG, some counted | marks Idr | R EMPTY before C
+    14  H.264, gaps allowed, 1 WRONG, some counted | marks Idr | R EMPTY before I
+    28  H.264, gaps allowed, 1 WRONG, some counted | marks Idr | R EMPTY before p
+     1  H.264, gaps allowed, 1 WRONG, some counted | marks Idr | R all zeros before C
+     7  H.264, gaps allowed, 1 WRONG, some counted | marks Idr | R all zeros before I
+    14  H.264, gaps allowed, 1 WRONG, some counted | marks Idr | R all zeros before p
+     2  H.264, gaps allowed, 1 WRONG, some counted | marks Idr | R half the sample before I
+     2  H.264, gaps allowed, 1 WRONG, some counted | marks Idr | R header unreadable before C
+    12  H.264, gaps allowed, 1 WRONG, some counted | marks Idr | R header unreadable before I
+    14  H.264, gaps allowed, 1 WRONG, some counted | marks Idr | R header unreadable before p
+     1  H.264, gaps allowed, 1 WRONG, some counted | marks Idr | R not in the file before C
+     5  H.264, gaps allowed, 1 WRONG, some counted | marks Idr | R not in the file before I
+    14  H.264, gaps allowed, 1 WRONG, some counted | marks Idr | R not in the file before p
+     1  H.264, gaps allowed, 1 WRONG, some counted | marks Idr | R sets only before C
+     5  H.264, gaps allowed, 1 WRONG, some counted | marks Idr | R sets only before I
+    14  H.264, gaps allowed, 1 WRONG, some counted | marks Idr | R sets only before p
+    84  H.264, gaps allowed, 1 WRONG, some counted | marks Idr | p EMPTY before p
+     6  H.264, gaps allowed, 1 WRONG, some counted | marks Idr | p all zeros before C
+     8  H.264, gaps allowed, 1 WRONG, some counted | marks Idr | p all zeros before I
+     2  H.264, gaps allowed, 1 WRONG, some counted | marks Idr | p all zeros before p
+     6  H.264, gaps allowed, 1 WRONG, some counted | marks Idr | p half the sample before C
+     8  H.264, gaps allowed, 1 WRONG, some counted | marks Idr | p half the sample before I
+     2  H.264, gaps allowed, 1 WRONG, some counted | marks Idr | p half the sample before p
+     6  H.264, gaps allowed, 1 WRONG, some counted | marks Idr | p header unreadable before C
+     8  H.264, gaps allowed, 1 WRONG, some counted | marks Idr | p header unreadable before I
+     2  H.264, gaps allowed, 1 WRONG, some counted | marks Idr | p header unreadable before p
+    42  H.264, gaps allowed, 1 WRONG, some counted | marks Idr | p not in the file before p
+    42  H.264, gaps allowed, 1 WRONG, some counted | marks Idr | p sets only before p
+    40  H.264, gaps allowed, 1 WRONG, some counted | marks Mixed | C EMPTY before p
+    26  H.264, gaps allowed, 1 WRONG, some counted | marks Mixed | C not in the file before p
+    22  H.264, gaps allowed, 1 WRONG, some counted | marks Mixed | C sets only before p
+    36  H.264, gaps allowed, 1 WRONG, some counted | marks Mixed | I EMPTY before p
+     2  H.264, gaps allowed, 1 WRONG, some counted | marks Mixed | I all zeros before C
+     2  H.264, gaps allowed, 1 WRONG, some counted | marks Mixed | I all zeros before p
+     2  H.264, gaps allowed, 1 WRONG, some counted | marks Mixed | I half the sample before C
+     2  H.264, gaps allowed, 1 WRONG, some counted | marks Mixed | I half the sample before p
+     2  H.264, gaps allowed, 1 WRONG, some counted | marks Mixed | I header unreadable before C
+     2  H.264, gaps allowed, 1 WRONG, some counted | marks Mixed | I header unreadable before p
+    32  H.264, gaps allowed, 1 WRONG, some counted | marks Mixed | I not in the file before p
+    18  H.264, gaps allowed, 1 WRONG, some counted | marks Mixed | I sets only before p
+     2  H.264, gaps allowed, 1 WRONG, some counted | marks Mixed | R EMPTY before C
+    10  H.264, gaps allowed, 1 WRONG, some counted | marks Mixed | R EMPTY before I
+    28  H.264, gaps allowed, 1 WRONG, some counted | marks Mixed | R EMPTY before p
+     1  H.264, gaps allowed, 1 WRONG, some counted | marks Mixed | R all zeros before C
+     7  H.264, gaps allowed, 1 WRONG, some counted | marks Mixed | R all zeros before I
+    14  H.264, gaps allowed, 1 WRONG, some counted | marks Mixed | R all zeros before p
+     2  H.264, gaps allowed, 1 WRONG, some counted | marks Mixed | R half the sample before I
+     2  H.264, gaps allowed, 1 WRONG, some counted | marks Mixed | R header unreadable before C
+    12  H.264, gaps allowed, 1 WRONG, some counted | marks Mixed | R header unreadable before I
+    14  H.264, gaps allowed, 1 WRONG, some counted | marks Mixed | R header unreadable before p
+     1  H.264, gaps allowed, 1 WRONG, some counted | marks Mixed | R not in the file before C
+     5  H.264, gaps allowed, 1 WRONG, some counted | marks Mixed | R not in the file before I
+    14  H.264, gaps allowed, 1 WRONG, some counted | marks Mixed | R not in the file before p
+     1  H.264, gaps allowed, 1 WRONG, some counted | marks Mixed | R sets only before C
+     5  H.264, gaps allowed, 1 WRONG, some counted | marks Mixed | R sets only before I
+    14  H.264, gaps allowed, 1 WRONG, some counted | marks Mixed | R sets only before p
+     4  H.264, gaps allowed, 1 WRONG, some counted | marks Mixed | p EMPTY before I
+    68  H.264, gaps allowed, 1 WRONG, some counted | marks Mixed | p EMPTY before p
+     6  H.264, gaps allowed, 1 WRONG, some counted | marks Mixed | p all zeros before C
+     8  H.264, gaps allowed, 1 WRONG, some counted | marks Mixed | p all zeros before I
+     2  H.264, gaps allowed, 1 WRONG, some counted | marks Mixed | p all zeros before p
+     6  H.264, gaps allowed, 1 WRONG, some counted | marks Mixed | p half the sample before C
+     8  H.264, gaps allowed, 1 WRONG, some counted | marks Mixed | p half the sample before I
+     2  H.264, gaps allowed, 1 WRONG, some counted | marks Mixed | p half the sample before p
+     6  H.264, gaps allowed, 1 WRONG, some counted | marks Mixed | p header unreadable before C
+     8  H.264, gaps allowed, 1 WRONG, some counted | marks Mixed | p header unreadable before I
+     2  H.264, gaps allowed, 1 WRONG, some counted | marks Mixed | p header unreadable before p
+    42  H.264, gaps allowed, 1 WRONG, some counted | marks Mixed | p not in the file before p
+    34  H.264, gaps allowed, 1 WRONG, some counted | marks Mixed | p sets only before p
+    52  H.264, gaps allowed, 1 WRONG, some counted | marks None | C EMPTY before p
+    26  H.264, gaps allowed, 1 WRONG, some counted | marks None | C not in the file before p
+    26  H.264, gaps allowed, 1 WRONG, some counted | marks None | C sets only before p
+    64  H.264, gaps allowed, 1 WRONG, some counted | marks None | I EMPTY before p
+     2  H.264, gaps allowed, 1 WRONG, some counted | marks None | I all zeros before C
+     2  H.264, gaps allowed, 1 WRONG, some counted | marks None | I all zeros before p
+     2  H.264, gaps allowed, 1 WRONG, some counted | marks None | I half the sample before C
+     2  H.264, gaps allowed, 1 WRONG, some counted | marks None | I half the sample before p
+     2  H.264, gaps allowed, 1 WRONG, some counted | marks None | I header unreadable before C
+     2  H.264, gaps allowed, 1 WRONG, some counted | marks None | I header unreadable before p
+    32  H.264, gaps allowed, 1 WRONG, some counted | marks None | I not in the file before p
+    32  H.264, gaps allowed, 1 WRONG, some counted | marks None | I sets only before p
+    28  H.264, gaps allowed, 1 WRONG, some counted | marks None | R EMPTY before p
+     1  H.264, gaps allowed, 1 WRONG, some counted | marks None | R all zeros before C
+     7  H.264, gaps allowed, 1 WRONG, some counted | marks None | R all zeros before I
+    14  H.264, gaps allowed, 1 WRONG, some counted | marks None | R all zeros before p
+     2  H.264, gaps allowed, 1 WRONG, some counted | marks None | R half the sample before I
+     2  H.264, gaps allowed, 1 WRONG, some counted | marks None | R header unreadable before C
+    12  H.264, gaps allowed, 1 WRONG, some counted | marks None | R header unreadable before I
+    14  H.264, gaps allowed, 1 WRONG, some counted | marks None | R header unreadable before p
+    14  H.264, gaps allowed, 1 WRONG, some counted | marks None | R not in the file before p
+    14  H.264, gaps allowed, 1 WRONG, some counted | marks None | R sets only before p
+    84  H.264, gaps allowed, 1 WRONG, some counted | marks None | p EMPTY before p
+     6  H.264, gaps allowed, 1 WRONG, some counted | marks None | p all zeros before C
+     8  H.264, gaps allowed, 1 WRONG, some counted | marks None | p all zeros before I
+     2  H.264, gaps allowed, 1 WRONG, some counted | marks None | p all zeros before p
+     6  H.264, gaps allowed, 1 WRONG, some counted | marks None | p half the sample before C
+     8  H.264, gaps allowed, 1 WRONG, some counted | marks None | p half the sample before I
+     2  H.264, gaps allowed, 1 WRONG, some counted | marks None | p half the sample before p
+     6  H.264, gaps allowed, 1 WRONG, some counted | marks None | p header unreadable before C
+     8  H.264, gaps allowed, 1 WRONG, some counted | marks None | p header unreadable before I
+     2  H.264, gaps allowed, 1 WRONG, some counted | marks None | p header unreadable before p
+    42  H.264, gaps allowed, 1 WRONG, some counted | marks None | p not in the file before p
+    42  H.264, gaps allowed, 1 WRONG, some counted | marks None | p sets only before p
+    26  H.264, gaps allowed, 1 WRONG, some counted | marks WithI | C not in the file before p
+     4  H.264, gaps allowed, 1 WRONG, some counted | marks WithI | I EMPTY before p
+     2  H.264, gaps allowed, 1 WRONG, some counted | marks WithI | I all zeros before C
+     2  H.264, gaps allowed, 1 WRONG, some counted | marks WithI | I all zeros before p
+     2  H.264, gaps allowed, 1 WRONG, some counted | marks WithI | I half the sample before C
+     2  H.264, gaps allowed, 1 WRONG, some counted | marks WithI | I half the sample before p
+     2  H.264, gaps allowed, 1 WRONG, some counted | marks WithI | I header unreadable before C
+     2  H.264, gaps allowed, 1 WRONG, some counted | marks WithI | I header unreadable before p
+    32  H.264, gaps allowed, 1 WRONG, some counted | marks WithI | I not in the file before p
+     2  H.264, gaps allowed, 1 WRONG, some counted | marks WithI | I sets only before p
+     2  H.264, gaps allowed, 1 WRONG, some counted | marks WithI | R EMPTY before C
+    14  H.264, gaps allowed, 1 WRONG, some counted | marks WithI | R EMPTY before I
+    28  H.264, gaps allowed, 1 WRONG, some counted | marks WithI | R EMPTY before p
+     1  H.264, gaps allowed, 1 WRONG, some counted | marks WithI | R all zeros before C
+     7  H.264, gaps allowed, 1 WRONG, some counted | marks WithI | R all zeros before I
+    14  H.264, gaps allowed, 1 WRONG, some counted | marks WithI | R all zeros before p
+     2  H.264, gaps allowed, 1 WRONG, some counted | marks WithI | R half the sample before I
+     2  H.264, gaps allowed, 1 WRONG, some counted | marks WithI | R header unreadable before C
+    12  H.264, gaps allowed, 1 WRONG, some counted | marks WithI | R header unreadable before I
+    14  H.264, gaps allowed, 1 WRONG, some counted | marks WithI | R header unreadable before p
+     1  H.264, gaps allowed, 1 WRONG, some counted | marks WithI | R not in the file before C
+     5  H.264, gaps allowed, 1 WRONG, some counted | marks WithI | R not in the file before I
+    14  H.264, gaps allowed, 1 WRONG, some counted | marks WithI | R not in the file before p
+     1  H.264, gaps allowed, 1 WRONG, some counted | marks WithI | R sets only before C
+     5  H.264, gaps allowed, 1 WRONG, some counted | marks WithI | R sets only before I
+    14  H.264, gaps allowed, 1 WRONG, some counted | marks WithI | R sets only before p
+    84  H.264, gaps allowed, 1 WRONG, some counted | marks WithI | p EMPTY before p
+     6  H.264, gaps allowed, 1 WRONG, some counted | marks WithI | p all zeros before C
+     8  H.264, gaps allowed, 1 WRONG, some counted | marks WithI | p all zeros before I
+     2  H.264, gaps allowed, 1 WRONG, some counted | marks WithI | p all zeros before p
+     6  H.264, gaps allowed, 1 WRONG, some counted | marks WithI | p half the sample before C
+     8  H.264, gaps allowed, 1 WRONG, some counted | marks WithI | p half the sample before I
+     2  H.264, gaps allowed, 1 WRONG, some counted | marks WithI | p half the sample before p
+     6  H.264, gaps allowed, 1 WRONG, some counted | marks WithI | p header unreadable before C
+     8  H.264, gaps allowed, 1 WRONG, some counted | marks WithI | p header unreadable before I
+     2  H.264, gaps allowed, 1 WRONG, some counted | marks WithI | p header unreadable before p
+    42  H.264, gaps allowed, 1 WRONG, some counted | marks WithI | p not in the file before p
+    42  H.264, gaps allowed, 1 WRONG, some counted | marks WithI | p sets only before p
+    28  HEVC 1 WRONG, 0 COUNTED | marks Entry | R EMPTY before C
+    14  HEVC 1 WRONG, 0 COUNTED | marks Entry | R not in the file before C
+     8  HEVC 1 WRONG, 0 COUNTED | marks Entry | R not in the file before I
+   278  HEVC 1 WRONG, 0 COUNTED | marks Entry | R not in the file before p
+    14  HEVC 1 WRONG, 0 COUNTED | marks Entry | R sets only before C
+    28  HEVC 1 WRONG, 0 COUNTED | marks Every | R EMPTY before C
+    16  HEVC 1 WRONG, 0 COUNTED | marks Every | R EMPTY before I
+   556  HEVC 1 WRONG, 0 COUNTED | marks Every | R EMPTY before p
+    14  HEVC 1 WRONG, 0 COUNTED | marks Every | R not in the file before C
+     8  HEVC 1 WRONG, 0 COUNTED | marks Every | R not in the file before I
+   278  HEVC 1 WRONG, 0 COUNTED | marks Every | R not in the file before p
+    14  HEVC 1 WRONG, 0 COUNTED | marks Every | R sets only before C
+     8  HEVC 1 WRONG, 0 COUNTED | marks Every | R sets only before I
+   278  HEVC 1 WRONG, 0 COUNTED | marks Every | R sets only before p
+    28  HEVC 1 WRONG, 0 COUNTED | marks Idr | R EMPTY before C
+    14  HEVC 1 WRONG, 0 COUNTED | marks Idr | R not in the file before C
+     8  HEVC 1 WRONG, 0 COUNTED | marks Idr | R not in the file before I
+   278  HEVC 1 WRONG, 0 COUNTED | marks Idr | R not in the file before p
+    14  HEVC 1 WRONG, 0 COUNTED | marks Idr | R sets only before C
+    28  HEVC 1 WRONG, 0 COUNTED | marks Mixed | R EMPTY before C
+    16  HEVC 1 WRONG, 0 COUNTED | marks Mixed | R EMPTY before I
+   336  HEVC 1 WRONG, 0 COUNTED | marks Mixed | R EMPTY before p
+    14  HEVC 1 WRONG, 0 COUNTED | marks Mixed | R not in the file before C
+     8  HEVC 1 WRONG, 0 COUNTED | marks Mixed | R not in the file before I
+   278  HEVC 1 WRONG, 0 COUNTED | marks Mixed | R not in the file before p
+    14  HEVC 1 WRONG, 0 COUNTED | marks Mixed | R sets only before C
+     8  HEVC 1 WRONG, 0 COUNTED | marks Mixed | R sets only before I
+   184  HEVC 1 WRONG, 0 COUNTED | marks Mixed | R sets only before p
+    28  HEVC 1 WRONG, 0 COUNTED | marks None | R EMPTY before C
+    16  HEVC 1 WRONG, 0 COUNTED | marks None | R EMPTY before I
+   556  HEVC 1 WRONG, 0 COUNTED | marks None | R EMPTY before p
+    14  HEVC 1 WRONG, 0 COUNTED | marks None | R not in the file before C
+     8  HEVC 1 WRONG, 0 COUNTED | marks None | R not in the file before I
+   278  HEVC 1 WRONG, 0 COUNTED | marks None | R not in the file before p
+    14  HEVC 1 WRONG, 0 COUNTED | marks None | R sets only before C
+     8  HEVC 1 WRONG, 0 COUNTED | marks None | R sets only before I
+   278  HEVC 1 WRONG, 0 COUNTED | marks None | R sets only before p
+    28  HEVC 1 WRONG, 0 COUNTED | marks WithI | R EMPTY before C
+     4  HEVC 1 WRONG, 0 COUNTED | marks WithI | R EMPTY before I
+    24  HEVC 1 WRONG, 0 COUNTED | marks WithI | R EMPTY before p
+    14  HEVC 1 WRONG, 0 COUNTED | marks WithI | R not in the file before C
+     8  HEVC 1 WRONG, 0 COUNTED | marks WithI | R not in the file before I
+   278  HEVC 1 WRONG, 0 COUNTED | marks WithI | R not in the file before p
+    14  HEVC 1 WRONG, 0 COUNTED | marks WithI | R sets only before C
+     8  HEVC 1 WRONG, 0 COUNTED | marks WithI | R sets only before I
+    12  HEVC 1 WRONG, 0 COUNTED | marks WithI | R sets only before p

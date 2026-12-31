@@ -1,0 +1,18 @@
+#!/bin/bash
+S=/root/unaos-bench/scratch/cloud/wave36/lanebench; ulimit -v 6000000; export CGDIR=$S/n5s CGTD=$S/tgt-n5s
+echo "HEAD $(cat $CGDIR/HEAD-OF-COPY) target $CGTD"
+r() { echo "== $*"; $S/cgl.sh test --offline --no-fail-fast "$@"; echo "rc=$?"; }
+r --release -p hevc_core -- --nocapture --test-threads=2
+r --release -p h264_core -- --nocapture --test-threads=2
+r -p hevc_core -- --nocapture --test-threads=2
+r -p h264_core -- --nocapture --test-threads=2
+r --release -p gneiss_pal --features hevc -- --test-threads=2
+r --release -p matrix --test thumbs -- --test-threads=2
+r --release -p thumb_core -- --test-threads=2
+r --release -p timeline_core -- --test-threads=2
+r --release -p export_core -- --test-threads=2
+r --release -p play-check -- --test-threads=2
+r --release -p nle -- --test-threads=2
+r --release -p stria -- --test-threads=2
+r --release -p gneiss_pal --features hevc --test sizes_heic -- --ignored --test-threads=2
+echo SUITE-END

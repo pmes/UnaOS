@@ -146,7 +146,9 @@ pub fn thrown(r: &mut dyn FnMut(usize) -> usize) -> Vec<Au> {
             0 | 1 => { id += 1; (num, base) = (1, 0); idr(c, id, v) }
             k => { base += 8; let a = pic(c, &P { st: 7, rec: (k == 2).then_some(0), ..pp(num, base) }, v, &|_| true); num += 1; a }
         };
+        let lead = c.refs > 1 && kind(&a) != 'R' && r(2) == 0;
         f.push(if s && g > 0 { [sets(c), a].concat() } else { a });
+        if lead { let v = f.len() + 1; f.push(pic(c, &P { head: 0x01, st: 6, ..pp(num, base - 4) }, v, &|m| m == v % 3)); }
         for _ in 0..r(4) {
             base += 8;
             let v = f.len() + 1;
@@ -170,4 +172,30 @@ pub fn kind(a: &Au) -> char {
         }
     }
     '-'
+}
+
+/// Open groups of an I picture, a leading B and `n` P, one IDR picture at the head; the I pictures' numbers go through all there are.
+pub fn open_groups(c: Cfg, groups: usize, n: usize, rec: Option<u32>, leads: usize) -> Vec<Au> {
+    let mut f = vec![idr(c, 0, 1)];
+    let (mut num, mut base) = (1usize, 0usize);
+    for g in 0..groups {
+        for _ in 0..if g == 0 { 0 } else { n } { base += 8; let v = f.len() + 1; f.push(pic(c, &pp(num, base), v, &|m| m == v % 4)); num += 1; }
+        base += 8;
+        let v = f.len() + 1;
+        f.push(pic(c, &P { st: 7, rec, ..pp(num, base) }, v, &|_| true)); num += 1;
+        for l in 0..leads { let v = f.len() + 1; f.push(pic(c, &P { head: 0x01, st: 6, ..pp(num, base - 6 + 2 * l) }, v, &|m| m == v % 3)); }
+    }
+    head(c, f)
+}
+/// I B P B P: an IDR picture, then anchors each with a B before it that no other needs.
+pub fn ibp(c: Cfg, groups: usize, n: usize) -> Vec<Au> {
+    let mut f = vec![];
+    for g in 0..groups { let v = f.len() + 1; f.push(idr(c, g, v)); for k in 1..=n { let v = f.len() + 1; f.push(pic(c, &pp(k, 8 * k), v, &|m| m == v % 4)); f.push(pic(c, &P { head: 0x01, st: 6, ..pp(k + 1, 8 * k - 4) }, v + 1, &|m| m == v % 3)); } }
+    head(c, f)
+}
+/// Groups of one before an open group: IDR, IDR, I with a recovery point (or none), a leading B, P.
+pub fn ones(c: Cfg, rec: Option<u32>) -> Vec<Au> {
+    let mut f: Vec<Au> = vec![];
+    for g in 0..3 { let v = f.len() + 1; f.push(idr(c, 2 * g, v)); f.push(idr(c, 2 * g + 1, v + 1)); f.push(pic(c, &P { st: 7, rec, ..pp(1, 8) }, v + 2, &|_| true)); f.push(pic(c, &P { head: 0x01, st: 6, ..pp(2, 4) }, v + 3, &|m| m == 1)); f.push(pic(c, &pp(2, 16), v + 4, &|m| m == 2)); }
+    head(c, f)
 }

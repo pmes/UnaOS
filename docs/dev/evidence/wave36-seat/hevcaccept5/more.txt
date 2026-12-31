@@ -1,0 +1,78 @@
+not a whole film at f4fc79fb1: no entry picture at all: a film cut from a gradual refresh: shown 0 of 24, lost 24, lead-in 0, Some((0, "hevc: invalid (a picture that needs a lost one)"))
+    6d0a670f3: shown 24, None; 40b0fd397: shown 0, lost 24, Some((0, "hevc: invalid (a picture that needs a lost one)"))
+18 HEVC films and 28 H.264 films, 0 of them thrown by dice
+   110688         0  H.264 0 inputs
+                       e.g. IDR and P, groups of 8, sample 0 whole (R), by length true | 40b0fd397: right 24, wrong 0, counted 0, ends None; f4fc79fb1: right 24, wrong 0, counted 0, lead-in 0, ends None None
+                       e.g. IDR and P, groups of 8, sample 0 + (R), by length true | 40b0fd397: right 24, wrong 0, counted 0, ends None; f4fc79fb1: right 24, wrong 0, counted 0, lead-in 0, ends None None
+                       e.g. IDR and P, groups of 8, sample 1 + (p), by length true | 40b0fd397: right 24, wrong 0, counted 0, ends None; f4fc79fb1: right 24, wrong 0, counted 0, lead-in 0, ends None None
+   110688         0  H.264 8 the same pictures and end
+                       e.g. IDR and P, groups of 8, sample 0 whole (R), by length true | 40b0fd397: right 24, wrong 0, counted 0, ends None; f4fc79fb1: right 24, wrong 0, counted 0, lead-in 0, ends None None
+                       e.g. IDR and P, groups of 8, sample 0 + (R), by length true | 40b0fd397: right 24, wrong 0, counted 0, ends None; f4fc79fb1: right 24, wrong 0, counted 0, lead-in 0, ends None None
+                       e.g. IDR and P, groups of 8, sample 1 + (p), by length true | 40b0fd397: right 24, wrong 0, counted 0, ends None; f4fc79fb1: right 24, wrong 0, counted 0, lead-in 0, ends None None
+    72188         0  HEVC 0 inputs
+                       e.g. IDR pictures only, sample 0 whole (R), by length true | 40b0fd397: right 8, wrong 0, counted 0, ends None; f4fc79fb1: right 8, wrong 0, counted 0, lead-in 0, ends None None
+                       e.g. IDR pictures only, sample 0 + (R), by length true | 40b0fd397: right 8, wrong 0, counted 0, ends None; f4fc79fb1: right 8, wrong 0, counted 0, lead-in 0, ends None None
+                       e.g. IDR pictures only, sample 1 + (R), by length true | 40b0fd397: right 8, wrong 0, counted 0, ends None; f4fc79fb1: right 8, wrong 0, counted 0, lead-in 0, ends None None
+        2         2  HEVC 2 RIGHT PICTURES LOST NOW, 40b0fd397 showed nothing wrong | one more, a sample of its own: a delimiter | marks Every
+                       e.g. groups of one, and a CRA with a leading picture, sample 2 + (C), by length true | 40b0fd397: right 15, wrong 0, counted 0, ends None; f4fc79fb1: right 14, wrong 0, counted 2, lead-in 0, ends None Some((3, "hevc: invalid (a picture that needs a lost one)"))
+                       e.g. groups of one, and a CRA with a leading picture, sample 2 + (C), by length false | 40b0fd397: right 15, wrong 0, counted 0, ends None; f4fc79fb1: right 14, wrong 0, counted 2, lead-in 0, ends None Some((3, "hevc: invalid (a picture that needs a lost one)"))
+        2         2  HEVC 2 RIGHT PICTURES LOST NOW, 40b0fd397 showed nothing wrong | one more, a sample of its own: a prefix SEI | marks Every
+                       e.g. groups of one, and a CRA with a leading picture, sample 2 + (C), by length true | 40b0fd397: right 15, wrong 0, counted 0, ends None; f4fc79fb1: right 14, wrong 0, counted 2, lead-in 0, ends None Some((3, "hevc: invalid (a picture that needs a lost one)"))
+                       e.g. groups of one, and a CRA with a leading picture, sample 2 + (C), by length false | 40b0fd397: right 15, wrong 0, counted 0, ends None; f4fc79fb1: right 14, wrong 0, counted 2, lead-in 0, ends None Some((3, "hevc: invalid (a picture that needs a lost one)"))
+        2         2  HEVC 2 RIGHT PICTURES LOST NOW, 40b0fd397 showed nothing wrong | one more, a sample of its own: a suffix SEI | marks Every
+                       e.g. groups of one, and a CRA with a leading picture, sample 2 + (C), by length true | 40b0fd397: right 15, wrong 0, counted 0, ends None; f4fc79fb1: right 14, wrong 0, counted 2, lead-in 0, ends None Some((3, "hevc: invalid (a picture that needs a lost one)"))
+                       e.g. groups of one, and a CRA with a leading picture, sample 2 + (C), by length false | 40b0fd397: right 15, wrong 0, counted 0, ends None; f4fc79fb1: right 14, wrong 0, counted 2, lead-in 0, ends None Some((3, "hevc: invalid (a picture that needs a lost one)"))
+        2         2  HEVC 2 RIGHT PICTURES LOST NOW, 40b0fd397 showed nothing wrong | one more, a sample of its own: filler | marks Every
+                       e.g. groups of one, and a CRA with a leading picture, sample 2 + (C), by length true | 40b0fd397: right 15, wrong 0, counted 0, ends None; f4fc79fb1: right 14, wrong 0, counted 2, lead-in 0, ends None Some((3, "hevc: invalid (a picture that needs a lost one)"))
+                       e.g. groups of one, and a CRA with a leading picture, sample 2 + (C), by length false | 40b0fd397: right 15, wrong 0, counted 0, ends None; f4fc79fb1: right 14, wrong 0, counted 2, lead-in 0, ends None Some((3, "hevc: invalid (a picture that needs a lost one)"))
+        2         2  HEVC 2 RIGHT PICTURES LOST NOW, 40b0fd397 showed nothing wrong | one more, a sample of its own: nothing: an empty sample | marks Every
+                       e.g. groups of one, and a CRA with a leading picture, sample 2 + (C), by length true | 40b0fd397: right 15, wrong 0, counted 0, ends None; f4fc79fb1: right 14, wrong 0, counted 2, lead-in 0, ends None Some((3, "hevc: invalid (a picture that needs a lost one)"))
+                       e.g. groups of one, and a CRA with a leading picture, sample 2 + (C), by length false | 40b0fd397: right 15, wrong 0, counted 0, ends None; f4fc79fb1: right 14, wrong 0, counted 2, lead-in 0, ends None Some((3, "hevc: invalid (a picture that needs a lost one)"))
+        2         2  HEVC 2 RIGHT PICTURES LOST NOW, 40b0fd397 showed nothing wrong | one more, a sample of its own: sets of layer 1 | marks Every
+                       e.g. groups of one, and a CRA with a leading picture, sample 2 + (C), by length true | 40b0fd397: right 15, wrong 0, counted 0, ends None; f4fc79fb1: right 14, wrong 0, counted 2, lead-in 0, ends None Some((3, "hevc: invalid (a picture that needs a lost one)"))
+                       e.g. groups of one, and a CRA with a leading picture, sample 2 + (C), by length false | 40b0fd397: right 15, wrong 0, counted 0, ends None; f4fc79fb1: right 14, wrong 0, counted 2, lead-in 0, ends None Some((3, "hevc: invalid (a picture that needs a lost one)"))
+     1054      6078  HEVC 5 right now and not shown before | one more, a sample of its own: a slice of layer 1
+                       e.g. one IDR and 39 trailing, sample 1 + (p), by length true | 40b0fd397: right 1, wrong 0, counted 40, ends None; f4fc79fb1: right 40, wrong 0, counted 0, lead-in 0, ends None None
+                       e.g. one IDR and 39 trailing, sample 2 + (p), by length true | 40b0fd397: right 2, wrong 0, counted 39, ends None; f4fc79fb1: right 40, wrong 0, counted 0, lead-in 0, ends None None
+                       e.g. one IDR and 39 trailing, sample 3 + (p), by length true | 40b0fd397: right 3, wrong 0, counted 38, ends None; f4fc79fb1: right 40, wrong 0, counted 0, lead-in 0, ends None None
+     1054      6078  HEVC 5 right now and not shown before | one more, a sample of its own: a unit of type 41
+                       e.g. one IDR and 39 trailing, sample 1 + (p), by length true | 40b0fd397: right 1, wrong 0, counted 40, ends None; f4fc79fb1: right 40, wrong 0, counted 0, lead-in 0, ends None None
+                       e.g. one IDR and 39 trailing, sample 2 + (p), by length true | 40b0fd397: right 2, wrong 0, counted 39, ends None; f4fc79fb1: right 40, wrong 0, counted 0, lead-in 0, ends None None
+                       e.g. one IDR and 39 trailing, sample 3 + (p), by length true | 40b0fd397: right 3, wrong 0, counted 38, ends None; f4fc79fb1: right 40, wrong 0, counted 0, lead-in 0, ends None None
+     1054      6078  HEVC 5 right now and not shown before | one more, a sample of its own: a unit of type 44
+                       e.g. one IDR and 39 trailing, sample 1 + (p), by length true | 40b0fd397: right 1, wrong 0, counted 40, ends None; f4fc79fb1: right 40, wrong 0, counted 0, lead-in 0, ends None None
+                       e.g. one IDR and 39 trailing, sample 2 + (p), by length true | 40b0fd397: right 2, wrong 0, counted 39, ends None; f4fc79fb1: right 40, wrong 0, counted 0, lead-in 0, ends None None
+                       e.g. one IDR and 39 trailing, sample 3 + (p), by length true | 40b0fd397: right 3, wrong 0, counted 38, ends None; f4fc79fb1: right 40, wrong 0, counted 0, lead-in 0, ends None None
+     1054      6078  HEVC 5 right now and not shown before | one more, a sample of its own: a unit of type 47
+                       e.g. one IDR and 39 trailing, sample 1 + (p), by length true | 40b0fd397: right 1, wrong 0, counted 40, ends None; f4fc79fb1: right 40, wrong 0, counted 0, lead-in 0, ends None None
+                       e.g. one IDR and 39 trailing, sample 2 + (p), by length true | 40b0fd397: right 2, wrong 0, counted 39, ends None; f4fc79fb1: right 40, wrong 0, counted 0, lead-in 0, ends None None
+                       e.g. one IDR and 39 trailing, sample 3 + (p), by length true | 40b0fd397: right 3, wrong 0, counted 38, ends None; f4fc79fb1: right 40, wrong 0, counted 0, lead-in 0, ends None None
+     1054      6078  HEVC 5 right now and not shown before | one more, a sample of its own: a unit of type 48
+                       e.g. one IDR and 39 trailing, sample 1 + (p), by length true | 40b0fd397: right 1, wrong 0, counted 40, ends None; f4fc79fb1: right 40, wrong 0, counted 0, lead-in 0, ends None None
+                       e.g. one IDR and 39 trailing, sample 2 + (p), by length true | 40b0fd397: right 2, wrong 0, counted 39, ends None; f4fc79fb1: right 40, wrong 0, counted 0, lead-in 0, ends None None
+                       e.g. one IDR and 39 trailing, sample 3 + (p), by length true | 40b0fd397: right 3, wrong 0, counted 38, ends None; f4fc79fb1: right 40, wrong 0, counted 0, lead-in 0, ends None None
+     1054      6078  HEVC 5 right now and not shown before | one more, a sample of its own: a unit of type 55
+                       e.g. one IDR and 39 trailing, sample 1 + (p), by length true | 40b0fd397: right 1, wrong 0, counted 40, ends None; f4fc79fb1: right 40, wrong 0, counted 0, lead-in 0, ends None None
+                       e.g. one IDR and 39 trailing, sample 2 + (p), by length true | 40b0fd397: right 2, wrong 0, counted 39, ends None; f4fc79fb1: right 40, wrong 0, counted 0, lead-in 0, ends None None
+                       e.g. one IDR and 39 trailing, sample 3 + (p), by length true | 40b0fd397: right 3, wrong 0, counted 38, ends None; f4fc79fb1: right 40, wrong 0, counted 0, lead-in 0, ends None None
+     1054      6078  HEVC 5 right now and not shown before | one more, a sample of its own: a unit of type 56
+                       e.g. one IDR and 39 trailing, sample 1 + (p), by length true | 40b0fd397: right 1, wrong 0, counted 40, ends None; f4fc79fb1: right 40, wrong 0, counted 0, lead-in 0, ends None None
+                       e.g. one IDR and 39 trailing, sample 2 + (p), by length true | 40b0fd397: right 2, wrong 0, counted 39, ends None; f4fc79fb1: right 40, wrong 0, counted 0, lead-in 0, ends None None
+                       e.g. one IDR and 39 trailing, sample 3 + (p), by length true | 40b0fd397: right 3, wrong 0, counted 38, ends None; f4fc79fb1: right 40, wrong 0, counted 0, lead-in 0, ends None None
+     1054      6078  HEVC 5 right now and not shown before | one more, a sample of its own: a unit of type 62
+                       e.g. one IDR and 39 trailing, sample 1 + (p), by length true | 40b0fd397: right 1, wrong 0, counted 40, ends None; f4fc79fb1: right 40, wrong 0, counted 0, lead-in 0, ends None None
+                       e.g. one IDR and 39 trailing, sample 2 + (p), by length true | 40b0fd397: right 2, wrong 0, counted 39, ends None; f4fc79fb1: right 40, wrong 0, counted 0, lead-in 0, ends None None
+                       e.g. one IDR and 39 trailing, sample 3 + (p), by length true | 40b0fd397: right 3, wrong 0, counted 38, ends None; f4fc79fb1: right 40, wrong 0, counted 0, lead-in 0, ends None None
+     1054      6078  HEVC 5 right now and not shown before | one more, a sample of its own: a unit of type 63
+                       e.g. one IDR and 39 trailing, sample 1 + (p), by length true | 40b0fd397: right 1, wrong 0, counted 40, ends None; f4fc79fb1: right 40, wrong 0, counted 0, lead-in 0, ends None None
+                       e.g. one IDR and 39 trailing, sample 2 + (p), by length true | 40b0fd397: right 2, wrong 0, counted 39, ends None; f4fc79fb1: right 40, wrong 0, counted 0, lead-in 0, ends None None
+                       e.g. one IDR and 39 trailing, sample 3 + (p), by length true | 40b0fd397: right 3, wrong 0, counted 38, ends None; f4fc79fb1: right 40, wrong 0, counted 0, lead-in 0, ends None None
+    59662         0  HEVC 8 the same pictures and end
+                       e.g. IDR pictures only, sample 0 whole (R), by length true | 40b0fd397: right 8, wrong 0, counted 0, ends None; f4fc79fb1: right 8, wrong 0, counted 0, lead-in 0, ends None None
+                       e.g. IDR pictures only, sample 0 + (R), by length true | 40b0fd397: right 8, wrong 0, counted 0, ends None; f4fc79fb1: right 8, wrong 0, counted 0, lead-in 0, ends None None
+                       e.g. IDR pictures only, sample 1 + (R), by length true | 40b0fd397: right 8, wrong 0, counted 0, ends None; f4fc79fb1: right 8, wrong 0, counted 0, lead-in 0, ends None None
+     3028         0  HEVC 8 the same pictures and end, another count
+                       e.g. IDR pictures only, sample 0 + (R), by length true | 40b0fd397: right 8, wrong 0, counted 1, ends None; f4fc79fb1: right 8, wrong 0, counted 0, lead-in 0, ends None None
+                       e.g. IDR pictures only, sample 1 + (R), by length true | 40b0fd397: right 8, wrong 0, counted 1, ends None; f4fc79fb1: right 8, wrong 0, counted 0, lead-in 0, ends None None
+                       e.g. IDR pictures only, sample 2 + (R), by length true | 40b0fd397: right 8, wrong 0, counted 1, ends None; f4fc79fb1: right 8, wrong 0, counted 0, lead-in 0, ends None None
+DONE

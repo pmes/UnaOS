@@ -1,0 +1,228 @@
+== a plain seek, and a film that begins, at each I picture of open groups; nothing damaged
+I with a recovery point of 0, 1 leading B, by length true: a seek: 40b0fd397: 20 inputs, a wrong picture in 20 (20 pictures), 20 of them with 0 counted; counted in all 0; 0 films ended
+I with a recovery point of 0, 1 leading B, by length true: a seek: f4fc79fb1: 20 inputs, a wrong picture in 5 (5 pictures), 5 of them with 0 counted; counted in all 0; 0 films ended
+I with a recovery point of 0, 1 leading B, by length true: the film begins there: 40b0fd397: 20 inputs, a wrong picture in 20 (20 pictures), 20 of them with 0 counted; counted in all 0; 0 films ended
+I with a recovery point of 0, 1 leading B, by length true: the film begins there: f4fc79fb1: 20 inputs, a wrong picture in 5 (5 pictures), 5 of them with 0 counted; counted in all 0; 0 films ended
+I with a recovery point of 0, 1 leading B, by length false: a seek: 40b0fd397: 20 inputs, a wrong picture in 20 (20 pictures), 20 of them with 0 counted; counted in all 0; 0 films ended
+I with a recovery point of 0, 1 leading B, by length false: a seek: f4fc79fb1: 20 inputs, a wrong picture in 5 (5 pictures), 5 of them with 0 counted; counted in all 0; 0 films ended
+I with a recovery point of 0, 1 leading B, by length false: the film begins there: 40b0fd397: 20 inputs, a wrong picture in 20 (20 pictures), 20 of them with 0 counted; counted in all 0; 0 films ended
+I with a recovery point of 0, 1 leading B, by length false: the film begins there: f4fc79fb1: 20 inputs, a wrong picture in 5 (5 pictures), 5 of them with 0 counted; counted in all 0; 0 films ended
+I with a recovery point of 0, 2 leading B, by length true: a seek: 40b0fd397: 20 inputs, a wrong picture in 20 (40 pictures), 20 of them with 0 counted; counted in all 0; 0 films ended
+I with a recovery point of 0, 2 leading B, by length true: a seek: f4fc79fb1: 20 inputs, a wrong picture in 5 (10 pictures), 5 of them with 0 counted; counted in all 0; 0 films ended
+I with a recovery point of 0, 2 leading B, by length true: the film begins there: 40b0fd397: 20 inputs, a wrong picture in 20 (40 pictures), 20 of them with 0 counted; counted in all 0; 0 films ended
+I with a recovery point of 0, 2 leading B, by length true: the film begins there: f4fc79fb1: 20 inputs, a wrong picture in 5 (10 pictures), 5 of them with 0 counted; counted in all 0; 0 films ended
+I with a recovery point of 0, 2 leading B, by length false: a seek: 40b0fd397: 20 inputs, a wrong picture in 20 (40 pictures), 20 of them with 0 counted; counted in all 0; 0 films ended
+I with a recovery point of 0, 2 leading B, by length false: a seek: f4fc79fb1: 20 inputs, a wrong picture in 5 (10 pictures), 5 of them with 0 counted; counted in all 0; 0 films ended
+I with a recovery point of 0, 2 leading B, by length false: the film begins there: 40b0fd397: 20 inputs, a wrong picture in 20 (40 pictures), 20 of them with 0 counted; counted in all 0; 0 films ended
+I with a recovery point of 0, 2 leading B, by length false: the film begins there: f4fc79fb1: 20 inputs, a wrong picture in 5 (10 pictures), 5 of them with 0 counted; counted in all 0; 0 films ended
+I with no recovery point, 1 leading B, by length true: a seek: 40b0fd397: 20 inputs, a wrong picture in 20 (20 pictures), 20 of them with 0 counted; counted in all 0; 0 films ended
+I with no recovery point, 1 leading B, by length true: a seek: f4fc79fb1: 20 inputs, a wrong picture in 5 (5 pictures), 5 of them with 0 counted; counted in all 0; 0 films ended
+I with no recovery point, 1 leading B, by length true: the film begins there: 40b0fd397: 20 inputs, a wrong picture in 20 (20 pictures), 20 of them with 0 counted; counted in all 0; 0 films ended
+I with no recovery point, 1 leading B, by length true: the film begins there: f4fc79fb1: 20 inputs, a wrong picture in 5 (5 pictures), 5 of them with 0 counted; counted in all 0; 0 films ended
+I with no recovery point, 1 leading B, by length false: a seek: 40b0fd397: 20 inputs, a wrong picture in 20 (20 pictures), 20 of them with 0 counted; counted in all 0; 0 films ended
+I with no recovery point, 1 leading B, by length false: a seek: f4fc79fb1: 20 inputs, a wrong picture in 5 (5 pictures), 5 of them with 0 counted; counted in all 0; 0 films ended
+I with no recovery point, 1 leading B, by length false: the film begins there: 40b0fd397: 20 inputs, a wrong picture in 20 (20 pictures), 20 of them with 0 counted; counted in all 0; 0 films ended
+I with no recovery point, 1 leading B, by length false: the film begins there: f4fc79fb1: 20 inputs, a wrong picture in 5 (5 pictures), 5 of them with 0 counted; counted in all 0; 0 films ended
+I with no recovery point, 2 leading B, by length true: a seek: 40b0fd397: 20 inputs, a wrong picture in 20 (40 pictures), 20 of them with 0 counted; counted in all 0; 0 films ended
+I with no recovery point, 2 leading B, by length true: a seek: f4fc79fb1: 20 inputs, a wrong picture in 5 (10 pictures), 5 of them with 0 counted; counted in all 0; 0 films ended
+I with no recovery point, 2 leading B, by length true: the film begins there: 40b0fd397: 20 inputs, a wrong picture in 20 (40 pictures), 20 of them with 0 counted; counted in all 0; 0 films ended
+I with no recovery point, 2 leading B, by length true: the film begins there: f4fc79fb1: 20 inputs, a wrong picture in 5 (10 pictures), 5 of them with 0 counted; counted in all 0; 0 films ended
+I with no recovery point, 2 leading B, by length false: a seek: 40b0fd397: 20 inputs, a wrong picture in 20 (40 pictures), 20 of them with 0 counted; counted in all 0; 0 films ended
+I with no recovery point, 2 leading B, by length false: a seek: f4fc79fb1: 20 inputs, a wrong picture in 5 (10 pictures), 5 of them with 0 counted; counted in all 0; 0 films ended
+I with no recovery point, 2 leading B, by length false: the film begins there: 40b0fd397: 20 inputs, a wrong picture in 20 (40 pictures), 20 of them with 0 counted; counted in all 0; 0 films ended
+I with no recovery point, 2 leading B, by length false: the film begins there: f4fc79fb1: 20 inputs, a wrong picture in 5 (10 pictures), 5 of them with 0 counted; counted in all 0; 0 films ended
+I with a recovery point of 0, 1 leading B, gaps allowed, by length true: a seek: 40b0fd397: 20 inputs, a wrong picture in 20 (20 pictures), 20 of them with 0 counted; counted in all 0; 0 films ended
+I with a recovery point of 0, 1 leading B, gaps allowed, by length true: a seek: f4fc79fb1: 20 inputs, a wrong picture in 5 (5 pictures), 5 of them with 0 counted; counted in all 0; 0 films ended
+I with a recovery point of 0, 1 leading B, gaps allowed, by length true: the film begins there: 40b0fd397: 20 inputs, a wrong picture in 20 (20 pictures), 20 of them with 0 counted; counted in all 0; 0 films ended
+I with a recovery point of 0, 1 leading B, gaps allowed, by length true: the film begins there: f4fc79fb1: 20 inputs, a wrong picture in 5 (5 pictures), 5 of them with 0 counted; counted in all 0; 0 films ended
+I with a recovery point of 0, 1 leading B, gaps allowed, by length false: a seek: 40b0fd397: 20 inputs, a wrong picture in 20 (20 pictures), 20 of them with 0 counted; counted in all 0; 0 films ended
+I with a recovery point of 0, 1 leading B, gaps allowed, by length false: a seek: f4fc79fb1: 20 inputs, a wrong picture in 5 (5 pictures), 5 of them with 0 counted; counted in all 0; 0 films ended
+I with a recovery point of 0, 1 leading B, gaps allowed, by length false: the film begins there: 40b0fd397: 20 inputs, a wrong picture in 20 (20 pictures), 20 of them with 0 counted; counted in all 0; 0 films ended
+I with a recovery point of 0, 1 leading B, gaps allowed, by length false: the film begins there: f4fc79fb1: 20 inputs, a wrong picture in 5 (5 pictures), 5 of them with 0 counted; counted in all 0; 0 films ended
+I with a recovery point of 0, 2 leading B, gaps allowed, by length true: a seek: 40b0fd397: 20 inputs, a wrong picture in 20 (40 pictures), 20 of them with 0 counted; counted in all 0; 0 films ended
+I with a recovery point of 0, 2 leading B, gaps allowed, by length true: a seek: f4fc79fb1: 20 inputs, a wrong picture in 5 (10 pictures), 5 of them with 0 counted; counted in all 0; 0 films ended
+I with a recovery point of 0, 2 leading B, gaps allowed, by length true: the film begins there: 40b0fd397: 20 inputs, a wrong picture in 20 (40 pictures), 20 of them with 0 counted; counted in all 0; 0 films ended
+I with a recovery point of 0, 2 leading B, gaps allowed, by length true: the film begins there: f4fc79fb1: 20 inputs, a wrong picture in 5 (10 pictures), 5 of them with 0 counted; counted in all 0; 0 films ended
+I with a recovery point of 0, 2 leading B, gaps allowed, by length false: a seek: 40b0fd397: 20 inputs, a wrong picture in 20 (40 pictures), 20 of them with 0 counted; counted in all 0; 0 films ended
+I with a recovery point of 0, 2 leading B, gaps allowed, by length false: a seek: f4fc79fb1: 20 inputs, a wrong picture in 5 (10 pictures), 5 of them with 0 counted; counted in all 0; 0 films ended
+I with a recovery point of 0, 2 leading B, gaps allowed, by length false: the film begins there: 40b0fd397: 20 inputs, a wrong picture in 20 (40 pictures), 20 of them with 0 counted; counted in all 0; 0 films ended
+I with a recovery point of 0, 2 leading B, gaps allowed, by length false: the film begins there: f4fc79fb1: 20 inputs, a wrong picture in 5 (10 pictures), 5 of them with 0 counted; counted in all 0; 0 films ended
+I with no recovery point, 1 leading B, gaps allowed, by length true: a seek: 40b0fd397: 20 inputs, a wrong picture in 20 (20 pictures), 20 of them with 0 counted; counted in all 0; 0 films ended
+I with no recovery point, 1 leading B, gaps allowed, by length true: a seek: f4fc79fb1: 20 inputs, a wrong picture in 5 (5 pictures), 5 of them with 0 counted; counted in all 0; 0 films ended
+I with no recovery point, 1 leading B, gaps allowed, by length true: the film begins there: 40b0fd397: 20 inputs, a wrong picture in 20 (20 pictures), 20 of them with 0 counted; counted in all 0; 0 films ended
+I with no recovery point, 1 leading B, gaps allowed, by length true: the film begins there: f4fc79fb1: 20 inputs, a wrong picture in 5 (5 pictures), 5 of them with 0 counted; counted in all 0; 0 films ended
+I with no recovery point, 1 leading B, gaps allowed, by length false: a seek: 40b0fd397: 20 inputs, a wrong picture in 20 (20 pictures), 20 of them with 0 counted; counted in all 0; 0 films ended
+I with no recovery point, 1 leading B, gaps allowed, by length false: a seek: f4fc79fb1: 20 inputs, a wrong picture in 5 (5 pictures), 5 of them with 0 counted; counted in all 0; 0 films ended
+I with no recovery point, 1 leading B, gaps allowed, by length false: the film begins there: 40b0fd397: 20 inputs, a wrong picture in 20 (20 pictures), 20 of them with 0 counted; counted in all 0; 0 films ended
+I with no recovery point, 1 leading B, gaps allowed, by length false: the film begins there: f4fc79fb1: 20 inputs, a wrong picture in 5 (5 pictures), 5 of them with 0 counted; counted in all 0; 0 films ended
+I with no recovery point, 2 leading B, gaps allowed, by length true: a seek: 40b0fd397: 20 inputs, a wrong picture in 20 (40 pictures), 20 of them with 0 counted; counted in all 0; 0 films ended
+I with no recovery point, 2 leading B, gaps allowed, by length true: a seek: f4fc79fb1: 20 inputs, a wrong picture in 5 (10 pictures), 5 of them with 0 counted; counted in all 0; 0 films ended
+I with no recovery point, 2 leading B, gaps allowed, by length true: the film begins there: 40b0fd397: 20 inputs, a wrong picture in 20 (40 pictures), 20 of them with 0 counted; counted in all 0; 0 films ended
+I with no recovery point, 2 leading B, gaps allowed, by length true: the film begins there: f4fc79fb1: 20 inputs, a wrong picture in 5 (10 pictures), 5 of them with 0 counted; counted in all 0; 0 films ended
+I with no recovery point, 2 leading B, gaps allowed, by length false: a seek: 40b0fd397: 20 inputs, a wrong picture in 20 (40 pictures), 20 of them with 0 counted; counted in all 0; 0 films ended
+I with no recovery point, 2 leading B, gaps allowed, by length false: a seek: f4fc79fb1: 20 inputs, a wrong picture in 5 (10 pictures), 5 of them with 0 counted; counted in all 0; 0 films ended
+I with no recovery point, 2 leading B, gaps allowed, by length false: the film begins there: 40b0fd397: 20 inputs, a wrong picture in 20 (40 pictures), 20 of them with 0 counted; counted in all 0; 0 films ended
+I with no recovery point, 2 leading B, gaps allowed, by length false: the film begins there: f4fc79fb1: 20 inputs, a wrong picture in 5 (10 pictures), 5 of them with 0 counted; counted in all 0; 0 films ended
+I with a recovery point of 0, 1 leading B, frame_num of 8 bits, by length true: a seek: 40b0fd397: 20 inputs, a wrong picture in 20 (20 pictures), 20 of them with 0 counted; counted in all 0; 0 films ended
+I with a recovery point of 0, 1 leading B, frame_num of 8 bits, by length true: a seek: f4fc79fb1: 20 inputs, a wrong picture in 1 (1 pictures), 1 of them with 0 counted; counted in all 0; 0 films ended
+I with a recovery point of 0, 1 leading B, frame_num of 8 bits, by length true: the film begins there: 40b0fd397: 20 inputs, a wrong picture in 20 (20 pictures), 20 of them with 0 counted; counted in all 0; 0 films ended
+I with a recovery point of 0, 1 leading B, frame_num of 8 bits, by length true: the film begins there: f4fc79fb1: 20 inputs, a wrong picture in 1 (1 pictures), 1 of them with 0 counted; counted in all 0; 0 films ended
+I with a recovery point of 0, 1 leading B, frame_num of 8 bits, by length false: a seek: 40b0fd397: 20 inputs, a wrong picture in 20 (20 pictures), 20 of them with 0 counted; counted in all 0; 0 films ended
+I with a recovery point of 0, 1 leading B, frame_num of 8 bits, by length false: a seek: f4fc79fb1: 20 inputs, a wrong picture in 1 (1 pictures), 1 of them with 0 counted; counted in all 0; 0 films ended
+I with a recovery point of 0, 1 leading B, frame_num of 8 bits, by length false: the film begins there: 40b0fd397: 20 inputs, a wrong picture in 20 (20 pictures), 20 of them with 0 counted; counted in all 0; 0 films ended
+I with a recovery point of 0, 1 leading B, frame_num of 8 bits, by length false: the film begins there: f4fc79fb1: 20 inputs, a wrong picture in 1 (1 pictures), 1 of them with 0 counted; counted in all 0; 0 films ended
+I with a recovery point of 0, 2 leading B, frame_num of 8 bits, by length true: a seek: 40b0fd397: 20 inputs, a wrong picture in 20 (40 pictures), 20 of them with 0 counted; counted in all 0; 0 films ended
+I with a recovery point of 0, 2 leading B, frame_num of 8 bits, by length true: a seek: f4fc79fb1: 20 inputs, a wrong picture in 1 (2 pictures), 1 of them with 0 counted; counted in all 0; 0 films ended
+I with a recovery point of 0, 2 leading B, frame_num of 8 bits, by length true: the film begins there: 40b0fd397: 20 inputs, a wrong picture in 20 (40 pictures), 20 of them with 0 counted; counted in all 0; 0 films ended
+I with a recovery point of 0, 2 leading B, frame_num of 8 bits, by length true: the film begins there: f4fc79fb1: 20 inputs, a wrong picture in 1 (2 pictures), 1 of them with 0 counted; counted in all 0; 0 films ended
+I with a recovery point of 0, 2 leading B, frame_num of 8 bits, by length false: a seek: 40b0fd397: 20 inputs, a wrong picture in 20 (40 pictures), 20 of them with 0 counted; counted in all 0; 0 films ended
+I with a recovery point of 0, 2 leading B, frame_num of 8 bits, by length false: a seek: f4fc79fb1: 20 inputs, a wrong picture in 1 (2 pictures), 1 of them with 0 counted; counted in all 0; 0 films ended
+I with a recovery point of 0, 2 leading B, frame_num of 8 bits, by length false: the film begins there: 40b0fd397: 20 inputs, a wrong picture in 20 (40 pictures), 20 of them with 0 counted; counted in all 0; 0 films ended
+I with a recovery point of 0, 2 leading B, frame_num of 8 bits, by length false: the film begins there: f4fc79fb1: 20 inputs, a wrong picture in 1 (2 pictures), 1 of them with 0 counted; counted in all 0; 0 films ended
+I with no recovery point, 1 leading B, frame_num of 8 bits, by length true: a seek: 40b0fd397: 20 inputs, a wrong picture in 20 (20 pictures), 20 of them with 0 counted; counted in all 0; 0 films ended
+I with no recovery point, 1 leading B, frame_num of 8 bits, by length true: a seek: f4fc79fb1: 20 inputs, a wrong picture in 1 (1 pictures), 1 of them with 0 counted; counted in all 0; 0 films ended
+I with no recovery point, 1 leading B, frame_num of 8 bits, by length true: the film begins there: 40b0fd397: 20 inputs, a wrong picture in 20 (20 pictures), 20 of them with 0 counted; counted in all 0; 0 films ended
+I with no recovery point, 1 leading B, frame_num of 8 bits, by length true: the film begins there: f4fc79fb1: 20 inputs, a wrong picture in 1 (1 pictures), 1 of them with 0 counted; counted in all 0; 0 films ended
+I with no recovery point, 1 leading B, frame_num of 8 bits, by length false: a seek: 40b0fd397: 20 inputs, a wrong picture in 20 (20 pictures), 20 of them with 0 counted; counted in all 0; 0 films ended
+I with no recovery point, 1 leading B, frame_num of 8 bits, by length false: a seek: f4fc79fb1: 20 inputs, a wrong picture in 1 (1 pictures), 1 of them with 0 counted; counted in all 0; 0 films ended
+I with no recovery point, 1 leading B, frame_num of 8 bits, by length false: the film begins there: 40b0fd397: 20 inputs, a wrong picture in 20 (20 pictures), 20 of them with 0 counted; counted in all 0; 0 films ended
+I with no recovery point, 1 leading B, frame_num of 8 bits, by length false: the film begins there: f4fc79fb1: 20 inputs, a wrong picture in 1 (1 pictures), 1 of them with 0 counted; counted in all 0; 0 films ended
+I with no recovery point, 2 leading B, frame_num of 8 bits, by length true: a seek: 40b0fd397: 20 inputs, a wrong picture in 20 (40 pictures), 20 of them with 0 counted; counted in all 0; 0 films ended
+I with no recovery point, 2 leading B, frame_num of 8 bits, by length true: a seek: f4fc79fb1: 20 inputs, a wrong picture in 1 (2 pictures), 1 of them with 0 counted; counted in all 0; 0 films ended
+I with no recovery point, 2 leading B, frame_num of 8 bits, by length true: the film begins there: 40b0fd397: 20 inputs, a wrong picture in 20 (40 pictures), 20 of them with 0 counted; counted in all 0; 0 films ended
+I with no recovery point, 2 leading B, frame_num of 8 bits, by length true: the film begins there: f4fc79fb1: 20 inputs, a wrong picture in 1 (2 pictures), 1 of them with 0 counted; counted in all 0; 0 films ended
+I with no recovery point, 2 leading B, frame_num of 8 bits, by length false: a seek: 40b0fd397: 20 inputs, a wrong picture in 20 (40 pictures), 20 of them with 0 counted; counted in all 0; 0 films ended
+I with no recovery point, 2 leading B, frame_num of 8 bits, by length false: a seek: f4fc79fb1: 20 inputs, a wrong picture in 1 (2 pictures), 1 of them with 0 counted; counted in all 0; 0 films ended
+I with no recovery point, 2 leading B, frame_num of 8 bits, by length false: the film begins there: 40b0fd397: 20 inputs, a wrong picture in 20 (40 pictures), 20 of them with 0 counted; counted in all 0; 0 films ended
+I with no recovery point, 2 leading B, frame_num of 8 bits, by length false: the film begins there: f4fc79fb1: 20 inputs, a wrong picture in 1 (2 pictures), 1 of them with 0 counted; counted in all 0; 0 films ended
+== a reference picture missing before a B picture
+I B P, no gaps, a P not in the file: 40b0fd397: 15 inputs, a wrong picture in 15 (75 pictures), 15 of them with 0 counted; counted in all 0; 0 films ended
+I B P, no gaps, a P not in the file: f4fc79fb1: 15 inputs, a wrong picture in 0 (0 pictures), 0 of them with 0 counted; counted in all 75; 0 films ended
+I B P, no gaps, a P of size 0: 40b0fd397: 15 inputs, a wrong picture in 15 (75 pictures), 15 of them with 0 counted; counted in all 0; 0 films ended
+I B P, no gaps, a P of size 0: f4fc79fb1: 15 inputs, a wrong picture in 0 (0 pictures), 0 of them with 0 counted; counted in all 75; 0 films ended
+I B P, no gaps, a P all zeros: 40b0fd397: 15 inputs, a wrong picture in 15 (75 pictures), 15 of them with 0 counted; counted in all 0; 0 films ended
+I B P, no gaps, a P all zeros: f4fc79fb1: 15 inputs, a wrong picture in 0 (0 pictures), 0 of them with 0 counted; counted in all 90; 0 films ended
+I B P, no gaps, a P its header unreadable: 40b0fd397: 15 inputs, a wrong picture in 0 (0 pictures), 0 of them with 0 counted; counted in all 0; 15 films ended
+I B P, no gaps, a P its header unreadable: f4fc79fb1: 15 inputs, a wrong picture in 0 (0 pictures), 0 of them with 0 counted; counted in all 90; 0 films ended
+I B P, gaps allowed, a P not in the file: 40b0fd397: 15 inputs, a wrong picture in 15 (75 pictures), 15 of them with 0 counted; counted in all 0; 0 films ended
+I B P, gaps allowed, a P not in the file: f4fc79fb1: 15 inputs, a wrong picture in 12 (12 pictures), 3 of them with 0 counted; counted in all 60; 0 films ended
+I B P, gaps allowed, a P of size 0: 40b0fd397: 15 inputs, a wrong picture in 15 (75 pictures), 15 of them with 0 counted; counted in all 0; 0 films ended
+I B P, gaps allowed, a P of size 0: f4fc79fb1: 15 inputs, a wrong picture in 12 (12 pictures), 3 of them with 0 counted; counted in all 60; 0 films ended
+I B P, gaps allowed, a P all zeros: 40b0fd397: 15 inputs, a wrong picture in 15 (75 pictures), 15 of them with 0 counted; counted in all 0; 0 films ended
+I B P, gaps allowed, a P all zeros: f4fc79fb1: 15 inputs, a wrong picture in 0 (0 pictures), 0 of them with 0 counted; counted in all 90; 0 films ended
+I B P, gaps allowed, a P its header unreadable: 40b0fd397: 15 inputs, a wrong picture in 0 (0 pictures), 0 of them with 0 counted; counted in all 0; 15 films ended
+I B P, gaps allowed, a P its header unreadable: f4fc79fb1: 15 inputs, a wrong picture in 0 (0 pictures), 0 of them with 0 counted; counted in all 90; 0 films ended
+== S2: an entry sample without a picture behind a marked picture that is no entry one, the marks mixed
+HEVC groups of 2, only entries marked, an IDR of size 0: 40b0fd397: 5 inputs, a wrong picture in 5 (5 pictures), 5 of them with 0 counted; counted in all 0; 0 films ended
+HEVC groups of 2, only entries marked, an IDR of size 0: f4fc79fb1: 5 inputs, a wrong picture in 0 (0 pictures), 0 of them with 0 counted; counted in all 10; 0 films ended
+HEVC groups of 2, and the P right before marked too, an IDR of size 0: 40b0fd397: 5 inputs, a wrong picture in 5 (5 pictures), 5 of them with 0 counted; counted in all 0; 0 films ended
+HEVC groups of 2, and the P right before marked too, an IDR of size 0: f4fc79fb1: 5 inputs, a wrong picture in 5 (5 pictures), 5 of them with 0 counted; counted in all 0; 0 films ended
+HEVC groups of 2, only entries marked, an IDR sets only: 40b0fd397: 5 inputs, a wrong picture in 5 (5 pictures), 5 of them with 0 counted; counted in all 0; 0 films ended
+HEVC groups of 2, only entries marked, an IDR sets only: f4fc79fb1: 5 inputs, a wrong picture in 0 (0 pictures), 0 of them with 0 counted; counted in all 10; 0 films ended
+HEVC groups of 2, and the P right before marked too, an IDR sets only: 40b0fd397: 5 inputs, a wrong picture in 5 (5 pictures), 5 of them with 0 counted; counted in all 0; 0 films ended
+HEVC groups of 2, and the P right before marked too, an IDR sets only: f4fc79fb1: 5 inputs, a wrong picture in 5 (5 pictures), 5 of them with 0 counted; counted in all 0; 0 films ended
+H.264 groups of 2, only entries marked, an IDR of size 0: 40b0fd397: 5 inputs, a wrong picture in 5 (5 pictures), 5 of them with 0 counted; counted in all 0; 0 films ended
+H.264 groups of 2, only entries marked, an IDR of size 0: f4fc79fb1: 5 inputs, a wrong picture in 0 (0 pictures), 0 of them with 0 counted; counted in all 10; 0 films ended
+H.264 groups of 2, and the P right before marked too, an IDR of size 0: 40b0fd397: 5 inputs, a wrong picture in 5 (5 pictures), 5 of them with 0 counted; counted in all 0; 0 films ended
+H.264 groups of 2, and the P right before marked too, an IDR of size 0: f4fc79fb1: 5 inputs, a wrong picture in 5 (5 pictures), 5 of them with 0 counted; counted in all 0; 0 films ended
+H.264 groups of 2, only entries marked, an IDR sets only: 40b0fd397: 5 inputs, a wrong picture in 5 (5 pictures), 5 of them with 0 counted; counted in all 0; 0 films ended
+H.264 groups of 2, only entries marked, an IDR sets only: f4fc79fb1: 5 inputs, a wrong picture in 0 (0 pictures), 0 of them with 0 counted; counted in all 10; 0 films ended
+H.264 groups of 2, and the P right before marked too, an IDR sets only: 40b0fd397: 5 inputs, a wrong picture in 5 (5 pictures), 5 of them with 0 counted; counted in all 0; 0 films ended
+H.264 groups of 2, and the P right before marked too, an IDR sets only: f4fc79fb1: 5 inputs, a wrong picture in 5 (5 pictures), 5 of them with 0 counted; counted in all 0; 0 films ended
+== the high of 897d1b830 and the builder's shape: a marked IDR sample without a picture before a CRA, an I, a recovery point
+HEVC, before a CRA, marks Entry, of size 0: 40b0fd397: 3 inputs, a wrong picture in 3 (3 pictures), 3 of them with 0 counted; counted in all 0; 0 films ended
+HEVC, before a CRA, marks Entry, of size 0: f4fc79fb1: 3 inputs, a wrong picture in 0 (0 pictures), 0 of them with 0 counted; counted in all 6; 0 films ended
+HEVC, before a CRA, marks Entry, an SEI only: 40b0fd397: 3 inputs, a wrong picture in 3 (3 pictures), 3 of them with 0 counted; counted in all 0; 0 films ended
+HEVC, before a CRA, marks Entry, an SEI only: f4fc79fb1: 3 inputs, a wrong picture in 0 (0 pictures), 0 of them with 0 counted; counted in all 6; 0 films ended
+HEVC, before a CRA, marks Entry, sets only: 40b0fd397: 3 inputs, a wrong picture in 3 (3 pictures), 3 of them with 0 counted; counted in all 0; 0 films ended
+HEVC, before a CRA, marks Entry, sets only: f4fc79fb1: 3 inputs, a wrong picture in 3 (3 pictures), 3 of them with 0 counted; counted in all 0; 0 films ended
+HEVC, before a CRA, marks Entry, not in the file: 40b0fd397: 3 inputs, a wrong picture in 3 (3 pictures), 3 of them with 0 counted; counted in all 0; 0 films ended
+HEVC, before a CRA, marks Entry, not in the file: f4fc79fb1: 3 inputs, a wrong picture in 3 (3 pictures), 3 of them with 0 counted; counted in all 0; 0 films ended
+HEVC, before a CRA, marks Idr, of size 0: 40b0fd397: 3 inputs, a wrong picture in 3 (3 pictures), 3 of them with 0 counted; counted in all 0; 0 films ended
+HEVC, before a CRA, marks Idr, of size 0: f4fc79fb1: 3 inputs, a wrong picture in 0 (0 pictures), 0 of them with 0 counted; counted in all 6; 0 films ended
+HEVC, before a CRA, marks Idr, an SEI only: 40b0fd397: 3 inputs, a wrong picture in 3 (3 pictures), 3 of them with 0 counted; counted in all 0; 0 films ended
+HEVC, before a CRA, marks Idr, an SEI only: f4fc79fb1: 3 inputs, a wrong picture in 0 (0 pictures), 0 of them with 0 counted; counted in all 6; 0 films ended
+HEVC, before a CRA, marks Idr, sets only: 40b0fd397: 3 inputs, a wrong picture in 3 (3 pictures), 3 of them with 0 counted; counted in all 0; 0 films ended
+HEVC, before a CRA, marks Idr, sets only: f4fc79fb1: 3 inputs, a wrong picture in 0 (0 pictures), 0 of them with 0 counted; counted in all 6; 0 films ended
+HEVC, before a CRA, marks Idr, not in the file: 40b0fd397: 3 inputs, a wrong picture in 3 (3 pictures), 3 of them with 0 counted; counted in all 0; 0 films ended
+HEVC, before a CRA, marks Idr, not in the file: f4fc79fb1: 3 inputs, a wrong picture in 3 (3 pictures), 3 of them with 0 counted; counted in all 0; 0 films ended
+HEVC, before a CRA, marks Every, of size 0: 40b0fd397: 3 inputs, a wrong picture in 3 (3 pictures), 3 of them with 0 counted; counted in all 0; 0 films ended
+HEVC, before a CRA, marks Every, of size 0: f4fc79fb1: 3 inputs, a wrong picture in 2 (2 pictures), 2 of them with 0 counted; counted in all 2; 0 films ended
+HEVC, before a CRA, marks Every, an SEI only: 40b0fd397: 3 inputs, a wrong picture in 3 (3 pictures), 3 of them with 0 counted; counted in all 0; 0 films ended
+HEVC, before a CRA, marks Every, an SEI only: f4fc79fb1: 3 inputs, a wrong picture in 2 (2 pictures), 2 of them with 0 counted; counted in all 2; 0 films ended
+HEVC, before a CRA, marks Every, sets only: 40b0fd397: 3 inputs, a wrong picture in 3 (3 pictures), 3 of them with 0 counted; counted in all 0; 0 films ended
+HEVC, before a CRA, marks Every, sets only: f4fc79fb1: 3 inputs, a wrong picture in 3 (3 pictures), 3 of them with 0 counted; counted in all 0; 0 films ended
+HEVC, before a CRA, marks Every, not in the file: 40b0fd397: 3 inputs, a wrong picture in 3 (3 pictures), 3 of them with 0 counted; counted in all 0; 0 films ended
+HEVC, before a CRA, marks Every, not in the file: f4fc79fb1: 3 inputs, a wrong picture in 3 (3 pictures), 3 of them with 0 counted; counted in all 0; 0 films ended
+H.264, before an I with a recovery point, marks Entry, of size 0: 40b0fd397: 3 inputs, a wrong picture in 3 (3 pictures), 3 of them with 0 counted; counted in all 0; 0 films ended
+H.264, before an I with a recovery point, marks Entry, of size 0: f4fc79fb1: 3 inputs, a wrong picture in 0 (0 pictures), 0 of them with 0 counted; counted in all 6; 0 films ended
+H.264, before an I with a recovery point, marks Entry, an SEI only: 40b0fd397: 3 inputs, a wrong picture in 3 (3 pictures), 3 of them with 0 counted; counted in all 0; 0 films ended
+H.264, before an I with a recovery point, marks Entry, an SEI only: f4fc79fb1: 3 inputs, a wrong picture in 0 (0 pictures), 0 of them with 0 counted; counted in all 6; 0 films ended
+H.264, before an I with a recovery point, marks Entry, sets only: 40b0fd397: 3 inputs, a wrong picture in 3 (3 pictures), 3 of them with 0 counted; counted in all 0; 0 films ended
+H.264, before an I with a recovery point, marks Entry, sets only: f4fc79fb1: 3 inputs, a wrong picture in 3 (3 pictures), 3 of them with 0 counted; counted in all 0; 0 films ended
+H.264, before an I with a recovery point, marks Entry, not in the file: 40b0fd397: 3 inputs, a wrong picture in 3 (3 pictures), 3 of them with 0 counted; counted in all 0; 0 films ended
+H.264, before an I with a recovery point, marks Entry, not in the file: f4fc79fb1: 3 inputs, a wrong picture in 3 (3 pictures), 3 of them with 0 counted; counted in all 0; 0 films ended
+H.264, before an I with a recovery point, marks Idr, of size 0: 40b0fd397: 3 inputs, a wrong picture in 3 (3 pictures), 3 of them with 0 counted; counted in all 0; 0 films ended
+H.264, before an I with a recovery point, marks Idr, of size 0: f4fc79fb1: 3 inputs, a wrong picture in 0 (0 pictures), 0 of them with 0 counted; counted in all 6; 0 films ended
+H.264, before an I with a recovery point, marks Idr, an SEI only: 40b0fd397: 3 inputs, a wrong picture in 3 (3 pictures), 3 of them with 0 counted; counted in all 0; 0 films ended
+H.264, before an I with a recovery point, marks Idr, an SEI only: f4fc79fb1: 3 inputs, a wrong picture in 0 (0 pictures), 0 of them with 0 counted; counted in all 6; 0 films ended
+H.264, before an I with a recovery point, marks Idr, sets only: 40b0fd397: 3 inputs, a wrong picture in 3 (3 pictures), 3 of them with 0 counted; counted in all 0; 0 films ended
+H.264, before an I with a recovery point, marks Idr, sets only: f4fc79fb1: 3 inputs, a wrong picture in 0 (0 pictures), 0 of them with 0 counted; counted in all 6; 0 films ended
+H.264, before an I with a recovery point, marks Idr, not in the file: 40b0fd397: 3 inputs, a wrong picture in 3 (3 pictures), 3 of them with 0 counted; counted in all 0; 0 films ended
+H.264, before an I with a recovery point, marks Idr, not in the file: f4fc79fb1: 3 inputs, a wrong picture in 3 (3 pictures), 3 of them with 0 counted; counted in all 0; 0 films ended
+H.264, before an I with a recovery point, marks Every, of size 0: 40b0fd397: 3 inputs, a wrong picture in 3 (3 pictures), 3 of them with 0 counted; counted in all 0; 0 films ended
+H.264, before an I with a recovery point, marks Every, of size 0: f4fc79fb1: 3 inputs, a wrong picture in 2 (2 pictures), 2 of them with 0 counted; counted in all 2; 0 films ended
+H.264, before an I with a recovery point, marks Every, an SEI only: 40b0fd397: 3 inputs, a wrong picture in 3 (3 pictures), 3 of them with 0 counted; counted in all 0; 0 films ended
+H.264, before an I with a recovery point, marks Every, an SEI only: f4fc79fb1: 3 inputs, a wrong picture in 2 (2 pictures), 2 of them with 0 counted; counted in all 2; 0 films ended
+H.264, before an I with a recovery point, marks Every, sets only: 40b0fd397: 3 inputs, a wrong picture in 3 (3 pictures), 3 of them with 0 counted; counted in all 0; 0 films ended
+H.264, before an I with a recovery point, marks Every, sets only: f4fc79fb1: 3 inputs, a wrong picture in 3 (3 pictures), 3 of them with 0 counted; counted in all 0; 0 films ended
+H.264, before an I with a recovery point, marks Every, not in the file: 40b0fd397: 3 inputs, a wrong picture in 3 (3 pictures), 3 of them with 0 counted; counted in all 0; 0 films ended
+H.264, before an I with a recovery point, marks Every, not in the file: f4fc79fb1: 3 inputs, a wrong picture in 3 (3 pictures), 3 of them with 0 counted; counted in all 0; 0 films ended
+H.264, before an I, marks Entry, of size 0: 40b0fd397: 3 inputs, a wrong picture in 3 (3 pictures), 3 of them with 0 counted; counted in all 0; 0 films ended
+H.264, before an I, marks Entry, of size 0: f4fc79fb1: 3 inputs, a wrong picture in 0 (0 pictures), 0 of them with 0 counted; counted in all 6; 0 films ended
+H.264, before an I, marks Entry, an SEI only: 40b0fd397: 3 inputs, a wrong picture in 3 (3 pictures), 3 of them with 0 counted; counted in all 0; 0 films ended
+H.264, before an I, marks Entry, an SEI only: f4fc79fb1: 3 inputs, a wrong picture in 0 (0 pictures), 0 of them with 0 counted; counted in all 6; 0 films ended
+H.264, before an I, marks Entry, sets only: 40b0fd397: 3 inputs, a wrong picture in 3 (3 pictures), 3 of them with 0 counted; counted in all 0; 0 films ended
+H.264, before an I, marks Entry, sets only: f4fc79fb1: 3 inputs, a wrong picture in 0 (0 pictures), 0 of them with 0 counted; counted in all 6; 0 films ended
+H.264, before an I, marks Entry, not in the file: 40b0fd397: 3 inputs, a wrong picture in 3 (3 pictures), 3 of them with 0 counted; counted in all 0; 0 films ended
+H.264, before an I, marks Entry, not in the file: f4fc79fb1: 3 inputs, a wrong picture in 3 (3 pictures), 3 of them with 0 counted; counted in all 0; 0 films ended
+H.264, before an I, marks Idr, of size 0: 40b0fd397: 3 inputs, a wrong picture in 3 (3 pictures), 3 of them with 0 counted; counted in all 0; 0 films ended
+H.264, before an I, marks Idr, of size 0: f4fc79fb1: 3 inputs, a wrong picture in 0 (0 pictures), 0 of them with 0 counted; counted in all 6; 0 films ended
+H.264, before an I, marks Idr, an SEI only: 40b0fd397: 3 inputs, a wrong picture in 3 (3 pictures), 3 of them with 0 counted; counted in all 0; 0 films ended
+H.264, before an I, marks Idr, an SEI only: f4fc79fb1: 3 inputs, a wrong picture in 0 (0 pictures), 0 of them with 0 counted; counted in all 6; 0 films ended
+H.264, before an I, marks Idr, sets only: 40b0fd397: 3 inputs, a wrong picture in 3 (3 pictures), 3 of them with 0 counted; counted in all 0; 0 films ended
+H.264, before an I, marks Idr, sets only: f4fc79fb1: 3 inputs, a wrong picture in 0 (0 pictures), 0 of them with 0 counted; counted in all 6; 0 films ended
+H.264, before an I, marks Idr, not in the file: 40b0fd397: 3 inputs, a wrong picture in 3 (3 pictures), 3 of them with 0 counted; counted in all 0; 0 films ended
+H.264, before an I, marks Idr, not in the file: f4fc79fb1: 3 inputs, a wrong picture in 3 (3 pictures), 3 of them with 0 counted; counted in all 0; 0 films ended
+H.264, before an I, marks Every, of size 0: 40b0fd397: 3 inputs, a wrong picture in 3 (3 pictures), 3 of them with 0 counted; counted in all 0; 0 films ended
+H.264, before an I, marks Every, of size 0: f4fc79fb1: 3 inputs, a wrong picture in 2 (2 pictures), 2 of them with 0 counted; counted in all 2; 0 films ended
+H.264, before an I, marks Every, an SEI only: 40b0fd397: 3 inputs, a wrong picture in 3 (3 pictures), 3 of them with 0 counted; counted in all 0; 0 films ended
+H.264, before an I, marks Every, an SEI only: f4fc79fb1: 3 inputs, a wrong picture in 2 (2 pictures), 2 of them with 0 counted; counted in all 2; 0 films ended
+H.264, before an I, marks Every, sets only: 40b0fd397: 3 inputs, a wrong picture in 3 (3 pictures), 3 of them with 0 counted; counted in all 0; 0 films ended
+H.264, before an I, marks Every, sets only: f4fc79fb1: 3 inputs, a wrong picture in 3 (3 pictures), 3 of them with 0 counted; counted in all 0; 0 films ended
+H.264, before an I, marks Every, not in the file: 40b0fd397: 3 inputs, a wrong picture in 3 (3 pictures), 3 of them with 0 counted; counted in all 0; 0 films ended
+H.264, before an I, marks Every, not in the file: f4fc79fb1: 3 inputs, a wrong picture in 3 (3 pictures), 3 of them with 0 counted; counted in all 0; 0 films ended
+H.264, before an I with a recovery point, gaps allowed, marks Entry, of size 0: 40b0fd397: 3 inputs, a wrong picture in 3 (3 pictures), 3 of them with 0 counted; counted in all 0; 0 films ended
+H.264, before an I with a recovery point, gaps allowed, marks Entry, of size 0: f4fc79fb1: 3 inputs, a wrong picture in 0 (0 pictures), 0 of them with 0 counted; counted in all 6; 0 films ended
+H.264, before an I with a recovery point, gaps allowed, marks Entry, an SEI only: 40b0fd397: 3 inputs, a wrong picture in 3 (3 pictures), 3 of them with 0 counted; counted in all 0; 0 films ended
+H.264, before an I with a recovery point, gaps allowed, marks Entry, an SEI only: f4fc79fb1: 3 inputs, a wrong picture in 0 (0 pictures), 0 of them with 0 counted; counted in all 6; 0 films ended
+H.264, before an I with a recovery point, gaps allowed, marks Entry, sets only: 40b0fd397: 3 inputs, a wrong picture in 3 (3 pictures), 3 of them with 0 counted; counted in all 0; 0 films ended
+H.264, before an I with a recovery point, gaps allowed, marks Entry, sets only: f4fc79fb1: 3 inputs, a wrong picture in 3 (3 pictures), 3 of them with 0 counted; counted in all 0; 0 films ended
+H.264, before an I with a recovery point, gaps allowed, marks Entry, not in the file: 40b0fd397: 3 inputs, a wrong picture in 3 (3 pictures), 3 of them with 0 counted; counted in all 0; 0 films ended
+H.264, before an I with a recovery point, gaps allowed, marks Entry, not in the file: f4fc79fb1: 3 inputs, a wrong picture in 3 (3 pictures), 3 of them with 0 counted; counted in all 0; 0 films ended
+H.264, before an I with a recovery point, gaps allowed, marks Idr, of size 0: 40b0fd397: 3 inputs, a wrong picture in 3 (3 pictures), 3 of them with 0 counted; counted in all 0; 0 films ended
+H.264, before an I with a recovery point, gaps allowed, marks Idr, of size 0: f4fc79fb1: 3 inputs, a wrong picture in 0 (0 pictures), 0 of them with 0 counted; counted in all 6; 0 films ended
+H.264, before an I with a recovery point, gaps allowed, marks Idr, an SEI only: 40b0fd397: 3 inputs, a wrong picture in 3 (3 pictures), 3 of them with 0 counted; counted in all 0; 0 films ended
+H.264, before an I with a recovery point, gaps allowed, marks Idr, an SEI only: f4fc79fb1: 3 inputs, a wrong picture in 0 (0 pictures), 0 of them with 0 counted; counted in all 6; 0 films ended
+H.264, before an I with a recovery point, gaps allowed, marks Idr, sets only: 40b0fd397: 3 inputs, a wrong picture in 3 (3 pictures), 3 of them with 0 counted; counted in all 0; 0 films ended
+H.264, before an I with a recovery point, gaps allowed, marks Idr, sets only: f4fc79fb1: 3 inputs, a wrong picture in 0 (0 pictures), 0 of them with 0 counted; counted in all 6; 0 films ended
+H.264, before an I with a recovery point, gaps allowed, marks Idr, not in the file: 40b0fd397: 3 inputs, a wrong picture in 3 (3 pictures), 3 of them with 0 counted; counted in all 0; 0 films ended
+H.264, before an I with a recovery point, gaps allowed, marks Idr, not in the file: f4fc79fb1: 3 inputs, a wrong picture in 3 (3 pictures), 3 of them with 0 counted; counted in all 0; 0 films ended
+H.264, before an I with a recovery point, gaps allowed, marks Every, of size 0: 40b0fd397: 3 inputs, a wrong picture in 3 (3 pictures), 3 of them with 0 counted; counted in all 0; 0 films ended
+H.264, before an I with a recovery point, gaps allowed, marks Every, of size 0: f4fc79fb1: 3 inputs, a wrong picture in 2 (2 pictures), 2 of them with 0 counted; counted in all 2; 0 films ended
+H.264, before an I with a recovery point, gaps allowed, marks Every, an SEI only: 40b0fd397: 3 inputs, a wrong picture in 3 (3 pictures), 3 of them with 0 counted; counted in all 0; 0 films ended
+H.264, before an I with a recovery point, gaps allowed, marks Every, an SEI only: f4fc79fb1: 3 inputs, a wrong picture in 2 (2 pictures), 2 of them with 0 counted; counted in all 2; 0 films ended
+H.264, before an I with a recovery point, gaps allowed, marks Every, sets only: 40b0fd397: 3 inputs, a wrong picture in 3 (3 pictures), 3 of them with 0 counted; counted in all 0; 0 films ended
+H.264, before an I with a recovery point, gaps allowed, marks Every, sets only: f4fc79fb1: 3 inputs, a wrong picture in 3 (3 pictures), 3 of them with 0 counted; counted in all 0; 0 films ended
+H.264, before an I with a recovery point, gaps allowed, marks Every, not in the file: 40b0fd397: 3 inputs, a wrong picture in 3 (3 pictures), 3 of them with 0 counted; counted in all 0; 0 films ended
+H.264, before an I with a recovery point, gaps allowed, marks Every, not in the file: f4fc79fb1: 3 inputs, a wrong picture in 3 (3 pictures), 3 of them with 0 counted; counted in all 0; 0 films ended

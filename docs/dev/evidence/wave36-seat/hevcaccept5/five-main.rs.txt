@@ -299,12 +299,14 @@ fn hunt(secs: u64, seed: u64) {
     let hs: Vec<_> = (0..2).map(|_| { let (next, fixed) = (next.clone(), fixed.clone()); std::thread::spawn(move || {
         let mut t = Table::default();
         let mut films = 0;
-        while Instant::now() < end {
+        loop {
             let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            if if secs == 0 { i >= 400 } else { Instant::now() >= end } { break }
             let f = if i < fixed.len() { fixed[i].clone() } else { thrown(seed + i as u64) };
             let Ok(g) = good_of(&f) else { continue };
             films += 1;
-            let c = if f.hevc { "HEVC" } else { "H.264" };
+            let gaps = !f.hevc && [1, 2, 4].iter().any(|&refs| [false, true].iter().any(|&poc2| f.aus[0][0] == hk::sets(hk::Cfg { gaps: true, refs, poc2, ..hk::C })[0]));
+            let c = if f.hevc { "HEVC" } else if gaps { "H.264, gaps allowed," } else { "H.264" };
             let n = f.aus.len();
             let all: Vec<Vec<(&str, Dat)>> = (0..n).map(|a| tears(&f, a).into_iter().take(8).collect()).collect();
             let mut d = dice(seed + 7 * i as u64);
@@ -324,6 +326,7 @@ fn hunt(secs: u64, seed: u64) {
                     t.add(format!("{c} 1 WRONG, {told} | marks {m:?} | {}", what.join(" + ")), k, || format!("{} by length {by_length} {w:?} kinds {} marks {}: wrong {k} counted {}", f.name, f.aus.iter().map(|a| kind(f.hevc, a)).collect::<String>(), s.iter().map(|x| if x.key { 'k' } else { '.' }).collect::<String>(), r.lost));
                 };
                 for a in 0..n { for k in 0..8 { note(&mut t, &[(a, k)], &mut bad); } }
+                if secs == 0 { continue }
                 for a in 0..n { for b in a + 1..n { for k in 0..8 { for j in 0..8 {
                     if i >= fixed.len() && d.r(4) > 0 { continue }
                     note(&mut t, &[(a, k), (b, j)], &mut bad);
@@ -368,6 +371,53 @@ fn bound() {
         let g: Good = run(false, 0, &ops(&f, &s, true, true), true).frames.into_iter().collect();
         for gone in every - 3..every + cnt + 2 { let mut x = s.clone(); x[gone].d = Dat::Gone; let o = ops(&f, &x, true, true); let l = |v| { let r = run(false, v, &o, true); format!("right {}, wrong {:?}, counted {}, {}", right(&r, &g).len(), wrong(&r, &g), r.lost, r.ended.map_or("to its end".into(), |e| format!("ENDS at sample {}", o[e].0))) }; println!("S1: gaps {gaps}, points every {every} over {cnt}, sample {gone} not in the file (point at {every}): 40b0fd397 {}; f4fc79fb1 {}", l(4), l(5)); }
     } }
+}
+
+/// Each way to a wrong picture by films of its own, at both commits.
+fn ways() {
+    let g = hk::Cfg { gaps: true, ..hk::C };
+    let mk = |hevc: bool, name: &str, aus: Vec<Au>| Film { hevc, name: name.into(), aus };
+    let line = |what: String, f: &Film, runs: Vec<Vec<(i64, Op)>>| {
+        let good: Good = run(f.hevc, 0, &ops(f, &samples(f, Mk::None), true, true), true).frames.into_iter().collect();
+        assert_eq!(good.len(), f.aus.len(), "{what}");
+        for (v, sha) in [(4u8, "40b0fd397"), (5, "f4fc79fb1")] {
+            let (mut w, mut un, mut p, mut lost, mut ends) = (0, 0, 0, 0, 0);
+            for o in &runs { let r = run(f.hevc, v, o, true); let k = wrong(&r, &good).len(); w += (k > 0) as u32; un += (k > 0 && r.lost == 0) as u32; p += k; lost += r.lost; ends += r.ended.is_some() as u32; }
+            println!("{what}: {sha}: {} inputs, a wrong picture in {w} ({p} pictures), {un} of them with 0 counted; counted in all {lost}; {ends} films ended", runs.len());
+        }
+    };
+    println!("== a plain seek, and a film that begins, at each I picture of open groups; nothing damaged");
+    for (gn, c) in [("", hk::C), (", gaps allowed", g), (", frame_num of 8 bits", hk::Cfg { lfn: 8, ..hk::C })] { for (rn, rec) in [("a recovery point of 0", Some(0)), ("no recovery point", None)] { for leads in [1, 2] {
+        let f = mk(false, "", hk::open_groups(c, 20, 3, rec, leads));
+        let s = samples(&f, Mk::Entry);
+        let at: Vec<usize> = (1..s.len()).filter(|&a| "CI".contains(kind(false, &f.aus[a]))).collect();
+        for by_length in [true, false] {
+            let sets: Vec<(i64, Op)> = f.aus[0].iter().filter(|u| is_set(false, u)).map(|u| (-5, Op::Nal(u.clone()))).collect();
+            let from = |a: usize| ops(&f, &s[a..], by_length, true).into_iter().filter(|x| x.0 != -5).collect::<Vec<_>>();
+            line(format!("I with {rn}, {leads} leading B{gn}, by length {by_length}: a seek"), &f, at.iter().map(|&a| { let mut o = ops(&f, &s[..3], by_length, true); o.push((-6, Op::Reset)); o.extend(from(a)); o }).collect());
+            line(format!("I with {rn}, {leads} leading B{gn}, by length {by_length}: the film begins there"), &f, at.iter().map(|&a| [sets.clone(), from(a)].concat()).collect());
+        }
+    } } }
+    println!("== a reference picture missing before a B picture");
+    for (gn, c) in [("no gaps", hk::C), ("gaps allowed", g)] {
+        let f = mk(false, "", hk::ibp(c, 3, 5));
+        let s = samples(&f, Mk::Entry);
+        for (dn, d) in [("not in the file", Dat::Gone), ("of size 0", Dat::Units(vec![])), ("all zeros", Dat::Raw(vec![0; 40])), ("its header unreadable", Dat::Units(vec![vec![0x61, 0x80]]))] {
+            line(format!("I B P, {gn}, a P {dn}"), &f, (1..s.len()).filter(|&a| f.aus[a].last().unwrap()[0] == 0x61).map(|a| { let mut x = s.clone(); x[a].d = d.clone(); ops(&f, &x, true, true) }).collect());
+        }
+    }
+    println!("== S2: an entry sample without a picture behind a marked picture that is no entry one, the marks mixed");
+    for hevc in [true, false] {
+        let f = if hevc { mk(true, "", hv::films().swap_remove(1).1) } else { mk(false, "", hk::films().swap_remove(1).1) };
+        for (dn, d) in [("of size 0", Dat::Units(vec![])), ("sets only", Dat::Units(f.aus[0].iter().filter(|u| is_set(hevc, u)).cloned().collect()))] { for (mn, odd) in [("only entries marked", false), ("and the P right before marked too", true)] {
+            line(format!("{} groups of 2, {mn}, an IDR {dn}", if hevc { "HEVC" } else { "H.264" }), &f, (2..f.aus.len()).step_by(2).map(|a| { let mut s = samples(&f, Mk::Entry); s[a - 1].key |= odd; s[a].d = d.clone(); ops(&f, &s, true, true) }).collect());
+        } }
+    }
+    println!("== the high of 897d1b830 and the builder's shape: a marked IDR sample without a picture before a CRA, an I, a recovery point");
+    let films = [mk(true, "HEVC, before a CRA", hv::more().swap_remove(0).1), mk(false, "H.264, before an I with a recovery point", hk::ones(hk::C, Some(0))), mk(false, "H.264, before an I", hk::ones(hk::C, None)), mk(false, "H.264, before an I with a recovery point, gaps allowed", hk::ones(g, Some(0)))];
+    for f in &films { for m in [Mk::Entry, Mk::Idr, Mk::Every] { for (dn, d) in [("of size 0", Dat::Units(vec![])), ("an SEI only", Dat::Units(if f.hevc { hv::sei() } else { vec![vec![6, 5, 1, 0, 0x80]] })), ("sets only", Dat::Units(f.aus[0].iter().filter(|u| is_set(f.hevc, u)).cloned().collect())), ("not in the file", Dat::Gone)] {
+        line(format!("{}, marks {m:?}, {dn}", f.name), f, (1..f.aus.len()).filter(|&a| a % 5 == 1).map(|a| { let mut s = samples(f, m); s[a].d = d.clone(); ops(f, &s, true, true) }).collect());
+    } } }
 }
 
 fn sessions(dir: &str) -> Vec<(String, Vec<(i64, Op)>)> {
@@ -510,5 +560,5 @@ fn kind_or(hevc: bool, a: &Au) -> char { catch_unwind(AssertUnwindSafe(|| kind(h
 fn main() {
     let a: Vec<String> = std::env::args().collect();
     let num = |i: usize| a.get(i).and_then(|s| s.parse().ok()).unwrap_or(0u64);
-    match a[1].as_str() { "n1" => n1(), "diff" => diff(num(2), false), "more" => diff(0, true), "hunt" => hunt(num(2), num(3)), "bound" => bound(), "mutate" => mutate(num(2), &a[3..]), "replay" => replay(a[2] == "hevc", &a[3]), _ => panic!("a mode") }
+    match a[1].as_str() { "n1" => n1(), "diff" => diff(num(2), false), "more" => diff(0, true), "hunt" => hunt(num(2), num(3)), "bound" => bound(), "ways" => ways(), "mutate" => mutate(num(2), &a[3..]), "replay" => replay(a[2] == "hevc", &a[3]), _ => panic!("a mode") }
 }

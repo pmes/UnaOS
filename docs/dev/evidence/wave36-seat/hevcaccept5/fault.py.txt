@@ -1,0 +1,17 @@
+import sys
+p=sys.argv[1];k=int(sys.argv[2]);s=open(p+".orig").read()
+M=[("none","",""),
+("the marks ignored","    fn empty(&mut self) -> bool {\n","    fn empty(&mut self) -> bool {\n        if true { return false; }\n"),
+("a marked empty sample is not lost there and then","        self.owed.is_none()\n","        false\n"),
+("the next picture never tells","            None => false,\n","            _ if true => false,\n            None => false,\n"),
+("one with nothing is never missing","!(self.marked && alone), //","false, //"),
+("sets alone are never a missing picture","!(self.entry && (self.marked || alone || new)), //","false, //"),
+("a file that marks all is not seen"," || (self.every && !self.mixed)",""),
+("an unmarked picture is not noted","            self.mixed = true;\n","            self.mixed = false;\n"),
+("the missing one lets go of nothing","(self.cut, self.skip_rasl) = (true, false);","(self.cut, self.skip_rasl) = (self.cut, false);"),
+("the missing one is not counted","                self.key.missing += 1;\n",""),
+("trusted never falls","(self.trusted, self.keys) = (entry, true);","(self.trusted, self.keys) = (true, true);"),
+]
+n,a,b=M[k]
+if a: assert s.count(a)==1,(n,s.count(a))
+open(p,"w").write(s.replace(a,b,1) if a else s); print(n)

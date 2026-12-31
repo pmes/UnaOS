@@ -1,0 +1,312 @@
+HEAD f4fc79fb19b53a21d3d61555a56bf81ba6a34185 target /root/unaos-bench/scratch/cloud/wave36/lanebench/tgt-n5s
+== --release -p hevc_core -- --nocapture --test-threads=2
+test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.21s
+test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.64s
+rext: 0 passed, 0 refused and known, 64 NOT RUN
+test result: ok. 38 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+NOT RUN hevc_core::amp_a_samsung_7: hevc/AMP_A_Samsung_7.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::amvp_a_mtk_4: hevc/AMVP_A_MTK_4.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::cip_a_panasonic_3: hevc/CIP_A_Panasonic_3.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::dblk_a_main10_vixs_4: hevc/DBLK_A_MAIN10_VIXS_4.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::dblk_a_sony_3: hevc/DBLK_A_SONY_3.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::initqp_b_main10_sony_1: hevc/INITQP_B_Main10_Sony_1.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::ltrpsps_a_qualcomm_1: hevc/LTRPSPS_A_Qualcomm_1.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::merge_a_ti_3: hevc/MERGE_A_TI_3.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::merge_f_mtk_4: hevc/MERGE_F_MTK_4.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::mvclip_a_qualcomm_3: hevc/MVCLIP_A_qualcomm_3.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::mvedge_a_qualcomm_3: hevc/MVEDGE_A_qualcomm_3.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::poc_a_bossen_3: hevc/POC_A_Bossen_3.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::rext_vectors_decode_or_are_refused_by_name: hevc/rext/ADJUST_IPRED_ANGLE_A_RExt_Mitsubishi_2.zip is not here, and is fetched only with UNAOS_
+NOT RUN hevc_core::rps_a_docomo_5: hevc/RPS_A_docomo_5.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::sao_a_mediatek_4: hevc/SAO_A_MediaTek_4.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::tmvp_a_ms_3: hevc/TMVP_A_MS_3.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::wp_a_main10_toshiba_3: hevc/WP_A_MAIN10_Toshiba_3.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::wp_a_toshiba_3: hevc/WP_A_Toshiba_3.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::wpp_a_ericsson_main10_2: hevc/WPP_A_ericsson_MAIN10_2.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::wpp_a_ericsson_main_2: hevc/WPP_A_ericsson_MAIN_2.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 64 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
+test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 27 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.37s
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.16s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+rc=0
+== --release -p h264_core -- --nocapture --test-threads=2
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.26s
+test result: ok. 42 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+NOT RUN h264_core::ba1_ft_c: jvt/BA1_FT_C.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::ba1_sony_d: jvt/BA1_Sony_D.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::ba2_sony_f: jvt/BA2_Sony_F.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::ba_mw_d: jvt/BA_MW_D.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::bamq1_jvc_c: jvt/BAMQ1_JVC_C.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::banm_mw_d: jvt/BANM_MW_D.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::caba1_sva_b: jvt/CABA1_SVA_B.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::caba2_sony_e: jvt/CABA2_Sony_E.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::caba3_sva_b: jvt/CABA3_SVA_B.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::caba3_toshiba_e: jvt/CABA3_TOSHIBA_E.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::cabast3_sony_e: jvt/CABAST3_Sony_E.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::cacqp3_sony_d: jvt/CACQP3_Sony_D.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::capcm1_sand_e: jvt/CAPCM1_Sand_E.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::cawp1_toshiba_e: jvt/CAWP1_TOSHIBA_E.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::chroma_422_is_refused_by_name: jvt/FRExt/Hi422FR1_SONY_A.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::ci_mw_d: jvt/CI_MW_D.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::cvbs3_sony_c: jvt/CVBS3_Sony_C.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::cvfc1_sony_c: jvt/CVFC1_Sony_C.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::cvpcmnl1_sva_c: jvt/CVPCMNL1_SVA_C.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::cvse2_sony_b: jvt/CVSE2_Sony_B.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::cvwp1_toshiba_e: jvt/CVWP1_TOSHIBA_E.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::cvwp2_toshiba_e: jvt/CVWP2_TOSHIBA_E.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::field_pictures_are_refused_by_name: jvt/CVFI1_Sony_D.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::fmo_is_refused_by_name: jvt/FM1_BT_B.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::frext1_panasonic_d: jvt/FRExt/FRExt1_Panasonic_D.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::frext2_panasonic_c: jvt/FRExt/FRExt2_Panasonic_C.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::hcafr1_hhi: jvt/FRExt/HCAFR1_HHI.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::hpcadq_brcm_b: jvt/FRExt/HPCADQ_BRCM_B.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::hpcalq_brcm_b: jvt/FRExt/HPCALQ_BRCM_B.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::hpcv_brcm_a: jvt/FRExt/HPCV_BRCM_A.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::hpcvnl_brcm_a: jvt/FRExt/HPCVNL_BRCM_A.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::ls_sva_d: jvt/LS_SVA_D.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::mbaff_is_refused_by_name: jvt/CAMA1_Sony_C.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::midr_mw_d: jvt/MIDR_MW_D.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::mps_mw_a: jvt/MPS_MW_A.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::mr1_bt_a: jvt/MR1_BT_A.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::mr2_tandberg_e: jvt/MR2_TANDBERG_E.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::nl1_sony_d: jvt/NL1_Sony_D.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::nl2_sony_h: jvt/NL2_Sony_H.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::nrf_mw_e: jvt/NRF_MW_E.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::sva_ba1_b: jvt/SVA_BA1_B.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::sva_nl1_b: jvt/SVA_NL1_B.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
+test result: ok. 33 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.08s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.21s
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+rc=0
+== -p hevc_core -- --nocapture --test-threads=2
+test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.16s
+test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.32s
+rext: 0 passed, 0 refused and known, 64 NOT RUN
+test result: ok. 38 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+NOT RUN hevc_core::amp_a_samsung_7: hevc/AMP_A_Samsung_7.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::amvp_a_mtk_4: hevc/AMVP_A_MTK_4.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::cip_a_panasonic_3: hevc/CIP_A_Panasonic_3.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::dblk_a_main10_vixs_4: hevc/DBLK_A_MAIN10_VIXS_4.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::dblk_a_sony_3: hevc/DBLK_A_SONY_3.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::initqp_b_main10_sony_1: hevc/INITQP_B_Main10_Sony_1.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::ltrpsps_a_qualcomm_1: hevc/LTRPSPS_A_Qualcomm_1.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::merge_a_ti_3: hevc/MERGE_A_TI_3.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::merge_f_mtk_4: hevc/MERGE_F_MTK_4.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::mvclip_a_qualcomm_3: hevc/MVCLIP_A_qualcomm_3.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::mvedge_a_qualcomm_3: hevc/MVEDGE_A_qualcomm_3.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::poc_a_bossen_3: hevc/POC_A_Bossen_3.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::rext_vectors_decode_or_are_refused_by_name: hevc/rext/ADJUST_IPRED_ANGLE_A_RExt_Mitsubishi_2.zip is not here, and is fetched only with UNAOS_
+NOT RUN hevc_core::rps_a_docomo_5: hevc/RPS_A_docomo_5.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::sao_a_mediatek_4: hevc/SAO_A_MediaTek_4.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::tmvp_a_ms_3: hevc/TMVP_A_MS_3.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::wp_a_main10_toshiba_3: hevc/WP_A_MAIN10_Toshiba_3.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::wp_a_toshiba_3: hevc/WP_A_Toshiba_3.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::wpp_a_ericsson_main10_2: hevc/WPP_A_ericsson_MAIN10_2.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::wpp_a_ericsson_main_2: hevc/WPP_A_ericsson_MAIN_2.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 64 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.37s
+test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.88s
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 27 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.88s
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.97s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+rc=0
+== -p h264_core -- --nocapture --test-threads=2
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.58s
+test result: ok. 42 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+NOT RUN h264_core::ba1_ft_c: jvt/BA1_FT_C.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::ba1_sony_d: jvt/BA1_Sony_D.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::ba2_sony_f: jvt/BA2_Sony_F.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::ba_mw_d: jvt/BA_MW_D.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::bamq1_jvc_c: jvt/BAMQ1_JVC_C.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::banm_mw_d: jvt/BANM_MW_D.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::caba1_sva_b: jvt/CABA1_SVA_B.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::caba2_sony_e: jvt/CABA2_Sony_E.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::caba3_sva_b: jvt/CABA3_SVA_B.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::caba3_toshiba_e: jvt/CABA3_TOSHIBA_E.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::cabast3_sony_e: jvt/CABAST3_Sony_E.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::cacqp3_sony_d: jvt/CACQP3_Sony_D.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::capcm1_sand_e: jvt/CAPCM1_Sand_E.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::cawp1_toshiba_e: jvt/CAWP1_TOSHIBA_E.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::chroma_422_is_refused_by_name: jvt/FRExt/Hi422FR1_SONY_A.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::ci_mw_d: jvt/CI_MW_D.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::cvbs3_sony_c: jvt/CVBS3_Sony_C.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::cvfc1_sony_c: jvt/CVFC1_Sony_C.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::cvpcmnl1_sva_c: jvt/CVPCMNL1_SVA_C.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::cvse2_sony_b: jvt/CVSE2_Sony_B.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::cvwp1_toshiba_e: jvt/CVWP1_TOSHIBA_E.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::cvwp2_toshiba_e: jvt/CVWP2_TOSHIBA_E.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::field_pictures_are_refused_by_name: jvt/CVFI1_Sony_D.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::fmo_is_refused_by_name: jvt/FM1_BT_B.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::frext1_panasonic_d: jvt/FRExt/FRExt1_Panasonic_D.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::frext2_panasonic_c: jvt/FRExt/FRExt2_Panasonic_C.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::hcafr1_hhi: jvt/FRExt/HCAFR1_HHI.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::hpcadq_brcm_b: jvt/FRExt/HPCADQ_BRCM_B.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::hpcalq_brcm_b: jvt/FRExt/HPCALQ_BRCM_B.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::hpcv_brcm_a: jvt/FRExt/HPCV_BRCM_A.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::hpcvnl_brcm_a: jvt/FRExt/HPCVNL_BRCM_A.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::ls_sva_d: jvt/LS_SVA_D.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::mbaff_is_refused_by_name: jvt/CAMA1_Sony_C.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::midr_mw_d: jvt/MIDR_MW_D.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::mps_mw_a: jvt/MPS_MW_A.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::mr1_bt_a: jvt/MR1_BT_A.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::mr2_tandberg_e: jvt/MR2_TANDBERG_E.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::nl1_sony_d: jvt/NL1_Sony_D.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::nl2_sony_h: jvt/NL2_Sony_H.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::nrf_mw_e: jvt/NRF_MW_E.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::sva_ba1_b: jvt/SVA_BA1_B.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::sva_nl1_b: jvt/SVA_NL1_B.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.10s
+test result: ok. 33 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.98s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.74s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.53s
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+rc=0
+== --release -p gneiss_pal --features hevc -- --test-threads=2
+test result: ok. 126 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.24s
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.04s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.46s
+test result: ok. 6 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.50s
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.09s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+rc=0
+== --release -p matrix --test thumbs -- --test-threads=2
+test amberthumbs_host_picture_film_sound_text ... FAILED
+test result: FAILED. 10 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.98s
+rc=101
+== --release -p thumb_core -- --test-threads=2
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 14.27s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.21s
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.45s
+test amberthumbs_cancel_stops_within_one_read ... FAILED
+test amberthumbs_sound_2h_strip_reads_its_windows_only ... FAILED
+test amberthumbs_sound_in_a_container_and_its_budget ... FAILED
+test result: FAILED. 12 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+rc=101
+== --release -p timeline_core -- --test-threads=2
+test result: ok. 963 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 132.07s
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.38s
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 69 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 51 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 612 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 45 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 31 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 71 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+rc=0
+== --release -p export_core -- --test-threads=2
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.21s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.78s
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 55.56s
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.29s
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+rc=0
+== --release -p play-check -- --test-threads=2
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+NOT RUN play-check::compressed_tracks_play_as_chromium_decodes_them: bear-opus.webm is not here, and is fetched only with UNAOS_TEST_FETCH=1
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.22s
+NOT RUN play-check::vectors_match_chromium_media_time: av1.mp4: not fetched (run `cargo test -p demux_core --release` online first)
+rc=0
+== --release -p nle -- --test-threads=2
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 58 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.22s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.02s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+rc=0
+== --release -p stria -- --test-threads=2
+test result: ok. 310 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.63s
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.55s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.13s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.04s
+test result: ok. 13 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.39s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.31s
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.25s
+test result: ok. 56 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.31s
+NOT RUN stria::av1inbandsize_player_presents_the_new_size_once: kodim23_yuv420_8bpc is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN stria::av1inbandswitch_player_repicks_bt601_after_the_header_switch: kids_720p is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN stria::av1playercolour_sd_reel_colr_709_wins_and_untagged_is_bt601: kodim23_yuv420_8bpc is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN stria::av1playercolour_untagged_720p_converts_bt709_by_the_size_default: kids_720p is not here, and is fetched only with UNAOS_TEST_FETCH=1
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.35s
+test striaentryusage_bare_word_refused_with_usage ... FAILED
+test result: FAILED. 1394 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 15.44s
+NOT RUN stria::adoptpng_two_size_reel_exports_png_frames_at_their_own_size: kodim23_yuv420_8bpc is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN stria::nlerawexport_adopt_reel_letterboxed_raw_planar: kodim23_yuv420_8bpc is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN stria::nlesizepolicy_two_size_reel_under_each_policy: kodim23_yuv420_8bpc is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN stria::nlesizeswitch_two_size_reel_runs_and_exports_at_the_first_size: kodim23_yuv420_8bpc is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN stria::striagrademore_size_switch_bars_stay_black: kodim23_yuv420_8bpc is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN stria::striakopacityrunline_adopt_keeps_its_size_on_the_kept_ticks: kodim23_yuv420_8bpc is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN stria::striaseqinfo_repaint_reads_no_file: the no-read leg: a 0o000 file reads here (root); the striaseqthree_kept unit tests carry it
+NOT RUN stria::striaseqthree_scrub_keeps_several_frames: the no-read leg: a 0o000 file reads here (root); the striaseqthree_kept unit tests carry it
+test result: ok. 42 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.73s
+test a_two_hour_cueless_reel_adds_by_its_head ... FAILED
+test result: FAILED. 5 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.83s
+test result: ok. 7 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.11s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test playerface_one_open_one_parse_by_the_reads ... FAILED
+test result: FAILED. 9 passed; 1 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.66s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.06s
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test a_track_that_states_no_size_plays_at_its_pictures_size ... FAILED
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.81s
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 57.33s
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.13s
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.61s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.22s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.24s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+rc=101
+== --release -p gneiss_pal --features hevc --test sizes_heic -- --ignored --test-threads=2
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.18s
+rc=0
+SUITE-END
