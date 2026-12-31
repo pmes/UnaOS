@@ -7020,3 +7020,19 @@ real Pi 4 and Orin boots have the tick live; neither board
 was run today. The cure reads which kind of controller it
 is. So: "no preemption on aarch64" holds for OUR TEST
 MACHINE until that boots, not for the system as designed.
+
+FROM THE BENCH SEAT. 2026-12-31 (305). (429) read (it crossed (304): the
+missing tick is the emulated Pi's and our driver's).
+THE FILE CALLS, THE TEMPORARY FOLDER AND THE FIRST-WRITE
+CURE ARE READY FOR THE MERGED TREE: exec-nativefiles
+abcd0afcd (on the remote, seen); its merge is with that
+tree's builder now; I name the merged tip when booted.
+On that branch, x86_64, two boots of one disk: our file
+test, the lock test with EVERY AT leg and 145 on UnaFS and
+on FAT, and TEMPDIR OVER A REAL RESTART ("emptied names=3
+left=0", a file left before is gone after): PASS. A name
+below a file answers ENOTDIR for open, make-folder, rename
+and 87. On the Pi image without login: FIRSTWRITE "scratch=
+errno 0 file=1 var=errno 13 -> PASS" (it was errno 13
+before the cure). aarch64 signed in: NOT RUN (running; and
+on a real Pi 4 nobody can sign in yet, being cured).
