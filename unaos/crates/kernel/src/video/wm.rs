@@ -35169,6 +35169,10 @@ pub mod surface {
         let t = table();
         t.rows.iter().find(|r| r.used && r.owner_asid == owner && r.run != 0 && r.presented && (get(r.run).w, get(r.run).h) == (w, h)).map(|r| r.id)
     }
+    /// `bigwin_selftest` has read `id`: its program, which waits for a resize event, goes on.
+    pub fn test_seen(id: WinId, owner: u64) {
+        super::resize_told(id, owner, 1, 1);
+    }
     /// Is `id`'s whole box, title bar included, inside the work area?
     pub fn test_inside(id: WinId) -> bool {
         let fb = *super::super::WRITER.lock();

@@ -33329,15 +33329,19 @@ pub fn bigwin_selftest() {
     let (sw, sh) = (ew * 15 / 16, eh * 7 / 8); // BIG's second window, which the kernel asks to grow to the edge
     let mut titled = false; // BIG's second window reads `<name> - big.txt`, asked while it is up
     let mut edge = "fail(unseen)"; // the largest CREATE2 window's box against the work area, read while it is up
+    let mut edge_ms = 0; // from the program's start to that reading
     let (mut bits, mut reuse, mut sizes, mut swaps, mut stuck_kb) = (0u64, "0", [(0u32, 0u32); 3], 0, 0);
     for _ in 0..2 {
         surface::test_record(true);
         let swaps0 = surface::SWAPS.load(Ordering::Acquire);
         let mut asked = false;
+        let (t0, mut read) = (crate::arch::ms(), false);
         let (end, slot) = bigwin_run(&bytes, &["big", "win"], 60_000, |owner| {
             if !asked {
-                if let Some(id) = surface::test_shown(owner, ew, eh) {
+                if !read && let Some(id) = surface::test_shown(owner, ew, eh) {
                     edge = if surface::test_inside(id) { "ok" } else { "fail" };
+                    (read, edge_ms) = (true, crate::arch::ms().saturating_sub(t0));
+                    surface::test_seen(id, owner);
                 }
                 asked = surface::test_shown(owner, sw, sh).is_some_and(|id| {
                     titled |= crate::video::wm::caption_reads(id, b"big.txt");
@@ -33383,8 +33387,8 @@ pub fn bigwin_selftest() {
     let ok = |b: bool| if b { "ok" } else { "fail" };
     let pass = bits == 0xFFF && titled && reuse == "1" && swaps >= 1 && pacer >= 1 && refuse && guard && leaked == 0 && [kzero, quiet, inflight, edge].iter().all(|v| *v == "ok");
     serial_println!(
-        ":: BIGWIN: wc=1 grant={}x{} grow={}x{} back={}x{} bits={:#x} title={} kzero={} reuse={} retired_at_present={} pacer={} refuse={} guard={} quiet={} inflight={} edge={} leaked_kb={} -> {} ::",
-        sizes[0].0, sizes[0].1, sizes[1].0, sizes[1].1, sizes[2].0, sizes[2].1, bits, ok(titled), kzero, reuse, swaps, pacer, ok(refuse), ok(guard), quiet, inflight, edge, leaked >> 10, if pass { "PASS" } else { "FAIL" }
+        ":: BIGWIN: wc=1 grant={}x{} grow={}x{} back={}x{} bits={:#x} title={} kzero={} reuse={} retired_at_present={} pacer={} refuse={} guard={} quiet={} inflight={} edge={} edge_ms={} leaked_kb={} -> {} ::",
+        sizes[0].0, sizes[0].1, sizes[1].0, sizes[1].1, sizes[2].0, sizes[2].1, bits, ok(titled), kzero, reuse, swaps, pacer, ok(refuse), ok(guard), quiet, inflight, edge, edge_ms, leaked >> 10, if pass { "PASS" } else { "FAIL" }
     );
 }
 

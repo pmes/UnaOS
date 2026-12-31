@@ -87,6 +87,8 @@ impl RemVol {
 static MOUNTED: crate::sync::Tracked<Vec<RemVol>> = crate::sync::Tracked::new(Vec::new(), crate::fs::mountcache::changed); // SR10302: every write to it is a change the mount table is rebuilt for
 /// Disks seen but not mountable, so a no-FAT card is said once per insert.
 static REFUSED: Mutex<Vec<DiskId>> = Mutex::new(Vec::new());
+/// Of those, the disks on which nothing here recognised a file system (SR11006). Only [`witness`] asks.
+static NO_FS: Mutex<Vec<DiskId>> = Mutex::new(Vec::new());
 /// The `USB_PUBLISH_GEN` this module last reconciled against. `u64::MAX` = never.
 static SEEN_GEN: AtomicU64 = AtomicU64::new(u64::MAX);
 /// Witness facts.
@@ -331,6 +333,7 @@ fn reconcile() {
         changed = true;
     }
     REFUSED.lock().retain(|d| d.here());
+    NO_FS.lock().retain(|d| d.here());
     EJECTED.lock().retain(|d| d.here());
 
     let fixed = fixed_names(&survey);
@@ -411,6 +414,9 @@ fn reconcile() {
                     "[volumes] not mounted source={} slot={} fs={} part_type={} reason={} ::",
                     src.name(), d.slot_id, kind, ty, reason
                 );
+                if matches!(e, fat::FatError::NotFat) && matches!(kind, "unknown" | "gpt-nofat") {
+                    NO_FS.lock().push(*d);
+                }
                 REFUSED.lock().push(*d);
                 changed = true;
             }
@@ -437,7 +443,11 @@ fn witness() {
     let refused = REFUSED.lock().len();
     let global_usb = fat::source_unit(BlockSource::Default).is_some();
     let ok = kept && !global_usb && pw == "ok" && refused == 0; let nsd = !kept && crate::drivers::block::boot_medium_not_sdhc(); let skip = nsd && refused == 0; // QEMUCLASS1 (B604): the pin's subject is a boot from the Sdhc card (R95); a boot the pin found elsewhere has no medium to keep — SKIP, unless a disk was refused (a red on any boot)
-    let reason = if !kept {
+    // A stick without a file system can not be mounted by anybody: there is nothing to judge (SR11006).
+    let no_fs = refused > 0 && (nsd || kept && !global_usb && pw == "ok") && REFUSED.lock().iter().all(|d| NO_FS.lock().contains(d));
+    let reason = if no_fs {
+        "no-file-system-on-disk"
+    } else if !kept {
         if skip { "boot-medium-not-sdhc" } else if nsd { "unmountable-disk" } else { "boot-medium-not-pinned" }
     } else if global_usb {
         "usb-in-global-slot"
@@ -455,7 +465,7 @@ fn witness() {
         pw,
         if names.is_empty() { String::from("-") } else { names.join(",") },
         if HOTPLUG.load(Ordering::Relaxed) == 1 { "ok" } else { "-" },
-        if ok { "PASS" } else if skip { "SKIP reason=boot-medium-not-sdhc" } else { "FAIL" },
+        if ok { "PASS" } else if skip { "SKIP reason=boot-medium-not-sdhc" } else if no_fs { "NOT RUN" } else { "FAIL" },
         reason,
         refused
     );
