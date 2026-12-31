@@ -33,6 +33,7 @@
 //! saved per process (LINUXABI3, `fpu.rs`: eager FXSAVE, CR4.OSFXSR only while a Linux task runs; no AVX); the cloned low-memory page-table copy does not see kernel mapping
 //! edits made while the process runs.
 
+mod callloop;
 pub mod elf;
 pub mod fd;
 pub mod fpu;
@@ -104,6 +105,8 @@ use super::memory;
 
 /// Task name — `syscall_dispatch` and `record_ring3_kill` match on it.
 pub const TASK_NAME: &str = "linuxabi";
+mod slots; // SR11120: what the scheduler looks up for a task
+mod who; // SR11121: a set of programs
 mod space; // SR10930: the address space, by itself for the host tests
 mod table; // SR10930: the process table, likewise
 mod choice; // SR11028: who ends when memory is full
@@ -143,25 +146,18 @@ pub fn root_exited(code: u64, group: bool) {
     DONE.store(true, Ordering::Release);
 }
 
-// ---- FS_BASE per process (lock-free: read at the scheduler dispatch site) ----
-static FS_TAB: [(AtomicU64, AtomicU64); thread::TASKS] = [const { (AtomicU64::new(0), AtomicU64::new(0)) }; thread::TASKS];
+// ---- FS_BASE per thread key (lock-free: read at the scheduler dispatch site) ----
+static FS_TAB: slots::Slots<AtomicU64> = slots::Slots::new();
 
-pub fn fs_tab_set(cr3: u64, fs: u64) {
-    for (k, v) in FS_TAB.iter() {
-        let cur = k.load(Ordering::Acquire);
-        if cur == cr3 || (cur == 0 && k.compare_exchange(0, cr3, Ordering::AcqRel, Ordering::Acquire).is_ok()) {
-            v.store(fs, Ordering::Release);
-            return;
-        }
-    }
+/// `false`: the kernel heap has no place for it.
+pub fn fs_tab_set(key: u64, fs: u64) -> bool {
+    FS_TAB.take(key, AtomicU64::new(fs)).is_some_and(|s| { s.v.store(fs, Ordering::Release); true })
 }
 
-pub fn fs_tab_clear(cr3: u64) {
-    for (k, v) in FS_TAB.iter() {
-        if k.load(Ordering::Acquire) == cr3 {
-            v.store(0, Ordering::Release);
-            k.store(0, Ordering::Release);
-        }
+pub fn fs_tab_clear(key: u64) {
+    if let Some(s) = FS_TAB.find(key) {
+        s.v.store(0, Ordering::Release);
+        s.free();
     }
 }
 
@@ -170,17 +166,11 @@ pub fn on_dispatch(cr3: u64) {
     if !ACTIVE.load(Ordering::Acquire) {
         return;
     }
-    let cr3 = thread::key_for(cr3); // SELFBUILD2: a thread's FS_BASE lives under its thread key
-    for (k, v) in FS_TAB.iter() {
-        if k.load(Ordering::Acquire) == cr3 {
-            let fs = v.load(Ordering::Acquire);
-            if fs != 0 {
-                if let Ok(va) = x86_64::VirtAddr::try_new(fs) {
-                    x86_64::registers::model_specific::FsBase::write(va);
-                }
-            }
-            return;
-        }
+    // SELFBUILD2: a thread's FS_BASE lives under its thread key
+    if let Some(fs) = fs_tab_get(thread::key_for(cr3)).filter(|fs| *fs != 0)
+        && let Ok(va) = x86_64::VirtAddr::try_new(fs)
+    {
+        x86_64::registers::model_specific::FsBase::write(va);
     }
 }
 
@@ -290,90 +280,8 @@ pub fn dispatch(nr: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -
         cost::note_stack();
         proc::leave(info, nr, a0); // SELFBUILD2: a thread's `exit` ends only that task
     }
-    let args = [a0, a1, a2, a3, a4, a5];
-    let t0 = cost::call_t0();
-    let kind = cost::kind(nr, a1, a2);
-    cost::inside(kind);
     LAST_SYS.store(nr, Ordering::Release); // SELFBUILDMETAL (B367): the fault line's syscall=
-    let lp = info.lp.clone();
-    let mut blocked = false;
-    let me = thread::cur(&info); // SELFBUILD2: None for a process without threads
-    let call = me.as_ref().map_or(&info.call, |m| &m.call); // SR10522
-    call.enter(nr);
-    #[cfg(feature = "witness")]
-    spans::call(true);
-    let rc = loop {
-        let rc = {
-            let Some(mut p) = thread::begin(&lp) else { proc::killed((info, lp, me)) };
-            thread::sleep_in(&me, &mut p);
-            p.asp.vm.disk.set(0);
-            info.wait_t0.store(0, Ordering::Release);
-            let r = match (replace::call(&mut p, &info, ktop, nr, args), p.asp.vm.disk.get()) {
-                (-14, d) if d != 0 => d, // LNXZEROPAGE (SR10336): the address is good; the disk did not give its page
-                (r, _) => r,
-            };
-            info.wait_t0.store(0, Ordering::Release);
-            thread::sleep_out(&me, &mut p);
-            r
-        };
-        if crate::arch::sched::current_kill_armed() {
-            proc::killed((info, lp, me));
-        } // SR10528: before anything is looked up by pid, which may be the next session's by now
-        crate::fs::openobj::reap(); // PATHAUTH3 R2.5 (SR10269): an orphan whose last pin this call dropped (no-op when none)
-        if rc != sys::RETRY {
-            break rc;
-        }
-        if signal::interrupts(&info, nr) {
-            // SELFBUILD2 M3: a caught signal ends the blocking syscall (no SA_RESTART); the handler runs on the way out.
-            thread::cancel_wait();
-            {
-                let mut p = fd::lk(&lp);
-                thread::sleep_in(&me, &mut p);
-                let left = loan::with(&info, &mut p, |p| sys::sleep_left(p, nr, args));
-                p.sleep_until = None;
-                thread::sleep_out(&me, &mut p);
-                if let Err(e) = left {
-                    break e;
-                }
-            }
-            break signal::eintr();
-        }
-        if !blocked {
-            // LINUXABI3 M5: name every syscall that BLOCKS (always, not capped), and publish it so a timeout can say which.
-            blocked = true;
-            BLOCKED.store(nr + 1, Ordering::Release);
-            BLOCKED_A0.store(a0, Ordering::Release);
-            BLOCKED_T.store(crate::arch::ms(), Ordering::Release);
-            serial_println!("[linux] sys={} {} pid={} a0={:#x} a1={:#x} a2={:#x} -> blocks", nr, sys_name(nr), info.pid, a0, a1, a2);
-        }
-        // would block: no lock is held now. Let the others (pipe peer, children, the verb's key pump) run.
-        proc::gc();
-        if crate::arch::sched::current_kill_armed() {
-            proc::killed((info, lp, me));
-        }
-        crate::arch::sched::yield_now();
-    };
-    if blocked {
-        let _ = BLOCKED.compare_exchange(nr + 1, 0, Ordering::AcqRel, Ordering::Acquire);
-    }
-    if nr == 24 {
-        crate::arch::sched::yield_now(); // sched_yield: here no lock is held
-    }
-    let rc = signal::deliver(&info, ktop, args, rc); // SELFBUILD2 M3: a pending caught signal enters its handler here
-    if traced || blocked {
-        serial_println!("[linux] sys={} {} pid={} a0={:#x} a1={:#x} a2={:#x} -> {}", nr, sys_name(nr), info.pid, a0, a1, a2, rc);
-    }
-    call.leave();
-    #[cfg(feature = "witness")]
-    spans::call(false);
-    calls::note(info.pid, nr, rc);
-    cost::call(kind, t0, blocked);
-    cost::refused(nr, rc);
-    sys::breathe();
-    if crate::arch::sched::current_kill_armed() {
-        proc::killed((info, lp, me));
-    }
-    rc
+    callloop::run(info, ktop, nr, [a0, a1, a2, a3, a4, a5], traced)
 }
 
 /// The self-build fixtures, by name (`tests::selftest`'s registration asks once).
@@ -416,10 +324,7 @@ pub fn register_selfbuild(f: fn(&'static str, fn())) {
 // ---- LINUXABI3 M5: syscall trace + "which syscall is it stuck in" ----
 const TRACE_MAX: u64 = 48;
 static TRACE_N: AtomicU64 = AtomicU64::new(0);
-/// `nr + 1` of the syscall a process of this session is blocked in right now (0 = none), its first arg, and since when (ms).
-static BLOCKED: AtomicU64 = AtomicU64::new(0);
-static BLOCKED_A0: AtomicU64 = AtomicU64::new(0);
-static BLOCKED_T: AtomicU64 = AtomicU64::new(0);
+use callloop::{BLOCKED, BLOCKED_A0, BLOCKED_T};
 
 /// Linux x86_64 syscall names for the trace and the FAIL line (the ones this layer answers, plus the usual libc start-up set).
 pub fn sys_name(nr: u64) -> &'static str {
@@ -692,6 +597,7 @@ fn run_inner(path: &str, argv: &[&str], deadline_ms: u64, interactive: bool, key
         exe_obj: Some(pin.clone()),
     });
     let pml4 = root.pml4;
+    fpu::first(pml4); // without a place it ends at its first SSE instruction
     let joined = proc::register(&root, None);
     // F62 (SR10514): the Log Out marks the principal, then walks the table: it saw this process, or the mark is seen here.
     if !joined || session_closed(&principal) {
@@ -769,7 +675,7 @@ fn run_inner(path: &str, argv: &[&str], deadline_ms: u64, interactive: bool, key
     let mut lost = vm::Home::default();
     // The last made first: one that runs in another's memory was made after that one, which has it back then (SR11048).
     let all = proc::snapshot();
-    for i in (0..64).rev().filter_map(|k| all.get(k)) {
+    for i in all.iter().rev() {
         if !i.freed.load(Ordering::Acquire) {
             if i.may_be_freed() {
                 // LNXZEROPAGE (SR10336): a task ended while it slept for the disk may have died holding this: leak, never spin
@@ -777,6 +683,7 @@ fn run_inner(path: &str, argv: &[&str], deadline_ms: u64, interactive: bool, key
                     lost.join(lp.asp.writeback(0, CANON_MAX, Some(&mut crate::fs::diskwait::Wait::new()))); // the last chance: bounded, then said
                     i.give_back(&mut lp); // under its lock: `write_home` takes nothing from it any more
                 } else {
+                    i.give_loan_back();
                     serial_println!("[linuxabi] pid={} ended holding its own lock: its memory is not given back", i.pid);
                 }
             } else {
@@ -981,7 +888,7 @@ pub fn selftest3() {
 
 /// SELFBUILD2: the FS_BASE recorded for thread key `key` (`None` = no entry).
 pub fn fs_tab_get(key: u64) -> Option<u64> {
-    FS_TAB.iter().find(|(k, _)| k.load(Ordering::Acquire) == key).map(|(_, v)| v.load(Ordering::Acquire))
+    FS_TAB.find(key).map(|s| s.v.load(Ordering::Acquire))
 }
 
 /// SELFBUILDMETAL (B367): where the SYSCALL stub parks the user's six ARGUMENT registers on the task's kernel stack, as

@@ -13,13 +13,16 @@ static PASS: AtomicU64 = AtomicU64::new(1);
 /// The others have run once: who was asked to end before is gone.
 pub fn tick() { PASS.fetch_add(1, SeqCst); }
 
+/// The address of the one kill switch whose task is in a call that takes its time: it does not go, though it is asked to.
+pub static IN_A_CALL: AtomicU64 = AtomicU64::new(0);
+
 pub struct KillSwitch { asked: AtomicU64, gone: AtomicBool, left: AtomicBool }
 impl KillSwitch {
     pub fn new() -> Self { KillSwitch { asked: AtomicU64::new(0), gone: AtomicBool::new(false), left: AtomicBool::new(false) } }
     pub fn request(&self) { let _ = self.asked.compare_exchange(0, PASS.load(SeqCst), SeqCst, SeqCst); }
     pub fn is_requested(&self) -> bool { self.asked.load(SeqCst) != 0 }
     pub fn is_gone(&self) -> bool { self.is_reaped() || self.left.load(SeqCst) }
-    pub fn is_reaped(&self) -> bool { self.gone.load(SeqCst) || (self.is_requested() && self.asked.load(SeqCst) < PASS.load(SeqCst)) }
+    pub fn is_reaped(&self) -> bool { self.gone.load(SeqCst) || (IN_A_CALL.load(SeqCst) != self as *const _ as u64 && self.is_requested() && self.asked.load(SeqCst) < PASS.load(SeqCst)) }
 }
 
 #[derive(Clone, Copy)]

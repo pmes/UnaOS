@@ -118,9 +118,22 @@ Host tests are in `unaos/crates/linuxmem-host`; none of this section has been bo
   table of its own, and that table leads to the maker's tables: no page is copied and none is counted twice. The kernel does what it does with that
   memory in the maker's record and on its books. The memory stays until the last child has let go: when the maker is ended first, and when another
   thread of the maker calls `execve`, which waits. A pipe or a folder that the child opens before its `execve` is on the maker's books too.
+* **A loan and its end:** when the maker has ended and its child runs on, the memory comes back with the child. So an ending child is counted by the books it answers to, and the 31 s
+  in which an ended program's memory counts as coming begin for the maker when its last loan is back (SR11124). A dead child's loan is given back also when its lock was never
+  given back: that happens to one that is ended after 30 s of waiting for its maker's lock (SR11125).
+* **What fails after the old program is gone** (SR11126): a library that is missing, no page for the image or the stack. The maker of a `vfork` child has been told by then that the start went
+  well. So the reason goes to the program's descriptor 2, in one line and in the words of Linux's loader: `<program>: error while loading shared libraries: <library>: cannot open shared
+  object file`. When the loader failed the program ends with 127, as on Linux; else by SIGSEGV. When descriptor 2 is a full pipe, the log alone has it. Before the old program goes
+  are looked at: the script's interpreter, the image's headers, its segments against the room they want and, for a dynamic program, the length of its file. Its own interpreter is
+  this kernel's loader: a missing file of that name does not matter, and is not asked for. Which libraries it needs is not looked at before; Linux does not either.
+* **After `execve` by a second thread** that thread is the program: `gettid` is the pid, and its mask and pending signals go with it (SR11122). While `execve` waits for the others the log
+  names every 10 s one thread and the call it is in, or the child of `vfork` that still runs in the memory, for which there is no bound (SR11123).
+* **Who is ended while a call waits** holds nothing: its stack is not unwound, and the record of its process stayed on the kernel heap for good (SR11127). It still does when the task
+  is ended after 30 s of waiting for a lock (read, not run).
 * **An ending task does nothing more** (SR10970): one that `execve` ended while it waited for the process's lock leaves before its call is
   carried out, and its place goes back when it runs no more. A process of the last run touches nobody of the next.
-* **Pipes and folders:** of the 64 MB for all, each of 16 programs is sure of 1 MB, whatever the others hold (SR10974).
+* **Pipes and folders:** of the 64 MB for all, 16 are kept for programs that hold less than 1 MB, whatever the others hold (SR10974). That was 1 MB for each of 16; now that a
+  thousand can live (SR11121) it is for whoever of the small ones asks first.
 * **What a native program was promised** is kept from Linux programs until it is drawn, and only its own drawing counts. The kernel's own
   taking while such a grant is open is still taken for a part of it, by at most the grant. What is loose in the row that Linux programs keep
   out of is not told them as room (SR10975).

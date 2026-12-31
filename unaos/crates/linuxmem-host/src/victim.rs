@@ -51,7 +51,7 @@ fn copy(name: &str, dad: &I, mib: u64) -> I {
 }
 
 /// What comes back at most: the rule rather ends one who gives less than it thinks than that it does not see a large one.
-fn sum(who: u64) -> u64 { let (n, more) = l::holders::comes_back(who); n + more }
+fn sum(who: l::who::Who) -> u64 { let (n, more) = l::holders::comes_back(who); n + more }
 
 /// All that has memory, and what of it is whose.
 struct World {
@@ -103,7 +103,7 @@ fn look() -> World {
 }
 /// The same from the books, without a look at a page.
 fn known(w: &World) -> World {
-    let back = |ks: &[usize]| sum(ks.iter().fold(0, |m, k| m | 1 << w.ps[*k].books.number)) * PAGE + ks.iter().map(|k| w.ps[*k].books.size() - w.ps[*k].books.pages.load(Relaxed) as u64 * PAGE).sum::<u64>();
+    let back = |ks: &[usize]| sum(ks.iter().map(|k| w.ps[*k].books.number as usize).collect()) * PAGE + ks.iter().map(|k| w.ps[*k].books.size() - w.ps[*k].books.pages.load(Relaxed) as u64 * PAGE).sum::<u64>();
     let all: Vec<u64> = (0..w.ps.len()).map(|k| back(&w.below(k))).collect();
     let mut lca: Vec<u64> = (0..w.ps.len()).map(|k| all[k] - (0..w.ps.len()).filter(|c| w.dad[*c] == Some(k)).map(|c| all[c]).sum::<u64>()).collect();
     // When the first program is gone too, what two without a common one share is put down to the first of the list, as in `look`.
@@ -120,7 +120,7 @@ impl World {
     /// comes back with them; what those give by themselves is not theirs.
     fn back(&self, ks: &[usize]) -> u64 {
         let going = oom::all_coming(&proc::snapshot(), NOW.load(Relaxed)).who;
-        (sum(ks.iter().fold(going, |m, k| m | 1 << self.ps[*k].books.number)) - sum(going) + ks.iter().map(|k| self.ps[*k].books.tables.load(Relaxed) as u64).sum::<u64>()) * PAGE
+        (sum(going | ks.iter().map(|k| self.ps[*k].books.number as usize).collect()) - sum(going) + ks.iter().map(|k| self.ps[*k].books.tables.load(Relaxed) as u64).sum::<u64>()) * PAGE
     }
     /// Without those that are ending: they are chosen no more, and in no sum.
     fn living(&self) -> World {
@@ -234,11 +234,11 @@ fn choose(r: usize, w: &World, kept: &mut Kept) -> Vec<usize> {
 /// The kernel's choice (`choice.rs`) against the table's (g2) with groups, both steps, who and in which.
 fn same_as_the_kernels(w: &World, case: &One) {
     let all = proc::snapshot();
-    let on = (0..64).filter(|k| all.get(*k).is_some_and(|i| i.is_live() && !i.is_ending())).fold(0u64, |m, k| m | 1 << k);
+    let on = (0..all.len()).filter(|k| all[*k].is_live() && !all[*k].is_ending()).collect();
     let t = std::time::Instant::now();
     let (part, rest) = l::choice::pick(&all, on, oom::all_coming(&all, NOW.load(Relaxed)).who);
     KERNELS.fetch_max(t.elapsed().as_micros() as u64, Relaxed);
-    let pids = |m: u64| { let mut v: Vec<u32> = (0..64).filter(|k| m >> k & 1 != 0).map(|k| all.get(k).unwrap().pid).collect(); v.sort(); v };
+    let pids = |m: l::who::Who| { let mut v: Vec<u32> = m.iter().map(|k| all.get(k).unwrap().pid).collect(); v.sort(); v };
     let mut kept = Kept::default();
     let mut mine: Vec<u32> = pick(w, How::Steps, true, &mut kept).into_iter().map(|k| w.ps[k].pid).collect();
     mine.sort(); kept.rest.sort();
@@ -473,7 +473,7 @@ tests! {
                     _ => {}
                 }
                 let all = proc::snapshot();
-                let on = (0..64).filter(|k| all.get(*k).is_some_and(|i| i.is_live())).fold(0u64, |m, k| m | 1 << k);
+                let on = (0..all.len()).filter(|k| all[*k].is_live()).collect();
                 let made = MADE.lock().unwrap().clone();
                 let of = |pid: u32| head(&made, pid);
                 let tree = l::choice::tree(&all, on);
@@ -758,9 +758,9 @@ tests! {
             let v: Vec<I> = [139, 60, 40].iter().map(|m| run("kernel", Some(&n), *m)).collect();
             if !own { v.iter().for_each(|i| i.pgid.store(n.pid, SeqCst)) }
             let all = proc::snapshot();
-            let (part, rest) = l::choice::pick(&all, 0b1111, 0);
-            println!("   a group each={own}: ends {part:#b}, next {rest:#b}");
-            assert_eq!((part, rest), (0b10, if own { 0 } else { 0b1101 }));
+            let (part, rest) = l::choice::pick(&all, who(&[0, 1, 2, 3]), l::who::Who::NONE);
+            println!("   a group each={own}: ends {:?}, next {:?}", part.iter().collect::<Vec<_>>(), rest.iter().collect::<Vec<_>>());
+            assert_eq!((part, rest), (who(&[1]), if own { l::who::Who::NONE } else { who(&[0, 2, 3]) }));
             drop((n, v, all));
         }
     }

@@ -1503,8 +1503,10 @@ pub fn handle(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, nr: u64, a: [u
                 if x86_64::VirtAddr::try_new(a[1]).is_err() {
                     return -EINVAL;
                 }
+                if !super::fs_tab_set(super::thread::key_for(info.pml4), a[1]) { // SELFBUILD2: per-thread FS_BASE
+                    return una_abi::ENOMEM;
+                }
                 p.fs_base = a[1];
-                super::fs_tab_set(super::thread::key_for(info.pml4), a[1]); // SELFBUILD2: per-thread FS_BASE
                 if let Ok(v) = x86_64::VirtAddr::try_new(a[1]) {
                     x86_64::registers::model_specific::FsBase::write(v);
                 }

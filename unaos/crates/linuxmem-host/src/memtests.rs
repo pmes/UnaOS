@@ -34,6 +34,11 @@ fn alone(name: &str, f: fn()) {
 }
 macro_rules! tests { ($($(#[$m:meta])* $n:ident $b:block)*) => { $($(#[$m])* #[test] fn $n() { fn body() { $b; books_are_right(true); } alone(concat!(module_path!(), "::", stringify!($n)), body) })* } }
 
+/// The set of these numbers.
+fn who<T: Copy + TryInto<usize>>(k: &[T]) -> l::who::Who { k.iter().map(|k| (*k).try_into().ok().unwrap()).collect() }
+/// Everyone.
+fn everyone() -> l::who::Who { (0..l::who::MOST).collect() }
+
 /// The books of who holds what (`holders.rs`) against a walk over every page, after every test: the kernel's own check, and the test's,
 /// which goes by the page tables alone. `all` = every space there is, is a program's in the table.
 fn books_are_right(all: bool) {
@@ -41,18 +46,18 @@ fn books_are_right(all: bool) {
     let locks: Vec<_> = ps.iter().filter_map(|i| i.lp.try_lock()).filter(|p| p.asp.books().tables.load(Relaxed) != 0).collect();
     for p in &locks { assert_eq!(l::holders::check(&p.asp), 0, "the books of {}", p.exe) }
     if !all || locks.len() != ps.iter().filter(|i| i.books.tables.load(Relaxed) != 0).count() { return }
-    let mut of = std::collections::HashMap::<u64, u64>::new();
-    for p in &locks { for (_, e) in p.asp.leaves(0, 1 << 47).filter(|e| e.1 & (1 << 52) != 0) { *of.entry(e & 0x000F_FFFF_FFFF_F000).or_default() |= 1 << p.asp.books().number } }
-    let mut sets = std::collections::HashMap::<u64, u64>::new();
+    let none = l::who::Who::NONE;
+    let mut of = std::collections::HashMap::<u64, l::who::Who>::new();
+    for p in &locks { for (_, e) in p.asp.leaves(0, 1 << 47).filter(|e| e.1 & (1 << 52) != 0) { of.entry(e & 0x000F_FFFF_FFFF_F000).or_insert(none).add(p.asp.books().number as usize) } }
+    let mut sets = std::collections::HashMap::<l::who::Who, u64>::new();
     of.values().for_each(|w| *sets.entry(*w).or_default() += 1);
     let mut r = 88172645463325252u64;
-    let nums = locks.iter().fold(0u64, |w, p| w | 1 << p.asp.books().number);
+    let nums: Vec<usize> = locks.iter().map(|p| p.asp.books().number as usize).collect();
     for k in 0..64 + 64 {
-        r ^= r << 13; r ^= r >> 7; r ^= r << 17;
-        let who = if k < 64 { 1 << k } else { r & nums };
-        let (n, more) = l::holders::comes_back(who);
-        let is = sets.iter().filter(|(w, _)| *w & !who == 0).map(|(_, n)| n).sum::<u64>();
-        assert!(n <= is && is <= n + more, "who {who:x}: {is} pages, the books {n} and at most {more} more");
+        let w = if k < 64 { who(&[k * 37 % l::who::MOST]) | nums.get(k).map_or(none, |n| who(&[*n])) } else { nums.iter().copied().filter(|_| { r ^= r << 13; r ^= r >> 7; r ^= r << 17; r % 2 == 0 }).collect() };
+        let (n, more) = l::holders::comes_back(w);
+        let is = sets.iter().filter(|s| s.0.within(&w)).map(|s| s.1).sum::<u64>();
+        assert!(n <= is && is <= n + more, "who {w:?}: {is} pages, the books {n} and at most {more} more");
     }
 }
 
@@ -171,6 +176,10 @@ mod victim;
 mod proctests;
 #[path = "vforktests.rs"]
 mod vforktests;
+#[path = "manytests.rs"]
+mod manytests;
+#[path = "looptests.rs"]
+mod looptests;
 
 tests! {
     /// Finding 1: a program that writes 8 MiB and never a line end makes the kernel keep no more than a terminal's line of it, and all of
@@ -315,7 +324,7 @@ tests! {
             proc::reap(pid);
             others();
         });
-        run(20);
+        run(1500); // the places of `slots.rs` stay: 256 lists, and each has one by then
         let before = (heap_out(), used());
         run(300);
         let left = heap_out().saturating_sub(before.0);
@@ -682,14 +691,14 @@ tests! {
         static AT: AtomicU64 = AtomicU64::new(0);
         static LEAST: AtomicU64 = AtomicU64::new(u64::MAX);
         AT.store(n as u64, Relaxed);
-        *fs::diskwait::HOOK.lock().unwrap() = Some(|| { LEAST.fetch_min(l::holders::comes_back(1 << AT.load(Relaxed)).0, Relaxed); });
+        *fs::diskwait::HOOK.lock().unwrap() = Some(|| { LEAST.fetch_min(l::holders::comes_back(who(&[AT.load(Relaxed)])).0, Relaxed); });
         let c = fork(&h, "copy").unwrap();
         *fs::diskwait::HOOK.lock().unwrap() = None;
         least.store(LEAST.load(Relaxed), Relaxed);
-        println!("   least in the rests: {} MB of 800; after it {} MB", least.load(Relaxed) / 256, l::holders::comes_back(1 << n).0 / 256);
+        println!("   least in the rests: {} MB of 800; after it {} MB", least.load(Relaxed) / 256, l::holders::comes_back(who(&[n])).0 / 256);
         assert!((800 * 256..u64::MAX).contains(&least.load(Relaxed)));
-        assert!(l::holders::comes_back(1 << n).0 < 256, "the child is a program of its own now");
-        assert!(l::holders::comes_back(1 << n | 1 << c.books.number).0 >= 800 * 256);
+        assert!(l::holders::comes_back(who(&[n])).0 < 256, "the child is a program of its own now");
+        assert!(l::holders::comes_back(who(&[n as usize, c.books.number as usize])).0 >= 800 * 256);
     }
 
     /// a03, a05, a06 and a11 again, as the second reader ruled: a shell is the first program, as on the machine, and in a06 the twelve have one
@@ -1236,11 +1245,11 @@ tests! {
         println!("   {sets} sets, {unknown} frames unknown");
         assert!(unknown > 0);
         let c = fork(&ps[14], "child").unwrap();
-        let both = 1 << ps[14].books.number | 1 << c.books.number;
+        let both = who(&[ps[14].books.number, c.books.number]);
         let own = l::holders::comes_back(both).0;
         assert!((15 * 256..15 * 256 + 100).contains(&own), "{own}");
         let t = std::time::Instant::now();
-        let n: u64 = (0..200).map(|k| l::holders::comes_back(both | 1 << (k % 64)).0).sum();
+        let n: u64 = (0..200).map(|k| l::holders::comes_back(both | who(&[k * 5])).0).sum();
         println!("   200 sums over all sets: {:?} ({n})", t.elapsed());
         exits(&c); for p in &ps { exits(p) }
         drop((c, ps));
@@ -1263,23 +1272,23 @@ tests! {
         println!("   sets and unknown frames: {:?}", l::holders::fill());
         books_are_right(true);
         let hog = holding("hog", 1000);
-        let (back, more) = l::holders::comes_back(1 << hog.books.number);
+        let (back, more) = l::holders::comes_back(who(&[hog.books.number]));
         println!("   a program of 1,000 MB after it: {} MB come back, at most {} more pages", back / 256, more);
         assert!(back == 1000 * 256 && more == 0);
-        let all = fam.iter().fold(0, |w, i| w | 1 << i.books.number);
+        let all = fam.iter().map(|i| i.books.number as usize).collect();
         let (back, more) = l::holders::comes_back(all);
         println!("   the family: {back} pages known, at most {more} more, of {n}");
         assert!(back < n && back + more == n);
         // One of the family takes pages of its own: known too. And with the family everything is known again.
         let v = map(&fam[5], 100 * MB, true) as u64;
         (0..100 * 256).for_each(|k| assert!(touch(&fam[5], v + k * PAGE)));
-        assert!(l::holders::comes_back(1 << fam[5].books.number).0 >= 100 * 256);
+        assert!(l::holders::comes_back(who(&[fam[5].books.number])).0 >= 100 * 256);
         books_are_right(true);
         for i in &fam { exits(i) }
         drop((fam, p));
         others(); others();
         assert_eq!(l::holders::fill().1, 0);
-        assert_eq!(l::holders::comes_back(!0), (1000 * 256, 0));
+        assert_eq!(l::holders::comes_back(everyone()), (1000 * 256, 0));
         assert_eq!(l::holders::WRONG.load(Relaxed), 0);
     }
 
@@ -1319,7 +1328,7 @@ tests! {
         let a = new("a");
         c.end(None);
         let hold = c.lp.lock();
-        assert_eq!(l::holders::comes_back(1 << c.books.number), (0, 0));
+        assert_eq!(l::holders::comes_back(who(&[c.books.number])), (0, 0));
         assert!(as_task(&a, || oom::again(&mut fs::diskwait::Wait::alone(), None)));
         assert!(asked(&big), "it waited for a copy that has nothing of its own");
         drop(hold);

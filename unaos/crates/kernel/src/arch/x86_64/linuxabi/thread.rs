@@ -8,8 +8,8 @@
 //! sharing everything the process owns: `cur_info()` resolves the same `ProcInfo` by CR3, so the address space, the fd table,
 //! brk/mmap and cwd are one `LinuxProc` behind one mutex. What a thread owns ALONE is keyed by its THREAD KEY: the leader's key
 //! is the PML4 (so every single-threaded process is exactly as before), thread *i*'s is `PML4 + i` (the PML4 is page-aligned,
-//! the low 12 bits are free). [`key_for`] maps the CURRENT scheduler task to its key through a lock-free table (the `FS_TAB`
-//! shape) and is what the three per-task hooks ask: FS_BASE (`on_dispatch`), the FXSAVE slot (`fpu::dispatch`) and the
+//! the low 12 bits are free: 4,095 threads beside the first). [`key_for`] maps the CURRENT scheduler task to its key through a lock-free
+//! table (`slots.rs`) and is what the three per-task hooks ask: FS_BASE (`on_dispatch`), the FXSAVE slot (`fpu::dispatch`) and the
 //! first-entry register file (`take_fork_regs`).
 //!
 //! Lifetimes: `exit` (60) of a thread ends that task only (CHILD_CLEARTID: zero the word, FUTEX_WAKE one); the LAST live thread's
@@ -22,17 +22,21 @@
 //! `-ETIMEDOUT` past the deadline (`arch::ms`, the clock `clock_gettime` reports).
 
 use super::proc::{self, ProcInfo};
-use super::{fd, sys, LinuxProc, TASK_NAME};
+use super::{fd, slots::Slots, sys, vm, LinuxProc, TASK_NAME};
 use crate::arch::sched::KillSwitch;
+use alloc::collections::BTreeMap;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
-/// Live non-leader threads per session. A cargo build with two jobs has 16 at once. Each costs a 32 KiB kernel stack of the heap,
-/// an `FS_TAB` entry and a 512-byte FXSAVE slot: 2 MiB for all 64. The program's own stack is its own memory.
-pub const MAX_THREADS: usize = 64;
-/// Entries of the per-task tables ([`KEYTAB`], `FS_TAB`, the FXSAVE slots): every thread, every process, and room.
-pub const TASKS: usize = MAX_THREADS + 2 * proc::MAX_PROCS;
+/// What a task takes of the kernel heap: its kernel stack with the guard below it (40 KiB), and some small records. There is no most (SR11120): one
+/// more is made while the heap has this to spare above its floor. The program's own stack is its own memory, and for that the rule of who ends speaks.
+const TASK: usize = 44 << 10;
+/// Past so many threads a program leaves the others room for some 1,500 tasks more.
+const FEW: usize = 64;
+const LEFT: usize = 64 << 20;
+/// The thread keys of a program: its first page table's address and what is in the same page.
+const KEYS: u64 = 4096;
 const EAGAIN: i64 = 11;
 const EFAULT: i64 = 14;
 const EINVAL: i64 = 22;
@@ -48,6 +52,8 @@ pub struct Thr {
     pub key: u64,
     pub key_live: AtomicBool,
     pub kill: Arc<KillSwitch>,
+    /// Another one's `execve` has asked it to end.
+    asked: AtomicBool,
     pub clear_tid: AtomicU64,
     pub exited: AtomicBool,
     /// This thread's nanosleep/poll/epoll deadline + 1 (0 = none), swapped into `LinuxProc::sleep_until` around each syscall.
@@ -62,11 +68,15 @@ impl Thr {
     }
 }
 
-static THREADS: crate::sync::Mutex<Vec<Arc<Thr>>> = crate::sync::Mutex::new(Vec::new());
+/// By thread key: those of one program are together, the first before the others.
+type Map = BTreeMap<u64, Arc<Thr>>;
+static THREADS: crate::sync::Mutex<Map> = crate::sync::Mutex::new(Map::new());
 static NTHR: AtomicUsize = AtomicUsize::new(0);
 /// Scheduler task id -> thread key, for non-leader threads (lock-free: read at the dispatch site).
-static KEYTAB: [(AtomicU64, AtomicU64); TASKS] = [const { (AtomicU64::new(0), AtomicU64::new(0)) }; TASKS];
+static KEYTAB: Slots<AtomicU64> = Slots::new();
 static NKEY: AtomicUsize = AtomicUsize::new(0);
+/// An `execve` has asked threads to end whose places nobody has given back yet ([`give_back_ended`]).
+static ASKED: AtomicBool = AtomicBool::new(false);
 /// `set_tid_address` of a leader that has no thread entry yet: `(pid, va)`.
 static LEADER_CTID: crate::sync::Mutex<Vec<(u32, u64)>> = crate::sync::Mutex::new(Vec::new());
 pub static SPAWNED: AtomicU64 = AtomicU64::new(0);
@@ -74,7 +84,7 @@ pub static SPAWNED: AtomicU64 = AtomicU64::new(0);
 pub static PEAK: AtomicU64 = AtomicU64::new(0);
 pub static FUTEX_BLOCKED: AtomicU64 = AtomicU64::new(0);
 
-fn with<R>(f: impl FnOnce(&mut Vec<Arc<Thr>>) -> R) -> R {
+fn with<R>(f: impl FnOnce(&mut Map) -> R) -> R {
     x86_64::instructions::interrupts::without_interrupts(|| {
         let mut g = THREADS.lock();
         let r = f(&mut g);
@@ -83,35 +93,26 @@ fn with<R>(f: impl FnOnce(&mut Vec<Arc<Thr>>) -> R) -> R {
     })
 }
 
-fn of_pid(pid: u32) -> Vec<Arc<Thr>> {
+fn of(info: &ProcInfo) -> Vec<Arc<Thr>> {
     if NTHR.load(Ordering::Acquire) == 0 {
         return Vec::new();
     }
-    with(|v| v.iter().filter(|t| t.pid == pid).cloned().collect())
+    with(|v| v.range(info.pml4..info.pml4 + KEYS).filter(|(_, t)| t.pid == info.pid).map(|(_, t)| t.clone()).collect())
 }
 
 fn keytab_set(id: u64, key: u64) -> bool {
-    for (t, k) in KEYTAB.iter() {
-        if t.compare_exchange(0, u64::MAX, Ordering::AcqRel, Ordering::Acquire).is_ok() {
-            k.store(key, Ordering::Release);
-            t.store(id, Ordering::Release);
-            NKEY.fetch_add(1, Ordering::AcqRel);
-            return true;
-        }
-    }
-    false
+    KEYTAB.take(id, AtomicU64::new(key)).is_some_and(|s| {
+        s.v.store(key, Ordering::Release);
+        NKEY.fetch_add(1, Ordering::AcqRel);
+        true
+    })
 }
 
 fn keytab_clear(id: u64) {
-    if id == 0 {
-        return;
-    }
-    for (t, k) in KEYTAB.iter() {
-        if t.load(Ordering::Acquire) == id {
-            k.store(0, Ordering::Release);
-            t.store(0, Ordering::Release);
-            NKEY.fetch_sub(1, Ordering::AcqRel);
-        }
+    if let Some(s) = KEYTAB.find(id) {
+        s.v.store(0, Ordering::Release);
+        s.free();
+        NKEY.fetch_sub(1, Ordering::AcqRel);
     }
 }
 
@@ -121,16 +122,8 @@ pub fn key_for(cr3: u64) -> u64 {
     if NKEY.load(Ordering::Acquire) == 0 || cr3 == 0 {
         return cr3;
     }
-    let Some(id) = crate::arch::sched::current_id() else { return cr3 };
-    for (t, k) in KEYTAB.iter() {
-        if t.load(Ordering::Acquire) == id {
-            let key = k.load(Ordering::Acquire);
-            if key & !0xfff == cr3 {
-                return key;
-            }
-        }
-    }
-    cr3
+    let key = crate::arch::sched::current_id().and_then(|id| KEYTAB.find(id)).map_or(0, |s| s.v.load(Ordering::Acquire));
+    if key & !(KEYS - 1) == cr3 { key } else { cr3 }
 }
 
 /// The calling task's thread entry, if its process has threads.
@@ -139,7 +132,8 @@ pub fn cur(info: &ProcInfo) -> Option<Arc<Thr>> {
         return None;
     }
     let id = crate::arch::sched::current_id()?;
-    with(|v| v.iter().find(|t| t.pid == info.pid && t.task.load(Ordering::Acquire) == id).cloned())
+    let key = key_for(info.pml4);
+    with(|v| v.get(&key).filter(|t| t.pid == info.pid && t.task.load(Ordering::Acquire) == id).cloned())
 }
 
 fn ensure_leader(info: &Arc<ProcInfo>) -> Arc<Thr> {
@@ -150,7 +144,7 @@ fn ensure_leader(info: &Arc<ProcInfo>) -> Arc<Thr> {
         i.map(|i| l.swap_remove(i).1).unwrap_or(0)
     });
     with(|v| {
-        if let Some(t) = v.iter().find(|t| t.pid == info.pid && t.leader) {
+        if let Some(t) = v.get(&info.pml4).filter(|t| t.pid == info.pid) {
             return t.clone();
         }
         let t = Arc::new(Thr {
@@ -161,12 +155,13 @@ fn ensure_leader(info: &Arc<ProcInfo>) -> Arc<Thr> {
             key: info.pml4,
             key_live: AtomicBool::new(true),
             kill: info.kill.clone(),
+            asked: AtomicBool::new(false),
             clear_tid: AtomicU64::new(ctid),
             exited: AtomicBool::new(false),
             sleep: AtomicU64::new(0),
             call: super::proc::InCall::new(),
         });
-        v.push(t.clone());
+        v.insert(t.key, t.clone());
         t
     })
 }
@@ -176,7 +171,7 @@ pub fn tgid_of(tid: u32) -> Option<u32> {
     if NTHR.load(Ordering::Acquire) == 0 {
         return None;
     }
-    with(|v| v.iter().find(|t| t.tid == tid && !t.gone()).map(|t| t.pid))
+    with(|v| v.values().find(|t| t.tid == tid && !t.gone()).map(|t| t.pid))
 }
 
 /// `gettid` (186).
@@ -224,7 +219,7 @@ fn put_u32(p: &LinuxProc, va: u64, v: u32) -> bool {
 }
 
 fn live_threads() -> usize {
-    with(|v| v.iter().filter(|t| !t.leader && !t.gone()).count())
+    with(|v| v.values().filter(|t| !t.leader && !t.gone()).count())
 }
 
 /// `clone(flags, stack, ptid, ctid, tls)` / `clone3` with CLONE_THREAD: a new task in this process. `regs` = the caller's
@@ -258,19 +253,20 @@ pub fn clone_thread(
     if flags & SETTLS != 0 && x86_64::VirtAddr::try_new(tls).is_err() {
         return -EINVAL;
     }
-    if info.is_ending() || crate::arch::sched::current_kill_armed() || live_threads() >= MAX_THREADS {
+    if info.is_ending() || crate::arch::sched::current_kill_armed() {
         return -EAGAIN;
     }
     give_back_ended();
     let _leader = ensure_leader(info);
-    let used: Vec<u64> = with(|v| v.iter().filter(|t| t.pid == info.pid && t.key_live.load(Ordering::Acquire)).map(|t| t.key).collect());
-    let Some(idx) = (1..=MAX_THREADS as u64).find(|i| !used.contains(&(info.pml4 + i))) else { return -EAGAIN };
+    // The first key that nobody has: those in use come in their order.
+    let (idx, own) = with(|v| v.range(info.pml4..info.pml4 + KEYS).fold((0, 0), |(i, n), (k, _)| (i + (*k == info.pml4 + i) as u64, n + 1)));
+    if idx >= KEYS || !vm::heap_has(if own > FEW { TASK + LEFT } else { TASK }) {
+        return -EAGAIN;
+    }
     let key = info.pml4 + idx;
     super::remap::forget_key(key); // SELFBUILD5: a new thread starts with no alternate stack
     let fs = if flags & SETTLS != 0 { tls } else { super::fs_tab_get(key_for(info.pml4)).unwrap_or(p.fs_base) };
-    super::fs_tab_set(key, fs);
-    if super::fs_tab_get(key) != Some(fs) {
-        super::fs_tab_clear(key);
+    if !super::fs_tab_set(key, fs) {
         return -EAGAIN;
     }
     if !super::fpu::fork_into(key) {
@@ -305,12 +301,13 @@ pub fn clone_thread(
         key,
         key_live: AtomicBool::new(true),
         kill: kill.clone(),
+        asked: AtomicBool::new(false),
         clear_tid: AtomicU64::new(if flags & CHILD_CLEARTID != 0 { ctid } else { 0 }),
         exited: AtomicBool::new(false),
         sleep: AtomicU64::new(0),
         call: super::proc::InCall::new(),
     });
-    with(|v| v.push(t.clone()));
+    with(|v| v.insert(key, t.clone()));
     super::signal::thread_new(info, tid);
     PEAK.fetch_max(live_threads() as u64, Ordering::AcqRel);
     let cpu = crate::arch::percpu::this_cpu().cpu_index as usize;
@@ -318,7 +315,9 @@ pub fn clone_thread(
     x86_64::instructions::interrupts::without_interrupts(|| {
         let id = crate::arch::sched::spawn_user_preemptible(TASK_NAME, rip, usp, cpu, info.pml4, kill);
         t.task.store(id, Ordering::Release);
-        keytab_set(id, key);
+        if !keytab_set(id, key) {
+            t.kill.request(); // it would run as the first thread: it does not run
+        }
     });
     SPAWNED.fetch_add(1, Ordering::AcqRel);
     serial_println!("[linuxabi] thread pid={} tid={} key=+{} rip={:#x} sp={:#x} tls={:#x}", info.pid, tid, idx, rip, usp, fs);
@@ -371,13 +370,13 @@ fn clear_tid_wake(info: &ProcInfo, t: &Thr) {
 
 /// Each thread of `pid`, one after another, with no lock held over `f` and nothing asked of the heap: threads are ended in a page fault,
 /// when the heap may be empty too (SR10933).
-fn each(pid: u32, mut f: impl FnMut(&Arc<Thr>)) {
-    let mut k = 0;
-    while let Some(t) = (NTHR.load(Ordering::Acquire) > k).then(|| with(|v| v.get(k).cloned())).flatten() {
-        if t.pid == pid {
+fn each(info: &ProcInfo, mut f: impl FnMut(&Arc<Thr>)) {
+    let mut k = info.pml4;
+    while let Some((n, t)) = with(|v| v.range(k..info.pml4 + KEYS).next().map(|(k, t)| (*k + 1, t.clone()))) {
+        if t.pid == info.pid {
             f(&t);
         }
-        k += 1;
+        k = n;
     }
 }
 
@@ -390,7 +389,7 @@ pub fn on_exit(info: &ProcInfo, group: bool) -> bool {
     let me = cur(info);
     let other = |t: &Arc<Thr>| !t.gone() && me.as_ref().is_none_or(|m| !Arc::ptr_eq(m, t));
     let mut others = false;
-    each(info.pid, |t| others |= other(t));
+    each(info, |t| others |= other(t));
     if group || !others || me.is_none() {
         info.end(Some(me.as_ref().map_or(&info.kill, |m| &m.kill))); // the siblings leave at their next kill boundary
         if let Some(m) = &me {
@@ -404,7 +403,7 @@ pub fn on_exit(info: &ProcInfo, group: bool) -> bool {
         super::signal::thread_end(info.pid, m.tid);
         release_key(m);
         if !m.leader {
-            with(|v| v.retain(|t| !Arc::ptr_eq(t, m))); // the leader's says who the process is
+            with(|v| v.remove(&m.key)); // the leader's says who the process is
         }
     }
     false
@@ -414,8 +413,7 @@ pub fn on_exit(info: &ProcInfo, group: bool) -> bool {
 pub fn fault_current(info: &ProcInfo) {
     let me = cur(info);
     if let Some(m) = &me {
-        m.exited.store(true, Ordering::Release);
-        release_key(m);
+        m.exited.store(true, Ordering::Release); // its key goes with the process: until then it says who the task is
     }
     info.end(Some(me.as_ref().map_or(&info.kill, |m| &m.kill)));
 }
@@ -462,8 +460,31 @@ impl Tasks {
     }
 }
 
-pub fn tasks_of(pid: u32) -> Tasks {
-    Tasks(of_pid(pid))
+/// Whom the caller's `execve` waits for: each thread that has not left, and the call it is in; and each process that runs in this one's memory
+/// (SR11123).
+pub(super) fn say_awaited(info: &ProcInfo, out: &mut alloc::string::String) {
+    let me = cur(info);
+    let mut one = |what: &str, n: u32, call: &super::proc::InCall| {
+        out.push_str(&alloc::format!(" | {what} {n} "));
+        let k = out.len();
+        call.say(out);
+        if out.len() == k {
+            out.push_str("runs its own code");
+        }
+    };
+    for t in of(info).iter().filter(|t| !t.gone() && me.as_ref().is_none_or(|m| !Arc::ptr_eq(m, t))) {
+        one("thread", t.tid, &t.call);
+    }
+    for c in proc::snapshot().iter().filter(|c| c.lender().is_some_and(|o| core::ptr::eq(&*o, info))) {
+        match of(c) {
+            v if v.is_empty() => one("child", c.pid, &c.call),
+            v => v.iter().filter(|t| !t.gone()).for_each(|t| one("child", c.pid, &t.call)),
+        }
+    }
+}
+
+pub fn tasks_of(info: &ProcInfo) -> Tasks {
+    Tasks(of(info))
 }
 
 /// A call takes its process's lock. `None`: the task was ended while it waited, by another thread's `execve`, it may be, and then the
@@ -476,19 +497,26 @@ pub fn begin<T>(m: &crate::sync::Mutex<T>) -> Option<crate::sync::MutexGuard<'_,
 /// The places of threads that another one's `execve` ended, once they run no more: nobody else gives them back (SR10970). The first
 /// thread's record stays, it says who the process is.
 pub fn give_back_ended() {
-    while NTHR.load(Ordering::Acquire) != 0 {
-        let Some(t) = with(|v| v.iter().position(|t| !t.leader && t.kill.is_gone()).map(|k| v.remove(k))) else { return };
+    if !ASKED.load(Ordering::Acquire) {
+        return; // else each turn of each call that waits would look at every thread
+    }
+    let mut k = 0;
+    // One after another, with nothing asked of the heap.
+    while let Some(t) = with(|v| v.range(k..).find(|(_, t)| !t.leader && t.kill.is_gone()).map(|(k, _)| *k).and_then(|k| v.remove(&k))) {
+        k = t.key;
         super::signal::thread_end(t.pid, t.tid);
         release_key(&t);
     }
+    ASKED.store(with(|v| v.values().any(|t| !t.leader && t.asked.load(Ordering::Acquire))), Ordering::Release);
 }
 
 /// Process freed: release every thread key, forget its threads, waiters and signal state.
-pub fn release_all(pid: u32) {
-    for t in of_pid(pid) {
-        release_key(&t);
-    }
-    with(|v| v.retain(|t| t.pid != pid));
+pub fn release_all(info: &ProcInfo) {
+    let pid = info.pid;
+    each(info, |t| {
+        release_key(t);
+        with(|v| v.remove(&t.key));
+    });
     x86_64::instructions::interrupts::without_interrupts(|| LEADER_CTID.lock().retain(|(p, _)| *p != pid));
     forget_waits(pid);
     super::signal::forget(pid);
@@ -505,8 +533,10 @@ pub fn forget_waits(pid: u32) {
 pub fn exec_kill_others(info: &ProcInfo) -> bool {
     let me = cur(info);
     let mut alone = true;
-    for t in of_pid(info.pid) {
+    for t in of(info) {
         if !t.gone() && me.as_ref().is_none_or(|m| !Arc::ptr_eq(m, &t)) {
+            t.asked.store(true, Ordering::Release);
+            ASKED.store(true, Ordering::Release);
             t.kill.request();
             alone = false;
         }
@@ -514,13 +544,37 @@ pub fn exec_kill_others(info: &ProcInfo) -> bool {
     alone
 }
 
+/// `execve` is through: the thread that called it is the program's first from now on, with the program's number and its key, and what it has alone
+/// comes with it (SR11122). All others have ended.
+pub(super) fn becomes_first(info: &ProcInfo) {
+    let Some(me) = cur(info).filter(|m| !m.leader) else { return };
+    release_key(&me);
+    let t = Arc::new(Thr {
+        pid: info.pid,
+        tid: info.pid,
+        leader: true,
+        task: AtomicU64::new(me.task.load(Ordering::Acquire)),
+        key: info.pml4,
+        key_live: AtomicBool::new(true),
+        kill: me.kill.clone(),
+        asked: AtomicBool::new(false),
+        clear_tid: AtomicU64::new(0),
+        exited: AtomicBool::new(false),
+        sleep: AtomicU64::new(0),
+        call: super::proc::InCall::new(),
+    });
+    with(|v| {
+        v.remove(&me.key);
+        v.insert(t.key, t);
+    });
+    super::signal::renumber(info.pid, me.tid);
+}
+
 pub fn reset() {
     with(|v| v.clear());
-    for (t, k) in KEYTAB.iter() {
-        k.store(0, Ordering::Release);
-        t.store(0, Ordering::Release);
-    }
+    KEYTAB.iter().for_each(|s| s.free());
     NKEY.store(0, Ordering::Release);
+    ASKED.store(false, Ordering::Release);
     x86_64::instructions::interrupts::without_interrupts(|| LEADER_CTID.lock().clear());
     fx(|v| v.clear());
     SPAWNED.store(0, Ordering::Release);

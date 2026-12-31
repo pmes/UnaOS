@@ -15,7 +15,10 @@ use core::sync::atomic::Ordering;
 
 pub use super::table::*;
 
-pub const MAX_PROCS: usize = 16;
+/// Programs that live at once (SR11121). A small one takes some 50 KiB of the kernel heap, its kernel stack the most of it, and with its page tables some
+/// 100 KiB of memory at the least: the books (`who.rs`) and not the memory end it here, at 300 jobs of a build. The rest up to
+/// [`MOST`](super::who::MOST) is for those that have ended and are giving back what they had.
+pub const MAX_PROCS: usize = 1000;
 #[allow(dead_code)] // SELFBUILD4: fork is copy-on-write (cow.rs); the eager bound is retired
 pub const FORK_MAX_PAGES: usize = 16384; // 64 MiB eager-copy bound
 const ECHILD: i64 = 10;
@@ -223,6 +226,9 @@ pub fn execve(p: &mut LinuxProc, info: &Arc<ProcInfo>, path_va: u64, argv_va: u6
         Err(e) if e.contains("-EIO") => return -5, // LNXZEROPAGE (SR10336): the disk's error, not a bad program
         Err(_) => return -ENOEXEC,
     }) };
+    if img.as_ref().is_some_and(|i| super::exec::fits(i).is_err()) {
+        return -ENOEXEC;
+    }
     // LNXZEROPAGE (SR10336): the old image's changed mapped pages go home while there is still a program to tell.
     if info.lender().is_none() && !p.asp.may_go(0, CANON_MAX) {
         return -5;

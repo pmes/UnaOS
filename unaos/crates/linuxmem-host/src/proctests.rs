@@ -52,7 +52,7 @@ pub fn by<R>(t: Task, f: impl FnOnce() -> R) -> R {
     r
 }
 /// One pass of the call loop with `execve("/bin/x", 0, 0)`.
-fn pass(p: &Arc<ProcInfo>, path: u64, ktop: u64) -> i64 {
+pub fn pass(p: &Arc<ProcInfo>, path: u64, ktop: u64) -> i64 {
     as_task(p, || {
         let r = l::replace::call(&mut thread::begin(&p.lp).expect("asked to end"), p, ktop, 59, [path, 0, 0, 0, 0, 0]);
         if r == RETRY { r } else { signal::deliver(p, ktop, [0; 6], r) }
@@ -146,5 +146,47 @@ tests! {
             }
             end_all();
         }
+    }
+
+    /// SR11126: what fails when the old program is gone is said where the new one would have said it, on its descriptor 2, in one line, and the
+    /// program ends as one whose loader found that: with 127, not by a signal. What is known before is refused before.
+    e05_a_library_that_is_missing_is_no_crash {
+        boot(1024);
+        for pipe in [false, true] {
+            let (p, path) = caller("p");
+            let books = p.books.clone();
+            let (r, w) = if pipe { fd::new_pipe(0, books.keep(fd::PIPE_CAP).unwrap()) } else { let d = fd::Desc::new(fd::Kind::Console, 0); (d.clone(), d) };
+            p.lp.lock().fds = vec![None, None, Some(fd::FdEnt { d: w, cloexec: false })];
+            said();
+            l::ldso::MISSING.store(true, SeqCst);
+            pass(&p, path, frame());
+            l::ldso::MISSING.store(false, SeqCst);
+            let t = if pipe { match &*r.k.lock() { fd::Kind::PipeR(q) => String::from_utf8(q.buf.lock().iter().copied().collect()).unwrap(), _ => panic!() } } else { said() };
+            println!("   {t}");
+            assert_eq!(t, "/bin/x: error while loading shared libraries: libm.so: cannot open shared object file\n");
+            assert!(p.is_ending());
+            others(); others();
+            assert_eq!(p.state.load(SeqCst), 127 << 8, "it looks like a crash");
+            end_all();
+        }
+    }
+
+    /// SR11126: a program whose segments cannot lie where it wants them is refused, and the old one goes on.
+    e06_what_can_be_known_is_known_before {
+        boot(1024);
+        let (p, path) = caller("p");
+        // A second segment, to be written, begins in the page in which the first, to be run, ends.
+        let mut second = [0u8; 56];
+        for (at, x) in [(8, 5000u64), (16, 5000), (40, 100)] { second[at..at + 8].copy_from_slice(&x.to_le_bytes()) }
+        (second[0], second[4]) = (1, 6);
+        let mut f = fs::openobj::PROGRAM.lock().unwrap();
+        let b = &mut f.as_mut().unwrap().1;
+        b[120..176].copy_from_slice(&second);
+        b[56] = 2;
+        drop(f);
+        assert_eq!(pass(&p, path, frame()), -8);
+        assert!(!p.is_ending());
+        let mut b = [0u8; 6];
+        assert!(p.lp.lock().asp.copy_in(path, &mut b) && &b == b"/bin/x");
     }
 }

@@ -59,7 +59,7 @@ pub struct Books {
     /// Bytes the kernel heap keeps for it: its list of ranges (as of the last [`AddrSpace::measure`]), and what [`Books::keep`] gave out.
     list: AtomicUsize,
     /// The space's number in [`super::holders`], until its tables are gone.
-    pub number: u8,
+    pub number: u16,
     kept: AtomicUsize,
     /// `arch::ms` when the disk last took a changed page of a mapped file (SR11025).
     pub wrote: AtomicU64,
@@ -69,8 +69,10 @@ pub struct Books {
 /// quarter of the kernel heap: many programs may not do what one may not (SR10974).
 const KEPT_MOST: usize = 32 << 20;
 const KEPT_ALL_MOST: usize = 64 << 20;
-/// Of that, what each of the most programs there may be is sure of, whatever the others have: 8 socket pairs.
+/// A program that has more than this, 8 socket pairs, leaves the others so much of it (SR11121: it was reckoned from the most programs there may
+/// be, 16, and is what it was).
 const KEPT_SURE: usize = 1 << 20;
+const KEPT_LEFT: usize = 16 * KEPT_SURE;
 static KEPT_ALL: AtomicUsize = AtomicUsize::new(0);
 
 fn take(from: &AtomicUsize, n: usize, most: usize) -> bool {
@@ -111,7 +113,7 @@ impl Books {
             return None;
         }
         // Past its sure part a program leaves the others theirs.
-        let all = if self.kept.load(Ordering::Relaxed) <= KEPT_SURE { KEPT_ALL_MOST } else { KEPT_ALL_MOST - super::proc::MAX_PROCS * KEPT_SURE };
+        let all = if self.kept.load(Ordering::Relaxed) <= KEPT_SURE { KEPT_ALL_MOST } else { KEPT_ALL_MOST - KEPT_LEFT };
         if !take(&KEPT_ALL, n, all) {
             self.kept.fetch_sub(n, Ordering::Relaxed);
             return None;
@@ -163,6 +165,21 @@ pub(super) const MINE: u64 = 1 << 52;
 /// Bit 52 of a leaf: this space holds the page, once.
 pub(super) const OWN: u64 = 1 << 52;
 
+/// Entry `i` of the top table `pml4` as the kernel has it. PML4[2] is the shared U1a window / the slots' private window: never inherited.
+fn kernels(pml4: u64, i: usize) {
+    // SAFETY: both are whole page tables behind the identity map and `i` < 512; this space's is written by its one owner.
+    unsafe {
+        let k = (memory::kernel_cr3() & ADDR) as *const u64;
+        *(pml4 as *mut u64).add(i) = if i == 2 { 0 } else { *k.add(i) };
+    }
+}
+
+/// The top table of one that ran in another's memory leads to nothing of that any more. It has no tables of its own yet, and no task in ring 3.
+pub(super) fn leads_nowhere(pml4: u64) {
+    (0..512).for_each(|i| kernels(pml4, i));
+    vm::flush();
+}
+
 impl AddrSpace {
     /// `None` = no memory for it: nothing was taken.
     pub fn new() -> Option<Self> {
@@ -181,13 +198,8 @@ impl AddrSpace {
         Some(a)
     }
 
-    /// Entry `i` of the top table as the kernel has it. PML4[2] is the shared U1a window / the slots' private window: never inherited.
     fn kernels(&self, i: usize) {
-        // SAFETY: both are whole page tables behind the identity map and `i` < 512; this space's is written by its one owner.
-        unsafe {
-            let k = (memory::kernel_cr3() & ADDR) as *const u64;
-            *(self.pml4 as *mut u64).add(i) = if i == 2 { 0 } else { *k.add(i) };
-        }
+        kernels(self.pml4, i);
     }
 
     /// An empty one that leads to the memory of `self`, for a child that runs in it; `None` = no memory for it.
@@ -216,12 +228,6 @@ impl AddrSpace {
         if new {
             vm::flush();
         }
-    }
-
-    /// It leads to nothing of another's any more.
-    pub(super) fn share_no_more(&self) {
-        (0..512).for_each(|i| self.kernels(i));
-        vm::flush();
     }
 
     pub fn books(&self) -> &Books {

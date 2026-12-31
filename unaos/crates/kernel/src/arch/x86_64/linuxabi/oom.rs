@@ -15,7 +15,7 @@ use alloc::sync::Arc;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use super::choice::F;
-use super::{proc, proc::ProcInfo, vm, AddrSpace};
+use super::{proc, proc::ProcInfo, vm, who::{Who, MOST}, AddrSpace};
 use crate::fs::diskwait::Wait;
 
 /// So long is a program that is ending given to give its pages back, before another is chosen: the time its changed pages of mapped files
@@ -55,7 +55,7 @@ pub fn record() -> [Row; 8] {
 fn keep_record(all: &proc::Procs) {
     let mut r = [(0, 0, 0, 0); 8];
     for i in all.iter().filter(|i| i.is_live()) {
-        let now = super::holders::comes_back(1 << i.books.number).0;
+        let now = super::holders::comes_back(Who::one(i.books.number as usize)).0;
         let at = r.iter().position(|x: &Row| x.3 < now).unwrap_or(r.len());
         if at < r.len() {
             r[at..].rotate_right(1);
@@ -79,7 +79,7 @@ fn say_record() {
 /// the new choice falls on it.
 /// By [`ProcInfo::born`]: the next run has the same pids, and may be full within the minute (SR11033).
 struct Rest {
-    who: [u64; 64],
+    who: [u64; MOST],
     n: usize,
     of: u64,
     /// So often has a part of it gone alone since the first part did.
@@ -87,7 +87,7 @@ struct Rest {
 }
 /// So often it may: the least with which a program that starts its helpers again for ever comes to its end (SR11044).
 const SPARED: u8 = 1;
-static REST: crate::sync::Mutex<Rest> = crate::sync::Mutex::new(Rest { who: [0; 64], n: 0, of: 0, spared: 0 });
+static REST: crate::sync::Mutex<Rest> = crate::sync::Mutex::new(Rest { who: [0; MOST], n: 0, of: 0, spared: 0 });
 /// It is forgotten so long after the last choice that left one, or after memory came back since: then it is another shortage. Each choice begins the time
 /// anew, so that a program that starts a helper again every 50 s comes to its end too.
 const REST_MS: u64 = 60_000;
@@ -122,14 +122,14 @@ pub fn coming(i: &ProcInfo, now: u64) -> Option<bool> {
         0 => now.saturating_sub(crate::arch::ticks().saturating_sub(i.exit_tick.load(Ordering::Acquire))),
         t => t,
     };
-    Some(now < since.max(i.books.wrote.load(Ordering::Relaxed)) + ENDING_MS)
+    // The time of one that had lent its memory begins when that comes back: until then nothing of it could go (SR11124).
+    Some(now < since.max(i.back_at()).max(i.books.wrote.load(Ordering::Relaxed)) + ENDING_MS)
 }
 
 /// What all that are ending will have given back together (SR11025).
-#[derive(Default)]
 pub struct Coming {
     /// The spaces of those that are ending. Whoever is chosen ends beside them: what it shares with them alone comes back with it.
-    pub who: u64,
+    pub who: Who,
     /// Is there a page that comes back when all of them have ended? A copy that shares all it has gives nothing.
     pub any: bool,
     /// One of them still writes pages of its files to the disk.
@@ -139,15 +139,20 @@ pub struct Coming {
 }
 
 pub fn all_coming(all: &proc::Procs, now: u64) -> Coming {
-    let (mut c, mut late) = (Coming::default(), None);
+    let (mut c, mut late) = (Coming { who: Who::NONE, any: false, writes: false, over: false }, None);
+    // The memories that one runs in which has not ended.
+    let mut lent = Who::NONE;
+    if all.iter().any(|i| i.lends()) {
+        all.iter().filter(|b| b.is_live() && !b.is_ending()).filter_map(|b| b.lender()).for_each(|o| lent.add(o.books.number as usize));
+    }
     for i in all.iter() {
-        if i.lends() && all.iter().any(|b| b.is_live() && !b.is_ending() && b.lender().is_some_and(|o| Arc::ptr_eq(&o, i))) {
+        if lent.has(i.books.number as usize) {
             continue; // it has ended, but one that has not runs in its memory (SR11048)
         }
         match coming(i, now) {
             None => {}
             Some(true) => {
-                c.who |= 1 << i.books.number;
+                c.who.add(i.answers().number as usize); // of one that ends in another's memory that one comes back (SR11124)
                 c.any |= i.freed.load(Ordering::Acquire); // the last of it goes back just now
                 c.writes |= now < i.books.wrote.load(Ordering::Relaxed) + crate::fs::diskwait::BOUND_MS;
             }
@@ -185,7 +190,7 @@ pub fn again(w: &mut Wait, asp: Option<&AddrSpace>) -> bool {
         Did::Wait => {}
         Did::Chose(all, who, part) => {
             say_record();
-            (0..64).filter(|k| who >> k & 1 != 0).filter_map(|k| all.get(k)).for_each(|i| go(i, false, part));
+            who.iter().filter_map(|k| all.get(k)).for_each(|i| go(i, false, part));
             if me.is_ending() {
                 return false;
             }
@@ -202,7 +207,7 @@ pub fn again(w: &mut Wait, asp: Option<&AddrSpace>) -> bool {
     // nothing to end for (SR10939, SR10977). The bound may have been a whole call's, used up before. Not for ever: in a build something
     // ends all the time (SR11025).
     let c = all_coming(&proc::snapshot(), crate::arch::ms());
-    if c.who != 0 && w.renew(RENEWALS[c.writes as usize]) && w.again() {
+    if !c.who.is_empty() && w.renew(RENEWALS[c.writes as usize]) && w.again() {
         return true;
     }
     if !crate::arch::sched::current_kill_armed() {
@@ -215,7 +220,7 @@ enum Did {
     /// Memory is on its way.
     Wait,
     /// These are marked, a bit for each record; are they a first part, the rest, or what goes of the rest alone.
-    Chose(proc::Procs, u64, &'static str),
+    Chose(proc::Procs, Who, &'static str),
     /// There is nobody, or it helps no more: then whoever asks ends. `true`: the disk does not take the changes.
     Nobody(bool),
 }
@@ -234,32 +239,34 @@ fn choose() -> Did {
             return Did::Nobody(true);
         }
         // A program that is ending is not chosen again, whoever asked it to, and is in no sum: not either when its time is over (SR11028).
-        let of = |f: &dyn Fn(&ProcInfo) -> bool| (0..64).filter(|k| all.get(*k).is_some_and(|i| f(i))).fold(0u64, |m, k| m | 1 << k);
+        let of = |f: &dyn Fn(&ProcInfo) -> bool| (0..all.len()).filter(|k| f(&all[*k])).collect::<Who>();
         // Who runs in the memory of another is not asked for by itself: that one stands for both, and takes it along (SR11048).
         let mut on = of(&|i| i.is_live() && !i.is_ending() && !i.stands_behind());
         let left = on & of(&|i| rest.who[..rest.n].contains(&i.born));
         let stuck = rest.n != 0 && all.iter().any(|i| i.oom.load(Ordering::Acquire) == rest.of && coming(i, ms) == Some(false));
-        let mut next = 0;
+        let mut next = Who::NONE;
         if stuck {
-            on &= !left; // the first part gave nothing for a fault of its own: nobody of the rest ends for that
+            on = on.but(left); // the first part gave nothing for a fault of its own: nobody of the rest ends for that
         } else if ms < rest.of.max(GAVE_BACK.load(Ordering::Acquire)) + REST_MS {
             // With what they have forked since: makers are before their children in the table.
-            next = (0..64).filter(|k| on >> k & 1 != 0).fold(left, |m, k| {
-                let made = all.get(k).is_some_and(|i| (0..k).any(|j| m >> j & 1 != 0 && all.get(j).is_some_and(|o| i.made_by(o))));
-                m | (made as u64) << k
-            });
+            next = left;
+            for k in on.iter() {
+                if next.iter().take_while(|j| *j < k).any(|j| all[k].made_by(&all[j])) {
+                    next.add(k);
+                }
+            }
         }
         rest.n = 0;
-        let (mut part, mut again, mut alone) = (0, false, false);
-        if on != 0 {
+        let (mut part, mut again, mut alone) = (Who::NONE, false, false);
+        if !on.is_empty() {
             let mut after;
-            (part, after) = if crate::frames::pool_total() != 0 { super::choice::pick(&all, on, c.who) } else { (by_share(&all, on), 0) };
+            (part, after) = if crate::frames::pool_total() != 0 { super::choice::pick(&all, on, c.who) } else { (by_share(&all, on), Who::NONE) };
             // Always chosen anew, among all. The rest may go too when everyone chosen is of it; when somebody else holds the memory it is
             // spared (SR11034).
-            again = part != 0 && part & !next == 0;
+            again = !part.is_empty() && part.within(&next);
             // What of it was chosen gives enough by itself: the others stay remembered, once (SR11044).
             if again && rest.spared < SPARED && super::choice::enough(&all, part, c.who) {
-                (after, again, alone) = (next & !part, false, true);
+                (after, again, alone) = (next.but(part), false, true);
                 rest.spared += 1;
             } else {
                 rest.spared = 0;
@@ -267,13 +274,13 @@ fn choose() -> Did {
                     part = next;
                 }
             }
-            for i in (0..64).filter(|k| !again && after >> k & 1 != 0).filter_map(|k| all.get(k)) {
+            for i in after.iter().filter(|_| !again).filter_map(|k| all.get(k)) {
                 let n = rest.n;
                 rest.who[n] = i.born;
                 rest.n += 1;
             }
         }
-        if part == 0 {
+        if part.is_empty() {
             return Did::Nobody(false);
         }
         keep_record(&all);
@@ -283,14 +290,14 @@ fn choose() -> Did {
         let chosen = |i: &ProcInfo| i.oom.load(Ordering::Acquire) == now;
         proc::mark_all(&all, part, chosen, |i| { mark(i, now); });
         let seen = proc::snapshot();
-        let who = (0..64).filter(|k| seen.get(*k).is_some_and(|i| chosen(i))).fold(0, |m, k| m | 1 << k);
+        let who = (0..seen.len()).filter(|k| chosen(&seen[*k])).collect();
         Did::Chose(seen, who, if again { "rest" } else if alone { "rest-alone" } else { "first" })
     })
 }
 
 /// On a machine without a pool a program has a limit of its own, and the books know no frame: the one that holds the most.
-fn by_share(all: &proc::Procs, on: u64) -> u64 {
-    (0..64).filter(|k| on >> k & 1 != 0).filter_map(|k| all.get(k).map(|i| (i.books.share(), i.pid, k))).max().map_or(0, |x| 1 << x.2)
+fn by_share(all: &proc::Procs, on: Who) -> Who {
+    on.iter().filter_map(|k| all.get(k).map(|i| (i.books.share(), i.pid, k))).max().map_or(Who::NONE, |x| Who::one(x.2))
 }
 
 /// Mark `i` as ending for want of memory. `false`: it was ending already.

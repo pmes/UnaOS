@@ -3,6 +3,7 @@
 
 //! The Linux personality for the host tests: the memory files are the kernel's, by path; below them is what stands in for the rest.
 
+#[path = "../../../kernel/src/arch/x86_64/linuxabi/callloop.rs"] pub mod callloop;
 #[path = "../../../kernel/src/arch/x86_64/linuxabi/cow.rs"] pub mod cow;
 #[path = "../../../kernel/src/arch/x86_64/linuxabi/elf.rs"] pub mod elf;
 #[path = "../../../kernel/src/arch/x86_64/linuxabi/exec.rs"] pub mod exec;
@@ -15,10 +16,12 @@
 #[path = "../../../kernel/src/arch/x86_64/linuxabi/memcard.rs"] pub mod memcard;
 #[path = "../../../kernel/src/arch/x86_64/linuxabi/oom.rs"] pub mod oom;
 #[path = "../../../kernel/src/arch/x86_64/linuxabi/pages.rs"] pub mod pages;
+#[path = "../../../kernel/src/arch/x86_64/linuxabi/slots.rs"] mod slots;
 #[path = "../../../kernel/src/arch/x86_64/linuxabi/space.rs"] mod space;
 #[path = "../../../kernel/src/arch/x86_64/linuxabi/table.rs"] mod table;
 #[path = "../../../kernel/src/arch/x86_64/linuxabi/thread.rs"] pub mod thread;
 #[path = "../../../kernel/src/arch/x86_64/linuxabi/vm.rs"] pub mod vm;
+#[path = "../../../kernel/src/arch/x86_64/linuxabi/who.rs"] pub mod who;
 
 pub use space::*;
 use space::{ADDR, CANON_MAX, NX, OWN, P, PS, U, W};
@@ -41,7 +44,7 @@ pub fn principal_ended(_: &str) -> bool { false }
 pub fn sys_name(_: u64) -> &'static str { "?" }
 pub fn dying() -> bool { false }
 pub fn root_exited(_: u64, _: bool) {}
-pub fn fs_tab_set(k: u64, v: u64) { FS.lock().unwrap().insert(k, v); }
+pub fn fs_tab_set(k: u64, v: u64) -> bool { FS.lock().unwrap().insert(k, v); true }
 pub fn fs_tab_get(k: u64) -> Option<u64> { FS.lock().unwrap().get(&k).copied() }
 pub fn fs_tab_clear(k: u64) { FS.lock().unwrap().remove(&k); }
 static FS: std::sync::Mutex<std::collections::BTreeMap<u64, u64>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
@@ -53,15 +56,18 @@ const ARGS: [u64; 6] = [88, 96, 104, 112, 120, 128];
 pub fn frame_args(ktop: u64) -> [u64; 6] { ARGS.map(|o| unsafe { *((ktop - o) as *const u64) }) }
 pub fn set_frame_args(ktop: u64, v: [u64; 6]) { ARGS.iter().zip(v).for_each(|(o, x)| unsafe { *((ktop - o) as *mut u64) = x }) }
 
-pub mod fpu { pub fn exec_reset() {} pub fn save_live(_: &mut [u8; 512]) -> bool { false } pub fn restore_live(_: &[u8; 512]) -> bool { false } pub fn release_slot(_: u64) {} pub fn hwcap() -> u64 { 0 } pub fn fork_into(_: u64) -> bool { true } }
+pub mod fpu { pub fn exec_reset(_: u64) {} pub fn save_live(_: &mut [u8; 512]) -> bool { false } pub fn restore_live(_: &[u8; 512]) -> bool { false } pub fn release_slot(_: u64) {} pub fn hwcap() -> u64 { 0 } pub fn fork_into(_: u64) -> bool { true } }
 pub mod remap {
     use super::proc::ProcInfo;
     pub fn forget_key(_: u64) {} pub fn forget_pid(_: u32) {} pub fn forget_all() {} pub fn fork_copy(_: &ProcInfo, _: u32, _: u64) {}
     pub fn sig_stack(_: &ProcInfo, usp: u64, _: u64) -> (u64, [u8; 24]) { (usp - 128, [0; 24]) } pub fn sigreturn_restore(_: &ProcInfo, _: &[u8]) {}
 }
 pub mod ldso {
-    pub fn forget(_: u64) {} pub fn fork_copy(_: u64, _: u64) {} pub fn wants(_: &crate::fs::openobj::Pin) -> Result<bool, i64> { Ok(false) }
-    pub fn load(_: &mut super::AddrSpace, _: &crate::fs::openobj::ObjRef, _: &str) -> Result<super::elf::Plan, String> { Err("no loader here".into()) }
+    /// Set: every program asks for the loader, and that finds one library missing.
+    pub static MISSING: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+    pub fn forget(_: u64) {} pub fn fork_copy(_: u64, _: u64) {}
+    pub fn wants(_: &crate::fs::openobj::Pin) -> Result<bool, i64> { Ok(MISSING.load(core::sync::atomic::Ordering::SeqCst)) }
+    pub fn load(_: &mut super::AddrSpace, _: &crate::fs::openobj::ObjRef, _: &str) -> Result<super::elf::Plan, String> { Err("/bin/x: needed libm.so not found (search: /lib)".into()) }
 }
 #[path = "../../../kernel/src/arch/x86_64/linuxabi/proc.rs"] pub mod proc;
 #[path = "../../../kernel/src/arch/x86_64/linuxabi/replace.rs"] pub mod replace;
@@ -76,11 +82,13 @@ pub mod reclock { pub fn release(_: u32, _: Option<u64>) {} }
 pub mod sys {
     pub const RETRY: i64 = i64::MIN;
     pub const AT_FDCWD: i64 = -100;
+    pub fn breathe() {}
     pub fn handle(p: &mut super::LinuxProc, i: &alloc::sync::Arc<super::proc::ProcInfo>, ktop: u64, nr: u64, a: [u64; 6]) -> i64 {
         match nr {
             56 => super::proc::clone(p, i, ktop, a),
             57 => super::proc::fork(p, i, ktop, 0, 0),
             59 => super::proc::execve(p, i, a[0], a[1], a[2]),
+            61 => super::proc::wait4(p, i, a[0] as i64, a[1], a[2]),
             202 => super::thread::futex(p, i, a),
             435 => super::thread::clone3(p, i, ktop, a),
             _ => -38,
@@ -88,6 +96,11 @@ pub mod sys {
     }
     pub fn resolve(p: &super::LinuxProc, _: i64, va: u64) -> Result<String, i64> { p.asp.read_cstr(va, 4096).map(|s| String::from_utf8(s).unwrap()).ok_or(-14) }
     pub fn resolve_str(_: &super::LinuxProc, s: &str) -> String { s.into() }
+    pub fn write_desc(d: &super::fd::Desc, v: &[u8], _: Option<u64>, _: &str) -> i64 {
+        match &mut *super::fd::lk(&d.k) { super::fd::Kind::Console => { super::fd::out_push(v); v.len() as i64 } super::fd::Kind::PipeW(p) => p.push(v, d.nonblock()), _ => -9 }
+    }
+    /// The kernel's own is in a file that names half the kernel; here it says that the rest of the sleep was written.
+    pub fn sleep_left(p: &mut super::LinuxProc, _: u64, a: [u64; 6]) -> Result<(), i64> { if a[1] == 0 || p.asp.copy_out(a[1], &[1; 16], false) { Ok(()) } else { Err(-14) } }
     pub fn no_run(_: &str, _: &str) -> Result<(), i64> { Ok(()) }
     pub fn who() -> String { "a".into() }
     pub fn pin<T>(f: impl FnMut() -> Result<T, crate::fs::vfs::VfsError>) -> Result<T, crate::fs::vfs::VfsError> { { let mut f = f; f() } }
@@ -102,7 +115,8 @@ pub mod sys3 {
     pub enum Ext { EventFd { count: u64, semaphore: bool }, Epoll { items: Vec<(i32, u32, u64)> }, Sock { rx: Arc<Pipe>, tx: Arc<Pipe> }, Dev(super::dev::Dev) }
     pub fn flock_drop(_: usize) {} pub fn flock_reset() {}
 }
-pub mod cost { pub const LOOK: usize = 0; pub const READ: usize = 1; pub const FAULT: usize = 2; pub fn span(_: usize) -> Option<()> { None } }
+pub mod cost { pub const LOOK: usize = 0; pub const READ: usize = 1; pub const FAULT: usize = 2; pub fn span(_: usize) -> Option<()> { None } pub fn call_t0() -> u64 { 0 } pub fn call(_: u64, _: u64, _: bool) {} pub fn kind(nr: u64, _: u64, _: u64) -> u64 { nr } pub fn inside(_: u64) {} pub fn refused(_: u64, _: i64) {} }
+pub mod calls { pub fn note(_: u32, _: u64, _: i64) {} }
 pub mod filewait {
     use crate::fs::{diskwait::Wait, openobj::ObjRef, vfs::VfsError, BUSY};
     use core::sync::atomic::Ordering::Relaxed;

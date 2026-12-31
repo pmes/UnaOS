@@ -168,19 +168,26 @@ fn pieces(segs: &[elf::Seg]) -> impl Iterator<Item = Piece> + '_ {
     })
 }
 
-/// Map `img` into `asp` (empty, or just `reset`): lazy VMAs + the eager boundary pages (module note).
-pub fn load(asp: &mut AddrSpace, img: &Image) -> Result<(), &'static str> {
+/// Can its segments lie where it wants them? `execve` asks before the old program goes (SR11126).
+pub fn fits(img: &Image) -> Result<(), &'static str> {
     let segs = &img.plan.segs;
     let (Some(lo), Some(end)) = (pieces(segs).next().map(|p| p.from), pieces(segs).last().map(|p| p.to)) else { return Err("no PT_LOAD segments") };
     if !img.plan.pie && !elf::low_window_ok(lo, end - lo) {
         return Err("load range is not free RAM on this machine (would overlay the kernel or its heap)"); // WINDOW2: a static-PIE sits at elf::PIE_BASE in PML4[2], not RAM
     }
+    if pieces(segs).any(|p| p.w && p.x) {
+        return Err("segments share a page with conflicting W/X");
+    }
+    Ok(())
+}
+
+/// Map `img` into `asp` (empty, or just `reset`): lazy VMAs + the eager boundary pages (module note).
+pub fn load(asp: &mut AddrSpace, img: &Image) -> Result<(), &'static str> {
+    fits(img)?;
+    let segs = &img.plan.segs;
     let file = img.pin.clone(); // PATHAUTH3 R2.5: the image's file VMAs hold the bound object
     let (mut lazy, mut eager, mut vmas) = (0u64, 0u64, 0u64);
     for Piece { from, to, kind, w, x } in pieces(segs) {
-        if w && x {
-            return Err("segments share a page with conflicting W/X");
-        }
         if let Kind::File(i) | Kind::Anon(i) = kind {
             if (from..to).step_by(PAGE as usize).any(|va| asp.is_mapped(va)) {
                 return Err("image page already mapped USER (not free for this process)");

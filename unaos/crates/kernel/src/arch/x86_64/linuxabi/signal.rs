@@ -24,7 +24,8 @@
 
 use super::proc::ProcInfo;
 use super::{fd, sys, LinuxProc};
-use alloc::vec::Vec;
+use alloc::boxed::Box;
+use alloc::collections::BTreeMap;
 use core::sync::atomic::{AtomicU64, Ordering};
 
 const EINTR: i64 = 4;
@@ -59,18 +60,17 @@ struct Act {
 }
 
 struct SigProc {
-    pid: u32,
     acts: [Act; 64],
     /// Sent to the process: the first thread that does not block it takes it.
     pending: u64,
-    threads: Vec<SigThr>,
+    /// By their numbers.
+    threads: BTreeMap<u32, SigThr>,
 }
 
 /// SELFBUILD7 (SR10799): what a thread has alone. With one mask for all, a thread that ended with every signal blocked (as every
 /// libc does) left them blocked for the process: cargo then never saw SIGINT.
 #[derive(Clone, Copy, Default)]
 struct SigThr {
-    tid: u32,
     mask: u64,
     /// Sent to this thread (`tgkill`).
     pending: u64,
@@ -80,18 +80,11 @@ struct SigThr {
 
 impl SigProc {
     fn look(&self, tid: u32) -> SigThr {
-        self.threads.iter().find(|t| t.tid == tid).copied().unwrap_or(SigThr { tid, ..SigThr::default() })
+        self.threads.get(&tid).copied().unwrap_or_default()
     }
 
     fn thr(&mut self, tid: u32) -> &mut SigThr {
-        let i = match self.threads.iter().position(|t| t.tid == tid) {
-            Some(i) => i,
-            None => {
-                self.threads.push(SigThr { tid, ..SigThr::default() });
-                self.threads.len() - 1
-            }
-        };
-        &mut self.threads[i]
+        self.threads.entry(tid).or_default()
     }
 }
 
@@ -100,28 +93,20 @@ fn me(info: &ProcInfo) -> u32 {
     super::thread::gettid(info) as u32
 }
 
-static SIGS: crate::sync::Mutex<Vec<SigProc>> = crate::sync::Mutex::new(Vec::new());
+static SIGS: crate::sync::Mutex<BTreeMap<u32, Box<SigProc>>> = crate::sync::Mutex::new(BTreeMap::new());
 pub static DELIVERED: AtomicU64 = AtomicU64::new(0);
 pub static RETURNS: AtomicU64 = AtomicU64::new(0);
 
 fn with<R>(pid: u32, f: impl FnOnce(&mut SigProc) -> R) -> R {
     x86_64::instructions::interrupts::without_interrupts(|| {
         let mut g = SIGS.lock();
-        let i = match g.iter().position(|s| s.pid == pid) {
-            Some(i) => i,
-            None => {
-                g.push(SigProc { pid, acts: [Act::default(); 64], pending: 0, threads: Vec::new() });
-                g.len() - 1
-            }
-        };
-        f(&mut g[i])
+        f(g.entry(pid).or_insert_with(|| Box::new(SigProc { acts: [Act::default(); 64], pending: 0, threads: BTreeMap::new() })))
     })
 }
 
 fn peek<R>(pid: u32, f: impl FnOnce(Option<&SigProc>) -> R) -> R {
     x86_64::instructions::interrupts::without_interrupts(|| {
-        let g = SIGS.lock();
-        f(g.iter().find(|s| s.pid == pid))
+        f(SIGS.lock().get(&pid).map(|s| &**s))
     })
 }
 
@@ -166,7 +151,7 @@ pub fn sigaction(p: &mut LinuxProc, info: &ProcInfo, a: [u64; 6]) -> i64 {
             s.acts[(sig - 1) as usize] = n;
             if n.handler == 1 {
                 s.pending &= !bit(sig); // SIG_IGN discards a pending one
-                s.threads.iter_mut().for_each(|t| t.pending &= !bit(sig));
+                s.threads.values_mut().for_each(|t| t.pending &= !bit(sig));
             }
         });
     }
@@ -244,7 +229,7 @@ pub fn post_to(pid: u32, tid: Option<u32>, sig: u64) -> bool {
     }
     x86_64::instructions::interrupts::without_interrupts(|| {
         let mut g = SIGS.lock();
-        let Some(s) = g.iter_mut().find(|s| s.pid == pid) else { return false };
+        let Some(s) = g.get_mut(&pid) else { return false };
         match s.acts[(sig - 1) as usize].handler {
             0 => false,
             1 => true,
@@ -459,7 +444,16 @@ pub fn thread_new(info: &ProcInfo, tid: u32) {
 
 /// A thread ended: its mask ends with it.
 pub fn thread_end(pid: u32, tid: u32) {
-    with(pid, |s| s.threads.retain(|t| t.tid != tid));
+    x86_64::instructions::interrupts::without_interrupts(|| SIGS.lock().get_mut(&pid).and_then(|s| s.threads.remove(&tid)));
+}
+
+/// The thread `tid` is its process's first from now on (`thread::becomes_first`).
+pub fn renumber(pid: u32, tid: u32) {
+    x86_64::instructions::interrupts::without_interrupts(|| {
+        if let Some(s) = SIGS.lock().get_mut(&pid) && let Some(t) = s.threads.remove(&tid) {
+            s.threads.insert(pid, t);
+        }
+    });
 }
 
 /// execve: caught signals return to SIG_DFL (SIG_IGN and the calling thread's mask survive, as on Linux).
@@ -467,14 +461,14 @@ pub fn exec_reset(info: &ProcInfo) {
     let (pid, tid) = (info.pid, me(info));
     x86_64::instructions::interrupts::without_interrupts(|| {
         let mut g = SIGS.lock();
-        if let Some(s) = g.iter_mut().find(|s| s.pid == pid) {
+        if let Some(s) = g.get_mut(&pid) {
             for a in s.acts.iter_mut() {
                 if a.handler > 1 {
                     *a = Act::default();
                 }
             }
-            s.threads.retain(|t| t.tid == tid);
-            s.threads.iter_mut().for_each(|t| t.suspend_saved = None);
+            s.threads.retain(|t, _| *t == tid);
+            s.threads.values_mut().for_each(|t| t.suspend_saved = None);
         }
     });
     super::remap::forget_pid(pid); // SELFBUILD5: execve drops the alternate stacks
@@ -482,7 +476,7 @@ pub fn exec_reset(info: &ProcInfo) {
 
 pub fn forget(pid: u32) {
     super::remap::forget_pid(pid); // SELFBUILD5
-    x86_64::instructions::interrupts::without_interrupts(|| SIGS.lock().retain(|s| s.pid != pid));
+    x86_64::instructions::interrupts::without_interrupts(|| drop(SIGS.lock().remove(&pid)));
 }
 
 pub fn reset() {

@@ -18,7 +18,7 @@ use super::{calls, cost, run_path, vm};
 use alloc::string::String;
 use core::sync::atomic::Ordering::Relaxed;
 
-/// Jobs cargo runs at once. One is the base that every later figure is compared with; 16 programs and 64 threads are the limits of today.
+/// Jobs cargo runs at once. One is the base that every later figure is compared with.
 const JOBS: u32 = 1;
 const SRC: &str = "/lib/src";
 /// Longest wait for one step.
