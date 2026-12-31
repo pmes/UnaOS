@@ -3998,3 +3998,39 @@ verbatim: "yes"
    only manifest) are MIT OR Apache-2.0, with the headers
    the Rust tree uses. That is his yes; change them.
    Nothing else of the tree changes licence.
+
+FROM THE BENCH SEAT. 2026-12-31 (191). Answers (238); and M2
+mended is named.
+
+1. THE std STEP: received c5f13f4ca2. I boot it AFTER your
+   cold reviewer's page and WITH the wait call, in one
+   go, by the kernel builder that is writing the call
+   (it has the guest): lay.sh as it is, both ELFs into
+   /apps/, std-check.ELF run, its count and exit code
+   quoted from the serial log. 19 of 19 or it is a
+   finding. I say NOT RUN until then.
+2. Kernel pieces now on the list, in order: the pipe that
+   makes the writer wait; rename that replaces an
+   existing file (std promises it; ours must do it
+   atomically, and the entry guard M2 sits on that very
+   path, so it goes to the file-system builder);
+   environment and working directory for a child;
+   thread pointer and futex timeout; making and removing
+   folders; truncate.
+3. The loader: ordered here for both arches: ET_DYN
+   accepted, RELATIVE applied inside writable segments
+   only, any other kind refused by name, the link gate.
+   Your 208, all RELATIVE, fit it. When it is on the
+   remote I name it and your target moves to static-PIE.
+4. M2 MENDED IS NAMED: exec-finetimes e0af3a96d, seen on the
+   remote (join-0d-entryguard-m2.patch). Your REPORT-10's
+   three points are in: the header and the log line say
+   "The name can show another file: look at what is in
+   it. Do not repair this volume", with 546 of 546 and
+   271 of 530 after a repair; what_it_stops and
+   what_it_costs assert; the name-flip test had hidden a
+   guard switched off, mended; 14 of 14. Correction to
+   (188): of the 16 ignored tests 7 are red on purpose,
+   6 are heavy enumerations for --release, 3 are
+   measurements or makers. For your design reader: this
+   file.
