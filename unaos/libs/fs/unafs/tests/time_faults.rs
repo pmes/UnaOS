@@ -423,12 +423,18 @@ fn b03_one_bad_ns_shuts_the_file_and_the_checker() {
     let bytes = |d: &mut MemDevice| { let mut v = vec![]; let n = d.block_count(); for i in 0..n { let mut b = vec![0u8; BLK]; let _ = d.read_block(i, &mut b); v.extend(b); } v };
     let img = bytes(&mut d);
     let mut fs = UnaFS::mount(d).unwrap();
-    println!("b03 read {:?} stat {:?} unlink {:?}", fs.read_data(f, 0, 8).err().map(|e| e.to_string()), fs.stat(f).is_err(), fs.unlink(r, "f").err().map(|e| e.to_string()));
-    println!("b03 set_times {:?} write {:?}", fs.set_times(f, 1, 1, 1).is_err(), fs.write_data(f, 0, b"y").is_err());
+    println!("b03 read {:?} stat {:?}", fs.read_data(f, 0, 8).err().map(|e| e.to_string()), fs.stat(f).is_err());
     let (f1, f2) = (fs.fsck(false).map(|_| ()), fs.fsck(true).map(|_| ()));
     println!("b03 fsck {:?} repair {:?}", f1.as_ref().err().map(|e| e.to_string()), f2.as_ref().err().map(|e| e.to_string()));
     assert!(f1.is_ok() && f2.is_ok());
     assert_eq!(fs.read_data(f, 0, 8).unwrap(), b"precious");
+    // Before any repair as well: read, dated, written, deleted.
+    let mut raw = UnaFS::mount(MemDevice::from_bytes(img.clone())).unwrap();
+    assert_eq!(raw.read_data(f, 0, 8).unwrap(), b"precious");
+    raw.set_times(f, 1, 1, 1).unwrap();
+    raw.write_data(f, 0, b"y").unwrap();
+    raw.unlink(r, "f").unwrap();
+    assert!(raw.fsck(false).unwrap().is_clean());
     // the same bit in the reclaim queue's inode: the whole volume
     let mut d = MemDevice::from_bytes(img);
     d.read_block(q, &mut b).unwrap();
@@ -656,7 +662,7 @@ fn d01_lookup() {
             assert!(fs.ls(d).is_err());
             let want = lenient.as_ref().map(|v| v.iter().find(|e| e.name == n).map(|e| e.inode_id));
             let got = fs.resolve_path(&format!("Dir/{n}"));
-            let same = match (&want, &got) { (Err(_), Err(_)) => true, (Ok(None), Err(e)) => matches!(e, unafs::fs::FileSystemError::CorruptVolume(_)), (Ok(Some(i)), Ok(j)) => i == j, (Ok(Some(i)), Err(_)) => fs.inode_block(*i).is_none(), _ => false };
+            let same = match (&want, &got) { (Err(_), Err(_)) => true, (Ok(None), Err(e)) => matches!(e, unafs::fs::FileSystemError::CorruptVolume(_)), (Ok(Some(i)), Ok(j)) => i == j && *i > 4 && *i != d, (Ok(Some(i)), Err(_)) => *i < 5 || *i == d || fs.inode_block(*i).is_none(), _ => false }; // ENTRYNUMBER
             if !same { diff += 1; }
         }
     }

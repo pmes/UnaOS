@@ -191,7 +191,9 @@ fn a_look_refuses_a_folder_its_listing_refuses() {
     let mut blob = fs.read_data(d, 0, size).unwrap();
     let kind = blob.len() - 4;
     blob[kind] = 9; // no such kind
-    fs.write_data(d, 0, &blob).unwrap();
+    let at = fs.read_inode(d).unwrap().chunks[0].physical_block;
+    blob.resize(unafs::storage::BLOCK_SIZE as usize, 0);
+    unafs::storage::BlockDevice::write_block(fs.test_device_mut(), at, &blob).unwrap(); // the crate writes no bytes into a folder
     let listed = fs.ls(d).map(|_| ()).unwrap_err().to_string();
     assert_eq!(fs.resolve_path("/d/first").unwrap_err().to_string(), listed);
 }
@@ -273,7 +275,9 @@ fn a_name_held_twice_answers_the_first() {
     let mut blob = fs.read_data(d, 0, size).unwrap();
     let at = blob.windows(2).position(|w| w == b"ab").unwrap();
     blob[at + 1] = b'a';
-    fs.write_data(d, 0, &blob).unwrap();
+    let at = fs.read_inode(d).unwrap().chunks[0].physical_block;
+    blob.resize(unafs::storage::BLOCK_SIZE as usize, 0);
+    unafs::storage::BlockDevice::write_block(fs.test_device_mut(), at, &blob).unwrap(); // the crate writes no bytes into a folder
     assert_eq!(fs.ls(d).unwrap().iter().filter(|e| e.name == "aa").count(), 2);
     assert_eq!(fs.resolve_path("/d/aa").unwrap(), first);
     assert_eq!(by_listing(&mut fs, d, "aa"), Some(first));

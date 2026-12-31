@@ -734,13 +734,22 @@ fn print_damage<D: unafs::storage::BlockDevice>(fs: &mut UnaFS<D>, r: &unafs::fs
         println!("  trailer damaged      : {} (its contents are whole; the nanoseconds of its times can be lost; --repair lays it down whole)", name(id));
     }
     if !r.torn_snapshots.is_empty() {
-        println!("  trailer damaged      : in snapshots {:?} (their contents are whole; it goes when the snapshot is dropped)", r.torn_snapshots);
+        println!("  trailer damaged      : in snapshots {:?} (their contents are whole; it goes with the snapshot: drop it, or --forget-snapshot <n>)", r.torn_snapshots);
     }
     for id in &r.stray_inodes {
         println!("  stray bytes          : {} (nothing is lost; --repair writes them over)", name(id));
     }
     if !r.stray_snapshots.is_empty() {
         println!("  stray bytes          : in snapshots {:?} (nothing is lost; they go when it is dropped)", r.stray_snapshots);
+    }
+    if r.waiting_blocks != 0 {
+        println!("  waiting to be freed  : {} (of a deleted snapshot; the next mount does it, nothing is wrong)", r.waiting_blocks);
+    }
+    for (dir, n, id) in &r.wrong_names {
+        println!("  a name leads astray  : '{n}' in {} says inode {id}, which is not its file (--repair gives the file its name back)", name(dir));
+    }
+    for (dir, n, id) in &r.double_names {
+        println!("  one name too many    : '{n}' in {} says inode {id} (two alike: --repair renames one; two of one file: --forget the wrong one, only the name goes)", name(dir));
     }
     for id in &r.nameless_inodes {
         println!("  its folder lost it   : inode {id} (--repair gives it its name back)");

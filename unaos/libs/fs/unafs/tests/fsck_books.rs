@@ -406,12 +406,18 @@ fn the_number_of_an_entry_is_not_believed() {
         let mut faults = Vec::new();
         let (free, generation) = (fs.free_blocks(), fs.root_generation());
         faults.push(("clean", fs.fsck(false).unwrap().is_clean()));
-        faults.push(("found", fs.resolve_path(&format!("/home/{name}")).is_ok()));
-        faults.push(("unlink", fs.unlink(home, name).is_ok()));
-        faults.push(("rmdir", fs.rmdir(home, name).is_ok()));
-        faults.push(("rename", fs.rename(home, name, home, "x").is_ok()));
-        faults.push(("rename over", matches!(fs.rename_over(home, if name == "file 1" { "file 2" } else { "file 1" }, home, name, false, &[]), Replaced::Landed(_))));
-        faults.push(("save", matches!(fs.replace_fresh(home, name, &Default::default(), b"x"), Replaced::Landed(_))));
+        // Two of one name, the right one first: that one is found and acted on, and only the check and the repair speak.
+        let first = list.iter().find(|e| e.name == *name).unwrap().inode_id == *id;
+        if first {
+            faults.push(("not found", fs.resolve_path(&format!("/home/{name}")).unwrap() != *id));
+        } else {
+            faults.push(("found", fs.resolve_path(&format!("/home/{name}")).is_ok()));
+            faults.push(("unlink", fs.unlink(home, name).is_ok()));
+            faults.push(("rmdir", fs.rmdir(home, name).is_ok()));
+            faults.push(("rename", fs.rename(home, name, home, "x").is_ok()));
+            faults.push(("rename over", matches!(fs.rename_over(home, if name == "file 1" { "file 2" } else { "file 1" }, home, name, false, &[]), Replaced::Landed(_))));
+            faults.push(("save", matches!(fs.replace_fresh(home, name, &Default::default(), b"x"), Replaced::Landed(_))));
+        }
         faults.push(("changed", (free, generation) != (fs.free_blocks(), fs.root_generation())));
         if faults.iter().all(|f| !f.1) && astray % 9 == 0 { // the repair of every ninth: each reads 92 files twice
             let rep = fs.fsck(true).unwrap();

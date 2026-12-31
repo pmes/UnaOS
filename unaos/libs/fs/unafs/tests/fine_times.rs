@@ -439,9 +439,10 @@ fn an_older_reader_sees_the_same_seconds() {
     assert!(kinds.iter().all(|k| *k > 0), "plain, versions, spilled, both: {kinds:?}");
 }
 
-/// A longer trailer is of a later build: what this one knows is read, the tail is passed over. A broken one is refused.
+/// There is one length (SR10912): one bit off is put right, more loses the nanoseconds, a value past the second is lost alone, and
+/// nothing is refused for it.
 #[test]
-fn a_longer_trailer_is_read_and_a_broken_one_refused() {
+fn a_broken_trailer_is_torn_and_not_refused() {
     let mut i = Inode::new(5, unafs::FileKind::File);
     (i.mtime, i.mtime_ns) = (T, 42);
     let mut b = i.to_bytes().unwrap();
@@ -450,13 +451,12 @@ fn a_longer_trailer_is_read_and_a_broken_one_refused() {
     b.extend(i.ns_bytes());
     let with = |len: u32, ns: u32| {
         let mut b = b.clone();
-        b.extend([0xAA; 16]);
         b[head + 8..head + 12].copy_from_slice(&len.to_le_bytes());
         b[head + 16..head + 20].copy_from_slice(&ns.to_le_bytes());
-        Inode::decode_block(&b).map(|(i, _)| i.mtime_ns)
+        Inode::decode_block(&b).map(|(i, _)| (i.mtime_ns, i.torn))
     };
-    assert_eq!((with(24, 42).unwrap(), with(40, 42).unwrap()), (42, 42));
-    assert!(with(23, 42).is_err() && with(41, 42).is_err() && with(24, 1_000_000_000).is_err());
+    assert_eq!((with(24, 42).unwrap(), with(25, 42).unwrap()), ((42, false), (42, true)));
+    assert_eq!((with(40, 42).unwrap(), with(24, 1_000_000_000).unwrap()), ((0, true), (0, true)));
 }
 
 /// An older build writes the root's sector without the last time: the next change of a file is still above that file.

@@ -224,7 +224,7 @@ pub const INODE_META_NAME_MAX: usize = 255;
 pub const INODE_META_NO_NAME: u16 = 0xFFFF;
 
 /// SR10806: magic opening the TIMES trailer ("UNAFSNS1"): the last part of an inode block, after the versions trailer. Then its
-/// own length `u32` ([`INODE_NS_LEN`]; a longer one is of a later build, and its tail is passed over) and the nanoseconds of
+/// own length `u32` ([`INODE_NS_LEN`], and no other: the next form is the seal of CURES.md, not a longer trailer) and the nanoseconds of
 /// ctime, mtime and atime, `u32` each. A block without it holds times of whole seconds. A reader built before it stops at the
 /// versions trailer, or where that would be.
 pub const INODE_NS_MAGIC: u64 = u64::from_le_bytes(*b"UNAFSNS1");
@@ -261,21 +261,19 @@ impl Inode {
         out
     }
 
-    /// Parse a times trailer at the head of `bytes`; absent = whole seconds. The length it takes.
-    fn apply_ns(&mut self, bytes: &[u8]) -> Result<usize, InodeError> {
+    /// Read a times trailer at the head of `bytes`; absent = whole seconds. The length it takes. One that is not whole shuts nothing
+    /// (SR10912): one bit of the magic or of the length word is put right, a value past the second is lost, and the inode is `torn`.
+    fn apply_ns(&mut self, bytes: &[u8]) -> usize {
         let word = |o: usize| bytes.get(o..o + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
-        self.torn |= one_bit_off(bytes.get(..8), INODE_NS_MAGIC) && word(8) == Some(INODE_NS_LEN as u32);
-        if !self.torn && bytes.get(..8) != Some(&INODE_NS_MAGIC.to_le_bytes()[..]) {
-            return Ok(0);
-        }
-        let (Some(len), Some(c), Some(m), Some(a)) = (word(8), word(12), word(16), word(20)) else {
-            return Err(InodeError::BadMeta("truncated times trailer"));
+        let exact = bytes.starts_with(&INODE_NS_MAGIC.to_le_bytes());
+        let (true, Some(len), Some(c), Some(m), Some(a)) = (exact || one_bit_off(bytes.get(..8), INODE_NS_MAGIC), word(8), word(12), word(16), word(20)) else {
+            return 0;
         };
-        if (len as usize) < INODE_NS_LEN || len as usize > bytes.len() || [c, m, a].iter().any(|n| *n >= 1_000_000_000) {
-            return Err(InodeError::BadMeta("times trailer"));
-        }
-        (self.ctime_ns, self.mtime_ns, self.atime_ns) = (c, m, a);
-        Ok(len as usize)
+        let off = (len ^ INODE_NS_LEN as u32).count_ones();
+        let good = |n: u32| if off < 2 && n < 1_000_000_000 { n } else { 0 };
+        (self.ctime_ns, self.mtime_ns, self.atime_ns) = (good(c), good(m), good(a));
+        self.torn |= !exact || off != 0 || (self.ctime_ns, self.mtime_ns, self.atime_ns) != (c, m, a);
+        INODE_NS_LEN
     }
 
     /// Can the block of this inode, written now, hold a times trailer beside `meta` bytes of meta trailer? Said before anything is
@@ -550,7 +548,7 @@ impl Inode {
         }
         if bytes.len() > len {
             len += inode.apply_versions(&bytes[len..])?;
-            len += inode.apply_ns(bytes.get(len..).unwrap_or_default())?;
+            len += inode.apply_ns(bytes.get(len..).unwrap_or_default());
         }
         let (lost, times);
         (inode.stray, lost, times) = owner_lost(bytes.get(len..).unwrap_or_default(), inode.name.as_deref());

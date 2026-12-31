@@ -3441,6 +3441,11 @@ impl<D: BlockDevice> UnaFS<D> {
             }
             for (dir, name) in &ways.forget {
                 let e = fs.ls(*dir)?.into_iter().find(|e| e.name == *name).ok_or(FileSystemError::NotFound)?;
+                // ENTRYNUMBER (SR10912): a name that is not the inode's, or one of two it has: the name goes and the inode stays.
+                if !fs.entry_right(*dir, &e)? || fs.named_twice(e.inode_id)? {
+                    fs.drop_entry(*dir, name, e.inode_id)?;
+                    continue;
+                }
                 if e.kind == FileKind::Directory {
                     return Err(FileSystemError::IsADirectory);
                 }
@@ -3473,6 +3478,23 @@ impl<D: BlockDevice> UnaFS<D> {
         (1..self.imap.len() as u64).filter(|id| self.imap[*id as usize] != 0 && self.read_inode(*id).is_ok_and(|i| i.kind == FileKind::Directory)).collect()
     }
 
+    /// ENTRYNUMBER (SR10912): do two entries of the folders that can be read name `id`?
+    fn named_twice(&mut self, id: u64) -> Result<bool, FileSystemError> {
+        let mut n = 0;
+        for dir in self.folders() {
+            n += self.ls(dir).unwrap_or_default().iter().filter(|e| e.inode_id == id).count();
+        }
+        Ok(n > 1)
+    }
+
+    /// One entry goes, by name and number; the inode is not touched.
+    fn drop_entry(&mut self, dir: u64, name: &str, id: u64) -> Result<(), FileSystemError> {
+        let mut entries = self.ls(dir)?;
+        entries.retain(|e| e.name != *name || e.inode_id != id);
+        let bytes = crate::codec::serialize(&entries)?;
+        self.rewrite_data_inner(dir, &bytes)
+    }
+
     fn forget_name(&mut self, dir: u64, name: &str) -> Result<(), FileSystemError> {
         let mut entries = self.ls(dir)?;
         entries.retain(|e| e.name != *name);
@@ -3481,6 +3503,9 @@ impl<D: BlockDevice> UnaFS<D> {
     }
 
     fn forget_record(&mut self, id: u64, name: &str) -> Result<(), FileSystemError> {
+        if id < crate::superblock::FIRST_USER_INODE_ID {
+            return Err(WRONG_ENTRY); // never one of the volume's own
+        }
         if self.imap.get(id as usize).is_none_or(|pb| *pb == 0) {
             return Ok(());
         }
@@ -3635,7 +3660,7 @@ impl<D: BlockDevice> UnaFS<D> {
             RECLAIM_INODE_ID => crate::codec::serialize(&Vec::<ReclaimEntry>::new())?,
             _ => {
                 let mut l = crate::codec::uncounted_list::<DirEntry>(&old).unwrap_or_default();
-                l.retain(|e| !e.name.is_empty() && self.imap.get(e.inode_id as usize).is_some_and(|pb| *pb != 0));
+                l.retain(|e| !e.name.is_empty() && e.inode_id >= crate::superblock::FIRST_USER_INODE_ID && self.imap.get(e.inode_id as usize).is_some_and(|pb| *pb != 0));
                 if !self.superblock.indexed() {
                     self.old_form_children(&mut l)?;
                 }
@@ -3653,7 +3678,7 @@ impl<D: BlockDevice> UnaFS<D> {
         }
         for id in crate::superblock::FIRST_USER_INODE_ID..self.imap.len() as u64 {
             if self.imap[id as usize] != 0 && !named.contains(&id) && let Ok(i) = self.read_inode(id) {
-                list.push(DirEntry { name: format!("found-{id}"), inode_id: id, kind: i.kind });
+                list.push(DirEntry { name: free_name(list, id), inode_id: id, kind: i.kind });
             }
         }
         list.sort_by(|a, b| a.name.cmp(&b.name));
@@ -3685,8 +3710,30 @@ impl<D: BlockDevice> UnaFS<D> {
 
     /// FSCKFREE (SR10912): inodes whose parent does not name them (`(inode, parent)`) get their name back, in one commit: in that
     /// folder, or, when it is no more, in the top one, and there they are the kernel's if they have no owner of their own.
-    pub(crate) fn name_again(&mut self, lost: &[(u64, u64)]) -> Result<(), FileSystemError> {
+    /// ENTRYNUMBER (SR10912): before that the entries go whose number is another inode's (`wrong`: folder, name, number), and the later of
+    /// two of one name (`same`) gets a name of its own.
+    pub(crate) fn name_again(&mut self, wrong: &[(u64, String, u64)], same: &[(u64, String, u64)], lost: &[(u64, u64)]) -> Result<(), FileSystemError> {
         self.txn_guard(|fs| {
+            for (dir, name, id) in wrong {
+                fs.drop_entry(*dir, name, *id)?;
+            }
+            for (dir, name, id) in same {
+                let mut entries = fs.ls(*dir)?;
+                let new = free_name(&entries, *id);
+                let Some(at) = entries.iter().rposition(|e| e.name == *name && e.inode_id == *id) else { continue };
+                let copy = entries[..at].iter().any(|e| e.name == *name && e.inode_id == *id); // the same entry twice: one goes
+                if copy {
+                    entries.remove(at);
+                } else {
+                    entries[at].name = new.clone();
+                    entries.sort_by(|a, b| a.name.cmp(&b.name));
+                }
+                let bytes = crate::codec::serialize(&entries)?;
+                fs.rewrite_data_inner(*dir, &bytes)?;
+                if !copy && fs.superblock.indexed() {
+                    fs.relink_inode(*id, *dir, &new)?;
+                }
+            }
             for &(id, parent) in lost {
                 let mut inode = fs.read_inode(id)?;
                 let mut dir = parent;
@@ -3699,8 +3746,7 @@ impl<D: BlockDevice> UnaFS<D> {
                 }
                 let mut entries = fs.ls(dir)?;
                 let free = |n: &String| !n.is_empty() && !entries.iter().any(|e| e.name == *n);
-                let found = (1..=entries.len() + 1).map(|k| if k == 1 { format!("found-{id}") } else { format!("found-{id}-{k}") });
-                let name = inode.name.clone().into_iter().chain(found).find(free).ok_or(FileSystemError::FileExists)?;
+                let name = inode.name.clone().filter(free).unwrap_or_else(|| free_name(&entries, id));
                 if dir != parent && !matches!(inode.row("owner"), Ok(Some(_))) {
                     let owner = AttributeValue::String("kernel".into());
                     fs.index_apply(&[], &[IndexFact::new("owner", &owner, id)])?;
@@ -4108,6 +4154,7 @@ impl<D: BlockDevice> UnaFS<D> {
     }
 
     fn write_data_staged(&mut self, inode_id: u64, offset: u64, data: &[u8]) -> Result<(), FileSystemError> {
+        self.no_folder(inode_id)?;
         let (at, part) = self.chunk_span(inode_id, offset, data)?; // UNAFSWRITE3 HELDCAP (B872): this run's part
         let need = (part.len() as u64).div_ceil(BLOCK_SIZE).saturating_add(ROOM_MARGIN_WRITE_DATA);
         let need = self.room_need(offset.saturating_add(data.len() as u64), need);
@@ -4486,7 +4533,13 @@ impl<D: BlockDevice> UnaFS<D> {
         self.txn_guard(|fs| fs.truncate_data_staged(inode_id, new_size))
     }
 
+    /// FSCKFREE (SR10912): the bytes of a folder are its list, and only the verbs that make, rename and delete write it.
+    fn no_folder(&mut self, id: u64) -> Result<(), FileSystemError> {
+        if self.read_inode(id)?.kind == FileKind::Directory { Err(FileSystemError::IsADirectory) } else { Ok(()) }
+    }
+
     fn truncate_data_staged(&mut self, inode_id: u64, new_size: u64) -> Result<(), FileSystemError> {
+        self.no_folder(inode_id)?;
         let size = self.read_inode(inode_id)?.size;
         let need = new_size.saturating_sub(size).div_ceil(BLOCK_SIZE).saturating_add(ROOM_MARGIN_TRUNCATE);
         let need = self.room_need(new_size, need);
@@ -4811,7 +4864,7 @@ impl<D: BlockDevice> UnaFS<D> {
         let entry = DirEntry { name: String::from(name), inode_id: u64::MAX, kind: FileKind::File };
         let entry_len = crate::codec::serialize(&alloc::vec![entry])?.len();
         need = need.saturating_add(blocks((parent.size as usize).saturating_add(entry_len)).saturating_add(1));
-        let entries = if parent.size > 0 { self.ls(parent_id)? } else { Vec::new() };
+        let entries = self.ls(parent_id)?;
         let mut vt_extra = 0usize;
         if let Some(e) = entries.iter().find(|e| e.name == name && e.kind == FileKind::File) {
             let old = self.read_doomed(e.inode_id)?;
@@ -4846,12 +4899,13 @@ impl<D: BlockDevice> UnaFS<D> {
         if parent.kind != FileKind::Directory {
             return Err(FileSystemError::NotADirectory);
         }
-        let mut entries = if parent.size > 0 { self.ls(parent_id)? } else { Vec::new() };
+        let mut entries = self.ls(parent_id)?;
         let old = entries.iter().position(|e| e.name == name);
         if let Some(pos) = old {
             if entries[pos].kind == FileKind::Directory {
                 return Err(FileSystemError::IsADirectory);
             }
+            self.entry_checked(parent_id, &entries[pos])?;
         }
         plain_name(name)?;
         // 1. The new inode, its attributes in its FIRST write (before any data block exists).
@@ -5063,6 +5117,46 @@ impl<D: BlockDevice> UnaFS<D> {
         )
     }
 
+    /// ENTRYNUMBER (SR10912): is the inode of entry `e` (name, number) of folder `dir` the one that name was given to? `child` = its record;
+    /// `None` = it does not parse, and nothing speaks against the entry. No name leads to the volume's own inodes, nor a folder's to itself.
+    /// From volume version 6 on an inode says its folder and its name: when it says another place, and is named there, the entry is wrong;
+    /// when it is not, the inode's own words are the damaged ones, and `fsck --repair` puts them right.
+    fn entry_stands(device: &mut D, held: &[(u64, Vec<u8>)], block_count: u64, imap: &[u64], dir: u64, e: (&str, u64), child: Option<&Inode>) -> Result<bool, FileSystemError> {
+        let (name, id) = e;
+        if id < crate::superblock::FIRST_USER_INODE_ID || id == dir {
+            return Ok(false);
+        }
+        let Some(c) = child else { return Ok(true) };
+        let called = |n: &str| c.name.as_deref().is_none_or(|own| own == n);
+        if c.parent == 0 || c.unread || (c.parent == dir && called(name)) {
+            return Ok(true);
+        }
+        let mut list = |folder: u64| match Self::ls_via(device, held, block_count, imap, folder) {
+            Err(e) if crate::fsck::of_the_record(&e) || matches!(e, FileSystemError::NotADirectory | FileSystemError::NotFound) => Ok(Vec::new()),
+            r => r,
+        };
+        // Named where it says; or a second entry has this name, and a damaged name looks like that one's.
+        let there = list(c.parent)?.iter().any(|o| o.inode_id == id && called(&o.name) && (c.parent != dir || o.name != name));
+        Ok(!there && list(dir)?.iter().filter(|o| o.name == name).count() < 2)
+    }
+
+    fn entry_right(&mut self, dir: u64, e: &DirEntry) -> Result<bool, FileSystemError> {
+        if e.inode_id < crate::superblock::FIRST_USER_INODE_ID {
+            return Ok(false);
+        }
+        let child = match self.read_inode(e.inode_id) {
+            Err(x) if crate::fsck::of_the_record(&x) => None,
+            r => Some(r?),
+        };
+        Ok(child.as_ref().is_none_or(|c| c.kind == e.kind)
+            && Self::entry_stands(&mut self.device, &self.fresh_held, self.superblock.block_count, &self.imap, dir, (&e.name, e.inode_id), child.as_ref())?)
+    }
+
+    /// ENTRYNUMBER (SR10912): asked before a verb changes or releases the inode of an entry. A refusal has changed nothing.
+    fn entry_checked(&mut self, dir: u64, e: &DirEntry) -> Result<(), FileSystemError> {
+        if self.entry_right(dir, e)? { Ok(()) } else { Err(WRONG_ENTRY) }
+    }
+
     /// List a directory resolved through an EXPLICIT inode map — the shared
     /// body of live [`ls`](Self::ls) and a [`SnapshotView`] listing.
     fn ls_via(
@@ -5077,6 +5171,7 @@ impl<D: BlockDevice> UnaFS<D> {
             return Err(FileSystemError::NotADirectory);
         }
         if inode.size == 0 {
+            unlisted(&inode)?;
             return Ok(Vec::new());
         }
         let data = Self::read_data_via(device, held, block_count, imap, inode_id, 0, inode.size)?;
@@ -5090,15 +5185,16 @@ impl<D: BlockDevice> UnaFS<D> {
         held: &[(u64, Vec<u8>)],
         block_count: u64,
         imap: &[u64],
-        inode_id: u64,
+        inode: &Inode,
         name: &str,
     ) -> Result<Option<u64>, FileSystemError> {
         use crate::codec::{CodecError, Decode, ListName, Reader, MAX_RECORD_BYTES};
-        let inode = Self::read_inode_via(device, held, block_count, imap, inode_id)?;
+        let inode_id = inode.id;
         if inode.kind != FileKind::Directory {
             return Err(FileSystemError::NotADirectory);
         }
         if inode.size == 0 {
+            unlisted(&inode)?;
             return Ok(None);
         }
         let data = Self::read_data_via(device, held, block_count, imap, inode_id, 0, inode.size)?;
@@ -5136,6 +5232,7 @@ impl<D: BlockDevice> UnaFS<D> {
             return Err(FileSystemError::NotADirectory);
         }
         if inode.size == 0 {
+            unlisted(&inode)?;
             return Ok(());
         }
         let mut buf: Vec<u8> = Vec::new();
@@ -5283,11 +5380,7 @@ impl<D: BlockDevice> UnaFS<D> {
             return Ok(Vec::new());
         }
 
-        let mut entries = if parent_inode.size > 0 {
-            self.ls(parent_id)?
-        } else {
-            Vec::new()
-        };
+        let mut entries = self.ls(parent_id)?;
 
         // Every file's index facts are collected and applied ONCE below (one
         // catalog-record rewrite for the whole batch on v6, one flat-list
@@ -5394,18 +5487,31 @@ impl<D: BlockDevice> UnaFS<D> {
 
         let parts: Vec<&str> = path.split('/').collect();
         let mut current_id = root_inode;
+        let mut folder: Option<Inode> = None;
 
         for part in parts {
             if part.is_empty() {
                 continue;
             }
 
-            let next = Self::find_via(device, held, block_count, imap, current_id, part)?.ok_or(FileSystemError::RootMissing)?;
+            let dir = match folder.take() {
+                Some(i) => i,
+                None => Self::read_inode_via(device, held, block_count, imap, current_id)?,
+            };
+            let next = Self::find_via(device, held, block_count, imap, &dir, part)?.ok_or(FileSystemError::RootMissing)?;
             // READSIDEFIX (LEDGER SR10249, F4): a name that EXISTS in its directory and names an inode the map does not
             // hold is DAMAGE, never absence — read later it would be `NotFound` and every caller (the kernel's
             // `native_miss`, `/system/USERS.DAT`) would take it for "no such file". Decided here, the one lookup.
             if imap.get(next as usize).copied().unwrap_or(0) == 0 {
                 return Err(FileSystemError::CorruptVolume("directory entry names an inode not in the map"));
+            }
+            // ENTRYNUMBER (SR10912): one read more for a path, that of the object itself.
+            folder = match Self::read_inode_via(device, held, block_count, imap, next) {
+                Err(e) if crate::fsck::of_the_record(&e) => None, // it can still be named, to be taken away
+                r => Some(r?),
+            };
+            if !Self::entry_stands(device, held, block_count, imap, current_id, (part, next), folder.as_ref())? {
+                return Err(WRONG_ENTRY);
             }
             current_id = next;
         }
@@ -5427,11 +5533,7 @@ impl<D: BlockDevice> UnaFS<D> {
             return Err(FileSystemError::NotADirectory);
         }
 
-        let mut entries = if parent_inode.size > 0 {
-            self.ls(parent_id)?
-        } else {
-            Vec::new()
-        };
+        let mut entries = self.ls(parent_id)?;
 
         if entries.iter().any(|e| e.name == name) {
             return Err(FileSystemError::FileExists);
@@ -5618,6 +5720,7 @@ impl<D: BlockDevice> UnaFS<D> {
         if entries[pos].kind == FileKind::Directory {
             return Err(FileSystemError::IsADirectory);
         }
+        self.entry_checked(parent_id, &entries[pos])?;
         let inode_id = entries[pos].inode_id;
 
         // Read the doomed inode up front.
@@ -5747,6 +5850,7 @@ impl<D: BlockDevice> UnaFS<D> {
         if entries[pos].kind != FileKind::Directory {
             return Err(FileSystemError::NotADirectory);
         }
+        self.entry_checked(parent_id, &entries[pos])?;
         let inode_id = entries[pos].inode_id;
         if inode_id == self.superblock.root_inode {
             return Err(FileSystemError::IsADirectory);
@@ -5851,6 +5955,7 @@ impl<D: BlockDevice> UnaFS<D> {
             .position(|e| e.name == old_name)
             .ok_or(FileSystemError::NotFound)?;
         let moved = src_entries[pos].clone();
+        self.entry_checked(parent_id, &moved)?;
 
         // `ls` also validates that the destination IS a directory.
         let taken = if same_dir {
@@ -5879,6 +5984,7 @@ impl<D: BlockDevice> UnaFS<D> {
         }
         let replaced = match &taken {
             Some(d) => {
+                self.entry_checked(new_parent_id, d)?;
                 let inode = self.read_inode(d.inode_id)?;
                 let facts = self.unlink_facts(&inode, d.inode_id, new_name)?;
                 self.index_apply(&facts, &[])?;
@@ -5978,7 +6084,9 @@ impl<D: BlockDevice> UnaFS<D> {
             fs.chunk = None; // as `replace_fresh`: a driver's chunk cursor never outlives into a replace
             if parent_id == new_parent_id && old_name == new_name {
                 let entries = fs.ls(parent_id)?;
-                let id = entries.iter().find(|e| e.name == old_name).ok_or(FileSystemError::NotFound)?.inode_id;
+                let e = entries.iter().find(|e| e.name == old_name).ok_or(FileSystemError::NotFound)?;
+                fs.entry_checked(parent_id, e)?;
+                let id = e.inode_id;
                 if rows.is_empty() {
                     own.made = Some((id, None));
                     own.commit = fs.autocommit.then_some(Landing::Landed); // nothing to commit
@@ -7212,6 +7320,25 @@ pub fn cosine_similarity(a: &[f32], b: &[f32]) -> f32 {
 
 /// FSCKFREE (SR10912): a list that ends before its contents do.
 const SHORT_LIST: FileSystemError = FileSystemError::CorruptVolume("a damaged list: it ends before its contents do");
+
+/// ENTRYNUMBER (SR10912): an entry whose number is another inode's.
+const WRONG_ENTRY: FileSystemError = FileSystemError::CorruptVolume("a damaged entry: its number is another file's");
+
+/// `found-<id>`, or `found-<id>-2` and so on: the first that `list` does not have.
+fn free_name(list: &[DirEntry], id: u64) -> String {
+    let mut n = format!("found-{id}");
+    let mut k = 1u64;
+    while list.iter().any(|e| e.name == n) {
+        k += 1; // ends: the list is finite
+        n = format!("found-{id}-{k}");
+    }
+    n
+}
+
+/// FSCKFREE (SR10912): a folder of size 0 never had an entry. With pieces it has lost its size.
+fn unlisted(folder: &Inode) -> Result<(), FileSystemError> {
+    if folder.chunks.is_empty() { Ok(()) } else { Err(SHORT_LIST) }
+}
 
 /// FSCKFREE (SR10912): a name holds no NUL. In an inode block one reads as damage (a name whose length grew over a trailer).
 fn plain_name(name: &str) -> Result<(), FileSystemError> {

@@ -174,7 +174,9 @@ fn a_zero_sector_in_a_snapshots_inode_frees_nothing() {
 /// entry is made to name another number, which comes to the same for the walk.
 #[test]
 fn a_name_without_an_inode_is_damage() {
-    let (mut fs, r) = vol(16);
+    // Version 5: no inode says its place, so nothing says whose name it was.
+    let mut fs = UnaFS::format_with_version(MemDevice::new(), 16, 5).unwrap();
+    let r = fs.superblock().root_inode;
     let f = fs.create_file(r, "f".into()).unwrap();
     fs.write_data(f, 0, &[5; 9000]).unwrap();
     let at = fs.read_inode(r).unwrap().chunks[0].physical_block;
@@ -188,6 +190,19 @@ fn a_name_without_an_inode_is_damage() {
     let free = fs.free_blocks();
     let rep = fs.fsck(true).unwrap();
     assert_eq!((rep.damaged_inodes.clone(), rep.repaired, fs.free_blocks()), (vec![4000], false, free));
+    // From version 6 on the file says that the name is its own, and gets it back (ENTRYNUMBER).
+    let (mut fs, r) = vol(16);
+    let f = fs.create_file(r, "f".into()).unwrap();
+    let at = fs.read_inode(r).unwrap().chunks[0].physical_block;
+    let mut d = fs.into_device();
+    d.read_block(at, &mut b).unwrap();
+    let k = b.windows(8).position(|w| w == f.to_le_bytes()).unwrap();
+    b[k..k + 8].copy_from_slice(&4000u64.to_le_bytes());
+    d.write_block(at, &b).unwrap();
+    let mut fs = UnaFS::mount(d).unwrap();
+    assert_eq!(fs.fsck(false).unwrap().wrong_names, [(r, "f".into(), 4000)]);
+    assert!(fs.fsck(true).unwrap().repaired);
+    assert!(fs.resolve_path("/f").unwrap() == f && fs.fsck(false).unwrap().is_clean());
 }
 
 /// Records that do not parse, in a file and in the snapshot that shares its block (probe R4): the file can be deleted, the

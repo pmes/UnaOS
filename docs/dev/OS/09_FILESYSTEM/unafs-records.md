@@ -208,7 +208,7 @@ nothing, whatever follows. **Who may write over stray bytes:** every change of a
 that is the repair), and `fsck --repair`, also of one not read whole when every block in use has exactly the owners the reference map
 counts. `fsck` names stray bytes, and they alone are no fault: the volume is clean. (No reader uses them; the installer goes by the
 verdict, and one such bit in the source would come again with every copy.) *Torn* (`torn_inodes`, `torn_snapshots`) is a block in which bytes were changed that some
-build reads, and no block can be missing for it: one flipped bit in the magic of the meta or the times trailer (put right in RAM), or two or
+build reads, and no block can be missing for it: one flipped bit in the magic of the meta or the times trailer or in the latter's length (put right in RAM), a time past the second (read as 0), or two or
 more bytes that are not 0 in the 24 behind the last part, where a times trailer can have been, whose nanoseconds are then lost, or a name that goes on after a NUL. The volume is
 not clean; nothing is held; the next change or a repair lays the block down whole; in a snapshot it goes when that is dropped. An inode not read whole is read as far as it goes. No other write touches it; deleting it, or saving a
 new file over its name, releases its own block only; a snapshot's list of blocks names only its own block.
@@ -221,6 +221,17 @@ a sector that reads as zeros parses as such pieces, and an inode with one is not
 contents to `size`; a sector of zeros, or a lower count, reads as a list of none or of fewer, and is damage of that inode. A
 name that is not in what can be read of such a list is an error, not "no such name", and the list is not written back. While
 the snapshot index is so, nothing is released: no repair, no drain at mount, no new snapshot. A damaged queue waits, and the volume mounts.
+A folder of size 0 that has pieces has lost its size, and is damaged the same way. While a folder is damaged nothing is made, renamed, deleted or saved in it; a
+name that can still be read in it is found, so that the file can be copied out, and that file itself is as writable as its own rows say.
+No verb writes bytes into a folder (`write_data`, `truncate_data`, `replace_data`: `IsADirectory`).
+**An entry's number is asked before anything is done through the entry** (ENTRYNUMBER, SR10912). It is wrong when it is 1 to 4 or the folder's own, and, from volume
+version 6 on, when the inode says another folder or name and is named there (when it is not, its own words are the damaged ones, unless the folder has a second entry of the same name). Lookup, delete, rename and save answer
+damage and change nothing. `fsck` names such entries (`wrong_names`), not clean, no block held; a repair takes the entry away and gives the inode that says this place its name back.
+Two names of one inode before version 6, where nothing says which is right, and two like names in one folder are `double_names`, not clean: of the first a person takes one away
+(`--forget`: the name alone goes), of the second a repair renames the later one. In a snapshot all of these are `torn_snapshots`.
+**A queue that waits is no damage** (QUEUEWAITS, SR10912). A power cut inside the deletion of a snapshot leaves its blocks on the reclaim queue, each with one
+reference, until the next mount gives them back. The walk counts those references (`waiting_blocks`); the volume is clean, and a repair leaves queue and counts
+as they are.
 **An inode that names a parent which does not name it**, nor any other folder does, is named by `fsck` (`nameless_inodes`); the volume is
 not clean, and a repair with nothing in doubt puts it back into that folder under its own name (`found-<id>` if that is taken, then `found-<id>-2` and so on; into the top
 folder if its own is no more, and there it is the kernel's if it has no `owner`). An inode with parent 0 was given no folder and is not judged; before
@@ -331,12 +342,13 @@ would be.
 | off | len | field |
 | ---: | ---: | :--- |
 | 0 | 8 | magic `"UNAFSNS1"` (bytes `55 4e 41 46 53 4e 53 31`) |
-| 8 | 4 | `len` `u32`: the whole trailer's bytes, 24. A longer one is of a later build: its first 24 bytes are read, the rest is passed over |
+| 8 | 4 | `len` `u32`: the whole trailer's bytes, 24, and no other number |
 | 12 | 4 | `ctime_ns` `u32` |
 | 16 | 4 | `mtime_ns` `u32` |
 | 20 | 4 | `atime_ns` `u32` |
 
-All little-endian. Refused: magic present but fewer than 24 bytes left; `len` < 24 or past the block; a value ≥ 1,000,000,000.
+All little-endian. Nothing is refused for it; the inode is torn (§R3, SR10912): one flipped bit in the magic or in `len` is put right; a value ≥
+1,000,000,000 is read as 0 and the others are kept; anything more, all three are read as 0.
 Absent = three times of whole seconds; it is not written when all three are 0, nor on v3 to v5 volumes.
 The superblock version, ROCOMPAT and INCOMPAT words do not change: a reader built before it stops at the versions trailer, or
 finds no magic it knows, and reads the same seconds. A writer built before it drops it.
