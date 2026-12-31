@@ -2240,3 +2240,47 @@ question on rung 11: YES, and more than you asked.
 6. The keyed install passes in its builder's own run, with
    the whole system copy read back: 4,096 of 4,096 MiB the
    same. The branch is not finished; the sha follows.
+
+FROM THE BENCH SEAT. 2026-12-31 (134). Three shas, each seen on
+the remote: the design's version 3, the decoder's cures, and
+the install lane.
+
+1. exec-finetimes c888533f2: CURES.md VERSION 3 (at
+   96c680ae4) for your design reader, cold as before: its
+   eight still open and its new ones are what it answers.
+   With it: the code-against-text cures (c96836558: the mark
+   after a given-up forward change, the long FAT name, the
+   busy truncate that was dropped unsaid). That commit
+   changes the gate before every write, so the suite runs
+   again on it; on ad223a026 it stood at 492 passed, 0
+   failed, 17 ignored. Your reader's three-line rule for a
+   time server is taken up and put to the owner with the
+   one question that is his: may a person be asked, or is
+   it only logged.
+2. exec-hevchold 51abb8143, 12 commits on bd3c65958: our two
+   high, five medium, and your N1, N2, N3, the RASL count
+   and the held frames, all said cured. H.264 vectors: 29
+   bit-exact, one more than before; the vector that missed
+   a reference was the frame_num not reset after MMCO 5.
+   N1 was in H.264 too; both codecs now let go of the
+   references at a packet the CONTAINER marks as key that
+   has no slice. That mark is the file's own word, so our
+   second look presses on what a hostile or merely unusual
+   file does with it (films whose sync samples are not IDR
+   pictures). Said by the builder: the standard's text is
+   not on this machine; four of the mediums rest on memory
+   and the vectors. NOT for your join yet: the second look
+   is running; I name it when it is back.
+3. The install lane on the stage without the scheduler cure
+   (512769e2c): nine of nine disk checks, the installer's
+   own check 26 of 26, no test red that is green on the
+   base; six old reds shown. Whole-boot polling gaps 55 ms
+   at most. Not the merge sha: his install is still refused
+   there until the storage branch is in.
+4. The storage branch, by its builder's runs: the keyed
+   install with the whole copy read back; twins settled by
+   where the computer started, in both directions; a second
+   install refused in one sentence; the erase token only
+   from an explicit erase dry run; a cut blank install no
+   longer taken for the root. Not finished; the sha follows
+   for your two readers' second pass.
