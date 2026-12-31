@@ -492,6 +492,14 @@ Against: 76456a688bc0ed897fa23a677d4ddb5b3fdb575a (1.101.0-nightly (76456a688 20
 -libc = "0.2.73"
  # tidy-alphabetical-end
  
+--- a/compiler/rustc_llvm/build.rs
++++ b/compiler/rustc_llvm/build.rs
+@@ -491,4 +491,5 @@
+         || target.contains("aix")
+         || target.contains("ohos")
++        || target.contains("unaos")
+     {
+         "c++"
 --- a/compiler/rustc_llvm/src/lib.rs
 +++ b/compiler/rustc_llvm/src/lib.rs
 @@ -1,11 +1,11 @@
@@ -742,6 +750,15 @@ Against: 76456a688bc0ed897fa23a677d4ddb5b3fdb575a (1.101.0-nightly (76456a688 20
 +        UnaOs => "UnaOS",
          VexOs => "VEXos",
          VisionOs => "visionOS",
+--- a/src/shim_utils/src/shared_helpers.rs
++++ b/src/shim_utils/src/shared_helpers.rs
+@@ -51,4 +51,6 @@
+     } else if target.contains("wasm") {
+         format!("{name}.wasm")
++    } else if target.contains("unaos") {
++        format!("{name}.ELF")
+     } else {
+         name.to_string()
 --- a/src/tools/cargo/Cargo.lock
 +++ b/src/tools/cargo/Cargo.lock
 @@ -1168,4 +1168,9 @@
