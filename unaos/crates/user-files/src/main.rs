@@ -11,7 +11,24 @@
 //   keep <file>       lock the file alone, write "k" to its end, and wait for a key: the kernel test kills it there
 //   wait <file>       lock the file alone, waiting for it, and write "x" to its end; waits: the same shared, with "s"
 //   hold <folder>     open a file, remove it, say so, and wait for a key: the kernel test kills it there
+//   savedrill <file> <n>, appenddrill <file> <n>   the shared library's save and append (`tests safesave`)
 use una_abi::*;
+
+extern crate alloc;
+
+#[global_allocator]
+static HEAP: vein_ring3::heap::Heap = vein_ring3::heap::Heap::sbrk();
+
+fn lib_save(path: &[u8], text: &[u8]) -> bool {
+    use vein_ring3::files::{append, Files};
+    let mut req = alloc::vec![0u8; PATH_IO_HDR_LEN + PATH_IO_PATH_MAX + PATH_IO_MAX];
+    append(Files::Path, path, 0, true, text, &mut req) == text.len() as i64
+}
+fn lib_append(path: &[u8], text: &[u8]) -> bool {
+    use vein_ring3::files::{append, stat, Files};
+    let mut req = alloc::vec![0u8; PATH_IO_HDR_LEN + PATH_IO_PATH_MAX + PATH_IO_MAX];
+    stat(path).is_ok_and(|s| append(Files::Path, path, s.size, false, text, &mut req) == text.len() as i64)
+}
 
 #[cfg(target_arch = "aarch64")]
 #[inline(always)]
@@ -620,6 +637,12 @@ const COULD_NOT: u64 = 0;
 #[no_mangle]
 #[link_section = ".text.entry"]
 pub extern "C" fn _start() -> ! {
+    if let Some((path, text)) = vein_ring3::drill::asked() {
+        vein_ring3::drill::end(lib_save(path.as_bytes(), &text));
+    }
+    if let Some((path, text)) = vein_ring3::drill::append_asked() {
+        vein_ring3::drill::end(lib_append(path.as_bytes(), &text));
+    }
     match arg(1) {
         b"legs" | b"fat" => {
             let fat = arg(1) == b"fat";

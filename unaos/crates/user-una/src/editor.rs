@@ -234,6 +234,7 @@ impl Editor {
         self.path.as_deref().map_or("untitled", |p| p.rsplit('/').next().unwrap_or(p))
     }
 
+    /// THE save (Ctrl+S).
     pub fn save(&mut self) {
         let Some(path) = self.path.clone() else {
             self.msg = String::from("no file: open one from the tree (Ctrl+O)");
@@ -573,4 +574,13 @@ impl Whole for edit_core::Text {
         }
         s
     }
+}
+
+/// SAFESAVE: `tests safesave`'s run of [`Editor::save`]: `path` opened, its text `text`, saved.
+pub fn drill(path: &str, text: &[u8]) -> bool {
+    let mut e = Editor::new();
+    e.path = Some(String::from(path));
+    e.buf = Buffer::new(&String::from_utf8_lossy(text));
+    e.save();
+    e.saved
 }

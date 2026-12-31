@@ -33,6 +33,8 @@ pub mod bus; // DROPLOOPS (SR179): the program's ONE mailbox keep and bus::ask (
 #[cfg(feature = "tls")]
 pub mod clock;
 pub mod drop; // DRAGDROP2 (B470): the ring-3 drop protocol's client (BUS_VERB_DROP_GET)
+#[cfg(target_os = "none")]
+pub mod drill; // SAFESAVE: `tests safesave` runs a program's own save
 pub mod heap;
 pub mod files;
 #[cfg(feature = "tls")]

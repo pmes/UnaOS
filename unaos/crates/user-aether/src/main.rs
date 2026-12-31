@@ -1180,6 +1180,9 @@ fn frame(app: &mut App, page: &mut Page, fonts: &mut txt::Fonts) {
 #[cfg_attr(not(test), link_section = ".text.entry")]
 pub extern "C" fn _start() -> ! {
     let _ = &APP_NOTE;
+    if let Some((path, text)) = vein_ring3::drill::asked() {
+        vein_ring3::drill::end(store::write(&path, &text) >= 0);
+    }
     if stack_bytes() < style::NEED_STACK as u64 {
         // AETHERDEEP (SR10595): a page nested to the limit could run off the stack.
         Line::new(b":: AETHER: stack=").dec(stack_bytes() as i64).put(b" need=").dec(style::NEED_STACK as i64).put(b" -> FAIL ::").wire();

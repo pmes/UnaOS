@@ -49,6 +49,8 @@ pub fn ensure() {
         crate::tests::register_root("stdcheck", std_selftest);
         #[cfg(feature = "witness")]
         crate::tests::register_root("fatover", crate::fs::fat::nameover::fixture::selftest);
+        #[cfg(feature = "witness")]
+        crate::tests::register_root("safesave", crate::safesavewit::selftest);
     }
 }
 
@@ -103,12 +105,12 @@ fn kill_holding(t: &MountTable, bytes: &[u8], dir: &str, base: usize) -> Option<
 }
 
 #[cfg(not(feature = "login"))]
-fn home() -> Option<(String, String)> {
+pub(crate) fn home() -> Option<(String, String)> {
     None
 }
 /// The person at the desk, and their home.
 #[cfg(feature = "login")]
-fn home() -> Option<(String, String)> {
+pub(crate) fn home() -> Option<(String, String)> {
     let who = crate::fs::pathauth::session_principal()?;
     let (name, _) = who.strip_prefix("user:")?.rsplit_once('#')?;
     let mut b = [0u8; crate::fs::users::HOME_MAX];

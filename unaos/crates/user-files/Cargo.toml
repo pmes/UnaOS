@@ -2,7 +2,7 @@
 # Copyright (C) 2026 The Architect & Una
 #
 # NATIVEFILE: FILES.ELF, the ring-3 program `tests nativefile` runs: every call of una-abi's NATIVEFILE block, in the folder it is
-# given. No alloc, its own syscall stubs, linked at the ELF window on both arches (user-files-x86.ld, user-files.ld).
+# given, and (SAFESAVE) the save and append of vein_ring3. Its own syscall stubs, linked at the ELF window on both arches (user-files-x86.ld, user-files.ld).
 #
 # The empty [workspace] table makes this crate its OWN workspace root (the user-prefs idiom).
 [workspace]
@@ -23,3 +23,4 @@ lto = true
 
 [dependencies]
 una-abi = { path = "../una-abi" }
+vein_ring3 = { path = "../../libs/sys/vein_ring3", default-features = false }

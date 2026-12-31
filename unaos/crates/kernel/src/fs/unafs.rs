@@ -304,7 +304,7 @@ impl SectorDevice for SdSectorDevice {
                 buf.len()
             )));
         }
-        self.own_disk()?; let _writing = super::copywatch::writing(lba, buf.len()); #[cfg(all(feature = "witness", feature = "tests-at-boot"))] writeheal::refuse(lba, 1, true)?; let r = handle_write(self.handle, lba, buf); #[cfg(all(target_arch = "x86_64", feature = "wc"))] { rawrote::warm_drop(lba, 1); }
+        self.own_disk()?; let _writing = super::copywatch::writing(lba, buf.len()); #[cfg(all(feature = "witness", feature = "tests-at-boot"))] writeheal::refuse(lba, 1, true)?; powercut::refuse(true)?; let r = handle_write(self.handle, lba, buf); #[cfg(all(target_arch = "x86_64", feature = "wc"))] { rawrote::warm_drop(lba, 1); }
         if let Err(e) = &r { writeheal::refused(self.handle, e); writeheal::unsure(self.handle, e); }
         match &r { Ok(()) => self.ra.write_through(lba, buf), Err(_) => self.ra.invalidate() } // BOOT80: the window stays true to the medium
         match r {
@@ -340,7 +340,7 @@ impl SectorDevice for SdSectorDevice {
     /// medium like the single-sector path (the K8a ordering note on `flush` below holds unchanged);
     /// the read-ahead window is refreshed with what landed, and dropped if the write failed part-way.
     fn write_sectors(&mut self, lba: u64, buf: &[u8]) -> Result<(), SectorError> {
-        self.own_disk()?; let _writing = super::copywatch::writing(lba, buf.len()); #[cfg(all(feature = "witness", feature = "tests-at-boot"))] writeheal::refuse(lba, buf.len() as u64 / 512, true)?; let r = handle_write_multi(self.handle, lba, buf); #[cfg(all(target_arch = "x86_64", feature = "wc"))] { rawrote::warm_drop(lba, (buf.len() as u64).div_ceil(512)); }
+        self.own_disk()?; let _writing = super::copywatch::writing(lba, buf.len()); #[cfg(all(feature = "witness", feature = "tests-at-boot"))] writeheal::refuse(lba, buf.len() as u64 / 512, true)?; powercut::refuse(true)?; let r = handle_write_multi(self.handle, lba, buf); #[cfg(all(target_arch = "x86_64", feature = "wc"))] { rawrote::warm_drop(lba, (buf.len() as u64).div_ceil(512)); }
         match &r {
             Ok(()) => self.ra.write_through(lba, buf),
             Err(_) => self.ra.invalidate(),
@@ -353,6 +353,7 @@ impl SectorDevice for SdSectorDevice {
     /// that is `block::barrier`. Where it answers `IssueOrderOnly` (a USB stick, an Orin's SD card) the promise does NOT hold
     /// over a lost power supply, and the log says so once ([`barrier_said`]).
     fn flush(&mut self) -> Result<(), SectorError> {
+        powercut::refuse(false)?;
         #[cfg(all(feature = "witness", feature = "tests-at-boot"))]
         writeheal::refuse_flush()?;
         match block::barrier(self.handle).and_then(|b| self.not_lost().map(|()| b)) {
@@ -8987,4 +8988,45 @@ pub fn disksick_leg() -> (&'static str, &'static str) {
     .ok()
     .flatten()
     .unwrap_or(("FAIL(no-device)", "NOT-RUN(no-device)"))
+}
+
+/// SAFESAVE: the power goes at the k-th write to this volume's disk, for `tests safesave`: that write, those after it and their
+/// flushes are refused, whoever asks, until [`powercut::mend`]. Only an image built with `UNAOS_SAVECUT` can do it (the lane
+/// `UNAOS_ZENBOOK_ONLY=safesave`): on a person's machine it would refuse the saves of every program.
+pub mod powercut {
+    use super::{SectorError, String};
+    use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+
+    pub const CAN: bool = cfg!(feature = "witness") && option_env!("UNAOS_SAVECUT").is_some();
+    static ON: AtomicBool = AtomicBool::new(false);
+    static AT: AtomicU32 = AtomicU32::new(0);
+    static N: AtomicU32 = AtomicU32::new(0);
+
+    pub fn arm(at: u32) {
+        if CAN {
+            AT.store(at, Ordering::Relaxed);
+            N.store(0, Ordering::Relaxed);
+            ON.store(true, Ordering::Release);
+        }
+    }
+
+    /// The power is back: the volume is mounted from what the disk has. How many writes were asked for.
+    pub fn mend() -> u32 {
+        super::force_remount(); // first: what the old mount still wants to write is refused too
+        ON.store(false, Ordering::Release);
+        N.load(Ordering::Relaxed)
+    }
+
+    #[inline(always)]
+    pub(super) fn refuse(write: bool) -> Result<(), SectorError> {
+        if !CAN || !ON.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        let n = if write { N.fetch_add(1, Ordering::Relaxed) } else { N.load(Ordering::Relaxed) };
+        // A flush is refused once a write was.
+        if n < AT.load(Ordering::Relaxed) || (!write && n == AT.load(Ordering::Relaxed)) {
+            return Ok(());
+        }
+        Err(SectorError::Io(String::from("the power is cut by tests safesave")))
+    }
 }

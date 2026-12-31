@@ -570,6 +570,9 @@ fn now_unix() -> i64 {
 #[link_section = ".text.entry"]
 pub extern "C" fn _start() -> ! {
     let _ = &APP_NOTE;
+    if let Some((path, text)) = vein_ring3::drill::asked() {
+        vein_ring3::drill::end(write_all(&path, &text).is_ok());
+    }
     if una_abi::args().and_then(|a| arg(&a, 1)).as_deref() == Some("--kdf-selftest") {
         kdf_selftest();
     }

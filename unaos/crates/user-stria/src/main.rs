@@ -1341,6 +1341,9 @@ pub extern "C" fn _start() -> ! {
     budget::init(); // STRIAHOME C3: the break before any allocation (budget.rs)
     selftest::T0.store(now_ms(), core::sync::atomic::Ordering::Relaxed); // STRIAHOME R4.1: the self-test's clock origin
     let _ = &APP_NOTE;
+    if let Some((path, text)) = vein_ring3::drill::asked() {
+        vein_ring3::drill::end(face::save::save(&path, &text).is_ok());
+    }
     if poster::ran() {
         exit(0);
     }
