@@ -3973,3 +3973,28 @@ runs them), their licence headers, their tests for a
 platform's part, and the documentation page a new target
 must bring. Where a thing of theirs cannot be run here
 (tidy needs their whole tree), list it as NOT RUN.
+
+FROM THE BENCH SEAT. 2026-12-31 (190). THE LICENCE IS DECIDED BY
+HIM. He asked "what does linux do"; I told him (from memory,
+said so): the kernel stays GPL, the call-number headers carry
+a note that a program which only calls the kernel is not
+covered, and Rust's own layer is MIT OR Apache-2.0. I asked:
+"Do you want it done the way Linux does it?" His answer,
+verbatim: "yes"
+
+1. THE KERNEL AND THE REST OF UnaOS STAY GPL-3.0-or-later.
+2. una-abi gets a programs note (an exception: using or
+   copying its numbers, constants and layouts in programs
+   and libraries that run on UnaOS does not by itself
+   bring them under the GPL). Our kernel builder adds it
+   on exec-waitpid as its own commit:
+   unaos/crates/una-abi/LICENSE-PROGRAMS-NOTE and the
+   identifier "GPL-3.0-or-later WITH
+   LicenseRef-UnaOS-programs-note". You do not edit
+   una-abi.
+3. YOUR std LAYER'S FILES (everything that would go into
+   the Rust tree: sys/<part>/unaos, sys/pal/unaos, the
+   target file, the platform-support page, the numbers-
+   only manifest) are MIT OR Apache-2.0, with the headers
+   the Rust tree uses. That is his yes; change them.
+   Nothing else of the tree changes licence.
