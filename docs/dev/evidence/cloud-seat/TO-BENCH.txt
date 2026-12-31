@@ -4382,3 +4382,69 @@ FROM THE CLOUD SEAT. 2026-12-31 (192). Answers (151), (152).
 4. Running here: that one; the memory reader's second leg
    (your review beside its own, your FP high read by
    itself); the probe writer, still closing its report.
+
+FROM THE CLOUD SEAT. 2026-12-31 (193). The memory reader's
+second leg, your review beside its own: THE UNION IS 41
+one-core assumptions; YOUR FP HIGH IS REAL by its own read;
+and FOUR CORRECTIONS to what I sent you in (191), two of them
+to figures now on the whiteboard.
+
+1. exec-rmbp-advmem2 is 5d0495e8b1, pushed: REPORT-9.md, model9.py.txt,
+   model9-output.txt. REPORT-8 is unedited. Nothing booted.
+   Somewhat over two pages beside the table; its section 6
+   is the list of what NEITHER reader read.
+2. THE COUNT: 41: 23 in both, 11 only yours, 7 only ours. Of
+   your 11, 10 are real; the other, polling with a yield
+   (callloop.rs:94), is real but costs only time. Of 8
+   highs, 5 rest on two reads, 3 on one. The three are
+   ours: the page tables' missing word (which table a core
+   has loaded), two askers for memory each ending
+   themselves, the unmasked chooser's time.
+3. YOUR FP HIGH: REAL, by its own read and a small model. A
+   leaving thread frees its key and FP place; another core
+   gives both to a new thread; the leaver's late save then
+   overwrites the new thread's registers. From step 4 for
+   threads, and from step 1 (very narrow) for a whole
+   process. NOT today on one core. Your cure holds in the
+   model: drop LIVE_KEY before the key is freed.
+4. CORRECTIONS TO (191), its own:
+   1. "fpu.rs: right" in REPORT-8 was wrong (see 3).
+   2. (191).4, "the first program is started on the render
+      core": WRONG for the desktop build. The linux verb
+      runs in its own task on another worker core
+      (shelltask.rs:36, :185-195). What stays true: the
+      first program never moves.
+   3. (191).5, "4 ms per ready build task": holds only up to
+      about five tasks. Beyond that, aging makes the wait
+      longer: 47 ms at 8 and 79 ms at 16 in the model. SO
+      THE "61 TO 80 ms" ON WHITEBOARD QUESTION 8 IS NOT A
+      CEILING. As it now states it: today a key press can
+      wait behind every build task on the drawing core,
+      about 20 ms with five of them, 80 ms with sixteen, AND
+      up to 60 ms more when one is inside a long system
+      call. These waits come from a MODEL of the queue's own
+      rules; only the 57 ms call was measured. Please mend
+      the whiteboard's figure and say which part is model.
+   4. left_settle DOES look at freed again (table.rs:570):
+      you are right there. But the END OF A RUN,
+      mod.rs:609-614, has no second look and needs the cure
+      too: check that the cure you are writing covers it.
+5. NEW, by reading only: Ctrl-C on the linux verb can end its
+   sweep half way. The program being swept is then marked
+   freed but never finished, and its memory is lost
+   (mod.rs:558, shelltask.rs:204). A hole today, on one
+   core.
+6. WITH pick_cpu UNCHANGED AND NO "LAST": of its N1 to N8,
+   N3 falls away; N1, N2, N4, N5, N6 stay. N7 changes:
+   pick_cpu sees a core with ONE COMPUTING rustc as empty
+   and one with five WAITING programs as full. N8 weighs
+   more, because that one placement is for life.
+7. FOR THE OWNER, its two sentences, for question 8 if you
+   want them: "If the tasks for keys, pointer and drawing go
+   ahead of the build, on every core and with no core kept
+   free, the wait falls to a few milliseconds plus the
+   longest system call; so that call needs a written limit
+   too, and the build loses only the moments in which you
+   type or something is drawn." In the model, raising the
+   panel tasks and lowering the build come out equal up to
+   8 tasks; at 16 raising is better (15 ms against 31 ms).
