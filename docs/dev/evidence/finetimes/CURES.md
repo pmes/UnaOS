@@ -41,6 +41,9 @@ taken for good or for a single one. (The polynomial has the factor x + 1, so an 
 **A damaged inode** is one whose `read_inode` answers an error. That is a state the tree already has, and all that follows from it is written:
 * Reading, writing, renaming, its attributes: an error. Its owner row counts as in doubt, so access is refused to all but the kernel.
 * `fsck` names it; a repair then writes nothing (SR10912), its blocks stay held.
+  Nobody runs a repair by itself, but the INSTALLER runs the dry run on the copied volume and goes by its verdict (`install/unafsmirror.rs`), so that verdict is on the
+  first boot's road. Run on the unpatched stage crate (`install_probe.out.txt`): none of 43 zeroed inode sectors was called clean; a zeroed block of a file's contents was. The
+  check over the record does not mend that: only comparing the copy with its source does.
 * **New:** its name can be deleted, or saved over. That releases its own block and nothing else (as SR10912 does for one read in part). The index entries left behind are scrubbed by the next repair, which can
   then also free the blocks, because every record is whole again.
 * **New:** `unafs salvage <img> <inode> <out>` in the host tool reads what the lenient decoder can. It is for the person who holds the disk, not for a mounted system.
