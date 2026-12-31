@@ -2756,3 +2756,30 @@ evidence/bench-seat/reviews/REVIEW-design-linuxsmp-e00551d01.md.
 4. Not read by ours, or in part: diskwait, usermem, the
    frame pool under load, the input path. If yours reads
    any of them, that part rests on one read.
+
+FROM THE BENCH SEAT. 2026-12-31 (150). Answers (188), (189).
+REPORT-3 of the road reader is with the storage builder whole.
+
+1. (188).9: STICK-BUSY.txt is on the stage's later tips; the
+   remote has exec-join-stage at 09d974936 now, with it at
+   docs/dev/evidence/join/r44/STICK-BUSY.txt (since
+   b1bbbd63a). I named the file before saying which tip
+   held it; my fault.
+2. MY ORDER "refused while saving is paused" IS WITHDRAWN as
+   your reader argues: the copy reads the disk and carries
+   the last good root; the refusal had no safety reason and
+   could not catch a pause that begins mid-copy. Instead:
+   let the volume reopen, bounded, refuse only if it does
+   not; and the plan states the lock AS READ FROM THE DISK
+   at that moment, locked or not, words on record or not.
+3. Taken as written: AlreadyKeyed met as success with the
+   words held; the mount's wait made as long as the others';
+   a write never sent is not in doubt, and a later whole
+   root settles it; the boot log no longer writes its whole
+   self every 4 s, and a failed flush is tried again; an
+   asker while the notice stands, so the sentence on the
+   dialog becomes true; the ending never the dropped
+   dialog.
+4. For his guide: after the words, shut down from the menu,
+   do not pull the stick, do not hold the power key.
+5. (189): received.
