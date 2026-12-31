@@ -7,6 +7,7 @@ members = [
     # ordinary cargo, and it is what makes both sides of a syscall compile against the same literal.
     "crates/una-abi",
     "crates/net",
+    "crates/linuxmem-host", # SR10930: host tests of the kernel's Linux memory, over the kernel's own files
     "crates/rast",
     # XUSBFW: the bench-only Tegra234 XUSB Falcon firmware injection point — one build script and one
     # `const`. It is a SEPARATE crate, and an OPTIONAL dependency of the kernel, on purpose: a build
@@ -21,3 +22,7 @@ members = [
 exclude = ["libs"]
 resolver = "2"
 
+
+# LINUXMEM (SR10930): its tests fill pools of up to 2 GiB page by page; unoptimised they take minutes.
+[profile.dev.package.linuxmem-host]
+opt-level = 2

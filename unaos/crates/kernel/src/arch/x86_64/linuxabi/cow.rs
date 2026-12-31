@@ -171,7 +171,7 @@ impl AddrSpace {
         let slot = self.leaf_at(va)?;
         unsafe {
             *slot = nf | bits;
-            core::arch::asm!("invlpg [{}]", in(reg) va, options(nostack, preserves_flags));
+            x86_64::instructions::tlb::flush(x86_64::VirtAddr::new_truncate(va));
         }
         Some((nf, nf | bits))
     }
