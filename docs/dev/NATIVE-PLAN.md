@@ -142,8 +142,10 @@ is needed for the first milestone; all of it is needed for the full claim:
 - Both kernels build by rustc alone on LINUX with cargo's bytes: aarch64 42
   runs, no proc macro; x86_64 54 runs, 2 proc macros, 5 build scripts replaced.
   Not covered: the Pi 4 and Jetson images, the x86 bootloader, the programs.
-- The runner of such a list is a Python script today; a small Rust program on
-  our std is being written (cloud) to run it on UnaOS.
+- The runner of such a list is now a Rust program (`rustc-list`, exec-rmbp-cargo
+  821436e5ae): on LINUX it ran the aarch64 kernel's 42 rustc runs and gave
+  cargo's exact bytes, twice. Not run on UnaOS; no Python is needed for the
+  milestone.
 - THE KERNEL BUILD IS A 15,468-LINE bash SCRIPT (arroyo) that also uses git,
   awk, sed, python3, curl, the LLVM tools, mtools and mkfs. A native build needs
   arroyo's work done as a native program, not those tools ported one by one.
@@ -234,6 +236,10 @@ four kernel branches: 0 differences. It caught every planted fault. una-abi
 gets a declared table of calls with argument NAMES so a swapped pair is caught
 too: WRITING (bench, exec-waitpid). Against our merged exec-waitpid
 3513589503: 201 facts the same, 0 different, 14 not there yet.
+
+ROW (speed, aarch64): the kernel leaves `dc zva` off for programs, so the C
+library's memset takes its plain loop for large blocks. Safe; slower. Turning
+it on needs device memory mapped for programs in a way that tolerates it.
 
 ROW (2026-12-31): 26 long double maths functions (acosl ... tgammal) and erfcf,
 lgammaf, tgammaf are NOT WRITTEN in LLVM's C library upstream. A C++ program
