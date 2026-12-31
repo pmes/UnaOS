@@ -910,6 +910,7 @@ pub fn open_verified(name: &[u8], password: &[u8]) -> Result<(), UsersError> {
         SESSION_UID.store(was, core::sync::atomic::Ordering::Release); // refused: the session that was open stays
         return Err(UsersError::Refused);
     } SESSION_UID.store(id, core::sync::atomic::Ordering::Release); crate::fs::sysdisk::signed_in(); // HELDHOME (SR10305): see `session_uid`
+    keyboot_save_later();
     crate::fs::volbind::on_login(&alloc::format!("user:{}#{}", core::str::from_utf8(name).unwrap_or("?"), id)); // PATHAUTH3 R2.2 (SR10269): every unbound medium is the new session's
     // M2: `/home/<name>` exists from the first login on — created here, on the EL0 FAT volume. A volume
     // that cannot take the write (read-only, vetoed) still opens the session: the home is owed, not the
@@ -4145,8 +4146,8 @@ fn keyboot_key_root(name: &[u8], password: &[u8]) {
     let _ = (name, password);
 }
 
-/// NOLOCK (LEDGER SR11149): a lock that was made and is not known to be on the disk, with its words, until it is there or the person goes
-/// on without it.
+/// NOLOCK (LEDGER SR11149): a lock that was made and is not known to be on the disk, with its words, until it is there or
+/// this start ends.
 #[cfg(all(feature = "login", any(all(target_arch = "x86_64", feature = "wc", feature = "unafs"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
 struct Owed {
     slot: ::unafs::KeySlot,
@@ -4208,32 +4209,28 @@ pub fn keyboot_save_owed() -> bool {
             }
             crate::fs::unafs::nap(500);
         }
-        serial_println!("[keyboot] lock NOT saved user={} tries={} ms={}", wire_name(&name), tries, crate::arch::ms().saturating_sub(t0));
+        serial_println!("[keyboot] lock NOT saved user={} tries={} ms={} (it is tried again while UnaOS runs)", wire_name(&name), tries, crate::arch::ms().saturating_sub(t0));
     }
     #[allow(unreachable_code)]
     false
 }
 
-/// The person goes on without a lock. `false` = it is on the disk after all (its words are for the glass): a volume that opens only by
-/// a password must not come about by our own doubt.
-pub fn keyboot_give_up() -> bool {
-    #[cfg(all(feature = "login", any(all(target_arch = "x86_64", feature = "wc", feature = "unafs"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
+/// NOLOCK (SR11149): a lock that is still owed is written by a task of its own, a round of tries a minute and one serial line each; nothing is
+/// shown. Its words stay in memory for as long as this start lasts. Called after the first user's form and at every sign-in.
+pub fn keyboot_save_later() {
+    #[cfg(all(target_arch = "x86_64", feature = "login", feature = "wc", feature = "unafs"))]
     {
-        let Some((slot, handle)) = KB_OWED.lock().as_ref().map(|o| (o.slot.clone(), o.handle)) else { return true };
-        let on_disk = crate::fs::unafs::lock_on_disk(handle);
-        let owed = KB_OWED.lock().take();
-        if matches!(&on_disk, Ok(Some(s)) if *s == slot) {
-            *KB_WORDS.lock() = owed.map(|o| o.words);
-            return false;
+        static ON: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+        fn save(_: usize) {
+            while keyboot_owed() && !keyboot_save_owed() && !crate::fs::unafs::writeheal::latched() {
+                crate::fs::unafs::nap(60_000);
+            }
+            ON.store(false, core::sync::atomic::Ordering::Release);
         }
-        // Not read: it may be there, and then the key opens it for as long as this start lasts.
-        if on_disk.is_ok() {
-            crate::fs::unafs::keyboot_adopt(handle, None);
+        if keyboot_owed() && !ON.swap(true, core::sync::atomic::Ordering::AcqRel) {
+            crate::arch::sched::spawn_stack("lock-save", save, 0, crate::arch::smp::worker_cpu(0).unwrap_or(0), crate::arch::sched::PRIO_NORMAL, 64 * 1024);
         }
-        serial_println!("[keyboot] goes on without a lock: on the disk={}", if on_disk.is_ok() { "none" } else { "not known" });
     }
-    #[allow(unreachable_code)]
-    true
 }
 
 /// The leaf that says the 24 words of this volume's lock were on the glass and answered.

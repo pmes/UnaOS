@@ -41,7 +41,7 @@ dep type_core path:unaos/libs/sys/type_core APP-DEBT owner=MATRIX queue=KWOUT-MA
 dep type_registry_core path:unaos/libs/sys/type_registry_core APP-DEBT owner=MATRIX queue=KWOUT-MATRIX ruled:R142 size=6483 cite=fs/appres.rs:42 features=- -- the type registry (which program opens what)
 dep uart_16550 crates.io KERNEL cite=arch/x86_64/serial.rs:19 features=default -- the x86 serial port driver
 dep una-abi path:unaos/crates/una-abi KERNEL size=59902 cite=aether.rs:271 features=- -- the ring-3 ABI (syscall numbers and wire layouts)
-dep unafs path:unaos/libs/fs/unafs KERNEL size=974705 ledger=SR10392 cite=keyring.rs:713 features=- -- the native filesystem the kernel mounts as root
+dep unafs path:unaos/libs/fs/unafs KERNEL size=980713 ledger=SR10392 cite=keyring.rs:713 features=- -- the native filesystem the kernel mounts as root
 dep unaos-boot-info path:unaos/crates/boot-info KERNEL size=14245 cite=hw.rs:750 features=unaos_ivb -- the loader-to-kernel boot record
 dep unaos-xusb-fw path:unaos/crates/xusb-fw KERNEL size=1060 build=yes buildrs=38edcc5205acbf80f359c3fdb64ab79122976b7aa5dd5503dc798ca6a79d9f3d cite=arch/aarch64/xusb_tegra.rs:1499 features=- -- the Tegra xHCI controller firmware blob (optional)
 dep usbnet_core path:unaos/libs/sys/usbnet_core KERNEL size=9694 cite=drivers/xhci/mod.rs:17307 features=- -- the USB Ethernet framing codec the usbnet driver speaks
@@ -49,7 +49,7 @@ dep vein_core path:unaos/libs/sys/vein_core APP-DEBT owner=VEIN queue=KWOUT-VEIN
 dep volatile crates.io KERNEL cite=unaos/crates/kernel/Cargo.toml features=- -- MMIO volatile wrapper; no use in kernel/src today (removal owed)
 dep wifi_core path:unaos/libs/sys/wifi_core KERNEL size=19260 cite=wifi/assoc.rs:18 features=- -- the 802.11 frame and firmware codec the Wi-Fi driver speaks
 dep x86_64 crates.io KERNEL cite=lockowner.rs:48 features=abi_x86_interrupt,asm_const,const_fn,default,instructions,nightly,step_trait -- x86 page tables, descriptors, port I/O
-dep wholefile_core path:unaos/libs/fs/wholefile_core KERNEL size=115734 seat:SR10377 ledger=SR10377 cite=fs/vfs.rs:4465 features=- -- whole-file reads and writes, and what a busy disk answers: file-system code, KERNEL by the seat (SR10377)
+dep wholefile_core path:unaos/libs/fs/wholefile_core KERNEL size=115939 seat:SR10377 ledger=SR10377 cite=fs/vfs.rs:4465 features=- -- whole-file reads and writes, and what a busy disk answers: file-system code, KERNEL by the seat (SR10377)
 dep notice_core path:unaos/libs/sys/notice_core APP-DEBT owner=DESKTOP queue=KWOUT-DESKTOP size=22737 cite=video/notify.rs:18 features=- -- notification rules, card layout and wire form; the desktop program's
 
 # ── the rest of the resolution (class computed: KERNEL if a KERNEL crate depends on it, else APP-DEBT) ──
@@ -143,7 +143,7 @@ file bus/attr.rs KERNEL size=4152 mods=0 mentions=0 tokens=0 -- the bus attribut
 file census.rs KERNEL size=2836 mods=0 mentions=0 tokens=0 -- the boot census of what runs at boot (boot path)
 file clock.rs KERNEL size=8943 mods=2 mentions=0 tokens=0 -- the kernel wall clock
 file dma.rs KERNEL size=2935 mods=0 mentions=0 tokens=0 -- the kernel DMA allocator (memory)
-file drivers/ahci.rs KERNEL size=31372 mods=2 mentions=0 tokens=4 ledger=SR10848 -- the AHCI SATA driver (block)
+file drivers/ahci.rs KERNEL size=31345 mods=2 mentions=0 tokens=4 ledger=SR10848 -- the AHCI SATA driver (block)
 file drivers/bcma.rs KERNEL size=68290 mods=0 mentions=0 tokens=0 -- Broadcom Wi-Fi backplane read-only probe (driver)
 file drivers/bench_ride.rs KERNEL size=3783 mods=0 mentions=0 tokens=0 -- read-only driver evidence probes on the rMBP (driver self-test)
 file drivers/bt/l2cap.rs KERNEL size=1591 mods=0 mentions=0 tokens=0 -- the Bluetooth L2CAP link (driver protocol state machine)
@@ -172,14 +172,14 @@ file drivers/gpu/kepler_vblank.rs KERNEL size=75990 mods=0 mentions=0 tokens=0 -
 file drivers/gpu/mod.rs KERNEL size=807 mods=10 mentions=0 tokens=0 -- the GPU driver module root
 file drivers/gpu/pcihealth.rs KERNEL size=19638 mods=0 mentions=0 tokens=0 -- GPU PCI link health (driver)
 file drivers/hda_stream.rs KERNEL size=12835 mods=0 mentions=0 tokens=0 -- the HDA stream discipline (audio driver device side)
-file drivers/diskcmd.rs KERNEL size=10839 mods=1 mentions=0 tokens=0 ledger=SR10840 -- what every SSD command shares: its time, who holds the disk, what a miss costs (driver)
-file drivers/diskslow.rs KERNEL size=17557 mods=0 mentions=0 tokens=0 ledger=SR10866 -- `tests diskslow` and `tests diskrun` over the disk drivers (driver)
+file drivers/diskcmd.rs KERNEL size=11251 mods=1 mentions=0 tokens=0 ledger=SR10840 -- what every SSD command shares: its time, who holds the disk, what a miss costs (driver)
+file drivers/diskslow.rs KERNEL size=18966 mods=0 mentions=0 tokens=0 ledger=SR10866 -- `tests diskslow` and `tests diskrun` over the disk drivers (driver)
 file fs/diskflush.rs KERNEL size=5725 mods=0 mentions=0 tokens=0 ledger=SR10864 -- the one name for "is it on the disk" (filesystem)
 file fs/copywatch.rs KERNEL size=3907 mods=0 mentions=0 tokens=0 ledger=SR11101 -- which blocks of a volume were written while it is copied (filesystem)
-file fs/readback.rs KERNEL size=1825 mods=0 mentions=0 tokens=0 ledger=SR11116 -- what was written to a disk is read back and compared (filesystem)
+file fs/readback.rs KERNEL size=1859 mods=0 mentions=0 tokens=0 ledger=SR11116 -- what was written to a disk is read back and compared (filesystem)
 file drivers/mod.rs KERNEL size=1330 mods=28 mentions=0 tokens=0 ledger=SR10855 -- the driver module root
 file drivers/mt7925.rs KERNEL size=76073 mods=0 mentions=0 tokens=0 -- the MT7925 Wi-Fi radio driver
-file drivers/nvme.rs KERNEL size=28844 mods=0 mentions=0 tokens=4 ledger=SR10862 -- the NVMe driver (block)
+file drivers/nvme.rs KERNEL size=28803 mods=0 mentions=0 tokens=4 ledger=SR10862 -- the NVMe driver (block)
 file drivers/pci.rs KERNEL size=11121 mods=0 mentions=0 tokens=0 -- PCI enumeration (bus driver)
 file drivers/realsense_xu.rs KERNEL size=5457 mods=0 mentions=0 tokens=0 -- the D435i extension unit register data (driver)
 file drivers/sdhc.rs KERNEL size=71689 mods=1 mentions=0 tokens=0 -- the SDHCI card reader driver (block)
@@ -1392,3 +1392,27 @@ mitem fs/unafs.rs::one_disk kernel -- the native volume: are two handles one dis
 mitem fs/fat.rs::same_device kernel -- are two handles one disk
 raise video/dialog.rs ceiling=42049 ledger=SR11140 -- exec-storage +159: two notices that stay until they are answered
 raise hw.rs ceiling=20155 ledger=SR11143 -- exec-storage +159: is this computer a Mac, for the words that say how to start a disk
+mitem drivers/block.rs::usbturn kernel -- the USB controller: a save has it from its first command to its last (SR11149)
+mitem drivers/block.rs::yieldask kernel -- the USB controller: did the test's waiter ask inside the window (SR11149)
+mitem drivers/block.rs::YieldAsk kernel -- the USB controller: the same, on the PREEMPTAUDIT line (SR11149)
+mitem drivers/xhci/mod.rs::pump_yield_skips kernel -- the USB controller: polls given back inside a window (SR11149)
+mitem fs/unafs.rs::usbturn_wit kernel -- the native volume: saves against a busy controller (SR11149)
+mitem fs/unafs.rs::request_mount_discard kernel -- the native volume: a mount is read anew after a refused commit (SR11149)
+mitem fs/unafs.rs::lock_on_disk kernel -- the native volume: its lock as the disk has it (SR11149)
+mitem fs/unafs.rs::nap kernel -- a sleep on either architecture (SR11149)
+mitem fs/bootdisk.rs::starter_awaited kernel -- the root: is the disk it was started from waited for (SR11145)
+raise drivers/block.rs ceiling=123577 ledger=SR11149 -- exec-storage-boot1: a save has the USB controller to its end, and the yield test counts asks
+raise drivers/xhci/ptp.rs ceiling=50201 ledger=SR11149 -- exec-storage-boot1: the yield test judges by its waiter's asks, with a control
+raise fs/bootdisk.rs ceiling=62047 ledger=SR11145 -- exec-storage-boot1: the disk the computer was started from is waited for
+raise fs/bootlog.rs ceiling=6560 ledger=SR11149 -- exec-storage-boot1: the log is appended, and tried again
+raise fs/sysleaf.rs ceiling=4577 ledger=SR11149 -- exec-storage-boot1: a system file is replaced in one commit
+raise fs/unafs.rs ceiling=202279 ledger=SR11149 -- exec-storage-boot1: a save on USB waits its turn, one clock for the task that draws, and their tests
+raise fs/users.rs ceiling=168657 ledger=SR11149 -- exec-storage-boot1: the lock is tried again and said, and a cut first save is no accounts
+raise fs/vfs.rs ceiling=133761 ledger=SR11149 -- exec-storage-boot1: a failed whole-file save names its step
+raise install/selfinstall.rs ceiling=83894 ledger=SR11147 -- exec-storage-boot1: one answer to whether it is installed, tokens of this table, the ending kept
+raise install/unafsmirror.rs ceiling=7529 ledger=SR11148 -- exec-storage-boot1: a source that does not answer is not an empty one
+raise tests.rs ceiling=320533 ledger=SR11149 -- exec-storage-boot1: the rows that run `tests usbturn`, `ticketdraw` and `savestream`
+raise video/crystal.rs ceiling=37837 ledger=SR11147 -- exec-storage-boot1: the session does not end while an install runs
+raise video/dialog.rs ceiling=43356 ledger=SR11147 -- exec-storage-boot1: dialogs wait in their order, and the ending is told
+raise video/login.rs ceiling=112114 ledger=SR11149 -- exec-storage-boot1: the step that says the lock was not saved, and the form's own tries
+raise video/renderwedge.rs ceiling=12395 ledger=SR11149 -- exec-storage-boot1: one clock for the task that draws

@@ -156,6 +156,43 @@ static SEEN: AtomicU64 = AtomicU64::new(0);
 /// the first), a piece at a time. The log is the least important write on the volume: it waits while saving is paused, and one that
 /// fails is tried again at the next flush.
 fn flush(snapshot: fn() -> Option<(Vec<u8>, usize)>) {
+    if WRITER.compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire).is_ok() {
+        flush_pieces(snapshot);
+        WRITER.store(0, Ordering::Release);
+    }
+}
+
+/// 0 = nobody writes the log, 1 = a flush does, 2 = a disk test keeps it from being written ([`Quiet`]).
+static WRITER: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
+
+/// LOGQUIET (LEDGER SR11149): the log is not written while this lives. A disk test makes the next command of ANY task slow or
+/// lost, and times its own save: a flush of the log in between takes the fault, or its turn, from the test.
+#[cfg(all(feature = "witness", target_arch = "x86_64"))]
+pub struct Quiet(());
+
+#[cfg(all(feature = "witness", target_arch = "x86_64"))]
+impl Quiet {
+    /// `None`: a flush under way did not end in 40 s (a save's 20, and an undo).
+    pub fn new() -> Option<Quiet> {
+        let t0 = crate::arch::ms();
+        while WRITER.compare_exchange(0, 2, Ordering::AcqRel, Ordering::Acquire).is_err() {
+            if crate::arch::ms().saturating_sub(t0) > 40_000 {
+                return None;
+            }
+            crate::arch::sched::sleep_ms(20);
+        }
+        Some(Quiet(()))
+    }
+}
+
+#[cfg(all(feature = "witness", target_arch = "x86_64"))]
+impl Drop for Quiet {
+    fn drop(&mut self) {
+        WRITER.store(0, Ordering::Release);
+    }
+}
+
+fn flush_pieces(snapshot: fn() -> Option<(Vec<u8>, usize)>) {
     let mt = table();
     if !mt.volume_name("/").map(|n| n == "native").unwrap_or(false) {
         return;

@@ -170,6 +170,13 @@ system; UnaFS fsck=ok, the first 4 KB of the <n> existing partitions as before. 
 Option at the start and pick EFI Boot.` (from a card: `remove the card`), and a dialog that stays says the same: `UnaOS is installed`.
 If the screen is locked, or another dialog is up, it comes when that is over.
 
+**After the 24 words, never just pull the stick.** UnaOS does not ask a USB stick to empty its cache, so what was saved last (the
+account, the lock) is on it only when the stick has written it out by itself. Use Shut Down from the menu, wait until the screen is
+dark, count to five, then pull the stick.
+
+**The lock.** The dry run says the lock of the system that is copied, as it stands on the stick at that moment (`its lock:`). If it
+says `none`, or that nothing says the 24 words were shown, stop and report before the install.
+
 **Keep the charger in.** If the power goes, or the install stops half way, start from the stick again and type
 `install ssd --dry-run`, then the command it prints: it is the same command and it finishes the copy. While an install runs,
 Restart, Shut Down and Log Out are refused.

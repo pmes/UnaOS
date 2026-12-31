@@ -163,7 +163,7 @@ pub(crate) enum State {
     /// LOGIN14: the set-password form is up for `Form::name` (root's at boot, a user's at first login).
     SetPw,
     /// FIRSTBOOT (R77): the create-user form — name, password, retype — the Installer's second screen.
-    CreateUser, Unlock, Words, NoLock, Unreadable, // BUSYACCOUNTS (SR10241): the accounts store cannot be read — a message, nothing to type. KEYBOOT (B688): the keyed root's pre-boot unlock form; the recovery words shown once (this file's tail)
+    CreateUser, Unlock, Words, Unreadable, // BUSYACCOUNTS (SR10241): the accounts store cannot be read — a message, nothing to type. KEYBOOT (B688): the keyed root's pre-boot unlock form; the recovery words shown once (this file's tail)
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -391,7 +391,7 @@ fn ctl_name(c: Option<Ctl>) -> &'static str {
         Some(Ctl::User(_)) => "user-row",
         Some(Ctl::Power(0)) => "power-sleep",
         Some(Ctl::Power(1)) => "power-restart",
-        Some(Ctl::Power(_)) => "power-shutdown", Some(Ctl::Kb(0)) => "unlock-mode", Some(Ctl::Kb(2)) => "lock-again", Some(Ctl::Kb(3)) => "no-lock", Some(Ctl::Kb(_)) => "words-continue", // KEYBOOT (B688)
+        Some(Ctl::Power(_)) => "power-shutdown", Some(Ctl::Kb(0)) => "unlock-mode", Some(Ctl::Kb(_)) => "words-continue", // KEYBOOT (B688)
         None => "none",
     }
 }
@@ -494,7 +494,7 @@ fn repaint() {
     CIVIL_MIN.store(crate::clock::try_unix_now().map_or(u64::MAX, |u| u / 60), Ordering::Relaxed); // CLOCKPAINTERS (B719): the minute this paint shows (`civil_tick`)
     fill(px, 0, 0, W, H(), theme::surface_window());
     // DESKTOPCRAFT (B631): no inner 1 px frame — the window's own chrome (rounded head, shadowed band) is the card's edge.
-    if f.state == State::Unreadable { unreadable_paint(px); drop(f); let id = WIN.load(Ordering::Relaxed); if id != wm::WIN_NONE { let _ = wm::present(id); } return; } if matches!(f.state, State::Unlock | State::Words | State::NoLock) { kb_paint(px, &f); drop(f); let id = WIN.load(Ordering::Relaxed); if id != wm::WIN_NONE { let _ = wm::present(id); } return; } if f.state == State::CreateUser { // KEYBOOT (B688): the unlock and words forms (this file's tail)
+    if f.state == State::Unreadable { unreadable_paint(px); drop(f); let id = WIN.load(Ordering::Relaxed); if id != wm::WIN_NONE { let _ = wm::present(id); } return; } if matches!(f.state, State::Unlock | State::Words) { kb_paint(px, &f); drop(f); let id = WIN.load(Ordering::Relaxed); if id != wm::WIN_NONE { let _ = wm::present(id); } return; } if f.state == State::CreateUser { // KEYBOOT (B688): the unlock and words forms (this file's tail)
         // FIRSTBOOT (R77): "Create your account" — name, password, retype, Create.
         text(px, LX, gy(14), b"Create your administrator account", theme::text_primary()); // FIRSTUSER (R100): the first user is the administrator
         craft_rule(px, LX, gy(36), W - 2 * LX); // DESKTOPCRAFT (B631): a one-device-px hairline (was a 2 px frame line)
@@ -668,7 +668,7 @@ pub fn open_create_user() {
 fn open_as(state: State) {
     {
         let mut f = FORM.lock();
-        if f.state == State::Open || f.state == State::SetPw || f.state == State::CreateUser || f.state == State::Unlock || f.state == State::Words || f.state == State::NoLock || f.state == State::Unreadable { // KEYBOOT (B688): the two forms are screens too
+        if f.state == State::Open || f.state == State::SetPw || f.state == State::CreateUser || f.state == State::Unlock || f.state == State::Words || f.state == State::Unreadable { // KEYBOOT (B688): the two forms are screens too
             return;
         }
         f.state = state;
@@ -811,7 +811,7 @@ fn drop_submit() {
 }
 
 pub fn is_open() -> bool {
-    let s = FORM.lock().state; matches!(s, State::Open | State::SetPw | State::CreateUser | State::Unlock | State::Words | State::NoLock | State::Unreadable) // KEYBOOT (B688): the unlock and words forms take every key and press. DIALOG2 (B404): the Alert state is deleted — a notice is the dialog or a toast, never the screen
+    let s = FORM.lock().state; matches!(s, State::Open | State::SetPw | State::CreateUser | State::Unlock | State::Words | State::Unreadable) // KEYBOOT (B688): the unlock and words forms take every key and press. DIALOG2 (B404): the Alert state is deleted — a notice is the dialog or a toast, never the screen
 }
 
 /// SO36 + SO44 — **the screen's answer to a PRESS, and it is the same answer everywhere.**
@@ -955,7 +955,7 @@ fn pick_user(i: usize) {
 fn heal_if_row_gone() -> bool {
     let state = {
         let f = FORM.lock();
-        if !matches!(f.state, State::Open | State::SetPw | State::CreateUser | State::Unlock | State::Words | State::NoLock) || !f.windowed { // KEYBOOT (B688)
+        if !matches!(f.state, State::Open | State::SetPw | State::CreateUser | State::Unlock | State::Words) || !f.windowed { // KEYBOOT (B688)
             return false;
         }
         f.state
@@ -2374,8 +2374,6 @@ enum Job {
     Create,
     Root,
     User,
-    /// NOLOCK (SR11149): the lock is written again.
-    SaveLock,
     Unlock, VolUnlock { words: bool }, // KEYBOOT (B688): the keyed root's unlock, by password or by the recovery words
 }
 
@@ -2385,7 +2383,6 @@ enum Outcome {
     Create { made: Result<(), &'static str>, session: bool },
     Root { ok: bool },
     User { verified: bool, session: bool },
-    SaveLock,
     Unlock { verified: bool }, VolUnlock { ok: bool, why: &'static str }, // KEYBOOT (B688)
 }
 
@@ -2514,7 +2511,6 @@ fn job_word(j: Job) -> &'static str {
         Job::Create => "create",
         Job::Root => "root",
         Job::User => "user",
-        Job::SaveLock => "savelock",
         Job::Unlock => "unlock", Job::VolUnlock { .. } => "volunlock", // KEYBOOT (B688)
     }
 }
@@ -2557,11 +2553,6 @@ fn compute(w: &Work) -> (Outcome, u64, u64) {
             let session = verified && claim(w.n) && users::open_verified(n, p).is_ok();
             (Outcome::User { verified, session }, ms().saturating_sub(t), 0)
         }
-        Job::SaveLock => {
-            let t = ms();
-            let _ = claim(w.n) && users::keyboot_save_owed();
-            (Outcome::SaveLock, ms().saturating_sub(t), 0)
-        }
         Job::VolUnlock { words } => kb_compute(w, words), Job::Unlock => { // KEYBOOT (B688): the Argon2id of the unlock runs here, on the worker
             let t = ms();
             let verified = users::verify(n, p);
@@ -2587,7 +2578,6 @@ fn apply(d: &Done) {
         Outcome::Create { made, session } => apply_create(n, made, session),
         Outcome::Root { ok } => apply_root(ok),
         Outcome::User { verified, session } => apply_user(n, verified, session),
-        Outcome::SaveLock => no_lock_go_on(),
         Outcome::Unlock { verified } => apply_unlock(n, verified), Outcome::VolUnlock { ok, why } => kb_apply(ok, why), // KEYBOOT (B688)
     }
 }
@@ -2606,7 +2596,6 @@ fn outcome_word(o: &Outcome) -> &'static str {
         Outcome::Create { .. } => "create",
         Outcome::Root { .. } => "root",
         Outcome::User { .. } => "user",
-        Outcome::SaveLock => "savelock",
         Outcome::Unlock { .. } => "unlock", Outcome::VolUnlock { .. } => "volunlock", // KEYBOOT (B688)
     }
 }
@@ -2626,7 +2615,7 @@ fn dispatch_old(job: Job, n: &[u8], p: &[u8], o: &[u8]) {
     if windowed && kb_worker(job).is_some() && !BUSY.swap(true, Ordering::AcqRel) { // KEYBOOT3 (B856): `kb_worker` — x86 `worker_core()` for every job (unchanged); the Pi's unlock on a worker core (tail). LINE-NEUTRAL
         let _ = DONE.lock().take(); kb_woke_clear(); // a late outcome of a released submit is never applied to this one. KEYBOOT4 (B864): nor labelled by its late wake (LINE-NEUTRAL, body at the tail)
         BUSY_T0_MS.store(t0, Ordering::Relaxed);
-        PATIENT.store(matches!(job, Job::Create | Job::SaveLock), Ordering::Relaxed);
+        PATIENT.store(matches!(job, Job::Create), Ordering::Relaxed);
         let num = NUMBER.fetch_add(1, Ordering::Relaxed).wrapping_add(1).max(1);
         OPENS.store(matches!(job, Job::User | Job::Create | Job::Root | Job::SetPw { login_after: true, .. }), Ordering::Release);
         LIVE.store((num as u64) << 1, Ordering::Release);
@@ -2709,7 +2698,7 @@ pub fn submit_drain() { crate::video::lock::service(); civil_tick(); // CLOCKPAI
         let bound = SUBMIT_BOUND_MS;
         #[cfg(feature = "loginst")]
         let bound = late::BOUND.load(Ordering::Relaxed);
-        let bound = if PATIENT.load(Ordering::Relaxed) { bound + 105_000 } else { bound }; // FORMAGAIN, NOLOCK (SR11149): these try again, within bounds of their own
+        let bound = if PATIENT.load(Ordering::Relaxed) { bound + 105_000 } else { bound }; // FORMAGAIN (SR11149): this one tries again, within bounds of its own
         if crate::arch::ms().saturating_sub(t0) > bound {
             let l = LIVE.load(Ordering::Acquire);
             if l == 0 {
@@ -3466,8 +3455,6 @@ fn kb_rect(c: Ctl, st: State) -> (usize, usize, usize, usize) {
         (State::Unlock, Ctl::Button) => (W - LX - BTN_W, gy(150), BTN_W, BTN_H()),
         (State::Unlock, Ctl::Kb(0)) => (LX, gy(150), 176, BTN_H()),
         (State::Words, Ctl::Kb(1)) => (W - LX - BTN_W, gy(236), BTN_W, BTN_H()),
-        (State::NoLock, Ctl::Kb(2)) => (W - LX - BTN_W, gy(150), BTN_W, BTN_H()),
-        (State::NoLock, Ctl::Kb(3)) => (LX, gy(150), 220, BTN_H()),
         _ => (0, 0, 0, 0),
     }
 }
@@ -3478,7 +3465,6 @@ fn kb_ctl_at(lx: i32, ly: i32) -> Option<Option<Ctl>> {
     let cs: &[Ctl] = match st {
         State::Unlock => &[Ctl::PwField, Ctl::Button, Ctl::Kb(0)],
         State::Words => &[Ctl::Kb(1)],
-        State::NoLock => &[Ctl::Kb(2), Ctl::Kb(3)],
         _ => return None,
     };
     Some(cs.iter().copied().find(|&c| {
@@ -3499,9 +3485,6 @@ fn kb_button(px: &mut [u32], c: Ctl, st: State, label: &[u8], primary: bool) {
 fn kb_paint(px: &mut [u32], f: &Form) {
     if f.state == State::Words {
         return kb_paint_words(px);
-    }
-    if f.state == State::NoLock {
-        return no_lock_paint(px);
     }
     let k = KB.lock();
     text(px, LX, gy(14), b"This disk is locked", theme::text_primary());
@@ -3590,18 +3573,6 @@ fn kb_key(c: u8) -> bool {
     let st = FORM.lock().state;
     match st {
         State::Words => { kb_words_key(c); true } // WORDSPOINTER (B1094): Enter/Space after the dwell and a key-quiet gap is Continue (a held key never passes, so the words are seen, never skipped); every other key is withheld (tail)
-        State::NoLock => {
-            match c {
-                b'\t' => {
-                    NO_LOCK_LEAVES.fetch_xor(true, Ordering::Relaxed);
-                    repaint();
-                }
-                b'\n' | b'\r' if NO_LOCK_LEAVES.load(Ordering::Relaxed) => no_lock_leave(),
-                b'\n' | b'\r' => no_lock_again(),
-                _ => {}
-            }
-            true
-        }
         State::Unlock => {
             match c {
                 b'\t' => kb_toggle(),
@@ -3649,8 +3620,6 @@ fn kb_press(i: u8) {
     match (st, i) {
         (State::Unlock, 0) => kb_toggle(),
         (State::Words, 1) => kb_continue(),
-        (State::NoLock, 2) => no_lock_again(),
-        (State::NoLock, 3) => no_lock_leave(),
         _ => {}
     }
 }
@@ -3663,7 +3632,7 @@ fn kb_submit() -> bool {
         (f.state, f.pw, f.pw_len)
     };
     match st {
-        State::Words | State::NoLock => {}
+        State::Words => {}
         State::Unlock => {
             let (recovery, wlen) = {
                 let k = KB.lock();
@@ -3792,79 +3761,9 @@ fn kb_words_pending(after: u8) -> bool {
         repaint();
         return true;
     }
-    if users::keyboot_owed() && FORM.lock().windowed {
-        KB.lock().after = after;
-        no_lock_up();
-        return true;
-    }
+    users::keyboot_save_later(); // NOLOCK (SR11149): a lock that is not saved yet is not the person's business
     let _ = after;
     false
-}
-
-// NOLOCK (LEDGER SR11149): the first user's step where the 24 words would be, when the disk did not save its lock.
-// THE WORDS ARE PROVISIONAL: these six lines are the only place that has them.
-const NO_LOCK_TITLE: &str = "The disk is not locked";
-const NO_LOCK_TEXT: [&str; 2] = ["The disk did not save its lock.", "Your account was created."];
-const NO_LOCK_AGAIN: &str = "Try again";
-const NO_LOCK_LEAVE: &str = "Continue without a lock";
-
-/// Which of the two Enter presses; Tab changes it.
-static NO_LOCK_LEAVES: AtomicBool = AtomicBool::new(false);
-
-fn no_lock_up() {
-    NO_LOCK_LEAVES.store(false, Ordering::Relaxed);
-    {
-        let mut f = FORM.lock();
-        f.state = State::NoLock;
-        f.message = "";
-        clear_passwords(&mut f);
-    }
-    serial_println!("[login] step: the disk is not locked (NOLOCK: its lock was not saved; the account was)");
-    repaint();
-}
-
-fn no_lock_paint(px: &mut [u32]) {
-    let leaves = NO_LOCK_LEAVES.load(Ordering::Relaxed);
-    text(px, LX, gy(14), NO_LOCK_TITLE.as_bytes(), theme::text_primary());
-    craft_rule(px, LX, gy(36), W - 2 * LX);
-    for (i, l) in NO_LOCK_TEXT.iter().enumerate() {
-        text(px, LX, gy(56 + 20 * i), l.as_bytes(), theme::text_primary());
-    }
-    kb_button(px, Ctl::Kb(2), State::NoLock, NO_LOCK_AGAIN.as_bytes(), !leaves);
-    kb_button(px, Ctl::Kb(3), State::NoLock, NO_LOCK_LEAVE.as_bytes(), leaves);
-    if submit_busy() {
-        text(px, LX, gy(212), b"Working...", theme::text_secondary());
-    }
-}
-
-fn no_lock_again() {
-    if !submit_busy() {
-        serial_println!("[login] step answered: try again");
-        dispatch(Job::SaveLock, b"", b"");
-    }
-}
-
-fn no_lock_leave() {
-    if submit_busy() {
-        return;
-    }
-    serial_println!("[login] step answered: continue without a lock");
-    if users::keyboot_give_up() {
-        kb_continue();
-    } else {
-        no_lock_go_on(); // it is on the disk after all
-    }
-}
-
-/// The lock was written again, or not: its words, or this step once more.
-fn no_lock_go_on() {
-    if FORM.lock().state == State::NoLock {
-        repaint();
-        let after = KB.lock().after;
-        if !kb_words_pending(after) {
-            kb_continue();
-        }
-    }
 }
 
 /// KEYBOOT: the words screen is up — `prtscr` refuses every capture while it is (`reason=recovery-words`).
@@ -3924,7 +3823,7 @@ pub fn consume_char(ch: char) -> bool {
     let mut b = [0u8; 4];
     let enc = ch.encode_utf8(&mut b).as_bytes();
     let st = FORM.lock().state;
-    if st == State::Words || st == State::NoLock || st == State::Unreadable || (st == State::Unlock && KB.lock().recovery) {
+    if st == State::Words || st == State::Unreadable || (st == State::Unlock && KB.lock().recovery) {
         return true; // the words screen swallows every key; the recovery words are ASCII. READSIDE7: the accounts screen fills no field
     }
     {

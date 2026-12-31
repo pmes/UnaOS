@@ -9714,7 +9714,7 @@ pub mod preemptoff {
         let yc = crate::drivers::block::yieldask::control(); // WAITERASKED (SR11149)
         #[cfg(not(feature = "uvc"))]
         let yc = "skip";
-        let waited = py != "not-asked" && yc != "not-asked";
+        let waited = !matches!(py, "not-asked" | "skip(order)" | "skip(claimant-late)" | "skip(one-cpu)") && yc != "not-asked"; // a waiter that could not be placed (three more cores) asked nothing
         let reason = if !on { // PREEMPTOFFXHCILOAN (Z62) leg: the masked claimant on a running block-loan holder (`loan_wait=`)
             Some("masked")
         } else if ticks == 0 {

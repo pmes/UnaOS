@@ -640,6 +640,10 @@ pub fn selftest() {
 }
 
 fn sick_here() {
+    let quiet = crate::fs::bootlog::Quiet::new();
+    if quiet.is_none() {
+        serial_println!("[diskslow] the log is still being written: a leg below may meet its save");
+    }
     let mut any = false;
     #[cfg(feature = "ahci")]
     if let Some(d) = ahci() {
@@ -657,6 +661,10 @@ fn sick_here() {
 }
 
 fn selftest_here() {
+    let quiet = crate::fs::bootlog::Quiet::new();
+    if quiet.is_none() {
+        serial_println!("[diskslow] the log is still being written: a leg below may meet its save");
+    }
     let mut any = false;
     #[cfg(feature = "ahci")]
     if let Some(d) = ahci() {
