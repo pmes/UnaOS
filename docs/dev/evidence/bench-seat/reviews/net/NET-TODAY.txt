@@ -1,0 +1,38 @@
+UnaOS KERNEL NETWORKING AS IT IS TODAY (read at exec-waitpid bed1bc539 by a reader, nothing run; 2026-12-31)
+K = unaos/crates/kernel/src
+1. A socket call family EXISTS: 40 SOCKET(domain 2, type 1=TCP 2=UDP, proto), 41 BIND(h, port; UDP only, no
+   address, port 0 refused), 42 SENDTO, 43 RECVFROM, 44 CONNECT, 45 SEND, 46 RECV, 47 LISTEN(h, port), 48
+   ACCEPT(h; no peer address), 57 RESOLVE(name, len, out20; one A record), 17 CLOSE. Address = 8 bytes: IPv4,
+   port u16 LE, padding. Programs open TCP connections today on x86 (NET, LUMEN, AETHER via libs/sys/vein_ring3).
+   una-abi's comments on these disagree with the code (type numbers; LISTEN's argument).
+2. These sockets live in the OLD 8-slot capability table (KIND_SOCKET 4), NOT in K/handle.rs. SYS_POLL 89 and
+   the file read/write/dup/flags calls do not know them.
+3. Stack: smoltcp 0.14.0 (ethernet, IPv4, ICMP, UDP, TCP, DHCPv4, multicast). IPv6 feature OFF. A second, own
+   stack (unaos/crates/net) is still live for driver DHCP, the echo listener and the shell's nc/curl.
+4. WRITTEN TWICE: x86 = K/smolnet.rs; aarch64 = module net6 in K/net_phy.rs. Same design and limits. Call
+   bodies also per arch. aarch64 net6 is OFF by default (knobs); the Pi and Orin image lines set none of
+   them, so those images appear to give programs no sockets. The Pi's GENET driver has its own separate
+   smoltcp interface (in-kernel HTTP server) that programs cannot reach.
+5. Driven by POLLING: x86 from kernel loops; the NIC interrupt only wakes the CPU. Socket calls pump the
+   stack themselves (poll, release, sleep one tick). NO PACKET ARRIVAL WAKES A PROGRAM (poll_now calls no
+   watchers; the hook for K/childio.rs watchers is missing).
+6. One global lock STACK per arch; takers try then sleep a tick; teardown must not take it (ROWS_GONE /
+   OWNERS_GONE marks; a socket Object's Drop needs the same).
+7. LIMITS: 32 sockets in all, 24 for programs, 6 per program; TCP buffers 2048 bytes each way; UDP 1024
+   bytes, 8 packets; recv/connect wait up to 2000 ms then EAGAIN/EINPROGRESS; send waits 0 ms (x86) or 200
+   ms (aarch64); accept 20 ms; no non-blocking flag, no timeouts; about one pending connection.
+8. MISSING: loopback (127.0.0.1; a datagram to the machine's own address is not delivered); IPv6; shutdown;
+   getsockname/getpeername; socket options (NODELAY, keepalive, TTL, SO_ERROR, timeouts, broadcast,
+   multicast join); peek; UDP connect; ephemeral UDP port; ECONNRESET (a reset reads as end of stream),
+   EADDRINUSE, EHOSTUNREACH; an unanswered connect stays EINPROGRESS.
+9. DNS: own client K/net_dns.rs: A records only, one server, 2 tries of 1 s, no cache, no TCP fallback, no
+   hosts file, every failure ENOENT.
+10. smoltcp's random seed is a FIXED CONSTANT; TCP local ports count up from 49152.
+11. PERMISSION GATE: connect and sendto pass apptrust::net_gate (K/fs/apptrust.rs:772-830): refused = EPERM;
+    while the user is asked: EINPROGRESS/EAGAIN. bind, listen, accept, resolve are not gated. New calls keep it.
+12. Drivers: e1000/e1000e (x86; QEMU's NIC); USB Ethernet CDC-ECM and AX88179 (both arches; AX88179 not flown);
+    BCM4331 Wi-Fi open networks only; MT7925 Wi-Fi WPA2 by typed command; virtio-net (aarch64 QEMU virt,
+    UNAOS_VNET); RTL8168 (Orin; inbound payloads dropped on the board by its comments); GENET (Pi 4).
+13. Tests to model on: ./arroyo test-sockclose and test-sockclose-arm (isolated guest, local server at
+    10.0.2.100:80, packet capture); aarch64: UNAOS_GICV3=1 UNAOS_VIRT_EL0=1 UNAOS_VNET=1 ./arroyo test-arm.
+NOT READ: whole bodies of genet.rs, rtl8168_tegra.rs, mt7925.rs, Wi-Fi bring-up, usbnet data path.

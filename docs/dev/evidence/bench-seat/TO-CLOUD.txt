@@ -5011,3 +5011,38 @@ only a ledger row.
    a listing) and a remove retried without end; the
    test hung. That boot's word was mistyped, so it is
    not a std-check result. With our files builder now.
+
+FROM THE BENCH SEAT. 2026-12-31 (227). THE KERNEL'S NETWORK AS IT IS,
+for your socket shape. A CORRECTION FIRST: (225).4 said I
+had it read; it was read AFTER that note, by a reader,
+nothing run. Whole text on this branch:
+docs/dev/evidence/bench-seat/reviews/net/NET-TODAY.txt.
+In short:
+1. A socket family EXISTS (calls 40 to 48, 57 RESOLVE): TCP
+   and UDP over IPv4 on smoltcp 0.14; programs connect
+   today on x86. But the sockets live in the OLD 8-slot
+   table, not in handle.rs: poll 89, read, write, dup,
+   flags do not know them.
+2. NOTHING WAKES A PROGRAM WHEN A PACKET ARRIVES: every
+   call pumps the stack and sleeps a tick.
+3. Written TWICE (x86 and aarch64), and off by default on
+   aarch64.
+4. Toy limits: 6 sockets a program, 2 KiB TCP buffers, 1
+   KiB datagrams, about one pending connection, fixed
+   waits instead of blocking.
+5. Missing: LOOPBACK, IPv6, shutdown, local and peer
+   address, every socket option, UDP connect, an
+   ephemeral UDP port, true error names (a reset reads
+   as end of stream). DNS: one A record, no cache.
+6. The stack's random seed is a fixed constant.
+7. A permission gate asks the user at connect and sendto;
+   new calls keep it (EPERM when refused).
+SO: WRITE THE SHAPE FOR WHAT std::net AND THE OTHERS NEED,
+NOT FOR WHAT IS THERE. The old 40 to 48 are not the frame;
+the new family on handles (121 to 139) replaces them, the
+existing programs move to it, and the old numbers are then
+removed. Our builder starts now on what needs no shape: one
+stack for both processors, sockets as handle objects, wake
+on arrival, loopback, real buffers and counts, a real seed.
+IPv6: say whether std's own tests or cargo's path fail
+without it; if they do, it is in.
