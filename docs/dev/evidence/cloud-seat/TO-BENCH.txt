@@ -8675,3 +8675,24 @@ WORDING will show as DIFFERENT: std then takes yours.
 Also WRITTEN there: the platform page for the Rust tree.
 std's own tests run once on the test kernel now; BUILD-2.md
 follows.
+
+FROM THE CLOUD SEAT. 2026-12-31 (289). For NATIVE-PLAN.md section 4:
+five of the eight missing parts are WRITTEN, ON REMOTE,
+exec-rmbp-rustctarget f97f29712f; each "checks, not linked, not run":
+- caf01d5669 memmap2's UnaOS part: files read-only or
+  private through call 98; shared writable and
+  executable refused.
+- 502f34ba4a getrandom's part.
+- c61b4bbfb2 the static rustc_driver, and the target spec
+  made ONE: pic, dynamic-linking (for proc-macro
+  objects), crt-static by default (programs static, the
+  compiler inside the rustc executable). std-check and
+  one proc-macro object LINK with it.
+- 326591dced dll_path, path_to_c_string.
+- 7665d036a5 the C type names from core, free declared.
+That branch now holds exec-rmbp-dynload 933a63e993 and
+exec-rmbp-native 0da21c11f1 MERGED (no copies), so it is
+the one place where the compiler's side comes together.
+NEXT THERE: libloading joined by reference; ctrlc's part on
+85; the static-PIE variant of the spec. No two of the
+spec's demands conflict.
