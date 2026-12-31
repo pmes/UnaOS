@@ -198,6 +198,8 @@ impl std::fmt::Display for SourceError {
         match self {
             SourceError::UnknownFormat => f.write_str("unknown format"),
             SourceError::Foreign(name) => write!(f, "{name}: no UnaOS decoder reads {name} yet (refused, no fallback)"),
+            // a whole sentence is for a person as it stands (SR10760)
+            SourceError::Decode { reason, .. } if reason.ends_with('.') => f.write_str(reason),
             SourceError::Decode { format, reason } => write!(f, "{format}: {reason}"),
             SourceError::TooLarge { format } => write!(f, "{format}: dimensions too large"),
         }
@@ -244,11 +246,20 @@ impl ImageSource for PixelCoreSource {
             "tiff" => still_core::tiff::decode(bytes, &still_core::Budget::for_host()),
             _ => pixel_core::decode(bytes),
         };
-        decoded.map(icc_to_srgb).map(Decoded::from).map_err(|e| match e {
-            pixel_core::Error::UnknownFormat => unrecognised(bytes),
-            pixel_core::Error::TooLarge => SourceError::TooLarge { format },
-            e => SourceError::Decode { format, reason: e.to_string() },
-        })
+        decoded.map(icc_to_srgb).map(Decoded::from).map_err(|e| told(e, format, bytes))
+    }
+}
+
+/// What a core's refusal is to whoever opened the file.
+fn told(e: pixel_core::Error, format: &'static str, bytes: &[u8]) -> SourceError {
+    match e {
+        pixel_core::Error::UnknownFormat => unrecognised(bytes),
+        pixel_core::Error::TooLarge => SourceError::TooLarge { format },
+        // DECJOIN (SR2236): what the room of a photo refuses, in a person's words
+        pixel_core::Error::OutOfMemory => SourceError::Decode { format, reason: "There is not enough memory to open this picture.".into() },
+        pixel_core::Error::Unsupported("heif: too much work for its size") => SourceError::Decode { format, reason: "This picture is too large to open here.".into() },
+        pixel_core::Error::Unsupported(s) if s.ends_with('.') => SourceError::Decode { format, reason: s.into() },
+        e => SourceError::Decode { format, reason: e.to_string() },
     }
 }
 
@@ -337,6 +348,17 @@ mod tests {
         let e = PixelCoreSource.decode(&q).unwrap_err();
         assert_eq!(e, SourceError::TooLarge { format: "qoi" });
         assert_eq!(e.to_string(), "qoi: dimensions too large");
+    }
+
+    /// DECJOIN (SR2236): a refusal that is a sentence stands alone; the others keep their format's name.
+    #[test]
+    fn a_refusal_for_want_of_room_is_a_sentence() {
+        use gneiss_pal::dsp::image::ODD_PARTS;
+        let of = |e| told(e, "heic", b"").to_string();
+        assert_eq!(of(pixel_core::Error::OutOfMemory), "There is not enough memory to open this picture.");
+        assert_eq!(of(pixel_core::Error::Unsupported("heif: too much work for its size")), "This picture is too large to open here.");
+        assert_eq!(of(pixel_core::Error::Unsupported(ODD_PARTS)), ODD_PARTS);
+        assert_eq!(of(pixel_core::Error::Unsupported("heif: the primary item is jpeg")), "heic: unsupported: heif: the primary item is jpeg");
     }
 
     #[test]

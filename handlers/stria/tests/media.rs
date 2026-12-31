@@ -782,6 +782,49 @@ fn swapback_editor_renders_the_stand_in_span_and_reports_it() {
     println!("swapback: editor {after}");
 }
 
+// HEAVY-PACKET-HOST (the bench's LEDGER SR10640; DECJOIN SR2236): one packet of an H.265 film asks for more than its share of work (a slice of 48 MB: each of
+// its bytes is paid for before it is read). The packet is left out: the last picture stands, no stand-in is drawn, and the film goes on with the next
+// packet, also where the heavy one is the last, or the first. The bench's test does it with a VP8 film; that core takes no budget here.
+#[test]
+fn a_packet_too_heavy_is_left_out_and_the_film_goes_on() {
+    use gneiss_pal::dsp::image::heic_kat::{SLICE_MAIN10_HEAD, SLICE_MAIN10_TAIL, access_unit, hvc1_track, main10_hvcc, main10_slice};
+    use stria::nle::{RenderSink, Sources, render};
+    struct Frames(Vec<Vec<u8>>);
+    impl RenderSink for Frames {
+        fn frame(&mut self, _: i64, _: u32, _: u32, rgba: &[u8]) {
+            self.0.push(rgba.to_vec());
+        }
+        fn pcm(&mut self, _: i64, _: u32, _: u16, _: &[f32]) {}
+    }
+    // the 32x32 picture of raw 10-bit samples, its luma `y`, packed four samples to five bytes
+    let picture = |y: u64| {
+        let four = (0..4).fold(0u64, |a, _| a << 10 | y).to_be_bytes();
+        let kat = main10_slice();
+        let chroma = &kat[SLICE_MAIN10_HEAD.len() + 1280..kat.len() - SLICE_MAIN10_TAIL.len()];
+        let nal = [&SLICE_MAIN10_HEAD[..], &four[3..].repeat(256), chroma, &SLICE_MAIN10_TAIL].concat();
+        assert!(nal.windows(3).all(|w| w[..2] != [0, 0] || w[2] > 3), "no emulation prevention is needed");
+        access_unit(&nal)
+    };
+    assert_eq!(picture(515), access_unit(&main10_slice()));
+    capture_logs();
+    for (k, heavy) in [2usize, 5, 0].into_iter().enumerate() {
+        let mut t = hvc1_track(main10_hvcc(), &[], 32, 32, 6);
+        for (i, s) in t.samples.iter_mut().enumerate() {
+            s.data = if i == heavy { access_unit(&[&main10_slice()[..], &vec![0x55; 48 << 20]].concat()) } else { picture(515 + 40 * i as u64) };
+        }
+        let (tl, src) = Sources::from_media("A", &build::mp4(&[t], &Mp4Options::default()), 25).unwrap().unwrap();
+        let mut sink = Frames(Vec::new());
+        render(&tl, 0..6, &src, &mut sink).unwrap();
+        assert_eq!(sink.0.len(), 6, "heavy {heavy}");
+        for i in 1..6 {
+            assert_eq!(sink.0[i] == sink.0[i - 1], i == heavy, "heavy {heavy}: picture {i}");
+        }
+        let lines = my_log_lines("[STRIA] :: video decode:");
+        assert_eq!(lines.len(), k + 1, "{lines:?}"); // one a film
+        assert!(lines[k].starts_with(&format!("[STRIA] :: video decode: packet at {} left out: ", heavy as i64 * 40_000_000)), "{lines:?}");
+    }
+}
+
 // COLOURONE (LEDGER SR328): the Player's RGBA path (`media_bus`'s BusSink) converts a Main 10 picture from its 16-bit
 // samples (HEVCMAIN10-PLAYER) and by the Player's colour (`Player::colour`).
 
