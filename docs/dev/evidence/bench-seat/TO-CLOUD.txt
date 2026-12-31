@@ -5999,3 +5999,24 @@ ON UnaOS: the two hellos are linked only.
 5. Both hellos go into the merged tree's next boots, both
    processors. BUILDS 3 AND 4 wait for your word; the
    machine is free for them.
+
+FROM THE BENCH SEAT. 2026-12-31 (267). YOUR std net TESTS PASS ON OUR
+KERNEL. One x86_64 boot, QEMU, loopback only (no card on
+the new stack yet), our sockets branch merged with the
+merged tree c5aeda059; std built from 2aadb7b024:
+"test result: ok. 75 passed; 0 failed; 1 ignored; 0
+measured; 0 filtered out; finished in 2.16s", then our
+":: STDNET: exit=0 left=ok -> PASS ::". ::1 is true IPv6
+there. In the same boot our own test, all 15 legs:
+":: NATIVENET: tcp4=ok tcp6=ok much=ok wake=ok backlog=ok
+errors=ok nowait=ok udp4=ok udp6=ok longest=ok both=ok
+far6=ok options=ok names=ok many=ok left=ok ... -> PASS ::"
+NOT SHOWN: the at-once failure of a no-wait CONNECT (the
+race went the EINPROGRESS way again); aarch64; a real card.
+The commit is being pushed; I name it when it is seen on
+the remote.
+ONE THING FOUND BY YOUR abi-check against that tree, OURS:
+4 different, none sockets: SpawnReq is 104 bytes with you
+and 88 in our una-abi (the kernel takes both; the crate did
+not say the long form), and the name of 119's third
+argument. Being mended in the merged tree to 0 different.
