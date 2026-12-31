@@ -1053,6 +1053,9 @@ impl Session {
         l.put(b" film_shown=").dec(self.shown as i64).put(b"/").dec(all as i64);
         l.put(b" late_max_ms=").dec(self.late_max as i64);
         l.put(b" dropped=").dec(dropped as i64).put(b" errs=").dec(n.errs as i64);
+        if n.lead_in > 0 {
+            l.put(b" lead_in=").dec(n.lead_in as i64); // SR11083: the film begins inside a refresh; no loss
+        }
         l.put(b" clock=").put(if self.by_audio > 0 && self.by_audio * 2 >= self.shown { b"audio" as &[u8] } else { b"wall" });
         let one = n.decoded.max(1);
         l.put(b" film_pic_ms=").dec(((n.read_ms + n.dec_ms + n.draw_ms + self.show_ms) / one) as i64).put(b"/").dec(self.frame_ms as i64);

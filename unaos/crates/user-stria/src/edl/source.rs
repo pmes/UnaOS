@@ -22,6 +22,7 @@ use crate::budget::words::{self, LeftOut, Cause};
 use crate::media::{self, Planes, VDec, Waiting};
 use crate::reader::{seek, table_cost, FileAt, Found, Given};
 use super::seq::{Decoded, File, Seq};
+use super::turns::{Fed, Feeder, Give, Ready, Turns};
 use crate::desk::{Desk, Got, Seat, Work};
 use crate::Line;
 
@@ -366,7 +367,7 @@ impl Reels {
         let desk = self.desk.as_ref().ok_or(Error::NoSource(src))?;
         let r = self.get(src).ok_or(Error::NoSource(src))?;
         let v = r.video.as_ref().ok_or(Error::NoStream(src, Kind::Video))?;
-        let none = Arc::new(AtomicBool::new(false));
+        let (none, led) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
         let (size, origin) = ((v.track.width, v.track.height), v.origin);
         let dmx = r.demux.share();
         let film = Film {
@@ -379,13 +380,12 @@ impl Reels {
             none: none.clone(),
             said: r.said_stand_in.clone(),
             origin,
-            drained: false,
+            turns: Turns::default(),
+            led: led.clone(),
             held: None,
-            told_to: i64::MIN,
-            shown_to: i64::MIN,
             damaged: if low { self.aside.clone() } else { self.damaged.clone() },
         };
-        Ok(VRun { seat: desk.seat(Task::Film(film), low), src, size, origin, none })
+        Ok(VRun { seat: desk.seat(Task::Film(film), low), src, size, origin, none, led })
     }
 
     /// Sequence `src`'s file `n`, at a seat of its own.
@@ -501,6 +501,7 @@ pub struct VRun {
     origin: i64,
     /// No decoder here takes the track: it is grey.
     none: Arc<AtomicBool>,
+    led: Arc<AtomicBool>,
 }
 
 impl VideoRun for VRun {
@@ -521,6 +522,9 @@ impl VideoRun for VRun {
     fn stood_in(&self) -> bool {
         self.none.load(Relaxed)
     }
+    fn led_in(&self) -> bool {
+        self.led.load(Relaxed)
+    }
 }
 
 /// The worker's end: the reel's cursor and the decoder, opened at the first picture asked for (by then the decoder given up
@@ -536,12 +540,11 @@ pub struct Film {
     none: Arc<AtomicBool>,
     said: Arc<AtomicBool>,
     origin: i64,
-    drained: bool,
+    turns: Turns,
+    /// It began inside an intra refresh (SR11083).
+    led: Arc<AtomicBool>,
     /// The last picture handed out: what a damaged packet shows again (`play::sums` counts it).
     held: Option<Arc<Planes>>,
-    /// SR10967: the greatest time a packet had, and the last one handed out: a film may end in a sample with no picture.
-    told_to: i64,
-    shown_to: i64,
     damaged: Damaged,
 }
 
@@ -570,81 +573,92 @@ impl Film {
         let pts_ns = p.pts_ns;
         let planes = Arc::new(p);
         self.held = Some(planes.clone());
-        self.shown_to = self.shown_to.max(pts_ns);
         Pic { planes, pts_ns }
     }
     /// STRIAEDLBADPKT: a packet at `pts` that did not decode is the last picture again, at its time, so the edit holds it
     /// and goes on, to the reel's end if need be; mid-grey when the run has shown none yet.
     fn hold(&mut self, pts: i64) -> Pic {
         match &self.held {
-            Some(p) => {
-                self.shown_to = self.shown_to.max(pts);
-                Pic { planes: p.clone(), pts_ns: pts }
-            }
+            Some(p) => Pic { planes: p.clone(), pts_ns: pts },
             None => self.hand(Planes::grey(self.track.width.max(1), self.track.height.max(1), pts)),
         }
     }
     fn pull(&mut self) -> Result<Option<Pic>, Error> {
         self.open()?;
-        loop {
-            // what H.264 has ready, and its lost pictures' times, in order
-            match self.dec.as_mut().map_or(Ok(None), |d| d.waiting(self.drained)) {
-                Ok(Some(Waiting::Picture(p))) => return Ok(Some(self.hand(p))),
-                Ok(Some(Waiting::Held(at))) => return Ok(Some(self.hold(at))),
-                // its last sample has no picture: the last one stands to the film's end
-                Ok(None) if self.drained && self.held.is_some() && self.shown_to < self.told_to => return Ok(Some(self.hold(self.told_to))),
-                Ok(None) if self.drained => return Ok(None),
-                Ok(None) => {}
-                Err(e) => {
-                    self.damaged.refused(None, &e); // no memory for that one
-                    continue;
-                }
-            }
-            // a read fault is the run's error (`edl stop`), never its end
-            let p = self.dmx.try_next_packet().map_err(|e| failed(e.why(), alloc::format!("{}", e)))?;
-            self.damaged.went(&self.way);
-            let Some(p) = p else {
-                // the track's end: one empty call has a reordering decoder give out the pictures it holds (H.264)
-                self.drained = true;
-                if let Some(dec) = self.dec.as_mut() {
-                    match dec.decode_pic(&[], 0) {
-                        Ok(Some(pl)) => return Ok(Some(self.hand(pl))),
-                        Ok(None) => {}
-                        Err(e) if e.stopped => {}
-                        Err(e) => self.damaged.refused(None, &e),
-                    }
-                    if let Some(why) = dec.take_loss() {
-                        self.damaged.note(b"picture", None, &why);
-                    }
-                }
-                continue;
-            };
-            if p.track != self.track.id {
-                continue;
-            }
-            let pts = self.track.to_ns(p.pts);
-            self.told_to = self.told_to.max(pts);
-            // `next_packet` hands the payload with the track's `frame_prefix` already in front (demux_core packet_at)
-            let Some(dec) = self.dec.as_mut() else { return Ok(Some(self.hold(pts))) };
-            dec.packet(p.keyframe);
-            let r = dec.decode_pic(&p.data, pts);
-            // the film goes on over it (H.264), and this is what it cost
-            if let Some(why) = dec.take_loss() {
-                self.damaged.note(b"picture", Some(pts - self.origin), &why);
-            }
-            match r {
-                Ok(Some(pl)) => return Ok(Some(self.hand(pl))),
-                Ok(None) => {}
-                // stopped: the clip was given up, so nobody sees this, and nothing is damaged
-                Err(e) if e.stopped => return Ok(Some(self.hold(pts))),
-                Err(e) => {
-                    self.damaged.refused(Some(pts - self.origin), &e);
-                    if !dec.owe(pts) {
-                        return Ok(Some(self.hold(pts)));
-                    }
-                }
+        let mut turns = self.turns;
+        let r = turns.next(self);
+        self.turns = turns;
+        Ok(match r? {
+            Give::Picture(p) => Some(self.hand(p)),
+            Give::Hold(at) => Some(self.hold(at)),
+            Give::End => None,
+        })
+    }
+}
+
+impl Feeder for Film {
+    type Pic = Planes;
+    type Stop = Error;
+    fn at(p: &Planes) -> i64 {
+        p.pts_ns
+    }
+    /// What H.264 has ready, and its lost pictures' times, in order.
+    fn waiting(&mut self, end: bool) -> Ready<Planes> {
+        match self.dec.as_mut().map_or(Ok(None), |d| d.waiting(end)) {
+            Ok(Some(Waiting::Picture(p))) => Ready::Picture(p),
+            Ok(Some(Waiting::Held(at))) => Ready::Hold(at),
+            Ok(None) => Ready::Nothing,
+            Err(e) => {
+                self.damaged.refused(None, &e); // no memory for that one
+                Ready::Dropped
             }
         }
+    }
+    fn read(&mut self) -> Result<Fed<Planes>, Error> {
+        // a read fault is the run's error (`edl stop`), never its end
+        let p = self.dmx.try_next_packet().map_err(|e| failed(e.why(), alloc::format!("{}", e)))?;
+        self.damaged.went(&self.way);
+        let Some(p) = p else {
+            // the track's end: one empty call has a reordering decoder give out the pictures it holds (H.264)
+            let Some(dec) = self.dec.as_mut() else { return Ok(Fed::End(None)) };
+            let last = match dec.decode_pic(&[], 0) {
+                Ok(p) => p,
+                Err(e) if e.stopped => None,
+                Err(e) => {
+                    self.damaged.refused(None, &e);
+                    None
+                }
+            };
+            if let Some(why) = dec.take_loss() {
+                self.damaged.note(b"picture", None, &why);
+            }
+            return Ok(Fed::End(last));
+        };
+        if p.track != self.track.id {
+            return Ok(Fed::Other);
+        }
+        let pts = self.track.to_ns(p.pts);
+        // `next_packet` hands the payload with the track's `frame_prefix` already in front (demux_core packet_at)
+        let Some(dec) = self.dec.as_mut() else { return Ok(Fed::Packet(pts, Ready::Hold(pts))) };
+        dec.packet(p.keyframe);
+        let r = dec.decode_pic(&p.data, pts);
+        if dec.lead_in_pictures() > 0 {
+            self.led.store(true, Relaxed);
+        }
+        // the film goes on over it (H.264), and this is what it cost
+        if let Some(why) = dec.take_loss() {
+            self.damaged.note(b"picture", Some(pts - self.origin), &why);
+        }
+        Ok(Fed::Packet(pts, match r {
+            Ok(Some(p)) => Ready::Picture(p),
+            Ok(None) => Ready::Nothing,
+            // stopped: the clip was given up, so nobody sees this, and nothing is damaged
+            Err(e) if e.stopped => Ready::Hold(pts),
+            Err(e) => {
+                self.damaged.refused(Some(pts - self.origin), &e);
+                if dec.owe(pts) { Ready::Nothing } else { Ready::Hold(pts) }
+            }
+        }))
     }
 }
 

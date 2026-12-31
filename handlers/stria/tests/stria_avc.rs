@@ -8,6 +8,8 @@ extern crate alloc;
 
 #[path = "../../../unaos/crates/user-stria/src/avc.rs"]
 mod avc;
+#[path = "../../../unaos/crates/user-stria/src/edl/turns.rs"]
+mod turns;
 #[path = "common/h264_film.rs"]
 #[allow(dead_code)]
 mod h264_film;
@@ -18,6 +20,7 @@ mod hevc_film;
 use avc::{Avc, AvcOut};
 use demux_core::Demuxer;
 use h264_core::Budget;
+use turns::{Fed, Feeder, Give, Ready, Turns};
 
 /// The film as an edit's run plays it (`edl/source.rs` `Film::pull`): each picture's time and its luma, `None` one that is held; and the losses told.
 fn run(film: Vec<u8>, hold: bool) -> (Vec<(i64, Option<Vec<u8>>)>, u64) {
@@ -51,6 +54,81 @@ fn run(film: Vec<u8>, hold: bool) -> (Vec<(i64, Option<Vec<u8>>)>, u64) {
         }
         lost += a.take_loss().is_some() as u64;
     }
+}
+
+/// The film through the edit's own loop, its decoder STRIA.ELF's.
+struct Film(Demuxer, u32, Avc);
+
+impl Feeder for Film {
+    type Pic = (i64, Vec<u8>);
+    type Stop = ();
+    fn at(p: &Self::Pic) -> i64 {
+        p.0
+    }
+    fn waiting(&mut self, end: bool) -> Ready<Self::Pic> {
+        match self.2.waiting(end) {
+            Some(AvcOut::Picture(f)) => Ready::Picture((f.tag, f.planes[0].clone())),
+            Some(AvcOut::Held(at)) => Ready::Hold(at),
+            None => Ready::Nothing,
+        }
+    }
+    fn read(&mut self) -> Result<Fed<Self::Pic>, ()> {
+        Ok(match self.0.try_next_packet().unwrap() {
+            Some(p) if p.track == self.1 => {
+                self.2.packet(p.keyframe);
+                self.2.feed(&p.data, p.pts).unwrap();
+                Fed::Packet(p.pts, Ready::Nothing)
+            }
+            Some(_) => Fed::Other,
+            None => {
+                self.2.feed(&[], 0).unwrap();
+                Fed::End(None)
+            }
+        })
+    }
+}
+
+/// What an edit is given of a film, each time with its picture's luma or none where the last one is held; and how many were a lead-in.
+fn edit(film: Vec<u8>) -> (Vec<(i64, Option<Vec<u8>>)>, u64) {
+    let d = Demuxer::open(film).unwrap();
+    let t = d.video_track().unwrap().clone();
+    let mut a = Avc::new(&t.config, Budget::for_host_of(64 << 20)).unwrap();
+    a.hold();
+    let (mut film, mut turns, mut out) = (Film(d, t.id, a), Turns::default(), Vec::new());
+    loop {
+        match turns.next(&mut film).unwrap() {
+            Give::Picture((at, p)) => out.push((at, Some(p))),
+            Give::Hold(at) => out.push((at, None)),
+            Give::End => break,
+        }
+        assert!(out.len() < 1000, "no end");
+    }
+    assert!(matches!(turns.next(&mut film), Ok(Give::End)), "the end is the end");
+    (out, film.2.dec.lead_in_pictures())
+}
+
+/// SR10967: an edit's clip goes to its last sample, whatever that and those before it hold.
+#[test]
+fn an_edit_goes_to_the_films_last_sample() {
+    let clean = edit(h264_film::film(30, &|_| None)).0;
+    assert_eq!((clean.len(), clean.iter().filter(|p| p.1.is_some()).count()), (30, 30));
+    let times: Vec<i64> = clean.iter().map(|p| p.0).collect();
+    let with = |n: std::ops::Range<usize>, bad: &[u8]| edit(h264_film::film(30, &|k| n.contains(&k).then(|| bad.to_vec()))).0;
+    let held = |lost: std::ops::Range<usize>| clean.iter().enumerate().map(|(k, (t, p))| (*t, p.clone().filter(|_| !lost.contains(&k)))).collect::<Vec<_>>();
+    // no bytes: in a group nothing comes for that time, at the end the last picture stands there, in an entry's place the group is held
+    assert_eq!(with(19..20, &[]), clean.iter().filter(|p| p.0 != times[19]).cloned().collect::<Vec<_>>());
+    assert_eq!(with(29..30, &[]), held(29..30));
+    assert_eq!(with(27..30, &[]), [&clean[..27], &[(times[29], None)]].concat());
+    assert_eq!(with(20..21, &[]), held(20..30));
+    // torn
+    assert_eq!(with(29..30, &[0; 64]), held(29..30));
+    assert_eq!(with(0..30, &[0; 64]), held(0..30));
+    // nothing but empty ones: it ends, at the last one's time, and no picture is given
+    let none = with(0..30, &[]);
+    assert!(none.iter().all(|p| p.1.is_none()) && none.last().is_some_and(|p| p.0 == times[29]) && none.windows(2).all(|w| w[0].0 < w[1].0), "{none:?}");
+    // SR11083: begun inside a refresh, the first picture is the fourth, and nothing is held
+    let (out, lead_in) = edit(h264_film::film_keyed(24, 8, &|k| Some(h264_film::refreshed(k))));
+    assert_eq!((out.iter().map(|p| p.0).collect::<Vec<_>>(), out.iter().all(|p| p.1.is_some()), lead_in), (times[3..24].to_vec(), true, 3));
 }
 
 #[test]

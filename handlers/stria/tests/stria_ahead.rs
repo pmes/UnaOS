@@ -165,6 +165,9 @@ mod media {
         pub fn packet(&mut self, key: bool) {
             self.named = Some(key);
         }
+        pub fn lead_in_pictures(&self) -> u64 {
+            0
+        }
         pub fn take_loss(&mut self) -> Option<String> {
             self.loss.take()
         }

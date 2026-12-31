@@ -731,6 +731,15 @@ impl VDec {
         }
     }
 
+    /// How many pictures could not be shown so far because decoding began inside an intra refresh (SR11083: H.264); none of them is lost.
+    pub fn lead_in_pictures(&self) -> u64 {
+        match &self.pic {
+            #[cfg(feature = "h264")]
+            Pic::Avc(a) => a.dec.lead_in_pictures(),
+            _ => 0,
+        }
+    }
+
     /// The caller shows the last picture at a lost one's time: what is to be shown, and when, is then [`Self::waiting`]'s to say, where it can.
     pub fn hold(&mut self) {
         #[cfg(feature = "h264")]

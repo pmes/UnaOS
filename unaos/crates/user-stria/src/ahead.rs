@@ -48,6 +48,8 @@ pub struct Counts {
     /// Packets the decoder refused, and those of them from the last seek on: pictures the film owed.
     pub errs: u64,
     pub lost: u64,
+    /// Pictures not shown because decoding began inside an intra refresh (SR11083); not lost.
+    pub lead_in: u64,
     pub seen_ms: u64,
     pub eos: bool,
     /// The pictures stopped on a read error, not at the end.
@@ -220,7 +222,7 @@ impl Pics {
                 self.anew = Some(0);
             }
         }
-        self.n.say = self.dec.say;
+        (self.n.say, self.n.lead_in) = (self.dec.say, self.dec.lead_in_pictures());
         // SR10966: a lost H.264 picture is no error of the film's, and another may have come out with it
         if let Some(why) = self.dec.take_loss() {
             self.lose(&why, pts_ms);
