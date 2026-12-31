@@ -425,7 +425,7 @@ pub fn read_output(
     let mut items = [item(&out), item(&err)];
     let mut part = vec![0; 16 * 1024];
     loop {
-        cvt(abi::poll(&mut items, NO_TIMEOUT))?;
+        cvt(abi::poll(&mut items, FUTEX_FOREVER))?;
         if items[0].ready != 0 {
             match out.read(&mut part)? {
                 0 => return err.read_to_end(stderr).map(drop),

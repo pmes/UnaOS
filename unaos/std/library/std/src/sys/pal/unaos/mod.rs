@@ -26,20 +26,6 @@ pub fn os_err(errno: i64) -> io::Error {
     io::Error::from_raw_os_error(errno.wrapping_neg() as i32)
 }
 
-/// `-EAGAIN` from storage means the device stayed busy and nothing changed. Ask again every 20 ms
-/// for two seconds from the first ask (the bound every other UnaOS program uses). Only for a call
-/// that is safe to repeat as it is.
-pub fn retry_busy(mut f: impl FnMut() -> i64) -> i64 {
-    let start = ticks_ms();
-    loop {
-        let r = f();
-        if r != EAGAIN || ticks_ms().saturating_sub(start) >= 2000 {
-            return r;
-        }
-        sleep_ms(20);
-    }
-}
-
 pub fn sleep_ms(ms: u64) {
     abi::sleep_ms(ms);
 }
@@ -203,7 +189,7 @@ pub fn text(call: impl Fn(&mut [u8]) -> i64) -> io::Result<Vec<u8>> {
 
 /// The program's pid, in whichever thread.
 pub fn pid() -> u64 {
-    match abi::query_num(NUM_PID) {
+    match abi::query_num(QUERY_PID) {
         // A kernel without the call runs programs of one thread.
         ENOSYS => info().pid,
         r => r as u64,

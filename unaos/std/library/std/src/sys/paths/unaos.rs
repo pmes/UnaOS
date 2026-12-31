@@ -1,6 +1,6 @@
 //! UnaOS: the list syntax is `:`-separated, as in the shell; the rest is `pal::path` and the
 //! kernel's answers.
-use unaos_abi::{START_EXE, start_info};
+use unaos_abi::{START_PROGRAM, start_info};
 
 use crate::ffi::{OsStr, OsString};
 use crate::path::{self, Path, PathBuf};
@@ -84,7 +84,7 @@ pub fn home_dir() -> Option<PathBuf> {
 }
 
 pub fn current_exe() -> io::Result<PathBuf> {
-    pal::text(|b| start_info(START_EXE, b)).map(|p| to_path(&p))
+    pal::text(|b| start_info(START_PROGRAM, b)).map(|p| to_path(&p))
 }
 
 /// The kernel makes `/var/tmp` as the scratch folder every program may use.

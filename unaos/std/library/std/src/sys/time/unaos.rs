@@ -1,5 +1,5 @@
 //! UnaOS: `Instant` is the time since boot; `SystemTime` is the kernel's clock (UTC, seconds).
-use unaos_abi::{self as abi, EAGAIN, ENOSYS, NUM_CLOCK};
+use unaos_abi::{self as abi, EAGAIN, ENOSYS, QUERY_BOOT_NS};
 
 use crate::sys::pal::ticks_ms;
 use crate::time::Duration;
@@ -18,7 +18,7 @@ pub const UNIX_EPOCH: SystemTime = SystemTime(Duration::ZERO);
 
 impl Instant {
     pub fn now() -> Instant {
-        let since_boot = match abi::query_num(NUM_CLOCK) {
+        let since_boot = match abi::query_num(QUERY_BOOT_NS) {
             ENOSYS => Duration::from_millis(ticks_ms()),
             ns => Duration::from_nanos(ns as u64),
         };
@@ -48,12 +48,12 @@ impl SystemTime {
         match abi::time() {
             EAGAIN => panic!("the machine's clock has not been set since it started"),
             r if r < 0 => panic!("the kernel did not give the time: {r}"),
-            secs => SystemTime::from_unix(secs as u64),
+            secs => SystemTime::from_unix(secs as u64, 0),
         }
     }
 
-    pub fn from_unix(secs: u64) -> SystemTime {
-        SystemTime(Duration::from_secs(secs))
+    pub fn from_unix(secs: u64, ns: u32) -> SystemTime {
+        SystemTime(Duration::new(secs, ns))
     }
 
     pub fn sub_time(&self, other: &SystemTime) -> Result<Duration, Duration> {
