@@ -500,9 +500,11 @@ pub fn write_piece(pin: &crate::fs::openobj::Pin, at: u64, v: &[u8]) -> (usize, 
 /// A Linux program has had the core this long: its next step gives the others a turn ([`breathe`]).
 const SLICE_US: u64 = 10_000;
 
-/// At the end of a program's call, and between the disk commands of its commit's write phase (the volume's lock is not held there): a long
-/// slice ends here (SR10885). Calls run with interrupts off, so the timer sees a program only between two of them, once for each, and its
-/// quantum lasted as long as four calls did, however slow the disk.
+/// At the end of a program's call, and before each disk command of its commit's write phase: a long slice ends here (SR10885). Calls run with
+/// interrupts off, so the timer sees a program only between two of them, once for each, and its quantum lasted as long as four calls did,
+/// however slow the disk. This says when a slice may end; it is no bound: one hold of the volume's lock, one run of blocks (512 KiB) and the
+/// commit's read-back pass still go through whole. In the write phase the commit ticket is held, and with it the process's lock and the
+/// descriptor's turn: who waits for them gives the core up, and `diskwait::pause` keeps the task from being ended with them.
 pub fn breathe() {
     if crate::arch::sched::slice_us() >= SLICE_US && crate::arch::sched::current_name() == Some(super::TASK_NAME) {
         between();
@@ -510,26 +512,19 @@ pub fn breathe() {
 }
 
 /// Between two pieces of a long read or write, with no descriptor's lock held: the core's other tasks run (SR10885). `true` = the program
-/// is being ended.
+/// is being ended. No interrupt is taken on this stack: the scheduler's loop takes what is due before it looks who may run.
 fn between() -> bool {
     if WRITE_WHOLE.load(Ordering::Relaxed) {
         return crate::arch::sched::current_kill_armed();
     }
-    // A system call runs with interrupts off, so the timer that wakes the others is still waiting: it is taken first, or they would be
-    // found asleep and wait for one piece more.
-    use x86_64::instructions::{interrupts, nop};
-    let _kept = crate::fs::diskwait::kept();
-    let off = !interrupts::are_enabled();
     #[cfg(feature = "witness")]
     super::spans::irq_end();
-    interrupts::enable();
-    nop();
-    if off {
-        interrupts::disable();
-        #[cfg(feature = "witness")]
+    let ended = crate::fs::diskwait::pause();
+    #[cfg(feature = "witness")]
+    if !x86_64::instructions::interrupts::are_enabled() {
         super::spans::irq_begin();
     }
-    crate::fs::diskwait::pause()
+    ended
 }
 
 /// [`obj_read`], a piece at a time.

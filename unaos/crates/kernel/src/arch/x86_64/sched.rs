@@ -3677,9 +3677,6 @@ fn make_ready(task: Box<Task>) {
     poke_for(target, prio);
 }
 
-/// Cooperatively give up the CPU. The current task is marked ready and rotated to the back of its
-/// run queue (by the scheduler), and another runnable task runs. Returns when this task is later
-/// rescheduled. No-op if called outside a scheduled task (e.g. on the BSP main loop).
 /// How long the current task has had this core without a pause, in microseconds.
 #[cfg(feature = "linuxabi")]
 pub fn slice_us() -> u64 {
@@ -3688,6 +3685,9 @@ pub fn slice_us() -> u64 {
     })
 }
 
+/// Cooperatively give up the CPU. The current task is marked ready and rotated to the back of its
+/// run queue (by the scheduler), and another runnable task runs. Returns when this task is later
+/// rescheduled. No-op if called outside a scheduled task (e.g. on the BSP main loop).
 #[track_caller] pub fn yield_now() {
     // Critical section with IF=0: nothing may preempt us between marking ready and switching.
     // Save the caller's IF and restore exactly that on exit (don't blindly re-enable — a caller
@@ -6297,9 +6297,9 @@ fn try_steal(cpu: usize) -> bool {
     true
 }
 
-/// `tests sleepwake` only: the loop as it was, no interrupt taken between two tasks.
+/// `tests sleepwake` only: the core whose loop is as it was, no interrupt taken between two tasks (`usize::MAX` = none).
 #[cfg(feature = "witness")]
-pub static SHUT_WINDOW: AtomicBool = AtomicBool::new(false);
+pub static SHUT_WINDOW: AtomicUsize = AtomicUsize::new(usize::MAX);
 
 fn run() -> ! {
     let cpu = percpu::this_cpu().cpu_index as usize;
@@ -6312,21 +6312,22 @@ fn run() -> ! {
     // seed would make the first `elapsed` huge and promote everything on the first sweep.
     let mut last_age = percpu::this_cpu().ticks.load(Ordering::Relaxed);
     loop {
-        // From here through the switch we keep IF=0 so no handler can re-enter the scheduler on
-        // its own stack or be caught mid-requeue holding the run-queue lock.
+        // ABI-clean DF regardless of what the last switch inherited, before any handler can run here.
+        unsafe { core::arch::asm!("cld", options(nomem, nostack, preserves_flags)) };
         // SR10885: no task is current here, as in the idle arm below. Take what is due once a round: tasks that yield with interrupts off (a
         // Linux call that waits) would keep the timer out of this core for as long as one of them is ready, and no sleeper here would wake.
+        // One pending tick is taken, however long it waited: ticks lost under one long masked call stay lost, and a sleeper is late by them.
         #[cfg(feature = "witness")]
-        let window = !SHUT_WINDOW.load(Ordering::Relaxed);
+        let window = SHUT_WINDOW.load(Ordering::Relaxed) != cpu;
         #[cfg(not(feature = "witness"))]
         let window = true;
         if window {
             x86_64::instructions::interrupts::enable();
             x86_64::instructions::nop();
         }
+        // From here through the switch we keep IF=0 so no handler can re-enter the scheduler on
+        // its own stack or be caught mid-requeue holding the run-queue lock.
         x86_64::instructions::interrupts::disable();
-        // ABI-clean DF regardless of what the last switch inherited.
-        unsafe { core::arch::asm!("cld", options(nomem, nostack, preserves_flags)) };
 
         // Wake any sleepers whose deadline has passed. The wake source is the periodic LVT tick, or
         // under `tickless` (B765) the one-shot `tickless::idle_arm` set for the earliest sleeper (its

@@ -70,6 +70,8 @@ fn run(file: &str, whole: bool) -> (bool, u64, u64, u64) {
     let ms = crate::arch::ms() - t0;
     #[cfg(feature = "witness")]
     super::spans::stop(if whole { "kept" } else { "given" });
+    let (high, of) = super::cost::stack();
+    serial_println!("[writeyield] whole={} kernel_stack_high={} of={} left={}", whole, high, of, of.saturating_sub(high));
     ON.store(false, Release);
     while !GONE.load(Acquire) {
         crate::arch::sched::sleep_ms(1);

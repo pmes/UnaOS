@@ -2,9 +2,11 @@
 // Copyright (C) 2026 The Architect & Una
 
 //! CHARTER: Kernel. `tests sleepwake` (LEDGER SR10885): a task asleep wakes in time beside one that yields with interrupts off, which is how a
-//! Linux call waits. Each worker core has its turn; `shut` is the worst wait with the scheduler's interrupt window shut, `open` with it open.
+//! Linux call waits. Each worker core has its turns. With the scheduler's interrupt window shut on that core (`shut_ms`, the shortest wait of any
+//! core) the sleeper must be late by half the yielder's run at least, or the fault was not made and the run says nothing; with it open
+//! (`open_ms`, the longest wait) it must be in time.
 //!
-//! `:: SLEEPWAKE: cores=<n> asked_ms=20 shut_ms=<n> open_ms=<n> bound=60 -> PASS|FAIL ::`
+//! `:: SLEEPWAKE: cores=<n> asked_ms=20 shut_ms=<n> open_ms=<n> bound=60 -> PASS|FAIL|SKIP ::`
 
 use crate::arch::sched;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::{AcqRel, Acquire, Release}};
@@ -41,14 +43,14 @@ fn turn(cpu: usize, shut: bool) -> Option<u64> {
     WOKE.store(0, Release);
     ENDED.store(0, Release);
     BUSY.store(false, Release);
-    sched::SHUT_WINDOW.store(shut, Release);
+    sched::SHUT_WINDOW.store(if shut { cpu } else { usize::MAX }, Release);
     let until = crate::arch::ms() + TURN_MS;
     sched::spawn("sleepwake-sleeps", sleeper, 0, cpu, sched::PRIO_NORMAL);
     sched::spawn("sleepwake-yields", yielder, until as usize, cpu, sched::PRIO_NORMAL);
     while crate::arch::ms() < until {
         sched::sleep_ms(20);
     }
-    sched::SHUT_WINDOW.store(false, Release);
+    sched::SHUT_WINDOW.store(usize::MAX, Release);
     let end = crate::arch::ms() + 5000;
     while ENDED.load(Acquire) < 2 && crate::arch::ms() < end {
         sched::sleep_ms(20);
@@ -58,19 +60,25 @@ fn turn(cpu: usize, shut: bool) -> Option<u64> {
 
 pub fn selftest() {
     let here = crate::arch::percpu::this_cpu().cpu_index as usize;
-    let (mut cores, mut worst, mut lost) = (0, [0u64; 2], false);
+    let (mut cores, mut late, mut worst, mut lost) = (0, u64::MAX, 0, false);
     for cpu in (0..crate::arch::gdt::MAX_CPUS).map_while(crate::arch::smp::worker_cpu).filter(|&c| c != here && c != 0) {
         cores += 1;
         for shut in [true, false] {
             match turn(cpu, shut) {
-                Some(ms) => worst[shut as usize] = worst[shut as usize].max(ms),
+                Some(ms) if shut => late = late.min(ms),
+                Some(ms) => worst = worst.max(ms),
                 None => lost = true,
             }
         }
     }
-    let pass = cores > 0 && !lost && worst[0] <= BOUND_MS;
+    if cores == 0 {
+        serial_println!(":: SLEEPWAKE: cores=0 -> SKIP :: reason=no-worker-core");
+        return;
+    }
+    let made = late >= TURN_MS / 2;
+    let pass = !lost && made && worst <= BOUND_MS;
     serial_println!(
-        ":: SLEEPWAKE: cores={} asked_ms={} shut_ms={} open_ms={} bound={} -> {} ::",
-        cores, ASK_MS, worst[1], worst[0], BOUND_MS, if pass { "PASS" } else { "FAIL" }
+        ":: SLEEPWAKE: cores={} asked_ms={} shut_ms={} open_ms={} bound={} -> {} ::{}",
+        cores, ASK_MS, late, worst, BOUND_MS, if pass { "PASS" } else { "FAIL" }, if made { "" } else { " reason=fault-not-made" }
     );
 }

@@ -57,6 +57,24 @@ impl Drop for Span {
     }
 }
 
+/// The deepest any program's kernel stack has been since it was last asked, and that stack's size (REVIEW-sched M4): read off the paint of a
+/// witness build when a task ends by itself; one that is killed is not read.
+static STACK_HIGH: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+static STACK_OF: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+
+pub fn note_stack() {
+    #[cfg(feature = "witness")]
+    if let Some((_, high, size)) = crate::arch::sched::current_stack_high() {
+        STACK_HIGH.fetch_max(high, Relaxed);
+        STACK_OF.store(size, Relaxed);
+    }
+}
+
+/// `(deepest, of)`, in bytes, and begin again.
+pub fn stack() -> (usize, usize) {
+    (STACK_HIGH.swap(0, Relaxed), STACK_OF.load(Relaxed))
+}
+
 /// The clock and the disk commands so far, at a system call's start (0 = not kept).
 pub fn call_t0() -> (u64, u64) {
     if ON.load(Relaxed) { (now(), commands()) } else { (0, 0) }
@@ -124,6 +142,8 @@ pub fn stop(what: &str) -> u64 {
         serial_println!("[linuxabi] cost   {}({}) n={} ms={} us_each={} disk_commands={}", name, nr, calls, us / 1000, us / calls.max(1), SYS_DISK[nr].load(Relaxed));
     }
     serial_println!("[linuxabi] cost   ranges_at_most={}", super::vm::VMAS_PEAK.swap(0, Relaxed));
+    let (high, of) = stack();
+    serial_println!("[linuxabi] cost   kernel_stack_high={} of={} left={}", high, of, of.saturating_sub(high));
     super::pages::say(what);
     disk
 }

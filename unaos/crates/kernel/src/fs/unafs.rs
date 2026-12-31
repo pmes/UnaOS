@@ -4531,7 +4531,13 @@ pub mod splitwrite {
         if crate::arch::irqs_masked() {
             return false;
         }
-        crate::hlt(); // unmasked: let the holder run
+        // SR10885: unmasked: let the holder run. A task sleeps a tick, or on the holder's core it would use up its own turn first.
+        #[cfg(target_arch = "x86_64")]
+        if crate::arch::sched::current_id().is_some() && !crate::arch::sched::preemptoff::witness().0 {
+            crate::arch::sched::sleep_ticks(1);
+            return true;
+        }
+        crate::hlt();
         true
     }
 
@@ -6474,7 +6480,7 @@ pub mod rawrote {
         }
         fn write_sectors(&mut self, lba: u64, buf: &[u8]) -> Result<(), SectorError> {
             #[cfg(all(target_arch = "x86_64", feature = "linuxabi"))]
-            crate::arch::linuxabi::sys::breathe(); // SR10885: only the ticket is held, and who meets it held waits asleep
+            crate::arch::linuxabi::sys::breathe(); // SR10885: the volume's lock is not held here
             self.note(lba, (buf.len() as u64).div_ceil(512), buf);
             self.dev.write_sectors(lba, buf)
         }

@@ -658,6 +658,7 @@ pub fn dispatch(nr: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -
         if traced {
             serial_println!("[linux] sys={} {} pid={} a0={:#x} -> (exit)", nr, sys_name(nr), info.pid, a0);
         }
+        cost::note_stack();
         thread::enter(&info, nr);
         thread::on_exit(&info, nr == 231); // SELFBUILD2: a thread's `exit` ends only that task (never returns then)
         proc::exit_current(&info, a0, nr == 231); // never returns

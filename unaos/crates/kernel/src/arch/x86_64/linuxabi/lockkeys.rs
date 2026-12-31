@@ -7,11 +7,10 @@
 //! at the first try and the program was given 0 bytes. (3) Ctrl-D ends the program: it says 3. (4) Again a program, then Log Out: name and password typed
 //! at the sign-in screen sign in, and no program was given a byte. (5) Ctrl-C ends a program; pressed again and again while it ends
 //! (`again=`, SR10929) it does not end the shell task, and the next program starts. (6) Closing the shell window
-//! ends one; keys typed at the next window while it is still ending do not reach it (`next_took=`, SR10929); `pages_out=` is how many more pages Linux programs hold than before it started. `raw_took=` is step 2 on the old road, for
-//! comparison; it is shown and not judged. `full_took=` (SR10928): while the program runs, another window has the keyboard and its ring is
+//! ends one; keys typed at the next window while it is still ending do not reach it (`next_took=`, SR10929); `pages_out=` is how many more pages Linux programs hold than before it started. `full_took=` (SR10928): while the program runs, another window has the keyboard and its ring is
 //! full; what is typed then is dropped, and the program gets none of it. The account is the lane's own test account; with any other person signed in the test does not run.
 //!
-//! `:: LOCKKEYS: typed=3 full_took=0 locked_took=0 first_try=1 read=3 signin_took=0 signed_in=1 ctrl_c=1 again=1 closed=1 next_took=0 pages_out=0 raw_took= -> PASS|FAIL ::`
+//! `:: LOCKKEYS: typed=3 full_took=0 locked_took=0 first_try=1 read=3 signin_took=0 signed_in=1 ctrl_c=1 again=1 closed=1 next_took=0 pages_out=0 -> PASS|FAIL ::`
 
 use super::{keys, vm::POOL_PAGES_USED as PAGES};
 use crate::arch::{ms, sched::sleep_ms};
@@ -165,7 +164,9 @@ fn close_leg() -> (u64, bool, u64) {
         crate::video::wm::close(id);
         let shut = wait(2000, keys::shut_now); // its run is held up, so it is still there
         crate::video::dock::post_launch(crate::video::dock::PinnedApp::Shell);
-        typed(b"zz\x08\x08"); // and what is typed at the next window is not its
+        typed(b"zz"); // and what is typed at the next window is not its
+        sleep_ms(300);
+        typed(b"\x08\x08"); // apart, so that both are drawn
         let alive = keys::shut_now();
         let ended = wait(10_000, || !keys::open());
         sleep_ms(3000);
@@ -204,19 +205,6 @@ pub fn selftest() {
     let eof = super::EXIT_CODE.load(Acquire);
 
     ok &= start();
-    keys::RAW.store(true, Release);
-    let (_, raw) = through_lock();
-    keys::RAW.store(false, Release);
-    if lock::active() {
-        typed(&[8; 24]);
-        typed(PW);
-        typed(b"\n");
-        ok &= wait(20_000, || !lock::active());
-    }
-    typed(b"\x03");
-    ok &= wait(10_000, || !keys::open());
-
-    ok &= start();
     let t = took();
     let _ = users::logout();
     if !login::is_open() {
@@ -241,7 +229,7 @@ pub fn selftest() {
     let _ = crate::fs::bootdisk::live_table().unlink(PROG, crate::fs::vfs::KERNEL_PRINCIPAL);
     let pass = ok && closed && after == 0 && out == 0 && n == 3 && full == 0 && first && locked == 0 && eof == 3 && signed && signin == 0 && ctrl_c && again;
     serial_println!(
-        ":: LOCKKEYS: typed={} full_took={} locked_took={} first_try={} read={} signin_took={} signed_in={} ctrl_c={} again={} closed={} next_took={} pages_out={} raw_took={} -> {} ::",
-        n, full, locked, first as u8, eof, signin, signed as u8, ctrl_c as u8, again as u8, closed as u8, after, out, raw, if pass { "PASS" } else { "FAIL" }
+        ":: LOCKKEYS: typed={} full_took={} locked_took={} first_try={} read={} signin_took={} signed_in={} ctrl_c={} again={} closed={} next_took={} pages_out={} -> {} ::",
+        n, full, locked, first as u8, eof, signin, signed as u8, ctrl_c as u8, again as u8, closed as u8, after, out, if pass { "PASS" } else { "FAIL" }
     );
 }

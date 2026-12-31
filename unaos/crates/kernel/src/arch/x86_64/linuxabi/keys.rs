@@ -28,11 +28,8 @@ const CAP: usize = 4096;
 static IN: crate::sync::Mutex<VecDeque<u8>> = crate::sync::Mutex::new(VecDeque::new());
 /// Keys programs were given since boot.
 pub static TAKEN: AtomicU64 = AtomicU64::new(0);
-/// `tests lockkeys` only: the old road, the shared queue read beside the desktop.
 #[cfg(feature = "witness")]
 pub static HOLD_MS: AtomicU64 = AtomicU64::new(0); // the run is held up for so long, once
-#[cfg(feature = "witness")]
-pub static RAW: AtomicBool = AtomicBool::new(false);
 
 fn queue<R>(f: impl FnOnce(&mut VecDeque<u8>) -> R) -> R {
     x86_64::instructions::interrupts::without_interrupts(|| f(&mut IN.lock()))
@@ -56,6 +53,15 @@ pub fn looked() -> bool {
 
 /// The shell's key route (`main.rs` `handle_key`: the shell window, or the bare console where there is no desktop), after every screen and prompt: `true` = the running program has the key.
 pub fn offer(c: u8) -> bool {
+    let took = take(c);
+    #[cfg(feature = "wc")]
+    if took {
+        crate::video::lag::consumed(); // it draws nothing here: what the program answers is the program's (INPUTSTALL)
+    }
+    took
+}
+
+fn take(c: u8) -> bool {
     if !open() {
         return false;
     }
@@ -144,13 +150,6 @@ impl Keys {
             match HOLD_MS.swap(0, AcqRel) {
                 0 => {}
                 ms => crate::arch::sched::sleep_ms(ms),
-            }
-            #[cfg(feature = "witness")]
-            if RAW.load(Relaxed) {
-                return match crate::pal::pump_and_poll() {
-                    Some(crate::pal::Event::Key(c)) => Some(c),
-                    _ => None,
-                };
             }
             return if SHUT.load(Acquire) { None } else { queue(|q| q.pop_front()) };
         }
