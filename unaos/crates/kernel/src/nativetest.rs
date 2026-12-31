@@ -203,6 +203,47 @@ pub fn memory() {
     );
 }
 
+/// `tests nativeavx`: threads of one program share the cores with their ymm registers full; the next program finds none of
+/// it; and what is kept is the kernel's to choose.
+#[cfg(target_arch = "x86_64")]
+pub fn avx() {
+    use sched::fpu;
+    const ALL: i32 = 0x3F;
+    const NEXT: i32 = 0x0D;
+    let not_run = |why: &str| serial_println!(":: NATIVEAVX: -> NOT RUN reason={} ::", why);
+    if !fpu::avx() {
+        return not_run("this processor has no AVX, or no XSAVE");
+    }
+    let image = match program() {
+        Ok(b) => b,
+        Err(why) => return not_run(why),
+    };
+    let t0 = crate::arch::ms();
+    let mut ends = [None, None, None];
+    for (i, how) in ["avx", "avxnext", "xsetbv"].into_iter().enumerate() {
+        match run(&image, how, || ()) {
+            Ok((end, _)) => ends[i] = end,
+            Err(why) => {
+                serial_println!("[nativeavx] run={} refused={}", how, why);
+                return not_run("launch-refused");
+            }
+        }
+    }
+    let status = |e: &Option<BgPoll>| if let Some(BgPoll::Exited(s)) = e { *s } else { -1 };
+    let (first, next) = (status(&ends[0]), status(&ends[1]));
+    let refused = matches!(ends[2], Some(BgPoll::Faulted));
+    let (cores, alike, xcr0, cr4) = fpu::cores();
+    // What call 94 says; the machine's other cores are judged by what they were set to.
+    let want = sched::program_cores();
+    let seen = [first >> 8, next >> 8].iter().all(|&n| n >= want as i32);
+    let pass = first & 0xFF == ALL && next & 0xFF == NEXT && seen && refused && alike == cores && xcr0 == 7;
+    serial_println!(
+        ":: NATIVEAVX: shared={:#x}/{:#x} next={:#x}/{:#x} xsetbv_refused={} cores_seen={},{}/{} cores_alike={}/{} xcr0={:#x} cr4={:#x} ctx_bytes={} ms={} -> {} ::",
+        first & 0xFF, ALL, next & 0xFF, NEXT, refused as u8, first >> 8, next >> 8, want, alike, cores, xcr0, cr4, fpu::CTX_BYTES, crate::arch::ms() - t0,
+        if pass { "PASS" } else { "FAIL" }
+    );
+}
+
 pub fn selftest() {
     let image = match program() {
         Ok(b) => b,

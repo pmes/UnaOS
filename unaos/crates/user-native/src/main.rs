@@ -66,6 +66,9 @@ unsafe extern "C" {
     fn thread_entry();
 }
 
+#[cfg(target_arch = "x86_64")]
+mod avx;
+
 const THREADS: usize = 41;
 const STACK: usize = 8192;
 #[repr(C, align(16))]
@@ -465,6 +468,12 @@ extern "C" fn main(sp: u64) -> ! {
             1 // the join came back: the program outlived its end
         }
         Some("crowd") => crowded(),
+        #[cfg(target_arch = "x86_64")]
+        Some("avx") => avx::shared(),
+        #[cfg(target_arch = "x86_64")]
+        Some("avxnext") => avx::next(),
+        #[cfg(target_arch = "x86_64")]
+        Some("xsetbv") => avx::xsetbv(),
         Some("last") => {
             let h = start(0, follows);
             sys(SYS_THREAD_DETACH, [h as u64, 0, 0]);

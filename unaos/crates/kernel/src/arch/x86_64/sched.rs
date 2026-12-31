@@ -452,11 +452,11 @@ pub struct Task {
     /// eligibility, and giving this field any authority would quietly recreate the two-class
     /// distinction the arc removed.
     hint_placed: bool,
-    /// FPU (rmbp-ledger B666): this task's x87/SSE register file as a 512-byte FXSAVE image, 16-aligned
-    /// (`FpuArea` is `align(16)`, so the `Box<Task>` is). Live in the registers while the task runs;
+    /// FPU (rmbp-ledger B666): this task's x87, SSE and AVX registers as an XSAVE image, 64-aligned
+    /// (`State` is, so the `Box<Task>` is). Live in the registers while the task runs;
     /// `fpu::switch_out` saves it here at every switch-back and `fpu::dispatch` restores it at every
     /// dispatch, on whichever core that is. Only ring-3 tasks use it (kernel code is soft-float).
-    fpu: fpu::FpuArea,
+    fpu: fpu::State,
     /// NATIVETHREADS: the FS base of a UnaOS ring-3 task (`SYS_THREAD_PTR`), written to the register at every dispatch.
     user_tp: u64,
     /// NATIVETHREADS: the id of the program's first task.
@@ -2475,7 +2475,7 @@ fn spawn_inner_with(
         user_tp: 0,
         program: id,
         waits: crate::futex::Link::new(),
-        fpu: fpu::FpuArea::INIT, // FPU (B666): a fresh task starts from the initial x87/SSE image
+        fpu: fpu::State::INIT, // FPU (B666): a fresh task starts from the initial x87/SSE image
         #[cfg(feature = "rtpi")]
         held: [const { AtomicU64::new(0) }; PI_HELD_MAX],
     });
@@ -2785,7 +2785,7 @@ fn spawn_user_inner(
         user_tp: 0,
         program: id,
         waits: crate::futex::Link::new(),
-        fpu: fpu::FpuArea::INIT, // FPU (B666): a fresh task starts from the initial x87/SSE image
+        fpu: fpu::State::INIT, // FPU (B666): a fresh task starts from the initial x87/SSE image
         #[cfg(feature = "rtpi")]
         held: [const { AtomicU64::new(0) }; PI_HELD_MAX],
     });
@@ -3062,7 +3062,7 @@ pub fn spawn_user_thread(
         user_tp: tp,
         program: program_id(),
         waits: crate::futex::Link::new(),
-        fpu: fpu::FpuArea::INIT, // FPU (B666): a thread starts from the initial x87/SSE image, never its creator's
+        fpu: fpu::State::INIT, // FPU (B666): a thread starts from the initial x87/SSE image, never its creator's
         #[cfg(feature = "rtpi")]
         held: [const { AtomicU64::new(0) }; PI_HELD_MAX],
     });
@@ -6070,6 +6070,13 @@ fn run() -> ! {
     let cpu = percpu::this_cpu().cpu_index as usize;
     // SMPBAL-X86: register as DISPATCHING before the first pop, so `pick_cpu` and `try_steal` may use
     // this core — and, just as important, so neither can use a core that has not reached here.
+    // NATIVETHREADS: its FP control registers first, so that every core that runs programs has the same ones.
+    if !fpu::core_init(cpu) {
+        serial_println!("[fpu] core {} lacks the vector registers the first core has: it runs nothing", cpu);
+        loop {
+            x86_64::instructions::hlt();
+        }
+    }
     mark_online(cpu);
     // Aging sweep cadence, kept as a stack local (run() is `-> !`, entered once per CPU, so this
     // survives the CPU's whole lifetime — no SchedCpu field needed). Seed from the LIVE tick count:
@@ -7833,8 +7840,10 @@ pub fn rehome_dead_core(dead: usize, live: usize) -> Rehomed {
 // Lazy CR0.TS/#NM is not used: there is no #NM handler (interrupts.rs wires #MF/#XM only), and the U2.5 first-entry
 // `fninit` scrub in `user_task_trampoline` runs at CPL 0, where TS would itself trap. The SYSCALL stub
 // (`unaos_syscall_entry`, syscall.rs) moves GPRs only and calls soft-float Rust: a syscall that does not block leaves
-// XMM/MXCSR/x87 untouched; one that blocks or yields goes through `switch_out`. FXSAVE, not XSAVE: CR4.OSXSAVE and
-// XCR0 stay clear, so AVX/VEX is a clean #UD and the ring-3 target enables sse,sse2 only.
+// XMM/MXCSR/x87 untouched; one that blocks or yields goes through `switch_out`.
+// NATIVETHREADS (SR11301): with XSAVE and AVX in the processor the image is an XSAVE one and XCR0 is x87, SSE, AVX on every
+// core; `save` and `load` choose. AVX-512 stays off: nothing here keeps it. A Linux task keeps its 512 bytes, so while one
+// runs CR4.OSXSAVE is clear and it sees no AVX. The ring-3 target still enables sse,sse2 only: programs ask CPUID.
 // A UnaOS ring-3 task (and SYS_THREAD_SPAWN thread) keeps its image in `Task::fpu`; a Linux-ABI task keeps the
 // LINUXABI3 slot keyed by PML4/thread (fork copies it before the child task exists) — `linuxabi::fpu` calls these
 // primitives and owns only its table.
@@ -7852,7 +7861,10 @@ pub mod fpu {
     /// Initial MXCSR: every SSE exception masked, round-to-nearest, no flags (Linux's too).
     pub const MXCSR_INIT: u32 = 0x1F80;
     /// The context size every ring-3 task owns.
-    pub const CTX_BYTES: usize = core::mem::size_of::<FpuArea>();
+    pub const CTX_BYTES: usize = core::mem::size_of::<State>();
+    const CR4_OSXSAVE: u64 = 1 << 18;
+    /// What a program may use and a switch keeps: x87, SSE, AVX. Never a component that `State` has no room for.
+    const XCR0: u64 = 0b111;
 
     /// One FXSAVE image (Intel SDM Vol. 1 §10.5.1): 512 bytes, 16-aligned.
     #[repr(C, align(16))]
@@ -7871,8 +7883,93 @@ pub mod fpu {
             FpuArea(a)
         };
     }
-    /// The scrub image `switch_out` loads (an address for `fxrstor64`).
+    /// The scrub image the Linux layer loads (an address for `fxrstor64`).
     pub static INIT: FpuArea = FpuArea::INIT;
+
+    /// A UnaOS task's registers: an XSAVE image in the standard format (Intel SDM Vol. 1 §13.4): the FXSAVE image, 64 bytes
+    /// of header, the upper halves of ymm0 to ymm15. On a processor without AVX only the first part is used.
+    #[repr(C, align(64))]
+    pub struct State(FpuArea, [u8; 64], [u8; 256]);
+    const _: () = assert!(core::mem::size_of::<State>() == 832 && core::mem::align_of::<State>() == 64);
+    impl State {
+        /// The header says that no component is in use: XRSTOR then makes each its initial self (x87 control word 0x37F,
+        /// every register zero, upper halves too) and takes MXCSR, 0x1F80, from the image.
+        pub const INIT: State = State(FpuArea::INIT, [0; 64], [0; 256]);
+    }
+    /// What `switch_out` loads: no register of a program is there for the next one.
+    static CLEAN: State = State::INIT;
+
+    /// How this machine saves: 1 FXSAVE, 2 XSAVE, 3 XSAVEOPT; 0 = not asked yet.
+    static HOW: AtomicU8 = AtomicU8::new(0);
+    /// What this core can do.
+    fn can() -> u8 {
+        use core::arch::x86_64::{__cpuid, __cpuid_count};
+        const XSAVE_AVX: u32 = 1 << 26 | 1 << 28;
+        if __cpuid(1).ecx & XSAVE_AVX != XSAVE_AVX || __cpuid(0).eax < 0xD || __cpuid_count(0xD, 0).eax as u64 & XCR0 != XCR0 {
+            return 1;
+        }
+        let upper = __cpuid_count(0xD, 2); // where the upper halves lie: (size, offset)
+        if (upper.eax, upper.ebx) != (256, 576) {
+            return 1;
+        }
+        2 + (__cpuid_count(0xD, 1).eax & 1) as u8
+    }
+    fn how() -> u8 {
+        HOW.load(Ordering::Relaxed)
+    }
+    pub fn avx() -> bool {
+        how() >= 2
+    }
+
+    /// # Safety
+    /// `a` is this task's; with XSAVE, CR4.OSXSAVE is set on this core.
+    #[inline(always)]
+    unsafe fn save(a: *mut State) {
+        unsafe {
+            match how() {
+                3 => core::arch::asm!("xsaveopt64 [{}]", in(reg) a, in("eax") XCR0 as u32, in("edx") 0, options(nostack, preserves_flags)),
+                2 => core::arch::asm!("xsave64 [{}]", in(reg) a, in("eax") XCR0 as u32, in("edx") 0, options(nostack, preserves_flags)),
+                _ => fxsave(a.cast()),
+            }
+        }
+    }
+    /// # Safety
+    /// As [`save`]; the image is one that `save` or `INIT` made.
+    #[inline(always)]
+    unsafe fn load(a: *const State) {
+        unsafe {
+            if avx() {
+                core::arch::asm!("xrstor64 [{}]", in(reg) a, in("eax") XCR0 as u32, in("edx") 0, options(nostack, preserves_flags, readonly));
+            } else {
+                fxrstor(a.cast());
+            }
+        }
+    }
+
+    /// Per core: is CR4.OSXSAVE set? Clear while a Linux program runs: its layer keeps 512 bytes, so it must not see AVX.
+    static XSAVE_ON: [AtomicBool; MAX_CPUS] = [const { AtomicBool::new(false) }; MAX_CPUS];
+    fn set_osxsave(cpu: usize, on: bool) {
+        if !avx() || XSAVE_ON[cpu].load(Ordering::Relaxed) == on {
+            return;
+        }
+        use x86_64::registers::control::Cr4;
+        // SAFETY: the bit changes what user mode sees and may do, nothing the kernel uses outside this module.
+        unsafe {
+            let cr4 = Cr4::read_raw() as u64;
+            Cr4::write_raw((if on { cr4 | CR4_OSXSAVE } else { cr4 & !CR4_OSXSAVE }) as _);
+        }
+        XSAVE_ON[cpu].store(on, Ordering::Relaxed);
+    }
+
+    /// Per core, as read back when it was set up: XCR0 (0 without XSAVE) and the bits of CR4 that programs feel.
+    static SET: [[AtomicU64; 2]; MAX_CPUS] = [const { [const { AtomicU64::new(0) }; 2] }; MAX_CPUS];
+    /// `(cores that run programs, those of them set up like the first, XCR0, those bits of CR4)`.
+    pub fn cores() -> (usize, usize, u64, u64) {
+        let of = |c: usize| (SET[c][0].load(Ordering::Acquire), SET[c][1].load(Ordering::Acquire));
+        let on = || (0..MAX_CPUS).filter(|&c| super::cpu_dispatching(c));
+        let first = on().next().map_or((0, 0), of);
+        (on().count(), on().filter(|&c| of(c) == first && first.1 != 0).count(), first.0, first.1)
+    }
 
     /// Per core: the `Task::fpu` whose state is LIVE in this core's registers (0 = none — a kernel task, or a Linux
     /// task whose live state the LINUXABI3 table tracks).
@@ -7912,12 +8009,17 @@ pub mod fpu {
         unsafe { core::arch::asm!("fxrstor64 [{}]", in(reg) a, options(nostack, preserves_flags, readonly)) };
     }
 
-    /// Once per core, before the first ring-3 FP image is loaded there: CR0.MP|NE set, EM|TS clear (native x87 errors,
+    /// Once per core, before it is one that programs are placed on (`run`): false if it cannot do what the first core can.
+    /// XCR0 is [`XCR0`] on every core with AVX, and CR4.OSXSAVE is set. Then CR0.MP|NE set, EM|TS clear (native x87 errors,
     /// no #NM), CR4.OSXMMEXCPT|OSFXSR set (SSE on, unmasked SSE exceptions as #XM). The AP trampoline leaves CR4 = PAE
     /// only and the BSP keeps firmware's, so the shadow is made exact here rather than assumed.
-    pub fn core_init(cpu: usize) {
+    pub fn core_init(cpu: usize) -> bool {
         if cpu >= MAX_CPUS || CORE_INIT[cpu].load(Ordering::Relaxed) || !supported() {
-            return;
+            return true;
+        }
+        let mine = can();
+        if let Err(first) = HOW.compare_exchange(0, mine, Ordering::AcqRel, Ordering::Acquire) && first != mine {
+            return false;
         }
         use x86_64::registers::control::{Cr0, Cr4};
         unsafe {
@@ -7926,7 +8028,21 @@ pub mod fpu {
             Cr4::write_raw((Cr4::read_raw() as u64 | CR4_OSXMMEXCPT | CR4_OSFXSR) as _);
         }
         CR4_ON[cpu].store(true, Ordering::Relaxed);
+        set_osxsave(cpu, true);
+        let mut xcr0 = 0u64;
+        if avx() {
+            // SAFETY: CR4.OSXSAVE was set above, and CPUID says that XCR0 takes these bits.
+            unsafe {
+                core::arch::asm!("xsetbv", in("ecx") 0, in("eax") XCR0 as u32, in("edx") 0, options(nomem, nostack, preserves_flags));
+                let (lo, hi): (u32, u32);
+                core::arch::asm!("xgetbv", in("ecx") 0, out("eax") lo, out("edx") hi, options(nomem, nostack, preserves_flags));
+                xcr0 = (hi as u64) << 32 | lo as u64;
+            }
+        }
+        SET[cpu][0].store(xcr0, Ordering::Release);
+        SET[cpu][1].store(Cr4::read_raw() as u64 & (CR4_OSFXSR | CR4_OSXMMEXCPT | CR4_OSXSAVE), Ordering::Release);
         CORE_INIT[cpu].store(true, Ordering::Relaxed);
+        true
     }
 
     /// Set or clear CR4.OSFXSR on this core (one write per change, shadowed).
@@ -7956,6 +8072,7 @@ pub mod fpu {
         let (ring3, cr3, name) = unsafe { ((*t).user_entry != 0, (*t).user_cr3, (*t).name) };
         #[cfg(feature = "linuxabi")]
         if crate::arch::linuxabi::fpu::dispatch(cpu, cr3, name) {
+            set_osxsave(cpu, false);
             return; // a Linux task: its slot restored, or OSFXSR cleared (no slot — fail closed)
         }
         let _ = (cr3, name);
@@ -7964,8 +8081,9 @@ pub mod fpu {
         }
         core_init(cpu);
         set_osfxsr(cpu, true);
+        set_osxsave(cpu, true);
         let a = unsafe { core::ptr::addr_of_mut!((*t).fpu) };
-        unsafe { fxrstor(a) };
+        unsafe { load(a) };
         LIVE[cpu].store(a as u64, Ordering::Relaxed);
         RESTORES.fetch_add(1, Ordering::Relaxed);
     }
@@ -7978,8 +8096,8 @@ pub mod fpu {
             if p != 0 {
                 LIVE[cpu].store(0, Ordering::Relaxed);
                 unsafe {
-                    fxsave(p as *mut FpuArea);
-                    fxrstor(&INIT); // the scrub: no ring-3 x87/XMM residue reaches the next task
+                    save(p as *mut State);
+                    load(&CLEAN); // the scrub: nothing of ring 3's registers, upper halves included, reaches the next task
                 }
                 SAVES.fetch_add(1, Ordering::Relaxed);
             }
@@ -7993,7 +8111,7 @@ pub mod fpu {
     /// hardware-float computation held in registers across yields, checked bit-exactly. Exit status: low byte = pass
     /// bits (0x80 the verb ran, 0x01 program xmm, 0x02 worker xmm, 0x04 both MXCSRs, 0x08 float math, 0x10 worker
     /// joined), bits 8..23 = rounds in which the OTHER task moved across the yield (the observed interleave).
-    /// `:: FPU: osfxsr=<0|1> ctx_bytes=512 tasks=<n> switches=<n> xmm_survived=<ok|bad> mode=eager -> PASS|FAIL|SKIP ::`
+    /// `:: FPU: osfxsr=<0|1> ctx_bytes=832 tasks=<n> switches=<n> xmm_survived=<ok|bad> mode=eager -> PASS|FAIL|SKIP ::`
     pub fn selftest() {
         use crate::arch::syscall::RunOutcome;
         const PATH: &str = "/apps/BIG.ELF";
@@ -8027,7 +8145,7 @@ pub mod fpu {
         let osfxsr = bits & 0x80 != 0;
         let xmm_ok = bits & 0x07 == 0x07;
         // Every yield of either task is one save and one restore here; 2 x 64 rounds is the floor.
-        let pass = bits == ALL && tasks == 2 && switches >= 1 && saves >= 128 && restores >= 128 && CTX_BYTES == 512;
+        let pass = bits == ALL && tasks == 2 && switches >= 1 && saves >= 128 && restores >= 128 && CTX_BYTES == 832;
         serial_println!(
             "[fpu] outcome={} status={:?} bits={:#x} saves={} restores={} osfxsr_cores={} cr4_flips={}",
             outcome, status, bits, saves, restores, osfxsr_cores(), CR4_FLIPS.load(Ordering::Relaxed)
