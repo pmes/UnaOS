@@ -563,6 +563,86 @@ tests! {
         assert!(said.contains("big was stopped: the memory for programs is full. It held "), "{said:?}");
     }
 
+    /// No call keeps the core long, however large the program (SR10956): the longest piece of each, with 1 GiB held, on the host.
+    f17_a_large_program_does_not_hold_the_core {
+        use fs::diskwait::longest;
+        boot(3072);
+        let big = holding("big", 1024);
+        let mut worst = vec![];
+        let mut note = |what: &str, piece: u64, all: u64| {
+            println!("   {what}: longest {piece} us, in all {all} us for 1 GiB");
+            if piece > 10_000 { worst.push(format!("{what}: {piece} us")) }
+        };
+        let (c, a, b) = longest(|| as_task(&big, || fork(&big, "c").unwrap()));
+        note("fork", a, b);
+        let (_, a, b) = longest(|| as_task(&big, || big.lp.lock().asp.measure()));
+        note("size", a, b);
+        c.finish(0);
+        NOW.fetch_add(1000, Relaxed);
+        let (_, a, b) = longest(|| proc::gc());
+        note("sweep, shared pages", a, b);
+        let (r, a, b) = longest(|| as_task(&big, || vm::mprotect(&mut big.lp.lock(), vm::MMAP2_BASE, 1024 * MB, 1)));
+        assert_eq!(r, 0);
+        note("mprotect", a, b);
+        assert_eq!(as_task(&big, || vm::mprotect(&mut big.lp.lock(), vm::MMAP2_BASE, 1024 * MB, 3)), 0);
+        let c = as_task(&big, || fork(&big, "c").unwrap());
+        let (r, a, b) = longest(|| as_task(&c, || vm::munmap(&mut c.lp.lock(), vm::MMAP2_BASE, 1024 * MB)));
+        assert_eq!(r, 0);
+        note("munmap, shared pages", a, b);
+        big.finish(0);
+        NOW.fetch_add(1000, Relaxed);
+        let (_, a, b) = longest(|| proc::gc());
+        note("sweep, own pages", a, b);
+        assert!(big.freed.load(SeqCst));
+        assert!(worst.is_empty(), "more than 10 ms: {worst:?}");
+    }
+
+    /// To find that no kept page can go is not a walk over all that are kept, and to find the one that can is short (SR10956).
+    f17_a_full_cache_does_not_hold_the_core {
+        boot(4096);
+        let (p, q) = (new("rustc"), new("cc"));
+        let f = map_file(&p, 2048 * MB, 1);
+        let n = 1000 * 256;
+        (0..n).for_each(|k| assert!(as_task(&p, || vm::fault(f + k * PAGE, 4))));
+        assert!(pages::kept().1 >= n - 16);
+        while pages::idle_bytes() != 0 { pages::give_back(); }
+        let (r, none, _) = fs::diskwait::longest(|| pages::give_back());
+        assert!(!r);
+        let last = pages::kept().1 - 1;
+        assert_eq!(vm::munmap(&mut p.lp.lock(), f + last * PAGE, PAGE), 0);
+        let (r, one, _) = fs::diskwait::longest(|| pages::give_back());
+        println!("   kept pages, {} MB: none to give {none} us, one {one} us", pages::kept().1 / 256);
+        assert!(r && none < 1000 && one < 10_000, "{none} {one}");
+        drop(q);
+    }
+
+    /// A kill lands between two pieces of a long call: what it had done is undone or left for the end, and all of it goes back (SR10956).
+    f17_a_kill_lands_between_the_pieces {
+        use fs::diskwait::{BREATHS, END_AT};
+        boot(2048);
+        drop(new("warm"));
+        end_all();
+        let u0 = used();
+        let long = |f: &dyn Fn(&mut LinuxProc) -> bool| {
+            let p = holding("p", 256);
+            END_AT.store(BREATHS.load(Relaxed) + 2, Relaxed);
+            let before = BREATHS.load(Relaxed);
+            assert!(!as_task(&p, || f(&mut p.lp.lock())), "it went on to its end");
+            assert_eq!(p.lp.lock().asp.pages() > 128 * 256, true, "much was still to do");
+            assert!(p.kill.is_requested() && BREATHS.load(Relaxed) >= before + 2);
+            END_AT.store(u64::MAX, Relaxed);
+            p.reaped.store(true, SeqCst);
+            drop(p);
+            others();
+            others();
+            assert_eq!(used(), u0, "pages left");
+        };
+        long(&|p| p.asp.fork_cow().is_some());
+        long(&|p| vm::munmap(p, MMAP_BASE, 256 * MB) == 0);
+        long(&|p| vm::madvise(p, MMAP_BASE, 256 * MB, 4) == 0);
+        assert_eq!(usermem::drift(), 0);
+    }
+
     /// The surface of a large screen is found while Linux programs hold all they may, also when the lowest memory is in short ranges; and
     /// they hold no less for it (SR10959).
     f20_a_surface_is_found_when_programs_hold_all {
@@ -574,6 +654,24 @@ tests! {
         println!("   free {} MB of {} MB", free / MB, total / MB);
         assert!(free <= usermem::reserve(total) + 4 * MB, "programs could have had more");
         assert!((0..4).all(|_| window_run(64 * MB)), "no 64 MB in a row with {} MB free", frames::free_bytes() / MB);
+    }
+
+    /// While one gives a large program's memory back, with rests, another that wants a page ends nobody for it (SR10956).
+    f17_memory_on_its_way_back_is_waited_for {
+        boot(1024);
+        let (big, second, small) = (holding("big", 300), holding("second", 100), new("small"));
+        let mut lp = big.lp.lock();
+        big.finish(0);
+        big.freed.store(true, SeqCst); // as `give_back` does; the frames follow piece by piece
+        let again = || as_task(&small, || oom::again(&mut fs::diskwait::Wait::alone(), None));
+        assert!(again());
+        assert!(!asked(&second) && !asked(&small), "a program was ended for memory that is on its way");
+        assert!(proc::snapshot().iter().any(|i| i.pid == big.pid), "its record went before its memory");
+        lp.asp.free_frames();
+        drop(lp);
+        others();
+        assert!(!proc::snapshot().iter().any(|i| i.pid == big.pid && !i.freed.load(SeqCst)));
+        assert!(again() && asked(&second), "nobody gives any back, and the largest ends");
     }
 
     /// The table of who waits for the disk has a slot for each task that asks, also when the heap has nothing for a while (SR10957).

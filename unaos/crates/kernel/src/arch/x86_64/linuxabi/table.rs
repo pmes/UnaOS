@@ -421,8 +421,8 @@ pub fn gc() {
     // Of a process that has given its memory back stays what a wait asks for, when its parent may still ask.
     table(|Table { procs, dead }| {
         procs.retain(|i| {
-            if !i.freed.load(Ordering::Acquire) {
-                return true;
+            if !i.freed.load(Ordering::Acquire) || i.books.tables.load(Ordering::Acquire) != 0 {
+                return true; // it has its memory, or another task is giving it back just now (SR10956)
             }
             if i.reaped.load(Ordering::Acquire) || i.ppid.load(Ordering::Acquire) == 0 {
                 return false;

@@ -1095,9 +1095,10 @@ impl Stale {
 }
 
 /// Drop every page of `[lo, hi)`, some hundred at a time: their entries, then the translations, and only then the frames, which are
-/// another program's from that moment on.
-fn drop_pages(asp: &AddrSpace, lo: u64, hi: u64) {
-    let (mut out, mut from) = ([0u64; 256], lo);
+/// another program's from that moment on. `false` = the task is being ended and the rest of them stays, for the end to give back (SR10956).
+#[must_use]
+fn drop_pages(asp: &AddrSpace, lo: u64, hi: u64) -> bool {
+    let (mut out, mut from, mut pace) = ([0u64; 256], lo, super::space::Pace::default());
     loop {
         let (mut n, mut stale) = (0, Stale::new());
         for (va, e) in asp.leaves(from, hi) {
@@ -1115,19 +1116,22 @@ fn drop_pages(asp: &AddrSpace, lo: u64, hi: u64) {
         out[..n].iter().for_each(|f| free_frame(*f));
         if n < out.len() {
             asp.prune(lo, hi);
-            return;
+            return true;
+        }
+        if pace.due(n as u64) && crate::fs::diskwait::pause() {
+            return false;
         }
     }
 }
 
 /// Write back, unmap and forget `[lo, hi)`. `false` = a changed page of a mapped file did not reach the disk but may: NOTHING was
-/// unmapped (LNXZEROPAGE SR10336: the pages are the only copy; the caller answers -EIO and the program may try again).
+/// unmapped (LNXZEROPAGE SR10336: the pages are the only copy; the caller answers -EIO and the program may try again). Or the program is
+/// being ended, and nobody reads the answer.
 #[must_use]
 pub(super) fn unmap_range(p: &mut LinuxProc, lo: u64, hi: u64) -> bool {
-    if !p.asp.may_go(lo, hi) {
+    if !p.asp.may_go(lo, hi) || !drop_pages(&p.asp, lo, hi) {
         return false;
     }
-    drop_pages(&p.asp, lo, hi);
     p.asp.vm.remove(lo, hi);
     true
 }
@@ -1189,7 +1193,9 @@ pub fn madvise(p: &mut LinuxProc, addr: u64, len: u64, advice: u64) -> i64 {
             return -EIO;
         }
         for v in p.asp.vm.over(addr, end) {
-            drop_pages(&p.asp, v.start.max(addr), v.end.min(end));
+            if !drop_pages(&p.asp, v.start.max(addr), v.end.min(end)) {
+                return -EIO;
+            }
         }
     }
     0
@@ -1268,7 +1274,9 @@ pub fn brk(p: &mut LinuxProc, want: u64) -> i64 {
         p.asp.vm.remove(BRK_BASE, cur_end);
         p.asp.vm.insert(Vma::anon(BRK_BASE, end, true));
     } else if end < cur_end {
-        drop_pages(&p.asp, end, cur_end);
+        if !drop_pages(&p.asp, end, cur_end) {
+            return p.brk as i64;
+        }
         p.asp.vm.remove(end, cur_end);
     }
     p.brk_mapped = end;

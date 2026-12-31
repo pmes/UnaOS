@@ -103,6 +103,31 @@ impl Books {
     }
 }
 
+/// Counts the pages of a long walk, so that the core is let go after some thousand of them: a program may hold gigabytes, and a system
+/// call is not preempted (SR10956). From the first rest on, the task is not ended where it stands: it holds a lock or loose pages.
+#[derive(Default)]
+pub(super) struct Pace {
+    n: u64,
+    kept: Option<crate::fs::diskwait::Kept>,
+}
+
+impl Pace {
+    /// Pages between two rests: about a millisecond of the slowest walk (a fork's).
+    const PIECE: u64 = 4096;
+
+    /// `n` more were done. `true`: rest now, by `diskwait::pause` or `breathe`, with no translation left that is not to be used any more.
+    #[must_use]
+    pub(super) fn due(&mut self, n: u64) -> bool {
+        self.n += n;
+        if self.n < Self::PIECE {
+            return false;
+        }
+        self.n = 0;
+        self.kept.get_or_insert_with(crate::fs::diskwait::kept);
+        true
+    }
+}
+
 /// The part of the page `f` that its other holders answer for.
 pub(super) fn others_part(f: u64) -> u64 {
     PAGE - PAGE / cow::holders(f) as u64
@@ -140,9 +165,17 @@ impl AddrSpace {
         self.books.pages.load(Ordering::Relaxed)
     }
 
-    /// Reckon again what of its pages is others' to answer for: a walk over all of them.
+    /// Reckon again what of its pages is others' to answer for: a walk over all of them, with rests: the caller may sleep here.
     pub fn measure(&self) {
-        let less = self.leaves(0, CANON_MAX).filter(|(_, e)| e & OWN != 0).map(|(_, e)| others_part(e & ADDR)).sum();
+        let (mut less, mut pace) = (0, Pace::default());
+        for (_, e) in self.leaves(0, CANON_MAX) {
+            if e & OWN != 0 {
+                less += others_part(e & ADDR);
+            }
+            if pace.due(1) {
+                crate::fs::diskwait::breathe();
+            }
+        }
         self.books.less.store(less, Ordering::Relaxed);
         self.books.list.store(self.vm.vmas.capacity() * core::mem::size_of::<vm::Vma>(), Ordering::Relaxed);
     }
@@ -523,8 +556,10 @@ impl AddrSpace {
         vm::free_frame(self.pml4);
     }
 
-    /// Give back every page and every table but the top one, which is the kernel's again.
+    /// Give back every page and every table but the top one, which is the kernel's again. With rests, and to the end, also when the task
+    /// is asked to end meanwhile.
     fn release(&self) {
+        let mut pace = Pace::default();
         for i in 0..512 {
             // SAFETY: the top table is whole and behind the identity map.
             let e = unsafe { *(self.pml4 as *const u64).add(i) };
@@ -533,7 +568,7 @@ impl AddrSpace {
                 self.kernels(i);
                 // SAFETY: the same tables stay loaded; the kernel's half of them is not changed.
                 unsafe { memory::load_cr3(memory::current_cr3()) };
-                Self::free_tree(e & ADDR, 30);
+                self.free_tree(e & ADDR, 30, &mut pace);
             }
         }
         self.books.pages.store(0, Ordering::Relaxed);
@@ -542,17 +577,23 @@ impl AddrSpace {
     }
 
     /// The table `tbl`, whose entries map `1 << shift` bytes each, with all it leads to that is the space's own.
-    fn free_tree(tbl: u64, shift: u32) {
+    fn free_tree(&self, tbl: u64, shift: u32, pace: &mut Pace) {
+        let mut n = 0;
         for i in 0..512 {
             // SAFETY: a table this space made, whole and behind the identity map, that nothing leads to any more.
             let e = unsafe { *(tbl as *const u64).add(i) };
             if shift > 12 && e & (P | MINE) == P | MINE {
-                Self::free_tree(e & ADDR, shift - 9);
+                self.free_tree(e & ADDR, shift - 9, pace);
             } else if shift == 12 && e & OWN != 0 && e & (P | vm::SWN) != 0 {
                 vm::free_frame(e & ADDR);
+                n += 1;
             }
         }
         vm::free_frame(tbl);
+        self.books.pages.fetch_sub(n, Ordering::Relaxed); // so that who looks for the largest program meanwhile sees what it still has
+        if pace.due(n as u64 + 1) {
+            crate::fs::diskwait::breathe();
+        }
     }
 }
 
