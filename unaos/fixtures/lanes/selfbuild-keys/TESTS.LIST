@@ -6,6 +6,7 @@ linuxecho @60
 linuxhistory @300
 linuxnames @120
 ticketwait @60
+movecut @60
 writeyield @120
 writeyield @120
 writeyield @120
