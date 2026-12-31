@@ -61,6 +61,11 @@ need() { # <text> [<text on the same line>]
     local l; l="$(awk -v a="$1" -v b="${2:-}" 'index($0, a) && (b == "" || index($0, b)) { print substr($0, 1, 300); exit }' "$log")"
     if [ -n "$l" ]; then good "$l"; else bad "no line with: $1 ${2:-}"; fi
 }
+root_is() { # <disk or nothing>: the system volume is the root. A locked one is not yet when UNAFSX86 is printed: its unlock, and the accounts read from it.
+    if awk 'index($0, "[keyboot] hold OPEN root=keyed") { f = 1 } END { exit !f }' "$log"; then
+        need "[keyboot] root unlocked handle=$1" 'bound=now'; need '[users] seat store=unafs:/system/USERS.DAT src=unafs users=1'; need '[users] home=/home/una exists volume=unafs'
+    else need ":: UNAFSX86: root=unafs src=$1" '-> PASS'; fi
+}
 told() { # what else the boot said: never judged here, never hidden
     awk '/PANIC|panicked/ { print "ROAD:   ✖ " substr($0, 1, 240); f = 1 } END { exit f }' "$log" || rc=1
     awk 'index($0, "-> FAIL") || index($0, "FAIL ::") { n++; if (n <= 12) print "ROAD:   also FAIL: " substr($0, 1, 220) } END { print "ROAD:   other FAIL lines in this boot: " n + 0 }' "$log"
@@ -90,9 +95,9 @@ if [ "$KIND" = later ]; then
     [ "$WHAT" = words ] || set -- "$@" -drive "if=none,id=card,format=raw,file=$stick" -device "usb-storage,bus=xhci.0,drive=card$a"
     echo "ROAD: later: $WHAT (serial: target/road-$KIND-1.log)"; start "$T/road-$KIND-1.log" "$@"; sign_in
     awk '/BdsDxe: start|\[bootdisk\]|\[vfs\] root|UNAFSX86: root|\[keyboot\] (hold|root)|\[automount\]|candidate/ { if (n++ < 40) print "ROAD:   says: " substr($0, 1, 260) }' "$log"
-    need ':: UNAFSX86: root=unafs' '-> PASS'; need '[desktop] built at='; [ "$WHAT" != words ] || need '[keyboot] root unlocked' 'via=words'
+    root_is ""; need '[desktop] built at='; [ "$WHAT" != words ] || need '[keyboot] root unlocked' 'via=words'
     told; stop; rm -f "$ssd" "$stick"
-    echo "ROAD: $(git -C "$U" rev-parse --short HEAD) later, $WHAT -> $([ "$rc" = 0 ] && echo PASS || echo FAIL)"; exit "$rc"
+    echo "ROAD: kernel $(awk '/match=\/KERNEL.ELF/ { s = $0; sub(/.* sha=/, "", s); sub(/ .*/, "", s); print s; exit }' "$log") later, $WHAT -> $([ "$rc" = 0 ] && echo PASS || echo FAIL)"; exit "$rc"
 fi
 
 rm -f "$SSD" "$T"/road-"$KIND"-*.png "$T/road-typist.log"
@@ -146,7 +151,7 @@ if [ "$(du -k "$SSD" | cut -f1)" -gt 4096 ]; then
     echo "ROAD: boot 2: the disk alone (serial: target/road-$KIND-2.log)"
     start "$T/road-$KIND-2.log" -drive "if=none,id=ssd,format=raw,file=$SSD" -device ide-hd,drive=ssd,bootindex=0
     sign_in
-    need ':: UNAFSX86: root=unafs src=ahci' '-> PASS'; need '[vfs] root = boot volume'; need '[desktop] built at='
+    root_is ahci; need '[vfs] root = boot volume'; need '[desktop] built at='
     told; stop
 else echo "ROAD: boot 2 -> NOT RUN"; fi
 rm -f "$SSD.mac"   # the stick and the disk stay for `test-road later`
