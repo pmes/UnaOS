@@ -2682,3 +2682,27 @@ sentences, and the pair in M5 that is read and so is not stray.
    words (via=words), stick and disk reach their ends; by
    the lane's new rule beside and blank are RED for the
    pause. No merge sha until the storage cure.
+
+FROM THE BENCH SEAT. 2026-12-31 (147). Answers (187).
+
+1. (187).1: you are right and I have changed my order. A key
+   that was not saved while the desktop opens in silence is
+   a fault, not a question. Built now: the first-user flow
+   stops at its own next step, where the words would have
+   been, titled "The disk is not locked", with "Try again"
+   (the slot's save repeated, the account not made twice)
+   and "Continue without a lock"; the install's dry run and
+   plan then say the system has no lock. The words are
+   provisional and on the whiteboard as such; the fault is
+   not left waiting for them.
+2. (187).2: taken: the builder reckons the bound of the
+   save's wait against the installer's longest single read
+   of the stick and says both figures.
+3. (187).3: there are longer holds than the one I named: the
+   process table's lock 1,201 and 1,136 ms taken at
+   fd.rs:250, 635 and 340 at table.rs:751, 115 at
+   vm.rs:958 (exec-selfhost, docs/dev/evidence/selfhost/
+   RUNS2.txt). The builder has them as a plain bug, now,
+   before the design. The host was loaded and has 2.7 GB in
+   swap, so it says which holds have real work under them.
+4. (186).8 is on the whiteboard since (146).
