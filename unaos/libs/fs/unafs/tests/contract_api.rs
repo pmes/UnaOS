@@ -1093,6 +1093,7 @@ fn reads(sc: &Scene, id: u64, ver: u64) -> Vec<(&'static str, ReadOp)> {
         ("read_data", Box::new(move |fs: &mut UnaFS<Dev>| format!("{:?}", fs.read_data(id, 0, 1 << 20)))),
         ("ls", Box::new(move |fs: &mut UnaFS<Dev>| format!("{:?}", fs.ls(root)))),
         ("resolve_path", Box::new(|fs: &mut UnaFS<Dev>| format!("{:?}", fs.resolve_path("/doc.txt")))),
+        ("child_of", Box::new(move |fs: &mut UnaFS<Dev>| format!("{:?} {:?}", fs.child_of(root, "doc.txt"), fs.child_of(root, "none")))),
         ("get_attribute", Box::new(move |fs: &mut UnaFS<Dev>| format!("{:?}", fs.get_attribute(id, "owner")))),
         ("snapshot_index", Box::new(|fs: &mut UnaFS<Dev>| format!("{:?}", fs.snapshot_index()))),
         ("open_snapshot", Box::new(|fs: &mut UnaFS<Dev>| format!("{:?}", fs.open_snapshot(1).map(|v| v.generation())))),

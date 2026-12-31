@@ -97,3 +97,39 @@ fn a_staged_change_says_so() {
     fs.commit().unwrap();
     assert_eq!(fs.change_of(a), (m, false));
 }
+
+/// A name kept from a folder ends with every change of the folder's names, by any door; the other folder's names stand.
+#[test]
+fn a_folder_has_a_new_number_for_every_change_of_its_names() {
+    let mut fs = UnaFS::format(MemDevice::new(), 16).unwrap();
+    let root = fs.resolve_path("/").unwrap();
+    let d = fs.mkdir(root, "d".into()).unwrap();
+    let e = fs.mkdir(root, "e".into()).unwrap();
+    type Step = (&'static str, bool, fn(&mut UnaFS<MemDevice>, u64, u64));
+    // The name, whether the other folder's names change too, the step.
+    let steps: [Step; 8] = [
+        ("create", false, |fs, d, _| { fs.create_file(d, "a".into()).unwrap(); }),
+        ("mkdir", false, |fs, d, _| { fs.mkdir(d, "sub".into()).unwrap(); }),
+        ("rename in it", false, |fs, d, _| { fs.rename(d, "a", d, "b").unwrap(); }),
+        ("rename over", false, |fs, d, _| {
+            fs.create_file(d, "new".into()).unwrap();
+            assert!(matches!(fs.rename_over(d, "new", d, "b", false, &[]), unafs::Replaced::Landed(_)));
+        }),
+        ("rename out", true, |fs, d, e| { fs.rename(d, "b", e, "b").unwrap(); }),
+        ("rename back", true, |fs, d, e| { fs.rename(e, "b", d, "b").unwrap(); }),
+        ("unlink", false, |fs, d, _| { fs.unlink(d, "b").unwrap(); }),
+        ("rmdir", false, |fs, d, _| { fs.rmdir(d, "sub").unwrap(); }),
+    ];
+    let mut seen = vec![fs.change_of(d).0, fs.change_of(e).0];
+    for (what, both, step) in steps {
+        let other = fs.change_of(e).0;
+        step(&mut fs, d, e);
+        let n = fs.change_of(d).0;
+        assert!(!seen.contains(&n), "{what}: the folder's number {n} was given before");
+        seen.push(n);
+        assert_eq!(fs.change_of(e).0 != other, both, "{what}: the other folder");
+        if both {
+            seen.push(fs.change_of(e).0);
+        }
+    }
+}
