@@ -61,6 +61,15 @@ Against: rustc 1.101.0-nightly (76456a688 2026-10-25)
 +    /// * `"unaos"`
      /// * `"vexos"`
      /// * `"visionos"`
+--- a/std/src/os/mod.rs
++++ b/std/src/os/mod.rs
+@@ -140,4 +140,6 @@
+ #[cfg(target_os = "uefi")]
+ pub mod uefi;
++#[cfg(target_os = "unaos")]
++pub mod unaos;
+ #[cfg(target_os = "vita")]
+ pub mod vita;
 --- a/std/src/sys/alloc/mod.rs
 +++ b/std/src/sys/alloc/mod.rs
 @@ -93,4 +93,8 @@

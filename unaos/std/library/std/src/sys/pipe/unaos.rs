@@ -37,8 +37,6 @@ pub struct Pipe(End);
 enum End {
     Read(Arc<Link>),
     Write(Arc<Link>),
-    /// The child has no such stream: at its end from the start.
-    Nothing,
 }
 
 impl Link {
@@ -107,10 +105,6 @@ impl Link {
 }
 
 impl Pipe {
-    pub fn nothing() -> Pipe {
-        Pipe(End::Nothing)
-    }
-
     pub fn try_clone(&self) -> io::Result<Self> {
         // Two owners could not agree on when the child's input ends or who empties the pipe.
         Err(io::Error::UNSUPPORTED_PLATFORM)
@@ -119,7 +113,6 @@ impl Pipe {
     pub fn read(&self, buf: &mut [u8]) -> io::Result<usize> {
         let link = match &self.0 {
             End::Read(l) => l,
-            End::Nothing => return Ok(0),
             End::Write(_) => return Err(os_err(EBADF)),
         };
         if buf.is_empty() {
@@ -208,7 +201,6 @@ impl Drop for Pipe {
                 l.read_held.store(false, Relaxed);
                 l.give_back();
             }
-            End::Nothing => {}
         }
     }
 }
@@ -218,7 +210,6 @@ impl fmt::Debug for Pipe {
         let (end, pid) = match &self.0 {
             End::Read(l) => ("read", l.pid),
             End::Write(l) => ("write", l.pid),
-            End::Nothing => ("nothing", 0),
         };
         f.debug_struct("Pipe").field("end", &end).field("child", &pid).finish()
     }

@@ -6,8 +6,8 @@
 //! before the child starts:
 //! * environment variables the child should see, or a folder other than the home;
 //! * output thrown away, or output or input joined to a file.
-//! A child has no separate stderr: what it writes there arrives on stdout, and a piped stderr is
-//! empty.
+//! * its stdout or its stderr alone: they are one stream, and
+//!   `std::os::unaos::process::CommandExt::stderr_to_stdout` is how a caller asks for it as one.
 use unaos_abi::*;
 
 use super::env::{CommandEnv, CommandEnvs, CommandResolvedEnvs};
@@ -70,6 +70,7 @@ pub struct Command {
     stdin: Option<Stdio>,
     stdout: Option<Stdio>,
     stderr: Option<Stdio>,
+    one_output: bool,
 }
 
 #[derive(Debug)]
@@ -99,6 +100,7 @@ impl Command {
             stdin: None,
             stdout: None,
             stderr: None,
+            one_output: false,
         }
     }
 
@@ -124,6 +126,10 @@ impl Command {
 
     pub fn stderr(&mut self, stderr: Stdio) {
         self.stderr = Some(stderr);
+    }
+
+    pub fn stderr_to_stdout(&mut self) {
+        self.one_output = true;
     }
 
     pub fn get_program(&self) -> &OsStr {
@@ -189,7 +195,11 @@ impl Command {
         let null = Null;
         let stdin = self.stdin.as_ref().unwrap_or(if needs_stdin { &default } else { &null });
         let stdout = self.stdout.as_ref().unwrap_or(&default);
-        let stderr = self.stderr.as_ref().unwrap_or(&default);
+        // One stream: with `stderr_to_stdout`, stderr is wherever stdout is.
+        let stderr = match self.one_output {
+            true => stdout,
+            false => self.stderr.as_ref().unwrap_or(&default),
+        };
         match stdin {
             Inherit | Null | MakePipe => {}
             _ => return Err(refuse("UnaOS cannot join a child's input to a file or a stream yet")),
@@ -205,8 +215,11 @@ impl Command {
                 }
             }
         }
-        if matches!(stderr, MakePipe) && !matches!(stdout, MakePipe) {
-            return Err(refuse("a UnaOS child has one output stream: pipe its stdout to read it"));
+        if !self.one_output && (matches!(stdout, MakePipe) || matches!(stderr, MakePipe)) {
+            return Err(refuse(
+                "UnaOS cannot keep a child's stdout and stderr apart yet, so it cannot pipe one of \
+                 them (std::os::unaos::process::CommandExt::stderr_to_stdout pipes both as one)",
+            ));
         }
         let path = self.program_path()?;
         let words: Vec<SpawnArg> = self
@@ -246,9 +259,6 @@ impl Command {
             if matches!(stdout, MakePipe) {
                 pipes.stdout = Some(link.reader());
             }
-            if matches!(stderr, MakePipe) {
-                pipes.stderr = Some(Pipe::nothing());
-            }
             match stdin {
                 MakePipe => pipes.stdin = Some(link.writer()),
                 Null => {
@@ -272,14 +282,12 @@ pub fn output(cmd: &mut Command) -> io::Result<(ExitStatus, Vec<u8>, Vec<u8>)> {
     can_wait()?;
     let (mut process, mut pipes) = cmd.spawn(Stdio::MakePipe, false)?;
     drop(pipes.stdin.take());
-    let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+    let mut stdout = Vec::new();
     if let Some(out) = pipes.stdout.take() {
         out.read_to_end(&mut stdout)?;
     }
-    if let Some(err) = pipes.stderr.take() {
-        err.read_to_end(&mut stderr)?;
-    }
-    Ok((process.wait()?, stdout, stderr))
+    // Only a command with `stderr_to_stdout` gets here with a pipe, and it has no other stream.
+    Ok((process.wait()?, stdout, Vec::new()))
 }
 
 impl From<ChildPipe> for Stdio {
