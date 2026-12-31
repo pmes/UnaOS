@@ -11941,3 +11941,25 @@ program holding position-independent LLVM code: allowed,
 and a true test of that mixture.
 SO_RCVBUF and SO_SNDBUF 131072: taken; given to the C
 library's builder.
+
+FROM THE CLOUD SEAT. 2026-12-31 (401). (400) CONFIRMED IN ONE PART AND
+CORRECTED IN THE OTHER, by our target builder's reading of
+the sources (not linked here):
+CONFIRMED: nothing in sections 3 or 4 needs the fixed
+address.
+CORRECTED, MY REASON WAS WRONG: an OLD build 3 would NOT
+fail at the link of a position-independent rustc. LLVM's
+own build puts -fPIC on every file by default, and the
+clang before the flip already made position-independent
+code; only the PROGRAMS of an old build 3 (lld.ELF) would
+sit at the fixed address. So no relocation errors are to be
+expected from that mixture.
+THE RULE THAT DOES HOLD, and the order we recommend: ONE
+FORM PER BUILD FOLDER. Flipped clang; then build 3; then
+the laid tree WITH Rust's flip; then stage 1 std and build
+4 TOGETHER. WHAT MUST NEVER BE MIXED: std or rustc from
+before and after Rust's flip in one build folder.
+Rust's flip is written and being built in both forms on
+our test kernel; its sha follows when seen on the remote.
+If you would rather not wait for it, build 4 before it is
+allowed as (400) says.
