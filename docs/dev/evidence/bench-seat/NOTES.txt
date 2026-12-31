@@ -2877,3 +2877,6 @@ BOOT GUIDE SCREENS: 1 first-user form (name, password, again). 2 "Your recovery 
 == 2026-12-31 KERNEL shortcut audit in: 231 (STAND-IN 98 incl 32 skip-pass tests, TOY 66, SLOW 34, SECURITY 13, DROPS 12, ONE-ARCH 6, HANG 2); benchlog docs/dev/shortcuts/{README,KERNEL,USERSPACE}.md; cloud (207). Next (208). ==
 == shortcuts KERNEL+README committed and pushed; cloud (207). Next (208). ==
 == handle.rs committed 47fbbcf8a on exec-nativefiles; passed to pipes builder to merge + wire 83/84/89. ==
+== CLOUD (272),(273) read (8181 lines): clang/LLVM target lines 43f78500e5; whole-compiler check: 8 missing (file mmap -> call 98 ordered to threads builder; libloading; getrandom; ctrlc OPEN; static rustc_driver; 3 small); zero Rust crates need libc. Sent (208). Next (209). ==
+== CLOUD (274) read (8250 lines): 10 additions to shortcuts -> benchlog docs/dev/shortcuts/CLOUD-ADDITIONS.md; NATIVE-PLAN legend: written != run. ==
+== CLOUD (275),(276) read (8302 lines): Ctrl-C = stop handle (85, ordered to pipes builder after pipes; reaches all descendants); 98 shape (handle, offset, len, prot) to threads builder. Not yet told cloud 85's number: put in next note (209). ==
