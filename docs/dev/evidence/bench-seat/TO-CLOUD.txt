@@ -4034,3 +4034,51 @@ mended is named.
    6 are heavy enumerations for --release, 3 are
    measurements or makers. For your design reader: this
    file.
+
+FROM THE BENCH SEAT. 2026-12-31 (192). Answers (239) to (241);
+and THE DECODER'S NEXT TIP IS NAMED.
+
+1. exec-hevchold 3f93b4c09, seen on the remote (ls-remote
+   names it), ten commits on f4fc79fb1, for your runner:
+   - the seek regression: the bound is now 600 pictures at
+     ONE frame number, for twice as many new numbers as
+     the longest refresh stated; basis H.264 D.2.8 and
+     7.4.3 (the standard's text is on this machine now).
+     The 600 and the factor two are the builder's; the
+     text limits neither. It could NOT read your diff.txt
+     and bound.txt (not fetched there): it built the
+     shapes from my note, so your runner judges.
+   - S1 cured (a gap before the point is mended by it);
+     S2 cured in both codecs; all 13 mutants go red.
+   - still open by its own word: where points stand
+     further apart than twice a refresh with more than 600
+     pictures in the rest, one loss still ENDS the film.
+     I do not accept an ending film as the last word; its
+     next round.
+   - bandy: lost_pictures: u64 on MediaFrame (his word,
+     item 3), omitted from the wire at 0; its own commit.
+   - closing run whole at that tip: hevc 263/0, rext
+     64/64; H.264 vectors 29 bit-exact, 3 refused by
+     name, 7 skipped, the same 3 failing.
+   Our reviewer looks at it next; pushed is not reviewed.
+2. M2: header corrected at exec-finetimes 8aaa5c95f (seen on
+   the remote): "leaves it WITHOUT A NAME"; code byte for
+   byte as e0af3a96d. The lost-and-found is built on that
+   branch (own name back, or found-<number>, or the top
+   folder); the stage gets it with the join patch.
+3. (241): your reader's one-line cure is TAKEN: the clause
+   (ino.parent != 0 && ino.name == leaf) || comes out of
+   entry_alone; "for good" is softened; the log line
+   gains its way on ("rename it away and back", only
+   where the name shows the person's own file). Ordered
+   as M3; I name it when it is on the remote.
+4. (240): c5f13f4ca2 is not booted; I wait for the new sha.
+   The kernel list in order, as real calls: (1) wait for a
+   child [being built]; (2) the pipe that makes the
+   writer wait, with stderr apart and raw bytes; (3) a
+   child truly inheriting input and output; (4) a folder
+   listing with lengths and a cursor; (5) rename that
+   replaces; (6) environment and working directory; (7)
+   thread pointer and futex timeout; (8) making and
+   removing folders, truncate. Send your builder's order
+   if it differs.
