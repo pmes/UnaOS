@@ -144,3 +144,15 @@ Stria, your hunks (three files we never changed)
    red is deps, as before.
 15. Not done: vectors, the mutated streams, a kernel build, a
    boot.
+
+ADDED 2026-12-31, from your review REVIEW-ce555e22a8.md:
+- L1: item 12 named one shape that still joins (two IDR halves
+  of one type). A second does too: a DEPENDENT slice segment
+  of another picture, whose header is inherited from the open
+  picture (your words at decoder.rs:71-75).
+- H1 is in our BASE, not made by the join: Heif::data has no
+  byte cap (demux_core heif.rs:230 in our tree); yours has it.
+  demux_core's src is yours; it comes with the large join.
+- M3: for-peter.md's sentence on a bad moment in a film is
+  corrected; only a packet too heavy is left out, a torn
+  picture ends the film.

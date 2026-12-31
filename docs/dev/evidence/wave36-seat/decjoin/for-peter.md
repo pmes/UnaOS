@@ -6,8 +6,8 @@ is now the one we use too. The films and photos we can test here work as before.
 What you would notice:
 
 - A very large phone photo, up to 200 million dots, now opens. It is shown at half its size. Before, it was refused.
-- One bad moment in an H.265 film no longer has to end it. Stria keeps the last picture up and goes on.
-- A small photo file made to do harm could crash whoever opened it. Now it opens like any other.
+- A packet of an H.265 film that is too heavy to decode no longer ends the film. Stria keeps the last picture up and goes on. A DAMAGED picture (a lost slice, a hole) is different: it is dropped and never shown, and the film stops there. Before the join such a film showed the hole and went on. The bench's tree does the same; whether a damaged picture should hold the last one, as a heavy packet does, is a decision still to be made. (Corrected 2026-12-31 after the bench's reader pointed out that the first wording promised more than the code does.)
+- One small photo file made to do harm (SR2113, 437 bytes) could crash whoever opened it. Now it opens like any other. ANOTHER such file still can: our HEIF reader puts no limit on how many bytes a photo may ask for, so a small HEIC or AVIF can ask for tens of GB and end the program. The bench's reader has that limit and ours does not; it comes with the large join. (Added 2026-12-31 from the bench's review.)
 - When a photo needs more memory than there is, Facet says so in a plain sentence.
 - Mirrored photos, colour profiles and HDR photos still look right. The bench's copy did not have those, so ours was kept.
 
