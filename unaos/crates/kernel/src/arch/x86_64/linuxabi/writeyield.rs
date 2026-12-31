@@ -75,8 +75,7 @@ fn run(file: &str, whole: bool) -> (bool, u64, u64, u64) {
         crate::arch::sched::sleep_ms(1);
     }
     sys::WRITE_WHOLE.store(false, Release);
-    let worst = sys::PIECE_MAX_US.each_ref().map(|c| c.swap(0, AcqRel));
-    serial_println!("[writeyield] whole={} {} ms={} longest_piece_us 16k={} 32k={} 64k={} 128k={} 256k={}", whole, cap.trim_end(), ms, worst[0], worst[1], worst[2], worst[3], worst[4]);
+    serial_println!("[writeyield] whole={} {} ms={} longest_piece_us={}", whole, cap.trim_end(), ms, sys::PIECE_MAX_US.swap(0, AcqRel));
     serial_println!("[writeyield] whole={} longest absence:{}", whole, core::mem::take(&mut *super::fd::lk(&AWAY_IN)));
     let ok = matches!(r, Ok(rep) if rep.pass && rep.exit == "0") && cap.starts_with("memhog ok write");
     (ok, ms, AWAY_US.swap(0, AcqRel).div_ceil(1000), sys::WRITE_MAX_US.load(Relaxed).div_ceil(1000))

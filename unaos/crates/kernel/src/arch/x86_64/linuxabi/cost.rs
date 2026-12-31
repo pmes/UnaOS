@@ -26,6 +26,8 @@ static US: [AtomicU64; PHASES] = [const { AtomicU64::new(0) }; PHASES];
 static N: [AtomicU64; PHASES] = [const { AtomicU64::new(0) }; PHASES];
 static SYS_US: [AtomicU64; CALLS] = [const { AtomicU64::new(0) }; CALLS];
 static SYS_N: [AtomicU64; CALLS] = [const { AtomicU64::new(0) }; CALLS];
+/// Disk commands given during the calls of a kind; another thread's in the same time count too.
+static SYS_DISK: [AtomicU64; CALLS] = [const { AtomicU64::new(0) }; CALLS];
 static T0: AtomicU64 = AtomicU64::new(0);
 static DISK0: AtomicU64 = AtomicU64::new(0);
 
@@ -55,12 +57,24 @@ impl Drop for Span {
     }
 }
 
-/// The clock at a system call's start (0 = not kept).
-pub fn call_t0() -> u64 {
-    if ON.load(Relaxed) { now() } else { 0 }
+/// The clock and the disk commands so far, at a system call's start (0 = not kept).
+pub fn call_t0() -> (u64, u64) {
+    if ON.load(Relaxed) { (now(), commands()) } else { (0, 0) }
 }
 
-pub fn call(nr: u64, t0: u64, waited: bool) {
+/// An `open` that may make its file is counted apart: it changes the volume, and one that may not is only a look.
+const OPEN_MAKES: u64 = 510;
+const OPENAT_MAKES: u64 = 511;
+
+pub fn kind(nr: u64, a1: u64, a2: u64) -> u64 {
+    match nr {
+        2 if a1 & 0o100 != 0 => OPEN_MAKES,
+        257 if a2 & 0o100 != 0 => OPENAT_MAKES,
+        nr => nr,
+    }
+}
+
+pub fn call(nr: u64, (t0, disk0): (u64, u64), waited: bool) {
     if t0 == 0 {
         return;
     }
@@ -71,11 +85,12 @@ pub fn call(nr: u64, t0: u64, waited: bool) {
     } else if let (Some(u), Some(n)) = (SYS_US.get(nr as usize), SYS_N.get(nr as usize)) {
         u.fetch_add(us, Relaxed);
         n.fetch_add(1, Relaxed);
+        SYS_DISK[nr as usize].fetch_add(commands().saturating_sub(disk0), Relaxed);
     }
 }
 
 pub fn start() {
-    for a in US.iter().chain(&N).chain(&SYS_US).chain(&SYS_N) {
+    for a in US.iter().chain(&N).chain(&SYS_US).chain(&SYS_N).chain(&SYS_DISK) {
         a.store(0, Relaxed);
     }
     DISK0.store(commands(), Relaxed);
@@ -83,7 +98,7 @@ pub fn start() {
     ON.store(true, Relaxed);
 }
 
-/// Stop, print the table and answer the disk commands: `[linuxabi] cost what=… total_ms=…`, then the ten dearest system calls.
+/// Stop, print the table and answer the disk commands: `[linuxabi] cost what=… total_ms=…`, then the sixteen dearest system calls.
 pub fn stop(what: &str) -> u64 {
     ON.store(false, Relaxed);
     let disk = commands().saturating_sub(DISK0.load(Relaxed));
@@ -99,8 +114,14 @@ pub fn stop(what: &str) -> u64 {
     );
     let mut top: alloc::vec::Vec<(u64, usize)> = SYS_US.iter().enumerate().map(|(i, a)| (a.load(Relaxed), i)).filter(|e| e.0 >= 1000).collect();
     top.sort_unstable_by(|a, b| b.cmp(a));
-    for (us, nr) in top.into_iter().take(10) {
-        serial_println!("[linuxabi] cost   {}({}) n={} ms={}", super::sys_name(nr as u64), nr, SYS_N[nr].load(Relaxed), us / 1000);
+    for (us, nr) in top.into_iter().take(16) {
+        let name = match nr as u64 {
+            OPEN_MAKES => "open+O_CREAT",
+            OPENAT_MAKES => "openat+O_CREAT",
+            nr => super::sys_name(nr),
+        };
+        let calls = SYS_N[nr].load(Relaxed);
+        serial_println!("[linuxabi] cost   {}({}) n={} ms={} us_each={} disk_commands={}", name, nr, calls, us / 1000, us / calls.max(1), SYS_DISK[nr].load(Relaxed));
     }
     serial_println!("[linuxabi] cost   ranges_at_most={}", super::vm::VMAS_PEAK.swap(0, Relaxed));
     super::pages::say(what);

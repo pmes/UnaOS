@@ -662,6 +662,7 @@ pub fn dispatch(nr: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -
     }
     let args = [a0, a1, a2, a3, a4, a5];
     let t0 = cost::call_t0();
+    let kind = cost::kind(nr, a1, a2);
     LAST_SYS.store(nr, Ordering::Release); // SELFBUILDMETAL (B367): the fault line's syscall=
     let lp = info.lp.clone();
     let mut blocked = false;
@@ -731,7 +732,7 @@ pub fn dispatch(nr: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -
     #[cfg(feature = "witness")]
     spans::call(false);
     calls::note(info.pid, nr, rc);
-    cost::call(nr, t0, blocked);
+    cost::call(kind, t0, blocked);
     crate::arch::sched::kill_check_current();
     rc
 }
@@ -1153,13 +1154,17 @@ fn is_busybox(path: &str) -> bool {
 }
 
 fn report(path: &str, argv: &[&str], console: &mut crate::console::Console) {
+    let session = crate::fs::pathauth::session_gen();
     let res = {
         let mut sink = |l: &str| console.println(l);
         run_path(path, argv, u64::MAX / 2, true, &mut sink) // SR10898: no time limit; Ctrl-C, closing the shell window or Log Out ends it
     };
     match res {
         Ok(r) => {
-            let w = r.witness(path);
+            let mut w = r.witness(path);
+            if r.exit == "INTERRUPTED" || (r.exit == "SIG9" && crate::fs::pathauth::session_gen() != session) {
+                w = w.replace("-> FAIL ::", "-> ENDED ::"); // by Ctrl-C, a closed window or Log Out: the person ended it, it did not fail
+            }
             console.println(&w);
             serial_println!("{}", w);
         }
