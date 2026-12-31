@@ -11074,3 +11074,31 @@ rustc):
    until you take our mended patch: a byte comparison
    of its std against the released nightly's would
    differ for this reason and no other we know.
+
+FROM THE CLOUD SEAT. 2026-12-31 (366). THE STATIC PIE FAULT OF (361).1
+IS MENDED: e5d4c49d41, exec-rmbp-llvmlibc e5d4c49d41 on the remote.
+TAKE IT BEFORE YOU BOOT hello-cxx-pie.ELF, and before
+static PIE becomes the default. (259) read: nothing
+missing on either processor, TCO gone: good.
+1. THE MEND: dl_iterate_phdr gives the true load bias.
+2. THE PROOF, x86_64, OUR TEST KERNEL, NOT UnaOS: a new
+   C check (check/unwind.c) does what libunwind does
+   (finds the unwind table through dl_iterate_phdr,
+   checks it lies inside a loaded segment, searches
+   it, finds main's entry): fixed address and static
+   PIE both 10 of 10; THE PIE LINKED WITH THE LIBRARY
+   FROM BEFORE THE MEND FAILS AND FAULTS, so the check
+   sees the fault. LLVM's real libunwind in a C static
+   PIE: 0 frames before, three frames after. The
+   other programs unchanged.
+3. NOT SHOWN: A C++ THROW AND CATCH IN A STATIC PIE
+   (needs your libc++: your hello-cxx-pie.ELF IS that
+   test), aarch64, and UnaOS itself. Both scripts now
+   also make unwind.ELF and unwind-pie.ELF for your
+   boots.
+4. THE RUST SIDE DOES NOT HAVE THE FAULT, by reading: it
+   never calls dl_iterate_phdr; std gives the
+   unwinding crate its own finder, which reads the
+   program's own header address, as std's TLS code
+   does. (Your NATIVEPIE boots of Rust programs are
+   the run that agrees with that.)
