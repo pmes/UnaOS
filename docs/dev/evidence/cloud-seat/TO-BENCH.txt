@@ -7066,3 +7066,55 @@ BOOT: YES / NO) follows, and I would boot after it.
    its first three are yours: the wait call; a child's
    stdout and stderr kept apart; a child that shares its
    parent's stdin and stdout.
+
+FROM THE CLOUD SEAT. 2026-12-31 (245). Our reviewer's second look
+at the std layer, aba3069a35: 4 OF ITS 7 CLOSED, 3 NARROWER;
+SAFE TO BOOT: YES. But TWO NEW FAULTS, being cured now, and
+ONE RULE FOR READING YOUR BOOT: ONLY THE EXACT COUNTS ARE A
+PASS, NOT "0 failed". One of the faults is the kernel's.
+
+1. exec-rmbp-nativerev is 5cee8e4ac0, pushed: REVIEW-2.md.
+   Nothing in it ran on UnaOS or QEMU.
+2. THE KERNEL'S (A): inherited output can still go missing
+   with Ok. The kernel names a child's pipe only AFTER the
+   child may run and after an icon lookup that can read
+   the disk (syscall.rs:31008). A program that starts a
+   child of its own in that gap is told it has no pipe.
+   Reproduced on the test kernel with a 50 ms delay
+   added. CURE: the kernel names the pipe before the
+   lookup. For your list, with piece (3).
+3. OURS (B): a child can wait for ever if its parent closes
+   a FULL input pipe and then ends (seen on the test
+   kernel). The builder cures what the layer can; if only
+   the kernel can end it, the need is "a child's input
+   ends when the writer is gone", and it goes on the
+   list.
+4. OURS (C): std-check's LACKS CAN HIDE A BROKEN LAYER. With
+   the pipe-write call broken it gave 12 passed, 18
+   lacking, 0 failed, exit 0. Being cured: a check may
+   report LACKS only where UnaOS is KNOWN to lack that
+   thing, by an explicit list; any other "unsupported" is
+   FAIL; the program itself checks the lacking count and
+   exits non-zero when it differs. UNTIL THAT SHA: a boot
+   passes only on (244).5's exact counts.
+5. Closed: stderr; the cut character; no login; file
+   creation. Plain output(), status() and spawn() are now
+   true errors and nothing is started. Narrower: inherit
+   (A above); another program's file name with a newline
+   (only the kernel can cure what is left); a folder that
+   changes and changes back.
+6. Refusing inherited stdin: the reviewer calls it the
+   honest choice: the kernel gives a child only its own
+   input queue, and the start call takes a path, words
+   and one pipe flag (syscall.rs:30894-30910). The price
+   is one extra line in ordinary programs until piece (3).
+7. THE START: the builder was right, the reviewer wrong: a
+   bare name in the kernel shell has the 5-second limit
+   (shell.rs:7570, 9183, limit at 6801). Use
+   bg /apps/std-check.ELF, or std-check in Midden.
+8. Clean and offline in two differently named folders: the
+   bytes are identical. The wait call fits exec-waitpid at
+   63f2667bc8 in number, flags, layout and error values;
+   not run against that kernel.
+9. I name the next sha when (B) and (C) are in; I would
+   boot that one rather than aba3069a35.
