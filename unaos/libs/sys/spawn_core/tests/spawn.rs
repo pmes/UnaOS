@@ -48,7 +48,7 @@ impl Prog {
     }
     fn ask(&mut self, path: [u64; 2], args: [u64; 2], env: [u64; 2], cwd: [u64; 2]) -> Result<spawn_core::Request, Refused> {
         let w = [path, args, env, cwd].concat();
-        let va = self.nums(&[&w[..], &[7, H_NULL, 9]].concat());
+        let va = self.nums(&[&w[..], &[7, HANDLE_NULL, 9]].concat());
         self.read(va, SPAWN_REQ_LEN as u64)
     }
 }
@@ -66,9 +66,9 @@ fn the_whole_request_arrives() {
     let (args, env) = (p.list(&[b"rustc", b"", "zwei €".as_bytes()]), p.list(&[b"A=1", b"B=", b"C=x=y"]));
     let r = p.ask(path, args, env, cwd).unwrap();
     assert_eq!((r.path.as_str(), r.cwd.as_deref()), ("/apps/rustc.ELF", Some("/home/una")));
-    assert_eq!(r.args, ["rustc", "", "zwei €"]);
+    assert_eq!(r.args, "rustc\0\0zwei €\0".as_bytes());
     assert_eq!(r.env, b"A=1\0B=\0C=x=y\0");
-    assert_eq!(r.stdio, [7, H_NULL, 9]);
+    assert_eq!(r.stdio, [7, HANDLE_NULL, 9]);
 }
 
 #[test]
@@ -76,7 +76,7 @@ fn what_is_left_out_has_its_meaning() {
     let mut p = Prog::new();
     let path = p.arg(b"/a");
     let r = p.ask(path, NONE, NONE, NONE).unwrap();
-    assert_eq!((r.args, r.env, r.cwd), (vec!["/a".to_string()], vec![], None));
+    assert_eq!((r.args, r.env, r.cwd), (b"/a\0".to_vec(), vec![], None));
 }
 
 #[test]
@@ -85,7 +85,7 @@ fn more_than_one_batch_of_words_keeps_its_order() {
     let words: Vec<String> = (0..1000).map(|i| format!("word {i}")).collect();
     let l: Vec<&[u8]> = words.iter().map(|s| s.as_bytes()).collect();
     let (path, args) = (p.arg(b"/a"), p.list(&l));
-    assert_eq!(p.ask(path, args, NONE, NONE).unwrap().args, words);
+    assert_eq!(p.ask(path, args, NONE, NONE).unwrap().args, (words.join("\0") + "\0").as_bytes());
 }
 
 #[test]
@@ -144,13 +144,13 @@ fn a_count_or_a_length_beyond_the_bound_reads_nothing_for_it() {
     let mut p = Prog::new();
     let path = p.arg(b"/a");
     let small = SPAWN_REQ_LEN + 2;
-    for n in [SPAWN_WORDS_MAX as u64 / 17 + 1, u64::MAX / 16 + 1, u64::MAX] {
+    for n in [SPAWN_WORDS_MAX as u64 + 1, u64::MAX / 16 + 1, u64::MAX] {
         p.reads = 0;
         assert_eq!(p.ask(path, [BASE, n], NONE, NONE), no(E2BIG, "args"));
         assert_eq!(p.reads, small);
         assert_eq!(p.ask(path, NONE, [BASE, n], NONE), no(E2BIG, "env"));
     }
-    for len in [SPAWN_WORDS_MAX as u64 - 16, u64::MAX] {
+    for len in [SPAWN_WORDS_MAX as u64, u64::MAX] {
         let l = [p.nums(&[BASE, len]), 1];
         p.reads = 0;
         assert_eq!(p.ask(path, l, NONE, NONE), no(E2BIG, "args"));
@@ -163,7 +163,7 @@ fn the_bound_is_one_for_words_and_variables_and_is_reached() {
     let mut p = Prog::new();
     let path = p.arg(b"/a");
     let big = p.put(&vec![b'='; SPAWN_WORDS_MAX]);
-    let half = SPAWN_WORDS_MAX as u64 / 2 - 17;
+    let half = SPAWN_WORDS_MAX as u64 / 2 - 1;
     let args = [p.nums(&[big, half]), 1];
     let mut var = vec![b'v'];
     var.extend(vec![b'='; half as usize]);

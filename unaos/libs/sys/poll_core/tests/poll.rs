@@ -158,15 +158,17 @@ fn a_caller_that_is_ended_comes_back() {
 
 #[test]
 fn a_watcher_is_on_the_list_once() {
-    let mut l = Watchers::new();
-    assert!(l.add(3) && l.add(4) && l.add(3));
-    assert_eq!(l.take(), [3, 4]);
-    assert_eq!(l.take(), []);
+    let mut l = Watchers::<3>::new();
+    for who in [128, 3, 64, 3] {
+        l.add(who);
+    }
+    assert_eq!(l.take().iter().collect::<Vec<_>>(), [3, 64, 128]);
+    assert!(l.is_empty() && l.take().iter().next().is_none());
 }
 
 /// Counters that others raise; a poller takes one when it is above 0.
 struct Real {
-    things: Vec<Mutex<(u32, Watchers<usize>)>>,
+    things: Vec<Mutex<(u32, Watchers<1>)>>,
     sleepers: Vec<(AtomicU64, Mutex<()>, Condvar)>,
     start: Instant,
 }
@@ -181,7 +183,7 @@ impl Real {
             t.0 += 1;
             t.1.take()
         };
-        for w in who {
+        for w in who.iter() {
             let s = &self.sleepers[w];
             let _g = s.1.lock().unwrap();
             s.0.fetch_add(1, SeqCst);
@@ -196,7 +198,8 @@ impl Things for Me<'_> {
         Ok(self.2.iter().filter(|h| self.0.things[**h].lock().unwrap().0 > 0).count())
     }
     fn watch(&self) -> Result<(), ()> {
-        self.2.iter().all(|h| self.0.things[*h].lock().unwrap().1.add(self.1)).then_some(()).ok_or(())
+        self.2.iter().for_each(|h| self.0.things[*h].lock().unwrap().1.add(self.1));
+        Ok(())
     }
 }
 

@@ -3864,28 +3864,30 @@ const _: () = assert!(SYS_WAIT_PID == SYS_WIN_SET_TITLE + 1 && core::mem::size_o
 // are the program's own table's (0 its input, 1 its output, 2 its error output).
 // =================================================================================================
 
-/// `SYS_SPAWN_REQ(*const SpawnReq, size) -> pid / -errno`: start a program. `size` is [`SPAWN_REQ_LEN`].
+/// `SYS_SPAWN_REQ(req, len) -> pid / -errno`: start a program as the [`SpawnReq`] at `req` says; `len` is [`SPAWN_REQ_LEN`].
 ///
 /// The child has the three handles of `stdio` as its 0, 1 and 2, and no other. They are duplicates: the caller still has,
-/// and must close, its own. The child belongs to the caller: [`SYS_WAIT_PID`] and [`SYS_KILL`] work on it whatever its
+/// and must close, its own. The caller's console among them stays the caller's: what the child writes goes where the
+/// caller's own output goes, and what is typed to the caller the child can read. Words that do not fit the args page are
+/// only in SYS_START_INFO's `START_ARGS`, and the page then has none. The child belongs to the caller: [`SYS_WAIT_PID`] and [`SYS_KILL`] work on it whatever its
 /// handles are. All that concerns the child is in place before it runs.
 ///
-/// -EINVAL (another size, a path or a word that is no text, a variable without a name), -EFAULT, -EBADF (a handle), -E2BIG
+/// -EINVAL (another `len`, a path or a word that is no text, a variable without a name), -EFAULT, -EBADF (a handle), -E2BIG
 /// (over [`SPAWN_WORDS_MAX`]), -ENOENT, -EACCES, -EISDIR, -ENOEXEC (the file), -ENOTDIR, -ENOENT (`cwd` is no folder),
 /// -ENOMEM, -EAGAIN (no room for one more program now).
 pub const SYS_SPAWN_REQ: u64 = 83;
-/// `SYS_PIPE(*mut [u64; 2]) -> 0 / -errno`: make a pipe. Writes its read handle, then its write handle.
+/// `SYS_PIPE(out) -> 0 / -errno`: make a pipe. Its read handle, then its write handle, go to the two `u64` at `out`.
 ///
 /// Reading waits for at least one byte; 0 is the end, which comes when the pipe is empty and every duplicate of the write
 /// handle is closed. Writing waits for room and never drops a byte; -EPIPE once every duplicate of the read handle is
 /// closed. Any bytes, not only text. -EFAULT, -EMFILE and -ENOMEM make nothing.
 pub const SYS_PIPE: u64 = 84;
-/// `SYS_POLL(*mut PollItem, count, nanoseconds or NO_TIMEOUT) -> how many are ready`, 0 = the time is up. -EBADF: one of
-/// them is no handle. -EINVAL: more than [`POLL_MAX`].
+/// `SYS_POLL(items, count, ns) -> how many are ready`: wait until one of the `count` [`PollItem`]s at `items` is, at most
+/// `ns` nanoseconds ([`NO_TIMEOUT`]: for ever); 0 = the time is up. -EBADF: one of them is no handle. -EINVAL: more than [`POLL_MAX`].
 pub const SYS_POLL: u64 = 89;
 pub const NO_TIMEOUT: u64 = u64::MAX;
 /// In [`SpawnReq::stdio`]: reads end at once, writes are taken and thrown away.
-pub const H_NULL: u64 = u64::MAX;
+pub const HANDLE_NULL: u64 = u64::MAX;
 
 /// What [`SYS_SPAWN_REQ`] reads.
 #[repr(C)]
@@ -3905,7 +3907,7 @@ pub struct SpawnReq {
 }
 pub const SPAWN_REQ_LEN: usize = 88;
 pub const SPAWN_PATH_MAX: usize = 4096;
-/// Bytes of all words and variables together; each counts its own, one more, and its [`SpawnArg`].
+/// Bytes of all words and variables together, each with the zero byte that ends it.
 pub const SPAWN_WORDS_MAX: usize = 2 << 20;
 
 /// One handle [`SYS_POLL`] waits for.
@@ -4150,3 +4152,45 @@ pub const ENOTEMPTY: i64 = -39;
 const _: () = assert!(core::mem::size_of::<FileStat>() == FILE_STAT_LEN && core::mem::offset_of!(FileStat, volume) == USER_STAT_LEN);
 const _: () = assert!(core::mem::size_of::<ListEntry>() == LIST_ENTRY_LEN);
 const _: () = assert!(SYS_FILE_OPEN == 100 && SYS_START_INFO == 117);
+
+// =================================================================================================
+// CALLS — the calls from 82 on, for the machine check of this file against Rust's std and the C library.
+// =================================================================================================
+
+/// The number, the name, and the arguments in the order the kernel reads them.
+pub const CALLS: &[(u64, &str, &[&str])] = &[
+    (SYS_WAIT_PID, "SYS_WAIT_PID", &["pid", "out_ptr", "flags"]),
+    (SYS_SPAWN_REQ, "SYS_SPAWN_REQ", &["req", "len"]),
+    (SYS_PIPE, "SYS_PIPE", &["out"]),
+    (SYS_POLL, "SYS_POLL", &["items", "count", "ns"]),
+    (SYS_THREAD_PTR, "SYS_THREAD_PTR", &["op", "value"]),
+    (SYS_THREAD_START, "SYS_THREAD_START", &["desc", "len"]),
+    (SYS_FUTEX_WAIT_FOR, "SYS_FUTEX_WAIT_FOR", &["addr", "expected", "ns"]),
+    (SYS_THREAD_DETACH, "SYS_THREAD_DETACH", &["handle"]),
+    (SYS_QUERY_NUM, "SYS_QUERY_NUM", &["what"]),
+    (SYS_FILE_OPEN, "SYS_FILE_OPEN", &["path", "path_len", "flags"]),
+    (SYS_FILE_READ, "SYS_FILE_READ", &["handle", "buf", "len", "offset"]),
+    (SYS_FILE_WRITE, "SYS_FILE_WRITE", &["handle", "buf", "len", "offset"]),
+    (SYS_FILE_SEEK, "SYS_FILE_SEEK", &["handle", "offset", "whence"]),
+    (SYS_FILE_STAT, "SYS_FILE_STAT", &["handle", "out", "len"]),
+    (SYS_PATH_STAT, "SYS_PATH_STAT", &["path", "path_len", "out", "len"]),
+    (SYS_FILE_SET_LEN, "SYS_FILE_SET_LEN", &["handle", "len"]),
+    (SYS_FILE_SYNC, "SYS_FILE_SYNC", &["handle"]),
+    (SYS_FILE_CLOSE, "SYS_FILE_CLOSE", &["handle"]),
+    (SYS_FILE_DUP, "SYS_FILE_DUP", &["handle", "onto"]),
+    (SYS_FILE_LIST, "SYS_FILE_LIST", &["handle", "buf", "len"]),
+    (SYS_FOLDER_MAKE, "SYS_FOLDER_MAKE", &["path", "path_len"]),
+    (SYS_FOLDER_REMOVE, "SYS_FOLDER_REMOVE", &["path", "path_len"]),
+    (SYS_PATH_RENAME, "SYS_PATH_RENAME", &["from", "from_len", "to", "to_len"]),
+    (SYS_PATH_REMOVE, "SYS_PATH_REMOVE", &["path", "path_len"]),
+    (SYS_FOLDER_GET, "SYS_FOLDER_GET", &["buf", "len"]),
+    (SYS_FOLDER_SET, "SYS_FOLDER_SET", &["path", "path_len"]),
+    (SYS_START_INFO, "SYS_START_INFO", &["which", "buf", "len"]),
+];
+const _: () = {
+    let mut i = 1;
+    while i < CALLS.len() {
+        assert!(CALLS[i - 1].0 < CALLS[i].0, "CALLS is in the order of the numbers, each once");
+        i += 1;
+    }
+};

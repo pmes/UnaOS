@@ -17,10 +17,6 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
-extern crate alloc;
-
-use alloc::vec::Vec;
-
 /// All the things of one wait. The list of them stays in the program's memory.
 pub trait Things {
     type Error;
@@ -78,31 +74,37 @@ pub fn wait<T: Things>(things: &T, sleeper: &impl Sleeper, timeout: Option<u64>)
     }
 }
 
-/// Who watches one thing, each once. Kept under the thing's own lock.
-#[derive(Debug, Default)]
-pub struct Watchers<W>(Vec<W>);
+/// Who watches one thing: numbers below `64 * WORDS`, each once. Kept under the thing's own lock; it never allocates, so
+/// the thing can change where nothing may.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Watchers<const WORDS: usize>([u64; WORDS]);
 
-impl<W: Copy + PartialEq> Watchers<W> {
+impl<const WORDS: usize> Watchers<WORDS> {
     pub const fn new() -> Self {
-        Watchers(Vec::new())
+        Watchers([0; WORDS])
     }
 
-    /// `false`: no memory for one more, and `w` is not on the list.
-    #[must_use]
-    pub fn add(&mut self, w: W) -> bool {
-        if self.0.contains(&w) {
-            return true;
-        }
-        let room = self.0.try_reserve(1).is_ok();
-        if room {
-            self.0.push(w);
-        }
-        room
+    pub fn add(&mut self, who: usize) {
+        self.0[who / 64] |= 1 << (who % 64);
     }
 
-    /// The thing has changed: all of them, to be counted and woken after its lock is let go. The list is then empty.
+    pub fn is_empty(&self) -> bool {
+        self.0.iter().all(|w| *w == 0)
+    }
+
+    /// The thing has changed: all of them, to be counted and woken after its lock is let go. None is left.
     #[must_use]
-    pub fn take(&mut self) -> Vec<W> {
-        core::mem::take(&mut self.0)
+    pub fn take(&mut self) -> Self {
+        core::mem::replace(self, Self::new())
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = usize> + '_ {
+        (0..WORDS * 64).filter(|who| self.0[who / 64] >> (who % 64) & 1 != 0)
+    }
+}
+
+impl<const WORDS: usize> Default for Watchers<WORDS> {
+    fn default() -> Self {
+        Self::new()
     }
 }

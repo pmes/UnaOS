@@ -46,8 +46,8 @@ fn refused<T>(errno: i64, part: &'static str) -> Result<T, Refused> {
 pub struct Request {
     /// 1 to [`SPAWN_PATH_MAX`] bytes, no NUL.
     pub path: String,
-    /// At least one: the path itself if the caller gave none.
-    pub args: Vec<String>,
+    /// Each word ended by a zero byte, at least one: the path itself if the caller gave none.
+    pub args: Vec<u8>,
     /// `NAME=value` with a name, each ended by a zero byte.
     pub env: Vec<u8>,
     /// As `path`; `None`: the caller named none.
@@ -71,29 +71,26 @@ pub fn read(mem: &mut impl Memory, va: u64, size: u64) -> Result<Request, Refuse
     let cwd = path_at(mem, SpawnArg { ptr: cwd_ptr, len: cwd_len }, "cwd")?;
     let mut left = SPAWN_WORDS_MAX;
     let mut argv = Vec::new();
-    list(mem, args, args_len, &mut left, "args", |s| {
-        argv.try_reserve(1).or(refused(ENOMEM, "args"))?;
-        argv.push(s);
-        Ok(())
-    })?;
+    list(mem, args, args_len, &mut left, "args", |s| add(&mut argv, &s, "args"))?;
     if argv.is_empty() {
-        let mut name = String::new();
-        name.try_reserve_exact(path.len()).or(refused(ENOMEM, "args"))?;
-        name.push_str(&path);
-        argv.try_reserve(1).or(refused(ENOMEM, "args"))?;
-        argv.push(name);
+        add(&mut argv, &path, "args")?;
     }
     let mut vars = Vec::new();
     list(mem, env, env_len, &mut left, "env", |s| {
         if s.find('=').is_none_or(|at| at == 0) {
             return refused(EINVAL, "env");
         }
-        vars.try_reserve(s.len() + 1).or(refused(ENOMEM, "env"))?;
-        vars.extend_from_slice(s.as_bytes());
-        vars.push(0);
-        Ok(())
+        add(&mut vars, &s, "env")
     })?;
     Ok(Request { path, args: argv, env: vars, cwd: (!cwd.is_empty()).then_some(cwd), stdio: [s0, s1, s2] })
+}
+
+/// `s` and its zero byte.
+fn add(to: &mut Vec<u8>, s: &str, part: &'static str) -> Result<(), Refused> {
+    to.try_reserve(s.len() + 1).or(refused(ENOMEM, part))?;
+    to.extend_from_slice(s.as_bytes());
+    to.push(0);
+    Ok(())
 }
 
 /// `raw` as little-endian words.
@@ -129,16 +126,15 @@ fn text(mem: &mut impl Memory, ptr: u64, len: usize, part: &'static str) -> Resu
 
 const ARG_LEN: usize = core::mem::size_of::<SpawnArg>();
 
-/// The `count` strings whose [`SpawnArg`]s lie at `va`, each to `take`. Each costs its bytes, a zero byte and its
-/// [`SpawnArg`] of `left`.
+/// The `count` strings whose [`SpawnArg`]s lie at `va`, each to `take`. Each costs its bytes and a zero byte of `left`.
 fn list(
     mem: &mut impl Memory, va: u64, count: u64, left: &mut usize, part: &'static str,
     mut take: impl FnMut(String) -> Result<(), Refused>,
 ) -> Result<(), Refused> {
-    let Some(mut count) = usize::try_from(count).ok().filter(|n| *n <= *left / (ARG_LEN + 1)) else {
+    let Some(mut count) = usize::try_from(count).ok().filter(|n| n <= left) else {
         return refused(E2BIG, part);
     };
-    *left -= count * (ARG_LEN + 1);
+    *left -= count;
     let mut va = va;
     let mut raw = [0; 32 * ARG_LEN];
     while count > 0 {
