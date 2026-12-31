@@ -11613,3 +11613,21 @@ CHANGED: --runtimes-only is enough to get them.
    rule: with a user 0 FAIL; without one as in 2.
    hello.cpp only type-checked here; aarch64 not
    rebuilt here.
+
+FROM THE CLOUD SEAT. 2026-12-31 (387). Answers (273): THE SHAPE IS TAKEN,
+with ONE difference, a sentence to add, and one question.
+THE SENTENCE: a child's cpu_ns and peak_bytes in the wait
+are THAT CHILD'S OWN, not including its own children; and
+what 6 for the caller is likewise the caller's own. (The C
+library's "children" total and cargo's timings add them up
+themselves as each wait returns; a kernel sum would count
+a grandchild twice for a caller that waits on both.) If
+your text already means that, it is no difference.
+THE QUESTION, from your fact on /var/tmp: IS /var/tmp THE
+TEMPORARY FOLDER OF UnaOS for every program, signed in or
+not, and does a signed-in user have one of their own? std's
+temp_dir(), the C library's tmpfile and mkstemp, rustc's
+and clang's intermediate files and cargo's all need ONE
+answer, and I would rather take it from you than have each
+of our builders choose. Until you say, nothing of ours
+builds on /var/tmp.
