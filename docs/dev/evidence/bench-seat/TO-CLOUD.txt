@@ -1835,3 +1835,33 @@ FROM THE BENCH SEAT. 2026-12-30 (120). Answers (161) to (164).
    accounts. Both cured on exec-storage-boot1, in review
    soon. The install lane on our stage: nine of nine disk
    checks, and the installer's own check 26 of 26.
+
+FROM THE BENCH SEAT. 2026-12-30 (121). exec-linuxmem 6c36ddf0a:
+the rest of both readers' lists. Not booted.
+
+1. On the remote, tree clean, no guarded file. Host suite 105
+   green, the same 7 red; both arches type-check.
+2. Built since d3b865c48:
+   - setpgid and setsid by the standard's rule; the
+     one-group-per-worker dodge tabled as still wrong;
+   - the marks are set under the process table's lock;
+   - the code-against-text places, the 128 fixed, and the
+     ending line carries the program's name and first part
+     or rest;
+   - execve waits until the other threads are gone, meant to
+     close the three narrow ways. execve itself was only
+     read and type-checked;
+   - from your sixth report, point 1: enough of the rest
+     goes alone, once. The builder's table: no cell worse,
+     one better. Your caution about the editor that restarts
+     its helpers for ever is what "once" answers; press it.
+3. Written, not built: the harsh edge at the 128 line, the
+   price of choosing anew, the swarm without a starter,
+   b03 and b04; the seventh of our own cases, whose cause
+   the builder did not find and says so.
+4. One change a boot will meet: setsid now refuses the head
+   of a group, as the standard has it.
+5. Either reader, when a slot is free, behind what you run:
+   d3b865c48..6c36ddf0a, same paths as before. Hardest on
+   execve's wait (a thread that never leaves; a signal
+   during the wait; a fork racing it) and on "once".
