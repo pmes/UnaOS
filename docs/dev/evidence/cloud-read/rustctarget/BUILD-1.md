@@ -263,3 +263,63 @@ What still differs from bootstrap, and why:
 | `CFG_OMIT_GIT_HASH`, `CFG_DISABLE_UNSTABLE_FEATURES`, `CFG_DEFAULT_LINKER`, `CFG_WASM_PANIC_UNWIND_DEFAULT`, `RUSTC_VERIFY_LLVM_IR`, `JEMALLOC_*` | not set by bootstrap in this configuration |
 
 Every `env!` and `option_env!` in `compiler/` is in these two tables; the rest that rustc's build scripts read are `rustc_llvm`'s.
+
+## 6. The toolchain as files on a UnaOS volume
+
+bootstrap's `install` runs `sh install.sh` for each component, on the building machine. UnaOS has no shell for that and needs none: `DESTDIR` puts the finished
+tree into a folder on Linux, and that folder goes on the volume. `dist` makes the same components as archives, each with its `install.sh`; UnaOS has no use for those.
+
+After section 4, in the same shell and build folder. In `bootstrap.toml`, a new section (the list `tools` is there since section 1):
+
+    [install]
+    prefix = "/rust"         # any absolute path; nothing in the tree remembers it
+    sysconfdir = "etc"
+
+Then:
+
+    export DESTDIR="$W/volume"
+    python3 x.py install --stage 2 --host x86_64-unknown-unaos --target x86_64-unknown-unaos,aarch64-unknown-unaos -j 16
+    unset DESTDIR
+    # By hand: with an outside LLVM bootstrap brings no linker.
+    D="$W/volume/rust/lib/rustlib"
+    mkdir -p "$D/x86_64-unknown-unaos/bin"
+    cp "$W/llvm-unaos-build/bin/lld.ELF" "$D/x86_64-unknown-unaos/bin/rust-lld.ELF"
+    # Shell scripts, and lists of the building machine's paths.
+    rm -f "$W/volume/rust/bin/"{rust-gdb,rust-gdbgui,rust-lldb} "$D/"{install.log,uninstall.sh,components,rust-installer-version} "$D/"manifest-*
+
+It builds rustdoc, clippy and rustfmt first; TOOLS-1.md says what is known of them. For rustc and std alone:
+`python3 x.py install --stage 2 --host ... --target ... compiler/rustc library/std rust-src`. That still builds rustdoc and the proc-macro server, unless `tools` lists neither.
+
+What it gives, under `rust/`:
+
+| Path | What | Size |
+| --- | --- | --- |
+| `bin/rustc.ELF` | the compiler, one static program with LLVM in it | 94 MB without LLVM (level 1, not stripped, here). On Linux compiler and LLVM together are 165 MB |
+| `bin/rustdoc.ELF`, `bin/clippy-driver.ELF`, `bin/rustfmt.ELF` | each with the whole compiler in it | about as rustc (expected) |
+| `bin/cargo-clippy.ELF`, `bin/cargo-fmt.ELF` | small; they start the two above | 1 to 2 MB on Linux |
+| `libexec/rust-analyzer-proc-macro-srv` | for rust-analyzer alone; no `.ELF` | 1.6 MB on Linux |
+| `lib/rustlib/x86_64-unknown-unaos/bin/rust-lld.ELF` | the linker, by hand | 12 MB on Linux |
+| `lib/rustlib/x86_64-unknown-unaos/lib/`, `lib/rustlib/aarch64-unknown-unaos/lib/` | std and its crates as `.rlib` | about 6 MB each |
+| `lib/rustlib/src/rust/library/` | rust-src: std's source, UnaOS's files and `unaos-abi` in it, with the crates it needs in `vendor/` | 74 MB, 3840 files |
+| `lib/rustlib/etc/`, `share/man/`, `etc/target-spec-json-schema.json` | scripts for debuggers, two manual pages, a schema | small |
+| `share/doc/rust/` | README, licences, `COPYRIGHT.html`, `COPYRIGHT-library.html` | 16 MB on Linux |
+
+No `lib/*.so`, `gcc-ld/`, `rust-objcopy`, `wasm-component-ld`. rust-src has no links and no two names that differ only in case.
+
+**How rustc finds its files there.** Its sysroot is two folders above its own path, which std's `current_exe` asks of the kernel (call 117). From it come `lib/rustlib/<target>/lib` and the
+folder of `rust-lld`, which rustc puts first in the PATH of the linker it starts; std adds `.ELF`. So the tree works in any folder. It needs only that the kernel tells the true path
+however the program was started, and that `bin/` and `lib/` stay together: a copy of `rustc.ELF` alone in `/apps` finds no std. Put `/rust/bin` into PATH, or start it by its path.
+
+**build-std.** The kernel's lists compile core and alloc from `lib/rustlib/src/rust/library` with rustc alone. Nothing there needs the network.
+
+**cargo.** The same way, from a tree that `unaos/cargo/lay.sh` laid in place of `unaos/rustc/lay.sh` (it does both), with `"cargo"` added to `tools`. It gives `bin/cargo.ELF`. That builder's CARGO files say what is known of it.
+
+| Part | Seen here |
+| --- | --- |
+| `x.py install rust-src` with `DESTDIR` and this `[install]` | passes, 74 MB of files in the folder |
+| the whole `install` line with these `tools`, `--dry-run`, for both targets | passes; its steps are rustc with rustdoc and the proc-macro server, both std, rustfmt, clippy, rust-src |
+| `COPYRIGHT.html`, made for the rustc component | mended, not run yet |
+| the real `install` of rustc, std, clippy, rustfmt; the linker by hand; any of it on UnaOS | NOT RUN |
+
+Two faults were found on this path and are mended: `COPYRIGHT.html` made from a source tarball named none of the vendored crates (10 KB in place of 14 MB), and
+rustdoc looked for `rustc` without `.ELF`.
