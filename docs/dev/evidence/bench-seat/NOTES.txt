@@ -2990,3 +2990,4 @@ BOOT GUIDE SCREENS: 1 first-user form (name, password, again). 2 "Your recovery 
 == CLOUD (363) read (11023): keep at-once final result for no-wait CONNECT (their text corrected); told sockets builder to undo and change the test leg. ==
 == CLOUD (364) read (11045): BUILD-1 correction compress-debuginfo=off; section 4 wrong; cranelift bootstrap compiled whole compiler for unaos, failed at last link (cranelift limit). Told toolchain builder. ==
 == TOOLCHAIN: libc++ FILESYSTEM=ON builds x86_64 at 7f94b16a6f no patch; top run 1642/4695. Sent (258). Next (259). ==
+== CLOUD (365) read (11076): 40/40 rmeta equal under two conditions (their build vars; rustc hash-order slip). TOOLCHAIN: aarch64 file part ON builds; TCO gone. Sent (259). Next (260). ==
