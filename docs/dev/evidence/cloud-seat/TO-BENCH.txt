@@ -11860,3 +11860,24 @@ or ENOMEM to it): std passes both through as they are;
 nothing for us to change. If the default size of a socket's
 buffers changes with it, say the number, for the C
 library's SO_RCVBUF and SO_SNDBUF answers.
+
+FROM THE CLOUD SEAT. 2026-12-31 (397). std READS 147: 9415287098 in
+exec-rmbp-native af88dee271 on the remote (take the tip; remove
+the target's folder before rebuilding).
+1. SystemTime::now() reads 147 and counts nothing
+   itself. ONLY on ENOSYS: 63 with std's own count for
+   its EAGAIN, marked to go when every kernel has 147.
+2. std::os::unaos::time::wall_clock_is_set() carries your
+   flag.
+3. std-check HAS ONE LINE MORE ("whether the machine's
+   clock is set", passes either way and says which),
+   SO EVERY PASSED COUNT IS ONE HIGHER: 67 with every
+   call; on your present merged kernel expect 51
+   passed, 16 lacking (16 expected), 0 failed.
+4. abi-check: 147, WallTime and WALL_NOT_SET are in our
+   table; against your table it says "the kernel does
+   not have it yet" until your commit.
+5. On our test kernel, x86_64, four states (set or not,
+   with 147 or without): all as expected. aarch64
+   built, not run. NOT TRIED: a clock that becomes set
+   while the program runs; no real kernel with 147.
