@@ -292,6 +292,9 @@ pub enum Why {
     SystemGone,
     /// READSIDE4: no root was found and more than one disk holds accounts.
     TwoStores,
+    /// LATESTICK (SR11145): the disk the loader started from has not answered yet, and another disk has a system. The kernel says it
+    /// before the seat machine starts.
+    Starter,
 }
 
 /// The seat's decision.
@@ -389,6 +392,7 @@ pub fn words(w: Why) -> (&'static str, &'static str) {
         Why::Candidate(_) => ("A disk that may hold the system", "could not be read."),
         Why::SystemGone => ("The system volume that answered earlier", "no longer answers."),
         Why::TwoStores => ("Two disks hold accounts.", ""),
+        Why::Starter => ("Waiting for the disk this computer", "started from."),
         Why::SystemDisk(a) => match a {
             Busy => ("The system disk is busy.", ""),
             Failed => ("The system disk reported a read error.", ""),
@@ -641,7 +645,7 @@ mod tests {
     #[test]
     fn every_cause_string_is_true() {
         let mut causes: alloc::vec::Vec<(Why, Option<Answer>)> = alloc::vec::Vec::new();
-        for w in [Why::Busy, Why::Searching, Why::NotOpened, Why::TwoVolumes, Why::OtherName, Why::Binding, Why::StoreReadOnly, Why::Unasked, Why::StoreGone, Why::StoreOther, Why::NoSystemVolume, Why::NativeReadOnly, Why::SystemGone, Why::TwoStores] {
+        for w in [Why::Busy, Why::Searching, Why::NotOpened, Why::TwoVolumes, Why::OtherName, Why::Binding, Why::StoreReadOnly, Why::Unasked, Why::StoreGone, Why::StoreOther, Why::NoSystemVolume, Why::NativeReadOnly, Why::SystemGone, Why::TwoStores, Why::Starter] {
             causes.push((w, None));
         }
         for a in ANSWERS {

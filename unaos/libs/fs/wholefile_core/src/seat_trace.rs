@@ -76,6 +76,7 @@ fn why_enc(o: &mut String, w: Why) {
         Why::Candidate(a) => ('c', Some(a)),
         Why::SystemGone => ('Y', None),
         Why::TwoStores => ('T', None),
+        Why::Starter => ('w', None),
     };
     o.push(c);
     if let Some(a) = a {
@@ -286,6 +287,7 @@ impl<'a> Rd<'a> {
             'c' => Why::Candidate(self.ans()?),
             'Y' => Why::SystemGone,
             'T' => Why::TwoStores,
+            'w' => Why::Starter,
             _ => return None,
         })
     }

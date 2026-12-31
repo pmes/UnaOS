@@ -556,6 +556,7 @@ pub fn truth(why: Why, s: &Seen) -> bool {
         Why::Candidate(a) => s.key.is_some_and(|k| k.contains(&KeyCand::Undecided(a))),
         Why::SystemGone => s.root_ans && matches!(st.root, RootSeen::Bound { probe: Answer::NoVolume, .. }) && !st.native.bound,
         Why::TwoStores => st.rungs.iter().filter(|r| r.mount == Answer::Read && matches!(r.file, File::Users(n) if n > 0)).count() > 1,
+        Why::Starter => false, // never the machine's
     }
 }
 

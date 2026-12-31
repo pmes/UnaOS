@@ -601,10 +601,14 @@ pub fn survey() -> Survey {
         if *seen != fp { UNREAD_RUN.store(0, core::sync::atomic::Ordering::Relaxed); } // another set of disks: its silent walks are counted from none
     }
     // The walk runs OUTSIDE both locks (see [`CACHE`]): a long disk read never holds one.
+    #[cfg(target_arch = "x86_64")]
+    let had_starter = loaders_disk().is_some();
+    #[cfg(not(target_arch = "x86_64"))]
+    let had_starter = true;
     if let Some(v) = keyheld_take(&fp) { *PENDING.lock() = None; if let Some(f) = &v.root { crate::fs::sysdisk::root(f.source); } return v; } let b0 = WALK_BUSY.load(core::sync::atomic::Ordering::Relaxed); let mut v = walk_and_witness(); unread_walked(v.unread); if keyboot_locked() { *PENDING.lock() = None; let short = walk_met_busy(b0) || v.unread; keyheld_put(&fp, &v, short); if let Some(f) = &v.root { crate::fs::sysdisk::root(f.source); } return v; } // UNLOCKSTACK (B1092): while locked the walk's answer is HELD (KEYHELD, file tail) so every caller is answered from one walk, not one per caller. KEYBOOT (B688): while the keyed root is locked (the unlock hold) no answer is cached, neither CACHE nor PENDING — the root binds after the unlock (LINE-NEUTRAL append, before this comment; body at the tail)
     // BUSYJOIN (SR10237), BUSYACCOUNTS (SR10241): the accounts seat waits while the last walk met a busy disk, or while a root
     // waits for a silent one. The answer itself is asked again on [`unread_due`]'s pace: it is kept, never settled.
-    let (busy, held) = (walk_met_busy(b0), unread_hold(&mut v));
+    let (busy, held) = (walk_met_busy(b0), unread_hold(&mut v) || starter_hold(&mut v, had_starter));
     LAST_WALK_BUSY.store(busy || held, core::sync::atomic::Ordering::Release);
     if let Some(f) = &v.root {
         *PENDING.lock() = None; *CACHE.lock() = Some(v.clone()); // F65 (SR10519): the answer first: what `root` starts asks for it
@@ -2893,6 +2897,11 @@ pub fn root_pass_service() {
     if ROOT_PASS.load(Ordering::Acquire) != 0 {
         return;
     }
+    #[cfg(target_arch = "x86_64")]
+    if starter_awaited() {
+        ROOT_PASS_SINCE_MS.store(0, Ordering::Relaxed); // the settle time begins when it is over
+        return;
+    }
     let now = crate::arch::ms();
     let calls = ROOT_PASS_CALLS.fetch_add(1, Ordering::Relaxed) + 1;
     let mut since = ROOT_PASS_SINCE_MS.load(Ordering::Relaxed);
@@ -3273,6 +3282,19 @@ fn unread_hold(v: &mut Survey) -> bool {
     true
 }
 
+/// LATESTICK (SR11145): the root of a disk the loader did not name is not taken while the one it named may still come; once cached
+/// it would be the root for the whole boot. `had`: that disk was here when the walk began, so the walk has seen it.
+fn starter_hold(v: &mut Survey, had: bool) -> bool {
+    #[cfg(target_arch = "x86_64")]
+    if v.root.as_ref().is_some_and(|f| loaders_serial().is_some_and(|s| s != f.vol_id)) && !had && matches!(start_disk(), Start::Awaited | Start::Here(_)) {
+        STARTER.store(1, core::sync::atomic::Ordering::Release); // here since: [`starter_awaited`] has the walk made again
+        (v.root, v.root_files, v.reason) = (None, 0, Some(NoRoot::DiskSilent));
+        return true;
+    }
+    let _ = (v, had);
+    false
+}
+
 /// Is `path` on `fs` this very kernel (the walk's own comparison)? A read that fails reads as no.
 pub fn carries_kernel(fs: &FatFs, path: &str) -> Result<bool, fat::FatError> {
     let rows = fs.read_root()?;
@@ -3373,6 +3395,7 @@ pub fn settle_word(w: wholefile_core::presence::Why) -> &'static str {
         Why::Candidate(_) => "candidate",
         Why::SystemGone => "system-gone",
         Why::TwoStores => "two-stores",
+        Why::Starter => "start-disk-awaited",
     }
 }
 
@@ -3549,9 +3572,88 @@ fn keyheld_due() -> bool {
 // and no id in the volume tells them apart. So the system volume is the one on the disk the computer was started from, which the
 // loader names by its start volume's serial, and never the first one a walk finds. ──────────────────────────────────────────
 
-/// After this long without the loader's disk (a stick can come late) the first system volume found is taken, as before.
-#[cfg(all(target_arch = "x86_64", feature = "unafs"))]
-const STARTER_WAIT_MS: u64 = 20_000;
+/// LATESTICK (SR11145): so long, counted from the first time it is missed, no system on another disk is taken while the disk the
+/// loader named is not there or cannot be read. A stick can come late, and after an install the other disk holds the same system.
+#[cfg(target_arch = "x86_64")]
+const STARTER_WAIT_MS: u64 = 120_000;
+/// 0: nothing waits. 1: another disk has a system, and the one the loader named has not answered. 2: it never did, and the other
+/// disk's system is in use.
+#[cfg(target_arch = "x86_64")]
+static STARTER: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
+/// `arch::ms()` when it was first missed; 0: never.
+#[cfg(target_arch = "x86_64")]
+static STARTER_SINCE: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
+#[cfg(target_arch = "x86_64")]
+enum Start {
+    /// The loader named none.
+    Unnamed,
+    Here(BlockSource),
+    Awaited,
+    /// Waited for in vain.
+    Ended,
+}
+
+/// The attached disk with the volume the loader started from. One that cannot be read now is not found.
+#[cfg(target_arch = "x86_64")]
+fn loaders_disk() -> Option<BlockSource> {
+    let serial = loaders_serial()?;
+    fat::live_sources().into_iter().find(|&s| fat::volume_serials(s).is_ok_and(|v| v.contains(&serial)))
+}
+
+/// Asked when another disk has a system that could be taken.
+#[cfg(target_arch = "x86_64")]
+fn start_disk() -> Start {
+    use core::sync::atomic::Ordering::{AcqRel, Acquire, Relaxed};
+    if loaders_serial().is_none() {
+        return Start::Unnamed;
+    }
+    if STARTER.load(Acquire) == 2 {
+        return Start::Ended;
+    }
+    if let Some(s) = loaders_disk() {
+        return Start::Here(s);
+    }
+    let now = crate::arch::ms().max(1);
+    if STARTER_SINCE.compare_exchange(0, now, Relaxed, Relaxed).is_ok() {
+        serial_println!("[bootdisk] start disk: not here at {} ms, and another disk has a system: waiting for it, {} ms at most (LATESTICK SR11145)", now, STARTER_WAIT_MS);
+    }
+    if now.saturating_sub(STARTER_SINCE.load(Relaxed)) < STARTER_WAIT_MS {
+        STARTER.store(1, core::sync::atomic::Ordering::Release);
+        return Start::Awaited;
+    }
+    if STARTER.swap(2, AcqRel) != 2 {
+        serial_println!("[bootdisk] start disk: still not here at {} ms; the system on another disk is taken (LATESTICK SR11145)", now);
+    }
+    Start::Ended
+}
+
+/// Does the boot wait for the disk the loader named? Looks for it four times a second.
+#[cfg(target_arch = "x86_64")]
+pub fn starter_awaited() -> bool {
+    use core::sync::atomic::{AtomicU64, Ordering::{AcqRel, Acquire, Relaxed}};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    if STARTER.load(Acquire) != 1 {
+        return false;
+    }
+    let now = crate::arch::ms();
+    if now < NEXT.load(Relaxed) {
+        return true;
+    }
+    NEXT.store(now + 250, Relaxed);
+    match start_disk() {
+        Start::Awaited => return true,
+        Start::Here(s) => {
+            let _ = STARTER.compare_exchange(1, 0, AcqRel, Relaxed);
+            serial_println!("[bootdisk] start disk: {} is here at {} ms, waited {} ms", s.name(), now, now.saturating_sub(STARTER_SINCE.load(Relaxed)));
+        }
+        _ => {}
+    }
+    *PENDING.lock() = None; // what was found without it is asked again
+    crate::fs::mountcache::changed();
+    false
+}
+
 /// 0: no twin. 1: a disk was left out for the one the computer was started from, and the person is to be told. 2: told.
 #[cfg(all(target_arch = "x86_64", feature = "unafs"))]
 static TWIN: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
@@ -3561,16 +3663,10 @@ static TWIN: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0)
 #[cfg(all(target_arch = "x86_64", feature = "unafs"))]
 pub fn may_be_root(h: crate::drivers::block::BlockHandle) -> Option<bool> {
     use crate::fs::unafs::{locate_on, one_disk, store_absent};
-    let Some(serial) = loaders_serial() else { return Some(true) };
-    let mut unread = false;
-    let from = fat::live_sources().into_iter().find(|&s| match fat::volume_serials(s) {
-        Ok(v) => v.contains(&serial),
-        Err(_) => { unread = true; false }
-    });
-    let late = crate::arch::ms() >= STARTER_WAIT_MS;
-    let Some(from) = from.map(fat::handle_of) else {
-        let _ = unread;
-        return late.then_some(true);
+    let from = match start_disk() {
+        Start::Unnamed | Start::Ended => return Some(true),
+        Start::Awaited => return None,
+        Start::Here(s) => fat::handle_of(s),
     };
     if one_disk(from, h) {
         return Some(true);
@@ -3583,7 +3679,7 @@ pub fn may_be_root(h: crate::drivers::block::BlockHandle) -> Option<bool> {
             Some(false)
         }
         Err(ref e) if store_absent(e) => Some(true),
-        Err(_) => late.then_some(true),
+        Err(_) => None, // it is here and does not read: asked again, never passed over
     }
 }
 

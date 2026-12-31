@@ -1072,7 +1072,7 @@ pub struct Text {
 /// Does UnaOS keep asking for this cause with any chance that it ends by itself this boot?
 pub fn lasting(w: Why) -> bool {
     match w {
-        Why::Busy | Why::Searching | Why::Binding | Why::Unasked | Why::StoreGone | Why::SystemGone => false,
+        Why::Busy | Why::Searching | Why::Binding | Why::Unasked | Why::StoreGone | Why::SystemGone | Why::Starter => false,
         Why::Candidate(a) => !matches!(a, Answer::Busy | Answer::NotStarted),
         Why::SystemDisk(a) | Why::Reader(a) | Why::OtherVolume(a) | Why::Store(a) => a != Answer::Busy,
         _ => true,
@@ -1086,6 +1086,7 @@ pub fn screen_text(w: Why) -> Text {
     let keeps_trying = !lasting(w);
     let title = match w {
         Why::StoreReadOnly | Why::NoSystemVolume | Why::NativeReadOnly => "Accounts cannot be saved",
+        Why::Starter => "UnaOS is starting",
         _ => "Accounts cannot be read",
     };
     let action = match w {
@@ -1122,7 +1123,7 @@ mod tests {
     use crate::presence::ANSWERS;
 
     fn all_whys() -> alloc::vec::Vec<Why> {
-        let mut v = alloc::vec![Why::Busy, Why::Searching, Why::NotOpened, Why::TwoVolumes, Why::OtherName, Why::Binding, Why::StoreReadOnly, Why::Unasked, Why::StoreGone, Why::StoreOther, Why::NoSystemVolume, Why::NativeReadOnly, Why::SystemGone, Why::TwoStores];
+        let mut v = alloc::vec![Why::Busy, Why::Searching, Why::NotOpened, Why::TwoVolumes, Why::OtherName, Why::Binding, Why::StoreReadOnly, Why::Unasked, Why::StoreGone, Why::StoreOther, Why::NoSystemVolume, Why::NativeReadOnly, Why::SystemGone, Why::TwoStores, Why::Starter];
         for a in ANSWERS {
             v.extend([Why::SystemDisk(a), Why::Reader(a), Why::OtherVolume(a), Why::Store(a), Why::Candidate(a)]);
         }

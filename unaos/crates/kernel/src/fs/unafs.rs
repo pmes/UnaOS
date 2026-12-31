@@ -5738,12 +5738,6 @@ pub fn ensure_nvme_root_grant() -> bool {
     if block::nvme_info().is_none() {
         return false; // no namespace published (yet): never remembered as absent
     }
-    // TWINROOT (SR11118): the root is on the disk the computer was started from.
-    match crate::fs::bootdisk::may_be_root(block::BlockHandle::Nvme) {
-        Some(true) => {}
-        Some(false) => { NVME_ROOT_NONE.set(1); return false; }
-        None => { nvme_answer_note(wholefile_core::presence::Answer::Busy); crate::fs::mountcache::changed(); return false; }
-    }
     let span = match locate_on(block::BlockHandle::Nvme) {
         Ok(span) => span,
         Err(ref e) if store_absent(e) => { // READSIDEFIX (SR10249): the ONE absence test — a blank namespace (no MBR: NoSignature) is absent too
@@ -5752,6 +5746,12 @@ pub fn ensure_nvme_root_grant() -> bool {
         }
         Err(ref e) => { nvme_answer_note(answer_of(e)); crate::fs::mountcache::changed(); return false; } // READSIDEFIX (SR10249): a namespace that is there and did not read. SR10302: not an answer; the next ask reads again
     };
+    // TWINROOT (SR11118): the root is on the disk the computer was started from. Asked of a namespace that has a system.
+    match crate::fs::bootdisk::may_be_root(block::BlockHandle::Nvme) {
+        Some(true) => {}
+        Some(false) => { NVME_ROOT_NONE.set(1); return false; }
+        None => { nvme_answer_note(wholefile_core::presence::Answer::Busy); crate::fs::mountcache::changed(); return false; }
+    }
     // A UnaFS block is 8 view sectors; the grant is in the namespace's OWN LBAs (NVME4KN Z31: `nvme_grant_lbas`, file tail).
     let Some((first, last)) = nvme_grant_lbas(&span) else {
         nvme_answer_note(wholefile_core::presence::Answer::Foreign); // READSIDEFIX (SR10249, D2): a volume laid out where this build cannot address a grant (4Kn misaligned): this build cannot open it
@@ -8351,6 +8351,8 @@ pub mod writeheal {
     pub(super) fn tell() {
         #[cfg(target_arch = "x86_64")]
         crate::fs::bootdisk::twin_tell();
+        #[cfg(all(target_arch = "x86_64", feature = "installdemo", feature = "ahci-write"))]
+        crate::install::selfinstall::ending_tell();
         let owed = OWED.load(Ordering::Relaxed);
         if owed == NONE || OWED.compare_exchange(owed, NONE, Ordering::Relaxed, Ordering::Relaxed).is_err() {
             return;

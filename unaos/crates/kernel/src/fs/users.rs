@@ -5669,6 +5669,10 @@ fn trace(p: &seatm::Pass, out: &seatm::Out) {
 
 /// THE accounts pass (`service` until the boot's screen is published).
 fn seat_service() {
+    #[cfg(target_arch = "x86_64")]
+    if seat_awaits_starter() {
+        return;
+    }
     let asks = *SEAT_ASKS.lock();
     let pass = seatm::Pass {
         now: crate::arch::ms(),
@@ -5684,6 +5688,28 @@ fn seat_service() {
     }
     // READSIDE5 (item 11): SEAT_ASKS was written above, inside SEAT_M
     seat_act(&out);
+}
+
+/// LATESTICK (SR11145): while the disk the computer started from may still come, no other disk is asked for accounts and no unlock form
+/// opens. The machine begins anew when that is over, so none of its clocks has run meanwhile.
+#[cfg(target_arch = "x86_64")]
+fn seat_awaits_starter() -> bool {
+    use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
+    static WAITED: AtomicBool = AtomicBool::new(false);
+    /// A stick that is only a little late is not worth a screen.
+    const SAY_MS: u64 = 8_000;
+    let unlocking = matches!(*SEAT_SHOWN.lock(), Some(seatm::Screen::Unlock(_)));
+    if !unlocking && crate::fs::bootdisk::starter_awaited() {
+        WAITED.store(true, Relaxed);
+        let screen = if crate::arch::ms() < SAY_MS { seatm::Screen::Splash(seatm::Wait::SystemDisk) } else { seatm::Screen::Unreadable(wholefile_core::presence::Why::Starter) };
+        seat_act(&seatm::Out { screen, adopt: seatm::Adopt::None, migrate: false, pin: seatm::Pin::None, unread: 0, asks: seatm::Asks { key: false, store: false } });
+        return true;
+    }
+    if WAITED.swap(false, Relaxed) {
+        *SEAT_M.lock() = seatm::Seat::new();
+        *SEAT_ASKS.lock() = seatm::Seat::FIRST_ASKS;
+    }
+    false
 }
 
 /// Do what the machine said.
