@@ -134,12 +134,9 @@ fn selftest() {
     let r = run_legs(&bytes, "legs", fx.dir());
     let left = wait(STEP_MS, || orphans(&mt) == base);
     // The same on a disk that is busy again and again: the program sees the same answers, later.
-    #[cfg(not(feature = "tests-at-boot"))]
-    let busy = None;
-    #[cfg(feature = "tests-at-boot")]
     let busy = r.is_ok().then(|| {
         let mut fx = crate::fs::fixture::Fx::open_as(&mt, &home, "FILESBSY", &who).ok()?;
-        let flaky = crate::fs::unafs::writeheal::Flaky::start();
+        let flaky = crate::fs::unafs::writeheal::flaky::Flaky::start();
         let t0 = crate::arch::ms();
         let b = run_legs(&bytes, "legs", fx.dir());
         let (n, ms) = (flaky.refused(), crate::arch::ms() - t0);

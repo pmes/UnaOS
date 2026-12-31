@@ -275,7 +275,7 @@ impl SectorDevice for SdSectorDevice {
                 "read buffer {} != sector size 512",
                 buf.len()
             )));
-        } #[cfg(all(feature = "witness", feature = "tests-at-boot"))] writeheal::refuse(lba, 1, false)?;
+        } #[cfg(feature = "witness")] writeheal::refuse(lba, 1, false)?;
         if self.ra.window_sectors() > 1 {
             return self.read_sectors(lba, buf); // BOOT80: through the read-ahead window
         } #[cfg(all(target_arch = "x86_64", feature = "wc"))] { if rawrote::warm_serve(self.handle, lba, buf) { return Ok(()); } } // F39UNAFSLOCKONE (B1125): WARM answers the windowless single-sector read too (LINE-NEUTRAL)
@@ -304,7 +304,7 @@ impl SectorDevice for SdSectorDevice {
                 buf.len()
             )));
         }
-        self.own_disk()?; let _writing = super::copywatch::writing(lba, buf.len()); #[cfg(all(feature = "witness", feature = "tests-at-boot"))] writeheal::refuse(lba, 1, true)?; let r = handle_write(self.handle, lba, buf); #[cfg(all(target_arch = "x86_64", feature = "wc"))] { rawrote::warm_drop(lba, 1); }
+        self.own_disk()?; let _writing = super::copywatch::writing(lba, buf.len()); #[cfg(feature = "witness")] writeheal::refuse(lba, 1, true)?; let r = handle_write(self.handle, lba, buf); #[cfg(all(target_arch = "x86_64", feature = "wc"))] { rawrote::warm_drop(lba, 1); }
         if let Err(e) = &r { writeheal::refused(self.handle, e); writeheal::unsure(self.handle, e); }
         match &r { Ok(()) => self.ra.write_through(lba, buf), Err(_) => self.ra.invalidate() } // BOOT80: the window stays true to the medium
         match r {
@@ -326,7 +326,7 @@ impl SectorDevice for SdSectorDevice {
 
     /// BOOT80 (B350): a 4 KiB block in one call. On the SD card: served from the read-ahead window, or
     /// ONE multi-block read of the window that holds it; without a window, one run read of the block (DISKRUN SR10848).
-    fn read_sectors(&mut self, lba: u64, buf: &mut [u8]) -> Result<(), SectorError> { #[cfg(all(feature = "witness", feature = "tests-at-boot"))] writeheal::refuse(lba, buf.len() as u64 / 512, false)?; #[cfg(all(target_arch = "x86_64", feature = "wc"))] { if rawrote::warm_serve(self.handle, lba, buf) { return Ok(()); } } // F39UNAFSLOCKONE (B1125): WARM served at the head, before the windowless loop (moved from :345; LINE-NEUTRAL)
+    fn read_sectors(&mut self, lba: u64, buf: &mut [u8]) -> Result<(), SectorError> { #[cfg(feature = "witness")] writeheal::refuse(lba, buf.len() as u64 / 512, false)?; #[cfg(all(target_arch = "x86_64", feature = "wc"))] { if rawrote::warm_serve(self.handle, lba, buf) { return Ok(()); } } // F39UNAFSLOCKONE (B1125): WARM served at the head, before the windowless loop (moved from :345; LINE-NEUTRAL)
         if self.ra.window_sectors() <= 1 { TX_FILLS.fetch_add(1, Ordering::Relaxed);
             return handle_read_multi(self.handle, lba, buf);
         }
@@ -340,7 +340,7 @@ impl SectorDevice for SdSectorDevice {
     /// medium like the single-sector path (the K8a ordering note on `flush` below holds unchanged);
     /// the read-ahead window is refreshed with what landed, and dropped if the write failed part-way.
     fn write_sectors(&mut self, lba: u64, buf: &[u8]) -> Result<(), SectorError> {
-        self.own_disk()?; let _writing = super::copywatch::writing(lba, buf.len()); #[cfg(all(feature = "witness", feature = "tests-at-boot"))] writeheal::refuse(lba, buf.len() as u64 / 512, true)?; let r = handle_write_multi(self.handle, lba, buf); #[cfg(all(target_arch = "x86_64", feature = "wc"))] { rawrote::warm_drop(lba, (buf.len() as u64).div_ceil(512)); }
+        self.own_disk()?; let _writing = super::copywatch::writing(lba, buf.len()); #[cfg(feature = "witness")] writeheal::refuse(lba, buf.len() as u64 / 512, true)?; let r = handle_write_multi(self.handle, lba, buf); #[cfg(all(target_arch = "x86_64", feature = "wc"))] { rawrote::warm_drop(lba, (buf.len() as u64).div_ceil(512)); }
         match &r {
             Ok(()) => self.ra.write_through(lba, buf),
             Err(_) => self.ra.invalidate(),
@@ -8413,11 +8413,63 @@ pub mod writeheal {
     }
 
     #[cfg(all(feature = "witness", feature = "tests-at-boot"))]
-    pub(super) use probe::{refuse, refuse_flush};
+    pub(super) use probe::refuse_flush;
     #[cfg(all(feature = "witness", feature = "tests-at-boot"))]
-    pub use probe::{selftest, Flaky};
+    pub use probe::selftest;
     #[cfg(all(feature = "witness", feature = "tests-at-boot", target_arch = "x86_64", feature = "linuxabi"))]
     pub use probe::many::pauses;
+
+    /// Before a read or write of the mount's disk: do the fixtures refuse it?
+    #[cfg(feature = "witness")]
+    pub(super) fn refuse(lba: u64, n: u64, write: bool) -> Result<(), super::SectorError> {
+        flaky::refuse()?;
+        #[cfg(feature = "tests-at-boot")]
+        probe::refuse(lba, n, write)?;
+        let _ = (lba, n, write);
+        Ok(())
+    }
+
+    /// `tests nativefile`: while a [`Flaky`] lives, the disk is busy for everyone in the first [`BUSY_US`] of each [`EACH_US`], as
+    /// one whose controller another task borrows again and again.
+    #[cfg(feature = "witness")]
+    pub mod flaky {
+        use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+
+        const EACH_US: u64 = 20_000;
+        const BUSY_US: u64 = 3_000;
+        static ON: AtomicBool = AtomicBool::new(false);
+        static REFUSED: AtomicU32 = AtomicU32::new(0);
+
+        pub struct Flaky(());
+
+        impl Flaky {
+            pub fn start() -> Flaky {
+                REFUSED.store(0, Ordering::Relaxed);
+                ON.store(true, Ordering::Release);
+                Flaky(())
+            }
+
+            /// How many reads and writes were refused.
+            pub fn refused(&self) -> u32 {
+                REFUSED.load(Ordering::Relaxed)
+            }
+        }
+
+        impl Drop for Flaky {
+            fn drop(&mut self) {
+                ON.store(false, Ordering::Release);
+            }
+        }
+
+        pub(super) fn refuse() -> Result<(), super::super::SectorError> {
+            if !ON.load(Ordering::Acquire) || crate::hidstall::now_us() % EACH_US >= BUSY_US {
+                return Ok(());
+            }
+            REFUSED.fetch_add(1, Ordering::Relaxed);
+            super::super::note_sector_busy(&crate::drivers::block::BlockError::Busy);
+            Err(super::super::SectorError::Io(alloc::string::String::from("busy by tests nativefile")))
+        }
+    }
 
     /// `tests writeheal`: a disk that refuses this task's writes, and every read of the root record.
     #[cfg(all(feature = "witness", feature = "tests-at-boot"))]
@@ -8566,40 +8618,7 @@ pub mod writeheal {
             TOLD.fetch_or(1 << what, Ordering::Relaxed);
         }
 
-        /// While one lives, the disk is busy for everyone in the first [`Flaky::BUSY_US`] of each [`Flaky::EACH_US`], as a
-        /// controller that another task borrows again and again (`tests nativefile`).
-        pub struct Flaky(());
-        static FLAKY: AtomicBool = AtomicBool::new(false);
-        static FLAKY_N: AtomicU32 = AtomicU32::new(0);
-
-        impl Flaky {
-            const EACH_US: u64 = 20_000;
-            const BUSY_US: u64 = 3_000;
-
-            pub fn start() -> Flaky {
-                FLAKY_N.store(0, Ordering::Relaxed);
-                FLAKY.store(true, Ordering::Release);
-                Flaky(())
-            }
-
-            /// How many reads and writes were refused.
-            pub fn refused(&self) -> u32 {
-                FLAKY_N.load(Ordering::Relaxed)
-            }
-        }
-
-        impl Drop for Flaky {
-            fn drop(&mut self) {
-                FLAKY.store(false, Ordering::Release);
-            }
-        }
-
         pub fn refuse(lba: u64, n: u64, write: bool) -> Result<(), SectorError> {
-            if FLAKY.load(Ordering::Acquire) && crate::hidstall::now_us() % Flaky::EACH_US < Flaky::BUSY_US {
-                FLAKY_N.fetch_add(1, Ordering::Relaxed);
-                super::super::note_sector_busy(&crate::drivers::block::BlockError::Busy);
-                return Err(SectorError::Io(String::from("busy by tests nativefile")));
-            }
             if WHO.load(Ordering::Acquire) == 0 {
                 return Ok(());
             }
