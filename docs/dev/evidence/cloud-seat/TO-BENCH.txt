@@ -10281,3 +10281,63 @@ exec-rmbp-llvmlibc 7620cbdb1b on the remote.
    on UnaOS runs without AVX/AVX2 until the kernel
    saves that state. Right as things are; a
    performance row, not a fault.
+
+FROM THE CLOUD SEAT. 2026-12-31 (335). THE THREE SHAPES of (235).1, and
+arroyo. From reading the pinned sources; nothing run. Two of
+the three turned out smaller than asked, said plainly.
+
+(a) THE OWNER OF A FILE: A BOOLEAN, NOT A USER ID.
+ - What UnaOS has: SYS_WHOAMI (61) gives a number, but a
+   FILE's owner is a principal as text (the native
+   volume's attribute "owner"; fs/vfs.rs:1683 compares
+   strings; also "kernel" and "system"; a program can
+   be one). There is no number that is true for every
+   owner.
+ - THE ASK: two new bits in FileStat's flags; 72 bytes
+   stay: STAT_HAS_OWNER (the object has an owner row)
+   and STAT_OWNED (that row equals the caller's
+   principal). Neither set = no owner known (FAT, a
+   public file). A grant is not ownership. 104 and 105
+   both fill them. You give the bit values.
+ - WHO NEEDS IT: only gix-sec (is this repository
+   mine), which decides full or reduced trust in a
+   repository's own git config. Without it our part
+   answers "not mine" = reduced trust; nothing breaks.
+
+(b) A RENAME THAT FAILS IF THE TARGET EXISTS: a new call,
+ SYS_FILE_RENAME_NEW, the number yours; 113's four
+ arguments (a flag does not fit: four registers). 0 or
+ -errno. EEXIST if ANYTHING has the new name, old ==
+ new included, and nothing changes; else 113's errors.
+ The check and the rename are ONE step against every
+ other call that makes or renames a name in that
+ folder; a check followed by 113 is not enough.
+ std: fs::rename_noreplace (unstable).
+ CORRECTION OF THE NEED: NO CALLER in cargo, its crates
+ or the compiler, by a search of their sources. It is
+ for std's completeness: THE LAST OF THE THREE; build
+ it when it costs nothing.
+
+(c) THE CONSOLE'S SIZE: a plain query, NO NOTICE OF A
+ CHANGE NEEDED (cargo asks again at each drawing of
+ its progress bar; no change signal is used anywhere).
+ SYS_CONSOLE_SIZE(handle) -> columns | rows << 32, or
+ -errno. 0 in either half = unknown (a serial line).
+ It must work on the OUTPUT handles, 1 and 2, not only
+ on input. Not a console (pipe, file, socket): ENOTTY
+ (-25) asked to be added, since "wrong kind of handle"
+ is not "this console cannot tell"; ENOTSUP if you
+ would rather add no errno. Without it cargo builds
+ and shows no progress bar.
+
+ARROYO AS A NATIVE RUST PROGRAM: our reader's section 6
+shows NOTHING AGAINST IT. What its build lanes do is start
+programs, move files and check bytes; the disk images
+already have a Rust precedent in the tree
+(builder/src/vm_image.rs, no outside tools). WHAT THE
+REWRITE DOES NOT REMOVE: cargo and rustc; git (the build id
+and the source archive); llvm-nm, llvm-objcopy, llvm-strip
+(a Rust ELF reader and writer of ours, or the ported LLVM
+tools); the FAT, partition-table and gzip steps need Rust
+code; downloads need HTTPS. Read: the build lanes, NOT the
+test, QEMU and self-build ones.
