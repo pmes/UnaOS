@@ -55,12 +55,13 @@ if "$cc" --target=$triple -dM -E -x c /dev/null | awk '/ __unaos__ /{f=1} END{ex
 fi
 # The same bytes from any folder.
 flags="$flags -ffile-prefix-map=$out/=/unaos/ -ffile-prefix-map=$here/=/unaos/"
+# The clang's own, else this machine's: either makes an archive of objects.
+tool() { command -v "$("$cc" -print-prog-name="llvm-$1")" || command -v "llvm-$1" || command -v "$1"; }
 triples="-DCMAKE_C_COMPILER_TARGET=$triple -DCMAKE_CXX_COMPILER_TARGET=$triple -DCMAKE_ASM_COMPILER_TARGET=$triple"
 common=(-G Ninja -DCMAKE_INSTALL_PREFIX="$out/sysroot"
     -DCMAKE_SYSTEM_NAME=UnaOS -DCMAKE_MODULE_PATH="$here/cmake" -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY
     -DCMAKE_C_COMPILER="$cc" -DCMAKE_CXX_COMPILER="$cxxc"
-    -DCMAKE_AR="$(command -v llvm-ar || echo /usr/lib/llvm-18/bin/llvm-ar)"
-    -DCMAKE_RANLIB="$(command -v llvm-ranlib || echo /usr/lib/llvm-18/bin/llvm-ranlib)"
+    -DCMAKE_AR="$(tool ar)" -DCMAKE_RANLIB="$(tool ranlib)"
     $triples -DCOMPILER_RT_DEFAULT_TARGET_ONLY=ON -DLLVM_ENABLE_PER_TARGET_RUNTIME_DIR=ON)
 run() { # <log> <command...>
     local log="$out/$1.log"
