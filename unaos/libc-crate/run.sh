@@ -21,7 +21,7 @@ lib="$sysroot/lib/$triple"
 [ -f "$crate/src/new/unaos/mod.rs" ] || { echo "run.sh: $1 has no UnaOS in it" >&2; exit 1; }
 mkdir -p "$4/libc-run"
 cd "$4/libc-run"
-"${CC:-clang}" --target="$triple" -D__unaos__ -std=c11 -O2 -Wall -nostdlibinc -isystem "$sysroot/include/$triple" \
+"${CC:-clang}" --target="$triple" -D__unaos__ -std=c11 -O2 -Wall -fPIE -nostdlibinc -isystem "$sysroot/include/$triple" \
     -c "$here/run.c" -o "$3.o"
 cat > Cargo.toml <<TOML
 [package]
