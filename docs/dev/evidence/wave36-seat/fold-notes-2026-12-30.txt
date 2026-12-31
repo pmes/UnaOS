@@ -20,3 +20,11 @@ Agents (resumable by id): selfbuild a6486a2fc2bdc9b65, selfcut afffca79d87027cf3
 2026-12-31 decjoin DONE ce555e22a8 = card tree + bench hevc_core (seam, SR2240). The tree holding everything of ours. Note 131.
 2026-12-31 bench review of decjoin: H1 Heif::data no byte cap in OUR demux_core (theirs to bring at join); notes corrected, decjoin d0a00c0c2; note 132.
 2026-12-31 lanebench DONE 944b23908 merged into decjoin -> 1ca51d1ac (the everything tree). Note 134. NO executors running. Waiting on bench: CURES.md sha (cold design read), joined sha of selfhost+finetimes+linuxmem (second read, two readers each).
+2026-12-31 bench (97): exec-finetimes 654f6ff8f with CURES.md. Launched advcures (cold design read) and resumed advtime (probe-writer checks the code cures). Next free SR2241.
+2026-12-31 advcures DONE a448ea62ee (18 findings on CURES.md; finding 9 = fsck --repair frees live blocks today). Note 136.
+2026-12-31 advcures REPORT-2 12c8404f45 (sections 9-11 of CURES.md at b5dac8b4f). Note 139.
+2026-12-31 selfbuild: beside-fixture done, decjoin 522b1879b (SR2241-2243; SR2244 free). Note 140. Running: advtime (code cures).
+2026-12-31 bench (100): exec-linuxmem abc9db563. advmem resumed (probe writer) + advmem2 launched (fresh). Note 141.
+2026-12-31 advmem2 DONE 17633a30d6 (12 findings on memory cures). Note 142. Running: advtime (file-time code cures), advmem (probe writer on memory cures).
+2026-12-31 advtime REPORT-2 41b7ac48d5 (7 cures hold; 2 new faults). Note 143 (lockkeys patch does NOT apply to our tree), 144. Running: advmem probe writer (incl. largest-run idea).
+2026-12-31 advmem REPORT-2 0049df9559. Note 146. NO executors running. Waiting on bench: CURES.md v2 (both time readers, apart), next exec-linuxmem sha (both memory readers), hevc final, lockkeys comes at join.
