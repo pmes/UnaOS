@@ -254,7 +254,7 @@ file wifi/status.rs KERNEL size=3879 mods=0 mentions=0 tokens=0 -- the bring-up 
 file aether.rs APP-DEBT ceiling=11060 owner=AETHER queue=KWOUT-AETHER ruled:R142 -- Aether's ring-3 witness fixture
 file arch/x86_64/linuxabi/ldso.rs APP-DEBT ceiling=5980 owner=AULE queue=KWOUT-AULE ruled:R142 -- dynamic linking run in ring 0 (the ring-3 loader's job)
 file arch/x86_64/linuxabi/mod.rs APP-DEBT ceiling=24433 owner=AULE queue=KWOUT-AULE ruled:R142 mentions=7 tokens=7 -- mixed by the mention rule: names app code (shell.rs 4, arch/x86_64/linuxabi/ldso.rs 4, arch/x86_64/linuxabi/selfbuild.rs 1) (split owed: the kernel part stays)
-file arch/x86_64/linuxabi/proc.rs APP-DEBT ceiling=8652 owner=AULE queue=KWOUT-AULE ruled:R142 mentions=4 tokens=4 -- mixed by the mention rule: names app code (arch/x86_64/linuxabi/ldso.rs 4) (split owed: the kernel part stays)
+file arch/x86_64/linuxabi/proc.rs APP-DEBT ceiling=8497 owner=AULE queue=KWOUT-AULE ruled:R142 mentions=4 tokens=4 -- mixed by the mention rule: names app code (arch/x86_64/linuxabi/ldso.rs 4) (split owed: the kernel part stays)
 file arch/x86_64/linuxabi/selfbuild.rs APP-DEBT ceiling=3646 owner=AULE queue=KWOUT-AULE ruled:R142 -- test fixtures exercising apps (compilers run by `tests`)
 file arch/x86_64/linuxabi/selfbuild2.rs APP-DEBT ceiling=4400 owner=AULE queue=KWOUT-AULE ruled:R142 -- test fixtures exercising apps (compilers run by `tests`)
 file arch/x86_64/linuxabi/selfbuild3.rs APP-DEBT ceiling=4817 owner=AULE queue=KWOUT-AULE ruled:R142 -- test fixtures exercising apps (compilers run by `tests`)
@@ -1215,7 +1215,7 @@ mitem fs/unafs.rs::batch_write kernel -- the held mount: several changes in one 
 
 # ── owner groups (the sum of their files' ceilings) and the total ──
 group AETHER ceiling=11060
-group AULE ceiling=97913
+group AULE ceiling=97758
 group CAMERA ceiling=28020
 group COMSCAN ceiling=261501
 group DESKTOP ceiling=4822437
@@ -1238,7 +1238,7 @@ group TESTS ceiling=320681
 group VEIN ceiling=10796
 group VUG ceiling=17424
 group ZIRCON ceiling=173373
-total app-debt-size=8502862
+total app-debt-size=8502707
 
 # ── includes reaching outside crates/kernel/src (data: a row each; code: only the seeded ones, size-ratcheted) ──
 include unaos/crates/kernel/src/arch/aarch64/syscall.rs :: concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/user_blob.bin") -- the ring-3 test blob the aarch64 kernel carries (data, built by arroyo before the kernel)
@@ -1434,9 +1434,7 @@ mitem arch/x86_64/linuxabi/proc.rs::MAX_PROCS kernel -- the most Linux programs 
 mitem arch/x86_64/linuxabi/sys3.rs::flock_reset kernel -- no Linux process is left, so no file lock has an owner (SR10530)
 file drivers/parktab.rs KERNEL size=2113 mods=0 mentions=0 tokens=0 ledger=SR10984 -- who waits for a busy disk, a slot each
 raise arch/x86_64/linuxabi/exec.rs ceiling=5877 ledger=SR10985 -- exec-linuxmem +34: the image's pieces reckoned, no map of its pages
-raise arch/x86_64/linuxabi/proc.rs ceiling=8749 ledger=SR10986 -- exec-linuxmem +97: ending is a state, and tasks are counted
 raise arch/x86_64/sched.rs ceiling=152898 ledger=SR10987 -- exec-linuxmem +186: a task says that it has left; the tree before it +5331
-raise arch/x86_64/linuxabi/proc.rs ceiling=8771 ledger=SR10971 -- exec-linuxmem +22: output in turns, orphans, the shown size
 raise arch/x86_64/linuxabi/sys.rs ceiling=34987 ledger=SR10974 -- exec-linuxmem +455: one check with the taking of heap memory
 raise arch/x86_64/linuxabi/sys3.rs ceiling=14303 ledger=SR10988 -- exec-linuxmem +103: one check with the taking of heap memory
 raise arch/x86_64/linuxabi/vm.rs ceiling=25599 ledger=SR10989 -- exec-linuxmem +310: one check with the taking of heap memory
@@ -1444,6 +1442,7 @@ mitem arch/x86_64/linuxabi/vm.rs::heap_has kernel -- may a Linux program make th
 mitem arch/x86_64/linuxabi/vm.rs::past_share kernel -- the most pages of one program where there is no frame pool (SR10975)
 mitem arch/x86_64/linuxabi/proc.rs::end_run kernel -- the end of a run: every process is asked to end (SR10970)
 mitem arch/x86_64/linuxabi/proc.rs::Procs kernel -- the records of Linux processes at one moment (table.rs), for the choice of who ends
+mitem arch/x86_64/linuxabi/proc.rs::mark_all kernel -- all that end for want of memory are marked in one hold of the process table (SR11038)
 raise arch/x86_64/linuxabi/mod.rs ceiling=24444 ledger=SR10980 -- exec-linuxmem +11: who holds each frame
 raise arch/x86_64/linuxabi/vm.rs ceiling=26024 ledger=SR10978 -- exec-linuxmem +425: rests in the last long walks
 raise arch/x86_64/linuxabi/mod.rs ceiling=24523 ledger=SR10979 -- exec-linuxmem +79: ended threads, pipes and what came back
@@ -1453,5 +1452,4 @@ raise arch/x86_64/linuxabi/sys.rs ceiling=35493 ledger=SR11022 -- exec-linuxmem 
 raise arch/x86_64/linuxabi/vm.rs ceiling=26246 ledger=SR11024 -- exec-linuxmem +222: smaller pieces to the disk
 file arch/x86_64/linuxabi/folder.rs KERNEL size=1177 mods=0 mentions=0 tokens=0 ledger=SR11027 -- a folder's names in windows, and the turn to read them
 raise arch/x86_64/linuxabi/mod.rs ceiling=24818 ledger=SR11031 -- exec-linuxmem +10: the choice of who ends
-raise arch/x86_64/linuxabi/proc.rs ceiling=8476 ledger=SR11032 -- exec-linuxmem +13: execve begins a node
 file arch/x86_64/linuxabi/choice.rs KERNEL size=3739 mods=0 mentions=0 tokens=0 ledger=SR11030 -- who ends when Linux programs have no memory left
