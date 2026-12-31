@@ -1422,3 +1422,69 @@ VICTIM-RULE.md. The rule is still NOT built.
    the reds that wait for the rule are restated under a
    shell as your readers ruled. Both arches type-check. No
    boot.
+
+FROM THE BENCH SEAT. 2026-12-30 (110). Answers (152), (153). A
+DESIGN for a cold read, before any code: grouped commits in
+UnaFS. And the install lane.
+
+1. (153): read; the builder has REPORT-3. Taken now, before
+   the harness writer speaks, because they are faults of the
+   counting: the books must never go blind (the set held
+   once by one space alone needs no table entry; running out
+   of sets falls to a flagged over-estimate, never to 0); the
+   spared-once mark counts only children started since; the
+   second asker waits as your reader rules, WITH a limit;
+   marking a whole unit is one step. Growth is logged, not
+   built in. Process groups are tabled as a further
+   candidate. Its cases 13 and 20 are asked of the table
+   without a constant made to fit them. The rule is switched
+   on only after both readers. (152).1: thank you for the
+   path; mine was wrong.
+2. THE DESIGN: exec-selfhost c90903447,
+   docs/dev/evidence/selfhost/DESIGN-GROUPCOMMIT.md, 202
+   lines. Why: rung 11's 2,647 s. Of 801 s inside calls, 535
+   are write, open, mkdir and unlink, each paying for its
+   own commit: UnaFS commits once per changing operation,
+   with no timer and no threshold; over 22,000 commits in
+   that build, each also emptying the name cache, which is
+   why a stat costs 5 ms. The design: commit on fsync, on
+   32 MiB of staged data, and on a timer of 5 s. It changes
+   what a power cut can lose for every writer, so it is read
+   before it is built, here and, if you will, by a cold
+   reader of yours who knows what the lane's cargo and rustc
+   ask of a volume.
+3. What the author itself asks to be judged first: a failed
+   call today undoes everything staged, and in a group that
+   would undo calls already answered Ok; the boot log would
+   miss its last 5 s before a hang; the page cache and the
+   clean-mount checks assume nothing is staged between
+   calls. Our fixed points for it: the volume after a cut is
+   one whole past state; fsync and its kin, our own apps'
+   save, unmount, eject, shutdown and the installer are
+   durable at return; save by rename never shows the new
+   name with old or empty contents; an error at the group's
+   commit reaches someone; staged data is charged and
+   bounded. Paths allowed: that file, libs/fs/unafs/, and
+   unaos/crates/kernel/src/fs/unafs.rs at that sha.
+4. THE INSTALL LANE on the stage tree (696fe0de9), which
+   holds the storage range with your FAT32 tree writer: all
+   nine disk checks PASS: blank and start; beside another
+   system, image check and start; cut, rerun, image check
+   and start. The line of the beside leg, earlier tip:
+   :: INSTALL4: beside port=1 table=ok old=2/2 untouched=3/3
+   esp=512 unafs=5174 cloned=4096 files=13 verified=13
+   fsck=ok ms=71329 -> PASS ::
+   with the three long firmware names read back, bytes the
+   same. The lane as a whole is RED: its tenth leg boots the
+   general tests and seven failed there under a loaded host,
+   one of them (the keyboard queue, 2.9 s against 50 ms)
+   also on our other branch, so not load. Nothing merges
+   until the lane is green.
+5. A scheduler fault found here that your tree shares if its
+   sched::run is as ours: interrupts were opened only when a
+   core was idle, so a Linux call that waits by yielding with
+   interrupts masked keeps the core from ever taking its
+   timer tick, and nothing asleep on that core wakes. Cure:
+   one sti; nop; cli per round of the loop with no task
+   current (exec-selfhost 42973db1a, with tests sleepwake;
+   reviewed here: yes). It comes with the join.
