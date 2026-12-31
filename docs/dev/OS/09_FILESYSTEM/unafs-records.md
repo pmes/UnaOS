@@ -200,15 +200,17 @@ magic. A v3–v5 block has no meta trailer; a block without a spill trailer is b
 pre-v4 format.
 
 **What was not read is not nothing** (FSCKFREE, SR10912). After the last part found, the rest of the block is 0.
-*Stray bytes* are all bytes there that are not 0 (but a times trailer that a build does not know), a name that goes on after a NUL (its
-length grew over a trailer), and one flipped bit in the magic of the meta trailer, which is read as if it were right. An inode is
+*Stray bytes* are all bytes there that are not 0 (but a times trailer that a build does not know). An inode is
 *not read whole* when a lost part can be among them: TWO or more bytes that are not 0 lie 24 or more bytes after the last part (what
 names a block has a block number and a length; a remnant that ends sooner is of the name or the times), or its name goes on after a
 NUL. A folder or a system inode whose meta trailer is right behind the record and whose contents go to `size` without a hole has lost
 nothing, whatever follows. **Who may write over stray bytes:** every change of an inode that is read whole (its block is laid down fresh, and
 that is the repair), and `fsck --repair`, also of one not read whole when every block in use has exactly the owners the reference map
 counts. `fsck` names stray bytes, and they alone are no fault: the volume is clean. (No reader uses them; the installer goes by the
-verdict, and one such bit in the source would come again with every copy.) An inode not read whole is read as far as it goes. No other write touches it; deleting it, or saving a
+verdict, and one such bit in the source would come again with every copy.) *Torn* (`torn_inodes`, `torn_snapshots`) is a block in which bytes were changed that some
+build reads, and no block can be missing for it: one flipped bit in the magic of the meta or the times trailer (put right in RAM), or two or
+more bytes that are not 0 in the 24 behind the last part, where a times trailer can have been, whose nanoseconds are then lost, or a name that goes on after a NUL. The volume is
+not clean; nothing is held; the next change or a repair lays the block down whole; in a snapshot it goes when that is dropped. An inode not read whole is read as far as it goes. No other write touches it; deleting it, or saving a
 new file over its name, releases its own block only; a snapshot's list of blocks names only its own block.
 On a volume with a ROCOMPAT bit the reader does not know such bytes are a later build's and no damage; it is read only there (SR10913).
 The extents of a spill index, of a stored `una:versions` payload and of an attribute have no holes, and a ring's payload ends
@@ -220,7 +222,7 @@ contents to `size`; a sector of zeros, or a lower count, reads as a list of none
 name that is not in what can be read of such a list is an error, not "no such name", and the list is not written back. While
 the snapshot index is so, nothing is released: no repair, no drain at mount, no new snapshot. A damaged queue waits, and the volume mounts.
 **An inode that names a parent which does not name it**, nor any other folder does, is named by `fsck` (`nameless_inodes`); the volume is
-not clean, and a repair with nothing in doubt puts it back into that folder under its own name (`found-<id>` if that is taken; into the top
+not clean, and a repair with nothing in doubt puts it back into that folder under its own name (`found-<id>` if that is taken, then `found-<id>-2` and so on; into the top
 folder if its own is no more, and there it is the kernel's if it has no `owner`). An inode with parent 0 was given no folder and is not judged; before
 version 6 no inode names its parent, so there only the end of the list is looked at. Children of a damaged folder are not named one by one.
 

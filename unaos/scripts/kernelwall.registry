@@ -41,7 +41,7 @@ dep type_core path:unaos/libs/sys/type_core APP-DEBT owner=MATRIX queue=KWOUT-MA
 dep type_registry_core path:unaos/libs/sys/type_registry_core APP-DEBT owner=MATRIX queue=KWOUT-MATRIX ruled:R142 size=6483 cite=fs/appres.rs:42 features=- -- the type registry (which program opens what)
 dep uart_16550 crates.io KERNEL cite=arch/x86_64/serial.rs:19 features=default -- the x86 serial port driver
 dep una-abi path:unaos/crates/una-abi KERNEL size=59902 cite=aether.rs:271 features=- -- the ring-3 ABI (syscall numbers and wire layouts)
-dep unafs path:unaos/libs/fs/unafs KERNEL size=1090748 ledger=SR10912 cite=keyring.rs:713 features=- -- the native filesystem the kernel mounts as root
+dep unafs path:unaos/libs/fs/unafs KERNEL size=1095028 ledger=SR10912 cite=keyring.rs:713 features=- -- the native filesystem the kernel mounts as root
 dep unaos-boot-info path:unaos/crates/boot-info KERNEL size=14245 cite=hw.rs:750 features=unaos_ivb -- the loader-to-kernel boot record
 dep unaos-xusb-fw path:unaos/crates/xusb-fw KERNEL size=1060 build=yes buildrs=38edcc5205acbf80f359c3fdb64ab79122976b7aa5dd5503dc798ca6a79d9f3d cite=arch/aarch64/xusb_tegra.rs:1499 features=- -- the Tegra xHCI controller firmware blob (optional)
 dep usbnet_core path:unaos/libs/sys/usbnet_core KERNEL size=9694 cite=drivers/xhci/mod.rs:17307 features=- -- the USB Ethernet framing codec the usbnet driver speaks

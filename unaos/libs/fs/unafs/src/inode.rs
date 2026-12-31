@@ -182,6 +182,14 @@ pub struct Inode {
     /// part that names blocks can be among them: any write of the inode lays the block down fresh, and that mends it.
     /// Read-side only.
     pub stray: bool,
+    /// FSCKFREE (SR10912): bytes that some build reads were changed, and no block can be missing for it: one bit of a trailer's magic,
+    /// put right here, or a times trailer that is lost. Any write lays the block down whole. Read-side only.
+    pub torn: bool,
+}
+
+/// FSCKFREE (SR10912): is it `magic` with one bit flipped?
+fn one_bit_off(bytes: Option<&[u8]>, magic: u64) -> bool {
+    bytes.is_some_and(|m| m.iter().zip(magic.to_le_bytes()).map(|(a, b)| (a ^ b).count_ones()).sum::<u32>() == 1)
 }
 
 /// FILEVERSIONS (B714): an extent-backed `una:versions` payload (§R17 form 1): `len` bytes across `index`.
@@ -229,13 +237,13 @@ pub const INODE_NS_LEN: usize = 24;
 /// block. A name whose length grew can also have swallowed a trailer whole: it then goes on after a NUL.
 ///
 /// A lost part leaves TWO such bytes or more, because whatever names a block has a block number and a length, and neither is 0.
-/// One alone is damage to the zeros. The answer: (stray, can hold a lost part).
-fn owner_lost(rest: &[u8], name: Option<&str>) -> (bool, bool) {
+/// One alone is damage to the zeros. The answer: (stray, can hold a lost part, the times can be lost).
+fn owner_lost(rest: &[u8], name: Option<&str>) -> (bool, bool, bool) {
     let swallowed = name.is_some_and(|n| n.trim_end_matches('\0').contains('\0'));
     let far = rest.iter().skip(INODE_NS_LEN).filter(|b| **b != 0).take(2).count();
     let times = rest.starts_with(&INODE_NS_MAGIC.to_le_bytes()); // a times trailer this build does not read
-    let near = !times && rest.iter().take(INODE_NS_LEN).any(|b| *b != 0);
-    (swallowed || near || far != 0, swallowed || far > 1)
+    let near = if times { 0 } else { rest.iter().take(INODE_NS_LEN).filter(|b| **b != 0).count() };
+    (near != 0 || far != 0, swallowed || far > 1, swallowed || near > 1)
 }
 
 impl Inode {
@@ -256,7 +264,8 @@ impl Inode {
     /// Parse a times trailer at the head of `bytes`; absent = whole seconds. The length it takes.
     fn apply_ns(&mut self, bytes: &[u8]) -> Result<usize, InodeError> {
         let word = |o: usize| bytes.get(o..o + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
-        if bytes.get(..8) != Some(&INODE_NS_MAGIC.to_le_bytes()[..]) {
+        self.torn |= one_bit_off(bytes.get(..8), INODE_NS_MAGIC) && word(8) == Some(INODE_NS_LEN as u32);
+        if !self.torn && bytes.get(..8) != Some(&INODE_NS_MAGIC.to_le_bytes()[..]) {
             return Ok(0);
         }
         let (Some(len), Some(c), Some(m), Some(a)) = (word(8), word(12), word(16), word(20)) else {
@@ -323,6 +332,7 @@ impl Inode {
             versions_store: None,
             unread: false,
             stray: false,
+            torn: false,
         }
     }
 
@@ -517,7 +527,7 @@ impl Inode {
         // FSCKFREE (SR10912): the meta trailer with one bit of its magic flipped is the meta trailer: nothing else a writer puts
         // there is that near, and without it a folder reads as one that has lost everything behind its record.
         let mut put_right = Vec::new();
-        let near = bytes.get(len..len + 8).is_some_and(|m| m.iter().zip(INODE_META_MAGIC.to_le_bytes()).map(|(a, b)| (a ^ b).count_ones()).sum::<u32>() == 1);
+        let near = one_bit_off(bytes.get(len..len + 8), INODE_META_MAGIC);
         if near {
             put_right.extend_from_slice(bytes);
             put_right[len..len + 8].copy_from_slice(&INODE_META_MAGIC.to_le_bytes());
@@ -542,9 +552,9 @@ impl Inode {
             len += inode.apply_versions(&bytes[len..])?;
             len += inode.apply_ns(bytes.get(len..).unwrap_or_default())?;
         }
-        let lost;
-        (inode.stray, lost) = owner_lost(bytes.get(len..).unwrap_or_default(), inode.name.as_deref());
-        inode.stray |= near;
+        let (lost, times);
+        (inode.stray, lost, times) = owner_lost(bytes.get(len..).unwrap_or_default(), inode.name.as_deref());
+        inode.torn |= near || times;
         // FSCKFREE (SR10912): a folder or a system inode has no holes and keeps no versions that name blocks. With its meta
         // trailer right behind the record (so the attributes are whole) and contents to the end, nothing of it is missing.
         inode.unread = lost && !(meta && inode.unbroken() && (spill.is_some() || inode.reach() >= Some(inode.size)));
@@ -750,6 +760,7 @@ impl Decode for Inode {
             versions_store: None,
             unread: false,
             stray: false,
+            torn: false,
         })
     }
 }

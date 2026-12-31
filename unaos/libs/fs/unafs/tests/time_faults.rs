@@ -642,7 +642,8 @@ fn d01_lookup() {
     let mut fs = UnaFS::mount(dev).unwrap();
     for q in ["Dir/self", "Dir/gone", "Dir/max", "Dir/sys", "Dir/two", "Dir/none"] { println!("d01 hostile {q}: {:?}", fs.resolve_path(q).map_err(|e| e.to_string())); }
     println!("d01 cycle depth 3000: {:?}", fs.resolve_path(&format!("Dir{}", "/self".repeat(3000))).is_ok());
-    // find and ls agree on damage, for every mutation of the head
+    // For every mutation of the head: find answers what stands in the part of the list that can be read, and for a name that does not,
+    // never "no such name", for this list ends before its contents do (SR10912), which is why ls refuses it whole.
     let mut x = 1234567u64;
     let mut rnd = || { x ^= x << 13; x ^= x >> 7; x ^= x << 17; x };
     let mut diff = 0;
@@ -650,14 +651,17 @@ fn d01_lookup() {
         let mut c = b.clone();
         for _ in 0..1 + rnd() % 3 { c[(rnd() as usize) % raw.len()] = rnd() as u8; }
         fs.test_device_mut().write_block(at, &c).unwrap();
+        let bytes = fs.read_data(d, 0, size).unwrap();
+        let lenient = unafs::codec::deserialize::<Vec<unafs::DirEntry>>(&bytes);
         for n in ["self", "gone", "two", "none"] {
-            let want = fs.ls(d).map(|v| v.into_iter().find(|e| e.name == n).map(|e| e.inode_id));
+            assert!(fs.ls(d).is_err());
+            let want = lenient.as_ref().map(|v| v.iter().find(|e| e.name == n).map(|e| e.inode_id));
             let got = fs.resolve_path(&format!("Dir/{n}"));
-            let same = match (&want, &got) { (Err(_), Err(_)) => true, (Ok(None), Err(e)) => matches!(e, unafs::fs::FileSystemError::RootMissing), (Ok(Some(i)), Ok(j)) => i == j, (Ok(Some(i)), Err(_)) => fs.inode_block(*i).is_none(), _ => false };
+            let same = match (&want, &got) { (Err(_), Err(_)) => true, (Ok(None), Err(e)) => matches!(e, unafs::fs::FileSystemError::CorruptVolume(_)), (Ok(Some(i)), Ok(j)) => i == j, (Ok(Some(i)), Err(_)) => fs.inode_block(*i).is_none(), _ => false };
             if !same { diff += 1; }
         }
     }
-    println!("d01 80,000 lookups in damaged folders: {diff} differ from the listing");
+    println!("d01 80,000 lookups in damaged folders: {diff} differ from the list as far as it reads");
     assert_eq!(diff, 0);
 }
 

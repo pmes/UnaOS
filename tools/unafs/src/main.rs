@@ -730,6 +730,12 @@ fn print_damage<D: unafs::storage::BlockDevice>(fs: &mut UnaFS<D>, r: &unafs::fs
     for (id, key) in &r.damaged_rows {
         println!("  damaged attribute    : {} '{key}' (set it anew or remove it)", name(id));
     }
+    for id in &r.torn_inodes {
+        println!("  trailer damaged      : {} (its contents are whole; the nanoseconds of its times can be lost; --repair lays it down whole)", name(id));
+    }
+    if !r.torn_snapshots.is_empty() {
+        println!("  trailer damaged      : in snapshots {:?} (their contents are whole; it goes when the snapshot is dropped)", r.torn_snapshots);
+    }
     for id in &r.stray_inodes {
         println!("  stray bytes          : {} (nothing is lost; --repair writes them over)", name(id));
     }

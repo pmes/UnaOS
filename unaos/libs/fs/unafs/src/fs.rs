@@ -3236,6 +3236,7 @@ impl<D: BlockDevice> UnaFS<D> {
     fn of_later_build(&self, mut inode: Inode) -> Inode {
         inode.unread &= !self.read_only();
         inode.stray &= !self.read_only();
+        inode.torn &= !self.read_only();
         inode
     }
 
@@ -3243,7 +3244,7 @@ impl<D: BlockDevice> UnaFS<D> {
     /// it is missing: every block in use has its owner.
     pub(crate) fn rewrite_stray(&mut self, id: u64) -> Result<(), FileSystemError> {
         let mut inode = self.read_inode(id)?;
-        (inode.unread, inode.stray) = (false, false);
+        (inode.unread, inode.stray, inode.torn) = (false, false, false);
         self.write_inode(&inode)
     }
 
@@ -3563,7 +3564,7 @@ impl<D: BlockDevice> UnaFS<D> {
 
     /// `inode` in a new block; the old one and all it names stay counted.
     fn lay_down(&mut self, inode: &mut Inode) -> Result<(), FileSystemError> {
-        (inode.unread, inode.stray) = (false, false);
+        (inode.unread, inode.stray, inode.torn) = (false, false, false);
         let block = self.encode_inode_block(inode)?;
         let nb = self.alloc_block()?;
         self.write_fresh(nb, &block)?;
@@ -3697,13 +3698,9 @@ impl<D: BlockDevice> UnaFS<D> {
                     dir = ROOT_INODE_ID;
                 }
                 let mut entries = fs.ls(dir)?;
-                let name = match inode.name.clone() {
-                    Some(n) if !n.is_empty() && !entries.iter().any(|e| e.name == n) => n,
-                    _ => format!("found-{id}"),
-                };
-                if entries.iter().any(|e| e.name == name) {
-                    return Err(FileSystemError::FileExists);
-                }
+                let free = |n: &String| !n.is_empty() && !entries.iter().any(|e| e.name == *n);
+                let found = (1..=entries.len() + 1).map(|k| if k == 1 { format!("found-{id}") } else { format!("found-{id}-{k}") });
+                let name = inode.name.clone().into_iter().chain(found).find(free).ok_or(FileSystemError::FileExists)?;
                 if dir != parent && !matches!(inode.row("owner"), Ok(Some(_))) {
                     let owner = AttributeValue::String("kernel".into());
                     fs.index_apply(&[], &[IndexFact::new("owner", &owner, id)])?;

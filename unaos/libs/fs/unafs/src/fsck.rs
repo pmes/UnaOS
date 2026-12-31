@@ -101,6 +101,11 @@ pub struct FsckReport {
     /// FSCKFREE (SR10912): inodes whose block holds stray bytes after a record that is whole. Nothing is lost: a repair, or the
     /// next change of the inode, writes them over.
     pub stray_inodes: Vec<u64>,
+    /// FSCKFREE (SR10912): inodes in whose block bytes that some build reads were changed, and no block can be missing for it
+    /// ([`Inode::torn`]). A repair lays them down whole.
+    pub torn_inodes: Vec<u64>,
+    /// The same in kept snapshots, by generation: it goes when the snapshot is dropped.
+    pub torn_snapshots: Vec<u64>,
     /// FSCKFREE (SR10912): with damage, the blocks in use that no readable record names. They can be the damaged file's, so
     /// they stay in use; `leaked_blocks` is empty then.
     pub held_blocks: Vec<u64>,
@@ -137,6 +142,8 @@ impl FsckReport {
             && self.short_blocks.is_empty()
             && self.damaged_rows.is_empty()
             && self.nameless_inodes.is_empty()
+            && self.torn_inodes.is_empty()
+            && self.torn_snapshots.is_empty()
             && !self.in_doubt() // stray bytes are named, and no fault of the volume: no reader uses them, nothing of it is missing
     }
 
@@ -151,6 +158,8 @@ impl FsckReport {
             ("damaged rows, inode", self.damaged_rows.len(), self.damaged_rows.first().map(|r| &r.0)),
             ("blocks without an owner", self.leaked_blocks.len(), self.leaked_blocks.first()),
             ("blocks counted too low", self.short_blocks.len(), self.short_blocks.first()),
+            ("inodes with a damaged trailer", self.torn_inodes.len(), self.torn_inodes.first()),
+            ("snapshots with a damaged trailer", self.torn_snapshots.len(), self.torn_snapshots.first()),
             ("inodes that their folder does not name", self.nameless_inodes.len(), self.nameless_inodes.first()),
             ("inodes with a wrong name or parent", self.bad_parent_links.len(), self.bad_parent_links.first()),
             ("index entries of no inode", self.orphan_inodes.len(), self.orphan_inodes.first()),
@@ -203,6 +212,7 @@ struct Walk {
     versions: BTreeSet<u64>,
     /// Inodes with stray bytes.
     stray: BTreeSet<u64>,
+    torn: BTreeSet<u64>,
     shared: Vec<(u64, u64, u64)>,
     rows: Vec<(u64, alloc::string::String)>,
     /// Versions by inode, as the rings have them and as the ledger says.
@@ -219,6 +229,7 @@ struct Walk {
     snapshots: BTreeSet<u64>,
     short_snapshots: BTreeSet<u64>,
     stray_snapshots: BTreeSet<u64>,
+    torn_snapshots: BTreeSet<u64>,
 }
 
 /// Is this error about what the bytes say (and not about reading them, or about this machine)?
@@ -420,8 +431,10 @@ impl<D: BlockDevice> UnaFS<D> {
             walk.damaged.append(missing);
             walk.snapshots.append(&mut walk.short_snapshots);
         }
-        let stray_inodes: Vec<u64> = walk.stray.difference(&walk.damaged).copied().collect();
-        let stray_snapshots: Vec<u64> = walk.stray_snapshots.difference(&walk.snapshots).copied().collect();
+        let stray_inodes: Vec<u64> = walk.stray.iter().filter(|i| !walk.damaged.contains(i) && !walk.torn.contains(i)).copied().collect();
+        let stray_snapshots: Vec<u64> = walk.stray_snapshots.iter().filter(|g| !walk.snapshots.contains(g) && !walk.torn_snapshots.contains(g)).copied().collect();
+        let torn_inodes: Vec<u64> = walk.torn.difference(&walk.damaged).copied().collect();
+        let torn_snapshots: Vec<u64> = walk.torn_snapshots.difference(&walk.snapshots).copied().collect();
         let damaged_rows = core::mem::take(&mut walk.rows);
         let nameless = core::mem::take(&mut walk.nameless);
         let nameless_inodes: Vec<u64> = nameless.iter().map(|n| n.0).collect();
@@ -439,6 +452,8 @@ impl<D: BlockDevice> UnaFS<D> {
                 damaged_rows,
                 stray_inodes,
                 stray_snapshots,
+                torn_inodes,
+                torn_snapshots,
                 nameless_inodes,
                 high_blocks,
                 ..FsckReport::default()
@@ -486,6 +501,8 @@ impl<D: BlockDevice> UnaFS<D> {
             damaged_rows,
             stray_inodes: stray_inodes.clone(),
             stray_snapshots,
+            torn_inodes: torn_inodes.clone(),
+            torn_snapshots,
             nameless_inodes,
             high_blocks,
             ..FsckReport::default()
@@ -503,7 +520,7 @@ impl<D: BlockDevice> UnaFS<D> {
         // other `Err` = none landed (the rule on `CommitStats`).
         let repaired = (|| -> Result<(), FileSystemError> {
             // Phase 0 (FSCKFREE SR10912): stray bytes written over.
-            for id in stray_inodes {
+            for id in stray_inodes.into_iter().chain(torn_inodes) {
                 self.rewrite_stray(id)?;
             }
 
@@ -635,7 +652,7 @@ impl<D: BlockDevice> UnaFS<D> {
                     let c = walk.counts.entry(b).or_insert((0, 0));
                     c.0 = c.0.saturating_add(n);
                 }
-                for (found, into) in [(s.damaged, &mut walk.snapshots), (s.short, &mut walk.short_snapshots), (s.stray, &mut walk.stray_snapshots)] {
+                for (found, into) in [(s.damaged, &mut walk.snapshots), (s.short, &mut walk.short_snapshots), (s.stray, &mut walk.stray_snapshots), (s.torn, &mut walk.torn_snapshots)] {
                     if !found.is_empty() {
                         into.insert(snap.generation);
                     }
@@ -688,6 +705,9 @@ impl<D: BlockDevice> UnaFS<D> {
         };
         if inode.stray {
             walk.stray.insert(id);
+        }
+        if inode.torn {
+            walk.torn.insert(id);
         }
         if imap.is_none() && !inode.unread && inode.parent != 0 && id >= crate::superblock::FIRST_USER_INODE_ID {
             walk.parents.push((id, inode.parent));
