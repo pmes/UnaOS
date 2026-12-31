@@ -16,9 +16,22 @@ without a `--check-cfg` that brings a new name. `alloc`, with three names in its
 
 Use an `FxIndexSet`: the names stay in the order in which they are written. The `#[allow(rustc::potential_query_instability)]` on the loop is no longer needed.
 
-**To see it** (`rustc` of 2026-10-26, `library/alloc`): compile `alloc` twice, the second time with `--check-cfg 'cfg(target_os, values("unaos"))'`
-added, and compare the two `.rmeta`. The cargo builder measured this; not repeated here.
+**To see it**:
 
-**Test**: none is added. One that fails without the change needs an exact number of interned symbols, so it would stop testing with the next new symbol.
-The existing tests of the attribute (`tests/rustdoc-ui/doc-cfg*`, `tests/rustdoc-ui/lints/doc_cfg_hide*`, `tests/rustdoc-html/doc-cfg/`,
-`tests/rustdoc-json/doc_cfg.rs`): TESTRESULT
+    #![feature(doc_cfg)]
+    #![doc(auto_cfg(hide(no_a, no_b, no_c, no_d, no_e, no_f, no_g, no_h, test, target_os)))]
+    pub fn f() {}
+
+`rustc --crate-type lib --emit metadata`, once plain and once with `--check-cfg 'cfg(target_os, values("zzqx1", "zzqx2", "zzqx3"))'`. The two `.rmeta`
+differ with the nightly of 2026-10-26 and are the same with this change. Done here, on Linux.
+
+**Test**: none is added. A run-make test that does the above would be the shape, if they want one.
+
+## Checked here (not part of the description)
+
+`x.py test` for the attribute's tests needs LLVM, which this machine does not build: NOT RUN. In its place, the changed rustdoc against the released one of
+the same commit, on the files of those tests: the 12 in `tests/rustdoc-ui` with the attribute (doctests left out) print the same; for 9 files of
+`tests/rustdoc-html` the pages are the same but for the version text; `tests/rustdoc-json/doc_cfg.rs` gives the text its test asks for. Tidy passes.
+
+On a machine with LLVM: `python3 x.py test --stage 1 --no-fail-fast tests/rustdoc-ui/doc-cfg.rs tests/rustdoc-ui/doc-cfg-2.rs tests/rustdoc-ui/doc-cfg-3.rs
+tests/rustdoc-ui/doc-cfg-4.rs tests/rustdoc-ui/lints/doc_cfg_hide.rs tests/rustdoc-ui/lints/doc_cfg_hide-2.rs tests/rustdoc-html/doc-cfg tests/rustdoc-json/doc_cfg.rs`

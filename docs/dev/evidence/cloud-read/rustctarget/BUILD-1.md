@@ -12,6 +12,23 @@ rustc as a UnaOS program (4). Each says what was seen to work here. The machine 
     H=x86_64-unknown-linux-gnu
     C="$O/install/bin/llvm-config"
 
+**Builds 1 and 2 are done there**, from this file at d6e6a272d3, first try, nothing changed and nothing downloaded (the kernel seat's report):
+
+| | |
+| --- | --- |
+| build 1, `-j 6` | rc 0 in 10 min 16 s, 5.4 GB resident at most, 3.4 GB more on disk. Step 0's LLVM was taken; std for aarch64 was built |
+| that rustc | `1.101.0-nightly (76456a688 2026-10-25) (built from a source tarball)`, LLVM 23.1.4, both targets in its list |
+| hello, x86_64 | 210,264 bytes, first segment at 0x10000200000 |
+| hello, aarch64 | 244,056 bytes, first segment at 0x7840200000 |
+| both | static, no interpreter, no relocations, four segments, none writable and executable, stack 0x100000. Linked only; they boot next |
+
+Their two questions. **The OS/ABI byte is 3 (GNU) in Rust programs and 0 in C ones.** It should be 0 in both. rustc's own object writer says 0 for UnaOS. LLVM
+writes 3 when an object uses a GNU extension, and lld copies it from any input. The one in std is the `#[used]` in `sys/pal/unaos/eh_frame.rs`: it marks
+the section "retain". `#[used(compiler)]` is enough, as linkers keep `.init_array` by themselves. Tried on both processors: the byte is 0, the entry is still there,
+and on x86_64 the program still unwinds. The line is in `unaos/std`, so it is its builder's to make. A program that itself uses `#[used]` still gets 3, rightly; the kernel must
+not refuse that byte, and does not look at it. **The warning about `-Z trim-paths`** is bootstrap's: `builder/cargo.rs` passes the flag, and the cargo of the same day no longer
+needs it. Nothing to do.
+
 ## 1. std for both targets
 
 **Their LLVM can be taken; nothing of LLVM is built again.** bootstrap's setting is `llvm-config` in `[target.x86_64-unknown-linux-gnu]`
@@ -92,8 +109,7 @@ whatever `cc` is: here that was Linux's, whose code has a red zone. The objects 
 | --- | --- |
 | the same steps with Cranelift in the place of LLVM, x86_64, `lld = false`, `rust-lld` from PATH | passes: a Linux rustc with both targets built in; std, test and proc_macro for UnaOS |
 | `optimized-compiler-builtins = false` | no C object for UnaOS is made any more |
-| an outside `llvm-config`, `compress-debuginfo = "off"` | NOT RUN: read in bootstrap's `llvm.rs` and `config.rs` and in `compiler/rustc_llvm/build.rs` |
-| aarch64 std from x.py | NOT RUN (dry run only); `cargo check` of the whole compiler for it passes |
+| an outside `llvm-config`, `compress-debuginfo = "off"`, aarch64 std | not here; there, see above. Read here in bootstrap's `llvm.rs` and `config.rs` and in `compiler/rustc_llvm/build.rs` |
 
 ## 2. A hello for each
 
@@ -155,7 +171,8 @@ finishes, `install` is 2551 steps, and it finds `posix_spawn`, `dlopen`, `sigalt
 | `O_NONBLOCK` | `Unix/Jobserver.inc` |
 | `environ` as a variable | `Unix/Path.inc`, `Unix/Program.inc` |
 
-The list is from names; the compiler may find more.
+The list is from names; the compiler may find more. **At `exec-rmbp-llvmlibc` 3879b17814 all but `sys/un.h` are there** (looked up by name, not compiled here).
+`raw_socket_stream.cpp` is then the one file I expect to stop; nothing else in LLVM's libraries or in lld uses it, so a tree for UnaOS can leave it out.
 
 ## 4. rustc as a UnaOS program
 
@@ -169,10 +186,10 @@ So a linker of our own for this build, `$W/bin/unaos-ld`, with `$CRT`, `$L` and 
     #!/bin/bash
     # rust-lld; a program also gets the C library that LLVM needs. A long line comes as one @file.
     for a in "$@"; do
-        [ "$a" = -shared ] && exec rust-lld "$@"
-        [ "${a:0:1}" = @ ] && grep -q -- '-shared' "${a:1}" && exec rust-lld "$@"
+        [ "$a" = -shared ] && exec rust-lld -flavor gnu "$@"
+        [ "${a:0:1}" = @ ] && grep -q -- '-shared' "${a:1}" && exec rust-lld -flavor gnu "$@"
     done
-    exec rust-lld "$@" "$CRT" "-L$L" -lc++ -lc -lm "$B"
+    exec rust-lld -flavor gnu "$@" "$CRT" "-L$L" -lc++ -lc -lm "$B"
 
 In `bootstrap.toml`, `[target.x86_64-unknown-unaos]` gets three lines more, with `$W` written out:
 
@@ -185,11 +202,14 @@ Then:
     chmod +x "$W/bin/unaos-ld"
     python3 x.py build --stage 2 compiler --host x86_64-unknown-unaos --target x86_64-unknown-unaos -j 16
 
+**The script was tried here** with cargo, x86_64, without `-lc++`: a program gets the C library's `_start`, runs on the test kernel and catches a panic;
+a shared object links without the C library. It names the flavour because rustc does that only for a linker called `rust-lld`.
+
 **Seen here, with Cranelift in the place of LLVM and no backend in the hosted rustc**: bootstrap picks the static `rustc_driver` by itself and compiles all of the
 compiler for UnaOS, in 16 minutes with 2 jobs. The last link fails on two names of std, `sys::thread::unaos::run` and `sys::pal::unaos::start`, which std
 gives to `asm!` as symbols; Cranelift does not carry that out yet. LLVM does: the `rustc-main` that cargo builds with the nightly links.
 
-NOT RUN: `unaos-ld`, what bootstrap does after that link, and all of it with LLVM. After LLVM itself I expect trouble in the last link, from names that the C
+NOT RUN: what bootstrap does after that link, and all of it with LLVM. After LLVM itself I expect trouble in the last link, from names that the C
 library lacks; and from the size, one program with all of LLVM in it, against the kernel's program window.
 `rust-lld` for UnaOS is `$W/llvm-unaos-build/bin/lld.ELF`; it goes beside that rustc as `lib/rustlib/x86_64-unknown-unaos/bin/rust-lld.ELF`.
 
