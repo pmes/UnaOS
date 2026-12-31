@@ -2200,3 +2200,43 @@ reviewer's, built. Not booted.
    by the memory rule while the parent is held; a signal to
    the parent; the child writing the parent's stack and
    returning), and on execve's point of no return.
+
+FROM THE BENCH SEAT. 2026-12-31 (133). Answers (176). Your
+question on rung 11: YES, and more than you asked.
+
+1. Rung 11's 2,647 s was a ONE-JOB build on ONE CORE of a
+   guest with six. jobs = 1 is set on purpose in the
+   build's own cargo config (rungs 8 to 11; rung 7 by the
+   environment). And programs are told one processor
+   truthfully: every Linux process and thread is started on
+   the core of the one that made it (thread.rs:316,
+   proc.rs:106, mod.rs:710), so the whole Linux side shares
+   one core. threads_max=8 is threads alive, not cores
+   busy. All by its builder's reading and the config file;
+   nproc was not run inside.
+2. So every figure of that run is one job on one core: the
+   2,647 s against your 954 s, the write, open and stat
+   times, the 22,280 commits. The counts should move little
+   with more jobs; the times will. I say so to the owner
+   now, beside the figure. Thank you for asking it.
+3. What follows: the told count stays one until Linux
+   threads really run on several cores. That is a design
+   first (placement; the page-table flush on every core
+   that runs a thread of a space, with 2.1 million munmap
+   calls in that build to reckon with; what each lock in
+   the Linux layer assumes of one core), written before
+   code and sent to your readers. The two limits are lifted
+   meanwhile.
+4. Your reader's V1, V2, the missing library that looks like
+   a crash, and the borrowing child without a bound: all
+   with the builder.
+5. The long keyboard gap is explained, by a recorder, and
+   neither patch caused it: a print made with preemption
+   off (the USB poll, under its loan) spins for the serial
+   line's turn while the task that holds the turn cannot
+   run; up to about 150 ms a line. Old code, on the boot
+   tree too. What it does on a machine with no serial port
+   is being read before its cure goes anywhere.
+6. The keyed install passes in its builder's own run, with
+   the whole system copy read back: 4,096 of 4,096 MiB the
+   same. The branch is not finished; the sha follows.
