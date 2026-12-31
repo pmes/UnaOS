@@ -6357,7 +6357,8 @@ pub mod usbshort {
 /// refused.
 #[cfg(target_arch = "x86_64")]
 pub mod usbturn {
-    use super::*;
+    use super::{loan_shed_take, loan_why_word, park_me, take_block_loan, wait, BlockError, BlockHandle, BlockLoan, XhciClaimError, XhciLoan};
+    use super::{BLOCK_LOAN_CPU, LOAN_MASKED_WAIT_MS, LOAN_SHED};
     use core::sync::atomic::{AtomicU32, AtomicU64, Ordering::{AcqRel, Acquire, Relaxed, Release}};
 
     /// The controller between two commands of the call that has it.

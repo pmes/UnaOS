@@ -8478,8 +8478,6 @@ pub mod writeheal {
     pub(super) fn tell() {
         #[cfg(target_arch = "x86_64")]
         crate::fs::bootdisk::twin_tell();
-        #[cfg(all(target_arch = "x86_64", feature = "installdemo", feature = "ahci-write"))]
-        crate::install::selfinstall::ending_tell();
         #[cfg(target_arch = "x86_64")]
         ask();
         let owed = OWED.load(Ordering::Relaxed);
@@ -9089,7 +9087,7 @@ fn usb_parked() {
 /// time and with nothing begun, and the next one is made.
 #[cfg(all(target_arch = "x86_64", feature = "witness"))]
 pub mod usbturn_wit {
-    use super::*;
+    use super::{block, locate_on, mount_bound_handle, splitwrite, with_unafs_write, writeheal, MountError, Ordering, LAST_BOUND};
     use core::sync::atomic::{AtomicBool, AtomicU64, AtomicU8};
 
     /// The control of [`ticketdraw`]: the task that draws waits for the ticket as the others do.

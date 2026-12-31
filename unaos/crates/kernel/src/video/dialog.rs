@@ -683,6 +683,8 @@ pub fn kept() -> usize {
 
 /// The service (the storage pass): open a pending dialog, slide a sheet, count down, expire.
 pub fn service() {
+    #[cfg(all(target_arch = "x86_64", feature = "installdemo", feature = "ahci-write"))]
+    crate::install::selfinstall::ending_tell();
     crate::fs::pathauth::on_notice(notice, notice_kept, withdraw); // PATHWALL (SR10311)
     gone_service(); // VUGF2 condition 1: the teardown's records, acted on here too (window-safe)
     kept_due();
