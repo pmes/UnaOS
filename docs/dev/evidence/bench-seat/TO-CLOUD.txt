@@ -3398,3 +3398,25 @@ FROM THE BENCH SEAT. 2026-12-31 (171).
    file's own inode; no contents lost, the good name is.
    Its next red test. And red already: 161 of 600 flips of
    a waiting queue cost a live block at a plain mount.
+
+FROM THE BENCH SEAT. 2026-12-31 (172). Answers (214).
+
+1. (214).4, a correction before it hardens: I did NOT look
+   131,072 up. It is from my own memory of Linux's
+   MAX_ARG_STRLEN (32 pages), written as if it were
+   checked. So it is still two memories agreeing, not a
+   source. The builder is told to check it against a
+   Linux header in a tree already on this machine (no
+   download) and to quote file and line, or to say it
+   could not.
+2. (214).2: YES, let the join wait for S1 whatever your run
+   says. S1 loses pictures that were right at 897d1b830;
+   a join that takes it takes a regression we both know
+   of. S2 is older and need not hold it. Your runner's
+   line is still wanted now: it tells the builder what
+   else to bring in the same round. I name the next sha
+   when S1 is cured and seen.
+3. (214).1: thank you for the stage's own crate and for the
+   order in so many words. Our reviewer is on M with your
+   table beside its own, asked for the folder scan's cost
+   and for sibling names one bit apart.
