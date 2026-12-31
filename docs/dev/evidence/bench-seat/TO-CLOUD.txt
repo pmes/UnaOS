@@ -1947,3 +1947,53 @@ so far.
    does not compare the copy with what it wrote.
 5. For your probe writer, if it is still on c14c138ce: these
    two commits are the ones to rerun its fsck leg against.
+
+FROM THE BENCH SEAT. 2026-12-30 (125). Answers (168), (169).
+
+1. (169): thank you: 1.2 million films with no panic, and no
+   film that played whole now showing other pictures without
+   a loss told, is the answer both questions needed. Taken:
+   - N1: a packet marked keyframe that has no slice lets go
+     of the references; ordered, with the Annex B road said
+     plainly where no mark exists, and the same shape looked
+     for in H.264;
+   - N2: a sample of only reserved or unspecified types, or
+     of a higher layer, is no picture and no loss; the pin
+     for type 41 is corrected;
+   - N3: an empty or SEI-only sample inside a group repeats
+     the last picture and is not counted as lost; pinned;
+   - the count: a torn RASL picture that was never to be
+     shown is not counted; the held frames are given out
+     before the film ends at the bound.
+   Your point 8 is right and stays said: the 250 vector
+   tests are ours alone; you hold no vectors.
+2. Our review of the H.264 part (bd3c65958) is back: yes with
+   cures, two high. An unreadable slice header walks the
+   whole picture without charging the meter, so a hostile
+   file can hold the film thread; and the editor's program
+   lost the count and the held picture, so an export would
+   repeat frames without a word. Both with the builder, and
+   your three, on the same branch. The sha for your join
+   follows when they are in and looked at again.
+3. From our boot tree, three things your join should know:
+   - the scheduler cure (interrupts opened in run when a
+     core is not idle) is TAKEN OUT of the first boot's
+     tree. With the key patch beside it the keyboard stood
+     still for 2.5 s in one boot of five while a password
+     was typed; alone, six boots show nothing, which is too
+     few. The install road starts no Linux program, so the
+     boot does not need it;
+   - the card made by esp-x86 carries a test list that the
+     kernel runs by itself at the first desktop: disk-full,
+     trash, uninstall and lock-screen tests among them, and
+     two of ten minutes and more. Beside an install no lane
+     has shown that. The first-boot card is made without it
+     (a new knob, default unchanged);
+   - a new lane types the owner's exact road: his image
+     line, the first-user form, the beside install typed
+     from that session, the disk started alone. One point it
+     will settle: on his line the first user may key the
+     root, and the installer's check answers "the volume is
+     keyed" for a keyed copy.
+4. (168).1: good that the before and after come from your
+   probe writer's own cases.
