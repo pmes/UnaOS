@@ -350,7 +350,7 @@ file video/lock.rs APP-DEBT ceiling=10915 owner=DESKTOP queue=KWOUT-DESKTOP rule
 file video/login.rs APP-DEBT ceiling=91842 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 -- the login screen
 file video/loginrender.rs APP-DEBT ceiling=6114 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 -- desktop furniture or window-server policy (an application face)
 file video/loginwindow.rs APP-DEBT ceiling=5632 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 -- the login users list
-file video/menubar.rs APP-DEBT ceiling=58231 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 -- desktop furniture or window-server policy (an application face)
+file video/menubar.rs APP-DEBT ceiling=58229 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 -- desktop furniture or window-server policy (an application face)
 file video/metrics.rs APP-DEBT ceiling=8052 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 -- desktop furniture or window-server policy (an application face)
 file video/mod.rs APP-DEBT ceiling=15834 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=6 tokens=6 -- mixed by the mention rule: names app code (ui_status.rs 2, video/dock.rs 1, video/menubar.rs 1, video/notify.rs 1, video/strip.rs 1, video/theme.rs 1) (split owed: the kernel part stays)
 file video/motion.rs APP-DEBT ceiling=5062 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 -- desktop furniture or window-server policy (an application face)
@@ -616,9 +616,9 @@ raise shelltask.rs ceiling=21253 ledger=SR10365 -- exec-heldhome +8, exec-quarry
 raise video/crystal.rs ceiling=37678 ledger=SR10366 -- exec-guardpage +479: the menu test measures how long a press takes to show
 raise video/launcher.rs ceiling=25495 ledger=SR10367 -- exec-heldhome +1350, exec-quarryprincipal +255: file names only for the person who may see them, walked in steps; the file roads of the desktop act as the person logged in (SR10298)
 raise video/quarry/toolbar.rs ceiling=14785 ledger=SR10368 -- exec-heldhome +3331: the search field shows only what the asker may see
-raise video/settings.rs ceiling=194030 ledger=SR10369 -- exec-readers -23, r39 +354, r16 +119, r14 +37, exec-heldhome +10726, exec-quarryprincipal +67, exec-unafsreplace +1: Settings > Users > Kept Folders; the file roads of the desktop act as the person logged in (SR10298); a file is replaced in one step and keeps its earlier versions; a full disk leaves the old file (SR10262)
+raise video/settings.rs ceiling=193993 ledger=SR10369 -- exec-readers -23, r39 +354, r16 +119, r14 +37, exec-heldhome +10726, exec-quarryprincipal +67, exec-unafsreplace +1: Settings > Users > Kept Folders; the file roads of the desktop act as the person logged in (SR10298); a file is replaced in one step and keeps its earlier versions; a full disk leaves the old file (SR10262)
 raise video/wallpaper.rs ceiling=21769 ledger=SR10370 -- exec-guardpage +36, exec-quarryprincipal +188: two tasks run on stacks that hold them; the file roads of the desktop act as the person logged in (SR10298)
-raise video/wincap.rs ceiling=4326 ledger=SR10371 -- exec-guardpage +75: no more programs than guarded stacks
+raise video/wincap.rs ceiling=4315 ledger=SR10371 -- exec-guardpage +75: no more programs than guarded stacks
 raise video/quarry/undo.rs ceiling=12065 ledger=SR10376 -- r39 +258, r14 +1196, exec-maskedbind +339, exec-quarryprincipal +125: a half-finished move says so in one sentence, and nothing offers to delete the file; the file roads of the desktop act as the person logged in (SR10298)
 raise crate:midden_core ceiling=55001 ledger=SR10361 -- exec-heldhome+exec-guardpage +97: the words of `homes` and `owner`
 raise crate:trash_core ceiling=25581 ledger=SR10314 -- exec-pathauth +1211, exec-fixturesafe +1271, exec-heldhome +936, exec-maskedbind +76, exec-readside +6985: a restore puts an item back only under the restoring person's home; a purge that deletes only the named Trash items; deep folders emptied with bounded memory; a half-finished move says so in one sentence, and nothing offers to delete the file; a busy or failed read is told apart from an absent file, and a wait never holds a core (SR10256)
@@ -1355,7 +1355,7 @@ mitem sessionwedge.rs::pump_age_ms kernel -- how long the usb pump has not turne
 mitem sessionwedge.rs::WEDGE_MS kernel -- the bound past which that pump counts as stopped
 file callout.rs KERNEL size=1671 mods=0 mentions=0 tokens=0 ledger=SR10671 -- the kernel's calls out, by registered function
 file video/wmcap.rs KERNEL size=5137 mods=2 mentions=0 tokens=0 ledger=SR10673 -- who holds the window-manager capability, and the refusal of everyone else
-file video/notify.rs APP-DEBT ceiling=17008 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 -- the posts' queue, journal and actions
+file video/notify.rs APP-DEBT ceiling=16997 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 -- the posts' queue, journal and actions
 file video/bezel.rs APP-DEBT ceiling=3583 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 -- the levels' word to the desktop program
 
 raise drivers/hda.rs ceiling=92209 ledger=SR10680 -- r40 +341: one self-test waits up to 1 s for the pump, or skips (89113be60)
@@ -1390,10 +1390,10 @@ raise fs/fat.rs ceiling=137359 ledger=SR11107 -- exec-storage +396: a partition 
 raise install/clone.rs ceiling=6802 ledger=SR11109 -- exec-storage +2646: files with the names they have, refused before the table when they cannot be written (LONGNAMES)
 raise install/gpt.rs ceiling=11945 ledger=SR11110 -- exec-storage +1658: every install draws its own GUIDs (GPTUNIQUE), and a cut table is read for a rerun
 raise install/unafsmirror.rs ceiling=7046 ledger=SR11111 -- exec-storage +1826: what was saved during the copy is copied again (SR11101), and the check reads in runs
-raise shell.rs ceiling=191141 ledger=SR11112 -- exec-storage +82: `install ssd` paints its lines at the backdrop (SR11103)
+raise shell.rs ceiling=191083 ledger=SR11112 -- exec-storage +82: `install ssd` paints its lines at the backdrop (SR11103)
 raise shelltask.rs ceiling=21473 ledger=SR11113 -- exec-storage +220: `install ssd` runs on the shell's task, and Ctrl-C does not stop it (SR11103)
 repair fs/unafs.rs mentions=+1 tokens=+1 ledger=SR11115 -- asks the installer whether a disk holds half an install
 mitem fs/unafs.rs::one_disk kernel -- the native volume: are two handles one disk (SR11100)
 mitem fs/fat.rs::same_device kernel -- are two handles one disk
-raise video/dialog.rs ceiling=42049 ledger=SR11140 -- exec-storage +159: two notices that stay until they are answered
+raise video/dialog.rs ceiling=42045 ledger=SR11140 -- exec-storage +159: two notices that stay until they are answered
 raise hw.rs ceiling=20155 ledger=SR11143 -- exec-storage +159: is this computer a Mac, for the words that say how to start a disk

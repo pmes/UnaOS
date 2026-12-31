@@ -4227,6 +4227,12 @@ fn row_ring(st: &mut State, r: usize) {
     draw::stroke_rrect(&mut sf(st), rr.inset(-w), dp(draw::DIMS.row_radius) + w, w, Ink::argb(theme::focus_ring()));
 }
 
+/// The walk's stops without a ring, and `[stops, rung]` per kit kind.
+#[cfg(feature = "witness")]
+type Misses = Vec<(usize, usize, &'static str, String)>;
+#[cfg(feature = "witness")]
+type Census = [[usize; 2]; CENSUS_KINDS.len()];
+
 /// `tests a11ytree`'s ring leg. Every stop Tab reaches — on each tab the column (stop 0), then every pane control
 /// (PICKERKEYS B768: the pane's stops, `hits[pane0..]`) — is painted OFFSCREEN holding the keyboard (`kbd`), and the
 /// same tab is painted as the REFERENCE. The ring is read from the difference: in the first changed run of its top row,
@@ -4240,12 +4246,14 @@ fn row_ring(st: &mut State, r: usize) {
 /// changed pixel is sought only inside the stop's own BOX — the pill's row for stop 0, else the control's hit rect grown by
 /// `DIMS.focus_ring + 3` logical px — so a pixel that moved between the two paints for another reason (flight 39: the
 /// Resolution caption reading "panel busy" when `panel_info_nonblocking` was refused) cannot stand in for the ring.
+/// RINGFACE (SR11014): a word drawn in the bitmap face meanwhile (the font lock was busy) could: then both paints are made
+/// again, at most seven times a stop, and the last number returned counts them. A quiet paint without a ring is a miss at once.
 #[cfg(feature = "witness")]
-pub fn ring_probe_tabs() -> (usize, usize, usize, Vec<(usize, usize, &'static str, String)>, [[usize; 2]; CENSUS_KINDS.len()], [[[usize; 2]; CENSUS_KINDS.len()]; TABS]) { // A11Y-STOPS-TABLE (B1110): the walk also returns the census per tab; [`ring_probe`] (file tail) is the 5-tuple
+pub fn ring_probe_tabs() -> (usize, usize, usize, Misses, Census, [Census; TABS], u32) { // A11Y-STOPS-TABLE (B1110): the walk also returns the census per tab; [`ring_probe`] (file tail) is the 5-tuple
     let (pw, ph) = (super::metrics::size(WIN_W), super::metrics::size(WIN_H()));
     let (mut a, mut b): (Vec<u32>, Vec<u32>) = (Vec::new(), Vec::new());
     if a.try_reserve_exact(pw * ph).is_err() || b.try_reserve_exact(pw * ph).is_err() {
-        return (0, 0, 0, alloc::vec![(usize::MAX, 0, "-", String::from("oom"))], [[0; 2]; CENSUS_KINDS.len()], [[[0; 2]; CENSUS_KINDS.len()]; TABS]);
+        return (0, 0, 0, alloc::vec![(usize::MAX, 0, "-", String::from("oom"))], Census::default(), Default::default(), 0);
     }
     a.resize(pw * ph, 0);
     b.resize(pw * ph, 0);
@@ -4256,16 +4264,9 @@ pub fn ring_probe_tabs() -> (usize, usize, usize, Vec<(usize, usize, &'static st
     let paint_one = |buf: Vec<u32>, tab: usize, stop: Option<usize>| -> (Vec<u32>, usize, Option<[u16; 4]>, &'static str) {
         let mut st = State::new(WIN_W, WIN_H(), buf, 1, true, col_scrolled(0, tab, TABS)); // A11YTREE2 (B822): the live column
         st.kbd = true;
-        match stop {
-            None => {
-                st.strip = false;
-                st.kf = KF_NONE;
-            }
-            Some(k) if k > 0 => {
-                st.strip = false;
-                st.kf = k - 1;
-            }
-            Some(_) => {}
+        if stop != Some(0) {
+            st.strip = false;
+            st.kf = stop.map_or(KF_NONE, |k| k - 1);
         }
         let mut v = v0.clone();
         v.tab = tab as u8;
@@ -4282,57 +4283,66 @@ pub fn ring_probe_tabs() -> (usize, usize, usize, Vec<(usize, usize, &'static st
     let near = |p: u32| (0..3).all(|k| ((p >> (8 * k)) & 0xFF).abs_diff((ring >> (8 * k)) & 0xFF) <= 3);
     let edge = |v: usize, max: usize| (e(v).max(0) as usize).min(max);
     let (mut stops, mut rung, mut thin, mut fail) = (0usize, 0usize, usize::MAX, Vec::new());
-    let mut census = [[0usize; 2]; CENSUS_KINDS.len()]; let mut per_tab = [[[0usize; 2]; CENSUS_KINDS.len()]; TABS]; // A11Y-STOPS-TABLE (B1110): per_tab[tab][kind]. A11Y-STOPS-CENSUS (B1105): [stops, rung] per kit kind
+    let mut census = Census::default(); let mut per_tab = [Census::default(); TABS]; let mut again = 0; // A11Y-STOPS-TABLE (B1110): per_tab[tab][kind]. A11Y-STOPS-CENSUS (B1105): [stops, rung] per kit kind
     for tab in 0..TABS {
+        let mut words = super::text::contended();
         let (bb, n_pane, _, _) = paint_one(b, tab, None);
         b = bb;
         let n = 1 + n_pane;
         for k in 0..n {
-            let (aa, _, hit, kind) = paint_one(a, tab, Some(k));
-            a = aa;
+            let mut left = 7;
+            let (px, first, hit, kind) = loop {
+                let (aa, _, hit, kind) = paint_one(a, tab, Some(k));
+                a = aa;
+                // F39A11Y (B1101): the stop's own box, device px `[bx0, bx1) x [by0, by1)`
+                let m = draw::DIMS.focus_ring + 3;
+                let (bx0, bx1, by0, by1) = match hit {
+                    Some(h) if k > 0 => {
+                        let [hx, hy, hw, hh] = h.map(|v| v as usize);
+                        (edge(hx.saturating_sub(m), pw), edge(hx + hw + m, pw), edge(hy.saturating_sub(m), ph), edge(hy + hh + m, ph))
+                    }
+                    // A11YRING (SR10470): the pill's own row. A word above it that drew once in the bitmap face (the font lock was busy) stood in for the ring.
+                    _ if k == 0 => {
+                        let y = pill_y(tab, col_scrolled(0, tab, TABS));
+                        (0, edge(COL_W, pw), edge(y.saturating_sub(m), ph), edge(y + PILL_H() + m, ph))
+                    }
+                    _ => (0, 0, 0, 0),
+                };
+                let ch = |i: usize| (a[i] & 0x00FF_FFFF) != (b[i] & 0x00FF_FFFF);
+                let first = (by0..by1).find_map(|y| (bx0..bx1).find(|&x| ch(y * pw + x)).map(|x| (x, y)));
+                let px = match first {
+                    None => 0,
+                    Some((x0, y0)) => {
+                        let mut x1 = x0;
+                        while x1 + 1 < bx1 && ch(y0 * pw + x1 + 1) { x1 += 1; }
+                        let xm = (x0 + x1) / 2;
+                        let mut y = y0;
+                        while y < by1 && y < y0 + 2 && ch(y * pw + xm) && !near(a[y * pw + xm]) { y += 1; }
+                        let mut run = 0;
+                        while y < by1 && ch(y * pw + xm) && near(a[y * pw + xm]) { run += 1; y += 1; }
+                        run
+                    }
+                };
+                let now = super::text::contended();
+                if px >= 2 || now == words || left == 0 { break (px, first, hit, kind); }
+                (left, again, words) = (left - 1, again + 1, now);
+                b = paint_one(b, tab, None).0;
+            };
             stops += 1;
             let slot = census_slot(kind); // A11Y-STOPS-CENSUS (B1105)
-            census[slot][0] += 1; per_tab[tab][slot][0] += 1; // A11Y-STOPS-TABLE (B1110)
-            // F39A11Y (B1101): the stop's own box, device px `[bx0, bx1) x [by0, by1)`
-            let (bx0, bx1, by0, by1) = match hit {
-                Some(h) if k > 0 => {
-                    let m = draw::DIMS.focus_ring + 3;
-                    let (hx, hy, hw, hh) = (h[0] as usize, h[1] as usize, h[2] as usize, h[3] as usize);
-                    (edge(hx.saturating_sub(m), pw), edge(hx + hw + m, pw), edge(hy.saturating_sub(m), ph), edge(hy + hh + m, ph))
-                }
-                // A11YRING (SR10470): the pill's own row. A word above it that drew once in the bitmap face (the font lock was busy) stood in for the ring.
-                _ if k == 0 => {
-                    let (m, y) = (draw::DIMS.focus_ring + 3, pill_y(tab, col_scrolled(0, tab, TABS)));
-                    (0, edge(COL_W, pw), edge(y.saturating_sub(m), ph), edge(y + PILL_H() + m, ph))
-                }
-                _ => (0, 0, 0, 0),
-            };
-            let ch = |i: usize| (a[i] & 0x00FF_FFFF) != (b[i] & 0x00FF_FFFF);
-            let first = (by0..by1).find_map(|y| (bx0..bx1).find(|&x| ch(y * pw + x)).map(|x| (x, y)));
-            let px = match first {
-                None => 0,
-                Some((x0, y0)) => {
-                    let mut x1 = x0;
-                    while x1 + 1 < bx1 && ch(y0 * pw + x1 + 1) { x1 += 1; }
-                    let xm = (x0 + x1) / 2;
-                    let mut y = y0;
-                    while y < by1 && y < y0 + 2 && ch(y * pw + xm) && !near(a[y * pw + xm]) { y += 1; }
-                    let mut run = 0;
-                    while y < by1 && ch(y * pw + xm) && near(a[y * pw + xm]) { run += 1; y += 1; }
-                    run
-                }
-            };
+            for c in [&mut census[slot], &mut per_tab[tab][slot]] { // A11Y-STOPS-TABLE (B1110)
+                c[0] += 1;
+                c[1] += (px >= 2) as usize;
+            }
             if px >= 2 {
                 rung += 1;
-                census[slot][1] += 1; per_tab[tab][slot][1] += 1; // A11Y-STOPS-TABLE (B1110). A11Y-STOPS-CENSUS (B1105)
                 thin = thin.min(px);
             } else {
-                let at = first.map_or(String::from("-"), |(x, y)| alloc::format!("{},{}", x, y));
-                fail.push((tab, k, ring_row_name(tab, k, hit), alloc::format!("kind={} px={} at={}", kind, px, at)));
+                fail.push((tab, k, ring_row_name(tab, k, hit), alloc::format!("kind={} px={} at={:?}", kind, px, first)));
             }
         }
     }
-    (stops, rung, if thin == usize::MAX { 0 } else { thin }, fail, census, per_tab)
+    (stops, rung, if thin == usize::MAX { 0 } else { thin }, fail, census, per_tab, again)
 }
 
 /// A11YTREE2 (B822): the name of `ring_probe`'s stop `stop` on tab `tab` — `column` for stop 0 (the tab's pill), else
@@ -6104,8 +6114,8 @@ pub fn shimmer_set_unstored(on: bool) -> bool {
 
 /// A11YTREE's ring leg as `tests a11ytree` reads it: [`ring_probe_tabs`] without the per-tab table.
 #[cfg(feature = "witness")]
-pub fn ring_probe() -> (usize, usize, usize, Vec<(usize, usize, &'static str, String)>, [[usize; 2]; CENSUS_KINDS.len()]) {
-    let (stops, rung, thin, fail, census, _) = ring_probe_tabs();
+pub fn ring_probe() -> (usize, usize, usize, Misses, Census) {
+    let (stops, rung, thin, fail, census, ..) = ring_probe_tabs();
     (stops, rung, thin, fail, census)
 }
 
@@ -6117,30 +6127,28 @@ pub fn ring_probe() -> (usize, usize, usize, Vec<(usize, usize, &'static str, St
 /// exactly one column stop; else `bad(..)` naming the numbers (`empty=` the first tab without one column stop).
 #[cfg(feature = "witness")]
 fn keys_table() -> (usize, usize, String) {
-    let (stops, _, _, fail, census, per_tab) = ring_probe_tabs();
-    let total: usize = census.iter().skip(1).map(|c| c[0]).sum();
-    let rung: usize = census.iter().skip(1).map(|c| c[1]).sum();
-    if let Some(&(t, k, _, _)) = fail.iter().find(|f| f.1 > 0) {
-        serial_println!("[settings] keys miss tab={} stop={}", TAB_NAMES.get(t).copied().unwrap_or("-"), k - 1);
+    let (stops, _, _, fail, census, per_tab, again) = ring_probe_tabs();
+    let of = |row: &[[usize; 2]], i: usize| row.iter().map(|c| c[i]).sum::<usize>();
+    let (total, rung) = (of(&census[1..], 0), of(&census[1..], 1));
+    if let Some((t, k, row, why)) = fail.iter().find(|f| f.1 > 0) {
+        serial_println!("[settings] keys miss tab={} stop={} row={} {}", TAB_NAMES.get(*t).copied().unwrap_or("-"), k - 1, row, why);
     }
     serial_println!("[settings] keys tabs={} stops={} rung={}", TABS, total, rung);
     let mut sum = 0usize;
-    let mut empty: Option<usize> = None;
+    let empty = per_tab.iter().position(|row| row[0][0] != 1);
     for (tab, row) in per_tab.iter().enumerate() {
-        let n: usize = row.iter().map(|c| c[0]).sum();
-        let r: usize = row.iter().map(|c| c[1]).sum();
+        let (n, r) = (of(row, 0), of(row, 1));
         sum += n;
-        if row[0][0] != 1 && empty.is_none() { empty = Some(tab); }
         let mut line = alloc::format!("[settings] stops tab={} total={} rung={}", TAB_NAMES.get(tab).copied().unwrap_or("-"), n, r);
         for (k, c) in CENSUS_KINDS.iter().zip(row.iter()) { line.push_str(&alloc::format!(" {}={}", k, c[0])); }
         serial_println!("{}", line);
     }
-    let kinds: usize = census.iter().map(|c| c[0]).sum();
+    let kinds = of(&census, 0);
     let col = census[0][0];
     let table = if sum == stops && kinds == stops && col == TABS && empty.is_none() {
-        alloc::format!("ok({}/{})", sum, stops)
+        alloc::format!("ok({}/{}) again={}", sum, stops, again)
     } else {
-        alloc::format!("bad(sum={} stops={} kinds={} pane={}+{} empty={})", sum, stops, kinds, total, col, empty.map_or(String::from("-"), |t| alloc::format!("{}", t)))
+        alloc::format!("bad(sum={} stops={} kinds={} pane={}+{} empty={})", sum, stops, kinds, total, col, empty.map_or(-1, |t| t as i32))
     };
     (rung, total, table)
 }
