@@ -1,6 +1,6 @@
-# TARGET-1: x86_64-unknown-unaos built into rustc
+# TARGET-1: x86_64-unknown-unaos and aarch64-unknown-unaos built into rustc
 
-`unaos/rustc/` holds the target as the Rust project would take it: two new source files and the platform page, and
+`unaos/rustc/` holds the targets as the Rust project would take them: three new source files and the platform page, and
 `rustc.patch` for their own lines, against the pinned source `76456a688bc0` (1.101.0-nightly).
 
     unaos/rustc/lay.sh <rustc-src> <out-dir>        # their tree + the target + unaos/std; writes nothing in <rustc-src>
@@ -28,7 +28,7 @@ rustc's consistency test accepts `pic` because the target now has dynamic linkin
 
 **Static PIE** is ready and not switched on: `unaos/rustc/static-pie.patch`, laid by `lay.sh --static-pie`. It adds
 `position_independent_executables` and `static_position_independent_executables` and drops `--image-base`. Its day is the day
-the kernel's loader applies `R_X86_64_RELATIVE`, together with `unaos/static-pie/x86_64-unknown-unaos.json`.
+the kernel's loader applies `R_X86_64_RELATIVE` and `R_AARCH64_RELATIVE`, together with the JSON files in `unaos/static-pie/`.
 
 As `rustc_target` writes them, both variants say what the two JSON files at `exec-rmbp-native` 1425371933 say; the text differs in
 the description and in fields that name a default.
@@ -39,7 +39,8 @@ the description and in fields that name a default.
 | --- | --- |
 | `compiler/rustc_target/src/spec/base/unaos.rs` | what holds for UnaOS on any CPU |
 | `compiler/rustc_target/src/spec/targets/x86_64_unknown_unaos.rs` | the target; tier 3, `host_tools: false`, `std: true` |
-| `src/doc/rustc/src/platform-support/x86_64-unknown-unaos.md` | our page, with the two building sections rewritten for a built-in target |
+| `compiler/rustc_target/src/spec/targets/aarch64_unknown_unaos.rs` | the same for aarch64, by `exec-rmbp-arm64`: programs at `0x7840200000`; its fields are explained in `arm64/ARM64-1.md` |
+| `src/doc/rustc/src/platform-support/unaos.md` | one page for both, with the two building sections rewritten for a built-in target |
 
 Shape: Motor OS (base file, `x86_64-unknown-none-elf` for LLVM) with Hermit's linker lines (`rust-lld`, no C compiler).
 
@@ -56,7 +57,7 @@ Shape: Motor OS (base file, `x86_64-unknown-none-elf` for LLVM) with Hermit's li
 
 ## Their lines we change
 
-For the target alone, +15 -4 in 10 files; what `rustc.patch` has beyond them is in MISSING-1, section 5. Six lines are the target; the rest is their documentation and tests.
+For the x86_64 target alone, +15 -4 in 10 files, and one or two lines more in five of them for aarch64; what `rustc.patch` has beyond them is in MISSING-1, section 5. Six lines are the target; the rest is their documentation and tests.
 
 | File | + - | Why |
 | --- | --- | --- |
@@ -79,7 +80,7 @@ If std ever takes `unaos-abi` from crates.io, tidy's `PERMITTED_STDLIB_DEPENDENC
 | `x.py test tidy`, offline, installed toolchain as stage 0, with everything laid | PASS |
 | the same without the assembly test's three lines | FAILS, naming `x86_64_unknown_unaos` (seen on the first version) |
 | tidy's parts that need git history or `rustfmt.toml` | NOT RUN: the source archive has neither |
-| `cargo test -p rustc_target`, their consistency test of every target | 342 pass, for the target and for the static-PIE variant |
+| `cargo test -p rustc_target`, their consistency test of every target | 343 pass, for both targets, fixed and static PIE |
 | `std-check` with exactly the built-in values, but still `panic=abort` | links: static, no interpreter, no relocations, `elf-entry-check.sh` PASS |
 | a proc-macro object with the same | links: a shared object that needs no library. `main` was left undefined by the std of that hour; std has since made it weak |
 | running any of these | NOT RUN |
@@ -88,8 +89,6 @@ If std ever takes `unaos-abi` from crates.io, tidy's `PERMITTED_STDLIB_DEPENDENC
 
 ## Left out
 
-- **`aarch64-unknown-unaos`.** std has no aarch64 system calls, and the kernel puts programs elsewhere there. The base file
-  is ready for it.
 - **Maintainers' names** on the page. Tier 3 demands at least one.
 
 ## Their advice on the order

@@ -1,0 +1,2 @@
+mymacros::fails!();
+fn main() {}

@@ -103,13 +103,27 @@ In `unaos/rustc/`, each in its owner's own structure: new files in `vendor/<crat
 | 3 | `dll_path` | the running executable. `$sysroot/bin/rustc` is as deep as `$sysroot/lib/librustc_driver.so`, so the sysroot comes out right |
 | 4 | `libloading` | not ours: `lay.sh` takes the file and the patch from `unaos/dynload` |
 | 5 | C names | `std::ffi` in the three crates, `c_size_t` for `size_t`, and `free` declared where it is called. `libc` is out of their `Cargo.toml` |
-| 6 | `ctrlc`: `src/platform/unaos/mod.rs` | call 85: opens the handle, and its thread waits on it. **THE KERNEL HAS NO CALL 85 YET.** Until it does, `install_ctrlc_handler` gets ENOSYS and stops rustc at its start |
+| 6 | `ctrlc`: `src/platform/unaos/mod.rs`, `src/error.rs` | call 85: opens the handle, and its thread waits on it. On a kernel without 85 `rustc_driver` goes on with no handler: below |
 | 7 | `path_to_c_string` | takes the Windows arm, as UnaOS paths are UTF-8 |
 | 8 | a static `rustc_driver` | below |
+| 9 | `parking_lot_core`: `src/thread_parker/unaos.rs` | a parker on call 92, woken by 26, shaped as its `linux.rs`. Written by the cargo builder (`exec-rmbp-cargo` 1fc5e55a2a); kept here because rustc needs it too |
+| 10 | `command_line_too_big` in `rustc_codegen_ssa/src/back/link.rs` | below |
 
 `unaos-abi`, `unaos-dl` and `dynobj_core` are laid into `vendor/` as if crates.io had them. **It does not**: before upstream can take any
 of this, those three have to be published. Their names are in tidy's lists and in the lock files of rustc, cargo, rustc-perf and
 the GCC and Cranelift backends.
+
+### No Ctrl-C handler, and a linker line that is too long
+
+**Ctrl-C.** The place is `install_ctrlc_handler` in `rustc_driver_impl`, not `ctrlc`. `ctrlc::set_handler` says `Ok` when a handler is
+installed; to say it without one would be untrue to every other user. To stop or to go on is rustc's choice, and rustc makes it there already:
+the handler is left out on wasm. It now goes on if the error's kind is `Unsupported`, and stops on any other as before. No system is
+named. For that `ctrlc`'s `error.rs` passes the system's error on as it is; it used to hide it in one of kind `Other`.
+
+**The linker.** `exec_linker` first asks `very_likely_to_exceed_some_spawn_limit`, a guess, `false` outside Unix and Windows; then it
+starts the linker, and **`Err(ref e) if command_line_too_big(e)` decides** whether to go on with an `@` file. That was `false` outside Unix and Windows,
+so a change was needed: it now asks for `ErrorKind::ArgumentListTooLong`, for all other systems. The guess needs no change: std refuses
+above 2 MiB before it starts anything.
 
 ### The static `rustc_driver`
 
@@ -141,7 +155,12 @@ default (`llvm.link-shared = false`).
 | the same for Linux with `driver_dylib`, before ctrlc, libloading and the unwinding line were added | PASS |
 | three crates in the compiler's shape, for UnaOS and for Linux | UnaOS: one static program. Linux: needs `libdriver.so`, as before |
 | `cargo build -p rustc-main` for UnaOS, everything but LLVM, unoptimised, with unwinding | links in 6 minutes: one static file, 353 MB, no interpreter, no relocations, `elf-entry-check.sh` PASS |
-| that rustc on UnaOS, or with LLVM | NOT RUN |
+| `cargo check` of the whole compiler with LLVM's binding for **aarch64-unknown-unaos**, on std at 887a9e940d | PASS, with a C compiler and headers for blake3: below |
+| that rustc on UnaOS, or with LLVM; anything for aarch64 | NOT RUN |
+
+**What differs on aarch64**: one thing. The crates are the same 262. `blake3`, which `rustc_span` uses, compiles `c/blake3_neon.c` there, so
+an aarch64 rustc needs a C compiler for the target and a C library's `assert.h` and `string.h` even without LLVM. Checked with clang 18 and the
+headers of `exec-rmbp-llvmlibc`. On x86_64 the same crate only assembles files, which need no headers.
 
 ### That rustc on the test kernel
 
@@ -158,10 +177,34 @@ asks the program to stop there. The codegen backend is rustc's own `dummy`, whic
 | a generic library to `.rmeta`, then a program that uses it | both pass |
 | with `-C incremental` | the fatal error of 2.6: the folder "does not appear to support locking" |
 
-So threads, unwinding, file maps, random names, renames and the sysroot search work together there. NOT TRIED: a proc macro of the
-user's, a linker, more than one job.
+| the kernel made to lack call 85 (`--without 85`), `--version --verbose` | as above. Before, it stopped at its start |
+| **a proc macro**: `procmacro/run.sh` | below |
+
+So threads, unwinding, file maps, random names, renames and the sysroot search work together there. NOT TRIED: a linker, more than one job.
+
+**rustc loads and expands a proc macro.** `procmacro/mymacros.rs` is built for the target (a shared object of 321,552 bytes with its own
+std in it); rustc finds it as a crate, `libloading` maps it through `unaos-dl`, and rustc runs it:
+
+| Program | Result |
+| --- | --- |
+| a function-like macro, a derive and an attribute, and a constant that checks what the derive counted | Exit 0. `-Zunpretty=expanded` shows the right expansion. With a wrong count: E0080 |
+| a macro that panics | "proc macro panicked ... help: message: this macro panics on purpose", exit 1. The panic is caught inside the object, by its own unwinder |
+| a type error in what a macro made | E0308 at the right place, exit 1 |
+
+It worked at the first try with nothing changed. Two things to know. The macro and std must be recorded for the target's name, not for the JSON file,
+which `run.sh` does with `RUST_TARGET_PATH`; a rustc with the target built in does it by itself. And `--image-base` goes to shared
+objects too: harmless, the loader puts them where it likes.
+
+**A lock that is waited for** (`lock/main.rs`, calls counted with `survey/tk2-count.diff`): four threads against a mutex held for 1 s, a condition
+with a limit of 300 ms, 80,000 writes under a reader-writer lock. All results are right with both parkers.
+
+| | processor time of the program | futex waits, wakes | reads of the clock |
+| --- | --- | --- | --- |
+| the crate's fallback for unknown systems | 2.08 s | 7, 5: all of them std's own | 4,060 |
+| the parker for UnaOS | 0.00 s | 10, 7 | 22 |
+
+The same program starts a child with 3 MiB of arguments: the error's kind is `ArgumentListTooLong`.
 
 ## 6. Still open
 
-Of section 2, nobody has these in hand as far as I know: file locks (incremental builds stop with a fatal error without them, now seen), a
-thread parker for `parking_lot_core` (its locks spin), the arm for a linker command that is too long, and the jobserver.
+File locks (incremental builds stop with a fatal error without them) and the jobserver: the std and cargo builders have them.
