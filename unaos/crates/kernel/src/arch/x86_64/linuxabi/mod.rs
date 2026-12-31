@@ -70,7 +70,7 @@ mod echowit; // SR10929: `tests linuxecho`
 mod sleepwake; // SR10885: `tests sleepwake`
 #[cfg(feature = "witness")]
 mod namewit; // SR10795: `tests linuxnames`
-#[cfg(all(feature = "witness", feature = "unafs", feature = "tests-at-boot"))]
+#[cfg(all(feature = "witness", feature = "unafs"))]
 mod movecut; // `tests movecut`
 #[cfg(all(feature = "witness", feature = "unafs", feature = "tests-at-boot"))]
 pub mod writepause; // WRITEPAUSED (SR10431): `tests writepaused`
@@ -772,7 +772,7 @@ pub fn register_selfbuild(f: fn(&'static str, fn())) {
     f("linuxnames", namewit::selftest);
     #[cfg(all(feature = "witness", feature = "wc"))]
     f("ticketwait", namewit::ticketwait);
-    #[cfg(all(feature = "witness", feature = "unafs", feature = "tests-at-boot"))]
+    #[cfg(all(feature = "witness", feature = "unafs"))]
     f("movecut", movecut::selftest);
     #[cfg(all(feature = "witness", feature = "wc", feature = "login"))]
     f("lockkeys", lockkeys::selftest);

@@ -285,7 +285,7 @@ impl SectorDevice for SdSectorDevice {
                 "read buffer {} != sector size 512",
                 buf.len()
             )));
-        } #[cfg(all(feature = "witness", feature = "tests-at-boot"))] writeheal::refuse(lba, 1, false)?;
+        } #[cfg(feature = "witness")] writeheal::refuse(lba, 1, false)?;
         if self.ra.window_sectors() > 1 {
             return self.read_sectors(lba, buf); // BOOT80: through the read-ahead window
         } #[cfg(all(target_arch = "x86_64", feature = "wc"))] { if rawrote::warm_serve(self.handle, lba, buf) { return Ok(()); } } // F39UNAFSLOCKONE (B1125): WARM answers the windowless single-sector read too (LINE-NEUTRAL)
@@ -314,7 +314,7 @@ impl SectorDevice for SdSectorDevice {
                 buf.len()
             )));
         }
-        self.own_disk()?; #[cfg(all(feature = "witness", feature = "tests-at-boot"))] writeheal::refuse(lba, 1, true)?; let r = on_disk(|| handle_write(self.handle, lba, buf)); #[cfg(all(target_arch = "x86_64", feature = "wc"))] { rawrote::warm_drop(lba, 1); }
+        self.own_disk()?; #[cfg(feature = "witness")] writeheal::refuse(lba, 1, true)?; let r = on_disk(|| handle_write(self.handle, lba, buf)); #[cfg(all(target_arch = "x86_64", feature = "wc"))] { rawrote::warm_drop(lba, 1); }
         if let Err(e) = &r { writeheal::refused(self.handle, e); writeheal::unsure(self.handle, e); }
         match &r { Ok(()) => self.ra.write_through(lba, buf), Err(_) => self.ra.invalidate() } // BOOT80: the window stays true to the medium
         match r {
@@ -336,7 +336,7 @@ impl SectorDevice for SdSectorDevice {
 
     /// BOOT80 (B350): a 4 KiB block in one call. On the SD card: served from the read-ahead window, or
     /// ONE multi-block read of the window that holds it; without a window, one run read of the block (DISKRUN SR10848).
-    fn read_sectors(&mut self, lba: u64, buf: &mut [u8]) -> Result<(), SectorError> { #[cfg(all(feature = "witness", feature = "tests-at-boot"))] writeheal::refuse(lba, buf.len() as u64 / 512, false)?; #[cfg(all(target_arch = "x86_64", feature = "wc"))] { if rawrote::warm_serve(self.handle, lba, buf) { return Ok(()); } } // F39UNAFSLOCKONE (B1125): WARM served at the head, before the windowless loop (moved from :345; LINE-NEUTRAL)
+    fn read_sectors(&mut self, lba: u64, buf: &mut [u8]) -> Result<(), SectorError> { #[cfg(feature = "witness")] writeheal::refuse(lba, buf.len() as u64 / 512, false)?; #[cfg(all(target_arch = "x86_64", feature = "wc"))] { if rawrote::warm_serve(self.handle, lba, buf) { return Ok(()); } } // F39UNAFSLOCKONE (B1125): WARM served at the head, before the windowless loop (moved from :345; LINE-NEUTRAL)
         if self.ra.window_sectors() <= 1 { TX_FILLS.fetch_add(1, Ordering::Relaxed);
             return on_disk(|| handle_read_multi(self.handle, lba, buf));
         }
@@ -350,7 +350,7 @@ impl SectorDevice for SdSectorDevice {
     /// medium like the single-sector path (the K8a ordering note on `flush` below holds unchanged);
     /// the read-ahead window is refreshed with what landed, and dropped if the write failed part-way.
     fn write_sectors(&mut self, lba: u64, buf: &[u8]) -> Result<(), SectorError> {
-        self.own_disk()?; #[cfg(all(feature = "witness", feature = "tests-at-boot"))] writeheal::refuse(lba, buf.len() as u64 / 512, true)?; let r = on_disk(|| handle_write_multi(self.handle, lba, buf)); #[cfg(all(target_arch = "x86_64", feature = "wc"))] { rawrote::warm_drop(lba, (buf.len() as u64).div_ceil(512)); }
+        self.own_disk()?; #[cfg(feature = "witness")] writeheal::refuse(lba, buf.len() as u64 / 512, true)?; let r = on_disk(|| handle_write_multi(self.handle, lba, buf)); #[cfg(all(target_arch = "x86_64", feature = "wc"))] { rawrote::warm_drop(lba, (buf.len() as u64).div_ceil(512)); }
         match &r {
             Ok(()) => self.ra.write_through(lba, buf),
             Err(_) => self.ra.invalidate(),
@@ -8356,6 +8356,42 @@ pub mod writeheal {
     pub use probe::many::pauses;
     #[cfg(all(feature = "witness", feature = "tests-at-boot"))]
     pub use probe::refuse_mine;
+    #[cfg(all(feature = "witness", not(feature = "tests-at-boot")))]
+    pub use refusal::refuse_mine;
+    #[cfg(all(feature = "witness", not(feature = "tests-at-boot")))]
+    pub(super) use refusal::refuse;
+
+    /// `tests movecut` on a build without the boot battery: the disk refuses the root record of one task's writes (`probe::refuse` is the same rule).
+    #[cfg(all(feature = "witness", not(feature = "tests-at-boot")))]
+    mod refusal {
+        use super::super::{locate_on, mount_bound_handle, with_unafs, SectorError, String};
+        use core::sync::atomic::{AtomicU64, Ordering};
+        static WHO: AtomicU64 = AtomicU64::new(0);
+        static ROOT_LBA: AtomicU64 = AtomicU64::new(0);
+
+        /// See `probe::refuse_mine`.
+        pub fn refuse_mine(on: bool) -> bool {
+            WHO.store(0, Ordering::Release);
+            if !on {
+                return true;
+            }
+            let Some(me) = crate::arch::sched::current_id() else { return false };
+            let Some(span) = with_unafs(|_| ()).ok().and_then(|()| mount_bound_handle()).and_then(|h| locate_on(h).ok()) else { return false };
+            ROOT_LBA.store(span.base_lba + 8, Ordering::Relaxed); // the root record is block 1
+            WHO.store(me, Ordering::Release);
+            true
+        }
+
+        pub fn refuse(lba: u64, n: u64, write: bool) -> Result<(), SectorError> {
+            let who = WHO.load(Ordering::Acquire);
+            let root = ROOT_LBA.load(Ordering::Relaxed);
+            if who == 0 || !write || lba >= root + 8 || root >= lba + n || crate::arch::sched::current_id() != Some(who) {
+                return Ok(());
+            }
+            super::WRITE_ERR.fetch_or(true, Ordering::Relaxed);
+            Err(SectorError::Io(String::from("refused by tests movecut")))
+        }
+    }
 
     /// `tests writeheal`: a disk that refuses this task's writes, and every read of the root record.
     #[cfg(all(feature = "witness", feature = "tests-at-boot"))]

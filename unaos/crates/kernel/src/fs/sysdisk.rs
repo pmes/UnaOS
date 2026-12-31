@@ -127,7 +127,11 @@ static LEFT: AtomicBool = AtomicBool::new(false);
 /// Let go of a mounted UnaFS disk that is not the system's. `false`: whoever holds the mount did not give it back in time.
 #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
 fn let_go() -> bool {
-    if crate::fs::sysleaf::active() {
+    #[cfg(feature = "witness")]
+    let probed = gap::ON.load(Ordering::Acquire); // the probe's Log Out is that of a disk that is not the root
+    #[cfg(not(feature = "witness"))]
+    let probed = false;
+    if crate::fs::sysleaf::active() && !probed {
         return true;
     }
     let t0 = crate::arch::ms();
