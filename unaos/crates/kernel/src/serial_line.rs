@@ -262,6 +262,13 @@ pub fn emit_user(row: usize, text: &str) {
     }
 }
 
+/// The program of `row` is gone: a last line without an end is printed now, not in front of the next program's first.
+pub fn user_gone(row: usize) {
+    if USER_LINES.peek(row).and_then(|m| m.try_lock()).is_some_and(|g| g.n > 0) {
+        emit_user(row, "\n");
+    }
+}
+
 // ── QUIETBOOT M4 (R80, rmbp-ledger B311) — the per-tag tally of the lines printed BEFORE `:: BOOT:` ──
 //
 // `tests quietboot` names the loudest tags when the boot is over its bound. A tag is the first word

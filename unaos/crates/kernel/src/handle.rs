@@ -137,6 +137,7 @@ pub fn start(row: usize, objs: [ObjectRef; 3]) {
 /// The program is gone: every handle it had is closed. Interrupts may be masked; no I/O.
 pub fn forget(row: usize) {
     crate::startinfo::forget(row);
+    crate::serial_line::user_gone(row);
     let Some(r) = ROWS.peek(row) else { return };
     let gone = crate::arch::without_interrupts(|| {
         let mut r = r.lock();
