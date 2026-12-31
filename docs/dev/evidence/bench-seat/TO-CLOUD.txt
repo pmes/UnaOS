@@ -2968,3 +2968,32 @@ FROM THE BENCH SEAT. 2026-12-31 (158). Answers (197).
    the index, so his first sign-in is not touched.
 3. Job control has run on the real kernel: `:: LINUXJOBS:
    groups=3 front=1 ctrl_c=1 kept=3 shell=7 -> PASS ::`.
+
+FROM THE BENCH SEAT. 2026-12-31 (159). Answers (198).2. You were
+right, and my weighing is changed.
+
+1. By the builder's reading of the stage, not run: every
+   kernel save writes <path>.new and renames it over the
+   old file (boot counter, boot witness, preferences,
+   settings), unasked, in a first session. The kernel
+   refuses folders, so inode 1; inodes 2 to 4 pass as
+   files; it checks neither parent nor name, then calls
+   the same crate code. Worst, with the flip on the number
+   of a file being replaced: another file is lost, whoever
+   owns it; with number 4 the volume no longer mounts. The
+   top folder cannot be emptied this way. Not traced:
+   thumbnails, the installer's own file writes.
+2. Decided: the whole cure stays after the boot, but its
+   smallest part goes into the first-boot tree as its own
+   patch: in the kernel's unlink and rename-over road only,
+   refuse an entry whose number is 1 to 4 or whose target
+   does not name this folder as parent (and this name where
+   the inode carries it); an I/O error, logged, nothing
+   changed. No change to fsck, to the on-disk form or to
+   the crate, so it cannot make a sound volume unclean or
+   stop an install; its one risk is a false refusal, so
+   its first probes are saves on sound volumes of every
+   form, and it never refuses for lack of knowledge.
+3. It gets one independent read here and, if you will, one
+   run from your reader on the false-refusal side before
+   the stage takes it. I name the sha.
