@@ -56,7 +56,7 @@ pub fn offer(c: u8) -> bool {
     let took = take(c);
     #[cfg(feature = "wc")]
     if took {
-        crate::video::lag::consumed(); // it draws nothing here: what the program answers is the program's (INPUTSTALL)
+        crate::video::lag::key_done(); // it draws nothing here: what the program answers is the program's (INPUTSTALL)
     }
     took
 }

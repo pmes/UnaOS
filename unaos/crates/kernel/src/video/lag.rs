@@ -222,7 +222,7 @@ pub fn route(ev: &Event) -> RouteGuard {
         return RouteGuard(None, now, r);
     };
     pend_routed(); // INPUTSTALL M3: a key/press left the queue
-    if SLOTS[c].advance(ISR, QUEUE, now) { RouteGuard(Some(c), now, r) } else { RouteGuard(None, now, r) }
+    let own = SLOTS[c].advance(ISR, QUEUE, now); #[cfg(all(target_arch = "x86_64", feature = "wc"))] KEY_OWNS[c].store(own, Release); if own { RouteGuard(Some(c), now, r) } else { RouteGuard(None, now, r) }
 }
 
 impl Drop for RouteGuard {
@@ -1571,4 +1571,26 @@ pub fn route_age_us() -> Option<u64> {
         }
     }
     None
+}
+
+// INPUTSTALL (LEDGER SR10899) — TAIL-APPENDED. The shell's keys are handled after `wc_route_event` has returned, so their slot is at
+// APP, where [`consumed`] (a route's own word, at QUEUE) does nothing: a key that drew nothing waited for whatever frame came next.
+/// The key or press routed last started the timing its slot holds; a coalesced one did not, and may not end another's.
+#[cfg(all(target_arch = "x86_64", feature = "wc"))]
+static KEY_OWNS: [core::sync::atomic::AtomicBool; 2] = [const { core::sync::atomic::AtomicBool::new(false) }; 2];
+
+/// The key being handled behind its route owes no frame of a composite pass: it drew nothing, or it is on a layer no pass draws. Its
+/// timing ends here. An earlier key's that still waits for its frame goes on.
+#[cfg(all(target_arch = "x86_64", feature = "wc"))]
+pub fn key_done() {
+    if !ON || !KEY_OWNS[C_KEY].swap(false, AcqRel) {
+        return;
+    }
+    let s = &SLOTS[C_KEY];
+    if s.stage.load(Acquire) == APP && s.ring.load(Relaxed) == 0 {
+        let now = now_us();
+        let _ = RT_DREW[C_KEY].compare_exchange(0, now.max(1), Relaxed, Relaxed);
+        rt_finish(C_KEY, now);
+        RT_NODRAW.fetch_add(1, Relaxed);
+    }
 }

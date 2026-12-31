@@ -5710,6 +5710,8 @@ pub fn user_input_route(ev: crate::pal::Event) -> crate::pal::Event {
         crate::pal::cursor::track_routed(&ev);
         crate::pal::Event::Unknown
     } else if keyboard_event(&ev) && window_has_keyboard() {
+        #[cfg(feature = "wc")]
+        crate::video::lag::consumed(); // nothing is drawn for it
         crate::pal::Event::Unknown // SR10928: its ring is full; the key is the window's or nobody's, never the shell's
     } else {
         ev

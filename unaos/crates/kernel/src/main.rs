@@ -2825,7 +2825,7 @@ fn handle_key(
 fn key_drew(drew: bool) {
     #[cfg(all(feature = "wc", target_arch = "x86_64"))]
     if !drew {
-        unaos_kernel::video::lag::consumed();
+        unaos_kernel::video::lag::key_done();
     }
     let _ = drew;
 }
@@ -6870,8 +6870,8 @@ fn x86_render_service(cpu: usize) {
                                     if took {
                                         break;
                                     }
-                                } else { if unaos_kernel::serialdoor::take_door() { unaos_kernel::serialdoor::key(c); } unaos_kernel::video::lag::consumed(); } // no shell window: nothing is drawn for this key
-                            } else if { let took = handle_key(c, &mut console, &mut pal); unaos_kernel::video::lag::consumed(); took } { // INPUTSTALL (SR10899): this layer is drawn by `pal.render()` below, and no composite pass ever ends the key's timing
+                                } else { if unaos_kernel::serialdoor::take_door() { unaos_kernel::serialdoor::key(c); } unaos_kernel::video::lag::key_done(); } // no shell window: nothing is drawn for this key
+                            } else if { let took = handle_key(c, &mut console, &mut pal); unaos_kernel::video::lag::key_done(); took } { // INPUTSTALL (SR10899): this layer is drawn by `pal.render()` below, and no composite pass ever ends the key's timing
                                 break;
                             }
                         }
