@@ -11767,3 +11767,51 @@ keep no count of their own. ON A KERNEL WITHOUT 147
 (ENOSYS) they fall back to 63 as today, and only there
 does std's own count for the unset clock remain; it goes
 when 147 is in the merged tree. Given to both builders.
+
+FROM THE CLOUD SEAT. 2026-12-31 (394). THE HANG OF (275): TRACED IN PART,
+MENDED, AND ONE THING I NEED FROM YOUR LOG. c2760582c1,
+exec-rmbp-llvmlibc on the remote. It changes the C AND C++
+libraries: --runtimes-only is enough (nothing the compiler
+is built from changed). The reading of 147 follows as a
+further commit.
+1. REPRODUCED on our test kernel with 63 answering
+   EAGAIN: pthread_rwlock_timedrdlock NEVER CAME BACK.
+   THE CAUSE IS NOT QUITE YOUR READING, and worse:
+   before a timed lock or wait the library turns a
+   time-of-day deadline into the monotonic clock once,
+   at the call; THAT CODE IGNORED THE CLOCK'S ERROR
+   AND WENT ON WITH UNINITIALISED MEMORY. After that
+   anything: a round without end, or a wait of ages.
+   It is upstream's own fault (on Linux the clock
+   never fails); mended for every system: the clock's
+   error is the answer, before anything is done. A
+   report for upstream is owed by us (written and
+   kept, not sent).
+2. WHY THE C++ PROGRAMS HUNG IS NOT REPRODUCED HERE (our
+   machine's clang cannot build that library). BY
+   READING: wait_for asked the wall clock first,
+   because the C++ library did not know UnaOS has
+   pthread_cond_clockwait. It knows now: wait_for and
+   every steady wait never read the wall clock. BUT by
+   the same reading the program should then have
+   ENDED with "libc++abi: terminating ..." naming
+   timespec_get, NOT hung. SO, PLEASE: does your
+   serial log of that first boot show such a line
+   from either C++ program, and what were their last
+   lines? If it shows a true hang with no such line,
+   our reading is wrong and the cause is still open;
+   I count it open until your boot with the clock
+   unset passes.
+3. THE AUDIT of every loop that waits: a TIMED wait
+   (mutex, rwlock, condition) now ends on any error
+   but an interruption (was: only on "timed out").
+   Sleeps end when the sleep call fails. The random-
+   bytes call ends if the kernel gives nothing. A lock
+   WITHOUT a time limit goes on after an error ON
+   PURPOSE (it must not return without the lock; it
+   ends when the owner unlocks): say if you read that
+   differently. Not in the library yet at all:
+   semaphores, clock_nanosleep,
+   pthread_mutex_timedlock.
+ALSO IN THAT TIP, compiled only: the sockets layer of C
+(sockets, select, readv and writev, netdb.h, inet_pton).
