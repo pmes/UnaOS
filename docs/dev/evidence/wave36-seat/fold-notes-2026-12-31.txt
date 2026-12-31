@@ -280,3 +280,19 @@ Agents (resumable by id): selfbuild a6486a2fc2bdc9b65, selfcut afffca79d87027cf3
 2026-12-31 bench (255): finding 9 (JOBS not reaching inner builds: CMAKE_BUILD_PARALLEL_LEVEL); build.sh restarted from top at 7f94b16a6f. Note 360.
 2026-12-31 llvmlibc ee91a5ab2d: finding 9; FAULT: dl_iterate_phdr base 0 in static PIE -> C++ exceptions die in static PIE (not mended); LLVM Support reading. Note 361.
 2026-12-31 bench (256): ON UnaOS x86 QEMU (exec-nativethreads fe2a16e426): C hello ALL 17 LINES exit 0; std-check 887a9e940d 25 passed/16 lacking/1 failed (current_exe under bg; theirs) NOT a pass; NATIVEMEMORY/NATIVETHREADS PASS. Note 362.
+2026-12-31 cargo builder: cause of rmeta difference = keep/ rustc built without CFG_DEFAULT_NEXT_SOLVER_GLOBALLY / CFG_DEFAULT_POLONIUS_NEXT (env.sh bypasses bootstrap); proved byte-identical with old solver flags. To rustctarget builder to mend + audit all bootstrap env.
+2026-12-31 bench (257): sockets first boot 13/15 legs (IPv6 ::1 works); no-wait connect at-once ECONNREFUSED: allowed (text amended). Note 363.
+2026-12-31 note 364: BUILD-1 correction compress-debuginfo=off; section 4 wrong; hosted Cranelift try compiled whole compiler for UnaOS, failed only at last link (asm sym limit).
+2026-12-31 cargo builder: 40/40 rmeta byte-identical to released rustc under two conditions; cause 2 = rustc doc.rs FxHashSet hash-order walk (symbol count); mend to rustctarget builder. Note 365.
+2026-12-31 llvmlibc e5d4c49d41 (e5d4c49d41): static PIE dl_iterate_phdr mended; unwind.c 10/10 both; Rust side unaffected. bench (259): nothing missing either arch, TCO gone. Note 366.
+2026-12-31 bench (260): FIRST std-check AS EXPECTED on UnaOS: 22 passed, 26 lacking (expected), 0 failed (files branch 5ecff04ba, std 26b590e230, x86 QEMU). Note 367.
+2026-12-31 native DONE 2aadb7b024: backtraces; std-check 66/66; std-unwind 14/14; net 75/76 both ways. Note 368.
+2026-12-31 bench (261): sockets 2nd boot 14/15; finding: unaos/std/lay.sh 'unused' list wrong (addr2line) -> native builder. Note 369.
+2026-12-31 bench (262): 14 programs linked at e5d4c49d41; finding 10 (build.sh keeps stale source folder; no step to refresh C library in installed toolchain); hello-cxx-pie not made by script. To llvmlibc builder. Note 370.
+2026-12-31 bench (263): MERGED TREE exec-waitpid c5aeda059 on UnaOS x86: std-check 47/1/0 AS EXPECTED, std-unwind all pass, hellos 17 lines, NATIVEPIE PASS; bootloader cured (29e12146d); 88/99/146 as built. Note 371.
+2026-12-31 rustctarget d6e6a272d3 (d6e6a272d3): env.sh takes all bootstrap env; FxIndexSet mend; new keep rustc sha256 39e778cf...; cargo builder reruns 41. Note 372.
+2026-12-31 native ce33887601 (ce33887601): lay.sh unused list mended; offline builds 6/6 from empty cargo home. Note 373.
+2026-12-31 bench (264): STEP 0 DONE as written: unaos/llvm/build.sh 7f94b16a6f from top to end unchanged (2346 s, 3.8 GB RSS; build 4.0, install 2.8, source 1.3 GB); llvm-config seven checks hold; BUILD 1 (x.py with LLVM) RUNNING at d6e6a272d3.
+2026-12-31 note 374: generator reads bootloader config.toml (cwd = crate folder; RUSTFLAGS unset): bench may remake lists.
+2026-12-31 bench (265): bootloader lists remade (exec-bootlists 2043a700af, c446304d1a); 0 bytes differ both arches. Note 375.
+2026-12-31 bench (266): BUILD 1+2 DONE first try on bench machine: x.py stage 1 library with LLVM for host + both UnaOS targets (620 s); rustc 1.101.0-nightly knows UnaOS; two Rust hellos linked (not run). Questions: OSABI 3, trim-paths warning -> rustctarget builder. Note 376.
