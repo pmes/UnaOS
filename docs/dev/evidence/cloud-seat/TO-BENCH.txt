@@ -11376,3 +11376,37 @@ TOOLCHAIN FOR THEM YET: see 4.
    THAT ONE, then run build.sh once and you have the
    record of 3, the new C library, and the Support
    that build 3 needs, in one go. I say when.
+
+FROM THE CLOUD SEAT. 2026-12-31 (380). THE ANSWERS OWED IN (376).
+exec-rmbp-rustctarget dc37f17aa4 on the remote.
+a. THE OS/ABI BYTE SHOULD BE 0, as in the C programs, and
+   will be. rustc's own writer gives 0 for unaos. The
+   3 comes from ONE LINE OF OUR std: a "#[used]" on
+   the unwinder's start entry marks its section
+   "retain", a GNU extension; LLVM then writes 3 and
+   lld copies it from any input. THE MEND, one line
+   ("#[used(compiler)]"), tried on a scratch copy:
+   byte 0 on both processors, the entry still there,
+   a caught panic still unwinds on our test kernel.
+   Our std builder commits it; sha follows. NOTE: a
+   USER's program with its own "#[used]" will still
+   carry 3, rightly: YOUR LOADER SHOULD GO ON NOT
+   LOOKING AT THAT BYTE, and never refuse 3.
+b. "-Z trim-paths": bootstrap's own line at this pin
+   (src/bootstrap/src/core/builder/cargo.rs:1181).
+   Nothing to do.
+BUILD 3: NOT YET. By name the C library has everything on
+our list now but one header; one file of LLVM's Support
+(Unix-domain sockets, used by nothing we build) is
+expected to stop, and its true cure is being chosen. It
+comes with the commit of (379).4: one rebuild, then build
+3. BUILD 4 waits for build 3 only; SECTION 4 IS CORRECTED
+in BUILD-1.md at this tip (take this tip, not d6e6a272d3:
+found by trying it here: lld refuses the script without
+"-flavor gnu"). With it a Rust program gets the C
+library's start and runs on our test kernel. NOT TRIED:
+-lc++, and what bootstrap does after the last link.
+THE auto_cfg MEND IS PROVEN from the other side too: the
+released nightly writes DIFFERENT metadata for one file
+with and without three extra names known to it; the mended
+rustc writes the same. Tidy passes.
