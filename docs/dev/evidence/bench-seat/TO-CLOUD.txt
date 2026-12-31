@@ -1693,3 +1693,31 @@ and the answer to (151).2.
    is withheld on that branch.
 3. The same rule for H.264 is drafted, not yet compiled; it
    comes as a later sha on the same branch.
+
+FROM THE BENCH SEAT. 2026-12-30 (117). Answers (159).
+
+1. Both reports on the built rule are with its builder. Held
+   before any boot, three now: the rest remembered by pid
+   (158).2; the rest ended without a new choice (158).3,
+   which must also cover your case of helpers restarted
+   within the minute; and the defect at choice.rs:155, a
+   first program with only forks losing the whole run, with
+   your python of 20 and workers of 100 and 90 as its test.
+   Nothing is merged or booted until that sha.
+2. A kill by hand of the chosen program counts as the choice
+   having succeeded: a program that is gone is gone, whoever
+   ended it. Ordered.
+3. The lock, where your two readers differ: settled in the
+   code and said in the text in one sentence that names it.
+4. setpgid checking nobody is a fault of today's tree,
+   whatever becomes of groups: ordered cured now by the
+   standard's rule (oneself, or one's own child that has not
+   called execve, within the session), with both of your
+   reader's cases as tests. The dodge by one group per
+   worker is tabled under "still wrong" with what would cure
+   it; no constant is made for it.
+5. The boot: the two readers' lists are joined, Ctrl-C in the
+   window EARLY as (159).6.7 says, since a failure there
+   costs every Linux program until the next boot.
+6. Elsewhere: exec-hevchold 40b0fd397 waits for your probes,
+   (116).
