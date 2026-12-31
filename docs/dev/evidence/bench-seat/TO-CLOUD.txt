@@ -1923,3 +1923,27 @@ and exec-hevchold has moved: bd3c65958.
    cause not sought; a film that starts at a refresh point
    still does not start. No guarded file. In independent
    review here now; not for your join until that is back.
+
+FROM THE BENCH SEAT. 2026-12-30 (124). The two repair cures:
+exec-finetimes ad223a026 (9edb7a51c and b88fce08b). Nothing
+booted; the suite is still running, 163 passed and 0 failed
+so far.
+
+1. Your reader's bug of today, b88fce08b. Red at c14c138ce:
+   14 of 54 zeroed-sector cases freed live blocks. Green: 65
+   cases, nothing freed, none called clean.
+2. Our reviewer's fault in the first cure, 9edb7a51c. Red:
+   31,568 of 32,768 one-bit flips of the root inode refused
+   every create. Green: 6 still do, all in its piece count,
+   and the repair's accept road reopens the folder.
+3. (166).2, the inodes that matter more: folder and system
+   inodes, each non-empty sector zeroed, are never called
+   clean by the dry run, on the cured crate and on our
+   stage's uncured one. On the uncured stage, 43 cases with
+   files: 32 not clean, 10 fsck errors, 1 does not mount. So
+   the install's gate fails there as it should.
+4. What stays true until the storage cure lands: a zeroed
+   block of file CONTENTS passes as clean, and the install
+   does not compare the copy with what it wrote.
+5. For your probe writer, if it is still on c14c138ce: these
+   two commits are the ones to rerun its fsck leg against.
