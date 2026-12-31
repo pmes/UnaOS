@@ -7,6 +7,7 @@
 //! (LEDGER SR10930) so that the host tests of `crates/linuxmem-host` compile this text itself. Lock order: `proc.rs`'s head note.
 
 use super::{AddrSpace, LinuxProc, CANON_MAX};
+use crate::arch::sched::KillSwitch;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -28,7 +29,11 @@ pub struct ProcInfo {
     pub killsig: AtomicU32,
     pub reaped: AtomicBool,
     pub freed: AtomicBool,
-    pub kill: Arc<crate::arch::sched::KillSwitch>,
+    pub kill: Arc<KillSwitch>,
+    /// The switch of every task it was given: its memory goes back when none of them is left, and not before.
+    tasks: crate::sync::Mutex<Vec<Arc<KillSwitch>>>,
+    /// Set before anyone of it is asked to end, and never taken back: it gets no new task and no child.
+    ending: AtomicBool,
     pub lp: Arc<crate::sync::Mutex<LinuxProc>>,
     /// LNXZEROPAGE (SR10336): `LinuxProc::principal`, which never changes, readable while a syscall holds `lp` for the disk.
     pub owner: String,
@@ -96,6 +101,48 @@ impl ProcInfo {
     }
 }
 
+/// ENDING IS A STATE (SR10970). A run or a process is marked before anybody of it is asked to end. A task or a child that is just being
+/// made asks for the mark in the one step that makes it part of the process ([`ProcInfo::admit`]) or of the run ([`register`]): it is
+/// in the list that the ender goes through, or it is not made. So no one is missed, and memory waits for the last task to have left.
+impl ProcInfo {
+    fn with_tasks<R>(&self, f: impl FnOnce(&mut Vec<Arc<KillSwitch>>) -> R) -> R {
+        x86_64::instructions::interrupts::without_interrupts(|| f(&mut self.tasks.lock()))
+    }
+
+    pub fn is_ending(&self) -> bool {
+        self.ending.load(Ordering::Acquire)
+    }
+
+    /// No task of it is left on any core, nor will be.
+    pub fn gone(&self) -> bool {
+        self.with_tasks(|t| t.iter().all(|k| k.is_gone()))
+    }
+
+    /// One more task, which the caller starts next. `false`: the process ends, or there is no memory for the record; it is not started.
+    pub fn admit(&self, kill: &Arc<KillSwitch>) -> bool {
+        self.with_tasks(|t| {
+            if self.is_ending() {
+                return false;
+            }
+            t.retain(|k| !k.is_gone() || Arc::ptr_eq(k, &self.kill));
+            t.try_reserve(1).is_ok() && { t.push(kill.clone()); true }
+        })
+    }
+
+    /// The process ends: every task of it but `but`, which leaves by itself. Nothing here asks the heap (SR10933).
+    pub fn end(&self, but: Option<&Arc<KillSwitch>>) {
+        self.with_tasks(|_| self.ending.store(true, Ordering::Release));
+        let mut k = 0;
+        // The list does not change any more. The switch is thrown without its lock: that takes the scheduler's.
+        while let Some(t) = self.with_tasks(|t| t.get(k).cloned()) {
+            if !t.is_gone() && but.is_none_or(|b| !Arc::ptr_eq(b, &t)) {
+                t.request();
+            }
+            k += 1;
+        }
+    }
+}
+
 impl ProcInfo {
     /// Its memory goes back, and first everything that is found by the address of its top page table: that address is the next
     /// process's from the moment the frame is free (SR10932). The caller holds its lock, has written its mapped files home, and knows
@@ -122,6 +169,8 @@ const RECORDS: usize = 64;
 const DEAD_MOST: usize = 4096;
 
 struct Table {
+    /// The run is over: no process joins it.
+    over: bool,
     procs: Vec<Arc<ProcInfo>>,
     dead: Vec<Dead>,
 }
@@ -134,7 +183,7 @@ struct Dead {
     status: i32,
 }
 
-static TABLE: crate::sync::Mutex<Table> = crate::sync::Mutex::new(Table { procs: Vec::new(), dead: Vec::new() });
+static TABLE: crate::sync::Mutex<Table> = crate::sync::Mutex::new(Table { over: false, procs: Vec::new(), dead: Vec::new() });
 static NEXT_PID: AtomicU32 = AtomicU32::new(1);
 pub static FORKS: AtomicU64 = AtomicU64::new(0);
 pub static CHILD_EXIT_OK: AtomicU64 = AtomicU64::new(0);
@@ -261,7 +310,7 @@ pub fn reset_session() {
     NEXT_PID.store(1, Ordering::Release);
     FORKS.store(0, Ordering::Release);
     CHILD_EXIT_OK.store(0, Ordering::Release);
-    table(|t| *t = Table { procs: Vec::new(), dead: Vec::new() });
+    table(|t| *t = Table { over: false, procs: Vec::new(), dead: Vec::new() });
     if !left_in_call() {
         super::sys3::flock_reset(); // F75 (SR10530): no Linux process is left, so no lock has an owner
     }
@@ -302,8 +351,8 @@ pub fn is_left(i: &Arc<ProcInfo>) -> bool {
 }
 
 /// Is every task of it gone?
-fn left_gone((i, t, _): &Left) -> bool {
-    t.gone().unwrap_or(i.kill.is_reaped() || (!i.is_live() && crate::arch::ticks() >= i.exit_tick.load(Ordering::Acquire) + 50))
+fn left_gone(e: &Left) -> bool {
+    e.0.gone()
 }
 
 /// Is a task of any of them still there? Not so for one that is listed only until its files can be closed (F78).
@@ -352,8 +401,19 @@ pub fn left_say() {
     serial_println!("[linuxabi] killed at Log Out, a call still finishing:{}", out);
 }
 
-pub fn register(i: Arc<ProcInfo>) {
-    with_table(|t| t.push(i));
+/// `i`, a child of `parent` or the first of a run, joins the table; the caller starts its task next. `false`: the run or the parent
+/// ends, or the table has no room: nothing is started, and the caller gives back what it made.
+pub fn register(i: &Arc<ProcInfo>, parent: Option<&ProcInfo>) -> bool {
+    table(|t| {
+        let may = !t.over && parent.is_none_or(|p| !p.is_ending()) && t.procs.len() < RECORDS && t.procs.iter().filter(|i| i.is_live()).count() < super::proc::MAX_PROCS;
+        may && t.procs.try_reserve(1).is_ok() && { t.procs.push(i.clone()); true }
+    })
+}
+
+/// The run is over: no process joins it from now on, and every one there is ends.
+pub fn end_run() {
+    table(|t| t.over = true);
+    snapshot().iter().for_each(|i| i.end(None));
 }
 
 pub fn make_info(
@@ -361,7 +421,7 @@ pub fn make_info(
     ppid: u32,
     pgid: u32,
     asp: AddrSpace,
-    kill: Arc<crate::arch::sched::KillSwitch>,
+    kill: Arc<KillSwitch>,
     lp_fill: impl FnOnce(AddrSpace) -> LinuxProc,
 ) -> Arc<ProcInfo> {
     let pml4 = asp.pml4;
@@ -377,6 +437,8 @@ pub fn make_info(
         killsig: AtomicU32::new(0),
         reaped: AtomicBool::new(false),
         freed: AtomicBool::new(false),
+        tasks: crate::sync::Mutex::new(alloc::vec![kill.clone()]),
+        ending: AtomicBool::new(false),
         kill,
         owner: lp.principal.clone(),
         wait_t0: AtomicU64::new(0),
@@ -388,18 +450,18 @@ pub fn make_info(
     })
 }
 
-/// Sweep: a task the scheduler reaped (kill) becomes a zombie; a zombie that has settled (its task has left the CR3) has its
+/// Sweep: a task the scheduler reaped (kill) becomes a zombie; a zombie whose last task has left has its
 /// address space and descriptors released. Called from every dispatch retry and from the verb loop.
 pub fn gc() {
     let now = crate::arch::ticks();
     let mut lost: Option<(alloc::string::String, super::vm::Home)> = None; // a run's processes are one person's
     for i in snapshot() {
-        if i.is_live() && super::thread::proc_reaped(&i) { // SELFBUILD2: with threads, every task gone
+        if i.is_live() && i.gone() {
             let sig = i.killsig.load(Ordering::Acquire);
             i.finish(if sig == 0 { 9 } else { sig as i64 });
             orphans(i.pid);
         }
-        if !i.is_live() && !i.freed.load(Ordering::Acquire) && now >= i.exit_tick.load(Ordering::Acquire) + 50 && super::thread::all_gone(i.pid) {
+        if !i.is_live() && !i.freed.load(Ordering::Acquire) && i.gone() {
             if let Some(mut lp) = i.lp.try_lock() {
                 lp.fds.clear(); // pipe EOF for the peers
                 lp.exe_obj = None;
@@ -419,7 +481,7 @@ pub fn gc() {
         h.tell(&who);
     }
     // Of a process that has given its memory back stays what a wait asks for, when its parent may still ask.
-    table(|Table { procs, dead }| {
+    table(|Table { procs, dead, .. }| {
         procs.retain(|i| {
             if !i.freed.load(Ordering::Acquire) || i.books.tables.load(Ordering::Acquire) != 0 {
                 return true; // it has its memory, or another task is giving it back just now (SR10956)

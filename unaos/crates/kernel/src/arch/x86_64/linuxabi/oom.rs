@@ -11,7 +11,7 @@
 use alloc::sync::Arc;
 use core::sync::atomic::{AtomicU64, Ordering};
 
-use super::{proc, proc::ProcInfo, thread, vm, AddrSpace};
+use super::{proc, proc::ProcInfo, vm, AddrSpace};
 use crate::fs::diskwait::Wait;
 
 /// So long is a program that is ending given to give its pages back, before the next largest is asked: the time its changed pages of
@@ -93,6 +93,5 @@ fn end(i: &Arc<ProcInfo>) {
     i.killsig.store(9, Ordering::Release);
     serial_println!("[linuxabi] memory full: pid={} ended, held_mib={} pool_pages={} free_mib={}", i.pid, mib, vm::POOL_PAGES_USED.load(Ordering::Relaxed), crate::frames::free_bytes() >> 20);
     super::memcard::ended(i);
-    i.kill.request();
-    thread::kill_group(i.pid);
+    i.end(None);
 }

@@ -72,8 +72,8 @@ tests! {
         fill(&hog);
         let e0 = ended();
         let tid = as_task(&hog, || thread::clone_thread(&mut hog.lp.lock(), &hog, ktop(), 0x10f00 | 0x100000, 0x1000, ptid, 0, 0, [0; 6]));
-        let (_, _, kill) = sched::SPAWNED.lock().unwrap().take().unwrap();
-        println!("   clone answered {tid}; hog asked to end={} ({} ended); the new thread asked to end={}", asked(&hog), ended() - e0, kill.is_requested());
+        let made = sched::SPAWNED.lock().unwrap().take(); // changed: no thread at all is right too
+        println!("   clone answered {tid}; hog asked to end={} ({} ended); the new thread asked to end={}", asked(&hog), ended() - e0, made.as_ref().is_none_or(|m| m.2.is_requested()));
         let t0 = NOW.load(Relaxed);
         let u = used();
         for _ in 0..600 { others() }
@@ -214,12 +214,14 @@ tests! {
         let more = map(&hog, 200 * MB, true) as u64;
         fill(&hog);
         let _ = as_task(&hog, || thread::clone_thread(&mut hog.lp.lock(), &hog, ktop(), 0x10f00 | 0x100000, 0x1000, ptid, 0, 0, [0; 6]));
-        let (id, cr3, kill) = sched::SPAWNED.lock().unwrap().take().unwrap();
+        let made = sched::SPAWNED.lock().unwrap().take(); // changed: no thread at all is right too
         assert!(asked(&hog));
         exits(&cargo); // some memory comes free
         others();
-        let new = Task { id, cr3, kill: Arc::as_ptr(&kill), own: false };
-        let n = (0..90 * 256).take_while(|k| { let o = set_current(Some(new)); let r = vm::fault(more + k * PAGE, 6); set_current(o); r }).count();
+        let n = made.map_or(0, |(id, cr3, kill)| {
+            let new = Task { id, cr3, kill: Arc::as_ptr(&kill), own: false };
+            (0..90 * 256).take_while(|k| { let o = set_current(Some(new)); let r = vm::fault(more + k * PAGE, 6); set_current(o); r }).count()
+        });
         println!("   the thread that was made while its process ended took {} MB more", n / 256);
         assert_eq!(n, 0);
     }

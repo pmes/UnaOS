@@ -147,7 +147,7 @@ impl AddrSpace {
                     }
                     a += PAGE;
                     if (a - lo) % vm::STEP == 0 && crate::fs::diskwait::pause() {
-                        break; // F66 (SR10523)
+                        return None; // F66 (SR10523): the parent is being ended
                     }
                 }
             }

@@ -65,18 +65,19 @@ fn used() -> u64 { vm::POOL_PAGES_USED.load(Relaxed) }
 fn ended() -> u64 { oom::ENDED.load(Relaxed) }
 fn asked(i: &Arc<ProcInfo>) -> bool { i.kill.is_requested() }
 
-fn mk(name: &str, ppid: u32, asp: AddrSpace) -> Arc<ProcInfo> {
+fn mk(name: &str, ppid: u32, asp: AddrSpace, parent: Option<&ProcInfo>) -> Option<Arc<ProcInfo>> {
     let i = proc::make_info(proc::new_pid(), ppid, 1, asp, Arc::new(sched::KillSwitch::new()), |asp| LinuxProc {
         asp, brk: BRK_BASE, brk_mapped: BRK_BASE, mmap_next: MMAP_BASE, fds: vec![], fs_base: 0, cwd: "/".into(), umask: 0,
         sleep_until: None, exe: name.into(), principal: "a".into(), exe_obj: None,
     });
-    proc::register(i.clone());
-    i
+    if proc::register(&i, parent) { return Some(i) }
+    i.give_back(&mut i.lp.lock());
+    None
 }
-fn new(name: &str) -> Arc<ProcInfo> { mk(name, 1, AddrSpace::new().unwrap()) }
+fn new(name: &str) -> Arc<ProcInfo> { mk(name, 1, AddrSpace::new().unwrap(), None).unwrap() }
 fn fork(p: &Arc<ProcInfo>, name: &str) -> Option<Arc<ProcInfo>> {
     let c = p.lp.lock().asp.fork_cow()?;
-    Some(mk(name, p.pid, c))
+    mk(name, p.pid, c, Some(p))
 }
 fn task(i: &ProcInfo) -> Task { Task { id: i.pid as u64, cr3: root(i), kill: Arc::as_ptr(&i.kill), own: false } }
 fn root(i: &ProcInfo) -> u64 { i.pml4 }
@@ -242,7 +243,7 @@ tests! {
         let before = heap_out();
         for _ in 0..20 {
             let c = fork(&sh, "c").unwrap();
-            c.finish(0);
+            exits(&c);
             drop(c);
             others();
         }
@@ -271,8 +272,7 @@ tests! {
             as_task(&c, || thread::clone_thread(&mut c.lp.lock(), &c, ktop, 0x10f00, 0x1000, 0, 0, 0, [0; 6]));
             let (id, cr3, kill) = sched::SPAWNED.lock().unwrap().take().unwrap();
             c.killsig.store(9, SeqCst);
-            c.kill.request();
-            thread::kill_group(c.pid);
+            c.end(None);
             on_stack(Task { id, cr3, kill: Arc::as_ptr(&kill), own: true }, killed_in_a_call, 0);
             on_stack(task(&c), killed_in_a_call, 0);
             let pid = c.pid;
@@ -547,7 +547,7 @@ tests! {
         let big = holding("big", 300);
         let spare = AddrSpace::new().unwrap();
         fill(&big);
-        let p = mk("p", 1, spare);
+        let p = mk("p", 1, spare, None).unwrap();
         let r = as_task(&p, || vm::mmap(&mut p.lp.lock(), 0, 8 * MB, 3, 0x22 | 0x4000 | 0x8000, u64::MAX, 0));
         assert!(r > 0);
         assert!(!asked(&big) && !asked(&p), "MAP_POPULATE ended a program");
@@ -580,7 +580,7 @@ tests! {
         note("fork", a, b);
         let (_, a, b) = longest(|| as_task(&big, || big.lp.lock().asp.measure()));
         note("size", a, b);
-        c.finish(0);
+        exits(&c);
         NOW.fetch_add(1000, Relaxed);
         let (_, a, b) = longest(|| proc::gc());
         note("sweep, shared pages", a, b);
@@ -592,7 +592,7 @@ tests! {
         let (r, a, b) = longest(|| as_task(&c, || vm::munmap(&mut c.lp.lock(), vm::MMAP2_BASE, 1024 * MB)));
         assert_eq!(r, 0);
         note("munmap, shared pages", a, b);
-        big.finish(0);
+        exits(&big);
         NOW.fetch_add(1000, Relaxed);
         let (_, a, b) = longest(|| proc::gc());
         note("sweep, own pages", a, b);
@@ -663,8 +663,8 @@ tests! {
     f17_memory_on_its_way_back_is_waited_for {
         boot(1024);
         let (big, second, small) = (holding("big", 300), holding("second", 100), new("small"));
+        exits(&big);
         let mut lp = big.lp.lock();
-        big.finish(0);
         big.freed.store(true, SeqCst); // as `give_back` does; the frames follow piece by piece
         let again = || as_task(&small, || oom::again(&mut fs::diskwait::Wait::alone(), None));
         assert!(again());
@@ -790,7 +790,7 @@ tests! {
                             _ => { vm::brk(&mut p, BRK_BASE + rnd(400) * PAGE + 7); }
                         }
                     }
-                    4 if ps.len() > 1 && rnd(4) == 0 => { i.finish(0); i.reaped.store(true, SeqCst); ps.remove(k); maps.remove(k); others() }
+                    4 if ps.len() > 1 && rnd(4) == 0 => { exits(&i); i.reaped.store(true, SeqCst); ps.remove(k); maps.remove(k); others() }
                     _ if !maps[k].is_empty() => {
                         let (a, n) = maps[k][rnd(maps[k].len() as u64) as usize];
                         let va = a + rnd(n / PAGE) * PAGE;
@@ -811,6 +811,49 @@ tests! {
             assert_eq!(state(), u0, "round {round}");
         }
         assert_eq!(usermem::drift(), 0);
+    }
+
+    /// Advmem2 1: a child that is being made while the run ends is not made, and one that would join later is refused.
+    f21_nobody_joins_a_run_that_is_over {
+        boot(1024);
+        let p = holding("forker", 40);
+        let u = used();
+        for shared in [false, true] {
+            if shared { assert!(as_task(&p, || vm::mmap(&mut p.lp.lock(), 0, 2 * MB, 3, 0x21, u64::MAX, 0)) > 0) }
+            *fs::diskwait::HOOK.lock().unwrap() = Some(proc::end_run);
+            assert!(as_task(&p, || p.lp.lock().asp.fork_cow()).is_none(), "a child's space was made");
+        }
+        let late = AddrSpace::new().unwrap();
+        assert!(mk("late", p.pid, late, Some(&p)).is_none(), "a child joined");
+        assert_eq!(proc::snapshot().iter().count(), 1);
+        others();
+        others();
+        assert_eq!(p.books.pages.load(Relaxed), 0);
+        assert!(used() < u - 40 * 256);
+    }
+
+    /// Advmem2 1, 2: memory goes back when the last task has left, by whichever way each leaves; nobody joins a process that ends.
+    f21_memory_waits_for_the_last_task {
+        boot(1024);
+        let ktop = Box::leak(Box::new([0u64; 32])).as_ptr() as u64 + 256;
+        let clone = |p: &Arc<ProcInfo>| as_task(p, || thread::clone_thread(&mut p.lp.lock(), p, ktop, 0x10f00, 0x1000, 0, 0, 0, [0; 6]));
+        for ended in [false, true] {
+            let p = holding("p", 4);
+            assert!(clone(&p) > 0);
+            let (id, cr3, kill) = sched::SPAWNED.lock().unwrap().take().unwrap();
+            exits(&p); // the leader's own `exit`: the thread goes on
+            for _ in 0..4 { others() }
+            assert!(p.is_live() && !p.gone() && p.books.pages.load(Relaxed) >= 1024);
+            if ended { p.end(None) }
+            proc::gc();
+            assert!(p.books.pages.load(Relaxed) >= 1024, "freed under a task");
+            assert_eq!(clone(&p) > 0, !ended, "a thread of a process that ends");
+            if let Some((id, cr3, kill)) = sched::SPAWNED.lock().unwrap().take() { on_stack(Task { id, cr3, kill: Arc::as_ptr(&kill), own: true }, exit_call, p.pid as u64) }
+            if !ended { on_stack(Task { id, cr3, kill: Arc::as_ptr(&kill), own: true }, exit_call, p.pid as u64) }
+            others();
+            assert!(p.gone() && !p.is_live());
+            assert_eq!((p.books.pages.load(Relaxed), p.books.tables.load(Relaxed)), (0, 0));
+        }
     }
 }
 
