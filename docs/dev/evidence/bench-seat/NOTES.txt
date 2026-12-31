@@ -3047,3 +3047,4 @@ BOOT GUIDE SCREENS: 1 first-user form (name, password, again). 2 "Your recovery 
 == CLOUD (408),(409) read (12117): BUILD 4 commit = rustctarget 5bad6b29f2 (flip + clock mends + 147). ==
 == Sent (288): account names a-z then a-z0-9_- 1..8 bytes, temp path safe. Next (289). ==
 == CLOUD (410) read (12137): tools line for build 4. BUILD 3 stopped at configure: libLTO shared refused (finding 12). Sent (289). Next (290). ==
+== BUILD 3 configures with LLVM_TOOL_LTO_BUILD=OFF + LLVM_TOOL_REMARKS_SHLIB_BUILD=OFF (CMP0164 on cmake 4.2.3); compiling 799/2544. Builder deleted 4,027 MB own dead folders. Sent (290). Next (291). ==
