@@ -283,6 +283,11 @@ fn leg_stat(l: &mut Leg) {
     l.is(b"kind", s.kind as i64, FILE_KIND_FILE as i64).is(b"size", s.size as i64, 7);
     l.yes(b"id", s.flags & STAT_HAS_ID != 0 && s.id != 0).yes(b"time", s.flags & STAT_HAS_MTIME == 0 || s.modified > 0);
     l.is(b"folder", path_stat(b".").1.kind as i64, FILE_KIND_FOLDER as i64).is(b"absent", path_stat(b"none").0, ENOENT);
+    // What this program made is its own; `/system` is somebody else's.
+    let own = STAT_HAS_OWNER | STAT_OWNED;
+    let (r, sys_) = path_stat(b"/system");
+    let mine = if sys_.volume == s.volume { own } else { 0 }; // a FAT keeps no owners
+    l.is(b"system", r, 0).is(b"mine", (s.flags & own) as i64, mine as i64).is(b"theirs", (sys_.flags & own) as i64, STAT_HAS_OWNER as i64);
     let mut u = [0xAAu8; 40];
     l.is(b"short", sys(SYS_FILE_STAT, h as u64, u.as_mut_ptr() as u64, 32, 0), 0);
     // SAFETY: a live local; read as the kernel left it.

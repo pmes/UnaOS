@@ -29998,6 +29998,7 @@ fn sys_attrsurf(nr: u64, a0: u64, a1: u64, a2: u64, a3: u64) -> i64 {
         una_abi::SYS_STAT => una_abi::USER_STAT_LEN,
         _ => a3 as usize,
     };
+    let _disk = crate::handle::disk(); // the disk may be busy: this call sleeps for it as the file calls do
     let out = match crate::fs::attrsys::syscall_fulfil(nr, &inb, &attrsurf_principal(caller_row()), cap) {
         Ok(o) => o,
         Err(e) => return e,

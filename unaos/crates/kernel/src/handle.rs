@@ -684,7 +684,7 @@ fn fulfil(nr: u64, [a0, a1, a2, a3]: [u64; 4], c: &Caller) -> Result<i64, i64> {
             let u = using(Vec::new())?;
             let _disk = disk();
             let s = match u.object().as_file() {
-                Some(f) => f.stat()?,
+                Some(f) => f.stat(&who())?,
                 None => {
                     let k = u.object().kind();
                     let k = if k == FILE_KIND_CONSOLE && u.object().size(c).is_err() { FILE_KIND_PIPE } else { k };

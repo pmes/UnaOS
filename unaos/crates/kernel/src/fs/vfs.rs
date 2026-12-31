@@ -2188,33 +2188,46 @@ impl VfsBackend for NativeBackend {
 
     fn read_dir(&self, rel: &str) -> Result<Vec<DirEnt>, VfsError> {
         let path = native_abs(rel); let mut tx = TxCost::default();
-        crate::fs::unafs::with_unafs_read(|fs| {
+        let (made, entries) = crate::fs::unafs::with_unafs_read(|fs| {
             tx.start(); let id = fs.resolve_path(&path); tx.resolved(fs.root_generation()); let id = id.map_err(native_miss)?;
-            let entries = fs.ls(id).map_err(native_ls_miss)?;
-            let mut busy = false; // the record of an entry could not be read because the disk was busy: this listing is no answer
-            let list: Vec<DirEnt> = entries
-                .into_iter()
-                .filter(|e| {
-                    // `.`/`..` are not names in this namespace (see `DirEnt`); `System` objects are
-                    // unafs's internal bookkeeping and were filtered by the shell collector this
-                    // arc deleted — the filter moves here rather than disappearing.
-                    e.name != "." && e.name != ".." && e.kind != ::unafs::FileKind::System
-                })
-                .map(|e| { let ino = if busy { None } else { fs.read_inode(e.inode_id).map_err(|_| if crate::fs::unafs::runs_again(fs) { busy = true } else { serial_println!("[vfs] list {}: the record of {} could not be read; its size shows as 0", path, e.name) }).ok() }; DirEnt {
-                    name: e.name,
-                    kind: native_kind(e.kind),
-                    // unafs holds size on the inode, not the directory entry, so the listing costs
-                    // one inode read per row — the same cost `pi_ls_collect` paid. A row whose
-                    // inode cannot be read reports 0 rather than failing the whole listing.
-                    size: ino.as_ref().map(|i| i.size).unwrap_or(0),
-                    // UNAFSTIME (B308): the v6 inode's mtime (stamped by the kernel clock hook);
-                    // 0 = unknown (pre-v6 volume, unanchored clock) renders `None`, never fabricated.
-                    mtime: ino.as_ref().and_then(|i| crate::fs::unafstime::vfs_time(i.mtime)),
-                } })
-                .collect();
-            if busy { Err(VfsError::Backend("busy")) } else { Ok(list) }
+            Ok((fs.root_generation(), fs.ls(id).map_err(native_ls_miss)?))
         })
-        .map_err(unafs_err).and_then(|r| { tx.report("list", &path); r }) // VFSTXCOST (B522): `[vfs] tx` over 20 ms, after the hold
+        .map_err(unafs_err).and_then(|r| { tx.report("list", &path); r })?; // VFSTXCOST (B522): `[vfs] tx` over 20 ms, after the hold
+        // `.`/`..` are not names in this namespace (see `DirEnt`); `System` objects are unafs's internal bookkeeping.
+        let entries: Vec<_> = entries.into_iter().filter(|e| e.name != "." && e.name != ".." && e.kind != ::unafs::FileKind::System).collect();
+        // The size and the time are in each object's own record: a hold for every few of them, so that what is read stays read.
+        const RECORDS: usize = 64;
+        let mut list = Vec::with_capacity(entries.len());
+        for part in entries.chunks(RECORDS) {
+            let rows = crate::fs::unafs::with_unafs_read(|fs| {
+                let same = fs.root_generation() == made;
+                let mut rows = Vec::with_capacity(part.len());
+                for e in part {
+                    // Something was saved since the names were read: the name says which object it is now, or that it is gone.
+                    let id = if same { Ok(e.inode_id) } else { fs.resolve_path(&alloc::format!("{}/{}", path.trim_end_matches('/'), e.name)) };
+                    let ino = match id.and_then(|id| fs.read_inode(id)) {
+                        Ok(i) => Some(i),
+                        Err(_) if crate::fs::unafs::runs_again(fs) => return Err(VfsError::Backend("busy")),
+                        Err(::unafs::fs::FileSystemError::NotFound | ::unafs::fs::FileSystemError::RootMissing) if !same => continue,
+                        Err(_) => {
+                            serial_println!("[vfs] list {}: the record of {} could not be read; its size shows as 0", path, e.name);
+                            None
+                        }
+                    };
+                    rows.push(DirEnt {
+                        name: e.name.clone(),
+                        kind: native_kind(ino.as_ref().map_or(e.kind, |i| i.kind)),
+                        size: ino.as_ref().map_or(0, |i| i.size),
+                        // UNAFSTIME (B308): the inode's mtime; 0 = unknown renders `None`, never fabricated.
+                        mtime: ino.as_ref().and_then(|i| crate::fs::unafstime::vfs_time(i.mtime)),
+                    });
+                }
+                Ok(rows)
+            })
+            .map_err(unafs_err)??;
+            list.extend(rows);
+        }
+        Ok(list)
     }
 
     fn read_dir_kinds(&self, rel: &str) -> Result<Vec<(String, NodeKind)>, VfsError> {
@@ -5660,6 +5673,7 @@ impl FatBackend {
                     KeptWhy::NotAFile | KeptWhy::Changed(_) => VfsError::Backend("changed"),
                     KeptWhy::Claim(fatswap_core::Fault::NoSpace) => VfsError::Backend("nospace"),
                     KeptWhy::Claim(fatswap_core::Fault::Busy) | KeptWhy::Publish(fatswap_core::Fault::Busy) | KeptWhy::ReadEntry(fatswap_core::Fault::Busy) | KeptWhy::Barrier(fatswap_core::Fault::Busy) => VfsError::Backend("busy"),
+                    KeptWhy::Claim(f) | KeptWhy::Write(f) | KeptWhy::ReadBack(f) | KeptWhy::ReadEntry(f) if matches!(f, fatswap_core::Fault::Busy | fatswap_core::Fault::Device(crate::fs::fat::FatError::Busy)) => VfsError::Backend(BUSY), // a busy disk, nothing published: asked again, never `io`
                     KeptWhy::Mismatch { .. } => VfsError::Backend("read-back"),
                     KeptWhy::Barrier(_) => VfsError::Backend("barrier"),
                     _ => VfsError::Backend("io"),
@@ -5706,6 +5720,7 @@ impl FatBackend {
                     CreateKept::DirFull | CreateKept::NoRoom => VfsError::Backend("dir-full"),
                     CreateKept::Claim(fatswap_core::Fault::NoSpace) => VfsError::Backend("nospace"),
                     CreateKept::Claim(fatswap_core::Fault::Busy) | CreateKept::Publish(fatswap_core::Fault::Busy) | CreateKept::Lookup(fatswap_core::Fault::Busy) | CreateKept::Stage(fatswap_core::Fault::Busy) | CreateKept::StageBarrier(fatswap_core::Fault::Busy) | CreateKept::Barrier(fatswap_core::Fault::Busy) => VfsError::Backend("busy"),
+                    CreateKept::Lookup(f) | CreateKept::Claim(f) | CreateKept::Write(f) | CreateKept::ReadBack(f) | CreateKept::Link(f) if matches!(f, fatswap_core::Fault::Busy | fatswap_core::Fault::Device(crate::fs::fat::FatError::Busy)) => VfsError::Backend(BUSY), // a busy disk, nothing published: asked again, never `io`
                     CreateKept::Disturbed => VfsError::Backend("changed"),
                     CreateKept::Mismatch { .. } | CreateKept::ZeroMismatch { .. } => VfsError::Backend("read-back"),
                     _ => VfsError::Backend("io"),
@@ -5920,6 +5935,16 @@ pub fn native_obj_times(id: u64) -> Result<(bool, u64, Option<u64>, u64), VfsErr
     crate::fs::unafs::with_unafs_read(|fs| {
         let ino = fs.read_inode(id).map_err(obj_gone)?;
         Ok((matches!(native_kind(ino.kind), NodeKind::Dir), ino.size, if ino.mtime == 0 { None } else { Some(ino.mtime) }, ino.atime))
+    })
+    .map_err(unafs_err)?
+}
+
+/// NATIVEFILE: who owns the bound native object (a row that names nobody: ""). `None`: it has no owner row, nor has a folder above it.
+#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+pub fn native_obj_owner(id: u64) -> Result<Option<String>, VfsError> {
+    crate::fs::unafs::with_unafs_read(|fs| {
+        let ino = fs.read_inode(id).map_err(obj_gone)?;
+        Ok(crate::fs::unafs::effective_row(fs, &ino, None).owner())
     })
     .map_err(unafs_err)?
 }
@@ -6249,14 +6274,14 @@ impl FatBackend {
 
 /// PATHAUTH3 R2.14 (SR10269): the native id `abs` names now (`None`: nothing).
 #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
-pub fn native_obj_id(abs: &str) -> Option<u64> {
-    crate::fs::unafs::with_unafs_read(|fs| fs.resolve_path(abs).ok()).ok().flatten()
+pub fn native_obj_id(abs: &str) -> Result<Option<u64>, VfsError> {
+    crate::fs::unafs::with_unafs_read(|fs| fs.resolve_path(abs).ok()).map_err(unafs_err)
 }
 
 /// PATHAUTH3 R2.14 (SR10269): the volume path of native object `id`, walked up by each inode's `parent` and `name`
 /// (at most 64 steps; a link without a name, a cycle or an unreadable inode answers `None`).
 #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
-pub fn native_obj_path(id: u64) -> Option<String> {
+pub fn native_obj_path(id: u64) -> Result<Option<String>, VfsError> {
     crate::fs::unafs::with_unafs_read(|fs| {
         let root = fs.resolve_path("/").ok()?;
         let mut names: Vec<String> = Vec::new();
@@ -6275,8 +6300,7 @@ pub fn native_obj_path(id: u64) -> Option<String> {
         }
         None
     })
-    .ok()
-    .flatten()
+    .map_err(unafs_err)
 }
 
 /// PATHAUTH3 R2.7 (SR10269): a listing shows its caller only the entries it may read (each entry asked through the

@@ -40,6 +40,15 @@ impl Wait {
         Wait { t0: None, opened: 0, scope: None, shared: false }
     }
 
+    /// From here the task may sleep for the disk, also inside the ask itself.
+    fn open(&mut self, now: u64) {
+        self.scope = None; // the slot goes back before the new scope asks for one
+        let s = ParkScope::open();
+        if s.owns() { park_keep() } else { park_renew() } // the caller may hold its process's lock; a caller with a scope of its own keeps it
+        self.scope = Some(s);
+        self.opened = now;
+    }
+
     /// Sleep one tick before the next ask. `false` = stop asking: the bound passed, the task is being ended, or this
     /// task may not sleep here.
     pub fn again(&mut self) -> bool {
@@ -49,11 +58,7 @@ impl Wait {
             return false;
         }
         if self.scope.is_none() || now.saturating_sub(self.opened) >= RENEW_MS {
-            self.scope = None; // the slot goes back before the new scope asks for one
-            let s = ParkScope::open();
-            if s.owns() { park_keep() } else { park_renew() } // the caller may hold its process's lock; a caller with a scope of its own keeps it
-            self.scope = Some(s);
-            self.opened = now;
+            self.open(now);
         }
         match busy_park(PARK_SITE_CLAIM) {
             ParkStep::Slept => true,
@@ -123,7 +128,9 @@ pub fn pause() -> bool {
 
 /// Ask the disk through `f`; while it answers busy, wait and ask again. `f` changed nothing when it answered busy.
 pub fn run<T>(f: impl FnMut() -> Result<T, VfsError>) -> Result<T, VfsError> {
-    run_in(Some(&mut Wait::new()), f)
+    let mut w = Wait::new();
+    w.open(crate::arch::ms()); // an ask of many blocks sleeps where it is and keeps what it has
+    run_in(Some(&mut w), f)
 }
 
 /// [`run`] inside a wait the caller owns: one bound for all the asks made in it. `None` = one ask, no wait.
