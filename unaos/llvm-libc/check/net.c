@@ -89,6 +89,14 @@ static void addresses(void) {
             inet_pton(AF_INET, "10.0.0.01", bytes) == 0 &&
             inet_pton(AF_INET6, "1::2::3", bytes) == 0 &&
             inet_pton(AF_INET6, "1:2:3:4:5:6:7", bytes) == 0);
+  fd_set set;
+  FD_ZERO(&set);
+  FD_SET(0, &set);
+  FD_SET(1, &set);
+  FD_SET(2, &set);
+  FD_CLR(1, &set);
+  check("FD_CLR clears one",
+        FD_ISSET(0, &set) && !FD_ISSET(1, &set) && FD_ISSET(2, &set));
   check("in6addr_loopback",
         inet_ntop(AF_INET6, &in6addr_loopback, text, sizeof(text)) != NULL &&
             strcmp(text, "::1") == 0);
@@ -338,6 +346,12 @@ static void options(void) {
             (time.tv_sec = 0,
              getsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &time, &size)) == 0 &&
             time.tv_sec == 1 && time.tv_usec == 500000);
+  /* The kernel chooses the size, and says which. */
+  check("SO_RCVBUF and SO_SNDBUF",
+        set(fd, SOL_SOCKET, SO_RCVBUF, 4096) == 0 &&
+            set(fd, SOL_SOCKET, SO_SNDBUF, 4096) == 0 &&
+            option(fd, SOL_SOCKET, SO_RCVBUF) >= 4096 &&
+            option(fd, SOL_SOCKET, SO_SNDBUF) >= 4096);
   check("SO_REUSEADDR", set(fd, SOL_SOCKET, SO_REUSEADDR, 1) == 0);
   check("an option that nobody knows: ENOPROTOOPT",
         fails(set(fd, SOL_SOCKET, 9999, 1), ENOPROTOOPT));
