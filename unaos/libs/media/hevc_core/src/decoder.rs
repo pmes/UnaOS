@@ -84,18 +84,55 @@ struct Key {
     entry: bool,
     /// The last marked picture was an entry one: where others are marked the marks say nothing.
     trusted: bool,
-    /// A picture that is not marked came behind the last one that is: the next marked sample begins another group, and if it is empty that one's first
-    /// picture is gone. Right behind a marked picture it may as well be a dropped one, in a file that marks every sample: the next picture tells, for
-    /// such a file marks that one too, and another file does not (SR10967). And whether any picture was not marked so far.
-    followed: bool,
-    mixed: bool,
-    /// Any picture was marked so far.
+    /// What the marks of the file were so far, kept over a [`Decoder::reset`]: any picture was marked; one that is not an entry one was; one was not.
     keys: bool,
-    /// A marked one was parameter sets alone, or it stands right behind a marked picture: its picture is the next one, if that is marked or is
-    /// an entry one, or is not there.
-    owed: bool,
-    /// It was not there, and is counted with the next that is lost.
-    missing: bool,
+    every: bool,
+    mixed: bool,
+    /// A marked one had no picture, and the next one tells what that says ([`Key::gone`]).
+    owed: Option<Owed>,
+    /// So many were not there, and are counted with the next that is lost, or at the end.
+    missing: u32,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Owed {
+    /// A sample of parameter sets alone: the picture may have a sample of its own behind it.
+    Sets,
+    /// One with nothing, in a file that may mark every sample: it may as well be a dropped one.
+    Nothing,
+}
+
+impl Key {
+    /// A marked sample without a picture: whether an entry picture was there and is lost, as far as it can be told now; else the next picture may tell. A
+    /// file that marks a picture that is not an entry one marks them all, and there it says nothing (SR10967).
+    fn empty(&mut self) -> bool {
+        if !self.trusted || (self.every && !self.mixed) {
+            return false;
+        }
+        self.owed = if self.sets { Some(Owed::Sets) } else { (self.keys && !self.mixed).then_some(Owed::Nothing) };
+        self.owed.is_none()
+    }
+
+    /// The next picture is here: whether the one that was owed is missing. `alone`: it is an IDR or BLA one, behind which nothing older is held; `new`:
+    /// nothing was decoded before it. One that leaves older pictures in place is no sign that nothing is missing: they would answer for the missing one.
+    fn gone(&mut self, alone: bool, new: bool) -> bool {
+        match self.owed.take() {
+            None => false,
+            Some(_) if self.marked && !self.entry => false, // the file marks every one
+            Some(Owed::Sets) => !(self.entry && (self.marked || alone || new)), // else it is the sets' own
+            Some(Owed::Nothing) => !(self.marked && alone), // it cannot be told, and no older picture can answer
+        }
+    }
+
+    /// The access unit had a picture.
+    fn seen(&mut self, marked: bool, entry: bool) {
+        if marked {
+            (self.trusted, self.keys) = (entry, true);
+            self.every |= !entry;
+        } else {
+            self.mixed = true;
+        }
+    }
 }
 
 impl CurPic {
@@ -254,7 +291,7 @@ impl Decoder {
             dropped: false,
             cut: false,
             holds: Holds::NoPicture,
-            key: Key { trusted: true, followed: true, ..Key::default() },
+            key: Key { trusted: true, ..Key::default() },
             shown_sps: 0,
             unread: false,
             whole: false,
@@ -329,7 +366,7 @@ impl Decoder {
             None => {
                 // the order count of none goes by one of these types, and none is an entry (8.3.1; SR10968)
                 if !matches!(ty, Some(0 | 2 | 4 | 6..=9)) {
-                    (self.cut, self.key.owed) = (true, false); // this one may be the one that is owed, and nothing is left to let go of
+                    (self.cut, self.key.owed) = (true, None); // this one may be the one that is owed, and nothing is left to let go of
                 }
                 self.skip_rasl &= ty.is_some_and(|t| t != CRA_NUT); // a lost CRA's leading pictures are not the last one's: they are lost, and counted
             }
@@ -379,7 +416,8 @@ impl Decoder {
         self.lost = None;
         (self.lost_run, self.begun, self.dropped, self.cut, self.holds) = (0, None, false, false, Holds::NoPicture);
         let k = self.key;
-        self.key = Key { trusted: k.trusted, followed: k.mixed || !k.keys, mixed: k.mixed, keys: k.keys, ..Key::default() };
+        self.lost_all += u64::from(k.missing);
+        self.key = Key { trusted: k.trusted, keys: k.keys, every: k.every, mixed: k.mixed, ..Key::default() };
         self.settle();
     }
 
@@ -500,12 +538,12 @@ impl Decoder {
     pub fn end_access_unit(&mut self) {
         self.finish_picture();
         let k = self.key;
+        let holds = core::mem::take(&mut self.holds);
+        let gone = holds == Holds::NoPicture && k.marked && self.key.empty();
         (self.key.marked, self.key.sets, self.key.entry) = (false, false, false);
-        match core::mem::take(&mut self.holds) {
-            Holds::Slice if k.marked => (self.key.trusted, self.key.followed, self.key.keys) = (k.entry, false, true),
-            Holds::Slice => (self.key.followed, self.key.mixed) = (true, true),
-            Holds::NoPicture if k.marked && k.trusted && (k.sets || !k.followed) => self.key.owed = true,
-            Holds::NoPicture if !(k.marked && k.trusted) => {}
+        match holds {
+            Holds::Slice => self.key.seen(k.marked, k.entry),
+            Holds::NoPicture if !gone => {}
             _ => {
                 self.lose(None);
                 self.lost.get_or_insert(Error::Invalid("an access unit without a picture"));
@@ -525,6 +563,7 @@ impl Decoder {
             self.lost = Some(Error::Refused(Refused::Work));
             self.lose(None);
         }
+        self.lost_all += u64::from(core::mem::take(&mut self.key.missing));
         self.bump_all();
         self.settle();
     }
@@ -726,8 +765,10 @@ impl Decoder {
         let first = rbsp.first().is_some_and(|b| b & 0x80 != 0);
         if first {
             self.finish_picture();
-            if core::mem::take(&mut self.key.owed) && !nal.is_irap() && !self.key.marked {
-                (self.cut, self.skip_rasl, self.key.missing) = (true, false, true);
+            self.key.entry |= nal.is_irap();
+            if self.key.gone(nal.is_idr() || nal.is_bla(), self.first_picture) {
+                (self.cut, self.skip_rasl) = (true, false);
+                self.key.missing += 1;
             }
         }
         if nal.is_rasl() && self.skip_rasl {
@@ -973,7 +1014,7 @@ impl Decoder {
         }
         // C.5.2.3: every picture is stored (a reference even when not output), then bumped as the DPB requires.
         let (reorder, latency, _) = self.bump;
-        (self.begun, self.lost_run, self.key.missing) = (None, 0, false);
+        (self.begun, self.lost_run) = (None, 0);
         self.dpb.store(cur.pic, reorder, latency, &mut self.out); self.dpb.conceal_forward();
     }
 

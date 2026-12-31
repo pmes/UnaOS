@@ -3,6 +3,9 @@
 //
 //! SR10967: the acceptance run's tears of an entry picture (docs/dev/evidence/wave36-seat/hevcaccept4: differ.rs.txt, torn-films.txt), on its films: 70 for
 //! each cause, 26 of which showed the picture of an older group as this one's. The films are its own; what a file marks as key is added.
+//!
+//! In all of them an unmarked picture stands before each tear, so they test that the marks are read, and not what becomes of an empty sample right
+//! behind a marked picture: `an_older_group_does_not_answer_where_groups_are_of_one` has films for that.
 
 mod common;
 use common::*;
@@ -153,6 +156,40 @@ fn an_older_group_does_not_answer_for_a_torn_entry_picture() {
         // a sample that is not in the file has no mark either: the limit
         assert_eq!(marked, if left.is_some() { vec![] } else { named }, "{cause}: marked");
     }
+}
+
+/// Groups of one before a CRA picture whose leading one takes the picture of the group between: no film of the run has that. As its own films are, each
+/// is torn at each of its entry pictures, and nothing wrong is shown, whether the leading pictures and the CRA ones are marked by the file or not.
+#[test]
+fn an_older_group_does_not_answer_where_groups_are_of_one() {
+    let sei = units(&nal(39, &[1, 0, 0x80]));
+    let group = |k: usize| {
+        let kept = vec![(-4, false)];
+        vec![intra(19, 0, k + 1, vec![]), intra(19, 0, k + 2, vec![]), intra(21, 4, k + 3, kept), b(8, 2, -2, &[2]), p(1, 5, -1, [4, 4])]
+    };
+    let mut f: Vec<Au> = (0..3).flat_map(|g| group(g * 5)).collect();
+    f[0] = with(sets(1, false), f[0].clone());
+    let mut old = 0;
+    for by_length in [true, false] {
+        for cra in [true, false] {
+            let mut f = film(&f);
+            f.iter_mut().for_each(|s| s.1 &= cra || !has(&s.2, 21..=21));
+            let (good, lost) = play(&f, by_length, true);
+            assert_eq!((good.len(), lost), (f.len(), 0));
+            for a in (1..f.len()).filter(|&a| has(&f[a].2, 16..=21)) {
+                for left in [vec![], sei.clone()] {
+                    let mut torn = f.clone();
+                    torn[a].2 = left;
+                    let (shown, lost) = play(&torn, by_length, true);
+                    assert!(shown.iter().all(|(k, v)| good.get(k) == Some(v)), "sample {a}, by length {by_length}, CRA marked {cra}");
+                    // an empty CRA sample without a mark is a dropped one, for all that can be told
+                    assert!(lost > 0 || !torn[a].1, "sample {a}, by length {by_length}, CRA marked {cra}: not counted");
+                    old += play(&torn, by_length, false).0.iter().any(|(k, v)| good.get(k) != Some(v)) as u32;
+                }
+            }
+        }
+    }
+    assert!(old > 0, "without marks an older picture does answer");
 }
 
 /// The same films in a file that marks every sample, with a sample of no bytes right behind each entry picture, and behind every picture: whole.

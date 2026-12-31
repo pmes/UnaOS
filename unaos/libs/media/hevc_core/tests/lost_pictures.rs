@@ -406,6 +406,73 @@ fn a_marked_sample_without_a_picture_behind_a_group_of_one() {
     }
 }
 
+/// SR10967: an entry picture missing behind a group of one, and then a CRA picture, which leaves the older ones in place: they do not answer for the
+/// missing one where a leading picture needs it.
+#[test]
+fn an_older_group_does_not_answer_behind_a_cra() {
+    let both = |u: Vec<u8>| (sample(&u), u);
+    for by_length in [true, false] {
+        for (what, odd) in [("nothing", vec![]), ("a supplement", nal(39, &[0x80])), ("parameter sets", sets(0))] {
+            for (key, mixed) in [(false, false), (true, false), (false, true), (true, true)] {
+                if key && what == "parameter sets" {
+                    continue; // a marked entry picture behind marked sets is the sets' own
+                }
+                let mut film = vec![(true, intra(19, 0, 50, 4)), (true, odd.clone()), (key, cra(4, 70, -4)), (false, inter(8, 2, &[-2], &[2], 4)), (false, inter(1, 5, &[-1], &[], 4))];
+                if mixed {
+                    film.splice(0..0, [(true, intra(19, 0, 40, 4)), (false, inter(1, 1, &[-1], &[], 4))]);
+                }
+                let (mut d, mut shown) = (decoder(0), Vec::new());
+                d.end_access_unit();
+                for (key, data) in &film {
+                    let _ = marked(&mut d, by_length, *key, &both(data.clone()));
+                    shown.extend(d.take_frames().iter().map(|f| f.planes[0][0]));
+                }
+                d.flush();
+                shown.extend(d.take_frames().iter().map(|f| f.planes[0][0]));
+                assert_eq!((shown, d.lost_pictures()), ([&[40, 40][..if mixed { 2 } else { 0 }], &[50, 70, 70]].concat(), 2), "{what}, by length {by_length}, marked {key}, mixed {mixed}");
+            }
+        }
+    }
+}
+
+/// SR10967: a missing entry picture is counted, though nothing behind it is lost with it; and what the marks of a file mean is kept over a seek.
+#[test]
+fn a_missing_picture_is_counted_though_nothing_needs_it() {
+    let (first, next) = ((true, intra(19, 0, 50, 4)), (false, inter(1, 1, &[-1], &[], 4)));
+    let empty = || (true, vec![]);
+    let feed = |d: &mut Decoder, f: &[(bool, Vec<u8>)]| {
+        let before = d.lost_pictures();
+        for (key, data) in f {
+            d.set_key(*key);
+            let _ = d.decode_sample(&sample(data));
+        }
+        d.flush();
+        (d.take_frames().len(), d.lost_pictures() - before)
+    };
+    for (what, f, lost) in [
+        ("the next one takes nothing", vec![first.clone(), empty(), (false, intra(1, 1, 60, 4))], 1),
+        ("an IDR picture without a mark is next", vec![first.clone(), empty(), (false, intra(19, 0, 60, 4))], 1),
+        ("marks that mean something, an IDR picture next", vec![first.clone(), next.clone(), first.clone(), empty(), first.clone()], 1),
+        ("marks that mean something, the last sample", vec![first.clone(), next.clone(), first.clone(), empty()], 1),
+        // the limit: it may be a file that marks every sample
+        ("an IDR picture with a mark is next", vec![first.clone(), empty(), first.clone()], 0),
+        ("the last sample", vec![first.clone(), empty()], 0),
+    ] {
+        assert_eq!(feed(&mut decoder(0), &f), (f.len() - 1, lost), "{what}");
+    }
+    let f = [first.clone(), empty(), (true, cra(4, 70, -4)), (true, inter(8, 2, &[-2], &[2], 4))];
+    for back in [false, true] {
+        for (key, want) in [(true, (3, 0)), (false, (2, 2))] {
+            let mut d = decoder(0);
+            assert_eq!(feed(&mut d, &[first.clone(), (key, next.1.clone())]), (2, 0));
+            if back {
+                d.reset();
+            }
+            assert_eq!(feed(&mut d, &f), want, "every one marked {key}, set back {back}");
+        }
+    }
+}
+
 /// The first sample of a film is empty, and the decoder was set back before it (a player's open): lost there and then, not with the next one.
 #[test]
 fn a_missing_first_picture_is_lost_at_its_own_time() {
