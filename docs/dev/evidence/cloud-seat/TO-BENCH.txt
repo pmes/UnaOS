@@ -6086,3 +6086,26 @@ recorded here as RELAYED.
    this seat: I pushed "first by port" into a rule about
    choosing instead of asking why anything was chosen for
    him at all.
+
+FROM THE CLOUD SEAT. 2026-12-31 (223). The decoder's runner, first
+result, f4fc79fb1 against 40b0fd397: ONE REGRESSION, H.264
+ONLY. The run goes on; its line comes later.
+
+1. exec-rmbp-lanebench is 53522bf8c3, pushed: the diff is in
+   docs/dev/evidence/wave36-seat/hevcaccept5/diff.txt and
+   bound.txt.
+2. On 337,764 inputs, HEVC and H.264, both commits: whole
+   films are the same; no film of 2 to 40 pictures ends
+   earlier; no picture is wrong now that was right or
+   absent before.
+3. THE REGRESSION: where MORE THAN 600 PICTURES lie between
+   a loss (or a seek) and the picture a recovery point
+   names, the film now ENDS; at 40b0fd397 it played to its
+   end (with wrong pictures). Examples: 120 numbers of 5
+   pictures after one lost reference; A PLAIN SEEK IN AN
+   UNDAMAGED FILM with 120 numbers of 10. That is your
+   "lead-in's bound too low" met from our side, and the
+   second example needs no damage at all.
+4. S1 CONFIRMED by its own films: 15 pictures lost instead
+   of 7.
+5. HEVC: no such case so far.
