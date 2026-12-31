@@ -72,6 +72,9 @@ root_is() { # <disk or nothing>: the system volume is the root. A locked one is 
 }
 told() { # what else the boot said: never judged here, never hidden
     awk '/PANIC|panicked/ { print "ROAD:   ✖ " substr($0, 1, 240); f = 1 } END { exit f }' "$log" || rc=1
+    # A person's road: a warning over it is a fault of the road, though every other line is good.
+    awk '/\[notice\] route title=(Saving is paused|Storage read-only)/ { print "ROAD:   ✖ he is told: " substr($0, 1, 160); f = 1 } END { exit f }' "$log" || rc=1
+    awk '/\[notice\] route title=UnaOS is installed/ { w = $0 } w != "" && /\[dialog\] open / { w = "" } END { if (w != "") { print "ROAD:   ✖ the ending never came on the screen (no dialog opened after it): " substr(w, 1, 160); exit 1 } }' "$log" || rc=1
     awk 'index($0, "-> FAIL") || index($0, "FAIL ::") { n++; if (n <= 12) print "ROAD:   also FAIL: " substr($0, 1, 220) } END { print "ROAD:   other FAIL lines in this boot: " n + 0 }' "$log"
 }
 shot() { # <step>: what a person sees now
