@@ -252,3 +252,5 @@ pub mod diskwait; // LNXZEROPAGE (SR10336)
 pub mod diskflush; // DISKFLUSH (SR10842)
 #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
 pub mod copywatch; // COPYWATCH
+#[cfg(all(target_arch = "x86_64", feature = "unafs"))]
+pub mod readback; // READBACK (SR11116): what was written, read back and compared

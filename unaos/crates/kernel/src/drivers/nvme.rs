@@ -1352,12 +1352,12 @@ pub fn buffer_word() -> u64 {
 /// scratch blocks of [`scratch_rw`], which are put back. `""` = right.
 #[cfg(feature = "witness")]
 pub fn retry_write_leg() -> &'static str {
-    let Some(dev) = crate::drivers::block::nvme_info() else { return "skip(no-disk)" };
+    let Some(dev) = crate::drivers::block::nvme_info() else { return "NOT-RUN(no-disk)" };
     let mn = with_ctrl(0, 0, |c| Ok(c.mn)).unwrap_or([0; 40]);
     let lba = dev.num_blocks.saturating_sub(SCRATCH_FROM_END);
     let rooted = crate::drivers::block::nvme_root_grant().is_some_and(|(a, b)| lba <= b && lba + SCRATCH_BLOCKS > a);
     if !mn.starts_with(QEMU_MN) || rooted || dev.num_blocks < SCRATCH_FROM_END * 2 {
-        return "skip(no-scratch)";
+        return "NOT-RUN(no-scratch)";
     }
     let mut orig = alloc::vec![0u8; dev.block_size as usize];
     if read_at(lba, &mut orig).is_err() {

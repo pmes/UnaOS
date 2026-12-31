@@ -1096,6 +1096,7 @@ pub fn screen_text(w: Why) -> Text {
         Why::NativeReadOnly => ("Start a newer UnaOS to create the", "first user."),
         Why::NotOpened => ("Start UnaOS from the internal disk,", "or use a newer UnaOS."),
         Why::TwoVolumes => ("Shut Down, and start UnaOS from the", "internal disk."),
+        Why::OtherName => ("Restart the computer.", ""),
         Why::SystemDisk(Answer::Foreign) | Why::Reader(Answer::Foreign) | Why::Store(Answer::Foreign) => ("Start UnaOS from that disk, or use a", "newer UnaOS."),
         Why::SystemDisk(Answer::Keyed) | Why::Reader(Answer::Keyed) => ("Shut Down and start again if the", "unlock form does not open."),
         Why::OtherVolume(a) if a != Answer::Busy => ("UnaOS asks again every second. If", "it stays, Shut Down and start again."),
@@ -1121,7 +1122,7 @@ mod tests {
     use crate::presence::ANSWERS;
 
     fn all_whys() -> alloc::vec::Vec<Why> {
-        let mut v = alloc::vec![Why::Busy, Why::Searching, Why::NotOpened, Why::TwoVolumes, Why::Binding, Why::StoreReadOnly, Why::Unasked, Why::StoreGone, Why::StoreOther, Why::NoSystemVolume, Why::NativeReadOnly, Why::SystemGone, Why::TwoStores];
+        let mut v = alloc::vec![Why::Busy, Why::Searching, Why::NotOpened, Why::TwoVolumes, Why::OtherName, Why::Binding, Why::StoreReadOnly, Why::Unasked, Why::StoreGone, Why::StoreOther, Why::NoSystemVolume, Why::NativeReadOnly, Why::SystemGone, Why::TwoStores];
         for a in ANSWERS {
             v.extend([Why::SystemDisk(a), Why::Reader(a), Why::OtherVolume(a), Why::Store(a), Why::Candidate(a)]);
         }

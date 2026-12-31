@@ -241,6 +241,8 @@ pub enum Other {
     No,
     /// The shared mount rides another disk's volume.
     Rides,
+    /// BINDALIAS (SR10490): it rides the boot disk's own volume, but under the disk's other name: a fault of UnaOS, not a second disk.
+    OtherName,
     /// Another disk's volume stopped the bind before the boot disk was tried (its answer).
     Refused(Answer),
     /// The boot disk's volume is not opened by this build (a SATA / NVMe handle with no root grant, two volumes, a
@@ -265,6 +267,8 @@ pub enum Why {
     OtherVolume(Answer),
     /// Two disks hold a system volume and the shared mount rides the other one.
     TwoVolumes,
+    /// BINDALIAS (SR10490): the one system volume there is was opened under the disk's other name.
+    OtherName,
     /// A root grant is live and the root is not bound yet.
     Binding,
     /// The accounts store itself answered this.
@@ -351,6 +355,7 @@ pub fn settle(i: SettleIn<'_>) -> Settle {
             }
         }
         RootSeen::Bound { other: Other::Rides, .. } => Settle::Doubt { busy: false, why: Why::TwoVolumes },
+        RootSeen::Bound { other: Other::OtherName, .. } => Settle::Doubt { busy: false, why: Why::OtherName },
         RootSeen::Bound { other: Other::Refused(a), .. } => doubt(a, Why::OtherVolume),
         RootSeen::Bound { other: Other::Policy, .. } => Settle::Doubt { busy: false, why: Why::NotOpened },
         RootSeen::Bound { probe, other: Other::No } => match presence(probe) {
@@ -371,6 +376,7 @@ pub fn words(w: Why) -> (&'static str, &'static str) {
         Why::Searching => ("Still looking for the system disk.", ""),
         Why::NotOpened => ("This build does not open this disk's", "system volume."),
         Why::TwoVolumes => ("Two disks hold a system volume.", ""),
+        Why::OtherName => ("UnaOS did not open its system volume.", ""),
         Why::Binding => ("The system disk is being opened.", ""),
         Why::StoreReadOnly => ("The disk that holds the accounts", "cannot be written here."),
         Why::Unasked => ("A disk did not answer when it was", "asked."),
@@ -601,6 +607,7 @@ mod tests {
         // D4: a Foreign native volume on the boot disk never settles to the FAT seat
         assert_eq!(s(b(Answer::Foreign), true, &[]), Settle::Doubt { busy: false, why: Why::SystemDisk(Answer::Foreign) });
         assert_eq!(s(RootSeen::Bound { probe: Answer::Read, other: Other::Rides }, true, &[]), Settle::Doubt { busy: false, why: Why::TwoVolumes });
+        assert_eq!(s(RootSeen::Bound { probe: Answer::Read, other: Other::OtherName }, true, &[]), Settle::Doubt { busy: false, why: Why::OtherName });
         assert_eq!(s(RootSeen::Bound { probe: Answer::Read, other: Other::Refused(Answer::Keyed) }, true, &[]), Settle::Doubt { busy: false, why: Why::OtherVolume(Answer::Keyed) });
         assert_eq!(s(RootSeen::Bound { probe: Answer::Read, other: Other::Refused(Answer::Busy) }, true, &[]), Settle::Doubt { busy: true, why: Why::OtherVolume(Answer::Busy) });
         // a native volume this build does not open is never the FAT seat (never the form over its accounts)
@@ -634,7 +641,7 @@ mod tests {
     #[test]
     fn every_cause_string_is_true() {
         let mut causes: alloc::vec::Vec<(Why, Option<Answer>)> = alloc::vec::Vec::new();
-        for w in [Why::Busy, Why::Searching, Why::NotOpened, Why::TwoVolumes, Why::Binding, Why::StoreReadOnly, Why::Unasked, Why::StoreGone, Why::StoreOther, Why::NoSystemVolume, Why::NativeReadOnly, Why::SystemGone, Why::TwoStores] {
+        for w in [Why::Busy, Why::Searching, Why::NotOpened, Why::TwoVolumes, Why::OtherName, Why::Binding, Why::StoreReadOnly, Why::Unasked, Why::StoreGone, Why::StoreOther, Why::NoSystemVolume, Why::NativeReadOnly, Why::SystemGone, Why::TwoStores] {
             causes.push((w, None));
         }
         for a in ANSWERS {

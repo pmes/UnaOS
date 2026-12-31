@@ -6,7 +6,7 @@
 #            buildenv / cargoconfig / targetspec.  `-- ` starts the reason; ` :: ` starts a verbatim argument.
 
 # ── direct dependencies of unaos-kernel (its own resolution: all tables, both arches, every kernel knob) ──
-dep amber_core path:unaos/libs/sys/amber_core KERNEL size=83951 cite=arch/aarch64/sdmmc_tegra.rs:1093 features=- -- the GPT reader the kernel finds its root with
+dep amber_core path:unaos/libs/sys/amber_core KERNEL size=135494 ledger=SR11114 cite=arch/aarch64/sdmmc_tegra.rs:1093 features=- -- the GPT reader the kernel finds its root with
 dep audio_core path:unaos/libs/media/audio_core APP-DEBT owner=STRIA queue=KWOUT-STRIA ruled:R142 cite=audio/mixer.rs:44 features=- -- the audio decoders and resampler (Stria)
 dep cfg-if crates.io KERNEL cite=arch/mod.rs:1 features=- -- the per-arch module switch
 dep crypto_core path:unaos/libs/sys/crypto_core KERNEL size=249574 cite=boot.rs:476 features=alloc,default -- hashes and ciphers the kernel itself needs (boot digest, WPA, entropy)
@@ -41,7 +41,7 @@ dep type_core path:unaos/libs/sys/type_core APP-DEBT owner=MATRIX queue=KWOUT-MA
 dep type_registry_core path:unaos/libs/sys/type_registry_core APP-DEBT owner=MATRIX queue=KWOUT-MATRIX ruled:R142 size=6483 cite=fs/appres.rs:42 features=- -- the type registry (which program opens what)
 dep uart_16550 crates.io KERNEL cite=arch/x86_64/serial.rs:19 features=default -- the x86 serial port driver
 dep una-abi path:unaos/crates/una-abi KERNEL size=59902 cite=aether.rs:271 features=- -- the ring-3 ABI (syscall numbers and wire layouts)
-dep unafs path:unaos/libs/fs/unafs KERNEL size=974707 ledger=SR10392 cite=keyring.rs:713 features=- -- the native filesystem the kernel mounts as root
+dep unafs path:unaos/libs/fs/unafs KERNEL size=974705 ledger=SR10392 cite=keyring.rs:713 features=- -- the native filesystem the kernel mounts as root
 dep unaos-boot-info path:unaos/crates/boot-info KERNEL size=14245 cite=hw.rs:750 features=unaos_ivb -- the loader-to-kernel boot record
 dep unaos-xusb-fw path:unaos/crates/xusb-fw KERNEL size=1060 build=yes buildrs=38edcc5205acbf80f359c3fdb64ab79122976b7aa5dd5503dc798ca6a79d9f3d cite=arch/aarch64/xusb_tegra.rs:1499 features=- -- the Tegra xHCI controller firmware blob (optional)
 dep usbnet_core path:unaos/libs/sys/usbnet_core KERNEL size=9694 cite=drivers/xhci/mod.rs:17307 features=- -- the USB Ethernet framing codec the usbnet driver speaks
@@ -49,7 +49,7 @@ dep vein_core path:unaos/libs/sys/vein_core APP-DEBT owner=VEIN queue=KWOUT-VEIN
 dep volatile crates.io KERNEL cite=unaos/crates/kernel/Cargo.toml features=- -- MMIO volatile wrapper; no use in kernel/src today (removal owed)
 dep wifi_core path:unaos/libs/sys/wifi_core KERNEL size=19260 cite=wifi/assoc.rs:18 features=- -- the 802.11 frame and firmware codec the Wi-Fi driver speaks
 dep x86_64 crates.io KERNEL cite=lockowner.rs:48 features=abi_x86_interrupt,asm_const,const_fn,default,instructions,nightly,step_trait -- x86 page tables, descriptors, port I/O
-dep wholefile_core path:unaos/libs/fs/wholefile_core KERNEL size=115150 seat:SR10377 ledger=SR10377 cite=fs/vfs.rs:4465 features=- -- whole-file reads and writes, and what a busy disk answers: file-system code, KERNEL by the seat (SR10377)
+dep wholefile_core path:unaos/libs/fs/wholefile_core KERNEL size=115734 seat:SR10377 ledger=SR10377 cite=fs/vfs.rs:4465 features=- -- whole-file reads and writes, and what a busy disk answers: file-system code, KERNEL by the seat (SR10377)
 dep notice_core path:unaos/libs/sys/notice_core APP-DEBT owner=DESKTOP queue=KWOUT-DESKTOP size=22737 cite=video/notify.rs:18 features=- -- notification rules, card layout and wire form; the desktop program's
 
 # ── the rest of the resolution (class computed: KERNEL if a KERNEL crate depends on it, else APP-DEBT) ──
@@ -143,7 +143,7 @@ file bus/attr.rs KERNEL size=4152 mods=0 mentions=0 tokens=0 -- the bus attribut
 file census.rs KERNEL size=2836 mods=0 mentions=0 tokens=0 -- the boot census of what runs at boot (boot path)
 file clock.rs KERNEL size=8943 mods=2 mentions=0 tokens=0 -- the kernel wall clock
 file dma.rs KERNEL size=2935 mods=0 mentions=0 tokens=0 -- the kernel DMA allocator (memory)
-file drivers/ahci.rs KERNEL size=29660 mods=2 mentions=0 tokens=4 ledger=SR10848 -- the AHCI SATA driver (block)
+file drivers/ahci.rs KERNEL size=31372 mods=2 mentions=0 tokens=4 ledger=SR10848 -- the AHCI SATA driver (block)
 file drivers/bcma.rs KERNEL size=68290 mods=0 mentions=0 tokens=0 -- Broadcom Wi-Fi backplane read-only probe (driver)
 file drivers/bench_ride.rs KERNEL size=3783 mods=0 mentions=0 tokens=0 -- read-only driver evidence probes on the rMBP (driver self-test)
 file drivers/bt/l2cap.rs KERNEL size=1591 mods=0 mentions=0 tokens=0 -- the Bluetooth L2CAP link (driver protocol state machine)
@@ -172,12 +172,14 @@ file drivers/gpu/kepler_vblank.rs KERNEL size=75990 mods=0 mentions=0 tokens=0 -
 file drivers/gpu/mod.rs KERNEL size=807 mods=10 mentions=0 tokens=0 -- the GPU driver module root
 file drivers/gpu/pcihealth.rs KERNEL size=19638 mods=0 mentions=0 tokens=0 -- GPU PCI link health (driver)
 file drivers/hda_stream.rs KERNEL size=12835 mods=0 mentions=0 tokens=0 -- the HDA stream discipline (audio driver device side)
-file drivers/diskcmd.rs KERNEL size=10437 mods=1 mentions=0 tokens=0 ledger=SR10840 -- what every SSD command shares: its time, who holds the disk, what a miss costs (driver)
-file drivers/diskslow.rs KERNEL size=16698 mods=0 mentions=0 tokens=0 ledger=SR10866 -- `tests diskslow` and `tests diskrun` over the disk drivers (driver)
+file drivers/diskcmd.rs KERNEL size=10839 mods=1 mentions=0 tokens=0 ledger=SR10840 -- what every SSD command shares: its time, who holds the disk, what a miss costs (driver)
+file drivers/diskslow.rs KERNEL size=17557 mods=0 mentions=0 tokens=0 ledger=SR10866 -- `tests diskslow` and `tests diskrun` over the disk drivers (driver)
 file fs/diskflush.rs KERNEL size=5725 mods=0 mentions=0 tokens=0 ledger=SR10864 -- the one name for "is it on the disk" (filesystem)
+file fs/copywatch.rs KERNEL size=3907 mods=0 mentions=0 tokens=0 ledger=SR11101 -- which blocks of a volume were written while it is copied (filesystem)
+file fs/readback.rs KERNEL size=1825 mods=0 mentions=0 tokens=0 ledger=SR11116 -- what was written to a disk is read back and compared (filesystem)
 file drivers/mod.rs KERNEL size=1330 mods=28 mentions=0 tokens=0 ledger=SR10855 -- the driver module root
 file drivers/mt7925.rs KERNEL size=76073 mods=0 mentions=0 tokens=0 -- the MT7925 Wi-Fi radio driver
-file drivers/nvme.rs KERNEL size=28838 mods=0 mentions=0 tokens=4 ledger=SR10862 -- the NVMe driver (block)
+file drivers/nvme.rs KERNEL size=28844 mods=0 mentions=0 tokens=4 ledger=SR10862 -- the NVMe driver (block)
 file drivers/pci.rs KERNEL size=11121 mods=0 mentions=0 tokens=0 -- PCI enumeration (bus driver)
 file drivers/realsense_xu.rs KERNEL size=5457 mods=0 mentions=0 tokens=0 -- the D435i extension unit register data (driver)
 file drivers/sdhc.rs KERNEL size=71689 mods=1 mentions=0 tokens=0 -- the SDHCI card reader driver (block)
@@ -199,7 +201,7 @@ file fs/volbind.rs KERNEL size=6626 mods=0 mentions=0 tokens=0 ledger=SR10538 --
 file stacks.rs KERNEL size=6827 mods=0 mentions=0 tokens=0 ledger=SR10277 -- the kernel stack verdict: high-water and overrun of every task
 file fs/fatperf.rs KERNEL size=639 mods=0 mentions=0 tokens=0 -- FAT listing and launch timing (filesystem instrument)
 file fs/mountcache.rs KERNEL size=17031 mods=0 mentions=0 tokens=0 ledger=SR10302 -- the held mount table and its generation: the namespace every path syscall resolves in
-file fs/mod.rs KERNEL size=2176 mods=43 mentions=0 tokens=0 ledger=SR10857 -- the filesystem layer root
+file fs/mod.rs KERNEL size=2306 mods=45 mentions=0 tokens=0 ledger=SR10857 -- the filesystem layer root
 file fs/sdhc4c.rs KERNEL size=7592 mods=0 mentions=0 tokens=0 -- the SD card write permit (block)
 file fs/unafsgrow.rs KERNEL size=2666 mods=0 mentions=0 tokens=0 -- the unafs grow path (filesystem)
 file gui_watchdog.rs KERNEL size=1985 mods=0 mentions=0 tokens=0 -- the input path watchdog and mode-transition witnesses (kernel instrument)
@@ -402,7 +404,7 @@ file keyring.rs APP-DEBT ceiling=29208 owner=HOLOCRON queue=KWOUT-HOLOCRON ruled
 file arch/aarch64/sdmmc_tegra.rs APP-DEBT ceiling=69163 owner=INSTALLER queue=KWOUT-INSTALLER ruled:R142 mentions=33 tokens=36 -- mixed by the mention rule: names app code (install/mod.rs 22, install/fat32.rs 8, install/gpt.rs 3) (split owed: the kernel part stays)
 file arch/aarch64/selfup_tegra.rs APP-DEBT ceiling=12314 owner=INSTALLER queue=KWOUT-INSTALLER ruled:R142 -- the OS writing its own boot files: a self-updater
 file fs/battery.rs KERNEL size=4801 mods=1 mentions=0 tokens=0 ledger=SR10275 -- the ring-3 boot battery's own folder on the boot FAT: which task and program has it as directory 0
-file fs/sysdisk.rs KERNEL size=5365 mods=0 mentions=0 tokens=0 ledger=SR10494 -- which disks of this boot are the system's, and where the kernel's own files go
+file fs/sysdisk.rs KERNEL size=5368 mods=0 mentions=0 tokens=0 ledger=SR10494 -- which disks of this boot are the system's, and where the kernel's own files go
 file fs/bootdisk.rs APP-DEBT ceiling=43449 owner=INSTALLER queue=KWOUT-INSTALLER ruled:R142 mentions=1 tokens=1 -- mixed by the mention rule: names app code (install/mod.rs 2) (split owed: the kernel part stays)
 file install/abimage.rs APP-DEBT ceiling=20566 owner=INSTALLER queue=KWOUT-INSTALLER ruled:R142 -- the A/B update image staging and promotion: an updater
 file install/ahciroot.rs APP-DEBT ceiling=5406 owner=INSTALLER queue=KWOUT-INSTALLER ruled:R142 mentions=7 tokens=7 -- mixed by the mention rule: names app code (install/partition.rs 4, install/selfinstall.rs 3) (split owed: the kernel part stays)
@@ -410,8 +412,8 @@ file install/clone.rs APP-DEBT ceiling=4156 owner=INSTALLER queue=KWOUT-INSTALLE
 file install/fat32.rs APP-DEBT ceiling=6916 owner=INSTALLER queue=KWOUT-INSTALLER ruled:R142 -- the installer engine and its windows
 file install/gpt.rs APP-DEBT ceiling=10287 owner=INSTALLER queue=KWOUT-INSTALLER ruled:R142 -- the installer engine and its windows
 file install/mod.rs APP-DEBT ceiling=14215 owner=INSTALLER queue=KWOUT-INSTALLER ruled:R142 -- the installer engine and its windows
-file install/partition.rs APP-DEBT ceiling=28466 owner=INSTALLER queue=KWOUT-INSTALLER ruled:R142 -- the installer engine and its windows
-file install/pi.rs APP-DEBT ceiling=7653 owner=INSTALLER queue=KWOUT-INSTALLER ruled:R142 -- the installer engine and its windows
+file install/partition.rs APP-DEBT ceiling=28153 owner=INSTALLER queue=KWOUT-INSTALLER ruled:R142 -- the installer engine and its windows
+file install/pi.rs APP-DEBT ceiling=7267 owner=INSTALLER queue=KWOUT-INSTALLER ruled:R142 -- the installer engine and its windows
 file install/selfguard.rs APP-DEBT ceiling=10527 owner=INSTALLER queue=KWOUT-INSTALLER ruled:R142 -- the installer engine and its windows
 file install/selfinstall.rs APP-DEBT ceiling=39883 owner=INSTALLER queue=KWOUT-INSTALLER ruled:R142 -- the installer engine and its windows
 file install/unafsmirror.rs APP-DEBT ceiling=4069 owner=INSTALLER queue=KWOUT-INSTALLER ruled:R142 -- the installer engine and its windows
@@ -428,7 +430,7 @@ file fs/attrfacts.rs APP-DEBT ceiling=13124 owner=MATRIX queue=KWOUT-MATRIX rule
 file fs/filetype.rs APP-DEBT ceiling=14220 owner=MATRIX queue=KWOUT-MATRIX ruled:R142 -- file typing by sniffing content with the media cores: a file-type table and media decoding
 file fs/search.rs APP-DEBT ceiling=3427 owner=MATRIX queue=KWOUT-MATRIX ruled:R142 -- find-files-by-name serving the launcher and Quarry (an app service over the VFS, not the VFS lookup)
 file fs/trash.rs APP-DEBT ceiling=11099 owner=MATRIX queue=KWOUT-MATRIX ruled:R142 -- the Trash
-file fs/unafs.rs APP-DEBT ceiling=120979 owner=MATRIX queue=KWOUT-MATRIX ruled:R142 mentions=10 tokens=9 -- mixed by the mention rule: names app code (install/mod.rs 2, fs/trash.rs 1, shell.rs 1, video/notify.rs 1; type_core 3) (split owed: the kernel part stays)
+file fs/unafs.rs APP-DEBT ceiling=120979 owner=MATRIX queue=KWOUT-MATRIX ruled:R142 mentions=11 tokens=10 -- mixed by the mention rule: names app code (install/mod.rs 2, fs/trash.rs 1, shell.rs 1, video/notify.rs 1; type_core 3) (split owed: the kernel part stays)
 file netring3.rs APP-DEBT ceiling=6603 owner=MATRIX queue=KWOUT-MATRIX ruled:R142 mentions=1 tokens=1 -- mixed by the mention rule: names app code (fs/apptrust.rs 1) (split owed: the kernel part stays)
 file video/quarry.rs APP-DEBT ceiling=1420 owner=MATRIX queue=KWOUT-MATRIX ruled:R142 -- Quarry, the file manager (R50 keeps it always running; it is an application)
 file video/quarry/attrcols.rs APP-DEBT ceiling=12642 owner=MATRIX queue=KWOUT-MATRIX ruled:R142 -- Quarry, the file manager (R50 keeps it always running; it is an application)
@@ -622,15 +624,14 @@ raise video/login.rs ceiling=109471 ledger=SR10399 -- r40 +928, r39 +7595, r30 -
 raise fs/bootdisk.rs ceiling=56951 ledger=SR10398 -- r40 +731, r39 +4, r23 +1070, r22 +24, r21 +2255, r20 +49, r19 +131, r14 +70, exec-readside +9422, exec-unafsreplace +6, exec-kernelhangs +115: each disk answers present, absent or busy when the root is sought (SR10256); a file is replaced in one step and keeps its earlier versions; a full disk leaves the old file (SR10262); a file read waits for a busy disk and a failed one is an error, never zeros or an empty file; the disk registries cannot stop a core; a volume a failed write closed opens again (SR10336, SR10337, SR10338)
 raise tests.rs ceiling=316977 ledger=SR10749 -- exec-sockclose +60: sockets: the row that runs `tests sockclose`
 raise fs/attrfacts.rs ceiling=18605 ledger=SR10400 -- r39 +2029, r14 +104, exec-readside+exec-quarryprincipal +3348: a busy or failed read is told apart from an absent file, and a wait never holds a core (SR10256); the file roads of the desktop act as the person logged in (SR10298)
-raise install/ahciroot.rs ceiling=6552 ledger=SR10401 -- exec-readside +1160, exec-unafsreplace +2: a busy or failed read is told apart from an absent file, and a wait never holds a core (SR10256); a file is replaced in one step and keeps its earlier versions; a full disk leaves the old file (SR10262)
-raise install/partition.rs ceiling=28521 ledger=SR10402 -- exec-readside +55: a busy or failed read is told apart from an absent file, and a wait never holds a core (SR10256)
+raise install/ahciroot.rs ceiling=6319 ledger=SR10401 -- exec-readside +1160, exec-unafsreplace +2: a busy or failed read is told apart from an absent file, and a wait never holds a core (SR10256); a file is replaced in one step and keeps its earlier versions; a full disk leaves the old file (SR10262)
 raise install/selfguard.rs ceiling=11702 ledger=SR10403 -- exec-readside +1175: a busy or failed read is told apart from an absent file, and a wait never holds a core (SR10256)
 raise lumen.rs ceiling=16123 ledger=SR10404 -- exec-readside +182: a busy or failed read is told apart from an absent file, and a wait never holds a core (SR10256)
 raise net_dns.rs ceiling=4379 ledger=SR10405 -- exec-readside +227, exec-netlock +479: a busy or failed read is told apart from an absent file, and a wait never holds a core (SR10256)
 raise video/facet_anim.rs ceiling=11353 ledger=SR10406 -- r39 +74, exec-quarryprincipal +11: the file roads of the desktop act as the person logged in (SR10298)
 raise arch/aarch64/selfup_tegra.rs ceiling=13007 ledger=SR10484 -- r23 +364, r21 +167, r20 +162: the staged update asks for the root before the veto
 raise install/selfinstall.rs ceiling=41248 ledger=SR10489 -- r20 +1869: the install finds its source on nobody's desktop (SR10486)
-raise video/install3.rs ceiling=20770 ledger=SR10407 -- r21 +1897, exec-quarryprincipal +246: the file roads of the desktop act as the person logged in (SR10298)
+raise video/install3.rs ceiling=20759 ledger=SR10407 -- r21 +1897, exec-quarryprincipal +246: the file roads of the desktop act as the person logged in (SR10298)
 raise video/instgui.rs ceiling=25160 ledger=SR10408 -- r39 +385, exec-readside+exec-quarryprincipal +174: a busy or failed read is told apart from an absent file, and a wait never holds a core (SR10256); the file roads of the desktop act as the person logged in (SR10298)
 raise video/quarry/folderview.rs ceiling=13731 ledger=SR10409 -- exec-quarryprincipal +22: the file roads of the desktop act as the person logged in (SR10298)
 raise video/quarry/getinfo.rs ceiling=7183 ledger=SR10410 -- exec-quarryprincipal +384: the file roads of the desktop act as the person logged in (SR10298)
@@ -1185,6 +1186,9 @@ mitem fs/vfs.rs::span_hold_take kernel -- the mount table: busy, absent and refu
 mitem fs/vfs.rs::busyread_selftest kernel -- the mount table: busy, absent and refused are three answers (SR10256, SR10298)
 mitem fs/vfs.rs::Keep kernel -- the mount table: who makes a file's history, and a file streamed beside the one it replaces (SR10262)
 mitem fs/vfs.rs::StreamOut kernel -- the mount table: who makes a file's history, and a file streamed beside the one it replaces (SR10262)
+mitem fs/bootdisk.rs::may_be_root kernel -- which disk is the root: the one the computer was started from (SR11118)
+mitem fs/bootdisk.rs::has_twin kernel -- which disk is the root: the one the computer was started from (SR11118)
+mitem fs/bootdisk.rs::twin_tell kernel -- which disk is the root: the person is told of a second one (SR11118)
 mitem fs/bootdisk.rs::window_addr kernel -- the kernel image's own load address (SR10262)
 mitem arch/x86_64/linuxabi/sys.rs::home_prefix kernel -- the Linux personality: where a program's home is (SR10262)
 mitem fs/unafs.rs::read_version_on kernel -- the native volume: one earlier version of a file (SR10262)
@@ -1226,7 +1230,7 @@ group DESKTOP ceiling=4822437
 group FACET ceiling=66479
 group GEODE ceiling=13056
 group HOLOCRON ceiling=250586
-group INSTALLER ceiling=340623
+group INSTALLER ceiling=339924
 group LUMEN ceiling=38585
 group MATRIX ceiling=574951
 group MICA ceiling=20726
@@ -1242,7 +1246,7 @@ group TESTS ceiling=320681
 group VEIN ceiling=10796
 group VUG ceiling=17424
 group ZIRCON ceiling=173373
-total app-debt-size=8505919
+total app-debt-size=8505220
 
 # ── includes reaching outside crates/kernel/src (data: a row each; code: only the seeded ones, size-ratcheted) ──
 include unaos/crates/kernel/src/arch/aarch64/syscall.rs :: concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/user_blob.bin") -- the ring-3 test blob the aarch64 kernel carries (data, built by arroyo before the kernel)
@@ -1363,16 +1367,28 @@ raise fs/removable.rs ceiling=28770 ledger=SR10852 -- exec-storage +1195: Eject 
 raise tests.rs ceiling=320101 ledger=SR10853 -- exec-storage +1000: the rows that run `tests diskslow`, `diskrun`, `diskflush`, `ejectsaid`, `sdhold` and `usbshort`, and the new words of `tests unplug`
 raise video/quarry/sidebar.rs ceiling=7602 ledger=SR10854 -- exec-storage +47: the sentence after Eject is the one that is true (SR10843)
 raise drivers/block.rs ceiling=114037 ledger=SR10841 -- exec-storage +556: the count of resets that may have cost writes, an install asks for its flush (SR10861), and a USB sector read refuses a residue (SR10849)
-raise fs/unafs.rs ceiling=188129 ledger=SR10859 -- exec-storage +6187: a commit is refused after such a reset, the read-ahead is emptied, the fixture for both (SR10861), one bound for a save, and a save waits for a reset under way (SR10860)
+raise fs/unafs.rs ceiling=189586 ledger=SR10859 -- exec-storage +7131: the second name of a disk (SR11100), a volume watched while it is copied (SR11101), a commit is refused after such a reset, the read-ahead is emptied, the fixture for both (SR10861), one bound for a save, and a save waits for a reset under way (SR10860)
 raise fs/removable.rs ceiling=30576 ledger=SR10867 -- exec-storage +1806: a stick with an unreadable mark is marked dirty, a write that failed part-way is owed a flush, and the fixture (SR10864)
 raise fs/vfs.rs ceiling=133419 ledger=SR10868 -- exec-storage +535: busy at a barrier is busy (SR10863), one bound for a save, and no giving up after the old file is removed (SR10860)
 raise video/renderwedge.rs ceiling=12383 ledger=SR10860 -- exec-storage +654: the wait for the root's lock is before the mask and gives the core away
-raise install/selfinstall.rs ceiling=46495 ledger=SR10861 -- exec-storage +5247: an install whose disk did not confirm its flush failed, and that disk does not start; the fixture
+raise install/selfinstall.rs ceiling=78567 ledger=SR10861 -- exec-storage +5247: an install whose disk did not confirm its flush failed, and that disk does not start; the fixture
 raise tests.rs ceiling=320173 ledger=SR10869 -- exec-storage +72: the row that runs `tests disksick`
-raise install/mod.rs ceiling=14315 ledger=SR10856 -- exec-storage +100: the boot of a test build runs the installer's order on a disk in memory (BOOTLAST SR10861)
+raise install/mod.rs ceiling=15103 ledger=SR10856 -- exec-storage +100: the boot of a test build runs the installer's order on a disk in memory (BOOTLAST SR10861)
 mitem drivers/block.rs::losses kernel -- the block layer: resets that may have cost writes (SR10861)
 mitem drivers/block.rs::landed kernel -- the block layer: a step after an entry landed waits its turn (SR10863)
 mitem video/renderwedge.rs::Turn kernel -- the wait for the native volume's lock: one bound for the lock, the ticket and the disk (SR10860)
 mitem fs/unafs.rs::disksick_leg kernel -- the native volume: a flush after a reset (SR10861)
 mitem fs/unafs.rs::disksick_sector kernel -- the native volume: a sector the root's grant covers (SR10862)
 mitem fs/removable.rs::mark_leg kernel -- the eject fixture: a mark that could not be read (SR10864)
+raise fs/bootdisk.rs ceiling=59745 ledger=SR11106 -- exec-storage +977: a busy disk is asked again (BESIDEROOT), /boot is the volume the loader named, and the second name of one disk (SR11100)
+raise fs/fat.rs ceiling=137359 ledger=SR11107 -- exec-storage +396: a partition that could not be read is counted, and no memory for a table is said (GPTBOUND)
+raise install/clone.rs ceiling=6802 ledger=SR11109 -- exec-storage +2646: files with the names they have, refused before the table when they cannot be written (LONGNAMES)
+raise install/gpt.rs ceiling=11945 ledger=SR11110 -- exec-storage +1658: every install draws its own GUIDs (GPTUNIQUE), and a cut table is read for a rerun
+raise install/unafsmirror.rs ceiling=7046 ledger=SR11111 -- exec-storage +1826: what was saved during the copy is copied again (SR11101), and the check reads in runs
+raise shell.rs ceiling=191141 ledger=SR11112 -- exec-storage +82: `install ssd` paints its lines at the backdrop (SR11103)
+raise shelltask.rs ceiling=21473 ledger=SR11113 -- exec-storage +220: `install ssd` runs on the shell's task, and Ctrl-C does not stop it (SR11103)
+repair fs/unafs.rs mentions=+1 tokens=+1 ledger=SR11115 -- asks the installer whether a disk holds half an install
+mitem fs/unafs.rs::one_disk kernel -- the native volume: are two handles one disk (SR11100)
+mitem fs/fat.rs::same_device kernel -- are two handles one disk
+raise video/dialog.rs ceiling=42049 ledger=SR11140 -- exec-storage +159: two notices that stay until they are answered
+raise hw.rs ceiling=20155 ledger=SR11143 -- exec-storage +159: is this computer a Mac, for the words that say how to start a disk

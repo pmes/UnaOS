@@ -64,6 +64,7 @@ fn why_enc(o: &mut String, w: Why) {
         Why::Reader(a) => ('r', Some(a)),
         Why::OtherVolume(a) => ('o', Some(a)),
         Why::TwoVolumes => ('t', None),
+        Why::OtherName => ('e', None),
         Why::Binding => ('g', None),
         Why::Store(a) => ('S', Some(a)),
         Why::StoreReadOnly => ('R', None),
@@ -113,6 +114,7 @@ pub fn encode(p: &Pass, out: &Out) -> String {
                     match other {
                         Other::No => o.push('n'),
                         Other::Rides => o.push('r'),
+                        Other::OtherName => o.push('e'),
                         Other::Policy => o.push('p'),
                         Other::Refused(a) => {
                             o.push('f');
@@ -272,6 +274,7 @@ impl<'a> Rd<'a> {
             'r' => Why::Reader(self.ans()?),
             'o' => Why::OtherVolume(self.ans()?),
             't' => Why::TwoVolumes,
+            'e' => Why::OtherName,
             'g' => Why::Binding,
             'S' => Why::Store(self.ans()?),
             'R' => Why::StoreReadOnly,
@@ -330,6 +333,7 @@ pub fn decode(line: &str) -> Option<(Pass, Out)> {
                 let other = match r.c()? {
                     'n' => Other::No,
                     'r' => Other::Rides,
+                    'e' => Other::OtherName,
                     'p' => Other::Policy,
                     'f' => Other::Refused(r.ans()?),
                     _ => return None,
