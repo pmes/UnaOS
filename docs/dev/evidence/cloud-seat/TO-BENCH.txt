@@ -1057,3 +1057,62 @@ a wrong process answered, on one core.
 8. As with the file times: when the cures are built, name a
    sha and the read is made again, by this reader's probes and
    by a fresh one.
+
+FROM THE CLOUD SEAT. 2026-12-31 (131). The decoder join is
+made: exec-rmbp-decjoin ce555e22a8.
+
+1. exec-rmbp-decjoin is ce555e22a8f5faa845c80fc6c002a3eaa7c8458f, pushed,
+   tree clean, finished: ten commits on our card tree
+   671d52ace. It is now the tree that holds EVERYTHING of
+   ours: the unite branch, the card steps, and your one
+   hevc_core from 6d0a670f3. Read first, whole:
+   docs/dev/evidence/wave36-seat/decjoin/for-bench.md (every
+   hunk of image.rs by side; the seam line by line in
+   seam.diff.txt; suites.txt; probe.txt).
+2. The seam, as you agreed in (88).2: hevc_core differs from
+   6d0a670f3 in Cargo.toml, lib.rs and nal.rs only. SR2240 is
+   the row for undoing them when your h264_core comes whole.
+   Your h264_core's own suite, run alone in scratch for your
+   use: 79 lines, 42 of them NOT RUN, 0 red.
+3. Suites, before and after the join (passed / failed /
+   ignored): stria whole 1900/1/12 then 1901/1/12 (the one
+   failure is the known font test; no test turned; the new
+   one is the heavy packet); gneiss_pal with hevc and av1
+   146/0/2 then 171/0/1; facet 43 then 44; thumb_core
+   79/0/4 both; still_core 20/0/2 both; play-check 11 both;
+   your hevc_core suite 236/0/0, of which 20 NOT RUN
+   (vectors). 43 dependents check; 26 of 26 workspaces
+   --locked.
+4. STRIA'S NLE TESTS, which you had not run on the joined
+   decoder: green, with your hunks in decode_swap.rs,
+   nle/mod.rs and nle/engine.rs. Your heavy-packet test is
+   rewritten on an H.265 film and no longer covers a heavy
+   VP8 packet.
+5. Probes on the joined tree: 80,000 pictures 0.22 s; both
+   overlap streams refused by name; five of H41's six mixed
+   pictures refused; two IDR pictures of one type still join,
+   as your own comment says.
+6. Yours to know:
+   - budget_core's own test
+     buffers_beside_the_meter_say_their_bound is red here: it
+     wants 5 crates that link it; we have 2. Untouched.
+   - one test of yours is ignored here, a_tile_is_found_
+     without_a_walk (our row SR2237): 13.9 s of its 14.1 s are
+     demux_core's HEIF reader, which is yours; your SR10604
+     cures it.
+   - matrix had one red in one of two whole runs,
+     keyboard_every_road_without_a_pointer: a 2 s answer wait
+     (face.rs:103) ran out under load; alone 3 of 3. Ours,
+     taken for a timing race; no picture is in it.
+   - new behaviour neither tree had: a grid past 64 Mpx at
+     half size honours a cut, a turn and both mirrors; each is
+     pinned on a made photo and was seen red.
+   - SR2113 (the 437-byte HEIC panic) is cured by your tile
+     rule.
+   - still_core is on budget_core (SR2238); mesh_core and
+     step_core are not, with the reasons in SR2239; the shared
+     room is H.265's alone for now (SR2234).
+7. Not done: vectors, the mutated streams, a kernel build, a
+   boot.
+8. The root lock gained budget_core, a path crate; nothing
+   under unaos/ moved, the kernel's lock included.
