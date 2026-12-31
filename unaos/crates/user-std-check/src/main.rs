@@ -93,6 +93,7 @@ const NO_OWNER: &str = "nothing is said of an owner";
 /// The reasons not to run a check.
 const NO_HOME: &str = "nobody is signed in, so no folder may be written to";
 const NO_CLOCK: &str = "this machine's clock is not set yet";
+const NOT_X86: &str = "this processor is no x86";
 
 fn has(piece: &str, table: bool) -> bool {
     match std::env::args().nth(2).as_deref() {
@@ -246,6 +247,7 @@ fn main() -> ExitCode {
         ("env: set, read, remove", &env),
         ("time: Instant runs with sleep", &instant),
         (CPUS, &cpus),
+        ("arch: AVX2 is detected rightly, and if there, its registers survive a yield", &avx2),
         (WAIT, &word),
         (THREAD, &spawn_join),
         (TLS, &locals),
@@ -312,7 +314,7 @@ fn main() -> ExitCode {
     for (name, check) in checks {
         let outcome = check();
         if let Err(why) = &outcome
-            && [NO_HOME, NO_CLOCK].contains(&why.as_str())
+            && [NO_HOME, NO_CLOCK, NOT_X86].contains(&why.as_str())
         {
             not_run += 1;
             println!("NOT RUN {name}: {why}");
@@ -1386,6 +1388,88 @@ fn net_child(program: &str) -> Outcome {
     ours.shutdown(Shutdown::Write).map_err(said)?;
     same!(io::read_to_string(&ours).map_err(said)?, "child: input: \"over there\"\n");
     same!(child.wait().map_err(said)?.code(), Some(7));
+    Ok(())
+}
+
+#[cfg(not(target_arch = "x86_64"))]
+fn avx2() -> Outcome {
+    Err(NOT_X86.into())
+}
+
+/// Good either way: it says which. The processor has it if cpuid says so, and a program may use it if the kernel keeps
+/// the registers: that is what xgetbv tells.
+#[cfg(target_arch = "x86_64")]
+fn avx2() -> Outcome {
+    use std::arch::x86_64::{__cpuid, __cpuid_count, _xgetbv};
+    #[target_feature(enable = "xsave")]
+    fn xcr0() -> u64 {
+        // SAFETY: asked for only where cpuid says that the kernel has turned it on.
+        unsafe { _xgetbv(0) }
+    }
+    let one = __cpuid(1).ecx;
+    let (xsave_on, avx) = (one >> 27 & 1 == 1, one >> 28 & 1 == 1);
+    // SAFETY: as in `xcr0`.
+    let kept = xsave_on && unsafe { xcr0() } & 6 == 6;
+    let by_hand = kept && avx && __cpuid(0).eax >= 7 && __cpuid_count(7, 0).ebx >> 5 & 1 == 1;
+    same!(is_x86_feature_detected!("avx2"), by_hand);
+    println!("      avx2 is {}", if by_hand { "there" } else { "NOT there: only the detection was checked" });
+    if by_hand {
+        // Several at once, each with numbers of its own, where there are threads: they get in each other's way.
+        let more: Vec<_> = (1..4).map_while(|n| thread::Builder::new().spawn(move || ymm_over_yields(n)).ok()).collect();
+        println!("      {} threads at it", more.len() + 1);
+        ymm_over_yields(0)?;
+        for t in more {
+            t.join().map_err(|_| "a thread panicked")??;
+        }
+    }
+    Ok(())
+}
+
+/// Sixteen registers of eight numbers each. All but the last are added to in every round, with the kernel's yield
+/// between. It is one piece of assembly, because compiled code keeps nothing in these registers over a call.
+#[cfg(target_arch = "x86_64")]
+fn ymm_over_yields(who: u32) -> Outcome {
+    const ROUNDS: u32 = 2000;
+    let mut all = [[0_u32; 8]; 16];
+    for (i, n) in all.as_flattened_mut().iter_mut().enumerate() {
+        *n = (who * 1000 + i as u32) * 0x0101_0101;
+    }
+    let add = all[15];
+    let mut want = all;
+    for reg in &mut want[..15] {
+        for (n, a) in reg.iter_mut().zip(add) {
+            *n = n.wrapping_add(a.wrapping_mul(ROUNDS));
+        }
+    }
+    // SAFETY: called only where avx2 is there; reads and writes `all`, and SYS_YIELD has no pointers.
+    unsafe {
+        std::arch::asm!(
+            ".irp n, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15",
+            "vmovdqu ymm\\n, ymmword ptr [{all} + 32 * \\n]",
+            ".endr",
+            "2:",
+            "mov eax, 4", // SYS_YIELD
+            "syscall",
+            ".irp n, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14",
+            "vpaddd ymm\\n, ymm\\n, ymm15",
+            ".endr",
+            "dec {rounds:e}",
+            "jnz 2b",
+            ".irp n, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15",
+            "vmovdqu ymmword ptr [{all} + 32 * \\n], ymm\\n",
+            ".endr",
+            "vzeroupper",
+            all = in(reg) all.as_mut_ptr(),
+            rounds = inout(reg) ROUNDS => _,
+            out("rax") _, out("rcx") _, out("rdx") _, out("rsi") _, out("rdi") _,
+            out("r8") _, out("r9") _, out("r10") _, out("r11") _,
+            out("xmm0") _, out("xmm1") _, out("xmm2") _, out("xmm3") _, out("xmm4") _, out("xmm5") _,
+            out("xmm6") _, out("xmm7") _, out("xmm8") _, out("xmm9") _, out("xmm10") _, out("xmm11") _,
+            out("xmm12") _, out("xmm13") _, out("xmm14") _, out("xmm15") _,
+            options(nostack),
+        );
+    }
+    same!(all, want);
     Ok(())
 }
 

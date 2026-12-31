@@ -49,7 +49,8 @@ What `std` does on a kernel that has all of its calls:
 | Part | State |
 | --- | --- |
 | `alloc` | Supported: `std`'s own dlmalloc over memory mappings, given back when free |
-| `thread`, `thread_local!`, `sync`, `available_parallelism` | Supported. A thread's name is not told to the kernel |
+| `thread`, `thread_local!`, `sync` | Supported. A thread's name is not told to the kernel |
+| `available_parallelism` | The cores that the kernel places a program's threads on; it may keep one of the machine's for itself |
 | `env::args`, `env::vars`, `env::current_exe`, `env::set_current_dir` | Supported |
 | `env::home_dir` | The signed-in user's, as the kernel says it; `HOME` is not asked. `None` when nobody is signed in: such a program has no home, its current folder is `/`, and its files belong to `anon` |
 | `env::current_dir` | Supported. An error if the kernel knows no folder for the program |
@@ -72,6 +73,7 @@ What `std` does on a kernel that has all of its calls:
 | `net`: whether a program may | The person at the machine is asked before a program reaches another one. No is a `PermissionDenied` error |
 | `net`: names | The kernel resolves them, and knows `localhost` |
 | `net::hostname` | Supported |
+| `is_x86_feature_detected!` | As on every system: the processor's word and `xgetbv`. AVX is there if the kernel keeps its registers |
 | `is_aarch64_feature_detected!` | What the kernel says. On one that does not, only what every program of the target may use |
 | Unwinding | Supported, by the `unwinding` crate. It finds the tables of the program or shared object it is linked into, and of no other |
 | Backtraces | Supported, with names and lines from the program's own file and those of the objects it loaded, if they are not stripped and have the build ID of the code that runs (the linker's `--build-id`). A loader makes its objects known by the C function `dl_iterate_phdr`. Where there are no names, `RUST_BACKTRACE=full` shows addresses and `RUST_BACKTRACE=1` leaves the frames out |
