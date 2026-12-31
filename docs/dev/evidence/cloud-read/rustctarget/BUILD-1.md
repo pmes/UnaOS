@@ -67,6 +67,7 @@ If a check fails, take the two `llvm-` lines out of `[target.$H]` and write `tar
     locked-deps = true
     submodules = false
     docs = false
+    tools = ["rustdoc", "clippy", "rustfmt", "rust-analyzer-proc-macro-srv", "rust-src"]
     build-dir = "$W/build"
     optimized-compiler-builtins = false
     [llvm]
@@ -102,6 +103,10 @@ whatever `cc` is: here that was Linux's, whose code has a red zone. The objects 
 
 `compress-debuginfo = "off"` too: the source is a tarball, so bootstrap takes its `dist` defaults and hands rust-lld
 `--compress-debug-sections=zlib`, which an lld without zlib refuses.
+
+`tools` too: the same `dist` defaults mean `extended = true`, and without a list bootstrap makes every tool. In build 4 it would then, after the hosted
+rustc is linked, compile `wasm-component-ld` for UnaOS (`compile.rs:2585`), which only `wasm32-wasip2` needs and nobody has checked for UnaOS. The line
+only says which tools exist; a build of `library` or `compiler` makes none of them.
 
 `$H` stays in `--target`: proc macros and build scripts need the Linux std.
 
