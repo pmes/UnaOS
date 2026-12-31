@@ -176,14 +176,15 @@ impl Face {
         let reel = st.source_reel(); // SR9837 round eight: the preview key is what `preview_shown` renders: the loaded source's reel at the source playhead, else the timeline at its playhead
         let (key_tl, key_t) = reel.as_ref().map_or((&st.timeline, st.playhead), |v| (v, st.shown_tick()));
         if role != Role::Tracks && !self.pcache.taken(self.play.take_still_of(st.source.as_ref().map(|m| m.src), &mut self.still, st.shown_tick(), shown.is_none() || scrubbing(&self.core.drag))) && self.slip_view().is_none() && !self.pcache.hit(key_tl, key_t) { // STRIAREPAIRFACE (SR10221, port of 17685c784): SR918's taken( closed after SR858's slip guard; it closes after take_still_of // NLEPLAYAUDIO (SR676): a played tick's paint shows its own render; STRIAAUDIOSCRUB (SR865): and a scrub step's, under its live Scrub drag; STRIAPERFPREVIEWCACHE (SR918): an unchanged (timeline, playhead) keeps the still (file tail); STRIASOURCEPLAY (SR9080): keyed on the source playhead while loaded; STRIASOURCEMEMORY (SR9129): the still of the memory it shows (file tail)
-            self.still = match if st.source_view().is_some() { preview_shown(st, &self.sources) } else { preview_in(preview_programme(&mut self.play.view, &mut self.play.views, &mut self.play.video, &mut self.play.video_views, &self.state, self.core.drag.as_ref().zip(shown.as_deref())), &self.sources, st.playhead) } { // STRIASOURCEVIEWER (SR9045): a loaded source shows through the same frame road (file tail); STRIACLIPONKERNEL (SR9264): no drag: the one cached video-only playing view (file tail); STRIADRAGPREVIEWCOST (SR9282): a live drag too, one view per change of the drag; SR9837 COMPOSED: SR9045 STRIASOURCEVIEWER's preview_shown (a loaded source) ahead of the cached programme road, which lost it
+            (self.still, self.still_lost) = match if st.source_view().is_some() { preview_shown(st, &self.sources) } else { frame_told(preview_programme(&mut self.play.view, &mut self.play.views, &mut self.play.video, &mut self.play.video_views, &self.state, self.core.drag.as_ref().zip(shown.as_deref())), &self.sources, st.playhead, true) } { // STRIASOURCEVIEWER (SR9045): a loaded source shows through the same frame road (file tail); STRIACLIPONKERNEL (SR9264): no drag: the one cached video-only playing view (file tail); STRIADRAGPREVIEWCOST (SR9282): a live drag too, one view per change of the drag; SR9837 COMPOSED: SR9045 STRIASOURCEVIEWER's preview_shown (a loaded source) ahead of the cached programme road, which lost it
                 Ok(s) => s,
                 Err(e) => {
                     self.pcache.miss(); self.notes.error = Some(format!("preview: {e}")); // STRIAPERFPREVIEWCACHE (SR918): an error is never cached (file tail)
-                    None
+                    (None, false)
                 }
             };
         }
+        if let Some(lost) = self.play.took_lost.take() { self.still_lost = lost; } // SR10969: the played still's own word
         self.stack_paint = self.stack_cache(st, role); let shown_seq = self.seq_count_src(); seq_count_fill(&mut self.seq_count_cache, &self.sources, &self.state.timeline, shown_seq); let still = if role == Role::Tracks { None } else { self.slip_view().or(self.still.as_ref()) }; // STRIASLIPVIEW (SR858): the pair replaces the playhead frame while it shows; STRIASEQHOLESCOUNTALL (SR9842): the whole-range walk only while the reel line shows a hold reel (file tail), before the message row paints
         let crop_hover = self.crop_hover(st, l, role); // STRIACROPDRAGHANDLES (SR9984): the crop grab a press at the pointer would begin (file tail)
         let px = self.paint_message(self.paint_source_snap(self.paint_stack(paint_source_labels(view::paint_xform_hover(paint_source_ruler(view::paint_xform_handles(view::paint_xform_drag(self.slipthree_paint_tc(view::paint_crop_hover(view::paint_crop_drag(self.pcache.band(l, vo(self.order), still, self.playing || self.core.drag.is_some(), |s| { let fitted = s.and_then(|s| view::fit_area(s, l.w, l.preview_h)); paint_labelled(st, l, self.order, self.labels.as_ref().map(|s| Labels(s, Some(&self.lcache))), fitted.as_ref().or(s), Some(&self.peaks as &dyn view::PeakSource)) }), l, vo(self.order), self.core.crop_drag.as_ref().filter(|_| role != Role::Tracks)), l, vo(self.order), crop_hover.as_ref()), l, role), l, vo(self.order), self.core.xform_drag.as_ref().filter(|_| role != Role::Tracks)), l, vo(self.order), self.xform_handles(st, l, role).as_ref()), l, self.order, st), l, vo(self.order), self.xform_hover(st, l, role).as_ref()), l, self.order, st, self.labels.as_ref()), l, st, role), l, st), l, role); self.stack_paint = None; // STRIAINFOREEL (SR743): the message line at the preview band's foot (file tail); STRIAPERFLABELSHAPE (SR935): labels through the face's cache (file tail); STRIACROPMORE (SR960): the dragged crop rect over the preview picture; STRIASLIPVIEWTHREE (SR9036): each cell's source timecode over the pair (file tail); STRIAPERFTHREE (SR9037): the band's pixels kept by still (file tail); STRIAXFORMTHREE (SR9033): the dragged placement rect over the preview picture; STRIAXFORMHANDLES (SR9068): the placed clip's corner handles (file tail); STRIASOURCEPLAY (SR9080): the source ruler strip while loaded (file tail); STRIAXFORMHOVER (SR9107): the hovered (or held) handle in SELECT (file tail); STRIASOURCESCRUB (SR9114): its timecodes above it with labels on (file tail); STRIASTACKPAINT (SR9119): the lower layers' badges (file tail).; STRIAKSTACKPAINT (SR9143): one schedule for the note and the badges (file tail).; STRIASOURCESCRUBSNAP (SR9184): the snap guide while a live source scrub holds a snap (file tail); STRIACROPDRAGHANDLES (SR9984): the crop grab under the pointer, its rect and handle (timeline_core view.rs tail)
@@ -349,6 +350,9 @@ pub(super) struct PlayAudio {
     pub(super) next: Option<i64>,
     pub(super) shown: Option<i64>,
     pub(super) pending: Option<(i64, Option<Still>)>,
+    /// SR10969: the ticks whose played still stands for a lost picture, of the run going on; and the word of the still the paint has just taken.
+    pub(super) lost: std::collections::BTreeSet<i64>,
+    pub(super) took_lost: Option<bool>,
     pub(super) source_mem: PlayMemory, // STRIASOURCEMEMORY (SR9129): the source playhead's play memory, swapped in with the reel (file tail)
     pub(super) no_picture: Option<timeline_core::SourceId>, // SR10230: the picture-less reel this run already said (`Face::note_no_picture`)
     pub(super) renders: u64,
@@ -366,10 +370,19 @@ impl PlayAudio {
     pub(super) fn take_still(&mut self, into: &mut Option<Still>, playhead: i64, live: bool) -> bool {
         match self.pending.take() {
             Some((at, s)) if live && at == playhead => {
+                self.took_lost = Some(self.lost.contains(&at));
                 *into = s;
                 true
             }
             _ => false,
+        }
+    }
+    /// SR10969: the still a tick shown at `at` rendered stands for a lost picture, or does not.
+    pub(super) fn stands_in(&mut self, at: i64, lost: bool) {
+        if lost {
+            self.lost.insert(at);
+        } else {
+            self.lost.remove(&at);
         }
     }
 }
@@ -389,6 +402,7 @@ pub(super) struct PlaySink<'a> {
     pub(super) meters: &'a mut MixMeters,
     pub(super) out: Option<&'a mut Box<dyn crate::media::AudioOut>>,
     pub(super) still: Option<Still>,
+    pub(super) lost: (bool, bool), // SR10969: whether the frame to come stands for a lost picture, and whether the still does
     pub(super) blind: bool, // SR10226: a gap tick's second pass: no frame wanted, the sound still played
     pub(super) pushed: u64, pub(super) stretch: Option<&'a mut ShuttleStretch>, pub(super) rev: Option<Vec<f32>>, // STRIAJKLTRANSPORT (SR873): the shuttle's stretch, None at 1x (file tail); STRIAJKLMORE (SR945): a reverse render's stereo, collected (file tail)
 }
@@ -397,9 +411,12 @@ impl RenderSink for PlaySink<'_> {
     fn frame_wanted(&mut self, _out_t: i64) -> bool {
         !self.blind
     }
+    fn stands_in(&mut self, lost: bool) {
+        self.lost.0 = lost;
+    }
     fn proxy(&self) -> bool { true } // STRIAPROXYMEDIA (SR882): the played still decodes a source's attached proxy too
     fn frame(&mut self, _out_t: i64, width: u32, height: u32, rgba: &[u8]) {
-        if self.rev.is_none() || self.still.is_none() { self.still = Some(Still { width, height, rgba: rgba.to_vec() }); } // STRIAJKLMORE (SR945): a reverse render keeps its FIRST frame, the new playhead (file tail)
+        if self.rev.is_none() || self.still.is_none() { self.still = Some(Still { width, height, rgba: rgba.to_vec() }); self.lost.1 = self.lost.0; } // STRIAJKLMORE (SR945): a reverse render keeps its FIRST frame, the new playhead (file tail)
     }
     fn pcm(&mut self, out_t: i64, rate: u32, channels: u16, interleaved: &[f32]) {
         RenderSink::pcm(&mut *self.meters, out_t, rate, channels, interleaved); if let Some(r) = self.rev.as_mut() { r.extend(crate::media::to_stereo(interleaved, channels as usize)); return; } // STRIAJKLMORE (SR945): a reverse render's audio is pushed by `reverse_tick`, frames reversed (file tail)
@@ -485,6 +502,7 @@ impl Face {
             return true;
         }
         if self.play.next != Some(ph) {
+            self.play.lost.clear();
             self.play.no_picture = None; // SR10230: a new run says a picture-less reel again
             self.meters.reset(); if let Some(w) = self.play.stretch.as_mut() { w.reset(); } // STRIAJKLTRANSPORT (SR873): the stretch restarts with the ring
             if let Some(o) = self.play.out.as_mut() {
@@ -492,7 +510,7 @@ impl Face {
             }
         }
         self.sync_mark(ph); let out = if self.play.live { self.play.out.as_mut() } else { None }; // STRIAJKLNEXT (SR987): the shown tick against the AudioClock, before its push (file tail); STRIAJKLTRANSPORT (SR873): live is 1x / 2x / 4x forward
-        let mut sink = PlaySink { meters: &mut self.meters, out, still: None, blind: false, pushed: 0, stretch: self.play.stretch.as_mut(), rev: None }; // STRIAJKLTRANSPORT (SR873); STRIAJKLMORE (SR945): forward pushes as it renders
+        let mut sink = PlaySink { meters: &mut self.meters, out, still: None, lost: (false, false), blind: false, pushed: 0, stretch: self.play.stretch.as_mut(), rev: None }; // STRIAJKLTRANSPORT (SR873); STRIAJKLMORE (SR945): forward pushes as it renders
         let mut r = render(programme(&mut self.play.view, &mut self.play.views, &self.state), ph..end, &self.sources, &mut sink); // STRIACLIPOFFKERNEL (SR9245): the one cached playing view (file tail)
         if matches!(r, Err(RenderError::NoSize)) { // SR10226: a tick wholly in a video gap sizes no frame (refused before any push): it plays its sound with no still, the preview's gap
             sink.blind = true;
@@ -509,7 +527,7 @@ impl Face {
                 no_picture = r.is_ok().then_some(src);
             }
         }
-        let (still, pushed) = (sink.still, sink.pushed);
+        let (still, lost, pushed) = (sink.still, sink.lost.1, sink.pushed); self.play.stands_in(ph, lost);
         self.note_no_picture(no_picture);
         self.play.renders += 1; self.pcache.played(&self.state.timeline, ph, end); // STRIAPERFMORE (SR974): a one-tick render may seed the preview key (file tail)
         self.play.pushed += pushed;
@@ -955,6 +973,9 @@ impl Face {
     }
     /// The face's message line: the last error while one stands, else [`Face::reel_line`].
     pub fn message_text(&self) -> Option<String> {
+        self.with_frame_lost(self.message_line())
+    }
+    fn message_line(&self) -> Option<String> {
         self.entry_line().or_else(|| self.notes.error.clone().or_else(|| self.info_text()).or_else(|| self.notes.xform.clone()).or_else(|| self.notes.preset.clone()).or_else(|| self.notes.note.clone())).or_else(|| self.export.as_ref().map(|j| job_line(j) + &self.running_note() + &self.waiting_note())).or_else(|| self.shuttle_line()).or_else(|| self.roll_tool_note()).or_else(|| self.ripple_all_note()).or_else(|| self.state.source_line()).or_else(|| self.stack_note()).or_else(|| self.marks_loop_line()).or_else(|| self.reel_line()).or_else(|| self.picked_line()) // STRIAXFORMPRESETS (SR938): the placement line after a pip / scale word (file tail) // STRIAJKLMORE (SR945): the shuttle rate after the export line (file tail); STRIAEXPORTQUEUEMORE (SR971): the running row names the waiting count (file tail); STRIAEXPORTPRESETSNEXT (SR989): the picked preset as the last fallback (file tail); STRIAOPACITYNEXT (SR993): a standing note after the error (file tail); STRIAGAPSTHREE (SR9028): the face note after the error (file tail); STRIARIPPLETHREE (SR9034): the tool's line while it is on; STRIASOURCEVIEWER (SR9045): the loaded source's standing line (timeline_core editor.rs tail); STRIASTACKTOOL (SR9093): the layer count under the playhead (file tail).; STRIAGOTOMORE (SR9097): the open entry line wins the row (file tail); STRIAEXPORTRANGEBAND (SR9099): the running entry's name (file tail); STRIALOOPMARKSPAINT (SR9349): a running loop-marks names its range before the reel line (file tail)
     }
     /// The message over a painted canvas: one line at x 4, baseline the message row's foot - 4, clipped to the canvas width, through

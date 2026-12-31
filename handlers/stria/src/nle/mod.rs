@@ -60,6 +60,8 @@ use gneiss_pal::dsp::demux::Track;
 pub trait RenderSink {
     /// One output frame at output tick `out_t`: `width * height * 4` RGBA bytes.
     fn frame(&mut self, out_t: i64, width: u32, height: u32, rgba: &[u8]);
+    /// Before each [`RenderSink::frame`]: whether it stands for a lost picture of a film (SR10969).
+    fn stands_in(&mut self, _lost: bool) {}
     /// The PCM of output ticks `out_t..` (one audio step): interleaved `f32`.
     fn pcm(&mut self, out_t: i64, rate: u32, channels: u16, interleaved: &[f32]);
     /// NLE4C (SR301): true when the sink also wants each audio track's own sum ([`RenderSink::track_pcm`]).
@@ -735,7 +737,9 @@ pub fn render(tl: &Timeline, range: std::ops::Range<i64>, sources: &Sources, sin
             Next::Video(s) => {
                 if !sink.frame_wanted(s.out_t) { continue; } // STRIALOUDNESSMORE (SR961): a sink that declines the frame costs no decode
                 if r.width == 0 { return Err(RenderError::NoSize); }
+                let lost = rr.report().lost_pictures;
                 let (fw, fh, rgba) = rr.frame(&mut host, &s).map_err(from_core)?;
+                sink.stands_in(rr.report().lost_pictures > lost);
                 sink.frame(s.out_t, fw, fh, &rgba);
                 r.frames += 1;
             }

@@ -81,6 +81,7 @@ impl Face {
             return true;
         }
         if self.play.rev_next != Some(ph) {
+            self.play.lost.clear();
             self.play.no_picture = None; // SR10230: a new run says a picture-less reel again
             self.meters.reset();
             if let Some(w) = self.play.stretch.as_mut() {
@@ -90,7 +91,7 @@ impl Face {
                 o.flush();
             }
         }
-        let mut sink = PlaySink { meters: &mut self.meters, out: None, still: None, blind: false, pushed: 0, stretch: None, rev: Some(Vec::new()) };
+        let mut sink = PlaySink { meters: &mut self.meters, out: None, still: None, lost: (false, false), blind: false, pushed: 0, stretch: None, rev: Some(Vec::new()) };
         let mut r = render(&self.state.timeline, lo..ph, &self.sources, &mut sink);
         if matches!(r, Err(RenderError::NoSize)) { // SR10226: a reverse tick wholly in a video gap: its sound, no still (the forward tick's rule)
             sink.blind = true;
@@ -107,7 +108,8 @@ impl Face {
                 no_picture = r.is_ok().then_some(src);
             }
         }
-        let (still, back) = (sink.still, sink.rev.unwrap_or_default());
+        let (still, lost, back) = (sink.still, sink.lost.1, sink.rev.unwrap_or_default());
+        self.play.stands_in(lo, lost);
         self.note_no_picture(no_picture);
         self.play.renders += 1;
         if let Some(o) = self.play.out.as_mut() {

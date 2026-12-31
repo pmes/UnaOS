@@ -558,16 +558,16 @@ impl Face {
         let mut rendered = None;
         let r = {
             let mut picture = |ed: &EditorState| {
-                let s = preview(&ed.timeline, &sources, ed.playhead).ok().flatten();
+                let (s, lost) = preview_told(&ed.timeline, &sources, ed.playhead, true).unwrap_or_default();
                 let size = s.as_ref().map(|s| (s.width, s.height));
-                rendered = Some(s);
+                rendered = Some((s, lost));
                 size
             };
             let mut at = self.preview_at(&mut picture);
             road(&ev, &mut self.core, &mut self.state, &mut at)
         };
         if let Some(s) = rendered {
-            self.still = s;
+            (self.still, self.still_lost) = s;
         }
         r
     }
@@ -632,10 +632,11 @@ impl Face {
 // timeline_core's (`EditorState::verb`); the message line reads `EditorState::source_line`.
 
 /// The frame the preview shows: the loaded source's one-clip view at its tick 0, else the timeline at the playhead.
-pub(super) fn preview_shown(st: &EditorState, sources: &Sources) -> Result<Option<Still>, RenderError> {
+/// With it, whether that frame stands for a lost picture (SR10969).
+pub(super) fn preview_shown(st: &EditorState, sources: &Sources) -> Result<(Option<Still>, bool), RenderError> {
     match st.source_reel() { // STRIASOURCEPLAY (SR9080): the reel the play road plays, at the source playhead
-        Some(v) => preview(&v, sources, st.shown_tick()),
-        None => preview(&st.timeline, sources, st.playhead),
+        Some(v) => preview_told(&v, sources, st.shown_tick(), true),
+        None => preview_told(&st.timeline, sources, st.playhead, true),
     }
 }
 

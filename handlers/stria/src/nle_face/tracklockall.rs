@@ -365,7 +365,7 @@ impl Face {
 /// STRIACLIPONKERNEL: the frame tick `t` shows over `video`, a timeline holding only video tracks and no clip off (the
 /// paint's road after its cached copy; SR10142: `frame_in` with the proxy on, as `preview`). `None` when it has no track or nothing sizes a frame there.
 pub fn preview_in(video: &Timeline, sources: &Sources, t: i64) -> Result<Option<Still>, RenderError> {
-    frame_in(video, sources, t, true) // STRIAPROXYSAVEFRAME (SR10142): the one render-a-tick body (file tail), the preview's proxy on
+    frame_told(video, sources, t, true).map(|(still, _)| still) // STRIAPROXYSAVEFRAME (SR10142): the one render-a-tick body (file tail), the preview's proxy on
 }
 
 /// STRIACLIPONKERNEL: the video-only playing view the paint previews (see the block head); `video_views` counts rebuilds.

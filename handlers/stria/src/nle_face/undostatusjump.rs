@@ -339,13 +339,9 @@ pub(super) fn preview_told(tl: &Timeline, sources: &Sources, t: i64, proxy: bool
 }
 
 /// STRIAPROXYSAVEFRAME (SR10142): the render-a-tick body (moved from `preview_in`): `video` holds only video tracks; `None`
-/// when it has no track or nothing sizes a frame there. `proxy` is the sink's answer to `RenderSink::proxy`.
-pub(super) fn frame_in(video: &Timeline, sources: &Sources, t: i64, proxy: bool) -> Result<Option<Still>, RenderError> {
-    frame_told(video, sources, t, proxy).map(|(still, _)| still)
-}
-
-/// [`frame_in`], and whether the frame stands for a lost picture of the film (SR10962).
-fn frame_told(video: &Timeline, sources: &Sources, t: i64, proxy: bool) -> Result<(Option<Still>, bool), RenderError> {
+/// when it has no track or nothing sizes a frame there. `proxy` is the sink's answer to `RenderSink::proxy`. With it, whether the frame stands for a
+/// lost picture of the film (SR10962).
+pub(super) fn frame_told(video: &Timeline, sources: &Sources, t: i64, proxy: bool) -> Result<(Option<Still>, bool), RenderError> {
     if video.tracks.is_empty() {
         return Ok((None, false));
     }

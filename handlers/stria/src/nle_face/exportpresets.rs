@@ -149,6 +149,7 @@ pub const SLIP_VIEW_MS: u64 = 100;
 pub(super) struct SlipView {
     key: (usize, usize, Clip),
     pub(super) still: Option<Still>,
+    pub(super) lost: bool, // SR10969: one of its cells stands for a lost picture
     ended: std::time::Instant,
     took: Duration,
     due: bool,
@@ -195,10 +196,14 @@ impl Face {
             self.slip_view = None;
             return;
         };
+        let mut lost = false;
         let mut pair: Vec<Option<Still>> = vec![None; cells.len()]; // STRIASLIPVIEWTHREE (SR9036): two cells or a slide's four
         for (i, (one, t)) in cells.iter().enumerate().filter_map(|(i, c)| c.as_ref().map(|(one, t)| (i, (one, *t)))) { // STRIASLIPVIEWTHREE (SR9036): borrowed, the timecodes read the cells after; STRIASLIPVIEWMORE (SR946): a missing side stays FIELD
-            pair[i] = match preview(&one, &self.sources, t) {
-                Ok(s) => s,
+            pair[i] = match preview_told(&one, &self.sources, t, true) {
+                Ok((s, l)) => {
+                    lost |= l;
+                    s
+                }
                 Err(e) => {
                     self.notes.error = Some(format!("preview: {e}"));
                     None
@@ -207,7 +212,7 @@ impl Face {
         }
         let still = slipthree_split(&pair); // STRIASLIPVIEWTHREE (SR9036): SR858's split, twice nested for four cells (file tail)
         let ended = std::time::Instant::now();
-        self.slip_view = Some(SlipView { key, still, ended, took: ended - t0, due: false, tcs: slipthree_tcs(&cells) }); // STRIASLIPVIEWTHREE (SR9036): the cells' source timecodes (file tail)
+        self.slip_view = Some(SlipView { key, still, lost, ended, took: ended - t0, due: false, tcs: slipthree_tcs(&cells) }); // STRIASLIPVIEWTHREE (SR9036): the cells' source timecodes (file tail)
     }
     /// STRIASLIPVIEW (SR858): the pair the preview shows during a Slip drag (left the new first frame, right the new last).
     pub fn slip_view(&self) -> Option<&Still> {

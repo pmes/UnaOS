@@ -255,6 +255,92 @@ fn a_saved_still_says_that_it_stands_for_a_lost_picture() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// SR10969: the preview says so too, on its message row and in the same words: at a seek, at a paint of the frame it holds, while it plays at any rate
+/// and backward, in the source monitor, and in a slip's view.
+#[test]
+fn the_preview_says_that_it_stands_for_a_lost_picture() {
+    use stria::nle_face::Face;
+    const WORDS: &str = "frame (stands for a lost picture)";
+    /// A device that has played whatever it is given.
+    struct Out(u64);
+    impl stria::media::AudioOut for Out {
+        fn push(&mut self, s: &[f32]) -> usize {
+            self.0 += s.len() as u64 / 2;
+            s.len()
+        }
+        fn consumed(&self) -> u64 {
+            self.0
+        }
+    }
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("stria-lost-preview-{}", std::process::id()));
+    let says = |f: &Face| f.message_text().is_some_and(|m| m.contains(WORDS));
+    let grey = |f: &Face| f.still().map(|s| s.rgba[0]);
+    let mut f = face(&dir);
+    let _ = f.frames();
+    let plain = f.message_text();
+    f.state.seek(12);
+    let _ = f.frames();
+    let held = grey(&f); // the picture that stands for 13 to 19
+    for t in [12, 13, 19, 20, 15, 15, 5] {
+        f.state.seek(t);
+        let _ = f.frames();
+        assert_eq!(says(&f), (13..20).contains(&t), "at {t}: {:?}", f.message_text());
+        if !says(&f) {
+            assert_eq!(f.message_text(), plain, "at {t}");
+        }
+    }
+    f.state.seek(15);
+    f.state.select(0, 0).unwrap();
+    let _ = f.frames();
+    let line = f.reel_line().unwrap();
+    assert_eq!(f.message_text(), Some(format!("{WORDS} | {line}")));
+    f.notes.error = Some("an error".into());
+    assert_eq!(f.message_text().as_deref(), Some("an error"));
+
+    // played: what is said goes by the picture that is shown
+    for (rate, from) in [(1, 0), (2, 0), (4, 0), (-1, 25), (-4, 27)] {
+        let mut f = face(&dir).with_audio(Box::new(Out(0)), 48_000);
+        f.state.seek(from);
+        assert!(f.verb("play"));
+        f.rate = rate;
+        let mut said = 0;
+        for _ in 0..24 {
+            f.tick();
+            let _ = f.frames();
+            if !f.playing {
+                break;
+            }
+            let t = f.state.playhead;
+            let shown = if rate > 0 { t + rate - 1 } else { t }; // forward a tick shows the last frame of its stretch
+            assert_eq!(says(&f), (13..20).contains(&shown), "rate {rate} at {t}: {:?}", f.message_text());
+            assert_eq!(grey(&f) == held, (12..20).contains(&shown), "rate {rate} at {t}");
+            said += says(&f) as u32;
+        }
+        assert!(said > 0, "rate {rate}");
+    }
+
+    let mut f = face(&dir);
+    assert!(f.verb("source A"));
+    for (t, lost) in [(12, false), (14, true), (20, false)] {
+        f.state.source_seek(t).unwrap();
+        let _ = f.frames();
+        assert_eq!(says(&f), lost, "the source at {t}");
+    }
+
+    let mut f = face(&dir);
+    for t in [15, 25] {
+        f.state.seek(t);
+        assert!(f.verb("split"));
+    }
+    f.state.select(0, 1).unwrap();
+    f.state.seek(2);
+    let _ = f.frames();
+    assert!(!says(&f));
+    assert!(f.verb("slip-"));
+    let _ = f.frames();
+    assert!(f.slip_view().is_some() && says(&f), "its first frame is picture 14: {:?}", f.message_text());
+}
+
 /// SR10963: the lines that say what a film is say how many of its pictures were found lost, each counted once however often it is played.
 #[test]
 fn the_media_line_counts_the_lost_pictures_once() {

@@ -665,6 +665,22 @@ pub fn save_frame_told(tl: &Timeline, sources: &Sources, t: i64, path: &std::pat
 }
 
 impl Face {
+    /// SR10969: whether what the preview shows stands for a lost picture of the film: the frame at the playhead, or a cell of a slip's view.
+    pub fn frame_lost(&self) -> bool {
+        self.slip_view.as_ref().filter(|v| v.still.is_some()).map_or(self.still_lost, |v| v.lost)
+    }
+    /// SR10969: the message row over such a frame says so first, where a narrow row does not cut it off, in a saved still's words. A line being typed
+    /// and an error stand alone, and a line that has the words has them once.
+    pub(super) fn with_frame_lost(&self, line: Option<String>) -> Option<String> {
+        if !self.frame_lost() || self.entry().is_some() || self.notes.error.is_some() {
+            return line;
+        }
+        Some(match line {
+            Some(l) if l.contains(FRAME_LOST) => l,
+            Some(l) => format!("frame{FRAME_LOST} | {l}"),
+            None => format!("frame{FRAME_LOST}"),
+        })
+    }
     /// The `frame [<path>]` verb (the rest after the word, trimmed, is the path): the playhead frame through [`save_frame`]
     /// into the path, else [`frame_path`] beside the document at the playhead's timecode. No path and no document is refused
     /// by name, as `export` refuses. `None` for any other word.

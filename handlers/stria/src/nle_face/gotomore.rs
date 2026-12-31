@@ -847,6 +847,7 @@ pub(super) struct PlayMemory {
     pub(super) next: Option<i64>,
     pub(super) shown: Option<i64>,
     pub(super) pending: Option<(i64, Option<Still>)>,
+    pub(super) lost: std::collections::BTreeSet<i64>,
 }
 
 impl PlayAudio {
@@ -855,6 +856,7 @@ impl PlayAudio {
         std::mem::swap(&mut self.next, &mut self.source_mem.next);
         std::mem::swap(&mut self.shown, &mut self.source_mem.shown);
         std::mem::swap(&mut self.pending, &mut self.source_mem.pending);
+        std::mem::swap(&mut self.lost, &mut self.source_mem.lost);
     }
     /// [`PlayAudio::take_still`] from the memory of the playhead the paint shows: `src` loaded, the source memory's (only
     /// when it was played on that reel), else the timeline's. The other memory's pending still is dropped (a pending still
