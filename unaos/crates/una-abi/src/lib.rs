@@ -3858,3 +3858,67 @@ pub const WAIT_FAULTED: u32 = 2;
 /// Flag: answer -EAGAIN at once while the child runs.
 pub const WAIT_NOHANG: u64 = 1 << 0;
 const _: () = assert!(SYS_WAIT_PID == SYS_WIN_SET_TITLE + 1 && core::mem::size_of::<WaitStatus>() == 16);
+
+// =================================================================================================
+// SPAWNREQ — one call that starts a program with all that concerns it, a pipe, and a wait for several handles. The handles
+// are the program's own table's (0 its input, 1 its output, 2 its error output).
+// =================================================================================================
+
+/// `SYS_SPAWN_REQ(*const SpawnReq, size) -> pid / -errno`: start a program. `size` is [`SPAWN_REQ_LEN`].
+///
+/// The child has the three handles of `stdio` as its 0, 1 and 2, and no other. They are duplicates: the caller still has,
+/// and must close, its own. The child belongs to the caller: [`SYS_WAIT_PID`] and [`SYS_KILL`] work on it whatever its
+/// handles are. All that concerns the child is in place before it runs.
+///
+/// -EINVAL (another size, a path or a word that is no text, a variable without a name), -EFAULT, -EBADF (a handle), -E2BIG
+/// (over [`SPAWN_WORDS_MAX`]), -ENOENT, -EACCES, -EISDIR, -ENOEXEC (the file), -ENOTDIR, -ENOENT (`cwd` is no folder),
+/// -ENOMEM, -EAGAIN (no room for one more program now).
+pub const SYS_SPAWN_REQ: u64 = 83;
+/// `SYS_PIPE(*mut [u64; 2]) -> 0 / -errno`: make a pipe. Writes its read handle, then its write handle.
+///
+/// Reading waits for at least one byte; 0 is the end, which comes when the pipe is empty and every duplicate of the write
+/// handle is closed. Writing waits for room and never drops a byte; -EPIPE once every duplicate of the read handle is
+/// closed. Any bytes, not only text. -EFAULT, -EMFILE and -ENOMEM make nothing.
+pub const SYS_PIPE: u64 = 84;
+/// `SYS_POLL(*mut PollItem, count, nanoseconds or NO_TIMEOUT) -> how many are ready`, 0 = the time is up. -EBADF: one of
+/// them is no handle. -EINVAL: more than [`POLL_MAX`].
+pub const SYS_POLL: u64 = 89;
+pub const NO_TIMEOUT: u64 = u64::MAX;
+/// In [`SpawnReq::stdio`]: reads end at once, writes are taken and thrown away.
+pub const H_NULL: u64 = u64::MAX;
+
+/// What [`SYS_SPAWN_REQ`] reads.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SpawnReq {
+    /// 1..=[`SPAWN_PATH_MAX`] bytes.
+    pub path: SpawnArg,
+    /// `args_len` [`SpawnArg`]s, the program's name first. None at all is the path alone.
+    pub args: u64,
+    pub args_len: u64,
+    /// `env_len` [`SpawnArg`]s, each `NAME=value`: all the child gets.
+    pub env: u64,
+    pub env_len: u64,
+    /// The child's working folder. Empty for the user's home, or none without a login.
+    pub cwd: SpawnArg,
+    pub stdio: [u64; 3],
+}
+pub const SPAWN_REQ_LEN: usize = 88;
+pub const SPAWN_PATH_MAX: usize = 4096;
+/// Bytes of all words and variables together; each counts its own, one more, and its [`SpawnArg`].
+pub const SPAWN_WORDS_MAX: usize = 2 << 20;
+
+/// One handle [`SYS_POLL`] waits for.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PollItem {
+    pub handle: u64,
+    /// `POLL_READ`, `POLL_WRITE`.
+    pub want: u32,
+    /// Written by the kernel. `POLL_END` is there without being asked for.
+    pub ready: u32,
+}
+pub const POLL_ITEM_LEN: usize = 16;
+/// The most items of one call: one for each handle a program can have.
+pub const POLL_MAX: usize = 1024;
+const _: () = assert!(core::mem::size_of::<SpawnReq>() == SPAWN_REQ_LEN && core::mem::size_of::<PollItem>() == POLL_ITEM_LEN);
