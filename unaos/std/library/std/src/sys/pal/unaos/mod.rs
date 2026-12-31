@@ -153,6 +153,9 @@ pub fn end_thread_locals() {
         }
     }
     crate::rt::thread_cleanup();
+    // SAFETY: as above, and this copy of std needs no thread-local data of a loaded object. If it is
+    // in one, it has none after this.
+    unsafe { tls::end_loaded() };
 }
 
 /// This program's arguments page. The kernel fills it before the first instruction and leaves it.
@@ -214,7 +217,7 @@ pub fn pid() -> u64 {
 ///
 /// # Safety
 /// `f` is a weak symbol's.
-unsafe fn linked<F: Copy>(f: *const Option<F>) -> Option<F> {
+pub unsafe fn linked<F: Copy>(f: *const Option<F>) -> Option<F> {
     // SAFETY: the caller's.
     unsafe { f.read_volatile() }
 }

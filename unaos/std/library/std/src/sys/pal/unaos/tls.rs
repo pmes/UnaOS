@@ -128,3 +128,34 @@ pub unsafe fn init(at: *mut u8) -> u64 {
         tp.expose_provenance() as u64
     }
 }
+
+/// Give up what loaders of shared objects keep for this thread, and run the destructors in there.
+///
+/// A loader has one word of the thread for itself, the one that the processor's ELF rules give it: the
+/// second from the thread pointer on x86_64, the first on aarch64. If it is not zero it points to a
+/// structure that begins with a function, to be called with this pointer until the word is zero.
+///
+/// # Safety
+/// The thread ends, and nothing borrows thread-local data of loaded objects any more.
+pub unsafe fn end_loaded() {
+    type End = unsafe extern "C" fn(*mut u8);
+    loop {
+        let first: *mut u8;
+        // SAFETY: `init` made the word, and only loaders write it.
+        unsafe {
+            #[cfg(target_arch = "x86_64")]
+            crate::arch::asm!("mov {}, fs:[8]", out(reg) first, options(nostack, preserves_flags, readonly));
+            #[cfg(target_arch = "aarch64")]
+            crate::arch::asm!(
+                "mrs {0}, TPIDR_EL0",
+                "ldr {0}, [{0}]",
+                out(reg) first,
+                options(nostack, preserves_flags, readonly),
+            );
+            if first.is_null() {
+                return;
+            }
+            first.cast::<End>().read()(first);
+        }
+    }
+}
