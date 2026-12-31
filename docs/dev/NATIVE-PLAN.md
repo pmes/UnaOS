@@ -63,6 +63,8 @@ DUP is final: 109 (handle, onto).
 | 88 | SYS_CONSOLE_SIZE(handle) | columns and rows of the console behind a handle; cargo's progress bar | exec-waitpid | PLANNED |
 | 99 | SYS_HOST_NAME(buf, len) | the machine's name (today a constant) | exec-waitpid | PLANNED |
 | 104/105 | two more flag bits in FileStat: the object has an owner; the caller is that owner | git's trust check inside cargo | exec-nativefiles | PLANNED |
+| 140-144 | open, stat, remove, make-folder and rename RELATIVE TO A FOLDER HANDLE (the lookup starts at the folder object, so a name never leaves it and a renamed folder is still meant) | C++ and Rust remove-a-tree; Rust's Dir. 140 and 142 first | exec-nativefiles | PLANNED |
+| 145 | SYS_VOLUME_STAT(handle, out, size) | a volume's total, free and available bytes; C++ space(), C statvfs | exec-nativefiles | PLANNED |
 | 94 what 4, 5 | processor features on aarch64 (the two words Linux calls HWCAP), only bits that truly work in user mode on this kernel | exec-nativethreads | PLANNED, after piece 2 |
 
 ROW (performance, x86_64): the kernel does not enable or save AVX state, so
@@ -232,6 +234,12 @@ four kernel branches: 0 differences. It caught every planted fault. una-abi
 gets a declared table of calls with argument NAMES so a swapped pair is caught
 too: WRITING (bench, exec-waitpid). Against our merged exec-waitpid
 3513589503: 201 facts the same, 0 different, 14 not there yet.
+
+ROW (2026-12-31): 26 long double maths functions (acosl ... tgammal) and erfcf,
+lgammaf, tgammaf are NOT WRITTEN in LLVM's C library upstream. A C++ program
+that uses one fails at the link, loudly; no stand-in on the double version
+will be written (it would lose precision silently). If clang or lld itself
+calls one, that function is written properly and offered upstream.
 
 ## 6. Open points between plans
 
