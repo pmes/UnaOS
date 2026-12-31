@@ -1,0 +1,19 @@
+# A UnaOS program that loads objects as rustc does, through libloading. See the head of src/main.rs. Its own workspace
+# root, like every user-*. `libloading` is the tree that ../lay.sh lays: build.sh names it.
+[workspace]
+
+[package]
+name = "dynload-check"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+libloading = "0.9.0"
+
+[patch.crates-io]
+unaos-dl = { path = "../unaos-dl" }
+
+[profile.release]
+opt-level = "s"
+panic = "abort"
