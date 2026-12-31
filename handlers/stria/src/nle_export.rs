@@ -26,6 +26,7 @@ use std::fs::File;
 use std::io::{Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
+use gneiss_pal::fs::{land, part};
 use gneiss_pal::dsp::demux::build;
 use gneiss_pal::dsp::image::PngError;
 use timeline_core::Timeline;
@@ -118,13 +119,18 @@ impl export_core::Files for HostFiles {
     type Error = std::io::Error;
     type File = HostFile;
     fn create(&mut self, name: &str) -> Result<HostFile, std::io::Error> {
-        Ok(HostFile { file: File::create(self.0.join(name))?, pos: 0 })
+        Ok(HostFile { file: File::create(part(&self.0.join(name)))?, pos: 0 }) // SAFESAVE: the one host writer's part, until `keep`
+    }
+    fn keep(&mut self, name: &str) -> Result<(), std::io::Error> {
+        land(&self.0.join(name))
     }
     fn remove(&mut self, name: &str) -> Result<(), std::io::Error> {
-        std::fs::remove_file(self.0.join(name))
+        let to = self.0.join(name);
+        std::fs::remove_file(part(&to)).or_else(|_| std::fs::remove_file(&to))
     }
     fn len(&mut self, name: &str) -> Option<u64> {
-        std::fs::metadata(self.0.join(name)).ok().map(|m| m.len()) // STRIAEXPORT-FIT (SR1460): what a full volume's stop removed, said in its refusal
+        let to = self.0.join(name);
+        std::fs::metadata(part(&to)).or_else(|_| std::fs::metadata(&to)).ok().map(|m| m.len()) // STRIAEXPORT-FIT (SR1460): what a full volume's stop removed, said in its refusal
     }
 }
 

@@ -3,7 +3,7 @@
 //
 // STRIACUT (LEDGER SR10301): the export. The kernel's own exporter (video/export.rs) is gone: export_core (SR1365) is the one
 // sink both faces link, and its header names this program. What is here is what a platform owes it: files written through
-// SYS_PATH_WRITE, the room, and the keys while it runs.
+// vein_ring3::save, the room, and the keys while it runs.
 //
 // `stria export` ends with 0: all of the edit is in it; 1: it was not made; 2: it was made, and parts of the edit were left out,
 // or are grey or silent (the wire says how many and why, and the window's line too), or a clip's reader went past damage in its
@@ -31,6 +31,7 @@ use export_core::words::{self, Road, TwoPass};
 use export_core::{drive, h264_with, AudioOut, Discard, DriveFail, Export, Fail, Files, Options, Report};
 use timeline_core::export_presets::PRESETS;
 use timeline_core::face::notes;
+use vein_ring3::save::Saving;
 
 use crate::budget::words as said;
 use crate::face::{name, stem, Edit};
@@ -40,42 +41,32 @@ use crate::{caption, Line, Play, Win};
 /// The keys are read, and the count painted, this often (ms), between two pictures.
 const LOOK_MS: u64 = 200;
 
-/// A file of the export: its bytes at an offset (`end`: how long it is; a gap past it is filled with zeros).
-pub struct File {
-    path: String,
-    end: u64,
-    req: Rc<RefCell<Vec<u8>>>,
-}
-
-impl File {
-    fn put(&mut self, off: u64, bytes: &[u8], new: bool) -> Result<(), i64> {
-        crate::sys::write_at(self.path.as_bytes(), off, new, bytes, &mut self.req.borrow_mut())?;
-        self.end = self.end.max(off + bytes.len() as u64);
-        Ok(())
-    }
-}
+/// A file of the export: its bytes at an offset (a gap past its end is zeros).
+pub struct File(Rc<RefCell<Option<Saving>>>);
 
 impl demux_core::build::Sink for File {
     type Error = i64;
     fn write_at(&mut self, off: u64, bytes: &[u8]) -> Result<(), i64> {
-        while self.end < off {
-            let n = (off - self.end).min(4096) as usize;
-            self.put(self.end, &[0u8; 4096][..n], false)?;
-        }
-        if bytes.is_empty() { Ok(()) } else { self.put(off, bytes, false) }
+        self.0.borrow_mut().as_mut().ok_or(una_abi::EIO)?.write_at(off, bytes)
     }
 }
 
-/// The export's folder; or, `one`, the movie file `dir` names itself.
+/// The export's folder; or, `one`, the movie file `dir` names itself. SAFESAVE: what an earlier export left there stands until the
+/// new file is whole.
 struct Folder {
     dir: String,
     one: bool,
-    req: Rc<RefCell<Vec<u8>>>,
+    /// The files not kept yet, by name.
+    open: Vec<(String, Rc<RefCell<Option<Saving>>>)>,
 }
 
 impl Folder {
     fn at(&self, name: &str) -> String {
         if self.one { self.dir.clone() } else { alloc::format!("{}/{}", self.dir, name) }
+    }
+    fn take(&mut self, name: &str) -> Option<Saving> {
+        let i = self.open.iter().position(|o| o.0 == name)?;
+        self.open.swap_remove(i).1.take()
     }
 }
 
@@ -89,18 +80,30 @@ impl Files for Folder {
     type Error = i64;
     type File = File;
     fn create(&mut self, name: &str) -> Result<File, i64> {
-        let mut f = File { path: self.at(name), end: 0, req: self.req.clone() };
-        f.put(0, &[], true)?;
-        Ok(f)
+        let f = Rc::new(RefCell::new(Some(Saving::begin(&self.at(name))?)));
+        self.open.push((String::from(name), f.clone()));
+        Ok(File(f))
+    }
+    fn keep(&mut self, name: &str) -> Result<(), i64> {
+        match self.take(name).ok_or(una_abi::EIO)?.commit().code() {
+            0 => Ok(()),
+            e => Err(e),
+        }
     }
     fn remove(&mut self, name: &str) -> Result<(), i64> {
+        if self.take(name).is_some() {
+            return Ok(()); // dropped: it never had the name
+        }
         match unlink(self.at(name).as_bytes()) {
             n if n < 0 && n != una_abi::ENOENT => Err(n),
             _ => Ok(()),
         }
     }
     fn len(&mut self, name: &str) -> Option<u64> {
-        crate::sys::stat_size(self.at(name).as_bytes()).ok()
+        match self.open.iter().find(|o| o.0 == name) {
+            Some(o) => o.1.borrow().as_ref()?.len().ok(),
+            None => crate::sys::stat_size(self.at(name).as_bytes()).ok(),
+        }
     }
 }
 
@@ -256,9 +259,7 @@ fn export(e: &mut Edit, win: &mut Win, line: &str, w: &mut Watch) -> Result<(Str
         pass(e, win, w, &range, Export::new(Discard, o, tb), (0, passes)).map_err(|f| f.0)?;
         c.h264.two_pass_stats = Some(stats.borrow().clone());
     }
-    let mut req = Vec::new();
-    req.resize(una_abi::PATH_IO_HDR_LEN + una_abi::PATH_IO_PATH_MAX + una_abi::PATH_IO_MAX, 0u8);
-    let files = Folder { dir: dir.clone(), one, req: Rc::new(RefCell::new(req)) };
+    let files = Folder { dir: dir.clone(), one, open: Vec::new() };
     let o = Options { chapters, reels, ..c.options(tb) };
     match pass(e, win, w, &range, Export::new(files, o, tb), (passes - 1, passes)) {
         Ok((rep, silent)) => Ok((dir, rep, silent)),

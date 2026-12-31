@@ -352,7 +352,6 @@ struct Body<'a> {
     whole: bool,
     /// How long the answer says it is.
     said: Option<u64>,
-    req: Vec<u8>,
 }
 
 impl<'a> Body<'a> {
@@ -360,7 +359,7 @@ impl<'a> Body<'a> {
         (long.file, long.why) = (None, None);
         let ctype = h.get("content-type").map(String::from).unwrap_or_default();
         let said = h.get("content-length").and_then(|v| v.trim().parse().ok());
-        Body { kept: Vec::new(), long, ctype, coded: !encoding::content_codings(h).is_empty(), whole: status == 200, said, req: Vec::new() }
+        Body { kept: Vec::new(), long, ctype, coded: !encoding::content_codings(h).is_empty(), whole: status == 200, said }
     }
 
     fn is_pdf(&self) -> bool {
@@ -421,7 +420,7 @@ impl<'a> Body<'a> {
             return Err(fail("pdf-no-room", una_abi::E2BIG));
         }
         // Still busy when the load's time ends: that is slow, not full.
-        f.append(b, &mut self.req).map_err(|e| {
+        f.append(b).map_err(|e| {
             let why = match e {
                 una_abi::EAGAIN => "timeout",
                 una_abi::EACCES => "pdf-no-write", // a FAT root takes no person's files

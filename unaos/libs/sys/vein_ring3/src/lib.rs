@@ -17,13 +17,14 @@
 //! * `provider` (feature `cryptocore`) — CRYPTOCORE's provider, seeded from SYS_GETRANDOM.
 //! * [`bus`] (DROPLOOPS SR179) — the program's bus client: its ONE mailbox keep and [`bus::ask`] over `una_abi::bus_ask`.
 //! * [`prefs`] — Principia reads (BUS_VERB_PREF_GET) and the whole Vein configuration in one call.
-//! * [`files`] (LUMENUX B348) — whole-file read / create / append over SYS_PATH_* or home-relative SYS_OPEN.
+//! * [`files`] (LUMENUX B348) — whole-file reads over SYS_PATH_* or home-relative SYS_OPEN.
+//! * [`save`] (SAFESAVE) — the one save and the one append of every program: a power cut loses no file.
 //! * [`holocron`] (HOLOCRON2 B355) — the key from Holocron first (SecretGet over the bus, `keysource::decide`).
 //! * [`win`] (VUGF2 S3) — the window: create (the wish, then the legacy edge once), geometry by id, the present.
 //! * [`key`] — the key file: read only when it stats with an inode id (UnaFS); refused on FAT.
 //! * [`send`] / [`exchange_over`] — one exchange end to end: resolve, connect, TLS, encode, stream.
 //!
-//! BUSKEEPCRATE (LEDGER SR186): everything but `bus`, `drop`, `files`, `heap`, `sys` and `win` is feature `tls` (default on);
+//! BUSKEEPCRATE (LEDGER SR186): everything but `bus`, `drop`, `files`, `heap`, `save`, `sys` and `win` is feature `tls` (default on);
 //! a program that needs only its bus keep (STRIA.ELF) links `default-features = false` and no TLS crate.
 #![no_std]
 
@@ -37,6 +38,7 @@ pub mod drop; // DRAGDROP2 (B470): the ring-3 drop protocol's client (BUS_VERB_D
 pub mod drill; // SAFESAVE: `tests safesave` runs a program's own save
 pub mod heap;
 pub mod files;
+pub mod save; // SAFESAVE: the one way a program writes a person's file
 #[cfg(feature = "tls")]
 pub mod holocron;
 #[cfg(feature = "tls")]

@@ -23,6 +23,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 use vein_ring3::files;
+use vein_ring3::save;
 use vein_ring3::sys::sys;
 
 /// The most a `cat` or a listing reads (MIDDEN.ELF's bound).
@@ -160,27 +161,9 @@ fn read_file_once(path: &str, max: usize, strict: bool) -> Result<Vec<u8>, i64> 
     Ok(out)
 }
 
-/// Write `data` as the whole file at `path`: the first request truncates (or creates) it, each later one
-/// writes its chunk at its offset. Bytes written, or the first -errno. READSIDE (SR10244): after any refusal the file may
-/// be cut; every caller says so (the safe replace is a later step).
-pub fn write_file(path: &str, data: &[u8]) -> Result<usize, i64> {
-    let mut done = 0usize;
-    loop {
-        let step = (data.len() - done).min(una_abi::PATH_IO_MAX);
-        let flags = if done == 0 { una_abi::PATH_W_TRUNC } else { 0 };
-        let req = path_req(path, flags, done as u64, &data[done..done + step]).ok_or(una_abi::EINVAL)?;
-        let r = files::path_write1(&req, req.len()); // READSIDE10 (SR10256): a busy volume is asked again, 2 s at most
-        if r < 0 {
-            return Err(r);
-        }
-        if r == 0 && step > 0 {
-            return Err(una_abi::EIO);
-        }
-        done += r as usize;
-        if done >= data.len() {
-            return Ok(done);
-        }
-    }
+/// `path` gets `data`, or keeps what it had (SAFESAVE: the library's save).
+pub fn write_file(path: &str, data: &[u8]) -> save::Save {
+    save::save(path, data)
 }
 
 /// UNAIDE2 (LEDGER SR111): remove the file at `path` — one SYS_PATH_WRITE with PATH_W_UNLINK (empty data, offset 0).
@@ -194,17 +177,9 @@ pub fn unlink(path: &str) -> Result<(), i64> {
     }
 }
 
-/// UNAIDE2: make the directory `dir` (absolute). SYS_PATH_WRITE has no mkdir verb, but PATH_W_MKDIRS creates every
-/// missing PARENT of the path it is handed: `dir/.keep` is written empty with TRUNC|MKDIRS (which makes `dir`), then
-/// unlinked again, leaving the folder empty.
+/// UNAIDE2: make the directory `dir` (absolute), with those above it.
 pub fn mkdir(dir: &str) -> Result<(), i64> {
-    let keep = alloc::format!("{}/.keep", dir.trim_end_matches('/'));
-    let req = path_req(&keep, una_abi::PATH_W_TRUNC | una_abi::PATH_W_MKDIRS, 0, &[]).ok_or(una_abi::EINVAL)?;
-    let r = files::path_write1(&req, req.len());
-    if r < 0 {
-        return Err(r);
-    }
-    unlink(&keep)
+    save::folder(dir.trim_end_matches('/'))
 }
 
 /// RING3EXEC (B521): `SYS_SPAWN_PATH(path, len, argv, argc)` — the argv descriptors point at the words in place.
@@ -399,7 +374,7 @@ impl trash_core::TrashFs for PathTrash {
         if trash_core::leaf(path) == trash_core::INDEX {
             return Err(alloc::format!("write {}: the kernel owns the Trash index (one writer, FATREPLACE SR10253)", path));
         }
-        write_file(path, bytes).map(|_| ()).map_err(|e| alloc::format!("write {} {} (the file may be cut)", errno_word(e), e)) // READSIDE (SR10244): never "kept"
+        save::save_sentence(write_file(path, bytes), trash_core::leaf(path)).map(|_| ())
     }
     fn append_file(&mut self, path: &str, bytes: &[u8]) -> Result<(), String> {
         if trash_core::leaf(path) == trash_core::INDEX {

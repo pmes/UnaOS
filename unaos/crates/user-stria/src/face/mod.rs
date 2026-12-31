@@ -26,7 +26,6 @@ pub mod help;
 pub mod keys;
 pub mod meters;
 pub mod notes;
-pub mod save;
 pub mod scan;
 pub mod selftest;
 pub mod transport;
@@ -38,6 +37,7 @@ use timeline_core::view::{self, Layout, Role};
 
 use crate::edl::play::Player;
 use crate::{bar, Line, Win};
+use vein_ring3::save::{save, save_sentence, Save};
 
 /// The tracks are painted at most this often while the playhead runs (ms), and at four times what a paint takes.
 const PAINT_MS: u64 = 40;
@@ -169,7 +169,10 @@ impl Edit {
     fn save(&mut self) -> bool {
         let path = self.p.path.clone();
         let r = match timeline_core::edl::write(&self.p.st.timeline, stem(&path)) {
-            Ok(text) => save::save(&path, text.as_bytes()).map(|c| save::lost_words(name(&path), c)).map_err(|r| save::words(name(&path), &r)),
+            Ok(text) => match save(&path, text.as_bytes()) {
+                Save::Saved { tags_lost: false } => Ok(None),
+                r => save_sentence(r, name(&path)).map(Some),
+            },
             Err(e) => {
                 Line::new(b":: STRIA: edl write refused (").put(alloc::format!("{:?}", e).as_bytes()).put(b") ::").wire();
                 Err(alloc::string::String::from(crate::budget::words::unwritten(&e)))

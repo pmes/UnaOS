@@ -306,56 +306,12 @@ pub fn read_file(path: &[u8], max: usize) -> Result<Vec<u8>, i64> {
     if r < 0 { Err(r) } else { Ok(whole) }
 }
 
-/// `SYS_PATH_WRITE` with no data to write: `path` under `flags`, `to` the rename's other end. 0 or -errno.
-fn path_act(path: &[u8], flags: u16, to: &[u8]) -> i64 {
-    if path.is_empty() || path.len() > PATH_IO_PATH_MAX || to.len() > PATH_IO_PATH_MAX {
-        return una_abi::EINVAL;
-    }
-    let mut req = [0u8; PATH_IO_HDR_LEN + 2 * PATH_IO_PATH_MAX];
-    let (a, b) = (PATH_IO_HDR_LEN + path.len(), PATH_IO_HDR_LEN + path.len() + to.len());
-    req[0..2].copy_from_slice(&(path.len() as u16).to_le_bytes());
-    req[2..4].copy_from_slice(&flags.to_le_bytes());
-    req[PATH_IO_HDR_LEN..a].copy_from_slice(path);
-    req[a..b].copy_from_slice(to);
-    sys(una_abi::SYS_PATH_WRITE, req.as_ptr() as u64, b as u64, 0, 0)
-}
-
 /// Remove the file at `path`.
 pub fn unlink(path: &[u8]) -> i64 {
-    while_busy(|| path_act(path, una_abi::PATH_W_UNLINK, &[]))
+    while_busy(|| vein_ring3::files::unlink(path))
 }
 
-/// Rename `from` to `to` (one native UnaFS volume, `to` absent: una-abi's `PATH_W_RENAME`; FAT answers -ENOTSUP).
-pub fn rename(from: &[u8], to: &[u8]) -> i64 {
-    let mut asked = 0;
-    let r = while_busy(|| {
-        asked += 1;
-        path_act(from, una_abi::PATH_W_RENAME, to)
-    });
-    // refused as busy and done all the same: asked again, `from` is gone
-    if r == una_abi::ENOENT && asked > 1 && stat_size(to).is_ok() { 0 } else { r }
-}
-
-/// `path`'s attributes as SYS_ATTR_LIST's rows (`[key_len u16][key][value wire]`), or -errno (-ENOTSUP: a volume without
-/// attributes; -ERANGE: more than one answer holds).
-pub fn attrs(path: &[u8]) -> Result<Vec<u8>, i64> {
-    let mut out = alloc::vec![0u8; una_abi::ATTR_OUT_MAX];
-    match while_busy(|| sys(una_abi::SYS_ATTR_LIST, path.as_ptr() as u64, path.len() as u64, out.as_mut_ptr() as u64, out.len() as u64)) {
-        n if n < 0 => Err(n),
-        n => {
-            out.truncate(n as usize);
-            Ok(out)
-        }
-    }
-}
-
-/// The first of [`attrs`]' rows: its key, its value wire, the rows after it.
-pub fn attr_row(rows: &[u8]) -> Option<(&[u8], &[u8], &[u8])> {
-    let k = u16::from_le_bytes([*rows.first()?, *rows.get(1)?]) as usize;
-    let (key, wire) = (rows.get(2..2 + k)?, rows.get(2 + k..)?);
-    let (_, _, used) = una_abi::attr_wire_parse(wire).ok()?;
-    Some((key, &wire[..used], &wire[used..]))
-}
+pub use vein_ring3::save::{attr_row, attrs};
 
 /// The number [`attrs`]' rows hold as `key`.
 pub fn attr_int(rows: &[u8], key: &str) -> Option<i64> {
@@ -368,50 +324,4 @@ pub fn attr_int(rows: &[u8], key: &str) -> Option<i64> {
         rest = after;
     }
     None
-}
-
-/// Set attribute `key` of `path` to `wire` (one value wire). 0 or -errno.
-pub fn set_attr(path: &[u8], key: &[u8], wire: &[u8]) -> i64 {
-    let mut req = alloc::vec![0u8; una_abi::ATTR_REQ_HDR_LEN + path.len() + key.len() + wire.len()];
-    match una_abi::attr_req_build(path, key, wire, &mut req) {
-        Some(n) => while_busy(|| sys(una_abi::SYS_ATTR_SET, req.as_ptr() as u64, n as u64, 0, 0)),
-        None => una_abi::EINVAL,
-    }
-}
-
-/// `path` made (or emptied) and given `data`, whole.
-pub fn write_file(path: &[u8], data: &[u8]) -> Result<(), i64> {
-    put(path, 0, true, data)
-}
-
-/// `data` written at the end `at` of `path`.
-pub fn append(path: &[u8], at: u64, data: &[u8]) -> Result<(), i64> {
-    put(path, at, false, data)
-}
-
-fn put(path: &[u8], at: u64, new: bool, data: &[u8]) -> Result<(), i64> {
-    let mut req = Vec::new();
-    if req.try_reserve_exact(PATH_IO_HDR_LEN + PATH_IO_PATH_MAX + PATH_IO_MAX).is_err() {
-        return Err(una_abi::ENOMEM);
-    }
-    req.resize(PATH_IO_HDR_LEN + PATH_IO_PATH_MAX + PATH_IO_MAX, 0u8);
-    write_at(path, at, new, data, &mut req)
-}
-
-/// `data` at `at` of `path` (`new`: made or emptied first, `at` 0), a request at a time through `req`; each is asked again
-/// while the disk is busy ([`while_busy`]): the same bytes at the same place, so a second ask changes nothing.
-pub fn write_at(path: &[u8], at: u64, new: bool, data: &[u8], req: &mut [u8]) -> Result<(), i64> {
-    let mut done = 0usize;
-    while done < data.len() || (new && done == 0 && data.is_empty()) {
-        let piece = &data[done..data.len().min(done + PATH_IO_MAX)];
-        match while_busy(|| vein_ring3::files::append(vein_ring3::files::Files::Path, path, at + done as u64, new && done == 0, piece, req)) {
-            n if n < 0 => return Err(n),
-            n if n as usize != piece.len() => return Err(una_abi::EIO),
-            _ => done += piece.len(),
-        }
-        if data.is_empty() {
-            break;
-        }
-    }
-    Ok(())
 }

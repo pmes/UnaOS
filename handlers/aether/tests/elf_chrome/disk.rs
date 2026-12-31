@@ -39,7 +39,7 @@ pub fn getrandom(b: &mut [u8]) -> Result<(), i64> {
 pub fn register(tag: u8) -> Result<(), i64> {
     if tag == 224 { Err(una_abi::EPERM) } else { Ok(()) } // 224 is another Aether's
 }
-pub fn append(path: &str, at: u64, part: &[u8], _: &mut [u8]) -> i64 {
+pub fn append(path: &str, at: u64, part: &[u8]) -> i64 {
     std::thread::sleep(std::time::Duration::from_millis(WRITE_MS.load(core::sync::atomic::Ordering::Relaxed)));
     if REFUSES.load(core::sync::atomic::Ordering::Relaxed) {
         return una_abi::EACCES;

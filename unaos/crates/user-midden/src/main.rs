@@ -94,7 +94,8 @@ use alloc::collections::VecDeque;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use edit_core::{Buffer, Direction, Motion, Unit};
-use fsio::{list, read_file, read_from, resolve, stat, write_at};
+use fsio::{list, read_file, read_from, resolve, stat};
+use vein_ring3::save::{append, save, save_sentence};
 use midden_core::shell::{self, Cmd, Join};
 use midden_core::{plan, ring3, Facts, Message, Plan, Volume};
 use una_abi::{
@@ -294,8 +295,6 @@ struct App {
     hist_path: Option<String>,
     hist_size: u64,
     hist_err: i64,
-    /// READSIDE (SR10244): the outgrown-file trim (create-or-truncate plus appends) was refused part way: the file may be cut.
-    hist_cut: bool,
     home: String,
     cwd: String,
     oldpwd: String,
@@ -338,7 +337,6 @@ impl App {
             hist_path: None,
             hist_size: 0,
             hist_err: 0,
-            hist_cut: false,
             cwd: home.clone(),
             oldpwd: home.clone(),
             home,
@@ -483,13 +481,10 @@ impl App {
                                 kept.push_str(l);
                                 kept.push('\n');
                             }
-                            let r = write_at(&path, 0, true, kept.as_bytes());
-                            if r < 0 {
-                                // READSIDE (SR10244): a refusal after the truncate leaves the file cut (the safe replace is a
-                                // later step): said, never "kept"; the history stays in memory and the file is not written.
-                                err = r;
-                                self.hist_cut = true;
-                                Line::new(b":: MIDDEN: history trim refused (the history file may be cut) ::").wire();
+                            let r = save(&path, kept.as_bytes());
+                            if !r.is_saved() {
+                                err = r.code();
+                                Line::new(b":: MIDDEN: history trim refused (the history file is as it was) ::").wire();
                             } else {
                                 self.hist_size = kept.len() as u64;
                             }
@@ -533,8 +528,8 @@ impl App {
         let mut data = Vec::with_capacity(line.len() + 1);
         data.extend_from_slice(line.as_bytes());
         data.push(b'\n');
-        let r = write_at(&path, self.hist_size, self.hist_size == 0, &data);
-        if r < 0 {
+        let r = append(&path, &data);
+        if let Err(r) = r {
             // Said once, then the file is left alone: the history still works in memory.
             self.hist_err = r;
             self.hist_path = None;
@@ -542,8 +537,8 @@ impl App {
             l.dec(r).put(b" file=").put(path.as_bytes()).put(b" ::");
             l.wire();
             self.say(Tone::Err, &alloc::format!("history: {}: not saved - {} {} (kept in this window)", path, r, errno_text(r)));
-        } else {
-            self.hist_size += r as u64;
+        } else if let Ok(n) = r {
+            self.hist_size = n;
         }
     }
 
@@ -1265,11 +1260,9 @@ impl App {
                     self.hist.clear();
                     self.hist_at = None;
                     if let Some(p) = self.hist_path.clone() {
-                        let r = write_at(&p, 0, true, &[]);
-                        if r < 0 {
-                            self.say(Tone::Err, &alloc::format!("history: {}: {} {}", p, r, errno_text(r)));
-                        } else {
-                            self.hist_size = 0;
+                        match save_sentence(save(&p, &[]), HIST_NAME) {
+                            Err(e) => self.say(Tone::Err, &e),
+                            Ok(_) => self.hist_size = 0,
                         }
                     }
                     return;
@@ -1281,8 +1274,7 @@ impl App {
                     self.say(Tone::Out, &l);
                 }
                 if self.hist_err != 0 {
-                    let cut = if self.hist_cut { "; its trim was refused part way and the file may be cut" } else { "" };
-                    let m = alloc::format!("(the history file is not being written: {} {}{})", self.hist_err, errno_text(self.hist_err), cut);
+                    let m = alloc::format!("(the history file is not being written: {} {})", self.hist_err, errno_text(self.hist_err));
                     self.say(Tone::Echo, &m);
                 }
             }
@@ -1852,7 +1844,7 @@ fn landmark_base() -> u64 {
 pub extern "C" fn _start() -> ! {
     let _ = &APP_NOTE;
     if let Some((path, text)) = vein_ring3::drill::asked() {
-        vein_ring3::drill::end(write_at(&path, 0, true, &text) >= 0);
+        vein_ring3::drill::end(save(&path, &text).is_saved());
     }
     if let Some(line) = oneshot_line() {
         oneshot(&line); // ONE-SHOT (RING3PIPE, B609): `-c <words…>` — no window

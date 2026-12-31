@@ -41,6 +41,7 @@
 // here. A file with no grammar draws in the one ink.
 
 use crate::fs::{errno_word, read_file, write_file, EDIT_MAX};
+use vein_ring3::save::save_sentence;
 use crate::Line;
 use alloc::boxed::Box;
 use alloc::string::String;
@@ -244,20 +245,17 @@ impl Editor {
         let text = self.buf.text().to_string_lossless();
         let mut l = Line::new(b":: UNA: save path=");
         l.put(path.as_bytes()).put(b" bytes=").dec(text.len() as i64);
-        match write_file(&path, text.as_bytes()) {
-            Ok(_) => {
-                self.dirty = false;
-                self.close_armed = false;
-                self.saved = true;
-                self.msg = String::from("saved");
-                l.put(b" rc=0 ::");
-            }
-            Err(e) => {
-                self.saved = false;
-                self.msg = alloc::format!("save: {} {} (the file on disk may be cut; your text is still here)", errno_word(e), e); // READSIDE (SR10244): create-or-truncate plus appends, never "kept"; the safe replace is a later step
-                l.put(b" rc=").dec(e).put(b" ::");
-            }
+        let r = write_file(&path, text.as_bytes());
+        l.put(b" rc=").dec(r.code()).put(b" ::");
+        self.saved = r.is_saved();
+        if self.saved {
+            self.dirty = false;
+            self.close_armed = false;
         }
+        self.msg = match save_sentence(r, path.rsplit('/').next().unwrap_or(&path)) {
+            Ok(s) => s,
+            Err(s) => alloc::format!("{s} Your text is still here."),
+        };
         l.wire();
         self.repaint = true;
     }

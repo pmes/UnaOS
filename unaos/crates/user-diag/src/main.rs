@@ -25,8 +25,8 @@ static HEAP: vein_ring3::heap::Heap = vein_ring3::heap::Heap::sbrk();
 //      namespace decides the provider) asking for ONE unified diff. Offline (no key) the Echo provider
 //      answers: `diag_core::fixture` holds the canned diff for the canned FAIL line.
 //   5. The diff is applied with diag_core's applier: EVERY hunk of EVERY file is resolved first (old side
-//      exact, ±3 lines of drift); one mismatch refuses the whole answer. Then each file streams to
-//      `<file>~dgn`, is copied back and the temp is unlinked.
+//      exact, ±3 lines of drift); one mismatch refuses the whole answer. Then each file is
+//      saved by vein_ring3::save.
 //   6. `<home>/.local/state/diag/diag.<n>.md` (PATHAUTH2: its own home; no session -> skipped) records the prompt, the answer and the outcome; the NEXT boot's kernel no longer appends (it never writes a program's file)
 //      (it appended that boot's verdict, `## next boot <m>`, at kernel authority until PATHAUTH2).
 // The rebuild and reboot are SH-5 (no native toolchain): the program prints the bench command. `diag --loop`
@@ -43,7 +43,7 @@ static HEAP: vein_ring3::heap::Heap = vein_ring3::heap::Heap::sbrk();
 
 use diag_core::apply::{self, ReadAt, Span};
 use diag_core::{diff, fixture, owners, prompt, record, witness, Out};
-use una_abi::{PATH_IO_HDR_LEN, PATH_IO_MAX, PATH_IO_PATH_MAX, PATH_W_MKDIRS, PATH_W_TRUNC, PATH_W_UNLINK, SYS_EXIT};
+use una_abi::{PATH_IO_MAX, PATH_IO_PATH_MAX, SYS_EXIT};
 use vein_core::claude::{Event, Msg, Params};
 use vein_core::prefs::{KeyState, Plan};
 use vein_ring3::sys::{sys, write};
@@ -69,7 +69,6 @@ struct Mem {
     prompt: [u8; 36 * 1024],
     answer: [u8; 32 * 1024],
     rec: [u8; 96 * 1024],
-    req: [u8; PATH_IO_HDR_LEN + PATH_IO_PATH_MAX + PATH_IO_MAX],
     outb: [u8; PATH_IO_MAX],
     scratch: [u8; 8 * 1024],
     opath: [[u8; diff::PATH_MAX]; MAX_FAILS],
@@ -85,7 +84,6 @@ static mut MEM: Mem = Mem {
     prompt: [0; 36 * 1024],
     answer: [0; 32 * 1024],
     rec: [0; 96 * 1024],
-    req: [0; PATH_IO_HDR_LEN + PATH_IO_PATH_MAX + PATH_IO_MAX],
     outb: [0; PATH_IO_MAX],
     scratch: [0; 8 * 1024],
     opath: [[0; diff::PATH_MAX]; MAX_FAILS],
@@ -95,17 +93,7 @@ static mut MEM: Mem = Mem {
 };
 static mut BUFS: vein_ring3::Buffers = vein_ring3::Buffers::new();
 
-// ---- path I/O (SYS_PATH_READ / SYS_PATH_WRITE) ---------------------------------------------------------
-
-fn hdr(b: &mut [u8], path: &str, flags: u16, off: u64) -> usize {
-    let p = path.as_bytes();
-    b[0..2].copy_from_slice(&(p.len() as u16).to_le_bytes());
-    b[2..4].copy_from_slice(&flags.to_le_bytes());
-    b[4..8].copy_from_slice(&[0; 4]);
-    b[8..16].copy_from_slice(&off.to_le_bytes());
-    b[PATH_IO_HDR_LEN..PATH_IO_HDR_LEN + p.len()].copy_from_slice(p);
-    PATH_IO_HDR_LEN + p.len()
-}
+// ---- path I/O (SYS_PATH_READ; the writes are vein_ring3::save) ---------------------------------------------------------
 
 /// Read up to `buf.len()` (≤ PATH_IO_MAX per call) bytes of `path` from `off`: one SYS_PATH_READ through the ONE ring-3
 /// reader (`vein_ring3::files::read_at`: busy asked again within its budget — BUSYAPPS LEDGER SR10236).
@@ -120,35 +108,6 @@ fn pread(path: &str, off: u64, buf: &mut [u8]) -> i64 {
 /// a witness longer than the buffer was cut at its end with no word).
 fn pread_all(path: &str, buf: &mut [u8]) -> Result<usize, i64> {
     vein_ring3::files::read_whole_into(path.as_bytes(), buf)
-}
-
-/// One SYS_PATH_WRITE (data ≤ PATH_IO_MAX) through `req`.
-fn pwrite1(req: &mut [u8], path: &str, flags: u16, off: u64, data: &[u8]) -> i64 {
-    if path.len() > PATH_IO_PATH_MAX || data.len() > PATH_IO_MAX {
-        return una_abi::EINVAL;
-    }
-    let n = hdr(req, path, flags, off);
-    req[n..n + data.len()].copy_from_slice(data);
-    vein_ring3::files::path_write1(req, n + data.len())
-}
-
-/// Create-or-truncate `path` (parents made) and write `data`, chunked.
-fn pwrite_file(req: &mut [u8], path: &str, data: &[u8]) -> Result<(), i64> {
-    let first = data.len().min(PATH_IO_MAX);
-    let r = pwrite1(req, path, PATH_W_TRUNC | PATH_W_MKDIRS, 0, &data[..first]);
-    if r < 0 {
-        return Err(r);
-    }
-    let mut off = first;
-    while off < data.len() {
-        let k = (data.len() - off).min(PATH_IO_MAX);
-        let r = pwrite1(req, path, 0, off as u64, &data[off..off + k]);
-        if r <= 0 {
-            return Err(if r < 0 { r } else { una_abi::EIO });
-        }
-        off += r as usize;
-    }
-    Ok(())
 }
 
 /// A file read through SYS_PATH_READ as diag_core's `ReadAt`.
@@ -475,7 +434,7 @@ pub extern "C" fn _start() -> ! {
                 why_n = Out::new(&mut why).s(r.as_str()).len();
             }
             Ok(_) if tree.is_none() => outcome = "no-tree",
-            Ok(patch) => match apply_patch(&mut m.req, &mut m.outb, &mut m.scratch, tree.unwrap_or(""), &patch) {
+            Ok(patch) => match apply_patch(&mut m.outb, &mut m.scratch, tree.unwrap_or(""), &patch) {
                 Ok(n) => {
                     patched = n;
                     outcome = "patched";
@@ -537,10 +496,11 @@ pub extern "C" fn _start() -> ! {
         let n = o.len();
         core::str::from_utf8(&rp[..n]).unwrap_or("")
     };
-    if let Err(e) = pwrite_file(&mut m.req, rpath, &m.rec[..rn]) {
+    let saved = vein_ring3::save::save(rpath, &m.rec[..rn]);
+    if !saved.is_saved() {
         let mut b = [0u8; 48];
         let mut o = Out::new(&mut b);
-        o.s("stage=record err=-").dec(e.unsigned_abs());
+        o.s("stage=record err=-").dec(saved.code().unsigned_abs());
         let n = o.len();
         verdict(total, asked, patched, refused, "FAIL", core::str::from_utf8(&b[..n]).unwrap_or(""));
     }
@@ -555,11 +515,10 @@ pub extern "C" fn _start() -> ! {
     verdict(total, asked, patched, refused, "PASS", "")
 }
 
-/// Resolve every hunk of every file, then stream each to `<file>~dgn`, copy it back, unlink the temp.
-/// Returns the files patched, or the refusal and the file's index. A refusal before the copy-back writes nothing to the
-/// original; a refusal DURING the copy-back (create-or-truncate plus appends: the safe replace is a later step) may leave
-/// the original cut, and is said with where the whole patched copy is (`<file>~dgn`, kept) — READSIDE SR10244.
-fn apply_patch(req: &mut [u8], outb: &mut [u8; PATH_IO_MAX], scratch: &mut [u8], root: &str, patch: &diff::Patch<'_>) -> Result<usize, (diff::Refuse, usize)> {
+/// Resolve every hunk of every file, then stream each patched file into a [`Saving`](vein_ring3::save::Saving), which takes the
+/// file's name when it is whole (SAFESAVE). Returns the files patched, or the refusal and the file's index; the refused file
+/// and those after it are what they were.
+fn apply_patch(outb: &mut [u8; PATH_IO_MAX], scratch: &mut [u8], root: &str, patch: &diff::Patch<'_>) -> Result<usize, (diff::Refuse, usize)> {
     let mut spans = [Span::default(); diff::MAX_HUNKS];
     let mut base = 0usize;
     for (fi, f) in patch.files().iter().enumerate() {
@@ -574,13 +533,12 @@ fn apply_patch(req: &mut [u8], outb: &mut [u8; PATH_IO_MAX], scratch: &mut [u8],
     for (fi, f) in patch.files().iter().enumerate() {
         let hs = patch.hunks_of(f);
         let mut jb = [0u8; 256];
-        let mut tb = [0u8; 256];
         let fp = join(&mut jb, root, f.path, "").ok_or((diff::Refuse::BadPath, fi))?;
-        let tp = join(&mut tb, root, f.path, "~dgn").ok_or((diff::Refuse::BadPath, fi))?;
-        // Stream the patched file to the temp, buffered in `outb`.
+        // Stream the patched file beside the old one, buffered in `outb`.
+        let io = |e: i64| (diff::Refuse::Io(e), fi);
+        let mut to = vein_ring3::save::Saving::begin(fp).map_err(io)?;
         let mut filled = 0usize;
         let mut off = 0u64;
-        let mut flags = PATH_W_TRUNC;
         {
             let mut sink = |b: &[u8]| -> Result<(), i64> {
                 let mut b = b;
@@ -590,68 +548,24 @@ fn apply_patch(req: &mut [u8], outb: &mut [u8; PATH_IO_MAX], scratch: &mut [u8],
                     filled += k;
                     b = &b[k..];
                     if filled == outb.len() {
-                        let r = pwrite1(req, tp, flags, off, &outb[..filled]);
-                        if r < 0 {
-                            return Err(r);
-                        }
+                        to.write_at(off, &outb[..filled])?;
                         off += filled as u64;
                         filled = 0;
-                        flags = 0;
                     }
                 }
                 Ok(())
             };
             apply::emit(&mut PathSrc { path: fp }, hs, &spans[base..base + hs.len()], scratch, &mut sink).map_err(|r| (r, fi))?;
         }
-        let r = pwrite1(req, tp, flags, off, &outb[..filled]);
-        if r < 0 {
-            return Err((diff::Refuse::Io(r), fi));
+        to.write_at(off, &outb[..filled]).map_err(io)?;
+        let saved = to.commit();
+        if !saved.is_saved() {
+            return Err(io(saved.code()));
         }
-        let total = off + filled as u64;
-        // Copy back over the original, then drop the temp.
-        let mut pos = 0u64;
-        let mut first = true;
-        while pos < total || first {
-            let k = pread(tp, pos, &mut outb[..]);
-            if k < 0 {
-                copyback_cut(fp, tp, k, first);
-                return Err((diff::Refuse::Io(k), fi));
-            }
-            // BUSYAPPS (SR10236): the temp ending before `total` is a cut read, refused — the original is not left
-            // truncated at `pos` as if the copy were done (the temp `~dgn` stays: it is unlinked only on success).
-            if k == 0 && pos < total {
-                copyback_cut(fp, tp, una_abi::EIO, first);
-                return Err((diff::Refuse::Io(una_abi::EIO), fi));
-            }
-            let r = pwrite1(req, fp, if first { PATH_W_TRUNC } else { 0 }, pos, &outb[..k as usize]);
-            if r < 0 {
-                copyback_cut(fp, tp, r, false);
-                return Err((diff::Refuse::Io(r), fi));
-            }
-            first = false;
-            if k == 0 {
-                break;
-            }
-            pos += k as u64;
-        }
-        let _ = pwrite1(req, tp, PATH_W_UNLINK, 0, &[]);
         base += hs.len();
         done += 1;
     }
     Ok(done)
-}
-
-/// READSIDE (SR10244): a copy-back refused after the original's first write (`untouched` false) may have left the original
-/// cut: said on the wire with where the whole patched copy is, never "nothing written".
-fn copyback_cut(orig: &str, temp: &str, code: i64, untouched: bool) {
-    if untouched {
-        return;
-    }
-    let mut b = [0u8; 600];
-    let mut o = Out::new(&mut b);
-    o.s(":: SELFDIAG: copy-back refused err=-").dec(code.unsigned_abs()).s(" path=").s(orig).s(" (the original may be cut; the whole patched copy is ").s(temp).s(") ::\n");
-    let n = o.len();
-    write(&b[..n]);
 }
 
 #[panic_handler]

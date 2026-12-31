@@ -14,15 +14,14 @@
 //   the visit history beside it is `history.tsv` in the same format (oldest first). Downloads land in
 //   `<home>/Desktop` (the brief's folder on the image: the desktop shows it). The home is HOMEPRIV-owned (B528), so
 //   the kernel creates every file and directory below it as the caller — no grant is asked for.
-// * HOW. `SYS_PATH_WRITE` (60, una-abi's SELFDIAG request layout, dispatched AS THE CALLER under the volume's write
-//   ACL): the first chunk with `PATH_W_TRUNC | PATH_W_MKDIRS` (create-or-truncate, missing parents made), every next
-//   chunk at its offset (`offset <= size`), at most `PATH_IO_MAX` bytes per call. Reads are
+// * HOW. `vein_ring3::save`: the file is the old one or the new one whenever the power goes. Reads are
 //   `vein_ring3::files::read_whole` (whole or an error, never the first FILE_MAX bytes of a bigger file — BUSYAPPS
 //   LEDGER SR10236), the same reader the page and the faces come through.
 
 use alloc::string::String;
 use alloc::vec::Vec;
-use una_abi::{PATH_IO_HDR_LEN, PATH_IO_MAX, PATH_IO_PATH_MAX, PATH_W_MKDIRS, PATH_W_TRUNC, SYS_WHOAMI};
+use una_abi::SYS_WHOAMI;
+use vein_ring3::save::{save, Save};
 
 use crate::sys::sys;
 
@@ -62,40 +61,9 @@ pub fn exists(path: &str) -> Result<bool, i64> {
     vein_ring3::files::exists(vein_ring3::files::Files::Path, path.as_bytes())
 }
 
-/// Write `data` as the whole of `path` (created with its parents, or truncated): bytes written, or the first
-/// refusal. READSIDE (SR10244): the first call truncates, so after ANY refusal the file may be cut (or absent); every
-/// caller says so. The safe replace is a later step.
-pub fn write(path: &str, data: &[u8]) -> i64 {
-    if path.is_empty() || path.len() > PATH_IO_PATH_MAX {
-        return una_abi::EINVAL;
-    }
-    let mut req: Vec<u8> = Vec::new();
-    if req.try_reserve(PATH_IO_HDR_LEN + path.len() + PATH_IO_MAX.min(data.len())).is_err() {
-        return una_abi::ENOMEM;
-    }
-    let mut off = 0usize;
-    loop {
-        let chunk = &data[off..data.len().min(off + PATH_IO_MAX)];
-        let flags: u16 = if off == 0 { PATH_W_TRUNC | PATH_W_MKDIRS } else { 0 };
-        req.clear();
-        req.extend_from_slice(&(path.len() as u16).to_le_bytes());
-        req.extend_from_slice(&flags.to_le_bytes());
-        req.extend_from_slice(&[0u8; 4]);
-        req.extend_from_slice(&(off as u64).to_le_bytes());
-        req.extend_from_slice(path.as_bytes());
-        req.extend_from_slice(chunk);
-        let r = vein_ring3::files::path_write1(&req, req.len());
-        if r < 0 {
-            return r;
-        }
-        if r as usize != chunk.len() {
-            return una_abi::EIO;
-        }
-        off += chunk.len();
-        if off >= data.len() {
-            return off as i64;
-        }
-    }
+/// `path` gets `data`, or keeps what it had (SAFESAVE: the library's save; missing folders are made).
+pub fn write(path: &str, data: &[u8]) -> Save {
+    save(path, data)
 }
 
 /// The visit history file's format — the bookmarks file's (`URL<TAB>title`, `#` comments), oldest first, one line

@@ -82,8 +82,8 @@ pub mod disk {
     pub use crate::store::home;
     pub use files::{stat, unlink_waiting};
     pub use vein_ring3::sys::getrandom;
-    pub fn append(path: &str, at: u64, part: &[u8], req: &mut [u8]) -> i64 {
-        files::append(Files::Path, path.as_bytes(), at, at == 0, part, req)
+    pub fn append(path: &str, at: u64, part: &[u8]) -> i64 {
+        vein_ring3::save::scratch_write(path, at, part).map_or_else(|e| e, |()| part.len() as i64)
     }
     pub fn read(path: &str, at: u64, out: &mut [u8]) -> i64 {
         files::read(Files::Path, path.as_bytes(), at, out)
@@ -435,7 +435,7 @@ fn without_a_key_nothing_is_sealed_or_written() {
     assert!(!own().seal(0, &mut b) && own().write(0, &mut b).is_none());
     assert_eq!(&b, b"%PDF-1.7");
     let mut v = crate::pdf::Volume::of(own());
-    assert_eq!(v.append(&mut b, &mut Vec::new()), Err(una_abi::EIO));
+    assert_eq!(v.append(&mut b), Err(una_abi::EIO));
     assert_eq!(v.len, 0);
     core::mem::forget(v); // its end would ask the kernel
 }

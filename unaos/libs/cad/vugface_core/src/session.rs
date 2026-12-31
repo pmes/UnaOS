@@ -6,7 +6,7 @@
 //! title and its dirty mark, the save key, and the dirty-close sheet with its three answers. MOVED from
 //! vessels/vug-view lib.rs (VUGFACESAVE SR534); the host face and the UnaOS face (user-vug's `vugcad`) call these,
 //! so the two read one definition. The platform write is the face's [`DiskIo`]: the host's `.tmp` + rename, the
-//! UnaOS face's ONE `PATH_W_REPLACE` call (`vein_ring3::files::replace`).
+//! UnaOS face's `vein_ring3::save`.
 //!
 //! Not moved in C1 (host only today): Save As's field and its typed-path rule, the key order around the host's `:`
 //! line, and the photo statement's removal on open (`take_photo`; the host's photo line rides [`DiskIo::file_text`]).

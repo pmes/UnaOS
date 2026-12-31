@@ -7,8 +7,8 @@
 //! program holds NO behaviour of Vug: the order an input reaches the face, the raster, the font, the journal, the
 //! save sequence, the title and the close sheet's answers are the core's (`vugface_core::{view, raster, session}`).
 //! What lives here is the platform: the window and its blit (`vein_ring3::win`), the input ring mapped onto the core's
-//! `Input`, the app menu and the DIALOG2 sheet over the bus, open and save over `vein_ring3::files` (the save is ONE
-//! `PATH_W_REPLACE` call), the room arithmetic, and the selftest.
+//! `Input`, the app menu and the DIALOG2 sheet over the bus, open and save over `vein_ring3::files` (the save is
+//! `vein_ring3::save`), the room arithmetic, and the selftest.
 //!
 //! Keys: a key press's ring byte is named by keyname_core (KEYNAMECORE, SR1399; no local decode table, R108) through
 //! [`key_name`]: a character with no modifier is that one character, a named key is its GTK name (`NAMED[n].1`: 0x7F is
@@ -28,6 +28,7 @@ use una_abi::{
     MRECV_NOWAIT,
 };
 use vein_ring3::files::{self, Files, Home};
+use vein_ring3::save;
 use vein_ring3::sys::{now_ms, sleep_ms, sys, write};
 use vein_ring3::win::{argb, Win};
 use vugface_core::model::Model;
@@ -128,13 +129,9 @@ fn preflight_frame(w: u32, h: u32, verts: usize) -> Result<(), String> {
     if want > r { Err(format!("NO ROOM: {want} B NEEDED, {r} B FREE")) } else { Ok(()) }
 }
 
-// ---- the disk: ONE replace call, its sentence ----
+// ---- the disk: the library's save, its sentence ----
 
-struct UnaDisk {
-    f: Files,
-    /// The kernel's answer to the last replace (the selftest reads it; nothing else is asked of the kernel).
-    last: i64,
-}
+struct UnaDisk;
 
 fn leaf(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
@@ -145,16 +142,9 @@ impl DiskIo for UnaDisk {
         files::stat(path.as_bytes()).is_ok()
     }
     fn replace(&mut self, path: &str, bytes: &[u8]) -> Result<String, String> {
-        let s = files::replace(self.f, path.as_bytes(), bytes);
-        let said = files::save_sentence(s, leaf(path));
-        let code = match s {
-            files::Save::Saved { plain, dropped } => (dropped as i64) << 1 | plain as i64,
-            files::Save::InDoubt => una_abi::PATH_REPLACE_IN_DOUBT,
-            files::Save::BadName => una_abi::EINVAL,
-            files::Save::Errno(e) => e,
-        };
-        self.last = code;
-        line(&format!("[vugcad] save path={path} bytes={} -> {code} said=\"{}\"", bytes.len(), match &said { Ok(t) | Err(t) => t }));
+        let s = save::save(path, bytes);
+        let said = save::save_sentence(s, leaf(path));
+        line(&format!("[vugcad] save path={path} bytes={} -> {} said=\"{}\"", bytes.len(), s.code(), match &said { Ok(t) | Err(t) => t }));
         said
     }
 }
@@ -548,11 +538,9 @@ fn selftest(app: &mut App, t0: u64, base_brk: u64) -> u64 {
     let keys_ok = p1 != p0 && p2 == p1 && p3 == p0;
     fails += !keys_ok as u32;
     out += &format!(" keys={}(t={}{}{}{})", if keys_ok { "ok" } else { "wrong" }, p0 as u8, p1 as u8, p2 as u8, p3 as u8);
-    // 6. save: ONE replace through the core's save. Without K1 the kernel answers -EINVAL: a named SKIP that must
-    //    have seen -EINVAL and the "cannot save yet" sentence; any other answer without a landed save is FAIL.
+    // 6. save: the library's, through the core's save.
     let mut home = Home { b: [0; 256], n: 0 };
     let surf = files::probe(&mut home);
-    app.disk.f = surf;
     match surf {
         Files::Path => {
             let target = format!("{}/vugcad-selftest.vug", core::str::from_utf8(&home.b[..home.n]).unwrap_or(""));
@@ -564,12 +552,8 @@ fn selftest(app: &mut App, t0: u64, base_brk: u64) -> u64 {
                 Some(Ok(t)) | Some(Err(t)) => t.clone(),
                 None => String::new(),
             };
-            let no_k1 = app.disk.last == una_abi::EINVAL && said.starts_with("This system cannot save yet.");
-            if r.is_err() && no_k1 {
-                skips += 1;
-                out += &format!(" save=skip(no-K1 einval={} said=\"{said}\")", una_abi::EINVAL);
-            } else if r.is_ok() {
-                // K1 is in: read back, compare, unlink, absent.
+            if r.is_ok() {
+                // read back, compare, unlink, absent
                 let back = files::read_whole(target.as_bytes(), usize::MAX);
                 let text = app.view.design.journal.save_text();
                 let same = back.as_deref() == Ok(text.as_bytes());
@@ -638,7 +622,7 @@ pub extern "C" fn _start() -> ! {
         model: ground,
         s: Session { target: None, claimed: false, name: String::from("Untitled") },
         win,
-        disk: UnaDisk { f: surf, last: 0 },
+        disk: UnaDisk,
         ptr: (0.0, 0.0),
         buttons: 0,
         asking: None,

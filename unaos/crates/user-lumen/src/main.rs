@@ -83,6 +83,7 @@ use vein_core::prefs::{KeyState, Plan};
 use vein_core::scroll::{Rec, Ring, F_FENCE, F_LEAD, F_TURN};
 use vein_core::{Out, Role};
 use vein_ring3::files::{self, Files, Home};
+use vein_ring3::save;
 use vein_ring3::sys::{now_ms, sleep_ms, sys, write};
 
 extern crate alloc;
@@ -407,7 +408,7 @@ static mut RT: [u8; RT_CAP] = [0; RT_CAP];
 static mut RS: [Span; RS_CAP] = [Span::EMPTY; RS_CAP];
 static mut FILEBUF: [u8; FILE_CAP] = [0; FILE_CAP];
 static mut OUTBUF: [u8; OUT_CAP] = [0; OUT_CAP];
-const REQ_CAP: usize = files::next::PATH_IO_HDR_LEN + files::next::PATH_IO_PATH_MAX + files::next::PATH_IO_MAX;
+const REQ_CAP: usize = files::next::PATH_IO_HDR_LEN + 2 * files::next::PATH_IO_PATH_MAX;
 static mut REQ: [u8; REQ_CAP] = [0; REQ_CAP];
 static mut HOME: Home = Home { b: [0; 256], n: 0 };
 static mut BUFS: vein_ring3::Buffers = vein_ring3::Buffers::new();
@@ -1233,11 +1234,9 @@ fn hist_fail(op: &[u8], code: i64) {
     }
 }
 
-/// READSIDE (SR10244): the saved file may be cut: history is OFF for the rest of the run (`hist.f = Files::None`, which every
-/// writer and reader checks; `hist.failed` alone is cleared by a new conversation).
-fn hist_off(op: &[u8], code: i64) {
-    hist_fail(op, code);
-    app().hist.f = Files::None(code);
+/// A path this program put together.
+fn utf8(b: &[u8]) -> &str {
+    core::str::from_utf8(b).unwrap_or("")
 }
 
 /// Printable ASCII of `v` into `dst` (a newline becomes a space); the length.
@@ -1406,14 +1405,14 @@ fn hist_append(who: Who, text_at: (usize, usize)) {
     };
     let mut pb = [0u8; 300];
     let pn = hist_path(a.hist.seq, &mut pb);
-    let req = unsafe { &mut *core::ptr::addr_of_mut!(REQ) };
-    let r = files::append(a.hist.f, &pb[..pn], a.hist.size, !a.hist.created, &ob[..n], req);
-    if r != n as i64 {
-        hist_fail(b"append", if r < 0 { r } else { una_abi::EIO });
-        return;
+    match save::append(utf8(&pb[..pn]), &ob[..n]) {
+        Ok(size) => a.hist.size = size,
+        Err(e) => {
+            hist_fail(b"append", e);
+            return;
+        }
     }
     let newly = !a.hist.created;
-    a.hist.size += n as u64;
     a.hist.created = true;
     a.hist.max = a.hist.max.max(a.hist.seq);
     // LUMEN2: the sidebar learns the conversation at its first saved turn, titled by its rename or first question
@@ -1444,11 +1443,10 @@ fn hist_put_setting(s: Setting, v: &[u8]) {
     let mut pb = [0u8; 300];
     let pn = hist_path(a.hist.seq, &mut pb);
     let path = &pb[..pn];
-    let req = unsafe { &mut *core::ptr::addr_of_mut!(REQ) };
     if a.hist.f == Files::Path && a.hist.size as usize <= FILE_CAP {
         let fb = filebuf();
         let r = files::read(a.hist.f, path, 0, fb);
-        // BUSYAPPS (SR10236): the file is rewritten WHOLE (create-or-truncate) from this read, so only a read of exactly
+        // BUSYAPPS (SR10236): the file is rewritten WHOLE from this read, so only a read of exactly
         // the size this window knows may feed it; anything else writes nothing.
         if r != a.hist.size as i64 {
             hist_fail(b"rewrite-read", if r < 0 { r } else { una_abi::EIO });
@@ -1464,16 +1462,9 @@ fn hist_put_setting(s: Setting, v: &[u8]) {
             hist_fail(b"rewrite-size", una_abi::ERANGE);
             return;
         };
-        let w = files::append(a.hist.f, path, 0, true, &out[..n], req);
-        if w != n as i64 {
-            // READSIDE (SR10244): the rewrite is create-or-truncate plus appends (the safe replace is a later step), so a
-            // refusal here can leave the saved conversation CUT: said so, never "kept"; history writing is off for the run
-            // (this window's size no longer names the file's end).
-            let code = if w < 0 { w } else { una_abi::EIO };
-            hist_off(b"rewrite-cut", code);
-            let mut l = Line::new(b"history: the saved conversation file may be cut (");
-            l.dec(code).put(b")");
-            app().note(l.s());
+        let r = save::save(utf8(path), &out[..n]);
+        if !r.is_saved() {
+            hist_fail(b"rewrite", r.code()); // the saved conversation is what it was
             return;
         }
         a.hist.size = n as u64;
@@ -1486,12 +1477,10 @@ fn hist_put_setting(s: Setting, v: &[u8]) {
         }) else {
             return;
         };
-        let w = files::append(a.hist.f, path, a.hist.size, false, &ob[..n], req);
-        if w != n as i64 {
-            hist_fail(b"append-setting", if w < 0 { w } else { una_abi::EIO });
-            return;
+        match save::append(utf8(path), &ob[..n]) {
+            Ok(size) => a.hist.size = size,
+            Err(e) => hist_fail(b"append-setting", e),
         }
-        a.hist.size += n as u64;
     }
 }
 
@@ -1510,32 +1499,9 @@ fn path_rename(from: &[u8], to: &[u8]) -> i64 {
     files::path_write1(req, n)
 }
 
-/// Create `<home>/.Trash` when it is missing: write a placeholder with `PATH_W_MKDIRS`, then unlink it.
+/// Create `<home>/.Trash` when it is missing.
 fn make_trash_dir(home: &[u8]) -> i64 {
-    let mut p = [0u8; 300];
-    let n = {
-        let mut o = Out::new(&mut p);
-        o.put(home);
-        if !home.ends_with(b"/") {
-            o.put(b"/");
-        }
-        o.put(convo::TRASH_DIR.as_bytes());
-        o.put(b"/.lumen-mkdir");
-        match o.done() {
-            Some(n) => n,
-            None => return una_abi::EINVAL,
-        }
-    };
-    let req = unsafe { &mut *core::ptr::addr_of_mut!(REQ) };
-    let mk = files::append(Files::Path, &p[..n], 0, true, b"", req);
-    if mk < 0 {
-        return mk;
-    }
-    req[..16].fill(0);
-    req[0..2].copy_from_slice(&(n as u16).to_le_bytes());
-    req[2..4].copy_from_slice(&una_abi::PATH_W_UNLINK.to_le_bytes());
-    req[16..16 + n].copy_from_slice(&p[..n]);
-    files::path_write1(req, 16 + n)
+    save::folder(&alloc::format!("{}/{}", utf8(home).trim_end_matches('/'), convo::TRASH_DIR)).map_or_else(|e| e, |()| 0)
 }
 
 fn hist_init() {

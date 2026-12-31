@@ -22,8 +22,9 @@ use thumb_core::{FirstPicture, Rgba};
 
 use crate::media::{self, Dst, Out, Sound, VDec};
 use crate::reader::{self, Found, Src};
-use crate::sys::{append, attr_int, attrs, now_ms, sleep_ms, stat};
+use crate::sys::{attr_int, attrs, now_ms, sleep_ms, stat};
 use crate::budget::words;
+use vein_ring3::files::door_write;
 use crate::{budget, Line};
 
 const PATH: &str = "/dev/quicklook/poster";
@@ -70,19 +71,19 @@ pub fn ran() -> bool {
     rec.extend_from_slice(&[0; 4]);
     rec.extend_from_slice(lines.as_bytes());
     rec.extend(px.iter().flat_map(|p| p.to_le_bytes()));
-    let mut r = append(PATH.as_bytes(), 0, &rec);
+    let mut r = door_write(PATH.as_bytes(), 0, &rec);
     // the kernel may still be writing down which program it started
     for _ in 0..50 {
-        if r != Err(una_abi::EAGAIN) {
+        if r != una_abi::EAGAIN {
             break;
         }
         sleep_ms(20);
-        r = append(PATH.as_bytes(), 0, &rec);
+        r = door_write(PATH.as_bytes(), 0, &rec);
     }
     let mut l = Line::new(if size.is_some() { b":: STRIA: poster path=" } else { b":: STRIA: facts path=" });
     l.put(path.as_bytes());
-    if let Err(e) = r {
-        l.put(b" refused code=").dec(e);
+    if r < 0 {
+        l.put(b" refused code=").dec(r);
     }
     match size {
         None => {}

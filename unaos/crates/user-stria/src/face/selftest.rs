@@ -18,7 +18,7 @@ use timeline_core::{Clip, EditError, GainEnv, Kind, Timeline};
 use una_abi::{KEY_ESC, KEY_LEFT};
 
 use super::{stem, Edit};
-use crate::sys::{read_file, stat_size, unlink, write_file};
+use crate::sys::{read_file, stat_size, unlink};
 use crate::{Line, Play, Win};
 
 /// Where the copy goes: this folder of the person's home (`SYS_WHOAMI`; a create is judged by its parent's owner, and a person
@@ -97,8 +97,8 @@ impl Leg<'_> {
     fn saved(&self) -> bool {
         let path = &self.e.p.path;
         let want = timeline_core::edl::write(self.tl(), stem(path)).unwrap_or_default();
-        let gone = |x: &str| stat_size(alloc::format!("{}{}", path, x).as_bytes()).is_err();
-        read_file(path.as_bytes(), crate::FILE_CAP).is_ok_and(|b| b == want.as_bytes()) && gone(super::save::NEW) && gone(super::save::OLD)
+        let (dir, leaf) = path.split_at(path.rfind('/').map_or(0, |i| i + 1));
+        read_file(path.as_bytes(), crate::FILE_CAP).is_ok_and(|b| b == want.as_bytes()) && stat_size(alloc::format!("{}.{}.saving", dir, leaf).as_bytes()).is_err()
     }
 
     /// `?` shows every row; a letter narrows them, BackSpace widens; a letter with a verb types; `?`, a release and Return
@@ -314,9 +314,9 @@ impl Leg<'_> {
 pub fn leg(win: &mut Win, from: &str) -> Result<Found, &'static str> {
     let read = |n: &str| read_file(alloc::format!("{}/{}", from, n).as_bytes(), crate::FILE_CAP).map_err(|_| "face-read");
     let (edl, reel) = (read(EDL)?, read(REEL)?);
-    let put = |d: &str, n: &str, data: &[u8]| match write_file(alloc::format!("{}/{}", d, n).as_bytes(), data) {
-        Ok(()) => true,
-        Err(e) => {
+    let put = |d: &str, n: &str, data: &[u8]| match vein_ring3::save::save(&alloc::format!("{}/{}", d, n), data).code() {
+        0 => true,
+        e => {
             Line::new(b":: STRIA: face copy dir=").put(d.as_bytes()).put(b" file=").put(n.as_bytes()).put(b" refused=").dec(e).put(b" ::").wire();
             false
         }

@@ -495,7 +495,7 @@ impl Chrome {
             return self.marks_unread; // never over a file that was not read
         }
         match self.file(store::BOOKMARKS) {
-            Some(p) => store::write(&p, self.bookmarks.serialize().as_bytes()),
+            Some(p) => store::write(&p, self.bookmarks.serialize().as_bytes()).code(),
             None => una_abi::ENOENT,
         }
     }
@@ -508,7 +508,7 @@ impl Chrome {
             return self.visits_unread;
         }
         match self.file(store::HISTORY) {
-            Some(p) => store::write(&p, store::visits_serialize(&self.visits).as_bytes()),
+            Some(p) => store::write(&p, store::visits_serialize(&self.visits).as_bytes()).code(),
             None => una_abi::ENOENT,
         }
     }
@@ -733,9 +733,8 @@ pub fn loaded(app: &mut App, page: &Page, read: bool) {
         store::visit(&mut app.ch.visits, &url, &title);
         let rc = app.ch.save_visits();
         if rc < 0 && app.ch.visits_unread == 0 {
-            // READSIDE (SR10244): a refused write is create-or-truncate plus appends: said, never "kept".
             let mut l = Line::new(b":: AETHER: history not saved code=");
-            l.dec(rc).put(b" (history.tsv may be cut until the next visit) ::");
+            l.dec(rc).put(b" (history.tsv is as it was) ::");
             l.wire();
         }
     }
@@ -1129,7 +1128,9 @@ fn save<'a>(app: &mut App, path: &str, how: &[u8], read: impl FnOnce() -> Result
         return;
     }
     let to = alloc::format!("{}/{}", dir, name);
-    let rc = store::write(&to, &bytes);
+    let saved = store::write(&to, &bytes);
+    let rc = saved.code();
+    let said = vein_ring3::save::save_sentence(saved, &name);
     let id = app.ch.next_dl;
     app.ch.next_dl += 1;
     let mut d = downloads::Download::new(id, &name, &url, Some(bytes.len() as u64));
@@ -1137,14 +1138,14 @@ fn save<'a>(app: &mut App, path: &str, how: &[u8], read: impl FnOnce() -> Result
     if rc >= 0 {
         d.received = bytes.len() as u64;
     } else {
-        d.error = Some(alloc::format!("write refused ({}); the file on the Desktop may be cut", rc)); // READSIDE (SR10244)
+        d.error = said.as_ref().err().cloned();
     }
     app.ch.downloads.upsert(d);
     l.put(if rc >= 0 { b"PASS" as &[u8] } else { b"FAIL reason=write-refused" }).put(b" how=").put(how);
     l.put(b" name=").put(cut(name.as_bytes(), 48)).put(b" bytes=").dec(bytes.len() as i64).put(b" to=").put(cut(to.as_bytes(), 72)).put(b" rc=").dec(rc);
     l.put(b" ::");
     l.wire();
-    app.flash(if rc >= 0 { alloc::format!("saved {} to Desktop", name) } else { alloc::format!("download refused ({}); {} may be cut", rc, name) });
+    app.flash(said.map_or_else(|e| e, |_| alloc::format!("saved {} to Desktop", name)));
 }
 
 // ---- the omnibox ----------------------------------------------------------------------------------------------

@@ -20,13 +20,12 @@
 //! BUSYJOIN (LEDGER SR10237), carried by READSIDE (LEDGER SR10244): the RULES those stand on — what ends a file, what is
 //! an error, oversize, the stat floor — live in ONE place, `wholefile_core`
 //! (unaos/libs/fs/wholefile_core), the crate the kernel's mount table links too; this module keeps only the syscalls,
-//! ring 3's errno numbers, its one -EAGAIN policy ([`BUSY_RETRY_MS`]), and the wipe. A whole-file SAVE is still each app's
-//! create-or-truncate call plus appends ([`append`] with `create`): a refusal after the first call leaves the file cut,
-//! and every caller says so; the safe replace is a later step (the SAFE-SAVE plan, S5/S7).
+//! ring 3's errno numbers, its one -EAGAIN policy ([`BUSY_RETRY_MS`]), and the wipe. How a program
+//! writes a file is [`crate::save`].
 
 use crate::sys::{now_ms, sleep_ms, sys};
 use alloc::vec::Vec;
-use una_abi::{EAGAIN, ENOENT, ENOSYS, O_CREAT, SYS_CLOSE, SYS_OPEN, SYS_READ, SYS_SEEK, SYS_WRITE};
+use una_abi::{EAGAIN, ENOENT, ENOSYS, SYS_CLOSE, SYS_OPEN, SYS_READ, SYS_SEEK};
 use wholefile_core as wf;
 
 /// BLKBUSY (SR10274), READSIDE9 (SR10256): THE ring-3 policy for -EAGAIN (the storage device stayed busy; nothing was written),
@@ -59,7 +58,7 @@ impl Pace for SysPace {
 
 /// `call` again while it answers -EAGAIN, within the bound above; the last answer. Only for a call that is safe to repeat
 /// identically (never a rename: one that landed and answered busy would be asked into `-ENOENT`).
-fn retry_busy(call: impl FnMut() -> i64) -> i64 {
+pub(crate) fn retry_busy(call: impl FnMut() -> i64) -> i64 {
     retry_busy_on(&SysPace, call)
 }
 
@@ -532,69 +531,31 @@ fn write1_on(req: &[u8], retry: impl FnOnce(&mut dyn FnMut() -> i64) -> i64, cal
     if r == ENOENT && asks > 1 && flags & una_abi::PATH_W_UNLINK != 0 { 0 } else { r }
 }
 
-/// The PATH arm of [`append`], its one write injected (`write1` = one SYS_PATH_WRITE of the request, -EAGAIN asked again
-/// by [`path_write1`]). READSIDEFIX (LEDGER SR10249, F5b): every request is OFFSET-ADDRESSED — the first of a create is
-/// TRUNC at 0, each later one is at `offset + done` — so a request replayed after a busy answer (even one whose write had
-/// landed) rewrites the same bytes at the same offset: replay never duplicates or shifts a byte. Callers read for this:
-/// Midden `write_at` (main.rs: history rewrite TRUNC 0, append at `hist_size`, `history -c` TRUNC empty) and Lumen's
-/// history (`append` at `a.hist.size`, the rewrite TRUNC 0, the trash folder's empty marker); none re-reads a size
-/// between a refused call and its retry.
-fn path_append(path: &[u8], offset: u64, create: bool, data: &[u8], req: &mut [u8], write1: &mut dyn FnMut(&[u8]) -> i64) -> i64 {
-    let mut done = 0usize;
-    while done < data.len() || (create && done == 0 && data.is_empty()) {
-        let step = (data.len() - done).min(next::PATH_IO_MAX).min(req.len().saturating_sub(next::PATH_IO_HDR_LEN + path.len()));
-        let first = done == 0 && create;
-        let flags = if first { next::PATH_W_TRUNC | next::PATH_W_MKDIRS } else { 0 };
-        let at = if first { 0 } else { offset + done as u64 };
-        let Some(n) = path_req(path, flags, at, &data[done..done + step], req) else { return una_abi::EINVAL };
-        let r = write1(&req[..n]);
-        if r < 0 {
-            return r;
-        }
-        if r == 0 && step > 0 {
-            return una_abi::EIO;
-        }
-        done += r as usize;
-        if data.is_empty() {
-            break;
-        }
+/// `data` at `offset` of what is at `path` already, never made and never emptied: for a door of the system that has a path
+/// (`/dev/quicklook/poster`). A person's file is written by [`crate::save`] alone. Bytes written, or -errno.
+pub fn door_write(path: &[u8], offset: u64, data: &[u8]) -> i64 {
+    let mut req = Vec::new();
+    let room = next::PATH_IO_HDR_LEN + path.len() + data.len().min(next::PATH_IO_MAX);
+    if req.try_reserve_exact(room).is_err() {
+        return una_abi::ENOMEM;
     }
-    done as i64
+    req.resize(room, 0u8);
+    path_append(path, offset, data, &mut req, &mut |q: &[u8]| path_write1(q, q.len()))
 }
 
-/// Write `data` at `offset` (= the current size: an append), creating the file (and, on PATH, its parent
-/// directories) when `create`. Bytes written or -errno. With `create` on PATH the first call is CREATE-OR-TRUNCATE: a
-/// refusal of any later call leaves the file cut (READSIDE SR10244: until the safe replace lands, a caller that rewrites
-/// a whole file this way reports a refusal as "the file may be cut", never as "kept").
-pub fn append(f: Files, path: &[u8], offset: u64, create: bool, data: &[u8], req: &mut [u8]) -> i64 {
-    match f {
-        Files::Path => path_append(path, offset, create, data, req, &mut |q: &[u8]| path_write1(q, q.len())),
-        Files::Open => {
-            let mode = 1 | if create { O_CREAT } else { 0 };
-            let h = sys(SYS_OPEN, path.as_ptr() as u64, path.len() as u64, mode, 0);
-            if h < 0 {
-                return h;
-            }
-            let s = sys(SYS_SEEK, h as u64, offset, 0, 0);
-            if s < 0 {
-                sys(SYS_CLOSE, h as u64, 0, 0, 0);
-                return s;
-            }
-            let mut done = 0usize;
-            while done < data.len() {
-                let step = (data.len() - done).min(4096);
-                let k = retry_busy(|| sys(SYS_WRITE, h as u64, data[done..].as_ptr() as u64, step as u64, 0)); // BLKBUSY (SR10274): an EAGAIN never advanced the file offset
-                if k <= 0 {
-                    sys(SYS_CLOSE, h as u64, 0, 0, 0);
-                    return if k < 0 { k } else { una_abi::EIO };
-                }
-                done += k as usize;
-            }
-            sys(SYS_CLOSE, h as u64, 0, 0, 0);
-            done as i64
+/// Every request is OFFSET-ADDRESSED (READSIDEFIX SR10249, F5b), so one asked again after a busy answer rewrites the same bytes.
+fn path_append(path: &[u8], offset: u64, data: &[u8], req: &mut [u8], write1: &mut dyn FnMut(&[u8]) -> i64) -> i64 {
+    let mut done = 0usize;
+    while done < data.len() {
+        let step = (data.len() - done).min(next::PATH_IO_MAX);
+        let Some(n) = path_req(path, 0, offset + done as u64, &data[done..done + step], req) else { return una_abi::EINVAL };
+        let r = write1(&req[..n]);
+        if r <= 0 {
+            return if r < 0 { r } else { una_abi::EIO };
         }
-        Files::None(e) => e,
+        done += r as usize;
     }
+    done as i64
 }
 
 /// Does the file exist? `Ok(false)` only for `-ENOENT`; any other refusal is `Err` — a read error is never "absent".
@@ -732,9 +693,7 @@ mod tests {
         o.copy_from_slice(&q[8..16]);
         let off = u64::from_le_bytes(o) as usize;
         let data = &q[next::PATH_IO_HDR_LEN + plen..];
-        if flags & next::PATH_W_TRUNC != 0 {
-            file.clear();
-        }
+        assert_eq!(flags, 0);
         if file.len() < off + data.len() {
             file.resize(off + data.len(), 0);
         }
@@ -746,46 +705,19 @@ mod tests {
     fn a_replayed_path_write_is_the_same_request_and_never_duplicates() {
         let data: alloc::vec::Vec<u8> = (0..(next::PATH_IO_MAX * 2 + 100)).map(|i| i as u8).collect();
         let mut req = alloc::vec![0u8; next::PATH_IO_HDR_LEN + 64 + next::PATH_IO_MAX];
-        // the reference: every request lands once
-        let mut once = alloc::vec::Vec::new();
-        assert_eq!(path_append(b"/h/x", 0, true, &data, &mut req, &mut |q| apply(&mut once, q)), data.len() as i64);
-        assert_eq!(once, data); // the model, independent of the loop: the file is exactly the data
         // the worst case: every request LANDS and then answers -EAGAIN once; the retry layer replays it
-        let mut file = alloc::vec::Vec::new();
-        let mut seen: alloc::vec::Vec<alloc::vec::Vec<u8>> = alloc::vec::Vec::new();
+        let mut file = alloc::vec![9u8; 5];
         let t = Cell::new(0);
         let c = Clock { t: &t, pauses: Cell::new(0) };
         let mut write1 = |q: &[u8]| {
             let mut first = true;
             retry_busy_on(&c, || {
                 let r = apply(&mut file, q);
-                seen.push(q.to_vec());
                 if core::mem::take(&mut first) { EAGAIN } else { r }
             })
         };
-        assert_eq!(path_append(b"/h/x", 0, true, &data, &mut req, &mut write1), data.len() as i64);
-        assert_eq!(file, once); // no byte duplicated or shifted
-        for pair in seen.chunks(2) {
-            assert_eq!(pair[0], pair[1]); // the replay is the identical request (same flags, same offset, same bytes)
-        }
-        // an append at a remembered offset, replayed, ends identical too
-        let mut a = once.clone();
-        let mut b = once.clone();
-        let tail = b"tail bytes";
-        let n = once.len() as u64;
-        let _ = path_append(b"/h/x", n, false, tail, &mut req, &mut |q| apply(&mut a, q));
-        let mut again = true;
-        let _ = path_append(b"/h/x", n, false, tail, &mut req, &mut |q| {
-            let r = apply(&mut b, q);
-            if core::mem::take(&mut again) {
-                let _ = apply(&mut b, q); // landed twice (the replay)
-            }
-            r
-        });
-        assert_eq!(a, b);
-        let mut want = once.clone();
-        want.extend_from_slice(tail);
-        assert_eq!(a, want);
+        assert_eq!(path_append(b"/h/x", 5, &data, &mut req, &mut write1), data.len() as i64);
+        assert_eq!((&file[..5], &file[5..]), (&[9u8; 5][..], &data[..]));
     }
 
     #[test]
@@ -806,87 +738,6 @@ mod tests {
 
 }
 
-// ---- VUGF2 S1: the whole-file save as ONE kernel call (PATH_W_REPLACE), its answer, and the whole-file read ----
-// The save is one `SYS_PATH_WRITE` with `una_abi::PATH_W_REPLACE`: the request carries the path only, the body is the
-// call's 3rd and 4th arguments. No `.new`, no read-back, no adopt, no probing in ring 3 (VUGF2 DESIGN §R3.1, §C-ABI).
-// The answer is decoded against the final encoding in una-abi; until the kernel serves the flag (K1) every save
-// answers -EINVAL, which [`save_sentence`] names as "cannot save yet".
-
-/// The kernel's path rule (`selfdiag::path_ok`, kernel selfdiag.rs:55): absolute, at most `PATH_IO_PATH_MAX` bytes,
-/// not `/` alone, no empty, `.` or `..` component. A path that fails it is never sent, so an `-EINVAL` that comes back
-/// from [`replace`] means the kernel has no `PATH_W_REPLACE`.
-pub fn path_ok(p: &[u8]) -> bool {
-    if p.first() != Some(&b'/') || p.len() > una_abi::PATH_IO_PATH_MAX || p.len() < 2 {
-        return false;
-    }
-    core::str::from_utf8(p).is_ok() && p[1..].split(|&b| b == b'/').all(|c| !c.is_empty() && c != b"." && c != b"..")
-}
-
-/// What one [`replace`] answered, decoded against una-abi's PATHREPLACE encoding.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Save {
-    /// Saved. `plain`: bit 0, the volume keeps no versions (FAT); `dropped`: bits 1.., the oldest kept versions
-    /// removed to make room.
-    Saved { plain: bool, dropped: u64 },
-    /// `PATH_REPLACE_IN_DOUBT`: the file may hold the old contents or the new.
-    InDoubt,
-    /// The path fails [`path_ok`]: nothing was sent.
-    BadName,
-    /// Any other negative answer: not saved, the file unchanged.
-    Errno(i64),
-}
-
-impl Save {
-    /// The kernel's answer `r` read by the una-abi encoding.
-    pub fn decode(r: i64) -> Save {
-        if r >= 0 {
-            Save::Saved { plain: r & una_abi::PATH_REPLACE_PLAIN != 0, dropped: (r >> 1) as u64 }
-        } else if r == una_abi::PATH_REPLACE_IN_DOUBT {
-            Save::InDoubt
-        } else {
-            Save::Errno(r)
-        }
-    }
-}
-
-/// Replace the whole contents of the absolute `path` with `body` in ONE `SYS_PATH_WRITE` + `PATH_W_REPLACE`.
-/// `Files::Open` and `Files::None` have no whole-file replace: `Errno(-ENOSYS)`.
-pub fn replace(f: Files, path: &[u8], body: &[u8]) -> Save {
-    if f != Files::Path {
-        return Save::Errno(ENOSYS);
-    }
-    if !path_ok(path) {
-        return Save::BadName;
-    }
-    let mut req = [0u8; una_abi::PATH_IO_HDR_LEN + una_abi::PATH_IO_PATH_MAX];
-    let Some(n) = path_req(path, una_abi::PATH_W_REPLACE, 0, &[], &mut req) else { return Save::BadName };
-    Save::decode(sys(una_abi::SYS_PATH_WRITE, req.as_ptr() as u64, n as u64, body.as_ptr() as u64, body.len() as u64))
-}
-
-/// The one sentence the person reads for a save's answer: `Ok` when saved, `Err` when not (or in doubt). `name` is
-/// the file's name as the face shows it. One row per answer (VUGF2 DESIGN §C-ABI's table; `-EIO` by the seat's word).
-pub fn save_sentence(s: Save, name: &str) -> Result<alloc::string::String, alloc::string::String> {
-    use alloc::format;
-    match s {
-        Save::Saved { plain: true, .. } => Ok(format!("Saved {name}. This disk keeps no earlier versions.")),
-        Save::Saved { plain: false, dropped: 0 } => Ok(format!("Saved {name}.")),
-        Save::Saved { plain: false, dropped: n } => Ok(format!("Saved {name}. The oldest {n} kept versions were removed to make room.")),
-        Save::InDoubt => Err(format!("{name} may or may not be on the disk. Save again when the disk is back.")),
-        Save::BadName => Err(format!("Not saved: {name} is not a valid file name.")),
-        Save::Errno(e) => Err(match e {
-            una_abi::ENOMEM => format!("Not saved: not enough memory for this save. {name} is unchanged."),
-            una_abi::ENOSPC => format!("Not saved: the disk is full. {name} is unchanged."),
-            una_abi::EACCES => format!("Not saved: you may not change {name}. It is unchanged."),
-            una_abi::EISDIR => format!("Not saved: {name} is a folder."),
-            una_abi::EBUSY => format!("Not saved: another save is in progress. {name} is unchanged."),
-            una_abi::EIO => format!("{name} could not be written. It is unchanged."),
-            una_abi::EINVAL => format!("This system cannot save yet. {name} is unchanged."),
-            una_abi::ENOSYS => format!("This system cannot save files from apps. {name} is unchanged."),
-            e => format!("Not saved (error {e}). {name} is unchanged."),
-        }),
-    }
-}
-
 /// Unlink an absolute path (`PATH_W_UNLINK`, as the caller): 0 or -errno.
 pub fn unlink(path: &[u8]) -> i64 {
     let mut req = [0u8; una_abi::PATH_IO_HDR_LEN + una_abi::PATH_IO_PATH_MAX];
@@ -897,57 +748,4 @@ pub fn unlink(path: &[u8]) -> i64 {
 /// [`unlink`], a busy disk asked again within the one bound. One that landed and answered busy is `-ENOENT` then: gone too.
 pub fn unlink_waiting(path: &[u8]) -> i64 {
     retry_busy(|| unlink(path))
-}
-
-#[cfg(test)]
-mod save_tests {
-    use super::*;
-
-    #[test]
-    fn path_rule_is_the_kernels() {
-        for ok in [&b"/a"[..], b"/home/u/x.vug", b"/a/b.c/d"] {
-            assert!(path_ok(ok), "{:?}", core::str::from_utf8(ok));
-        }
-        for bad in [&b""[..], b"/", b"a/b", b"/a//b", b"/a/./b", b"/a/../b", b"/a/", &[b'/', 0xFF][..]] {
-            assert!(!path_ok(bad), "{:?}", bad);
-        }
-        let long = [b'/'].iter().chain([b'a'; 255].iter()).copied().collect::<alloc::vec::Vec<u8>>();
-        assert_eq!(long.len(), 256);
-        assert!(!path_ok(&long));
-        assert!(path_ok(&long[..255]));
-    }
-
-    #[test]
-    fn answers_decode_by_the_encoding() {
-        assert_eq!(Save::decode(0), Save::Saved { plain: false, dropped: 0 });
-        assert_eq!(Save::decode(una_abi::PATH_REPLACE_PLAIN), Save::Saved { plain: true, dropped: 0 });
-        assert_eq!(Save::decode(3 << 1), Save::Saved { plain: false, dropped: 3 });
-        assert_eq!(Save::decode(una_abi::PATH_REPLACE_IN_DOUBT), Save::InDoubt);
-        assert_eq!(Save::decode(una_abi::EINVAL), Save::Errno(una_abi::EINVAL));
-    }
-
-    #[test]
-    fn one_sentence_per_answer() {
-        let n = "part.vug";
-        assert_eq!(save_sentence(Save::decode(0), n), Ok("Saved part.vug.".into()));
-        assert_eq!(save_sentence(Save::decode(1), n), Ok("Saved part.vug. This disk keeps no earlier versions.".into()));
-        assert_eq!(save_sentence(Save::decode(4), n), Ok("Saved part.vug. The oldest 2 kept versions were removed to make room.".into()));
-        assert_eq!(save_sentence(Save::InDoubt, n), Err("part.vug may or may not be on the disk. Save again when the disk is back.".into()));
-        assert_eq!(save_sentence(Save::BadName, n), Err("Not saved: part.vug is not a valid file name.".into()));
-        assert_eq!(save_sentence(Save::Errno(una_abi::EINVAL), n), Err("This system cannot save yet. part.vug is unchanged.".into()));
-        assert_eq!(save_sentence(Save::Errno(una_abi::ENOSYS), n), Err("This system cannot save files from apps. part.vug is unchanged.".into()));
-        assert_eq!(save_sentence(Save::Errno(una_abi::EIO), n), Err("part.vug could not be written. It is unchanged.".into()));
-        assert_eq!(save_sentence(Save::Errno(-7), n), Err("Not saved (error -7). part.vug is unchanged.".into()));
-        // every named errno has its own sentence, none falls to the catch-all
-        for e in [una_abi::ENOMEM, una_abi::ENOSPC, una_abi::EACCES, una_abi::EISDIR, una_abi::EBUSY, una_abi::EIO, una_abi::EINVAL, una_abi::ENOSYS] {
-            assert!(!save_sentence(Save::Errno(e), n).unwrap_err().contains("(error"), "{e}");
-        }
-    }
-
-    #[test]
-    fn no_surface_is_enosys_and_a_bad_name_is_never_sent() {
-        assert_eq!(replace(Files::Open, b"/a", b"x"), Save::Errno(ENOSYS));
-        assert_eq!(replace(Files::None(-2), b"/a", b"x"), Save::Errno(ENOSYS));
-        assert_eq!(replace(Files::Path, b"rel/a", b"x"), Save::BadName);
-    }
 }

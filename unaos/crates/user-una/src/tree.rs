@@ -280,7 +280,10 @@ impl Tree {
             return Err(NewErr::Make(una_abi::EINVAL));
         }
         let p = join(dir, name);
-        let r = free_name(&p).and_then(|()| write_file(&p, &[]).map(|_| ()).map_err(NewErr::Make));
+        let r = free_name(&p).and_then(|()| match write_file(&p, &[]).code() {
+            0 => Ok(()),
+            e => Err(NewErr::Make(e)),
+        });
         op_wire("newfile", &p, None, r.err().map_or(0, NewErr::errno), r.err().and_then(NewErr::why));
         r?;
         self.rebuild(Some(&p));

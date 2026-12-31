@@ -149,22 +149,17 @@ impl Volume {
     }
 
     /// `b` at the end of the file; it is sealed in its place first.
-    pub fn append(&mut self, b: &mut [u8], req: &mut Vec<u8>) -> Result<(), i64> {
-        use una_abi::{PATH_IO_HDR_LEN, PATH_IO_MAX};
+    pub fn append(&mut self, b: &mut [u8]) -> Result<(), i64> {
+        use una_abi::PATH_IO_MAX;
         // Never in clear: with the key gone nothing is written. While this one is held the program's end waits before it removes the file.
         let _writing = match &self.own {
             Some(own) => Some(own.write(self.len, b).ok_or(una_abi::EIO)?),
             None => None,
         };
-        let need = PATH_IO_HDR_LEN + self.path.len() + PATH_IO_MAX;
-        if req.len() < need {
-            req.try_reserve_exact(need - req.len()).map_err(|_| una_abi::ENOMEM)?;
-            req.resize(need, 0);
-        }
         for part in b.chunks(PATH_IO_MAX) {
             // Each ask waits up to 2 s for a busy volume. That alone is no reason to lose a download: it is asked again while the load has time.
             let n = loop {
-                let n = disk::append(&self.path, self.len, part, req);
+                let n = disk::append(&self.path, self.len, part);
                 if n != una_abi::EAGAIN || !crate::net::has_time() || crate::spool::over() {
                     break n;
                 }

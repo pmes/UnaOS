@@ -27,7 +27,7 @@ static HEAP: vein_ring3::heap::Heap = vein_ring3::heap::Heap::sbrk();
 //
 // I/O: the store is `<home>/.holocron/` (`.ring`, `<ns>/<name>`; THE root, `holocron_core::root` — B448 moved
 // it from `<home>/.config/unaos/holocron/`, migrated once at the fulfiller's start) over SYS_PATH_READ/WRITE
-// (`PATH_W_TRUNC|MKDIRS`, `PATH_W_UNLINK`, `PATH_R_LIST`), REFUSED unless `<home>` stats with an inode id
+// (vein_ring3::save, `PATH_W_UNLINK`, `PATH_R_LIST`), REFUSED unless `<home>` stats with an inode id
 // (UnaFS: FAT has no owner, so a ring there would be readable by anything that mounts the card). Entropy:
 // CRYPTOCORE's ChaCha20 DRBG over SYS_GETRANDOM (`holocron_core::cc::DrbgEntropy`). The ring KDF: WINDOW2
 // (B361, R85) — CRYPTOCORE's Argon2id runs HERE again, in ring 3, over memory lent by SYS_SBRK from the 64 MiB
@@ -52,7 +52,7 @@ use holocron_core::service::{Holocron, SessionStore, Store, StoreError};
 use holocron_core::wire::{self, status, Request, RingState};
 use holocron_core::zero::Key;
 use una_abi::{
-    EEXIST, ENOENT, PATH_IO_HDR_LEN, PATH_IO_MAX, PATH_IO_PATH_MAX, PATH_R_LIST, PATH_W_MKDIRS, PATH_W_TRUNC, PATH_W_UNLINK, STAT_HAS_ID, SYS_EXIT,
+    EEXIST, ENOENT, PATH_IO_HDR_LEN, PATH_IO_MAX, PATH_IO_PATH_MAX, PATH_R_LIST, PATH_W_UNLINK, STAT_HAS_ID, SYS_EXIT,
     SYS_GETRANDOM, SYS_KDF, SYS_MRECV, SYS_MSEND, SYS_WHOAMI,
 };
 use vein_ring3::sys::{sys, write};
@@ -243,28 +243,16 @@ fn read_all(path: &str, flags: u16) -> Result<Option<Vec<u8>>, StoreError> {
     }
 }
 
+/// SAFESAVE: the ring and each secret by the library's save: whole old or whole new whenever the power goes.
 fn write_all(path: &str, data: &[u8]) -> Result<(), StoreError> {
-    let mut done = 0usize;
-    loop {
-        let step = (data.len() - done).min(PATH_IO_MAX);
-        let first = done == 0;
-        let flags = if first { PATH_W_TRUNC | PATH_W_MKDIRS } else { 0 };
-        let mut req = path_req(path, flags, done as u64, &data[done..done + step]).ok_or(StoreError)?;
-        let r = vein_ring3::files::path_write1(&req, req.len());
-        holocron_core::zero::wipe(&mut req);
-        if r < 0 || (r == 0 && step > 0) {
-            // READSIDE (SR10244): the first call truncates (the safe replace is a later step), so a refusal at any step
-            // may leave this store file cut: said on the wire, never "kept".
-            let mut l = Line::new(b":: HOLOCRON: save refused code=");
-            l.dec(if r < 0 { r } else { una_abi::EIO }).put(b" at=").dec(done as i64).put(b" (the store file may be cut) ::");
-            l.wire();
-            return Err(StoreError);
-        }
-        done += r as usize;
-        if done >= data.len() {
-            return Ok(());
-        }
+    let r = vein_ring3::save::save(path, data);
+    if !r.is_saved() {
+        let mut l = Line::new(b":: HOLOCRON: save refused code=");
+        l.dec(r.code()).put(b" ::");
+        l.wire();
+        return Err(StoreError);
     }
+    Ok(())
 }
 
 /// `<home>/.holocron/` on UnaFS — the host layout (`.ring`, `<ns>/<name>`) at the root `holocron_core::root`

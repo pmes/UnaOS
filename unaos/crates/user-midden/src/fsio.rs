@@ -83,16 +83,6 @@ pub fn read_file(path: &str) -> Result<Vec<u8>, i64> {
     files::read_whole(path.as_bytes(), CAT_MAX)
 }
 
-/// `data` written at `offset` of `path` (the file must exist and `offset <= size`), or — with `create` — the file
-/// created-or-truncated first (offset 0, missing parents made). Bytes written or -errno. BUSYJOIN (SR10237): the ONE ring-3
-/// append (`vein_ring3::files::append`: a short answer continued, a zero answer `-EIO`); before, a short answer was
-/// counted as the whole chunk. With `create` a refusal after the first call leaves the file cut (READSIDE SR10244: the
-/// caller says so; the safe replace is a later step).
-pub fn write_at(path: &str, offset: u64, create: bool, data: &[u8]) -> i64 {
-    let mut req = alloc::vec![0u8; una_abi::PATH_IO_HDR_LEN + una_abi::PATH_IO_PATH_MAX + una_abi::PATH_IO_MAX];
-    files::append(files::Files::Path, path.as_bytes(), offset, create, data, &mut req)
-}
-
 /// RING3EXEC (B521): `SYS_SPAWN_PATH(path, len, argv, argc)` — the argv descriptors point at the words in place.
 pub fn spawn_path(path: &str, argv: &[&str]) -> i64 {
     let descs: Vec<una_abi::SpawnArg> = argv.iter().map(|a| una_abi::SpawnArg { ptr: a.as_ptr() as u64, len: a.len() as u64 }).collect();

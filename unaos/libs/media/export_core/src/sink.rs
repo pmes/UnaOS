@@ -185,8 +185,9 @@ pub struct Export<F: Files> {
     /// them into the latched size, as before SR1464): an mp4 track holds one size.
     planes_size: Option<(u32, u32)>,
     planes: u64,
-    /// Every file this export created and whether it is whole and usable as it stands ([`Export::stop`]).
-    created: Vec<(String, bool)>,
+    /// Every file this export created, whether it is whole and usable as it stands ([`Export::stop`]), and whether it has its
+    /// name for good ([`Files::keep`]).
+    created: Vec<(String, bool, bool)>,
     /// STREAM-FMP4 (SR1406): the MP4 written fragmented, and the extras its moov carries (set at the stream's begin).
     fragmented: bool,
     fx: Option<build::Mp4Extras>,
@@ -261,8 +262,18 @@ impl<F: Files> Export<F> {
     /// Create `name`; `whole`: usable as it stands from now on (a per-frame file is marked so after its write).
     fn create(&mut self, name: String, whole: bool) -> Result<F::File, Fail<F::Error>> {
         let f = self.files.create(&name).map_err(Fail::Write)?;
-        self.created.push((name, whole));
+        self.created.push((name, whole, false));
         Ok(f)
+    }
+
+    /// The `i`-th file created is whole: it takes its name (SAFESAVE).
+    fn keep(&mut self, i: usize) -> Result<(), F::Error> {
+        let c = &mut self.created[i];
+        if !c.2 {
+            self.files.keep(&c.0)?;
+            c.2 = true;
+        }
+        Ok(())
     }
 
     /// The last created file's state.
@@ -285,7 +296,9 @@ impl<F: Files> Export<F> {
                 Layout::FilePerFrame(ext) => {
                     let mut f = self.create(format!("{:06}.{ext}", self.units), false)?;
                     f.write_at(0, &u.data).map_err(Fail::Write)?;
+                    drop(f);
                     self.mark_whole(true);
+                    self.keep(self.created.len() - 1).map_err(Fail::Write)?; // now, so that no handle stays open for it
                     self.report.files += 1;
                     self.report.bytes += u.data.len() as u64;
                 }
@@ -530,6 +543,10 @@ impl<F: Files> Export<F> {
             self.report.bytes += 44 + wav.frames * wav.channels as u64 * 2;
         }
         self.finish_stream()?;
+        self.one = None;
+        for i in 0..self.created.len() {
+            self.keep(i).map_err(Fail::Write)?;
+        }
         Ok(self.report)
     }
 
@@ -603,8 +620,11 @@ impl<F: Files> Export<F> {
         self.wav = None;
         let mut left = Left::default();
         let mut removed_bytes = Some(0u64);
-        for (name, whole) in core::mem::take(&mut self.created) {
+        for (name, whole, kept) in core::mem::take(&mut self.created) {
             if whole && why != Why::WriteFailed {
+                if !kept {
+                    self.files.keep(&name)?;
+                }
                 left.kept.push(name);
             } else {
                 removed_bytes = removed_bytes.zip(self.files.len(&name)).map(|(a, b)| a + b);

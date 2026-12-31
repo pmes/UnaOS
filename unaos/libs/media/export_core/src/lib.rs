@@ -200,9 +200,13 @@ pub struct Report {
 pub trait Files {
     type Error;
     type File: demux_core::build::Sink<Error = Self::Error>;
-    /// Create (or truncate) `name`.
+    /// A new, empty `name`. One that is there already stays what it is until [`Files::keep`] (SAFESAVE).
     fn create(&mut self, name: &str) -> Result<Self::File, Self::Error>;
-    /// Remove `name` ([`Export::stop`]).
+    /// SAFESAVE: `name` has all it will have, and takes the place of what had its name. Asked once for each file that stays.
+    fn keep(&mut self, _name: &str) -> Result<(), Self::Error> {
+        Ok(())
+    }
+    /// Remove `name` ([`Export::stop`]): what was written of it.
     fn remove(&mut self, name: &str) -> Result<(), Self::Error>;
     /// STRIAEXPORT-FIT (SR1459): `name`'s bytes as they stand (what a full volume's stop says it removed); `None`: not
     /// known here.

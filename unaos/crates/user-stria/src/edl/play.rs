@@ -330,7 +330,7 @@ impl Player {
     /// read and demuxed (`reader::Given`), shared, not read again and not counted again. `pic`: the window's picture area.
     pub fn open(path: &str, room: Option<usize>, given: Option<crate::reader::Given>, pic: (u32, u32)) -> Result<Player, Refusal> {
         let room = room.unwrap_or_else(budget::room);
-        let text = crate::face::save::read(path, crate::FILE_CAP).map_err(|e| refuse(alloc::format!("read code={}", e), String::from(budget::words::OPEN_READ)))?;
+        let text = crate::sys::read_file(path.as_bytes(), crate::FILE_CAP).map_err(|e| refuse(alloc::format!("read code={}", e), String::from(budget::words::OPEN_READ)))?;
         let text = core::str::from_utf8(&text).map_err(|_| refuse(String::from("edl-not-utf8"), String::from(budget::words::EDIT_TEXT)))?;
         let st = EditorState::open(text, 25).map_err(|e| refuse(alloc::format!("edl-refused ({:?})", e), budget::words::edl(&e)))?;
         let tl: &Timeline = &st.timeline;
