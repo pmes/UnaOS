@@ -17,19 +17,36 @@
 //! 3. Copy each of [`Plan::loads`] and give the ones that are not writable their final protection.
 //! 4. [`Dynamic::parse`], [`Dynamic::relocate`], and make [`Plan::relro`] read-only.
 //! 5. Run the [`Dynamic::initialisers`]. Then [`Dynamic::lookup`] finds what is wanted.
+//!
+//! With the feature `alloc` there is also what is done to a program between the linker and the disk:
+//! [`strip`], [`flat`] and [`symbols`]. They need the whole file in memory and do not touch the
+//! program itself.
 
 #![no_std]
 #![forbid(unsafe_code)]
 
+#[cfg(feature = "alloc")]
+extern crate alloc;
+
 mod dynamic;
 mod file;
 mod program;
+#[cfg(feature = "alloc")]
+mod rewrite;
+#[cfg(feature = "alloc")]
+mod rust_name;
+mod section;
 
 use core::fmt;
 
 pub use dynamic::{Dynamic, Name, Outside, Relocated, Symbol, elf_hash, gnu_hash};
 pub use file::{FileHeader, Headers, Load, MAX_SEGMENTS, Plan, Segment, Tls};
 pub use program::{File, relocate_program};
+#[cfg(feature = "alloc")]
+pub use rewrite::{flat, strip, symbols};
+#[cfg(feature = "alloc")]
+pub use rust_name::demangle;
+pub use section::{Section, Sections, StaticSymbol};
 
 /// The memory an object is loaded in, at the addresses that are written in its file.
 pub trait Memory {

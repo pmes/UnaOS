@@ -7,10 +7,17 @@ This is NOT a build system. It has one purpose: the first compile of the kernel 
 alone, before cargo runs there. On that day this file and the lists go. The kernel is built by
 unaos/arroyo, with cargo.
 
-    rustc-list.py make <list> <work-dir> <crate-folder> [cargo argument]...
+    rustc-list.py make <list> <work-dir> <crate-folder> [--then=<step>]... [cargo argument]...
         Build the crate with cargo, offline and one crate at a time, in <work-dir> (it must not
         exist), and write down each rustc that cargo starts. The cargo arguments and RUSTFLAGS are
-        to be the ones that unaos/arroyo uses for the crate.
+        to be the ones that unaos/arroyo uses for the crate. unaos/cargo/lists.sh has them for the
+        lists of this folder, and the steps, which are what unaos/arroyo does with cargo's result:
+            strip:<binary>:<to>           llvm-objcopy --strip-all
+            flat:<binary>:<to>            llvm-objcopy -O binary
+            text:<binary>:<to>            llvm-objcopy -O binary --only-section=.text
+            symbols:<binary>:<to>         llvm-nm -n -C --defined-only
+            resources:<folder>:<file>     una-res stamp <folder> <file>, into a file made before
+        They are done here with those tools too, and the list says what came out.
     rustc-list.py gather <source-root> <list>...
         Copy what the lists read into <source-root> (it must not exist), from this machine.
 
@@ -27,6 +34,12 @@ in the arguments and the environment of the crates after it, and the files that 
 variable CARGO, which names cargo itself. --remap-path-prefix is added: the names of source files that
 get into a program are the ones they had where the list was made. So the roots do not change the
 result, and it is the same as cargo's.
+
+A list holds for every commit in which its inputs are the same: the `input` records, which are the
+files that cargo takes the graph from (Cargo.toml, Cargo.lock, .cargo/config.toml, build.rs and what
+that reads) with their SHA-256. rustc finds the source files by itself, so a change in them makes no
+list stale. A VALUES variable is not in a list, but its name is, and the value is given when the list
+is run.
 """
 import collections
 import hashlib
@@ -43,6 +56,7 @@ RECORD = "UNAOS_RUSTC_LIST_RECORD"
 # Of the machine or of the one cargo run, not of the crate. CARGO_MAKEFLAGS has handles of cargo's.
 NOT_THE_CRATES = ("CARGO", "CARGO_MAKEFLAGS", "LD_LIBRARY_PATH", "PWD", "SHLVL", "SSL_CERT_DIR",
                   "SSL_CERT_FILE", "_")
+VALUES = ("UNAOS_GIT_SHA",)  # these name the state of the tree, so they are new in every commit
 JSON_ARGUMENTS = ("--error-format=", "--json=", "--diagnostic-width=")
 
 
@@ -96,10 +110,78 @@ def environment_read(args):
             yield name, v if given else None
 
 
+def inputs(folder, calls, scripts):
+    """The files that decide what cargo does, of this repository and of rust-src."""
+    std = toolchain(folder) + "/lib/rustlib/src/rust"
+    found = set()
+
+    def upwards(start, top, *names):
+        while start.startswith(top):
+            found.update(start + "/" + name for name in names)
+            start = os.path.dirname(start)
+
+    upwards(folder, REPO, ".cargo/config.toml", "rust-toolchain.toml")
+    for _, env, _ in calls:
+        package = os.path.realpath(env["CARGO_MANIFEST_DIR"])
+        for top in (REPO, std):
+            if package.startswith(top + "/"):
+                found.add(package + "/build.rs")
+                upwards(package, top, "Cargo.toml", "Cargo.lock")
+    for script in scripts:
+        package = re.match(r"path\+file://([^#]*)", script["package_id"])
+        if package:
+            places = (os.path.dirname(script["out_dir"]) + "/" + name for name in ("output", "stdout"))
+            for line in next(open(place) for place in places if os.path.exists(place)):
+                said = re.match(r"cargo::?rerun-if-changed=(.*)", line)
+                if said:
+                    path = os.path.realpath(os.path.join(package[1], said[1]))
+                    if os.path.isdir(path):
+                        found.update(at + "/" + name for at, _, names in os.walk(path) for name in names)
+                    else:
+                        found.add(path)
+    return sorted(found)
+
+
+def sha256(path):
+    return hashlib.sha256(open(path, "rb").read()).hexdigest()
+
+
+def after(steps, results, target):
+    """Do the steps with the tools that unaos/arroyo uses. The records, and the files in order."""
+    host = re.search("host: (.*)", subprocess.check_output(["rustc", "-vV"], cwd=REPO, text=True))[1]
+    tools = f"{toolchain(REPO)}/lib/rustlib/{host}/bin/"
+    binaries = {os.path.basename(path): path for path in results}
+    records, files = [], []
+    for step in steps:
+        kind, given, to = step.split(":")
+        to = f"{target}/{to}"
+        os.makedirs(os.path.dirname(to), exist_ok=True)
+        if kind == "resources":
+            given = f"{REPO}/{given}"
+            subprocess.run(["cargo", "run", "--release", "--offline", "-q", "-p", "una-res", "--", "stamp",
+                            given, to], cwd=REPO, check=True, stdout=sys.stderr,
+                           env={k: v for k, v in os.environ.items() if k != "RUSTFLAGS"})
+        else:
+            given = binaries[given]
+            if kind == "symbols":
+                subprocess.run([tools + "llvm-nm", "-n", "-C", "--defined-only", given], check=True,
+                               stdout=open(to, "w"))
+            else:
+                how = {"strip": ["--strip-all"], "flat": ["-O", "binary"],
+                       "text": ["-O", "binary", "--only-section=.text"]}[kind]
+                subprocess.run([tools + "llvm-objcopy"] + how + [given, to], check=True)
+        records.append((kind, given, to))
+        if to not in files:
+            files.append(to)
+    return records, files
+
+
 def make(out, work, folder, cargo_args):
     os.makedirs(work)
     work = os.path.realpath(work)
     folder = os.path.realpath(folder)
+    steps = [a[len("--then="):] for a in cargo_args if a.startswith("--then=")]
+    cargo_args = [a for a in cargo_args if not a.startswith("--then=")]
     record = work + "/record"
     environment = dict(os.environ, CARGO_TARGET_DIR=work + "/target", CARGO_BUILD_JOBS="1")
     environment[RECORD] = record
@@ -156,6 +238,9 @@ def make(out, work, folder, cargo_args):
 
     same_names = [f"--remap-path-prefix={name}={path}" for path, name in places]
 
+    def variable(name, given):
+        return f"{name}={{{name}}}" if name in VALUES else portable(f"{name}={given}")
+
     sources, read_by = {}, collections.defaultdict(set)
     for i in kept:
         cwd, _, args = calls[i]
@@ -171,6 +256,7 @@ def make(out, work, folder, cargo_args):
         if "bin" in value(calls[i][2], "--crate-type"):
             name = product(calls[i][2])
             results.append(name if os.path.exists(name) else name + ".efi")
+    after_records, after_files = after(steps, results, work + "/target")
 
     with open(out, "w") as f:
         def note(text):
@@ -179,6 +265,9 @@ def make(out, work, folder, cargo_args):
         note(f"in {folder}: " + shlex.join(["cargo"] + command[1:]))
         if os.environ.get("RUSTFLAGS"):
             note("RUSTFLAGS=" + os.environ["RUSTFLAGS"])
+        state = ["git", "describe", "--always", "--abbrev=10", "--dirty", "--exclude=*"]
+        note("made of " + subprocess.check_output(state, cwd=REPO, text=True).strip() + "".join(
+            f", with {name}={environment[name]}" for name in VALUES if name in environment))
         note(subprocess.check_output([sysroot + "/bin/rustc", "--version"], text=True).strip())
         note(f"{len(kept)} rustc: {len(kept) - hosts} target, {hosts} host, {macros} of them procedural macros")
         note(f"left out: {len(calls) - len(kept)} rustc for build scripts, and {len(scripts)} runs of "
@@ -192,16 +281,27 @@ def make(out, work, folder, cargo_args):
             said = [f"{k}={v}" for k in ("cfgs", "env", "linked_libs", "linked_paths") for v in s[k]]
             note(f"build script of {s['package_id'].rpartition('/')[2]}: {' '.join(map(str, said)) or 'nothing'}")
         for path in results:
-            note(f"cargo made {hashlib.sha256(open(path, 'rb').read()).hexdigest()} {os.path.basename(path)}")
+            note(f"cargo made {sha256(path)} {os.path.basename(path)}")
+        for path in after_files:
+            note(f"then came {sha256(path)} {os.path.relpath(path, work + '/target')}")
         outs = tuple(os.path.realpath(s["out_dir"]) + "/" for s in scripts)
+        for path in inputs(folder, calls, scripts):
+            f.write("\t".join(["input", sha256(path) if os.path.exists(path) else "-", portable(path)]) + "\n")
+        for name in VALUES:
+            if name in read_by:
+                f.write(f"value\t{name}\n")
         for path in sorted(p for p in sources if p.startswith(outs)):
             f.write("\t".join(["file", portable(path), portable(open(path).read())]) + "\n")
+        f.write("\t".join(["every"] + same_names) + "\n")
         for i in kept:
             cwd, env, args = calls[i]
             needed = ",".join(str(number[n]) for n in sorted(set(needs(i)))) or "-"
-            fields = [cwd] + [f"{k}={env[k]}" for k in sorted(env)] + ["--"] + args
-            f.write("\t".join([kinds[i], needed] + [portable(x) for x in fields] + same_names) + "\n")
-        for path in results:
+            variables = [variable(k, env[k]) for k in sorted(env)]
+            f.write("\t".join([kinds[i], needed, portable(cwd)] + variables + ["--"]
+                              + [portable(a) for a in args]) + "\n")
+        for step in after_records:
+            f.write("\t".join(portable(field) for field in step) + "\n")
+        for path in results + after_files:
             f.write("made\t" + portable(path) + "\n")
     print(*(line for line in open(out) if line.startswith("#")), sep="", end="", file=sys.stderr)
 

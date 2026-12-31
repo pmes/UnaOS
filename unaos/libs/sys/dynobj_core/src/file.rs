@@ -33,6 +33,8 @@ pub struct Segment {
     pub flags: u32,
     pub offset: u64,
     pub address: u64,
+    /// Where a loader without virtual memory puts it.
+    pub physical: u64,
     pub file_len: u64,
     pub mem_len: u64,
     pub align: u64,
@@ -45,6 +47,7 @@ impl Segment {
             flags: u32_at(b, 4)?,
             offset: u64_at(b, 8)?,
             address: u64_at(b, 16)?,
+            physical: u64_at(b, 24)?,
             file_len: u64_at(b, 32)?,
             mem_len: u64_at(b, 40)?,
             align: u64_at(b, 48)?,

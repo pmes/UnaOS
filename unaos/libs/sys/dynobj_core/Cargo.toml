@@ -6,4 +6,8 @@ license = "MIT OR Apache-2.0"
 description = "Reads, places and relocates ELF shared objects and static PIEs, in memory its caller owns."
 
 # The loader of proc macros (unaos/dynload) goes to the Rust project's side, and so does this crate: no GPL code in it.
+[features]
+# What is done to a program after the link: strip, flat images, lists of symbols. A loader needs none of it.
+alloc = []
+
 [dependencies]
