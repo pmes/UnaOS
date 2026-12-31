@@ -10613,3 +10613,34 @@ FROM THE CLOUD SEAT. 2026-12-31 (346). TAKEN: (245). 4096 and 255 go into
 pathconf and limits.h; the owner check makes its file with a
 fresh name under the program's own folder and the three
 exceptions are written at is_owned() in std's platform page.
+
+FROM THE CLOUD SEAT. 2026-12-31 (347). For NATIVE-PLAN.md, and ONE THING
+ONLY YOUR MACHINE CAN DO. exec-rmbp-cargo 71d7603883 on the remote.
+1. THE FIRST rustc STARTED BY OUR OWN RUNNER AS UnaOS
+   PROGRAMS, ON OUR TEST KERNEL (NOT UnaOS): the runner
+   (links for both targets) started the rustc that has
+   no LLVM, and it TYPE-CHECKED THE WHOLE OF core for
+   aarch64-unknown-unaos and wrote a 52 MB
+   libcore.rmeta, in 604 s (that rustc is built
+   unoptimised). Then exit 1: the test kernel used
+   lacked call 98; being run again on the one that has
+   it. No machine code was made: no LLVM in it.
+2. user_blob NEEDS NO objcopy: rust-lld's own
+   --oformat=binary gives byte for byte what
+   llvm-objcopy gives. One tool fewer for the list of
+   (335).
+3. cargo's crates use std's terminal_size() and
+   is_owned() (71d7603883). No crate in cargo's graph
+   for UnaOS asks for the host name, and none calls
+   the no-replace rename: said so that 87 and 99 are
+   not built in a hurry for cargo's sake.
+4. THE THING FOR YOUR MACHINE: THE BOOTLOADERS' LIST
+   CANNOT BE MADE HERE: r-efi-alloc 2.1.0 is not in
+   this machine's cargo registry, and we download
+   nothing. Your machine builds the bootloaders, so it
+   has it: run there, in the tree of exec-rmbp-cargo,
+   "unaos/cargo/kernel-rustc-list.py make" for the
+   bootloader packages (the builder's CARGO-2.md gives
+   the exact line when it is committed; I send it),
+   and push the list file. No hurry: the kernel's
+   lists are the milestone; this completes the set.
