@@ -1,0 +1,41 @@
+FreeType 2.15.0 (the C library) and font_core's hinter (72fcbf2d0), every glyph of the 29 faces of tests/hint_oracle.rs at 12, 16, 24 px
+(FONTHINT_FULL=1): 449,493 glyphs compared, 448,911 with the same points, 582 not: 99.87 %. 25 faces have none that differs.
+
+face, glyphs a size, that differ at 12 / 16 / 24 px
+DejaVuSans.ttf                       6252  0 / 0 / 0
+DejaVuSans-Bold.ttf                  6195  62 / 67 / 56
+DejaVuSerif.ttf                      3527  0 / 0 / 0
+DejaVuSansMono.ttf                   3376  0 / 0 / 0
+LiberationSans-Regular.ttf           2619  0 / 0 / 0
+LiberationSerif-Regular.ttf          2601  0 / 0 / 0
+LiberationMono-Regular.ttf           2422  0 / 0 / 0
+DejaVuSans-Oblique.ttf               5354  1 / 1 / 1
+DejaVuSerif-Bold.ttf                 3505  0 / 0 / 0
+LiberationSans-Italic.ttf            2621  0 / 0 / 0
+FreeSans.ttf                         8535  2 / 2 / 0
+FreeSerif.ttf                       13476  114 / 112 / 164
+FreeMono.ttf                         7457  0 / 0 / 0
+NotoSans-Regular.ttf                 3316  0 / 0 / 0
+NotoSans-Bold.ttf                    3316  0 / 0 / 0
+NotoSerif-Regular.ttf                3255  0 / 0 / 0
+NotoSerif-Bold.ttf                   3255  0 / 0 / 0
+NotoSansMono-Regular.ttf             3786  0 / 0 / 0
+NotoSans-Italic.ttf                  3326  0 / 0 / 0
+NotoSansArabic-Regular.ttf           1647  0 / 0 / 0
+NotoSansHebrew-Regular.ttf            148  0 / 0 / 0
+NotoSansThai-Regular.ttf              139  0 / 0 / 0
+NotoSansDevanagari-Regular.ttf        953  0 / 0 / 0
+NotoSansArmenian-Regular.ttf          106  0 / 0 / 0
+NotoSansGeorgian-Regular.ttf          224  0 / 0 / 0
+ipag.ttf                            12727  0 / 0 / 0
+wqy-zenhei.ttc                      44959  0 / 0 / 0
+Loma.otf                              367  0 / 0 / 0
+Loma-Bold.otf                         367  0 / 0 / 0
+
+the glyphs that differ (glyph ids), by the style they are hinted in
+DejaVuSans-Bold.ttf arab_dflt, 185 in all: 1351 1356 1377 1378 1412 1446 1447 1448 1450 1453 1460 1461 1462 1484 1496 1509 1518 1540 1557 1561 5096 5100 5104 5108 5112 5116 5140 5143 5145 5147 5177 5186 5188 5190 5192 5244 5254 5260 5264 5287 5288 5289 5290 5291 5292 5293 5294 5324 5348 5918 5924 5930 5931 5933 5976 6113 6118 6119 6120 6121 6122 6123 6124 6125 6126 6148 6151 6188
+DejaVuSans-Oblique.ttf latn_dflt, 3 in all: 2149
+FreeSans.ttf mlym_dflt, 4 in all: 1798 7770
+FreeSerif.ttf gujr_dflt, 48 in all: 12652 12748 12752 12767 12769 12771 12772 12773 12778 12782 12809 12819 12820 12838 12839 12840 12841 12842 12843 12848
+FreeSerif.ttf knda_dflt, 299 in all: 2409 2410 2411 2412 2413 2414 2415 2416 2418 2419 2420 2421 2422 2423 2424 2425 2426 2427 2428 2429 2430 2431 2432 2433 2434 2435 2436 2437 2438 2439 2440 2441 2442 2443 2444 2445 2446 2447 2448 2449 2450 2451 2452 2453 2454 2455 2456 2457 2458 2459 2461 2462 2465 2466 2470 2471 2472 2473 2478 2479 2480 2483 2484 2485 2486 2487 2488 2490 2491 2492 11808 11809 11810 11811 11812 11814 11815 11816 11817 11818 11819 11820 11821 11822 11823 11824 11825 11826 11827 11828 11829 11830 11831 11832 11833 11834 11835 11836 11837 11838 11839 11840 11841 11842 11885 11924 11930 11931 11932 11934 11937 11938 11939 11941 11943 11946 11949 11951 11952 11953 11956 11957 11959 11960 11961 11962 11967 11968 11969 11970 11971 12855 12856 12857 12858 13412
+FreeSerif.ttf sinh_dflt, 43 in all: 2620 2621 2642 2643 2653 2656 2665 2671 2694 10754 10821 11455 11482 11544 11545 13354

@@ -1,4 +1,4 @@
-{"sum": "9710ef53928dc6f8f1e50b9bc28c9a1510197ae72f6c8833c80ace896600d16b",
+{"sum": "a4d0c7c11e93885f170627105437c5097c46eb568b33ab4f459e122f68c7f87b",
  "rows": {
   "Rust toolchain": {"latest": "2026-12-30", "asked": "2026-12-30", "failed": "", "of": "f2ea8d4d3ea0"},
   "rustc and musl std staged for the self-build": {"latest": "2026-12-30", "asked": "2026-12-30", "failed": "", "of": "f2ea8d4d3ea0"},
@@ -15,9 +15,10 @@
   "JetBrains Mono": {"latest": "2.304", "asked": "2026-12-30", "failed": "", "of": "dc1868ccd0b6"},
   "Noto Sans": {"latest": "2.015", "asked": "2026-12-30", "failed": "", "of": "56bc55e524a0"},
   "Raspberry Pi boot firmware": {"latest": "1.20260915", "asked": "2026-12-30", "failed": "", "of": "bccbf40badd4"},
-  "MediaTek MT7925 Wi-Fi firmware": {"latest": "20261126112940", "asked": "2026-12-30", "failed": "", "of": "960a5d0b37d6"},
+  "MediaTek MT7925 Wi-Fi firmware, patch": {"latest": "20261126112940", "asked": "2026-12-30", "failed": "", "of": "960a5d0b37d6"},
+  "MediaTek MT7925 Wi-Fi firmware, RAM code": {"latest": "20261126113102", "asked": "2026-12-30", "failed": "", "of": "938b470c476a"},
   "Broadcom b43 firmware": {"latest": "6.30.163.46", "asked": "2026-12-30", "failed": "", "of": "58897653ba69"},
-  "NVIDIA driver package (Kepler firmware)": {"latest": "620.85.02", "asked": "2026-12-30", "failed": "", "of": "26c76888f81e"},
+  "NVIDIA driver package (Kepler firmware)": {"latest": "470.256.02", "asked": "2026-12-30", "failed": "", "of": "c84a0c2c3f92"},
   "Unicode data (edit_core)": {"latest": "18.0.0", "asked": "2026-12-30", "failed": "", "of": "a1887129d12d"},
   "Unicode data (font_core)": {"latest": "18.0.0", "asked": "2026-12-30", "failed": "", "of": "a1887129d12d"},
   "Unicode IDNA table (html_core)": {"latest": "18.0.0", "asked": "2026-12-30", "failed": "", "of": "a1887129d12d"},
@@ -36,7 +37,7 @@
   "wycheproof vectors": {"latest": "2026-11-09 d5f724a21e44", "asked": "2026-12-30", "failed": "", "of": "52b733bc289f"},
   "html5lib-tests": {"latest": "2026-11-05 c5495c539ca8", "asked": "2026-12-30", "failed": "", "of": "705083fdf8e1"},
   "test262": {"latest": "2026-12-20 3bdf15a6e251", "asked": "2026-12-30", "failed": "", "of": "03040432ed0a"},
-  "web-platform-tests": {"latest": "2026-12-30 4630916c7f5b", "asked": "2026-12-30", "failed": "", "of": "381b2c2cd8ed"},
+  "web-platform-tests": {"latest": "2026-12-30 70b4854e7f37", "asked": "2026-12-30", "failed": "", "of": "2944353f64a5"},
   "argon2 reference vectors": {"latest": "2021-06-25 f57e61e19229", "asked": "2026-12-30", "failed": "", "of": "6eff9b6ee11c"},
   "av1_core test files": {"latest": "same", "asked": "2026-12-30", "failed": "", "of": "124e425c0959"},
   "vp8_core test files": {"latest": "same", "asked": "2026-12-30", "failed": "", "of": "124e425c0959"},
@@ -89,5 +90,7 @@
   "libtiff (pdf_core fax answers)": {"latest": "4.7.2", "asked": "2026-12-30", "failed": "", "of": "21889e2ce714"},
   "FFmpeg (audio_core AAC tables)": {"latest": "9.1", "asked": "2026-12-30", "failed": "", "of": "1afa617114be"},
   "dcraw (raw_core camera matrices)": {"latest": "9.28", "asked": "2026-12-30", "failed": "", "of": "834db1eb633a"},
-  "Mesa (Raspberry Pi 4 shader words)": {"latest": "26.3.3", "asked": "2026-12-30", "failed": "", "of": "72e43dd4f3a4"}
+  "Mesa (Raspberry Pi 4 shader words)": {"latest": "26.3.3", "asked": "2026-12-30", "failed": "", "of": "72e43dd4f3a4"},
+  "Chromium (aether: scripts, forms, innerText, text widths)": {"latest": "159.0.8154.112", "asked": "2026-12-30", "failed": "", "of": "5983042b7748"},
+  "Chromium (aether engine tests)": {"latest": "159.0.8154.112", "asked": "2026-12-30", "failed": "", "of": "5983042b7748"}
 }}
