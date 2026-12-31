@@ -6560,7 +6560,7 @@ test_x86_64() {
 #   user-blob-x86  x86_64 only. That twin — a naked x86 asm stream. Neither crate can build for the
 #                  other's arch and neither is meant to; forcing it would be an invented target.
 #   user-elf       aarch64 only. ELF-1 ships as ELFHELLO.ELF on the Pi media and has no x86 sibling —
-#                  there is no user-elf-x86.ld and no x86 build recipe anywhere in this script. Adding
+#                  there is no x86 build recipe anywhere in this script. Adding
 #                  one here would be inventing a product, not gating an existing one.
 #   user-pulse     BOTH. Arch-neutral above two syscall stubs; built as PULSE.ELF (aarch64) and
 #   user-stat      PULSE-X86.ELF (x86) — see build_user_pulse_x86 / build_user_aarch64. Same for the
