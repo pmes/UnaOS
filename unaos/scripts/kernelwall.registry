@@ -50,6 +50,10 @@ dep volatile crates.io KERNEL cite=unaos/crates/kernel/Cargo.toml features=- -- 
 dep wifi_core path:unaos/libs/sys/wifi_core KERNEL size=19260 cite=wifi/assoc.rs:18 features=- -- the 802.11 frame and firmware codec the Wi-Fi driver speaks
 dep x86_64 crates.io KERNEL cite=lockowner.rs:48 features=abi_x86_interrupt,asm_const,const_fn,default,instructions,nightly,step_trait -- x86 page tables, descriptors, port I/O
 dep wholefile_core path:unaos/libs/fs/wholefile_core KERNEL size=115734 seat:SR10377 ledger=SR10377 cite=fs/vfs.rs:4465 features=- -- whole-file reads and writes, and what a busy disk answers: file-system code, KERNEL by the seat (SR10377)
+dep pipe_core path:unaos/libs/sys/pipe_core KERNEL size=7973 seat:SR11221 ledger=SR11221 cite=childio.rs:78 features=- -- the byte ring behind a pipe
+dep poll_core path:unaos/libs/sys/poll_core KERNEL size=7097 seat:SR11221 ledger=SR11221 cite=childio.rs:25 features=- -- which waiting programs an event wakes
+dep spawn_core path:unaos/libs/sys/spawn_core KERNEL size=10075 seat:SR11221 ledger=SR11221 cite=childio.rs:414 features=- -- the check of a start request
+dep stop_core path:unaos/libs/sys/stop_core KERNEL size=4742 seat:SR11221 ledger=SR11221 cite=stop.rs:15 features=- -- the family of running programs
 dep notice_core path:unaos/libs/sys/notice_core APP-DEBT owner=DESKTOP queue=KWOUT-DESKTOP size=22737 cite=video/notify.rs:18 features=- -- notification rules, card layout and wire form; the desktop program's
 
 # ── the rest of the resolution (class computed: KERNEL if a KERNEL crate depends on it, else APP-DEBT) ──
@@ -1401,8 +1405,14 @@ mitem fs/fat.rs::same_device kernel -- are two handles one disk
 raise video/dialog.rs ceiling=42045 ledger=SR11140 -- exec-storage +159: two notices that stay until they are answered
 raise hw.rs ceiling=20155 ledger=SR11143 -- exec-storage +159: is this computer a Mac, for the words that say how to start a disk
 file futex.rs KERNEL size=4755 mods=0 mentions=0 tokens=0 ledger=SR11182 -- where tasks wait on an address, both arches
+file childio.rs KERNEL size=9724 mods=0 mentions=0 tokens=0 ledger=SR11220 -- a program starts another with its handles; pipes; waiting for several
+file stop.rs KERNEL size=3495 mods=0 mentions=0 tokens=0 ledger=SR11220 -- a running program is asked to stop, or ended with its descendants
+file waitpid.rs KERNEL size=4841 mods=0 mentions=0 tokens=0 ledger=SR11220 -- how a program ended, kept for the one that started it
+file handle.rs KERNEL size=14610 mods=0 mentions=0 tokens=0 ledger=SR11223 -- the handles of native programs, one table per program
+file startinfo.rs KERNEL size=2394 mods=0 mentions=0 tokens=0 ledger=SR11223 -- what a program was started with, and its current folder
 file threads.rs KERNEL size=2748 mods=0 mentions=0 tokens=0 ledger=SR11180 -- the thread calls of native programs, both arches
 file nativetest.rs WITNESS ledger=SR11180 -- `tests nativethreads`: runs a program and judges how it ended
+file waitpidwit.rs WITNESS ledger=SR11222 -- `tests waitpid` and `tests childio`
 mitem arch/x86_64/clockcore.rs::ns kernel -- the x86 clock: AP sync, masks, ms
 mitem arch/aarch64/syscall.rs::slot_gen kernel -- the generation of an address space
 mitem arch/aarch64/syscall.rs::settle_program kernel -- a program whose last thread left is settled in the process table
