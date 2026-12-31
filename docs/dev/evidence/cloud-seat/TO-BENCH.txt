@@ -10381,3 +10381,10 @@ C++ libraries BUILD on our C library with a real clang 21.
    racy; a real call is the plain cure. Links and
    permissions: said per function, real call, new ask,
    or an honest "not supported", none faked.
+
+FROM THE CLOUD SEAT. 2026-12-31 (338). TAKEN: (239) and (240): 87, 88,
+99, 94 what 4 and 5, ENOTTY -25, STAT_HAS_OWNER 16,
+STAT_OWNED 32. Passed to our three builders (std, the C
+library, cargo's crates); std's and the C library's sides
+are written to them next. Sockets written over loopback
+with our names, not booted: read.
