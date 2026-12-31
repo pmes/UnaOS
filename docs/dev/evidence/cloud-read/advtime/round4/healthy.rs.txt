@@ -1,0 +1,248 @@
+// Fourth round (advtime), item 1: volumes made by the crate's own writers. None is damaged, so every complaint is a false alarm.
+//   cargo test --release --test healthy -- --test-threads=1 --nocapture      IMG=<folder of old-form images>  N=<seeds a version>
+include!("/root/unaos-bench/scratch/cloud/wave36/advtime/r4/gen.rs");
+use std::collections::BTreeSet;
+use unafs::{FileKind, clock::{Now, Stamp}};
+fn hook() { unafs::clock::set_fine_clock_hook(|| CLK.with(|c| { let (s, n, w) = c.get(); Now { at: if w == 0 { Stamp::default() } else { Stamp { secs: s, ns: n } }, fine: true, sure: w == 2 } })) }
+fn env(k: &str, d: u64) -> u64 { std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d) }
+#[derive(Default)]
+struct Tally { vols: u64, nomount: u64, unclean: u64, doubt: u64, stray: u64, high: u64, refused: u64, full: u64, norepair: u64, held: u64, freed: u64, scrubbed: u64, after: u64, changed: u64, refusals: BTreeMap<String, u64>, first: Vec<String> }
+fn seen<D: BlockDevice>(fs: &mut UnaFS<D>) -> BTreeMap<String, u64> {
+    let mut out = BTreeMap::new();
+    let mut todo = vec![(String::new(), fs.superblock().root_inode)]; let mut was = BTreeSet::new();
+    while let Some((p, id)) = todo.pop() {
+        if !was.insert(id) { continue }
+        let s = match fs.read_inode(id) { Err(e) => format!("ERR {e}"), Ok(i) => {
+            let mut s = format!("{:?} {} {} {} {} {:?}", i.kind, i.size, i.mtime, i.mtime_ns, i.ctime, i.attributes);
+            for k in i.large_attributes.keys() { s += &format!("{k} {:?}", fs.get_attribute(id, k).map_err(|e| format!("{e}"))); }
+            if i.kind == FileKind::Directory { match fs.ls(id) { Ok(v) => for e in v { todo.push((format!("{p}/{}", e.name), e.inode_id)) }, Err(e) => s += &format!("ERR {e}") } }
+            else { s += &format!("{:?}", fs.read_data(id, 0, i.size).map(|d| unafs::hash::hash_bytes(&d)).map_err(|e| format!("{e}"))); for n in 0..fs.versions(id).map_or(0, |v| v.len()) { s += &format!("{:?}", fs.read_version(id, n, 0, 1 << 20).map(|d| unafs::hash::hash_bytes(&d)).map_err(|e| format!("{e}"))); } }
+            s } };
+        assert!(!s.contains("Err("), "a healthy volume does not read: {p} {}", &s[..s.len().min(300)]);
+        out.insert(p, unafs::hash::hash_bytes(s.as_bytes()));
+    }
+    out
+}
+impl Tally {
+    fn say(&mut self, tag: &str, what: String) { if self.first.len() < 12 { self.first.push(format!("{tag}: {what}")); } }
+    /// The check; a change of each kind; the repair; the check again; nothing may read otherwise.
+    fn judge<D: BlockDevice>(&mut self, tag: &str, fs: Result<UnaFS<D>, unafs::fs::FileSystemError>) {
+        self.vols += 1;
+        let mut fs = match fs { Ok(f) => f, Err(e) => { self.nomount += 1; self.say(tag, format!("no mount: {e}")); return } };
+        self.check(tag, &mut fs, false);
+        let was = seen(&mut fs);
+        match fs.fsck(true) {
+            Err(e) => { self.norepair += 1; self.say(tag, format!("repair: {e}")) }
+            Ok(r) => { self.freed += r.reclaimed_blocks; self.scrubbed += r.scrubbed_catalog_entries as u64; if r.in_doubt() { self.held += 1; self.say(tag, "repair held".into()) } if r.reclaimed_blocks > 0 { self.say(tag, format!("repair gave back {}", r.reclaimed_blocks)) } }
+        }
+        if seen(&mut fs) != was { self.changed += 1; self.say(tag, "reads otherwise after the repair".into()) }
+        let root = fs.superblock().root_inode;
+        let mut one = |fs: &mut UnaFS<D>, what: &str, r: Result<(), unafs::fs::FileSystemError>| if let Err(e) = r { let _ = &fs; if matches!(e, unafs::fs::FileSystemError::NoSpace) { self.full += 1 } else { self.refused += 1; if self.first.len() < 12 { self.first.push(format!("{tag}: {what} refused: {e}")) } } };
+        let r = fs.mkdir(root, "zz dir".into()).map(|_| ()); one(&mut fs, "mkdir", r);
+        let r = fs.create_file(root, "zz file".into()).and_then(|f| { fs.write_data(f, 0, &[1; 5000])?; fs.set_attribute(f, "k".into(), A::Int(1))?; fs.set_times(f, 1, 2, 3)?; fs.rename(root, "zz file", root, "zz other") }); one(&mut fs, "file", r);
+        for n in ["zz other", "zz file"] { if fs.ls(root).unwrap().iter().any(|e| e.name == n) { let r = fs.unlink(root, n).map(|_| ()); one(&mut fs, "unlink", r); } }
+        if let Some(e) = fs.ls(root).unwrap().into_iter().find(|e| e.kind == FileKind::File) { let r = fs.write_data(e.inode_id, 0, b"new"); one(&mut fs, "write", r); let r = fs.unlink(root, &e.name).map(|_| ()); one(&mut fs, "unlink", r); }
+        self.check(tag, &mut fs, true);
+    }
+    fn check<D: BlockDevice>(&mut self, tag: &str, fs: &mut UnaFS<D>, after: bool) {
+        match fs.fsck(false) {
+            Err(e) => { if after { self.after += 1 } else { self.unclean += 1 } self.say(tag, format!("check: {e}")) }
+            Ok(r) => {
+                if !r.is_clean() { if after { self.after += 1 } else { self.unclean += 1 } self.say(tag, format!("after={after} {:?}", r.why())) }
+                self.doubt += r.in_doubt() as u64;
+                self.stray += (r.stray_inodes.len() + r.stray_snapshots.len() + r.torn_inodes.len() + r.torn_snapshots.len() != 0) as u64;
+                self.high += (r.high_blocks != 0) as u64;
+            }
+        }
+    }
+    fn refusals(&mut self, st: &St) { for (k, n) in &st.refused { *self.refusals.entry(k.clone()).or_default() += n; } }
+    fn end(self, what: &str) {
+        println!("note {what}: volumes {} | not mounted {} | called unclean {} | in doubt {} | stray or torn named {} | counted high {} | a change refused {} (no space {}) | repair refused {} held {} | blocks given back {} | index entries taken away {} | reads otherwise {} | unclean after {}", self.vols, self.nomount, self.unclean, self.doubt, self.stray, self.high, self.refused, self.full, self.norepair, self.held, self.freed, self.scrubbed, self.changed, self.after);
+        if !self.refusals.is_empty() { println!("note   refused while writing: {:?}", self.refusals); }
+        let bad = self.nomount + self.unclean + self.doubt + self.stray + self.refused + self.norepair + self.held + self.freed + self.changed + self.after;
+        for f in &self.first { println!("note   {f}"); }
+        println!("{} {what}: false alarms {bad} in {} volumes", if bad == 0 { "holds" } else { "FAULT" }, self.vols);
+    }
+}
+fn made(seed: u64, v: u32, mb: u64, ops: u64, holes: bool) -> (UnaFS<Mem>, St, Rng) {
+    CLK.with(|c| c.set((1_800_000_000 + seed, 7, 2)));
+    let mut fs = UnaFS::format_with_version(Mem::new(mb), mb, v).unwrap();
+    let mut r = Rng(0xD1B5_4A32_D192_ED03 ^ (seed * 7919 + v as u64)); let mut st = St::default();
+    fs.set_versioning(seed % 3 != 0);
+    churn(&mut fs, &mut r, &mut st, ops, holes);
+    (fs, st, r)
+}
+#[test]
+fn h1_random_writers() {
+    hook();
+    for v in 3..=7 { for holes in [false, true] {
+        let (mut t, mut q) = (Tally::default(), Tally::default());
+        for s in 0..env("N", 150) {
+            let (mut fs, mut st, mut r) = made(s, v, 4, 40, holes);
+            for part in 0..3 { let b = fs.into_device(); t.judge(&format!("v{v} seed {s} part {part}"), UnaFS::mount(b.clone())); fs = UnaFS::mount(b).unwrap(); fs.set_versioning(s % 3 != 0); churn(&mut fs, &mut r, &mut st, 40, holes); }
+            let waits = !fs.reclaim_queue().unwrap().is_empty(); (if waits { &mut q } else { &mut t }).judge(&format!("v{v} seed {s} end, same mount"), Ok(fs)); t.refusals(&st);
+        }
+        t.end(&format!("random, version {v}, holes {holes}")); q.end(&format!("random, version {v}, holes {holes}, with a reclaim queue that still waits (snapshot_drop_enqueue)"));
+    } }
+}
+#[test]
+fn h2_older_crates() {
+    hook();
+    let Ok(dirs) = std::env::var("IMG") else { println!("note no IMG"); return };
+    for d in dirs.split(':') {
+        let (mut t, mut u) = (Tally::default(), Tally::default());
+        let mut names: Vec<_> = std::fs::read_dir(d).unwrap().map(|e| e.unwrap().path()).collect(); names.sort();
+        for (k, p) in names.iter().enumerate() {
+            let m = Mem { b: std::fs::read(p).unwrap(), log: None, cap: 0 }; let tag = p.file_name().unwrap().to_str().unwrap().to_string();
+            t.judge(&tag, UnaFS::mount(m.clone()));
+            let mut fs = UnaFS::mount(m).unwrap(); let mut st = St::default(); let mut r = Rng(77 + k as u64); st.k = 1 << 20;
+            // the files it finds are the ones it changes
+            let mut todo = vec![fs.superblock().root_inode]; while let Some(x) = todo.pop() { st.dirs.push(x); for e in fs.ls(x).unwrap() { if e.kind == FileKind::Directory { todo.push(e.inode_id) } else { st.files.push((x, e.name, e.inode_id)) } } }
+            churn(&mut fs, &mut r, &mut st, 60, k % 2 == 0); u.refusals(&st);
+            u.judge(&tag, UnaFS::mount(fs.into_device()));
+        }
+        let c = d.split('/').rev().nth(1).unwrap().to_string();
+        t.end(&format!("written by {c}, as found")); u.end(&format!("written by {c}, then changed by 0e28f524b"));
+    }
+}
+#[test]
+fn h3_power_cuts() {
+    hook();
+    for v in [3, 5, 6, 7] { for lose in [false, true] {
+        let mut t = Tally::default(); let mut r2 = Rng(4242 + v as u64);
+        for s in 0..env("N", 150) / 10 {
+            let (fs, mut st, mut r) = made(900 + s, v, 2, 30, s % 2 == 0);
+            let mut m = fs.into_device(); let base = m.b.clone(); m.log = Some(vec![]);
+            let mut fs = UnaFS::mount(m).unwrap(); fs.set_versioning(true);
+            churn(&mut fs, &mut r, &mut st, 6, s % 2 == 0);
+            if s % 3 == 0 { let _ = fs.grow(700 + s); }
+            let log = fs.into_device().log.unwrap();
+            let step = (log.len() / 60).max(1);
+            for cut in (0..=log.len()).step_by(step) {
+                let last = log[..cut].iter().rposition(|w| w.is_none()).unwrap_or(0);
+                let mut b = base.clone();
+                for (k, w) in log[..cut].iter().enumerate() { if let Some((id, d)) = w { if lose && k >= last && r2.n(2) == 0 { continue } b[*id as usize * BLK..][..BLK].copy_from_slice(d); } }
+                t.judge(&format!("v{v} seed {s} cut {cut} of {}", log.len()), UnaFS::mount(Mem { b, log: None, cap: 0 }));
+            }
+        }
+        t.end(&format!("power cut, version {v}, writes since the last flush {}", if lose { "half lost" } else { "all kept" }));
+    } }
+}
+#[test]
+fn h4_nearly_full() {
+    hook();
+    for v in 3..=7 {
+        let mut t = Tally::default();
+        for s in 0..env("N", 150) / 5 {
+            let (mut fs, mut st, mut r) = made(3000 + s, v, 1, 60, s % 2 == 0);
+            let root = fs.superblock().root_inode;
+            let f = fs.create_file(root, "filler".into());
+            if let Ok(f) = f { let mut at = 0; let mut n = 64 * BLK; while n >= BLK { match fs.write_data(f, at, &vec![3; n]) { Ok(_) => at += n as u64, Err(_) => n /= 2 } } }
+            t.judge(&format!("v{v} seed {s} full"), UnaFS::mount(Mem { b: fs.device().b.clone(), log: None, cap: 0 }));
+            churn(&mut fs, &mut r, &mut st, 60, true); t.refusals(&st);
+            t.judge(&format!("v{v} seed {s} worked on while full"), UnaFS::mount(fs.into_device()));
+        }
+        t.end(&format!("full, version {v}"));
+    }
+}
+#[test]
+fn h5_grown_and_migrated() {
+    hook();
+    let mut t = Tally::default(); let mut u = Tally::default(); let mut w = Tally::default(); let mut x = Tally::default();
+    for s in 0..env("N", 150) { let v = 3 + (s % 5) as u32;
+        let (fs, st, _) = made(5000 + s, v, 2, 50, s % 2 == 0); let _ = st;
+        let mut b = fs.into_device(); let old = b.clone(); b.b.resize((3 << 20) + (s as usize % 7) * BLK * 37, 0); let to = b.block_count();
+        let tag = format!("v{v} seed {s}");
+        match unafs::fs::grow(b.clone(), to) { Ok((fs, _)) => t.judge(&tag, UnaFS::mount(fs.into_device())), Err(e) => { t.vols += 1; t.refused += 1; t.say(&tag, format!("grow: {e}")) } }
+        if v >= 5 { let mut fs = UnaFS::mount(b).unwrap(); if fs.grow_interrupted_before_superblock(to).is_ok() { u.judge(&tag, UnaFS::mount(fs.into_device())); } }
+        let mut fs = UnaFS::mount(old.clone()).unwrap(); if v < 7 && fs.migrate_interrupted_before_superblock().is_ok() { w.judge(&tag, UnaFS::mount(fs.into_device())); }
+        if v < 6 { let mut from = UnaFS::mount(old).unwrap(); let mut into = UnaFS::format(Mem::new(6), 6).unwrap(); unafs::legacy::migrate_k8_into(&mut from, &mut into).unwrap(); x.judge(&tag, UnaFS::mount(into.into_device())); }
+    }
+    t.end("grown"); u.end("cut off while growing"); w.end("cut off while changing its version"); x.end("copied into a new volume (migrate_k8_into)");
+}
+#[test]
+fn h6_huge_folders() {
+    hook();
+    let mut t = Tally::default();
+    for (v, n, long) in [(5, 3000, false), (6, 3000, true), (7, 3000, true), (7, 60_000, false), (7, 12_000, true)] {
+        let mut fs = UnaFS::format_with_version(Mem::new(320), 320, v).unwrap(); let r = fs.superblock().root_inode; let d = fs.mkdir(r, "d".into()).unwrap();
+        let mut k = 0; while k < n { let m = (n - k).min(3000); let b = (k..k + m).map(|j| unafs::fs::BatchFile { name: format!("{j:06}{}", "x".repeat(if long { (j % 240) as usize } else { 0 })), data: vec![], attributes: BTreeMap::new() }).collect(); fs.create_files_batch(d, b).unwrap(); k += m; }
+        if v == 7 { fs.snapshot_create("s".into(), "p".into(), 1).unwrap(); for j in (0..50).step_by(3) { let e = fs.ls(d).unwrap()[j * 7].name.clone(); fs.unlink(d, &e).unwrap(); } }
+        t.judge(&format!("v{v} {n} names, long {long}"), UnaFS::mount(fs.into_device()));
+    }
+    t.end("one huge folder");
+}
+#[test]
+fn h7_sealed() {
+    hook();
+    use unafs::keyslot::{KdfParams, KeySlot, Unlock};
+    let mut x = 88172645463325252u64; let mut rng = move |b: &mut [u8]| for c in b { x ^= x << 13; x ^= x >> 7; x ^= x << 17; *c = (x >> 33) as u8; };
+    let (mut t, mut u) = (Tally::default(), Tally::default());
+    for s in 0..env("N", 150) / 3 {
+        let (fs, mut st, mut r) = made(7000 + s, 7, 2, 50, s % 2 == 0); let mut b = fs.into_device();
+        // a key slot over plain contents
+        let (slot, _w) = KeySlot::seal(b"pw", KdfParams::FLOOR, &mut rng).unwrap();
+        let mut k = UnaFS::mount(b.clone()).unwrap(); k.set_key_slot(slot).unwrap(); let kb = k.into_device();
+        assert!(UnaFS::mount(kb.clone()).is_err());
+        let mut fs = UnaFS::mount_with(kb, &Unlock::Password(b"pw")).unwrap(); let (mut st2, mut r9) = (St::default(), Rng(s + 1)); st2.k = 1 << 20; churn(&mut fs, &mut r9, &mut st2, 30, true);
+        u.judge(&format!("seed {s} keyed"), UnaFS::mount_with(fs.into_device(), &Unlock::Password(b"pw")));
+        // enciphered
+        let (slot, _w, key) = KeySlot::seal_ciphered(b"pw", KdfParams::FLOOR, &mut rng).unwrap();
+        let mut d = unafs::storage::MemDevice::new(); unafs::fs::encipher(&mut b, &mut d, &slot, &key).unwrap(); let raw = d.into_bytes();
+        let dev = |b: Vec<u8>| unafs::storage::MemDevice::from_bytes(b);
+        t.judge(&format!("seed {s} enciphered"), UnaFS::mount_with_key(dev(raw.clone()), &key));
+        let mut fs = UnaFS::mount_with_key(dev(raw), &key).unwrap(); churn(&mut fs, &mut r, &mut st, 40, s % 2 == 0); let raw = fs.into_device().into_bytes();
+        t.judge(&format!("seed {s} enciphered, changed"), UnaFS::mount_with(dev(raw), &Unlock::Password(b"pw")));
+    }
+    t.end("enciphered volumes"); u.end("volumes with a key slot");
+}
+#[test]
+fn h8_every_fill() {
+    // An inode whose record ends at every offset of its block: the trailers meet the block's end in every way there is.
+    hook();
+    for v in [3, 5, 6, 7] { let mut t = Tally::default(); let mut files = 0u64; let mut refused = BTreeMap::<String, u64>::new();
+        for style in 0..5u32 { for lot in 0..14u64 {
+            CLK.with(|c| c.set((1_800_000_000, 1 + style, 2)));
+            let mut fs = UnaFS::format_with_version(Mem::new(12), 12, v).unwrap(); let r = fs.superblock().root_inode;
+            for n in (lot * 300)..(lot + 1) * 300 {
+                let made = (|| -> Result<(), unafs::fs::FileSystemError> {
+                    let f = if style == 4 { fs.mkdir(r, format!("{n}{}", "q".repeat((n % 200) as usize)))? } else { fs.create_file(r, format!("{n}{}", "q".repeat((n * style as u64 % 200) as usize)))? };
+                    let fill = if style == 1 { A::Blob(vec![0; n as usize]) } else { A::Blob(vec![0xFE; n as usize]) };
+                    if style < 4 { fs.write_data(f, if style == 3 { 9000 } else { 0 }, &[5; 5000])?; }
+                    fs.set_attribute(f, "fill".into(), fill)?;
+                    if style == 2 && v == 7 { fs.set_versioning(true); fs.write_data(f, 3, b"other")?; fs.write_data(f, 3, b"othe2")?; fs.set_versioning(false); }
+                    Ok(()) })();
+                files += 1; if let Err(e) = made { *refused.entry(format!("{e}")).or_default() += 1; }
+            }
+            t.judge(&format!("v{v} style {style} lot {lot}"), UnaFS::mount(fs.into_device()));
+        } }
+        println!("note   version {v}: {files} inodes, refused {refused:?}"); t.end(&format!("every fill of an inode block, version {v}")); }
+}
+#[test]
+fn h9_other_kinds_and_queue() {
+    hook();
+    let (mut t, mut u) = (Tally::default(), Tally::default());
+    for s in 0..env("N", 150) / 3 {
+        let (mut fs, _, _) = made(9000 + s, 6 + (s % 2) as u32, 3, 40, false); let r = fs.superblock().root_inode;
+        for k in 0..3 { let _ = fs.create_inode(BTreeMap::from([("k".to_string(), A::Int(k))])).and_then(|l| fs.write_data(l, 0, b"/a/b")); }
+        t.judge(&format!("seed {s}"), UnaFS::mount(Mem { b: fs.device().b.clone(), log: None, cap: 0 }));
+        for k in 0..3u64 { let _ = fs.snapshot_create(format!("q{k}"), "p".into(), k); let _ = fs.create_file(r, format!("after{k}")); }
+        for e in fs.snapshot_index().unwrap() { let _ = fs.snapshot_drop_enqueue(e.generation); }
+        let q = fs.reclaim_queue().unwrap().len();
+        u.judge(&format!("seed {s} queue {q}, same mount"), Ok(fs));
+    }
+    t.end("inodes in no folder (create_inode)"); u.end("a reclaim queue that still waits (snapshot_drop_enqueue)");
+}
+#[test]
+fn h10_through_a_view() {
+    hook();
+    let (mut t, mut q, mut drained) = (0u64, 0u64, 0u64);
+    for s in 0..env("N", 150) { let (mut fs, _, _) = made(11_000 + s, 3 + (s % 5) as u32, 3, 40, false);
+        let plain = UnaFS::mount_view(Mem { b: fs.device().b.clone(), log: None, cap: 0 }).unwrap().fsck(false).unwrap().is_clean(); t += !plain as u64;
+        // the power goes between the two commits of a snapshot's drop
+        let g = fs.snapshot_create("q".into(), "p".into(), 1); let r = fs.superblock().root_inode; let n = fs.create_file(r, "after".into()); let (Ok(g), Ok(_)) = (g, n) else { continue };
+        fs.snapshot_drop_enqueue(g).unwrap(); let b = fs.into_device();
+        q += !UnaFS::mount_view(b.clone()).unwrap().fsck(false).unwrap().is_clean() as u64;
+        drained += !UnaFS::mount(b).unwrap().fsck(false).unwrap().is_clean() as u64; }
+    println!("{} check through mount_view (no drain): healthy volumes called unclean {t} of {}; after a power cut inside snapshot_drop {q}; the same volumes mounted: {drained}", if t + drained == 0 { "holds" } else { "FAULT" }, env("N", 150));
+}

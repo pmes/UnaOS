@@ -1,0 +1,8 @@
+c=$1; S=/root/unaos-bench/scratch/cloud/wave36/advtime
+ mkdir -p $S/r4/mk/$c/tree $S/r4/mk/$c/crate/src $S/r4/mk/$c/img; cd $S/r4
+ [ -d mk/$c/tree/unaos ] || git -C /home/user/exec/advtime archive $c unaos/libs unaos/crates/una-abi | tar x -C mk/$c/tree
+ sed "s#../../gen.rs#$S/r4/gen.rs#" mk/main.rs > mk/$c/crate/src/main.rs
+ f='["fine"]'; grep -q set_fine mk/$c/tree/unaos/libs/fs/unafs/src/clock.rs || f='[]'
+ printf '[workspace]\n[package]\nname = "mk"\nversion = "0.0.0"\nedition = "2024"\n[features]\ndefault = %s\nfine = []\n[dependencies]\nunafs = { path = "../tree/unaos/libs/fs/unafs", default-features = false }\n' "$f" > mk/$c/crate/Cargo.toml
+ sed 's/advprobe/mk/' p/Cargo.lock > mk/$c/crate/Cargo.lock
+ (ulimit -v 6000000; CGDIR=$S/r4/mk/$c/crate CGTD=$S/tgt-r4-mk-$c $S/cg.sh run --release -- $S/r4/mk/$c/img 200) 2>&1 | awk '/^error/||/^ *-->/||/^made/||/^not clean/||/panicked/' | tail -12 | cut -c1-200

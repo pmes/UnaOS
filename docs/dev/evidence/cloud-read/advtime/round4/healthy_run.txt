@@ -1,0 +1,211 @@
+test h1_random_writers ... note random, version 3, holes false: volumes 598 | not mounted 0 | called unclean 0 | in doubt 0 | stray or torn named 0 | counted high 0 | a change refused 0 (no space 0) | repair refused 0 held 0 | blocks given back 0 | index entries taken away 0 | reads otherwise 0 | unclean after 0
+holds random, version 3, holes false: false alarms 0 in 598 volumes
+note random, version 3, holes false, with a reclaim queue that still waits (snapshot_drop_enqueue): volumes 2 | not mounted 0 | called unclean 2 | in doubt 0 | stray or torn named 0 | counted high 2 | a change refused 0 (no space 0) | repair refused 0 held 0 | blocks given back 47 | index entries taken away 0 | reads otherwise 0 | unclean after 0
+note   v3 seed 18 end, same mount: after=false Some("blocks without an owner: 14, first 45")
+note   v3 seed 18 end, same mount: repair gave back 14
+note   v3 seed 30 end, same mount: after=false Some("blocks without an owner: 33, first 59")
+note   v3 seed 30 end, same mount: repair gave back 33
+FAULT random, version 3, holes false, with a reclaim queue that still waits (snapshot_drop_enqueue): false alarms 49 in 2 volumes
+note random, version 3, holes true: volumes 598 | not mounted 0 | called unclean 0 | in doubt 0 | stray or torn named 0 | counted high 0 | a change refused 0 (no space 0) | repair refused 0 held 0 | blocks given back 0 | index entries taken away 0 | reads otherwise 0 | unclean after 0
+holds random, version 3, holes true: false alarms 0 in 598 volumes
+note random, version 3, holes true, with a reclaim queue that still waits (snapshot_drop_enqueue): volumes 2 | not mounted 0 | called unclean 2 | in doubt 4 | stray or torn named 0 | counted high 4 | a change refused 0 (no space 0) | repair refused 0 held 2 | blocks given back 0 | index entries taken away 0 | reads otherwise 0 | unclean after 2
+note   v3 seed 65 end, same mount: after=false Some("damaged inodes: 3, first 5")
+note   v3 seed 65 end, same mount: repair held
+note   v3 seed 65 end, same mount: after=true Some("damaged inodes: 3, first 5")
+note   v3 seed 107 end, same mount: after=false Some("damaged inodes: 3, first 24")
+note   v3 seed 107 end, same mount: repair held
+note   v3 seed 107 end, same mount: after=true Some("damaged inodes: 3, first 24")
+FAULT random, version 3, holes true, with a reclaim queue that still waits (snapshot_drop_enqueue): false alarms 10 in 2 volumes
+note random, version 4, holes false: volumes 598 | not mounted 0 | called unclean 0 | in doubt 0 | stray or torn named 0 | counted high 0 | a change refused 0 (no space 0) | repair refused 0 held 0 | blocks given back 0 | index entries taken away 0 | reads otherwise 0 | unclean after 0
+holds random, version 4, holes false: false alarms 0 in 598 volumes
+note random, version 4, holes false, with a reclaim queue that still waits (snapshot_drop_enqueue): volumes 2 | not mounted 0 | called unclean 2 | in doubt 0 | stray or torn named 0 | counted high 2 | a change refused 0 (no space 0) | repair refused 0 held 0 | blocks given back 51 | index entries taken away 0 | reads otherwise 0 | unclean after 0
+note   v4 seed 28 end, same mount: after=false Some("blocks without an owner: 17, first 38")
+note   v4 seed 28 end, same mount: repair gave back 17
+note   v4 seed 124 end, same mount: after=false Some("blocks without an owner: 34, first 80")
+note   v4 seed 124 end, same mount: repair gave back 34
+FAULT random, version 4, holes false, with a reclaim queue that still waits (snapshot_drop_enqueue): false alarms 53 in 2 volumes
+note random, version 4, holes true: volumes 597 | not mounted 0 | called unclean 0 | in doubt 0 | stray or torn named 0 | counted high 0 | a change refused 0 (no space 0) | repair refused 0 held 0 | blocks given back 0 | index entries taken away 0 | reads otherwise 0 | unclean after 0
+holds random, version 4, holes true: false alarms 0 in 597 volumes
+note random, version 4, holes true, with a reclaim queue that still waits (snapshot_drop_enqueue): volumes 3 | not mounted 0 | called unclean 3 | in doubt 6 | stray or torn named 0 | counted high 6 | a change refused 0 (no space 0) | repair refused 0 held 3 | blocks given back 0 | index entries taken away 0 | reads otherwise 0 | unclean after 3
+note   v4 seed 18 end, same mount: after=false Some("damaged inodes: 3, first 26")
+note   v4 seed 18 end, same mount: repair held
+note   v4 seed 18 end, same mount: after=true Some("damaged inodes: 3, first 26")
+note   v4 seed 90 end, same mount: after=false Some("damaged inodes: 4, first 8")
+note   v4 seed 90 end, same mount: repair held
+note   v4 seed 90 end, same mount: after=true Some("damaged inodes: 4, first 8")
+note   v4 seed 139 end, same mount: after=false Some("damaged inodes: 1, first 7")
+note   v4 seed 139 end, same mount: repair held
+note   v4 seed 139 end, same mount: after=true Some("damaged inodes: 1, first 7")
+FAULT random, version 4, holes true, with a reclaim queue that still waits (snapshot_drop_enqueue): false alarms 15 in 3 volumes
+note random, version 5, holes false: volumes 595 | not mounted 0 | called unclean 0 | in doubt 0 | stray or torn named 0 | counted high 0 | a change refused 0 (no space 0) | repair refused 0 held 0 | blocks given back 0 | index entries taken away 0 | reads otherwise 0 | unclean after 0
+holds random, version 5, holes false: false alarms 0 in 595 volumes
+note random, version 5, holes false, with a reclaim queue that still waits (snapshot_drop_enqueue): volumes 5 | not mounted 0 | called unclean 5 | in doubt 0 | stray or torn named 0 | counted high 5 | a change refused 0 (no space 0) | repair refused 0 held 0 | blocks given back 114 | index entries taken away 0 | reads otherwise 0 | unclean after 0
+note   v5 seed 3 end, same mount: after=false Some("blocks without an owner: 8, first 27")
+note   v5 seed 3 end, same mount: repair gave back 8
+note   v5 seed 87 end, same mount: after=false Some("blocks without an owner: 27, first 25")
+note   v5 seed 87 end, same mount: repair gave back 27
+note   v5 seed 120 end, same mount: after=false Some("blocks without an owner: 17, first 3")
+note   v5 seed 120 end, same mount: repair gave back 17
+note   v5 seed 125 end, same mount: after=false Some("blocks without an owner: 26, first 31")
+note   v5 seed 125 end, same mount: repair gave back 26
+note   v5 seed 135 end, same mount: after=false Some("blocks without an owner: 36, first 13")
+note   v5 seed 135 end, same mount: repair gave back 36
+FAULT random, version 5, holes false, with a reclaim queue that still waits (snapshot_drop_enqueue): false alarms 119 in 5 volumes
+note random, version 5, holes true: volumes 597 | not mounted 0 | called unclean 0 | in doubt 0 | stray or torn named 0 | counted high 0 | a change refused 0 (no space 0) | repair refused 0 held 0 | blocks given back 0 | index entries taken away 0 | reads otherwise 0 | unclean after 0
+holds random, version 5, holes true: false alarms 0 in 597 volumes
+note random, version 5, holes true, with a reclaim queue that still waits (snapshot_drop_enqueue): volumes 3 | not mounted 0 | called unclean 3 | in doubt 6 | stray or torn named 0 | counted high 6 | a change refused 0 (no space 0) | repair refused 0 held 3 | blocks given back 0 | index entries taken away 0 | reads otherwise 0 | unclean after 3
+note   v5 seed 125 end, same mount: after=false Some("damaged inodes: 2, first 33")
+note   v5 seed 125 end, same mount: repair held
+note   v5 seed 125 end, same mount: after=true Some("damaged inodes: 2, first 33")
+note   v5 seed 139 end, same mount: after=false Some("damaged inodes: 2, first 38")
+note   v5 seed 139 end, same mount: repair held
+note   v5 seed 139 end, same mount: after=true Some("damaged inodes: 2, first 38")
+note   v5 seed 144 end, same mount: after=false Some("damaged inodes: 1, first 16")
+note   v5 seed 144 end, same mount: repair held
+note   v5 seed 144 end, same mount: after=true Some("damaged inodes: 1, first 16")
+FAULT random, version 5, holes true, with a reclaim queue that still waits (snapshot_drop_enqueue): false alarms 15 in 3 volumes
+note random, version 6, holes false: volumes 594 | not mounted 0 | called unclean 0 | in doubt 0 | stray or torn named 0 | counted high 0 | a change refused 0 (no space 0) | repair refused 0 held 0 | blocks given back 0 | index entries taken away 0 | reads otherwise 0 | unclean after 0
+holds random, version 6, holes false: false alarms 0 in 594 volumes
+note random, version 6, holes false, with a reclaim queue that still waits (snapshot_drop_enqueue): volumes 6 | not mounted 0 | called unclean 6 | in doubt 0 | stray or torn named 0 | counted high 6 | a change refused 0 (no space 0) | repair refused 0 held 0 | blocks given back 163 | index entries taken away 0 | reads otherwise 0 | unclean after 0
+note   v6 seed 80 end, same mount: after=false Some("blocks without an owner: 35, first 7")
+note   v6 seed 80 end, same mount: repair gave back 35
+note   v6 seed 86 end, same mount: after=false Some("blocks without an owner: 32, first 90")
+note   v6 seed 86 end, same mount: repair gave back 32
+note   v6 seed 110 end, same mount: after=false Some("blocks without an owner: 22, first 2")
+note   v6 seed 110 end, same mount: repair gave back 22
+note   v6 seed 116 end, same mount: after=false Some("blocks without an owner: 15, first 5")
+note   v6 seed 116 end, same mount: repair gave back 15
+note   v6 seed 135 end, same mount: after=false Some("blocks without an owner: 37, first 82")
+note   v6 seed 135 end, same mount: repair gave back 37
+note   v6 seed 141 end, same mount: after=false Some("blocks without an owner: 22, first 8")
+note   v6 seed 141 end, same mount: repair gave back 22
+FAULT random, version 6, holes false, with a reclaim queue that still waits (snapshot_drop_enqueue): false alarms 169 in 6 volumes
+note random, version 6, holes true: volumes 599 | not mounted 0 | called unclean 0 | in doubt 0 | stray or torn named 0 | counted high 0 | a change refused 0 (no space 0) | repair refused 0 held 0 | blocks given back 0 | index entries taken away 0 | reads otherwise 0 | unclean after 0
+holds random, version 6, holes true: false alarms 0 in 599 volumes
+note random, version 6, holes true, with a reclaim queue that still waits (snapshot_drop_enqueue): volumes 1 | not mounted 0 | called unclean 1 | in doubt 2 | stray or torn named 0 | counted high 2 | a change refused 0 (no space 0) | repair refused 0 held 1 | blocks given back 0 | index entries taken away 0 | reads otherwise 0 | unclean after 1
+note   v6 seed 17 end, same mount: after=false Some("damaged inodes: 5, first 13")
+note   v6 seed 17 end, same mount: repair held
+note   v6 seed 17 end, same mount: after=true Some("damaged inodes: 5, first 13")
+FAULT random, version 6, holes true, with a reclaim queue that still waits (snapshot_drop_enqueue): false alarms 5 in 1 volumes
+note random, version 7, holes false: volumes 594 | not mounted 0 | called unclean 0 | in doubt 0 | stray or torn named 0 | counted high 0 | a change refused 0 (no space 0) | repair refused 0 held 0 | blocks given back 0 | index entries taken away 0 | reads otherwise 0 | unclean after 0
+holds random, version 7, holes false: false alarms 0 in 594 volumes
+note random, version 7, holes false, with a reclaim queue that still waits (snapshot_drop_enqueue): volumes 6 | not mounted 0 | called unclean 6 | in doubt 0 | stray or torn named 0 | counted high 6 | a change refused 0 (no space 0) | repair refused 0 held 0 | blocks given back 109 | index entries taken away 0 | reads otherwise 0 | unclean after 0
+note   v7 seed 7 end, same mount: after=false Some("blocks without an owner: 18, first 31")
+note   v7 seed 7 end, same mount: repair gave back 18
+note   v7 seed 32 end, same mount: after=false Some("blocks without an owner: 10, first 33")
+note   v7 seed 32 end, same mount: repair gave back 10
+note   v7 seed 33 end, same mount: after=false Some("blocks without an owner: 30, first 16")
+note   v7 seed 33 end, same mount: repair gave back 30
+note   v7 seed 81 end, same mount: after=false Some("blocks without an owner: 18, first 5")
+note   v7 seed 81 end, same mount: repair gave back 18
+note   v7 seed 136 end, same mount: after=false Some("blocks without an owner: 24, first 2")
+note   v7 seed 136 end, same mount: repair gave back 24
+note   v7 seed 138 end, same mount: after=false Some("blocks without an owner: 9, first 118")
+note   v7 seed 138 end, same mount: repair gave back 9
+FAULT random, version 7, holes false, with a reclaim queue that still waits (snapshot_drop_enqueue): false alarms 115 in 6 volumes
+note random, version 7, holes true: volumes 595 | not mounted 0 | called unclean 0 | in doubt 0 | stray or torn named 0 | counted high 0 | a change refused 0 (no space 0) | repair refused 0 held 0 | blocks given back 0 | index entries taken away 0 | reads otherwise 0 | unclean after 0
+holds random, version 7, holes true: false alarms 0 in 595 volumes
+note random, version 7, holes true, with a reclaim queue that still waits (snapshot_drop_enqueue): volumes 5 | not mounted 0 | called unclean 5 | in doubt 10 | stray or torn named 0 | counted high 10 | a change refused 0 (no space 0) | repair refused 0 held 5 | blocks given back 0 | index entries taken away 0 | reads otherwise 0 | unclean after 5
+note   v7 seed 34 end, same mount: after=false Some("damaged inodes: 1, first 54")
+note   v7 seed 34 end, same mount: repair held
+note   v7 seed 34 end, same mount: after=true Some("damaged inodes: 1, first 54")
+note   v7 seed 48 end, same mount: after=false Some("damaged inodes: 1, first 27")
+note   v7 seed 48 end, same mount: repair held
+note   v7 seed 48 end, same mount: after=true Some("damaged inodes: 1, first 27")
+note   v7 seed 114 end, same mount: after=false Some("damaged inodes: 5, first 18")
+note   v7 seed 114 end, same mount: repair held
+note   v7 seed 114 end, same mount: after=true Some("damaged inodes: 5, first 18")
+note   v7 seed 118 end, same mount: after=false Some("damaged inodes: 1, first 18")
+note   v7 seed 118 end, same mount: repair held
+note   v7 seed 118 end, same mount: after=true Some("damaged inodes: 1, first 18")
+FAULT random, version 7, holes true, with a reclaim queue that still waits (snapshot_drop_enqueue): false alarms 25 in 5 volumes
+test h2_older_crates ... note written by 654f6ff8f, as found: volumes 200 | not mounted 0 | called unclean 0 | in doubt 0 | stray or torn named 0 | counted high 0 | a change refused 0 (no space 0) | repair refused 0 held 0 | blocks given back 0 | index entries taken away 0 | reads otherwise 0 | unclean after 0
+holds written by 654f6ff8f, as found: false alarms 0 in 200 volumes
+note written by 654f6ff8f, then changed by 0e28f524b: volumes 200 | not mounted 0 | called unclean 0 | in doubt 0 | stray or torn named 0 | counted high 0 | a change refused 0 (no space 0) | repair refused 0 held 0 | blocks given back 0 | index entries taken away 0 | reads otherwise 0 | unclean after 0
+holds written by 654f6ff8f, then changed by 0e28f524b: false alarms 0 in 200 volumes
+note written by ad223a026, as found: volumes 200 | not mounted 0 | called unclean 0 | in doubt 0 | stray or torn named 0 | counted high 0 | a change refused 0 (no space 0) | repair refused 0 held 0 | blocks given back 0 | index entries taken away 0 | reads otherwise 0 | unclean after 0
+holds written by ad223a026, as found: false alarms 0 in 200 volumes
+note written by ad223a026, then changed by 0e28f524b: volumes 200 | not mounted 0 | called unclean 0 | in doubt 0 | stray or torn named 0 | counted high 0 | a change refused 0 (no space 0) | repair refused 0 held 0 | blocks given back 0 | index entries taken away 0 | reads otherwise 0 | unclean after 0
+holds written by ad223a026, then changed by 0e28f524b: false alarms 0 in 200 volumes
+note written by c14c138ce, as found: volumes 200 | not mounted 0 | called unclean 0 | in doubt 0 | stray or torn named 0 | counted high 0 | a change refused 0 (no space 0) | repair refused 0 held 0 | blocks given back 0 | index entries taken away 0 | reads otherwise 0 | unclean after 0
+holds written by c14c138ce, as found: false alarms 0 in 200 volumes
+note written by c14c138ce, then changed by 0e28f524b: volumes 200 | not mounted 0 | called unclean 0 | in doubt 0 | stray or torn named 0 | counted high 0 | a change refused 0 (no space 0) | repair refused 0 held 0 | blocks given back 0 | index entries taken away 0 | reads otherwise 0 | unclean after 0
+holds written by c14c138ce, then changed by 0e28f524b: false alarms 0 in 200 volumes
+note written by f5de93a1c0, as found: volumes 200 | not mounted 0 | called unclean 0 | in doubt 0 | stray or torn named 0 | counted high 0 | a change refused 0 (no space 0) | repair refused 0 held 0 | blocks given back 0 | index entries taken away 0 | reads otherwise 0 | unclean after 0
+holds written by f5de93a1c0, as found: false alarms 0 in 200 volumes
+note written by f5de93a1c0, then changed by 0e28f524b: volumes 200 | not mounted 0 | called unclean 0 | in doubt 0 | stray or torn named 0 | counted high 0 | a change refused 0 (no space 0) | repair refused 0 held 0 | blocks given back 0 | index entries taken away 0 | reads otherwise 0 | unclean after 0
+holds written by f5de93a1c0, then changed by 0e28f524b: false alarms 0 in 200 volumes
+test h3_power_cuts ... note power cut, version 3, writes since the last flush all kept: volumes 911 | not mounted 0 | called unclean 0 | in doubt 0 | stray or torn named 0 | counted high 0 | a change refused 0 (no space 0) | repair refused 0 held 0 | blocks given back 0 | index entries taken away 0 | reads otherwise 0 | unclean after 0
+holds power cut, version 3, writes since the last flush all kept: false alarms 0 in 911 volumes
+note power cut, version 3, writes since the last flush half lost: volumes 911 | not mounted 0 | called unclean 0 | in doubt 0 | stray or torn named 0 | counted high 0 | a change refused 0 (no space 0) | repair refused 0 held 0 | blocks given back 0 | index entries taken away 0 | reads otherwise 0 | unclean after 0
+holds power cut, version 3, writes since the last flush half lost: false alarms 0 in 911 volumes
+note power cut, version 5, writes since the last flush all kept: volumes 999 | not mounted 0 | called unclean 0 | in doubt 0 | stray or torn named 0 | counted high 0 | a change refused 0 (no space 0) | repair refused 0 held 0 | blocks given back 0 | index entries taken away 0 | reads otherwise 0 | unclean after 0
+holds power cut, version 5, writes since the last flush all kept: false alarms 0 in 999 volumes
+note power cut, version 5, writes since the last flush half lost: volumes 999 | not mounted 0 | called unclean 0 | in doubt 0 | stray or torn named 0 | counted high 0 | a change refused 0 (no space 0) | repair refused 0 held 0 | blocks given back 0 | index entries taken away 0 | reads otherwise 0 | unclean after 0
+holds power cut, version 5, writes since the last flush half lost: false alarms 0 in 999 volumes
+note power cut, version 6, writes since the last flush all kept: volumes 1228 | not mounted 0 | called unclean 0 | in doubt 0 | stray or torn named 0 | counted high 0 | a change refused 0 (no space 0) | repair refused 0 held 0 | blocks given back 0 | index entries taken away 0 | reads otherwise 0 | unclean after 0
+holds power cut, version 6, writes since the last flush all kept: false alarms 0 in 1228 volumes
+note power cut, version 6, writes since the last flush half lost: volumes 1228 | not mounted 0 | called unclean 0 | in doubt 0 | stray or torn named 0 | counted high 0 | a change refused 0 (no space 0) | repair refused 0 held 0 | blocks given back 0 | index entries taken away 0 | reads otherwise 0 | unclean after 0
+holds power cut, version 6, writes since the last flush half lost: false alarms 0 in 1228 volumes
+note power cut, version 7, writes since the last flush all kept: volumes 1275 | not mounted 0 | called unclean 0 | in doubt 0 | stray or torn named 0 | counted high 0 | a change refused 0 (no space 0) | repair refused 0 held 0 | blocks given back 0 | index entries taken away 0 | reads otherwise 0 | unclean after 0
+holds power cut, version 7, writes since the last flush all kept: false alarms 0 in 1275 volumes
+note power cut, version 7, writes since the last flush half lost: volumes 1275 | not mounted 0 | called unclean 0 | in doubt 0 | stray or torn named 0 | counted high 0 | a change refused 0 (no space 0) | repair refused 0 held 0 | blocks given back 0 | index entries taken away 0 | reads otherwise 0 | unclean after 0
+holds power cut, version 7, writes since the last flush half lost: false alarms 0 in 1275 volumes
+test h4_nearly_full ... note full, version 3: volumes 60 | not mounted 0 | called unclean 0 | in doubt 0 | stray or torn named 0 | counted high 0 | a change refused 0 (no space 138) | repair refused 0 held 0 | blocks given back 0 | index entries taken away 0 | reads otherwise 0 | unclean after 0
+note   refused while writing: {"No free space available": 655}
+holds full, version 3: false alarms 0 in 60 volumes
+note full, version 4: volumes 60 | not mounted 0 | called unclean 0 | in doubt 0 | stray or torn named 0 | counted high 0 | a change refused 0 (no space 152) | repair refused 0 held 0 | blocks given back 0 | index entries taken away 0 | reads otherwise 0 | unclean after 0
+note   refused while writing: {"No free space available": 730}
+holds full, version 4: false alarms 0 in 60 volumes
+note full, version 5: volumes 60 | not mounted 0 | called unclean 0 | in doubt 0 | stray or torn named 0 | counted high 0 | a change refused 0 (no space 157) | repair refused 0 held 0 | blocks given back 0 | index entries taken away 0 | reads otherwise 0 | unclean after 0
+note   refused while writing: {"No free space available": 774}
+holds full, version 5: false alarms 0 in 60 volumes
+note full, version 6: volumes 60 | not mounted 0 | called unclean 0 | in doubt 0 | stray or torn named 0 | counted high 0 | a change refused 0 (no space 155) | repair refused 0 held 0 | blocks given back 0 | index entries taken away 0 | reads otherwise 0 | unclean after 0
+note   refused while writing: {"No free space available": 731}
+holds full, version 6: false alarms 0 in 60 volumes
+note full, version 7: volumes 60 | not mounted 0 | called unclean 0 | in doubt 0 | stray or torn named 0 | counted high 0 | a change refused 0 (no space 140) | repair refused 0 held 0 | blocks given back 0 | index entries taken away 0 | reads otherwise 0 | unclean after 0
+note   refused while writing: {"No free space available": 700}
+holds full, version 7: false alarms 0 in 60 volumes
+test h5_grown_and_migrated ... note grown: volumes 150 | not mounted 0 | called unclean 0 | in doubt 0 | stray or torn named 0 | counted high 0 | a change refused 0 (no space 0) | repair refused 0 held 0 | blocks given back 0 | index entries taken away 0 | reads otherwise 0 | unclean after 0
+holds grown: false alarms 0 in 150 volumes
+note cut off while growing: volumes 90 | not mounted 0 | called unclean 0 | in doubt 0 | stray or torn named 0 | counted high 0 | a change refused 0 (no space 0) | repair refused 0 held 0 | blocks given back 0 | index entries taken away 0 | reads otherwise 0 | unclean after 0
+holds cut off while growing: false alarms 0 in 90 volumes
+note cut off while changing its version: volumes 120 | not mounted 0 | called unclean 0 | in doubt 0 | stray or torn named 0 | counted high 0 | a change refused 0 (no space 0) | repair refused 0 held 0 | blocks given back 0 | index entries taken away 0 | reads otherwise 0 | unclean after 0
+holds cut off while changing its version: false alarms 0 in 120 volumes
+note copied into a new volume (migrate_k8_into): volumes 90 | not mounted 0 | called unclean 0 | in doubt 0 | stray or torn named 0 | counted high 0 | a change refused 0 (no space 0) | repair refused 0 held 0 | blocks given back 0 | index entries taken away 0 | reads otherwise 0 | unclean after 0
+holds copied into a new volume (migrate_k8_into): false alarms 0 in 90 volumes
+test h6_huge_folders ... note one huge folder: volumes 5 | not mounted 0 | called unclean 0 | in doubt 0 | stray or torn named 0 | counted high 0 | a change refused 0 (no space 0) | repair refused 0 held 0 | blocks given back 0 | index entries taken away 0 | reads otherwise 0 | unclean after 0
+holds one huge folder: false alarms 0 in 5 volumes
+test h7_sealed ... note enciphered volumes: volumes 100 | not mounted 0 | called unclean 0 | in doubt 0 | stray or torn named 0 | counted high 0 | a change refused 0 (no space 0) | repair refused 0 held 0 | blocks given back 0 | index entries taken away 0 | reads otherwise 0 | unclean after 0
+holds enciphered volumes: false alarms 0 in 100 volumes
+note volumes with a key slot: volumes 50 | not mounted 0 | called unclean 0 | in doubt 0 | stray or torn named 0 | counted high 0 | a change refused 0 (no space 0) | repair refused 0 held 0 | blocks given back 0 | index entries taken away 0 | reads otherwise 0 | unclean after 0
+holds volumes with a key slot: false alarms 0 in 50 volumes
+test h8_every_fill ... note   version 3: 21000 inodes, refused {}
+note every fill of an inode block, version 3: volumes 70 | not mounted 0 | called unclean 0 | in doubt 0 | stray or torn named 0 | counted high 0 | a change refused 0 (no space 0) | repair refused 0 held 0 | blocks given back 0 | index entries taken away 0 | reads otherwise 0 | unclean after 0
+holds every fill of an inode block, version 3: false alarms 0 in 70 volumes
+note   version 5: 21000 inodes, refused {}
+note every fill of an inode block, version 5: volumes 70 | not mounted 0 | called unclean 0 | in doubt 0 | stray or torn named 0 | counted high 0 | a change refused 0 (no space 0) | repair refused 0 held 0 | blocks given back 0 | index entries taken away 0 | reads otherwise 0 | unclean after 0
+holds every fill of an inode block, version 5: false alarms 0 in 70 volumes
+note   version 6: 21000 inodes, refused {}
+note every fill of an inode block, version 6: volumes 70 | not mounted 0 | called unclean 0 | in doubt 0 | stray or torn named 0 | counted high 0 | a change refused 0 (no space 0) | repair refused 0 held 0 | blocks given back 0 | index entries taken away 0 | reads otherwise 0 | unclean after 0
+holds every fill of an inode block, version 6: false alarms 0 in 70 volumes
+note   version 7: 21000 inodes, refused {}
+note every fill of an inode block, version 7: volumes 70 | not mounted 0 | called unclean 0 | in doubt 0 | stray or torn named 0 | counted high 0 | a change refused 0 (no space 0) | repair refused 0 held 0 | blocks given back 0 | index entries taken away 0 | reads otherwise 0 | unclean after 0
+holds every fill of an inode block, version 7: false alarms 0 in 70 volumes
+test h9_other_kinds_and_queue ... note inodes in no folder (create_inode): volumes 50 | not mounted 0 | called unclean 0 | in doubt 0 | stray or torn named 0 | counted high 0 | a change refused 0 (no space 0) | repair refused 0 held 0 | blocks given back 0 | index entries taken away 0 | reads otherwise 0 | unclean after 0
+holds inodes in no folder (create_inode): false alarms 0 in 50 volumes
+note a reclaim queue that still waits (snapshot_drop_enqueue): volumes 50 | not mounted 0 | called unclean 50 | in doubt 0 | stray or torn named 0 | counted high 50 | a change refused 0 (no space 0) | repair refused 0 held 0 | blocks given back 1745 | index entries taken away 0 | reads otherwise 0 | unclean after 0
+note   seed 0 queue 3, same mount: after=false Some("blocks without an owner: 29, first 7")
+note   seed 0 queue 3, same mount: repair gave back 29
+note   seed 1 queue 3, same mount: after=false Some("blocks without an owner: 29, first 7")
+note   seed 1 queue 3, same mount: repair gave back 29
+note   seed 2 queue 3, same mount: after=false Some("blocks without an owner: 29, first 3")
+note   seed 2 queue 3, same mount: repair gave back 29
+note   seed 3 queue 3, same mount: after=false Some("blocks without an owner: 29, first 7")
+note   seed 3 queue 3, same mount: repair gave back 29
+note   seed 4 queue 6, same mount: after=false Some("blocks without an owner: 69, first 2")
+note   seed 4 queue 6, same mount: repair gave back 69
+note   seed 5 queue 3, same mount: after=false Some("blocks without an owner: 29, first 7")
+note   seed 5 queue 3, same mount: repair gave back 29
+FAULT a reclaim queue that still waits (snapshot_drop_enqueue): false alarms 1795 in 50 volumes
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 249.95s

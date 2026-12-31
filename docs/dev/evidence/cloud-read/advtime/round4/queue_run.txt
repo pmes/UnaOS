@@ -1,0 +1,68 @@
+== 0e28f524b (tgt-r4)
+test q1_repair_then_drain_at_the_next_start ... note q1: the check with a waiting queue: clean false 42 leaked 42
+note q1: repair gave back 42
+note q1: repaired; the queue still holds Ok(1) entries
+note q1: the check right after: Ok(true)
+note q1: after the next start: Ok((false, 59, [], Some("blocks counted too low: 59, first 2")))
+FAULT q1: a later file of Ok(3829760) bytes; ["/alive: Inode error: Serialization error: decode error: Inode: field `Inode.kind` at byte 8: no variant 3570717908", "/new: 32 of 40 blocks hold another file's bytes"]
+test q2_queue_waits_behind_a_damaged_snapshot_list ... note q2 the count, bit 0: opened, queue Ok(1), check Ok(Some("damaged inodes: 1, first 3"))
+note q2 the count, bit 0: accepted: Ok((42, false, Some("blocks without an owner: 42, first 7")))
+note q2 the count, bit 0: a second repair: Ok((0, false, None))
+note q2 the count, bit 0: repaired; the queue still holds Ok(1) entries
+note q2 the count, bit 0: the check right after: Ok(true)
+note q2 the count, bit 0: after the next start: Ok((false, 59, [], Some("blocks counted too low: 59, first 2")))
+holds q2 the count, bit 0: a later file of Err(CorruptVolume("index node: bad magic")) bytes; []
+note q2 a byte in the entry: opened, queue Ok(0), check Ok(None)
+note q2 a byte in the entry: accepted: Ok((0, false, None))
+note q2 a byte in the entry: a second repair: Ok((0, false, None))
+note q2 a byte in the entry: repaired; the queue still holds Ok(0) entries
+note q2 a byte in the entry: the check right after: Ok(true)
+note q2 a byte in the entry: after the next start: Ok((true, 0, [], None))
+holds q2 a byte in the entry: a later file of Ok(3563520) bytes; []
+test q3_the_drain_of_a_drop_fails ... note q3: write 9 of the drop failed (Storage error: IO Error: one failed write), the queue holds 1, standing Settled; repair: Ok(42)
+note q3: repaired; the queue still holds Ok(0) entries
+note q3: the check right after: Ok(false)
+note q3: after the next start: Ok((false, 0, [2, 5], Some("damaged inodes: 2, first 2")))
+FAULT q3: a later file of Ok(3698688) bytes; ["/alive: Inode error: Serialization error: decode error: Inode: field `Inode.kind` at byte 8: no variant 3284386755"]
+note q3: write 10 of the drop failed (Storage error: IO Error: one failed write), the queue holds 1, standing Settled; repair: Ok(42)
+note q3: write 11 of the drop failed (Storage error: IO Error: one failed write), the queue holds 1, standing Settled; repair: Ok(42)
+note q3: write 12 of the drop failed (Storage error: IO Error: one failed write), the queue holds 1, standing Settled; repair: Ok(42)
+note q3: write 13 of the drop failed (Storage error: IO Error: one failed write), the queue holds 1, standing Settled; repair: Ok(42)
+note q3: write 14 of the drop failed (Storage error: IO Error: one failed write), the queue holds 1, standing Settled; repair: Ok(42)
+note q3: write 15 of the drop failed (Storage error: IO Error: one failed write), the queue holds 1, standing Settled; repair: Ok(42)
+note q3: 7 of 60 places leave a queue that waits
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.14s
+== ad223a026 (tgt-r4-a22)
+test q1_repair_then_drain_at_the_next_start ... note q1: the check with a waiting queue: clean false 42 leaked 42
+note q1: repair gave back 42
+note q1: repaired; the queue still holds Ok(1) entries
+note q1: the check right after: Ok(true)
+note q1: after the next start: Ok((false, 59, [], Some("blocks counted too low: 59, first 2")))
+FAULT q1: a later file of Ok(3829760) bytes; ["/alive: Inode error: Serialization error: decode error: Inode: field `Inode.kind` at byte 8: no variant 3570717908", "/new: 32 of 40 blocks hold another file's bytes"]
+test q2_queue_waits_behind_a_damaged_snapshot_list ... note q2 the count, bit 0: opened, queue Ok(0), check Ok(Some("blocks without an owner: 6, first 10"))
+note q2 the count, bit 0: accepted: Ok((6, false, Some("blocks without an owner: 6, first 10")))
+note q2 the count, bit 0: a second repair: Ok((0, false, None))
+note q2 the count, bit 0: repaired; the queue still holds Ok(0) entries
+note q2 the count, bit 0: the check right after: Ok(true)
+note q2 the count, bit 0: after the next start: Ok((true, 0, [], None))
+holds q2 the count, bit 0: a later file of Ok(3608576) bytes; []
+note q2 a byte in the entry: opened, queue Ok(0), check Ok(None)
+note q2 a byte in the entry: accepted: Ok((0, false, None))
+note q2 a byte in the entry: a second repair: Ok((0, false, None))
+note q2 a byte in the entry: repaired; the queue still holds Ok(0) entries
+note q2 a byte in the entry: the check right after: Ok(true)
+note q2 a byte in the entry: after the next start: Ok((true, 0, [], None))
+holds q2 a byte in the entry: a later file of Ok(3563520) bytes; []
+test q3_the_drain_of_a_drop_fails ... note q3: write 9 of the drop failed (Storage error: IO Error: one failed write), the queue holds 1, standing Settled; repair: Ok(42)
+note q3: repaired; the queue still holds Ok(0) entries
+note q3: the check right after: Ok(false)
+note q3: after the next start: Ok((false, 0, [2, 5], Some("damaged inodes: 2, first 2")))
+FAULT q3: a later file of Ok(3698688) bytes; ["/alive: Inode error: Serialization error: decode error: Inode: field `Inode.kind` at byte 8: no variant 3284386755"]
+note q3: write 10 of the drop failed (Storage error: IO Error: one failed write), the queue holds 1, standing Settled; repair: Ok(42)
+note q3: write 11 of the drop failed (Storage error: IO Error: one failed write), the queue holds 1, standing Settled; repair: Ok(42)
+note q3: write 12 of the drop failed (Storage error: IO Error: one failed write), the queue holds 1, standing Settled; repair: Ok(42)
+note q3: write 13 of the drop failed (Storage error: IO Error: one failed write), the queue holds 1, standing Settled; repair: Ok(42)
+note q3: write 14 of the drop failed (Storage error: IO Error: one failed write), the queue holds 1, standing Settled; repair: Ok(42)
+note q3: write 15 of the drop failed (Storage error: IO Error: one failed write), the queue holds 1, standing Settled; repair: Ok(42)
+note q3: 7 of 60 places leave a queue that waits
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.15s

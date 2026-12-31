@@ -1,0 +1,22 @@
+// Old-form images: the writer of tests/gen.rs linked with an older crate. args: out folder, how many
+include!("../../gen.rs");
+#[cfg(feature = "fine")]
+fn hook() { unafs::clock::set_fine_clock_hook(|| CLK.with(|c| { let (s, n, w) = c.get(); let at = if w == 0 { unafs::clock::Stamp::default() } else { unafs::clock::Stamp { secs: s, ns: n } }; unafs::clock::Now { at, fine: true, sure: w == 2 } })) }
+#[cfg(not(feature = "fine"))]
+fn hook() { unafs::clock::set_clock_hook(|| CLK.with(|c| c.get().0)) }
+fn main() {
+    hook();
+    let a: Vec<String> = std::env::args().collect();
+    let mut dirty = 0;
+    let n: u64 = a[2].parse().unwrap();
+    for s in 0..n {
+        let v = 3 + (s % 5) as u32;
+        let mut fs = UnaFS::format_with_version(Mem::new(4), 4, v).unwrap();
+        let mut r = Rng(0x9E37_79B9 * (s + 1)); let mut st = St::default();
+        fs.set_versioning(s % 2 == 0);
+        churn(&mut fs, &mut r, &mut st, 120, s % 3 == 0);
+        if !fs.fsck(false).is_ok_and(|x| x.is_clean()) { dirty += 1; println!("not clean by its own check: {s}"); }
+        std::fs::write(format!("{}/{s}.v{v}.img", a[1]), fs.into_device().b).unwrap();
+    }
+    println!("made {n}, not clean by their own crate's check {dirty}");
+}

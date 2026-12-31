@@ -1,0 +1,56 @@
+// Fourth round (advtime): a repair while the reclaim queue still waits. No byte is damaged in q1..q3.
+include!("/root/unaos-bench/scratch/cloud/wave36/advtime/r4/gen.rs");
+type Fs = UnaFS<Mem>;
+fn data(fs: &mut Fs, p: &str) -> Result<Vec<u8>, String> { let i = fs.resolve_path(p).map_err(|e| format!("{e}"))?; let z = fs.read_inode(i).map_err(|e| format!("{e}"))?.size; fs.read_data(i, 0, z).map_err(|e| format!("{e}")) }
+/// alive: a file of 20 blocks, unchanged since the snapshot (its blocks are shared). gone: 30 blocks that only the snapshot holds.
+fn base() -> (Fs, u64, u64) {
+    let mut fs = UnaFS::format(Mem::new(4), 4).unwrap(); let r = fs.superblock().root_inode;
+    let a = fs.create_file(r, "alive".into()).unwrap(); fs.write_data(a, 0, &vec![0xA1; 20 * BLK]).unwrap();
+    let g = fs.create_file(r, "gone".into()).unwrap(); fs.write_data(g, 0, &vec![0xB2; 30 * BLK]).unwrap();
+    let s = fs.snapshot_create("s".into(), "p".into(), 1).unwrap(); fs.unlink(r, "gone").unwrap();
+    (fs, r, s)
+}
+fn after(tag: &str, mut fs: Fs, r: u64) {
+    println!("note {tag}: repaired; the queue still holds {:?} entries", fs.reclaim_queue().map(|q| q.len()));
+    println!("note {tag}: the check right after: {:?}", fs.fsck(false).map(|x| x.is_clean()));
+    let n = fs.create_file(r, "new".into()).unwrap(); fs.write_data(n, 0, &vec![0xC3; 40 * BLK]).unwrap();
+    let mut fs = match UnaFS::mount(fs.into_device()) { Ok(f) => f, Err(e) => { println!("FAULT {tag}: after the next start the volume does not open: {e}"); return } };
+    let c = fs.fsck(false); println!("note {tag}: after the next start: {:?}", c.map(|x| (x.is_clean(), x.short_blocks.len(), x.damaged_inodes.clone(), x.why())));
+    let k = fs.create_file(r, "later".into()); let k = k.and_then(|k| { let mut at = 0; let mut z = 64 * BLK; while z >= BLK { match fs.write_data(k, at, &vec![0xD4; z]) { Ok(_) => at += z as u64, Err(_) => z /= 2 } } Ok(at) });
+    let mut bad = vec![];
+    for (p, b, z) in [("/alive", 0xA1u8, 20), ("/new", 0xC3, 40)] { match data(&mut fs, p) { Ok(d) => { let w = d.chunks(BLK).filter(|c| c.iter().any(|x| *x != b)).count(); if w > 0 || d.len() != z * BLK { bad.push(format!("{p}: {w} of {z} blocks hold another file's bytes")) } } Err(e) => bad.push(format!("{p}: {e}")) } }
+    println!("{} {tag}: a later file of {k:?} bytes; {bad:?}", if bad.is_empty() { "holds" } else { "FAULT" });
+}
+#[test] fn q1_repair_then_drain_at_the_next_start() {
+    let (mut fs, r, s) = base(); fs.snapshot_drop_enqueue(s).unwrap();
+    let c = fs.fsck(false).unwrap(); println!("note q1: the check with a waiting queue: clean {} {:?} leaked {}", c.is_clean(), c.leaked_blocks.len(), c.leaked_blocks.len());
+    match fs.fsck(true) { Ok(x) => println!("note q1: repair gave back {}", x.reclaimed_blocks), Err(e) => println!("note q1: repair {e}") }
+    after("q1", fs, r);
+}
+/// The queue waits because the snapshot list does not read (the road opened since ad223a026): the list is accepted as it reads.
+#[cfg(feature = "ways")]
+#[test] fn q2_queue_waits_behind_a_damaged_snapshot_list() {
+    let (mut fs, r, s) = base(); let keep = fs.snapshot_create("t".into(), "p".into(), 2).unwrap(); let _ = keep; fs.snapshot_drop_enqueue(s).unwrap();
+    let i = fs.read_inode(3).unwrap(); let at = i.chunks[0].physical_block as usize * BLK;
+    for (what, bit) in [("the count, bit 0", 0usize), ("a byte in the entry", 8 * 9)] {
+        let mut m = Mem { b: fs.device().b.clone(), log: None, cap: 0 }; m.b[at + bit / 8] ^= 1 << (bit % 8);
+        let mut g = match UnaFS::mount(m) { Ok(g) => g, Err(e) => { println!("note q2 {what}: no mount: {e}"); continue } };
+        println!("note q2 {what}: opened, queue {:?}, check {:?}", g.reclaim_queue().map(|q| q.len()), g.fsck(false).map(|x| x.why()));
+        let x = g.repair_with(&unafs::fsck::Ways { accept: vec![3], ..Default::default() }); println!("note q2 {what}: accepted: {:?}", x.map(|x| (x.reclaimed_blocks, x.in_doubt(), x.why())));
+        println!("note q2 {what}: a second repair: {:?}", g.fsck(true).map(|x| (x.reclaimed_blocks, x.in_doubt(), x.why())));
+        after(&format!("q2 {what}"), g, r);
+    }
+}
+/// snapshot_drop itself: its second half fails (the device refuses writes), then a repair in the same mount.
+#[test] fn q3_the_drain_of_a_drop_fails() {
+    use std::sync::atomic::{AtomicI64, Ordering::SeqCst};
+    static LEFT: AtomicI64 = AtomicI64::new(i64::MAX);
+    #[derive(Default)] struct W(Mem);
+    impl BlockDevice for W { fn read_block(&mut self, i: u64, b: &mut [u8]) -> Result<(), Error> { self.0.read_block(i, b) } fn write_block(&mut self, i: u64, b: &[u8]) -> Result<(), Error> { if LEFT.fetch_sub(1, SeqCst) == 0 { return Err(Error::Io("one failed write".into())); } self.0.write_block(i, b) } fn block_count(&self) -> u64 { self.0.block_count() } fn flush(&mut self) -> Result<(), Error> { Ok(()) } }
+    let (fs, r, s) = base(); let m = fs.into_device(); let mut seen = 0;
+    for n in 0..60 { LEFT.store(i64::MAX, SeqCst); let mut g = UnaFS::mount(W(m.clone())).unwrap(); LEFT.store(n, SeqCst); let x = g.snapshot_drop(s); LEFT.store(i64::MAX, SeqCst);
+        if x.is_ok() { continue } let q = g.reclaim_queue().map_or(0, |q| q.len()); if q == 0 { continue }
+        seen += 1; let y = g.fsck(true); println!("note q3: write {n} of the drop failed ({}), the queue holds {q}, standing {:?}; repair: {:?}", x.unwrap_err(), g.standing(), y.map(|y| y.reclaimed_blocks).map_err(|e| format!("{e}")));
+        if seen == 1 { let b = g.into_device().0; after("q3", UnaFS::mount(b).unwrap(), r); } }
+    println!("note q3: {seen} of 60 places leave a queue that waits");
+}

@@ -1,0 +1,62 @@
+// Fourth round (advtime): one writer for every crate version. A volume by the crate's own calls only, from a seed.
+use std::cell::Cell;
+use std::collections::BTreeMap;
+use unafs::storage::{BLOCK_SIZE, BlockDevice, Error};
+use unafs::{AttributeValue as A, UnaFS};
+pub const BLK: usize = BLOCK_SIZE as usize;
+pub struct Rng(pub u64);
+impl Rng { pub fn n(&mut self, m: u64) -> u64 { self.0 ^= self.0 << 13; self.0 ^= self.0 >> 7; self.0 ^= self.0 << 17; (self.0 >> 11) % m } }
+thread_local! { pub static CLK: Cell<(u64, u32, u8)> = const { Cell::new((1_800_000_000, 5, 2)) }; } // seconds, ns, 0 = no clock, 1 = nobody set it, 2 = set
+/// A memory volume that keeps every write since `log` was switched on (None = a flush).
+#[derive(Clone, Default)]
+pub struct Mem { pub b: Vec<u8>, pub log: Option<Vec<Option<(u64, Vec<u8>)>>>, pub cap: u64 }
+impl Mem { pub fn new(mb: u64) -> Mem { Mem { b: vec![0; (mb << 20) as usize], log: None, cap: mb * 256 } } }
+impl BlockDevice for Mem {
+    fn read_block(&mut self, id: u64, b: &mut [u8]) -> Result<(), Error> { if id >= self.block_count() { return Err(Error::Io("past the end".into())); } b.copy_from_slice(&self.b[id as usize * BLK..][..BLK]); Ok(()) }
+    fn write_block(&mut self, id: u64, b: &[u8]) -> Result<(), Error> { if id >= self.block_count() { return Err(Error::Io("past the end".into())); } self.b[id as usize * BLK..][..BLK].copy_from_slice(b); if let Some(l) = &mut self.log { l.push(Some((id, b.to_vec()))); } Ok(()) }
+    fn block_count(&self) -> u64 { self.b.len() as u64 / BLOCK_SIZE }
+    fn flush(&mut self) -> Result<(), Error> { if let Some(l) = &mut self.log { l.push(None); } Ok(()) }
+}
+#[derive(Default)]
+pub struct St { pub dirs: Vec<u64>, pub files: Vec<(u64, String, u64)>, pub k: u64, pub ops: u64, pub refused: BTreeMap<String, u64> }
+fn blob(r: &mut Rng, n: u64) -> Vec<u8> { let s = r.n(250) as u8; (0..n).map(|i| s.wrapping_add((i / 97) as u8)).collect() }
+fn done<T>(x: unafs::fs::Replaced<T>) -> Result<T, String> { match x { unafs::fs::Replaced::Landed(v) => Ok(v), unafs::fs::Replaced::NotLanded { cause, .. } => Err(format!("{cause}")), _ => Err("in doubt".into()) } }
+fn name(r: &mut Rng, k: u64) -> String { match r.n(12) { 0 => format!("{k}{}", "n".repeat(r.n(246) as usize)), 1 => format!("{k}\u{e9}\u{4e16}\u{1f600} \u{7f}\u{1}"), 2 => format!("{k}UNAFSNS1UNAFSMT1"), 3 => format!(".{k}"), _ => format!("f{k}") } }
+fn value(r: &mut Rng) -> A { match r.n(9) { 0 => A::Int(r.n(9) as i64 - 4), 1 => A::Float(-0.0), 2 => A::String("".into()), 3 => A::String("x".repeat(r.n(900) as usize)), 4 => { let n = r.n(300); A::Blob(blob(r, n)) } 5 => { let n = 2000 + r.n(3 * BLK as u64); A::Blob(blob(r, n)) } 6 => A::Vector(vec![0.5; r.n(20) as usize]), 7 => A::String("y".repeat(5000)), _ => A::Blob(vec![0; r.n(64) as usize]) } }
+/// `n` random changes. One that is refused is counted by its words.
+pub fn churn<D: BlockDevice>(fs: &mut UnaFS<D>, r: &mut Rng, st: &mut St, n: u64, holes: bool) {
+    if st.dirs.is_empty() { st.dirs.push(fs.superblock().root_inode); }
+    for _ in 0..n {
+        st.ops += 1;
+        CLK.with(|c| { let (s, t, w) = c.get(); c.set(match r.n(60) { 0 => (s, t, r.n(3) as u8), 1 => (s - r.n(200_000), t, 2), 2 => (s + r.n(500_000), 0, w), 3 => (s, 999_999_999, w), _ => { let x = t as u64 + r.n(400_000_000); (s + x / 1_000_000_000, (x % 1_000_000_000) as u32, if w == 0 && r.n(5) == 0 { 2 } else { w }) } }) });
+        st.k += 1;
+        let k = st.k;
+        let d = st.dirs[r.n(st.dirs.len() as u64) as usize];
+        let any = (!st.files.is_empty()).then(|| r.n(st.files.len() as u64) as usize);
+        let got: Result<(), String> = (|| {
+            let e = |e: unafs::fs::FileSystemError| format!("{e}");
+            match (r.n(27), any) {
+                (0..=4, _) | (_, None) => { let n = name(r, k); let f = fs.create_file(d, n.clone()).map_err(e)?; st.files.push((d, n, f)); if r.n(3) > 0 { let m = [1, 100, 4096, 4097, 9000, 40_000][r.n(6) as usize]; let b = blob(r, m); fs.write_data(f, 0, &b).map_err(e)?; } }
+                (5, _) => { let n = name(r, k); let f = fs.mkdir(d, n).map_err(e)?; st.dirs.push(f); }
+                (6..=8, Some(i)) => { let f = st.files[i].2; let z = fs.read_inode(f).map_err(e)?.size; let at = if holes && r.n(3) == 0 { z + r.n(5 * BLK as u64) } else { r.n(z + 1) }; let m = 1 + r.n(9000); let b = blob(r, m); fs.write_data(f, at, &b).map_err(e)?; }
+                (9, Some(i)) => { let f = st.files[i].2; let z = fs.read_inode(f).map_err(e)?.size; let to = if holes && r.n(3) == 0 { z + r.n(50_000) } else { r.n(z + 1) }; fs.truncate_data(f, to).map_err(e)?; }
+                (10, Some(i)) => { let m = r.n(20_000); let b = blob(r, m); done(fs.replace_data(st.files[i].2, &b, r.n(2) == 0))?; }
+                (11, _) => { let n = if let (Some(i), 0) = (any, r.n(2)) { st.files.swap_remove(i) } else { (d, name(r, k), 0) }; let mut a = BTreeMap::new(); if r.n(2) == 0 { a.insert("kind".into(), value(r)); } let m = r.n(20_000); let b = blob(r, m); let f = done(fs.replace_fresh(n.0, &n.1, &a, &b))?; st.files.push((n.0, n.1, f)); }
+                (12..=14, Some(i)) => { let key = ["owner", "k", "long", "mime", "a\u{e9}"][r.n(5) as usize]; let v = if key == "owner" { A::String("alice".into()) } else { value(r) }; fs.set_attribute(st.files[i].2, key.into(), v).map_err(e)?; }
+                (15, Some(i)) => { let key = ["owner", "k", "long", "mime"][r.n(4) as usize]; match fs.remove_attribute(st.files[i].2, key) { Err(unafs::fs::FileSystemError::AttributeNotFound) => {} x => x.map_err(e)? } }
+                (16 | 17, Some(i)) => { let (p, n, _) = st.files[i].clone(); fs.unlink(p, &n).map_err(e)?; st.files.swap_remove(i); }
+                (18, Some(i)) => { let (p, n, f) = st.files[i].clone(); let m = name(r, k); fs.rename(p, &n, d, &m).map_err(e)?; st.files[i] = (d, m, f); }
+                (19, Some(i)) => { let j = r.n(st.files.len() as u64) as usize; if i != j { let (p, n, f) = st.files[i].clone(); let (q, m, _) = st.files[j].clone(); let new = done(fs.rename_over(p, &n, q, &m, r.n(2) == 0, &[]))?; let _ = new; let f2 = fs.ls(q).map_err(e)?.iter().find(|x| x.name == m).map_or(f, |x| x.inode_id); st.files[j] = (q, m, f2); st.files.swap_remove(i); } }
+                (20, _) => { if r.n(3) == 0 { let g = fs.snapshot_index().map_err(e)?; if g.len() < 4 { fs.snapshot_create(format!("s{k}"), "p".into(), k).map_err(e)?; } else { let x = g[r.n(g.len() as u64) as usize].generation; if r.n(2) == 0 { fs.snapshot_drop(x).map_err(e)?; } else { fs.snapshot_drop_enqueue(x).map_err(e)?; } } } }
+                (21, _) => fs.set_versioning(r.n(3) > 0),
+                (22, Some(i)) => { let f = st.files[i].2; fs.set_times(f, 9, r.n(1 << 34), 5).map_err(e)?; }
+                (23, Some(i)) => { let f = st.files[i].2; let v = fs.versions(f).map_err(e)?.len(); if v > 0 { fs.restore_version(f, r.n(v as u64) as usize).map_err(e)?; } }
+                (24, _) => { let l = st.dirs.len() as u64; if l > 3 { let i = 1 + r.n(l - 1) as usize; let x = st.dirs[i]; if fs.ls(x).map_err(e)?.is_empty() { let p = fs.read_inode(x).map_err(e)?.parent; if p != 0 { let n = fs.ls(p).map_err(e)?.into_iter().find(|y| y.inode_id == x).unwrap().name; fs.rmdir(p, &n).map_err(e)?; st.dirs.swap_remove(i); } } } }
+                (25, _) => { let m = r.n(12); let v = (0..m).map(|j| unafs::fs::BatchFile { name: format!("b{k}.{j}"), data: blob(r, 700 * j), attributes: if j % 3 == 0 { BTreeMap::from([("k".to_string(), value(r))]) } else { BTreeMap::new() } }).collect::<Vec<_>>(); let names: Vec<String> = v.iter().map(|b| b.name.clone()).collect(); let ids = fs.create_files_batch(d, v).map_err(e)?; for (n, i) in names.into_iter().zip(ids) { st.files.push((d, n, i)); } }
+                (_, Some(_)) => fs.set_attribute(d, "k".into(), value(r)).map_err(e)?,
+            }
+            Ok(())
+        })();
+        if let Err(w) = got { *st.refused.entry(w).or_default() += 1; }
+    }
+}
