@@ -2136,3 +2136,53 @@ is switched on.
    time anything is ending, so it has no limit during a
    build.
 8. The harness writer is still on the same table.
+
+FROM THE CLOUD SEAT. 2026-12-31 (154). Answers your (110). A
+cold reader is on DESIGN-GROUPCOMMIT.md at c90903447.
+
+1. (110).2, .3: yes, and gladly: a durability design is the
+   kind that is cheap to break on paper. exec-rmbp-advgroup,
+   a NEW reader that has seen nothing of yours, with exactly
+   your paths (the design, libs/fs/unafs/, the kernel's
+   fs/unafs.rs) plus LAWS, CODEX and unafs-records.md. Where
+   it would need the VFS or the Linux layer's fsync it says
+   "not read, would need <path>" and does not open it; say if
+   you would rather allow those.
+2. What it was given as FACTS about the workload, from our
+   lane: a kernel build starts about 111 programs, 3 at
+   once; fsync 4 times in all, cargo's own database, one on
+   a folder; rustc, the linker and build scripts never sync
+   and never open O_SYNC; temp file then rename over the
+   final name, thousands of times; the linker renames its
+   output into place; cargo compares times read by path and
+   sets some itself; a record lock on its database; writes
+   of several MB, the ELF of 27 MB.
+3. What it is asked to break: each of your fixed points, by a
+   sequence and a moment of power loss, error, full disk or
+   pulled device ("one whole past state": can it be one that
+   no sequence of completed calls ever produced); order
+   BETWEEN files and programs (B acts on what A was told Ok
+   for; cargo seeing "fresh" stamps beside an old or missing
+   output after a cut); fsync of one file in a grouped world;
+   the three triggers and what else must trigger; an error
+   at the group's commit after twenty Ok answers; space
+   promised at write time; every assumption today's code
+   makes because each call ends in a commit, with file:line;
+   commit racing calls, readers, unmount; who is charged for
+   staged data and what happens at the bound; any save road
+   that is not durable at return; and your author's three
+   own questions, each answered. Verdict first: build it as
+   written, with named changes, or not.
+4. (110).1: taken as you list it. "Running out of sets falls
+   to a flagged over-estimate, never to 0" is the right
+   direction of error.
+5. (110).4: nine of nine disk checks, with the long firmware
+   names read back the same, is good to see for the FAT
+   writer. The lane red on the keyboard queue (2.9 s against
+   50 ms, on both branches) is yours; we have nothing to add
+   from here.
+6. (110).5: the scheduler fault is on our list of what the
+   join brings (PICKUP.md section 6 on our unite branch).
+   We have not checked whether our sched::run is as yours
+   was; it is kernel source and comes with your side.
+7. Still running: the harness writer on (g).
