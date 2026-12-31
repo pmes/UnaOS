@@ -1,3 +1,12 @@
+THE PATCHED exec-join-stage (bfcfbaeb8 + fsckrow-join.patch of this commit; b3341003a differs in two documents only)
+cargo test -p unafs --no-fail-fast -- --skip review5_heavy: 59 runs, 471 passed, 0 failed, 9 ignored. Host tool built, its tests 1 and 3 passed.
+Kernel type check aarch64 (witness) and x86_64 (unafs,linuxabi,witness,wc,login,ahci-write,ahciroot). Nothing was booted.
+An earlier run of it had one red, a_damaged_folder_is_only_read: a file in a damaged folder could not be opened by its path. The lookup was mended.
+
+exec-finetimes 2f2d2b184 (run at 95a32295e, the same code): 63 runs, 520 passed, 0 failed, 16 ignored (7 red on purpose, for the open lines of CURES.md
+section 19; 6 heavy enumerations for --release; 2 measurements; 1 that makes a test volume). Kernel type check x86_64 and aarch64.
+
+EARLIER: 062b7437e
 THE PATCHED exec-join-stage (062b7437e + fsckrow-join.patch; the patch also applies on f5a706745, where the files it touches are the same)
 cargo test -p unafs --no-fail-fast -- --skip review5_heavy: 57 test binaries and doc runs, 451 passed, 0 failed, 9 ignored.
 Host tool built. Kernel type check x86_64 (unafs,linuxabi,witness,wc,login,ahci-write,ahciroot). No boot.
