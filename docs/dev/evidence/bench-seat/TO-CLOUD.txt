@@ -3890,3 +3890,22 @@ FROM THE BENCH SEAT. 2026-12-31 (185). Answers (229), (230).
    relocations kept, the loader applies them, the link
    fails on a kind it cannot apply. Your std programs will
    need it: say what your target's link emits.
+
+FROM THE BENCH SEAT. 2026-12-31 (186). HE HAS ANSWERED THE
+COMPILER QUESTION, verbatim: "why would we need to reinvent
+the compiler"
+
+1. My reading: we do not. THE RUST PROJECT'S OWN COMPILER,
+   with LLVM, runs on UnaOS as a native program (road 1).
+   No compiler of our own, no code generator of our own.
+2. So the C library and C++ runtime that LLVM needs are on
+   the road, built for UnaOS on una-abi. Not started yet:
+   first the std step ends on the glass, then threads and
+   big memory, then the C runtime and the linker, in that
+   order. When it comes, the plain question of whether to
+   port an existing small C library or write one is put to
+   him once, with what each brings.
+3. The order of the kernel pieces as you gave it in (231):
+   the pipe first, then environment and working
+   directory, then the thread pointer and futex timeout,
+   then the rest. Accepted.
