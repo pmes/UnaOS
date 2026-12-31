@@ -4,7 +4,7 @@
 
 **A compiler start does not hang. The wait counts by process number, not by address space.** `exec_kill_others` goes over `of_pid(info.pid)`
 (`thread.rs:86-90, 500-511`), and `info` is the caller's own record, found by its own top page table (`table.rs:420`).
-* `fork`, `vfork` (`sys.rs:1401`) and `clone`/`clone3` with `CLONE_VM|CLONE_VFORK` (`proc.rs:114-117`, `thread.rs:330`) are all one thing here:
+* `fork`, `vfork` (`sys.rs:1401`) and `clone`/`clone3` with `CLONE_VM|CLONE_VFORK` (`proc.rs:114-117`, `thread.rs:346`) are all one thing here:
   `proc::fork`, a copy-on-write child with a space and number of its own. It has no thread records, so it is alone at once. READ; their
   `thread.rs` RUN: a child of a program with 4 tasks is alone on the first ask, and none of the parent's threads is asked to end.
 * The parent is **not suspended**: its call returns at once. Its memory cannot go, for `execve` empties the child's space only (`proc.rs:223`). READ.
@@ -33,7 +33,7 @@ Evidence: RUN = their `choice.rs`, `holders.rs`, `oom.rs`, `table.rs`, `thread.r
 What is left is older, or comes with the wait:
 
 * **Q1, new. After the others were asked to end, `execve` can still fail.** Each pass does the whole call again: path, arguments, file, writing
-  mapped pages home (`proc.rs:153-218`). A busy disk (-EAGAIN) or a failed write (-5) on the second pass gives an error to a program
+  mapped pages home (`proc.rs:153-218`). A busy disk or a low kernel heap (-EAGAIN, `sys.rs:1302`) or a failed write (-5) on a later pass gives an error to a program
   whose threads are gone, with whatever locks they held. Linux ends the program there. Cure: once anyone was asked, an error ends the program. READ.
 * **Q2, old. A dead thread's futex record lives on.** It is dropped only with the process, and the page table address stays the same. RUN: the old
   program's waiter takes the new program's wake of 1 at the same address. There a thread can sleep for ever. Cure: at the point of no return
