@@ -131,7 +131,10 @@ impl AddrSpace {
             if !in_shared && let Some(slot) = self.leaf_at(va) {
                 unsafe { *slot = f | (e & (1 << 6)) | OWN | bits }; // the parent keeps its dirty bit (MAP_SHARED write-back)
             }
-            whole = share(f) && c.install(va, f, bits);
+            whole = share(f) && {
+                self.shared_once_more(f);
+                c.install(va, f, bits)
+            };
             if !whole {
                 break; // no frame for the child's tables: the parent takes its pages back one by one as it writes them
             }
@@ -140,6 +143,7 @@ impl AddrSpace {
         unsafe { super::memory::load_cr3(super::memory::current_cr3()) };
         if !whole {
             c.free_frames();
+            self.measure();
             return None;
         }
         COW_FORKS.fetch_add(1, Ordering::Relaxed);
@@ -161,7 +165,8 @@ impl AddrSpace {
         let nf = if holders(f) > 1 {
             let nf = self.take_frame(va).ok()?;
             unsafe { core::ptr::copy_nonoverlapping(f as *const u8, nf as *mut u8, PAGE as usize) };
-            unshare(f);
+            self.books.less_sub(super::space::others_part(f));
+            vm::free_frame(f); // back to the pool if the others let go meanwhile
             COW_COPIES.fetch_add(1, Ordering::Relaxed);
             nf
         } else {
@@ -181,7 +186,7 @@ impl AddrSpace {
         let mut w = crate::fs::diskwait::Wait::new();
         loop {
             match self.cow_break(va, force) {
-                None if super::oom::again(&mut w) => {}
+                None if super::oom::again(&mut w, Some(self)) => {}
                 r => return r,
             }
         }

@@ -9,7 +9,7 @@
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use core::sync::atomic::Ordering;
+use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 use super::fd::FdEnt;
 use super::{cow, memory, vm};
@@ -37,15 +37,47 @@ pub(super) const CANON_MAX: u64 = 0x0000_8000_0000_0000;
 /// A private x86_64 address space built over the kernel's. What it owns is written in its own page tables: [`MINE`] on the entry of
 /// a table it made, [`OWN`] on the leaf of a page it holds; [`AddrSpace::release`] walks them. No list of pages or tables is kept
 /// anywhere, so a process of any size costs the kernel heap nothing (LEDGER SR10809).
-/// SELFBUILD3 (B353): the two counts sit in `Cell`s so a kernel-side `copy_in`/`copy_out` through a shared borrow can back a
+/// SELFBUILD3 (B353): the counts are atomics so a kernel-side `copy_in`/`copy_out` through a shared borrow can back a
 /// lazy page (`vm.rs`); `vm` is the VMA list (lazy ranges: resident only once touched).
 pub struct AddrSpace {
     pub pml4: u64,
-    /// Pages held (leaves with [`OWN`]), and page tables, this one included.
-    /// Readable without the process's lock ([`proc::ProcInfo::held`]).
-    pub(super) held: Arc<core::sync::atomic::AtomicUsize>,
-    pub(super) tables: core::cell::Cell<usize>,
+    /// Readable without the process's lock ([`super::proc::ProcInfo::books`]).
+    pub(super) books: Arc<Books>,
     pub vm: vm::Vm,
+}
+
+/// What a process is charged with.
+#[derive(Default)]
+pub struct Books {
+    /// Pages held (leaves with [`OWN`]).
+    pub pages: AtomicUsize,
+    /// Page tables, the top one included; 0 = all was given back.
+    pub tables: AtomicUsize,
+    /// The bytes of its pages that are others' to answer for: of a page with `n` holders, `n - 1` parts of `n`. Kept as pages come and go;
+    /// what the other holders do shows at the next [`AddrSpace::measure`].
+    less: AtomicU64,
+}
+
+impl Books {
+    /// THE SIZE OF A PROGRAM, in bytes: its pages, each divided by the number of its holders, and its page tables. That is what its end
+    /// gives back, or its share of what the end of all holders does (SR10934). A kept page of a file counts the cache as one holder.
+    pub fn size(&self) -> u64 {
+        let all = (self.pages.load(Ordering::Relaxed) + self.tables.load(Ordering::Relaxed)) as u64 * PAGE;
+        all.saturating_sub(self.less.load(Ordering::Relaxed))
+    }
+
+    fn less_add(&self, n: u64) {
+        self.less.fetch_add(n, Ordering::Relaxed);
+    }
+
+    pub(super) fn less_sub(&self, n: u64) {
+        let _ = self.less.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |l| Some(l.saturating_sub(n)));
+    }
+}
+
+/// The part of the page `f` that its other holders answer for.
+pub(super) fn others_part(f: u64) -> u64 {
+    PAGE - PAGE / cow::holders(f) as u64
 }
 
 /// Bit 52, the system's in every entry: this space made the table the entry leads to.
@@ -60,7 +92,7 @@ impl AddrSpace {
             return None;
         }
         let pml4 = vm::frame()?;
-        let a = AddrSpace { pml4, held: Arc::new(core::sync::atomic::AtomicUsize::new(0)), tables: core::cell::Cell::new(1), vm: vm::Vm::default() };
+        let a = AddrSpace { pml4, books: Arc::new(Books { tables: AtomicUsize::new(1), ..Books::default() }), vm: vm::Vm::default() };
         for i in 0..512 {
             a.kernels(i);
         }
@@ -77,13 +109,99 @@ impl AddrSpace {
     }
 
     pub fn pages(&self) -> usize {
-        self.held.load(Ordering::Relaxed)
+        self.books.pages.load(Ordering::Relaxed)
+    }
+
+    /// Reckon again what of its pages is others' to answer for: a walk over all of them.
+    pub fn measure(&self) {
+        let less = self.leaves(0, CANON_MAX).filter(|(_, e)| e & OWN != 0).map(|(_, e)| others_part(e & ADDR)).sum();
+        self.books.less.store(less, Ordering::Relaxed);
+    }
+
+    /// One more page is held, `f`, whose holders are counted with this space.
+    pub(super) fn book(&self, f: u64) -> usize {
+        self.books.less_add(others_part(f));
+        self.books.pages.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
+    /// A held page, `f`, is about to go; its holders are still counted with this space.
+    pub(super) fn unbook(&self, f: u64) {
+        self.books.less_sub(others_part(f));
+        self.books.pages.fetch_sub(1, Ordering::Relaxed);
+    }
+
+    /// The page `f` of this space got one more holder.
+    pub(super) fn shared_once_more(&self, f: u64) {
+        let n = cow::holders(f).max(2) as u64;
+        self.books.less_add(PAGE / (n - 1) - PAGE / n);
+    }
+
+    /// Give back the tables that lead to nothing any more, of those that serve `[lo, hi)`, but for the topmost two levels. What has just
+    /// gone from the range has left empty tables, and a program that touches a page here and there would hold them to its end (SR10934).
+    pub(super) fn prune(&self, lo: u64, hi: u64) {
+        let hi = hi.min(CANON_MAX);
+        let (mut chain, mut n) = (0u64, 0);
+        let mut va = lo;
+        while va < hi {
+            let next = ((va >> 30) + 1) << 30;
+            // SAFETY: as `leaf_at`, for the first two levels.
+            unsafe {
+                let e = *(self.pml4 as *const u64).add(((va >> 39) & 511) as usize);
+                if e & (P | MINE) != P | MINE {
+                    va = ((va >> 39) + 1) << 39;
+                    continue;
+                }
+                Self::prune_table(((e & ADDR) as *mut u64).add(((va >> 30) & 511) as usize), 21, va, hi.min(next), &mut chain, &mut n);
+            }
+            va = next;
+        }
+        if n == 0 {
+            return;
+        }
+        vm::flush(); // nothing leads to them, and the processor remembers none of them
+        while chain != 0 {
+            // SAFETY: a table taken out by `prune_table`: this call's alone, its first word the next one's address.
+            let next = unsafe { *(chain as *const u64) };
+            vm::free_frame(chain);
+            chain = next;
+        }
+        self.books.tables.fetch_sub(n, Ordering::Relaxed);
+    }
+
+    /// The table that `slot` leads to, whose entries map `1 << shift` bytes each, for the addresses `[lo, hi)`, which it serves: taken out
+    /// when it is empty, and put before `chain` by its first word, which is no valid entry (an address alone has no P).
+    ///
+    /// # Safety
+    /// `slot` is an entry of a table of this space, whole and behind the identity map, and the caller has the space's lock.
+    unsafe fn prune_table(slot: *mut u64, shift: u32, lo: u64, hi: u64, chain: &mut u64, n: &mut usize) {
+        // SAFETY: the caller's word for `slot`; an entry with MINE leads to a whole table this space made.
+        unsafe {
+            let e = *slot;
+            if e & (P | MINE) != P | MINE {
+                return;
+            }
+            let t = (e & ADDR) as *mut u64;
+            if shift > 12 {
+                let mut va = lo;
+                while va < hi {
+                    let next = ((va >> shift) + 1) << shift;
+                    Self::prune_table(t.add(((va >> shift) & 511) as usize), shift - 9, va, hi.min(next), chain, n);
+                    va = next;
+                }
+            }
+            if (0..512).all(|i| *t.add(i) == 0) {
+                *slot = 0;
+                *t = *chain;
+                *chain = t as u64;
+                *n += 1;
+            }
+        }
     }
 
     /// An empty page table, a frame of the pool like any page of the process; `None` = none left.
     fn new_table(&self) -> Option<u64> {
         let f = vm::frame()?;
-        self.tables.set(self.tables.get() + 1);
+        self.books.tables.fetch_add(1, Ordering::Relaxed);
         Some(f)
     }
 
@@ -363,11 +481,11 @@ impl AddrSpace {
     /// Free every frame and table. Call only when no core can be running on `pml4`.
     /// The caller of a process's end has written the MAP_SHARED pages back first (`proc::gc`, `run_inner`).
     pub fn free_frames(&mut self) {
-        if self.tables.get() == 0 {
+        if self.books.tables.load(Ordering::Relaxed) == 0 {
             return; // done before
         }
         self.reset();
-        self.tables.set(0);
+        self.books.tables.store(0, Ordering::Relaxed);
         vm::free_frame(self.pml4);
     }
 
@@ -384,8 +502,9 @@ impl AddrSpace {
                 Self::free_tree(e & ADDR, 30);
             }
         }
-        self.held.store(0, Ordering::Relaxed);
-        self.tables.set(1);
+        self.books.pages.store(0, Ordering::Relaxed);
+        self.books.less.store(0, Ordering::Relaxed);
+        self.books.tables.store(1, Ordering::Relaxed);
     }
 
     /// The table `tbl`, whose entries map `1 << shift` bytes each, with all it leads to that is the space's own.

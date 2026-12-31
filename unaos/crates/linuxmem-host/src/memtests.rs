@@ -310,6 +310,31 @@ tests! {
         assert!(used() - u0 <= 4, "{} pages still held after munmap", used() - u0);
     }
 
+    /// Findings 4 and 7: a program's size is what its end gives back, whatever was shared, copied and unmapped before; the tables that go
+    /// are those that lead to nothing.
+    f07_the_size_is_what_the_end_gives_back {
+        boot(1024);
+        let p = holding("p", 40);
+        let h = MMAP_BASE;
+        let kids: Vec<_> = (0..3).map(|_| fork(&p, "c").unwrap()).collect();
+        assert_eq!(p.books.size(), kids[2].books.size(), "shared alike");
+        (0..5 * 256).for_each(|k| assert!(touch(&kids[0], h + k * PAGE)));
+        assert_eq!(vm::munmap(&mut kids[1].lp.lock(), h, 20 * MB + 8 * PAGE), 0);
+        assert_eq!(vm::madvise(&mut kids[2].lp.lock(), h + 21 * MB, 2 * MB, 4), 0);
+        let all = std::iter::once(&p).chain(&kids);
+        let sum: u64 = all.map(|i| { i.lp.lock().asp.measure(); i.books.size() }).sum();
+        assert!(sum.abs_diff(used() * PAGE) <= 64 << 10, "the sizes make {sum}, the pool lent {}", used() * PAGE);
+        assert!((0..40 * 256).all(|k| p.lp.lock().asp.is_mapped(h + k * PAGE)), "the parent lost a page");
+        assert!((8..512).all(|k| kids[1].lp.lock().asp.is_mapped(h + 20 * MB + k * PAGE)), "a table in use went");
+        kids.iter().for_each(exits);
+        others();
+        p.lp.lock().asp.measure();
+        let (size, before) = (p.books.size(), used());
+        exits(&p);
+        others();
+        assert_eq!(size, (before - used()) * PAGE);
+    }
+
     /// Finding 5: `munmap` keeps the limit of ranges that `mmap` keeps.
     f05_munmap_keeps_the_limit_of_ranges {
         boot(1024);

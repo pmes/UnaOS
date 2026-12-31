@@ -165,6 +165,7 @@ pub fn mremap(p: &mut LinuxProc, old: u64, old_len: u64, new_len: u64, flags: u6
     }
     p.asp.vm.insert(nv);
     vm::flush();
+    p.asp.prune(old, old + moved);
     MREMAP_MOVED.fetch_add(1, Ordering::Relaxed);
     MREMAP_PAGES.fetch_add(n, Ordering::Relaxed);
     dest as i64

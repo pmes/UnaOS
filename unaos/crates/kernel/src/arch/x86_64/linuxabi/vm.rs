@@ -416,7 +416,7 @@ impl AddrSpace {
                 if !self.vm.refused.replace(true) {
                     serial_println!(
                         "[linuxabi] resident limit: resident={} pages tables={} limit={} pages ({} MiB; pool in use {}) va={:#x} -> refused",
-                        have, self.tables.get(), limit, limit / 256, POOL_PAGES_USED.load(Ordering::Relaxed), va
+                        have, self.books.tables.load(Ordering::Relaxed), limit, limit / 256, POOL_PAGES_USED.load(Ordering::Relaxed), va
                     );
                 }
                 Err(Refuse::Budget)
@@ -432,7 +432,7 @@ impl AddrSpace {
             return false;
         };
         unsafe { *slot = (f & ADDR) | OWN | bits };
-        let held = self.held.fetch_add(1, Ordering::Relaxed) + 1;
+        let held = self.book(f & ADDR);
         PEAK_RESIDENT.fetch_max(held as u64, Ordering::Relaxed);
         #[cfg(feature = "witness")]
         if held % 4096 == 0 {
@@ -546,7 +546,7 @@ impl AddrSpace {
             }
             match self.populate(va, write, false) {
                 Err(Refuse::Busy) if w.again() => {}
-                Err(Refuse::Budget) if super::oom::again(&mut w) => {}
+                Err(Refuse::Budget) if super::oom::again(&mut w, Some(self)) => {}
                 r => return r,
             }
         }
@@ -566,7 +566,7 @@ impl AddrSpace {
         let slot = self.leaf_at(va)?;
         unsafe { *slot = 0 };
         (e & OWN != 0).then(|| {
-            self.held.fetch_sub(1, Ordering::Relaxed);
+            self.unbook(e & ADDR);
             e & ADDR
         })
     }
@@ -860,7 +860,7 @@ pub fn fault(cr2: u64, err: u64) -> bool {
             // SR10809: the largest Linux program is ended for this page; when that is this one, it ends just below.
             Ask::Full if {
                 mark.get_or_insert_with(super::thread::FaultMark::new);
-                super::oom::again(&mut w)
+                super::oom::again(&mut w, None)
             } => {}
             Ask::Full => {
                 drop((w, mark));
@@ -1097,6 +1097,7 @@ fn drop_pages(asp: &AddrSpace, lo: u64, hi: u64) {
         stale.flush();
         out[..n].iter().for_each(|f| free_frame(*f));
         if n < out.len() {
+            asp.prune(lo, hi);
             return;
         }
     }

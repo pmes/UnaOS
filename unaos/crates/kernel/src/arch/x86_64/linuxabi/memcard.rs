@@ -44,7 +44,7 @@ pub fn name(i: &ProcInfo) -> String {
 }
 
 pub fn held(i: &ProcInfo) -> u64 {
-    i.held.load(Relaxed) as u64 * PAGE
+    i.books.size()
 }
 
 /// The largest live program of the run.
