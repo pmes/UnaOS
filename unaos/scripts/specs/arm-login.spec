@@ -61,10 +61,9 @@ FORBID :: LOGIN: users\+session -> FAIL
 FORBID :: LOGIN: users\+session -> SKIPPED
 
 # ── 2. THE KDF (SECLOGIN M1) ─────────────────────────────────────────────────────────────────────
-REQUIRE \[users\] kdf calibrated iters=\d+ ms=\d+
-FORBID \[users\] kdf REFUSED
-REQUIRE \[users\] rehash user=hard1 v1->v2 iters=\d+ ms=\d+
-REQUIRE :: LOGIN-HARD: kat=ok iters=\d+ ms=\d+ v2_rows=\d+ migrated=1 legacy_verify=ok migrated_verify=ok wrong=refused unknown=refused floor=10000 -> PASS ::
+FORBID \[users\] kdf argon2id .* NOT run
+REQUIRE \[users\] rehash user=hard1 kdf=\d+->argon2id m=\d+KiB ms=\d+
+REQUIRE :: LOGIN-HARD: kat=ok argon2id_kib=\d+ ms=\d+ argon2id_rows=\d+ migrated=1 legacy_verify=ok migrated_verify=ok wrong=refused unknown=refused -> PASS ::
 FORBID :: LOGIN-HARD: .* -> FAIL
 
 # ── 3. THE IDENTITY RULE (SECLOGIN M2) — the aarch64 ACL half, run for the first time ──────────────

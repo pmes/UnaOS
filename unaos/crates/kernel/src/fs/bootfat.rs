@@ -79,6 +79,15 @@ pub fn fat_unlock(writer: Writer, for_what: &str) -> FatUnlock {
     FatUnlock { by, held: true }
 }
 
+/// DISKCIPHER: the third and last opening: the accounts are on the native volume, and the copy the boot FAT still holds goes
+/// (`users::fat_copy_retire`, the one caller). The kernel's own errand before anyone has signed in, so no administrator is asked.
+#[cfg(feature = "login")]
+pub(super) fn accounts_unlock(leaf: &str) -> FatUnlock {
+    UNLOCKS.fetch_add(1, Ordering::AcqRel);
+    serial_println!("[boot] fat unlocked by=accounts for=retire:{} (R99; relocks on drop) ::", leaf);
+    FatUnlock { by: "accounts", held: true }
+}
+
 impl Drop for FatUnlock {
     fn drop(&mut self) {
         if !self.held {
@@ -249,8 +258,13 @@ fn key(s: crate::fs::fat::BlockSource) -> u16 {
 /// `bootdisk::bind`, on the table it just built: on a native root the boot FAT is `src`'s, and it is sacred from now on.
 /// BOOTFATLEAK (SR10303): this was a side effect of `bind_root`, which `tests unafsroot` drives with the word `present` on
 /// a scratch table; the gate stayed armed, and on a FAT root every FAT write was refused until the next boot.
+///
+/// DISKCIPHER: on either processor a native root is where the kernel's own stores live ([`native_root`]); the FAT is shut only
+/// where `/apps` and `/lib` are on the root too, which the ARM boards' cards keep on the FAT.
 pub fn arm_if_native(mt: &crate::fs::vfs::MountTable, src: crate::fs::fat::BlockSource, announce: bool) {
-    if crate::fs::rootdisk::apps_on_root(mt.volume_name("/").is_ok_and(|n| n == "native")) {
+    let native = mt.volume_name("/").is_ok_and(|n| n == "native");
+    NATIVE.fetch_or(native, Ordering::Release);
+    if crate::fs::rootdisk::apps_on_root(native) {
         arm_on(src, announce);
     }
 }
@@ -258,6 +272,13 @@ pub fn arm_if_native(mt: &crate::fs::vfs::MountTable, src: crate::fs::fat::Block
 fn arm_on(src: crate::fs::fat::BlockSource, announce: bool) {
     BOOT_SRC.store(key(src), Ordering::Relaxed);
     arm(announce);
+}
+
+static NATIVE: AtomicBool = AtomicBool::new(false);
+
+/// Has this boot bound a native UnaFS root?
+pub fn native_root() -> bool {
+    NATIVE.load(Ordering::Acquire)
 }
 
 /// The gate as it stands: armed, and for which source.

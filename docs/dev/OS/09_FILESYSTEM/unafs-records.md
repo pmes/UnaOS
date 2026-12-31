@@ -17,8 +17,8 @@ Companion documents: the B+tree node (`btree.md`, referenced from §R11a), the p
 * Block size 4096 B, fixed (`Superblock.block_size` must be 4096). Block `n` lives at byte
   `n × 4096` of the volume (the partition, or the whole disk on a superfloppy; a partition adapter
   remaps, it never re-encodes).
-* Block 0 — the superblock (§R2) at byte 0, zero padding to 4096; on a KEYED volume the key slot
-  (§R2a) at byte 512 (sector 1). Zero bytes at 512 = unkeyed (every volume before VOLKEY).
+* Block 0 — the superblock (§R2) at byte 0, the key slot (§R2a) at byte 512 (sector 1), zero padding to
+  4096. Zero bytes at 512 = a volume of before DISKCIPHER, not enciphered.
 * Block 1 — the two root slots: slot A = sector 0 (bytes 0..512), slot B = sector 1 (512..1024),
   each a root record (§R12) at the sector's head, zero padding. Bytes 1024..4096 are zero.
 * Every other block is reached from the active root: map leaves and index nodes (§R13), inode
@@ -26,7 +26,7 @@ Companion documents: the B+tree node (`btree.md`, referenced from §R11a), the p
 * Versions: 3 (K8 CoW), 4 (+extent spill §R8), 5 (+two-level legacy refmap), 6 (+B+tree catalog
   §R11, +inode meta trailer §R7), 7 (+paged maps §R13), 8 (= the v7 layout with every block but
   block 0 AES-256-XTS, §R2b; only beside a `cipher = 1` key slot). This build mounts 3..=8 and formats
-  7 (a v8 volume is made by `encipher`, §R2b); v2 is read-only (§R14). A version outside the range is
+  8, enciphered from its first write (DISKCIPHER); v2 is read-only (§R14). A version outside the range is
   refused, never guessed at.
 
 ## §R1 Encoding rules (the "record codec")
@@ -92,35 +92,44 @@ of any 37 bytes succeeds — validity is the magic + version + geometry check, n
 KAT: `Superblock::new(4096)` v7 = `554e414653 07000000 00100000 0010000000000000 0100000000000000
 0200000000000000`.
 
-## §R2a Key slot (block 0, sector 1, 184 bytes; VOLKEY, rmbp-ledger B684)
+## §R2a Key slot (block 0, sector 1, 252 bytes; VOLKEY B684, DISKCIPHER)
 
-Hand-packed (not a §R1 record), little-endian, magic-discriminated; written by
-`UnaFS::set_key_slot` (`unafs::keyslot`), never by format. Its presence makes the volume KEYED:
-`UnaFS::mount` refuses it (`KeyRequired`) after reading block 0 and before reading anything else;
-`UnaFS::mount_with(Unlock::Password | Unlock::Recovery)` opens it only when the key unwraps the data
-key. Keying (`set_key_slot`, `cipher = 0`) does NOT change the superblock version (a keyed volume is
-still v7, BP-storage-6): an older reader ignores sector 1 and mounts the volume — harmless because the
-data blocks are plaintext. A `cipher = 1` slot comes only with a CIPHERED volume, stamped v8 (§R2b).
+Hand-packed (not a §R1 record), little-endian, magic-discriminated (`unafs::keyslot`). Every volume is made
+with one. It holds two layers, as LUKS and the like do: the password and the recovery words each wrap the SLOT
+KEY, and the slot key wraps the VOLUME KEY the blocks are enciphered with. So a password changes without a block
+being written again, and a copy of the volume gets a volume key of its own under the same password.
+
+* OPEN (`kdf = 0`): no password yet. The slot key is wrapped under a constant in the source
+  (`OPEN_SLOT_KEY`): the volume is enciphered but NOT locked, and anyone who has the medium can open it.
+  `UnaFS::mount` does.
+* LOCKED (`kdf = 2`): `UnaFS::mount` refuses it (`KeyRequired`) after reading block 0 and before reading
+  anything else; `UnaFS::mount_with(Unlock::Password | Unlock::Recovery)` opens it. `KeySlot::lock` makes one
+  from an open slot, with a NEW slot key, so what the open slot held does not open the locked one. The volume
+  key stays: whoever copied the medium while it was open has it.
 
 | off | len | field | notes |
 | ---: | ---: | :--- | :--- |
 | 0 | 8 | magic | `"UNAFSKS1"` |
-| 8 | 4 | version `u32` | 1; any other is refused (`Unsupported`) |
-| 12 | 4 | cipher `u32` | 0 = none (M1: data blocks plaintext); 1 = AES-256-XTS (§R2b, XTS B689); any other is refused (`Unsupported`) |
-| 16 | 4 | kdf `u32` | 2 = Argon2id v1.3 |
+| 8 | 4 | version `u32` | 2; 1 = the slot of before (184 bytes: no slot key, its password wraps the volume key itself), read and never made; any other is refused (`Unsupported`) |
+| 12 | 4 | cipher `u32` | 1 = AES-256-XTS (§R2b); 0 (blocks not enciphered) only in a version 1 slot; any other is refused (`Unsupported`) |
+| 16 | 4 | kdf `u32` | 2 = Argon2id v1.3; 0 = open, its costs 0 |
 | 20 | 4 | m_kib `u32` | Argon2 memory, 19456..=65536 (SYS_KDF's bounds; a hostile slot cannot ask for more) |
 | 24 | 4 | t `u32` | passes, 2..=10 |
 | 28 | 4 | p `u32` | lanes, 1..=8, m ≥ 8p |
 | 32 | 16 | salt | password KDF salt (random) |
 | 48 | 12 | pw_nonce | ChaCha20-Poly1305 nonce (random) |
-| 60 | 32 | pw_wrapped | data key under KEK_pw |
+| 60 | 32 | pw_wrapped | slot key under KEK_pw |
 | 92 | 16 | pw_tag | Poly1305 tag |
 | 108 | 16 | rc_salt | recovery HKDF salt (random) |
 | 124 | 12 | rc_nonce | nonce (random) |
-| 136 | 32 | rc_wrapped | data key under KEK_rc |
+| 136 | 32 | rc_wrapped | slot key under KEK_rc |
 | 168 | 16 | rc_tag | Poly1305 tag |
+| 184 | 12 | vk_nonce | nonce (random) |
+| 196 | 32 | vk_wrapped | volume key under the slot key |
+| 228 | 16 | vk_tag | Poly1305 tag |
+| 244 | 8 | sealed_as `u32` × 2 | the version and cipher the password and word wraps were made under (a copy of a volume of before keeps its wraps) |
 
-* Data key: 32 random bytes per volume (the kernel's DRBG; the host's `/dev/urandom`). Never on disk,
+* Volume key and slot key: 32 random bytes each, per volume (the kernel's DRBG; the host's `/dev/urandom`). Never on disk,
   never on the wire; an unwrapped key (`VolumeKey`) is wiped on drop. On a `cipher = 1` volume the
   mount expands it by HKDF into XTS's two 256-bit keys (§R2b) and drops it.
 * KEK_pw = Argon2id(password, salt, m_kib, t, p) → 32 B — the `crypto_core::argon2` call `SYS_KDF`'s
@@ -131,32 +140,26 @@ data blocks are plaintext. A `cipher = 1` slot comes only with a CIPHERED volume
   bytes, info = `"UnaFS volkey recovery v1"`). AAD = that info ‖ bytes 0..48 ‖ rc_salt. A checksum
   miss is refused before any key work (`BadRecovery`); a wrong key of either kind, and any edit of
   bytes 0..48 or of a wrap, fails the tag (`KeyRefused`, one answer).
-* Writing: block 0 is rewritten whole with sector 0 byte-identical, then flushed; every later
-  rewrite of block 0 (GROW, the v6→v7 migration) is built by the same `block0` and keeps the slot.
-* What `cipher = 0` is NOT: the data blocks are plaintext, so a raw read of the medium sees them, and
-  erasing sector 1 makes the volume mount unkeyed. The slot gates every reader that goes through the
-  crate (the kernel, `tools/unafs`, the installer). `cipher = 1` (§R2b) closes both.
-* The LIVE ROOT (KEYBOOT, rmbp-ledger B688). The kernel keys the volume it boots from at ONE moment: the
-  first administrator's account (`users::installer_create_user`, R100) seals a slot with that password at
-  `una_abi::RING_KDF_*` costs and writes it through the bound mount (`set_key_slot`) — only a native UnaFS root,
-  only when it is unkeyed, only in an image that carries the unlock form. The 24 words are shown ONCE on the
-  login screen (a Continue that needs a click) and dropped. On every later boot the root is keyed before anyone
-  types, so the boot HOLDS before the root binds: `unafs::keyboot_probe` reads this sector (no mount), the login
-  screen's unlock form takes the password or the words, and `unafs::unlock_root` opens the volume with
-  `KeySlot::unwrap` then `UnaFS::mount_with_key` and binds it as the one mount; that key stays with the open
-  root (RAM, wiped on drop) so a rebind re-opens it. A password change of the keying administrator RE-WRAPS the
-  slot: `KeySlot::rewrap_password` keeps bytes 0..48 (the recovery wrap's AAD binds them) and re-seals the data
-  key under Argon2id(new) with a fresh nonce; `UnaFS::replace_key_slot` writes it (sector 0 byte-identical). The
-  recovery words and the data key do not change.
+* Writing: block 0 is rewritten whole with sector 0 byte-identical, then flushed; the slot fits one sector, so a
+  cut leaves the old slot or the new one. Every later rewrite of block 0 (GROW, the v6→v7 migration) is built by
+  the same `block0` and keeps the slot. `UnaFS::replace_key_slot` takes only a slot that leads to this volume's key.
+* THE ROOT. The first administrator's account (`users::installer_create_user`, R100) locks the root with that
+  password at `una_abi::RING_KDF_*` costs. The 24 words are shown ONCE on the login screen and dropped. At a later
+  boot the login screen's unlock form takes the password or the words before the root binds. A password change of
+  that administrator is `KeySlot::rewrap_password`: the slot alone is written; the words stay.
+* ONE password per slot. A second user has none: the locking administrator's password or the words open the disk at
+  the boot, and then everyone signs in to their own account.
+* A volume of before that is not enciphered mounts and works as it did; it gets no slot (`NotEnciphered`). Settings
+  and `mount` name it "not enciphered". A new install enciphers it; `tools/unafs key` does so for an image.
 
-## §R2b Ciphered volume (version 8; XTS, rmbp-ledger B689 = VOLKEY M2)
+## §R2b Enciphered volume (version 8; XTS, rmbp-ledger B689 = VOLKEY M2)
 
-A volume whose key slot (§R2a) says `cipher = 1`. Every block but block 0 is XTS-AES-256 (IEEE Std
+Every volume this build makes: its key slot (§R2a) says `cipher = 1`. Every block but block 0 is XTS-AES-256 (IEEE Std
 1619-2007; `crypto_core::xts`, held to the standard's Annex B vectors 1-19 in
 `unaos/libs/sys/crypto_core/tests/xts.rs`) — free blocks included.
 
 * Keys: `Key1 ‖ Key2` = HKDF-SHA256(salt = empty, ikm = the 32-byte data key, info =
-  `"UnaFS volume XTS-AES-256 v1"`) → 64 bytes. The data key is already uniform, so no salt is needed; the
+  `"UnaFS volume XTS-AES-256 v1"`) → 64 bytes. The volume key is already uniform, so no salt is needed; the
   info string separates this use from every other. Equal halves are refused (SP 800-38E's guidance).
 * Data unit = one 4096 B block; tweak = the volume's block number, `u64` little-endian zero-extended to
   128 bits (1619 §5.1's data-unit sequence number). A partition adapter's block 0 is the volume's block 0,
@@ -179,9 +182,13 @@ A volume whose key slot (§R2a) says `cipher = 1`. Every block but block 0 is XT
 * How one is made: `unafs::fs::encipher(src, dst, slot, key)` — a block-for-block COPY of an unkeyed,
   committed v7 volume (`KeySlot::seal_ciphered` makes the slot and hands back the key), block 0 last,
   then a flush; never in place, so a cut leaves the source whole and the copy without a superblock.
-  `tools/unafs key --cipher --password-stdin` copies to `<img>.xts-tmp` and renames it over the image.
-  `UnaFS::set_key_slot` refuses a `cipher = 1` slot (it writes block 0 only). `tools/unafs dump` refuses
-  a ciphered volume (its raw blocks are ciphertext); the mounted commands read it with the key.
+  `tools/unafs key --password-stdin` copies such an image to `<img>.xts-tmp` and renames it over the image.
+  Every other volume is enciphered from its format (`UnaFS::format`).
+* An install copies the source volume block by block, out of its cipher and into the copy's
+  (`install/unafsmirror.rs` `Recipher`): the copy has a new volume key, wrapped under the source's slot key, so the
+  same password and words open it and no open slot is written for a source that has a password.
+* The AES instructions of the processor are used where it has them (`crypto_core::aes_hw`), the constant-time
+  software cipher where not; the bytes are the same.
 * Not provided: integrity. XTS is length-preserving and unauthenticated; a flipped ciphertext bit
   scrambles its 16-byte block on read (the maps' checksums catch it there, data blocks do not).
 * KAT: `unaos/libs/fs/unafs/tests/xts.rs` (raw image: stamp 8, no witness run, every block ≠ plaintext;

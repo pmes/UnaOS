@@ -1139,7 +1139,7 @@ fn xts_selftest() {
             vectors &= enc && same && dec;
         }
     }
-    // ── a plaintext v7 volume with a witness, enciphered under a fresh ciphered slot (kernel DRBG) ─────────────
+    // ── a volume of an older UnaOS, not enciphered, with a witness, enciphered under a fresh ciphered slot (kernel DRBG) ─────────────
     let t0 = crate::arch::ms();
     let witness = |tag: &str| -> alloc::vec::Vec<u8> {
         let mut v = alloc::vec::Vec::new();
@@ -1150,7 +1150,7 @@ fn xts_selftest() {
     };
     let (w1, w2) = (witness("one"), witness("two"));
     let (n1, n2) = (b"XTS kernel witness one line".as_slice(), b"XTS kernel witness two line".as_slice());
-    let mut fs = match UnaFS::format(MemDevice::with_blocks(BLOCKS), 0) {
+    let mut fs = match UnaFS::format_with_version(MemDevice::with_blocks(BLOCKS), 0, ::unafs::superblock::VERSION) {
         Ok(f) => f,
         Err(_) => return fail("format refused"),
     };
@@ -3719,7 +3719,7 @@ fn filesearch_selftest() {
         }
     }
     let fail = |why: &str| serial_println!(":: FILESEARCH: index=0 hits_ok=0 recent=FAIL kind=FAIL ms=0 under=0 icons=FAIL -> FAIL :: reason={} ::", why);
-    let mut fs = match UnaFS::format(Sparse { map: BTreeMap::new() }, 0) {
+    let mut fs = match UnaFS::format_with_version(Sparse { map: BTreeMap::new() }, 0, ::unafs::superblock::VERSION) {
         Ok(f) => f,
         Err(_) => return fail("format"),
     };
@@ -6973,7 +6973,7 @@ fn keyboot_tests() {
 }
 
 /// KEYBOOT2: the unlock leg (see the section head).
-#[cfg(all(feature = "lumen", feature = "login", any(target_arch = "aarch64", feature = "unafs")))] // SR9675: calls `keyring::volkey_seal`
+#[cfg(all(feature = "lumen", feature = "login", any(target_arch = "aarch64", feature = "unafs")))]
 fn keyboot_unlock_leg() {
     #[cfg(any(all(target_arch = "x86_64", feature = "wc", feature = "unafs"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
     {
@@ -6996,10 +6996,7 @@ fn keyboot_unlock_leg() {
         };
         let root = fs.superblock().root_inode;
         let wrote = fs.create_file(root, "w.txt".into()).and_then(|id| fs.write_data(id, 0, WITNESS)).is_ok();
-        let Ok((slot, _words)) = crate::keyring::volkey_seal(PW, KdfParams::FLOOR) else {
-            return serial_println!(":: KEYBOOT2: wrong=none unlock=none bind=none -> FAIL (seal refused) ::");
-        };
-        if !(wrote && fs.set_key_slot(slot).is_ok()) {
+        if !(wrote && crate::fs::diskcipher::first_password(&mut fs, PW).is_some()) {
             return serial_println!(":: KEYBOOT2: wrong=none unlock=none bind=none -> FAIL (keying refused) ::");
         }
         let bytes = fs.into_device().into_bytes();

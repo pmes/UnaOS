@@ -4565,6 +4565,8 @@ fn paint_security(st: &mut State) {
     txt(st, LABEL_X, 2, SEC_ROW_NAMES[2]);
     tog(st, 2, TOG_X, sleep, false);
     txt2(st, LABEL_X, 3, if cfg!(feature = "login") { "Win+L locks now. Your password opens it; nothing is closed." } else { "No login on this build: nothing locks." });
+    #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+    txt2(st, LABEL_X, 4, crate::fs::diskcipher::words());
 }
 
 /// A press on the Security tab: the segment under `cx` on row 0, a switch flip on rows 1 and 2.

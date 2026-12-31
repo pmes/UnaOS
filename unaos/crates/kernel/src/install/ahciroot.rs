@@ -152,7 +152,7 @@ fn volume_end(port: u8, first: u64) -> Option<u64> {
     for i in 0..8u64 {
         block::read_block_ahci_port(port, first + i, &mut sb[(i as usize) * 512..(i as usize + 1) * 512]).ok()?;
     }
-    let s = ::unafs::superblock::Superblock::from_bytes(&sb).ok()?;
+    let s = ::unafs::superblock::Superblock::from_block0(&sb).ok()?;
     first.checked_add(s.block_count.checked_mul(s.block_size as u64 / 512)?)
 }
 

@@ -3538,7 +3538,7 @@ pub mod splitread {
     }
 
     struct Plan {
-        root_gen: u64,
+        root_gen: u64, cipher: Option<::unafs::storage::VolumeCipher>,
         bound: Bound,
         chunks: ::unafs::ExtentList,
         size: u64, hold: super::execread::PlanHold, // F39UNAFSEXECMEASURE (B1138): the plan hold's fills / warm, for `[unafs] exec read` (LINE-NEUTRAL)
@@ -3582,14 +3582,14 @@ pub mod splitread {
                 if ino.kind == ::unafs::FileKind::Directory {
                     return Err(ReadMiss::IsADirectory);
                 }
-                if fs.key_slot().is_some_and(|k| k.cipher == ::unafs::keyslot::CIPHER_AES256_XTS) { return Ok(None); } let root_gen = fs.root_generation(); // crawl B 1: a CIPHERED root's raw sectors are XTS ciphertext — the one-hold read goes through the mount's VolumeCipher (LINE-NEUTRAL fold, code first)
-                Ok(BOUND.lock().as_ref().copied().map(|bound| Plan { root_gen, bound, chunks: ino.chunks, size: ino.size, hold: pw.close() }))
+                let (root_gen, cipher) = (fs.root_generation(), fs.cipher()); // DISKCIPHER: the medium holds ciphertext: the blocks are opened off MOUNT, in `read_extents`, with the mount's own cipher
+                Ok(BOUND.lock().as_ref().copied().map(|bound| Plan { root_gen, bound, cipher, chunks: ino.chunks, size: ino.size, hold: pw.close() }))
             })();
             (r, crate::hidstall::now_us().saturating_sub(h0))
         });
         let (plan, held_plan) = match planned { Ok(p) => p, Err(e) => return Try::Done(Err(ReadMiss::Mount(e))) };
         st.split_hold(held_plan); HELD_MAX_US.fetch_max(held_plan, Ordering::Relaxed);
-        let plan = match plan { Ok(Some(p)) => p, Ok(None) => return Try::Whole, Err(e) => return Try::Done(Err(e)) }; // no bound identity noted, or a ciphered root: the fallback
+        let plan = match plan { Ok(Some(p)) => p, Ok(None) => return Try::Whole, Err(e) => return Try::Done(Err(e)) }; // no bound identity noted: the fallback
         let t1 = crate::hidstall::now_us(); let data = read_extents(&plan, offset, len);
         *data_us += crate::hidstall::now_us().saturating_sub(t1); super::lockhold::kat_inject(); // `tests unafslock` KAT only: a commit between the data and the check
         let checked = with_unafs_read(|fs| {
@@ -3665,7 +3665,7 @@ pub mod splitread {
             if !read_run(p.bound.handle, lba, run) {
                 return None;
             }
-            er.landed(); for i in 0..n {
+            er.landed(); for i in 0..n { if let Some(c) = &p.cipher { c.open(first + i, 0, &mut run[(i * bs) as usize..((i + 1) * bs) as usize]).ok()?; }
                 let off = (cur % bs) as usize;
                 let take = (bs as usize - off).min((end - cur) as usize);
                 let at = (i * bs) as usize + off;
@@ -3860,12 +3860,6 @@ fn keyboot_mount(handle: block::BlockHandle, adapter: BlockAdapter<SdSectorDevic
         }
     }
     UnaFS::mount(adapter)
-}
-
-/// KEYCOPY (SR11117): the key of the open keyed root, if that root is on `handle`: the installer opens its copy with it. Wiped when
-/// the caller drops it.
-pub fn root_key(handle: block::BlockHandle) -> Option<::unafs::VolumeKey> {
-    if *KB_HANDLE.lock() == Some(handle) { KB_KEY.lock().clone() } else { None }
 }
 
 /// KEYBOOT: every handle the bind may take the root from, in the bind's order ([`bind_mount`]).
@@ -4392,6 +4386,7 @@ pub fn versions_arm<D: ::unafs::BlockDevice>(fs: &mut UnaFS<D>) {
 /// FILEVERSIONS (B714): `mount_on` / `keyboot_bind`'s fold — the bound mount keeps versions.
 fn versions_armed(mut fs: KernelUnaFS) -> KernelUnaFS {
     versions_arm(&mut fs); rowcache_new_mount(); // PATHAUTH3 R1b: a new mount voids the row cache
+    crate::fs::diskcipher::note(&fs);
     fs
 }
 
@@ -4442,7 +4437,7 @@ pub fn restore_version_on<D: ::unafs::BlockDevice>(fs: &mut UnaFS<D>, path: &str
 }
 
 /// KEYBOOT (crawl B 2, TAIL-APPENDED): `users::keyboot_key_root`'s hand-off — the first administrator just keyed THE
-/// bound root on `handle` (`set_key_slot`), so this boot's rebinds of it (a
+/// bound root on `handle` (`UnaFS::replace_key_slot`), so this boot's rebinds of it (a
 /// `force_remount`, a disk that did not answer a reload) open it with `key` through [`keyboot_mount`] instead of refusing `KeyRequired`.
 /// Parked BEFORE the slot is written (an unkeyed volume opens with a key as without one); `None` takes it back when
 /// the write failed. IRQ-masked, as every KB_* write (crawl B 7).
@@ -4746,9 +4741,9 @@ pub mod splitwrite {
                 let next = fs.take_again(); // UNAFSWRITE3 (B872): the op returned before it was done
                 let stage = if MOUNT_DISCARD.load(Ordering::Relaxed) || !fs.has_staged() {
                     Stage::Done // a K9 discard marks the mount stale after this closure; or nothing to commit
-                } else if fs.key_slot().is_some_and(|k| k.cipher == ::unafs::keyslot::CIPHER_AES256_XTS) {
-                    Stage::Whole(fs.commit()) // the write device would need the mount's cipher
                 } else {
+                    // DISKCIPHER: an enciphered root splits as a plain one does: the stage carries the mount's cipher and
+                    // `write_staged` puts it on the write device.
                     match super::splitread::bound_now() {
                         None => Stage::Whole(fs.commit()),
                         Some((handle, span)) => match fs.stage() {
@@ -4959,9 +4954,6 @@ pub mod splitwrite {
         const PATH: &str = "/var/unafslock.tmp";
         const N: u64 = 8;
         let made = with_unafs_write(|fs| -> Result<u64, (bool, &'static str)> {
-            if fs.key_slot().is_some_and(|k| k.cipher == ::unafs::keyslot::CIPHER_AES256_XTS) {
-                return Err((true, "ciphered root"));
-            }
             let var = fs.resolve_path("/var").map_err(|_| (true, "no /var"))?;
             match fs.resolve_path(PATH) {
                 Ok(_) => Err((true, "name-exists /var/unafslock.tmp (FIXTURESAFE: left as it is)")),
@@ -7951,7 +7943,7 @@ pub fn keyboot_cands() -> ([wholefile_core::seat::KeyCand; wholefile_core::seat:
             Err(block::BlockError::Busy) => KeyCand::Undecided(Answer::Busy),
             Err(_) => KeyCand::Undecided(Answer::Failed),
             Ok(_) => {
-                if matches!(::unafs::KeySlot::parse(&b), Ok(None)) {
+                if matches!(::unafs::KeySlot::parse(&b), Ok(slot) if slot.as_ref().is_none_or(|s| s.is_open())) { // DISKCIPHER: an open slot asks for nothing
                     KeyCand::Unkeyed
                 } else {
                     KeyCand::Keyed

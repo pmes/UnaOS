@@ -2186,6 +2186,11 @@ impl VfsBackend for NativeBackend {
         Some(volid_mix(VOLID_SEED, b"vfs:unafs:"))
     }
 
+    /// DISKCIPHER: is it enciphered, and what opens it?
+    fn describe(&self) -> Option<String> {
+        Some(String::from(crate::fs::diskcipher::words()))
+    }
+
     fn read_dir(&self, rel: &str) -> Result<Vec<DirEnt>, VfsError> {
         let path = native_abs(rel); let mut tx = TxCost::default();
         crate::fs::unafs::with_unafs_read(|fs| {

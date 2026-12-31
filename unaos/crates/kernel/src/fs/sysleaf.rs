@@ -1,8 +1,8 @@
 //! CHARTER: Kernel — fs-core
 //!
 //! BOOTFATSEAM (rmbp-ledger B453, SECREVIEW F3, R99): the kernel's own stores — the users table (`USERS.DAT`) and
-//! the holocron store (`BTBOND.DAT`) — live on the UnaFS root as KERNEL-OWNED leaves of `/system` once the boot FAT
-//! is sacred (an x86 native root, [`crate::fs::bootfat::sacred`]). One mount table (`shell::vfs_mount_table`), one
+//! the holocron store (`BTBOND.DAT`) — live on the UnaFS root as KERNEL-OWNED leaves of `/system` once a native
+//! root is bound, on either processor ([`active`]). One mount table (`shell::vfs_mount_table`), one
 //! ACL: every leaf written here is stamped `owner=kernel`, so the native evaluators (`unafs::read_authz`,
 //! `vfs::native_write_authz`) refuse every other principal; a leaf that does NOT carry `owner=kernel` is not adopted
 //! (a program may have planted it in the still-public `/system` before the migration — ROOTACL B456 owns the
@@ -22,9 +22,9 @@ pub fn path(leaf: &str) -> String {
     alloc::format!("{}/{}", DIR, leaf)
 }
 
-/// Are the kernel's stores on UnaFS this boot? (The boot FAT is sacred = an x86 native root is bound.)
+/// Are the kernel's stores on UnaFS this boot? Wherever a native root is bound, on either processor.
 pub fn active() -> bool {
-    crate::fs::bootfat::sacred()
+    crate::fs::bootfat::native_root()
 }
 
 /// BUSYKERNEL (SR10235): `Some(owned)` from the inode, `None` when the inode could not be READ — an unreadable owner

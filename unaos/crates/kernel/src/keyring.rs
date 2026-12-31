@@ -1064,7 +1064,7 @@ fn no_ring_home() -> Option<String> {
 //
 // The slot format, the wraps and the mount gate are the `unafs` crate's (`unafs::keyslot`, unafs-records.md
 // §R2a — ONE implementation, BP-storage-7); the kernel supplies the entropy (`rand::drbg_fill`) and proves the
-// password KEK is SYS_KDF's (the same Argon2id call). Nothing here keeps a key (BP-security-11): `volkey_seal`
+// password KEK is SYS_KDF's (the same Argon2id call). Nothing here keeps a key (BP-security-11): `KeySlot::lock`
 // returns the slot and the recovery words, and the words wipe themselves when the caller drops them.
 //
 // NOT here (VOLKEY's STOP, reported with the exact change): keying the LIVE root at the set-password screen.
@@ -1074,13 +1074,10 @@ fn no_ring_home() -> Option<String> {
 // KEYBOOT (B688) built that unlock (`fs::unafs::unlock_root`): `users::keyboot_key_root` now keys the LIVE root with the first administrator's password.
 // =================================================================================================
 
-/// VOLKEY: a key slot for `password` at `kdf` — a fresh 32-byte data key and recovery key from the kernel DRBG,
-/// wrapped by Argon2id(password) and by the recovery key. The words are shown ONCE by the caller and dropped.
+/// The slot's randomness: the kernel's generator.
 #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
-pub fn volkey_seal(password: &[u8], kdf: ::unafs::KdfParams) -> Result<(::unafs::KeySlot, ::unafs::RecoveryWords), ::unafs::KeySlotError> {
-    ::unafs::KeySlot::seal(password, kdf, &mut |b: &mut [u8]| {
-        let _ = crate::rand::drbg_fill(b);
-    })
+fn slot_draw(b: &mut [u8]) {
+    let _ = crate::rand::drbg_fill(b);
 }
 
 /// How many times `needle` occurs in `hay` (the never-on-disk scan).
@@ -1108,21 +1105,22 @@ pub fn volkey_selftest() {
     const TO: u64 = 640;
     let t0 = crate::arch::ms();
     let fail = |why: &str| serial_println!(":: VOLKEY: wrapped=0 mount_nokey=none mount_key=none recovery=none sends=0 -> FAIL ({}) ::", why);
-    // ── a RAM volume with a witness file, keyed, then grown (block 0 rewritten: the slot must stay) ──────────
+    // ── a RAM volume with a witness file, locked with a password, then grown (block 0 rewritten: the slot must stay) ──────────
     let mut fs = match UnaFS::format(MemDevice::with_blocks(FROM), 0) {
         Ok(f) => f,
         Err(_) => return fail("format refused"),
     };
     let root = fs.superblock().root_inode;
     let wrote = fs.create_file(root, "w.txt".into()).and_then(|id| fs.write_data(id, 0, WITNESS)).is_ok();
-    let (slot, words) = match volkey_seal(PW, KdfParams::FLOOR) {
+    let mut dev = fs.into_device(); dev.resize_blocks(TO); // UNAFSCONTRACT3 (SR10250): the device is crate-private: resized between two mounts
+    let Ok(mut fs) = UnaFS::mount(dev) else { return fail("remount of the resized image refused") };
+    let (Some(open), Some(held)) = (fs.key_slot().cloned(), fs.volume_key().cloned()) else { return fail("a new volume has no slot") };
+    let (slot, words, key) = match open.lock(&held, PW, KdfParams::FLOOR, &mut slot_draw) {
         Ok(x) => x,
         Err(e) => return fail(match e { KeySlotError::NoMemory => "kdf memory", _ => "seal refused" }),
     };
     let salt = *slot.salt();
-    let mut dev = fs.into_device(); dev.resize_blocks(TO); // UNAFSCONTRACT3 (SR10250): the device is crate-private: resized between two mounts
-    let Ok(mut fs) = UnaFS::mount(dev) else { return fail("remount of the resized image refused") };
-    let set = fs.set_key_slot(slot.clone()).is_ok();
+    let set = fs.replace_key_slot(slot.clone(), &key).is_ok();
     let grown = fs.grow(TO).is_ok();
     let bytes = fs.into_device().into_bytes();
     let on_disk = matches!(::unafs::KeySlot::parse(&bytes[..::unafs::BLOCK_SIZE as usize]), Ok(Some(s)) if s == slot);
@@ -1194,7 +1192,7 @@ pub fn volkey_selftest() {
 // KEYBOOT (rmbp-ledger B688) — `tests keyboot`. TAIL-APPENDED, registered beside `volkey` (tests.rs, line-neutral).
 //
 // On a scratch RAM volume, through the crate calls the boot makes: KEY it as the first administrator's keying does
-// (`volkey_seal` + `set_key_slot`), then a remount without the key and with a wrong one is REFUSED (the gate every
+// (`KeySlot::lock` + `replace_key_slot`), then a remount without the key and with a wrong one is REFUSED (the gate every
 // lazy bind of a locked root meets), the password and the 24 words each OPEN it (the two modes of the unlock form's
 // `mount_with`) with the witness file read back, a second keying is refused, and the words go through the SAME
 // one-shot hand-over the keying uses (`users::keyboot_words_park/take`): taken once, never again. The REKEY leg
@@ -1212,7 +1210,7 @@ fn keyboot_rekey_leg(bytes: &[u8], pw: &[u8], new: &[u8], words: &str) -> &'stat
     let Ok(mut fs) = UnaFS::mount_with(MemDevice::from_bytes(bytes.to_vec()), &Unlock::Password(pw)) else {
         return "open-FAIL";
     };
-    let Some(slot) = fs.key_slot().cloned() else {
+    let (Some(slot), Some(key)) = (fs.key_slot().cloned(), fs.volume_key().cloned()) else {
         return "unkeyed-FAIL";
     };
     let Ok(next) = slot.rewrap_password(&Unlock::Password(pw), new, &mut |b: &mut [u8]| {
@@ -1220,7 +1218,7 @@ fn keyboot_rekey_leg(bytes: &[u8], pw: &[u8], new: &[u8], words: &str) -> &'stat
     }) else {
         return "rewrap-FAIL";
     };
-    if fs.replace_key_slot(next).is_err() {
+    if fs.replace_key_slot(next, &key).is_err() {
         return "write-FAIL";
     }
     let after = fs.into_device().into_bytes();
@@ -1252,12 +1250,13 @@ pub fn keyboot_selftest() {
     };
     let root = fs.superblock().root_inode;
     let wrote = fs.create_file(root, "w.txt".into()).and_then(|id| fs.write_data(id, 0, WITNESS)).is_ok();
-    let (slot, words) = match volkey_seal(PW, KdfParams::FLOOR) {
+    let (Some(open), Some(held)) = (fs.key_slot().cloned(), fs.volume_key().cloned()) else { return fail("a new volume has no slot") };
+    let (slot, words, key) = match open.lock(&held, PW, KdfParams::FLOOR, &mut slot_draw) {
         Ok(x) => x,
         Err(KeySlotError::NoMemory) => return fail("kdf memory"),
         Err(_) => return fail("seal refused"),
     };
-    let keyed = wrote && fs.set_key_slot(slot.clone()).is_ok() && fs.key_slot() == Some(&slot);
+    let keyed = wrote && fs.replace_key_slot(slot.clone(), &key).is_ok() && fs.key_slot() == Some(&slot);
     let bytes = fs.into_device().into_bytes();
     // UNAFSCONTRACT3 (SR10250): into_device ended the instance
     // ── remount without the key, and with a wrong one: refused ─────────────────────────────────────────────────
@@ -1267,7 +1266,7 @@ pub fn keyboot_selftest() {
     // ── the password opens it (and a second keying is refused); the words open it ──────────────────────────────
     let read_back = |m: &mut UnaFS<MemDevice>| m.resolve_path("/w.txt").and_then(|id| m.read_data(id, 0, WITNESS.len() as u64)).is_ok_and(|d| d == WITNESS);
     let unlock_pw = UnaFS::mount_with(MemDevice::from_bytes(bytes.clone()), &Unlock::Password(PW)).is_ok_and(|mut m| {
-        read_back(&mut m) && matches!(m.set_key_slot(slot.clone()), Err(FileSystemError::KeySlot(KeySlotError::AlreadyKeyed)))
+        read_back(&mut m) && matches!(slot.lock(&key, WRONG, KdfParams::FLOOR, &mut slot_draw), Err(KeySlotError::AlreadyKeyed))
     });
     let unlock_words = UnaFS::mount_with(MemDevice::from_bytes(bytes.clone()), &Unlock::Recovery(words.as_str())).is_ok_and(|mut m| read_back(&mut m));
     let rekey = keyboot_rekey_leg(&bytes, PW, b"keyboot-fixture-new", words.as_str());

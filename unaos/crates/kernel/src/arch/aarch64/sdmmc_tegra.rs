@@ -2080,6 +2080,7 @@ mod metal {
         base_lba: u64,
         /// The volume's block count (the CAPPED figure, not the partition's).
         block_count: u64,
+        cipher: Option<::unafs::storage::VolumeCipher>,
     }
 
     #[cfg(feature = "install_target")]
@@ -2118,7 +2119,8 @@ mod metal {
             let lba = self.lba_for(id, 0)?;
             self.dev_read(lba, buf).map_err(|e| {
                 ::unafs::storage::Error::Io(alloc::format!("tegra sd read blk {} @LBA {}: {:?}", id, lba, e))
-            })
+            })?;
+            self.cipher.as_ref().map_or(Ok(()), |c| c.open(id, 0, buf))
         }
 
         fn write_block(&mut self, id: u64, buf: &[u8]) -> Result<(), ::unafs::storage::Error> {
@@ -2129,7 +2131,11 @@ mod metal {
                 ));
             }
             let lba = self.lba_for(id, 0)?;
-            self.dev_write(lba, buf).map_err(|e| {
+            let mut cipher = self.cipher.take(); // its sealed copy is borrowed while the device writes it
+            let raw = cipher.as_mut().map_or(Ok(buf), |c| c.seal(id, 0, buf));
+            let wrote = raw.map(|b| self.dev_write(lba, b));
+            self.cipher = cipher;
+            wrote?.map_err(|e| {
                 ::unafs::storage::Error::Io(alloc::format!("tegra sd write blk {} @LBA {}: {:?}", id, lba, e))
             })
         }
@@ -2174,11 +2180,21 @@ mod metal {
                 return Err(::unafs::storage::Error::OutOfBounds(id));
             }
             let lba = self.lba_for(id, sector as u64)?;
-            self.dev_write(lba, buf).map_err(|e| {
+            let mut cipher = self.cipher.take();
+            let raw = cipher.as_mut().map_or(Ok(buf), |c| c.seal(id, sector * ::unafs::adapter::SECTOR_SIZE as usize, buf));
+            let wrote = raw.map(|b| self.dev_write(lba, b));
+            self.cipher = cipher;
+            wrote?.map_err(|e| {
                 ::unafs::storage::Error::Io(alloc::format!(
                     "tegra sd root-flip blk {} sec {} @LBA {}: {:?}", id, sector, lba, e
                 ))
             })
+        }
+
+        /// DISKCIPHER: from here on every block but the first is enciphered on its way to the card.
+        fn set_cipher(&mut self, cipher: Option<::unafs::storage::VolumeCipher>) -> Result<(), ::unafs::storage::Error> {
+            self.cipher = cipher;
+            Ok(())
         }
     }
 
@@ -2268,6 +2284,7 @@ mod metal {
                 t: &mut *t,
                 base_lba: layout.data_first_lba,
                 block_count: blocks,
+                cipher: None,
             };
             // `size_mb` is only consulted when the device reports 0 blocks. Ours cannot: the
             // [`UNAFS_MIN_VOLUME_BLOCKS`] floor above already returned for anything under 12, so
@@ -2293,6 +2310,7 @@ mod metal {
                 t: &mut *t,
                 base_lba: layout.data_first_lba,
                 block_count: blocks,
+                cipher: None,
             };
             let mut blk0 = alloc::vec![0u8; ::unafs::storage::BLOCK_SIZE as usize];
             if let Err(e) = dev.read_block(0, &mut blk0) {
@@ -2306,7 +2324,7 @@ mod metal {
                 );
                 return Err(InstallError::VerifyFailed);
             }
-            let sb = match ::unafs::superblock::Superblock::from_bytes(&blk0) {
+            let sb = match ::unafs::superblock::Superblock::from_block0(&blk0) {
                 Ok(sb) => sb,
                 Err(e) => {
                     serial_println!("{}   INSTALL: UNAFS superblock parse => FAIL ({:?}) ::", PS, e);
@@ -2334,6 +2352,7 @@ mod metal {
             t: &mut *t,
             base_lba: layout.data_first_lba,
             block_count: blocks,
+            cipher: None,
         }) {
             Ok(fs) => fs,
             Err(e) => {

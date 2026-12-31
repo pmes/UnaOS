@@ -33,9 +33,10 @@
 //! volume `store_mount` mounts (`try_load`; the ladder: the global slot, else the SDHC card, else the first AHCI
 //! entry, LOGIN16 001521db; that volume pinned for the boot at the first load, STOREMOVE B530). The first pass
 //! after the root binds SEATS it (`seat_on_root` -> `seat_with`, the `[users] seat store=` line): a FAT-root boot
-//! keeps that leaf, which `USERS_PATH` (`/USERS.DAT`) spells as the mount table does; an x86 native UnaFS root (the
-//! boot FAT sacred, R99) moves it to the kernel-owned leaf `/system/USERS.DAT` (`fs::sysleaf`, BOOTFATSEAM a2852510)
-//! and the FAT copy stays read-only. It WAS (LOGIN M1 0a04c01b) the root of the EL0 FAT volume `fs::fat::mount()`
+//! keeps that leaf, which `USERS_PATH` (`/USERS.DAT`) spells as the mount table does; a native UnaFS root, on either
+//! processor, moves it to the kernel-owned leaf `/system/USERS.DAT` (`fs::sysleaf`), on the enciphered volume, and the
+//! FAT copy is overwritten and deleted once the native one is read back (DISKCIPHER, `fat_copy_retire`): the disk's
+//! password must not be there to be guessed at beside the disk. It WAS (LOGIN M1 0a04c01b) the root of the EL0 FAT volume `fs::fat::mount()`
 //! answered (SO20), chosen because on QEMU virt `bootdisk` answered `[vfs] root -> NONE` and cached it for the boot
 //! (LEDGER SO33); SO20's and SO33's state at this tip: unverified (not read). NOT a class in the Holocron classed-record store
 //! (`fs/holocron.rs`), for three reasons stated rather than implied:
@@ -51,16 +52,11 @@
 //!      cannot live behind any principal-gated namespace; the root of the root volume is the one
 //!      place every boot can reach before anyone is anyone.
 //!
-//! What an attacker holding the card can read: every user NAME, every user's 16-byte SALT, its
-//! iteration count, and the 32-byte credential digest. Never a password: there is no plaintext
-//! credential on disk or on the wire (the shell verb takes the password from the typed line and
-//! hashes it in kernel RAM; the login screen never echoes it; no witness line prints it). What the
-//! attacker CAN do with the card is an OFFLINE GUESS against the digest — since SECLOGIN M1 one
-//! PBKDF2-HMAC-SHA256 run per guess at a count calibrated to ~250 ms on the CPU that created the row
-//! (`PBKDF2_TARGET_MS`), never below `PBKDF2_ITERS_MIN` — so a weak password on a lost card is still a
-//! weak password, slowly. Nothing is encrypted at rest and there is no hardware key store on a 2012
-//! rMBP; `docs/dev/OS/04_SECURITY_IMMUNITY/multiuser.md` §1/§5 is the threat model and what that arc
-//! needs.
+//! Never a password: there is no plaintext credential on disk or on the wire (the shell verb takes the password from the
+//! typed line and hashes it in kernel RAM; the login screen never echoes it; no witness line prints it). On a native
+//! root this file is ciphertext on the medium. On a FAT root whoever holds the card can read every user NAME, SALT and
+//! digest, and guess offline: one Argon2id run per guess at the disk slot's costs (`una_abi::RING_KDF_*`). A weak
+//! password is still a weak password, slowly. `docs/SECURITY.md` says what the disk's cipher covers.
 //!
 //! # On-disk format (v2 since SECLOGIN M1; v1 read and adopted) — fixed stride, CRC per row, fail-closed
 //!
@@ -72,10 +68,10 @@
 //! ```
 //!
 //! Bad magic, unknown version, a bad header CRC, a bad row CRC, a count past the table, a short
-//! file, a uid of 0, a duplicate uid, a uid at or past `next_uid`, or a PBKDF2 row under the floor
+//! file, a uid of 0, a duplicate uid, a uid at or past `next_uid`, or a hashed row under its floor
 //! refuses the WHOLE image and the store starts EMPTY, witnessed — no partial adoption. A v1 image is
 //! adopted into RAM as v2 (uid = index + 1, `kdf = KDF_LEGACY`, `next_uid = count + 1`) and rewritten
-//! as v2 at its first flush; a legacy row is re-hashed at its next SUCCESSFUL login (`login`, the one
+//! as v2 at its first flush; a row that is not Argon2id is re-hashed at its next SUCCESSFUL login (`login`, the one
 //! path holding a verified password). The update is a SWAP: `USERS.NEW` is written, read back and
 //! parsed, and only then does `USERS.DAT` go and the temp get renamed over it; a boot that finds no
 //! `USERS.DAT` but a parseable `USERS.NEW` adopts it. CRC-32 is [`crate::hash::crc32`], SHA-256 is
@@ -124,6 +120,9 @@ const USERS_ROW_CRC_SPAN_V1: usize = 106;
 /// v1 row can be verified ONCE more, at the login that migrates it.
 pub const KDF_LEGACY: u8 = 1;
 pub const KDF_PBKDF2: u8 = 2;
+/// DISKCIPHER: Argon2id at the costs the row itself names (`iters` = KiB of memory, `cost` = passes, lanes): every password
+/// written now. The two older kinds are only read, and replaced at their account's next login.
+pub const KDF_ARGON2ID: u8 = 3;
 /// LOGIN14 (R65): NO credential yet — the row exists (`adduser` made it, or the boot made root's) and the
 /// password is chosen at the FIRST USE: root's on the set-password screen the boot-to-root opens, a user's on
 /// the same screen at the first login. `verify` never answers `true` for such a row.
@@ -131,11 +130,8 @@ pub const KDF_UNSET: u8 = 0;
 /// The root credential's row name (LOGIN14). Root is still reached by BOOTING (R63); the row holds the
 /// password the set-password screen asked for, so a later arc can log root in through the screen (R64).
 pub const ROOT_NAME: &[u8] = b"root";
-/// SECLOGIN M1: the PBKDF2 count floor, ceiling and target. A row under the floor is refused at parse
-/// and at create; the count is calibrated once per boot to `PBKDF2_TARGET_MS` on this CPU.
+/// SECLOGIN M1: a PBKDF2 row under this count is refused at parse.
 pub const PBKDF2_ITERS_MIN: u32 = 10_000;
-pub const PBKDF2_ITERS_MAX: u32 = 4_000_000;
-pub const PBKDF2_TARGET_MS: u64 = 250;
 /// SECLOGIN M2: the first uid a fresh store issues (0 is "no user" everywhere a uid is read).
 pub const FIRST_UID: u32 = 1;
 /// Bounds. `NAME_MAX` is 8 since M2: a FAT-store home is an 8.3 leaf (`HOME/<NAME>` on `store_mount`'s volume, [`ensure_home`]);
@@ -172,10 +168,12 @@ pub struct UserRec {
     hash: [u8; HASH_LEN],
     /// SECLOGIN M2: the non-recyclable identity (`multiuser.md` §2). Never 0, never reissued.
     uid: u32,
-    /// SECLOGIN M1: PBKDF2 iteration count when `kdf == KDF_PBKDF2`; 1 on a legacy row.
+    /// `KDF_ARGON2ID`: memory in KiB; `KDF_PBKDF2`: the iteration count; 1 on a legacy row.
     iters: u32,
-    /// SECLOGIN M1: `KDF_LEGACY` (v1: one SHA-256) or `KDF_PBKDF2`.
+    /// One of the `KDF_*`.
     kdf: u8,
+    /// `KDF_ARGON2ID`: (passes, lanes); 0 on any other row.
+    cost: (u8, u8),
     /// FIRSTUSER (R100): `ROLE_STANDARD` or `ROLE_ADMIN` — the v2 row's byte 115 (inside the CRC span).
     role: u8,
     /// F11 (SR10462): the create-user form made this row and its password is not chosen yet — byte 116 (inside the CRC span). A
@@ -194,6 +192,7 @@ impl UserRec {
         uid: 0,
         iters: 1,
         kdf: KDF_LEGACY,
+        cost: (0, 0),
         role: ROLE_STANDARD,
         half: false,
     };
@@ -220,6 +219,7 @@ impl UserRec {
         out[114] = self.kdf;
         out[115] = self.role;
         out[116] = self.half as u8;
+        (out[117], out[118]) = self.cost;
         let c = crc32(&out[..USERS_ROW_CRC_SPAN]);
         out[120..124].copy_from_slice(&c.to_le_bytes());
     }
@@ -279,6 +279,7 @@ impl UserRec {
             KDF_LEGACY => {}
             KDF_UNSET => {} // LOGIN14: a row whose password is not chosen yet
             KDF_PBKDF2 if r.iters >= PBKDF2_ITERS_MIN => {}
+            KDF_ARGON2ID if argon_ok(r.iters, b[117], b[118]) => r.cost = (b[117], b[118]),
             _ => return None,
         }
         Some(r)
@@ -304,21 +305,71 @@ pub fn reserved_name(n: &[u8]) -> bool {
     pathauth_core::reserved_name(n)
 }
 
-/// The credential digest for a row, by the row's own `kdf`: the legacy v1 `sha256(salt || password)`
-/// (one compression per guess — the whole of what B157 gap (1) measured) or PBKDF2-HMAC-SHA256 at the
-/// row's own `iters` (`hash::pbkdf2_hmac_sha256`, `2 * iters` compressions). A row's cost is the
-/// row's, so a credential hashed on the rMBP verifies at the rMBP's count on any box.
-fn password_hash(rec: &UserRec, password: &[u8]) -> [u8; HASH_LEN] {
-    if rec.kdf == KDF_PBKDF2 {
-        let mut out = [0u8; HASH_LEN];
-        crate::hash::pbkdf2_hmac_sha256(password, &rec.salt, rec.iters, &mut out);
-        out
-    } else {
-        let mut h = crate::hash::Sha256::new();
-        h.update(&rec.salt);
-        h.update(password);
-        h.finalize()
+/// The credential digest for a row, by the row's own `kdf` and costs: Argon2id, or for the older rows PBKDF2-HMAC-SHA256
+/// and v1's one SHA-256. `None`: the memory for Argon2id was not to be had (said on the wire).
+fn password_hash(rec: &UserRec, password: &[u8]) -> Option<[u8; HASH_LEN]> {
+    match rec.kdf {
+        KDF_ARGON2ID => {
+            let r = argon(password, &rec.salt, rec.iters, rec.cost.0 as u32, rec.cost.1 as u32);
+            if r.is_none() {
+                serial_println!("[users] kdf argon2id m={}KiB NOT run (no memory for it)", rec.iters);
+            }
+            r
+        }
+        KDF_PBKDF2 => {
+            let mut out = [0u8; HASH_LEN];
+            crate::hash::pbkdf2_hmac_sha256(password, &rec.salt, rec.iters, &mut out);
+            Some(out)
+        }
+        _ => {
+            let mut h = crate::hash::Sha256::new();
+            h.update(&rec.salt);
+            h.update(password);
+            Some(h.finalize())
+        }
     }
+}
+
+/// The costs a row on the disk may name: at least the least the disk's own slot accepts, at most what a login can run.
+fn argon_ok(m_kib: u32, t: u8, p: u8) -> bool {
+    (19 * 1024..=256 * 1024).contains(&m_kib) && (2..=16).contains(&t) && (1..=16).contains(&p)
+}
+
+/// Argon2id with the kernel's own run of memory where this build keeps one (`keyring`), else with memory asked for now.
+fn argon(password: &[u8], salt: &[u8; SALT_LEN], m_kib: u32, t: u32, p: u32) -> Option<[u8; HASH_LEN]> {
+    #[cfg(feature = "lumen")]
+    {
+        let mut req = alloc::vec![0u8; una_abi::KDF_HDR_LEN + password.len() + salt.len()];
+        let out = una_abi::kdf_request(m_kib, t, p, password, salt, &mut req).and_then(|n| crate::keyring::kdf(&req[..n]).ok());
+        req.fill(0);
+        core::hint::black_box(&req);
+        out
+    }
+    #[cfg(not(feature = "lumen"))]
+    {
+        use crypto_core::argon2::{argon2, Block, Params, Variant, Version};
+        let params = Params { variant: Variant::Argon2id, version: Version::V0x13, m_kib, t, p };
+        let mut mem: alloc::vec::Vec<Block> = alloc::vec::Vec::new();
+        mem.try_reserve_exact(params.blocks()).ok()?;
+        mem.resize(params.blocks(), Block::ZERO);
+        let mut out = [0u8; HASH_LEN];
+        let r = argon2(&params, password, salt, &[], &[], &mut mem, &mut out);
+        mem.fill(Block::ZERO);
+        core::hint::black_box(&mem);
+        r.ok().map(|_| out)
+    }
+}
+
+/// `r` with a fresh salt and `password` under Argon2id at the disk slot's costs. Never under `TABLE`: it takes a good part of
+/// a second.
+fn with_password(mut r: UserRec, password: &[u8], seq: u16) -> Result<UserRec, UsersError> {
+    r.salt = new_salt(r.name(), seq);
+    r.kdf = KDF_ARGON2ID;
+    r.iters = una_abi::RING_KDF_M_KIB;
+    r.cost = (una_abi::RING_KDF_T as u8, una_abi::RING_KDF_P as u8);
+    r.hash = password_hash(&r, password).ok_or(UsersError::KdfMemory)?;
+    r.half = false; // F11 (SR10462): the same write that brings the password makes it an account
+    Ok(r)
 }
 
 /// The salt for a new row. Until SECLOGIN M5 lands an entropy source this is the v1 recipe —
@@ -369,8 +420,6 @@ struct Table {
     count: u8,
     /// SECLOGIN M2: the next uid to issue. Only ever increases; persisted in the v2 header.
     next_uid: u32,
-    /// SECLOGIN M1: the PBKDF2 count calibrated on THIS boot (0 = not yet measured).
-    kdf_iters: u32,
     rows: [UserRec; MAX_USERS],
 }
 
@@ -379,7 +428,6 @@ static TABLE: Mutex<Table> = Mutex::new(Table {
     seq: 0,
     count: 0,
     next_uid: FIRST_UID,
-    kdf_iters: 0,
     rows: [UserRec::EMPTY; MAX_USERS],
 });
 
@@ -409,8 +457,8 @@ pub enum UsersError {
     Elsewhere,
     /// F25 (SR10460): another disk is busy, so whether it holds accounts is not known yet.
     OtherBusy,
-    /// SECLOGIN M1: the calibrated iteration count is below the floor; no credential is written.
-    WeakKdf,
+    /// DISKCIPHER: no memory for Argon2id now; no credential is written.
+    KdfMemory,
     /// SECLOGIN M2: the user is the open session's and cannot be deleted while logged in.
     InUse,
     /// Review 844881e79, condition 4 (SR10298): the machine's only administrator is not deleted.
@@ -433,7 +481,7 @@ pub fn users_reason(e: UsersError) -> &'static str {
         UsersError::Volume => "volume",
         UsersError::Elsewhere => "accounts-on-another-disk",
         UsersError::OtherBusy => "another-disk-busy",
-        UsersError::WeakKdf => "weak-kdf",
+        UsersError::KdfMemory => "kdf-memory",
         UsersError::InUse => "in-use",
         UsersError::LastAdmin => "last-admin",
     }
@@ -665,7 +713,7 @@ pub fn password_unset(name: &[u8]) -> Option<bool> {
     (0..t.count as usize).find(|&i| t.rows[i].name() == name).map(|i| t.rows[i].kdf == KDF_UNSET)
 }
 
-/// LOGIN14: write `password` as `name`'s credential (PBKDF2 at the calibrated count, a fresh salt) and
+/// LOGIN14: write `password` as `name`'s credential ([`with_password`]: Argon2id, a fresh salt) and
 /// publish. The store does not decide WHO may: the set-password screen calls it only for an unset row
 /// (`set_first_password`), the `passwd` verb for the session's own row or, from root, any row.
 pub fn set_password(name: &[u8], password: &[u8]) -> Result<(), UsersError> {
@@ -678,13 +726,12 @@ pub fn set_password(name: &[u8], password: &[u8]) -> Result<(), UsersError> {
     // KVMLAT2 (B578): the KDF runs OUTSIDE `TABLE`. Flight image-26's KVM boot held this lock 357 ms
     // (`[lock] held-too-long name=users.rs:364 at=users.rs:667`, serial.log 760; `kdf_ms=271`, 773) across the
     // calibration and the PBKDF2 stretch, and every `TABLE` reader (the login screen's painter, `whoami`) waited
-    // behind it. Now: snapshot the row, the store's `seq` and the calibrated count under the lock; drop it;
-    // calibrate (first use this boot) and hash; re-take it and publish ONLY if `seq` is unchanged — every write
+    // behind it. Now: snapshot the row and the store's `seq` under the lock; drop it; hash; re-take it and publish ONLY if `seq` is unchanged — every write
     // to the table goes through `flush`/`flush_unafs`, which advance `seq` before anything else, so an unchanged
     // `seq` proves no row moved, was added, deleted or re-keyed meanwhile. A changed `seq` re-reads and hashes
     // again (bounded: `SETPW_TRIES`), then refuses `Volume` rather than publish over a store it did not read.
     for _ in 0..SETPW_TRIES {
-        let (i, saved, seq, cached) = {
+        let (i, saved, seq) = {
             let t = TABLE.lock();
             if !t.loaded {
                 return Err(UsersError::Volume);
@@ -692,24 +739,11 @@ pub fn set_password(name: &[u8], password: &[u8]) -> Result<(), UsersError> {
             let Some(i) = (0..t.count as usize).find(|&i| t.rows[i].name() == name) else {
                 return Err(UsersError::Refused);
             };
-            (i, t.rows[i], t.seq, t.kdf_iters)
+            (i, t.rows[i], t.seq)
         };
-        let iters = if cached != 0 { cached } else { kdf_measure() };
-        if iters < PBKDF2_ITERS_MIN {
-            serial_println!("[users] kdf REFUSED iters={} floor={} (a credential is never written below the floor)", iters, PBKDF2_ITERS_MIN);
-            return Err(UsersError::WeakKdf);
-        }
         let first = saved.kdf == KDF_UNSET;
-        let mut r = saved;
-        r.salt = new_salt(name, seq);
-        r.kdf = KDF_PBKDF2;
-        r.iters = iters;
-        r.hash = password_hash(&r, password);
-        r.half = false; // F11 (SR10462): the same write that brings the password makes it an account
+        let r = with_password(saved, password, seq)?;
         let mut t = TABLE.lock();
-        if t.kdf_iters == 0 {
-            t.kdf_iters = iters; // the measurement this call made off the lock is the boot's count
-        }
         if !t.loaded || t.seq != seq || i >= t.count as usize || t.rows[i].name() != name {
             serial_println!("[users] password set retry user={} seq={}->{} (KVMLAT2: the store moved while the KDF ran off the lock)", wire_name(name), seq, t.seq);
             continue;
@@ -769,9 +803,7 @@ pub fn home_of(name: &[u8], out: &mut [u8; HOME_MAX]) -> Option<usize> {
 /// password, publish. The first user created on an empty store is the create-first-user path
 /// the login screen drives; every later one is the same call. Returns the new row's `uid`.
 ///
-/// SECLOGIN M1/M2: the row is written `kdf = KDF_PBKDF2` at the table's calibrated iteration count
-/// (refused below the floor — a count that only applied here could be edited off the card, so the
-/// parser refuses it too), and its `uid` comes from `next_uid`, which only ever increases.
+/// The row's `uid` comes from `next_uid`, which only ever increases.
 pub fn create_user(name: &[u8], password: &[u8]) -> Result<u32, UsersError> {
     create_row(name, Some(password), false)
 }
@@ -799,6 +831,22 @@ fn create_row(name: &[u8], password: Option<&[u8]>, half: bool) -> Result<u32, U
     if user_count() == 0 {
         accounts_elsewhere()?; // CARDACCOUNTS (SR10438): a disk that came after the form
     }
+    let mut r = UserRec::EMPTY;
+    r.name_len = name.len() as u8;
+    r.name[..name.len()].copy_from_slice(name);
+    let hl = HOME_ROOT.len() + 1 + name.len();
+    r.home[..HOME_ROOT.len()].copy_from_slice(HOME_ROOT.as_bytes());
+    r.home[HOME_ROOT.len()] = b'/';
+    r.home[HOME_ROOT.len() + 1..hl].copy_from_slice(name);
+    r.home_len = hl as u8;
+    match password {
+        Some(pw) => r = with_password(r, pw, 0)?, // before the lock
+        None => {
+            r.salt = new_salt(name, 0);
+            r.kdf = KDF_UNSET;
+            r.half = half;
+        }
+    }
     let mut t = TABLE.lock();
     if !t.loaded || !acct_known() { // BUSYACCOUNTS (SR10241): no account change while the store is not known
         return Err(UsersError::Volume);
@@ -809,35 +857,7 @@ fn create_row(name: &[u8], password: Option<&[u8]>, half: bool) -> Result<u32, U
     if t.count as usize >= MAX_USERS || t.next_uid == u32::MAX {
         return Err(UsersError::Full);
     }
-    let iters = if password.is_some() { calibrated_iters(&mut t) } else { 1 };
-    if password.is_some() && iters < PBKDF2_ITERS_MIN {
-        serial_println!("[users] kdf REFUSED iters={} floor={} (a credential is never written below the floor)", iters, PBKDF2_ITERS_MIN);
-        return Err(UsersError::WeakKdf);
-    }
-    let mut r = UserRec::EMPTY;
-    r.name_len = name.len() as u8;
-    r.name[..name.len()].copy_from_slice(name);
-    let mut home = [0u8; HOME_MAX];
-    let hl = HOME_ROOT.len() + 1 + name.len();
-    home[..HOME_ROOT.len()].copy_from_slice(HOME_ROOT.as_bytes());
-    home[HOME_ROOT.len()] = b'/';
-    home[HOME_ROOT.len() + 1..hl].copy_from_slice(name);
-    r.home_len = hl as u8;
-    r.home = home;
-    r.salt = new_salt(name, t.seq);
     r.uid = t.next_uid;
-    match password {
-        Some(pw) => {
-            r.kdf = KDF_PBKDF2;
-            r.iters = iters;
-            r.hash = password_hash(&r, pw);
-        }
-        None => {
-            r.kdf = KDF_UNSET;
-            r.iters = 1;
-            r.half = half;
-        }
-    }
     let i = t.count as usize;
     t.rows[i] = r;
     t.count += 1;
@@ -856,31 +876,29 @@ fn create_row(name: &[u8], password: Option<&[u8]>, half: bool) -> Result<u32, U
 
 /// Does `password` verify for `name`? One answer for "no such user" and "wrong password".
 ///
-/// SECLOGIN M1 — CONSTANT-TIME END TO END. The row is COPIED out of the table and the lock dropped
-/// before the KDF runs (a 250 ms stretch under `TABLE` would stall the login screen's own painter,
-/// which reads `name_at` under the same lock). An UNKNOWN name runs the SAME KDF, at the table's
-/// calibrated count, against a fixed dummy salt and a digest that cannot match — so the clock says
-/// nothing about which names exist, which is the property LOGINFLOW's one-answer denial has on the
-/// glass and on the wire and would otherwise lose through timing. `digest_eq` is a fold, never an
-/// early return. A legacy (v1) row is one SHA-256 until it migrates; that reveals the row's VERSION,
-/// not its password, and `login` migrates it at the next success.
+/// SECLOGIN M1 — CONSTANT-TIME END TO END. The row is COPIED out of the table and the lock dropped before the KDF runs
+/// (under `TABLE` it would stall the login screen's own painter, which reads `name_at` under the same lock). An UNKNOWN
+/// name runs the SAME KDF at the costs a row is written with, against a fixed dummy salt and a digest that cannot match, so
+/// the clock says nothing about which names exist. `digest_eq` is a fold, never an early return. A row not yet replaced by
+/// an Argon2id one answers sooner; that reveals the row's age, not its password, and its next login replaces it.
 pub fn verify(name: &[u8], password: &[u8]) -> bool {
-    let (found, rec, iters) = {
-        let mut t = TABLE.lock();
-        let iters = calibrated_iters(&mut t);
+    let (found, rec) = {
+        let t = TABLE.lock();
         match (0..t.count as usize).find(|&i| t.rows[i].name() == name) {
-            Some(i) if t.rows[i].kdf != KDF_UNSET && acct_known() => (true, t.rows[i], iters), // BUSYACCOUNTS (SR10241): a store not READ (a stale FAT copy under an unread native seat) is never a credential source
-            _ => (false, UserRec::EMPTY, iters), // absent, or LOGIN14 unset: the same clock, the same answer
+            Some(i) if t.rows[i].kdf != KDF_UNSET && acct_known() => (true, t.rows[i]), // BUSYACCOUNTS (SR10241): a store not READ (a stale FAT copy under an unread native seat) is never a credential source
+            _ => (false, UserRec::EMPTY), // absent, or LOGIN14 unset: the same clock, the same answer
         }
     };
     let h = if found {
         password_hash(&rec, password)
     } else {
         let mut dummy = UserRec::EMPTY;
-        dummy.kdf = KDF_PBKDF2;
-        dummy.iters = iters;
+        dummy.kdf = KDF_ARGON2ID;
+        dummy.iters = una_abi::RING_KDF_M_KIB;
+        dummy.cost = (una_abi::RING_KDF_T as u8, una_abi::RING_KDF_P as u8);
         password_hash(&dummy, password)
     };
+    let Some(h) = h else { return false };
     // `found` is folded in AFTER the compare so the compare always runs.
     digest_eq(&h, &rec.hash) & found
 }
@@ -889,8 +907,8 @@ pub fn verify(name: &[u8], password: &[u8]) -> bool {
 /// launched from now on is stamped with (`arch::syscall::session_login`). Refused means no change.
 ///
 /// SECLOGIN M1: this is ALSO the migration point. `verify` is pure (it is what the screen asks first,
-/// LOGINFLOW M2); a row still carrying the v1 credential (`kdf = KDF_LEGACY`) is re-hashed HERE, on the
-/// one path that holds a verified password, and the file goes to disk as v2 through the same swap.
+/// LOGINFLOW M2); a row still carrying an older credential (SHA-256, PBKDF2) is re-hashed HERE, on the
+/// one path that holds a verified password, and the file goes to disk through the same swap.
 pub fn login(name: &[u8], password: &[u8]) -> Result<(), UsersError> {
     if !verify(name, password) {
         serial_println!("[users] login refused");
@@ -904,7 +922,7 @@ pub fn login(name: &[u8], password: &[u8]) -> Result<(), UsersError> {
 pub fn open_verified(name: &[u8], password: &[u8]) -> Result<(), UsersError> {
     #[cfg(all(target_arch = "x86_64", feature = "linuxabi"))]
     crate::arch::linuxabi::left_behind(); // SR10528: said, never waited for
-    rehash_if_legacy(name, password);
+    rehash_if_old(name, password);
     let id = id_of(name).ok_or(UsersError::Refused)?;
     let was = SESSION_UID.swap(0, core::sync::atomic::Ordering::AcqRel); if !arch_session_login(id, name) {
         SESSION_UID.store(was, core::sync::atomic::Ordering::Release); // refused: the session that was open stays
@@ -1517,81 +1535,37 @@ pub fn screen_press_route_name() -> &'static str {
 // line nothing is knob-gated further (LAWS §5, 2026-09-22: security is not a knob; the proof is the
 // replay and the fixture's go-red, never `knoboff`). Tail-appended so nothing above moves.
 
-/// The PBKDF2 count for THIS boot, measured once: `PBKDF2_CAL_PROBE` iterations are timed with
-/// `arch::ms()` and scaled to `PBKDF2_TARGET_MS`, then clamped to `[PBKDF2_ITERS_MIN, PBKDF2_ITERS_MAX]`.
-/// A probe that reads 0 ms (a coarse clock, or a very fast box) is doubled until it reads at least
-/// `PBKDF2_CAL_MIN_MS`, so the scale is never a division by a rounding error. Said once on the wire.
-/// What the metal will read: the rMBP's Ivy Bridge runs this SHA-256 at roughly ten times QEMU TCG's
-/// rate, so a QEMU boot that calibrates to N lands the rMBP near 10N for the same 250 ms — a row
-/// created on one verifies at ITS count on the other (a QEMU-created row is ~25 ms on the rMBP; an
-/// rMBP-created row is ~2.5 s on QEMU, which is why the lane creates its own).
-fn calibrated_iters(t: &mut Table) -> u32 {
-    if t.kdf_iters != 0 {
-        return t.kdf_iters;
-    }
-    let iters = kdf_measure();
-    t.kdf_iters = iters;
-    iters
-}
-/// The calibration itself, with no lock held (KVMLAT2 B578: `set_password` measures off `TABLE`; the other
-/// callers reach it through [`calibrated_iters`], unchanged). Said once per measurement on the wire.
-fn kdf_measure() -> u32 {
-    let mut probe = PBKDF2_CAL_PROBE;
-    let mut ms;
-    loop {
-        let t0 = crate::arch::ms();
-        let mut out = [0u8; HASH_LEN];
-        crate::hash::pbkdf2_hmac_sha256(b"calibrate", &[0u8; SALT_LEN], probe, &mut out);
-        ms = crate::arch::ms().saturating_sub(t0);
-        if ms >= PBKDF2_CAL_MIN_MS || probe >= PBKDF2_ITERS_MAX / 2 {
-            break;
-        }
-        probe *= 2;
-    }
-    let scaled = (probe as u64).saturating_mul(PBKDF2_TARGET_MS) / core::cmp::max(ms, 1);
-    let iters = scaled.clamp(PBKDF2_ITERS_MIN as u64, PBKDF2_ITERS_MAX as u64) as u32;
-    serial_println!("[users] kdf calibrated iters={} ms={} (probe={} took {} ms; target {} ms; floor {})", iters, PBKDF2_TARGET_MS, probe, ms, PBKDF2_TARGET_MS, PBKDF2_ITERS_MIN);
-    iters
-}
-/// Iterations timed by the first calibration probe (doubled until the clock reads `PBKDF2_CAL_MIN_MS`).
-const PBKDF2_CAL_PROBE: u32 = 2_000;
-const PBKDF2_CAL_MIN_MS: u64 = 20;
-
 /// Rows re-hashed v1 -> v2 on this boot, for the fixture's `migrated=` term.
 static REHASHED: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 
-/// SECLOGIN M1: the migration. Called by `login` AFTER `verify` succeeded, so `password` is known
-/// good for `name`. A legacy row is re-hashed at the calibrated count and the whole file goes to disk
-/// as v2; a v2 row is left alone. A flush failure leaves the RAM row as it was (still legacy), so the
-/// next successful login tries again — nothing is half-migrated.
-fn rehash_if_legacy(name: &[u8], password: &[u8]) {
-    let mut t = TABLE.lock();
-    let Some(i) = (0..t.count as usize).find(|&i| t.rows[i].name() == name) else { return };
-    if t.rows[i].kdf != KDF_LEGACY {
+/// The migration. Called AFTER `verify` succeeded, so `password` is known good for `name`: a row of an older kind gets an
+/// Argon2id one, hashed off the lock and published only if the store did not move meanwhile. A failure leaves the row as it
+/// was, and the next successful login tries again.
+fn rehash_if_old(name: &[u8], password: &[u8]) {
+    let (i, old, seq) = {
+        let t = TABLE.lock();
+        let Some(i) = (0..t.count as usize).find(|&i| t.rows[i].name() == name) else { return };
+        (i, t.rows[i], t.seq)
+    };
+    if !matches!(old.kdf, KDF_LEGACY | KDF_PBKDF2) {
         return;
     }
-    let iters = calibrated_iters(&mut t);
-    if iters < PBKDF2_ITERS_MIN {
-        serial_println!("[users] kdf REFUSED iters={} floor={} (a credential is never written below the floor)", iters, PBKDF2_ITERS_MIN);
-        return;
-    }
-    let old = t.rows[i];
     let t0 = crate::arch::ms();
-    let mut r = old;
-    r.kdf = KDF_PBKDF2;
-    r.iters = iters;
-    r.hash = password_hash(&r, password);
+    let done = with_password(old, password, seq).and_then(|r| {
+        let mut t = TABLE.lock();
+        if t.seq != seq || i >= t.count as usize || t.rows[i].name() != name {
+            return Err(UsersError::Volume);
+        }
+        t.rows[i] = r;
+        flush(&mut t).inspect_err(|_| t.rows[i] = old)
+    });
     let ms = crate::arch::ms().saturating_sub(t0);
-    t.rows[i] = r;
-    match flush(&mut t) {
+    match done {
         Ok(()) => {
             REHASHED.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-            serial_println!("[users] rehash user={} v1->v2 iters={} ms={}", core::str::from_utf8(name).unwrap_or("?"), iters, ms);
+            serial_println!("[users] rehash user={} kdf={}->argon2id m={}KiB ms={}", wire_name(name), old.kdf, una_abi::RING_KDF_M_KIB, ms);
         }
-        Err(e) => {
-            t.rows[i] = old;
-            serial_println!("[users] rehash user={} v1->v2 NOT written reason={} (row stays legacy; retried at the next login)", core::str::from_utf8(name).unwrap_or("?"), users_reason(e));
-        }
+        Err(e) => serial_println!("[users] rehash user={} NOT written reason={} (the row stays as it was; tried again at the next login)", wire_name(name), users_reason(e)),
     }
 }
 
@@ -1688,7 +1662,7 @@ fn create_user_legacy(name: &[u8], password: &[u8]) -> Result<u32, UsersError> {
     r.uid = t.next_uid;
     r.kdf = KDF_LEGACY;
     r.iters = 1;
-    r.hash = password_hash(&r, password);
+    r.hash = password_hash(&r, password).ok_or(UsersError::KdfMemory)?;
     let i = t.count as usize;
     t.rows[i] = r;
     t.count += 1;
@@ -1706,10 +1680,8 @@ fn create_user_legacy(name: &[u8], password: &[u8]) -> Result<u32, UsersError> {
 
 /// LOGIN-HARD (`loginst`) — PWHARD's proof on a live store: the known answers hold; a scratch user
 /// written as a v1 row verifies through the legacy path; its next successful login MIGRATES it (the
-/// `[users] rehash` line) and it verifies again as v2 at the calibrated count; a wrong password is
+/// `[users] rehash` line) and it verifies again as an Argon2id row; a wrong password is
 /// refused; the scratch user is deleted so the card is left as it was found. `ms=` is one v2 verify.
-/// GO-RED: `calibrated_iters` mutated to answer 1 → `create_user` refuses `weak-kdf` and the wire
-/// quotes `iters=1 floor=10000`; the LOGIN fixture above reds first (`create_user reason=weak-kdf`).
 #[cfg(feature = "loginst")]
 pub fn login_hard_fixture() {
     const NAME: &[u8] = b"hard1";
@@ -1733,15 +1705,15 @@ pub fn login_hard_fixture() {
     let wrong_after = !verify(NAME, b"wrong-horse");
     let unknown_refused = !verify(b"nobody", PW);
     let deleted = delete_user(NAME).is_ok();
-    let iters = TABLE.lock().kdf_iters;
-    let v2_rows = { let t = TABLE.lock(); (0..t.count as usize).filter(|&i| t.rows[i].kdf == KDF_PBKDF2).count() };
+    let m_kib = una_abi::RING_KDF_M_KIB;
+    let v2_rows = { let t = TABLE.lock(); (0..t.count as usize).filter(|&i| t.rows[i].kdf == KDF_ARGON2ID).count() };
     let legacy_was_v1 = matches!(legacy_facts, Some((_, KDF_LEGACY, 1)));
-    let now_v2 = matches!(v2_facts, Some((_, KDF_PBKDF2, n)) if n == iters && n >= PBKDF2_ITERS_MIN);
-    let ok = kat && legacy_created && legacy_was_v1 && legacy_verify && wrong_refused && login_ok && migrated == 1 && now_v2 && migrated_verify && wrong_after && unknown_refused && deleted && iters >= PBKDF2_ITERS_MIN;
+    let now_v2 = matches!(v2_facts, Some((_, KDF_ARGON2ID, n)) if n == m_kib);
+    let ok = kat && legacy_created && legacy_was_v1 && legacy_verify && wrong_refused && login_ok && migrated == 1 && now_v2 && migrated_verify && wrong_after && unknown_refused && deleted;
     if ok {
-        serial_println!(":: LOGIN-HARD: kat=ok iters={} ms={} v2_rows={} migrated={} legacy_verify=ok migrated_verify=ok wrong=refused unknown=refused floor={} -> PASS ::", iters, ms, v2_rows, migrated, PBKDF2_ITERS_MIN);
+        serial_println!(":: LOGIN-HARD: kat=ok argon2id_kib={} ms={} argon2id_rows={} migrated={} legacy_verify=ok migrated_verify=ok wrong=refused unknown=refused -> PASS ::", m_kib, ms, v2_rows, migrated);
     } else {
-        serial_println!(":: LOGIN-HARD: -> FAIL — kat={} legacy_created={} legacy_was_v1={} legacy_verify={} wrong_refused={} login_ok={} migrated={} now_v2={} migrated_verify={} wrong_after={} unknown_refused={} deleted={} iters={} floor={} ::", kat, legacy_created, legacy_was_v1, legacy_verify, wrong_refused, login_ok, migrated, now_v2, migrated_verify, wrong_after, unknown_refused, deleted, iters, PBKDF2_ITERS_MIN);
+        serial_println!(":: LOGIN-HARD: -> FAIL — kat={} legacy_created={} legacy_was_v1={} legacy_verify={} wrong_refused={} login_ok={} migrated={} now_v2={} migrated_verify={} wrong_after={} unknown_refused={} deleted={} ::", kat, legacy_created, legacy_was_v1, legacy_verify, wrong_refused, login_ok, migrated, now_v2, migrated_verify, wrong_after, unknown_refused, deleted);
     }
 }
 
@@ -2223,7 +2195,7 @@ fn adduser_reason(e: UsersError) -> &'static str {
         UsersError::Exists => "exists",
         UsersError::BadName => "bad-name",
         UsersError::Full => "full",
-        UsersError::WeakKdf => "weak-kdf",
+        UsersError::KdfMemory => "kdf-memory",
         UsersError::Volume => "volume",
         UsersError::Elsewhere => "accounts-on-another-disk",
         other => users_reason(other),
@@ -3765,8 +3737,8 @@ pub fn serialdoor_principal_note() {
 // The store LOADS from the FAT exactly as before (`try_load`: the bare-boot path, before the root binds — the
 // installer's boot reads it there). The first pass after the root binds SEATS it: on a native root (the boot FAT is
 // sacred) `/system/USERS.DAT` is the store from then on — adopted when it is there (kernel-owned), else written ONCE
-// from the FAT-loaded table (the migration). The FAT copy is never written again; it stays, read-only, for the
-// installer's bare-boot path, and the wire says so. A FAT-root boot (no UnaFS: the FAT is `/`) keeps the FAT store.
+// from the FAT-loaded table (the migration). The FAT copy is then overwritten and deleted
+// ([`fat_copy_retire`]): on a native root of either processor the accounts are on it and nowhere else. A FAT-root boot (no UnaFS: the FAT is `/`) keeps the FAT store.
 
 const SEAT_UNKNOWN: u8 = 0;
 const SEAT_FAT: u8 = 1;
@@ -4028,9 +4000,10 @@ fn home_kernel_rows(mt: &crate::fs::vfs::MountTable, home: &str, leaf: &str, own
 // between the store-wait and users-load steps.
 //
 // THE KEYING. `installer_create_user` (R100: the first user is the administrator) writes the password, then
-// [`keyboot_key_root`] seals a fresh slot with it (`keyring::volkey_seal` at `RING_KDF_*`, Argon2id on the login
-// worker) and writes it through the ONE mount (`set_key_slot`: sector 0 untouched). Only a native UnaFS root that
-// is bound and unkeyed, only in an image that carries the unlock form (the same gate as the hold — a build that
+// [`keyboot_key_root`] LOCKS the root with it: the volume has been enciphered since it was made, its key in a slot anyone
+// opens; that key goes into a slot only this password (`RING_KDF_*`, Argon2id on the login worker) or the 24 words open,
+// written through the ONE mount (`replace_key_slot`: sector 0 untouched, no other block). Only a native UnaFS root that
+// is bound and not locked yet, never one of an older UnaOS that is not enciphered (`fs::diskcipher::state` names it), only in an image that carries the unlock form (the same gate as the hold — a build that
 // could not unlock never keys). The 24 words wait here, wiped on drop, until the screen takes them ONCE.
 // =========================================================================================
 
@@ -4075,25 +4048,28 @@ fn keyboot_key_root(name: &[u8], password: &[u8]) {
         let Some(h) = crate::fs::unafs::mount_bound_handle() else {
             return why("no-bound-root");
         };
-        match crate::fs::unafs::with_unafs_read(|fs| fs.key_slot().is_some()) {
-            Ok(false) => {}
-            Ok(true) => return why("already-keyed"),
+        let (open, held) = match crate::fs::unafs::with_unafs_read(|fs| (fs.enciphered(), fs.key_slot().cloned(), fs.volume_key().cloned())) {
+            Ok((true, Some(slot), Some(key))) if slot.is_open() => (slot, key),
+            Ok((true, ..)) => return why("already-keyed"),
+            Ok((false, ..)) => return why("not-enciphered (an older volume: a new install is enciphered)"),
             Err(_) => return why("mount"),
-        }
+        };
         let kdf = ::unafs::KdfParams { m_kib: una_abi::RING_KDF_M_KIB, t: una_abi::RING_KDF_T, p: una_abi::RING_KDF_P };
         let t0 = crate::arch::ms();
-        let (slot, words) = match keyboot_seal(password, kdf) { // SR9675: `keyring` rides `lumen`; keyboot_seal (file tail) carries its cfg
-            Some(Ok(x)) => x,
-            Some(Err(::unafs::KeySlotError::NoMemory)) => return why("kdf-memory"),
-            Some(Err(_)) => return why("seal"), None => return why("no-keyring"), // no `lumen`: no keyring module, so no slot is sealed
+        let (slot, words, key) = match open.lock(&held, password, kdf, &mut |b: &mut [u8]| { let _ = crate::rand::drbg_fill(b); }) {
+            Ok(x) => x,
+            Err(::unafs::KeySlotError::NoMemory) => return why("kdf-memory"),
+            Err(_) => return why("seal"),
         };
-        let seal_ms = crate::arch::ms().saturating_sub(t0); crate::fs::unafs::keyboot_adopt(h, slot.unwrap(&::unafs::Unlock::Recovery(words.as_str())).ok()); // crawl B 2: the open root's key, parked BEFORE the slot lands (the words' HKDF unwrap, no second Argon2id), so this boot's rebinds open the keyed root
-        if !crate::fs::unafs::with_unafs(|fs| fs.set_key_slot(slot.clone()).is_ok()).unwrap_or(false) {
+        let seal_ms = crate::arch::ms().saturating_sub(t0); crate::fs::unafs::keyboot_adopt(h, Some(key.clone())); // crawl B 2: the open root's key, parked BEFORE the slot lands, so this boot's rebinds open the locked root
+        // only over the slot that was read: two first passwords at once never leave the words of the one and the slot of the other
+        if !crate::fs::unafs::with_unafs(|fs| fs.key_slot() == Some(&open) && fs.replace_key_slot(slot.clone(), &key).is_ok()).unwrap_or(false) {
             crate::fs::unafs::keyboot_adopt(h, None); return why("slot-write"); // crawl B 2: not keyed — the key goes (wiped)
         }
         *KB_WORDS.lock() = Some(words);
+        crate::fs::diskcipher::locked();
         serial_println!(
-            "[keyboot] root keyed user={} handle={:?} kdf=argon2id m={}KiB t={} p={} seal_ms={} words=held-for-the-glass (shown once there; never on the wire)",
+            "[keyboot] root keyed user={} handle={:?} kdf=argon2id cipher=aes-256-xts m={}KiB t={} p={} seal_ms={} words=held-for-the-glass (shown once there; never on the wire)",
             wire_name(name), h, kdf.m_kib, kdf.t, kdf.p, seal_ms
         );
     }
@@ -4135,9 +4111,12 @@ pub fn keyboot_rekey(name: &[u8], old: &[u8], new: &[u8]) {
         if role_of(name) != Some(Role::Admin) || !crate::fs::sysleaf::active() {
             return;
         }
-        let Ok(Some(slot)) = crate::fs::unafs::with_unafs_read(|fs| fs.key_slot().cloned()) else {
-            return; // unkeyed (or no mount): nothing follows the password
+        let Ok((Some(slot), Some(key))) = crate::fs::unafs::with_unafs_read(|fs| (fs.key_slot().cloned(), fs.volume_key().cloned())) else {
+            return; // not enciphered (or no mount): nothing follows the password
         };
+        if slot.is_open() {
+            return keyboot_key_root(name, new); // the first administrator's password did not lock the disk (no memory then, a busy disk): this one does
+        }
         let t0 = crate::arch::ms();
         let next = slot.rewrap_password(&::unafs::Unlock::Password(old), new, &mut |b: &mut [u8]| {
             let _ = crate::rand::drbg_fill(b);
@@ -4146,7 +4125,7 @@ pub fn keyboot_rekey(name: &[u8], old: &[u8], new: &[u8]) {
         let verdict = match next {
             Err(::unafs::KeySlotError::KeyRefused) => "kept (the old password does not open the slot: another administrator keyed this disk)",
             Err(_) => "FAILED (the KDF refused: the disk keeps the previous password)",
-            Ok(n) => match crate::fs::unafs::with_unafs(|fs| if fs.key_slot() == Some(&slot) { fs.replace_key_slot(n.clone()).is_ok() } else { false }) {
+            Ok(n) => match crate::fs::unafs::with_unafs(|fs| if fs.key_slot() == Some(&slot) { fs.replace_key_slot(n.clone(), &key).is_ok() } else { false }) {
                 Ok(true) => "ok",
                 _ => "FAILED (the slot moved or did not write: the disk keeps the previous password)",
             },
@@ -4244,25 +4223,6 @@ pub fn no_store_coherent(was_held: bool) -> bool {
     !was_held
 }
 
-
-// ── SR9675 (L2, check leg `arm-pi`): KEYBOOT's seal call carries `keyring`'s own cfg ─────────────────────────────────
-// `crate::keyring` is `#[cfg(feature = "lumen")]` (lib.rs; holocron_core is a `lumen` dependency), and
-// `keyboot_key_root`'s body is compiled on `login` + (x86 `wc` + `unafs` | aarch64 `desktop_firmware`) alone, so a
-// `login` build without `lumen` (the `arm-pi` check leg) named a configured-out module. With `lumen` the seal runs
-// as before; without it there is no keyring and the keying refuses with `reason=no-keyring`, the volume unchanged.
-
-/// KEYBOOT: the root's key slot sealed by `keyring::volkey_seal`; `None` when this build has no keyring (no `lumen`).
-#[cfg(all(feature = "lumen", feature = "login", any(all(target_arch = "x86_64", feature = "wc", feature = "unafs"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
-fn keyboot_seal(password: &[u8], kdf: ::unafs::KdfParams) -> Option<Result<(::unafs::KeySlot, ::unafs::RecoveryWords), ::unafs::KeySlotError>> {
-    Some(crate::keyring::volkey_seal(password, kdf))
-}
-
-/// KEYBOOT: no `lumen`, no keyring: nothing is sealed.
-#[cfg(all(not(feature = "lumen"), feature = "login", any(all(target_arch = "x86_64", feature = "wc", feature = "unafs"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
-fn keyboot_seal(password: &[u8], kdf: ::unafs::KdfParams) -> Option<Result<(::unafs::KeySlot, ::unafs::RecoveryWords), ::unafs::KeySlotError>> {
-    let _ = (password, kdf);
-    None
-}
 
 /// PATHAUTH2 (SR10257): the bounds of a walk inside a home (`home_kernel_rows`, `home_inside_rows`).
 #[cfg(feature = "unafs")]
@@ -5813,12 +5773,15 @@ fn seat_adopt(out: &seatm::Out) {
         (None, seatm::Adopt::Native) => crate::bootlog_println!("[users] load volume=none (no FAT store rung; a native root is bound: its /system/USERS.DAT is the seat) users=0"),
         _ => {}
     }
+    let mut settled = false;
     if native {
+        settled = out.adopt == seatm::Adopt::Native;
         SEAT.store(SEAT_UNAFS, Ordering::Release);
         SEAT_SRC.store(if out.adopt == seatm::Adopt::Native { 1 } else if out.migrate { 2 } else { 3 }, Ordering::Relaxed);
-        serial_println!("[users] seat store=unafs:/system/USERS.DAT src={} users={} (FAT copy read-only: installer bare-boot path, R99) ::", match out.adopt { seatm::Adopt::Native => "unafs", seatm::Adopt::Rung(_) => "fat", _ => "fresh" }, t.count);
+        serial_println!("[users] seat store=unafs:/system/USERS.DAT src={} users={} (the accounts are here and nowhere else) ::", match out.adopt { seatm::Adopt::Native => "unafs", seatm::Adopt::Rung(_) => "fat", _ => "fresh" }, t.count);
         if out.migrate {
             let r = flush_unafs(&mut t);
+            settled = r.is_ok() && matches!(crate::fs::sysleaf::read(USERS_FILE, USERS_IMAGE_MAX), crate::fs::sysleaf::Leaf::Kernel(b) if parse_image(&b).is_ok_and(|p| p.seq == t.seq && p.count == t.count));
             serial_println!("[users] migrate USERS.DAT fat -> unafs:/system/USERS.DAT users={} -> {} ::", t.count, if r.is_ok() { "ok" } else { "FAILED (kept in RAM; the next save retries)" });
         }
     } else {
@@ -5830,6 +5793,9 @@ fn seat_adopt(out: &seatm::Out) {
         }
     }
     drop(t);
+    if settled {
+        fat_copy_retire();
+    }
     if let Some(i) = rung.filter(|_| !native) {
         store_place_said(i, matches!(out.pin, seatm::Pin::Fat { .. }) && SEAT_RW.lock()[i]);
     }
@@ -6250,4 +6216,42 @@ fn seat_leave_unreadable(next: seatm::Screen) {
     #[cfg(not(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
     let _ = why;
     ACCT_UNREAD_PENDING.store(false, Ordering::Release);
+}
+
+// ── DISKCIPHER — TAIL-APPENDED: the accounts are on the native volume and nowhere else ────────────────────────────────
+
+/// The accounts were just read back from the native volume: the copy the root's own boot FAT may still hold (password
+/// hashes, on a volume that is never enciphered) goes. Its clusters are overwritten in place first, then the entry is
+/// deleted. A flash medium may keep the old blocks among its spare ones, which nothing here can reach.
+fn fat_copy_retire() {
+    let Some(src) = (*SEAT_ROOT_RUNG.lock()).and_then(rung_source) else { return };
+    let Ok(fs) = crate::fs::fat::mount_source(src) else { return };
+    for leaf in [USERS_FILE, USERS_TMP_FILE] {
+        let de = match fs.locate_in_dir(0, leaf) {
+            Ok((de, ..)) if !de.is_dir => de,
+            _ => continue,
+        };
+        let _open = crate::fs::bootfat::accounts_unlock(leaf);
+        let r = match fs.write_veto() {
+            Some(why) => Err(why),
+            None => (|| {
+                if de.size > 0 {
+                    let zero = alloc::vec![0u8; de.size as usize];
+                    let n = fs.write_at(de.first_cluster(), de.size, 0, &zero).map_err(|_| "overwrite")?;
+                    if n != zero.len() {
+                        return Err("overwrite");
+                    }
+                    let (now, ..) = fs.locate_in_dir(0, leaf).map_err(|_| "readback")?;
+                    if !fs.read_whole(&now, USERS_IMAGE_MAX.max(zero.len())).is_ok_and(|b| b == zero) {
+                        return Err("readback");
+                    }
+                }
+                delete_root_file(&fs, leaf).map_err(|_| "delete")
+            })(),
+        };
+        match r {
+            Ok(()) => serial_println!("[users] fat copy {} overwritten and deleted bytes={} ::", leaf, de.size),
+            Err(why) => serial_println!("[users] fat copy {} NOT deleted reason={} (it is not enciphered) ::", leaf, why),
+        }
+    }
 }

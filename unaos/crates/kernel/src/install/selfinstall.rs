@@ -288,10 +288,9 @@ fn foreseen(tree: &super::clone::SnapTree, plan: &amber_core::Plan) -> Result<()
     super::clone::check(tree, esp).map_err(|e| alloc::format!("cannot be copied: {}", e))?;
     #[cfg(feature = "unafs")]
     if let Some(s) = super::unafsmirror::source().filter(|s| !s.is_ahci()) {
-        // KEYCOPY (SR11117): the copy of a keyed volume is opened with the key the system holds.
-        let keyed = crate::fs::unafs::with_unafs_read(|fs| fs.key_slot().is_some()).map_err(|_| String::from("cannot be copied: the system volume could not be read"))?;
-        if keyed && crate::fs::unafs::root_key(s.handle).is_none() {
-            return Err(String::from("cannot be copied: the system volume opens only with its key"));
+        // The copy opens with the source's password: the source's key is asked for before anything is written.
+        if super::unafsmirror::root_keys().is_none_or(|(slot, key)| slot.is_some() != key.is_some()) {
+            return Err(String::from("cannot be copied: the system volume could not be read"));
         }
         if plan.part(PartKind::UnaFS).and_then(|d| amber_core::ClonePlan::into_part(s.span.base_lba, s.sectors(), d)).is_none() {
             return Err(String::from("cannot be copied: the system volume does not fit its partition"));
@@ -404,13 +403,16 @@ pub struct AhciDisk {
     system: (u64, u64),
     /// Why the disk cannot be trusted with this install, once it is known.
     stop: Option<&'static str>,
+    /// The copied system volume's own key.
+    #[cfg(feature = "unafs")]
+    key: Option<::unafs::VolumeKey>,
 }
 
 #[cfg(feature = "ahci-write")]
 impl AhciDisk {
     fn on(rd: super::BlockTarget, grant: block::WriteGrant) -> Self {
         let losses = block::losses(rd.handle());
-        Self { rd, grant, losses, system: (0, 0), stop: None }
+        Self { rd, grant, losses, system: (0, 0), stop: None, #[cfg(feature = "unafs")] key: None }
     }
     /// The disk had to be restarted since: what it had not yet saved is gone, and nothing says which writes that was.
     fn lost(&self) -> bool {
@@ -920,7 +922,7 @@ fn write_ssd_inner(out: &mut dyn FnMut(&str), force: bool, _confirm: Option<&str
     let read = alloc::format!("read back {} of {} MB", thousands(amber_core::sectors_mib(disk.system.0)), thousands(amber_core::sectors_mib(disk.system.1)));
     stage("unafs", &alloc::format!("{}, {}", if unafs_ok { "ok" } else { "fail" }, read));
     stage("fsck", fsck_tag);
-    #[cfg(feature = "unafs")] let unafs_ok = if unafs_ok && fsck_tag == "ok" { drop(tree); let (what, ok) = grow_unafs(&mut disk, &plan, unafs_src, &flush, out); stage("grow", &what); ok } else { stage("grow", "skip (the volume did not fsck clean)"); unafs_ok }; // UNAFSGROW (B347) M2: the volume grows to p2 (the snapshot buffer is freed first: the grown map needs the heap)
+    #[cfg(feature = "unafs")] let unafs_ok = if unafs_ok && fsck_tag == "ok" { drop(tree); let (what, ok) = grow_unafs(&mut disk, &plan, &flush, out); stage("grow", &what); ok } else { stage("grow", "skip (the volume did not fsck clean)"); unafs_ok }; // UNAFSGROW (B347) M2: the volume grows to p2 (the snapshot buffer is freed first: the grown map needs the heap)
     let ms = crate::arch::ticks().wrapping_sub(t0);
     let whole = w.files > 0 && w.verified == w.files && unafs_ok && disk.whole();
     let (same, same_said) = disk.same(&w);
@@ -1131,50 +1133,91 @@ pub fn readback_leg() {
     );
 }
 
-/// KEYCOPY (SR11117): a keyed volume copied sector by sector, checked and grown with the key the system holds, on disks in memory.
-/// Without the key nothing opens it; after the grow the password and the recovery words give the same key as before.
-/// `:: KEYCOPY: locked=refused checked=ok grown=ok slot=same password=opens words=open wrong=refused unkeyed_copy=refused -> PASS ::`
+/// The target of `tests keycopy`: a disk in memory, and the slots that were written to the volume's first block.
+#[cfg(all(feature = "ahciroot", feature = "unafs", feature = "witness"))]
+struct Slots<'a>(&'a mut RamDisk, u32, u32);
+
+#[cfg(all(feature = "ahciroot", feature = "unafs", feature = "witness"))]
+impl InstallTarget for Slots<'_> {
+    fn capacity_sectors(&self) -> u64 {
+        self.0.capacity_sectors()
+    }
+    fn id(&self) -> String {
+        self.0.id()
+    }
+    fn read_sectors(&self, lba: u64, buf: &mut [u8]) -> Result<(), InstallError> {
+        self.0.read_sectors(lba, buf)
+    }
+    fn write_sectors(&mut self, lba: u64, buf: &[u8]) -> Result<(), InstallError> {
+        if lba == self.0.first {
+            let slot = ::unafs::KeySlot::parse(buf).ok().flatten();
+            self.1 += 1;
+            self.2 += slot.is_none_or(|s| s.is_open()) as u32;
+        }
+        self.0.write_sectors(lba, buf)
+    }
+}
+
+/// KEYCOPY (SR11117), DISKCIPHER: a volume with a password copied as an install copies it, on disks in memory, its password changed
+/// before the last of the copy; then checked and grown with the copy's own key. No slot anyone could open is ever written to the
+/// copy, no block of it has the source's bytes, the source's key does not open it, and the new password and the words do.
+/// `:: KEYCOPY: slots=N open_slots=0 same_blocks=0 line=0 checked=ok grown=ok password=opens words=open old=refused no_password=refused source_key=refused -> PASS ::`
 #[cfg(all(feature = "ahciroot", feature = "unafs", feature = "witness"))]
 pub fn keycopy_leg() {
-    use super::unafsmirror::{format_target, fsck_target, grow_target};
-    use ::unafs::{KdfParams, KeySlot, Unlock};
+    use super::unafsmirror::{first_user, format_target, fsck_target, grow_target, reads, Keys, Recipher};
+    use ::unafs::{KeySlot, Unlock};
     const FIRST: u64 = 2048;
     const BLOCKS: u64 = 16 * 256;
+    const LINE: &[u8] = b"KEYCOPY known pattern 0123456789\n";
+    let (pw, new) = (Unlock::Password(b"keycopy-pw"), Unlock::Password(b"keycopy-new"));
     let ram = || RamDisk { at: alloc::collections::BTreeMap::new(), first: FIRST, head_last: false, size: 1 << 20, left: u64::MAX, dies: false };
-    let sealed = KeySlot::seal(b"keycopy-pw", KdfParams { m_kib: 19 * 1024, t: 2, p: 1 }, &mut |b: &mut [u8]| {
-        let _ = crate::rand::drbg_fill(b);
-    });
+    let text = LINE.repeat(1000);
     let mut d = ram();
-    let (Ok((slot, words)), Ok(_)) = (sealed, format_target(&mut d, FIRST, 16)) else {
-        serial_println!(":: KEYCOPY: -> FAIL (no keyed volume could be made) ::");
+    let made = format_target(&mut d, FIRST, 16).ok().and_then(|_| first_user(&mut d, FIRST, BLOCKS, &text, b"keycopy-pw"));
+    let Some((slot, words, key)) = made else {
+        serial_println!(":: KEYCOPY: -> FAIL (no volume with a password could be made) ::");
         return;
     };
-    let Ok(key) = slot.unwrap(&Unlock::Password(b"keycopy-pw")) else {
-        serial_println!(":: KEYCOPY: -> FAIL (the slot does not open) ::");
+    let now = core::cell::RefCell::new((Some(slot.clone()), Some(key.clone())));
+    let source = || -> Option<Keys> { Some(now.borrow().clone()) };
+    let (Some(mut re), Ok(rekeyed)) = (Recipher::new(&source), slot.rewrap_password(&pw, b"keycopy-new", &mut |b: &mut [u8]| {
+        let _ = crate::rand::drbg_fill(b);
+    })) else {
+        serial_println!(":: KEYCOPY: -> FAIL (no key for the copy) ::");
         return;
     };
+    let (mut disk, mut same, mut line) = (ram(), 0u32, 0usize);
+    let mut to = Slots(&mut disk, 0, 0);
+    let mut copied = true;
+    // the whole volume, then its first piece again, the password changed in between
+    for at in (0..BLOCKS).step_by(8).chain([0]) {
+        if at == 0 && to.1 > 0 {
+            now.borrow_mut().0 = Some(rekeyed.clone());
+        }
+        let mut b = alloc::vec![0u8; 8 * 4096];
+        copied &= d.read_sectors(FIRST + at * 8, &mut b).is_ok();
+        let was = b.clone();
+        copied &= re.blocks(at, &mut b).is_ok() && to.write_sectors(FIRST + at * 8, &b).is_ok();
+        same += b.chunks(4096).zip(was.chunks(4096)).filter(|(x, y)| x == y).count() as u32;
+        line += b.windows(LINE.len()).filter(|w| *w == LINE).count();
+    }
+    let own = re.key().clone();
     let mut quiet = |_: u64| {};
-    let unkeyed = fsck_target(&mut d, FIRST, BLOCKS, Some(&key), &mut quiet).is_err();
+    let checked = copied && fsck_target(&mut to, FIRST, BLOCKS, Some(&own), &mut quiet) == Ok(true);
+    let grown = grow_target(&mut to, FIRST, 24 * 256, 24 * 256, Some(&own), &mut quiet) == Ok((BLOCKS, 24 * 256, true)) && reads(&mut to, FIRST, 24 * 256, &text, &own);
+    let (slots, open_slots) = (to.1, to.2);
+    let no_password = fsck_target(&mut to, FIRST, 24 * 256, None, &mut quiet).is_err();
+    let source_key = fsck_target(&mut to, FIRST, 24 * 256, Some(&key), &mut quiet).is_err();
     let mut head = alloc::vec![0u8; 4096];
-    let _ = d.read_sectors(FIRST, &mut head);
-    slot.encode_into(&mut head);
-    let _ = d.write_sectors(FIRST, &head);
-    let mut copy = ram();
-    copy.at = d.at.clone();
-    let locked = fsck_target(&mut copy, FIRST, BLOCKS, None, &mut quiet).is_err() && grow_target(&mut copy, FIRST, 24 * 256, 24 * 256, None, &mut quiet).is_err();
-    let checked = fsck_target(&mut copy, FIRST, BLOCKS, Some(&key), &mut quiet) == Ok(true);
-    let grown = grow_target(&mut copy, FIRST, 24 * 256, 24 * 256, Some(&key), &mut quiet) == Ok((BLOCKS, 24 * 256, true)) && fsck_target(&mut copy, FIRST, 24 * 256, Some(&key), &mut quiet) == Ok(true);
-    let mut after = alloc::vec![0u8; 4096];
-    let _ = copy.read_sectors(FIRST, &mut after);
-    let same = head[super::SECTOR..2 * super::SECTOR] == after[super::SECTOR..2 * super::SECTOR];
-    let now = KeySlot::parse(&after).ok().flatten();
-    let opens = |u: &Unlock<'_>| now.as_ref().and_then(|s| s.unwrap(u).ok()).is_some_and(|k| k.bytes() == key.bytes());
-    let (pw, rc, wrong) = (opens(&Unlock::Password(b"keycopy-pw")), opens(&Unlock::Recovery(words.as_str())), !opens(&Unlock::Password(b"keycopy-pX")));
-    let pass = locked && checked && grown && same && pw && rc && wrong && unkeyed;
+    let _ = disk.read_sectors(FIRST, &mut head);
+    let has = KeySlot::parse(&head).ok().flatten();
+    let opens = |u: &Unlock<'_>| has.as_ref().and_then(|s| s.unwrap(u).ok()).is_some_and(|k| k.bytes() == own.bytes());
+    let (by_new, by_words, old) = (opens(&new), opens(&Unlock::Recovery(words.as_str())), !opens(&pw));
+    let pass = slots >= 3 && open_slots == 0 && same == 0 && line == 0 && checked && grown && by_new && by_words && old && no_password && source_key;
     let w = |b: bool, yes: &'static str| if b { yes } else { "FAIL" };
     serial_println!(
-        ":: KEYCOPY: locked={} checked={} grown={} slot={} password={} words={} wrong={} unkeyed_copy={} -> {} ::",
-        w(locked, "refused"), w(checked, "ok"), w(grown, "ok"), w(same, "same"), w(pw, "opens"), w(rc, "open"), w(wrong, "refused"), w(unkeyed, "refused"), if pass { "PASS" } else { "FAIL" }
+        ":: KEYCOPY: slots={} open_slots={} same_blocks={} line={} checked={} grown={} password={} words={} old={} no_password={} source_key={} -> {} ::",
+        slots, open_slots, same, line, w(checked, "ok"), w(grown, "ok"), w(by_new, "opens"), w(by_words, "open"), w(old, "refused"), w(no_password, "refused"), w(source_key, "refused"), if pass { "PASS" } else { "FAIL" }
     );
 }
 
@@ -1551,9 +1594,15 @@ fn mirror_unafs(
         return (0, "skip", false);
     };
     serial_println!("[install] unafs mirror: {} src={}", cp, super::unafsmirror::handle_name(s.handle));
+    let Some(mut re) = super::unafsmirror::Recipher::new(&super::unafsmirror::root_keys) else {
+        serial_println!("[install] unafs mirror: no key for the copy (the system volume's could not be read)");
+        out("install ssd --write: the system volume's key could not be read — NOT mirrored");
+        return (0, "skip", false);
+    };
+    disk.key = Some(re.key().clone());
     let mut far = Progress::new(out);
     let mut sent = crate::fs::readback::Sent::new(dst.first, 64);
-    let copied = super::unafsmirror::clone_span(&mut super::unafsmirror::Noting(disk, &mut sent), &s, &cp, &mut |done| far.say(done == cp.sectors, || {
+    let copied = super::unafsmirror::clone_span(&mut super::unafsmirror::Noting(disk, &mut sent), &s, &cp, &mut re, &mut |done| far.say(done == cp.sectors, || {
         alloc::format!("Copying the system: {} of {} MB", thousands(amber_core::sectors_mib(done)), thousands(amber_core::sectors_mib(cp.sectors)))
     }));
     match copied {
@@ -1573,7 +1622,8 @@ fn mirror_unafs(
     disk.system.0 = n;
     drop(sent);
     begins(out, "Checking the copy.");
-    match super::unafsmirror::fsck_target(disk, dst.first, s.span.block_count, crate::fs::unafs::root_key(s.handle).as_ref(), &mut Progress::new(out).checked()) {
+    let key = disk.key.clone();
+    match super::unafsmirror::fsck_target(disk, dst.first, s.span.block_count, key.as_ref(), &mut Progress::new(out).checked()) {
         Ok(true) => (cloned, "ok", true),
         Ok(false) => {
             serial_println!("[install] unafs fsck of the copy: NOT clean");
@@ -1784,12 +1834,13 @@ pub fn grow_target_blocks(p2_sectors: u64) -> u64 {
 /// [`grow_target_blocks`] through the held grant and fsck it again. Returns the stage text and whether
 /// the volume is still trustworthy (a refused grow writes nothing and keeps the old size: still `true`).
 #[cfg(all(feature = "unafs", feature = "ahci-write"))]
-fn grow_unafs(disk: &mut AhciDisk, plan: &amber_core::Plan, src: Option<super::unafsmirror::Source>, flush: &dyn Fn() -> bool, out: &mut dyn FnMut(&str)) -> (String, bool) {
+fn grow_unafs(disk: &mut AhciDisk, plan: &amber_core::Plan, flush: &dyn Fn() -> bool, out: &mut dyn FnMut(&str)) -> (String, bool) {
     let Some(dst) = plan.part(amber_core::PartKind::UnaFS) else { return (String::from("skip (no UnaFS partition)"), true) };
     let want = grow_target_blocks(dst.sectors());
     begins(out, "Giving the system the whole partition, and checking it again.");
     let mut sent = crate::fs::readback::Sent::new(dst.first, 1);
-    let grown = super::unafsmirror::grow_target(&mut super::unafsmirror::Noting(disk, &mut sent), dst.first, dst.sectors() / 8, want, src.and_then(|s| crate::fs::unafs::root_key(s.handle)).as_ref(), &mut Progress::new(out).checked());
+    let key = disk.key.clone();
+    let grown = super::unafsmirror::grow_target(&mut super::unafsmirror::Noting(disk, &mut sent), dst.first, dst.sectors() / 8, want, key.as_ref(), &mut Progress::new(out).checked());
     if disk.kept(&sent, flush, &mut |_| {}).is_none() {
         return (String::from("fail (the disk does not hold what was written)"), false);
     }
@@ -2294,7 +2345,7 @@ pub fn write_beside(out: &mut dyn FnMut(&str), typed: &str, want: Option<&str>) 
     let (cloned_mib, fsck_tag, unafs_ok) = if unafs_src.is_some() { mirror_unafs(&mut disk, &bp.plan, unafs_src, &flush, out) } else { fresh_unafs(&mut disk, &bp.plan, &flush, out) };
     drop(tree);
     let unafs_ok = if unafs_ok && fsck_tag == "ok" {
-        let (what, ok) = grow_unafs(&mut disk, &bp.plan, unafs_src, &flush, out);
+        let (what, ok) = grow_unafs(&mut disk, &bp.plan, &flush, out);
         serial_println!("[install] beside grow {}", what);
         ok
     } else {

@@ -245,6 +245,8 @@ pub mod sched_spread; #[cfg(any(feature = "aarch64_el0", target_arch = "x86_64",
 
 pub fn init() {
     arch::init();
+    #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+    fs::diskcipher::ready(); // before any volume is made or opened
 }
 
 

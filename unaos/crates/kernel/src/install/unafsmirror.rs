@@ -4,8 +4,8 @@
 //! CHARTER: Amber Bytes — shared-core
 //!
 //! SELFINSTALL2 M2 (rmbp-ledger B310, ROADMAP SH-3): the UnaFS leg of `install ssd --write` — the
-//! card's p2 (the UnaFS system volume UNAFSX86 laid) is mirrored onto the SSD's p2 by a SECTOR COPY of
-//! the volume span described by an `amber_core::ClonePlan`, then the copy is mounted through the write
+//! card's p2 (the UnaFS system volume UNAFSX86 laid) is mirrored onto the SSD's p2 by a BLOCK COPY of
+//! the volume span ([`Recipher`]: out of the source's cipher and into the copy's own) described by an `amber_core::ClonePlan`, then the copy is mounted through the write
 //! grant and checked with the unafs crate's own `fsck` (no_std, the same pass `tools/unafs fsck` runs).
 //!
 //! The partition arithmetic, the clone plan and its ETA live in the shared core (`amber_core`); this
@@ -21,7 +21,8 @@ use super::{InstallError, InstallTarget};
 use crate::drivers::block;
 use crate::fs::readback::Sent;
 use crate::fs::unafs as kunafs;
-use ::unafs::VolumeKey;
+use ::unafs::storage::VolumeCipher;
+use ::unafs::{BLOCK_SIZE, KeySlot, VolumeKey};
 use ::unafs::adapter::{BlockAdapter, PartitionSpan, SectorDevice, SectorError};
 use amber_core::ClonePlan;
 use alloc::format;
@@ -106,9 +107,83 @@ pub struct Cloned {
     pub again: u64,
 }
 
+/// A volume's slot and its key as they stand: neither on a volume of an older UnaOS that is not enciphered.
+pub type Keys = (Option<KeySlot>, Option<VolumeKey>);
+
+/// The running root's.
+pub fn root_keys() -> Option<Keys> {
+    kunafs::with_unafs_read(|fs| (fs.key_slot().cloned(), fs.volume_key().cloned())).ok()
+}
+
+/// DISKCIPHER: what makes the copy a volume of its own: every block is taken out of the source's cipher and put into the copy's,
+/// whose volume key is drawn here. The copy's slot wraps that key under the source's slot key, so the same password and the same
+/// words open it, and no slot anyone could open is written for a source that has a password. A source that is not enciphered is
+/// copied enciphered.
+pub struct Recipher<'a> {
+    source: &'a dyn Fn() -> Option<Keys>,
+    /// The source's slot that `slot` was made from.
+    of: Option<KeySlot>,
+    slot: KeySlot,
+    key: VolumeKey,
+    from: Option<VolumeCipher>,
+    to: VolumeCipher,
+}
+
+fn draw(b: &mut [u8]) {
+    let _ = crate::rand::drbg_fill(b);
+}
+
+impl<'a> Recipher<'a> {
+    pub fn new(source: &'a dyn Fn() -> Option<Keys>) -> Option<Self> {
+        let (of, held) = source()?;
+        let (slot, key) = match (&of, &held) {
+            (Some(s), Some(k)) => s.for_new_volume(k, None, &mut draw).ok()?,
+            (None, _) => KeySlot::open(&mut draw).ok()?,
+            _ => return None,
+        };
+        let from = match (&of, &held) {
+            (Some(s), Some(k)) if s.enciphered() => Some(VolumeCipher::new(k).ok()?),
+            _ => None,
+        };
+        let to = VolumeCipher::new(&key).ok()?;
+        Some(Self { source, of, slot, key, from, to })
+    }
+
+    /// The copy's key: what it is checked and grown with.
+    pub fn key(&self) -> &VolumeKey {
+        &self.key
+    }
+
+    /// Whole blocks of the source from its block `first` on, made the copy's.
+    pub fn blocks(&mut self, first: u64, b: &mut [u8]) -> Result<(), &'static str> {
+        for (i, block) in b.chunks_exact_mut(BLOCK_SIZE as usize).enumerate() {
+            let id = first + i as u64;
+            if id == 0 {
+                // The password may have changed since the last time block 0 was copied.
+                let (now, held) = (self.source)().ok_or("the system's own key could not be read")?;
+                if now != self.of {
+                    if let (Some(s), Some(k)) = (&now, &held) {
+                        self.slot = s.for_new_volume(k, Some(&self.key), &mut draw).map_err(|_| "the copy's key slot")?.0;
+                    }
+                    self.of = now;
+                }
+                let b0 = ::unafs::fs::block0_for_copy(block, &self.slot).map_err(|_| "the volume's first block")?;
+                block.copy_from_slice(&b0);
+                continue;
+            }
+            if let Some(c) = &self.from {
+                c.open(id, 0, block).map_err(|_| "decipher")?;
+            }
+            let sealed = self.to.seal(id, 0, block).map_err(|_| "encipher")?.to_vec();
+            block.copy_from_slice(&sealed);
+        }
+        Ok(())
+    }
+}
+
 /// Execute `cp`: copy the source span onto `t` in 64-sector chunks, and again what the system wrote to it meanwhile. `said` is
 /// told the sectors copied so far, between two commands: no disk is held then.
-pub fn clone_span<T: InstallTarget>(t: &mut T, src: &Source, cp: &ClonePlan, said: &mut dyn FnMut(u64)) -> Result<Cloned, CloneError> {
+pub fn clone_span<T: InstallTarget>(t: &mut T, src: &Source, cp: &ClonePlan, re: &mut Recipher<'_>, said: &mut dyn FnMut(u64)) -> Result<Cloned, CloneError> {
     use crate::fs::copywatch;
     const CHUNK: u64 = 64;
     let watch = copywatch::Watch::over(cp.src_first, cp.sectors).ok_or(CloneError::Io)?;
@@ -131,6 +206,7 @@ pub fn clone_span<T: InstallTarget>(t: &mut T, src: &Source, cp: &ClonePlan, sai
             if i > 0 { crate::arch::sched::sleep_ms(20 * i); }
             dev.read_sectors(s, b).is_ok()
         }).then_some(()).ok_or_else(|| failed("read", s))?;
+        re.blocks((s - cp.src_first) / 8, b).map_err(|why| failed(why, s))?;
         t.write_sectors(d, b).map_err(|_| failed("write", d))
     };
     for (s, d, n) in cp.chunks(CHUNK) {
@@ -219,8 +295,8 @@ pub fn format_target<T: InstallTarget>(t: &mut T, first_lba: u64, mib: u64) -> R
     ::unafs::UnaFS::format(adapter, mib).map(|fs| fs.superblock().block_count).map_err(|_| "UnaFS::format failed")
 }
 
-/// The volume at `first_lba` (`blocks` 4 KiB blocks) on the target, opened; the copy of a keyed root with that root's key
-/// (KEYCOPY, SR11117). A copy that is keyed where the root is not, or the other way about, is not a copy.
+/// The volume at `first_lba` (`blocks` 4 KiB blocks) on the target, opened: a copy with the key of its own ([`Recipher::key`]), a
+/// volume just made here, which has no password yet, without. One that is not enciphered is no system volume.
 fn open<'a, T: InstallTarget>(t: &'a mut T, first_lba: u64, blocks: u64, key: Option<&VolumeKey>, said: &'a mut dyn FnMut(u64)) -> Result<::unafs::UnaFS<BlockAdapter<TargetSectors<'a, T>>>, &'static str> {
     use ::unafs::fs::FileSystemError::KeyRequired;
     let span = PartitionSpan { base_lba: first_lba, block_count: blocks };
@@ -229,9 +305,9 @@ fn open<'a, T: InstallTarget>(t: &'a mut T, first_lba: u64, blocks: u64, key: Op
         Some(k) => ::unafs::UnaFS::mount_with_key(adapter, k),
         None => ::unafs::UnaFS::mount(adapter),
     }
-    .map_err(|e| if matches!(e, KeyRequired) { "the volume is keyed, and the system does not hold its key" } else { "the volume did not mount" })?;
-    if fs.key_slot().is_some() != key.is_some() {
-        return Err("the system's volume is keyed and the copy is not");
+    .map_err(|e| if matches!(e, KeyRequired) { "the volume is locked, and its key is not at hand" } else { "the volume did not mount" })?;
+    if !fs.enciphered() {
+        return Err("the volume is not enciphered");
     }
     Ok(fs)
 }
@@ -254,6 +330,25 @@ pub fn grow_target<T: InstallTarget>(t: &mut T, first_lba: u64, span_blocks: u64
     let r = fs.grow(want.max(from)).map_err(|_| "the grow was refused")?;
     let clean = fs.fsck(false).map(|rep| rep.is_clean()).unwrap_or(false);
     Ok((from, r.to, clean))
+}
+
+/// `tests keycopy`: a file on the volume at `first_lba`, and the password on its slot.
+#[cfg(feature = "witness")]
+pub fn first_user<T: InstallTarget>(t: &mut T, first_lba: u64, blocks: u64, line: &[u8], password: &[u8]) -> Option<(KeySlot, ::unafs::RecoveryWords, VolumeKey)> {
+    let mut quiet = |_: u64| {};
+    let mut fs = open(t, first_lba, blocks, None, &mut quiet).ok()?;
+    let root = fs.superblock().root_inode;
+    fs.create_file(root, "f".into()).and_then(|id| fs.write_data(id, 0, line)).ok()?;
+    let (slot, words, key) = fs.key_slot()?.lock(fs.volume_key()?, password, ::unafs::KdfParams::FLOOR, &mut draw).ok()?;
+    fs.replace_key_slot(slot.clone(), &key).ok()?;
+    Some((slot, words, key))
+}
+
+/// `tests keycopy`: does the volume open with `key` and give the file back?
+#[cfg(feature = "witness")]
+pub fn reads<T: InstallTarget>(t: &mut T, first_lba: u64, blocks: u64, line: &[u8], key: &VolumeKey) -> bool {
+    let mut quiet = |_: u64| {};
+    open(t, first_lba, blocks, Some(key), &mut quiet).is_ok_and(|mut fs| fs.resolve_path("/f").and_then(|id| fs.read_data(id, 0, line.len() as u64)).is_ok_and(|d| d == line))
 }
 
 /// Does the system's own device tell the watch what it writes? The volume's first block is written with the bytes it has, by one

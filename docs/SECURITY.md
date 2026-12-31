@@ -528,6 +528,40 @@ QEMU and metal witness owed to the fold (ledger B685).
 - [ ] **An unreadable native ACL store holds only what it could have protected, and absence is never a hold (BUSYLEFT SR10242, carried by READSIDE SR10244, corrected by READSIDEFIX SR10249; aarch64 U6 owner/grants). NOT YET SHOWN ON A RUNNING aarch64 SYSTEM: the aarch64 wiring is compile-checked only; the decision is host-tested (`wholefile_core::presence`); the pi lane's witness lines are named in QUEUE.** K1 M2.4's doubt rule ("on ANY doubt about a row ... revert to PUBLIC") is about a row that READ and is garbage or stale; it never covered a store that could NOT be read, and the boot rebuild read every such failure as "no rows". Now one absence test decides (`wholefile_core::presence::presence`, fed by `fs::unafs::answer_of` / `fs::fat::answer_of`): no block device, no FAT volume, no partition table the UnaFS parser accepts, no UnaFS volume, a superblock without the magic are ABSENCE — no hold (no device: the rebuild is owed and runs at the first ACL verb after a device registers, before that verb reads the table); busy, a device error, a corrupt record, a keyed volume before its key are DOUBT — the store is HELD; a store already shown to exist that later reads "no volume" stays held; a busy or a mount error alone proves nothing. While held, `wholefile_core::presence::hold_refuses` refuses exactly a FILE on the EL0 FAT volume (the one the owner rows govern) whose owner row is not in RAM, with `-EIO` (never an ACL `-EACCES`), on every surface that can reach one (`SYS_OPEN`, `SYS_UNLINK`, `SYS_FGRANT`, the bus verbs, and `SYS_PATH_READ`/`SYS_PATH_WRITE` incl. a rename's destination); a file whose owner is known, a new name, a directory, and every path on another volume work normally. Every one of those syscalls asks the store again first (`acl_reask`, paced by the one `wholefile_core::Deferred`: the busy budget, then every second), so the hold ends by itself when a read succeeds. **A volume this build cannot open (an unknown INCOMPAT bit or version: `Foreign`) is HELD FOR THE BOOT (READSIDEFIX D4, the seat's decision: on doubt no access, never public): files on the EL0 volume with no owner row are refused for that boot, the `[acl] native store foreign` line says so and why, and it is not asked again (it cannot change this boot).** A read-only (unknown ROCOMPAT) volume mounts read-only and its rows are read. A revoke's disk half, grow and rename never read an unreadable row as "never persisted"; a rename whose stored row cannot be read rewrites it from the in-RAM row. Pre-existing, not changed here: the path surface (`SYS_PATH_*`, the mount table's FAT backend) does not consult owner rows when NOT held (QUEUE PATH-OWNER). Residuals: pulling the disk whose rows were read and plugging another with no native volume holds the store until reboot (fails closed); a store whose only answer was a post-mount busy and then one flaky "no volume" releases (fails open, narrow); a KERNEL create of a FAT-root name equal to a stale native row during a hold could be adopted at the re-ask. x86 has no twin: its `OWNED_FILES` is RAM-only.
 - [x] **A machine-store file whose owner row cannot be read is never adopted (BUSYACCOUNTS SR10241's D8 fix, READSIDE SR10244).** `rootacl::store_file_refused` answers three ways: refuse, read, or an error when the file's own or its folder's owner row could not be READ; prefs holds that read (never adopts the file, never reads it as absent). The source branch's first form (BUSYKERNEL) let an unreadable folder row through, which the review found failing open; that form is not on this line.
 
+### The disk's cipher (DISKCIPHER, LEDGER SR11230-SR11235; format `dev/OS/09_FILESYSTEM/unafs-records.md` §R2a, §R2b)
+
+The native volume (accounts, homes, settings, apps, logs) is written to the disk as ciphertext from the moment it is made:
+AES-256-XTS, one 4 KiB block at a time. What opens it is in its key slot.
+
+- **Before the first password** the slot is open. The volume is enciphered but not locked: anyone who has the disk or the card
+  can read it. Settings, Security says so.
+- **The first administrator's password** locks it. The key is then released only by that password (Argon2id, 48 MiB and 3 passes on
+  x86, 19 MiB and 3 passes on ARM) or by the 24 recovery words. A wrong one is refused by the slot's own check and learns only
+  that it was wrong. Erase the slot and the data cannot be read by anyone.
+- **Changing that password** writes the slot again and nothing else. Other users have no slot: the administrator's password or the
+  words open the disk at the start, then everyone signs in. Who may read whose files after that is the kernel's access check, not
+  the cipher.
+
+What it does not cover, and why:
+
+- **The first block of the volume**: its size and the slot. They have to be read before there is a key.
+- **The start partition** (FAT): the loader and the kernel. The firmware has to read them. Someone with the disk in hand can change
+  them and wait for the password to be typed; only a signed start would prevent that, and there is none.
+- **Changes**: the cipher hides, it does not sign. A changed block reads as noise; it is not refused as such.
+- **Space never written since the volume was made** still holds what was on the disk before.
+- **A card that was open once.** A card image holds its own open key. Once a password is set the open slot is overwritten, but a
+  flash card or an SSD may keep the old block among its spare ones, and a copy made while it was open keeps the key for good.
+  An installed disk does not have this: an install from a locked system draws a new key and its slot is under the password from
+  its first write (`tests keycopy`). An install from a system without a password yet is open until its first one.
+- **A volume of an older UnaOS** is not enciphered, whatever its slot says. It still opens, and Settings, Security and `mount` say
+  that it is not enciphered. A new install enciphers it.
+- **A machine without a native volume** keeps its accounts on the FAT start partition, as Argon2id hashes, not enciphered. The
+  same two places say so.
+
+The accounts file moves to the native volume on both processors, and the FAT copy is then overwritten and deleted, because its hash
+of the disk's own password could be guessed at beside the disk. A flash medium may still keep it in a spare block, and so may
+clusters an earlier save of the file gave back. Where the kernel may not write that FAT the copy stays, and the boot log says so.
+
 ### Ring-0 parser audits (today's practical attack surface)
 - [ ] Network stack: header-length/bounds audit (Ethernet/ARP/IP/TCP options/DHCP options)
 - [ ] USB: descriptor parsing bounds (config/interface/endpoint/HID report walks; hub paths)

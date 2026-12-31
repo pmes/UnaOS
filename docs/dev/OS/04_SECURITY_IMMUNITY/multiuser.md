@@ -121,6 +121,12 @@ cost. A v2 row with `kdf = 2` and `iters` below the floor (`PBKDF2_ITERS_MIN = 1
 and refuses the whole image, exactly as a bad CRC does: a floor that only applied at creation could
 be edited off the card.
 
+### 3.1b Argon2id (DISKCIPHER, LEDGER SR11231, 2026-12-31)
+
+New rows are `kdf = 3`: Argon2id at the disk slot's costs (`una_abi::RING_KDF_*`), the memory in `iters` (KiB), passes and lanes
+at bytes 117 and 118. A row under the floor (19 MiB, 2 passes) refuses the image. `kdf = 1` and `kdf = 2` rows are read and hashed
+again at their next successful login; the calibration of §3.1 is gone. An older kernel refuses a file with `kdf = 3` rows.
+
 ### 3.2 Migration
 
 There is no plaintext, so a v1 row cannot be re-hashed at load. The rule: **a v1 image is ADOPTED into
