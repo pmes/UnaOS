@@ -256,10 +256,19 @@ def ask(r: dict, ctx, root: Path) -> str | None:
     if r["probe"] == "head":
         repo = r["read"].removeprefix("https://github.com/")
         path = r.get("path", "")
-        real = commit(repo, ctx, re.search(r"[0-9a-f]{12,40}", r["at"]).group(0), path)
-        if real != r["pinned"]:
-            raise ValueError(f"the pinned commit is {real}, the row says {r['pinned']}")
-        return commit(repo, ctx, path=path)
+        pin = re.search(r"[0-9a-f]{12,40}", r["at"]).group(0)
+        if "only" in r:   # of a repository with many commits a day: did a file we use change since the pin?
+            c = json.loads(get(f"https://api.github.com/repos/{repo}/compare/{pin}...HEAD?per_page=1", ctx))
+            files = c.get("files", [])   # GitHub names 300 at most
+            if c["base_commit"]["sha"].startswith(r["pinned"].split()[1]) and len(files) < 300 and not any(
+                    re.search(r["only"], f[k]) for f in files for k in ("filename", "previous_filename") if k in f):
+                return r["pinned"]
+        new = commit(repo, ctx, path=path)
+        if new != r["pinned"]:
+            real = commit(repo, ctx, pin, path)
+            if real != r["pinned"]:
+                raise ValueError(f"the pinned commit is {real}, the row says {r['pinned']}")
+        return new
     if r["probe"] == "tags":
         out = subprocess.run(["git", "-c", "http.userAgent=git", "ls-remote", "--tags", r["read"]],
                              capture_output=True, text=True, timeout=120).stdout

@@ -19,6 +19,7 @@
 //!   input.height: customGetter: the getter is the element's own behaviour (forms/media arcs), not reflection
 //!   input.type: js/controls.rs owns input.type (the type-change steps, HTML §4.10.5)
 //!   input.width: customGetter: the getter is the element's own behaviour (forms/media arcs), not reflection
+//!   input.switch: in the HTML Standard, but Aether draws no switch: a page that looks for the property must not find it (Chromium 159 has none)
 //!   select.autocomplete: customGetter: the getter is the element's own behaviour (forms/media arcs), not reflection
 //!   option.label: customGetter: the getter is the element's own behaviour (forms/media arcs), not reflection
 //!   option.value: customGetter: the getter is the element's own behaviour (forms/media arcs), not reflection
@@ -195,7 +196,6 @@ pub const ROWS: &[Row] = &[
     Row { on: Tag("input"), idl: "align", attr: "align", kind: Str },
     Row { on: Tag("input"), idl: "useMap", attr: "usemap", kind: Str },
     // elements-forms.js
-    Row { on: Tag("input"), idl: "switch", attr: "switch", kind: Bool },
     Row { on: Tag("form"), idl: "acceptCharset", attr: "accept-charset", kind: Str },
     Row { on: Tag("form"), idl: "action", attr: "action", kind: Action },
     Row { on: Tag("form"), idl: "autocomplete", attr: "autocomplete", kind: Enum(&En { keywords: &["on", "off"], missing: Some("on"), invalid: Some("on"), nullable: false, aliases: &[] }) },

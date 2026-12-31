@@ -446,8 +446,8 @@ fn expand(prop: &str, v: &[CV]) -> Result<Vec<(String, String)>, ()> {
                 }
             }
             if prop == "border" {
-                for b in BORDER_IMAGE {
-                    out.push((b.to_string(), "initial".to_string()));
+                for (b, v) in BORDER_IMAGE.iter().zip(BORDER_IMAGE_INITIAL) {
+                    out.push((b.to_string(), v.to_string()));
                 }
             }
             Ok(out)
@@ -554,7 +554,7 @@ fn serialize_shorthand(block: &Block, sh: &str) -> Option<(String, bool)> {
     }
     // `border` serializes only while its border-image part is still the reset value.
     let checked = if sh == "border" {
-        if !vals[12..].iter().all(|v| *v == "initial") {
+        if !vals[12..].iter().zip(BORDER_IMAGE_INITIAL).all(|(v, i)| *v == "initial" || *v == i) {
             return None;
         }
         &vals[..12]
@@ -2316,29 +2316,17 @@ fn expand_border_image(v: &[CV]) -> Result<[(String, String); 5], ()> {
     Ok(BORDER_IMAGE.map(|p| (p.to_string(), it.next().unwrap())))
 }
 
-/// SR1030: Blink's `border-image` serialization from the five stored longhands, initial parts omitted: the slice is
-/// written while any of slice / width / outset is non-initial, an omitted width keeps its `/` slot before an outset
-/// (`30 / / 5px`); every part initial reads `none`.
+/// What `border` resets [`BORDER_IMAGE`] to (Chromium 159 stores the values; 141 stored `initial`).
+const BORDER_IMAGE_INITIAL: [&str; 5] = ["none", "100%", "1", "0", "stretch"];
+
+/// SR1030: Blink's `border-image` serialization from the five stored longhands, as Chromium 159 writes it: the source
+/// alone while the other four are initial, else all five (`none 30 / 1 / 5px stretch`).
 fn border_image_serialize(vals: &[&str]) -> Option<String> {
     let [src, slice, width, outset, repeat] = vals else { return None };
-    let (w0, o0) = (*width == "1", *outset == "0");
-    let mut out: Vec<String> = Vec::new();
-    if *src != "none" {
-        out.push(src.to_string());
+    if vals[1..] == BORDER_IMAGE_INITIAL[1..] {
+        return Some(src.to_string());
     }
-    if *slice != "100%" || !w0 || !o0 {
-        out.push(slice.to_string());
-    }
-    if !w0 || !o0 {
-        out.push(if w0 { "/".to_string() } else { format!("/ {width}") });
-    }
-    if !o0 {
-        out.push(format!("/ {outset}"));
-    }
-    if *repeat != "stretch" {
-        out.push(repeat.to_string());
-    }
-    Some(if out.is_empty() { "none".to_string() } else { out.join(" ") })
+    Some(format!("{src} {slice} / {width} / {outset} {repeat}"))
 }
 
 #[cfg(test)]
@@ -2355,7 +2343,7 @@ mod border_image_tests {
     fn border_image_chromium_case() {
         let css = "border-image: url(a.png) 30 / 10px round";
         assert_eq!(five(css), ["url(\"a.png\")", "30", "10px", "0", "round"]);
-        assert_eq!(Block::parse(css).get("border-image"), "url(\"a.png\") 30 / 10px round");
+        assert_eq!(Block::parse(css).get("border-image"), "url(\"a.png\") 30 / 10px / 0 round");
     }
 
     #[test]
@@ -2374,14 +2362,25 @@ mod border_image_tests {
     fn border_image_every_part() {
         let css = "border-image: 30 fill / 10px 20px / 5px space";
         assert_eq!(five(css), ["none", "30 fill", "10px 20px", "5px", "space"]);
-        assert_eq!(Block::parse(css).get("border-image"), "30 fill / 10px 20px / 5px space");
+        assert_eq!(Block::parse(css).get("border-image"), "none 30 fill / 10px 20px / 5px space");
     }
 
     #[test]
-    fn border_image_omitted_width_keeps_its_slot() {
+    fn border_image_omitted_width_is_written() {
         let css = "border-image: 30 / / 5px";
         assert_eq!(five(css), ["none", "30", "1", "5px", "stretch"]);
-        assert_eq!(Block::parse(css).get("border-image"), "30 / / 5px");
+        assert_eq!(Block::parse(css).get("border-image"), "none 30 / 1 / 5px stretch");
+    }
+
+    /// Chromium 159.0.8154.112: `border` leaves the values, not the keyword, and still reads back whole over either.
+    #[test]
+    fn border_leaves_border_image_none() {
+        let b = Block::parse("border: 1px solid red; border-left-width: 5px");
+        assert_eq!((b.get("border-image").as_str(), b.get("border-image-slice").as_str()), ("none", "100%"));
+        assert_eq!(b.get("border"), "");
+        for css in ["border: 1px solid red", "border: 1px solid red; border-image: initial", "border: 1px solid red; border-image-source: initial"] {
+            assert_eq!(Block::parse(css).get("border"), "1px solid red", "{css}");
+        }
     }
 
     #[test]

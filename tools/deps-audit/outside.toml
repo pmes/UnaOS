@@ -13,7 +13,7 @@
 #   probe   how a newer one is found:
 #     "tags"   git tags;    "page"  a web page;  match = regex, group 1 = a stable version. A tag's commit must be the one in `at`.
 #     "head"   a project that publishes no releases: pinned is `<date> <commit>`, the newest commit (that touched
-#              `path`) as of the last refresh. Any other newest commit is BEHIND: no number of days is allowed for (SR10829)
+#              `path`, or any file `only` matches) as of the last refresh. Any other newest commit is BEHIND: no number of days is allowed for (SR10829)
 #     "bytes"  a list of single files without versions: "same" while every address in `file` (that matches `only`)
 #              still answers with the SHA-256 beside it (a file over 4 MB is only asked for)
 #   HELD, only for want of a real machine, of the owner's files, of an SDK, or because the tree is past the newest stable
@@ -177,20 +177,30 @@ at = 'FW_TAG="1.20260521"'
 read = "https://github.com/raspberrypi/firmware.git"
 probe = "tags"
 match = '(\d+\.\d{8})'
-how = "tag, no digest; arroyo says the tag matches the bench bootloader"
+how = "tag and SHA-256 of the four files; arroyo says the tag matches the bench bootloader"
 held = "it must match the bootloader of the bench board, and a new one needs a boot on that board"
 needs = "a real machine"
 releases = "the owner, after a boot on the Pi"
 since = "2026-12-30"
 
 [[outside]]
-name = "MediaTek MT7925 Wi-Fi firmware"
+name = "MediaTek MT7925 Wi-Fi firmware, patch"
 pinned = "20261126112940"
 file = "unaos/firmware/mt7925.pins"
 at = "Version 20261126112940a"
 read = "https://gitlab.com/kernel-firmware/linux-firmware/-/raw/main/WHENCE"
 probe = "page"
 match = 'WIFI_MT7925_PATCH_MCU_1_1_hdr\.bin\nVersion: (\d+)'
+how = "SHA-256; the operator fetches the files, no bytes in the tree"
+
+[[outside]]
+name = "MediaTek MT7925 Wi-Fi firmware, RAM code"
+pinned = "20261126113102"
+file = "unaos/firmware/mt7925.pins"
+at = "Version 20261126113102"
+read = "https://gitlab.com/kernel-firmware/linux-firmware/-/raw/main/WHENCE"
+probe = "page"
+match = 'WIFI_RAM_CODE_MT7925_1_1\.bin\nVersion: (\d+)'
 how = "SHA-256; the operator fetches the files, no bytes in the tree"
 
 [[outside]]
@@ -406,6 +416,7 @@ at = "70b4854e7f37705a169be05bd59b816d4fc5aeaa"
 read = "https://github.com/web-platform-tests/wpt"
 how = "commit id"
 probe = "head"
+only = '^(dom|resources|common|html|websockets|eventsource|xhr|url|encoding|fetch/api|streams|FileAPI|webstorage|IndexedDB|custom-elements|shadow-dom|selection|uievents|pointerevents|WebCryptoAPI|compression|resource-timing|performance-timeline|console|images)/'
 
 [[outside]]
 name = "argon2 reference vectors"
@@ -918,3 +929,23 @@ read = "https://gitlab.freedesktop.org/mesa/mesa.git"
 probe = "tags"
 match = 'mesa-(\d+\.\d+\.\d+)'
 how = "words by scripts/pi-v3d*-qpu-gen.c, the same as the recorded ones"
+
+[[outside]]
+name = "Chromium (aether: scripts, forms, innerText, text widths)"
+pinned = "159.0.8154.112"
+file = "handlers/aether/tests/script_oracle.rs"
+at = "chrome-headless-shell 159.0.8154.112"
+read = "https://googlechromelabs.github.io/chrome-for-testing/last-known-good-versions.json"
+probe = "page"
+match = '"Stable","version":"([0-9.]+)"'
+how = "20 pages, 7 forms, the innerText pages and 200 widths, asked again"
+
+[[outside]]
+name = "Chromium (aether engine tests)"
+pinned = "158.0.8127.36"
+file = "handlers/aether/src/engine_tests.rs"
+at = "headless Chromium 158.0.8127.36"
+read = "https://googlechromelabs.github.io/chrome-for-testing/last-known-good-versions.json"
+probe = "page"
+match = '"Stable","version":"([0-9.]+)"'
+how = "1,135 answers typed beside the tests; no program asks for them again (QUEUE AETHERCHROMIUM159)"

@@ -154,6 +154,7 @@ SKIP = {
     ("*", "className"): "Element.className is Element's own (js/dom.rs), not an HTMLElement reflection",
     ("a", "href"): "HTMLHyperlinkElementUtils (js/html.rs) owns href and its URL decomposition",
     ("area", "href"): "HTMLHyperlinkElementUtils (js/html.rs) owns href and its URL decomposition",
+    ("input", "switch"): "in the HTML Standard, but Aether draws no switch: a page that looks for the property must not find it (Chromium 159 has none)",
     ("input", "type"): "js/controls.rs owns input.type (the type-change steps, HTML §4.10.5)",
 }
 

@@ -7,7 +7,7 @@
 //! http_core page fetch, the module loader, `<script src>`; Chromium: no file:// CORS restrictions on
 //! modules). Aether: `net::fetch_page` → `AetherEngine::load_page` → the event loop run in virtual time
 //! to idle (`event_loop::settle`, 10 s budget — what `--virtual-time-budget=10000` does) → the document
-//! element's outerHTML. Chromium (`chromium_headless_shell-1194 --dump-dom --virtual-time-budget=10000
+//! element's outerHTML. Chromium (`chrome-headless-shell 159.0.8154.112 --dump-dom --virtual-time-budget=10000
 //! --window-size=800,600 --hide-scrollbars`) dumps were recorded as `NN-name.chromium.html`;
 //! `AETHER_ORACLE_RECORD=1` re-records them when the browser is present. `AETHER_ORACLE_ONLY=NN` runs
 //! one page.
@@ -20,7 +20,7 @@ fn data_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/script_oracle")
 }
 
-const CHROMIUM: &str = "/opt/pw-browsers/chromium_headless_shell-1194/chrome-linux/headless_shell";
+const CHROMIUM: &str = "/opt/pw-browsers/chromium_headless_shell-1260/chrome-headless-shell-linux64/chrome-headless-shell";
 
 /// A static file server for `dir` (GET only, Connection: close). Returns the port.
 fn serve(dir: PathBuf) -> u16 {

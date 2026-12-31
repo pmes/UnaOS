@@ -1,6 +1,6 @@
 //! AETHERINPUT (SR68): form submission bodies byte-equal to Chromium's.
 //!
-//! Each `tests/data/forms_oracle/<name>.html` fixture was served to Chromium (Playwright, chromium-1194)
+//! Each `tests/data/forms_oracle/<name>.html` fixture was served to Chromium 159.0.8154.112 (Playwright 1.66.1)
 //! at `http://oracle.test/<name>.html`, its `#go` submit button clicked, and the submission request it
 //! sent recorded as `<name>.expect` (method, URL, Content-Type, body; the multipart boundary replaced by
 //! `<B>`) by `tests/data/forms_oracle/oracle.mjs`. The vectors are sha256-pinned below, so an edited

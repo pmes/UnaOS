@@ -2,7 +2,7 @@
 //! AETHER's own computed values instead of the css_core test harness's.
 //!
 //! For each of EYES's 18 cases, css_core's fixture (`unaos/libs/web/css_core/tests/oracle/*.json`, made
-//! by its `tools/oracle.mjs` in Chromium 141) holds Chromium's own DOM after scripts ran, the page's
+//! by its `tools/oracle.mjs` in Chromium 159) holds Chromium's own DOM after scripts ran, the page's
 //! `<style>` texts, the viewport, and `getComputedStyle` of 20 properties for every element. This test
 //! rebuilds that DOM in Aether (the element tree serialized back to HTML, a placeholder character where
 //! Chromium had text, parsed by `aether::dom::parse_html`), lays it out (`layout::build_tree`), runs
