@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// CHARTER: Kernel — scheduler (NATIVETHREADS: where tasks wait on an address; no preference, no store)
+// CHARTER: Kernel — shared-core (NATIVETHREADS: where tasks wait on an address; no preference, no store)
 //! NATIVETHREADS — the wait table behind `SYS_FUTEX`, `SYS_FUTEX_WAIT_FOR`, the input ring and `SYS_THREAD_JOIN`, one for
 //! both arches. Each `sched.rs` owns the table and the switch away; the lists, the locks and the time limits are here.
 //!
