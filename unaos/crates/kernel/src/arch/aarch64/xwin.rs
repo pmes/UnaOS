@@ -410,7 +410,7 @@ pub fn live_pages() -> u64 {
     LIVE.load(Ordering::Acquire)
 }
 /// Data frames slot `s` holds in its window.
-fn live_slot(s: usize) -> u64 {
+pub fn live_slot(s: usize) -> u64 {
     PAGES.peek(s).map_or(0, |p| p.load(Ordering::Acquire))
 }
 
