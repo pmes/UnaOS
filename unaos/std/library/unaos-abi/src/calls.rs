@@ -413,8 +413,8 @@ pub fn rename_new(from: &str, to: &str) -> i64 {
 // ---- from a folder's handle ----
 //
 // `folder` is the folder itself, whatever it is called by now. `name` is one name or several with
-// `/` between them, none of them empty, `.` or `..`, or it is `EINVAL`. The whole of it may be empty
-// in `open_at` and `stat_at`: that is the folder itself.
+// `/` between them, none of them empty, `.` or `..`, or it is `EINVAL`. The whole of it may be
+// empty in `open_at` and `stat_at`: that is the folder itself.
 
 /// Open, as `open` does.
 pub fn open_at(folder: u64, name: &str, flags: u64) -> i64 {
@@ -486,8 +486,8 @@ pub fn net_bind(handle: u64, addr: &NetAddr) -> i64 {
 }
 
 /// Connect a stream, and wait for it. On a handle that does not wait the answer is how it went, if
-/// the kernel knows that at once, or `EINPROGRESS`: then the socket can be written when it is known,
-/// and `NET_OPT_ERROR` tells how it went. A datagram socket only remembers the address; of
+/// the kernel knows that at once, or `EINPROGRESS`: then the socket can be written when it is
+/// known, and `NET_OPT_ERROR` tells how it went. A datagram socket only remembers the address; of
 /// family 0 it forgets it.
 pub fn net_connect(handle: u64, addr: &NetAddr) -> i64 {
     // SAFETY: `addr` is readable for the length given.

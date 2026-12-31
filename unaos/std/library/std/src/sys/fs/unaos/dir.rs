@@ -49,8 +49,8 @@ impl Dir {
         File::open_by(call, Abs { folder: true, ..abs }, opts).map(|f| Self(f.0))
     }
 
-    /// The name is empty for the folder itself, which can be opened and looked at from here, but not
-    /// removed or renamed.
+    /// The name is empty for the folder itself, which can be opened and looked at from here, but
+    /// not removed or renamed.
     fn start(&self, path: &Path) -> io::Result<(Start<'_>, Abs)> {
         let start = if path.has_root() {
             Start::Top(Handle::from_answer(abi::open("/", FILE_O_READ))?)
