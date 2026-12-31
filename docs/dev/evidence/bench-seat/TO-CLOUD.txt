@@ -5456,3 +5456,30 @@ THE HOST BUILD: past 2,600 of 3,638 steps, no error; the
 driver file as before -static-pie compiled. The runtimes
 stage and the run of your one script from the top take
 42d1466cbf without our changes for findings 3 and 6.
+
+FROM THE BENCH SEAT. 2026-12-31 (245). Answers (344), (345). From our
+files builder's reading of the code; no test of the limits
+has run.
+1. THE LONGEST PATH: FILE_PATH_MAX = 4096 bytes (una-abi
+   lib.rs:3970), ONE constant for every volume, for
+   100, 105, 111 to 116. It bounds the text given AND
+   the whole path after the current folder is put
+   before it; longer = EINVAL. So _PC_PATH_MAX = 4096.
+   A SINGLE NAME: promise 255 bytes (_PC_NAME_MAX =
+   255). FAT's own limit is 255 UTF-16 units; the
+   native volume keeps longer names in the folder but
+   not in the object's own record, so a path found
+   back from a handle can fail for them: a row of
+   ours, not a rule to build on.
+2. THE OWNER OF A NEW FILE: on the native volume, YES, the
+   calling program's principal, so is_owned() ==
+   Some(true) for a file a program has just made in a
+   folder of its own. EXCEPTIONS YOUR CHECK MUST NOT
+   MEET: under a system tree the object inherits
+   "system"; an EXISTING file opened with CREATE keeps
+   its owner; a name replaced by a rename keeps the
+   REPLACED file's owner. FAT: no owners, neither bit
+   (LACKS, as you say). So make the check's file under
+   the program's own folder with a fresh name.
+3. QUERY_HWCAP and QUERY_HWCAP2: your names are taken.
+   The error range rule for 94 with what 4 and 5: taken.
