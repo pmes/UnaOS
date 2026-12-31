@@ -228,8 +228,8 @@ impl Dpb {
 
     /// Reference picture list initialisation (8.2.4.2) followed by modification (8.2.4.3), for a
     /// P or B frame; entries are indices into `pics`, `NO_REF` past the initial list's end.
-    pub fn ref_lists(&mut self, sh: &SliceHeader, cur_poc: i32, max_frame_num: u32) -> Result<[Vec<usize>; 2]> {
-        let cur = sh.frame_num;
+    pub fn ref_lists(&mut self, sh: &SliceHeader, cur_poc: i32, sps: &Sps) -> Result<[Vec<usize>; 2]> {
+        let (cur, max_frame_num) = (sh.frame_num, 1u32 << sps.log2_max_frame_num);
         for p in self.pics.iter_mut() {
             if p.reference == RefState::Short {
                 p.frame_num_wrap = Self::wrap(p, cur, max_frame_num);
@@ -247,10 +247,16 @@ impl Dpb {
                 lists[0].extend_from_slice(&long); // bounded: the pictures held, 17
             }
             SliceType::B => {
-                let mut before: Vec<usize> = short.iter().copied().filter(|&i| self.pics[i].poc < cur_poc).collect(); // bounded: the pictures held, 17
-                let mut after: Vec<usize> = short.iter().copied().filter(|&i| self.pics[i].poc > cur_poc).collect(); // bounded: the pictures held, 17
-                before.sort_by_key(|&i| -(self.pics[i].poc as i64));
-                after.sort_by_key(|&i| self.pics[i].poc);
+                // a frame of a gap has no order count of type 0, and is in no list then (SR11082); one that was there is taken to be the earliest
+                let unknown = |p: &Picture| sps.poc_type == 0 && p.non_existing;
+                let mut short = short;
+                short.retain(|&i| !unknown(&self.pics[i]) || self.pics[i].missing);
+                let order = |i: usize| if unknown(&self.pics[i]) { i64::MIN } else { self.pics[i].poc as i64 };
+                let cur_poc = cur_poc as i64;
+                let mut before: Vec<usize> = short.iter().copied().filter(|&i| order(i) < cur_poc).collect(); // bounded: the pictures held, 17
+                let mut after: Vec<usize> = short.iter().copied().filter(|&i| order(i) > cur_poc).collect(); // bounded: the pictures held, 17
+                before.sort_by_key(|&i| core::cmp::Reverse(order(i)));
+                after.sort_by_key(|&i| order(i));
                 lists[0] = before.clone(); // bounded: the pictures held, 17
                 lists[0].extend_from_slice(&after); // bounded: the pictures held, 17
                 lists[0].extend_from_slice(&long); // bounded: the pictures held, 17

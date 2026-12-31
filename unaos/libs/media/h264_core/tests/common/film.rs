@@ -53,8 +53,16 @@ pub fn raw(head: u8, bytes: &[u8]) -> Vec<u8> {
 
 /// Main profile, 32x32, frame_num of 4 bits, order counts of 8; `gaps`: gaps_in_frame_num_value_allowed_flag.
 pub fn sets_with(gaps: bool) -> Vec<u8> {
+    sets_of(gaps, None)
+}
+
+/// `buffer`: max_num_reorder_frames and max_dec_frame_buffering.
+pub fn sets_of(gaps: bool, buffer: Option<(u32, u32)>) -> Vec<u8> {
     let mut s = Bits::default();
-    s.u(24, 0x4D_00_1E).ue(0).ue(0).ue(0).ue(4).ue(4).u(1, gaps as u32).ue(1).ue(1).u(2, 0b11).u(2, 0);
+    s.u(24, 0x4D_00_1E).ue(0).ue(0).ue(0).ue(4).ue(4).u(1, gaps as u32).ue(1).ue(1).u(2, 0b11).u(1, 0).u(1, buffer.is_some() as u32);
+    if let Some((reorder, most)) = buffer {
+        s.u(8, 0).u(2, 0b11).ue(0).ue(0).ue(0).ue(0).ue(reorder).ue(most);
+    }
     let mut p = Bits::default();
     p.ue(0).ue(0).u(2, 0).ue(0).ue(0).ue(0).u(3, 0).ue(0).ue(0).ue(0).u(3, 0);
     [unit(0x67, &mut s), unit(0x68, &mut p)].concat()
@@ -87,6 +95,12 @@ pub struct Pic {
 }
 
 pub fn slice(p: Pic, mbs: Mbs) -> Vec<u8> {
+    slice_with(p, mbs, None, &[])
+}
+
+/// `first_ref`: a P slice's first reference is the short-term picture with a frame_num lower by this. `marks`: the marking commands of a picture that is
+/// no IDR one, with their numbers.
+pub fn slice_with(p: Pic, mbs: Mbs, first_ref: Option<u32>, marks: &[u32]) -> Vec<u8> {
     let mut b = Bits::default();
     b.ue(p.first).ue(p.slice).ue(0).u(4, p.frame_num);
     if p.head == 0x65 {
@@ -94,13 +108,23 @@ pub fn slice(p: Pic, mbs: Mbs) -> Vec<u8> {
     }
     b.u(8, p.order);
     match p.slice {
-        5 => b.u(1, 0).u(1, 0),
+        5 => match first_ref {
+            Some(back) => b.u(1, 0).u(1, 1).ue(0).ue(back - 1).ue(3),
+            None => b.u(1, 0).u(1, 0),
+        },
         6 => b.u(1, 1).u(1, 0).u(2, 0),
         _ => &mut b,
     };
     match p.head {
         0x65 => b.u(2, 0),
-        0x61 => b.u(1, 0),
+        0x61 if marks.is_empty() => b.u(1, 0),
+        0x61 => {
+            b.u(1, 1);
+            for &m in marks {
+                b.ue(m);
+            }
+            b.ue(0)
+        }
         _ => &mut b,
     };
     b.ue(0);

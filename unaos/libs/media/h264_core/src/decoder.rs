@@ -51,11 +51,14 @@ struct CurPic {
 }
 
 /// A recovery point with recovery_frame_cnt above 0 (D.2.8): the pictures behind it are made anew a stretch at a time, so each still predicts from ones
-/// before it. Up to the one with frame_num `at` they are decoded over what is lost and not shown if they took any of it; from that one's order count
-/// on, `from`, the stream says that they are right, whatever they take.
+/// before it. Up to the reference picture whose frame_num is `count` past `start` they are decoded over what is lost and not shown if they took any of
+/// it; from that one's order count on, `from`, the stream says that they are right, whatever they take.
 struct Mend {
-    at: u32,
+    start: u32,
+    count: u32,
     from: Option<i32>,
+    /// The film was entered here: what is not shown before `from` is lost to nobody.
+    entry: bool,
 }
 
 /// The most pictures lost one after another that a film goes on over ([`Decoder::goes_on`], SR10966): hevc_core's number.
@@ -191,11 +194,18 @@ impl Decoder {
     /// A picture was lost before it began; `needed`: others may refer to it.
     fn lose(&mut self, needed: bool) {
         self.count_lost();
+        self.recovery = None; // that was its picture's
         if needed {
-            self.dpb.flush(&mut self.out); // the order counts behind it may be another cycle's
-            self.dpb.forget();
-            (self.entry, self.mend) = (None, None);
+            self.forget();
         }
+    }
+
+    /// Pictures are missing, and nobody knows what they said of the references. Nor do the order counts behind them go on from those before: what waits
+    /// is shown first.
+    fn forget(&mut self) {
+        self.dpb.flush(&mut self.out);
+        self.dpb.forget();
+        (self.entry, self.mend) = (None, None);
     }
 
     /// The size a picture is shown at, by the SPS of the latest one begun, else the first there is: known before any picture is.
@@ -383,7 +393,7 @@ impl Decoder {
             NAL_SLICE | NAL_IDR => self.decode_slice_nal(h.nal_type, h.ref_idc, &data[1..]),
             nal::NAL_SLICE_DPA..=nal::NAL_SLICE_DPC => Err(Error::Unsupported("data partitioning (Extended profile)")),
             nal::NAL_SPS => {
-                self.finish_picture();
+                self.end_picture();
                 nal::unescape(&data[1..], &mut self.rbsp);
                 let s = ps::parse_sps(&self.rbsp)?;
                 let id = s.id as usize;
@@ -391,7 +401,7 @@ impl Decoder {
                 Ok(())
             }
             nal::NAL_PPS => {
-                self.finish_picture();
+                self.end_picture();
                 nal::unescape(&data[1..], &mut self.rbsp);
                 let sps = &self.sps;
                 let p = ps::parse_pps(&self.rbsp, |id| sps.get(id as usize).and_then(|s| s.as_ref()).map_or(1, |s| s.chroma_format_idc))?;
@@ -399,13 +409,19 @@ impl Decoder {
                 self.pps[id] = Some(p);
                 Ok(())
             }
-            nal::NAL_SEI => { self.finish_picture(); self.sei(&data[1..]); Ok(()) }
+            nal::NAL_SEI => { self.end_picture(); self.sei(&data[1..]); Ok(()) }
             nal::NAL_AUD | nal::NAL_END_SEQ | nal::NAL_END_STREAM | 15..=18 => {
-                self.finish_picture();
+                self.end_picture();
                 Ok(())
             }
             _ => Ok(()),
         }
+    }
+
+    /// A unit that stands behind no slice of an access unit but in front of the next one's (7.4.1.2.3).
+    fn end_picture(&mut self) {
+        self.finish_picture();
+        self.counted = false;
     }
 
     fn decode_slice_nal(&mut self, nal_type: u8, ref_idc: u8, payload: &[u8]) -> Result<()> {
@@ -470,6 +486,7 @@ impl Decoder {
     /// 7.4.1.2.4 is not repeated for the slices of the picture; the parameter sets are those the
     /// first slice activated.
     fn start_picture(&mut self, sh: &SliceHeader) -> Result<()> {
+        let recovery = self.recovery.take();
         let pps = self.pps[sh.pps_id as usize].clone().ok_or(Error::Invalid("missing PPS"))?; // bounded: one parameter set, of fixed size
         let sps = self.sps[pps.sps_id as usize].clone().ok_or(Error::Invalid("missing SPS"))?; // bounded: one parameter set: 255 offsets at most
         self.shown_sps = sps.id as usize;
@@ -482,25 +499,30 @@ impl Decoder {
             self.dims = Some(dims);
         }
         self.out.meter.output(dims.0 as u64 * dims.1 as u64 * 256)?;
-        if !sh.idr && self.dpb.pics.iter().all(|p| !p.is_ref()) && sh.slice_type != SliceType::I && self.prev_ref_frame_num == 0 && self.next_id == 0 {
+        let max_frame_num = 1u32 << sps.log2_max_frame_num;
+        let point = recovery.filter(|&n| !sh.idr && (1..max_frame_num).contains(&n));
+        let entry = point.is_some() && self.fresh && self.mend.is_none();
+        if !sh.idr && !entry && self.dpb.pics.iter().all(|p| !p.is_ref()) && sh.slice_type != SliceType::I && self.prev_ref_frame_num == 0 && self.next_id == 0 {
             return Err(Error::Invalid("stream starts with a predicted picture"));
         }
         self.dpb.size = sps.dpb_frames();
         self.dpb.max_reorder = sps.max_num_reorder.map(|v| v as usize);
         let (mb_w, mb_h) = (dims.0 as usize, dims.1 as usize);
-        let max_frame_num = 1u32 << sps.log2_max_frame_num;
         if sh.idr {
             self.mend = None;
             self.prev_ref_frame_num = 0;
+        } else if entry {
+            // what came before is not there: one blank frame stands for all of it, and any block that is not made anew takes that
+            self.prev_ref_frame_num = (sh.frame_num + max_frame_num - 2) % max_frame_num;
+            self.fill_frame_num_gap(&sps, sh, mb_w, mb_h)?;
         } else if sh.frame_num != self.prev_ref_frame_num && sh.frame_num != (self.prev_ref_frame_num + 1) % max_frame_num {
             if !sps.gaps_allowed {
-                self.mend = None;
-                self.dpb.forget(); // pictures are missing, and nobody knows what they said of the references (SR10966)
+                self.forget();
             }
             self.fill_frame_num_gap(&sps, sh, mb_w, mb_h)?;
         }
-        if let (Some(n @ 1..), None) = (self.recovery.take(), &self.mend) {
-            self.mend = Some(Mend { at: (sh.frame_num as u64 + n as u64) as u32 % max_frame_num, from: None });
+        if let (Some(count), None) = (point, &self.mend) {
+            self.mend = Some(Mend { start: sh.frame_num, count, from: None, entry });
         }
         let poc = self.poc.compute(&sps, sh)?;
         let mut pic = self.picture(mb_w, mb_h)?;
@@ -562,6 +584,7 @@ impl Decoder {
             };
             let mut p = Picture::inferred(blank, self.next_id);
             self.next_id = self.next_id.wrapping_add(1);
+            p.missing = !sps.gaps_allowed || self.fresh;
             p.frame_num = n;
             p.poc = poc;
             p.top_poc = poc;
@@ -591,17 +614,24 @@ impl Decoder {
                 }
             }
         }
+        let max = 1u32 << cur.sps.log2_max_frame_num;
+        let since = |m: &Mend| (cur.sh.frame_num + max - m.start) % max;
+        let mut silent = false;
         if let (Some(m @ Mend { from: None, .. }), None) = (&mut self.mend, &cur.torn) {
-            if cur.sh.frame_num == m.at {
+            if cur.sh.nal_ref_idc != 0 && since(m) >= m.count {
                 m.from = Some(cur.pic.poc);
+                if m.entry {
+                    self.fresh = true; // the film begins at this one
+                }
             } else if cur.over.as_ref().is_some_and(|took| took.get()) {
                 cur.torn = Some(ABSENT);
+                silent = m.entry;
             }
         } else if cur.torn.is_some() && cur.sh.nal_ref_idc != 0 {
             self.mend = None;
         }
         cur.pic.lost = cur.torn.is_some();
-        if passed_over(&cur, self.entry) {
+        if silent || passed_over(&cur, self.entry) {
         } else if let Some(e) = cur.torn.take() {
             self.count_lost();
             self.out.lost = Some(e);
@@ -623,7 +653,13 @@ impl Decoder {
             cur.pic.bottom_poc = cur.pic.bottom_poc.saturating_sub(t);
             cur.pic.poc = 0;
             top_after = cur.pic.top_poc;
-            cur.pic.frame_num = 0; // 7.4.3: it had this one, for all that comes
+            // 7.4.3: it had frame_num 0, for all that comes; and all that comes is shown behind it
+            cur.pic.frame_num = 0;
+            self.entry = None;
+            if let Some(m) = &mut self.mend {
+                let gone = (cur.sh.frame_num + max - m.start) % max;
+                *m = Mend { start: (max - gone) % max, from: m.from.map(|_| i32::MIN), ..*m };
+            }
         }
         self.poc.finish(&cur.sps, &cur.sh, &cur.poc, mmco5, top_after);
         if cur.sh.nal_ref_idc != 0 {
@@ -645,10 +681,8 @@ impl Decoder {
 
     /// slice_data() (7.3.4) of one slice.
     fn slice_data(&mut self, sh: &SliceHeader, rbsp: &[u8]) -> Result<()> {
-        let max_frame_num = 1u32 << self.cur.as_ref().map_or(4, |c| c.sps.log2_max_frame_num);
-        let cur_poc = self.cur.as_ref().map_or(0, |c| c.pic.poc);
-        let lists = if sh.slice_type == SliceType::I { [Vec::new(), Vec::new()] } else { self.dpb.ref_lists(sh, cur_poc, max_frame_num)? };
         let cur = self.cur.as_mut().ok_or(Error::Invalid("slice without a picture"))?;
+        let lists = if sh.slice_type == SliceType::I { [Vec::new(), Vec::new()] } else { self.dpb.ref_lists(sh, cur.pic.poc, &cur.sps)? };
         // Every slice begins at a macroblock no other has (decode_slice), so there are never more than macroblocks.
         if cur.slices.len() >= cur.st.info.len() {
             return Err(Error::Invalid("more slices than macroblocks"));

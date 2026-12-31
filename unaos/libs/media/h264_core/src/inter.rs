@@ -107,13 +107,14 @@ impl<'a> SliceCtx<'a> {
     /// The DPB id of RefPicListX[r].
     fn ref_pic(&self, list: usize, r: i32) -> Result<&'a Picture> {
         let idx = *self.lists[list].get(r as usize).ok_or(Error::Invalid("refIdx beyond the reference list"))?;
-        let p = self.dpb.get(idx).ok_or(ABSENT)?;
-        match self.over {
-            _ if !p.lost => {}
-            Some(took) if !p.non_existing => took.set(true),
-            _ => return Err(ABSENT),
+        match (self.dpb.get(idx), self.over) {
+            (Some(p), _) if !p.lost => Ok(p),
+            (p, Some(took)) => {
+                took.set(true);
+                p.or(self.dpb.first()).ok_or(ABSENT)
+            }
+            _ => Err(ABSENT),
         }
-        Ok(p)
     }
 
     /// Store the motion of a rectangle (x, y, w, h in 4x4 units) of macroblock `addr`.
@@ -213,7 +214,13 @@ impl<'a> SliceCtx<'a> {
                         break;
                     }
                 }
-                found.ok_or(ABSENT)?
+                match self.over {
+                    None => found.ok_or(ABSENT)?,
+                    Some(took) => found.unwrap_or_else(|| {
+                        took.set(true);
+                        0
+                    }),
+                }
             };
             let p0 = self.ref_pic(0, r0)?;
             let p1 = self.ref_pic(1, 0)?;

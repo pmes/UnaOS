@@ -8,7 +8,7 @@ use h264_core::{Budget, Decoder, Frame, LOST_RUN, Refused};
 
 #[path = "common/film.rs"]
 mod kit;
-use kit::{Bits, Mbs, Pic, raw, sets, sets_with, slice};
+use kit::{Bits, Mbs, Pic, raw, sets, sets_of, sets_with, slice, slice_with};
 
 fn idr(id: u32, v: u8, n: u32) -> Vec<u8> {
     slice(Pic { head: 0x65, slice: 7, frame_num: 0, order: 0, first: 0, id }, Mbs::Own(v, n))
@@ -174,29 +174,129 @@ fn a_film_may_be_entered_at_a_picture_that_is_no_idr() {
     assert_eq!(play(&mut d, &f), ([whole(0..2), (5..10).map(|k| (k, 70)).collect()].concat(), vec![2, 3, 4]));
 }
 
+fn p(head: u8, slice: u32, frame_num: u32, order: u32) -> Pic {
+    Pic { head, slice, frame_num: frame_num % 16, order: order * 2, first: 0, id: 0 }
+}
+
+fn recovery(n: u32) -> Vec<u8> {
+    let mut b = Bits::default();
+    b.ue(n).u(4, 0b1000).align();
+    raw(0x06, &[&[6, b.0.len() as u8][..], &b.0, &[0x80]].concat())
+}
+
+/// One IDR picture, and then, with `points`, a recovery point every eighth picture, behind which it and the three after it each make a part anew.
+fn refresh(points: bool) -> Vec<(i64, Vec<u8>)> {
+    let part = |k: u32, at: u32| slice(p(0x61, 5, k, k), Mbs::One(50, at));
+    let one = |k: u32| match k {
+        0 => idr(0, 50, 4),
+        k if k % 8 == 0 && points => [recovery(3), part(k, 0)].concat(),
+        k if k % 8 < 4 => part(k, k % 8),
+        k => slice(p(0x61, 5, k, k), Mbs::Copy(4)),
+    };
+    (0..40).map(|k| (k, one(k as u32))).collect()
+}
+
+/// The recovery point names a reference picture. One before it that is none has the same frame_num, and is not whole yet.
+#[test]
+fn the_picture_a_recovery_point_names_is_a_reference() {
+    let mut f = refresh(true);
+    f[13].1 = raw(0x61, &[0x80]);
+    f.insert(19, (100, slice(Pic { order: 37, ..p(0x01, 5, 19, 0) }, Mbs::Copy(4))));
+    let mut d = decoder();
+    let (shown, failed) = play(&mut d, &f);
+    assert_eq!(shown, (0..13).chain(19..40).map(|k| (k, 50)).collect::<Vec<_>>());
+    assert_eq!((failed, d.lost_pictures()), ((13..19).chain([100]).collect(), 7));
+}
+
+/// A film that begins at a recovery point, or is entered there by a seek: shown from the picture on that the point names, and nothing before it is
+/// called lost, for nobody was to see it. A picture that is lost there costs what it does anywhere.
+#[test]
+fn a_film_may_be_entered_where_a_refresh_begins() {
+    for at in [8, 16, 24] {
+        for sought in [false, true] {
+            let mut d = decoder();
+            if sought {
+                assert_eq!(play(&mut d, &refresh(true)[..5]).0.len(), 5);
+                d.reset();
+            }
+            let whole = |r: std::ops::Range<i64>| r.map(|k| (k, 50)).collect::<Vec<_>>();
+            assert_eq!(play(&mut d, &refresh(true)[at..]), (whole(at as i64 + 3..40), vec![]), "at {at}, sought {sought}");
+            assert_eq!(d.lost_pictures(), 0, "at {at}, sought {sought}");
+            d.reset();
+            let mut f = refresh(true);
+            f[at + 1].1 = raw(0x61, &[0x80]);
+            let (shown, failed) = play(&mut d, &f[at..]);
+            assert_eq!((shown, failed.len(), d.lost_pictures()), (whole(at as i64 + 11..40), 10, 10), "at {at}, sought {sought}, the next one unread");
+        }
+    }
+    // a B picture shown before the named one is passed over too, though decoded behind it
+    let mut f = refresh(true)[8..12].to_vec();
+    f[3].1 = slice(p(0x61, 5, 11, 12), Mbs::One(50, 3));
+    f.push((100, slice(p(0x01, 6, 12, 11), Mbs::Copy(4))));
+    f.push((101, slice(p(0x01, 5, 12, 13), Mbs::Copy(4))));
+    let mut d = decoder();
+    assert_eq!(play(&mut d, &f), (vec![(11, 50), (101, 50)], vec![]));
+    assert_eq!(d.lost_pictures(), 0);
+}
+
+/// A lost picture that no other refers to needs no place, so it moves none out before its time.
+#[test]
+fn a_lost_picture_takes_no_place_in_a_full_buffer() {
+    let group = |n: u32| {
+        let of = |head, slice_type, frame_num, order| slice(p(head, slice_type, frame_num, order), Mbs::Copy(4));
+        vec![(0, idr(0, 50, 4)), (8, of(0x61, 5, 1, 8)), (4, of(0x61, 6, 2, 4)), (2, of(0x61, 6, 3, 2)), (1, slice(p(0x01, 6, 4, 1), Mbs::Copy(n))), (3, of(0x01, 6, 4, 3))]
+    };
+    for (n, want) in [(4, vec![0, 1, 2, 3, 4, 8]), (2, vec![0, 2, 3, 4, 8])] {
+        let mut d = decoder_of(&sets_of(false, Some((3, 4))));
+        let (shown, _) = play(&mut d, &group(n));
+        assert_eq!(shown, want.iter().map(|&k| (k, 50)).collect::<Vec<_>>());
+        assert_eq!(d.lost_pictures(), 6 - want.len() as u64);
+    }
+}
+
+/// Behind memory_management_control_operation 5 a picture has frame_num 0 (7.4.3): it is found by that.
+#[test]
+fn a_picture_that_forgets_the_others_has_number_0() {
+    let f = [
+        (0, idr(0, 50, 4)),
+        (1, copy(1, 4)),
+        (6, slice_with(p(0x61, 7, 2, 6), Mbs::Own(70, 4), None, &[5])),
+        (7, slice(p(0x61, 7, 1, 1), Mbs::Own(90, 4))),
+        (8, slice_with(p(0x61, 5, 2, 2), Mbs::Copy(4), Some(2), &[])),
+    ];
+    let mut d = decoder();
+    assert_eq!(play(&mut d, &f), (vec![(0, 50), (1, 50), (6, 70), (7, 90), (8, 70)], vec![]));
+}
+
+/// A frame of a gap has no order count of type 0, so it is in no list of a B slice (8.2.4.2.3).
+#[test]
+fn a_frame_of_a_gap_is_in_no_list_of_a_b_slice() {
+    let own = |k: u32, order| slice(p(0x61, 5, k, order), Mbs::Own(70, 4));
+    let f = [(0, idr(0, 50, 4)), (8, own(3, 8)), (10, own(4, 10)), (1, slice(p(0x01, 6, 5, 1), Mbs::Copy(4)))];
+    let mut d = decoder_of(&sets_with(true));
+    assert_eq!(play(&mut d, &f), (vec![(0, 50), (1, 70), (8, 70), (10, 70)], vec![]));
+}
+
+/// A loss before an IDR picture that is missing itself: what waits is shown before what comes, whose order counts begin anew.
+#[test]
+fn a_gap_lets_what_waits_out_first() {
+    let mut f = film(2);
+    f.remove(10);
+    let own = slice(p(0x61, 7, 4, 4), Mbs::Own(90, 4));
+    f[13].1 = own;
+    f.truncate(14);
+    let (shown, _) = play(&mut decoder(), &f);
+    assert_eq!(shown, [whole(0..10), vec![(14, 90)]].concat());
+}
+
 /// A film with intra refresh: one IDR picture, and then recovery points behind which a part of each picture is made anew. A loss is held up to the picture
 /// the recovery point names, which is whole again; without one nothing comes back.
 #[test]
 fn intra_refresh_brings_a_film_back() {
-    let part = |frame_num: u32, at: u32| slice(Pic { head: 0x61, slice: 5, frame_num: frame_num % 16, order: 2 * frame_num, first: 0, id: 0 }, Mbs::One(50, at));
-    let recovery = |n: u32| {
-        let mut b = Bits::default();
-        b.ue(n).u(4, 0b1000).align();
-        raw(0x06, &[&[6, b.0.len() as u8][..], &b.0, &[0x80]].concat())
-    };
-    let film = |points: bool| -> Vec<(i64, Vec<u8>)> {
-        let one = |k: i64| match k {
-            0 => idr(0, 50, 4),
-            k if k % 8 == 0 && points => [recovery(3), part(k as u32, 0)].concat(),
-            k if k % 8 < 4 => part(k as u32, k as u32 % 8),
-            k => slice(Pic { head: 0x61, slice: 5, frame_num: k as u32 % 16, order: 2 * k as u32, first: 0, id: 0 }, Mbs::Copy(4)),
-        };
-        (0..40).map(|k| (k, one(k))).collect()
-    };
     let places = |r: std::ops::Range<i64>| r.map(|k| (k, 50)).collect::<Vec<_>>();
-    assert_eq!(play(&mut decoder(), &film(true)), (places(0..40), vec![]));
+    assert_eq!(play(&mut decoder(), &refresh(true)), (places(0..40), vec![]));
     for (what, bad) in [("torn", slice(Pic { head: 0x61, slice: 5, frame_num: 13, order: 26, first: 0, id: 0 }, Mbs::Own(9, 2))), ("unread", raw(0x61, &[0x80]))] {
-        let mut f = film(true);
+        let mut f = refresh(true);
         f[13].1 = bad.clone();
         let mut d = decoder();
         assert_eq!(play(&mut d, &f), ([places(0..13), places(19..40)].concat(), (13..19).collect()), "{what}");
@@ -205,7 +305,7 @@ fn intra_refresh_brings_a_film_back() {
         f[18].1 = bad.clone();
         let (shown, _) = play(&mut decoder(), &f);
         assert_eq!(shown, [places(0..13), places(27..40)].concat(), "{what} twice");
-        let mut f = film(false);
+        let mut f = refresh(false);
         f[13].1 = bad;
         assert_eq!(play(&mut decoder(), &f).0, places(0..13), "{what}, no points");
     }
@@ -343,7 +443,6 @@ fn a_sample_that_is_rightly_no_picture_costs_nothing() {
     }
 }
 
-/// Every picture torn: nothing is shown, no more and more is held, and past the bound the film is said to be over. A good IDR behind it is shown.
 /// Work that runs out as the picture is finished is told, though a unit before it was broken: that ends the film, a broken unit does not.
 #[test]
 fn a_refusal_of_work_stands_before_a_broken_unit() {
@@ -364,6 +463,7 @@ fn a_refusal_of_work_stands_before_a_broken_unit() {
     }
 }
 
+/// Every picture torn: nothing is shown, no more and more is held, and past the bound the film is said to be over. A good IDR behind it is shown.
 #[test]
 fn a_film_torn_all_through_has_an_end() {
     let mut d = decoder();

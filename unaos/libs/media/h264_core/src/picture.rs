@@ -179,6 +179,8 @@ pub struct Picture {
     pub output_needed: bool,
     /// A frame inferred by the frame_num gap process (8.2.5.2): never output.
     pub non_existing: bool,
+    /// Such a frame where the stream allows no gap, or the film was entered there: a picture was in its place.
+    pub missing: bool,
     /// SR10966: it stands for a picture that was lost, or that the decoder never had: a block that predicts from it loses its picture. What waits
     /// for output is shown all the same.
     pub lost: bool,
@@ -232,6 +234,7 @@ impl Picture {
             reference: RefState::Unused,
             output_needed: false,
             non_existing: false,
+            missing: false,
             lost: false,
             idr: false,
             mmco5: false,

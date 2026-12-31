@@ -61,9 +61,12 @@ fn stream(w: u32, h: u32, fields: bool) -> Vec<u8> {
 fn a_small_picture_is_answered() {
     within("a_small_picture_is_answered", 10, 32, || stream(4, 4, false), |b| {
         let mut d = Decoder::with_budget(Budget::for_host_of(16 << 30));
-        let _ = d.decode_annexb(b);
+        assert_eq!(d.decode_annexb(b), Ok(()), "every header is read");
+        assert!(d.held_bytes() >= 64 * 64 * 3 / 2, "the picture was started");
+        assert_eq!(d.lost_pictures(), 0, "and is not given up before its end");
         d.flush();
-        assert_eq!((d.take_frames().len(), d.lost_pictures()), (0, 1), "the picture was started, and not finished (SR10966)");
+        assert_eq!((d.take_frames().len(), d.lost_pictures()), (0, 1), "it was not finished (SR10966)");
+        assert_eq!(d.take_lost(), Some(h264_core::Error::Invalid("a picture without all its macroblocks")));
     });
 }
 
@@ -229,7 +232,11 @@ fn a_frame_number_under_another_count_is_answered() {
     within("a_frame_number_under_another_count_is_answered", 20, 32, Vec::new, |_| {
         let (a, b) = (Say { frame_num_bits: 16, ..Say::default() }, Say::default());
         let s = [sets(&a, 4, 4), flat(&a, 0, 16), skipped(&a, 60_000, 16, &[]), sets(&b, 4, 4), skipped(&b, 3, 16, &[])].concat();
-        assert!(answer(&s).unwrap_err().refusal().is_none()); // a gap nobody allowed: its picture is lost (SR10966)
+        // a gap nobody allowed (SR10966): the last picture is made, and lost for what it is predicted from; the two before it are shown
+        let mut d = Decoder::with_budget(Budget::for_host_of(16 << 30));
+        assert_eq!(d.decode_annexb(&s), Err(h264_core::Error::Invalid("a picture it needs is lost")));
+        d.flush();
+        assert_eq!((d.take_frames().len(), d.lost_pictures()), (1, 2));
     });
 }
 
