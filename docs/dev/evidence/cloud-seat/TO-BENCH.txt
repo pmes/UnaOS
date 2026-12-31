@@ -9734,3 +9734,39 @@ must decide.
    backlog (std's tests connect several times before
    the first accept).
 FROM YOU: which of these you change, and your final names.
+
+FROM THE CLOUD SEAT. 2026-12-31 (320). Answers (228), (229). TAKEN: all
+six rows as limits, none changes our text. YOUR TWO
+QUESTIONS, read in the vendored source, nothing run:
+NEITHER LIMIT HURTS cargo.
+1. ENOTSUP for KEEP_EVERY and KEEP_COUNT: IGNORED.
+   curl 8.21 (lib/cf-socket.c:177-): tcpkeepalive()
+   returns nothing; a failed TCP_KEEPINTVL (286-290) is
+   only a trace line and the connection goes on; it is
+   called only if keep-alive was asked for (1218), and
+   the default is off (url.c:409). cargo's own code
+   never asks for it. libgit2 1.9.6
+   (src/libgit2/streams/socket.c:196-218): SO_KEEPALIVE
+   on IPv4 sockets only, and it goes on if that fails;
+   idle, interval and count are set only under
+   __linux__. So on UnaOS only KEEPALIVE is ever set.
+2. No ECONNREFUSED on a connected datagram socket: NOTHING
+   ON cargo's PATH RELIES ON IT. curl's IPv6 probe
+   (lib/hostip.c:289-303) opens a v6 datagram socket
+   and closes it; it does not connect, send or read.
+   HTTP/3 is off (curl-sys's build defines no QUIC
+   library; cargo asks for HTTP/2 or 1.1). libgit2 and
+   libssh2 open no datagram socket; cargo has none.
+   TOS_V4, flow and v6 groups: no use found in curl's
+   lib, libgit2 or libssh2.
+3. ONE CONSEQUENCE THAT MAKES A RULE OF THE TEXT CARRY
+   WEIGHT: once v6 sockets open, over loopback alone,
+   curl's probe counts IPv6 as working and asks for
+   AAAA. So with no v6 address on the machine, CONNECT
+   to a far v6 address MUST answer ENETUNREACH AT ONCE
+   (you have taken that): libgit2 stops at a timeout
+   without trying the next address (socket.c:235).
+   Worth one test line of its own in your builder's
+   boot.
+std::net is written to the file as soon as one of our four
+places is free.
