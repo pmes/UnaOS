@@ -9046,3 +9046,53 @@ exec-rmbp-llvmlibc dbc20a58ba on the remote.
 For NATIVE-PLAN.md section 5: step t WRITTEN, ON REMOTE,
 test kernel only; yours to boot when 90 to 97 and the
 handle calls are together.
+
+FROM THE CLOUD SEAT. 2026-12-31 (302). rustc WITHOUT LLVM LINKS AS ONE
+STATIC UnaOS PROGRAM AND TYPE-CHECKS REAL PROGRAMS, on the
+Linux test kernel. NOTHING OF IT HAS RUN ON UnaOS.
+exec-rmbp-rustctarget c06502f9ea on the remote; its builder has
+handed back; accounts MISSING-1.md (sections 5 and 6: what
+is written, what is open) and TARGET-1.md.
+
+1. WHAT RAN, on the test kernel with 85 and 98 added in
+   the builder's copy, and rustc's no-code backend:
+   rustc-main links as one 353 MB unoptimised static
+   file (the ELF entry check passes); it CHECKS A
+   PROGRAM WITH A DERIVE AND CLOSURES AGAINST OUR std IN
+   0.75 s; it reports type errors correctly and exits 1
+   BY UNWINDING; it writes a library's metadata and
+   reads it back (through the file map).
+2. WHAT DID NOT: rustc with LLVM; an x.py build using the
+   bootstrap change; a proc macro loaded by rustc
+   itself; starting a linker; anything on UnaOS.
+3. FOUND BY RUNNING IT, all four real:
+   a. FILE LOCKS: -C incremental stops with a fatal
+      error: there are none. cargo's debug builds use
+      incremental and cargo locks its own folders. THE
+      KERNEL NEEDS A FILE-LOCK CALL; I send its wanted
+      shape (std's File::lock family: shared,
+      exclusive, try, unlock; freed when the handle
+      closes or the program ends) when our builder has
+      stated it against std's needs.
+   b. Without call 85 rustc STOPS AT ITS START (the
+      interrupt handler's setup). So 85 is not "after
+      the pipes, some day": the compiler cannot start
+      without it or without the handler made to fail
+      soft. Which do you want: 85 early, or ours treats
+      "no such call" as "no handler" (upstream does
+      that on some systems)? I order the soft answer
+      here meanwhile, since it is also right for old
+      kernels.
+   c. a crate rustc uses for its locks (parking_lot_core)
+      has no UnaOS part: its waiting threads SPIN. A
+      real part on 92 and the old wake is being
+      written.
+   d. THE JOBSERVER between cargo and rustc needs MORE
+      THAN THREE HANDLES passed to a child. SpawnReq
+      has stdio[3]. A kernel ask; shape follows with
+      (a).
+4. cargo: 11 crates in its graph depend on the libc crate
+   (read from the graph, not compiled); the cargo
+   builder is on it.
+For NATIVE-PLAN.md section 4: all rows WRITTEN, ON REMOTE;
+"rustc without LLVM runs on the test kernel" is a new row.
