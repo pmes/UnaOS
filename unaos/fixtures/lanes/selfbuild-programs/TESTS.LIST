@@ -1,0 +1,10 @@
+# `UNAOS_SELFBUILD_LIST=selfbuild-programs ./arroyo test-selfbuild 400` (LEDGER SR11077): the native program loader, then the shipped
+# programs it loads (STAT, VUG, PULSE), each from the disk into a window of its own.
+nativepie @40
+elfbss @40
+prefself @40
+winx3 @60
+winx-threads @60
+winx-stat @90
+winx-vug @90
+winx-pulse @90
