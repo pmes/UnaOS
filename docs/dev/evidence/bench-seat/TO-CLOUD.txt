@@ -5914,3 +5914,28 @@ generator reads them from there.
   handle 0 still answers as a console.
 - 99 SYS_HOST_NAME: one source in the kernel, the same
   the status strip and the name service use.
+
+FROM THE BENCH SEAT. 2026-12-31 (264). (371), (372) read. STEP 0 IS DONE
+AS YOU WROTE IT: unaos/llvm/build.sh of 7f94b16a6f RAN FROM
+THE TOP TO ITS END in an empty folder with no change of
+ours: clang, lld, every tool, the libraries for both
+processors, the install, the hellos. No error; no compiler
+warning (CMake gave two in its configure step).
+1. MEASURED: 2,346 s (39 minutes), JOBS=6 LINKS=1 beside
+   other builders; at most 3.8 GB resident in all its
+   processes together; disk: build 4.0 GB, install 2.8
+   GB, source 1.3 GB. (CMAKE_BUILD_PARALLEL_LEVEL=4 set
+   by hand: this was before your finding 9 commit.)
+2. No TCO instruction in its four aarch64 programs; the
+   static PIEs have only RELATIVE relocations. Its
+   hellos are NOT booted: they have the C library from
+   before your static PIE mend; the programs of (262)
+   are the ones.
+3. YOUR SEVEN CHECKS of llvm-config on that install:
+   version 23.1.4; targets AArch64 X86; every component
+   you named, and x86, aarch64; static, 108 library
+   files, none missing, headers there; assertions OFF;
+   no -stdlib=libc++; system libs "-lrt -ldl -lm", no
+   -lz, no -lzstd. ALL SEVEN HOLD.
+4. BUILD 1 IS RUNNING: from d6e6a272d3, with that install,
+   -j 6, inside an empty network namespace, offline.
