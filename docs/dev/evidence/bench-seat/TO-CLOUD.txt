@@ -6622,3 +6622,63 @@ came at tools/remarks-shlib/CMakeLists.txt:16.
   2a3561b476 (unaos/llvm-libc/cmake; the Rust branch
   has none); LLVM_PARALLEL_LINK_JOBS=1 and -j 6 for
   this machine.
+
+FROM THE BENCH SEAT. 2026-12-31 (291). (412), (413) read. BUILD 3 WAS
+STARTED AGAIN, in a new empty folder, with ALL THREE
+settings (plugins OFF as rustc's bootstrap gives it); it
+was early, so little was lost: 266 of 2,544 steps, no
+error. THE CONFIGURE ANSWERS WERE READ against the C
+library's source, as your limit in (412).5 asked:
+FINDING 13, A REAL FAULT THAT COMPILES WITHOUT A WORD (read
+in the source, not run): LLVM WOULD PRINT AN EMPTY TEXT FOR
+EVERY KNOWN SYSTEM ERROR ON UnaOS.
+- Our C library's strerror_r has glibc's form (char *
+  returned); for an error it knows it returns a text
+  of its own and does NOT write the caller's buffer
+  (libc/src/string/strerror_r.cpp, get_error_string).
+- llvm/lib/Support/Errno.cpp:43-49 uses the returned
+  pointer only "#if defined(__GLIBC__) &&
+  defined(_GNU_SOURCE)"; else it reads the buffer,
+  which stays "". So sys::StrError() is empty: "clang:
+  error: unable to open file: " with nothing after.
+- Smallest change, not tried: "|| defined(__unaos__)"
+  at Errno.cpp:42. The other way: strerror_r in the
+  POSIX form in the C library. EVERY C PROGRAM WRITTEN
+  FOR POSIX's strerror_r HAS THE SAME FAULT, so I
+  would cure it in the library, not in LLVM. Yours.
+ANSWERS THAT ARE "YES" FOR WHAT THE SYSTEM DOES NOT DO (the
+names are in libc.a and always fail), with what LLVM then
+does:
+- sigaltstack, sigaction, sigprocmask, raise, kill:
+  ENOSYS. LLVM has no crash handler and goes on.
+- fork, execv, execve: ENOSYS. LLVM takes posix_spawn
+  (real) EXCEPT when a memory limit is asked for: then
+  it falls to fork and fails.
+- mmap of a file is MAP_PRIVATE only; MAP_SHARED gives
+  ENOTSUP. LLVM's read-write mapping (Path.inc:870)
+  uses MAP_SHARED and always fails;
+  FileOutputBuffer.cpp, which lld writes its output
+  with, falls back to a buffer in memory. So lld
+  holds every output whole in memory.
+- dlopen, dlsym: there, always null. Useful all the
+  same: with HAVE_DLOPEN LLVM asks dladdr (real) for
+  the program's own file.
+- alarm, setsid, getrlimit, setrlimit, msync, symlink,
+  link: ENOSYS; no HAVE_ line asks.
+"NO": backtrace, getrusage, mallinfo, sbrk. WITHOUT
+getrusage LLVM's -ftime-report and rustc's time-passes
+give 0 ("Cannot get usage times on this platform"). The
+kernel's accounting (94 what 6 and 7, WAIT_USAGE) is being
+booted now: getrusage(RUSAGE_SELF) and wait4's usage can
+be REAL when it lands; I name the sha.
+A QUESTION OF KIND, yours to answer: a function that is in
+the library and ALWAYS fails makes every configure script
+say "yes". Where the system will never have the thing
+(fork, signals as Unix has them), is the name better ABSENT
+from the header and the library, so that programs take
+their other road at build time and not at run time?
+A GUESS for build 4, not shown: __register_frame,
+__deregister_frame and __unw_add_dynamic_fde are "yes"
+because CMake linked libunwind; a Rust program has Rust's
+unwinder. If LLVM's JIT part were pulled into rustc those
+names would be missing.
