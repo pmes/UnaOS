@@ -56,12 +56,12 @@ Against: 76456a688bc0ed897fa23a677d4ddb5b3fdb575a (1.101.0-nightly (76456a688 20
  }
  
 -#[cfg(all(not(windows), not(target_os = "wasi")))]
-+// The kernel does not say whom a file belongs to, so no file is taken for one's own: reduced trust.
 +#[cfg(target_os = "unaos")]
 +mod impl_ {
 +    pub fn is_path_owned_by_current_user(path: &std::path::Path) -> std::io::Result<bool> {
-+        std::fs::symlink_metadata(path)?;
-+        Ok(false)
++        use std::os::unaos::fs::MetadataExt;
++        // `None` is a file without an owner, as on FAT. Nobody vouches for that one.
++        Ok(std::fs::symlink_metadata(path)?.is_owned() == Some(true))
 +    }
 +}
 +

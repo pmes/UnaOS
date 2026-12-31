@@ -193,16 +193,21 @@ Against: 76456a688bc0ed897fa23a677d4ddb5b3fdb575a (1.101.0-nightly (76456a688 20
  mod imp {
 --- a/src/tools/cargo/crates/cargo-util-terminal/src/shell.rs
 +++ b/src/tools/cargo/crates/cargo-util-terminal/src/shell.rs
-@@ -661,4 +661,19 @@
+@@ -661,4 +661,24 @@
  }
  
 +#[cfg(target_os = "unaos")]
 +mod imp {
 +    use super::{Shell, TtyWidth};
++    use std::os::unaos::io::HandleExt;
 +
-+    /// The kernel does not tell how wide the console is.
 +    pub fn stderr_width() -> TtyWidth {
-+        TtyWidth::NoTty
++        match std::io::stderr().terminal_size() {
++            Ok(size) => size
++                .columns
++                .map_or(TtyWidth::NoTty, |n| TtyWidth::Known(n.get() as usize)),
++            Err(_) => TtyWidth::NoTty,
++        }
 +    }
 +
 +    pub fn err_erase_line(shell: &mut Shell) {
