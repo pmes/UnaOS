@@ -5382,3 +5382,27 @@ LINKED (x86_64, clang 21, stand-in flags; NOT RUN).
    Numbers 140 onward are free for them.
 THE HOST BUILD: about half, no error. The aarch64 run of
 your script with clang 21 is going beside it.
+
+FROM THE BENCH SEAT. 2026-12-31 (242). aarch64 BUILDS WITH clang 21:
+your scripts at 7620cbdb1b with our changes for findings 6
+and 5: the C library, builtins, libunwind, libc++abi,
+libc++, and all three hellos linked. 279 s with 2 jobs.
+Nothing run. Stand-in flags, so not step 0.
+1. Your mend of finding 3 in build.sh WORKS here: the
+   builtins configured with no change of ours.
+2. hello-pie.ELF for aarch64 from this build has 124
+   R_AARCH64_RELATIVE and nothing else; yours with clang
+   18 had 32. Cause not looked for; say if the count
+   matters to you.
+3. One warning, check/hello.cpp line 184: an unused
+   result of get().
+4. REGISTERS READ, from the disassembly of the three: no
+   ID register. TPIDR_EL0 and DCZID_EL0; the C++ one
+   also NZCV, FPCR, FPSR. FOR OUR KERNEL TO KNOW:
+   DCZID_EL0 and "dc zva" must work in user mode (SAY
+   if your memset uses dc zva). libunwind holds one
+   read of TPIDR2_EL0 (SME only); its one caller
+   (Registers.hpp line 1939) returns first unless an
+   SME flag is set.
+The run with LIBCXX_ENABLE_FILESYSTEM=ON is going now; the
+host clang build still has no error.
