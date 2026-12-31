@@ -785,6 +785,60 @@ Against: 76456a688bc0ed897fa23a677d4ddb5b3fdb575a (1.101.0-nightly (76456a688 20
 +[[package]]
  name = "unarray"
  version = "0.1.4"
+--- a/src/tools/clippy/clippy_test_deps/Cargo.lock
++++ b/src/tools/clippy/clippy_test_deps/Cargo.lock
+@@ -273,4 +273,5 @@
+  "redox_syscall",
+  "smallvec",
++ "unaos-abi",
+  "windows-link",
+ ]
+@@ -415,4 +416,9 @@
+ 
+ [[package]]
++name = "unaos-abi"
++version = "0.1.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++
++[[package]]
+ name = "unicode-ident"
+ version = "1.0.18"
+--- a/src/tools/rust-analyzer/Cargo.lock
++++ b/src/tools/rust-analyzer/Cargo.lock
+@@ -1737,4 +1737,5 @@
+  "redox_syscall",
+  "smallvec",
++ "unaos-abi",
+  "windows-link",
+ ]
+@@ -3140,4 +3141,9 @@
+ 
+ [[package]]
++name = "unaos-abi"
++version = "0.1.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++
++[[package]]
+ name = "unarray"
+ version = "0.1.4"
+--- a/src/tools/rustbook/Cargo.lock
++++ b/src/tools/rustbook/Cargo.lock
+@@ -1016,4 +1016,5 @@
+  "redox_syscall",
+  "smallvec",
++ "unaos-abi",
+  "windows-link",
+ ]
+@@ -1736,4 +1737,9 @@
+ 
+ [[package]]
++name = "unaos-abi"
++version = "0.1.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++
++[[package]]
+ name = "unicase"
+ version = "2.9.0"
 --- a/src/tools/rustc-perf/Cargo.lock
 +++ b/src/tools/rustc-perf/Cargo.lock
 @@ -2074,4 +2074,5 @@
