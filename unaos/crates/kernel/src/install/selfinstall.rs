@@ -564,6 +564,25 @@ const ALREADY: &str = "UnaOS is already installed on this disk.";
 #[cfg(feature = "ahciroot")]
 const BESIDE_PRESENT: &str = "beside-present (UnaOS is already installed on this disk. This version cannot install it a second time next to another system)";
 
+/// INSTALLEND (SR11119): the end of an install that passed, in a dialog that stays until it is answered: what was read back, and
+/// how UnaOS is started from the disk.
+#[cfg(feature = "ahci-write")]
+fn ending(disk: &AhciDisk, w: &partition::Written, src: BlockSource) {
+    let away = match src {
+        BlockSource::Usb | BlockSource::UsbN(_) => " and remove the stick",
+        #[cfg(feature = "sdhcblk")]
+        BlockSource::Sdhc => " and remove the card",
+        _ => "",
+    };
+    let how = if crate::hw::is_mac() {
+        "To start UnaOS, hold Option\nwhile the computer starts, and choose EFI Boot."
+    } else {
+        "When the computer starts,\nchoose this disk in its start menu (often F12, F10 or Esc)."
+    };
+    let text = alloc::format!("{} MB and {} start files were read back and are the same.\nShut down{}. {}", thousands(amber_core::sectors_mib(disk.system.0)), w.verified, away, how);
+    serial_println!("[install] ending shown={} text={:?}", crate::fs::pathauth::notice(b"UnaOS is installed", text.as_bytes()) as u8, text);
+}
+
 /// FLUSHDOUBT (SR10861): the disk can start only when all of it is saved. The head of the start partition (boot sector, FAT32
 /// information and their copies) is what makes a firmware see a file system there; it is kept back in memory, its place on the
 /// disk is empty, and it is written last. A failed install, at whatever step, leaves a disk that does not start.
@@ -921,6 +940,9 @@ fn write_ssd_inner(out: &mut dyn FnMut(&str), force: bool, _confirm: Option<&str
         if pass { " — the SSD now carries UnaOS; reboot and pick it" } else { " — NOT trustworthy" }
     ));
     stage("done", if pass { "PASS" } else { "FAIL" });
+    if pass {
+        ending(&disk, &w, src_id);
+    }
     oc(true, pass, if pass { "the SSD carries UnaOS" } else if !saved { NOT_SAVED } else { disk.stopped().unwrap_or("the install is NOT trustworthy") })
 }
 
@@ -2300,4 +2322,7 @@ pub fn write_beside(out: &mut dyn FnMut(&str), typed: &str, want: Option<&str>) 
         if untouched == before.len() { "byte-identical" } else { "CHANGED" },
         if pass { " — reboot holding Option and pick EFI Boot" } else { " — NOT trustworthy" }
     ));
+    if pass {
+        ending(&disk, &w, src);
+    }
 }

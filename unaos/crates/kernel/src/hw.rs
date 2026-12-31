@@ -777,6 +777,15 @@ pub fn platform() -> Platform {
     }
 }
 
+/// Is this computer a Mac, by its own product name?
+pub fn is_mac() -> bool {
+    match platform() {
+        Platform::MacBookPro10_1 => true,
+        Platform::Unknown(p) => p.starts_with("Mac") || p.starts_with("iMac"),
+        _ => false,
+    }
+}
+
 /// Resolve (once) and print `[hw] platform=… dmi="…" vendor="…" src=…`. Called first thing in `pci.rs init` and by
 /// `tests platform`.
 pub fn platform_say() { #[cfg(feature = "witness")] { platform_knob(); } // ZENBOOKLANE (zenbook-ledger Z13): a witness build's `UNAOS_PLATFORM` resolves PLAT first (body `platform_knob` at the file tail). LINE-NEUTRAL fold, code before the comment.
