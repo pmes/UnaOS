@@ -25,7 +25,10 @@ use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
 pub type Seen = Result<(bool, u64, super::meta::Times), i64>;
 
 /// So many answers, and so many names of folders.
-const MOST: usize = 4096;
+const MOST: usize = 16384;
+/// Longer paths, and deeper ones, are asked each time: what is kept is bounded in bytes too (16 MiB at the very worst).
+const LONGEST: usize = 512;
+const DEEPEST: usize = 32;
 const MOST_KIDS: usize = 16384;
 
 /// Each object a path goes through, the volume's root first, and the number of its last change.
@@ -93,11 +96,20 @@ fn stands(fs: &KernelUnaFS, id: u64, at: u64) -> bool {
     fs.change_of(id).0 == at
 }
 
+/// `f` on the volume. A program's call is masked, so the commit ticket answers it busy at once: the wait is the one of its other calls
+/// (`diskwait`, 30 s), as a sleep (review M2). `None`: the disk did not answer.
+fn read<R>(mut f: impl FnMut(&mut KernelUnaFS) -> R) -> Option<R> {
+    crate::fs::diskwait::run(|| with_unafs_read(&mut f).map_err(super::meta::mount)).ok()
+}
+
 /// The answer kept for `path` in the map `of`, if all it rests on is as it was. Changes staged elsewhere do not matter: one of an
 /// object of the chain would have moved its number.
 fn kept<T: Copy>(path: &str, who: &str, of: impl Fn(&Names) -> &BTreeMap<String, (Chain, T)>) -> Option<T> {
     let disks = crate::fs::mountcache::generation();
-    with_unafs_read(|fs| {
+    if names(|n| n.disks != disks || n.who != who || !of(n).contains_key(path)) {
+        return None;
+    }
+    read(|fs| {
         names(|n| {
             if n.disks != disks || n.who != who {
                 return None;
@@ -106,7 +118,6 @@ fn kept<T: Copy>(path: &str, who: &str, of: impl Fn(&Names) -> &BTreeMap<String,
             chain.iter().all(|&(id, at)| stands(fs, id, at)).then_some(*t)
         })
     })
-    .ok()
     .flatten()
 }
 
@@ -161,13 +172,17 @@ fn walk(fs: &mut KernelUnaFS, abs: &str) -> Option<(Chain, bool)> {
 }
 
 /// The chain of `abs`, and the answer where the volume gives it in this one hold: what is there for one who may look, or that nothing is
-/// for one who may look at the nearest folder above (`pathauth::hide_absent`'s rule). A refusal is left to the caller's own question,
-/// which tells it from a disk that did not answer.
+/// for one who may look at the nearest folder above (`pathauth::hide_absent`'s rule). A refusal is left to the caller's own question.
+/// `None`: the disk did not say, also where only the rights could not be read. That is refused as a doubt, and a doubt is never kept (review M3).
 fn look(fs: &mut KernelUnaFS, abs: &str, who: &str) -> Option<(Chain, Option<Seen>)> {
     let (chain, there) = walk(fs, abs)?;
     let id = chain.last()?.0;
     let near = if there { Some(String::from(abs)) } else { above(abs, chain.len()) };
     if !matches!(read_authz_at(fs, id, who, near.as_deref()), ReadAuthz::Permit) {
+        let i = fs.read_inode(id).ok()?;
+        if matches!(crate::fs::unafs::effective_row(fs, &i, near.as_deref()), crate::fs::unafs::EffRow::Doubt) {
+            return None;
+        }
         return Some((chain, None));
     }
     if !there {
@@ -197,7 +212,7 @@ fn volume_path(path: &str) -> Option<String> {
 
 /// `ask()`'s answer about `path` for `who`, from memory when all it rests on is as it was.
 pub fn of(path: &str, who: &str, ask: impl FnOnce() -> Seen) -> Seen {
-    if path.starts_with("/volumes") {
+    if path.starts_with("/volumes") || path.len() > LONGEST {
         return ask();
     }
     if let Some(s) = kept(path, who, |n| &n.seen) {
@@ -206,9 +221,16 @@ pub fn of(path: &str, who: &str, ask: impl FnOnce() -> Seen) -> Seen {
     }
     let disks = crate::fs::mountcache::generation();
     let Some(abs) = volume_path(path) else { return ask() };
-    let Some((chain, s)) = with_unafs_read(|fs| look(fs, &abs, who)).ok().flatten() else { return ask() };
+    if crate::fs::vfs::inject_hit(path) {
+        return ask(); // `tests listbusy`: the disk is busy at this name
+    }
+    let Some((chain, s)) = read(|fs| look(fs, &abs, who)).flatten() else { return ask() };
     let s = match s {
-        Some(s) => s,
+        Some(s) => {
+            #[cfg(feature = "witness")]
+            super::sys::ASKS.fetch_add(1, Relaxed); // asked, by this road
+            s
+        }
         None => {
             let s = ask();
             // -ENOENT, -EACCES, -ENOTDIR are answers about the name; anything else is the disk's trouble.
@@ -218,6 +240,9 @@ pub fn of(path: &str, who: &str, ask: impl FnOnce() -> Seen) -> Seen {
             s
         }
     };
+    if chain.len() > DEEPEST {
+        return s;
+    }
     names(|n| {
         n.turn(disks, who);
         n.seen.insert(String::from(path), (chain, s));
@@ -226,7 +251,7 @@ pub fn of(path: &str, who: &str, ask: impl FnOnce() -> Seen) -> Seen {
 }
 
 fn chain_of(abs: &str) -> Option<Chain> {
-    with_unafs_read(|fs| walk(fs, abs)).ok().flatten().map(|(c, _)| c)
+    read(|fs| walk(fs, abs)).flatten().map(|(c, _)| c)
 }
 
 pub fn native(path: &str) -> bool {
@@ -235,7 +260,7 @@ pub fn native(path: &str) -> bool {
 
 /// Does `path` begin as a program does (`dev.rs`)? `ask` answers `None` when the file could not be read: said as no, not kept.
 pub fn runs(path: &str, who: &str, ask: impl FnOnce() -> Option<bool>) -> bool {
-    if path.starts_with("/volumes") {
+    if path.starts_with("/volumes") || path.len() > LONGEST {
         return ask().unwrap_or(false);
     }
     if let Some(b) = kept(path, who, |n| &n.runs) {
@@ -246,7 +271,7 @@ pub fn runs(path: &str, who: &str, ask: impl FnOnce() -> Option<bool>) -> bool {
     let before = abs.as_deref().and_then(chain_of);
     let b = ask();
     if let (Some(b), Some(abs), Some(chain)) = (b, abs, before) {
-        if chain_of(&abs).as_ref() == Some(&chain) {
+        if chain.len() <= DEEPEST && chain_of(&abs).as_ref() == Some(&chain) {
             names(|n| {
                 n.turn(disks, who);
                 n.runs.insert(String::from(path), (chain, b));

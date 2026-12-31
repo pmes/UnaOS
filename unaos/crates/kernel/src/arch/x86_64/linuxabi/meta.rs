@@ -69,7 +69,7 @@ pub fn coarse(pin: &ObjRef) {
     }
 }
 
-fn mount(e: MountError) -> VfsError {
+pub(super) fn mount(e: MountError) -> VfsError {
     VfsError::Backend(if matches!(e, MountError::Busy) { vfs::BUSY } else { "io" })
 }
 

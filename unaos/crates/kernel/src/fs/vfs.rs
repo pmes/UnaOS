@@ -5182,7 +5182,7 @@ static INJ_ON: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::
 static INJ: crate::sync::Mutex<Option<(String, u64, u32)>> = crate::sync::Mutex::new(None);
 
 #[cfg(feature = "witness")]
-fn inject_hit(path: &str) -> bool {
+pub(crate) fn inject_hit(path: &str) -> bool {
     if !INJ_ON.load(core::sync::atomic::Ordering::Acquire) {
         return false;
     }
@@ -5199,7 +5199,7 @@ fn inject_hit(path: &str) -> bool {
 
 #[cfg(not(feature = "witness"))]
 #[inline(always)]
-fn inject_hit(_path: &str) -> bool {
+pub(crate) fn inject_hit(_path: &str) -> bool {
     false
 }
 
