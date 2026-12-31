@@ -14,4 +14,6 @@ license = "GPL-3.0-or-later"
 opt-level = "s"
 panic = "unwind"
 lto = true
-strip = true
+# The names and lines that a backtrace shows are read from the program's own file.
+debug = "line-tables-only"
+strip = "none"

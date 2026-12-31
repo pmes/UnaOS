@@ -46,8 +46,9 @@ cp -r "$out/library" "$t/$src"
 
 # 3. Only in the toolchain's copy: std's outside crates come from library/vendor, where rust-src carries them. Cargo
 #    would otherwise look in the user's registry and then on the network. The ones left out are not in this target's
-#    graph (cargo warns about a patch nothing uses).
-unused=" addr2line adler2 cc find-msvc-tools memchr miniz_oxide object rand rand_core rand_xorshift shlex "
+#    graph (cargo warns about a patch nothing uses, and so it does about the five of std's feature `backtrace` when a
+#    program is built without that).
+unused=" cc find-msvc-tools rand rand_core rand_xorshift shlex "
 lib="$t/$src"
 names=" "
 : > "$out/vendor.toml"

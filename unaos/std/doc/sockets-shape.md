@@ -77,7 +77,9 @@ std needs 1, 6 to 10, 14 to 19, 21 and 22. The rest is for the C library: socket
    the rule "length 0 answers 0" holds for 101 and 102 only. A connected datagram socket hears its peer alone; CONNECT with
    family 0 undoes that. 1,472 bytes must fit, 65,507 should.
 5. CONNECT, stream, waiting: 0, or ECONNREFUSED, ECONNRESET, ENETUNREACH (also: no network), EHOSTUNREACH, EADDRNOTAVAIL, ETIMEDOUT
-   (the kernel gives up after 1 to 3 minutes). With no-wait: EINPROGRESS. Again while it runs: EALREADY; when connected: EISCONN.
+   (the kernel gives up after 1 to 3 minutes). With no-wait: the final result at once if the kernel knows it already (0, ECONNREFUSED,
+   ENETUNREACH and their kind), and EINPROGRESS only if it does not know yet. After a failure at once the socket is as after any failed
+   connect, and POLL and option `ERROR` tell no second result of it. Again while it runs: EALREADY; when connected: EISCONN.
    The mode counts when the call starts: std turns waiting back on while it still connects.
 6. **The person's permission.** A waiting CONNECT waits for the answer; with no-wait it is EINPROGRESS until then. "Never" is EPERM,
    which std tells as PermissionDenied. A datagram: SEND waits, or is EAGAIN, and POLL_WRITE is not ready while the question is
@@ -102,7 +104,7 @@ std needs 1, 6 to 10, 14 to 19, 21 and 22. The rest is for the C library: socket
 | listener | a connection to accept | never | never |
 | datagram | a datagram or an error | room | never |
 
-A waiting CONNECT can so be built from no-wait: CONNECT, POLL for writing, then option `ERROR`. std's `connect_timeout`, socket2
+A waiting CONNECT can so be built from no-wait: CONNECT and, if that is EINPROGRESS, POLL for writing, then option `ERROR`. std's `connect_timeout`, socket2
 and curl do exactly that. The peer's end alone is not `POLL_END`.
 
 ## Errors

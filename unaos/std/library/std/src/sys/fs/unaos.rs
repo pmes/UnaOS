@@ -197,7 +197,10 @@ impl ReadDir {
 
     pub fn dir(&self) -> io::Result<Dir> {
         match &self.folder {
-            Some(folder) => folder.try_clone().map(Dir),
+            // Not a duplicate: that would share the place in the list.
+            Some(folder) => {
+                Handle::from_answer(abi::open_at(folder.raw(), "", FILE_O_READ)).map(Dir)
+            }
             None => Dir::open_for_traversal(&self.root),
         }
     }

@@ -49,7 +49,8 @@ impl Dir {
         File::open_by(call, Abs { folder: true, ..abs }, opts).map(|f| Self(f.0))
     }
 
-    /// The folder itself has no name here, and only a few things can be done with it.
+    /// The name is empty for the folder itself, which can be opened and looked at from here, but not
+    /// removed or renamed.
     fn start(&self, path: &Path) -> io::Result<(Start<'_>, Abs)> {
         let start = if path.has_root() {
             Start::Top(Handle::from_answer(abi::open("/", FILE_O_READ))?)
@@ -80,10 +81,7 @@ impl Dir {
     pub fn metadata(&self, path: &Path) -> io::Result<FileAttr> {
         let (start, name) = self.start(path)?;
         let mut s = FileStat::default();
-        cvt(match name.path.as_str() {
-            "" => abi::stat(start.raw(), &mut s),
-            name => abi::stat_at(start.raw(), name, &mut s),
-        })?;
+        cvt(abi::stat_at(start.raw(), &name.path, &mut s))?;
         if name.folder && s.kind != FILE_KIND_FOLDER { Err(os_err(ENOTDIR)) } else { Ok(s.into()) }
     }
 

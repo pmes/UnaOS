@@ -7,6 +7,7 @@
 //!   LACKS  UnaOS cannot do it yet: the check is under a piece in `PIECES` that the kernel does not have, and std
 //!          refused with exactly the error known for that
 //!   FAIL   anything else, any other "unsupported" too
+//!   NOT RUN  there is nothing here to check it on, and why: neither good nor bad
 //!
 //! The run is good, and the exit code 0, only if nothing failed and exactly the known checks lacked. When the kernel
 //! learns a piece, its `false` becomes `true`: until then the check says that it passed against the list.
@@ -56,7 +57,7 @@ const PIECES: &[(&str, bool, &[&str])] = &[
     ("104+ and whose a file is", false, &[OWNER]),
     ("106 set the length", false, &[CUT]),
     ("107 to the disk", false, &[TO_DISK]),
-    ("109 a second handle", false, &[CLONE, DIR, TO_FILE, LOCK, NO_WAIT, NET_CHILD]),
+    ("109 a second handle", false, &[CLONE, TO_FILE, LOCK, NO_WAIT, NET_CHILD]),
     ("110 list a folder", false, &[LIST, FOLDERS]),
     ("111 and 112 folders", false, &[LIST, FOLDERS, TIMES, DIR, DIR_REMOVE]),
     ("113 rename", false, &[RENAME, REPLACE, DIR]),
@@ -86,6 +87,8 @@ const NO_ROOM: &str = "memory allocation failed because the memory allocator ret
 /// What the child itself says when it cannot find out.
 const NOT_TOLD: &str = "the child was not told";
 const NO_OWNER: &str = "nothing is said of an owner";
+/// The one reason not to run a check.
+const NO_HOME: &str = "nobody is signed in, so there is no home folder";
 
 fn has(piece: &str, table: bool) -> bool {
     match std::env::args().nth(2).as_deref() {
@@ -300,7 +303,7 @@ fn main() -> ExitCode {
         (NET_CHILD, &|| net_child(&child)),
         ("time: SystemTime is after 2025", &system_time),
     ];
-    let (mut passed, mut lacks, mut listed, mut failed, mut news) = (0, 0, 0, 0u8, 0u8);
+    let (mut passed, mut lacks, mut listed, mut failed, mut news, mut not_run) = (0, 0, 0, 0u8, 0u8, 0);
     for (i, (name, check)) in checks.iter().enumerate() {
         if i + 1 == checks.len() {
             // `SystemTime::now` can answer nothing but a time, so without one it can only panic.
@@ -312,6 +315,11 @@ fn main() -> ExitCode {
             );
         }
         let outcome = check();
+        if outcome.as_ref().is_err_and(|why| why == NO_HOME) {
+            not_run += 1;
+            println!("NOT RUN {name}: {NO_HOME}");
+            continue;
+        }
         let known = known(name);
         listed += known.is_some() as u32;
         match (outcome, known) {
@@ -338,7 +346,8 @@ fn main() -> ExitCode {
             }
         }
     }
-    println!("std-check: {passed} passed, {lacks} lacking ({listed} expected), {failed} failed");
+    let more = if not_run == 0 { String::new() } else { format!(", {not_run} not run") };
+    println!("std-check: {passed} passed, {lacks} lacking ({listed} expected), {failed} failed{more}");
     let bad = failed + news;
     println!("std-check: {}", if bad == 0 { "AS EXPECTED" } else { "NOT AS EXPECTED" });
     ExitCode::from(bad)
@@ -695,7 +704,12 @@ fn rename_new() -> Outcome {
     let here = std::env::current_dir().map_err(said)?;
     for (from, to) in [(FILE, Path::new(MOVED)), (FILE, Path::new(FILE)), (FILE, &here)] {
         let refused = fs::rename_noreplace(from, to).map_err(|e| e.kind());
-        same!(refused, Err(ErrorKind::AlreadyExists));
+        // `/` ends in a slash, so std asks for a folder to put there before it asks the kernel.
+        let want = match to.parent() {
+            None => ErrorKind::NotADirectory,
+            Some(_) => ErrorKind::AlreadyExists,
+        };
+        same!(refused, Err(want));
     }
     same!(fs::read_to_string(FILE).map_err(said)?, "new");
     same!(fs::read_to_string(MOVED).map_err(said)?, TEXT);
@@ -703,9 +717,10 @@ fn rename_new() -> Outcome {
 }
 
 /// In the user's home, for in a folder of the system's a new file is the system's, and under a name nobody had, for a
-/// file that is there keeps its owner. A volume without owners, such as FAT, says nothing of one.
+/// file that is there keeps its owner. A volume without owners, such as FAT, says nothing of one: with a home on one,
+/// what the kernel has must be named without `104+`.
 fn owner() -> Outcome {
-    let home = std::env::home_dir().ok_or("nobody is logged in, so there is no home")?;
+    let home = std::env::home_dir().ok_or(NO_HOME)?;
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|e| e.to_string())?;
     let name = home.join(format!("std-check-{}-{}.tmp", std::process::id(), now.as_nanos()));
     let file = File::create_new(&name).map_err(said)?;
@@ -750,6 +765,7 @@ fn dir() -> Outcome {
     same!(kind("../a"), Err(ErrorKind::InvalidInput));
     same!(dir.open_dir("a").map(drop).map_err(|e| e.kind()), Err(ErrorKind::NotADirectory));
     same!(Dir::open(&whole).map(drop).map_err(|e| e.kind()), Err(ErrorKind::NotADirectory));
+    dir.open_dir(".").map_err(said)?.open_file("a").map(drop).map_err(said)?;
     // The handle that lists the folder is one too.
     let list = fs::read_dir(MOVED_FOLDER).map_err(said)?;
     list.dir().map_err(said)?.open_file("a").map(drop).map_err(said)
@@ -1172,7 +1188,8 @@ fn handles(program: &str) -> Outcome {
 }
 
 fn stop(program: &str) -> Outcome {
-    // One that has not said that it wants to know.
+    // One that has not said that it wants to know. It waits by reading, see `child_kill`.
+    fs::metadata(".").map_err(said)?;
     let mut c = one_pipe(program, &["0", "repeat"]);
     let mut c = c.stdin(Stdio::piped()).spawn().map_err(|e| not_started(program, e))?;
     if let Err(e) = c.stop() {

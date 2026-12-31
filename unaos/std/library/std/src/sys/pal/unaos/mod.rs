@@ -8,7 +8,7 @@ use unaos_abi::{self as abi, *};
 use crate::sync::Mutex;
 use crate::{io, ptr};
 
-#[cfg(all(feature = "panic-unwind", not(test)))]
+#[cfg(not(test))]
 mod eh_frame;
 pub mod handle;
 pub mod path;

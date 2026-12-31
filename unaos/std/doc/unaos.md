@@ -19,7 +19,7 @@ To be named when the target is offered to the Rust project. Tier 3 needs at leas
 - `core`, `alloc` and `std` build. `std` calls the kernel directly; there is no libc. The calls, their numbers and
   layouts are in the `unaos-abi` crate, the same for both processors.
 - The kernel must have the call that sets a thread's pointer (`SYS_THREAD_PTR`, 90): without it no program of `std`
-  starts. Any other call from 82 to 132 that it does not have is an `Unsupported` error from the part of `std` that
+  starts. Any other call from 82 to 145 that it does not have is an `Unsupported` error from the part of `std` that
   needs it, and never a success that is not true. Memory, sleeping, the console and program arguments then use the
   kernel's older calls.
 - Programs are ELF files, linked by `rust-lld` at a fixed address. The first thread's stack is as
@@ -51,7 +51,8 @@ What `std` does on a kernel that has all of its calls:
 | `alloc` | Supported: `std`'s own dlmalloc over memory mappings, given back when free |
 | `thread`, `thread_local!`, `sync`, `available_parallelism` | Supported. A thread's name is not told to the kernel |
 | `env::args`, `env::vars`, `env::current_exe`, `env::set_current_dir` | Supported |
-| `env::current_dir` | Supported. An error in a program that has no folder, as when nobody is logged in |
+| `env::home_dir` | The signed-in user's, as the kernel says it; `HOME` is not asked. `None` when nobody is signed in: such a program has no home, its current folder is `/`, and its files belong to `anon` |
+| `env::current_dir` | Supported. An error if the kernel knows no folder for the program |
 | `io::stdin`, `io::stdout`, `io::stderr`, `io::pipe`, `is_terminal` | Supported |
 | `std::os::unaos::io` | The kernel's handles, owned, borrowed and raw, of files, pipes, sockets, the standard streams and a child's. `HandleExt::set_nonblocking`: a read or a write that would wait is `WouldBlock`, through this handle and not through its duplicates. `HandleExt::terminal_size`: the console's lines and columns, as far as the kernel knows them |
 | `std::os::unaos::process` | `CommandExt::handle` gives a child more handles than its three streams, under numbers of the parent's choice. It gets no others. `ChildExt::stop` asks a child and all that comes from it to stop, as Ctrl-C does; `kill` ends the child itself |
@@ -73,7 +74,7 @@ What `std` does on a kernel that has all of its calls:
 | `net::hostname` | Supported |
 | `is_aarch64_feature_detected!` | What the kernel says. On one that does not, only what every program of the target may use |
 | Unwinding | Supported, by the `unwinding` crate. It finds the tables of the program or shared object it is linked into, and of no other |
-| Backtraces | Unsupported |
+| Backtraces | Supported, with names and lines from the program's own file, if it was not stripped. That needs the kernel to open and map files; without, `RUST_BACKTRACE=full` shows addresses and `RUST_BACKTRACE=1`, which leaves out what has no name, no frames. A loaded object has no names either |
 
 ## Building the target
 

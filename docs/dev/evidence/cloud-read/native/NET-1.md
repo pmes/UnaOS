@@ -15,7 +15,11 @@ last one Rust itself ignores. That shows that std agrees with the file, and noth
 | Nine checks in `std-check` in place of `net: listen` | counts for every stage in `BUILD-2.md` |
 | std's net tests as one program for `/apps/` | `unaos/std/net-tests.sh <out-dir of lay.sh> <work folder> [aarch64]` |
 
-Not there: `net::hostname` (no call for it): Unsupported.
+`net::hostname` is call 99.
+
+A CONNECT that does not wait may answer its final result at once. std had not assumed otherwise: `connect_timeout` waits only after
+EINPROGRESS. My test kernel had, it never answered anything else; now it does both. The net tests pass either way: 75 of 76, and
+Rust itself ignores the last one.
 
 ## std's own tests
 

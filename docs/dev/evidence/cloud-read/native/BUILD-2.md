@@ -26,34 +26,43 @@ Build in `unaos/crates/user-std-child`, `user-std-check` and `user-std-unwind`; 
     /apps/std-check.ELF /apps/std-child.ELF <what the kernel has>
 
 The last word is `all`, `none`, or the first numbers of the pieces it has: `82,91,95`. No rebuild for another kernel. Good is:
-no FAIL line, `std-check: AS EXPECTED` at the end, exit code 0. `std-unwind.ELF` needs no words: `std-unwind: ALL PASS`, 12 checks.
+no FAIL line, `std-check: AS EXPECTED` at the end, exit code 0. `std-unwind.ELF` needs no words: `std-unwind: ALL PASS`, 14 checks. On a
+kernel without 98 (map a file) give it the word `without-98`: a backtrace has no names there.
 
 | Kernel has (always 90) | passed | lacking |
 | --- | --- | --- |
-| nothing more; also with 91 | 5 | 51 |
-| 91, 92, 94, 95 (threads, waiting, numbers, memory) | 13 | 43 |
-| 91, 92, 94, 95, 100, 106, 107, 109, 110, 111, 113, 114, 115, with or without 82 | 25 | 31 |
-| those with 82, and 83 (start) | 30 | 26 |
-| and 84 (pipe) | 36 | 20 |
-| and 89 (wait for several) | 38 | 18 |
-| and 117 (what it was started with) | 41 | 15 |
-| and 83+ (83 with a request of 104 bytes) | 42 | 14 |
-| and 85, 86 (be asked to stop, ask a child to) | 43 | 13 |
-| and 118 (locks) | 45 | 11 |
-| and 119 (a file's times) | 46 | 10 |
-| and 120 (not wait) | 47 | 9 |
-| and 121 (sockets) | 52 | 4 |
-| and 130 (their options) | 54 | 2 |
-| and 131 (groups) | 55 | 1 |
-| and 132 (names): all | 56 | 0 |
+| nothing more; also with 91 | 5 | 61 |
+| 91, 92, 94, 95 (threads, waiting, numbers, memory) | 13 | 53 |
+| 91, 92, 94, 95, 100, 106, 107, 109, 110, 111, 113, 114, 115, with or without 82 | 25 | 41 |
+| those with 82, and 83 (start) | 30 | 36 |
+| and 84 (pipe) | 36 | 30 |
+| and 89 (wait for several) | 38 | 28 |
+| and 117 (what it was started with) | 41 | 25 |
+| and 83+ (83 with a request of 104 bytes) | 42 | 24 |
+| and 85, 86 (be asked to stop, ask a child to) | 43 | 23 |
+| and 118 (locks) | 45 | 21 |
+| and 119 (a file's times) | 46 | 20 |
+| and 120 (not wait) | 47 | 19 |
+| and 121 (sockets) | 52 | 14 |
+| and 130 (their options) | 54 | 12 |
+| and 131 (groups) | 55 | 11 |
+| and 132 (names) | 56 | 10 |
+| and 87 (rename without replacing) | 57 | 9 |
+| and 88 (the console's size) | 58 | 8 |
+| and 99 (the machine's name) | 59 | 7 |
+| and 104+ (104 and 105 tell the owner) | 60 | 6 |
+| and 140, 141, 142, 143, 144 (from a folder's handle), one more each | 61 to 65 | 5 to 1 |
+| and 145 (a volume): all | 66 | 0 |
 
-All but one piece, passed/lacking: 82 45/11, 83 38/18, 83+ 55/1, 84 42/14, 85 55/1, 86 55/1, 89 52/4, 91 50/6, 92 55/1, 94 55/1,
-95 49/7, 100 22/34, 106 55/1, 107 55/1, 109 51/5, 110 54/2, 111 53/3, 113 54/2, 114 52/4, 115 54/2, 117 53/3, 118 54/2, 119 55/1,
-120 54/2, 121 48/8, 130 54/2, 131 55/1, 132 55/1. All of it was run, 0 failed. The program up to 0bc990e0dd has 48 checks, one of them
-`net: listen`: its counts are in this file at that commit.
+All but one piece, passed/lacking: 82 55/11, 83 48/18, 84 52/14, 89 62/4, 91 60/6, 95 59/7, 100 22/44, 109 61/5, 110 64/2, 111 61/5, 113 63/3,
+114 62/4, 115 64/2, 117 63/3, 118 64/2, 120 64/2, 121 58/8, 130 64/2; every other one 65/1. All of it was run, 0 failed. Older
+programs have fewer checks: their counts are in this file at their commit.
 
-91 stands for 91 and 93; 95 for 95 to 97; 100 for 100 to 105 and 108; 111 for 111 and 112; 115 for 115 and 116; 121 for 121 to 129. Without
-90 no std program starts. The word must name everything the kernel has: a check that passes against the list is NEWS, and the exit
+With nobody signed in there is no home, and `fs: whose a file is` says NOT RUN and why: 65 passed, AS EXPECTED. That is neither
+good nor bad, whether the list names `104+` or not.
+
+91 stands for 91 and 93; 95 for 95 to 97; 100 for 100 to 105 and 108; 111 for 111 and 112; 115 for 115 and 116; 121 for 121 to 129. A FAT volume tells
+no owner: leave out `104+` if the home is on one. Without 90 no std program starts. The word must name everything the kernel has: a check that passes against the list is NEWS, and the exit
 code is not 0.
 
 ## What std does with the calls
@@ -63,20 +72,34 @@ code is not 0.
 | alloc | std's own dlmalloc over 95 and 96, as its Linux port sits on `mmap`; Xous and SGX in std also put it over their own pages | takes 64 KiB steps, reserves nothing, gives free memory back |
 | threads | 91, 93, 23. One mapping holds a guard page, the stack, the thread-local data; the kernel unmaps it at the thread's end | a stack (2 MiB unless asked otherwise) is charged whole at the start |
 | `Mutex`, `Condvar`, `RwLock`, `Once`, `park` | std's futex versions, on 92 and 26 | without 92 a wait sleeps and looks again |
-| fs | 100 to 116, 118, 119 | links, read-only: Unsupported |
+| fs | 87, 100 to 116, 118, 119, 140 to 145. `remove_dir_all` goes by the folders' handles, so nobody can turn it aside; without 140 to 144 it goes by paths | links, read-only: Unsupported |
+| `hostname`, terminal size, volume, owner | 99, 88, 145, 104 | the last three in `std::os::unaos` |
+| `is_aarch64_feature_detected!` | 94, questions 4 and 5 | never run |
 | `CommandExt::handle`, `ChildExt::stop`, `HandleExt::set_nonblocking` | 83 with 104 bytes; 86; 120 | on UnaOS only, in `std::os::unaos` |
 | process | 83, 84, 89, 82, 72. A bare name is looked for in `PATH`, also with `.ELF` | words and variables together over 2 MiB: `ArgumentListTooLong` |
 | `ExitStatus` | for a fault it says only that there was one: the kernel's number is not read, since 0 means several things | |
 | args, env, `current_exe` | 117; without it, args from the old page | |
 | `std::os::unaos::io` | `RawHandle`, `OwnedHandle`, `BorrowedHandle` and the four traits, for files, pipe ends, a child's streams, the standard streams, `Stdio` | |
 | `is_terminal` | the kernel's word on the handle | |
-| `unaos-abi` alone | 85 stop handle, 98 file mapping | std does not use them; the `ctrlc` and `memmap2` parts do |
+| backtraces | 98, 117 and the unwinder, next section | |
+| `unaos-abi` alone | 85 stop handle | std does not use it; the `ctrlc` part does |
 
 ## Unwinding
 
 BUILD-1 said unsupported. It is **supported**, by another builder (`../unwind/UNWIND-1.md`), merged here: panics unwind by the
 crate `unwinding`, as on Xous, with a finder of ours that reads the program's own headers. `panic = "abort"` still works. Its five
-rows are in the table of their lines below. 12 of 12 on the test kernel in this tree. Backtraces show nothing yet.
+rows are in the table of their lines below. 14 of 14 on the test kernel in this tree.
+
+**Backtraces** work, by std's own crate `backtrace` and its feature of that name: `RUST_BACKTRACE`, and `std::backtrace`. The frames
+come from the unwinder; names and lines from the program's own file, which it opens by its name (117) and maps (98). A panic in a
+thread and in main shows function, file and line on the test kernel. What it needs and does not do:
+
+- Build std with the feature `backtrace`, as cargo does unless told otherwise; `strip = "none"`, and `debug = "line-tables-only"` or
+  more for the lines. `std-unwind` has all three and is 2.4 MB.
+- Without names (stripped, no 98, no file) `RUST_BACKTRACE=full` shows addresses, and `=1` no frames: std leaves out what has no name.
+- It compares the file's ELF header with the one in memory first, so another file under that name is not used. That does not find
+  every rebuilt program: one with the same header would give wrong names.
+- std inside a loaded object finds no names there: the loader has no call that lists its objects. Not run.
 
 ## The end of a thread, and loaded objects: two things that go together
 
@@ -116,8 +139,7 @@ Planted faults (a short record, fields swapped, an argument less, arguments swap
 Why it exists: by hand, three calls differed from the kernel's (91 record of 48 bytes for 56; 104 and 105 without a length; 109 with 0,
 **which would have replaced handle 0**). The C library's builder found them, not I.
 
-Now, against `exec-nativenet` cd3a1cd643 (files, threads, children, locks; no socket call yet): **231 the same, 0 different, 83 not
-there yet**: the twelve socket calls with their constants, structs and errors, 85, 86, 95 to 98. aarch64: 239 compared, none different.
+Now, against `exec-nativenet` cd3a1cd643: **231 the same, 0 different, 104 not there yet**. aarch64: 239 compared, none different.
 Until una-abi has `CALLS`,
 arguments are counted by its comments, without their order.
 
@@ -143,7 +165,9 @@ run again after the merges.
 | `test_push`, `test_set_file_name` | **fail**: the tests take every system that is not Unix for Windows, with `\` |
 | `instant_monotonic_concurrent` | **not finished**: 40 million calls are too slow under a tracer |
 
-std's unit tests inside `src/` were not run but for those of `net` (`NET-1.md`). tidy, clippy and `x.py` were not run.
+std's unit tests inside `src/` were not run but for those of `net` (`NET-1.md`). `x.py`, tidy and clippy were
+not run. The lints that `x.py` turns on for std were, by a wrapper around rustc, for both processors: nothing of ours. What is left (core 24,
+alloc 552, std 5) says `unexpected cfg`, about the Rust project's own lines, because `x.py` names those cfgs and the wrapper does not.
 
 ## Not shown
 
@@ -151,15 +175,20 @@ std's unit tests inside `src/` were not run but for those of `net` (`NET-1.md`).
 - llvm-libc and std in one program; rustc or cargo on this std.
 - `std::os::unaos::io` is marked stable so that ordinary crates can use it. The Rust project would probably ask for an unstable feature
   first, as Motor's module has. Open.
-- `rename_noreplace` answers Unsupported, as on Hermit, SOLID and UEFI.
+- std's own tests of `Dir` and of the calls 87, 88, 99, 140 to 145 on UnaOS. The aarch64 programs are built, never run.
 
 ## The Rust project's lines that we change
 
-Line numbers are in the changed file. All of it is in `std.patch`, written by `mkpatch.sh`: 39 files, +149 -9.
+Line numbers are in the changed file. All of it is in `std.patch`, written by `mkpatch.sh`: 48 files, +175 -13.
 
 | File in `library/` | Lines | Change | Why |
 | --- | --- | --- | --- |
-| `Cargo.lock` | 352, 390-396 | +8 -0 | std gains the crate unaos-abi |
+| `Cargo.lock` | 352, 368, 391-397 | +9 -0 | std gains the crate unaos-abi |
+| `backtrace/src/backtrace/libunwind.rs` | 192, 202 | +2 -2 | two types that the crate libc does not have here |
+| `backtrace/src/backtrace/mod.rs` | 184 | +1 -0 | frames come from the unwinder, as on Unix |
+| `backtrace/src/symbolize/gimli/elf.rs` | 6-8 | +3 -0 | `OsStrExt` from `os::unaos` |
+| `backtrace/src/symbolize/gimli.rs` | 50-52, 253-255 | +6 -0 | the arms that take our two files |
+| `backtrace/src/symbolize/mod.rs` | 441 | +1 -1 | names and lines are read by the crate itself, as on Unix |
 | `compiler-builtins/compiler-builtins/build.rs` | 40 | +1 -0 | memcpy and its family come from compiler-builtins, as on every target with no C library |
 | `panic_unwind/src/lib.rs` | 39 | +1 -0 | the ordinary implementation |
 | `std/Cargo.toml` | 65, 76-78 | +4 -1 | dlmalloc and unaos-abi as dependencies on this target |
@@ -177,6 +206,7 @@ Line numbers are in the changed file. All of it is in `std.patch`, written by `m
 | `std/src/sys/io/error/mod.rs` | 30-33 | +4 -0 | the arm that takes our `unaos` file |
 | `std/src/sys/io/mod.rs` | 23-26 | +4 -0 | the arm that takes our `unaos` file |
 | `std/src/sys/net/connection/mod.rs` | 32-35 | +4 -0 | the arm that takes our `unaos` file |
+| `std/src/sys/net/hostname/mod.rs` | 11-14 | +4 -0 | the arm that takes our `unaos` file |
 | `std/src/sys/pal/mod.rs` | 31-34 | +4 -0 | the arm that takes our `unaos` file |
 | `std/src/sys/path/unix.rs` | 61-67 | +7 -1 | a path is absolute when it starts with `/` |
 | `std/src/sys/paths/mod.rs` | 41-44 | +4 -0 | the arm that takes our `unaos` file |
@@ -192,11 +222,14 @@ Line numbers are in the changed file. All of it is in `std.patch`, written by `m
 | `std/src/sys/sync/rwlock/mod.rs` | 13 | +1 -0 | std's futex version |
 | `std/src/sys/sync/thread_parking/mod.rs` | 12 | +1 -0 | std's futex version |
 | `std/src/sys/thread/mod.rs` | 121-130 | +10 -0 | our `unaos` file, and which common parts it goes with |
-| `std/src/sys/thread_local/mod.rs` | 142-145 | +4 -0 | our `unaos` guard: in a program std runs the destructors, in a loaded object the loader does |
+| `std/src/sys/thread_local/mod.rs` | 142-145 | +4 -0 | destructors run from std's own list |
 | `std/src/sys/time/mod.rs` | 21-24 | +4 -0 | the arm that takes our `unaos` file |
 | `std/tests/sync/rwlock.rs` | 921 | +1 -0 | their list of systems with the futex version |
+| `std_detect/Cargo.toml` | 25-27 | +3 -0 | unaos-abi as a dependency on this target |
+| `std_detect/src/detect/mod.rs` | 80-83 | +4 -0 | the arm that takes our `unaos` file |
+| `std_detect/src/detect/os/linux/aarch64.rs` | 408 | +1 -1 | its table of bits is used for UnaOS too |
 | `unwind/Cargo.toml` | 22-24 | +3 -0 | the crate `unwinding` |
 | `unwind/src/lib.rs` | 33 | +1 -0 | the target has an unwinder |
 | `unwind/src/libunwind.rs` | 5-6 | +2 -2 | the finder's types, as for Xous |
 
-Our own files: 4,703 lines of Rust under `unaos/std/library`. Licence and list: `unaos/std/COPYRIGHT`.
+Our own files: 5,365 lines of Rust under `unaos/std/library`. Licence and list: `unaos/std/COPYRIGHT`.
