@@ -1,0 +1,1179 @@
+# USERSPACE: shortcuts outside the kernel proper
+
+Tree read: /home/pmes/src/github.com/pmes/exec/join-stage, HEAD b3341003a. Reading only: nothing was built, booted or run.
+So each line says what the source says, not what a running machine did. `K/` = `unaos/crates/kernel/src/`.
+
+## Counts by class
+
+- BORROWED: 29
+- SHELL: 51
+- TOY LIMIT: 45
+- LOSES DATA: 8
+- DUPLICATE: 21
+- BUILD CRUTCH: 23
+- DOC CLAIM: 16
+- Total: 193 (sum 193)
+
+Line format: `- [CLASS] what it is | file:line | what a person meets`
+
+## 1. Core system work done by another system
+
+### On the UnaOS volume
+- [BORROWED] The C compiler is TinyCC, fetched from GitHub, built with the host's gcc and glibc, run through the Linux layer | unaos/arroyo:3984, 4017 | UnaOS has no C compiler of its own
+- [BORROWED] The C compiler's output is a Linux program, not a UnaOS program | unaos/arroyo:3977-3983 | what a person compiles on UnaOS only runs in the Linux layer
+- [BORROWED] The C library in /lib is musl 1.2.5, a Linux C library, fetched from a third-party GitHub mirror | unaos/arroyo:3988-3991 | there is no native C library to build against
+- [BORROWED] The linker is LLVM lld 22.1.8, built on the host with cmake, ninja and g++ as a Linux program (LLD.LNX) | unaos/arroyo:4164-4315 | UnaOS cannot link a program without the Linux layer
+- [BORROWED] The Rust compiler is the upstream Linux nightly rustc, downloaded ready-made from static.rust-lang.org | unaos/arroyo:4313, 4317 | the language the OS is written in is compiled by a Linux program
+- [BORROWED] The Rust standard library staged for it is the Linux (musl) one | unaos/arroyo:4315 | Rust programs compiled on UnaOS come out as Linux programs
+- [BORROWED] The shared libc.so and libgcc_s used by that rustc come from Rust's Linux target | unaos/arroyo:4120-4163 | the compiler carries a Linux runtime with it
+- [BORROWED] PROBE.LNX is BusyBox (GPL), fetched and built with gcc | unaos/arroyo:3986 | the volume carries another system's tool bundle
+- [SHELL] "Linking a Rust program on UnaOS" replays link inputs recorded on the host | unaos/arroyo:4166-4315 | the link step works on a prepared list, not on a build UnaOS worked out
+- [BORROWED] No assembler, archiver, cargo, make or ninja is staged, native or Linux | unaos/arroyo:3976-4400 | a multi-file project cannot be built on UnaOS at all
+- [BORROWED] No native UnaOS compile target is staged for any compiler | unaos/arroyo:4313-4315 | UnaOS cannot make a UnaOS program
+- [BORROWED] All of the above is x86 only | unaos/arroyo:4017, 4120, 4166, 4317 | on Pi and Orin there is no compiler, not even a borrowed one
+- [BORROWED] UnaOS cannot build itself; the roadmap files it as "future" | docs/ROADMAP.md:132 | every image comes from a Mac or Linux machine
+- [SHELL] What is native in "selfhost" is unpacking and checking the source archive | K/selfhost/mod.rs, extract.rs, inflate.rs, tar.rs | the source is on the disk and nothing on the machine can turn it into an OS
+
+### On the host, to make an image
+- [BORROWED] The whole build is a 16,144-line bash script needing bash, awk, git and the rustup toolchain | unaos/arroyo | the OS is produced by another OS
+- [BORROWED] Native programs are linked and trimmed with ld.lld / rust-lld and llvm-objcopy | unaos/arroyo:1462, 4155 | same
+- [BORROWED] The build needs python3 (about 50 uses) | unaos/arroyo:3837 | same
+- [BORROWED] FAT images for tests are made with mtools and mkfs.vfat | unaos/arroyo:5480, 5494 | same
+- [BORROWED] A card is written by a host tool and `dd` | unaos/arroyo:10208, 10406 | a first UnaOS disk always needs another computer
+- [BORROWED] The FAT volume in the VM image is written by the outside crate `fatfs`, though the tree has its own formatter | unaos/builder/Cargo.toml, unaos/builder/src/vm_image.rs | the image maker is not ours
+- [BORROWED] Menu and page fonts come from Ubuntu: `apt-get install`, else a .deb over plain http | unaos/arroyo:10295-10335, 10300, 10391 | the look of the text depends on the host
+- [BORROWED] DejaVu faces are copied from whatever the host has installed | unaos/builder/src/main.rs:98-245 | two hosts can make two different images
+- [BORROWED] Raspberry Pi firmware is downloaded at build time | unaos/arroyo:12185 | no network, no Pi image
+- [BORROWED] Host Aule, "the Builder", runs `cargo`, `npm` or `python` | handlers/aule/src/lib.rs:86-92 | the build handler is a button that starts someone else's build tool
+- [BORROWED] Host Midden, "the Shell", splits a line on spaces and starts the host's own programs; only `cd` and `pwd` are its own | handlers/midden/src/lib.rs:112-126 | no quotes, no pipes, no commands of our own
+
+### Outside code inside our programs
+- [BORROWED] The x86 network stack is smoltcp | unaos/crates/kernel/Cargo.toml:1058-1068 | the README calls it hand-rolled
+- [BORROWED] Page layout in the browser is the outside crate `taffy` | handlers/aether/Cargo.toml, unaos/libs/web (layout_core) | the layout engine is partly not ours
+- [BORROWED] SVG drawing in the host browser is `resvg` | handlers/aether/Cargo.toml:14 | the native browser does not get it
+- [BORROWED] JPEG and PNG reading in the host's `lux` is `zune-jpeg` and `png` | libs/lux/Cargo.toml | outside decoders although pixel_core exists
+- [BORROWED] Host sound output is `cpal`, host GPU work is `wgpu` | libs/resonance/Cargo.toml, libs/euclase/Cargo.toml | host-only code that UnaOS cannot use
+- [BORROWED] Memory allocator, bitmap console font and device-tree reader are outside crates | unaos/crates/kernel/Cargo.toml (linked_list_allocator, noto-sans-mono-bitmap, font8x8, fdt) | basic parts are not ours
+
+## 2. Things the OS cannot do for itself
+- [SHELL] No disk check command for a person | unaos/libs/sys/midden_core/src/lib.rs:257-388 | a damaged disk cannot be checked from UnaOS, though a FAT checker exists in unaos/libs/sys/amber_core
+- [SHELL] That checker is called only by the installer, on the volume it just wrote | K/install/clone.rs:36, 280 | same
+- [SHELL] No format command | unaos/libs/sys/midden_core/src/lib.rs:257-388 | a blank stick cannot be prepared from the shell
+- [SHELL] An update is `stage <file>` typed by an administrator; nothing looks for or fetches one | docs/help/updates.md:8 | updates arrive only if the person builds and carries them
+- [SHELL] The installer is a shell command behind a build knob; the window installer is off the shipping line | K/install/mod.rs:13-15, unaos/scripts/image-line.env:30 | installing means typing a disk and slot by hand
+- [SHELL] On aarch64 the general install engine's demo path compiles and is never called | K/install/mod.rs:24-27 | Pi and Orin use separate paths
+- [TOY LIMIT] `fetch` is http only, HTTP/1.0, 4 MB and 10 seconds at most | K/shell.rs:8862-8879 | most of today's web is refused from the shell
+- [TOY LIMIT] `curl` takes an IP address only, HTTP/1.0 | K/shell.rs:6082-6125 | `curl example.com` prints a usage line
+- [DUPLICATE] `curl` and `fetch` are two separate HTTP/1.0 clients, beside http_core | K/shell.rs:6082, 8869, unaos/libs/net/http_core | the good client is not the one the shell uses
+- [SHELL] Name lookup for programs answers "no device" on aarch64 | unaos/crates/user-aether/src/net.rs:10 | the browser opens no named site on Pi or Orin
+- [TOY LIMIT] IPv6 is refused | unaos/crates/user-aether/src/net.rs:8 | IPv6-only sites and networks do not work
+- [BUILD CRUTCH] Wi-Fi firmware is not in the image unless the builder sets a private path | unaos/scripts/image-line.env:71 | a public build has no Wi-Fi
+- [TOY LIMIT] `dd` moves one 512-byte block | K/shell.rs:5855-5870 | it cannot copy a disk or a file
+
+## 3. Programs that are shells of themselves
+- [SHELL] The ring-3 terminal serves 9 commands and 4 filters; cp, mv, rm, mkdir, date, ping and the rest print "the ring-3 ABI does not carry it" | unaos/libs/sys/midden_core/src/lib.rs:1944-1961, 2493 | the terminal cannot copy or delete a file
+- [SHELL] The native browser runs no JavaScript, though js_core is in the tree | unaos/crates/user-aether/src/net.rs:45 | most modern sites do not work
+- [SHELL] The native browser fetches only pictures and the page icon; style comes from in-page `<style>` only | unaos/crates/user-aether/src/net.rs:45-46, unaos/crates/user-aether/src/style.rs:11-12 | sites with linked style sheets show unstyled
+- [SHELL] Pictures marked lazy are never fetched in the native browser | unaos/crates/user-aether/src/style.rs:371 | missing pictures
+- [SHELL] CORS, CSP and mixed-content rules are host-only and not linked into the native browser | unaos/crates/user-aether/src/net.rs:44-45 | browser safety rules exist and are not on UnaOS
+- [SHELL] Lumen with no key, trust store or clock answers through "Echo" | unaos/crates/user-lumen/src/main.rs:22 | a built-in stand-in answers, not an assistant (the window says so)
+- [SHELL] Stria draws labelled colour bars when it cannot decode a video | unaos/crates/user-stria/src/media.rs:14, 91 | a test pattern plays instead of the film
+- [SHELL] Host Stria does the same, and plays silence for sound it cannot decode | handlers/stria/src/decode_swap.rs:9-17, handlers/stria/src/media/info.rs:8-17 | same
+- [SHELL] UNA, the code editor, has no build, compile or debug | unaos/crates/user-una/src/main.rs | a code editor that cannot run code
+- [SHELL] UNA's git only reads | unaos/crates/user-una/src/git.rs | no commit, no push
+- [SHELL] `diag --loop` prints that it is owed | unaos/crates/user-diag/src/main.rs:551 | an option that does nothing
+- [SHELL] The keyboard layout choice is saved and does not reach every keyboard | docs/help/keyboard.md:10 | keys still type as U.S.
+- [SHELL] Phone support cannot copy files to the phone | docs/help/phone.md:6 | read only
+- [SHELL] Settings > About build facts are owed | K/video/settings.rs:4926 | a missing row
+- [SHELL] NET.ELF calls one fixed address, api.anthropic.com | unaos/crates/user-net/src/main.rs:37 | a test on the disk beside real programs
+- [SHELL] VUG.ELF, STAT.ELF, BIG.ELF, MICRING3.ELF and hello.bin are demos or tests staged on images | unaos/arroyo:10477-10487 | the Apps folder holds things that are not apps
+- [SHELL] VUG.ELF stops after 36,000 frames in fixture mode | unaos/crates/user-vug/src/main.rs:1673 | test behaviour in a staged program
+- [SHELL] CAD solids can be cut and joined only for flat and round faces | unaos/libs/cad/brep_core/src/lib.rs:112 | other shapes are refused
+- [SHELL] CAD has no free-form surfaces | unaos/libs/cad/brep_core/src/curve.rs:2 | no sculpted shapes
+- [SHELL] Every built-in material figure was entered from memory, not read from the standard it names | unaos/libs/cad/material_core/src/library.rs:6-10 | strength results rest on recalled numbers
+- [SHELL] Most tool-path operations refuse by name | unaos/libs/cad/make_core/src/op.rs:10 | few parts can be machined
+- [SHELL] A printer asking for a line again is not answered | unaos/libs/cad/pump_core/src/pump.rs:69 | a print can fail on a noisy cable
+- [SHELL] STEP export refuses solids with holes inside | unaos/libs/cad/step_core/src/write.rs:269 | such parts cannot be sent out
+- [SHELL] The CAD view is drawn by the CPU | unaos/libs/cad/vugface_core/src/raster.rs:5 | slow on big parts
+- [SHELL] Camera RAW pictures show flat and green | unaos/libs/media/pixel_core/src/raw.rs:9 | wrong colours
+- [SHELL] Some Sony RAW files are refused | unaos/libs/media/raw_core/src/decode.rs:288 | will not open
+- [SHELL] Screen colour profiles that use tables are refused | unaos/libs/media/icc_core/src/display.rs:169 | uncorrected colours on those screens
+- [SHELL] AV1 film grain is read and not drawn | unaos/libs/media/av1_core/src/obu.rs:360 | the picture differs from the source
+- [SHELL] MP1 and MP2 sound is refused | unaos/libs/media/audio_core/src/mp3/mod.rs:782 | silent files
+- [SHELL] Joined Ogg streams stop at the first join | unaos/libs/media/audio_core/src/ogg.rs:5 | radio recordings end early
+- [SHELL] MKV export refuses AAC sound | unaos/libs/media/export_core/src/words.rs:703 | the export fails with a message
+- [SHELL] WebM export is missing | unaos/libs/media/demux_core/src/build.rs:1484 | same
+- [SHELL] Obsidian (binary viewer) has a README and no code | handlers/obsidian/README.md | listed, not there
+- [SHELL] Xenolith (virtual machines) has a README and no code | handlers/xenolith/README.md | same
+- [SHELL] Zircon (calendar) has a README and no code | handlers/zircon/README.md | same
+- [SHELL] Junct (mail, chat) says "contains no working code" | handlers/junct/src/lib.rs:31 | same
+- [SHELL] Helm, the gate meant to stop unsafe AI actions, says "contains no working code" | handlers/helm/src/lib.rs:34 | the safety gate in the design is not there at this layer
+- [SHELL] The Windows face of the host GUI is a stub | libs/quartzite/src/platforms/windows/mod.rs:20-38 | nothing opens on Windows
+- [SHELL] The Qt face is marked a stub | libs/quartzite/src/platforms/qt/mod.rs:20 | partial
+- [SHELL] Host web-crypto `subtle` calls and WebSockets are missing | handlers/aether/src/api/platform.rs:1150, handlers/aether/README.md:156 | chat and sign-in pages fail
+
+## 4. Saves that can lose data
+- [LOSES DATA] The secrets store empties its file, then writes it; the message says "the store file may be cut" | unaos/crates/user-holocron/src/main.rs:251-259 | a power cut during a save can destroy stored passwords
+- [LOSES DATA] The UNA editor empties the file, then writes it | unaos/crates/user-una/src/fs.rs:163-170, unaos/crates/user-una/src/editor.rs:256 | a power cut during a save can destroy a document
+- [LOSES DATA] Lumen rewrites a conversation the same way | unaos/crates/user-lumen/src/main.rs:1467-1475 | a saved conversation can be cut
+- [LOSES DATA] Aether writes bookmarks and history the same way | unaos/crates/user-aether/src/store.rs:79 | bookmarks can be lost
+- [LOSES DATA] Midden writes its command history the same way | unaos/crates/user-midden/src/main.rs:486, unaos/crates/user-midden/src/fsio.rs:87-93 | history can be lost
+- [LOSES DATA] The shared file library says a refused save "leaves the file cut" and leaves the fix to each app | unaos/libs/sys/vein_ring3/src/files.rs:23-25 | every new app inherits it
+- [LOSES DATA] The safe replace call exists; of the native programs only the CAD one was found using it | unaos/crates/una-abi/src/lib.rs:3670, unaos/crates/user-vug/src/cad/main.rs:148 | the cure is in the tree and unused
+- [LOSES DATA] A program has no call to force a file to the disk | unaos/crates/una-abi/src/lib.rs (no sync call among 1..81) | "saved" cannot promise "on the disk"
+
+## 5. Toy limits
+- [TOY LIMIT] Browser window drawn at 288x288 | unaos/crates/user-aether/src/main.rs:131, 1191 | a web page in a postage stamp, scaled up
+- [TOY LIMIT] Lumen window 288x288 | unaos/crates/user-lumen/src/main.rs:183, 2784 | same
+- [TOY LIMIT] UNA window 288x288 for three panes | unaos/crates/user-una/src/main.rs:102 | same
+- [TOY LIMIT] Terminal window 288x288 | unaos/crates/user-midden/src/main.rs:115 | same
+- [SHELL] The full-size window call exists; only BIG.ELF (a demo) and Stria use it | unaos/crates/una-abi/src/lib.rs:3691-3708 | the four programs above never moved to it
+- [TOY LIMIT] A web page over 1 MiB | unaos/crates/user-aether/src/main.rs:136 | large pages are not shown whole
+- [TOY LIMIT] 16 MiB of pictures a page | unaos/crates/user-aether/src/parts.rs:51 | later pictures are missing
+- [TOY LIMIT] UNA opens files up to 1 MiB, whole in memory | unaos/crates/user-una/src/fs.rs:31 | bigger files are refused
+- [TOY LIMIT] The desktop text editor stops at 256 KiB | K/video/textedit.rs:37 | same
+- [TOY LIMIT] The file viewer stops at 256 KiB | K/video/fileview.rs:37 | same
+- [TOY LIMIT] The desktop editor types only plain ASCII characters | K/video/textedit.rs:560 | no accented letters
+- [TOY LIMIT] Lumen input is ASCII only | unaos/crates/user-lumen/src/main.rs:33 | same
+- [TOY LIMIT] UNA folder tree is 8 deep | unaos/crates/user-una/src/tree.rs:73 | deeper files cannot be reached there
+- [TOY LIMIT] `cat` in the terminal refuses files over 64 KiB | unaos/crates/user-midden/src/fsio.rs:15 | refused
+- [TOY LIMIT] `cat` in the kernel shell shows 8 KiB | K/shell.rs:1151 | the rest is cut, with a note
+- [TOY LIMIT] `hexdump` shows 4 KiB | K/shell.rs:1290 | cut
+- [TOY LIMIT] `sleep` stops at 10 seconds | K/shell.rs:2737 | scripts cannot wait
+- [TOY LIMIT] Shell history of 64 lines, 32 variables | K/shell.rs:2508, 2520 | older commands and extra variables are dropped or refused
+- [TOY LIMIT] Shell has no `>` or `<` | unaos/libs/sys/midden_core/src/lib.rs | output cannot be saved to a file
+- [TOY LIMIT] Shell has no `$VAR` | unaos/libs/sys/midden_core/src/lib.rs:641 | variables can be set and not used in a line
+- [TOY LIMIT] `grep` matches fixed text only | unaos/libs/sys/midden_core/src/lib.rs:654 | no patterns
+- [TOY LIMIT] No sort, sed, awk, diff, less, tar, zip, ln or chmod | unaos/libs/sys/midden_core/src/lib.rs:257-388 | ordinary shell work is not possible
+- [TOY LIMIT] A pipe into a program is sent as key presses, one byte each | unaos/crates/user-midden/src/main.rs:36-40 | only text can be piped
+- [TOY LIMIT] 8 pipes | unaos/crates/una-abi/src/lib.rs:2661 | the ninth is refused
+- [TOY LIMIT] File manager lists 2048 entries | K/video/quarry/live.rs:187 | files past that are not listed
+- [TOY LIMIT] File manager tree: 192 rows, 8 deep | K/video/quarry/live.rs:184, 189 | deeper folders are missing
+- [TOY LIMIT] File manager copies folders 6 deep | K/video/quarry/ops.rs:23 | deeper trees are not copied whole
+- [TOY LIMIT] A console program with a space in its path cannot be started | K/video/quarry/live.rs:1553 | "rename it"
+- [TOY LIMIT] Search looks 10 folders deep | K/fs/search.rs:21 | deeper files are not found
+- [TOY LIMIT] Wallpaper up to 4 MiB | K/video/wallpaper.rs:30 | an ordinary photo is refused
+- [TOY LIMIT] Clipboard of 4096 bytes | unaos/crates/una-abi/src/lib.rs:1697 | a page of text cannot be copied
+- [TOY LIMIT] Sound stops at 48 kHz | unaos/crates/una-abi/src/lib.rs:2725 | studio files are reduced or refused
+- [TOY LIMIT] FAT create through the program call takes 8.3 names; a long one is refused | K/shell.rs:4379, 8705 | long names fail for programs on the boot volume
+
+## 6. What a native program lacks
+- [TOY LIMIT] No environment variables ("envp is empty in v1") | unaos/crates/una-abi/src/lib.rs:1328 | programs cannot be told settings that way
+- [TOY LIMIT] 32 arguments, 255 bytes for a spawn | unaos/crates/una-abi/src/lib.rs:1342, 2497 | long command lines fail
+- [TOY LIMIT] Paths of 255 bytes | unaos/crates/una-abi/src/lib.rs:1305 | deep folders fail
+- [TOY LIMIT] The file-handle call takes 40-byte names | unaos/libs/sys/vein_ring3/src/files.rs:11-13 | ordinary paths do not fit
+- [TOY LIMIT] Stack of 1 MiB at most | unaos/crates/una-abi/src/lib.rs:1209 | deep work can crash
+- [TOY LIMIT] Memory is never handed back to the system | unaos/libs/sys/vein_ring3/src/heap.rs | a program that was once big stays big
+- [TOY LIMIT] Waiting on the network is a sleep-and-ask loop | unaos/crates/user-aether/src/net.rs:15 | wasted battery and delay
+- [TOY LIMIT] No call to make a folder alone, cut a file, lock it, link it or map it | unaos/crates/una-abi/src/lib.rs:1296-1301 | apps make folders by writing a placeholder file (unaos/crates/user-lumen/src/main.rs:1513)
+- [TOY LIMIT] No standard library for native programs; all are no_std | unaos/crates/user-*/src/main.rs | ordinary Rust or C programs cannot be built for UnaOS
+- [SHELL] Settings changes are not sent to programs | unaos/crates/user-prefs/src/main.rs:27 | programs ask again and again
+
+## 7. The same thing more than once
+- [DUPLICATE] Two network stacks, both live | unaos/crates/net/README.md:9-22, K/smolnet.rs | `nc` and `curl` use one, `ping` the other
+- [DUPLICATE] Three shells | K/shell.rs, unaos/crates/user-midden, handlers/midden | commands differ by window
+- [DUPLICATE] Three text editors and viewers | K/video/textedit.rs, K/video/fileview.rs, unaos/crates/user-una | different limits and different save rules
+- [DUPLICATE] Two browser faces | handlers/aether, unaos/crates/user-aether | the full one is not the one on UnaOS
+- [DUPLICATE] Two Lumens | vessels/lumen, unaos/crates/user-lumen | same
+- [DUPLICATE] Two Strias | handlers/stria, unaos/crates/user-stria | same
+- [DUPLICATE] CRC-32 written in at least eight places | K/hash.rs:71, unaos/libs/fs/kvstore_core/src/lib.rs:130, unaos/libs/media/pixel_core/src/crc.rs:55, unaos/libs/media/pixel_core/src/png/encode.rs:91, unaos/libs/sys/amber_core/src/crc32.rs:27, unaos/libs/sys/pathauth_core/src/lib.rs:587, handlers/facet/src/png.rs:13, tools/av1-check/src/main.rs:12 | a fix in one misses the rest
+- [DUPLICATE] SHA-256 written again in the aarch64 kernel | K/arch/aarch64/syscall.rs:17548, unaos/libs/sys/crypto_core/src/sha2.rs:236 | same
+- [DUPLICATE] SHA-256 written again in a tool | tools/foreman/src/verdict.rs:1007 | same
+- [DUPLICATE] Decompression in the kernel beside pixel_core's | K/selfhost/inflate.rs, unaos/libs/media/pixel_core/src/inflate.rs:660 | same
+- [DUPLICATE] PNG code in three or more places | K/video/facet.rs:342, unaos/libs/media/pixel_core/src/png/decode.rs:765, handlers/facet/src/png.rs:72, libs/lux/src/png.rs | same picture, different result possible
+- [DUPLICATE] FAT32 formatting in three places | K/install/fat32.rs, unaos/libs/sys/amber_core/src/fat32_format.rs, crate fatfs in unaos/builder | same
+- [DUPLICATE] Disk partition tables in three places | K/install/gpt.rs, unaos/libs/sys/amber_core/src/gpt.rs, unaos/builder/src/vm_image.rs | same
+- [DUPLICATE] JSON readers | unaos/libs/ml/infer_core/src/lib.rs:47, unaos/libs/sys/tls_core/src/ct/mod.rs:26, unaos/libs/sys/vein_core/src/lib.rs:45, unaos/libs/web/js_core/src/builtins/json.rs:33, and serde_json on the host | five readers
+- [DUPLICATE] File-name pattern matching | K/shell.rs:2147, unaos/libs/fs/matrix_core/src/ignore.rs:152, handlers/vaire/src/devtree.rs:873 | patterns can match differently
+- [DUPLICATE] theme.rs copied in four programs | unaos/crates/user-{aether,lumen,midden,una}/src/theme.rs | a look change is made four times
+- [DUPLICATE] txt.rs copied in the same four | unaos/crates/user-{aether,lumen,midden,una}/src/txt.rs | same
+- [DUPLICATE] System-call stubs written by hand per program | unaos/crates/user-prefs/src/main.rs:31, unaos/crates/user-stria/src/sys.rs, unaos/crates/user-aether/src/sys.rs, unaos/libs/sys/vein_ring3/src/sys.rs | same
+- [DUPLICATE] Path joining written twice | unaos/crates/user-midden/src/fsio.rs:31, unaos/crates/user-una/src/fs.rs:42 | same
+- [DUPLICATE] Host audio library beside audio_core | libs/resonance, unaos/libs/media/audio_core | same
+
+## 8. Build and test crutches
+- [BUILD CRUTCH] The kernel's default build turns on nothing; about 50 `UNAOS_…=1` lines make the real OS | unaos/crates/kernel/Cargo.toml:8, unaos/scripts/image-line.env:19-71 | forget one line and part of the OS is gone
+- [BUILD CRUTCH] Login is a knob | unaos/scripts/image-line.env:29 | without it there are no users or passwords
+- [BUILD CRUTCH] The windowed desktop is a knob | unaos/scripts/image-line.env:41 | without it there is no desktop on x86
+- [BUILD CRUTCH] The native filesystem as root is a knob | unaos/scripts/image-line.env:65 | without it the OS runs from FAT
+- [BUILD CRUTCH] The file manager is a knob | unaos/scripts/image-line.env:59 | same pattern
+- [BUILD CRUTCH] SATA disks are two knobs | unaos/scripts/image-line.env:63-64 | same
+- [BUILD CRUTCH] Sound is a knob | unaos/scripts/image-line.env:67 | same
+- [BUILD CRUTCH] Sockets for programs are a knob | unaos/scripts/image-line.env:48 | same
+- [BUILD CRUTCH] Wi-Fi is six numbered knobs | unaos/scripts/image-line.env:31-36 | same
+- [BUILD CRUTCH] Test and witness switches are on in the shipping line, among them a test tone | unaos/scripts/image-line.env:19, 43, 68 | the shipped image is also a test image
+- [BUILD CRUTCH] That line describes one machine, a 2012 MacBook Pro | unaos/scripts/image-line.env | other computers have separate lines
+- [BUILD CRUTCH] The VM image is a different OS: no terminal, UNA or CAD program built, a 64 MiB disk, source archive removed | unaos/arroyo:10468-10489 | a person trying UnaOS in a VM does not get UnaOS as shipped
+- [BUILD CRUTCH] A compiler, linker or library that fails to fetch is left out and the image still builds | unaos/arroyo:3982, 4000-4111 | an image can ship with no compiler, noted only in the build log
+- [BUILD CRUTCH] The tests for those parts then skip | unaos/arroyo:3982 | a missing compiler is not a failure
+- [BUILD CRUTCH] Missing fonts are also left out quietly | unaos/arroyo:10295-10335 | plain text look
+- [BUILD CRUTCH] Test files are fetched with curl and skipped when offline | unaos/builder/src/main.rs:304-307 | the media test covers less
+- [BUILD CRUTCH] One disk test is run a second time and the second answer stands | unaos/arroyo:14309-14314 | a sometimes-failing test reads as a pass
+- [BUILD CRUTCH] Some disk layouts and the self-host run have no expected-result file | unaos/arroyo:5715-5725 | those runs are not checked line by line
+- [BUILD CRUTCH] An old kernel (June 2026) and loader are checked in | unaos/build/esp/kernel.elf, unaos/build/esp/EFI/BOOT/BOOTAA64.EFI | stale files that look bootable
+- [BUILD CRUTCH] The Orin loader installs a made-up ACPI table to make NVIDIA's firmware skip a step | unaos/crates/bootloader/src/main.rs:1048, 1118 | USB on Orin rests on tricking the firmware
+- [BUILD CRUTCH] The Orin USB firmware package writes a stub when the real file is missing | unaos/crates/xusb-fw/build.rs:39 | the build passes, USB does not work
+- [BUILD CRUTCH] Stray files in the tree: a compiler crash dump, a test script, a loose source file | rustc-ice-2026-10-06T21_00_03-18173.txt, run_test.sh, unaos/libs/test_fetch.rs | clutter
+
+## 9. Documents that say what the tree does not do
+- [DOC CLAIM] "hand-rolled TCP/IP ✅" while smoltcp is the default | README.md:81, unaos/crates/net/README.md:9-14 | wrong idea of what is ours
+- [DOC CLAIM] "drives USB storage but not IDE/SATA" while SATA and NVMe drivers exist | README.md:190, K/drivers/ahci.rs, K/drivers/nvme.rs | the README undersells it
+- [DOC CLAIM] "no absolute pixel sizes" while four programs are fixed at 288 | README.md:123, unaos/crates/user-aether/src/main.rs:131 | wrong
+- [DOC CLAIM] Aether is listed as "Design-stage" at about 174,000 lines | README.md:54 | wrong
+- [DOC CLAIM] The Codex calls Aether "JS-enabled"; the native one runs no script | docs/CODEX.md (table, Aether), unaos/crates/user-aether/src/net.rs:45 | wrong on UnaOS
+- [DOC CLAIM] The Codex lists five handlers with working roles that hold no code | docs/CODEX.md (table), handlers/{obsidian,xenolith,zircon,junct,helm} | no status in the table
+- [DOC CLAIM] The Codex says every machine move passes Helm; Helm's handler has no code | docs/CODEX.md section 5, handlers/helm/src/lib.rs:34 | a safety step described as present
+- [DOC CLAIM] "No identity or authorization layer yet … any code that runs can do anything" while login and access rules exist | docs/SECURITY.md:51-52, K/fs/users.rs, K/fs/pathauth.rs | the security page contradicts itself
+- [DOC CLAIM] Roadmap shows memory setup, paging and NVMe as not done | unaos/README.md:62-69 | stale
+- [DOC CLAIM] Double buffering is ticked and marked "In Progress" on one line | unaos/README.md:49 | stale
+- [DOC CLAIM] The `MmioDoorbell` trait is described as the fix; no such trait was found | unaos/README.md:35, docs/CODEX.md section 6 | describes code that is not there
+- [DOC CLAIM] The clock is listed as still to do | docs/ROADMAP.md:384, K/clock.rs | stale
+- [DOC CLAIM] Rows SH-3 and SH-4 appear twice or more | docs/ROADMAP.md:127-131 | a broken table
+- [DOC CLAIM] The x86 column is mostly "?" | docs/PRODUCT.md:11-44 | the capability page cannot answer for the main machine
+- [DOC CLAIM] Help says `help` lists every command; the terminal program serves 13 | docs/help/shell.md:7, unaos/libs/sys/midden_core/src/lib.rs:1944 | the person is told of commands that refuse
+- [DOC CLAIM] The preferences package describes a fixed table; its code uses the real store | unaos/crates/user-prefs/Cargo.toml:7, unaos/crates/user-prefs/src/main.rs:23-27 | stale
+
+## 10. UNSURE (not counted)
+- Kernel desktop editor saves by a side file and swap (K/video/textedit.rs:481), in place on UnaFS. I did not follow the in-place path to the disk.
+- Holocron: I did not trace whether a cut store file can be rebuilt from another copy.
+- Pi graphics programs appear to come from Mesa's compiler on the host (scripts/pi-v3d26-mesa-compile.c). I did not trace whether the kernel carries the output.
+- `dns` in the shell is written for aarch64 only (K/shell.rs:6019), while the command table lists it always. I did not trace what x86 prints.
+- AETHER, UNA and MIDDEN are not named in image-line.env. They look to be staged regardless and gated only for tests (arroyo:1358-1363). I did not follow every image recipe.
+- FAT long names: comments say 8.3 only, while the shell's `mv` handles a long name (K/shell.rs:8707). Creation was not traced.
+- Truncated test runs counting as a pass (docs/QUEUE.md) reads as fixed here (arroyo:6440-6700). Not run.
+- Local-time zone for native programs: the desktop has it; I found no call that gives it to a program.
+
+## 11. NOT READ
+- handlers/: aether, amber_bytes, comscan, facet, geode, holocron, matrix, mica, principia, stria, tabula, vaire, vein, vug: marker lines, README lines or package lists only.
+- libs/: bandy, gneiss_pal, quartzite, text_host, lux, resonance, euclase, elessar, doc_host: marker lines and package lists only.
+- vessels/ (all nine) and tools/ (all): marker lines only. vessels/una-installer was not read as an installer.
+- unaos/libs/{cad,fs,media,ml,net,sys,text,vcs,web}: marker lines and named limits only.
+- unaos/scripts beyond image-line.env; unaos/arroyo and unaos/builder read in parts.
+- unaos/crates/bootloader: function list and the Orin section only.
+- Kernel-resident apps in K/video: limits and markers only; settings.rs rows were not each traced from switch to effect.
+- docs/dev/OS/*, docs/dev/USERLAND/*, docs/dev/LEDGER.md, docs/MILESTONES.md, docs/dev/evidence: apart from single lines.
+- Outside crates' own source; kits/; fonts/.
+
+## 12. Marker hits (not counted)
+Picked by pattern from the search, tests and known false matches dropped; not each judged by hand. Text cut at 150 characters; a line whose text holds a claim word shows its place only.
+
+- unaos/libs/cad/brep_core/src/bool.rs:46 | | case                                                           | stays             | owed                       |
+- unaos/libs/cad/brep_core/src/curve.rs:2 | VUG-BREP-NURBS-SURF, owed) and `Frame`, the orthonormal placement every curve and surface is written in.
+- unaos/libs/cad/brep_core/src/fillet/chain.rs:22 | Refused by name: a chamfer of a chain (`Unsupported`, owed FILLET-CHAIN-CHAMFER); a wall not perpendicular to F or
+- unaos/libs/cad/brep_core/src/fillet/chain.rs:97 | return Err(Refusal::Unsupported("chamfer of a tangent chain of lines and arcs (owed FILLET-CHAIN-CHAMFER)"));
+- unaos/libs/cad/brep_core/src/fillet/mod.rs:28 | 4. Per end vertex: exactly three edges (more is VUG-BREP-3-DEGREE, owed; two refuse "only two faces meet",
+- unaos/libs/cad/brep_core/src/lib.rs:112 | No closed-form intersection is implemented for this surface pair (VUG-BREP-SSI owed).
+- unaos/libs/cad/brep_core/src/lib.rs:167 | vertex blend is VUG-BREP-3-CORNER-UNEQUAL, owed.
+- unaos/libs/cad/brep_core/src/names.rs:27 | writes a face's `src`, so no word changes. Vertex rings are compared exactly (owed VUG-BREP-MERGE-VERTEX-LIFT).
+- unaos/libs/cad/brep_core/src/names.rs:44 | and vertices keep the strict rule (owed VUG-BREP-NAMES-EDGE-LIFT).
+- unaos/libs/cad/brep_core/src/pattern.rs:10 | measured, owed VUG-BREP-PATTERN-OVERLAP with the trimmed-face arcs), no solid `Empty`, more than one solid `Split`,
+- unaos/libs/cad/brep_core/src/pattern.rs:23 | One boolean against all instances at once is owed (VUG-BREP-PATTERN-BATCH).
+- unaos/libs/cad/brep_core/src/surface.rs:186 | are kept whole. A parabola or hyperbola section refuses `Unsupported` by name (no such edge curve; owed
+- unaos/libs/cad/brep_core/src/surface.rs:189 | torus) is `NotClosedForm` by name (VUG-BREP-SSI owed, marching).
+- unaos/libs/cad/doc_core/src/diff.rs:11 | an Added (VUG-DOC-DIFF-RENAME owed).
+- unaos/libs/cad/doc_core/src/lex.rs:441 | let mut todo: Vec<String> = self.sources.get(body).cloned().unwrap_or_default();
+- unaos/libs/cad/doc_core/src/lib.rs:473 | all instances (owed VUG-BREP-PATTERN-BATCH) is what raises it.
+- unaos/libs/cad/doc_core/src/lib.rs:662 | A second machine statement: one machine per document (VUG-DOC-SETUPS owed).
+- unaos/libs/cad/doc_core/src/replay.rs:66 | one solid named by one statement (keeping the pieces is VUG-DOC-BOOL-SPLIT, owed).
+- unaos/libs/cad/fea_core/Cargo.toml:11 | # stiffness D and its Bond rotation; libm for the one sqrt (von Mises), MATH-ONE SR362. No private stand-in.
+- unaos/libs/cad/fea_core/src/estimate.rs:26 | between the two peaks; choosing one reported field is owed (FEA-FIELD-ONE).
+- unaos/libs/cad/fea_core/src/estimate.rs:7 | two meshes' peaks differ by 1.09 %; a sound peak statement is owed, FEA-PEAK-ESTIMATE).
+- unaos/libs/cad/fea_core/src/kinds.rs:746 | part, the same on every mesh. MEASURED (tests/sr1503_measure.rs; the share at h coarse / mid / fine): the stub
+- unaos/libs/cad/fea_core/src/kinds.rs:748 | corner, 0.337 / 0.326 / 0.339 (real); the fixed-free column 0.036 / 0.043 / 0.046; the stub 20 long 0.49 / 0.42 / 0.49.
+- unaos/libs/cad/fea_core/src/kinds.rs:749 | The zone one element wide gave the clamped stub 1.00 / 0.72 / 0.49: local, then not, as the mesh was refined.
+- unaos/libs/cad/fea_core/src/result.rs:14 | jump; a study has one material, so there is none (a multi-material study must average per material, owed).
+- unaos/libs/cad/fea_core/src/result.rs:20 | surface in bending), so choosing one reported field is owed (FEA-FIELD-ONE, once graded meshes exist).
+- unaos/libs/cad/geom_core/src/predicates.rs:20 | faster) are owed (VUG-GEOM-ADAPT).
+- unaos/libs/cad/make_core/src/gcode.rs:6 | M104 / M109 / M140 / M190, the E axis, G92 E), LinuxCNC's RS274NGC. STEP-NC (AP238) is a reader owed
+- unaos/libs/cad/make_core/src/lib.rs:16 | duration from [`plan::durations`] (trapezoid, no jerk; owed VUG-MAKE-QUEUE turns it into the queue). Today the
+- unaos/libs/cad/make_core/src/op.rs:10 | a rectangle, entered from the side). The rest refuse by name with their owed id.
+- unaos/libs/cad/make_core/src/op.rs:408 | candidates, VUG-MAKE-ARCFIT-DROP owed), whose link is no longer than DC and keeps the tool radius from the
+- unaos/libs/cad/make_core/src/review.rs:4 | The review Helm's gate reads (CODEX §5: Principia's levels pass / ask / refuse; VUG-HELM owed).
+- unaos/libs/cad/make_core/src/sim.rs:53 | A nozzle, a beam or a torch removes no material by its shape (VUG-MAKE-SIM-FDM, the laser owed).
+- unaos/libs/cad/make_core/src/validate.rs:28 | An Op whose generator is owed, with the owed id.
+- unaos/libs/cad/make_core/src/validate.rs:47 | No way into the cut: no room for the helix and the tool is not centre-cutting (the ramp entry is owed).
+- unaos/libs/cad/material_core/Cargo.toml:11 | # the Bond rotation; no libm (every formula here is + - * /), no private stand-in.
+- unaos/libs/cad/photo_core/src/fit.rs:4 | Step 6: primitives. A loop is simplified by Douglas-Peucker at 2 σ; a DP vertex turning at least [`CORNER_DEG`]
+- unaos/libs/cad/photo_core/src/lib.rs:152 | The outer boundary, CCW, simplified at 2 σ (Douglas-Peucker vertices), paper mm.
+- unaos/libs/cad/photo_core/src/lib.rs:154 | Each hole's boundary, CW, simplified the same way.
+- unaos/libs/cad/photo_core/src/sketch.rs:15 | sharing two tangent arcs are already parallel); Symmetric is owed (VUG-PHOTO-SYMMETRIC);
+- unaos/libs/cad/pump_core/src/pump.rs:1487 | (M106_M107.cpp; M106's `T` is EXTRA_FAN_SPEED's temporary speed, not an index). A Vec keyed by index, so no cap
+- unaos/libs/cad/pump_core/src/pump.rs:1527 | VUG-COMSCAN-RESUME-TOOL-FANCOUNT owed).
+- unaos/libs/cad/pump_core/src/pump.rs:69 | Marlin asked for a line again (VUG-COMSCAN-MARLIN-RESEND owed).
+- unaos/libs/cad/scan_core/src/deviation.rs:829 | smallest and middle pair; None when neither pair or both (three near-equal: SR615's four, owed).
+- unaos/libs/cad/scan_core/src/tsdf.rs:386 | lateral silhouette test is VUG-SCAN-TSDF-EDGE-LATERAL (owed).
+- unaos/libs/cad/scan_core/src/tsdf.rs:439 | so it was not built (VUG-SCAN-TSDF-EDGE-SUBPIXEL-LINE, VUG-SCAN-TSDF-EDGE-LATERAL-SAMPLE owed).
+- unaos/libs/cad/sketch_core/Cargo.toml:11 | # (VUGSHIMSWAP SR473): lib.rs `use geom_core as geom;` (Tol, Vec2, Arc2, area); no private stand-in remains.
+- unaos/libs/cad/step_core/src/write.rs:269 | solid with a void shell (BREP_WITH_VOIDS is VUG-STEP-VOIDS, owed), a shell or face outside every solid.
+- unaos/libs/cad/volmesh_core/src/general.rs:796 | the round pocket), each by a tiling restart it no longer needs: owed VOLMESH-NEAR-TIE for the seat to rule.
+- unaos/libs/cad/volmesh_core/src/lib.rs:128 | rounds would not converge), so the body refuses `SharpEdge` (owed VOLMESH-SHARP).
+- unaos/libs/cad/volmesh_core/src/lib.rs:246 | radius (a tangent arc makes the corner 180 degrees). The general fix, concentric-shell splitting, is owed as
+- unaos/libs/cad/volmesh_core/src/lib.rs:255 | h squared). Conformity to curves that nearly touch at any h is owed to the general mesher, VOLMESH-GENERAL.
+- unaos/libs/cad/vugface_core/src/journal/fix.rs:179 | a solid's chain, so `regenerate` refuses them and the journal never carries one (owed VUG-FACE-JOURNAL-SOLIDFAULT-FIX).
+- unaos/libs/cad/vugface_core/src/journal/fix.rs:41 | conflicting constraints, never the origin's (at [0 0]). Every other failure offers nothing (a choice: owed
+- unaos/libs/cad/vugface_core/src/lib.rs:12 | [`math`]: the f32 vector maths of the camera and raster (a transcription of euclase's; owed VUG-FACE-MATH-ONE).
+- unaos/libs/cad/vugface_core/src/lib.rs:18 | still answers itself (its photo and scan roads, owed F1-PHOTO / F1-DEVIATION) are the [`view::Face`] trait's, and
+- unaos/libs/cad/vugface_core/src/math.rs:11 | host face no longer links euclase). Owed VUG-FACE-MATH-ONE: euclase's maths split into a no_std crate both link,
+- unaos/libs/cad/vugface_core/src/raster.rs:5 | honest first face, measured — quartzite's gpu_view forwards no input to a vessel and euclase has no depth / lit-mesh pipeline yet (VUG-FACE-GPU owed).
+- unaos/libs/cad/vugface_core/src/study/mod.rs:4 | THE STUDY SCREEN (VUGSTUDYFACE, LEDGER SR1443-SR1447; the owed F4): a person sets up, runs and reads a linear static
+- unaos/libs/cad/vugface_core/src/view.rs:425 | A release: a click picks (Pick) or would open the menu (Menu, owed); true when the frame changed.
+- unaos/libs/cad/vugface_core/src/view.rs:543 | such road answers its rows with the defaults. Every row is TEMPORARY: it exists because the host's photo.rs and
+- unaos/libs/cad/vugface_core/src/view.rs:544 | deviation.rs have not moved into this core yet (owed F1-PHOTO, F1-DEVIATION, each its own arc); when a road moves,
+- unaos/libs/fs/fatswap_core/src/lib.rs:158 | THE PUBLISH IS THE IMMEDIATE ONE-SECTOR WRITE, NEVER THE DEFERRED SD `PEND` PATH
+- unaos/libs/fs/fatswap_core/src/lib.rs:159 | (`fs/fat.rs` `publish_dirent`): A DEFERRED COMMIT IS NOT A COMMIT.
+- unaos/libs/fs/fatswap_core/src/lib.rs:473 | NEVER the deferred SD `PEND` path (`fs/fat.rs` `publish_dirent`): a deferred commit is not a
+- unaos/libs/fs/unafs/src/btree.rs:1187 | Runs against a [`Deferred`] store, so no block this mutation retires can
+- unaos/libs/fs/unafs/src/btree.rs:1193 | store: &mut Deferred<'_, S>,
+- unaos/libs/fs/unafs/src/btree.rs:1247 | Run [`Self::commit_path`] against a deferred-release wrapper and, only
+- unaos/libs/fs/unafs/src/btree.rs:1255 | let mut deferred = Deferred {
+- unaos/libs/fs/unafs/src/btree.rs:1259 | self.commit_path(&mut deferred, path)?;
+- unaos/libs/fs/unafs/src/btree.rs:1260 | core::mem::take(&mut deferred.freed)
+- unaos/libs/fs/unafs/src/btree.rs:1547 | struct Deferred<'s, S: NodeStore> {
+- unaos/libs/fs/unafs/src/btree.rs:1552 | impl<S: NodeStore> NodeStore for Deferred<'_, S> {
+- unaos/libs/fs/unafs/src/fs.rs:1409 | Dummy: the format commit writes `other()` == slot A.
+- unaos/libs/fs/unafs/src/fs.rs:2119 | the hold off and nothing staged before, then this — valid for the ops whose one commit is deferred to the caller
+- unaos/libs/fs/unafs/src/fs.rs:3162 | let mut stub = inode.clone();
+- unaos/libs/fs/unafs/src/fs.rs:3163 | stub.chunks.truncate(k);
+- unaos/libs/fs/unafs/src/fs.rs:3164 | let inode_bytes = crate::codec::serialize(&stub)?;
+- unaos/libs/fs/unafs/src/fs.rs:4072 | let mut stub = Inode::new(0, FileKind::File);
+- unaos/libs/fs/unafs/src/fs.rs:4073 | stub.parent = parent_id;
+- unaos/libs/fs/unafs/src/fs.rs:4074 | stub.name = Some(String::from(name));
+- unaos/libs/fs/unafs/src/fs.rs:4075 | stamp_all(&mut stub);
+- unaos/libs/fs/unafs/src/fs.rs:4081 | stub.large_attributes.insert(key.clone(), alloc::vec![any.clone(); n.max(1) as usize]);
+- unaos/libs/fs/unafs/src/fs.rs:4083 | stub.attributes.insert(key.clone(), value.clone());
+- unaos/libs/fs/unafs/src/fs.rs:4107 | let meta = if self.superblock.indexed() { stub.meta_bytes().len() } else { 0 };
+- unaos/libs/fs/unafs/src/fs.rs:4108 | let inline = stub.inline_extent_count_with(meta.saturating_add(vt_extra))?;
+- unaos/libs/fs/unafs/src/fs.rs:551 | The owed flush was asked for before a write and refused: no write goes on until it is answered.
+- unaos/libs/fs/unafs/src/fs.rs:5917 | UNWINDPOISON (SR10338): an owed flush the disk refused holds every write.
+- unaos/libs/fs/unafs/src/inode.rs:445 | let mut stub = self.clone();
+- unaos/libs/fs/unafs/src/inode.rs:446 | stub.chunks.clear();
+- unaos/libs/fs/unafs/src/inode.rs:447 | let fixed = crate::codec::serialize(&stub)?.len().saturating_add(extra);
+- unaos/libs/fs/unafs/src/nameindex.rs:128 | is not a fault — it is owed a build).
+- unaos/libs/fs/unafs/src/storage.rs:518 | Useful for testing and temporary filesystems.
+- unaos/libs/fs/unafs/src/storage.rs:588 | Let's return OutOfBounds for now to be safe, unless we want auto-growth on read (which is weird).
+- unaos/libs/fs/usage_core/README.md:50 | read of a snapshot's block set (owed, the seat's S1).
+- unaos/libs/fs/usage_core/README.md:55 | - Left out: duplicate files (content hashing is a platform cost, owed with its measurement) and caches (no rule in the
+- unaos/libs/fs/usage_core/src/browse.rs:23 | this rule (owed).
+- unaos/libs/fs/usage_core/src/browse.rs:8 | sidebar today, the UNA tree pane owed) only draws widgets and feeds its clocks; it chooses nothing.
+- unaos/libs/fs/usage_core/src/candidates.rs:12 | contents hashed — a platform cost, owed with its measurement) and caches (no rule in the tree names a path a
+- unaos/libs/fs/usage_core/src/face.rs:24 | 99a98dab6: RASTER-ONE owed), colours only by palette_core token, words only through the caller's [`Text`] hook,
+- unaos/libs/fs/wholefile_core/src/deferred.rs:106 | let mut d = Deferred::new(BUSY_BUDGET, 1000);
+- unaos/libs/fs/wholefile_core/src/deferred.rs:114 | let mut d = Deferred::new(BUSY_BUDGET, 1000);
+- unaos/libs/fs/wholefile_core/src/deferred.rs:124 | let mut d = Deferred::new(BUSY_BUDGET, 1000);
+- unaos/libs/fs/wholefile_core/src/deferred.rs:135 | let mut d = Deferred::new(BUSY_BUDGET, 1000);
+- unaos/libs/fs/wholefile_core/src/deferred.rs:145 | let mut d = Deferred::new(BUSY_BUDGET, 1000);
+- unaos/libs/fs/wholefile_core/src/deferred.rs:153 | let mut d = Deferred::new(BUSY_BUDGET, 1000);
+- unaos/libs/fs/wholefile_core/src/deferred.rs:167 | let mut d = Deferred::new(Budget { ms: 2000, tries: 3 }, 1000);
+- unaos/libs/fs/wholefile_core/src/deferred.rs:176 | let mut d = Deferred::new(BUSY_BUDGET, 1000);
+- unaos/libs/fs/wholefile_core/src/deferred.rs:183 | let mut d = Deferred::new(Budget { ms: 2000, tries: u32::MAX }, 0);
+- unaos/libs/fs/wholefile_core/src/deferred.rs:38 | The state of one deferred read (one per thing read).
+- unaos/libs/fs/wholefile_core/src/deferred.rs:40 | pub struct Deferred {
+- unaos/libs/fs/wholefile_core/src/deferred.rs:49 | impl Deferred {
+- unaos/libs/fs/wholefile_core/src/deferred.rs:52 | Deferred { budget, cadence_ms, first_busy: None, tries: 0, unreadable: false, next_ask: 0 }
+- unaos/libs/fs/wholefile_core/src/deferred.rs:74 | self = Deferred::new(self.budget, self.cadence_ms);
+- unaos/libs/fs/wholefile_core/src/deferred.rs:8 | of its loop, or the next fault on the same page. [`Deferred`] keeps that caller's state against the SAME [`Budget`]
+- unaos/libs/fs/wholefile_core/src/lib.rs:35 | mod deferred;
+- unaos/libs/fs/wholefile_core/src/lib.rs:36 | pub use deferred::{Deferred, Outcome, Phase}; // BUSYACCOUNTS (SR10241): the busy retry for a caller that may not sleep
+- unaos/libs/fs/wholefile_core/src/presence.rs:101 | No block device at the ask: nothing held (no file can be reached), the rebuild is owed when a device appears.
+- unaos/libs/fs/wholefile_core/src/presence.rs:117 | No device yet: owed.
+- unaos/libs/fs/wholefile_core/src/presence.rs:119 | Held now (`first`: the hold began with this answer); `phase` is the Deferred's word.
+- unaos/libs/fs/wholefile_core/src/presence.rs:141 | The native ACL store's decision: state plus the ONE re-ask pacing (the existing [`Deferred`]: the busy budget from the
+- unaos/libs/fs/wholefile_core/src/presence.rs:146 | pace: Deferred,
+- unaos/libs/fs/wholefile_core/src/presence.rs:155 | AclStore { state: AclState::Unasked, pace: Deferred::new(BUSY_BUDGET, 1000), seen: false }
+- unaos/libs/fs/wholefile_core/src/presence.rs:186 | doubt, never absence. An unplug (no device) is still owed, not held: nothing is reachable.
+- unaos/libs/fs/wholefile_core/src/presence.rs:21 | use crate::{Deferred, Outcome, Phase, BUSY_BUDGET};
+- unaos/libs/fs/wholefile_core/src/presence.rs:304 | Something that exists did not answer: the caller's Deferred decides Waiting or Unreadable, with this cause.
+- unaos/libs/fs/wholefile_core/src/seat.rs:340 | The time-only pace of one deferred read (the `Deferred` rule without the try count).
+- handlers/aether/Cargo.toml:14 | #   svg             — `resvg` rasterises SVG (vector is not pixel_core's domain; chicken wire, owed to Facet).
+- handlers/aether/Cargo.toml:69 | # HTTPCORE (SR51): tokio-tungstenite deleted — no live caller (api/websockets.rs is a stub); an RFC 6455 client is owed.
+- handlers/aether/README.md:156 | | `tokio-tungstenite` | Declared for the WebSocket API; **`api/websockets.rs` is still a stub and nothing in `src/` references the crate.** |
+- handlers/aether/src/api/platform.rs:1150 | __ledger('crypto.subtle-unimplemented');
+- handlers/aether/src/chrome/host.rs:263 | HTTP client exposes no peer-certificate accessor yet (owed; see the AETHERCHROME landing report).
+- handlers/aether/src/chrome/host.rs:424 | left) -> (its `Content-Type`, its body). [`fetch_once`] in the shell; a stub in the KATs.
+- handlers/aether/src/css/mod.rs:1586 | the old lowering rewrote is not a css_core pseudo-class: owed.)
+- handlers/aether/src/css/mod.rs:1857 | (`-webkit-text-decoration-color`: AETHER-CSS-VENDOR-ALIAS-TEXT-DECORATION-COLOR owed), and the old
+- handlers/aether/src/css/mod.rs:2010 | (owed AETHER-CSSOM-FONT-RELATIVE-EX-CH). `None` when that declaration is not font-relative: the spec road reads it.
+- handlers/aether/src/css/mod.rs:3066 | call did not; skipped when the @container round is owed, whose sizes the set may depend on): at most ONE rebuild
+- handlers/aether/src/css/mod.rs:3084 | of the inherited properties (and a promoted text child, which takes its box parent's values) are owed
+- handlers/aether/src/css/mod.rs:526 | dialog without an `open` attribute is `display: none`). Owed beside it, once css_core parses the pseudo-classes
+- handlers/aether/src/css/mod.rs:540 | CanvasText` — is owed). `dialog:modal`'s `max-width` / `max-height` are the spec's `calc(100% - 6px - 2em)`
+- handlers/aether/src/fonts/mod.rs:446 | the inline box, as Blink paints it: recalled, not measured; AETHER-CSS-TEXT-DECORATION-OVERLINE-METRIC-CHROMIUM owed).
+- handlers/aether/src/fonts/mod.rs:567 | No size: a [`FontSel`] carries none, so `opsz` stays the face's default (owed AETHER-HOSTWGHT-OPSZ-AUTO).
+- handlers/aether/src/fonts/shape.rs:240 | and the spacing in px, with `small_caps` off. LTR only (owed AETHER-FONT-VARIANT-CAPS-BIDI): an RTL advancer
+- handlers/aether/src/fonts/webfont.rs:11 | transform — not implemented, so such a face is ledgered and the next source is tried.
+- handlers/aether/src/fonts/webfont.rs:429 | lazy_ask(&wanted, sheets.is_empty()); crate::js::window::fontfaceset_settle(); // AETHERFONTFACELAZYLOAD (SR1253): the deferred rules a used family / 
+- handlers/aether/src/fonts/webfont.rs:804 | AETHERFONTFACELAZYLOAD (SR1253): one deferred `@font-face` rule: family (lower case), descriptors, `unicode-range` and the
+- handlers/aether/src/fonts/webfont.rs:819 | is per engine thread and only grows (the shaper has no document in hand: AETHER-FONTFACE-LAZY-PER-DOCUMENT owed).
+- handlers/aether/src/fonts/webfont.rs:824 | the families any @font-face of the last cascade declares (registered or deferred).
+- handlers/aether/src/fonts/webfont.rs:887 | nested frame, not the loader's, not failed) is deferred to [`lazy_ask`] (true: the rule tries no other source).
+- handlers/aether/src/fonts/webfont.rs:921 | AETHERFONTFACELAZYLOAD (SR1253): the end of [`apply_rules`]: this cascade's deferred rules that are needed go to
+- handlers/aether/src/images/mod.rs:584 | PDFICC (SR358): a tagged raster converts to sRGB as browsers convert it (no CSS `color-profile`: owed) — the decoded
+- handlers/aether/src/images/mod.rs:759 | environment change owed (AETHER-IMG-ENVIRONMENT-CHANGE), a zoom or resize after load keeps showing the stored bitmap.
+- handlers/aether/src/js/controls.rs:2624 | documents no script saw: `control_value`'s guard). Read by the render's file status before the `value` stand-in.
+- handlers/aether/src/js/controls.rs:2690 | (no `select` event: AETHER-INPUT-SELECT-EVENT owed).
+- handlers/aether/src/js/controls.rs:2758 | engine has no validation bubble (owed AETHER-FORMS-VALIDATION-BUBBLE): the report is that focus and the events.
+- handlers/aether/src/js/cssom.rs:1877 | cannot drift (owed AETHER-CSSOM-SHORTHAND-TABLE-SERIALIZE / -INITIAL).
+- handlers/aether/src/js/cssom.rs:2160 | never reach here ([`expand`]'s guards). layout_core reads no border-image (owed AETHER-BORDER-IMAGE-PAINT).
+- handlers/aether/src/js/cssom.rs:3037 | initial (owed AETHER-CSSOM-INITIAL-GRAMMAR-ROWS). Built on SR1092's [`shorthand_from`].
+- handlers/aether/src/js/cssom.rs:3053 | and most background-* have no `initial_value` row), so they read "" (owed AETHER-CSSOM-INITIAL-GRAMMAR-ROWS).
+- handlers/aether/src/js/cssom.rs:3157 | None is a SHORTHANDS row or a longhand of one (the white-space / text-wrap rows are owed).
+- handlers/aether/src/js/cssom.rs:3199 | owed AETHER-CSSOM-BORDER-COMPUTED).
+- handlers/aether/src/js/cssom.rs:3251 | Owed AETHER-CSSOM-BORDER-COMPUTED / AETHER-CSSOM-INITIAL-GRAMMAR-ROWS: border / outline / background still
+- handlers/aether/src/js/cssom.rs:3319 | (owed AETHER-CSSOM-BORDER-SIDE-STYLE-COLUMNS): the cascaded text stands.
+- handlers/aether/src/js/cssom.rs:3336 | other axis's shift: owed AETHER-CSSOM-NESTED-SCROLLER-FIXED-AXIS). The walk pops a parent before its children.
+- handlers/aether/src/js/cssom.rs:3738 | inline under a `display: none` INLINE ancestor reads its (0) used size: the edge is owed in the SR1194 row.
+- handlers/aether/src/js/cssom.rs:3812 | no-quirks; body in quirks mode is owed AETHER-SCROLL-ROOT-QUIRKS).
+- handlers/aether/src/js/cssom.rs:4074 | touched and no CSSOM overlay applies (owed AETHER-SHADOW-STYLESHEETS).
+- handlers/aether/src/js/cssom.rs:4565 | host element and 0 (Chromium's answer for the shadow-included case; AETHER-CARET-FROM-POINT-SHADOW owed); over an
+- handlers/aether/src/js/custom.rs:480 | window::install: replaces the platform.rs stub).
+- handlers/aether/src/js/forms.rs:356 | the AETHERFORMS owed user-click path): after the shell's `submit` event, the entry list through the
+- handlers/aether/src/js/html.rs:1854 | AETHERMEDIA2 (SR134): "probably" only for codecs Stria really decodes; a stand-in codec is "maybe"
+- handlers/aether/src/js/loader.rs:218 | end" (deferred scripts, DOMContentLoaded, async scripts, load), and drains the boot event loop.
+- handlers/aether/src/js/loader.rs:250 | let mut ctx = Box::new(ParserCtx { tb, tz, blocking: None, deferred: Vec::new(), asap: Vec::new(), nesting: 0 });
+- handlers/aether/src/js/loader.rs:292 | Keep the context (with the deferred lists) for the end; the arena now owns the doc.
+- handlers/aether/src/js/loader.rs:409 | with_ctx(|c| c.deferred.push(el));
+- handlers/aether/src/js/loader.rs:427 | with_ctx(|c| c.deferred.push(el));
+- handlers/aether/src/js/loader.rs:633 | let deferred = ctx.deferred.clone();
+- handlers/aether/src/js/loader.rs:641 | for el in deferred {
+- handlers/aether/src/js/loader.rs:664 | window_load_tail(&mut engine.vm, false); // AETHERWINDOWLOADWAITSIMAGES (SR1223): the load tail, owed while an eager img of the document is in flight 
+- handlers/aether/src/js/loader.rs:66 | deferred: Vec<usize>,
+- handlers/aether/src/js/loader.rs:867 | fires an owed load whatever is still in flight, so a driver that never ticks never loses it.
+- handlers/aether/src/js/loader.rs:894 | image inputs, posters, CSS images and fonts are never in flight on the engine today (owed on the handlers sheet).
+- handlers/aether/src/js/loader.rs:900 | if crate::css::stylesheets_block_load() { return true; } // AETHERLOADWAITSSTYLESHEETS (SR1250): a blocking stylesheet, its @imports or the parser lin
+- handlers/aether/src/js/loader.rs:93 | the AETHERSHADOW owed loader hook). The tree builder works on the document while it is out of the
+- handlers/aether/src/js/mod.rs:686 | AETHERSHADOW: an observer microtask or custom element reactions a mutation owed without a
+- handlers/aether/src/js/mod.rs:839 | dom::selection::bind_get_selection(&mut vm); // the live Selection from the first script (the stub that shadowed it is gone — AETHERWPT3 fold)
+- handlers/aether/src/js/mutation.rs:239 | Installs MutationObserver and MutationRecord (after window::install: replaces the platform.rs stub).
+- handlers/aether/src/js/mutation.rs:32 | The boundary each mutation algorithm ends with: push the observer microtask when one is owed,
+- handlers/aether/src/js/mutation.rs:6 | marks the microtask owed and `settle` pushes a `Job::Call` of [`notify`] onto the VM's job queue,
+- handlers/aether/src/js/navigation.rs:309 | var deferred = function () {
+- handlers/aether/src/js/navigation.rs:316 | var tracker = function (info, state) { return { info: info, state: state, committed: deferred(), finished: deferred(), done: false }; };
+- handlers/aether/src/js/navigation.rs:383 | rec.transitionCommitted = deferred();
+- handlers/aether/src/js/navigation.rs:384 | rec.transitionFinished = deferred();
+- handlers/aether/src/js/range.rs:38 | Temporary ranges (the extract/clone subranges) are retired after use.
+- handlers/aether/src/js/selection.rs:110 | installs a stub after `dom::install`; the engine calls this once the realm is built).
+- handlers/aether/src/js/svg_dom.rs:101 | (a `.value` write sets it); list writes and % / em lengths are owed (AETHER-SVG-DOM-TRANSFORM-LIST-WRITE).
+- handlers/aether/src/js/testdriver.rs:1 | AETHERWPT5 (LEDGER SR144): the automation surface behind WPT's `testdriver.js`. The stand-in serves an
+- handlers/aether/src/js/timeline.rs:448 | Timing L1 is not implemented): navigationStart converts to 0 (it is the time origin), the other
+- handlers/aether/src/js/timeline.rs:6 | register-and-never-deliver observer stub of `api::platform`'s COMPAT prelude.
+- handlers/aether/src/js/traversal.rs:523 | while let Some(t) = temporary {
+- handlers/aether/src/js/traversal.rs:532 | temporary = parent(t);
+- handlers/aether/src/js/typed_om.rs:1198 | 'font-variant-east-asian': 'U|normal jis78 jis83 jis90 jis04 simplified traditional full-width proportional-width ruby', 'font-variant-emoji': '|norma
+- handlers/aether/src/js/window.rs:1497 | `getSelection` is the Selection API's (js/selection.rs installs it on the global): the old stub that
+- handlers/aether/src/js/window.rs:1640 | AETHERWPT2 (SR135): marks, measures and a delivering PerformanceObserver (after COMPAT's stub).
+- handlers/aether/src/js/window.rs:2224 | is owed) and selectAll (the host's, else the body's, contents). Any other command answers false and is ledgered.
+- handlers/aether/src/layout/generated.rs:528 | becomes `marker`. The painter recolours the fragments on the block's first line (render `first_line_recolour`). Owed
+- handlers/aether/src/layout/mod.rs:233 | if layout_core::scroll::offset(tree, tid) != (cx, cy) { owed.push(nid.0); } remember_scroll(tree); // AETHERSCROLLEVENTPANELROADS (SR1197): a thumb dr
+- handlers/aether/src/layout/mod.rs:301 | if layout_core::scroll::set_offset(tree, tid, to.0, to.1) != cur { moved = true; owed.push(el.0); } // AETHERSCROLLEVENTPANELROADS (SR1197): a script 
+- handlers/aether/src/layout/mod.rs:310 | if layout_core::scroll::set_offset(tree, tid, x, y) != cur { moved = true; owed.push(el.0); } // AETHERSCROLLEVENTPANELROADS (SR1197): each smooth ste
+- handlers/aether/src/layout/mod.rs:639 | wins). Applied by `AetherEngine::tick` through the wheel road's Scroll arm. Per thread, not per document: owed
+- handlers/aether/src/layout/mod.rs:724 | by the ratio (Chromium fills the container: owed AETHER-SVG-INLINE-RATIO-FILL); nothing: 300x150.
+- handlers/aether/src/ledger/mod.rs:109 | A ledger to record unsupported/unimplemented API calls during
+- handlers/aether/src/ledger/mod.rs:125 | Records an unimplemented API call.
+- handlers/aether/src/lib.rs:168 | pending_cursor: None, pending_save: None, key_pending: None, // AETHERINPUTKEYPATH (SR1296): the key whose keyup is owed (`key_up_after`)
+- handlers/aether/src/lib.rs:1980 | AETHERSELECT: `getSelection()` answers with the live Selection (window.rs installs a stub).
+- handlers/aether/src/lib.rs:2573 | other => Err(format!("{other}() is not implemented by Aether's testdriver-vendor.js")),
+- handlers/aether/src/lib.rs:2772 | chain member whose offset it changed (either axis) pushed onto `owed` (CSSOM View: an element that scrolled owes a
+- handlers/aether/src/lib.rs:2780 | owed.push(n.id().0);
+- handlers/aether/src/lib.rs:2795 | if owed.is_empty() && self.scroll_ending.is_empty() {
+- handlers/aether/src/lib.rs:2798 | let mut targets: Vec<usize> = Vec::with_capacity(owed.len());
+- handlers/aether/src/lib.rs:2799 | for id in owed {
+- handlers/aether/src/lib.rs:3191 | cap). None = the keyword `cursor()` stands. Delivery to the shell is owed (AETHER-CURSOR-URL-DELIVER: the bus
+- handlers/aether/src/lib.rs:3345 | AETHERINPUTKEYPATH (SR1296): the key of the last `KeyDown` while its keyup is owed. The GTK shell sends `BrowserKey` then,
+- handlers/aether/src/lib.rs:3349 | any Text with no owed key) and Return / BackSpace as a bare `BrowserKey` (no Text expected): no pair it sends is split.
+- handlers/aether/src/lib.rs:3350 | A keyup still owed when any other event arrives, or at the tick, goes out then; `drop` (the keydown or keypress was
+- handlers/aether/src/lib.rs:3353 | The key whose keyup is owed (None between an automation keydown and its keyup).
+- handlers/aether/src/lib.rs:3393 | AETHERINPUTKEYPATH (SR1296): after the down half: the keyup is owed until the shell's Text when one follows
+- handlers/aether/src/lib.rs:3405 | keyup is owed when its keydown or keypress was canceled. A Text with no owed key (IME, macOS) inserts.
+- handlers/aether/src/lib.rs:3410 | AETHERINPUTKEYPATH (SR1296): the owed keyup (its own modifier released), then an armed Space activation when the
+- handlers/aether/src/lib.rs:660 | js.tick(); js::loader::window_load_tail(&mut js.vm, false); // AETHERWINDOWLOADWAITSIMAGES (SR1223): an owed window load fires the tick after the last
+- handlers/aether/src/lib.rs:668 | self.drain_history_ops(); self.adopt_script_focus(); self.key_up_flush(); // AETHERINPUTKEYPATH (SR1296): a keyup owed with no Text yet goes out at th
+- handlers/aether/src/lib.rs:865 | let _pg = js::scope(&self.js_engine); self.adopt_script_focus(); if !matches!(event, api::events::Event::Text(_)) { self.key_up_flush(); } // AETHERIN
+- handlers/aether/src/lib.rs:940 | if self.key_text_take() { self.insert_text(&text); } self.key_up_flush(); // AETHERINPUTKEYPATH (SR1296): a canceled keydown / keypress drops its text
+- handlers/aether/src/media/mod.rs:1070 | `playing` when it plays on (the same owed `playing` the readiness model keeps: never twice)
+- handlers/aether/src/media/mod.rs:1169 | e.deferred = Some(Deferred::Play);
+- handlers/aether/src/media/mod.rs:1420 | if let Some(what) = e.deferred.take() {
+- handlers/aether/src/media/mod.rs:1425 | e.deferred = None;
+- handlers/aether/src/media/mod.rs:144 | False when Stria is painting its labelled test-pattern stand-in (no decoder for the codec).
+- handlers/aether/src/media/mod.rs:151 | pub deferred: Option<Deferred>,
+- handlers/aether/src/media/mod.rs:236 | `playing` when a play is owed and data is there.
+- handlers/aether/src/media/mod.rs:268 | pub enum Deferred {
+- handlers/aether/src/media/mod.rs:454 | fn open_requests(out: &mut Vec<SMessage>, e: &Element, what: Deferred, title: &str) {
+- handlers/aether/src/media/mod.rs:456 | Deferred::Poster => out.push(SMessage::MediaPoster { url: e.url.clone() }),
+- handlers/aether/src/media/mod.rs:457 | Deferred::Play => out.push(SMessage::PlayMedia { url: e.url.clone(), title: title.to_string(), mime: e.mime.clone() }),
+- handlers/aether/src/media/mod.rs:480 | WAV's `1`), FLAC) and the codecs it plays as the labelled stand-in (H.264, HEVC: no owned
+- handlers/aether/src/media/mod.rs:511 | parameter, or a codec Stria would show as the labelled stand-in: `avc1`/`avc3`/`hvc1`/`hev1`),
+- handlers/aether/src/media/mod.rs:620 | open_requests(&mut out, &e, if e.state == State::Playing { Deferred::Play } else { Deferred::Poster }, &title);
+- handlers/aether/src/media/mod.rs:678 | (State::Playing, Some(Deferred::Play))
+- handlers/aether/src/media/mod.rs:681 | (State::Loading, (!shared).then_some(Deferred::Poster))
+- handlers/aether/src/media/mod.rs:704 | deferred: None,
+- handlers/aether/src/media/mod.rs:733 | e.deferred = Some(what);
+- handlers/aether/src/media/mod.rs:76 | stand-in (H.264, HEVC).
+- handlers/aether/src/media/mod.rs:785 | deferred: None,
+- handlers/aether/src/media/mse.rs:432 | WebM) whose codecs Stria really decodes — a codec that would play as the labelled stand-in
+- handlers/aether/src/net/mod.rs:612 | Collects absolute `<img src>` URLs (capped; data:/svg skipped for now).
+- handlers/aether/src/pdf/mod.rs:33 | is a headless stub and the bus has no dialog message).
+- handlers/aether/src/render/mod.rs:4409 | container's padding box met with the running clip. One line, never wrapped (AETHER-IMG-ALT-INLINE-WRAP owed).
+- handlers/aether/src/render/mod.rs:4448 | name: Chromium ignores the attribute, the stand-in until a picker feeds it, AETHER-FILEPICKER owed), fitted to
+- handlers/aether/src/render/mod.rs:4695 | (AETHER-CSS-TEXT-DECORATION-GEOMETRY-MEASURE owed): double = two lines of t a gap t apart; dotted = t on, t off;
+- handlers/aether/src/render/mod.rs:4748 | consulted, as `fonts::decoration_metrics` documents: AETHER-CSS-TEXT-UNDERLINE-POSITION-FROM-FONT owed) are the auto
+- handlers/aether/src/render/mod.rs:4750 | AETHER-CSS-TEXT-UNDERLINE-GEOMETRY-MEASURE owed); auto adds nothing.
+- handlers/aether/src/render/mod.rs:5043 | it, or a fixed / sticky ancestor moves its walk origin with the scroll (owed AETHER-STICKY-OUTER-HOLD).
+- handlers/aether/src/render/mod.rs:5106 | edge of the last character. At a bidi run boundary the downstream character's edge wins (affinity owed).
+- handlers/aether/src/render/mod.rs:5226 | (AETHER-BIDI-PLAINTEXT-AUTHOR-ISOLATE owed). Any other IFC has no `line_rtl`: `adv` unchanged. Widths are layout's
+- handlers/aether/src/render/mod.rs:5238 | four decorating boxes in one chain; a fifth box's parent entry is not kept (AETHER-DECO-CHAIN-DEPTH owed). Fixed and
+- handlers/aether/src/render/mod.rs:5801 | scales). Memoized per [`SVG_MEMO`] key. Inner shapes have no boxes: a click inside targets the svg (owed AETHER-SVG-HIT-TEST).
+- handlers/aether/src/render/mod.rs:6271 | shaper's fallback is .notdef), then "...". An RTL root is not cut (AETHER-TEXT-OVERFLOW-RTL owed). The cut is paint
+- handlers/aether/src/render/mod.rs:6356 | [`dashes`]; double and the 3D styles paint solid (owed AETHER-TABLE-COLLAPSE-STYLES). (`tx`, `ty`): the table's
+- handlers/aether/src/security/csp.rs:14 | `eval` / `Function` (and the async/generator Function constructors). OWED to js_core: a host hook for
+- handlers/aether/src/security/csp.rs:17 | may touch; both are listed in docs/SECURITY.md as owed).
+- handlers/aether/src/security/mod.rs:49 | fn deferred() -> &'static Mutex<Vec<(String, String)>> {
+- handlers/aether/src/security/mod.rs:77 | } else if let Ok(mut q) = deferred().lock() {
+- handlers/aether/src/security/mod.rs:87 | let q: Vec<(String, String)> = deferred().lock().map(|mut q| q.drain(..).collect()).unwrap_or_default();
+- handlers/aether/src/security/mod.rs:94 | Runs `f` with this thread's refusals deferred (replayed by the next [`drain`]): for callers that may run
+- handlers/aether/src/security/origin.rs:141 | The registrable domain of `host` (approximate: see the module's OWED note); an IP address is itself.
+- handlers/aether/src/selection.rs:267 | Words (UAX #29, simplified to the rules a click needs)
+- handlers/aether/src/storage/mod.rs:286 | top document's key for now (the incumbent realm's origin does not reach the natives — the same rule
+- handlers/aether/src/storage/quota.rs:12 | either — eviction is owed with the quota pressure it answers.
+- handlers/aether/src/storage/test_root.rs:11 | page load reaches it, held or not: owed TESTROOT-SW).
+- handlers/amber_bytes/src/signer.rs:12 | Holocron key) is a second `impl Signer`, owed; the bus carries the scheme name so the two never
+- handlers/aule/README.md:54 | - `BandyMember::publish` is a stub that logs its arguments instead of firing on a
+- handlers/aule/README.md:59 | `--message-format=json`) is not implemented.
+- handlers/comscan/src/pump.rs:186 | Event::ResendAsked { line } => format!("resend asked at line {} (VUG-COMSCAN-MARLIN-RESEND owed)", line),
+- handlers/comscan/src/pump.rs:521 | The TLS WebSocket scheme: routed to the ws opener, which refuses it by name (owed VUG-COMSCAN-WSS).
+- handlers/comscan/src/tcp.rs:27 | `relinked`, 250 ms doubling to 4 s); the first open's wait under the lock stays owed.
+- handlers/comscan/src/ws.rs:113 | return Err(bad("wss:// is owed (VUG-COMSCAN-WSS)"));
+- handlers/comscan/src/ws.rs:14 | link is written `ws://fluidnc.local:81/`. `wss://` is refused by name (owed VUG-COMSCAN-WSS).
+- handlers/comscan/src/ws.rs:36 | wait under the lock stays owed.
+- handlers/facet/src/meta.rs:335 | field pixel_core does not surface: META-ICCP-NAME owed) and the cICP > iCCP > sRGB > gAMA precedence.
+- handlers/facet/src/meta.rs:80 | Format::Heic | Format::Avif => Meta::default(), // HEVCHEIC (SR220) / HEIFONE (SR303): the HEIF Exif item is owed (handlers.md §5)
+- handlers/junct/README.md:55 | junct to a clean design-stage stub. See
+- handlers/matrix/src/lib.rs:334 | Hardcode ScanDepth::Interface for now as per The Architect's instruction.
+- handlers/matrix/src/usage.rs:20 | face, owed): its cards say their words.
+- handlers/mica/src/lib.rs:428 | ── JOBSNEXT (rmbp-ledger B506): next / cut / land / owed ──────────────────────────────────────────────────────
+- handlers/mica/src/lib.rs:431 | flight's §3 from `docs/dev/evidence/**/FLIGHT<n>.md`, the brief path, and the writes (`/jobs/owed`, cut, land).
+- handlers/mica/src/lib.rs:482 | Write `/jobs/owed`: the names one per line, `job:flight` = the flight, typed text.
+- handlers/mica/src/lib.rs:507 | Read `/jobs/owed` back: (`f<n>`, names), or `None` when the volume predates it.
+- handlers/mica/src/lib.rs:511 | let body = String::from_utf8(fs.read_data(id, 0, ino.size).map_err(fe)?).map_err(|_| anyhow!("/jobs/owed is not UTF-8"))?;
+- handlers/mica/src/lib.rs:551 | let ranked = jc::rank_next(records, owed, track, n);
+- handlers/mica/src/lib.rs:552 | let mut out = vec![jc::next_header(records, &ranked, flight, owed.len(), track)];
+- handlers/mica/src/main.rs:103 | let (fl, owed) = mica::owed_from_repo(&a.repo, None)?; // JOBSNEXT (B506): the latest §3 → /jobs/owed
+- handlers/mica/src/main.rs:104 | mica::write_owed(&mut fs, &fl, &owed)?;
+- handlers/mica/src/main.rs:18 | mica jobs owed    --repo R --img I [--after-flight N]                            the flight's §3 order → /jobs/owed
+- handlers/mica/src/main.rs:204 | let (fl, owed) = match (a.after_flight, mica::read_owed(&mut fs)?) {
+- handlers/mica/src/main.rs:209 | for l in mica::next_lines(&recs, &fl, &owed, &a.track, a.n, &briefs) {
+- handlers/mica/src/main.rs:223 | "owed" => {
+- handlers/mica/src/main.rs:224 | let (fl, owed) = mica::owed_from_repo(&a.repo, a.after_flight)?;
+- handlers/mica/src/main.rs:225 | mica::write_owed(&mut mount(&a.img)?, &fl, &owed)?;
+- handlers/mica/src/main.rs:226 | println!("[jobs] owed flight={} names={} {}", if fl.is_empty() { "-" } else { &fl }, owed.len(), owed.join(","));
+- handlers/mica/src/main.rs:82 | (text left out)
+- handlers/midden/README.md:19 | Design-stage / early stub.** The command surface exists and produces real
+- handlers/midden/README.md:70 | - `BandyMember` impl (stub).
+- handlers/midden/src/lib.rs:64 | or a channel to the FS actor. For now, we simulate the connection.
+- handlers/principia/README.md:206 | (Linux/macOS/Windows) dotfile management — is **not implemented**. It is
+- handlers/principia/src/lib.rs:43 | # Not implemented (deliberately, this round)
+- handlers/principia/src/lib.rs:440 | PRINCIPIA2 (SR32, B300 owed): the host `PrefSet` clamps a declared key
+- handlers/principia/src/wire.rs:134 | and an una-abi request verb (PREFS-UNSET-VERB) are owed.
+- handlers/sonde/src/lib.rs:329 | log::info!("[SONDE] :: The Sounding is live ({} probe(s); live UVC path owed, replay offered).", sonde.sources.len());
+- handlers/sonde/src/lib.rs:40 | THE LIVE PATH IS OWED. The host has no UVC reader today (no v4l2 / AVFoundation path anywhere in the
+- handlers/stria/Cargo.toml:19 | # play real frames instead of the labelled stand-in.
+- handlers/stria/README.md:84 | open design question, deferred to a future arc.
+- handlers/stria/src/decode_swap.rs:101 | as STRIA.ELF does (user-stria media.rs `VDec::decode`): no stand-in, no reset, the next packet as it comes
+- handlers/stria/src/decode_swap.rs:10 | holds are drained first, one `video decode: swapped to stand-in` line is logged, and the refused packet is drawn by the
+- handlers/stria/src/decode_swap.rs:115 | log::warn!("[STRIA] :: video decode: swapped to stand-in: {e}");
+- handlers/stria/src/decode_swap.rs:11 | stand-in so its interval is not a gap. The refused decoder is PARKED, reset (every decoder's `reset` forgets its
+- handlers/stria/src/decode_swap.rs:132 | [`DecodeSwap::decode`] then decides at the target: a seek INTO a refused span goes to the stand-in at the target,
+- handlers/stria/src/decode_swap.rs:133 | and a seek OUT of it plays the real decoder at once. An open-time stand-in, and a codec without parameter sets
+- handlers/stria/src/decode_swap.rs:16 | back at <pts ns>` line); when it refuses, it is reset and parked again and the stand-in draws the packet. An open-time
+- handlers/stria/src/decode_swap.rs:17 | stand-in (no decoder fits the track: `is_real` false, nothing parked) is never probed. Any other error is the caller's. SWAPBACKSEEK (SR353): a seek (
+- handlers/stria/src/decode_swap.rs:247 | SWAPBACKSEEK (SR353), NLE-STANDIN-OPEN: the ONE decoder-or-stand-in both opens use (the Player's open, the editor's
+- handlers/stria/src/decode_swap.rs:248 | run open): the registry's decoder for `track`, else the labelled stand-in at the track's size.
+- handlers/stria/src/decode_swap.rs:253 | log::info!("[STRIA] :: {e}; test-pattern stand-in");
+- handlers/stria/src/decode_swap.rs:27 | The real decoder that refused the stream, reset, while the stand-in plays.
+- handlers/stria/src/decode_swap.rs:73 | True while the stand-in plays for a parked real decoder.
+- handlers/stria/src/decode_swap.rs:78 | Decode `p` (a packet of `track`) on `dec`, swapping `dec` to the stand-in or back as the module doc says.
+- handlers/stria/src/decode_swap.rs:9 | hands the picture to the labelled stand-in ([`TestPattern::stand_in`] at the track's size) ONCE: the frames it still
+- handlers/stria/src/lib.rs:112 | THE BUS FACE — a real BandyMember (no longer a println stub)
+- handlers/stria/src/lib.rs:129 | publish it — the honest realization of the old `process_frame` stub.
+- handlers/stria/src/lib.rs:72 | SWAPBACK (SR329): the one codec-blind mid-stream video decoder swap (to the stand-in and back) the Player and the editor share.
+- handlers/stria/src/media/info.rs:103 | log::warn!("[STRIA] :: audio decode: swapped to stand-in: {e}");
+- handlers/stria/src/media/info.rs:10 | audio track whose decoder is missing or refuses plays a SILENT stand-in — zeros at the decoder's rate and channels, each
+- handlers/stria/src/media/info.rs:13 | stand-in: <why>` line per swap. A refusing real decoder is RESET and parked (an erring packet adds nothing to the
+- handlers/stria/src/media/info.rs:17 | and never errs). No decoder at open = an open-time stand-in, never probed, and only beside a video track: a pure-audio
+- handlers/stria/src/media/info.rs:21 | The registry's decoder (playing, or parked while `on_stand_in`); None = the open-time stand-in.
+- handlers/stria/src/media/info.rs:249 | `AudioSwap::open` wraps: "pcm", "aac-lc", "opus", ...), else AudioSwap's "stand-in" when no decoder fits. Builds and drops the
+- handlers/stria/src/media/info.rs:252 | audio_decoder_for(track, Timing::of(demux, track)).map_or("stand-in", |d| d.name())
+- handlers/stria/src/media/info.rs:31 | The ONE audio-track open: `audio_decoder_for` wrapped in the swap; with no decoder, the silent stand-in when
+- handlers/stria/src/media/info.rs:38 | PLAYERFACE (SR1455): [`AudioSwap::open`], its open-time stand-in line said only when `say` (the Player's road
+- handlers/stria/src/media/info.rs:49 | log::warn!("[STRIA] :: audio decode: swapped to stand-in: {e}");
+- handlers/stria/src/media/info.rs:4 | The Player: the audio track's decoder-or-stand-in, and MediaInfo's lines (bit rates, the summary, a reel's audio) (STRIA-FILE-CAP SR1530: moved whole 
+- handlers/stria/src/media/info.rs:56 | True while the silent stand-in plays (parked real decoder, or none at open).
+- handlers/stria/src/media/info.rs:61 | The stand-in's block for `p`: zeros over the packet's interval on the presented timeline, cut at the track's end.
+- handlers/stria/src/media/info.rs:77 | _ => "stand-in",
+- handlers/stria/src/media/info.rs:8 | ---- NLESTANDINAUDIO (LEDGER SR703): the audio track's decoder-or-stand-in and its mid-stream swap (named tail block) ----
+- handlers/stria/src/media/mod.rs:104 | False when frames are the labelled test-pattern stand-in.
+- handlers/stria/src/media/mod.rs:106 | The video decoder's name ("test-pattern", "test-pattern (stand-in)", ...; "" audio-only).
+- handlers/stria/src/media/mod.rs:277 | PLAYERFACE (SR1454): `MediaInfo`'s decoder names, real and stand-in (the picture presented says which plays).
+- handlers/stria/src/media/mod.rs:285 | stand-in while the road's audio run plays it, then this again).
+- handlers/stria/src/media/mod.rs:425 | let vdec: Option<Box<dyn VideoDecoder>> = vtrack.as_ref().map(crate::decode_swap::open); // SWAPBACKSEEK (SR353): the ONE decoder-or-stand-in, shared 
+- handlers/stria/src/media/mod.rs:596 | list or when the list was refused. The Player plays the first media edit only (segment playback is owed).
+- handlers/stria/src/media/road.rs:185 | self.info.audio_decoder = if real { self.audio_real_name.clone() } else { "stand-in".into() };
+- handlers/stria/src/media/walkgate.rs:114 | rebuilt once walked ([`Player::walk_gate`]). True: deferred.
+- handlers/stria/src/nle/blocks.rs:1215 | one-tick play renders recompute the same stream inside each second (one join a second, NLE-SPEED-PITCH-LIVE owed). The
+- handlers/stria/src/nle/blocks.rs:1223 | is None) and is heard at tape pitch (NLE-SPEED-PITCH-HANDLE owed).
+- handlers/stria/src/nle/blocks.rs:1272 | Fold note (SR9858 striaseqholesupfail, owed NLE-SEQ-HOLES-LIFT-UPFAIL): once both fold, the all-UNDECODABLE reel is refused
+- handlers/stria/src/nle/blocks.rs:1398 | caller's: add_sequence refuses with the io text, the face offers nothing. Owed NLE-SEQ-DIR-NAMES-LIFT, BUILT here.
+- handlers/stria/src/nle/blocks.rs:50 | demuxer: no index, no decode-time derivation, no edit list, no colour, no stand-in).
+- handlers/stria/src/nle/engine.rs:113 | stand-in), as its video runs do (`Vid::shown`).
+- handlers/stria/src/nle/engine.rs:13 | `[STRIA] :: nle size <switch|fit> reel=<id> <W>x<H> adopted`; a stand-in run marks its reel ([`Sources::note_stand_in`]).
+- handlers/stria/src/nle/engine.rs:207 | AudioFacts { rate: t.sample_rate, channels: t.channels, origin_ns: m.a0, preroll: 0 } // the host's opens as before: no pre-roll (STRIARENDER-PREROLL-
+- handlers/stria/src/nle/engine.rs:650 | matches!(self, Feed::Packets { dec, .. } if dec.name() == "stand-in")
+- handlers/stria/src/nle/engine.rs:93 | STRIARENDER: an audio decode run (`Aud::open`'s decoder or silent stand-in) as the engine reads it: each packet's
+- handlers/stria/src/nle/mod.rs:246 | SWAPBACK (SR329): the sources a render drew stand-in frames for (a mid-reel decoder refusal); locked only for one
+- handlers/stria/src/nle/mod.rs:252 | PLAYERFACE (SR1455): the Player's own open said the open-time audio stand-in line; its road's runs do not again.
+- handlers/stria/src/nle/mod.rs:272 | self.note_open(id, &m); // NLE-STANDIN-OPEN (SR353): a reel no decoder fits opens as a stand-in reel
+- handlers/stria/src/nle/mod.rs:304 | SWAPBACK (SR329): a render drew stand-in frames for this reel (its decoder refused a span mid-reel); NLE-STANDIN-OPEN (SR353): or no decoder fits it (
+- handlers/stria/src/nle/mod.rs:326 | write!(f, " decode=stand-in")?;
+- handlers/stria/src/nle/mod.rs:32 | track) is refused (scaling is owed). A gap is black (opaque) or silence.
+- handlers/stria/src/nle/mod.rs:436 | SWAPBACK (SR329): the track (the stand-in's size and clock), the run's swap state, and whether it drew the stand-in.
+- handlers/stria/src/nle/mod.rs:445 | PLAYERFACE (SR1454): per pending frame, whether the real decoder made it (not the stand-in); the last popped one's.
+- handlers/stria/src/nle/mod.rs:448 | PLAYERFACE (SR1454): the Player's runs: where a presented picture says which decoder made it (1 real, 2 stand-in).
+- handlers/stria/src/nle/mod.rs:479 | None => (DecodeSwap::with_index(set_index(m, track)?), crate::decode_swap::open(track)), // NLE-STANDIN-OPEN (SR353): the Player's decoder-or-stand-in
+- handlers/stria/src/nle/mod.rs:580 | PLAYERFACE (SR1455): [`Aud::open_own`], the open-time stand-in line said only when `say`.
+- handlers/stria/src/nle/mod.rs:590 | let dec = crate::media::AudioSwap::open_said(track, Timing::of(&m.demux, track), true, say).map_err(|e| RenderError::Decode(e.to_string()))?; // NLEST
+- handlers/stria/src/nle/mod.rs:706 | r.stand_in_audio = rr.report().stand_in_audio; // NLESTANDINAUDIOEDITOR (SR713): the reels whose audio played the silent stand-in, each once (the engi
+- handlers/stria/src/nle/mod.rs:813 | from the file's bytes: owed to the stage that shows them).
+- handlers/stria/src/nle/mod.rs:902 | SWAPBACK (LEDGER SR329): the editor's half of [`crate::decode_swap`] — a reel a render drew stand-in frames for says
+- handlers/stria/src/nle/mod.rs:903 | so in its [`OpenReport`] (` decode=stand-in`).
+- handlers/stria/src/nle/mod.rs:912 | NLE-STANDIN-OPEN (LEDGER SR353): a reel opened as source `id` whose video track no decoder fits is a STAND-IN reel
+- handlers/stria/src/nle/mod.rs:913 | from its open (its runs draw the labelled stand-in, [`crate::decode_swap::open`], as the Player plays it); a
+- handlers/stria/src/nle/mod.rs:944 | of its clips) opens fresh, and its close leaves an occupied slot as it is (SWAPBACK-NLECACHE-SHARED owed).
+- handlers/stria/src/nle/mod.rs:957 | ---- NLESTANDINAUDIOEDITOR (LEDGER SR713): the editor's audio reels on media.rs's silent stand-in (named tail block) ----
+- handlers/stria/src/nle/mod.rs:97 | NLESTANDINAUDIOEDITOR (SR713): the reels whose audio played media.rs's silent stand-in (`AudioSwap`: no decoder, or parked after a refused packet), ea
+- handlers/stria/src/nle/mod.rs:986 | once per source (nle_face.rs `Face::wave_fill`), on its own thread (owed NLE-WAVEFORM-SCAN-THREAD).
+- handlers/stria/src/nle/road.rs:14 | PLAYERFACE (SR1454): a reel whose track states no size and that the test-pattern stand-in draws: the stand-in's
+- handlers/stria/src/nle/road.rs:17 | PLAYERFACE (SR1454): which decoder made the picture last presented (0 none yet, 1 real, 2 stand-in).
+- handlers/stria/src/nle/road.rs:180 | parts.1.player_said = true; // SR1455: the Player's open said its audio stand-in line
+- handlers/stria/src/nle/road.rs:21 | AUDIO-SWAP-NAME-ROAD (SR1537): which decoder made the last sound block (0 none yet, 1 real, 2 stand-in).
+- handlers/stria/src/nle/road.rs:233 | PLAYERFACE (SR1454): whether the real decoder (true) or the stand-in (false) made the picture the last `video` call
+- handlers/stria/src/nle/road.rs:242 | PLAYERFACE (SR1454): whether the real video decoder (true) or the stand-in (false) made the last picture.
+- handlers/stria/src/nle_export.rs:137 | not read: never a refusal. A quota and a file system's per-file limit are not seen (owed EXPORT-FIT-QUOTA,
+- handlers/stria/src/nle_export.rs:336 | let stand_in_audio = r.report().stand_in_audio; // NLESTANDINAUDIOEDITOR (SR713): the reels on the silent audio stand-in
+- handlers/stria/src/nle_face/bindrag.rs:1001 | SR9122's row owed a picker behind the Seq button (NLE-SEQ-FACE-DIALOG, BUILT here). R108 allows a pane nothing
+- handlers/stria/src/nle_face/bindrag.rs:10 | SR885 / SR9025 owed NLE-BIN-DRAG. A press on a bin row arms SR9025's `BinGrab::Range`; the first move that leaves the
+- handlers/stria/src/nle_face/bindrag.rs:125 | SR9981 owed NLE-BIN-DRAG-KEPT-MARKS. `Face::bin_carry_begin` (STRIABINDRAG tail) no longer overwrites the marks SR9045's
+- handlers/stria/src/nle_face/bindrag.rs:129 | whole reel, so on a reel with kept marks the click and the carry now differ (NLE-BIN-CLICK-KEPT-MARKS owed).
+- handlers/stria/src/nle_face/bindrag.rs:217 | SR10006 owed NLE-BIN-DRAG-RANGE-MARKS. A ranged carry sets the monitor's marks to its range for the drag (SR9081's
+- handlers/stria/src/nle_face/bindrag.rs:313 | SR10020 owed NLE-BIN-DRAG-CANCEL-MARKS. Escape's cancel arm (`Face::key`'s "cancel", KEYS `Escape`) took a live bin
+- handlers/stria/src/nle_face/bindrag.rs:319 | `bin_carry_release` also calls. Nothing is written on the document: no commit, no undo step, no dirty. Owed
+- handlers/stria/src/nle_face/bindrag.rs:531 | SR980 owed NLE-FACE-NOTE-USERS: success lines that rode `last_error` (the road `serve` warns on and the witness lists under
+- handlers/stria/src/nle_face/bindrag.rs:539 | SR9938 owed NLE-FACE-NOTE-JOBS: the loudness, normalize and proxy jobs put their start, progress and success lines in
+- handlers/stria/src/nle_face/bindrag.rs:543 | watch reload's rebuild (no head) keeps `last_error`, so its watch note stands (owed NLE-FACE-NOTE-PROXYWATCH).
+- handlers/stria/src/nle_face/bindrag.rs:566 | SR10033 owed NLE-FACE-NOTE-PROXYWORDS: `proxy off`, `proxy purge`, `proxy purge all` and the open-time auto-attach wrote
+- handlers/stria/src/nle_face/bindrag.rs:573 | SR9938 owed NLE-FACE-NOTE-UNDO: timeline_core `EditorState::undo_jump_word` returns ONE String for a landing and a
+- handlers/stria/src/nle_face/bindrag.rs:593 | SR9938 owed NLE-FACE-NOTE-HISTORY: `history` and `history <n>` wrote both fields, `last_error` the bare line and the note
+- handlers/stria/src/nle_face/bindrag.rs:601 | SR9184 owed NLE-SOURCE-SCRUB-SNAP-CLICK: a strip click on a surface sending no buttons ran the one snap road
+- handlers/stria/src/nle_face/bindrag.rs:674 | SR9990 owed NLE-RULER-CLICK-SNAP: a timeline ruler click on a surface sending no buttons (`BrowserClick` while
+- handlers/stria/src/nle_face/bindrag.rs:681 | `ruler:<t>` token can land on a target beside t (owed NLE-RULER-CLICK-SNAP-TOKEN).
+- handlers/stria/src/nle_face/bindrag.rs:750 | SR9965 owed NLE-RULER-PRESS-SNAP: a button press on the timeline ruler begins a Scrub drag and `Face::press` seeked its
+- handlers/stria/src/nle_face/bindrag.rs:758 | edit). The kernel Player's `edit_press` stores its begun drag unupdated (owed NLE-RULER-PRESS-SNAP-KERNEL).
+- handlers/stria/src/nle_face/exportaacbitrate.rs:194 | STRIAAUTOSAVE (SR883): an autosave is owed (dirty and unwritten) or owed removal (clean with one written): `serve`
+- handlers/stria/src/nle_face/exportaacbitrate.rs:336 | no file and owns no settings path (a preference is Principia's: NLE5D-KEYS-CONFIG-STORE owed). Entries split on a newline
+- handlers/stria/src/nle_face/exportaacbitrate.rs:77 | `store_str`. Opening one of them from the face is owed (NLE-RECENT-OPEN: the face's document is fixed at `Face::new`).
+- handlers/stria/src/nle_face/exportagain.rs:206 | SR9162 owed NLE-SOURCE-SCRUB-SNAP. Each source scrub step (the strip press `Face::source_ruler_input` and its moves /
+- handlers/stria/src/nle_face/exportagain.rs:632 | retry. Owed NLE-SEQ-HOLES-COUNT-ALL: every tick of the reel, not the visible ones.
+- handlers/stria/src/nle_face/exportagain.rs:799 | SR9184 owed NLE-SOURCE-SCRUB-SNAP-PLAYHEAD. `match` (timeline_core's word, VERBS before `help`) loads the reel of the
+- handlers/stria/src/nle_face/exportagain.rs:968 | SR9201 owed NLE-MATCH-FRAME-REVERSE. `match-back` (timeline_core's word, VERBS before `help`) selects the next clip of
+- handlers/stria/src/nle_face/exportpresets.rs:633 | it pinned the owed silence); back at 1x every tick pushes exactly 1920 again (the stretch dropped).
+- handlers/stria/src/nle_face/exportpresets.rs:684 | STRIAJKLTRANSPORT M3, rewritten by STRIAJKLMORE (SR945, seat-granted: it pinned the owed silence): J keeps the device
+- handlers/stria/src/nle_face/gapsnotelen.rs:1034 | selection kept. A view word: no undo step, not dirty. Owed NLE-SELECT-KIND-KEY, NLE-SELECT-KIND-KERNEL.
+- handlers/stria/src/nle_face/gapsnotelen.rs:465 | no transition on <label>`; no track: `transition-list: no such track` in `last_error`. Owed NLE-TRANSITION-LIST-KERNEL
+- handlers/stria/src/nle_face/gapsnotelen.rs:529 | word: read-only calls only, no undo step, the timeline, playhead, selection and marks untouched. Owed
+- handlers/stria/src/nle_face/gapsnotelen.rs:540 | first four, then ` .., ` and the primary, then the count. Nothing selected: `selection-list: none`. Owed
+- handlers/stria/src/nle_face/gapsnotelen.rs:636 | dirty, playhead, selection and marks untouched. Owed NLE-CLIP-LIST-KEY, NLE-CLIP-LIST-KERNEL.
+- handlers/stria/src/nle_face/gapsnotelen.rs:767 | the count. Owed NLE-TRANSITION-PICK-KERNEL, NLE-TRANSITION-PICK-KEY, NLE-TRANSITION-PICK-SEEK.
+- handlers/stria/src/nle_face/gapsnotelen.rs:946 | `deselect-track: nothing selected`. A view word: no undo step, not dirty. Owed NLE-DESELECT-TRACK-KEY,
+- handlers/stria/src/nle_face/gapsnotelen.rs:958 | A view word: no commit, so undo, dirty, timeline, marks and playhead are untouched. Owed NLE-CLIP-PICK-KEY,
+- handlers/stria/src/nle_face/gotomore.rs:416 | Surface but the preview clears it); owed NLE-XFORM-HOVER-LEAVE-BUS (no bandy leave message: a pointer that leaves for no Surface keeps the last lit co
+- handlers/stria/src/nle_face/gotomore.rs:496 | if self.on_source_reel(|f| { f.play.scrub_retry = owed; f.scrub_burst(prev) }).is_some() {
+- handlers/stria/src/nle_face/helpmore.rs:101 | STRIAAUDIOSCRUBNEXT (SR988): a refused scrub step is owed its sound: `serve` runs its clock.
+- handlers/stria/src/nle_face/helpmore.rs:133 | STRIAAUDIOSCRUBNEXT M3: a step the gate refused is owed; a clock tick before the device drained keeps it; the tick
+- handlers/stria/src/nle_face/helpmore.rs:199 | SR925 owed NLE-XFADE-READING-STATUS: the crossfade reading (`xfade: 10 equal`) rode `last_error`, so `serve` logged a
+- handlers/stria/src/nle_face/helpmore.rs:43 | (SR939's rows plus a scroll thumb only when they overflow). The laid V / A pair is not linked (NLE-BIN-AVLINK-GROUP owed).
+- handlers/stria/src/nle_face/helpmore.rs:494 | NLE-THUMBNAILS-BG-CANCEL BUILT by SR9935 (a queued head the view no longer shows is skipped; file tail); owed NLE-THUMBNAILS-BG-CANCEL-RUNNING (a head
+- handlers/stria/src/nle_face/jklmore.rs:831 | one `Face::verb` road (GTK names; AppKit forwards no Option chord: NLE-CROP-KEYS-MAC owed).
+- handlers/stria/src/nle_face/markselectionnote.rs:107 | integer fps. The fold swaps this for `timeline_core::editor::jump_tc` (SR9303), the same rule (owed NLE-CLIP-CENTER-TC).
+- handlers/stria/src/nle_face/markselectionnote.rs:535 | fall-through. Owed NLE-LINK-NOTE-KERNEL (the Player has no note line).
+- handlers/stria/src/nle_face/markselectionnote.rs:747 | end over the set. Owed NLE-SELECTION-NOTE-KERNEL (the Player has no note line).
+- handlers/stria/src/nle_face/markselectionnote.rs:846 | refuses on `last_error`. No commit: undo, dirty, playhead, selection and marks untouched. Owed NLE-CLIP-INFO-KEY,
+- handlers/stria/src/nle_face/markselectionnote.rs:890 | A view word: read-only calls only, no undo step, the timeline, playhead, selection and marks untouched. Owed
+- handlers/stria/src/nle_face/markselectionnote.rs:938 | transition`. Owed NLE-TRANSITION-INFO-KERNEL (the Player has no note line), NLE-TRANSITION-INFO-KEY (no key or chord).
+- handlers/stria/src/nle_face/markselectionnote.rs:993 | parent's one note fn `clip_info_note`; no clip under it: the parent's refusal stands. No dwell (an explicit word). Owed
+- handlers/stria/src/nle_face/markselectionnote.rs:994 | NLE-CLIP-INFO-HOVER-LEAVE built by SR9909 (`Face::pointer_leave`); owed NLE-CLIP-INFO-HOVER-LEAVE-BUS (a window leave has no bandy message).
+- handlers/stria/src/nle_face/nletransitionface.rs:707 | source waits for its whole decode (owed NLE-WAVEFORM-SCAN-THREAD). A source that fails to scan stays flat (logged at debug,
+- handlers/stria/src/nle_face/nletransitionface.rs:848 | size policy, stand-in), scaled by `view::head_still`. A refusal is logged at debug (never `last_error`) and cached `None`.
+- handlers/stria/src/nle_face/nletransitionface.rs:850 | The decode runs on the face's thread (owed NLE-THUMBNAILS-BACKGROUND): on a long-GOP source one head costs a run-up of up
+- handlers/stria/src/nle_face/seqfacedialogscan.rs:10 | SR9961's row owed offering the folder's numbered runs (NLE-SEQ-FACE-DIALOG-SCAN, BUILT here). With a document folder the
+- handlers/stria/src/nle_face/seqfacedialogscan.rs:300 | SR9234 owed NLE-EXPORT-PRESET-EDLCOLON: the save word refuses a `:` / `,` name, but an EDL may still carry one (the
+- handlers/stria/src/nle_face/seqfacedialogscan.rs:372 | reads the person's store. The row's schema declaration is owed (NLE-BIN-SORT-SCHEMA; an undeclared key passes the check).
+- handlers/stria/src/nle_face/seqfacedialogscan.rs:59 | SR10014's row owed showing the run count and the press-again cycle while a run is offered (NLE-SEQ-FACE-DIALOG-SCAN-COUNT,
+- handlers/stria/src/nle_face/seqfacedialogscan.rs:673 | SR9181's `relink <reel> <path>` owed its button because a button carries no path (NLE-WATCH-RELINK-BUTTON, BUILT here).
+- handlers/stria/src/nle_face/seqfacedialogscan.rs:67 | owed NLE-ENTRY-HINT-ELIDE). No lock: face-thread fields.
+- handlers/stria/src/nle_face/seqfacedialogscan.rs:768 | NLE-SOURCE-SELECT-BIN (SR9510's owed "a click on a bin entry"). A plain release on a bin row inserts its reel (SR885 /
+- handlers/stria/src/nle_face/seqfacedialogscan.rs:790 | The face reads no store. Owed NLE-KEYS-STORE-WATCH, the lane (stria-view hears no Principia broadcast today): on
+- handlers/stria/src/nle_face/seqholes.rs:101 | B loaded, a strip press sounds tick 5; with the device not drained the move to 25 is refused and owed as the SOURCE
+- handlers/stria/src/nle_face/seqholes.rs:137 | The source playhead moved off the owed tick drops it at the next tick; unload drops it; a transport change drops it.
+- handlers/stria/src/nle_face/seqholes.rs:543 | newest step wins whichever playhead it moved (a timeline step drops an owed source step, as a source step already
+- handlers/stria/src/nle_face/seqholes.rs:544 | dropped an owed timeline one). The one retry tick, `scrub_retry_tick`, takes a Timeline record itself and hands a Source
+- handlers/stria/src/nle_face/seqholes.rs:587 | the source's record is owed (unload drops it only on the next tick).
+- handlers/stria/src/nle_face/seqholes.rs:602 | A newer timeline step the gate refuses replaces the owed source step: the tick after the drain sounds the timeline's.
+- handlers/stria/src/nle_face/seqholes.rs:615 | A newer timeline step that sounds leaves no older source step owed.
+- handlers/stria/src/nle_face/seqholes.rs:623 | assert!(!f.scrub_pending(), "the stale source step is not owed");
+- handlers/stria/src/nle_face/seqholes.rs:628 | A newer source step the gate refuses replaces the owed timeline step, tagged Source; the tick after the drain sounds
+- handlers/stria/src/nle_face/seqholes.rs:74 | what it leaves recorded stays the source's. Nothing owed or nothing loaded: false (the record dropped).
+- handlers/stria/src/nle_face/seqholes.rs:76 | let Some(owed) = into_reel(self.play.scrub_retry.take()) else { return false }; // STRIASOURCESCRUBORDER (SR9162): the Source-tagged record, re-tagged
+- handlers/stria/src/nle_face/seqholes.rs:78 | f.play.scrub_retry = Some(owed);
+- handlers/stria/src/nle_face/seqholes.rs:978 | model's pattern, not the open files (owed NLE-SEQ-RELINK-UNDO). Refusals ride `last_error` as `seq-relink: <why>`; bare
+- handlers/stria/src/nle_face/seqrelinkdocrel.rs:101 | STRIASEQUNDOEXPORT (SR9936): reopen every owed untitled reel at the model's pattern through `Sources::seq_reopen`
+- handlers/stria/src/nle_face/seqrelinkdocrel.rs:102 | once no other clone of the sources lives; nothing while an export runs or a clone is held (still owed). Refusals
+- handlers/stria/src/nle_face/seqrelinkdocrel.rs:113 | let errs: Vec<String> = self.state.timeline.sources.iter().filter(|s| s.title.is_none() && owed.contains(&s.id)).filter_map(|s| sources.seq_reopen(s, 
+- handlers/stria/src/nle_face/seqrelinkdocrel.rs:114 | for id in &owed { self.pcache.drop_summary(*id); } // fold3 r6 (SR918): each owed reel was reopened, or dropped as lost on a refusal; its line is read
+- handlers/stria/src/nle_face/seqrelinkdocrel.rs:127 | SR9183 owed NLE-EXPORT-AGAIN-SNAPSHOT (replay the timeline as exported). Every job keeps the timeline `start_export`
+- handlers/stria/src/nle_face/seqrelinkdocrel.rs:183 | SR9887 owed NLE-EXPORT-AGAIN-SNAPSHOT-SOURCES: the as-exported replay swaps the kept timeline in but reads the LIVE
+- handlers/stria/src/nle_face/seqrelinkdocrel.rs:216 | SR9900 owed NLE-EXPORT-AGAIN-SNAPSHOT-RELINK: `seq_import`, `seq_relink` and `seq_follow` reopen a sequence reel's media
+- handlers/stria/src/nle_face/seqrelinkdocrel.rs:303 | document; face thread only, set before `serve`, immutable after, no lock. No store row exists yet (owed
+- handlers/stria/src/nle_face/seqrelinkdocrel.rs:498 | `export aac:96` made a directory named `aac:96` (SR887's owed NLE-EXPORT-LONE-AUDIO): `export_audio_word`'s arm took the
+- handlers/stria/src/nle_face/seqrelinkdocrel.rs:626 | join line (owed NLE-EXTRACT-MARKS-XFADE-NOTE-KERNEL).
+- handlers/stria/src/nle_face/seqrelinkdocrel.rs:84 | or redo of a reel already owed leaves it owed once: it is reopened once, at the pattern the model holds when the
+- handlers/stria/src/nle_face/seqrelinkdocrel.rs:85 | follow runs. A clone still held leaves the list owed, silent (the busy refusal was already named). A refused reopen is
+- handlers/stria/src/nle_face/seqrelinkdocrel.rs:89 | STRIASEQUNDOEXPORT (SR9936): the prefix of a refused owed follow on the message row.
+- handlers/stria/src/nle_face/seqrelinkdocrel.rs:93 | STRIASEQUNDOEXPORT (SR9936): keep each of `moved`'s ids not already owed.
+- handlers/stria/src/nle_face/titlestyleface.rs:604 | golden and every message line is unchanged. One one-tick `schedule::schedule` per call (owed NLE-STACK-FACE-CACHE).
+- handlers/stria/src/nle_face/tracklockall.rs:105 | SR9201 owed NLE-MATCH-FRAME-KEY, SR9224 owed NLE-MATCH-BACK-KEY. Two KEYS rows on the source words' Alt line name the
+- handlers/stria/src/nle_face/tracklockall.rs:613 | fold: DRAG-SHOWN-TWO (seat ruling owed): SR936 STRIAPERFDRAGSHOWN already keeps the drag's shown state in ONE
+- handlers/stria/src/nle_face/undostatusjump.rs:170 | as before (NLE-TRACK-DUP-METERS-MAX owed).
+- handlers/stria/src/nle_face/undostatusjump.rs:303 | installs nothing. A keep or drop alone writes no autosave (the counts are commits): owed NLE-SNAPSHOT-EDL-AUTOSAVE-KEEP.
+- handlers/stria/src/nle_face/undostatusjump.rs:35 | (unsigned, so `+` / `-` is refused by its own shape text; the owed text said `tc_delta`, but a length has no direction),
+- handlers/tabula/README.md:76 | sniffing / magic-byte detection is not implemented.
+- handlers/vaire/README.md:502 | tracked-change notion of "dirty"). *This replaced a hard-coded `false` stub.*
+- handlers/vaire/src/lib.rs:380 | Mutate a TRACKED file — this is the case the old `false` stub lied about.
+- handlers/vaire/src/lib.rs:386 | "a modified tracked file must report is_dirty = true (the fixed stub)"
+- handlers/vaire/src/repo.rs:396 | CRYPTOCORE's SHA-1 has no collision DETECTOR (git's sha1dc is owed, GITCORE SR59); the
+- handlers/vein/src/gravity.rs:70 | For now, we set max intensity.
+- handlers/vein/src/intent.rs:48 | and the Claude Code CLI are refused by name (VUG-VEIN-ADC owed).
+- handlers/vein/src/lib.rs:247 | But per Architect's previous changes, it was moved or simplified.
+- handlers/vein/src/vault.rs:589 | let stub = b"not a vault".to_vec();
+- handlers/vein/src/vault.rs:590 | fs::write(&vault, &stub).expect("seed stub file");
+- handlers/vein/src/vault.rs:600 | after, stub,
+- handlers/vein/src/vault.rs:601 | "stub bytes must be untouched after a failed mount"
+- handlers/xenolith/README.md:48 | Intended shape — not implemented.
+- libs/bandy/README.md:85 | inter-process telemetry deferred to `unafs` shared memory.
+- libs/bandy/src/signals.rs:330 | stand-in (no decoder for the codec yet); `audio_clock` is true when audio is playing and
+- libs/bandy/src/signals.rs:68 | Inter-process telemetry is deferred to `unafs` shared memory. Frozen by
+- libs/doc_host/src/lib.rs:79 | doc_core's id charset (lex.rs `valid_id`, private there: VUG-MAKE-MACHINELIB-IDPUB owed).
+- libs/gneiss_pal/src/api/http.rs:127 | 307 => "Temporary Redirect",
+- libs/gneiss_pal/src/api/http.rs:2392 | CONNECT, when the environment names one), not with "owed".
+- libs/gneiss_pal/src/api/http.rs:2404 | assert!(!e.contains("owed"), "{e}");
+- libs/gneiss_pal/src/dsp/audio_track.rs:242 | return Err(DecodeError::Unsupported(format!("Opus channel mapping family {family} with {ch} channels (multistream owed)")));
+- libs/gneiss_pal/src/dsp/image.rs:710 | imir is owed.
+- libs/gneiss_pal/src/dsp/video.rs:141 | True when frames are the codec's real output; false for a stand-in (the test pattern
+- libs/gneiss_pal/src/dsp/video.rs:245 | For a `utp1` packet the counter is the frame ordinal the packet carries. As a stand-in for a
+- libs/gneiss_pal/src/dsp/video.rs:259 | SWAPBACKVPLAY (rmbp-ledger B956): the painter is demux_core's (`build::test_pattern_rgba`), the kernel's stand-in too.
+- libs/gneiss_pal/src/dsp/video.rs:292 | if self.stand_in { "test-pattern (stand-in)" } else { "test-pattern" }
+- libs/gneiss_pal/src/dsp/video.rs:402 | SWAPBACKVPLAY (rmbp-ledger B956): Stria's stand-in paints demux_core's ONE painter — an `mp4v` 64x48 reel's sample 1
+- libs/gneiss_pal/src/dsp/video.rs:456 | error, never a stand-in frame.
+- libs/gneiss_pal/src/dsp/video.rs:477 | sample it cannot parse is a named error, never a stand-in frame, and an empty one is
+- libs/gneiss_pal/src/dsp/video.rs:673 | record, through the SPS [`profile_level`] reads; None for another codec or an SPS without one (HEVC's VUI HRD: owed,
+- libs/gneiss_pal/src/dsp/video/av1.rs:33 | av1_core::Error::Unsupported(s) => DecodeError::Unsupported(format!("AV1 {s} (AVCODEC: owed)")),
+- libs/gneiss_pal/src/dsp/video/h264.rs:13 | its labelled stand-in.
+- libs/gneiss_pal/src/dsp/video/vp9.rs:10 | packet with the decoder's own reason, and the player keeps its labelled stand-in. VP9INBANDSWITCH (SR400): a later key
+- libs/gneiss_pal/src/forge.rs:149 | TODO: Audit that the environment access only happens in single-threaded code.
+- libs/quartzite/README.md:36 | `bootstrap` closure; the GTK backend takes the simplified
+- libs/quartzite/README.md:62 | | Windows | `platforms/windows` | WinUI 3 / Win32 | Stub |
+- libs/quartzite/README.md:69 | gating the embassy on it is owed (AETHERMAC-SELECT2, `docs/dev/blueprint/handlers.md`).
+- libs/quartzite/README.md:89 | Implemented (macOS AppKit, Linux GTK4) · Partial (Qt) · Stub (Windows) ·
+- libs/quartzite/src/lib.rs:57 | pub type NativeWindow = (); // Stub pending implementation
+- libs/quartzite/src/lib.rs:59 | pub type NativeView = (); // Stub pending implementation
+- libs/quartzite/src/platforms/gtk/mod.rs:43 | S41: Simplified Signature.
+- libs/quartzite/src/platforms/macos/mod.rs:669 | GTK face also watches the store's folder, owed here). The dedupe lives in the lane's own thread.
+- libs/quartzite/src/platforms/macos/window_chrome.rs:190 | For now we will just set it. In a real implementation we would anchor it.
+- libs/quartzite/src/platforms/macos/workspace/sidebar.rs:447 | Create the dummy column
+- libs/quartzite/src/platforms/qt/assets/qml/NexusChat.qml:158 | Embed the temporary Pre-Flight Overlay here to cover the chat completely
+- libs/quartzite/src/platforms/qt/mod.rs:20 | STUB: Awaiting future expansion.
+- libs/quartzite/src/platforms/qt/window.rs:107 | Safe creation of QApplication via C++ stub to ensure Widgets are supported.
+- libs/quartzite/src/platforms/windows/mod.rs:20 | STUB: Awaiting future expansion.
+- libs/quartzite/src/platforms/windows/mod.rs:33 | TODO: Ignite the Win32/WinUI application host.
+- libs/quartzite/src/platforms/windows/mod.rs:38 | TODO: Engage the Windows message loop.
+- libs/quartzite/src/spline.rs:102 | unimplemented!("MacOSSpline is disabled for aether-shell browser path");
+- libs/quartzite/src/surface.rs:152 | default to this for now and we'll put in sliders to play with later so
+- libs/quartzite/src/tetra.rs:185 | The deferred arm, now lifted: the Console pane renders read-only,
+- libs/quartzite/src/tetra.rs:213 | The deferred arm, now lifted: the Console pane renders read-only,
+- libs/quartzite/src/tetra.rs:73 | GTK bridge deferred: the Console pane is now a first-class `ViewEntity`,
+- libs/resonance/src/audio.rs:258 | TODO: This will eventually push to the specific Transport Layer (MQTT/ZMQ).
+- libs/resonance/src/audio.rs:259 | For now, we just acknowledge the data structure exists.
+- libs/resonance/src/graph.rs:181 | We ignore it (effectively silence) for now.
+- libs/resonance/src/graph.rs:192 | We construct a temporary array of mutable references on the stack.
+- libs/text_host/src/db.rs:621 | reached once Aether parses the ui-* generics (AETHER-UIGENERICS, owed)
+- libs/text_host/src/db_cache.rs:1270 | The age past which an index file the store did not just write is removed (one const; a Config knob is owed).
+- libs/text_host/src/db_cache.rs:1329 | The duplicate `C` lines one index may carry before a hit rewrites it (all faces together; a Config knob is owed).
+- libs/text_host/src/lib.rs:1038 | the witness metric (owed TEXTHOST-FACE-BYTES-WITNESS puts it on stria-view / aether's witness).
+- unaos/libs/media/audio_core/src/aac/decoder.rs:845 | applied (no encoder in use emits CCE; owed).
+- unaos/libs/media/audio_core/src/aac/enc.rs:1834 | pooled threshold costs the 0.4 dB, AACENC-GROUP-THRESHOLD owed); the pre-echo 4.37e8 -> 4.26e7, 10.1 dB (floor 10)
+- unaos/libs/media/audio_core/src/aac/enc.rs:2471 | under A1, the SNR kept; B (no TNS on stationary blocks) loses that 0.6 dB (AACENC-TNS-TONAL owed)
+- unaos/libs/media/audio_core/src/aac/sbr.rs:1483 | band resolution are mapped to 20 (Table 8.46's maps; the 34-band bank is owed, handlers.md HEAACSBR-PS34).
+- unaos/libs/media/audio_core/src/aac/sbr.rs:27 | output (the envelope energies are coded on that scale). 1024-sample frames only (960: owed, HEAACSBR-DS).
+- unaos/libs/media/audio_core/src/container.rs:1203 | let mut owed = 0;
+- unaos/libs/media/audio_core/src/container.rs:1205 | owed = match self.goes_on(&s, late) {
+- unaos/libs/media/audio_core/src/container.rs:1213 | if owed > 0 && self.owe(owed) {
+- unaos/libs/media/audio_core/src/container.rs:1277 | `late` frames of silence are owed; `false`: none, or no more may be.
+- unaos/libs/media/audio_core/src/mp3/mod.rs:782 | if h.layer != 3 { return Err(Error::Unsupported("MPEG audio layer I/II (owed)")); }
+- unaos/libs/media/audio_core/src/ogg.rs:5 | stream (a second BOS after EOS) ends decoding at the chain boundary — OWED.
+- unaos/libs/media/audio_core/src/opus/mod.rs:40 | if h.mapping_family != 0 { return Err(Error::Unsupported("Opus multistream (channel mapping family 1/255, owed)")); }
+- unaos/libs/media/audio_core/src/ramp.rs:7 | (`schedule::AudioRun` layers' `env`, NLE3b / NLE4); between two edges the curve is LINEAR (equal-power is owed).
+- unaos/libs/media/av1_core/src/decode.rs:528 | static DUMMY: [u8; 2] = [0, 0];
+- unaos/libs/media/av1_core/src/decode.rs:537 | sd: SymbolDecoder::new(&DUMMY, true)?,
+- unaos/libs/media/av1_core/src/decode.rs:966 | read_bool-like temporary cdf: adaptation result discarded
+- unaos/libs/media/av1_core/src/lib.rs:27 | What is NOT decoded yet (owed, see docs/dev/evidence/media-1004/AVCODEC2.md): superres
+- unaos/libs/media/av1_core/src/obu.rs:360 | §5.9.18 film_grain_params (parsed and kept; synthesis is owed).
+- unaos/libs/media/demux_core/src/build.rs:1484 | "{}: the Matroska export writes avc1, sowt and mp4a only (the WebM profile is owed)",
+- unaos/libs/media/demux_core/src/build.rs:1721 | CodecDelay: NLE6EXPORTMKV-AACDELAY owed). The other extras (sidx, mfra, sdtp, colour) are MP4 boxes and are not read.
+- unaos/libs/media/demux_core/src/build.rs:1724 | Some((id, _)) => Err(alloc::format!("track {}: an edit list (the AAC priming) has no Matroska form here (CodecDelay owed)", id)),
+- unaos/libs/media/demux_core/src/build.rs:174 | A stand-in's frame duration for `t` (the track's span / its sample count; 33.3 ms when unknown), at least 1 ns.
+- unaos/libs/media/demux_core/src/build.rs:180 | A stand-in's counter for a packet at `pts_ns`: `round(pts_ns / frame_ns)`, so frame N of a real file still shows N.
+- unaos/libs/media/demux_core/src/build.rs:2035 | The streamed export ([`MuxStream`], the kernel's) writes none (NLE-CHAPTERS-STREAM owed).
+- unaos/libs/media/demux_core/src/build.rs:64 | Moved here from gneiss_pal's `TestPattern` (which now delegates) so the kernel Player's stand-in (`video/vplay.rs`
+- unaos/libs/media/demux_core/src/build.rs:970 | SWAPBACKVPLAY (rmbp-ledger B956): the stand-in's pixels, pinned. FNV-1a 64 of `test_pattern_rgba(64, 48, n)`,
+- unaos/libs/media/demux_core/src/build.rs:972 | `unaos/crates/kernel/src/video/player.rs`) and gneiss_pal's stand-in decode is pinned to it too.
+- unaos/libs/media/demux_core/src/mp4.rs:1631 | refuses ends the walk with nothing said: the samples read so far stay (owed NLE-CHAPTERS-QT-MOOF-REFUSED).
+- unaos/libs/media/demux_core/src/wav.rs:211 | tests: the consumer is audio_core's container open (owed NLE-WAV-PARTIAL-PLAYER). Not RIFF/WAVE: [`Error::UnknownFormat`].
+- unaos/libs/media/export_core/src/lib.rs:195 | The render's reels on the silent audio stand-in (the face fills it).
+- unaos/libs/media/export_core/src/words.rs:703 | return said(format!("{m} with aac sound: a Matroska file cannot hold AAC's start delay yet (owed MKV-AAC-PRIMING); export mp4, or the sound as wav"));
+- unaos/libs/media/h264enc_core/src/cabac.rs:19 | Not written (the encoder emits neither; owed with the partitions / multiple references):
+- unaos/libs/media/h264enc_core/src/cabac.rs:87 | Bits the encoder holds and has not yet put (codILow's 10 and the outstanding ones): added to
+- unaos/libs/media/h264enc_core/src/lib.rs:1434 | the longer the GOP runs the less a cut must change. Here THE min keyint is gop / 4 (x264's default is keyint_max / 10: owed
+- unaos/libs/media/h264enc_core/src/lib.rs:1471 | pairs) need field coding (owed H264ENC-HRD-PICSTRUCT-FIELDS); clock timestamps are owed (H264ENC-HRD-CLOCK-TIMESTAMP).
+- unaos/libs/media/h264enc_core/src/lib.rs:163 | their 8x8 choice by real bits is owed). false keeps every pinned byte.
+- unaos/libs/media/h264enc_core/src/lib.rs:65 | picture; making them shared free fns is owed (H264ENC-NBSHARE).
+- unaos/libs/media/h264enc_core/src/lib.rs:67 | Owed (handlers.md §5): rate control's (inside H264ENC-RC: rc.rs' Owed line), scaling matrices (inside H264ENC-CABAC; High's 8x8 transform is SR322's),
+- unaos/libs/media/h264enc_core/src/rc.rs:1171 | SR769's owed H264ENC-TWOPASS-QPSTEP-FIRSTP. x264's `ratecontrol_new` seeds `last_qscale_for[type]` at init (recalled:
+- unaos/libs/media/h264enc_core/src/rc.rs:1334 | pinned as measured, not asserted away (owed H264ENC-RC-CBR-IDR-OVERFLOW). Every other run stays inside its bucket.
+- unaos/libs/media/h264enc_core/src/rc.rs:1338 | (B 100 kbps control: pred 4806, actual 792), owed H264ENC-RC-FIRSTP-PREDICTION.
+- unaos/libs/media/h264enc_core/src/rc.rs:1385 | scenecut) only clips for VBV: there is no per-picture reseed to copy, owed H264ENC-RC-CPLX-WINDOW.
+- unaos/libs/media/h264enc_core/src/rc.rs:1719 | sit in the stale B prediction (pred / actual 0.13x..7.3x), owed with H264ENC-RC-CPLX-WINDOW.
+- unaos/libs/media/h264enc_core/src/rc.rs:1797 | SR769's owed H264ENC-TWOPASS-QPSTEP-ONE-RULE. x264 holds a qscale within lstep = 2^(qpstep / 6) of its same-type neighbour in two
+- unaos/libs/media/h264enc_core/src/rc.rs:1844 | SR736's owed H264ENC-TWOPASS-QBLUR-LINEAR. x264's `init_pass2` smooth-curve loop averages the LINEAR qscale (qp2qscale(qp) =
+- unaos/libs/media/h264enc_core/src/rc.rs:538 | remaining plan, then raises it while the type's model predicts more than the bucket's room; `row_qp` corrects the rows. Owed:
+- unaos/libs/media/h264enc_core/src/rc.rs:55 | Owed (handlers.md §5 H264ENC-RC): H264ENC-RC-CPLX-WINDOW (above); the kernel export (`video/export.rs`) calls only [`RateControl::cbr`] / [`RateContro
+- unaos/libs/media/h264enc_core/src/sps.rs:102 | w.flag(false); // seq_scaling_matrix_present_flag: flat (scaling matrices owed)
+- unaos/libs/media/h264enc_core/src/sps.rs:413 | timestamps: owed H264ENC-HRD-CLOCK-TIMESTAMP). Written after the CpbDpbDelaysPresentFlag fields.
+- unaos/libs/media/h264enc_core/src/sps.rs:77 | bit rate is not a constraint here (QP is constant; rate control is owed).
+- unaos/libs/media/hevc_core/src/decoder.rs:238 | luma / chroma depths to be refused by name at SPS activation, so its player keeps the labelled stand-in. COLOURONE422
+- unaos/libs/media/hevc_core/src/dpb.rs:698 | the step and the stack buffer cannot drift (a 16x16 block is this one edit: HEVC-CONCEAL-BLOCK-16 owed).
+- unaos/libs/media/hevc_core/src/inter.rs:820 | the averaged fetch when they differ (HEVC-CONCEAL-FORWARD-BI-INVERSE-SPLIT owed). Identity weights give the copy;
+- unaos/libs/media/hevc_core/src/level.rs:13 | timing and per-picture counts the core does not keep: carried for the Player's info line, not checked (owed
+- unaos/libs/media/hevc_core/src/picture.rs:282 | picture), or its slice carried no pred_weight_table. HEVC-PICTURE-LOG2CTB owed.
+- unaos/libs/media/icc_core/Cargo.toml:9 | # libm (the timeline_core line, already in both locks) for `powf` / `cbrtf` — never a sixth hand-written pow (MATH-ONE owed).
+- unaos/libs/media/icc_core/src/display.rs:169 | by name (DISPLAY-ICC-LUT owed).
+- unaos/libs/media/icc_core/src/lib.rs:18 | display profiles: matrix/TRC built ([`display`], KERNEL-DISPLAY-ICC SR372), LUT-based owed.
+- unaos/libs/media/icc_core/src/lib.rs:49 | (the decoder already turned CMYK samples into RGB: JPEG-CMYK-ICC owed). A refusal leaves `rgba` as decoded.
+- unaos/libs/media/icc_core/src/profile.rs:16 | mBA / B2A is owed).
+- unaos/libs/media/icc_core/src/transform.rs:580 | source reads its 8-bit table at the red sample's top byte, widened (KERNEL-PNG16-GRAY owed); a non-RGB LUT source
+- unaos/libs/media/pixel_core/src/gif.rs:9 | deferred clear at a full table (§22, Appendix F); Graphic Control Extension (§23): disposal methods
+- unaos/libs/media/pixel_core/src/raw.rs:9 | (Facet's open). No white balance or colour matrix yet: a flat, greenish image (owed after a real file).
+- unaos/libs/media/probe_core/src/replay.rs:72 | A Y8 infrared frame: a horizontal gradient (the imagers' left-to-right falloff stand-in).
+- unaos/libs/media/raw_core/src/decode.rs:288 | (32767, _) => return Err(Error::Unsupported("Sony ARW1 (owed)")),
+- unaos/libs/media/raw_core/src/decode.rs:294 | (7, _) => return Err(Error::Unsupported("lossless JPEG raw (owed)")),
+- unaos/libs/media/raw_core/src/lib.rs:27 | plane, read IN ORDER through a [`decode::Source`] ([`RowDecoder::stream`]). Owed until a real file has been read:
+- unaos/libs/media/sbc_core/src/sbc.rs:571 | `libsbc_ref.py`; regenerating them with libsbc's own `tools/esbc` is owed, KATBIN). The input is integers only
+- unaos/libs/media/sbc_core/src/tests.rs:200 | against a published frame stays owed.
+- unaos/libs/media/timeline_core/src/editor.rs:10746 | set gains nothing (no clip in it linked, or its groups already whole). No key (owed NLE-SELECT-LINKED-KEY).
+- unaos/libs/media/timeline_core/src/editor.rs:11061 | ticks is g source ticks (owed NLE-FILL-GAP-RATE at the speed chain's fold).
+- unaos/libs/media/timeline_core/src/editor.rs:1130 | Player's fit is owed (NLE-ZOOMFIT-KERNEL). Nothing to fit (an empty timeline, an empty set): `EditError::NoClip`.
+- unaos/libs/media/timeline_core/src/editor.rs:12507 | (`fill_gaps_bad_arg`). At 1x a source tick is a timeline tick (owed NLE-FILL-GAPS-PARTIAL-RATE).
+- unaos/libs/media/timeline_core/src/editor.rs:12824 | THE select-set road `select_many` (a linked pick still brings its mates, of either kind: owed
+- unaos/libs/media/timeline_core/src/editor.rs:12980 | nothing moved (SR9379's set rule; owed NLE-FILL-GAP-PARTIAL-SKIP). Without the argument both words read as before.
+- unaos/libs/media/timeline_core/src/editor.rs:13652 | starting INSIDE the black (NLE-CLIP-DUP-TOBLACK-INSIDE) is owed; the from-black mirror is STRIACLIPDUPFROMBLACKBUTT's (SR9959, file tail).
+- unaos/libs/media/timeline_core/src/editor.rs:14300 | to an open end of the shifted layout (NLE-CLIP-DUP-TOBLACK-INSERT-CARRY) is owed.
+- unaos/libs/media/timeline_core/src/editor.rs:14890 | (NLE-CLIPBOARD-STALE-PASTE owed). A removed track's entry stays gone after the removal is undone (as the selection does
+- unaos/libs/media/timeline_core/src/editor.rs:15786 | of undo and commit, or several commits at UNDO_MAX, gives `None` (NLE-TRACK-DUP-METERS-MAX owed).
+- unaos/libs/media/timeline_core/src/editor.rs:15822 | and ending at or past X's end (NLE-CLIP-DUP-TOBLACK-PAST) is owed; one starting inside the black is NLE-CLIP-DUP-TOBLACK-INSIDE.
+- unaos/libs/media/timeline_core/src/editor.rs:16014 | left alone too (seat narrowing at the gate; owed NLE-CLIP-REPLACE-LINK-OTHERREEL). Each kept mate is built by the parent's
+- unaos/libs/media/timeline_core/src/editor.rs:16090 | cut then paste re-pairs as before (owed NLE-LINK-LONE-MATE-CUT); the range lifts are not touched (owed
+- unaos/libs/media/timeline_core/src/editor.rs:16495 | NOSEL-VERBS-ALL NV1 (LEDGER SR1389): the owed Editor words whose kind moves nothing: Same (no selection involved) and the
+- unaos/libs/media/timeline_core/src/editor.rs:3298 | edge lands under the pointer at any rate (NLE-SPEED-DRAG; the keys keep source ticks, NLE-SPEED-KEYS owed). `rspeed <q>`
+- unaos/libs/media/timeline_core/src/editor.rs:3435 | `split_linked`; owed NLE-LINK-ALT-TRIM). The Alt-click is owed (NLE-LINK-ALT-GESTURE: every press modifier is spent).
+- unaos/libs/media/timeline_core/src/editor.rs:6032 | U+F729 / U+F72B). The kernel's keyboard fold sends no byte for Home / End (owed NLE-JUMP-ENDS-KERNEL-BYTES, the bench's),
+- unaos/libs/media/timeline_core/src/editor.rs:6463 | to `nudge-` / `nudge+`: owed NLE-KEYS-KERNEL-ARROWS). The seek phrases name no length: the step is the kernel's.
+- unaos/libs/media/timeline_core/src/editor.rs:6641 | `drag_refused`; its serial refused line keeps its own shape) both call it. Answers SR9156's owed
+- unaos/libs/media/timeline_core/src/editor.rs:8263 | bare words (`f` a bare `size`), so no argument refusal reaches its `[nle] edit` line at this cut: owed
+- unaos/libs/media/timeline_core/src/editor.rs:8386 | the kernel Player can show it too (owed NLE-TRANSITION-ALL-KERNEL).
+- unaos/libs/media/timeline_core/src/editor.rs:8462 | follows on by the same amount (the inverse of `top-ripple`; a form that pulls what precedes is owed, NLE-EXTEND-PULL).
+- unaos/libs/media/timeline_core/src/editor.rs:8775 | owed). ONE commit through `commit` (one undo step). Refused by name, nothing committed: no clip selected
+- unaos/libs/media/timeline_core/src/edl.rs:2570 | transition field spells (owed NLE-TRANSITION-KIND-WORD-SWAP: `code_field` and stria-view's `transition_json` onto it).
+- unaos/libs/media/timeline_core/src/edl.rs:2596 | drop-frame (same ticks, other labels; owed NLE-TC-NTSC-NDF30). An older build skips the line as a comment and opens the
+- unaos/libs/media/timeline_core/src/face.rs:193 | A person's key map does NOT reach the ring (the overlay and `table` are keyed by host spellings): owed
+- unaos/libs/media/timeline_core/src/face/preview.rs:457 | STRIAXFORMALIGNMORE (SR9148): the cursor keyword the pointer asks for now: a live drag's grab (band, placement, crop),
+- unaos/libs/media/timeline_core/src/face/route.rs:161 | the sweep holds `dispatch` to a reference walking any order over the core rows' own fns (the host-held rows are stub claims:
+- unaos/libs/media/timeline_core/src/face/route.rs:261 | The Surface numbers an input is swept from: none, each of the face's, and two foreign ones (7: the stub rows' Surface).
+- unaos/libs/media/timeline_core/src/face/route.rs:462 | The host-held row's stub claim (after STRIAFACEBINC SR1311 only `Rest`): it answers `Some(true)` on Surface 7 inside its
+- unaos/libs/media/timeline_core/src/face/route.rs:477 | Row `road`'s answer on `ev` (the core rows' own fns, the stub for the host's), writing the states as the face would.
+- unaos/libs/media/timeline_core/src/face/route.rs:551 | _ => stub(road, ev),
+- unaos/libs/media/timeline_core/src/keys.rs:11 | R135): this is the DEFAULT keymap of both faces; a person's key preferences are a later layer over it (owed USERKEYMAP).
+- unaos/libs/media/timeline_core/src/keys.rs:831 | of the kernel's keyboard fold: 144 = 143 + `home` / `end` (Home / End send no byte, owed NLE-JUMP-ENDS-KERNEL-BYTES)
+- unaos/libs/media/timeline_core/src/keys.rs:957 | on the host and have no ring byte (the kernel's fold sends none: owed NLE-JUMP-ENDS-KERNEL-BYTES).
+- unaos/libs/media/timeline_core/src/lib.rs:10136 | another's old place unless two riders cross (owed NLE-ALIGN-LINKED-CROSS). A rider that does not move is landed only
+- unaos/libs/media/timeline_core/src/lib.rs:10259 | for a rider between the retry is not tried and the op's `Overlap` stands (owed NLE-ALIGN-LINKED-LEADCROSS-BETWEEN). Every retry
+- unaos/libs/media/timeline_core/src/lib.rs:10325 | at most the end, so every landing ends below twice the end, where a parked rider starts. Owed
+- unaos/libs/media/timeline_core/src/lib.rs:10399 | crossfade (owed NLE-CLIP-REVERSE-AUDIOPAIR). Not followed, a silent loss (owed NLE-CLIP-REVERSE-AUDIOPAIR): on a V1
+- unaos/libs/media/timeline_core/src/lib.rs:10496 | pinned by SR10095 (tests/ops.rs tail). The nav clamp at a skipped last tick is SR10024's owed NLE-POINT-SHOWN-FOLD.
+- unaos/libs/media/timeline_core/src/lib.rs:10656 | SR9827): owed NLE-TRACK-CLEAR-LINK-LOCKED. Groups no removed clip held are not touched.
+- unaos/libs/media/timeline_core/src/lib.rs:1146 | The mix converts each reel to R'G'B' by its own matrix and no primaries conversion exists (MIX-PRIMARIES owed), so an
+- unaos/libs/media/timeline_core/src/lib.rs:2814 | transition / `validate` refusal is `place`'s. Only that track ripples (other tracks stay: NLE-FREEZE-SYNC owed).
+- unaos/libs/media/timeline_core/src/lib.rs:2873 | assert_eq!(fr.tracks[1], tl.tracks[1], "the audio track does not ripple (NLE-FREEZE-SYNC owed)");
+- unaos/libs/media/timeline_core/src/lib.rs:3317 | Each step validates its half-closed value (a coincidental mid-chain pairing can refuse: owed NLE-GAPS-ALL-ORDER).
+- unaos/libs/media/timeline_core/src/lib.rs:3341 | gate (the shift keeps in < out and every mark >= 0). `title`'s Insert leaves the marks (NLE-INSERT-MARKS owed).
+- unaos/libs/media/timeline_core/src/lib.rs:5571 | start, or none (an MP4 `chpl`), leaves the point marker. A QuickTime text chapter track is owed (NLE-CHAPTERS-QT).
+- unaos/libs/media/timeline_core/src/lib.rs:5632 | Owed chains on `EditorState::point_nav`'s one ticks line, each gated by `all`, at the fold:
+- unaos/libs/media/timeline_core/src/lib.rs:6157 | name (`EditError::Swap`; carrying it is owed NLE-CLIP-SWAP-TRANSITION), as is a missing neighbour.
+- unaos/libs/media/timeline_core/src/lib.rs:6408 | crossfade on another track paired to a moved inner video transition is not followed (as `move_pair`): owed
+- unaos/libs/media/timeline_core/src/lib.rs:6650 | mark off a rated clip's frame grid is refused `OffGrid` through `cut_clean` (a holding choice, NLE-TRIM-MARKS-OFFGRID owed).
+- unaos/libs/media/timeline_core/src/lib.rs:6668 | if !cut_clean(&tl.tracks[t], a) { return Err(EditError::OffGrid); } // STRIATRIMMARKSRATE (SR10082): off grid refused, a holding choice (NLE-TRIM-MARK
+- unaos/libs/media/timeline_core/src/lib.rs:6818 | carried video transition by derivation only when its runs are swapped after the video (owed one-op: NLE-CLIP-SWAP-LINK).
+- unaos/libs/media/timeline_core/src/lib.rs:7095 | (`EditError::Transition`), never dropped. Other tracks never move. Owed at the gap chain's fold (SR857's `shift_from`):
+- unaos/libs/media/timeline_core/src/lib.rs:7281 | name and body: the fold keeps ONE. Owed NLE-GAP-RIDE-ONE: `move_pair`'s own copy of the recipe collapses to a call here.
+- unaos/libs/media/timeline_core/src/lib.rs:8155 | STARTING at it the incoming), lifted by name; the face's `transition-info` note reads it. Owed NLE-TRANSITION-CLIPS-LIFT:
+- unaos/libs/media/timeline_core/src/lib.rs:8169 | `top` (and the kernel Player's `shown_clip`) pick only the top video clip and walk audio from the top: owed
+- unaos/libs/media/timeline_core/src/lib.rs:8368 | SR9234 owed NLE-EXPORT-PRESET-EDLCOLON: the save word refused a `:` / `,` preset name but an EDL could still carry one.
+- unaos/libs/media/timeline_core/src/lib.rs:8599 | NLE-FIT-HOST-REEL (SR9117's owed rule): a reel whose first size is not the project's is fitted, not refused. The host's
+- unaos/libs/media/timeline_core/src/lib.rs:8601 | kernel Player's call is owed (NLE-FIT-HOST-REEL-KERNEL: vplay.rs `crop_own` placing at `reel_box(reel, first size)`).
+- unaos/libs/media/timeline_core/src/lib.rs:8611 | NLE-EXPORT-PRESET-USER (owed by SR871 .. SR9021: the operator's own presets, not document state). THE lookup takes its
+- unaos/libs/media/timeline_core/src/lib.rs:8616 | none): a row takes the built-in table's. No store row exists yet (owed NLE-EXPORT-PRESET-USER-STORE): the host face takes
+- unaos/libs/media/timeline_core/src/lib.rs:9153 | and one track moving does not move the whole picture at that tick; nothing is owed for it.
+- unaos/libs/media/timeline_core/src/lib.rs:9442 | assert_eq!(ins.marks, (Some(2), Some(35)), "the export marks are not ridden (NLE-INSERT-SYNC-MARKS owed)");
+- unaos/libs/media/timeline_core/src/lib.rs:9474 | NLE-INSERT-ALL-AV (owed): `insert-all` of a loaded AV source (B, whole reel 0..50, on V1 and A1) at 7 calls
+- unaos/libs/media/timeline_core/src/lib.rs:9515 | stays); `extract_range` still refuses it `Transition` when a kept clip ends at the in mark (owed
+- unaos/libs/media/timeline_core/src/lib.rs:9607 | transition onto a locked audio track (owed NLE-EXTRACT-MARKS-LOCK-DERIVED).
+- unaos/libs/media/timeline_core/src/lib.rs:9817 | tick). A hold is ONE clip's frame, and the model holds no constant-weight mix (NLE-FREEZE-MIX-HOLD owed), so
+- unaos/libs/media/timeline_core/src/render.rs:106 | The run plays a silent stand-in (no decoder, or a refused one).
+- unaos/libs/media/timeline_core/src/render.rs:1239 | non-mergeable seam; the cap is the caller's (`max_steps`), past it `grow` refuses by name. Dropping played steps is owed
+- unaos/libs/media/timeline_core/src/render.rs:157 | A run drew the stand-in for this source.
+- unaos/libs/media/timeline_core/src/render.rs:173 | another channel count (the host's refusal; owed STRIA-CHANNEL-MAP).
+- unaos/libs/media/timeline_core/src/render.rs:352 | Reels whose audio played a silent stand-in, each counted once.
+- unaos/libs/media/timeline_core/src/render.rs:377 | both figures. A long INDEXED file is meant to be stepped by window (owed SOURCECADENCE-WINDOWED), not raised here.
+- unaos/libs/media/timeline_core/src/render.rs:384 | [`Renderer::next_step`] walks only what is built (a face that drives `next_step` keeps `None`: owed
+- unaos/libs/media/timeline_core/src/render.rs:87 | The run drew a stand-in picture (a decoder refusal).
+- unaos/libs/media/timeline_core/src/render/tests.rs:912 | the run folds 2 -> 1 (owed STRIA-PS-FACTS: a source that knows the delivered count at facts time reports it)
+- unaos/libs/media/timeline_core/src/render/windowtests.rs:588 | for now in 0..60 {
+- unaos/libs/media/timeline_core/src/render/windowtests.rs:814 | for now in 0..ticks {
+- unaos/libs/media/timeline_core/src/schedule.rs:1208 | up to the target. Its decoders (vp8 / av1 / utp1 / the stand-in) never reorder: each packet shows its OWN picture or
+- unaos/libs/media/timeline_core/src/schedule.rs:1587 | second line L2778, `top_clip`) are owed NLE-CLIPS-AT-TOP-KERNEL.
+- unaos/libs/media/timeline_core/src/schedule.rs:728 | libm (timeline_core's math dependency). audio_core's `ramp::gain_q16` is the same formula (NLE-GAIN-ENV-ONE-DB owed:
+- unaos/libs/media/timeline_core/src/seq.rs:250 | SR9961's row owed offering the folder's numbered runs (NLE-SEQ-FACE-DIALOG-SCAN). [`dir_shape`] reads only the stemless
+- unaos/libs/media/timeline_core/src/view.rs:10270 | exactly as before (NLE-CLIP-LABEL-ELIDE, NLE-CLIP-NAME-ELIDE-KERNEL owed).
+- unaos/libs/media/timeline_core/src/view.rs:1030 | NLE3d (SR302) owed dragging a transition's edges. The gesture is THE drag model's (both faces call it): a press within
+- unaos/libs/media/timeline_core/src/view.rs:11273 | SR836 owed NLE-SNAP-MAGNET-AUDIO: a moving edge snapped to clip edges, the playhead, tick 0 and the marks, never to
+- unaos/libs/media/timeline_core/src/view.rs:12132 | SR9071 owed NLE-WAVEFORM-LANE-ROOM: a seventh channel and on folded into the sixth lane whatever the row's height, while
+- unaos/libs/media/timeline_core/src/view.rs:12243 | NLE-TRACK-GAIN-DRAG (SR901's owed id). A press (no shift, no slip modifier) inside a track's painted gain badge (SR901's
+- unaos/libs/media/timeline_core/src/view.rs:12252 | so it has nothing to grab (owed NLE-TRACK-GAIN-DRAG-ZERO). The painter is untouched.
+- unaos/libs/media/timeline_core/src/view.rs:12397 | handlers.md §5 NLE5b NLE-CLIP-GAIN-DRAG (SR838's owed id). A selected AUDIO clip (any envelope: SR10002) whose gain line
+- unaos/libs/media/timeline_core/src/view.rs:12403 | with no fade paints no line and takes no press (owed NLE-CLIP-GAIN-DRAG-UNITY); a clip with an envelope keeps SR9082's
+- unaos/libs/media/timeline_core/src/view.rs:12544 | handlers.md §5 NLE5b NLE-CLIP-GAIN-DRAG-WORD (SR9982's owed id). [`Drag::word`] takes no state, so a gain line drag
+- unaos/libs/media/timeline_core/src/view.rs:12632 | handlers.md §5 NLE5b NLE-CLIP-GAIN-DRAG-ENV (SR9982's owed id). [`paint_gain_fades`] paints the flat line at the clip
+- unaos/libs/media/timeline_core/src/view.rs:13096 | NLE-BIN-HEADER-HINT (SR9269's owed "the painted header names no click affordance"). [`bin_header_paint`] (SR9214), THE
+- unaos/libs/media/timeline_core/src/view.rs:13305 | NLE-PERF-ROLE-CULL-MARKS (owed by SR919): SR919's row loop skips the bodies and labels of a row wholly off the canvas
+- unaos/libs/media/timeline_core/src/view.rs:13590 | Those grabs show [`Drag::cursor`]'s existing `default` (owed NLE-PAN-AUTO-PTSHARE-CURSOR-WORD).
+- unaos/libs/media/timeline_core/src/view.rs:13938 | owed RESAMPLE-AREA-FAST), so a preview never stutters on the fit. Offline every downscale is area. A fixed rule, never a
+- unaos/libs/media/timeline_core/src/view.rs:2391 | The editor's source bin, painted by THIS painter so the kernel face can show it later (NLE-BIN-KERNEL owed): one row per
+- unaos/libs/media/timeline_core/src/view.rs:2395 | `insert_reel` -> `Timeline::place` -> the ONE `commit`). Rows past the canvas are not shown (NLE-BIN-SCROLL owed).
+- unaos/libs/media/timeline_core/src/view.rs:3862 | click on its column is the row's click (NLE-BIN-SCROLLBAR-DRAG owed). Every row fitting paints `paint_bin_from`'s exact
+- unaos/libs/media/timeline_core/src/view.rs:3956 | SR925 owed NLE-XFADE-CURVE-PAINT: the bracket plots its curve but never names it. With labels on, each explicit audio
+- unaos/libs/media/timeline_core/src/view.rs:4571 | SR980 owed NLE-XFADE-WIDGET: the explicit audio crossfade's bracket (SR860's `paint_audio_xfades`) had its geometry inline
+- unaos/libs/media/timeline_core/src/view.rs:4579 | kernel Player names the kinds (vplay.rs `drag_word`) but its press begins only `begin_with` (owed NLE-XFADE-WIDGET-KERNEL).
+- unaos/libs/media/timeline_core/src/view.rs:6491 | SR9045 owed NLE-SOURCE-DRAG. The gesture is THE drag model's: `Drag::begin_source` (a face calls it for a press on the
+- unaos/libs/media/timeline_core/src/view.rs:7275 | count is dropped (counted by [`MeterPair::skipped`]; owed NLE-METER-KERNEL-XFADE-RATE). With no span it passes the
+- unaos/libs/media/timeline_core/src/view.rs:7686 | SR9081 owed NLE-SOURCE-DRAG-GHOST. While a `DragKind::Source` drag's pointer is over the tracks, a THUMB_W x THUMB_H box
+- unaos/libs/media/timeline_core/src/view.rs:7894 | SR9082 owed NLE-GAIN-ENV-DRAG-DEL and NLE-GAIN-ENV-DRAG-SNAP. DELETE: a Shift press on the selected clip changes nothing
+- unaos/libs/media/timeline_core/src/view.rs:8572 | SR9113 owed NLE-OPACITY-KEYS-DRAG-DEL and NLE-OPACITY-KEYS-DRAG-SNAP. DELETE: the host face's opacity press refuses
+- unaos/libs/media/timeline_core/src/view.rs:8862 | SR9138 owed NLE-OPACITY-KEYS-SNAP-GUIDE-PCT and NLE-OPACITY-KEYS-DEL-FRESH. GUIDE: while an opacity point drag snaps
+- unaos/libs/media/timeline_core/src/view.rs:8992 | changes nothing, a transition edge (owed NLE-DRAG-NOTES-TRANSITION), a marquee and a scrub say nothing.
+- unaos/libs/media/timeline_core/src/view.rs:9216 | SR9170's `Drag::finish_note` said nothing for a transition edge drag (owed NLE-DRAG-NOTES-TRANSITION) and printed its ticks
+- unaos/libs/ml/infer_core/kat/tokenizer_kat_1.txt:878 | "hack ' \u02bc\u200a\u0e39\u0e0a \u2069\u180e"	101 20578 1005 1146 100 102
+- unaos/libs/net/http_core/src/host.rs:1846 | The End event: deferred until the connection is parked when it is reusable, sent now otherwise.
+- unaos/libs/net/http_core/vectors.txt:14 | # MEASURE of the IDNA ceiling (the full mapping table / NFC / Bidi are owed), floor-gated at today's count.
+- unaos/libs/net/psl_core/Cargo.toml:12 | # records. Consumers: http_core::cache (the cache partition's site), and — owed to their own arcs — the cookie
+- unaos/libs/sys/crypto_core/src/sha1.rs:12 | OWED (docs/dev/evidence/vcs-1005/GITCORE.md, "ceiling").
+- unaos/libs/sys/helm/src/machine.rs:32 | Principia publishing the levels is owed (VUG-HELM-PRINCIPIA); until then the caller holds the [`Policy`] value.
+- unaos/libs/sys/holocron_core/src/service.rs:51 | and on the metal the VFS through SYS_OPEN/SYS_ATTR_SET (owed with HOLOCRON.ELF).
+- unaos/libs/sys/holocron_core/src/testseal.rs:4 | The TEST suite: a deterministic stand-in for CRYPTOCORE so the format, the ring and the bus surface
+- unaos/libs/sys/keyname_core/src/lib.rs:62 | sends no byte for it: Home and End (owed NLE-JUMP-ENDS-KERNEL-BYTES, the bench's fold change), Insert, F3, keypad Delete,
+- unaos/libs/sys/ldso_core/src/lib.rs:1292 | `dlclose(handle)`: the reference drops; the object stays mapped (stated, owed).
+- unaos/libs/sys/ldso_core/src/lib.rs:25 | Stays owed (said in the design doc): RELRO is not re-protected after relocation; `dlclose` keeps the object mapped;
+- unaos/libs/sys/palette_core/Cargo.toml:8 | # PALETTECORE (rmbp-ledger B559, B552's owed). CHARTER: Principia owns the appearance CHOICE
+- unaos/libs/sys/palette_core/src/lib.rs:10 | (`crates/user-{aether,una,midden,lumen}/src/theme.rs`) held a COPY of the rows it read (B552's owed). Now the
+- unaos/libs/sys/prefs_core/src/lib.rs:190 | # Hand edits are read on next load (live reload is not implemented yet).
+- unaos/libs/sys/tls_core/src/client.rs:300 | resumption_master_secret (kept for PSK resumption, which is owed).
+- unaos/libs/sys/tls_core/src/client.rs:98 | Middlebox compatibility mode (RFC 8446 Appendix D.4): a 32-byte legacy_session_id and one dummy
+- unaos/libs/sys/tls_core/src/x509/ocsp.rs:3 | RFC 7633, which is owed).
+- unaos/libs/sys/tls_core/src/x509/verify.rs:1 | Certification path building and validation (RFC 5280 §6, simplified to the Web PKI profile) and the trust store.
+- unaos/libs/sys/type_registry_core/Cargo.toml:8 | # CARDREGISTRY (rmbp-ledger B833, owed by FILETYPES3 B820): the midden_core / type_core shape. `#![no_std]` + `alloc`,
+- unaos/libs/sys/type_registry_core/src/lib.rs:3 | CARDREGISTRY (rmbp-ledger B833; owed by FILETYPES3 B820, storage.md §5) — the FILETYPES registry's compiled-in
+- unaos/libs/sys/usbnet_core/src/lib.rs:17 | `docs/dev/evidence/rmbp-1005/NETFRAME.md`, and the tree's own metal captures (flight 19's alignment dummy
+- unaos/libs/sys/usbnet_core/src/lib.rs:200 | Build an AX88179 completion: packets (with `pad` alignment bytes ahead), a dummy header after each
+- unaos/libs/sys/usbnet_core/src/lib.rs:234 | Flight 22: every completion = one real packet + one alignment dummy (rx_pad == rx_ok == 35).
+- unaos/libs/sys/usbnet_core/src/lib.rs:30 | The AX88179 alignment dummy header (length 0) — skipped, never a drop.
+- unaos/libs/sys/usbnet_core/src/lib.rs:382 | assert_eq!(v[1], Pkt::Pad, "the 0x80008000 dummy after the real header");
+- unaos/libs/sys/usbnet_core/src/lib.rs:72 | DUMMY that follows each real header on this part (flight 19: `0x80008000`) and carries no packet.
+- unaos/libs/sys/vein_ring3/src/sys.rs:5 | all six are declared as not surviving (U1b B1; user-pulse has the long form). One 4-argument stub
+- unaos/libs/sys/vein_ring3/src/tls.rs:330 | impl Clock for Now {
+- unaos/libs/sys/wifi_core/src/ieee80211.rs:593 | element live here, shared by both radios (the Broadcom's WPA2JOIN is owed). Only WPA2-PSK with CCMP is offered.
+- unaos/libs/text/font_core/src/cff.rs:367 | 1 | 2 => return None,                                    // Expert sets: owed
+- unaos/libs/text/font_core/src/cff.rs:5 | (owed — needs the Standard Encoding table) and the deprecated `random`.
+- unaos/libs/text/font_core/src/hint/autofit.rs:249 | Hinted as the dummy writing system (scaled only).
+- unaos/libs/text/font_core/src/hint/autofit.rs:250 | Dummy,
+- unaos/libs/text/font_core/src/hint/autofit.rs:28 | and the fallback. Not implemented (the honest ceiling): HarfBuzz's full shaping of blue characters (default
+- unaos/libs/text/font_core/src/hint/autofit.rs:362 | Slot::Dummy
+- unaos/libs/text/font_core/src/hint/autofit.rs:368 | WritingSystem::Dummy => Slot::Dummy,
+- unaos/libs/text/font_core/src/hint/autofit.rs:48 | Dummy,
+- unaos/libs/text/font_core/src/hint/autofit_tables.rs:322 | StyleRec { name: "none_dflt", ws: WritingSystem::Dummy, script: 39, coverage: Coverage::Default,
+- unaos/libs/text/font_core/src/hint/cff_hint.rs:1268 | cntrmask: place and lock the stems of this counter group through a temporary map
+- unaos/libs/text/font_core/src/hint/cff_hint.rs:21 | Not implemented: `seac` accented glyphs (returned as `None`, the caller draws them unhinted), CFF2 blending,
+- unaos/libs/text/font_core/src/hint/cff_hint.rs:516 | let dummy = Hint::default();
+- unaos/libs/text/font_core/src/hint/cff_hint.rs:517 | self.insert(initial, &blues.em_bottom, &dummy);
+- unaos/libs/text/font_core/src/hint/cff_hint.rs:518 | self.insert(initial, &dummy, &blues.em_top);
+- unaos/libs/text/font_core/src/hint/cff_hint.rs:860 | `None` for a missing glyph, a non-CFF face, or a construct not implemented (seac).
+- unaos/libs/text/font_core/src/ui.rs:355 | self.standing.as_ref().is_some_and(FrameBudget::owed)
+- tools/deps-audit/pins.toml:15 | reason = "Quartzite's optional `qt` embassy: 0.9 -> 0.10 changes the bridge macros and cxx-qt-build runs qmake, and no Qt 6 SDK exists in the audit co
+- tools/deps-audit/pins.toml:48 | (text left out)
+- tools/deps-audit/run.py:19 | latest stable (a manifest edit is owed) OR the workspace lockfile resolved an
+- tools/deps-audit/run.py:20 | older version than the latest stable (a `cargo update` is owed).
+- tools/deps-audit/run.py:448 | L.append("`cargo update` is owed, `minor`/`major` when a manifest edit is owed (`major` = semver-incompatible).\n")
+- tools/deps-audit/run.py:463 | L.append("UnaOS core that replaces it is an open arc; **OWED** — no arc yet, the proposed arc and crate are named;")
+- tools/firmware-census.py:6 | # firmware under `unaos/` (a `git ls-files` census in ledger-check.sh, owed)"). Vendor firmware is STAGED on media and
+- tools/foreman/src/advisor/claude.rs:149 | The thin loop needs `request` only. `stream` is left unimplemented
+- tools/nle/src/main.rs:228 | if r.stand_in_audio > 0 { eprintln!("nle: audio stand-in reels={}", r.stand_in_audio); } // NLESTANDINAUDIOEDITOR (SR713): reels whose audio rendered 
+- tools/nle/src/main.rs:50 | extension is the container (an AAC track's priming edit list is refused under `.mkv`: CodecDelay owed).
+- tools/play-check/src/main.rs:135 | (its demuxer, the Player's decoder-or-stand-in `decode_swap::open` and its `DecodeSwap`), frames in presentation order;
+- tools/play-check/src/main.rs:16 | the decoder (and whether it is real or the labelled test-pattern stand-in), presented /
+- tools/scan/src/main.rs:38 | not passed: a .prb carries no accel record until SONDE-RECORD-IMU (VUG-SCAN-TOOL-GRAVITY owed). The report adds
+- tools/una-card/src/main.rs:233 | `plan_apply::apply` rides is 512 B sectors: NVME4KN-PLANAPPLY owed), and the read-back is THE reader,
+- tools/vertex/src/main.rs:57 | For now, let's just return the input capitalized if it matches nothing known,
+- unaos/libs/vcs/git_core/src/deflate.rs:8 | position ahead (a match is deferred when the next position matches longer), and the
+- vessels/aether-shell/src/main.rs:209 | deferred: VecDeque<TabCmd>,
+- vessels/aether-shell/src/main.rs:246 | deferred: VecDeque::new(),
+- vessels/aether-shell/src/main.rs:369 | if self.deferred.is_empty() {
+- vessels/aether-shell/src/main.rs:373 | Some(c) => self.deferred.push_back(c),
+- vessels/aether-shell/src/main.rs:381 | self.deferred.push_back(c);
+- vessels/aether-shell/src/main.rs:387 | while let Some(c) = self.deferred.pop_front() {
+- vessels/aether-shell/src/main.rs:428 | self.deferred.push_back(c);
+- vessels/aether-shell/src/main.rs:431 | Some(c) => self.deferred.push_back(c),
+- vessels/aether-shell/src/main.rs:433 | self.deferred.push_back(TabCmd::Shutdown);
+- vessels/stria-view/src/main.rs:10131 | token (NLE-MARKERS-TOKEN-COMMA, owed).
+- vessels/stria-view/src/main.rs:10615 | SR775 owed NLE5D-EXPORT-MESSAGE-DURATION-WITNESS: every stria-view export test paused at frame 3 and cancelled, so no
+- vessels/stria-view/src/main.rs:1680 | (no `Cli` field: the tests' two `Cli` literals stay as they are). Owed (handlers.md NLE5b row): NLE-PERF-PREVIEW-CACHE,
+- vessels/stria-view/src/main.rs:4449 | `:` is a bad token (owed NLE-EXPORT-PRESET-WITNESS-COLON).
+- vessels/stria-view/src/main.rs:4461 | SR9201 owed NLE-MATCH-FRAME-JSON: `source_json` names the tick `match` loaded at (`SourceMon::matched`) only when one is
+- vessels/stria-view/src/main.rs:5131 | script (an acting input clears it); escaped by `json_str` (STRIAWITNESSESCAPE SR9283, file tail); was owed as:
+- vessels/stria-view/src/main.rs:5910 | reads `edl::kind_code`); owed NLE-WITNESS-TRANSITION-WANT (the selected field does not print `want`).
+- vessels/stria-view/src/main.rs:9371 | SR9283 owed NLE-WITNESS-JSON-ESCAPE-VOCAB: the transition kind word and ease (`transition_json`, `transitions_json`),
+- vessels/stria-view/src/main.rs:9408 | SR9234 owed NLE-WITNESS-JSONESC-REST for `"errors"` and `reel_json`; SR9283 had already routed both. Eleven later text
+- vessels/una-installer/README.md:33 | card), the machine reboots into its host OS, and the person's own AI reads the card and analyses the flight. Owed, not
+- vessels/una-installer/README.md:76 | - A downloadable bundle that needs no toolchain is owed (INSTALLER-APPBUNDLE), as is fetching a prebuilt vessel from a
+- vessels/una-installer/src/card.rs:416 | The temporary Command (and its copy of `theirs`) drops at the end of this statement: the child then holds
+- vessels/una-installer/src/contribute.rs:10 | the person runs themselves (INSTALLER-CONTRIBUTE-PUSH owed).
+- vessels/una-installer/src/contribute.rs:43 | the network (INSTALLER-BUGREPORT-GH owed). The repo slug is git_core's `remote.origin.url` on github.com, else the
+- vessels/una-installer/src/landing.rs:160 | on the boot FAT (p1), which the landing never mounts: LANDING-CARDLIST owed.
+- vessels/una-installer/src/landing.rs:352 | Read the picked card. A macOS disk node sizes to 0 here (`unreadable`, LANDING-MACOS owed); a node the user may
+- vessels/una-installer/src/landing.rs:353 | not open is `unreadable` too (INSTALLER-AUTHOPEN owed).
+- vessels/una-installer/src/provider.rs:35 | asks only for Claude's api-key mode), so a Gemini save refuses `no-name` (VEIN-GEMINI-HOLOCRON owed).
+- vessels/una/src/main.rs:227 | is undeclared until one is (owed VUG-COMSCAN-MACHINE-DECLARE); the
+- vessels/una/src/main.rs:475 | No Vein: every other UI impulse is a no-op for now.
+- vessels/vug-view/Cargo.toml:27 | # linked: the provider, the key and the TLS road are handlers/vein's (the bus; VUG-VEIN-BUS owed).
+- vessels/vug-view/src/deviation.rs:454 | let spec = scan_core::gdt::Callout::parse(rest).ok().filter(|s| s.off_mm.is_none()).ok_or(USAGE)?; // VUGSCANGDTPROFILEDATUM (SR567): an unequal zone 
+- vessels/vug-view/src/export.rs:9 | and the write is all or nothing (the seat's ruling (b); the one free-space reader is owed in gneiss_pal,
+- vessels/vug-view/src/photo.rs:116 | the loops were simplified and fitted at, so a proposal checked against it would refuse the measured part itself.
+- vessels/vug-view/src/photo.rs:1740 | VUG-PHOTO-CROP-META-WRITE stayed owed since SR588 measured that the face neither cropped nor saved the photo. `:crop`
+- vessels/vug-view/src/photo.rs:49 | preference is VUG-FACE-PHOTO-PITCH, owed).
+- vessels/vug-view/src/view.rs:9 | move into the core (owed F1-PHOTO, F1-DEVIATION).
+- unaos/libs/web/css_core/src/color.rs:470 | default). A currentColor input is no colour at parse time (None: AETHER-CSS-COLOR-MIX-CURRENTCOLOR owed).
+- unaos/libs/web/css_core/src/color.rs:750 | assert!(p("color-mix(in srgb, currentcolor, blue)").is_none(), "currentColor is not resolved at parse (owed)");
+- unaos/libs/web/css_core/src/matching.rs:555 | This is the ONE first-strong walk over a tree (layout_core joins it: owed AETHER-DIR-AUTO-ONE-WALK).
+- unaos/libs/web/css_core/src/matching.rs:562 | let mut todo: Vec<Result<bool, E>> = Vec::new();
+- unaos/libs/web/css_core/src/matching.rs:563 | let look = |e: &E, todo: &mut Vec<Result<bool, E>>| {
+- unaos/libs/web/gl_core/src/glsl/codegen.rs:12 | dynamic lane): a dynamic step loads the element into a temporary (LdIdx), writes the rest of the path into
+- unaos/libs/web/gl_core/src/glsl/codegen.rs:5 | expression node a fresh temporary, every literal a deduplicated constant register preloaded once per draw.
+- unaos/libs/web/html_core/src/serialize.rs:225 | let mut todo: Vec<Dump> = Vec::new();
+- unaos/libs/web/html_core/src/serialize.rs:255 | fn dump_node(doc: &Document, n: NodeId, depth: usize, out: &mut String, todo: &mut Vec<Dump>) {
+- unaos/libs/web/html_core/src/tree_builder.rs:11 | Not implemented (no tree effect without them): form-owner association, custom elements, declarative shadow
+- unaos/libs/web/js_core/bench/splay.js:18 | left.right = cur.left; right.left = cur.right; cur.left = dummy.right; cur.right = dummy.left; this.root = cur;
+- unaos/libs/web/js_core/bench/splay.js:6 | var dummy = new Node(null, null), left = dummy, right = dummy, cur = this.root;
+- unaos/libs/web/js_core/src/builtins/es2026.rs:1371 | `Some(value)` when the caller must Await it (an async-dispose result, or the `Await(undefined)` owed by a
+- unaos/libs/web/js_core/src/builtins/intl/segmenter.rs:5 | sentence boundaries (SB8–SB11, simplified: a terminator plus closers and spaces ends a sentence unless a
+- unaos/libs/web/js_core/src/vm/mod.rs:634 | own temporary roots were released when it returned).
+- unaos/libs/web/layout_core/src/blockwidth.rs:142 | back. A table keeps its own road (AETHER-MARGIN-AUTO-OVERFLOW-TABLE owed).
+- unaos/libs/web/layout_core/src/blockwidth.rs:222 | element, an author flex / grid container: owed AETHER-CENTER-MAXWIDTH-AUTHOR-AUTO / AETHER-CENTER-AUTOWIDTH-FLEX-CHILD).
+- unaos/libs/web/layout_core/src/blockwidth.rs:39 | fn widths<H: Host>(tree: &mut LayoutTree<H>, id: NodeId, saved: &mut Saved, todo: &mut Vec<NodeId>) {
+- unaos/libs/web/layout_core/src/blockwidth.rs:433 | takes their split opportunities, right for anywhere and wrong for break-word (owed AETHER-LAYOUT-FLOAT-SHRINK-
+- unaos/libs/web/layout_core/src/css.rs:1117 | a real element's clearance is still unimplemented, so it stays ledgered.
+- unaos/libs/web/layout_core/src/css.rs:1119 | SR1039 fold: `property:clear` is the "unimplemented property" record @supports reads; the arm parses
+- unaos/libs/web/layout_core/src/css.rs:1817 | take different values and stay honestly unimplemented.
+- unaos/libs/web/layout_core/src/css.rs:3535 | _ => {} // SR1028: revert -> each font field's tag road; the six system fonts: dropped (AETHER-FONT-SHORTHAND-SYSTEM owed)
+- unaos/libs/web/layout_core/src/css.rs:3566 | repeat, position and size layers stay as they were: AETHER-CSS-WIDE-NONINHERITED-REST owed). `revert` is
+- unaos/libs/web/layout_core/src/css.rs:3568 | reaches, so it stays dropped (AETHER-CSS-WIDE-REVERT-NONINHERITED owed), nor `inherit` (AETHER-CSS-WIDE-NONINHERITED-INHERIT owed), nor any other prop
+- unaos/libs/web/layout_core/src/css.rs:3735 | stored: AETHER-CSS-BORDER-COLOR-STORED owed). The colour goes through `border_color_of` unchanged; only this side's
+- unaos/libs/web/layout_core/src/css.rs:3815 | The `border` shorthand only (its longhands: AETHER-CSS-WIDE-NONINHERITED-INHERIT-REST owed).
+- unaos/libs/web/layout_core/src/css.rs:3842 | "text-decoration" | "text-decoration-line" => INHERIT_BOX_DECO_LINE, // SR1189: the shorthand's colour / style / thickness: inherit dropped (REST owed
+- unaos/libs/web/layout_core/src/css.rs:3961 | `initial` and `unset` are `normal` (0) and beat an earlier rule; `inherit` (owed to SR1007's non-inherited road),
+- unaos/libs/web/layout_core/src/css.rs:4066 | `revert-layer` is dropped (AETHER-CSS-WIDE-REVERT-LAYER owed); any other value is invalid: dropped and recorded.
+- unaos/libs/web/layout_core/src/css.rs:4099 | table, so revert == initial there. Border width / colour revert is dropped (AETHER-CSS-WIDE-REVERT-BORDER-PARTS owed).
+- unaos/libs/web/layout_core/src/css.rs:4244 | AETHER-CSS-TEXT-DECORATION-FROM-FONT owed), `initial` and `unset` are `Some(None)`; a non-negative length is
+- unaos/libs/web/layout_core/src/css.rs:4246 | (AETHER-CSS-TEXT-DECORATION-THICKNESS-PERCENT owed) or anything else None.
+- unaos/libs/web/layout_core/src/css.rs:4295 | horizontal part (bare `left` / `right` = auto; AETHER-CSS-TEXT-UNDERLINE-POSITION-VERTICAL owed). Anything else None
+- unaos/libs/web/layout_core/src/css.rs:4414 | None for a pair no code holds (preserve-breaks / break-spaces with nowrap: AETHER-CSS-WHITE-SPACE-PAIRS-REST owed).
+- unaos/libs/web/layout_core/src/css.rs:4462 | its initial `wrap`; a style other than `auto` is recorded and dropped (AETHER-CSS-TEXT-WRAP-STYLE owed). Any other
+- unaos/libs/web/layout_core/src/css.rs:4537 | different values and stay honestly unimplemented. None = not an alias spelling (aether's `@supports` asks this too).
+- unaos/libs/web/layout_core/src/css.rs:4641 | an arm drops without a record still answers true (AETHER-CSS-SUPPORTS-NAME-ONLY-AUDIT owed). The name gate is the
+- unaos/libs/web/layout_core/src/css.rs:4710 | parts present. `inherit` / `revert` / `revert-layer` are left as they were (dropped: owed).
+- unaos/libs/web/layout_core/src/css.rs:4806 | "inherit" | "unset" | "revert" | "revert-layer" => None, // SR1168: only revert-layer arrives (AETHER-CSS-WIDE-REVERT-LAYER owed); the rest take css_w
+- unaos/libs/web/layout_core/src/css.rs:5002 | is recorded (`align-overflow:safe`: taffy has no overflow-position, the start fallback on overflow is owed) and
+- unaos/libs/web/layout_core/src/css.rs:5142 | of theirs (exact when they agree; two different non-zero side alphas: AETHER-CSS-BORDER-SIDE-ALPHA-MIXED owed).
+- unaos/libs/web/layout_core/src/css.rs:5354 | parent's start/end against ITS direction is the nuance left: AETHER-TEXT-ALIGN-MATCH-PARENT owed). The CSS-wide
+- unaos/libs/web/layout_core/src/css.rs:5518 | painter's inheritance; a gradient is not parsed (owed AETHER-LIST-STYLE-IMAGE-GRADIENT). Returns the text the arm's
+- unaos/libs/web/layout_core/src/css.rs:5559 | `revert` leave the cascade as it is (owed AETHER-LAYOUT-GRID-INHERIT); a value the grammar refuses is dropped and recorded.
+- unaos/libs/web/layout_core/src/css.rs:5573 | and `auto-flow` forms are owed AETHER-LAYOUT-GRID-SHORTHAND-AREAS).
+- unaos/libs/web/layout_core/src/css.rs:5663 | (one auto repeater at most); `[line names]` are parsed and skipped (owed AETHER-LAYOUT-GRID-LINE-NAMES).
+- unaos/libs/web/layout_core/src/css.rs:5992 | a multicol container; `auto` / `avoid-page` / `avoid-region` do not. break-before / break-after stay dropped (owed
+- unaos/libs/web/layout_core/src/css.rs:6037 | (value, is a percentage of the block's content width, hanging). `each-line` parses and is not built (owed
+- unaos/libs/web/layout_core/src/hit.rs:145 | Words (UAX #29, simplified to the rules a click needs)
+- unaos/libs/web/layout_core/src/inline.rs:1249 | ligature spanning two clusters is drawn as two pieces (AETHER-TEXT-JUSTIFY-LIGATURE owed). Any other code: unchanged.
+- unaos/libs/web/layout_core/src/inline.rs:1382 | own resolution (`root_run.mode.rtl`, SR1160; AETHER-BIDI-PLAINTEXT-NEUTRAL-PARA owed). Returns the line finish's
+- unaos/libs/web/layout_core/src/inline.rs:1692 | list's UA default: `ol` decimal, else disc) is disc, circle or square. Text and image markers stay outside (owed
+- unaos/libs/web/layout_core/src/scroll.rs:113 | the text itself overflows (share by characters: AETHER-CSSOM-SCROLL-EXTENT-HANG-EXACT owed).
+- unaos/libs/web/layout_core/src/scroll.rs:793 | or sits at that place. The rule is the painter's (`placed_origin`'s sticky arm, owed AETHER-STICKY-ONE-RULE-PAINTER) in
+- unaos/libs/web/layout_core/src/table.rs:501 | to the row's height. Idempotent (a second run finds the height auto); percentage heights are left as they are (owed
+- unaos/libs/web/layout_core/src/table.rs:531 | half the free height, `bottom` by all of it; `top`, `baseline` (placed as top, owed AETHER-TABLE-CELL-BASELINE) and
+- unaos/libs/web/layout_core/src/tree.rs:1872 | let todo: Vec<(taffy::NodeId, Vec<(String, String)>)> = tree
+- unaos/libs/web/layout_core/src/tree.rs:2927 | let todo: Vec<(taffy::NodeId, Vec<(String, String)>)> = tree
+- unaos/libs/web/layout_core/src/tree.rs:3410 | `file_color`). Chromium ignores a file input's `value` attribute; with no picker the attribute is the stand-in source,
+- unaos/libs/web/layout_core/src/tree.rs:3412 | AETHER-FILECHOSEN-JSFILES owed).
+- unaos/libs/web/layout_core/src/tree.rs:4013 | let mut todo: Vec<((usize, usize), taffy::NodeId, &SpecifiedStyle<H>)> = Vec::new();
+- unaos/libs/web/layout_core/src/tree.rs:4120 | (text left out)
+- unaos/libs/web/layout_core/src/tree.rs:4157 | (AETHER-COLOR-SCHEME-SYSTEM-COLORS-DARKROW owed). ButtonBorder takes the dark control frame.
+- unaos/libs/web/layout_core/src/tree.rs:4295 | not seeded: the re-resolution keeps a re-applied min-height on a size container (owed AETHER-CSS-CONTAIN-SIZE-MIN-HEIGHT).
+- unaos/libs/web/layout_core/src/tree.rs:4330 | was: owed AETHER-CENTER-AUTOWIDTH-FLEX-CHILD). `place_narrow_blocks` gives every other auto-width block STRETCH.
+- unaos/libs/web/layout_core/src/tree.rs:4372 | strong character of the whole content decides every line (AETHER-BIDI-PLAINTEXT-PER-LINE owed).
+- unaos/libs/web/layout_core/src/tree.rs:4529 | author flex / grid container (owed AETHER-CENTER-AUTOWIDTH-FLEX-CHILD). Read by [`centres_as_block`] and [`author_maxwidth`].
+- unaos/libs/web/layout_core/src/tree.rs:4729 | that place; here, after the last [`fixed_viewport`], each such box (not under an inline formatting root: owed
+- unaos/libs/web/layout_core/src/tree.rs:991 | mixed-case type is the same push button); anything else keeps the Submit stand-in.
+- unaos/libs/web/pdf_core/src/crypt.rs:14 | R5/R6: the SHA-256 (R5) or Algorithm 2.B (R6) hash of the UTF-8 password (at most 127 bytes; SASLprep owed)
+- unaos/libs/web/pdf_core/src/crypt.rs:413 | P, the permission bits (§7.6.3.2 Table 22). Read, not enforced here: PDF4's face enforces them (owed).
+- unaos/libs/web/pdf_core/src/filters/mq.rs:7 | regions decode through it, and the owed PDF-JPX arc's tier-1 decoder is to reuse it, never a second copy.
+- unaos/libs/web/pdf_core/src/font/cmap.rs:27 | WMode 1 (vertical writing: metrics owed, codes read the same).
+- unaos/libs/web/pdf_core/src/font/cmap.rs:8 | predefined Identity-H / Identity-V; the other predefined CJK CMaps are owed (read as Identity).
+- unaos/libs/web/pdf_core/src/font/cmap.rs:92 | A predefined CMap by name: Identity-H / Identity-V; any other name is owed and read as Identity (two-byte).
+- unaos/libs/web/pdf_core/src/font/encoding.rs:41 | MacExpertEncoding's expert glyph set is owed; its codes read as MacRoman's would be wrong, so Standard.
+- unaos/libs/web/pdf_core/src/font/text.rs:12 | is owed); `Page::text` runs the whole interpreter and discards the pixels (a text-only pass is owed).
+- unaos/libs/web/pdf_core/src/render/colour.rs:27 | Lab: drawn as its L* grey (Lab conversion owed).
+- unaos/libs/web/pdf_core/src/render/colour.rs:5 | spaces, ICCBased through its profile (PDFICC SR358: icc_core, else by /N 1, 3, 4 when refused), Lab drawn as its L* grey (owed),
+- unaos/libs/web/pdf_core/src/render/image.rs:11 | colour-key /Mask and /Matte are owed (PDF-IMGMASK): the picture is drawn without, and named.
+- unaos/libs/web/pdf_core/src/render/shading.rs:9 | (owed); tiling patterns are drawn 50% grey and refused (PDF-TILING owed).
+- unaos/libs/web/pdf_core/src/write/fonts.rs:15 | CFF and OpenType-CFF faces are refused by name (PDF-WRITE-CFF is owed).
