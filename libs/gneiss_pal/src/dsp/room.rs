@@ -78,6 +78,11 @@ pub fn host() -> Budget {
     b.with_live(Live { free: || usize::MAX, keep: 0, account: Some(&ROOM) }).with_stop(stopped)
 }
 
+/// Whether `n` bytes more are in the room now: for one who makes a picture no decoder asked for (SR10961).
+pub fn has(n: u64) -> bool {
+    budget_core::Meter::new(host()).fits(n).is_ok()
+}
+
 /// A film's: the one room, and each packet its share of the work the film's time brings, as STRIA.ELF gives it. A decoder that
 /// was refused stays so until it is given the next packet's ([`Film::packet`]).
 pub struct Film {

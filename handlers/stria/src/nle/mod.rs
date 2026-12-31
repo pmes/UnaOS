@@ -429,11 +429,13 @@ fn samples(ns: i64, rate: u32) -> i64 {
 }
 
 /// What stands where a run's very first pictures are lost (SR10876, and CODECSIZE SR10640): nothing, which is black, at `size`: the stream's own, for
-/// a player follows a picture's size and an encoder keeps the first one (SR10961). `None`: no size is known, and nothing stands.
+/// a player follows a picture's size and an encoder keeps the first one (SR10961). `None`: no size is known, it is past hevc_core's `MAX_PICTURE`, or
+/// the decoders' one room has no place for it and the RGBA it is shown as (SR10961); nothing stands then.
 fn black(size: (u32, u32), full_range: bool, pts_ns: i64) -> Option<Frame> {
     let (w, h) = (size.0 as usize, size.1 as usize);
-    if w == 0 || h == 0 || w.saturating_mul(h) > 1 << 26 {
-        return None; // past what any of our decoders gives
+    let n = w as u64 * h as u64;
+    if n == 0 || n > 142_606_336 || !gneiss_pal::dsp::room::has(n * 11 / 2) {
+        return None;
     }
     let (cw, ch) = (w.div_ceil(2), h.div_ceil(2));
     let of = |n: usize| vec![128u8; n];
@@ -1545,3 +1547,15 @@ pub use walk::{face_walk_tick, Walking, BATCH_WALK_LOADS, FACE_WALK_LOADS, WALK_
 pub use blocks::*;
 pub use engine::*;
 pub use road::*;
+
+#[cfg(test)]
+mod black_tests {
+    /// SR10961: nothing stands where no size is known, or one that no picture of ours has.
+    #[test]
+    fn black_has_a_size_a_picture_may_have_or_is_not() {
+        for size in [(0, 0), (0, 9), (9, 0), (u32::MAX, u32::MAX), (16_384, 16_384)] {
+            assert!(super::black(size, false, 0).is_none(), "{size:?}");
+        }
+        assert!(super::black((33, 17), false, 7).is_some_and(|f| (f.width, f.height, f.pts_ns) == (33, 17, 7)));
+    }
+}

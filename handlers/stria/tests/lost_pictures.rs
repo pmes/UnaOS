@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 
 use common::SharedFeed;
 use gneiss_pal::dsp::avsync::ManualTime;
-use hevc_film::{film, film_of, film_zeroed, pcm, reordered};
+use hevc_film::{film, film_full_range, film_of, film_zeroed, pcm, reordered};
 use stria::media::{Player, Tick};
 use stria::nle::{RenderError, RenderReport, RenderSink, Sources, render};
 use timeline_core::render::FrameSink;
@@ -103,7 +103,7 @@ fn black_has_the_streams_own_size() {
                 assert_eq!(f.2 == [0, 0, 0, 255], k < 10, "{what}: frame {k}");
             }
         }
-        let dir = std::env::temp_dir().join(format!("stria-lost-size-{}-{}", std::process::id(), stated.0));
+        let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("stria-lost-size-{}-{}", std::process::id(), stated.0));
         std::fs::create_dir_all(&dir).unwrap();
         let raw = stria::nle_export::I420Raw::default();
         let size = raw.size();
@@ -111,6 +111,15 @@ fn black_has_the_streams_own_size() {
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(size.get(), Some((640, 352)), "the size an export keeps");
     }
+}
+
+/// SR10961: on a full-range track black is luma 0.
+#[test]
+fn black_is_black_on_a_full_range_track() {
+    let (got, r) = render_of(10, &film_full_range());
+    r.unwrap();
+    assert_eq!(got.0.len(), 10);
+    assert!(got.0.iter().all(|f| *f == [0u8, 0, 0, 255].repeat(32 * 32)), "{:?}", &got.0[0][..4]);
 }
 
 /// SR10879: a sample that is all zeros is a lost picture, as a torn one is.
@@ -201,7 +210,7 @@ fn the_player_goes_on_over_a_loss() {
 fn an_export_tells_of_a_loss() {
     use stria::nle_export::{AudioOut, I420Raw, export};
     for (torn, words) in [(99, ""), (29, "; 1 frame stands for a lost picture of the film"), (13, "; 7 frames stand for lost pictures of the film")] {
-        let dir = std::env::temp_dir().join(format!("stria-lost-{}-{torn}", std::process::id()));
+        let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("stria-lost-{}-{torn}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let (tl, src) = Sources::from_media("A", &film(30, &|k| k == torn), 25).unwrap().unwrap();
         let r = export(&tl, 0..30, &src, &dir, Box::new(I420Raw::default()), AudioOut::Wav).unwrap();
@@ -235,7 +244,7 @@ fn face(dir: &std::path::Path) -> stria::nle_face::Face {
 /// SR10962: a still saved where the film's picture is lost says that it stands for one.
 #[test]
 fn a_saved_still_says_that_it_stands_for_a_lost_picture() {
-    let dir = std::env::temp_dir().join(format!("stria-lost-still-{}", std::process::id()));
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("stria-lost-still-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let mut f = face(&dir);
     for (t, line) in [(12, "frame: still.png"), (15, "frame: still.png (stands for a lost picture)"), (20, "frame: still.png")] {
@@ -249,7 +258,7 @@ fn a_saved_still_says_that_it_stands_for_a_lost_picture() {
 /// SR10963: the lines that say what a film is say how many of its pictures were found lost, each counted once however often it is played.
 #[test]
 fn the_media_line_counts_the_lost_pictures_once() {
-    let dir = std::env::temp_dir().join(format!("stria-lost-line-{}", std::process::id()));
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("stria-lost-line-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let mut f = face(&dir);
     f.state.select(0, 0).unwrap();
