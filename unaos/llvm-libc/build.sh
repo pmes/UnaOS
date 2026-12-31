@@ -2,35 +2,48 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 The Architect & Una
 #
-# Build LLVM's C library and compiler-rt's builtins for x86_64-unknown-unaos, and check/hello.c with them; with --cxx
-# libunwind, libc++abi and libc++ too, and check/hello.cpp. Fetches nothing. Needs clang 18 or later, cmake, ninja and
-# python3 with yaml, 1 GB of disk, and a few minutes.
+# Build LLVM's C library and compiler-rt's builtins for UnaOS, and check/hello.c with them; with --cxx libunwind,
+# libc++abi and libc++ too, and check/hello.cpp. Fetches nothing. Needs clang 18 or later, cmake 3.20, ninja and python3
+# with yaml, 1 GB of disk, and a few minutes. --cxx needs clang 21 or later: libc++'s headers are an error in clang 18.
 #
-#   unaos/llvm-libc/build.sh [--cxx] <llvm-project> <out-dir>     # out-dir must not be inside the repo
+#   unaos/llvm-libc/build.sh [--arch aarch64] [--cxx] <llvm-project> <out-dir>     # out-dir must not be inside the repo
 #
+#   --arch          x86_64 without it
 #   <llvm-project>  src/llvm-project of the Rust project's pinned source; read only
-#   <out-dir>/sysroot/include/x86_64-unknown-unaos, <out-dir>/sysroot/lib/x86_64-unknown-unaos/{crt1.o,libc.a,libm.a,libclang_rt.builtins.a}
+#   <out-dir>/sysroot/include/<arch>-unknown-unaos, <out-dir>/sysroot/lib/<arch>-unknown-unaos/{crt1.o,libc.a,libm.a,libclang_rt.builtins.a}
 #   <out-dir>/hello.ELF, <out-dir>/hello-cxx.ELF
 #
+# CC=, CXX=: another clang than the one in PATH.
 # LLD=<file>: another linker than the nightly's rust-lld. Not LLD 18: it breaks static programs above 2 GiB.
 # JOBS=<n>: compilers at once, 2 without it.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
-cxx=
-[ "${1:-}" != --cxx ] || { cxx=1; shift; }
-[ "$#" -eq 2 ] || { echo "usage: $0 [--cxx] <llvm-project> <out-dir>" >&2; exit 2; }
+cxx= arch=x86_64
+while :; do
+    case "${1:-}" in
+        --cxx) cxx=1; shift ;;
+        --arch) arch="${2:-}"; shift 2 ;;
+        *) break ;;
+    esac
+done
+[ "$#" -eq 2 ] || { echo "usage: $0 [--arch x86_64|aarch64] [--cxx] <llvm-project> <out-dir>" >&2; exit 2; }
 mkdir -p "$2"
 out="$(cd "$2" && pwd)"
 lld="${LLD:-$(cd "$here/.." && rustc --print sysroot)/lib/rustlib/x86_64-unknown-linux-gnu/bin/rust-lld}"
 [ -x "$lld" ] || { echo "build.sh: no linker at $lld; name one in LLD" >&2; exit 1; }
-triple=x86_64-unknown-unaos
+triple=$arch-unknown-unaos
 include="$out/sysroot/include/$triple" lib="$out/sysroot/lib/$triple"
 [ -d "$out/src" ] || "$here/lay.sh" ${cxx:+--cxx} "$1" "$out/src"
 
 # An installed clang does not know the name unaos and takes the target for a machine without a system. These are what
 # clang's target for UnaOS does by itself (unaos/llvm): the macro, code for any address, calls that reach an absent weak
-# function, and no red zone.
-flags="-D__unaos__ -fPIE -fno-plt -mno-red-zone"
+# function, and no red zone (which aarch64 never has).
+flags="-D__unaos__ -fPIE -fno-plt"
+case "$arch" in
+    x86_64) flags="$flags -mno-red-zone" link="--image-base=0x10000200000" ;;
+    aarch64) flags="$flags -mno-outline-atomics" link="--image-base=0x7840200000 --fix-cortex-a53-843419" ;;
+    *) echo "build.sh: no UnaOS on $arch" >&2; exit 2 ;;
+esac
 # The same bytes from any folder.
 flags="$flags -ffile-prefix-map=$out/=/unaos/ -ffile-prefix-map=$here/=/unaos/"
 triples="-DCMAKE_C_COMPILER_TARGET=$triple -DCMAKE_CXX_COMPILER_TARGET=$triple -DCMAKE_ASM_COMPILER_TARGET=$triple"
@@ -80,6 +93,17 @@ fi
 
 # shellcheck disable=SC2086
 "${CC:-clang}" --target=$triple $flags -O2 -Wall -nostdlibinc -isystem "$include" -c "$here/check/hello.c" -o "$out/hello.o"
-"$lld" -flavor gnu -static --image-base=0x10000200000 -z max-page-size=0x1000 -z stack-size=0x100000 --gc-sections \
-    --strip-all "$lib/crt1.o" "$out/hello.o" -L"$lib" -lc -lm -lclang_rt.builtins -o "$out/hello.ELF"
+link="-flavor gnu -static $link -z max-page-size=0x1000 -z stack-size=0x100000 --gc-sections --strip-all"
+# shellcheck disable=SC2086
+"$lld" $link "$lib/crt1.o" "$out/hello.o" -L"$lib" -lc -lm -lclang_rt.builtins -o "$out/hello.ELF"
 echo "$out/hello.ELF"
+if [ -n "$cxx" ]; then
+    # shellcheck disable=SC2086
+    "${CXX:-clang++}" --target=$triple $flags -O2 -Wall -std=c++20 -nostdinc++ -nostdlibinc \
+        -isystem "$include/c++/v1" -isystem "$out/sysroot/include/c++/v1" -isystem "$include" \
+        -c "$here/check/hello.cpp" -o "$out/hello-cxx.o"
+    # shellcheck disable=SC2086
+    "$lld" $link --eh-frame-hdr "$lib/crt1.o" "$out/hello-cxx.o" -L"$lib" -lc++ -lc++abi -lunwind -lc -lm \
+        -lclang_rt.builtins -o "$out/hello-cxx.ELF"
+    echo "$out/hello-cxx.ELF"
+fi

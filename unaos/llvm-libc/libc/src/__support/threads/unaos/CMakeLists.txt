@@ -32,6 +32,7 @@ add_object_library(
     libc.hdr.types.size_t
     libc.src.__support.common
     libc.src.__support.macros.config
+    libc.src.__support.macros.properties.architectures
     libc.src.string.memory_utils.inline_memcpy
 )
 

@@ -90,13 +90,19 @@ static constexpr ErrorOr<size_t> round_to_page(size_t v) {
 }
 
 // The kernel enters here with the record in the register of the first argument
-// and an aligned stack. The call aligns it as a function expects it.
+// and an aligned stack. On x86_64 the call aligns it as a function expects it.
 [[gnu::naked]] static void thread_entry() {
 #ifdef LIBC_TARGET_ARCH_IS_X86_64
   asm("xorl %%ebp, %%ebp\n\t"
       "callq %P0"
       :
       : "i"(&start_thread));
+#elif defined(LIBC_TARGET_ARCH_IS_AARCH64)
+  asm("mov x29, #0\n\t"
+      "mov x30, #0\n\t"
+      "b %0"
+      :
+      : "S"(&start_thread));
 #else
 #error "Threads are not implemented for this architecture"
 #endif

@@ -197,6 +197,14 @@ extern "C" [[gnu::naked, noreturn]] void _start() {
       "callq %P0"
       :
       : "i"(&LIBC_NAMESPACE::do_start));
+#elif defined(LIBC_TARGET_ARCH_IS_AARCH64)
+  asm("mov x29, #0\n\t"
+      "mov x30, #0\n\t"
+      "mov x9, sp\n\t"
+      "and sp, x9, #-16\n\t"
+      "b %0"
+      :
+      : "S"(&LIBC_NAMESPACE::do_start));
 #else
 #error "_start is not implemented for this architecture"
 #endif

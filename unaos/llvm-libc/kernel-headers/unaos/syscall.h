@@ -5,6 +5,9 @@
  * `syscall`. The answer is in rax: zero or more for success, a negated errno
  * for failure. The kernel gives rdi, rsi, rdx, r8, r9 and r10 back as zero and
  * the instruction itself takes rcx and r11.
+ *
+ * aarch64: the number in x8, the arguments in x0 to x3, then `svc #0`. The
+ * answer is in x0. The kernel gives every other register back as it was.
  */
 #ifndef _UNAOS_SYSCALL_H
 #define _UNAOS_SYSCALL_H
@@ -188,6 +191,8 @@ struct unaos_args_page {
 #define UNAOS_ARGS_MAGIC 0x53475241u /* "ARGS" */
 #if defined(__x86_64__)
 #define UNAOS_ARGS_PAGE 0x100001ff000ull
+#elif defined(__aarch64__)
+#define UNAOS_ARGS_PAGE 0x78401ff000ull
 #endif
 
 #endif /* _UNAOS_SYSCALL_H */
