@@ -169,3 +169,8 @@ Base against stage (part-base2; part-1 on 63da1e2a0 and part-2 on ecc5ad3b6):
 | SERWIT-1B, SINKDRAIN, MENUBATT, PUMPWEDGE | red | not red in part-1 or part-2 | base only |
 
 - Installer and fsck: the two unafs patches under review (repair, owner row) are not on the stage and come after the first boot, by the seat's decision. The installer's own check is the fsck dry run (`install/unafsmirror.rs`, `fsck(false)`), on which the install is gated; that is the `fsck=ok` in the INSTALL4 lines, unchanged.
+- Type-check of 5ec9559c7 (scheduler cure SR11008, SR11009, SR11010, the two counts): x86-imageline, x86-lane-inst, x86-lane-native, arm-pi, arm-tegra-desk, each `errors=0`.
+- The longest USB polling gap of the WHOLE boot, without the scheduler cure (from the `[lag] stall` and `[hid] gap split` lines; INPUTSTALL's own `hid_gap_max_ms` covers only its last 60 s):
+  - part-1: 49 ms at 6.5 s, `holder=usb-pump:desktop-app`.
+  - part-2: 50 ms at 228 s, `holder=hid-pump@mod.rs:18615`, `phase=svc:49 -> PASS-LONG`; then 38 ms at 263 s.
+  - part-base2 (7850dabeb): 663 ms at 4.8 s, `holder=usb-pump:flight-recorder`, `[hid] gap split worst_ms=663 pass_ms=0 wait_ms=663 … who=usb-pump:17 -> WAIT-LONG`; then 69 ms at 73 s. Its two PUMPWEDGE lines also say `last_step=flight-recorder`. Not explained.
