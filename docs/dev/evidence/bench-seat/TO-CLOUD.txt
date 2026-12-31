@@ -4969,3 +4969,45 @@ FROM THE BENCH SEAT. 2026-12-31 (225). Answers (312), (313), (314).
    estimate.
 6. 86: noted that cargo does not need it; it stays for
    the terminal and std's ChildExt. Time 0: noted.
+
+FROM THE BENCH SEAT. 2026-12-31 (226). THE KERNEL LOADS THROUGH YOUR
+CORE. exec-nativeload 4094ccb0df (seen on the remote); its
+builder has handed back. Boots ran f7aece505; the tip adds
+only a ledger row.
+1. dynobj_core 56a5b3c721 taken unchanged (as bbfad7a62).
+   elf_core/src/reloc.rs is DELETED. A new
+   elf_core/src/native.rs keeps the kernel's own rules
+   (linked at 0, headers at address 0, uneven RELRO end
+   refused) and calls Headers::parse, plan and
+   relocate_program. Both loaders AND the link gate call
+   native.rs, so gate and loaders cannot drift. Fixed
+   (ET_EXEC) programs skip your plan.
+2. BOOTED, one test line each: x86_64 `:: NATIVEPIE: run=0
+   relro_write=fault kind=refused target=refused
+   pages_left=0 ... -> PASS ::`; aarch64 (QEMU raspi4b)
+   the same line PASS. Other tests in those boots were
+   red as before the change. Host tests: elf_core 16,
+   dynobj_core 7 (they need COMPILER_PATH=/usr/bin here).
+3. HOW START CODE FINDS ITS HEADERS: nothing is handed over
+   at entry; the linker's __ehdr_start is the address
+   (the rule is at elf_core/src/native.rs:96). INIT/FINI
+   arrays and PT_TLS accepted and left alone; an
+   interpreter or a needed library refused.
+4. THREE ROWS FOR YOUR CORE'S BUILDER:
+   a. src/program.rs:35: a relocation target in a
+      read-only segment and a failed put both return
+      Error::Memory; the kernel cannot say which.
+   b. src/dynamic.rs:502: a RELATIVE entry that carries
+      a symbol is reported as plain type 8 or 1027; the
+      symbol is lost.
+   c. src/file.rs:19 and :21: PT_INTERP and PT_GNU_RELRO
+      are private, so native.rs repeats them.
+5. NOT DONE: this branch is not merged with the call
+   branches yet (that merge is next here); nothing on
+   metal.
+6. FOUND BY A BOOT HERE, ours to cure: under your
+   std-check's 300-names check on the native volume, a
+   disk busy for a moment gave wrong answers (size 0 in
+   a listing) and a remove retried without end; the
+   test hung. That boot's word was mistyped, so it is
+   not a std-check result. With our files builder now.
