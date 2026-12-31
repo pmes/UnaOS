@@ -19,10 +19,13 @@
 #   HELD, only for want of a real machine, of the owner's files, of an SDK, or because the tree is past the newest stable
 #   release and no pin is ever moved down ("a stable release": behind again as soon as one has caught up):
 #     held = the reason, needs = which of the four, releases = who releases it, since = the date it was held,
-#     until = the newest version the hold was judged against: a newer one makes the row red again (not for "a stable release")
+#     until = the day the hold ends, at most 90 days ahead, or `<version> <day>`: the newest version there was when it was
+#     written, and that day. Red when the day is past, when a newer version is out, and when the upstream does not list it
 #   schedule = "nightly", only for a dated Rust nightly. It is not a release, and moving it changes every byte the self-build
 #     compares. Its age, from the pin's own date, is what counts: a warning from 28 days, red from 42 (one Rust release
 #     cycle). Moving it is a commit of its own with the self-build rungs run again, never part of other work.
+# WHAT THE GATE CANNOT SEE: whether a program's answers were asked again when `pinned` and `at` moved. For a version, `at` is
+# often a comment: whoever moves it says in the commit which recorder was run.
 # WHAT A PIN IS: a thing fetched, a source something is generated or ported from, a program whose ANSWERS a test compares with.
 # A file that is only an INPUT of a test (a stream, a font, a certificate), whatever wrote it, has no newer version.
 [[outside]]
@@ -80,6 +83,7 @@ held = "ahead of the newest stable (1.36.1); returns to stable at the first stab
 needs = "a stable release"
 releases = "the seat"
 since = "2026-12-30"
+until = "2027-03-30"
 
 [[outside]]
 name = "tinycc"
@@ -94,6 +98,7 @@ held = "ahead of the newest stable (0.9.27, of 2017); returns to stable at the f
 needs = "a stable release"
 releases = "the seat"
 since = "2026-12-30"
+until = "2027-03-30"
 
 [[outside]]
 name = "Noto Sans Arabic"
@@ -188,7 +193,7 @@ held = "it must match the bootloader of the bench board, and a new one needs a b
 needs = "a real machine"
 releases = "the owner, after a boot on the Pi"
 since = "2026-12-30"
-until = "1.20260915"
+until = "1.20260915 2027-03-30"
 
 [[outside]]
 name = "MediaTek MT7925 Wi-Fi firmware, patch"
@@ -223,7 +228,7 @@ held = "cut from a driver package the owner keeps; another cut needs that packag
 needs = "the owner's files"
 releases = "the owner"
 since = "2026-12-30"
-until = "6.30.163.46"
+until = "6.30.163.46 2027-03-30"
 
 [[outside]]
 name = "NVIDIA driver package (Kepler firmware)"
@@ -238,7 +243,7 @@ held = "extract_firmware.py knows the archive order of this package only; anothe
 needs = "a real machine"
 releases = "the owner, after a boot on the MacBook Pro"
 since = "2026-12-30"
-until = "470.256.02"
+until = "470.256.02 2027-03-30"
 
 [[outside]]
 name = "Unicode data (edit_core)"
@@ -1142,4 +1147,4 @@ held = "recording again needs a signed-in account, and one is the owner's"
 needs = "the owner's files"
 releases = "the owner"
 since = "2026-12-30"
-until = "2.2.0"
+until = "2027-03-30"

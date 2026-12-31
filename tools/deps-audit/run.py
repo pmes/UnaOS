@@ -298,8 +298,10 @@ def selftest() -> int:
         (ROOT / "f").write_text('PIN="1.2.9"\n')
         today, old = date.today().isoformat(), (date.today() - timedelta(days=outside.MAX_AGE + 1)).isoformat()
         row = '[[outside]]\nname = "p"\npinned = "%s"\nfile = "f"\nat = "%s"\n%s\n'
+        ahead_by = lambda n: (date.today() + timedelta(days=n)).isoformat()
+        end = ahead_by(outside.HOLD_DAYS)
         tags, hold = 'probe = "tags"\n', 'needs = "%s"\nreleases = "the owner"\nsince = "2026-12-30"\nheld = "%s"\n'
-        ahead, metal = hold % (outside.AHEAD, "why"), hold % ("a real machine", "why") + 'until = "1.2.10"\n'
+        ahead, metal = hold % (outside.AHEAD, "why") + f'until = "{end}"\n', hold % ("a real machine", "why") + f'until = "1.2.10 {end}"\n'
         out = []
         for want, asked, failed, latest, at, more, hand in (
                 ((0, 0), today, "", "1.2.9", "1.2.9", tags, ""),                 # current
@@ -315,7 +317,13 @@ def selftest() -> int:
                 ((0, 1), today, "", "1.2.10", "1.2.9", tags + metal, ""),        # held
                 ((1, 1), old, "", "1.2.10", "1.2.9", tags + metal, ""),          # held, and not asked for too long
                 ((1, 0), today, "", "1.2.11", "1.2.9", tags + metal, ""),        # a newer one than the hold was judged against
-                ((1, 0), today, "", "1.2.10", "1.2.9", tags + hold % ("a real machine", "why"), ""),   # held with no end
+                *(((int(not good), int(good)), today, "", "1.2.10", "1.2.9", tags + hold % ("a real machine", "why") + f'until = "{u}"\n', "")
+                  for u, good in (("", False), ("1.2.10", False), (f"1.2 {end}", False),   # no end; a version and no day; not a version there is
+                                  (f"1.2.11 {end}", False), (f"9999 {end}", False),        # versions its upstream does not list
+                                  ("2027-13-45", False), (ahead_by(outside.HOLD_DAYS + 1), False), (ahead_by(-1), False),
+                                  (ahead_by(0), True), (end, True), (f"1.2.10 {end}", True))),
+                *(((1, 0), today, "", "1.2.10", "1.2.9", (tags + metal).replace("2026-12-30", s, 1), "") for s in ("2026-13-45", ahead_by(1))),   # `since` no day, or to come
+                ((1, 0), today, "", "1.2.10", "1.2.9", tags + metal + 'schedule = "nightly"\n', ""),   # held and on a schedule
                 ((1, 0), today, "", "1.2.10", "1.2.9", tags + 'schedule = "nightly"\n', ""),   # a release has no schedule
                 ((1, 0), today, "", "1.2.10", "1.2.9", metal, ""),               # held, and nobody can ask
                 ((1, 0), today, "", "1.2.10", "1.2.9", tags + hold % ("a real machine", ""), ""),   # held with no reason
@@ -331,7 +339,7 @@ def selftest() -> int:
             outside.write_answers(a, {} if hand == "none" else {"p": {"latest": "1.2.8" if hand == "latest" else latest, "asked": asked, "failed": failed, "of": q}})
             if hand == "latest":
                 a.write_text(a.read_text().replace("1.2.8", latest))
-            out.append(outside.check(ROOT, t, a) == want)
+            out.append(outside.check(ROOT, t, a)[:2] == want)
         # a pin and its row must move together: `pinned` or `at` changed after the refresh, and a row whose two disagree
         head, old_id, new_id = 'probe = "head"\n', "a" * 40, "b" * 40
         (ROOT / "f").write_text(f'PIN="1.2.9"\nPIN="1.2.8"\nREV="{old_id}"\nREV="{new_id}"\n')
@@ -347,20 +355,20 @@ def selftest() -> int:
             q = outside.question(outside.load(t, a)[0][0])
             t.write_text(row % (*is_now, more))
             outside.write_answers(a, {"p": {"latest": is_now[0], "asked": today, "failed": "", "of": q}})
-            out.append(outside.check(ROOT, t, a) == want)
+            out.append(outside.check(ROOT, t, a)[:2] == want)
         # a nightly: its age in days, whatever the newest one is
-        for days, want in ((-1, "fault"), (0, "current"), (27, "current"), (28, "late"), (41, "late"), (42, "behind")):
-            pin = f"nightly-{date.today() - timedelta(days=days)}"
+        for days, want in ((-1, "fault"), (0, "current"), (27, "current"), (28, "late"), (41, "late"), (42, "behind"), ("2026-13-45", "fault"), ("2026-12", "fault")):
+            pin = f"nightly-{days if isinstance(days, str) else ahead_by(-days)}"
             (ROOT / "f").write_text(pin)
             t.write_text(row % (pin, pin, 'probe = "page"\nread = "https://x/channel-rust-nightly.toml"\nschedule = "nightly"\n'))
             q = outside.question(outside.load(t, a)[0][0])
             outside.write_answers(a, {"p": {"latest": today, "asked": today, "failed": "", "of": q}})
             out.append(outside.judge(ROOT, outside.load(t, a)[0][0])[0] == want)
-            out.append(outside.check(ROOT, t, a) == (int(want in ("fault", "behind")), 0))
+            out.append(outside.check(ROOT, t, a) == (int(want in ("fault", "behind")), 0, int(want == "late")))
         # the refresh itself: the commit in `at` is resolved every time, also when `pinned` is the newest one
         real, outside.commit = outside.commit, lambda repo, ctx, sha="", path="": was[0] if sha.startswith("aaa") else now[0]
-        for pinned, at, good in ((*now, True), (now[0], old_id, False), (*was, True)):
-            r = {"probe": "head", "read": "https://github.com/x/y", "pinned": pinned, "at": at}
+        for pin, at, good in ((*now, True), (now[0], old_id, False), (*was, True)):
+            r = {"probe": "head", "read": "https://github.com/x/y", "pinned": pin, "at": at}
             try:
                 out.append(outside.ask(r, None, ROOT) == now[0] and good)
             except ValueError as e:
@@ -371,6 +379,13 @@ def selftest() -> int:
             r = Row("c", [Use("c", "a", "a/Cargo.toml", "dependencies", req, False, None)], Ver.parse(stable), None, "UTILITY", "")
             r.evaluate("any")
             out.append(len(r.behind) == n)
+        # a crate that is held: its hold ends too
+        r = Row("c", [], Ver.parse("1.3.0"), None, "UTILITY", "")
+        for u, good in ((f"1.3.0 {end}", True), (end, True), (f"1.3 {end}", False), (f"1.2.0 {end}", False), (f"1.4.0 {end}", False), (ahead_by(-1), False)):
+            p = {"crate": "c", "needs": "a missing SDK", "held": "why", "releases": "the owner", "since": today, "until": u}
+            out.append(bool(pinned(r, [p])) == good)
+    if wrong := [i for i, good in enumerate(out) if not good]:
+        print(f"deps-audit selftest: wrong cells, counted from 0: {wrong} of {len(out)}")
     ok = all(out) and any("git dependency" in u for u in UNSEEN) and any("unparsable" in u for u in UNSEEN)
     print(f"deps-audit selftest: {UNSEEN} -> {'PASS' if ok else 'FAIL'}")
     return 0 if ok else 1
@@ -483,11 +498,9 @@ def build_rows(policy: str) -> list[Row]:
 def pinned(row: Row, pins: list[dict]) -> dict | None:
     for p in pins:
         if p.get("crate") == row.crate:
-            if "until" in p and row.stable and Ver.parse(p["until"]) and row.stable.key() > Ver.parse(p["until"]).key():
-                continue  # a newer release than the pin anticipated: re-review
             if "consumers" in p and not row.lagging <= set(p["consumers"]):
                 continue  # the pin covers named consumers only; another one lags
-            return p
+            return None if outside.hold_fault(p, str(row.stable or "")) else p   # a hold that has ended holds nothing
     return None
 
 
@@ -558,10 +571,10 @@ def render(rows: list[Row]) -> str:
     if not pins:
         L.append("None.\n")
     else:
-        L.append("| crate | consumers | since | needs | who releases it | reason |")
-        L.append("|---|---|---|---|---|---|")
+        L.append("| crate | consumers | since | until | needs | who releases it | reason |")
+        L.append("|---|---|---|---|---|---|---|")
         for p in pins:
-            L.append(f"| `{p.get('crate')}` | {', '.join(p.get('consumers', [])) or 'all'} | {p.get('since', '')} | {p.get('needs', '')} | "
+            L.append(f"| `{p.get('crate')}` | {', '.join(p.get('consumers', [])) or 'all'} | {p.get('since', '')} | {p.get('until', '')} | {p.get('needs', '')} | "
                      f"{md_escape(p.get('releases', ''))} | {md_escape(p.get('held', ''))} |")
     L.append("\n## Rows behind latest stable\n")
     if not lag:
@@ -606,6 +619,10 @@ def main() -> int:
                                      "locked": [str(v) for v in u.locked]} for u in r.uses]} for r in rows], indent=1))
         return 0
     if a.check:
+        # the gate runs its own self-test: it had a wrong cell for a day and nobody ran it
+        t = subprocess.run([sys.executable, __file__, "--selftest"], capture_output=True, text=True)
+        if t.returncode:
+            print("\n".join((t.stdout + t.stderr).splitlines()[-12:]))
         pins = load_toml(HERE / "pins.toml").get("pin", [])
         saved, why = outside.read_answers(SAVED)
         bad = outside.stale({r.crate: saved.get(r.crate, {}) for r in rows})
@@ -616,10 +633,10 @@ def main() -> int:
         held = 0
         for r in rows:
             p = pinned(r, pins) if r.behind else None
-            if p and not outside.hold_fault(p):
+            if p:
                 held += 1
                 print(outside.hold_line(r.crate, ", ".join(sorted({u.req for u in r.uses})), str(r.stable), p))
-            elif r.behind and not p:
+            elif r.behind:
                 bad += 1
                 print(f"BEHIND {r.crate} (latest stable {r.stable}):")
                 for b in r.behind:
@@ -628,21 +645,21 @@ def main() -> int:
             r = next((r for r in rows if r.crate == p.get("crate")), None)
             if r is None or not r.behind:
                 print(f"note: held row for `{p.get('crate')}` is stale — the crate is current or gone")
-            if fault := outside.hold_fault(p):
+            if fault := outside.hold_fault(p, str(r.stable or "") if r else ""):
                 print(f"PIN {p.get('crate')}: {fault}")
-                bad += 1
+                bad += not (r and r.behind)   # one that is behind is counted above
         for u in UNSEEN:
             print(f"UNAUDITED {u}")
             bad += 1
         if unknown:
             print(f"UNRESOLVED (no stable release): {', '.join(unknown)}")
             bad += len(unknown)
-        bad_out, held_out = outside.check(ROOT)
-        print(f"deps-audit --check (policy {a.policy}): {len(rows)} crates, {bad} failing, {held} held; outside pins, {bad_out} failing, {held_out} held")
-        # the gate runs its own self-test: it had a wrong cell for a day and nobody ran it
-        t = subprocess.run([sys.executable, __file__, "--selftest"], capture_output=True, text=True)
-        print(f"deps-audit self-test: {'PASS' if t.returncode == 0 else 'FAIL'}")
-        return 1 if bad + bad_out or t.returncode else 0
+        bad_out, held_out, warned = outside.check(ROOT)
+        red = bad + bad_out or t.returncode
+        # the last line is what `./arroyo gates` shows
+        print(f"deps-audit: {bad + bad_out} red ({bad} crates, {bad_out} outside pins), {warned} warned, {held + held_out} held; "
+              f"self-test {'ok' if t.returncode == 0 else 'FAILED'} -> {'FAIL' if red else 'PASS'}")
+        return 1 if red else 0
     text = render(rows)
     if a.stdout:
         print(text)

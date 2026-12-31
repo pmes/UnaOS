@@ -87,30 +87,50 @@ MAX_AGE = 30          # days a refresh stays good; after that the gate is red un
 AHEAD = "a stable release"   # held because the tree is past the newest stable release: a downgrade is never made
 SCHEDULE = "nightly"  # a nightly is not a release: its age is a schedule (the coordinating seat, 2026-12-30), counted from the pin's own date
 WARN_DAYS, RED_DAYS = 28, 42   # 42 days: one release cycle of Rust
+HOLD_DAYS = 90        # the farthest day a hold may end
 NEEDS = ("a real machine", "the owner's files", "a missing SDK", AHEAD)   # the only reasons a pin may be held
 REFRESH = "run tools/deps-audit/run.py --refresh"
 
 
-def hold_fault(r: dict) -> str | None:
-    """a held row must say why, what it needs, who releases it and since when"""
+def day(text) -> date | None:
+    """`2026-12-30`, or None for what is not a day (2026-13-45)"""
+    try:
+        return date.fromisoformat(text) if re.fullmatch(r"\d{4}-\d\d-\d\d", text) else None
+    except ValueError:
+        return None
+
+
+def hold_fault(r: dict, latest: str) -> str | None:
+    """a held row must say why, what it needs, who releases it, since when, and until which day (and version)"""
+    if "schedule" in r:
+        return "held, and it has a `schedule`: a nightly is moved, not held"
     if r.get("needs") not in NEEDS:
         return f"held, and `needs` is not one of {', '.join(NEEDS)}"
     for k, what in (("held", "reason"), ("releases", "name of who releases it")):
         if not str(r.get(k) or "").strip():
             return f"held without a {what}"
-    if not re.fullmatch(r"\d{4}-\d\d-\d\d", str(r.get("since", ""))):
-        return "held without a date (`since`)"
-    if r["needs"] != AHEAD and not re.match(r"\d", str(r.get("until", ""))):   # AHEAD ends by itself
-        return "held without an end (`until`): the newest version the hold was judged against"
+    since, today = day(str(r.get("since", ""))), date.today()
+    if not since or since > today:
+        return f"held without a day it began (`since` = {r.get('since', 'nothing')})"
+    version, _, end = str(r.get("until", "")).rpartition(" ")
+    if not day(end):
+        return "held without an end: `until` is a day, or a version and a day"
+    if day(end) < today:
+        return f"its hold ended on {end}: judge it again"
+    if (day(end) - today).days > HOLD_DAYS:
+        return f"held until {end}, more than {HOLD_DAYS} days ahead"
+    if version and latest and version != latest:   # `latest` is the newest there is, so any other is past or not there
+        return (f"its hold ended at {version}: {latest} is out" if newer(latest, version)
+                else f"held until {version}, which its upstream does not list (its newest is {latest})")
     return None
 
 
 def nightly(r: dict) -> tuple[str, str]:
     """a pin that is a day: too old is counted in days, and the newest nightly does not matter"""
-    d = re.search(r"\d{4}-\d\d-\d\d", r["pinned"])
-    if r["schedule"] != SCHEDULE or "nightly" not in r.get("read", "") or not d:
-        return "fault", "`schedule` is only for a dated Rust nightly"
-    days = (date.today() - date.fromisoformat(d[0])).days
+    pin = day(r["pinned"].removeprefix("nightly-"))
+    if r["schedule"] != SCHEDULE or "nightly" not in r.get("read", "") or not pin:
+        return "fault", f"`schedule` is only for a dated Rust nightly, and the pin is {r['pinned']}"
+    days = (date.today() - pin).days
     if days < 0:
         return "fault", f"pinned {r['pinned']}, a day that has not come"
     words = f"pinned {r['pinned']}, {days} days old; move it in a commit of its own, with the self-build rungs run again"
@@ -120,7 +140,7 @@ def nightly(r: dict) -> tuple[str, str]:
 
 
 def hold_line(name: str, pinned: str, latest: str, r: dict) -> str:
-    return f"HELD {name}: pinned {pinned}, latest {latest or 'not asked'}; since {r['since']}: {r['held']} ({r['releases']})"
+    return f"HELD {name}: pinned {pinned}, latest {latest or 'not asked'}; since {r['since']}, until {r['until']}: {r['held']} ({r['releases']})"
 
 
 def age_fault(a: dict) -> str | None:
@@ -184,11 +204,9 @@ def judge(root: Path, r: dict) -> tuple[str, str]:
     if not names_pin(r):
         return "fault", f"the row says {r['pinned']}, its pin says `{r['at']}`"
     if any(k in r for k in ("held", "needs", "releases", "since", "until")):
-        why = hold_fault(r)
+        why = hold_fault(r, r["latest"])
         if not why and r["needs"] == AHEAD and r["latest"] and not newer(r["pinned"], r["latest"]):   # a stable release has caught up
             return "behind", f"held at {r['pinned']} until a stable release reached it: {r['latest']} has"
-        if not why and "until" in r and r["latest"] and newer(r["latest"], r["until"]):
-            return "behind", f"held at {r['pinned']} until {r['until']}, and {r['latest']} is out: judge the hold again"
         return ("fault", why) if why else ("held", hold_line(r["name"], r["pinned"], r["latest"], r))
     if "schedule" in r:
         return nightly(r)
@@ -196,10 +214,11 @@ def judge(root: Path, r: dict) -> tuple[str, str]:
     return ("behind", why) if why else ("current", "")
 
 
-def check(root: Path, table: Path = TABLE, answers: Path = ANSWERS) -> tuple[int, int]:
-    """offline; prints a line for each fault, late pin and held pin; returns (failing, held)"""
+def check(root: Path, table: Path = TABLE, answers: Path = ANSWERS) -> tuple[int, int, int]:
+    """offline; prints a line for each fault, late pin and held pin; returns (failing, held, warned)"""
     rows, why = load(table, answers)
     bad, held = stale({r["name"]: r for r in rows}), 0
+    warned = 0
     if why:
         bad += 1
         print(f"STALE {why}")
@@ -209,6 +228,7 @@ def check(root: Path, table: Path = TABLE, answers: Path = ANSWERS) -> tuple[int
             held += 1
             print(words)
         elif state == "late":
+            warned += 1
             print(f"WARN {r['name']}: {words}")
         elif state != "current":
             bad += 1
@@ -216,8 +236,8 @@ def check(root: Path, table: Path = TABLE, answers: Path = ANSWERS) -> tuple[int
     if not rows:
         bad += 1
         print("OUTSIDE: the table is empty")
-    print(f"deps-audit --check (outside): {len(rows)} pins, {bad} failing, {held} held")
-    return bad, held
+    print(f"deps-audit --check (outside): {len(rows)} pins, {bad} failing, {warned} warned, {held} held")
+    return bad, held, warned
 
 
 def get(url: str, ctx) -> bytes:
@@ -359,7 +379,7 @@ def markdown(root: Path) -> str:
         latest = ("commit " if r.get("probe") == "head" else "") + r["latest"]
         state, words = judge(root, r)
         if state == "held":
-            state = f"held since {r['since']}: {r['held']} ({r['releases']})"
+            state = f"held since {r['since']} until {r['until']}: {r['held']} ({r['releases']})"
         elif state != "current":
             state = f"**{state}**: {words}"
         cells = (r["name"], r["pinned"], f"`{r['file']}:{line}`", r["read"], r.get("how", ""), latest, state)

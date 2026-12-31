@@ -8,7 +8,8 @@
 #             past the newest one): nothing else can be held
 #   releases  who releases it, and when
 #   since     the date it was held
-#   until     optional: the newest stable the hold anticipated; a newer release makes the gate red again
+#   until     the day the hold ends, at most 90 days ahead, or `<version> <day>`: the newest stable there was when it was
+#             written, and that day. A newer release, a version crates.io does not name as its newest, or the day past is red
 #   consumers optional: the hold covers only these consumers; any other lagging consumer makes the gate red
 #
 # A row whose crate has become current is reported as stale by --check: delete it.
@@ -19,7 +20,7 @@ held = "needs Qt 6 SDK installed; the owner's leave"
 needs = "a missing SDK"
 releases = "the owner"
 since = "2026-10-05"
-until = "0.10.0"
+until = "0.10.0 2027-03-30"
 
 [[pin]]
 crate = "cxx-qt-lib"
@@ -27,7 +28,7 @@ held = "needs Qt 6 SDK installed; the owner's leave (moves with cxx-qt)"
 needs = "a missing SDK"
 releases = "the owner"
 since = "2026-10-05"
-until = "0.10.0"
+until = "0.10.0 2027-03-30"
 
 [[pin]]
 crate = "cxx-qt-build"
@@ -35,4 +36,4 @@ held = "needs Qt 6 SDK installed; the owner's leave (moves with cxx-qt)"
 needs = "a missing SDK"
 releases = "the owner"
 since = "2026-10-05"
-until = "0.10.0"
+until = "0.10.0 2027-03-30"
