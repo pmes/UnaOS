@@ -71,7 +71,14 @@ run() { # <log> <command...>
 }
 rm -f "$out"/{cmake,ninja,builtins}.log
 
-run cmake cmake "${common[@]}" -S "$out/src/runtimes" -B "$out/build" -DCMAKE_BUILD_TYPE=MinSizeRel \
+# A check for a library only makes an archive here, so it finds every library. What it would have found:
+absent=(-DLIBCXX_HAS_{PTHREAD,RT,ATOMIC,GCC,GCC_S}_LIB=OFF -DLIBCXXABI_HAS_{PTHREAD,DL,GCC,GCC_S}_LIB=OFF
+    -DLIBUNWIND_HAS_{PTHREAD,DL,GCC,GCC_S}_LIB=OFF -DCOMPILER_RT_HAS_{GCC,GCC_S}_LIB=OFF
+    -DCOMPILER_RT_HAS_LIB{ATOMIC,DL,RT,PTHREAD,EXECINFO,CXX,STDCXX,UNWIND}=OFF)
+present=(-DLIBCXXABI_HAS_C_LIB=ON -DLIBCXXABI_HAS_CXA_THREAD_ATEXIT_IMPL=ON -DLIBUNWIND_HAS_C_LIB=ON
+    -DCOMPILER_RT_HAS_LIB{C,M}=ON)
+
+run cmake cmake "${common[@]}" "${absent[@]}" "${present[@]}" -S "$out/src/runtimes" -B "$out/build" -DCMAKE_BUILD_TYPE=MinSizeRel \
     -DLLVM_ENABLE_RUNTIMES="libc;compiler-rt${cxx:+;libunwind;libcxxabi;libcxx}" \
     -DCMAKE_C_FLAGS="$flags -idirafter $here/kernel-headers" -DCMAKE_ASM_FLAGS="$flags" \
     -DCMAKE_CXX_FLAGS="$flags -idirafter $here/kernel-headers" \
