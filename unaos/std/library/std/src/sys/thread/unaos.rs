@@ -67,10 +67,14 @@ impl Drop for Thread {
     }
 }
 
-/// A thread's first instruction. The call puts the stack where a function expects it.
+/// A thread's first instruction. On x86_64 the call puts the stack where a function expects it. On
+/// aarch64 the stack is right as it is, and no return address ends the chain for the unwinder.
 #[unsafe(naked)]
 unsafe extern "C" fn thread_start(data: *mut ThreadInit) -> ! {
-    crate::arch::naked_asm!("xor ebp, ebp", "call {}", "ud2", sym run)
+    #[cfg(target_arch = "x86_64")]
+    crate::arch::naked_asm!("xor ebp, ebp", "call {}", "ud2", sym run);
+    #[cfg(target_arch = "aarch64")]
+    crate::arch::naked_asm!("mov x29, xzr", "mov x30, xzr", "b {}", sym run);
 }
 
 unsafe extern "C" fn run(data: *mut ThreadInit) -> ! {

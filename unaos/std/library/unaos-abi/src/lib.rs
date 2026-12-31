@@ -1,10 +1,19 @@
 //! The part of the UnaOS system call interface that `std` uses: numbers, flags and memory layouts.
 //!
-//! A call puts its number in `rax` and its arguments in `rdi`, `rsi`, `rdx` and `r10`, and its
-//! answer in `rax`: zero or more for success, one of the errors below for failure.
+//! How a call is made is the processor's part, in `arch`:
+//!
+//! | | instruction | number | arguments | answer |
+//! | --- | --- | --- | --- | --- |
+//! | x86_64 | `syscall` | rax | rdi, rsi, rdx, r10 | rax |
+//! | aarch64 | `svc #0` | x8 | x0, x1, x2, x3 | x0 |
+//!
+//! An answer is zero or more for success, one of the errors below for failure.
 
 #![no_std]
 
+#[cfg_attr(target_arch = "x86_64", path = "arch/x86_64.rs")]
+#[cfg_attr(target_arch = "aarch64", path = "arch/aarch64.rs")]
+mod arch;
 mod calls;
 
 pub use calls::*;
@@ -62,7 +71,7 @@ pub const SYS_MAP_FILE: u64 = 98;
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct ThreadStart {
-    /// Entered with `arg` in rdi and `sp` in rsp.
+    /// Entered with `sp` as its stack pointer and `arg` as a function's first argument.
     pub entry: u64,
     /// The stack's upper end, a multiple of 16.
     pub sp: u64,
@@ -236,6 +245,8 @@ pub const EINPROGRESS: i64 = -115;
 // strings, each ending in a zero byte.
 #[cfg(target_arch = "x86_64")]
 pub const USER_ARGS_VA: u64 = 0x100_001f_f000;
+#[cfg(target_arch = "aarch64")]
+pub const USER_ARGS_VA: u64 = 0x78_401f_f000;
 pub const USER_ARGS_BYTES: usize = 4096;
 pub const ARGS_MAGIC: u32 = u32::from_le_bytes(*b"ARGS");
 pub const ARGS_HDR_LEN: usize = 16;
@@ -251,6 +262,8 @@ pub struct UserInfo {
 }
 #[cfg(target_arch = "x86_64")]
 pub const GETINFO_TICK_HZ: u64 = 1000;
+#[cfg(target_arch = "aarch64")]
+pub const GETINFO_TICK_HZ: u64 = 250;
 
 // `SYS_WHOAMI` writes `[uid u32][gid u32][name length u16][home length u16][0 u32][name][home]`.
 pub const WHOAMI_HDR_LEN: usize = 16;
