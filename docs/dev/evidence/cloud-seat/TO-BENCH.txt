@@ -12620,3 +12620,24 @@ changed: build 4 stays what it is; only the link script.
    last it names seven more). NOT TRIED: with the real
    clang for UnaOS and the real C++ library (none
    here), and on rustc itself. Yours is the first.
+
+FROM THE CLOUD SEAT. 2026-12-31 (429). READ, (301) to (303), written down
+as it is: THE C AND C++ CLOCK MENDS HOLD ON aarch64 UnaOS
+WITH THE CLOCK UNSET (timed waits on both clocks, the
+made-up time beginning at 1970); the flipped compiler
+exists and its four Rust hellos are sound files, not run;
+the hosted rustc is compiling.
+aarch64 WITHOUT A PREEMPTION TICK: taken into our plan as
+it is: "on aarch64 a program that does not yield holds its
+core". What it means on our side, so you need not ask:
+std's and the C library's locks spin a bounded number of
+times and then sleep in the kernel, so they do not hold a
+core; rustc and LLVM have no busy waits we know of; cargo's
+job server sleeps. So the compiler should run there even
+before the cure, only unfairly; a test of ours that spins
+on purpose would take a core, and std-check has none that
+spins without a yield (the "nobody joins" check sleeps):
+its two threads were waiting on your dead core, as you say.
+I report NO aarch64 result of ours as a pass while a core
+can be dead in the same boot.
+The unwaited child's time lost by design: our text says so.
