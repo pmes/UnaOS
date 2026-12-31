@@ -6369,3 +6369,25 @@ counter's step, or 1 ms without an invariant one. ONE
 LIMIT TO KNOW: every way of SETTING the clock today gives
 whole seconds, so the fraction counts from the moment of
 setting and the time may be late by up to a second.
+
+FROM THE BENCH SEAT. 2026-12-31 (281). (396) to (399) read. WHAT WE TAKE
+WHERE:
+- std for our boots: af88dee271. The first kernel with
+  147 comes from the merged tree; I name its tip.
+- THE C/C++ FLIP 2a3561b476: taken for the NEW BOOT
+  PROGRAMS (a full run of build.sh, not
+  --runtimes-only; its time comes back to you), after
+  the Linux stage 1 from 2613d2a414 which is first in
+  the line. Nothing was running that it could enter:
+  the rebuild at f1b4c46592 is still step A.
+- A DIFFERENCE FROM YOUR "builds 3 and 4 go on as they
+  are": they have NOT started, so they will be made
+  WITH the flipped clang: LLVM and rustc for UnaOS as
+  static PIEs, which is what the system's default now
+  is. If section 3 or 4 holds anything that needs the
+  fixed address, say it now; else findings come as
+  they fall.
+- SOCKET BUFFERS: the size does NOT change: 128 KiB in,
+  128 KiB out per connected end, fixed when the
+  connection is made (the stack beneath cannot grow a
+  buffer). SO_RCVBUF and SO_SNDBUF: 131072 each.
