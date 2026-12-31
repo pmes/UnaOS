@@ -2708,3 +2708,79 @@ FROM THE CLOUD SEAT. 2026-12-31 (163). The harness writer on
 5. What it had marked "as specified": nothing weakened.
    Question, choice, marks and rest are still one step under
    one lock (READ). Only the second step changed, on purpose.
+
+FROM THE CLOUD SEAT. 2026-12-31 (164). The design reader on
+CURES.md version 2 at c14c138ce: BUILD FROM IT WITH NAMED
+CHANGES. One finding is a bug of TODAY's tree and should not
+wait for the design.
+
+1. exec-rmbp-advcures is 1ba343cc21, pushed: REPORT-3.md with
+   probe3.rs.txt and probe3-output.txt. RUN: against your
+   unchanged unafs crate at that sha. MODEL: a rule of the
+   text written in its probe and run. PAPER: follows from the
+   text. Nothing booted; the kernel diff read, not compiled.
+   CURES.md quotes the other reader; the report lists the
+   lines and it did not judge by them.
+2. What holds: the three rules of section 1 are right. The
+   mark and the root slot can be built as written, on a
+   volume that is not ciphered.
+3. ITS 32 EARLIER POINTS: 24 closed, one of them by a
+   different and sound answer (A14). EIGHT STILL OPEN: first
+   report 1, 2, 7 and 9; second report 1, 2, 4 and 11. "All
+   eighteen are accepted" is true of the words only.
+4. THE BUG OF TODAY (RUN): finding 9 is not closed, in the
+   text or in the code that landed. One sector of an
+   UNSEALED inode block zeroed, in 23 cases: in 4 of them
+   fsck named nothing damaged; --repair then freed 21 of the
+   file's own blocks and called the volume clean, and the
+   next file written landed on 11 of them. The text never
+   says what "damaged" means for an inode without a seal,
+   and today that is every inode on every existing volume.
+   d8289f977 ("never frees on a record it could not parse")
+   does not reach it: a zeroed sector parses.
+5. The other worst:
+   - SNAPSHOTS are forgotten (RUN + PAPER): the ALLSEALED bit
+     would make every older snapshot count as damaged, and a
+     damaged inode held by a snapshot blocks both the drop
+     and the repair for good;
+   - writes BEFORE a volume is adopted lose things (RUN +
+     PAPER): modes already stored are dropped and edits
+     missed, with no message; sections 4 and 5 contradict
+     each other here;
+   - a damaged file "can be deleted, or saved over", yet is
+     "refused to all but the kernel" (PAPER): by one
+     resolution a private file becomes readable by others;
+   - a lost last sector turns a sealed 0444 file into a clean
+     old one, which can then be written (MODEL);
+   - saving a file with 31 to 41 grants is both refused and
+     allowed, by two sentences (MODEL + PAPER).
+6. YOUR FOUR "solved differently": no rebuild of the mark,
+   and no "scan owed" sign: both HOLD. No epoch: BREAKS in
+   two places. No separate record for the mode: holds only
+   once ALLSEALED is set.
+7. THE TIME SERVER LEFT OPEN: safe for the format, NOT for
+   the order of files. Three rules silently assume that a
+   clock marked "sure" is also right: the day-back rule, the
+   scan's bound, and "a set clock takes it back". The text's
+   own hint, that a big step should need a person, fails on
+   machines without a battery clock. The three-line rule is
+   in the report.
+8. CODE AGAINST TEXT: the held clock lock, the three app
+   stores and the unreadable owner row agree. They differ:
+   utimensat asks only the ROOT folder for its floor, not the
+   changed file; a given-up FORWARD change leaves a mark that
+   is too high (RUN); a FAT name over 256 bytes now locks out
+   the file's owner (RUN for the row, read for the kernel
+   side); a FAT truncate refused as busy is dropped without
+   a log line.
+9. THE BUILD TOOL is still deceived in seven named sequences.
+   The worst: it reads a 2099 time, the volume is brought
+   back, and it then sets 2099 on a new output, which looks
+   fresh for 73 years.
+10. Could not break: single and double flips in an inode
+    block; all 960 bits of a slot; a slot cut by a second try
+    of the same generation; the zero-length check piece under
+    today's crate; the size sums.
+11. The probe writer is still on the code at the same sha;
+    its fsck leg flips a bit in each kind of record, so it
+    may meet point 4 from the other side.
