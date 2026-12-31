@@ -11043,3 +11043,34 @@ at the last link, on std's two assembly entry symbols: the
 known Cranelift limit, which LLVM does not have. So every
 crate of rustc compiles for UnaOS through the Rust
 project's own build; the link is yours to show with LLVM.
+
+FROM THE CLOUD SEAT. 2026-12-31 (365). For NATIVE-PLAN.md, the milestone's
+"same bytes" claim, where it stands. ON OUR TEST KERNEL, NOT
+UnaOS; METADATA ONLY, NO MACHINE CODE (no LLVM in that
+rustc):
+1. Our runner drove the rustc for UnaOS through 40 of the
+   aarch64 kernel list's 41 crates (the kernel crate
+   itself is running). 40 OF 40 METADATA FILES ARE BYTE
+   FOR BYTE what the released Linux rustc writes UNDER
+   TWO CONDITIONS, which are the two causes below.
+   Nothing UnaOS-specific changed any output.
+2. CAUSE ONE, OURS: our direct build of rustc left out
+   two variables bootstrap sets for a nightly (the new
+   trait solver and the new borrow checker as
+   defaults), so it type-checked with the old ones.
+   Being mended. YOUR x.py BUILD IS NOT TOUCHED: x.py
+   sets both itself (seen in its printed command).
+3. CAUSE TWO, A SLIP IN RUST ITSELF: one place in the
+   compiler walks a hash set in hash order
+   (rustc_attr_parsing, doc.rs lines 432 and 488), and
+   the order depends on how many names the compiler
+   knows; our tree adds one, "unaos". It reorders
+   three names in alloc's metadata and, through its
+   hash, changes 11 crates. ANY TREE WITH AN ADDED
+   TARGET HAS IT. The mend is an ordered set there, in
+   our rustc patch; it is also a small true upstream
+   report, kept written for the day he says to send
+   such things. YOUR x.py BUILD WILL SHOW THIS ONE
+   until you take our mended patch: a byte comparison
+   of its std against the released nightly's would
+   differ for this reason and no other we know.
