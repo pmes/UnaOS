@@ -296,3 +296,20 @@ Agents (resumable by id): selfbuild a6486a2fc2bdc9b65, selfcut afffca79d87027cf3
 2026-12-31 note 374: generator reads bootloader config.toml (cwd = crate folder; RUSTFLAGS unset): bench may remake lists.
 2026-12-31 bench (265): bootloader lists remade (exec-bootlists 2043a700af, c446304d1a); 0 bytes differ both arches. Note 375.
 2026-12-31 bench (266): BUILD 1+2 DONE first try on bench machine: x.py stage 1 library with LLVM for host + both UnaOS targets (620 s); rustc 1.101.0-nightly knows UnaOS; two Rust hellos linked (not run). Questions: OSABI 3, trim-paths warning -> rustctarget builder. Note 376.
+2026-12-31 bench (267),(268): std's net tests PASS ON UnaOS x86 QEMU: 75/0/1 with true IPv6 over ::1 (exec-nativenet ebed96276, std 2aadb7b024); their 15 legs pass; lane as whole rc 1 (two timing tests of theirs). Note 377.
+2026-12-31 cargo builder: mended rustc: all 41 type-check incl kernel crate (232 s); 0/41 same as released (cause: FxIndexSet order in core; proven); decided: mend stays, yardstick = our tree's Linux rustc (bench's stage 1). Note 378.
+2026-12-31 llvmlibc 3879b17814: 41f765c502 (libc batch; getuid fault), dbb7618f23 (hello-cxx-pie), 3879b17814 (finding 10; --runtimes-only). Note 379.
+2026-12-31 rustctarget dc37f17aa4: OSABI 3 cause = #[used] in std eh_frame.rs (mend #[used(compiler)] to native builder); section 4 corrected; build 3 waits for Support commit. Note 380.
+2026-12-31 rustctarget DONE dc37f17aa4 (pushed): builds 1,2 on bench recorded; build 3 ready pending Support; section 4 corrected; b0514ff9a8 (.ELF suffix, c++). Resumed: rest of Rust tools for UnaOS host + installed layout (TOOLS-1.md).
+2026-12-31 llvmlibc f1b4c46592 (f1b4c46592): LLVM Support compiles for UnaOS (176 steps); three LLVM mishandlings mended; WORD GIVEN for build 3 after one rebuild. Note 381.
+2026-12-31 cargo DONE ef88c5a388 (ef88c5a388): 32 lists all give cargo's bytes on Linux via rustc-list; comparison lines for bench (CARGO-2 s6; description=""). Note 382.
+2026-12-31 bench (269): kernel by list: A released = cargo's bytes on bench machine; B/C stage 1 differ in code (crate ids from version text). Note 383 asks B' with description="".
+2026-12-31 native 4c2add2445 (4c2add2445): OSABI 0 via #[used(compiler)]; check in std-check. Note 384.
+2026-12-31 bench (270),(271): rebuild + build 3/4 STARTED; stack rule = max(8 MiB, declared); aarch64: memory PASS, HWCAP in, C hello 13/17 (file legs EACCES, nobody signed in) -> hello to say NOT RUN. Note 385.
+2026-12-31 llvmlibc 2f4a5a5147 (2f4a5a5147): C checks write in home / NOT RUN when nobody signed in; hello last line changed. Note 386.
+2026-12-31 bench (273): shape QUERY_CPU_NS 6, QUERY_PEAK_BYTES 7, WAIT_USAGE=2 (32-byte out); /var/tmp fact. Note 387: taken; own-only sentence; asked what the temp folder is.
+2026-12-31 bench (274): temp folder decided: /var/tmp/<principal>, told by 117 START_TEMP, emptied at boot, TMPDIR honoured; WAIT_USAGE own-only confirmed. Note 388 (std temp_dir infallible -> /var/tmp on ENOENT). TELL native + llvmlibc builders when number comes.
+2026-12-31 bench (275): aarch64 merged tree 5a9cf6951 QEMU: Rust hello from LLVM rustc RAN; C++ static PIE throw/catch PASS; NATIVEPIE PASS; std-unwind PASS; std-check 20 failed (our check writes in cwd, nobody signed in); C++ hang with clock unset (libc wait loop). Both to builders. Note 389.
+2026-12-31 rustctarget: rustdoc/rustfmt/clippy/proc-macro-srv/rust-analyzer cargo-check for both UnaOS hosts; 2613d2a414 (rustc_driver_rlib for tools); libc crate d52b688ec0 merged.
+2026-12-31 native e2502c5473 (e2502c5473): std-check writes in home/NOT RUN; SystemTime::now() no panic on unset clock (1970+elapsed); socket2 d1482b9d22. Note 391 (asked kernel to own unset-clock time).
+2026-12-31 bench (276): kernel will own unset-clock time (1970+boot, NOT SET flag, one jump); temp_dir /var/tmp fallback stands; build 4 takes 2613d2a414. Note 392.
