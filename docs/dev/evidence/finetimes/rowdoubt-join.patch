@@ -1,0 +1,446 @@
+SR10913 for exec-join, made against b40186400 (applies on 7850dabeb too) with fsckfree-join.patch applied.
+An owner row that is there and cannot be read refuses everyone but the kernel, in place of "public"; fsck names it; the damaged row and its file can be removed.
+Carries the crate, the kernel's owner walks, tools/unafs and tests/row_doubt.rs; not the ledger row nor unafs-records.md. (SR10914, the FAT truncate, needs no patch: f305fbe8f is not there.)
+diff --git a/tools/unafs/src/main.rs b/tools/unafs/src/main.rs
+index e0311c80f..47fd20180 100644
+--- a/tools/unafs/src/main.rs
++++ b/tools/unafs/src/main.rs
+@@ -688,6 +688,9 @@ fn print_damage(r: &unafs::fsck::FsckReport) {
+     if !r.short_blocks.is_empty() {
+         println!("  counted too low      : {}", r.short_blocks.len());
+     }
++    for (id, key) in &r.damaged_rows {
++        println!("  damaged attribute    : inode {id} '{key}' (set it anew or remove it)");
++    }
+     if r.in_doubt() {
+         println!("  damaged inodes       : {:?} (snapshots {:?})", r.damaged_inodes, r.damaged_snapshots);
+         println!("  blocks held          : {} (in use, no readable record names them)", r.held_blocks.len());
+@@ -1380,9 +1383,11 @@ async fn main() -> Result<()> {
+                 }
+                 Ok(live) => {
+                     if as_principal != "kernel" {
+-                        if let Some(unafs::AttributeValue::String(owner)) =
+-                            live.attributes.get("owner")
+-                        {
++                        // ROWDOUBT (SR10913): a row that is there and cannot be read is a doubt, not "public".
++                        let row = live
++                            .row("owner")
++                            .map_err(|_| anyhow::anyhow!("{}: refused — its owner row cannot be read", path))?;
++                        if let Some(unafs::AttributeValue::String(owner)) = row {
+                             // Rights-aware: only `rw`/`r` carry the read right
+                             // (rights_from_native: rw->R|W, r->R, w->W, else 0).
+                             let grant_reads = matches!(
+diff --git a/unaos/crates/kernel/src/fs/sysleaf.rs b/unaos/crates/kernel/src/fs/sysleaf.rs
+index 3c108db2c..3d18e9c44 100644
+--- a/unaos/crates/kernel/src/fs/sysleaf.rs
++++ b/unaos/crates/kernel/src/fs/sysleaf.rs
+@@ -33,7 +33,7 @@ pub fn active() -> bool {
+ fn owner_is_kernel(id: u64) -> Option<bool> {
+     use ::unafs::inode::AttributeValue;
+     crate::fs::unafs::with_unafs_read(|fs| match fs.read_inode(id) {
+-        Ok(ino) => Some(matches!(ino.attributes.get("owner"), Some(AttributeValue::String(s)) if s == crate::fs::vfs::KERNEL_PRINCIPAL)),
++        Ok(ino) => ino.row("owner").ok().map(|r| matches!(r, Some(AttributeValue::String(s)) if s == crate::fs::vfs::KERNEL_PRINCIPAL)), // ROWDOUBT (SR10913)
+         Err(_) => None,
+     })
+     .unwrap_or(None)
+diff --git a/unaos/crates/kernel/src/fs/unafs.rs b/unaos/crates/kernel/src/fs/unafs.rs
+index db3c51343..3e31be59e 100644
+--- a/unaos/crates/kernel/src/fs/unafs.rs
++++ b/unaos/crates/kernel/src/fs/unafs.rs
+@@ -1555,18 +1555,18 @@ pub fn native_acl_read_on(fs: &mut KernelUnaFS, dir_lba: u64, dir_off: u32) -> R
+ 
+ /// K6: extract a [`NativeAclRow`] from an already-resolved ACL-file inode. A row with no `owner` / `name`
+ /// attribute is `Ok(None)` (public / not an ACL: content that READ, SECURITY's doubt rule). An inode that does not
+-/// read is `Err` (BUSYLEFT SR10242). Shared by the single-row read and the scan.
++/// read is `Err` (BUSYLEFT SR10242), and so is a row that is there and not in its place (ROWDOUBT SR10913). Shared by the single-row read and the scan.
+ fn native_acl_row_of(fs: &mut KernelUnaFS, id: u64, dir_lba: u64, dir_off: u32) -> Result<Option<NativeAclRow>, AclUnreadable> {
+     let ino = fs.read_inode(id).map_err(|_| AclUnreadable::failed("row"))?;
+-    let owner = match ino.attributes.get("owner") {
++    let owner = match ino.row("owner").map_err(|_| AclUnreadable::failed("row"))? {
+         Some(AttributeValue::String(s)) => s.as_bytes().to_vec(),
+         _ => return Ok(None),
+     };
+-    let name = match ino.attributes.get("name") {
++    let name = match ino.row("name").map_err(|_| AclUnreadable::failed("row"))? {
+         Some(AttributeValue::String(s)) => s.clone(),
+         _ => return Ok(None),
+     };
+-    let first_cluster = match ino.attributes.get("fc") {
++    let first_cluster = match ino.row("fc").map_err(|_| AclUnreadable::failed("row"))? {
+         Some(AttributeValue::Int(v)) => *v as u32,
+         _ => 0,
+     };
+@@ -7209,8 +7209,10 @@ pub fn effective_row(fs: &mut KernelUnaFS, ino: &::unafs::inode::Inode, path: Op
+ /// [`effective_row`] without the seal question: the object's own row, else its nearest ancestor's.
+ pub fn unsealed_row(fs: &mut KernelUnaFS, ino: &::unafs::inode::Inode, path: Option<&str>) -> EffRow {
+     use ::unafs::superblock::ROOT_INODE_ID;
+-    if ino.attributes.contains_key("owner") {
+-        return EffRow::Row(ino.clone());
++    match ino.has_row("owner") {
++        Ok(true) => return EffRow::Row(ino.clone()),
++        Ok(false) => {}
++        Err(()) => return EffRow::Doubt, // ROWDOUBT (SR10913)
+     }
+     if let Some(h) = rowcache_get(fs, ino.id) {
+         if h == 0 {
+@@ -7293,11 +7295,11 @@ pub fn unsealed_row(fs: &mut KernelUnaFS, ino: &::unafs::inode::Inode, path: Opt
+                     next = Next::Prefix(depth);
+                 }
+             }
+-            let has = i.attributes.contains_key("owner");
+-            if has {
++            let has = i.has_row("owner"); // ROWDOUBT (SR10913): a row in doubt ends the walk as a Doubt
++            if has == Ok(true) {
+                 held = Some(i);
+             }
+-            Some(Ok(has))
++            Some(has)
+         });
+         pathauth_core::nearest_row(levels, pathauth_core::WALK_MAX)
+     };
+@@ -7541,6 +7543,9 @@ fn sealcache_put(fs: &KernelUnaFS, id: u64, top: u64) {
+ /// none and is asked by the path's prefixes. No path, an unreadable level, a cycle: a doubt.
+ fn sealed_above(fs: &mut KernelUnaFS, ino: &::unafs::inode::Inode, path: Option<&str>) -> Seal {
+     use ::unafs::superblock::ROOT_INODE_ID;
++    if ino.has_row("owner").is_err() {
++        return Seal::Doubt; // ROWDOUBT (SR10913): it may have been the seal
++    }
+     if is_sealed(ino) {
+         return Seal::Sealed(ino.clone());
+     }
+@@ -7562,6 +7567,9 @@ fn sealed_above(fs: &mut KernelUnaFS, ino: &::unafs::inode::Inode, path: Option<
+         let mut id = first;
+         for _ in 0..pathauth_core::SEAL_WALK_MAX {
+             let Ok(i) = fs.read_inode(id) else { return Seal::Doubt };
++            if i.has_row("owner").is_err() {
++                return Seal::Doubt;
++            }
+             if is_sealed(&i) {
+                 sealcache_put(fs, first, i.id);
+                 return Seal::Sealed(i);
+@@ -7586,6 +7594,9 @@ fn sealed_by_path(fs: &mut KernelUnaFS, path: Option<&str>) -> Seal {
+     while let Some(i) = t.rfind('/') {
+         t = &t[..i];
+         let Ok(ino) = fs.resolve_path(if t.is_empty() { "/" } else { t }).map_err(|_| ()).and_then(|id| fs.read_inode(id).map_err(|_| ())) else { return Seal::Doubt };
++        if ino.has_row("owner").is_err() {
++            return Seal::Doubt;
++        }
+         if is_sealed(&ino) {
+             return Seal::Sealed(ino);
+         }
+@@ -8657,7 +8668,7 @@ pub fn read_beside(handle: block::BlockHandle, path: &str, max: usize) -> Result
+         Err(e) => return Err(answer_of(&MountError::Fs(e))),
+     };
+     let ino = fs.read_inode(id).map_err(|e| answer_of(&MountError::Fs(e)))?;
+-    if !matches!(ino.attributes.get("owner"), Some(::unafs::inode::AttributeValue::String(s)) if s == KERNEL_PRINCIPAL) {
++    if !matches!(ino.row("owner").map_err(|_| Answer::Damaged)?, Some(::unafs::inode::AttributeValue::String(s)) if s == KERNEL_PRINCIPAL) {
+         return Ok(None);
+     }
+     if ino.size > max as u64 {
+diff --git a/unaos/libs/fs/unafs/src/fs.rs b/unaos/libs/fs/unafs/src/fs.rs
+index 0c0a5fc79..740a6370d 100644
+--- a/unaos/libs/fs/unafs/src/fs.rs
++++ b/unaos/libs/fs/unafs/src/fs.rs
+@@ -2910,14 +2910,23 @@ impl<D: BlockDevice> UnaFS<D> {
+     pub fn read_inode(&mut self, id: u64) -> Result<Inode, FileSystemError> {
+         self.read_gate()?; // UNAFSCONTRACT2 (SR10246): the committed tree only
+         let bc = self.superblock.block_count;
+-        Self::read_inode_via(&mut self.device, &self.fresh_held, bc, &self.imap, id)
++        let i = Self::read_inode_via(&mut self.device, &self.fresh_held, bc, &self.imap, id)?;
++        Ok(self.of_later_build(i))
++    }
++
++    /// ROWDOUBT (SR10913): a volume with a ROCOMPAT bit this build does not know is read only here, and bytes after the parts it
++    /// knows are a later build's, not damage.
++    fn of_later_build(&self, mut inode: Inode) -> Inode {
++        inode.unread &= !self.read_only();
++        inode
+     }
+ 
+     /// An inode and the blocks that hold its own metadata (fsck's walk).
+     pub(crate) fn read_inode_index(&mut self, id: u64) -> Result<(Inode, ExtentList), FileSystemError> {
+         self.read_gate()?;
+         let bc = self.superblock.block_count;
+-        Self::read_inode_full_via(&mut self.device, &self.fresh_held, bc, &self.imap, id)
++        let (i, index) = Self::read_inode_full_via(&mut self.device, &self.fresh_held, bc, &self.imap, id)?;
++        Ok((self.of_later_build(i), index))
+     }
+ 
+     /// Read an Inode by LOGICAL id, resolving the id through an EXPLICIT inode
+@@ -4774,7 +4783,7 @@ impl<D: BlockDevice> UnaFS<D> {
+ 
+         // The value being replaced (if any) leaves the index: read it BEFORE
+         // its spilled extents are released.
+-        let old = self.attribute_of(&inode, key)?;
++        let old = self.old_value(&inode, key)?;
+ 
+         if let Some(extents) = inode.large_attributes.remove(key) {
+             self.decref_extents(&extents);
+@@ -5369,7 +5378,7 @@ impl<D: BlockDevice> UnaFS<D> {
+             return Err(FileSystemError::AttributeNotFound);
+         }
+ 
+-        let old = self.attribute_of(&inode, key)?;
++        let old = self.old_value(&inode, key)?;
+         let removes: Vec<IndexFact> = old.iter().map(|v| IndexFact::new(key, v, inode_id)).collect();
+         self.index_apply(&removes, &[])?;
+ 
+@@ -5537,7 +5546,7 @@ impl<D: BlockDevice> UnaFS<D> {
+                 // blocks — a snapshot references every block its root reaches,
+                 // and missing either would let a later drop free live storage.
+                 let (inode, index) = Self::reconstruct_inode(&mut self.device, &self.fresh_held, block_count, &ib)?;
+-                if inode.unread {
++                if inode.unread && !self.read_only() {
+                     whole = false;
+                     continue;
+                 }
+@@ -6598,6 +6607,16 @@ impl<D: BlockDevice> UnaFS<D> {
+         Ok(None)
+     }
+ 
++    /// The value a set, a remove or a delete takes out of the index. ROWDOUBT (SR10913): one that cannot be decoded is `None`, or
++    /// nobody could mend the row or delete the file. Its index entry stays behind; a query asks the inode again, and
++    /// `fsck --repair` scrubs what a deleted inode left.
++    fn old_value(&mut self, inode: &Inode, key: &str) -> Result<Option<AttributeValue>, FileSystemError> {
++        match self.attribute_of(inode, key) {
++            Err(FileSystemError::InvalidAttributeData | FileSystemError::CorruptVolume(_)) => Ok(None),
++            r => r,
++        }
++    }
++
+     /// Every index fact an inode contributes (one per attribute).
+     fn facts_of(&mut self, inode: &Inode) -> Result<Vec<IndexFact>, FileSystemError> {
+         let mut out = Vec::new();
+@@ -6608,7 +6627,7 @@ impl<D: BlockDevice> UnaFS<D> {
+             if inode.attributes.contains_key(&k) {
+                 continue;
+             }
+-            if let Some(v) = self.attribute_of(inode, &k)? {
++            if let Some(v) = self.old_value(inode, &k)? {
+                 out.push(IndexFact::new(&k, &v, inode.id));
+             }
+         }
+diff --git a/unaos/libs/fs/unafs/src/fsck.rs b/unaos/libs/fs/unafs/src/fsck.rs
+index a8d3cbb7a..1acbce31e 100644
+--- a/unaos/libs/fs/unafs/src/fsck.rs
++++ b/unaos/libs/fs/unafs/src/fsck.rs
+@@ -97,6 +97,9 @@ pub struct FsckReport {
+     /// FSCKFREE (SR10912): with damage, the blocks in use that no readable record names. They can be the damaged file's, so
+     /// they stay in use; `leaked_blocks` is empty then.
+     pub held_blocks: Vec<u64>,
++    /// ROWDOUBT (SR10913): attributes that cannot be read, by inode and key: stored apart and the value there does not decode, or an
++    /// access row (`owner`, `grants:`) stored apart at all. A repair leaves them; setting or removing the row mends it.
++    pub damaged_rows: Vec<(u64, alloc::string::String)>,
+     /// FSCKFREE (SR10912): blocks named more often than the map counts them; a repair raises the count.
+     pub short_blocks: Vec<u64>,
+ }
+@@ -113,6 +116,7 @@ impl FsckReport {
+             && !self.versions_flag_missing
+             && !self.dirty_journal
+             && self.short_blocks.is_empty()
++            && self.damaged_rows.is_empty()
+             && !self.in_doubt()
+     }
+ 
+@@ -264,19 +268,26 @@ impl<D: BlockDevice> UnaFS<D> {
+                 }
+             }
+         }
++        let mut damaged_rows = Vec::new();
+         for (block, id, key) in core::mem::take(&mut walk.ends) {
+-            if leaked_blocks.binary_search(&block).is_err() || walk.damaged.contains(&id) {
++            if walk.damaged.contains(&id) {
+                 continue;
+             }
+             let lost = match key {
+                 None => true,
+-                Some(k) => match self.get_attribute(id, &k) {
+-                    Ok(_) => false,
+-                    Err(e) if of_the_record(&e) => true,
+-                    Err(e) => return Err(e),
+-                },
++                Some(k) => {
++                    let lost = match self.get_attribute(id, &k) {
++                        Ok(_) => false,
++                        Err(e) if of_the_record(&e) => true,
++                        Err(e) => return Err(e),
++                    };
++                    if lost || k == "owner" || k.starts_with("grants:") {
++                        damaged_rows.push((id, k));
++                    }
++                    lost
++                }
+             };
+-            if lost {
++            if lost && leaked_blocks.binary_search(&block).is_ok() {
+                 walk.damaged.insert(id);
+             }
+         }
+@@ -289,6 +300,7 @@ impl<D: BlockDevice> UnaFS<D> {
+                 short_blocks,
+                 damaged_inodes: walk.damaged.into_iter().collect(),
+                 damaged_snapshots: walk.snapshots,
++                damaged_rows,
+                 ..FsckReport::default()
+             });
+         }
+@@ -324,6 +336,7 @@ impl<D: BlockDevice> UnaFS<D> {
+             version_ledger_stale: ledger_stale,
+             versions_flag_missing: census.versions > 0 && self.rocompat() & crate::root::ROOT_FLAG_VERSIONS == 0,
+             short_blocks,
++            damaged_rows,
+             ..FsckReport::default()
+         };
+ 
+diff --git a/unaos/libs/fs/unafs/src/inode.rs b/unaos/libs/fs/unafs/src/inode.rs
+index d05e06beb..9520d106d 100644
+--- a/unaos/libs/fs/unafs/src/inode.rs
++++ b/unaos/libs/fs/unafs/src/inode.rs
+@@ -217,6 +217,21 @@ fn owner_lost(rest: &[u8], name: Option<&str>) -> bool {
+ }
+ 
+ impl Inode {
++    /// ROWDOUBT (SR10913): the attribute `key` as a rule about access must ask for it. `Err` = the row is there, or can have
++    /// been, and is not in its place (stored apart, or the record was not read whole): a doubt, never "none".
++    pub fn row(&self, key: &str) -> Result<Option<&AttributeValue>, InodeError> {
++        match self.attributes.get(key) {
++            Some(v) => Ok(Some(v)),
++            None if self.unread || self.large_attributes.contains_key(key) => Err(InodeError::BadMeta("an attribute row in doubt")),
++            None => Ok(None),
++        }
++    }
++
++    /// [`row`](Self::row) as one level of an owner walk: is it here, or in doubt?
++    pub fn has_row(&self, key: &str) -> Result<bool, ()> {
++        self.row(key).map(|r| r.is_some()).map_err(|_| ())
++    }
++
+     /// Create a new Inode with the given ID and default File kind.
+     pub fn new(id: u64, kind: FileKind) -> Self {
+         Self {
+diff --git a/unaos/libs/fs/unafs/tests/row_doubt.rs b/unaos/libs/fs/unafs/tests/row_doubt.rs
+new file mode 100644
+index 000000000..f13e37424
+--- /dev/null
++++ b/unaos/libs/fs/unafs/tests/row_doubt.rs
+@@ -0,0 +1,120 @@
++// SPDX-License-Identifier: LGPL-3.0-or-later
++// Copyright (C) 2026 The Architect & Una
++//
++// This program is free software: you can redistribute it and/or modify
++// it under the terms of the GNU Lesser General Public License as published by
++// the Free Software Foundation, either version 3 of the License, or
++// (at your option) any later version.
++//
++// This program is distributed in the hope that it will be useful,
++// but WITHOUT ANY WARRANTY; without even the implied warranty of
++// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++// GNU Lesser General Public License for more details.
++//
++// You should have received a copy of the GNU Lesser General Public License
++// along with this program.  If not, see <https://www.gnu.org/licenses/>.
++
++//! ROWDOUBT (SR10913): an access row that is there and cannot be read in its place is a doubt, never "none"; and an attribute whose
++//! value is damaged holds neither the file nor the row. What the kernel's owner walk does with the answer is its own code
++//! (`fs/unafs.rs` `unsealed_row`, `sealed_above`), which no host test reaches; `Inode::has_row` is what it asks at each level.
++
++use unafs::storage::{BLOCK_SIZE, BlockDevice, MemDevice};
++use unafs::{AttributeValue as A, UnaFS};
++
++type Fs = UnaFS<MemDevice>;
++
++fn vol() -> (Fs, u64, u64) {
++    let mut fs = UnaFS::format(MemDevice::new(), 16).unwrap();
++    let r = fs.superblock().root_inode;
++    let f = fs.create_file(r, "private".into()).unwrap();
++    fs.write_data(f, 0, b"mine").unwrap();
++    (fs, r, f)
++}
++fn long(s: &str) -> A {
++    A::String(format!("{s}{}", "x".repeat(300)))
++}
++/// One bit of the stored value: its tag then names no type.
++fn damage(fs: Fs, f: u64, key: &str) -> Fs {
++    let mut fs = fs;
++    let at = fs.read_inode(f).unwrap().large_attributes[key][0].physical_block;
++    let mut d = fs.into_device();
++    let mut b = vec![0u8; BLOCK_SIZE as usize];
++    d.read_block(at, &mut b).unwrap();
++    b[0] ^= 0x80;
++    d.write_block(at, &b).unwrap();
++    UnaFS::mount(d).unwrap()
++}
++
++#[test]
++fn an_owner_row_stored_apart_is_a_doubt_and_not_public() {
++    let (mut fs, _, f) = vol();
++    assert_eq!(fs.read_inode(f).unwrap().has_row("owner"), Ok(false), "no row: as before");
++    fs.set_attribute(f, "owner".into(), A::String("alice".into())).unwrap();
++    assert_eq!(fs.read_inode(f).unwrap().has_row("owner"), Ok(true));
++    fs.set_attribute(f, "owner".into(), long("alice")).unwrap();
++    for harmed in [false, true] {
++        if harmed {
++            fs = damage(fs, f, "owner");
++        }
++        assert_eq!(fs.read_inode(f).unwrap().has_row("owner"), Err(()), "harmed={harmed}");
++        let rep = fs.fsck(true).unwrap();
++        assert_eq!((rep.damaged_rows.clone(), rep.is_clean()), (vec![(f, "owner".to_string())], false));
++    }
++    // The way back: the system sets the row anew.
++    fs.set_attribute(f, "owner".into(), A::String("alice".into())).unwrap();
++    assert_eq!(fs.read_inode(f).unwrap().has_row("owner"), Ok(true));
++    assert!(fs.fsck(false).unwrap().is_clean());
++}
++
++#[test]
++fn a_damaged_attribute_can_be_set_removed_and_its_file_deleted() {
++    for way in ["set", "remove", "delete", "save over"] {
++        let (mut fs, r, f) = vol();
++        fs.set_attribute(f, "note".into(), long("n")).unwrap();
++        let mut fs = damage(fs, f, "note");
++        let rep = fs.fsck(false).unwrap();
++        assert_eq!((rep.damaged_rows.clone(), rep.in_doubt(), rep.is_clean()), (vec![(f, "note".to_string())], false, false), "{way}");
++        match way {
++            "set" => fs.set_attribute(f, "note".into(), A::Int(1)).unwrap(),
++            "remove" => fs.remove_attribute(f, "note").unwrap(),
++            "delete" => drop(fs.unlink(r, "private").unwrap()),
++            _ => {
++                fs.create_file(r, "new".into()).unwrap();
++                assert!(matches!(fs.rename_over(r, "new", r, "private", true, &[]), unafs::fs::Replaced::Landed(_)));
++            }
++        }
++        fs.fsck(true).unwrap();
++        let rep = fs.fsck(false).unwrap();
++        assert!(rep.is_clean(), "{way}: {rep:?}");
++    }
++}
++
++#[test]
++fn a_record_not_read_whole_has_no_absent_rows() {
++    let (mut fs, _, f) = vol();
++    fs.set_attribute(f, "owner".into(), A::String("alice".into())).unwrap();
++    let mut i = fs.read_inode(f).unwrap();
++    i.unread = true;
++    assert_eq!((i.has_row("owner"), i.has_row("grants:bob")), (Ok(true), Err(())));
++}
++
++/// Bytes after the last part known: damage, but for a volume that says a later build wrote it (a ROCOMPAT bit unknown here).
++#[test]
++fn a_later_builds_part_is_no_damage() {
++    let (mut fs, _, f) = vol();
++    let at = fs.inode_block(f).unwrap();
++    let mut d = fs.into_device();
++    let mut b = vec![0u8; BLOCK_SIZE as usize];
++    d.read_block(at, &mut b).unwrap();
++    b[4056..4064].copy_from_slice(b"UNAFSEA1");
++    d.write_block(at, &b).unwrap();
++    let mut fs = UnaFS::mount(d).unwrap();
++    assert_eq!((fs.read_inode(f).unwrap().unread, fs.fsck(false).unwrap().in_doubt()), (true, true));
++    let mut d = fs.into_device();
++    let (mut rec, slot) = unafs::root::read_active(&mut d).unwrap().unwrap();
++    rec.flags |= 1 << 33;
++    unafs::root::write_slot(&mut d, slot, &rec).unwrap();
++    let mut fs = UnaFS::mount(d).unwrap();
++    assert!(fs.read_only());
++    assert_eq!((fs.read_inode(f).unwrap().has_row("owner"), fs.fsck(false).unwrap().in_doubt()), (Ok(false), false));
++}
