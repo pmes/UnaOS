@@ -8,7 +8,7 @@
 #   unaos/llvm-libc/build.sh <llvm-project> <out-dir>     # out-dir must not be inside the repo
 #
 #   <llvm-project>  src/llvm-project of the Rust project's pinned source; read only
-#   <out-dir>/sysroot/include, <out-dir>/sysroot/lib/{crt1.o,libc.a,libm.a}
+#   <out-dir>/sysroot/include, <out-dir>/sysroot/lib/x86_64-unknown-unaos/{crt1.o,libc.a,libm.a}
 #   <out-dir>/hello.ELF
 #
 # LLD=<file>: a linker of LLVM 19 or later, as rust-lld. LLD 18 breaks programs that are above 2 GiB.
@@ -46,9 +46,9 @@ ninja -C "$out/build" -j "${JOBS:-2}" libc libm libc-startup > "$out/ninja.log" 
 ninja -C "$out/build" install-libc >> "$out/ninja.log" || { tail -30 "$out/ninja.log" >&2; exit 1; }
 cp -r "$here/kernel-headers/." "$out/sysroot/include/"
 
-root="$out/sysroot"
+root="$out/sysroot" lib="$out/sysroot/lib/$triple"
 # shellcheck disable=SC2086
 "${CC:-clang}" --target=$triple $flags -O2 -Wall -nostdlibinc -isystem "$root/include" -c "$here/check/hello.c" -o "$out/hello.o"
 "$lld" -flavor gnu -static --image-base=0x10000200000 -z max-page-size=0x1000 -z stack-size=0x100000 --gc-sections \
-    --strip-all "$root/lib/crt1.o" "$out/hello.o" -L"$root/lib" -lc -lm -o "$out/hello.ELF"
+    --strip-all "$lib/crt1.o" "$out/hello.o" -L"$lib" -lc -lm -o "$out/hello.ELF"
 echo "$out/hello.ELF"

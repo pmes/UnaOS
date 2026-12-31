@@ -1,0 +1,17 @@
+hello: C on UnaOS
+PASS  printf
+PASS  the words it was started with
+PASS  a constructor
+PASS  a thread-local variable
+PASS  malloc and free, 1000 of 24 bytes
+PASS  malloc and free, 1000 of 5000 bytes
+PASS  malloc and realloc, 8 MiB to 16 MiB
+PASS  calloc
+PASS  aligned_alloc
+PASS  a file, written
+PASS  a file, its size
+PASS  a file, read back
+PASS  a file, removed
+PASS  the clock and a sleep
+hello: 0 FAIL
+PASS  exit: this line was in a buffer
