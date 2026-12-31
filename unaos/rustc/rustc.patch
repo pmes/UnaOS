@@ -32,6 +32,33 @@ Against: 76456a688bc0ed897fa23a677d4ddb5b3fdb575a (1.101.0-nightly (76456a688 20
 +[patch.crates-io]
 +# What UnaOS's part of getrandom and memmap2 calls. std has the same crate.
 +unaos-abi = { path = "library/unaos-abi" }
+--- a/compiler/rustc/Cargo.toml
++++ b/compiler/rustc/Cargo.toml
+@@ -11,5 +11,5 @@
+ rustc_codegen_ssa = { path = "../rustc_codegen_ssa" }
+ 
+-rustc_driver = { path = "../rustc_driver" }
++rustc_driver = { path = "../rustc_driver", optional = true }
+ rustc_driver_impl = { path = "../rustc_driver_impl" }
+ 
+@@ -36,4 +36,7 @@
+ # tidy-alphabetical-start
+ check_only = ['rustc_driver_impl/check_only']
++# Take the compiler from the `rustc_driver` dynamic library, which tools can share. bootstrap turns this
++# on for every target that has dynamic libraries and does not link programs statically. Without it the whole compiler is in the executable.
++driver_dylib = ['dep:rustc_driver']
+ jemalloc = ['dep:tikv-jemalloc-sys', 'rustc_driver_impl/jemalloc']
+ llvm = ['rustc_driver_impl/llvm']
+--- a/compiler/rustc/src/main.rs
++++ b/compiler/rustc/src/main.rs
+@@ -4,4 +4,7 @@
+ use std::process::ExitCode;
+ 
++#[cfg(not(feature = "driver_dylib"))]
++use rustc_driver_impl as rustc_driver;
++
+ // A note about jemalloc: rustc uses jemalloc when built for CI and
+ // distribution. The obvious way to do this is with the `#[global_allocator]`
 --- a/compiler/rustc_target/src/spec/base/mod.rs
 +++ b/compiler/rustc_target/src/spec/base/mod.rs
 @@ -36,4 +36,5 @@
@@ -54,6 +81,97 @@ Against: 76456a688bc0ed897fa23a677d4ddb5b3fdb575a (1.101.0-nightly (76456a688 20
 +        UnaOs = "unaos",
          VexOs = "vexos",
          VisionOs = "visionos",
+--- a/src/bootstrap/src/core/build_steps/check.rs
++++ b/src/bootstrap/src/core/build_steps/check.rs
+@@ -6,5 +6,6 @@
+ use crate::core::backend::CodegenBackendKind;
+ use crate::core::build_steps::compile::{
+-    ArtifactKeepMode, add_to_sysroot, run_cargo, rustc_cargo, std_cargo, std_crates_for_make_run,
++    ArtifactKeepMode, add_to_sysroot, run_cargo, rustc_cargo, rustc_driver_is_dylib, std_cargo,
++    std_crates_for_make_run,
+ };
+ use crate::core::build_steps::tool;
+@@ -383,5 +384,9 @@
+         // to also check the tests/benches/examples for these crates, rather
+         // than just the leaf crate.
++        let driver_dylib = rustc_driver_is_dylib(builder, build_compiler, target);
+         for krate in &*self.crates {
++            if krate == "rustc_driver" && !driver_dylib {
++                continue;
++            }
+             cargo.arg("-p").arg(krate);
+         }
+--- a/src/bootstrap/src/core/build_steps/compile.rs
++++ b/src/bootstrap/src/core/build_steps/compile.rs
+@@ -1134,5 +1134,9 @@
+         // consistently applied by check/doc/test modes too.
+ 
++        let driver_dylib = rustc_driver_is_dylib(builder, build_compiler, target);
+         for krate in &*self.crates {
++            if krate == "rustc_driver" && !driver_dylib {
++                continue;
++            }
+             cargo.arg("-p").arg(krate);
+         }
+@@ -1158,5 +1162,10 @@
+             &stamp,
+             vec![],
+-            ArtifactKeepMode::Custom(Box::new(|filename| {
++            ArtifactKeepMode::Custom(Box::new(move |filename| {
++                // Without librustc_driver.so the object files are in the rlibs alone.
++                if !driver_dylib && filename.ends_with(".rlib") {
++                    return true;
++                }
++
+                 if filename.contains("jemalloc_sys")
+                     || filename.contains("rustc_public_bridge")
+@@ -1205,4 +1214,31 @@
+ }
+ 
++/// Whether `rustc_driver` is a dynamic library on `target`. On a target that has none, and on one whose
++/// programs are linked statically unless told otherwise, the whole compiler is in the `rustc`
++/// executable.
++pub fn rustc_driver_is_dylib(
++    builder: &Builder<'_>,
++    compiler: Compiler,
++    target: TargetSelection,
++) -> bool {
++    if builder.config.dry_run() {
++        return true;
++    }
++    let mut rustc = builder.rustc_cmd(compiler);
++    rustc.env("RUSTC_BOOTSTRAP", "1").arg("--target").arg(target.rustc_target_arg()).args([
++        "-Zunstable-options",
++        "--print=supported-crate-types",
++        "--print=cfg",
++    ]);
++    // `crt-static = true` is not passed on: it is about the C runtime of a compiler that may well be
++    // a dynamic library, as on MSVC. The question here is what the target does by itself.
++    if builder.crt_static(target) == Some(false) {
++        rustc.arg("-Ctarget-feature=-crt-static");
++    }
++    let answer = rustc.run_capture_stdout(builder).stdout();
++    let has = |line: &str| answer.lines().any(|l| l == line);
++    has("dylib") && !has("target_feature=\"crt-static\"")
++}
++
+ pub fn rustc_cargo(
+     builder: &Builder<'_>,
+@@ -1213,7 +1249,13 @@
+ ) {
+     let kind = cargo.kind();
++    let mut features = builder.rustc_features(kind, target, crates);
++    if (crates.is_empty() || crates.iter().any(|c| c == "rustc-main"))
++        && rustc_driver_is_dylib(builder, *build_compiler, target)
++    {
++        features.push_str(" driver_dylib");
++    }
+     cargo
+         .arg("--features")
+-        .arg(builder.rustc_features(kind, target, crates))
++        .arg(features)
+         .arg("--manifest-path")
+         .arg(builder.src.join("compiler/rustc/Cargo.toml"));
 --- a/src/bootstrap/src/core/sanity.rs
 +++ b/src/bootstrap/src/core/sanity.rs
 @@ -38,4 +38,5 @@
