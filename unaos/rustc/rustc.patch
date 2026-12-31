@@ -59,6 +59,31 @@ Against: 76456a688bc0ed897fa23a677d4ddb5b3fdb575a (1.101.0-nightly (76456a688 20
 +
  // A note about jemalloc: rustc uses jemalloc when built for CI and
  // distribution. The obvious way to do this is with the `#[global_allocator]`
+--- a/compiler/rustc_fs_util/src/lib.rs
++++ b/compiler/rustc_fs_util/src/lib.rs
+@@ -96,5 +96,6 @@
+     CString::new(p.as_bytes()).unwrap()
+ }
+-#[cfg(windows)]
++// Paths are UTF-8 on UnaOS.
++#[cfg(any(windows, target_os = "unaos"))]
+ pub fn path_to_c_string(p: &Path) -> CString {
+     CString::new(p.to_str().unwrap()).unwrap()
+--- a/compiler/rustc_session/src/filesearch.rs
++++ b/compiler/rustc_session/src/filesearch.rs
+@@ -263,4 +263,12 @@
+ }
+ 
++/// rustc is one static program here (`rustc_driver` is not a dynamic library), so whatever the
++/// function is, it is in the running executable. That is `$sysroot/bin/rustc`, as deep in the sysroot
++/// as `$sysroot/lib/*.dll`.
++#[cfg(target_os = "unaos")]
++pub unsafe fn dll_path(_function: *mut std::ffi::c_void) -> Result<PathBuf, String> {
++    env::current_exe().and_then(try_canonicalize).map_err(|e| e.to_string())
++}
++
+ fn current_dll_path() -> Result<PathBuf, String> {
+     use std::sync::OnceLock;
 --- a/compiler/rustc_target/src/spec/base/mod.rs
 +++ b/compiler/rustc_target/src/spec/base/mod.rs
 @@ -36,4 +36,5 @@
