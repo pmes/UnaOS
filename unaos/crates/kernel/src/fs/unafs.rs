@@ -6473,6 +6473,8 @@ pub mod rawrote {
             self.dev.read_sectors(lba, buf)
         }
         fn write_sectors(&mut self, lba: u64, buf: &[u8]) -> Result<(), SectorError> {
+            #[cfg(all(target_arch = "x86_64", feature = "linuxabi"))]
+            crate::arch::linuxabi::sys::breathe(); // SR10885: only the ticket is held, and who meets it held waits asleep
             self.note(lba, (buf.len() as u64).div_ceil(512), buf);
             self.dev.write_sectors(lba, buf)
         }

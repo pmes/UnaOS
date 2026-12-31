@@ -497,6 +497,18 @@ pub fn write_piece(pin: &crate::fs::openobj::Pin, at: u64, v: &[u8]) -> (usize, 
     (n, r)
 }
 
+/// A Linux program has had the core this long: its next step gives the others a turn ([`breathe`]).
+const SLICE_US: u64 = 10_000;
+
+/// At the end of a program's call, and between the disk commands of its commit's write phase (the volume's lock is not held there): a long
+/// slice ends here (SR10885). Calls run with interrupts off, so the timer sees a program only between two of them, once for each, and its
+/// quantum lasted as long as four calls did, however slow the disk.
+pub fn breathe() {
+    if crate::arch::sched::slice_us() >= SLICE_US && crate::arch::sched::current_name() == Some(super::TASK_NAME) {
+        between();
+    }
+}
+
 /// Between two pieces of a long read or write, with no descriptor's lock held: the core's other tasks run (SR10885). `true` = the program
 /// is being ended.
 fn between() -> bool {

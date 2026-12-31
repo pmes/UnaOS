@@ -337,3 +337,83 @@ WRITEYIELD in the same boot, three before the rung and one after: 1 of 4 inside 
    One 16 KiB piece took 68,790 us by itself (second run). 64 MiB took 18 to 28 s so, and 6.6 to 8.8 s in the first three with the core kept.
    The lane printed ALL-OK over these: it judged only the rung lines.
 Slow commits in this boot by 19:37: 269 of over 20 ms, 12,427 blocks in 10,077 ms, 0.81 ms a block: `write_staged` sent one command for each 4 KiB.
+
+== rY, clean checkout of 42973db1a (QEMU/KVM, 6 GB), list selfbuild-keys, 2026-12-30
+:: SLEEPWAKE: cores=2 asked_ms=20 shut_ms=615 open_ms=20 bound=60 -> PASS ::
+:: LOCKKEYS: typed=3 full_took=0 locked_took=0 first_try=1 read=3 signin_took=0 signed_in=1 ctrl_c=1 again=1 closed=1 next_took=0 pages_out=0 raw_took=14 -> PASS ::
+:: LINUXHIST: before=2 write=3 map=4 trunc=5 cut=6 rename=7 open=8/ok whole=ok owner=ok fresh=0 direct=8 -> PASS ::
+[spans] given longest slice of the program us=72047: disk commands=36 us=47268 longest_us=3760 lost_notes=0
+[spans] given slice max_us=72047 n=1 mean_us=72047 at=crates/kernel/src/arch/x86_64/linuxabi/mod.rs:675
+[spans] given slice max_us=34964 n=318 mean_us=5758 at=crates/kernel/src/fs/diskwait.rs:114
+[spans] given preempt-off max_us=8175 n=2571 mean_us=361 at=crates/kernel/src/drivers/ahci.rs:1306
+[spans] given preempt-off max_us=1503 n=16 mean_us=382 at=crates/kernel/src/fs/unafs.rs:935
+[spans] given preempt-off max_us=68 n=1939 mean_us=2 at=crates/kernel/src/drivers/block.rs:4350
+[spans] given irq-off max_us=56586 n=6 mean_us=14890 at=crates/kernel/src/arch/x86_64/linuxabi/mod.rs:675
+[spans] given irq-off max_us=34937 n=319 mean_us=5733 at=crates/kernel/src/fs/diskwait.rs:114
+[spans] given irq-off max_us=25 n=256 mean_us=2 at=crates/kernel/src/arch/x86_64/linuxabi/sys.rs:518
+[spans] given disk max_us=8178 n=257 mean_us=352 at=crates/kernel/src/fs/unafs.rs:368
+[spans] given disk max_us=7050 n=257 mean_us=690 at=crates/kernel/src/fs/unafs.rs:317
+[spans] given disk max_us=6670 n=603 mean_us=894 at=crates/kernel/src/fs/unafs.rs:353
+[spans] kept longest slice of the program us=55620: disk commands=64 us=31134 longest_us=2116 lost_notes=0
+[spans] kept slice max_us=55620 n=1 mean_us=55620 at=crates/kernel/src/arch/x86_64/linuxabi/mod.rs:675
+[spans] kept slice max_us=39092 n=62 mean_us=31317 at=crates/kernel/src/fs/diskwait.rs:114
+[spans] kept preempt-off max_us=2921 n=2491 mean_us=329 at=crates/kernel/src/drivers/ahci.rs:1306
+[spans] kept preempt-off max_us=2365 n=15 mean_us=295 at=crates/kernel/src/fs/unafs.rs:935
+[spans] kept preempt-off max_us=907 n=2108 mean_us=3 at=crates/kernel/src/drivers/block.rs:4350
+[spans] kept irq-off max_us=47080 n=63 mean_us=31567 at=crates/kernel/src/fs/diskwait.rs:114
+[spans] kept irq-off max_us=42875 n=6 mean_us=10934 at=crates/kernel/src/arch/x86_64/linuxabi/mod.rs:675
+[spans] kept disk max_us=3094 n=589 mean_us=752 at=crates/kernel/src/fs/unafs.rs:353
+[spans] kept disk max_us=2923 n=257 mean_us=238 at=crates/kernel/src/fs/unafs.rs:388
+[spans] kept disk max_us=2044 n=257 mean_us=745 at=crates/kernel/src/fs/unafs.rs:317
+:: WRITEYIELD: mib=64 ms=1967 away_ms=108 bound=50 idle_away_ms=24 call_ms=121 whole_ms=94 whole_call_ms=44 -> FAIL ::
+[spans] given longest slice of the program us=42392: disk commands=62 us=30105 longest_us=1909 lost_notes=0
+[spans] given slice max_us=42392 n=1 mean_us=42392 at=crates/kernel/src/arch/x86_64/linuxabi/mod.rs:675
+[spans] given slice max_us=19022 n=318 mean_us=5131 at=crates/kernel/src/fs/diskwait.rs:114
+[spans] given slice max_us=3 n=1 mean_us=3 at=crates/kernel/src/arch/x86_64/linuxabi/mod.rs:1057
+[spans] given preempt-off max_us=2933 n=2556 mean_us=278 at=crates/kernel/src/drivers/ahci.rs:1306
+[spans] given preempt-off max_us=1671 n=16 mean_us=223 at=crates/kernel/src/fs/unafs.rs:935
+[spans] given preempt-off max_us=45 n=1753 mean_us=2 at=crates/kernel/src/drivers/block.rs:4350
+[spans] given irq-off max_us=22897 n=6 mean_us=8697 at=crates/kernel/src/arch/x86_64/linuxabi/mod.rs:675
+[spans] given irq-off max_us=19000 n=319 mean_us=5111 at=crates/kernel/src/fs/diskwait.rs:114
+[spans] given irq-off max_us=24 n=256 mean_us=2 at=crates/kernel/src/arch/x86_64/linuxabi/sys.rs:518
+[spans] given disk max_us=3012 n=257 mean_us=607 at=crates/kernel/src/fs/unafs.rs:317
+[spans] given disk max_us=2935 n=257 mean_us=189 at=crates/kernel/src/fs/unafs.rs:388
+[spans] given disk max_us=2893 n=257 mean_us=215 at=crates/kernel/src/fs/unafs.rs:368
+[spans] kept longest slice of the program us=71553: disk commands=64 us=36601 longest_us=2375 lost_notes=0
+[spans] kept slice max_us=71553 n=1 mean_us=71553 at=crates/kernel/src/arch/x86_64/linuxabi/mod.rs:675
+[spans] kept slice max_us=38329 n=62 mean_us=31065 at=crates/kernel/src/fs/diskwait.rs:114
+[spans] kept preempt-off max_us=3391 n=2506 mean_us=327 at=crates/kernel/src/drivers/ahci.rs:1306
+[spans] kept preempt-off max_us=1115 n=15 mean_us=221 at=crates/kernel/src/fs/unafs.rs:935
+[spans] kept preempt-off max_us=376 n=2114 mean_us=2 at=crates/kernel/src/drivers/block.rs:4350
+[spans] kept irq-off max_us=52779 n=6 mean_us=13514 at=crates/kernel/src/arch/x86_64/linuxabi/mod.rs:675
+[spans] kept irq-off max_us=52496 n=63 mean_us=31405 at=crates/kernel/src/fs/diskwait.rs:114
+[spans] kept disk max_us=4002 n=257 mean_us=794 at=crates/kernel/src/fs/unafs.rs:317
+[spans] kept disk max_us=2806 n=589 mean_us=732 at=crates/kernel/src/fs/unafs.rs:353
+[spans] kept disk max_us=2046 n=306 mean_us=338 at=crates/kernel/src/fs/unafs.rs:346
+:: WRITEYIELD: mib=64 ms=1747 away_ms=44 bound=50 idle_away_ms=12 call_ms=45 whole_ms=102 whole_call_ms=53 -> PASS ::
+[spans] given longest slice of the program us=64185: disk commands=69 us=42431 longest_us=2737 lost_notes=0
+[spans] given slice max_us=64185 n=1 mean_us=64185 at=crates/kernel/src/arch/x86_64/linuxabi/mod.rs:675
+[spans] given slice max_us=21457 n=318 mean_us=5819 at=crates/kernel/src/fs/diskwait.rs:114
+[spans] given slice max_us=2 n=1 mean_us=2 at=crates/kernel/src/arch/x86_64/linuxabi/mod.rs:1057
+[spans] given preempt-off max_us=3476 n=2563 mean_us=313 at=crates/kernel/src/drivers/ahci.rs:1306
+[spans] given preempt-off max_us=660 n=16 mean_us=124 at=crates/kernel/src/fs/unafs.rs:935
+[spans] given preempt-off max_us=39 n=1966 mean_us=2 at=crates/kernel/src/drivers/block.rs:4350
+[spans] given irq-off max_us=31956 n=6 mean_us=12264 at=crates/kernel/src/arch/x86_64/linuxabi/mod.rs:675
+[spans] given irq-off max_us=21434 n=319 mean_us=5796 at=crates/kernel/src/fs/diskwait.rs:114
+[spans] given irq-off max_us=26 n=256 mean_us=3 at=crates/kernel/src/arch/x86_64/linuxabi/sys.rs:518
+[spans] given disk max_us=4992 n=621 mean_us=710 at=crates/kernel/src/fs/unafs.rs:353
+[spans] given disk max_us=3459 n=257 mean_us=720 at=crates/kernel/src/fs/unafs.rs:317
+[spans] given disk max_us=2737 n=257 mean_us=242 at=crates/kernel/src/fs/unafs.rs:388
+[spans] kept longest slice of the program us=74393: disk commands=81 us=40288 longest_us=1373 lost_notes=0
+[spans] kept slice max_us=74393 n=1 mean_us=74393 at=crates/kernel/src/arch/x86_64/linuxabi/mod.rs:675
+[spans] kept slice max_us=31323 n=62 mean_us=23600 at=crates/kernel/src/fs/diskwait.rs:114
+[spans] kept preempt-off max_us=2485 n=2516 mean_us=251 at=crates/kernel/src/drivers/ahci.rs:1306
+[spans] kept preempt-off max_us=1248 n=15 mean_us=213 at=crates/kernel/src/fs/unafs.rs:935
+[spans] kept preempt-off max_us=879 n=1661 mean_us=3 at=crates/kernel/src/drivers/block.rs:4350
+[spans] kept irq-off max_us=57377 n=6 mean_us=13834 at=crates/kernel/src/arch/x86_64/linuxabi/mod.rs:675
+[spans] kept irq-off max_us=50283 n=63 mean_us=24023 at=crates/kernel/src/fs/diskwait.rs:114
+[spans] kept disk max_us=2869 n=600 mean_us=576 at=crates/kernel/src/fs/unafs.rs:353
+[spans] kept disk max_us=2519 n=257 mean_us=570 at=crates/kernel/src/fs/unafs.rs:317
+[spans] kept disk max_us=1509 n=294 mean_us=260 at=crates/kernel/src/fs/unafs.rs:346
+:: WRITEYIELD: mib=64 ms=1987 away_ms=67 bound=50 idle_away_ms=10 call_ms=71 whole_ms=98 whole_call_ms=58 -> FAIL ::
+rX, 110d2c10f, before the scheduler's window: LOCKKEYS closed=0 -> FAIL, and linuxhistory and writeyield refused: another Linux program is running

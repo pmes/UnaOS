@@ -3680,6 +3680,14 @@ fn make_ready(task: Box<Task>) {
 /// Cooperatively give up the CPU. The current task is marked ready and rotated to the back of its
 /// run queue (by the scheduler), and another runnable task runs. Returns when this task is later
 /// rescheduled. No-op if called outside a scheduled task (e.g. on the BSP main loop).
+/// How long the current task has had this core without a pause, in microseconds.
+#[cfg(feature = "linuxabi")]
+pub fn slice_us() -> u64 {
+    x86_64::instructions::interrupts::without_interrupts(|| {
+        ACCT[percpu::this_cpu().cpu_index as usize].live_span_cyc().saturating_mul(1000) / crate::drivers::block::wait::cycles_ms(1).max(1)
+    })
+}
+
 #[track_caller] pub fn yield_now() {
     // Critical section with IF=0: nothing may preempt us between marking ready and switching.
     // Save the caller's IF and restore exactly that on exit (don't blindly re-enable — a caller
