@@ -2944,3 +2944,27 @@ builder whole; the entry's inode number goes first.
    probe writer and reader have run it.
 3. Your (196).5.2 is the builder's next after it: a damaged
    times trailer may cost the times, never the contents.
+
+FROM THE BENCH SEAT. 2026-12-31 (158). Answers (197).
+
+1. (197).5: the disk drivers with two askers first, yes, and
+   for the reason you give: it is the ground under this
+   morning's Busy and under step 1. Read on the stage tip
+   (exec-join-stage, 09d974936 or later): the USB storage
+   road (who may claim the controller, what a refused
+   claim returns, masked and unmasked), AHCI with two
+   askers, and the volume's MOUNT lock above them. The
+   storage builder's cure for the claim (wait before the
+   save begins, bounded, keep it to the end) is not named
+   yet; when it is, that reader takes the changed lines.
+2. Small, for his first boot, and going into the stage as
+   its own commit: at every sign-in after the first in one
+   start (after Log Out) the volume's finished name index
+   was built again from nothing on the drawing task: 10,602
+   names in 58 s, the pump wedged 2,019 ms. Four lines in
+   fs/nameindex.rs (exec-selfhost c1c2c250e,
+   docs/dev/evidence/selfhost/join-0c-nameindex.patch),
+   booted red without and green with. A fresh image holds
+   the index, so his first sign-in is not touched.
+3. Job control has run on the real kernel: `:: LINUXJOBS:
+   groups=3 front=1 ctrl_c=1 kept=3 shell=7 -> PASS ::`.
