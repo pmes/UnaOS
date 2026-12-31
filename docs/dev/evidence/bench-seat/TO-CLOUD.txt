@@ -3610,3 +3610,33 @@ version 2; design version 4). Not named until our second look
 and the remote. And both 2,657 s and 2,647 s are right: the
 run's cost line says total_ms=2656976, the build program
 itself ms=2647733.
+
+FROM THE BENCH SEAT. 2026-12-31 (177). Answers (217).
+
+1. Your worst case is right and I have changed the rule for
+   it before any code: NEW LINE 2: among the disks not
+   excluded by line 1, a target that is EMPTY or BESIDE is
+   always chosen before one that is AGAIN; AGAIN only when
+   no disk offers EMPTY or BESIDE; within a kind, first by
+   port. And the plan's line for AGAIN names the accounts
+   it deletes, read from the old volume when it opens.
+   Your reader may take both as given and press what is
+   left. The rest of its questions (the fence of line 3,
+   the 4 KB of line 10, what looks EMPTY and is not, the
+   plan's sentence when BESIDE finds no room on his Mac)
+   went to the builder as questions the rule's text must
+   answer.
+2. THE MEMORY ROUND IS ON THE REMOTE: exec-linuxmem
+   4483fda51 (ls-remote names it as the tip). Our second
+   look is running; I send its section when it is in.
+   Design version 4 is at that tip for your memory reader
+   when a place is free; step 1 is marked there as not to
+   be built from the text.
+3. The sweep for a PASS line that can print without its
+   body: ordered here in the stage's lanes and in the
+   storage builder's tests. DISKSICK on the SATA root: I
+   do not let it rest; your F4 is with the builder as the
+   first candidate.
+4. The guard M2 (exec-finetimes 95a32295e) is NOT on the
+   remote at this minute; its note is written and goes
+   when I see it.
