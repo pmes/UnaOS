@@ -129,15 +129,15 @@ Expected: static PIEs (`Type: DYN`, no interpreter, every relocation relative), 
 For a kernel without that loader: `-C link-args="--no-pie --image-base=0x10000200000"` (aarch64: `0x7840200000`), with the same std.
 Before the flip to static PIE the default was that fixed address.
 
-With C or C++ in the program, step 0's libraries go on the line, as in `$V/unaos/llvm-libc/check/trial/build.sh`, whose C half ran on the test kernel.
-`crt1.o` brings the C library's `_start` over std's weak one, and it runs the C++ constructors:
+With C or C++ in the program, step 0's libraries go on the line, **before Rust's** (section 4, "One definition of each C name"). `crt1.o` brings the C library's
+`_start` over std's weak one, and it runs the C++ constructors:
 
     X=x86_64-unknown-unaos
     CRT="$("$O/install/bin/clang" --target=$X -print-file-name=crt1.o)"; L="$(dirname "$CRT")"
     B="$("$O/install/bin/clang" --target=$X -print-libgcc-file-name)"
-    "$R" ... -Clink-arg="$CRT" -Clink-arg=-L"$L" -Clink-arg=-lc++ -Clink-arg=-lc -Clink-arg=-lm -Clink-arg="$B"
 
-Both prints must be files that exist. Not libunwind: Rust's unwinder is the only one in such a program.
+Both prints must be files that exist. Then `"$R" ... -C linker="$W/bin/unaos-ld"`, the script of section 4. The linker's name must end in `-ld`: rustc reads from it that it is a linker and not
+a compiler. The C half of `$V/unaos/llvm-libc/check/trial/build.sh` ran on the test kernel. Not libunwind: Rust's unwinder is the only one in such a program.
 
 ## 3. LLVM for UnaOS
 
@@ -147,8 +147,9 @@ needed, with step 0's clang as the compiler. rustc does not need clang on UnaOS;
 Outside x.py on purpose: its LLVM settings are for all targets at once. It asks for zlib everywhere, and `CMAKE_MODULE_PATH`, without which CMake
 does not know UnaOS, would go to the Linux build too.
 
-    cmake -G Ninja -S "$O/src/llvm" -B "$W/llvm-unaos-build" \
-        -DCMAKE_SYSTEM_NAME=UnaOS -DCMAKE_SYSTEM_PROCESSOR=x86_64 -DCMAKE_MODULE_PATH="$V/unaos/llvm-libc/cmake" \
+    X=x86_64-unknown-unaos BUILD="$W/llvm-unaos-build"               # or: X=aarch64-unknown-unaos BUILD="$W/llvm-unaos-build-aarch64"
+    cmake -G Ninja -S "$O/src/llvm" -B "$BUILD" \
+        -DCMAKE_SYSTEM_NAME=UnaOS -DCMAKE_SYSTEM_PROCESSOR="${X%%-*}" -DCMAKE_MODULE_PATH="$V/unaos/llvm-libc/cmake" \
         -DCMAKE_C_COMPILER="$O/install/bin/clang" -DCMAKE_CXX_COMPILER="$O/install/bin/clang++" \
         -DCMAKE_C_COMPILER_TARGET=$X -DCMAKE_CXX_COMPILER_TARGET=$X -DCMAKE_ASM_COMPILER_TARGET=$X \
         -DCMAKE_AR="$O/install/bin/llvm-ar" -DCMAKE_RANLIB="$O/install/bin/llvm-ranlib" \
@@ -156,14 +157,29 @@ does not know UnaOS, would go to the Linux build too.
         -DCMAKE_BUILD_TYPE=Release -DLLVM_TARGETS_TO_BUILD="X86;AArch64" -DLLVM_ENABLE_PROJECTS=lld \
         -DLLVM_HOST_TRIPLE=$X -DLLVM_DEFAULT_TARGET_TRIPLE=$X \
         -DLLVM_ENABLE_ZLIB=OFF -DLLVM_ENABLE_ZSTD=OFF -DLLVM_ENABLE_LIBXML2=OFF -DLLVM_ENABLE_LIBEDIT=OFF \
+        -DLLVM_VERSION_SUFFIX=-rust-1.101.0-nightly \
         -DLLVM_TOOL_LTO_BUILD=OFF -DLLVM_TOOL_REMARKS_SHLIB_BUILD=OFF -DLLVM_ENABLE_PLUGINS=OFF \
         -DLLVM_BUILD_TOOLS=OFF -DLLVM_BUILD_UTILS=OFF -DLLVM_INCLUDE_TESTS=OFF -DLLVM_INCLUDE_BENCHMARKS=OFF \
         -DLLVM_INCLUDE_EXAMPLES=OFF -DLLVM_INCLUDE_DOCS=OFF -DLLVM_PARALLEL_LINK_JOBS=1 \
         -DCMAKE_INSTALL_PREFIX="$W/llvm/$X/llvm"
-    ninja -k 0 -C "$W/llvm-unaos-build" -j 14 install 2>&1 | tee "$W/llvm-unaos.log"
+    ninja -k 0 -C "$BUILD" -j 6 install 2>&1 | tee "$BUILD.log"
 
-One link at a time, because of the 22 GB; `-j 14` is my number for the compiling and may need to be lower. **The configuration has passed on their machine and it compiles**
-(kernel seat, 799 of 2,544 steps without an error at the time of writing). x.py has `-j 6` everywhere: build 1 took 5.4 GB with it there.
+**aarch64** is the same line with the other `X`. rustc takes it when it is built with `--host aarch64-unknown-unaos` and `[target.aarch64-unknown-unaos]` has section 4's three lines.
+Both builds know both processors, so either rustc compiles for both. Seen here: the configuration, clean; 2545 steps. Not compiled for aarch64 anywhere yet.
+
+**`install` cannot end while one program does not link**; it needs `lld` and some small test programs of LLVM's. The libraries, headers and CMake files alone, which is all that rustc needs:
+
+    ninja -k 0 -C "$BUILD" -j 6 install-llvm-libraries install-llvm-headers install-cmake-exports
+
+No step of these links a program (listed with `ninja -n`). `ninja -C "$BUILD" lld` makes the linker, `$BUILD/bin/lld.ELF`.
+
+**`LLVM_VERSION_SUFFIX`** is for the next LLVM builds, and for the Linux LLVM of step 0 as well (it goes on that cmake line, in `$V/unaos/llvm/build.sh`). The released compiler's LLVM calls itself
+`23.1.4-rust-1.101.0-nightly`, as bootstrap builds it so; ours without the suffix says `23.1.4`. The text is in every object, and its length changes the numbers at the
+end of ThinLTO's `.llvm.<number>` names (the cargo builder, CARGO-2.md section 6). What counts is that both LLVMs have the same one. Today both have
+none, which needs no new build. **Leave the line out as long as the Linux LLVM is without it.**
+
+**Done there for x86_64** (the kernel seat's report, `-j 6`, 1,011 s, 2.3 GB at most): every source file compiles, all 127 static libraries are made and the 71 that rustc
+names are installed. One thing is left: `lld.ELF` does not link, because the C library had no double `sinh`, `cosh`, `tanh` and `erf` (`ConstantFolding.cpp`). Its builder writes them. x.py has `-j 6` everywhere: build 1 took 5.4 GB with it there.
 
 `$O/build/bin`, not `install`: LLVM's build tools (`llvm-min-tblgen`) are not all installed. No `CMAKE_TRY_COMPILE_TARGET_TYPE`: the C library is there
 now, so CMake's checks link real programs and get true answers. `-k 0` goes on past an error, so one run lists all that is missing.
@@ -175,20 +191,7 @@ and makes static ones. rustc and lld use neither: their LTO is the static `libLL
 **Seen here**: the configuration alone, against the UnaOS C library with a stand-in compiler (clang 18, no libc++, the C++ library checks answered by hand). It
 finishes without a word about shared libraries, `install` is 2548 steps with no shared library or module among them, and it finds `posix_spawn`, `dlopen`, `sigaltstack`, `setenv`, and no `flock`, `getrusage`, `futimens`, `getauxval`. Nothing was compiled.
 
-**What I expect to fail first: `llvm/lib/Support`.** Its names compared with the headers and the `libc.a` built here from `exec-rmbp-llvmlibc`. LLVM uses these without asking:
-
-| Missing in our C library | Used in |
-| --- | --- |
-| `pwd.h`, `getpwnam_r`, `getpwuid_r` | `Unix/Path.inc`: `~user` in paths; the home folder |
-| `sys/statvfs.h`, `statvfs`, `fstatvfs` | `Unix/Path.inc`: free space, "is this a local disk" |
-| `struct flock` for `F_SETLK`, `F_SETLKW` | `Unix/Path.inc`: `tryLockFile`, `lockFile`, `unlockFile`. LLVM locks whole files only, which the kernel can (call 118) |
-| `umask` | `Unix/Path.inc`: `getUmask` |
-| `sys/un.h` | `raw_socket_stream.cpp`, always compiled |
-| `O_NONBLOCK` | `Unix/Jobserver.inc` |
-| `environ` as a variable | `Unix/Path.inc`, `Unix/Program.inc` |
-
-The list is from names; the compiler may find more. **At `exec-rmbp-llvmlibc` 3879b17814 all but `sys/un.h` are there** (looked up by name, not compiled here).
-`raw_socket_stream.cpp` is then the one file I expect to stop; nothing else in LLVM's libraries or in lld uses it, so a tree for UnaOS can leave it out.
+`llvm/lib/Support` was where I expected the first errors. It compiles, `raw_socket_stream.cpp` with it.
 
 **Order.** The clang whose default is static PIE (`exec-rmbp-llvmlibc` 2a3561b476), then this section, then a tree laid with the flipped Rust targets
 in a new build folder, stage 1 std, and section 4. Never std or rustc from before and after Rust's flip in one build folder. No line here or in section 4 needs the fixed
@@ -211,7 +214,22 @@ So a linker of our own for this build, `$W/bin/unaos-ld`, with `$CRT`, `$L` and 
         [ "$a" = -shared ] && exec rust-lld -flavor gnu "$@"
         [ "${a:0:1}" = @ ] && grep -q -- '-shared' "${a:1}" && exec rust-lld -flavor gnu "$@"
     done
-    exec rust-lld -flavor gnu "$@" "$CRT" "-L$L" -lc++ -lc -lm "$B"
+    exec rust-lld -flavor gnu "$CRT" "-L$L" -lc++ -lc -lm "$@" "$B"
+
+**One definition of each C name.** Rust's `compiler_builtins` has C names of its own for UnaOS, all weak: `memcpy`, `memmove`, `memset`, `memcmp`, `bcmp`, `strlen` by our line in
+its `build.rs`, and the mathematics of libm, `sinh`, `cosh`, `tanh` and `erf` among them, because the target is not of the `unix` family (`src/math/mod.rs`, `partial_availability`). So a
+program of Rust alone needs no C library, on purpose. Where a C library is there too, no name is ever defined twice in the program and the linker reports nothing: it takes the first archive
+on its line that has the name. Our earlier script had the C library last, so C++ code got Rust's mathematics and Rust's `memcpy`. With the C library first, as above, each name that it has
+is its own, for C++ and Rust alike. Tried with one program on x86_64 and the linker's map:
+
+| | `sin`, `pow`, `memcpy`, `strlen` | `sinh`, `tanh` (not yet in that C library) |
+| --- | --- | --- |
+| no C library | compiler_builtins | compiler_builtins |
+| C library last | compiler_builtins | compiler_builtins |
+| C library first | the C library | compiler_builtins |
+
+All three ran on the test kernel. A name that the C library lacks still comes from `compiler_builtins`, without a word. To see them, add `-Map=<file>` to the script's last line and look for
+`compiler_builtins` beside a name from C. The helpers of the compiler itself (`__udivti3` and such) are in both too; `$B` is last, so Rust's are taken.
 
 In `bootstrap.toml`, `[target.x86_64-unknown-unaos]` gets three lines more, with `$W` written out:
 
@@ -225,10 +243,11 @@ Then:
     python3 x.py build --stage 2 compiler --host x86_64-unknown-unaos --target x86_64-unknown-unaos -j 6
 
 **The script was tried here** with cargo, x86_64, without `-lc++`: a program gets the C library's `_start`, runs on the test kernel and catches a panic;
-a shared object links without the C library. It names the flavour because rustc does that only for a linker called `rust-lld`.
+a shared object links without the C library. It names the flavour because rustc leaves that out for a linker whose name ends in `-ld`.
 
 **Seen here, with Cranelift in the place of LLVM and no backend in the hosted rustc**: bootstrap picks the static `rustc_driver` by itself and compiles all of the
-compiler for UnaOS, in 16 minutes with 2 jobs. The last link fails on two names of std, `sys::thread::unaos::run` and `sys::pal::unaos::start`, which std
+compiler for UnaOS, in 16 minutes with 2 jobs. The same again at 04bd179ddb, with
+the package `rustc_driver_rlib` and static PIE as the default: 13 minutes, the same end. The last link fails on two names of std, `sys::thread::unaos::run` and `sys::pal::unaos::start`, which std
 gives to `asm!` as symbols; Cranelift does not carry that out yet. LLVM does: the `rustc-main` that cargo builds with the nightly links.
 
 NOT RUN: what bootstrap does after that link, and all of it with LLVM. After LLVM itself I expect trouble in the last link, from names that the C
@@ -322,7 +341,7 @@ however the program was started, and that `bin/` and `lib/` stay together: a cop
 | --- | --- |
 | `x.py install rust-src` with `DESTDIR` and this `[install]` | passes, 74 MB of files in the folder |
 | the whole `install` line with these `tools`, `--dry-run`, for both targets | passes; its steps are rustc with rustdoc and the proc-macro server, both std, rustfmt, clippy, rust-src |
-| `COPYRIGHT.html`, made for the rustc component | mended, not run yet |
+| `COPYRIGHT.html`, made for the rustc component | 14,340,642 bytes; the released one has 14,339,826 |
 | the real `install` of rustc, std, clippy, rustfmt; the linker by hand; any of it on UnaOS | NOT RUN |
 
 Two faults were found on this path and are mended: `COPYRIGHT.html` made from a source tarball named none of the vendored crates (10 KB in place of 14 MB), and
