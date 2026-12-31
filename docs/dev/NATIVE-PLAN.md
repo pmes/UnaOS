@@ -13,7 +13,7 @@ booted) · BOOTED (its one boot ran) · ON REMOTE (sha seen there).
 
 | No. | Call | What it does | Builder / branch | State |
 |---|---|---|---|---|
-| 82 | SYS_WAIT_PID(pid, out, flags) | wait for a child, its exit record kept until collected; the child's pipe named before it runs | exec-waitpid | WRITTEN 7df418e78, boot running |
+| 82 | SYS_WAIT_PID(pid, out, flags) | wait for a child, its exit record kept until collected; the child's pipe named before it runs | exec-waitpid | BOOTED, ON REMOTE efd4f3c6f0: `tests waitpid` PASS on x86_64; Rust's std test program ran natively: 20 passed, 10 lacking (10 expected), 0 failed. No aarch64 boot. Not reviewed |
 | 83 | SYS_SPAWN_REQ(struct) | one spawn: path, args, env, cwd, three handles; all in place before the child runs | exec-waitpid | PLANNED |
 | 84 | SYS_PIPE | two handles; reader gets 0 when all writers are gone; writer waits, never drops; EPIPE; raw bytes | exec-waitpid | pipe object WRITTEN efd4f3c6f (libs/sys/pipe_core, 12 host tests), not wired; waits for the handle table |
 | 89 | SYS_POLL(items, count, timeout ns) | number ready, 0 = timeout; a closed other end reported unasked; EBADF for a handle not open | exec-waitpid | PLANNED |
@@ -23,7 +23,8 @@ booted) · BOOTED (its one boot ran) · ON REMOTE (sha seen there).
 | 93 | SYS_THREAD_DETACH(handle) | | exec-nativethreads | PLANNED |
 | 94 | SYS_QUERY_NUM(what) | CPU count, nanoseconds since boot, own pid | exec-nativethreads | PLANNED |
 | 95-97 | map / unmap / protect | anonymous zeroed pages, any page range, guard pages, several GB | exec-nativethreads | PLANNED (piece 2) |
-| - | SYS_EXIT | ends the whole program on x86 too; a fault in any thread ends the program | exec-nativethreads | PLANNED |
+| - | SYS_EXIT | ends the whole program on x86 too; a fault in any thread ends the program | exec-waitpid (x86 exit, aarch64 fault) WRITTEN; rest exec-nativethreads | WRITING |
+| - | wait queues | today 32 sleepers, one more is a kernel panic; made to grow | exec-nativethreads | PLANNED |
 | - | big images | no 64 MiB limit, no whole-file kernel copy | exec-nativethreads | PLANNED (piece 2) |
 | 100 | FILE_OPEN(path, len, flags) | read, write, append, create, create-only, truncate; also opens a folder | exec-nativefiles | WRITING |
 | 101-102 | FILE_READ / FILE_WRITE | at an offset or at the position; append is one step | exec-nativefiles | WRITING |
