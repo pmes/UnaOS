@@ -2,6 +2,7 @@
 pub mod serial;
 pub mod cache;
 pub mod percpu;
+pub mod cpufeat; // NATIVETHREADS: QUERY_HWCAP, QUERY_HWCAP2
 pub mod stackguard; // STACKGUARDPAGE (SR10306): the unmapped page below every kernel stack
 pub mod kstackmore; pub mod kstack; // STACKGUARDPAGE (SR10306): the emergency stacks, the static kernel-stack pool, the overrun report
 pub mod memory;

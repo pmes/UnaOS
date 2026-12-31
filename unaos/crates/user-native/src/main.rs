@@ -123,8 +123,15 @@ extern "C" fn thread(i: usize, sp: u64) -> ! {
 fn now() -> u64 {
     sys(SYS_QUERY_NUM, [QUERY_BOOT_NS, 0, 0]) as u64
 }
+/// At least `ms`, by the clock: on a machine without a tick a sleep is over at once.
 fn nap(ms: u64) {
-    sys(SYS_SLEEP_MS, [ms, 0, 0]);
+    let end = now() + ms * MS;
+    loop {
+        sys(SYS_SLEEP_MS, [ms, 0, 0]);
+        if now() >= end {
+            return;
+        }
+    }
 }
 fn wait_for(w: &AtomicU32, expected: u32, ns: u64) -> i64 {
     sys(SYS_FUTEX_WAIT_FOR, [w.as_ptr() as u64, expected as u64, ns])
@@ -311,7 +318,7 @@ fn numbers() -> bool {
 }
 fn sleeps() -> bool {
     let t = now();
-    nap(10);
+    sys(SYS_SLEEP_MS, [10, 0, 0]);
     now() - t >= 9 * MS && sys(SYS_YIELD, [0; 3]) == 0
 }
 fn many() -> bool {
@@ -336,7 +343,7 @@ fn many() -> bool {
 
 /// CPUID works in user mode: it is executed here, and the line says that it came back, and with what.
 #[cfg(target_arch = "x86_64")]
-fn cpuid() -> bool {
+fn processor() -> bool {
     #[allow(unused_unsafe)]
     // SAFETY: every x86_64 processor has it.
     let (most, one) = unsafe { (core::arch::x86_64::__cpuid(0).eax, core::arch::x86_64::__cpuid(1).ecx) };
@@ -351,7 +358,63 @@ fn cpuid() -> bool {
             b'0' + bits.next().unwrap_or(0) as u8
         };
     }
-    sys(SYS_WRITE, [1, line.as_ptr() as u64, line.len() as u64]) == line.len() as i64 && most >= 1
+    sys(SYS_WRITE, [1, line.as_ptr() as u64, line.len() as u64]) == line.len() as i64 && most >= 1 && sys(SYS_QUERY_NUM, [QUERY_HWCAP, 0, 0]) == EINVAL
+}
+
+/// QUERY_HWCAP and QUERY_HWCAP2: no bit whose instruction the kernel does not allow, and those of the bits set that are
+/// tried here give the right answer. DCZID_EL0 can be read, and says that DC ZVA may not be used (bit 4).
+#[cfg(target_arch = "aarch64")]
+fn processor() -> bool {
+    use core::arch::asm;
+    const NEVER: [u64; 2] = [1 << 2 | 1 << 11 | 1 << 16 | 1 << 22 | 3 << 30 | !0 << 32, !(1 << 7 | 1 << 8 | 1 << 13 | 1 << 14 | 1 << 16)];
+    let caps = [sys(SYS_QUERY_NUM, [QUERY_HWCAP, 0, 0]) as u64, sys(SYS_QUERY_NUM, [QUERY_HWCAP2, 0, 0]) as u64];
+    let has = |bit: u32| caps[0] >> bit & 1 != 0;
+    let zva: u64;
+    // SAFETY: reads a register.
+    unsafe { asm!("mrs {}, DCZID_EL0", out(reg) zva, options(nomem, nostack)) };
+    let (mut tried, mut right) = (0u64, 0u64);
+    let mut saw = |ok: bool| {
+        tried += 1;
+        right += ok as u64;
+    };
+    // SAFETY (all five): the kernel says that the instruction is there; registers only, but for the word of `ldadd`.
+    if has(7) {
+        let mut crc = u32::MAX;
+        unsafe { asm!(".inst 0x1AC14000", inout("w0") crc, in("w1") 0, options(nomem, nostack)) }; // crc32b w0, w0, w1
+        saw(crc == 0x2DFD_1072);
+    }
+    if has(8) {
+        let (mut word, old) = (40u32, 0u32);
+        let mut got = old;
+        unsafe { asm!(".inst 0xB8210002", in("x0") &mut word, in("w1") 2, inout("w2") got, options(nostack)) }; // ldadd w1, w2, [x0]
+        saw(got == 40 && word == 42);
+    }
+    if has(3) {
+        let lane: u64;
+        // aese v0.16b, v1.16b of nothing with nothing: every byte is the first of the S-box
+        unsafe { asm!("movi v0.16b, #0", "movi v1.16b, #0", ".inst 0x4E284820", "umov {}, v0.d[1]", out(reg) lane, out("v0") _, out("v1") _, options(nomem, nostack)) };
+        saw(lane == 0x6363_6363_6363_6363);
+    }
+    if has(6) {
+        let lane: u64;
+        // sha256su0 v0.4s, v1.4s of nothing
+        unsafe { asm!("movi v0.16b, #0", "movi v1.16b, #0", ".inst 0x5E282820", "umov {}, v0.d[0]", out(reg) lane, out("v0") _, out("v1") _, options(nomem, nostack)) };
+        saw(lane == 0);
+    }
+    if has(20) {
+        let lane: u64;
+        // udot v0.4s, v1.16b, v2.16b: four times 1 * 2 in each lane
+        unsafe { asm!("movi v0.16b, #0", "movi v1.16b, #1", "movi v2.16b, #2", ".inst 0x6E829420", "umov {}, v0.d[1]", out(reg) lane, out("v0") _, out("v1") _, out("v2") _, options(nomem, nostack)) };
+        saw(lane == 8 << 32 | 8);
+    }
+    let mut line = *b"native: hwcap=0x................ hwcap2=0x................ tried=. right=. dczid=0x..\n";
+    let digits = [(caps[0], 16), (caps[1], 16), (tried, 1), (right, 1), (zva, 2)];
+    let mut digits = digits.iter().flat_map(|&(v, n)| (0..n).rev().map(move |i| b"0123456789abcdef"[(v >> (i * 4)) as usize & 15]));
+    for c in line.iter_mut().filter(|c| **c == b'.') {
+        *c = digits.next().unwrap_or(b'?');
+    }
+    let said = sys(SYS_WRITE, [1, line.as_ptr() as u64, line.len() as u64]) == line.len() as i64;
+    said && has(0) && has(1) && caps[0] & NEVER[0] == 0 && caps[1] & NEVER[1] == 0 && tried == right && zva >> 4 & 1 == 1
 }
 
 /// Both kinds of thread begin at a multiple of 16, a started one exactly where it was told. Says what was seen.
@@ -381,8 +444,7 @@ fn entered() -> bool {
     put(&mut line, 33, 1, seen % 16);
     put(&mut line, 34, 16, asked);
     let said = sys(SYS_WRITE, [1, line.as_ptr() as u64, line.len() as u64]) == line.len() as i64;
-    #[cfg(target_arch = "x86_64")]
-    let said = said && cpuid();
+    let said = said && processor();
     n == 50 && said && joined && first != 0 && first % 16 == 0 && seen % 16 == 0 && seen == asked
 }
 

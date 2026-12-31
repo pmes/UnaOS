@@ -147,6 +147,7 @@ pub fn init(cpu_index: usize) {
         (*p).emerg.top.store(top, Ordering::Relaxed);
         write_tpidr(p as u64);
     }
+    super::cpufeat::note_core();
 }
 
 /// STACKGUARDPAGE (SR10306): no block for this core. TPIDR resets UNKNOWN, and the fault entry follows it as soon as

@@ -166,6 +166,8 @@ pub fn sys_query_num(what: u64) -> i64 {
         QUERY_BOOT_NS => crate::arch::boot_ns() as i64,
         QUERY_PID => sched::program_id() as i64,
         QUERY_TID => sched::current_id().unwrap_or(0) as i64,
+        #[cfg(target_arch = "aarch64")]
+        QUERY_HWCAP | QUERY_HWCAP2 => crate::arch::cpufeat::hwcap((what - QUERY_HWCAP) as usize),
         _ => EINVAL,
     }
 }
