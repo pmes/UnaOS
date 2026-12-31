@@ -383,6 +383,8 @@ pub struct AhciDisk {
     grant: block::WriteGrant,
     /// `block::losses` of the disk before the first write.
     losses: u32,
+    /// Sectors of the system volume read back and found the same, and how many there are to be: what the last line says.
+    system: (u64, u64),
     /// Why the disk cannot be trusted with this install, once it is known.
     stop: Option<&'static str>,
 }
@@ -391,11 +393,23 @@ pub struct AhciDisk {
 impl AhciDisk {
     fn on(rd: super::BlockTarget, grant: block::WriteGrant) -> Self {
         let losses = block::losses(rd.handle());
-        Self { rd, grant, losses, stop: None }
+        Self { rd, grant, losses, system: (0, 0), stop: None }
     }
     /// The disk had to be restarted since: what it had not yet saved is gone, and nothing says which writes that was.
     fn lost(&self) -> bool {
         block::losses(self.rd.handle()) != self.losses
+    }
+    /// Is all of the system volume that was copied read back and the same?
+    fn whole(&self) -> bool {
+        self.system.0 == self.system.1
+    }
+    /// What was read back and is the same, for the log's last line and for the person. Nothing else is called checked.
+    fn same(&self, w: &partition::Written) -> (String, String) {
+        let mib = amber_core::sectors_mib;
+        (
+            alloc::format!("esp_files={}/{} system_read_back_mib={}/{}", w.verified, w.files, mib(self.system.0), mib(self.system.1)),
+            alloc::format!("read back and the same: {} of {} start files, {} of {} MB of the system", w.verified, w.files, thousands(mib(self.system.0)), thousands(mib(self.system.1))),
+        )
     }
     /// What a person reads when the disk itself ended the install.
     fn stopped(&self) -> Option<&'static str> {
@@ -403,22 +417,22 @@ impl AhciDisk {
     }
     /// READBACK (SR11116): the disk saves what it holds, then everything in `sent` is read back from it and compared.
     #[cfg(feature = "unafs")]
-    fn kept(&mut self, sent: &super::readback::Sent, flush: &dyn Fn() -> bool, said: &mut dyn FnMut(u64)) -> bool {
+    fn kept(&mut self, sent: &super::readback::Sent, flush: &dyn Fn() -> bool, said: &mut dyn FnMut(u64)) -> Option<u64> {
         let t0 = crate::arch::ms();
         if !flush() {
             serial_println!("[install] read back: the disk did not confirm that all is saved");
             self.stop = Some(NOT_SAVED);
-            return false;
+            return None;
         }
         match sent.check(self, said) {
             Ok(n) => {
                 serial_println!("[install] read back sectors={} same=all ms={}", n, crate::arch::ms().wrapping_sub(t0));
-                true
+                Some(n)
             }
             Err(w) => {
                 serial_println!("[install] read back lba {}..{} {}: stopped", w.first, w.last, w.how);
                 self.stop = Some(NOT_KEPT);
-                false
+                None
             }
         }
     }
@@ -516,7 +530,7 @@ fn tree_has_boot_files(tree: &super::clone::SnapTree) -> bool {
 
 #[cfg(feature = "ahci-write")]
 fn fail(out: &mut dyn FnMut(&str), why: &str) {
-    serial_println!(":: SELFINSTALL: files=0 bytes=0 ms=0 verified=0 reason={} -> FAIL ::", why);
+    serial_println!(":: SELFINSTALL: files=0 bytes=0 ms=0 esp_files=0/0 system_read_back_mib=0/0 reason={} -> FAIL ::", why);
     out(&alloc::format!("install ssd --write: {}", why));
 }
 
@@ -839,15 +853,17 @@ fn write_ssd_inner(out: &mut dyn FnMut(&str), force: bool, _confirm: Option<&str
             return oc(true, false, &why);
         }
     };
-    stage("esp", &alloc::format!("ok files={} verified={}", w.files, w.verified));
+    stage("esp", &alloc::format!("ok, read back {} of {} files", w.verified, w.files));
     // SELFINSTALL2 M2: mirror the UnaFS volume (sector clone of the running span) and fsck the copy.
     #[cfg(feature = "unafs")] let (cloned_mib, fsck_tag, unafs_ok) = mirror_unafs(&mut disk, &plan, unafs_src, &flush, out); #[cfg(not(feature = "unafs"))] let (cloned_mib, fsck_tag, unafs_ok) = { let _ = unafs_src; (0u64, "skip", true) };
     #[cfg(feature = "ahciroot")] let (cloned_mib, fsck_tag, unafs_ok) = if unafs_src.is_none() { fresh_unafs(&mut disk, &plan, port, &flush, out) } else { (cloned_mib, fsck_tag, unafs_ok) }; // AHCIROOT (B332) M3
-    stage("unafs", if unafs_ok { "ok" } else { "fail" });
+    let read = alloc::format!("read back {} of {} MB", thousands(amber_core::sectors_mib(disk.system.0)), thousands(amber_core::sectors_mib(disk.system.1)));
+    stage("unafs", &alloc::format!("{}, {}", if unafs_ok { "ok" } else { "fail" }, read));
     stage("fsck", fsck_tag);
     #[cfg(feature = "unafs")] let unafs_ok = if unafs_ok && fsck_tag == "ok" { drop(tree); let (what, ok) = grow_unafs(&mut disk, &plan, &flush, out); stage("grow", &what); ok } else { stage("grow", "skip (the volume did not fsck clean)"); unafs_ok }; // UNAFSGROW (B347) M2: the volume grows to p2 (the snapshot buffer is freed first: the grown map needs the heap)
     let ms = crate::arch::ticks().wrapping_sub(t0);
-    let whole = w.files > 0 && w.verified == w.files && unafs_ok;
+    let whole = w.files > 0 && w.verified == w.files && unafs_ok && disk.whole();
+    let (same, same_said) = disk.same(&w);
     let saved = !whole || last.finish(&mut disk, &flush); // the last write; not made for an install that failed already
     if let Some(why) = disk.stopped() {
         out(&alloc::format!("install ssd --write: {}", why));
@@ -858,13 +874,13 @@ fn write_ssd_inner(out: &mut dyn FnMut(&str), force: bool, _confirm: Option<&str
     }
     let pass = whole && saved;
     serial_println!(
-        ":: SELFINSTALL: files={} bytes={} ms={} verified={} -> {} ::",
-        w.files, w.bytes, ms, w.verified, if pass { "PASS" } else { "FAIL" }
+        ":: SELFINSTALL: files={} bytes={} ms={} {} -> {} ::",
+        w.files, w.bytes, ms, same, if pass { "PASS" } else { "FAIL" }
     );
     witness(&plan, cloned_mib, fsck_tag, if pass { "PASS" } else { "FAIL" });
     out(&alloc::format!(
-        "install ssd --write: {} files, {} bytes, verified {}/{}{}",
-        w.files, w.bytes, w.verified, w.files,
+        "install ssd --write: {}{}",
+        same_said,
         if pass { " — the SSD now carries UnaOS; reboot and pick it" } else { " — NOT trustworthy" }
     ));
     stage("done", if pass { "PASS" } else { "FAIL" });
@@ -1396,9 +1412,11 @@ fn mirror_unafs(
     }
     let cloned = amber_core::sectors_mib(cp.sectors);
     begins(out, "Reading the copy back.");
-    if !disk.kept(&sent, flush, &mut Progress::new(out).read_back(cp.sectors)) {
+    disk.system.1 = cp.sectors;
+    let Some(n) = disk.kept(&sent, flush, &mut Progress::new(out).read_back(cp.sectors)) else {
         return (cloned, "skip", false);
-    }
+    };
+    disk.system.0 = n;
     drop(sent);
     begins(out, "Checking the copy.");
     match super::unafsmirror::fsck_target(disk, dst.first, s.span.block_count, &mut Progress::new(out).checked()) {
@@ -1479,9 +1497,10 @@ fn fresh_unafs(disk: &mut AhciDisk, plan: &amber_core::Plan, port: u8, flush: &d
         }
     };
     begins(out, "Checking the new system volume.");
-    if !disk.kept(&sent, flush, &mut |_| {}) {
+    let Some(n) = disk.kept(&sent, flush, &mut |_| {}) else {
         return (0, "skip", false);
-    }
+    };
+    disk.system = (n, n); // an empty volume: what was written of it
     match super::unafsmirror::fsck_target(disk, dst.first, blocks, &mut Progress::new(out).checked()) {
         Ok(true) => (0, "ok", true),
         Ok(false) => (0, "fail", false),
@@ -1590,7 +1609,7 @@ fn grow_unafs(disk: &mut AhciDisk, plan: &amber_core::Plan, flush: &dyn Fn() -> 
     begins(out, "Giving the system the whole partition, and checking it again.");
     let mut sent = super::readback::Sent::new(dst.first, 8);
     let grown = super::unafsmirror::grow_target(&mut super::readback::Noting(disk, &mut sent), dst.first, dst.sectors() / 8, want, &mut Progress::new(out).checked());
-    if !disk.kept(&sent, flush, &mut |_| {}) {
+    if disk.kept(&sent, flush, &mut |_| {}).is_none() {
         return (String::from("fail (the disk does not hold what was written)"), false);
     }
     match grown {
@@ -2068,7 +2087,8 @@ pub fn write_beside(out: &mut dyn FnMut(&str), typed: &str, want: Option<&str>) 
     let after = part_heads(&disk.rd, rt);
     let untouched = after.as_ref().map_or(0, |a| before.iter().filter(|&h| a.contains(h)).count());
     let ms = crate::arch::ticks().wrapping_sub(t0);
-    let whole = w.files > 0 && w.verified == w.files && unafs_ok && fsck_tag == "ok" && untouched == before.len();
+    let whole = w.files > 0 && w.verified == w.files && unafs_ok && disk.whole() && fsck_tag == "ok" && untouched == before.len();
+    let (same, same_said) = disk.same(&w);
     let saved = !whole || last.finish(&mut disk, &flush); // the last write
     if let Some(why) = disk.stopped() {
         out(&alloc::format!("install ssd --write --beside: {}", why));
@@ -2078,18 +2098,18 @@ pub fn write_beside(out: &mut dyn FnMut(&str), typed: &str, want: Option<&str>) 
     }
     let pass = whole && saved;
     serial_println!(
-        ":: INSTALL4: beside port={} table=ok old={}/{} untouched={}/{} esp={} unafs={} cloned={} files={} verified={} fsck={} ms={} -> {} ::",
+        ":: INSTALL4: beside port={} table=ok old={}/{} untouched={}/{} esp={} unafs={} cloned={} {} fsck={} ms={} -> {} ::",
         port, rt.entries.len(), rt.entries.len(), untouched, before.len(),
         amber_core::sectors_mib(esp.sectors()), amber_core::sectors_mib(ufs.sectors()), cloned_mib,
-        w.files, w.verified, fsck_tag, ms, if pass { "PASS" } else { "FAIL" }
+        same, fsck_tag, ms, if pass { "PASS" } else { "FAIL" }
     );
     serial_println!(
-        ":: SELFINSTALL: files={} bytes={} ms={} verified={} -> {} ::",
-        w.files, w.bytes, ms, w.verified, if pass { "PASS" } else { "FAIL" }
+        ":: SELFINSTALL: files={} bytes={} ms={} {} -> {} ::",
+        w.files, w.bytes, ms, same, if pass { "PASS" } else { "FAIL" }
     );
     out(&alloc::format!(
-        "install ssd --write --beside: {} files verified {}/{}, UnaFS fsck={}, the {} existing partitions {}{}",
-        w.files, w.verified, w.files, fsck_tag, rt.entries.len(),
+        "install ssd --write --beside: {}; UnaFS fsck={}, the {} existing partitions {}{}",
+        same_said, fsck_tag, rt.entries.len(),
         if untouched == before.len() { "byte-identical" } else { "CHANGED" },
         if pass { " — reboot holding Option and pick EFI Boot" } else { " — NOT trustworthy" }
     ));

@@ -155,8 +155,8 @@ Read, in this order:
 [install] file=<path> bytes=<n> ok=1 sha=<hex>                  (one per ESP file)
 [install] unafs mirror: <clone plan> src=sdhc                   (then progress, then `unafs mirror done`)
 [install] beside grow from=<blocks> to=<blocks> ok
-:: INSTALL4: beside port=0 table=ok old=<n>/<n> untouched=<m>/<m> esp=512 unafs=<MiB> cloned=<MiB> files=<n> verified=<n> fsck=ok ms=<ms> -> PASS ::
-:: SELFINSTALL: files=<n> bytes=<n> ms=<ms> verified=<n> -> PASS ::
+:: INSTALL4: beside port=0 table=ok old=<n>/<n> untouched=<m>/<m> esp=512 unafs=<MiB> cloned=<MiB> esp_files=<n>/<n> system_read_back_mib=<MiB>/<MiB> fsck=ok ms=<ms> -> PASS ::
+:: SELFINSTALL: files=<n> bytes=<n> ms=<ms> esp_files=<n>/<n> system_read_back_mib=<MiB>/<MiB> -> PASS ::
 [ahci] grant dropped port=0 kind=install flush=ok
 ```
 
