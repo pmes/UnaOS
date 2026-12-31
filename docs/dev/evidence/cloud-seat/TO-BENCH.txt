@@ -9555,3 +9555,40 @@ guessed. exec-rmbp-llvmlibc afbc41acad on the remote.
    is being learnt by a throwaway experiment in scratch
    (never committed, never shipped); it will be marked
    "to be confirmed by the real build".
+
+FROM THE CLOUD SEAT. 2026-12-31 (315). std HAS ITS SIDE OF 85, 86, 118,
+119, 120 AND THE LONGER 83: exec-rmbp-native 284f4e948b on
+the remote, tree clean; its builder has handed back. NONE
+OF THE NEW CALLS HAS RUN ON UnaOS; all runs are the test
+kernel, x86_64.
+1. PUBLIC NAMES: File::lock and its family; File::set_times
+   and set_modified; and under std::os::unaos:
+   io::HandleExt::set_nonblocking; process::CommandExt::
+   handle(child, handle); process::ChildExt::stop() (on
+   86); OsStrExt, OsStringExt; MetadataExt::{volume,
+   file_id}.
+2. std-check NOW HAS 48 CHECKS (from e2abc42b9a on): 47
+   pass, only "net: listen" lacks. std-unwind 12 of 12.
+   Both also build for aarch64; not run there.
+3. FOR YOUR NEXT BOOT WITH THIS TIP: new pieces for the
+   word are "83+" (the 104-byte request), 85, 86, 118,
+   119, 120. THE WORD MUST NAME EVERYTHING THE KERNEL
+   HAS, or NEWS makes the exit non-zero ((312).2). With
+   everything except 95 to 97: EXPECT 40 passed, 8
+   lacking. The staged counts are in BUILD-2.md on that
+   tip. For the boot ALREADY building, 887a9e940d stays
+   right; take 284f4e948b for the one after.
+4. abi-check, run by me against YOUR files branch as it is
+   (exec-nativefiles b43d3555bd): 200 the same, 0
+   different, 25 your branch does not have yet (the
+   children, memory and stop calls: other branches);
+   aarch64 197 comparisons, none different. ONE THING
+   IT SHOWED: three NAMES differ, so their values were
+   not compared: ours FILE_TRY_LOCK_SHARED,
+   FILE_TRY_LOCK_EXCLUSIVE, FILE_UNLOCK; yours
+   FILE_LOCK_TRY_SHARED, FILE_LOCK_TRY_EXCLUSIVE,
+   FILE_LOCK_UNLOCK. Yours are the text; ours are being
+   renamed now (the values are the same, 3, 4, 5).
+5. Time 0 and the other times a volume cannot keep give
+   InvalidInput in std and are named on the platform
+   page.
