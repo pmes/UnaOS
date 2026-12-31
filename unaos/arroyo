@@ -10765,7 +10765,11 @@ selfbuild_fat_card() {
     truncate -s 128M "$other"; dd if="$vol" of="$other" bs=1M seek=1 conv=notrunc status=none; rm -f "$vol"
     printf '\x00\xfe\xff\xff\xda\xfe\xff\xff\x00\x08\x00\x00\x00\xc0\x03\x00' | dd of="$other" bs=1 seek=446 conv=notrunc status=none
     printf '\x55\xaa' | dd of="$other" bs=1 seek=510 conv=notrunc status=none
-    echo "   SELFBUILDLANE: a FAT root of 384 MiB and beside it a UnaFS card of 128 MiB"
+    # the boot FAT is read-only for everyone (R99), so the accounts need a disk of their own: a FAT card in the reader
+    rm -f "${tgt}/selfbuild-accounts.img"; truncate -s 128M "${tgt}/selfbuild-accounts.img"; mkfs.vfat -F 32 -s 1 -n ACCOUNTS --offset=2048 "${tgt}/selfbuild-accounts.img" 130048 >/dev/null || return 1
+    printf '\x00\xfe\xff\xff\x0c\xfe\xff\xff\x00\x08\x00\x00\x00\xf8\x03\x00' | dd of="${tgt}/selfbuild-accounts.img" bs=1 seek=446 conv=notrunc status=none
+    printf '\x55\xaa' | dd of="${tgt}/selfbuild-accounts.img" bs=1 seek=510 conv=notrunc status=none
+    echo "   SELFBUILDLANE: a FAT root of 384 MiB, a FAT card of 128 MiB for the accounts, a UnaFS stick of 128 MiB"
 }
 
 test_selfbuild() {
@@ -10799,8 +10803,9 @@ test_selfbuild() {
     fi
     local boot=(-device ide-hd,drive=ssd,bootindex=0)
     if awk '$1 == "logoutdisk" { f = 1 } END { exit !f }' "$list/TESTS.LIST"; then
-        what="a FAT stick, a UnaFS card in the reader"; boot=(-device usb-storage,bus=xhci.0,removable=on,drive=ssd,bootindex=0
-            -drive "if=none,id=foreign,format=raw,snapshot=on,file=${tgt}/selfbuild-foreign.img" -device sdhci-pci,id=sdhci -device sd-card,drive=foreign)
+        what="a FAT stick, a FAT card in the reader, a UnaFS stick"; boot=(-device usb-storage,bus=xhci.0,removable=on,drive=ssd,bootindex=0
+            -drive "if=none,id=foreign,format=raw,snapshot=on,file=${tgt}/selfbuild-foreign.img" -device usb-storage,bus=xhci.0,removable=on,drive=foreign
+            -drive "if=none,id=accounts,format=raw,snapshot=on,file=${tgt}/selfbuild-accounts.img" -device sdhci-pci,id=sdhci -device sd-card,drive=accounts)
     fi
     # the host gives a guest's page at its first touch, and the guest then waits for it under its own locks (RUNS2.txt, pw and pa): all of it is taken before the start
     local pre=1 said="all taken before the start"; [ "${UNAOS_SELFBUILD_PREALLOC:-1}" != 0 ] || { pre=""; said="given at first touch"; }

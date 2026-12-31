@@ -747,3 +747,8 @@ Who has the name index (by reading, stage tip 09d974936):
   number, and each opening of the shell is a new one. A kernel without `witness` has none of it.
   The laptop's images carry `witness` too, with UNAOS_WCG_PAYGO=1 and UNAOS_WCDVALVE=1, which put that reading off or cut it in pieces; the lane has neither. Its log (flight 34, boot 1) has shell launches of 90 and 375 ms.
   The cure named: the lane builds with the laptop's two knobs. No window code is changed. so2, the same commit with UNAOS_WCG_PAYGO=1, is queued: if the stretch falls, this reading holds.
+
+== lo1: `tests logoutdisk` with a foreign disk, first form (9bb3db2d0): NOT RUN, nobody could sign in
+  The system started from a FAT stick with a UnaFS card in the reader. The boot FAT is read-only for everyone (R99) and the accounts had no other place: `[login] accounts screen open state=unreadable cause="The disk that
+  holds the accounts cannot be written here."`. It stood there for its 240 s. Says nothing of the cure of SR11051.
+  The lane now has three disks: the FAT stick it starts from, a FAT card in the reader for the accounts, a UnaFS stick that is nobody's (lo2, queued).
