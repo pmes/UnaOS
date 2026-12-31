@@ -18,6 +18,7 @@ use amber_core::verify::verify;
 
 #[path = "../../../test_fetch.rs"]
 mod test_fetch;
+mod beside;
 
 fn draw(seed: u8) -> [u8; DRAW] {
     core::array::from_fn(|i| (i as u8).wrapping_mul(37).wrapping_add(seed).rotate_left(3) ^ seed)
@@ -284,4 +285,29 @@ fn sgdisk_finds_no_fault() {
     let t = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
     std::fs::remove_file(&f).unwrap();
     assert!(o.status.success() && t.contains("No problems found"), "{t}");
+}
+
+/// CARDBESIDE (LEDGER SR2241). A disk has one GUID, and it is not ours to change where others' partitions are; so resalt is for a card
+/// that is ours alone, and a disk that is not is refused, wherever our partitions stand on it. The strangers' own table is
+/// whole and good: it is refused for what is on it.
+#[test]
+fn a_disk_with_others_on_it_is_refused_whatever_comes_first() {
+    let volume = vec![3u8; 2 << 20];
+    for kinds in [&beside::BESIDE_MACOS[..], &beside::OURS_FIRST, &beside::TWO_FATS_OF_OURS, &beside::SECOND_FAT_FIRST] {
+        let d = beside::disk(kinds, &volume);
+        let mut dev = MemBlock::from_bytes(d.data.clone());
+        assert!(verify(&mut dev).ok(), "{kinds:?}: the fixture's table is no good one");
+        for (k, e) in &d.parts {
+            if !matches!(k, beside::Kind::TheirVolume | beside::Kind::OurVolume) {
+                fat32_check::check(&mut Window::new(&mut dev, e.first_lba, e.sectors()).unwrap()).unwrap();
+            }
+        }
+        let e = resalt(&mut dev, &draw(1)).unwrap_err();
+        assert!(e.contains("its partitions are not UNAOS-ESP and UNAOS-UNAFS alone"), "{kinds:?}: {e}");
+        assert!(dev.data == d.data);
+    }
+    // Ours alone, by the same hand, in the right order: a card. In the other order it is none that una-card wrote.
+    use beside::Kind::{OurEsp, OurVolume};
+    assert!(resalt(&mut MemBlock::from_bytes(beside::disk(&[OurEsp, OurVolume], &volume).data), &draw(1)).is_ok());
+    assert!(resalt(&mut MemBlock::from_bytes(beside::disk(&[OurVolume, OurEsp], &volume).data), &draw(1)).is_err());
 }
