@@ -1,0 +1,14 @@
+test memtests::advtests2::b01_memory_of_a_killed_program_is_waited_for ...    small got its page=true; killed is ending=true; other, 250 MB, asked to end=true
+test memtests::advtests2::b02_a_thread_that_exec_ended_makes_no_thread ...    the ended thread's clone answers 3; asked to end=true, the process ends=false
+   its fork makes a child of the new program: true
+test memtests::advtests2::b03_two_native_growths_are_counted_once ...    Linux room 121 MB
+   a has taken its 60, b none: room 1 MB
+   b gives up: room 1 MB (61 are there)
+   big asked to end=true
+test memtests::advtests2::b04_the_reserve_holds_while_a_grant_is_open ...    Linux programs stopped with 512 MB free, 60 of them promised; the reserve is 512 MB
+test memtests::advtests2::b05_a_spent_clock_ends_nobody ...    again=false, small asked to end=true
+test memtests::advtests2::b06_a_shell_can_make_a_pipe ...    four programs hold 64 MB of pipes; the shell's pipe: refused
+test memtests::advtests2::b07_what_is_said_of_the_ended_is_true ...    parent was stopped: the memory for programs is full. It held 300 MB. | came back: 0 MB
+test memtests::advtests2::b08_a_run_from_the_top_is_counted_once ...    60 MB asked and taken from the top: room 0 MB, 39 are there
+   big asked to end=true
+test result: FAILED. 0 passed; 8 failed; 0 ignored; 0 measured; 69 filtered out; finished in 1.49s

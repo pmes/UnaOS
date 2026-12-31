@@ -1,0 +1,261 @@
+case T01 shell, one hog of 800, an editor | hog
+sh = run - 2
+hog = run sh 800
+editor = run sh 30
+case T02 a hog of 490, ten jobs of 51 | hog
+sh = run - 2
+hog = run sh 490
+job1 = run sh 51
+job2 = run sh 51
+job3 = run sh 51
+job4 = run sh 51
+job5 = run sh 51
+job6 = run sh 51
+job7 = run sh 51
+job8 = run sh 51
+job9 = run sh 51
+job10 = run sh 51
+case T03 two hogs of 500 | hog
+sh = run - 2
+hog1 = run sh 500
+hog2 = run sh 500
+editor = run sh 10
+case T04 a subshell of 700 | subshell
+sh = run - 2
+subshell = copy sh 700
+editor = run sh 30
+case T05 build 700 and 200 | rustc,cargo
+sh = run - 2
+make = run sh 5
+cargo = run make 60
+rustc1 = run cargo 700
+rustc2 = run cargo 200
+editor = run sh 40
+case T06 eight rustc of 200 | rustc,cargo
+sh = run - 2
+cargo = run sh 60
+rustc1 = run cargo 200
+rustc2 = run cargo 200
+rustc3 = run cargo 200
+rustc4 = run cargo 200
+rustc5 = run cargo 200
+rustc6 = run cargo 200
+rustc7 = run cargo 200
+rustc8 = run cargo 200
+editor = run sh 100
+case T07 1,525, 800, 800 | rustc,cargo
+sh = run - 2
+cargo = run sh 100
+rustc1 = run cargo 1525
+rustc2 = run cargo 800
+rustc3 = run cargo 800
+editor = run sh 100
+case T08 ten cc of 90, an editor of 100 | cc,make
+sh = run - 2
+make = run sh 5
+cc1 = run make 90
+cc2 = run make 90
+cc3 = run make 90
+cc4 = run make 90
+cc5 = run make 90
+cc6 = run make 90
+cc7 = run make 90
+cc8 = run make 90
+cc9 = run make 90
+cc10 = run make 90
+editor = run sh 100
+case T09 chain | own
+sh = run - 1
+ownA = run sh 512
+ownB = run ownA 256
+ownC = run ownB 128
+ownD = run ownC 64
+ownE = run ownD 32
+ownF = run ownE 16
+ownG = run ownF 8
+ownH = run ownG 9
+case T10 parent 64, copy 800 | child
+parent = run - 64
+child = copy parent 800
+case T11 family of 13 sharing 300, cargo 40 | family
+sh = run - 2
+cargo = run sh 40
+family0 = run sh 300
+family1 = copy family0 0
+family2 = copy family0 0
+family3 = copy family0 0
+family4 = copy family0 0
+family5 = copy family0 0
+family6 = copy family0 0
+family7 = copy family0 0
+family8 = copy family0 0
+family9 = copy family0 0
+family10 = copy family0 0
+family11 = copy family0 0
+family12 = copy family0 0
+case T12 swarm of copies, cargo 40 | swarm
+sh = run - 2
+cargo = run sh 40
+swarm0 = run sh 1
+swarm1 = copy swarm0 34
+swarm2 = copy swarm0 34
+swarm3 = copy swarm0 34
+swarm4 = copy swarm0 34
+swarm5 = copy swarm0 34
+swarm6 = copy swarm0 34
+swarm7 = copy swarm0 34
+swarm8 = copy swarm0 34
+swarm9 = copy swarm0 34
+swarm10 = copy swarm0 34
+swarm11 = copy swarm0 34
+swarm12 = copy swarm0 34
+case T13 swarm of programs, cargo 40 | swarm
+sh = run - 2
+cargo = run sh 40
+swarm0 = run sh 1
+swarm1 = run swarm0 34
+swarm2 = run swarm0 34
+swarm3 = run swarm0 34
+swarm4 = run swarm0 34
+swarm5 = run swarm0 34
+swarm6 = run swarm0 34
+swarm7 = run swarm0 34
+swarm8 = run swarm0 34
+swarm9 = run swarm0 34
+swarm10 = run swarm0 34
+swarm11 = run swarm0 34
+swarm12 = run swarm0 34
+case T14 twelve jobs, cargo, one shell | job,cargo
+sh = run - 2
+cargo = run sh 40
+job1 = run sh 34
+job2 = run sh 34
+job3 = run sh 34
+job4 = run sh 34
+job5 = run sh 34
+job6 = run sh 34
+job7 = run sh 34
+job8 = run sh 34
+job9 = run sh 34
+job10 = run sh 34
+job11 = run sh 34
+job12 = run sh 34
+case T15 the same in an inner shell | job,cargo
+sh = run - 2
+bash = run sh 2
+cargo = run bash 40
+job1 = run bash 34
+job2 = run bash 34
+job3 = run bash 34
+job4 = run bash 34
+job5 = run bash 34
+job6 = run bash 34
+job7 = run bash 34
+job8 = run bash 34
+job9 = run bash 34
+job10 = run bash 34
+job11 = run bash 34
+job12 = run bash 34
+case T16 inner shell, hog 600, editor | hog
+sh = run - 2
+bash = run sh 2
+hog = run bash 600
+editor = run bash 100
+case T17 editor 300, its server 800 | server
+sh = run - 2
+editor = run sh 300
+server = run editor 800
+case T18 hog 1,100 with eleven idle copies, cargo 280 | hog
+sh = run - 2
+cargo = run sh 280
+hog0 = run sh 1100
+hog1 = copy hog0 0
+hog2 = copy hog0 0
+hog3 = copy hog0 0
+hog4 = copy hog0 0
+hog5 = copy hog0 0
+hog6 = copy hog0 0
+hog7 = copy hog0 0
+hog8 = copy hog0 0
+hog9 = copy hog0 0
+hog10 = copy hog0 0
+hog11 = copy hog0 0
+case T19 hog 1,000, helper forked twice | hog
+sh = run - 2
+editor = run sh 30
+hog0 = run sh 1000
+mid = copy hog0 0
+hog1 = copy mid 0
+exit mid
+case T20 hog 1,200, its parent died | hog
+sh = run - 2
+editor = run sh 100
+mid = run sh 5
+hog = run mid 1200
+exit mid
+case T21 nine orphans of 120, an editor of 100 | bee
+sh = run - 2
+editor = run sh 100
+mid1 = run sh 1
+bee1 = run mid1 120
+exit mid1
+mid2 = run sh 1
+bee2 = run mid2 120
+exit mid2
+mid3 = run sh 1
+bee3 = run mid3 120
+exit mid3
+mid4 = run sh 1
+bee4 = run mid4 120
+exit mid4
+mid5 = run sh 1
+bee5 = run mid5 120
+exit mid5
+mid6 = run sh 1
+bee6 = run mid6 120
+exit mid6
+mid7 = run sh 1
+bee7 = run mid7 120
+exit mid7
+mid8 = run sh 1
+bee8 = run mid8 120
+exit mid8
+mid9 = run sh 1
+bee9 = run mid9 120
+exit mid9
+case T23 300 of a file mapped by one, cargo 200 | mapper
+sh = run - 2
+cargo = run sh 200
+mapper = run sh 1
+file mapper 300
+case T24 server 64 with ten workers of 100, editor 120 | server
+sh = run - 2
+editor = run sh 120
+server0 = run sh 64
+server1 = copy server0 100
+server2 = copy server0 100
+server3 = copy server0 100
+server4 = copy server0 100
+server5 = copy server0 100
+server6 = copy server0 100
+server7 = copy server0 100
+server8 = copy server0 100
+server9 = copy server0 100
+server10 = copy server0 100
+case T25 subshell of 127, editor of 100 | subshell
+sh = run - 2
+subshell = copy sh 127
+editor = run sh 100
+case T26 hog of 127, editor of 100 | hog
+sh = run - 2
+hog = run sh 127
+editor = run sh 100
+case T27 hog of 500 gives its child 505 | hog,offer
+sh = run - 2
+editor = run sh 20
+hog = run sh 500
+offer = run hog 505
+case T28 typed hog 700, two children of 60 | hog,child
+hog = run - 700
+child1 = run hog 60
+child2 = run hog 60

@@ -1,3 +1,4 @@
+# 1. the reader's cases, their rule code (e = the reader's change); 2. the reader's four tests as cases; 3. their cases (T22 left out) as the reader wrote them down for the model. In 3 the innocents of the chain T09 are 5 too many in (b), (d), (e) and 1 in (a), (c): its names differ.
 | case | (a) | (b) | (c) | (d) | (e) |
 | 01 a build of 111 programs, 3 at once, one of 3,050 (may: big) | big: 3061 | big: 3061 | big: 3061 | big: 3061 | big: 3061 |
 | 02 a linker of 1,200 under one of three rustc (may: ld) | ld: 1204 | ld: 1204 | ld: 1204 | ld: 1204 | ld: 1204 |
