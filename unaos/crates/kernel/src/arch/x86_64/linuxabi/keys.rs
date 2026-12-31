@@ -19,7 +19,7 @@ static READS: AtomicBool = AtomicBool::new(false);
 /// The run has looked for its keys: its program is started.
 static LOOKED: AtomicBool = AtomicBool::new(false);
 static STOP: AtomicBool = AtomicBool::new(false);
-/// The run's window is closed, or the person it was started for is gone (`SESSION`): what is typed now is not for it (SR10931).
+/// The run's window is closed, or the person it was started for is gone (`SESSION`): what is typed now is not for it (SR10929).
 static SHUT: AtomicBool = AtomicBool::new(false);
 static SESSION: AtomicU64 = AtomicU64::new(0);
 /// The run was asked for over the serial wire: no window is its own.

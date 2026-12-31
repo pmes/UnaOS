@@ -839,7 +839,7 @@ impl Report {
 /// Load `path` as a static Linux ELF and run its session to completion (or `deadline_ms`). `interactive` pumps the keyboard into
 /// the session's stdin; `out` receives each completed line of the session's stdout/stderr.
 pub fn run_path(path: &str, argv: &[&str], deadline_ms: u64, interactive: bool, out: &mut dyn FnMut(&str)) -> Result<Report, String> {
-    // Held until ACTIVE is given back (SR10930): Ctrl-C meanwhile, a second one too, ends the run and never the task that must clean up.
+    // Held until ACTIVE is given back (SR10929): Ctrl-C meanwhile, a second one too, ends the run and never the task that must clean up.
     let Some(keys) = keys::Keys::begin(interactive) else { return Err(String::from("interrupted")) };
     if ACTIVE.swap(true, Ordering::AcqRel) {
         return Err(String::from("another Linux program is running (one session at a time)"));

@@ -509,7 +509,7 @@ mod imp {
         ABORT_T0.store(crate::arch::ms(), Release);
         ABORT_TID.store(tid.max(1), SeqCst);
         if linux_stop() {
-            ABORT_TID.store(0, Release); // a Linux program began this moment: it ends itself, and the shell task lives (SR10930)
+            ABORT_TID.store(0, Release); // a Linux program began this moment: it ends itself, and the shell task lives (SR10929)
             return true;
         }
         k.request();

@@ -6,8 +6,8 @@
 //! is held up for three seconds while they are typed (SR10929). (2) The screen locks, the password is typed once: the screen opens
 //! at the first try and the program was given 0 bytes. (3) Ctrl-D ends the program: it says 3. (4) Again a program, then Log Out: name and password typed
 //! at the sign-in screen sign in, and no program was given a byte. (5) Ctrl-C ends a program; pressed again and again while it ends
-//! (`again=`, SR10930) it does not end the shell task, and the next program starts. (6) Closing the shell window
-//! ends one; keys typed at the next window while it is still ending do not reach it (`next_took=`, SR10931); `pages_out=` is how many more pages Linux programs hold than before it started. `raw_took=` is step 2 on the old road, for
+//! (`again=`, SR10929) it does not end the shell task, and the next program starts. (6) Closing the shell window
+//! ends one; keys typed at the next window while it is still ending do not reach it (`next_took=`, SR10929); `pages_out=` is how many more pages Linux programs hold than before it started. `raw_took=` is step 2 on the old road, for
 //! comparison; it is shown and not judged. `full_took=` (SR10928): while the program runs, another window has the keyboard and its ring is
 //! full; what is typed then is dropped, and the program gets none of it. The account is the lane's own test account; with any other person signed in the test does not run.
 //!
