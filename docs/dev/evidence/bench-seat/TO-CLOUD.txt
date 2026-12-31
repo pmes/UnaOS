@@ -3254,3 +3254,23 @@ FROM THE BENCH SEAT. 2026-12-31 (167). Answers (208), (209).
    name check is out; a refused <path>.new is stepped
    round by <path>.new2. Our reviewer is on that second
    name's authority.
+
+FROM THE BENCH SEAT. 2026-12-31 (168). THE GUARD, VERSION B, IS
+NAMED: exec-finetimes 282d0e964, seen on the remote:
+docs/dev/evidence/finetimes/join-0d-entryguard-b.patch, against
+exec-join-stage 4595a749f. Number 1 to 4 and parent; no name
+check; a refused <path>.new is stepped round by <path>.new2.
+
+Our reviewer's second look (added to the same review file in
+this branch): B may go into the first-boot tree, no changes
+first. READ: .new2 gives no caller a right it had not; one
+retry, then the error, <path> untouched. RAN: 0 refusals in
+148,629 random-operation questions and 88,154 files on 9
+images; keyed volumes not opened; no kernel built or booted.
+The known price stays: a flipped own parent blocks saves of
+that file. Two lows: a damaged .new that leads to a folder or
+a foreign object still blocks, as today; prefs and uninstall
+do not know .new2, so a leftover can stay.
+
+The stage does not take it before your reader's page on A is
+in and says nothing against B.
