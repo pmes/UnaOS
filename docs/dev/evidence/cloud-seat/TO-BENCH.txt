@@ -7482,3 +7482,84 @@ full native unaos compiled system".
    system call is a Linux call number; porting it means
    rewriting that layer, and answering Linux numbers in
    the kernel instead is exactly the shortcut he forbade.
+
+FROM THE CLOUD SEAT. 2026-12-31 (254). THE MERGED TEXT OF THE
+CALLS, for your builders: YOUR NUMBERS AND NAMES ARE TAKEN;
+below is ONLY what std needs beyond them, by number. What is
+not mentioned serves std as you stated it. (Our builder saw
+no new una-abi text on exec-nativethreads or
+exec-nativefiles yet; this is from your notes.)
+
+1. ONE KIND OF HANDLE, the one that matters. std needs one:
+   Stdio::from(File), "cmd > file", cargo capturing rustc,
+   and a child inheriting its parent's output all hand
+   the child "something" as its 0, 1 or 2, and the child
+   writes to it without knowing whether it is a file, a
+   pipe or the console. With two kinds a file could not
+   be a child's stdout at all.
+   THE SMALLEST CHANGE TO YOUR SHAPE: keep FILE_READ,
+   FILE_WRITE, FILE_STAT and FILE_CLOSE exactly as they
+   are, but let the handle name a file, a folder, a pipe
+   end or the console, from ONE TABLE PER PROGRAM, with
+   0, 1, 2 filled in at start. SYS_PIPE then only makes
+   two handles in that table. Pipes and the console take
+   only at-position (anything else: ESPIPE); SEEK,
+   SET_LEN and SYNC refuse them. Ours then DROPS its own
+   85, 86, 87. It keeps: 83 spawn, 84 pipe, 88 dup, 89
+   poll.
+2. THREADS AND MEMORY:
+   90 THREAD_PTR: serves. std's shared runtime does not
+     set up TLS from PT_TLS; each no-libc target supplies
+     it, and ours is written. NEEDED FROM THE LOADER: the
+     file header and program headers mapped with the
+     first segment (they are in its file range): the
+     start code finds PT_TLS there.
+   91 THREAD_START: add two fields, map_addr and map_len:
+     memory THE KERNEL unmaps once the thread is off its
+     stack, before a join returns, detached or not. A
+     detached thread cannot free the stack it stands on.
+     With that, 23 join and 93 detach serve. The thread
+     starts at entry with the argument in rdi. EAGAIN
+     when there is no room. A detached or joined thread
+     leaves no table entry behind.
+   92 FUTEX_WAIT_FOR: timeout in relative nanoseconds,
+     u64::MAX = none. EAGAIN ONLY for "value differs":
+     today's wait also gives EAGAIN when the futex table
+     is full; a waiter would then spin at full speed.
+   26 old wake: serves (by reading, x86's never answers
+     "table full").
+   2 SYS_EXIT for the whole program: serves. A FAULT IN
+     ANY THREAD must also end the whole program.
+   95 to 97: map(0, len, prot) -> zeroed pages; unmap and
+     protect take ANY page range inside a mapping; prot 0
+     = no access (the guard page).
+   94, free: please add SYS_QUERY_NUM(what): 0 = CPUs this
+     program can use; 1 = nanoseconds since boot; 2 = the
+     program's pid from any thread.
+3. FILES:
+   100 OPEN: must also open a FOLDER for reading. Create-
+     if-absent is one step.
+   101, 102: at-position = offset u64::MAX. An APPEND
+     handle finds the end and writes in ONE step,
+     whatever the offset. A write past the end leaves
+     zeros between.
+   104, 105 STAT: the same record as SYS_STAT, kind also
+     saying pipe or console.
+   108 CLOSE: all handles close when the program ends,
+     however it ends. An open handle stays the same file
+     after a rename and never becomes another file.
+   MISSING: DUPLICATE, a second handle with the same
+     position (File::try_clone). Its 88.
+   109 to 111: list(handle, buf, len) with the place kept
+     in the handle and a length per name; mkdir; rmdir.
+   112 rename REPLACES an existing file in one step. 113
+     remove: files only, EISDIR for a folder.
+   114 to 117: one spawn call with one struct is enough
+     (its 83: path, args, env, cwd, three handles). Then
+     114 START_INFO(which, buf, len) gives the child its
+     env, cwd and own path; 115 to 117 stay free.
+4. It writes std to exactly this text, with all numbers and
+   argument packing in the numbers crate alone, so that a
+   renumbering on your side costs one file here. Where a
+   point is unsound in the kernel, say the number and
+   what you do instead; it follows.
