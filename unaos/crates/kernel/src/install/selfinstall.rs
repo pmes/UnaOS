@@ -11,7 +11,7 @@
 //                           every file off the SSD. A stranger verdict REFUSES and says what it saw (R20).
 //
 // The write path is the engine's own, unforked: `gpt::write_gpt_sized` -> `partition::write_partition`
-// (zero FAT metadata, `format_esp`, `clone::write_snapshot`, `verify_extents`). What is new is the
+// (`clone::write_tree`: format, tree, read-back). What is new is the
 // whole-disk capability: [`AhciDisk`] is an `InstallTarget` whose writes go through
 // `block::write_sectors_granted` with a `WriteGrant` that `partition::mint_disk_grant` only produces
 // from a [`Verdict`] of Blank/Ours. `install/mod.rs`'s plain `BlockTarget` Ahci write arm is untouched
@@ -210,9 +210,29 @@ fn running_source(port: u8, want: Option<&str>) -> Result<(BlockSource, String),
 }
 
 /// The source's files, whole, from the disk that was named and no other put in its place (F53, SR10500).
-fn read_source(src: BlockSource, want: Option<&str>) -> Result<super::clone::SnapTree, InstallError> {
-    let fs = fat::mount_source(src).map_err(|_| InstallError::Io)?;
-    super::clone::snapshot_capped(&fs, SNAP_MAX_FILE, SNAP_MAX_TOTAL).and_then(|t| crate::fs::bootdisk::still_source(src, want).then_some(t).ok_or(InstallError::Io))
+fn read_source(src: BlockSource, want: Option<&str>) -> Result<super::clone::SnapTree, super::clone::Stopped> {
+    let gone = |why: String| super::clone::Stopped { why, err: InstallError::Io };
+    let fs = fat::mount_source(src).map_err(|e| gone(alloc::format!("it could not be opened ({:?})", e)))?;
+    let t = super::clone::snapshot_capped(&fs, SNAP_MAX_FILE, SNAP_MAX_TOTAL)?;
+    crate::fs::bootdisk::still_source(src, want).then_some(t).ok_or_else(|| gone(String::from("another disk is in its place")))
+}
+
+/// SR11003: what can keep the files or the system volume off the planned partitions, asked before the partition table is touched.
+#[cfg(feature = "ahci-write")]
+fn foreseen(tree: &super::clone::SnapTree, plan: &amber_core::Plan) -> Result<(), String> {
+    use amber_core::PartKind;
+    let esp = plan.part(PartKind::Esp).map_or(0, |p| p.sectors());
+    super::clone::check(tree, esp).map_err(|e| alloc::format!("cannot be copied: {}", e))?;
+    #[cfg(feature = "unafs")]
+    if let Some(s) = super::unafsmirror::source().filter(|s| !s.is_ahci()) {
+        if crate::fs::unafs::root_unlocked() || crate::fs::unafs::root_locked() {
+            return Err(String::from("cannot be copied: the system volume opens only with its key"));
+        }
+        if plan.part(PartKind::UnaFS).and_then(|d| amber_core::ClonePlan::into_part(s.span.base_lba, s.sectors(), d)).is_none() {
+            return Err(String::from("cannot be copied: the system volume does not fit its partition"));
+        }
+    }
+    Ok(())
 }
 
 /// The plan's sentence about the source, or why there is none.
@@ -554,10 +574,11 @@ fn write_ssd_inner(out: &mut dyn FnMut(&str), force: bool, _confirm: Option<&str
     let tree = match read_source(src_id, want) {
         Ok(t) => t,
         Err(e) => {
-            serial_println!("[install] snapshot of {} failed err={:?}", src_id.name(), e);
-            fail(out, "snapshot of the card volume failed");
-            stage("snapshot", "fail");
-            return oc(false, false, "snapshot of the card volume failed");
+            serial_println!("[install] snapshot of {} failed err={:?} why={}", src_id.name(), e.err, e);
+            let why = alloc::format!("snapshot of the card volume failed: {}", e);
+            fail(out, &why);
+            stage("snapshot", &alloc::format!("fail ({})", e));
+            return oc(false, false, &why);
         }
     };
     if !tree_has_boot_files(&tree) {
@@ -592,6 +613,12 @@ fn write_ssd_inner(out: &mut dyn FnMut(&str), force: bool, _confirm: Option<&str
     };
     for line in plan.lines() {
         serial_println!("[install] {}", line);
+    }
+    if let Err(why) = foreseen(&tree, &plan) {
+        serial_println!("[install] REFUSED reason={} — nothing written ::", why);
+        fail(out, &why);
+        stage("snapshot", &alloc::format!("fail ({})", why));
+        return oc(false, false, &why);
     }
     // FLUSHDOUBT (SR10861): the disk itself says that all of it is saved, or the install failed and the disk does not start.
     #[cfg(feature = "ahciroot")]
@@ -632,10 +659,11 @@ fn write_ssd_inner(out: &mut dyn FnMut(&str), force: bool, _confirm: Option<&str
     let w = match partition::write_partition(&mut Withheld(&mut disk, &mut last), &entry, &tree, partition::no_grant()) {
         Ok(w) => w,
         Err(e) => {
-            serial_println!("[install] ESP write failed err={:?}", e);
-            fail(out, "ESP format/clone failed");
-            stage("esp", "fail");
-            return oc(true, false, "ESP format/clone failed");
+            serial_println!("[install] ESP write failed err={:?} why={}", e.err, e);
+            let why = alloc::format!("ESP format/clone failed: {}", e);
+            fail(out, &why);
+            stage("esp", &alloc::format!("fail ({})", e));
+            return oc(true, false, &why);
         }
     };
     stage("esp", &alloc::format!("ok files={} verified={}", w.files, w.verified));
@@ -903,10 +931,71 @@ pub fn beside_rerun_leg() {
     );
 }
 
+/// SR11003: the names of the owner's card and the odd ones on a disk in memory, and what cannot be copied: refused with nothing
+/// written, by the file's name. `:: LONGNAMES: files=9/9 refused=7/7 named=7/7 stopped=named [..] -> PASS ::`
+#[cfg(all(feature = "ahci-write", feature = "witness"))]
+pub fn longnames_leg() {
+    use super::clone::{SnapDir, SnapFile, SnapTree};
+    const FIRST: u64 = 2048;
+    const SECTORS: u64 = 40 << 11;
+    let entry = super::gpt::GptEntryView { index: 0, type_guid: super::gpt::ESP_TYPE_GUID, first_lba: FIRST, last_lba: FIRST + SECTORS - 1 };
+    let dir = |names: &[&str]| SnapDir {
+        files: names.iter().enumerate().map(|(i, n)| SnapFile { name: String::from(*n), data: alloc::vec![i as u8 + 1; 700 * i] }).collect(),
+        subdirs: alloc::vec::Vec::new(),
+    };
+    let tree = |root: &[&str], folder: &str, names: &[&str]| {
+        let mut root = dir(root);
+        root.subdirs.push((String::from(folder), dir(names)));
+        SnapTree { root, file_count: 0, total_bytes: 0 }
+    };
+    let disk = || RamDisk { at: alloc::collections::BTreeMap::new(), first: FIRST, head_last: false, size: 1 << 20, left: u64::MAX, dies: false };
+    let longest = "n".repeat(255);
+    let good = tree(&["KERNEL.ELF", "Mixed Case.Txt", &longest, "gr\u{fc}n.txt", "same alias 1.txt", "same alias 2.txt"], "FIRMWARE", &["ucode29_mimo.fw", "ht0initvals29.fw", "ht0bsinitvals29.fw"]);
+    let mut d = disk();
+    let files = partition::write_partition(&mut d, &entry, &good, partition::no_grant()).map_or(0, |w| if w.files == w.verified { w.files } else { 0 });
+    let (long, big) = ("n".repeat(256), "BIG.BIN");
+    let bad = [
+        ("FIRMWARE/a:b.fw", tree(&[], "FIRMWARE", &["a:b.fw"])),
+        ("FIRMWARE/dot.", tree(&[], "FIRMWARE", &["dot."])),
+        ("FIRMWARE/end ", tree(&[], "FIRMWARE", &["end "])),
+        ("FIRMWARE/nnnn", tree(&[], "FIRMWARE", &[&long])),
+        ("FIRMWARE/One", tree(&[], "FIRMWARE", &["ONE", "One"])),
+        ("Q?", tree(&[], "Q?", &["ONE"])),
+        ("too small", {
+            let mut t = tree(&[big], "FIRMWARE", &[]);
+            t.root.files[0].data = alloc::vec![1; (SECTORS as usize + 1) * super::SECTOR];
+            t
+        }),
+    ];
+    let (mut refused, mut named) = (0, 0);
+    for (what, t) in &bad {
+        let mut d = disk();
+        let e = super::clone::check(t, SECTORS).err();
+        named += e.is_some_and(|e| alloc::format!("{}", e).contains(what)) as u32;
+        refused += (partition::write_partition(&mut d, &entry, t, partition::no_grant()).is_err() && d.at.is_empty()) as u32;
+    }
+    // A write that fails late names the file it was at.
+    let mut d = disk();
+    d.left = 1 << 40;
+    let _ = partition::write_partition(&mut d, &entry, &good, partition::no_grant());
+    let written = (1 << 40) - d.left;
+    let mut names = alloc::vec::Vec::new();
+    for back in [0, 1, 1700, written] {
+        let mut d = disk();
+        d.left = written - back.min(written);
+        names.push(partition::write_partition(&mut d, &entry, &good, partition::no_grant()).map_or_else(|e| e.why, |_| String::from("whole")));
+    }
+    let told = names[0] == "whole" && names[1..].iter().all(|n| n.contains("could not be written"));
+    let pass = files == 9 && refused == 7 && named == 7 && told;
+    serial_println!(":: LONGNAMES: files={}/9 refused={}/7 named={}/7 stopped={} [{}] -> {} ::", files, refused, named, if told { "named" } else { "FAIL" }, names[1..].join(" | "), if pass { "PASS" } else { "FAIL" });
+}
+
 /// `tests selfinstall` = the dry run. Prints the plan on the lane's AHCI disk, or SKIPs without one.
 pub fn selftest() {
     #[cfg(all(feature = "ahci-write", feature = "witness"))]
     bootlast_leg();
+    #[cfg(all(feature = "ahci-write", feature = "witness"))]
+    longnames_leg();
     #[cfg(all(feature = "ahciroot", feature = "witness"))]
     beside_rerun_leg();
     let mut sink = |_s: &str| {};
@@ -1596,8 +1685,11 @@ pub fn write_beside(out: &mut dyn FnMut(&str), typed: &str, want: Option<&str>) 
     let tree = match read_source(src, want) {
         Ok(t) if tree_has_boot_files(&t) => t,
         Ok(_) => return beside_refuse(out, "not-bootable (the running volume lacks EFI/BOOT/BOOTX64.EFI or kernel.elf)"),
-        Err(_) => return beside_refuse(out, "snapshot-failed (the running volume could not be read whole)"),
+        Err(e) => return beside_refuse(out, &alloc::format!("snapshot-failed (the running volume could not be read whole: {})", e)),
     };
+    if let Err(why) = foreseen(&tree, &bp.plan) {
+        return beside_refuse(out, &alloc::format!("not-copyable ({})", why));
+    }
     serial_println!("[install] snapshot src={} files={} bytes={}", src.name(), tree.file_count, tree.total_bytes);
     // The grants: free space (both new partitions; the UnaFS one alone for the slot) and the two tables.
     let Some(pg) = partition::mint_beside_part_grant(&consent, rt, esp.first, ufs.last) else { return beside_refuse(out, "grant-refused (the planned extent is not free space)") };
@@ -1629,8 +1721,8 @@ pub fn write_beside(out: &mut dyn FnMut(&str), typed: &str, want: Option<&str>) 
     let w = match partition::write_partition(&mut Withheld(&mut disk, &mut last), &entry, &tree, partition::no_grant()) {
         Ok(w) => w,
         Err(e) => {
-            serial_println!(":: INSTALL4: beside port={} table=ok esp=fail err={:?} -> FAIL ::", port, e);
-            out("install ssd --write --beside: the ESP format/clone FAILED — the new partitions are not trustworthy (the stranger's partitions were not written)");
+            serial_println!(":: INSTALL4: beside port={} table=ok esp=fail err={:?} why={} -> FAIL ::", port, e.err, e);
+            out(&alloc::format!("install ssd --write --beside: the ESP format/clone FAILED ({}) — the new partitions are not trustworthy (the stranger's partitions were not written)", e));
             return;
         }
     };

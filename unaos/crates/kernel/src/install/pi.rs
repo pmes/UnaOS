@@ -267,10 +267,9 @@ fn restore_or_warn(lba: u64, stash: &[u8; SECTOR]) -> bool {
 // SAME-DEVICE clone (the Pi analogue of the Orin §INSTALL-2, which clones a SEPARATE USB stick onto the SD):
 // the Pi has ONE block device — the seated card is BOTH the source boot media AND the install target. So the
 // source boot tree is SNAPSHOTTED WHOLE INTO MEMORY (`install::clone::snapshot`) BEFORE the first destructive
-// write; only then does the GPT + zero + FAT32 + tree-write pass run, mirroring the buffered tree back via the
-// engine's `TreeWriter`. Every cloned file is re-read off the card and sha-verified through the engine's own
-// `verify_extents` — the installer's content-verify. Handles a NON-blank card: announce it, then re-establish
-// the FAT blank-precondition by zeroing exactly the ESP metadata region before formatting.
+// write; what cannot be copied is refused then (`clone::check`); only then does the GPT + FAT32 + tree pass run
+// (`clone::write_tree`, which zeroes both FATs, so a NON-blank card is fine). Every cloned file is re-read off the
+// card and sha-verified.
 //
 // PARTITION RULING (byte-clone vs fresh-format): the boot FAT tree is cloned BY CONTENT (fresh FAT32 ESP,
 // files re-written + per-file sha-verified) — never a raw byte-clone. A source data/unafs partition is NOT
@@ -308,7 +307,11 @@ fn install_to_pi(mut t: EmmcInstallTarget, sec0: &[u8; SECTOR]) {
 /// the buffered tree back onto it, sha-verifying every cloned file off the card.
 #[cfg(feature = "piinstall_confirm")]
 fn install_flow(t: &mut EmmcInstallTarget) -> Result<usize, InstallError> {
-    use super::{clone, fat32, gpt, verify_extents};
+    use super::{clone, gpt};
+    let stopped = |s: clone::Stopped| {
+        serial_println!("{}   INSTALL: {} ::", PS, s);
+        InstallError::from(s)
+    };
 
     // 0) SNAPSHOT the source boot tree WHOLE into memory BEFORE any destructive write. The seated card is
     //    both the source and the target, so once the GPT is rewritten the source is gone — buffer it first.
@@ -317,7 +320,7 @@ fn install_flow(t: &mut EmmcInstallTarget) -> Result<usize, InstallError> {
     let tree = {
         let src = crate::fs::fat::mount().map_err(|_| InstallError::NotReady)?;
         serial_println!("{}   INSTALL: mounted the card's own boot partition — {} ::", PS, src.describe());
-        clone::snapshot(&src)?
+        clone::snapshot(&src).map_err(stopped)?
     };
     if tree.file_count == 0 {
         // A boot partition with no files is not a self to clone — refuse rather than "PASS" a hollow card.
@@ -329,6 +332,9 @@ fn install_flow(t: &mut EmmcInstallTarget) -> Result<usize, InstallError> {
         PS, tree.file_count, tree.total_bytes
     );
 
+    // Nothing that can be known now may fail after the table is written.
+    clone::check(&tree, gpt::esp_sectors(t.capacity_sectors())?).map_err(stopped)?;
+
     // 1) GPT: protective MBR + primary/backup + ESP + data, with the engine's own parse-back verify.
     let layout = gpt::write_gpt(t)?;
     serial_println!(
@@ -337,47 +343,22 @@ fn install_flow(t: &mut EmmcInstallTarget) -> Result<usize, InstallError> {
         layout.total_sectors
     );
 
-    // 2) Re-establish the FAT blank-precondition on a possibly-non-blank card: zero exactly the ESP
-    //    reserved + FAT region (a stale FAT entry would forge an allocation). Data-area free clusters are
-    //    left as-is (harmless) — the Orin install_flow discipline.
+    // 2) THE SELF-CLONE: format the ESP, lay the buffered boot tree on it, and read the volume back off the card.
     let esp_sectors = layout.esp_last_lba - layout.esp_first_lba + 1;
-    let blank_sectors = fat32::blank_region_sectors(esp_sectors)?;
-    let zero = [0u8; SECTOR];
-    for s in 0..blank_sectors {
-        t.write_sectors(layout.esp_first_lba + s, &zero)?;
-    }
-    serial_println!(
-        "{}   INSTALL: zeroed {} ESP metadata sectors (reserved + both FATs) to re-establish the blank-precondition ::",
-        PS, blank_sectors
-    );
+    let recs = clone::write_tree(t, layout.esp_first_lba, esp_sectors, layout.esp_first_lba, &tree).map_err(stopped)?;
+    serial_println!("{}   INSTALL: cloned {} files from the boot tree, the volume read back whole ::", PS, recs.len());
 
-    // 3) FAT32 format the ESP.
-    let geom = fat32::format_esp(t, layout.esp_first_lba, esp_sectors)?;
-    serial_println!(
-        "{}   INSTALL: ESP formatted FAT32 — fat_sz={}sec clusters={} data@vol+{} ::",
-        PS, geom.fat_sz, geom.count_of_clusters, geom.data_start
-    );
-
-    // 4) THE SELF-CLONE: mirror the buffered boot tree onto the freshly-formatted ESP, recording each
-    //    file's extents for the content-verify below.
-    let recs = clone::write_snapshot(t, geom, &tree)?;
-    let data_extents: usize = recs.iter().map(|r| r.extents.len()).sum();
-    serial_println!(
-        "{}   INSTALL: cloned {} files ({} data extents) from the boot tree ::",
-        PS, recs.len(), data_extents
-    );
-
-    // 5) Content-verify EVERY cloned file by re-reading its extents off the card and SHA-checking — the
+    // 3) EVERY cloned file was re-read off the card and SHA-checked — the
     //    installer's content-verify IS the bench's content-verify, now native. Print the per-file manifest
     //    (the real manifest that replaces INSTALL-1's single UNAOS.IMG marker).
     for r in &recs {
-        if !verify_extents(t, &r.extents, &r.sha)? {
-            serial_println!("{}   INSTALL: {} extent sha-verify => FAIL ::", PS, r.path);
+        if !r.same {
+            serial_println!("{}   INSTALL: {} sha-verify => FAIL ::", PS, r.path);
             return Err(InstallError::VerifyFailed);
         }
         serial_println!(
-            "{}   INSTALL: {} ({} B, {} extents) sha256={} => VERIFIED ::",
-            PS, r.path, r.size, r.extents.len(), clone::sha_hex(&r.sha)
+            "{}   INSTALL: {} ({} B) sha256={} => VERIFIED ::",
+            PS, r.path, r.size, clone::sha_hex(&r.sha)
         );
     }
     serial_println!(

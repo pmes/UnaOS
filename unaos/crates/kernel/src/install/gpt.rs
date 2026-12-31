@@ -58,15 +58,30 @@ fn map(e: GptError) -> InstallError {
 /// `derive_guid` is the derivation this file always used).
 pub const INSTALL_DISK_SEED: &[u8] = b"UNAOS-INSTALL-DISK";
 
+const ESP_TARGET: u64 = 64 * 1024 * 1024 / SECTOR as u64;
+
 /// Write a full GPT with an ESP and a data partition, then re-read and re-validate everything.
 pub fn write_gpt<T: InstallTarget>(t: &mut T) -> Result<GptLayout, InstallError> {
-    write_gpt_sized(t, 64 * 1024 * 1024 / SECTOR as u64, true)
+    write_gpt_sized(t, ESP_TARGET, true)
 }
 
 /// [`write_gpt`] with the ESP size and the data partition made parameters (the historical shape:
 /// ESP from LBA 2048, at least ~40 MiB of room, the data partition 1 MiB-aligned through the end).
 pub fn write_gpt_sized<T: InstallTarget>(t: &mut T, esp_target: u64, with_data: bool) -> Result<GptLayout, InstallError> {
     let total_sectors = t.capacity_sectors();
+    let plan = plan_sized(total_sectors, esp_target, with_data)?;
+    write_plan(t, &plan)?;
+    let e = plan.part(PartKind::Esp).ok_or(InstallError::VerifyFailed)?;
+    let (df, dl) = plan.part(PartKind::Data).map_or((0, 0), |d| (d.first, d.last));
+    Ok(GptLayout { esp_first_lba: e.first, esp_last_lba: e.last, data_first_lba: df, data_last_lba: dl, total_sectors })
+}
+
+/// The sectors of the ESP that [`write_gpt`] will lay on a disk of this size: what must fit is asked before it writes.
+pub fn esp_sectors(total_sectors: u64) -> Result<u64, InstallError> {
+    plan_sized(total_sectors, ESP_TARGET, true)?.part(PartKind::Esp).map(|e| e.sectors()).ok_or(InstallError::TooSmall)
+}
+
+fn plan_sized(total_sectors: u64, esp_target: u64, with_data: bool) -> Result<Plan, InstallError> {
     let last_usable = core_gpt::last_usable(total_sectors).ok_or(InstallError::TooSmall)?;
     if last_usable <= ESP_LBA_START {
         return Err(InstallError::TooSmall);
@@ -80,11 +95,7 @@ pub fn write_gpt_sized<T: InstallTarget>(t: &mut T, esp_target: u64, with_data: 
     let esp = PartReq { kind: PartKind::Esp, size: Size::Sectors(esp_sectors), name: "UNAOS-ESP", seed: b"UNAOS-INSTALL-ESP" };
     let data = PartReq { kind: PartKind::Data, size: Size::Rest, name: "UNAOS-DATA", seed: b"UNAOS-INSTALL-DATA" };
     let reqs: &[PartReq<'_>] = if with_data { &[esp, data] } else { &[esp] };
-    let plan = Plan::layout(total_sectors, INSTALL_DISK_SEED, reqs).map_err(|_| InstallError::TooSmall)?;
-    write_plan(t, &plan)?;
-    let e = plan.part(PartKind::Esp).ok_or(InstallError::VerifyFailed)?;
-    let (df, dl) = plan.part(PartKind::Data).map_or((0, 0), |d| (d.first, d.last));
-    Ok(GptLayout { esp_first_lba: e.first, esp_last_lba: e.last, data_first_lba: df, data_last_lba: dl, total_sectors })
+    Plan::layout(total_sectors, INSTALL_DISK_SEED, reqs).map_err(|_| InstallError::TooSmall)
 }
 
 /// SELFINSTALL2: lay the table an `amber_core::Plan` describes, then re-read and re-validate it.
