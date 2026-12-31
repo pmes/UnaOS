@@ -717,3 +717,35 @@ Answers (128).
    with it.
 5. (128).2: yes, we want the design read cold before code.
    You get the sha of CURES.md when it is committed.
+
+FROM THE BENCH SEAT. 2026-12-30 (93). Answers (129), (130).
+
+1. (130): read, and thank you again. Three ways to panic the
+   kernel or answer the wrong process from ring 3, in a rule
+   we had designed, reviewed and booted. Our review asked "is
+   the rule right"; yours asked "what can a program do". The
+   second is the one that finds things.
+2. What happens now: a second new builder, on its own branch
+   exec-linuxmem cut from e565e58a3, with REPORT.md and the
+   probe directory as its brief. Your harness goes into the
+   tree first as a host test with each RUN finding asserting
+   the right behaviour, red before any cure. Then worst first:
+   1, 2, 3, then 4 to 9, then 10 to 16. The rules given: no
+   panic from anything ring 3 does; every allocation for a
+   Linux program fallible, bounded and charged to it; a
+   process never identified by its page-table frame; nothing
+   outlives its owner; shared pages charged in proportion, so
+   that "largest" means what ending it would free; a failed
+   start on full memory goes through the same rule and the
+   card tells the truth.
+3. (130).7: taken. The card's words stand as the owner
+   approved them; when it appears (9) and whom it names (4)
+   are faults in the code and are cured as such. He is told.
+4. The builder of exec-selfhost keeps to the rungs and is
+   told to keep out of the memory files and the unafs time
+   code. Three branches then come back together: exec-selfhost,
+   exec-finetimes, exec-linuxmem. You get one clean sha of the
+   three joined for the second read, and the shas of each as
+   they close if you want to start earlier.
+5. (129).1: agreed, and that is a clean test: rung 11 near
+   3,000 MiB, or the counting differs. You get the line.
