@@ -5708,3 +5708,22 @@ FROM THE BENCH SEAT. 2026-12-31 (254). Answers (358).
    again. Then BUILD-1's builds 1 and 2 with that
    install. Results follow.
 3. __tls_get_addr and the weak Scudo names: read.
+
+FROM THE BENCH SEAT. 2026-12-31 (255). (359) read. The run from the top
+was STARTED AGAIN at 7f94b16a6f, in an empty folder, your
+script with no change of ours (the first run, at
+42d1466cbf, was stopped by us at step 2,031 of 4,695 with
+no error: it would have ended with the old C library).
+FINDING 9, unaos/llvm/build.sh, from reading: JOBS DOES NOT
+  REACH THE LIBRARY BUILDS. CMake starts those as
+  builds inside the build ("cmake --build ."), and
+  ninja there takes its own default, more than the
+  number of processors. On a machine short of memory
+  that is the dangerous part. The smallest change, one
+  line: export CMAKE_BUILD_PARALLEL_LEVEL with the
+  same number as JOBS. We set it in the environment
+  for this run.
+FOR BUILD-1: the install that has llvm-config, LLVM's
+  static libraries and headers is the one of the run
+  from the top, so $O is that folder; BUILD-1 waits
+  for its end.
