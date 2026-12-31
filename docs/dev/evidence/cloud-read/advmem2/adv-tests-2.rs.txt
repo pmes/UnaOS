@@ -9,7 +9,7 @@ fn eat(mib: u64) { std::mem::forget(frames::alloc_run(mib * MB).unwrap()) }
 fn ktop() -> u64 { Box::leak(Box::new([0u64; 32])).as_ptr() as u64 + 256 }
 
 tests! {
-    /// A program that was asked to end by `kill`, Ctrl-C or the card is on its way out: nobody else ends for a page meanwhile.
+    /// A program that was asked to end by `kill` is on its way out: nobody else ends for a page meanwhile.
     b01_memory_of_a_killed_program_is_waited_for {
         boot(1024);
         let killed = holding("killed", 200);
