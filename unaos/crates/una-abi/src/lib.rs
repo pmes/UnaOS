@@ -4017,7 +4017,7 @@ pub const FUTEX_FOREVER: u64 = u64::MAX;
 pub const SYS_THREAD_DETACH: u64 = 93;
 /// `SYS_QUERY_NUM(what) -> the number / -EINVAL` — one number, `what` is a `QUERY_*`.
 pub const SYS_QUERY_NUM: u64 = 94;
-/// Cores that run programs, at least 1.
+/// Cores that threads of programs are placed on, at least 1: how many of them can run at once. The machine may have more.
 pub const QUERY_CPUS: u64 = 0;
 /// Nanoseconds since boot; never goes back.
 pub const QUERY_BOOT_NS: u64 = 1;

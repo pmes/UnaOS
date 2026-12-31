@@ -569,6 +569,8 @@ fn ensure_native() {
         register("nativethreads", crate::nativetest::selftest);
         #[cfg(feature = "witness")]
         register("nativememory", crate::nativetest::memory);
+        #[cfg(all(feature = "witness", target_arch = "x86_64"))]
+        register("nativeavx", crate::nativetest::avx);
     }
 }
 
