@@ -21,7 +21,7 @@
 //   waiter        start a `nap` child and sleep in SYS_WAIT_PID until it ends (the kernel test kills it there)
 use core::sync::atomic::{AtomicU64, Ordering};
 use una_abi::{
-    SpawnArg, WaitStatus, EACCES, EAGAIN, ECHILD, EFAULT, EINVAL, SPAWN_PIPE, SYS_EXIT, SYS_GETPID, SYS_KILL, SYS_PIPE_READ,
+    SpawnArg, WaitStatus, EACCES, EAGAIN, ECHILD, EFAULT, EINVAL, SPAWN_PIPE, SYS_EXIT, SYS_GETINFO, SYS_KILL, SYS_PIPE_READ,
     SYS_SLEEP_MS, SYS_SPAWN_PATH, SYS_THREAD_JOIN, SYS_THREAD_SPAWN, SYS_WAIT_PID, SYS_WRITE, SYS_YIELD, WAIT_EXITED,
     WAIT_FAULTED, WAIT_KILLED, WAIT_NOHANG,
 };
@@ -61,6 +61,16 @@ fn exit(code: u64) -> ! {
 
 fn nap(ms: u64) {
     sys(SYS_SLEEP_MS, ms, 0, 0, 0);
+}
+
+/// This program's pid, 0 if the kernel does not say.
+fn own_pid() -> i64 {
+    let mut info = [0u64; 2]; // `UserInfo`: pid, ticks
+    match sys(SYS_GETINFO, info.as_mut_ptr() as u64, 0, 0, 0) {
+        // SAFETY: `info` is a live local; read as the kernel left it.
+        0 => unsafe { core::ptr::read_volatile(&info[0]) as i64 },
+        _ => 0,
+    }
 }
 
 /// The console handle (index 1, endowed at launch).
@@ -237,11 +247,10 @@ fn leg_stranger() -> Leg {
         return None; // the child could not start its own child
     }
     let grand = if r.0 == 0 { r.1.code as i64 } else { 0 };
-    let me = sys(SYS_GETPID, 0, 0, 0, 0);
     let g = wait(grand, WAIT_NOHANG);
     say(b"stranger", b"grandchild", grand, &g);
-    let own = [wait(me, 0), wait(0, 0), wait(i64::MAX, 0)];
-    Some(is(&r, WAIT_EXITED, grand as u64) && refused(&g, ECHILD) && own.iter().all(|o| refused(o, ECHILD)))
+    let own = [wait(own_pid(), 0), wait(0, 0), wait(i64::MAX, 0)];
+    Some(own_pid() != 0 && is(&r, WAIT_EXITED, grand as u64) && refused(&g, ECHILD) && own.iter().all(|o| refused(o, ECHILD)))
 }
 
 /// Bad out pointers: null, this program's code page (read-only), a kernel address, a range that wraps. Then the good one.
@@ -477,7 +486,7 @@ pub extern "C" fn _start() -> ! {
         }
         b"relay" => {
             // The pipe of this program's own pid: another program's (its launcher's), or none.
-            let read = sys(SYS_PIPE_READ, sys(SYS_GETPID, 0, 0, 0, 0) as u64, 0, 0, 0) == EACCES;
+            let read = sys(SYS_PIPE_READ, own_pid() as u64, 0, 0, 0) == EACCES;
             let pid = start(&[b"say", b"0"], if read { SPAWN_PIPE } else { 0 });
             let mut got = [0u8; 64];
             if read {
