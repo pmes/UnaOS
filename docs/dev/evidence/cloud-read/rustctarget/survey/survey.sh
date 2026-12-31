@@ -15,11 +15,6 @@ mkdir -p "$2"
 w="$(cd "$2" && pwd)"
 "$unaos/rustc/lay.sh" "$src" "$w/src"
 "$unaos/std/lay.sh" "$w/std" > "$w/std.log" 2>&1 || { cat "$w/std.log" >&2; exit 1; }
-if [ -f "$here/std-wanted.patch" ]; then
-    # What the crates call and unaos/std does not have yet. Delete the file when it does.
-    patch -d "$w/src/library" -p1 --fuzz=0 --no-backup-if-mismatch --quiet < "$here/std-wanted.patch"
-    patch -d "$w/std/toolchain/lib/rustlib/src/rust/library" -p1 --fuzz=0 --no-backup-if-mismatch --quiet < "$here/std-wanted.patch"
-fi
 # What bootstrap sets for these crates (src/bootstrap/src/core/build_steps/compile.rs, rustc_cargo_env). RUST_CHECK is
 # its own way to check rustc_llvm without an LLVM.
 export RUSTC="$w/std/toolchain/bin/rustc" CARGO_TARGET_DIR="$w/target" RUSTC_BOOTSTRAP=1 RUST_CHECK=1
