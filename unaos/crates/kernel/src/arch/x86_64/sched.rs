@@ -62,12 +62,7 @@
 //     ~`AGE_TICKS` per level even when intermediate levels drain (the pre-refinement blow-up). The
 //     field is owning-CPU-only + lock-protected exactly like `wait_ticks`; base `priority` stays the
 //     immutable lock-free read for `poke_for`/`make_ready`/the dispatch publish.
-//   * `Condvar::init_with_capacity(n)` (M2). The `WAIT_CAPACITY` (32) waiter-list reservation is now
-//     per-`Condvar` (a `capacity` field, default 32, still exactly reserved by `init()`); `wait()`'s
-//     alloc-free-park assert tracks the per-instance value. `RwLock::init_with_reader_capacity(n)`
-//     threads it to the reader condvar (the writer queue + inner mutex keep the default), so a
-//     `>32`-simultaneously-blocked-reader `RwLock` is constructible. `Condvar::new()` / `RwLock::new`
-//     / `init()` behaviour is byte-identical to before.
+//   * Wait queues have no size: a queue's list runs through the tasks that wait in it (`futex::Line`).
 
 use core::cell::UnsafeCell;
 use core::marker::PhantomData;
@@ -201,12 +196,6 @@ const AGING_INTERVAL: u64 = 4;
 /// correct — the heap lock is always innermost — but avoid it.
 const RUNQ_CAPACITY: usize = 64;
 
-/// Pre-reserved waiter capacity per `Semaphore`. The scheduler pushes a blocked task's Box into the
-/// waiter list WHILE holding the semaphore's spinlock (the lock-handoff); if that push reallocated
-/// it would take the heap lock UNDER the semaphore lock — a lock-ordering inversion that can
-/// deadlock a concurrent `post()`. So the waiter list is pre-reserved and `wait()` asserts it never
-/// exceeds this, making the park-side push provably allocation-free.
-const WAIT_CAPACITY: usize = 32;
 
 /// RFLAGS planted in a fresh task's initial frame: reserved bit 1 set (always 1), IF=0, DF=0.
 /// The task starts masked; its trampoline enables interrupts explicitly.
@@ -584,7 +573,7 @@ struct SchedCpu {
     /// before its switch, read-and-cleared by `run()` after. Same-CPU sequential, so `Relaxed`
     /// is sufficient (`switch_context` is the memory barrier between writer and reader).
     park_kind: AtomicU8,
-    /// PARK_WAITQ: the wait queue's `*mut VecDeque<Box<Task>>` (the scheduler pushes the Box here).
+    /// PARK_WAITQ: the wait queue's `*mut futex::Line<Task>` (the scheduler pushes the Box here).
     park_waiters: AtomicU64,
     /// PARK_WAITQ: the wait queue's `*const AtomicBool` lock (the scheduler releases it after the
     /// push — the lock-handoff that makes the wakeup lost-proof).
@@ -2909,8 +2898,8 @@ fn cr3_slot(cr3: u64) -> Option<usize> {
 
 /// WINX-7: claim one extra hold on the address space `cr3` — called by the syscall layer BEFORE it
 /// spawns a thread into that space, so the slot cannot be torn down in the window between the
-/// decision to spawn and the new task's first dispatch. Idempotent-free and unbounded in principle;
-/// bounded in practice by the syscall layer's fixed thread table.
+/// decision to spawn and the new task's first dispatch. Not idempotent, and
+/// without a limit of its own.
 pub fn user_space_retain(cr3: u64) {
     if let Some(s) = cr3_slot(cr3) {
         USER_SPACE_REFS[s].fetch_add(1, Ordering::AcqRel);
@@ -3035,7 +3024,7 @@ pub fn spawn_user_thread(
     assert!(target_cpu < MAX_CPUS, "spawn_user_thread: target_cpu out of range");
     assert!(user_cr3 != 0, "spawn_user_thread: a thread needs a real private address space");
     let done = Arc::new(Semaphore::new(0));
-    done.init(); // reserve the waiter list BEFORE the thread can run + post (alloc-free park)
+    done.init();
 
     // RENDSTACK: guard span below the usable stack, same shape as `spawn_inner`'s.
     // NATIVETHREADS: a program may ask for any number of threads, so the stack is refused, not demanded.
@@ -3222,7 +3211,7 @@ pub fn spawn_joinable(
     priority: u8,
 ) -> JoinHandle {
     let done = Arc::new(Semaphore::new(0));
-    done.init(); // reserve the waiter list BEFORE the task can run + post (alloc-free park)
+    done.init();
     let id = spawn_inner(name, entry, arg, target_cpu, priority, TASK_STACK_SIZE, Some(done.clone()), None);
     JoinHandle { done, id }
 }
@@ -3873,7 +3862,7 @@ pub fn exit() -> ! {
 /// `Task::done_sem` use a non-`'static` completion semaphore soundly). Dropping one with parked
 /// waiters would leak those tasks and dangle.
 ///
-/// Soundness of the `UnsafeCell<VecDeque>` + `unsafe impl Sync`: EVERY access to `waiters` (and the
+/// Soundness of the `UnsafeCell<Line>` + `unsafe impl Sync`: EVERY access to `waiters` (and the
 /// count) is gated by the `locked` spinlock, and the park-side push is performed by the scheduler
 /// while the blocker's lock is still held — before the scheduler releases it — which establishes
 /// happens-before with the next `post()` that acquires the lock. The lock-handoff (hold `locked`
@@ -3885,8 +3874,8 @@ pub struct Semaphore {
     locked: AtomicBool,
     /// Permit count; touched only under `locked` (Relaxed — the lock provides ordering). Always >= 0.
     count: AtomicI64,
-    /// FIFO waiter list; touched only under `locked`. Pre-reserved to `WAIT_CAPACITY` by `init()`.
-    waiters: UnsafeCell<VecDeque<Box<Task>>>,
+    /// FIFO waiter list; touched only under `locked`.
+    waiters: UnsafeCell<crate::futex::Line<Task>>,
 }
 
 // SAFETY: every access to the interior `waiters` is serialized by the `locked` spinlock; see the
@@ -3899,17 +3888,12 @@ impl Semaphore {
         Semaphore {
             locked: AtomicBool::new(false),
             count: AtomicI64::new(initial),
-            waiters: UnsafeCell::new(VecDeque::new()),
+            waiters: UnsafeCell::new(crate::futex::Line::new()),
         }
     }
 
-    /// Reserve the waiter list's capacity so the scheduler's park-side push never reallocates under
-    /// the held lock. Call once on the BSP before any task can block on this semaphore.
-    pub fn init(&self) {
-        self.lock_raw();
-        unsafe { (*self.waiters.get()).reserve(WAIT_CAPACITY) };
-        self.unlock_raw();
-    }
+    /// Nothing to do: the waiter list runs through the waiting tasks ([`crate::futex::Line`]) and needs no room of its own.
+    pub fn init(&self) {}
 
     #[inline]
     fn lock_raw(&self) {
@@ -3957,13 +3941,6 @@ impl Semaphore {
             return false; // off a scheduled task: did NOT acquire
         }
 
-        // Capacity guard: the lock is held continuously until the scheduler pushes, so the length
-        // cannot change before then; asserting it here proves the park-side push won't reallocate.
-        assert!(
-            unsafe { (*self.waiters.get()).len() } < WAIT_CAPACITY,
-            "Semaphore waiter overflow (raise WAIT_CAPACITY)"
-        );
-
         unsafe {
             (*raw).state.store(STATE_BLOCKED, Ordering::Release);
             // Tell the scheduler to push us into THIS semaphore's waiter list and release THIS
@@ -3985,6 +3962,16 @@ impl Semaphore {
             x86_64::instructions::interrupts::enable();
         }
         true
+    }
+
+    /// How many tasks sleep here now.
+    pub fn sleepers(&self) -> usize {
+        x86_64::instructions::interrupts::without_interrupts(|| {
+            self.lock_raw();
+            let n = unsafe { (*self.waiters.get()).len() };
+            self.unlock_raw();
+            n
+        })
     }
 
     /// Non-blocking permit acquire: take a permit and return `true` if one is available RIGHT NOW,
@@ -4247,22 +4234,6 @@ impl JoinHandle {
     pub fn completion(&self) -> *const Semaphore {
         Arc::as_ptr(&self.done)
     }
-}
-
-/// `SYS_EXIT` ends the PROGRAM: every other thread of the caller's address space is owed its death from here on, and the
-/// ones that wait are woken to it. The caller goes on to `exit()`. `true`: another thread had ended the program already.
-pub fn end_program() -> bool {
-    let cr3 = current_user_cr3().unwrap_or(0);
-    let Some(s) = cr3_slot(cr3).filter(|_| cr3 != 0) else { return false };
-    if USER_SPACE_REFS[s].load(Ordering::Acquire) == 0 {
-        return SLOT_DOOMED[s].load(Ordering::Acquire); // alone in it
-    }
-    term_stash(cr3, current_id().unwrap_or(0), Cause::Exit);
-    let was = SLOT_DOOMED[s].swap(true, Ordering::AcqRel);
-    if !was {
-        let _ = kill_wake_parked();
-    }
-    was
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -4568,7 +4539,7 @@ impl<T> Mutex<T> {
         }
     }
 
-    /// Reserve the underlying semaphore's waiter capacity. Call once on the BSP before use.
+    /// Initialise the underlying semaphore. Call once on the BSP before use.
     pub fn init(&self) {
         self.sem.init();
     }
@@ -4833,15 +4804,8 @@ pub struct Condvar {
     /// Raw spinlock guarding `waiters`. Acquire on lock, Release on unlock. Same role as
     /// `Semaphore::locked`; there is no count (notifications are not stored).
     locked: AtomicBool,
-    /// FIFO waiter list; touched only under `locked`. Pre-reserved to `capacity` by `init()` /
-    /// `init_with_capacity()` so the scheduler's park-side `push_back` never reallocates under the
-    /// held lock.
-    waiters: UnsafeCell<VecDeque<Box<Task>>>,
-    /// Per-instance waiter-list reservation (the number `wait()` asserts the queue never reaches).
-    /// Defaults to `WAIT_CAPACITY`; `init_with_capacity(n)` raises it so a `>WAIT_CAPACITY`-reader
-    /// `RwLock` is possible (see `RwLock::init_with_reader_capacity`). Set ONCE at init before any
-    /// task can block, then only read — `Relaxed` suffices.
-    capacity: AtomicUsize,
+    /// FIFO waiter list; touched only under `locked`.
+    waiters: UnsafeCell<crate::futex::Line<Task>>,
 }
 
 // SAFETY: every access to `waiters` is serialized by `locked`; the park-side push happens while the
@@ -4850,36 +4814,16 @@ pub struct Condvar {
 unsafe impl Sync for Condvar {}
 
 impl Condvar {
-    /// Construct an empty condition variable with the default `WAIT_CAPACITY` waiter reservation.
-    /// `const` so it can initialise a `static`. Behaviour is unchanged from before the capacity
-    /// parameter existed — `new()` + `init()` still reserves exactly `WAIT_CAPACITY`.
+    /// Construct an empty condition variable. `const` so it can initialise a `static`.
     pub const fn new() -> Self {
         Condvar {
             locked: AtomicBool::new(false),
-            waiters: UnsafeCell::new(VecDeque::new()),
-            capacity: AtomicUsize::new(WAIT_CAPACITY),
+            waiters: UnsafeCell::new(crate::futex::Line::new()),
         }
     }
 
-    /// Reserve the default `WAIT_CAPACITY` waiter slots so the scheduler's park-side push never
-    /// reallocates under the held lock. Call once on the BSP before any task can block on this condvar.
-    pub fn init(&self) {
-        self.init_with_capacity(WAIT_CAPACITY);
-    }
-
-    /// Reserve `capacity` waiter slots (in place of the default `WAIT_CAPACITY`) and record that
-    /// reservation so `wait()`'s alloc-free-park assert tracks THIS instance's real ceiling. Lifts the
-    /// 32-waiter cap for a condvar that must hold more blocked tasks — e.g. the reader queue of a
-    /// `>WAIT_CAPACITY`-reader `RwLock`. Call once on the BSP before any task can block. `capacity`
-    /// MUST be `>= WAIT_CAPACITY` is NOT required, but it must be `>= 1` and large enough for the peak
-    /// simultaneous blocked population, or `wait()` will assert.
-    pub fn init_with_capacity(&self, capacity: usize) {
-        debug_assert!(capacity >= 1, "Condvar capacity must be >= 1");
-        self.capacity.store(capacity, Ordering::Relaxed);
-        self.lock_raw();
-        unsafe { (*self.waiters.get()).reserve(capacity) };
-        self.unlock_raw();
-    }
+    /// Nothing to do: the waiter list runs through the waiting tasks ([`crate::futex::Line`]) and needs no room of its own.
+    pub fn init(&self) {}
 
     #[inline]
     fn lock_raw(&self) {
@@ -4924,13 +4868,6 @@ impl Condvar {
         //     A notifier that flips the predicate after our release still cannot notify an empty
         //     queue, because notify needs this lock, which we now hold across the switch.
         self.lock_raw();
-
-        // (e) Prove the park-side push stays allocation-free: the lock is held continuously through
-        //     the switch, so this length cannot change before park_blocked pushes.
-        assert!(
-            unsafe { (*self.waiters.get()).len() } < self.capacity.load(Ordering::Relaxed),
-            "Condvar waiter overflow (raise this condvar's init_with_capacity)"
-        );
 
         unsafe {
             // (f) Block, and (g) install the PARK_WAITQ hand-off onto THIS condvar's queue + lock.
@@ -5055,7 +4992,7 @@ impl<T> Channel<T> {
         }
     }
 
-    /// Reserve the underlying primitives' waiter capacity. Call once on the BSP, from the boot path,
+    /// Initialise the underlying primitives. Call once on the BSP, from the boot path,
     /// BEFORE any task can block on the channel — which since SCHED-X86 means before the BSP itself
     /// enters `run_bsp`. (Does not lock the buffer: `Mutex::lock` requires a scheduler context, and
     /// the boot path is not one.)
@@ -5175,15 +5112,6 @@ struct RwState {
 ///
 /// MUST be `'static` (or Arc-kept-alive) like its parts; call `init()` once on the BSP before use.
 ///
-/// PRECONDITION (load-bearing): at most a condvar's reserved capacity of tasks may be simultaneously
-/// blocked on the reader condvar — or on the writer condvar — of a single `RwLock`. The underlying
-/// `Condvar` asserts its waiter list never reaches that reservation and PANICS otherwise. Unlike the
-/// other primitives (whose waiter counts are naturally bounded by producer/consumer/holder count), an
-/// `RwLock`'s reader queue is unbounded BY DESIGN, so a caller MUST bound its concurrent-reader
-/// population. With `init()` both queues reserve the default `WAIT_CAPACITY` (32); a lock needing >32
-/// simultaneously-blocked readers is constructed by reserving the reader queue for more via
-/// `init_with_reader_capacity(n)` (the writer queue stays at the default).
-///
 /// NOT REENTRANT. A task must hold AT MOST ONE guard (read or write) on a given `RwLock` at a time,
 /// and must never call `read()`/`write()` while already holding a guard on it. All four re-entries
 /// DEADLOCK PERMANENTLY (the condvars have no timer backstop — a never-coming notify sleeps forever):
@@ -5221,23 +5149,10 @@ impl<T> RwLock<T> {
         }
     }
 
-    /// Reserve all three sub-primitives' waiter capacity at the default `WAIT_CAPACITY` (32). Call
-    /// once on the BSP before use. Behaviour is unchanged from before the capacity parameter existed.
+    /// Initialise all three sub-primitives. Call once on the BSP before use.
     pub fn init(&self) {
         self.inner.init();
         self.readers_ok.init();
-        self.writer_ok.init();
-    }
-
-    /// Like `init`, but reserve the READER condvar for up to `readers` simultaneously-blocked readers
-    /// instead of the default 32 — the way to build a `>WAIT_CAPACITY`-reader `RwLock` (the reader
-    /// queue is unbounded by design; the writer queue stays at the default, bounded by the writer
-    /// population). Call once on the BSP before use. The inner mutex keeps the default reservation:
-    /// tasks pass through it only transiently (they end up blocked on a condvar, not the mutex), and
-    /// CPU-pinning serialises per-core contenders, so at most ~one-per-CPU ever parks on it at once.
-    pub fn init_with_reader_capacity(&self, readers: usize) {
-        self.inner.init();
-        self.readers_ok.init_with_capacity(readers);
         self.writer_ok.init();
     }
 
@@ -6626,9 +6541,8 @@ fn park_blocked(cpu: usize, park: u8, task: Box<Task>) {
             // switch; WE push its Box into the waiter list and then release that lock — strictly in
             // that order. Releasing only AFTER the push is what makes the wakeup lost-proof: a
             // `post()` on another CPU spins on the lock and so cannot observe the queue until the
-            // Box is in it. The waiter list is pre-reserved (see `Semaphore::wait`), so this
-            // `push_back` never reallocates and so never takes the heap lock under the held lock.
-            let waiters = SCHED[cpu].park_waiters.load(Ordering::Relaxed) as *mut VecDeque<Box<Task>>;
+            // Box is in it. The list runs through the tasks, so this push allocates nothing.
+            let waiters = SCHED[cpu].park_waiters.load(Ordering::Relaxed) as *mut crate::futex::Line<Task>;
             let lock = SCHED[cpu].park_lock.load(Ordering::Relaxed) as *const AtomicBool;
             unsafe {
                 (*waiters).push_back(task);
@@ -6817,7 +6731,7 @@ static DEMO_DONE: AtomicUsize = AtomicUsize::new(0);
 // RwLock demo state. A writer bumps a shared (u64,u64) NON-atomically (store .0, gap, store .1)
 // while readers across APs read-share it and assert the two halves match — a torn (.0 != .1) read
 // would prove the lock let a reader in during a write. Writer-preference; RW_READERS is small so at
-// most 4 readers ever block on the reader condvar (<< WAIT_CAPACITY=32).
+// most 4 readers ever block on the reader condvar.
 /// Shared data with the invariant .0 == .1, mutated only under the write lock.
 static RWL: RwLock<(u64, u64)> = RwLock::new((0, 0));
 /// Set true if any reader ever observed a torn (.0 != .1) value — the lock failing to exclude a writer.
@@ -6828,7 +6742,7 @@ static RW_CUR_READERS: AtomicUsize = AtomicUsize::new(0);
 static RW_MAX_READERS: AtomicUsize = AtomicUsize::new(0);
 /// Count of reader + writer tasks that have finished (the verifier waits for all of them).
 static RW_DONE: AtomicUsize = AtomicUsize::new(0);
-/// Number of reader tasks. Kept small so blocked readers stay well under `WAIT_CAPACITY`.
+/// Number of reader tasks.
 const RW_READERS: usize = 4;
 /// Read iterations per reader; write iterations by the single writer.
 const RW_READS: u32 = 8;
@@ -6875,9 +6789,9 @@ pub fn start_demo(online_aps: &[usize]) {
     // overlap, max>1, is the soft sharing witness; readers spread across the non-busy APs when >=3
     // exist). PASS = all done AND no torn read. A verifier on the last AP polls with a
     // timeout, so a self-deadlock / lost wakeup is a printed FAIL, never a silent hang. Readers stay
-    // OFF the busy AP and are few (<=4 ever blocked << WAIT_CAPACITY=32). Needs >=2 APs.
+    // OFF the busy AP and are few. Needs >=2 APs.
     if online_aps.len() >= 2 {
-        RWL.init(); // reserve the inner mutex + both condvars' waiter lists before anyone can block
+        RWL.init();
         let cpu_w = online_aps[1];
         spawn("rw-writer", demo_rw_writer, cpu_w, cpu_w, PRIO_NORMAL);
         let n = online_aps.len();
@@ -6908,13 +6822,11 @@ pub fn start_demo(online_aps: &[usize]) {
     spawn("ageref-victim", demo_ageref_victim, 0, ageref_ap, PRIO_LOW);
     spawn("ageref-verify", demo_ageref_verifier, ageref_verify_ap, ageref_verify_ap, PRIO_NORMAL);
 
-    // CVCAP (M2): witness a >WAIT_CAPACITY (32) reader RwLock. A writer holds the write lock while
-    // CV_READERS (40) readers all pile up blocked on the reader condvar — only possible because the
-    // lock reserved its reader queue past 32 via `init_with_reader_capacity`. When the writer releases,
-    // notify_all wakes them all; PASS = all finish, no torn read, and the high-water blocked-reader
-    // count exceeded 32 (proving the raised capacity was genuinely exercised). Needs >=2 APs.
+    // CVCAP (M2): witness an RwLock with more than 32 readers asleep at once (a wait queue once held 32). A writer holds
+    // the write lock while CV_READERS (40) readers pile up on the reader condvar; its release wakes them all. PASS = all
+    // finish, no torn read, and more than 32 were asleep. Needs >=2 APs.
     if online_aps.len() >= 2 {
-        RWL2.init_with_reader_capacity(CV_READER_CAP);
+        RWL2.init();
         let n = online_aps.len();
         let cpu_cv = online_aps[n - 1];
         spawn("cv-writer", demo_cvcap_writer, 0, cpu_cv, PRIO_NORMAL);
@@ -7138,17 +7050,16 @@ fn demo_ageref_verifier(cpu: usize) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// CVCAP demo witness (M2: Condvar::init_with_capacity → a >32-reader RwLock)
+// CVCAP demo witness (M2: a >32-reader RwLock)
 // ---------------------------------------------------------------------------------------------
 
-/// Reader tasks that pile up blocked on ONE RwLock's reader condvar simultaneously — chosen > the
-/// default `WAIT_CAPACITY` (32) so the run REQUIRES the raised reservation (else `Condvar::wait`
-/// asserts). The whole point of `init_with_capacity`.
+/// Reader tasks that pile up blocked on ONE RwLock's reader condvar simultaneously: more than
+/// CV_NEED.
 const CV_READERS: usize = 40;
-/// Reader-condvar reservation for `RWL2` (> `CV_READERS`, since `wait()` asserts `len < capacity`).
-const CV_READER_CAP: usize = 48;
+/// What a wait queue once held.
+const CV_NEED: usize = 32;
 
-/// A second RwLock, reserved past 32 readers via `init_with_reader_capacity`. Same torn-read invariant
+/// A second RwLock, for the pile-up. Same torn-read invariant
 /// as `RWL`: `.0 == .1` under the write lock.
 static RWL2: RwLock<(u64, u64)> = RwLock::new((0, 0));
 /// Set true if any reader saw a torn (.0 != .1) value.
@@ -7210,7 +7121,7 @@ fn demo_cvcap_reader(_idx: usize) {
 
 /// CVCAP verifier: poll until all readers finish (or a generous timeout = the watchdog), then print
 /// one self-checking line. PASS = all readers finished AND no torn read AND the blocked high-water
-/// exceeded 32 (proving the >WAIT_CAPACITY reservation was actually exercised). A timeout => FAIL.
+/// exceeded 32. A timeout => FAIL.
 fn demo_cvcap_verifier(cpu: usize) {
     let mut waited = 0u64;
     while CV_DONE.load(Ordering::Acquire) < CV_READERS && waited < 12_000 {
@@ -7220,16 +7131,15 @@ fn demo_cvcap_verifier(cpu: usize) {
     let done = CV_DONE.load(Ordering::Acquire);
     let torn = CV_TORN.load(Ordering::Acquire);
     let maxw = CV_MAX_WAITING.load(Ordering::Acquire);
-    let pass = done == CV_READERS && !torn && maxw > WAIT_CAPACITY;
+    let pass = done == CV_READERS && !torn && maxw > CV_NEED;
     serial_println!(
-        "CVCAP: [cpu{}] done {}/{}, torn={}, max_blocked_readers={} (cap {}, need >{}) => {}",
+        "CVCAP: [cpu{}] done {}/{}, torn={}, max_blocked_readers={} (need >{}) => {}",
         cpu,
         done,
         CV_READERS,
         torn,
         maxw,
-        CV_READER_CAP,
-        WAIT_CAPACITY,
+        CV_NEED,
         if pass { "PASS" } else { "FAIL" }
     );
     DEMO_DONE.fetch_add(1, Ordering::Relaxed);
@@ -9139,7 +9049,7 @@ pub fn spawn_joinable_stack(
     stack_bytes: usize,
 ) -> JoinHandle {
     let done = Arc::new(Semaphore::new(0));
-    done.init(); // reserve the waiter list BEFORE the task can run + post (alloc-free park)
+    done.init();
     let id = spawn_inner(name, entry, arg, target_cpu, PRIO_NORMAL, stack_bytes, Some(done.clone()), None);
     JoinHandle { done, id }
 }
@@ -10711,10 +10621,6 @@ impl Semaphore {
             }
             return why;
         }
-        assert!(
-            unsafe { (*self.waiters.get()).len() } < WAIT_CAPACITY,
-            "wait queue overflow (raise WAIT_CAPACITY)"
-        );
         // SAFETY: `wait`'s park: the scheduler pushes this task's Box on the list, then releases the lock held here.
         unsafe {
             (*raw).state.store(STATE_BLOCKED, Ordering::Release);
@@ -10759,7 +10665,7 @@ impl Semaphore {
             self.lock_raw();
             let doomed = unsafe {
                 let w = &mut *self.waiters.get();
-                w.iter().position(|t| task_kill_armed(t)).and_then(|i| w.remove(i))
+                w.take_first(&|t| task_kill_armed(t))
             };
             self.unlock_raw();
             let Some(task) = doomed else { break };

@@ -3923,9 +3923,6 @@ pub const POLL_ITEM_LEN: usize = 16;
 pub const POLL_MAX: usize = 1024;
 const _: () = assert!(core::mem::size_of::<SpawnReq>() == SPAWN_REQ_LEN && core::mem::size_of::<PollItem>() == POLL_ITEM_LEN);
 
-// =================================================================================================
-
-// =================================================================================================
 // NATIVETHREADS — what a threaded native program needs (Rust's std: thread, thread_local, Mutex, Condvar, park). Older
 // programs are unchanged: 21/22/23 (spawn, exit, join) and 26 (futex) keep their meaning. On both arches SYS_EXIT ends
 // the whole program, and so does a fault in any thread. SYS_THREAD_EXIT ends the calling thread; the last thread to leave

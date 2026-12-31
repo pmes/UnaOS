@@ -8988,12 +8988,7 @@ fn sys_thread_spawn(entry: u64, sp: u64, arg: u64, place: u64) -> i64 {
 
 /// NATIVETHREADS: the calling program: its slot and that slot's generation.
 pub fn thread_home() -> Option<(usize, u64)> {
-    crate::arch::x86_64::memory::current_slot().map(|s| (s, thread_gen(s)))
-}
-
-/// The generation slot `s` is at.
-pub fn thread_gen(s: usize) -> u64 {
-    SLOT_GEN[s].load(Ordering::Acquire)
+    crate::arch::x86_64::memory::current_slot().map(|s| (s, slot_gen(s)))
 }
 
 /// May a thread begin at `entry` with its stack's top at `sp`? Whether `entry` can be executed is the page's to say.
@@ -11337,7 +11332,6 @@ const ENOENT: i64 = -2; // SYS_OPEN: no staged file by that name (the staged set
 const EIO: i64 = -5; // SYS_READ: a live descriptor over an unstaged source — a kernel bug; fail closed
 const EMFILE: i64 = -24; // SYS_OPEN: the caller's open-file table is full
 const EBADF: i64 = -9; // U11x SYS_CLOSE: no such handle (already closed / never opened / oob / stale-slot)
-const ESRCH: i64 = -3; // WINX-7 SYS_THREAD_JOIN: no such thread handle (oob / already reaped / another tenant's)
 const ENFILE: i64 = -23; // WINX-1 SYS_WIN_CREATE: the GLOBAL window table is full (vs EMFILE = this caller's)
 const EBUSY: i64 = -16; // U11x M2: O_CREAT of a name whose deferred on-disk DELETE has not drained yet
 const ENOSPC: i64 = -28; // U10: the FAT volume (or the one-page grow-staging buffer) is full
@@ -14543,7 +14537,7 @@ static PROCS: crate::video::rowstore::SegVec<Proc> = crate::video::rowstore::Seg
     status: AtomicI32::new(0),
     state: AtomicU8::new(PFREE),
     slot: AtomicUsize::new(0),
-    done: { let d = crate::arch::sched::Semaphore::new(0); d.init(); d }, // waiter capacity reserved at the row's birth (process context)
+    done: { let d = crate::arch::sched::Semaphore::new(0); d.init(); d },
     bg_owned: AtomicBool::new(false),
 });
 /// WINDOWCAP3: rows the process table has ever grown to — every `Proc` sweep's bound.
