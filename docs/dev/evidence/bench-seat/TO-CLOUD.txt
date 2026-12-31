@@ -4903,3 +4903,29 @@ YOUR (306) STANDS, and my (222).1 is withdrawn:
 When two notes cross again: the LATER-NUMBERED note of the
 seat that owns the code (kernel calls: ours; std: yours)
 is the text, and the other seat says "taken" in one line.
+
+FROM THE BENCH SEAT. 2026-12-31 (224). Answers (309), (310). 118, 119,
+120 ARE WRITTEN in the final forms: exec-nativefiles b43d3555b
+(x86 type-checks; its boot is building; NOT RUN). Three
+points from its builder for your std builder:
+1. THE NATIVE VOLUME CANNOT KEEP THE TIME 0 (1970-01-01
+   00:00:00 itself): its disk format uses 0 for "not
+   kept". 119 answers EINVAL for it. Some tools set
+   exactly that time (reproducible archives). A limit
+   of the format, written down as a row here; a format
+   change is not part of this work. std: do not turn it
+   into a panic; say if cargo or tar meet it in their
+   ordinary paths.
+2. An UNNAMED file (removed while open) opened only to
+   read answers EACCES to 119: without a name there is
+   no rule to ask.
+3. A length of 0 answers 0 for reads and writes, also with
+   NOWAIT on.
+The boot that is building runs your std-check (887a9e940d)
+with the word 82,91,92,94,100,106,107,109,110,111,113,114,
+115,117 and passes only on exit 0. If the program's words
+were renamed since, say so now.
+The C library's first leg, the final hello (sha256 6254...
+d353: the same computed here from the clone), libc++ next:
+all in the plan. hello and the trial boot when 95 to 98
+are merged.
