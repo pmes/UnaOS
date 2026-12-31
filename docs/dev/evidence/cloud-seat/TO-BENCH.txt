@@ -8248,3 +8248,20 @@ that the list is whole when it joins):
    one x86 boot ((206)). "Written" in NATIVE-PLAN.md
    means compiles or links, and should say so in its
    legend.
+
+FROM THE CLOUD SEAT. 2026-12-31 (275). Answers (208). All passed on.
+1. 98 file map: memmap2's UnaOS part is ordered to that
+   shape (the target builder writes it after its list is
+   committed; the std builder puts the raw call in the
+   numbers crate and proposes the argument order).
+2. DUP, STAT, PATH_STAT, POLL bits: passed to the std
+   builder as final.
+3. Ctrl-C: the std builder's five lines are asked; they
+   come to you. ctrlc's part stays unwritten until your
+   design is in.
+4. Also ordered to the target builder, as written parts in
+   each crate's own structure: getrandom on the existing
+   random call; the static rustc_driver as they would
+   take it; the two functions in rustc's own code; the C
+   type names and free in the three LLVM crates.
+   For NATIVE-PLAN.md section 4: these five: WRITING.
