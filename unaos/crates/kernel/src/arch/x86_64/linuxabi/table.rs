@@ -543,16 +543,29 @@ pub fn reset_session() {
 /// apart from the table, which the next run clears.
 static LEFT: crate::sync::Mutex<Vec<Left>> = crate::sync::Mutex::new(Vec::new());
 
-/// The process, its threads, and `arch::ms` when it was asked to end.
-type Left = (Arc<ProcInfo>, super::thread::Tasks, u64);
+/// A process that is left, its threads, and `arch::ms` when it was asked to end; and when its pages first found the disk busy, 0 = not yet.
+struct Left(Arc<ProcInfo>, super::thread::Tasks, u64, u64);
+
+/// `f` with the list of those that are left.
+fn left<R>(f: impl FnOnce(&mut Vec<Left>) -> R) -> R {
+    x86_64::instructions::interrupts::without_interrupts(|| {
+        let mut l = LEFT.lock();
+        let r = f(&mut l);
+        LEFT_N.store(l.len() as u32, Ordering::Release);
+        r
+    })
+}
+
+/// There is room in the list for `n` more: seen to when a process joins the table, for [`left_add`] is no place to be refused (SR11157).
+fn left_room(n: usize) -> bool {
+    left(|l| l.try_reserve(n).is_ok())
+}
 
 pub fn left_add(i: &Arc<ProcInfo>, asked: u64) {
     let tasks = super::thread::tasks_of(i);
-    x86_64::instructions::interrupts::without_interrupts(|| {
-        let mut l = LEFT.lock();
+    left(|l| {
         if !l.iter().any(|e| Arc::ptr_eq(&e.0, i)) {
-            l.push((i.clone(), tasks, asked));
-            LEFT_N.store(l.len() as u32, Ordering::Release);
+            l.push(Left(i.clone(), tasks, asked, 0));
         }
     });
 }
@@ -595,38 +608,63 @@ pub fn left_in_call() -> bool {
     left_any() && x86_64::instructions::interrupts::without_interrupts(|| LEFT.lock().iter().any(|e| !left_gone(e)))
 }
 
-/// Takes back what those that are gone still held. `true`: there was one.
+/// Takes back what those that are gone still held. `true`: there was something.
 ///
 /// F78 (SR10533): one whose lock is taken just then stays listed, and the next pass asks again.
 /// F75 (SR10530): a killed task's kernel stack goes with the references that are on it, so the process is never dropped by itself:
 /// its open files, their locks and its mapped files are let go here.
+///
+/// One whose run is over is freed by nobody else, so this is its [`gc`]: its changed mapped pages go home first, and while the disk is busy it
+/// stays, up to the bound every wait for the disk has. What is lost then is told. And it is listed until its memory has gone back, by whomever
+/// (SR11157).
 pub fn left_settle() -> bool {
-    let mut done: Vec<Arc<ProcInfo>> =
-        x86_64::instructions::interrupts::without_interrupts(|| LEFT.lock().iter().filter(|e| e.0.may_be_freed()).map(|e| e.0.clone()).collect());
-    done.retain(|i| {
-        i.alone(|| {
-            let Some(mut lp) = i.lp.try_lock() else { return false };
+    let (mut k, mut any) = (0, false);
+    while let Some(i) = left(|l| l.get(k).map(|e| e.0.clone())) {
+        k += 1;
+        if !i.may_be_freed() {
+            continue;
+        }
+        let lost = i.alone(|| {
+            let mut lp = if i.freed.load(Ordering::Acquire) { return None } else { i.lp.try_lock()? };
+            any |= !lp.fds.is_empty();
             lp.fds.clear();
-            // While its run still stands, that writes its mapped files home and frees it.
-            if !with_table(|t| t.iter().any(|e| Arc::ptr_eq(e, i))) && !i.freed.load(Ordering::Acquire) {
-                i.give_back(&mut lp);
+            if with_table(|t| t.iter().any(|e| Arc::ptr_eq(e, &i))) {
+                return None; // while its run still stands, that writes its mapped files home and frees it
             }
-            true
-        })
-        .unwrap_or(false)
-    });
-    x86_64::instructions::interrupts::without_interrupts(|| {
-        let mut l = LEFT.lock();
-        l.retain(|e| !done.iter().any(|i| Arc::ptr_eq(i, &e.0)));
-        LEFT_N.store(l.len() as u32, Ordering::Release);
-    });
-    !done.is_empty()
+            let home = lp.asp.writeback(0, CANON_MAX, None);
+            if home.is_busy() && left_waits(&i) {
+                return None;
+            }
+            i.give_back(&mut lp);
+            any = true;
+            Some(home)
+        });
+        if let Some(home) = lost.flatten() {
+            home.tell(&i.owner);
+        }
+    }
+    left(|l| l.retain(|e| !e.0.freed.load(Ordering::Acquire)));
+    any
+}
+
+/// The disk is busy, and `i`, which is left, has changed pages for it: may it wait on? The first time that is said.
+fn left_waits(i: &Arc<ProcInfo>) -> bool {
+    let now = crate::arch::ms().max(1);
+    let since = left(|l| l.iter_mut().find(|e| Arc::ptr_eq(&e.0, i)).map(|e| {
+        let t = e.3;
+        e.3 = if t == 0 { now } else { t };
+        t
+    }));
+    if since == Some(0) {
+        serial_println!("[linuxabi] pid={} has ended, the disk is busy: its mapped files are not written yet, and it keeps its memory", i.pid);
+    }
+    since.is_some_and(|t| t == 0 || now < t + crate::fs::diskwait::BOUND_MS)
 }
 
 /// SR10522: the one line that names what is still there, and the call each task hangs in.
 pub fn left_say() {
     let mut out = String::new();
-    let left: Vec<_> = x86_64::instructions::interrupts::without_interrupts(|| LEFT.lock().iter().map(|(i, t, a)| (i.clone(), t.clone(), *a)).collect());
+    let left: Vec<_> = x86_64::instructions::interrupts::without_interrupts(|| LEFT.lock().iter().map(|Left(i, t, a, _)| (i.clone(), t.clone(), *a)).collect());
     for (i, t, asked) in left.iter() {
         out.push_str(&alloc::format!(" | pid={} asked_ms={}", i.pid, crate::arch::ms().saturating_sub(*asked)));
         let n = out.len();
@@ -645,7 +683,7 @@ pub fn register(i: &Arc<ProcInfo>, parent: Option<&ProcInfo>) -> bool {
     let left = left_tasks();
     table(|t| {
         let may = !t.over && parent.is_none_or(|p| !p.is_ending() && p.is_live() && !crate::arch::sched::current_kill_armed()) && t.procs.len() < MOST && t.procs.iter().filter(|i| i.is_live()).count() < super::proc::MAX_PROCS;
-        may && place_for_one_more(left, &t.procs) && t.tops.room() && t.procs.change(1, |v, old| { v.extend_from_slice(old); v.push(i.clone()) }) && {
+        may && place_for_one_more(left, &t.procs) && t.tops.room() && left_room(t.procs.len() + 1) && t.procs.change(1, |v, old| { v.extend_from_slice(old); v.push(i.clone()) }) && {
             if let Some(p) = parent {
                 i.unit.store(p.unit.load(Ordering::Acquire), Ordering::Release);
                 i.above.store(p.above.load(Ordering::Acquire), Ordering::Release);
@@ -880,7 +918,7 @@ pub fn last_sweep() -> super::vm::Home {
                         i.give_back(&mut lp); // under its lock: `write_home` takes nothing from it any more
                     } else {
                         i.give_loan_back();
-                        serial_println!("[linuxabi] pid={} ended holding its own lock: its memory is not given back", i.pid);
+                        serial_println!("[linuxabi] pid={} ended holding its own lock: its memory is not given back, and what it changed in mapped files is lost", i.pid);
                     }
                 });
                 if swept.is_none() {
@@ -901,8 +939,14 @@ pub fn last_sweep() -> super::vm::Home {
 pub fn write_home(closing: &str, most_ms: u64) {
     let deadline = crate::arch::ticks() + most_ms;
     let mut lost = super::vm::Home::default();
-    for i in snapshot().iter().filter(|i| i.owner == closing) {
-        loop {
+    // Also one that an earlier run left behind: it is in no table.
+    let (all, mut k) = (snapshot(), 0);
+    while let Some(i) = all.get(k).cloned().or_else(|| left(|l| l.get(k - all.len()).map(|e| e.0.clone()))) {
+        k += 1;
+        if k > all.len() && all.iter().any(|a| Arc::ptr_eq(a, &i)) {
+            continue; // in both
+        }
+        while i.owner == closing {
             let now = crate::arch::ticks();
             if i.freed.load(Ordering::Acquire) {
                 break; // its run wrote them, and said what was lost
@@ -923,7 +967,7 @@ pub fn write_home(closing: &str, most_ms: u64) {
             }
             if now >= deadline {
                 serial_println!("[linuxabi] pid={} still leaving at log out: its mapped files are not written yet", i.pid);
-                break; // its run writes them when it ends, and tells
+                break; // its run writes them when it ends, or who settles what that left (`left_settle`), and tells
             }
             crate::arch::sched::yield_now();
         }

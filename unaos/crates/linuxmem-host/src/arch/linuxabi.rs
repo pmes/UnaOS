@@ -142,5 +142,7 @@ pub mod filewait {
     pub fn stat_page(_: &ObjRef) -> Result<(bool, u64, Option<u64>), VfsError> { up().map(|_| (false, 4 << 30, None)) }
     pub fn read_page(_: &ObjRef, _: u64, n: usize) -> Result<Vec<u8>, VfsError> { up().map(|_| vec![7; n]) }
     pub fn home_stat(_: &ObjRef, _: Option<&mut Wait>) -> Result<u64, VfsError> { up().map(|_| 4 << 30) }
-    pub fn home_write(_: &ObjRef, _: u64, _: &[u8], _: Option<&mut Wait>) -> Result<(), Miss> { up().map_err(|_| Miss::Busy) }
+    /// Bytes of changed pages that reached their files.
+    pub static HOME: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+    pub fn home_write(_: &ObjRef, _: u64, b: &[u8], _: Option<&mut Wait>) -> Result<(), Miss> { up().map_err(|_| Miss::Busy)?; HOME.fetch_add(b.len() as u64, Relaxed); Ok(()) }
 }

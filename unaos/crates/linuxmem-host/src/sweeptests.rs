@@ -53,6 +53,14 @@ fn writer() -> (Arc<ProcInfo>, u64) {
     (0..20 * 256).for_each(|k| { assert!(touch(&p, v + k * PAGE)); l::stored(&p.lp.lock().asp, v + k * PAGE) });
     (p, v)
 }
+/// `p` is asked to end and is in a call that does not return, until [`lets_go`].
+fn hang(p: &Arc<ProcInfo>) {
+    sched::IN_A_CALL.store(Arc::as_ptr(&p.kill) as u64, SeqCst);
+    p.end(None);
+    sched::tick();
+}
+fn lets_go() { sched::IN_A_CALL.store(0, SeqCst) }
+fn home() -> u64 { l::filewait::HOME.load(Relaxed) }
 
 tests! {
     s01_two_that_sweep_give_back_once {
@@ -81,6 +89,7 @@ tests! {
         fs::BUSY.store(false, SeqCst);
         settle();
         assert!(p.freed.load(SeqCst), "nobody gives it back any more");
+        assert_eq!(home(), 20 * MB, "its changed pages are lost");
     }
 
     /// The Log Out writes the files home, and rests; the run ends meanwhile. It does not say that the program died with its lock.
@@ -127,5 +136,92 @@ tests! {
             as_task(&verb, || proc::gc());
             assert_eq!((SEEN.load(SeqCst), p.freed.load(SeqCst)), (keeps as u64, keeps));
         }
+    }
+
+    // ---- a program that its run's end left behind: its changed pages go home before its memory goes (SR11157) ----
+
+    /// It was in a call when the run ended. No second sweep and no busy disk is needed for that.
+    s06_one_left_in_a_call_writes_its_pages_home {
+        boot(1024);
+        let (p, _) = writer();
+        hang(&p);
+        run_ends();
+        settle();
+        assert!(proc::is_left(&p) && !p.freed.load(SeqCst), "it is in a call");
+        lets_go();
+        settle();
+        assert_eq!((home(), p.freed.load(SeqCst), proc::left_any()), (20 * MB, true, false));
+    }
+
+    /// Ctrl-C while its call waits for the disk, which stays busy: it is kept, that is said once, and it goes when the disk answers. Or never answers:
+    /// then the loss is said, once, and the memory comes back.
+    s07_one_left_with_a_busy_disk_is_kept_and_said {
+        boot(1024);
+        for answers in [true, false] {
+            let (p, _) = writer();
+            hang(&p);
+            fs::BUSY.store(true, SeqCst);
+            SERIAL.lock().unwrap().clear();
+            LISTEN.store(true, SeqCst);
+            let was = home();
+            run_ends();
+            lets_go();
+            for _ in 0..3 { settle(); assert!(proc::is_left(&p) && !p.freed.load(SeqCst), "its pages are lost") }
+            let s = SERIAL.lock().unwrap().join("\n");
+            assert_eq!(s.matches("not written yet").count(), 1, "{s}");
+            if answers { fs::BUSY.store(false, SeqCst) } else { NOW.fetch_add(fs::diskwait::BOUND_MS, SeqCst); }
+            settle();
+            fs::BUSY.store(false, SeqCst);
+            LISTEN.store(false, SeqCst);
+            let s = SERIAL.lock().unwrap().join("\n");
+            assert!(p.freed.load(SeqCst) && !proc::left_any());
+            assert_eq!((home() - was, s.matches("changes lost").count()), if answers { (20 * MB, 0) } else { (0, 1) }, "{s}");
+        }
+    }
+
+    /// The Log Out has it and rests, the run ends, the disk is busy, and what is left is settled before the Log Out asks again.
+    s08_one_left_during_the_log_out_writes_its_pages_home {
+        boot(1024);
+        let (p, _) = writer();
+        p.end(None);
+        sched::tick();
+        fs::BUSY.store(true, SeqCst);
+        *fs::diskwait::REST.lock().unwrap() = Some(run_ends);
+        *sched::YIELD.lock().unwrap() = Some(|| { assert!(proc::left_any(), "the run has not ended"); settle(); fs::BUSY.store(false, SeqCst) });
+        proc::write_home("a", 2_000);
+        assert!(sched::YIELD.lock().unwrap().is_none(), "the disk was not busy");
+        assert_eq!(home(), 20 * MB);
+        settle();
+        assert!(p.freed.load(SeqCst) && !proc::left_any());
+    }
+
+    /// One left from an earlier run is in no table: the Log Out finds it all the same, and only its owner's.
+    s09_the_log_out_finds_who_is_left {
+        boot(1024);
+        let (p, _) = writer();
+        hang(&p);
+        run_ends();
+        lets_go();
+        proc::write_home("b", 2_000);
+        assert_eq!(home(), 0);
+        proc::write_home("a", 2_000);
+        assert_eq!(home(), 20 * MB);
+        settle();
+        assert!(p.freed.load(SeqCst) && home() == 20 * MB);
+    }
+
+    /// Settled between the run's last sweep and the end of its table: it stays listed, for nobody else frees it after that.
+    s10_one_left_is_not_forgotten_while_it_is_in_the_table {
+        boot(1024);
+        let was = used();
+        let (p, _) = writer();
+        hang(&p);
+        let _ = proc::last_sweep();
+        lets_go();
+        settle();
+        proc::reset_session();
+        settle();
+        assert!(p.freed.load(SeqCst) && used() == was && home() == 20 * MB, "nobody frees it any more");
+        assert!(!proc::left_any());
     }
 }
