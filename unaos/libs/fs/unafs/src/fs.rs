@@ -3967,7 +3967,7 @@ impl<D: BlockDevice> UnaFS<D> {
     /// root returned EIO, SYSKAT2 check 19). Growing zero-extends through
     /// `write_data`; shrinking releases every block past the new end and CoWs
     /// a partial tail block with the bytes past `new_size` zeroed, so a later
-    /// grow reads zeros, never the old tail. One transaction.
+    /// grow reads zeros, never the old tail. One transaction. The size the file already has gives it new times all the same.
     /// UNAFSPERMIT (SR10262): a full volume removes a version only inside a permit, as
     /// [`write_data`](Self::write_data).
     pub fn truncate_data(&mut self, inode_id: u64, new_size: u64) -> Result<(), FileSystemError> {
@@ -3984,7 +3984,10 @@ impl<D: BlockDevice> UnaFS<D> {
     fn truncate_data_once(&mut self, inode_id: u64, new_size: u64) -> Result<(), FileSystemError> {
         let mut inode = self.read_inode(inode_id)?;
         if new_size == inode.size {
-            return Ok(());
+            // FINETIMES2 (SR10901): `: > stamp` on an empty stamp file. Nothing is replaced, so no version is kept; the times are.
+            self.stamp_data(&mut inode);
+            self.write_inode(&inode)?;
+            return self.maybe_commit();
         }
         if new_size > inode.size {
             if new_size > self.volume_bytes() {

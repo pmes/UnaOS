@@ -307,6 +307,9 @@ exceptions named in 3 and 4 (`UnaFS::stamp`). "The last time" is that of §R12a;
 What a volume ahead of the clock costs: a source brought in with its own date (`cp -p`, `tar`, `rsync`) after a build can be older than
 the outputs, and is not built. The window is under 2 s by rule 4 and the whole set-back by rule 3.
 
+**A truncate is a change** (SR10901): also one to the size the file already has, so `: > stamp` and `File::create` on an empty stamp file give
+it new times (ctime, mtime, atime), as Linux does. It keeps no version: no byte was replaced.
+
 Times a program sets (`set_times`, `set_stamps`; `utimensat`, `futimens`) are stored exactly as given, never raised, earlier or later than
 the clock; only where there is no room is the part below the second cut. They do not move the last time.
 A v3 to v5 volume keeps no times (§R7): every one reads 0, so there is no order to keep and none is claimed. A FAT volume keeps them to 2 s:

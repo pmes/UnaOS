@@ -2069,7 +2069,7 @@ impl NativeBackend {
                 return Err(VfsError::IsADirectory);
             }
             if size == ino.size {
-                return Ok(()); // no-op
+                return fs.truncate_data(id, size).map_err(truncate_err); // FINETIMES2 (SR10901): no byte changes, its times do
             }
             if size > ino.size {
                 // Zero-extend from the old EOF.
@@ -5916,7 +5916,7 @@ pub fn native_obj_truncate(id: u64, size: u64, principal: &str, named: bool, abs
             return Err(VfsError::IsADirectory);
         }
         if size == ino.size {
-            return Ok(());
+            return fs.truncate_data(id, size).map_err(truncate_err); // FINETIMES2 (SR10901)
         }
         if size > ino.size {
             let zeros = alloc::vec![0u8; (size - ino.size) as usize];
