@@ -1,0 +1,11 @@
+# LANENET (LEDGER SR11322) — SHA-256 pins for the four Raspberry Pi 4 boot files of raspberrypi/firmware, tag 1.20260521
+# (arroyo's FW_TAG). NO FIRMWARE BYTES live in this tree. Each row is `<path below the firmware folder> <64 lowercase hex>`;
+# arroyo's `pi_firmware` puts a file on a Pi medium only when its SHA-256 equals its row, whether it was found or fetched.
+# Lines starting with `#` and blank lines are ignored.
+#
+# Rows written 2026-12-31 from two copies on the bench that agree (unaos/target/pi-firmware-1.20260521/ of the hw-rmbp tree and
+# of exec/nativethreads). Not compared with the publisher's: nothing was fetched for this. A new FW_TAG needs new rows.
+start4.elf 3484b5ddc0f655e0e562680b7e2462ec21177763cc2d884b37d31e53b800bb02
+fixup4.dat c571fe712649b66409a4834b06af39dcef8dca6727e3abc10c6043f02028b5e5
+bcm2711-rpi-4-b.dtb 75761b73c284e26623e4d1624bff13e67bce2ae620880efd81d6571a3739fcfb
+overlays/miniuart-bt.dtbo c38c12945f14ac0c71b609a48c94566b3c323a9cfd39d8cb286799e87e14197e

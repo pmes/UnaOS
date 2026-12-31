@@ -3,7 +3,7 @@
 # "maybe you can find free samples for all the various file format we need tested?" / "we need test-f under system".
 #
 # <staged name> <sha256 | -> <licence> <source>
-#   fetched rows: fetched at image time into target/testf-cache/ (curl), refused unless the sha256 is the pin.
+#   fetched rows: looked for in target/testf-cache/, fetched there (curl) only with UNAOS_FETCH=1, refused unless the sha256 is the pin.
 #     BSD-3-Clause (Chromium) = the Chromium project's test data (github.com/chromium/chromium LICENSE); the audio
 #     and AV1 rows are the very files libs/media/*/tests/vectors.txt already fetch for the oracles.
 #     bmpsuite (public domain) = Jason Summers' BMP Suite, as carried by image-rs/image's tests.

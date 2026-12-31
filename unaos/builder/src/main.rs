@@ -308,6 +308,12 @@ fn lane_closed() -> bool {
     (set("ARROYO_LANE") || set("UNAOS_SERIAL_LOG")) && std::env::var("UNAOS_TEST_FETCH").as_deref() != Ok("1")
 }
 
+/// LANENET (SR11321): this program downloads nothing unless the person said the word: a lane's, or `UNAOS_FETCH=1` for any other build.
+fn fetch_closed() -> bool {
+    if std::env::var_os("ARROYO_LANE").is_some() || std::env::var_os("UNAOS_SERIAL_LOG").is_some() { lane_closed() }
+    else { std::env::var("UNAOS_FETCH").as_deref() != Ok("1") }
+}
+
 /// A lane ends without a verdict (rc 2) and says why.
 fn lane_stop(why: &str) -> ! {
     println!("✖ LANE STOPPED, NOT RUN: {why} without UNAOS_TEST_FETCH=1. rc=2");
@@ -424,7 +430,7 @@ fn stage_testf(list: &std::path::Path, cache: &std::path::Path, volume: &std::pa
             b
         } else {
             let hit = cache.join(name);
-            if !lane_closed() && (!hit.is_file() || std::fs::read(&hit).map(|b| hex(&b) != pin).unwrap_or(true)) {
+            if !fetch_closed() && (!hit.is_file() || std::fs::read(&hit).map(|b| hex(&b) != pin).unwrap_or(true)) {
                 std::fs::create_dir_all(cache).unwrap();
                 let _ = Command::new("curl").args(["-sSfL", "--max-time", "60", "-o"]).arg(&hit).arg(src)
                     .stdout(Stdio::null()).status();
@@ -462,12 +468,13 @@ fn main() {
         args.iter().for_each(|a| println!("{a}"));
         return;
     }
-    if lane_closed() && std::env::var("UNAOS_TESTF").as_deref() != Ok("0") {
+    if fetch_closed() && std::env::var("UNAOS_TESTF").as_deref() != Ok("0") && !std::env::args().any(|a| a == "--build-only") {
         let cache = target_dir.join("testf-cache");
         let gone = testf_missing(&workspace_dir.join("builder/testf.list"), &cache);
         if !gone.is_empty() {
-            lane_stop(&format!("{} of builder/testf.list not here at its sha256 (looked for in {}; UNAOS_TESTF=0 goes without them), and nothing is downloaded",
-                gone.join(", "), cache.display()));
+            println!("✖ STOPPED, NOT RUN: {} of builder/testf.list is not here; a copy is looked for at {} (UNAOS_TESTF=0 goes without the samples). Nothing is downloaded without {}. rc=2",
+                gone.join(", "), cache.display(), if lane_closed() { "UNAOS_TEST_FETCH=1" } else { "UNAOS_FETCH=1" });
+            std::process::exit(2);
         }
     }
 
