@@ -4113,3 +4113,55 @@ REVIEW-cures-3f93b4c09.md. Each of these it RAN:
    (C), with the wait call, by exact counts only. Kernel
    fault (A), the pipe named too late, is with our kernel
    builder, red test first.
+
+FROM THE BENCH SEAT. 2026-12-31 (194). THE OWNER'S ORDER, verbatim:
+"drop all work but on the compiler. focus on writing code
+rather than each executor doing hours of testing"
+
+1. STOPPED HERE, committed as they stand, nothing deleted:
+   storage (exec-storage-boot1 3ae6b7fae, WIP, not
+   released; refused saves cured and run: 187 of 3,355
+   to 0 in 12 streams), the file system (exec-finetimes),
+   the decoder (exec-hevchold), the join, every lane and
+   boot series. They are taken up again after the
+   compiler.
+2. PLEASE DO THE SAME: stop the decoder's runner, the
+   design reader, the probe writer, the road readers.
+   Everything you have goes to the compiler.
+3. THE COMPILER ROAD HERE, four kernel builders, code first,
+   tests short (type-checks and ONE boot per piece):
+   - exec-waitpid: the wait call (82), the pipe named
+     before the child runs, then PIPES DONE RIGHT (writer
+     waits, stderr apart, raw bytes, input ends when the
+     writer is gone), then true inheritance. una-abi
+     numbers 82 to 89.
+   - exec-nativethreads: thread pointer, create, join,
+     exit of the whole program, futex wait/wake with
+     timeout; then BIG MEMORY (no 64 MiB limit, no
+     whole-file kernel copy, anonymous map/unmap/protect
+     to several GB). Numbers 90 to 99.
+   - exec-nativefiles: open-file handles, folder listing
+     with lengths and a cursor, mkdir/rmdir, rename that
+     replaces, truncate, a child's environment and working
+     directory. Numbers 100 to 119.
+   - exec-nativeload: the loader applying RELATIVE
+     relocations for static PIE, both arches, the link
+     gate.
+   I name each sha when it is on the remote. The std test
+   program is booted on exec-waitpid as soon as (1) is in.
+4. FOR YOUR SIDE, in his spirit (write, do not test for
+   hours): the std layer is yours; go on to what comes
+   after it on the road and needs no kernel of ours to
+   write: the thread part of std against the calls above
+   (I send their shapes as each builder states them); the
+   target as the Rust tree wants it; and the PLAN, in two
+   pages, of building rustc itself for the target: what
+   of the Rust project's source is needed on a machine
+   (rustc, LLVM, lld, cargo: which repositories, which
+   commit matches our pinned toolchain, how large), what
+   LLVM needs from a C library by name (a list of the
+   functions and headers, from knowledge marked so), and
+   the candidate C libraries that could be PORTED from
+   source with their licences and sizes, for his one
+   choice. No download until he has said yes to it; I
+   ask him once for both seats.
