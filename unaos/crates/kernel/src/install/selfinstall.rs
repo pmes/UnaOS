@@ -463,6 +463,7 @@ pub fn write_ssd_confirmed(out: &mut dyn FnMut(&str), force: bool, _confirm: Opt
 /// the stage lines). Every refusal, the grant and the write are this function's for both callers.
 #[cfg(feature = "ahci-write")]
 fn write_ssd_inner(out: &mut dyn FnMut(&str), force: bool, _confirm: Option<&str>, want: Option<&str>, mut glass: Option<Glass<'_>>) -> GlassOutcome {
+    let _patient = crate::drivers::diskcmd::patient();
     let (gport, glayout, dry) = match &glass {
         Some(g) => (Some(g.port), g.layout, g.dry_run),
         None => (None, None, false),
@@ -1638,6 +1639,7 @@ fn beside_refuse(out: &mut dyn FnMut(&str), why: &str) {
 /// UnaFS → the neighbours read back. The verb's `login` gate (R100) runs before this.
 #[cfg(feature = "ahciroot")]
 pub fn write_beside(out: &mut dyn FnMut(&str), typed: &str, want: Option<&str>) {
+    let _patient = crate::drivers::diskcmd::patient();
     let Some((port, sel)) = first_ahci() else { return beside_refuse(out, "no-disk (no AHCI disk is registered)") };
     let p = match probe(sel, port) {
         Ok(p) => p,

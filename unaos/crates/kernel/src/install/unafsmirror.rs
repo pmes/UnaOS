@@ -109,10 +109,12 @@ pub fn clone_span<T: InstallTarget>(t: &mut T, src: &Source, cp: &ClonePlan) -> 
     let mut next_report = cp.sectors / 8;
     for (s, d, n) in cp.chunks(CHUNK) {
         let b = &mut buf[..(n as usize) * 512];
-        for i in 0..n as usize {
-            dev.read_sector(s + i as u64, &mut b[i * 512..(i + 1) * 512]).map_err(|_| CloneError::Io)?;
-        }
-        t.write_sectors(d, b).map_err(|_| CloneError::Io)?;
+        let failed = |what: &str, lba: u64| {
+            serial_println!("[install] unafs mirror: {} failed at lba {} (+{} of {} sectors)", what, lba, done, cp.sectors);
+            CloneError::Io
+        };
+        dev.read_sectors(s, b).map_err(|_| failed("read", s))?;
+        t.write_sectors(d, b).map_err(|_| failed("write", d))?;
         done += n;
         if done >= next_report {
             serial_println!("[install] unafs mirror {}/{} MiB", amber_core::sectors_mib(done), amber_core::sectors_mib(cp.sectors));

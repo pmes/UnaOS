@@ -244,6 +244,12 @@ fn sick_legs(d: &Disk) {
     let mut said = Ok(());
     let (_, draw_ms) = inject::slow(2_000, || ms_of(|| { said = super::diskcmd::as_render(read); true }));
     let draw_ok = said == Err(BlockError::Busy) && draw_ms <= 150;
+    // INSTALLWAIT: the same task and the same two seconds, inside an install.
+    let (patient, _) = inject::slow(2_000, || super::diskcmd::as_render(|| {
+        let _install = super::diskcmd::patient();
+        ms_of(|| read().is_ok())
+    }));
+    let draw_ok = draw_ok && patient;
     let after = read().is_ok() && (d.flush)().is_ok();
 
     // 3. A flush that needed a reset is an error, and the one after it is not.

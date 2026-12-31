@@ -447,8 +447,31 @@ fn me() -> u64 {
 
 static FORCE_RENDER_TID: AtomicU64 = AtomicU64::new(0);
 
+static PATIENT_TID: AtomicU64 = AtomicU64::new(0);
+
+/// INSTALLWAIT: until this is dropped the calling task has a disk's full time, also when it is the one that draws. An install
+/// typed in the shell runs on that task and holds the screen from its first write to its last whatever the disk does; the
+/// drawing bound (100 ms, no recovery) only made one slow write among gigabytes the end of it.
+#[must_use = "the full time ends when this is dropped"]
+pub struct Patient(bool);
+
+pub fn patient() -> Patient {
+    Patient(PATIENT_TID.compare_exchange(0, me(), AcqRel, Relaxed).is_ok())
+}
+
+impl Drop for Patient {
+    fn drop(&mut self) {
+        if self.0 {
+            PATIENT_TID.store(0, Release);
+        }
+    }
+}
+
 /// Is this the task that draws the screen? It never waits for a held disk: it is told Busy at once.
 pub fn on_render() -> bool {
+    if PATIENT_TID.load(Relaxed) == me() {
+        return false;
+    }
     let f = FORCE_RENDER_TID.load(Relaxed);
     if f != 0 && crate::arch::sched::current_id() == Some(f) {
         return true;
