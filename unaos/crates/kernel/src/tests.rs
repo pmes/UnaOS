@@ -565,6 +565,7 @@ fn ensure_netring3() {
 fn ensure_native() {
     static DONE: AtomicBool = AtomicBool::new(false);
     if !DONE.swap(true, Ordering::AcqRel) {
+        #[cfg(feature = "witness")]
         register("nativethreads", crate::nativetest::selftest);
     }
 }

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// CHARTER: Kernel — scheduler (NATIVETHREADS: the thread calls of native programs; no preference, no store)
+// CHARTER: Kernel — shared-core (NATIVETHREADS: the thread calls of native programs; no preference, no store)
 //! NATIVETHREADS — the bodies of the thread calls, one for both arches: SYS_THREAD_SPAWN's second half, SYS_THREAD_START,
 //! SYS_THREAD_JOIN, SYS_THREAD_DETACH, SYS_THREAD_PTR, SYS_FUTEX_WAIT_FOR, SYS_QUERY_NUM. What an arch supplies is in its
 //! `syscall.rs` (`thread_home`, `slot_gen`, `thread_memory_ok`, `thread_spawn`, `futex_word`) and its `sched.rs` (the

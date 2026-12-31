@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// CHARTER: Kernel — scheduler (NATIVETHREADS: `tests nativethreads`, a program that is run and judged; no preference)
+// CHARTER: Kernel — shared-core (NATIVETHREADS: `tests nativethreads`, a program that is run and judged; no preference)
 //! `tests nativethreads` — NATIVE.ELF (crates/user-native) run once per way a threaded program ends:
 //! `:: NATIVETHREADS: parts=<bits>/<all> exit=<status> fault=<0|1> last=<status> back=<n>/4 queue=<n>/40 ms=<n> -> PASS|FAIL|NOT RUN ::`
 //! `parts`: one bit per thread call that held to its contract, set by the program itself. `back`: how many of the four

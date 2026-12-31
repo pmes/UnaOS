@@ -87,7 +87,7 @@ file arch/aarch64/boot_tegra.rs KERNEL size=8548 mods=0 mentions=0 tokens=0 -- O
 file arch/aarch64/boot_virt.rs KERNEL size=4106 mods=0 mentions=0 tokens=0 -- QEMU virt boot entry (boot path)
 file arch/aarch64/bpmp_tegra.rs KERNEL size=9830 mods=0 mentions=0 tokens=0 -- the Orin BPMP mailbox driver (clocks and resets)
 file arch/aarch64/cache.rs KERNEL size=2069 mods=0 mentions=0 tokens=0 -- aarch64 cache maintenance (memory)
-file arch/aarch64/exceptions.rs KERNEL size=19225 mods=0 mentions=0 tokens=0 -- aarch64 exception vectors (interrupts and the syscall trap)
+file arch/aarch64/exceptions.rs KERNEL size=24049 mods=0 mentions=0 tokens=0 ledger=SR11184 -- aarch64 exception vectors (interrupts and the syscall trap)
 file arch/aarch64/fdt_tegra.rs KERNEL size=35136 mods=0 mentions=0 tokens=0 -- the Orin device tree reader (boot path)
 file arch/aarch64/ga10b_port.rs KERNEL size=14166 mods=0 mentions=0 tokens=0 -- the Orin GPU register port (driver)
 file arch/aarch64/ga10b_probe.rs KERNEL size=81527 mods=0 mentions=0 tokens=0 -- the Orin GPU probe (driver)
@@ -538,7 +538,7 @@ file net_sntp.rs APP-DEBT ceiling=1493 owner=ZIRCON queue=KWOUT-ZIRCON ruled:R14
 file net_sntp_client.rs APP-DEBT ceiling=6357 owner=ZIRCON queue=KWOUT-ZIRCON ruled:R142 -- the SNTP time client: a service; the kernel clock only takes the time
 file net_tick.rs APP-DEBT ceiling=6577 owner=ZIRCON queue=KWOUT-ZIRCON ruled:R142 mentions=2 tokens=3 -- mixed by the mention rule: names app code (net_sntp_client.rs 2) (split owed: the kernel part stays)
 file smolnet.rs APP-DEBT ceiling=44192 owner=ZIRCON queue=KWOUT-ZIRCON ruled:R142 mentions=11 tokens=24 -- mixed by the mention rule: names app code (net_sntp.rs 6, net_dns.rs 5, video/notify.rs 1) (split owed: the kernel part stays)
-file arch/aarch64/kstack.rs KERNEL size=14513 mods=0 mentions=0 tokens=0 ledger=SR10306 -- the guarded kernel stacks of tasks and programs
+file arch/aarch64/kstack.rs KERNEL size=14542 mods=0 mentions=0 tokens=0 ledger=SR11183 -- the guarded kernel stacks of tasks and programs
 file arch/aarch64/stackguard.rs KERNEL size=5937 mods=0 mentions=0 tokens=0 ledger=SR10372 -- the unmapped page below every kernel stack, and the fault that names it
 file video/stopscreen.rs KERNEL size=3798 mods=0 mentions=0 tokens=0 ledger=SR10373 -- the words on the glass when the machine dies
 file arch/x86_64/linuxabi/history.rs KERNEL size=5882 mods=0 mentions=0 tokens=0 ledger=SR10437 -- the Linux personality's own self-test: what a real Linux program adds to a file's version history (`tests linuxhistory`)
@@ -1400,3 +1400,18 @@ mitem fs/unafs.rs::one_disk kernel -- the native volume: are two handles one dis
 mitem fs/fat.rs::same_device kernel -- are two handles one disk
 raise video/dialog.rs ceiling=42045 ledger=SR11140 -- exec-storage +159: two notices that stay until they are answered
 raise hw.rs ceiling=20155 ledger=SR11143 -- exec-storage +159: is this computer a Mac, for the words that say how to start a disk
+file futex.rs KERNEL size=4755 mods=0 mentions=0 tokens=0 ledger=SR11182 -- where tasks wait on an address, both arches
+file threads.rs KERNEL size=2748 mods=0 mentions=0 tokens=0 ledger=SR11180 -- the thread calls of native programs, both arches
+file nativetest.rs WITNESS ledger=SR11180 -- `tests nativethreads`: runs a program and judges how it ended
+mitem arch/x86_64/clockcore.rs::ns kernel -- the x86 clock: AP sync, masks, ms
+mitem arch/aarch64/syscall.rs::slot_gen kernel -- the generation of an address space
+mitem arch/aarch64/syscall.rs::settle_program kernel -- a program whose last thread left is settled in the process table
+mitem arch/aarch64/sched.rs::program_id kernel -- the aarch64 scheduler: the program a thread belongs to
+mitem arch/aarch64/syscall.rs::fault_ends kernel -- a fault in one thread ends its program
+mitem arch/aarch64/syscall.rs::note_killed kernel -- a program that was killed is settled in the process table
+mitem arch/aarch64/sched.rs::Park kernel -- the aarch64 scheduler: what a sleep answered
+mitem arch/aarch64/sched.rs::spawn_user_slot_named kernel -- the aarch64 scheduler: a program's first thread
+mitem arch/x86_64/sched.rs::end_siblings kernel -- the x86 scheduler: a program's end reaches its other threads
+raise arch/aarch64/syscall.rs ceiling=570328 ledger=SR11185 -- the thread calls' dispatch and program end on aarch64
+raise arch/x86_64/syscall.rs ceiling=615606 ledger=SR11186 -- the thread calls' dispatch and program end on x86
+raise tests.rs ceiling=309125 ledger=SR11187 -- one more test by name
