@@ -373,8 +373,8 @@ Against: 76456a688bc0ed897fa23a677d4ddb5b3fdb575a (1.101.0-nightly (76456a688 20
 @@ -48,4 +48,15 @@
  }
  
-+/// Nothing stops the rest of the tree on UnaOS yet: there is no way to say that a child ends with
-+/// its parent.
++/// Nothing to set up on UnaOS: a request to stop from the keyboard reaches the program and all of
++/// its descendants, as with a process group on Unix.
 +#[cfg(target_os = "unaos")]
 +mod imp {
 +    pub type Setup = ();
