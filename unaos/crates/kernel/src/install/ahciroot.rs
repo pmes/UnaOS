@@ -68,7 +68,7 @@ pub fn ours_unafs_part_r(port: u8) -> Result<Option<(u64, u64)>, ()> {
         return Ok(None);
     }
     // BESIDERERUN (SR10861): a beside install that did not finish is nobody's root; held as one, its partitions could not be reused.
-    if beside && super::selfinstall::unfinished_on(&t).map_err(|_| ())? {
+    if beside && p.unfinished_on(&t).map_err(|_| ())? {
         return Ok(None);
     }
     Ok(Some((rows[0].entry.first_lba, rows[0].entry.last_lba)))

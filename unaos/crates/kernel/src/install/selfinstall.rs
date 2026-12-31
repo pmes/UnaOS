@@ -1586,6 +1586,13 @@ fn beside_unfinished<T: InstallTarget>(t: &T, rt: &super::gpt::RawTable) -> Opti
     Some(BesidePlan { plan, free: (esp.0, ufs.1), slots: [s0, s1], existing: base.entries.len(), base, again: true, laid: true })
 }
 
+impl Probe {
+    /// [`unfinished_on`], asked of the probed disk.
+    pub fn unfinished_on<T: InstallTarget>(&self, t: &T) -> Result<bool, InstallError> {
+        unfinished_on(t)
+    }
+}
+
 /// Does this disk hold a beside install that did not finish? Then its UnaFS volume is not a root (`ahciroot`). A disk that could
 /// not be read is an error, not a "no".
 pub fn unfinished_on<T: InstallTarget>(t: &T) -> Result<bool, InstallError> {

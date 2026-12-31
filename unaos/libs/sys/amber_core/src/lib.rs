@@ -43,7 +43,7 @@ pub mod salt;
 pub mod source;
 pub mod verify;
 
-pub use gpt::{choose_volume, Choice};
+pub use gpt::{choose_volume, Choice, GptError};
 pub use clone::ClonePlan;
 pub use crc32::crc32;
 pub use plan::{Part, PartKind, PartReq, Plan, PlanError, Size};
