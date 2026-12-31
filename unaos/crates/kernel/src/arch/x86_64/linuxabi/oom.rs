@@ -74,7 +74,8 @@ fn say_record() {
     }
 }
 
-/// What is left of a branch of which a part was chosen (`choice.rs`), and the time in `oom` of that part. It goes next when a page is lacking still.
+/// What is left of a branch of which a part was chosen (`choice.rs`), and the time in `oom` of that part. It goes when a page is lacking again and
+/// the new choice falls on it.
 /// By [`ProcInfo::born`]: the next run has the same pids, and may be full within the minute (SR11033).
 struct Rest {
     who: [u64; 64],
@@ -226,19 +227,30 @@ fn choose() -> Did {
         // A program that is ending is not chosen again, whoever asked it to, and is in no sum: not either when its time is over (SR11028).
         let of = |f: &dyn Fn(&ProcInfo) -> bool| (0..64).filter(|k| all.get(*k).is_some_and(|i| f(i))).fold(0u64, |m, k| m | 1 << k);
         let mut on = of(&|i| i.is_live() && !i.is_ending());
-        let next = on & of(&|i| rest.who[..rest.n].contains(&i.born));
+        let left = on & of(&|i| rest.who[..rest.n].contains(&i.born));
         let stuck = rest.n != 0 && all.iter().any(|i| i.oom.load(Ordering::Acquire) == rest.of && coming(i, ms) == Some(false));
-        let mut part = 0;
+        let mut next = 0;
         if stuck {
-            on &= !next; // the first part gave nothing for a fault of its own: nobody of the rest ends for that
+            on &= !left; // the first part gave nothing for a fault of its own: nobody of the rest ends for that
         } else if ms < rest.of.max(GAVE_BACK.load(Ordering::Acquire)) + REST_MS {
-            part = next;
+            // With what they have forked since: makers are before their children in the table.
+            next = (0..64).filter(|k| on >> k & 1 != 0).fold(left, |m, k| {
+                let made = all.get(k).is_some_and(|i| (0..k).any(|j| m >> j & 1 != 0 && all.get(j).is_some_and(|o| i.made_by(o))));
+                m | (made as u64) << k
+            });
         }
         rest.n = 0;
-        if part == 0 && on != 0 {
+        let mut part = 0;
+        if on != 0 {
             let after;
             (part, after) = if crate::frames::pool_total() != 0 { super::choice::pick(&all, on, c.who) } else { (by_share(&all, on), 0) };
-            for i in (0..64).filter(|k| after >> k & 1 != 0).filter_map(|k| all.get(k)) {
+            // Always chosen anew, among all. The rest goes too when everyone chosen is of it; when somebody else holds the memory it is
+            // spared (SR11034).
+            let its_own = part != 0 && part & !next == 0;
+            if its_own {
+                part = next;
+            }
+            for i in (0..64).filter(|k| !its_own && after >> k & 1 != 0).filter_map(|k| all.get(k)) {
                 let n = rest.n;
                 rest.who[n] = i.born;
                 rest.n += 1;

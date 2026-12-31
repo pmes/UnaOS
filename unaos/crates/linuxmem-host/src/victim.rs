@@ -504,7 +504,7 @@ tests! {
         assert_eq!((of(&a), of(&b)), ((a.pid, 1), (b.pid, 1)));
     }
 
-    /// The kernel's road: the rest of the branch goes when somebody takes what the first part gave; a minute later it is forgotten; and
+    /// The kernel's road: when somebody else takes what the first part gave, that one goes and not the rest, at once or a minute later; and
     /// nobody of the rest ends when the first part gives nothing back.
     f51_the_second_step {
         for what in ["again", "a minute later", "stuck"] {
@@ -526,10 +526,54 @@ tests! {
                 others(); others();
                 NOW.fetch_add(if what == "again" { 50_000 } else { 61_000 }, Relaxed);
                 assert!(asks());
-                assert_eq!((asked(&e), asked(&o)), (what == "again", what != "again"), "{what}");
+                assert!(!asked(&e) && asked(&o), "{what}: the editor ends for what the other holds");
                 println!("   {what}: {} goes, of an editor of 100 and one of 130", if asked(&e) { "the editor" } else { "the other" });
             }
         }
+    }
+
+    /// SR11034: who goes when a page is lacking again, after four cc of a make have ended. Another four of the same make: they and the make,
+    /// within the minute; they alone, later. A hog elsewhere: the hog, and the make lives.
+    f55_the_rest_goes_only_for_its_own_doing {
+        for (what, after) in [("its own", 40_000), ("its own", 61_000), ("a hog", 1_000)] {
+            if arch::memory::POOL.get().is_none() { boot(2048) } else { clean() }
+            let s = sh();
+            let e = run("editor", Some(&s), 100);
+            let make = run("make", Some(&s), 5);
+            let four = || -> Vec<I> { (0..4).map(|_| run("cc", Some(&make), 60)).collect() };
+            let a = run("asker", Some(&s), 0);
+            let asks = || as_task(&a, || oom::again(&mut fs::diskwait::Wait::alone(), None));
+            let v = four();
+            assert!(asks() && v.iter().all(asked) && !asked(&make) && !asked(&e));
+            others(); others();
+            let new = if what == "its own" { four() } else { vec![run("hog", Some(&s), 500)] };
+            NOW.fetch_add(after, Relaxed);
+            assert!(asks());
+            println!("   {what}, {after} ms later: new ones end={}, make ends={}, editor ends={}", new.iter().filter(|i| asked(i)).count(), asked(&make), asked(&e));
+            assert!(new.iter().all(asked) && !asked(&e));
+            assert_eq!(asked(&make), what == "its own" && after < 60_000);
+            others(); others();
+        }
+    }
+
+    /// SR11034, the harness writer's case: an editor starts its four helpers again at once. The next shortage ends it with the new ones, and no swarm
+    /// without a starter is left, for which somebody of 90 would end.
+    f56_the_rest_goes_with_what_it_started_since {
+        boot(2048);
+        let s = sh();
+        let e = run("editor", Some(&s), 100);
+        let four = || -> Vec<I> { [90, 80, 60, 50].iter().map(|m| run("helper", Some(&e), *m)).collect() };
+        let (o, a) = (run("other", Some(&s), 90), run("asker", Some(&s), 0));
+        let asks = || as_task(&a, || oom::again(&mut fs::diskwait::Wait::alone(), None));
+        let v = four();
+        assert!(asks() && v.iter().all(asked) && !asked(&e));
+        others(); others();
+        let v = four();
+        assert!(asks());
+        println!("   new helpers end={}, editor ends={}, the one of 90 ends={}", v.iter().filter(|i| asked(i)).count(), asked(&e), asked(&o));
+        assert!(v.iter().all(asked) && asked(&e) && !asked(&o));
+        others(); others();
+        assert!(proc::snapshot().iter().filter(|i| i.is_live()).count() == 3);
     }
 
     /// SR11033: what one run remembers is nothing to the next, whose programs have the same pids. A family of the first run ends in part; within the

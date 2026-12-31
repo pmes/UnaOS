@@ -12,8 +12,11 @@ no boot has run it. What each candidate did in each case is kept apart, in `runs
    come back as pages and is not counted. A program that is ending already is not chosen and is in no sum; what somebody shares with it alone is.
 3. **The branch:** from the first program down into the largest branch, while that holds at least what its top holds by itself, and F.
    F is 128 MB. One copy that holds F and twice what any other copy of its node does ends alone.
-4. **Two steps:** first the deepest part of the branch that gives F. The rest goes when a page is lacking still. It is forgotten a minute after
-   the first part came back (the minute is a judgement, not measured), and it does not go when the first part gave nothing for a fault of its own.
+4. **Two steps:** first the deepest part of the branch that gives F. What is left of the branch is remembered for a minute after the first part
+   came back (the minute is a judgement, not measured). When a page is lacking again the choice is made anew, among all. The rest goes only if
+   everyone whom the new choice names is of the rest, or was forked by one of it since; then the whole rest goes. When the new choice names anybody else,
+   that one goes by the ordinary rule, and the old rest is forgotten (SR11034). The rest does not go when the first part gave nothing for a fault of
+   its own, and one run remembers nothing of another (SR11033). The tables below stop after the first part: none of them has tried this step.
 5. **Process groups:** what hangs under one program and holds as much as it is no swarm when it is of several process groups. The largest
    group ends alone, and nobody is next.
 6. **The first program:** its end is the end of the run. While it holds less than F by itself, the largest of its branches and of its own
