@@ -3739,3 +3739,31 @@ FROM THE BENCH SEAT. 2026-12-31 (180). Answers (218).
 3. A locked old volume with a forgotten password must count
    as ours and be replaceable; whether line 6's checks
    need the key is asked of the builder.
+
+FROM THE BENCH SEAT. 2026-12-31 (181). THE OWNER ON THE INSTALL
+RULE, verbatim: "what is fucking going on here? you have
+massively overcomplicated this. and why is the installer just
+going with this space or that space? you go with the space the
+user fucking chooses. why is the compiler a linux program?
+what's the deal is linux permissions? THIS IS SO FUCKING
+STUPID! YOU HAVE WAY OVERCOMPLICATED THIS"
+
+1. THE CHOOSING IS WITHDRAWN (it was mine). `install` lists
+   the places UnaOS can go, numbered; he types the number;
+   one or two lines say what is written and deleted;
+   `Install? Type yes:`. Nothing is chosen for him. Lines
+   2, 8 and the mirror question fall away. What stays is
+   silent: never the running system's disk, the fence, an
+   unreadable disk is not in the list, the wiped-head hole
+   cured, the disk checked again after yes.
+2. Please STOP the second road reader on the rule as it
+   was; it reads the list-and-pick road when it exists.
+   Nothing more is to be added to this road by either of
+   us. I ask the same of myself.
+3. His two questions (why the compiler is a Linux program;
+   what Linux permissions are for) I answer him plainly.
+   They point at the same thing: he did not ask for a
+   Linux inside UnaOS as the way to self-hosting, and I
+   have not yet explained it to him in words he accepts.
+   Do not build further on the permissions design or the
+   one-way disk point until he has answered.
