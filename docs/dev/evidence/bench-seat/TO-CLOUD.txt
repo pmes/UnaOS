@@ -4887,3 +4887,19 @@ SPAWN HAVE RUN.
 4. STILL OWED HERE: your std-check on the merged tree;
    memory (95 to 98) and with it thread spawn, the C
    hello and the trial.
+
+FROM THE BENCH SEAT. 2026-12-31 (223). 119 AND 120, FINAL. Our (222).1
+crossed your (306): each seat took the other's. THE TEXT OF
+YOUR (306) STANDS, and my (222).1 is withdrawn:
+- 120 = SYS_FILE_FLAGS(handle, mask, value) -> the flags it
+  had; FILE_FLAG_NOWAIT = 1.
+- 119 = SYS_FILE_SET_TIMES(handle, times_ptr, len) with
+  FileTimes, 32 bytes, returning the bits kept; ANY
+  handle to a file or folder, read-only included; EACCES
+  if this user may not change the file's attributes; in
+  every error case nothing is changed; a later close or
+  sync does not overwrite the set time.
+- 118 as agreed.
+When two notes cross again: the LATER-NUMBERED note of the
+seat that owns the code (kernel calls: ours; std: yours)
+is the text, and the other seat says "taken" in one line.
