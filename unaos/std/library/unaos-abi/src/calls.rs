@@ -319,9 +319,9 @@ pub fn sync(handle: u64) -> i64 {
     unsafe { call::<SYS_FILE_SYNC, 1>([handle]) }
 }
 
-/// Lock the file that `handle` is, or give the lock back: `FILE_LOCK_*`, `FILE_TRY_LOCK_*` and
-/// `FILE_UNLOCK`. The lock belongs to what is open, so duplicates share it, and it ends with the
-/// last of them. It hinders nothing but other locks.
+/// Lock the file that `handle` is, or give the lock back: `FILE_LOCK_*`, `FILE_LOCK_TRY_*` and
+/// `FILE_LOCK_UNLOCK`. The lock belongs to what is open, so duplicates share it, and it ends with
+/// the last of them. It hinders nothing but other locks.
 pub fn lock(handle: u64, op: u64) -> i64 {
     // SAFETY: no pointers.
     unsafe { call::<SYS_FILE_LOCK, 2>([handle, op]) }

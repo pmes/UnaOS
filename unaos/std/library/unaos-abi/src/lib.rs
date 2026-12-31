@@ -200,9 +200,9 @@ pub const SYS_FILE_FLAGS: u64 = 120;
 pub const FILE_LOCK_SHARED: u64 = 1;
 pub const FILE_LOCK_EXCLUSIVE: u64 = 2;
 /// The two above, but `EAGAIN` instead of waiting.
-pub const FILE_TRY_LOCK_SHARED: u64 = 3;
-pub const FILE_TRY_LOCK_EXCLUSIVE: u64 = 4;
-pub const FILE_UNLOCK: u64 = 5;
+pub const FILE_LOCK_TRY_SHARED: u64 = 3;
+pub const FILE_LOCK_TRY_EXCLUSIVE: u64 = 4;
+pub const FILE_LOCK_UNLOCK: u64 = 5;
 
 /// A flag of `SYS_FILE_FLAGS`: what would wait answers `EAGAIN`.
 pub const FILE_FLAG_NOWAIT: u64 = 1;
