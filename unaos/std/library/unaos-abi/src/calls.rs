@@ -410,6 +410,64 @@ pub fn rename_new(from: &str, to: &str) -> i64 {
     rename_call::<SYS_FILE_RENAME_NEW>(from, to)
 }
 
+// ---- from a folder's handle ----
+//
+// `folder` is the folder itself, whatever it is called by now. `name` is one name or several with
+// `/` between them, none of them empty, `.` or `..`, or it is `EINVAL`.
+
+/// Open, as `open` does.
+pub fn open_at(folder: u64, name: &str, flags: u64) -> i64 {
+    // SAFETY: `name` is readable for its length.
+    unsafe { call::<SYS_FILE_OPEN_AT, 4>([folder, name.as_ptr() as u64, name.len() as u64, flags]) }
+}
+
+pub fn stat_at(folder: u64, name: &str, out: &mut FileStat) -> i64 {
+    // SAFETY: `name` is readable for its length and `out` is a writable FileStat.
+    unsafe {
+        call::<SYS_STAT_AT, 4>([
+            folder,
+            name.as_ptr() as u64,
+            name.len() as u64,
+            out as *mut _ as u64,
+        ])
+    }
+}
+
+/// Remove a file (`REMOVE_FILE`) or an empty folder (`REMOVE_FOLDER`).
+pub fn remove_at(folder: u64, name: &str, what: u64) -> i64 {
+    // SAFETY: `name` is readable for its length.
+    unsafe { call::<SYS_REMOVE_AT, 4>([folder, name.as_ptr() as u64, name.len() as u64, what]) }
+}
+
+pub fn make_folder_at(folder: u64, name: &str) -> i64 {
+    // SAFETY: `name` is readable for its length.
+    unsafe { call::<SYS_FOLDER_MAKE_AT, 3>([folder, name.as_ptr() as u64, name.len() as u64]) }
+}
+
+/// Rename from one folder to another or in the same one, as `rename` does, or with `RENAME_NEW` as
+/// `rename_new`.
+pub fn rename_at(from_folder: u64, from: &str, to_folder: u64, to: &str, flags: u32) -> i64 {
+    let req = RenameAt {
+        from_folder,
+        from_ptr: from.as_ptr() as u64,
+        from_len: from.len() as u64,
+        to_folder,
+        to_ptr: to.as_ptr() as u64,
+        to_len: to.len() as u64,
+        flags,
+        reserved: 0,
+    };
+    // SAFETY: `req` is a readable RenameAt, and both names are readable for their lengths.
+    unsafe { call::<SYS_RENAME_AT, 2>([&raw const req as u64, size_of::<RenameAt>() as u64]) }
+}
+
+/// What there is to say of the volume that holds the file or folder `handle`.
+pub fn volume_stat(handle: u64, out: &mut VolumeStat) -> i64 {
+    let len = size_of::<VolumeStat>() as u64;
+    // SAFETY: `out` is a writable VolumeStat.
+    unsafe { call::<SYS_VOLUME_STAT, 3>([handle, out as *mut _ as u64, len]) }
+}
+
 // ---- sockets ----
 
 /// A new socket, `NET_STREAM` or `NET_DATAGRAM`.

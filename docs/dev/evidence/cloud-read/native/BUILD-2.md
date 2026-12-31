@@ -1,11 +1,20 @@
 # BUILD-2: std's platform part, written against the kernel's new calls
 
 Rust's std for UnaOS is written in full but for links and permissions (sockets: `NET-1.md`): threads, thread-local data, locks,
-children with pipes and environment, files and folders on handles, memory by mapping, unwinding. **None of the new part has
-run on UnaOS.** It ran on `tk2.py`, a Linux program in my scratch folder that answers UnaOS's calls as una-abi describes
+children with pipes and environment, files and folders on handles, memory by mapping, unwinding. **Little of the new part
+has run on UnaOS** (next section). It ran on `tk2.py`, a Linux program in my scratch folder that answers UnaOS's calls as una-abi describes
 them. It shows that std agrees with that text, and nothing about the kernel.
 
-BUILD-1's std ran on UnaOS (x86_64, QEMU, one boot, by the kernel seat): 20 passed, 10 lacking, as predicted.
+## Runs on UnaOS itself, all by the kernel seat, x86_64
+
+| What | Kernel | Last line | A pass? |
+| --- | --- | --- | --- |
+| BUILD-1's std-check, one boot in QEMU | before the new calls | 20 passed, 10 lacking, as predicted | yes |
+| std-check of 26b590e230, on UnaOS's own volume on USB | `exec-nativefiles` d4cd1a4b1 | 21 passed, 26 lacking (26 expected), 1 failed | **no** |
+
+In the second, `env: current_exe` is NotFound: the kernel shell's `bg` starts a program without its own path, so call 117 has none to
+tell. A program started by call 83 has one. The kernel seat mends that; the check is right. `fs: read_dir` with its 300 names passes
+there since a cure in the kernel.
 
 ## At the other seat
 

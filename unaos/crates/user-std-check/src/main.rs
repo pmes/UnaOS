@@ -16,15 +16,16 @@
 //! The child is /apps/std-child.ELF if none is named. What the kernel has is `all`, `none`, or the numbers that begin
 //! the lines of `PIECES`, such as `82,91,95`; without it the table's own `true` and `false` count.
 //!
-//! It writes only in files and a folder of its own name in the current folder and removes them.
+//! It writes only in files and folders of its own name in the current folder, and one in the user's home, and removes
+//! them.
 
-#![feature(gethostname, rename_noreplace)]
+#![feature(dirfd, gethostname, rename_noreplace)]
 
 use std::cell::Cell;
-use std::fs::{self, File, OpenOptions, TryLockError};
+use std::fs::{self, Dir, File, OpenOptions, TryLockError};
 use std::io::{self, BufRead, BufReader, ErrorKind, IsTerminal, Read, Seek, SeekFrom, Write};
 use std::net::{Ipv4Addr, Ipv6Addr, Shutdown, TcpListener, TcpStream, ToSocketAddrs, UdpSocket};
-use std::os::unaos::fs::MetadataExt;
+use std::os::unaos::fs::{MetadataExt, volume_stat};
 use std::os::unaos::io::{FromRawHandle, HandleExt, IntoRawHandle, OwnedHandle};
 use std::os::unaos::process::{ChildExt, CommandExt};
 use std::path::Path;
@@ -55,10 +56,10 @@ const PIECES: &[(&str, bool, &[&str])] = &[
     ("104+ and whose a file is", false, &[OWNER]),
     ("106 set the length", false, &[CUT]),
     ("107 to the disk", false, &[TO_DISK]),
-    ("109 a second handle", false, &[CLONE, TO_FILE, LOCK, NO_WAIT, NET_CHILD]),
+    ("109 a second handle", false, &[CLONE, DIR, TO_FILE, LOCK, NO_WAIT, NET_CHILD]),
     ("110 list a folder", false, &[LIST, FOLDERS]),
-    ("111 and 112 folders", false, &[LIST, FOLDERS, TIMES]),
-    ("113 rename", false, &[RENAME, REPLACE]),
+    ("111 and 112 folders", false, &[LIST, FOLDERS, TIMES, DIR, DIR_REMOVE]),
+    ("113 rename", false, &[RENAME, REPLACE, DIR]),
     ("114 remove", false, &[FOLDERS, RENAME, RENAME_NEW, NEW, LOCK]),
     ("115 and 116 current folder", false, &[CHDIR, WHERE]),
     ("117 what a program was started with", false, &[EXE, WHERE, MANY]),
@@ -69,6 +70,12 @@ const PIECES: &[(&str, bool, &[&str])] = &[
     ("130 their options", false, &[NET_TIME, NET_OPTIONS]),
     ("131 groups of machines", false, &[NET_GROUP]),
     ("132 names of machines", false, &[NET_NAMES]),
+    ("140 open from a folder's handle", false, &[DIR]),
+    ("141 look from there", false, &[DIR_STAT]),
+    ("142 remove from there", false, &[DIR_REMOVE]),
+    ("143 make a folder from there", false, &[DIR_MAKE]),
+    ("144 rename from there", false, &[DIR_RENAME]),
+    ("145 what a volume holds", false, &[VOLUME]),
 ];
 
 const NO_CALL: &str = "this kernel does not have the call (os error 38) (Unsupported)";
@@ -96,8 +103,12 @@ fn known(check: &str) -> Option<&'static str> {
             checks.contains(&check) && named && !has(piece, *table)
         })
     };
+    let there =
+        |n: &str| PIECES.iter().any(|(p, table, _)| p.split(' ').next() == Some(n) && has(p, *table));
     match check {
         _ if !lacks("") => None,
+        // `remove_dir_all` takes files away by name only if it cannot do so from the folder's handle.
+        FOLDERS if there("140") && there("142") && !["100", "110", "111"].iter().any(|n| lacks(n)) => None,
         BIG => Some(NO_ROOM),
         WHERE if !["82", "83", "84", "89", "100"].iter().any(|n| lacks(n)) => Some(NOT_TOLD),
         HANDLES if !["83", "84", "100"].iter().any(|n| lacks(n)) => Some(NO_REQUEST),
@@ -153,6 +164,12 @@ const REPLACE: &str = "fs: rename replaces a file that is there";
 const RENAME_NEW: &str = "fs: rename_noreplace, which replaces nothing";
 const OWNER: &str = "fs: whose a file is";
 const FOLDERS: &str = "fs: make and remove folders";
+const DIR: &str = "fs: a folder's handle follows the folder";
+const DIR_STAT: &str = "fs: metadata from a folder's handle";
+const DIR_REMOVE: &str = "fs: remove from a folder's handle";
+const DIR_MAKE: &str = "fs: make a folder from a folder's handle";
+const DIR_RENAME: &str = "fs: rename from one folder's handle to another's";
+const VOLUME: &str = "fs: how much a volume holds";
 const CUT: &str = "fs: cut a file short";
 const TO_DISK: &str = "fs: sync_all";
 const CLONE: &str = "fs: try_clone shares the position";
@@ -197,9 +214,9 @@ const NET_CHILD: &str = "net: a child answers on a connection";
 const THREADS: &[&str] = &[THREAD, TLS, DETACH, SYNC, CHANNEL, EXIT];
 const FILES: &[&str] = &[
     READ, SEEK, NEW, LIST, RENAME, REPLACE, FOLDERS, CUT, TO_DISK, CLONE, MISSING, PIPE, INPUT, OUTPUT, LOUD, TO_FILE,
-    WHERE, BYTES, RANDOM, NO_PROGRAM, EXE, MANY,
+    WHERE, BYTES, RANDOM, NO_PROGRAM, EXE, MANY, KILL,
     LOCK, TIMES, NO_WAIT, HANDLES, STOP, HOLD, TCP4, TCP6, REFUSED, NET_TIME, NET_OPTIONS,
-    NET_CHILD, RENAME_NEW, OWNER, CONSOLE,
+    NET_CHILD, RENAME_NEW, OWNER, CONSOLE, DIR, DIR_STAT, DIR_REMOVE, DIR_MAKE, DIR_RENAME, VOLUME,
 ];
 const NETS: &[&str] = &[TCP4, TCP6, REFUSED, UDP, NET_TIME, NET_OPTIONS, NET_GROUP, NET_CHILD];
 const CHILDREN: &[&str] = &[
@@ -237,6 +254,12 @@ fn main() -> ExitCode {
         (RENAME_NEW, &rename_new),
         (OWNER, &owner),
         (FOLDERS, &folder),
+        (DIR, &dir),
+        (DIR_STAT, &dir_stat),
+        (DIR_REMOVE, &dir_remove),
+        (DIR_MAKE, &dir_make),
+        (DIR_RENAME, &dir_rename),
+        (VOLUME, &volume),
         (CUT, &cut),
         (TO_DISK, &to_disk),
         (CLONE, &clone),
@@ -324,6 +347,9 @@ fn main() -> ExitCode {
 const FILE: &str = "std-check.tmp";
 const MOVED: &str = "std-check-2.tmp";
 const FOLDER: &str = "std-check.dir";
+const MOVED_FOLDER: &str = "std-check-2.dir";
+const MADE_FOLDER: &str = "std-check-3.dir";
+const HELD_FOLDER: &str = "std-check-4.dir";
 const TEXT: &str = "first line\nzweite Zeile: äöü €\n";
 
 /// Removes what this program made however a check ends.
@@ -335,6 +361,11 @@ impl Drop for Clean {
             let _ = fs::remove_file(name);
         }
         let _ = fs::remove_dir_all(FOLDER);
+        // These without a list of what is in them.
+        let _ = fs::remove_file(Path::new(MOVED_FOLDER).join("a"));
+        for name in [MADE_FOLDER, HELD_FOLDER, MOVED_FOLDER] {
+            let _ = fs::remove_dir(name);
+        }
     }
 }
 
@@ -671,11 +702,16 @@ fn rename_new() -> Outcome {
     Ok(())
 }
 
-/// The current folder is the user's home, and what the user makes is the user's.
+/// In the user's home, for in a folder of the system's a new file is the system's, and under a name nobody had, for a
+/// file that is there keeps its owner. A volume without owners, such as FAT, says nothing of one.
 fn owner() -> Outcome {
-    let _clean = Clean;
-    fs::write(FILE, TEXT).map_err(said)?;
-    same!(fs::metadata(FILE).map_err(said)?.is_owned().ok_or(NO_OWNER)?, true);
+    let home = std::env::home_dir().ok_or("nobody is logged in, so there is no home")?;
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|e| e.to_string())?;
+    let name = home.join(format!("std-check-{}-{}.tmp", std::process::id(), now.as_nanos()));
+    let file = File::create_new(&name).map_err(said)?;
+    let owned = file.metadata().map(|m| m.is_owned());
+    let _ = fs::remove_file(&name);
+    same!(owned.map_err(said)?.ok_or(NO_OWNER)?, true);
     Ok(())
 }
 
@@ -691,6 +727,86 @@ fn folder() -> Outcome {
     same!(names, ["c\nd"]);
     fs::remove_dir_all(FOLDER).map_err(said)?;
     same!(fs::exists(FOLDER).map_err(said)?, false);
+    Ok(())
+}
+
+fn dir() -> Outcome {
+    let _clean = Clean;
+    fs::write(FILE, "").map_err(said)?;
+    fs::create_dir(HELD_FOLDER).map_err(said)?;
+    let dir = Dir::open(HELD_FOLDER).map_err(said)?;
+    let mut new = OpenOptions::new();
+    new.write(true).create_new(true);
+    let mut f = dir.open_file_with("a", &new).map_err(said)?;
+    f.write_all(TEXT.as_bytes()).map_err(said)?;
+    fs::rename(HELD_FOLDER, MOVED_FOLDER).map_err(said)?;
+    let again = dir.open_file("./x/../a").map_err(said)?;
+    same!(io::read_to_string(again).map_err(said)?, TEXT);
+    let whole = std::env::current_dir().map_err(said)?.join(MOVED_FOLDER).join("a");
+    same!(io::read_to_string(dir.open_file(&whole).map_err(said)?).map_err(said)?, TEXT);
+    let kind = |name: &str| dir.open_file(name).map(drop).map_err(|e| e.kind());
+    same!(kind("b"), Err(ErrorKind::NotFound));
+    same!(kind("a/"), Err(ErrorKind::NotADirectory));
+    same!(kind("../a"), Err(ErrorKind::InvalidInput));
+    same!(dir.open_dir("a").map(drop).map_err(|e| e.kind()), Err(ErrorKind::NotADirectory));
+    same!(Dir::open(&whole).map(drop).map_err(|e| e.kind()), Err(ErrorKind::NotADirectory));
+    // The handle that lists the folder is one too.
+    let list = fs::read_dir(MOVED_FOLDER).map_err(said)?;
+    list.dir().map_err(said)?.open_file("a").map(drop).map_err(said)
+}
+
+fn dir_stat() -> Outcome {
+    let _clean = Clean;
+    fs::write(FILE, TEXT).map_err(said)?;
+    let dir = Dir::open(".").map_err(said)?;
+    let m = dir.metadata(FILE).map_err(said)?;
+    same!((m.len(), m.is_file()), (TEXT.len() as u64, true));
+    same!(m.file_id(), fs::metadata(FILE).map_err(said)?.file_id());
+    let (own, dot) = (dir.self_metadata().map_err(said)?, dir.metadata(".").map_err(said)?);
+    same!((own.is_dir(), own.file_id()), (true, dot.file_id()));
+    Ok(())
+}
+
+fn dir_remove() -> Outcome {
+    let _clean = Clean;
+    fs::write(FILE, TEXT).map_err(said)?;
+    fs::create_dir(MADE_FOLDER).map_err(said)?;
+    let dir = Dir::open(".").map_err(said)?;
+    dir.remove_dir(MADE_FOLDER).map_err(said)?;
+    dir.remove_file(FILE).map_err(said)?;
+    same!(fs::exists(MADE_FOLDER).map_err(said)?, false);
+    same!(dir.remove_file(FILE).map_err(|e| e.kind()), Err(ErrorKind::NotFound));
+    Ok(())
+}
+
+fn dir_make() -> Outcome {
+    let _clean = Clean;
+    let dir = Dir::open(".").map_err(said)?;
+    dir.create_dir(MADE_FOLDER).map_err(said)?;
+    same!(fs::metadata(MADE_FOLDER).map_err(said)?.is_dir(), true);
+    same!(dir.create_dir(MADE_FOLDER).map_err(|e| e.kind()), Err(ErrorKind::AlreadyExists));
+    Ok(())
+}
+
+fn dir_rename() -> Outcome {
+    let _clean = Clean;
+    fs::write(FILE, TEXT).map_err(said)?;
+    fs::write(MOVED, "old").map_err(said)?;
+    let (from, to) = (Dir::open(".").map_err(said)?, Dir::open(".").map_err(said)?);
+    from.rename(FILE, &to, MOVED).map_err(said)?;
+    same!(fs::exists(FILE).map_err(said)?, false);
+    same!(fs::read_to_string(MOVED).map_err(said)?, TEXT);
+    Ok(())
+}
+
+fn volume() -> Outcome {
+    let here = File::open(".").map_err(said)?;
+    let v = volume_stat(&here).map_err(said)?;
+    println!("      {v:?}");
+    same!(v.volume(), here.metadata().map_err(said)?.volume());
+    same!(v.total_space() > 0 && v.free_space() <= v.total_space(), true);
+    same!(v.available_space() <= v.free_space(), true);
+    same!((v.is_read_only(), v.max_name_len() >= FILE.len() as u32), (false, true));
     Ok(())
 }
 
@@ -935,6 +1051,8 @@ fn input(program: &str) -> Outcome {
 }
 
 fn child_kill(program: &str) -> Outcome {
+    // The child waits by reading: without files it would end by itself, sooner or later than it is killed.
+    fs::metadata(".").map_err(said)?;
     let mut c = one_pipe(program, &["0", "repeat"]);
     let mut c = c.stdin(Stdio::piped()).spawn().map_err(|e| not_started(program, e))?;
     let running = c.try_wait();

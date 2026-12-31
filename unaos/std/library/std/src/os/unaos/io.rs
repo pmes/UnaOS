@@ -389,6 +389,7 @@ macro_rules! impl_owner {
 
 impl_owner! {
     fs::File: as_inner(),
+    fs::Dir: as_inner(),
     io::PipeReader: 0,
     io::PipeWriter: 0,
     ChildStdin: as_inner(),
