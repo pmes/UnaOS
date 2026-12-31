@@ -5,7 +5,7 @@
 //!
 //! No verb of this kernel moves across volumes (`mv` refuses, a drag copies), so the mover is a Linux program: its rename must be answered
 //! `EXDEV`, and then it copies in pieces, closes, and deletes its source, with no fsync. (1) A real Linux program asks for the rename, both ways, and exits
-//! with the errno (`rename=18/18`). (2) The copy and the delete go through the same mount table as a Linux program's, from a FAT volume named MOVES (a second disk, which my lane lays; the start volume is read-only for everybody, R99) to the home
+//! with the errno (`rename=18/18`). (2) The copy and the delete go through the same mount table as a Linux program's, from a FAT volume named MOVES (a USB stick, which the lane lays; the start volume and other inside disks are read-only) to the home
 //! folder (UnaFS) and back, and stop where a cut would stop them: before each piece, after the last one, after the delete. Then the UnaFS mount is dropped and
 //! read again from the disk; for FAT a directory entry that is still held back counts as not written. (3) The disk of the new file refuses from
 //! one write on, for each write in turn: the mover stops at the first error it is told, and deletes only after none. At every stop one whole copy must be there.

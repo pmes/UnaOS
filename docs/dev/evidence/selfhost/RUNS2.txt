@@ -609,3 +609,16 @@ INPUTSTALL first minute 9 / 0 / 26 ms PASS; second 0 / 106 / 5 FAIL.
   What is left, a guess: the 16 bytes are the first touch of a guest page, and the HOST must find that page. A core waiting for the host's memory is not "stolen" (steal counts only waiting for a CPU).
   This host has 303,370 stalled page allocations, 81,283 compaction stalls, 3.6 million pages swapped in since it started. Test: the same card with all guest memory taken before the start
   (UNAOS_SELFBUILD_PREALLOC=1, QEMU's -mem-prealloc) against without, in turn.
+
+== nq1: clean checkout of 741744532, the keys list, the lane's kernel WITH folder windows for the first time (still running when this was written)
+[unafs] name-index ready (marked)                              first sign-in
+[unafs] name-index built names=10602 ms=58156 chunks=21        second sign-in: the finished index built again
+[unafs] hold why=read masked=0 ms=2005 site=vfs.rs:2227        [lock] held-too-long name=unafs.rs:637 at=unafs.rs:943 by=6@cpu1 ms=2209 released=1
+:: PUMPWEDGE: age_ms=2019 last_step=store-services holder=- rehome=none deaths=0 -> FAIL ::
+:: INPUTSTALL: key_queue_max_ms=1493 comp_max_ms=17 hid_gap_max_ms=2016 strand_pct=0 bound=50 -> FAIL ::
+:: LOCKKEYS: ... again=0 closed=1 next_took=0 drawn=1 pages_out=0 -> FAIL ::
+  Cause: fs/nameindex.rs post_login (SR11067). Cured in code, not booted.
+:: COMPNODRAW: burst=10/10 empty=10/10 nodraw=0 longest_ms=45 -> FAIL ::     my test: probably what LOCKKEYS left on the line; Backspace then draws. Ctrl-U first now.
+:: LINUXJOBS: groups=0 front=1 ctrl_c=1 kept=0 shell=7 -> FAIL ::            my test: it waited for a `read`, BusyBox waits in `poll`; the three background jobs were never typed.
+  What it does show: Ctrl-C ended the program in front and the shell took its next line.
+[vfs] volume mounted /volumes/MOVES source=ahci1 rw=no ::      a second inside disk is read-only: movecut goes to a USB stick and a boot of its own.

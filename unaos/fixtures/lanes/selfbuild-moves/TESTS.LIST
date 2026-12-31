@@ -1,0 +1,2 @@
+# `UNAOS_SELFBUILD_LIST=selfbuild-moves ./arroyo test-selfbuild 200` (LEDGER SR11054): moves between two volumes; the second is a USB stick, so this has a boot of its own.
+movecut @120

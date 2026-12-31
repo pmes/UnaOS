@@ -10712,9 +10712,9 @@ test_selfbuild() {
     for p in /usr/share/OVMF/OVMF_CODE.fd /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/edk2/ovmf/OVMF_CODE.fd /usr/share/edk2-ovmf/x64/OVMF_CODE.fd; do [ -f "$p" ] && { code="$p"; break; }; done
     [ -n "$code" ] || { echo -e "${COLOR_RED}✖ test-selfbuild: OVMF code firmware not found — NO VERDICT${COLOR_RESET}"; return 1; }
     vars="${code/OVMF_CODE/OVMF_VARS}"; cp -f "$vars" "$vcopy"; rm -f "$log"
-    local spare="" what="the only disk" # `tests movecut` moves a file to and from a second disk: 96 MiB, one FAT32 volume named MOVES
+    local spare="" what="the only disk" # `tests movecut` moves a file to and from a USB stick (a second inside disk is read-only): 96 MiB, one FAT32 volume named MOVES
     if awk '$1 == "movecut" { f = 1 } END { exit !f }' "$list/TESTS.LIST"; then
-        what="the first of two disks"; spare="${tgt}/selfbuild-moves.img"; rm -f "$spare"; truncate -s 96M "$spare"
+        what="the disk beside a USB stick"; spare="${tgt}/selfbuild-moves.img"; rm -f "$spare"; truncate -s 96M "$spare"
         mkfs.vfat -F 32 -s 1 -n MOVES --offset=2048 "$spare" 97280 >/dev/null || { echo -e "${COLOR_RED}✖ test-selfbuild: no second disk (mkfs.vfat, dosfstools 4.2)${COLOR_RESET}"; return 1; }
         printf '\x00\xfe\xff\xff\x0c\xfe\xff\xff\x00\x08\x00\x00\x00\xf8\x02\x00' | dd of="$spare" bs=1 seek=446 conv=notrunc status=none
         printf '\x55\xaa' | dd of="$spare" bs=1 seek=510 conv=notrunc status=none
@@ -10728,8 +10728,8 @@ test_selfbuild() {
     t0=$(date +%s)
     qemu-system-x86_64 -machine "${UNAOS_QEMU_MACHINE:-pc-q35-10.0}" -m "$mem" -smp "${UNAOS_SMP:-6}" -cpu "${UNAOS_CPU:-qemu64,+x2apic}" \
         ${UNAOS_SELFBUILD_KVM:+-enable-kvm} ${UNAOS_SELFBUILD_PREALLOC:+-mem-prealloc} -drive "if=pflash,unit=0,format=raw,readonly=on,file=${code}" -drive "if=pflash,unit=1,format=raw,file=${vcopy}" \
-        -drive "if=none,id=ssd,format=raw,snapshot=on,file=${card}" -device ide-hd,drive=ssd,bootindex=0 ${spare:+-drive "if=none,id=moves,format=raw,snapshot=on,file=${spare}" -device ide-hd,drive=moves,bus=ide.1} \
-        -device isa-debug-exit,iobase=0xf4,iosize=0x04 -device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0 -nic none -qmp "tcp:127.0.0.1:${port},server,nowait" \
+        -drive "if=none,id=ssd,format=raw,snapshot=on,file=${card}" -device ide-hd,drive=ssd,bootindex=0 \
+        -device isa-debug-exit,iobase=0xf4,iosize=0x04 -device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0 ${spare:+-drive "if=none,id=moves,format=raw,snapshot=on,file=${spare}" -device usb-storage,bus=xhci.0,removable=on,drive=moves} -nic none -qmp "tcp:127.0.0.1:${port},server,nowait" \
         -display none -serial "file:${log}" > "${tgt}/selfbuild-qemu.out" 2>&1 &
     qpid=$!
     while [ "$t" -lt "$secs" ] && kill -0 "$qpid" 2>/dev/null; do

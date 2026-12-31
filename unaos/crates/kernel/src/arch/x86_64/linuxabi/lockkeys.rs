@@ -188,6 +188,7 @@ pub fn nodraw_selftest() {
         ok as u32
     };
     let (mut burst, mut empty, mut longest) = (0, 0, 0);
+    typed(b"\x15"); // Ctrl-U: whatever the test before left on the line
     wait(3000, || !key_waits());
     for _ in 0..10 {
         for _ in 0..4 {
@@ -198,6 +199,8 @@ pub fn nodraw_selftest() {
         typed(&[8; 4]);
         wait(3000, || !key_waits());
     }
+    typed(b"\x15");
+    wait(3000, || !key_waits());
     let n = nodraw();
     for _ in 0..10 {
         typed(b"\x08");

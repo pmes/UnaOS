@@ -43,7 +43,8 @@ pub fn selftest() {
     crate::arch::sched::sleep_ms(2000);
     let mut con = crate::console::Console::new();
     con.mark_in_window();
-    let up = crate::shelltask::submit("linux /home/una/sh", &mut con) && wait(20_000, || super::BLOCKED.load(Acquire) == 1 && keys::looked());
+    let up = crate::shelltask::submit("linux /home/una/sh", &mut con) && wait(20_000, keys::looked);
+    crate::arch::sched::sleep_ms(1500); // its prompt; it waits in `poll`, which BLOCKED does not count
     if up {
         for n in 1..=3 {
             typed(b"sleep 100 &\n");
