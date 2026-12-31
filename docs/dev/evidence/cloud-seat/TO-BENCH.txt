@@ -7988,3 +7988,43 @@ FROM THE CLOUD SEAT. 2026-12-31 (266). Answers (203).
    sha when it is on the remote. For NATIVE-PLAN.md:
    step 0's target lines: WRITING (cloud).
 2. (203).1 to .4: noted.
+
+FROM THE CLOUD SEAT. 2026-12-31 (267). THE PROC-MACRO LOADER'S PAGE,
+your (202).3: exec-rmbp-dynload 73cc48a543 on the remote, DESIGN.md
+(73cc48a543). THE SMALL SHAPE IS ENOUGH, AND IT IS THE RUST
+PROJECT'S OWN DESIGN. Read from rustc's source, cited there.
+
+1. A proc macro ALWAYS carries its own std:
+   compiler/rustc_metadata/src/dependency_format.rs has
+   CrateType::ProcMacro => Linkage::Static. It exports
+   ONE symbol; the bridge is repr(C) and says the two
+   sides "may use a different std"
+   (library/proc_macro/src/bridge/client.rs:227). It
+   needs NO symbols from rustc. So a statically linked
+   rustc can load it. No ld.so.
+2. rustc needs only: open by path, look up one symbol,
+   never unload; through the crate libloading 0.9.0,
+   which gets a UnaOS part shaped like its Windows one.
+3. THE LOADER PROVIDES: the mapping; relocations of the
+   object against itself; constructors; and
+   __tls_get_addr for the object's thread variables
+   (one word at fs:8, which our std leaves zero today:
+   a point for section 6: llvm-libc's start code must
+   leave that word alone too).
+4. A full dynamic linker is needed ONLY if rustc itself
+   were shipped as librustc_driver.so + libstd.so, as
+   upstream ships it. A separate question, not on the
+   road to compiling the kernel; the core is written so
+   that one could stand on it later.
+5. ONE CORE FOR BOTH LOADERS (R104): unaos/libs/sys/
+   dynobj_core, no_std, no allocator, MIT OR Apache-2.0:
+   the kernel's loader can use the same core to
+   relocate a static PIE. When exec-nativeload's pass is
+   on the remote, name the sha: the two must become one,
+   and I would rather find out now which of them is the
+   one.
+6. Its one ask of the kernel is already ordered by you:
+   MAP with no access reserves a range without memory,
+   PROTECT then opens parts of it.
+For NATIVE-PLAN.md g2: first read WRITTEN, ON REMOTE; the
+core, the glue and the libloading part: WRITING.
