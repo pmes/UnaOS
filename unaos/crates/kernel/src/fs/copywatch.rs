@@ -82,7 +82,7 @@ impl Watch {
     }
 
     /// The stretches written since the last call, as offsets from the first sector with their lengths; they are forgotten.
-    fn take(&self) -> Option<Vec<(u64, u64)>> {
+    pub(crate) fn take(&self) -> Option<Vec<(u64, u64)>> {
         let mut clean = Vec::new();
         clean.try_reserve_exact(MARKS.lock().bits.len()).ok()?;
         clean.resize(clean.capacity(), 0u64);

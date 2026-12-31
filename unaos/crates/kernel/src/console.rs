@@ -68,7 +68,12 @@ pub struct Console {
     task_out: bool,
     /// The login generation `current_input` was typed in ([`Self::line_for_session`]).
     line_gen: u32,
+    /// The last line placed is a progress line ([`PROGRESS`]): the next one takes its place.
+    on_progress: bool,
 }
+
+/// A line that begins with this takes the place of the line before it when that began with it too.
+pub const PROGRESS: char = '\u{E000}';
 
 impl Console {
     pub fn new() -> Self {
@@ -88,6 +93,7 @@ impl Console {
             clear_abs: 0,
             task_out: false,
             line_gen: crate::fs::pathauth::session_gen(),
+            on_progress: false,
         }
     }
 
@@ -154,7 +160,7 @@ impl Console {
     /// the present.
     fn place(&mut self, text: &str) {
         // TERMCOLOR — escapes are parsed at ingest: the store keeps plain text + spans.
-        let n = push_parsed(&mut self.history, &mut self.attrs, &mut self.hist_base, &mut self.clear_abs, &mut self.pen, text);
+        let n = push_parsed(&mut self.history, &mut self.attrs, &mut self.hist_base, &mut self.clear_abs, &mut self.pen, &mut self.on_progress, text);
         self.note_new(n);
     }
 
@@ -181,9 +187,9 @@ impl Console {
     /// check before adding one, not a refactor to discover afterwards.
     pub fn drain_output(&mut self) -> u64 {
         if self.task_out { return 0; } // SHELLTASK: the task's console holds no view; the render pass drains
-        let (history, attrs, base, clear_abs, pen) = (&mut self.history, &mut self.attrs, &mut self.hist_base, &mut self.clear_abs, &mut self.pen);
+        let (history, attrs, base, clear_abs, pen, on) = (&mut self.history, &mut self.attrs, &mut self.hist_base, &mut self.clear_abs, &mut self.pen, &mut self.on_progress);
         let mut placed = 0usize;
-        let n = crate::termring::drain(|line| { placed += push_parsed(history, attrs, base, clear_abs, pen, line); });
+        let n = crate::termring::drain(|line| { placed += push_parsed(history, attrs, base, clear_abs, pen, on, line); });
         self.note_new(placed);
         n
     }
@@ -215,7 +221,7 @@ impl Console {
         // After the history push so a panic in the sink can't lose the panel line; the sink is a
         // no-op (`None`) on every non-tegra surface.
         if let Some(sink) = self.out_sink {
-            sink(text);
+            sink(text.trim_start_matches(PROGRESS));
         }
     }
 
@@ -766,8 +772,14 @@ pub fn geometry() -> (usize, usize) {
 /// Place one ingested line (escapes parsed) into the store; returns how many lines were appended (0 or 1).
 fn push_parsed(
     history: &mut alloc::vec::Vec<String>, attrs: &mut alloc::vec::Vec<alloc::vec::Vec<crate::termcolor::Span>>,
-    base: &mut u64, clear_abs: &mut u64, pen: &mut crate::termcolor::Attr, text: &str,
+    base: &mut u64, clear_abs: &mut u64, pen: &mut crate::termcolor::Attr, on_progress: &mut bool, text: &str,
 ) -> usize {
+    let (text, progress) = text.strip_prefix(PROGRESS).map_or((text, false), |t| (t, true));
+    let instead = progress && *on_progress && history.pop().is_some();
+    if instead {
+        attrs.pop();
+    }
+    *on_progress = progress;
     let (line, spans) = if crate::termcolor::needs_parse(text, pen) {
         let p = crate::termcolor::parse_line(pen, text);
         if p.cleared { *clear_abs = *base + history.len() as u64; } // ESC[2J: the live view starts below everything so far
@@ -783,7 +795,7 @@ fn push_parsed(
         attrs.remove(0);
         *base += 1;
     }
-    1
+    !instead as usize
 }
 
 impl Console {
@@ -826,6 +838,11 @@ impl Console {
 
 // SHELLTASK (rmbp-ledger B458) — the console's side of the seam (shelltask.rs). Tail block.
 impl Console {
+    /// Does another task paint what this console is given?
+    pub fn is_task_out(&self) -> bool {
+        self.task_out
+    }
+
     /// Make this the shell task's PRODUCER console (see `task_out`).
     pub fn set_task_out(&mut self) {
         self.task_out = true;

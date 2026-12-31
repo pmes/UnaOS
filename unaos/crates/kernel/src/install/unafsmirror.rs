@@ -19,7 +19,9 @@
 
 use super::{InstallError, InstallTarget};
 use crate::drivers::block;
+use crate::fs::readback::Sent;
 use crate::fs::unafs as kunafs;
+use ::unafs::VolumeKey;
 use ::unafs::adapter::{BlockAdapter, PartitionSpan, SectorDevice, SectorError};
 use amber_core::ClonePlan;
 use alloc::format;
@@ -104,8 +106,9 @@ pub struct Cloned {
     pub again: u64,
 }
 
-/// Execute `cp`: copy the source span onto `t` in 64-sector chunks, and again what the system wrote to it meanwhile.
-pub fn clone_span<T: InstallTarget>(t: &mut T, src: &Source, cp: &ClonePlan) -> Result<Cloned, CloneError> {
+/// Execute `cp`: copy the source span onto `t` in 64-sector chunks, and again what the system wrote to it meanwhile. `said` is
+/// told the sectors copied so far, between two commands: no disk is held then.
+pub fn clone_span<T: InstallTarget>(t: &mut T, src: &Source, cp: &ClonePlan, said: &mut dyn FnMut(u64)) -> Result<Cloned, CloneError> {
     use crate::fs::copywatch;
     const CHUNK: u64 = 64;
     let watch = copywatch::Watch::over(cp.src_first, cp.sectors).ok_or(CloneError::Io)?;
@@ -123,12 +126,17 @@ pub fn clone_span<T: InstallTarget>(t: &mut T, src: &Source, cp: &ClonePlan) -> 
             serial_println!("[install] unafs mirror: {} failed at lba {}", what, lba);
             CloneError::Io
         };
-        dev.read_sectors(s, b).map_err(|_| failed("read", s))?;
+        // The system reads and saves on the same disk meanwhile: one refusal is not the end of the install.
+        (0..5).any(|i| {
+            if i > 0 { crate::arch::sched::sleep_ms(20 * i); }
+            dev.read_sectors(s, b).is_ok()
+        }).then_some(()).ok_or_else(|| failed("read", s))?;
         t.write_sectors(d, b).map_err(|_| failed("write", d))
     };
     for (s, d, n) in cp.chunks(CHUNK) {
         one(&mut dev, s, d, n)?;
         done += n;
+        said(done);
         if done >= next_report {
             serial_println!("[install] unafs mirror {}/{} MiB", amber_core::sectors_mib(done), amber_core::sectors_mib(cp.sectors));
             next_report = next_report.saturating_add(cp.sectors / 8).max(done + 1);
@@ -152,26 +160,86 @@ pub fn clone_span<T: InstallTarget>(t: &mut T, src: &Source, cp: &ClonePlan) -> 
 }
 
 /// A granted `InstallTarget` seen as the unafs crate's `SectorDevice`, so the crate can mount the copy.
-struct TargetSectors<'a, T: InstallTarget>(&'a mut T);
+struct TargetSectors<'a, T: InstallTarget> {
+    t: &'a mut T,
+    /// Told the bytes read so far.
+    said: &'a mut dyn FnMut(u64),
+    read: u64,
+}
 
 impl<T: InstallTarget> SectorDevice for TargetSectors<'_, T> {
     fn read_sector(&mut self, lba: u64, buf: &mut [u8]) -> Result<(), SectorError> {
-        self.0.read_sectors(lba, buf).map_err(|e| SectorError::Io(format!("install target: {e:?}")))
+        self.read_sectors(lba, buf)
+    }
+    fn read_sectors(&mut self, lba: u64, buf: &mut [u8]) -> Result<(), SectorError> {
+        self.t.read_sectors(lba, buf).map_err(|e| SectorError::Io(format!("install target: {e:?}")))?;
+        self.read += buf.len() as u64;
+        (self.said)(self.read);
+        Ok(())
     }
     fn write_sector(&mut self, lba: u64, buf: &[u8]) -> Result<(), SectorError> {
-        self.0.write_sectors(lba, buf).map_err(|e| SectorError::Io(format!("install target: {e:?}")))
+        self.t.write_sectors(lba, buf).map_err(|e| SectorError::Io(format!("install target: {e:?}")))
+    }
+    fn write_sectors(&mut self, lba: u64, buf: &[u8]) -> Result<(), SectorError> {
+        self.write_sector(lba, buf) // a block is one write
     }
     fn sector_count(&self) -> u64 {
+        self.t.capacity_sectors()
+    }
+}
+
+/// A target whose writes are noted, to be read back (SR11116).
+pub struct Noting<'a, T>(pub &'a mut T, pub &'a mut Sent);
+
+impl<T: InstallTarget> InstallTarget for Noting<'_, T> {
+    fn capacity_sectors(&self) -> u64 {
         self.0.capacity_sectors()
     }
+    fn id(&self) -> alloc::string::String {
+        self.0.id()
+    }
+    fn read_sectors(&self, lba: u64, buf: &mut [u8]) -> Result<(), InstallError> {
+        self.0.read_sectors(lba, buf)
+    }
+    fn write_sectors(&mut self, lba: u64, buf: &[u8]) -> Result<(), InstallError> {
+        if !self.1.takes(lba, buf) {
+            return Err(InstallError::BadArg);
+        }
+        self.0.write_sectors(lba, buf)?;
+        self.1.note(lba, buf);
+        Ok(())
+    }
+}
+
+/// An empty volume of `mib` MiB at `first_lba` on the target; its 4 KiB blocks.
+pub fn format_target<T: InstallTarget>(t: &mut T, first_lba: u64, mib: u64) -> Result<u64, &'static str> {
+    let span = PartitionSpan { base_lba: first_lba, block_count: mib * 256 };
+    let mut quiet = |_: u64| {};
+    let adapter = BlockAdapter::for_partition(TargetSectors { t, said: &mut quiet, read: 0 }, &span);
+    ::unafs::UnaFS::format(adapter, mib).map(|fs| fs.superblock().block_count).map_err(|_| "UnaFS::format failed")
+}
+
+/// The volume at `first_lba` (`blocks` 4 KiB blocks) on the target, opened; the copy of a keyed root with that root's key
+/// (KEYCOPY, SR11117). A copy that is keyed where the root is not, or the other way about, is not a copy.
+fn open<'a, T: InstallTarget>(t: &'a mut T, first_lba: u64, blocks: u64, key: Option<&VolumeKey>, said: &'a mut dyn FnMut(u64)) -> Result<::unafs::UnaFS<BlockAdapter<TargetSectors<'a, T>>>, &'static str> {
+    use ::unafs::fs::FileSystemError::KeyRequired;
+    let span = PartitionSpan { base_lba: first_lba, block_count: blocks };
+    let adapter = BlockAdapter::for_partition(TargetSectors { t, said, read: 0 }, &span);
+    let fs = match key {
+        Some(k) => ::unafs::UnaFS::mount_with_key(adapter, k),
+        None => ::unafs::UnaFS::mount(adapter),
+    }
+    .map_err(|e| if matches!(e, KeyRequired) { "the volume is keyed, and the system does not hold its key" } else { "the volume did not mount" })?;
+    if fs.key_slot().is_some() != key.is_some() {
+        return Err("the system's volume is keyed and the copy is not");
+    }
+    Ok(fs)
 }
 
 /// Mount the copy at `first_lba` (`block_count` 4 KiB blocks) on the target and run `fsck(false)`.
 /// `Ok(true)` = clean. The mount is the target's own (another disk than the live mount's), dropped here.
-pub fn fsck_target<T: InstallTarget>(t: &mut T, first_lba: u64, block_count: u64) -> Result<bool, &'static str> {
-    let span = PartitionSpan { base_lba: first_lba, block_count };
-    let adapter = BlockAdapter::for_partition(TargetSectors(t), &span);
-    let mut fs = ::unafs::UnaFS::mount(adapter).map_err(|e| if matches!(e, ::unafs::fs::FileSystemError::KeyRequired) { "the volume is keyed: it opens only with its key, which the install does not carry" } else { "the copy did not mount" })?; // KEYBOOT (B688): a keyed copy says so
+pub fn fsck_target<T: InstallTarget>(t: &mut T, first_lba: u64, block_count: u64, key: Option<&VolumeKey>, said: &mut dyn FnMut(u64)) -> Result<bool, &'static str> {
+    let mut fs = open(t, first_lba, block_count, key, said)?;
     let r = fs.fsck(false).map_err(|_| "fsck errored")?;
     Ok(r.is_clean())
 }
@@ -180,12 +248,36 @@ pub fn fsck_target<T: InstallTarget>(t: &mut T, first_lba: u64, block_count: u64
 /// span of `span_blocks` 4 KiB blocks — to `want` blocks (never below its current size: a volume
 /// already that large is left as it is), through the unafs crate's own `UnaFS::grow` (the function
 /// `tools/unafs grow` calls), then `fsck(false)` the result. Returns `(from, to, clean)`.
-pub fn grow_target<T: InstallTarget>(t: &mut T, first_lba: u64, span_blocks: u64, want: u64) -> Result<(u64, u64, bool), &'static str> {
-    let span = PartitionSpan { base_lba: first_lba, block_count: span_blocks };
-    let adapter = BlockAdapter::for_partition(TargetSectors(t), &span);
-    let mut fs = ::unafs::UnaFS::mount(adapter).map_err(|e| if matches!(e, ::unafs::fs::FileSystemError::KeyRequired) { "the volume is keyed: it opens only with its key, which the install does not carry" } else { "the volume did not mount" })?; // KEYBOOT (B688): a keyed copy says so
+pub fn grow_target<T: InstallTarget>(t: &mut T, first_lba: u64, span_blocks: u64, want: u64, key: Option<&VolumeKey>, said: &mut dyn FnMut(u64)) -> Result<(u64, u64, bool), &'static str> {
+    let mut fs = open(t, first_lba, span_blocks, key, said)?;
     let from = fs.superblock().block_count;
     let r = fs.grow(want.max(from)).map_err(|_| "the grow was refused")?;
     let clean = fs.fsck(false).map(|rep| rep.is_clean()).unwrap_or(false);
     Ok((from, r.to, clean))
+}
+
+/// Does the system's own device tell the watch what it writes? The volume's first block is written with the bytes it has, by one
+/// sector and by a run, with the mount held; a read marks nothing. `:: COPYWATCHDEV: sector=1 run=1 read=0 -> PASS ::`
+#[cfg(feature = "witness")]
+pub fn watched_leg() {
+    let Some(src) = source() else {
+        serial_println!(":: COPYWATCHDEV: -> SKIP reason=no-unafs-root ::");
+        return;
+    };
+    let at = src.span.base_lba;
+    let r = kunafs::with_unafs(|_| {
+        let mut dev = kunafs::SdSectorDevice::open_on(src.handle).ok()?;
+        let watch = crate::fs::copywatch::Watch::over(at, 8)?;
+        let mut b = alloc::vec![0u8; 4096];
+        dev.read_sectors(at, &mut b).ok()?;
+        let read = watch.take()?.len();
+        dev.write_sector(at, &b[..512]).ok()?;
+        let sector = watch.take()?.len();
+        dev.write_sectors(at, &b).ok()?;
+        let run = watch.take()?.len();
+        dev.flush().ok()?;
+        Some((sector, run, read))
+    }).ok().flatten();
+    let (sector, run, read) = r.unwrap_or((9, 9, 9));
+    serial_println!(":: COPYWATCHDEV: sector={} run={} read={} -> {} ::", sector, run, read, if r == Some((1, 1, 0)) { "PASS" } else { "FAIL" });
 }

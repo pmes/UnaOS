@@ -966,6 +966,17 @@ fn receive_signature(abar: u64, port: u8) -> u32 {
     pr32(abar, port, P_SIG)
 }
 
+/// After bring-up: is a device linked whose signature was never taken in? Then a disk may be there that nobody is told of.
+/// `:: SATASIG: linked=1 unsigned=0 -> PASS ::`; a FAIL is said by every build.
+fn signatures(abar: u64, pi: u32) {
+    let linked = |p: &u8| pi & (1 << p) != 0 && pr32(abar, *p, P_SSTS) & 0xF == DET_PRESENT;
+    let n = (0..MAX_PORTS as u8).filter(linked).count();
+    let unsigned = (0..MAX_PORTS as u8).filter(linked).filter(|&p| pr32(abar, p, P_SIG) == SIG_NONE).count();
+    if unsigned != 0 || cfg!(feature = "witness") {
+        serial_println!(":: SATASIG: linked={} unsigned={} -> {} ::", n, unsigned, if unsigned == 0 { "PASS" } else { "FAIL" });
+    }
+}
+
 /// Bring up one implemented port, if it holds a plain SATA disk. Returns the registry index it took,
 /// or `None`.
 fn bring_up_port(abar: u64, port: u8, cap: u32, next_ix: usize) -> Option<usize> {
@@ -997,19 +1008,23 @@ fn bring_up_port(abar: u64, port: u8, cap: u32, next_ix: usize) -> Option<usize>
     let mut buffers = None;
     let mut sig = pr32(abar, port, P_SIG);
     if sig == SIG_NONE {
+        let declined = |reason: &str| {
+            serial_println!(":: AHCI: selfcheck port={} identify=none sector0=none -> declined reason={} ::", port, reason);
+            DECLINED.fetch_add(1, core::sync::atomic::Ordering::Release);
+            None
+        };
         if !port_stop(abar, port) {
-            return None;
+            return declined("port-does-not-stop");
         }
         buffers = port_buffers(abar, port);
-        if buffers.is_some() {
-            sig = receive_signature(abar, port);
+        if buffers.is_none() {
+            return declined("no-memory");
         }
+        sig = receive_signature(abar, port);
         serial_println!("[ahci] port {} signature not taken in by the firmware; received {:#010x}", port, sig);
         if sig == SIG_NONE {
             port_stop(abar, port);
-            serial_println!(":: AHCI: selfcheck port={} identify=none sector0=none -> declined reason=no-signature ::", port);
-            DECLINED.fetch_add(1, core::sync::atomic::Ordering::Release);
-            return None;
+            return declined("no-signature");
         }
     }
     if sig != SIG_SATA_DISK {
@@ -1172,6 +1187,7 @@ pub fn probe() {
             next_ix = ix + 1;
         }
     }
+    signatures(abar, pi);
 
     crate::bootlog_println!(
         "[ahci] done: implemented-ports={} published={} (READ-ONLY arc — no WRITE opcode is compiled into this image)",

@@ -176,6 +176,12 @@ fn trim_ident(s: &[u8]) -> alloc::string::String {
     s[..end].iter().map(|&b| b as char).collect()
 }
 
+impl BlockTarget {
+    pub fn handle(&self) -> block::BlockHandle {
+        self.handle
+    }
+}
+
 impl InstallTarget for BlockTarget {
     fn capacity_sectors(&self) -> u64 {
         self.info.num_blocks
@@ -193,6 +199,11 @@ impl InstallTarget for BlockTarget {
 
     fn read_sectors(&self, lba: u64, buf: &mut [u8]) -> Result<(), InstallError> {
         debug_assert!(buf.len() % SECTOR == 0);
+        #[cfg(all(target_arch = "x86_64", feature = "ahci"))]
+        if let (block::BlockHandle::Ahci { port }, true) = (self.handle, buf.len() > SECTOR) {
+            let n = block::read_blocks_ahci_port(port, lba, buf).map_err(map_blk)?; // a run, not a command for each sector
+            return if n < buf.len() { Err(InstallError::Io) } else { Ok(()) };
+        }
         for (i, chunk) in buf.chunks_mut(SECTOR).enumerate() {
             let n = match self.handle {
                 block::BlockHandle::Global => block::read_block(lba + i as u64, chunk),
@@ -766,3 +777,11 @@ pub mod unafsmirror;
 // format and `tests ahciw`. Gated exactly as its consumers (bootdisk, fs::unafs, selfinstall, tests).
 #[cfg(all(target_arch = "x86_64", feature = "ahciroot"))]
 pub mod ahciroot;
+
+/// HALFSTORE (LEDGER SR11115): does the SATA disk on `port` hold an install that did not finish? Its system volume is then
+/// half a copy, and nothing in it counts: no root (`ahciroot`), and no accounts ([`crate::fs::unafs::read_beside`]).
+#[cfg(all(target_arch = "x86_64", feature = "ahciroot"))]
+pub fn unfinished_on_port(port: u8) -> Result<bool, InstallError> {
+    let info = block::ahci_info_port(port).ok_or(InstallError::TargetGone)?;
+    selfinstall::unfinished_on(&BlockTarget::bind_id(info.id(block::BlockHandle::Ahci { port }))?)
+}

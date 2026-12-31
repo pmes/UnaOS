@@ -8,6 +8,9 @@ A beside install that did not finish is taken up again by the same command. One 
 `beside-present (a UnaFS partition is already on this disk)`. The only way to a fresh UnaOS there is to delete its two
 partitions with another system's tool.
 
+A person who wants a fresh install beside today deletes the two partitions UNAOS-ESP and UNAOS-UNAFS from the other system (their
+UnaOS files go with them), then installs from the stick again. The refusal does not say this; it offers no command.
+
 ## What is ours, and what is never touched
 
 The two partitions are taken for ours only when all of this holds: type, name and attributes as the installer writes them; the

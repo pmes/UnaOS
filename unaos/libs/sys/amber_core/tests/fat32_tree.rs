@@ -3,9 +3,6 @@
 //
 //! SELFFAT (LEDGER SR2163). A tree laid by `fat32_tree` against the specification as `fat32_check` reads it, every file
 //! byte for byte; each check of the judge seen to refuse; and the same volume before dosfstools and mtools.
-#[path = "../../../test_fetch.rs"]
-mod test_fetch;
-
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -414,7 +411,8 @@ fn run(tool: &Path, args: &[&str]) -> String {
 #[test]
 fn dosfstools_and_mtools_read_the_volume() {
     let (Some(fsck), Some(mkfs), Some(mcopy)) = (tool("fsck.fat"), tool("mkfs.vfat"), tool("mcopy")) else {
-        return test_fetch::skipped("fsck.fat, mkfs.vfat and mcopy are not all installed");
+        eprintln!("NOT RUN: fsck.fat, mkfs.vfat and mcopy are not all installed");
+        return;
     };
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("fat32-tree-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);

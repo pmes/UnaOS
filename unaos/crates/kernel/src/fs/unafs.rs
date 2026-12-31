@@ -689,6 +689,11 @@ fn handle_kind_name(handle: block::BlockHandle) -> &'static str {
     }
 }
 
+/// Are these two names of one disk?
+pub fn one_disk(a: block::BlockHandle, b: block::BlockHandle) -> bool {
+    a == b || handle_info(a).zip(handle_info(b)).is_some_and(|(x, y)| crate::fs::fat::same_device(&x, &y))
+}
+
 /// UNAFSBIND: the handle the live cached mount is riding, or `None` if no mount is currently bound.
 /// A read-only peek (masked, like every `MOUNT` touch); it never triggers the lazy bind.
 pub fn mount_bound_handle() -> Option<block::BlockHandle> {
@@ -721,6 +726,7 @@ pub fn mount_bound_handle() -> Option<block::BlockHandle> {
 /// name of record — vfs.rs mounts `NativeBackend::new("native")`), `handle=` the disk it rode.
 fn bind_mount() -> Result<BoundMount, MountError> { bind_count(); bind_seen_reset(); #[cfg(all(target_arch = "x86_64", feature = "wc"))] debug_assert!(crate::arch::sched::current_id().map_or(true, |t| !crate::lockowner::held_by(crate::lockowner::UNAFS, t)), "MOUNTSTACK (B846): bind_mount under the MOUNT hold"); // POISON2 (B846) MOUNTSTACK: with the ticket the bind runs BEFORE the masked hold (`prebind`, file tail); a bind under it is a bug. LINE-NEUTRAL append
     #[cfg(all(target_arch = "x86_64", feature = "ahciroot"))] if let Some(port) = crate::install::ahciroot::root_port() { if let Ok(fs) = bind_try(block::BlockHandle::Ahci { port }) { return Ok(BoundMount { handle: block::BlockHandle::Ahci { port }, fs, stale: false, _edge: crate::fs::mountcache::Edge::new() }); } } #[cfg(all(target_arch = "x86_64", feature = "nvme"))] if block::nvme_root_grant().is_some() { if let Ok(fs) = bind_try(block::BlockHandle::Nvme) { return Ok(BoundMount { handle: block::BlockHandle::Nvme, fs, stale: false, _edge: crate::fs::mountcache::Edge::new() }); } } // AHCIROOT (B332) M4: the root-granted SSD binds FIRST — SSD root over card root; silent (the UNAFSX86 line names it)
+    let global_shut = !crate::fs::sysdisk::may_bind(block::BlockHandle::Global);
     let global_err = match bind_unheld(block::BlockHandle::Global) {
         Ok(fs) => {
             serial_println!(
@@ -750,7 +756,15 @@ fn bind_mount() -> Result<BoundMount, MountError> { bind_count(); bind_seen_rese
         if !bind_probe_admitted(handle) {
             continue;
         }
-        match bind_unheld(handle) {
+        // BINDALIAS (SR10490): the system's disk may be chosen while this walk runs. A stick is `Global` and `Usb`: refused under the
+        // first name and opened under the second, it would not be found again as the root's disk, and `/` would be the FAT. So the
+        // walk begins again when `Global` may be opened now. Asked after `handle` was allowed: never one allowed and the other not.
+        let allowed = crate::fs::sysdisk::may_bind(handle);
+        if allowed && global_shut && crate::fs::sysdisk::may_bind(block::BlockHandle::Global) {
+            serial_println!("[unafsbind] the system's disk was chosen meanwhile: asked again from the first");
+            return bind_mount();
+        }
+        match if allowed { bind_try(handle) } else { bind_shut(handle) } {
             Ok(fs) => {
                 serial_println!(
                     ":: [unafsbind] mount=native handle={} ::",
@@ -3842,6 +3856,12 @@ fn keyboot_mount(handle: block::BlockHandle, adapter: BlockAdapter<SdSectorDevic
     UnaFS::mount(adapter)
 }
 
+/// KEYCOPY (SR11117): the key of the open keyed root, if that root is on `handle`: the installer opens its copy with it. Wiped when
+/// the caller drops it.
+pub fn root_key(handle: block::BlockHandle) -> Option<::unafs::VolumeKey> {
+    if *KB_HANDLE.lock() == Some(handle) { KB_KEY.lock().clone() } else { None }
+}
+
 /// KEYBOOT: every handle the bind may take the root from, in the bind's order ([`bind_mount`]).
 fn keyboot_candidates() -> Vec<block::BlockHandle> {
     let mut v = Vec::new();
@@ -5717,6 +5737,12 @@ pub fn ensure_nvme_root_grant() -> bool {
     }
     if block::nvme_info().is_none() {
         return false; // no namespace published (yet): never remembered as absent
+    }
+    // TWINROOT (SR11118): the root is on the disk the computer was started from.
+    match crate::fs::bootdisk::may_be_root(block::BlockHandle::Nvme) {
+        Some(true) => {}
+        Some(false) => { NVME_ROOT_NONE.set(1); return false; }
+        None => { nvme_answer_note(wholefile_core::presence::Answer::Busy); crate::fs::mountcache::changed(); return false; }
     }
     let span = match locate_on(block::BlockHandle::Nvme) {
         Ok(span) => span,
@@ -7852,6 +7878,11 @@ fn bind_unheld(h: block::BlockHandle) -> Result<KernelUnaFS, MountError> {
     if crate::fs::sysdisk::may_bind(h) {
         return bind_try(h);
     }
+    bind_shut(h)
+}
+
+/// `h` may not be opened now.
+fn bind_shut(h: block::BlockHandle) -> Result<KernelUnaFS, MountError> {
     static SAID: crate::sync::Mutex<Option<block::BlockHandle>> = crate::sync::Mutex::new(None);
     if handle_info(h).is_some() && SAID.lock().replace(h) != Some(h) {
         serial_println!("[unafsbind] handle={} not opened: not the system's disk, nobody signed in (SR10490, SR10494) ::", handle_kind_name(h));
@@ -8318,6 +8349,8 @@ pub mod writeheal {
 
     /// After the hold: the owed notice (kept owed while no screen takes it).
     pub(super) fn tell() {
+        #[cfg(target_arch = "x86_64")]
+        crate::fs::bootdisk::twin_tell();
         let owed = OWED.load(Ordering::Relaxed);
         if owed == NONE || OWED.compare_exchange(owed, NONE, Ordering::Relaxed, Ordering::Relaxed).is_err() {
             return;
@@ -8650,6 +8683,19 @@ pub fn view_on(handle: block::BlockHandle) -> Result<KernelUnaFS, MountError> {
 /// without that file, or whose file is not the kernel's. `Err`: what the disk answered ([`answer_of`]).
 pub fn read_beside(handle: block::BlockHandle, path: &str, max: usize) -> Result<Option<Vec<u8>>, wholefile_core::presence::Answer> {
     use wholefile_core::presence::Answer;
+    #[cfg(all(target_arch = "x86_64", feature = "ahciroot"))]
+    if let block::BlockHandle::Ahci { port } = handle {
+        // HALFSTORE (SR11115): half a copy of the system holds nobody's accounts.
+        match crate::install::unfinished_on_port(port) {
+            Ok(false) => {}
+            Ok(true) => return Ok(None),
+            Err(_) => return Err(Answer::Failed),
+        }
+    }
+    #[cfg(target_arch = "x86_64")]
+    if crate::fs::bootdisk::has_twin() {
+        return Ok(None); // TWINROOT (SR11118)
+    }
     let mut fs = view_on(handle).map_err(|e| answer_of(&e))?;
     let id = match fs.resolve_path(path) {
         Ok(id) => id,
@@ -8776,7 +8822,7 @@ pub fn diskslow_file_leg() -> &'static str {
         Ok(None) => make(),
         m => m,
     };
-    let Ok(Some((var, id))) = made else { return "skip(no-file)" };
+    let Ok(Some((var, id))) = made else { return "NOT-RUN(no-file)" };
     let mut why = "";
     let (mut met, mut told) = (0, 0);
     let mut last = [0u8; 6000];
@@ -8837,7 +8883,7 @@ pub fn disksick_sector(_: &mut [u8; 512]) -> Option<u64> {
 pub fn disksick_leg() -> (&'static str, &'static str) {
     use crate::drivers::diskcmd::inject;
     let mut b = [0u8; 512];
-    let Some(lba) = disksick_sector(&mut b) else { return ("skip", "skip") };
+    let Some(lba) = disksick_sector(&mut b) else { return ("NOT-RUN(no-sector)", "NOT-RUN(no-sector)") };
     with_unafs(|fs| {
         let mut d = SdSectorDevice::open_on(fs.device().sector_device().handle).ok()?;
         let mut block = alloc::vec![0u8; 4096];
@@ -8877,5 +8923,5 @@ pub fn disksick_leg() -> (&'static str, &'static str) {
     })
     .ok()
     .flatten()
-    .unwrap_or(("FAIL(no-device)", "skip"))
+    .unwrap_or(("FAIL(no-device)", "NOT-RUN(no-device)"))
 }

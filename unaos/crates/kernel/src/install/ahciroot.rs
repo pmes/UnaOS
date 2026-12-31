@@ -67,8 +67,8 @@ pub fn ours_unafs_part_r(port: u8) -> Result<Option<(u64, u64)>, ()> {
     if rows.len() != 1 || (beside && !rows[0].entry.is_unafs_type()) {
         return Ok(None);
     }
-    // BESIDERERUN (SR10861): a beside install that did not finish is nobody's root; held as one, its partitions could not be reused.
-    if beside && super::selfinstall::unfinished_on(&t) {
+    // BESIDERERUN (SR10861), HALFSTORE (SR11115): an install that did not finish is nobody's root; held as one, it could not be run again.
+    if p.unfinished_on(&t).map_err(|_| ())? {
         return Ok(None);
     }
     Ok(Some((rows[0].entry.first_lba, rows[0].entry.last_lba)))
@@ -104,6 +104,18 @@ pub fn ensure_root_grant() -> Option<u8> {
         let Some(d) = block::ahci_disk(ix) else { continue };
         seen += 1;
         let Some((first, last)) = (match ours_unafs_part_r(d.port) { Ok(v) => v, Err(()) => { unread = true; None } }) else { continue };
+        // TWINROOT (SR11118): the root is on the disk the computer was started from.
+        #[cfg(feature = "unafs")]
+        match crate::fs::bootdisk::may_be_root(BlockHandle::Ahci { port: d.port }) {
+            Some(true) => {}
+            Some(false) => continue,
+            None => {
+                unread = true;
+                HOLD_REFUSED.store(true, Release); // asked again
+                crate::fs::mountcache::changed();
+                continue;
+            }
+        }
         let Some(g) = super::partition::mint_root_grant(d.port, first, last) else { continue };
         if block::hold_ahci_grant_for_boot(g) {
             ROOT_PORT.set(d.port as u32 + 1);
@@ -129,20 +141,9 @@ pub fn bind_ssd_root(port: u8) -> bool {
     //
 }
 
-/// `install ssd --write`'s fresh p2: `UnaFS::format` over `first..` (`mib` MiB) on `port`, through the
-/// port write path — so the install grant in the slot (held by the caller) is what admits each sector.
-/// Returns the volume's 4 KiB block count.
-pub fn format_fresh(port: u8, first: u64, mib: u64) -> Result<u64, &'static str> {
-    ROOT_NONE.set(0); // DONGLEBOOT (B658): a fresh root is being written — walk again next time
-    let dev = crate::fs::unafs::SdSectorDevice::open_on(BlockHandle::Ahci { port }).map_err(|_| "the SSD has no sector device")?;
-    let blocks = mib * 256;
-    let span = ::unafs::adapter::PartitionSpan { base_lba: first, block_count: blocks };
-    let adapter = ::unafs::adapter::BlockAdapter::for_partition(dev, &span);
-    let fs = ::unafs::UnaFS::format(adapter, mib).map_err(|_| "UnaFS::format failed")?;
-    let n = fs.superblock().block_count;
-    drop(fs);
-    block::flush_ahci_port(port).map_err(|_| "FLUSH CACHE EXT failed")?;
-    Ok(n)
+/// A fresh root is being written: walk again next time (DONGLEBOOT, B658).
+pub fn root_changes() {
+    ROOT_NONE.set(0);
 }
 
 /// The volume's end (exclusive, absolute LBA) read off its superblock at `first`, or `None`.

@@ -1338,7 +1338,12 @@ fn unafs_state(_src: BlockSource) -> &'static str {
             probe_said(handle, a, o);
             if matches!(r, Ok(()) | Err(MountError::Busy)) { "busy" } else { "present-on-other-handle" }
         } else {
-            probe_note(wholefile_core::presence::Answer::Read, wholefile_core::presence::Other::Rides); // another disk's volume holds the shared mount
+            use wholefile_core::presence::Other;
+            let same = crate::fs::unafs::mount_bound_handle().is_some_and(|b| crate::fs::unafs::one_disk(b, handle));
+            if same {
+                serial_println!("[vfs] the system volume is open under the disk's other name: / is the FAT, and the screen asks for a restart (BINDALIAS SR10490) ::");
+            }
+            probe_note(wholefile_core::presence::Answer::Read, if same { Other::OtherName } else { Other::Rides });
             "present-on-other-handle"
         }
     }
@@ -3356,6 +3361,7 @@ pub fn settle_word(w: wholefile_core::presence::Why) -> &'static str {
         Why::Reader(_) => "grant-reader",
         Why::OtherVolume(_) => "other-volume",
         Why::TwoVolumes => "two-volumes",
+        Why::OtherName => "system-volume-under-another-name",
         Why::Binding => "root-binding",
         Why::Store(_) => "store",
         Why::StoreReadOnly => "store-read-only",
@@ -3538,3 +3544,67 @@ fn keyheld_due() -> bool {
     let (at, now) = (KEYHELD_AGAIN.load(Relaxed), crate::arch::ms() as u64);
     now >= at && KEYHELD_AGAIN.compare_exchange(at, now + UNREAD_CLAIM_MS, Relaxed, Relaxed).is_ok()
 }
+
+// ── TWINROOT (LEDGER SR11118): an installed disk and the stick it was installed from are twins: the same accounts, key and words,
+// and no id in the volume tells them apart. So the system volume is the one on the disk the computer was started from, which the
+// loader names by its start volume's serial, and never the first one a walk finds. ──────────────────────────────────────────
+
+/// After this long without the loader's disk (a stick can come late) the first system volume found is taken, as before.
+#[cfg(all(target_arch = "x86_64", feature = "unafs"))]
+const STARTER_WAIT_MS: u64 = 20_000;
+/// 0: no twin. 1: a disk was left out for the one the computer was started from, and the person is to be told. 2: told.
+#[cfg(all(target_arch = "x86_64", feature = "unafs"))]
+static TWIN: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
+
+/// May the root be the system volume on `h`? `Some(false)`: the computer was started from another disk that has one of its own.
+/// `None`: not known yet; ask again.
+#[cfg(all(target_arch = "x86_64", feature = "unafs"))]
+pub fn may_be_root(h: crate::drivers::block::BlockHandle) -> Option<bool> {
+    use crate::fs::unafs::{locate_on, one_disk, store_absent};
+    let Some(serial) = loaders_serial() else { return Some(true) };
+    let mut unread = false;
+    let from = fat::live_sources().into_iter().find(|&s| match fat::volume_serials(s) {
+        Ok(v) => v.contains(&serial),
+        Err(_) => { unread = true; false }
+    });
+    let late = crate::arch::ms() >= STARTER_WAIT_MS;
+    let Some(from) = from.map(fat::handle_of) else {
+        let _ = unread;
+        return late.then_some(true);
+    };
+    if one_disk(from, h) {
+        return Some(true);
+    }
+    match locate_on(from) {
+        Ok(_) => {
+            if TWIN.compare_exchange(0, 1, core::sync::atomic::Ordering::AcqRel, core::sync::atomic::Ordering::Relaxed).is_ok() {
+                serial_println!("[bootdisk] twin: started from {:?}, which has a system volume; the one on {:?} is left alone (TWINROOT SR11118)", from, h);
+            }
+            Some(false)
+        }
+        Err(ref e) if store_absent(e) => Some(true),
+        Err(_) => late.then_some(true),
+    }
+}
+
+/// Is another disk's system volume left alone in this boot? Then its accounts are not asked for either.
+#[cfg(all(target_arch = "x86_64", feature = "unafs"))]
+pub fn has_twin() -> bool {
+    TWIN.load(core::sync::atomic::Ordering::Acquire) != 0
+}
+
+/// Tells the person who signed in, once.
+#[cfg(all(target_arch = "x86_64", feature = "unafs"))]
+pub fn twin_tell() {
+    use core::sync::atomic::Ordering::{AcqRel, Acquire, Relaxed, Release};
+    if TWIN.load(Acquire) != 1 || !crate::fs::sysdisk::session() || TWIN.compare_exchange(1, 2, AcqRel, Relaxed).is_err() {
+        return;
+    }
+    if !crate::fs::pathauth::notice(TWIN_TITLE, TWIN_TEXT) {
+        TWIN.store(1, Release);
+    }
+}
+#[cfg(all(target_arch = "x86_64", feature = "unafs"))]
+const TWIN_TITLE: &[u8] = b"Two disks with UnaOS";
+#[cfg(all(target_arch = "x86_64", feature = "unafs"))]
+const TWIN_TEXT: &[u8] = b"Only the disk this computer was started from\nis in use. The other is left as it is.\nTo use the other, start the computer from it.";
