@@ -15,7 +15,10 @@ use core::sync::atomic::Ordering;
 
 pub use super::table::*;
 
-pub const MAX_PROCS: usize = 16;
+/// Programs that live at once (SR11121). A small one takes some 50 KiB of the kernel heap, its kernel stack the most of it, and with its page tables some
+/// 100 KiB of memory at the least: the books (`who.rs`) and not the memory end it here, at 300 jobs of a build. The rest up to
+/// [`MOST`](super::who::MOST) is for those that have ended and are giving back what they had.
+pub const MAX_PROCS: usize = 1000;
 #[allow(dead_code)] // SELFBUILD4: fork is copy-on-write (cow.rs); the eager bound is retired
 pub const FORK_MAX_PAGES: usize = 16384; // 64 MiB eager-copy bound
 const ECHILD: i64 = 10;

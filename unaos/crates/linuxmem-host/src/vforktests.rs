@@ -299,4 +299,56 @@ tests! {
             end_all();
         }
     }
+
+    /// SR11124: its maker was killed long ago, and the child runs on in the memory. The child is chosen; while it has not left yet, whoever asks waits,
+    /// and nobody else ends.
+    v11_a_borrower_that_ends_brings_its_makers_memory {
+        boot(1024);
+        let shell = new("shell");
+        let p = mk("p", shell.pid, AddrSpace::new().unwrap(), Some(&shell)).unwrap();
+        proc::starts(&p);
+        let v = map(&p, 1024 * MB, true) as u64;
+        (0..250 * 256).for_each(|k| assert!(touch(&p, v + k * PAGE)));
+        let kin = |n: &str| { let i = mk(n, shell.pid, AddrSpace::new().unwrap(), Some(&shell)).unwrap(); proc::starts(&i); i };
+        let editor = kin("editor");
+        let at = map(&editor, 300 * MB, true) as u64;
+        (0..150 * 256).for_each(|k| assert!(touch(&editor, at + k * PAGE)));
+        let (a, b) = (kin("a"), kin("b"));
+        let (c, _) = vfork(&p, task(&p));
+        p.kill.request(); p.mark(NOW.load(SeqCst));
+        others(); others();
+        assert!(!p.is_live() && !p.freed.load(SeqCst));
+        NOW.fetch_add(32_000, SeqCst);
+        full(0);
+        let asks = |i: &Arc<ProcInfo>| as_task(i, || oom::again(&mut fs::diskwait::Wait::alone(), None));
+        let hold = c.lp.lock(); // it is in a call, and nobody can sweep it
+        assert!(asks(&a) && c.is_ending());
+        for _ in 0..20 { assert!(asks(&b) && asks(&a)) }
+        assert!(!editor.is_ending(), "the editor ended for memory that is on its way");
+        drop(hold);
+        others(); others();
+        assert!(p.freed.load(SeqCst) && c.freed.load(SeqCst));
+    }
+
+    /// SR11125: the child is killed after it has waited 30 s for its maker's lock with its own taken: nobody gives that one back any more. The loan
+    /// comes back all the same: its maker goes on.
+    v12_a_child_that_dies_with_its_lock_lets_go {
+        boot(1024);
+        let (p, path) = caller("p");
+        let t = task(&p);
+        put(t, path + 8 * PAGE, 1);
+        let (c, _) = vfork(&p, t);
+        std::mem::forget(c.lp.lock());
+        c.killsig.store(9, SeqCst);
+        c.end(None);
+        for _ in 0..4 { others() }
+        assert!(c.gone() && !c.is_live());
+        assert_eq!(call(&p, t, 56, [0; 6]), c.pid as i64, "its maker is held for ever");
+        assert!(!p.lends());
+        assert_eq!(get(t, path + 8 * PAGE), 1);
+        assert_eq!(proc::child(&p, -1).1, Some((c.pid, 9)));
+        exits(&p);
+        others(); others();
+        assert!(p.freed.load(SeqCst), "its maker's memory never comes back");
+    }
 }

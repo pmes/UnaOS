@@ -7,7 +7,8 @@
 //! are: its thread key (`thread.rs`), FS_BASE (`mod.rs`), the x87/SSE state (`fpu.rs`). Each was an array of 96 places, searched from the front.
 //!
 //! * A number has its place in one of [`HEADS`] lists. A place is made when none in its list is free, and is never given back to the heap: whoever
-//!   looks may have it in hand. So there are as many as there were tasks at once, and at most a few more.
+//!   looks may have it in hand. So there are as many as the most tasks there were at once, and about one
+//!   more in each list.
 //! * Only the running task's core asks for its number, with interrupts masked; the lists may grow on several cores at once.
 
 use alloc::vec::Vec;

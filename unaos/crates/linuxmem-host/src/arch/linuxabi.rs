@@ -20,6 +20,7 @@
 #[path = "../../../kernel/src/arch/x86_64/linuxabi/table.rs"] mod table;
 #[path = "../../../kernel/src/arch/x86_64/linuxabi/thread.rs"] pub mod thread;
 #[path = "../../../kernel/src/arch/x86_64/linuxabi/vm.rs"] pub mod vm;
+#[path = "../../../kernel/src/arch/x86_64/linuxabi/who.rs"] pub mod who;
 
 pub use space::*;
 use space::{ADDR, CANON_MAX, NX, OWN, P, PS, U, W};
@@ -61,8 +62,11 @@ pub mod remap {
     pub fn sig_stack(_: &ProcInfo, usp: u64, _: u64) -> (u64, [u8; 24]) { (usp - 128, [0; 24]) } pub fn sigreturn_restore(_: &ProcInfo, _: &[u8]) {}
 }
 pub mod ldso {
-    pub fn forget(_: u64) {} pub fn fork_copy(_: u64, _: u64) {} pub fn wants(_: &crate::fs::openobj::Pin) -> Result<bool, i64> { Ok(false) }
-    pub fn load(_: &mut super::AddrSpace, _: &crate::fs::openobj::ObjRef, _: &str) -> Result<super::elf::Plan, String> { Err("no loader here".into()) }
+    /// Set: every program asks for the loader, and that finds one library missing.
+    pub static MISSING: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+    pub fn forget(_: u64) {} pub fn fork_copy(_: u64, _: u64) {}
+    pub fn wants(_: &crate::fs::openobj::Pin) -> Result<bool, i64> { Ok(MISSING.load(core::sync::atomic::Ordering::SeqCst)) }
+    pub fn load(_: &mut super::AddrSpace, _: &crate::fs::openobj::ObjRef, _: &str) -> Result<super::elf::Plan, String> { Err("/bin/x: needed libm.so not found (search: /lib)".into()) }
 }
 #[path = "../../../kernel/src/arch/x86_64/linuxabi/proc.rs"] pub mod proc;
 #[path = "../../../kernel/src/arch/x86_64/linuxabi/replace.rs"] pub mod replace;
@@ -89,6 +93,9 @@ pub mod sys {
     }
     pub fn resolve(p: &super::LinuxProc, _: i64, va: u64) -> Result<String, i64> { p.asp.read_cstr(va, 4096).map(|s| String::from_utf8(s).unwrap()).ok_or(-14) }
     pub fn resolve_str(_: &super::LinuxProc, s: &str) -> String { s.into() }
+    pub fn write_desc(d: &super::fd::Desc, v: &[u8], _: Option<u64>, _: &str) -> i64 {
+        match &mut *super::fd::lk(&d.k) { super::fd::Kind::Console => { super::fd::out_push(v); v.len() as i64 } super::fd::Kind::PipeW(p) => p.push(v, d.nonblock()), _ => -9 }
+    }
     pub fn no_run(_: &str, _: &str) -> Result<(), i64> { Ok(()) }
     pub fn who() -> String { "a".into() }
     pub fn pin<T>(f: impl FnMut() -> Result<T, crate::fs::vfs::VfsError>) -> Result<T, crate::fs::vfs::VfsError> { { let mut f = f; f() } }

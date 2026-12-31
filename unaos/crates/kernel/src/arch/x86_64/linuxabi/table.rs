@@ -6,9 +6,10 @@
 //! The table of Linux processes: a process's record, who is running, and what an ended one gives back. Moved whole out of `proc.rs`
 //! (LEDGER SR10930) so that the host tests of `crates/linuxmem-host` compile this text itself. Lock order: `proc.rs`'s head note.
 
-use super::{AddrSpace, LinuxProc, CANON_MAX};
+use super::{who::{Who, MOST}, AddrSpace, LinuxProc, CANON_MAX};
 use crate::arch::sched::KillSwitch;
 use alloc::boxed::Box;
+use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -204,7 +205,7 @@ impl ProcInfo {
         self.freed.store(true, Ordering::Release);
         self.forget_address();
         // Its own frames, from the books: others may take and give while this rests.
-        let back = (super::holders::comes_back(1 << self.books.number).0 + self.books.tables.load(Ordering::Acquire) as u64) * super::PAGE;
+        let back = (super::holders::comes_back(Who::one(self.books.number as usize)).0 + self.books.tables.load(Ordering::Acquire) as u64) * super::PAGE;
         lp.asp.free_frames();
         if self.oom.load(Ordering::Acquire) != 0 {
             super::memcard::came_back(self, back);
@@ -220,16 +221,22 @@ impl ProcInfo {
     }
 }
 
-/// The most records at once: the live ([`super::proc::MAX_PROCS`]), and those that ended some milliseconds ago and still have their memory.
-const RECORDS: usize = 64;
 /// The most ended children one program has not waited for.
 pub const DEAD_MOST: usize = 4096;
 
 struct Table {
     /// The run is over: no process joins it.
     over: bool,
-    procs: Vec<Arc<ProcInfo>>,
+    /// The live ([`super::proc::MAX_PROCS`]), and those that ended some milliseconds ago and still have their memory: [`MOST`] together. In the order
+    /// in which they were made.
+    procs: Procs,
+    /// The same by the address of the top page table: every call and every fault asks who runs.
+    tops: BTreeMap<u64, Arc<ProcInfo>>,
     dead: Vec<Dead>,
+}
+
+impl Table {
+    const EMPTY: Table = Table { over: false, procs: Procs(None), tops: BTreeMap::new(), dead: Vec::new() };
 }
 
 /// What is left of a process that has given its memory back, until its parent waits for it (SR10933).
@@ -242,7 +249,7 @@ struct Dead {
     status: i32,
 }
 
-static TABLE: crate::sync::Mutex<Table> = crate::sync::Mutex::new(Table { over: false, procs: Vec::new(), dead: Vec::new() });
+static TABLE: crate::sync::Mutex<Table> = crate::sync::Mutex::new(Table::EMPTY);
 static NEXT_PID: AtomicU32 = AtomicU32::new(1);
 static BORN: AtomicU64 = AtomicU64::new(1);
 pub static FORKS: AtomicU64 = AtomicU64::new(0);
@@ -253,38 +260,69 @@ fn table<R>(f: impl FnOnce(&mut Table) -> R) -> R {
     x86_64::instructions::interrupts::without_interrupts(|| f(&mut TABLE.lock()))
 }
 
-fn with_table<R>(f: impl FnOnce(&mut Vec<Arc<ProcInfo>>) -> R) -> R {
-    table(|t| f(&mut t.procs))
+fn with_table<R>(f: impl FnOnce(&Procs) -> R) -> R {
+    table(|t| f(&t.procs))
 }
 
-/// The records of a moment, taken without the heap: it is asked for in a page fault, when there may be none (SR10933).
-pub struct Procs([Option<Arc<ProcInfo>>; RECORDS]);
+/// The records of a moment. It costs one count, however many there are, and nothing is asked of the heap: it is asked for at each turn of a call that
+/// waits, and in a page fault, when the heap may have nothing (SR10933). It is the table's own list, which is not changed any more once somebody
+/// has it: who joins and who goes makes a new one (SR11121).
+#[derive(Clone)]
+pub struct Procs(Option<Arc<Vec<Arc<ProcInfo>>>>);
+
+impl core::ops::Deref for Procs {
+    type Target = [Arc<ProcInfo>];
+    fn deref(&self) -> &[Arc<ProcInfo>] {
+        self.0.as_ref().map_or(&[], |v| v.as_slice())
+    }
+}
 
 impl Procs {
-    pub fn iter(&self) -> impl Iterator<Item = &Arc<ProcInfo>> {
-        self.0.iter().flatten()
+    /// Numbers are given out in the order of the table, as a rule.
+    pub fn by_pid(&self, pid: u32) -> Option<&Arc<ProcInfo>> {
+        by_pid(self, pid)
     }
 
-    pub fn get(&self, k: usize) -> Option<&Arc<ProcInfo>> {
-        self.0.get(k)?.as_ref()
+    /// `false`: the heap has nothing, and the list is as it was.
+    fn change(&mut self, more: usize, f: impl FnOnce(&mut Vec<Arc<ProcInfo>>, &[Arc<ProcInfo>])) -> bool {
+        let mut v = Vec::new();
+        v.try_reserve_exact(self.len() + more).is_ok() && { f(&mut v, self); self.0 = Some(Arc::new(v)); true }
+    }
+
+    fn same(&self, o: &Procs) -> bool {
+        core::ptr::eq(&**self, &**o)
+    }
+}
+
+fn by_pid(v: &[Arc<ProcInfo>], pid: u32) -> Option<&Arc<ProcInfo>> {
+    match v.binary_search_by_key(&pid, |i| i.pid) {
+        Ok(k) => v.get(k),
+        Err(_) => v.iter().find(|i| i.pid == pid),
+    }
+}
+
+/// The records one by one, each counted.
+pub struct Each(Procs, usize);
+
+impl Iterator for Each {
+    type Item = Arc<ProcInfo>;
+    fn next(&mut self) -> Option<Arc<ProcInfo>> {
+        self.1 += 1;
+        self.0.get(self.1 - 1).cloned()
     }
 }
 
 impl IntoIterator for Procs {
     type Item = Arc<ProcInfo>;
-    type IntoIter = core::iter::Flatten<core::array::IntoIter<Option<Arc<ProcInfo>>, RECORDS>>;
-    fn into_iter(self) -> Self::IntoIter {
-        self.0.into_iter().flatten()
+    type IntoIter = Each;
+    fn into_iter(self) -> Each {
+        Each(self, 0)
     }
 }
 
 /// Every process that is alive or still has its memory.
 pub fn snapshot() -> Procs {
-    with_table(|t| {
-        let mut p = Procs([const { None }; RECORDS]);
-        p.0.iter_mut().zip(t.iter()).for_each(|(p, i)| *p = Some(i.clone()));
-        p
-    })
+    with_table(|t| t.clone())
 }
 
 /// Has `me` left as many ended children alone as it may? Then it makes no more (SR10972).
@@ -300,7 +338,7 @@ pub fn live_count() -> usize {
 pub fn room_for_one() -> Option<i64> {
     table(|t| match t.procs.iter().filter(|i| i.is_live()).count() {
         n if n >= super::proc::MAX_PROCS => Some(11), // EAGAIN
-        _ if t.procs.len() >= RECORDS => None,
+        _ if t.procs.len() >= MOST => None,
         _ => Some(0),
     })
 }
@@ -447,11 +485,11 @@ pub fn cur_info() -> Option<Arc<ProcInfo>> {
     if cr3 == 0 {
         return None;
     }
-    with_table(|t| t.iter().find(|i| i.pml4 == cr3 && !i.freed.load(Ordering::Acquire)).cloned())
+    table(|t| t.tops.get(&cr3).filter(|i| !i.freed.load(Ordering::Acquire)).cloned())
 }
 
 pub fn find(pid: u32) -> Option<Arc<ProcInfo>> {
-    with_table(|t| t.iter().find(|i| i.pid == pid && !i.reaped.load(Ordering::Acquire)).cloned())
+    with_table(|t| t.by_pid(pid).filter(|i| !i.reaped.load(Ordering::Acquire)).cloned())
 }
 
 pub fn new_pid() -> u32 {
@@ -462,7 +500,7 @@ pub fn reset_session() {
     NEXT_PID.store(1, Ordering::Release);
     FORKS.store(0, Ordering::Release);
     CHILD_EXIT_OK.store(0, Ordering::Release);
-    table(|t| *t = Table { over: false, procs: Vec::new(), dead: Vec::new() });
+    table(|t| *t = Table::EMPTY);
     if !left_in_call() {
         super::sys3::flock_reset(); // F75 (SR10530): no Linux process is left, so no lock has an owner
     }
@@ -558,15 +596,15 @@ pub fn left_say() {
 /// thread that asks ends, or the table has no room: nothing is started, and the caller gives back what it made.
 pub fn register(i: &Arc<ProcInfo>, parent: Option<&ProcInfo>) -> bool {
     table(|t| {
-        let may = !t.over && parent.is_none_or(|p| !p.is_ending() && p.is_live() && !crate::arch::sched::current_kill_armed()) && t.procs.len() < RECORDS && t.procs.iter().filter(|i| i.is_live()).count() < super::proc::MAX_PROCS;
-        may && t.procs.try_reserve(1).is_ok() && {
+        let may = !t.over && parent.is_none_or(|p| !p.is_ending() && p.is_live() && !crate::arch::sched::current_kill_armed()) && t.procs.len() < MOST && t.procs.iter().filter(|i| i.is_live()).count() < super::proc::MAX_PROCS;
+        may && t.procs.change(1, |v, old| { v.extend_from_slice(old); v.push(i.clone()) }) && {
             if let Some(p) = parent {
                 i.unit.store(p.unit.load(Ordering::Acquire), Ordering::Release);
                 i.above.store(p.above.load(Ordering::Acquire), Ordering::Release);
                 i.maker.store(p.pid, Ordering::Release);
                 i.sid.store(p.sid.load(Ordering::Acquire), Ordering::Release);
             }
-            t.procs.push(i.clone());
+            t.tops.insert(i.pml4, i.clone());
             super::holders::made(i.books.number);
             true
         }
@@ -576,15 +614,16 @@ pub fn register(i: &Arc<ProcInfo>, parent: Option<&ProcInfo>) -> bool {
 /// Everyone of `all` whose bit is in `part` is marked, and whom they have forked since `all` was taken, all in one hold of the table's lock.
 /// That is the lock under which a fork joins the table and is refused when its maker ends ([`register`]): it is there and is found here, or
 /// it is not made (SR11038). And whoever runs in the memory of one of them: else that would not come back (SR11048).
-pub fn mark_all(all: &Procs, part: u64, marked: impl Fn(&ProcInfo) -> bool, mark: impl Fn(&Arc<ProcInfo>)) {
+pub fn mark_all(all: &Procs, part: Who, marked: impl Fn(&ProcInfo) -> bool, mark: impl Fn(&Arc<ProcInfo>)) {
     table(|t| {
-        (0..RECORDS).filter(|k| part >> k & 1 != 0).filter_map(|k| all.get(k)).for_each(&mark);
-        let new = |i: &&Arc<ProcInfo>| {
-            !i.is_ending() && (i.lender().is_some_and(|o| marked(&o)) || !all.iter().any(|a| Arc::ptr_eq(a, i)) && t.procs.iter().any(|m| marked(m) && i.made_by(m)))
+        part.iter().filter_map(|k| all.get(k)).for_each(&mark);
+        // The list is the same as a rule: nobody has come or gone.
+        let known = |i: &Arc<ProcInfo>| t.procs.same(all) || all.iter().any(|a| Arc::ptr_eq(a, i));
+        let new = |i: &Arc<ProcInfo>| {
+            !i.is_ending() && (i.lender().is_some_and(|o| marked(&o)) || !known(i) && t.procs.iter().any(|m| marked(m) && i.made_by(m)))
         };
-        while let Some(i) = t.procs.iter().find(new) {
-            mark(i);
-        }
+        // Until a pass finds nobody more: a maker is before its child, so the first finds them all.
+        while t.procs.iter().filter(|i| new(i) && { mark(i); true }).count() != 0 {}
     })
 }
 
@@ -595,7 +634,7 @@ pub fn starts(i: &ProcInfo) {
         begin_node(&t.procs, i);
         let maker = i.maker.load(Ordering::Acquire);
         // When its maker has ended it hangs under the node it was in, and that is so already.
-        if !i.moved.load(Ordering::Acquire) && let Some(m) = t.procs.iter().find(|p| p.pid == maker) {
+        if !i.moved.load(Ordering::Acquire) && let Some(m) = t.procs.by_pid(maker) {
             begin_node(&t.procs, m);
             let above = m.unit.load(Ordering::Acquire);
             t.procs.iter().filter(|p| p.unit.load(Ordering::Acquire) == i.pid).for_each(|p| p.above.store(above, Ordering::Release));
@@ -613,9 +652,9 @@ fn begin_node(procs: &[Arc<ProcInfo>], p: &ProcInfo) {
     p.unit.store(p.pid, Ordering::Release);
     p.above.store(old, Ordering::Release);
     // A fork is after its maker in the table: one pass finds them all.
-    for c in procs {
+    for c in procs.iter().filter(|c| c.unit.load(Ordering::Acquire) == old || c.above.load(Ordering::Acquire) == old) {
         let maker = c.maker.load(Ordering::Acquire);
-        let with = maker == p.pid || procs.iter().any(|m| m.pid == maker && m.unit.load(Ordering::Acquire) == p.pid);
+        let with = maker == p.pid || by_pid(procs, maker).is_some_and(|m| m.unit.load(Ordering::Acquire) == p.pid);
         if with && c.pid != p.pid && c.unit.load(Ordering::Acquire) == old {
             c.unit.store(p.pid, Ordering::Release);
             c.above.store(old, Ordering::Release);
@@ -693,7 +732,7 @@ pub fn gc() {
     let mut lost: Option<(alloc::string::String, super::vm::Home)> = None; // a run's processes are one person's
     let all = snapshot();
     // The last made first: a loan comes back before its lender is asked (SR11048).
-    for i in (0..RECORDS).rev().filter_map(|k| all.get(k)) {
+    for i in all.iter().rev() {
         if i.is_live() && i.gone() {
             let sig = i.killsig.load(Ordering::Acquire);
             i.finish(if sig == 0 { 9 } else { sig as i64 });
@@ -718,20 +757,27 @@ pub fn gc() {
         h.tell(&who);
     }
     // Of a process that has given its memory back stays what a wait asks for, when its parent may still ask.
-    table(|Table { procs, dead, .. }| {
-        procs.retain(|i| {
-            if !i.freed.load(Ordering::Acquire) || i.books.tables.load(Ordering::Acquire) != 0 {
-                return true; // it has its memory, or another task is giving it back just now (SR10956)
+    let stays = |i: &ProcInfo| !i.freed.load(Ordering::Acquire) || i.books.tables.load(Ordering::Acquire) != 0; // it has its memory, or another task is giving it back just now (SR10956)
+    table(|Table { procs, tops, dead, .. }| {
+        let go = procs.iter().filter(|i| !stays(i)).count();
+        if go == 0 || dead.try_reserve(go).is_err() {
+            return; // when the heap has nothing the next pass asks again
+        }
+        let keep = |v: &mut Vec<Arc<ProcInfo>>, old: &[Arc<ProcInfo>]| {
+            for i in old {
+                if stays(i) {
+                    v.push(i.clone());
+                    continue;
+                }
+                if tops.get(&i.pml4).is_some_and(|t| Arc::ptr_eq(t, i)) {
+                    tops.remove(&i.pml4); // the address may be another's by now
+                }
+                if !(i.reaped.load(Ordering::Acquire) || i.orphan.load(Ordering::Acquire) || i.ppid.load(Ordering::Acquire) == 0) {
+                    dead.push(Dead { pid: i.pid, ppid: i.ppid.load(Ordering::Acquire), pgid: i.pgid.load(Ordering::Acquire), sid: i.sid.load(Ordering::Acquire), execed: i.execed.load(Ordering::Acquire), status: i.state.load(Ordering::Acquire) as i32 });
+                }
             }
-            if i.reaped.load(Ordering::Acquire) || i.orphan.load(Ordering::Acquire) || i.ppid.load(Ordering::Acquire) == 0 {
-                return false;
-            }
-            if dead.try_reserve(1).is_err() {
-                return true; // the next pass asks again
-            }
-            dead.push(Dead { pid: i.pid, ppid: i.ppid.load(Ordering::Acquire), pgid: i.pgid.load(Ordering::Acquire), sid: i.sid.load(Ordering::Acquire), execed: i.execed.load(Ordering::Acquire), status: i.state.load(Ordering::Acquire) as i32 });
-            false
-        })
+        };
+        procs.change(0, keep);
     });
 }
 

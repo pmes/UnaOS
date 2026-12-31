@@ -59,7 +59,7 @@ pub struct Books {
     /// Bytes the kernel heap keeps for it: its list of ranges (as of the last [`AddrSpace::measure`]), and what [`Books::keep`] gave out.
     list: AtomicUsize,
     /// The space's number in [`super::holders`], until its tables are gone.
-    pub number: u8,
+    pub number: u16,
     kept: AtomicUsize,
     /// `arch::ms` when the disk last took a changed page of a mapped file (SR11025).
     pub wrote: AtomicU64,
@@ -69,8 +69,10 @@ pub struct Books {
 /// quarter of the kernel heap: many programs may not do what one may not (SR10974).
 const KEPT_MOST: usize = 32 << 20;
 const KEPT_ALL_MOST: usize = 64 << 20;
-/// Of that, what each of the most programs there may be is sure of, whatever the others have: 8 socket pairs.
+/// A program that has more than this, 8 socket pairs, leaves the others so much of it (SR11121: it was reckoned from the most programs there may
+/// be, 16, and is what it was).
 const KEPT_SURE: usize = 1 << 20;
+const KEPT_LEFT: usize = 16 * KEPT_SURE;
 static KEPT_ALL: AtomicUsize = AtomicUsize::new(0);
 
 fn take(from: &AtomicUsize, n: usize, most: usize) -> bool {
@@ -111,7 +113,7 @@ impl Books {
             return None;
         }
         // Past its sure part a program leaves the others theirs.
-        let all = if self.kept.load(Ordering::Relaxed) <= KEPT_SURE { KEPT_ALL_MOST } else { KEPT_ALL_MOST - super::proc::MAX_PROCS * KEPT_SURE };
+        let all = if self.kept.load(Ordering::Relaxed) <= KEPT_SURE { KEPT_ALL_MOST } else { KEPT_ALL_MOST - KEPT_LEFT };
         if !take(&KEPT_ALL, n, all) {
             self.kept.fetch_sub(n, Ordering::Relaxed);
             return None;

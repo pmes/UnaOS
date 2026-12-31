@@ -86,6 +86,7 @@ use super::memory;
 /// Task name — `syscall_dispatch` and `record_ring3_kill` match on it.
 pub const TASK_NAME: &str = "linuxabi";
 mod slots; // SR11120: what the scheduler looks up for a task
+mod who; // SR11121: a set of programs
 mod space; // SR10930: the address space, by itself for the host tests
 mod table; // SR10930: the process table, likewise
 mod choice; // SR11028: who ends when memory is full
@@ -673,7 +674,7 @@ fn run_inner(path: &str, argv: &[&str], deadline_ms: u64, interactive: bool, out
     let mut lost = vm::Home::default();
     // The last made first: one that runs in another's memory was made after that one, which has it back then (SR11048).
     let all = proc::snapshot();
-    for i in (0..64).rev().filter_map(|k| all.get(k)) {
+    for i in all.iter().rev() {
         if !i.freed.load(Ordering::Acquire) {
             if i.may_be_freed() {
                 // LNXZEROPAGE (SR10336): a task ended while it slept for the disk may have died holding this: leak, never spin
