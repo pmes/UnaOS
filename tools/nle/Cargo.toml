@@ -21,3 +21,6 @@ timeline_core = { path = "../../unaos/libs/media/timeline_core" }
 timeline_core = { path = "../../unaos/libs/media/timeline_core", features = ["oracle"] }
 fit_core = { path = "../../unaos/libs/fs/fit_core" } # STRIAEXPORT-FIT (SR1460): a test's synthetic volume's Costs
 demux_core = { path = "../../unaos/libs/media/demux_core" } # SCHEDULE-NOT-YET (SR1548): a test's cue-less Matroska (`build::mkv`)
+gneiss_pal = { path = "../../libs/gneiss_pal", features = ["hevc"] } # SR10964: a test's H.265 film, a picture of which is lost
+h264_core = { path = "../../unaos/libs/media/h264_core" } # that film's kit
+hevc_core = { path = "../../unaos/libs/media/hevc_core" } # that film's kit

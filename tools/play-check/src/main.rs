@@ -304,6 +304,9 @@ fn main() {
     let pts: Vec<String> = cap.shown.iter().map(|s| format!("{:.6}", s.1 as f64 / 1e9)).collect();
     let mut ok = true;
     let mut extra = String::new();
+    if info.lost_pictures > 0 {
+        extra += &format!(",\"lost\":{}", info.lost_pictures); // SR10964
+    }
     if let Some(n) = want {
         match &cap.frame {
             Some((f_pts, f_w, f_h, rgba)) => {

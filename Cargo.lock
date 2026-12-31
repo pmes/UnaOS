@@ -3183,6 +3183,9 @@ version = "0.1.0"
 dependencies = [
  "demux_core",
  "fit_core",
+ "gneiss_pal",
+ "h264_core",
+ "hevc_core",
  "stria",
  "timeline_core",
 ]

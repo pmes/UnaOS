@@ -199,7 +199,7 @@ pub struct Report {
 }
 
 impl Report {
-    /// What an export that met a loss says at the end of its line; nothing without one.
+    /// What an export that met a loss says, beside its count of frames; nothing without one.
     pub fn lost_words(&self) -> alloc::string::String {
         match self.lost_pictures {
             0 => Default::default(),

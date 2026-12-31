@@ -184,10 +184,10 @@ fn main() {
                 die(format!("{stem}: {e}"));
             }
             files.rgba.flush().and_then(|_| files.pcm.flush()).unwrap_or_else(|e| die(format!("{stem}: {e}")));
-            if r.lost_pictures > 0 { eprintln!("nle: pictures lost={}", r.lost_pictures); } // SR10876
+            if r.lost_pictures > 0 { eprintln!("nle: render{}", ExportReport { lost_pictures: r.lost_pictures, ..Default::default() }.lost_words()); } // SR10876
             println!(
-                "{{\"frames\":{},\"w\":{},\"h\":{},\"pcm_frames\":{},\"rate\":{},\"channels\":{},\"seeks\":{},\"runup\":{},\"fnv\":\"{:016x}\"}}",
-                r.frames, r.width, r.height, r.pcm_frames, r.rate, r.channels, r.seeks, r.runup_frames, files.fnv
+                "{{\"frames\":{},\"w\":{},\"h\":{},\"pcm_frames\":{},\"rate\":{},\"channels\":{},\"seeks\":{},\"runup\":{},\"fnv\":\"{:016x}\"{}}}",
+                r.frames, r.width, r.height, r.pcm_frames, r.rate, r.channels, r.seeks, r.runup_frames, files.fnv, lost_json(r.lost_pictures)
             );
         }
         "export" => {
@@ -196,6 +196,11 @@ fn main() {
         }
         _ => usage(),
     }
+}
+
+/// SR10964: the JSON line's last key where frames stand for lost pictures: how many; a run without any prints the line as ever.
+fn lost_json(lost: u64) -> String {
+    if lost > 0 { format!(",\"lost\":{lost}") } else { String::new() }
 }
 
 /// NLE5 (SR204): the `export` verb — plumbing only; the export is `stria::nle_export`'s. STRIAEXPORTWORDS (SR1419): `c` is THE
@@ -231,8 +236,8 @@ fn export_verb(tl: &Timeline, range: std::ops::Range<i64>, sources: &Sources, di
     let chapters = sources.with_walked_chapters(tl).unwrap_or_else(|e| die(e.to_string())).chapters(span); let ch = stria::nle_face::chapters_done(std::path::Path::new(dir), &chapters); if !ch.is_empty() { eprintln!("nle: {}", ch.trim_start_matches(", ")); } // STRIAEXPORTCHAPTERSCLI (SR9136): the face's ONE sidecar writer: `<dir>/chapters.txt` on a finished export with a marker in range
     if let (TwoPass::Pass1(f), Some(s)) = (&c.two_pass, &kept) { write_pass1(f, &s.borrow(), tl); } // H264ENCTWOPASSFILE (SR719): pass 1's records to `--stats` (file tail)
     println!(
-        "{{\"codec\":\"{video}\",\"frames\":{},\"files\":{},\"bytes\":{},\"fnv\":\"{:016x}\",\"pcm_frames\":{}}}",
-        r.frames, r.files, r.bytes, r.fnv, r.pcm_frames
+        "{{\"codec\":\"{video}\",\"frames\":{},\"files\":{},\"bytes\":{},\"fnv\":\"{:016x}\",\"pcm_frames\":{}{}}}",
+        r.frames, r.files, r.bytes, r.fnv, r.pcm_frames, lost_json(r.lost_pictures)
     );
 }
 
