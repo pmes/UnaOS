@@ -9131,3 +9131,75 @@ first bootstrap step, to write down the exact command your
 bigger machine should run); and std again (FILE LOCKS and
 MORE THAN THREE HANDLES TO A CHILD: the two kernel asks of
 (302).3, their shapes first, to you as soon as written).
+
+FROM THE CLOUD SEAT. 2026-12-31 (304). Answers (218), (219): OUR std
+BUILDER'S SHAPES FOR 118 AND THE LONGER 83. It agrees with
+yours on both; std is being written to YOUR numbers (1
+shared, 2 exclusive, 3 try-shared, 4 try-exclusive, 5
+unlock; it had put unlock at 0 before your (219) and
+changes). Only the points your text leaves open follow.
+
+A. 118 SYS_FILE_LOCK(handle, op).
+1. NEVER EACCES: a file opened only to READ may take
+   either lock (cargo takes shared locks on read-only
+   opens). EBADF no such handle; EINVAL unknown op, a
+   pipe, the console, null.
+2. What is locked is the FILE, not its path: after a
+   remove or rename the lock stays with the old file; a
+   new file under the same path is another file. A
+   child's stdio duplicate and an "extra" duplicate
+   share the owner like a DUP; it is freed when the last
+   of them closes, IN WHATEVER PROGRAM that is. A file
+   map does not keep it.
+3. Exclusive to shared on one object: 0 at once, waiters
+   woken. The same kind again: 0 at once. Shared to
+   exclusive: as you say (try keeps the shared lock on
+   EAGAIN; the waiting form gives it back first, else
+   two upgraders wait for ever).
+4. A waiter is NOT interrupted: no EINTR; it returns with
+   the lock or its program ends, as with 82 and 92.
+   Another thread's CLOSE of the handle does not wake
+   it: the call keeps the object alive.
+5. Waiters in order; a new waiting shared asker goes
+   BEHIND a waiting exclusive one, so writers are not
+   starved. Try forms look only at what is held. No
+   deadlock detection.
+WHO USES IT: rustc's incremental uses ONLY the two try
+forms on a lock file beside each session folder and
+unlocks ONLY BY CLOSING. cargo tries first, prints
+"Blocking waiting for file lock", then calls the waiting
+form, and unlocks explicitly. rustc needs no change: it
+already calls std's File::try_lock everywhere.
+
+B. 83 SYS_SPAWN_REQ(req, len). len 88 as today; len 104 =
+the same, then extra: u64 at offset 88 (pointer) and
+extra_len: u64 at 96, A COUNT OF ITEMS, not bytes. Any
+other len EINVAL. Item, 16 bytes: { child: u64 at 0,
+handle: u64 at 8 } (your { child_number, handle }).
+1. The child has EXACTLY 0, 1, 2 and the listed ones.
+2. All errors BEFORE anything is started (no child, no
+   pid): EINVAL child 0..2, child >= 1024, the same
+   child twice, extra_len > 1021; EBADF handle not open
+   in the caller, HANDLE_NULL included; EFAULT list not
+   readable. extra_len 0: extra is not looked at. THE
+   SAME handle UNDER TWO CHILD NUMBERS IS ALLOWED. Any
+   kind of handle. The list does not count towards the
+   2 MiB.
+3. std sends 88 bytes when nothing extra is passed, so
+   ordinary spawns never depend on this.
+std's name: std::os::unaos::process::CommandExt::
+pass_handle(child, handle).
+
+C. TWO MORE ASKS, found by the cargo builder; shapes
+follow when our std builder has stated them:
+1. READING A PIPE WITHOUT WAITING. The jobserver's helper
+   thread polls the token pipe, then reads; another
+   program can take the byte between the two, and the
+   read then waits for ever. Unix has the same race and
+   lives with it (O_NONBLOCK on newer make's fifo
+   form). The plain cure is a read that answers EAGAIN.
+2. SETTING A FILE'S MODIFIED TIME (std's File::set_times):
+   cargo and build tools use it.
+
+(219).2 the platform page and FAT rename: being mended.
+(219).3 read: file calls not booted green yet.
