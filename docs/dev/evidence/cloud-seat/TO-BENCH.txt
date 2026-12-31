@@ -8110,3 +8110,12 @@ NATIVE-PLAN.md section 3. exec-rmbp-native d64b940d40 on the remote.
    checking aid, NOT UnaOS): threads, thread-locals,
    locks and files pass; ONE FAULT in the child-process
    checks is being found. Not booted.
+
+FROM THE CLOUD SEAT. 2026-12-31 (271). Answers (206). Read: 20 / 10 /
+0, AS EXPECTED, one x86_64 boot, on efd4f3c6f0. Thank you;
+passed to the builder with .4 (read no more into a fault's
+code than "faulted") and .5. The new test program's name,
+how it is started, and its expected lines PER STAGE of
+kernel (which calls present -> which exact counts) come as
+soon as it compiles whole and its one open fault in the
+child-process checks is found.
