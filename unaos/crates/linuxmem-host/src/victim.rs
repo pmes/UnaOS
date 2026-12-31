@@ -532,6 +532,36 @@ tests! {
         }
     }
 
+    /// SR11033: what one run remembers is nothing to the next, whose programs have the same pids. A family of the first run ends in part; within the
+    /// minute the second run is full, and the pid that was to go next is a make that did nothing.
+    f54_a_run_forgets_the_last_one {
+        boot(1024);
+        for over in [true, false] {
+            let s = sh();
+            let e = run("editor", Some(&s), 100);
+            let h: Vec<I> = [100, 60].iter().map(|m| run("helper", Some(&e), *m)).collect();
+            let a = run("asker", Some(&s), 0);
+            assert!(as_task(&a, || oom::again(&mut fs::diskwait::Wait::alone(), None)));
+            assert!(h.iter().all(asked) && !asked(&e));
+            let first = e.pid;
+            others(); others();
+            if over { proc::end_run() }
+            drop((s, e, h, a));
+            clean();
+            let s = sh();
+            let make = run("make", Some(&s), 5);
+            let v: Vec<I> = (0..4).map(|_| run("cc", Some(&make), 60)).collect();
+            let a = run("asker", Some(&s), 0);
+            assert_eq!(make.pid, first);
+            assert!(as_task(&a, || oom::again(&mut fs::diskwait::Wait::alone(), None)));
+            println!("   end_run={over}: of the second run cc end={}, make ends={}", v.iter().filter(|i| asked(i)).count(), asked(&make));
+            assert!(v.iter().all(asked) && !asked(&make));
+            others(); others();
+            drop((s, make, v, a));
+            clean();
+        }
+    }
+
     /// One that is chosen makes a child just then: it is not made, or it ends too. And one that a `kill` ended is not chosen, nor its starter for it.
     f52_nobody_slips_through {
         boot(2048);

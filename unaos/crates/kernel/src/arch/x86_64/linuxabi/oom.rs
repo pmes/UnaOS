@@ -75,17 +75,29 @@ fn say_record() {
 }
 
 /// What is left of a branch of which a part was chosen (`choice.rs`), and the time in `oom` of that part. It goes next when a page is lacking still.
+/// By [`ProcInfo::born`]: the next run has the same pids, and may be full within the minute (SR11033).
 struct Rest {
-    pids: [u32; 64],
+    who: [u64; 64],
     n: usize,
     of: u64,
 }
-static REST: crate::sync::Mutex<Rest> = crate::sync::Mutex::new(Rest { pids: [0; 64], n: 0, of: 0 });
+static REST: crate::sync::Mutex<Rest> = crate::sync::Mutex::new(Rest { who: [0; 64], n: 0, of: 0 });
 /// It is forgotten so long after the memory of the first part came back: after that it is another shortage.
 const REST_MS: u64 = 60_000;
 static GAVE_BACK: AtomicU64 = AtomicU64::new(0);
 /// The time of the last choice; each has one of its own.
 static CHOSEN_AT: AtomicU64 = AtomicU64::new(0);
+
+/// The run is over, or another begins: nothing that is remembered here is about its programs (SR11033).
+pub(super) fn forget() {
+    crate::arch::without_interrupts(|| {
+        let mut r = REST.lock();
+        (r.n, r.of) = (0, 0);
+        *RECORD.lock() = [(0, 0, 0, 0); 8];
+    });
+    GAVE_BACK.store(0, Ordering::Release);
+    LOW.store(false, Ordering::Relaxed);
+}
 
 /// One that was chosen has given its memory back.
 pub(super) fn gave_back() {
@@ -214,7 +226,7 @@ fn choose() -> Did {
         // A program that is ending is not chosen again, whoever asked it to, and is in no sum: not either when its time is over (SR11028).
         let of = |f: &dyn Fn(&ProcInfo) -> bool| (0..64).filter(|k| all.get(*k).is_some_and(|i| f(i))).fold(0u64, |m, k| m | 1 << k);
         let mut on = of(&|i| i.is_live() && !i.is_ending());
-        let next = on & of(&|i| rest.pids[..rest.n].contains(&i.pid));
+        let next = on & of(&|i| rest.who[..rest.n].contains(&i.born));
         let stuck = rest.n != 0 && all.iter().any(|i| i.oom.load(Ordering::Acquire) == rest.of && coming(i, ms) == Some(false));
         let mut part = 0;
         if stuck {
@@ -228,7 +240,7 @@ fn choose() -> Did {
             (part, after) = if crate::frames::pool_total() != 0 { super::choice::pick(&all, on, c.who) } else { (by_share(&all, on), 0) };
             for i in (0..64).filter(|k| after >> k & 1 != 0).filter_map(|k| all.get(k)) {
                 let n = rest.n;
-                rest.pids[n] = i.pid;
+                rest.who[n] = i.born;
                 rest.n += 1;
             }
         }

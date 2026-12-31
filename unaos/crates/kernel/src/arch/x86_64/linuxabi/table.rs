@@ -18,6 +18,8 @@ const LIVE: i64 = -1;
 pub struct ProcInfo {
     /// Who it is: no other process of the session has or had it.
     pub pid: u32,
+    /// The same over all runs since boot, where pids begin at 1 again: its number among all processes ever made (SR11033).
+    pub born: u64,
     /// The address of its top page table, which the scheduler and the tables beside this one go by while it lives. It says who somebody is
     /// only until [`freed`](Self::freed): then the frame is anybody's, the next child's as a rule (SR10932).
     pub pml4: u64,
@@ -225,6 +227,7 @@ struct Dead {
 
 static TABLE: crate::sync::Mutex<Table> = crate::sync::Mutex::new(Table { over: false, procs: Vec::new(), dead: Vec::new() });
 static NEXT_PID: AtomicU32 = AtomicU32::new(1);
+static BORN: AtomicU64 = AtomicU64::new(1);
 pub static FORKS: AtomicU64 = AtomicU64::new(0);
 pub static CHILD_EXIT_OK: AtomicU64 = AtomicU64::new(0);
 pub static ROOT_PID: AtomicU32 = AtomicU32::new(0);
@@ -377,6 +380,7 @@ pub fn reset_session() {
         super::sys3::flock_reset(); // F75 (SR10530): no Linux process is left, so no lock has an owner
     }
     super::vm::told_reset(); // LNXZEROPAGE (SR10336)
+    super::oom::forget();
     super::names::forget();
     super::thread::reset(); // SELFBUILD2
     super::signal::reset();
@@ -530,6 +534,7 @@ fn emptied(procs: &[Arc<ProcInfo>], unit: u32, above: u32) {
 pub fn end_run() {
     table(|t| t.over = true);
     snapshot().iter().for_each(|i| i.end(None));
+    super::oom::forget();
 }
 
 pub fn make_info(
@@ -545,6 +550,7 @@ pub fn make_info(
     let lp = lp_fill(asp);
     Arc::new(ProcInfo {
         pid,
+        born: BORN.fetch_add(1, Ordering::Relaxed),
         pml4,
         ppid: AtomicU32::new(ppid),
         pgid: AtomicU32::new(pgid),
