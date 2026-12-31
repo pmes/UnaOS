@@ -171,6 +171,48 @@ struct unaos_times {
   unsigned accessed_ns;
 };
 
+#define SYS_FILE_FLAGS 120 /* (handle, which to change, value) -> the old ones \
+                            */
+#define UNAOS_FLAG_NOWAIT 1 /* the handle's own; files never wait */
+
+/* Names in a folder: |folder| is a handle, and means the folder however it is
+ * renamed. A name has one or more parts, no empty, `.` or `..` one, and no `/`
+ * before it. */
+#define SYS_FILE_OPEN_AT 140   /* (folder, name, len, flags) -> handle */
+#define SYS_STAT_AT 141        /* (folder, name, len, struct unaos_stat *) */
+#define SYS_REMOVE_AT 142      /* (folder, name, len, what) */
+#define UNAOS_REMOVE_FILE 0    /* as SYS_PATH_REMOVE */
+#define UNAOS_REMOVE_FOLDER 1  /* as SYS_FOLDER_REMOVE */
+#define SYS_FOLDER_MAKE_AT 143 /* (folder, name, len) */
+#define SYS_RENAME_AT 144      /* (struct unaos_rename_req *, size) */
+struct unaos_rename_req {
+  unsigned long long from_folder;
+  unsigned long long from_ptr;
+  unsigned long long from_len;
+  unsigned long long to_folder;
+  unsigned long long to_ptr;
+  unsigned long long to_len;
+  unsigned flags;
+  unsigned reserved;
+};
+#define UNAOS_RENAME_NO_REPLACE 1
+
+#define SYS_VOLUME_STAT 145 /* (handle, struct unaos_volume_stat *, size) */
+struct unaos_volume_stat {
+  unsigned long long total; /* bytes, as the next two */
+  unsigned long long free;
+  unsigned long long available; /* what this caller may still take */
+  unsigned long long volume;    /* as in struct unaos_stat */
+  unsigned long long files_total;
+  unsigned long long files_free;
+  unsigned block;    /* bytes */
+  unsigned name_max; /* the longest name, in bytes */
+  unsigned flags;
+  unsigned reserved;
+};
+#define UNAOS_VOLUME_READ_ONLY 1
+#define UNAOS_VOLUME_HAS_FILES 2 /* the two files_ numbers are known */
+
 /* What the program was started with. */
 #define SYS_START_INFO 117   /* (what, buf, len) -> the whole length */
 #define UNAOS_START_ENV 0    /* each NAME=value, ended by a zero byte */

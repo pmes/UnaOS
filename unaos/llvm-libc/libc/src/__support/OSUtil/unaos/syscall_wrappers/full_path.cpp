@@ -8,6 +8,7 @@
 
 #include "src/__support/OSUtil/unaos/syscall_wrappers/full_path.h"
 #include "hdr/errno_macros.h"
+#include "hdr/fcntl_macros.h"
 #include "src/__support/OSUtil/path.h"
 #include "src/__support/OSUtil/unaos/syscall.h" // syscall_checked
 #include "src/__support/OSUtil/unaos/syscall_wrappers/getcwd.h"
@@ -19,7 +20,7 @@ namespace LIBC_NAMESPACE_DECL {
 namespace unaos_syscalls {
 
 // The root is the empty path here.
-ErrorOr<int> FullPath::append(cpp::string_view path) {
+ErrorOr<int> FullPath::append(cpp::string_view path, bool in_folder) {
   while (!path.empty()) {
     size_t end = path.find_first_of(path::SEPARATOR);
     if (end == cpp::string_view::npos)
@@ -30,6 +31,8 @@ ErrorOr<int> FullPath::append(cpp::string_view path) {
     if (component.empty() || component == path::CURRENT_DIR_COMPONENT)
       continue;
     if (component == path::PARENT_DIR_COMPONENT) {
+      if (in_folder && length == 0)
+        return Error(ENOTSUP);
       while (length > 0 && buffer[--length] != path::SEPARATOR)
         ;
       continue;
@@ -71,6 +74,31 @@ ErrorOr<cpp::string_view> FullPath::resolve(cpp::string_view path) {
       return Error(ENOTDIR);
   }
   return cpp::string_view(buffer, length);
+}
+
+ErrorOr<cpp::string_view> FullPath::resolve_at(int dfd, cpp::string_view path) {
+  if (dfd == AT_FDCWD || path::is_absolute(path))
+    return resolve(path);
+  if (path.empty())
+    return Error(ENOENT);
+
+  length = 0;
+  if (auto result = append(path, /*in_folder=*/true); !result)
+    return Error(result.error());
+  buffer[length] = '\0';
+  if (length == 0)
+    return cpp::string_view(buffer, 0);
+
+  // Without the separator in front.
+  const cpp::string_view name(buffer + 1, length - 1);
+  if (is_written_as_folder(path)) {
+    unaos_stat buf;
+    auto result =
+        syscall_checked<int>(SYS_STAT_AT, dfd, name.data(), name.size(), &buf);
+    if (result && buf.kind != UNAOS_KIND_FOLDER)
+      return Error(ENOTDIR);
+  }
+  return name;
 }
 
 bool is_written_as_folder(cpp::string_view path) {

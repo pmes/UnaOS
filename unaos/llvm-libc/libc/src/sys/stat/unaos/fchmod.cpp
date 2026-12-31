@@ -7,17 +7,26 @@
 //===----------------------------------------------------------------------===//
 
 #include "src/sys/stat/fchmod.h"
-#include "hdr/errno_macros.h"
+#include "src/__support/OSUtil/unaos/syscall_wrappers/stat.h"
 #include "src/__support/common.h"
 #include "src/__support/libc_errno.h"
 #include "src/__support/macros/config.h"
+#include "src/sys/stat/unaos/stat_utils.h"
 
 namespace LIBC_NAMESPACE_DECL {
 
-LLVM_LIBC_FUNCTION(int, fchmod, (int, mode_t)) {
-  // Files have no permission bits.
-  libc_errno = ENOSYS;
-  return -1;
+LLVM_LIBC_FUNCTION(int, fchmod, (int fd, mode_t mode)) {
+  unaos_stat buf;
+  auto result = unaos_syscalls::fstat(fd, &buf);
+  if (!result) {
+    libc_errno = result.error();
+    return -1;
+  }
+  if (int error = change_mode(mode); error != 0) {
+    libc_errno = error;
+    return -1;
+  }
+  return 0;
 }
 
 } // namespace LIBC_NAMESPACE_DECL

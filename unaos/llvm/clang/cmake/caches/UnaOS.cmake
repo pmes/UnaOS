@@ -43,6 +43,7 @@ foreach(target ${UNAOS_TARGETS})
   # The LLVM of this build, never one that is installed on the machine.
   set(BUILTINS_${target}_LLVM_DIR "${CMAKE_BINARY_DIR}/lib/cmake/llvm" CACHE PATH "")
   # The builtins come before the C library: its headers are not there yet.
+  set(BUILTINS_${target}_CMAKE_C_FLAGS "-ffreestanding" CACHE STRING "")
   set(BUILTINS_${target}_COMPILER_RT_BAREMETAL_BUILD ON CACHE BOOL "")
   # It reads the processor's registers, which the kernel does not let a program
   # do.
@@ -99,8 +100,7 @@ foreach(target ${UNAOS_TARGETS})
   set(RUNTIMES_${target}_LIBCXX_CXX_ABI libcxxabi CACHE STRING "")
   # The driver links libc++ alone, so libc++abi is in it.
   set(RUNTIMES_${target}_LIBCXX_ENABLE_STATIC_ABI_LIBRARY ON CACHE BOOL "")
-  # The C library has neither openat() and its kind nor a time zone database.
-  set(RUNTIMES_${target}_LIBCXX_ENABLE_FILESYSTEM OFF CACHE BOOL "")
+  # There is no time zone database.
   set(RUNTIMES_${target}_LIBCXX_ENABLE_TIME_ZONE_DATABASE OFF CACHE BOOL "")
   set(RUNTIMES_${target}_LIBCXX_INCLUDE_BENCHMARKS OFF CACHE BOOL "")
   set(RUNTIMES_${target}_LIBCXX_USE_COMPILER_RT ON CACHE BOOL "")

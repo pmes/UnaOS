@@ -4,6 +4,8 @@
  * of FAIL lines.
  *
  *   hello-cxx.ELF [a file it may write and remove; else hello-cxx.txt]
+ *
+ * It makes and removes a folder beside that file, with ".d" behind its name.
  */
 #include <algorithm>
 #include <atomic>
@@ -11,6 +13,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <cstdio>
+#include <filesystem>
 #include <fstream>
 #include <future>
 #include <iomanip>
@@ -261,6 +264,38 @@ static bool file(const char *path) {
   return std::remove(path) == 0 && read && !std::ifstream(path);
 }
 
+// What libc++ asks the C library for in <filesystem>. remove_all goes through
+// openat and unlinkat, space through statvfs.
+static bool folders(const std::string &name) {
+  namespace fs = std::filesystem;
+  const fs::path folder = fs::absolute(name + ".d");
+  fs::create_directories(folder / "a" / "b");
+  std::ofstream(folder / "a" / "one") << "one";
+  std::ofstream(folder / "a" / "b" / "two") << "two and more";
+  // Over a file which is there: it gets the length and the mode of the other.
+  fs::copy_file(folder / "a" / "one", folder / "a" / "b" / "two",
+                fs::copy_options::overwrite_existing);
+  const auto time = fs::file_time_type::clock::now() - std::chrono::hours(48);
+  fs::last_write_time(folder / "a" / "one", time);
+  int entries = 0;
+  for (const auto &entry : fs::recursive_directory_iterator(folder))
+    entries += entry.exists();
+  return entries == 4 && fs::file_size(folder / "a" / "b" / "two") == 3 &&
+         fs::canonical(folder / "a" / ".." / "a") == folder / "a" &&
+         time - fs::last_write_time(folder / "a" / "one") <=
+             std::chrono::seconds(2);
+}
+
+static bool folders_removed(const std::string &name) {
+  namespace fs = std::filesystem;
+  return fs::remove_all(name + ".d") == 5 && !fs::exists(name + ".d");
+}
+
+static bool space() {
+  const auto space = std::filesystem::space(".");
+  return space.capacity > 0 && space.available <= space.capacity;
+}
+
 int main(int argc, char **argv) {
   const char *path = argc > 1 ? argv[1] : "hello-cxx.txt";
   std::cout << "hello: C++ on UnaOS\n";
@@ -280,6 +315,12 @@ int main(int argc, char **argv) {
   check("the clocks and a sleep", clocks);
   check("random_device", random_numbers);
   check("a file, written, read and removed", [path] { return file(path); });
+  const std::string name = path;
+  check("folders and files by std::filesystem",
+        [&name] { return folders(name); });
+  check("std::filesystem::space", space);
+  check("std::filesystem::remove_all",
+        [&name] { return folders_removed(name); });
   std::cout << "hello: " << failed << " FAIL\n";
   return failed;
 }

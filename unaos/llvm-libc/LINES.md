@@ -5,7 +5,7 @@ builtins and `check/hello.c`; with `--cxx` the C++ libraries and `check/hello.cp
 tree. `mkpatch.sh --list` prints the numbers below. Our files are in `libc/` and `compiler-rt/` at the paths they have
 in LLVM's tree; the nearest system in it is Linux, and the shape is Linux's.
 
-## Every line of theirs that changed (+733 -65, 76 files)
+## Every line of theirs that changed (+782 -66, 81 files)
 
 Files under `libc/`:
 
@@ -33,7 +33,9 @@ Files under `libc/`:
 | `src/pthread/{pthread_self,pthread_getthreadid_np}.cpp`, `src/threads/thrd_current.cpp` | +3 -3 | The same: they ask `get_self_attributes()`. |
 | `src/wchar/{swprintf.cpp,CMakeLists.txt}`, `test/src/wchar/swprintf_test.cpp` | +450 -12 | **`swprintf`**, below. |
 | `src/unistd/CMakeLists.txt`, `include/unistd.yaml` | +13 | `getegid`, which no system had. |
-| `include/stdio.yaml`, `include/llvm-libc-macros/stdio-macros.h` | +4 | `FILENAME_MAX`. |
+| `include/llvm-libc-macros/stdio-macros.h`, `include/stdio.yaml` | +4 | `FILENAME_MAX`. |
+| `include/{stdio,sys/stat}.yaml`, `src/{stdio,sys/stat}/CMakeLists.txt` | +42 | `renameat`, `fstatat` and `futimens`, which no system had. |
+| `include/sys/statvfs.yaml` | +5 | `ST_RDONLY` and `ST_NOSUID`. |
 | `src/stdlib/exit.cpp` | +6 | **`exit` writes out the streams**, below. |
 
 Files under `compiler-rt/`:
@@ -46,6 +48,7 @@ Files under `compiler-rt/`:
 | `lib/scudo/standalone/platform.h` | +6 | `SCUDO_UNAOS`. |
 | `lib/scudo/standalone/{common.h,mem_map.h,mutex.h,report_linux.h,report_linux.cpp}` | +11 -5 | One branch each. The mutex is a futex, and reports go to handle 2, as on Linux. |
 | `lib/scudo/standalone/allocator_config.h` | +41 | `UnaOSConfig`: see its comments. |
+| `lib/scudo/standalone/combined.h` | +2 -1 | Without memory tagging there is no code for it either: one test of a constant was made at run time. |
 | `lib/scudo/standalone/flags.inc` | +1 -1 | Pages are not given back while a size class is in use: only protection 0 gives them back. |
 
 ## Five of them are for every system
@@ -62,6 +65,18 @@ Each can go to LLVM alone, before UnaOS.
 4. `getegid` and `FILENAME_MAX` were missing.
 5. **A thread that the library did not start** had no attributes: `pthread_self` gave null, and recursive mutexes and
    the end of a thread read through it. Now it gets them on first use. Rust's std starts its threads itself on UnaOS.
+
+## Files
+
+- `openat`, `fstatat`, `unlinkat`, `mkdirat` and `renameat` give an open folder's handle to calls 140 to 144, which look
+  the name up from the folder itself. An absolute path and `AT_FDCWD` go to the calls that take a path. What cannot be
+  said fails and is not made up from the folder's path, which another program may change at any time: `..` above the
+  folder, the folder itself opened again by `.`, and a rename between a path and a name in a folder are `ENOTSUP`.
+- `chmod` and its kind: a file has no permission bits. The mode that `stat` reports can be set, any other is `ENOSYS`.
+  libc++'s `copy_file` gives a file the mode of the other.
+- `O_NONBLOCK` is on a handle (call 120). `F_GETFL` tells no more than it: the kernel does not say how a file was opened.
+- `statvfs` opens the path and asks for the volume of the handle (145). `pathconf`: names of 255 bytes, paths of 4096.
+- `link`, `symlink`: `ENOSYS`. The file systems have no links.
 
 ## aarch64
 

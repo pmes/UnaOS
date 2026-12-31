@@ -9,6 +9,7 @@
 #ifndef LLVM_LIBC_SRC_SYS_STAT_UNAOS_STAT_UTILS_H
 #define LLVM_LIBC_SRC_SYS_STAT_UNAOS_STAT_UTILS_H
 
+#include "hdr/errno_macros.h"
 #include "hdr/sys_stat_macros.h"
 #include "hdr/types/struct_stat.h"
 #include "src/__support/common.h"
@@ -18,11 +19,18 @@
 
 namespace LIBC_NAMESPACE_DECL {
 
-LIBC_INLINE void from_unaos_stat(const unaos_stat &from, struct stat *to) {
-  // Files have no permission bits and no owner. What the program may do with a
-  // file shows when it does it.
-  constexpr mode_t EVERYTHING = S_IRWXU | S_IRWXG | S_IRWXO;
+// Files have no permission bits and no owner. What the program may do with a
+// file shows when it does it.
+LIBC_INLINE_VAR constexpr mode_t EVERYTHING = S_IRWXU | S_IRWXG | S_IRWXO;
 
+// What chmod and its kind answer for a file that exists: 0 if it has |mode|
+// already, as when the mode of one file is given to another.
+LIBC_INLINE int change_mode(mode_t mode) {
+  constexpr mode_t ALL_BITS = EVERYTHING | S_ISUID | S_ISGID | S_ISVTX;
+  return (mode & ALL_BITS) == EVERYTHING ? 0 : ENOSYS;
+}
+
+LIBC_INLINE void from_unaos_stat(const unaos_stat &from, struct stat *to) {
   *to = {};
   switch (from.kind) {
   case UNAOS_KIND_FOLDER:

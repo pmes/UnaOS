@@ -92,16 +92,15 @@ run cmake cmake "${common[@]}" "${absent[@]}" "${present[@]}" -S "$out/src/runti
     -DLIBCXXABI_ENABLE_SHARED=OFF -DLIBCXXABI_USE_COMPILER_RT=ON -DLIBCXXABI_USE_LLVM_UNWINDER=ON \
     -DLIBCXXABI_ENABLE_STATIC_UNWINDER=OFF \
     -DLIBCXX_ENABLE_SHARED=OFF -DLIBCXX_USE_COMPILER_RT=ON -DLIBCXX_CXX_ABI=libcxxabi \
-    -DLIBCXX_ENABLE_STATIC_ABI_LIBRARY=ON -DLIBCXX_INCLUDE_BENCHMARKS=OFF -DLIBCXX_ENABLE_TIME_ZONE_DATABASE=OFF \
-    -DLIBCXX_ENABLE_FILESYSTEM=OFF
+    -DLIBCXX_ENABLE_STATIC_ABI_LIBRARY=ON -DLIBCXX_INCLUDE_BENCHMARKS=OFF -DLIBCXX_ENABLE_TIME_ZONE_DATABASE=OFF
 run ninja ninja -C "$out/build" -j "${JOBS:-2}" libc libm libc-startup
 run ninja ninja -C "$out/build" install-libc
 cp -r "$here/kernel-headers/." "$include/"
 
-# The builtins have a build of their own, as in every LLVM toolchain. The installed clang would look for headers in this
-# machine's /usr/include, so they come after the C library's. Function multi-versioning reads the processor's registers,
+# The builtins have a build of their own, as in every LLVM toolchain, and take nothing from a C library. The installed
+# clang would look for headers in this machine's /usr/include, so it is told to look nowhere. Function multi-versioning reads the processor's registers,
 # which the kernel does not let a program do.
-bflags="$flags -nostdlibinc -isystem $include"
+bflags="$flags -nostdlibinc -ffreestanding"
 run builtins cmake "${common[@]}" -S "$out/src/compiler-rt/lib/builtins" -B "$out/build-builtins" \
     -DCMAKE_BUILD_TYPE=Release -DCOMPILER_RT_BAREMETAL_BUILD=ON -DCOMPILER_RT_DISABLE_AARCH64_FMV=ON \
     -DLLVM_CMAKE_DIR="$out/src/llvm/cmake/modules" \
@@ -113,12 +112,16 @@ if [ -n "$cxx" ]; then
     run ninja ninja -C "$out/build" -j "${JOBS:-2}" install-cxxabi install-cxx
 fi
 
-# shellcheck disable=SC2086
-"$cc" --target=$triple $flags -O2 -Wall -nostdlibinc -isystem "$include" -c "$here/check/hello.c" -o "$out/hello.o"
-link="-flavor gnu -static $link -z max-page-size=0x1000 -z stack-size=0x100000 --gc-sections --strip-all"
-# shellcheck disable=SC2086
-"$lld" $link $fixed "$lib/crt1.o" "$out/hello.o" -L"$lib" -lc -lm -lclang_rt.builtins -o "$out/hello.ELF"
-echo "$out/hello.ELF"
+for name in hello files; do
+    # shellcheck disable=SC2086
+    "$cc" --target=$triple $flags -O2 -Wall -nostdlibinc -isystem "$include" -c "$here/check/$name.c" -o "$out/$name.o"
+done
+link="-flavor gnu -static $link -z max-page-size=0x1000 -z stack-size=0x100000 --strip-all"
+for name in hello files; do
+    # shellcheck disable=SC2086
+    "$lld" $link $fixed "$lib/crt1.o" "$out/$name.o" -L"$lib" -lc -lm -lclang_rt.builtins -o "$out/$name.ELF"
+    echo "$out/$name.ELF"
+done
 # The kernel relocates it, so its start code is the same.
 # shellcheck disable=SC2086
 "$lld" $link -pie --no-dynamic-linker -z text "$lib/crt1.o" "$out/hello.o" -L"$lib" -lc -lm -lclang_rt.builtins \

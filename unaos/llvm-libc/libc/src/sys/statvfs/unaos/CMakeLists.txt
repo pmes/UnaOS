@@ -1,0 +1,40 @@
+add_header_library(
+  statvfs_utils
+  HDRS
+    statvfs_utils.h
+  DEPENDS
+    libc.include.sys_statvfs
+    libc.include.sys_syscall
+    libc.src.__support.common
+    libc.src.__support.macros.config
+)
+
+add_entrypoint_object(
+  fstatvfs
+  SRCS
+    fstatvfs.cpp
+  HDRS
+    ../fstatvfs.h
+  DEPENDS
+    .statvfs_utils
+    libc.include.sys_statvfs
+    libc.src.__support.OSUtil.unaos.syscall_wrappers.volume_stat
+    libc.src.__support.common
+    libc.src.__support.macros.config
+    libc.src.errno.errno
+)
+
+add_entrypoint_object(
+  statvfs
+  SRCS
+    statvfs.cpp
+  HDRS
+    ../statvfs.h
+  DEPENDS
+    .statvfs_utils
+    libc.include.sys_statvfs
+    libc.src.__support.OSUtil.unaos.syscall_wrappers.volume_stat
+    libc.src.__support.common
+    libc.src.__support.macros.config
+    libc.src.errno.errno
+)

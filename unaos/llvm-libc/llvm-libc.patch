@@ -319,6 +319,57 @@ Against: src/llvm-project of rust 76456a688bc0ed897fa23a677d4ddb5b3fdb575a
    - macro_name: _IONBF
      macro_header: stdio-macros.h
    - macro_name: _IOLBF
+@@ -337,6 +339,15 @@
+     arguments:
+       - type: const char *
+       - type: const char *
++  - name: renameat
++    standards:
++      - posix
++    return_type: int
++    arguments:
++      - type: int
++      - type: const char *
++      - type: int
++      - type: const char *
+   - name: scanf
+     standards:
+       - stdc
+--- a/libc/include/sys/stat.yaml
++++ b/libc/include/sys/stat.yaml
+@@ -42,6 +42,18 @@
+     arguments:
+       - type: int
+       - type: struct stat *
++  - name: fstatat
++    return_type: int
++    arguments:
++      - type: int
++      - type: const char *__restrict
++      - type: struct stat *__restrict
++      - type: int
++  - name: futimens
++    return_type: int
++    arguments:
++      - type: int
++      - type: const struct timespec *
+   - name: lstat
+     return_type: int
+     arguments:
+--- a/libc/include/sys/statvfs.yaml
++++ b/libc/include/sys/statvfs.yaml
+@@ -1,6 +1,11 @@
+ header: sys/statvfs.h
+ standards:
+   - posix
++macros:
++  - macro_name: ST_RDONLY
++    macro_value: "1"
++  - macro_name: ST_NOSUID
++    macro_value: "2"
+ types:
+   - type_name: struct_statvfs
+   - type_name: fsblkcnt_t
 --- a/libc/include/sys/syscall.h.def
 +++ b/libc/include/sys/syscall.h.def
 @@ -2365,6 +2365,10 @@
@@ -805,6 +856,22 @@ Against: src/llvm-project of rust 76456a688bc0ed897fa23a677d4ddb5b3fdb575a
    return th;
  }
  
+--- a/libc/src/stdio/CMakeLists.txt
++++ b/libc/src/stdio/CMakeLists.txt
+@@ -251,6 +251,13 @@
+ )
+ 
+ add_entrypoint_object(
++  renameat
++  ALIAS
++  DEPENDS
++    .${LIBC_TARGET_OS}.renameat
++)
++
++add_entrypoint_object(
+   fdopen
+   ALIAS
+   DEPENDS
 --- a/libc/src/stdlib/CMakeLists.txt
 +++ b/libc/src/stdlib/CMakeLists.txt
 @@ -419,8 +419,8 @@
@@ -898,6 +965,29 @@ Against: src/llvm-project of rust 76456a688bc0ed897fa23a677d4ddb5b3fdb575a
      if (!fd.has_value()) {
        if (fd.error() == EEXIST)
          continue;
+--- a/libc/src/sys/stat/CMakeLists.txt
++++ b/libc/src/sys/stat/CMakeLists.txt
+@@ -31,6 +31,20 @@
+ )
+ 
+ add_entrypoint_object(
++  fstatat
++  ALIAS
++  DEPENDS
++    .${LIBC_TARGET_OS}.fstatat
++)
++
++add_entrypoint_object(
++  futimens
++  ALIAS
++  DEPENDS
++    .${LIBC_TARGET_OS}.futimens
++)
++
++add_entrypoint_object(
+   lstat
+   ALIAS
+   DEPENDS
 --- a/libc/src/threads/thrd_current.cpp
 +++ b/libc/src/threads/thrd_current.cpp
 @@ -20,7 +20,7 @@
@@ -1587,6 +1677,18 @@ Against: src/llvm-project of rust 76456a688bc0ed897fa23a677d4ddb5b3fdb575a
  #else
    return !!(getauxval(AT_HWCAP) & HWCAP_CRC32);
  #endif // SCUDO_FUCHSIA
+--- a/compiler-rt/lib/scudo/standalone/combined.h
++++ b/compiler-rt/lib/scudo/standalone/combined.h
+@@ -758,7 +758,8 @@
+         return;
+       uptr Chunk;
+       Chunk::UnpackedHeader Header;
+-      if (UNLIKELY(MayHaveTaggedPrimary)) {
++      if (allocatorSupportsMemoryTagging<AllocatorConfig>() &&
++          UNLIKELY(MayHaveTaggedPrimary)) {
+         // A chunk header can either have a zero tag (tagged primary) or the
+         // header tag (secondary, or untagged primary). We don't know which so
+         // try both.
 --- a/compiler-rt/lib/scudo/standalone/common.h
 +++ b/compiler-rt/lib/scudo/standalone/common.h
 @@ -14,6 +14,7 @@

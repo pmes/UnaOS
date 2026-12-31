@@ -24,14 +24,28 @@ class FullPath {
   char buffer[PATH_MAX];
   size_t length = 0;
 
-  ErrorOr<int> append(cpp::string_view path);
+  // Put |path| behind what is there. With |in_folder| the start is a folder and
+  // not the root, so ".." must not go above it.
+  ErrorOr<int> append(cpp::string_view path, bool in_folder = false);
 
 public:
   // Make |path| absolute. The answer is in this object, with a null character
   // after it. A path written as a folder, as "a/" or "a/.", fails if something
   // else is there.
   ErrorOr<cpp::string_view> resolve(cpp::string_view path);
+
+  // The same for a path that starts at the folder |dfd|, unless it is absolute
+  // or |dfd| is AT_FDCWD. If is_full(answer), it is for the kernel's calls that
+  // take a path. Otherwise it is for those that take a folder and a name, and
+  // empty for the folder itself. The folder may be moved at any time, so its
+  // path is not used: ".." above it fails with ENOTSUP.
+  ErrorOr<cpp::string_view> resolve_at(int dfd, cpp::string_view path);
 };
+
+// Whether what resolve_at gave is a path from the root.
+LIBC_INLINE bool is_full(cpp::string_view path) {
+  return path.starts_with('/');
+}
 
 // Whether |path| can only name a folder.
 bool is_written_as_folder(cpp::string_view path);

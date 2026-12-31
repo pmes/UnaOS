@@ -25,8 +25,7 @@ namespace unaos_syscalls {
 
 // |flags| are O_* flags. Files have no permission bits, so the
 // mode has no meaning.
-LIBC_INLINE ErrorOr<int> open(cpp::string_view path, int flags,
-                              [[maybe_unused]] mode_t mode = 0) {
+LIBC_INLINE ErrorOr<int> openat(int dfd, cpp::string_view path, int flags) {
   static_assert(O_RDONLY == UNAOS_OPEN_READ && O_WRONLY == UNAOS_OPEN_WRITE &&
                 O_APPEND == UNAOS_OPEN_APPEND && O_CREAT == UNAOS_OPEN_CREATE &&
                 O_EXCL == UNAOS_OPEN_CREATE_NEW &&
@@ -40,21 +39,47 @@ LIBC_INLINE ErrorOr<int> open(cpp::string_view path, int flags,
   if ((flags & O_CREAT) && is_written_as_folder(path))
     return Error(EISDIR);
   FullPath full_path;
-  auto view = full_path.resolve(path);
+  auto view = full_path.resolve_at(dfd, path);
   if (!view)
     return Error(view.error());
-  ErrorOr<int> fd = syscall_checked<int>(SYS_FILE_OPEN, view.value().data(),
-                                         view.value().size(), kernel_flags);
-  if (!fd || !(flags & O_DIRECTORY))
+  const char *name = view.value().data();
+  const size_t length = view.value().size();
+  // The folder itself, opened again: no name says that to the kernel.
+  if (length == 0)
+    return Error(ENOTSUP);
+  ErrorOr<int> fd =
+      is_full(view.value())
+          ? syscall_checked<int>(SYS_FILE_OPEN, name, length, kernel_flags)
+          : syscall_checked<int>(SYS_FILE_OPEN_AT, dfd, name, length,
+                                 kernel_flags);
+  if (!fd)
     return fd;
 
-  unaos_stat buf;
-  ErrorOr<int> result =
-      syscall_checked<int>(SYS_FILE_STAT, fd.value(), &buf, sizeof(buf));
-  if (result && buf.kind == UNAOS_KIND_FOLDER)
+  int error = 0;
+  if (flags & O_DIRECTORY) {
+    unaos_stat buf;
+    auto result =
+        syscall_checked<int>(SYS_FILE_STAT, fd.value(), &buf, sizeof(buf));
+    if (!result)
+      error = result.error();
+    else if (buf.kind != UNAOS_KIND_FOLDER)
+      error = ENOTDIR;
+  }
+  if (error == 0 && (flags & O_NONBLOCK)) {
+    auto result = syscall_checked<int>(SYS_FILE_FLAGS, fd.value(),
+                                       UNAOS_FLAG_NOWAIT, UNAOS_FLAG_NOWAIT);
+    if (!result)
+      error = result.error();
+  }
+  if (error == 0)
     return fd;
   syscall_impl<long>(SYS_FILE_CLOSE, fd.value());
-  return Error(result ? ENOTDIR : result.error());
+  return Error(error);
+}
+
+LIBC_INLINE ErrorOr<int> open(cpp::string_view path, int flags,
+                              [[maybe_unused]] mode_t mode = 0) {
+  return openat(AT_FDCWD, path, flags);
 }
 
 } // namespace unaos_syscalls

@@ -23,6 +23,12 @@
 #define _SC_NPROCESSORS_CONF 83
 #define _SC_NPROCESSORS_ONLN 84
 
+#define _PC_LINK_MAX 1
+#define _PC_NAME_MAX 4
+#define _PC_PATH_MAX 5
+#define _PC_2_SYMLINKS 7
+#define _PC_NO_TRUNC 15
+
 #define _POSIX_THREADS 202405L
 #define _POSIX_NO_TRUNC 1
 

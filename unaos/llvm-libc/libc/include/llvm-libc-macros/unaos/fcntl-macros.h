@@ -32,6 +32,16 @@
 #define O_DIRECTORY 0x200
 #define O_NOFOLLOW 0x400
 
+// Not a flag of the kernel's open: set on the handle after it.
+#define O_NONBLOCK 0x800
+
+// The current folder, for openat and its kind.
+#define AT_FDCWD -100
+
+#define AT_SYMLINK_NOFOLLOW 0x100
+#define AT_EACCESS 0x200
+#define AT_REMOVEDIR 0x200
+
 // Commands of fcntl.
 #define F_DUPFD 0
 #define F_GETFD 1

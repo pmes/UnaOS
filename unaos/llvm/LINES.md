@@ -34,6 +34,8 @@
 - No red zone on x86_64, as in the Rust target.
 - `-fno-plt` on x86_64: a call to a weak function that is not in the program loads its address, null, from the GOT. A
   direct call cannot reach address 0 from where programs are, and the link would fail.
+- No `--gc-sections`: of LLVM's drivers only those of two microcontrollers pass it. rustc does by itself, and a C
+  program can say `-Wl,--gc-sections`: LLVM's build gives the libraries a section for each function.
 - `crt1.o` and `-lc` from llvm-libc, `-lc++ -lm` for C++, the builtins, `-lunwind`. No `crtbegin.o`/`crtend.o`:
   llvm-libc's start code runs the constructors.
 - Headers and libraries from `<sysroot>/include` and `<sysroot>/lib`; without a sysroot from
@@ -55,21 +57,29 @@ llvm-libc's lines, its OS detection from the triple among them, are in `../llvm-
 
 ## Checked, and not
 
-Checked on a machine without a clang new enough to build this tree: the patch applies with no fuzz to a fresh copy;
+The kernel seat's machine built clang and lld from this tree, and with them the libraries and the hellos for both
+processors, with `--target=<arch>-unknown-unaos` and no flag for UnaOS; no warning in `UnaOS.cpp`. The programs were
+linked and not run.
+
+Checked before, on a machine without a clang new enough to build this tree: the patch applies with no fuzz to a fresh copy;
 `Triple.cpp` and `ToolChains/UnaOS.cpp` type-check with clang 18 (option and diagnostic names taken from the tree's
 own tables); the new files are clang-format clean.
 
-Not checked here: no clang was built. `Driver.cpp`, `ToolChain.cpp`, `Targets.cpp` and `InitHeaderSearch.cpp` were only
-read. No test was run, `TripleTest` and the two new files under `clang/test` included, so an argument order in
-`clang/test/Driver/unaos.cpp` may be wrong. `UnaOS.cmake` was only loaded into an empty project.
-The bigger machine builds from it now.
+Not checked: no test was run, `TripleTest` and the two new files under `clang/test` included, so an argument order in
+`clang/test/Driver/unaos.cpp` may be wrong.
 
 From reading `lld/ELF/LTO.cpp`, `-flto` will not work: lld compiles bitcode for the static model when it links a static program, and that model
 cannot reach data above 4 GiB. The link then fails, with relocations out of range.
 
-`UnaOS.cmake` builds libc++ without `std::filesystem` (it needs `openat()` and its kind; LLVM has its own,
-`llvm::sys::fs`) and with everything else: threads, locale, wide characters, `random_device`, exceptions, RTTI. libc++
-23 needs clang 21: in clang 18 the pragma that ends its ABI annotations is an error in every header. A program with
-Rust in it has Rust's unwinder and must not link libunwind too.
+`UnaOS.cmake` builds libc++ with everything but the time zone database: threads, files and `std::filesystem`, locale,
+wide characters, `random_device`, exceptions, RTTI. libc++ 23 needs clang 21: in clang 18 the pragma that ends its ABI
+annotations is an error in every header. A program with Rust in it has Rust's unwinder and must not link libunwind too.
+
+The builtins are built with `-ffreestanding` and `COMPILER_RT_BAREMETAL_BUILD`, as in
+`hexagon-unknown-linux-musl-clang-dist.cmake`, because they come before the C library. `../llvm-libc/build.sh` does the
+same.
+
+A program's symbol table may have `__tls_get_addr`, undefined, with no call to it. An object compiled with `-fPIC`
+names it, and the linker of a static program, or a static PIE, puts the thread pointer in place of each call.
 
 libc++'s time zone database (`-fexperimental-library`) has no folder on UnaOS and stops with its own `#error`.

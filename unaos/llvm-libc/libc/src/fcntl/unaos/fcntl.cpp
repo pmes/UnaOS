@@ -9,6 +9,7 @@
 #include "src/fcntl/fcntl.h"
 #include "hdr/errno_macros.h"
 #include "hdr/fcntl_macros.h"
+#include "src/__support/OSUtil/syscall.h"
 #include "src/__support/OSUtil/unaos/syscall_wrappers/close.h"
 #include "src/__support/OSUtil/unaos/syscall_wrappers/dup.h"
 #include "src/__support/OSUtil/unaos/syscall_wrappers/stat.h"
@@ -18,6 +19,7 @@
 #include "src/__support/macros/config.h"
 
 #include <stdarg.h>
+#include <sys/syscall.h> // For syscall numbers.
 
 namespace LIBC_NAMESPACE_DECL {
 
@@ -74,10 +76,24 @@ LLVM_LIBC_FUNCTION(int, fcntl, (int fd, int cmd, ...)) {
     libc_errno = ENOLCK;
     return -1;
   case F_GETFL:
-  case F_SETFL:
-    // The kernel does not tell or change how a file was opened.
-    libc_errno = ENOSYS;
-    return -1;
+  case F_SETFL: {
+    // The kernel does not tell how a file was opened, so O_NONBLOCK is all that
+    // F_GETFL can say: no access mode, no O_APPEND.
+    if (cmd == F_SETFL && (arg & O_APPEND)) {
+      libc_errno = ENOTSUP;
+      return -1;
+    }
+    auto result = unaos_syscalls::syscall_checked<int>(
+        SYS_FILE_FLAGS, fd, cmd == F_SETFL ? UNAOS_FLAG_NOWAIT : 0,
+        cmd == F_SETFL && (arg & O_NONBLOCK) ? UNAOS_FLAG_NOWAIT : 0);
+    if (!result) {
+      libc_errno = result.error();
+      return -1;
+    }
+    if (cmd == F_SETFL)
+      return 0;
+    return (result.value() & UNAOS_FLAG_NOWAIT) ? O_NONBLOCK : 0;
+  }
   default:
     libc_errno = EINVAL;
     return -1;

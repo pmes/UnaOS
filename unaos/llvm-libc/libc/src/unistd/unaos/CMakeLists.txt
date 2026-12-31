@@ -1,3 +1,17 @@
+add_header_library(
+  pathconf_utils
+  HDRS
+    pathconf_utils.h
+  DEPENDS
+    libc.hdr.errno_macros
+    libc.hdr.limits_macros
+    libc.hdr.unistd_macros
+    libc.include.sys_syscall
+    libc.src.__support.common
+    libc.src.__support.error_or
+    libc.src.__support.macros.config
+)
+
 add_entrypoint_object(
   __llvm_libc_syscall
   SRCS
@@ -174,6 +188,19 @@ add_entrypoint_object(
 )
 
 add_entrypoint_object(
+  fpathconf
+  SRCS
+    fpathconf.cpp
+  HDRS
+    ../fpathconf.h
+  DEPENDS
+    .pathconf_utils
+    libc.src.__support.common
+    libc.src.__support.macros.config
+    libc.src.errno.errno
+)
+
+add_entrypoint_object(
   fsync
   SRCS
     fsync.cpp
@@ -220,6 +247,19 @@ add_entrypoint_object(
 )
 
 add_entrypoint_object(
+  getegid
+  SRCS
+    getegid.cpp
+  HDRS
+    ../getegid.h
+  DEPENDS
+    libc.include.sys_syscall
+    libc.src.__support.OSUtil.osutil
+    libc.src.__support.common
+    libc.src.__support.macros.config
+)
+
+add_entrypoint_object(
   getentropy
   SRCS
     getentropy.cpp
@@ -239,19 +279,6 @@ add_entrypoint_object(
     geteuid.cpp
   HDRS
     ../geteuid.h
-  DEPENDS
-    libc.include.sys_syscall
-    libc.src.__support.OSUtil.osutil
-    libc.src.__support.common
-    libc.src.__support.macros.config
-)
-
-add_entrypoint_object(
-  getegid
-  SRCS
-    getegid.cpp
-  HDRS
-    ../getegid.h
   DEPENDS
     libc.include.sys_syscall
     libc.src.__support.OSUtil.osutil
@@ -377,6 +404,19 @@ add_entrypoint_object(
 )
 
 add_entrypoint_object(
+  pathconf
+  SRCS
+    pathconf.cpp
+  HDRS
+    ../pathconf.h
+  DEPENDS
+    .pathconf_utils
+    libc.src.__support.common
+    libc.src.__support.macros.config
+    libc.src.errno.errno
+)
+
+add_entrypoint_object(
   pipe
   SRCS
     pipe.cpp
@@ -469,8 +509,8 @@ add_entrypoint_object(
     ../rmdir.h
   DEPENDS
     libc.include.sys_syscall
-    libc.src.__support.CPP.string_view
     libc.src.__support.OSUtil.osutil
+    libc.src.__support.OSUtil.unaos.syscall_wrappers.full_path
     libc.src.__support.common
     libc.src.__support.macros.config
     libc.src.errno.errno
@@ -543,6 +583,23 @@ add_entrypoint_object(
   HDRS
     ../unlink.h
   DEPENDS
+    libc.include.sys_syscall
+    libc.src.__support.OSUtil.osutil
+    libc.src.__support.OSUtil.unaos.syscall_wrappers.full_path
+    libc.src.__support.common
+    libc.src.__support.macros.config
+    libc.src.errno.errno
+)
+
+add_entrypoint_object(
+  unlinkat
+  SRCS
+    unlinkat.cpp
+  HDRS
+    ../unlinkat.h
+  DEPENDS
+    libc.hdr.errno_macros
+    libc.hdr.fcntl_macros
     libc.include.sys_syscall
     libc.src.__support.OSUtil.osutil
     libc.src.__support.OSUtil.unaos.syscall_wrappers.full_path

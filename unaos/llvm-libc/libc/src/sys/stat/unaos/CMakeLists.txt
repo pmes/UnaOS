@@ -3,10 +3,27 @@ add_header_library(
   HDRS
     stat_utils.h
   DEPENDS
+    libc.hdr.errno_macros
     libc.hdr.sys_stat_macros
     libc.hdr.types.struct_stat
     libc.include.sys_syscall
     libc.src.__support.common
+)
+
+add_header_library(
+  times_utils
+  HDRS
+    times_utils.h
+  DEPENDS
+    libc.hdr.errno_macros
+    libc.hdr.sys_stat_macros
+    libc.hdr.time_macros
+    libc.hdr.types.struct_timespec
+    libc.include.sys_syscall
+    libc.src.__support.common
+    libc.src.__support.error_or
+    libc.src.__support.macros.config
+    libc.src.__support.time.clock_gettime
 )
 
 add_entrypoint_object(
@@ -16,10 +33,11 @@ add_entrypoint_object(
   HDRS
     ../chmod.h
   DEPENDS
-    libc.hdr.errno_macros
+    libc.src.__support.OSUtil.unaos.syscall_wrappers.stat
     libc.src.__support.common
     libc.src.__support.macros.config
     libc.src.errno.errno
+    libc.src.sys.stat.unaos.stat_utils
 )
 
 add_entrypoint_object(
@@ -29,10 +47,27 @@ add_entrypoint_object(
   HDRS
     ../fchmod.h
   DEPENDS
-    libc.hdr.errno_macros
+    libc.src.__support.OSUtil.unaos.syscall_wrappers.stat
     libc.src.__support.common
     libc.src.__support.macros.config
     libc.src.errno.errno
+    libc.src.sys.stat.unaos.stat_utils
+)
+
+add_entrypoint_object(
+  fchmodat
+  SRCS
+    fchmodat.cpp
+  HDRS
+    ../fchmodat.h
+  DEPENDS
+    libc.hdr.errno_macros
+    libc.hdr.fcntl_macros
+    libc.src.__support.OSUtil.unaos.syscall_wrappers.stat
+    libc.src.__support.common
+    libc.src.__support.macros.config
+    libc.src.errno.errno
+    libc.src.sys.stat.unaos.stat_utils
 )
 
 add_entrypoint_object(
@@ -48,6 +83,38 @@ add_entrypoint_object(
     libc.src.__support.macros.config
     libc.src.errno.errno
     libc.src.sys.stat.unaos.stat_utils
+)
+
+add_entrypoint_object(
+  fstatat
+  SRCS
+    fstatat.cpp
+  HDRS
+    ../fstatat.h
+  DEPENDS
+    libc.hdr.errno_macros
+    libc.hdr.fcntl_macros
+    libc.hdr.types.struct_stat
+    libc.src.__support.OSUtil.unaos.syscall_wrappers.stat
+    libc.src.__support.common
+    libc.src.__support.macros.config
+    libc.src.errno.errno
+    libc.src.sys.stat.unaos.stat_utils
+)
+
+add_entrypoint_object(
+  futimens
+  SRCS
+    futimens.cpp
+  HDRS
+    ../futimens.h
+  DEPENDS
+    .times_utils
+    libc.hdr.types.struct_timespec
+    libc.src.__support.OSUtil.unaos.syscall_wrappers.set_times
+    libc.src.__support.common
+    libc.src.__support.macros.config
+    libc.src.errno.errno
 )
 
 add_entrypoint_object(
@@ -81,6 +148,21 @@ add_entrypoint_object(
 )
 
 add_entrypoint_object(
+  mkdirat
+  SRCS
+    mkdirat.cpp
+  HDRS
+    ../mkdirat.h
+  DEPENDS
+    libc.include.sys_syscall
+    libc.src.__support.OSUtil.osutil
+    libc.src.__support.OSUtil.unaos.syscall_wrappers.full_path
+    libc.src.__support.common
+    libc.src.__support.macros.config
+    libc.src.errno.errno
+)
+
+add_entrypoint_object(
   stat
   SRCS
     stat.cpp
@@ -93,4 +175,21 @@ add_entrypoint_object(
     libc.src.__support.macros.config
     libc.src.errno.errno
     libc.src.sys.stat.unaos.stat_utils
+)
+
+add_entrypoint_object(
+  utimensat
+  SRCS
+    utimensat.cpp
+  HDRS
+    ../utimensat.h
+  DEPENDS
+    .times_utils
+    libc.hdr.errno_macros
+    libc.hdr.fcntl_macros
+    libc.hdr.types.struct_timespec
+    libc.src.__support.OSUtil.unaos.syscall_wrappers.set_times
+    libc.src.__support.common
+    libc.src.__support.macros.config
+    libc.src.errno.errno
 )

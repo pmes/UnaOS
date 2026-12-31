@@ -21,6 +21,8 @@ add_entrypoint_object(
   DEPENDS
     libc.hdr.errno_macros
     libc.hdr.fcntl_macros
+    libc.include.sys_syscall
+    libc.src.__support.OSUtil.osutil
     libc.src.__support.OSUtil.unaos.syscall_wrappers.close
     libc.src.__support.OSUtil.unaos.syscall_wrappers.dup
     libc.src.__support.OSUtil.unaos.syscall_wrappers.stat
@@ -36,6 +38,19 @@ add_entrypoint_object(
     open.cpp
   HDRS
     ../open.h
+  DEPENDS
+    libc.src.__support.OSUtil.unaos.syscall_wrappers.open
+    libc.src.__support.common
+    libc.src.__support.macros.config
+    libc.src.errno.errno
+)
+
+add_entrypoint_object(
+  openat
+  SRCS
+    openat.cpp
+  HDRS
+    ../openat.h
   DEPENDS
     libc.src.__support.OSUtil.unaos.syscall_wrappers.open
     libc.src.__support.common

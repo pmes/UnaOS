@@ -15,6 +15,10 @@
 # CC=, CXX=      the first compiler; cc and c++ without them
 # JOBS=<n>       compilers at once: one for each 1.5 GB of memory, no more than there are processors
 # LINKS=<n>      links at once, 2 without it
+#
+# Measured, clang and lld alone: 3,638 steps, 36 minutes with JOBS=6 LINKS=1 on a machine that was building six other
+# things, at most 4.0 GB of memory; the build folder takes 4.1 GB. The libraries then take under two minutes for each
+# processor, and the installed toolchain 323 MB.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 libc="$here/../llvm-libc"
@@ -41,6 +45,7 @@ for arch in x86_64 aarch64; do
     cp -r "$libc/kernel-headers/." "$out/install/include/$triple/"
     clang=("$out/install/bin/clang" "--target=$triple" -O2 -Wall)
     "${clang[@]}" "$libc/check/hello.c" -o "$out/$arch/hello.ELF"
+    "${clang[@]}" "$libc/check/files.c" -o "$out/$arch/files.ELF"
     "${clang[@]}" -static-pie "$libc/check/hello.c" -o "$out/$arch/hello-pie.ELF"
     "$out/install/bin/clang++" "--target=$triple" -O2 -Wall -std=c++20 "$libc/check/hello.cpp" -o "$out/$arch/hello-cxx.ELF"
     ls "$out/$arch"/*.ELF

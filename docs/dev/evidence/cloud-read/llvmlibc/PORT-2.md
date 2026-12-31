@@ -62,11 +62,11 @@ library, libunwind, libc++abi and libc++ for both targets; then it builds the th
 or clang 5). It needs cmake 3.20, ninja and python3 with yaml. lld is used if it is there; zlib, zstd, libxml2 and
 libedit are off.
 
-For 20 processors and 22 GB the script takes 14 compilers and 2 links at once. **Estimates, not measured**: 40 to 90
-minutes, 1.4 GB for the source (measured), 5 to 10 GB for build and install; a link takes 1 to 3 GB of memory.
+The kernel seat's machine **measured** clang and lld: 3,638 steps in 2,148 s, with 6 compilers and 1 link at once
+beside six other builders, at most 4.0 GB resident; 4.1 GB for the build folder, 1.4 GB for the source, 323 MB
+installed. The libraries with that clang: 101 s for x86_64, 87 s for aarch64.
 
-**B. The libraries alone**, with an installed clang 21, about 10 minutes (estimate; the C part takes 2 to 3 here with
-2 jobs):
+**B. The libraries alone**, with an installed clang 21: 279 s for aarch64 with 2 jobs, measured there.
 
     CC=clang CXX=clang++ unaos/llvm-libc/build.sh [--arch aarch64] --cxx <rustc source>/src/llvm-project <out-dir>
     unaos/std/lay.sh <std>
@@ -82,7 +82,7 @@ It links with the pinned nightly's `rust-lld`; `LLD=` names another.
 | Localization | **on** | LLVM uses `<sstream>` in 37 files, `<regex>` in 5; rustc's wrapper `<iostream>`. libc++'s own layer for llvm-libc compiles on our headers |
 | Wide characters, Unicode | on | |
 | `random_device`, monotonic clock | on | `getentropy` (call 56), `clock_gettime` (call 94) |
-| `std::filesystem` | **off** | needs `openat`, `unlinkat`, `fdopendir`, `statvfs`, `utimensat`; LLVM has no use of it |
+| `std::filesystem` | **on** since the third leg (PORT-3.md) | This table said off, for want of `openat`, `unlinkat`, `fdopendir`, `statvfs` and `utimensat`, and that LLVM has no use of it. Both were wrong: clang uses `<filesystem>` and file streams, and a build with it on lacked exactly `openat`, `unlinkat`, `pathconf` and `statvfs`. `fdopendir` was there; `utimensat` is not needed where there is `utimes` |
 | Time zone database | off | there is none |
 | Exceptions, RTTI | on in the library | LLVM itself is built without both |
 | Static unwinder | off | in a program with Rust, Rust's unwinder is the only one; it has every `_Unwind_*` function that libc++abi calls (names compared). libunwind is for a program of C++ alone |
@@ -99,7 +99,7 @@ from the throwaway build above; the real build must confirm it.
 | `<cwchar>` | `wprintf` `fwprintf` `vwprintf` `vfwprintf` `vswprintf`; `wscanf` `fwscanf` `swscanf` and their `v` forms; `wcsftime` |
 | `<cwctype>` | `wctrans` `towctrans` |
 | `<cuchar>` | `c8rtomb` `c16rtomb` `c32rtomb` `mbrtoc8` `mbrtoc16` `mbrtoc32` |
-| `<cmath>` | for `double`: `sinh` `cosh` `tanh` `asinh` `acosh` `atanh` `erf` `erfc` `lgamma` `tgamma`; `erfcf`; many for `long double`. LLVM 23 has none of these |
+| `<cmath>` | for `double`: `sinh` `cosh` `tanh` `asinh` `acosh` `atanh` `erf` `erfc` `lgamma` `tgamma`; for `float`: `erfcf` `lgammaf` `tgammaf`; 27 for `long double`. LLVM 23 has none of these, but `atan2l`, where the compiler has a 128-bit type: ours has one on aarch64 |
 
 **For cargo's C crates and OpenSSL**, compiled here against our headers, files only, not linked into a program:
 
@@ -122,7 +122,7 @@ Not looked at: curl, libssh2, and everything with sockets. `mremap` is not there
 
 ## Not checked
 
-The driver's `-static-pie` lines and their test. `build.sh --cxx` past libunwind. `unaos/llvm/build.sh` was never
-started. `hello.cpp` and the trial's C++ half are right on Linux with its libstdc++, and never met libc++. The new
+At the end of this leg; what the kernel seat's machine has built since is above. The driver's `-static-pie` lines and
+their test. `build.sh --cxx` past libunwind. `unaos/llvm/build.sh`. `hello.cpp` and the trial's C++ half are right on Linux with its libstdc++, and never met libc++. The new
 `swprintf` test file was not run in LLVM's own test program; the same cases were, on the test kernel. Default static
 PIE is one word, `StaticPIEDefault` in `UnaOS.cpp`, for when the kernel's loader is merged.
