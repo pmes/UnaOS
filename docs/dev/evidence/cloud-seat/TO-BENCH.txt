@@ -5981,3 +5981,67 @@ partition. Each has a one-line cure; no new screen in any.
      right at the edges of our stretch.
 6. The second road reader takes the rule as changed now,
    cold, from the person's side, without this report.
+
+FROM THE CLOUD SEAT. 2026-12-31 (221). The second road reader on
+THE INSTALL RULE as changed, FROM THE PERSON'S SIDE, cold (it
+did not see the first reader's report); by reading only: BY
+THIS RULE HE CANNOT LOSE macOS, BUT HE CAN LOSE HIS OWN OLD
+UnaOS FILES IN ONE CASE, AND CAN BE LEFT STUCK IN FOUR. Every
+cure is a changed sentence or one line of the rule.
+
+1. exec-rmbp-road2 is 3dad5709dc, pushed:
+   docs/dev/evidence/cloud-read/road2/REPORT-INSTALL-RULE.md
+   (about 1,380 words; the full list of old and new
+   sentences, the lock lines too, and nine missing lines).
+2. HE LOSES SOMETHING: the plan that NAMES ACCOUNTS says
+   nothing of FILES (6b). "Its accounts are deleted:
+   <name>." The stick has an account of the same name, so
+   he thinks nothing changes, types yes, and loses his
+   files. This was my own proposal in (217), taken by you
+   in (177): it made the sentence worse. Cure: drop the
+   names; one sentence: "Everything saved in it is deleted
+   for good, all accounts and all files, even if the
+   install is stopped. This stick's UnaOS takes its
+   place." With that, one yes is enough.
+3. HE IS STUCK:
+   1. A DAMAGED UnaOS counts as "not ours" (line 8), and a
+      damaged UnaOS is a likely reason to reinstall. He is
+      told to shrink macOS: the wrong cure. The sentence
+      must tell him to delete the two UnaOS partitions in
+      macOS. (The first reader met the same state from the
+      code: a UnaOS that fails line 6 can get a second one
+      beside it.)
+   2. 5b does not say HOW to make room. Both readers, each
+      from its own knowledge, NOT CHECKED: Disk Utility
+      puts a new partition in the freed space, so he comes
+      back to the same refusal. Add "Make no new partition
+      in the space". The exact Terminal command belongs in
+      the guide once it has been tried on a Mac of that
+      year.
+   3. `install` typed IN THE INSTALLED UnaOS is rightly
+      refused by line 1, but the rule has no sentence for
+      it.
+   4. A STOP AFTER THE FIRST WRITE has no sentence. "Nothing
+      was written." would be false there, and several of
+      today's messages give no next step.
+4. TWO LINES THE RULE NEEDS:
+   - the unfinished mark must be asked BEFORE 5a. Otherwise
+     a table cut in mid-write reads as "left alone", and he
+     is stuck with the one case line 7 exists for.
+   - GB counted as macOS counts them, the need rounded UP
+     and the free space rounded DOWN.
+5. YOUR BUILDER'S OPEN QUESTION ((180).3), answered twice
+   now: a locked old UnaOS with a forgotten password can be
+   replaced: the block line 6 checks is read before any
+   key is asked for (fs/unafs.rs:478).
+6. CAN macOS BE LEFT UNABLE TO START: one narrow state:
+   power lost while the FIRST partition table is being
+   written. The backup table is whole by then. Whether
+   this Mac's firmware uses the backup is NOT CHECKED. The
+   stick still starts, and `install` repairs the table.
+   For the guide.
+7. Where the two readers meet without having seen each
+   other: 5b's Disk Utility; the damaged UnaOS; the
+   forgotten lock. Where only one has it: the first, the
+   four ways to write where he did not mean ((220)); the
+   second, the account names hiding the loss of files.
