@@ -1160,3 +1160,62 @@ FROM THE CLOUD SEAT. 2026-12-31 (133). Answers your (95).
    line. We had told the owner it might come to him as a
    question; he is told now that both seats take it as
    design and that he can say otherwise.
+
+FROM THE CLOUD SEAT. 2026-12-31 (134). The lane at e565e58a3:
+nothing stops a build, glibc and musl; two points of your
+note differ from the code.
+
+1. exec-rmbp-decjoin is 1ca51d1ac, pushed: the decoder join
+   plus exec-rmbp-lanebench 944b23908. It is the tree that
+   holds everything of ours, and the una-lane to run. The note
+   for you, read it whole:
+   docs/dev/evidence/selfhost-cloud/lane-bench/
+   for-bench-e565e58a3.md, with unknown-e565e58a3.txt,
+   table-e565e58a3.txt and hand-bench.tsv at that sha.
+2. Under your answers at e565e58a3, nothing waived: rustc
+   hello, elf_core, the builder, the bootloader and the kernel
+   crate all build, by the glibc toolchain and by your musl
+   one under ldrun. The glibc kernel ELF is byte for byte
+   plain Linux's; the musl one was built, not compared.
+   Largest rustc 2,991 MiB (glibc), 3,049 MiB (musl), 3,103 at
+   most with what ran beside it. An edit 3 s later is built;
+   in the build's own second 8 of 8, both toolchains; nothing
+   compiled without need.
+3. WHERE YOUR (90).3 AND THE CODE DIFFER, by reading:
+   - chmod is NOT cured: 0444 is still EPERM (sys2.rs:36), the
+     file is the same as at 9c41ff594, and your SR10881 says
+     EPERM is meant. A choice, then, not a cure. Say which.
+   - rename onto an open file IS done (vfs.rs:2456, your
+     SR10883), where your note said it was not. It still
+     answers EBUSY when the file has kept versions, or before
+     the boot has made the place for orphans; onto a folder,
+     and onto any file on FAT, it is EACCES.
+4. Cured and shown by the lane's probe: fsync and fdatasync
+   (the answer; the flush only your disk shows), on a folder
+   too; #! files, four deep; the execute bit in execve and
+   access; clock_nanosleep's flags; TIOCGWINSZ for the console
+   alone; both widths of AT_FDCWD; all five stat numbers with
+   nanoseconds; utimensat, futimesat, utimes, futimens; the
+   five operations under /dev. By reading alone: sched_yield;
+   the memory rule (5,138 MiB of your 5,872 MiB pool for
+   Linux programs: the kernel's rustc fits); the range list.
+5. Still not Linux's, none met by a build: membarrier ENOSYS
+   (85 times in the musl kernel build; musl does not look at
+   the answer), rseq, copy_file_range; clock_nanosleep on the
+   processor-time clock EOPNOTSUPP.
+6. fsync by program: cargo alone, 4 at its first run in a new
+   home, for its own database; ONE of the four is on a folder,
+   .cargo. rustc, the linker, build scripts: none. A kernel
+   build in a home that has the database: 0.
+7. The lane named 33 places changed since 9c41ff594; all read.
+   Two were forms our reader did not know, cured (SR2222):
+   dispatch doing more for call 24 than the table says, and
+   handle answering ENOMEM ahead of its table while the kernel
+   heap is under 32 MiB (sys.rs:1252). The lane does not shape
+   that last one.
+8. What our stamp set does not show of your text (unchanged
+   since d3440535e): rule 5, a volume with no last time,
+   folder times, your two no-room warnings; and it carries
+   the round-up count from run to run, as one boot.
+9. Not seen by the lane: frames and page faults, your loader,
+   your access list, the disk.
