@@ -20,6 +20,7 @@
 // the table before returning — a half-edited GPT is worse than an unedited one.
 
 use super::{InstallError, InstallTarget};
+use amber_core::salt as core_salt;
 use amber_core::gpt::{self as core_gpt, GptError, Header};
 use amber_core::plan::{PartKind, PartReq, Plan, Size};
 
@@ -58,6 +59,18 @@ fn map(e: GptError) -> InstallError {
 /// `derive_guid` is the derivation this file always used).
 pub const INSTALL_DISK_SEED: &[u8] = b"UNAOS-INSTALL-DISK";
 
+/// The random bytes of a disk's and its partitions' GUIDs: `rand::fill`, which needs no seeding (the CPU's generator, or timing
+/// jitter where there is none). A plan's own GUIDs come from its seeds, the same on every machine; GPT wants each one unique.
+pub fn guid_draw() -> [u8; core_salt::DRAW] {
+    let mut draw = [0u8; core_salt::DRAW];
+    for part in draw.chunks_mut(32) {
+        let mut b = [0u8; 32];
+        crate::rand::fill(&mut b);
+        part.copy_from_slice(&b[..part.len()]);
+    }
+    draw
+}
+
 const ESP_TARGET: u64 = 64 * 1024 * 1024 / SECTOR as u64;
 
 /// Write a full GPT with an ESP and a data partition, then re-read and re-validate everything.
@@ -69,7 +82,8 @@ pub fn write_gpt<T: InstallTarget>(t: &mut T) -> Result<GptLayout, InstallError>
 /// ESP from LBA 2048, at least ~40 MiB of room, the data partition 1 MiB-aligned through the end).
 pub fn write_gpt_sized<T: InstallTarget>(t: &mut T, esp_target: u64, with_data: bool) -> Result<GptLayout, InstallError> {
     let total_sectors = t.capacity_sectors();
-    let plan = plan_sized(total_sectors, esp_target, with_data)?;
+    let mut plan = plan_sized(total_sectors, esp_target, with_data)?;
+    core_salt::plan(&mut plan, &guid_draw());
     write_plan(t, &plan)?;
     let e = plan.part(PartKind::Esp).ok_or(InstallError::VerifyFailed)?;
     let (df, dl) = plan.part(PartKind::Data).map_or((0, 0), |d| (d.first, d.last));

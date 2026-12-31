@@ -217,6 +217,13 @@ fn read_source(src: BlockSource, want: Option<&str>) -> Result<super::clone::Sna
     crate::fs::bootdisk::still_source(src, want).then_some(t).ok_or_else(|| gone(String::from("another disk is in its place")))
 }
 
+/// A whole-disk plan with GUIDs of this install's own.
+#[cfg(feature = "ahci-write")]
+fn own_guids(mut plan: amber_core::Plan) -> amber_core::Plan {
+    amber_core::salt::plan(&mut plan, &super::gpt::guid_draw());
+    plan
+}
+
 /// SR11003: what can keep the files or the system volume off the planned partitions, asked before the partition table is touched.
 #[cfg(feature = "ahci-write")]
 fn foreseen(tree: &super::clone::SnapTree, plan: &amber_core::Plan) -> Result<(), String> {
@@ -603,7 +610,7 @@ fn write_ssd_inner(out: &mut dyn FnMut(&str), force: bool, _confirm: Option<&str
     stage("grant", "issued (held for this install)");
     // SELFINSTALL2: the table comes from the shared core's Plan — ESP + (when the running system has
     // one) a UnaFS partition the size of the running volume.
-    let plan = match plan_for(p.sectors) {
+    let plan = match plan_for(p.sectors).map(own_guids) {
         Ok(pl) => pl,
         Err(e) => {
             serial_println!("[install] plan refused: {}", e);
@@ -902,6 +909,16 @@ pub fn beside_rerun_leg() {
         rerun += (ok && entries == 3 && p2.is_some_and(|p| starts(&d, p.0) && !unfinished_on(&d))) as u32;
         same += (p2 == place) as u32;
     }
+    // GPTUNIQUE: two installs of each kind have no GUID in common; the stranger's disk keeps its own.
+    let guids = |d: &RamDisk| super::gpt::read_raw_table(d).map_or(alloc::vec::Vec::new(), |t| t.entries.iter().filter(|x| x.1 != theirs).map(|x| x.1.unique_guid).collect::<alloc::vec::Vec<_>>());
+    let mut second = fresh();
+    install(&mut second, 0);
+    let beside: alloc::vec::Vec<_> = guids(&whole).into_iter().chain(guids(&second)).collect();
+    let all = |p: &amber_core::Plan| p.parts.iter().map(|x| x.guid).chain([p.disk_guid]).collect::<alloc::vec::Vec<_>>();
+    let disks: alloc::vec::Vec<_> = (0..2).filter_map(|_| ssd_plan(1 << 25, None).ok().map(own_guids)).flat_map(|p| all(&p)).collect();
+    let apart = |v: &[[u8; 16]]| v.iter().enumerate().all(|(i, g)| !v[..i].contains(g));
+    let ok = beside.len() == 4 && apart(&beside) && disks.len() >= 4 && apart(&disks) && kept(&second);
+    serial_println!(":: GPTUNIQUE: beside={} whole_disk={} apart={} source={} -> {} ::", beside.len(), disks.len(), (apart(&beside) && apart(&disks)) as u8, crate::rand::source().name(), if ok { "PASS" } else { "FAIL" });
     // Each differs in one thing from an install of ours that did not finish; the first is it.
     let is_ours = unfinished_on(&half);
     let (e, u) = place.map_or((0, 0), |p| (p.0, p.1));
@@ -1395,32 +1412,38 @@ fn beside_marked<T: InstallTarget>(t: &T, plan: &amber_core::Plan) -> bool {
     t.read_sectors(plan.parts[0].first, &mut s).is_ok() && s == beside_mark(plan)
 }
 
-fn beside_parts(esp: (u64, u64), ufs: (u64, u64)) -> alloc::vec::Vec<amber_core::Part> {
-    use amber_core::{gpt::derive_guid, Part, PartKind};
+/// The two GUIDs a mark at the plan's first sector gives, into the plan. Whether it is a mark is [`beside_marked`]'s to say.
+fn beside_mark_guids<T: InstallTarget>(t: &T, plan: &mut amber_core::Plan) {
+    let mut s = [0u8; super::SECTOR];
+    if t.read_sectors(plan.parts[0].first, &mut s).is_ok() {
+        for (p, at) in plan.parts.iter_mut().zip([40, 72]) {
+            p.guid.copy_from_slice(&s[at..at + 16]);
+        }
+    }
+}
+
+fn beside_parts(esp: (u64, u64), ufs: (u64, u64), guids: [[u8; 16]; 2]) -> alloc::vec::Vec<amber_core::Part> {
+    use amber_core::{Part, PartKind};
     alloc::vec![
-        Part { kind: PartKind::Esp, first: esp.0, last: esp.1, guid: derive_guid(b"UNAOS-BESIDE-ESP"), name: String::from("UNAOS-ESP") },
-        Part { kind: PartKind::UnaFS, first: ufs.0, last: ufs.1, guid: derive_guid(b"UNAOS-BESIDE-UFS"), name: String::from("UNAOS-UNAFS") },
+        Part { kind: PartKind::Esp, first: esp.0, last: esp.1, guid: guids[0], name: String::from("UNAOS-ESP") },
+        Part { kind: PartKind::UnaFS, first: ufs.0, last: ufs.1, guid: guids[1], name: String::from("UNAOS-UNAFS") },
     ]
 }
 
-/// The two partitions of a beside install of ours that did not finish: exactly one entry each, equal in type, name, GUID and
-/// attributes to what the installer writes, and [`beside_mark`] in the first of them, made for this disk and these extents.
+/// The two partitions of a beside install of ours that did not finish: entries equal in type, name and attributes to what the
+/// installer writes, and [`beside_mark`] in the first of them, made for this disk, these extents and these two GUIDs.
 fn beside_unfinished<T: InstallTarget>(t: &T, rt: &super::gpt::RawTable) -> Option<BesidePlan> {
-    let like = beside_parts((0, 0), (0, 0));
-    let mut at = [(0u32, (0u64, 0u64)); 2];
-    for (a, p) in at.iter_mut().zip(&like) {
-        let mut same = rt.entries.iter().filter(|(_, e)| amber_core::gpt::Entry { first_lba: 0, last_lba: 0, ..*e } == p.entry());
-        let (slot, e) = same.next()?;
-        if same.next().is_some() {
-            return None;
-        }
-        *a = (*slot, (e.first_lba, e.last_lba));
-    }
-    let [(s0, esp), (s1, ufs)] = at;
-    let plan = amber_core::Plan { disk_sectors: rt.total_sectors, disk_guid: rt.primary.disk_guid, parts: beside_parts(esp, ufs) };
-    if esp.1 >= ufs.0 || !beside_marked(t, &plan) {
-        return None;
-    }
+    let like = beside_parts((0, 0), (0, 0), [[0; 16]; 2]);
+    let of = |p: &amber_core::Part| {
+        let want = p.entry();
+        rt.entries.iter().filter(move |(_, e)| amber_core::gpt::Entry { first_lba: 0, last_lba: 0, unique_guid: [0; 16], ..*e } == want)
+    };
+    let (s0, s1, plan) = of(&like[0]).flat_map(|a| of(&like[1]).map(move |b| (a, b))).find_map(|((s0, e), (s1, u))| {
+        let parts = beside_parts((e.first_lba, e.last_lba), (u.first_lba, u.last_lba), [e.unique_guid, u.unique_guid]);
+        let plan = amber_core::Plan { disk_sectors: rt.total_sectors, disk_guid: rt.primary.disk_guid, parts };
+        (e.last_lba < u.first_lba && beside_marked(t, &plan)).then_some((*s0, *s1, plan))
+    })?;
+    let (esp, ufs) = ((plan.parts[0].first, 0), (0, plan.parts[1].last));
     let base = rt.without(&[s0, s1]);
     Some(BesidePlan { plan, free: (esp.0, ufs.1), slots: [s0, s1], existing: base.entries.len(), base, again: true, laid: true })
 }
@@ -1446,7 +1469,12 @@ fn beside_find<T: InstallTarget>(t: &T, unafs_sectors: Option<u64>) -> Result<Be
         return Ok(BesidePlan { laid: whole, ..b });
     }
     match beside_plan(&rt, unafs_sectors) {
-        Ok(b) if whole || beside_marked(t, &b.plan) => Ok(BesidePlan { again: !whole, ..b }),
+        Ok(b) if whole => Ok(b),
+        // The cut table does not hold our entries whole; the mark, written before it, has their GUIDs.
+        Ok(mut b) => {
+            beside_mark_guids(t, &mut b.plan);
+            if beside_marked(t, &b.plan) { Ok(BesidePlan { again: true, ..b }) } else { Err(odd()) }
+        }
         Err(why) if whole => Err(why),
         _ => Err(odd()),
     }
@@ -1486,7 +1514,9 @@ pub fn beside_plan(rt: &super::gpt::RawTable, unafs_sectors: Option<u64>) -> Res
             sectors_mib(b - a + 1), want_mib
         ));
     }
-    let plan = amber_core::Plan { disk_sectors: rt.total_sectors, disk_guid: rt.primary.disk_guid, parts: beside_parts((esp_first, esp_last), (ufs_first, b)) };
+    let draw = super::gpt::guid_draw();
+    let guids = [amber_core::salt::guid(&draw, 1), amber_core::salt::guid(&draw, 2)];
+    let plan = amber_core::Plan { disk_sectors: rt.total_sectors, disk_guid: rt.primary.disk_guid, parts: beside_parts((esp_first, esp_last), (ufs_first, b), guids) };
     Ok(BesidePlan { plan, free: (a, b), slots: [slots[0], slots[1]], existing: rt.entries.len(), base: rt.without(&[]), again: false, laid: false })
 }
 
