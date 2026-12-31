@@ -87,11 +87,11 @@ The road, from the bench planner's reading of the source
 | Step | Piece | Size | State |
 |---|---|---|---|
 | 0 | target lines for clang, LLVM, libc++ (+59 -8 in 12 of their files; exec-rmbp-llvmlibc 43f78500e5): WRITTEN, ON REMOTE, unbuilt. THE TREE'S OWN clang and lld built on Linux with the unaos target in it (libc++ in this tree needs clang 21 or later; no released clang knows unaos). An LLVM-sized build, for the bench machine | medium to large | BLOCKED: clang, cmake, ninja not on the bench machine (owner's yes) |
-| a | llvm-libc UnaOS part; a C hello linked for our target (cloud, exec-rmbp-llvmlibc), then booted (bench) | small to medium | A C HELLO IS LINKED for UnaOS from our crt1.o and libc.a (exec-rmbp-llvmlibc 3ec520d118; clang 18 with `-D__unaos__` standing in for the target name until our own clang exists). The program and its 17 expected lines are on the remote (ac44a7616c, hello.ELF). NOT BOOTED: needs calls 90, 95-97 and the handle calls merged in one kernel |
+| a | llvm-libc UnaOS part; a C hello linked for our target (cloud, exec-rmbp-llvmlibc), then booted (bench) | small to medium | A C HELLO IS LINKED for UnaOS from our crt1.o and libc.a (exec-rmbp-llvmlibc 3ec520d118; clang 18 with `-D__unaos__` standing in for the target name until our own clang exists). The program and its 17 expected lines are on the remote (dbc20a58ba, hello.ELF). NOT BOOTED: needs calls 90, 95-97 and the handle calls merged in one kernel |
 | b1 | memory (LLVM's Scudo allocator on calls 95-97) | medium | WRITTEN, linked into the hello (reserves with no access, opens with protect); not booted |
 | b2 | files and stdio on the handle calls | large | PLANNED |
 | b3 | threads on calls 90-93 | medium to large | PLANNED |
-| t | THE TRIAL: one program, Rust main with two std threads calling a C function that uses a thread-local, malloc and a mutex from llvm-libc | small | first word, not final: it LINKS and both std threads run through the C function right on the stand-in kernel; a thread the C library ITSELF starts still faults (cloud is on it) |
+| t | THE TRIAL: one program, Rust main with two std threads calling a C function that uses a thread-local, malloc and a mutex from llvm-libc | small | WRITTEN, ON REMOTE exec-rmbp-llvmlibc dbc20a58ba: YES, they live in one static program: 6 of 6 runs on the stand-in kernel (two std threads in C, a thread of the C library's own, both kinds of clean-up, a caught panic). No std change beyond the three weak hooks. Never booted on UnaOS |
 | b4 | the rest of C | medium | PLANNED |
 | c | libunwind, libc++abi, libc++ (threads, exceptions, RTTI, locale turned on) | medium to large | PLANNED |
 | d | a C++ hello | small | PLANNED |
@@ -128,8 +128,8 @@ Rust tree: std's start is weak; with llvm-libc linked in, its start sets up
 the C side and calls main. Three weak hooks, no new names: _start,
 __cxa_thread_finalize, exit. llvm-libc must make its per-thread record on
 first use for threads it did not create: that is the risk. The
-trial (row t) shows whether that holds; if it does not, the fallback is the C
-library owning start and threads in such programs, still one std source.
+trial (row t) says it holds, on the stand-in kernel; the fallback is not
+needed by that evidence. Our boot of it is still owed.
 
 Procedural macros in our kernel build (cloud, cargo metadata, 68 packages):
 four: const_fn, ptr_meta_derive, rustversion, uefi-macros. So the kernel cannot
