@@ -57,3 +57,35 @@ You write "2012 laptop"; an earlier message said 2015. The roads are the same if
 
 ## Not reached
 The Linux process lock when its holder sleeps for the disk: `diskwait.rs:23` asks only that no task "of its core" spins for it, a sentence written for one core; **whoever builds the several-cores design must check it.** Also: the sum of the stick's full recovery ladder and what a port power cycle does to other devices on a hub; the direct `with_unafs` uses one by one (about 90 under `fs/`, many of them tests); the FAT side's own locks; the Pi's and the Orin's drivers; `irqstorage.rs` beyond its head; who holds the stick at each restart in `STICK-BUSY.txt` (the file does not say, and neither can the code).
+
+
+## Added: the pause has refused the first user's account
+Read at 09d974936; at the stage branch's tip 7f9d25399 the kernel differs only in `serial_ring.rs`. `STICK-BUSY.txt` at that tip holds five boots, 3 paused, and in the one where the form was open the account was then written. **The refused-account boot (4 of 6) is not in it;** I have it only from the message.
+
+**(i) What is on the disk, and what the second Enter does. The second Enter makes the account cleanly, READ.** The row is saved first; only if that succeeds are the home and the password written (`fs/users.rs:2492-2493`, `:3288-3297`). "Could not create the user" (`:3291`) therefore means:
+- **No home, and no account that counts.** The table in RAM is put back (`:848`), so "exists" cannot fire, there is no second account, and even the number (uid) is the same.
+- **`USERS.DAT` is never half replaced.** The save is a chain of separate transactions (`fs/sysleaf.rs:121-161`): make `USERS.NEW`, mark its owner, write it, read it back, drop the old `USERS.DAT`, rename. The log line `[users] save ... FAILED reason=` names the step:
+
+| `reason=` | left on the disk | at the next START, if nobody presses Enter again |
+|---|---|---|
+| `mkdir-system`, `create` | nothing new | form again |
+| `owner-stamp` | an empty `USERS.NEW` without owner, if its removal was refused too | ignored, form again |
+| **`write`** | **an empty `USERS.NEW` that belongs to the kernel** | **"damaged": see below** |
+| `readback`, `stat`, `unlink`, `rename` | a whole `USERS.NEW` | taken, but its row is marked unfinished: not counted, removed, form again (`users.rs:524,5843`) |
+
+- **The leftover does not trip the next attempt:** it is removed first (`sysleaf.rs:128-130`). One exception: if that look itself is refused as busy, it is read as "not there", the create then meets the old name and fails. A third Enter works.
+- **Found on the way, HIGH, PARTLY READ (I did not follow the screen to the glass).** After `reason=write`, or a power cut between those two steps, on a machine with no `USERS.DAT` yet, the next start reads the empty `USERS.NEW`, calls it damaged (`users.rs:5571`, `:5389-5393`), and the accounts question ends at "Start from the UnaOS stick to reinstall" (`libs/fs/wholefile_core/src/seat.rs:884,1103`) instead of the form. Nothing was lost; there was never an account. It should be read as "no accounts".
+- **My third report's sentence, made exact:** a failed save can still be there only if the pause line before it said "root slot write in doubt". After "unwind reload failed" it is not there. In every combination above the second Enter is still clean.
+
+**(ii) Who held the controller. My own answer, written before I looked at the builder's.** *Nobody had to hold it for a second.* One short collision explains all three:
+1. A save meets a refused claim. Its undo must read the disk at once, meets the same holder, and is refused too: the volume closes (`libs/fs/unafs/src/fs.rs:5757-5769`).
+2. From then on every write is refused at the volume's own gate, without asking the disk (`:1883-1897`), and that refusal is counted as a restart like any other (`fs/unafs.rs:1008,8347`). Eight of them, one timer tick apart (`:1089`), are over in about ten milliseconds.
+3. The disk is asked again after 1 second (`:8131,8302`). "Open again ONE second later" is that timer, not the moment a holder let go.
+
+So the first loser met a holder; the other two most likely met the closed gate. "EXHAUSTED" does not mean "the disk was busy eight times".
+**Which holder:** it must be one without the "I am running" mark, since a marked one is waited for up to 10 ms. While only the form is up, the code has one that comes round all the time: **the main USB pass** (task `usb-pump`, about every millisecond, `main.rs:5933`). It takes the controller unmarked and can be switched out while it has it. The record fits: its one refusal line per boot says `holder-preemptible` after 79 to 221 microseconds, which is this kind and not a long transfer (that would read `masked-timeout(10ms)`). That line is printed once per boot, so it does not prove who it was at the pause. Not the holder: the log's flush (a loser), the name index (starts at login, `fs/nameindex.rs:38`). Font, wallpaper and program reads carry the mark; they could do it only by a piece longer than 10 ms.
+
+**(iii) Same defect; the decided cure closes it; the form still needs three small things of its own.**
+1. Its message throws the reason away and both passwords are cleared (`users.rs:3291`, `video/login.rs:1179-1180`). For a busy disk it should try again by itself, or say "The disk is busy. Try again." and keep the fields.
+2. The empty `USERS.NEW` of (i). The cure makes it rarer; a power cut still makes it.
+3. The account's save is six or more saves, so it can fail between any two. One transaction for all of it would remove 2 as well.
