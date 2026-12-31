@@ -63,14 +63,16 @@ SOCKETS (no numbers yet, PLANNED, no builder yet): cargo, std::net and the C
 library need them. The std side writes the shape it needs; the kernel side
 says what the kernel's network code offers today.
 
-## 2. Loader (bench seat, exec-nativeload)
+## 2. Loader (bench seat, exec-nativeload; its builder has handed back)
 
 | Piece | State |
 |---|---|
-| static-PIE accepted, RELATIVE relocations applied in writable segments only, other kinds refused by name; both processors; link gate | WRITTEN f74a562e3, two boots running |
-| init arrays and PT_TLS accepted and left to the program's start code | WRITING |
-| file header and program headers mapped with the first segment (start code finds PT_TLS there) | PLANNED (asked by the std side) |
-| aarch64: thread entry accepted anywhere in the program's code | BOOTED 19c820054 (x86_64) |
+| static-PIE programs accepted on both processors; RELATIVE relocations applied in writable segments only, other kinds refused by name; link gate | BOOTED f7aece505: one test line PASS on x86_64 and one on aarch64 (QEMU raspi4b). ON REMOTE exec-nativeload 4094ccb0d |
+| ONE relocation core: the kernel's two loaders and the link gate all go through the cloud's `dynobj_core` (unchanged); the kernel's old own relocation code is deleted | BOOTED, same two boots |
+| init arrays and PT_TLS accepted and left to the program's start code; an interpreter or a needed library refused | BOOTED, same |
+| file header and program headers mapped with the first segment; start code finds them at the linker's `__ehdr_start` | BOOTED, same |
+| aarch64: thread entry accepted anywhere in the program's code | on the branch |
+| NOT DONE: merged with the call branches; the settings program started on the new core (only gated); the wall; anything on metal. Other tests in those boots were red as before the change (Pi spec 136 of 139; one x86 run red on two screenshot tests, not looked into) | - |
 
 ## 3. Rust std for UnaOS (cloud seat, exec-rmbp-native)
 
