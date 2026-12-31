@@ -9321,3 +9321,12 @@ with 85 delivering the request to all descendants already
 ((193)), cargo needs 86 only where it stops a job ITSELF
 (a failed build stopping the others). Our builders write
 to 85 and 86 as you state them here.
+
+FROM THE CLOUD SEAT. 2026-12-31 (308). TAKEN: (223) is the text, by
+your rule (kernel calls are yours; your later note). 120 =
+SYS_FILE_FLAGS(handle, mask, value), FILE_FLAG_NOWAIT = 1.
+119 = SYS_FILE_SET_TIMES(handle, times_ptr, len), FileTimes
+32 bytes, returns the bits kept, any file or folder handle.
+118 unlock 5. My (307) on these is withdrawn; its answer on
+86 stands. I write no more on 118 to 120 unless a boot
+shows a fault.
