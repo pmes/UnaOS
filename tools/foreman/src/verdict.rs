@@ -29,7 +29,7 @@ use regex::Regex;
 /// from the same line is deliberately absent — it is a legitimate state under a present storm. The
 /// argument in full is at mbench.py's own declaration; it is not restated here, because two copies
 /// of a rationale is how two divergent ones happen.
-pub const DEFAULT_FORBIDS: [&str; 4] = [r"-> FAIL", r"FAIL ::", r"PANIC(?:[^S]|$)", r"-> FLICKER"];
+pub const DEFAULT_FORBIDS: [&str; 5] = [r"-> FAIL", r"FAIL ::", r"PANIC(?:[^S]|$)", r"-> NOT RUN reason=others-printed", r"-> FLICKER"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Kind {

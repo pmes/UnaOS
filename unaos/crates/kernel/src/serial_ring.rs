@@ -2395,43 +2395,41 @@ fn s5drain_selftest() {
         return;
     }
 
-    let base_dropped = DROPPED.load(Ordering::Relaxed);
-    // Start from an empty ring AND a cleared loss-pending count, for [`pwrdrain_selftest`]'s reason:
-    // `drain` runs `report_losses`, whose marker would otherwise ride the measured drain and inflate
-    // its byte total.
-    drain(draincap_wire);
-
-    let mut filled = 0u64;
-    for i in 0..SLOTS {
-        if try_stage(format_args!("[s5drain] fill {:02} {}\n", i, DRAINCAP_PAD)) {
-            note_submitted();
-            filled += 1;
-        } else {
-            break;
+    // A round counts only when nobody else printed in it (SR11013): another task's print takes lines of the fill out of
+    // the ring before the flush, so foreign traffic can make the flush's count smaller as well as larger.
+    let (mut filled, mut lines, mut bytes, mut residue, mut lost) = (0u64, 0u64, 0usize, 0u64, 0u64);
+    let mut rounds = 0u64;
+    let quiet = alone(|| {
+        rounds += 1;
+        let base_dropped = DROPPED.load(Ordering::Relaxed);
+        let said = SUBMITTED.load(Ordering::Acquire);
+        filled = 0;
+        for i in 0..SLOTS {
+            if try_stage(format_args!("[s5drain] fill {:02} {}\n", i, DRAINCAP_PAD)) {
+                note_submitted();
+                filled += 1;
+            } else {
+                break;
+            }
         }
-    }
-
-    // The measured call: the exact symbol `acpi_power::poweroff` runs before it touches the chipset.
-    let (lines, bytes) = crate::arch::acpi_power::s5_ring_flush();
-
-    // "Empty" is a claim about the ring, so ask the ring, not the counter.
-    // Another core may stage a line after the flush: a line this fixture staged and the flush left is the residue.
-    let mut residue = 0u64;
-    drain(|s| {
-        residue += s.contains("[s5drain] fill") as u64;
-        draincap_wire(s);
+        // The measured call: the exact symbol `acpi_power::poweroff` runs before it touches the chipset.
+        (lines, bytes) = crate::arch::acpi_power::s5_ring_flush();
+        let others = SUBMITTED.load(Ordering::Acquire) != said + filled;
+        // "Empty" is a claim about the ring, so ask the ring, not the counter: a fill line the flush left is the residue.
+        residue = 0;
+        drain(|s| {
+            residue += s.contains("[s5drain] fill") as u64;
+            draincap_wire(s);
+        });
+        lost = DROPPED.load(Ordering::Relaxed) - base_dropped;
+        if others { u64::MAX / 2 } else { filled } // no head moves that far: the round is not alone
     });
-
-    let lost = DROPPED.load(Ordering::Relaxed) - base_dropped;
+    if !quiet {
+        serial_println!(":: S5DRAIN: rounds={} spoiled={} -> NOT RUN reason=others-printed ::", rounds, rounds);
+        return;
+    }
     let want_bytes = filled as usize * S5DRAIN_LINE_LEN;
-    // `>=` on `lines`/`bytes` and strict on `residue`, for the reason PWRDRAIN states: this runs on a
-    // live kernel, a foreign line can be staged between the fill loop and the flush, and foreign
-    // traffic can only ADD to what a full drain emits. `residue == 0` is the claim itself.
-    let pass = filled >= SLOTS as u64 / 2
-        && lines >= filled
-        && bytes >= want_bytes
-        && residue == 0
-        && lost == 0;
+    let pass = filled >= SLOTS as u64 / 2 && lines >= filled && bytes >= want_bytes && residue == 0 && lost == 0;
 
     if pass {
         serial_println!(
@@ -2440,24 +2438,28 @@ fn s5drain_selftest() {
              `poweroff()`'s first statement calls, which `video/crystal.rs` Shut Down and \
              `video/instgui.rs` reach WITHOUT `power.rs` — put every line on the wire (lines={} \
              bytes={}) and left the ring EMPTY (residue={}), 0 dropped; same `power_drain` entry point \
-             and same `[pwrshutoff]` family as `power.rs`, so there is ONE drain policy -> PASS ::",
+             and same `[pwrshutoff]` family as `power.rs`, so there is ONE drain policy rounds={} spoiled={} -> PASS ::",
             filled,
             bytes,
             bytes / DRAIN_BYTE_BUDGET,
             DRAIN_BYTE_BUDGET,
             lines,
             bytes,
-            residue
+            residue,
+            rounds,
+            rounds - 1
         );
     } else {
         serial_println!(
-            ":: S5DRAIN: FAIL — filled={} lines={} bytes={} want_bytes={} residue={} dropped={} ::",
+            ":: S5DRAIN: FAIL — filled={} lines={} bytes={} want_bytes={} residue={} dropped={} rounds={} spoiled={} ::",
             filled,
             lines,
             bytes,
             want_bytes,
             residue,
-            lost
+            lost,
+            rounds,
+            rounds - 1
         );
     }
 }
