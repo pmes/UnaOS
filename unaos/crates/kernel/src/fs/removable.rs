@@ -184,6 +184,7 @@ fn sniff(ix: usize, blocks: u64) -> (&'static str, u8) {
 /// and lock-free (sector reads) — `flight_recorder::service` is its caller, on every x86 loop.
 pub fn service() {
     crate::drivers::block::pin_boot_medium_once();
+    crate::fs::sysdisk::service(); // SR11051
     if !REGISTERED.swap(true, Ordering::Relaxed) {
         let _ = crate::tests::defer("usbstor", selftest);
         let _ = crate::tests::defer("exfat", crate::fs::exfat::selftest); // EXFAT (B392): `tests exfat`, never at boot (R80)

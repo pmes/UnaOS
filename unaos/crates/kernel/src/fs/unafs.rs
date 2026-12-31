@@ -1239,7 +1239,7 @@ static RELOADS_SAID: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU
 /// actually reached the medium. This is the durability-proof primitive the K4
 /// witness uses to prove a write survived being committed to the block device.
 pub fn force_remount() { BIND_FAILS.store(0, Ordering::Release); // BINDPACE (SR10665): a remount somebody asked for is tried at once
-    crate::arch::without_interrupts(|| { #[cfg(all(target_arch = "x86_64", feature = "wc"))] { if !crate::video::renderwedge::wait_unlocked(&MOUNT, crate::video::renderwedge::W_UNAFS) { return ; } } #[cfg(all(target_arch = "x86_64", feature = "wc"))] let _tk = lockcensus::Take::peek(&MOUNT); // F39UNAFSLOCKONE (B1125): the remount's hold (the instance's write-back) censused (:1017 untouched; LINE-NEUTRAL). TRASHLOCK (B523): RENDERWEDGE's bounded pre-wait (B520 :793's shape); past the bound the remount is skipped (nothing was touched). ⚠ SAME-LINE fold: :1017's `MOUNT.lock()` keeps its line and column
+    crate::arch::without_interrupts(|| { #[cfg(all(target_arch = "x86_64", feature = "wc"))] { if !crate::video::renderwedge::wait_unlocked(&MOUNT, crate::video::renderwedge::W_UNAFS) { serial_println!("[unafs] remount given up: the mount is busy"); return ; } } #[cfg(all(target_arch = "x86_64", feature = "wc"))] let _tk = lockcensus::Take::peek(&MOUNT); // F39UNAFSLOCKONE (B1125): the remount's hold (the instance's write-back) censused (:1017 untouched; LINE-NEUTRAL). TRASHLOCK (B523): RENDERWEDGE's bounded pre-wait (B520 :793's shape); past the bound the remount is skipped (nothing was touched). ⚠ SAME-LINE fold: :1017's `MOUNT.lock()` keeps its line and column
         *MOUNT.lock() = None;
     });
 }

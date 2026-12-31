@@ -206,6 +206,8 @@ pub fn selftest() {
 
     ok &= start();
     let t = took();
+    #[cfg(feature = "unafs")]
+    crate::fs::sysdisk::gap::ON.store(true, Release);
     let _ = users::logout();
     if !login::is_open() {
         login::reopen_after_logout();

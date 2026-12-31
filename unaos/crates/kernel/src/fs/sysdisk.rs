@@ -107,14 +107,90 @@ pub fn signed_in() {
 /// marked for its check.
 pub fn signed_out() -> bool {
     crate::fs::removable::settle();
-    #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
-    if !crate::fs::sysleaf::active() && crate::fs::unafs::mount_bound_handle().is_some_and(|h| !of(h).is_some_and(chosen)) {
-        crate::fs::unafs::force_remount(); // let go; `may_bind` keeps it closed
-    }
+    #[cfg(all(feature = "witness", any(target_arch = "aarch64", feature = "unafs")))]
+    let old = gap::old_order();
+    // Closed first, then let go: a read between the two would open the disk again, and it stayed open (SR11051).
     OPEN.store(false, Ordering::Release);
+    #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+    LEFT.store(!let_go(), Ordering::Release);
+    #[cfg(all(feature = "witness", any(target_arch = "aarch64", feature = "unafs")))]
+    gap::said(old);
     let whole = crate::fs::removable::unfinished() == 0;
     moved();
     whole
+}
+
+/// The disk could not be let go at Log Out: the pass of the disks ([`service`]) does it.
+#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+static LEFT: AtomicBool = AtomicBool::new(false);
+
+/// Let go of a mounted UnaFS disk that is not the system's. `false`: whoever holds the mount did not give it back in time.
+#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+fn let_go() -> bool {
+    if crate::fs::sysleaf::active() {
+        return true;
+    }
+    let t0 = crate::arch::ms();
+    loop {
+        match crate::fs::unafs::live_generation() {
+            Some(None) => return true,
+            Some(Some((h, _))) if ours(h) => return true,
+            Some(Some(_)) => crate::fs::unafs::force_remount(), // it may give up on a busy mount: asked again
+            None => {}
+        }
+        if crate::arch::ms().saturating_sub(t0) >= 2000 {
+            serial_println!("[sysdisk] log out: the mount is busy, the disk is not closed yet; tried again");
+            return false;
+        }
+        crate::arch::sched::yield_now();
+    }
+}
+
+/// A pass of the disks: what a Log Out could not let go.
+pub fn service() {
+    #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+    if LEFT.load(Ordering::Acquire) && (session() || let_go()) {
+        LEFT.store(false, Ordering::Release);
+    }
+}
+
+/// Is the disk behind `h` the system's?
+fn ours(h: BlockHandle) -> bool {
+    #[cfg(all(feature = "witness", any(target_arch = "aarch64", feature = "unafs")))]
+    if gap::ON.load(Ordering::Acquire) {
+        return false;
+    }
+    of(h).is_some_and(chosen)
+}
+
+/// The probe of a Log Out (LEDGER SR11051), armed by `tests lockkeys`: for this one Log Out the mounted disk counts as one that is not
+/// the system's, and it is read once in the gap. By the old order (let go, then closed) that read opens it again.
+/// `:: SIGNOUTGAP: old=<open|closed> now=<open|closed> -> PASS|FAIL ::`
+#[cfg(all(feature = "witness", any(target_arch = "aarch64", feature = "unafs")))]
+pub mod gap {
+    use super::*;
+    pub static ON: AtomicBool = AtomicBool::new(false);
+
+    fn read_then_open() -> bool {
+        let _ = crate::fs::unafs::with_unafs_read(|fs| fs.resolve_path("/").is_ok());
+        !matches!(crate::fs::unafs::live_generation(), Some(None))
+    }
+
+    pub(super) fn old_order() -> bool {
+        ON.load(Ordering::Acquire) && {
+            crate::fs::unafs::force_remount();
+            read_then_open()
+        }
+    }
+
+    pub(super) fn said(old: bool) {
+        if ON.load(Ordering::Acquire) {
+            let now = read_then_open();
+            ON.store(false, Ordering::Release);
+            let w = |open: bool| if open { "open" } else { "closed" };
+            serial_println!(":: SIGNOUTGAP: old={} now={} -> {} ::", w(old), w(now), if old && !now { "PASS" } else { "FAIL" });
+        }
+    }
 }
 
 fn session() -> bool {
@@ -151,7 +227,7 @@ pub fn held(src: BlockSource) -> bool {
 
 /// May the UnaFS volume of `h` be opened now? Opening one may write (a queued reclaim).
 pub fn may_bind(h: BlockHandle) -> bool {
-    !cfg!(feature = "login") || session() || of(h).is_some_and(chosen)
+    !cfg!(feature = "login") || session() || ours(h)
 }
 
 /// Changes whenever [`may_bind`] may allow more than before.
