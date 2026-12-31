@@ -128,7 +128,7 @@ R11: a FAT name of 86 Chinese characters is 258 bytes; the row `name` is stored 
 * **14. Section 9.** "A file never is more open than its folder" (v2:193) is false for a file with grants of its own; true only of a file without rows. "Lays a `machine` row on `/` at every boot": on a root that is read-only (a later build's bit) or that refuses the write, a missing row now means doubt for everything.
 * **15. A chmod to 0444 while the file is open.** "The kernel asks in one function before each" verb: a native program that made the file, set 0444 and writes on is refused. Linux asks at open. Say which.
 * **16. A save asked too late.** "Before anything is written": `put_swapped` (`fs/vfs.rs:4786`) writes `<path>.new` first and calls `rename_over` after. The question must stand there too, or a refused save costs a whole file's writing. And `rename_over` already takes a word, `Keep` (Person, Never, Program): say how the two go together.
-* **17. A damaged slot after a visit.** A volume whose newest slot is lost falls back to a commit that was answered as landed-over. It is as today, and the text says so; but nobody is told. One line in the log.
+* **17. A damaged slot after a visit.** A volume whose newest slot is lost falls back to the commit before it, though the lost one was answered as saved. It is as today, and the text says so; but nobody is told. One line in the log.
 
 ## 3. The four places solved differently
 
