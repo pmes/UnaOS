@@ -3,6 +3,7 @@
 
 //! The Linux personality for the host tests: the memory files are the kernel's, by path; below them is what stands in for the rest.
 
+#[path = "../../../kernel/src/arch/x86_64/linuxabi/callloop.rs"] pub mod callloop;
 #[path = "../../../kernel/src/arch/x86_64/linuxabi/cow.rs"] pub mod cow;
 #[path = "../../../kernel/src/arch/x86_64/linuxabi/elf.rs"] pub mod elf;
 #[path = "../../../kernel/src/arch/x86_64/linuxabi/exec.rs"] pub mod exec;
@@ -86,6 +87,7 @@ pub mod sys {
             56 => super::proc::clone(p, i, ktop, a),
             57 => super::proc::fork(p, i, ktop, 0, 0),
             59 => super::proc::execve(p, i, a[0], a[1], a[2]),
+            61 => super::proc::wait4(p, i, a[0] as i64, a[1], a[2]),
             202 => super::thread::futex(p, i, a),
             435 => super::thread::clone3(p, i, ktop, a),
             _ => -38,
@@ -96,6 +98,8 @@ pub mod sys {
     pub fn write_desc(d: &super::fd::Desc, v: &[u8], _: Option<u64>, _: &str) -> i64 {
         match &mut *super::fd::lk(&d.k) { super::fd::Kind::Console => { super::fd::out_push(v); v.len() as i64 } super::fd::Kind::PipeW(p) => p.push(v, d.nonblock()), _ => -9 }
     }
+    /// The kernel's own is in a file that names half the kernel; here it says that the rest of the sleep was written.
+    pub fn sleep_left(p: &mut super::LinuxProc, _: u64, a: [u64; 6]) -> Result<(), i64> { if a[1] == 0 || p.asp.copy_out(a[1], &[1; 16], false) { Ok(()) } else { Err(-14) } }
     pub fn no_run(_: &str, _: &str) -> Result<(), i64> { Ok(()) }
     pub fn who() -> String { "a".into() }
     pub fn pin<T>(f: impl FnMut() -> Result<T, crate::fs::vfs::VfsError>) -> Result<T, crate::fs::vfs::VfsError> { { let mut f = f; f() } }
@@ -110,7 +114,8 @@ pub mod sys3 {
     pub enum Ext { EventFd { count: u64, semaphore: bool }, Epoll { items: Vec<(i32, u32, u64)> }, Sock { rx: Arc<Pipe>, tx: Arc<Pipe> }, Dev(super::dev::Dev) }
     pub fn flock_drop(_: usize) {} pub fn flock_reset() {}
 }
-pub mod cost { pub const LOOK: usize = 0; pub const READ: usize = 1; pub const FAULT: usize = 2; pub fn span(_: usize) -> Option<()> { None } }
+pub mod cost { pub const LOOK: usize = 0; pub const READ: usize = 1; pub const FAULT: usize = 2; pub fn span(_: usize) -> Option<()> { None } pub fn call_t0() -> u64 { 0 } pub fn call(_: u64, _: u64, _: bool) {} }
+pub mod calls { pub fn note(_: u32, _: u64, _: i64) {} }
 pub mod filewait {
     use crate::fs::{diskwait::Wait, openobj::ObjRef, vfs::VfsError, BUSY};
     use core::sync::atomic::Ordering::Relaxed;

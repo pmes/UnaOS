@@ -97,4 +97,64 @@ tests! {
         println!("   {s}");
         assert!(s.contains(&format!("child {} ", c.pid)), "it does not say that a child has its memory");
     }
+
+    /// SR11121: a thousand programs, each with pages of its own and with some it shares with its maker. One more is refused, and with it nobody ends.
+    /// What each look at all of them costs is printed, on this machine.
+    g06_a_thousand_programs_and_what_a_look_costs {
+        boot(4096);
+        let shell = new("shell");
+        let v = map(&shell, 4 * MB, true) as u64;
+        (0..64).for_each(|k| assert!(touch(&shell, v + k * PAGE)));
+        let mut jobs: Vec<Arc<ProcInfo>> = vec![];
+        while let Some(j) = fork(if jobs.len() % 8 == 0 { &shell } else { jobs.last().unwrap() }, "job") {
+            assert!(touch(&j, v + (jobs.len() as u64 % 64) * PAGE));
+            jobs.push(j);
+        }
+        println!("   {} live", jobs.len() + 1);
+        assert_eq!(jobs.len() + 1, proc::MAX_PROCS);
+        assert_eq!(ended(), 0);
+        let t = |what: &str, n: u32, f: &mut dyn FnMut()| { let t = std::time::Instant::now(); (0..n).for_each(|_| f()); println!("   {what}: {:?}", t.elapsed() / n) };
+        let last = jobs.last().unwrap().clone();
+        t("the sweep, each turn of a call that waits", 200, &mut || proc::gc());
+        t("who runs here", 200, &mut || as_task(&last, || { proc::cur_info().unwrap(); }));
+        t("a look for an ended child", 200, &mut || { proc::child(&shell, -1); });
+        t("a snapshot", 200, &mut || { proc::snapshot(); });
+        t("is memory coming", 50, &mut || { oom::all_coming(&proc::snapshot(), NOW.load(SeqCst)); });
+        full(0);
+        let all = proc::snapshot();
+        let (on, mut got) = ((0..all.len()).collect::<l::who::Who>(), l::who::Who::NONE);
+        t("who ends", 5, &mut || got = l::choice::pick(&all, on, l::who::Who::NONE).0);
+        assert!(!got.is_empty());
+        // One goes, and there is room for one again.
+        exits(&last);
+        others(); others();
+    }
+
+    /// SR11120: a program that makes threads until the heap says no is told so, and leaves room for others.
+    g07_the_heap_says_when_there_are_too_many_threads {
+        boot(1024);
+        let (a, b) = (new("a"), new("b"));
+        for _ in 0..64 { more(&a).unwrap(); }
+        crate::allocator::FREE.store(90 << 20, SeqCst);
+        assert_eq!(more(&a).err(), Some(-11), "one with many leaves room");
+        assert!(more(&b).is_ok(), "one with few has it");
+        crate::allocator::FREE.store(20 << 20, SeqCst);
+        assert_eq!(more(&b).err(), Some(-11));
+        assert!(!a.is_ending() && !b.is_ending() && ended() == 0);
+    }
+
+    /// The walks over all threads at a thousand and more, on this machine.
+    g08_what_a_look_costs_among_a_thousand_threads {
+        boot(1024);
+        let (a, b) = (new("a"), new("b"));
+        let v: Vec<_> = (0..1024).map(|_| more(&a).unwrap()).collect();
+        let t = |what: &str, n: u32, f: &mut dyn FnMut()| { let t = std::time::Instant::now(); (0..n).for_each(|_| f()); println!("   {what}: {:?}", t.elapsed() / n) };
+        t("who am I", 1000, &mut || { by(v[1000], || thread::gettid(&a)); });
+        t("the sweep", 200, &mut || proc::gc());
+        t("one thread more", 100, &mut || { more(&b).unwrap(); });
+        a.end(None);
+        t("the sweep, when they have been asked to end", 1, &mut || proc::gc());
+        others(); others();
+        assert!(a.freed.load(SeqCst));
+    }
 }

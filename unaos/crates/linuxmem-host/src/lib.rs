@@ -122,6 +122,7 @@ pub mod fs {
         #[derive(Clone, Copy, PartialEq, Eq)] pub enum ObjKey { Native(u64), Fat { source: u32 } }
         pub struct Pin { pub key: ObjKey, pub path: String }
         pub type ObjRef = std::sync::Arc<Pin>;
+        pub fn reap() {}
         /// The one program file there is, by its name, and its bytes.
         pub static PROGRAM: std::sync::Mutex<Option<(&str, Vec<u8>)>> = std::sync::Mutex::new(None);
         const PROG: ObjKey = ObjKey::Native(77);

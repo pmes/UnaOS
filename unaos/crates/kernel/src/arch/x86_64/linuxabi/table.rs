@@ -724,6 +724,16 @@ pub fn make_info(
     })
 }
 
+/// [`gc`] for a call that waits, at each of its turns: it looks at every program, some 35 us at a thousand of them, and a thousand may wait. So
+/// all of them together sweep once in a millisecond (SR11121).
+pub fn gc_in_turn() {
+    static LAST: AtomicU64 = AtomicU64::new(u64::MAX);
+    let ms = crate::arch::ms();
+    if LAST.swap(ms, Ordering::AcqRel) != ms {
+        gc();
+    }
+}
+
 /// Sweep: a task the scheduler reaped (kill) becomes a zombie; a zombie whose last task has left has its
 /// address space and descriptors released. Called from every dispatch retry and from the verb loop.
 pub fn gc() {

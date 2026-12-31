@@ -178,6 +178,8 @@ mod proctests;
 mod vforktests;
 #[path = "manytests.rs"]
 mod manytests;
+#[path = "looptests.rs"]
+mod looptests;
 
 tests! {
     /// Finding 1: a program that writes 8 MiB and never a line end makes the kernel keep no more than a terminal's line of it, and all of
