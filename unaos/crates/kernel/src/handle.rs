@@ -494,6 +494,26 @@ fn path_arg(c: &Caller, ptr: u64, len: u64) -> Result<String, i64> {
     }
 }
 
+/// A folder handle and a name that starts there. An empty name only where `itself`: it is the folder.
+fn at_arg(c: &Caller, folder: u64, ptr: u64, len: u64, itself: bool) -> Result<(openobj::ObjRef, String), i64> {
+    let dir = {
+        let u = Using::handle(c.row, folder, Vec::new())?;
+        u.object().as_file().and_then(|f| f.folder()).ok_or(ENOTDIR)?
+    };
+    let n = usize::try_from(len).ok().filter(|n| *n <= FILE_PATH_MAX && (itself || *n != 0)).ok_or(EINVAL)?;
+    let mut b = crate::usermem::try_zeroed(n).ok_or(ENOMEM)?;
+    c.take_in(&mut b, ptr)?;
+    let name = String::from_utf8(b).map_err(|_| EINVAL)?;
+    if n != 0 && (name.contains('\0') || name.split('/').any(|p| matches!(p, "" | "." | ".."))) {
+        return Err(EINVAL);
+    }
+    let path = alloc::format!("{}/{}", dir.path.trim_end_matches('/'), name);
+    match (c.held)(&path) {
+        Some(e) => Err(e),
+        None => Ok((dir, name)),
+    }
+}
+
 /// As much of `b` as the program has room for; the answer is its whole length.
 fn text_out(c: &Caller, va: u64, len: u64, b: &[u8]) -> Result<i64, i64> {
     c.give_out(va, &b[..b.len().min(usize::try_from(len).unwrap_or(usize::MAX))]).map(|()| b.len() as i64)
@@ -630,6 +650,50 @@ fn fulfil(nr: u64, [a0, a1, a2, a3]: [u64; 4], c: &Caller) -> Result<i64, i64> {
         SYS_PATH_REMOVE => {
             let _disk = disk();
             nativefile::remove(&path(a0, a1)?, &who()).map(|()| 0)
+        }
+        SYS_FILE_OPEN_AT => {
+            let _disk = disk();
+            sweeper_start();
+            let (dir, name) = at_arg(c, a0, a1, a2, true)?;
+            nativefile::open_at(c.row, &dir, &name, a3, &who()).map(|h| h as i64)
+        }
+        SYS_STAT_AT => {
+            let _disk = disk();
+            let (dir, name) = at_arg(c, a0, a1, a2, true)?;
+            stat_out(c, a3, FILE_STAT_LEN as u64, nativefile::stat_at(&dir, &name, &who())?)
+        }
+        SYS_REMOVE_AT => {
+            if !matches!(a3, REMOVE_FILE | REMOVE_FOLDER) {
+                return Err(EINVAL);
+            }
+            let _disk = disk();
+            let (dir, name) = at_arg(c, a0, a1, a2, false)?;
+            nativefile::remove_at(&dir, &name, a3 == REMOVE_FOLDER, &who()).map(|()| 0)
+        }
+        SYS_FOLDER_MAKE_AT => {
+            let _disk = disk();
+            let (dir, name) = at_arg(c, a0, a1, a2, false)?;
+            nativefile::folder_make_at(&dir, &name, &who()).map(|()| 0)
+        }
+        SYS_RENAME_AT => {
+            let mut b = [0u8; RENAME_AT_LEN];
+            if a1 != b.len() as u64 {
+                return Err(EINVAL);
+            }
+            c.take_in(&mut b, a0)?;
+            // SAFETY: `RenameAt` is plain numbers, of this size: any bytes are one.
+            let r: RenameAt = unsafe { core::ptr::read_unaligned(b.as_ptr().cast()) };
+            if r.flags & !RENAME_NEW != 0 || r.reserved != 0 {
+                return Err(EINVAL);
+            }
+            let _disk = disk();
+            let (from, name) = at_arg(c, r.from_folder, r.from_ptr, r.from_len, false)?;
+            let (to, to_name) = at_arg(c, r.to_folder, r.to_ptr, r.to_len, false)?;
+            nativefile::rename_at(&from, &name, &to, &to_name, &who(), r.flags & RENAME_NEW != 0).map(|()| 0)
+        }
+        SYS_FILE_RENAME_NEW => {
+            let _disk = disk();
+            nativefile::rename_new(&path(a0, a1)?, &path(a2, a3)?, &who()).map(|()| 0)
         }
         SYS_FOLDER_GET => text_out(c, a0, a1, crate::startinfo::folder(c.row, &who()).as_bytes()),
         SYS_FOLDER_SET => {

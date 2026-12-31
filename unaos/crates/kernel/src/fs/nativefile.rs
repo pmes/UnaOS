@@ -91,6 +91,8 @@ pub fn errno(e: &VfsError) -> i64 {
     match e {
         VfsError::Backend("exists") => EEXIST,
         VfsError::Backend("not-empty") => ENOTEMPTY,
+        VfsError::Backend("loop") => EINVAL, // a folder into itself
+        VfsError::Backend("two-volumes") => EXDEV,
         e => errno_of(e),
     }
 }
@@ -100,6 +102,24 @@ fn told(mt: &MountTable, path: &str, who: &str, e: VfsError) -> i64 {
     hide_absent(mt, path, who, errno(&e))
 }
 
+/// [`told`] of `name` in the folder `dir`: the nearest thing that is there answers, may the caller read it.
+fn told_at(dir: &Pin, name: &str, who: &str, e: VfsError) -> i64 {
+    let e = errno(&e);
+    if (e != ENOENT && e != ENOTDIR) || who == crate::fs::vfs::KERNEL_PRINCIPAL {
+        return e;
+    }
+    let mut at = name;
+    loop {
+        match diskwait::run(|| openobj::open_at(dir, at, true, false, who)) {
+            Ok(_) => return e,
+            Err(VfsError::NoSuchPath | VfsError::NotADirectory) if !at.is_empty() => at = at.rfind('/').map_or("", |i| &at[..i]),
+            Err(VfsError::NoSuchPath) => return ENOENT, // the folder is gone; the caller had it open
+            Err(e) if crate::fs::vfs::is_busy(&e) => return EAGAIN,
+            Err(_) => return EACCES,
+        }
+    }
+}
+
 /// May `who` do this there? Asked before anything is said about the path (PATHAUTH2 1e).
 fn may(mt: &MountTable, path: &str, who: &str, intent: Intent) -> Result<(), i64> {
     diskwait::run(|| pathauth::may_write(mt, path, who, intent)).map_err(|e| if crate::fs::vfs::is_busy(&e) { EAGAIN } else { EACCES })
@@ -107,19 +127,51 @@ fn may(mt: &MountTable, path: &str, who: &str, intent: Intent) -> Result<(), i64
 
 /// Open `path` as `who`: a handle in `row`.
 pub fn open(row: usize, path: &str, flags: u64, who: &str) -> Result<u64, i64> {
+    let mt = crate::fs::bootdisk::live_table();
+    opened(
+        row,
+        flags,
+        || may(&mt, path, who, Intent::Object),
+        || mt.create(path, NodeKind::File, who).map(|_| ()),
+        |read, write| openobj::open_obj(path, read, write, who),
+        |e| told(&mt, path, who, e),
+    )
+}
+
+/// [`open`] of `name` in the folder that somebody holds; an empty name is that folder.
+pub fn open_at(row: usize, dir: &Pin, name: &str, flags: u64, who: &str) -> Result<u64, i64> {
+    let mt = crate::fs::bootdisk::live_table();
+    opened(
+        row,
+        flags,
+        || Ok(()), // asked of the object, in the hold that finds it
+        || if name.is_empty() { Err(VfsError::Backend("exists")) } else { mt.create_at(dir, name, NodeKind::File, who) },
+        |read, write| openobj::open_at(dir, name, read, write, who),
+        |e| told_at(dir, name, who, e),
+    )
+}
+
+/// The steps of every open: `may` it be written there, `make` the file, `bind` it (to read, to write), and what the caller is `told`.
+fn opened(
+    row: usize,
+    flags: u64,
+    may: impl FnOnce() -> Result<(), i64>,
+    make: impl Fn() -> Result<(), VfsError>,
+    bind: impl Fn(bool, bool) -> Result<ObjRef, VfsError>,
+    told: impl Fn(VfsError) -> i64,
+) -> Result<u64, i64> {
     let on = |f: u64| flags & f != 0;
     let (read, write) = (on(FILE_O_READ), on(FILE_O_WRITE));
     if flags & !FILE_O_ALL != 0 || !(read || write) || (!write && flags & !FILE_O_READ != 0) {
         return Err(EINVAL);
     }
-    let mt = crate::fs::bootdisk::live_table();
     if write {
-        may(&mt, path, who, Intent::Object)?;
+        may()?;
     }
-    let make = || diskwait::run(|| mt.create(path, NodeKind::File, who).map(|_| ()));
-    let bind = || diskwait::run(|| openobj::open_obj(path, read, write, who));
+    let make = || diskwait::run(&make);
+    let bind = || diskwait::run(|| bind(read, write));
     let pin = if on(FILE_O_CREATE_NEW) {
-        make().map_err(|e| told(&mt, path, who, e))?;
+        make().map_err(&told)?;
         bind()
     } else {
         // Another program may make or remove the name between two of these steps: then the other one is asked again.
@@ -137,7 +189,7 @@ pub fn open(row: usize, path: &str, flags: u64, who: &str) -> Result<u64, i64> {
             }
         }
     };
-    let pin = pin.map_err(|e| told(&mt, path, who, e))?;
+    let pin = pin.map_err(&told)?;
     let file = Arc::new(OpenFile {
         pin,
         read,
@@ -152,13 +204,13 @@ pub fn open(row: usize, path: &str, flags: u64, who: &str) -> Result<u64, i64> {
     });
     let _using = Using::new(row, file.clone(), Vec::new())?;
     let pin = &file.pin;
-    let (dir, size, _) = diskwait::run(|| openobj::stat_obj(pin)).map_err(|e| told(&mt, path, who, e))?;
+    let (dir, size, _) = diskwait::run(|| openobj::stat_obj(pin)).map_err(&told)?;
     file.dir.store(dir, Release);
     if dir && write {
         return Err(EISDIR);
     }
     if write {
-        pathauth::changed(path);
+        pathauth::changed(&pin.path);
     }
     if on(FILE_O_TRUNCATE) && size != 0 {
         ns_bump(diskwait::run(|| openobj::truncate_obj(pin, 0))).map_err(|e| errno(&e))?;
@@ -183,6 +235,11 @@ impl Drop for OpenFile {
 }
 
 impl OpenFile {
+    /// The folder it is, for names that start there.
+    pub fn folder(&self) -> Option<ObjRef> {
+        self.is_dir().then(|| self.pin.clone())
+    }
+
     fn is_dir(&self) -> bool {
         self.dir.load(Acquire)
     }
@@ -370,10 +427,18 @@ impl OpenFile {
         Ok(b.len())
     }
 
-    /// The folder's names now, last first, as its opener may see them. A name is asked by path: the listing counts only if the
-    /// path is this folder's before and after it.
+    /// The folder's names now, last first, as its opener may see them: from the folder's own object. On a volume whose folders have no
+    /// identity here a name is asked by path, and the listing counts only if the path is this folder's before and after it.
     fn names_now(&self) -> Result<Vec<DirEnt>, i64> {
         let mt = crate::fs::bootdisk::live_table();
+        match diskwait::run(|| mt.list_at(&self.pin, &self.pin.who)) {
+            Err(VfsError::Unsupported) => {}
+            r => {
+                let mut v = r.map_err(|e| errno(&e))?;
+                v.reverse();
+                return Ok(v);
+            }
+        }
         for _ in 0..16 {
             let path = diskwait::run(|| openobj::current_path(&self.pin)).map_err(|e| errno(&e))?;
             let r = diskwait::run(|| mt.list_as(&path, &self.pin.who));
@@ -449,12 +514,57 @@ pub fn remove(path: &str, who: &str) -> Result<(), i64> {
     diskwait::run(|| mt.unlink(path, who)).map_err(|e| told(&mt, path, who, e))
 }
 
+/// [`stat_path`] of `name` in the folder `dir`; an empty name is that folder.
+pub fn stat_at(dir: &Pin, name: &str, who: &str) -> Result<FileStat, i64> {
+    let r = diskwait::run(|| openobj::open_at(dir, name, true, false, who)).and_then(|pin| stat_pin(&pin, who));
+    r.map_err(|e| told_at(dir, name, who, e))
+}
+
+pub fn folder_make_at(dir: &Pin, name: &str, who: &str) -> Result<(), i64> {
+    let mt = crate::fs::bootdisk::live_table();
+    diskwait::run(|| mt.create_at(dir, name, NodeKind::Dir, who)).map_err(|e| told_at(dir, name, who, e))
+}
+
+/// Remove a file, or an empty folder.
+pub fn remove_at(dir: &Pin, name: &str, folder: bool, who: &str) -> Result<(), i64> {
+    let mt = crate::fs::bootdisk::live_table();
+    diskwait::run(|| mt.remove_at(dir, name, folder, who)).map_err(|e| told_at(dir, name, who, e))
+}
+
+/// [`rename`] between two folders that somebody holds, or [`rename_new`].
+pub fn rename_at(from: &Pin, name: &str, to: &Pin, to_name: &str, who: &str, new: bool) -> Result<(), i64> {
+    let mt = crate::fs::bootdisk::live_table();
+    diskwait::run(|| mt.rename_at(from, name, to, to_name, who, new)).map_err(|e| told_at(from, name, who, e))
+}
+
+/// `from` takes the name `to`, which nothing may have, in one step.
+pub fn rename_new(from: &str, to: &str, who: &str) -> Result<(), i64> {
+    if from == to {
+        return Err(stat_path(from, who).map_or_else(|e| e, |_| EEXIST));
+    }
+    let mt = one_volume(from, to, who)?;
+    diskwait::run(|| mt.rename_new(from, to, who)).map_err(|e| told(&mt, from, who, e))
+}
+
 /// `from` takes the name `to`, and what had it goes, in one step.
 pub fn rename(from: &str, to: &str, who: &str) -> Result<(), i64> {
-    let mt = crate::fs::bootdisk::live_table();
     if from == to {
         return stat_path(from, who).map(|_| ());
     }
+    let mt = one_volume(from, to, who)?;
+    match diskwait::run(|| mt.rename_over(from, to, who, who, Keep::Program)) {
+        // No such step on this volume: the plain rename, which refuses a name that is taken.
+        Err(VfsError::Unsupported) => match diskwait::run(|| mt.rename(from, to, who)) {
+            Err(VfsError::Backend("exists")) => Err(ENOTSUP),
+            r => r.map_err(|e| told(&mt, from, who, e)),
+        },
+        r => r.map_err(|e| told(&mt, from, who, e)),
+    }
+}
+
+/// The volume that a rename by paths stays on.
+fn one_volume(from: &str, to: &str, who: &str) -> Result<MountTable, i64> {
+    let mt = crate::fs::bootdisk::live_table();
     if to.strip_prefix(from).is_some_and(|r| r.starts_with('/')) {
         return Err(EINVAL); // into itself
     }
@@ -464,12 +574,5 @@ pub fn rename(from: &str, to: &str, who: &str) -> Result<(), i64> {
         may(&mt, to, who, Intent::Create)?;
         return Err(EXDEV);
     }
-    match diskwait::run(|| mt.rename_over(from, to, who, who, Keep::Program)) {
-        // No such step on this volume: the plain rename, which refuses a name that is taken.
-        Err(VfsError::Unsupported) => match diskwait::run(|| mt.rename(from, to, who)) {
-            Err(VfsError::Backend("exists")) => Err(ENOTSUP),
-            r => r.map_err(|e| told(&mt, from, who, e)),
-        },
-        r => r.map_err(|e| told(&mt, from, who, e)),
-    }
+    Ok(mt)
 }

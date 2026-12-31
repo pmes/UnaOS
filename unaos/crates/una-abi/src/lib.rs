@@ -3915,6 +3915,76 @@ pub const SYS_FILE_SET_TIMES: u64 = 119;
 /// the handle's own: every new handle starts with none, a duplicate and a child's too. -EINVAL: a flag in `mask` that there is not.
 pub const SYS_FILE_FLAGS: u64 = 120;
 
+// Names that start at a folder. `folder` is a handle that SYS_FILE_OPEN or SYS_FILE_OPEN_AT gave for one. The lookup starts at that
+// folder itself, not at the path it was opened by: it follows the folder through a rename, and another folder that took its old name
+// is never reached. A name is UTF-8, `name_len` bytes, its parts joined by one `/`; an empty part, `.`, `..` and a zero byte are
+// -EINVAL. The caller's rights are asked now, as for a path. -EBADF: no handle. -ENOTDIR: not a folder's. -ENOENT: also when the
+// folder itself was removed or replaced. -ENOTSUP: a volume whose folders have no identity here (exFAT, a camera).
+
+/// `SYS_FILE_OPEN_AT(folder, name, name_len, flags) -> handle`: as [`SYS_FILE_OPEN`]. `name_len` 0: the folder itself, a second handle
+/// with a listing of its own.
+pub const SYS_FILE_OPEN_AT: u64 = 140;
+/// `SYS_STAT_AT(folder, name, name_len, out) -> 0`: a whole [`FileStat`], as [`SYS_PATH_STAT`]. `name_len` 0: of the folder itself.
+pub const SYS_STAT_AT: u64 = 141;
+/// `SYS_REMOVE_AT(folder, name, name_len, what) -> 0`: [`REMOVE_FILE`] as [`SYS_PATH_REMOVE`], [`REMOVE_FOLDER`] as
+/// [`SYS_FOLDER_REMOVE`]. -EINVAL: another `what`, or `name_len` 0.
+pub const SYS_REMOVE_AT: u64 = 142;
+/// `SYS_FOLDER_MAKE_AT(folder, name, name_len) -> 0`: as [`SYS_FOLDER_MAKE`]. -EINVAL: `name_len` 0.
+pub const SYS_FOLDER_MAKE_AT: u64 = 143;
+/// `SYS_RENAME_AT(request, size) -> 0`: a [`RenameAt`] of `size` bytes. As [`SYS_PATH_RENAME`], or with [`RENAME_NEW`] as
+/// [`SYS_FILE_RENAME_NEW`]. -EINVAL: another size or flag, or a name of length 0.
+pub const SYS_RENAME_AT: u64 = 144;
+/// `SYS_VOLUME_STAT(handle, out, size) -> 0`: a [`VolumeStat`] of the volume an open file or folder is on. -ENOTSUP: a handle of
+/// anything else.
+pub const SYS_VOLUME_STAT: u64 = 145;
+/// `SYS_FILE_RENAME_NEW(old, old_len, new, new_len) -> 0`: as [`SYS_PATH_RENAME`], but nothing is replaced: -EEXIST if anything has the
+/// new name, the same name twice included, and then nothing is changed. The look and the rename are one step.
+pub const SYS_FILE_RENAME_NEW: u64 = 87;
+
+pub const REMOVE_FILE: u64 = 0;
+pub const REMOVE_FOLDER: u64 = 1;
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RenameAt {
+    pub from_folder: u64,
+    pub from_ptr: u64,
+    pub from_len: u64,
+    pub to_folder: u64,
+    pub to_ptr: u64,
+    pub to_len: u64,
+    /// [`RENAME_NEW`] or 0.
+    pub flags: u32,
+    pub reserved: u32,
+}
+pub const RENAME_AT_LEN: usize = 56;
+pub const RENAME_NEW: u32 = 1;
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct VolumeStat {
+    /// In bytes, as are `free` and `available`.
+    pub total: u64,
+    pub free: u64,
+    /// What the caller may still write.
+    pub available: u64,
+    /// The `volume` of a [`FileStat`].
+    pub volume: u64,
+    /// With [`VOLUME_HAS_FILES`]: how many objects it can have, and how many more.
+    pub files_total: u64,
+    pub files_free: u64,
+    /// The unit that room is given out in.
+    pub block: u32,
+    /// The longest name, in bytes.
+    pub name_max: u32,
+    pub flags: u32,
+    pub reserved: u32,
+}
+pub const VOLUME_STAT_LEN: usize = 64;
+pub const VOLUME_READ_ONLY: u32 = 1;
+pub const VOLUME_HAS_FILES: u32 = 2;
+const _: () = assert!(core::mem::size_of::<RenameAt>() == RENAME_AT_LEN && core::mem::size_of::<VolumeStat>() == VOLUME_STAT_LEN);
+
 pub const FILE_LOCK_SHARED: u64 = 1;
 pub const FILE_LOCK_EXCLUSIVE: u64 = 2;
 pub const FILE_LOCK_TRY_SHARED: u64 = 3;

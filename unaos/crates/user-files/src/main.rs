@@ -588,7 +588,160 @@ fn leg_flags(l: &mut Leg) {
     }
 }
 
-const MORE: [(&[u8], fn(&mut Leg)); 3] = [(b"lock", leg_lock), (b"times", leg_times), (b"flags", leg_flags)];
+fn at(n: u64, folder: i64, name: &[u8], a3: u64) -> i64 {
+    sys(n, folder as u64, name.as_ptr() as u64, name.len() as u64, a3)
+}
+fn stat_at(folder: i64, name: &[u8]) -> (i64, FileStat) {
+    let mut s = FileStat::default();
+    let r = at(SYS_STAT_AT, folder, name, &mut s as *mut FileStat as u64);
+    // SAFETY: as `stat`.
+    (r, unsafe { core::ptr::read_volatile(&s) })
+}
+fn rename_at(from: i64, a: &[u8], to: i64, b: &[u8], flags: u32) -> i64 {
+    let r = RenameAt {
+        from_folder: from as u64,
+        from_ptr: a.as_ptr() as u64,
+        from_len: a.len() as u64,
+        to_folder: to as u64,
+        to_ptr: b.as_ptr() as u64,
+        to_len: b.len() as u64,
+        flags,
+        reserved: 0,
+    };
+    sys(SYS_RENAME_AT, &r as *const RenameAt as u64, RENAME_AT_LEN as u64, 0, 0)
+}
+fn rename_new(a: &[u8], b: &[u8]) -> i64 {
+    sys(SYS_FILE_RENAME_NEW, a.as_ptr() as u64, a.len() as u64, b.as_ptr() as u64, b.len() as u64)
+}
+/// How many names the folder handle still gives.
+fn names(h: i64) -> i64 {
+    let (mut b, mut count) = ([0u8; LIST_MIN], 0);
+    loop {
+        let n = sys(SYS_FILE_LIST, h as u64, b.as_mut_ptr() as u64, b.len() as u64, 0);
+        if n <= 0 {
+            return if n == 0 { count } else { n };
+        }
+        let mut i = 0;
+        while i + LIST_ENTRY_LEN <= n as usize {
+            count += 1;
+            i += u16::from_le_bytes([b[i + 8], b[i + 9]]).max(1) as usize;
+        }
+    }
+}
+/// The open folder `d`, renamed to `e` since, with a file `f` ("mine") in it; and a new folder `d` with its own `f` ("other").
+fn moved(l: &mut Leg) -> i64 {
+    l.is(b"folder", path1(SYS_FOLDER_MAKE, b"d"), 0).yes(b"file", make(b"d/f", b"mine"));
+    let d = open(b"d", FILE_O_READ);
+    l.is(b"move", rename(b"d", b"e"), 0).is(b"other", path1(SYS_FOLDER_MAKE, b"d"), 0).yes(b"other-file", make(b"d/f", b"other"));
+    d
+}
+fn unmoved(l: &mut Leg, d: i64) {
+    close(d);
+    path1(SYS_PATH_REMOVE, b"d/f");
+    path1(SYS_PATH_REMOVE, b"e/f");
+    l.is(b"clean", path1(SYS_FOLDER_REMOVE, b"d") | path1(SYS_FOLDER_REMOVE, b"e"), 0);
+}
+
+fn leg_at_open(l: &mut Leg) {
+    let d = moved(l);
+    let f = at(SYS_FILE_OPEN_AT, d, b"f", RW);
+    l.yes(b"follows", holds_h(f, b"mine")).is(b"not-a-folder", at(SYS_FILE_OPEN_AT, f, b"f", FILE_O_READ), ENOTDIR);
+    l.is(b"no-handle", at(SYS_FILE_OPEN_AT, 900, b"f", FILE_O_READ), EBADF).is(b"absent", at(SYS_FILE_OPEN_AT, d, b"none", FILE_O_READ), ENOENT);
+    for bad in [&b"/f"[..], b"..", b"../d/f", b"./f", b"f/", b"a//b", b"a\0b", b"\xff"] {
+        l.is(b"bad-name", at(SYS_FILE_OPEN_AT, d, bad, FILE_O_READ), EINVAL);
+    }
+    let n = at(SYS_FILE_OPEN_AT, d, b"new", FILE_O_WRITE | FILE_O_CREATE_NEW);
+    l.is(b"new", write(n, b"n", FILE_AT_POS), 1).yes(b"new-there", holds(b"e/new", b"n")).is(b"new-not-there", path_stat(b"d/new").0, ENOENT);
+    l.is(b"new-taken", at(SYS_FILE_OPEN_AT, d, b"new", FILE_O_WRITE | FILE_O_CREATE_NEW), EEXIST);
+    close(n);
+    close(f);
+    // An empty name: the folder itself, with a place in the listing of its own; it follows too.
+    let s = at(SYS_FILE_OPEN_AT, d, b"", FILE_O_READ);
+    l.is(b"same", (stat(s).1.id == stat(d).1.id) as i64, 1).is(b"names", names(d), 2).is(b"names-2", names(s), 2);
+    l.is(b"to-write", at(SYS_FILE_OPEN_AT, d, b"", RW), EISDIR).is(b"move-2", rename(b"e", b"g"), 0);
+    let f = at(SYS_FILE_OPEN_AT, s, b"f", FILE_O_READ);
+    l.yes(b"follows-2", holds_h(f, b"mine")).is(b"move-back", rename(b"g", b"e"), 0);
+    close(f);
+    // The rules of paths hold from a folder too.
+    let root = open(b"/", FILE_O_READ);
+    l.is(b"kept-out", at(SYS_FILE_OPEN_AT, root, b"var/FILESAT.TST", FILE_O_WRITE | FILE_O_CREATE_NEW), EACCES);
+    close(root);
+    l.is(b"empty-it", path1(SYS_PATH_REMOVE, b"e/new") | path1(SYS_PATH_REMOVE, b"e/f") | path1(SYS_FOLDER_REMOVE, b"e"), 0);
+    l.is(b"removed", at(SYS_FILE_OPEN_AT, d, b"f", FILE_O_WRITE | FILE_O_CREATE), ENOENT).is(b"removed-itself", at(SYS_FILE_OPEN_AT, d, b"", FILE_O_READ), ENOENT);
+    close(s);
+    path1(SYS_FOLDER_MAKE, b"e");
+    unmoved(l, d);
+}
+
+fn leg_at_stat(l: &mut Leg) {
+    let d = moved(l);
+    l.is(b"file", stat_at(d, b"f").0, 0).is(b"size", stat_at(d, b"f").1.size as i64, 4).is(b"absent", stat_at(d, b"none").0, ENOENT);
+    let (r, s) = stat_at(d, b"");
+    l.is(b"itself", r, 0).yes(b"same", s == stat(d).1).is(b"through-a-file", stat_at(d, b"f/x").0, ENOTDIR);
+    unmoved(l, d);
+}
+
+fn leg_at_remove(l: &mut Leg) {
+    let d = moved(l);
+    l.is(b"make", path1(SYS_FOLDER_MAKE, b"e/s"), 0);
+    let rm = |name: &[u8], what: u64| at(SYS_REMOVE_AT, d, name, what);
+    l.is(b"empty-name", rm(b"", REMOVE_FOLDER), EINVAL).is(b"what", rm(b"f", 2), EINVAL).is(b"absent", rm(b"none", REMOVE_FILE), ENOENT);
+    l.is(b"folder-as-file", rm(b"s", REMOVE_FILE), EISDIR).is(b"file-as-folder", rm(b"f", REMOVE_FOLDER), ENOTDIR);
+    l.is(b"file", rm(b"f", REMOVE_FILE), 0).is(b"gone", path_stat(b"e/f").0, ENOENT).yes(b"other-kept", holds(b"d/f", b"other"));
+    l.yes(b"inside", make(b"e/s/x", b"")).is(b"full", rm(b"s", REMOVE_FOLDER), ENOTEMPTY).is(b"deep", rm(b"s/x", REMOVE_FILE), 0);
+    l.is(b"folder", rm(b"s", REMOVE_FOLDER), 0).is(b"empty-now", names(d), 0);
+    unmoved(l, d);
+}
+
+fn leg_at_make(l: &mut Leg) {
+    let d = moved(l);
+    let mk = |name: &[u8]| at(SYS_FOLDER_MAKE_AT, d, name, 0);
+    l.is(b"empty-name", mk(b""), EINVAL).is(b"make", mk(b"s"), 0).is(b"again", mk(b"s"), EEXIST).is(b"no-parent", mk(b"none/s"), ENOENT);
+    l.is(b"there", path_stat(b"e/s").0, 0).is(b"not-there", path_stat(b"d/s").0, ENOENT);
+    l.is(b"remove", path1(SYS_FOLDER_REMOVE, b"e/s"), 0);
+    unmoved(l, d);
+}
+
+fn leg_at_rename(l: &mut Leg) {
+    let d = moved(l);
+    let o = open(b"d", FILE_O_READ);
+    l.is(b"empty-name", rename_at(d, b"", o, b"x", 0), EINVAL).is(b"empty-to", rename_at(d, b"f", o, b"", 0), EINVAL).is(b"flag", rename_at(d, b"f", o, b"x", 2), EINVAL);
+    l.is(b"new-taken", rename_at(d, b"f", o, b"f", RENAME_NEW), EEXIST).yes(b"both-kept", holds(b"e/f", b"mine") && holds(b"d/f", b"other"));
+    l.is(b"new-itself", rename_at(d, b"f", d, b"f", RENAME_NEW), EEXIST).is(b"itself", rename_at(d, b"f", d, b"f", 0), 0).yes(b"kept", holds(b"e/f", b"mine"));
+    l.is(b"replace", rename_at(d, b"f", o, b"f", 0), 0).yes(b"replaced", holds(b"d/f", b"mine")).is(b"left", path_stat(b"e/f").0, ENOENT);
+    l.is(b"new", rename_at(o, b"f", d, b"n", RENAME_NEW), 0).yes(b"named", holds(b"e/n", b"mine")).is(b"absent", rename_at(o, b"f", d, b"n", 0), ENOENT);
+    l.is(b"folder", at(SYS_FOLDER_MAKE_AT, d, b"s", 0), 0);
+    let s = at(SYS_FILE_OPEN_AT, d, b"s", FILE_O_READ);
+    l.is(b"into-itself", rename_at(d, b"s", s, b"t", 0), EINVAL);
+    close(s);
+    // The root is another volume than a FAT disk, and nobody's to write in.
+    let root = open(b"/", FILE_O_READ);
+    l.is(b"to-the-root", rename_at(d, b"n", root, b"FILESAT.TST", 0), if arg(1) == b"fatmore" { EXDEV } else { EACCES }).yes(b"still", holds(b"e/n", b"mine"));
+    close(root);
+    close(o);
+    l.is(b"remove", path1(SYS_PATH_REMOVE, b"e/n") | path1(SYS_FOLDER_REMOVE, b"e/s"), 0);
+    unmoved(l, d);
+}
+
+fn leg_rename_new(l: &mut Leg) {
+    l.yes(b"make", make(b"a1", b"one") && make(b"a2", b"two"));
+    l.is(b"taken", rename_new(b"a1", b"a2"), EEXIST).is(b"itself", rename_new(b"a1", b"a1"), EEXIST).yes(b"kept", holds(b"a1", b"one") && holds(b"a2", b"two"));
+    l.is(b"absent", rename_new(b"none", b"a3"), ENOENT).is(b"absent-itself", rename_new(b"none", b"none"), ENOENT);
+    l.is(b"new", rename_new(b"a1", b"a3"), 0).yes(b"there", holds(b"a3", b"one")).is(b"gone", path_stat(b"a1").0, ENOENT);
+    l.is(b"clean", path1(SYS_PATH_REMOVE, b"a2") | path1(SYS_PATH_REMOVE, b"a3"), 0);
+}
+
+const MORE: [(&[u8], fn(&mut Leg)); 9] = [
+    (b"lock", leg_lock),
+    (b"times", leg_times),
+    (b"flags", leg_flags),
+    (b"at-open", leg_at_open),
+    (b"at-stat", leg_at_stat),
+    (b"at-remove", leg_at_remove),
+    (b"at-make", leg_at_make),
+    (b"at-rename", leg_at_rename),
+    (b"rename-new", leg_rename_new),
+];
 
 /// Lock `p` as `op` says and write `b` to its end; the handle, or an errno.
 fn locked(p: &[u8], op: u64, b: &[u8]) -> i64 {

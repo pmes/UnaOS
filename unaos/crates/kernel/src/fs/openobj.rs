@@ -243,35 +243,7 @@ pub fn open_obj(path: &str, read: bool, write: bool, who: &str) -> Result<ObjRef
         if who != crate::fs::vfs::KERNEL_PRINCIPAL && (path == ORPHANS || path.strip_prefix(ORPHANS).is_some_and(|r| r.starts_with('/'))) {
             return Err(VfsError::Denied); // a pin never binds to an orphan by name (R2.5)
         }
-        let abs = crate::fs::vfs::native_volume_abs(&mt, path)?;
-        let mk = native_mount();
-        let mut tries = 0u32;
-        loop {
-            let mut bound = 0u64;
-            let r = crate::fs::vfs::native_obj_open(&abs, who, read, write, &mut |id| {
-                bound = id;
-                open_table(|t| t.entry((mk, id)).or_insert(Entry { count: 0, state: State::Live, fat: None }).count += 1);
-            });
-            match r {
-                Ok((id, _, _)) => {
-                    let pin = Arc::new(Pin { mk, key: ObjKey::Native(id), path: String::from(path), write, who: String::from(who), saved: core::sync::atomic::AtomicBool::new(false) });
-                    if native_pins(id).1 == State::Gone {
-                        return Err(VfsError::NoSuchPath); // R2.14: an id still held Gone by an old holder is not bound anew
-                    }
-                    return Ok(pin);
-                }
-                Err(VfsError::Backend("staged")) if tries < 5000 => {
-                    tries += 1;
-                    crate::arch::sched::yield_now();
-                }
-                Err(VfsError::Backend("staged")) => {
-                    serial_println!("[openobj] bind refused reason=staged path={}", path);
-                    return Err(VfsError::Backend("io"));
-                }
-                Err(e) => return Err(e),
-            }
-            let _ = bound;
-        }
+        return native_bind(path, &crate::fs::vfs::native_volume_abs(&mt, path)?, None, read, write, who);
     }
     if read {
         mt.open_read(path, who)?;
@@ -287,6 +259,95 @@ pub fn open_obj(path: &str, read: bool, write: bool, who: &str) -> Result<ObjRef
         return fat_bind(vol, source, lba, off, raw, path, write, who);
     }
     Ok(Arc::new(Pin { mk: MountKey { vol, inst: 0 }, key: ObjKey::Path(String::from(path)), path: String::from(path), write, who: String::from(who), saved: core::sync::atomic::AtomicBool::new(false) }))
+}
+
+/// The native object at `name`, from the root or from the held folder `from` (its id; does the machine store's wall stand), pinned.
+#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+fn native_bind(path: &str, abs: &str, from: Option<(u64, bool)>, read: bool, write: bool, who: &str) -> Result<ObjRef, VfsError> {
+    let mk = native_mount();
+    let mut tries = 0u32;
+    loop {
+        let mut bound = 0u64;
+        let r = crate::fs::vfs::native_obj_open(from.map(|(folder, wall)| crate::fs::vfs::folderat::From { folder, wall }), abs, who, read, write, &mut |id| {
+            bound = id;
+            open_table(|t| t.entry((mk, id)).or_insert(Entry { count: 0, state: State::Live, fat: None }).count += 1);
+        });
+        match r {
+            Ok((id, _, _)) => {
+                let pin = Arc::new(Pin { mk, key: ObjKey::Native(id), path: String::from(path), write, who: String::from(who), saved: core::sync::atomic::AtomicBool::new(false) });
+                if native_pins(id).1 == State::Gone {
+                    return Err(VfsError::NoSuchPath); // R2.14: an id still held Gone by an old holder is not bound anew
+                }
+                return Ok(pin);
+            }
+            Err(VfsError::Backend("staged")) if tries < 5000 => {
+                tries += 1;
+                crate::arch::sched::yield_now();
+            }
+            Err(VfsError::Backend("staged")) => {
+                serial_println!("[openobj] bind refused reason=staged path={}", path);
+                return Err(VfsError::Backend("io"));
+            }
+            Err(e) => return Err(e),
+        }
+        let _ = bound;
+    }
+}
+
+/// NATIVEFILE: [`open_obj`] of `name` from the folder `dir` that somebody holds; an empty name is that folder itself, a second pin.
+pub fn open_at(dir: &Pin, name: &str, read: bool, write: bool, who: &str) -> Result<ObjRef, VfsError> {
+    let read = read || !write;
+    let mt = crate::fs::bootdisk::live_table();
+    #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+    if let ObjKey::Native(id) = dir.key {
+        if write && who != crate::fs::vfs::KERNEL_PRINCIPAL && crate::fs::pathauth::unstamped_refuses(&mt) {
+            return Err(VfsError::Denied);
+        }
+        let path = if name.is_empty() { dir.path.clone() } else { alloc::format!("{}/{}", dir.path.trim_end_matches('/'), name) };
+        let wall = mt.volume_id("/").ok().flatten() == Some(crate::fs::vfs::NATIVE_VOL);
+        return native_bind(&path, name, Some((id, wall)), read, write, who);
+    }
+    let mut got = None;
+    mt.in_folder(dir, None, who, false, &mut |b| {
+        if read {
+            b.open_read(name, who)?;
+        } else {
+            b.stat(name)?;
+        }
+        if write {
+            b.authorize_write(name, who, pathauth_core::Want::Modify)?;
+        }
+        let path = mt.path_beside(&dir.path, &b.on_volume(name)).ok_or(VfsError::NoSuchPath)?; // the one it has now
+        let (source, lba, off, raw) = match (name.is_empty(), &dir.key) {
+            (false, _) => b.fat_slot(name).ok_or(VfsError::Unsupported)??,
+            (true, ObjKey::Fat { source, .. }) => {
+                let (lba, off) = fat_slot_now(dir)?;
+                (*source, lba, off, crate::fs::fat::mount_source(*source).and_then(|fs| fs.entry_raw_at(lba, off)).map_err(fat_io)?)
+            }
+            (true, _) => {
+                // The mount's own top has no entry.
+                got = Some(Arc::new(Pin { mk: dir.mk, key: dir.key.clone(), path, write, who: String::from(who), saved: core::sync::atomic::AtomicBool::new(false) }));
+                return Ok(());
+            }
+        };
+        got = Some(fat_bind(dir.mk.vol, source, lba, off, raw, &path, write, who)?);
+        Ok(())
+    })?;
+    got.ok_or(VfsError::Unsupported)
+}
+
+/// NATIVEFILE: the first cluster of the pinned FAT folder on `source`, whose volume lock is held. `None`: the top of its mount.
+pub fn fat_folder_now(pin: &Pin, source: crate::fs::fat::BlockSource) -> Result<Option<u32>, VfsError> {
+    match &pin.key {
+        ObjKey::Fat { source: s, .. } if *s == source => match fat_now(pin)? {
+            (State::Live, cluster, _, true) if cluster != 0 => Ok(Some(cluster)),
+            (State::Live, _, _, true) => Err(VfsError::Backend("io")),
+            (State::Live, _, _, false) => Err(VfsError::NotADirectory),
+            _ => Err(VfsError::NoSuchPath),
+        },
+        ObjKey::Path(_) => Ok(None),
+        _ => Err(VfsError::Unsupported),
+    }
 }
 
 /// Up to `len` bytes of the pinned object from `off`.

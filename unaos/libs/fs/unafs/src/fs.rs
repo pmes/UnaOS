@@ -4620,6 +4620,12 @@ impl<D: BlockDevice> UnaFS<D> {
         )
     }
 
+    /// [`resolve_path`](Self::resolve_path) that starts at the directory `dir`; an empty path is `dir` itself.
+    pub fn resolve_from(&mut self, dir: u64, path: &str) -> Result<u64, FileSystemError> {
+        self.read_gate()?;
+        Self::resolve_path_via(&mut self.device, &self.fresh_held, self.superblock.block_count, &self.imap, dir, path)
+    }
+
     /// Resolve a path through an EXPLICIT inode map — the shared body of live
     /// [`resolve_path`](Self::resolve_path) and a [`SnapshotView`] lookup.
     fn resolve_path_via(

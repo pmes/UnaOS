@@ -180,6 +180,22 @@ pub trait VfsBackend: Send + Sync {
     /// The volume's own name (`"native"`, `"usb"`, …) — for tracing/listing.
     fn volume_name(&self) -> &str; fn fat_slot(&self, _rel: &str) -> Option<Result<FatSlot, VfsError>> { None } fn fat_pin_write(&self, _rel: &str, _w: FatPinWrite<'_>) -> Result<FatPut, VfsError> { Err(VfsError::Unsupported) } // PATHAUTH3 R2.6 (SR10269): FAT open objects (vfs.rs tail)
 
+    /// NATIVEFILE: `f` with this volume as seen from the folder `h` holds: a relative name starts at that folder's object, not at a
+    /// path. `change`: `f` changes something. `Unsupported`: a volume whose folders have no identity of their own.
+    fn in_folder(&self, _h: &HeldFolders<'_>, _change: bool, _f: &mut dyn FnMut(&dyn VfsBackend) -> Result<(), VfsError>) -> Result<(), VfsError> {
+        Err(VfsError::Unsupported)
+    }
+
+    /// NATIVEFILE: a FAT mount as seen from the folder `pin`, under the volume lock of the caller. `None`: not a FAT.
+    fn fat_folder(&self, _pin: &crate::fs::openobj::Pin, _wall: bool) -> Option<Result<FatBackend, VfsError>> {
+        None
+    }
+
+    /// NATIVEFILE: [`rename`](Self::rename) that refuses with `exists` whatever has the new name, the object itself too.
+    fn rename_new(&self, _from_rel: &str, _to_rel: &str, _principal: &str) -> Result<(), VfsError> {
+        Err(VfsError::Unsupported)
+    }
+
     /// LAYOUT (orin 18): the VOLUME-relative directory this mount is rooted at, or `""` when the
     /// mount IS the volume root.
     ///
@@ -1180,6 +1196,8 @@ pub(crate) fn receiving_dir(rel: &str) -> String {
 /// is documented on `fat::with_fat_lock` (a `Usb` sector RMW is held under masked
 /// IRQs for the BOT deadline, not for a polled transfer).
 pub struct FatBackend {
+    /// NATIVEFILE: this is the volume as seen from a folder somebody holds; `root` is the path that has now.
+    held: Option<Box<folderat::HeldFat>>,
     volume: String,
     /// The volume principal every object on this foreign volume inherits.
     principal: String,
@@ -1248,6 +1266,7 @@ impl FatBackend {
             source: crate::fs::fat::BlockSource::Default,
             root: String::new(),
             boot: false,
+            held: None,
         }
     }
 
@@ -1273,6 +1292,7 @@ impl FatBackend {
             source: crate::fs::fat::BlockSource::Usb,
             root: String::new(),
             boot: false,
+            held: None,
         }
     }
 
@@ -1320,7 +1340,10 @@ impl FatBackend {
     /// LAYOUT: [`resolve_entry`](Self::resolve_entry) from this mount's root.
     fn entry(&self, fs: &crate::fs::fat::FatFs, rel: &str)
         -> Result<Option<crate::fs::fat::DirEntry>, VfsError> {
-        Self::resolve_entry(fs, &self.on_volume(rel))
+        match &self.held {
+            Some(_) => Self::resolve_entry_from(fs, self.start(), rel),
+            None => Self::resolve_entry(fs, &self.on_volume(rel)),
+        }
     }
 
     /// LAYOUT: [`resolve_parent`](Self::resolve_parent) from this mount's root. The mount point
@@ -1331,7 +1354,10 @@ impl FatBackend {
         if components(rel).next().is_none() {
             return Err(VfsError::IsADirectory);
         }
-        Self::resolve_parent(fs, &self.on_volume(rel))
+        match &self.held {
+            Some(_) => Self::resolve_parent_from(fs, self.start(), rel),
+            None => Self::resolve_parent_from(fs, 0, &self.on_volume(rel)),
+        }
     }
 
     /// Resolve a volume-relative path to its FAT directory entry by walking the
@@ -1341,7 +1367,12 @@ impl FatBackend {
         fs: &crate::fs::fat::FatFs,
         rel: &str,
     ) -> Result<Option<crate::fs::fat::DirEntry>, VfsError> {
-        let mut dir = fs.read_root().map_err(fat_err)?;
+        Self::resolve_entry_from(fs, 0, rel)
+    }
+
+    /// [`resolve_entry`](Self::resolve_entry) from the folder at cluster `start` (0: the root). `None`: that folder itself.
+    fn resolve_entry_from(fs: &crate::fs::fat::FatFs, start: u32, rel: &str) -> Result<Option<crate::fs::fat::DirEntry>, VfsError> {
+        let mut dir = fs.read_dir(start).map_err(fat_err)?;
         let mut found: Option<crate::fs::fat::DirEntry> = None;
         let mut prev_was_file = false;
         for comp in components(rel) {
@@ -1373,15 +1404,16 @@ impl FatBackend {
     /// parent that is a file is [`VfsError::NotADirectory`]; an absent parent is
     /// [`VfsError::NoSuchPath`]. The leaf itself need NOT exist (it is what the
     /// caller creates/locates).
-    fn resolve_parent(
+    fn resolve_parent_from(
         fs: &crate::fs::fat::FatFs,
+        start: u32,
         rel: &str,
     ) -> Result<(u32, String), VfsError> {
         let comps: Vec<&str> = components(rel).collect();
         let (leaf, parents) = comps.split_last().ok_or(VfsError::IsADirectory)?;
         let leaf = leaf.to_string();
         if parents.is_empty() {
-            return Ok((0, leaf)); // parent is the volume root
+            return Ok((start, leaf)); // the folder the walk starts at: the volume root, or the held one
         }
         // Walk to the parent directory and take its first cluster.
         let parent_rel = {
@@ -1392,8 +1424,8 @@ impl FatBackend {
             }
             s
         };
-        match Self::resolve_entry(fs, &parent_rel)? {
-            None => Ok((0, leaf)), // parent resolved to the root
+        match Self::resolve_entry_from(fs, start, &parent_rel)? {
+            None => Ok((start, leaf)), // parent resolved to the start
             Some(e) if e.is_dir => Ok((e.first_cluster(), leaf)),
             Some(_) => Err(VfsError::NotADirectory),
         }
@@ -1539,7 +1571,7 @@ impl VfsBackend for FatBackend {
     fn list_window(&self, rel: &str, off: u64, cap: usize, out: &mut Vec<u8>) -> Result<(), VfsError> {
         let fs = crate::fs::fat::mount_source(self.source).map_err(fat_err)?;
         let first = match self.entry(&fs, rel)? {
-            None => 0,
+            None => self.start(),
             Some(e) if e.is_dir => e.first_cluster(),
             Some(_) => return Err(VfsError::NotADirectory),
         };
@@ -1550,7 +1582,7 @@ impl VfsBackend for FatBackend {
     fn read_dir(&self, rel: &str) -> Result<Vec<DirEnt>, VfsError> {
         let fs = crate::fs::fat::mount_source(self.source).map_err(fat_err)?;
         let entries = match self.entry(&fs, rel)? {
-            None => fs.read_root().map_err(fat_err)?, // volume root
+            None => fs.read_dir(self.start()).map_err(fat_err)?, // volume root, or the held folder
             Some(e) if e.is_dir => fs.read_dir(e.first_cluster()).map_err(fat_err)?,
             Some(_) => return Err(VfsError::NotADirectory),
         };
@@ -1652,6 +1684,9 @@ impl VfsBackend for FatBackend {
     fn authorize_write(&self, _rel: &str, principal: &str, _want: pathauth_core::Want) -> Result<(), VfsError> {
         if crate::fs::diskwait::over(self.source) {
             return Err(VfsError::Backend(BUSY)); // SR10528
+        }
+        if principal != KERNEL_PRINCIPAL && self.walled(_rel) {
+            return Err(VfsError::Denied); // from a held folder: the wall that a path meets in `MountTable`
         }
         // VFS-3: a non-Default source (the USB stick) is read-only BY
         // CONSTRUCTION — PIUSB-27's `write_sector` refuses it, so no write could
@@ -1808,28 +1843,54 @@ impl VfsBackend for FatBackend {
 
     /// NATIVEFILE: `fat/nameover.rs`. A name that is free, or the same entry under another spelling, is a plain rename.
     fn rename_over(&self, from_rel: &str, to_rel: &str, principal: &str, _who: &str, _keep: Keep) -> Result<(), VfsError> {
-        self.authorize_write(to_rel, principal, pathauth_core::Want::Enter)?;
+        self.dest().authorize_write(to_rel, principal, pathauth_core::Want::Enter)?;
         self.authorize_write(from_rel, principal, pathauth_core::Want::Modify)?;
         let _vl = crate::fs::fat::replace::vol_lock("rename-over", self.source).ok_or(VfsError::Backend(BUSY))?;
         let fs = crate::fs::fat::mount_source(self.source).map_err(fat_err)?;
-        let (from, to) = (self.parent(&fs, from_rel)?, self.parent(&fs, to_rel)?);
+        let (from, to) = (self.parent(&fs, from_rel)?, self.dest().parent(&fs, to_rel)?);
+        self.not_into_itself(from_rel, to_rel)?;
         let (_, sl, so) = fs.locate_in_dir(from.0, &from.1).map_err(fat_err)?;
         match fs.locate_in_dir(to.0, &to.1) {
             Ok((_, l, o)) if (l, o) != (sl, so) => {
-                self.authorize_write(to_rel, principal, pathauth_core::Want::Modify)?;
+                self.dest().authorize_write(to_rel, principal, pathauth_core::Want::Modify)?;
                 crate::fs::fat::nameover::over(&fs, (from.0, &from.1), (to.0, &to.1))
             }
+            Ok(_) if self.held.is_some() && from == to => Ok(()), // the same name twice
             Ok(_) | Err(crate::fs::fat::FatError::NotFound) => self.rename(from_rel, to_rel, principal),
             Err(e) => Err(fat_err(e)),
         }
     }
 
+    fn in_folder(&self, h: &HeldFolders<'_>, _change: bool, f: &mut dyn FnMut(&dyn VfsBackend) -> Result<(), VfsError>) -> Result<(), VfsError> {
+        let _vl = crate::fs::fat::replace::vol_lock("folder", self.source).ok_or(VfsError::Backend(BUSY))?;
+        f(&self.from_folders(h)?)
+    }
+
+    fn fat_folder(&self, pin: &crate::fs::openobj::Pin, wall: bool) -> Option<Result<FatBackend, VfsError>> {
+        Some(self.folder_of(pin, wall))
+    }
+
+    fn rename_new(&self, from_rel: &str, to_rel: &str, principal: &str) -> Result<(), VfsError> {
+        self.dest().authorize_write(to_rel, principal, pathauth_core::Want::Enter)?;
+        self.authorize_write(from_rel, principal, pathauth_core::Want::Modify)?;
+        let _vl = crate::fs::fat::replace::vol_lock("rename-new", self.source).ok_or(VfsError::Backend(BUSY))?;
+        let fs = crate::fs::fat::mount_source(self.source).map_err(fat_err)?;
+        let (from, to) = (self.parent(&fs, from_rel)?, self.dest().parent(&fs, to_rel)?);
+        fs.locate_in_dir(from.0, &from.1).map_err(fat_err)?;
+        match fs.locate_in_dir(to.0, &to.1) {
+            Ok(_) => Err(VfsError::Backend("exists")),
+            Err(crate::fs::fat::FatError::NotFound) => self.rename(from_rel, to_rel, principal),
+            Err(e) => Err(fat_err(e)),
+        }
+    }
+
     fn rename(&self, from_rel: &str, to_rel: &str, principal: &str) -> Result<(), VfsError> {
-        self.authorize_write(to_rel, principal, pathauth_core::Want::Enter)?; // F56 (SR10507): the new name too
+        self.dest().authorize_write(to_rel, principal, pathauth_core::Want::Enter)?; // F56 (SR10507): the new name too
         self.authorize_write(from_rel, principal, pathauth_core::Want::Modify)?; let _vl = crate::fs::fat::replace::vol_lock("rename", self.source).ok_or(VfsError::Backend("busy"))?; // FATREPLACE (SR10253): the FAT volume try-lock for the verb's whole body
         let fs = crate::fs::fat::mount_source(self.source).map_err(fat_err)?;
         let (sparent, sleaf) = self.parent(&fs, from_rel)?;
-        let (dparent, dleaf) = self.parent(&fs, to_rel)?;
+        let (dparent, dleaf) = self.dest().parent(&fs, to_rel)?;
+        self.not_into_itself(from_rel, to_rel)?;
         // Locate-first destination check, the create discipline: an existing name is refused with
         // the SAME spelling `create` uses, so a caller has one string to test for.
         let same_slot = sparent == dparent && dleaf.eq_ignore_ascii_case(&sleaf);
@@ -1849,7 +1910,7 @@ impl VfsBackend for FatBackend {
         // not live -> the destination's row is cleared (whatever the source reads); the destination alone -> the source's
         // (the move landed); both -> both rows stay (stricter; the next resolve keeps one name). An in-place rename refreshes the row's name.
         let acl = if crate::fs::fat::replace::acl_on(self.source) { fs.locate_in_dir(sparent, &sleaf).ok().map(|(d, l, o)| (l, o, d.first_cluster(), d.is_dir)) } else { None };
-        let to_vol = self.on_volume(to_rel);
+        let to_vol = self.dest().on_volume(to_rel);
         let mut name: Option<&str> = if dparent == 0 { Some(&dleaf) } else { None }; // the owner rebuild resolves root names only (LEDGER SO35)
         let (mut moved, mut refused): (Option<(u64, usize, u64, usize)>, bool) = (None, false);
         let _ns = crate::fs::fat::replace::ns_hold(self.source); // R16: NAMESPACE (aarch64 EL0 volume) over the rename's locate and directory writes. MOVEWIN R2 (M10) EXCEPTION to K5B (unafs.rs): the hold also spans the owner store's steps (the row's read, one journaled `native_acl_write`, the clear of the row left behind), so that no file made in a freed slot meets a row in between
@@ -1948,6 +2009,8 @@ impl VfsBackend for FatBackend {
 #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
 pub struct NativeBackend {
     volume: String,
+    /// NATIVEFILE: this is the volume as seen from folders somebody holds.
+    at: Option<folderat::HeldNative>,
 }
 
 #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
@@ -1955,6 +2018,7 @@ impl NativeBackend {
     pub fn new(volume: &str) -> Self {
         Self {
             volume: volume.to_string(),
+            at: None,
         }
     }
 }
@@ -2040,8 +2104,15 @@ fn native_write_authz(
 /// bare root has no leaf ([`VfsError::IsADirectory`]); a missing parent is
 /// [`VfsError::NoSuchPath`].
 #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
-fn native_parent(
+fn native_parent(fs: &mut crate::fs::unafs::KernelUnaFS, rel: &str) -> Result<(u64, String), VfsError> {
+    native_parent_from(fs, None, rel)
+}
+
+/// [`native_parent`] from the folder `from` (`None`: the root).
+#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+fn native_parent_from(
     fs: &mut crate::fs::unafs::KernelUnaFS,
+    from: Option<u64>,
     rel: &str,
 ) -> Result<(u64, String), VfsError> {
     let comps: Vec<&str> = components(rel).collect();
@@ -2054,9 +2125,11 @@ fn native_parent(
         }
         parent_path.push_str(c);
     }
-    let parent_id = fs
-        .resolve_path(&parent_path)
-        .map_err(native_miss)?;
+    let parent_id = match from {
+        Some(id) => fs.resolve_from(id, &parent_path),
+        None => fs.resolve_path(&parent_path),
+    }
+    .map_err(native_miss)?;
     Ok((parent_id, leaf))
 }
 
@@ -2156,6 +2229,35 @@ fn landed<T>(r: Result<T, VfsError>, spent: Option<&AtomicBool>, kept: bool) -> 
 }
 
 #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+impl NativeBackend {
+    /// The body of `rename` and `rename_new`. `new`: whatever has the new name is in the way, the object itself too.
+    fn rename_as(&self, from_rel: &str, to_rel: &str, principal: &str, new: bool) -> Result<(), VfsError> {
+        crate::fs::unafs::with_unafs_write(|fs| {
+            let (from, _) = (self.place(fs, End::From, from_rel, principal)?, self.place(fs, End::To, to_rel, principal)?);
+            let id = self.find(fs, End::From, from_rel).map_err(native_miss)?;
+            native_write_or_say(fs, id, principal, pathauth_core::Want::Modify, self.hint(&from))?;
+            let (sparent, sleaf) = self.parent(fs, End::From, from_rel)?;
+            let (dparent, dleaf) = self.parent(fs, End::To, to_rel)?;
+            self.may_move(fs, id, sparent, dparent, principal)?;
+            // An existing destination is refused by the crate (`FileExists`) and never silently
+            // overwritten. It is tested HERE, by name, rather than by matching the crate's error
+            // variant: the caller needs to tell "the name was taken" from every other failure, and
+            // a locate-first check is the same discipline the FAT twin above uses.
+            if new || sparent != dparent || sleaf != dleaf {
+                if self.find(fs, End::To, to_rel).is_ok() {
+                    return Err(VfsError::Backend("exists"));
+                }
+            }
+            // Both directory rewrites land in ONE CoW transaction, so there is no "in neither
+            // directory" window to crash into.
+            fs.rename(sparent, &sleaf, dparent, &dleaf)
+                .map_err(|_| VfsError::Backend("unafs-rename"))
+        })
+        .map_err(unafs_err)?
+    }
+}
+
+#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
 impl VfsBackend for NativeBackend {
     fn volume_name(&self) -> &str {
         &self.volume
@@ -2189,7 +2291,7 @@ impl VfsBackend for NativeBackend {
     fn read_dir(&self, rel: &str) -> Result<Vec<DirEnt>, VfsError> {
         let path = native_abs(rel); let mut tx = TxCost::default();
         let (made, entries) = crate::fs::unafs::with_unafs_read(|fs| {
-            tx.start(); let id = fs.resolve_path(&path); tx.resolved(fs.root_generation()); let id = id.map_err(native_miss)?;
+            tx.start(); let id = self.find(fs, End::From, rel); tx.resolved(fs.root_generation()); let id = id.map_err(native_miss)?;
             Ok((fs.root_generation(), fs.ls(id).map_err(native_ls_miss)?))
         })
         .map_err(unafs_err).and_then(|r| { tx.report("list", &path); r })?; // VFSTXCOST (B522): `[vfs] tx` over 20 ms, after the hold
@@ -2204,7 +2306,7 @@ impl VfsBackend for NativeBackend {
                 let mut rows = Vec::with_capacity(part.len());
                 for e in part {
                     // Something was saved since the names were read: the name says which object it is now, or that it is gone.
-                    let id = if same { Ok(e.inode_id) } else { fs.resolve_path(&alloc::format!("{}/{}", path.trim_end_matches('/'), e.name)) };
+                    let id = if same { Ok(e.inode_id) } else { self.find(fs, End::From, &alloc::format!("{}/{}", path.trim_end_matches('/'), e.name)) };
                     let ino = match id.and_then(|id| fs.read_inode(id)) {
                         Ok(i) => Some(i),
                         Err(_) if crate::fs::unafs::runs_again(fs) => return Err(VfsError::Backend("busy")),
@@ -2260,7 +2362,7 @@ impl VfsBackend for NativeBackend {
     fn stat(&self, rel: &str) -> Result<Stat, VfsError> {
         let path = native_abs(rel); let mut tx = TxCost::default();
         crate::fs::unafs::with_unafs_read(|fs| {
-            tx.start(); let id = fs.resolve_path(&path); tx.resolved(fs.root_generation()); let id = id.map_err(native_miss)?;
+            tx.start(); let id = self.find(fs, End::From, rel); tx.resolved(fs.root_generation()); let id = id.map_err(native_miss)?;
             let ino = fs.read_inode(id).map_err(native_miss)?;
             Ok(Stat {
                 kind: native_kind(ino.kind),
@@ -2311,8 +2413,8 @@ impl VfsBackend for NativeBackend {
         // a deleted object) — identical semantics to the live SYS_OPEN check.
         let path = native_abs(rel);
         crate::fs::unafs::with_unafs_read(|fs| {
-            let id = fs.resolve_path(&path).map_err(native_miss)?;
-            match crate::fs::unafs::read_authz_at(fs, id, principal, Some(&path)) {
+            let id = self.find(fs, End::From, rel).map_err(native_miss)?;
+            match crate::fs::unafs::read_authz_at(fs, id, principal, self.hint(&path)) {
                 crate::fs::unafs::ReadAuthz::Permit => Ok(()),
                 crate::fs::unafs::ReadAuthz::DenyNoLiveObject => Err(VfsError::Backend("unafs-read")), // BUSYKERNEL (SR10235): a resolved inode that could not be read is a read error (still refused), never -EACCES
                 _ => Err(VfsError::Denied),
@@ -2335,13 +2437,13 @@ impl VfsBackend for NativeBackend {
         crate::fs::unafs::with_unafs_write(|fs| {
             // Create authorizes against the PARENT directory's write ACL (the
             // leaf does not exist yet), then plants the node under it.
-            let (parent_id, leaf) = native_parent(fs, rel)?;
-            native_write_or_say(fs, parent_id, principal, pathauth_core::Want::Enter, Some(&native_parent_abs(rel)))?;
+            let (abs, (parent_id, leaf)) = (self.place(fs, End::From, rel, principal)?, self.parent(fs, End::From, rel)?);
+            native_write_or_say(fs, parent_id, principal, pathauth_core::Want::Enter, self.hint(&native_parent_abs(rel)))?;
             // VFSROUTE: locate-first, the same create discipline the FAT twin uses, so an existing
             // name is refused with the ONE spelling every caller tests for (`Backend("exists")`)
             // instead of the crate's own `FileExists` arriving as an opaque backend string. The verb
             // renders it `-EEXIST` for every volume.
-            if fs.resolve_path(&native_abs(rel)).is_ok() {
+            if self.find(fs, End::From, rel).is_ok() {
                 return Err(VfsError::Backend("exists"));
             }
             let id = match kind {
@@ -2363,7 +2465,7 @@ impl VfsBackend for NativeBackend {
                     ::unafs::inode::AttributeValue::String(principal.to_string()),
                 )
                 .map_err(|_| VfsError::Backend("unafs-owner"))?;
-            } else if principal == KERNEL_PRINCIPAL { if let Some(r) = pathauth_core::create_row(&native_abs(rel), native_own_row(fs, parent_id).as_deref()).map(String::from) { fs.set_attribute(id, String::from("owner"), ::unafs::inode::AttributeValue::String(r)).map_err(|_| VfsError::Backend("unafs-owner"))?; } } // PATHAUTH2 (SR10257): a kernel-made object takes its parent's own row (`machine` under the kernel's directories, the home owner's in a home; none under a system tree or for /var/tmp)
+            } else if principal == KERNEL_PRINCIPAL { if let Some(r) = pathauth_core::create_row(&abs, native_own_row(fs, parent_id).as_deref()).map(String::from) { fs.set_attribute(id, String::from("owner"), ::unafs::inode::AttributeValue::String(r)).map_err(|_| VfsError::Backend("unafs-owner"))?; } } // PATHAUTH2 (SR10257): a kernel-made object takes its parent's own row (`machine` under the kernel's directories, the home owner's in a home; none under a system tree or for /var/tmp)
             Ok(Stat {
                 kind,
                 size: 0,
@@ -2411,15 +2513,14 @@ impl VfsBackend for NativeBackend {
     }
 
     fn unlink(&self, rel: &str, principal: &str) -> Result<(), VfsError> {
-        let path = native_abs(rel);
         crate::fs::unafs::with_unafs_write(|fs| {
-            let id = fs.resolve_path(&path).map_err(native_miss)?;
-            native_write_or_say(fs, id, principal, pathauth_core::Want::Modify, Some(&path))?;
+            let path = self.place(fs, End::From, rel, principal)?; let id = self.find(fs, End::From, rel).map_err(native_miss)?;
+            native_write_or_say(fs, id, principal, pathauth_core::Want::Modify, self.hint(&path))?;
             let ino = fs.read_inode(id).map_err(native_miss)?;
             if matches!(native_kind(ino.kind), NodeKind::Dir) {
                 return Err(VfsError::IsADirectory); // directory removal is a separate verb
             }
-            let (parent_id, leaf) = native_parent(fs, rel)?; let eo = native_own_row(fs, id); native_write_or_say(fs, parent_id, principal, pathauth_core::Want::Leave(eo.as_deref()), Some(&native_parent_abs(rel)))?; // PATHAUTH2 (SR10257): the leaving directory too — an entry of the kernel's (or another's) directory is removed by nobody else
+            let (parent_id, leaf) = self.parent(fs, End::From, rel)?; let eo = native_own_row(fs, id); native_write_or_say(fs, parent_id, principal, pathauth_core::Want::Leave(eo.as_deref()), self.hint(&native_parent_abs(rel)))?; // PATHAUTH2 (SR10257): the leaving directory too — an entry of the kernel's (or another's) directory is removed by nobody else
             if crate::fs::openobj::native_begin_unlink(id) { return native_unlink_pinned(fs, id, parent_id, &leaf); } fs.unlink(parent_id, &leaf) // PATHAUTH3 R2.5 (SR10269): a pinned file is orphaned, not freed
                 .map_err(|_| VfsError::Backend("unafs-unlink"))?;
             Ok(())
@@ -2436,28 +2537,15 @@ impl VfsBackend for NativeBackend {
     }
 
     fn rename(&self, from_rel: &str, to_rel: &str, principal: &str) -> Result<(), VfsError> {
-        crate::fs::unafs::with_unafs_write(|fs| {
-            let from = native_abs(from_rel);
-            let id = fs.resolve_path(&from).map_err(native_miss)?;
-            native_write_or_say(fs, id, principal, pathauth_core::Want::Modify, Some(&from))?;
-            let (sparent, sleaf) = native_parent(fs, from_rel)?;
-            let (dparent, dleaf) = native_parent(fs, to_rel)?;
-            // An existing destination is refused by the crate (`FileExists`) and never silently
-            // overwritten. It is tested HERE, by name, rather than by matching the crate's error
-            // variant: the caller needs to tell "the name was taken" from every other failure, and
-            // a locate-first check is the same discipline the FAT twin above uses.
-            if sparent != dparent || sleaf != dleaf {
-                let to = native_abs(to_rel);
-                if fs.resolve_path(&to).is_ok() {
-                    return Err(VfsError::Backend("exists"));
-                }
-            }
-            // Both directory rewrites land in ONE CoW transaction, so there is no "in neither
-            // directory" window to crash into.
-            fs.rename(sparent, &sleaf, dparent, &dleaf)
-                .map_err(|_| VfsError::Backend("unafs-rename"))
-        })
-        .map_err(unafs_err)?
+        self.rename_as(from_rel, to_rel, principal, false)
+    }
+
+    fn rename_new(&self, from_rel: &str, to_rel: &str, principal: &str) -> Result<(), VfsError> {
+        self.rename_as(from_rel, to_rel, principal, true)
+    }
+
+    fn in_folder(&self, h: &HeldFolders<'_>, _change: bool, f: &mut dyn FnMut(&dyn VfsBackend) -> Result<(), VfsError>) -> Result<(), VfsError> {
+        f(&NativeBackend { volume: self.volume.clone(), at: Some(folderat::HeldNative::of(h)?) })
     }
 
     /// UNLINKRING-SAVE (SR10262, review N4): the crate's `rename_over`. The name keeps the replaced file's access: when that file
@@ -2472,17 +2560,19 @@ impl VfsBackend for NativeBackend {
         use ::unafs::inode::AttributeValue;
         let mut held = None;
         crate::fs::unafs::with_unafs_write(|fs| {
-            let (from, to) = (native_abs(from_rel), native_abs(to_rel));
-            let id = fs.resolve_path(&from).map_err(native_miss)?;
+            let (from, to) = (self.place(fs, End::From, from_rel, who)?, self.place(fs, End::To, to_rel, who)?);
+            let id = self.find(fs, End::From, from_rel).map_err(native_miss)?;
             let asked = if who == principal { &[principal][..] } else { &[principal, who][..] };
             for &p in asked {
-                native_write_or_say(fs, id, p, pathauth_core::Want::Modify, Some(&from))?;
+                native_write_or_say(fs, id, p, pathauth_core::Want::Modify, self.hint(&from))?;
             }
-            let (sparent, sleaf) = native_parent(fs, from_rel)?;
-            let (dparent, dleaf) = native_parent(fs, to_rel)?;
+            let (sparent, sleaf) = self.parent(fs, End::From, from_rel)?;
+            let (dparent, dleaf) = self.parent(fs, End::To, to_rel)?;
+            self.may_move(fs, id, sparent, dparent, who)?;
             let mut rows: Vec<(String, Option<AttributeValue>)> = Vec::new();
             let mut keeps = keep == Keep::Person;
-            let old = match fs.resolve_path(&to).map_err(native_miss) {
+            let old = match self.find(fs, End::To, to_rel).map_err(native_miss) {
+                Ok(o) if o == id && self.at.is_some() => return Ok(()), // the same name twice
                 Ok(o) => (o != id).then_some(o),
                 Err(VfsError::NoSuchPath) => None,
                 Err(e) => return Err(e), // READSIDE (SR10244): unreadable is not absent
@@ -2490,10 +2580,10 @@ impl VfsBackend for NativeBackend {
             if let Some(old) = old {
                 let row = native_own_row(fs, old);
                 for &p in asked {
-                    native_write_or_say(fs, old, p, pathauth_core::Want::Modify, Some(&to))?;
-                    native_write_or_say(fs, dparent, p, pathauth_core::Want::Leave(row.as_deref()), Some(&native_parent_abs(to_rel)))?; // the replaced entry leaves its folder, as in `unlink`
+                    native_write_or_say(fs, old, p, pathauth_core::Want::Modify, self.hint(&to))?;
+                    native_write_or_say(fs, dparent, p, pathauth_core::Want::Leave(row.as_deref()), self.hint(&native_parent_abs(to_rel)))?; // the replaced entry leaves its folder, as in `unlink`
                 }
-                native_read_gate(fs, old, who, Some(&to))?;
+                native_read_gate(fs, old, who, self.hint(&to))?;
                 // RENAMEOPEN (SR10883, SR10927): a program's rename lets the open file live on without a name, and its versions stay with the
                 // name. A person's save over an open file is refused, as before.
                 held = (crate::fs::openobj::native_pins(old).0 != 0).then_some(old);
@@ -2515,7 +2605,7 @@ impl VfsBackend for NativeBackend {
                 }
                 // PATHAUTH3 R1b (SR10269): the row that governs, the object's own or its folder's.
                 use crate::fs::unafs::{effective_row, EffRow};
-                let (name_row, moved_row) = (effective_row(fs, &dst, Some(&to)), effective_row(fs, &src, Some(&from)));
+                let (name_row, moved_row) = (effective_row(fs, &dst, self.hint(&to)), effective_row(fs, &src, self.hint(&from)));
                 if matches!(name_row, EffRow::Doubt) || matches!(moved_row, EffRow::Doubt) {
                     return Err(VfsError::Denied);
                 }
@@ -2560,15 +2650,14 @@ impl VfsBackend for NativeBackend {
     ///   emptiness test and the removal must be inside the crate's single CoW transaction; a
     ///   check made out here would be a TOCTOU window between two mount calls.
     fn remove_dir(&self, rel: &str, principal: &str) -> Result<(), VfsError> {
-        let path = native_abs(rel);
         crate::fs::unafs::with_unafs_write(|fs| {
-            let id = fs.resolve_path(&path).map_err(native_miss)?;
-            native_write_or_say(fs, id, principal, pathauth_core::Want::Modify, Some(&path))?;
+            let path = self.place(fs, End::From, rel, principal)?; let id = self.find(fs, End::From, rel).map_err(native_miss)?;
+            native_write_or_say(fs, id, principal, pathauth_core::Want::Modify, self.hint(&path))?;
             let ino = fs.read_inode(id).map_err(native_miss)?;
             if !matches!(native_kind(ino.kind), NodeKind::Dir) {
                 return Err(VfsError::NotADirectory); // a file is `unlink`'s business
             }
-            let (parent_id, leaf) = native_parent(fs, rel)?; let eo = native_own_row(fs, id); native_write_or_say(fs, parent_id, principal, pathauth_core::Want::Leave(eo.as_deref()), Some(&native_parent_abs(rel)))?; // bare root -> IsADirectory. PATHAUTH2 (SR10257): the leaving directory too
+            let (parent_id, leaf) = self.parent(fs, End::From, rel)?; let eo = native_own_row(fs, id); native_write_or_say(fs, parent_id, principal, pathauth_core::Want::Leave(eo.as_deref()), self.hint(&native_parent_abs(rel)))?; // bare root -> IsADirectory. PATHAUTH2 (SR10257): the leaving directory too
             fs.rmdir(parent_id, &leaf).map(|_| crate::fs::openobj::native_set_state(id, crate::fs::openobj::State::Gone)).map_err(|e| match e { // PATHAUTH3 R2.5: a removed directory's holders get -ENOENT
                 ::unafs::fs::FileSystemError::DirectoryNotEmpty => VfsError::Backend("not-empty"),
                 ::unafs::fs::FileSystemError::NotADirectory => VfsError::NotADirectory,
@@ -3408,6 +3497,7 @@ impl FatBackend {
             source,
             root: String::new(),
             boot: false,
+            held: None,
         }
     }
 }
@@ -5884,6 +5974,12 @@ impl FatBackend {
 // or a new occupant of the name never changes what a descriptor reaches.
 // =====================================================================================================================
 
+#[path = "folderat.rs"]
+pub mod folderat; // NATIVEFILE: names that start at a folder somebody holds
+use folderat::HeldFolders;
+#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+use folderat::End;
+
 /// The native volume's id (the `MountKey.vol` of every native pin).
 pub const NATIVE_VOL: u64 = volid_mix(VOLID_SEED, b"vfs:unafs:");
 
@@ -5891,17 +5987,21 @@ pub const NATIVE_VOL: u64 = volid_mix(VOLID_SEED, b"vfs:unafs:");
 /// and `on_bind(id)` called in the same hold (the open-object entry). `(id, size, is_dir)`. A staged change open in
 /// the mount answers `Backend("staged")` (the caller retries): a bound id always names a committed inode.
 #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
-pub fn native_obj_open(abs: &str, principal: &str, read: bool, write: bool, on_bind: &mut dyn FnMut(u64)) -> Result<(u64, u64, bool), VfsError> {
+pub fn native_obj_open(from: Option<folderat::From>, abs: &str, principal: &str, read: bool, write: bool, on_bind: &mut dyn FnMut(u64)) -> Result<(u64, u64, bool), VfsError> {
     crate::fs::unafs::with_unafs_read(|fs| {
         if fs.has_staged() {
             return Err(VfsError::Backend("staged"));
         }
-        let id = fs.resolve_path(abs).map_err(native_miss)?;
-        if read && !matches!(crate::fs::unafs::read_authz_at(fs, id, principal, Some(abs)), crate::fs::unafs::ReadAuthz::Permit) {
-            native_say_doubt(fs, id, principal, Some(abs)); return Err(VfsError::Denied);
+        let id = match &from {
+            Some(f) => f.find(fs, abs, principal, write)?,
+            None => fs.resolve_path(abs).map_err(native_miss)?,
+        };
+        let hint = from.is_none().then_some(abs);
+        if read && !matches!(crate::fs::unafs::read_authz_at(fs, id, principal, hint), crate::fs::unafs::ReadAuthz::Permit) {
+            native_say_doubt(fs, id, principal, hint); return Err(VfsError::Denied);
         }
         if write {
-            native_write_or_say(fs, id, principal, pathauth_core::Want::Modify, Some(abs))?;
+            native_write_or_say(fs, id, principal, pathauth_core::Want::Modify, hint)?;
         }
         let ino = fs.read_inode(id).map_err(native_miss)?;
         on_bind(id);
