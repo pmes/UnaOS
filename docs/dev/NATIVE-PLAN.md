@@ -53,10 +53,8 @@ owns the table; the pipes builder plugs the pipe object into it.
 |---|---|
 | std layer on today's kernel; test program std-check | ON REMOTE f7deee8aa8 |
 | wanted call shapes 83-110 (next.rs) | ON REMOTE 7eefcd3757 |
-| threads, thread_local, sync on futex, whole-program exit | WRITING, ahead of the kernel |
-| process and pipes (three true stdio handles, kill, env, cwd) | PLANNED |
-| fs on handles | PLANNED |
-| allocator on anonymous memory | PLANNED |
+| threads, thread-locals, futex, allocator on anonymous memory, files on handles, processes, pipes, the three streams, environment | WRITTEN (compiles; nothing has run; NOT yet on the remote) |
+| the test program for those | WRITING |
 | switch the target to static PIE | PLANNED, waits for the loader |
 
 ## 4. The compiler itself (cloud seat)
@@ -64,7 +62,7 @@ owns the table; the pipes builder plugs the pipe object into it.
 | Piece | State |
 |---|---|
 | Rust source for our pin on both machines (sha256 9cb193c3...c1cf) | DONE |
-| x86_64-unknown-unaos as a built-in target in rustc's tree (2 new source files, the platform page, +15 -4 lines of theirs in 10 files); their tidy passes; rustc_target's test passes for all 342 targets; no LLVM built | ON REMOTE exec-rmbp-rustctarget 7325c6671f |
+| x86_64-unknown-unaos as a built-in target in rustc's tree (2 new source files, the platform page, +15 -4 lines of theirs in 10 files); their tidy passes; rustc_target's test passes for all 342 targets; no LLVM built | WRITING again: 7325c6671f passes their tests but cannot link a program (wrong relocation model); being changed to position-independent code and linked as the test |
 | check rustc's own crates against our std: the list of what is missing by name | WRITING |
 | two-page plan: repositories, sizes, the ordered road to "UnaOS compiles its own kernel" | WRITING |
 
@@ -79,7 +77,8 @@ The road, from the bench planner's reading of the source
 | a | llvm-libc UnaOS part; a C hello running natively | small to medium | PLANNED |
 | b1 | memory (LLVM's Scudo allocator on calls 95-97) | medium | PLANNED |
 | b2 | files and stdio on the handle calls | large | PLANNED |
-| b3 | threads on calls 90-93 | medium to large | PLANNED; who owns start code and threads in a program holding both std and llvm-libc is NOT decided |
+| b3 | threads on calls 90-93 | medium to large | PLANNED |
+| t | THE TRIAL: one program, Rust main with two std threads calling a C function that uses a thread-local, malloc and a mutex from llvm-libc | small | PLANNED (cloud; it has clang, cmake, ninja) |
 | b4 | the rest of C | medium | PLANNED |
 | c | libunwind, libc++abi, libc++ (threads, exceptions, RTTI, locale turned on) | medium to large | PLANNED |
 | d | a C++ hello | small | PLANNED |
@@ -104,6 +103,20 @@ APPENDIX-B-c-libraries.md; counted from listings, nothing built):
 - libc++ on this C library ships with threads, locale, wide characters and files turned OFF. LLVM needs threads and locale: turning them on is our work (locale 31 of 47 names present).
 - rustc refuses an LLVM built without threads, and starts threads through Rust's std: std and llvm-libc must share ONE thread-pointer layout (call 90, one start code for TLS).
 - The full gap list (each name, who needs it, its UnaOS call) is WRITING (cloud).
+
+DECIDED 2026-12-31 (bench seat, on the cloud's reasoning): ONE std, on UnaOS's
+own calls, as today. Not a second std on the C library. In a program holding
+both (rustc), threads are kernel threads, per-thread data is the standard ELF
+layout set up once by the start code, memory comes from map, each allocator
+frees only its own. llvm-libc's UnaOS part comes up through an init function
+that std's start code calls, and answers for threads it did not create. The
+trial (row t) shows whether that holds; if it does not, the fallback is the C
+library owning start and threads in such programs, still one std source.
+
+Procedural macros in our kernel build (cloud, cargo metadata, 68 packages):
+four: const_fn, ptr_meta_derive, rustversion, uefi-macros. So the kernel cannot
+be compiled by a compiler without procedural macros as it stands. Which of the
+four the kernel's own crates pull: WRITING (cloud).
 
 ## 6. Open points between plans
 
