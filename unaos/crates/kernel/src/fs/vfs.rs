@@ -905,6 +905,12 @@ impl MountTable {
         crate::fs::ns_bump(op(b, rf, rt)) // NSGEN (SR3) — one bump for a mutation that changes TWO listings (both ends are on one volume by the refusal above, and a consumer only cares that the generation moved); same line-neutral fold.
     }
 
+    /// `tests movecut`: the FAT volume `path` is on.
+    #[cfg(feature = "witness")]
+    pub fn fat_source_of(&self, path: &str) -> Option<crate::fs::fat::BlockSource> {
+        self.resolve(path).ok()?.0.fat_source()
+    }
+
     /// Do `from` and `to` land on the SAME volume? The question `mv` asks before it decides between
     /// a rename and an honest cross-volume refusal.
     ///

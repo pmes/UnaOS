@@ -191,7 +191,13 @@ fn linkat(p: &LinuxProc, from: (i64, u64), to: (i64, u64), flags: u64) -> i64 {
     if let Err(e) = sys::stat_full(&f, &p.principal) {
         return e;
     }
-    if sys::stat_full(&t, &p.principal).is_ok() { -EEXIST } else { -EPERM }
+    if sys::stat_full(&t, &p.principal).is_ok() {
+        -EEXIST
+    } else if sys::one_volume(&f, &t) {
+        -EPERM
+    } else {
+        -sys::EXDEV
+    }
 }
 
 /// `struct statfs` of the UnaFS volume, asked by the name or the open file `at` (`None`: another volume). When a file below that folder

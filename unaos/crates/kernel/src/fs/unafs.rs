@@ -8354,6 +8354,8 @@ pub mod writeheal {
     pub use probe::selftest;
     #[cfg(all(feature = "witness", feature = "tests-at-boot", target_arch = "x86_64", feature = "linuxabi"))]
     pub use probe::many::pauses;
+    #[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+    pub use probe::refuse_mine;
 
     /// `tests writeheal`: a disk that refuses this task's writes, and every read of the root record.
     #[cfg(all(feature = "witness", feature = "tests-at-boot"))]
@@ -8500,6 +8502,21 @@ pub mod writeheal {
 
         pub fn told(what: u8) {
             TOLD.fetch_or(1 << what, Ordering::Relaxed);
+        }
+
+        /// `tests movecut`: from here (`true`) the disk refuses the root record of this task's writes, so none of them lands; then no more.
+        /// `false`: it could not be set.
+        pub fn refuse_mine(on: bool) -> bool {
+            WHO.store(0, Ordering::Release);
+            if !on {
+                return true;
+            }
+            let (Some(me), Some(span)) = (crate::arch::sched::current_id(), locate_bound()) else { return false };
+            ROOT_LBA.store(span.base_lba + 8, Ordering::Relaxed); // the root record is block 1
+            READS_OK.store(true, Ordering::Relaxed);
+            AS_BUSY.store(false, Ordering::Relaxed);
+            WHO.store(me, Ordering::Release);
+            true
         }
 
         pub fn refuse(lba: u64, n: u64, write: bool) -> Result<(), SectorError> {

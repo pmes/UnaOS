@@ -1202,6 +1202,14 @@ fn do_unlink(p: &LinuxProc, dirfd: i64, path_va: u64, rmdir: bool) -> i64 {
     }
 }
 
+/// "Not on one volume" makes `mv` copy and then delete; it was told that it had no permission (SR11054).
+pub const EXDEV: i64 = 18;
+
+/// Can one step take `from` to `to`? A volume that cannot be asked says so itself, in the step.
+pub fn one_volume(from: &str, to: &str) -> bool {
+    vfs(|mt| mt.same_volume(from, to)) != Ok(false)
+}
+
 fn do_rename(p: &LinuxProc, from_va: u64, to_va: u64) -> i64 {
     let who = p.principal.clone();
     let (f, t) = match (resolve(p, AT_FDCWD, from_va), resolve(p, AT_FDCWD, to_va)) {
@@ -1211,6 +1219,9 @@ fn do_rename(p: &LinuxProc, from_va: u64, to_va: u64) -> i64 {
     let _park = crate::fs::diskwait::kept(); // READSIDE10 (SR10256): the wait for a busy device is a sleep
     if let Err(e) = stat_full(&f, &p.principal) {
         return e;
+    }
+    if !one_volume(&f, &t) {
+        return -EXDEV;
     }
     if let Err(e) = may_write(&f, &who, crate::fs::pathauth::Intent::Object).and_then(|()| may_write(&t, &who, crate::fs::pathauth::Intent::Create)) {
         return e; // PATHAUTH2 (SR10257)
