@@ -33,7 +33,7 @@ Evidence: RUN = their `choice.rs`, `holders.rs`, `oom.rs`, `table.rs`, `thread.r
 What is left is older, or comes with the wait:
 
 * **Q1, new. After the others were asked to end, `execve` can still fail.** Each pass does the whole call again: path, arguments, file, writing
-  mapped pages home (`proc.rs:153-218`). A busy disk or a low kernel heap (-EAGAIN, `sys.rs:1302`) or a failed write (-5) on a later pass gives an error to a program
+  mapped pages home (`proc.rs:153-218`). A busy disk (-EAGAIN), a low kernel heap (ENOMEM, `sys.rs:1302`) or a failed write (-5) on a later pass gives an error to a program
   whose threads are gone, with whatever locks they held. Linux ends the program there. Cure: once anyone was asked, an error ends the program. READ.
 * **Q2, old. A dead thread's futex record lives on.** It is dropped only with the process, and the page table address stays the same. RUN: the old
   program's waiter takes the new program's wake of 1 at the same address. There a thread can sleep for ever. Cure: at the point of no return
