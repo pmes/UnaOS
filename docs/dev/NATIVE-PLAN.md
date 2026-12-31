@@ -252,6 +252,8 @@ span measured before and after. FULL CURE: the transfer's end comes by
 interrupt and wakes the sleeping task; that is in the USB controller driver,
 a guarded file, so it needs the owner's leave when its turn comes.
 
+DECIDED (seat, 2026-12-31): THE TEMPORARY FOLDER. Today /var/tmp is shared by name, never emptied, and no program is told where it is. It becomes one folder per person (and one for nobody signed in), private to its owner, emptied at every boot, and a program asks the kernel for its path (a new START info word). Files builder, after calls 140 and 142.
+
 ROW (same bytes, 2026-12-31): the aarch64 kernel built from its command list on Linux: with the released compiler = cargo's bytes exactly; with OUR compiler (build 1) the kernel differs in about 100 bytes of code and every name's crate letters. So the yardstick is our own Linux compiler, which the one on UnaOS must match exactly. Cause of the code difference not traced.
 
 ROW (speed, aarch64): the kernel leaves `dc zva` off for programs, so the C
