@@ -576,7 +576,7 @@ fn input_poll() -> u64 {
 /// written here. Nothing about correctness depends on it; the image ceiling does.
 ///
 /// VUGSHRINK: the 8 KiB boundary named above was an x86 LINK-SCRIPT artefact and is gone on that arch —
-/// see `emit`'s SIZE note. The measurement stands as recorded; the pressure it was bought against no
+/// see the SIZE note above `futex_wait`. The measurement stands as recorded; the pressure it was bought against no
 /// longer binds on x86, and the attribute is kept because the reasoning is still sound on aarch64,
 /// where the 0x2000 line is real.
 #[inline(never)]
@@ -1741,7 +1741,7 @@ fn zoom_apply(dist: Fx, steps: i32) -> Fx {
 /// 3.8 KiB `_start` and this block is reached on the frames a hand is turning a wheel, i.e. never on
 /// any automated run. Inlined, it costs `_start` register pressure and spills for a path that is cold
 /// by construction; outlined it is one call. Measured against the `0x2000` `.text` line on x86 (see
-/// [`emit`]'s SIZE note), which is where this program's headroom actually is.
+/// the SIZE note above `futex_wait`), which is where this program's headroom actually is.
 ///
 /// VUGSHRINK, and the record should say so plainly: outlining was not enough. This commit shipped
 /// `.text` at 0x207f — 127 bytes past that line — which moved `.bss` a page and put `VUG-X86.ELF` at
@@ -2901,31 +2901,7 @@ fn say(label: &[u8], v: u32) {
 
 /// VUGSPIN: the ONE `Buf` chain every `<label><number><tail>` witness in this program goes through.
 ///
-/// `say` and `sayn` were two copies of this body differing only in the trailing bytes, and this program
-/// links into a hard 16 KiB `USER_REGION_SIZE` window whose x86 image sits flush against a page boundary
-/// in `.text` — baseline `0x1fcd` of `0x2000`, i.e. **51 bytes of headroom**, past which the `.bss` segment
-/// moves up a page and the ELF grows by 4096 in one step. Collapsing the duplicate is what bought the
-/// `[vugfps]` witness its room. Measured, not assumed: every trim in this area was checked with
-/// `readelf -lW target/VUG-X86.ELF` against that `0x2000` line, not against the file size the build script
-/// prints (the file carries section headers and page padding, so it overstates the real footprint — the
-/// LOADable memory here is ~12.4 KiB of the 16 KiB window).
-///
-/// VUGSHRINK — **THE `0x2000` LINE ABOVE IS NOW THE aarch64 NUMBER ONLY.** That parenthetical about the
-/// file overstating the footprint was in fact the whole bug: the x86 image was 4249 bytes of hole,
-/// because nothing claimed the file's first 0xb0 bytes and the text segment was pushed a page past
-/// them, skewing every later file offset. `crates/user-vug/user-vug-x86.ld` now links the ELF header
-/// and phdr table INTO the text segment (`FILEHDR PHDRS`), so file offsets equal vaddrs and the x86
-/// budget is `0xb0 + .text <= 0x3000` — `.text <= 0x2f50`, with 3793 bytes spare at this writing. The
-/// cliff is still a cliff (one byte past it still costs 4096 in one step), it is simply a long way off
-/// now, and the trims this note and the ones on `input_wait` / `wheel_zoom` record were all bought
-/// against the OLD line. aarch64 keeps the `0x2000` budget: user-vug.ld is deliberately unchanged,
-/// that arch fits with room, and its VUG.ELF is byte-identical across VUGSHRINK.
-///
-/// WINX-8 is what made the `0x3000` line HONEST: text past `0x2000` turns page 2 RO+X, and worker A's
-/// UVUG-1 stack top of `base+0x3000` descended straight through it — a ring-3 kill on the first frame
-/// write that the old 16 KiB file cliff used to mask as a build failure. Worker A's x86 stack now tops
-/// at the window end instead (see the spawn-site carve note), and `user-vug-x86.ld` ASSERTs both page
-/// contracts at link time, so this budget can be spent without re-deriving the window map.
+/// `say` and `sayn` were two copies of this body differing only in the trailing bytes.
 fn emit(label: &[u8], v: u32, tail: &[u8]) {
     let mut b = Buf::new();
     b.put(label);

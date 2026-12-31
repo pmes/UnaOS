@@ -1067,8 +1067,8 @@
   > and it is what `BGRUN-ST` leg 3 rests on. It also puts its pid on screen, which is what makes the TAB
   > walk checkable against `jobs`.
   - **`crates/user-stat` → `STAT.ELF`** is that app: a static ELF64 EL0 program built and staged exactly
-    like `VUG.ELF` (own workspace + `user-stat.ld` PHDRS: R+X text, R+W data; `arroyo kernel8` builds it,
-    checks the ELF magic and the 16 KiB `USER_REGION_SIZE` bound, and copies it to the FAT staging dir).
+    like `VUG.ELF`: its own workspace, linked position-independent and placed in the ELF window by the loader
+    (NATIVEPIE, SR11077), copied to the FAT staging dir.
     ~8.5 KiB. It creates one 128x128 window (`SYS_WIN_CREATE`, the same one-slot geometry UVUG negotiates),
     and each frame repaints its **own pid in large digits** (from `SYS_GETINFO`), a **frame counter** and a
     **sweep block**, then `SYS_WIN_PRESENT`s and `SYS_SLEEP_MS(50)`s (~20 fps; on metal that is a real timed
