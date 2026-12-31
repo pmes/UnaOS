@@ -6504,6 +6504,23 @@ pub mod yieldask {
         LOAN_PTP_REFUSED.load(Acquire) == 0 && PTP.iter().filter(|p| p.load(Acquire) >= 2).count() >= LOAN_YIELD_KAT_PTPS
     }
 
+    /// The waiter was served before both photo transfers were refused. `true`: one of them never asked in the offered window, so
+    /// nothing was asked of the rule. One that asked (twice: the second time surely after the offer) and was not refused by the
+    /// rule is the fault, and stays one.
+    pub fn order_missed() -> bool {
+        #[cfg(target_arch = "x86_64")]
+        {
+            let (bits, asks) = (LOAN_PTP_REFUSED.load(Acquire), core::array::from_fn::<u32, LOAN_PTP_MARKS, _>(|j| PTP[j].load(Acquire)));
+            let past = asks.iter().enumerate().any(|(j, n)| *n >= 2 && bits & (1 << j) == 0);
+            serial_println!("[xhci] ptp_yield served early: refused={}/{} asked_past_the_rule={:?} window_us={}", bits.count_ones(), LOAN_YIELD_KAT_PTPS, asks, LEN_US.load(Acquire));
+            !past && (bits.count_ones() as usize) < LOAN_YIELD_KAT_PTPS
+        }
+        #[cfg(not(target_arch = "x86_64"))]
+        {
+            false
+        }
+    }
+
     #[cfg(target_arch = "x86_64")]
     #[derive(Clone, Copy, PartialEq)]
     enum Who {

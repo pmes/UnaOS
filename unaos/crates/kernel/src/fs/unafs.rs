@@ -9365,25 +9365,30 @@ pub mod usbturn_wit {
         static BUSY: AtomicBool = AtomicBool::new(false);
         /// Its end (1) or not (0).
         static FAT: AtomicU8 = AtomicU8::new(0);
-        /// The same on the FAT start volume of the same stick: whoever saves there meets the first one's hold of the controller.
+        /// The same on a second USB stick: whoever saves there meets the first one's hold of the controller.
         fn fat(_: usize) {
-            const F: &str = "/boot/SAVESTRM.TMP";
             let (mt, k) = (crate::fs::bootdisk::live_table(), crate::fs::vfs::KERNEL_PRINCIPAL);
-            match mt.create(F, crate::fs::vfs::NodeKind::File, k) {
+            let Some(name) = crate::fs::removable::mounted_names().into_iter().next() else {
+                serial_println!("[savestream] fat: not run (no second stick)");
+                FAT.store(1, Ordering::Release);
+                return;
+            };
+            let f = &alloc::format!("/volumes/{}/SAVESTRM.TMP", name);
+            match mt.create(f, crate::fs::vfs::NodeKind::File, k) {
                 Err(e) => serial_println!("[savestream] fat: not run ({:?})", e),
                 Ok(_) => {
                     let (t0, mut n, mut bad) = (crate::arch::ms(), 0u32, 0u32);
                     while crate::arch::ms() - t0 < 40_000 {
                         let t = crate::arch::ms();
                         n += 1;
-                        if let Err(e) = mt.write(F, 0, &[n as u8; 9000], k) {
+                        if let Err(e) = mt.write(f, 0, &[n as u8; 9000], k) {
                             if bad < 8 {
                                 serial_println!("[savestream] fat refused at_ms={} after_ms={} had={:?} {:?}", t - t0, crate::arch::ms() - t, usbturn::had(), e);
                             }
                             bad += 1;
                         }
                     }
-                    let gone = mt.unlink(F, k).is_ok();
+                    let gone = mt.unlink(f, k).is_ok();
                     serial_println!("[savestream] fat: saves={} refused={} removed={}", n, bad, gone as u8);
                 }
             }

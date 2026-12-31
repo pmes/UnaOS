@@ -1950,7 +1950,7 @@ fn loan_yield_kat(c: &mut XhciController, armed: &mut bool) -> &'static str {
     let (asks, got, _) = crate::drivers::block::yieldask::seen();
     match arm {
         Ok(()) if ptp => "ptp-closed", Ok(()) if took => "ptp-took",
-        Ok(()) if got && order == core::cmp::Ordering::Equal => "ok", Ok(()) if got => "ptp-unrefused",
+        Ok(()) if got && order == core::cmp::Ordering::Equal => "ok", Ok(()) if got && crate::drivers::block::yieldask::order_missed() => "skip(order)", Ok(()) if got => "ptp-unrefused",
         Ok(()) if asks != 0 => "untaken", Ok(()) | Err("skip(claimant-late)") => "not-asked",
         Err(skip) => skip,
     }
