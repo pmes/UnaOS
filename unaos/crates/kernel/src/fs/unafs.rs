@@ -1091,10 +1091,10 @@ fn with_unafs_attempt<R>(f: &mut impl FnMut(&mut KernelUnaFS) -> R, arm: bool, g
             restarts += 1;
             if turn.over() || (!unafetch::step() && restarts >= TXN_BUSY_ATTEMPTS) || crate::arch::ms().saturating_sub(further) >= unafetch::BOUND_MS { break; }
             continue; // another task's save is being written: it may sleep for the disk itself
-        } } if let Err(e) = prebind() { note_txn_restarts(restarts, true); return Err(e); } match { #[cfg(all(target_arch = "x86_64", feature = "wc"))] let t_wait = crate::hidstall::now_us(); #[cfg(all(target_arch = "x86_64", feature = "wc"))] { let t0 = crate::arch::now_cycles(); let free = turn.wait(&MOUNT, crate::video::renderwedge::W_UNAFS); crate::drivers::diskcmd::drawing_waited(t0); if !free { break; } } let t_mask = crate::hidstall::now_us(); #[cfg(all(target_arch = "x86_64", feature = "wc"))] let tk = lockcensus::Take::open_at(t_wait);                                                                                                                                   let strict = read && unafetch::borrowed(); let _kept = if loan { drop(np.take()); let k = unafetch::loan(); np = Some(crate::drivers::block::NoPark::hold()); k } else { None }; let arm = attempt_arm(read); #[cfg(all(target_arch = "x86_64", feature = "wc"))] let a = with_unafs_attempt(&mut f, arm, &mut got, strict, &tk);                 #[cfg(not(all(target_arch = "x86_64", feature = "wc")))] let a = with_unafs_attempt(&mut f, arm, &mut got, strict); note_attempt(arm, t_mask); #[cfg(all(target_arch = "x86_64", feature = "wc"))] { drop(tk); }                                 a } { // HIDSTALL (B485): the attempt's IRQ-masked span, on the stall line as `masked_ms=`
+        } } if let Err(e) = prebind() { note_txn_restarts(restarts, true, core::panic::Location::caller()); return Err(e); } match { #[cfg(all(target_arch = "x86_64", feature = "wc"))] let t_wait = crate::hidstall::now_us(); #[cfg(all(target_arch = "x86_64", feature = "wc"))] { let t0 = crate::arch::now_cycles(); let free = turn.wait(&MOUNT, crate::video::renderwedge::W_UNAFS); crate::drivers::diskcmd::drawing_waited(t0); if !free { break; } } let t_mask = crate::hidstall::now_us(); #[cfg(all(target_arch = "x86_64", feature = "wc"))] let tk = lockcensus::Take::open_at(t_wait);                                                                                                                                   let strict = read && unafetch::borrowed(); let _kept = if loan { drop(np.take()); let k = unafetch::loan(); np = Some(crate::drivers::block::NoPark::hold()); k } else { None }; let arm = attempt_arm(read); #[cfg(all(target_arch = "x86_64", feature = "wc"))] let a = with_unafs_attempt(&mut f, arm, &mut got, strict, &tk);                 #[cfg(not(all(target_arch = "x86_64", feature = "wc")))] let a = with_unafs_attempt(&mut f, arm, &mut got, strict); note_attempt(arm, t_mask); #[cfg(all(target_arch = "x86_64", feature = "wc"))] { drop(tk); }                                 a } { // HIDSTALL (B485): the attempt's IRQ-masked span, on the stall line as `masked_ms=`
             Attempt::Settled(out) => {
                 if restarts > 0 {
-                    note_txn_restarts(restarts, true);
+                    note_txn_restarts(restarts, true, core::panic::Location::caller());
                 }
                 let n = RELOADS.load(Ordering::Acquire);
                 if n != RELOADS_SAID.load(Ordering::Relaxed) {
@@ -1132,7 +1132,7 @@ fn with_unafs_attempt<R>(f: &mut impl FnMut(&mut KernelUnaFS) -> R, arm: bool, g
             break;
         }
     }
-    note_txn_restarts(restarts, false);
+    note_txn_restarts(restarts, false, core::panic::Location::caller());
     writeheal::tell(); // SR10443: on a disk nobody else reads, the refused save itself is what tells the person
     Err(MountError::Busy)
 }
@@ -1169,26 +1169,30 @@ static TXN_DECLINED_DURABLE: core::sync::atomic::AtomicU32 =
 /// UNAFSTXN: census one `with_unafs` call that restarted. `recovered` distinguishes a transaction
 /// that went on to settle from one that exhausted the bound and returned [`MountError::Busy`].
 #[cfg(feature = "witness")]
-fn note_txn_restarts(restarts: u32, recovered: bool) {
+fn note_txn_restarts(restarts: u32, recovered: bool, at: &core::panic::Location<'_>) {
     if restarts == 0 {
         return;
     }
     let calls = TXN_CALLS_RESTARTED.fetch_add(1, Ordering::Relaxed) + 1;
     let total = TXN_RESTART_TOTAL.fetch_add(restarts, Ordering::Relaxed) + restarts;
     serial_println!(
-        ":: UNAFSTXN: unafs txn restarted on Busy — restarts={} verdict={} boot_txns_restarted={} boot_restarts={} declined_durable={} ::",
+        ":: UNAFSTXN: unafs txn restarted on Busy — restarts={} verdict={} boot_txns_restarted={} boot_restarts={} declined_durable={} site={}:{} task={} masked={} ::",
         restarts,
         if recovered { "recovered" } else { "EXHAUSTED" },
         calls,
         total,
         TXN_DECLINED_DURABLE.load(Ordering::Relaxed),
+        at.file().rsplit('/').next().unwrap_or(""),
+        at.line(),
+        crate::arch::sched::current_id().unwrap_or(0),
+        crate::arch::irqs_masked() as u8,
     );
 }
 
 /// UNAFSTXN: default-quiet build — the census is compiled out.
 #[cfg(not(feature = "witness"))]
 #[inline(always)]
-fn note_txn_restarts(_restarts: u32, _recovered: bool) {}
+fn note_txn_restarts(_restarts: u32, _recovered: bool, _at: &core::panic::Location<'_>) {}
 
 /// UNAFSTXN: census a `Busy` whose transaction had already committed, so the restart was declined.
 #[cfg(feature = "witness")]

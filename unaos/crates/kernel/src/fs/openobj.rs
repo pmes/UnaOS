@@ -319,6 +319,18 @@ pub fn stat_times_obj(pin: &Pin) -> Result<(bool, u64, Option<u64>, u64), VfsErr
     }
 }
 
+/// NATIVEFILE: the pinned object's owner. `None`: none is known; only the native volume keeps one.
+pub fn owner_obj(pin: &Pin) -> Result<Option<String>, VfsError> {
+    match &pin.key {
+        #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+        ObjKey::Native(id) => {
+            gone_check(*id)?;
+            crate::fs::vfs::native_obj_owner(*id)
+        }
+        _ => Ok(None),
+    }
+}
+
 /// `(is_dir, size, mtime)` of the pinned object.
 pub fn stat_obj(pin: &Pin) -> Result<(bool, u64, Option<u64>), VfsError> {
     stat_times_obj(pin).map(|(d, s, m, _)| (d, s, m))

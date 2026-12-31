@@ -3983,7 +3983,7 @@ pub const FILE_SYNC_SENT: i64 = 1;
 pub struct FileStat {
     /// `FILE_KIND_*`.
     pub kind: u32,
-    /// [`STAT_HAS_ID`], [`STAT_HAS_MTIME`], [`STAT_HAS_CREATED`], [`STAT_HAS_ACCESSED`].
+    /// [`STAT_HAS_ID`], [`STAT_HAS_MTIME`], [`STAT_HAS_CREATED`], [`STAT_HAS_ACCESSED`], [`STAT_HAS_OWNER`], [`STAT_OWNED`].
     pub flags: u32,
     /// Length in bytes; 0 for all but a file.
     pub size: u64,
@@ -4007,6 +4007,11 @@ pub const FILE_KIND_CONSOLE: u32 = 3;
 pub const FILE_KIND_NULL: u32 = 4;
 pub const STAT_HAS_CREATED: u32 = 4;
 pub const STAT_HAS_ACCESSED: u32 = 8;
+/// The object has an owner: its own, or its folder's where it has none of its own. Without it nobody is known to own it (a FAT, a
+/// public file).
+pub const STAT_HAS_OWNER: u32 = 16;
+/// The owner is the calling program's own principal. A right somebody granted is not ownership.
+pub const STAT_OWNED: u32 = 32;
 
 /// What precedes each name of [`SYS_FILE_LIST`]. The next record is `size` bytes after this one.
 #[repr(C)]

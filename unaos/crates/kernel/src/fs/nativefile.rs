@@ -387,12 +387,13 @@ impl OpenFile {
         Err(EAGAIN) // somebody renames it all the time
     }
 
-    pub fn stat(&self) -> Result<FileStat, i64> {
-        stat_pin(&self.pin).map_err(|e| errno(&e))
+    /// `who` asks: a handle can have come from a program of another principal.
+    pub fn stat(&self, who: &str) -> Result<FileStat, i64> {
+        stat_pin(&self.pin, who).map_err(|e| errno(&e))
     }
 }
 
-fn stat_pin(pin: &Pin) -> Result<FileStat, VfsError> {
+fn stat_pin(pin: &Pin, who: &str) -> Result<FileStat, VfsError> {
     let (dir, size, mut modified, mut accessed) = diskwait::run(|| openobj::stat_times_obj(pin))?;
     let mut created = 0;
     if matches!(pin.key, ObjKey::Fat { .. }) {
@@ -408,6 +409,9 @@ fn stat_pin(pin: &Pin) -> Result<FileStat, VfsError> {
     }
     if accessed != 0 {
         flags |= STAT_HAS_ACCESSED;
+    }
+    if let Some(owner) = diskwait::run(|| openobj::owner_obj(pin))? {
+        flags |= STAT_HAS_OWNER | if owner == who { STAT_OWNED } else { 0 };
     }
     Ok(FileStat {
         kind: if dir { FILE_KIND_FOLDER } else { FILE_KIND_FILE },
@@ -425,7 +429,7 @@ fn stat_pin(pin: &Pin) -> Result<FileStat, VfsError> {
 /// What `path` names now, for `who`: the same answer a handle on it gives.
 pub fn stat_path(path: &str, who: &str) -> Result<FileStat, i64> {
     let mt = crate::fs::bootdisk::live_table();
-    let r = diskwait::run(|| openobj::open_obj(path, true, false, who)).and_then(|pin| stat_pin(&pin));
+    let r = diskwait::run(|| openobj::open_obj(path, true, false, who)).and_then(|pin| stat_pin(&pin, who));
     r.map_err(|e| told(&mt, path, who, e))
 }
 

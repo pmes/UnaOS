@@ -518,7 +518,7 @@ fn stat_out(c: &Caller, va: u64, len: u64, s: FileStat) -> Result<i64, i64> {
 
 /// For the part of a call that works on a disk: a busy device is waited for in it (BLKBUSY, SR10274), and a task that is ended
 /// meanwhile comes back out of it first (x86; aarch64 has no such scope). Never around a wait for another program.
-fn disk() -> crate::drivers::block::ParkScope {
+pub fn disk() -> crate::drivers::block::ParkScope {
     let s = crate::drivers::block::ParkScope::open();
     crate::drivers::block::park_keep();
     s
@@ -581,7 +581,7 @@ fn fulfil(nr: u64, [a0, a1, a2, a3]: [u64; 4], c: &Caller) -> Result<i64, i64> {
             let u = using(Vec::new())?;
             let _disk = disk();
             let s = match u.object().as_file() {
-                Some(f) => f.stat()?,
+                Some(f) => f.stat(&who())?,
                 None => FileStat { kind: u.object().kind(), ..FileStat::default() },
             };
             stat_out(c, a1, a2, s)

@@ -5937,6 +5937,16 @@ pub fn native_obj_times(id: u64) -> Result<(bool, u64, Option<u64>, u64), VfsErr
     .map_err(unafs_err)?
 }
 
+/// NATIVEFILE: who owns the bound native object (a row that names nobody: ""). `None`: it has no owner row, nor has a folder above it.
+#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+pub fn native_obj_owner(id: u64) -> Result<Option<String>, VfsError> {
+    crate::fs::unafs::with_unafs_read(|fs| {
+        let ino = fs.read_inode(id).map_err(obj_gone)?;
+        Ok(crate::fs::unafs::effective_row(fs, &ino, None).owner())
+    })
+    .map_err(unafs_err)?
+}
+
 /// NATIVEFILE: set the times that are given of the bound native object, as [`native_obj_write`] writes to it.
 #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
 pub fn native_obj_set_times(id: u64, modified: Option<u64>, accessed: Option<u64>, principal: &str, named: bool, abs: Option<&str>) -> Result<(), VfsError> {
