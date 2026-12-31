@@ -126,8 +126,8 @@ file arch/x86_64/linuxabi/elf.rs KERNEL size=5463 mods=0 mentions=0 tokens=0 led
 file arch/x86_64/linuxabi/fd.rs KERNEL size=4838 mods=0 mentions=0 tokens=0 ledger=SR10945 -- Linux personality file descriptions and pipes (the syscall boundary)
 file arch/x86_64/linuxabi/fpu.rs KERNEL size=3354 mods=0 mentions=0 tokens=0 -- Linux personality FPU state (scheduling)
 file arch/x86_64/linuxabi/remap.rs KERNEL size=7000 mods=0 mentions=0 tokens=0 ledger=SR10956 -- Linux personality mremap (memory)
-file arch/x86_64/linuxabi/signal.rs KERNEL size=9349 mods=0 mentions=0 tokens=0 ledger=SR10970 -- Linux personality signal delivery (the syscall boundary)
-file arch/x86_64/linuxabi/thread.rs KERNEL size=13037 mods=0 mentions=0 tokens=1 ledger=SR10982 -- Linux personality threads (scheduling)
+file arch/x86_64/linuxabi/signal.rs KERNEL size=9371 mods=0 mentions=0 tokens=0 ledger=SR10970 -- Linux personality signal delivery (the syscall boundary)
+file arch/x86_64/linuxabi/thread.rs KERNEL size=13077 mods=0 mentions=0 tokens=1 ledger=SR10982 -- Linux personality threads (scheduling)
 file arch/x86_64/memory.rs KERNEL size=67357 mods=0 mentions=0 tokens=0 -- x86 page tables and the frame allocator (memory); its mentions are syscall hand-offs
 file arch/x86_64/mod.rs KERNEL size=3426 mods=18 mentions=0 tokens=0 -- the x86 arch module root
 file arch/x86_64/pci.rs KERNEL size=19173 mods=0 mentions=0 tokens=1 -- x86 PCI configuration access (bus driver)

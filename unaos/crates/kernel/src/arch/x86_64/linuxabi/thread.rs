@@ -494,14 +494,19 @@ pub fn release_all(pid: u32, pml4: u64) {
     super::signal::forget(pid);
 }
 
-/// `execve` from a threaded process: every other thread dies (Linux de-threads on exec).
-pub fn exec_kill_others(info: &ProcInfo) {
+/// `execve` from a threaded process: every other thread dies (Linux de-threads on exec). `true`: none is left on any core. Until then the
+/// old program stays: a thread that leaves writes its zero, a signal its frame, and one that was asked to end in ring 3 runs on until it is
+/// switched out, all of it at addresses of the old one (SR11042).
+pub fn exec_kill_others(info: &ProcInfo) -> bool {
     let me = cur(info);
+    let mut alone = true;
     for t in of_pid(info.pid) {
         if !t.gone() && me.as_ref().is_none_or(|m| !Arc::ptr_eq(m, &t)) {
             t.kill.request();
+            alone = false;
         }
     }
+    alone
 }
 
 pub fn reset() {

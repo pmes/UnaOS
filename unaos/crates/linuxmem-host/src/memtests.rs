@@ -1450,6 +1450,20 @@ tests! {
         assert!(p.lp.try_lock().is_some(), "the lock is still held");
     }
 
+    /// SR11042: `execve` may take the old program away when no other thread is left, not when they have been asked to end.
+    f63_execve_waits_for_the_other_threads {
+        boot(1024);
+        let p = new("p");
+        let alone = || as_task(&p, || thread::exec_kill_others(&p));
+        assert!(alone(), "a program without threads waits for nobody");
+        let ktop = Box::leak(vec![0u64; 64].into_boxed_slice()).as_ptr() as u64 + 512;
+        assert!(as_task(&p, || thread::clone_thread(&mut p.lp.lock(), &p, ktop, 0x10f00, 0x1000, 0, 0, 0, [0; 6])) > 0);
+        let (id, cr3, kill) = sched::SPAWNED.lock().unwrap().take().unwrap();
+        assert!(!alone() && kill.is_requested() && !alone());
+        on_stack(Task { id, cr3, kill: Arc::as_ptr(&kill), own: true }, exit_call, p.pid as u64);
+        assert!(alone() && !p.is_ending() && !asked(&p));
+    }
+
     /// SR11022: a write for a child that has ended and given its memory back goes nowhere.
     f49_nothing_is_written_for_one_that_is_gone {
         boot(1024);

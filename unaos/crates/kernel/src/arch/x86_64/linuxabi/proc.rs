@@ -216,6 +216,9 @@ pub fn execve(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, path_va: u64, 
     if info.is_ending() {
         return -EAGAIN;
     }
+    if !super::thread::exec_kill_others(info) {
+        return sys::RETRY; // SR11042: with the lock given back, which some of them need to leave
+    }
     // ---- point of no return: the old image is gone (same PML4, so Task.user_cr3 stays valid) ----
     p.asp.reset();
     starts(info); // SR11028: a node of its own, for the choice of who ends
@@ -255,7 +258,6 @@ pub fn execve(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, path_va: u64, 
     super::memcard::rename(info, &full);
     p.exe_obj = Some(pin); // PATHAUTH3 R2.4 (SR10269): what `/proc/self/exe` executes
     super::fs_tab_clear(super::thread::key_for(info.pml4)); // SELFBUILD2: the calling thread's key
-    super::thread::exec_kill_others(info); // SELFBUILD2: exec de-threads the process
     super::signal::exec_reset(info); // caught signals back to SIG_DFL
     super::fpu::exec_reset(); // LINUXABI3: the new image starts from the Linux initial x87/SSE state
     for s in p.fds.iter_mut() {

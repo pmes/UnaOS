@@ -276,6 +276,9 @@ fn deliverable(info: &ProcInfo) -> Option<(u64, bool)> {
 
 /// The dispatch RETRY loop asks this between tries: does a pending signal end this blocking syscall (`-EINTR`)?
 pub fn interrupts(info: &ProcInfo, nr: u64) -> bool {
+    if nr == 59 {
+        return false; // `execve` waits for the other threads to have gone: there is no way back (SR11042)
+    }
     match deliverable(info) {
         Some((_, restart)) => nr == 130 || nr == 34 || !restart,
         None => false,
