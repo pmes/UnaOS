@@ -331,7 +331,7 @@ unsafe fn map_page(s: usize, off: usize, w: bool, x: bool) -> Result<(), ()> {
     Ok(())
 }
 
-fn frame_ptr(s: usize, off: usize) -> Option<*mut u8> {
+pub fn frame_ptr(s: usize, off: usize) -> Option<*mut u8> {
     if !in_window(off) {
         return None;
     }

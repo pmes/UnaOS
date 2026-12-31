@@ -138,10 +138,25 @@ fn held(s: usize) -> u64 {
     return crate::arch::xwin::live_slot(s);
 }
 
+/// Are the pages of slot `s` a program's of this test? Its first page says: it holds this test's headers, or it is gone
+/// and others were left behind. Any other first page is a program somebody else started meanwhile (the desktop its own).
+fn ours(s: usize) -> bool {
+    #[cfg(target_arch = "x86_64")]
+    let page = crate::arch::memory::xwin_frame_ptr(s, una_abi::USER_XWIN_OFF as usize);
+    #[cfg(target_arch = "aarch64")]
+    let page = crate::arch::xwin::frame_ptr(s, una_abi::USER_XWIN_OFF as usize);
+    let Some(page) = page else { return true };
+    const N: usize = EHDR_SIZE + 5 * PHDR_SIZE;
+    // SAFETY: a frame the slot's window maps, through the kernel's own mapping of memory; given back meanwhile it is still
+    // memory, and only its bytes are compared.
+    let head = unsafe { core::ptr::read_volatile(page as *const [u8; N]) };
+    head[..] == pie(MACHINE.1, TABLE, false)[..N]
+}
+
 /// `:: NATIVEPIE: run=<0|n> relro_write=<fault|ran> kind=<refused|ran> target=<refused|ran> pages_left=<n> others=[slot<s>:<before>-><after> ..] -> PASS|FAIL ::`
 pub fn nativepie_selftest() {
     use crate::arch::syscall::RunOutcome;
-    // Only the slots that are empty now: the programs already running (the desktop's own) take and give pages as they like.
+    // Only the test's own programs are counted: the others take and give pages as they like, and are only named.
     let before: alloc::vec::Vec<u64> = (0..crate::procslot::SHARED_ROW).map(held).collect();
     let ran = match run(&pie(MACHINE.1, TABLE, false)) {
         Ok(RunOutcome::Exited(n)) => alloc::format!("{}", n),
@@ -155,7 +170,7 @@ pub fn nativepie_selftest() {
     let (mut left, mut others) = (0, alloc::string::String::new());
     for (s, &b) in before.iter().enumerate() {
         match held(s) {
-            now if b == 0 => left += now,
+            now if b == 0 && now != 0 && ours(s) => left += now,
             now if now != b => others += &alloc::format!(" slot{}:{}->{}", s, b, now),
             _ => {}
         }
