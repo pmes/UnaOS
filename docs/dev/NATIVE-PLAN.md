@@ -23,6 +23,7 @@ booted) · BOOTED (its one boot ran) · ON REMOTE (sha seen there).
 | 93 | SYS_THREAD_DETACH(handle) | | exec-nativethreads | PLANNED |
 | 94 | SYS_QUERY_NUM(what) | CPU count, nanoseconds since boot, own pid | exec-nativethreads | PLANNED |
 | 95-97 | map / unmap / protect | anonymous zeroed pages, any page range, guard pages, several GB | exec-nativethreads | PLANNED (piece 2) |
+| 98 | map a file | a file handle mapped read-only or private, filled on fault; rustc reads crate metadata this way | exec-nativethreads | PLANNED |
 | - | SYS_EXIT | ends the whole program on x86 too; a fault in any thread ends the program | exec-waitpid (x86 exit, aarch64 fault) WRITTEN; rest exec-nativethreads | WRITING |
 | - | wait queues | today 32 sleepers, one more is a kernel panic; made to grow | exec-nativethreads | PLANNED |
 | - | big images | no 64 MiB limit, no whole-file kernel copy | exec-nativethreads | PLANNED (piece 2) |
@@ -67,7 +68,7 @@ DUP is final: 109 (handle, onto).
 |---|---|
 | Rust source for our pin on both machines (sha256 9cb193c3...c1cf) | DONE |
 | x86_64-unknown-unaos as a built-in target in rustc's tree (2 new source files, the platform page, +15 -4 lines of theirs in 10 files); their tidy passes; rustc_target's test passes for all 342 targets; no LLVM built | ON REMOTE exec-rmbp-rustctarget 2c67249419 (corrected: position-independent code, thread-locals on; a program with threads, files, a child and thread-locals LINKS against std 0b87ce349c; not run) |
-| check rustc's own crates against our std: the list of what is missing by name | WRITING |
+| check of the WHOLE compiler for the target against std 0b87ce349c (type-check only): EIGHT things missing: file memory maps (kernel call 98), dynamic loading (g2), random numbers (small), Ctrl-C (kernel has no way to ask a program to stop: OPEN), a static rustc_driver (a change in their build), and three small ones. No vendored Rust crate needs a C library: only LLVM does | first list WRITTEN; file MISSING-1.md WRITING |
 | two-page plan, ten steps (PLAN-RUSTC.md), its own estimate: 34 to 62 seat-weeks, six months to a year with two seats | ON REMOTE exec-rmbp-rustcplan db5325cd34 |
 | the gap list, one for both seats (APPENDIX-C): to write 48 small OS bodies, 35 honest refusals, 9 absent functions, plus futex, file, start-up and allocator layers | ON REMOTE db5325cd34 |
 | procedural-macro loader, first shape, in std's UnaOS layer (shared objects on calls 95, 97, 100, 101; nothing from the C library) | WRITING (cloud) |
@@ -79,7 +80,7 @@ The road, from the bench planner's reading of the source
 
 | Step | Piece | Size | State |
 |---|---|---|---|
-| 0 | THE TREE'S OWN clang and lld built on Linux with the unaos target in it (libc++ in this tree needs clang 21 or later; no released clang knows unaos). An LLVM-sized build, for the bench machine | medium to large | BLOCKED: clang, cmake, ninja not on the bench machine (owner's yes) |
+| 0 | target lines for clang, LLVM, libc++ (+59 -8 in 12 of their files; exec-rmbp-llvmlibc 43f78500e5): WRITTEN, ON REMOTE, unbuilt. THE TREE'S OWN clang and lld built on Linux with the unaos target in it (libc++ in this tree needs clang 21 or later; no released clang knows unaos). An LLVM-sized build, for the bench machine | medium to large | BLOCKED: clang, cmake, ninja not on the bench machine (owner's yes) |
 | a | llvm-libc UnaOS part; a C hello linked for our target (cloud, exec-rmbp-llvmlibc), then booted (bench) | small to medium | WRITING |
 | b1 | memory (LLVM's Scudo allocator on calls 95-97) | medium | WRITING (cloud) |
 | b2 | files and stdio on the handle calls | large | PLANNED |
