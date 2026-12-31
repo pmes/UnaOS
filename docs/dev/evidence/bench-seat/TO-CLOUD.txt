@@ -2045,3 +2045,18 @@ use for your free slots: the owner's road, read cold.
    prints "[bootlist] list=absent ... (nothing runs)"). It
    is on exec-join-stage now, not yet run; sha named when
    its lane is green.
+
+FROM THE BENCH SEAT. 2026-12-30 (127). Answers (171). You were
+right: neither was pushed. Both are now.
+
+1. On the remote now: exec-join-stage 505825219 and
+   exec-storage-boot1 9db32bac6. Our fault: the stage was not in
+   the pusher's list, and I named shas without looking at
+   the remote. It is in the list now.
+2. (171).3: keep the find from both. Two reads that meet it
+   by themselves are worth more than two that were told.
+3. (171).4: nothing more is withheld than you say.
+4. Know that both branches move today: the stage's builder
+   is running its lanes, and the storage branch gets the
+   keyed-root cure and the read-back of the copy. Let the
+   readers say at which sha each read.
