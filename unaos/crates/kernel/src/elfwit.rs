@@ -4,7 +4,8 @@
 //! CHARTER: Kernel — witness (the native program loaders: programs built in place and run through the real launcher)
 //!
 //! `tests nativepie` (NATIVEPIE, LEDGER SR11077), both arches: a position-independent program whose data holds the
-//! address of a word of its own is relocated, finds that word where the address says, and cannot write the part that is
+//! address of a word of its own is relocated, finds that word where the address says, reads its own ELF header and first
+//! program header at the base of the window, as a program's start code does, and cannot write the part that is
 //! read-only once relocated; the same program with a relocation kind the loader does not apply, or one that writes into
 //! its code, is refused by name and leaves no page behind.
 //! `tests elfbss` (STORMFAULT, rmbp-ledger B351), x86_64: moved here from the loader, unchanged.
@@ -22,7 +23,11 @@ const TEXT_END: usize = 0x400;
 const TABLE: u64 = 0x1000;
 const WORD: u64 = 0x2008;
 
-/// The program: exit 0 when the address in the table is the word's own address, else 1; `write` = store to the table first.
+/// The file's first eight bytes: \x7fELF, 64-bit, little-endian, version 1.
+const IDENT: u64 = 0x0001_0102_464C_457F;
+
+/// The program: exit 0 when the address in the table is the word's own address, and the file's first bytes and a first
+/// program header of type PT_LOAD are at the window's base, else 1; `write` = store to the table first.
 #[cfg(target_arch = "x86_64")]
 fn code(write: bool) -> alloc::vec::Vec<u8> {
     let mut c: alloc::vec::Vec<u8> = alloc::vec::Vec::new();
@@ -38,6 +43,12 @@ fn code(write: bool) -> alloc::vec::Vec<u8> {
     }
     c.extend_from_slice(&[0x48, 0x8B, 0x00]); // mov rax, [rax]
     c.extend_from_slice(&[0x31, 0xFF, 0x48, 0x39, 0xC8, 0x40, 0x0F, 0x95, 0xC7]); // xor edi, edi; cmp rax, rcx; setne dil
+    c.extend_from_slice(&[0x48, 0xBA]); // movabs rdx, the window's base
+    c.extend_from_slice(&una_abi::USER_XWIN_VA.to_le_bytes());
+    c.extend_from_slice(&[0x48, 0xB9]); // movabs rcx, IDENT
+    c.extend_from_slice(&IDENT.to_le_bytes());
+    c.extend_from_slice(&[0x48, 0x39, 0x0A, 0x0F, 0x95, 0xC0, 0x40, 0x08, 0xC7]); // cmp [rdx], rcx; setne al; or dil, al
+    c.extend_from_slice(&[0x83, 0x7A, 0x40, 0x01, 0x0F, 0x95, 0xC0, 0x40, 0x08, 0xC7]); // cmp dword [rdx + 64], 1; setne al; or dil, al
     c.push(0xB8); // mov eax, SYS_EXIT
     c.extend_from_slice(&(una_abi::SYS_EXIT as u32).to_le_bytes());
     c.extend_from_slice(&[0x0F, 0x05, 0x0F, 0x0B]); // syscall; ud2
@@ -54,6 +65,16 @@ fn code(write: bool) -> alloc::vec::Vec<u8> {
         c.push(0xF900_0022); // str x2, [x1]
     }
     c.extend_from_slice(&[0xF940_0021, 0xEB02_003F, 0x9A9F_07E0]); // ldr x1, [x1]; cmp x1, x2; cset x0, ne
+    let imm = |c: &mut alloc::vec::Vec<u32>, rd: u32, v: u64| {
+        for i in 0..4 {
+            let op = if i == 0 { 0xD280_0000 } else { 0xF280_0000 }; // movz, movk
+            c.push(op | i << 21 | ((v >> (16 * i) & 0xFFFF) as u32) << 5 | rd);
+        }
+    };
+    imm(&mut c, 3, una_abi::USER_XWIN_VA);
+    imm(&mut c, 2, IDENT);
+    c.extend_from_slice(&[0xF940_0061, 0xEB02_003F, 0x9A9F_07E4, 0xAA04_0000]); // ldr x1, [x3]; cmp x1, x2; cset x4, ne; orr x0, x0, x4
+    c.extend_from_slice(&[0xB940_4061, 0x7100_043F, 0x9A9F_07E4, 0xAA04_0000]); // ldr w1, [x3, #64]; cmp w1, #1; cset x4, ne; orr x0, x0, x4
     c.extend_from_slice(&[0xD280_0008 | (una_abi::SYS_EXIT as u32) << 5, 0xD400_0001, 0x1400_0000]); // mov x8, SYS_EXIT; svc #0; b .
     c.iter().flat_map(|w| w.to_le_bytes()).collect()
 }
@@ -67,7 +88,7 @@ const MACHINE: (u16, u64) = (reloc::EM_AARCH64, reloc::R_AARCH64_RELATIVE);
 fn pie(kind: u64, at: u64, write: bool) -> alloc::vec::Vec<u8> {
     let mut b = alloc::vec![0u8; TEXT_END + 8];
     let mut w = |o: usize, n: usize, v: u64| b[o..o + n].copy_from_slice(&v.to_le_bytes()[..n]);
-    w(0, 8, 0x0001_0102_464C_457F); // \x7fELF, 64-bit, little-endian, version 1
+    w(0, 8, IDENT);
     w(16, 2, reloc::ET_DYN as u64);
     w(18, 2, MACHINE.0 as u64);
     w(20, 4, 1);
