@@ -37,8 +37,6 @@ pub mod elf;
 pub mod fd;
 pub mod fpu;
 pub mod keys; // SR10899: the one road from the keyboard to a program
-#[cfg(feature = "witness")]
-pub mod sleepwake; // SR10885: `tests sleepwake`
 pub mod proc;
 pub mod selfbuild;
 pub mod selfbuild2;
