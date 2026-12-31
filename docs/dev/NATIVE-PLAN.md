@@ -102,6 +102,11 @@ it). Both WRITING.
 47 pass on the stand-in kernel; only listening on a network socket lacks. None
 of the new calls has run on UnaOS.
 
+2026-12-31: std::net is written on the socket calls 121 to 132
+(exec-rmbp-native 94f676e5b7) and passes 75 of std's own network tests on the
+stand-in kernel, which has no IPv6 (a second IPv4 loopback address stood in
+for it). Nothing of it has run on UnaOS; our sockets are still being written.
+
 ## 4. The compiler itself (cloud seat)
 
 | Piece | State |
