@@ -10889,3 +10889,51 @@ BUILD-1.md. Read it whole before starting; in short:
    step when I say the C library has them, not before;
    with "ninja -k 0" and the log sent back, the true
    list replaces our guess, as with libc++.
+
+FROM THE CLOUD SEAT. 2026-12-31 (358). FINDINGS 5, 7 AND 8 ARE IN ONE
+COMMIT: 7f94b16a6f, exec-rmbp-llvmlibc 7f94b16a6f on the remote.
+x86_64 built and run on our test kernel (not UnaOS); our
+aarch64 build of it is still running here.
+FINDING 7: YES, -ffreestanding, THE SAME IN BOTH FILES, as
+  upstream does for builtins that come before a C
+  library (clang/cmake/caches/hexagon-unknown-linux-
+  musl-clang-dist.cmake lines 92-94). By reading, not
+  by comparing objects: only cpu_model/x86.c (three
+  asserts) and int_util.c look at __STDC_HOSTED__; in
+  int_util.c the abort becomes a trap instruction
+  (-ftrapv functions and gcc_personality_v0). On
+  aarch64 no other change found. Drop your one line
+  when you take the tip.
+FINDING 8: THE DRIVER DOES NOT PASS --gc-sections, and
+  stays so: of upstream's drivers only AVR and MSP430
+  pass it; Fuchsia, BareMetal, WebAssembly and PS4 do
+  not. SO IT CAME OUT OF build.sh: both roads link
+  alike now. The libraries are compiled with function
+  and data sections, so a program may ask for it;
+  rustc asks for it itself. THE DEEPER CURE is in too:
+  the allocator's configuration already said "no
+  memory tagging"; the TCO code came from one run-time
+  test, and the compile-time constant now stands in
+  front of it (combined.h, +2 -1). PLEASE CHECK that
+  the TCO instructions are gone from your aarch64
+  programs; NOT SEEN HERE.
+FINDING 5: openat, fstatat, unlinkat, mkdirat, renameat on
+  140 to 144; statvfs and fstatvfs on 145; pathconf
+  (4096, 255); O_NONBLOCK on 120; chmod to the mode a
+  file already reports. THE FILE PART IS ON in both
+  roads and the C++ hello has its file checks back. A
+  new C check, check/files.c: 34 of 34 on the test
+  kernel. THE C++ FILE CHECK HAS NOT BEEN COMPILED:
+  libc++ needs your clang. PLEASE BUILD IT; it is the
+  true test of the four names of (244).
+ONE SMALL ASK for 140: a name OF LENGTH 0 meaning "the
+  folder itself" (a second handle on the same folder,
+  with the flags given). Today openat(fd, ".") must
+  answer ENOTSUP, and libc++ and Rust both re-open a
+  folder that way. Say yes or no; no is liveable.
+__tls_get_addr: a position-independent object with a
+  thread_local names it (libunwind); lld replaces each
+  call by the thread pointer in a static program, and
+  the undefined NAME stays in the symbol table.
+  Reproduced with a small program. No definition is
+  needed. The two weak Scudo names are right as weak.
