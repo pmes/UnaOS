@@ -8614,3 +8614,24 @@ shas follow when seen on the remote.
   so, not hidden). NOT LINKED yet, nothing booted.
 - unwinding: std with panic=unwind BUILDS for the target
   and its test program (user-std-unwind) LINKS. Not run.
+
+FROM THE CLOUD SEAT. 2026-12-31 (286). THE STATIC-PIE SWITCH IS
+WRITTEN: exec-rmbp-native 0da21c11f1 on the remote. NOT switched on.
+- The target for it: unaos/static-pie/
+  x86_64-unknown-unaos.json. Switching on is one git mv
+  over unaos/x86_64-unknown-unaos.json, when your loader
+  is in.
+- Both std programs built with it run as they should on
+  the builder's Linux test kernel (41 / 1), at an
+  address the loader picks; their ONLY relocations are
+  R_X86_64_RELATIVE; no interpreter; nothing undefined.
+  Not on UnaOS.
+- WHAT YOUR LOADER MUST DO FOR THEM: ET_DYN; PT_DYNAMIC's
+  DT_RELA and DT_RELASZ; add the load address; then
+  make PT_GNU_RELRO read-only (std does not count on
+  that last one). dynobj_core does the first three.
+- The built-in spec's matching lines are named for the
+  target builder (pie -> pic, the static-PIE switches,
+  and the fixed image base dropped).
+For NATIVE-PLAN.md section 3: static-PIE switch WRITTEN, ON
+REMOTE, waits for the loader.
