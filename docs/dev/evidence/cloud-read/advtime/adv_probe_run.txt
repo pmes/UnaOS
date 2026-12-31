@@ -1,0 +1,103 @@
+load-gate: load 2.63 avail 14980 MB disk 45548 MB at 00:34:10
+    Finished `test` profile [unoptimized] target(s) in 0.92s
+     Running tests/adv.rs (/root/unaos-bench/scratch/cloud/wave36/advtime/tgt/debug/build/advprobe/1a5a0dd7fceb1185/out/adv-1a5a0dd7fceb1185)
+
+running 20 tests
+test a01_an_attribute_moves_the_mtime_of_an_output_past_a_later_edit ... a01 src T+0.500000000 out T+0.300000000 -> after set_attribute(out) mtime T+1.000000000 (last T+30.000000001)
+a01b given T-5000.000000001 -> T-4999.000000000
+ok
+test a02_touch_of_a_file_without_room_goes_back ... a02 out T+10.200000000 touch gave T+10.900000000 stored T+10.000000000
+a02b write T+11.000000000/T+11.000000000 then touch T+11.000000000/T+11.000000000 warned 1 under true
+a02c ctime T+20.000000000 -> T+20.000000000 ; said 0 no_room_under false
+ok
+test a03_an_older_build_drops_ns_of_a_source_it_only_renamed ... a03 after an older build rewrote src's inode: src T+0.000000000 out T+0.500000000
+ok
+test a04_the_fallback_looks_at_the_wrong_file ... a04 first=false last-less: out T+100.000000003 edited src T+99.000000000
+a04 first=true last-less: out T+100.000000003 edited src T+99.000000003
+a04c a T+100.000000000 -> T+99.000000001
+a04d touch a T+100.000000008 -> T+99.000000000
+a04e no clock, no mark: edited file's mtime = Stamp { secs: 0, ns: 0 }
+ok
+test a05_a_fresh_volume_without_a_clock_has_no_order ... a05 src Stamp { secs: 0, ns: 0 } out Stamp { secs: 0, ns: 0 } last Stamp { secs: 0, ns: 0 } said 0
+ok
+test a06_each_mount_gives_two_more_roundings ... a06 clock T+60.000000007, 50 mounts: last T+160.000000001 = 100 s ahead
+ok
+test a07_two_saves_in_one_second_have_one_time ... a07 out saved, then src saved, neither with room: T+11.000000000 T+12.000000000
+
+thread 'a07_two_saves_in_one_second_have_one_time' (12327) panicked at tests/adv.rs:279:5:
+assertion `left == right` failed
+  left: Stamp { secs: 1790000011, ns: 0 }
+ right: Stamp { secs: 1790000012, ns: 0 }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+test a08_a_contended_clock_brings_a_corrected_date_back ... a08 corrected: src T+0.000000000
+a08 out T+94608000.000000000 later edit of src T+5.000000000 said 3
+ok
+test a09_one_wild_reading_of_an_unsure_clock_is_kept_for_ever ... a09 unsure clock T+1, a new file is dated T+2302128000.000000001
+ok
+test a10_the_volume_s_own_rounding_sets_off_the_day_exception ... a10 clock T-86399 and not moved since: g T-86399.000000000 then a new file T-86397.000000002 ; 1
+
+thread 'a10_the_volume_s_own_rounding_sets_off_the_day_exception' (12332) panicked at tests/adv.rs:295:5:
+assertion failed: m(&mut fs, h) < was
+FAILED
+test b01_the_mark_can_be_lost_without_a_word ... b01 mark lost: last Stamp { secs: 0, ns: 0 } fsck clean=true said=0
+b01b stale mark trusted: fsck clean=true src T+90.000000000 out T+100.000000011
+ok
+test b02_a_hostile_mark ... b02 mark (18446744073709551615,999999999) sure=false: a file made now Stamp { secs: 18446744073709551615, ns: 3 } as i64 -1 ; without room Stamp { secs: 18446744073709551615, ns: 0 }; last Stamp { secs: 18446744073709551615, ns: 41 }
+b02 mark (1790086399,0) sure=true: a file made now Stamp { secs: 1790086399, ns: 4 } as i64 1790086399 ; without room Stamp { secs: 1790000001, ns: 0 }; last Stamp { secs: 1790000001, ns: 0 }
+b02 mark (18446744073709551615,999999999) sure=true: a file made now Stamp { secs: 1790000000, ns: 3 } as i64 1790000000 ; without room Stamp { secs: 1790000002, ns: 0 }; last Stamp { secs: 1790000002, ns: 0 }
+b02b at the end of time: [Stamp { secs: 18446744073709551615, ns: 999999991 }, Stamp { secs: 18446744073709551615, ns: 999999994 }, Stamp { secs: 18446744073709551615, ns: 999999997 }, Stamp { secs: 18446744073709551615, ns: 0 }]
+ok
+test b03_one_bad_ns_shuts_the_file_and_the_checker ... b03 read Some("Inode error: Malformed inode meta trailer: times trailer") stat true unlink Some("Inode error: Malformed inode meta trailer: times trailer")
+b03 set_times true write true
+b03 fsck Some("Inode error: Malformed inode meta trailer: times trailer") repair Some("Inode error: Malformed inode meta trailer: times trailer")
+b03b the same bit in inode 4: mount Some("Inode error: Malformed inode meta trailer: times trailer")
+ok
+test b04_a_slot_write_that_errs_between_record_and_mark ... b04 cut at 80: Unknown why=Some(Neither) at_risk=false resolve again=Unknown(Doubt { old: RootRecord { generation: 3, imap_block: 6, imap_leaves: 1, next_inode: 6, refmap_bloc standing=Unknown; remount: "new contents" mtime T+100.000000000 mark T+0.000000010
+b04 cut at 96: Unknown why=Some(Neither) at_risk=false resolve again=Unknown(Doubt { old: RootRecord { generation: 3, imap_block: 6, imap_leaves: 1, next_inode: 6, refmap_bloc standing=Unknown; remount: "new contents" mtime T+100.000000000 mark T-1790000000.000000000
+b04 cut at 112: Landed standing=Settled; remount: "new contents" mtime T+100.000000000 mark T+100.000000000
+ok
+test b05_truncate_of_an_empty_file_is_no_change ... b05 before T+0.000000008 after T+0.000000008
+ok
+test b06_pieces_do_take_the_room ... b06 record 3119 B, room true
+b06 room gone after 38 pieces; ns 0
+ok
+test b07_a_failed_change_after_a_day_back ... b07 said the volume goes back 5 times; last T+259200.000000010
+ok
+test c01_held_trailer_forms_never_panic ... c01 ok 1160898 refused 839982, no panic
+ok
+test c02_held_order_over_random_clocks_with_room ... c02 held: strict order over 6,000 random steps with a clock that jumps (< 1 day) and remounts
+ok
+test d01_lookup ... d01 create: [("", Ok(6)), ("a/b", Ok(7)), ("nul\0x", Ok(8)), (".", Ok(9)), ("..", Ok(10)), ("e\u{301}", Ok(11)), ("é", Ok(12)), ("A", Ok(13)), ("a", Ok(14))]
+d01 resolve "" = Ok(5)
+d01 resolve "a/b" = Err("Not a directory")
+d01 resolve "nul\0x" = Ok(8)
+d01 resolve "." = Ok(9)
+d01 resolve ".." = Ok(10)
+d01 resolve "e\u{301}" = Ok(11)
+d01 resolve "é" = Ok(12)
+d01 resolve "A" = Ok(13)
+d01 resolve "a" = Ok(14)
+d01 resolve "a/" = Ok(14)
+d01 resolve "a//" = Ok(14)
+d01 long name create true resolve true
+d01 folder blob 100252 B, its first block replaced
+d01 hostile Dir/self: Ok(5)
+d01 hostile Dir/gone: Err("Corrupt volume: directory entry names an inode not in the map")
+d01 hostile Dir/max: Err("Corrupt volume: directory entry names an inode not in the map")
+d01 hostile Dir/sys: Ok(2)
+d01 hostile Dir/two: Ok(16)
+d01 hostile Dir/none: Err("Root inode missing")
+d01 cycle depth 3000: true
+d01 80,000 lookups in damaged folders: 0 differ from the listing
+ok
+
+failures:
+
+failures:
+    a07_two_saves_in_one_second_have_one_time
+    a10_the_volume_s_own_rounding_sets_off_the_day_exception
+
+test result: FAILED. 18 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 14.17s
+
+error: test failed, to rerun pass `--test adv`

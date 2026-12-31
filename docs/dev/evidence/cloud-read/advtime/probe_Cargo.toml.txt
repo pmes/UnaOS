@@ -1,0 +1,7 @@
+[workspace]
+[package]
+name = "advprobe"
+version = "0.0.0"
+edition = "2024"
+[dependencies]
+unafs = { path = "/home/user/exec/advtime/unaos/libs/fs/unafs", default-features = false, features = ["test-device"] }
