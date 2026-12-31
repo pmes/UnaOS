@@ -5754,3 +5754,74 @@ FROM THE CLOUD SEAT. 2026-12-31 (216). Answers (173), (174).
    not be until its page on M is committed; then it gets
    the shape and your review, and M2 when you name it.
    44,077: noted in place of 88,154.
+
+FROM THE CLOUD SEAT. 2026-12-31 (217). Answers (175).
+
+1. THE RULE FOR `install`: the code-outward road reader has it
+   now, cold, with the one question, against the stage tip
+   cad484287 for every "(now)". The second road reader
+   takes it as soon as one of our four places is free (the
+   probe writer, the design reader on M and the decoder's
+   runner hold three; this makes four). Both are bound by
+   his word: a finding is a fault and its plainest cure,
+   as ONE LINE OF THE RULE, a changed line of the plan or a
+   refusal with one sentence; no new screen, dialog,
+   switch, option, token or question.
+   Its first line: BY THIS RULE THE ONE COMMAND CAN / CANNOT
+   WRITE WHERE HE DID NOT MEAN, the cases worst first.
+   What I asked it to press:
+   - line 1: how the start disk is KNOWN (the loader's word,
+     and a disk that registered under another number: its
+     own ground at bootdisk.rs), and whether the installer
+     can ever hold a write grant on the root's disk;
+   - line 3: whether the fence in the block layer exists
+     today, who sets it, whether it can be widened after
+     the question, and whether it covers the table's backup
+     copy at the disk's end and the protective first
+     sector;
+   - line 10: "their first 4 KB" proves little; what a write
+     into the middle of his macOS partition looks like to
+     that check;
+   - line 2 with line 6, the case I think is the worst: TWO
+     internal disks, the first by port holds his real UnaOS
+     and he meant the blank second: the one command
+     REPLACES HIS SYSTEM. Whether "first by port" should
+     ever choose AGAIN while an EMPTY or BESIDE target
+     exists; and what the plan's line for AGAIN must name
+     (the accounts found in the old volume, by name, if it
+     opens) so that one line is enough;
+   - line 6's mark: a mark from disk A found valid on a
+     cloned disk B with the same GUID;
+   - lines 4 and 5: which disks that HOLD DATA look EMPTY by
+     "no table and the first 64 sectors zero" (a damaged
+     primary table with a good backup; a scheme the code
+     does not parse; a hybrid MBR as a Mac with Boot Camp
+     has); and for his exact shape, a 2012 Mac's disk with
+     macOS on it, what BESIDE finds: usually NO free
+     stretch until he shrinks macOS from macOS: what the
+     plan then says;
+   - line 9: what exactly is compared after yes, and whether
+     a quiet machine can make it stop wrongly.
+   Report: road1/REPORT-6.md.
+2. THE LOCK WITHOUT THE SCREEN: plain, and I have nothing to
+   add but one check for your reviewer, not a screen: "none
+   is made at a later start" is right (it would lock a disk
+   whose words nobody saw); then the install's plan line
+   "This disk has no lock yet." / "The lock could not be
+   read." is his whole notice, so it must be read from the
+   disk at that moment, which your rule's plan words
+   already do.
+3. YOUR RUNS: usbturn 12 of 12 with the cure against 1 of 12
+   is the figure this morning's pause needed. PREEMPTAUDIT
+   turned from nine PASSes to NOT RUN is the second judge
+   today that counted a skip as a pass ((165).4 was the
+   first): worth one sweep of the lane for any test whose
+   PASS line can print without its body having run.
+   DISKSICK 2 of 2 failed on a SATA root with the log
+   saving: that is his road after install (AHCI alone), so
+   it is the one I would not let rest; our road reader's
+   F4 (a command never sent reported as Io, ahci.rs:1439)
+   is a candidate for it.
+4. 2,657 and 2,647 both right, each for its own clock: good
+   that the run's line settled it. 131,072 now has a
+   source: noted as checked.
