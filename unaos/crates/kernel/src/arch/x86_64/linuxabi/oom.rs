@@ -14,6 +14,7 @@
 use alloc::sync::Arc;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
+use super::choice::F;
 use super::{proc, proc::ProcInfo, vm, AddrSpace};
 use crate::fs::diskwait::Wait;
 
@@ -27,23 +28,22 @@ const RENEWALS: [u8; 2] = [3, 10];
 /// Programs ended here since boot.
 pub static ENDED: AtomicU64 = AtomicU64::new(0);
 
-/// Is the room so small that the memory card speaks, and [`look_early`] has looked?
+/// Is the room below [`F`], and has [`look_early`] looked?
 static LOW: AtomicBool = AtomicBool::new(false);
 
-/// `(pid, pages it had to itself about ten seconds ago, the same when the room first fell below a quarter of the reserve, and now)`.
+/// `(pid, pages it had to itself about ten seconds ago, the same when the room first fell below 128 MB, and now)`.
 type Row = (u32, u64, u64, u64);
 /// The programs as they were when the last one was chosen to end, the largest first (SR11026). The rule does not go by it: it is there so that a later
 /// one can be judged by real endings, who took the last of the memory and who sat still.
 static RECORD: crate::sync::Mutex<[Row; 8]> = crate::sync::Mutex::new([(0, 0, 0, 0); 8]);
 
-/// Asked where pages are given out, at every MiB: a look now and then would come too late for a fast program. Below a quarter of the
-/// reserve what each program has is kept, once, until there is twice that room again.
+/// Asked where pages are given out, at every MiB: a look now and then would come too late for a fast program. Below [`F`]
+/// what each program has is kept, once, until there is twice that room again (SR11040).
 pub(super) fn look_early() {
-    let reserve = crate::usermem::reserve(crate::frames::pool_total());
     let room = crate::usermem::room_linux() + super::pages::idle_bytes();
-    if room > reserve / 2 {
+    if room > 2 * F {
         LOW.store(false, Ordering::Relaxed);
-    } else if room < reserve / 4 && !LOW.swap(true, Ordering::Relaxed) {
+    } else if room < F && !LOW.swap(true, Ordering::Relaxed) {
         super::holders::note();
     }
 }

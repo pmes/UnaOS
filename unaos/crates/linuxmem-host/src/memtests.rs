@@ -1358,10 +1358,23 @@ tests! {
         let of = |i: &Arc<ProcInfo>| *r.iter().find(|x| x.0 == i.pid).unwrap();
         assert_eq!(r[0].0, hog.pid);
         let (h, i) = (of(&hog), of(&idle));
-        let least = usermem::reserve(1024 * MB) / 4 / PAGE;
+        let least = 128 * MB / PAGE; // SR11040
         assert!((least - 512..least + 512).contains(&(h.3 - h.2)), "{h:?}, {least}");
         assert!(i.2 == i.3 && i.3 >= 100 * 256);
         assert!(i.1 == i.3 && h.1 == 0, "ten seconds ago");
+    }
+
+    /// SR11040: "when 128 MB were left" is 128 MB on a larger machine too, where a quarter of the reserve is 192.
+    f62_the_record_is_of_128_mb {
+        boot(6144);
+        full(700);
+        let hog = new("hog");
+        fill(&hog);
+        let late = new("late");
+        assert!(as_task(&late, || oom::again(&mut fs::diskwait::Wait::alone(), None)) && asked(&hog));
+        let h = oom::record()[0];
+        println!("   the hog took {} MB after the record", (h.3 - h.2) / 256);
+        assert!((126..130).contains(&((h.3 - h.2) / 256)));
     }
 
     /// The reader's b04 with the kernel's taking in another task than the one that asked: it is no part of the promise (SR11021).
