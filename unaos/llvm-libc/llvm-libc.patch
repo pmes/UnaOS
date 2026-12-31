@@ -403,12 +403,13 @@ Against: src/llvm-project of rust 76456a688bc0ed897fa23a677d4ddb5b3fdb575a
  #endif // LLVM_LIBC_SRC___SUPPORT_OSUTIL_SYSCALL_H
 --- a/libc/src/__support/StringUtil/platform_errors.h
 +++ b/libc/src/__support/StringUtil/platform_errors.h
-@@ -9,7 +9,7 @@
+@@ -9,7 +9,8 @@
  #ifndef LLVM_LIBC_SRC___SUPPORT_STRINGUTIL_PLATFORM_ERRORS_H
  #define LLVM_LIBC_SRC___SUPPORT_STRINGUTIL_PLATFORM_ERRORS_H
  
 -#if defined(__linux__) || defined(__Fuchsia__) || defined(__EMSCRIPTEN__)
-+#if defined(__linux__) || defined(__unaos__) || defined(__Fuchsia__) || defined(__EMSCRIPTEN__)
++#if defined(__linux__) || defined(__unaos__) || defined(__Fuchsia__) ||            \
++    defined(__EMSCRIPTEN__)
  #include "tables/linux_platform_errors.h"
  #else
  #include "tables/minimal_platform_errors.h"
@@ -609,8 +610,8 @@ Against: src/llvm-project of rust 76456a688bc0ed897fa23a677d4ddb5b3fdb575a
  // returned by this function.
  ThreadAtExitCallbackMgr *get_thread_atexit_callback_mgr();
  
-+// Give the calling thread its attributes and return them. For a thread which this
-+// library did not start, for example one started by the runtime of another
++// Give the calling thread its attributes and return them. For a thread which
++// this library did not start, for example one started by the runtime of another
 +// language, and which therefore has none.
 +ThreadAttributes *adopt_calling_thread();
 +
@@ -624,6 +625,37 @@ Against: src/llvm-project of rust 76456a688bc0ed897fa23a677d4ddb5b3fdb575a
  // Call the currently registered thread specific atexit callbacks. Useful for
  // implementing the thread_exit function.
  void call_atexit_callbacks(ThreadAttributes *attrib);
+--- a/libc/src/err/CMakeLists.txt
++++ b/libc/src/err/CMakeLists.txt
+@@ -9,6 +9,7 @@
+   HDRS
+     report.h
+   DEPENDS
++    libc.config.app_h
+     libc.hdr.errno_macros
+     libc.src.__support.arg_list
+     libc.src.__support.libc_errno
+--- a/libc/src/err/report.cpp
++++ b/libc/src/err/report.cpp
+@@ -15,6 +15,9 @@
+ 
+ #include "hdr/errno_macros.h"
+ #include "src/__support/CPP/string_view.h"
++#if defined(__unaos__)
++#include "config/app.h"
++#endif
+ #include "src/__support/OSUtil/io.h"
+ #include "src/__support/StringUtil/error_to_string.h"
+ #include "src/__support/arg_list.h"
+@@ -36,6 +39,8 @@
+   // TODO: Use a proper way to get progname if available.
+ #ifdef __linux__
+   progname = program_invocation_short_name;
++#elif defined(__unaos__)
++  progname = app.program_name;
+ #endif
+ 
+   char buffer[1024];
 --- a/libc/src/link/CMakeLists.txt
 +++ b/libc/src/link/CMakeLists.txt
 @@ -1,3 +1,7 @@

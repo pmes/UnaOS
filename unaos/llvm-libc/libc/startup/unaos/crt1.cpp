@@ -10,6 +10,7 @@
 #include "hdr/stdint_proxy.h"
 #include "hdr/sys_mman_macros.h"
 #include "hdr/types/size_t.h"
+#include "src/__support/OSUtil/path.h"
 #include "src/__support/OSUtil/syscall.h"
 #include "src/__support/OSUtil/unaos/syscall_wrappers/getrandom.h"
 #include "src/__support/OSUtil/unaos/syscall_wrappers/mmap.h"
@@ -159,6 +160,13 @@ static bool read_start_strings(int which, StartStrings &result) {
       give_up();
     args.count = static_cast<int>(page->argc);
     args.array = page->argv;
+  }
+
+  if (args.count > 0) {
+    app.program_name = args.array[0];
+    for (const char *c = args.array[0]; *c != '\0'; ++c)
+      if (*c == path::SEPARATOR)
+        app.program_name = c + 1;
   }
 
   // Initialize the POSIX global declared in unistd.h

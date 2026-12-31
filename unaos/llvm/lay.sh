@@ -10,7 +10,7 @@
 #
 #   <llvm-project>  src/llvm-project of the Rust project's pinned source (its git-commit-hash is COMMIT below)
 #   <out-dir>       a copy of it + clang/ here (our files) + llvm.patch (their lines),
-#                   + unaos/llvm-libc/libc + unaos/llvm-libc/llvm-libc.patch
+#                   + libc/ and compiler-rt/ of unaos/llvm-libc + its llvm-libc.patch
 #
 # Edit in <out-dir>; mkpatch.sh takes edits back.
 set -euo pipefail
@@ -32,7 +32,7 @@ chmod -R u+w "$out"
 cp -r "$here/clang" "$out/"
 patch -d "$out" -p1 --fuzz=0 --no-backup-if-mismatch --quiet < "$here/llvm.patch"
 if [ -n "$libc" ]; then
-    cp -r "$here/../llvm-libc/libc" "$out/"
+    cp -r "$here/../llvm-libc/libc" "$here/../llvm-libc/compiler-rt" "$out/"
     patch -d "$out" -p1 --fuzz=0 --no-backup-if-mismatch --quiet < "$here/../llvm-libc/llvm-libc.patch"
 fi
 echo "laid: LLVM with UnaOS${libc:+ and its C library}, in $out"

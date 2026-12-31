@@ -4,7 +4,8 @@
 #
 # Write llvm.patch again from an edited <out-dir> (see lay.sh): every line of the LLVM project's own files, outside
 # libc/, that differs from the pinned source. Our added files are not in it: each one that is here is copied back from
-# <out-dir>, and one that is only in <out-dir> is named, to be copied by hand. libc/ and compiler-rt/ belong to unaos/llvm-libc.
+# <out-dir>, and one that is only in <out-dir> is named, to be copied by hand. libc/ and compiler-rt/ belong to
+# unaos/llvm-libc.
 #
 #   unaos/llvm/mkpatch.sh <llvm-project> <out-dir>    writes unaos/llvm/llvm.patch
 #   unaos/llvm/mkpatch.sh --list                      one row per changed file: lines added, lines removed, name

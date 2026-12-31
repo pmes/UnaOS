@@ -27,6 +27,8 @@
 - Code is position independent by default, for the same reason as in the Rust target: the program is above 4 GiB.
   It is linked for its one address all the same, so `-pie`, `-static-pie` and `-shared` are errors.
 - No red zone on x86_64, as in the Rust target.
+- `-fno-plt` on x86_64: a call to a weak function that is not in the program loads its address, null, from the GOT. A
+  direct call cannot reach address 0 from where programs are, and the link would fail.
 - `crt1.o` and `-lc` from llvm-libc, `-lc++ -lm` for C++, the builtins, `-lunwind`. No `crtbegin.o`/`crtend.o`:
   llvm-libc's start code runs the constructors.
 - Headers and libraries from `<sysroot>/include` and `<sysroot>/lib`; without a sysroot from
@@ -34,11 +36,11 @@
 
 ## What needs no line
 
-- **lld**: nothing. The driver passes ordinary ELF options, and the ELF OSABI is 0 as for Linux.
+- **lld**: nothing. The driver passes ordinary ELF options, and the ELF OSABI is 0 as for Linux. It has to be this
+  tree's: LLD 18 cuts addresses short when it relaxes a GOT load in a static program above 2 GiB, and says nothing.
 - **LLVM's code generators**: nothing. Thread-local storage is the ordinary ELF form. The stack guard is the global
   `__stack_chk_guard`, not a slot at `%fs:0x28`; that choice is LLVM's default for an OS that it is not told more
   about, and it needs nothing from std on threads that std starts.
-- **`-fno-plt`**: a static link has no PLT.
 - **`__unix__`**: not defined. UnaOS is not in Rust's `unix` family either.
 - **libunwind**: no line, but it needs `dl_iterate_phdr` and `dladdr` (`<link.h>`, `<dlfcn.h>`) from llvm-libc, or
   `-D_LIBUNWIND_USE_DLADDR=0` for the second.

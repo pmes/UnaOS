@@ -3,10 +3,14 @@
 # LLVM's C library, libunwind, libc++abi and libc++, all of them static.
 #
 #   cmake -G Ninja -C clang/cmake/caches/UnaOS.cmake \
-#     -DUNAOS_KERNEL_HEADERS=<the folder that has unaos/syscall.h> llvm
+#     -DUNAOS_KERNEL_HEADERS=<the folder that has unaos/syscall.h> \
+#     -DUNAOS_CMAKE_MODULES=<the folder that has Platform/UnaOS.cmake> llvm
+#
+# CMake itself does not know UnaOS, so it needs the second folder.
 
 set(UNAOS_TARGETS "x86_64-unknown-unaos" CACHE STRING "")
 set(UNAOS_KERNEL_HEADERS "" CACHE PATH "")
+set(UNAOS_CMAKE_MODULES "" CACHE PATH "")
 
 set(CMAKE_BUILD_TYPE Release CACHE STRING "")
 set(LLVM_TARGETS_TO_BUILD "AArch64;X86" CACHE STRING "")
@@ -22,13 +26,23 @@ foreach(target ${UNAOS_TARGETS})
   set(BUILTINS_${target}_COMPILER_RT_BAREMETAL_BUILD ON CACHE BOOL "")
 
   list(APPEND RUNTIME_TARGETS "${target}")
-  set(RUNTIMES_${target}_CMAKE_SYSTEM_NAME Generic CACHE STRING "")
+  set(RUNTIMES_${target}_CMAKE_SYSTEM_NAME UnaOS CACHE STRING "")
+  set(RUNTIMES_${target}_CMAKE_MODULE_PATH "${UNAOS_CMAKE_MODULES}" CACHE STRING "")
   set(RUNTIMES_${target}_CMAKE_BUILD_TYPE Release CACHE STRING "")
   set(RUNTIMES_${target}_CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY CACHE STRING "")
-  set(RUNTIMES_${target}_LLVM_ENABLE_RUNTIMES "libc;libunwind;libcxxabi;libcxx" CACHE STRING "")
+  set(RUNTIMES_${target}_LLVM_ENABLE_RUNTIMES "compiler-rt;libc;libunwind;libcxxabi;libcxx" CACHE STRING "")
   set(RUNTIMES_${target}_RUNTIMES_USE_LIBC "llvm-libc" CACHE STRING "")
   set(RUNTIMES_${target}_LLVM_LIBC_FULL_BUILD ON CACHE BOOL "")
   set(RUNTIMES_${target}_LIBC_KERNEL_HEADERS "${UNAOS_KERNEL_HEADERS}" CACHE STRING "")
+  # The C library's malloc is Scudo. Nothing else of compiler-rt is built here.
+  set(RUNTIMES_${target}_LLVM_LIBC_INCLUDE_SCUDO ON CACHE BOOL "")
+  set(RUNTIMES_${target}_COMPILER_RT_BUILD_SCUDO_STANDALONE_WITH_LLVM_LIBC ON CACHE BOOL "")
+  set(RUNTIMES_${target}_COMPILER_RT_SCUDO_STANDALONE_BUILD_SHARED OFF CACHE BOOL "")
+  set(RUNTIMES_${target}_COMPILER_RT_SANITIZERS_TO_BUILD scudo_standalone CACHE STRING "")
+  set(RUNTIMES_${target}_COMPILER_RT_DEFAULT_TARGET_ONLY ON CACHE BOOL "")
+  foreach(part BUILTINS GWP_ASAN XRAY LIBFUZZER PROFILE MEMPROF ORC CTX_PROFILE)
+    set(RUNTIMES_${target}_COMPILER_RT_BUILD_${part} OFF CACHE BOOL "")
+  endforeach()
   set(RUNTIMES_${target}_LIBUNWIND_ENABLE_SHARED OFF CACHE BOOL "")
   set(RUNTIMES_${target}_LIBUNWIND_USE_COMPILER_RT ON CACHE BOOL "")
   set(RUNTIMES_${target}_LIBCXXABI_ENABLE_SHARED OFF CACHE BOOL "")

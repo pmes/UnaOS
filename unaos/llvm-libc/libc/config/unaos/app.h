@@ -18,6 +18,9 @@ namespace LIBC_NAMESPACE_DECL {
 struct AppProperties {
   // Environment data.
   uintptr_t *env_ptr = nullptr;
+
+  // The last component of the first argument.
+  const char *program_name = "";
 };
 
 [[gnu::weak]] extern AppProperties app;

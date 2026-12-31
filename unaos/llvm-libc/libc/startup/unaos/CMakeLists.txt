@@ -8,6 +8,7 @@ add_object_library(
     libc.hdr.types.size_t
     libc.include.sys_syscall
     libc.src.__support.OSUtil.osutil
+    libc.src.__support.OSUtil.path
     libc.src.__support.OSUtil.unaos.syscall_wrappers.getrandom
     libc.src.__support.OSUtil.unaos.syscall_wrappers.mmap
     libc.src.__support.macros.config
