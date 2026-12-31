@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Needs the cargo and rustc that unaos/std/lay.sh lays; build.sh names the target's file.
+[unstable]
+build-std = ["std", "panic_unwind"]
+build-std-features = ["panic-unwind"]
+json-target-spec = true
