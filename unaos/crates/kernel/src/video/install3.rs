@@ -568,7 +568,7 @@ pub(super) fn key(st: super::State, c: u8) -> bool {
                     Some(_) => true,
                     None => false,
                 };
-                let test = m.dry || TEST.load(Ordering::Relaxed); // a dry run writes nothing and may go on without a source
+                let test = m.dry || TEST.load(Ordering::Relaxed); // the dry run goes on and is refused where the write would be
                 if ok && m.source().is_err() && !test {
                     m.note = Some("nothing was written: there is no disk to copy UnaOS from");
                 } else if ok {
@@ -835,8 +835,8 @@ pub fn selftest() {
             m.outcome.as_ref().is_some_and(|o| o.0),
             m.outcome.as_ref().is_some_and(|o| o.1),
             m.outcome.as_ref().map_or(String::new(), |o| o.2.clone()),
-            // nothing past the grant ran: every later stage that was reported is `dry`
-            m.stages.iter().filter(|(n, _)| matches!(n.as_str(), "snapshot" | "gpt" | "esp" | "unafs" | "fsck" | "grow")).all(|(_, w)| w.starts_with("dry") || w.starts_with("fail (plan")),
+            // nothing past the last check ran: every stage that writes is `dry`
+            m.stages.iter().filter(|(n, _)| matches!(n.as_str(), "gpt" | "esp" | "unafs" | "fsck" | "grow")).all(|(_, w)| w.starts_with("dry") || w.starts_with("fail (plan")),
             m.offered_reboot,
         ),
         None => (false, false, false, String::new(), false, false),
