@@ -2958,3 +2958,4 @@ BOOT GUIDE SCREENS: 1 first-user form (name, password, again). 2 "Your recovery 
 == CLOUD (335),(336) read (10359 lines): shapes: owner bits in FileStat flags; 87 SYS_FILE_RENAME_NEW; 88 SYS_CONSOLE_SIZE; 99 SYS_HOST_NAME; saved fold/SMALLCALLS-335.txt. Sent (239). Next (240). ==
 == SOCKETS builder: 121-132 written over loopback 5aa803231 (x86 type-checks; not booted); cards still on old stacks; loopback = 2nd smoltcp interface; NET-1.md + net-tests.sh copied to fold. ==
 == FILES builder: STAT_HAS_OWNER=16, STAT_OWNED=32; 7fd4a00b0 (busy root record/ancestor errors; does NOT cure USB listing). Sent (240). Next (241). ==
+== TOOLCHAIN: hello-cxx.ELF linked (sha da167b7d..., stand-in clang 21, patches 3/5/6); C function probe lists; host build ~half. CLOUD (337) read (10383): FILESYSTEM=OFF goes; asks coming: volume sizes, open-at. Sent (241). Next (242). ==
