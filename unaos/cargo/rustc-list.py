@@ -319,7 +319,7 @@ def gather(root, lists):
     for name in sorted(set(re.findall(r"\{SRC\}/crates/([^/\t\n]+)", text))):
         shutil.copytree(f"{registry()}/{name}", f"{root}/crates/{name}")
     shutil.copytree(toolchain(REPO + "/unaos") + "/lib/rustlib/src/rust/library", root + "/rust-src/library")
-    tops = sorted(set(re.findall(r"\{SRC\}/UnaOS/([^/\t\n]+)/", text)))
+    tops = sorted(set(re.findall(r"\{SRC\}/UnaOS/([^/\t\n]+)[/\t\n]", text)))
     for name in subprocess.check_output(["git", "ls-files", "-z"] + tops, cwd=REPO, text=True).split("\0"):
         if name and os.path.isfile(f"{REPO}/{name}"):
             os.makedirs(os.path.dirname(f"{root}/UnaOS/{name}"), exist_ok=True)
