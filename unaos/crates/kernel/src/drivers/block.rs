@@ -4357,6 +4357,8 @@ fn take_block_loan() -> Result<BlockLoan, XhciClaimError> {
     match xhci::claim() {
         Ok(l) => {
             if loan_poll_yield_skip() || loan_ptp_yield_wait() { drop(l); crate::arch::sched::preemptoff::put(held); return Err(XhciClaimError::Busy); } let tag = crate::arch::percpu::this_cpu().cpu_index.saturating_add(1); loan_shed_arm(); loan_held_set(held); loan_yield_close(); // XHCILOANPTPYIELDPOLLSKIP (Z86): the xhci-poll take inside an open PTP yield window goes straight back (unpublished, the closer left OPEN). XHCILOANFAILHOLD (Z66): the loan's age starts here, its shed mark cleared. XHCILOANPTPYIELDPOLLTAKE (Z82): an open PTP yield window records its closer BEFORE the publish below. XHCILOANPTPYIELDPTPWAIT (Z90): so does a second PTP claimant's take (claim_only's mark, not the window's holder), which then waits the window out in claim_xhci_for_io's hlt loop
+            #[cfg(feature = "witness")]
+            usbturn::took();
             BLOCK_LOAN_CPU.store(tag, core::sync::atomic::Ordering::Release);
             Ok(BlockLoan { loan: Some(l), tag })
         }
@@ -4414,6 +4416,8 @@ fn masked_loan_wait() -> Result<BlockLoan, BlockError> {
     let code = if why.get() == 0 { 3 } else { why.get() };
     LOAN_LAST_WHY.store(code, core::sync::atomic::Ordering::Relaxed);
     LOAN_MASKED_BUSY.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+    #[cfg(feature = "witness")]
+    usbturn::refused(code);
     say_loan_refusal("block", code, t0); // XHCILOANPTPCOPY (Z69): the ONE refusal line and latch, `who=` named
     Err(BlockError::Busy)
 }
@@ -6326,5 +6330,44 @@ pub mod usbshort {
             w(whole, "ok"), w(s1, "error"), w(s2, "error"), w(after, "ok"), w(refused, "refused"),
             if whole && s1 && s2 && after && refused { "PASS" } else { "FAIL" }
         );
+    }
+}
+
+// ===================== USBTURN (LEDGER SR11149) — a save on a USB disk waits its turn, it does not spend tries =====================
+
+/// Who has the USB controller, and who had it when a save was last refused.
+#[cfg(target_arch = "x86_64")]
+pub mod usbturn {
+    use super::*;
+    #[cfg(feature = "witness")]
+    use core::sync::atomic::Ordering::Relaxed;
+
+    #[cfg(feature = "witness")]
+    static HAS: crate::drivers::masklock::MaskedMutex<&'static str> = crate::drivers::masklock::MaskedMutex::new("-");
+    #[cfg(feature = "witness")]
+    static HAD: crate::drivers::masklock::MaskedMutex<(&'static str, &'static str)> = crate::drivers::masklock::MaskedMutex::new(("-", "-"));
+
+    #[cfg(feature = "witness")]
+    pub(super) fn took() {
+        *HAS.lock() = crate::arch::sched::current_name().unwrap_or("-");
+    }
+
+    #[cfg(feature = "witness")]
+    pub(super) fn refused(code: u8) {
+        // A block holder that waits on its disk for long withdraws its publication; any other unpublished one took the bare claim.
+        let shed = code == 1 && LOAN_SHED.load(Relaxed);
+        let who = if code != 1 || shed { *HAS.lock() } else { "a-poll" };
+        *HAD.lock() = (who, if shed { "slow-transfer" } else { loan_why_word(code) });
+    }
+
+    /// `(who, why)` of the last refusal.
+    #[cfg(feature = "witness")]
+    pub fn had() -> (&'static str, &'static str) {
+        *HAD.lock()
+    }
+
+    /// Is the disk of `h` behind the USB controller, which does one command at a time for all of them?
+    pub fn on_usb(h: BlockHandle) -> bool {
+        matches!(h, BlockHandle::Global | BlockHandle::Usb)
     }
 }

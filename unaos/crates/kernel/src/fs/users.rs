@@ -4088,6 +4088,8 @@ fn keyboot_key_root(name: &[u8], password: &[u8]) {
             Some(Err(_)) => return why("seal"), None => return why("no-keyring"), // no `lumen`: no keyring module, so no slot is sealed
         };
         let seal_ms = crate::arch::ms().saturating_sub(t0); crate::fs::unafs::keyboot_adopt(h, slot.unwrap(&::unafs::Unlock::Recovery(words.as_str())).ok()); // crawl B 2: the open root's key, parked BEFORE the slot lands (the words' HKDF unwrap, no second Argon2id), so this boot's rebinds open the keyed root
+        #[cfg(all(feature = "witness", feature = "tests-at-boot", feature = "unafs"))]
+        let _busy = SlotBusy::for_name(name);
         if !crate::fs::unafs::with_unafs(|fs| fs.set_key_slot(slot.clone()).is_ok()).unwrap_or(false) {
             crate::fs::unafs::keyboot_adopt(h, None); return why("slot-write"); // crawl B 2: not keyed — the key goes (wiped)
         }
@@ -6276,4 +6278,27 @@ fn seat_leave_unreadable(next: seatm::Screen) {
     #[cfg(not(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
     let _ = why;
     ACCT_UNREAD_PENDING.store(false, Ordering::Release);
+}
+
+/// NOLOCK (LEDGER SR11147), the lane's fault: for a first user named `nolock` the disk is busy whenever the lock is written, twice.
+#[cfg(all(feature = "witness", feature = "tests-at-boot", feature = "unafs"))]
+struct SlotBusy;
+
+#[cfg(all(feature = "witness", feature = "tests-at-boot", feature = "unafs"))]
+impl SlotBusy {
+    fn for_name(name: &[u8]) -> Option<SlotBusy> {
+        static ROUND: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+        if name != b"nolock" || ROUND.fetch_add(1, core::sync::atomic::Ordering::Relaxed) >= 2 {
+            return None;
+        }
+        crate::fs::unafs::writeheal::slot_busy(true);
+        Some(SlotBusy)
+    }
+}
+
+#[cfg(all(feature = "witness", feature = "tests-at-boot", feature = "unafs"))]
+impl Drop for SlotBusy {
+    fn drop(&mut self) {
+        crate::fs::unafs::writeheal::slot_busy(false);
+    }
 }

@@ -1126,6 +1126,7 @@ static TXN_DECLINED_DURABLE: core::sync::atomic::AtomicU32 =
 /// UNAFSTXN: census one `with_unafs` call that restarted. `recovered` distinguishes a transaction
 /// that went on to settle from one that exhausted the bound and returned [`MountError::Busy`].
 #[cfg(feature = "witness")]
+#[track_caller]
 fn note_txn_restarts(restarts: u32, recovered: bool) {
     if restarts == 0 {
         return;
@@ -1133,13 +1134,29 @@ fn note_txn_restarts(restarts: u32, recovered: bool) {
     let calls = TXN_CALLS_RESTARTED.fetch_add(1, Ordering::Relaxed) + 1;
     let total = TXN_RESTART_TOTAL.fetch_add(restarts, Ordering::Relaxed) + restarts;
     serial_println!(
-        ":: UNAFSTXN: unafs txn restarted on Busy — restarts={} verdict={} boot_txns_restarted={} boot_restarts={} declined_durable={} ::",
+        ":: UNAFSTXN: unafs txn restarted on Busy — restarts={} verdict={} boot_txns_restarted={} boot_restarts={} declined_durable={}{} ::",
         restarts,
         if recovered { "recovered" } else { "EXHAUSTED" },
         calls,
         total,
         TXN_DECLINED_DURABLE.load(Ordering::Relaxed),
+        restarted_by(),
     );
+}
+
+/// Whose call it was, and who had the USB controller.
+#[cfg(feature = "witness")]
+#[track_caller]
+fn restarted_by() -> String {
+    let at = core::panic::Location::caller();
+    let by = format!(" by={}@{}:{}", crate::arch::sched::current_name().unwrap_or("-"), at.file().rsplit('/').next().unwrap_or("-"), at.line());
+    #[cfg(target_arch = "x86_64")]
+    {
+        let (who, why) = block::usbturn::had();
+        format!("{} who={} why={}", by, who, why)
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    by
 }
 
 /// UNAFSTXN: default-quiet build — the census is compiled out.
@@ -8387,7 +8404,7 @@ pub mod writeheal {
     #[cfg(all(feature = "witness", feature = "tests-at-boot"))]
     pub(super) use probe::{refuse, refuse_flush};
     #[cfg(all(feature = "witness", feature = "tests-at-boot"))]
-    pub use probe::selftest;
+    pub use probe::{selftest, slot_busy};
     #[cfg(all(feature = "witness", feature = "tests-at-boot", target_arch = "x86_64", feature = "linuxabi"))]
     pub use probe::many::pauses;
 
@@ -8416,6 +8433,19 @@ pub mod writeheal {
         }
         /// One bit per notice the person would have been shown (`super::words`).
         static TOLD: AtomicU32 = AtomicU32::new(0);
+
+        /// The current task's writes of block 0, where the lock of a volume is, answer busy (`off`: no more).
+        pub fn slot_busy(on: bool) {
+            if let (true, Some(span)) = (on, locate_bound()) {
+                ROOT_LBA.store(span.base_lba, Ordering::Relaxed);
+                AS_BUSY.store(true, Ordering::Relaxed);
+                READS_OK.store(true, Ordering::Relaxed);
+                WHO.store(crate::arch::sched::current_id().unwrap_or(0), Ordering::Release);
+            } else {
+                WHO.store(0, Ordering::Release);
+                READS_OK.store(false, Ordering::Relaxed);
+            }
+        }
 
         fn armed() -> bool {
             let w = WHO.load(Ordering::Acquire);
@@ -8926,4 +8956,71 @@ pub fn disksick_leg() -> (&'static str, &'static str) {
     .ok()
     .flatten()
     .unwrap_or(("FAIL(no-device)", "NOT-RUN(no-device)"))
+}
+
+/// USBTURN (LEDGER SR11149), `tests usbturn`: saves on a system volume on a USB disk while another task keeps the controller, as a poll or
+/// a slow transfer does. None may fail, and none may close the volume. Then one that keeps it past the bound: the save is refused, in
+/// time and with nothing begun, and the next one is made.
+#[cfg(all(target_arch = "x86_64", feature = "witness", feature = "tests-at-boot"))]
+pub mod usbturn_wit {
+    use super::*;
+    use core::sync::atomic::{AtomicBool, AtomicU64, AtomicU8};
+
+    static STOP: AtomicBool = AtomicBool::new(false);
+    static HELD: AtomicU8 = AtomicU8::new(0);
+    static OVER: AtomicBool = AtomicBool::new(true);
+    static HOLD_MS: AtomicU64 = AtomicU64::new(0);
+
+    fn holder(_: usize) {
+        while !STOP.load(Ordering::Acquire) {
+            block::blkbusy_hold_loan(HOLD_MS.load(Ordering::Relaxed), &HELD);
+            crate::arch::sched::sleep_ms(3);
+        }
+        OVER.store(true, Ordering::Release);
+    }
+
+    fn save(i: u32) -> bool {
+        crate::shell::vfs_mount_table().write("/var/log/usbturn", 0, &[i as u8; 9000], crate::fs::vfs::KERNEL_PRINCIPAL).is_ok()
+    }
+
+    /// `n` saves against a holder of `ms`: how many were made, was the volume closed, the longest (ms).
+    fn run(n: u32, ms: u64) -> (u32, bool, u64) {
+        STOP.store(false, Ordering::Release);
+        OVER.store(false, Ordering::Release);
+        HELD.store(0, Ordering::Release);
+        HOLD_MS.store(ms, Ordering::Relaxed);
+        let me = crate::arch::percpu::this_cpu().cpu_index as usize;
+        crate::arch::sched::spawn("usbturn-hold", holder, 0, crate::arch::sched::sibling_online_cpu(me), crate::arch::sched::PRIO_NORMAL);
+        let t0 = crate::arch::ms();
+        while HELD.load(Ordering::Acquire) != 1 && crate::arch::ms() - t0 < 10_000 {
+            crate::arch::sched::sleep_ms(1);
+        }
+        let (mut ok, mut shut, mut max) = (0, false, 0);
+        for i in 0..n {
+            let t = crate::arch::ms();
+            ok += save(i) as u32;
+            shut |= writeheal::shut();
+            max = max.max(crate::arch::ms() - t);
+        }
+        STOP.store(true, Ordering::Release);
+        while !OVER.load(Ordering::Acquire) && crate::arch::ms() - t0 < 60_000 {
+            crate::arch::sched::sleep_ms(5);
+        }
+        (ok, shut, max)
+    }
+
+    pub fn selftest() {
+        if !crate::arch::without_interrupts(|| *LAST_BOUND.lock()).is_some_and(block::usbturn::on_usb) {
+            return serial_println!(":: USBTURN: -> SKIP (the system volume is not on a USB disk) ::");
+        }
+        let (ok, shut, max) = run(12, 60);
+        let (dead, dead_shut, dead_ms) = run(1, 12_000);
+        let again = save(99);
+        let _ = crate::shell::vfs_mount_table().unlink("/var/log/usbturn", crate::fs::vfs::KERNEL_PRINCIPAL);
+        let pass = ok == 12 && !shut && dead == 0 && !dead_shut && dead_ms < 9_000 && again;
+        serial_println!(
+            ":: USBTURN: saves={}/12 closed={} max_ms={} kept_from_it={} closed={} ms={} after={} -> {} ::",
+            ok, shut as u8, max, if dead == 0 { "refused" } else { "made" }, dead_shut as u8, dead_ms, if again { "made" } else { "FAIL" }, if pass { "PASS" } else { "FAIL" }
+        );
+    }
 }
