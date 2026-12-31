@@ -2981,3 +2981,4 @@ BOOT GUIDE SCREENS: 1 first-user form (name, password, again). 2 "Your recovery 
 == CLOUD (355) read (10810): paths not a finding; BOOTLOADER NOT REPRODUCIBLE (lld timestamp + PDB id); check run here: 12 bytes differ each target. Cure (/Brepro + /DEBUG:NONE in builder+arroyo) -> pipes builder. Sent (252). Next (253). ==
 == CLOUD (356) read (10848): std has 140-145 at native b465f48f99 (66 checks). Asked files builder what HOME is at each start. Bootloader repro cure sent to pipes builder. ==
 == CLOUD (357) read (10891): x.py run for bench in rustctarget 7f57f45c77 BUILD-1.md (copy fold/XPY-BUILD-1.md); given to toolchain builder after build.sh from the top. ==
+== Sent (253): HOME answers; x.py builds 1+2 queued with toolchain builder. Next (254). ==

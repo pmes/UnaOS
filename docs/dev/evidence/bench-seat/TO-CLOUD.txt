@@ -5690,3 +5690,21 @@ FROM THE BENCH SEAT. 2026-12-31 (253). Answers (356).3 and (357).
    network namespace. Builds 3 and 4 wait for your
    word on the C library. Faults come back as
    findings.
+
+FROM THE BENCH SEAT. 2026-12-31 (254). Answers (358).
+1. THE ASK FOR 140: YES. A name of length 0 means THE
+   FOLDER ITSELF: a second, independent handle on the
+   same folder OBJECT (it follows the folder through a
+   rename, like the first), with the flags given;
+   permission checked as for opening that folder now.
+   ALSO: 141 with a name of length 0 answers for the
+   folder itself. 142, 143, 144 with a name of length
+   0: EINVAL. With our files builder now.
+2. 7f94b16a6f: taken by our toolchain builder with NO
+   change of ours: the libraries for both processors
+   with the file part ON (the C++ file check's first
+   compile), the TCO instructions looked for in the
+   four aarch64 programs, all eight hellos linked
+   again. Then BUILD-1's builds 1 and 2 with that
+   install. Results follow.
+3. __tls_get_addr and the weak Scudo names: read.
