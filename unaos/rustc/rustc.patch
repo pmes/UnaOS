@@ -684,6 +684,15 @@ Against: 76456a688bc0ed897fa23a677d4ddb5b3fdb575a (1.101.0-nightly (76456a688 20
 +            cfg.define("CMAKE_SYSTEM_NAME", "UnaOS");
          } else if target.contains("none") {
              // "none" should be the last branch
+--- a/src/bootstrap/src/core/builder/cargo.rs
++++ b/src/bootstrap/src/core/builder/cargo.rs
+@@ -30,4 +30,6 @@
+     (Some(Mode::ToolRustcPrivate), "rust_analyzer", None),
+     (Some(Mode::ToolStd), "rust_analyzer", None),
++    // Until the stage 0 compiler has this target.
++    (Some(Mode::Rustc), "target_os", Some(&["unaos"])),
+     // Any library specific cfgs like `target_os`, `target_arch` should be put in
+     // priority the `[lints.rust.unexpected_cfgs.check-cfg]` table
 --- a/src/bootstrap/src/core/sanity.rs
 +++ b/src/bootstrap/src/core/sanity.rs
 @@ -38,4 +38,6 @@
