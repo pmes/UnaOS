@@ -59,9 +59,16 @@ interface is WRITTEN: exec-nativefiles 47fbbcf8a (`kernel/src/handle.rs`),
 type-checked on both processors, not booted; the killed-sleeper cure is in it.
 DUP is final: 109 (handle, onto).
 
-SOCKETS (no numbers yet, PLANNED, no builder yet): cargo, std::net and the C
-library need them. The std side writes the shape it needs; the kernel side
-says what the kernel's network code offers today.
+SOCKETS (numbers 121 to 139 kept; WRITING, exec-nativenet): cargo, std::net and
+the C library need them. The std side writes the shape. WHAT IS THERE TODAY
+(read 2026-12-31, docs/dev/evidence/bench-seat/reviews/net/NET-TODAY.txt): an
+old socket family (calls 40 to 48) on IPv4 that programs use on x86, but in the
+old 8-slot table, so poll, read, write and dup do not know sockets; nothing
+wakes a program when a packet arrives; the stack is written twice (once per
+processor) and is off by default on aarch64; 6 sockets a program, 2 KiB
+buffers; no loopback, no IPv6, no socket options, no true error names; a fixed
+random seed. The new family on handles replaces the old one; the old numbers
+are removed when the existing programs have moved.
 
 ## 2. Loader (bench seat, exec-nativeload; its builder has handed back)
 
