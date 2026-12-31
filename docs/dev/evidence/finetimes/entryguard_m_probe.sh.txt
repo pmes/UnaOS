@@ -1,0 +1,11 @@
+#!/bin/bash
+# entryguard_m_probe.sh.txt <stage tree with join-0d-entryguard-m.patch applied> [off|own|old]: the guard of the patch on the host. Cuts `entry_own`
+# and `entry_alone` out of the kernel's fs/vfs.rs, unchanged but for the crate's path, puts them beside entryguard_m_probe.rs.txt in that tree's unafs tests
+# and runs them. `off` = the same roads without the guard, `own` = by the inode's words alone, `old` = version b's `.new2` (all red). The two files are taken away again.
+set -e
+H=$(cd "$(dirname "$0")" && pwd); W=$1; T=$W/unaos/libs/fs/unafs/tests
+trap 'rm -f "$T/entryguard_probe.rs" "$T/entryguard_lift.rs"' EXIT
+awk '/^fn entry_(own|alone)\(/{f=1} f{print} f&&/^}$/{f=0}' "$W/unaos/crates/kernel/src/fs/vfs.rs" | sed 's|::unafs::|unafs::|g' > "$T/entryguard_lift.rs"
+[ -s "$T/entryguard_lift.rs" ]
+cp "$H/entryguard_m_probe.rs.txt" "$T/entryguard_probe.rs"
+cd "$W"; GUARD=${2:-on} SECOND=$([ "$2" = old ] && echo old || echo on) cargo test --offline -j 2 -p unafs --test entryguard_probe -- --nocapture --test-threads 2

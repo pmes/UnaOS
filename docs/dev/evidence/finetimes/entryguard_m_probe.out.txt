@@ -1,0 +1,124 @@
+entryguard_m_probe.sh.txt with join-0d-entryguard-m.patch, stage cad484287 (the crate's own event lines left out)
+
+== on
+v3: 9 cuts before, 2 after the move
+v4: 9 cuts before, 2 after the move
+v5: 9 cuts before, 2 after the move
+v6: 14 cuts before, 4 after the move
+v7: 14 cuts before, 2 after the move
+test a_cut_move_never_leaves_a_file_that_is_refused ... ok
+test a_file_a_snapshot_shares_is_saved_over ... ok
+test a_flip_in_the_files_own_words ... ok
+test a_damaged_leftover_does_not_stop_the_saves ... ok
+test a_moved_file_is_saved_over ... ok
+test a_sound_volume_of_every_form_takes_saves_and_deletes ... ok
+test an_inode_that_says_nothing_goes_through ... ok
+test all_names_taken_is_an_error ... ok
+test every_inode_has_one_name ... ok
+test another_files_number ... ok
+test the_numbers_2_3_4_are_refused ... ok
+v3, 582 flips. no guard: 0 stopped, 570 another file lost, 4 mount no more; the inode's words alone: 12 stopped, 570 another file lost, 0 mount no more; the patch: 508 stopped, 74 another file lost, 0 mount no more
+v4, 582 flips. no guard: 0 stopped, 570 another file lost, 4 mount no more; the inode's words alone: 12 stopped, 570 another file lost, 0 mount no more; the patch: 508 stopped, 74 another file lost, 0 mount no more
+v5, 582 flips. no guard: 0 stopped, 570 another file lost, 4 mount no more; the inode's words alone: 12 stopped, 570 another file lost, 0 mount no more; the patch: 508 stopped, 74 another file lost, 0 mount no more
+v6, 582 flips. no guard: 0 stopped, 570 another file lost, 4 mount no more; the inode's words alone: 486 stopped, 96 another file lost, 0 mount no more; the patch: 582 stopped, 0 another file lost, 0 mount no more
+v7, 582 flips. no guard: 0 stopped, 570 another file lost, 4 mount no more; the inode's words alone: 486 stopped, 96 another file lost, 0 mount no more; the patch: 582 stopped, 0 another file lost, 0 mount no more
+test what_it_stops ... ok
+v6: bits of the inode block that make a save fail for the guard: the inode's words alone 70, the patch 70
+v7: bits of the inode block that make a save fail for the guard: the inode's words alone 70, the patch 70
+test what_it_costs ... ok
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 52.38s
+
+== off
+v3: 9 cuts before, 2 after the move
+thread 'a_damaged_leftover_does_not_stop_the_saves' (114223) panicked at unaos/libs/fs/unafs/tests/entryguard_probe.rs:441:69:
+v3 4: NotLanded { cause: NotFound, unwound: true }
+test a_damaged_leftover_does_not_stop_the_saves ... FAILED
+v4: 9 cuts before, 2 after the move
+test a_file_a_snapshot_shares_is_saved_over ... ok
+v5: 9 cuts before, 2 after the move
+thread 'a_flip_in_the_files_own_words' (114227) panicked at unaos/libs/fs/unafs/tests/entryguard_probe.rs:351:9:
+test a_flip_in_the_files_own_words ... FAILED
+v6: 14 cuts before, 4 after the move
+v7: 14 cuts before, 2 after the move
+test a_cut_move_never_leaves_a_file_that_is_refused ... ok
+test a_moved_file_is_saved_over ... ok
+thread 'all_names_taken_is_an_error' (114230) panicked at unaos/libs/fs/unafs/tests/entryguard_probe.rs:464:9:
+test all_names_taken_is_an_error ... FAILED
+test an_inode_that_says_nothing_goes_through ... ok
+thread 'another_files_number' (114232) panicked at unaos/libs/fs/unafs/tests/entryguard_probe.rs:314:17:
+test another_files_number ... FAILED
+test every_inode_has_one_name ... ok
+test a_sound_volume_of_every_form_takes_saves_and_deletes ... ok
+thread 'the_numbers_2_3_4_are_refused' (114234) panicked at unaos/libs/fs/unafs/tests/entryguard_probe.rs:298:5:
+test the_numbers_2_3_4_are_refused ... FAILED
+v3, 582 flips. no guard: 0 stopped, 570 another file lost, 4 mount no more; the inode's words alone: 12 stopped, 570 another file lost, 0 mount no more; the patch: 508 stopped, 74 another file lost, 0 mount no more
+v4, 582 flips. no guard: 0 stopped, 570 another file lost, 4 mount no more; the inode's words alone: 12 stopped, 570 another file lost, 0 mount no more; the patch: 508 stopped, 74 another file lost, 0 mount no more
+v5, 582 flips. no guard: 0 stopped, 570 another file lost, 4 mount no more; the inode's words alone: 12 stopped, 570 another file lost, 0 mount no more; the patch: 508 stopped, 74 another file lost, 0 mount no more
+v6, 582 flips. no guard: 0 stopped, 570 another file lost, 4 mount no more; the inode's words alone: 486 stopped, 96 another file lost, 0 mount no more; the patch: 582 stopped, 0 another file lost, 0 mount no more
+v7, 582 flips. no guard: 0 stopped, 570 another file lost, 4 mount no more; the inode's words alone: 486 stopped, 96 another file lost, 0 mount no more; the patch: 582 stopped, 0 another file lost, 0 mount no more
+test what_it_stops ... ok
+v6: bits of the inode block that make a save fail for the guard: the inode's words alone 70, the patch 70
+v7: bits of the inode block that make a save fail for the guard: the inode's words alone 70, the patch 70
+test what_it_costs ... ok
+test result: FAILED. 8 passed; 5 failed; 0 ignored; 0 measured; 0 filtered out; finished in 51.04s
+
+== own
+v3: 9 cuts before, 2 after the move
+thread 'a_damaged_leftover_does_not_stop_the_saves' (114974) panicked at unaos/libs/fs/unafs/tests/entryguard_probe.rs:434:17:
+test a_damaged_leftover_does_not_stop_the_saves ... FAILED
+v4: 9 cuts before, 2 after the move
+v5: 9 cuts before, 2 after the move
+test a_file_a_snapshot_shares_is_saved_over ... ok
+v6: 14 cuts before, 4 after the move
+test a_flip_in_the_files_own_words ... ok
+v7: 14 cuts before, 2 after the move
+test a_cut_move_never_leaves_a_file_that_is_refused ... ok
+test a_moved_file_is_saved_over ... ok
+thread 'all_names_taken_is_an_error' (114979) panicked at unaos/libs/fs/unafs/tests/entryguard_probe.rs:464:9:
+test all_names_taken_is_an_error ... FAILED
+test an_inode_that_says_nothing_goes_through ... ok
+thread 'another_files_number' (114981) panicked at unaos/libs/fs/unafs/tests/entryguard_probe.rs:314:17:
+test another_files_number ... FAILED
+test every_inode_has_one_name ... ok
+test a_sound_volume_of_every_form_takes_saves_and_deletes ... ok
+test the_numbers_2_3_4_are_refused ... ok
+v3, 582 flips. no guard: 0 stopped, 570 another file lost, 4 mount no more; the inode's words alone: 12 stopped, 570 another file lost, 0 mount no more; the patch: 508 stopped, 74 another file lost, 0 mount no more
+v4, 582 flips. no guard: 0 stopped, 570 another file lost, 4 mount no more; the inode's words alone: 12 stopped, 570 another file lost, 0 mount no more; the patch: 508 stopped, 74 another file lost, 0 mount no more
+v5, 582 flips. no guard: 0 stopped, 570 another file lost, 4 mount no more; the inode's words alone: 12 stopped, 570 another file lost, 0 mount no more; the patch: 508 stopped, 74 another file lost, 0 mount no more
+v6, 582 flips. no guard: 0 stopped, 570 another file lost, 4 mount no more; the inode's words alone: 486 stopped, 96 another file lost, 0 mount no more; the patch: 582 stopped, 0 another file lost, 0 mount no more
+v7, 582 flips. no guard: 0 stopped, 570 another file lost, 4 mount no more; the inode's words alone: 486 stopped, 96 another file lost, 0 mount no more; the patch: 582 stopped, 0 another file lost, 0 mount no more
+test what_it_stops ... ok
+v6: bits of the inode block that make a save fail for the guard: the inode's words alone 70, the patch 70
+v7: bits of the inode block that make a save fail for the guard: the inode's words alone 70, the patch 70
+test what_it_costs ... ok
+test result: FAILED. 10 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 45.74s
+
+== old
+thread 'a_damaged_leftover_does_not_stop_the_saves' (115664) panicked at unaos/libs/fs/unafs/tests/entryguard_probe.rs:82:36:
+test a_damaged_leftover_does_not_stop_the_saves ... FAILED
+v3: 9 cuts before, 2 after the move
+test a_file_a_snapshot_shares_is_saved_over ... ok
+v4: 9 cuts before, 2 after the move
+v5: 9 cuts before, 2 after the move
+test a_flip_in_the_files_own_words ... ok
+v6: 14 cuts before, 4 after the move
+v7: 14 cuts before, 2 after the move
+test a_cut_move_never_leaves_a_file_that_is_refused ... ok
+test a_moved_file_is_saved_over ... ok
+thread 'all_names_taken_is_an_error' (115669) panicked at unaos/libs/fs/unafs/tests/entryguard_probe.rs:465:9:
+test all_names_taken_is_an_error ... FAILED
+test an_inode_that_says_nothing_goes_through ... ok
+test a_sound_volume_of_every_form_takes_saves_and_deletes ... ok
+test every_inode_has_one_name ... ok
+test another_files_number ... ok
+test the_numbers_2_3_4_are_refused ... ok
+v3, 582 flips. no guard: 0 stopped, 570 another file lost, 4 mount no more; the inode's words alone: 12 stopped, 570 another file lost, 0 mount no more; the patch: 508 stopped, 74 another file lost, 0 mount no more
+v4, 582 flips. no guard: 0 stopped, 570 another file lost, 4 mount no more; the inode's words alone: 12 stopped, 570 another file lost, 0 mount no more; the patch: 508 stopped, 74 another file lost, 0 mount no more
+v5, 582 flips. no guard: 0 stopped, 570 another file lost, 4 mount no more; the inode's words alone: 12 stopped, 570 another file lost, 0 mount no more; the patch: 508 stopped, 74 another file lost, 0 mount no more
+v6, 582 flips. no guard: 0 stopped, 570 another file lost, 4 mount no more; the inode's words alone: 486 stopped, 96 another file lost, 0 mount no more; the patch: 582 stopped, 0 another file lost, 0 mount no more
+v7, 582 flips. no guard: 0 stopped, 570 another file lost, 4 mount no more; the inode's words alone: 486 stopped, 96 another file lost, 0 mount no more; the patch: 582 stopped, 0 another file lost, 0 mount no more
+test what_it_stops ... ok
+v6: bits of the inode block that make a save fail for the guard: the inode's words alone 70, the patch 70
+v7: bits of the inode block that make a save fail for the guard: the inode's words alone 70, the patch 70
+test what_it_costs ... ok
+test result: FAILED. 11 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 54.55s
