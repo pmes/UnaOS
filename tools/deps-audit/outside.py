@@ -15,6 +15,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 TABLE = HERE / "outside.toml"
+ANSWERS = HERE / "outside.json"   # what the refresh wrote; no hand writes there
 MD = Path("docs/dev/evidence/deps/PINS.md")
 
 
@@ -34,8 +35,51 @@ def newer(a: str, b: str) -> bool:
     return key(a) > key(b)
 
 
-def load(table: Path = TABLE) -> dict:
-    return tomllib.loads(table.read_text())
+def seal(rows: dict) -> str:
+    return hashlib.sha256(json.dumps(rows, sort_keys=True).encode()).hexdigest()
+
+
+def read_answers(p: Path) -> tuple[dict, str | None]:
+    """({name: {latest, asked, failed, ..}}, a fault): the refresh seals its answers, and no others are believed"""
+    if not p.exists():
+        return {}, f"{p.name} is not there; {REFRESH}"
+    try:
+        t = json.loads(p.read_text())
+        rows = t["rows"]
+    except (ValueError, KeyError):
+        t = rows = {}
+    return rows, None if rows and t.get("sum") == seal(rows) else f"{p.name} was not written by the refresh (its sum does not fit); {REFRESH}"
+
+
+def write_answers(p: Path, rows: dict) -> None:
+    body = ",\n".join(f"  {json.dumps(k)}: {json.dumps(v)}" for k, v in rows.items())
+    p.write_text(f'{{"sum": "{seal(rows)}",\n "rows": {{\n{body}\n}}}}\n')
+
+
+def answer(old: dict | None, latest: str | None, **more) -> dict:
+    """the row a refresh writes; with no answer the old one stays with its own date, and `failed` says when"""
+    today = date.today().isoformat()
+    if latest is None:
+        return {"latest": "", "asked": "", **(old or {}), "failed": today}
+    return {"latest": latest, "asked": today, "failed": "", **more}
+
+
+def question(r: dict) -> str:
+    """an answer belongs to the question it was asked with"""
+    return hashlib.sha256("\n".join(str(r.get(k, "")) for k in ("read", "probe", "match", "path", "only")).encode()).hexdigest()[:12]
+
+
+def load(table: Path = TABLE, answers: Path = ANSWERS) -> tuple[list[dict], str | None]:
+    """the rows, each with its saved answer"""
+    saved, why = read_answers(answers)
+    rows = tomllib.loads(table.read_text()).get("outside", [])
+    for r in rows:
+        a = saved.get(r["name"], {})
+        r["latest"] = ""      # one typed into the table is not read
+        r["asked"] = r["failed"] = ""
+        if a.get("of") == question(r):
+            r.update(a)
+    return rows, why
 
 
 MAX_AGE = 30          # days a refresh stays good; after that the gate is red until the next one
@@ -60,25 +104,36 @@ def hold_line(name: str, pinned: str, latest: str, r: dict) -> str:
     return f"HELD {name}: pinned {pinned}, latest {latest or 'not asked'}; since {r['since']}: {r['held']} ({r['releases']})"
 
 
-def age_fault(t: dict, what: str) -> str | None:
-    """a table of answers is good only while its last whole refresh is recent"""
-    if t.get("failed"):
-        return f"{what}: the last refresh failed ({t['failed']}); {REFRESH}"
+def age_fault(a: dict) -> str | None:
+    """an answer is good only while it is recent"""
+    if a.get("failed"):
+        return f"its upstream did not answer the refresh of {a['failed']}"
     try:
-        days = (date.today() - date.fromisoformat(t.get("asked", ""))).days
+        days = (date.today() - date.fromisoformat(a.get("asked", ""))).days
     except ValueError:
-        return f"{what}: no date of a refresh; {REFRESH}"
+        return "no answer saved"
     if days < 0:
-        return f"{what}: last refreshed {t['asked']}, a day that has not come; {REFRESH}"
+        return f"asked {a['asked']}, a day that has not come"
     if days > MAX_AGE:
-        return f"{what}: last refreshed {t['asked']}, {days} days ago (more than {MAX_AGE}); {REFRESH}"
+        return f"asked {a['asked']}, more than {MAX_AGE} days ago"
     return None
 
 
+def stale(rows: dict) -> int:
+    """prints one line for each reason with the names it is true of; returns how many names"""
+    why = {}
+    for name, a in rows.items():
+        if f := age_fault(a):
+            why.setdefault(f, []).append(name)
+    for f, names in why.items():
+        print(f"STALE {f}; {REFRESH}: {', '.join(names)}")
+    return sum(map(len, why.values()))
+
+
 def behind(r: dict) -> str | None:
-    latest = r.get("latest")
+    latest = r["latest"]
     if not latest:
-        return f"no answer saved; {REFRESH}"
+        return None      # `stale` has said it
     if r["probe"] == "bytes":
         return None if latest.startswith("same") else f"its upstream files: {latest}"
     if r["probe"] == "head":   # no releases: the newest commit, as of the last refresh
@@ -98,25 +153,21 @@ def judge(root: Path, r: dict) -> tuple[str, str]:
         return "fault", f"{r['file']} is gone"
     if r["at"] not in p.read_text(errors="replace"):
         return "fault", f"`{r['at']}` is not in {r['file']}: the pin moved and its row did not"
+    if r.get("probe") not in ("tags", "page", "head", "bytes"):
+        return "fault", "no way to ask for a newer one (`probe`)"
     if any(k in r for k in ("held", "needs", "releases", "since")):
         why = hold_fault(r)
-        if not why and r["needs"] == AHEAD:   # over as soon as a stable release has caught up
-            if not r.get("latest"):
-                why = f"no answer saved; {REFRESH}"
-            elif not newer(r["pinned"], r["latest"]):
-                return "behind", f"held at {r['pinned']} until a stable release reached it: {r['latest']} has"
-        return ("fault", why) if why else ("held", hold_line(r["name"], r["pinned"], r.get("latest", ""), r))
-    if r.get("probe") not in ("tags", "page", "head", "bytes"):
-        return "fault", "no way to ask for a newer one (`probe`), and not held"
+        if not why and r["needs"] == AHEAD and r["latest"] and not newer(r["pinned"], r["latest"]):   # a stable release has caught up
+            return "behind", f"held at {r['pinned']} until a stable release reached it: {r['latest']} has"
+        return ("fault", why) if why else ("held", hold_line(r["name"], r["pinned"], r["latest"], r))
     why = behind(r)
     return ("behind", why) if why else ("current", "")
 
 
-def check(root: Path, table: Path = TABLE) -> tuple[int, int]:
+def check(root: Path, table: Path = TABLE, answers: Path = ANSWERS) -> tuple[int, int]:
     """offline; prints a line for each fault, late pin and held pin; returns (failing, held)"""
-    t = load(table)
-    rows, bad, held = t.get("outside", []), 0, 0
-    why = age_fault(t, table.name)
+    rows, why = load(table, answers)
+    bad, held = stale({r["name"]: r for r in rows}), 0
     if why:
         bad += 1
         print(f"STALE {why}")
@@ -227,55 +278,42 @@ def ask(r: dict, ctx, root: Path) -> str | None:
     return max(got, key=key) if got else None
 
 
-def refresh(ctx, root: Path, table: Path = TABLE) -> int:
-    """fetches: rewrites `latest`, `asked` and `failed`; an upstream that did not answer, or answered with less than
-    before, keeps its value and turns the gate red until a whole refresh passes"""
-    text, silent = table.read_text(), []
-    for r in load(table).get("outside", []):
-        if "probe" not in r:
-            continue
+def refresh(ctx, root: Path) -> int:
+    """fetches, and writes outside.json; an upstream that did not answer, or answered with less than before, keeps its
+    old answer and is red until it does answer"""
+    new, silent = {}, 0
+    for r in load()[0]:
+        old = {k: r[k] for k in ("latest", "asked", "failed")}
         try:
             v = ask(r, ctx, root)
-            if v and r["probe"] in ("tags", "page") and r.get("latest") and newer(r["latest"], v):
+            if v and r["probe"] in ("tags", "page") and r["latest"] and newer(r["latest"], v):
                 raise ValueError(f"answered {v}, less than the saved {r['latest']}")
         except Exception as e:  # noqa: BLE001
             v = None
             print(f"  {r['name']}: {e}")
         if v is None:
-            silent.append(r["name"])
+            silent += 1
             print(f"NO ANSWER {r['name']}: {r['read']}")
-        elif v != r.get("latest"):
-            print(f"  {r['name']}: latest {r.get('latest')} -> {v}")
-            i = text.index(f'name = "{r["name"]}"\n')
-            j = text.find("\n[[outside]]", i)
-            j = len(text) if j < 0 else j
-            body = text[i:j]
-            if "latest" in r:
-                body = re.sub(r'(?m)^latest = ".*"$', f'latest = "{v}"', body, count=1)
-            else:
-                body = re.sub(r'(?m)^(pinned = .*)$', lambda m: f'{m.group(1)}\nlatest = "{v}"', body, count=1)
-            text = text[:i] + body + text[j:]
-    today = date.today().isoformat()
-    if not silent:
-        text = re.sub(r'(?m)^asked = ".*"$', f'asked = "{today}"', text, count=1)
-    text = re.sub(r'(?m)^failed = ".*"$', f'failed = "{f"{today}: " + ", ".join(silent) if silent else ""}"', text, count=1)
-    table.write_text(text)
-    print(f"outside.toml refreshed, {len(silent)} upstream(s) without an answer")
+        elif v != r["latest"]:
+            print(f"  {r['name']}: latest {r['latest'] or 'not asked before'} -> {v}")
+        new[r["name"]] = {**answer(old, v), "of": question(r)}
+    write_answers(ANSWERS, new)
+    print(f"{ANSWERS.name} refreshed, {silent} upstream(s) without an answer")
     return 1 if silent else 0
 
 
 def markdown(root: Path) -> str:
-    t = load()
+    rows, _ = load()
     L = ["# PINS: outside things the tree pins that are not crates", "",
          "Written by `tools/deps-audit/run.py --outside-md` from `tools/deps-audit/outside.toml`; change that file, not this one.",
-         f"Upstreams asked {t['asked']}. Line numbers are as at the writing. Crates are in `docs/dev/DEPS.md`.", "",
+         f"Upstreams asked {min(r['asked'] for r in rows)} or later. Line numbers are as at the writing. Crates are in `docs/dev/DEPS.md`.", "",
          "| name | pinned | where | source, and address read | how the bytes are pinned | latest stable | state |",
          "|---|---|---|---|---|---|---|"]
-    for r in t["outside"]:
+    for r in rows:
         body = (root / r["file"]).read_text(errors="replace")
         i = body.find(r["at"])
         line = body.count("\n", 0, i) + 1 if i >= 0 else "?"
-        latest = ("commit " if r.get("probe") == "head" else "") + r.get("latest", "")
+        latest = ("commit " if r.get("probe") == "head" else "") + r["latest"]
         state, words = judge(root, r)
         if state == "held":
             state = f"held since {r['since']}: {r['held']} ({r['releases']})"

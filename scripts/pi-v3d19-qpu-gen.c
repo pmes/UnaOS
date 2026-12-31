@@ -1,5 +1,5 @@
-/* Reproduce (against a Mesa checkout, e.g. mesa 26.3.0-devel):
- *   git clone --depth 1 https://gitlab.freedesktop.org/mesa/mesa.git
+/* Reproduce (against a Mesa checkout, mesa 26.3.3 gives the same words):
+ *   git clone --depth 1 -b mesa-26.3.3 https://gitlab.freedesktop.org/mesa/mesa.git
  *   cc -I mesa/src -I mesa/include -I mesa/src/broadcom -o qpu_gen19 \
  *        mesa/src/broadcom/qpu/qpu_instr.c mesa/src/broadcom/qpu/qpu_pack.c \
  *        scripts/pi-v3d19-qpu-gen.c

@@ -150,7 +150,7 @@ fn aac_fetched_streams() {
 }
 
 /// HEAACSBR (LEDGER SR198): Chromium's implicit HE-AAC streams (fetched, sha256-pinned in vectors.txt) against
-/// FFmpeg 6.1.1's float decode (`he1.ref.flac` 24-bit, `he2.ref.flac` 16-bit; the commands are in expected.txt and
+/// FFmpeg 9.1's float decode (`he1.ref.flac` 24-bit, `he2.ref.flac` 16-bit; the commands are in expected.txt and
 /// oracle/gen-aac.sh). v1 (SBR): waveform SNR >= 50 dB. v2 (SBR + parametric stereo, HEAACSBR-PS LEDGER SR214):
 /// both channels through our PS stage, waveform SNR >= 55 dB per channel. Measured (SR214): this stream's PS headers
 /// switch IID and ICC off, so FFmpeg's L and R are equal (bit-equal on 133122 of 139264 float samples, the rest in

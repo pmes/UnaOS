@@ -4,7 +4,8 @@
 # held here, and prints each held one on every run with their count (SR10829). A row carries:
 #   crate     the crates.io name
 #   held      why it cannot move here (one sentence; it lands in docs/dev/DEPS.md)
-#   needs     "a real machine" | "the owner's files" | "a missing SDK": nothing else can be held
+#   needs     "a real machine" | "the owner's files" | "a missing SDK" | "a stable release" (declared
+#             past the newest one): nothing else can be held
 #   releases  who releases it, and when
 #   since     the date it was held
 #   until     optional: the newest stable the hold anticipated; a newer release makes the gate red again

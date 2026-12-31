@@ -200,25 +200,22 @@ def ask_crate(name: str, ctx) -> list[str | None]:
 
 
 def refresh_crates(ctx) -> int:
-    """fetches: a crate that did not answer keeps its saved answer and is named in `failed`"""
-    saved = json.loads(SAVED.read_text()) if SAVED.exists() else {}
-    old, new, silent = saved.get("crates", {}), {}, []
+    """fetches, and writes crates.json; a crate that did not answer keeps its saved answer and is red until it does"""
+    old, new, silent = outside.read_answers(SAVED)[0], {}, 0
     for name in sorted({u.crate for u in collect()}, key=str.lower):
+        was = old.get(name)
         try:
-            new[name] = ask_crate(name, ctx)
+            stable, pre = ask_crate(name, ctx)
         except Exception as e:  # noqa: BLE001
-            silent.append(name)
+            silent += 1
             print(f"NO ANSWER {name}: {e}")
-            if name in old:
-                new[name] = old[name]
+            new[name] = outside.answer(was, None)
         else:
-            if old.get(name) and old[name][0] != new[name][0]:
-                print(f"  {name}: latest {old[name][0]} -> {new[name][0]}")
-    today = date.today().isoformat()
-    rows = ",\n".join(f"  {json.dumps(k)}: {json.dumps(v)}" for k, v in new.items())
-    SAVED.write_text(f'{{"asked": {json.dumps(saved.get("asked", "") if silent else today)},\n'
-                     f' "failed": {json.dumps(f"{today}: " + ", ".join(silent) if silent else "")},\n "crates": {{\n{rows}\n}}}}\n')
-    print(f"crates.json refreshed, {len(new)} crates, {len(silent)} without an answer")
+            new[name] = outside.answer(was, stable or "", pre=pre or "")
+            if was and was["latest"] != new[name]["latest"]:
+                print(f"  {name}: latest {was['latest']} -> {stable}")
+    outside.write_answers(SAVED, new)
+    print(f"{SAVED.name} refreshed, {len(new)} crates, {silent} without an answer")
     return 1 if silent else 0
 
 
@@ -300,24 +297,43 @@ def selftest() -> int:
         collect()
         (ROOT / "f").write_text('PIN="1.2.9"\n')
         today, old = date.today().isoformat(), (date.today() - timedelta(days=outside.MAX_AGE + 1)).isoformat()
-        row = 'asked = "%s"\nfailed = "%s"\n[[outside]]\nname = "p"\npinned = "1.2.9"\nlatest = "%s"\nfile = "f"\nat = "%s"\n%s\n'
-        tags, hold = 'probe = "tags"', 'needs = "a real machine"\nreleases = "the owner"\nsince = "2026-12-30"\nheld = "%s"\n'
+        row = '[[outside]]\nname = "p"\npinned = "%s"\nfile = "f"\nat = "%s"\n%s\n'
+        tags, hold = 'probe = "tags"\n', 'needs = "%s"\nreleases = "the owner"\nsince = "2026-12-30"\nheld = "%s"\n'
+        ahead, metal = hold % (outside.AHEAD, "why"), hold % ("a real machine", "why")
         out = []
-        for want, *cell in (((0, 0), today, "", "1.2.9", "1.2.9", tags),            # current
-                            ((1, 0), today, "", "1.2.10", "1.2.9", tags),           # behind
-                            ((1, 0), today, "", "1.2.9", "1.2.8", tags),            # the pin moved and the row did not
-                            ((1, 0), old, "", "1.2.9", "1.2.9", tags),              # nobody refreshed
-                            ((1, 0), today, "x", "1.2.9", "1.2.9", tags),           # the last refresh failed
-                            ((1, 0), today, "", "1.2.9", "1.2.9", 'none = "x"'),    # exempt by a sentence
-                            ((0, 1), today, "", "1.2.10", "1.2.9", hold % "why"),   # held
-                            ((1, 0), today, "", "1.2.10", "1.2.9", hold % ""),      # held with no reason
-                            ((1, 0), today, "", "1.2.10", "1.2.9", hold.replace("a real machine", "patience") % "why"),
-                            ((1, 0), today, "", "1.2.8", "1.2.9", tags),            # past the stable release, not held
-                            ((0, 1), today, "", "1.2.8", "1.2.9", hold.replace("a real machine", outside.AHEAD) % "why" + tags),
-                            ((1, 0), today, "", "1.2.9", "1.2.9", hold.replace("a real machine", outside.AHEAD) % "why" + tags),   # it caught up
-                            ((1, 0), today, "", "2026-12-30 aa", "1.2.9", 'probe = "head"')):   # a newer commit
-            (ROOT / "t.toml").write_text(row % tuple(cell))
-            out.append(outside.check(ROOT, ROOT / "t.toml") == want)
+        for want, asked, failed, latest, at, more, hand in (
+                ((0, 0), today, "", "1.2.9", "1.2.9", tags, ""),                 # current
+                ((1, 0), today, "", "1.2.10", "1.2.9", tags, ""),                # behind
+                ((1, 0), today, "", "1.2.9", "1.2.8", tags, ""),                 # the pin moved and the row did not
+                ((1, 0), old, "", "1.2.9", "1.2.9", tags, ""),                   # its answer is too old
+                ((1, 0), "", "", "1.2.9", "1.2.9", tags, ""),                    # its answer has no date
+                ((1, 0), today, today, "1.2.9", "1.2.9", tags, ""),              # its upstream was silent
+                ((1, 0), today, "", "1.2.9", "1.2.9", tags, "latest"),           # an answer changed by hand
+                ((1, 0), today, "", "1.2.9", "1.2.9", tags, "of"),               # the answer to another question
+                ((1, 0), today, "", "1.2.9", "1.2.9", tags, "none"),             # no answer; one typed into the table does not count
+                ((1, 0), today, "", "1.2.9", "1.2.9", 'none = "x"\n', ""),       # exempt by a sentence
+                ((0, 1), today, "", "1.2.10", "1.2.9", tags + metal, ""),        # held
+                ((1, 1), old, "", "1.2.10", "1.2.9", tags + metal, ""),          # held, and not asked for too long
+                ((1, 0), today, "", "1.2.10", "1.2.9", metal, ""),               # held, and nobody can ask
+                ((1, 0), today, "", "1.2.10", "1.2.9", tags + hold % ("a real machine", ""), ""),   # held with no reason
+                ((1, 0), today, "", "1.2.10", "1.2.9", tags + hold % ("patience", "why"), ""),
+                ((1, 0), today, "", "1.2.8", "1.2.9", tags, ""),                 # past the stable release, not held
+                ((0, 1), today, "", "1.2.8", "1.2.9", tags + ahead, ""),
+                ((1, 0), today, "", "1.2.9", "1.2.9", tags + ahead, ""),         # it caught up
+                ((1, 0), today, "", "2026-12-30 aa", "1.2.9", 'probe = "head"\n', "")):   # a newer commit
+            t, a = ROOT / "t.toml", ROOT / "a.json"
+            t.write_text(row % ("1.2.9", at, more + ('latest = "1.2.9"\nasked = "%s"\n' % today if hand == "none" else "")))
+            a.unlink(missing_ok=True)
+            q = "another" if hand == "of" else outside.question(outside.load(t, a)[0][0])
+            outside.write_answers(a, {} if hand == "none" else {"p": {"latest": "1.2.8" if hand == "latest" else latest, "asked": asked, "failed": failed, "of": q}})
+            if hand == "latest":
+                a.write_text(a.read_text().replace("1.2.8", latest))
+            out.append(outside.check(ROOT, t, a) == want)
+        # a crate: behind, current, and declared past the newest stable (GATEREVIEW: that one passed without a word)
+        for req, stable, n in (("1.2", "2.0.0", 1), ("1.2", "1.3.0", 0), ("2.0.0-rc.1", "1.9.0", 1)):
+            r = Row("c", [Use("c", "a", "a/Cargo.toml", "dependencies", req, False, None)], Ver.parse(stable), None, "UTILITY", "")
+            r.evaluate("any")
+            out.append(len(r.behind) == n)
     ok = all(out) and any("git dependency" in u for u in UNSEEN) and any("unparsable" in u for u in UNSEEN)
     print(f"deps-audit selftest: {UNSEEN} -> {'PASS' if ok else 'FAIL'}")
     return 0 if ok else 1
@@ -393,7 +409,11 @@ class Row:
             where = f"{u.consumer} ({u.manifest})"
             lo = _cmp_ver(*_partial(u.req.lstrip("^~=<>").split(",")[0])) if u.req.strip() not in ("", "*") else None
             if lo is not None and lo.key() > self.stable.key():
-                continue  # declared AHEAD of latest stable: a pre-release on purpose (R83), not a lag
+                # past the newest stable: never moved down (LAWS, Dependencies), and never unsaid: it takes a pin
+                self.behind.append(f"{where}: requirement `{u.req}` is past the newest stable, {self.stable}: hold it, needs = \"{outside.AHEAD}\"")
+                self.lagging.add(u.consumer)
+                self.worst = "ahead"
+                continue
             if not req_matches(u.req, self.stable):
                 k = bump_kind(lo, self.stable) if lo else "major"
                 self.behind.append(f"{where}: requirement `{u.req}` does not admit {self.stable} ({k})")
@@ -409,13 +429,13 @@ class Row:
 
 def build_rows(policy: str) -> list[Row]:
     cls = load_toml(HERE / "classify.toml").get("chicken_wire", {})
-    saved = json.loads(SAVED.read_text())["crates"]
+    saved = outside.read_answers(SAVED)[0]
     by: dict[str, list[Use]] = {}
     for u in collect():
         by.setdefault(u.crate, []).append(u)
     rows = []
     for name in sorted(by, key=str.lower):
-        stable, pre = (Ver.parse(v) if v else None for v in saved.get(name, (None, None)))
+        stable, pre = (Ver.parse(v) if (v := saved.get(name, {}).get(k)) else None for k in ("latest", "pre"))
         c = cls.get(name)
         r = Row(name, by[name], stable, pre, "CHICKEN-WIRE" if c else "UTILITY", (c or {}).get("capability", ""))
         r.evaluate(policy)
@@ -457,7 +477,7 @@ def render(rows: list[Row]) -> str:
     L.append("Generated by `tools/deps-audit/run.py` (SR31; R83; LAWS §Dependencies). **Do not hand-edit**: change")
     L.append("`tools/deps-audit/classify.toml` (chicken-wire verdicts) or `tools/deps-audit/pins.toml` (rows that must")
     L.append("are held, each with a reason, a date and who releases it) and rerun. The gate is `tools/deps-audit/run.py --check`.\n")
-    L.append(f"Tree at `{sha}`, index read {json.loads(SAVED.read_text())['asked']}. {len(rows)} crates.io crates, "
+    L.append(f"Tree at `{sha}`, index read {min(a['asked'] for a in outside.read_answers(SAVED)[0].values())} or later. {len(rows)} crates.io crates, "
              f"{nuses} declarations across {nman} manifests; {len(cw)} CHICKEN-WIRE, {len(rows) - len(cw)} UTILITY; "
              f"{len(lag)} behind latest stable ({sum(1 for r in lag if pinned(r, pins))} of them held).\n")
     L.append("Columns: **declared** is the manifest requirement (several when consumers differ); **locked** is what the")
@@ -549,9 +569,9 @@ def main() -> int:
         return 0
     if a.check:
         pins = load_toml(HERE / "pins.toml").get("pin", [])
-        bad = 0
-        unknown = [r.crate for r in rows if r.stable is None]
-        why = outside.age_fault(json.loads(SAVED.read_text()), SAVED.name)
+        saved, why = outside.read_answers(SAVED)
+        bad = outside.stale({r.crate: saved.get(r.crate, {}) for r in rows})
+        unknown = [r.crate for r in rows if r.stable is None and r.crate in saved]
         if why:
             bad += 1
             print(f"STALE {why}")
@@ -577,7 +597,7 @@ def main() -> int:
             print(f"UNAUDITED {u}")
             bad += 1
         if unknown:
-            print(f"UNRESOLVED (no saved answer; {outside.REFRESH}): {', '.join(unknown)}")
+            print(f"UNRESOLVED (no stable release): {', '.join(unknown)}")
             bad += len(unknown)
         bad_out, held_out = outside.check(ROOT)
         print(f"deps-audit --check (policy {a.policy}): {len(rows)} crates, {bad} failing, {held} held; outside pins, {bad_out} failing, {held_out} held")

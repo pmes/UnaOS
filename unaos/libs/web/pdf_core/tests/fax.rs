@@ -3,8 +3,8 @@
 //
 //! PDFFAX (LEDGER SR331) KATs: CCITTFaxDecode, the MQ coder and JBIG2Decode, and both drawn through PDF2's renderer.
 //!
-//! Known answers from outside this crate: libtiff's own Group 3 (1-D, EOLs, fill bits) and Group 4 strips, written
-//! by ImageMagick 6.9.12-98 (`convert <pbm> -define tiff:photometric=min-is-white -define tiff:rows-per-strip=64
+//! Known answers from outside this crate: libtiff 4.7.2's own Group 3 (1-D, EOLs, fill bits) and Group 4 strips, written
+//! by ImageMagick 7.1.2-39 (`magick <pbm> -define tiff:photometric=min-is-white -define tiff:rows-per-strip=64
 //! -compress Fax|Group4`) and pinned here as hex; and the T.88 Annex H.2 test sequence for the MQ coder. Round trips
 //! use test-side ENCODERS written from the other side of each spec (T.4 4.2 / T.6 coding, T.88 Annex E.2 encoding,
 //! Annex A integer encoding), never the decoder's own code.

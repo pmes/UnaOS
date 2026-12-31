@@ -3632,7 +3632,7 @@ const _: () = assert!(qpu_nop() == 0x3c00_3186_bb80_0000);
 // every 64-bit word below was produced by Mesa's OWN packer, `v3d_qpu_instr_pack(devinfo.ver=42, …)`,
 // from an explicit `struct v3d_qpu_instr` — i.e. these ARE Mesa's encoder output, not hand-authored
 // bit patterns. The generator (`scratchpad/mesa/qpu_gen.c`, MIT, links Mesa's qpu_instr.c + qpu_pack.c
-// from mesa 26.3.0-devel) additionally ROUND-TRIPS each word (pack → v3d_qpu_instr_unpack → repack,
+// from mesa 26.3.0-devel; 26.3.3 gives the same words) additionally ROUND-TRIPS each word (pack → v3d_qpu_instr_unpack → repack,
 // require identical) and, as a harness self-test, reproduces four canonical vectors from Mesa's
 // `src/broadcom/qpu/tests/qpu_disasm.c` BIT-EXACTLY, proving the struct→word path matches Mesa's
 // documented disasm semantics:

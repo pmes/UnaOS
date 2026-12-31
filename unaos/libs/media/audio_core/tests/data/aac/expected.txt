@@ -19,7 +19,7 @@ m01.m4a a01 2048 30000 snr
 m07.m4a a07 0 18432 pns
 m10.m4a a10 1024 20000 snr
 m04.m4a a04 0 19456 pns
-# HEAACSBR (LEDGER SR198): he1.ref.flac / he2.ref.flac are FFmpeg 6.1.1 (6.1.1-3ubuntu5, Lavf 60.16.100) float decodes
+# HEAACSBR (LEDGER SR198): he1.ref.flac / he2.ref.flac are FFmpeg 9.1 float decodes
 # of Chromium's bear-audio-implicit-he-aac-v1.aac / -v2.aac (fetched, sha256 in tests/vectors.txt), read by
 # tests/aac_kat.rs heaac_vs_ffmpeg (not by this table). he2 is an identity-PS stream (its PS headers carry enable_iid=0,
 # enable_icc=0: FFmpeg's L and R are equal), held to per-channel SNR (HEAACSBR-PS, LEDGER SR214). Commands (also in

@@ -16,7 +16,7 @@ use pixel_core::{Error, blend_nonpremult, decode_within};
 
 #[test]
 fn blend_matches_chromium_readout() {
-    // Read back from Chromium 141 on webp-animated-semitransparent{2,4}.webp (frame 1).
+    // Read back from Chromium 159.0.8154.112 on webp-animated-semitransparent{2,4}.webp (frame 1).
     assert_eq!(blend_nonpremult([0, 255, 255, 3], [255, 255, 0, 0]), [0, 254, 254, 3]);
     assert_eq!(blend_nonpremult([255, 255, 0, 179], [50, 50, 50, 0]), [254, 254, 0, 179]);
     // Worked by hand: dst_factor = 255*128>>8 = 127, out_a = 255, scale = 2^24/255 = 65793.

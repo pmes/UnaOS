@@ -7663,7 +7663,7 @@ was never in doubt):
 (coordinate/vertex passthrough, solid-colour fragment) are now real QPU words. Provenance is absolute:
 every 64-bit word is emitted by **Mesa's own packer** `v3d_qpu_instr_pack` (ver 42) from an explicit
 `struct v3d_qpu_instr`, round-tripped through Mesa's unpacker, and the generator
-(`scratchpad/mesa/qpu_gen.c`, links Mesa 26.3.0-devel `qpu_instr.c` + `qpu_pack.c`, MIT) reproduces four
+(`scratchpad/mesa/qpu_gen.c`, links Mesa 26.3.0-devel (26.3.3 gives the same words) `qpu_instr.c` + `qpu_pack.c`, MIT) reproduces four
 canonical `qpu_disasm.c` vectors bit-exactly as a self-test. No hand-authored bit patterns — the trap
 that convicted PI-V3D-4 and PI-V3D-7 is structurally avoided.
 

@@ -260,15 +260,15 @@ fn text_goes_to_the_sink() {
 
 #[test]
 fn jpx_draws() {
-    // PDFJPX (SR335): JPXDecode images drawn, no longer a refused grey box. Both are lossless OpenJPEG 2.5.0 output
-    // (ImageMagick 6.9.12-98, `-define jp2:number-resolutions=2`) of 4 x 4 formula images: Im1 a raw codestream (RCT)
+    // PDFJPX (SR335): JPXDecode images drawn, no longer a refused grey box. Both are lossless OpenJPEG 2.5.4 output
+    // (ImageMagick 7.1.2-39, `-define jp2:number-resolutions=2`) of 4 x 4 formula images: Im1 a raw codestream (RCT)
     // of rgb(x, y) = (60x + 20, 70y + 10, 30(x + y) + 5) under /DeviceRGB; Im2 a JP2 of grey(x, y) = 50x + 12y + 3 with
     // colr greyscale and NO /ColorSpace (§8.9.5: the codestream's colour space rules), /BitsPerComponent 1 ignored.
     let unhex = |s: &str| (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect::<Vec<u8>>();
     let im1 = unhex(concat!(
         "ff4fff51002f000000000004000000040000000000000000000000040000000400000000000000000003070101070101",
         "070101ff52000c00000001010104040001ff5c00074040484850ff640025000143726561746564206279204f70656e4a",
-        "5045472076657273696f6e20322e352e30ff90000a0000000000520001ff93cfb4140658c0d7d9cfb4140c1d7e66bfdf",
+        "5045472076657273696f6e20322e352e34ff90000a0000000000520001ff93cfb4140658c0d7d9cfb4140c1d7e66bfdf",
         "80300baf5537d77fc1f38387d40900220d002d0b3c654f01cfc1f38387d4080cf78f0c17359fc3ea038fb4100cf78f0c",
         "18035fffd9",
     ));
@@ -276,7 +276,7 @@ fn jpx_draws() {
         "0000000c6a5020200d0a870a00000014667479706a703220000000006a7032200000002d6a7032680000001669686472",
         "00000004000000040001070700000000000f636f6c7201000000000011000000976a703263ff4fff5100290000000000",
         "04000000040000000000000000000000040000000400000000000000000001070101ff52000c00000001000104040001",
-        "ff5c00074040484850ff640025000143726561746564206279204f70656e4a5045472076657273696f6e20322e352e30",
+        "ff5c00074040484850ff640025000143726561746564206279204f70656e4a5045472076657273696f6e20322e352e34",
         "ff90000a0000000000220001ff93cfb414091b4d147fc3ea0381f202000cfaed0b39ffd9",
     ));
     let r = render(

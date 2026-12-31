@@ -3,14 +3,14 @@
 //
 //! PDFJPX (LEDGER SR335) KATs: JPXDecode through `pdf_core::filters::jpx`.
 //!
-//! Known answers from outside this crate: codestreams and JP2 files written by OpenJPEG 2.5.0 through ImageMagick
-//! 6.9.12-98 from formula images (`grey12` / `rgb12` below, written as PGM / PPM), every one lossless (5/3, RCT),
+//! Known answers from outside this crate: codestreams and JP2 files written by OpenJPEG 2.5.4 through ImageMagick
+//! 7.1.2-39 from formula images (`grey12` / `rgb12` below, written as PGM / PPM), every one lossless (5/3, RCT),
 //! pinned as hex and decoded here bit-exact to the formula:
-//!   convert g.pgm -define jp2:number-resolutions=3 g.j2k                                  (OPJ_GREY_12)
-//!   convert c.ppm -define jp2:number-resolutions=2 c.jp2                                  (OPJ_RGB_12_JP2)
-//!   convert c.ppm -define jp2:progression-order=RPCL -define jp2:quality-layers=3 \
+//!   magick g.pgm -define jp2:number-resolutions=3 g.j2k                                  (OPJ_GREY_12)
+//!   magick c.ppm -define jp2:number-resolutions=2 c.jp2                                  (OPJ_RGB_12_JP2)
+//!   magick c.ppm -define jp2:progression-order=RPCL -define jp2:quality-layers=3 \
 //!                 -define jp2:quality=25,35,0 cr.j2k                                      (OPJ_RGB_12_RPCL)
-//!   convert c.ppm -define jp2:progression-order=RLCP -define jp2:quality-layers=2 \
+//!   magick c.ppm -define jp2:progression-order=RLCP -define jp2:quality-layers=2 \
 //!                 -define jp2:quality=30,0 cl.j2k                                         (OPJ_RGB_12_RLCP)
 //! ImageMagick drives OpenJPEG reversibly only (no 9/7, tiles or code-block style flags): those pieces are pinned by
 //! round trips through test-side ENCODERS written from the encoder side of T.800 (the forward 5/3 and 9/7 lifting of
@@ -40,12 +40,12 @@ fn rgb12() -> Vec<u8> {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// OpenJPEG 2.5.0 known answers
+// OpenJPEG 2.5.4 known answers
 
 const OPJ_GREY_12: &str = concat!(
     "ff4fff51002900000000000c0000000c00000000000000000000000c0000000c00000000000000000001070101ff5200",
     "0c00000001000204040001ff5c000a4040484850484850ff640025000143726561746564206279204f70656e4a504547",
-    "2076657273696f6e20322e352e30ff90000a0000000000b70001ff93df8060069c7ac9688fc2ed03fa357fc7da151f68",
+    "2076657273696f6e20322e352e34ff90000a0000000000b70001ff93df8060069c7ac9688fc2ed03fa357fc7da151f68",
     "4c3ed0a012e0a5b03fe812a0981b1a7a88c95c02e02467124b0bca90fc859f5abecfc09a7e0471f81100299ce8c0ad4b",
     "c3cf25981463f563d4d6f126f838fd42a8e787312735137dd08b492e18f1f33f610ddfd67f0ec229e09c959e6bd4f5bb",
     "c451c26da2aed74fce549f15a3d4639f205caf2c6441185a2f312dee0f745f7b53350330407bb45781bb9fac1b342f03",
@@ -56,7 +56,7 @@ const OPJ_RGB_12_JP2: &str = concat!(
     "0000000c0000000c0003070700000000000f636f6c7201000000000010000001d66a703263ff4fff51002f0000000000",
     "0c0000000c00000000000000000000000c0000000c00000000000000000003070101070101070101ff52000c00000001",
     "010104040001ff5c00074040484850ff640025000143726561746564206279204f70656e4a5045472076657273696f6e",
-    "20322e352e30ff90000a00000000015b0001ff93cfb488111dc22ff20d640c23c465bcd1d72aad7cb0b2634cde07f9a5",
+    "20322e352e34ff90000a00000000015b0001ff93cfb488111dc22ff20d640c23c465bcd1d72aad7cb0b2634cde07f9a5",
     "a33635f2e4d4caf692df814826290f9cf7c25076cae796492e80a97395d17b35e317deb488187a9ebd43fe28f533cfef",
     "dc4d8403bfdf812027734777b474073b9340d98cfb355a13a6dd2c433b2e2045324304cd57f9444875e8268fc1f39a83",
     "e7370fb46c2926eb53027b43b723bad6181558907cf6d0bf9c903a0347e8dd2adf1a1871acf9ca92216f2f496dc37cb8",
@@ -68,7 +68,7 @@ const OPJ_RGB_12_JP2: &str = concat!(
 const OPJ_RGB_12_RPCL: &str = concat!(
     "ff4fff51002f00000000000c0000000c00000000000000000000000c0000000c00000000000000000003070101070101",
     "070101ff52000c00020003010304040001ff5c000d4040484850484850484850ff640025000143726561746564206279",
-    "204f70656e4a5045472076657273696f6e20322e352e30ff90000a0000000001c30001ff93df404007ddf03dfc20805f",
+    "204f70656e4a5045472076657273696f6e20322e352e34ff90000a0000000001c30001ff93df404007ddf03dfc20805f",
     "c0df40500d9337fe9a80fc40405fdf30400bb058f0fc604005c080c070503e00a07c6080085f05e106bff40e81d000c1",
     "c141f18287d2080826062306df80fc807a07407f8080c07c21c07c210008ff7f01bfc1143e014015260cca8247e7f84e",
     "0a0f80503bc8f3944d120799ddc28ffc217c217c80c0fcef0433d11dadc7859f08b1f00a14f31d843414d0fa44540799",
@@ -82,7 +82,7 @@ const OPJ_RGB_12_RPCL: &str = concat!(
 const OPJ_RGB_12_RLCP: &str = concat!(
     "ff4fff51002f00000000000c0000000c00000000000000000000000c0000000c00000000000000000003070101070101",
     "070101ff52000c00010002010304040001ff5c000d4040484850484850484850ff640025000143726561746564206279",
-    "204f70656e4a5045472076657273696f6e20322e352e30ff90000a0000000001a90001ff93df404007ddf03ddf40500d",
+    "204f70656e4a5045472076657273696f6e20322e352e34ff90000a0000000001a90001ff93df404007ddf03ddf40500d",
     "9337fe9adf78280bb058f005fc40405ffc40405fc0c070503e00a07c6080085f05e106bfc1c141f18287d20808260623",
     "06df80f40e81d000fc807a07407fc07c21c07c210008ff7f01bfc1e161f08d07c02815263bc8f30cca8247e74d0799dd",
     "c28fc7859f1068f80514f31d843414d0fa4454420799ddc305c228706015920e3e17fc40fe307f203094fcef120433d1",

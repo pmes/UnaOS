@@ -1,7 +1,7 @@
 //! AAC tables (ISO/IEC 14496-3 §4.A): the scalefactor and the eleven spectral Huffman codebooks as
 //! (code, length) pairs indexed by symbol, scalefactor band offsets for every sample rate (long and short
 //! windows) and the TNS maximum bands. Extracted verbatim from FFmpeg's aactab.c, which carries the
-//! standard's tables in this form.
+//! standard's tables in this form. Every table of this file is the same in FFmpeg 9.1 (oracle/check-ffmpeg-tables.py).
 #![allow(clippy::all)]
 pub static SF_CODE: [u32; 121] = [
     262120, 262118, 262119, 262117, 524277, 524273, 524269, 524278,
@@ -321,7 +321,7 @@ pub static PRED_SFB_MAX: [u8; 13] = [
 // ------------------------------------------------------------------ SBR (HEAACSBR, LEDGER SR198)
 // ISO/IEC 14496-3 §4.6.18 tables: the ten SBR Huffman codebooks (Annex 4.A, Tables 4.A.78-4.A.87; symbol index i
 // decodes to the value i - LAV), the 640-tap QMF prototype c[] (Table 4.A.89), the noise table V (Table 4.A.90) and the
-// start-band offsets (Table 4.82). Extracted mechanically from FFmpeg 6.1's aacsbrdata.h and sbrdsp_template.c
+// start-band offsets (Table 4.82). Extracted mechanically from FFmpeg's aacsbrdata.h and sbrdsp_template.c
 // (LGPL-2.1-or-later), which carry the standard's tables, as the AAC tables above were from aactab.c.
 // sbr.rs tests::codebooks_are_complete_prefix_codes holds every codebook to a full prefix code of the spec's size.
 pub static SBR_T_HUFFMAN_ENV_1_5DB_BITS: [u8; 121] = [
@@ -685,7 +685,7 @@ pub static SBR_NOISE: [[f32; 2]; 512] = [
 // ------------------------------------------------------------------ PS (HEAACSBR-PS, LEDGER SR214)
 // ISO/IEC 14496-3 §8 (parametric stereo): the ten PS Huffman codebooks (Annex 8.A: IID default/fine x df/dt, ICC df/dt,
 // IPD df/dt, OPD df/dt; symbol index i decodes to i - PS_HUFF_OFFSET; IPD/OPD are modulo 8) and the parameter-band
-// index of each of the 71 hybrid bands (Table 8.48). Extracted mechanically from FFmpeg n6.1.1's
+// index of each of the 71 hybrid bands (Table 8.48). Extracted mechanically from FFmpeg's
 // libavcodec/aacpsdata.c (LGPL-2.1-or-later) by a regex dump of its arrays (the script is quoted in the SR214 commit),
 // as the SBR tables above were from aacsbrdata.h. sbr.rs tests::codebooks_are_complete_prefix_codes holds every PS
 // codebook to a full prefix code of the spec's size.
@@ -781,7 +781,7 @@ pub static PS_K_TO_I_20: [u8; 71] = [
     19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19,
 ];
 pub static PS_HUFF_OFFSET: [i32; 10] = [30, 30, 14, 14, 7, 7, 0, 0, 0, 0];
-// The literal constants of §8.6.4 (FFmpeg n6.1.1 aacps_tablegen.h / aacps.c carry the same values): IID dequantisation
+// The literal constants of §8.6.4 (FFmpeg 9.1 aacps_tablegen.h / aacps.c carry the same values): IID dequantisation
 // (linear, 15 default steps then 31 fine steps), ICC inverse quantisation and its acos, the hybrid filters' prototypes
 // (g0 for QMF band 0's 8-band complex split, g1 for the 2-band real splits of bands 1 and 2; taps 0..6, symmetric about
 // tap 6), the centre frequencies of the 10 hybrid sub-bands (x 1/8 QMF band), and the decorrelator's all-pass constants.
