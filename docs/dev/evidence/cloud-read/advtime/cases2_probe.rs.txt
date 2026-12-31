@@ -100,6 +100,7 @@ fn hit(fs: &mut Fs) -> Option<String> {
     before.iter().find(|(k, v)| !v.contains("ERR") && !k.is_empty() && later.get(*k) != Some(v)).map(|x| x.0.clone())
 }
 /// a volume with a root of 6 names, a folder with 5 files, a file of 3 pieces, versions, a snapshot
+/// SNAP=0 in the environment: without the snapshot, whose copy of a damaged block would keep the volume from being clean
 fn small(version: u32) -> (Ov, Vec<(&'static str, u64, u64)>) {
     let d = Ov { base: Arc::new(vec![0; 8 << 20]), over: HashMap::new() };
     let mut fs = UnaFS::format_with_version(d, 8, version).unwrap();
@@ -113,7 +114,7 @@ fn small(version: u32) -> (Ov, Vec<(&'static str, u64, u64)>) {
     let v = if version >= 7 { fs.set_versioning(true); let v = fs.create_file(r, "kept".into()).unwrap(); for n in 1..5u8 { fs.write_data(v, 0, &vec![n; 3 * BLK]).unwrap(); } fs.set_versioning(false); v } else { fs.create_file(r, "kept".into()).unwrap() };
     let mut out = vec![("root", r, 0), ("folder", d1, 0), ("file", f, 0), ("file with versions", v, 0), ("other", g, 0)];
     for i in 2..5 { if fs.read_inode(i).is_ok() { out.push((["", "", "attribute index", "snapshot index", "reclaim queue"][i as usize], i, 0)); } }
-    if version >= 7 { fs.snapshot_create("s".into(), "p".into(), 1).unwrap(); fs.write_data(g, 0, &vec![7; 3 * BLK]).unwrap(); }
+    if version >= 7 && std::env::var("SNAP").is_err() { fs.snapshot_create("s".into(), "p".into(), 1).unwrap(); fs.write_data(g, 0, &vec![7; 3 * BLK]).unwrap(); }
     for o in &mut out { o.2 = fs.inode_block(o.1).unwrap(); }
     assert!(fs.fsck(false).unwrap().is_clean(), "v{version}: {:?}", fs.fsck(false));
     (freeze(fs), out)
@@ -212,7 +213,8 @@ fn w3_a_damaged_record_and_then_an_ordinary_change() {
             let clear = |m: BTreeMap<String, String>| -> BTreeMap<String, String> { m.into_iter().filter(|(k, _)| !k.starts_with("snapshot")).map(|(k, v)| { let w: Vec<&str> = v.split(' ').collect(); (k, format!("{} {} {}", w[0], w[1], w[3..].join(" "))) }).collect() };
             let want = clear(all(&mut want));
             let (mut n, mut seen, mut hidden, mut freed, mut freed_after, mut ex, mut cleaned) = (0, 0, 0, 0, 0, vec![], 0);
-            let damage = (0..BLK * 8).map(|b| (true, b)).chain((0..8).map(|s| (false, s)));
+            let step = if std::env::var("SNAP").is_err() { 1 } else { 5 };
+            let damage = (0..BLK * 8).step_by(step).map(|b| (true, b)).chain((0..8).map(|s| (false, s)));
             for (bit, k) in damage {
                 let d = if bit { flip(&base, *at, k) } else { zero(&base, *at, k) };
                 if block(&d, *at) == block(&base, *at) { continue }
@@ -330,14 +332,14 @@ fn w7_the_ways() {
             let Ok(mut fs) = UnaFS::mount(d) else { continue };
             if !fs.fsck(true).is_ok_and(|r| r.in_doubt()) { continue }
             held += 1;
-            let a = fs.repair_with(&Ways { accept: vec![*id], ..Default::default() });
-            if a.as_ref().is_ok_and(|r| !r.repaired && r.damaged_inodes.is_empty()) { snap += 1; }
+            let mut a = fs.repair_with(&Ways { accept: vec![*id], ..Default::default() });
+            if a.as_ref().is_ok_and(|r| !r.repaired && r.damaged_inodes.is_empty()) { snap += 1; let g = fs.snapshot_index().unwrap()[0].generation; a = fs.repair_with(&Ways { accept: vec![*id], forget_snapshots: vec![g], ..Default::default() }); if !fs.fsck(false).is_ok_and(|r| r.is_clean()) { ex.push((bit, k, format!("{:?}", fs.fsck(false).map(|r| (r.why(), r.damaged_inodes, r.damaged_snapshots))))); } }
             if a.as_ref().is_ok_and(|r| r.repaired) && fs.fsck(false).is_ok_and(|r| r.is_clean()) {
                 open += 1;
                 if differs(&good, &all(&mut fs)).0.is_some() { lost += 1; }
             } else { shut += 1; ex.push((bit, k, say(&a))); }
         }
-        println!("w7 {what}: held by repair {held}; accepted, then clean {open} (with a loss that shows {lost}); still held {shut}, by the snapshot's copy alone {snap} {:?}", &ex[..ex.len().min(2)]);
+        println!("w7 {what}: held by repair {held}; accepted, then clean {open} (with a loss that shows {lost}); still held {shut}, of all these held by the snapshot's copy alone, until it is given up {snap} {:?}", &ex[ex.len().saturating_sub(1)..]);
     }
 }
 #[test]
@@ -367,5 +369,30 @@ fn w8_a_lost_piece_written_over() {
         let d = fs.read_data(f, (n as u64 - 1) * BLOCK_SIZE, BLOCK_SIZE).unwrap();
         let lost = d.iter().filter(|b| **b == 0).count();
         println!("{} w8 {what} (pieces read {:?}, change taken {took}): (clean, doubt, given back) damaged {before:?}, repair {plain:?}; after the change {after:?}, repair {rep:?}, at last {last:?}; {lost} of the 4096 bytes read as zero", if last == Ok((true, false, 0)) && lost > 0 { "FAULT" } else { "holds" }, i.chunks.iter().map(|c| c.length).collect::<Vec<_>>());
+    }
+}
+#[test]
+fn w9_a_folder_whose_list_reads_as_a_hole() {
+    // One bit of where the first piece of a folder's list begins (bytes 28 to 35). Then one file is made in that folder.
+    hush();
+    let (base, who) = small(7);
+    for (what, id, at) in &who[..2] {
+        let (mut n, mut held, mut listed_none, mut made, mut gone, mut clean, mut ex) = (0, 0, 0, 0, 0, 0, None);
+        let good = UnaFS::mount(base.clone()).unwrap().ls(*id).unwrap().len();
+        for bit in 28 * 8..36 * 8 {
+            let Ok(mut fs) = UnaFS::mount(flip(&base, *at, bit)) else { continue };
+            n += 1;
+            held += fs.fsck(true).is_ok_and(|r| r.in_doubt()) as u32;
+            listed_none += fs.ls(*id).is_ok_and(|l| l.is_empty()) as u32;
+            if fs.create_file(*id, "made".into()).is_err() { continue }
+            made += 1;
+            let l = fs.ls(*id).map_or(0, |l| l.len());
+            gone += (l < good) as u32;
+            let r = fs.fsck(true);
+            let c = fs.fsck(false).is_ok_and(|r| r.is_clean());
+            clean += c as u32;
+            ex.get_or_insert((bit / 8, bit % 8, good, l, r.map(|r| r.reclaimed_blocks), c));
+        }
+        println!("{} w9 {what}: {n} flips; repair held {held}; the folder of {good} lists nothing and no error {listed_none}; a file made all the same {made}, after which the others are gone from the list {gone}, and the volume is clean {clean}; first (byte, bit, names before, names after, given back, clean) {ex:?}", if gone > 0 { "FAULT" } else { "holds" });
     }
 }

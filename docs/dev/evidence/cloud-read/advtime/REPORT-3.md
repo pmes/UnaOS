@@ -14,7 +14,8 @@ In short:
 * **The mark after a given-up change is closed** on every road I found the kernel to have.
 * **The floor is closed only for the file that is written**, not for the volume.
 * **Repair still frees blocks in use** at c14c138ce: for snapshots, and for zeroed sectors of live files.
-* **At ad223a026** (last section) that road is shut for every kind but one: the contents of the snapshot index.
+* **At ad223a026** (last section) that road is shut for every kind but one: the contents of the snapshot index. But one bit still makes a folder read as empty, and the
+  next file made in it wipes the folder's list, with "clean" after it (A0).
 * **The repair cure made a new fault:** a volume with no damage, or with one flipped bit in an unused byte, can no longer be changed or repaired.
 
 Probes: `adv3_probe.rs.txt` (times), `sweep_probe.rs.txt` (one flipped bit), `cases_probe.rs.txt` (k01 to k09), `lift_fat_py.txt` with
@@ -39,7 +40,7 @@ Probes: `adv3_probe.rs.txt` (times), `sweep_probe.rs.txt` (one flipped bit), `ca
 | past the cap, or after a restart, "now" is not raised | e02 | OPEN | |
 | a save by rename pays the price of the attribute cure | e03a, e03b | OPEN | |
 | no-room files in one second: 19 of 20 edits missed | e10 | OPEN (they say so: order among them is lost) | |
-| an older build drops the ns; a wild reading; a lost or hostile mark; a failing slot write; a program's time near now | a03, a09, b01, b02, b04, a11, e09 | OPEN, as before; seven of their ignored reds cover most of these | |
+| an older build drops the ns; a wild reading; a lost or hostile mark; a failing slot write; a program's time near now | a03, a09, b01, b02, b04, a11, e09 | OPEN, as before; eight of their ignored tests are the reds of these and of b03 | |
 | room gone after 38 pieces | b06 | as before | |
 | FAT: truncate to the same size keeps the time | F6 | CLOSED (RUN, section 5) | `fat.rs:8163` |
 
@@ -209,17 +210,29 @@ operation, reads included: the write lost or landed, that one failure or all fro
 
 ## 6. The suite
 
-SUITE
+c14c138ce, run by me (`suite_run.txt`): **dev 480 passed, 0 failed, 17 ignored; release 486 passed, 0 failed, 11 ignored**, 59 targets. The dev tests were built with
+opt-level 2, checks for overflow on; the first try without it stood in `replace_logic` for over 20 minutes and I stopped it. The 17:
 
-## Not done
+| ignored | reason it gives |
+| --- | --- |
+| `time_faults`: a03, a04, a11 | red, "CURES.md, fault 4" |
+| `time_faults`: b03 | red, "fault 5" |
+| `time_faults`: b01, b04 | red, "fault 6" |
+| `time_faults`: a09, b02 | red, "fault 9" |
+| `fault_kinds_every_write_and_read_index`; `zz_review4_faults`: r4_big_replace_sampled, r4_inside_contract_every_write_flush_read, r4_inside_contract_random_multi_fault, r4_outside_contract_weak_devices, r4_result_ops_by_the_for_s3_rule | "heavy enumeration: run with --release"; these six run and pass there |
+| `map_bench` bench_rows, `replace_review3` digest_cost_4mib_replace, `recovery_logic` make_the_view_volume | none given; two benches and a maker of a test volume |
+
+So eight of the 17 are known faults of the times that are still in the code.
+
+## Not done, for both parts
 Nothing booted. No reading outside the three paths, so callers in `video/`, `clock.rs`, the syscall layer and `pathauth_core` are unread. Two bits flipped at once
-were not tried. The FAT lift has no second task running. Repair on volumes of versions 3 to 5 was not tried.
+were not tried, two zeroed sectors only in small inodes. The FAT lift has no second task running.
 
 # The repair cures at ad223a026
 
 SHUT FOR THE KINDS NAMED, OPEN FOR the contents of the snapshot index
 
-One more road is open past the kinds: a lost piece that is written over (A2). Probes: `sweep2_probe.rs.txt` and `cases2_probe.rs.txt` (w1 to w8), with the older k01 to
+Two more roads end in "clean" after a loss, and no repair is needed for them: a folder that reads as empty (A0) and a lost piece that is written over (A2). Probes: `sweep2_probe.rs.txt` and `cases2_probe.rs.txt` (w1 to w9), with the older k01 to
 k09. The same probe text ran at c14c138ce ("before") and ad223a026 ("now"), all RUN unless marked. `fs.rs`, `inode.rs`, `fsck.rs`: line numbers of ad223a026.
 
 ## Damage by kind, before / now
@@ -247,9 +260,26 @@ A clean volume of 72 objects without any file that has a hole (one such file mak
 | attribute stored apart; file contents | bit, zeroed | 322 | 0 / 0 | 0 / 0; the changed bytes are not noticed, as they say | 0 / 0 |
 
 In all: freed in 498 cases before, **3 now**, all three in the snapshot index. No loop, no panic, no case over 3 s. A volume with a file with holes: 492 before, 0 now.
-On small volumes of the older versions 3 to 7, with every bit of each inode block (w5): a small folder's or system inode freed one block before; nothing now.
+On small volumes of the older versions 3 to 7, with every bit of each inode block (w5): before, one bit in a small folder's or system inode freed one block, and 64 bits in version 7's snapshot index inode freed 8 each; nothing now.
 
 ## Findings
+
+### A0. One bit makes a folder read as EMPTY without an error; the next file made in it wipes the list for good (RUN; at both commits)
+Bytes 28 to 35 of an inode say where its first piece begins. For a folder that is 0. With any of the 64 bits flipped the piece begins later, the list reads as a hole, a hole reads as
+zeros, and zeros decode as "no names". w9, the root with 4 names and a folder with 5, all 64 bits of each:
+
+| | before | now |
+| --- | --- | --- |
+| plain repair | does not hold back | holds: damage, 64 of 64 |
+| the folder lists nothing, and no error | 64 of 64 | 64 of 64 |
+| a new file is made in it | 64 of 64 | 64 of 64 |
+| after that the folder names only the new file | 64 of 64 | **64 of 64** |
+| and the check says clean | 64 of 64 | **64 of 64** (if no snapshot holds the old record) |
+
+* So the check now sees the damage, but only if someone runs it before the next change. In the root this takes every file of the volume out of reach by one `create`.
+* This is the answer to "is a damaged inode written back as if good": **yes, here**. `write_inode` asks `unread` only; the walk's own rule, that a folder's pieces reach
+  from 0 to its size without a gap (`fsck.rs`, `walk_record`, `inode.reach() == Some(inode.size)`), is not asked at `ls`, nor before a folder's list is rewritten.
+* Missing check, one line in both places: for a folder or a system inode `reach()` must be `size`, else an error. And a list must end where its size says (A1).
 
 ### A1. The snapshot index's contents: one bit, one zeroed sector, and every snapshot is given away
 `snapshot_index()` (`fs.rs:5891`) decodes the list and does not ask whether bytes are left behind it. A count of 1 that reads 0 is "no snapshots".
@@ -263,10 +293,10 @@ On small volumes of the older versions 3 to 7, with every bit of each inode bloc
 w8: one bit makes a piece of a file one block shorter. The check says damage and repair holds, rightly. Then a program writes 4 bytes into that block. The
 write is taken, since a gap alone is not `unread` (`fs.rs:3494`), and a fresh block of zeros fills the hole. Now nothing is short: the check says one block without an owner, repair
 frees it and says clean. **4,092 bytes of the file are zeros for good.** The same before. A write to a file that has a hole AND a volume with ownerless blocks is the state to refuse or log.
-* The road they asked about, stray bytes, is shut as far as I can reach. w3: every bit and sector of seven inodes that the check sees as damage, then one ordinary change
-  (attribute, write, append, new file, times, or a snapshot elsewhere): in no case was the volume then clean and different from what it should be, and repair gave nothing
-  back. Those files have pieces of one block, which is why w3 does not meet w8.
-* READ: with the mark for "unread" lifted for a folder that has its trailer and its full contents (`inode.rs:549`), what a rewrite can drop is a remnant of the times.
+* The road they asked about, stray bytes, is shut as far as I can reach. w3, on a volume without a snapshot, every fifth bit and every sector of seven inodes that the check sees as damage, then one ordinary
+  change (attribute, write, append, new file, times, or a snapshot elsewhere): 229,609 changes taken, most then clean, and the only ones that were clean and wrong are those of A0 (13 in the root, 13
+  in a folder). In 4 cases repair then gave one block back: one each in root and folder, A0's old list, and two in a file, which are A2.
+* READ: with the mark for "unread" lifted for a folder that has its trailer and its full contents (`inode.rs:550`), what a rewrite can drop is a remnant of the times.
 
 ### A3. The root: 409 of 32,768 flips refuse every create, not 6
 | inode | refused before | refused now | of these opened by "accept" | still refused |
@@ -279,9 +309,9 @@ frees it and says clean. **4,092 bytes of the file are zeros for good.** The sam
 * The other 403 of the root: 64 in its id ("inode id mismatch"), 216 where a length or count breaks the parse, 16 in the length of its name, 107 that read but point elsewhere or have the
   wrong kind or size. Accept answers with the same error for those that do not read. The volume mounts, no path can be resolved, repair writes nothing, and `forget` is not for a folder. **There is no way out there.** The cure
   would be a copy or a checksum; the text should say 409.
-* Accept, for the 6: the folder opens, a file can be made in it, no name or file is lost.
-* **But repair stays held afterwards when a snapshot shares that inode block** (w7), as it does from the moment a snapshot is made until the folder changes. Accept lays only the live
-  copy down fresh; the snapshot's copy stays damaged. The person must also give up the snapshot (`forget_snapshots`; READ, not run). For files the same: 234 cases held by the snapshot's copy alone.
+* Accept, for the 6: the folder opens, a file can be made in it, no name or file is lost (w1). Without a snapshot the volume is then clean (w7).
+* **But repair stays held when a snapshot shares that inode block**, as it does from the moment a snapshot is made until the folder changes. Accept lays only the live copy down fresh;
+  the snapshot's copy stays damaged. The person must give up the snapshot as well: accept and `forget_snapshots` in one call end clean, at the price of the snapshot. For a file the same, 234 cases.
 * READ: no kernel file I may open calls `repair_with`, so a person at the machine has none of these ways yet.
 
 ### A4. Folder contents: repair writes the damaged name over the good one
@@ -308,8 +338,9 @@ when no inode is damaged and none is short; a second walk just before the write 
 | a block named only by a record repair cannot read | holds: in doubt, nothing written |
 | two records name one block: a file, a folder or a file with versions, pointed at a live file, a folder's list, the root's list, a snapshot's block, a kept version, block 0, block 1, a free block, past the end (w2, 26 cases) | holds, before too |
 | a record in a sector of zeros, for each inode | holds (22 zeroed cases before, 2 now: A1) |
-| an empty slot where a folder names a file | holds (in the sweep of the map leaves; `walk.damaged` by the name) |
+| an empty slot where a folder names a file | READ: called damage (`walk_record`, by the name). Not run: the live inode map has a checksum, so no single damage makes one |
 | two zeroed sectors at once, all 28 pairs of eight small inodes (w4) | holds, before too |
+| a folder whose list reads as empty, then written | **FAILS** (A0) |
 | a damaged allocation map | holds: it has a checksum, an error is said and nothing is written |
 | named by a snapshot whose own line in the index is gone | **FAILS** (A1) |
 | named by a record that lost the piece and was then written | **FAILS** (A2) |
@@ -325,4 +356,4 @@ when no inode is damaged and none is short; a second walk just before the write 
 | the time findings F2, F3, F6, F7, F9 | not run again; READ: the diff touches none of that code |
 
 ## Their suite at ad223a026
-Dev, run by me: **492 passed, 0 failed, 17 ignored**, 61 targets. The tests themselves were built with opt-level 2, checks for overflow on, since `replace_logic` takes over 15 minutes even so. The 17 are the same as in section 6.
+Dev, run by me: **492 passed, 0 failed, 17 ignored**, 61 targets. Built as in section 6; `replace_logic` alone takes 17 minutes. The 17 are the same.

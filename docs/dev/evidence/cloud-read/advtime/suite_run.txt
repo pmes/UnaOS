@@ -1,0 +1,51 @@
+== c14c138ce dev
+480 passed, 0 failed, 17 ignored, 59 targets
+test fault_kinds_every_write_and_read_index ... ignored, heavy enumeration: run with --release (UNAFSCONTRACT4, SR10258)
+test bench_rows ... ignored
+test make_the_view_volume ... ignored
+test digest_cost_4mib_replace ... ignored
+test a03_an_older_build_drops_ns_of_a_source_it_only_renamed ... ignored, red: docs/dev/evidence/finetimes/CURES.md, fault 4
+test a04_the_fallback_looks_at_the_wrong_file ... ignored, red: docs/dev/evidence/finetimes/CURES.md, fault 4
+test a09_one_wild_reading_of_an_unsure_clock_is_kept_for_ever ... ignored, red: docs/dev/evidence/finetimes/CURES.md, fault 9
+test a11_a_program_s_time_within_two_seconds_ahead_becomes_the_mark ... ignored, red: docs/dev/evidence/finetimes/CURES.md, fault 4
+test b01_the_mark_can_be_lost_without_a_word ... ignored, red: docs/dev/evidence/finetimes/CURES.md, fault 6
+test b02_a_hostile_mark ... ignored, red: docs/dev/evidence/finetimes/CURES.md, fault 9
+test b03_one_bad_ns_shuts_the_file_and_the_checker ... ignored, red: docs/dev/evidence/finetimes/CURES.md, fault 5
+test b04_a_slot_write_that_errs_between_record_and_mark ... ignored, red: docs/dev/evidence/finetimes/CURES.md, fault 6
+test r4_big_replace_sampled ... ignored, heavy enumeration: run with --release (UNAFSCONTRACT4, SR10258)
+test r4_inside_contract_every_write_flush_read ... ignored, heavy enumeration: run with --release (UNAFSCONTRACT4, SR10258)
+test r4_inside_contract_random_multi_fault ... ignored, heavy enumeration: run with --release (UNAFSCONTRACT4, SR10258)
+test r4_outside_contract_weak_devices ... ignored, heavy enumeration: run with --release (UNAFSCONTRACT4, SR10258)
+test r4_result_ops_by_the_for_s3_rule ... ignored, heavy enumeration: run with --release (UNAFSCONTRACT4, SR10258)
+== c14c138ce release
+486 passed, 0 failed, 11 ignored, 59 targets
+test bench_rows ... ignored
+test make_the_view_volume ... ignored
+test digest_cost_4mib_replace ... ignored
+test a03_an_older_build_drops_ns_of_a_source_it_only_renamed ... ignored, red: docs/dev/evidence/finetimes/CURES.md, fault 4
+test a04_the_fallback_looks_at_the_wrong_file ... ignored, red: docs/dev/evidence/finetimes/CURES.md, fault 4
+test a09_one_wild_reading_of_an_unsure_clock_is_kept_for_ever ... ignored, red: docs/dev/evidence/finetimes/CURES.md, fault 9
+test a11_a_program_s_time_within_two_seconds_ahead_becomes_the_mark ... ignored, red: docs/dev/evidence/finetimes/CURES.md, fault 4
+test b01_the_mark_can_be_lost_without_a_word ... ignored, red: docs/dev/evidence/finetimes/CURES.md, fault 6
+test b02_a_hostile_mark ... ignored, red: docs/dev/evidence/finetimes/CURES.md, fault 9
+test b03_one_bad_ns_shuts_the_file_and_the_checker ... ignored, red: docs/dev/evidence/finetimes/CURES.md, fault 5
+test b04_a_slot_write_that_errs_between_record_and_mark ... ignored, red: docs/dev/evidence/finetimes/CURES.md, fault 6
+== ad223a026 dev
+492 passed, 0 failed, 17 ignored, 61 targets
+test fault_kinds_every_write_and_read_index ... ignored, heavy enumeration: run with --release (UNAFSCONTRACT4, SR10258)
+test bench_rows ... ignored
+test make_the_view_volume ... ignored
+test digest_cost_4mib_replace ... ignored
+test a03_an_older_build_drops_ns_of_a_source_it_only_renamed ... ignored, red: docs/dev/evidence/finetimes/CURES.md, fault 4
+test a04_the_fallback_looks_at_the_wrong_file ... ignored, red: docs/dev/evidence/finetimes/CURES.md, fault 4
+test a09_one_wild_reading_of_an_unsure_clock_is_kept_for_ever ... ignored, red: docs/dev/evidence/finetimes/CURES.md, fault 9
+test a11_a_program_s_time_within_two_seconds_ahead_becomes_the_mark ... ignored, red: docs/dev/evidence/finetimes/CURES.md, fault 4
+test b01_the_mark_can_be_lost_without_a_word ... ignored, red: docs/dev/evidence/finetimes/CURES.md, fault 6
+test b02_a_hostile_mark ... ignored, red: docs/dev/evidence/finetimes/CURES.md, fault 9
+test b03_one_bad_ns_shuts_the_file_and_the_checker ... ignored, red: docs/dev/evidence/finetimes/CURES.md, fault 5
+test b04_a_slot_write_that_errs_between_record_and_mark ... ignored, red: docs/dev/evidence/finetimes/CURES.md, fault 6
+test r4_big_replace_sampled ... ignored, heavy enumeration: run with --release (UNAFSCONTRACT4, SR10258)
+test r4_inside_contract_every_write_flush_read ... ignored, heavy enumeration: run with --release (UNAFSCONTRACT4, SR10258)
+test r4_inside_contract_random_multi_fault ... ignored, heavy enumeration: run with --release (UNAFSCONTRACT4, SR10258)
+test r4_outside_contract_weak_devices ... ignored, heavy enumeration: run with --release (UNAFSCONTRACT4, SR10258)
+test r4_result_ops_by_the_for_s3_rule ... ignored, heavy enumeration: run with --release (UNAFSCONTRACT4, SR10258)
