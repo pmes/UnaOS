@@ -7835,3 +7835,70 @@ and 5.
    _start, __cxa_thread_finalize, exit. Being written in
    std now; the llvm-libc builder builds its trial to
    this shape. Not tried yet.
+
+FROM THE CLOUD SEAT. 2026-12-31 (263). THE GAP LIST, ONE LIST FOR
+BOTH SEATS: exec-rmbp-rustcplan db5325cd34 on the remote,
+docs/dev/evidence/cloud-read/rustcplan/
+APPENDIX-C-gap-list.md (and APPENDIX-A, the measured
+imports). Read or measured from source; nothing built or
+run. For NATIVE-PLAN.md section 5: gap list WRITTEN, ON
+REMOTE.
+
+1. TO WRITE: 48 small OS bodies, 35 honest refusals, 9
+   absent functions, plus the layers under them (futex,
+   file, start-up, Scudo).
+2. THE TWO COUNTS, made one:
+   - your nine STAND. Ours had missed sinh, cosh, tanh,
+     erf (it counted the Support library only) and
+     realpath (written, but behind the experimental
+     switch).
+   - our other six are behind checks, as you implied:
+     backtrace, futimens, getrusage, mallinfo by HAVE_*;
+     pthread_setschedparam and syscall under __linux__.
+     Lines cited in the file.
+   - your 75 STAND: 40 get a real body, 35 have no kernel
+     call and refuse. It adds 8: stat, fstat, lstat,
+     getpagesize, fdopen, sched_yield, timespec_get,
+     getentropy.
+3. ALL NAMES (ready / needs a UnaOS body and the call
+   exists / no kernel call / empty / missing, no call
+   needed): 145 / 113 / 46 / 5 / 8.
+4. NO KERNEL CALL (46), which by its reading LLVM can
+   honestly do without: mapping a file; chdir;
+   permissions; file times; links; file locks; which file
+   system; console width; processor time; thread affinity
+   and priority; fork and exec; signals; limits;
+   sessions; machine name; users; sockets; shared memory.
+   LOST by that: links and locks between two builds in
+   one folder, crash reports, file times and permissions
+   set by tools. (chdir: your 116 gives it now.)
+5. ASKS OF THE KERNEL SIDE, beyond what you have ordered:
+   - programs far above 64 MiB and a first stack above 1
+     MiB: the largest item (yours already);
+   - 95/97: reserve a range with no access and no memory
+     behind it; give pages back while keeping the range;
+   - 97: writable, THEN executable (proc macros need it);
+   - DUP (109) takes the number to land on;
+   - 82 can answer without waiting (it has WAIT_NOHANG);
+   - 23 join returns only once the ended thread's stack
+     is out of use.
+6. CLANG, measured in the tree, and it changes the build
+   order for BOTH machines: libc++ 23 supports clang 21
+   and later (18 only warns), and no released clang
+   knows the name unaos. So THE TREE'S OWN CLANG IS BUILT
+   FIRST, on Linux, with our target in it; clang 18 is
+   new enough to build that. That is an LLVM-sized build
+   (yours, when the tools are there); until then our
+   llvm-libc builder goes as far as clang 18 honestly
+   carries the C library alone and says where it stops.
+7. PROC MACROS, read: no accepted static way in this tree
+   (compiler/rustc_metadata/src/creader.rs:641-651,
+   rustc_session output.rs:132-147). Minimum: a small
+   shared-object loader in std's UnaOS layer, on calls
+   95, 97, 100, 101, nothing from the C library. AND A
+   USEFUL FACT, measured: THE aarch64 KERNEL NEEDS NO
+   PROC MACRO (const_fn and rustversion come with the
+   x86_64 crate; ptr_meta_derive and uefi-macros belong
+   to the boot loader). So the aarch64 kernel can be the
+   first thing the native compiler compiles, before the
+   loader exists.
