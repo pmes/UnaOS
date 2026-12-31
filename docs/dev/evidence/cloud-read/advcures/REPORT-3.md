@@ -78,7 +78,7 @@ CLOSED = accepted and closed by the text. OPEN = accepted in words, the text sti
 ### 2. Snapshots
 *ALLSEALED:* "when none is left the next commit sets bit 0 ... From then on a block without a seal is damaged" (v2:107). A snapshot holds the inode blocks of its day, and a repair rewrites only live ones. R4: 5 files, a snapshot, every live inode rewritten: 5 of 5 old blocks are still the snapshot's, unsealed.
 Built as written, the bit makes every inode of every older snapshot damaged: no restore, no drop. If "none is left" is meant to count them, the bit never comes while an old snapshot lives. Both can be read.
-*A damaged inode:* section 2 makes it an error of `read_inode`. "Its name can be deleted ... the next repair can then also free the blocks, because every record is whole again" (v2:44). Not if a snapshot shares the block, which is the usual case when there is one. R4, present code: `snapshot_drop` fails with the decode error (`fs.rs:6433`);
+*A damaged inode:* section 2 makes it an error of `read_inode`. "Its name can be deleted", and the next repair "can then also free the blocks, because every record is whole again" (v2:44, 45). Not if a snapshot shares the block, which is the usual case when there is one. R4, present code: `snapshot_drop` fails with the decode error (`fs.rs:6433`);
 with only the snapshot's copy bad, `fsck --repair` answers an error and names nothing (`fsck.rs:484`). So the repair stays closed for the life of the volume.
 *Missing rule:* a snapshot's inode is "old" when unsealed, whatever the bit; a snapshot with a damaged inode can be dropped, its blocks held as in the live case, and `fsck` names it.
 
@@ -106,7 +106,7 @@ A safe save makes `f.new` and gives it the old file's rows in `rename_over`. R12
 Section 12 asks for the test ("41 grants: ... save") but not for its answer. *Missing rule:* in a save, "as it was" is the old file of that name.
 
 ### 7. A program's time becomes the mark
-"Times a program sets never move the mark" (v2:173). Rule 3 with no mark: "after the latest of ... what the changed file, its folder and the root folder show". The code takes mtime as well as ctime (`fs.rs:2219`). R5: an archive sets mtime 2099; on a volume without a mark and with no clock that file is written: the mark is 2099; a battery clock comes up, and every new file is dated 2099 until `times back`.
+"Times a program sets ... never move the mark" (v2:173). Rule 3 with no mark: "after the latest of ... what the changed file, its folder and the root folder show". The code takes mtime as well as ctime (`fs.rs:2219`). R5: an archive sets mtime 2099; on a volume without a mark and with no clock that file is written: the mark is 2099; a battery clock comes up, and every new file is dated 2099 until `times back`.
 *Missing rule:* rule 3 looks at ctimes only. The code's bound of 2100 is right and is missing in the text.
 
 ### 8. One volume only
@@ -123,7 +123,7 @@ R11: a FAT name of 86 Chinese characters is 258 bytes; the row `name` is stored 
 
 ### Smaller
 * **11. History for 40 bytes (PAPER).** "A ring that leaves no room drops its oldest version": also on a `chmod` or a rename, where nobody saved anything. The crate's own rule is that versions go only by the cap of 8 or by a permit. Say it is only on a save, or say it in the log.
-* **12. "A later form takes a new ROCOMPAT bit and a new magic" (v2:200) cannot work (PAPER).** This build finds no `UNAFSEA1`, so all such inodes are damaged; a slot with another magic or a reserved byte used "is not valid" (v2:201), so it does not mount. ROCOMPAT promises reading. Either: with an unknown ROCOMPAT bit an unknown seal is "later", read as old; or say that the next change is INCOMPAT.
+* **12. "A later form takes a new ROCOMPAT bit and a new magic" (v2:200) cannot work (PAPER).** This build finds no `UNAFSEA1`, so all such inodes are damaged; a slot with another magic or a reserved byte used is "not valid" (v2:201), so it does not mount. ROCOMPAT promises reading. Either: with an unknown ROCOMPAT bit an unknown seal is "later", read as old; or say that the next change is INCOMPAT.
 * **13. Three flips (MODEL).** 70 of 6 million draws of three flips, 93 of five, were "put right" into a block that never was. So "anything worse makes the inode unreadable" is off by 1 in 65,000 for odd numbers. Fair for single faults; a repair must not write a `mended` block while other damage is present, and the log should keep the bit's place.
 * **14. Section 9.** "A file never is more open than its folder" (v2:193) is false for a file with grants of its own; true only of a file without rows. "Lays a `machine` row on `/` at every boot": on a root that is read-only (a later build's bit) or that refuses the write, a missing row now means doubt for everything.
 * **15. A chmod to 0444 while the file is open.** "The kernel asks in one function before each" verb: a native program that made the file, set 0444 and writes on is refused. Linux asks at open. Say which.
@@ -147,12 +147,12 @@ R11: a FAT name of 86 Chinese characters is 258 bytes; the row `name` is stored 
 | :--- | :--- |
 | a step forward of years, later corrected | files of that time are dated ahead; rule 1 takes the mark back without asking. Outputs made then look newer than every later edit. `times back` asks a person for just this; rule 1 does not |
 | a step back of years | rule 1 sends every mounted volume back at its next change; all edits until the correction look older than what was built. The correction does not mend them |
-| the same during the scan | "`sure` and more than 86,400 s past it: passed over" (v2:98) drops ALL true ctimes, and the low mark is written as good. Harmless once the clock is right, wrong if the next start has no clock |
+| the same during the scan | the bound for a `sure` clock, "more than 86,400 s past it" (v2:98), drops ALL true ctimes, and the low mark is written as good. Harmless once the clock is right, wrong if the next start has no clock |
 | a step back of less than a day | rule 3: 1 ns apart, up to a day (finding 8) |
 | a slew, a step forward of the right size | all rules hold |
 | a correction of a day or more in a build | the build tool reads a time in the old epoch and sets it on an output in the new one: below |
 
-*The assumption, by rule:* section 7 rule 1 (v2:164); section 4's second bound (v2:98); section 8 "a set clock takes it back" (v2:176, 249).
+*The assumption, by rule:* section 7 rule 1 (v2:164); section 4's second bound (v2:98); section 8 "a set clock takes it back" (v2:249).
 *And the text's own hint fails:* "a step of more than a day from a server should need a person" (v2:183): on a machine without a battery clock the first answer after every start is such a step.
 *The smallest rule, three lines:*
 1. A server's answer makes the clock `sure` only if it lies less than 86,400 s from the running clock, or, when no clock runs, not before the latest mark of any mounted volume.
