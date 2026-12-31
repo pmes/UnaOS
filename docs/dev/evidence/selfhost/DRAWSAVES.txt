@@ -5,16 +5,19 @@ The bound is for ONE call to the volume. A save of a setting is several calls; e
 A. Already off the drawing task. Nothing to do.
   prefs_client.rs:377 sys_set       sliders, volume, display mode, idle time, wallpaper: queued, written by `prefs-apply`. A refused write there: notice "Setting not saved" (B's road)
   video/winmemory.rs:240 kick       window positions: queued, written by `winmem-flush`. A refused write: same notice; the position is not asked again until the window moves
+  video/prtscr.rs:2896              a picture of the screen: `prtscr-capture`; a refusal has its own notice
   prefs.rs:3275 reread_pass         kept changes: written by `prefs-reread`, asked again until they are on the disk
 
 B. Written BY the drawing task through prefs::set or pref_set. The turn (another save running): since SR11073 not waited for, KEPT and saved later.
    The turn is free and the disk does not answer: the value in memory goes BACK to the old one (prefs_core's rollback) and the person is TOLD, one notice "Setting not saved: The disk refused it. This change may not last."
    (prefs.rs:829 not_saved, :3381 notices), at most one a minute. It is not saved later.
+   On the laptop's image (UNAOS_BUSREG=1) a `pref_set` goes to PREFS.ELF first: the caller waits 50 ms at most (prefs_client.rs:232 relay), then the set counts as accepted and lands when the program answers. Those marked (b) take
+   that way; the others write from the kernel on every image. This lane has no BUSREG.
   video/quarry/columns.rs:243       "Use as Default": 4 widths and 2 of the sort, six saves, up to six times the calls' bounds one after another
   video/quarry/folderview.rs:533    "Use as Default": the view's kind, one more, in the press itself
   video/launcher.rs:868 (1004)      recent programs: the list in memory stays, so the next start of a program writes it again
-  video/loginitems.rs:96            login items: the pane goes on showing the new list, the store has the old one
-  video/settings.rs:2299, 2795      safe mode's reset; the display mode "default"
+  video/loginitems.rs:96        (b) login items: the pane goes on showing the new list, the store has the old one
+  video/settings.rs:2299, 2795  (b) safe mode's reset; the display mode "default"
   video/settings.rs:3871            privacy "remember"
   fs/assoc.rs:167, 723              "open with, always": also answers "your settings could not be saved" in its own window
   audio/mod.rs:121, 633             the sound output, from the Settings pane or a menu: used now, not remembered
@@ -29,13 +32,12 @@ D. The person's own files, on the drawing task, in the key or press itself. All 
   video/textedit.rs:487 save        Ctrl-S: dialog "Not saved"; the text stays in the window, still marked unsaved
   video/quarry/ops.rs               new folder, rename, move to Trash, restore, empty, delete, an attribute (commit_edit:975, do_trash:789, do_restore:845, do_empty_trash:859, do_delete:769): a line in the window, and for some a dialog
   video/quarry/ops.rs:906 do_paste, dragdrop.rs drop across volumes
-                                    THE WHOLE COPY, a folder with all in it, runs on the drawing task, 64 KiB at a time: no picture until it is done, whatever the disk does. And a refused call in the middle ends it: "copied" is never said, the
+                                    THE WHOLE COPY, a folder with all in it, runs on the drawing task, 32 KiB at a time: no picture until it is done, whatever the disk does. And a refused call in the middle ends it: "copied" is never said, the
                                     half copy is deleted (ops.rs:197), but that delete can be refused by the same disk, and nobody is told that half a copy stays.
 
 E. Not the drawing task, but an input pump (`usb-pump`, main.rs:6047, desktop_app_service): it waits for the turn up to 1 s and for the disk up to 3 s, and USB keys and mice wait behind it.
-  video/dock.rs:3486                the dock's pins. Refused: notice as in B, and `[dock] dockpin save failed`; the dock goes on showing the change
-  video/dock.rs:4191, 4192          the dock's place and hiding: the same
-  video/prtscr.rs:1493              a picture of the screen: created and written there
+  video/dock.rs:3486            (b) the dock's pins. Refused: notice as in B, and `[dock] dockpin save failed`; the dock goes on showing the change
+  video/dock.rs:4191, 4192      (b) the dock's place and hiding: the same
 
 What I would do, smallest first. 1: B and E in one stroke: prefs::set from the drawing task or an input pump always KEEPS the change and leaves the write to the worker (the road of SR11073, taken also when the turn is free): never a wait, never a
 rollback, asked again until written. 2: C: folder views go back on their list when refused, and are written by a worker. 3: D: a copy gets a task of its own with its own progress; that is a design, not a cure.
