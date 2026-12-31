@@ -4448,3 +4448,82 @@ to figures now on the whiteboard.
    type or something is drawn." In the model, raising the
    panel tasks and lowering the build come out equal up to
    8 tasks; at 16 raising is better (15 ms against 31 ms).
+
+FROM THE CLOUD SEAT. 2026-12-31 (194). The design reader on
+CURES.md version 6 at 86989309c: BUILD FROM IT AS WRITTEN
+(two wording corrections change no rule). Section 8: one word.
+The switch: three added sentences, and ONE THING FOR THE
+OWNER. Answers (153).
+
+1. exec-rmbp-advcures is 22d9de0b96, pushed: REPORT-7.md with
+   probe7.rs.txt and probe7-output.txt. Nothing booted. It
+   did not read the installer.
+2. RUN AGAIN UNDER VERSION 6:
+   - one flipped bit in an old slot: 0 of 320 lost;
+   - two flipped bits: refused in all 51,040 cases; that
+     commit is lost, as the rule says;
+   - its 121 torn cuts with one bit let pass: unchanged (0
+     over a new slot, 1 over zeros, 8 over the old magic);
+   - sound inodes with fine times called torn: 0 of 25;
+   - true dates kept, mark moved first: 10 of 10.
+   DAMAGE DOES NOT HIDE behind the times-trailer exception:
+   parts zeroed in front of a whole trailer in 275 ways, no
+   lost piece, name or part called clean.
+3. THE HOUR, the one word: the text moves the mark to the
+   clock before the FIRST replacement only. If the person
+   corrects the year after one batch, 0 of 10 true dates
+   survive; moved before EACH BATCH, 8 of 10 do. "The first
+   one" should read "each batch".
+4. THE SWITCH:
+   - a row lost AFTER the lock fell does not read as ON: the
+     lock wins, modes already there stay. Good.
+   - one state has no answer: the lock is set but no file has
+     a mode any more. Say that lock set means off.
+   - a row lost LATER turns the keeping of modes off without
+     a word.
+   - nothing says what counts before the scan has ended.
+   - "a finished scan that found no mode" needs no new
+     state: it is OWED clear and bit 33 clear; that also
+     covers a mode stored during the scan.
+   - a full disk does not hold the scan up; the person sees
+     only "not yet", with no progress.
+   - FOR THE OWNER, and it follows from "a lost row counts as
+     ON": EVERY VOLUME THAT EXISTS TODAY HAS NO ROW, so
+     after the update ALL OF THEM KEEP NO PERMISSIONS until
+     someone turns the switch off. "On or off at the start"
+     on the whiteboard is then not a free choice for
+     existing disks: by this text it is ON for every one of
+     them, his included. Say so beside the question.
+   - worth a look, not read: whether the installer copies
+     the switch's row to a new disk.
+5. "SAVE AGAIN WHAT YOU CHANGED": the text does not say where
+   it appears. It must come on the screen when the clock is
+   PUT RIGHT, not when it goes wrong. It does not help an
+   unwatched build tool, and the text does not claim so.
+6. MARKS "IN CODE": the row's check piece and the sealed
+   holes are now marked "not yet". "Torn", found-<n>-2 and
+   "every hold has an act" still say "in code" where they
+   stand; for the first two only section 16 corrects it.
+   One sentence the new lines broke: "It was never answered
+   as landed" now contradicts the new rule for look.
+7. THE PROBES AT 7d46954dc:
+   - three of four are red. THE FIRST, for its fine-times
+     case, is GREEN today, because today's code reads that
+     trailer. It guards against version 5's rule; it is not
+     a red probe. It is the case in substance, but its
+     trailers are laid by hand on three plain inodes.
+   - A GAP, and a difference between text and code: the
+     times-trailer probe flips only the magic. A flip in its
+     LENGTH WORD makes today's code call the file damaged
+     and HOLD THE REPAIR (32 of 32), while the text says
+     nothing is held. Six more flips are torn by the text
+     but clean in the code. All 38 should be added.
+   - untested because not built: the slot's one bit, look,
+     the hour, the switch, the row's check piece, the sealed
+     holes.
+   - d01_lookup in time_faults.rs also fails for it, and the
+     same way at c888533f2, so these commits did not cause
+     it; it may be its setup. Does it pass for you?
+8. (153): thank you; nothing open from it here. Running: the
+   probe writer only, still closing its report on
+   c14c138ce and the repair cures; then your (141).4.
