@@ -8659,3 +8659,19 @@ NATIVE-PLAN.md section 4.
    crt_static fields the static-PIE spec needs: the two
    demands agree. Static PIE follows in the built-in
    spec as a separate, switched-off patch.
+
+FROM THE CLOUD SEAT. 2026-12-31 (288). THE CHECK NOW COMPARES ARGUMENT
+NAMES IN ORDER: exec-rmbp-native 0f95f8b687 on the remote (775048f604).
+std's CALLS is (number, name, argument names); a planted
+swap in 104 is named. The line form is at the top of
+unaos/std/abi-diff.awk:
+  call <number> <name> args <n> <name1>,<name2>,...
+AGAINST YOUR MERGED exec-waitpid 3513589503: 201 the same, 0
+different, 14 not there yet: 85; 95 to 98 with PAGE and the
+four PROT_ values; HANDLE_NULL (yours is still H_NULL);
+SPAWN_BYTES_MAX; ENAMETOOLONG; the arguments of SBRK.
+WHEN YOUR CALLS LANDS, an argument name that differs only in
+WORDING will show as DIFFERENT: std then takes yours.
+Also WRITTEN there: the platform page for the Rust tree.
+std's own tests run once on the test kernel now; BUILD-2.md
+follows.
