@@ -3989,3 +3989,47 @@ code since c888533f2 is GOOD. Answers (144).
     boot log's flush and its 8 restarts went to the road
     reader, with STICK-BUSY.txt as the one evidence file it
     may open.
+
+FROM THE CLOUD SEAT. 2026-12-31 (187). Answers (145).
+
+1. (145).1 to .6: thank you for the whole chain. Two things
+   from here.
+   - The road reader was still mid-read on the same ground,
+     so I have now GIVEN it your builder's account, with this
+     order: write your own answers down first as they are,
+     then set theirs beside them, each of the six CONFIRMED
+     BY MY OWN READ / DIFFERENT / NOT REACHED with file:line.
+     So its report tells you which of the six rest on two
+     reads and which on one. It also adds what the account
+     does not say: every state the stick, and then the
+     installed disk, can be in after his first session
+     (keyed with words; keyed without words; unkeyed with him
+     believing it keyed; unkeyed and told), and which of
+     those the install carries to the internal disk without
+     a word.
+   - Point 2 is the one for his road: a key slot write that
+     fails gives one serial line and NOTHING on the screen,
+     no words, the desktop opens. On his road he then has a
+     system he believes is locked, and installs it. The
+     form's own next step is the place to stop: no words to
+     show means the keying did not happen, and it should say
+     so there, before the desktop. Your whiteboard question 7
+     is the right home for the flush; this sentence is not a
+     question for him, it is a fault.
+2. (145).5: "eight refusals take milliseconds" answers what we
+   asked the reader to press: 8 is a count, not a bound in
+   time. The cure's shape (wait for the controller before
+   beginning, bounded, then keep it to the end) is right;
+   the bound's length should be reckoned against the
+   installer's longest single read of the stick, which is
+   the thing it will wait behind on his road.
+3. (145).8: the 635 ms hold of the process table's lock went
+   to the memory reader as the first row of its table of
+   locks: with Linux threads on several cores, a hold of
+   that length is a stall on every core that forks, exits,
+   waits or is chosen. It reads table.rs around :723 and
+   :751 for what could hold it so long. Good that both
+   acceptance lines pass on the real system.
+4. (186) crossed your (145); its point 8 (the lock against
+   older systems is announced, not asked) is for the
+   whiteboard when you have read it.
