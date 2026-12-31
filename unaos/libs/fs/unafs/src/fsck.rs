@@ -110,6 +110,12 @@ pub struct FsckReport {
     /// FSCKFREE (SR10912): two inodes that name one block (block, inode, inode): one of the two points at the wrong place, and
     /// the map cannot say which. The first block of each pair.
     pub shared_blocks: Vec<(u64, u64, u64)>,
+    /// FSCKFREE (SR10912): inodes that name a parent folder which does not name them, nor does any other. A repair gives them their
+    /// name back. (Before volume version 6 an inode does not say whose child it is.)
+    pub nameless_inodes: Vec<u64>,
+    /// FSCKFREE (SR10912): blocks that have an owner and are counted more often than they are named. No danger to a file: they are
+    /// not given back when it goes. A repair puts them right.
+    pub high_blocks: u64,
     /// ROWDOUBT (SR10913): attributes that cannot be read, by inode and key: stored apart and the value there does not decode, or an
     /// access row (`owner`, `grants:`) stored apart at all. A repair leaves them; setting or removing the row mends it.
     pub damaged_rows: Vec<(u64, alloc::string::String)>,
@@ -130,21 +136,22 @@ impl FsckReport {
             && !self.dirty_journal
             && self.short_blocks.is_empty()
             && self.damaged_rows.is_empty()
-            && self.stray_inodes.is_empty()
-            && self.stray_snapshots.is_empty()
-            && !self.in_doubt()
+            && self.nameless_inodes.is_empty()
+            && !self.in_doubt() // stray bytes are named, and no fault of the volume: no reader uses them, nothing of it is missing
     }
 
     /// FSCKFREE (SR10912): the first thing that keeps the volume from being clean, in words; `None` = it is clean.
     pub fn why(&self) -> Option<alloc::string::String> {
+        if self.is_clean() {
+            return None;
+        }
         let found = [
             ("damaged inodes", self.damaged_inodes.len(), self.damaged_inodes.first()),
             ("damaged snapshots", self.damaged_snapshots.len(), self.damaged_snapshots.first()),
             ("damaged rows, inode", self.damaged_rows.len(), self.damaged_rows.first().map(|r| &r.0)),
             ("blocks without an owner", self.leaked_blocks.len(), self.leaked_blocks.first()),
             ("blocks counted too low", self.short_blocks.len(), self.short_blocks.first()),
-            ("inodes with stray bytes", self.stray_inodes.len(), self.stray_inodes.first()),
-            ("snapshots with stray bytes", self.stray_snapshots.len(), self.stray_snapshots.first()),
+            ("inodes that their folder does not name", self.nameless_inodes.len(), self.nameless_inodes.first()),
             ("inodes with a wrong name or parent", self.bad_parent_links.len(), self.bad_parent_links.first()),
             ("index entries of no inode", self.orphan_inodes.len(), self.orphan_inodes.first()),
             ("inodes missing in the name index", self.name_index_missing.len(), self.name_index_missing.first()),
@@ -153,7 +160,7 @@ impl FsckReport {
         if let Some((what, n, first)) = found.iter().find(|f| f.1 != 0) {
             return Some(alloc::format!("{what}: {n}, first {}", first.copied().unwrap_or(0)));
         }
-        (!self.is_clean()).then(|| "the version ledger or the versions flag is stale".into())
+        Some("the version ledger or the versions flag is stale".into())
     }
 
     /// FSCKFREE (SR10912): some record could not be read whole, so nothing here proves that a block is nobody's. A repair
@@ -169,10 +176,13 @@ impl FsckReport {
 pub struct Ways {
     /// Inodes whose record, as it reads now, is all there is of them: their holes are holes, and what they lost is given up. A
     /// record that was not read whole is laid down fresh without the pieces no writer makes; if its rows can have been among
-    /// what was lost and no `owner` is left, the owner is the kernel until someone sets it.
+    /// what was lost and no `owner` is left, the owner is the kernel until someone sets it. A folder, or one of the volume's own
+    /// four, that does not read whole is made anew.
     pub accept: Vec<u64>,
     /// Names (folder, name) to take away with their inode, whether it can be read or not. Not a folder's.
     pub forget: Vec<(u64, alloc::string::String)>,
+    /// Inodes to take away by number, with every name they have: for one that has none.
+    pub forget_inodes: Vec<u64>,
     /// Snapshots (generation) to take off the list.
     pub forget_snapshots: Vec<u64>,
 }
@@ -201,6 +211,10 @@ struct Walk {
     /// The kind of each inode, and the kind each folder entry gives for the inode it names.
     kinds: BTreeMap<u64, FileKind>,
     names: Vec<(u64, FileKind)>,
+    /// The parent each inode names; what a folder names; and, after [`settle`](Self::settle), who is named by none.
+    parents: Vec<(u64, u64)>,
+    named: BTreeSet<u64>,
+    nameless: Vec<(u64, u64)>,
     /// Kept snapshots (generation) that hold an inode of the first three kinds.
     snapshots: BTreeSet<u64>,
     short_snapshots: BTreeSet<u64>,
@@ -257,7 +271,14 @@ impl Walk {
                 self.damaged.insert(id);
             }
         }
+        // Whose folder is damaged is not named by it: that is one fault, not many.
+        let (named, damaged) = (&self.named, &self.damaged);
+        self.nameless = self.parents.iter().copied().filter(|(id, p)| !named.contains(id) && !damaged.contains(p)).collect();
         for (id, n) in core::mem::take(&mut self.ledger) {
+            // The row of an inode that is no more says nothing: its blocks went with it, or have no owner and are seen so.
+            if !self.kinds.contains_key(&id) && !self.damaged.contains(&id) {
+                continue;
+            }
             if self.rings.get(&id).copied().unwrap_or(0) < n {
                 self.short.insert(id);
                 self.versions.insert(id);
@@ -287,9 +308,12 @@ impl<D: BlockDevice> UnaFS<D> {
     /// stored count disagrees with the multi-root truth; only `repair == true`
     /// (which rebuilds true per-root counts) corrects magnitude drift.
     pub fn fsck(&mut self, repair: bool) -> Result<FsckReport, FileSystemError> {
-        let report = self.fsck_with(repair, &[])?;
+        let report = self.fsck_with(repair, &[]).inspect_err(|e| crate::warnlog::warn(&alloc::format!("[UNAFS] :: fsck: could not finish: {e}")))?;
         if !repair && let Some(why) = report.why() {
             crate::warnlog::warn(&alloc::format!("[UNAFS] :: fsck: not clean: {why}")); // the installer goes by the verdict alone
+        }
+        if !repair && report.stray_inodes.len() + report.stray_snapshots.len() != 0 {
+            crate::warnlog::warn(&alloc::format!("[UNAFS] :: fsck: bytes changed where nothing is stored, in inodes {:?} and snapshots {:?}: nothing is lost, the next change writes them over", report.stray_inodes, report.stray_snapshots));
         }
         Ok(report)
     }
@@ -297,7 +321,17 @@ impl<D: BlockDevice> UnaFS<D> {
     /// FSCKFREE (SR10912): a repair with what a person has decided about the records it cannot judge ([`Ways`]). The decisions land
     /// first, in a commit of their own that frees nothing; then the repair runs, and is held like any other if a doubt is left.
     pub fn repair_with(&mut self, ways: &Ways) -> Result<FsckReport, FileSystemError> {
-        if !(ways.accept.is_empty() && ways.forget.is_empty() && ways.forget_snapshots.is_empty()) {
+        if !(ways.accept.is_empty() && ways.forget.is_empty() && ways.forget_inodes.is_empty() && ways.forget_snapshots.is_empty()) {
+            // What is sound goes by the usual ways, which release what it had. A mistyped name costs nothing here.
+            let seen = self.fsck_with(false, &[])?;
+            let named = |id: &u64| seen.damaged_inodes.contains(id) || seen.shared_blocks.iter().any(|s| s.1 == *id || s.2 == *id);
+            let mut ids = ways.forget_inodes.clone();
+            for (dir, name) in &ways.forget {
+                ids.push(self.ls(*dir)?.into_iter().find(|e| e.name == *name).ok_or(FileSystemError::NotFound)?.inode_id);
+            }
+            if !ids.iter().all(named) || !ways.forget_snapshots.iter().all(|g| seen.damaged_snapshots.contains(g)) {
+                return Err(FileSystemError::CorruptVolume("nothing is wrong with one of these: it is not forgotten, delete it"));
+            }
             self.decide(ways)?;
         }
         self.fsck_with(true, &ways.accept)
@@ -323,7 +357,7 @@ impl<D: BlockDevice> UnaFS<D> {
         // bounded cache).
         let mut leaked_blocks = Vec::new();
         let mut blocks_in_use = 0u64;
-        let (mut short_blocks, mut lowers) = (Vec::new(), false);
+        let (mut short_blocks, mut lowers, mut high_blocks) = (Vec::new(), false, 0u64);
         {
             let (rm, dev) = self.refmap_and_device();
             for leaf in 0..rm.leaf_count() {
@@ -345,6 +379,7 @@ impl<D: BlockDevice> UnaFS<D> {
                         }
                     }
                     lowers |= c > named;
+                    high_blocks += (named != 0 && c > named) as u64;
                     if named > c {
                         short_blocks.push(block);
                     }
@@ -360,17 +395,20 @@ impl<D: BlockDevice> UnaFS<D> {
             walk.versions.remove(id);
         }
         if lowers {
-            for b in &short_blocks {
+            // Counted too low, and its owner taken as it reads by a person: the block is that owner's.
+            let theirs = |b: &u64| walk.counts.get(b).is_some_and(|v| accept.contains(&(v.1 as u64)));
+            let low: Vec<u64> = short_blocks.iter().copied().filter(|b| !theirs(b)).collect();
+            for b in &low {
                 if let Some((_, id)) = walk.counts.get(b)
                     && *id != 0
                 {
                     walk.damaged.insert(*id as u64);
                 }
             }
-            if !short_blocks.is_empty() {
+            if !low.is_empty() && !walk.damaged.contains(&crate::superblock::SNAP_INDEX_INODE_ID) {
                 for snap in self.snapshot_index()? {
                     if let Ok(s) = self.snapshot_walk(&snap)
-                        && short_blocks.iter().any(|b| s.counts.contains_key(b))
+                        && low.iter().any(|b| s.counts.contains_key(b))
                     {
                         walk.snapshots.insert(snap.generation);
                     }
@@ -385,6 +423,8 @@ impl<D: BlockDevice> UnaFS<D> {
         let stray_inodes: Vec<u64> = walk.stray.difference(&walk.damaged).copied().collect();
         let stray_snapshots: Vec<u64> = walk.stray_snapshots.difference(&walk.snapshots).copied().collect();
         let damaged_rows = core::mem::take(&mut walk.rows);
+        let nameless = core::mem::take(&mut walk.nameless);
+        let nameless_inodes: Vec<u64> = nameless.iter().map(|n| n.0).collect();
         if !walk.damaged.is_empty() || !walk.snapshots.is_empty() {
             // The other checks read every record too; what they would say of this volume is no ground to write on it.
             return Ok(FsckReport {
@@ -399,8 +439,17 @@ impl<D: BlockDevice> UnaFS<D> {
                 damaged_rows,
                 stray_inodes,
                 stray_snapshots,
+                nameless_inodes,
+                high_blocks,
                 ..FsckReport::default()
             });
+        }
+        if repair && !nameless.is_empty() {
+            // Phase 0 (SR10912): their names first, in a commit of their own; the checks below go by the names.
+            self.name_again(&nameless)?;
+            let mut report = self.fsck_with(true, accept)?;
+            report.nameless_inodes = nameless_inodes;
+            return Ok(report);
         }
         let reachable_blocks = walk.counts.len() as u64;
         drop(walk);
@@ -437,6 +486,8 @@ impl<D: BlockDevice> UnaFS<D> {
             damaged_rows,
             stray_inodes: stray_inodes.clone(),
             stray_snapshots,
+            nameless_inodes,
+            high_blocks,
             ..FsckReport::default()
         };
 
@@ -573,8 +624,8 @@ impl<D: BlockDevice> UnaFS<D> {
             for snap in self.snapshot_index()? {
                 let s = match self.snapshot_walk(&snap) {
                     Ok(s) => s,
-                    // Its own map cannot be read. Often it is the live one's fault too; else it is an error, as before.
-                    Err(e) if of_the_record(&e) && !walk.damaged.is_empty() => {
+                    // Its own map cannot be read.
+                    Err(e) if of_the_record(&e) => {
                         walk.snapshots.insert(snap.generation);
                         continue;
                     }
@@ -638,6 +689,9 @@ impl<D: BlockDevice> UnaFS<D> {
         if inode.stray {
             walk.stray.insert(id);
         }
+        if imap.is_none() && !inode.unread && inode.parent != 0 && id >= crate::superblock::FIRST_USER_INODE_ID {
+            walk.parents.push((id, inode.parent));
+        }
         let bare = self.superblock.indexed() && id >= crate::superblock::FIRST_USER_INODE_ID && (inode.parent, inode.ctime) == (0, 0);
         if inode.unread || bare || gaps(&inode.chunks, inode.size) {
             walk.short.insert(id);
@@ -688,12 +742,18 @@ impl<D: BlockDevice> UnaFS<D> {
         }
         // A name whose inode is not in the map is damage, not absence: its file was there.
         if inode.kind == FileKind::Directory && inode.size > 0 {
-            for e in crate::codec::deserialize::<Vec<crate::fs::DirEntry>>(&self.bytes_of(&inode.chunks, inode.size)?)? {
+            // A list that ends before its contents do reads as fewer files, or as none (SR10912).
+            let list = crate::codec::whole_list::<crate::fs::DirEntry>(&self.bytes_of(&inode.chunks, inode.size)?)?;
+            for e in list.ok_or(FileSystemError::CorruptVolume("a folder's list ends before its contents do"))? {
+                walk.named.insert(e.inode_id);
                 if imap.unwrap_or(self.imap_ref()).get(e.inode_id as usize).is_none_or(|pb| *pb == 0) {
                     walk.damaged.insert(e.inode_id);
                 }
                 walk.names.push((e.inode_id, e.kind));
             }
+        }
+        if (crate::superblock::SNAP_INDEX_INODE_ID..=crate::superblock::RECLAIM_INODE_ID).contains(&id) {
+            sound &= self.list_whole(inode)?;
         }
         if sound { Ok(()) } else { Err(FileSystemError::CorruptVolume("inode record")) }
     }

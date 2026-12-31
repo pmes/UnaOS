@@ -499,7 +499,9 @@ impl<D: BlockDevice> UnaFS<D> {
     /// go, counted in `versions_dropped`, never `versions_permitted`. `old.versions` is emptied too.
     pub(crate) fn versions_carry(&mut self, old: &mut Inode, new_id: u64, keep: bool) -> Result<(), FileSystemError> {
         if old.unread {
-            return Ok(()); // FSCKFREE (SR10912): no block changes hands on a record not read whole
+            // FSCKFREE (SR10912): no block changes hands on a record not read whole
+            crate::warnlog::warn(&alloc::format!("[UNAFS] :: inode {} is damaged: what replaces it keeps no earlier version", old.id));
+            return Ok(());
         }
         let theirs = decode_ring(&old.versions)?;
         let keep = keep && old.kind == FileKind::File && (old.size > 0 || !old.chunks.is_empty());
@@ -539,6 +541,18 @@ impl<D: BlockDevice> UnaFS<D> {
             self.version_keep(&mut new, held, released)?;
         }
         self.write_inode(&new)
+    }
+
+    /// FSCKFREE (SR10912): inode `id` is gone without its versions having been read: its row goes, or the ledger would call for them for ever.
+    pub(crate) fn ledger_forget(&mut self, id: u64) -> Result<(), FileSystemError> {
+        match self.version_ledger() {
+            Ok(mut l) if l.rows.iter().any(|r| r.inode == id) => {
+                l.set_row(id, &[]);
+                self.put_ledger(&l)
+            }
+            Err(e) if !crate::fsck::of_the_record(&e) => Err(e),
+            _ => Ok(()),
+        }
     }
 
     /// `unlink`: release every version of `inode` (their references) and its ledger row. The ring's own

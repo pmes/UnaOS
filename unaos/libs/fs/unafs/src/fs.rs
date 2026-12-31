@@ -600,6 +600,8 @@ pub struct UnaFS<D: BlockDevice> {
     unmarked: bool,
     /// MARKBACK (SR10916): the last time as it was before it went back with the clock, until a commit makes that so.
     before: Option<Stamp>,
+    /// The last time was asked for by the caller of the change that begins now (`set_stamps`): it is not one given up.
+    last_in_use: bool,
     /// The last time whose going back was said.
     said_back: Stamp,
     /// The clock's last reading; (0, 0) = none yet.
@@ -1456,6 +1458,7 @@ impl<D: BlockDevice> UnaFS<D> {
             lead: 0,
             unmarked: true,
             before: None,
+            last_in_use: false,
             said_back: Stamp::default(),
             clock: Stamp::default(),
             said: 0,
@@ -1617,7 +1620,14 @@ impl<D: BlockDevice> UnaFS<D> {
         // VERSIONSCOMPAT (SR154): a root with ROCOMPAT bits this build does not know mounts READ-ONLY —
         // nothing is drained (the drain is a commit); the queue waits for a reader that knows them.
         if fs.standing_gate().is_ok() {
-            fs.reclaim_drain()?;
+            match fs.reclaim_drain() {
+                // FSCKFREE (SR10912): what is queued stays in use, and the volume opens, or nothing could mend it.
+                Err(e) if crate::fsck::of_the_record(&e) => crate::warnlog::warn(&format!("[UNAFS] :: the reclaim queue waits: {e}; `unafs fsck` says what to do")),
+                r => r?,
+            }
+            if fs.read_inode(ROOT_INODE_ID).is_ok_and(|i| i.unread) {
+                crate::warnlog::warn("[UNAFS] :: the record of the top folder is damaged: nothing can be made, renamed or deleted directly in it, and what has no owner of its own is the system's only; all else goes on. `unafs fsck` says what to do");
+            }
         }
 
         Ok(fs)
@@ -1671,6 +1681,7 @@ impl<D: BlockDevice> UnaFS<D> {
             lead: lead_of(loaded.root.last),
             unmarked: loaded.root.last == Stamp::default(),
             before: None,
+            last_in_use: false,
             said_back: Stamp::default(),
             clock: Stamp::default(),
             said: 0,
@@ -2240,7 +2251,7 @@ impl<D: BlockDevice> UnaFS<D> {
     /// SR10916, forward: a last time that no commit holds and that lies a day or more past the clock is of a change given up while
     /// the clock was wrong. It goes with that change. A smaller step stays: a program can have read that time.
     fn drop_unlanded(&mut self) {
-        if self.last <= self.root.last || self.txn_depth != 0 || self.has_staged() {
+        if self.last_in_use || self.last <= self.root.last || self.txn_depth != 0 || self.has_staged() {
             return;
         }
         let now = crate::clock::read();
@@ -3410,9 +3421,14 @@ impl<D: BlockDevice> UnaFS<D> {
         Ok(out)
     }
 
-    /// FSCKFREE (SR10912): the decisions of [`Ways`](crate::fsck::Ways), in one commit. No block is released here.
+    /// FSCKFREE (SR10912): the decisions of [`Ways`](crate::fsck::Ways), in one commit. No block is released here. The volume's own
+    /// inodes first: the rest writes through them.
     pub(crate) fn decide(&mut self, ways: &crate::fsck::Ways) -> Result<(), FileSystemError> {
         self.txn_guard(|fs| {
+            let own = |id: &&u64| **id < crate::superblock::FIRST_USER_INODE_ID;
+            for id in ways.accept.iter().filter(own) {
+                fs.accept_record(*id)?;
+            }
             if !ways.forget_snapshots.is_empty() {
                 let mut index = fs.snapshot_index()?;
                 for g in &ways.forget_snapshots {
@@ -3423,36 +3439,87 @@ impl<D: BlockDevice> UnaFS<D> {
                 fs.rewrite_data_inner(SNAP_INDEX_INODE_ID, &bytes)?;
             }
             for (dir, name) in &ways.forget {
-                let mut entries = fs.ls(*dir)?;
-                let at = entries.iter().position(|e| e.name == *name).ok_or(FileSystemError::NotFound)?;
-                if entries[at].kind == FileKind::Directory {
+                let e = fs.ls(*dir)?.into_iter().find(|e| e.name == *name).ok_or(FileSystemError::NotFound)?;
+                if e.kind == FileKind::Directory {
                     return Err(FileSystemError::IsADirectory);
                 }
-                let id = entries.remove(at).inode_id;
-                let there = fs.imap.get(id as usize).is_some_and(|pb| *pb != 0);
-                let gone = if there { fs.read_doomed(id)? } else { Inode::new(id, FileKind::File) };
-                let facts = fs.unlink_facts(&gone, id, name)?;
-                fs.index_apply(&facts, &[])?;
-                let bytes = crate::codec::serialize(&entries)?;
-                fs.rewrite_data_inner(*dir, &bytes)?;
-                if there {
-                    fs.imap_clear(id);
-                }
+                fs.forget_name(*dir, name)?;
+                fs.forget_record(e.inode_id, name)?;
             }
-            for id in &ways.accept {
+            for id in &ways.forget_inodes {
+                if own(&id) {
+                    return Err(FileSystemError::CorruptVolume("one of the volume's own inodes: it can be accepted (made anew), not forgotten"));
+                }
+                // Every name it has in a folder that can be read; one in a folder that cannot goes when that is made anew.
+                let mut called = String::new();
+                for dir in fs.folders() {
+                    for e in fs.ls(dir).unwrap_or_default().into_iter().filter(|e| e.inode_id == *id) {
+                        fs.forget_name(dir, &e.name)?;
+                        called = e.name;
+                    }
+                }
+                fs.forget_record(*id, &called)?;
+            }
+            for id in ways.accept.iter().filter(|id| !own(id)) {
                 fs.accept_record(*id)?;
             }
             fs.commit()
         })
     }
 
-    /// One accepted inode: laid down fresh if it was not read whole, without what no writer makes. The old block and all it
-    /// names stay counted.
+    /// The folders whose record can be read.
+    fn folders(&mut self) -> Vec<u64> {
+        (1..self.imap.len() as u64).filter(|id| self.imap[*id as usize] != 0 && self.read_inode(*id).is_ok_and(|i| i.kind == FileKind::Directory)).collect()
+    }
+
+    fn forget_name(&mut self, dir: u64, name: &str) -> Result<(), FileSystemError> {
+        let mut entries = self.ls(dir)?;
+        entries.retain(|e| e.name != *name);
+        let bytes = crate::codec::serialize(&entries)?;
+        self.rewrite_data_inner(dir, &bytes)
+    }
+
+    fn forget_record(&mut self, id: u64, name: &str) -> Result<(), FileSystemError> {
+        if self.imap.get(id as usize).is_none_or(|pb| *pb == 0) {
+            return Ok(());
+        }
+        let gone = self.read_doomed(id)?;
+        let facts = self.unlink_facts(&gone, id, name)?;
+        self.index_apply(&facts, &[])?;
+        self.imap_clear(id);
+        self.ledger_forget(id)
+    }
+
+    /// Does the content of one of the volume's own inodes, or of a folder, read whole?
+    pub(crate) fn list_whole(&mut self, inode: &Inode) -> Result<bool, FileSystemError> {
+        if inode.id == self.superblock.catalog_inode {
+            return if self.superblock.indexed() { self.catalog_blocks_of(inode).map(|_| true) } else { Ok(true) };
+        }
+        if inode.size == 0 {
+            return Ok(true);
+        }
+        let bytes = self.bytes_of(&inode.chunks, inode.size)?;
+        Ok(match inode.id {
+            SNAP_INDEX_INODE_ID => crate::codec::whole_list::<SnapshotEntry>(&bytes)?.is_some(),
+            RECLAIM_INODE_ID => crate::codec::whole_list::<ReclaimEntry>(&bytes)?.is_some(),
+            _ => crate::codec::whole_list::<DirEntry>(&bytes)?.is_some(),
+        })
+    }
+
+    /// One accepted inode: laid down fresh if it was not read whole, without what no writer makes; a folder or one of the volume's
+    /// own whose contents do not read whole is made anew. The old block and all it names stay counted.
     fn accept_record(&mut self, id: u64) -> Result<(), FileSystemError> {
-        let mut inode = self.read_inode(id)?;
+        use crate::fsck::of_the_record;
+        if self.imap.get(id as usize).is_none_or(|pb| *pb == 0) {
+            return Err(FileSystemError::NotFound);
+        }
+        let mut inode = match self.read_inode(id) {
+            Err(e) if of_the_record(&e) => return self.make_anew(id, None),
+            r => r?,
+        };
         let exact = !inode.unbroken() || inode.reach() == Some(inode.size);
         let bc = self.superblock.block_count;
-        let inside = |e: &Extent| e.physical_block != 0 && e.physical_block.checked_add(e.length.div_ceil(BLOCK_SIZE)).is_some_and(|end| end <= bc);
+        let inside = |e: &Extent| e.physical_block > ROOT_BLOCK && e.physical_block.checked_add(e.length.div_ceil(BLOCK_SIZE)).is_some_and(|end| end <= bc);
         let (mut at, unbroken, size) = (0u64, inode.unbroken(), inode.size);
         inode.chunks.retain(|e| {
             let good = e.length != 0 && inside(e) && if unbroken { e.logical_offset == at && at < size } else { e.logical_offset >= at };
@@ -3461,33 +3528,198 @@ impl<D: BlockDevice> UnaFS<D> {
             }
             good
         });
-        if unbroken && at != size {
-            return Err(FileSystemError::CorruptVolume("the contents of this folder are not all there"));
-        }
         let (rows, mut access) = (inode.large_attributes.len(), false);
         inode.large_attributes.retain(|k, e| {
             let good = !e.is_empty() && Inode::rising(e) && e.iter().all(inside) && Self::no_hole(e, e.iter().fold(0u64, |n, e| n.saturating_add(e.length))).is_ok();
             access |= !good && is_access_row(k);
             good
         });
-        if !inode.unread && exact && rows == inode.large_attributes.len() {
-            return Ok(());
-        }
         // No parent and no time = the meta trailer was not behind the record, so the rows were not read to their end.
         let cut = access || (inode.unread && (inode.parent, inode.ctime) == (0, 0));
         let system = (CATALOG_INODE_ID..=RECLAIM_INODE_ID).contains(&id);
         if cut && !system && !inode.attributes.contains_key("owner") {
             inode.attributes.insert("owner".into(), AttributeValue::String("kernel".into()));
         }
+        if unbroken {
+            let whole = at == size && match self.list_whole(&inode) {
+                Err(e) if of_the_record(&e) => false,
+                r => r?,
+            };
+            if !whole {
+                return self.make_anew(id, Some(inode));
+            }
+        }
+        let dropped = rows != inode.large_attributes.len();
+        if !inode.unread && exact && !dropped {
+            return Ok(());
+        }
+        self.lay_down(&mut inode)?;
+        if dropped && !system {
+            self.index_scrub_ids(&BTreeSet::from([id]))?;
+            self.index_again(&inode)?;
+        }
+        Ok(())
+    }
+
+    /// `inode` in a new block; the old one and all it names stay counted.
+    fn lay_down(&mut self, inode: &mut Inode) -> Result<(), FileSystemError> {
         (inode.unread, inode.stray) = (false, false);
-        let block = self.encode_inode_block(&inode)?;
+        let block = self.encode_inode_block(inode)?;
         let nb = self.alloc_block()?;
         self.write_fresh(nb, &block)?;
-        let idx = id as usize;
-        self.imap_undo.entry(id).or_insert(self.imap[idx]);
+        let idx = inode.id as usize;
+        self.imap_undo.entry(inode.id).or_insert(self.imap[idx]);
         self.imap[idx] = nb;
-        self.imap_touch(id);
+        self.imap_touch(inode.id);
         Ok(())
+    }
+
+    /// The index entries one inode calls for.
+    fn index_again(&mut self, inode: &Inode) -> Result<(), FileSystemError> {
+        let mut facts = self.facts_of(inode)?;
+        if let Some(n) = inode.name.clone() {
+            facts.extend(self.name_facts(inode.id, &n));
+        }
+        self.index_apply(&[], &facts)
+    }
+
+    /// FSCKFREE (SR10912): a folder, or one of the volume's own inodes, made anew. `was` = its record, if that could be read. A folder
+    /// holds what its list still gives; the repair that follows puts back every inode that names it as its parent. One whose
+    /// record is gone belongs to the kernel until someone sets its owner. The snapshot list keeps its entries if only their count
+    /// was wrong, the queue is empty, the index is built again from the inodes.
+    fn make_anew(&mut self, id: u64, was: Option<Inode>) -> Result<(), FileSystemError> {
+        let system = (CATALOG_INODE_ID..=RECLAIM_INODE_ID).contains(&id);
+        let known = was.is_some();
+        let mut inode = match was {
+            Some(i) => i,
+            None => {
+                let mut i = Inode::new(id, if system { FileKind::System } else { FileKind::Directory });
+                if !system {
+                    let mut child = id == ROOT_INODE_ID;
+                    for dir in self.folders() {
+                        if let Some(e) = self.ls(dir).unwrap_or_default().into_iter().find(|e| e.inode_id == id) {
+                            if e.kind != FileKind::Directory {
+                                return Err(FileSystemError::CorruptVolume("a file whose record cannot be read: it can only be forgotten"));
+                            }
+                            (i.parent, i.name, child) = (dir, Some(e.name), true);
+                            break;
+                        }
+                    }
+                    let mut others = 1..self.imap.len() as u64;
+                    if !child && !others.any(|c| self.imap[c as usize] != 0 && self.read_inode(c).is_ok_and(|c| c.parent == id)) {
+                        return Err(FileSystemError::CorruptVolume("nothing says that this was a folder: it can only be forgotten"));
+                    }
+                    if !child {
+                        i.parent = ROOT_INODE_ID;
+                    }
+                    i.attributes.insert("owner".into(), AttributeValue::String("kernel".into()));
+                }
+                self.stamp_all(&mut i);
+                i
+            }
+        };
+        let old = if known { self.bytes_of(&inode.chunks, inode.size).unwrap_or_default() } else { Vec::new() };
+        inode.chunks = ExtentList::new();
+        inode.size = 0;
+        if id == RECLAIM_INODE_ID && !known {
+            inode.versions = Vec::new(); // the ledger is counted anew by the repair
+        }
+        self.lay_down(&mut inode)?;
+        let bytes = match id {
+            CATALOG_INODE_ID => return self.catalog_anew(),
+            SNAP_INDEX_INODE_ID => {
+                let l = crate::codec::uncounted_list::<SnapshotEntry>(&old).unwrap_or_default();
+                crate::codec::serialize(&if l.iter().all(|e| e.imap_block > ROOT_BLOCK) { l } else { Vec::new() })?
+            }
+            RECLAIM_INODE_ID => crate::codec::serialize(&Vec::<ReclaimEntry>::new())?,
+            _ => {
+                let mut l = crate::codec::uncounted_list::<DirEntry>(&old).unwrap_or_default();
+                l.retain(|e| !e.name.is_empty() && self.imap.get(e.inode_id as usize).is_some_and(|pb| *pb != 0));
+                if !self.superblock.indexed() {
+                    self.old_form_children(&mut l)?;
+                }
+                crate::codec::serialize(&l)?
+            }
+        };
+        self.rewrite_data_inner(id, &bytes)
+    }
+
+    /// Before volume version 6 no inode says whose child it is: what no folder names is given to the one made anew.
+    fn old_form_children(&mut self, list: &mut Vec<DirEntry>) -> Result<(), FileSystemError> {
+        let mut named: BTreeSet<u64> = list.iter().map(|e| e.inode_id).collect();
+        for dir in self.folders() {
+            named.extend(self.ls(dir).unwrap_or_default().iter().map(|e| e.inode_id));
+        }
+        for id in crate::superblock::FIRST_USER_INODE_ID..self.imap.len() as u64 {
+            if self.imap[id as usize] != 0 && !named.contains(&id) && let Ok(i) = self.read_inode(id) {
+                list.push(DirEntry { name: format!("found-{id}"), inode_id: id, kind: i.kind });
+            }
+        }
+        list.sort_by(|a, b| a.name.cmp(&b.name));
+        Ok(())
+    }
+
+    /// The attribute index built from the inodes.
+    fn catalog_anew(&mut self) -> Result<(), FileSystemError> {
+        if self.superblock.indexed() {
+            let (eq_root, ord_root, written) = {
+                let mut store = self.node_store();
+                let (eq, ord) = (Btree::create(&mut store, LexCmp)?, Btree::create(&mut store, LexCmp)?);
+                (eq.root(), ord.root(), store.written)
+            };
+            self.count_index_writes(written);
+            self.rewrite_data_inner(CATALOG_INODE_ID, &CatalogRecord { eq_root, ord_root, entries: 0 }.to_bytes())?;
+        }
+        for id in crate::superblock::FIRST_USER_INODE_ID..self.imap.len() as u64 {
+            if self.imap[id as usize] == 0 {
+                continue;
+            }
+            match self.read_inode(id).and_then(|i| self.index_again(&i)) {
+                Err(e) if !crate::fsck::of_the_record(&e) => return Err(e),
+                _ => {} // one that cannot be read has no entries, and is named by the check
+            }
+        }
+        if self.superblock.indexed() { self.name_index_mark_inner() } else { Ok(()) }
+    }
+
+    /// FSCKFREE (SR10912): inodes whose parent does not name them (`(inode, parent)`) get their name back, in one commit: in that
+    /// folder, or, when it is no more, in the top one, and there they are the kernel's if they have no owner of their own.
+    pub(crate) fn name_again(&mut self, lost: &[(u64, u64)]) -> Result<(), FileSystemError> {
+        self.txn_guard(|fs| {
+            for &(id, parent) in lost {
+                let mut inode = fs.read_inode(id)?;
+                let mut dir = parent;
+                if dir == id
+                    || !fs.imap.get(dir as usize).is_some_and(|pb| *pb != 0)
+                    || fs.read_inode(dir)?.kind != FileKind::Directory
+                    || (inode.kind == FileKind::Directory && fs.is_descendant_of(dir, id)?)
+                {
+                    dir = ROOT_INODE_ID;
+                }
+                let mut entries = fs.ls(dir)?;
+                let name = match inode.name.clone() {
+                    Some(n) if !n.is_empty() && !entries.iter().any(|e| e.name == n) => n,
+                    _ => format!("found-{id}"),
+                };
+                if entries.iter().any(|e| e.name == name) {
+                    return Err(FileSystemError::FileExists);
+                }
+                if dir != parent && !matches!(inode.row("owner"), Ok(Some(_))) {
+                    let owner = AttributeValue::String("kernel".into());
+                    fs.index_apply(&[], &[IndexFact::new("owner", &owner, id)])?;
+                    inode.attributes.insert("owner".into(), owner);
+                    fs.write_inode(&inode)?;
+                }
+                entries.push(DirEntry { name: name.clone(), inode_id: id, kind: inode.kind.clone() });
+                entries.sort_by(|a, b| a.name.cmp(&b.name));
+                let bytes = crate::codec::serialize(&entries)?;
+                fs.rewrite_data_inner(dir, &bytes)?;
+                if dir != parent || inode.name.as_ref() != Some(&name) {
+                    fs.relink_inode(id, dir, &name)?;
+                }
+            }
+            fs.commit()
+        })
     }
 
     /// CoW-write an Inode: fresh block, remap, release the old block (and any
@@ -4585,8 +4817,8 @@ impl<D: BlockDevice> UnaFS<D> {
         let entries = if parent.size > 0 { self.ls(parent_id)? } else { Vec::new() };
         let mut vt_extra = 0usize;
         if let Some(e) = entries.iter().find(|e| e.name == name && e.kind == FileKind::File) {
-            let old = self.read_inode(e.inode_id)?;
-            let mut ring = versions::decode_ring(&old.versions)?;
+            let old = self.read_doomed(e.inode_id)?;
+            let mut ring = if old.unread { Vec::new() } else { versions::decode_ring(&old.versions)? };
             if self.versioning && (old.size > 0 || !old.chunks.is_empty()) {
                 ring.push(versions::VersionEntry { seq: u64::MAX, mtime: 0, size: old.size, kept: 0, extents: old.chunks.clone() });
             }
@@ -4637,7 +4869,7 @@ impl<D: BlockDevice> UnaFS<D> {
         let old_inode = match old {
             Some(pos) => {
                 let old_id = entries[pos].inode_id;
-                let inode = self.read_inode(old_id)?;
+                let inode = self.read_doomed(old_id)?;
                 Some((inode, old_id))
             }
             None => None,
@@ -4851,8 +5083,7 @@ impl<D: BlockDevice> UnaFS<D> {
             return Ok(Vec::new());
         }
         let data = Self::read_data_via(device, held, block_count, imap, inode_id, 0, inode.size)?;
-        let entries: Vec<DirEntry> = crate::codec::deserialize(&data)?;
-        Ok(entries)
+        crate::codec::whole_list(&data)?.ok_or(SHORT_LIST)
     }
 
     /// DIRFIND (LEDGER SR10886): the first entry called `name` in a folder, as its inode's logical id: the bytes [`ls_via`](Self::ls_via) reads,
@@ -4883,6 +5114,9 @@ impl<D: BlockDevice> UnaFS<D> {
             if is && found.is_none() {
                 found = Some(id);
             }
+        }
+        if found.is_none() && r.position() != data.len() {
+            return Err(SHORT_LIST); // FSCKFREE (SR10912): not in what can be read of the list: not known to be absent
         }
         Ok(found)
     }
@@ -4926,7 +5160,7 @@ impl<D: BlockDevice> UnaFS<D> {
                     p += 8;
                 }
                 if left == Some(0) {
-                    return Ok(());
+                    return if at >= inode.size && p == buf.len() { Ok(()) } else if at >= inode.size || p < buf.len() { Err(SHORT_LIST) } else { break };
                 }
                 let mut r = Reader::new(&buf[p..], MAX_RECORD_BYTES, "DirEntry");
                 match DirEntry::decode(&mut r) {
@@ -5441,7 +5675,7 @@ impl<D: BlockDevice> UnaFS<D> {
                 self.free_block(pb);
             }
             self.imap_clear(inode_id);
-            return Ok(());
+            return self.ledger_forget(inode_id);
         }
         for extents in inode.large_attributes.values() {
             self.decref_extents(extents);
@@ -5910,7 +6144,7 @@ impl<D: BlockDevice> UnaFS<D> {
         if data.is_empty() {
             return Ok(Vec::new());
         }
-        Ok(crate::codec::deserialize(&data)?)
+        crate::codec::whole_list(&data)?.ok_or(SHORT_LIST)
     }
 
     /// Load a retained root's INODE MAP (logical id → physical inode block) into
@@ -6615,7 +6849,7 @@ impl<D: BlockDevice> UnaFS<D> {
         if data.is_empty() {
             return Ok(Vec::new());
         }
-        Ok(crate::codec::deserialize(&data)?)
+        crate::codec::whole_list(&data)?.ok_or(SHORT_LIST)
     }
 
     /// Enqueue a dropped root's blocks for reclamation, durably (one
@@ -6653,6 +6887,7 @@ impl<D: BlockDevice> UnaFS<D> {
         if queue.is_empty() {
             return Ok(());
         }
+        self.snapshot_index()?; // FSCKFREE (SR10912): with the list of snapshots in doubt nothing is released
         self.settle_flush()?; // UNWINDPOISON (SR10338): the drain writes
         crate::warnlog::warn("[UNAFS] :: pending reclaim queue found — draining (eager v1)");
         for entry in &queue {
@@ -6747,7 +6982,9 @@ impl<D: BlockDevice> UnaFS<D> {
                     Some(b) if b < self.superblock.block_count => b,
                     _ => break,
                 };
-                self.free_block(block);
+                if block > ROOT_BLOCK {
+                    self.free_block(block); // no record owns the first two (SR10912)
+                }
             }
         }
     }
@@ -6975,6 +7212,9 @@ pub fn cosine_similarity(a: &[f32], b: &[f32]) -> f32 {
     }
     dot / (mag_a * mag_b)
 }
+
+/// FSCKFREE (SR10912): a list that ends before its contents do.
+const SHORT_LIST: FileSystemError = FileSystemError::CorruptVolume("a damaged list: it ends before its contents do");
 
 /// FSCKFREE (SR10912): a name holds no NUL. In an inode block one reads as damage (a name whose length grew over a trailer).
 fn plain_name(name: &str) -> Result<(), FileSystemError> {
@@ -7238,15 +7478,6 @@ impl<D: BlockDevice> UnaFS<D> {
             }
         }
         Ok(out)
-    }
-
-    /// The live catalog's tree blocks (fsck's reachability walk).
-    pub(crate) fn catalog_tree_blocks(&mut self) -> Result<Vec<u64>, FileSystemError> {
-        if !self.superblock.indexed() {
-            return Ok(Vec::new());
-        }
-        let catalog = self.read_inode(self.superblock.catalog_inode)?;
-        Self::catalog_tree_blocks_via(&mut self.device, &self.fresh_held, self.superblock.block_count, &catalog)
     }
 
     /// Every `(inode id, eq-key, ord-key?)` the index holds — fsck's orphan
@@ -7605,10 +7836,12 @@ impl<D: BlockDevice> UnaFS<D> {
     /// [`last_stamp`](Self::last_stamp) is the volume's own, and without room it is the next whole second, as for every change.
     pub fn set_stamps(&mut self, inode_id: u64, ctime: Stamp, mtime: Stamp, atime: Stamp) -> Result<(), FileSystemError> {
         let before = self.before;
-        if ctime == self.last {
+        self.last_in_use = ctime == self.last;
+        if self.last_in_use {
             self.before = None; // the time asked for is used here (SR10916)
         }
         let r = self.txn_guard(|fs| fs.set_times_staged(inode_id, ctime, mtime, atime));
+        self.last_in_use = false;
         if r.is_err() || self.has_staged() {
             self.before = self.before.max(before);
         }

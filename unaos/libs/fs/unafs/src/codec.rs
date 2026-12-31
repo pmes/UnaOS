@@ -508,6 +508,25 @@ pub fn deserialize<T: Decode>(bytes: &[u8]) -> Result<T, CodecError> {
     decode_prefix(bytes, MAX_RECORD_BYTES).map(|(v, _)| v)
 }
 
+/// FSCKFREE (SR10912): decode a list that fills `bytes` to their end, as every writer lays one down. `None` = something stands
+/// behind it: its count reads lower than it was, and it is not the whole list. A sector of zeros reads as a list of none.
+pub(crate) fn whole_list<T: Decode + ListName>(bytes: &[u8]) -> Result<Option<Vec<T>>, CodecError> {
+    let (v, n) = decode_prefix::<Vec<T>>(bytes, MAX_RECORD_BYTES)?;
+    Ok((n == bytes.len()).then_some(v))
+}
+
+/// FSCKFREE (SR10912): the entries behind a count that is wrong, when they fill `bytes` to their end one after the other.
+pub(crate) fn uncounted_list<T: Decode>(bytes: &[u8]) -> Option<Vec<T>> {
+    let (mut at, mut out) = (8usize, Vec::new());
+    while at < bytes.len() {
+        let (v, n) = decode_prefix::<T>(&bytes[at..], MAX_RECORD_BYTES).ok()?;
+        out.try_reserve(1).ok()?;
+        out.push(v);
+        at += n.max(1);
+    }
+    (at == bytes.len()).then_some(out)
+}
+
 /// Decode a record that must fit a single 4096 B block (superblock, inode,
 /// indirect trailer), under the tight [`BLOCK_RECORD_LIMIT`] budget.
 pub fn deserialize_block<T: Decode>(bytes: &[u8]) -> Result<T, CodecError> {
