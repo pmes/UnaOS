@@ -771,3 +771,11 @@ Who has the name index (by reading, stage tip 09d974936):
   A census sees what a list does: a lock that no test of these two lists takes is not in it. SAVE_LOCK (prefs.rs:225, SR11073) was found by reading and is not in it.
   :: TICKETRACE: lost=answered/59/12 endless=busy/1501 drawing=busy/101 drawing_save=busy/1500 masked=busy/0 failed=[4] -> FAIL ::   (step 4, the expected red: SR11071, the storage builder's cure)
   lk1 tests_ok=17 failed=[ticketrace] beside_failed=[INPUTSTALLx1] (155 / 51 / 98, then PASS 42 / 0 / 5); lk2 every test passed by its own line.
+
+== ps1: the whole keys list on 9e8a4e910 (serial cure; before the image line's knobs, SAVETURN and SAVEQUEUE). tests_ok=17 failed=[ticketrace indexbuild] beside_failed=[INPUTSTALLx1]
+  :: PUMPSERIAL: old=468/487 now=1/0/0 said=6 lost=0 bound=50 -> PASS ::
+  :: TICKETRACE: lost=answered/59/12 endless=busy/1501 drawing=busy/101 drawing_save=busy/1473 masked=busy/0 failed=[4] -> FAIL ::   (the expected red, SR11071)
+  :: INDEXBUILD: quiet=3/250 old=4/251/83x12 now=4/252/47x643 over=78 names=648 on_draw=12/0 bound=50/10 marked=1 -> FAIL ::
+    Red by the test's own rule "at most one step in twenty over 10 ms": 78 of 643 were. What a person feels was held: no step on the drawing task, longest 47 ms, input pump 4 ms, drawing task 252 (its beat is 250).
+    Type-checks ran on the host beside this boot; whether that made the steps long is not known. To be run again on a quiet host. The bound is not moved.
+  :: INPUTSTALL: key_queue_max_ms=116 comp_max_ms=0 hid_gap_max_ms=468 ... -> FAIL ::   the 468 is the old way's leg of PUMPSERIAL itself, in the same minute; the 116 is not explained. The next minute: 20 / 0 / 7 PASS.
