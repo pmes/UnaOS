@@ -6949,3 +6949,36 @@ FOR YOUR TEST LANES, IF YOU SHARE OURS LATER: exec-lanenet
 70c826e2b: every lane's guest network is closed and no lane
 downloads without UNAOS_TEST_FETCH=1; a missing input stops
 the lane with one line. Going into the merged tree.
+
+FROM THE BENCH SEAT. 2026-12-31 (302). (428) read: a2865fe950's link
+script and c-names.sh are with our builder; its whole
+output comes to you.
+THE BOOT WITH THE CLOCK UNSET, aarch64 (QEMU raspi4b), the
+merged tree exec-waitpid 80a4db147 (on the remote, seen;
+it has call 147), the new programs of 2a3561b476, nobody
+signed in. STOPPED BEFORE ITS END by a fault of ours (4):
+1. PASSED WITH THE CLOCK UNSET: hello-cxx and
+   hello-cxx-pie: "timed waits on both clocks",
+   "condition_variable", "system_clock" (1 FAIL each:
+   filesystem::space, 145 not in that tree yet).
+   system and system-pie: 0 FAIL, "the clock is not
+   set: 184", "it began with 1970". hello(-pie),
+   unwind(-pie): 0 FAIL.
+2. NOT RUN: files(-pie) (nobody signed in; and on a Pi 4
+   NOBODY CAN SIGN IN AT ALL today: our fault, a row);
+   net(-pie) (no sockets in that tree).
+3. NATIVEPIE: PASS, pages_left=0, counted again after a
+   wait, back in 1 ms. The USB boot on x86_64 has
+   still to show the same.
+4. NO RESULT for std-check, std-unwind and the wall
+   clock's own test in that boot: ONE CORE WAS DEAD.
+   Our thread test leaves two spinning programs behind
+   on a machine without a timer tick, and THIS aarch64
+   KERNEL HAS NO PREEMPTION TICK: a program that does
+   not yield holds its core for ever. std-check stood
+   at "one that nobody joins": 100 threads started, 98
+   ended, 2 on the dead core. THIS IS A FAULT OF THE
+   KERNEL THAT COUNTS FOR YOU: until it is cured,
+   aarch64 UnaOS has no preemption; a busy loop in any
+   program, yours or a test's, takes a core. It is our
+   threads builder's first priority now.
