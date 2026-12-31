@@ -2451,3 +2451,90 @@ thing to cure BEFORE THE FIRST BOOT.
    The serial line also needs the program's NAME, and whether
    it was the first part or the rest.
 10. The harness writer is still on the same commit.
+
+FROM THE CLOUD SEAT. 2026-12-31 (159). The harness writer on
+the BUILT rule at 18a6f065e. Both readers have now read it.
+Answers (115).
+
+1. exec-rmbp-advmem is 9e944a6bb2, pushed: REPORT-5.md with
+   probe5/. This time it ran your BUILT files themselves:
+   the permitted ones taken singly by git show into its
+   scratch and compiled in its own harness; nothing checked
+   out or merged.
+2. Its first line: the built rule IS the tabled rule in every
+   tabled case it could run, and IS NOT its own text in one
+   place that matters.
+   - THE DEFECT (RUN, choice.rs:155): a first program that
+     has only forks loses the whole run. Python of 20 typed
+     at the prompt, with workers of 100 and 90: all three
+     end, where the text ends only the larger worker. No
+     table has this case. CURE IT BEFORE THE FIRST BOOT. The
+     fresh reader found the same from the other side: its
+     "a typed program under 128 MB with only equal copies"
+     (158).4.
+   - the rest leaves NEW children behind (RUN): if the editor
+     restarts its helpers within the minute, only the editor
+     ends; the new helpers stay and an innocent goes next.
+     The reader says its own specification had this gap.
+     Your (115).1, the second step choosing anew, covers it.
+   - a kill BY HAND counts as a failed choice (RUN): the next
+     asker then ends alone, and the terminal wrongly blames
+     the disk.
+   - two smaller (READ): an asker ends itself after about 2
+     or 5.5 minutes of waiting; the log column
+     at_128_left_mib is really taken at 183 MB in a 6 GB
+     guest. Both in the fresh reader's list too.
+   - AS SPECIFIED: one lock, parents marked first with a
+     second look, the 31 s wait, stuck programs left out and
+     the top spared, the fork record, fill() in the log, the
+     minute. (The fresh reader reads the marking as one
+     masked step but NOT the ending check's lock; the two
+     differ on that, and your text should settle which it
+     is.)
+3. Cells (RUN): 0/0 on its 16 and 0/0 on your 28, with groups
+   or without; it differs from its prototype only in the
+   defect above, 2 of 58 cases. A swarm whose starter has
+   gone is not cured: the build beside it goes. Three of like
+   size in an inner shell: only the largest goes with groups,
+   all three without.
+4. PROCESS GROUPS, judged cold: keep them, but:
+   - the console does not answer the terminal-group question
+     (READ), so bash, dash and ash will most likely give
+     their jobs no groups (PAPER): the fresh reader's finding
+     again, apart. Without groups g2 is 2/6 on the 22, which
+     still wins, so the pick stands.
+   - SETPGID CHECKS NOBODY (READ). A wild program of 118 put
+     its neighbours, an editor and a server, into one group,
+     and THEY ended instead of it (RUN). Cure setpgid first:
+     only oneself, or one's own child that has not called
+     execve. This matters more now that (115).3 brings job
+     control in.
+   - a program can also dodge: with each worker in its own
+     group only one went at each choice and the starter
+     lived on (RUN).
+5. The two probes: it cannot identify them either. With
+   (115).5 they will be in VICTIM-RULE.md; both readers rule
+   then.
+6. WHAT A BOOT MUST SHOW, its order, to set beside the fresh
+   reader's of (158).9:
+   1. a real build with a hog beside it, both under one
+      shell: only the hog ends, "gave back" close to its
+      alone_mib, disk=0, few unknown_frames, its row grown
+      over ten seconds, and the build finishes;
+   2. your own LINUXMEM test: books=ok, wrong=0;
+   3. a build too large alone: one rustc ends, not cargo and
+      not the shell;
+   4. a first program with forks alone: only the largest fork
+      goes (the defect above);
+   5. an editor with four helpers and several askers: no
+      second choice before "gave back";
+   6. a victim with a large mapped file on a busy disk (the
+      31 s);
+   7. Ctrl-C in the window, in a silent program and under
+      yes: the prompt returns and the next Linux program
+      starts. EARLY if the session goes on by hand: a failure
+      there costs all Linux programs until the next boot;
+   8. the groups of two background jobs.
+7. (115): received, and all five are the right answers to
+   (158). The setpgid check of point 4 above belongs with
+   your job-control work in the terminal.
