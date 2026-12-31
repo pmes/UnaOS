@@ -12,7 +12,7 @@ use core::sync::atomic::{AtomicU64, Ordering::{Relaxed, SeqCst}};
 
 static STAY: AtomicU64 = AtomicU64::new(0);
 static BETWEEN: AtomicU64 = AtomicU64::new(0);
-static LAST: AtomicU64 = AtomicU64::new(0);
+static PASS_AT: AtomicU64 = AtomicU64::new(0);
 static PASSES: AtomicU64 = AtomicU64::new(0);
 
 /// One pass of the drawing task through the window's service.
@@ -24,7 +24,7 @@ impl Pass {
             return Pass(None);
         }
         let now = crate::arch::ms();
-        let last = LAST.swap(now, Relaxed);
+        let last = PASS_AT.swap(now, Relaxed);
         if last != 0 {
             BETWEEN.fetch_max(now.saturating_sub(last), Relaxed);
         }
@@ -82,7 +82,7 @@ pub(super) fn selftest() {
     let mut held = false;
     let mut new = false;
     if ready && make(&mut fx, "NEW.TXT") {
-        LAST.store(0, SeqCst);
+        PASS_AT.store(0, SeqCst);
         STAY.store(0, SeqCst);
         BETWEEN.store(0, SeqCst);
         PASSES.store(0, SeqCst);

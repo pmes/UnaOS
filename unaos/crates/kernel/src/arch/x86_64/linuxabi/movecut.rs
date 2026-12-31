@@ -5,7 +5,7 @@
 //!
 //! No verb of this kernel moves across volumes (`mv` refuses, a drag copies), so the mover is a Linux program: its rename must be answered
 //! `EXDEV`, and then it copies in pieces, closes, and deletes its source, with no fsync. (1) A real Linux program asks for the rename, both ways, and exits
-//! with the errno (`rename=18/18`). (2) The copy and the delete go through the same mount table as a Linux program's, from the boot volume (FAT) to the home
+//! with the errno (`rename=18/18`). (2) The copy and the delete go through the same mount table as a Linux program's, from a FAT volume named MOVES (a second disk, which my lane lays; the start volume is read-only for everybody, R99) to the home
 //! folder (UnaFS) and back, and stop where a cut would stop them: before each piece, after the last one, after the delete. Then the UnaFS mount is dropped and
 //! read again from the disk; for FAT a directory entry that is still held back counts as not written. (3) The disk of the new file refuses from
 //! one write on, for each write in turn: the mover stops at the first error it is told, and deletes only after none. At every stop one whole copy must be there.
@@ -50,7 +50,7 @@ unsafe extern "C" {
 }
 
 const PROG: &str = "/home/una/MOVECUT.LNX";
-const FAT: &str = "/boot/MVCUT.TXT";
+const FAT: &str = "/volumes/MOVES/MVCUT.TXT";
 const UNA: &str = "/home/una/MVCUT.TXT";
 const SH: &str = "/apps/PROBE.LNX";
 const PIECE: usize = 64 * 1024;
@@ -181,9 +181,9 @@ pub fn selftest() {
     let skip = |why: &str| serial_println!(":: MOVECUT: -> SKIP reason={} ::", why);
     let mt = crate::fs::bootdisk::live_table();
     if mt.same_volume(FAT, UNA) != Ok(false) || [FAT, UNA, PROG].iter().any(|p| mt.stat(p).is_ok()) {
-        return skip("not-two-volumes-or-the-names-exist");
+        return skip("no-second-volume-or-the-names-exist");
     }
-    let Some(src) = mt.fat_source_of(FAT) else { return skip("boot-is-no-fat") };
+    let Some(src) = mt.fat_source_of(FAT) else { return skip("not-a-fat") };
     // SAFETY: the two labels bound the bytes assembled above, in the kernel's read-only data.
     let code = unsafe {
         let (a, z) = (&raw const movecut_start, &raw const movecut_end);
@@ -193,7 +193,7 @@ pub fn selftest() {
     let laid = mt.put_file(PROG, &super::history::elf(code), &who).is_ok() && mt.put_file(FAT, b"x", K).is_ok();
     let there = rename_errno(FAT, "/home/una/MVCUT2.TXT");
     let _ = mt.unlink(FAT, K);
-    let back = if mt.put_file(UNA, b"x", &who).is_ok() { rename_errno(UNA, "/boot/MVCUT2.TXT") } else { -3 };
+    let back = if mt.put_file(UNA, b"x", &who).is_ok() { rename_errno(UNA, "/volumes/MOVES/MVCUT2.TXT") } else { -3 };
     let _ = mt.unlink(PROG, K);
 
     let want: Vec<u8> = (0..LEN).map(|i| (i as u32).wrapping_mul(2654435761).to_le_bytes()[3]).collect();

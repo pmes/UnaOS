@@ -10696,6 +10696,7 @@ test_selfbuild() {
     list="${WORKSPACE_DIR}/fixtures/lanes/${UNAOS_SELFBUILD_LIST:-selfbuild}"
     want="$(awk '/^selfbuild[0-9]*( |$)/ { s[$1] = 1 } END { c = 0; for (k in s) c++; print c }' "$list/TESTS.LIST")" || return 1
     if [ -z "${UNAOS_SELFBUILDLANE:-}" ]; then   # re-exec: `_feats` is composed at script load (test_selfhost's note)
+        ! awk '$1 == "quarrybusy" { f = 1 } END { exit !f }' "$list/TESTS.LIST" || export UNAOS_QUARRY=1   # that test opens a folder window
         exec env -u UNAOS_TESTS_AT_BOOT UNAOS_SELFBUILDLANE=1 UNAOS_WITNESS=1 UNAOS_LOGIN=1 UNAOS_LINUXABI=1 UNAOS_UNAFS=1 UNAOS_WC=1 UNAOS_AHCI=1 UNAOS_AHCIROOT=1 \
              UNAOS_NOSRC=1 UNAOS_LOCK_IDLE_MIN=0 UNAOS_BOOTLIST_STAGE="$list" "$0" test-selfbuild "$secs"
     fi
@@ -10711,7 +10712,14 @@ test_selfbuild() {
     for p in /usr/share/OVMF/OVMF_CODE.fd /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/edk2/ovmf/OVMF_CODE.fd /usr/share/edk2-ovmf/x64/OVMF_CODE.fd; do [ -f "$p" ] && { code="$p"; break; }; done
     [ -n "$code" ] || { echo -e "${COLOR_RED}✖ test-selfbuild: OVMF code firmware not found — NO VERDICT${COLOR_RESET}"; return 1; }
     vars="${code/OVMF_CODE/OVMF_VARS}"; cp -f "$vars" "$vcopy"; rm -f "$log"
-    echo -e "${COLOR_CYAN}⚡ SELFBUILDLANE: ${card} as the only disk, mem=${mem} smp=${UNAOS_SMP:-6} nic=none, ${secs}s at most; serial -> ${log}${COLOR_RESET}"
+    local spare="" what="the only disk" # `tests movecut` moves a file to and from a second disk: 96 MiB, one FAT32 volume named MOVES
+    if awk '$1 == "movecut" { f = 1 } END { exit !f }' "$list/TESTS.LIST"; then
+        what="the first of two disks"; spare="${tgt}/selfbuild-moves.img"; rm -f "$spare"; truncate -s 96M "$spare"
+        mkfs.vfat -F 32 -s 1 -n MOVES --offset=2048 "$spare" 97280 >/dev/null || { echo -e "${COLOR_RED}✖ test-selfbuild: no second disk (mkfs.vfat, dosfstools 4.2)${COLOR_RESET}"; return 1; }
+        printf '\x00\xfe\xff\xff\x0c\xfe\xff\xff\x00\x08\x00\x00\x00\xf8\x02\x00' | dd of="$spare" bs=1 seek=446 conv=notrunc status=none
+        printf '\x55\xaa' | dd of="$spare" bs=1 seek=510 conv=notrunc status=none
+    fi
+    echo -e "${COLOR_CYAN}⚡ SELFBUILDLANE: ${card} as ${what}, mem=${mem} smp=${UNAOS_SMP:-6} nic=none, ${secs}s at most; serial -> ${log}${COLOR_RESET}"
     local port="${UNAOS_QMP_PORT:-4490}" tlog="${tgt}/selfbuild-typist.log"   # the desktop (and so BOOTLIST) waits for a sign-in: the first-user form is typed into this guest
     while lsof -iTCP:"$port" -sTCP:LISTEN >/dev/null 2>&1; do port=$((port + 1)); done
     . "${WORKSPACE_DIR}/scripts/typist.sh"; rm -f "$tlog"
@@ -10720,7 +10728,7 @@ test_selfbuild() {
     t0=$(date +%s)
     qemu-system-x86_64 -machine "${UNAOS_QEMU_MACHINE:-pc-q35-10.0}" -m "$mem" -smp "${UNAOS_SMP:-6}" -cpu "${UNAOS_CPU:-qemu64,+x2apic}" \
         ${UNAOS_SELFBUILD_KVM:+-enable-kvm} -drive "if=pflash,unit=0,format=raw,readonly=on,file=${code}" -drive "if=pflash,unit=1,format=raw,file=${vcopy}" \
-        -drive "if=none,id=ssd,format=raw,snapshot=on,file=${card}" -device ide-hd,drive=ssd,bootindex=0 \
+        -drive "if=none,id=ssd,format=raw,snapshot=on,file=${card}" -device ide-hd,drive=ssd,bootindex=0 ${spare:+-drive "if=none,id=moves,format=raw,snapshot=on,file=${spare}" -device ide-hd,drive=moves} \
         -device isa-debug-exit,iobase=0xf4,iosize=0x04 -device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0 -nic none -qmp "tcp:127.0.0.1:${port},server,nowait" \
         -display none -serial "file:${log}" > "${tgt}/selfbuild-qemu.out" 2>&1 &
     qpid=$!

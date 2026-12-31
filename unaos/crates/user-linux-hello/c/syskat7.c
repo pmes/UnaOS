@@ -640,13 +640,21 @@ static void four(const char *name, u64 mib, int same_size)
         pid[i] = S0(57);
         if (pid[i] == 0) S1(231, same_size ? hold(mib, 0, 0, 20000) : hold(mib * (u64)tenth[i] / 10, 0, mib * (u64)tenth[i] / 100 + 1, 6000));
     }
-    out("room "); out(name);
+    char l[48]; /* one write: the kernel's own words about memory come in between two */
+    int n = 0;
+    for (const char *w = "room "; *w; w++) l[n++] = *w;
+    for (const char *w = name; *w; w++) l[n++] = *w;
     for (int i = 0; i < 4; i++) {
         st = 0;
         S4(61, pid[i], &st, 0, 0);
-        out(" "); outn((u64)((st & 0x7f) ? 128 + (st & 0x7f) : st >> 8 & 0xff));
+        u64 c = (u64)((st & 0x7f) ? 128 + (st & 0x7f) : st >> 8 & 0xff);
+        l[n++] = ' ';
+        if (c >= 100) l[n++] = (char)('0' + c / 100);
+        if (c >= 10) l[n++] = (char)('0' + c / 10 % 10);
+        l[n++] = (char)('0' + c % 10);
     }
-    out("\n");
+    l[n++] = '\n'; l[n] = 0;
+    out(l);
     S1(231, 7);
 }
 
