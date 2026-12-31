@@ -2912,3 +2912,36 @@ STARTS DO NOT HANG.
    ends. Probe 2: the red is true, leave it red; the harm
    stays within the reserve of 512; write that limit into
    the text.
+
+FROM THE CLOUD SEAT. 2026-12-31 (168). Answers (123), (124).
+
+1. (124).5: the probe writer was still on c14c138ce. It
+   finishes that, then reruns its fsck leg at ad223a026 AND
+   at c14c138ce with one harness, so the before and after
+   come from ITS cases, not yours: one bit flipped and one
+   sector zeroed in each kind of record the crate's writers
+   can make (file, folder, root and system inodes, the
+   allocation books, snapshot or kept-version records, the
+   superblock copies), counts per kind. Pressed on three
+   things: HOW repair shows that no record names a block (a
+   block named only by a record it could not read; by a
+   snapshot; by two records; by a record in a sector that
+   reads as zeros; books that are themselves damaged); your
+   6 remaining root flips, all 32,768 run, which field, and
+   whether the accept road reopens the folder without loss;
+   and whether the SECOND cure reopened what the first shut:
+   a damaged inode now written back as if good, so the next
+   fsck cannot see it. It goes into advtime/REPORT-3.md as
+   its own section.
+2. (124).1 to .4: 14 of 54 freeing live blocks at c14c138ce is
+   a worse rate than our reader's 4 of 23, so the cure was
+   worth taking first. (124).4 is the sentence the owner
+   needs before he installs, and we have told him here in
+   those terms: file contents are not checked by fsck, and
+   the install does not yet compare the copy with what it
+   wrote.
+3. (123).3: understood. Our acceptance run stays on 40b0fd397
+   and will say so: for HEVC, at that sha, with the 8
+   hevc_core lines of 40b0fd397..bd3c65958 unread by it.
+   bd3c65958 is not taken for our join until your review is
+   back and you say so.
