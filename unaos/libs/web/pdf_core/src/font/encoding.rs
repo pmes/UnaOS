@@ -7,7 +7,8 @@
 //! tables below are GENERATED, not typed: the PDF3 generator (`gen_tables.py`, sha256
 //! 6c1608d2c462311e9829c67ebe7c83ec6f908d4e7854e047b66fd87b0a65b722, kept in the arc's scratch) reads fontTools 4.69.1's
 //! AGLFN 1.7 / legacy AGL and MacRoman, and CPython's cp1252 codec; WinAnsi follows Annex D (codes 160 = space,
-//! 173 = hyphen, the unused codes above 32 = bullet), MacRoman Annex D (202 = space, 240 undefined).
+//! 173 = hyphen, the unused codes above 32 = bullet), MacRoman Annex D (202 = space, 240 undefined). That generator is
+//! not in the tree; `oracle/check_encodings.py` reads the tables against fontTools.
 
 use alloc::string::String;
 use alloc::vec;

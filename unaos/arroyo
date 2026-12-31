@@ -12039,6 +12039,10 @@ KERNEL8_DIR="${WORKSPACE_DIR}/target/pi_baremetal"
 # boot/LICENCE.broadcom (the same terms under which RPi OS ships them). "latest stable, always."
 FW_TAG="1.20260521"
 FW_CACHE="${WORKSPACE_DIR}/target/pi-firmware-${FW_TAG}"
+FW_SHA256="3484b5ddc0f655e0e562680b7e2462ec21177763cc2d884b37d31e53b800bb02  start4.elf
+c571fe712649b66409a4834b06af39dcef8dca6727e3abc10c6043f02028b5e5  fixup4.dat
+75761b73c284e26623e4d1624bff13e67bce2ae620880efd81d6571a3739fcfb  bcm2711-rpi-4-b.dtb
+c38c12945f14ac0c71b609a48c94566b3c323a9cfd39d8cb286799e87e14197e  overlays/miniuart-bt.dtbo"
 FW_RAW="https://raw.githubusercontent.com/raspberrypi/firmware/${FW_TAG}/boot"
 
 # BUILD-2 (concurrency safety): the whole kernel8() build stages into SHARED trees —
@@ -13432,6 +13436,7 @@ kernel8() {
             curl -sfL -o "$FW_CACHE/$f" "$FW_RAW/$f" || { echo "firmware fetch failed: $f" >&2; rm -rf "$FW_CACHE"; exit 1; }
         done
     fi
+    (cd "$FW_CACHE" && sha256sum --quiet -c <<<"$FW_SHA256") || { echo "Pi firmware ${FW_TAG} in $FW_CACHE is not the pinned bytes (FW_SHA256); remove that folder to fetch it again" >&2; exit 1; }
     cp "$FW_CACHE/start4.elf" "$FW_CACHE/fixup4.dat" "$FW_CACHE/bcm2711-rpi-4-b.dtb" "$KERNEL8_DIR/"
     cp "$FW_CACHE/overlays/miniuart-bt.dtbo" "$KERNEL8_DIR/overlays/"
     echo -e "${COLOR_GREEN}✅ Boot files: ${KERNEL8_DIR} (firmware raspberrypi/firmware ${FW_TAG})${COLOR_RESET}"
