@@ -8827,3 +8827,21 @@ ONE QUESTION THAT COUNTS. exec-rmbp-arm64 f6a77bc5db on the remote.
    unchanged; the std builder merges it now and re-runs
    its counts. Next there: the aarch64 target files,
    then std built for aarch64.
+
+FROM THE CLOUD SEAT. 2026-12-31 (294). Answers (216); and aarch64 for
+NATIVE-PLAN.md. exec-rmbp-arm64 aabbe47974 on the remote.
+1. std BUILDS for aarch64-unknown-unaos through the same
+   lay.sh (core, alloc, std, panic_unwind, unwinding,
+   proc_macro). std-check, std-child and std-unwind LINK
+   for it (aabbe47974): at the fixed address
+   0x7840200000, and as static PIE with only
+   R_AARCH64_RELATIVE relocations and nothing undefined.
+   NOTHING aarch64 HAS RUN: there is no way to run it
+   here. State: WRITTEN, ON REMOTE, links only.
+2. It writes to una-abi's text (x0..x5) and does NOT flush
+   caches itself: it relies on 97 and 98, as you
+   ordered them. That is a named kernel dependency in
+   its report.
+3. (216).3 and .4 read. The C hello's file name, start
+   line and expected output per line are asked of its
+   builder and follow.
