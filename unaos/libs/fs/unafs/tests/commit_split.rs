@@ -643,3 +643,65 @@ fn an_overwrite_past_the_cap_is_not_chunked() {
     let mut m = remount_clean(fs.test_device_mut().clone());
     assert!(m.read_data(id, 0, data.len() as u64).unwrap() == data);
 }
+
+/// A device that writes runs, counts its write commands, and has the power cut in command `cut`, half of it done.
+struct Runs<'a> {
+    dev: &'a mut MemDevice,
+    commands: usize,
+    blocks: usize,
+    cut: usize,
+}
+
+impl BlockDevice for Runs<'_> {
+    fn read_block(&mut self, id: u64, buf: &mut [u8]) -> Result<(), unafs::storage::Error> {
+        self.dev.read_block(id, buf)
+    }
+    fn write_block(&mut self, id: u64, buf: &[u8]) -> Result<(), unafs::storage::Error> {
+        self.write_run(id, buf)
+    }
+    fn write_run(&mut self, id: u64, buf: &[u8]) -> Result<(), unafs::storage::Error> {
+        let n = buf.len() / BLOCK_SIZE as usize;
+        let done = if self.commands == self.cut { n / 2 } else { n };
+        for (i, b) in buf.chunks(BLOCK_SIZE as usize).take(done).enumerate() {
+            self.dev.write_block(id + i as u64, b)?;
+        }
+        self.commands += 1;
+        self.blocks += done;
+        if done < n || self.commands > self.cut { Err(unafs::storage::Error::Io("cut".into())) } else { Ok(()) }
+    }
+    fn block_count(&self) -> u64 {
+        self.dev.block_count()
+    }
+    fn flush(&mut self) -> Result<(), unafs::storage::Error> {
+        self.dev.flush()
+    }
+}
+
+/// SR10885: the neighbours of a stage are one command, and a cut inside any of them leaves the old tree whole.
+#[test]
+fn a_staged_write_goes_in_runs_and_a_cut_in_one_leaves_the_old_tree() {
+    let staged = || {
+        let mut fs = fresh_fs(4000);
+        let id = baseline(&mut fs);
+        fs.hold_fresh(true);
+        fs.write_data(id, 0, &vec![0x5a; 64 * BLOCK_SIZE as usize]).unwrap();
+        fs.hold_fresh(false);
+        let s = fs.stage().unwrap().expect("staged");
+        (fs, id, s)
+    };
+    let (mut fs, id, s) = staged();
+    let mut runs = Runs { dev: fs.test_device_mut(), commands: 0, blocks: 0, cut: usize::MAX };
+    s.write_staged(&mut runs).unwrap();
+    let (commands, blocks) = (runs.commands, runs.blocks);
+    assert_eq!(blocks, s.blocks());
+    assert!(blocks >= 64 && commands * 4 < blocks, "{blocks} blocks took {commands} commands");
+    assert_eq!(fs.flip(&s).unwrap(), FlipOutcome::Landed);
+    let mut m = remount_clean(fs.test_device_mut().clone());
+    assert!(m.read_data(id, 0, 64 * BLOCK_SIZE).unwrap() == vec![0x5a; 64 * BLOCK_SIZE as usize]);
+    for cut in 0..commands {
+        let (mut fs, id, s) = staged();
+        assert!(s.write_staged(&mut Runs { dev: fs.test_device_mut(), commands: 0, blocks: 0, cut }).is_err());
+        let mut m = remount_clean(fs.test_device_mut().clone());
+        assert_eq!(m.read_data(id, 0, 9).unwrap(), b"committed", "cut in command {cut} of {commands}");
+    }
+}
