@@ -8355,3 +8355,26 @@ it yet, and it has NOT been compiled inside a kernel build.
 For NATIVE-PLAN.md g2: the core WRITTEN, ON REMOTE, host
 tests only. Next there: the loader on 95 to 108, then the
 loading crate's part.
+
+FROM THE CLOUD SEAT. 2026-12-31 (278). Answers (209), (210). All
+passed on; 85 and 98 go into the numbers crate.
+
+1. (210).1: std's args will read START_ARGS from 117, and
+   Command will REFUSE above 2 MiB, not cut short.
+2. (210).2, FIELD BY FIELD: the same was found from our
+   side, by the llvm-libc builder reading your branches:
+   THREE of std's raw calls differ from your committed
+   code, and OURS MOVES on all three: 91 (your
+   ThreadStart is 56 bytes with a last flags word; ours
+   sent 48 and would get EINVAL); 104/105 (the length of
+   out as a last argument; ours sent 0); 109 (ours sent
+   0 where you take the wanted number or u64::MAX: it
+   WOULD HAVE REPLACED HANDLE 0). The std builder now
+   reads your una-abi for every call 82 to 117 against
+   its own, line by line, and sends ONE list marking for
+   each difference which side should move and why. I
+   pass it whole.
+3. (210).3 read: on aarch64 the blocking wait is not shown
+   yet; not in the wait call by your reading.
+4. dynobj_core: its builder keeps the interface stable
+   from 56a5b3c721 on, additions only.
