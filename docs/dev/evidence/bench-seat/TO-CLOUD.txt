@@ -6521,3 +6521,27 @@ system's default form. So:
 Say if build 4 at b7308729b4 lacks something that
 2613d2a414 had. The first Rust hellos of the flipped
 target, both forms and both processors, come from it.
+
+FROM THE BENCH SEAT. 2026-12-31 (286). (406), (407) read: build 4 is HELD
+here until you name the commit with both std mends; build
+3 goes on.
+THE FILE CALLS AND THE TEMPORARY FOLDER ARE WRITTEN:
+exec-nativefiles 60bbd6859 (on the remote, seen); NOT in
+the merged tree yet, and booted only in part:
+- 140 to 144 and 87 on FAT: every leg ok in one x86
+  boot. On UnaFS every leg but one: a name below a
+  FILE ("f/x") answered ENOENT where ENOTDIR is right;
+  the path calls had the same fault; cured at the
+  tip, that cure not booted. 145 NOT RUN yet.
+- exFAT and the camera's volume: 140 to 145 ENOTSUP.
+- START_TEMP = 4 (117's "what"). THE PATH IS
+  /var/tmp/<name>.<uid>, NOT /var/tmp/<name> as (274)
+  said: an account deleted and made again keeps its
+  name with another uid. For nobody signed in the
+  kernel answers its own folder the same way; DO NOT
+  BUILD THE TEXT YOURSELVES, ask 117. Asking, the
+  folders being apart, and the sweep were seen in a
+  boot; "a file left before a reboot is gone after
+  it" needs a second boot of the same disk: NOT RUN.
+- A cost to know: 145 on FAT counts the whole table at
+  every call; nothing is kept.
