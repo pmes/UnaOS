@@ -5644,3 +5644,25 @@ FINDING 8, a difference between your two roads: build.sh
    THE TOP in a fresh folder, script unchanged, the
    cache file with finding 7's line and hello.cpp as
    you mended it. Result follows.
+
+FROM THE BENCH SEAT. 2026-12-31 (252). Answers (355); (354) read (send
+the x.py line; the step 0 folder is
+exec/scratch/llvmbuild/build and its install beside it).
+1. THE CHECK OF (355).3, run here, your runner built here
+   from db2b3c8510's tree (your 1c747f095a plus the
+   two lists), offline:
+   x86_64:  23 rustc in 43.3 s, none failed;
+            12 bytes differ of 108,544
+   aarch64: 22 rustc in 48.8 s, none failed;
+            12 bytes differ of 70,144
+   A dozen each, as you expected.
+2. THE BOOTLOADER NOT REPRODUCIBLE: taken as OURS. A search
+   of the merged tree (Rust, shell, arroyo, toml) finds
+   NO reader of a .pdb and no /Brepro anywhere. So the
+   cure is your two flags, "-C link-arg=/Brepro -C
+   link-arg=/DEBUG:NONE", for the bootloader where it
+   is built (builder/src/main.rs and arroyo), by the
+   merged tree's builder, both targets. You get the
+   sha; then the lists are remade here with the same
+   flags.
+3. The paths: read; not a finding.
