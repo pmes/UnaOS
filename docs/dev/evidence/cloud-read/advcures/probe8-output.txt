@@ -1,0 +1,675 @@
+=== a
+A the sound volume: 97 names, books: dmg 0 nameless 0 leaked 0 short 0 high 0 shared 0 parent 0 torn 0 idx 0/0/0
+A == sound: ls 92 ; the name is found as 12 (it is 12) ; books dmg 0 nameless 0 leaked 0 short 0 high 0 shared 0 parent 0 torn 0 idx 0/0/0
+A    no act, then accept: clean true  ; names not back or not the same: 0 []
+A    DONE write: books same ; accept clean true  ; against no act: 1 {/home/#00: 4*9000 -> 200*100+4*8900}
+A    DONE append: books same ; accept clean true  ; against no act: 1 {/home/#00: 4*9000 -> 4*9000+201*5000}
+A    DONE truncate: books same ; accept clean true  ; against no act: 1 {/home/#00: 4*9000 -> 4*10}
+A    DONE replace_data: books same ; accept clean true  ; against no act: 1 {/home/#00: 4*9000 -> 202*50}
+A    DONE times on it: books same ; accept clean true  ; against no act: 0
+A    DONE owner on it: books same ; accept clean true  ; against no act: 0
+A    DONE row off it: books same ; accept clean true  ; against no act: 0
+A    DONE old version back: books same ; accept clean true  ; against no act: 0
+A    DONE times on the folder: books same ; accept clean true  ; against no act: 0
+A    DONE owner on the folder: books same ; accept clean true  ; against no act: 0
+A    DONE rename within: books same ; accept clean true  ; against no act: 2 {-/home/#00 [4*9000]} {+/home/new [4*9000]}
+A    DONE rename out: books same ; accept clean true  ; against no act: 2 {-/home/#00 [4*9000]} {+/else/new [4*9000]}
+A    DONE rename onto one in it: books same ; accept clean true  ; against no act: 2 {-/home/#00 [4*9000]} {/home/#01: 5*9000 -> 4*9000}
+A    DONE rename onto one outside: books same ; accept clean true  ; against no act: 2 {/else/y: 2*9000 -> 4*9000} {-/home/#00 [4*9000]}
+A    DONE rename onto itself, rows: books same ; accept clean true  ; against no act: 0
+A    DONE rename in: books same ; accept clean true  ; against no act: 2 {-/else/y [2*9000]} {+/home/new [2*9000]}
+A    DONE rename in, onto one: books same ; accept clean true  ; against no act: 2 {-/else/y [2*9000]} {/home/#00: 4*9000 -> 2*9000}
+A    DONE rename in, onto a lost one: books same ; accept clean true  ; against no act: 2 {-/else/y [2*9000]} {/home/#89: 93*9000 -> 2*9000}
+A    DONE a folder out: books same ; accept clean true  ; against no act: 4 {-/home/0tree [dir]} {-/home/0tree/in [3*9000]} {+/else/0tree [dir]} {+/else/0tree/in [3*9000]}
+A    DONE unlink: books same ; accept clean true  ; against no act: 1 {-/home/#00 [4*9000]}
+A    DONE new file: books same ; accept clean true  ; against no act: 1 {+/home/new []}
+A    DONE new files at once: books same ; accept clean true  ; against no act: 2 {+/home/n1 [7*20]} {+/home/n2 [7*20]}
+A    DONE save over it: books same ; accept clean true  ; against no act: 1 {/home/#00: 4*9000 -> 204*70}
+A    DONE save a new one: books same ; accept clean true  ; against no act: 1 {+/home/new [204*70]}
+A    DONE mkdir: books same ; accept clean true  ; against no act: 1 {+/home/newdir [dir]}
+A    DONE rmdir a child: books same ; accept clean true  ; against no act: 1 {-/home/0sub [dir]}
+A    DONE new file in its sound child: books same ; accept clean true  ; against no act: 1 {+/home/0tree/new []}
+A    DONE unlink in its sound child: books same ; accept clean true  ; against no act: 1 {-/home/0tree/in [3*9000]}
+A    DONE the folder itself renamed: books same ; accept clean true  ; against no act: 188 {-/home [dir]} {-/home/0sub [dir]} {-/home/0tree [dir]} {-/home/0tree/in [3*9000]}
+A    DONE snapshot, then write: books same ; accept clean true  ; against no act: 1 {/home/#00: 4*9000 -> 205*100+4*8900}
+A    REFUSED [Directory not empty] 1: the folder itself removed
+A    REFUSED [File already exists] 1: new file, a lost one's name
+A == first sector zeros: ls (Corrupt volume: a damaged list: it ends before its contents do) ; the name is found as (Corrupt volume: a damaged list: it ends before its contents do) (it is 12) ; books dmg 1 nameless 0 leaked 0 short 0 high 0 shared 0 parent 0 torn 0 idx 0/0/0
+A    no act, then accept: clean true  ; names not back or not the same: 0 []
+A    DONE times on the folder: books same ; accept clean true  ; against no act: 0
+A    DONE owner on the folder: books same ; accept clean true  ; against no act: 0
+A    DONE the folder itself renamed: books same ; accept clean true  ; against no act: 188 {-/home [dir]} {-/home/0sub [dir]} {-/home/0tree [dir]} {-/home/0tree/in [3*9000]}
+A    REFUSED [Corrupt volume: a damaged list: it ends before its contents do] 11: rename within, rename out, rename in, a folder out, unlink, new file, new file, a lost one's name, new files at once, mkdir, rmdir a child, the folder itself removed
+A    REFUSED [NotLanded { cause: CorruptVolume("a damaged list: it ends before its contents do"), unwound: false }] 7: rename onto one in it, rename onto one outside, rename onto itself, rows, rename in, onto one, rename in, onto a lost one, save over it, save a new one
+A    REFUSED [lookup: Corrupt volume: a damaged list: it ends before its contents do] 11: write, append, truncate, replace_data, times on it, owner on it, row off it, old version back, new file in its sound child, unlink in its sound child, snapshot, then write
+A == first block zeros: ls (Corrupt volume: a damaged list: it ends before its contents do) ; the name is found as (Corrupt volume: a damaged list: it ends before its contents do) (it is 12) ; books dmg 1 nameless 0 leaked 0 short 0 high 0 shared 0 parent 0 torn 0 idx 0/0/0
+A    no act, then accept: clean true  ; names not back or not the same: 0 []
+A    DONE times on the folder: books same ; accept clean true  ; against no act: 0
+A    DONE owner on the folder: books same ; accept clean true  ; against no act: 0
+A    DONE the folder itself renamed: books same ; accept clean true  ; against no act: 188 {-/home [dir]} {-/home/0sub [dir]} {-/home/0tree [dir]} {-/home/0tree/in [3*9000]}
+A    REFUSED [Corrupt volume: a damaged list: it ends before its contents do] 11: rename within, rename out, rename in, a folder out, unlink, new file, new file, a lost one's name, new files at once, mkdir, rmdir a child, the folder itself removed
+A    REFUSED [NotLanded { cause: CorruptVolume("a damaged list: it ends before its contents do"), unwound: false }] 7: rename onto one in it, rename onto one outside, rename onto itself, rows, rename in, onto one, rename in, onto a lost one, save over it, save a new one
+A    REFUSED [lookup: Corrupt volume: a damaged list: it ends before its contents do] 11: write, append, truncate, replace_data, times on it, owner on it, row off it, old version back, new file in its sound child, unlink in its sound child, snapshot, then write
+A == zeros from sector 4 on, to the block's end: ls (Corrupt volume: a damaged list: it ends before its contents do) ; the name is found as 12 (it is 12) ; books dmg 1 nameless 0 leaked 0 short 0 high 0 shared 0 parent 0 torn 0 idx 0/0/0
+A    no act, then accept: clean true  ; names not back or not the same: 0 []
+A    DONE write: books same ; accept clean true  ; against no act: 1 {/home/#00: 4*9000 -> 200*100+4*8900}
+A    DONE append: books same ; accept clean true  ; against no act: 1 {/home/#00: 4*9000 -> 4*9000+201*5000}
+A    DONE truncate: books same ; accept clean true  ; against no act: 1 {/home/#00: 4*9000 -> 4*10}
+A    DONE replace_data: books same ; accept clean true  ; against no act: 1 {/home/#00: 4*9000 -> 202*50}
+A    DONE times on it: books same ; accept clean true  ; against no act: 0
+A    DONE owner on it: books same ; accept clean true  ; against no act: 0
+A    DONE row off it: books same ; accept clean true  ; against no act: 0
+A    DONE old version back: books same ; accept clean true  ; against no act: 0
+A    DONE times on the folder: books same ; accept clean true  ; against no act: 0
+A    DONE owner on the folder: books same ; accept clean true  ; against no act: 0
+A    DONE new file in its sound child: books same ; accept clean true  ; against no act: 1 {+/home/0tree/new []}
+A    DONE unlink in its sound child: books same ; accept clean true  ; against no act: 1 {-/home/0tree/in [3*9000]}
+A    DONE the folder itself renamed: books same ; accept clean true  ; against no act: 188 {-/home [dir]} {-/home/0sub [dir]} {-/home/0tree [dir]} {-/home/0tree/in [3*9000]}
+A    DONE snapshot, then write: books same ; accept clean false  ; against no act: 93 {-/home/0sub [dir]} {-/home/0tree [dir]} {-/home/0tree/in [3*9000]} {-/home/#00 [4*9000]}
+A    REFUSED [Corrupt volume: a damaged list: it ends before its contents do] 11: rename within, rename out, rename in, a folder out, unlink, new file, new file, a lost one's name, new files at once, mkdir, rmdir a child, the folder itself removed
+A    REFUSED [NotLanded { cause: CorruptVolume("a damaged list: it ends before its contents do"), unwound: false }] 7: rename onto one in it, rename onto one outside, rename onto itself, rows, rename in, onto one, rename in, onto a lost one, save over it, save a new one
+A == one sector in the middle zeros: ls (Serialization error: decode error: Vec<DirEntry>: field `DirEntry.kind` at byte 2566: no variant 1768300641) ; the name is found as (Serialization error: decode error: Vec<DirEntry>: field `DirEntry.kind` at byte 2566: no variant 1768300641) (it is 12) ; book
+A    no act, then accept: clean true  ; names not back or not the same: 0 []
+A    DONE times on the folder: books same ; accept clean true  ; against no act: 0
+A    DONE owner on the folder: books same ; accept clean true  ; against no act: 0
+A    DONE the folder itself renamed: books same ; accept clean true  ; against no act: 188 {-/home [dir]} {-/home/0sub [dir]} {-/home/0tree [dir]} {-/home/0tree/in [3*9000]}
+A    REFUSED [NotLanded { cause: Serialization(Decode(DecodeError { record: "Vec<DirEntry>", field: "DirEntry.kind", offset: 2566, kind: BadVariant(1768300641) })), unwound: false }] 7: rename onto one in it, rename onto one outside, rename onto itself, rows, rename in, onto one, rename in, onto a l
+A    REFUSED [Serialization error: decode error: Vec<DirEntry>: field `DirEntry.kind` at byte 2566: no variant 1768300641] 11: rename within, rename out, rename in, a folder out, unlink, new file, new file, a lost one's name, new files at once, mkdir, rmdir a child, the folder itself removed
+A    REFUSED [lookup: Serialization error: decode error: Vec<DirEntry>: field `DirEntry.kind` at byte 2566: no variant 1768300641] 11: write, append, truncate, replace_data, times on it, owner on it, row off it, old version back, new file in its sound child, unlink in its sound child, snapshot, then
+A == one sector in the middle 0xFF: ls (Serialization error: decode error: Vec<DirEntry>: field `DirEntry.name` at byte 2009: not UTF-8) ; the name is found as (Serialization error: decode error: Vec<DirEntry>: field `DirEntry.name` at byte 2009: not UTF-8) (it is 12) ; books dmg 1 nameless 0 leaked
+A    no act, then accept: clean true  ; names not back or not the same: 0 []
+A    DONE times on the folder: books same ; accept clean true  ; against no act: 0
+A    DONE owner on the folder: books same ; accept clean true  ; against no act: 0
+A    DONE the folder itself renamed: books same ; accept clean true  ; against no act: 188 {-/home [dir]} {-/home/0sub [dir]} {-/home/0tree [dir]} {-/home/0tree/in [3*9000]}
+A    REFUSED [NotLanded { cause: Serialization(Decode(DecodeError { record: "Vec<DirEntry>", field: "DirEntry.name", offset: 2009, kind: BadUtf8 })), unwound: false }] 7: rename onto one in it, rename onto one outside, rename onto itself, rows, rename in, onto one, rename in, onto a lost one, save o
+A    REFUSED [Serialization error: decode error: Vec<DirEntry>: field `DirEntry.name` at byte 2009: not UTF-8] 11: rename within, rename out, rename in, a folder out, unlink, new file, new file, a lost one's name, new files at once, mkdir, rmdir a child, the folder itself removed
+A    REFUSED [lookup: Serialization error: decode error: Vec<DirEntry>: field `DirEntry.name` at byte 2009: not UTF-8] 11: write, append, truncate, replace_data, times on it, owner on it, row off it, old version back, new file in its sound child, unlink in its sound child, snapshot, then write
+A == second block zeros: ls (Corrupt volume: a damaged list: it ends before its contents do) ; the name is found as 12 (it is 12) ; books dmg 1 nameless 0 leaked 0 short 0 high 0 shared 0 parent 0 torn 0 idx 0/0/0
+A    no act, then accept: clean true  ; names not back or not the same: 0 []
+A    DONE write: books same ; accept clean true  ; against no act: 1 {/home/#00: 4*9000 -> 200*100+4*8900}
+A    DONE append: books same ; accept clean true  ; against no act: 1 {/home/#00: 4*9000 -> 4*9000+201*5000}
+A    DONE truncate: books same ; accept clean true  ; against no act: 1 {/home/#00: 4*9000 -> 4*10}
+A    DONE replace_data: books same ; accept clean true  ; against no act: 1 {/home/#00: 4*9000 -> 202*50}
+A    DONE times on it: books same ; accept clean true  ; against no act: 0
+A    DONE owner on it: books same ; accept clean true  ; against no act: 0
+A    DONE row off it: books same ; accept clean true  ; against no act: 0
+A    DONE old version back: books same ; accept clean true  ; against no act: 0
+A    DONE times on the folder: books same ; accept clean true  ; against no act: 0
+A    DONE owner on the folder: books same ; accept clean true  ; against no act: 0
+A    DONE new file in its sound child: books same ; accept clean true  ; against no act: 1 {+/home/0tree/new []}
+A    DONE unlink in its sound child: books same ; accept clean true  ; against no act: 1 {-/home/0tree/in [3*9000]}
+A    DONE the folder itself renamed: books same ; accept clean true  ; against no act: 188 {-/home [dir]} {-/home/0sub [dir]} {-/home/0tree [dir]} {-/home/0tree/in [3*9000]}
+A    DONE snapshot, then write: books same ; accept clean false  ; against no act: 93 {-/home/0sub [dir]} {-/home/0tree [dir]} {-/home/0tree/in [3*9000]} {-/home/#00 [4*9000]}
+A    REFUSED [Corrupt volume: a damaged list: it ends before its contents do] 11: rename within, rename out, rename in, a folder out, unlink, new file, new file, a lost one's name, new files at once, mkdir, rmdir a child, the folder itself removed
+A    REFUSED [NotLanded { cause: CorruptVolume("a damaged list: it ends before its contents do"), unwound: false }] 7: rename onto one in it, rename onto one outside, rename onto itself, rows, rename in, onto one, rename in, onto a lost one, save over it, save a new one
+A == count halved: ls (Corrupt volume: a damaged list: it ends before its contents do) ; the name is found as 12 (it is 12) ; books dmg 1 nameless 0 leaked 0 short 0 high 0 shared 0 parent 0 torn 0 idx 0/0/0
+A    no act, then accept: clean true  ; names not back or not the same: 0 []
+A    DONE write: books same ; accept clean true  ; against no act: 1 {/home/#00: 4*9000 -> 200*100+4*8900}
+A    DONE append: books same ; accept clean true  ; against no act: 1 {/home/#00: 4*9000 -> 4*9000+201*5000}
+A    DONE truncate: books same ; accept clean true  ; against no act: 1 {/home/#00: 4*9000 -> 4*10}
+A    DONE replace_data: books same ; accept clean true  ; against no act: 1 {/home/#00: 4*9000 -> 202*50}
+A    DONE times on it: books same ; accept clean true  ; against no act: 0
+A    DONE owner on it: books same ; accept clean true  ; against no act: 0
+A    DONE row off it: books same ; accept clean true  ; against no act: 0
+A    DONE old version back: books same ; accept clean true  ; against no act: 0
+A    DONE times on the folder: books same ; accept clean true  ; against no act: 0
+A    DONE owner on the folder: books same ; accept clean true  ; against no act: 0
+A    DONE new file in its sound child: books same ; accept clean true  ; against no act: 1 {+/home/0tree/new []}
+A    DONE unlink in its sound child: books same ; accept clean true  ; against no act: 1 {-/home/0tree/in [3*9000]}
+A    DONE the folder itself renamed: books same ; accept clean true  ; against no act: 188 {-/home [dir]} {-/home/0sub [dir]} {-/home/0tree [dir]} {-/home/0tree/in [3*9000]}
+A    DONE snapshot, then write: books same ; accept clean false  ; against no act: 1 {/home/#00: 4*9000 -> 205*100+4*8900}
+A    REFUSED [Corrupt volume: a damaged list: it ends before its contents do] 11: rename within, rename out, rename in, a folder out, unlink, new file, new file, a lost one's name, new files at once, mkdir, rmdir a child, the folder itself removed
+A    REFUSED [NotLanded { cause: CorruptVolume("a damaged list: it ends before its contents do"), unwound: false }] 7: rename onto one in it, rename onto one outside, rename onto itself, rows, rename in, onto one, rename in, onto a lost one, save over it, save a new one
+A == count one less: ls (Corrupt volume: a damaged list: it ends before its contents do) ; the name is found as 12 (it is 12) ; books dmg 1 nameless 0 leaked 0 short 0 high 0 shared 0 parent 0 torn 0 idx 0/0/0
+A    no act, then accept: clean true  ; names not back or not the same: 0 []
+A    DONE write: books same ; accept clean true  ; against no act: 1 {/home/#00: 4*9000 -> 200*100+4*8900}
+A    DONE append: books same ; accept clean true  ; against no act: 1 {/home/#00: 4*9000 -> 4*9000+201*5000}
+A    DONE truncate: books same ; accept clean true  ; against no act: 1 {/home/#00: 4*9000 -> 4*10}
+A    DONE replace_data: books same ; accept clean true  ; against no act: 1 {/home/#00: 4*9000 -> 202*50}
+A    DONE times on it: books same ; accept clean true  ; against no act: 0
+A    DONE owner on it: books same ; accept clean true  ; against no act: 0
+A    DONE row off it: books same ; accept clean true  ; against no act: 0
+A    DONE old version back: books same ; accept clean true  ; against no act: 0
+A    DONE times on the folder: books same ; accept clean true  ; against no act: 0
+A    DONE owner on the folder: books same ; accept clean true  ; against no act: 0
+A    DONE new file in its sound child: books same ; accept clean true  ; against no act: 1 {+/home/0tree/new []}
+A    DONE unlink in its sound child: books same ; accept clean true  ; against no act: 1 {-/home/0tree/in [3*9000]}
+A    DONE the folder itself renamed: books same ; accept clean true  ; against no act: 188 {-/home [dir]} {-/home/0sub [dir]} {-/home/0tree [dir]} {-/home/0tree/in [3*9000]}
+A    DONE snapshot, then write: books same ; accept clean false  ; against no act: 1 {/home/#00: 4*9000 -> 205*100+4*8900}
+A    REFUSED [Corrupt volume: a damaged list: it ends before its contents do] 11: rename within, rename out, rename in, a folder out, unlink, new file, new file, a lost one's name, new files at once, mkdir, rmdir a child, the folder itself removed
+A    REFUSED [NotLanded { cause: CorruptVolume("a damaged list: it ends before its contents do"), unwound: false }] 7: rename onto one in it, rename onto one outside, rename onto itself, rows, rename in, onto one, rename in, onto a lost one, save over it, save a new one
+A == count one more: ls (Serialization error: decode error: Vec<DirEntry>: field `DirEntry.name` at byte 5547: needs 8 bytes, 0 remain) ; the name is found as (Serialization error: decode error: Vec<DirEntry>: field `DirEntry.name` at byte 5547: needs 8 bytes, 0 remain) (it is 12) ; books dmg 1 name
+A    no act, then accept: clean true  ; names not back or not the same: 0 []
+A    DONE times on the folder: books same ; accept clean true  ; against no act: 0
+A    DONE owner on the folder: books same ; accept clean true  ; against no act: 0
+A    DONE the folder itself renamed: books same ; accept clean true  ; against no act: 188 {-/home [dir]} {-/home/0sub [dir]} {-/home/0tree [dir]} {-/home/0tree/in [3*9000]}
+A    REFUSED [NotLanded { cause: Serialization(Decode(DecodeError { record: "Vec<DirEntry>", field: "DirEntry.name", offset: 5547, kind: Truncated { need: 8, have: 0 } })), unwound: false }] 7: rename onto one in it, rename onto one outside, rename onto itself, rows, rename in, onto one, rename in,
+A    REFUSED [Serialization error: decode error: Vec<DirEntry>: field `DirEntry.name` at byte 5547: needs 8 bytes, 0 remain] 11: rename within, rename out, rename in, a folder out, unlink, new file, new file, a lost one's name, new files at once, mkdir, rmdir a child, the folder itself removed
+A    REFUSED [lookup: Serialization error: decode error: Vec<DirEntry>: field `DirEntry.name` at byte 5547: needs 8 bytes, 0 remain] 11: write, append, truncate, replace_data, times on it, owner on it, row off it, old version back, new file in its sound child, unlink in its sound child, snapshot, th
+A == size one less: ls (Serialization error: decode error: Vec<DirEntry>: field `DirEntry.kind` at byte 5543: needs 4 bytes, 3 remain) ; the name is found as (Serialization error: decode error: Vec<DirEntry>: field `DirEntry.kind` at byte 5543: needs 4 bytes, 3 remain) (it is 12) ; books dmg 1 namel
+A    no act, then accept: clean true  ; names not back or not the same: 0 []
+A    DONE times on the folder: books same ; accept clean true  ; against no act: 0
+A    DONE owner on the folder: books same ; accept clean true  ; against no act: 0
+A    DONE the folder itself renamed: books same ; accept clean true  ; against no act: 188 {-/home [dir]} {-/home/0sub [dir]} {-/home/0tree [dir]} {-/home/0tree/in [3*9000]}
+A    REFUSED [NotLanded { cause: Serialization(Decode(DecodeError { record: "Vec<DirEntry>", field: "DirEntry.kind", offset: 5543, kind: Truncated { need: 4, have: 3 } })), unwound: false }] 7: rename onto one in it, rename onto one outside, rename onto itself, rows, rename in, onto one, rename in,
+A    REFUSED [Serialization error: decode error: Vec<DirEntry>: field `DirEntry.kind` at byte 5543: needs 4 bytes, 3 remain] 11: rename within, rename out, rename in, a folder out, unlink, new file, new file, a lost one's name, new files at once, mkdir, rmdir a child, the folder itself removed
+A    REFUSED [lookup: Serialization error: decode error: Vec<DirEntry>: field `DirEntry.kind` at byte 5543: needs 4 bytes, 3 remain] 11: write, append, truncate, replace_data, times on it, owner on it, row off it, old version back, new file in its sound child, unlink in its sound child, snapshot, th
+A == size one more: ls (Corrupt volume: a damaged list: it ends before its contents do) ; the name is found as 12 (it is 12) ; books dmg 1 nameless 0 leaked 0 short 0 high 0 shared 0 parent 0 torn 0 idx 0/0/0
+A    no act, then accept: clean true  ; names not back or not the same: 0 []
+A    DONE write: books same ; accept clean true  ; against no act: 1 {/home/#00: 4*9000 -> 200*100+4*8900}
+A    DONE append: books same ; accept clean true  ; against no act: 1 {/home/#00: 4*9000 -> 4*9000+201*5000}
+A    DONE truncate: books same ; accept clean true  ; against no act: 1 {/home/#00: 4*9000 -> 4*10}
+A    DONE replace_data: books same ; accept clean true  ; against no act: 1 {/home/#00: 4*9000 -> 202*50}
+A    DONE times on it: books same ; accept clean true  ; against no act: 0
+A    DONE owner on it: books same ; accept clean true  ; against no act: 0
+A    DONE row off it: books same ; accept clean true  ; against no act: 0
+A    DONE old version back: books same ; accept clean true  ; against no act: 0
+A    DONE times on the folder: books same ; accept clean true  ; against no act: 0
+A    DONE owner on the folder: books same ; accept clean true  ; against no act: 0
+A    DONE new file in its sound child: books same ; accept clean true  ; against no act: 1 {+/home/0tree/new []}
+A    DONE unlink in its sound child: books same ; accept clean true  ; against no act: 1 {-/home/0tree/in [3*9000]}
+A    DONE the folder itself renamed: books same ; accept clean true  ; against no act: 188 {-/home [dir]} {-/home/0sub [dir]} {-/home/0tree [dir]} {-/home/0tree/in [3*9000]}
+A    DONE snapshot, then write: books same ; accept clean false  ; against no act: 93 {-/home/0sub [dir]} {-/home/0tree [dir]} {-/home/0tree/in [3*9000]} {-/home/#00 [4*9000]}
+A    REFUSED [Corrupt volume: a damaged list: it ends before its contents do] 11: rename within, rename out, rename in, a folder out, unlink, new file, new file, a lost one's name, new files at once, mkdir, rmdir a child, the folder itself removed
+A    REFUSED [NotLanded { cause: CorruptVolume("a damaged list: it ends before its contents do"), unwound: false }] 7: rename onto one in it, rename onto one outside, rename onto itself, rows, rename in, onto one, rename in, onto a lost one, save over it, save a new one
+A == size 4096: ls (Serialization error: decode error: Vec<DirEntry>: field `DirEntry.name` at byte 4083: needs 41 bytes, 5 remain) ; the name is found as (Serialization error: decode error: Vec<DirEntry>: field `DirEntry.name` at byte 4083: needs 41 bytes, 5 remain) (it is 12) ; books dmg 1 nameles
+A    no act, then accept: clean true  ; names not back or not the same: 0 []
+A    DONE times on the folder: books same ; accept clean true  ; against no act: 0
+A    DONE owner on the folder: books same ; accept clean true  ; against no act: 0
+A    DONE the folder itself renamed: books same ; accept clean true  ; against no act: 188 {-/home [dir]} {-/home/0sub [dir]} {-/home/0tree [dir]} {-/home/0tree/in [3*9000]}
+A    REFUSED [NotLanded { cause: Serialization(Decode(DecodeError { record: "Vec<DirEntry>", field: "DirEntry.name", offset: 4083, kind: Truncated { need: 41, have: 5 } })), unwound: false }] 7: rename onto one in it, rename onto one outside, rename onto itself, rows, rename in, onto one, rename in,
+A    REFUSED [Serialization error: decode error: Vec<DirEntry>: field `DirEntry.name` at byte 4083: needs 41 bytes, 5 remain] 11: rename within, rename out, rename in, a folder out, unlink, new file, new file, a lost one's name, new files at once, mkdir, rmdir a child, the folder itself removed
+A    REFUSED [lookup: Serialization error: decode error: Vec<DirEntry>: field `DirEntry.name` at byte 4083: needs 41 bytes, 5 remain] 11: write, append, truncate, replace_data, times on it, owner on it, row off it, old version back, new file in its sound child, unlink in its sound child, snapshot, t
+A == size a block more than its pieces: ls (Corrupt volume: a damaged list: it ends before its contents do) ; the name is found as 12 (it is 12) ; books dmg 1 nameless 0 leaked 0 short 0 high 0 shared 0 parent 0 torn 0 idx 0/0/0
+A    no act, then accept: clean true  ; names not back or not the same: 0 []
+A    DONE write: books same ; accept clean true  ; against no act: 1 {/home/#00: 4*9000 -> 200*100+4*8900}
+A    DONE append: books same ; accept clean true  ; against no act: 1 {/home/#00: 4*9000 -> 4*9000+201*5000}
+A    DONE truncate: books same ; accept clean true  ; against no act: 1 {/home/#00: 4*9000 -> 4*10}
+A    DONE replace_data: books same ; accept clean true  ; against no act: 1 {/home/#00: 4*9000 -> 202*50}
+A    DONE times on it: books same ; accept clean true  ; against no act: 0
+A    DONE owner on it: books same ; accept clean true  ; against no act: 0
+A    DONE row off it: books same ; accept clean true  ; against no act: 0
+A    DONE old version back: books same ; accept clean true  ; against no act: 0
+A    DONE times on the folder: books same ; accept clean true  ; against no act: 0
+A    DONE owner on the folder: books same ; accept clean true  ; against no act: 0
+A    DONE new file in its sound child: books same ; accept clean true  ; against no act: 1 {+/home/0tree/new []}
+A    DONE unlink in its sound child: books same ; accept clean true  ; against no act: 1 {-/home/0tree/in [3*9000]}
+A    DONE the folder itself renamed: books same ; accept clean true  ; against no act: 188 {-/home [dir]} {-/home/0sub [dir]} {-/home/0tree [dir]} {-/home/0tree/in [3*9000]}
+A    DONE snapshot, then write: books same ; accept clean false  ; against no act: 93 {-/home/0sub [dir]} {-/home/0tree [dir]} {-/home/0tree/in [3*9000]} {-/home/#00 [4*9000]}
+A    REFUSED [Corrupt volume: a damaged list: it ends before its contents do] 11: rename within, rename out, rename in, a folder out, unlink, new file, new file, a lost one's name, new files at once, mkdir, rmdir a child, the folder itself removed
+A    REFUSED [NotLanded { cause: CorruptVolume("a damaged list: it ends before its contents do"), unwound: false }] 7: rename onto one in it, rename onto one outside, rename onto itself, rows, rename in, onto one, rename in, onto a lost one, save over it, save a new one
+A == size 0, pieces kept: ls 0 ; the name is found as (Root inode missing) (it is 12) ; books dmg 1 nameless 0 leaked 0 short 0 high 0 shared 0 parent 0 torn 0 idx 0/0/0
+A    no act, then accept: clean true  ; names not back or not the same: 0 []
+A    DONE times on the folder: books same ; accept clean true  ; against no act: 0
+A    DONE owner on the folder: books same ; accept clean true  ; against no act: 0
+A    DONE rename in: books dmg 0 nameless 92 leaked 0 short 0 high 0 shared 0 parent 0 torn 0 idx 0/0/0 ; accept clean true  ; against no act: 2 {-/else/y [2*9000]} {+/home/new [2*9000]}
+A    DONE rename in, onto one: books dmg 0 nameless 92 leaked 0 short 0 high 0 shared 0 parent 0 torn 0 idx 0/0/0 ; accept clean true  ; against no act: 3 {-/else/y [2*9000]} {/home/#00: 4*9000 -> 2*9000} {+/home/found-12 [4*9000]}
+A    DONE rename in, onto a lost one: books dmg 0 nameless 92 leaked 0 short 0 high 0 shared 0 parent 0 torn 0 idx 0/0/0 ; accept clean true  ; against no act: 3 {-/else/y [2*9000]} {/home/#89: 93*9000 -> 2*9000} {+/home/found-101 [93*9000]}
+A    DONE new file: books dmg 0 nameless 92 leaked 0 short 0 high 0 shared 0 parent 0 torn 0 idx 0/0/0 ; accept clean true  ; against no act: 1 {+/home/new []}
+A    DONE new file, a lost one's name: books dmg 0 nameless 92 leaked 0 short 0 high 0 shared 0 parent 0 torn 0 idx 0/0/0 ; accept clean true  ; against no act: 2 {/home/#89: 93*9000 -> } {+/home/found-101 [93*9000]}
+A    DONE new files at once: books dmg 0 nameless 92 leaked 0 short 0 high 0 shared 0 parent 0 torn 0 idx 0/0/0 ; accept clean true  ; against no act: 2 {+/home/n1 [7*20]} {+/home/n2 [7*20]}
+A    DONE save over it: books dmg 0 nameless 92 leaked 0 short 0 high 0 shared 0 parent 0 torn 0 idx 0/0/0 ; accept clean true  ; against no act: 2 {/home/#00: 4*9000 -> 204*70} {+/home/found-12 [4*9000]}
+A    DONE save a new one: books dmg 0 nameless 92 leaked 0 short 0 high 0 shared 0 parent 0 torn 0 idx 0/0/0 ; accept clean true  ; against no act: 1 {+/home/new [204*70]}
+A    DONE mkdir: books dmg 0 nameless 92 leaked 0 short 0 high 0 shared 0 parent 0 torn 0 idx 0/0/0 ; accept clean true  ; against no act: 1 {+/home/newdir [dir]}
+A    DONE the folder itself renamed: books same ; accept clean true  ; against no act: 188 {-/home [dir]} {-/home/0sub [dir]} {-/home/0tree [dir]} {-/home/0tree/in [3*9000]}
+A    DONE the folder itself removed: books dmg 0 nameless 92 leaked 0 short 0 high 0 shared 0 parent 0 torn 0 idx 0/0/0 ; accept clean true accept: Entry not found ; against no act: 187 {-/home [dir]} {-/home/0sub [dir]} {-/home/0tree [dir]} {-/home/0tree/in [3*9000]}
+A    REFUSED [Entry not found] 5: rename within, rename out, a folder out, unlink, rmdir a child
+A    REFUSED [NotLanded { cause: NotFound, unwound: false }] 3: rename onto one in it, rename onto one outside, rename onto itself, rows
+A    REFUSED [lookup: Root inode missing] 11: write, append, truncate, replace_data, times on it, owner on it, row off it, old version back, new file in its sound child, unlink in its sound child, snapshot, then write
+A == size 0, no piece: ls 0 ; the name is found as (Root inode missing) (it is 12) ; books dmg 0 nameless 92 leaked 2 short 0 high 0 shared 0 parent 0 torn 0 idx 0/0/0
+A    no act, then accept: clean true  ; names not back or not the same: 0 []
+A    DONE times on the folder: books same ; accept clean true  ; against no act: 0
+A    DONE owner on the folder: books same ; accept clean true  ; against no act: 0
+A    DONE rename in: books same ; accept clean true  ; against no act: 2 {-/else/y [2*9000]} {+/home/new [2*9000]}
+A    DONE rename in, onto one: books same ; accept clean true  ; against no act: 3 {-/else/y [2*9000]} {/home/#00: 4*9000 -> 2*9000} {+/home/found-12 [4*9000]}
+A    DONE rename in, onto a lost one: books same ; accept clean true  ; against no act: 3 {-/else/y [2*9000]} {/home/#89: 93*9000 -> 2*9000} {+/home/found-101 [93*9000]}
+A    DONE new file: books same ; accept clean true  ; against no act: 1 {+/home/new []}
+A    DONE new file, a lost one's name: books same ; accept clean true  ; against no act: 2 {/home/#89: 93*9000 -> } {+/home/found-101 [93*9000]}
+A    DONE new files at once: books same ; accept clean true  ; against no act: 2 {+/home/n1 [7*20]} {+/home/n2 [7*20]}
+A    DONE save over it: books same ; accept clean true  ; against no act: 2 {/home/#00: 4*9000 -> 204*70} {+/home/found-12 [4*9000]}
+A    DONE save a new one: books same ; accept clean true  ; against no act: 1 {+/home/new [204*70]}
+A    DONE mkdir: books same ; accept clean true  ; against no act: 1 {+/home/newdir [dir]}
+A    DONE the folder itself renamed: books same ; accept clean true  ; against no act: 188 {-/home [dir]} {-/home/0sub [dir]} {-/home/0tree [dir]} {-/home/0tree/in [3*9000]}
+A    DONE the folder itself removed: books same ; accept clean true accept: Entry not found ; against no act: 187 {-/home [dir]} {-/home/0sub [dir]} {-/home/0tree [dir]} {-/home/0tree/in [3*9000]}
+A    REFUSED [Entry not found] 5: rename within, rename out, a folder out, unlink, rmdir a child
+A    REFUSED [NotLanded { cause: NotFound, unwound: false }] 3: rename onto one in it, rename onto one outside, rename onto itself, rows
+A    REFUSED [lookup: Root inode missing] 11: write, append, truncate, replace_data, times on it, owner on it, row off it, old version back, new file in its sound child, unlink in its sound child, snapshot, then write
+A == a child names another parent: ls 92 ; the name is found as 12 (it is 12) ; books dmg 0 nameless 0 leaked 0 short 0 high 0 shared 0 parent 1 torn 0 idx 0/0/0
+A    no act, then accept: clean true  ; names not back or not the same: 0 []
+A    DONE write: books same ; accept clean true  ; against no act: 1 {/home/#00: 4*9000 -> 200*100+4*8900}
+A    DONE append: books same ; accept clean true  ; against no act: 1 {/home/#00: 4*9000 -> 4*9000+201*5000}
+A    DONE truncate: books same ; accept clean true  ; against no act: 1 {/home/#00: 4*9000 -> 4*10}
+A    DONE replace_data: books same ; accept clean true  ; against no act: 1 {/home/#00: 4*9000 -> 202*50}
+A    DONE times on it: books same ; accept clean true  ; against no act: 0
+A    DONE owner on it: books same ; accept clean true  ; against no act: 0
+A    DONE row off it: books same ; accept clean true  ; against no act: 0
+A    DONE old version back: books same ; accept clean true  ; against no act: 0
+A    DONE times on the folder: books same ; accept clean true  ; against no act: 0
+A    DONE owner on the folder: books same ; accept clean true  ; against no act: 0
+A    DONE rename within: books dmg 0 nameless 0 leaked 0 short 0 high 0 shared 0 parent 0 torn 0 idx 0/0/0 ; accept clean true  ; against no act: 2 {-/home/#00 [4*9000]} {+/home/new [4*9000]}
+A    DONE rename out: books dmg 0 nameless 0 leaked 0 short 0 high 0 shared 0 parent 0 torn 0 idx 0/0/0 ; accept clean true  ; against no act: 2 {-/home/#00 [4*9000]} {+/else/new [4*9000]}
+A    DONE rename onto one in it: books dmg 0 nameless 0 leaked 0 short 0 high 0 shared 0 parent 0 torn 0 idx 0/0/0 ; accept clean true  ; against no act: 2 {-/home/#00 [4*9000]} {/home/#01: 5*9000 -> 4*9000}
+A    DONE rename onto one outside: books dmg 0 nameless 0 leaked 0 short 0 high 0 shared 0 parent 0 torn 0 idx 0/0/0 ; accept clean true  ; against no act: 2 {/else/y: 2*9000 -> 4*9000} {-/home/#00 [4*9000]}
+A    DONE rename onto itself, rows: books same ; accept clean true  ; against no act: 0
+A    DONE rename in: books same ; accept clean true  ; against no act: 2 {-/else/y [2*9000]} {+/home/new [2*9000]}
+A    DONE rename in, onto one: books dmg 0 nameless 0 leaked 0 short 0 high 0 shared 0 parent 0 torn 0 idx 0/0/0 ; accept clean true  ; against no act: 2 {-/else/y [2*9000]} {/home/#00: 4*9000 -> 2*9000}
+A    DONE rename in, onto a lost one: books same ; accept clean true  ; against no act: 2 {-/else/y [2*9000]} {/home/#89: 93*9000 -> 2*9000}
+A    DONE a folder out: books same ; accept clean true  ; against no act: 4 {-/home/0tree [dir]} {-/home/0tree/in [3*9000]} {+/else/0tree [dir]} {+/else/0tree/in [3*9000]}
+A    DONE unlink: books dmg 0 nameless 0 leaked 0 short 0 high 0 shared 0 parent 0 torn 0 idx 0/0/0 ; accept clean true  ; against no act: 1 {-/home/#00 [4*9000]}
+A    DONE new file: books same ; accept clean true  ; against no act: 1 {+/home/new []}
+A    DONE new files at once: books same ; accept clean true  ; against no act: 2 {+/home/n1 [7*20]} {+/home/n2 [7*20]}
+A    DONE save over it: books dmg 0 nameless 0 leaked 0 short 0 high 0 shared 0 parent 0 torn 0 idx 0/0/0 ; accept clean true  ; against no act: 1 {/home/#00: 4*9000 -> 204*70}
+A    DONE save a new one: books same ; accept clean true  ; against no act: 1 {+/home/new [204*70]}
+A    DONE mkdir: books same ; accept clean true  ; against no act: 1 {+/home/newdir [dir]}
+A    DONE rmdir a child: books same ; accept clean true  ; against no act: 1 {-/home/0sub [dir]}
+A    DONE new file in its sound child: books same ; accept clean true  ; against no act: 1 {+/home/0tree/new []}
+A    DONE unlink in its sound child: books same ; accept clean true  ; against no act: 1 {-/home/0tree/in [3*9000]}
+A    DONE the folder itself renamed: books same ; accept clean true  ; against no act: 188 {-/home [dir]} {-/home/0sub [dir]} {-/home/0tree [dir]} {-/home/0tree/in [3*9000]}
+A    DONE snapshot, then write: books same ; accept clean true  ; against no act: 1 {/home/#00: 4*9000 -> 205*100+4*8900}
+A    REFUSED [Directory not empty] 1: the folder itself removed
+A    REFUSED [File already exists] 1: new file, a lost one's name
+A == an entry's id is another file's: ls 92 ; the name is found as 7 (it is 12) ; books dmg 0 nameless 1 leaked 0 short 0 high 0 shared 0 parent 1 torn 0 idx 0/0/0
+A    no act, then accept: clean true  ; names not back or not the same: 1 ["/home/a file with a rather long name, number 00"]
+A    DONE write: books same ; accept clean true  ; against no act: 2 {/else/x: 1*9000 -> 200*100+1*8900} {/home/#00: 1*9000 -> 200*100+1*8900}
+A    DONE append: books same ; accept clean true  ; against no act: 2 {/else/x: 1*9000 -> 1*9000+201*5000} {/home/#00: 1*9000 -> 1*9000+201*5000}
+A    DONE truncate: books same ; accept clean true  ; against no act: 2 {/else/x: 1*9000 -> 1*10} {/home/#00: 1*9000 -> 1*10}
+A    DONE replace_data: books same ; accept clean true  ; against no act: 2 {/else/x: 1*9000 -> 202*50} {/home/#00: 1*9000 -> 202*50}
+A    DONE times on it: books same ; accept clean true  ; against no act: 0
+A    DONE owner on it: books same ; accept clean true  ; against no act: 0
+A    DONE row off it: books same ; accept clean true  ; against no act: 0
+A    DONE old version back: books same ; accept clean true  ; against no act: 0
+A    DONE times on the folder: books same ; accept clean true  ; against no act: 0
+A    DONE owner on the folder: books same ; accept clean true  ; against no act: 0
+A    DONE rename within: books dmg 0 nameless 1 leaked 0 short 0 high 0 shared 0 parent 0 torn 0 idx 0/0/1 ; accept clean true  ; against no act: 3 {/home/#00: 1*9000 -> 4*9000} {-/home/found-12 [4*9000]} {+/home/new [1*9000]}
+A    DONE rename out: books dmg 0 nameless 1 leaked 0 short 0 high 0 shared 0 parent 0 torn 0 idx 0/0/1 ; accept clean true  ; against no act: 3 {/home/#00: 1*9000 -> 4*9000} {-/home/found-12 [4*9000]} {+/else/new [1*9000]}
+A    DONE rename onto one in it: books dmg 0 nameless 1 leaked 0 short 0 high 0 shared 0 parent 0 torn 0 idx 0/0/1 ; accept clean true  ; against no act: 3 {/home/#00: 1*9000 -> 4*9000} {/home/#01: 5*9000 -> 1*9000} {-/home/found-12 [4*9000]}
+A    DONE rename onto one outside: books dmg 0 nameless 1 leaked 0 short 0 high 0 shared 0 parent 1 torn 0 idx 0/0/1 ; accept clean true  ; against no act: 3 {/else/y: 2*9000 -> 1*9000} {/home/#00: 1*9000 -> 4*9000} {-/home/found-12 [4*9000]}
+A    DONE rename onto itself, rows: books same ; accept clean true  ; against no act: 0
+A    DONE rename in: books same ; accept clean true  ; against no act: 2 {-/else/y [2*9000]} {+/home/new [2*9000]}
+A    DONE rename in, onto one: books dmg 1 nameless 1 leaked 0 short 0 high 0 shared 0 parent 0 torn 0 idx 0/0/0 ; accept clean false  ; against no act: 4 {/else/x: 1*9000 -> ERR Entry not found} {-/else/y [2*9000]} {/home/#00: 1*9000 -> 2*9000} {-/home/found-12 [4*9000]}
+A    DONE rename in, onto a lost one: books same ; accept clean true  ; against no act: 2 {-/else/y [2*9000]} {/home/#89: 93*9000 -> 2*9000}
+A    DONE a folder out: books same ; accept clean true  ; against no act: 4 {-/home/0tree [dir]} {-/home/0tree/in [3*9000]} {+/else/0tree [dir]} {+/else/0tree/in [3*9000]}
+A    DONE unlink: books dmg 1 nameless 1 leaked 0 short 0 high 0 shared 0 parent 0 torn 0 idx 0/0/0 ; accept clean false  ; against no act: 3 {/else/x: 1*9000 -> ERR Entry not found} {-/home/#00 [1*9000]} {-/home/found-12 [4*9000]}
+A    DONE new file: books same ; accept clean true  ; against no act: 1 {+/home/new []}
+A    DONE new files at once: books same ; accept clean true  ; against no act: 2 {+/home/n1 [7*20]} {+/home/n2 [7*20]}
+A    DONE save over it: books dmg 1 nameless 1 leaked 0 short 0 high 0 shared 0 parent 0 torn 0 idx 0/0/0 ; accept clean false  ; against no act: 3 {/else/x: 1*9000 -> ERR Entry not found} {/home/#00: 1*9000 -> 204*70} {-/home/found-12 [4*9000]}
+A    DONE save a new one: books same ; accept clean true  ; against no act: 1 {+/home/new [204*70]}
+A    DONE mkdir: books same ; accept clean true  ; against no act: 1 {+/home/newdir [dir]}
+A    DONE rmdir a child: books same ; accept clean true  ; against no act: 1 {-/home/0sub [dir]}
+A    DONE new file in its sound child: books same ; accept clean true  ; against no act: 1 {+/home/0tree/new []}
+A    DONE unlink in its sound child: books same ; accept clean true  ; against no act: 1 {-/home/0tree/in [3*9000]}
+A    DONE the folder itself renamed: books dmg 0 nameless 1 leaked 0 short 0 high 0 shared 0 parent 0 torn 0 idx 0/0/0 ; accept clean true  ; against no act: 190 {-/home [dir]} {-/home/0sub [dir]} {-/home/0tree [dir]} {-/home/0tree/in [3*9000]}
+A    DONE snapshot, then write: books same ; accept clean true  ; against no act: 2 {/else/x: 1*9000 -> 205*100+1*8900} {/home/#00: 1*9000 -> 205*100+1*8900}
+A    REFUSED [Directory not empty] 1: the folder itself removed
+A    REFUSED [File already exists] 1: new file, a lost one's name
+A == an entry's id is another file's, count halved: ls (Corrupt volume: a damaged list: it ends before its contents do) ; the name is found as 7 (it is 12) ; books dmg 1 nameless 0 leaked 0 short 0 high 0 shared 0 parent 0 torn 0 idx 0/0/0
+A    no act, then accept: clean true  ; names not back or not the same: 1 ["/home/a file with a rather long name, number 00"]
+A    DONE write: books same ; accept clean true  ; against no act: 2 {/else/x: 1*9000 -> 200*100+1*8900} {/home/#00: 1*9000 -> 200*100+1*8900}
+A    DONE append: books same ; accept clean true  ; against no act: 2 {/else/x: 1*9000 -> 1*9000+201*5000} {/home/#00: 1*9000 -> 1*9000+201*5000}
+A    DONE truncate: books same ; accept clean true  ; against no act: 2 {/else/x: 1*9000 -> 1*10} {/home/#00: 1*9000 -> 1*10}
+A    DONE replace_data: books same ; accept clean true  ; against no act: 2 {/else/x: 1*9000 -> 202*50} {/home/#00: 1*9000 -> 202*50}
+A    DONE times on it: books same ; accept clean true  ; against no act: 0
+A    DONE owner on it: books same ; accept clean true  ; against no act: 0
+A    DONE row off it: books same ; accept clean true  ; against no act: 0
+A    DONE old version back: books same ; accept clean true  ; against no act: 0
+A    DONE times on the folder: books same ; accept clean true  ; against no act: 0
+A    DONE owner on the folder: books same ; accept clean true  ; against no act: 0
+A    DONE new file in its sound child: books same ; accept clean true  ; against no act: 1 {+/home/0tree/new []}
+A    DONE unlink in its sound child: books same ; accept clean true  ; against no act: 1 {-/home/0tree/in [3*9000]}
+A    DONE the folder itself renamed: books same ; accept clean true  ; against no act: 190 {-/home [dir]} {-/home/0sub [dir]} {-/home/0tree [dir]} {-/home/0tree/in [3*9000]}
+A    DONE snapshot, then write: books same ; accept clean false  ; against no act: 3 {/else/x: 1*9000 -> 205*100+1*8900} {/home/#00: 1*9000 -> 205*100+1*8900} {-/home/found-12 [4*9000]}
+A    REFUSED [Corrupt volume: a damaged list: it ends before its contents do] 11: rename within, rename out, rename in, a folder out, unlink, new file, new file, a lost one's name, new files at once, mkdir, rmdir a child, the folder itself removed
+A    REFUSED [NotLanded { cause: CorruptVolume("a damaged list: it ends before its contents do"), unwound: false }] 7: rename onto one in it, rename onto one outside, rename onto itself, rows, rename in, onto one, rename in, onto a lost one, save over it, save a new one
+A == an entry's id is the folder's own, count halved: ls (Corrupt volume: a damaged list: it ends before its contents do) ; the name is found as 5 (it is 12) ; books dmg 1 nameless 0 leaked 0 short 0 high 0 shared 0 parent 0 torn 0 idx 0/0/0
+A    no act, then accept: clean false  ; names not back or not the same: 1 ["/home/a file with a rather long name, number 00"]
+A    DONE write: books same ; accept clean true  ; against no act: 1 {/home/#00: 92*1+0*7+4*1+0*7+48*1+115*1+117*1+98*1+9*1+0*7+1*1+0*3+5*1+0*7+48*1+116*1+114*1+101*2+10*1+0*7+1*1+0*3+41*1+0*7+97*1+32*1+102*1+105*1+108*1+101*1+32*1+119*1+105*1+116*1+104*1+32*1+97*1+32*1+114*1+97*1+116*1+104*1+101*1+
+A    DONE append: books same ; accept clean true  ; against no act: 1 {/home/#00: 92*1+0*7+4*1+0*7+48*1+115*1+117*1+98*1+9*1+0*7+1*1+0*3+5*1+0*7+48*1+116*1+114*1+101*2+10*1+0*7+1*1+0*3+41*1+0*7+97*1+32*1+102*1+105*1+108*1+101*1+32*1+119*1+105*1+116*1+104*1+32*1+97*1+32*1+114*1+97*1+116*1+104*1+101*1
+A    DONE truncate: books same ; accept clean true  ; against no act: 1 {/home/#00: 92*1+0*7+4*1+0*7+48*1+115*1+117*1+98*1+9*1+0*7+1*1+0*3+5*1+0*7+48*1+116*1+114*1+101*2+10*1+0*7+1*1+0*3+41*1+0*7+97*1+32*1+102*1+105*1+108*1+101*1+32*1+119*1+105*1+116*1+104*1+32*1+97*1+32*1+114*1+97*1+116*1+104*1+101
+A    DONE times on it: books same ; accept clean false  ; against no act: 0
+A    DONE owner on it: books same ; accept clean false  ; against no act: 0
+A    DONE times on the folder: books same ; accept clean false  ; against no act: 0
+A    DONE owner on the folder: books same ; accept clean false  ; against no act: 0
+A    DONE new file in its sound child: books same ; accept clean false  ; against no act: 1 {+/home/0tree/new []}
+A    DONE unlink in its sound child: books same ; accept clean false  ; against no act: 1 {-/home/0tree/in [3*9000]}
+A    DONE the folder itself renamed: books same ; accept clean false  ; against no act: 188 {-/home [dir]} {-/home/0sub [dir]} {-/home/0tree [dir]} {-/home/0tree/in [3*9000]}
+A    DONE snapshot, then write: books same ; accept clean false  ; against no act: 93 {-/home/0sub [dir]} {-/home/0tree [dir]} {-/home/0tree/in [3*9000]} {-/home/#00 [92*1+0*7+4*1+0*7+48*1+115*1+117*1+98*1+9*1+0*7+1*1+0*3+5*1+0*7+48*1+116*1+114*1+101*2+10*1+0*7+1*1+0*3+41*1+0*7+97*1+32*1+102*1+105*1
+A    REFUSED [Attribute not found] 1: row off it
+A    REFUSED [Corrupt volume: a damaged list: it ends before its contents do] 11: rename within, rename out, rename in, a folder out, unlink, new file, new file, a lost one's name, new files at once, mkdir, rmdir a child, the folder itself removed
+A    REFUSED [Entry not found (YET THE VOLUME CHANGED)] 1: old version back
+A    REFUSED [NotLanded { cause: CorruptVolume("a damaged list: it ends before its contents do"), unwound: false }] 7: rename onto one in it, rename onto one outside, rename onto itself, rows, rename in, onto one, rename in, onto a lost one, save over it, save a new one
+A    REFUSED [NotLanded { cause: IsADirectory, unwound: false }] 1: replace_data
+=== a2
+A2 sound: snapshot: accept the folder: clean true  ; None ; 0 differ []
+A2    the snapshot forgotten too: Err(CorruptVolume("nothing is wrong with one of these: it is not forgotten, delete it")) clean true ; 0 differ []
+A2 sound: snapshot, then write: accept the folder: clean true  ; None ; 1 differ ["-/home/a file with a rather long name, number 00: 4*9000 -> 205*100+4*8900"]
+A2    the snapshot forgotten too: Err(CorruptVolume("nothing is wrong with one of these: it is not forgotten, delete it")) clean true ; 1 differ ["-/home/a file with a rather long name, number 00: 4*9000 -> 205*100+4*8900"]
+A2 count halved: snapshot: accept the folder: clean false  ; Some("damaged snapshots: 1, first 284") ; 0 differ []
+A2    the snapshot forgotten too: Ok(()) clean true ; 0 differ []
+A2 count halved: snapshot, then write: accept the folder: clean false  ; Some("damaged snapshots: 1, first 284") ; 1 differ ["-/home/a file with a rather long name, number 00: 4*9000 -> 205*100+4*8900"]
+A2    the snapshot forgotten too: Ok(()) clean true ; 1 differ ["-/home/a file with a rather long name, number 00: 4*9000 -> 205*100+4*8900"]
+A2 second block zeros: snapshot: accept the folder: clean false  ; Some("damaged snapshots: 1, first 284") ; 93 differ ["-/home/0sub: dir -> gone", "-/home/0tree: dir -> gone", "-/home/0tree/in: 3*9000 -> gone", "-/home/a file with a rather long name, number 00: 4*9000 -> gone"]
+A2    the snapshot forgotten too: Ok(()) clean true ; 0 differ []
+A2 second block zeros: snapshot, then write: accept the folder: clean false  ; Some("damaged snapshots: 1, first 284") ; 93 differ ["-/home/0sub: dir -> gone", "-/home/0tree: dir -> gone", "-/home/0tree/in: 3*9000 -> gone", "-/home/a file with a rather long name, number 00: 4*9000 -> gone"]
+A2    the snapshot forgotten too: Ok(()) clean true ; 1 differ ["-/home/a file with a rather long name, number 00: 4*9000 -> 205*100+4*8900"]
+A2 an entry's id is another file's / unlink: Some("damaged inodes: 1, first 7") ; 2 differ ["-/else/x: 1*9000 -> ERR Entry not found", "-/home/a file with a rather long name, number 00: 4*9000 -> gone"]
+A2    accept the folder: clean false
+A2    then forget the name whose file is gone: Ok(()) clean true ; 1 differ ["-/else/x: 1*9000 -> gone"]
+A2 an entry's id is another file's / rename in, onto one: Some("damaged inodes: 1, first 7") ; 3 differ ["-/else/x: 1*9000 -> ERR Entry not found", "-/else/y: 2*9000 -> gone", "-/home/a file with a rather long name, number 00: 4*9000 -> 2*9000"]
+A2    accept the folder: clean false
+A2    then forget the name whose file is gone: Ok(()) clean true ; 4 differ ["-/else/x: 1*9000 -> gone", "-/else/y: 2*9000 -> gone", "-/home/a file with a rather long name, number 00: 4*9000 -> 2*9000", "+/home/found-12 4*9000"]
+A2 an entry's id is another file's / save over it: Some("damaged inodes: 1, first 7") ; 2 differ ["-/else/x: 1*9000 -> ERR Entry not found", "-/home/a file with a rather long name, number 00: 4*9000 -> 204*70"]
+A2    accept the folder: clean false
+A2    then forget the name whose file is gone: Ok(()) clean true ; 3 differ ["-/else/x: 1*9000 -> gone", "-/home/a file with a rather long name, number 00: 4*9000 -> 204*70", "+/home/found-12 4*9000"]
+A2 size 0, pieces kept / the folder itself removed: Some("inodes that their folder does not name: 92, first 9") ; 94 differ ["-/home: dir -> gone", "-/home/0sub: dir -> gone", "-/home/0tree: dir -> gone", "-/home/0tree/in: 3*9000 -> gone"]
+A2    accept the folder: clean true accept: Entry not found
+A2    then forget the name whose file is gone: Err("Corrupt volume: nothing is wrong with one of these: it is not forgotten, delete it") clean true ; 187 differ ["-/home: dir -> gone", "-/home/0sub: dir -> gone", "-/home/0tree: dir -> gone", "-/home/0tree/in: 3*9000 -> gone"]
+A2 an entry of the folder names the folder: Some("damaged inodes: 1, first 5") [5]
+A2    accept: clean false  ; Some("damaged inodes: 1, first 5")
+A2    forget that entry: Ok(()) clean false ; 93 differ ["-/home/0sub: dir -> gone", "-/home/0tree: dir -> gone", "-/home/0tree/in: 3*9000 -> gone", "-/home/a file with a rather long name, number 00: 4*9000 -> gone"]
+=== k
+K the number 17 -> 1: repair: ok, clean false, 96 of 97 names right | --accept the folder: ok, clean false, 96 of 97 names right | --accept the inode named: ok, clean false, 96 of 97 names right | --accept both: ok, clean false, 96 of 97 names right | --forget the name: (Entry not found), clean fals
+K the number 18 -> 2: repair: ok, clean false, 96 of 97 names right | --accept the folder: ok, clean false, 96 of 97 names right | --accept the inode named: ok, clean false, 96 of 97 names right | --accept both: ok, clean false, 96 of 97 names right | --forget the name: (Entry not found), clean fals
+K the number 19 -> 3: repair: ok, clean false, 96 of 97 names right | --accept the folder: ok, clean false, 96 of 97 names right | --accept the inode named: ok, clean false, 96 of 97 names right | --accept both: ok, clean false, 96 of 97 names right | --forget the name: (Entry not found), clean fals
+K the number 12 -> 4: repair: ok, clean false, 96 of 97 names right | --accept the folder: ok, clean false, 96 of 97 names right | --accept the inode named: ok, clean false, 96 of 97 names right | --accept both: ok, clean false, 96 of 97 names right | --forget the name: (Entry not found), clean fals
+K the number 13 -> 5: repair: ok, clean false, 96 of 97 names right | --accept the folder: ok, clean false, 96 of 97 names right | --accept the inode named: ok, clean false, 96 of 97 names right | --accept both: ok, clean false, 96 of 97 names right | --forget the name: ok, clean false, 4 of 97 name
+K the number 14 -> 6: repair: ok, clean false, 96 of 97 names right | --accept the folder: ok, clean false, 96 of 97 names right | --accept the inode named: ok, clean false, 96 of 97 names right | --accept both: ok, clean false, 96 of 97 names right | --forget the name: ok, clean false, 94 of 97 nam
+K the number 15 -> 7: repair: ok, clean true, 96 of 97 names right | --accept the folder: ok, clean true, 96 of 97 names right | --accept the inode named: ok, clean true, 96 of 97 names right | --accept both: ok, clean true, 96 of 97 names right | --forget the name: (Corrupt volume: nothing is wrong
+=== g
+G single flips that turn a file's number into the top folder, one of the volume's own (2 to 4), this folder (5) or another (6): [(12, 4), (13, 5), (14, 6), (17, 1), (18, 2), (19, 3), (20, 4), (21, 5), (22, 6), (33, 1), (34, 2), (35, 3), (36, 4), (37, 5), (38, 6), (65, 1), (66, 2), (67, 3), (68, 4),
+G 12 -> 4: ls Ok(92) ; before any act: Ok(Some("damaged inodes: 1, first 4"))
+G     accept the folder: clean false  Ok(Some("damaged inodes: 1, first 4"))
+G     unlink: DONE, and the volume MOUNTS NO MORE: Entry not found
+G     save over it: DONE, and the volume MOUNTS NO MORE: Entry not found
+G     rename onto it: DONE, and the volume MOUNTS NO MORE: Entry not found
+G     rename it: DONE ; Ok(Some("damaged inodes: 1, first 4")) ; names not as before 1 ; after repair, --accept, --forget-inode of what is named: clean false, files whose contents are nowhere 1, 97 of 97 names
+G     write: DONE ; Ok(Some("damaged inodes: 1, first 4")) ; names not as before 1 ; after repair, --accept, --forget-inode of what is named: clean false, files whose contents are nowhere 1, 97 of 97 names
+G     truncate: DONE ; Ok(Some("damaged inodes: 1, first 4")) ; names not as before 1 ; after repair, --accept, --forget-inode of what is named: clean false, files whose contents are nowhere 1, 97 of 97 names
+G     --forget the name: REFUSED Entry not found
+G 13 -> 5: ls Ok(92) ; before any act: Ok(Some("damaged inodes: 1, first 5"))
+G     accept the folder: clean false  Ok(Some("damaged inodes: 1, first 5"))
+G     unlink: DONE ; Ok(Some("damaged inodes: 1, first 5")) ; names not as before 93 ; after repair, --accept, --forget-inode of what is named: clean true, files whose contents are nowhere 0, 96 of 97 names
+G     save over it: DONE ; Ok(Some("damaged inodes: 1, first 5")) ; names not as before 93 ; after repair, --accept, --forget-inode of what is named: clean true, files whose contents are nowhere 0, 97 of 97 names
+G     rename onto it: DONE ; Ok(Some("damaged inodes: 1, first 5")) ; names not as before 94 ; after repair, --accept, --forget-inode of what is named: clean true, files whose contents are nowhere 0, 96 of 97 names
+G     rename it: DONE ; Ok(Some("damaged inodes: 1, first 5")) ; names not as before 1 ; after repair, --accept, --forget-inode of what is named: clean true, files whose contents are nowhere 0, 96 of 97 names
+G     write: DONE ; Ok(Some("damaged inodes: 1, first 5")) ; names not as before 93 ; after repair, --accept, --forget-inode of what is named: clean true, files whose contents are nowhere 0, 97 of 97 names
+G     truncate: DONE ; Ok(Some("inodes that their folder does not name: 92, first 9")) ; names not as before 93 ; after repair, --accept, --forget-inode of what is named: clean true, files whose contents are nowhere 0, 97 of 97 names
+G     --forget the name: DONE ; Ok(Some("damaged inodes: 1, first 5")) ; names not as before 93 ; after repair, --accept, --forget-inode of what is named: clean true, files whose contents are nowhere 0, 96 of 97 names
+G 14 -> 6: ls Ok(92) ; before any act: Ok(Some("damaged inodes: 1, first 6"))
+G     accept the folder: clean false  Ok(Some("damaged inodes: 1, first 6"))
+G     unlink: DONE ; Ok(Some("damaged inodes: 1, first 6")) ; names not as before 3 ; after repair, --accept, --forget-inode of what is named: clean true, files whose contents are nowhere 0, 96 of 97 names
+G     save over it: DONE ; Ok(Some("damaged inodes: 1, first 6")) ; names not as before 3 ; after repair, --accept, --forget-inode of what is named: clean true, files whose contents are nowhere 0, 97 of 97 names
+G     rename onto it: DONE ; Ok(Some("damaged inodes: 1, first 6")) ; names not as before 3 ; after repair, --accept, --forget-inode of what is named: clean true, files whose contents are nowhere 0, 96 of 97 names
+G     rename it: DONE ; Ok(Some("damaged inodes: 1, first 6")) ; names not as before 1 ; after repair, --accept, --forget-inode of what is named: clean true, files whose contents are nowhere 0, 96 of 97 names
+G     write: DONE ; Ok(Some("damaged inodes: 1, first 6")) ; names not as before 3 ; after repair, --accept, --forget-inode of what is named: clean true, files whose contents are nowhere 0, 96 of 97 names
+G     truncate: DONE ; Ok(Some("damaged inodes: 1, first 6")) ; names not as before 3 ; after repair, --accept, --forget-inode of what is named: clean true, files whose contents are nowhere 0, 96 of 97 names
+G     --forget the name: DONE ; Ok(Some("damaged inodes: 1, first 6")) ; names not as before 3 ; after repair, --accept, --forget-inode of what is named: clean true, files whose contents are nowhere 0, 96 of 97 names
+G 17 -> 1: ls Ok(92) ; before any act: Ok(Some("damaged inodes: 1, first 1"))
+G     accept the folder: clean false  Ok(Some("damaged inodes: 1, first 1"))
+G     unlink: DONE ; Err("Entry not found") ; names not as before 97 ; after repair, --accept, --forget-inode of what is named: clean false, files whose contents are nowhere 93, 0 of 97 names
+G     save over it: DONE ; Err("Entry not found") ; names not as before 97 ; after repair, --accept, --forget-inode of what is named: clean false, files whose contents are nowhere 93, 0 of 97 names
+G     rename onto it: DONE ; Err("Entry not found") ; names not as before 97 ; after repair, --accept, --forget-inode of what is named: clean false, files whose contents are nowhere 93, 0 of 97 names
+G     rename it: DONE ; Ok(Some("damaged inodes: 1, first 1")) ; names not as before 1 ; after repair, --accept, --forget-inode of what is named: clean false, files whose contents are nowhere 1, 97 of 97 names
+G     write: DONE ; Ok(Some("damaged inodes: 1, first 1")) ; names not as before 97 ; after repair, --accept, --forget-inode of what is named: clean false, files whose contents are nowhere 93, 0 of 97 names
+G     truncate: DONE ; Ok(Some("damaged inodes: 1, first 1")) ; names not as before 97 ; after repair, --accept, --forget-inode of what is named: clean false, files whose contents are nowhere 93, 0 of 97 names
+G     --forget the name: REFUSED Entry not found
+G 18 -> 2: ls Ok(92) ; before any act: Ok(Some("damaged inodes: 1, first 2"))
+G     accept the folder: clean false  Ok(Some("damaged inodes: 1, first 2"))
+G     unlink: DONE ; Err("Entry not found") ; names not as before 1 ; after repair, --accept, --forget-inode of what is named: clean false, files whose contents are nowhere 0, 97 of 97 names
+G     save over it: DONE ; Err("Entry not found") ; names not as before 1 ; after repair, --accept, --forget-inode of what is named: clean false, files whose contents are nowhere 1, 97 of 97 names
+G     rename onto it: DONE ; Err("Entry not found") ; names not as before 2 ; after repair, --accept, --forget-inode of what is named: clean false, files whose contents are nowhere 1, 96 of 97 names
+G     rename it: DONE ; Ok(Some("damaged inodes: 1, first 2")) ; names not as before 1 ; after repair, --accept, --forget-inode of what is named: clean false, files whose contents are nowhere 1, 97 of 97 names
+G     write: DONE ; Ok(Some("damaged inodes: 1, first 2")) ; names not as before 1 ; after repair, --accept, --forget-inode of what is named: clean false, files whose contents are nowhere 1, 97 of 97 names
+G     truncate: DONE ; Ok(Some("damaged inodes: 1, first 2")) ; names not as before 1 ; after repair, --accept, --forget-inode of what is named: clean false, files whose contents are nowhere 1, 97 of 97 names
+G     --forget the name: REFUSED Entry not found
+G 19 -> 3: ls Ok(92) ; before any act: Ok(Some("damaged inodes: 1, first 3"))
+G     accept the folder: clean false  Ok(Some("damaged inodes: 1, first 3"))
+G     unlink: DONE ; Err("Entry not found") ; names not as before 1 ; after repair, --accept, --forget-inode of what is named: clean false, files whose contents are nowhere 1, 96 of 97 names
+G     save over it: DONE ; Err("Entry not found") ; names not as before 1 ; after repair, --accept, --forget-inode of what is named: clean false, files whose contents are nowhere 1, 97 of 97 names
+G     rename onto it: DONE ; Err("Entry not found") ; names not as before 2 ; after repair, --accept, --forget-inode of what is named: clean false, files whose contents are nowhere 1, 96 of 97 names
+G     rename it: DONE ; Ok(Some("damaged inodes: 1, first 3")) ; names not as before 1 ; after repair, --accept, --forget-inode of what is named: clean false, files whose contents are nowhere 1, 97 of 97 names
+G     write: DONE ; Ok(Some("damaged inodes: 1, first 3")) ; names not as before 1 ; after repair, --accept, --forget-inode of what is named: clean false, files whose contents are nowhere 1, 97 of 97 names
+G     truncate: DONE ; Ok(Some("damaged inodes: 1, first 3")) ; names not as before 1 ; after repair, --accept, --forget-inode of what is named: clean false, files whose contents are nowhere 1, 97 of 97 names
+G     --forget the name: REFUSED Entry not found
+G 20 -> 4: ls Ok(92) ; before any act: Ok(Some("damaged inodes: 1, first 4"))
+G     accept the folder: clean false  Ok(Some("damaged inodes: 1, first 4"))
+G     unlink: DONE, and the volume MOUNTS NO MORE: Entry not found
+G     save over it: DONE, and the volume MOUNTS NO MORE: Entry not found
+G     rename onto it: DONE, and the volume MOUNTS NO MORE: Entry not found
+G     rename it: DONE ; Ok(Some("damaged inodes: 1, first 4")) ; names not as before 1 ; after repair, --accept, --forget-inode of what is named: clean false, files whose contents are nowhere 1, 97 of 97 names
+G     write: DONE ; Ok(Some("damaged inodes: 1, first 4")) ; names not as before 1 ; after repair, --accept, --forget-inode of what is named: clean false, files whose contents are nowhere 1, 97 of 97 names
+G     truncate: DONE ; Ok(Some("damaged inodes: 1, first 4")) ; names not as before 1 ; after repair, --accept, --forget-inode of what is named: clean false, files whose contents are nowhere 1, 97 of 97 names
+G     --forget the name: REFUSED Entry not found
+G 21 -> 5: ls Ok(92) ; before any act: Ok(Some("damaged inodes: 1, first 5"))
+G     accept the folder: clean false  Ok(Some("damaged inodes: 1, first 5"))
+G     unlink: DONE ; Ok(Some("damaged inodes: 1, first 5")) ; names not as before 93 ; after repair, --accept, --forget-inode of what is named: clean true, files whose contents are nowhere 0, 96 of 97 names
+G     save over it: DONE ; Ok(Some("damaged inodes: 1, first 5")) ; names not as before 93 ; after repair, --accept, --forget-inode of what is named: clean true, files whose contents are nowhere 0, 97 of 97 names
+G     rename onto it: DONE ; Ok(Some("damaged inodes: 1, first 5")) ; names not as before 94 ; after repair, --accept, --forget-inode of what is named: clean true, files whose contents are nowhere 0, 96 of 97 names
+G     rename it: DONE ; Ok(Some("damaged inodes: 1, first 5")) ; names not as before 1 ; after repair, --accept, --forget-inode of what is named: clean true, files whose contents are nowhere 0, 96 of 97 names
+G     write: DONE ; Ok(Some("damaged inodes: 1, first 5")) ; names not as before 93 ; after repair, --accept, --forget-inode of what is named: clean true, files whose contents are nowhere 0, 97 of 97 names
+G     truncate: DONE ; Ok(Some("inodes that their folder does not name: 92, first 9")) ; names not as before 93 ; after repair, --accept, --forget-inode of what is named: clean true, files whose contents are nowhere 0, 97 of 97 names
+G     --forget the name: DONE ; Ok(Some("damaged inodes: 1, first 5")) ; names not as before 93 ; after repair, --accept, --forget-inode of what is named: clean true, files whose contents are nowhere 0, 96 of 97 names
+G 22 -> 6: ls Ok(92) ; before any act: Ok(Some("damaged inodes: 1, first 6"))
+G     accept the folder: clean false  Ok(Some("damaged inodes: 1, first 6"))
+G     unlink: DONE ; Ok(Some("damaged inodes: 1, first 6")) ; names not as before 3 ; after repair, --accept, --forget-inode of what is named: clean true, files whose contents are nowhere 0, 96 of 97 names
+G     save over it: DONE ; Ok(Some("damaged inodes: 1, first 6")) ; names not as before 3 ; after repair, --accept, --forget-inode of what is named: clean true, files whose contents are nowhere 0, 97 of 97 names
+G     rename onto it: DONE ; Ok(Some("damaged inodes: 1, first 6")) ; names not as before 3 ; after repair, --accept, --forget-inode of what is named: clean true, files whose contents are nowhere 0, 96 of 97 names
+G     rename it: DONE ; Ok(Some("damaged inodes: 1, first 6")) ; names not as before 1 ; after repair, --accept, --forget-inode of what is named: clean true, files whose contents are nowhere 0, 96 of 97 names
+G     write: DONE ; Ok(Some("damaged inodes: 1, first 6")) ; names not as before 3 ; after repair, --accept, --forget-inode of what is named: clean true, files whose contents are nowhere 0, 96 of 97 names
+G     truncate: DONE ; Ok(Some("damaged inodes: 1, first 6")) ; names not as before 3 ; after repair, --accept, --forget-inode of what is named: clean true, files whose contents are nowhere 0, 96 of 97 names
+G     --forget the name: DONE ; Ok(Some("damaged inodes: 1, first 6")) ; names not as before 3 ; after repair, --accept, --forget-inode of what is named: clean true, files whose contents are nowhere 0, 96 of 97 names
+G 33 -> 1: ls Ok(92) ; before any act: Ok(Some("damaged inodes: 1, first 1"))
+G     accept the folder: clean false  Ok(Some("damaged inodes: 1, first 1"))
+G     unlink: DONE ; Err("Entry not found") ; names not as before 97 ; after repair, --accept, --forget-inode of what is named: clean false, files whose contents are nowhere 93, 0 of 97 names
+G     save over it: DONE ; Err("Entry not found") ; names not as before 97 ; after repair, --accept, --forget-inode of what is named: clean false, files whose contents are nowhere 93, 0 of 97 names
+G     rename onto it: DONE ; Err("Entry not found") ; names not as before 97 ; after repair, --accept, --forget-inode of what is named: clean false, files whose contents are nowhere 93, 0 of 97 names
+G     rename it: DONE ; Ok(Some("damaged inodes: 1, first 1")) ; names not as before 1 ; after repair, --accept, --forget-inode of what is named: clean false, files whose contents are nowhere 1, 97 of 97 names
+G     write: DONE ; Ok(Some("damaged inodes: 1, first 1")) ; names not as before 97 ; after repair, --accept, --forget-inode of what is named: clean false, files whose contents are nowhere 93, 0 of 97 names
+G     truncate: DONE ; Ok(Some("damaged inodes: 1, first 1")) ; names not as before 97 ; after repair, --accept, --forget-inode of what is named: clean false, files whose contents are nowhere 93, 0 of 97 names
+G     --forget the name: REFUSED Entry not found
+G 34 -> 2: ls Ok(92) ; before any act: Ok(Some("damaged inodes: 1, first 2"))
+G     accept the folder: clean false  Ok(Some("damaged inodes: 1, first 2"))
+G     unlink: DONE ; Err("Entry not found") ; names not as before 1 ; after repair, --accept, --forget-inode of what is named: clean false, files whose contents are nowhere 0, 97 of 97 names
+G     save over it: DONE ; Err("Entry not found") ; names not as before 1 ; after repair, --accept, --forget-inode of what is named: clean false, files whose contents are nowhere 1, 97 of 97 names
+G     rename onto it: DONE ; Err("Entry not found") ; names not as before 2 ; after repair, --accept, --forget-inode of what is named: clean false, files whose contents are nowhere 1, 96 of 97 names
+G     rename it: DONE ; Ok(Some("damaged inodes: 1, first 2")) ; names not as before 1 ; after repair, --accept, --forget-inode of what is named: clean false, files whose contents are nowhere 1, 97 of 97 names
+G     write: DONE ; Ok(Some("damaged inodes: 1, first 2")) ; names not as before 1 ; after repair, --accept, --forget-inode of what is named: clean false, files whose contents are nowhere 1, 97 of 97 names
+G     truncate: DONE ; Ok(Some("damaged inodes: 1, first 2")) ; names not as before 1 ; after repair, --accept, --forget-inode of what is named: clean false, files whose contents are nowhere 1, 97 of 97 names
+G     --forget the name: REFUSED Entry not found
+G 35 -> 3: ls Ok(92) ; before any act: Ok(Some("damaged inodes: 1, first 3"))
+G     accept the folder: clean false  Ok(Some("damaged inodes: 1, first 3"))
+G     unlink: DONE ; Err("Entry not found") ; names not as before 1 ; after repair, --accept, --forget-inode of what is named: clean false, files whose contents are nowhere 1, 96 of 97 names
+G     save over it: DONE ; Err("Entry not found") ; names not as before 1 ; after repair, --accept, --forget-inode of what is named: clean false, files whose contents are nowhere 1, 97 of 97 names
+G     rename onto it: DONE ; Err("Entry not found") ; names not as before 2 ; after repair, --accept, --forget-inode of what is named: clean false, files whose contents are nowhere 1, 96 of 97 names
+G     rename it: DONE ; Ok(Some("damaged inodes: 1, first 3")) ; names not as before 1 ; after repair, --accept, --forget-inode of what is named: clean false, files whose contents are nowhere 1, 97 of 97 names
+G     write: DONE ; Ok(Some("damaged inodes: 1, first 3")) ; names not as before 1 ; after repair, --accept, --forget-inode of what is named: clean false, files whose contents are nowhere 1, 97 of 97 names
+G     truncate: DONE ; Ok(Some("damaged inodes: 1, first 3")) ; names not as before 1 ; after repair, --accept, --forget-inode of what is named: clean false, files whose contents are nowhere 1, 97 of 97 names
+G     --forget the name: REFUSED Entry not found
+G 36 -> 4: ls Ok(92) ; before any act: Ok(Some("damaged inodes: 1, first 4"))
+G     accept the folder: clean false  Ok(Some("damaged inodes: 1, first 4"))
+G     unlink: DONE, and the volume MOUNTS NO MORE: Entry not found
+G     save over it: DONE, and the volume MOUNTS NO MORE: Entry not found
+G     rename onto it: DONE, and the volume MOUNTS NO MORE: Entry not found
+G     rename it: DONE ; Ok(Some("damaged inodes: 1, first 4")) ; names not as before 1 ; after repair, --accept, --forget-inode of what is named: clean false, files whose contents are nowhere 1, 97 of 97 names
+G     write: DONE ; Ok(Some("damaged inodes: 1, first 4")) ; names not as before 1 ; after repair, --accept, --forget-inode of what is named: clean false, files whose contents are nowhere 1, 97 of 97 names
+G     truncate: DONE ; Ok(Some("damaged inodes: 1, first 4")) ; names not as before 1 ; after repair, --accept, --forget-inode of what is named: clean false, files whose contents are nowhere 1, 97 of 97 names
+G     --forget the name: REFUSED Entry not found
+G 37 -> 5: ls Ok(92) ; before any act: Ok(Some("damaged inodes: 1, first 5"))
+G     accept the folder: clean false  Ok(Some("damaged inodes: 1, first 5"))
+G     unlink: DONE ; Ok(Some("damaged inodes: 1, first 5")) ; names not as before 93 ; after repair, --accept, --forget-inode of what is named: clean true, files whose contents are nowhere 0, 96 of 97 names
+G     save over it: DONE ; Ok(Some("damaged inodes: 1, first 5")) ; names not as before 93 ; after repair, --accept, --forget-inode of what is named: clean true, files whose contents are nowhere 0, 97 of 97 names
+G     rename onto it: DONE ; Ok(Some("damaged inodes: 1, first 5")) ; names not as before 94 ; after repair, --accept, --forget-inode of what is named: clean true, files whose contents are nowhere 0, 96 of 97 names
+G     rename it: DONE ; Ok(Some("damaged inodes: 1, first 5")) ; names not as before 1 ; after repair, --accept, --forget-inode of what is named: clean true, files whose contents are nowhere 0, 96 of 97 names
+G     write: DONE ; Ok(Some("damaged inodes: 1, first 5")) ; names not as before 93 ; after repair, --accept, --forget-inode of what is named: clean true, files whose contents are nowhere 0, 97 of 97 names
+G     truncate: DONE ; Ok(Some("inodes that their folder does not name: 92, first 9")) ; names not as before 93 ; after repair, --accept, --forget-inode of what is named: clean true, files whose contents are nowhere 0, 97 of 97 names
+G     --forget the name: DONE ; Ok(Some("damaged inodes: 1, first 5")) ; names not as before 93 ; after repair, --accept, --forget-inode of what is named: clean true, files whose contents are nowhere 0, 96 of 97 names
+G 38 -> 6: ls Ok(92) ; before any act: Ok(Some("damaged inodes: 1, first 6"))
+G     accept the folder: clean false  Ok(Some("damaged inodes: 1, first 6"))
+G     unlink: DONE ; Ok(Some("damaged inodes: 1, first 6")) ; names not as before 3 ; after repair, --accept, --forget-inode of what is named: clean true, files whose contents are nowhere 0, 96 of 97 names
+G     save over it: DONE ; Ok(Some("damaged inodes: 1, first 6")) ; names not as before 3 ; after repair, --accept, --forget-inode of what is named: clean true, files whose contents are nowhere 0, 97 of 97 names
+G     rename onto it: DONE ; Ok(Some("damaged inodes: 1, first 6")) ; names not as before 3 ; after repair, --accept, --forget-inode of what is named: clean true, files whose contents are nowhere 0, 96 of 97 names
+G     rename it: DONE ; Ok(Some("damaged inodes: 1, first 6")) ; names not as before 1 ; after repair, --accept, --forget-inode of what is named: clean true, files whose contents are nowhere 0, 96 of 97 names
+G     write: DONE ; Ok(Some("damaged inodes: 1, first 6")) ; names not as before 3 ; after repair, --accept, --forget-inode of what is named: clean true, files whose contents are nowhere 0, 96 of 97 names
+G     truncate: DONE ; Ok(Some("damaged inodes: 1, first 6")) ; names not as before 3 ; after repair, --accept, --forget-inode of what is named: clean true, files whose contents are nowhere 0, 96 of 97 names
+G     --forget the name: DONE ; Ok(Some("damaged inodes: 1, first 6")) ; names not as before 3 ; after repair, --accept, --forget-inode of what is named: clean true, files whose contents are nowhere 0, 96 of 97 names
+G 65 -> 1: ls Ok(92) ; before any act: Ok(Some("damaged inodes: 1, first 1"))
+G     accept the folder: clean false  Ok(Some("damaged inodes: 1, first 1"))
+G     unlink: DONE ; Err("Entry not found") ; names not as before 97 ; after repair, --accept, --forget-inode of what is named: clean false, files whose contents are nowhere 93, 0 of 97 names
+G     save over it: DONE ; Err("Entry not found") ; names not as before 97 ; after repair, --accept, --forget-inode of what is named: clean false, files whose contents are nowhere 93, 0 of 97 names
+G     rename onto it: DONE ; Err("Entry not found") ; names not as before 97 ; after repair, --accept, --forget-inode of what is named: clean false, files whose contents are nowhere 93, 0 of 97 names
+G     rename it: DONE ; Ok(Some("damaged inodes: 1, first 1")) ; names not as before 1 ; after repair, --accept, --forget-inode of what is named: clean false, files whose contents are nowhere 1, 97 of 97 names
+G     write: DONE ; Ok(Some("damaged inodes: 1, first 1")) ; names not as before 97 ; after repair, --accept, --forget-inode of what is named: clean false, files whose contents are nowhere 93, 0 of 97 names
+G     truncate: DONE ; Ok(Some("damaged inodes: 1, first 1")) ; names not as before 97 ; after repair, --accept, --forget-inode of what is named: clean false, files whose contents are nowhere 93, 0 of 97 names
+G     --forget the name: REFUSED Entry not found
+G 66 -> 2: ls Ok(92) ; before any act: Ok(Some("damaged inodes: 1, first 2"))
+G     accept the folder: clean false  Ok(Some("damaged inodes: 1, first 2"))
+G     unlink: DONE ; Err("Entry not found") ; names not as before 1 ; after repair, --accept, --forget-inode of what is named: clean false, files whose contents are nowhere 0, 97 of 97 names
+G     save over it: DONE ; Err("Entry not found") ; names not as before 1 ; after repair, --accept, --forget-inode of what is named: clean false, files whose contents are nowhere 1, 97 of 97 names
+G     rename onto it: DONE ; Err("Entry not found") ; names not as before 2 ; after repair, --accept, --forget-inode of what is named: clean false, files whose contents are nowhere 1, 96 of 97 names
+G     rename it: DONE ; Ok(Some("damaged inodes: 1, first 2")) ; names not as before 1 ; after repair, --accept, --forget-inode of what is named: clean false, files whose contents are nowhere 1, 97 of 97 names
+G     write: DONE ; Ok(Some("damaged inodes: 1, first 2")) ; names not as before 1 ; after repair, --accept, --forget-inode of what is named: clean false, files whose contents are nowhere 1, 97 of 97 names
+G     truncate: DONE ; Ok(Some("damaged inodes: 1, first 2")) ; names not as before 1 ; after repair, --accept, --forget-inode of what is named: clean false, files whose contents are nowhere 1, 97 of 97 names
+G     --forget the name: REFUSED Entry not found
+G 67 -> 3: ls Ok(92) ; before any act: Ok(Some("damaged inodes: 1, first 3"))
+G     accept the folder: clean false  Ok(Some("damaged inodes: 1, first 3"))
+G     unlink: DONE ; Err("Entry not found") ; names not as before 1 ; after repair, --accept, --forget-inode of what is named: clean false, files whose contents are nowhere 1, 96 of 97 names
+G     save over it: DONE ; Err("Entry not found") ; names not as before 1 ; after repair, --accept, --forget-inode of what is named: clean false, files whose contents are nowhere 1, 97 of 97 names
+G     rename onto it: DONE ; Err("Entry not found") ; names not as before 2 ; after repair, --accept, --forget-inode of what is named: clean false, files whose contents are nowhere 1, 96 of 97 names
+G     rename it: DONE ; Ok(Some("damaged inodes: 1, first 3")) ; names not as before 1 ; after repair, --accept, --forget-inode of what is named: clean false, files whose contents are nowhere 1, 97 of 97 names
+G     write: DONE ; Ok(Some("damaged inodes: 1, first 3")) ; names not as before 1 ; after repair, --accept, --forget-inode of what is named: clean false, files whose contents are nowhere 1, 97 of 97 names
+G     truncate: DONE ; Ok(Some("damaged inodes: 1, first 3")) ; names not as before 1 ; after repair, --accept, --forget-inode of what is named: clean false, files whose contents are nowhere 1, 97 of 97 names
+G     --forget the name: REFUSED Entry not found
+G 68 -> 4: ls Ok(92) ; before any act: Ok(Some("damaged inodes: 1, first 4"))
+G     accept the folder: clean false  Ok(Some("damaged inodes: 1, first 4"))
+G     unlink: DONE, and the volume MOUNTS NO MORE: Entry not found
+G     save over it: DONE, and the volume MOUNTS NO MORE: Entry not found
+G     rename onto it: DONE, and the volume MOUNTS NO MORE: Entry not found
+G     rename it: DONE ; Ok(Some("damaged inodes: 1, first 4")) ; names not as before 1 ; after repair, --accept, --forget-inode of what is named: clean false, files whose contents are nowhere 1, 97 of 97 names
+G     write: DONE ; Ok(Some("damaged inodes: 1, first 4")) ; names not as before 1 ; after repair, --accept, --forget-inode of what is named: clean false, files whose contents are nowhere 1, 97 of 97 names
+G     truncate: DONE ; Ok(Some("damaged inodes: 1, first 4")) ; names not as before 1 ; after repair, --accept, --forget-inode of what is named: clean false, files whose contents are nowhere 1, 97 of 97 names
+G     --forget the name: REFUSED Entry not found
+G 69 -> 5: ls Ok(92) ; before any act: Ok(Some("damaged inodes: 1, first 5"))
+G     accept the folder: clean false  Ok(Some("damaged inodes: 1, first 5"))
+G     unlink: DONE ; Ok(Some("damaged inodes: 1, first 5")) ; names not as before 93 ; after repair, --accept, --forget-inode of what is named: clean true, files whose contents are nowhere 0, 96 of 97 names
+G     save over it: DONE ; Ok(Some("damaged inodes: 1, first 5")) ; names not as before 93 ; after repair, --accept, --forget-inode of what is named: clean true, files whose contents are nowhere 0, 97 of 97 names
+G     rename onto it: DONE ; Ok(Some("damaged inodes: 1, first 5")) ; names not as before 94 ; after repair, --accept, --forget-inode of what is named: clean true, files whose contents are nowhere 0, 96 of 97 names
+G     rename it: DONE ; Ok(Some("damaged inodes: 1, first 5")) ; names not as before 1 ; after repair, --accept, --forget-inode of what is named: clean true, files whose contents are nowhere 0, 96 of 97 names
+G     write: DONE ; Ok(Some("damaged inodes: 1, first 5")) ; names not as before 93 ; after repair, --accept, --forget-inode of what is named: clean true, files whose contents are nowhere 0, 97 of 97 names
+G     truncate: DONE ; Ok(Some("inodes that their folder does not name: 92, first 9")) ; names not as before 93 ; after repair, --accept, --forget-inode of what is named: clean true, files whose contents are nowhere 0, 97 of 97 names
+G     --forget the name: DONE ; Ok(Some("damaged inodes: 1, first 5")) ; names not as before 93 ; after repair, --accept, --forget-inode of what is named: clean true, files whose contents are nowhere 0, 96 of 97 names
+G 70 -> 6: ls Ok(92) ; before any act: Ok(Some("damaged inodes: 1, first 6"))
+G     accept the folder: clean false  Ok(Some("damaged inodes: 1, first 6"))
+G     unlink: DONE ; Ok(Some("damaged inodes: 1, first 6")) ; names not as before 3 ; after repair, --accept, --forget-inode of what is named: clean true, files whose contents are nowhere 0, 96 of 97 names
+G     save over it: DONE ; Ok(Some("damaged inodes: 1, first 6")) ; names not as before 3 ; after repair, --accept, --forget-inode of what is named: clean true, files whose contents are nowhere 0, 97 of 97 names
+G     rename onto it: DONE ; Ok(Some("damaged inodes: 1, first 6")) ; names not as before 3 ; after repair, --accept, --forget-inode of what is named: clean true, files whose contents are nowhere 0, 96 of 97 names
+G     rename it: DONE ; Ok(Some("damaged inodes: 1, first 6")) ; names not as before 1 ; after repair, --accept, --forget-inode of what is named: clean true, files whose contents are nowhere 0, 96 of 97 names
+G     write: DONE ; Ok(Some("damaged inodes: 1, first 6")) ; names not as before 3 ; after repair, --accept, --forget-inode of what is named: clean true, files whose contents are nowhere 0, 96 of 97 names
+G     truncate: DONE ; Ok(Some("damaged inodes: 1, first 6")) ; names not as before 3 ; after repair, --accept, --forget-inode of what is named: clean true, files whose contents are nowhere 0, 96 of 97 names
+G     --forget the name: DONE ; Ok(Some("damaged inodes: 1, first 6")) ; names not as before 3 ; after repair, --accept, --forget-inode of what is named: clean true, files whose contents are nowhere 0, 96 of 97 names
+=== f
+F every bit of a list of 92 names flipped once (44376 runs; equal list 0): {
+    "list TAKEN, a name leads to ANOTHER inode": 838,
+    "list refused, every name refused": 12406,
+    "list refused, some names right, the others refused": 5,
+    "list taken, a name is gone": 25628,
+    "list taken, a name refused (its number names nothing)": 5315,
+    "list taken, every name right (a kind, or a digit no test sees)": 184,
+=== t
+T a plain file, times trailer: magic:
+T     64 said torn, clean false, held 0, ns as before true ; repair wrote true, clean then true, block the old one byte for byte
+T a plain file, times trailer: length:
+T     22 said DAMAGED, clean false, held 4, ns as before UNREADABLE ; repair wrote false, clean then false, block differs in the times trailer
+T     10 said nothing, clean true, held 0, ns as before true ; repair wrote true, clean then true, block differs in the times trailer
+T a plain file, times trailer: values:
+T      6 said DAMAGED, clean false, held 4, ns as before UNREADABLE ; repair wrote false, clean then false, block differs in the times trailer
+T     90 said nothing, clean true, held 0, ns as before false ; repair wrote true, clean then true, block differs in the times trailer
+T a plain file, meta trailer: magic:
+T     64 said torn, clean false, held 0, ns as before true ; repair wrote true, clean then true, block the old one byte for byte
+T a file with rows, versions and 150 pieces, times trailer: magic:
+T     64 said torn, clean false, held 0, ns as before true ; repair wrote true, clean then true, block moved its index; the times trailer byte for byte, every field the same
+T a file with rows, versions and 150 pieces, times trailer: length:
+T     26 said DAMAGED, clean false, held 163, ns as before UNREADABLE ; repair wrote false, clean then false, block differs in the times trailer
+T      6 said nothing, clean true, held 0, ns as before true ; repair wrote true, clean then true, block differs in the times trailer
+T a file with rows, versions and 150 pieces, times trailer: values:
+T      6 said DAMAGED, clean false, held 163, ns as before UNREADABLE ; repair wrote false, clean then false, block differs in the times trailer
+T     90 said nothing, clean true, held 0, ns as before false ; repair wrote true, clean then true, block differs in the times trailer
+T a file with rows, versions and 150 pieces, meta trailer: magic:
+T     64 said torn, clean false, held 0, ns as before true ; repair wrote true, clean then true, block moved its index; the times trailer byte for byte, every field the same
+T a folder, times trailer: magic:
+T     64 said torn, clean false, held 0, ns as before true ; repair wrote true, clean then true, block the old one byte for byte
+T a folder, times trailer: length:
+T     22 said DAMAGED, clean false, held 2, ns as before UNREADABLE ; repair wrote false, clean then false, block differs in the times trailer
+T     10 said nothing, clean true, held 0, ns as before true ; repair wrote true, clean then true, block differs in the times trailer
+T a folder, times trailer: values:
+T      6 said DAMAGED, clean false, held 2, ns as before UNREADABLE ; repair wrote false, clean then false, block differs in the times trailer
+T     90 said nothing, clean true, held 0, ns as before false ; repair wrote true, clean then true, block differs in the times trailer
+T a folder, meta trailer: magic:
+T     64 said torn, clean false, held 0, ns as before true ; repair wrote true, clean then true, block the old one byte for byte
+T one inode torn, another with its length word flipped: Some("inodes with a damaged trailer: 1, first 6") ; repair Ok(true) ; then None
+T    accept that one: Ok(true) ; then clean true
+T    its contents read: 1835008 bytes, 152 pieces
+T torn, and a snapshot shares the block: Some("inodes with a damaged trailer: 1, first 6") snapshots [160]
+T    after the repair: Some("snapshots with a damaged trailer: 1, first 160") snapshots [160] live []
+T    after a second one: Some("snapshots with a damaged trailer: 1, first 160")
+T whole trailer zero: None
+T its magic zero: Some("inodes with a damaged trailer: 1, first 6")
+T its magic and length zero: Some("inodes with a damaged trailer: 1, first 6")
+T values zero: None
+=== h
+H length 24 -> 8: Some("damaged inodes: 1, first 5") ; contents ERR Inode error: Malformed inode meta trailer: times trailer
+H     repair wrote Ok(false) ; accept it Err("Corrupt volume: a file whose record cannot be read: it can only be forgotten") ; clean false ; contents ERR Inode error: Malformed inode meta trailer: times trailer ; owner Err("Inode error: Malformed inode meta trailer: times trailer")
+H length 24 -> 65,560: Some("damaged inodes: 1, first 5") ; contents ERR Inode error: Malformed inode meta trailer: times trailer
+H     repair wrote Ok(false) ; accept it Err("Corrupt volume: a file whose record cannot be read: it can only be forgotten") ; clean false ; contents ERR Inode error: Malformed inode meta trailer: times trailer ; owner Err("Inode error: Malformed inode meta trailer: times trailer")
+H mtime's nanoseconds past a second: Some("damaged inodes: 1, first 5") ; contents ERR Inode error: Malformed inode meta trailer: times trailer
+H     repair wrote Ok(false) ; accept it Err("Corrupt volume: a file whose record cannot be read: it can only be forgotten") ; clean false ; contents ERR Inode error: Malformed inode meta trailer: times trailer ; owner Err("Inode error: Malformed inode meta trailer: times trailer")
+=== n
+N the name and found-<n> taken: Some("inodes that their folder does not name: 1, first 7")
+N    repair Ok(true) in 1 ms, clean true ; its name now Some("found-7-2"), in its record Some("found-7-2"), contents 9*50
+N ... and found-<n>-2 to -5: Some("inodes that their folder does not name: 1, first 7")
+N    repair Ok(true) in 2 ms, clean true ; its name now Some("found-7-6"), in its record Some("found-7-6"), contents 9*50
+N ... and found-<n>-2 to -2000: Some("inodes that their folder does not name: 1, first 7")
+N    repair Ok(true) in 826 ms, clean true ; its name now Some("found-7-2001"), in its record Some("found-7-2001"), contents 9*50
+N 1,000 lost files, each named by the same two letters: nameless 1000 ; repair Ok(true) in 653 ms, clean true ; 1000 names, 1000 distinct, contents right 1000, first Some("aa")
+N 1,000 lost files, each named by the same 255 bytes, the longest a record keeps: nameless 1000 ; repair Ok(true) in 646 ms, clean true ; 1000 names, 1000 distinct, contents right 1000, first Some("aaaaaaaaaaaaaaaaaaaa")
+N 1,000 lost files, each named by the same 300 bytes, which no record keeps: nameless 1000 ; repair Ok(true) in 631 ms, clean true ; 1000 names, 1000 distinct, contents right 1000, first Some("found-10")
+N v5, last entry of a list zeroed, found-<n> taken: Some("damaged inodes: 1, first 5")
+N    accept: clean true  ; Ok([("found-6", 6), ("found-7", 7), ("found-8", 8)])
+N v7, last entry of a list zeroed, found-<n> taken: Some("damaged inodes: 1, first 5")
+N    accept: clean true  ; Ok([("aa", 6), ("bb", 7), ("found-7", 8)])
+=== o
+O v5: Some("damaged inodes: 1, first 5")
+O    accept: clean true  ; Ok([("aa", 6), ("found-7", 8), ("found-7", 7)])
+=== q
+Q one bit in an inode that a snapshot shares, repair: ok ; Some("snapshots with a damaged trailer: 1, first 2")
+Q one bit in an inode that a snapshot shares, --forget-snapshot: (Corrupt volume: nothing is wrong with one of these: it is not forgotten, delete it) ; Some("snapshots with a damaged trailer: 1, first 2")
+Q one bit in an inode that a snapshot shares, delete the snapshot: ok ; None
+=== b
+B 25 sound inodes, 25 with fine times: torn, stray or not read whole 0 ; volume clean true
+S8 4500 random operations on 30 sound volumes with holes, versions and snapshots: not clean 0
+T2 random use, grown, used again, v3 to v7: 240 sound volumes, not clean: []
+T2 full volumes: 24 , not clean: []
+T2 lists of a chosen length: 21 of 21 hit exactly; 42 volumes, not clean: []
+T2 a folder of 4,000 and 800 small ones: 4 volumes, not clean: []
+T3 2143 power cuts in random use (v5 to v7): no mount 0, not clean {}
+=== the tests of 0e28f524b at 0e28f524b
+test a_damaged_file_with_versions_goes_whole ... ok
+test a_block_counted_too_low_is_for_a_person ... ok
+test a_file_without_a_name_is_found ... ok
+test a_lost_file_always_finds_a_name ... ok
+test a_snapshot_list_that_reads_empty_frees_nothing ... ok
+test a_whole_times_trailer_is_no_damage ... ok
+test a_folder_that_reads_empty_is_damage ... ok
+test a_flipped_magic_is_not_stray ... ok
+test a_sound_volume_of_every_form_is_clean ... ok
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.53s
+test d01_lookup ... ok
+test e14_a_flipped_bit_does_not_lose_the_nanoseconds ... ok
+test result: ok. 19 passed; 0 failed; 8 ignored; 0 measured; 0 filtered out; finished in 3.75s
+=== the new d01_lookup against changed sources
+parent: test d01_lookup ... FAILED thread 'd01_lookup' (22821) panicked at fs/unafs/tests/time_faults.rs:657:13:
+cond_gone: test d01_lookup ... FAILED d01 80,000 lookups in damaged folders: 4928 differ from the list as far as it reads thread 'd01_lookup' (23167) panicked at fs/unafs/tests/time_faults.rs:665:5:
+cond_const: test d01_lookup ... FAILED d01 80,000 lookups in damaged folders: 6773 differ from the list as far as it reads thread 'd01_lookup' (23515) panicked at fs/unafs/tests/time_faults.rs:665:5:
+last_wins: test d01_lookup ... FAILED d01 80,000 lookups in damaged folders: 3665 differ from the list as far as it reads thread 'd01_lookup' (23885) panicked at fs/unafs/tests/time_faults.rs:665:5:
+=== d01_lookup, each commit's own file on its own source, a new target folder each
+c888533f2: test d01_lookup ... ok test result: ok. 17 passed; 0 failed; 8 ignored; 0 measured; 0 filtered out; finished in 4.04s
+5077b834c: test d01_lookup ... ok thread 'e13_a_touch_on_a_volume_far_ahead_is_in_order' (20277) panicked at fs/unafs/tests/time_faults.rs:820:9: test result: FAILED. 17 passed; 1 failed; 8 ignored; 0 measured; 0 filtered out; finished in 3.89s
+50e406bff: test d01_lookup ... FAILED d01 80,000 lookups in damaged folders: 6773 differ from the listing thread 'd01_lookup' (20660) panicked at fs/unafs/tests/time_faults.rs:661:5: test result: FAILED. 17 passed; 1 failed; 8 ignored; 0 measured; 0 filtered out; finished in 3.97s
