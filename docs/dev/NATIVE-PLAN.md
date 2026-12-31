@@ -81,6 +81,13 @@ owns the table; the pipes builder plugs the pipe object into it.
 | rustc with LLVM native; the kernel compiled and booted from it | PLANNED |
 | cargo and proc macros | PLANNED |
 
+Measured by the cloud's planner in the source (exec-rmbp-rustcplan c918f9784d,
+APPENDIX-B-c-libraries.md; counted from listings, nothing built):
+- LLVM's system layer calls 107 C functions: llvm-libc has real bodies for 92; 5 are empty (dlopen, dlsym, dlclose, dlerror, dladdr); 10 are missing (backtrace, futimens, getpwnam_r, getpwuid_r, getrusage, mallinfo, pthread_setschedparam, syscall, umask, usleep). 56 of the 107 reach the kernel and get a UnaOS body.
+- libc++ on this C library ships with threads, locale, wide characters and files turned OFF. LLVM needs threads and locale: turning them on is our work (locale 31 of 47 names present).
+- rustc refuses an LLVM built without threads, and starts threads through Rust's std: std and llvm-libc must share ONE thread-pointer layout (call 90, one start code for TLS).
+- The full gap list (each name, who needs it, its UnaOS call) is WRITING (cloud).
+
 ## 6. Open points between plans
 
 - SYS_POLL's shape (pipes builder to state).
