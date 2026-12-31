@@ -70,6 +70,8 @@ fn sets() -> Vec<u8> {
 enum Mbs {
     Own(u8, u32),
     Copy(u32),
+    /// Copies, but the macroblock at this place its own.
+    One(u8, u32),
 }
 
 #[derive(Clone, Copy)]
@@ -120,6 +122,15 @@ fn slice(p: Pic, mbs: Mbs) -> Vec<u8> {
         }
         Mbs::Copy(n) => {
             b.ue(n);
+        }
+        Mbs::One(v, at) => {
+            b.ue(at).ue(30).align();
+            (0..384).for_each(|k| {
+                b.u(8, if k < 256 { v as u32 } else { 128 });
+            });
+            if at < 3 {
+                b.ue(3 - at);
+            }
         }
     }
     unit(p.head, &mut b)
@@ -287,6 +298,43 @@ fn a_film_may_be_entered_at_a_picture_that_is_no_idr() {
     f[5].1 = slice(p(0x61, 7, 5, 5), Mbs::Own(70, 4));
     let mut d = decoder();
     assert_eq!(play(&mut d, &f), ([whole(0..2), (5..10).map(|k| (k, 70)).collect()].concat(), vec![2, 3, 4]));
+}
+
+/// A film with intra refresh: one IDR picture, and then recovery points behind which a part of each picture is made anew. A loss is held up to the picture
+/// the recovery point names, which is whole again; without one nothing comes back.
+#[test]
+fn intra_refresh_brings_a_film_back() {
+    let part = |frame_num: u32, at: u32| slice(Pic { head: 0x61, slice: 5, frame_num: frame_num % 16, order: 2 * frame_num, first: 0, id: 0 }, Mbs::One(50, at));
+    let recovery = |n: u32| {
+        let mut b = Bits::default();
+        b.ue(n).u(4, 0b1000).align();
+        raw(0x06, &[&[6, b.0.len() as u8][..], &b.0, &[0x80]].concat())
+    };
+    let film = |points: bool| -> Vec<(i64, Vec<u8>)> {
+        let one = |k: i64| match k {
+            0 => idr(0, 50, 4),
+            k if k % 8 == 0 && points => [recovery(3), part(k as u32, 0)].concat(),
+            k if k % 8 < 4 => part(k as u32, k as u32 % 8),
+            k => slice(Pic { head: 0x61, slice: 5, frame_num: k as u32 % 16, order: 2 * k as u32, first: 0, id: 0 }, Mbs::Copy(4)),
+        };
+        (0..40).map(|k| (k, one(k))).collect()
+    };
+    let places = |r: std::ops::Range<i64>| r.map(|k| (k, 50)).collect::<Vec<_>>();
+    assert_eq!(play(&mut decoder(), &film(true)), (places(0..40), vec![]));
+    for (what, bad) in [("torn", slice(Pic { head: 0x61, slice: 5, frame_num: 13, order: 26, first: 0, id: 0 }, Mbs::Own(9, 2))), ("unread", raw(0x61, &[0x80]))] {
+        let mut f = film(true);
+        f[13].1 = bad.clone();
+        let mut d = decoder();
+        assert_eq!(play(&mut d, &f), ([places(0..13), places(19..40)].concat(), (13..19).collect()), "{what}");
+        assert_eq!(d.lost_pictures(), 6, "{what}");
+        // a second loss before it is whole again: the next point
+        f[18].1 = bad.clone();
+        let (shown, _) = play(&mut decoder(), &f);
+        assert_eq!(shown, [places(0..13), places(27..40)].concat(), "{what} twice");
+        let mut f = film(false);
+        f[13].1 = bad;
+        assert_eq!(play(&mut decoder(), &f).0, places(0..13), "{what}, no points");
+    }
 }
 
 /// Two halves of different pictures are never shown as one, but for the case every rule allows: one sample with two IDR pictures of one id.

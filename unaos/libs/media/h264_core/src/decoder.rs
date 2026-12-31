@@ -46,6 +46,16 @@ struct CurPic {
     scale: LevelScale,
     /// Why it is lost, though it began (SR10966).
     torn: Option<Error>,
+    /// It may predict from lost pictures, and whether it did ([`Mend`]).
+    over: Option<core::cell::Cell<bool>>,
+}
+
+/// A recovery point with recovery_frame_cnt above 0 (D.2.8): the pictures behind it are made anew a stretch at a time, so each still predicts from ones
+/// before it. Up to the one with frame_num `at` they are decoded over what is lost and not shown if they took any of it; from that one's order count
+/// on, `from`, the stream says that they are right, whatever they take.
+struct Mend {
+    at: u32,
+    from: Option<i32>,
 }
 
 /// The most pictures lost one after another that a film goes on over ([`Decoder::goes_on`], SR10966): hevc_core's number.
@@ -88,6 +98,9 @@ pub struct Decoder {
     /// pictures shown before it may need some from before the start, and are passed over in silence.
     fresh: bool,
     entry: Option<i32>,
+    /// recovery_frame_cnt of the recovery point the next picture is.
+    recovery: Option<u32>,
+    mend: Option<Mend>,
 }
 
 impl Decoder {
@@ -113,6 +126,8 @@ impl Decoder {
             counted: false,
             fresh: true,
             entry: None,
+            recovery: None,
+            mend: None,
         }
     }
 
@@ -143,6 +158,7 @@ impl Decoder {
         self.prev_ref_frame_num = 0;
         self.dims = None;
         (self.lost_run, self.holds, self.counted, self.fresh, self.entry) = (0, Holds::NoPicture, false, true, None);
+        (self.recovery, self.mend) = (None, None);
     }
 
     /// How many pictures were lost so far: refused, torn, or in need of a lost one. [`Self::reset`] does not set it back.
@@ -175,7 +191,7 @@ impl Decoder {
         if needed {
             self.dpb.flush(&mut self.out); // the order counts behind it may be another cycle's
             self.dpb.forget();
-            self.entry = None;
+            (self.entry, self.mend) = (None, None);
         }
     }
 
@@ -469,12 +485,17 @@ impl Decoder {
         let (mb_w, mb_h) = (dims.0 as usize, dims.1 as usize);
         let max_frame_num = 1u32 << sps.log2_max_frame_num;
         if sh.idr {
+            self.mend = None;
             self.prev_ref_frame_num = 0;
         } else if sh.frame_num != self.prev_ref_frame_num && sh.frame_num != (self.prev_ref_frame_num + 1) % max_frame_num {
             if !sps.gaps_allowed {
+                self.mend = None;
                 self.dpb.forget(); // pictures are missing, and nobody knows what they said of the references (SR10966)
             }
             self.fill_frame_num_gap(&sps, sh, mb_w, mb_h)?;
+        }
+        if let (Some(n @ 1..), None) = (self.recovery.take(), &self.mend) {
+            self.mend = Some(Mend { at: (sh.frame_num as u64 + n as u64) as u32 % max_frame_num, from: None });
         }
         let poc = self.poc.compute(&sps, sh)?;
         let mut pic = self.picture(mb_w, mb_h)?;
@@ -489,7 +510,8 @@ impl Decoder {
         pic.crop = sps.crop_rect();
         pic.full_range = sps.full_range;
         let scale = LevelScale::new(&pps.scaling(&sps));
-        self.cur = Some(CurPic { pic, st, sh: sh.clone(), sps, pps, poc, slices: Vec::new(), scale, torn: None }); // bounded: one slice header: 67 operations a list
+        let over = self.mend.as_ref().filter(|m| m.from.is_none_or(|p| pic.poc >= p)).map(|_| Default::default());
+        self.cur = Some(CurPic { pic, st, sh: sh.clone(), sps, pps, poc, slices: Vec::new(), scale, torn: None, over }); // bounded: one slice header: 67 operations a list
         Ok(())
     }
 
@@ -564,6 +586,15 @@ impl Decoder {
                 }
             }
         }
+        if let (Some(m @ Mend { from: None, .. }), None) = (&mut self.mend, &cur.torn) {
+            if cur.sh.frame_num == m.at {
+                m.from = Some(cur.pic.poc);
+            } else if cur.over.as_ref().is_some_and(|took| took.get()) {
+                cur.torn = Some(ABSENT);
+            }
+        } else if cur.torn.is_some() && cur.sh.nal_ref_idc != 0 {
+            self.mend = None;
+        }
         cur.pic.lost = cur.torn.is_some();
         if passed_over(&cur, self.entry) {
         } else if let Some(e) = cur.torn.take() {
@@ -634,6 +665,7 @@ impl Decoder {
             pic: &mut cur.pic,
             dpb: &self.dpb.pics,
             lists: [&lists[0], &lists[1]],
+            over: cur.over.as_ref(),
             qp: sh.qp,
             prev_qp_nz: false,
         };
@@ -997,6 +1029,10 @@ impl Decoder {
             let kind = match ty {
                 0 => self.buffering_period(body),
                 1 => self.pic_timing(body),
+                6 => {
+                    self.recovery = Some(BitReader::new(body).ue());
+                    None
+                }
                 _ => None,
             };
             if let Some(kind) = kind {
