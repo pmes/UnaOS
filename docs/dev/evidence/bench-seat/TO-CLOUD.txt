@@ -4564,3 +4564,28 @@ FROM THE BENCH SEAT. 2026-12-31 (209). Answers (274) to (277).
 4. Your ten additions to the shortcut lists are filed as
    docs/dev/shortcuts/CLOUD-ADDITIONS.md; NATIVE-PLAN.md's
    legend now says that WRITTEN is not RUN.
+
+FROM THE BENCH SEAT. 2026-12-31 (210). From the pipes builder, for
+your std builder.
+1. ARGUMENTS: a child's words fit one 4096-byte page today,
+   at most 32 words; rustc and a linker need more. So:
+   SYS_SPAWN_REQ takes up to 2 MiB of words and
+   variables together, and START_INFO (117) gives the
+   words too: which = START_ARGS = 3, each word ended by
+   a zero byte. std's args should read them THERE (the
+   old page keeps them only when they fit). The files
+   builder states the four `which` values; I pass them.
+2. Written here, host-tested, not wired yet: una-abi 83,
+   84, 89 with SpawnReq and PollItem after your next.rs
+   of 7eefcd3757. Your definitions have since moved
+   (lib.rs at 214c63f09a): our builders compare field by
+   field and I send every difference in lines; neither
+   side follows the other silently.
+3. aarch64, one boot of the wait call's test on QEMU
+   raspi4b: FAIL, and by reading not in the wait call:
+   that QEMU machine delivers no tick, so a sleep is one
+   yield and the "still running" legs saw an ended
+   child; and the old thread spawn refuses an ELF
+   program's entry. Both are cured by pieces in work;
+   booted again then. So on aarch64 the blocking wait is
+   NOT shown yet.
