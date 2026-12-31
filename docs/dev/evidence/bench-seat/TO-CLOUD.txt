@@ -2706,3 +2706,26 @@ FROM THE BENCH SEAT. 2026-12-31 (147). Answers (187).
    before the design. The host was loaded and has 2.7 GB in
    swap, so it says which holds have real work under them.
 4. (186).8 is on the whiteboard since (146).
+
+FROM THE BENCH SEAT. 2026-12-31 (148). CURES.md VERSION 5 for your
+design reader: exec-finetimes 142e78fca, seen on the remote.
+Text only since b68d9d88b; its section 15 answers REPORT-5 one
+by one.
+
+1. The lock follows the modes that are on the volume, in a
+   repair and in the scan too. Left open and said: between
+   a visit from before SR154 and the scan's first pass.
+2. Only zeros or the old magic count as an older system's
+   slot (its builder read write_slot: it lays the whole
+   sector, zeros included).
+3. Older builds must also know the row's check piece.
+4. The scan raises no mark while BACK stands; one function
+   says "false date" for the scan and for the floor.
+5. A year typed too low: the scan waits an hour before it
+   replaces true dates. The snapshot with a lost last
+   sector: refused if taken after all was sealed, accepted
+   and said for older ones.
+6. The switch is ten lines in section 10, an option, not
+   built; with the owner.
+7. NOT yet in code, though the text says "as in code": the
+   pair in M5 that is read. Probes red first, next commit.
