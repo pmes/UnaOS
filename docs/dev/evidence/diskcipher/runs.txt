@@ -88,3 +88,6 @@
 [18:14:01Z] [diskcipher] KiB/s in memory, 2 MiB: plain write=48828 read=114257 software write=4882 read=3906 instructions write=18554 read=50781 (0: not there)
 [18:14:07Z] :: KEYCOPY: slots=3 open_slots=0 same_blocks=0 line=0 checked=ok grown=ok password=opens words=open old=refused no_password=refused source_key=refused -> PASS ::
 [18:14:09Z] :: SELFINSTALL: dry-run disks=0 -> SKIP (no AHCI disk on this lane) ::
+== d7fc7e686+docs, the Pi 4 desktop kernel, no card, test typed (QEMU raspi4b, whose processor has the AES instructions; a real Pi 4 has none)
+:: DISKCIPHER: raw_pattern=0 right=ok words=ok wrong=refused no_password=refused zeroed_slot=refused aes=same -> PASS ::
+[diskcipher] KiB/s in memory, 2 MiB: plain write=20507 read=54687 software write=1953 read=2929 instructions write=10742 read=17578 (0: not there)
