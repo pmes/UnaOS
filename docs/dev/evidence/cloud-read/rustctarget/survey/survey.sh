@@ -18,12 +18,19 @@ mkdir -p "$2"
 w="$(cd "$2" && pwd)"
 "$unaos/rustc/lay.sh" "$src" "$w/src"
 "$unaos/std/lay.sh" "$w/std" > "$w/std.log" 2>&1 || { cat "$w/std.log" >&2; exit 1; }
+if [ -f "$here/std-wanted.patch" ]; then
+    # What the crates call and unaos/std does not have yet. Delete the file when it does.
+    patch -d "$w/src/library" -p1 --fuzz=0 --no-backup-if-mismatch --quiet < "$here/std-wanted.patch"
+    patch -d "$w/std/toolchain/lib/rustlib/src/rust/library" -p1 --fuzz=0 --no-backup-if-mismatch --quiet < "$here/std-wanted.patch"
+fi
 if [ -z "$bare" ]; then
-    mkdir "$w/src/SURVEY-STUBS"
-    for c in memmap2-0.2.3 ctrlc-3.5.1 libloading-0.9.0 libc-0.2.191; do cp -r "$src/vendor/$c" "$w/src/SURVEY-STUBS/"; done
-    chmod -R u+w "$w/src/SURVEY-STUBS"
+    for c in ctrlc-3.5.1 libloading-0.9.0; do
+        rm "$w/src/vendor/$c"
+        cp -r "$src/vendor/$c" "$w/src/vendor/$c"
+        chmod -R u+w "$w/src/vendor/$c"
+        sed -i 's/"files":{[^}]*}/"files":{}/' "$w/src/vendor/$c/.cargo-checksum.json"
+    done
     patch -d "$w/src" -p1 --fuzz=0 --no-backup-if-mismatch --quiet < "$here/stubs.patch"
-    export RUSTFLAGS='--cfg getrandom_backend="custom"'
 fi
 # What bootstrap sets for these crates (src/bootstrap/src/core/build_steps/compile.rs, rustc_cargo_env). RUST_CHECK is
 # its own way to check rustc_llvm without an LLVM.
