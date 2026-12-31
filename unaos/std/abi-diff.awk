@@ -7,11 +7,12 @@
 #
 # One fact a line, in any order. Names are una-abi's; numbers are decimal, unsigned and 64 bits wide.
 #
-#   call <number> <name> args <n>
+#   call <number> <name> args <n> <name1>,<name2>,...     (`args 0`, and no names, for a call without arguments)
 #   struct <name> size <n>
 #   field <struct>.<field> offset <n> size <n>
 #   const <NAME> <value>
 #
+# A side that gives no names for a call's arguments is compared by their number, and the last line says how often.
 # abi-check.sh makes the kernel's facts, and there `count <name> <n>` too: how many arguments a comment of una-abi gives
 # a call that is not in its `CALLS`.
 #
@@ -32,7 +33,7 @@ BEGIN {
     sub(/\..*/, "", owner)
     fact = $0
     sub(/^[^ ]+ [^ ]+ /, "", fact)
-    if ($1 == "call") fact = $2 " args " $5
+    if ($1 == "call") fact = $2 " args " $5 " " $6
 }
 function differ(copy, kern) {
     printf "DIFFERENT      %s %s%s: %s has %s, the kernel %s\n", $1, name, call_of[owner], side, copy, kern
@@ -51,13 +52,21 @@ NR == FNR {
     if ($1 == "struct") structs[name] = 1
 }
 ($1, name) in kernel {
+    if ($1 == "call" && $5 > 0) {
+        split(kernel[$1, name], k, " ")
+        if ($6 == "" || k[4] == "") {
+            nameless++
+            kernel[$1, name] = k[1] " args " k[3] " "
+            fact = $2 " args " $5 " "
+        }
+    }
     if (kernel[$1, name] == fact) same++; else differ(fact, kernel[$1, name])
     next
 }
 $1 == "call" && ("const", name) in kernel {
     if (kernel["const", name] != $2) differ("number " $2, kernel["const", name])
     else if (("count", name) in kernel) {
-        if (kernel["count", name] == $5) same++; else differ($5 " arguments", kernel["count", name] ", by its comment")
+        if (kernel["count", name] == $5) { same++; if ($5 > 0) nameless++ } else differ($5 " arguments", kernel["count", name] ", by its comment")
     } else {
         print "KERNEL ABSENT  the arguments of " name
         absent++
@@ -90,6 +99,7 @@ END {
         }
     }
     for (n = 82; n <= 117; n++) if ((n in number) && !(n in mine)) print "COPY ABSENT    " number[n] " " n
-    printf "abi-check: %d the same, %d different, %d the kernel does not have yet\n", same, different, absent
+    printf "abi-check: %d the same, %d different, %d the kernel does not have yet%s\n", same, different, absent, \
+        nameless ? "; " nameless " calls without argument names on one side" : ""
     exit different ? 1 : absent ? 3 : 0
 }

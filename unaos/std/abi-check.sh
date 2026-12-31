@@ -10,8 +10,8 @@
 #
 # Without arguments: this tree's una-abi, and target/abi-check. The folder is made anew; the prints stay in it.
 #
-# How many arguments a call has comes from `CALLS` in each crate: the number, the name, how many. For a call that is not
-# in una-abi's, from its comment there: `SYS_X(a, b) -> `.
+# A call's arguments come from `CALLS` in each crate: the number, the name, the arguments' names in their order. For a
+# call that is not in una-abi's, only how many there are, from its comment there: `SYS_X(a, b) -> `.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 [ "$#" -le 2 ] || { echo "usage: $0 [una-abi lib.rs [work folder]]" >&2; exit 2; }
@@ -65,7 +65,7 @@ facts() {
         END {
             if (calls) {
                 printf "    for (number, name, args) in %s::CALLS {\n", crate
-                print "        println!(\"call {number} {name} args {args}\");\n    }"
+                print "        println!(\"{}\", format!(\"call {number} {name} args {} {}\", args.len(), args.join(\",\")).trim_end());\n    }"
             }
             print "}"
             exit bad
