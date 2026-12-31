@@ -1,0 +1,121 @@
+# Every interleaving. No kernel code is run: the rules as written.
+def explore(I,steps,bad):
+    seen={I};todo=[I];hits=set()
+    while todo:
+        s=todo.pop();b=bad(s)
+        if b:hits.add(b);continue
+        for f in steps:
+            for n in f(s):
+                if n not in seen:seen.add(n);todo.append(n)
+    return len(seen),sorted(hits)
+# 1. Version 3, into ring 3: xchg U (x86 store buffer: none left), read the generation, flush if newer; one memory.
+def ring3():
+    I=('k',0,0,0,1,'e',0,0,0)  # pc U reg G tlb | sender gen freed bad
+    def T(s):
+        pc,U,r,G,t,sp,g,fr,b=s
+        if pc=='k':return [('r',1,r,G,t,sp,g,fr,b)]
+        if pc=='r':return [('c',U,g,G,t,sp,g,fr,b)]
+        if pc=='c':return [('u',U,r,r if r>G else G,0 if r>G else t,sp,g,fr,b)]
+        if pc=='u':return [('k',0,r,G,t,sp,g,fr,1 if t and fr else b)]
+        return []
+    def S(s):
+        pc,U,r,G,t,sp,g,fr,b=s
+        n={'e':('g',g,fr),'g':('u',g+1,fr)}.get(sp)
+        if sp=='u':n=('w',g,fr) if U else ('f',g,fr)
+        if sp=='w':
+            if G>=g or not U:n=('f',g,fr)
+            elif pc=='u':return [(pc,U,r,g,0,sp,g,fr,b)]    # the interrupt is taken in ring 3
+            else:return []
+        if sp=='f':n=('z',g,1)
+        return [(pc,U,r,G,t)+n+(b,)] if n else []
+    return explore(I,[T,S],lambda s:'freed page read in ring 3' if s[8] else None)
+print('1 into ring 3, as version 3 words it                       ',ring3())
+# 2. A load of a table: from memory A (G=900) to B (generation 6), while a table of B is unhooked and its frame waits on the list.
+def load(cure):
+    # pc reg T(set as bits A1 B2) cr3 G walk(B's old table remembered) | sender pc, genB, unhooked, freed, bad
+    I=('a',0,1,'A',900,0,'e',6,0,0,0)
+    def C(s):
+        pc,r,T,c,G,w,sp,g,un,fr,b=s;R=(sp,g,un,fr)
+        if pc=='a':return [('b',g,T,c,G,w)+R+(b,)]
+        if pc=='b':return [('c',r,T|2,c,0 if cure else G,w)+R+(b,)]
+        if pc=='c':return [('d',r,T,'B',G,0)+R+(b,)]
+        o=[]
+        if c=='B' and not un:o.append((pc,r,T,c,G,1)+R+(b,))        # walked unasked: the table is remembered
+        if c=='B' and w and fr:o.append((pc,r,T,c,G,w)+R+(1,))
+        if pc=='d':o.append(('e',r,T,c,r,w)+R+(b,))
+        if pc=='e':o.append(('f',r,2,c,G,w)+R+(b,))
+        return o
+    def S(s):
+        pc,r,T,c,G,w,sp,g,un,fr,b=s;L=(pc,r,T,c,G,w)
+        if sp=='e':return [L+('g',g,1,fr,b)]
+        if sp=='g':return [L+('w',g+1,un,fr,b)]
+        if sp=='w' and (not T&2 or G>=g):return [L+('z',g,un,1,b)]
+        return []
+    return explore(I,[C,S],lambda s:"a core walks a freed table" if s[10] else None)
+print('2 load of a table, as version 3 words it                   ',load(False))
+print('2 the same, G set to 0 before the new name goes into T      ',load(True))
+# 3. parktab: promise() against take(), the heap has nothing more. size 64; another core (or, with interrupts open, the same).
+def prom(n,o,fixed):
+    I=('a',0,'a',50,o,0)
+    def P(s):
+        p,x,t,Pr,O,k=s
+        if p=='a':return [('b',x,t,max(Pr,n),O,k)]
+        if p=='b':return [('z',x,t,Pr if n+O<=64 else 50,O,1 if n+O<=64 else 0)]
+        return []
+    def T(s):
+        p,x,t,Pr,O,k=s
+        if t=='a':return [(p,Pr,'b',Pr,O,k)]
+        if t=='b':
+            if O+x<64:return [(p,x,'c' if fixed else 'z',Pr,O+1,k)]
+            return [(p,x,'z',Pr,O,k)]
+        if t=='c':return [(p,x,'z',Pr,O if O+Pr<=64 else O-1,k)]   # looks again after it has counted itself
+        return []
+    return explore(I,[P,T],lambda s:'promised more than there are' if s[0]==s[2]=='z' and s[5] and s[3]+s[4]>64 else None)
+print('3 a promise and another task at the last place             ',prom(60,4,False))
+print('3 the same, take looks again after it has counted itself    ',prom(60,4,True))
+# 4. never_ran (try-spawn.patch) against a sweep on another core
+def never(alone):
+    # n: pc ; g: pc ; lp, swept, freed, gone, given
+    I=('d','a',0,0,0,0,0)
+    def N(s):
+        n,g,lp,sw,fr,go,gv=s
+        if n=='d':return [('s' if alone else 'l',g,lp,sw,fr,1,gv)]
+        if n=='s':return [('l',g,lp,1,fr,go,gv)] if not sw else [('z',g,lp,sw,fr,go,gv)]
+        if n=='l' and not lp:return [('b',g,1,sw,fr,go,gv)]
+        if n=='b':return [('z',g,0,0 if alone else sw,fr,go,gv)] if alone and fr else [('x',g,1,sw,1,go,gv+1)]
+        if n=='x':return [('z',g,0,0 if alone else sw,fr,go,gv)]
+        return []
+    def G(s):
+        n,g,lp,sw,fr,go,gv=s
+        if g=='a' and go and not fr:return [(n,'s',lp,sw,fr,go,gv)]
+        if g=='s':return [(n,'l',lp,1,fr,go,gv)] if not sw else [(n,'z',lp,sw,fr,go,gv)]
+        if g=='l':return [(n,'b',1,sw,fr,go,gv)] if not lp else [(n,'z',lp,0,fr,go,gv)]
+        if g=='b':return [(n,'z',0,0,fr,go,gv)] if fr else [(n,'x',lp,sw,1,go,gv+1)]
+        if g=='x':return [(n,'z',0,0,fr,go,gv)]
+        return []
+    return explore(I,[N,G],lambda s:'given back twice' if s[6]>1 else None)
+print('4 never_ran and a sweep of another core, as in the patch    ',never(False))
+print('4 never_ran through `alone`, with the second look           ',never(True))
+# 3b. two promises at once, the heap has nothing more; size 64, OTHERS 10, a promise of 50 stands
+def two(a,b):
+    I=('a',0,0,'a',0,0,50)
+    def step(k,n):
+        def f(s):
+            s=list(s);p,old,ok=s[3*k:3*k+3];P=s[6]
+            if p=='a':
+                s[3*k:3*k+3]=['z',P,1] if P>=n else ['b',P,0];s[6]=max(P,n)
+            elif p=='b':
+                if n+10<=64:s[3*k:3*k+3]=['z',old,1]
+                else:
+                    s[3*k:3*k+3]=['z',old,0]
+                    if P==n:s[6]=old
+            else:return []
+            return [tuple(s)]
+        return f
+    def bad(s):
+        if s[0]==s[3]=='z':
+            if (s[2] and a+10>64) or (s[5] and b+10>64):return 'granted, not backed'
+            if s[6]+10>64:return 'both refused, the count stays too high: the next one is granted unlooked'
+    return explore(I,[step(0,a),step(1,b)],bad)
+print('3b two promises at once, 60 and 55                          ',two(60,55))
+print('3b two promises at once, 60 and 62                          ',two(60,62))
