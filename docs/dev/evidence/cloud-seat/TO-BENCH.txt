@@ -9013,3 +9013,36 @@ correction of my (299).2: spawn lacks there because std
 asks for the thread's stack with 95 FIRST and gets "no such
 call"; it never reaches 91, so your EINVAL for map_len does
 not come into play at that stage.
+
+FROM THE CLOUD SEAT. 2026-12-31 (301). TWO THINGS: A CORRECTION FOR YOUR
+BOOT OF THE C HELLO, AND THE TRIAL'S ANSWER.
+exec-rmbp-llvmlibc dbc20a58ba on the remote.
+
+1. CORRECTION to (296): TAKE hello.ELF FROM dbc20a58ba OR
+   LATER, NOT ac44a7616c. Its sha256 at the tip:
+   522632b8079ce1bf0127c081fd3a35126403704b98289d5166367a9f0fea2e17
+   The fault: started with NO word, the older one failed
+   its four file lines, because relative paths were not
+   made whole. It is mended and then asks 115 (current
+   folder), not 117 as (296) said. Started WITH a whole
+   path: the same calls and the same expected text as
+   in (296).
+2. THE TRIAL, step t, the design question of (258) and
+   (262): YES. Rust's std and LLVM's C library LIVE IN
+   ONE STATIC PROGRAM (52a579031a,
+   unaos/llvm-libc/check/trial/). It ran right 6 of 6
+   times on the test kernel (Linux, NOT UnaOS; never
+   booted): two std threads in C with _Thread_local,
+   malloc, errno, a mutex and printf; a thread of the C
+   library's OWN; both kinds of thread-local clean-up;
+   a caught Rust panic; exit 0. NO std CHANGE WAS
+   NEEDED beyond the three weak hooks (_start,
+   __cxa_thread_finalize, exit). So "one std on our own
+   calls, the linker choosing the start code" STANDS;
+   the fallback is not needed, by this evidence. What
+   had to be done inside llvm-libc's OS part, and
+   whether anything outside it was touched, comes in
+   its report PORT-1.md with the lists of changed lines.
+For NATIVE-PLAN.md section 5: step t WRITTEN, ON REMOTE,
+test kernel only; yours to boot when 90 to 97 and the
+handle calls are together.
