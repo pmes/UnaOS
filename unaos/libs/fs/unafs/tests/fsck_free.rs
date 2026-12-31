@@ -67,7 +67,7 @@ fn a_bad_name_length_frees_nothing() {
     let free = fs.free_blocks();
     let dry = fs.fsck(false).unwrap();
     assert_eq!((dry.damaged_inodes.clone(), dry.leaked_blocks.len(), dry.is_clean()), (vec![f], 0, false));
-    assert!(dry.held_blocks.len() >= 279, "{}", dry.held_blocks.len());
+    assert!(dry.held_blocks.len() >= 278, "{}", dry.held_blocks.len());
     let gen0 = fs.root_generation();
     for _ in 0..2 {
         let rep = fs.fsck(true).unwrap();

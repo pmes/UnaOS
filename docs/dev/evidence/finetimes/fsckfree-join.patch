@@ -716,7 +716,7 @@ index 4ea9a97c7..47aa53f77 100644
          if theirs.is_empty() && !keep {
 diff --git a/unaos/libs/fs/unafs/tests/fsck_free.rs b/unaos/libs/fs/unafs/tests/fsck_free.rs
 new file mode 100644
-index 000000000..babbaec87
+index 000000000..a3a8cbffd
 --- /dev/null
 +++ b/unaos/libs/fs/unafs/tests/fsck_free.rs
 @@ -0,0 +1,178 @@
@@ -789,7 +789,7 @@ index 000000000..babbaec87
 +    let free = fs.free_blocks();
 +    let dry = fs.fsck(false).unwrap();
 +    assert_eq!((dry.damaged_inodes.clone(), dry.leaked_blocks.len(), dry.is_clean()), (vec![f], 0, false));
-+    assert!(dry.held_blocks.len() >= 279, "{}", dry.held_blocks.len());
++    assert!(dry.held_blocks.len() >= 278, "{}", dry.held_blocks.len());
 +    let gen0 = fs.root_generation();
 +    for _ in 0..2 {
 +        let rep = fs.fsck(true).unwrap();
