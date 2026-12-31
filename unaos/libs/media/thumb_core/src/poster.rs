@@ -24,7 +24,8 @@ pub const SAMPLES: usize = 8;
 
 /// THE poster rule over an open film: the first picture of the first [`SAMPLES`] samples (None: none decoded). A table
 /// open reads them from its table; an index open (a Matroska opened by its head, SR1527) reads the same samples, the
-/// video track's first in decode order, through its cursor, which visits the first Cluster only.
+/// video track's first in decode order, through its cursor, which visits the first Cluster only. SR10877: behind a lost picture the samples up to
+/// the next keyframe are passed over, neither tried nor (from a table) read.
 pub fn rule(d: &mut Demuxer, pic: &mut dyn FirstPicture) -> Result<Option<Rgba>, Why> {
     let Some(vt) = d.video_track() else { return Ok(None) };
     let (id, ti) = (vt.id, d.track_index(vt.id).unwrap_or(0));
@@ -32,7 +33,7 @@ pub fn rule(d: &mut Demuxer, pic: &mut dyn FirstPicture) -> Result<Option<Rgba>,
         let mut n = 0;
         while n < SAMPLES {
             let Some(pk) = d.try_next_packet().map_err(|_| Why::Unreadable)? else { break };
-            if pk.track != id {
+            if pk.track != id || (pic.lost() && !pk.keyframe) {
                 continue;
             }
             n += 1;
@@ -45,11 +46,19 @@ pub fn rule(d: &mut Demuxer, pic: &mut dyn FirstPicture) -> Result<Option<Rgba>,
     // TABLE-CALLERS (LEDGER SR1508): the table read whole on every open kind through demux_core's fallible twin (on a paged
     // open `track_samples` is EMPTY and would read as "no picture"); a read fault or a table's lie is Unreadable, as the
     // payload's own fault below
-    for s in d.try_track_samples(ti).take(SAMPLES) {
+    let mut n = 0;
+    for s in d.try_track_samples(ti) {
         let s = s.map_err(|_| Why::Unreadable)?;
+        if pic.lost() && !s.keyframe {
+            continue;
+        }
         let pk = d.try_packet_at(&s).map_err(|_| Why::Unreadable)?;
         if let Some(r) = step(pic, &pk) {
             return r;
+        }
+        n += 1;
+        if n == SAMPLES {
+            break;
         }
     }
     Ok(None)

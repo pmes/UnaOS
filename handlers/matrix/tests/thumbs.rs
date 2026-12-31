@@ -6,6 +6,9 @@
 //! worker over thumb_core, the one checked open, the host's deadline, a memory-only cache; the face never waits. Real
 //! files in a temporary folder; the film and the sound are the tree's committed vectors.
 
+#[path = "../../stria/tests/common/hevc_film.rs"]
+mod hevc_film;
+
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::Arc;
@@ -103,6 +106,25 @@ fn amberthumbs_host_picture_film_sound_text() {
     }
     let s = th.stats();
     assert_eq!((s.runs, s.opens, s.max_running), (3, 4, 1), "{s:?}");
+}
+
+/// SR10877: a film whose first picture is torn shows its next clean one (the next IDR's), through the real decoder; a torn picture after it is
+/// never met; one with no clean IDR shows none.
+#[test]
+fn a_film_torn_at_its_start_shows_the_next_clean_picture() {
+    let t = tempfile::tempdir().unwrap();
+    let shown = |name: &str, torn: &dyn Fn(usize) -> bool| {
+        std::fs::write(t.path().join(name), hevc_film::film(30, torn)).unwrap();
+        match answer(&mut Thumbs::new(t.path().to_path_buf(), Config::default()), &ask(&format!("/{name}"), PreviewKind::Film, 160, 120), LONG) {
+            Preview::Still { still, .. } => Some(still.rgba[0]),
+            _ => None,
+        }
+    };
+    let clean = shown("clean.mp4", &|_| false).expect("a picture");
+    assert_eq!(shown("later.mp4", &|k| k == 1), Some(clean));
+    let next = shown("first.mp4", &|k| k == 0).expect("the next clean one");
+    assert!((20..=27).contains(&(next as i32 - clean as i32)), "{clean} then {next}: picture 10 is 20 of luma above picture 0");
+    assert_eq!(shown("all.mp4", &|_| true), None);
 }
 
 #[test]

@@ -187,6 +187,10 @@ impl Thumb {
 pub trait FirstPicture {
     /// The picture this packet completes, if any; an error ends the search (the poster rule's own).
     fn decode(&mut self, pkt: &Packet) -> Result<Option<Rgba>, ()>;
+    /// SR10877: the last packet's picture was lost, and the film goes on: the search does so at the next keyframe.
+    fn lost(&self) -> bool {
+        false
+    }
 }
 
 /// What the face supplies: its decoders and its bare-audio reader (the host's ONE `file_at::Reader`).

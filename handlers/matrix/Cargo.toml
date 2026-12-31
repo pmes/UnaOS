@@ -37,3 +37,8 @@ tempfile = "3"
 # FINDERTHUMBS (SR1500): the browser frames for Peter draw their words with font_core and the repo's Inter.
 font_core = { path = "../../unaos/libs/text/font_core" }
 tokio = { version = "1", features = ["rt", "macros", "sync", "time"] }
+# SR10877: tests/thumbs.rs writes a torn H.265 film with stria's test helper and hevc_core's test kit, by path (they name both crates);
+# Matrix alone is built without the H.265 decoder, which other crates of the workspace turn on.
+gneiss_pal = { path = "../../libs/gneiss_pal", features = ["hevc"] }
+hevc_core = { path = "../../unaos/libs/media/hevc_core" }
+h264_core = { path = "../../unaos/libs/media/h264_core" }

@@ -206,14 +206,21 @@ impl Drop for Watchdog {
 
 // ---- the host's decoders (thumb_core's `Host`) ----
 
-struct Pic(Box<dyn VideoDecoder>);
+/// The decoder, and whether its last packet's picture was lost.
+struct Pic(Box<dyn VideoDecoder>, bool);
 impl FirstPicture for Pic {
     fn decode(&mut self, pkt: &Packet) -> Result<Option<Rgba>, ()> {
-        match self.0.decode(pkt) {
+        let before = self.0.lost_pictures();
+        let r = self.0.decode(pkt);
+        self.1 = self.0.lost_pictures() > before;
+        match r {
             Ok(Some(f)) => Ok(Some(Rgba { w: f.width, h: f.height, rgba: f.to_rgba() })),
             Ok(None) => Ok(None),
             Err(_) => Err(()),
         }
+    }
+    fn lost(&self) -> bool {
+        self.1
     }
 }
 
@@ -221,7 +228,7 @@ impl FirstPicture for Pic {
 pub struct HostDecoders;
 impl Host for HostDecoders {
     fn video(&mut self, t: &Track) -> Option<Box<dyn FirstPicture>> {
-        decoder_for(t).ok().filter(|d| d.is_real()).map(|d| Box::new(Pic(d)) as Box<dyn FirstPicture>)
+        decoder_for(t).ok().filter(|d| d.is_real()).map(|d| Box::new(Pic(d, false)) as Box<dyn FirstPicture>)
     }
     fn bare_audio(&mut self, src: Arc<dyn ReadAt>) -> Box<dyn thumb_core::AudioRead> {
         Box::new(file_at::Reader::new(src, Default::default()))

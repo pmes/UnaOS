@@ -113,6 +113,45 @@ fn amberthumbs_poster_rule_tries_eight_samples_then_words() {
     assert_eq!(h.decodes.load(Relaxed), 1);
 }
 
+/// SR10877: a decoder that lost its first pictures: the search goes on at the next keyframe, in a film with a table and in one without, and the
+/// samples between are not tried; a film whose every keyframe is lost ends after the rule's eight.
+#[test]
+fn a_poster_behind_a_lost_picture_is_the_next_clean_one() {
+    use demux_core::build::{self, MkvOptions, Mp4Options};
+    struct Torn(Arc<std::sync::Mutex<Vec<i64>>>, usize, bool);
+    impl FirstPicture for Torn {
+        fn decode(&mut self, pkt: &Packet) -> Result<Option<Rgba>, ()> {
+            let mut tried = self.0.lock().unwrap();
+            tried.push(pkt.pts);
+            self.2 = tried.len() <= self.1;
+            Ok((!self.2).then(|| Rgba { w: 4, h: 4, rgba: vec![9; 64] }))
+        }
+        fn lost(&self) -> bool {
+            self.2
+        }
+    }
+    struct H(Arc<std::sync::Mutex<Vec<i64>>>, usize);
+    impl Host for H {
+        fn video(&mut self, _: &Track) -> Option<Box<dyn FirstPicture>> {
+            Some(Box::new(Torn(self.0.clone(), self.1, false)))
+        }
+        fn bare_audio(&mut self, src: Arc<dyn ReadAt>) -> Box<dyn audio_core::io::Read> {
+            TestHost::new().bare_audio(src)
+        }
+    }
+    let track = || build::test_pattern_track(1, 64, 48, 25, 300, 25);
+    for film in [build::mp4(&[track()], &Mp4Options::default()), build::mkv(&[track()], &MkvOptions::default())] {
+        for (lost, tries) in [(0, 1), (2, 3), (100, 8)] {
+            let tried = Arc::new(std::sync::Mutex::new(Vec::new()));
+            let t = make(Kind::Film, bytes_of(film.clone()), &Caps::HOST, &flag(), &mut H(tried.clone(), lost));
+            assert_eq!(matches!(t, Thumb::Still { .. }), lost < 100, "{t:?}");
+            let tried = tried.lock().unwrap();
+            assert_eq!(tried.len(), tries);
+            assert!(tried.iter().enumerate().all(|(i, &p)| p == tried.get(1).copied().unwrap_or(0) * i as i64), "keyframes only: {tried:?}");
+        }
+    }
+}
+
 #[test]
 fn amberthumbs_film_over_its_budget_stops() {
     let small = Caps { film_bytes: 2048, ..Caps::HOST };
