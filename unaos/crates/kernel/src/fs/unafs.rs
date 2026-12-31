@@ -1114,6 +1114,8 @@ fn with_unafs_attempt<R>(f: &mut impl FnMut(&mut KernelUnaFS) -> R, arm: bool, #
                 return out;
             }
             #[cfg(all(target_arch = "x86_64", feature = "wc"))]
+            Attempt::Held if turn.over() => break,
+            #[cfg(all(target_arch = "x86_64", feature = "wc"))]
             Attempt::Held => continue,
             Attempt::Shut => break, // not a restart: the volume comes back by its own task (`writeheal::ask`)
             Attempt::Restart => {}
@@ -4647,9 +4649,10 @@ pub mod splitwrite {
             return true;
         }
         let t0 = now_us();
+        let left = drawing_ms();
         while ticket_foreign() {
-            if turn.over() {
-                return false; // SAVEBOUND (SR10860): the render task's one bound
+            if turn.over() || now_us().saturating_sub(t0) >= left.saturating_mul(1000) {
+                return drawing_gone(left); // SAVEBOUND (SR10860): the render task's one bound
             }
             if now_us().saturating_sub(t0) >= TICKET_BOUND_MS * 1000 {
                 return false;
@@ -4661,11 +4664,32 @@ pub mod splitwrite {
         true
     }
 
+    /// DRAWCLOCK (LEDGER SR11149): what the task that draws may still wait in this call, for all of its waits together; the others
+    /// have [`TICKET_BOUND_MS`].
+    fn drawing_ms() -> u64 {
+        #[cfg(feature = "witness")]
+        if super::usbturn_wit::OLD_CLOCK.load(Ordering::Relaxed) {
+            return u64::MAX;
+        }
+        if crate::drivers::diskcmd::on_render() { crate::drivers::diskcmd::drawing_left() } else { u64::MAX }
+    }
+
+    fn drawing_gone(left: u64) -> bool {
+        if left != 0 {
+            crate::drivers::diskcmd::drawing_refused(); // it waited: the rest of this frame does not
+        }
+        false
+    }
+
     pub(super) fn ticket_take(me: u64) -> bool {
-        let t0 = now_us();
+        let (t0, c0, left) = (now_us(), crate::arch::now_cycles(), drawing_ms());
         loop {
             if TICKET.compare_exchange(0, me, Ordering::AcqRel, Ordering::Acquire).is_ok() {
+                crate::drivers::diskcmd::drawing_waited(c0);
                 return true;
+            }
+            if now_us().saturating_sub(t0) >= left.saturating_mul(1000) {
+                return drawing_gone(left);
             }
             if now_us().saturating_sub(t0) >= TICKET_BOUND_MS * 1000 {
                 return false;
@@ -9068,6 +9092,60 @@ pub mod usbturn_wit {
     use super::*;
     use core::sync::atomic::{AtomicBool, AtomicU64, AtomicU8};
 
+    /// The control of [`ticketdraw`]: the task that draws waits for the ticket as the others do.
+    pub(super) static OLD_CLOCK: AtomicBool = AtomicBool::new(false);
+
+    /// `tests ticketdraw`: the task that draws saves, and asks ten times in one frame, while another has the ticket for 3 s.
+    #[cfg(feature = "wc")]
+    pub fn ticketdraw() {
+        fn keeps(_: usize) {
+            let me = crate::arch::sched::current_id().unwrap_or(0);
+            let ok = splitwrite::ticket_take(me);
+            HELD.store(if ok { 1 } else { 9 }, Ordering::Release);
+            crate::arch::sched::sleep_ms(3_000);
+            if ok {
+                splitwrite::TICKET.store(0, Ordering::Release);
+            }
+            HELD.store(2, Ordering::Release);
+        }
+        let ask = || {
+            let t = crate::arch::ms();
+            let r = crate::drivers::diskcmd::as_render(|| with_unafs_write(|_| ()));
+            (matches!(r, Err(MountError::Busy)), crate::arch::ms() - t)
+        };
+        let run = || {
+            HELD.store(0, Ordering::Release);
+            let me = crate::arch::percpu::this_cpu().cpu_index as usize;
+            crate::arch::sched::spawn("ticket-hold", keeps, 0, crate::arch::sched::sibling_online_cpu(me), crate::arch::sched::PRIO_NORMAL);
+            let t0 = crate::arch::ms();
+            while HELD.load(Ordering::Acquire) == 0 && crate::arch::ms() - t0 < 10_000 {
+                crate::arch::sched::sleep_ms(1);
+            }
+            let held = HELD.load(Ordering::Acquire) == 1;
+            let (busy, one) = ask();
+            let t = crate::arch::ms();
+            for _ in 0..10 {
+                if OLD_CLOCK.load(Ordering::Relaxed) {
+                    break;
+                }
+                let _ = ask();
+            }
+            let ten = crate::arch::ms() - t;
+            while HELD.load(Ordering::Acquire) == 1 && crate::arch::ms() - t0 < 20_000 {
+                crate::arch::sched::sleep_ms(5);
+            }
+            (held && busy, one, ten)
+        };
+        OLD_CLOCK.store(true, Ordering::Release);
+        let (was_busy, was, _) = run();
+        OLD_CLOCK.store(false, Ordering::Release);
+        let (busy, one, ten) = run();
+        crate::arch::sched::sleep_ms(200);
+        let after = !ask().0;
+        let pass = was_busy && was > 1_000 && busy && one < 200 && ten < 300 && after;
+        serial_println!(":: TICKETDRAW: control_ms={} busy={} ms={} ten_more_ms={} after={} -> {} ::", was, busy as u8, one, ten, if after { "ok" } else { "BUSY" }, if pass { "PASS" } else { "FAIL" });
+    }
+
     /// The control: saves do not wait for the controller.
     pub(super) static OFF: AtomicBool = AtomicBool::new(false);
     static STOP: AtomicBool = AtomicBool::new(false);
@@ -9149,7 +9227,24 @@ pub mod usbturn_wit {
         (ok, shut, max)
     }
 
+    /// On a task of its own: the one that types it is the one that draws, which has 100 ms for a whole save.
     pub fn selftest() {
+        static DONE: AtomicBool = AtomicBool::new(true);
+        fn work(_: usize) {
+            saves();
+            DONE.store(true, Ordering::Release);
+        }
+        if !DONE.swap(false, Ordering::AcqRel) {
+            return serial_println!(":: USBTURN: -> SKIP (it runs already) ::");
+        }
+        let me = crate::arch::percpu::this_cpu().cpu_index as usize;
+        crate::arch::sched::spawn("usbturn-save", work, 0, crate::arch::sched::sibling_online_cpu(me), crate::arch::sched::PRIO_NORMAL);
+        while !DONE.load(Ordering::Acquire) {
+            crate::arch::sched::sleep_ms(20);
+        }
+    }
+
+    fn saves() {
         if !crate::arch::without_interrupts(|| *LAST_BOUND.lock()).is_some_and(block::usbturn::on_usb) {
             return serial_println!(":: USBTURN: -> SKIP (the system volume is not on a USB disk) ::");
         }

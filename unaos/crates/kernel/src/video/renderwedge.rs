@@ -222,7 +222,8 @@ mod imp {
                 return true;
             }
             if on_render() {
-                return wait_free(m, what, MOUNT_BOUND_MS, self.0, false);
+                let bound = MOUNT_BOUND_MS.min(self.ms() + crate::drivers::diskcmd::drawing_left());
+                return wait_free(m, what, bound, self.0, false);
             }
             let gives = !crate::arch::irqs_masked() && !crate::arch::sched::preemptoff::witness().0;
             while m.is_locked() {
@@ -243,15 +244,12 @@ mod imp {
         Turn::new().wait(m, what) || !on_render()
     }
 
-    /// When the render task was last refused (us).
-    static REFUSED_AT: AtomicU64 = AtomicU64::new(0);
-
     /// The bounded spin itself, since `t0` (`force`: the fixture runs it off the render task).
     #[inline(never)]
     fn wait_free<T: ?Sized>(m: &crate::sync::Mutex<T>, what: u8, bound_ms: u64, t0: u64, force: bool) -> bool {
         if !force {
             note_render();
-            if m.is_locked() && now_us().saturating_sub(REFUSED_AT.load(Relaxed)) < bound_ms * 1000 {
+            if m.is_locked() && crate::drivers::diskcmd::drawing_left() == 0 {
                 return false; // one frame asks many times
             }
         }
@@ -273,7 +271,7 @@ mod imp {
         }
         if !ok {
             if !force {
-                REFUSED_AT.store(now_us(), Relaxed);
+                crate::drivers::diskcmd::drawing_refused();
             }
             let n = WAIT_TIMEOUTS.fetch_add(1, Relaxed);
             if !force && n > 40 {

@@ -6415,7 +6415,7 @@ pub mod usbturn {
         let drawing = crate::drivers::diskcmd::on_render();
         let bound = match (stuck, drawing) {
             (true, _) => wait::cycles_ms(LOAN_MASKED_WAIT_MS),
-            (_, true) => wait::cycles_ms(crate::drivers::diskcmd::RENDER_CALL_MS),
+            (_, true) => wait::cycles_ms(crate::drivers::diskcmd::drawing_left()),
             _ => crate::arch::hw_wait_budget().saturating_mul(3),
         };
         let mut waiting = false;
@@ -6432,6 +6432,9 @@ pub mod usbturn {
                 Err(XhciClaimError::Busy) => {}
             }
             if crate::arch::now_cycles().wrapping_sub(t0) >= bound || crate::drivers::diskcmd::save_over() {
+                if drawing && !stuck && bound != 0 {
+                    crate::drivers::diskcmd::drawing_refused();
+                }
                 break Err(BlockError::Busy);
             }
             if !waiting {

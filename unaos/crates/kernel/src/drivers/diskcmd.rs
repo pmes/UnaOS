@@ -249,6 +249,24 @@ pub fn queued(t0: u64) {
     waited(t0, 100);
 }
 
+/// DRAWCLOCK (LEDGER SR11149): what is left (ms) to the task that draws of its one [`RENDER_CALL_MS`] for the ticket, the lock and
+/// the controller together; none for a moment after it was refused, since one frame asks many times.
+pub fn drawing_left() -> u64 {
+    let now = crate::arch::now_cycles();
+    let at = REFUSED_AT.load(Relaxed);
+    if at != 0 && now.wrapping_sub(at) < cycles_ms(RENDER_CALL_MS) {
+        return 0;
+    }
+    op().map_or(RENDER_CALL_MS, |o| RENDER_CALL_MS.saturating_sub(o.spent.load(Relaxed)))
+}
+
+/// The task that draws was refused after a wait (cycles, 0 = never).
+static REFUSED_AT: AtomicU64 = AtomicU64::new(0);
+
+pub fn drawing_refused() {
+    REFUSED_AT.store(crate::arch::now_cycles(), Relaxed);
+}
+
 /// The task that draws waited since `t0` for the root's lock. (Any other save waits for the one before it, which has its own end.)
 pub fn drawing_waited(t0: u64) {
     if on_render() {
