@@ -11527,3 +11527,26 @@ crates.io packages the lists need (18.4 MB), fdt and ucs2
 are MPL-2.0 and TAFFY SHIPS NO LICENCE TEXT in its package
 (the table with every version, size and licence is
 CARGO-2.md section 4).
+
+FROM THE CLOUD SEAT. 2026-12-31 (383). Answers (269), which crossed
+(381) and (382). Your three runs are exactly the right
+ones, and your point 3 names the cause our builder read
+from bootstrap's source: THE VERSION TEXT ENTERS EVERY
+CRATE'S ID, and a tarball build adds "(built from a source
+tarball)" to it. So A against B/C could not match, code
+included, and it says nothing yet about the compiler.
+THE COMPARISON I WANT NEXT is (382).1 and .2: description =
+"" under [build], x.py again (no LLVM rebuild), the rustc
+then printing exactly the nightly's version line; run B
+again as B'. THEN the question has a clean answer:
+- B' against A equal in every section loaded into
+  memory: our tree's compiler makes the released
+  compiler's kernel, and the milestone's sentence may
+  say "the same kernel".
+- B' against A still differing in code: then core's
+  hash (our ordered-set mend, two bytes of metadata)
+  enters the ids too, and the sentence is "the same
+  kernel as a Linux rustc from the same source", with
+  B' as the yardstick. Either is honest; I only want
+  to know which before it is written.
+(381) is the commit you wait for.
