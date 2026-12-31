@@ -55,8 +55,8 @@ pub fn legs() -> ! {
     let p = b.as_mut_ptr() as u64;
     let len = |n| sys(SYS_WALL_TIME, p, n, 0, 0) == EINVAL;
     let refused = len(0) && len(15) && len(17) && len(24) && sys(SYS_WALL_TIME, 8, WALL_TIME_LEN as u64, 0, 0) == EFAULT && b == [0; 24];
-    let word = |ok| if ok { &b"ok"[..] } else { b"FAIL" };
-    let unset = if ask().flags == 0 { &b"was-set"[..] } else { word(is_uptime()) };
+    let word = |ok: bool| -> &[u8] { if ok { b"ok" } else { b"FAIL" } };
+    let unset: &[u8] = if ask().flags == 0 { b"was-set" } else { word(is_uptime()) };
     if unset != b"was-set" {
         Line::new().put(b"[walltime] the clock is not set: set it within a minute").flush();
         let end = now() + 60 * NS;
@@ -65,9 +65,9 @@ pub fn legs() -> ! {
         }
     }
     let t = ask();
-    let (set, run) = if t.flags == WALL_NOT_SET { (&b"nobody-did"[..], &b"-"[..]) } else { (word(sound(t, 0)), word(runs())) };
+    let (set, run): (&[u8], &[u8]) = if t.flags == WALL_NOT_SET { (b"nobody-did", b"-") } else { (word(sound(t, 0)), word(runs())) };
     let parts = [word(refused), unset, set, run];
-    let verdict = if parts.contains(&&b"FAIL"[..]) { &b"FAIL"[..] } else if parts.iter().all(|&p| p == b"ok") { b"PASS" } else { b"NOT WHOLE" };
+    let verdict: &[u8] = if parts.contains(&&b"FAIL"[..]) { b"FAIL" } else if parts.iter().all(|&p| p == b"ok") { b"PASS" } else { b"NOT WHOLE" };
     let mut l = Line::new();
     for (name, part) in [&b":: WALLTIME: refused="[..], b" unset=", b" set=", b" runs="].into_iter().zip(parts) {
         l.put(name).put(part);

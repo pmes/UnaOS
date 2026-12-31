@@ -52,13 +52,13 @@ fn within(ms: u64, mut done: impl FnMut() -> bool) -> bool {
     }
 }
 
-/// Run it with `how`: the way it ended (`None`: it did not in 60 s, and was killed) and whether its address
+/// Run it with `how`: the way it ended (`None`: it did not in 180 s, and was killed; QEMU's raspi4b takes up to 62 s) and whether its address
 /// space was given back, which happens when its last thread is gone.
 fn run<'a>(image: impl Into<crate::bigimage::Image<'a>>, how: &str, mut look: impl FnMut()) -> Result<(Option<BgPoll>, bool), &'static str> {
     let (pid, space, _) = syscall::spawn_user_image_bg_argv(image, &["native", how])?;
     let tenant = syscall::slot_gen(space as usize);
     let mut end = None;
-    let ended = within(60_000, || match syscall::bg_poll(pid, true) {
+    let ended = within(180_000, || match syscall::bg_poll(pid, true) {
         BgPoll::Running => {
             look();
             false
@@ -69,7 +69,7 @@ fn run<'a>(image: impl Into<crate::bigimage::Image<'a>>, how: &str, mut look: im
         }
     });
     if !ended {
-        serial_println!("[nativethreads] run={} still running after 60 s, kill={}", how, syscall::bg_kill(pid, space));
+        serial_println!("[nativethreads] run={} still running after 180 s, kill={}", how, syscall::bg_kill(pid, space));
     }
     Ok((end, within(2_000, || syscall::slot_gen(space as usize) != tenant)))
 }
