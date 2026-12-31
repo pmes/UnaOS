@@ -66,5 +66,10 @@ is made from our tree before the join. Each comes with the bench's side when the
   kernel's video player stating its room is the owner's to allow (a guarded file).
 - **A core that never takes its timer tick** while a Linux call waits by yielding with interrupts masked, so nothing asleep on that core
   wakes (the scheduler's run loop, if ours is as the bench's was). Cure: bench's exec-selfhost 42973db1a.
+- **A false dialog right after the first login** ("Notifications are off ... after the system is repaired", 5 of 18 boots on the
+  bench), from a busy read taken for an unreadable program (video/deskprog.rs); and **after a cut install, a start from the stick
+  took the half-copied volume for the computer's accounts.** Both cured on the bench's exec-storage-boot1.
+- **fsck --repair freeing a live file's blocks** after one zeroed sector of an unsealed inode block (our design reader's probe,
+  exec-rmbp-advcures REPORT-3.md); the bench cures it on exec-finetimes.
 - **Our older Linux layer** as a whole: everything the lane and the readers found is cured, or being cured, on the bench's side only.
 The tree that holds everything of ours is `exec-rmbp-decjoin`; `exec-rmbp-unite` is the same without the card steps and the decoder join.
