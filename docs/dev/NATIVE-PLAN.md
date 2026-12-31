@@ -59,6 +59,10 @@ interface is WRITTEN: exec-nativefiles 47fbbcf8a (`kernel/src/handle.rs`),
 type-checked on both processors, not booted; the killed-sleeper cure is in it.
 DUP is final: 109 (handle, onto).
 
+SOCKETS (no numbers yet, PLANNED, no builder yet): cargo, std::net and the C
+library need them. The std side writes the shape it needs; the kernel side
+says what the kernel's network code offers today.
+
 ## 2. Loader (bench seat, exec-nativeload)
 
 | Piece | State |
@@ -87,7 +91,8 @@ DUP is final: 109 (handle, onto).
 | THE WHOLE COMPILER, LLVM's binding included, passes `cargo check` for UnaOS with NOTHING stood in for; their tidy passes in full; 342 target tests pass. All eight missing parts written (Ctrl-C's waits for kernel call 85). A check is type-checking: NOT LINKED, NOT RUN. A link without LLVM is building | ON REMOTE exec-rmbp-rustctarget be9d8adf56 |
 | rustc WITHOUT the code generator: links as ONE static UnaOS program (353 MB unoptimised) and, on the stand-in kernel, type-checks a real program against our std in 0.75 s, reports errors, exits by unwinding, writes and reads library metadata through the file map. NOT run: rustc with LLVM, a proc macro loaded by rustc, starting a linker, anything on UnaOS. Found by running it: no file locks (call 118), the compiler stops at its start without call 85 (made soft on their side), a lock crate whose waiters spin (a real part being written), more than three handles to a child | ON REMOTE exec-rmbp-rustctarget c06502f9ea |
 | aarch64-unknown-unaos built into rustc beside x86_64: 343 target tests pass; the whole compiler with the LLVM binding type-checks for aarch64. One difference: building rustc FOR aarch64 needs a C compiler and C headers for the target even without LLVM (one crate compiles a C file there) | ON REMOTE exec-rmbp-rustctarget 0e35e999c3; nothing run |
-| cargo: what its own crates need beyond rustc's (file locks, the job server between cargo and rustc, sockets for fetching): the list, then the parts | WRITING (cloud) |
+| cargo: THE LIST IS IN AND IT IS LARGER THAN THIS PLAN SAID. cargo type-checks for UnaOS (287 packages) only with stand-ins for seven crates, which prove nothing but what is missing. The cargo PROGRAM cannot be built without its fetching libraries (curl, git2, SQLite are not optional upstream; six of its crates compile C). Missing: SOCKETS (kernel calls, std::net, the C library, the socket2 crate); a TLS and crypto library (OpenSSL, as cargo uses everywhere else; its source is in the Rust tarball); clang and the C library behind the C crates; about 10 more C functions; the UnaOS lines of the libc, curl and git2 crates. So cargo comes AFTER the C library and sockets | LISTED (cloud, exec-rmbp-cargo); parts PLANNED |
+| FIRST MILESTONE WITHOUT cargo: rustc alone compiles the aarch64 kernel on UnaOS, crate by crate, from the written list of commands cargo would have run. A milestone on the road, not the end: the end is cargo itself running on UnaOS | PLANNED |
 | two-page plan, ten steps (PLAN-RUSTC.md), its own estimate: 34 to 62 seat-weeks, six months to a year with two seats | ON REMOTE exec-rmbp-rustcplan db5325cd34 |
 | the gap list, one for both seats (APPENDIX-C): to write 48 small OS bodies, 35 honest refusals, 9 absent functions, plus futex, file, start-up and allocator layers | ON REMOTE db5325cd34 |
 | procedural-macro loader, first shape, in std's UnaOS layer (shared objects on calls 95, 97, 100, 101; nothing from the C library) | WRITING (cloud) |
@@ -99,7 +104,7 @@ The road, from the bench planner's reading of the source
 
 | Step | Piece | Size | State |
 |---|---|---|---|
-| 0 | target lines for clang, LLVM, libc++ (+59 -8 in 12 of their files; exec-rmbp-llvmlibc 43f78500e5): WRITTEN, ON REMOTE, unbuilt. THE TREE'S OWN clang and lld built on Linux with the unaos target in it (libc++ in this tree needs clang 21 or later; no released clang knows unaos). An LLVM-sized build, for the bench machine | medium to large | BLOCKED: clang, cmake, ninja not on the bench machine (owner's yes) |
+| 0 | target lines for clang, LLVM, libc++ (+59 -8 in 12 of their files; exec-rmbp-llvmlibc 43f78500e5): WRITTEN, ON REMOTE, unbuilt. THE TREE'S OWN clang and lld built on Linux with the unaos target in it (libc++ in this tree needs clang 21 or later; no released clang knows unaos). An LLVM-sized build, for the bench machine | medium to large | BLOCKED: clang, cmake, ninja not on the bench machine (owner's yes). SHOWN 2026-12-31, not guessed: libc++ of this tree does not compile with clang 18 (a hard error in every header), so the C++ libraries, and with them the code generator, wait on this |
 | a | llvm-libc UnaOS part; a C hello linked for our target (cloud, exec-rmbp-llvmlibc), then booted (bench) | small to medium | A C HELLO IS LINKED for UnaOS from our crt1.o and libc.a (exec-rmbp-llvmlibc 3ec520d118; clang 18 with `-D__unaos__` standing in for the target name until our own clang exists). The program and its 17 expected lines are on the remote (eb752b08a8, hello.ELF; two builds gave the same bytes). NOT BOOTED: needs calls 90, 95-97 and the handle calls merged in one kernel |
 | a+ | the C library's first leg, its builder handed back (PORT-1.md): crt1.o, libc.a, libm.a build with 877 entry points; ours 160 files, +262 -52 lines of theirs in 68 files; three of those fix faults of LLVM's own. NOT DONE: aarch64, signals/fork/exec/links (no kernel call), sockets, LLVM's own tests of the library; nothing booted | - | ON REMOTE exec-rmbp-llvmlibc eb752b08a8 |
 | b1 | memory (LLVM's Scudo allocator on calls 95-97) | medium | WRITTEN, linked into the hello (reserves with no access, opens with protect); not booted |
@@ -107,7 +112,7 @@ The road, from the bench planner's reading of the source
 | b3 | threads on calls 90-93 | medium to large | PLANNED |
 | t | THE TRIAL: one program, Rust main with two std threads calling a C function that uses a thread-local, malloc and a mutex from llvm-libc | small | WRITTEN, ON REMOTE exec-rmbp-llvmlibc dbc20a58ba: YES, they live in one static program: 6 of 6 runs on the stand-in kernel (two std threads in C, a thread of the C library's own, both kinds of clean-up, a caught panic). No std change beyond the three weak hooks. Never booted on UnaOS |
 | b4 | the rest of C | medium | PLANNED |
-| c | libc++abi and libc++ built on this C library (threads, exceptions, RTTI, locale turned on); then the C library's aarch64 part | medium to large | WRITING (cloud) |
+| c | libc++abi and libc++ built on this C library (threads, exceptions, RTTI, locale turned on); then the C library's aarch64 part | medium to large | BLOCKED on step 0's clang. Done meanwhile: compiler-rt's builtins build from the tree with no line of theirs changed (exec-rmbp-llvmlibc afbc41acad); the commands for the bench machine are being written (cloud) |
 | d | a C++ hello | small | PLANNED |
 | e | one small LLVM tool native (llvm-nm) | medium | PLANNED |
 | f | lld native | medium | PLANNED |
