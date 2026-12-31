@@ -34,7 +34,7 @@ its core on 1, wait or be put aside, go on on core 2, and take the turn as "core
 - A preempt-off printer on core 1: hands over although the holder is running. Its line can come out before the holder's. No line is torn.
 - The caller's own `me` is sound when it matters: it has preemption off for the whole call.
 - How a person meets it: a rare stall as before, or two lines of different tasks swapped. usb-pump is spawned on a named core, so the
-  recorded case is covered as long as that spawn does not set `steal_ok` (see open points).
+  recorded case is covered: a named core means `steal_ok` false (arch/x86_64/sched.rs:2444, reached from `spawn_stack`, :2510).
 - Cure: work out `me` inside the loop, and do the core read plus the compare-exchange inside one short `without_interrupts`; unmask
   before `forward`.
 
@@ -153,8 +153,7 @@ apply it.
 
 1. No boot of 512769e2c with this patch is recorded in what I read.
 2. How long the full wait lasts on the laptop is not known; 146 ms a line is a guest's figure.
-3. Whether the explicit-core `spawn_stack` used for usb-pump leaves `steal_ok` false: I did not trace that call to its end.
-4. `glass_put` (the queue to the screen task) was not read; whether a put-aside holder can make a handed line miss the screen is open.
+3. `glass_put` (the queue to the screen task) was not read; whether a put-aside holder can make a handed line miss the screen is open.
    The base would have the same result.
-5. The size gate (`kernelwall`): serial_line.rs is registered at its seed size, 13613, with headroom by rule. I estimate the growth fits;
+4. The size gate (`kernelwall`): serial_line.rs is registered at its seed size, 13613, with headroom by rule. I estimate the growth fits;
    the gate was not run. The two sched.rs files have ceilings I did not measure against.
