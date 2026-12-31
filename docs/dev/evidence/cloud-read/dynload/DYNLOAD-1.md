@@ -1,4 +1,4 @@
-A PROC MACRO ON UnaOS NEEDS: kernel calls 95-97 with PROT_NONE and PROT_EXEC, thread pointers (90), four lines in the target spec, three in std, libloading with UnaOS in it; WRITTEN: the ELF core, the loader, the libloading part, a check program; NOT WRITTEN: the spec and std lines (below, tried in a copy), thread-end destructors for loaded objects, unwinding, aarch64 in the loader; UNKNOWN WITHOUT A BOOT: whether UnaOS's own calls 90 and 95-97 behave as the loader needs, and rustc itself loading one.
+A PROC MACRO ON UnaOS NEEDS: kernel calls 95-97 with PROT_NONE and PROT_EXEC, thread pointers (90), four lines in the target spec, three in std, libloading with UnaOS in it; WRITTEN: the ELF core, the loader, the libloading part, a check program; NOT WRITTEN: unwinding out of a loaded object; NOT APPLIED HERE: std's lines for thread ends (`std-thread-end.patch`); UNKNOWN WITHOUT A BOOT: whether UnaOS's own calls 90 and 95-97 behave as the loader needs, and rustc itself loading one.
 
 # DYNLOAD-1: loading a proc macro
 
@@ -67,11 +67,10 @@ No page is ever writable and executable. Call 98 (map a file) is not used: it ch
 
 - **A macro that panics ends the compiler**: the target is `panic=abort`. rustc warns of this at each proc-macro build. It needs unwinding, and
   the unwinder must then find a loaded object's tables.
-- **Thread ends**: destructors of a loaded object's thread variables do not run, and its blocks are not freed, when a thread ends. Memory grows
-  by a little per thread that expands macros. It needs a per-thread list that std's `end_thread_locals` walks.
+- Thread ends: done since, see the last section; std's lines for it are not applied yet.
 - Each object has its own std: own heap, own copy of the environment as the program started.
 - Nothing is unloaded; `close` succeeds and does nothing, as in musl. No library search: a path must contain `/`.
-- x86-64 only. The core relocates aarch64; the loader refuses to compile there.
+- On this branch x86-64 only. The aarch64 part is on `exec-rmbp-arm64` as a patch, and applied on `exec-rmbp-rustctarget`.
 
 ## Files
 
@@ -85,3 +84,39 @@ No page is ever writable and executable. Call 98 (map a file) is not used: it ch
 
 Outside these folders: one member line in the root `Cargo.toml`, one entry in `Cargo.lock`.
 `ldso_core` still has its own ELF constants and symbol hash, which could come from `dynobj_core`.
+
+## Second round: rows from the kernel, and thread ends
+
+**The core** (`7971099c76`, `51d1690c75`). Nothing was taken away or renamed. New public items, all of them:
+
+    pub const PT_LOAD, PT_DYNAMIC, PT_INTERP, PT_TLS, PT_GNU_RELRO: u32     values of Segment::kind
+    pub const PF_X, PF_W, PF_R: u32                                        bits of Segment::flags
+    Error::RelativeSymbol(u32)     a RELATIVE entry that names a symbol: its number
+    Error::ReadOnlyTarget(u64)     relocate_program: the target is in a segment that is not writable
+    Error::PutRefused(u64)         relocate_program: the caller's `put` answered false
+    Memory::write_error(&self, at: u64) -> Error      has a default, so an existing `impl Memory` stays as it is
+
+What an existing caller sees differently, and nothing else: the first error was `Relocation(8)` or `Relocation(1027)`, the other two were
+`Memory(at)`. `Memory(at)` still means an address in no segment. `Error` was `#[non_exhaustive]` already. `value()` gives the number in each.
+The `DT_` constants stay private: no public item of the core has such a number in it.
+7 of 7 host tests pass, the 24,000 damaged files included. The new errors are tested on a static PIE for each processor.
+
+**Destructors at a thread's end** (`unaos-dl/src/tls.rs`, `5c33e31a27`). An object asks for them with `__cxa_thread_atexit_impl`, as on
+Linux; the loader gives that symbol. What the loader's word of a thread points to now begins with a function. std calls it at the thread's end, until the
+word is zero: it runs the destructors, the last one first, and unmaps the thread's blocks. Any thread can end so, one that an object started too.
+
+std's part is `unaos/dynload/std-thread-end.patch`: a new `guard/unaos.rs`, `tls::end_loaded`, and a few lines to call them. It applies to
+the std of this branch and to that of `exec-rmbp-rustctarget`. **Take the patch and this loader together**: a std with it calls into the first
+word of a block, which an older `unaos-dl` fills with something else. Without the patch all is as before.
+
+The check program has 3 more checks and passes 24 of 24 on the test kernel, still not UnaOS: destructors at the end of 50 threads, at
+the end of one the object started, and none too early. Those 50 threads had the variable at one and the same address, so the memory came back.
+
+**With `exec-rmbp-rustctarget`** (tried in scratch, nothing committed there): the merge has one conflict, in the first comment of
+`unaos-dl/src/lib.rs`; the sentence should say both things, that an object finds two symbols here and that on aarch64 it has no use for `__tls_get_addr`. Merged and
+with the std patch, the check program builds for x86-64 and aarch64. The x86-64 one passes on the test kernel (21 checks, one bad object); the aarch64 one
+was only built.
+
+**Still not written: unwinding.** What is needed: the `unwind` strategy, which that branch has, and the unwinder of an object must find the object's own tables, since each has its
+own std. That is its program headers and `PT_GNU_EH_FRAME`, from the object's own `__ehdr_start`, or a function of the loader (`dl_iterate_phdr`). `proc_macro` catches the panic
+inside the object, so no unwinding has to cross from an object into the compiler. Not tried.
