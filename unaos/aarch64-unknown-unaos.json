@@ -1,7 +1,11 @@
 {
   "arch": "aarch64",
+  "crt-static-allows-dylibs": true,
+  "crt-static-default": true,
+  "crt-static-respected": true,
   "data-layout": "e-m:e-p270:32:32-p271:32:32-p272:64:64-i8:8:32-i16:16:32-i64:64-i128:128-n32:64-S128-Fn32",
   "disable-redzone": true,
+  "dynamic-linking": true,
   "exe-suffix": ".ELF",
   "features": "+v8a",
   "has-thread-local": true,
@@ -27,7 +31,6 @@
       "stack-size=0x100000"
     ]
   },
-  "relocation-model": "pie",
   "stack-probes": {
     "kind": "inline"
   },

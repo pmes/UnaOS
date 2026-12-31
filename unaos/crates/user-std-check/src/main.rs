@@ -20,7 +20,8 @@
 
 use std::cell::Cell;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, ErrorKind, Read, Seek, SeekFrom, Write};
+use std::io::{self, ErrorKind, IsTerminal, Read, Seek, SeekFrom, Write};
+use std::os::unaos::io::{FromRawHandle, IntoRawHandle, OwnedHandle};
 use std::path::Path;
 use std::process::{Command, ExitCode, Output, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
@@ -636,6 +637,15 @@ fn clone() -> Outcome {
     drop(a);
     b.read_exact(&mut four).map_err(said)?;
     same!(four, *b"4567");
+    // The kernel's handle, out of std's file and in another.
+    same!(b.is_terminal(), false);
+    let mut c = File::from(OwnedHandle::from(b).try_clone().map_err(said)?);
+    c.seek(SeekFrom::Start(8)).map_err(said)?;
+    // SAFETY: the number is what `into_raw_handle` gave up.
+    let mut d = unsafe { File::from_raw_handle(c.into_raw_handle()) };
+    let mut rest = String::new();
+    d.read_to_string(&mut rest).map_err(said)?;
+    same!(rest, "89");
     Ok(())
 }
 
