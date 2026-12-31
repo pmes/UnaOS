@@ -384,27 +384,12 @@ pub fn tgkill(me: &Arc<ProcInfo>, tgid: Option<u32>, tid: u32, sig: u64) -> i64 
     }
 }
 
-pub fn setpgid(me: &Arc<ProcInfo>, pid: u64, pgid: u64) -> i64 {
-    let t = if pid == 0 || pid as u32 == me.pid {
-        me.clone()
-    } else {
-        match find(pid as u32) {
-            Some(t) => t,
-            // One that has ended: a shell names its child's group from both sides.
-            None => return dead_group(pid as u32, Some(if pgid == 0 { pid as u32 } else { pgid as u32 })).map_or(-ESRCH, |_| 0),
-        }
-    };
-    let g = if pgid == 0 { t.pid } else { pgid as u32 };
-    t.pgid.store(g, Ordering::Release);
-    0
-}
-
 pub fn getpgid(me: &Arc<ProcInfo>, pid: u64) -> i64 {
     if pid == 0 || pid as u32 == me.pid {
         return me.pgid.load(Ordering::Acquire) as i64;
     }
     match find(pid as u32) {
         Some(t) => t.pgid.load(Ordering::Acquire) as i64,
-        None => dead_group(pid as u32, None).map_or(-ESRCH, |g| g as i64),
+        None => dead_group(pid as u32).map_or(-ESRCH, |g| g as i64),
     }
 }

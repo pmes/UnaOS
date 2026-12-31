@@ -1417,7 +1417,7 @@ mitem arch/x86_64/linuxabi/sys.rs::PIECE_MAX_US kernel -- the Linux ABI at the s
 mitem arch/x86_64/linuxabi/sys.rs::WRITE_MAX_US kernel -- the Linux ABI at the syscall boundary (exec-selfhost, SR10790 to SR10885)
 mitem arch/x86_64/linuxabi/sys.rs::WRITE_WHOLE kernel -- the Linux ABI at the syscall boundary (exec-selfhost, SR10790 to SR10885)
 file arch/x86_64/linuxabi/space.rs KERNEL size=10746 mods=0 mentions=0 tokens=0 ledger=SR10941 -- a Linux program's address space and its size
-file arch/x86_64/linuxabi/table.rs KERNEL size=14332 mods=0 mentions=0 tokens=0 ledger=SR10942 -- the table of Linux programs, and what an ended one leaves
+file arch/x86_64/linuxabi/table.rs KERNEL size=15969 mods=0 mentions=0 tokens=0 ledger=SR10942 -- the table of Linux programs, and what an ended one leaves
 file arch/x86_64/linuxabi/holders.rs KERNEL size=6369 mods=0 mentions=0 tokens=0 ledger=SR10976 -- which Linux address spaces hold each frame
 file arch/x86_64/linuxabi/lines.rs KERNEL size=828 mods=0 mentions=0 tokens=0 ledger=SR10943 -- a Linux program's output cut into the terminal's lines
 raise arch/x86_64/linuxabi/vm.rs ceiling=25289 ledger=SR10952 -- exec-linuxmem +1033: ranges asked for before they are made, pages by a hint, what counts as free (SR10935, SR10937, SR10939)
@@ -1449,9 +1449,9 @@ raise arch/x86_64/linuxabi/vm.rs ceiling=26024 ledger=SR10978 -- exec-linuxmem +
 raise arch/x86_64/linuxabi/mod.rs ceiling=24523 ledger=SR10979 -- exec-linuxmem +79: ended threads, pipes and what came back
 raise arch/x86_64/linuxabi/sys.rs ceiling=35089 ledger=SR10977 -- exec-linuxmem +102: the turn to list a folder has a time limit
 raise arch/x86_64/linuxabi/mod.rs ceiling=24808 ledger=SR11023 -- exec-linuxmem +285: the task of a run is not dropped where it stands
-raise arch/x86_64/linuxabi/sys.rs ceiling=35548 ledger=SR11022 -- exec-linuxmem +459: a large folder in windows
+raise arch/x86_64/linuxabi/sys.rs ceiling=35493 ledger=SR11022 -- exec-linuxmem +459: a large folder in windows
 raise arch/x86_64/linuxabi/vm.rs ceiling=26246 ledger=SR11024 -- exec-linuxmem +222: smaller pieces to the disk
 file arch/x86_64/linuxabi/folder.rs KERNEL size=1177 mods=0 mentions=0 tokens=0 ledger=SR11027 -- a folder's names in windows, and the turn to read them
 raise arch/x86_64/linuxabi/mod.rs ceiling=24818 ledger=SR11031 -- exec-linuxmem +10: the choice of who ends
-raise arch/x86_64/linuxabi/proc.rs ceiling=8784 ledger=SR11032 -- exec-linuxmem +13: execve begins a node
+raise arch/x86_64/linuxabi/proc.rs ceiling=8476 ledger=SR11032 -- exec-linuxmem +13: execve begins a node
 file arch/x86_64/linuxabi/choice.rs KERNEL size=3695 mods=0 mentions=0 tokens=0 ledger=SR11030 -- who ends when Linux programs have no memory left

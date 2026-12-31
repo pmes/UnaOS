@@ -634,6 +634,71 @@ tests! {
         drop((l1, l2, l3));
     }
 
+    /// SR11037: a program puts only itself and its own children that have not called `execve` into a group, one that is there in its session.
+    f59_who_may_set_a_group {
+        #[allow(non_snake_case)]
+        let (ESRCH, EPERM, EACCES, EINVAL): (i64, i64, i64, i64) = (-3, -1, -13, -22);
+        boot(1024);
+        let set = |me: &I, pid: u32, g: i64| proc::setpgid(me, pid as u64, g as u64);
+        let of = |i: &I| i.pgid.load(SeqCst);
+        let s = sh();
+        let child = |dad: &I| { let c = fork(dad, "c").unwrap(); c.pgid.store(of(dad), SeqCst); c };
+        // As a shell does it, from both sides and in either order.
+        let (a, b) = (child(&s), child(&s));
+        assert_eq!((set(&s, a.pid, a.pid as i64), set(&a, 0, a.pid as i64), set(&a, 0, 0)), (0, 0, 0));
+        assert_eq!((set(&b, 0, a.pid as i64), set(&s, b.pid, a.pid as i64)), (0, 0));
+        assert_eq!((of(&s), of(&a), of(&b)), (s.pid, a.pid, a.pid));
+        // After its execve the child does it itself or nobody does.
+        proc::starts(&a);
+        assert_eq!((set(&s, a.pid, s.pid as i64), set(&a, 0, s.pid as i64)), (EACCES, 0));
+        // Others' programs, one's parent, a grandchild, nobody.
+        let g = child(&b);
+        assert_eq!((set(&a, b.pid, 0), set(&b, s.pid, 0), set(&s, g.pid, 0), set(&s, 999, 0)), (ESRCH, ESRCH, ESRCH, ESRCH));
+        // A group that is not there, and no number.
+        assert_eq!((set(&b, 0, 999), set(&b, 0, -5), of(&b)), (EPERM, EINVAL, a.pid));
+        // The first of a pipe has ended and is not waited for: its group is there still. When it is waited for it is not.
+        let (x, y) = (child(&s), child(&s));
+        assert_eq!(set(&s, x.pid, 0), 0);
+        let gone = x.pid;
+        exits(&x); drop(x); others(); others();
+        assert_eq!((set(&s, gone, gone as i64), set(&y, 0, gone as i64), set(&s, y.pid, gone as i64)), (0, 0, 0));
+        // Another session: its members are out of reach, and it is of theirs.
+        assert_eq!((proc::setsid(&s), proc::setsid(&b)), (EPERM, b.pid as i64));
+        assert_eq!((set(&s, b.pid, s.pid as i64), set(&b, 0, s.pid as i64), set(&b, 0, 0), proc::getsid(&s, b.pid as u64)), (EPERM, EPERM, EPERM, b.pid as i64));
+        assert_eq!(set(&y, 0, b.pid as i64), EPERM);
+        let c = child(&b);
+        assert_eq!((proc::getsid(&c, 0), set(&c, 0, 0)), (b.pid as i64, 0));
+    }
+
+    /// SR11037, the harness writer's two cases. A wild program puts a server into an editor's group. And a starter gives each of its workers a group of
+    /// its own: one worker goes at each choice, which is not cured (`VICTIM-RULE.md`).
+    f60_groups_are_no_weapon {
+        boot(4096);
+        for (what, own) in [("wild", true), ("dodge", false), ("dodge", true)] {
+            clean();
+            let s = sh();
+            let ask = |a: &I| { assert!(as_task(a, || oom::again(&mut fs::diskwait::Wait::alone(), None))); };
+            if what == "wild" {
+                let i = run("sh2", Some(&s), 2);
+                let v = [run("wild", Some(&i), 118), run("editor", Some(&i), 60), run("server", Some(&i), 62)];
+                let r = proc::setpgid(&v[0], v[2].pid as u64, v[1].pid as u64);
+                ask(&s);
+                println!("   wild 118 sets the group of a server of 62 to an editor's of 60: {r}; end: wild {}, editor {}, server {}", asked(&v[0]), asked(&v[1]), asked(&v[2]));
+                assert!(asked(&v[0]) && !asked(&v[1]) && !asked(&v[2]));
+            } else {
+                let (e, b) = (run("editor", Some(&s), 100), run("bomb", Some(&s), 1));
+                let bees = |n: usize| (0..n).for_each(|_| { let i = run("bee", Some(&b), 60); if own { assert_eq!(proc::setpgid(&i, 0, 0), 0) } });
+                let live = || proc::snapshot().iter().filter(|i| i.is_live()).count();
+                bees(6);
+                let mut n = vec![];
+                while n.len() < 6 && b.is_live() { let was = live(); ask(&s); others(); others(); n.push(was - live()); if b.is_live() { bees(9 - live()) } }
+                println!("   a starter fills up to six workers of 60, a group each={own}: so many end at each choice {n:?}; the starter lives={}, the editor lives={}", b.is_live(), e.is_live());
+                assert!(e.is_live());
+            }
+            others(); others();
+        }
+    }
+
     /// SR11033: what one run remembers is nothing to the next, whose programs have the same pids. A family of the first run ends in part; within the
     /// minute the second run is full, and the pid that was to go next is a make that did nothing.
     f54_a_run_forgets_the_last_one {

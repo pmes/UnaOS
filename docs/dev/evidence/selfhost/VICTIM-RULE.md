@@ -18,7 +18,9 @@ no boot has run it. What each candidate did in each case is kept apart, in `runs
    that one goes by the ordinary rule, and the old rest is forgotten (SR11034). The rest does not go when the first part gave nothing for a fault of
    its own, and one run remembers nothing of another (SR11033). The tables below stop after the first part: none of them has tried this step.
 5. **Process groups:** what hangs under one program and holds as much as it is no swarm when it is of several process groups. The largest
-   group ends alone, and nobody is next.
+   group ends alone, and nobody is next. A program sets its own group and that of its children until they call `execve`, no others' (SR11037).
+   Today a shell gives its jobs no groups, because the terminal does not answer its question (`JOBCONTROL-NEED.md`): until it does, the column of the
+   table that counts for typed jobs is "(g2)" without groups.
 6. **The first program:** its end is the end of the run. While it holds less than F, the largest of its branches and of its own copies goes,
    however small, also when there is no branch (SR11035). It holds what does not come back when all of its copies end: what it shares with them is its
    own, what each has alone is not. A server of 300 with six copies that share it holds 300, and no small helper ends for it: the run does.
@@ -69,6 +71,18 @@ editor with its server and python with its solver and breaks no cell.
 * **Who grows.** An idle editor of 150 goes before one of 110 that is growing. No rule over the sizes of one moment can tell. The log has, at every
   ending, what each of the eight largest held about ten seconds before, when 128 MB were left, and then. The choice does not go by it.
 * **A swarm whose starter has gone** is many small programs under the first one; a build beside it is one branch, and larger than any of them.
+* **Groups used against the rule. Still wrong:**
+
+  | case | ends | should end |
+  |---|---|---|
+  | a starter of 1 fills up to six workers of 60, all in one group | the six; then the starter with the next seven | the same |
+  | the same, each worker in a group of its own | one worker at each choice, six times of six; the starter lives, nobody else ends | the starter with all |
+  | a program joins the group of a neighbour, which the standard allows in one session (read, not run) | both, if their group is the largest | the one that joined |
+
+  What would cure the second: what a starter's branch has given at the choices of the last minute counts as that branch's when the next choice falls on
+  something it has forked since. That is the memory of the rest, kept for a group too, and no new constant. But then nobody can tell a shell
+  in which a person starts the next job from a program that evades. For the third: the group that a program was in at its `execve` counts, not one
+  it joined later. Neither is built.
 * **Sums when sets run out:** 4,096 choices of holders are kept. What a program holds alone is always known. Shared pages may find no set; then the
   sums say the most it can be, and the log says how many frames that concerns.
 

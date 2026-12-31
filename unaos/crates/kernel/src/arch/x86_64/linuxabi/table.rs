@@ -25,6 +25,10 @@ pub struct ProcInfo {
     pub pml4: u64,
     pub ppid: AtomicU32,
     pub pgid: AtomicU32,
+    /// The session: the pid of the process that began it.
+    pub sid: AtomicU32,
+    /// It has called `execve`: its parent sets its group no more.
+    execed: AtomicBool,
     /// SR11028, for the choice of who ends (`choice.rs`); `ppid` does not say it, for it changes when the parent ends. The NODE it is in, a
     /// program with its forks that run nothing else: the pid of the process that began it. Set at the fork, and anew at `execve`.
     pub unit: AtomicU32,
@@ -222,6 +226,7 @@ struct Dead {
     pid: u32,
     ppid: u32,
     pgid: u32,
+    sid: u32,
     status: i32,
 }
 
@@ -323,13 +328,70 @@ pub fn reap(pid: u32) {
     })
 }
 
-/// The process group of the ended process `pid`, after it was set to `to` when that is given.
-pub fn dead_group(pid: u32, to: Option<u32>) -> Option<u32> {
+/// `setpgid`: a program may put itself, or a child of its own that has not called `execve`, into the group of its own number or into one that is
+/// there, all in one session (SR11037). Else a program could put others into one group, and they would end for it (`choice.rs`).
+pub fn setpgid(me: &ProcInfo, pid: u64, pgid: u64) -> i64 {
+    const EPERM: i64 = 1;
+    const ESRCH: i64 = 3;
+    const EACCES: i64 = 13;
+    const EINVAL: i64 = 22;
+    let (pid, pgid) = (pid as i32, pgid as i32);
+    if pid < 0 || pgid < 0 {
+        return -EINVAL;
+    }
+    let who = if pid == 0 { me.pid } else { pid as u32 };
+    let g = if pgid == 0 { who } else { pgid as u32 };
+    let (mine, load) = (me.sid.load(Ordering::Acquire), |a: &AtomicU32| a.load(Ordering::Acquire));
     table(|t| {
-        let d = t.dead.iter_mut().find(|d| d.pid == pid)?;
-        d.pgid = to.unwrap_or(d.pgid);
-        Some(d.pgid)
+        // One that has ended keeps its group there until it is waited for, as the first of a pipe may have.
+        let there = g == who
+            || t.procs.iter().any(|i| !i.reaped.load(Ordering::Acquire) && load(&i.pgid) == g && load(&i.sid) == mine)
+            || t.dead.iter().any(|d| d.pgid == g && d.sid == mine);
+        if let Some(d) = t.dead.iter_mut().find(|d| d.pid == who && d.ppid == me.pid) {
+            // A shell names its child's group from both sides, and the child may be the faster.
+            if !there || d.sid != mine {
+                return -EPERM;
+            }
+            d.pgid = g;
+            return 0;
+        }
+        let Some(i) = t.procs.iter().find(|i| i.pid == who && !i.reaped.load(Ordering::Acquire)) else { return -ESRCH };
+        if who != me.pid && (load(&i.ppid) != me.pid || i.orphan.load(Ordering::Acquire)) {
+            return -ESRCH;
+        }
+        if who != me.pid && i.execed.load(Ordering::Acquire) {
+            return -EACCES;
+        }
+        if !there || load(&i.sid) != mine || load(&i.sid) == who {
+            return -EPERM;
+        }
+        i.pgid.store(g, Ordering::Release);
+        0
     })
+}
+
+/// `setsid`: a session and a group of its own, for one that heads no group.
+pub fn setsid(me: &ProcInfo) -> i64 {
+    table(|t| {
+        if t.procs.iter().any(|i| !i.reaped.load(Ordering::Acquire) && i.pgid.load(Ordering::Acquire) == me.pid) || t.dead.iter().any(|d| d.pgid == me.pid) {
+            return -1; // EPERM
+        }
+        me.sid.store(me.pid, Ordering::Release);
+        me.pgid.store(me.pid, Ordering::Release);
+        me.pid as i64
+    })
+}
+
+pub fn getsid(me: &ProcInfo, pid: u64) -> i64 {
+    match if pid as u32 == 0 { me.pid } else { pid as u32 } {
+        p if p == me.pid => me.sid.load(Ordering::Acquire) as i64,
+        p => find(p).map_or(-3, |i| i.sid.load(Ordering::Acquire) as i64), // ESRCH
+    }
+}
+
+/// The process group of the ended process `pid`.
+pub fn dead_group(pid: u32) -> Option<u32> {
+    table(|t| t.dead.iter().find(|d| d.pid == pid).map(|d| d.pgid))
 }
 
 /// `me` has ended: its children are under the first process now, and no one is left to wait for any of them: ended, they leave nothing.
@@ -477,6 +539,7 @@ pub fn register(i: &Arc<ProcInfo>, parent: Option<&ProcInfo>) -> bool {
                 i.unit.store(p.unit.load(Ordering::Acquire), Ordering::Release);
                 i.above.store(p.above.load(Ordering::Acquire), Ordering::Release);
                 i.maker.store(p.pid, Ordering::Release);
+                i.sid.store(p.sid.load(Ordering::Acquire), Ordering::Release);
             }
             t.procs.push(i.clone());
             super::holders::made(i.books.number);
@@ -487,6 +550,7 @@ pub fn register(i: &Arc<ProcInfo>, parent: Option<&ProcInfo>) -> bool {
 
 /// `i` runs a program of its own from now on (`execve`): it begins a node, and so does the fork it came from, if that had none (SR11028).
 pub fn starts(i: &ProcInfo) {
+    i.execed.store(true, Ordering::Release);
     table(|t| {
         begin_node(&t.procs, i);
         let maker = i.maker.load(Ordering::Acquire);
@@ -554,6 +618,8 @@ pub fn make_info(
         pml4,
         ppid: AtomicU32::new(ppid),
         pgid: AtomicU32::new(pgid),
+        sid: AtomicU32::new(pid),
+        execed: AtomicBool::new(false),
         unit: AtomicU32::new(pid),
         above: AtomicU32::new(0),
         maker: AtomicU32::new(0),
@@ -619,7 +685,7 @@ pub fn gc() {
             if dead.try_reserve(1).is_err() {
                 return true; // the next pass asks again
             }
-            dead.push(Dead { pid: i.pid, ppid: i.ppid.load(Ordering::Acquire), pgid: i.pgid.load(Ordering::Acquire), status: i.state.load(Ordering::Acquire) as i32 });
+            dead.push(Dead { pid: i.pid, ppid: i.ppid.load(Ordering::Acquire), pgid: i.pgid.load(Ordering::Acquire), sid: i.sid.load(Ordering::Acquire), status: i.state.load(Ordering::Acquire) as i32 });
             false
         })
     });
