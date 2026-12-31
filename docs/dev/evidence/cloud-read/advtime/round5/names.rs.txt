@@ -1,0 +1,46 @@
+// Fourth round (advtime), items 3 and 4: x = an entry's inode number, y = the times trailer, z = a folder's size, n = the roads made since ad223a026.
+include!("/root/unaos-bench/scratch/cloud/wave36/advtime/r5/gen.rs");
+use std::collections::BTreeSet;
+use unafs::{FileKind, fs::FileSystemError, fsck::Ways};
+type Fs = UnaFS<Mem>;
+fn img(b: &[u8]) -> Mem { Mem { b: b.to_vec(), log: None, cap: 0 } }
+fn hook() { unafs::clock::set_fine_clock_hook(|| unafs::clock::Now { at: unafs::clock::Stamp { secs: 1_800_000_000, ns: 123_456_789 }, fine: true, sure: true }) }
+/// inode -> what it holds (contents, kind), whatever its name is; and path -> inode
+fn holds(fs: &mut Fs) -> (BTreeMap<u64, String>, BTreeMap<String, u64>) {
+    let (mut h, mut p) = (BTreeMap::new(), BTreeMap::new()); let mut todo = vec![(String::new(), fs.superblock().root_inode)]; let mut was = BTreeSet::new();
+    while let Some((path, id)) = todo.pop() { p.insert(path.clone(), id); if !was.insert(id) { continue }
+        let s = match fs.read_inode(id) { Err(e) => format!("ERR {e}"), Ok(i) => if i.kind == FileKind::Directory { match fs.ls(id) { Err(e) => format!("ERR {e}"), Ok(v) => { for e in v { todo.push((format!("{path}/{}", e.name), e.inode_id)) } "folder".into() } } } else { match fs.read_data(id, 0, i.size) { Err(e) => format!("ERR {e}"), Ok(d) => format!("{} bytes {:x} {:?}", d.len(), unafs::hash::hash_bytes(&d), i.attributes) } } };
+        h.insert(id, s); }
+    (h, p)
+}
+/// a root with files and two folders; versions 6 and 7 stamp the parent in the inode
+fn vol(v: u32, snap: bool) -> (Vec<u8>, u64, u64) {
+    let mut fs = UnaFS::format_with_version(Mem::new(4), 4, v).unwrap(); let r = fs.superblock().root_inode;
+    let d = fs.mkdir(r, "folder".into()).unwrap(); let e = fs.mkdir(r, "second".into()).unwrap();
+    for k in 0..40u64 { let f = fs.create_file(d, format!("name{k:02}")).unwrap(); fs.write_data(f, 0, &vec![k as u8 + 1; 3000 + 200 * k as usize]).unwrap(); }
+    for k in 0..4u64 { let f = fs.create_file(e, format!("s{k}")).unwrap(); fs.write_data(f, 0, &vec![200 + k as u8; 6000]).unwrap(); let f = fs.create_file(r, format!("top{k}")).unwrap(); fs.write_data(f, 0, &vec![100 + k as u8; 9000]).unwrap(); }
+    if snap { fs.snapshot_create("s".into(), "p".into(), 1).unwrap(); }
+    assert!(fs.fsck(false).unwrap().is_clean()); (fs.into_device().b, r, d)
+}
+/// Every bit of a folder's list, and two bits (one in a name, one in a number), then ONE plain repair: is it clean, has every file its contents, has it its old name.
+#[test] fn r7_a_wrong_list_then_a_plain_repair() {
+    hook();
+    for v in [5u32, 7] { for snap in [false, true] { let (base, r, d) = vol(v, snap);
+        for (what, dir) in [("folder of 40", d), ("root of 6", r)] { for two in [false, true] {
+            let mut good = UnaFS::mount(img(&base)).unwrap(); let (h0, p0) = holds(&mut good); let i = good.read_inode(dir).unwrap(); let (at, len) = (i.chunks[0].physical_block as usize * BLK, i.size as usize);
+            let (mut refused, mut seen, mut clean, mut second, mut same, mut found, mut lost, mut threw, mut freed, mut noname) = (0, 0, 0, 0, 0, 0, 0, 0, 0u64, 0); let mut left = BTreeMap::<String, u32>::new(); let mut first = None;
+            let mut rng = Rng(7); let n = if two { 3000 } else { len * 8 };
+            for k in 0..n { let mut b = base.clone(); let bits: Vec<usize> = if two { (0..2).map(|_| rng.n(len as u64 * 8) as usize).collect() } else { vec![k] }; for bit in &bits { b[at + bit / 8] ^= 1 << (bit % 8); }
+                let Ok(mut fs) = UnaFS::mount(img(&b)) else { refused += 1; continue }; if fs.ls(dir).is_err() { refused += 1; continue }
+                seen += !fs.fsck(false).is_ok_and(|c| c.is_clean()) as u32;
+                let went = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| fs.fsck(true).map(|x| x.reclaimed_blocks))); let Ok(went) = went else { threw += 1; continue };
+                freed += went.as_ref().copied().unwrap_or(0);
+                let mut c = fs.fsck(false); if !c.as_ref().is_ok_and(|c| c.is_clean()) { let _ = fs.fsck(true); c = fs.fsck(false); second += c.as_ref().is_ok_and(|c| c.is_clean()) as u32; }
+                match (&went, &c) { (_, Ok(c)) if c.is_clean() => clean += 1, (w, c) => *left.entry(format!("repair {}; {:?}", w.as_ref().map_or_else(|e| format!("{e}"), |_| "ok".into()), c.as_ref().map_or_else(|e| format!("{e}"), |c| format!("{:?}", c.first().map(|s| s.split(':').next().unwrap_or("").to_string()))))).or_default() += 1 }
+                let (h, p) = holds(&mut fs); if h0.iter().any(|(i, x)| h.get(i) != Some(x)) { lost += 1; first.get_or_insert(bits.clone()); }
+                let ids: std::collections::BTreeSet<u64> = p.values().copied().collect(); if p0.values().any(|i| !ids.contains(i)) { noname += 1; first.get_or_insert(bits.clone()); }
+                if p == p0 { same += 1 } else if p.keys().any(|n| n.contains("found-")) { found += 1 }
+            }
+            println!("{} r7 v{v} snapshot={snap} {what}, {}: list refused {refused}; seen {seen}; clean after one repair {}, after two {clean}; all names as before {same}, some found-<id> {found}; a file under no name {noname}, contents lost {lost} {first:?}; given back {freed}; panicked {threw}; left {left:?}", if lost + threw + noname + left.len() as i32 == 0 { "holds" } else { "FAULT" }, if two { format!("{n} pairs of bits") } else { format!("{n} single bits") }, clean - second);
+        } } } }
+}

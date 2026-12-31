@@ -1,0 +1,209 @@
+== queue
+test q1_repair_then_drain_at_the_next_start ... note q1: the check with a waiting queue: clean true 0 leaked 0
+note q1: repair gave back 0
+note q1: repaired; the queue still holds Ok(1) entries
+note q1: the check right after: Ok(true)
+note q1: after the next start: Ok((true, 0, [], None))
+holds q1: a later file of Ok(3608576) bytes; []
+test q2_queue_waits_behind_a_damaged_snapshot_list ... note q2 the count, bit 0: opened, queue Ok(1), check Ok(Some("damaged inodes: 1, first 3"))
+note q2 the count, bit 0: accepted: Ok((2, false, Some("blocks without an owner: 2, first 79")))
+note q2 the count, bit 0: a second repair: Ok((0, false, None))
+note q2 the count, bit 0: repaired; the queue still holds Ok(1) entries
+note q2 the count, bit 0: the check right after: Ok(true)
+note q2 the count, bit 0: after the next start: Ok((true, 0, [], None))
+holds q2 the count, bit 0: a later file of Ok(3563520) bytes; []
+note q2 a byte in the entry: opened, queue Ok(0), check Ok(None)
+note q2 a byte in the entry: accepted: Ok((0, false, None))
+note q2 a byte in the entry: a second repair: Ok((0, false, None))
+note q2 a byte in the entry: repaired; the queue still holds Ok(0) entries
+note q2 a byte in the entry: the check right after: Ok(true)
+note q2 a byte in the entry: after the next start: Ok((true, 0, [], None))
+holds q2 a byte in the entry: a later file of Ok(3563520) bytes; []
+test q3_the_drain_of_a_drop_fails ... note q3: write 9 of the drop failed (Storage error: IO Error: one failed write), the queue holds 1, standing Settled; repair: Ok(0)
+note q3: repaired; the queue still holds Ok(0) entries
+note q3: the check right after: Ok(true)
+note q3: after the next start: Ok((true, 0, [], None))
+holds q3: a later file of Ok(3608576) bytes; []
+note q3: write 10 of the drop failed (Storage error: IO Error: one failed write), the queue holds 1, standing Settled; repair: Ok(0)
+note q3: write 11 of the drop failed (Storage error: IO Error: one failed write), the queue holds 1, standing Settled; repair: Ok(0)
+note q3: write 12 of the drop failed (Storage error: IO Error: one failed write), the queue holds 1, standing Settled; repair: Ok(0)
+note q3: write 13 of the drop failed (Storage error: IO Error: one failed write), the queue holds 1, standing Settled; repair: Ok(0)
+note q3: write 14 of the drop failed (Storage error: IO Error: one failed write), the queue holds 1, standing Settled; repair: Ok(0)
+note q3: write 15 of the drop failed (Storage error: IO Error: one failed write), the queue holds 1, standing Settled; repair: Ok(0)
+note q3: 7 of 60 places leave a queue that waits
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.26s
+== queue2
+test r1_constructors ... note r1 full=false: snapshot_drop_enqueue in a writable mount: queue 1 in that instance
+holds r1 full=false: fsck(true) IN THAT INSTANCE gave back Some(0); UnaFS::mount after it: 0 counted too low, alive whole true
+holds r1 full=false: UnaFS::mount: queue 0, clean true, fsck(true) after it gave back Some(0), then 0 too low, alive whole true
+note r1 full=false: UnaFS::mount_view: queue 1, read_only false, clean true, fsck(true) Err("This mount refuses changes until it is remounted (its last failed commit could not be settled against the medium)")
+note r1 full=true: snapshot_drop_enqueue in a writable mount: queue 1 in that instance
+holds r1 full=true: fsck(true) IN THAT INSTANCE gave back Some(0); UnaFS::mount after it: 0 counted too low, alive whole true
+holds r1 full=true: UnaFS::mount: queue 0, clean true, fsck(true) after it gave back Some(0), then 0 too low, alive whole true
+note r1 full=true: UnaFS::mount_view: queue 1, read_only false, clean true, fsck(true) Err("This mount refuses changes until it is remounted (its last failed commit could not be settled against the medium)")
+test r2_power_cut_at_every_write_of_the_drain ... holds r2 full=false, the drain of UnaFS::mount, run 0 (0 = nothing of the last flush lost, else half): 12 cuts; not mounted 0; queue still waits after the next UnaFS::mount 0; unclean 0; repair gave back 0; counted too low later 0; alive damaged 0
+holds r2 full=false, the drain of UnaFS::mount, run 1 (0 = nothing of the last flush lost, else half): 12 cuts; not mounted 0; queue still waits after the next UnaFS::mount 0; unclean 0; repair gave back 0; counted too low later 0; alive damaged 0
+holds r2 full=false, the drain of UnaFS::mount, run 2 (0 = nothing of the last flush lost, else half): 12 cuts; not mounted 0; queue still waits after the next UnaFS::mount 0; unclean 0; repair gave back 0; counted too low later 0; alive damaged 0
+holds r2 full=false, the drain of UnaFS::mount, run 3 (0 = nothing of the last flush lost, else half): 12 cuts; not mounted 0; queue still waits after the next UnaFS::mount 0; unclean 0; repair gave back 0; counted too low later 0; alive damaged 0
+holds r2 full=false, the whole of snapshot_drop, run 0 (0 = nothing of the last flush lost, else half): 23 cuts; not mounted 0; queue still waits after the next UnaFS::mount 0; unclean 0; repair gave back 0; counted too low later 0; alive damaged 0
+holds r2 full=false, the whole of snapshot_drop, run 1 (0 = nothing of the last flush lost, else half): 23 cuts; not mounted 0; queue still waits after the next UnaFS::mount 0; unclean 0; repair gave back 0; counted too low later 0; alive damaged 0
+holds r2 full=false, the whole of snapshot_drop, run 2 (0 = nothing of the last flush lost, else half): 23 cuts; not mounted 0; queue still waits after the next UnaFS::mount 0; unclean 0; repair gave back 0; counted too low later 0; alive damaged 0
+holds r2 full=false, the whole of snapshot_drop, run 3 (0 = nothing of the last flush lost, else half): 23 cuts; not mounted 0; queue still waits after the next UnaFS::mount 0; unclean 0; repair gave back 0; counted too low later 0; alive damaged 0
+holds r2 full=true, the drain of UnaFS::mount, run 0 (0 = nothing of the last flush lost, else half): 12 cuts; not mounted 0; queue still waits after the next UnaFS::mount 0; unclean 0; repair gave back 0; counted too low later 0; alive damaged 0
+holds r2 full=true, the drain of UnaFS::mount, run 1 (0 = nothing of the last flush lost, else half): 12 cuts; not mounted 0; queue still waits after the next UnaFS::mount 0; unclean 0; repair gave back 0; counted too low later 0; alive damaged 0
+holds r2 full=true, the drain of UnaFS::mount, run 2 (0 = nothing of the last flush lost, else half): 12 cuts; not mounted 0; queue still waits after the next UnaFS::mount 0; unclean 0; repair gave back 0; counted too low later 0; alive damaged 0
+holds r2 full=true, the drain of UnaFS::mount, run 3 (0 = nothing of the last flush lost, else half): 12 cuts; not mounted 0; queue still waits after the next UnaFS::mount 0; unclean 0; repair gave back 0; counted too low later 0; alive damaged 0
+holds r2 full=true, the whole of snapshot_drop, run 0 (0 = nothing of the last flush lost, else half): 23 cuts; not mounted 0; queue still waits after the next UnaFS::mount 0; unclean 0; repair gave back 0; counted too low later 0; alive damaged 0
+holds r2 full=true, the whole of snapshot_drop, run 1 (0 = nothing of the last flush lost, else half): 23 cuts; not mounted 0; queue still waits after the next UnaFS::mount 0; unclean 0; repair gave back 0; counted too low later 0; alive damaged 0
+holds r2 full=true, the whole of snapshot_drop, run 2 (0 = nothing of the last flush lost, else half): 23 cuts; not mounted 0; queue still waits after the next UnaFS::mount 0; unclean 0; repair gave back 0; counted too low later 0; alive damaged 0
+holds r2 full=true, the whole of snapshot_drop, run 3 (0 = nothing of the last flush lost, else half): 23 cuts; not mounted 0; queue still waits after the next UnaFS::mount 0; unclean 0; repair gave back 0; counted too low later 0; alive damaged 0
+test r3_a_failed_device_call ... holds r3 UnaFS::mount with a waiting queue, that one call fails: 11 calls; answered an error 9; the instance lives on with a queue that waits 0; fsck(true) there gave blocks back 0, clean after 0; after the next start blocks counted too low 0, alive overwritten 0
+holds r3 UnaFS::mount with a waiting queue, every call from that one on fails: 11 calls; answered an error 10; the instance lives on with a queue that waits 0; fsck(true) there gave blocks back 0, clean after 0; after the next start blocks counted too low 0, alive overwritten 0
+holds r3 snapshot_drop on a writable mount, that one call fails: 22 calls; answered an error 19; the instance lives on with a queue that waits 8; fsck(true) there gave blocks back 0, clean after 8; after the next start blocks counted too low 0, alive overwritten 0
+holds r3 snapshot_drop on a writable mount, every call from that one on fails: 22 calls; answered an error 21; the instance lives on with a queue that waits 9; fsck(true) there gave blocks back 0, clean after 7; after the next start blocks counted too low 0, alive overwritten 0
+test r4_one_bit_and_an_ordinary_mount ... FAULT r4 snapshot list: inode: 1600 bits; no mount 0; UnaFS::mount returns with the queue waiting 536; fsck(true) there gave back 0, later counted too low 48; after accept: refused 0, gave back 535, counted too low 0, alive overwritten 0
+note r4 snapshot list: contents bit 213: the check: Storage error: Allocation of 1073742336 bytes refused (corrupt or hostile geometry)
+FAULT r4 snapshot list: contents: 464 bits; no mount 0; UnaFS::mount returns with the queue waiting 315; fsck(true) there gave back 0, later counted too low 1; after accept: refused 1, gave back 194, counted too low 0, alive overwritten 0
+FAULT r4 reclaim queue: inode: 1600 bits; no mount 0; UnaFS::mount returns with the queue waiting 536; fsck(true) there gave back 0, later counted too low 50; after accept: refused 0, gave back 536, counted too low 0, alive overwritten 0
+FAULT r4 reclaim queue: contents: 3200 bits; no mount 0; UnaFS::mount returns with the queue waiting 280; fsck(true) there gave back 6, later counted too low 146; after accept: refused 0, gave back 249, counted too low 0, alive overwritten 0
+FAULT r4 root folder: inode: 1600 bits; no mount 0; UnaFS::mount returns with the queue waiting 336; fsck(true) there gave back 0, later counted too low 44; after accept: refused 0, gave back 336, counted too low 0, alive overwritten 0
+holds r4 root folder: contents: 264 bits; no mount 0; UnaFS::mount returns with the queue waiting 0; fsck(true) there gave back 0, later counted too low 0; after accept: refused 0, gave back 0, counted too low 0, alive overwritten 0
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 88.89s
+== adv3
+test f01_the_newest_file_in_the_same_folder_is_not_looked_at ... FAULT f01: held lock=true, one folder: out T+200.000000000 src edited after it T+0.000000014
+FAULT f01: held lock=false, one folder: out T+200.000000000 src edited after it T+0.000000014
+test f02_the_second_mount ... FAULT f02: held lock=true, after one more mount: b was T+500.000000000 edited T+100.000000015
+FAULT f02: held lock=false, after one more mount: b was T+500.000000000 edited T+100.000000015
+test f03_a_program_s_time_feeds_the_mark ... holds f03: the clock runs at T+0, set by someone=false: a new file is dated T+0.000000000
+holds f03: the clock runs at T+0, set by someone=true: a new file is dated T+0.000000000
+test f04_touch_as_the_kernel_calls_it ... FAULT f04: held lock=true: a was T+100.000000000 touched T+0.000000011
+FAULT f04: held lock=false: a was T+100.000000000 touched T+0.000000011
+test f05_no_mark_and_a_clock_that_reads_behind ... holds f05: marked=true, clock back not at all: out T+100000.000000000 src edited T+100000.000000001 out again T+100000.000000002
+FAULT f05: marked=false, clock back not at all: out T+100000.000000000 src edited T+100000.000000000 out again T+100000.000000001
+holds f05: marked=true, clock back one tick: out T+100000.000000000 src edited T+100000.000000001 out again T+100000.000000002
+FAULT f05: marked=false, clock back one tick: out T+100000.000000000 src edited T+99999.999999999 out again T+100000.000000000
+holds f05: marked=true, clock back 1 s: out T+100000.000000000 src edited T+100000.000000001 out again T+100000.000000002
+FAULT f05: marked=false, clock back 1 s: out T+100000.000000000 src edited T+99999.000000000 out again T+99999.000000001
+holds f05: marked=true, clock back 3 hours: out T+100000.000000000 src edited T+100000.000000001 out again T+100000.000000002
+FAULT f05: marked=false, clock back 3 hours: out T+100000.000000000 src edited T+89200.000000000 out again T+89200.000000001
+test f06_two_volumes_and_a_clock_set_later ... holds f06: two volumes: a T+0.000000008 -> T+0.000000011, b T+9000.000000000 -> T+9000.000000003
+holds f06: mounted before the clock is set: y T-22774400.001000011 then x T+0.000000000
+test f07_the_folders_a_file_was_moved_from_or_a_time_past_2100 ... note  f07: a file dated 2100 (a program's time) edited with no reading: T+100.000000012
+test f08_the_ordinary_mounted_volume_over_clock_steps ... holds f08: 1296 writes on a marked volume, clock back by 0, 1 tick, 1 s, 3 h, held, none, in every order: 0 went back
+test g01_a_change_given_up_at_every_device_call ... holds g01: 597 points given up in 9 operations x reload, go on, mount (35 had landed, 0 could not be read again): 0 lost the mark, first []
+test g02_a_refused_change_inside_a_batch ... FAULT g02: a lone stamp (touch whose record is refused) (it took a time: true): out T+100.000000000 src edited T+99.000000000
+holds g02: create over a taken name (it took a time: false): out T+100.000000000 src edited T+100.000000001
+holds g02: rename onto a taken name (it took a time: false): out T+100.000000000 src edited T+100.000000001
+holds g02: mkdir over a taken name (it took a time: false): out T+100.000000000 src edited T+100.000000001
+holds g02: write past the end of the disk (it took a time: false): out T+100.000000000 src edited T+100.000000001
+FAULT g02: attribute too large (it took a time: true): out T+100.000000000 src edited T+99.000000000
+holds g02: remove an attribute that is not there (it took a time: false): out T+100.000000000 src edited T+100.000000001
+test g03_a_lone_stamp_then_a_commit ... FAULT g03: a stamp, then an empty commit (it wrote a root: true), a mount: out T+100.000000000 src T+99.000000000
+test g04_a_change_that_landed_is_not_undone ... holds g04: 5 ways a going-back lands; the wrong date came back in 0
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.03s
+== cases
+test k01_the_way_out_with_a_healthy_file_beside ...   k01 damaged: clean=false given back=0
+FAULT k01: the damaged file deleted (true), repair clean=false given back=0; again clean=false given back=0; free 15436 -> 15436; the other file reads whole: true
+thread 'k02_a_name_with_a_nul_in_it' (19853) panicked at tests/cases.rs:79:46:
+called `Result::unwrap()` on an `Err` value: Inode(BadMeta("a name holds a NUL"))
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test k03_one_bit_of_the_snapshot_index ... holds k03: snapshot 3 of 1000 blocks: dry clean=false given back=0; repair clean=false given back=0; then clean=false given back=0; snapshots listed Err(CorruptVolume("a damaged list: it ends before its contents do"))
+test k04_one_bit_of_the_reclaim_queue ... holds k04: queue of 448 bytes, 3584 flips: mount refused 0, not clean afterwards 1568, a live file OVERWRITTEN 0 (first bit None)
+test k05_an_inode_block_of_a_snapshot_gone_to_zeros ... holds k05: a write that never arrived: dry clean=false given back=0; repair clean=false given back=0; then clean=false given back=0
+test k06_one_bit_of_the_unused_tail_of_a_record ... holds k06: the root folder: create ok, write ok, set attribute ok, delete ok, snapshot ok; repair first clean=true given back=0, last clean=true given back=0
+holds k06: the attribute index: create ok, write ok, set attribute ok, delete ok, snapshot ok; repair first clean=true given back=0, last clean=true given back=0
+holds k06: the snapshot index: create ok, write ok, set attribute ok, delete ok, snapshot ok; repair first clean=true given back=0, last clean=true given back=0
+holds k06: the reclaim queue: create ok, write ok, set attribute ok, delete ok, snapshot ok; repair first clean=true given back=0, last clean=true given back=0
+holds k06: a file: create ok, write ok, set attribute ok, delete ok, snapshot ok; repair first clean=true given back=0, last clean=true given back=0
+test k07_a_row_of_a_record_not_read_whole ... FAULT k07: one bit of the record of a file owned by alice, 32317 that still read: get_attribute(owner) says there is none for 40; has_row says surely none for 40 (first bit Some(487))
+test k08_one_bit_of_a_folder_s_list ... holds k08: a folder of 5 now lists Err(CorruptVolume("a damaged list: it ends before its contents do")); clean=false given back=0
+test k09_a_damaged_folder_has_no_way_out ... holds k09: one bit in the tail of a folder's record: delete the file in it true, move it out false, remove the folder true, rename it false; repair clean=true given back=0
+test result: FAILED. 8 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 429.06s
+error: test failed, to rerun pass `--test cases`
+error: test failed, to rerun pass `--test cases`
+== w2
+test w2_two_records_one_block ... holds w2: file points at a live file's block: dry (clean, doubt) Ok(Ok((false, true))), repair (freed, clean, landed on) Some((0, false, None))
+holds w2: file points at a folder's records: dry (clean, doubt) Ok(Ok((false, true))), repair (freed, clean, landed on) Some((0, false, None))
+holds w2: file points at a block only the snapshot has: dry (clean, doubt) Ok(Ok((false, true))), repair (freed, clean, landed on) Some((0, false, None))
+holds w2: file points at a kept version's block: dry (clean, doubt) Ok(Ok((false, true))), repair (freed, clean, landed on) Some((0, false, None))
+holds w2: file points at the root folder's records: dry (clean, doubt) Ok(Ok((false, true))), repair (freed, clean, landed on) Some((0, false, None))
+holds w2: file points at block 1, the root records: dry (clean, doubt) Ok(Ok((false, true))), repair (freed, clean, landed on) Some((0, false, None))
+holds w2: file points at block 0: dry (clean, doubt) Ok(Ok((false, true))), repair (freed, clean, landed on) Some((0, false, None))
+holds w2: file points at a free block: dry (clean, doubt) Ok(Ok((false, true))), repair (freed, clean, landed on) Some((0, false, None))
+holds w2: file points at past the end: dry (clean, doubt) Ok(Ok((false, true))), repair (freed, clean, landed on) Some((0, false, None))
+holds w2: folder points at a live file's block: dry (clean, doubt) Ok(Ok((false, true))), repair (freed, clean, landed on) Some((0, false, None))
+holds w2: folder points at a block only the snapshot has: dry (clean, doubt) Ok(Ok((false, true))), repair (freed, clean, landed on) Some((0, false, None))
+holds w2: folder points at a kept version's block: dry (clean, doubt) Ok(Ok((false, true))), repair (freed, clean, landed on) Some((0, false, None))
+holds w2: folder points at the root folder's records: dry (clean, doubt) Ok(Ok((false, true))), repair (freed, clean, landed on) Some((0, false, None))
+holds w2: folder points at block 1, the root records: dry (clean, doubt) Ok(Ok((false, true))), repair (freed, clean, landed on) Some((0, false, None))
+holds w2: folder points at block 0: dry (clean, doubt) Ok(Ok((false, true))), repair (freed, clean, landed on) Some((0, false, None))
+holds w2: folder points at a free block: dry (clean, doubt) Ok(Ok((false, true))), repair (freed, clean, landed on) Some((0, false, None))
+holds w2: folder points at past the end: dry (clean, doubt) Ok(Ok((false, true))), repair (freed, clean, landed on) Some((0, false, None))
+holds w2: file with versions points at a live file's block: dry (clean, doubt) Ok(Ok((false, true))), repair (freed, clean, landed on) Some((0, false, None))
+holds w2: file with versions points at a folder's records: dry (clean, doubt) Ok(Ok((false, true))), repair (freed, clean, landed on) Some((0, false, None))
+holds w2: file with versions points at a block only the snapshot has: dry (clean, doubt) Ok(Ok((false, true))), repair (freed, clean, landed on) Some((0, false, None))
+holds w2: file with versions points at a kept version's block: dry (clean, doubt) Ok(Ok((false, true))), repair (freed, clean, landed on) Some((0, false, None))
+holds w2: file with versions points at the root folder's records: dry (clean, doubt) Ok(Ok((false, true))), repair (freed, clean, landed on) Some((0, false, None))
+holds w2: file with versions points at block 1, the root records: dry (clean, doubt) Ok(Ok((false, true))), repair (freed, clean, landed on) Some((0, false, None))
+holds w2: file with versions points at block 0: dry (clean, doubt) Ok(Ok((false, true))), repair (freed, clean, landed on) Some((0, false, None))
+holds w2: file with versions points at a free block: dry (clean, doubt) Ok(Ok((false, true))), repair (freed, clean, landed on) Some((0, false, None))
+holds w2: file with versions points at past the end: dry (clean, doubt) Ok(Ok((false, true))), repair (freed, clean, landed on) Some((0, false, None))
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.05s
+== w4
+test w4_two_sectors_at_once ... holds w4: 28 pairs of zeroed sectors of inodes: repair freed blocks in 0: []
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.02s
+== w6
+test w6_dropping_a_snapshot_with_one_flipped_bit ... holds w6: a snapshot's inode with one flipped bit, then the snapshot dropped (1120 times): a new file landed on a live one in 0: []
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; finished in 56.99s
+== w6_nolook
+test w6_dropping_a_snapshot_with_one_flipped_bit ... FAULT w6: a snapshot's inode with one flipped bit, then the snapshot dropped (1120 times): a new file landed on a live one in 33: [(36, 0, "/folder/in2"), (36, 3, "/folder/in1"), (36, 4, "/kept"), (36, 5, "/kept")]
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; finished in 71.91s
+== w8
+test w8_a_lost_piece_written_over ... FAULT w8 4 bytes in the lost block (pieces read [8192, 8192, 4096, 12288, 8192], change taken true): (clean, doubt, given back) damaged Ok((false, true, 0)), repair Ok((false, true, 0)); after the change Ok((false, false, 0)), repair Ok((false, false, 1)), at last Ok((true, false, 0)); 4092 of the 4096 bytes read as zero
+holds w8 append of 4 bytes (pieces read [8192, 8192, 4096, 12288, 8192], change taken true): (clean, doubt, given back) damaged Ok((false, true, 0)), repair Ok((false, true, 0)); after the change Ok((false, true, 0)), repair Ok((false, true, 0)), at last Ok((false, true, 0)); 4096 of the 4096 bytes read as zero
+holds w8 nothing (pieces read [8192, 8192, 4096, 12288, 8192], change taken true): (clean, doubt, given back) damaged Ok((false, true, 0)), repair Ok((false, true, 0)); after the change Ok((false, true, 0)), repair Ok((false, true, 0)), at last Ok((false, true, 0)); 4096 of the 4096 bytes read as zero
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.02s
+== w9
+test w9_a_folder_whose_list_reads_as_a_hole ... holds w9 root: 64 flips; repair held 64; the folder of 4 lists nothing and no error 0; a file made all the same 0, after which the others are gone from the list 0, and the volume is clean 0; first (byte, bit, names before, names after, given back, clean) None
+holds w9 folder: 64 flips; repair held 64; the folder of 5 lists nothing and no error 0; a file made all the same 0, after which the others are gone from the list 0, and the volume is clean 0; first (byte, bit, names before, names after, given back, clean) None
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.03s
+== w5, stopped part way
+test w5_older_volumes ... holds w5 version 3, root: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 0; []
+holds w5 version 3, folder: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 0; []
+holds w5 version 3, file: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 41; []
+holds w5 version 3, file with versions: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 40; []
+holds w5 version 3, other: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 41; []
+holds w5 version 3, attribute index: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 0; []
+holds w5 version 3, snapshot index: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 0; []
+holds w5 version 3, reclaim queue: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 0; []
+holds w5 version 4, root: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 0; []
+holds w5 version 4, folder: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 0; []
+holds w5 version 4, file: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 41; []
+holds w5 version 4, file with versions: 32769 damages, repair freed blocks in 0, a new file landed on another in 0, clean over a loss 40; []
+== n1
+test n1_accept_everything_named ... FAULT n1 snapshot=false root: record: not opened 0, called unclean 790: clean after a plain repair 166, after accepting what is named 559, no way out 65, panics 0; clean although another inode's contents are gone 0; a file written after it lands on another 0; unclean after a start 0; {"check: Entry not found": 59, "check: Not a directory": 4, "still: Some(\"dama
+FAULT n1 snapshot=false root: contents: not opened 0, called unclean 1233: clean after a plain repair 566, after accepting what is named 655, no way out 12, panics 0; clean although another inode's contents are gone 0; a file written after it lands on another 0; unclean after a start 0; {"still: Some(\"damaged inodes: , first \")": 12} []
+FAULT n1 snapshot=false folder: record: not opened 0, called unclean 839: clean after a plain repair 276, after accepting what is named 561, no way out 2, panics 0; clean although another inode's contents are gone 0; a file written after it lands on another 0; unclean after a start 0; {"still: Some(\"damaged inodes: , first \")": 2} []
+FAULT n1 snapshot=false folder: contents: not opened 0, called unclean 1177: clean after a plain repair 517, after accepting what is named 648, no way out 12, panics 0; clean although another inode's contents are gone 0; a file written after it lands on another 0; unclean after a start 0; {"still: Some(\"damaged inodes: , first \")": 12} []
+FAULT n1 snapshot=false deep folder: record: not opened 0, called unclean 823: clean after a plain repair 262, after accepting what is named 559, no way out 2, panics 0; clean although another inode's contents are gone 0; a file written after it lands on another 0; unclean after a start 0; {"still: Some(\"damaged inodes: , first \")": 2} []
+FAULT n1 snapshot=false deep folder: contents: not opened 0, called unclean 1065: clean after a plain repair 495, after accepting what is named 560, no way out 10, panics 0; clean although another inode's contents are gone 0; a file written after it lands on another 0; unclean after a start 0; {"still: Some(\"damaged inodes: , first \")": 10} []
+FAULT n1 snapshot=false attribute index: record: not opened 0, called unclean 727: clean after a plain repair 166, after accepting what is named 559, no way out 2, panics 0; clean although another inode's contents are gone 0; a file written after it lands on another 0; unclean after a start 0; {"still: Some(\"damaged inodes: , first \")": 2} []
+holds n1 snapshot=false attribute index: contents: not opened 0, called unclean 321: clean after a plain repair 0, after accepting what is named 321, no way out 0, panics 0; clean although another inode's contents are gone 0; a file written after it lands on another 0; unclean after a start 0; {} []
+FAULT n1 snapshot=false snapshot list: record: not opened 0, called unclean 727: clean after a plain repair 166, after accepting what is named 559, no way out 2, panics 0; clean although another inode's contents are gone 0; a file written after it lands on another 0; unclean after a start 0; {"still: Some(\"damaged inodes: , first \")": 2} []
+holds n1 snapshot=false snapshot list: contents: not opened 0, called unclean 64: clean after a plain repair 0, after accepting what is named 64, no way out 0, panics 0; clean although another inode's contents are gone 0; a file written after it lands on another 0; unclean after a start 0; {} []
+FAULT n1 snapshot=false reclaim queue: record: not opened 0, called unclean 1778: clean after a plain repair 1101, after accepting what is named 675, no way out 2, panics 0; clean although another inode's contents are gone 0; a file written after it lands on another 0; unclean after a start 0; {"still: Some(\"damaged inodes: , first \")": 2} []
+holds n1 snapshot=false reclaim queue: contents: not opened 0, called unclean 64: clean after a plain repair 0, after accepting what is named 64, no way out 0, panics 0; clean although another inode's contents are gone 0; a file written after it lands on another 0; unclean after a start 0; {} []
+FAULT n1 snapshot=false file with versions: record: not opened 0, called unclean 1609: clean after a plain repair 386, after accepting what is named 197, no way out 1026, panics 0; clean although another inode's contents are gone 0; a file written after it lands on another 0; unclean after a start 0; {"Corrupt volume: a file whose record cannot be read: it can only be forgotten": 582, "Corrupt vol
+FAULT n1 snapshot=true root: record: not opened 0, called unclean 790: clean after a plain repair 0, after accepting what is named 559, no way out 231, panics 0; clean although another inode's contents are gone 0; a file written after it lands on another 0; unclean after a start 0; {"check: Entry not found": 59, "check: Not a directory": 4, "still: Some(\"damaged inodes: , first \")": 2, "still: S
+FAULT n1 snapshot=true root: contents: not opened 0, called unclean 1233: clean after a plain repair 172, after accepting what is named 655, no way out 406, panics 0; clean although another inode's contents are gone 0; a file written after it lands on another 0; unclean after a start 0; {"still: Some(\"damaged inodes: , first \")": 12, "still: Some(\"snapshots with a damaged trailer: , first \")":
+FAULT n1 snapshot=true folder: record: not opened 0, called unclean 839: clean after a plain repair 106, after accepting what is named 561, no way out 172, panics 0; clean although another inode's contents are gone 0; a file written after it lands on another 0; unclean after a start 0; {"still: Some(\"damaged inodes: , first \")": 2, "still: Some(\"snapshots with a damaged trailer: , first \")": 1
+FAULT n1 snapshot=true folder: contents: not opened 0, called unclean 1177: clean after a plain repair 123, after accepting what is named 648, no way out 406, panics 0; clean although another inode's contents are gone 0; a file written after it lands on another 0; unclean after a start 0; {"still: Some(\"damaged inodes: , first \")": 12, "still: Some(\"snapshots with a damaged trailer: , first \")
+FAULT n1 snapshot=true deep folder: record: not opened 0, called unclean 823: clean after a plain repair 92, after accepting what is named 559, no way out 172, panics 0; clean although another inode's contents are gone 0; a file written after it lands on another 0; unclean after a start 0; {"still: Some(\"damaged inodes: , first \")": 2, "still: Some(\"snapshots with a damaged trailer: , first \")
+FAULT n1 snapshot=true deep folder: contents: not opened 0, called unclean 1065: clean after a plain repair 165, after accepting what is named 560, no way out 340, panics 0; clean although another inode's contents are gone 0; a file written after it lands on another 0; unclean after a start 0; {"still: Some(\"damaged inodes: , first \")": 10, "still: Some(\"snapshots with a damaged trailer: , firs
+FAULT n1 snapshot=true attribute index: record: not opened 0, called unclean 727: clean after a plain repair 0, after accepting what is named 559, no way out 168, panics 0; clean although another inode's contents are gone 0; a file written after it lands on another 0; unclean after a start 0; {"still: Some(\"damaged inodes: , first \")": 2, "still: Some(\"snapshots with a damaged trailer: , first 
+holds n1 snapshot=true attribute index: contents: not opened 0, called unclean 321: clean after a plain repair 0, after accepting what is named 321, no way out 0, panics 0; clean although another inode's contents are gone 0; a file written after it lands on another 0; unclean after a start 0; {} []
+FAULT n1 snapshot=true snapshot list: record: not opened 0, called unclean 727: clean after a plain repair 166, after accepting what is named 559, no way out 2, panics 0; clean although another inode's contents are gone 0; a file written after it lands on another 0; unclean after a start 0; {"still: Some(\"damaged inodes: , first \")": 2} []
+FAULT n1 snapshot=true snapshot list: contents: not opened 0, called unclean 316: clean after a plain repair 0, after accepting what is named 315, no way out 1, panics 0; clean although another inode's contents are gone 0; a file written after it lands on another 0; unclean after a start 0; {"check: Storage error: Allocation of  bytes refused (corrupt or hostile geometry)": 1} []
+FAULT n1 snapshot=true reclaim queue: record: not opened 0, called unclean 1778: clean after a plain repair 864, after accepting what is named 675, no way out 239, panics 0; clean although another inode's contents are gone 0; a file written after it lands on another 0; unclean after a start 0; {"still: Some(\"damaged inodes: , first \")": 2, "still: Some(\"snapshots with a damaged trailer: , first
+holds n1 snapshot=true reclaim queue: contents: not opened 0, called unclean 64: clean after a plain repair 0, after accepting what is named 64, no way out 0, panics 0; clean although another inode's contents are gone 0; a file written after it lands on another 0; unclean after a start 0; {} []
+FAULT n1 snapshot=true file with versions: record: not opened 0, called unclean 1609: clean after a plain repair 220, after accepting what is named 196, no way out 1193, panics 0; clean although another inode's contents are gone 0; a file written after it lands on another 0; unclean after a start 0; {"Corrupt volume: a file whose record cannot be read: it can only be forgotten": 582, "Corrupt volu

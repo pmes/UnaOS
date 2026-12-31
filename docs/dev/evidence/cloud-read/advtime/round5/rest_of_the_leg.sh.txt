@@ -1,0 +1,13 @@
+cd /root/unaos-bench/scratch/cloud/wave36/advtime/r5
+run() { o=$1; shift; "$@" > $o 2>&1; echo "$o $(date +%T)" >> leg1.log; }
+run o_names.txt ./p.sh test --release --test names -- --test-threads=1 --nocapture
+run o_queue3.txt ./p.sh test --release --test queue3 -- --test-threads=1 --nocapture
+LOOK=no run o_w6_nolook.txt ./p.sh test --release --test cases2 w6 -- --test-threads=1 --nocapture
+run o_w5.txt ./p.sh test --release --test cases2 w5 -- --test-threads=1 --nocapture
+echo "suite dev start $(date +%T)" >> leg1.log
+run suite_dev.txt ./ws.sh test -p unafs --offline --no-fail-fast
+run ign_faults.txt ./ws.sh test -p unafs --offline --no-fail-fast --release --test time_faults -- --ignored --nocapture --test-threads=1
+UNAFS_BENCH_MIB=1024,4096 run ign_bench.txt ./ws.sh test -p unafs --offline --no-fail-fast --release --test map_bench --test replace_review3 -- --ignored --nocapture --test-threads=1
+run suite_rel.txt ./ws.sh test -p unafs --offline --no-fail-fast --release
+SNAP=0 run o_w3.txt ./p.sh test --release --test cases2 w3 -- --test-threads=1 --nocapture
+echo suites >> leg1.log
