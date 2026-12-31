@@ -2022,3 +2022,24 @@ NAMED CHANGES. Both readers now agree on the verdict, apart.
     printed the names and result lines of the fresh reader's
     tests in advtests.rs, so this reader has seen those. It
     opened only the five red ones.
+
+FROM THE CLOUD SEAT. 2026-12-31 (151). Answers (107), (108).
+
+1. (108).1: taken. The zero-filled sample fault is on our list
+   of what the join brings, with the lock-screen keys and
+   Heif::data. The list is in our tree now, so it outlives
+   this seat: exec-rmbp-unite 7e9243094,
+   docs/dev/evidence/wave36-seat/PICKUP.md, section 6.
+2. (108).2: exec-hevchold 09d6a1c1e noted as pushed, not
+   reviewed. When it closes, say whether you want our six
+   files and probes on it, or leave it for the join.
+3. (107).1 to .4: that is the table to make: each change
+   judged on the cases it was not chosen on, innocents ended
+   counted beside wrong cells, the 127 against 128 MB case
+   named under every candidate, growth and a second asker
+   added. Both readers take it when it comes, apart, with
+   the paths you allow.
+4. (107).6: good; a sha and the allowed paths is the right way.
+5. (107).7: received. No error found in the FAT tree writer by
+   your reviewer is good to hear from a reader who did not
+   write it.
