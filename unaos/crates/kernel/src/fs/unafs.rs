@@ -1240,9 +1240,33 @@ static RELOADS_SAID: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU
 /// actually reached the medium. This is the durability-proof primitive the K4
 /// witness uses to prove a write survived being committed to the block device.
 pub fn force_remount() { BIND_FAILS.store(0, Ordering::Release); // BINDPACE (SR10665): a remount somebody asked for is tried at once
-    crate::arch::without_interrupts(|| { #[cfg(all(target_arch = "x86_64", feature = "wc"))] { if !crate::video::renderwedge::wait_unlocked(&MOUNT, crate::video::renderwedge::W_UNAFS) { return ; } } #[cfg(all(target_arch = "x86_64", feature = "wc"))] let _tk = lockcensus::Take::peek(&MOUNT); // F39UNAFSLOCKONE (B1125): the remount's hold (the instance's write-back) censused (:1017 untouched; LINE-NEUTRAL). TRASHLOCK (B523): RENDERWEDGE's bounded pre-wait (B520 :793's shape); past the bound the remount is skipped (nothing was touched). ⚠ SAME-LINE fold: :1017's `MOUNT.lock()` keeps its line and column
-        *MOUNT.lock() = None;
-    });
+    let _ = mount_tried(|m| *m = None); // `None`: the task that draws did not get it in its bound, and nothing was touched
+}
+
+/// ROOTLOCKSPIN (SR10860): the root's lock is tried, and the wait for it is outside the mask: its holder may be on a disk for
+/// seconds, and a core that spins masked stands still for all of it. `None`: the task that draws was refused at its bound
+/// (RENDERWEDGE), `f` did not run. Any other caller waits its turn.
+fn mount_tried<R>(mut f: impl FnMut(&mut Option<BoundMount>) -> R) -> Option<R> {
+    #[cfg(all(target_arch = "x86_64", feature = "wc"))]
+    let turn = crate::video::renderwedge::Turn::new();
+    loop {
+        #[cfg(all(target_arch = "x86_64", feature = "wc"))]
+        if !turn.wait(&MOUNT, crate::video::renderwedge::W_UNAFS) && crate::drivers::diskcmd::on_render() {
+            return None;
+        }
+        let r = crate::arch::without_interrupts(|| {
+            #[cfg(all(target_arch = "x86_64", feature = "wc"))]
+            let tk = lockcensus::Take::try_open(); // F39UNAFSLOCKONE (B1125)
+            let mut g = MOUNT.try_lock()?;
+            #[cfg(all(target_arch = "x86_64", feature = "wc"))]
+            tk.took();
+            Some(f(&mut g))
+        });
+        if r.is_some() {
+            return r;
+        }
+        core::hint::spin_loop();
+    }
 }
 
 // =====================================================================================================
@@ -3305,8 +3329,11 @@ pub fn ra_window_bound() -> u64 {
 /// `with_unafs` re-binds from it.
 pub fn lockowner_release() -> bool { let poisoned = MOUNT.mark_poison(); // POISON2 (B846) MOUNTPOISON: MARKED before the force-unlock, so a taker that wins the window below sees it (`true` = marked)
     unsafe { MOUNT.force_unlock() };
-    crate::arch::without_interrupts(|| { #[cfg(all(target_arch = "x86_64", feature = "wc"))] { if !crate::video::renderwedge::wait_unlocked(&MOUNT, crate::video::renderwedge::W_UNAFS) { return ; } } #[cfg(all(target_arch = "x86_64", feature = "wc"))] { lockcensus::death(); } // F39UNAFSLOCKDEATHPATH (rmbp-ledger B1131): the overflow-path take COUNTED (`deaths=` on the holds line; no Take, :2881 untouched; LINE-NEUTRAL, before this comment). TRASHLOCK (B523): RENDERWEDGE's bounded pre-wait (B520 :793's shape); past the bound the leak is left to the next `with_unafs` (the lock was force-released above). ⚠ SAME-LINE fold: :2881's `MOUNT.lock()` keeps its line and column
-        if let Some(m) = MOUNT.lock().take() {
+    #[cfg(all(target_arch = "x86_64", feature = "wc"))]
+    lockcensus::death(); // F39UNAFSLOCKDEATHPATH (B1131)
+    // Refused: the leak is left to the next `with_unafs`, which finds the mark.
+    let _ = mount_tried(|m| {
+        if let Some(m) = m.take() {
             core::mem::forget(m); crate::fs::mountcache::changed(); // SR10302: forgotten, so its `Edge` never drops
         }
     });
@@ -4049,36 +4076,22 @@ fn kb_bind_root(handle: block::BlockHandle, key: ::unafs::VolumeKey) -> Result<b
     splitread::note_span(handle, &span);
     let dev = SdSectorDevice::open_on(handle)?;
     let mut fs = Some(UnaFS::mount_with_key(BlockAdapter::for_partition(dev, &span), &key).map(versions_armed).map_err(|e| { if let FileSystemError::Incompatible(bits) = &e { serial_println!("[unafs] mount refused incompat={:#x}", bits); } MountError::Fs(e) })?); // ROOTINCOMPAT (SR159): the keyed mount says the refusal too
-    #[cfg(all(target_arch = "x86_64", feature = "wc"))]
-    if !crate::video::renderwedge::wait_unlocked(&MOUNT, crate::video::renderwedge::W_UNAFS) {
-        return Err(MountError::Busy); // RENDERWEDGE's bounded pre-wait: this half runs on the render task, where it is armed
-    }
-    #[cfg(all(target_arch = "x86_64", feature = "wc"))]
-    let turn = crate::video::renderwedge::Turn::new();
     let prev = kb_masked(move || KB_KEY.lock().replace(key)); // crawl B 8 + 7: the open root's key parked BEFORE the bind (a rebind right after it opens WITH the key, `keyboot_mount`)
-    // SAVEBOUND (SR10860): the mount is tried, never waited for in the mask: this is the task that draws. `None`: it was taken.
-    let mut install = || kb_masked(|| { #[cfg(all(target_arch = "x86_64", feature = "wc"))] let tk = lockcensus::Take::try_open(); // F39UNAFSLOCKONE (B1125): the install censused (LINE-NEUTRAL)
-        let mut g = MOUNT.try_lock()?; #[cfg(all(target_arch = "x86_64", feature = "wc"))] { tk.took(); }
+    // SAVEBOUND (SR10860): tried, never waited for in the mask. `None`: this is the task that draws, and it was refused.
+    let bound = mount_tried(|g| kb_masked(|| {
         if let Some(b) = g.as_ref() {
-            return Some(if b.handle == handle { Some(false) } else { None }); // crawl B 4: this root already bound = moot; ANOTHER volume bound = refused below
+            return if b.handle == handle { Some(false) } else { None }; // crawl B 4: this root already bound = moot; ANOTHER volume bound = refused below
         }
         if let Some(m) = fs.take() {
             note_install(handle);
             *g = Some(BoundMount { handle, fs: m, stale: false, _edge: crate::fs::mountcache::Edge::new() }); crate::fs::mountcache::changed();
         }
-        Some(Some(true))
-    });
-    let bound = loop {
-        if let Some(b) = install() {
-            break b;
-        }
-        #[cfg(all(target_arch = "x86_64", feature = "wc"))]
-        if !turn.wait(&MOUNT, crate::video::renderwedge::W_UNAFS) && crate::drivers::diskcmd::on_render() {
-            let k = kb_masked(|| core::mem::replace(&mut *KB_KEY.lock(), prev));
-            drop((k, fs));
-            return Err(MountError::Busy); // the key stays parked for the next try
-        }
-        core::hint::spin_loop();
+        Some(true)
+    }));
+    let Some(bound) = bound else {
+        let k = kb_masked(|| core::mem::replace(&mut *KB_KEY.lock(), prev));
+        drop((k, fs));
+        return Err(MountError::Busy); // the key stays parked for the next try
     };
     drop(fs);
     let Some(bound) = bound else {
@@ -5200,21 +5213,13 @@ fn mount_unbound() -> bool { #[cfg(all(target_arch = "x86_64", feature = "wc"))]
 fn prebind_now() -> Result<(), MountError> {
     match bind_sized() {
         Ok(m) => {
-            #[cfg(all(target_arch = "x86_64", feature = "wc"))]
-            if !crate::video::renderwedge::wait_unlocked(&MOUNT, crate::video::renderwedge::W_UNAFS) {
-                drop(m);
-                return Ok(());
-            }
-            let lost = crate::arch::without_interrupts(|| { #[cfg(all(target_arch = "x86_64", feature = "wc"))] let tk = lockcensus::Take::open(); // F39UNAFSLOCKONE (B1125): the install censused (LINE-NEUTRAL)
-                let mut g = MOUNT.lock(); #[cfg(all(target_arch = "x86_64", feature = "wc"))] { tk.took(); }
+            let mut lost = Some(m);
+            let _ = mount_tried(|g| {
                 #[cfg(target_arch = "x86_64")]
-                mount_poison_check(&mut *g);
-                if g.is_none() {
+                mount_poison_check(g);
+                if g.is_none() && let Some(m) = lost.take() {
                     note_install(m.handle);
                     *g = Some(*m); crate::fs::mountcache::changed();
-                    None
-                } else {
-                    Some(m)
                 }
             });
             drop(lost);
@@ -5230,6 +5235,57 @@ fn prebind_now() -> Result<(), MountError> {
             }
         }
     }
+}
+
+/// `tests disksick` (ROOTLOCKSPIN SR10860): another core keeps the root's lock for 200 ms, and a task asks for it as the four paths
+/// of [`mount_tried`] do. The task beside it on its core runs meanwhile. `(verdict, ms waited, its turns)`.
+#[cfg(all(target_arch = "x86_64", feature = "witness", feature = "wc", any(feature = "ahci", feature = "nvme")))]
+pub fn rootlock_leg() -> (&'static str, u64, u64) {
+    use crate::arch::sched::{preemptoff, sleep_ms, spawn, yield_now, PRIO_NORMAL};
+    use core::sync::atomic::{AtomicU32, AtomicU64};
+    static AT: AtomicU32 = AtomicU32::new(0); // 1 the lock is held, 2 the task has had it, 3 over
+    static TURNS: AtomicU64 = AtomicU64::new(0);
+    static GOT: AtomicU64 = AtomicU64::new(0);
+    fn hold(_: usize) {
+        preemptoff::scoped(|| {
+            let g = MOUNT.lock();
+            AT.store(1, Ordering::Release);
+            block::wait::bounded(200, || false);
+            drop(g);
+        });
+    }
+    fn beside(_: usize) {
+        while AT.load(Ordering::Acquire) < 2 {
+            TURNS.fetch_add((AT.load(Ordering::Acquire) == 1) as u64, Ordering::Relaxed);
+            yield_now();
+        }
+    }
+    fn asks(_: usize) {
+        while AT.load(Ordering::Acquire) == 0 {
+            yield_now();
+        }
+        let t0 = crate::hidstall::now_us();
+        let got = mount_tried(|_| ()).is_some();
+        GOT.store(if got { (crate::hidstall::now_us() - t0) / 1000 } else { u64::MAX }, Ordering::Release);
+        AT.store(2, Ordering::Release);
+    }
+    let here = crate::arch::percpu::this_cpu().cpu_index as usize;
+    let Some(one) = crate::drivers::diskcmd::another_core(here) else { return ("skip(one-core)", 0, 0) };
+    let Some(two) = crate::drivers::diskcmd::another_core(one) else { return ("skip(one-core)", 0, 0) };
+    AT.store(0, Ordering::Release);
+    TURNS.store(0, Ordering::Relaxed);
+    spawn("rootlock-asks", asks, 0, one, PRIO_NORMAL);
+    spawn("rootlock-beside", beside, 0, one, PRIO_NORMAL);
+    spawn("rootlock-hold", hold, 0, two, PRIO_NORMAL);
+    for _ in 0..300 {
+        if AT.load(Ordering::Acquire) == 2 {
+            break;
+        }
+        sleep_ms(10);
+    }
+    let (ms, turns) = (GOT.load(Ordering::Acquire), TURNS.load(Ordering::Relaxed));
+    let ok = AT.load(Ordering::Acquire) == 2 && (100..2_000).contains(&ms) && turns >= 10;
+    (if ok { "ok" } else { "FAIL" }, ms, turns)
 }
 
 /// `tests lockreg`'s mount leg (sync.rs `mount_leg`): the bound mount is marked as a dead holder's release marks it (under

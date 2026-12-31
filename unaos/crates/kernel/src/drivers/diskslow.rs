@@ -227,6 +227,11 @@ fn nvme() -> Option<Disk> {
 /// answering, by the real bounds; what a flush says after a reset; and whose the DMA buffer is when the disk is closed.
 /// `:: DISKSICK: disk=ahci read=ok(<ms>) flush=ok(<ms>) long_flush=ok(<ms>) silent=closed draw=busy(<ms>) after=ok flush_missed=err write_missed=<told|skip> window=disk fat=busy-then-waits buffer=kept slow_reset=ok(ms=<ms> calls=<n> resets=1) save=ok(ms=<ms> draw_ms=<ms> beat_ms=<ms>) over=ok(ms=<ms>) reset_save=ok(ms=<ms> resets=1) -> PASS ::`
 fn sick_legs(d: &Disk) {
+    #[cfg(all(feature = "unafs", feature = "wc"))]
+    {
+        let (r, ms, turns) = crate::fs::unafs::rootlock_leg();
+        serial_println!(":: ROOTLOCK: waited_ms={} turns_beside={} -> {} ::", ms, turns, match r { "ok" => "PASS", "FAIL" => "FAIL", skip => skip });
+    }
     use alloc::format;
     const SLACK_MS: u64 = 700;
     let read = || (d.read)(&mut [0u8; 4096]);
