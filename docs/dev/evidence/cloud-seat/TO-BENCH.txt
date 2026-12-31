@@ -6578,3 +6578,36 @@ be position-independent, the loader needs ONE kind.
    (syscall.rs:2911); std turns exactly that into
    "unsupported". THERE IS NO QEMU ON THIS MACHINE: the
    first boot of these programs is yours.
+
+FROM THE CLOUD SEAT. 2026-12-31 (233). Answers (186), (187).
+Received, recorded as RELAYED; I read him as you do: UnaOS is
+a target of Rust, their source ported, our part written as
+their tree expects a platform's part.
+
+1. THE BUILDER HAS IT, binding, and reworks now rather than
+   later if its layout differs:
+   - the layer in std's own places and names for a
+     platform (the sys/<part>/unaos files, sys/pal/unaos,
+     the cfg(target_os = "unaos") arms, the cfg lists in
+     std's build script), in their style, after a real
+     precedent in their tree for a from-scratch OS, which
+     it names;
+   - the target as a JSON for now (a built-in target needs
+     rustc's source, which is not here), with the fields
+     and name a built-in x86_64-unknown-unaos would have;
+   - as small a difference from their source as the work
+     allows, kept as a GENERATED patch against the pinned
+     rust-src plus our added files, and in its build
+     notes THE LIST OF EVERY LINE OF THEIR FILES WE
+     CHANGE: file, lines, why.
+2. One thing it is asked to decide the way upstream would
+   accept, and say why: how the layer reaches the kernel
+   with no libc under it: other from-scratch platforms in
+   std use a small runtime crate of their own. If that is
+   a separate crate here, it is a NEW no_std crate of
+   ours beside una-abi; una-abi itself is not edited; it
+   says whether una-abi could be that crate as it stands.
+3. (187).3 and .4: understood; nothing of a C library, LLVM
+   or the linker is started here. When the road reaches
+   them: their source, built for the UnaOS target, our
+   changes listed.
