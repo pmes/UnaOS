@@ -114,7 +114,7 @@ file arch/aarch64/v3d.rs KERNEL size=508376 mods=0 mentions=0 tokens=0 -- the Pi
 file arch/aarch64/virtio_net.rs KERNEL size=12389 mods=0 mentions=0 tokens=0 -- the virtio-net driver
 file arch/aarch64/wdt_tegra.rs KERNEL size=2261 mods=0 mentions=0 tokens=0 -- the Orin watchdog driver
 file arch/aarch64/xusb_tegra.rs KERNEL size=34653 mods=1 mentions=0 tokens=1 -- the Orin XUSB controller driver
-file arch/aarch64/xwin.rs KERNEL size=21027 mods=0 mentions=0 tokens=0 ledger=SR10552 -- the aarch64 EL0 address space: args page, ELF window, sbrk (memory)
+file arch/aarch64/xwin.rs KERNEL size=22024 mods=0 mentions=0 tokens=0 ledger=SR11077 -- the aarch64 EL0 address space: args page, ELF window, sbrk (memory)
 file arch/mod.rs KERNEL size=213 mods=2 mentions=0 tokens=0 -- the arch module root
 file arch/x86_64/acpi.rs KERNEL size=8713 mods=0 mentions=0 tokens=0 -- ACPI table reader (boot path)
 file arch/x86_64/acpi_power.rs KERNEL size=18462 mods=0 mentions=0 tokens=0 -- ACPI sleep and power-off (power driver)
@@ -196,6 +196,7 @@ file fs/exfat.rs KERNEL size=5313 mods=0 mentions=0 tokens=0 -- the exFAT filesy
 file fs/fat/replace.rs KERNEL size=82372 mods=5 mentions=0 tokens=0 ledger=SR10863 -- the FAT whole-file replace: chain swap, volume lock, reader fence, duplicate resolve, the busy fixture (filesystem)
 file fs/openobj.rs KERNEL size=17171 mods=0 mentions=0 tokens=0 ledger=SR10269 -- the open-object table: a descriptor holds the object it opened, not a name
 file fs/pathauth.rs KERNEL size=43215 mods=0 mentions=0 tokens=0 ledger=SR10692 -- the ring-3 path door: one body on both arches, always as the caller
+file elfwit.rs KERNEL size=7707 mods=0 mentions=0 tokens=0 ledger=SR11077 -- the native program loaders' self-tests (`tests nativepie`, `tests elfbss`)
 file fs/pathwit.rs KERNEL size=60277 mods=0 mentions=0 tokens=0 ledger=SR10257 -- the path door's self-test (test images only)
 file fs/volbind.rs KERNEL size=6626 mods=0 mentions=0 tokens=0 ledger=SR10538 -- a removable volume is bound to the session present when it was connected
 file stacks.rs KERNEL size=6827 mods=0 mentions=0 tokens=0 ledger=SR10277 -- the kernel stack verdict: high-water and overrun of every task

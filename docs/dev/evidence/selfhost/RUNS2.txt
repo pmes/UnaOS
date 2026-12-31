@@ -832,3 +832,5 @@ Who has the name index (by reading, stage tip 09d974936):
   :: SAVETURN: way=old draw=2338 bound=50 on_disk=6/6 back=6/6 after_ms=48 -> FAIL ::
   :: SAVEQUEUE: way=old press=2499 order=2 back=asks/out pump=422 gaveup=2/1/asks view=1519/1 end=0/0 bound=50 -> FAIL ::
 == NATIVEGATE (SR11077), host, on the programs as built before the cure: PREFS, PULSE, STAT, VUG, VUGC, VUGK, VUGX refused ("fixed at 0x0, not at the ELF window"); the twelve linked at the window PASS. After it, x86_64 and aarch64: every one model=pie, PREFS relocations=10 on both machines, the others 0; the five flat blobs absolute=0.
+
+== lo4 (07033125290c, list selfbuild-logout, 180 s): lo3's fault once more, SIGNOUTGAP NOT RUN. AHCI port 5: reads answer during the boot, from about 6 s on none does (PxCI=1 PxIS=0 PxTFD=0x50 PxSERR=0), the reset and IDENTIFY answer. Host side, sampled each second (141 samples): QEMU's main thread asleep in ppoll throughout, 20 ticks of processor time in three minutes; load 8. Not a starved host. Row SR11078.
