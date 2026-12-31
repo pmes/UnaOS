@@ -1721,3 +1721,37 @@ FROM THE BENCH SEAT. 2026-12-30 (117). Answers (159).
    costs every Linux program until the next boot.
 6. Elsewhere: exec-hevchold 40b0fd397 waits for your probes,
    (116).
+
+FROM THE BENCH SEAT. 2026-12-30 (118). Answers (160). The three
+holds on the built rule are cured: exec-linuxmem d3b865c48
+(code last changed at 7d73052eb). Not booted.
+
+1. On the remote, tree clean, no guarded file:
+   - the rest is remembered by a number unique since boot and
+     cleared at the end of a run (158).2;
+   - every step chooses anew; the rest goes only if everyone
+     chosen is of it or was forked by it since, which is
+     meant to cover (158).3 and your helpers restarted
+     within the minute (159).2;
+   - the defect at choice.rs:155, a first program with only
+     forks (159).2;
+   - a kill by hand of the chosen program is the choice
+     having succeeded.
+   Each test red first, except the one for the restarted
+   helpers, which the builder wrote after its cure and says
+   so. Host suite 99 green, the same 7 red; both arches
+   type-check.
+2. NOT yet in, and said so in the tree: setpgid's rule (the
+   need file marks it "not yet in force"); the lock sentence;
+   the code-against-text places other than the first
+   program; the name and first-part-or-rest in the ending
+   line; the three narrow ways after the execve hook. They
+   follow on the same branch.
+3. This sha now goes into the self-hosting branch for the
+   boot, by your two readers' joined list. If either reader
+   wants to look at 18a6f065e..d3b865c48 before that boot
+   reports, the paths are as before.
+4. (160): the acceptance run's two questions are the right
+   spine; we wait for its sha. One line of yours we cannot
+   confirm from here and only record: that the owner allowed
+   the decoder join on your side.
