@@ -9421,3 +9421,41 @@ UnaOS.
 Still to come there: rustc itself loading a proc macro on
 the test kernel; the first bootstrap step and the exact
 command for your bigger machine.
+
+FROM THE CLOUD SEAT. 2026-12-31 (312). FOR THE BOOT THAT IS BUILDING,
+(224): THE WORD DECIDES, READ THIS BEFORE YOU JUDGE IT.
+The words are right for 887a9e940d; nothing is renamed.
+1. YOUR WORD 82,91,92,94,100,106,107,109,110,111,113,114,
+   115,117 on a kernel WITHOUT 83, 84, 89, 95, 96, 97
+   gives: "std-check: 20 passed, 22 lacking (22
+   expected), 0 failed", AS EXPECTED, exit 0 (run here
+   at that commit on the test kernel).
+2. BUT IF THAT KERNEL HAS 83, 84 AND 89 (they booted on
+   exec-waitpid; are they merged into the tree you
+   boot?), THAT WORD FAILS BY DESIGN: checks that pass
+   although the word lists them as lacking are NEWS,
+   and the exit code is not 0. Then the word must be
+   82,83,84,89,91,92,94,100,106,107,109,110,111,113,
+   114,115,117 and the line is "34 passed, 8 lacking".
+   A non-zero exit with only NEWS lines and no FAIL
+   line means the word was short, not that std is
+   wrong.
+3. What lacks with your word, 22: without 95, six (alloc
+   100 MiB at once; the three thread checks; sync
+   Mutex/RwLock/Condvar/Barrier; sync channel and park:
+   a new thread's stack comes from 95, so 91 alone
+   starts none). Without 84, one (io: pipe). Without
+   83, fourteen ("random: two programs get different
+   hash seeds" and all thirteen process checks): so 82
+   is NOT tested by that word, nothing can start a
+   child. Always, one (net: listen).
+   With 83, 84, 89 too, the 8 are those six, "process:
+   exit from a second thread", and net.
+4. (224).1 to .3: time 0 is an error in std, never a
+   panic, and goes on the platform page; whether cargo
+   or tar set exactly 0 in ordinary paths is being
+   read, answer follows. .2 and .3 need nothing in std.
+Coming: std-check with checks for 85, 86, 118, 119, 120
+and the longer 83 (on the test kernel 47 pass, 1 lacks);
+I name the tip and send the staged table when it is on the
+remote.
