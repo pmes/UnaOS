@@ -1,0 +1,138 @@
+     Running unittests src/lib.rs (tgt-r4-ws/debug/build/unafs/5f4532a11527f9a1/out/unafs-5f4532a11527f9a1)
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+     Running tests/adapter.rs (tgt-r4-ws/debug/build/unafs/85402b3926b10a49/out/adapter-85402b3926b10a49)
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/attrkeys_pin.rs (tgt-r4-ws/debug/build/unafs/07438eabc0906c36/out/attrkeys_pin-07438eabc0906c36)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/batch_logic.rs (tgt-r4-ws/debug/build/unafs/542297ba73183dce/out/batch_logic-542297ba73183dce)
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.13s
+     Running tests/boot80_logic.rs (tgt-r4-ws/debug/build/unafs/245ea6f9e58a2b04/out/boot80_logic-245ea6f9e58a2b04)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.13s
+     Running tests/btree_kats.rs (tgt-r4-ws/debug/build/unafs/7e6c839faea80d0d/out/btree_kats-7e6c839faea80d0d)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/btree_logic.rs (tgt-r4-ws/debug/build/unafs/19e5070e89f903c9/out/btree_logic-19e5070e89f903c9)
+test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.21s
+     Running tests/change_number.rs (tgt-r4-ws/debug/build/unafs/004cf09c5ca7b428/out/change_number-004cf09c5ca7b428)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/codec_fuzz.rs (tgt-r4-ws/debug/build/unafs/d26d2dabc34fa57f/out/codec_fuzz-d26d2dabc34fa57f)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+     Running tests/codec_oracle.rs (tgt-r4-ws/debug/build/unafs/26c05cc6564e4cea/out/codec_oracle-26c05cc6564e4cea)
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+     Running tests/codec_volume.rs (tgt-r4-ws/debug/build/unafs/fb18b34b7d080c32/out/codec_volume-fb18b34b7d080c32)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.13s
+     Running tests/commit_split.rs (tgt-r4-ws/debug/build/unafs/847055fd868e60b6/out/commit_split-847055fd868e60b6)
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.30s
+     Running tests/contract_api.rs (tgt-r4-ws/debug/build/unafs/155449d06e68bf71/out/contract_api-155449d06e68bf71)
+test result_types_have_no_unclassified_public_route ... ok
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.16s
+     Running tests/core_logic.rs (tgt-r4-ws/debug/build/unafs/dcd5351d0e773ac1/out/core_logic-dcd5351d0e773ac1)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/extent_indirection.rs (tgt-r4-ws/debug/build/unafs/07f412b7aef96285/out/extent_indirection-07f412b7aef96285)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.53s
+     Running tests/fault_kinds.rs (tgt-r4-ws/debug/build/unafs/61e9f7d441062fc1/out/fault_kinds-61e9f7d441062fc1)
+test fault_kinds_every_write_and_read_index ... ignored, heavy enumeration: run with --release (UNAFSCONTRACT4, SR10258)
+test result: ok. 11 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 1.07s
+     Running tests/find_names.rs (tgt-r4-ws/debug/build/unafs/e9d6181225b2e3c3/out/find_names-e9d6181225b2e3c3)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+     Running tests/fine_times.rs (tgt-r4-ws/debug/build/unafs/9a84a68ce2bccb39/out/fine_times-9a84a68ce2bccb39)
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.04s
+     Running tests/format_entry.rs (tgt-r4-ws/debug/build/unafs/c6fe65d9d31c4c87/out/format_entry-c6fe65d9d31c4c87)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+     Running tests/fsck_books.rs (tgt-r4-ws/debug/build/unafs/d4b39aff154defbd/out/fsck_books-d4b39aff154defbd)
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.48s
+     Running tests/fsck_free.rs (tgt-r4-ws/debug/build/unafs/7aa7e0cab06357b1/out/fsck_free-7aa7e0cab06357b1)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 32.94s
+     Running tests/fsck_sector.rs (tgt-r4-ws/debug/build/unafs/29b17cc9fffbf8ce/out/fsck_sector-29b17cc9fffbf8ce)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.41s
+     Running tests/fsck_ways.rs (tgt-r4-ws/debug/build/unafs/56e9b7664c643d5a/out/fsck_ways-56e9b7664c643d5a)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.44s
+     Running tests/genesis.rs (tgt-r4-ws/debug/build/unafs/c81f0612cccbee9b/out/genesis-c81f0612cccbee9b)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/grow_logic.rs (tgt-r4-ws/debug/build/unafs/f934d7d4d3867059/out/grow_logic-f934d7d4d3867059)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+     Running tests/hostile_volume.rs (tgt-r4-ws/debug/build/unafs/71a27b6e252cd229/out/hostile_volume-71a27b6e252cd229)
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.14s
+     Running tests/index_logic.rs (tgt-r4-ws/debug/build/unafs/51ebabfc18594ab4/out/index_logic-51ebabfc18594ab4)
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.72s
+     Running tests/kat_vectors.rs (tgt-r4-ws/debug/build/unafs/60682351eb3132a4/out/kat_vectors-60682351eb3132a4)
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/kernel_hook.rs (tgt-r4-ws/debug/build/unafs/aea5c1b4e763e17e/out/kernel_hook-aea5c1b4e763e17e)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/ls_visit.rs (tgt-r4-ws/debug/build/unafs/a8b07e352e572813/out/ls_visit-a8b07e352e572813)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.61s
+     Running tests/map_bench.rs (tgt-r4-ws/debug/build/unafs/49ac9d1482adae6b/out/map_bench-49ac9d1482adae6b)
+test bench_rows ... ignored
+test result: ok. 2 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.84s
+     Running tests/map_tree.rs (tgt-r4-ws/debug/build/unafs/93aa4e778252a7c1/out/map_tree-93aa4e778252a7c1)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.89s
+     Running tests/migration_logic.rs (tgt-r4-ws/debug/build/unafs/fca71125bed57afc/out/migration_logic-fca71125bed57afc)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+     Running tests/mutation_logic.rs (tgt-r4-ws/debug/build/unafs/5fc103940e125931/out/mutation_logic-5fc103940e125931)
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+     Running tests/name_index.rs (tgt-r4-ws/debug/build/unafs/900610e2b1e4bb59/out/name_index-900610e2b1e4bb59)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+     Running tests/path_logic.rs (tgt-r4-ws/debug/build/unafs/dc8e8bafc972f63f/out/path_logic-dc8e8bafc972f63f)
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.49s
+     Running tests/query_kats.rs (tgt-r4-ws/debug/build/unafs/f4242e2dbbcec72d/out/query_kats-f4242e2dbbcec72d)
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.35s
+     Running tests/recovery_logic.rs (tgt-r4-ws/debug/build/unafs/43a0027848e5d088/out/recovery_logic-43a0027848e5d088)
+test make_the_view_volume ... ignored
+test result: ok. 14 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.09s
+     Running tests/refmap_two_level.rs (tgt-r4-ws/debug/build/unafs/57e253282ad81f5b/out/refmap_two_level-57e253282ad81f5b)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 15.11s
+     Running tests/rename_over.rs (tgt-r4-ws/debug/build/unafs/6f07cd26894babce/out/rename_over-6f07cd26894babce)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.84s
+     Running tests/replace_cache.rs (tgt-r4-ws/debug/build/unafs/32010c9b8fed3bc0/out/replace_cache-32010c9b8fed3bc0)
+test result_ops_write_through_and_write_back_every_write_and_flush ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.04s
+     Running tests/replace_logic.rs (tgt-r4-ws/debug/build/unafs/9e95d6f595a60345/out/replace_logic-9e95d6f595a60345)
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1708.15s
+     Running tests/replace_review.rs (tgt-r4-ws/debug/build/unafs/d9122483523b9d7b/out/replace_review-d9122483523b9d7b)
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 295.61s
+     Running tests/replace_review2.rs (tgt-r4-ws/debug/build/unafs/904aca557c3f08ee/out/replace_review2-904aca557c3f08ee)
+test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.63s
+     Running tests/replace_review3.rs (tgt-r4-ws/debug/build/unafs/811ede71ef6ac86d/out/replace_review3-811ede71ef6ac86d)
+test digest_cost_4mib_replace ... ignored
+test result: ok. 15 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.66s
+     Running tests/reserve_logic.rs (tgt-r4-ws/debug/build/unafs/ec6bb2fc67c7b8f5/out/reserve_logic-ec6bb2fc67c7b8f5)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.13s
+     Running tests/room_permit.rs (tgt-r4-ws/debug/build/unafs/b09d27bf7afdb234/out/room_permit-b09d27bf7afdb234)
+test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 14.68s
+     Running tests/row_doubt.rs (tgt-r4-ws/debug/build/unafs/5fd8a076a5ab20e6/out/row_doubt-5fd8a076a5ab20e6)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+     Running tests/snapshot_logic.rs (tgt-r4-ws/debug/build/unafs/c1bbcf817c8c9dcf/out/snapshot_logic-c1bbcf817c8c9dcf)
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.21s
+     Running tests/snapshot_read.rs (tgt-r4-ws/debug/build/unafs/76a1185c5e125b67/out/snapshot_read-76a1185c5e125b67)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+     Running tests/soul_logic.rs (tgt-r4-ws/debug/build/unafs/1b2a27eb47f6dff8/out/soul_logic-1b2a27eb47f6dff8)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+     Running tests/time_faults.rs (tgt-r4-ws/debug/build/unafs/84ad5efab52693a7/out/time_faults-84ad5efab52693a7)
+test a03_an_older_build_drops_ns_of_a_source_it_only_renamed ... ignored, red: docs/dev/evidence/finetimes/CURES.md, fault 4
+test a04_the_fallback_looks_at_the_wrong_file ... ignored, red: docs/dev/evidence/finetimes/CURES.md, fault 4
+test a09_one_wild_reading_of_an_unsure_clock_is_kept_for_ever ... ignored, red: docs/dev/evidence/finetimes/CURES.md, fault 9
+test a11_a_program_s_time_within_two_seconds_ahead_becomes_the_mark ... ignored, red: docs/dev/evidence/finetimes/CURES.md, fault 4
+test b01_the_mark_can_be_lost_without_a_word ... ignored, red: docs/dev/evidence/finetimes/CURES.md, fault 6
+test b02_a_hostile_mark ... ignored, red: docs/dev/evidence/finetimes/CURES.md, fault 9
+test b03_one_bad_ns_shuts_the_file_and_the_checker ... ignored, red: docs/dev/evidence/finetimes/CURES.md, fault 5
+test b04_a_slot_write_that_errs_between_record_and_mark ... ignored, red: docs/dev/evidence/finetimes/CURES.md, fault 6
+test result: ok. 19 passed; 0 failed; 8 ignored; 0 measured; 0 filtered out; finished in 4.39s
+     Running tests/time_logic.rs (tgt-r4-ws/debug/build/unafs/81843b22e69dafef/out/time_logic-81843b22e69dafef)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+     Running tests/tree_logic.rs (tgt-r4-ws/debug/build/unafs/d199ed08654daedb/out/tree_logic-d199ed08654daedb)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/versions.rs (tgt-r4-ws/debug/build/unafs/0fdd770525d58400/out/versions-0fdd770525d58400)
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.30s
+     Running tests/write_recovers.rs (tgt-r4-ws/debug/build/unafs/5614156c1c078fdb/out/write_recovers-5614156c1c078fdb)
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.29s
+     Running tests/xts.rs (tgt-r4-ws/debug/build/unafs/8f23ba99734d5d11/out/xts-8f23ba99734d5d11)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.45s
+     Running tests/zz_review4_faults.rs (tgt-r4-ws/debug/build/unafs/a48c7927e246868e/out/zz_review4_faults-a48c7927e246868e)
+test r4_big_replace_sampled ... ignored, heavy enumeration: run with --release (UNAFSCONTRACT4, SR10258)
+test r4_inside_contract_every_write_flush_read ... ignored, heavy enumeration: run with --release (UNAFSCONTRACT4, SR10258)
+test r4_inside_contract_random_multi_fault ... ignored, heavy enumeration: run with --release (UNAFSCONTRACT4, SR10258)
+test r4_outside_contract_weak_devices ... ignored, heavy enumeration: run with --release (UNAFSCONTRACT4, SR10258)
+test r4_result_ops_by_the_for_s3_rule ... ignored, heavy enumeration: run with --release (UNAFSCONTRACT4, SR10258)
+test result: ok. 6 passed; 0 failed; 5 ignored; 0 measured; 0 filtered out; finished in 3.33s
+     Running tests/zz_review5_bench.rs (tgt-r4-ws/debug/build/unafs/6c0dc46d4146e8e1/out/zz_review5_bench-6c0dc46d4146e8e1)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.39s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

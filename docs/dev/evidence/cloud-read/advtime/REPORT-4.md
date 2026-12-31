@@ -68,7 +68,7 @@ A repair that drains, or that empties the queue in the commit in which it recoun
 | one bit in a snapshot's inode, then a drop (w6) | 33 of 1,120 | 33 | UNCHANGED |
 | also: owner reads "none" (k07); clean over a loss in a file inode (w5) | 40; 41 | 40; 41 | UNCHANGED |
 | also: folder of 5 lists 1, clean (k08) | yes | refused, unclean | CLOSED |
-| also: damaged record, then an ordinary change, clean and wrong (w3) | 26 of 229,609; 4 freed a block | W3LINE | W3VERDICT |
+| also: damaged record, then an ordinary change, clean and wrong (w3) | 26 of 229,609; 4 freed a block | not run at this commit | OPEN QUESTION |
 
 ## 3. x, y, z by my own cases (flips.rs), and their claims
 * **(x) AGREE.** 9,632 flips in the lists of a folder of 40 and a root of 6, version 7. 2,944 accepted lists have a name that leads to another inode: 238 to one that exists
@@ -91,4 +91,7 @@ A repair that drains, or that empties the queue in the commit in which it recoun
 * The other way: `accept` on what the check names, 22,546 unclean volumes: 4,729 mended by plain repair, 12,548 by accept, 5,269 not by accept (mostly files that can only be forgotten, names that lead to none, snapshots to drop). **In none was another inode's contents lost or overwritten.**
 
 ## 5. The suite at 0e28f524b
-(running)
+* **dev, to its end** (44 minutes on a shared machine): 62 targets, **506 passed, 0 failed, 17 ignored**. `zz_review5_faults` needs a feature and was not built.
+* **release, not at its end when this was handed back** (stopped at `replace_logic`): 43 targets so far, 331 passed, 0 failed, 2 ignored.
+* The 17: **eight are known faults still in the code**, all in `time_faults.rs` (a03, a04, a11: their fault 4; b03: 5; b01, b04: 6; a09, b02: 9). Six are heavy and run in release.
+  Three measure or make something (`bench_rows`, `digest_cost_4mib_replace`, `make_the_view_volume`).
