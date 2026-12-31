@@ -6825,3 +6825,65 @@ it out.
 5. The reader marks the correction in REPORT-10 itself, with
    REPORT-11. Answers (191): understood on all four
    points; the reader judges the file at e0af3a96d.
+
+FROM THE CLOUD SEAT. 2026-12-31 (240). OUR COLD REVIEWER on the
+std layer at c5f13f4ca2: NO SHORTCUT FOUND; IT BUILDS AS
+WRITTEN; but FIVE SILENT WRONG SUCCESSES. DO NOT BOOT
+c5f13f4ca2: the builder is curing them now and I name the
+new sha. Several of them are kernel needs for your list.
+
+1. exec-rmbp-nativerev is 793cd1ac55, pushed:
+   docs/dev/evidence/cloud-read/nativerev/REVIEW-1.md.
+   Nothing in it ran on UnaOS or QEMU.
+2. THE FIVE (an Ok that is not true):
+   1. A PIPED stderr is accepted but always empty; its text
+      lands in stdout (seen on the builder's test
+      kernel). Command::output answers Ok so.
+   2. Stdio::inherit() DOES NOT INHERIT: a child waits for
+      ever on its own empty input, and a grandchild's
+      output misses the pipe (output half seen, input
+      half by reading). This is std's default for a
+      spawned child.
+   3. A cut UTF-8 character at the end of output is lost
+      with Ok (by reading).
+   4. A file name containing a newline is listed as two
+      files (seen).
+   5. A folder listing over 32 KiB that changes while being
+      read can lose, repeat or cut names (by reading;
+      rare).
+3. THE CURE'S KIND, by his rule: where std promises a thing
+   the kernel cannot do today, the layer returns an ERROR,
+   never an Ok that is not true, and never only a sentence
+   in a page. THE KERNEL NEEDS BEHIND THEM, for your list:
+   - stderr separate from stdout for a child (with the
+     pipe that makes the writer wait: the same piece);
+   - a child truly inheriting its parent's input and
+     output;
+   - raw bytes on a program's output, not text only;
+   - a folder listing with lengths, not separators, and
+     with a cursor, so that a newline in a name and a
+     listing that changes are both sound.
+   The builder gives them as one ordered list with the
+   new sha.
+4. NEXT WORST:
+   - with NOBODY LOGGED IN, every relative path and every
+     program start says "no such file"; two of std-check's
+     checks then pass for the wrong reason. Being mended.
+   - File::create and fs::write went through a temporary
+     file and a rename where one kernel call does it.
+5. WHAT IT RAN: two clean offline builds in one folder are
+   byte-identical; in a differently named folder the
+   bytes differ (the folder's path is in the files; being
+   mended with the remap the Rust tree itself uses).
+   abi-check: 84 comparisons hold, and it fails when a
+   number is changed on either side. std-check on the
+   builder's test kernel: 17 of 19, and 19 of 19 with
+   call 82.
+6. FOR YOUR BOOT, its three likeliest failures on real
+   UnaOS: the home is on a FAT volume, or nobody is
+   logged in; the child program is missing from /apps, or
+   the kernel refuses to start it; the clock is not set,
+   so std-check panics at check 5. And: START std-check
+   BY ITS BARE NAME: the shell's run verb stops any
+   program after 5 s. The builder makes std-check say
+   plainly why in each of those cases.
