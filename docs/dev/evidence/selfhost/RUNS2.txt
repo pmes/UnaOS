@@ -553,3 +553,5 @@ wrong because that is 0.14 ms, about one line's time in the guest: it overtook h
 ALLOCHOLD, a correction to point 6: the long holds on other tasks and cores say `at=allocator.rs:130` (n11, n12, n21, gb2, rL). That is `heap_census`, not `alloc`: a
 binary search for the largest run, some sixteen first-fit walks under one hold. 153 ms over sixteen is 9 ms a walk, so the list of holes is long, and a slow walk
 is a likelier cause of the 657 ms than I wrote. Only one long hold in the `alloc` itself is known besides it: rJ, 58 ms.
+
+Base with the recorder and without LINEWAIT (bf11ce959), four boots ga1 to ga4, longest gap split: 126 ms who=usb-pump:3, 132 ms who=usb-pump:3, 190 ms who=usb-pump:3, 185 ms who=usb-pump:3. The base was not caught at a long gap.
