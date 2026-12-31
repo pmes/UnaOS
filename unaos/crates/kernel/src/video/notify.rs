@@ -377,7 +377,7 @@ impl Journal {
     /// File `n` (its seq and time set here); returns the filed copy.
     pub fn file(&mut self, mut n: Note, now: u64) -> Note {
         if self.cap == 0 {
-            self.cap = (crate::allocator::heap_census(4096).free / HEAP_SHARE / core::mem::size_of::<Note>()).max(16);
+            self.cap = (crate::allocator::heap_free() / HEAP_SHARE / core::mem::size_of::<Note>()).max(16);
         }
         self.seq = self.seq.wrapping_add(1).max(1);
         n.seq = self.seq;

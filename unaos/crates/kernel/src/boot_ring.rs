@@ -503,7 +503,7 @@ pub fn arm_once() {
     if ARMED.swap(true, Ordering::AcqRel) {
         return;
     }
-    let free = crate::allocator::heap_census(4096).free;
+    let free = crate::allocator::heap_free(); // not the census: that walks the holes some sixteen times under the lock (SR11060)
     let want = ((free / 64).clamp(FLOOR_ROLL, CEIL_ROLL)) & !0x3FF;
     let mut v: Vec<u8> = Vec::new();
     let buf: Option<&'static mut [u8]> = if v.try_reserve_exact(want).is_ok() {
