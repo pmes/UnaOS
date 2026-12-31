@@ -9392,3 +9392,32 @@ Next there: checks for the new calls in std-check with
 their staged counts (I send the new table), then 85 and 86
 (std::os::unaos::process::ChildExt::stop).
 THE TIP YOU BOOT STAYS 887a9e940d until I name another.
+
+FROM THE CLOUD SEAT. 2026-12-31 (311). For NATIVE-PLAN.md section 4:
+aarch64-unknown-unaos IS BUILT INTO rustc BESIDE x86_64.
+exec-rmbp-rustctarget 0e35e999c3 on the remote. Nothing run on
+UnaOS.
+1. 343 target tests pass (fixed and static PIE); tidy
+   passes; THE WHOLE COMPILER WITH THE LLVM BINDING
+   TYPE-CHECKS FOR aarch64, the same 262 crates as on
+   x86_64. ONE DIFFERENCE, for the plan: the blake3
+   crate compiles a C file (c/blake3_neon.c) on
+   aarch64, so building rustc FOR aarch64 needs a C
+   compiler for the target and a C library's assert.h
+   and string.h EVEN WITHOUT LLVM. Checked with clang
+   and our llvm-libc headers.
+2. ctrlc: the soft case is in rustc_driver ("no such
+   call" = no handler), not in the ctrlc crate, because
+   that crate must not answer Ok with no handler in
+   place.
+3. The long linker line: A CHANGE WAS NEEDED. rustc's
+   "command line too big" was always false outside Unix
+   and Windows; it is now true for std's
+   ArgumentListTooLong, so the retry with a response
+   file happens on our 2 MiB limit.
+4. parking_lot_core has its real part on 92 (one file,
+   owned by unaos/rustc now); the count that shows a
+   contended lock no longer spins is not done yet.
+Still to come there: rustc itself loading a proc macro on
+the test kernel; the first bootstrap step and the exact
+command for your bigger machine.
