@@ -1,0 +1,159 @@
+//! advcures, fourth read: probes for version 3 of CURES.md, against the unafs crate as it is at c888533f2 (sources unchanged).
+//! MODEL = a rule of the text that has no code yet, written here from its sentence. The rest is the crate itself.
+use std::collections::BTreeSet;
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering::SeqCst};
+use unafs::clock::{self, Now, Stamp};
+use unafs::fsck::Ways;
+use unafs::storage::{BLOCK_SIZE, BlockDevice, MemDevice};
+use unafs::{AttributeValue as A, Extent, Inode, UnaFS};
+const BLK: usize = BLOCK_SIZE as usize;
+const T: u64 = 1_790_000_000;
+const Y2099: u64 = 4_080_000_000;
+static SECS: AtomicU64 = AtomicU64::new(T);
+static CALLS: AtomicU64 = AtomicU64::new(0);
+static HOW: AtomicU8 = AtomicU8::new(0); // 0 a clock someone set, 1 a battery clock, 2 none is set, 3 its lock is held
+fn now() -> Now { CALLS.fetch_add(1, SeqCst); let at = Stamp { secs: SECS.load(SeqCst), ns: 5 }; match HOW.load(SeqCst) { 0 => Now { at, fine: true, sure: true }, 1 => Now { at, fine: true, sure: false }, 2 => Now { at: Stamp::default(), fine: true, sure: false }, _ => Now::UNREAD } }
+fn clk(how: u8, s: u64) { HOW.store(how, SeqCst); SECS.store(s, SeqCst) }
+type Fs = UnaFS<MemDevice>;
+fn vol(mb: u64) -> (Fs, u64) { let fs = UnaFS::format(MemDevice::new(), mb).unwrap(); let r = fs.superblock().root_inode; (fs, r) }
+fn s(x: &str) -> A { A::String(x.into()) }
+fn rd(d: &mut MemDevice, b: u64) -> Vec<u8> { let mut v = vec![0u8; BLK]; d.read_block(b, &mut v).unwrap(); v }
+fn say<X, E: std::fmt::Display>(r: Result<X, E>) -> String { r.map_or_else(|e| e.to_string(), |_| "ok".into()) }
+fn ct(fs: &mut Fs, id: u64) -> Stamp { let i = fs.read_inode(id).unwrap(); Stamp { secs: i.ctime, ns: i.ctime_ns } }
+fn mt(fs: &mut Fs, id: u64) -> Stamp { let i = fs.read_inode(id).unwrap(); Stamp { secs: i.mtime, ns: i.mtime_ns } }
+fn strip(fs: Fs) -> Fs { let mut d = fs.into_device(); let mut b = rd(&mut d, 1); for o in [80, 592] { b[o..o + 40].fill(0); } d.write_block(1, &b).unwrap(); UnaFS::mount(d).unwrap() }
+struct R(u64);
+impl R { fn n(&mut self, m: usize) -> usize { self.0 ^= self.0 << 13; self.0 ^= self.0 >> 7; self.0 ^= self.0 << 17; (self.0 >> 11) as usize % m } }
+fn blocks(e: &[Extent]) -> impl Iterator<Item = u64> + '_ { e.iter().flat_map(|e| e.physical_block..e.physical_block + e.length.div_ceil(BLOCK_SIZE)) }
+/// Make the record undecodable, so that the inode answers an error.
+fn bad(x: &mut [u8]) { for k in 9..x.len() { let was = x[k]; x[k] ^= 0x80; if Inode::decode_block(x).is_err() { return; } x[k] = was; } panic!() }
+fn hurt(fs: Fs, id: u64) -> Fs { let at = fs.inode_block(id).unwrap(); let mut d = fs.into_device(); let mut b = rd(&mut d, at); bad(&mut b); d.write_block(at, &b).unwrap(); UnaFS::mount(d).unwrap() }
+
+struct Case { what: String, base: MemDevice, at: u64, owned: BTreeSet<u64>, stale: Vec<u8> }
+/// One sector of the inode's block (or, last, the whole block) replaced; then dry run, repair twice, a new file.
+fn s1() {
+    clk(0, T); let mut cases = vec![];
+    let make = |n: u64, tail: bool| { let (mut fs, r) = vol(64); let f = fs.create_file(r, "precious".into()).unwrap(); let mut stale = vec![]; for k in 0..n { if k == n / 2 { let b = fs.inode_block(f).unwrap(); stale = rd(fs.test_device_mut(), b); } fs.write_data(f, k * if tail { 1 } else { 3 } * BLOCK_SIZE, &[k as u8 | 1; 4096]).unwrap(); if tail { let g = fs.create_file(r, format!("gap{k}")).unwrap(); fs.write_data(g, 0, b"x").unwrap(); } } (fs, r, f, stale) };
+    for (n, tail) in [(1u64, false), (40, false), (100, false), (150, false), (400, false), (100, true), (300, true)] { let (mut fs, _, f, stale) = make(n, tail); let owned = blocks(&fs.read_inode(f).unwrap().chunks).collect(); let at = fs.inode_block(f).unwrap(); cases.push(Case { what: format!("file, {n} pieces{}", if tail { " without holes" } else { "" }), base: fs.into_device(), at, owned, stale }); }
+    for n in [100u64, 400] { let (mut fs, r, f, stale) = make(n, false); let owned = blocks(&fs.read_inode(f).unwrap().chunks).collect(); let at = fs.inode_block(f).unwrap(); fs.snapshot_create("s".into(), "k".into(), 1).unwrap(); fs.unlink(r, "precious").unwrap(); cases.push(Case { what: format!("only a snapshot's file, {n} pieces"), base: fs.into_device(), at, owned, stale }); }
+    { let (mut fs, _, f, stale) = make(150, false); let owned = blocks(&fs.read_inode(f).unwrap().chunks).collect(); let at = fs.inode_block(f).unwrap(); fs.snapshot_create("s".into(), "k".into(), 1).unwrap(); cases.push(Case { what: "file and snapshot share it, 150 pieces".into(), base: fs.into_device(), at, owned, stale }); }
+    { let (mut fs, r) = vol(64); let h = fs.mkdir(r, "home".into()).unwrap(); let was = fs.inode_block(h).unwrap(); let stale = rd(fs.test_device_mut(), was); let mut all = BTreeSet::new(); for k in 0..60 { let f = fs.create_file(h, format!("a file with a rather long name, number {k}")).unwrap(); fs.write_data(f, 0, &[7; 9000]).unwrap(); all.extend(blocks(&fs.read_inode(f).unwrap().chunks)); }
+        for (id, what) in [(h, "folder"), (1, "inode 1 root"), (2, "inode 2 catalog"), (3, "inode 3 snapshots"), (4, "inode 4 queue")] { let o = all.clone(); let at = fs.inode_block(id).unwrap(); cases.push(Case { what: what.into(), base: fs.test_device_mut().clone(), at, owned: o, stale: stale.clone() }); } }
+    let mut r = R(99);
+    for how in ["zero", "0xFF", "random", "an older block of the same inode or kind"] { let (mut n, mut mount, mut freed, mut clean, mut after, mut held) = (0, 0, vec![], vec![], vec![], 0); let (mut nf, mut hf) = (0, 0);
+        for c in &cases { let b0 = rd(&mut c.base.clone(), c.at); for sec in 0..9 { let mut b = b0.clone(); let range = if sec == 8 { 0..BLK } else { sec * 512..sec * 512 + 512 }; for k in range { b[k] = match how { "zero" => 0, "0xFF" => 0xFF, "random" => r.n(256) as u8, _ => c.stale[k] }; } if b == b0 { continue; } n += 1; let file = c.what.contains("pieces"); nf += file as u32; let who = format!("{} {}", c.what, if sec == 8 { "whole block".into() } else { format!("sector {sec}") });
+            let mut d = c.base.clone(); d.write_block(c.at, &b).unwrap(); let Ok(mut fs) = UnaFS::mount(d) else { mount += 1; continue };
+            match fs.fsck(false) { Ok(r) if r.is_clean() => clean.push(who.clone()), Ok(r) if r.in_doubt() => { held += 1; hf += file as u32; } _ => {} }
+            let used = fs.free_blocks(); let mut f2 = 0; for _ in 0..2 { if let Ok(r) = fs.fsck(true) { f2 += r.reclaimed_blocks; } } let _ = used;
+            if fs.fsck(false).is_ok_and(|r| r.is_clean()) && !clean.contains(&who) { after.push(who.clone()); }
+            let root = fs.superblock().root_inode; if let Ok(g) = fs.create_file(root, "next".into()) { let _ = fs.write_data(g, 0, &vec![0xEE; 300 * BLK]); if let Ok(i) = fs.read_inode(g) { let over = blocks(&i.chunks).filter(|b| c.owned.contains(b)).count(); if over > 0 { freed.push(format!("{who}: freed {f2}, the next file lies on {over}")); } } } } }
+        println!("S1 {how}: {n} cases ({nf} of files), does not mount {mount}, named damaged {held} ({hf}); clean at once: {clean:?}; clean after a repair: {after:?}; FREED: {freed:?}"); }
+}
+/// Folders and nameless inodes that do not parse: every way out the code has.
+fn s2() {
+    clk(0, T); let (mut fs, r) = vol(16); let h = fs.mkdir(r, "work".into()).unwrap(); let f = fs.create_file(h, "thesis".into()).unwrap(); fs.write_data(f, 0, &[1; 9000]).unwrap(); let mut fs = hurt(fs, h);
+    let ways = |a: Vec<u64>, n: Vec<(u64, String)>| Ways { accept: a, forget: n, forget_snapshots: vec![] };
+    println!("S2 a folder that does not parse: repair wrote {:?} ; accept it: {} ; forget it: {} ; rmdir: {}", fs.fsck(true).map(|x| x.repaired).ok(), say(fs.repair_with(&ways(vec![h], vec![]))), say(fs.repair_with(&ways(vec![], vec![(r, "work".into())]))), say(fs.rmdir(r, "work")));
+    // what the text's rebuilt folder leaves: a damaged file whose trailer cannot be read has no name any more
+    let (mut fs, r) = vol(16); let f = fs.create_file(r, "f".into()).unwrap(); fs.write_data(f, 0, &[1; 9000]).unwrap(); let e = fs.read_inode(r).unwrap().chunks[0].clone(); let mut fs = hurt(fs, f);
+    let mut d = fs.test_device_mut().clone(); let b = rd(&mut d, e.physical_block); let root_at = fs.inode_block(r).unwrap(); let mut i = fs.read_inode(r).unwrap(); let mut x = vec![0u8; BLK]; x[..8].copy_from_slice(&0u64.to_le_bytes()); d.write_block(e.physical_block, &x).unwrap(); i.size = 8; i.chunks[0].length = 8; let mut ib = i.to_bytes().unwrap(); ib.extend(i.meta_bytes()); ib.resize(BLK, 0); d.write_block(root_at, &ib).unwrap(); let _ = b;
+    let mut fs = UnaFS::mount(d).unwrap(); println!("S2 a damaged file that no folder names: ls {} ; fsck names {:?} ; accept: {} ; forget by its old name: {}", fs.ls(r).map_or_else(|e| e.to_string(), |l| l.len().to_string()), fs.fsck(false).map(|x| x.damaged_inodes).ok(), say(fs.repair_with(&ways(vec![f], vec![]))), say(fs.repair_with(&ways(vec![], vec![(r, "f".into())]))));
+}
+/// The delete of a damaged file leaves its blocks to the repair; every file with a hole then stands in its way.
+fn s3() {
+    clk(0, T); for sparse in [0u64, 3] { let (mut fs, r) = vol(16); for k in 0..sparse { let g = fs.create_file(r, format!("sparse{k}")).unwrap(); fs.write_data(g, 3 * BLOCK_SIZE, b"end").unwrap(); } let f = fs.create_file(r, "f".into()).unwrap(); fs.write_data(f, 0, &[1; 9000]).unwrap(); let mut fs = hurt(fs, f); let u = say(fs.unlink(r, "f")); let x = fs.fsck(true).unwrap();
+        println!("S3 {sparse} sound files with a hole; a damaged file deleted ({u}), then --repair: wrote {} freed {} ; now called damaged: {:?}", x.repaired, x.reclaimed_blocks, x.damaged_inodes); }
+}
+/// Section 5: the check as a last piece of length 0.
+fn s4() {
+    clk(0, T); let (mut fs, r) = vol(16); let f = fs.create_file(r, "f".into()).unwrap(); fs.set_attribute(f, "note".into(), s(&"n".repeat(9000))).unwrap(); let at = fs.inode_block(f).unwrap(); let mut i = fs.read_inode(f).unwrap(); let e = i.large_attributes.get_mut("note").unwrap(); let len: u64 = e.iter().map(|x| x.length).sum(); e.push(Extent { logical_offset: len, physical_block: 0xDEAD_BEEF, length: 0 });
+    let mut d = fs.into_device(); let mut b = i.to_bytes().unwrap(); b.extend(i.meta_bytes()); b.resize(BLK, 0); d.write_block(at, &b).unwrap(); let mut fs = UnaFS::mount(d).unwrap(); let c = fs.fsck(false).unwrap();
+    println!("S4 a row with the check's piece: read {} ; dry run clean {} damaged {:?} ; repair wrote {} ; after --accept the row is {}", fs.get_attribute(f, "note").is_ok(), c.is_clean(), c.damaged_inodes, fs.fsck(true).unwrap().repaired, { let _ = fs.repair_with(&Ways { accept: vec![f], ..Default::default() }); fs.get_attribute(f, "note").map_or("an error".into(), |v| if v.is_some() { "there".to_string() } else { "GONE".into() }) });
+}
+/// `utimensat` as the kernel does it (linuxabi/meta.rs:106): stamp(), then set_stamps(), on a volume a day or more ahead of a battery clock.
+fn touch(fs: &mut Fs, id: u64) { let n = fs.stamp(); fs.set_stamps(id, n, n, n).unwrap(); }
+fn s5() {
+    for (ahead, what) in [(Y2099, "73 years"), (T + 3600, "an hour")] { clk(1, ahead); let (mut fs, r) = vol(16); let src = fs.create_file(r, "main.rs".into()).unwrap(); let out = fs.create_file(r, "main.o".into()).unwrap(); clk(1, T);
+        fs.write_data(out, 0, b"obj").unwrap(); touch(&mut fs, out); let m = fs.last_stamp(); let o = mt(&mut fs, out); fs.write_data(src, 0, b"edit").unwrap(); let e = mt(&mut fs, src);
+        println!("S5 a volume {what} ahead of a battery clock: touch of the output {}.{:09}, the volume's mark after it {}.{:09}, then an edit of the source {}.{:09}: the edit is {}", o.secs, o.ns, m.secs, m.ns, e.secs, e.ns, if e > o { "newer" } else if e == o { "EQUAL: missed" } else { "OLDER: missed" }); }
+}
+fn s6() {
+    for (off, what) in [(Y2099, "2099"), (T + 80_000, "80,000 s ahead")] { clk(1, T); let (mut fs, r) = vol(16); fs.create_file(r, "a".into()).unwrap(); clk(1, off); fs.set_autocommit(false); fs.create_file(r, "b".into()).unwrap(); fs.reload().unwrap(); clk(1, T + 9); let c = fs.create_file(r, "c".into()).unwrap(); println!("S6 a change under a clock at {what} is given up; the clock is right again: the next file gets T+{}", ct(&mut fs, c).secs as i64 - T as i64); }
+    clk(0, T); let (mut fs, r) = vol(16); let h = fs.mkdir(r, "d".into()).unwrap(); clk(0, T + 5000); let f = fs.create_file(h, "f".into()).unwrap(); let mut fs = strip(fs); clk(2, 0); let own = ct(&mut fs, f); touch(&mut fs, f); println!("S6 no mark, no clock, utimensat 'now' on a file of T+{}: T{:+}", own.secs - T, ct(&mut fs, f).secs as i64 - T as i64);
+}
+fn s7() {
+    clk(0, T); let (mut fs, r) = vol(64); let f = fs.create_file(r, "f".into()).unwrap(); let c = CALLS.load(SeqCst); let t = std::time::Instant::now(); for k in 0..2000u64 { SECS.store(T + k, SeqCst); fs.write_data(f, 0, &[k as u8; 64]).unwrap(); } println!("S7 2000 writes: {} clock looks a write, {:.1} us a write (RAM disk, all of it)", (CALLS.load(SeqCst) - c) as f64 / 2000.0, t.elapsed().as_micros() as f64 / 2000.0);
+    fs.set_autocommit(false); let c = CALLS.load(SeqCst); for k in 0..100u64 { fs.write_data(f, 0, &[k as u8; 64]).unwrap(); } println!("S7 the same with a staged change open: {} looks", (CALLS.load(SeqCst) - c) as f64 / 100.0);
+}
+/// Sound volumes in random use: does the new guard ever call one damaged?
+fn s8() {
+    clk(0, T); let (mut bad, mut ops) = (0, 0); for seed in 1..=30u64 { let mut q = R(seed * 7919); let (mut fs, r) = vol(32); fs.set_versioning(seed % 2 == 0); let mut snaps = vec![]; let dir = fs.mkdir(r, "d".into()).unwrap();
+        for k in 0..150 { ops += 1; let name = format!("f{}", q.n(9)); let p = if q.n(2) == 0 { r } else { dir }; let id = fs.ls(p).unwrap().iter().find(|e| e.name == name).map(|e| e.inode_id);
+            let _ = match (q.n(9), id) { (0, _) | (_, None) => fs.create_file(p, name).map(|_| ()), (1 | 2, Some(i)) => fs.write_data(i, q.n(60_000) as u64, &vec![k as u8; 1 + q.n(9000)]).map(|_| ()), (3, Some(i)) => fs.truncate_data(i, q.n(70_000) as u64).map(|_| ()), (4, Some(i)) => fs.set_attribute(i, format!("k{}", q.n(5)), s(&"v".repeat(q.n(600)))), (5, Some(_)) => fs.unlink(p, &name).map(|_| ()), (6, Some(_)) => fs.rename(p, &name, dir, &format!("m{}", q.n(9))).map(|_| ()), (7, Some(_)) => { let _ = fs.replace_fresh(p, &name, &Default::default(), &vec![1; q.n(20_000)]); Ok(()) } (_, Some(_)) => if snaps.len() < 4 { fs.snapshot_create(format!("s{k}"), "k".into(), 1).map(|g| snaps.push(g)) } else { fs.snapshot_drop(snaps.remove(0)) } }; }
+        let x = fs.fsck(false).unwrap(); if !x.is_clean() { bad += 1; println!("S8 seed {seed}: {:?}", x.why()); } }
+    println!("S8 {ops} random operations on 30 sound volumes with holes, versions and snapshots: not clean {bad}");
+}
+fn s9() {
+    clk(0, T); for id in 1..=4u64 { let (mut fs, r) = vol(16); fs.create_file(r, "a".into()).unwrap(); let at = fs.inode_block(id).unwrap(); let mut d = fs.into_device(); let mut b = rd(&mut d, at); bad(&mut b); d.write_block(at, &b).unwrap(); match UnaFS::mount(d) { Err(e) => println!("S9 inode {id} does not parse: no mount ({e})"), Ok(mut fs) => println!("S9 inode {id} does not parse: create {} ; repair wrote {:?}", say(fs.create_file(r, "b".into())), fs.fsck(true).map(|x| x.repaired).map_err(|e| e.to_string())) } }
+    let (mut fs, r) = vol(16); let f = fs.create_file(r, "f".into()).unwrap(); fs.write_data(f, 0, &[1; 9000]).unwrap(); let g = fs.snapshot_create("s".into(), "k".into(), 1).unwrap(); let mut fs = hurt(fs, f); println!("S9 a damaged inode a snapshot shares: delete {} ; drop {} ; repair wrote {} ; clean {}", say(fs.unlink(r, "f")), say(fs.snapshot_drop(g)), fs.fsck(true).unwrap().repaired, fs.fsck(false).unwrap().is_clean());
+    // a folder's CONTENTS zero (its inode is whole)
+    let (mut fs, r) = vol(16); let h = fs.mkdir(r, "home".into()).unwrap(); let f = fs.create_file(h, "f".into()).unwrap(); fs.write_data(f, 0, &[1; 9000]).unwrap(); let e = fs.read_inode(h).unwrap().chunks[0].physical_block; let mut d = fs.into_device(); d.write_block(e, &vec![0; BLK]).unwrap(); let mut fs = UnaFS::mount(d).unwrap(); let x = fs.fsck(false).unwrap(); println!("S9 the contents of a folder zero: ls {} ; dry run clean {} ({:?}) ; rmdir {}", fs.ls(h).map_or_else(|e| e.to_string(), |l| format!("{} entries", l.len())), x.is_clean(), x.why(), say(fs.rmdir(r, "home")));
+}
+
+/// Follow-ups.
+fn s10() {
+    clk(0, T); // a folder's contents, sector by sector and whole
+    let (mut fs, r) = vol(32); let h = fs.mkdir(r, "home".into()).unwrap(); for k in 0..60 { let f = fs.create_file(h, format!("a file with a rather long name, number {k}")).unwrap(); fs.write_data(f, 0, &[7; 9000]).unwrap(); }
+    let i = fs.read_inode(h).unwrap(); let (at, len) = (i.chunks[0].physical_block, i.size); let base = fs.into_device(); let mut out = vec![];
+    for sec in 0..9usize { let mut d = base.clone(); let mut b = rd(&mut d, at); let was = b.clone(); if sec == 8 { b.fill(0) } else { b[sec * 512..sec * 512 + 512].fill(0) } if b == was { continue; } d.write_block(at, &b).unwrap(); let mut fs = UnaFS::mount(d).unwrap(); let x = fs.fsck(false).unwrap(); let l = fs.ls(h).map_or("an error".into(), |l| l.len().to_string()); let y = fs.fsck(true).unwrap(); let c = fs.fsck(false).unwrap().is_clean(); let l2 = fs.ls(h).map_or("an error".into(), |l| l.len().to_string()); out.push(format!("{}: ls {l}, clean {}, repair wrote {}, clean then {c}, ls {l2}", if sec == 8 { "all".into() } else { format!("sector {sec}") }, x.is_clean(), y.repaired)); }
+    println!("S10 a folder of 60 files, {len} bytes of contents, part of them zero: {out:#?}");
+    // sparse files in the way: accept them
+    let (mut fs, r) = vol(16); let mut sp = vec![]; for k in 0..3 { let g = fs.create_file(r, format!("sparse{k}")).unwrap(); fs.write_data(g, 3 * BLOCK_SIZE, b"end").unwrap(); sp.push(g); } let f = fs.create_file(r, "f".into()).unwrap(); fs.write_data(f, 0, &[1; 9000]).unwrap(); let mut fs = hurt(fs, f); fs.unlink(r, "f").unwrap(); let one = fs.repair_with(&Ways { accept: vec![sp[0]], ..Default::default() }).unwrap().repaired; let all = fs.repair_with(&Ways { accept: sp, ..Default::default() }).unwrap(); println!("S10 three sparse files in the way of a repair: accept one: wrote {one} ; accept all three in one command: wrote {} freed {}", all.repaired, all.reclaimed_blocks);
+    // does an inode come back to a block it had before?
+    let (mut fs, r) = vol(16); let f = fs.create_file(r, "f".into()).unwrap(); let (mut seen, mut again) = (BTreeSet::new(), 0); for k in 0..100u64 { fs.write_data(f, k * BLOCK_SIZE, &[1; 4096]).unwrap(); if !seen.insert(fs.inode_block(f).unwrap()) { again += 1; } } println!("S10 100 writes growing one file: its inode lands {again} times on a block that held an older copy of the same inode");
+}
+/// The gate, on a volume 73 years ahead of a battery clock: every verb works, and is any ctime above the volume's mark afterwards?
+fn s11() {
+    let mut worst = vec![]; let mut errs = vec![]; let mut n = 0; for seed in 1..=10u64 { let mut q = R(seed * 104_729); clk(1, Y2099); let (mut fs, r) = vol(32); fs.set_versioning(true); fs.create_file(r, "f0".into()).unwrap(); clk(1, T); let mut snaps = vec![];
+        for k in 0..120 { n += 1; let name = format!("f{}", q.n(7)); let id = fs.ls(r).unwrap().iter().find(|e| e.name == name).map(|e| e.inode_id); let v = q.n(10);
+            let (what, res) = match (v, id) { (0, _) | (_, None) => ("create", say(fs.create_file(r, name)).replace("File already exists", "ok")), (1, Some(i)) => ("write", say(fs.write_data(i, 0, &vec![k as u8; 5000]))), (2, Some(i)) => ("truncate", say(fs.truncate_data(i, q.n(9000) as u64))), (3, Some(i)) => ("attribute", say(fs.set_attribute(i, "a".into(), s("b")))), (4, Some(_)) => ("unlink", say(fs.unlink(r, &name))), (5, Some(_)) => ("rename", say(fs.rename(r, &name, r, &format!("g{k}")))), (6, Some(i)) => { touch(&mut fs, i); ("touch", "ok".into()) } (7, Some(_)) => ("snapshot", say(fs.snapshot_create(format!("s{k}"), "k".into(), 1).map(|g| snaps.push(g)))), (8, _) if !snaps.is_empty() => ("drop", say(fs.snapshot_drop(snaps.remove(0)))), _ => ("repair", say(fs.fsck(true))) };
+            if res != "ok" { errs.push(format!("{what}: {res}")); }
+            let m = fs.last_stamp(); for e in fs.ls(r).unwrap() { if ct(&mut fs, e.inode_id) > m { worst.push(what); break; } } } }
+    let mut c = std::collections::BTreeMap::new(); for w in worst { *c.entry(w).or_insert(0) += 1; } println!("S11 {n} random operations: refused {errs:?} ; a ctime above the mark after: {c:?}");
+}
+
+/// The two one-sector cases that end clean: what is lost? And the 23 cases of probe R10 alone.
+fn s12() {
+    clk(0, T); let make = |n: u64| { let (mut fs, r) = vol(64); let f = fs.create_file(r, "precious".into()).unwrap(); let mut old = vec![]; for k in 0..n { if k == n / 2 { let b = fs.inode_block(f).unwrap(); old = rd(fs.test_device_mut(), b); } fs.write_data(f, k * 3 * BLOCK_SIZE, &[k as u8 | 1; 4096]).unwrap(); } let at = fs.inode_block(f).unwrap(); (fs.into_device(), f, at, old) };
+    let (mut n, mut held, mut freed, mut list) = (0, 0, 0, vec![]);
+    for k in [40u64, 100, 150, 400] { let (d, f, at, _) = make(k); for sec in 0..8 { let mut d = d.clone(); let mut b = rd(&mut d, at); if b[sec * 512..][..512].iter().all(|x| *x == 0) { continue; } b[sec * 512..][..512].fill(0); d.write_block(at, &b).unwrap(); n += 1; let mut fs = UnaFS::mount(d).unwrap(); let x = fs.fsck(true).unwrap(); held += x.damaged_inodes.contains(&f) as u32; freed += x.reclaimed_blocks; if !x.damaged_inodes.contains(&f) { let i = fs.read_inode(f).unwrap(); list.push(format!("{k} pieces sector {sec}: clean after {}, name {:?} parent {} ctime {} pieces {}", fs.fsck(false).unwrap().is_clean(), i.name, i.parent, i.ctime, i.chunks.len())); } } }
+    println!("S12 the {n} cases of R10: named damaged {held}, blocks freed {freed}, not named: {list:?}");
+    let (mut d, f, at, old) = make(400); let mut b = rd(&mut d, at); b[..512].copy_from_slice(&old[..512]); d.write_block(at, &b).unwrap(); let mut fs = UnaFS::mount(d).unwrap(); let i = fs.read_inode(f).unwrap(); println!("S12 400 pieces, first sector from half-way: size {} of {}, clean {}", i.size, (399 * 3 + 1) * BLOCK_SIZE, fs.fsck(false).unwrap().is_clean());
+}
+
+// ---- MODEL: sections 4, 7 and 8 of version 3, in microseconds (the step is 1,000 ns).
+const DAY: i64 = 86_400_000_000; const U: i64 = 1_000_000; const Y2100: i64 = 4_102_444_800 * U;
+struct V { mark: i64, owed: bool, ct: Vec<i64> } // ct[0] root, ct[1] folder, the rest files
+impl V {
+    /// Section 7. `floor`: "While OWED stands ... the time is also past the ctimes below 2100 of the changed file, its folder and the root folder ... before rule 2 as well".
+    fn give(&mut self, clock: i64, sure: bool, file: usize) -> i64 { let t = if sure && self.mark - clock >= DAY { self.owed = true; clock } else { let mut m = self.mark; if self.owed { for k in [0, 1, file] { if self.ct[k] < Y2100 { m = m.max(self.ct[k]); } } } if clock > m { clock } else { m + 1 } }; self.mark = t; for k in [1, file] { self.ct[k] = t; } t }
+    /// Section 4, "The scan", one inode.
+    fn scan(&mut self, k: usize, clock: i64, sure: bool) { let c = self.ct[k]; if c >= Y2100 || (sure && c - clock > DAY) { self.mark += 1; self.ct[k] = self.mark; } else if c > self.mark { self.mark = c; } }
+}
+fn year(t: i64) -> i64 { 1970 + t / U / 31_556_952 }
+fn m1() {
+    let (n, far) = (T as i64 * U, Y2099 as i64 * U); let v = || V { mark: far + 50, owed: false, ct: (0..12).map(|k| far + k).collect() };
+    let mut a = v(); let g: Vec<i64> = (0..8).map(|k| year(a.give(n + k * U, true, 2 + (k as usize) % 3))).collect(); println!("M1 MODEL a server or a person puts the clock right, rule 1 takes the mark back and sets OWED; eight changes, a second apart, before the scan comes by: years given {g:?}");
+    let mut a = v(); a.give(n, true, 5); for k in 0..6 { a.scan(k, n + U, true); } let half = year(a.mark); for k in 0..12 { a.scan(k, n + 60 * U, false); } println!("M1 MODEL the same, half scanned (mark {half}), then a restart with a right battery clock: the scan goes on, mark {}", year(a.mark));
+    let mut a = V { mark: n, owed: false, ct: (0..12).map(|k| n - k * 30 * DAY).collect() }; let typo = n - 10 * 365 * DAY; a.give(typo, true, 5); for k in 0..12 { a.scan(k, typo + U, true); } println!("M1 MODEL a person types the year ten too low; one change, the scan runs; the clock is put right: true ctimes left {} of 12, all others say {}", a.ct.iter().enumerate().filter(|(k, c)| **c == n - *k as i64 * 30 * DAY).count(), year(a.ct[7]));
+    // `times back`: ctimes first, 256 to a commit, then the mark; a log writes meanwhile
+    let mut a = v(); for k in 0..12 { if a.ct[k] > n { a.ct[k] = n; } if k == 6 { a.give(n + U, false, 3); } } a.mark = n + 2 * U; println!("M1 MODEL times back with one other write in the middle: ctimes still in 2099: {}", a.ct.iter().filter(|c| year(**c) > 2050).count());
+}
+/// Section 8, the server's answer. "Another answer may move the clock shown, but is not sure."
+fn m2() {
+    let ans = |clock: Option<i64>, marks: i64, a: i64| -> bool { match clock { Some(c) => (a - c).abs() < DAY, None => a >= marks } }; let (n, far) = (T as i64 * U, Y2099 as i64 * U);
+    let first = ans(Some(n), n, far); let second = ans(Some(far), n, far + 64 * U); println!("M2 MODEL a forged server says 2099 twice: first answer sure {first}, moves the clock shown; second answer sure {second}");
+    let boot = ans(None, n, far); let right = ans(Some(far), far, n); let reboot = ans(None, far, n); println!("M2 MODEL no battery, nobody there: a wrong first answer 2099 sure {boot}; the right one after it sure {right}; the right one after a restart sure {reboot}");
+    println!("M2 MODEL a right first answer, but a stick from 2099 is in: sure {}", ans(None, far, n));
+}
+fn main() { clock::set_fine_clock_hook(now); s1(); s2(); s3(); s4(); s5(); s6(); s7(); s8(); s9(); s10(); s11(); s12(); m1(); m2(); }
