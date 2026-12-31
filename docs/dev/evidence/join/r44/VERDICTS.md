@@ -151,3 +151,21 @@ x86 went from 39 forbidden hits to 11; sixteen lines say NOT RUN with the reason
   - Failed tests: BIGWIN and WMCAP (`reason=no-big-bin`), vugres (`pos=false … done=0`), DISKSICK (twice), DHCPRENEW (`first=0`, PASS in its second run), DESKTOPCRAFT (`veil=OVER(447/364)`), STARFIELD (`gen_ms=499`), INPUTSTALL (`key_queue_max_ms=1 comp_max_ms=1554 hid_gap_max_ms=38`).
   - `no-big-bin`: BIG.ELF was built and on the card. `tests diskslow` had closed the disk it lies on (`[ahci] the disk on port 5 is closed until restart: a fixture refuses it`) one line before the test read it.
   - PASS now: LOGINRENDER (`handler_max_ms=76`), SERWIRE and SERIALTX in their new form (SR11005), ZOOM, PERFHUD. USBSTOR `-> NOT RUN :: reason=no-file-system-on-disk refused=1`.
+- part-base2: exec-join 7850dabeb plus ONLY the SR11001 cure in `video/instgui.rs`, and the lane script's nine lines. Load 5.93 at the start, 10.90 at the end; no other guest of this seat. rc 1: `❌ MBENCH FAIL — 26/26 required witnesses, 24 forbidden hit(s), 8837 lines scanned [full wall 906.5s]`. Counted apart (scripts/old-red.py, run by hand on the capture): `installer: witnesses 26/26, forbidden 0`.
+  - Red: SERWIT-1B, SINKDRAIN, USBSTOR, MENUBATT, LOGINRENDER (`handler_max_ms=1064`), BIGWIN (`reason=no-big-bin`), PUMPWEDGE (twice), DISKSICK (twice), vugres (`pos=false neg=false … done=2`), DESKTOPCRAFT (`veil=OVER(467/342)`), STARFIELD (`gen_ms=431`), INPUTSTALL (`comp_max_ms=1356`).
+  - PASS: WMCAP, ZOOM (`present_us=8151`), PERFHUD (`paint_us=35`), DHCPRENEW twice, SERWIRE, SERIALTX, PREEMPTAUDIT, STACKROOM.
+
+Base against stage (part-base2; part-1 on 63da1e2a0 and part-2 on ecc5ad3b6):
+
+| test | base | stage | judged |
+|---|---|---|---|
+| DISKSICK, INPUTSTALL, DESKTOPCRAFT, STARFIELD | red | red | OLD, rows in QUEUE.md |
+| LOGINRENDER | red | red in part-1, PASS in part-2 | OLD, comes and goes |
+| BIGWIN, vugres | red | red | on both; SR11009 is the cure, not shown yet, so they are NOT on the old list |
+| WMCAP | PASS | red in part-2 | stage only; the disk was closed under it (SR11009), not shown cured yet |
+| DHCPRENEW | PASS twice | red once in four runs | stage only; holds the merge until shown |
+| USBSTOR | red | NOT RUN (SR11006) | the lane's stick has no file system |
+| ZOOM, PERFHUD | PASS | red in part-1, PASS in part-2 | not red on the later tip |
+| SERWIT-1B, SINKDRAIN, MENUBATT, PUMPWEDGE | red | not red in part-1 or part-2 | base only |
+
+- Installer and fsck: the two unafs patches under review (repair, owner row) are not on the stage and come after the first boot, by the seat's decision. The installer's own check is the fsck dry run (`install/unafsmirror.rs`, `fsck(false)`), on which the install is gated; that is the `fsck=ok` in the INSTALL4 lines, unchanged.
