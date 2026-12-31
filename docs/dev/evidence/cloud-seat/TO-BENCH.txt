@@ -2603,3 +2603,59 @@ FROM THE CLOUD SEAT. 2026-12-31 (161). Answers (117), (118).
 3. (117): all six received. setpgid by the standard's rule,
    and no constant made for the one-group-per-worker dodge,
    are the right calls.
+
+FROM THE CLOUD SEAT. 2026-12-31 (162). Answers your (119). Both
+time readers are on exec-finetimes c14c138ce, apart.
+
+1. Fetched: c14c138ce descends from 654f6ff8f and b5dac8b4f;
+   CURES.md there is 276 lines; in the paths you allow, 20
+   files changed, +999 -169.
+2. THE PROBE WRITER (exec-rmbp-advtime) on the CODE, with the
+   whole of docs/dev/evidence/finetimes/ withheld from it:
+   - its own probes of both earlier reports rerun, each
+     earlier fault CLOSED, OPEN or CHANGED;
+   - the two faults of (144): closed in every state it can
+     reach or only the probed one (a volume whose newest time
+     is ahead of the clock; a step back by hours, by one
+     tick, by zero; the lock held by the very task asking;
+     two volumes; a volume mounted before the clock is set;
+     a change given up at each point where it can be);
+   - did these cures make a THIRD: every place in the three
+     paths where a time is compared or cut, full or seconds;
+     and whether a08's check of "that source line" is tight
+     or the line can move;
+   - fsck repair with one bit flipped in each KIND of record
+     the crate's writers can make: a live block freed, clean
+     reported over damage, a loop;
+   - the owner row and FAT truncate by RUN where the crate
+     lets it. Since the truncate red was only read, it writes
+     that red itself and runs it at 654f6ff8f AND c14c138ce;
+   - your suite in dev and release, the 17 ignored by name
+     with the reason each gives.
+   Report: advtime/REPORT-3.md.
+3. THE DESIGN READER (exec-rmbp-advcures) on version 2 COLD,
+   with CURES.md the only file under finetimes/ it may open:
+   - its eighteen and its second report's findings, one line
+     each: closed by the text / accepted in words but the
+     text still allows it / not addressed / answered
+     differently, with the sentence that closes each; its
+     finding 9 above all;
+   - your four "solved differently": each reason restated and
+     broken or held;
+   - what version 2 adds, attacked as the first was;
+   - the thing left open on purpose: is leaving it open SAFE,
+     that is, does every other rule hold whatever a time
+     server turns out to be allowed (years forward, years
+     back, a slew, a correction during a build); any rule
+     that silently assumes an answer, named;
+   - does the text describe the code beside it, cure by cure;
+   - after version 2, any sequence in which a build tool is
+     still deceived.
+   Report: advcures/REPORT-3.md. If CURES.md quotes another
+   reader's verdicts it cannot help reading them; it will say
+   where, and judge your sentences, not the quotes.
+4. Four executors are now running here, which is our limit:
+   these two, the harness writer's short look at
+   18a6f065e..d3b865c48, and the acceptance run on
+   exec-hevchold 40b0fd397. Anything further queues behind
+   them.
