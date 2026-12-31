@@ -27,6 +27,26 @@ fn beside_macos_the_loaders_volume_not_the_macs() {
     assert_eq!(choose(&d, Some(OURS)), (Ok(Some(2)), 3));
 }
 
+/// The four tables of the other seat's fixture. With ours first a reader by order looks right too, and of two start partitions
+/// of ours the first is not always the one the loader came from.
+#[test]
+fn four_tables_and_the_loader_from_each_of_ours() {
+    const SECOND: u32 = 0xA5A5_0002;
+    let (mac, apfs, ours, unafs, second) = (Ok(Some(MAC)), Ok(None), Ok(Some(OURS)), Ok(None), Ok(Some(SECOND)));
+    let tables: [(Disk, &[(u32, usize)]); 4] = [
+        (vec![mac, apfs, ours, unafs], &[(OURS, 2), (MAC, 0)]),
+        (vec![ours, unafs, mac, apfs], &[(OURS, 0), (MAC, 2)]),
+        (vec![ours, unafs, second], &[(OURS, 0), (SECOND, 2)]),
+        (vec![second, ours, unafs], &[(OURS, 1), (SECOND, 0)]),
+    ];
+    for (disk, want) in &tables {
+        for &(boot, at) in *want {
+            assert_eq!(choose(disk, Some(boot)).0, Ok(Some(at)), "{disk:?} from {boot:#x}");
+        }
+        assert_eq!(choose(disk, None).0, Ok(Some(0)));
+    }
+}
+
 #[test]
 fn a_start_from_elsewhere_or_unnamed_is_the_first() {
     let d: Disk = vec![Ok(None), Ok(Some(MAC)), Ok(Some(OURS))];

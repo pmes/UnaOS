@@ -931,8 +931,8 @@ fn aliased_field(disks: &[Disk]) -> String {
 ///
 /// `unafs` is passed in rather than probed here so this stays pure: the walk knows which disks carry
 /// a UnaFS volume, and asking the block layer from inside a planner would make it untestable.
-fn plan(disks: &[Disk], unafs: &[bool]) -> (Option<usize>, Vec<Home>) {
-    let root_ix = pick_root(disks);
+fn plan(disks: &[Disk], unafs: &[bool], boot: Option<u32>) -> (Option<usize>, Vec<Home>) {
+    let root_ix = pick_root(disks, boot);
     let mut used: Vec<String> = Vec::new();
     let mut others: Vec<Home> = Vec::new();
     for (i, d) in disks.iter().enumerate() {
@@ -1008,7 +1008,7 @@ fn walk_and_witness() -> Survey {
         }
     }
 
-    let (root_ix, mut others) = plan(&disks, &unafs); others.iter_mut().for_each(|h| h.disk = usb.of(h.source)); root_candidates(&disks, root_ix); // SELFINSTALL M3: name what the root walk chose when both the card and the SSD carry UnaOS
+    let (root_ix, mut others) = plan(&disks, &unafs, loaders_serial()); others.iter_mut().for_each(|h| h.disk = usb.of(h.source)); root_candidates(&disks, root_ix); // SELFINSTALL M3: name what the root walk chose when both the card and the SSD carry UnaOS
     let matching = disks.iter().filter(|d| !d.hits.is_empty()).count();
     let win = window_addr();
 
@@ -1770,8 +1770,16 @@ fn homesoil_selftest() {
     );
     ds[0].hits.push(Hit { path: String::from("/KERNEL8.IMG"), file_off: 0 });
     ds[1].hits.push(Hit { path: String::from("/KERNEL8.IMG"), file_off: 0 });
-    let (root_ix, others) = plan(&ds, &[false, false]);
+    let (root_ix, others) = plan(&ds, &[false, false], None);
     let matching = ds.iter().filter(|d| !d.hits.is_empty()).count();
+    // BOOTNAMED: both carry the kernel, so /boot is the one the loader names, listed first or last; a name neither has, or
+    // the name of a disk without the kernel, changes nothing.
+    let named = |ds: &[Disk], boot| plan(ds, &[false, false], boot).0;
+    let by_name = named(&ds, Some(0xbbbb_0002)) == Some(1) && named(&ds, Some(0xaaaa_0001)) == Some(0) && named(&ds, Some(0xcccc_0003)) == Some(0);
+    let kept = core::mem::take(&mut ds[1].hits);
+    let by_name = by_name && named(&ds, Some(0xbbbb_0002)) == Some(0);
+    ds[1].hits = kept;
+    serial_println!(":: BOOTNAMED: both-kernels boot=the-loaders -> {} ::", if by_name { "PASS" } else { "FAIL" });
     let leg1 = root_ix == Some(0)
         && matching == 2
         && others.len() == 1
@@ -1800,7 +1808,7 @@ fn homesoil_selftest() {
     let first = admit(&mut ad, BlockSource::Default, same, Some(one_card), L_SPARE, Some(0));
     let second = admit(&mut ad, BlockSource::Usb, same, Some(one_card), L_SPARE, Some(0));
     ad[0].hits.push(Hit { path: String::from("/KERNEL8.IMG"), file_off: 0 });
-    let (aroot, aothers) = plan(&ad, &[false]);
+    let (aroot, aothers) = plan(&ad, &[false], None);
     let leg2 = first
         && !second
         && ad.len() == 1
@@ -2011,11 +2019,11 @@ fn usbreg_selftest() {
     // `/volumes/<LABEL>` point from its own label. This is the shape the arc owes on the wire — two
     // cards in one reader, two mounts, distinct points — and it is asserted before any root exists,
     // so it cannot be satisfied by the root-binding path instead.
-    let (nroot, nothers) = plan(&two, &[false, false]);
+    let (nroot, nothers) = plan(&two, &[false, false], None);
     // THEN the kernel on the SECOND card. Root is chosen by CONTENT, so it must be disk 1 — not
     // disk 0, which enumerated first and is the unit the driver published first.
     two[1].hits.push(Hit { path: String::from("/KERNEL8.IMG"), file_off: 0 });
-    let (troot, tothers) = plan(&two, &[false, false]);
+    let (troot, tothers) = plan(&two, &[false, false], None);
     // The positive control: the SAME content, the SAME slot, the SAME unit — one card under two
     // names — must still collapse to one disk. Two entries of the registry are two devices; two
     // names for one entry are one device; and this pair of assertions is what separates them.
@@ -3039,8 +3047,14 @@ pub fn root_pass_fixture() {
 // to that source family when it has a hit, and falls back to first-found when it has none.
 // =================================================================================================
 
-/// First disk with a kernel hit — or, under a `root-prefer-*` build, the first such disk of that family.
-fn pick_root(disks: &[Disk]) -> Option<usize> {
+/// The serial of the volume the loader came from, when it says anything (not a build's own constant, not unset).
+fn loaders_serial() -> Option<u32> {
+    Some(crate::drivers::block::boot_volume_serial()).filter(|&s| crate::fs::mountcache::serial_counts(s))
+}
+
+/// Of the disks with a kernel hit: under a `root-prefer-*` build the first of that family; else the one whose volume the loader
+/// came from (a disk installed from a stick has the stick's kernel, and both may be in the machine); else the first.
+fn pick_root(disks: &[Disk], boot: Option<u32>) -> Option<usize> {
     #[cfg(feature = "root-prefer-ahci")]
     if let Some(i) = disks.iter().position(|d| !d.hits.is_empty() && d.source.name().starts_with("ahci")) {
         return Some(i);
@@ -3049,7 +3063,8 @@ fn pick_root(disks: &[Disk]) -> Option<usize> {
     if let Some(i) = disks.iter().position(|d| !d.hits.is_empty() && d.source.name().starts_with("sdhc")) {
         return Some(i);
     }
-    disks.iter().position(|d| !d.hits.is_empty())
+    let hit = |d: &Disk| !d.hits.is_empty();
+    disks.iter().position(|d| hit(d) && Some(d.id.vol_id) == boot).or_else(|| disks.iter().position(hit))
 }
 
 /// `[bootdisk] root candidates: sdhc=<hit|nohit|absent> ahci=<hit|nohit|absent> usb=<..> chose=<source|none> prefer=<ahci|sdhc|none>`
@@ -3401,8 +3416,8 @@ static KERNELS: MaskedMutex<Vec<(BlockSource, u32)>> = MaskedMutex::new(Vec::new
 pub fn started_from() -> Result<BlockSource, wholefile_core::sysdisk::Unknown> {
     survey();
     let v = KERNELS.lock().clone();
-    let (s, l): (Vec<u32>, u32) = (v.iter().map(|d| d.1).collect(), crate::drivers::block::boot_volume_serial());
-    wholefile_core::sysdisk::started_from(&s, Some(l).filter(|l| crate::fs::mountcache::serial_counts(*l))).map(|i| v[i].0)
+    let s: Vec<u32> = v.iter().map(|d| d.1).collect();
+    wholefile_core::sysdisk::started_from(&s, loaders_serial()).map(|i| v[i].0)
 }
 
 // ── INSTALLSOURCE (LEDGER SR10491): the attached disks UnaOS could be copied from. The rule is `amber_core::source`'s ──

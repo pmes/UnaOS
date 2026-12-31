@@ -253,3 +253,5 @@ pub fn task_dead(tid: u64) {
 }
 pub mod diskwait; // LNXZEROPAGE (SR10336)
 pub mod diskflush; // DISKFLUSH (SR10842)
+#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+pub mod copywatch; // COPYWATCH

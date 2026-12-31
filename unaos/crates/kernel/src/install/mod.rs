@@ -342,6 +342,8 @@ fn self_test_hashes() -> bool {
 pub fn run_demo(_lane: crate::census::TestLane) {
     #[cfg(all(target_arch = "x86_64", feature = "ahci-write", feature = "witness"))]
     selfinstall::bootlast_leg();
+    #[cfg(all(target_arch = "x86_64", feature = "ahci-write", feature = "witness"))]
+    selfinstall::longnames_leg();
     #[cfg(all(target_arch = "x86_64", feature = "ahciroot", feature = "witness"))]
     selfinstall::beside_rerun_leg();
     match run_demo_inner() {

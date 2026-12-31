@@ -144,6 +144,8 @@ const SERR_X: u32 = 1 << 26;
 /// Serial ATA: `PxSIG` for a plain SATA disk. An ATAPI device signs `0xEB14_0101`, an enclosure
 /// service `0xC33C_0101`, a port multiplier `0x9669_0101` — this arc claims only the first.
 const SIG_SATA_DISK: u32 = 0x0000_0101;
+/// `PxSIG` before the device's first Register FIS has been received (AHCI 1.3.1 §3.3.9, its reset value).
+const SIG_NONE: u32 = 0xFFFF_FFFF;
 
 /// `PxSSTS.DET` value 3 — device present AND phy communication established. 1 is "presence detected
 /// but no communication", which is a link that never trained and is NOT a disk we can talk to.
@@ -930,6 +932,40 @@ pub fn disk_count() -> usize {
     PORTS.iter().filter(|l| l.peek().is_some()).count()
 }
 
+/// Point a stopped port at a new command list and receive buffer; `None` when there is no memory for them.
+fn port_buffers(abar: u64, port: u8) -> Option<(u64, u64)> {
+    let (clb, fb) = (dma_alloc(CMDLIST_BYTES, CMDLIST_ALIGN), dma_alloc(FIS_BYTES, FIS_ALIGN));
+    if clb == 0 || fb == 0 {
+        return None;
+    }
+    let (clb_b, fb_b) = (bus_addr(clb), bus_addr(fb));
+    pw32(abar, port, P_CLB, (clb_b & 0xFFFF_FFFF) as u32);
+    pw32(abar, port, P_CLBU, (clb_b >> 32) as u32);
+    pw32(abar, port, P_FB, (fb_b & 0xFFFF_FFFF) as u32);
+    pw32(abar, port, P_FBU, (fb_b >> 32) as u32);
+    Some((clb, fb))
+}
+
+/// SATASIG: a device's signature comes in its first FIS, and a port takes no FIS in before it has a buffer and `PxCMD.FRE`. A
+/// firmware that started from a stick may have done neither for the disk. So receive it; if nothing comes, ask for it again
+/// with one link reset. The port is stopped, with its buffers set; it is left receiving.
+fn receive_signature(abar: u64, port: u8) -> u32 {
+    let come = || pr32(abar, port, P_SIG) != SIG_NONE;
+    pw32(abar, port, P_IE, 0);
+    pw32(abar, port, P_SERR, pr32(abar, port, P_SERR));
+    pw32(abar, port, P_CMD, pr32(abar, port, P_CMD) | PCMD_FRE);
+    if !wait_ms(T_LINK_MS, come) {
+        let sctl = pr32(abar, port, P_SCTL) & !0xF;
+        pw32(abar, port, P_SCTL, sctl | 1);
+        wait_ms(2, || false); // at least 1 ms
+        pw32(abar, port, P_SCTL, sctl);
+        wait_ms(T_LINK_MS, || pr32(abar, port, P_SSTS) & 0xF == DET_PRESENT);
+        pw32(abar, port, P_SERR, pr32(abar, port, P_SERR));
+        wait_ms(T_LINK_MS, come);
+    }
+    pr32(abar, port, P_SIG)
+}
+
 /// Bring up one implemented port, if it holds a plain SATA disk. Returns the registry index it took,
 /// or `None`.
 fn bring_up_port(abar: u64, port: u8, cap: u32, next_ix: usize) -> Option<usize> {
@@ -958,8 +994,28 @@ fn bring_up_port(abar: u64, port: u8, cap: u32, next_ix: usize) -> Option<usize>
         return None;
     }
 
-    let sig = pr32(abar, port, P_SIG);
+    let mut buffers = None;
+    let mut sig = pr32(abar, port, P_SIG);
+    if sig == SIG_NONE {
+        if !port_stop(abar, port) {
+            return None;
+        }
+        buffers = port_buffers(abar, port);
+        if buffers.is_some() {
+            sig = receive_signature(abar, port);
+        }
+        serial_println!("[ahci] port {} signature not taken in by the firmware; received {:#010x}", port, sig);
+        if sig == SIG_NONE {
+            port_stop(abar, port);
+            serial_println!(":: AHCI: selfcheck port={} identify=none sector0=none -> declined reason=no-signature ::", port);
+            DECLINED.fetch_add(1, core::sync::atomic::Ordering::Release);
+            return None;
+        }
+    }
     if sig != SIG_SATA_DISK {
+        if buffers.is_some() {
+            port_stop(abar, port);
+        }
         crate::bootlog_println!(
             "[ahci] port {} device present but PxSIG={:#010x} is not a plain SATA disk ({:#010x}) — skipped",
             port, sig, SIG_SATA_DISK
@@ -977,8 +1033,7 @@ fn bring_up_port(abar: u64, port: u8, cap: u32, next_ix: usize) -> Option<usize>
         return None;
     }
 
-    let clb = dma_alloc(CMDLIST_BYTES, CMDLIST_ALIGN);
-    let fb = dma_alloc(FIS_BYTES, FIS_ALIGN);
+    let (clb, fb) = buffers.or_else(|| port_buffers(abar, port)).unwrap_or((0, 0));
     let ctba = dma_alloc(CMDTBL_BYTES, CMDTBL_ALIGN);
     let dma = dma_alloc(RUN_BYTES, 4096);
     let idb = dma_alloc(SECTOR_BYTES, 4096);
@@ -988,12 +1043,6 @@ fn bring_up_port(abar: u64, port: u8, cap: u32, next_ix: usize) -> Option<usize>
         DECLINED.fetch_add(1, core::sync::atomic::Ordering::Release); return None; // BUSYACCOUNTS (SR10241): a device seen and not brought up is not "no disk" (LINE-NEUTRAL fold)
     }
 
-    let clb_b = bus_addr(clb);
-    let fb_b = bus_addr(fb);
-    pw32(abar, port, P_CLB, (clb_b & 0xFFFF_FFFF) as u32);
-    pw32(abar, port, P_CLBU, (clb_b >> 32) as u32);
-    pw32(abar, port, P_FB, (fb_b & 0xFFFF_FFFF) as u32);
-    pw32(abar, port, P_FBU, (fb_b >> 32) as u32);
     // Interrupts stay masked for the life of this driver — see the SCOPE block.
     pw32(abar, port, P_IE, 0);
     pw32(abar, port, P_SERR, pr32(abar, port, P_SERR));
