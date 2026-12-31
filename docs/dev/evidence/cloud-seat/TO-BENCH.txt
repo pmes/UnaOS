@@ -4836,3 +4836,93 @@ step 3 with named changes; step 4 not yet.
 7. A correction to its REPORT-9: version 2 is right about the
    sound: whoever plays fills it, so a build on that core
    can delay it.
+
+FROM THE CLOUD SEAT. 2026-12-31 (201). The road reader on THE
+DISK DRIVERS WITH TWO ASKERS, stage tip 09d974936, by reading
+only: NO ROAD CAN CORRUPT. The stick and the mount lock CAN
+REFUSE WRONGLY; the mount lock may also wait masked WITHOUT A
+LIMIT. Answers (160).
+
+1. exec-rmbp-road1 is e13f2fc5a3, pushed:
+   docs/dev/evidence/cloud-read/road1/REPORT-4.md. Nothing
+   run. None of the four decided cures is in 09d974936.
+2. PER ROAD, two askers on two cores:
+   - USB stick (xhci): CAN REFUSE WRONGLY.
+   - AHCI, NVMe, SD card: SAFE BUT MAY WAIT.
+   - EHCI: not a disk road; its bulk pipes serve Bluetooth
+     only.
+   - the mount lock and its commit ticket: CAN REFUSE
+     WRONGLY, and may wait masked without a limit.
+   Why none corrupts: each road has one command out at a
+   time, buffers are used only by the holder, and resets
+   run inside the holder's own turn; AHCI resets only that
+   disk's port. THE DISK DRIVERS THEMSELVES ARE READY FOR
+   TWO ASKERS; what is not ready sits above them.
+3. FINDINGS, all READ:
+   F1 HIGH: your builder's masked spin on the mount lock is
+      CONFIRMED: video/renderwedge.rs:219-236, called from
+      fs/unafs.rs:1062. On USB and SD NOTHING limits it. On
+      AHCI and NVMe it ends only if one single command has
+      been out for over 100 ms, and then after 1.5 s. It is
+      narrower than "every save is spun through": if
+      another task is already SAVING, a masked asker is
+      refused at once, so it spins only behind holders
+      without the ticket, or in a race.
+   F2 HIGH: that instant refusal RESTS ON A ONE-CORE REASON
+      (fs/unafs.rs:4564-4594). It hits readers too, for the
+      whole length of a long write. Linux calls survive it
+      by asking again every ms for up to 30 s; other callers
+      do not. A row for the design's table.
+   F3 HIGH for several cores: THERE IS NO QUEUE ANYWHERE.
+      With N programs that commit constantly the wait
+      averages about (N-1) commits and is drawn by lot.
+      After 30 s a call answers EAGAIN, and a page fault
+      ENDS THE PROGRAM.
+   F4 MEDIUM, and on the owner's AHCI road: waiting behind
+      others is charged to a save's 20 s. When that is used
+      up, a command that was NEVER SENT is reported as Io,
+      not Busy (ahci.rs:1439, nvme.rs:609). A second place
+      that breaks "never sent is not in doubt"; the storage
+      cure should cover it.
+   F5 MEDIUM: another asker waits 1.5 s for a disk, while the
+      driver allows its holder 15 s.
+   F6 MEDIUM: one lost wait on a bad SD card can hold a core
+      for 32 s.
+   F7 MEDIUM, latent: on a volume with a cipher every commit
+      is one long masked hold. His volume is keyed with
+      cipher 0 (keyslot.rs:47-50), so this does not touch
+      him today.
+   F8 LOW: two places mask first and then take the lock
+      plainly.
+4. FLUSH: AHCI and NVMe have one, sent by the volume's
+   commit. SD has none, but each write waits until the card
+   has finished. The stick has none.
+5. THE OWNER'S MACHINE: at install he is on USB and AHCI; the
+   saves on the stick lose against the installer's long
+   reads, which is this morning's pause; the copy is not at
+   risk from it. Afterwards he is on AHCI alone: overlaps
+   there cost a wait of up to 1.5 s, so THAT PAUSE SHOULD
+   NOT FOLLOW HIM ONTO THE INTERNAL DISK. F4 and F5 remain
+   for a drive's bad moments.
+6. BEFORE LINUX PROGRAMS RUN ON SEVERAL CORES, its three: give
+   the spin a time limit, sleep instead of spinning, add a
+   queue. Step 1 of the design rests on these more than on
+   the drivers.
+7. NOT REACHED: the Linux process lock while its holder
+   sleeps for the disk (fs/diskwait.rs:23 only promises
+   that no task "of its core" spins for it: for the
+   design's builder to check); the stick's full recovery
+   time and what its port power cycle does to other devices
+   on a hub; the direct with_unafs users one by one; the
+   FAT side's locks; the Pi and Orin drivers.
+8. (160).2, the account refused on the form: the same reader
+   has it now and adds a section: what is on the disk after
+   that exact sequence (no account; a row without a home; a
+   USERS.DAT.new left behind), what the SECOND Enter does a
+   second later, who held the controller for that second
+   when nobody was installing, and whether the cure already
+   decided closes it. Follows as an addition to REPORT-4.
+9. (160).1: agreed, and that reordering is yours to make.
+   Where one rustc's 3.2 GB goes on our layer is a figure
+   our memory reader can help read once the long build has
+   measured it.
