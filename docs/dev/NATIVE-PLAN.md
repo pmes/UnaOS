@@ -86,7 +86,7 @@ The road, from the bench planner's reading of the source
 | Step | Piece | Size | State |
 |---|---|---|---|
 | 0 | target lines for clang, LLVM, libc++ (+59 -8 in 12 of their files; exec-rmbp-llvmlibc 43f78500e5): WRITTEN, ON REMOTE, unbuilt. THE TREE'S OWN clang and lld built on Linux with the unaos target in it (libc++ in this tree needs clang 21 or later; no released clang knows unaos). An LLVM-sized build, for the bench machine | medium to large | BLOCKED: clang, cmake, ninja not on the bench machine (owner's yes) |
-| a | llvm-libc UnaOS part; a C hello linked for our target (cloud, exec-rmbp-llvmlibc), then booted (bench) | small to medium | WRITING |
+| a | llvm-libc UnaOS part; a C hello linked for our target (cloud, exec-rmbp-llvmlibc), then booted (bench) | small to medium | the first libc.a for the target BUILDS with clang 18 (0 errors; `-D__unaos__` stands in for the target name until our own clang exists); not linked, not booted |
 | b1 | memory (LLVM's Scudo allocator on calls 95-97) | medium | WRITING (cloud) |
 | b2 | files and stdio on the handle calls | large | PLANNED |
 | b3 | threads on calls 90-93 | medium to large | PLANNED |
@@ -98,7 +98,7 @@ The road, from the bench planner's reading of the source
 | f | lld native | medium | PLANNED |
 | g | rustc without procedural macros; compiles our programs that use none | large | PLANNED |
 | g2 | procedural macros: a small loader is enough, and it is the Rust project's own design (a proc macro always carries its own std, exports one symbol, needs nothing back from rustc: DESIGN.md, exec-rmbp-dynload 73cc48a543). No full dynamic linker. One shared core for this loader and the kernel's (`libs/sys/dynobj_core`); THEN the kernel compiled and booted | medium | WRITTEN, ON REMOTE exec-rmbp-dynload 933a63e993: core, loader, the loading crate's UnaOS part (28 lines of theirs). On the cloud builder's stand-in kernel (NOT UnaOS) a macro built for UnaOS loads and expands, 21 of 21 checks; rustc itself has not loaded one. NOT WRITTEN: unwinding (a macro that panics ends the compiler), cleanup of a loaded object's thread data, aarch64 |
-| u | unwinding for the target (panic=unwind in std for UnaOS; rustc relies on catching panics): the Rust project's own vendored `unwinding` crate, as their tree wires it for Xous; ONE provider of the unwind names in rustc-with-LLVM, so LLVM's libunwind is NOT linked there | medium | design ON REMOTE exec-rmbp-unwind d6b5811ada; code WRITING (cloud) |
+| u | unwinding for the target (panic=unwind in std for UnaOS; rustc relies on catching panics): the Rust project's own vendored `unwinding` crate, as their tree wires it for Xous; ONE provider of the unwind names in rustc-with-LLVM, so LLVM's libunwind is NOT linked there | medium | design ON REMOTE exec-rmbp-unwind d6b5811ada; std with panic=unwind BUILDS and its test program LINKS; not run |
 | h | cargo | large | PLANNED |
 
 Gap, bench planner's count: 9 functions LLVM always calls are missing or off
@@ -140,6 +140,14 @@ loads procedural macros (step g2), which cargo needs anyway. So the kernel is
 compiled natively after g2, not after g. EXCEPT: the aarch64 kernel needs no
 procedural macro (cloud, measured), so it can be the first kernel the native
 compiler compiles, before the loader exists.
+
+THE MACHINE CHECK of the call texts (cloud, exec-rmbp-native 35ac350b74):
+`unaos/std/abi-check.sh <una-abi lib.rs>` compares number, argument count,
+struct sizes, field offsets and constants between the kernel's una-abi, std's
+copy and the C library's header, from the compiled code. First run against our
+four kernel branches: 0 differences. It caught every planted fault. una-abi
+gets a declared table of calls with argument NAMES so a swapped pair is caught
+too: WRITING (bench, exec-waitpid).
 
 ## 6. Open points between plans
 
