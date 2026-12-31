@@ -109,3 +109,44 @@ What would change, and nothing else:
 Say yes and it is built on the decoder's branch as its own commit, for you
 to read before it merges. Say no and the Player stays as it is: the film
 plays, and only the editor and the export report say how many were lost.
+
+## 4. How far a time server is believed (bench)
+
+Found while curing file dates. A time server's answer is not signed, so a
+wrong or forged one looks like a right one. Read in the code, not run.
+
+**Today:** the answer is believed at once, whatever it says. A file saved
+under a wrong date keeps it. If the date was ahead, that file afterwards
+looks newer than every later edit, and a build tool skips work it should do.
+
+**Proposed** (from the cloud's cold reader, taken up by the builder):
+1. An answer less than a day from the running clock is taken, nobody is
+   asked. So is the first answer on a machine whose clock is not running
+   (no battery), unless it lies before the newest date on its disks.
+2. Any other answer changes the clock on the screen only. File dates go on
+   in order from the last one, and no disk is set back for it.
+3. A person who sets or confirms the time makes it count for files too.
+
+**What a person would see,** only in case 2, once:
+"The time server says 3 March 2031. This computer said 30 December 2026.
+Is 3 March 2031 right?" with buttons "Yes" and "Set the time myself".
+
+**Cost:** a computer that was off for days with a clock that ran wrong asks
+once. One that nobody looks at goes on with old dates until someone does.
+
+**The question:** may a person be asked at all (the dialog above), or should
+case 2 only be written to the log? And are the words right?
+
+Details: `exec-finetimes:docs/dev/evidence/finetimes/OWED.md`.
+
+## 5. May the seat download the H.264 and HEVC standards' texts (bench)
+
+The decoder builder cured five faults in H.264 from memory of the standard
+and from the test films, because the standard's text is not on this
+machine. Its reviewer worked from memory too, and the two disagreed once.
+
+**The ask:** download ITU-T H.264 and ITU-T H.265 (the published
+recommendations, free PDFs from the ITU's own site, itu.int) into the
+fetched-files folder, for builders and reviewers to read. Nothing is
+installed and nothing runs. A new download is never the seat's decision,
+so it is asked here.
