@@ -151,6 +151,8 @@ mod media {
         pub held: std::collections::VecDeque<(i64, u32)>,
         pub ending: bool,
         pub loss: Option<String>,
+        /// What is decoded next is a packet, and its mark.
+        pub named: Option<bool>,
     }
     impl VDec {
         pub fn reset(&mut self) {
@@ -160,6 +162,9 @@ mod media {
         pub fn sought(&mut self) {
             self.reset();
         }
+        pub fn packet(&mut self, key: bool) {
+            self.named = Some(key);
+        }
         pub fn take_loss(&mut self) -> Option<String> {
             self.loss.take()
         }
@@ -167,6 +172,8 @@ mod media {
             self.ending && !self.held.is_empty()
         }
         pub fn decode(&mut self, data: &[u8], key: bool, pts: i64, to_ms: &dyn Fn(i64) -> u64, want: &dyn Fn(u64) -> bool, show: &mut Show) -> Result<Out, String> {
+            let named = self.named.take();
+            assert_eq!(named, (!data.is_empty()).then_some(key), "a packet is named with its mark, and the end is not");
             self.ending = data.is_empty();
             if let [n, how, ..] = data {
                 self.primed |= key;

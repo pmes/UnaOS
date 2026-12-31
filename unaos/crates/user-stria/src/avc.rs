@@ -17,6 +17,8 @@ pub struct Avc {
     pub dec: Box<Decoder>,
     /// The samples are units with their lengths (an avcC), not with start codes.
     lengths: bool,
+    /// What is fed next is a packet, empty or not, and not the film's end.
+    packet: bool,
     lost: Option<Error>,
     hold: bool,
     /// The times of the lost pictures nobody has shown the last one at yet, the earliest first, and the packets since.
@@ -36,12 +38,13 @@ impl Avc {
         if !config.is_empty() {
             dec.configure_avcc(config)?;
         }
-        Ok(Avc { dec, lengths: !config.is_empty(), lost: None, hold: false, owed: Vec::new() })
+        Ok(Avc { dec, lengths: !config.is_empty(), packet: false, lost: None, hold: false, owed: Vec::new() })
     }
 
     pub fn reset(&mut self) {
         self.dec.reset();
         self.lost = None;
+        self.packet = false;
         self.owed.clear();
     }
 
@@ -54,11 +57,19 @@ impl Avc {
         self.hold
     }
 
-    /// One packet, its picture's time `at`; an empty one is the end. An error ends the film; a lost picture is in [`Self::take_loss`].
+    /// What is fed next is a packet of the file, `key`: marked as one the film can be entered at. One of no bytes is then no picture's, or a lost entry
+    /// one's (SR10967), and the film goes on.
+    pub fn packet(&mut self, key: bool) {
+        self.packet = true;
+        self.dec.set_key(key);
+    }
+
+    /// One packet, its picture's time `at`; an empty one that [`Self::packet`] did not name is the end. An error ends the film; a lost picture is in [`Self::take_loss`].
     pub fn feed(&mut self, data: &[u8], at: i64) -> Result<(), Error> {
         let before = self.dec.lost_pictures();
         self.owed.iter_mut().for_each(|o| o.1 = o.1.saturating_add(1));
-        let r = if data.is_empty() {
+        let end = !core::mem::take(&mut self.packet) && data.is_empty();
+        let r = if end {
             self.dec.flush();
             Ok(())
         } else {
@@ -80,7 +91,7 @@ impl Avc {
             Err(e @ (Error::Invalid(_) | Error::Truncated)) if self.dec.goes_on() => {
                 if self.dec.lost_pictures() > before {
                     self.lost = Some(e);
-                    if !data.is_empty() {
+                    if !end {
                         self.owe(at);
                     }
                 }

@@ -203,6 +203,9 @@ impl Pics {
         let want = |pts: u64| pts + fms > skip && (pts + fms > media.load(Ordering::Relaxed) || pts >= stale);
         let pts_ms = to_ms(pts_ns);
         let drew = self.dec.draw_ms;
+        if pkt.is_some() {
+            self.dec.packet(key);
+        }
         let r = self.dec.decode(data, key, pts_ns, &to_ms, &want, show);
         let drew = self.dec.draw_ms - drew;
         self.n.read_ms += t1.saturating_sub(t0);

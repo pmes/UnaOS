@@ -458,6 +458,9 @@ pub(crate) struct Vid {
     /// SWAPBACK-NLECACHE (SR388): the reel's slot this run's decoder and swap go back to when it closes.
     park: ReelPark,
     pending: VecDeque<Result<Frame, i64>>,
+    /// SR10967: the greatest time a packet had, and the last one handed out: a film may end in a sample with no picture.
+    told_to: i64,
+    shown_to: Option<i64>,
     /// CODECSIZE (SR10640): the last picture handed out: what an `Err(time)` in `pending` shows again.
     held: Option<Arc<Frame>>,
     /// SR10876: the lost pictures' times that are not in `pending` yet, each with the packets read since ([`Vid::stand`]); whether the last picture
@@ -478,6 +481,8 @@ pub(crate) struct Vid {
     /// PLAYERFACE (SR1457): a live source's run: its slot and the generation its cursor reads ([`LiveRun`]).
     live: Option<LiveRun>,
     done: bool,
+    /// SR10876: the film ends in an error, said when what the decoder held before it is handed out.
+    fault: Option<String>,
     /// STRIARENDER (SR1361): the run decodes the source's attached proxy (its size seeded, no size line per paint).
     proxied: bool,
     /// RENDER-PLANES-HOST (SR1454): the run's pictures offer their 8-bit 4:2:0 planes (the Player's road only: the
@@ -506,7 +511,7 @@ impl Vid {
         if let Some(hit) = swap.reseed(&mut dec, track, &cursor, origin + key_ns) { // SWAPBACKSEEK (SR353): the run's keyframe with every set in effect there
             log::info!("[STRIA] :: nle reseed reel={} cache={}", src.0, if hit { "hit" } else { "miss" });
         }
-        Ok(Vid { origin, track_id: track.id, cursor, track: track.clone(), swap, stood_in: !dec.is_real(), park: m.park.clone(), dec, pending: VecDeque::new(), held: None, lost: Vec::new(), lost_at: m.lost.clone(), last_lost: false, pending_real: VecDeque::new(), last_real: true, shown: None, busy_waits: false, busy: false, src, live: m.live.clone().map(|s| LiveRun::new(s, i, origin + key_ns)), done: false, proxied: false, planes: false })
+        Ok(Vid { origin, track_id: track.id, cursor, track: track.clone(), swap, stood_in: !dec.is_real(), park: m.park.clone(), dec, pending: VecDeque::new(), told_to: i64::MIN, shown_to: None, held: None, lost: Vec::new(), lost_at: m.lost.clone(), last_lost: false, pending_real: VecDeque::new(), last_real: true, shown: None, busy_waits: false, busy: false, src, live: m.live.clone().map(|s| LiveRun::new(s, i, origin + key_ns)), done: false, fault: None, proxied: false, planes: false })
     }
     /// SR10876: the lost pictures due before the picture at `until` (`None`: before any that can still come) take their place in `pending`, in order: a
     /// time that goes backwards would hide good pictures. No H.26x stream holds more than 16 back (A.4.2), so one 16 packets old is due.
@@ -520,6 +525,21 @@ impl Vid {
             self.pending.push_back(Err(at));
             self.pending_real.push_back(real);
         }
+    }
+
+    /// No packet follows: what the decoder holds, and the lost pictures' times, in order.
+    fn drain(&mut self) {
+        self.done = true;
+        let (real, tail) = (self.dec.is_real(), self.dec.flush());
+        if let Some(e) = self.dec.take_lost() {
+            log::warn!("[STRIA] :: video decode: a picture lost at the stream's end: {e}");
+        }
+        for f in tail {
+            self.stand(Some(f.pts_ns), real);
+            self.pending.push_back(Ok(f));
+            self.pending_real.push_back(real);
+        }
+        self.stand(Some(i64::MAX), real);
     }
 
     /// The next picture and its time.
@@ -545,9 +565,19 @@ impl Vid {
                     }
                 };
                 self.held = Some(f.clone());
+                self.shown_to = self.shown_to.max(Some(at));
                 return Ok(Some((f, at)));
             }
             if self.done {
+                if let Some(e) = &self.fault {
+                    return Err(RenderError::Decode(e.clone()));
+                }
+                // its last sample has no picture: the last one stands to the film's end, and for no lost one
+                if let (Some(f), true) = (&self.held, self.shown_to.is_some_and(|t| t < self.told_to)) {
+                    self.shown_to = Some(self.told_to);
+                    self.last_lost = false;
+                    return Ok(Some((f.clone(), self.told_to)));
+                }
                 return Ok(None);
             }
             let next = match self.cursor.try_next_packet() {
@@ -562,7 +592,15 @@ impl Vid {
                     if let Some(l) = self.live.as_mut() {
                         l.last_dts = Some(p.dts); // SR1457: where a refreshed demuxer continues this run
                     }
-                    let d = self.swap.decode(&mut self.dec, &self.track, &p).map_err(|e| RenderError::Decode(e.to_string()))?;
+                    self.told_to = self.told_to.max(self.track.to_ns(p.pts));
+                    let d = match self.swap.decode(&mut self.dec, &self.track, &p) {
+                        Ok(d) => d,
+                        Err(e) => {
+                            self.fault = Some(e.to_string());
+                            self.drain();
+                            continue;
+                        }
+                    };
                     self.stood_in |= d.swap == Some(Swap::ToStandIn);
                     let real = self.dec.is_real();
                     self.lost.iter_mut().for_each(|l| l.1 += 1);
@@ -585,19 +623,7 @@ impl Vid {
                         self.live = None; // endOfStream: the run's end is the stream's
                     }
                 },
-                None => {
-                    self.done = true;
-                    let (real, tail) = (self.dec.is_real(), self.dec.flush());
-                    if let Some(e) = self.dec.take_lost() {
-                        log::warn!("[STRIA] :: video decode: a picture lost at the stream's end: {e}");
-                    }
-                    for f in tail {
-                        self.stand(Some(f.pts_ns), real);
-                        self.pending.push_back(Ok(f));
-                        self.pending_real.push_back(real);
-                    }
-                    self.stand(Some(i64::MAX), real);
-                }
+                None => self.drain(),
             }
         }
     }

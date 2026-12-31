@@ -560,7 +560,18 @@ impl VDec {
         }
     }
 
-    /// Decode one packet (`data` empty = the end: H.264 drains its reorder buffer; `key`: the demuxer calls it a
+    /// What is decoded next is a packet of the file, and not its end, though it may be empty; `key`: the demuxer calls it a keyframe (SR10967).
+    pub fn packet(&mut self, key: bool) {
+        match &mut self.pic {
+            #[cfg(feature = "h264")]
+            Pic::Avc(a) => a.packet(key),
+            _ => {
+                let _ = key;
+            }
+        }
+    }
+
+    /// Decode one packet (`data` empty = the end, but behind [`Self::packet`]: H.264 drains its reorder buffer; `key`: the demuxer calls it a
     /// keyframe). `pts_ns` is the packet's time; `to_ms` maps it, and an H.264 picture's own, to the media timeline. A shown
     /// picture is converted only when `want(ms)`: `show(ms, draw)` calls `draw` with where it goes, and answers whether it did.
     /// STRIAHOME C2: the codec match is [`VDec::each`]'s.

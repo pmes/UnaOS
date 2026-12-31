@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex};
 
 use common::SharedFeed;
 use gneiss_pal::dsp::avsync::ManualTime;
-use hevc_film::{film, film_full_range, film_of, film_zeroed, pcm, reordered};
+use hevc_film::{film, film_full_range, film_of, film_with, film_zeroed, pcm, reordered};
 use stria::media::{Player, Tick};
 use stria::nle::{RenderError, RenderReport, RenderSink, Sources, render};
 use timeline_core::render::FrameSink;
@@ -137,6 +137,56 @@ fn a_zeroed_sample_is_held_over() {
         }
         assert_eq!((got.0.len(), r.lost_pictures), (30, lost.len() as u64), "zeroed {at}");
     }
+}
+
+/// SR10967: a sample with no picture in it. In a group it is a hole in the film's time and no loss: the picture before it stands on, nothing says that
+/// it is held, and every later one keeps its time. In an entry picture's place the picture is lost, with those that need it. In the Player, the render,
+/// the export and the still alike.
+#[test]
+fn a_sample_with_no_picture_shifts_nothing() {
+    use stria::nle_export::{AudioOut, I420Raw, export};
+    type Film = fn(usize, &dyn Fn(usize) -> Option<Vec<u8>>) -> Vec<u8>;
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("stria-no-picture-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let black = [0u8, 0, 0, 255].repeat(32 * 32);
+    for (codec, make, sei) in [("h265", film_with as Film, vec![0, 0, 0, 3, 0x4e, 1, 0x80]), ("h264", h264_film::film as Film, vec![0, 0, 0, 4, 6, 5, 0, 0x80])] {
+        let clean = render_of(30, &make(30, &|_| None)).0;
+        for bytes in [vec![], sei] {
+            for (at, lost) in [(19, 0..0), (29, 0..0), (10, 10..20), (0, 0..10)] {
+                let what = format!("{codec}, {} bytes at {at}", bytes.len());
+                let film = make(30, &|k| (k == at).then(|| bytes.clone()));
+                let stands = |k: usize| if lost.is_empty() && k == at { Some(at - 1) } else { stands(k, &lost) };
+                let (got, r) = render_of(30, &film);
+                assert_eq!((got.0.len(), got.1, r.unwrap().lost_pictures), (30, clean.1, lost.len() as u64), "{what}");
+                for k in 0..30 {
+                    assert!(got.0[k] == *stands(k).map_or(&black, |g| &clean.0[g]), "{what}: frame {k}");
+                }
+                let time = ManualTime::new();
+                let mut p = Player::open(film.clone(), Arc::new(time.clone()), None, 60).unwrap();
+                p.play();
+                let (mut sink, mut ended) = (Shown(Vec::new(), 0), false);
+                for _ in 0..150 {
+                    ended = p.tick(&mut sink) == Tick::Ended;
+                    if ended {
+                        break;
+                    }
+                    time.advance(16_666_667);
+                }
+                assert_eq!((ended, p.stopped(), p.info().lost_pictures), (true, None, lost.len() as u64), "{what}");
+                assert_eq!(sink.0.iter().map(|s| s.0).collect::<Vec<_>>(), (0..30).map(|k| k as i64 * 40_000_000).collect::<Vec<_>>(), "{what}: the Player's times");
+                let (tl, src) = Sources::from_media("A", &film, 25).unwrap().unwrap();
+                let to = dir.join(format!("{codec}-{at}-{}", bytes.len()));
+                std::fs::create_dir_all(&to).unwrap();
+                let r = export(&tl, 0..30, &src, &to, Box::new(I420Raw::default()), AudioOut::Wav).unwrap();
+                assert_eq!((r.frames, r.lost_words().is_empty()), (30, lost.is_empty()), "{what}: the export");
+                let mut f = face_over(&dir, &film);
+                f.state.seek(at as i64);
+                assert!(f.verb(&format!("frame {}", dir.join("still.png").display())));
+                assert_eq!(f.frame_message().is_some_and(|m| m.ends_with("(stands for a lost picture)")), !lost.is_empty(), "{what}: the still");
+            }
+        }
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// SR10966: the same rule in H.264: a picture torn, all zeros, or not whole in its lengths is held over by the render and the Player, an empty sample
@@ -291,7 +341,7 @@ fn a_film_torn_all_through_ends() {
     let _ = r;
     let (got, r) = rendered(700, &|_| true);
     assert!(matches!(r, Err(RenderError::Decode(_))), "{r:?}");
-    assert!((500..=600).contains(&got.0.len()), "{} frames", got.0.len());
+    assert_eq!(got.0.len(), 600, "all that were held before the one too many");
 }
 
 /// The editor's face over a film whose 14th picture is torn.

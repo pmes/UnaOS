@@ -74,8 +74,13 @@ pub fn film_full_range() -> Vec<u8> {
 
 /// [`film`] with the samples in `gone` all zeros.
 pub fn film_zeroed(n: usize, gone: &dyn Fn(usize) -> bool) -> Vec<u8> {
+    film_with(n, &|k| gone(k).then(|| vec![0; 512]))
+}
+
+/// [`film`] with the samples `of` gives in the place of its own.
+pub fn film_with(n: usize, of: &dyn Fn(usize) -> Option<Vec<u8>>) -> Vec<u8> {
     let neg = |k: usize| if k % 10 == 0 { vec![] } else { vec![(-1, true)] };
-    mp4((2, 2), (32, 32), (0..n).map(|k| (k, if gone(k) { vec![0; 512] } else { coded((2, 2), k, false, neg(k), vec![]) })).collect(), 0, false)
+    mp4((2, 2), (32, 32), (0..n).map(|k| (k, of(k).unwrap_or_else(|| coded((2, 2), k, false, neg(k), vec![])))).collect(), 0, false)
 }
 
 /// `n` pictures (whole tens) coded 0 2 1 4 3 6 5 8 7 9: the even ones need the even one before, the odd ones both beside them, 9 only 8.

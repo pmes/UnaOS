@@ -274,6 +274,7 @@ impl FirstPicture for First {
             draw(&mut Dst { px: &mut px, stride: fr.w, w: fr.w, h: fr.h });
             true
         };
+        self.dec.packet(p.keyframe);
         match self.dec.decode(&p.data, p.keyframe, 0, &|_| 0, &|_| true, &mut show) {
             Ok(Out::Shown(_)) if !self.dec.stood_in() => {
                 self.pic = Some((fr.w, fr.h, px));

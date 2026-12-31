@@ -381,6 +381,8 @@ impl Reels {
             origin,
             drained: false,
             held: None,
+            told_to: i64::MIN,
+            shown_to: i64::MIN,
             damaged: if low { self.aside.clone() } else { self.damaged.clone() },
         };
         Ok(VRun { seat: desk.seat(Task::Film(film), low), src, size, origin, none })
@@ -537,6 +539,9 @@ pub struct Film {
     drained: bool,
     /// The last picture handed out: what a damaged packet shows again (`play::sums` counts it).
     held: Option<Arc<Planes>>,
+    /// SR10967: the greatest time a packet had, and the last one handed out: a film may end in a sample with no picture.
+    told_to: i64,
+    shown_to: i64,
     damaged: Damaged,
 }
 
@@ -565,13 +570,17 @@ impl Film {
         let pts_ns = p.pts_ns;
         let planes = Arc::new(p);
         self.held = Some(planes.clone());
+        self.shown_to = self.shown_to.max(pts_ns);
         Pic { planes, pts_ns }
     }
     /// STRIAEDLBADPKT: a packet at `pts` that did not decode is the last picture again, at its time, so the edit holds it
     /// and goes on, to the reel's end if need be; mid-grey when the run has shown none yet.
     fn hold(&mut self, pts: i64) -> Pic {
         match &self.held {
-            Some(p) => Pic { planes: p.clone(), pts_ns: pts },
+            Some(p) => {
+                self.shown_to = self.shown_to.max(pts);
+                Pic { planes: p.clone(), pts_ns: pts }
+            }
             None => self.hand(Planes::grey(self.track.width.max(1), self.track.height.max(1), pts)),
         }
     }
@@ -582,6 +591,8 @@ impl Film {
             match self.dec.as_mut().map_or(Ok(None), |d| d.waiting(self.drained)) {
                 Ok(Some(Waiting::Picture(p))) => return Ok(Some(self.hand(p))),
                 Ok(Some(Waiting::Held(at))) => return Ok(Some(self.hold(at))),
+                // its last sample has no picture: the last one stands to the film's end
+                Ok(None) if self.drained && self.held.is_some() && self.shown_to < self.told_to => return Ok(Some(self.hold(self.told_to))),
                 Ok(None) if self.drained => return Ok(None),
                 Ok(None) => {}
                 Err(e) => {
@@ -612,8 +623,10 @@ impl Film {
                 continue;
             }
             let pts = self.track.to_ns(p.pts);
+            self.told_to = self.told_to.max(pts);
             // `next_packet` hands the payload with the track's `frame_prefix` already in front (demux_core packet_at)
             let Some(dec) = self.dec.as_mut() else { return Ok(Some(self.hold(pts))) };
+            dec.packet(p.keyframe);
             let r = dec.decode_pic(&p.data, pts);
             // the film goes on over it (H.264), and this is what it cost
             if let Some(why) = dec.take_loss() {
