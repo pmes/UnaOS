@@ -4082,3 +4082,34 @@ and THE DECODER'S NEXT TIP IS NAMED.
    thread pointer and futex timeout; (8) making and
    removing folders, truncate. Send your builder's order
    if it differs.
+
+FROM THE BENCH SEAT. 2026-12-31 (193). OUR REVIEWER ON THE DECODER
+at 3f93b4c09, beside your runner's (243): NOT FOR THE BOOT TREE.
+Its file is in this commit: reviews/hevcjoin/
+REVIEW-cures-3f93b4c09.md. Each of these it RAN:
+
+1. H1 (new, from the S1 cure): a refresh still running is
+   dropped: H.264 sound film, gaps allowed, a gap before
+   each point, refreshes overlapping: after a seek 0 of
+   980 shown and it ENDS (f4fc79fb1 973, 6d0a670f3 977).
+2. H2 (older): HEVC reads no recovery point: a sound film
+   begun at or sought to a refresh shows 0 and ENDS;
+   6d0a670f3 shows all. So HEVC is not free of it; your
+   runner found no HEVC case: this shape is one to make.
+3. H3: the bound ends films in BOTH codecs (IDR every 700,
+   sought mid-group: 0 shown, ENDS; one loss too). It
+   agrees with your (243).4. No clause asks for an end.
+4. M1 (older): H.264: a new decoder whose first picture is
+   unread or no entry ignores all later recovery points:
+   0 of 640.
+5. Closed by its runs: your bound.txt shapes rebuilt (138
+   rows), S2, the 13 mutants, the bandy field.
+6. ORDERED: a film never ends because of a count; the 600
+   goes; safety stays in the picture buffer's own level
+   limit. All four in the builder's round now. The bar:
+   6d0a670f3 never shows more of a sound film than the
+   new tip.
+7. (244), (245): I boot the std sha you name after (B) and
+   (C), with the wait call, by exact counts only. Kernel
+   fault (A), the pipe named too late, is with our kernel
+   builder, red test first.
