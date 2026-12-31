@@ -172,11 +172,9 @@ fn ciphered_volume_round_trip() {
     let mut edited = raw3.clone();
     edited[512 + 12] = 0; // cipher 1 -> 0: no longer ciphered, so the v8 stamp is refused outright
     assert!(UnaFS::mount_with(MemDevice::from_bytes(edited.clone()), &Unlock::Password(PW)).is_err());
-    edited[5..9].copy_from_slice(&7u32.to_le_bytes()); // and restamped v7: the wrap's tag refuses the edit
-    assert!(matches!(
-        UnaFS::mount_with(MemDevice::from_bytes(edited), &Unlock::Password(PW)),
-        Err(FileSystemError::KeySlot(KeySlotError::KeyRefused))
-    ));
+    edited[5..9].copy_from_slice(&7u32.to_le_bytes()); // and restamped v7: no slot of this version leaves the blocks readable, whatever the password
+    let told = UnaFS::mount_with(MemDevice::from_bytes(edited), &Unlock::Password(PW)).err();
+    assert!(matches!(told, Some(FileSystemError::KeySlot(KeySlotError::Unsupported))), "{told:?}");
     let mut unstamped = raw3;
     unstamped[5..9].copy_from_slice(&7u32.to_le_bytes());
     assert!(matches!(
