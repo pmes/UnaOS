@@ -87,7 +87,7 @@ pub fn arm() {
     if ARMED.swap(true, Relaxed) {
         return;
     }
-    let free = crate::allocator::heap_census(4096).free;
+    let free = crate::allocator::heap_free(); // not the census (SR11060)
     let budget = free / 2;
     MEM_MIB.store(free >> 20, Relaxed);
     MEM_WIN.store((budget / WIN_COST).max(1), Relaxed);

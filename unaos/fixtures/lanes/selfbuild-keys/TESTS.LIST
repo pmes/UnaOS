@@ -1,6 +1,7 @@
 # `UNAOS_SELFBUILD_LIST=selfbuild-keys ./arroyo test-selfbuild 900` (LEDGER SR10899, SR10927, SR10885): who has the keyboard while a Linux
 # program runs; what a Linux program does to a file's versions; how long a long write keeps the core.
 linewait @60
+heapwalk @30
 sleepwake @60
 linuxexec @90
 lockkeys @400

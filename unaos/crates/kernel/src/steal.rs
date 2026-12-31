@@ -81,7 +81,8 @@ pub fn arm(cpu: usize) {
     kvm::arm(cpu);
 }
 
-fn ns(cpu: usize) -> Option<u64> {
+/// What was taken from `cpu` since it came up; `None` = nobody counts.
+pub fn ns(cpu: usize) -> Option<u64> {
     #[cfg(target_arch = "x86_64")]
     return kvm::ns(cpu);
     #[cfg(not(target_arch = "x86_64"))]

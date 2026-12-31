@@ -61,11 +61,12 @@ unsafe impl GlobalAlloc for Locked<Heap> {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         let mut result = null_mut();
         arch::without_interrupts(|| {
-            #[cfg(target_arch = "x86_64")] let hg = heapgap::enter(); let mut heap = self.inner.lock(); #[cfg(target_arch = "x86_64")] heappoison::check(&self.inner, &mut heap); // HEAPREGION (B854): a torn verdict re-initialises the heap onto its reserve (the guard passed in). POISON2 (B846): a death-released heap lock is CHECKED at its next allocation (body at the tail). LINE-NEUTRAL append
+            #[cfg(target_arch = "x86_64")] let hg = heapgap::enter(); let mut heap = self.inner.lock(); #[cfg(target_arch = "x86_64")] let slow = slowalloc::begin(); #[cfg(target_arch = "x86_64")] heappoison::check(&self.inner, &mut heap); // HEAPREGION (B854): a torn verdict re-initialises the heap onto its reserve (the guard passed in). POISON2 (B846): a death-released heap lock is CHECKED at its next allocation (body at the tail). LINE-NEUTRAL append
             match { #[cfg(target_arch = "x86_64")] heappoison::op(heappoison::OP_ALLOC); if heap_dead() { Err(()) } else { heap.allocate_first_fit(layout) } } {
                 Ok(ptr) => { result = ptr.as_ptr(); #[cfg(any(target_arch = "x86_64", feature = "aarch64_el0", feature = "desktop_firmware"))] high_note(heap.used()); #[cfg(all(target_arch = "x86_64", feature = "wc"))] census::on_alloc(result as usize, layout.size()); #[cfg(target_arch = "x86_64")] heappoison::op(0); } // MEMLINE (B677): the window's high-water, under the heap lock. LINE-NEUTRAL append, code first; MEMLINE2 (B821): the owner census, same lock
                 Err(_) => { #[cfg(target_arch = "x86_64")] heappoison::op(0); }
             }
+            #[cfg(target_arch = "x86_64")] slowalloc::end(slow, layout); // ALLOCHOLD (SR11060)
         #[cfg(target_arch = "x86_64")] heapgap::leave_after(heap, hg); });
         #[cfg(target_arch = "x86_64")] heappoison::say(); result
     }
@@ -1349,3 +1350,122 @@ pub mod surfhold {
 /// PIXELSIZE (LEDGER SR10623): what one job sized by a file may take of this heap: `(free, keep, cap)`: the bytes free now, how
 /// many of them stay free, the most it is promised. A third of the aarch64 heap of 48 MiB, half of the x86 one.
 pub const ROOM: (fn() -> usize, u64, u64) = if cfg!(target_arch = "aarch64") { (heap_free, 16 << 20, 16 << 20) } else { (heap_free, 64 << 20, 128 << 20) };
+
+/// ALLOCHOLD (LEDGER SR11060) — the free holes, by walking them: `(holes, microseconds of the walk)`. `None` when the list does not read as one.
+/// It holds the heap's lock, interrupts off, for the length of one whole walk, so it is asked only after a slow call and by `tests heapwalk`.
+pub fn holes() -> Option<(usize, u64)> {
+    let one = Layout::from_size_align(16, 8).ok()?;
+    let (lo, hi) = heap_bounds();
+    arch::without_interrupts(|| {
+        let mut heap = ALLOCATOR.inner.lock();
+        #[cfg(target_arch = "x86_64")]
+        heappoison::check(&ALLOCATOR.inner, &mut heap);
+        if heap_dead() {
+            return None;
+        }
+        // The list's head is private to the crate. The smallest block comes from the first hole, and given back it is that hole again.
+        let first = heap.allocate_first_fit(one).ok()?;
+        // SAFETY: just handed out under this very lock, with this layout, and used by nobody.
+        unsafe { heap.deallocate(first, one) };
+        let t0 = crate::arch::now_cycles();
+        let (mut at, mut n) = (first.as_ptr() as usize, 0usize);
+        while at != 0 {
+            if at < lo || at + 16 > hi || at % 8 != 0 {
+                return None;
+            }
+            n += 1;
+            // SAFETY: a free hole begins with its size and the address of the next one (linked_list_allocator 0.10.6, `Hole`); the address
+            // was checked to lie in the heap and to be aligned, the lock is held, and nothing is written.
+            let next = unsafe { ((at + 8) as *const usize).read_volatile() };
+            if next != 0 && next <= at {
+                return None; // the list goes upward: this is not one
+            }
+            at = next;
+        }
+        Some((n, cycles_us(crate::arch::now_cycles().wrapping_sub(t0))))
+    })
+}
+
+fn cycles_us(c: u64) -> u64 {
+    #[cfg(target_arch = "x86_64")]
+    let hz = crate::arch::apic::tsc_hz();
+    #[cfg(target_arch = "aarch64")]
+    let hz = crate::arch::timer::cntfrq();
+    #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+    let hz = 0u64;
+    if hz == 0 { 0 } else { (c as u128 * 1_000_000 / hz as u128) as u64 }
+}
+
+/// ALLOCHOLD (LEDGER SR11060) — an `alloc` that held the heap's lock over [`slowalloc::SLOW_US`] is written down under the lock and said later by
+/// [`slowalloc::poll`], with what the host took from the core meanwhile and with the length of one whole walk.
+#[cfg(target_arch = "x86_64")]
+pub mod slowalloc {
+    use core::alloc::Layout;
+    use core::sync::atomic::{AtomicU64, Ordering::{Acquire, Relaxed, Release}};
+
+    pub const SLOW_US: u64 = 20_000;
+    /// The first one not yet said: length in us (0 = none), size, align, task, stolen ns (`u64::MAX` = nobody counts).
+    static LAST: [AtomicU64; 5] = [const { AtomicU64::new(0) }; 5];
+    static COUNT: AtomicU64 = AtomicU64::new(0);
+
+    #[inline(always)]
+    pub fn begin() -> (u64, Option<u64>) {
+        (crate::arch::now_cycles(), crate::sync::here().and_then(|(_, cpu)| crate::steal::ns(cpu)))
+    }
+
+    #[inline(always)]
+    pub fn end((t0, stolen): (u64, Option<u64>), layout: Layout) {
+        let c = crate::arch::now_cycles().wrapping_sub(t0);
+        if c > 20_000_000 && super::cycles_us(c) >= SLOW_US {
+            note(super::cycles_us(c), stolen, layout);
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn note(us: u64, stolen: Option<u64>, layout: Layout) {
+        COUNT.fetch_add(1, Relaxed);
+        if LAST[0].load(Acquire) != 0 {
+            return;
+        }
+        let here = crate::sync::here();
+        let now = here.and_then(|(_, cpu)| crate::steal::ns(cpu));
+        LAST[1].store(layout.size() as u64, Relaxed);
+        LAST[2].store(layout.align() as u64, Relaxed);
+        LAST[3].store(here.map_or(0, |(tid, _)| tid), Relaxed);
+        LAST[4].store(stolen.zip(now).map_or(u64::MAX, |(a, b)| b.saturating_sub(a)), Relaxed);
+        LAST[0].store(us, Release);
+    }
+
+    /// `tests heapwalk`: the free holes now, one walk of them, and `heap_census`, which walks them some sixteen times under one hold.
+    pub fn heapwalk_selftest() {
+        let got = super::holes();
+        let t = crate::arch::now_cycles();
+        let c = super::heap_census(4096);
+        let census_us = super::cycles_us(crate::arch::now_cycles().wrapping_sub(t));
+        let (n, walk) = got.unwrap_or((0, 0));
+        serial_println!(
+            ":: HEAPWALK: holes={} walk_us={} census_us={} used_kib={} free_kib={} largest_kib={} slow_allocs={} -> {} ::",
+            n, walk, census_us, c.used >> 10, c.free >> 10, c.largest_run >> 10, COUNT.load(Relaxed), if got.is_some() { "PASS" } else { "FAIL" }
+        );
+    }
+
+    /// From a context with interrupts on and no lock held: say it.
+    pub fn poll() {
+        static ARMED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+        if !ARMED.swap(true, Relaxed) {
+            crate::tests::register("heapwalk", heapwalk_selftest);
+        }
+        let us = LAST[0].load(Acquire);
+        if us == 0 {
+            return;
+        }
+        let [_, size, align, tid, stolen] = [0, 1, 2, 3, 4].map(|k| LAST[k].load(Relaxed));
+        LAST[0].store(0, Release);
+        let (n, walk) = super::holes().unwrap_or((0, 0));
+        serial_println!(
+            "[heap] slow alloc hold_ms={} size={} align={} task={} steal_ms={} holes={} walk_us={} n={} (ALLOCHOLD SR11060: walk_us is one whole walk of the free holes, now)",
+            us / 1000, size, align, tid, crate::steal::Here(Some(stolen).filter(|&s| s != u64::MAX)), n, walk, COUNT.load(Relaxed)
+        );
+    }
+}

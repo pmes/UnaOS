@@ -549,3 +549,7 @@ ALLOCHOLD, by reading only (allocator.rs at 7850dabeb, linked_list_allocator 0.1
 LINEWAIT, first version, clean checkout of 85088e2c6: gg1 to gg6 `lines=4 handed=4 ms=1 or 2 -> PASS`, six of six; longest gaps of the boots 118, 231, 213, 99, 152, 103 ms.
 After its review (scratch/reviews/selfhost/REVIEW-linewait-003e0cf58.md, 4 medium): 578d64720. Handing over to a holder on another core after 4,096 rounds was
 wrong because that is 0.14 ms, about one line's time in the guest: it overtook holders that were running. Now 2 ms by the clock. Not booted at this line.
+
+ALLOCHOLD, a correction to point 6: the long holds on other tasks and cores say `at=allocator.rs:130` (n11, n12, n21, gb2, rL). That is `heap_census`, not `alloc`: a
+binary search for the largest run, some sixteen first-fit walks under one hold. 153 ms over sixteen is 9 ms a walk, so the list of holes is long, and a slow walk
+is a likelier cause of the 657 ms than I wrote. Only one long hold in the `alloc` itself is known besides it: rJ, 58 ms.

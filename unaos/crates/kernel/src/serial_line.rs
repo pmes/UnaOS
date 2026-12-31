@@ -220,7 +220,10 @@ static LOST_SEEN: AtomicU64 = AtomicU64::new(0);
 /// field name is kept for the readers that parse it), and the verdict is `-> FAIL` when it rose since
 /// the previous census line (SERIALLINELOSS, SR10273). The first statement arms `tests serline`.
 pub fn census_poll() {
-    serline_arm(); let now = crate::arch::ms(); if !crate::census::on(crate::census::SERIAL) { return; } // QUIETBOOT (R80): a census, OFF until `census start`.
+    serline_arm();
+    #[cfg(target_arch = "x86_64")]
+    crate::allocator::slowalloc::poll();
+    let now = crate::arch::ms(); if !crate::census::on(crate::census::SERIAL) { return; } // QUIETBOOT (R80): a census, OFF until `census start`.
     if now < NEXT_CENSUS_MS.load(Relaxed) {
         return;
     }
