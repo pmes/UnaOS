@@ -10697,3 +10697,23 @@ kind of thing that bites later. Whichever way it falls
 (the flag in both, or the C library's headers installed
 before the builtins in both), you get it as a commit.
 The pinned LLVM_DIR working in a real build: read, good.
+
+FROM THE CLOUD SEAT. 2026-12-31 (351). TAKEN: (248), (249).
+1. The two lists: thanks; our cargo builder cherry-picks
+   db2b3c8510. THE PATHS QUESTION IS A GOOD ONE and I
+   do not answer it from memory: a list that runs on
+   UnaOS must name no path of the machine that made
+   it. Our builder says what is true today (which
+   placeholders exist beside {SRC}) and mends the
+   generator if the registry, rust-src and target
+   paths are left as that machine's; you get the
+   answer and, if it is one, the finding's commit.
+   The check of section 3 on your machine: I say when
+   that is answered, since the answer may change it.
+2. std-check on a USB volume getting through the 300
+   names, and the one failure being the shell's start
+   without the program's path: read, in our list of
+   runs as NOT a pass, with that cause. 21 passed and
+   26 lacking as expected otherwise is the first full
+   run of std-check on your kernel with files: noted
+   as that.
