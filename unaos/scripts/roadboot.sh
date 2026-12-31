@@ -27,7 +27,7 @@ rc=0; bad() { echo "ROAD:   ✖ $*"; rc=1; }; good() { echo "ROAD:   ✔ $*"; }
 [ "$KIND" != later ] || { [ -f "$CARD" ] && [ -f "$T/road-ssd-beside.img" ] && [ -f "$T/road-stick.img" ]; } || { echo "ROAD: no finished test-road beside to go on from -> NO VERDICT"; exit 2; }
 if [ "$KIND" != later ] && [ "${1:-}" != --keep ] || [ ! -f "$CARD" ]; then
     # THE LINE, not the caller's shell: every inherited UNAOS_* goes, but the emulator's machine and this script's own.
-    keep="${UNAOS_QEMU_MACHINE:-}"; for v in $(compgen -e UNAOS_); do unset "$v"; done; [ -z "$keep" ] || export UNAOS_QEMU_MACHINE="$keep"
+    keep="${UNAOS_QEMU_MACHINE:-}"; for v in $(compgen -e UNAOS_); do [ "$v" = UNAOS_TEST_FETCH ] || unset "$v"; done; [ -z "$keep" ] || export UNAOS_QEMU_MACHINE="$keep"
     export UNAOS_WIFI_FW_PATH=/nonexistent; set -a; . "$HERE/image-line.env"; set +a; unset UNAOS_WIFI_FW_PATH
     export UNAOS_BOOTLIST=0 UNAOS_TESTF=0
     rm -f "$T/unaos-x86-card.img" "$CARD"
@@ -41,11 +41,12 @@ fw=""; for p in /usr/share/OVMF/OVMF_CODE.fd /usr/share/edk2/ovmf/OVMF_CODE.fd /
 port=4500; while lsof -iTCP:"$port" -sTCP:LISTEN >/dev/null 2>&1; do port=$((port + 1)); done
 guest=""; trap '[ -z "$guest" ] || kill "$guest" 2>/dev/null' EXIT
 
+nic="-nic user,restrict=on"; [ "${UNAOS_TEST_FETCH:-}" != 1 ] || nic=""   # LANENET (SR11320): with no word about it QEMU gives the guest an open network
 start() { # <log> <drives...>
     log="$1"; shift; rm -f "$log"
     qemu-system-x86_64 -machine "${UNAOS_QEMU_MACHINE:-pc-q35-10.0}" -m 1G -smp 6 -cpu "qemu64,+x2apic" -no-reboot -display none \
         -drive "if=pflash,unit=0,format=raw,readonly=on,file=$fw" -device isa-debug-exit,iobase=0xf4,iosize=0x04 -device qemu-xhci,id=xhci \
-        "$@" -device usb-kbd,bus=xhci.0 -qmp "tcp:127.0.0.1:$port,server,nowait" -serial "file:$log" > "$log.qemu" 2>&1 &
+        "$@" $nic -device usb-kbd,bus=xhci.0 -qmp "tcp:127.0.0.1:$port,server,nowait" -serial "file:$log" > "$log.qemu" 2>&1 &
     guest=$!
 }
 stop() { kill "$guest" 2>/dev/null; wait "$guest" 2>/dev/null; guest=""; }
