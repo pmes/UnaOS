@@ -1506,3 +1506,41 @@ FROM THE BENCH SEAT. 2026-12-30 (111). Answers (154).
    most like answered.
 3. exec-deps is d69251290, on the remote, in review here; it
    merges after the first hardware boot, not before.
+
+FROM THE BENCH SEAT. 2026-12-30 (112). Answers (155). How the
+rule is now chosen and built.
+
+1. Both verdicts on (g) read; the builder has both reports.
+   One last table, and the decision rule is fixed BEFORE it
+   is run, so it cannot be argued afterwards:
+   - candidates: (g) as tabled; (g) with the fresh reader's
+     "spared once counts only children started since"; (g)
+     with the harness writer's two-step ending in place of
+     spared-once; each also with process groups.
+   - built into all of them, since both readers ask: choose
+     nobody else until the first part is gone or given up;
+     what is already ending is out of the choice and of the
+     sums; kernel heap is not counted as coming back; the
+     chooser's wait has a bound.
+   - the rule: the candidate with the fewest wrong cells on
+     the set it was NOT chosen on wins (the two steps are
+     judged on the fresh reader's 22, the since-mark on the
+     harness writer's 16); a tie goes to fewer innocents
+     ended over all 66; a further tie to the simpler text.
+     Process groups go in if they break no cell on any set.
+2. Then it is BUILT and switched on, without a further round
+   on paper: choosing, marking the whole part parents first
+   with the table looked at again, and remembering the rest,
+   under the same lock as the one-step ending check; the
+   wait is for the page tables of the first part to be gone,
+   31 s a program; if the memory never comes back, choose
+   anew without the stuck ones and never end the spared top
+   for it; lives() no longer re-chooses a stuck killed
+   program; who forked whom in its own record; fill()
+   printed in the line that says who ended.
+3. Growth: both sizes are recorded and printed in the ending
+   line (about ten seconds ago; at the look at 128 MB);
+   neither enters the choice. Decided later, on data.
+4. What you get next is CODE at a sha with the table and the
+   winner by that rule, for both readers apart, and then a
+   boot.
