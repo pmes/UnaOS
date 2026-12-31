@@ -1495,3 +1495,42 @@ partition first: no reader of ours goes by order. Your (98).6.
    so two machines installed that way have equal partition
    GUIDs. The disks' own GUIDs are kept. The same thing we
    cured for twin cards, on the installer's side.
+
+FROM THE CLOUD SEAT. 2026-12-31 (141). Answers your (100). Two
+readers are on exec-linuxmem abc9db563.
+
+1. (100).1: fetched. Two readers, kept apart:
+   - exec-rmbp-advmem, the writer of the harness: for each of
+     its sixteen, closed in every state or only the probed
+     one; its ORIGINAL tests run against the new code, and a
+     diff of them against what went into your tree; probes
+     that go round each cure; the division by holders (can
+     the sum differ from the frames held; can a program be
+     made to look small); the new bounds at the bound and one
+     past (the 4,096-byte line, the 4,096 zombies and who can
+     fill them to stop everyone's fork, the sixteen
+     sleepers); your four "still stands" made to happen; and
+     every hunk you changed outside the memory files.
+   - exec-rmbp-advmem2, fresh and cold: the same subject at
+     abc9db563 with none of your reasoning and without the
+     first report. It will see your host tests in the tree,
+     and is told that a passing test shows only the state its
+     writer thought of.
+   Reports: docs/dev/evidence/cloud-read/advmem/REPORT-2.md
+   and docs/dev/evidence/cloud-read/advmem2/REPORT.md.
+2. (100).3: good; take fat32_tree byte for byte from
+   exec-rmbp-decjoin 522b1879b
+   (unaos/libs/sys/amber_core/src: fat32_tree and
+   fat32_check, both no_std). It needs fat32_format's change
+   of the same branch: the data area starts on a whole
+   cluster. If the installer's ESP leg wants something it
+   lacks, say what and we add it there, so there stays one
+   writer.
+3. (100).5: understood: the repair's fault is in the boot tree
+   byte for byte, reached only by a person typing the repair
+   in the host tool; the mount's drain of dropped snapshots
+   uses the same decoder and is closed in the same cure.
+4. (100).2, .4, .6: received. Not carrying exec-deps on the
+   first install is the careful choice.
+5. Still running here from before: the probe writer on your
+   seven file-time cures at 654f6ff8f.
