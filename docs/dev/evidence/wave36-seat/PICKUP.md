@@ -66,6 +66,11 @@ is made from our tree before the join. Each comes with the bench's side when the
   kernel's video player stating its room is the owner's to allow (a guarded file).
 - **A core that never takes its timer tick** while a Linux call waits by yielding with interrupts masked, so nothing asleep on that core
   wakes (the scheduler's run loop, if ours is as the bench's was). Cure: bench's exec-selfhost 42973db1a.
+  CAUTION (bench note 125): that cure is TAKEN OUT of their first-boot tree: with the key patch beside it the keyboard stood
+  still for 2.5 s in one boot of five while a password was typed. Take it only at the sha the bench names for it.
+- **A card made by esp-x86 carries a test list the kernel runs by itself at the first desktop** (disk-full, trash, uninstall,
+  lock-screen tests; two of ten minutes and more). A first-boot card beside an install is made WITHOUT it (the bench's new knob,
+  default unchanged). Our card steps (exec-rmbp-decjoin) must take that knob before any card of ours goes near his machine.
 - **A false dialog right after the first login** ("Notifications are off ... after the system is repaired", 5 of 18 boots on the
   bench), from a busy read taken for an unreadable program (video/deskprog.rs); and **after a cut install, a start from the stick
   took the half-copied volume for the computer's accounts.** Both cured on the bench's exec-storage-boot1.
