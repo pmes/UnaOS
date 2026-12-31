@@ -813,7 +813,9 @@ fn write_ssd_inner(out: &mut dyn FnMut(&str), force: bool, _confirm: Option<&str
     let flush = || true; // that build has no flush to ask
     let start = plan.part(amber_core::PartKind::Esp).expect("plan carries an ESP").first;
     begins(out, "Writing the partition table.");
-    let Some(mut last) = BootLast::begin(&mut disk, start, [0; super::SECTOR], &flush) else {
+    // HALFSTORE (SR11115): the mark of an install that did not finish, on this road too: half a copy is nobody's root.
+    let meanwhile = if plan.parts.len() == 2 { beside_mark(&plan) } else { [0; super::SECTOR] };
+    let Some(mut last) = BootLast::begin(&mut disk, start, meanwhile, &flush) else {
         out(&alloc::format!("install ssd --write: {}", NOT_SAVED));
         stage("flush", "fail");
         return oc(true, false, NOT_SAVED);
@@ -1781,7 +1783,7 @@ impl Probe {
     }
 }
 
-/// Does this disk hold a beside install that did not finish? Then its UnaFS volume is not a root (`ahciroot`). A disk that could
+/// Does this disk hold an install, beside another system or on the whole disk, that did not finish? Then its UnaFS volume is not a root (`ahciroot`). A disk that could
 /// not be read is an error, not a "no".
 pub fn unfinished_on<T: InstallTarget>(t: &T) -> Result<bool, InstallError> {
     let t = Noted(t, core::cell::Cell::new(false));

@@ -778,7 +778,7 @@ pub mod unafsmirror;
 #[cfg(all(target_arch = "x86_64", feature = "ahciroot"))]
 pub mod ahciroot;
 
-/// HALFSTORE (LEDGER SR11115): does the SATA disk on `port` hold a beside install that did not finish? Its system volume is then
+/// HALFSTORE (LEDGER SR11115): does the SATA disk on `port` hold an install that did not finish? Its system volume is then
 /// half a copy, and nothing in it counts: no root (`ahciroot`), and no accounts ([`crate::fs::unafs::read_beside`]).
 #[cfg(all(target_arch = "x86_64", feature = "ahciroot"))]
 pub fn unfinished_on_port(port: u8) -> Result<bool, InstallError> {
