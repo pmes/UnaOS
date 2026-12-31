@@ -6289,6 +6289,10 @@ fn try_steal(cpu: usize) -> bool {
     true
 }
 
+/// `tests sleepwake` only: the core whose loop is as it was, no interrupt taken between two tasks (`usize::MAX` = none).
+#[cfg(feature = "witness")]
+pub static SHUT_WINDOW: AtomicUsize = AtomicUsize::new(usize::MAX);
+
 fn run() -> ! {
     let cpu = percpu::this_cpu().cpu_index as usize;
     // SMPBAL-X86: register as DISPATCHING before the first pop, so `pick_cpu` and `try_steal` may use
@@ -6300,11 +6304,22 @@ fn run() -> ! {
     // seed would make the first `elapsed` huge and promote everything on the first sweep.
     let mut last_age = percpu::this_cpu().ticks.load(Ordering::Relaxed);
     loop {
+        // ABI-clean DF regardless of what the last switch inherited, before any handler can run here.
+        unsafe { core::arch::asm!("cld", options(nomem, nostack, preserves_flags)) };
+        // SR10885: no task is current here, as in the idle arm below. Take what is due once a round: tasks that yield with interrupts off (a
+        // Linux call that waits) would keep the timer out of this core for as long as one of them is ready, and no sleeper here would wake.
+        // One pending tick is taken, however long it waited: ticks lost under one long masked call stay lost, and a sleeper is late by them.
+        #[cfg(feature = "witness")]
+        let window = SHUT_WINDOW.load(Ordering::Relaxed) != cpu;
+        #[cfg(not(feature = "witness"))]
+        let window = true;
+        if window {
+            x86_64::instructions::interrupts::enable();
+            x86_64::instructions::nop();
+        }
         // From here through the switch we keep IF=0 so no handler can re-enter the scheduler on
         // its own stack or be caught mid-requeue holding the run-queue lock.
         x86_64::instructions::interrupts::disable();
-        // ABI-clean DF regardless of what the last switch inherited.
-        unsafe { core::arch::asm!("cld", options(nomem, nostack, preserves_flags)) };
 
         // Wake any sleepers whose deadline has passed. The wake source is the periodic LVT tick, or
         // under `tickless` (B765) the one-shot `tickless::idle_arm` set for the earliest sleeper (its
