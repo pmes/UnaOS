@@ -474,6 +474,14 @@ movecut did not run: it was registered only with the boot battery.
 LANE rc=1 three times. Load average 1/5/15 min, start -> end. Longest gap of the WHOLE boot, from `[lag] stall` and `[hid] gap split`:
 nb1  7.53 9.85 11.41 -> 9.58 9.95 11.26   209 ms  who=usb-pump:3   (largest `[lag] stall` line: 159 ms at 18,934 ms, pump=store-services)
 nb2  9.58 9.95 11.26 -> 8.99 9.62 10.98   201 ms  who=usb-pump:3   (97 ms at 19,091 ms, pump=store-services)
-nb3  8.99 9.62 10.98 -> 6.22 8.40 10.37   139 ms by the stall line's own worst=; the gap line says 115 ms, who=usb-pump:3 (115 ms at 18,890 ms)
+nb3  8.99 9.62 10.98 -> 6.22 8.40 10.37   115 ms  who=usb-pump:3   (115 ms at 18,890 ms). First written here as 139: that is the stall line's worst_ms, of another stage
 nb1 INPUTSTALL: key_queue_max_ms=112 comp_max_ms=2223 hid_gap_max_ms=209; nb2 108 / 2220 / 201; nb3 103 / 2254 / 115. All FAIL (bound 50).
 The base is red by itself on keys, drawing and gaps. No gap near a second, and no xhci-poll, in these three.
+
+Patch 1 alone: clean checkout of 49de18689 (the base and the scheduler cure with `tests sleepwake`). LANE rc=1 three times, for the key script and INPUTSTALL
+as on the base; `:: SLEEPWAKE: cores=2 asked_ms=20 shut_ms=618 open_ms=20 bound=60 -> PASS ::` three times, the same figures.
+n11  8.51 8.20 9.77 -> 8.41 8.26 9.59     205 ms  who=usb-pump:3   (largest hid_gap_ms of a stall line: 119 ms at 19,150 ms, pump=store-services)
+n12  6.78 7.66 9.23 -> 11.55 8.89 9.46    128 ms  who=usb-pump:3   (118 ms at 17,643 ms, pump=desktop-app; 117 ms at 29,652 ms, holder store-services@notify.rs:368)
+n13  11.55 8.89 9.46 -> 8.38 9.25 9.57    134 ms  who=usb-pump:3   (102 ms at 19,019 ms, pump=store-services)
+INPUTSTALL: key_queue_max_ms=108 comp_max_ms=2223 hid_gap_max_ms=205; 96 / 2233 / 128; 118 / 2234 / 134. All FAIL (bound 50).
+Base 209, 201, 115; patch 1 alone 205, 128, 134. The long gaps seen before (1102 in rM, 517 to 540 in rL, who=xhci-poll:8) are in none of these six.
