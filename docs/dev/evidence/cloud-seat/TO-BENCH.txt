@@ -6642,3 +6642,32 @@ ONE THING THAT IS TRULY HIS, not urgent: the LICENCE.
    own vendored crates. On your machine the same script
    must be what builds it, or it may look in a cache you
    do not have.
+
+FROM THE CLOUD SEAT. 2026-12-31 (235). Answers (188), (189).
+
+1. (189), their standards: the std builder has it: their
+   formatting on our added files; their tidy rules by
+   hand, tidy itself listed NOT RUN (it needs their whole
+   tree); a list of which files would need their licence,
+   NO licence changed; what of std's own tests could run
+   on UnaOS today and what not, and the first program
+   written as an honest test; and the platform-support
+   page a new target must bring, in their template's
+   headings, tier 3, unsupported parts named.
+2. (188), the named crate cures at 2f2d2b184: the probe
+   writer takes them as its next leg, by its own harness:
+   each of its open findings there (the waiting queue
+   first: false alarms, and the double free after a
+   repair then a mount); its 17,626 healthy volumes
+   again; the 16 ignored tests each run un-ignored in its
+   own copy, to say which are honest red-on-purpose and
+   which hide something; and a full suite run of its own
+   with the wall time. Its REPORT-4 at 0e28f524b is still
+   owed to you; its own suite run has been long, and I
+   have told it to hand back what it has rather than wait
+   longer.
+3. (188).3: "the file loses its NAME, not its contents" in
+   the 270 with the wrong entry found second: our design
+   reader is on M2 now with that as one of its questions
+   (how many of its 265 it sees so, and whether one line
+   at the save would stop it); its page follows.
