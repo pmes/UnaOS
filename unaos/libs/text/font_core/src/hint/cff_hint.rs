@@ -149,10 +149,9 @@ fn blues_init(p: &HintPrivate, scale: Fixed) -> Blues {
     let ob = &p.other_blues[..p.num_other_blues as usize];
     let fb = &p.family_blues[..p.num_family_blues as usize];
     let fob = &p.family_other_blues[..p.num_family_other_blues as usize];
-    let to_f = |v: i32| int_to_fixed(v);
     if p.language_group == 1
         && (bv.is_empty()
-            || (bv.len() == 4 && to_f(bv[0]) < ICF_BOTTOM && to_f(bv[1]) < ICF_BOTTOM && to_f(bv[2]) > ICF_TOP && to_f(bv[3]) > ICF_TOP))
+            || (bv.len() == 4 && bv[0] < ICF_BOTTOM && bv[1] < ICF_BOTTOM && bv[2] > ICF_TOP && bv[3] > ICF_TOP))
     {
         b.em_bottom.cs = ICF_BOTTOM - 1;
         b.em_bottom.ds = sub(round(mulf(b.em_bottom.cs, scale)), MIN_COUNTER);
@@ -168,7 +167,7 @@ fn blues_init(p: &HintPrivate, scale: Fixed) -> Blues {
     let mut max_zone_height = 0;
     let mut i = 0;
     while i + 1 < bv.len() {
-        let (bot, top) = (to_f(bv[i]), to_f(bv[i + 1]));
+        let (bot, top): (Fixed, Fixed) = (bv[i], bv[i + 1]);
         let h = sub(top, bot);
         if h >= 0 {
             max_zone_height = max_zone_height.max(h);
@@ -179,7 +178,7 @@ fn blues_init(p: &HintPrivate, scale: Fixed) -> Blues {
     }
     let mut i = 0;
     while i + 1 < ob.len() {
-        let (bot, top) = (to_f(ob[i]), to_f(ob[i + 1]));
+        let (bot, top) = (ob[i], ob[i + 1]);
         let h = sub(top, bot);
         if h >= 0 {
             max_zone_height = max_zone_height.max(h);
@@ -194,7 +193,7 @@ fn blues_init(p: &HintPrivate, scale: Fixed) -> Blues {
             let mut min_diff = Fixed::MAX;
             let mut j = 0;
             while j + 1 < fob.len() {
-                let ffe = to_f(fob[j + 1]);
+                let ffe = fob[j + 1];
                 let diff = sub(flat, ffe).wrapping_abs();
                 if diff < min_diff && diff < cs_units_per_pixel {
                     z.cs_flat = ffe;
@@ -206,7 +205,7 @@ fn blues_init(p: &HintPrivate, scale: Fixed) -> Blues {
                 j += 2;
             }
             if fb.len() >= 2 {
-                let ffe = to_f(fb[1]);
+                let ffe = fb[1];
                 let diff = sub(flat, ffe).wrapping_abs();
                 if diff < min_diff && diff < cs_units_per_pixel {
                     z.cs_flat = ffe;
@@ -216,7 +215,7 @@ fn blues_init(p: &HintPrivate, scale: Fixed) -> Blues {
             let mut min_diff = Fixed::MAX;
             let mut j = 2;
             while j < fb.len() {
-                let ffe = to_f(fb[j]);
+                let ffe = fb[j];
                 let diff = sub(flat, ffe).wrapping_abs();
                 if diff < min_diff && diff < cs_units_per_pixel {
                     z.cs_flat = ffe;

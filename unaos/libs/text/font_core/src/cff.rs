@@ -168,7 +168,7 @@ struct Private<'a> {
 }
 
 /// The Private DICT values the Adobe-style CFF hinter reads (FONTHINT SR62), as FreeType's CFF loader stores them:
-/// blue arrays de-delta'd to integers (a real operand floors), BlueScale × 1000 in 16.16.
+/// blue arrays de-delta'd, in 16.16 (since 2.15.0; 2.13 floored a real operand), BlueScale × 1000 in 16.16.
 #[derive(Clone, Copy, Debug)]
 pub struct HintPrivate {
     pub blue_values: [i32; 14],
@@ -210,11 +210,17 @@ fn dict_num(v: f64) -> i32 {
     crate::fmath::floor(v as f32) as i32
 }
 
+/// `cff_parse_fixed`: 16.16, held at the largest value either way.
+fn dict_fixed(v: f64) -> i32 {
+    let m = (if v < 0.0 { -v } else { v } * 65536.0 + 0.5) as i32;
+    if v < 0.0 { -m } else { m }
+}
+
 fn delta_array<const N: usize>(ops: &[f64], out: &mut [i32; N], count: &mut u8) {
     let mut acc = 0i32;
     let n = ops.len().min(N);
     for i in 0..n {
-        acc = acc.wrapping_add(dict_num(ops[i]));
+        acc = acc.wrapping_add(dict_fixed(ops[i]));
         out[i] = acc;
     }
     *count = n as u8;
@@ -935,5 +941,18 @@ impl CsState<'_> {
             _ => return None, // 23 random and reserved
         }
         Some(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn blue_values_keep_their_fraction() {
+        let (mut v, mut n) = ([0i32; 14], 0u8);
+        delta_array(&[-12.5, 12.5, 500.25, 0.75, 40000.0], &mut v, &mut n);
+        assert_eq!((n, &v[..4]), (5, &[-819_200, 0, 32_784_384, 32_833_536][..]));
+        assert_eq!((dict_fixed(40000.0), dict_fixed(-40000.0)), (i32::MAX, -i32::MAX));
     }
 }

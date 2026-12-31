@@ -2,7 +2,10 @@
 //!
 //! LICENCE (RULINGS R87): this module and its children (`autofit`, `autofit_tables`, `cff_hint`, `coverage`, `fixed`) are
 //! derived from FreeType 2.15.0 — `src/autofit` (the light auto-hinter: aflatin.c, afhints.c, afglobal.c, afcjk.c,
-//! afshaper.c, afgsub.c, afadjust.c, the hash order of fthash.c and the script tables) and `src/psaux` (the Adobe CFF hinting engine: psintrp.c, pshints.c, psblues.c). FreeType is dual-licensed
+//! afshaper.c, afgsub.c, afadjust.c, the hash order of fthash.c and the script tables) and `src/psaux` (the Adobe CFF hinting engine). In that engine
+//! 2.15.0 differs from 2.13.2 so: pshints.c not at all; psblues.c and the CFF loader keep a blue zone's fraction (ported);
+//! psintrp.c in the `blend` and `sqrt` operators (this port has neither) and in the nesting of subroutines, 16 deep where it
+//! was 17 (10 here, the CFF specification's own limit). FreeType is dual-licensed
 //! under the FreeType Licence and the GNU GPL version 2 or later; this reimplementation takes the GPL option and is carried
 //! under font_core's GPL-3.0-or-later (this tree's licence). Copyright 1996-2026 David Turner, Robert Wilhelm and Werner
 //! Lemberg (FreeType); the Adobe CFF engine copyright 2006-2023 Adobe Systems Incorporated. See docs/CREDITS.md.
