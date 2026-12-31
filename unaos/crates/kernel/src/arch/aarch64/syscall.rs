@@ -12433,7 +12433,7 @@ struct WinEntry {
     /// here is the whole binding — every later `wm` call goes through this field, never through a
     /// coincidence of the two indices lining up (they do NOT: wm ids are `1..=MAX_WINDOWS`, and wm's
     /// compat row can occupy a slot no WC-B row corresponds to).
-    wm_id: crate::video::wm::WinId, /* BIGWIN: what backs the surface (`WIN_KIND_*`; x86's 1, the heap band, does not exist here), and for a frames window its `wm::surface` runs, shown and pending (0 = none). A frames row's `rslot` is an info-page row ONLY, never a region slot; a run pointer is used under `WINDOWS` or by whoever took it out of the row. */ kind: u8, run: usize, pend: usize,
+    wm_id: crate::video::wm::WinId, wgen: u32, /* SR10996: which window of that number (`wm::winid_gen`). BIGWIN: what backs the surface (`WIN_KIND_*`; x86's 1, the heap band, does not exist here), and for a frames window its `wm::surface` runs, shown and pending (0 = none). A frames row's `rslot` is an info-page row ONLY, never a region slot; a run pointer is used under `WINDOWS` or by whoever took it out of the row. */ kind: u8, run: usize, pend: usize,
 }
 
 impl WinEntry {
@@ -12445,7 +12445,7 @@ impl WinEntry {
         h: 0,
         x: 0,
         y: 0,
-        wm_id: crate::video::wm::WIN_NONE, kind: WIN_KIND_RECORD, run: 0, pend: 0,
+        wm_id: crate::video::wm::WIN_NONE, wgen: 0, kind: WIN_KIND_RECORD, run: 0, pend: 0,
     };
 }
 
@@ -12506,10 +12506,8 @@ fn win_bind_compat(asid: u64, _slot: usize) -> Option<usize> {
         pages: (super::uslots::FB_SURFACE_SIZE / 0x1000) as u8,
         w: super::uslots::FB_SURFACE_W as u16,
         h: super::uslots::FB_SURFACE_H as u16,
-        x: 0,
-        y: 0,
         // WC-INT: see the doc comment — the compat window belongs to `wm::compat_present`, not to us.
-        wm_id: crate::video::wm::WIN_NONE, kind: WIN_KIND_RECORD, run: 0, pend: 0,
+        ..WinEntry::FREE
     };
     Some(id)
 }
@@ -12626,9 +12624,7 @@ fn sys_win_create(w: u64, h: u64) -> i64 {
         pages: pages as u8,
         w: w32 as u16,
         h: h32 as u16,
-        x: 0,
-        y: 0,
-        wm_id: crate::video::wm::WIN_NONE, kind: WIN_KIND_RECORD, run: 0, pend: 0,
+        ..WinEntry::FREE
     };
     // Map the info page (idempotent) and exactly the negotiated pages of this window's surface slot.
     // Under the table lock, so no concurrent close on another core can break-before-make the same leaves.
@@ -12651,6 +12647,7 @@ fn sys_win_create(w: u64, h: u64) -> i64 {
         w32 * 4,
         id,
     );
+    e.wgen = crate::video::wm::winid_gen(e.wm_id);
     t[id] = e;
     if rslot == 0 {
         // Region slot 0 is what the LEGACY header describes; keep it truthful for this geometry.
@@ -12888,8 +12885,8 @@ fn sys_win_close(win: u64) -> i64 {
         Ok(v) => v,
         Err(err) => return err,
     };
-    let slot = (asid - 1) as usize; let runs;
-    let wm_id = {
+    let slot = (asid - 1) as usize;
+    let e = {
         let _irq = IrqGuard::mask_save();
         let mut t = WINDOWS.lock();
         if t[id].owner != asid {
@@ -12898,13 +12895,13 @@ fn sys_win_close(win: u64) -> i64 {
         let e = t[id];
         if e.kind != WIN_KIND_FRAMES { unsafe { super::uslots::unmap_slot_fb_win(slot, e.rslot as usize, e.pages as usize) } }; // BIGWIN (condition 6): a frames row's number is no region slot; its leaves go with its run
         fb_info_clear_win(slot, e.rslot as usize);
-        t[id] = WinEntry::FREE; runs = (e.run, e.pend);
-        e.wm_id
+        t[id] = WinEntry::FREE;
+        e
     };
     // WC-INT: `video::wm::close`. Deliberately OUTSIDE the `WINDOWS` hold — `wm::close` runs a drain barrier
     // that spins until in-flight composites finish, and the surface it is draining has just been unmapped
     // above, so the drain must not be nested inside the lock a racing presenter may be waiting on.
-    wc_shim::destroy(wm_id, asid); crate::video::wm::surface::free_run(runs.0); crate::video::wm::surface::free_run(runs.1); // BIGWIN (condition 1): the entry is out, the wm row is clear, only now the runs
+    wc_shim::destroy(&e); crate::video::wm::surface::free_run(e.run); crate::video::wm::surface::free_run(e.pend); // BIGWIN (condition 1): the entry is out, the wm row is clear, only now the runs
     { #[cfg(feature = "orintenant")] super::display_tegra::orin_tenant_note_close(asid, win); 0 } // ORIN-TENANT: the owner-close wire witness, after the WINDOWS release and the wm drain above. Line-NEUTRAL per this file's PANIC-Location rule.
 }
 
@@ -12918,7 +12915,7 @@ pub fn win_close_asid(asid: u64) {
         return;
     }
     let slot = (asid - 1) as usize;
-    let mut closed = alloc::vec![crate::video::wm::WIN_NONE; win_rows()]; // WINDOWCAP3: sized before the lock; a row minted meanwhile is past it and not this ASID's
+    let mut closed = alloc::vec![WinEntry::FREE; win_rows()]; // WINDOWCAP3: sized before the lock; a row minted meanwhile is past it and not this ASID's
     {
         let _irq = IrqGuard::mask_save();
         let mut t = WINDOWS.lock();
@@ -12930,12 +12927,12 @@ pub fn win_close_asid(asid: u64) {
             if e.kind != WIN_KIND_FRAMES { unsafe { super::uslots::unmap_slot_fb_win(slot, e.rslot as usize, e.pages as usize) } };
             fb_info_clear_win(slot, e.rslot as usize);
             t[id] = WinEntry::FREE;
-            closed[id] = e.wm_id; #[cfg(feature = "orintenant")] super::display_tegra::orin_tenant_note_reap_row(asid); // ORIN-TENANT: bump only — inside the WINDOWS hold a print would be a gratuitous hold extension; note_reap_done prints the total past the lock. Line-NEUTRAL.
+            closed[id] = e; #[cfg(feature = "orintenant")] super::display_tegra::orin_tenant_note_reap_row(asid); // ORIN-TENANT: bump only — inside the WINDOWS hold a print would be a gratuitous hold extension; note_reap_done prints the total past the lock. Line-NEUTRAL.
         }
     }
     // WC-INT: outside the `WINDOWS` hold, for the drain-barrier reason spelled out in `sys_win_close`.
-    for id in closed {
-        wc_shim::destroy(id, asid);
+    for e in closed {
+        wc_shim::destroy(&e);
     }
     crate::video::wm::close_owner(asid); // BIGWIN: the belt for a row whose entry a racing close already took out; before `sweep`, which frees what a row could still show
     crate::video::wm::surface::sweep(slot); // BIGWIN (condition 1): entries out, wm rows clear: every surface run the slot still names goes back, before `slot_end` reads its books
@@ -13020,10 +13017,11 @@ mod wc_shim {
     }
 
     /// `video::wm::close`. Runs a drain barrier, so every caller invokes it with `WINDOWS` RELEASED.
-    /// Only a row that is still `owner`'s is closed: a Log Out may have closed it and the id be another window's (SR10996).
-    pub fn destroy(id: WinId, owner: u64) {
-        if wm::owner_of(id) == Some(owner) {
-            wm::close(id);
+    /// Only the very window the entry was made for is closed (its owner's, and of its generation): a Log Out may have closed
+    /// it and the id be another window's (SR10996).
+    pub fn destroy(e: &super::WinEntry) {
+        if wm::owner_of(e.wm_id) == Some(e.owner) && wm::winid_gen(e.wm_id) == e.wgen {
+            wm::close(e.wm_id);
         }
     }
 }
@@ -30355,7 +30353,7 @@ fn win_create2(w: u64, h: u64, flags: u64, layer: Option<(u64, i32, i32)>) -> i6
                     Some((band, x, y)) => crate::video::wm::layers::create(asid, run, rslot, band, x, y),
                     _ => surface::create(asid, run, &title, flags & una_abi::WIN_F_RESIZABLE != 0),
                 };
-                t[id] = WinEntry { owner: asid, rslot: rslot as u8, w: w32 as u16, h: h32 as u16, wm_id, kind: WIN_KIND_FRAMES, run, ..WinEntry::FREE };
+                t[id] = WinEntry { owner: asid, rslot: rslot as u8, w: w32 as u16, h: h32 as u16, wm_id, wgen: crate::video::wm::winid_gen(wm_id), kind: WIN_KIND_FRAMES, run, ..WinEntry::FREE };
                 (Ok(id), wm_id, rslot)
             }
         }

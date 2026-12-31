@@ -3265,7 +3265,7 @@ struct WinEntry {
     /// THIS table is authoritative for allocation and ownership, while `wm` mints its own id out of its
     /// own table. Storing wm's id here IS the binding — every later `wm` call goes through this field,
     /// never through a coincidence of the two indices lining up (they do not: wm ids are `1..=MAX_WINDOWS`).
-    wm_id: crate::video::wm::WinId, /* BIGWIN: what backs the surface (`WIN_KIND_*`), and for a frames window its `wm::surface` runs, shown and pending (0 = none). A run pointer is used only under `WINDOWS` or by whoever took it out of the row. */ kind: u8, run: usize, pend: usize,
+    wm_id: crate::video::wm::WinId, wgen: u32, /* SR10996: which window of that number (`wm::winid_gen`). BIGWIN: what backs the surface (`WIN_KIND_*`), and for a frames window its `wm::surface` runs, shown and pending (0 = none). A run pointer is used only under `WINDOWS` or by whoever took it out of the row. */ kind: u8, run: usize, pend: usize,
 }
 
 /// WINX-1: the free-row sentinel. `usize::MAX` is not a reachable slot index (`USER_SLOTS` is 12).
@@ -3278,7 +3278,7 @@ impl WinEntry {
         pages: 0,
         w: 0,
         h: 0,
-        wm_id: crate::video::wm::WIN_NONE, kind: WIN_KIND_RECORD, run: 0, pend: 0,
+        wm_id: crate::video::wm::WIN_NONE, wgen: 0, kind: WIN_KIND_RECORD, run: 0, pend: 0,
     };
 }
 
@@ -3614,7 +3614,7 @@ fn sys_win_create(w: u64, h: u64) -> i64 {
         pages: pages as u8,
         w: w32 as u16,
         h: h32 as u16,
-        wm_id: crate::video::wm::WIN_NONE, kind: if rslot < mem::FB_WIN_SLOTS { WIN_KIND_RECORD } else { WIN_KIND_BAND }, run: 0, pend: 0,
+        kind: if rslot < mem::FB_WIN_SLOTS { WIN_KIND_RECORD } else { WIN_KIND_BAND }, ..WinEntry::FREE
     };
     // Map the info page (idempotent) and exactly the negotiated surface pages, under the table lock so
     // no concurrent teardown can edit the same leaves mid-sequence. The surface is ZEROED first, through
@@ -3651,6 +3651,7 @@ fn sys_win_create(w: u64, h: u64) -> i64 {
         w32 * 4,
         id,
     );
+    e.wgen = crate::video::wm::winid_gen(e.wm_id);
     t[id] = e;
     fb_info_write_win(slot, id, &e);
     // WINX-7: publish the process-flags word alongside the geometry. Idempotent across a process's
@@ -4767,21 +4768,21 @@ pub fn fb_present_count() -> u64 {
 /// lock-order rule the aarch64 twin states — `wm::close`/`close_owner` are the one pair that must NOT be
 /// called with the window table held.
 pub fn win_close_slot(s: usize) {
-    let mut doomed = alloc::vec![crate::video::wm::WIN_NONE; win_rows()]; // WINDOWCAP3: sized before the lock (no allocation under it); a row minted meanwhile is past it and not this slot's
+    let mut doomed = alloc::vec![WinEntry::FREE; win_rows()]; // WINDOWCAP3: sized before the lock (no allocation under it); a row minted meanwhile is past it and not this slot's
     {
         let _irq = IrqGuard::mask_save();
         let mut t = WINDOWS.lock();
         for i in 0..t.len().min(doomed.len()) {
             if t[i].owner == s {
-                doomed[i] = t[i].wm_id;
+                doomed[i] = t[i];
                 t[i] = WinEntry::FREE;
                 // VSYNC-PACE: retire the cadence with the row — a recycled id must not inherit a phase.
                 pace_reset(i);
             }
         }
     }
-    for id in doomed {
-        wc_shim::destroy(id, s + 1);
+    for e in doomed {
+        wc_shim::destroy(&e);
     }
     crate::video::wm::close_owner(s as u64 + 1); // BIGWIN: any row of this owner no entry named any more: `sweep` frees what a row could still show
     crate::video::wm::surface::sweep(s); // BIGWIN (condition 1): the entries are out and the wm rows are clear; now every surface run the slot still names goes back, before `slot_end` reads its books
@@ -4852,10 +4853,10 @@ mod wc_shim {
 
     /// `video::wm::close`. Runs a drain barrier, so every caller invokes it with `WINDOWS` RELEASED.
     /// A Log Out closes a running program's windows by owner, and the next window (the sign-in screen's) may take the id:
-    /// only a row that is still `owner`'s is closed (SR10996).
-    pub fn destroy(id: WinId, owner: usize) {
-        if wm::owner_of(id) == Some(owner as u64) {
-            wm::close(id);
+    /// only the very window the entry was made for is closed: its owner's, and of its generation (SR10996).
+    pub fn destroy(e: &super::WinEntry) {
+        if wm::owner_of(e.wm_id).is_some_and(|o| o == e.owner as u64 + 1) && wm::winid_gen(e.wm_id) == e.wgen {
+            wm::close(e.wm_id);
         }
     }
 }
@@ -19194,14 +19195,14 @@ fn dmg_refuse_witness(demo_cpu: usize) {
     let (occ_entry, _) = dmg_win_masks(usize::MAX); const DMG_ROWS_NEEDED: u32 = 4; let free_entry = DMG_MASK_ROWS as u32 - occ_entry.count_ones(); // DMGYIELD: the fixture's WHOLE claim on the table, read off its own steps — 1 row the owner takes, 2 the prober takes, 1 that must stay FREE as `id_free`. An EMPTY table was never the need; it was the sufficient condition that came free of charge while nothing else had launched, and since STARTHOLD every metal boot launches the desktop app first.
     if free_entry < DMG_ROWS_NEEDED {
         serial_println!(
-            ":: DMG-REFUSE: only {} of {} window rows are free at entry, fewer than the {} this fixture needs (occupied={:#04x}) — refusal witness NOT RUN ::",
+            ":: DMG-REFUSE: only {} of {} window rows are free at entry, {} needed (occupied={:#04x}) — refusal witness NOT RUN ::",
             free_entry, DMG_MASK_ROWS, DMG_ROWS_NEEDED, occ_entry
         );
         return;
     }
 
     serial_println!(
-        ":: DMG-REFUSE: SYS_WIN_PRESENT_ROWS(33) refusal arms — two ring-3 slots, {} probes across -EBADF/-EACCES/-EINVAL and their accepting twins, yielding to occupied={:#04x} ({} of {} rows free) ::",
+        ":: DMG-REFUSE: SYS_WIN_PRESENT_ROWS(33) refusal arms — {} probes across -EBADF/-EACCES/-EINVAL, yielding to occupied={:#04x} ({} of {} rows free) ::",
         DMG_PROBES, occ_entry, free_entry, DMG_MASK_ROWS
     );
 
@@ -19223,7 +19224,7 @@ fn dmg_refuse_witness(demo_cpu: usize) {
     let (occ_a, own_a) = dmg_win_masks(owner.slot);
     if own_a.count_ones() != 1 {
         serial_println!(
-            ":: DMG-REFUSE: the owner half never created exactly one window within 5000ms (occupied={:#04x} owned={:#04x}) — refusal witness NOT RUN ::",
+            ":: DMG-REFUSE: the owner half opened no window in 5000ms (occupied={:#04x} owned={:#04x}) — refusal witness NOT RUN ::",
             occ_a, own_a
         );
         dmg_release_go(owner.slot);
@@ -19234,7 +19235,7 @@ fn dmg_refuse_witness(demo_cpu: usize) {
     // prober's two windows while lower rows remain free — it is free at plant time and provably stays so.
     let Some(id_free) = (0..DMG_MASK_ROWS).rev().find(|&i| occ_a & (1 << i) == 0).map(|i| i as u64).filter(|_| DMG_MASK_ROWS as u32 - occ_a.count_ones() >= 3) else { // DMGYIELD: and the lowest-first argument needs THREE free rows here, not one — the prober's two plus this one strictly above them. Re-derived on `occ_a` rather than inherited from the entry count, because a co-tenant may have created a window while the owner was coming up.
         serial_println!(
-            ":: DMG-REFUSE: fewer than 3 free window rows once the owner has its own (occupied={:#04x}) — refusal witness NOT RUN ::",
+            ":: DMG-REFUSE: fewer than 3 free window rows left (occupied={:#04x}) — refusal witness NOT RUN ::",
             occ_a
         );
         dmg_release_go(owner.slot);
@@ -33010,7 +33011,7 @@ fn win_create2(w: u64, h: u64, flags: u64, layer: Option<(u64, i32, i32)>) -> i6
                     Some((band, x, y)) => crate::video::wm::layers::create((slot as u64) + 1, run, rslot, band, x, y),
                     _ => surface::create((slot as u64) + 1, run, &title, flags & una_abi::WIN_F_RESIZABLE != 0),
                 };
-                t[id] = WinEntry { owner: slot, rslot: rslot as u8, pages: 0, w: w32 as u16, h: h32 as u16, wm_id, kind: WIN_KIND_FRAMES, run, pend: 0 };
+                t[id] = WinEntry { owner: slot, rslot: rslot as u8, w: w32 as u16, h: h32 as u16, wm_id, wgen: crate::video::wm::winid_gen(wm_id), kind: WIN_KIND_FRAMES, run, ..WinEntry::FREE };
                 (Ok(id), wm_id, rslot)
             }
         }
@@ -33173,7 +33174,7 @@ fn sys_win_close(win: u64) -> i64 {
         pace_reset(id);
         e
     };
-    wc_shim::destroy(e.wm_id, slot + 1);
+    wc_shim::destroy(&e);
     if e.kind == WIN_KIND_FRAMES {
         surface::free_run(e.run);
         surface::free_run(e.pend);
