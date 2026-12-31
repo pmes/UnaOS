@@ -173,7 +173,7 @@ file drivers/gpu/mod.rs KERNEL size=807 mods=10 mentions=0 tokens=0 -- the GPU d
 file drivers/gpu/pcihealth.rs KERNEL size=19638 mods=0 mentions=0 tokens=0 -- GPU PCI link health (driver)
 file drivers/hda_stream.rs KERNEL size=12835 mods=0 mentions=0 tokens=0 -- the HDA stream discipline (audio driver device side)
 file drivers/diskcmd.rs KERNEL size=10437 mods=1 mentions=0 tokens=0 ledger=SR10840 -- what every SSD command shares: its time, who holds the disk, what a miss costs (driver)
-file drivers/diskslow.rs KERNEL size=16675 mods=0 mentions=0 tokens=0 ledger=SR10866 -- `tests diskslow` and `tests diskrun` over the disk drivers (driver)
+file drivers/diskslow.rs KERNEL size=16698 mods=0 mentions=0 tokens=0 ledger=SR10866 -- `tests diskslow` and `tests diskrun` over the disk drivers (driver)
 file fs/diskflush.rs KERNEL size=5725 mods=0 mentions=0 tokens=0 ledger=SR10864 -- the one name for "is it on the disk" (filesystem)
 file drivers/mod.rs KERNEL size=1330 mods=28 mentions=0 tokens=0 ledger=SR10855 -- the driver module root
 file drivers/mt7925.rs KERNEL size=76073 mods=0 mentions=0 tokens=0 -- the MT7925 Wi-Fi radio driver
@@ -1362,7 +1362,7 @@ raise fs/unafs.rs ceiling=181942 ledger=SR10851 -- exec-storage +1495: the commi
 raise fs/removable.rs ceiling=28770 ledger=SR10852 -- exec-storage +1195: Eject says what is true (SR10843), and a clean mark that cannot be read is not clean (SR10846)
 raise tests.rs ceiling=320101 ledger=SR10853 -- exec-storage +1000: the rows that run `tests diskslow`, `diskrun`, `diskflush`, `ejectsaid`, `sdhold` and `usbshort`, and the new words of `tests unplug`
 raise video/quarry/sidebar.rs ceiling=7602 ledger=SR10854 -- exec-storage +47: the sentence after Eject is the one that is true (SR10843)
-raise drivers/block.rs ceiling=113973 ledger=SR10841 -- exec-storage +492: the count of resets that may have cost writes, and an install asks for its flush (SR10861)
+raise drivers/block.rs ceiling=114037 ledger=SR10841 -- exec-storage +556: the count of resets that may have cost writes, an install asks for its flush (SR10861), and a USB sector read refuses a residue (SR10849)
 raise fs/unafs.rs ceiling=188129 ledger=SR10859 -- exec-storage +6187: a commit is refused after such a reset, the read-ahead is emptied, the fixture for both (SR10861), one bound for a save, and a save waits for a reset under way (SR10860)
 raise fs/removable.rs ceiling=30576 ledger=SR10867 -- exec-storage +1806: a stick with an unreadable mark is marked dirty, a write that failed part-way is owed a flush, and the fixture (SR10864)
 raise fs/vfs.rs ceiling=133419 ledger=SR10868 -- exec-storage +535: busy at a barrier is busy (SR10863), one bound for a save, and no giving up after the old file is removed (SR10860)
