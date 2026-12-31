@@ -248,12 +248,16 @@ is the silence.
 no longer gives up after eight quick tries, so this should become rare. The
 lock's save is tried for longer.
 
-**The question:** if it still fails, what should you see? Proposed by the
-builder, shown where the 24 words would have been:
-"Your files are not protected by a recovery key. / The disk did not save it."
-I would add a second line and a button: "Try again" beside "Continue
-without". Say the words you want, or that the form should simply not let
-you past until the lock is saved.
+**Decided by the seat, because silence here is a fault and not a choice:**
+the form no longer goes on to the desktop in silence. Where the 24 words
+would have been it shows, titled "The disk is not locked":
+"The disk did not save its lock. Your account was created."
+with buttons "Try again" and "Continue without a lock".
+If you continue without, the install says that the system it copies has no
+lock.
+
+**The question:** these words are provisional. Change them as you like, or
+say that "Continue without a lock" should not exist at all.
 
 **Related, yours since the three xhci changes:** UnaOS does not yet tell a
 USB stick to write out its own cache (change 2 of the three; you said
