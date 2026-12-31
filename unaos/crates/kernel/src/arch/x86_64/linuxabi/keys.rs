@@ -9,20 +9,25 @@
 //! and [`Keys::next`] reads it as before, but asks the same screen first.
 
 use alloc::collections::VecDeque;
-use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::{Acquire, Relaxed, Release}};
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::{AcqRel, Acquire, Relaxed, Release, SeqCst}};
 
-static OPEN: AtomicBool = AtomicBool::new(false);
+/// The shell task that runs a Linux program now, 0 = none: from before the program is loaded until its memory is back. While it is set the
+/// program's keys are the program's or nobody's, however long its run is held up (SR10929): they never become a line of the shell.
+static RUN: AtomicU64 = AtomicU64::new(0);
+/// The run reads the keyboard. One that does not (a program inside `tests`) still ends by Ctrl-C.
+static READS: AtomicBool = AtomicBool::new(false);
+/// The run has looked for its keys: its program is started.
+static LOOKED: AtomicBool = AtomicBool::new(false);
 static STOP: AtomicBool = AtomicBool::new(false);
 /// The run was asked for over the serial wire: no window is its own.
 static WIRE: AtomicBool = AtomicBool::new(false);
-/// When the run last looked. A run that was killed, or that hangs, must not keep the shell's keyboard: past [`STALE_MS`] it gets no key.
-static SEEN_MS: AtomicU64 = AtomicU64::new(0);
-const STALE_MS: u64 = 2000;
 const CAP: usize = 4096;
 static IN: crate::sync::Mutex<VecDeque<u8>> = crate::sync::Mutex::new(VecDeque::new());
 /// Keys programs were given since boot.
 pub static TAKEN: AtomicU64 = AtomicU64::new(0);
 /// `tests lockkeys` only: the old road, the shared queue read beside the desktop.
+#[cfg(feature = "witness")]
+pub static HOLD_MS: AtomicU64 = AtomicU64::new(0); // the run is held up for so long, once
 #[cfg(feature = "witness")]
 pub static RAW: AtomicBool = AtomicBool::new(false);
 
@@ -30,9 +35,14 @@ fn queue<R>(f: impl FnOnce(&mut VecDeque<u8>) -> R) -> R {
     x86_64::instructions::interrupts::without_interrupts(|| f(&mut IN.lock()))
 }
 
-/// A program is running and looks for its keys.
+/// A Linux program is run by the shell task.
 pub fn open() -> bool {
-    OPEN.load(Acquire) && crate::arch::ms().saturating_sub(SEEN_MS.load(Acquire)) < STALE_MS
+    RUN.load(SeqCst) != 0
+}
+
+/// It is started and reads the keyboard.
+pub fn looked() -> bool {
+    open() && LOOKED.load(Acquire)
 }
 
 /// The shell's key route (`main.rs` `handle_key`: the shell window, or the bare console where there is no desktop), after every screen and prompt: `true` = the running program has the key.
@@ -42,13 +52,17 @@ pub fn offer(c: u8) -> bool {
     }
     if c == 3 {
         return stop();
-    } else {
-        queue(|q| if q.len() < CAP { q.push_back(c) });
     }
+    if !READS.load(Acquire) {
+        return false;
+    }
+    if !STOP.load(Acquire) {
+        queue(|q| if q.len() < CAP { q.push_back(c) });
+    } // else it is ending: the key is nobody's
     true
 }
 
-/// Ctrl-C from the serial door: the run ends itself and gives its memory back, where ending the shell task would leave both. `false` = no run.
+/// Ctrl-C and Command+. from any console: the run ends itself and gives its memory back, where ending the shell task would leave both. `false` = no run.
 pub fn stop() -> bool {
     let on = open();
     if on {
@@ -67,19 +81,27 @@ pub fn window_closed() {
 /// The keys of one interactive run; dropped, the shell has its keyboard back.
 pub struct Keys {
     routed: bool,
+    interactive: bool,
 }
 
 impl Keys {
-    pub fn begin(interactive: bool) -> Keys {
-        let routed = interactive && on_shell_task();
+    /// `None`: the shell task is being ended this moment, and must not start a program that would be left without its run.
+    pub fn begin(interactive: bool) -> Option<Keys> {
+        let routed = on_shell_task();
         if routed {
-            queue(|q| q.clear());
+            queue(|q| {
+                q.clear();
+                q.reserve(CAP); // here, on the shell task: `offer` never allocates
+            });
             STOP.store(false, Release);
+            LOOKED.store(false, Release);
+            READS.store(interactive, Release);
             WIRE.store(crate::fs::pathauth::wire_now(), Release);
-            SEEN_MS.store(crate::arch::ms(), Release);
-            OPEN.store(true, Release);
+            // The run is told first and the abort asked after; `shelltask::interrupt` does it the other way round, so one sees the other.
+            RUN.store(crate::shelltask::job_tid(), SeqCst);
         }
-        Keys { routed }
+        let keys = Keys { routed, interactive };
+        if routed && crate::shelltask::aborting() { None } else { Some(keys) }
     }
 
     /// Ctrl-C was typed.
@@ -95,7 +117,12 @@ impl Keys {
 
     fn look(&self) -> Option<u8> {
         if self.routed {
-            SEEN_MS.store(crate::arch::ms(), Release);
+            LOOKED.store(true, Release);
+            #[cfg(feature = "witness")]
+            match HOLD_MS.swap(0, AcqRel) {
+                0 => {}
+                ms => crate::arch::sched::sleep_ms(ms),
+            }
             #[cfg(feature = "witness")]
             if RAW.load(Relaxed) {
                 return match crate::pal::pump_and_poll() {
@@ -121,8 +148,15 @@ impl Keys {
 impl Drop for Keys {
     fn drop(&mut self) {
         if self.routed {
-            OPEN.store(false, Release);
             queue(|q| q.clear());
+            RUN.store(0, SeqCst);
+        } else if self.interactive {
+            // the bare console: what was typed for the program and not read is not the shell's next line
+            for _ in 0..CAP {
+                if self.look().is_none() {
+                    break;
+                }
+            }
         }
     }
 }

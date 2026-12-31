@@ -833,11 +833,13 @@ impl Report {
 /// Load `path` as a static Linux ELF and run its session to completion (or `deadline_ms`). `interactive` pumps the keyboard into
 /// the session's stdin; `out` receives each completed line of the session's stdout/stderr.
 pub fn run_path(path: &str, argv: &[&str], deadline_ms: u64, interactive: bool, out: &mut dyn FnMut(&str)) -> Result<Report, String> {
+    // Held until ACTIVE is given back (SR10930): Ctrl-C meanwhile, a second one too, ends the run and never the task that must clean up.
+    let Some(keys) = keys::Keys::begin(interactive) else { return Err(String::from("interrupted")) };
     if ACTIVE.swap(true, Ordering::AcqRel) {
         return Err(String::from("another Linux program is running (one session at a time)"));
     }
     settle_left(); // F75 (SR10530): a lock of a program that is gone is free before this one asks
-    let r = run_inner(path, argv, deadline_ms, interactive, out);
+    let r = run_inner(path, argv, deadline_ms, interactive, &keys, out);
     ACTIVE.store(false, Ordering::Release);
     r
 }
@@ -901,7 +903,7 @@ fn pump_keys(keys: &keys::Keys, edit: &mut String, pend: &mut String, out: &mut 
     false
 }
 
-fn run_inner(path: &str, argv: &[&str], deadline_ms: u64, interactive: bool, out: &mut dyn FnMut(&str)) -> Result<Report, String> {
+fn run_inner(path: &str, argv: &[&str], deadline_ms: u64, interactive: bool, keys: &keys::Keys, out: &mut dyn FnMut(&str)) -> Result<Report, String> {
     let dynfull = crate::shell::vfs_path(path); // SELFBUILD6: a PT_INTERP program goes through the loader (ldso.rs)
     let principal = sys::who(); // F57 (SR10509): and none starts while the Log Out ends them
     if session_closed(&principal) {
@@ -1026,13 +1028,12 @@ fn run_inner(path: &str, argv: &[&str], deadline_ms: u64, interactive: bool, out
     let (mut pend, mut edit) = (String::new(), String::new());
     let mut ctrl_c = false;
     let mut hinted = false;
-    let keys = keys::Keys::begin(interactive);
     while root.is_live() && crate::arch::ticks() < deadline && !ctrl_c && !proc::is_left(&root) {
         proc::gc();
         drain_out(&mut pend, out, false);
-        ctrl_c = memcard::look();
+        ctrl_c = memcard::look() | keys.stopped();
         if interactive {
-            ctrl_c |= pump_keys(&keys, &mut edit, &mut pend, out);
+            ctrl_c |= pump_keys(keys, &mut edit, &mut pend, out);
             // LINUXABI3 M5: a program waiting on stdin is not a hang — say so once, after 1 s, with any half-printed prompt shown.
             if !hinted && edit.is_empty() && BLOCKED.load(Ordering::Acquire) == 1 && BLOCKED_A0.load(Ordering::Acquire) == 0
                 && !fd::stdin_has_data() && crate::arch::ms().saturating_sub(BLOCKED_T.load(Ordering::Acquire)) >= 1000
@@ -1044,7 +1045,6 @@ fn run_inner(path: &str, argv: &[&str], deadline_ms: u64, interactive: bool, out
         }
         crate::arch::sched::yield_now();
     }
-    drop(keys);
     let timed_out = root.is_live();
     let blocked = if timed_out { blocked_tag() } else { String::new() };
     // Let the finishing tasks leave their CR3 (sched::exit) before any table is freed.

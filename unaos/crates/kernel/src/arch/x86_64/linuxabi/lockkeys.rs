@@ -2,7 +2,8 @@
 //!
 //! Every key goes in where a keyboard's does (`pal::push_event`) and takes the desktop's whole road. `linux /apps/MEMHOG.LNX read` runs
 //! on the shell task, as in the shell window; it reads its stdin and exits with the number of bytes. (A guest without the graphics takeover
-//! has the bare console for a shell: its key route is the window's, `main.rs` `handle_key`.) (1) `ab` and Enter reach it: 3 bytes. (2) The screen locks, the password is typed once: the screen opens
+//! has the bare console for a shell: its key route is the window's, `main.rs` `handle_key`.) (1) `ab` and Enter reach it, 3 bytes, though its run
+//! is held up for three seconds while they are typed (SR10929). (2) The screen locks, the password is typed once: the screen opens
 //! at the first try and the program was given 0 bytes. (3) Ctrl-D ends the program: it says 3. (4) Again a program, then Log Out: name and password typed
 //! at the sign-in screen sign in, and no program was given a byte. (5) Ctrl-C ends a program. (6) Closing the shell window
 //! ends one, and `pages_out=` is how many more pages Linux programs hold than before it started. `raw_took=` is step 2 on the old road, for
@@ -51,7 +52,7 @@ fn start() -> bool {
     for _ in 0..20 {
         // refused or queued while the shell is busy with the run before: the queue takes one line, and that is enough
         if crate::shelltask::submit("linux /apps/MEMHOG.LNX read", &mut con) {
-            return wait(20_000, || super::BLOCKED.load(Acquire) == 1 && keys::open());
+            return wait(20_000, || super::BLOCKED.load(Acquire) == 1 && keys::looked());
         }
         sleep_ms(200);
     }
@@ -98,7 +99,11 @@ pub fn selftest() {
     }
     let mut ok = start();
     let t = took();
-    typed(b"ab\n");
+    keys::HOLD_MS.store(3000, Release);
+    ok &= wait(1000, || keys::HOLD_MS.load(Acquire) == 0);
+    sleep_ms(2300);
+    typed(b"ab\n"); // the run is held up for longer than two seconds: still the program's
+    ok &= took() == t;
     ok &= wait(3000, || took() - t >= 3);
     let n = took() - t;
     let t = took();

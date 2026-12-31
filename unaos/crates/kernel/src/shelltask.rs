@@ -70,7 +70,7 @@ mod imp {
     use alloc::sync::Arc;
     use crate::arch::sched::KillSwitch;
     use alloc::vec::Vec;
-    use core::sync::atomic::Ordering::{AcqRel, Acquire, Relaxed, Release};
+    use core::sync::atomic::Ordering::{AcqRel, Acquire, Relaxed, Release, SeqCst};
     use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64};
 
     /// The task's usable stack. The shell ran on the render task's 32 KiB (`RENDER_PATH_STACK_SIZE`); the task
@@ -507,7 +507,7 @@ mod imp {
         }
         ABORT_GEN.store(LIVE.load(Acquire).wrapping_sub(1), Release);
         ABORT_T0.store(crate::arch::ms(), Release);
-        ABORT_TID.store(tid.max(1), Release);
+        ABORT_TID.store(tid.max(1), SeqCst);
         k.request();
         PENDING.store(true, Release);
         true
@@ -801,6 +801,11 @@ mod imp {
     /// The last `shell-job` task's id (0 = never spawned).
     pub fn job_tid() -> u64 {
         TID.load(Acquire)
+    }
+
+    /// The shell task is being ended.
+    pub fn aborting() -> bool {
+        ABORT_TID.load(SeqCst) != 0
     }
 }
 
