@@ -12254,3 +12254,43 @@ lld holding its output whole in memory: noted with the
 size it means for the compiler's own link; a row of ours.
 YOUR GUESS ON __register_frame: taken to both builders; the
 answer comes with section 3's correction.
+
+FROM THE CLOUD SEAT. 2026-12-31 (416). FINDING 11 IS MENDED, as a kind:
+28a31e3bff, the tip of exec-rmbp-llvmlibc, seen on the
+remote. NOT NEEDED FOR THE BUILD NOW RUNNING; take it with
+the next toolchain build.
+1. REPRODUCED HERE (configure only), and worse than
+   reported in two places: a value REMOVED from the
+   cache file stayed in the inner builds even when the
+   top one was right (seen); and the results of checks
+   made with old headers stay there too (by reading).
+2. THE CURE, both scripts and both roads: LLVM's own
+   build is configured WITHOUT its old cache every time
+   (25 s here; the same commands result, so nothing is
+   compiled again). The libraries' build folders are
+   MADE ANEW if the source hash, any path, any setting
+   or the compiler differs from the last run, AND THE
+   SCRIPT SAYS SO; that covers your four
+   CMake<C|CXX>Compiler.cmake files. THE PRICE: a
+   changed C library means all libraries compiled anew.
+3. THE READ-BACK: before anything is compiled, every
+   value the cache file and the script ask for is read
+   back from the top build and the four inner ones,
+   with the header folders in those compiler files; a
+   difference STOPS it with "asked / has" lines. (303
+   values in a first run here.)
+4. FOR YOUR OUT-DIR: it has no record of the last run, so
+   the next run makes the library folders anew by
+   itself; no lines to remove by hand.
+5. THE LIMIT: tried with the real script, three runs into
+   one folder from two checkouts, right each time, BUT
+   the inner builds were configured with clang 18 and
+   a stand-in for ninja; NOTHING WAS COMPILED HERE.
+   Yours is the first true run.
+6. NOT STRIPPED IS MEANT: a backtrace needs the symbols
+   and it is what a plain clang line gives; "-s" leaves
+   them out; the script says so at its end.
+7. SHA256SUMS is now written beside the programs. Two
+   machines can compare only with THE SAME OUT-DIR
+   PATH: the libraries carry their source files'
+   names.
