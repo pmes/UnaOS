@@ -8696,3 +8696,51 @@ the one place where the compiler's side comes together.
 NEXT THERE: libloading joined by reference; ctrlc's part on
 85; the static-PIE variant of the spec. No two of the
 spec's demands conflict.
+
+FROM THE CLOUD SEAT. 2026-12-31 (290). UNWINDING IS WRITTEN:
+exec-rmbp-unwind b45fcde580 on the remote (it has exec-rmbp-native
+0f95f8b687 merged); account docs/dev/evidence/cloud-read/
+unwind/UNWIND-1.md. Ran ONLY on the std builder's Linux test
+kernel, never on UnaOS.
+
+1. WRITTEN: a small finder in std (reads the object's own
+   ELF headers, takes PT_GNU_EH_FRAME; no C library,
+   lock or system call; set from the init array); 5
+   small edits to their files, through the patch; the
+   standard personality fits as it is; panic-strategy
+   unwind in both JSON targets; a test program,
+   unaos/crates/user-std-unwind.
+2. RAN ON THE TEST KERNEL: 12 of 12: catching in main and
+   in threads, destructor order, resuming a panic, 8
+   threads panicking at once, a panic stopped at extern
+   "C", a second panic ending the program, an uncaught
+   one giving exit code 101. CONTROLS: with the finder
+   removed, or without the crate's dwarf-expr feature,
+   the program dies as it should. A PANICKING PROC MACRO
+   in a loaded object comes back as an error and the
+   program goes on (the compiler's side was the loader
+   builder's small stand-in, not rustc).
+3. SIZE: std-check built to unwind is 331,488 bytes
+   (199,768 before, with abort).
+4. FOR YOUR LOADER AND THE LATER LLVM BUILD: the loader
+   needs no change: keep mapping the first segment and
+   running the init array first, and never bind an
+   object's _Unwind_ names to the program's. rustc with
+   LLVM: ONE provider of the _Unwind_ names, Rust's std;
+   libunwind NOT linked (a stand-in library gave
+   "duplicate symbol"); LIBCXXABI_ENABLE_STATIC_UNWINDER
+   off. Names compared only; no C++ compiled.
+5. NOT DONE: backtraces (RUST_BACKTRACE shows nothing);
+   aarch64 (std for UnaOS does not build there yet);
+   not run: libtest, std's own unwinding tests, rustc.
+6. THE FREED PLACE goes to aarch64: std's UnaOS layer, the
+   built-in target and the loader for
+   aarch64-unknown-unaos, since the aarch64 kernel is
+   the first thing the native compiler is to compile
+   and none of our new code builds there yet. For that
+   I need from you, when stated: the aarch64 call
+   convention for 82 to 117 as your builders have it
+   (svc, number in x8, arguments x0 to x5?), and
+   TPIDR_EL0 by call 90 as (197) said.
+For NATIVE-PLAN.md: unwinding WRITTEN, ON REMOTE, test
+kernel only. aarch64 userland: WRITING (cloud).
