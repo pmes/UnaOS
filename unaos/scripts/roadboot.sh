@@ -59,6 +59,15 @@ until_line() {
     done
     return 1
 }
+until_nth() { # <secs> <n> <text>: 0 when <n> lines hold the text
+    local end=$(( $(date +%s) + $1 ))
+    while [ "$(date +%s)" -lt "$end" ]; do
+        awk -v t="$3" -v n="$2" 'index($0, t) { c++ } END { exit !(c >= n) }' "$log" 2>/dev/null && return 0
+        kill -0 "$guest" 2>/dev/null || return 1
+        sleep 1
+    done
+    return 1
+}
 key() { python3 "$HERE/qmp_type.py" --port "$port" --connect-timeout 60 --char-delay 0.10 --postwait 0 "$@" >> "$T/road-typist.log" 2>&1 || bad "the typist could not type"; }
 need() { # <text> [<text on the same line>]
     local l; l="$(awk -v a="$1" -v b="${2:-}" 'index($0, a) && (b == "" || index($0, b)) { print substr($0, 1, 300); exit }' "$log")"
@@ -74,10 +83,13 @@ told() { # what else the boot said: never judged here, never hidden
     awk '/PANIC|panicked/ { print "ROAD:   ✖ " substr($0, 1, 240); f = 1 } END { exit f }' "$log" || rc=1
     # A person's road: a warning over it is a fault of the road, though every other line is good.
     # Two are not errors, though they stay like one: the ending, and "Two disks" when two disks with UnaOS are attached.
-    awk -v two="$([ "$KIND" = later-stick ] || [ "$KIND" = later-disk ]; echo $?)" '/\[notice\] route title=/ && / kind=error/ && !/title=UnaOS is installed / && !(two == 0 && /title=Two disks with UnaOS /) { print "ROAD:   ✖ he is told: " substr($0, 1, 160); f = 1 } END { exit f }' "$log" || rc=1
+    [ "$KIND" = later-sick ] || awk -v two="$([ "$KIND" = later-stick ] || [ "$KIND" = later-disk ]; echo $?)" '/\[notice\] route title=/ && / kind=error/ && !/title=UnaOS is installed / && !(two == 0 && /title=Two disks with UnaOS /) { print "ROAD:   ✖ he is told: " substr($0, 1, 160); f = 1 } END { exit f }' "$log" || rc=1
     awk '/\[notice\] route title=UnaOS is installed/ { w = $0 } w != "" && /\[dialog\] open / { w = "" } END { if (w != "") { print "ROAD:   ✖ the ending never came on the screen (no dialog opened after it): " substr(w, 1, 160); exit 1 } }' "$log" || rc=1
+    # The USB pump over its bound (`sessionwedge.rs`, 2 s): the keyboard and the stick stand still.
+    awk '/:: PUMPWEDGE:/ { print "ROAD:   ✖ the USB pump stood still: " substr($0, 1, 240); f = 1 } END { exit f }' "$log" || rc=1
     # Saving stopped: red with or without a dialog. Without one nobody was told, which is the worse of the two.
-    awk '/\[unafs\] writes paused/ { print "ROAD:   ✖ saving stopped: " substr($0, 1, 200); f = 1 } END { exit f }' "$log" || rc=1
+    # (`later sick` makes the disk silent on purpose: there it is only said.)
+    if [ "$KIND" = later-sick ]; then awk '/\[unafs\] writes (paused|open)/ { print "ROAD:   says: " substr($0, 1, 200) }' "$log"; else awk '/\[unafs\] writes paused/ { print "ROAD:   ✖ saving stopped: " substr($0, 1, 200); f = 1 } END { exit f }' "$log" || rc=1; fi
     awk 'index($0, "-> FAIL") || index($0, "FAIL ::") { n++; if (n <= 12) print "ROAD:   also FAIL: " substr($0, 1, 220) } END { print "ROAD:   other FAIL lines in this boot: " n + 0 }' "$log"
 }
 shot() { # <step>: what a person sees now
@@ -107,14 +119,29 @@ sign_in() { # from the start of a machine that has its user, to the desktop
 if [ "$KIND" = later ]; then
     WHAT="${1:-stick}"; KIND="later-$WHAT"; ssd="$T/road-later.img"; stick="$T/road-later-stick.img"; words=""; : > "$T/road-typist.log"; rm -f "$T/road-$KIND"-*.png
     cp --sparse=always "$T/road-ssd-beside.img" "$ssd"; cp --sparse=always "$T/road-stick.img" "$stick"
-    a=""; b=""; case "$WHAT" in stick) a=,bootindex=0; b=,bootindex=1;; disk) a=,bootindex=1; b=,bootindex=0;; words) b=,bootindex=0; words="$(tr -s ' \n' ' ' < "$T/road-words.txt" | sed 's/^ //; s/ $//')";; *) echo "ROAD: stick, disk or words"; exit 2;; esac
+    a=""; b=""; case "$WHAT" in again|sick) b=,bootindex=0;; stick) a=,bootindex=0; b=,bootindex=1;; disk) a=,bootindex=1; b=,bootindex=0;; words) b=,bootindex=0; words="$(tr -s ' \n' ' ' < "$T/road-words.txt" | sed 's/^ //; s/ $//')";; *) echo "ROAD: stick, disk, words, again or sick"; exit 2;; esac
     [ "$WHAT" != words ] || [ "$(wc -w <<< "$words")" = 24 ] || { echo "ROAD: target/road-words.txt does not hold 24 words -> NO VERDICT"; exit 2; }
     set -- -drive "if=none,id=ssd,format=raw,file=$ssd" -device "ide-hd,drive=ssd$b"
-    [ "$WHAT" = words ] || set -- "$@" -drive "if=none,id=card,format=raw,file=$stick" -device "usb-storage,bus=xhci.0,drive=card$a"
+    case "$WHAT" in words|again|sick) ;; *) set -- "$@" -drive "if=none,id=card,format=raw,file=$stick" -device "usb-storage,bus=xhci.0,drive=card$a" ;; esac
     echo "ROAD: later: $WHAT (serial: target/road-$KIND-1.log)"; start "$T/road-$KIND-1.log" "$@"; sign_in
     awk '/BdsDxe: start|\[bootdisk\]|\[vfs\] root|UNAFSX86: root|\[keyboot\] (hold|root)|\[automount\]|candidate|twin|TWIN/ { if (n++ < 40) print "ROAD:   says: " substr($0, 1, 260) }' "$log"
     # TWINROOT (SR11118): the system volume is the one of the disk the computer was started from.
     case "$WHAT" in stick) root_is global;; *) root_is ahci;; esac; need '[desktop] built at='; [ "$WHAT" != words ] || need '[keyboot] root unlocked' 'via=words'
+    if [ "$WHAT" = again ]; then # Log Out, and the same person again in one start: nothing is built anew
+        need '[session] opened user=una'; until_nth 120 1 '[unafs] name-index ' || bad "the first sign-in never asked for the name index"
+        n="$(awk 'index($0, "[login] screen open") { c++ } END { print c + 1 }' "$log")"
+        command_ 2 logout; until_nth 120 "$n" '[login] screen open' || bad "Log Out brought no sign-in screen"
+        sleep 6; shot 9-login-again; key --wait 1 --text una --chord tab; key --wait 1 --text "$TYPIST_TEST_PW" --enter
+        until_nth 300 2 '[session] opened user=una' || bad "the second sign-in opened no session"
+        sleep 90; shot 9-desktop-again
+        awk '/\[session\] opened user=una/ { n++ } /\[unafs\] name-index / { print "ROAD:   says: sign-in " n + 0 ": " substr($0, 1, 200); if (/built/ && k) f = 1; k++ } END { if (f) { print "ROAD:   ✖ the name index was built again"; exit 1 } if (k < 2) { print "ROAD:   ✖ the second sign-in never asked for the name index"; exit 1 } }' "$log" || rc=1
+    fi
+    if [ "$WHAT" = sick ]; then # the disk faults on an image that writes its SATA root: the flush and the UnaFS parts, which test-install's partition leg has not
+        for t in diskslow disksick; do
+            command_ 2 "tests $t"; until_line 400 ":: ${t^^}: disk=" || bad "tests $t ended with no line"
+            awk -v t=":: ${t^^}: disk=" 'index($0, t) { ok = 0; if (/-> PASS ::/) ok = 1; print "ROAD:   " (ok ? "✔" : "✖") " " $0 } index($0, t) && !ok { f = 1 } END { exit f }' "$log" || rc=1
+        done
+    fi
     told; stop
     if [ "$WHAT" = stick ]; then   # the disk's system volume was not written: compared from outside, from its first sector on
         at="$(awk '/\[install\]   p2 unafs lba / { s = $0; sub(/.* lba /, "", s); sub(/\..*/, "", s); print s; exit }' "$T/road-beside-1.log")"
