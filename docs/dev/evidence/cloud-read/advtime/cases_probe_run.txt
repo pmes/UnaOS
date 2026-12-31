@@ -1,0 +1,32 @@
+== c14c138ce
+test k01_the_way_out_with_a_healthy_file_beside ...   k01 damaged: clean=false given back=0
+FAULT k01: the damaged file deleted (true), repair clean=false given back=0; again clean=false given back=0; free 15436 -> 15436; the other file reads whole: true
+test k02_a_name_with_a_nul_in_it ... FAULT k02: no damage at all: created, then write Err("CorruptVolume(\"damaged inode record: it is not rewritten\")"), rename Err("CorruptVolume(\"damaged inode record: it is not rewritten\")"), repair clean=false given back=0
+test k03_one_bit_of_the_snapshot_index ... FAULT k03: snapshot 3 of 1000 blocks: dry clean=false given back=0; repair clean=false given back=1005; then clean=true given back=0; snapshots listed Ok(0)
+test k04_one_bit_of_the_reclaim_queue ... FAULT k04: queue of 448 bytes, 3584 flips: mount refused 123, not clean afterwards 1424, a live file OVERWRITTEN 181 (first bit Some(193))
+test k05_an_inode_block_of_a_snapshot_gone_to_zeros ... FAULT k05: a write that never arrived: dry clean=false given back=0; repair clean=false given back=1000; then clean=true given back=0
+test k06_one_bit_of_the_unused_tail_of_a_record ... FAULT k06: the root folder: create REFUSED, write ok, set attribute ok, delete REFUSED, snapshot ok; repair first clean=false given back=0, last clean=false given back=0
+FAULT k06: the attribute index: create REFUSED, write ok, set attribute REFUSED, delete REFUSED, snapshot ok; repair first clean=false given back=0, last clean=false given back=0
+FAULT k06: the snapshot index: create ok, write ok, set attribute ok, delete ok, snapshot REFUSED; repair first clean=false given back=0, last clean=false given back=0
+holds k06: the reclaim queue: create ok, write ok, set attribute ok, delete ok, snapshot ok; repair first clean=false given back=0, last clean=false given back=0
+FAULT k06: a file: create ok, write REFUSED, set attribute REFUSED, delete ok, snapshot ok; repair first clean=false given back=0, last clean=false given back=1
+test k07_a_row_of_a_record_not_read_whole ... FAULT k07: one bit of the record of a file owned by alice, 32317 that still read: get_attribute(owner) says there is none for 46; has_row says surely none for 46 (first bit Some(162))
+test k08_one_bit_of_a_folder_s_list ... FAULT k08: a folder of 5 now lists Ok(1); clean=true given back=0
+test k09_a_damaged_folder_has_no_way_out ... FAULT k09: one bit in the tail of a folder's record: delete the file in it false, move it out false, remove the folder false, rename it false; repair clean=false given back=0
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 377.49s
+== 654f6ff8f
+test k01_the_way_out_with_a_healthy_file_beside ...   k01 damaged: clean=false given back=178
+holds k01: the damaged file deleted (true), repair clean=true given back=0; again clean=true given back=0; free 15738 -> 15738; the other file reads whole: true
+test k02_a_name_with_a_nul_in_it ... holds k02: no damage at all: created, then write Ok(()), rename Ok(()), repair clean=true given back=0
+test k03_one_bit_of_the_snapshot_index ... FAULT k03: snapshot 3 of 1000 blocks: dry clean=false given back=0; repair clean=false given back=1005; then clean=true given back=0; snapshots listed Ok(0)
+test k04_one_bit_of_the_reclaim_queue ... FAULT k04: queue of 448 bytes, 3584 flips: mount refused 123, not clean afterwards 1286, a live file OVERWRITTEN 181 (first bit Some(193))
+test k05_an_inode_block_of_a_snapshot_gone_to_zeros ... FAULT k05: a write that never arrived: dry clean=false given back=0; repair clean=false given back=1000; then clean=true given back=0
+test k06_one_bit_of_the_unused_tail_of_a_record ... holds k06: the root folder: create ok, write ok, set attribute ok, delete ok, snapshot ok; repair first clean=true given back=0, last clean=true given back=0
+holds k06: the attribute index: create ok, write ok, set attribute ok, delete ok, snapshot ok; repair first clean=true given back=0, last clean=true given back=0
+holds k06: the snapshot index: create ok, write ok, set attribute ok, delete ok, snapshot ok; repair first clean=true given back=0, last clean=true given back=0
+holds k06: the reclaim queue: create ok, write ok, set attribute ok, delete ok, snapshot ok; repair first clean=true given back=0, last clean=true given back=0
+holds k06: a file: create ok, write ok, set attribute ok, delete ok, snapshot ok; repair first clean=true given back=0, last clean=true given back=0
+test k07_a_row_of_a_record_not_read_whole ... FAULT k07: one bit of the record of a file owned by alice, 32317 that still read: get_attribute(owner) says there is none for 46; has_row says surely none for 0 (first bit Some(162))
+test k08_one_bit_of_a_folder_s_list ... FAULT k08: a folder of 5 now lists Ok(1); clean=true given back=0
+test k09_a_damaged_folder_has_no_way_out ... holds k09: one bit in the tail of a folder's record: delete the file in it true, move it out false, remove the folder true, rename it false; repair clean=true given back=0
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 384.19s

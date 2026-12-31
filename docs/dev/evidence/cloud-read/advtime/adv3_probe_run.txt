@@ -1,0 +1,64 @@
+== c14c138ce
+test f01_the_newest_file_in_the_same_folder_is_not_looked_at ... FAULT f01: held lock=true, one folder: out T+200.000000000 src edited after it T+0.000000014
+FAULT f01: held lock=false, one folder: out T+200.000000000 src edited after it T+0.000000014
+test f02_the_second_mount ... FAULT f02: held lock=true, after one more mount: b was T+500.000000000 edited T+100.000000015
+FAULT f02: held lock=false, after one more mount: b was T+500.000000000 edited T+100.000000015
+test f03_a_program_s_time_feeds_the_mark ... FAULT f03: the clock runs at T+0, set by someone=false: a new file is dated T+2280908800.000000002
+holds f03: the clock runs at T+0, set by someone=true: a new file is dated T+0.000000000
+test f04_touch_as_the_kernel_calls_it ... FAULT f04: held lock=true: a was T+100.000000000 touched T+0.000000011
+FAULT f04: held lock=false: a was T+100.000000000 touched T+0.000000011
+test f05_no_mark_and_a_clock_that_reads_behind ... holds f05: marked=true, clock back not at all: out T+100000.000000000 src edited T+100000.000000001 out again T+100000.000000002
+FAULT f05: marked=false, clock back not at all: out T+100000.000000000 src edited T+100000.000000000 out again T+100000.000000001
+holds f05: marked=true, clock back one tick: out T+100000.000000000 src edited T+100000.000000001 out again T+100000.000000002
+FAULT f05: marked=false, clock back one tick: out T+100000.000000000 src edited T+99999.999999999 out again T+100000.000000000
+holds f05: marked=true, clock back 1 s: out T+100000.000000000 src edited T+100000.000000001 out again T+100000.000000002
+FAULT f05: marked=false, clock back 1 s: out T+100000.000000000 src edited T+99999.000000000 out again T+99999.000000001
+holds f05: marked=true, clock back 3 hours: out T+100000.000000000 src edited T+100000.000000001 out again T+100000.000000002
+FAULT f05: marked=false, clock back 3 hours: out T+100000.000000000 src edited T+89200.000000000 out again T+89200.000000001
+test f06_two_volumes_and_a_clock_set_later ... holds f06: two volumes: a T+0.000000008 -> T+0.000000011, b T+9000.000000000 -> T+9000.000000003
+holds f06: mounted before the clock is set: y T-22774400.001000011 then x T+0.000000000
+test f07_the_folders_a_file_was_moved_from_or_a_time_past_2100 ... note  f07: a file dated 2100 (a program's time) edited with no reading: T+100.000000012
+test f08_the_ordinary_mounted_volume_over_clock_steps ... holds f08: 1296 writes on a marked volume, clock back by 0, 1 tick, 1 s, 3 h, held, none, in every order: 0 went back
+test g01_a_change_given_up_at_every_device_call ... holds g01: 576 points given up in 9 operations x reload, go on, mount (35 had landed, 0 could not be read again): 0 lost the mark, first []
+test g02_a_refused_change_inside_a_batch ... FAULT g02: a lone stamp (touch whose record is refused) (it took a time: true): out T+100.000000000 src edited T+99.000000000
+holds g02: create over a taken name (it took a time: false): out T+100.000000000 src edited T+100.000000001
+holds g02: rename onto a taken name (it took a time: false): out T+100.000000000 src edited T+100.000000001
+holds g02: mkdir over a taken name (it took a time: false): out T+100.000000000 src edited T+100.000000001
+holds g02: write past the end of the disk (it took a time: false): out T+100.000000000 src edited T+100.000000001
+FAULT g02: attribute too large (it took a time: true): out T+100.000000000 src edited T+99.000000000
+holds g02: remove an attribute that is not there (it took a time: false): out T+100.000000000 src edited T+100.000000001
+test g03_a_lone_stamp_then_a_commit ... FAULT g03: a stamp, then an empty commit (it wrote a root: true), a mount: out T+100.000000000 src T+99.000000000
+test g04_a_change_that_landed_is_not_undone ... holds g04: 5 ways a going-back lands; the wrong date came back in 0
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.75s
+== 654f6ff8f
+test f01_the_newest_file_in_the_same_folder_is_not_looked_at ... FAULT f01: held lock=true, one folder: out T+200.000000000 src edited after it T-22774400.001000000
+FAULT f01: held lock=false, one folder: out T+200.000000000 src edited after it T-22774400.001000000
+test f02_the_second_mount ... FAULT f02: held lock=true, after one more mount: b was T+500.000000000 edited T-22774400.001000001
+FAULT f02: held lock=false, after one more mount: b was T+500.000000000 edited T-22774400.001000001
+test f03_a_program_s_time_feeds_the_mark ... holds f03: the clock runs at T+0, set by someone=false: a new file is dated T+0.000000000
+holds f03: the clock runs at T+0, set by someone=true: a new file is dated T+0.000000000
+test f04_touch_as_the_kernel_calls_it ... FAULT f04: held lock=true: a was T+100.000000000 touched T-22774400.001000000
+FAULT f04: held lock=false: a was T+100.000000000 touched T-22774400.001000000
+test f05_no_mark_and_a_clock_that_reads_behind ... holds f05: marked=true, clock back not at all: out T+100000.000000000 src edited T+100000.000000001 out again T+100000.000000002
+FAULT f05: marked=false, clock back not at all: out T+100000.000000000 src edited T+100000.000000000 out again T+100000.000000001
+holds f05: marked=true, clock back one tick: out T+100000.000000000 src edited T+100000.000000001 out again T+100000.000000002
+FAULT f05: marked=false, clock back one tick: out T+100000.000000000 src edited T+99999.999999999 out again T+100000.000000000
+holds f05: marked=true, clock back 1 s: out T+100000.000000000 src edited T+100000.000000001 out again T+100000.000000002
+FAULT f05: marked=false, clock back 1 s: out T+100000.000000000 src edited T+99999.000000000 out again T+99999.000000001
+holds f05: marked=true, clock back 3 hours: out T+100000.000000000 src edited T+100000.000000001 out again T+100000.000000002
+FAULT f05: marked=false, clock back 3 hours: out T+100000.000000000 src edited T+89200.000000000 out again T+89200.000000001
+test f06_two_volumes_and_a_clock_set_later ... FAULT f06: two volumes: a T+0.000000008 -> T-22774400.001000000, b T+9000.000000000 -> T-22774400.001000000
+holds f06: mounted before the clock is set: y T-22774400.001000011 then x T+0.000000000
+test f07_the_folders_a_file_was_moved_from_or_a_time_past_2100 ... note  f07: a file dated 2100 (a program's time) edited with no reading: T-22774400.001000000
+test f08_the_ordinary_mounted_volume_over_clock_steps ... holds f08: 1296 writes on a marked volume, clock back by 0, 1 tick, 1 s, 3 h, held, none, in every order: 0 went back
+test g01_a_change_given_up_at_every_device_call ... FAULT g01: 576 points given up in 9 operations x reload, go on, mount (35 had landed, 0 could not be read again): 274 lost the mark, first [("write", "reload", 5), ("write", "reload", 6), ("write", "reload", 7), ("write", "reload", 8)]
+test g02_a_refused_change_inside_a_batch ... FAULT g02: a lone stamp (touch whose record is refused) (it took a time: true): out T+100.000000000 src edited T+99.000000000
+holds g02: create over a taken name (it took a time: false): out T+100.000000000 src edited T+100.000000001
+holds g02: rename onto a taken name (it took a time: false): out T+100.000000000 src edited T+100.000000001
+holds g02: mkdir over a taken name (it took a time: false): out T+100.000000000 src edited T+100.000000001
+holds g02: write past the end of the disk (it took a time: false): out T+100.000000000 src edited T+100.000000001
+FAULT g02: attribute too large (it took a time: true): out T+100.000000000 src edited T+99.000000000
+holds g02: remove an attribute that is not there (it took a time: false): out T+100.000000000 src edited T+100.000000001
+test g03_a_lone_stamp_then_a_commit ... FAULT g03: a stamp, then an empty commit (it wrote a root: true), a mount: out T+100.000000000 src T+99.000000000
+test g04_a_change_that_landed_is_not_undone ... holds g04: 5 ways a going-back lands; the wrong date came back in 0
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.74s

@@ -1,0 +1,35 @@
+// Third round (advtime): their source check of the clock hook (tests/kernel_hook.rs, copied line for line) against changed texts of
+// crates/kernel/src/fs/unafstime.rs. "passes" beside a changed hook = the check does not see that change.
+fn check(text: &str) -> Result<(), &'static str> {
+    let body = text.split("fn kernel_now()").nth(1).unwrap().split("\n}\n").next().unwrap();
+    let flat: String = body.split_whitespace().collect();
+    let want = "letset=|s|matches!(s,ClockSource::Manual|ClockSource::Sntp{..});\
+        ::unafs::clock::of_look(crate::clock::unix_fine_within(LOOKS).map(|r|r.map(|(secs,ns,source)|(secs,ns,set(source)))))";
+    if !flat.ends_with(want) { return Err("tail"); }
+    if (flat.matches("return").count(), flat.matches("static").count()) != (1, 0) { return Err("return/static"); }
+    if !text.contains("set_fine_clock_hook(kernel_now)") { return Err("installed"); }
+    Ok(())
+}
+fn main() {
+    let t = std::fs::read_to_string(std::env::args().nth(1).unwrap()).unwrap();
+    let inst = "::unafs::clock::set_fine_clock_hook(kernel_now);";
+    let first = "    use crate::clock::ClockSource;\n";
+    let ret = "return ::unafs::clock::of_look(Some(Some((secs, 0, false))));";
+    let cases: Vec<(&str, String)> = vec![
+        ("as it is", t.clone()),
+        ("tail: a remembered reading when the look is missed", t.replace("unix_fine_within(LOOKS).map(", "unix_fine_within(LOOKS).or(OLD.get()).map(")),
+        ("a static in the hook", t.replace(first, &format!("{first}    static LAST: u8 = 0;\n"))),
+        ("a second return", t.replace(first, &format!("{first}    if LAST.held() {{ return LAST.get(); }}\n"))),
+        ("the hook in place given over to another function; the old text left in a comment", t.replace(inst, "// was: set_fine_clock_hook(kernel_now)\n        ::unafs::clock::set_fine_clock_hook(kernel_now_remembering);")),
+        ("another hook set right after it", t.replace(inst, &format!("{inst}\n        ::unafs::clock::set_fine_clock_hook(remembering);"))),
+        ("a second kernel_now under another cfg, below the first", t.replace("/// A test holds", "#[cfg(target_arch = \"aarch64\")]\nfn kernel_now() -> ::unafs::clock::Now { REMEMBERED.get() }\n\n/// A test holds")),
+        ("the test switch's return gives a remembered time in every kernel", t.replace(ret, "return REMEMBERED.get();").replacen("    #[cfg(feature = \"witness\")]\n    if let secs @ 1..", "    if let secs @ 1..", 1)),
+        ("LOOKS = 0: every reading is a miss", t.replace("const LOOKS: u32 = 200;", "const LOOKS: u32 = 0;")),
+        ("a local unix_fine_within before the tail? (module `crate::clock` is named in full)", t.replace("crate::clock::unix_fine_within(LOOKS)", "remembering(LOOKS)")),
+        ("the closure `set` widened: a battery's clock counts as set", t.replace("ClockSource::Manual | ClockSource::Sntp { .. }", "_")),
+    ];
+    for (k, (n, x)) in cases.iter().enumerate() {
+        assert!(k == 0 || *x != t, "no change made: {n}");
+        println!("{:<9} {n}", match check(x) { Ok(()) => "passes".to_string(), Err(e) => format!("RED {e}") });
+    }
+}
