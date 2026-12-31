@@ -2032,12 +2032,12 @@ fn push_unique(out: &mut alloc::vec::Vec<u32>, v: u32) {
     }
 }
 
-/// Look for a GUID Partition Table: a header at LBA 1 with the `EFI PART` signature, then walk its
-/// partition entry array for the first entry whose start LBA holds a valid FAT BPB. Returns NotFat
-/// if there is no GPT or no FAT partition. Read-only; the scan is bounded (≤128 entries), and only
-/// entry sizes that divide a 512-byte sector (128 / 256) are handled so no entry straddles a read.
+/// The FAT volume of a GPT disk: the one the loader came from (BESIDEROOT, SR10861: beside macOS the first is the Mac's own EFI
+/// partition), else the first. NotFat if there is no GPT or no FAT partition. Read-only; at most 128 partitions are asked.
 fn scan_gpt(dev_blocks: u64, source: BlockSource) -> Result<FatFs, FatError> {
-    for (first_lba, sectors) in gpt_volume_spans(dev_blocks, source)? {
+    let spans = gpt_volume_spans(dev_blocks, source)?;
+    let boot = Some(crate::drivers::block::boot_volume_serial()).filter(|&s| crate::fs::mountcache::serial_counts(s));
+    let read = |(first_lba, sectors): (u64, u64)| {
         let mut pbs = [0u8; SECTOR_SIZE];
         if let Err(e) = read_sector(source, first_lba, &mut pbs) {
             serial_println!("[fat] probe handle={:?} gpt lba={} unreadable ({:?}) -> refused, never the next partition", handle_of(source), first_lba, e); // BUSYLEFT (SR10242): an unreadable candidate is the answer, never skipped for the next
@@ -2052,11 +2052,17 @@ fn scan_gpt(dev_blocks: u64, source: BlockSource) -> Result<FatFs, FatError> {
             start_lba: first_lba,
             sector_count: sectors,
         };
-        if let Ok(fs) = parse_bpb(&pbs, first_lba, dev_blocks, Some(range), 0, source) {
-            return Ok(fs);
-        }
+        Ok(parse_bpb(&pbs, first_lba, dev_blocks, Some(range), 0, source).ok().map(|fs| (fs.vol_id, fs)))
+    };
+    let (at, fs) = amber_core::gpt::choose_volume(&spans, boot, read)?.ok_or(FatError::NotFat)?;
+    static SAID: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+    if boot == Some(fs.vol_id) && !SAID.swap(true, core::sync::atomic::Ordering::Relaxed) {
+        // Once: a partition copied on the same disk has the same serial, and the loader names nothing else.
+        let twin = amber_core::gpt::choose_volume(&spans[at + 1..], boot, |s| Ok::<_, FatError>(read(s).ok().flatten()));
+        let twin = twin.ok().flatten().filter(|(_, t)| t.vol_id == fs.vol_id).map_or(0, |(_, t)| t.part_lba);
+        serial_println!("[fat] handle={:?} gpt lba={} serial=0x{:08x} is the volume the loader came from; the same serial again at lba={} (0 = nowhere)", handle_of(source), fs.part_lba, fs.vol_id, twin);
     }
-    Err(FatError::NotFat)
+    Ok(fs)
 }
 
 /// The candidate volume spans `(first_lba, sector_count)` named by a GUID Partition Table on

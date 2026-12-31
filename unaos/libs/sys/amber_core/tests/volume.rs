@@ -1,0 +1,48 @@
+//! `gpt::choose_volume`: the volume the loader came from, wherever it stands in the table.
+use amber_core::gpt::{choose_volume, MAX_CANDIDATES};
+
+/// A disk by partition: `Ok(Some(serial))` a FAT volume, `Ok(None)` another system's, `Err` unreadable.
+type Disk = Vec<Result<Option<u32>, &'static str>>;
+
+fn choose(disk: &Disk, boot: Option<u32>) -> (Result<Option<usize>, &'static str>, usize) {
+    let spans: Vec<(u64, u64)> = (0..disk.len() as u64).map(|i| (i, 1)).collect();
+    let mut reads = 0;
+    let r = choose_volume(&spans, boot, |(i, _)| {
+        reads += 1;
+        disk[i as usize].map(|v| v.map(|serial| (serial, i as usize)))
+    });
+    (r.map(|v| v.map(|(at, i)| { assert_eq!(at, i); i })), reads)
+}
+
+const MAC: u32 = 0x0B0B_0B0B;
+const OURS: u32 = 0xA5A5_0001;
+
+#[test]
+fn beside_macos_the_loaders_volume_not_the_macs() {
+    let d: Disk = vec![Ok(Some(MAC)), Ok(None), Ok(Some(OURS)), Ok(None)];
+    assert_eq!(choose(&d, Some(OURS)), (Ok(Some(2)), 3));
+}
+
+#[test]
+fn a_start_from_elsewhere_or_unnamed_is_the_first() {
+    let d: Disk = vec![Ok(None), Ok(Some(MAC)), Ok(Some(OURS))];
+    assert_eq!(choose(&d, Some(7)).0, Ok(Some(1)));
+    assert_eq!(choose(&d, None), (Ok(Some(1)), 2)); // as before: nothing is read past the first
+    assert_eq!(choose(&vec![Ok(None)], Some(7)).0, Ok(None));
+    assert_eq!(choose(&vec![], Some(7)).0, Ok(None));
+}
+
+#[test]
+fn an_unreadable_candidate_is_the_answer() {
+    assert_eq!(choose(&vec![Err("io"), Ok(Some(OURS))], Some(OURS)).0, Err("io"));
+    assert_eq!(choose(&vec![Ok(Some(MAC)), Err("io"), Ok(Some(OURS))], Some(OURS)).0, Err("io"));
+    assert_eq!(choose(&vec![Ok(Some(OURS)), Err("io")], Some(OURS)).0, Ok(Some(0)));
+}
+
+#[test]
+fn twins_give_the_first_and_the_walk_is_bounded() {
+    assert_eq!(choose(&vec![Ok(Some(MAC)), Ok(Some(OURS)), Ok(Some(OURS))], Some(OURS)).0, Ok(Some(1)));
+    let mut d: Disk = vec![Ok(Some(MAC)); 500];
+    d[400] = Ok(Some(OURS));
+    assert_eq!(choose(&d, Some(OURS)), (Ok(Some(0)), MAX_CANDIDATES));
+}

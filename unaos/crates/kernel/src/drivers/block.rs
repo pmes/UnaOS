@@ -1207,9 +1207,7 @@ pub fn set_boot_volume_serial(serial: u32) {
 /// the volume the loader named?" — and `shell::vfs_mount_table` deliberately does not call it:
 /// `fs::bootdisk` finds the disk by comparing this kernel's `.text` against candidate files, so a
 /// board that boots off USB one flight and the onboard slot the next needs no hint and gets none.
-/// The sentence that used to end this doc ("Nothing keys behaviour off this getter") is therefore
-/// still true, and is kept: SDHC-4c's bound is the LBA extent, not an identity test, and the root's
-/// bound is a byte comparison, not a serial.
+/// It chooses between the FAT partitions of ONE disk (`fat::scan_gpt`): the comparison sees only the one that is mounted.
 pub fn boot_volume_serial() -> u32 {
     BOOT_VOLUME_SERIAL.load(core::sync::atomic::Ordering::Acquire)
 }
