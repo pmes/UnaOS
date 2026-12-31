@@ -658,3 +658,18 @@ pub fn source_word(s: ClockSource) -> &'static str {
         ClockSource::Rtc => "rtc",
     }
 }
+
+/// `SYS_WALL_TIME`'s answer: [`unix_now`] with the part of a second the counter has measured since the clock was set, or the
+/// time since the start and the mark that it was not.
+pub fn wall() -> una_abi::WallTime {
+    const NS: u64 = 1_000_000_000;
+    let Some((base, at)) = UNIX_ANCHOR.lock().as_ref().map(|a| (a.base_unix, a.anchor_ticks)) else {
+        let up = crate::arch::boot_ns();
+        return una_abi::WallTime { secs: up / NS, nanos: (up % NS) as u32, flags: una_abi::WALL_NOT_SET };
+    };
+    let (secs, nanos) = monotonic().map_or((0, 0), |(ticks, freq)| {
+        let since = ticks.wrapping_sub(at);
+        (since / freq, (u128::from(since % freq) * u128::from(NS) / u128::from(freq)) as u32)
+    });
+    una_abi::WallTime { secs: base.saturating_add(secs), nanos, flags: 0 }
+}

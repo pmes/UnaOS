@@ -4161,6 +4161,12 @@ the first picture. Handle 0 of a later pipeline stage answers as its output does
 **The machine's name (99 `SYS_HOST_NAME`).** `kernel/src/hostname.rs` is the one source for the call, the status strip and the name
 service. No machine has a name of its own yet; one would be kept in `/system`, beside `USERS.DAT`, as it is the machine's and no person's.
 
+**The time of day (147 `SYS_WALL_TIME`).** Seconds and nanoseconds in UTC. A machine without a clock chip, a Pi 4, does not know the
+time until the network or a person says it: until then the call still answers, with the time since the start counted from 1970 and the
+mark WALL_NOT_SET. Asked again after that it has the time. 63 `SYS_TIME` stays as it is: whole seconds, or -EAGAIN. What sets the clock
+knows whole seconds only (`clock::set_anchor`), so the part of a second is counted from that moment. Test: `bg /apps/WAITPID.ELF
+walltime` before the clock is set, then `date -s`; on a machine whose chip has set it the first part is left out and the run is not whole.
+
 **A program's own path.** The one body on each processor that starts a program from a file takes the path and fills START_PROGRAM before
 the program can run: `run`, `bg`, a bare name, the dock, Quarry, the login's Holocron, the desktop's own programs, 21 and 83. An image
 that is no file (the built-in test images) has none, and the call answers -ENOENT.

@@ -444,6 +444,15 @@ pub fn syscall(nr: u64, a: [u64; 4], c: &Caller, me: Tenant, launch: Launch) -> 
             let n = crate::hostname::get().as_bytes();
             c.give_out(a[0], &n[..n.len().min(usize::try_from(a[1]).unwrap_or(usize::MAX))]).map(|()| n.len() as i64)
         }
+        SYS_WALL_TIME if a[1] != WALL_TIME_LEN as u64 => Err(EINVAL),
+        SYS_WALL_TIME => {
+            let t = crate::clock::wall();
+            let mut b = [0; WALL_TIME_LEN];
+            b[..8].copy_from_slice(&t.secs.to_le_bytes());
+            b[8..12].copy_from_slice(&t.nanos.to_le_bytes());
+            b[12..].copy_from_slice(&t.flags.to_le_bytes());
+            c.give_out(a[0], &b).map(|()| 0)
+        }
         _ if me.0 == SHARED_ROW => Err(EACCES), // the shared window has no handles of one program
         SYS_SPAWN_REQ => {
             let mut r = Err(EAGAIN);

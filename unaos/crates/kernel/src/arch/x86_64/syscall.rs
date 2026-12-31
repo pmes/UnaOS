@@ -2612,7 +2612,7 @@ fn syscall_dispatch_inner(nr: u64, a0: u64, a1: u64, a2: u64, a3: u64) -> i64 {
         una_abi::SYS_THREAD_START => crate::threads::sys_thread_start(a0, a1),
         una_abi::SYS_FUTEX_WAIT_FOR => crate::threads::sys_futex_wait_for(a0, a1, a2),
         una_abi::SYS_THREAD_DETACH => crate::threads::sys_thread_detach(a0),
-        una_abi::SYS_QUERY_NUM => crate::threads::sys_query_num(a0), una_abi::SYS_SPAWN_REQ | una_abi::SYS_PIPE | una_abi::SYS_STOP_HANDLE | una_abi::SYS_STOP | una_abi::SYS_CONSOLE_SIZE | una_abi::SYS_HOST_NAME | una_abi::SYS_CONSOLE_SET_SIZE | una_abi::SYS_POLL => sys_childio(nr, [a0, a1, a2, a3]), // CHILDIO
+        una_abi::SYS_QUERY_NUM => crate::threads::sys_query_num(a0), una_abi::SYS_SPAWN_REQ | una_abi::SYS_PIPE | una_abi::SYS_STOP_HANDLE | una_abi::SYS_STOP | una_abi::SYS_CONSOLE_SIZE | una_abi::SYS_HOST_NAME | una_abi::SYS_CONSOLE_SET_SIZE | una_abi::SYS_WALL_TIME | una_abi::SYS_POLL => sys_childio(nr, [a0, a1, a2, a3]), // CHILDIO
         una_abi::SYS_MAP => crate::usermap::sys_map(a0, a1, a2),
         una_abi::SYS_UNMAP => crate::usermap::sys_unmap(a0, a1),
         una_abi::SYS_PROTECT => crate::usermap::sys_protect(a0, a1, a2),

@@ -7,6 +7,7 @@
 // (una-abi's WAITPID block). `tests waitpid` launches it and reads its exit status. argv[1] picks the part it plays:
 //
 //   io, and its children: io.rs
+//   walltime      the time of day, before and after somebody sets it: wall.rs
 //   legs          the parent: every leg below, one `[waitpid] leg=...` line each, then exit(ran << 15 | passed)
 //   exit <hex>    end with that value
 //   nap <ms> <hex>   sleep, then end with that value
@@ -21,6 +22,7 @@
 //                 `say` wrote; end with 1 if one does, 0 if not
 //   waiter        start a `nap` child and sleep in SYS_WAIT_PID until it ends (the kernel test kills it there)
 mod io;
+mod wall;
 use core::sync::atomic::{AtomicU64, Ordering};
 use una_abi::{
     SpawnArg, WaitStatus, EACCES, EAGAIN, ECHILD, EFAULT, EINVAL, SPAWN_PIPE, SYS_EXIT, SYS_GETINFO, SYS_KILL, SYS_PIPE_READ,
@@ -464,6 +466,7 @@ extern "C" fn main_entry() -> ! {
     match arg(1) {
         b"legs" => legs(),
         b"io" => io::legs(),
+        b"walltime" => wall::legs(),
         b"exit" => exit(unhex(arg(2))),
         b"nap" => {
             nap(arg(2).iter().fold(0, |v, &c| v * 10 + (c - b'0') as u64));

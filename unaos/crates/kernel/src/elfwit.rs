@@ -153,7 +153,7 @@ fn ours(s: usize) -> bool {
     head[..] == pie(MACHINE.1, TABLE, false)[..N]
 }
 
-/// `:: NATIVEPIE: run=<0|n> relro_write=<fault|ran> kind=<refused|ran> target=<refused|ran> pages_left=<n> others=[slot<s>:<before>-><after> ..] -> PASS|FAIL ::`
+/// `:: NATIVEPIE: run=<0|n> relro_write=<fault|ran> kind=<refused|ran> target=<refused|ran> pages_left=<n> back_ms=<n> others=[slot<s>:<before>-><after> ..] -> PASS|FAIL ::`
 pub fn nativepie_selftest() {
     use crate::arch::syscall::RunOutcome;
     // Only the test's own programs are counted: the others take and give pages as they like, and are only named.
@@ -168,6 +168,12 @@ pub fn nativepie_selftest() {
     let kind = refused(&pie(1, TABLE, false), dynobj_core::Error::Relocation(1));
     let target = refused(&pie(MACHINE.1, CODE as u64, false), dynobj_core::Error::ReadOnlyTarget(CODE as u64));
     let (mut left, mut others) = (0, alloc::string::String::new());
+    // A killed program's pages go back when its last thread is off its core, which `run` does not wait for.
+    let (t0, new) = (crate::arch::ms(), |(s, &b): (usize, &u64)| b == 0 && held(s) != 0 && ours(s));
+    while before.iter().enumerate().any(new) && crate::arch::ms() - t0 < 2_000 {
+        crate::arch::sched::yield_now();
+    }
+    let back_ms = crate::arch::ms() - t0;
     for (s, &b) in before.iter().enumerate() {
         match held(s) {
             now if b == 0 && now != 0 && ours(s) => left += now,
@@ -178,8 +184,8 @@ pub fn nativepie_selftest() {
     let say = |b: bool, yes: &'static str| if b { yes } else { "ran" };
     let pass = ran == "0" && relro && kind && target && left == 0;
     serial_println!(
-        ":: NATIVEPIE: run={} relro_write={} kind={} target={} pages_left={} others=[{}] -> {} ::",
-        ran, say(relro, "fault"), say(kind, "refused"), say(target, "refused"), left, others.trim_start(), if pass { "PASS" } else { "FAIL" }
+        ":: NATIVEPIE: run={} relro_write={} kind={} target={} pages_left={} back_ms={} others=[{}] -> {} ::",
+        ran, say(relro, "fault"), say(kind, "refused"), say(target, "refused"), left, back_ms, others.trim_start(), if pass { "PASS" } else { "FAIL" }
     );
 }
 
