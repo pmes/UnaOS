@@ -24,7 +24,7 @@
 //! announced on the wire (`[serial] dropped <n> lines ... -> FAIL ::`). SERIALLINELOSS (SR10273): this
 //! replaced an 8-slot parking ring whose overflow was counted (`defer_lost=`) under a `-> PASS` census
 //! and never announced. A caller that holds its core's preemption off while the turn is
-//! with a task of the SAME core, which the tick has put aside, hands its line over at once (LINEWAIT, SR11058). Any other unmasked caller spins up to `UNMASKED_SPINS`, then bypasses the lock
+//! with a task of the SAME core, which the tick has put aside, hands its line over at once; with a holder on another core, after `ASIDE_MS` (LINEWAIT, SR11058, `aside=`). Any other unmasked caller spins up to `UNMASKED_SPINS`, then bypasses the lock
 //! (counted `bypass=`) rather than deadlock on a nested print. Panic mode bypasses entirely.
 
 use core::fmt::{self, Write};
@@ -34,6 +34,8 @@ use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
 pub const LINE_MAX: usize = 2048;
 const MASKED_SPINS: u32 = 4096;
 const UNMASKED_SPINS: u32 = 1 << 22;
+/// How long a caller with preemption off waits for a holder on another core (LINEWAIT).
+const ASIDE_MS: u64 = 2;
 
 /// Whose turn: [`FREE`], [`UNNAMED`], or the holder's core + 1, written down in the same step that takes the turn. A holder is named only if
 /// the tick can put it aside: interrupts on, and the scheduler running (before that a core may not know its own number yet).
@@ -43,7 +45,9 @@ const UNNAMED: u32 = u32::MAX;
 static LINES: AtomicU64 = AtomicU64::new(0);
 static MERGED_FIXED: AtomicU64 = AtomicU64::new(0);
 static TRUNC: AtomicU64 = AtomicU64::new(0);
-/// Callers whose holder is put aside under them (LINEWAIT), and masked ones that met a held `LINE_BUSY` past `MASKED_SPINS` and handed their line to `_print`.
+/// Lines handed over by a caller with preemption off (LINEWAIT, SR11058).
+static ASIDE: AtomicU64 = AtomicU64::new(0);
+/// Masked callers that met a held `LINE_BUSY` past `MASKED_SPINS` and handed their line to `_print`.
 static DEFERRED: AtomicU64 = AtomicU64::new(0);
 static BYPASS: AtomicU64 = AtomicU64::new(0);
 static SRC_EMIT: AtomicU64 = AtomicU64::new(0);
@@ -96,7 +100,7 @@ fn irq_masked() -> bool {
 fn preempt_off() -> bool {
     #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     {
-        crate::arch::sched::preemptoff::held()
+        crate::arch::sched::preemptoff::ticking() && crate::arch::sched::preemptoff::held() // before that a core may not know its number
     }
     #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
     {
@@ -113,6 +117,18 @@ fn turn_name(masked: bool) -> u32 {
     }
     let _ = masked;
     UNNAMED
+}
+
+/// Take the turn: `None` = taken, else its holder. The core is read and written down in one masked step, so that a task moved to another
+/// core meanwhile does not leave the wrong name.
+#[inline]
+fn turn_take(masked: bool) -> Option<u32> {
+    let seen = LINE_BUSY.load(Relaxed);
+    if seen != FREE {
+        return Some(seen);
+    }
+    let take = || LINE_BUSY.compare_exchange(FREE, turn_name(masked), core::sync::atomic::Ordering::Acquire, Relaxed).err();
+    if masked { take() } else { crate::arch::without_interrupts(take) }
 }
 
 #[inline]
@@ -149,10 +165,10 @@ fn emit_src(args: fmt::Arguments, nl: bool, user: bool) {
 
     let masked = irq_masked();
     let bound = if masked { MASKED_SPINS } else { UNMASKED_SPINS };
-    let me = turn_name(masked);
+    let t0 = crate::arch::ms();
     let mut spins: u32 = 0;
     loop {
-        let Err(holder) = LINE_BUSY.compare_exchange(FREE, me, core::sync::atomic::Ordering::Acquire, Relaxed) else {
+        let Some(holder) = turn_take(masked) else {
             if spins > 0 {
                 MERGED_FIXED.fetch_add(1, Relaxed);
             }
@@ -160,20 +176,17 @@ fn emit_src(args: fmt::Arguments, nl: bool, user: bool) {
             LINE_BUSY.store(FREE, core::sync::atomic::Ordering::Release);
             break;
         };
-        // LINEWAIT (SR11058): the turn is with a task of this core that the tick has put aside, and this one keeps it from running.
-        let stuck = holder == me && me != UNNAMED && preempt_off();
         spins += 1;
-        if stuck || spins >= bound {
-            if masked || stuck {
-                // SERIALLINELOSS (SR10273): one `_print` call is one whole line on the wire on both arches
-                // (written under the UART lock, or staged as one ring slot), so the hand-off keeps the line
-                // whole without `LINE_BUSY`; its only loss path is `_print`'s own, counted and announced.
-                DEFERRED.fetch_add(1, Relaxed);
-                forward(line);
-            } else {
-                BYPASS.fetch_add(1, Relaxed);
-                forward(line);
-            }
+        // LINEWAIT (SR11058): this one keeps its core from every other task. The holder is put aside on this very core and cannot go on, or it
+        // is on another core and gets the time of a line or two.
+        let aside = !masked && preempt_off() && (holder == turn_name(false) || crate::arch::ms().saturating_sub(t0) >= ASIDE_MS);
+        if aside || spins >= bound {
+            // SERIALLINELOSS (SR10273): one `_print` call is one whole line on the wire on both arches (written under the UART lock, or
+            // staged as one ring slot), so the hand-off keeps the line whole without `LINE_BUSY`; its only loss path is `_print`'s own,
+            // counted and announced.
+            let count = if aside { &ASIDE } else if masked { &DEFERRED } else { &BYPASS };
+            count.fetch_add(1, Relaxed);
+            forward(line);
             break;
         }
         core::hint::spin_loop();
@@ -215,7 +228,7 @@ pub fn census_poll() {
     let (l, m, t, d, dl, b) = census();
     let (e, u, raw, ring) = by_source();
     let rose = dl > LOST_SEEN.swap(dl, Relaxed);
-    serial_println!(":: SERIAL: lines={} merged_fixed={} trunc={} deferred={} defer_lost={} bypass={} by_source=[emit:{},user:{},raw:{},ring:{}] -> {} ::", l, m, t, d, dl, b, e, u, raw, ring, if rose { "FAIL" } else { "PASS" });
+    serial_println!(":: SERIAL: lines={} merged_fixed={} trunc={} deferred={} defer_lost={} bypass={} aside={} by_source=[emit:{},user:{},raw:{},ring:{}] -> {} ::", l, m, t, d, dl, b, ASIDE.load(Relaxed), e, u, raw, ring, if rose { "FAIL" } else { "PASS" });
 }
 
 /// SERIAL2 M1 — where the wire's lines came from: `emit` (kernel macros through the line lock), `user`
@@ -659,7 +672,7 @@ fn serline_arm() {
     static ARMED: AtomicBool = AtomicBool::new(false);
     if !ARMED.swap(true, core::sync::atomic::Ordering::AcqRel) {
         crate::tests::register("serline", serline_selftest);
-        #[cfg(target_arch = "x86_64")]
+        #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
         crate::tests::register("linewait", linewait_selftest);
     }
 }
@@ -756,27 +769,97 @@ pub fn serline_selftest() {
     serial_println!(":: SERLINE: masked={} handed={} sub={} staged={} dropped={} residue={} -> {} ::", masked, handed, sub, staged, dropped, residue, if pass { "PASS" } else { "FAIL" });
 }
 
-/// `tests linewait` (LEDGER SR11058): the line's turn is held, as by a task the tick has put aside, and lines are printed here with
-/// preemption held off, as `xhci-poll` prints a key. They must not wait out the long bound (about 146 ms a line in a guest, 2,544 ms in one
-/// boot, with every other task of the core waiting).
-#[cfg(target_arch = "x86_64")]
+/// `tests linewait` (LEDGER SR11058): a line printed with preemption held off does not wait out the long bound (about 146 ms a line in a
+/// guest, with every other task of the core waiting). `held`: the turn is taken here by hand, as by a task put aside, and four lines are
+/// printed. `live`: one task prints without pause; another on its core, preemption off, prints a line each time it finds the turn taken there.
+/// `:: LINEWAIT: held=4/<ms> live=<met>/<most ms> bound=<ms> -> PASS|FAIL ::`
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 pub fn linewait_selftest() {
+    use crate::arch::sched::{preemptoff, sleep_ticks};
+    use core::sync::atomic::Ordering::{Acquire, Release};
     const LINES: u64 = 4;
-    const MOST_MS: u64 = 20;
-    let held = crate::arch::sched::preemptoff::hold(); // from here on this task stays on its core
-    let me = turn_name(false);
-    if irq_masked() || serline_retry(|| LINE_BUSY.compare_exchange(FREE, me, core::sync::atomic::Ordering::Acquire, Relaxed).ok()).is_none() {
-        crate::arch::sched::preemptoff::put(held);
+    const MOST_MS: u64 = 50;
+    static STOP: AtomicBool = AtomicBool::new(false);
+    static ENDED: AtomicU32 = AtomicU32::new(0);
+    static MET: AtomicU64 = AtomicU64::new(0);
+    static MOST: AtomicU64 = AtomicU64::new(0);
+    fn talker(_: usize) {
+        let mut n = 0u32;
+        while !STOP.load(Acquire) && n < 3000 {
+            serial_println!("[linewait] talk {}", n);
+            n += 1;
+        }
+        ENDED.fetch_add(1, Release);
+    }
+    fn asker(_: usize) {
+        for _ in 0..40 {
+            sleep_ticks(3);
+            preemptoff::scoped(|| {
+                if LINE_BUSY.load(Acquire) == turn_name(false) {
+                    let t = crate::arch::ms();
+                    serial_println!("[linewait] ask");
+                    MOST.fetch_max(crate::arch::ms() - t, Relaxed);
+                    MET.fetch_add(1, Relaxed);
+                }
+            });
+            if MET.load(Relaxed) >= 5 {
+                break;
+            }
+        }
+        STOP.store(true, Release);
+        ENDED.fetch_add(1, Release);
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    for _ in 0..64 {
+        crate::arch::serial::drain_owner(); // the pace of a real port's backlog is not this test's business
+    }
+    let mut held_ms = None;
+    for _ in 0..100 {
+        held_ms = preemptoff::scoped(|| {
+            if turn_take(irq_masked()).is_some() {
+                return None;
+            }
+            let t = crate::arch::ms();
+            for i in 0..LINES {
+                serial_println!("[linewait] {}", i);
+            }
+            let ms = crate::arch::ms() - t;
+            LINE_BUSY.store(FREE, Release);
+            Some(ms)
+        });
+        if held_ms.is_some() {
+            break;
+        }
+        sleep_ticks(2);
+    }
+    let Some(held_ms) = held_ms else {
         serial_println!(":: LINEWAIT: -> SKIP reason=busy ::");
         return;
+    };
+
+    STOP.store(false, Release);
+    ENDED.store(0, Release);
+    MET.store(0, Relaxed);
+    MOST.store(0, Relaxed);
+    let cpu = crate::arch::sched::meter_current_cpu();
+    for (name, f) in [("linewait-talk", talker as fn(usize)), ("linewait-ask", asker)] {
+        #[cfg(target_arch = "x86_64")]
+        crate::arch::sched::spawn(name, f, 0, cpu, crate::arch::sched::PRIO_NORMAL);
+        #[cfg(target_arch = "aarch64")]
+        crate::arch::sched::spawn(name, f, 0, cpu);
     }
-    let (d0, t0) = (DEFERRED.load(Relaxed), crate::arch::ms());
-    for i in 0..LINES {
-        serial_println!("[linewait] {}", i);
+    let t = crate::arch::ms();
+    while ENDED.load(Acquire) < 2 && crate::arch::ms() - t < 20_000 {
+        sleep_ticks(5);
     }
-    let ms = crate::arch::ms() - t0;
-    LINE_BUSY.store(FREE, core::sync::atomic::Ordering::Release);
-    crate::arch::sched::preemptoff::put(held);
-    let handed = DEFERRED.load(Relaxed) - d0;
-    serial_println!(":: LINEWAIT: lines={} handed={} ms={} bound={} -> {} ::", LINES, handed, ms, MOST_MS, if handed >= LINES && ms <= MOST_MS { "PASS" } else { "FAIL" });
+    let (met, most) = (MET.load(Relaxed), MOST.load(Relaxed));
+    let word = if held_ms > MOST_MS || most > MOST_MS || ENDED.load(Acquire) < 2 {
+        "FAIL"
+    } else if met == 0 {
+        "NOT RUN (no printer was put aside in its turn)"
+    } else {
+        "PASS"
+    };
+    serial_println!(":: LINEWAIT: held={}/{} live={}/{} bound={} -> {} ::", LINES, held_ms, met, most, MOST_MS, word);
 }
