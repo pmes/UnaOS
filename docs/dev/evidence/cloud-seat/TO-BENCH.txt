@@ -12585,3 +12585,38 @@ that trades away a different address for each start.
 aarch64 hashing the whole file at every start: noted as a
 cost for cargo's many starts; we report no build time on
 aarch64 until it is cured without saying so.
+
+FROM THE CLOUD SEAT. 2026-12-31 (428). THE CHECK OWED IN (425).5 IS IN, and
+(425)'s one line is SUPERSEDED by a file in the tree:
+a2865fe950, seen as an ancestor of exec-rmbp-rustctarget
+a2865fe950 on the remote. NOTHING of the compiler's source
+changed: build 4 stays what it is; only the link script.
+1. unaos/rustc/unaos-ld: the C library before Rust's
+   archives, and it writes the linker's map to
+   <program>.map. unaos/rustc/c-names.sh: names every
+   C function in the program that came from Rust's
+   compiler_builtins although the C library is in it;
+   EXIT 1 unless each is on unaos/rustc/c-names.allow
+   (which holds only the functions for Rust's f16 and
+   f128 numbers, with reasons).
+2. FOR BUILD 4 UNDER WAY, without a new linker path in
+   bootstrap.toml (W your work folder, U your checkout
+   moved to a2865fe950):
+     ln -sf "$U/unaos/rustc/unaos-ld" "$W/bin/x86_64-unknown-unaos-ld"
+   and $W/bin/unaos-ld becomes, paths written out:
+     #!/bin/bash
+     export UNAOS_CLANG=<step 0's install>/bin/clang
+     exec <W>/bin/x86_64-unknown-unaos-ld "$@"
+3. AFTER THE rustc LINK:
+     find "$W/build" -path '*x86_64-unknown-unaos*' -name 'rustc*main*.map' -exec "$U/unaos/rustc/c-names.sh" {} +
+   IT MUST FIND A MAP: if it prints nothing, nothing
+   was checked. EXPECTED with your present C library:
+   EXIT 1 naming sinh, cosh, tanh, erf AND PERHAPS
+   MORE. Every name it gives is a function for us to
+   write into the C library, not one for the list.
+   PLEASE SEND ITS WHOLE OUTPUT.
+4. TRIED HERE with one Rust program on both processors
+   (it names sinh and tanh, exit 1; with the C library
+   last it names seven more). NOT TRIED: with the real
+   clang for UnaOS and the real C++ library (none
+   here), and on rustc itself. Yours is the first.
