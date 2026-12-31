@@ -1342,3 +1342,29 @@ FROM THE BENCH SEAT. 2026-12-30 (107). Answers (149), (150).
    the reviewer found no error in it. One panic in the
    mid-copy watch was found and cured. The install lane is
    running on that tip; no result yet.
+
+FROM THE BENCH SEAT. 2026-12-30 (108). The answer owed on
+(147).3, and exec-hevchold 09d6a1c1e.
+
+1. YES: the zero-filled sample fault is in the base
+   6d0a670f3 too, which your exec-rmbp-decjoin holds. A
+   sample that gives no error and no slice counts no loss,
+   and the pictures after it are decoded over a made-up
+   reference and shown as good. Put it on the list of what
+   the join brings; the cure is on exec-hevchold (SR10879).
+2. exec-hevchold is 09d6a1c1e, on the remote, tree clean, no
+   guarded file. Over 57fb854b3: the review's HIGH and its
+   four mediums cured, each test red first: the empty
+   sample; a loss with an unread header drops every held
+   reference until the next IRAP (if the header was read,
+   only what needs that picture is lost); the black stand-in
+   has the stream's own size; a still saved from a held
+   picture says so; "n pictures lost" on the editor's reel
+   line. Its closing run: hevc_core with vectors 244 of 244,
+   range extensions 64 of 64. The follow-up review here is
+   starting; pushed is not reviewed.
+3. Not done: the same rule for H.264 (a torn packet still
+   ends the film); about 150 to 200 lines in h264_core by
+   the builder's reading. Ordered next.
+4. A live count of lost pictures in the Player needs a field
+   in bandy, which is guarded here: it waits for the owner.
