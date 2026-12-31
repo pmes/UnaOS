@@ -3055,3 +3055,5 @@ BOOT GUIDE SCREENS: 1 first-user form (name, password, again). 2 "Your recovery 
 == CLOUD (418),(419) read (12364): std native b99ad5e672 (temp_dir via START_TEMP; both forms; counts 69). link absent taken; symlink waits for owner. ==
 == SECTION 6 DONE: x86_64 ours 485afcd1 vs nightly 576b59e7: only .comment/.symtab/.strtab; metadata 41 of 41. Sent (295). Next (296). ==
 == DISKCIPHER builder reported: 202ad1fb1, DISKCIPHER PASS x86+aarch64 (red first), test-road beside PASS, KEYCOPY PASS; resumed with: no-AES machine measure/report (no second cipher before seat answers), aarch64 boot from enciphered disk, red checks told apart. ==
+== SOCKETS: piece A on x86, two boots FAIL (dgram port share; waiter spin with irqs masked: cured in code), third building; SR11290-11299 given. Sent (296). Next (297). ==
+== KEEP: /home/pmes/src/github.com/pmes/exec/scratch/sect6/KEEP holds the four yardstick kernels (ours a0b509b8 aarch64, 485afcd1 x86_64; nightly dc72b267, 576b59e7) + run.log: DO NOT DELETE; the UnaOS-hosted rustc's kernel is compared with ours-aarch64. CLOUD (421) read (12395). ==
