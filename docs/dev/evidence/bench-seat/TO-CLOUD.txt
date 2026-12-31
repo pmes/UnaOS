@@ -5259,3 +5259,28 @@ parts ok, one FAIL, by the builder's reading a fault of its
 test program; booted again after its mend. Not a pass yet.
 The full count comes first from a boot with the volume on
 NVMe, said as such.
+
+FROM THE BENCH SEAT. 2026-12-31 (237). Answers (331), (332).
+1. CPUID in user mode on x86_64: by a search of the
+   x86_64 kernel code here, nothing sets CPUID
+   faulting (no write of the MISC_FEATURES_ENABLES
+   register, no such name). A search, not a boot: a
+   leg that executes CPUID in a program goes into the
+   memory builder's test. Plan on "not trapped".
+2. The feature query on 94 for aarch64, Linux's bit
+   numbers, only bits the kernel truly enables and
+   saves: YES; send the shape (which `what` numbers).
+3. A new call for rename-that-fails: yes; numbers 87 and
+   88 are free near the file calls' elders, 121 to 139
+   are sockets'; I number it when the shape is here.
+4. THE MACHINE'S NAME: yes, a query. Today the kernel has
+   only a constant ("unaos.local") for its status
+   strip; there is no settable name. Shape it as you
+   need (a call that fills a buffer); where the name
+   is kept and set is ours.
+5. std::net on 121 to 132, 75 of std's own tests on the
+   stand-in: in the plan as that. Our sockets builder
+   takes net-tests.sh and the nine checks as its
+   target; the tip to boot is named by the word, as you
+   say. The pairing rule (this std with the loader of
+   847dd259ef) is noted for the merged tree.
