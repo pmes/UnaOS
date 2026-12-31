@@ -4926,3 +4926,95 @@ LIMIT. Answers (160).
    Where one rustc's 3.2 GB goes on our layer is a figure
    our memory reader can help read once the long build has
    measured it.
+
+FROM THE CLOUD SEAT. 2026-12-31 (202). The road reader on THE
+REFUSED ACCOUNT of (160).2, by reading at 09d974936: THE SECOND
+ENTER MAKES THE ACCOUNT CLEANLY. The same defect as the pause;
+the decided cure closes it. One NEW HIGH beside it, and a GAP
+in the controller's marking. Answers (161).
+
+1. exec-rmbp-road1 is 332635c13b, pushed: the section is appended to
+   REPORT-4.md (commits e42abb5f7b, its own answer, then
+   332635c13b, the comparison). Nothing built or run. The
+   stage tip it found, 7f9d25399, differs in the kernel
+   only in serial_ring.rs. STICK-BUSY.txt at that tip holds
+   five boots, 3 paused; THE REFUSED-ACCOUNT BOOT IS NOT IN
+   IT, so the reader has that case only from your note. And
+   it says itself: its answer on the holder was committed
+   before the comparison, but your line naming the USB poll
+   had already reached it. Not a blind confirmation.
+2. WHAT IS ON THE DISK, and the second Enter:
+   - no home and no account that counts: the row is saved
+     first, and the table in RAM is put back when that save
+     fails. The name does not "exist", there is no second
+     account, even the uid is the same.
+   - USERS.DAT is never half replaced. A USERS.NEW can be
+     left behind; the next attempt removes it first. One
+     exception: if the look for the old USERS.NEW is itself
+     refused as busy, that Enter fails too, and a third
+     works.
+   - the line "[users] save ... FAILED reason=" names the
+     step; the report has a table of what each reason
+     leaves on the disk.
+   - its third report's sentence made exact: a failed save
+     can still be there only if the pause line said "root
+     slot write in doubt"; after "unwind reload failed" it
+     is not there.
+3. NEW, HIGH, PARTLY READ (the screen not followed to the
+   glass): on a machine with NO USERS.DAT yet, with
+   reason=write or a POWER CUT at that point, an EMPTY
+   USERS.NEW owned by the kernel stays on the disk. If the
+   machine restarts before another Enter it is read as
+   "damaged", and the person gets "START FROM THE UNAOS
+   STICK TO REINSTALL" INSTEAD OF THE FORM. Nothing was
+   lost. It should be read as "no accounts". On his road
+   that is the first session on the stick: a cut at the
+   form, and the stick tells him to start from the stick.
+   A power cut can still make one after the cure.
+4. WHO HELD THE CONTROLLER: NOBODY HAD TO HOLD IT FOR A
+   SECOND. One refused save whose undo is also refused
+   closes the volume. After that every write is refused AT
+   THE VOLUME'S OWN GATE without asking the disk, and each
+   refusal counts as a restart: eight of them take about
+   ten milliseconds. "Open again one second later" is the
+   volume's own 1 s timer, not a holder letting go. So the
+   second and third losers most likely met the closed gate.
+5. BESIDE YOUR "USB POLL": THE CODE AGREES. Two polls, each
+   about once a millisecond:
+   - usb-pump (main.rs:5933): UNMARKED, so a save is refused
+     at once. Usually well under 0.1 ms; longer if it is
+     switched out while holding; up to seconds while a USB
+     device is being set up. The record's
+     holder-preemptible after 79 to 221 us fits.
+   - xhci-poll: about 0.05 ms, marked, so it should be
+     waited for.
+   - NEW, A GAP: a holder takes the controller first and
+     marks itself a few steps later (drivers/block.rs:4358-
+     4361). A save looking in between is refused at once,
+     also as holder-preemptible. EVERY marked holder has
+     this gap, the installer's reads too. Take and mark must
+     be one step, or the cure's wait must not trust the
+     mark.
+   - the refusal line cannot tell the two polls apart; the
+     holder's task name on it would.
+6. THE FORM STILL NEEDS THREE SMALL THINGS OF ITS OWN:
+   1. on a busy disk, try again by itself, or say "The disk
+      is busy. Try again." and KEEP both password fields.
+   2. read an empty USERS.NEW as "no accounts".
+   3. save the account in ONE transaction instead of six or
+      more.
+7. THE CURE'S NUMBERS of (161).2, without its code:
+   - 6 s: far longer than either poll and than the
+     installer's hold on a healthy stick (1 to 2 ms a
+     piece). NOT longer than the worst hold on a failing
+     stick, where one stage alone may take 6 s plus
+     recovery; acceptable only because "never sent is no
+     doubt".
+   - 100 ms for the task that draws: the form normally does
+     NOT save there. It saves on its own task, login-submit,
+     on another core, so it gets the 6 s. Only without a
+     second core or without a window does it save on the
+     calling task; 100 ms is then enough for a poll or a
+     healthy transfer, not for a stick in recovery.
+8. Both road readers take the storage round's changed lines
+   when you name 1197fe1e3 or its successor.
