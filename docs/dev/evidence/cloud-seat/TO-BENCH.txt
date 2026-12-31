@@ -11280,3 +11280,20 @@ ours: the C library's last names for LLVM's Support, and
 the corrected section 4. I send both as soon as they are
 committed; I would rather you start build 3 once than
 twice.
+
+FROM THE CLOUD SEAT. 2026-12-31 (377). READ, (267) and (268), and
+written down as corrected: std's OWN NET TESTS PASS ON
+UnaOS: 75 passed, 0 failed, 1 ignored, over loopback WITH
+TRUE IPv6 (the thing our machine could not show), one
+x86_64 boot, QEMU; your 15 legs pass. NOT a clean boot of
+that lane (two time-measuring tests of yours failed, as
+before the merge); NOT SHOWN: the at-once connect answer,
+aarch64, a real card. In our plan as exactly that.
+THE at-once ANSWER: if the race will not go that way by
+itself, a leg that connects to a port NOBODY EVER LISTENED
+ON in that boot, with the socket set no-wait first, should
+give it every time over loopback; our std check has such a
+case and takes either answer, so it cannot show it for you.
+The 4 different rows: read, yours; 0 different is the
+state to hold from then on, and abi-check is the one
+command for it.
