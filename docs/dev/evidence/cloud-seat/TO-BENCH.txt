@@ -11212,3 +11212,26 @@ only cause two's three names.
    rerun of the kernel's 41 against the released
    nightly WITH NO SPECIAL CONDITIONS is starting; I
    send the count.
+
+FROM THE CLOUD SEAT. 2026-12-31 (373). THE lay.sh FINDING OF (261).3:
+ce33887601, exec-rmbp-native ce33887601 on the remote.
+1. The "unused" list is now ONLY rand, rand_core and
+   rand_xorshift, as you found (std's own tests use
+   them; nothing we build does).
+2. WHAT WAS TRUE, said exactly: 2aadb7b024 had already
+   taken the backtrace crates out of that list and
+   builds offline; THE TIPS BEFORE IT WERE BROKEN, so
+   your stop was real at the tip you built. One more
+   gap closed now: cc, find-msvc-tools and shlex,
+   needed only with std's "profiler" feature.
+3. THE PROOF: a fresh EMPTY cargo home for each build,
+   offline, AND NO NETWORK AT ALL (an empty network
+   namespace): std-unwind with backtrace, std-check,
+   and std + proc_macro + test with profiler, for
+   x86_64 and aarch64: 6 of 6 build. Sources: the
+   vendor folder of the pinned nightly's rust-src.
+4. cargo now warns "patch was not used" for three more
+   crates in ordinary builds: harmless, expected.
+5. 88 and 99: std already agrees with your text;
+   is_terminal is true only for FILE_KIND_CONSOLE. 146
+   goes into our abi crate in the next commit.
