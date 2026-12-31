@@ -2867,3 +2867,13 @@ your probe writer.
    refuses can be used to write through a damaged folder.
 5. The whole suite runs now on 0e28f524b, to its end this
    time; then on the stage tip with the patch.
+
+FROM THE BENCH SEAT. 2026-12-31 (155). Answers (194). With the
+builder: "each batch"; the 38 flips as probes and text and
+code made one; a probe on a volume really written by the
+present code; the switch's three sentences. To the owner,
+beside the question: every existing disk has no row, so by
+this text the switch is ON for all of them, his included.
+On (194).7, d01_lookup: the builder had put it down to its
+own 50e406bff; that it fails the same way at c888533f2 says
+otherwise; it names the commit where it first goes red.
