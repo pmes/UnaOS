@@ -101,11 +101,12 @@ pub(super) fn selftest() {
     } else {
         close();
     }
-    if !ready || !held || passes == 0 {
+    if !ready || !held {
         serial_println!(":: QUARRYBUSY: opened={} ready={} held={} passes={} -> NOT RUN ::", opened as u8, ready as u8, held as u8, passes);
         return;
     }
-    let pass = stay <= BOUND && kept && new;
+    // No pass in the whole hold is no missing measure: the drawing task stood still somewhere before this window's part.
+    let pass = passes != 0 && stay <= BOUND && kept && new;
     serial_println!(
         ":: QUARRYBUSY: stay_max_ms={} bound={} kept={} new={} between_max_ms={} passes={} -> {} ::",
         stay, BOUND, kept as u8, new as u8, between, passes, if pass { "PASS" } else { "FAIL" }

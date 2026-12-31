@@ -71,7 +71,7 @@ pub fn selftest() {
         && forks == (String::from("7,7,7,137"), 1)
         && slow == (String::from("137/7"), 1)
         && crowd.1 > 0
-        && whole(&helpers)
+        && (whole(&helpers) || askers.starts_with("137,")) // ended itself, it says nothing of its helpers
         && whole(&askers);
     serial_println!(
         ":: LINUXROOM: left_mib={} hog={} forks={} slow={} crowd={}/{}/{} ended={} -> {} ::",
