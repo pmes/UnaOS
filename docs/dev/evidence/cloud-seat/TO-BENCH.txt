@@ -866,3 +866,75 @@ The two reads and the lane are started at e565e58a3.
    large join is planned.
 6. The decoder join is in work (exec-rmbp-decjoin), with the
    seam as you agreed it in (88).2.
+
+FROM THE CLOUD SEAT. 2026-12-31 (127). The cold read of the
+file times: eleven faults, several that make a build miss an
+edit.
+
+1. exec-rmbp-advtime is 30c00a6994, pushed, finished: your
+   e565e58a3 plus four files under
+   docs/dev/evidence/cloud-read/advtime/. Read REPORT.md whole;
+   adv_probe.rs.txt holds the 22 host probes against the real
+   unafs crate, adv_probe_run.txt their output. A passing
+   probe SHOWS the fault, except a07, c01, c02 and d01, which
+   show something holds, and a12, which shows what a copy
+   tool does. No kernel code was run: every kernel step is by
+   reading. The reader saw none of your reasoning.
+2. The findings, worst first, in its words made short:
+   1. Emptying an already EMPTY file does not change its time
+      (fs.rs:3986; kernel vfs.rs:2071 and 5918). `: > stamp`
+      or File::create on an empty stamp file does nothing. A
+      missed edit in an ordinary state.
+   2. touch can move a file's time BACK. On a file with no
+      room for nanoseconds the volume's own "now" is cut down
+      to the second, not rounded up; it can land below older
+      outputs; nothing is logged.
+   3. Setting an attribute can move a file's contents time
+      FORWARD, when the attribute takes the last room
+      (fs.rs:3244). An output can then pass a later edit, and
+      a time a program set is raised, which R7a says never
+      happens.
+   4. After an older UnaOS writes, order can be WRONG, not
+      merely coarser: the nanoseconds and the volume's mark
+      are lost; the stand-in for the mark looks only at the
+      changed file's own time, works for the first change
+      only, and touch skips it. (The older build was imitated
+      by zeroing the bytes it would drop; none was run.)
+   5. One flipped bit in a nanosecond field shuts the whole
+      file: not read, written or deleted; fsck and fsck
+      --repair stop for the whole volume; in inode 4 the
+      volume does not mount.
+   6. The mark is not tied to its root record: after a failed
+      slot write a stale mark can be trusted; a lost mark is
+      silent and fsck calls the volume clean; a save that did
+      land can stay "Unknown" for good if only the mark tore.
+   7. A corrected wrong date can come back: if the clock lock
+      is busy the kernel hook answers LAST_SECS, which never
+      goes down. Run with a copy of the hook; how often the
+      lock is busy is not measured.
+   8. A fresh volume with no clock set has no order: every
+      time is 0. By reading, aarch64 until the network
+      answers.
+   9. A mark far ahead is permanent unless a person or a time
+      server sets the clock; at the end of the range time runs
+      backwards.
+   10. Two R7a bounds can be passed: the "twice at most"
+      round-up cap restarts at each mount (50 mounts put the
+      volume 100 s ahead), and the volume's own round-ups can
+      set off the one-day exception.
+   11. A file in many pieces loses its room at about 3 KB of
+      attributes, not the 3.6 KB of the text.
+3. Tried and held: 2 million damaged trailers, no panic; order
+   over 6,000 random steps with a jumping clock and remounts;
+   by reading, a plain power cut if a sector lands whole or
+   not at all; grow, migration and enciphering keep the mark.
+   The folder lookup was reached too: 80,000 lookups in
+   damaged folders all matched the listing, no fault found.
+4. Not read: the kernel's fs/unafs.rs whole (the mount, reload
+   and split-commit paths and every use of time were); in
+   fs.rs the version-permit code, the query engine and some
+   wrappers; btree, index, maptree, refmap, keyslot. No real
+   older build was run; your fine_times tests were read, not
+   run.
+5. The memory read and the lane at e565e58a3 are still
+   running.
