@@ -42,6 +42,11 @@ x86_64 boot in QEMU).
 | 117 | START_INFO(which, buf, len) | a program reads its environment, working directory, own path, and its arguments | exec-nativefiles | WRITTEN (arguments part not committed yet), not booted |
 | 118 | SYS_FILE_LOCK(handle, op) | shared, exclusive, try, unlock; whole file; freed when the handle closes or the program ends. The compiler's incremental mode and cargo need it | exec-nativefiles | PLANNED |
 
+FILE CALLS, FIRST BOOT (x86_64, e751c74d1): `fatover` PASS; `nativefile` FAIL;
+`filesfat` FAIL. Three causes named; for one (an error when emptying a 5 MB
+FAT file) the cause is not shown by the log. Changed at 19c820054; second boot
+building. NOT booted green.
+
 One handle table per program (decided 2026-12-31): a handle is a file, a
 folder, a pipe end or the console; 0, 1, 2 filled at start. The files builder
 owns the table; the pipes builder plugs the pipe object into it. The table's
