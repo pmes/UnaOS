@@ -298,3 +298,12 @@ lane says TRUNCATED rc=1; selfbuild11 had begun and has no line.
 == The whole unafs host suite with DIRFIND (SR10886), `cargo test --offline -j4 -p unafs --no-fail-fast`, opt-level 2, debug assertions on
 rc=0: 450 passed, 0 failed, 9 ignored (the heavy enumerations and benches, marked so in the tests; not run).
 A first run found contract_api red since d3440535e: `no_room_under` had no class (21d5503f4).
+
+== FROM A CLEAN CHECKOUT of e565e58a3 (a second worktree, `git status` empty; lane rS; card source 0cd2ad95d; QEMU, KVM, 6 GB)
+Copied into it from the working tree: the fetched archives, the toolchain parts built from them, target/LLD.LNX, and sb8/EXPECT with the host twin's sums.
+Another lane was building on the same host during this boot: the times are longer than rP's and rQ's and are not to be compared with them.
+:: SELFBUILD8: what=elf_core built=ok same=yes sha256=6f5d27cfdc263e8f586fe927d7b148aa341d9490b0db52b7df6abb46e1cae8ef wall_s=176 largest_mib=1078 all_mib=1240 threads_max=8 disk_commands=315768 enosys=[324] -> PASS ::
+:: SELFBUILD9: what=bootloader built=ok same=yes sha256=fe9dc1d0c922d1f8941321071b794b98c7a32c33ba5d00c7cb30276da4ddbcdc wall_s=329 largest_mib=1077 all_mib=1288 threads_max=8 disk_commands=636884 enosys=[324, 326] -> PASS ::
+:: WRITEYIELD: mib=64 ms=8844 away_ms=48 bound=50 call_ms=160 whole_ms=170 whole_call_ms=105 -> PASS ::   (47,224 us, inside writev, one piece written meanwhile)
+   Two ms under the bound, once. The boot before (lane rR, clean checkout of db5563725) said away_ms=68 -> FAIL. Not settled.
+Lane rR had no LLD.LNX in the clean tree: its four builds ended at "linker `/apps/LLD.LNX` not found" (FAIL, 11 to 83 s). The lane says it in not_staged=[LLD.LNX].
