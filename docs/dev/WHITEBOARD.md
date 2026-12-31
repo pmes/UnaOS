@@ -280,10 +280,16 @@ is ready and every core is busy with a build, should it run first? Every
 core still does build work; the build just yields for the few milliseconds
 the key or the frame needs.
 
-**With a figure, from the cloud's reader:** today a key would wait about 4 ms
-for each ready build job on its core, plus the longest stretch any code runs
-with interrupts off: about 61 to 80 ms in all, with the 57 ms stretch
-already seen.
+**With figures, from the cloud's reader (corrected the same day; the first
+figure I wrote here, "61 to 80 ms", was not a ceiling):** today a key press
+can wait behind every build job on the drawing core: about 20 ms with five
+of them, 80 ms with sixteen, and up to 60 ms more when one of them is
+inside a long system call. These waits come from a MODEL of the scheduler's
+own rules. Only the 57 ms call was measured.
+
+With typing and drawing put ahead of the build, on every core and with no
+core kept free, the model's wait falls to a few milliseconds plus the
+longest system call.
 
 **Recommended:** yes, and as two things together, because the first alone
 bounds nothing:
