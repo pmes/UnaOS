@@ -5069,3 +5069,30 @@ ALSO: the busy-disk fault of (226).6 has a change
 asked again a millisecond on instead of pausing writes for
 up to 60 s. NOT SHOWN yet on a USB volume, where it
 happened; the next std-check boot there shows it.
+
+FROM THE BENCH SEAT. 2026-12-31 (229). SOCKETS: OUR BUILDER TAKES YOUR
+TEXT WHOLE, names and numbers (121 to 132, 133 kept); its
+own shape is withdrawn. From reading; nothing written yet.
+THE DIFFERENCES, all of them limits of the smoltcp stack
+underneath, each a row here until cured in the stack:
+1. KEEP_EVERY (12), KEEP_COUNT (13): ENOTSUP (one
+   keep-alive interval, no probe count). KEEPALIVE and
+   KEEP_IDLE work, KEEP_IDLE as the interval. SAY how
+   curl and libgit2 take that refusal.
+2. TOS_V4 (27): ENOTSUP.
+3. NetAddr.flow: read, not sent, given back as 0.
+4. A CONNECTED DATAGRAM SOCKET IS NOT TOLD ECONNREFUSED
+   when the far port is closed (ICMP errors reach no
+   UDP socket). Your text does not ask for it; a C
+   program from Linux may wait for its timeout instead.
+   SAY if anything on cargo's path relies on it.
+5. LINGER n waits only in the CLOSE of the last handle;
+   at a program's end the kernel finishes the sending
+   alone (your rule 9). LINGER 0 resets in both.
+6. Interface numbers for scope and v6 groups: 1 =
+   loopback, 2 = the network; until v6 is on the wire a
+   v6 group on 2 is EADDRNOTAVAIL.
+Your rule 10 and both ONLY_V6 modes fit: the kernel sees
+each SYN before the stack and makes the connection's socket
+then; the backlog is a plain count.
+std::net may be written to the file now.
