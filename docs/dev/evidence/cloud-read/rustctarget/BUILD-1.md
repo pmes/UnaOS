@@ -1,10 +1,11 @@
 # BUILD-1: rustc with LLVM, on the bigger machine
 
-For the kernel seat's machine (20 processors, 22 GB, clang 21, cmake 4.2.3, ninja), where `unaos/llvm/build.sh` has finished ("step 0").
+For the kernel seat's machine (20 processors, 22 GB, clang 21, cmake 4.2.3, ninja), where `$V/unaos/llvm/build.sh` has finished ("step 0").
 Four builds, in this order: std for both targets with a Linux rustc that has LLVM (1); a hello for each (2); LLVM as a library **for UnaOS** (3);
 rustc as a UnaOS program (4). Each says what was seen to work here. The machine here has 4 processors and was not to build LLVM.
 
-    U=<this repo>                                 # with unaos/rustc and unaos/llvm-libc; absolute paths, all of them
+    U=<a checkout of exec-rmbp-rustctarget>       # has unaos/rustc and unaos/std, no unaos/llvm-libc. Absolute paths, all of them
+    V=<a checkout of exec-rmbp-llvmlibc>          # has unaos/llvm and unaos/llvm-libc; the commit that step 0's clang is from: 2a3561b476
     S=<the pinned source>/rustc-nightly-src       # read only
     O=<bench root>/exec/scratch/llvmbuild         # step 0: has src, build, install
     T=<the pinned nightly>                        # .../toolchains/nightly-2026-10-26-x86_64-unknown-linux-gnu
@@ -96,7 +97,7 @@ If a check fails, take the two `llvm-` lines out of `[target.$H]` and write `tar
     cd "$W/laid"
     unset RUSTC RUSTFLAGS CARGO_TARGET_DIR RUSTC_BOOTSTRAP RUSTUP_TOOLCHAIN RUST_TARGET_PATH
     export CARGO_NET_OFFLINE=true PATH="$W/bin:$PATH"
-    python3 x.py build --stage 1 library --target $H,x86_64-unknown-unaos,aarch64-unknown-unaos -j 16
+    python3 x.py build --stage 1 library --target $H,x86_64-unknown-unaos,aarch64-unknown-unaos -j 6
 
 `optimized-compiler-builtins = false` matters. Without it bootstrap compiles compiler-rt's C files into Rust's `compiler_builtins`, for UnaOS with
 whatever `cc` is: here that was Linux's, whose code has a red zone. The objects are in the build folder here.
@@ -128,7 +129,7 @@ Expected: static PIEs (`Type: DYN`, no interpreter, every relocation relative), 
 For a kernel without that loader: `-C link-args="--no-pie --image-base=0x10000200000"` (aarch64: `0x7840200000`), with the same std.
 Before the flip to static PIE the default was that fixed address.
 
-With C or C++ in the program, step 0's libraries go on the line, as in `unaos/llvm-libc/check/trial/build.sh`, whose C half ran on the test kernel.
+With C or C++ in the program, step 0's libraries go on the line, as in `$V/unaos/llvm-libc/check/trial/build.sh`, whose C half ran on the test kernel.
 `crt1.o` brings the C library's `_start` over std's weak one, and it runs the C++ constructors:
 
     X=x86_64-unknown-unaos
@@ -147,7 +148,7 @@ Outside x.py on purpose: its LLVM settings are for all targets at once. It asks 
 does not know UnaOS, would go to the Linux build too.
 
     cmake -G Ninja -S "$O/src/llvm" -B "$W/llvm-unaos-build" \
-        -DCMAKE_SYSTEM_NAME=UnaOS -DCMAKE_SYSTEM_PROCESSOR=x86_64 -DCMAKE_MODULE_PATH="$U/unaos/llvm-libc/cmake" \
+        -DCMAKE_SYSTEM_NAME=UnaOS -DCMAKE_SYSTEM_PROCESSOR=x86_64 -DCMAKE_MODULE_PATH="$V/unaos/llvm-libc/cmake" \
         -DCMAKE_C_COMPILER="$O/install/bin/clang" -DCMAKE_CXX_COMPILER="$O/install/bin/clang++" \
         -DCMAKE_C_COMPILER_TARGET=$X -DCMAKE_CXX_COMPILER_TARGET=$X -DCMAKE_ASM_COMPILER_TARGET=$X \
         -DCMAKE_AR="$O/install/bin/llvm-ar" -DCMAKE_RANLIB="$O/install/bin/llvm-ranlib" \
@@ -157,9 +158,12 @@ does not know UnaOS, would go to the Linux build too.
         -DLLVM_ENABLE_ZLIB=OFF -DLLVM_ENABLE_ZSTD=OFF -DLLVM_ENABLE_LIBXML2=OFF -DLLVM_ENABLE_LIBEDIT=OFF \
         -DLLVM_TOOL_LTO_BUILD=OFF -DLLVM_TOOL_REMARKS_SHLIB_BUILD=OFF -DLLVM_ENABLE_PLUGINS=OFF \
         -DLLVM_BUILD_TOOLS=OFF -DLLVM_BUILD_UTILS=OFF -DLLVM_INCLUDE_TESTS=OFF -DLLVM_INCLUDE_BENCHMARKS=OFF \
-        -DLLVM_INCLUDE_EXAMPLES=OFF -DLLVM_INCLUDE_DOCS=OFF -DLLVM_PARALLEL_LINK_JOBS=2 \
+        -DLLVM_INCLUDE_EXAMPLES=OFF -DLLVM_INCLUDE_DOCS=OFF -DLLVM_PARALLEL_LINK_JOBS=1 \
         -DCMAKE_INSTALL_PREFIX="$W/llvm/$X/llvm"
     ninja -k 0 -C "$W/llvm-unaos-build" -j 14 install 2>&1 | tee "$W/llvm-unaos.log"
+
+One link at a time, because of the 22 GB; `-j 14` is my number for the compiling and may need to be lower. **The configuration has passed on their machine and it compiles**
+(kernel seat, 799 of 2,544 steps without an error at the time of writing). x.py has `-j 6` everywhere: build 1 took 5.4 GB with it there.
 
 `$O/build/bin`, not `install`: LLVM's build tools (`llvm-min-tblgen`) are not all installed. No `CMAKE_TRY_COMPILE_TARGET_TYPE`: the C library is there
 now, so CMake's checks link real programs and get true answers. `-k 0` goes on past an error, so one run lists all that is missing.
@@ -218,7 +222,7 @@ In `bootstrap.toml`, `[target.x86_64-unknown-unaos]` gets three lines more, with
 Then:
 
     chmod +x "$W/bin/unaos-ld"
-    python3 x.py build --stage 2 compiler --host x86_64-unknown-unaos --target x86_64-unknown-unaos -j 16
+    python3 x.py build --stage 2 compiler --host x86_64-unknown-unaos --target x86_64-unknown-unaos -j 6
 
 **The script was tried here** with cargo, x86_64, without `-lc++`: a program gets the C library's `_start`, runs on the test kernel and catches a panic;
 a shared object links without the C library. It names the flavour because rustc does that only for a linker called `rust-lld`.
@@ -278,7 +282,7 @@ After section 4, in the same shell and build folder. In `bootstrap.toml`, a new 
 Then:
 
     export DESTDIR="$W/volume"
-    python3 x.py install --stage 2 --host x86_64-unknown-unaos --target x86_64-unknown-unaos,aarch64-unknown-unaos -j 16
+    python3 x.py install --stage 2 --host x86_64-unknown-unaos --target x86_64-unknown-unaos,aarch64-unknown-unaos -j 6
     unset DESTDIR
     # By hand: with an outside LLVM bootstrap brings no linker.
     D="$W/volume/rust/lib/rustlib"
