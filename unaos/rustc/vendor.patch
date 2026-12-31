@@ -1,5 +1,40 @@
 The lines of the crates from crates.io that name UnaOS or make room for it. Written by mkpatch.sh; do not edit.
 Against: 76456a688bc0ed897fa23a677d4ddb5b3fdb575a (1.101.0-nightly (76456a688 2026-10-25))
+--- a/vendor/getrandom-0.3.3/Cargo.toml
++++ b/vendor/getrandom-0.3.3/Cargo.toml
+@@ -130,4 +130,8 @@
+ default-features = false
+ 
++[target.'cfg(target_os = "unaos")'.dependencies.unaos-abi]
++version = "0.1"
++default-features = false
++
+ [target.'cfg(target_os = "vxworks")'.dependencies.libc]
+ version = "0.2.154"
+@@ -144,4 +148,4 @@
+     "cfg(getrandom_test_linux_without_fallback)",
+     "cfg(getrandom_test_netbsd_fallback)",
+-    'cfg(target_os, values("cygwin"))',
++    'cfg(target_os, values("cygwin", "unaos"))',
+ ]
+--- a/vendor/getrandom-0.3.3/README.md
++++ b/vendor/getrandom-0.3.3/README.md
+@@ -64,4 +64,5 @@
+ | WASI 0.1           | `wasm32‑wasip1`    | [`random_get`]
+ | WASI 0.2           | `wasm32‑wasip2`    | [`get-random-u64`]
++| UnaOS              | `*‑unaos`          | `SYS_GETRANDOM`
+ | SOLID              | `*-kmc-solid_*`    | `SOLID_RNG_SampleRandomBytes`
+ | Nintendo 3DS       | `*-nintendo-3ds`   | [`getrandom`][18]
+--- a/vendor/getrandom-0.3.3/src/backends.rs
++++ b/vendor/getrandom-0.3.3/src/backends.rs
+@@ -150,4 +150,7 @@
+         mod hermit;
+         pub use hermit::*;
++    } else if #[cfg(target_os = "unaos")] {
++        mod unaos;
++        pub use unaos::*;
+     } else if #[cfg(target_os = "vxworks")] {
+         mod vxworks;
 --- a/vendor/memmap2-0.2.3/Cargo.toml
 +++ b/vendor/memmap2-0.2.3/Cargo.toml
 @@ -23,4 +23,6 @@
