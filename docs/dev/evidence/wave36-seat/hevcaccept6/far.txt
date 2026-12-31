@@ -1,0 +1,340 @@
+points every 250 numbers (250 pictures), refresh 40, 1 a number; the reference 3 behind the first point lost: 40b0fd397: right 722, wrong 27, counted 0, lead-in 0, to its end
+points every 250 numbers (250 pictures), refresh 40, 1 a number; the reference 3 behind the first point lost: f4fc79fb1: right 463, wrong 0, counted 286, lead-in 0, to its end
+points every 250 numbers (250 pictures), refresh 40, 1 a number; the reference 3 behind the first point lost: 3f93b4c09: right 463, wrong 0, counted 286, lead-in 0, to its end
+points every 250 numbers (250 pictures), refresh 40, 1 a number; the one right behind the refresh: 40b0fd397: right 746, wrong 3, counted 0, lead-in 0, to its end
+points every 250 numbers (250 pictures), refresh 40, 1 a number; the one right behind the refresh: f4fc79fb1: right 501, wrong 0, counted 248, lead-in 0, to its end
+points every 250 numbers (250 pictures), refresh 40, 1 a number; the one right behind the refresh: 3f93b4c09: right 501, wrong 0, counted 248, lead-in 0, to its end
+points every 250 numbers (250 pictures), refresh 40, 1 a number; the last before the second point: 40b0fd397: right 718, wrong 31, counted 0, lead-in 0, to its end
+points every 250 numbers (250 pictures), refresh 40, 1 a number; the last before the second point: f4fc79fb1: right 709, wrong 0, counted 40, lead-in 0, to its end
+points every 250 numbers (250 pictures), refresh 40, 1 a number; the last before the second point: 3f93b4c09: right 709, wrong 0, counted 40, lead-in 0, to its end
+points every 250 numbers (250 pictures), refresh 40, 1 a number; the one behind the refresh of the second point: 40b0fd397: right 746, wrong 3, counted 0, lead-in 0, to its end
+points every 250 numbers (250 pictures), refresh 40, 1 a number; the one behind the refresh of the second point: f4fc79fb1: right 501, wrong 0, counted 248, lead-in 0, to its end
+points every 250 numbers (250 pictures), refresh 40, 1 a number; the one behind the refresh of the second point: 3f93b4c09: right 501, wrong 0, counted 248, lead-in 0, to its end
+points every 250 numbers (250 pictures), refresh 40, 1 a number; nothing lost, a seek to the second point: 40b0fd397: right 469, wrong 31, counted 0, lead-in 0, to its end
+points every 250 numbers (250 pictures), refresh 40, 1 a number; nothing lost, a seek to the second point: f4fc79fb1: right 460, wrong 0, counted 0, lead-in 40, to its end
+points every 250 numbers (250 pictures), refresh 40, 1 a number; nothing lost, a seek to the second point: 3f93b4c09: right 460, wrong 0, counted 0, lead-in 40, to its end
+points every 250 numbers (250 pictures), refresh 40, 1 a number; nothing lost, entered behind the first refresh: 40b0fd397: right 705, wrong 3, counted 0, lead-in 0, to its end
+points every 250 numbers (250 pictures), refresh 40, 1 a number; nothing lost, entered behind the first refresh: f4fc79fb1: right 460, wrong 0, counted 248, lead-in 0, to its end
+points every 250 numbers (250 pictures), refresh 40, 1 a number; nothing lost, entered behind the first refresh: 3f93b4c09: right 460, wrong 0, counted 248, lead-in 0, to its end
+points every 84 numbers (252 pictures), refresh 40, 3 a number; the reference 3 behind the first point lost: 40b0fd397: right 672, wrong 83, counted 0, lead-in 0, to its end
+points every 84 numbers (252 pictures), refresh 40, 3 a number; the reference 3 behind the first point lost: f4fc79fb1: right 393, wrong 0, counted 362, lead-in 0, to its end
+points every 84 numbers (252 pictures), refresh 40, 3 a number; the reference 3 behind the first point lost: 3f93b4c09: right 393, wrong 0, counted 362, lead-in 0, to its end
+points every 84 numbers (252 pictures), refresh 40, 3 a number; the one right behind the refresh: 40b0fd397: right 744, wrong 11, counted 0, lead-in 0, to its end
+points every 84 numbers (252 pictures), refresh 40, 3 a number; the one right behind the refresh: f4fc79fb1: right 507, wrong 0, counted 248, lead-in 0, to its end
+points every 84 numbers (252 pictures), refresh 40, 3 a number; the one right behind the refresh: 3f93b4c09: right 507, wrong 0, counted 248, lead-in 0, to its end
+points every 84 numbers (252 pictures), refresh 40, 3 a number; the last before the second point: 40b0fd397: right 660, wrong 95, counted 0, lead-in 0, to its end
+points every 84 numbers (252 pictures), refresh 40, 3 a number; the last before the second point: f4fc79fb1: right 633, wrong 0, counted 122, lead-in 0, to its end
+points every 84 numbers (252 pictures), refresh 40, 3 a number; the last before the second point: 3f93b4c09: right 633, wrong 0, counted 122, lead-in 0, to its end
+points every 84 numbers (252 pictures), refresh 40, 3 a number; the one behind the refresh of the second point: 40b0fd397: right 744, wrong 11, counted 0, lead-in 0, to its end
+points every 84 numbers (252 pictures), refresh 40, 3 a number; the one behind the refresh of the second point: f4fc79fb1: right 507, wrong 0, counted 248, lead-in 0, to its end
+points every 84 numbers (252 pictures), refresh 40, 3 a number; the one behind the refresh of the second point: 3f93b4c09: right 507, wrong 0, counted 248, lead-in 0, to its end
+points every 84 numbers (252 pictures), refresh 40, 3 a number; nothing lost, a seek to the second point: 40b0fd397: right 411, wrong 93, counted 0, lead-in 0, to its end
+points every 84 numbers (252 pictures), refresh 40, 3 a number; nothing lost, a seek to the second point: f4fc79fb1: right 384, wrong 0, counted 0, lead-in 120, to its end
+points every 84 numbers (252 pictures), refresh 40, 3 a number; nothing lost, a seek to the second point: 3f93b4c09: right 384, wrong 0, counted 0, lead-in 120, to its end
+points every 84 numbers (252 pictures), refresh 40, 3 a number; nothing lost, entered behind the first refresh: 40b0fd397: right 621, wrong 9, counted 0, lead-in 0, to its end
+points every 84 numbers (252 pictures), refresh 40, 3 a number; nothing lost, entered behind the first refresh: f4fc79fb1: right 384, wrong 0, counted 246, lead-in 0, to its end
+points every 84 numbers (252 pictures), refresh 40, 3 a number; nothing lost, entered behind the first refresh: 3f93b4c09: right 384, wrong 0, counted 246, lead-in 0, to its end
+points every 250 numbers (250 pictures), refresh 120, 1 a number; the reference 3 behind the first point lost: 40b0fd397: right 662, wrong 87, counted 0, lead-in 0, to its end
+points every 250 numbers (250 pictures), refresh 120, 1 a number; the reference 3 behind the first point lost: f4fc79fb1: right 383, wrong 0, counted 366, lead-in 0, to its end
+points every 250 numbers (250 pictures), refresh 120, 1 a number; the reference 3 behind the first point lost: 3f93b4c09: right 383, wrong 0, counted 366, lead-in 0, to its end
+points every 250 numbers (250 pictures), refresh 120, 1 a number; the one right behind the refresh: 40b0fd397: right 746, wrong 3, counted 0, lead-in 0, to its end
+points every 250 numbers (250 pictures), refresh 120, 1 a number; the one right behind the refresh: f4fc79fb1: right 501, wrong 0, counted 248, lead-in 0, to its end
+points every 250 numbers (250 pictures), refresh 120, 1 a number; the one right behind the refresh: 3f93b4c09: right 501, wrong 0, counted 248, lead-in 0, to its end
+points every 250 numbers (250 pictures), refresh 120, 1 a number; the last before the second point: 40b0fd397: right 658, wrong 91, counted 0, lead-in 0, to its end
+points every 250 numbers (250 pictures), refresh 120, 1 a number; the last before the second point: f4fc79fb1: right 629, wrong 0, counted 120, lead-in 0, to its end
+points every 250 numbers (250 pictures), refresh 120, 1 a number; the last before the second point: 3f93b4c09: right 629, wrong 0, counted 120, lead-in 0, to its end
+points every 250 numbers (250 pictures), refresh 120, 1 a number; the one behind the refresh of the second point: 40b0fd397: right 746, wrong 3, counted 0, lead-in 0, to its end
+points every 250 numbers (250 pictures), refresh 120, 1 a number; the one behind the refresh of the second point: f4fc79fb1: right 501, wrong 0, counted 248, lead-in 0, to its end
+points every 250 numbers (250 pictures), refresh 120, 1 a number; the one behind the refresh of the second point: 3f93b4c09: right 501, wrong 0, counted 248, lead-in 0, to its end
+points every 250 numbers (250 pictures), refresh 120, 1 a number; nothing lost, a seek to the second point: 40b0fd397: right 409, wrong 91, counted 0, lead-in 0, to its end
+points every 250 numbers (250 pictures), refresh 120, 1 a number; nothing lost, a seek to the second point: f4fc79fb1: right 380, wrong 0, counted 0, lead-in 120, to its end
+points every 250 numbers (250 pictures), refresh 120, 1 a number; nothing lost, a seek to the second point: 3f93b4c09: right 380, wrong 0, counted 0, lead-in 120, to its end
+points every 250 numbers (250 pictures), refresh 120, 1 a number; nothing lost, entered behind the first refresh: 40b0fd397: right 625, wrong 3, counted 0, lead-in 0, to its end
+points every 250 numbers (250 pictures), refresh 120, 1 a number; nothing lost, entered behind the first refresh: f4fc79fb1: right 380, wrong 0, counted 248, lead-in 0, to its end
+points every 250 numbers (250 pictures), refresh 120, 1 a number; nothing lost, entered behind the first refresh: 3f93b4c09: right 380, wrong 0, counted 248, lead-in 0, to its end
+points every 600 numbers (600 pictures), refresh 30, 1 a number; the reference 3 behind the first point lost: 40b0fd397: right 1779, wrong 20, counted 0, lead-in 0, to its end
+points every 600 numbers (600 pictures), refresh 30, 1 a number; the reference 3 behind the first point lost: f4fc79fb1: right 3, wrong 0, counted 601, lead-in 0, ENDS at sample 604 of 1800: Some("h264: invalid (a picture it needs is lost)")
+points every 600 numbers (600 pictures), refresh 30, 1 a number; the reference 3 behind the first point lost: 3f93b4c09: right 1173, wrong 0, counted 626, lead-in 0, to its end
+points every 600 numbers (600 pictures), refresh 30, 1 a number; the one right behind the refresh: 40b0fd397: right 1796, wrong 3, counted 0, lead-in 0, to its end
+points every 600 numbers (600 pictures), refresh 30, 1 a number; the one right behind the refresh: f4fc79fb1: right 1201, wrong 0, counted 598, lead-in 0, to its end
+points every 600 numbers (600 pictures), refresh 30, 1 a number; the one right behind the refresh: 3f93b4c09: right 1201, wrong 0, counted 598, lead-in 0, to its end
+points every 600 numbers (600 pictures), refresh 30, 1 a number; the last before the second point: 40b0fd397: right 1775, wrong 24, counted 0, lead-in 0, to its end
+points every 600 numbers (600 pictures), refresh 30, 1 a number; the last before the second point: f4fc79fb1: right 1769, wrong 0, counted 30, lead-in 0, to its end
+points every 600 numbers (600 pictures), refresh 30, 1 a number; the last before the second point: 3f93b4c09: right 1769, wrong 0, counted 30, lead-in 0, to its end
+points every 600 numbers (600 pictures), refresh 30, 1 a number; the one behind the refresh of the second point: 40b0fd397: right 1796, wrong 3, counted 0, lead-in 0, to its end
+points every 600 numbers (600 pictures), refresh 30, 1 a number; the one behind the refresh of the second point: f4fc79fb1: right 1201, wrong 0, counted 598, lead-in 0, to its end
+points every 600 numbers (600 pictures), refresh 30, 1 a number; the one behind the refresh of the second point: 3f93b4c09: right 1201, wrong 0, counted 598, lead-in 0, to its end
+points every 600 numbers (600 pictures), refresh 30, 1 a number; nothing lost, a seek to the second point: 40b0fd397: right 1176, wrong 24, counted 0, lead-in 0, to its end
+points every 600 numbers (600 pictures), refresh 30, 1 a number; nothing lost, a seek to the second point: f4fc79fb1: right 1170, wrong 0, counted 0, lead-in 30, to its end
+points every 600 numbers (600 pictures), refresh 30, 1 a number; nothing lost, a seek to the second point: 3f93b4c09: right 1170, wrong 0, counted 0, lead-in 30, to its end
+points every 600 numbers (600 pictures), refresh 30, 1 a number; nothing lost, entered behind the first refresh: 40b0fd397: right 1765, wrong 3, counted 0, lead-in 0, to its end
+points every 600 numbers (600 pictures), refresh 30, 1 a number; nothing lost, entered behind the first refresh: f4fc79fb1: right 1170, wrong 0, counted 598, lead-in 0, to its end
+points every 600 numbers (600 pictures), refresh 30, 1 a number; nothing lost, entered behind the first refresh: 3f93b4c09: right 1170, wrong 0, counted 598, lead-in 0, to its end
+points every 650 numbers (650 pictures), refresh 30, 1 a number; the reference 3 behind the first point lost: 40b0fd397: right 1929, wrong 20, counted 0, lead-in 0, to its end
+points every 650 numbers (650 pictures), refresh 30, 1 a number; the reference 3 behind the first point lost: f4fc79fb1: right 3, wrong 0, counted 601, lead-in 0, ENDS at sample 604 of 1950: Some("h264: invalid (a picture it needs is lost)")
+points every 650 numbers (650 pictures), refresh 30, 1 a number; the reference 3 behind the first point lost: 3f93b4c09: right 3, wrong 0, counted 601, lead-in 0, ENDS at sample 604 of 1950: Some("h264: invalid (a picture it needs is lost)")
+points every 650 numbers (650 pictures), refresh 30, 1 a number; the one right behind the refresh: 40b0fd397: right 1946, wrong 3, counted 0, lead-in 0, to its end
+points every 650 numbers (650 pictures), refresh 30, 1 a number; the one right behind the refresh: f4fc79fb1: right 31, wrong 0, counted 601, lead-in 0, ENDS at sample 632 of 1950: Some("h264: invalid (a picture it needs is lost)")
+points every 650 numbers (650 pictures), refresh 30, 1 a number; the one right behind the refresh: 3f93b4c09: right 31, wrong 0, counted 601, lead-in 0, ENDS at sample 632 of 1950: Some("h264: invalid (a picture it needs is lost)")
+points every 650 numbers (650 pictures), refresh 30, 1 a number; the last before the second point: 40b0fd397: right 1925, wrong 24, counted 0, lead-in 0, to its end
+points every 650 numbers (650 pictures), refresh 30, 1 a number; the last before the second point: f4fc79fb1: right 1919, wrong 0, counted 30, lead-in 0, to its end
+points every 650 numbers (650 pictures), refresh 30, 1 a number; the last before the second point: 3f93b4c09: right 1919, wrong 0, counted 30, lead-in 0, to its end
+points every 650 numbers (650 pictures), refresh 30, 1 a number; the one behind the refresh of the second point: 40b0fd397: right 1946, wrong 3, counted 0, lead-in 0, to its end
+points every 650 numbers (650 pictures), refresh 30, 1 a number; the one behind the refresh of the second point: f4fc79fb1: right 681, wrong 0, counted 601, lead-in 0, ENDS at sample 1282 of 1950: Some("h264: invalid (a picture it needs is lost)")
+points every 650 numbers (650 pictures), refresh 30, 1 a number; the one behind the refresh of the second point: 3f93b4c09: right 1301, wrong 0, counted 648, lead-in 0, to its end
+points every 650 numbers (650 pictures), refresh 30, 1 a number; nothing lost, a seek to the second point: 40b0fd397: right 1276, wrong 24, counted 0, lead-in 0, to its end
+points every 650 numbers (650 pictures), refresh 30, 1 a number; nothing lost, a seek to the second point: f4fc79fb1: right 1270, wrong 0, counted 0, lead-in 30, to its end
+points every 650 numbers (650 pictures), refresh 30, 1 a number; nothing lost, a seek to the second point: 3f93b4c09: right 1270, wrong 0, counted 0, lead-in 30, to its end
+points every 650 numbers (650 pictures), refresh 30, 1 a number; nothing lost, entered behind the first refresh: 40b0fd397: right 1915, wrong 3, counted 0, lead-in 0, to its end
+points every 650 numbers (650 pictures), refresh 30, 1 a number; nothing lost, entered behind the first refresh: f4fc79fb1: right 0, wrong 0, counted 601, lead-in 0, ENDS at sample 632 of 1950: Some("h264: invalid (a picture it needs is lost)")
+points every 650 numbers (650 pictures), refresh 30, 1 a number; nothing lost, entered behind the first refresh: 3f93b4c09: right 0, wrong 0, counted 601, lead-in 0, ENDS at sample 632 of 1950: Some("h264: invalid (a picture it needs is lost)")
+points every 661 numbers (661 pictures), refresh 30, 1 a number; the reference 3 behind the first point lost: 40b0fd397: right 1962, wrong 20, counted 0, lead-in 0, to its end
+points every 661 numbers (661 pictures), refresh 30, 1 a number; the reference 3 behind the first point lost: f4fc79fb1: right 3, wrong 0, counted 601, lead-in 0, ENDS at sample 604 of 1983: Some("h264: invalid (a picture it needs is lost)")
+points every 661 numbers (661 pictures), refresh 30, 1 a number; the reference 3 behind the first point lost: 3f93b4c09: right 3, wrong 0, counted 601, lead-in 0, ENDS at sample 604 of 1983: Some("h264: invalid (a picture it needs is lost)")
+points every 661 numbers (661 pictures), refresh 30, 1 a number; the one right behind the refresh: 40b0fd397: right 1979, wrong 3, counted 0, lead-in 0, to its end
+points every 661 numbers (661 pictures), refresh 30, 1 a number; the one right behind the refresh: f4fc79fb1: right 31, wrong 0, counted 601, lead-in 0, ENDS at sample 632 of 1983: Some("h264: invalid (a picture it needs is lost)")
+points every 661 numbers (661 pictures), refresh 30, 1 a number; the one right behind the refresh: 3f93b4c09: right 31, wrong 0, counted 601, lead-in 0, ENDS at sample 632 of 1983: Some("h264: invalid (a picture it needs is lost)")
+points every 661 numbers (661 pictures), refresh 30, 1 a number; the last before the second point: 40b0fd397: right 1958, wrong 24, counted 0, lead-in 0, to its end
+points every 661 numbers (661 pictures), refresh 30, 1 a number; the last before the second point: f4fc79fb1: right 1952, wrong 0, counted 30, lead-in 0, to its end
+points every 661 numbers (661 pictures), refresh 30, 1 a number; the last before the second point: 3f93b4c09: right 1952, wrong 0, counted 30, lead-in 0, to its end
+points every 661 numbers (661 pictures), refresh 30, 1 a number; the one behind the refresh of the second point: 40b0fd397: right 1979, wrong 3, counted 0, lead-in 0, to its end
+points every 661 numbers (661 pictures), refresh 30, 1 a number; the one behind the refresh of the second point: f4fc79fb1: right 692, wrong 0, counted 601, lead-in 0, ENDS at sample 1293 of 1983: Some("h264: invalid (a picture it needs is lost)")
+points every 661 numbers (661 pictures), refresh 30, 1 a number; the one behind the refresh of the second point: 3f93b4c09: right 1323, wrong 0, counted 659, lead-in 0, to its end
+points every 661 numbers (661 pictures), refresh 30, 1 a number; nothing lost, a seek to the second point: 40b0fd397: right 1298, wrong 24, counted 0, lead-in 0, to its end
+points every 661 numbers (661 pictures), refresh 30, 1 a number; nothing lost, a seek to the second point: f4fc79fb1: right 1292, wrong 0, counted 0, lead-in 30, to its end
+points every 661 numbers (661 pictures), refresh 30, 1 a number; nothing lost, a seek to the second point: 3f93b4c09: right 1292, wrong 0, counted 0, lead-in 30, to its end
+points every 661 numbers (661 pictures), refresh 30, 1 a number; nothing lost, entered behind the first refresh: 40b0fd397: right 1948, wrong 3, counted 0, lead-in 0, to its end
+points every 661 numbers (661 pictures), refresh 30, 1 a number; nothing lost, entered behind the first refresh: f4fc79fb1: right 0, wrong 0, counted 601, lead-in 0, ENDS at sample 632 of 1983: Some("h264: invalid (a picture it needs is lost)")
+points every 661 numbers (661 pictures), refresh 30, 1 a number; nothing lost, entered behind the first refresh: 3f93b4c09: right 0, wrong 0, counted 601, lead-in 0, ENDS at sample 632 of 1983: Some("h264: invalid (a picture it needs is lost)")
+points every 670 numbers (670 pictures), refresh 30, 1 a number; the reference 3 behind the first point lost: 40b0fd397: right 1989, wrong 20, counted 0, lead-in 0, to its end
+points every 670 numbers (670 pictures), refresh 30, 1 a number; the reference 3 behind the first point lost: f4fc79fb1: right 3, wrong 0, counted 601, lead-in 0, ENDS at sample 604 of 2010: Some("h264: invalid (a picture it needs is lost)")
+points every 670 numbers (670 pictures), refresh 30, 1 a number; the reference 3 behind the first point lost: 3f93b4c09: right 3, wrong 0, counted 601, lead-in 0, ENDS at sample 604 of 2010: Some("h264: invalid (a picture it needs is lost)")
+points every 670 numbers (670 pictures), refresh 30, 1 a number; the one right behind the refresh: 40b0fd397: right 2006, wrong 3, counted 0, lead-in 0, to its end
+points every 670 numbers (670 pictures), refresh 30, 1 a number; the one right behind the refresh: f4fc79fb1: right 31, wrong 0, counted 601, lead-in 0, ENDS at sample 632 of 2010: Some("h264: invalid (a picture it needs is lost)")
+points every 670 numbers (670 pictures), refresh 30, 1 a number; the one right behind the refresh: 3f93b4c09: right 31, wrong 0, counted 601, lead-in 0, ENDS at sample 632 of 2010: Some("h264: invalid (a picture it needs is lost)")
+points every 670 numbers (670 pictures), refresh 30, 1 a number; the last before the second point: 40b0fd397: right 1985, wrong 24, counted 0, lead-in 0, to its end
+points every 670 numbers (670 pictures), refresh 30, 1 a number; the last before the second point: f4fc79fb1: right 1979, wrong 0, counted 30, lead-in 0, to its end
+points every 670 numbers (670 pictures), refresh 30, 1 a number; the last before the second point: 3f93b4c09: right 1979, wrong 0, counted 30, lead-in 0, to its end
+points every 670 numbers (670 pictures), refresh 30, 1 a number; the one behind the refresh of the second point: 40b0fd397: right 2006, wrong 3, counted 0, lead-in 0, to its end
+points every 670 numbers (670 pictures), refresh 30, 1 a number; the one behind the refresh of the second point: f4fc79fb1: right 701, wrong 0, counted 601, lead-in 0, ENDS at sample 1302 of 2010: Some("h264: invalid (a picture it needs is lost)")
+points every 670 numbers (670 pictures), refresh 30, 1 a number; the one behind the refresh of the second point: 3f93b4c09: right 701, wrong 0, counted 660, lead-in 0, ENDS at sample 1361 of 2010: Some("h264: invalid (a picture it needs is lost)")
+points every 670 numbers (670 pictures), refresh 30, 1 a number; nothing lost, a seek to the second point: 40b0fd397: right 1316, wrong 24, counted 0, lead-in 0, to its end
+points every 670 numbers (670 pictures), refresh 30, 1 a number; nothing lost, a seek to the second point: f4fc79fb1: right 1310, wrong 0, counted 0, lead-in 30, to its end
+points every 670 numbers (670 pictures), refresh 30, 1 a number; nothing lost, a seek to the second point: 3f93b4c09: right 1310, wrong 0, counted 0, lead-in 30, to its end
+points every 670 numbers (670 pictures), refresh 30, 1 a number; nothing lost, entered behind the first refresh: 40b0fd397: right 1975, wrong 3, counted 0, lead-in 0, to its end
+points every 670 numbers (670 pictures), refresh 30, 1 a number; nothing lost, entered behind the first refresh: f4fc79fb1: right 0, wrong 0, counted 601, lead-in 0, ENDS at sample 632 of 2010: Some("h264: invalid (a picture it needs is lost)")
+points every 670 numbers (670 pictures), refresh 30, 1 a number; nothing lost, entered behind the first refresh: 3f93b4c09: right 0, wrong 0, counted 601, lead-in 0, ENDS at sample 632 of 2010: Some("h264: invalid (a picture it needs is lost)")
+points every 659 numbers (659 pictures), refresh 30, 1 a number; the reference 3 behind the first point lost: 40b0fd397: right 1956, wrong 20, counted 0, lead-in 0, to its end
+points every 659 numbers (659 pictures), refresh 30, 1 a number; the reference 3 behind the first point lost: f4fc79fb1: right 3, wrong 0, counted 601, lead-in 0, ENDS at sample 604 of 1977: Some("h264: invalid (a picture it needs is lost)")
+points every 659 numbers (659 pictures), refresh 30, 1 a number; the reference 3 behind the first point lost: 3f93b4c09: right 3, wrong 0, counted 601, lead-in 0, ENDS at sample 604 of 1977: Some("h264: invalid (a picture it needs is lost)")
+points every 659 numbers (659 pictures), refresh 30, 1 a number; the one right behind the refresh: 40b0fd397: right 1973, wrong 3, counted 0, lead-in 0, to its end
+points every 659 numbers (659 pictures), refresh 30, 1 a number; the one right behind the refresh: f4fc79fb1: right 31, wrong 0, counted 601, lead-in 0, ENDS at sample 632 of 1977: Some("h264: invalid (a picture it needs is lost)")
+points every 659 numbers (659 pictures), refresh 30, 1 a number; the one right behind the refresh: 3f93b4c09: right 31, wrong 0, counted 601, lead-in 0, ENDS at sample 632 of 1977: Some("h264: invalid (a picture it needs is lost)")
+points every 659 numbers (659 pictures), refresh 30, 1 a number; the last before the second point: 40b0fd397: right 1952, wrong 24, counted 0, lead-in 0, to its end
+points every 659 numbers (659 pictures), refresh 30, 1 a number; the last before the second point: f4fc79fb1: right 1946, wrong 0, counted 30, lead-in 0, to its end
+points every 659 numbers (659 pictures), refresh 30, 1 a number; the last before the second point: 3f93b4c09: right 1946, wrong 0, counted 30, lead-in 0, to its end
+points every 659 numbers (659 pictures), refresh 30, 1 a number; the one behind the refresh of the second point: 40b0fd397: right 1973, wrong 3, counted 0, lead-in 0, to its end
+points every 659 numbers (659 pictures), refresh 30, 1 a number; the one behind the refresh of the second point: f4fc79fb1: right 690, wrong 0, counted 601, lead-in 0, ENDS at sample 1291 of 1977: Some("h264: invalid (a picture it needs is lost)")
+points every 659 numbers (659 pictures), refresh 30, 1 a number; the one behind the refresh of the second point: 3f93b4c09: right 1319, wrong 0, counted 657, lead-in 0, to its end
+points every 659 numbers (659 pictures), refresh 30, 1 a number; nothing lost, a seek to the second point: 40b0fd397: right 1294, wrong 24, counted 0, lead-in 0, to its end
+points every 659 numbers (659 pictures), refresh 30, 1 a number; nothing lost, a seek to the second point: f4fc79fb1: right 1288, wrong 0, counted 0, lead-in 30, to its end
+points every 659 numbers (659 pictures), refresh 30, 1 a number; nothing lost, a seek to the second point: 3f93b4c09: right 1288, wrong 0, counted 0, lead-in 30, to its end
+points every 659 numbers (659 pictures), refresh 30, 1 a number; nothing lost, entered behind the first refresh: 40b0fd397: right 1942, wrong 3, counted 0, lead-in 0, to its end
+points every 659 numbers (659 pictures), refresh 30, 1 a number; nothing lost, entered behind the first refresh: f4fc79fb1: right 0, wrong 0, counted 601, lead-in 0, ENDS at sample 632 of 1977: Some("h264: invalid (a picture it needs is lost)")
+points every 659 numbers (659 pictures), refresh 30, 1 a number; nothing lost, entered behind the first refresh: 3f93b4c09: right 0, wrong 0, counted 601, lead-in 0, ENDS at sample 632 of 1977: Some("h264: invalid (a picture it needs is lost)")
+points every 662 numbers (662 pictures), refresh 30, 1 a number; the reference 3 behind the first point lost: 40b0fd397: right 1965, wrong 20, counted 0, lead-in 0, to its end
+points every 662 numbers (662 pictures), refresh 30, 1 a number; the reference 3 behind the first point lost: f4fc79fb1: right 3, wrong 0, counted 601, lead-in 0, ENDS at sample 604 of 1986: Some("h264: invalid (a picture it needs is lost)")
+points every 662 numbers (662 pictures), refresh 30, 1 a number; the reference 3 behind the first point lost: 3f93b4c09: right 3, wrong 0, counted 601, lead-in 0, ENDS at sample 604 of 1986: Some("h264: invalid (a picture it needs is lost)")
+points every 662 numbers (662 pictures), refresh 30, 1 a number; the one right behind the refresh: 40b0fd397: right 1982, wrong 3, counted 0, lead-in 0, to its end
+points every 662 numbers (662 pictures), refresh 30, 1 a number; the one right behind the refresh: f4fc79fb1: right 31, wrong 0, counted 601, lead-in 0, ENDS at sample 632 of 1986: Some("h264: invalid (a picture it needs is lost)")
+points every 662 numbers (662 pictures), refresh 30, 1 a number; the one right behind the refresh: 3f93b4c09: right 31, wrong 0, counted 601, lead-in 0, ENDS at sample 632 of 1986: Some("h264: invalid (a picture it needs is lost)")
+points every 662 numbers (662 pictures), refresh 30, 1 a number; the last before the second point: 40b0fd397: right 1961, wrong 24, counted 0, lead-in 0, to its end
+points every 662 numbers (662 pictures), refresh 30, 1 a number; the last before the second point: f4fc79fb1: right 1955, wrong 0, counted 30, lead-in 0, to its end
+points every 662 numbers (662 pictures), refresh 30, 1 a number; the last before the second point: 3f93b4c09: right 1955, wrong 0, counted 30, lead-in 0, to its end
+points every 662 numbers (662 pictures), refresh 30, 1 a number; the one behind the refresh of the second point: 40b0fd397: right 1982, wrong 3, counted 0, lead-in 0, to its end
+points every 662 numbers (662 pictures), refresh 30, 1 a number; the one behind the refresh of the second point: f4fc79fb1: right 693, wrong 0, counted 601, lead-in 0, ENDS at sample 1294 of 1986: Some("h264: invalid (a picture it needs is lost)")
+points every 662 numbers (662 pictures), refresh 30, 1 a number; the one behind the refresh of the second point: 3f93b4c09: right 693, wrong 0, counted 660, lead-in 0, ENDS at sample 1353 of 1986: Some("h264: invalid (a picture it needs is lost)")
+points every 662 numbers (662 pictures), refresh 30, 1 a number; nothing lost, a seek to the second point: 40b0fd397: right 1300, wrong 24, counted 0, lead-in 0, to its end
+points every 662 numbers (662 pictures), refresh 30, 1 a number; nothing lost, a seek to the second point: f4fc79fb1: right 1294, wrong 0, counted 0, lead-in 30, to its end
+points every 662 numbers (662 pictures), refresh 30, 1 a number; nothing lost, a seek to the second point: 3f93b4c09: right 1294, wrong 0, counted 0, lead-in 30, to its end
+points every 662 numbers (662 pictures), refresh 30, 1 a number; nothing lost, entered behind the first refresh: 40b0fd397: right 1951, wrong 3, counted 0, lead-in 0, to its end
+points every 662 numbers (662 pictures), refresh 30, 1 a number; nothing lost, entered behind the first refresh: f4fc79fb1: right 0, wrong 0, counted 601, lead-in 0, ENDS at sample 632 of 1986: Some("h264: invalid (a picture it needs is lost)")
+points every 662 numbers (662 pictures), refresh 30, 1 a number; nothing lost, entered behind the first refresh: 3f93b4c09: right 0, wrong 0, counted 601, lead-in 0, ENDS at sample 632 of 1986: Some("h264: invalid (a picture it needs is lost)")
+points every 664 numbers (664 pictures), refresh 30, 1 a number; the reference 3 behind the first point lost: 40b0fd397: right 1971, wrong 20, counted 0, lead-in 0, to its end
+points every 664 numbers (664 pictures), refresh 30, 1 a number; the reference 3 behind the first point lost: f4fc79fb1: right 3, wrong 0, counted 601, lead-in 0, ENDS at sample 604 of 1992: Some("h264: invalid (a picture it needs is lost)")
+points every 664 numbers (664 pictures), refresh 30, 1 a number; the reference 3 behind the first point lost: 3f93b4c09: right 3, wrong 0, counted 601, lead-in 0, ENDS at sample 604 of 1992: Some("h264: invalid (a picture it needs is lost)")
+points every 664 numbers (664 pictures), refresh 30, 1 a number; the one right behind the refresh: 40b0fd397: right 1988, wrong 3, counted 0, lead-in 0, to its end
+points every 664 numbers (664 pictures), refresh 30, 1 a number; the one right behind the refresh: f4fc79fb1: right 31, wrong 0, counted 601, lead-in 0, ENDS at sample 632 of 1992: Some("h264: invalid (a picture it needs is lost)")
+points every 664 numbers (664 pictures), refresh 30, 1 a number; the one right behind the refresh: 3f93b4c09: right 31, wrong 0, counted 601, lead-in 0, ENDS at sample 632 of 1992: Some("h264: invalid (a picture it needs is lost)")
+points every 664 numbers (664 pictures), refresh 30, 1 a number; the last before the second point: 40b0fd397: right 1967, wrong 24, counted 0, lead-in 0, to its end
+points every 664 numbers (664 pictures), refresh 30, 1 a number; the last before the second point: f4fc79fb1: right 1961, wrong 0, counted 30, lead-in 0, to its end
+points every 664 numbers (664 pictures), refresh 30, 1 a number; the last before the second point: 3f93b4c09: right 1961, wrong 0, counted 30, lead-in 0, to its end
+points every 664 numbers (664 pictures), refresh 30, 1 a number; the one behind the refresh of the second point: 40b0fd397: right 1988, wrong 3, counted 0, lead-in 0, to its end
+points every 664 numbers (664 pictures), refresh 30, 1 a number; the one behind the refresh of the second point: f4fc79fb1: right 695, wrong 0, counted 601, lead-in 0, ENDS at sample 1296 of 1992: Some("h264: invalid (a picture it needs is lost)")
+points every 664 numbers (664 pictures), refresh 30, 1 a number; the one behind the refresh of the second point: 3f93b4c09: right 695, wrong 0, counted 660, lead-in 0, ENDS at sample 1355 of 1992: Some("h264: invalid (a picture it needs is lost)")
+points every 664 numbers (664 pictures), refresh 30, 1 a number; nothing lost, a seek to the second point: 40b0fd397: right 1304, wrong 24, counted 0, lead-in 0, to its end
+points every 664 numbers (664 pictures), refresh 30, 1 a number; nothing lost, a seek to the second point: f4fc79fb1: right 1298, wrong 0, counted 0, lead-in 30, to its end
+points every 664 numbers (664 pictures), refresh 30, 1 a number; nothing lost, a seek to the second point: 3f93b4c09: right 1298, wrong 0, counted 0, lead-in 30, to its end
+points every 664 numbers (664 pictures), refresh 30, 1 a number; nothing lost, entered behind the first refresh: 40b0fd397: right 1957, wrong 3, counted 0, lead-in 0, to its end
+points every 664 numbers (664 pictures), refresh 30, 1 a number; nothing lost, entered behind the first refresh: f4fc79fb1: right 0, wrong 0, counted 601, lead-in 0, ENDS at sample 632 of 1992: Some("h264: invalid (a picture it needs is lost)")
+points every 664 numbers (664 pictures), refresh 30, 1 a number; nothing lost, entered behind the first refresh: 3f93b4c09: right 0, wrong 0, counted 601, lead-in 0, ENDS at sample 632 of 1992: Some("h264: invalid (a picture it needs is lost)")
+points every 900 numbers (900 pictures), refresh 30, 1 a number; the reference 3 behind the first point lost: 40b0fd397: right 2679, wrong 20, counted 0, lead-in 0, to its end
+points every 900 numbers (900 pictures), refresh 30, 1 a number; the reference 3 behind the first point lost: f4fc79fb1: right 3, wrong 0, counted 601, lead-in 0, ENDS at sample 604 of 2700: Some("h264: invalid (a picture it needs is lost)")
+points every 900 numbers (900 pictures), refresh 30, 1 a number; the reference 3 behind the first point lost: 3f93b4c09: right 3, wrong 0, counted 601, lead-in 0, ENDS at sample 604 of 2700: Some("h264: invalid (a picture it needs is lost)")
+points every 900 numbers (900 pictures), refresh 30, 1 a number; the one right behind the refresh: 40b0fd397: right 2696, wrong 3, counted 0, lead-in 0, to its end
+points every 900 numbers (900 pictures), refresh 30, 1 a number; the one right behind the refresh: f4fc79fb1: right 31, wrong 0, counted 601, lead-in 0, ENDS at sample 632 of 2700: Some("h264: invalid (a picture it needs is lost)")
+points every 900 numbers (900 pictures), refresh 30, 1 a number; the one right behind the refresh: 3f93b4c09: right 31, wrong 0, counted 601, lead-in 0, ENDS at sample 632 of 2700: Some("h264: invalid (a picture it needs is lost)")
+points every 900 numbers (900 pictures), refresh 30, 1 a number; the last before the second point: 40b0fd397: right 2675, wrong 24, counted 0, lead-in 0, to its end
+points every 900 numbers (900 pictures), refresh 30, 1 a number; the last before the second point: f4fc79fb1: right 2669, wrong 0, counted 30, lead-in 0, to its end
+points every 900 numbers (900 pictures), refresh 30, 1 a number; the last before the second point: 3f93b4c09: right 2669, wrong 0, counted 30, lead-in 0, to its end
+points every 900 numbers (900 pictures), refresh 30, 1 a number; the one behind the refresh of the second point: 40b0fd397: right 2696, wrong 3, counted 0, lead-in 0, to its end
+points every 900 numbers (900 pictures), refresh 30, 1 a number; the one behind the refresh of the second point: f4fc79fb1: right 931, wrong 0, counted 601, lead-in 0, ENDS at sample 1532 of 2700: Some("h264: invalid (a picture it needs is lost)")
+points every 900 numbers (900 pictures), refresh 30, 1 a number; the one behind the refresh of the second point: 3f93b4c09: right 931, wrong 0, counted 660, lead-in 0, ENDS at sample 1591 of 2700: Some("h264: invalid (a picture it needs is lost)")
+points every 900 numbers (900 pictures), refresh 30, 1 a number; nothing lost, a seek to the second point: 40b0fd397: right 1776, wrong 24, counted 0, lead-in 0, to its end
+points every 900 numbers (900 pictures), refresh 30, 1 a number; nothing lost, a seek to the second point: f4fc79fb1: right 1770, wrong 0, counted 0, lead-in 30, to its end
+points every 900 numbers (900 pictures), refresh 30, 1 a number; nothing lost, a seek to the second point: 3f93b4c09: right 1770, wrong 0, counted 0, lead-in 30, to its end
+points every 900 numbers (900 pictures), refresh 30, 1 a number; nothing lost, entered behind the first refresh: 40b0fd397: right 2665, wrong 3, counted 0, lead-in 0, to its end
+points every 900 numbers (900 pictures), refresh 30, 1 a number; nothing lost, entered behind the first refresh: f4fc79fb1: right 0, wrong 0, counted 601, lead-in 0, ENDS at sample 632 of 2700: Some("h264: invalid (a picture it needs is lost)")
+points every 900 numbers (900 pictures), refresh 30, 1 a number; nothing lost, entered behind the first refresh: 3f93b4c09: right 0, wrong 0, counted 601, lead-in 0, ENDS at sample 632 of 2700: Some("h264: invalid (a picture it needs is lost)")
+points every 210 numbers (840 pictures), refresh 30, 4 a number; the reference 3 behind the first point lost: 40b0fd397: right 2436, wrong 83, counted 0, lead-in 0, to its end
+points every 210 numbers (840 pictures), refresh 30, 4 a number; the reference 3 behind the first point lost: f4fc79fb1: right 12, wrong 0, counted 601, lead-in 0, ENDS at sample 613 of 2520: Some("h264: invalid (a picture it needs is lost)")
+points every 210 numbers (840 pictures), refresh 30, 4 a number; the reference 3 behind the first point lost: 3f93b4c09: right 12, wrong 0, counted 601, lead-in 0, ENDS at sample 613 of 2520: Some("h264: invalid (a picture it needs is lost)")
+points every 210 numbers (840 pictures), refresh 30, 4 a number; the one right behind the refresh: 40b0fd397: right 2504, wrong 15, counted 0, lead-in 0, to its end
+points every 210 numbers (840 pictures), refresh 30, 4 a number; the one right behind the refresh: f4fc79fb1: right 124, wrong 0, counted 601, lead-in 0, ENDS at sample 725 of 2520: Some("h264: invalid (a picture it needs is lost)")
+points every 210 numbers (840 pictures), refresh 30, 4 a number; the one right behind the refresh: 3f93b4c09: right 124, wrong 0, counted 601, lead-in 0, ENDS at sample 725 of 2520: Some("h264: invalid (a picture it needs is lost)")
+points every 210 numbers (840 pictures), refresh 30, 4 a number; the last before the second point: 40b0fd397: right 2420, wrong 99, counted 0, lead-in 0, to its end
+points every 210 numbers (840 pictures), refresh 30, 4 a number; the last before the second point: f4fc79fb1: right 2396, wrong 0, counted 123, lead-in 0, to its end
+points every 210 numbers (840 pictures), refresh 30, 4 a number; the last before the second point: 3f93b4c09: right 2396, wrong 0, counted 123, lead-in 0, to its end
+points every 210 numbers (840 pictures), refresh 30, 4 a number; the one behind the refresh of the second point: 40b0fd397: right 2504, wrong 15, counted 0, lead-in 0, to its end
+points every 210 numbers (840 pictures), refresh 30, 4 a number; the one behind the refresh of the second point: f4fc79fb1: right 964, wrong 0, counted 601, lead-in 0, ENDS at sample 1565 of 2520: Some("h264: invalid (a picture it needs is lost)")
+points every 210 numbers (840 pictures), refresh 30, 4 a number; the one behind the refresh of the second point: 3f93b4c09: right 1684, wrong 0, counted 835, lead-in 0, to its end
+points every 210 numbers (840 pictures), refresh 30, 4 a number; nothing lost, a seek to the second point: 40b0fd397: right 1584, wrong 96, counted 0, lead-in 0, to its end
+points every 210 numbers (840 pictures), refresh 30, 4 a number; nothing lost, a seek to the second point: f4fc79fb1: right 1560, wrong 0, counted 0, lead-in 120, to its end
+points every 210 numbers (840 pictures), refresh 30, 4 a number; nothing lost, a seek to the second point: 3f93b4c09: right 1560, wrong 0, counted 0, lead-in 120, to its end
+points every 210 numbers (840 pictures), refresh 30, 4 a number; nothing lost, entered behind the first refresh: 40b0fd397: right 2380, wrong 12, counted 0, lead-in 0, to its end
+points every 210 numbers (840 pictures), refresh 30, 4 a number; nothing lost, entered behind the first refresh: f4fc79fb1: right 0, wrong 0, counted 601, lead-in 0, ENDS at sample 728 of 2520: Some("h264: invalid (a picture it needs is lost)")
+points every 210 numbers (840 pictures), refresh 30, 4 a number; nothing lost, entered behind the first refresh: 3f93b4c09: right 0, wrong 0, counted 601, lead-in 0, ENDS at sample 728 of 2520: Some("h264: invalid (a picture it needs is lost)")
+points every 212 numbers (848 pictures), refresh 30, 4 a number; the reference 3 behind the first point lost: 40b0fd397: right 2460, wrong 83, counted 0, lead-in 0, to its end
+points every 212 numbers (848 pictures), refresh 30, 4 a number; the reference 3 behind the first point lost: f4fc79fb1: right 12, wrong 0, counted 601, lead-in 0, ENDS at sample 613 of 2544: Some("h264: invalid (a picture it needs is lost)")
+points every 212 numbers (848 pictures), refresh 30, 4 a number; the reference 3 behind the first point lost: 3f93b4c09: right 12, wrong 0, counted 601, lead-in 0, ENDS at sample 613 of 2544: Some("h264: invalid (a picture it needs is lost)")
+points every 212 numbers (848 pictures), refresh 30, 4 a number; the one right behind the refresh: 40b0fd397: right 2528, wrong 15, counted 0, lead-in 0, to its end
+points every 212 numbers (848 pictures), refresh 30, 4 a number; the one right behind the refresh: f4fc79fb1: right 124, wrong 0, counted 601, lead-in 0, ENDS at sample 725 of 2544: Some("h264: invalid (a picture it needs is lost)")
+points every 212 numbers (848 pictures), refresh 30, 4 a number; the one right behind the refresh: 3f93b4c09: right 124, wrong 0, counted 601, lead-in 0, ENDS at sample 725 of 2544: Some("h264: invalid (a picture it needs is lost)")
+points every 212 numbers (848 pictures), refresh 30, 4 a number; the last before the second point: 40b0fd397: right 2444, wrong 99, counted 0, lead-in 0, to its end
+points every 212 numbers (848 pictures), refresh 30, 4 a number; the last before the second point: f4fc79fb1: right 2420, wrong 0, counted 123, lead-in 0, to its end
+points every 212 numbers (848 pictures), refresh 30, 4 a number; the last before the second point: 3f93b4c09: right 2420, wrong 0, counted 123, lead-in 0, to its end
+points every 212 numbers (848 pictures), refresh 30, 4 a number; the one behind the refresh of the second point: 40b0fd397: right 2528, wrong 15, counted 0, lead-in 0, to its end
+points every 212 numbers (848 pictures), refresh 30, 4 a number; the one behind the refresh of the second point: f4fc79fb1: right 972, wrong 0, counted 601, lead-in 0, ENDS at sample 1573 of 2544: Some("h264: invalid (a picture it needs is lost)")
+points every 212 numbers (848 pictures), refresh 30, 4 a number; the one behind the refresh of the second point: 3f93b4c09: right 972, wrong 0, counted 837, lead-in 0, ENDS at sample 1809 of 2544: Some("h264: invalid (a picture it needs is lost)")
+points every 212 numbers (848 pictures), refresh 30, 4 a number; nothing lost, a seek to the second point: 40b0fd397: right 1600, wrong 96, counted 0, lead-in 0, to its end
+points every 212 numbers (848 pictures), refresh 30, 4 a number; nothing lost, a seek to the second point: f4fc79fb1: right 1576, wrong 0, counted 0, lead-in 120, to its end
+points every 212 numbers (848 pictures), refresh 30, 4 a number; nothing lost, a seek to the second point: 3f93b4c09: right 1576, wrong 0, counted 0, lead-in 120, to its end
+points every 212 numbers (848 pictures), refresh 30, 4 a number; nothing lost, entered behind the first refresh: 40b0fd397: right 2404, wrong 12, counted 0, lead-in 0, to its end
+points every 212 numbers (848 pictures), refresh 30, 4 a number; nothing lost, entered behind the first refresh: f4fc79fb1: right 0, wrong 0, counted 601, lead-in 0, ENDS at sample 728 of 2544: Some("h264: invalid (a picture it needs is lost)")
+points every 212 numbers (848 pictures), refresh 30, 4 a number; nothing lost, entered behind the first refresh: 3f93b4c09: right 0, wrong 0, counted 601, lead-in 0, ENDS at sample 728 of 2544: Some("h264: invalid (a picture it needs is lost)")
+points every 225 numbers (900 pictures), refresh 30, 4 a number; the reference 3 behind the first point lost: 40b0fd397: right 2616, wrong 83, counted 0, lead-in 0, to its end
+points every 225 numbers (900 pictures), refresh 30, 4 a number; the reference 3 behind the first point lost: f4fc79fb1: right 12, wrong 0, counted 601, lead-in 0, ENDS at sample 613 of 2700: Some("h264: invalid (a picture it needs is lost)")
+points every 225 numbers (900 pictures), refresh 30, 4 a number; the reference 3 behind the first point lost: 3f93b4c09: right 12, wrong 0, counted 601, lead-in 0, ENDS at sample 613 of 2700: Some("h264: invalid (a picture it needs is lost)")
+points every 225 numbers (900 pictures), refresh 30, 4 a number; the one right behind the refresh: 40b0fd397: right 2684, wrong 15, counted 0, lead-in 0, to its end
+points every 225 numbers (900 pictures), refresh 30, 4 a number; the one right behind the refresh: f4fc79fb1: right 124, wrong 0, counted 601, lead-in 0, ENDS at sample 725 of 2700: Some("h264: invalid (a picture it needs is lost)")
+points every 225 numbers (900 pictures), refresh 30, 4 a number; the one right behind the refresh: 3f93b4c09: right 124, wrong 0, counted 601, lead-in 0, ENDS at sample 725 of 2700: Some("h264: invalid (a picture it needs is lost)")
+points every 225 numbers (900 pictures), refresh 30, 4 a number; the last before the second point: 40b0fd397: right 2600, wrong 99, counted 0, lead-in 0, to its end
+points every 225 numbers (900 pictures), refresh 30, 4 a number; the last before the second point: f4fc79fb1: right 2576, wrong 0, counted 123, lead-in 0, to its end
+points every 225 numbers (900 pictures), refresh 30, 4 a number; the last before the second point: 3f93b4c09: right 2576, wrong 0, counted 123, lead-in 0, to its end
+points every 225 numbers (900 pictures), refresh 30, 4 a number; the one behind the refresh of the second point: 40b0fd397: right 2684, wrong 15, counted 0, lead-in 0, to its end
+points every 225 numbers (900 pictures), refresh 30, 4 a number; the one behind the refresh of the second point: f4fc79fb1: right 1024, wrong 0, counted 601, lead-in 0, ENDS at sample 1625 of 2700: Some("h264: invalid (a picture it needs is lost)")
+points every 225 numbers (900 pictures), refresh 30, 4 a number; the one behind the refresh of the second point: 3f93b4c09: right 1024, wrong 0, counted 837, lead-in 0, ENDS at sample 1861 of 2700: Some("h264: invalid (a picture it needs is lost)")
+points every 225 numbers (900 pictures), refresh 30, 4 a number; nothing lost, a seek to the second point: 40b0fd397: right 1704, wrong 96, counted 0, lead-in 0, to its end
+points every 225 numbers (900 pictures), refresh 30, 4 a number; nothing lost, a seek to the second point: f4fc79fb1: right 1680, wrong 0, counted 0, lead-in 120, to its end
+points every 225 numbers (900 pictures), refresh 30, 4 a number; nothing lost, a seek to the second point: 3f93b4c09: right 1680, wrong 0, counted 0, lead-in 120, to its end
+points every 225 numbers (900 pictures), refresh 30, 4 a number; nothing lost, entered behind the first refresh: 40b0fd397: right 2560, wrong 12, counted 0, lead-in 0, to its end
+points every 225 numbers (900 pictures), refresh 30, 4 a number; nothing lost, entered behind the first refresh: f4fc79fb1: right 0, wrong 0, counted 601, lead-in 0, ENDS at sample 728 of 2700: Some("h264: invalid (a picture it needs is lost)")
+points every 225 numbers (900 pictures), refresh 30, 4 a number; nothing lost, entered behind the first refresh: 3f93b4c09: right 0, wrong 0, counted 601, lead-in 0, ENDS at sample 728 of 2700: Some("h264: invalid (a picture it needs is lost)")
+points every 300 numbers (300 pictures), refresh 5, 1 a number; the reference 3 behind the first point lost: 40b0fd397: right 894, wrong 5, counted 0, lead-in 0, to its end
+points every 300 numbers (300 pictures), refresh 5, 1 a number; the reference 3 behind the first point lost: f4fc79fb1: right 598, wrong 0, counted 301, lead-in 0, to its end
+points every 300 numbers (300 pictures), refresh 5, 1 a number; the reference 3 behind the first point lost: 3f93b4c09: right 598, wrong 0, counted 301, lead-in 0, to its end
+points every 300 numbers (300 pictures), refresh 5, 1 a number; the one right behind the refresh: 40b0fd397: right 896, wrong 3, counted 0, lead-in 0, to its end
+points every 300 numbers (300 pictures), refresh 5, 1 a number; the one right behind the refresh: f4fc79fb1: right 601, wrong 0, counted 298, lead-in 0, to its end
+points every 300 numbers (300 pictures), refresh 5, 1 a number; the one right behind the refresh: 3f93b4c09: right 601, wrong 0, counted 298, lead-in 0, to its end
+points every 300 numbers (300 pictures), refresh 5, 1 a number; the last before the second point: 40b0fd397: right 894, wrong 5, counted 0, lead-in 0, to its end
+points every 300 numbers (300 pictures), refresh 5, 1 a number; the last before the second point: f4fc79fb1: right 894, wrong 0, counted 5, lead-in 0, to its end
+points every 300 numbers (300 pictures), refresh 5, 1 a number; the last before the second point: 3f93b4c09: right 894, wrong 0, counted 5, lead-in 0, to its end
+points every 300 numbers (300 pictures), refresh 5, 1 a number; the one behind the refresh of the second point: 40b0fd397: right 896, wrong 3, counted 0, lead-in 0, to its end
+points every 300 numbers (300 pictures), refresh 5, 1 a number; the one behind the refresh of the second point: f4fc79fb1: right 601, wrong 0, counted 298, lead-in 0, to its end
+points every 300 numbers (300 pictures), refresh 5, 1 a number; the one behind the refresh of the second point: 3f93b4c09: right 601, wrong 0, counted 298, lead-in 0, to its end
+points every 300 numbers (300 pictures), refresh 5, 1 a number; nothing lost, a seek to the second point: 40b0fd397: right 595, wrong 5, counted 0, lead-in 0, to its end
+points every 300 numbers (300 pictures), refresh 5, 1 a number; nothing lost, a seek to the second point: f4fc79fb1: right 595, wrong 0, counted 0, lead-in 5, to its end
+points every 300 numbers (300 pictures), refresh 5, 1 a number; nothing lost, a seek to the second point: 3f93b4c09: right 595, wrong 0, counted 0, lead-in 5, to its end
+points every 300 numbers (300 pictures), refresh 5, 1 a number; nothing lost, entered behind the first refresh: 40b0fd397: right 890, wrong 3, counted 0, lead-in 0, to its end
+points every 300 numbers (300 pictures), refresh 5, 1 a number; nothing lost, entered behind the first refresh: f4fc79fb1: right 595, wrong 0, counted 298, lead-in 0, to its end
+points every 300 numbers (300 pictures), refresh 5, 1 a number; nothing lost, entered behind the first refresh: 3f93b4c09: right 595, wrong 0, counted 298, lead-in 0, to its end
+points every 620 numbers (620 pictures), refresh 5, 1 a number; the reference 3 behind the first point lost: 40b0fd397: right 1854, wrong 5, counted 0, lead-in 0, to its end
+points every 620 numbers (620 pictures), refresh 5, 1 a number; the reference 3 behind the first point lost: f4fc79fb1: right 3, wrong 0, counted 601, lead-in 0, ENDS at sample 604 of 1860: Some("h264: invalid (a picture it needs is lost)")
+points every 620 numbers (620 pictures), refresh 5, 1 a number; the reference 3 behind the first point lost: 3f93b4c09: right 3, wrong 0, counted 601, lead-in 0, ENDS at sample 604 of 1860: Some("h264: invalid (a picture it needs is lost)")
+points every 620 numbers (620 pictures), refresh 5, 1 a number; the one right behind the refresh: 40b0fd397: right 1856, wrong 3, counted 0, lead-in 0, to its end
+points every 620 numbers (620 pictures), refresh 5, 1 a number; the one right behind the refresh: f4fc79fb1: right 6, wrong 0, counted 601, lead-in 0, ENDS at sample 607 of 1860: Some("h264: invalid (a picture it needs is lost)")
+points every 620 numbers (620 pictures), refresh 5, 1 a number; the one right behind the refresh: 3f93b4c09: right 6, wrong 0, counted 601, lead-in 0, ENDS at sample 607 of 1860: Some("h264: invalid (a picture it needs is lost)")
+points every 620 numbers (620 pictures), refresh 5, 1 a number; the last before the second point: 40b0fd397: right 1854, wrong 5, counted 0, lead-in 0, to its end
+points every 620 numbers (620 pictures), refresh 5, 1 a number; the last before the second point: f4fc79fb1: right 1854, wrong 0, counted 5, lead-in 0, to its end
+points every 620 numbers (620 pictures), refresh 5, 1 a number; the last before the second point: 3f93b4c09: right 1854, wrong 0, counted 5, lead-in 0, to its end
+points every 620 numbers (620 pictures), refresh 5, 1 a number; the one behind the refresh of the second point: 40b0fd397: right 1856, wrong 3, counted 0, lead-in 0, to its end
+points every 620 numbers (620 pictures), refresh 5, 1 a number; the one behind the refresh of the second point: f4fc79fb1: right 626, wrong 0, counted 601, lead-in 0, ENDS at sample 1227 of 1860: Some("h264: invalid (a picture it needs is lost)")
+points every 620 numbers (620 pictures), refresh 5, 1 a number; the one behind the refresh of the second point: 3f93b4c09: right 626, wrong 0, counted 610, lead-in 0, ENDS at sample 1236 of 1860: Some("h264: invalid (a picture it needs is lost)")
+points every 620 numbers (620 pictures), refresh 5, 1 a number; nothing lost, a seek to the second point: 40b0fd397: right 1235, wrong 5, counted 0, lead-in 0, to its end
+points every 620 numbers (620 pictures), refresh 5, 1 a number; nothing lost, a seek to the second point: f4fc79fb1: right 1235, wrong 0, counted 0, lead-in 5, to its end
+points every 620 numbers (620 pictures), refresh 5, 1 a number; nothing lost, a seek to the second point: 3f93b4c09: right 1235, wrong 0, counted 0, lead-in 5, to its end
+points every 620 numbers (620 pictures), refresh 5, 1 a number; nothing lost, entered behind the first refresh: 40b0fd397: right 1850, wrong 3, counted 0, lead-in 0, to its end
+points every 620 numbers (620 pictures), refresh 5, 1 a number; nothing lost, entered behind the first refresh: f4fc79fb1: right 0, wrong 0, counted 601, lead-in 0, ENDS at sample 607 of 1860: Some("h264: invalid (a picture it needs is lost)")
+points every 620 numbers (620 pictures), refresh 5, 1 a number; nothing lost, entered behind the first refresh: 3f93b4c09: right 0, wrong 0, counted 601, lead-in 0, ENDS at sample 607 of 1860: Some("h264: invalid (a picture it needs is lost)")
+kinds of the first and the 250th: R R
+H.264, no recovery points, an IDR every 250; the sixth picture not in the file: 40b0fd397: right 496, wrong 3, counted 0, lead-in 0, to its end
+H.264, no recovery points, an IDR every 250; the sixth picture not in the file: f4fc79fb1: right 255, wrong 0, counted 244, lead-in 0, to its end
+H.264, no recovery points, an IDR every 250; the sixth picture not in the file: 3f93b4c09: right 255, wrong 0, counted 244, lead-in 0, to its end
+H.264, no recovery points, an IDR every 250; the sixth picture of size 0: 40b0fd397: right 496, wrong 3, counted 0, lead-in 0, to its end
+H.264, no recovery points, an IDR every 250; the sixth picture of size 0: f4fc79fb1: right 255, wrong 0, counted 244, lead-in 0, to its end
+H.264, no recovery points, an IDR every 250; the sixth picture of size 0: 3f93b4c09: right 255, wrong 0, counted 244, lead-in 0, to its end
+H.264, no recovery points, an IDR every 250; the sixth picture all zeros: 40b0fd397: right 496, wrong 3, counted 0, lead-in 0, to its end
+H.264, no recovery points, an IDR every 250; the sixth picture all zeros: f4fc79fb1: right 255, wrong 0, counted 245, lead-in 0, to its end
+H.264, no recovery points, an IDR every 250; the sixth picture all zeros: 3f93b4c09: right 255, wrong 0, counted 245, lead-in 0, to its end
+H.264, no recovery points, an IDR every 250; the sixth picture its slice cut in half: 40b0fd397: right 5, wrong 1, counted 0, lead-in 0, ENDS at sample 5 of 500: Some("h264: truncated")
+H.264, no recovery points, an IDR every 250; the sixth picture its slice cut in half: f4fc79fb1: right 255, wrong 0, counted 245, lead-in 0, to its end
+H.264, no recovery points, an IDR every 250; the sixth picture its slice cut in half: 3f93b4c09: right 255, wrong 0, counted 245, lead-in 0, to its end
+kinds of the first and the 590th: R R
+H.264, no recovery points, an IDR every 590; the sixth picture not in the file: 40b0fd397: right 1176, wrong 3, counted 0, lead-in 0, to its end
+H.264, no recovery points, an IDR every 590; the sixth picture not in the file: f4fc79fb1: right 595, wrong 0, counted 584, lead-in 0, to its end
+H.264, no recovery points, an IDR every 590; the sixth picture not in the file: 3f93b4c09: right 595, wrong 0, counted 584, lead-in 0, to its end
+H.264, no recovery points, an IDR every 590; the sixth picture of size 0: 40b0fd397: right 1176, wrong 3, counted 0, lead-in 0, to its end
+H.264, no recovery points, an IDR every 590; the sixth picture of size 0: f4fc79fb1: right 595, wrong 0, counted 584, lead-in 0, to its end
+H.264, no recovery points, an IDR every 590; the sixth picture of size 0: 3f93b4c09: right 595, wrong 0, counted 584, lead-in 0, to its end
+H.264, no recovery points, an IDR every 590; the sixth picture all zeros: 40b0fd397: right 1176, wrong 3, counted 0, lead-in 0, to its end
+H.264, no recovery points, an IDR every 590; the sixth picture all zeros: f4fc79fb1: right 595, wrong 0, counted 585, lead-in 0, to its end
+H.264, no recovery points, an IDR every 590; the sixth picture all zeros: 3f93b4c09: right 595, wrong 0, counted 585, lead-in 0, to its end
+H.264, no recovery points, an IDR every 590; the sixth picture its slice cut in half: 40b0fd397: right 5, wrong 1, counted 0, lead-in 0, ENDS at sample 5 of 1180: Some("h264: truncated")
+H.264, no recovery points, an IDR every 590; the sixth picture its slice cut in half: f4fc79fb1: right 595, wrong 0, counted 585, lead-in 0, to its end
+H.264, no recovery points, an IDR every 590; the sixth picture its slice cut in half: 3f93b4c09: right 595, wrong 0, counted 585, lead-in 0, to its end
+kinds of the first and the 700th: R R
+H.264, no recovery points, an IDR every 700; the sixth picture not in the file: 40b0fd397: right 1396, wrong 3, counted 0, lead-in 0, to its end
+H.264, no recovery points, an IDR every 700; the sixth picture not in the file: f4fc79fb1: right 5, wrong 0, counted 601, lead-in 0, ENDS at sample 606 of 1400: Some("h264: invalid (a picture it needs is lost)")
+H.264, no recovery points, an IDR every 700; the sixth picture not in the file: 3f93b4c09: right 5, wrong 0, counted 601, lead-in 0, ENDS at sample 606 of 1400: Some("h264: invalid (a picture it needs is lost)")
+H.264, no recovery points, an IDR every 700; the sixth picture of size 0: 40b0fd397: right 1396, wrong 3, counted 0, lead-in 0, to its end
+H.264, no recovery points, an IDR every 700; the sixth picture of size 0: f4fc79fb1: right 5, wrong 0, counted 601, lead-in 0, ENDS at sample 606 of 1400: Some("h264: invalid (a picture it needs is lost)")
+H.264, no recovery points, an IDR every 700; the sixth picture of size 0: 3f93b4c09: right 5, wrong 0, counted 601, lead-in 0, ENDS at sample 606 of 1400: Some("h264: invalid (a picture it needs is lost)")
+H.264, no recovery points, an IDR every 700; the sixth picture all zeros: 40b0fd397: right 1396, wrong 3, counted 0, lead-in 0, to its end
+H.264, no recovery points, an IDR every 700; the sixth picture all zeros: f4fc79fb1: right 5, wrong 0, counted 601, lead-in 0, ENDS at sample 605 of 1400: Some("h264: invalid (a picture it needs is lost)")
+H.264, no recovery points, an IDR every 700; the sixth picture all zeros: 3f93b4c09: right 5, wrong 0, counted 601, lead-in 0, ENDS at sample 605 of 1400: Some("h264: invalid (a picture it needs is lost)")
+H.264, no recovery points, an IDR every 700; the sixth picture its slice cut in half: 40b0fd397: right 5, wrong 1, counted 0, lead-in 0, ENDS at sample 5 of 1400: Some("h264: truncated")
+H.264, no recovery points, an IDR every 700; the sixth picture its slice cut in half: f4fc79fb1: right 5, wrong 0, counted 601, lead-in 0, ENDS at sample 605 of 1400: Some("h264: invalid (a picture it needs is lost)")
+H.264, no recovery points, an IDR every 700; the sixth picture its slice cut in half: 3f93b4c09: right 5, wrong 0, counted 601, lead-in 0, ENDS at sample 605 of 1400: Some("h264: invalid (a picture it needs is lost)")
+kinds of the first and the 1500th: R R
+H.264, no recovery points, an IDR every 1500; the sixth picture not in the file: 40b0fd397: right 2996, wrong 3, counted 0, lead-in 0, to its end
+H.264, no recovery points, an IDR every 1500; the sixth picture not in the file: f4fc79fb1: right 5, wrong 0, counted 601, lead-in 0, ENDS at sample 606 of 3000: Some("h264: invalid (a picture it needs is lost)")
+H.264, no recovery points, an IDR every 1500; the sixth picture not in the file: 3f93b4c09: right 5, wrong 0, counted 601, lead-in 0, ENDS at sample 606 of 3000: Some("h264: invalid (a picture it needs is lost)")
+H.264, no recovery points, an IDR every 1500; the sixth picture of size 0: 40b0fd397: right 2996, wrong 3, counted 0, lead-in 0, to its end
+H.264, no recovery points, an IDR every 1500; the sixth picture of size 0: f4fc79fb1: right 5, wrong 0, counted 601, lead-in 0, ENDS at sample 606 of 3000: Some("h264: invalid (a picture it needs is lost)")
+H.264, no recovery points, an IDR every 1500; the sixth picture of size 0: 3f93b4c09: right 5, wrong 0, counted 601, lead-in 0, ENDS at sample 606 of 3000: Some("h264: invalid (a picture it needs is lost)")
+H.264, no recovery points, an IDR every 1500; the sixth picture all zeros: 40b0fd397: right 2996, wrong 3, counted 0, lead-in 0, to its end
+H.264, no recovery points, an IDR every 1500; the sixth picture all zeros: f4fc79fb1: right 5, wrong 0, counted 601, lead-in 0, ENDS at sample 605 of 3000: Some("h264: invalid (a picture it needs is lost)")
+H.264, no recovery points, an IDR every 1500; the sixth picture all zeros: 3f93b4c09: right 5, wrong 0, counted 601, lead-in 0, ENDS at sample 605 of 3000: Some("h264: invalid (a picture it needs is lost)")
+H.264, no recovery points, an IDR every 1500; the sixth picture its slice cut in half: 40b0fd397: right 5, wrong 1, counted 0, lead-in 0, ENDS at sample 5 of 3000: Some("h264: truncated")
+H.264, no recovery points, an IDR every 1500; the sixth picture its slice cut in half: f4fc79fb1: right 5, wrong 0, counted 601, lead-in 0, ENDS at sample 605 of 3000: Some("h264: invalid (a picture it needs is lost)")
+H.264, no recovery points, an IDR every 1500; the sixth picture its slice cut in half: 3f93b4c09: right 5, wrong 0, counted 601, lead-in 0, ENDS at sample 605 of 3000: Some("h264: invalid (a picture it needs is lost)")

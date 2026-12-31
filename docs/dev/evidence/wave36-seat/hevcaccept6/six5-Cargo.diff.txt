@@ -1,0 +1,10 @@
+2c2
+< name = "six"
+---
+> name = "six5"
+9,10c9,10
+< hevc4 = { package = "hevc_core", path = "/root/unaos-bench/scratch/cloud/wave36/lanebench/n4/unaos/libs/media/hevc_core", features = ["std"] }
+< avc4 = { package = "h264_core", path = "/root/unaos-bench/scratch/cloud/wave36/lanebench/n4/unaos/libs/media/h264_core", features = ["std"] }
+---
+> hevc4 = { package = "hevc_core", path = "/root/unaos-bench/scratch/cloud/wave36/lanebench/n5a/unaos/libs/media/hevc_core", features = ["std"] }
+> avc4 = { package = "h264_core", path = "/root/unaos-bench/scratch/cloud/wave36/lanebench/n5a/unaos/libs/media/h264_core", features = ["std"] }

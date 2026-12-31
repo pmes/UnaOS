@@ -1,0 +1,657 @@
+//! hevcaccept5: hevc_core and h264_core at 3f93b4c09 (n5), 40b0fd397 (n4) and f4fc79fb1 (n0), fed as gneiss_pal's adapters feed them.
+//! five n1 | diff DICE | hunt SECS DICE | bound | mutate SECS [DIR..] | replay hevc|avc DIR
+#![allow(clippy::type_complexity)]
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::time::{Duration, Instant};
+mod hk;
+mod hv;
+type Au = Vec<Vec<u8>>;
+
+// ---- memory: what one thread holds at most ----
+struct Count;
+thread_local! { static NOW: std::cell::Cell<(isize, isize)> = const { std::cell::Cell::new((0, 0)) }; }
+unsafe impl std::alloc::GlobalAlloc for Count {
+    unsafe fn alloc(&self, l: std::alloc::Layout) -> *mut u8 { let _ = NOW.try_with(|c| { let (n, p) = c.get(); let n = n + l.size() as isize; c.set((n, p.max(n))) }); unsafe { std::alloc::System.alloc(l) } }
+    unsafe fn dealloc(&self, p: *mut u8, l: std::alloc::Layout) { let _ = NOW.try_with(|c| { let (n, q) = c.get(); c.set((n - l.size() as isize, q)) }); unsafe { std::alloc::System.dealloc(p, l) } }
+}
+#[global_allocator]
+static A: Count = Count;
+fn peak<T>(f: impl FnOnce() -> T) -> (T, isize) { let at = NOW.with(|c| { let n = c.get().0; c.set((n, n)); n }); let r = f(); (r, NOW.with(|c| c.get().1) - at) }
+
+#[derive(Clone, Debug, PartialEq)]
+enum Op { Annexb(Vec<u8>), Sample(Vec<u8>), Conf(Vec<u8>), Nal(Vec<u8>), Flush, End, Reset, Key(bool) }
+#[derive(Clone, Default, Debug)]
+struct Run { errs: Vec<(i64, String)>, frames: Vec<(i64, u64)>, lost: u64, lead: u64, goes_on: bool, refused: bool, ended: Option<usize> }
+fn fnv(h: u64, b: &[u8]) -> u64 { b.iter().fold(h, |h, &x| (h ^ x as u64).wrapping_mul(0x100000001b3)) }
+
+macro_rules! runner {
+    ($name:ident, $k:ident, $new:ident, $conf:ident, $d:ident, $on:ident, $key:expr, $skip:expr, $lost:expr, $lead:expr, $goes:expr) => {
+        /// The ops in turn, each with its tag. `stop`: the film ends at the first error the adapter does not swallow; what waits is shown.
+        fn $name(ops: &[(i64, Op)], stop: bool) -> Run {
+            let mut $d = $k::Decoder::$new($k::Budget::for_host_of(256 << 20));
+            let mut r = Run::default();
+            for (n, (tag, op)) in ops.iter().chain([&(-9, Op::Flush)]).enumerate() {
+                if r.ended.is_some() && !matches!(op, Op::Flush) { continue }
+                $d.set_tag(*tag);
+                let e = match op {
+                    Op::Sample(b) | Op::Annexb(b) if $skip && b.is_empty() => Ok(()),
+                    Op::Annexb(b) => $d.decode_annexb(b), Op::Sample(b) => $d.decode_sample(b), Op::Conf(b) => $d.$conf(b), Op::Nal(b) => $d.decode_nal(b),
+                    Op::Flush => { $d.flush(); Ok(()) } Op::End => { $d.end_access_unit(); Ok(()) } Op::Reset => { $d.reset(); Ok(()) }
+                    Op::Key($on) => { $key; let _ = $on; Ok(()) }
+                };
+                for e in e.err().into_iter().chain($d.take_lost()) {
+                    let refused = e.refusal().is_some();
+                    r.refused |= refused;
+                    r.errs.push((*tag, e.to_string()));
+                    // a unit of its own (`Nal`) is no packet; a packet on the byte road ends with End
+                    if stop && r.ended.is_none() && (refused || matches!(e, $k::Error::Unsupported(_)) || !$goes) { r.ended = Some(n); }
+                }
+                for f in $d.take_frames() {
+                    let mut h = fnv(0xcbf29ce484222325, &[f.width.to_le_bytes(), f.height.to_le_bytes()].concat());
+                    for p in &f.planes { h = fnv(h, p); }
+                    for p in f.planes16.iter().flatten() { for v in p { h = fnv(h, &v.to_le_bytes()); } }
+                    r.frames.push((f.tag, h));
+                }
+            }
+            (r.lost, r.lead, r.goes_on) = ($lost, $lead, $goes);
+            r
+        }
+    };
+}
+runner!(h5, hevc_core, new, configure_hvcc, d, on, d.set_key(*on), false, d.lost_pictures(), 0, d.goes_on());
+runner!(h4, hevc4, new, configure_hvcc, d, on, (), false, d.lost_pictures(), 0, d.goes_on());
+runner!(h0, hevc0, new, configure_hvcc, d, on, d.set_key(*on), false, d.lost_pictures(), 0, d.goes_on());
+runner!(a5, h264_core, with_budget, configure_avcc, d, on, d.set_key(*on), false, d.lost_pictures(), d.lead_in_pictures(), d.goes_on());
+runner!(a4, avc4, with_budget, configure_avcc, d, on, (), true, 0, 0, false);
+runner!(a0, avc0, with_budget, configure_avcc, d, on, d.set_key(*on), false, d.lost_pictures(), d.lead_in_pictures(), d.goes_on());
+fn run(hevc: bool, v: u8, ops: &[(i64, Op)], stop: bool) -> Run { match (hevc, v) { (true, 5) => h5(ops, stop), (true, 4) => h4(ops, stop), (true, _) => h0(ops, stop), (_, 5) => a5(ops, stop), (_, 4) => a4(ops, stop), _ => a0(ops, stop) } }
+
+fn vcl(hevc: bool, u: &[u8]) -> bool { if hevc { hv::vcl(u) } else { matches!(u.first().map(|b| b & 31), Some(1..=5)) } }
+fn is_set(hevc: bool, u: &[u8]) -> bool { if hevc { matches!(hv::ty(u), 32..=34) } else { matches!(u.first().map(|b| b & 31), Some(7 | 8)) } }
+fn kind(hevc: bool, a: &Au) -> char { if hevc { hv::kind(a) } else { hk::kind(a) } }
+fn lengths(a: &[Vec<u8>]) -> Vec<u8> { a.iter().flat_map(|u| [&(u.len() as u32).to_be_bytes()[..], u].concat()).collect() }
+fn codes(a: &[Vec<u8>]) -> Vec<u8> { a.iter().flat_map(|u| [&[0, 0, 0, 1][..], u].concat()).collect() }
+
+/// How a file marks its samples.
+#[derive(Clone, Copy, PartialEq, Debug, PartialOrd, Ord, Eq)]
+enum Mk { None, Idr, Entry, WithI, Every, Mixed }
+const MARKS: [Mk; 6] = [Mk::None, Mk::Idr, Mk::Entry, Mk::WithI, Mk::Every, Mk::Mixed];
+/// R IDR, B BLA, C an entry one that leaves the older in place (CRA; in H.264 an I picture with a recovery point), S a recovery point that is no I picture, I an I picture, p others.
+fn marked(m: Mk, k: char, at: usize) -> bool {
+    match m { Mk::None => false, Mk::Idr => "RB".contains(k), Mk::Entry => "RBCS".contains(k), Mk::WithI => "RBCSI".contains(k), Mk::Every => true, Mk::Mixed => "RBC".contains(k) || at % 3 == 1 }
+}
+#[derive(Clone, Debug)]
+enum Dat { Units(Au), Raw(Vec<u8>), Gone }
+#[derive(Clone)]
+struct Smp { tag: i64, key: bool, d: Dat }
+#[derive(Clone)]
+struct Film { hevc: bool, name: String, aus: Vec<Au> }
+fn samples(f: &Film, m: Mk) -> Vec<Smp> { f.aus.iter().enumerate().map(|(k, a)| Smp { tag: k as i64, key: marked(m, kind(f.hevc, a), k), d: Dat::Units(a.clone()) }).collect() }
+/// The adapter's two roads. `record`: with lengths, the first sample's sets come from the file's header, as in MP4.
+fn ops(f: &Film, s: &[Smp], by_length: bool, record: bool) -> Vec<(i64, Op)> {
+    let mut v = Vec::new();
+    let strip = by_length && record;
+    if strip { v.extend(f.aus[0].iter().filter(|u| is_set(f.hevc, u)).map(|u| (-5, Op::Nal(u.clone())))); }
+    for x in s {
+        let b = match &x.d {
+            Dat::Gone => continue,
+            Dat::Raw(b) => b.clone(),
+            Dat::Units(a) => { let a: Au = if strip && x.tag == 0 { a.iter().filter(|u| !is_set(f.hevc, u)).cloned().collect() } else { a.clone() }; if by_length { lengths(&a) } else { codes(&a) } }
+        };
+        v.push((x.tag, Op::Key(x.key)));
+        if by_length { v.push((x.tag, Op::Sample(b))); } else { v.push((x.tag, Op::Annexb(b))); v.push((x.tag, Op::End)); }
+    }
+    v
+}
+fn films() -> Vec<Film> {
+    hv::films().into_iter().chain(hv::more()).map(|(n, a)| Film { hevc: true, name: n.into(), aus: a }).chain(hk::films().into_iter().map(|(n, a)| Film { hevc: false, name: n, aus: a })).chain(coded()).collect()
+}
+/// The tree's own H.264 encoder: 64x48, CAVLC and CABAC, B pictures, both kinds of direct, weights, the 8x8 transform.
+fn coded() -> Vec<Film> {
+    use h264enc_core::{BiPred, Config, Encoder, Entropy, Yuv420};
+    [("CAVLC, P", Entropy::Cavlc, false, 0, false, BiPred::Average), ("CAVLC, 8x8, 2 B, temporal, implicit", Entropy::Cavlc, true, 2, true, BiPred::Implicit), ("CABAC, 8x8, 3 B, explicit", Entropy::Cabac, true, 3, false, BiPred::Explicit)].into_iter().map(|(name, entropy, transform8x8, bframes, direct_temporal, bipred)| {
+        let (w, h) = (64usize, 48usize);
+        let mut e = Encoder::new(Config { width: 64, height: 48, gop: 6, qp: 24, entropy, transform8x8, bframes, direct_temporal, bipred, deblock: true, ..Config::default() }).unwrap();
+        let mut v: Vec<Au> = Vec::new();
+        for t in 0..20 {
+            let at = |x: usize, y: usize, k: usize| ((x * 5 + y * 3 + t * k) ^ (x * y / 7)) as u8;
+            let y: Vec<u8> = (0..w * h).map(|i| at(i % w, i / w, 9)).collect();
+            let c: Vec<u8> = (0..w * h / 4).map(|i| at(i % (w / 2), i / (w / 2), 4) / 2 + 60).collect();
+            v.extend(e.push(&Yuv420 { width: 64, height: 48, y: &y, u: &c, v: &c, y_stride: w, uv_stride: w / 2 }).unwrap().into_iter().map(|a| a.nals));
+        }
+        v.extend(e.flush().unwrap().into_iter().map(|a| a.nals));
+        Film { hevc: false, name: format!("the tree's encoder: {name}"), aus: v }
+    }).collect()
+}
+struct Dice(u64);
+impl Dice { fn r(&mut self, n: usize) -> usize { let x = &mut self.0; *x ^= *x << 13; *x ^= *x >> 7; *x ^= *x << 17; (x.wrapping_mul(0x2545F4914F6CDD1D) >> 33) as usize % n.max(1) } }
+fn dice(seed: u64) -> Dice { Dice(0x9E3779B97F4A7C15 ^ (seed + 1).wrapping_mul(0xD1342543DE82EF95)) }
+fn thrown(seed: u64) -> Film { let hevc = seed % 2 == 0; let mut d = dice(seed); let mut r = |n: usize| d.r(n); Film { hevc, name: format!("thrown {seed}"), aus: if hevc { hv::thrown(&mut r) } else { hk::thrown(&mut r) } } }
+
+/// The tears of sample `a`: the first eight are those `hunt` pairs.
+fn tears(f: &Film, a: usize) -> Vec<(&'static str, Dat)> {
+    let x = &f.aus[a];
+    let own: Au = x.iter().filter(|u| is_set(f.hevc, u)).cloned().collect();
+    let sets: Au = f.aus[0].iter().filter(|u| is_set(f.hevc, u)).cloned().collect();
+    let keep = |more: Au| Dat::Units(if a == 0 { [own.clone(), more].concat() } else { more });
+    let sei = if f.hevc { hv::sei() } else { vec![vec![6, 5, 1, 0, 0x80]] };
+    let bytes = lengths(x);
+    let each = |g: &dyn Fn(&Vec<u8>) -> Vec<u8>| Dat::Units(x.iter().map(|u| if vcl(f.hevc, u) { g(u) } else { u.clone() }).collect());
+    let h = if f.hevc { 2 } else { 1 };
+    let mut v = vec![
+        ("of size 0", keep(vec![])), ("an SEI only", keep(sei)), ("sets only", Dat::Units(sets)), ("not in the file", if a == 0 && !own.is_empty() { keep(vec![]) } else { Dat::Gone }),
+        ("all zeros", if a == 0 { keep(vec![vec![0; 20]]) } else { Dat::Raw(vec![0; bytes.len()]) }), ("header unreadable", each(&|u| [&u[..h], &[0x80]].concat())), ("slice cut in half", each(&|u| u[..u.len() / 2 + 1].to_vec())),
+        ("half the sample", if a == 0 { each(&|u| u[..u.len() / 3 + 1].to_vec()) } else { Dat::Raw(bytes[..bytes.len() / 2].to_vec()) }),
+        ("slice zeros, its length kept", each(&|u| vec![0; u.len()])), ("second half of the slice zeros", each(&|u| [&u[..u.len() / 2 + 1], &vec![0; u.len() - u.len() / 2 - 1]].concat())), ("slice cut by two bytes", each(&|u| u[..u.len() - 2].to_vec())),
+        ("a delimiter only", keep(vec![if f.hevc { vec![70, 1, 0x50] } else { vec![9, 0xF0] }])),
+    ];
+    if x.iter().filter(|u| vcl(f.hevc, u)).count() > 1 { let mut y = x.clone(); y.pop(); v.push(("the last slice of several dropped", Dat::Units(y))); }
+    for d in [1usize, 2] { for (o, n) in [(a.checked_sub(d), "the slice of an earlier picture"), (Some(a + d), "the slice of a later picture")] { if let Some(o) = o.filter(|&o| o < f.aus.len()) {
+        let w: Vec<&Vec<u8>> = f.aus[o].iter().filter(|u| vcl(f.hevc, u)).collect();
+        let mut j = 0;
+        v.push((n, Dat::Units(x.iter().map(|u| if vcl(f.hevc, u) { j += 1; w.get(j - 1).map_or(u.clone(), |w| w.to_vec()) } else { u.clone() }).collect())));
+    } } }
+    v
+}
+fn extras(f: &Film) -> Vec<(String, Au)> {
+    if f.hevc { return hv::extras(&f.aus) }
+    let of = |t: &[u8]| -> Au { f.aus.iter().flatten().filter(|u| t.contains(&(u[0] & 31))).take(2).cloned().collect() };
+    let slice = f.aus.iter().flatten().find(|u| vcl(false, u)).cloned().unwrap_or(vec![0x61, 0x80]);
+    let mut v: Vec<(String, Au)> = vec![
+        ("the parameter sets again".into(), of(&[7, 8])), ("only an SPS".into(), of(&[7])), ("only a PPS".into(), of(&[8])), ("an SEI".into(), vec![vec![6, 5, 1, 0, 0x80]]), ("a delimiter".into(), vec![vec![9, 0xF0]]),
+        ("filler".into(), vec![vec![12, 0xff, 0xff, 0x80]]), ("an end of sequence".into(), vec![vec![10]]), ("an end of stream".into(), vec![vec![11]]), ("nothing: an empty sample".into(), vec![]),
+        ("delimiter, sets, SEI".into(), [vec![vec![9, 0xF0]], of(&[7, 8]), vec![vec![6, 5, 1, 0, 0x80]]].concat()),
+        ("a slice of an auxiliary picture (19)".into(), vec![[&[slice[0] & 0x60 | 19], &slice[1..]].concat()]), ("a slice extension (20)".into(), vec![[&[slice[0] & 0x60 | 20, 0, 0, 0], &slice[1..]].concat()]),
+    ];
+    for t in [13u8, 14, 15, 16, 18, 21, 22, 23, 24, 30, 31] { v.push((format!("a unit of type {t}"), vec![vec![0x60 | t, 0x55, 0x80]])); }
+    v
+}
+
+#[derive(Default)]
+struct Table(BTreeMap<String, (u64, u64, Vec<String>)>);
+impl Table {
+    fn add(&mut self, key: String, n: u64, what: impl FnOnce() -> String) { let e = self.0.entry(key).or_default(); e.0 += 1; e.1 += n; if e.2.len() < 3 { e.2.push(what()); } }
+    fn print(&self) { for (k, (n, m, ex)) in &self.0 { println!("{n:9} {m:9}  {k}"); if k.chars().any(|c| c.is_uppercase()) { for e in ex { println!("                       e.g. {e}"); } } } }
+    fn join(&mut self, o: Table) { for (k, (n, m, ex)) in o.0 { let e = self.0.entry(k).or_default(); e.0 += n; e.1 += m; for x in ex { if e.2.len() < 3 { e.2.push(x); } } } }
+}
+type Good = BTreeMap<i64, u64>;
+fn right(r: &Run, g: &Good) -> BTreeSet<i64> { r.frames.iter().filter(|x| x.0 >= 0 && g.get(&x.0) == Some(&x.1)).map(|x| x.0).collect() }
+fn wrong(r: &Run, g: &Good) -> BTreeSet<i64> { r.frames.iter().filter(|x| x.0 >= 0 && g.get(&x.0) != Some(&x.1)).map(|x| x.0).collect() }
+fn good_of(f: &Film) -> Result<Good, String> {
+    let r = run(f.hevc, 5, &ops(f, &samples(f, Mk::Entry), true, true), true);
+    if r.frames.len() != f.aus.len() || r.lost > 0 || !r.errs.is_empty() { return Err(format!("shown {} of {}, lost {}, lead-in {}, {:?}", r.frames.len(), f.aus.len(), r.lost, r.lead, r.errs.first())) }
+    let g: Good = r.frames.iter().copied().collect();
+    if f.name.starts_with("thrown") && g.values().collect::<HashSet<_>>().len() != g.len() { return Err("pictures alike".into()) }
+    Ok(g)
+}
+
+/// The acceptance run's 70 for each of its three causes, its films, its two roads, its sets in the first sample.
+fn n1() {
+    let old: Vec<Film> = hv::films().into_iter().filter(|f| !f.0.starts_with("no entry")).map(|(n, a)| Film { hevc: true, name: n.into(), aus: a }).collect();
+    let sei = hv::sei();
+    for (cause, d) in [("of size 0", Dat::Units(vec![])), ("an SEI only", Dat::Units(sei)), ("not in the file", Dat::Gone)] {
+        for m in MARKS {
+            let (mut n, mut w) = (0, [[0u32; 2]; 2]);
+            for f in old.iter().filter(|f| f.aus.len() > 1) { for by_length in [true, false] {
+                let good: Good = run(true, 5, &ops(f, &samples(f, m), by_length, false), false).frames.into_iter().collect();
+                assert_eq!(good.len(), f.aus.len());
+                for a in (1..f.aus.len()).filter(|&a| "RB".contains(kind(true, &f.aus[a]))) {
+                    n += 1;
+                    let mut s = samples(f, m); s[a].d = d.clone();
+                    let o = ops(f, &s, by_length, false);
+                    for (i, v) in [4, 5].into_iter().enumerate() { let r = run(true, v, &o, true); if !wrong(&r, &good).is_empty() { w[i][0] += 1; if r.lost == 0 { w[i][1] += 1; } } }
+                }
+            } }
+            println!("{cause}, marks {m:?}: {n} tears; 40b0fd397 a wrong picture in {} ({} with 0 counted); 3f93b4c09 in {} ({} with 0 counted)", w[0][0], w[0][1], w[1][0], w[1][1]);
+        }
+    }
+}
+
+/// hevcaccept4's smaller remarks: zeros behind good sets on the byte road; a torn RASL picture that was not to be shown; an unmarked empty sample in a group.
+fn n1b() {
+    let old: Vec<Film> = hv::films().into_iter().filter(|f| !f.0.starts_with("no entry")).map(|(n, a)| Film { hevc: true, name: n.into(), aus: a }).collect();
+    for m in [Mk::None, Mk::Entry] {
+        let (mut n, mut w, mut q, mut nq, mut un) = (0, [0; 2], [0; 2], 0, [0; 2]);
+        for f in old.iter().filter(|f| f.aus.len() > 1) { for by_length in [true, false] {
+            let s = samples(f, m);
+            let good: Good = run(true, 5, &ops(f, &s, by_length, false), false).frames.into_iter().collect();
+            for a in 1..f.aus.len() {
+                let e = "RB".contains(kind(true, &f.aus[a]));
+                let mut x = s.clone();
+                if e && !by_length { let sets: Au = f.aus[0].iter().filter(|u| is_set(true, u)).cloned().collect(); x[a].d = Dat::Units([sets, f.aus[a].iter().filter(|u| vcl(true, u)).map(|u| vec![0; u.len()]).collect()].concat()); n += 1; }
+                else if !e && kind(true, &f.aus[a]) == 'p' { x[a].d = Dat::Units(vec![]); nq += 1; } else { continue }
+                let o = ops(f, &x, by_length, false);
+                for (i, v) in [4, 5].into_iter().enumerate() { let r = run(true, v, &o, true); if e { w[i] += (!wrong(&r, &good).is_empty()) as u32; } else { q[i] += (r.lost == 0 && r.frames.len() < good.len()) as u32; un[i] += (!wrong(&r, &good).is_empty()) as u32; } }
+            }
+        } }
+        println!("marks {m:?}: sets and a slice of zeros for an entry picture, with start codes: {n} tears, a wrong picture at 40b0fd397 in {}, at 3f93b4c09 in {}", w[0], w[1]);
+        println!("marks {m:?}: an ordinary picture's sample of size 0: {nq} tears; a picture fewer and 0 counted: {} and {}; a wrong picture: {} and {}", q[0], q[1], un[0], un[1]);
+    }
+    let f = Film { hevc: true, name: String::new(), aus: hv::films().swap_remove(6).1 };
+    let s = samples(&f, Mk::Entry);
+    let cra = (1..s.len()).find(|&a| kind(true, &f.aus[a]) == 'C').unwrap();
+    let from = |x: &[Smp]| { let mut o: Vec<(i64, Op)> = f.aus[0].iter().filter(|u| is_set(true, u)).map(|u| (-5, Op::Nal(u.clone()))).collect(); o.extend(ops(&f, &x[cra..], true, true).into_iter().filter(|x| x.0 != -5)); o };
+    for (what, d) in tears(&f, cra + 1).into_iter().take(8) { let mut x = s.clone(); x[cra + 1].d = d; for (v, sha) in [(4, "40b0fd397"), (5, "3f93b4c09")] { let (w, t) = (run(true, v, &from(&s), true), run(true, v, &from(&x), true)); println!("a film that begins at a CRA, its first leading picture {what}: {sha}: shown {} of {}, counted {}", t.frames.len(), w.frames.len(), t.lost); } }
+}
+/// One input at both commits, with the adapter's rule for the end.
+fn compare(t: &mut Table, f: &Film, g: &Good, o: &[(i64, Op)], cause: &str, m: Mk, eg: &dyn Fn() -> String) {
+    let c = if f.hevc { "HEVC" } else { "H.264" };
+    let (a, b) = (run(f.hevc, 4, o, true), run(f.hevc, 5, o, true));
+    let (ra, rb, wa, wb) = (right(&a, g), right(&b, g), wrong(&a, g), wrong(&b, g));
+    let end = |r: &Run| r.ended.unwrap_or(usize::MAX);
+    let eg = || format!("{} | 40b0fd397: right {}, wrong {}, counted {}, ends {:?}; 3f93b4c09: right {}, wrong {}, counted {}, lead-in {}, ends {:?} {:?}", eg(), ra.len(), wa.len(), a.lost, a.ended, rb.len(), wb.len(), b.lost, b.lead, b.ended, b.errs.first());
+    t.add(format!("{c} 0 inputs"), 0, &eg);
+    if end(&b) < end(&a) { t.add(format!("{c} 1 ENDS EARLIER NOW | {cause} | marks {m:?}"), 0, &eg); }
+    if end(&b) > end(&a) { t.add(format!("{c} 7 plays on where 40b0fd397 ended the film | {cause}"), 0, &eg); }
+    let gone = ra.difference(&rb).count() as u64;
+    if gone > 0 { t.add(format!("{c} {} | {cause} | marks {m:?}", if wa.is_empty() { "2 RIGHT PICTURES LOST NOW, 40b0fd397 showed nothing wrong" } else { "3 Right pictures lost now, 40b0fd397 showed wrong ones too" }), gone, &eg); }
+    let more = wb.difference(&wa).count() as u64;
+    if more > 0 { t.add(format!("{c} 4 WRONG NOW AND NOT BEFORE | {cause} | marks {m:?}{}", if b.lost == 0 { " | 0 counted" } else { "" }), more, &eg); }
+    let less = wa.difference(&wb).count() as u64;
+    if less > 0 { t.add(format!("{c} 6 wrong before and not now | {cause}"), less, &eg); }
+    let back = rb.difference(&ra).count() as u64;
+    if back > 0 { t.add(format!("{c} 5 right now and not shown before | {cause}"), back, &eg); }
+    if a.frames == b.frames && end(&a) == end(&b) { t.add(format!("{c} 8 the same pictures and end{}", if a.lost == b.lost || !f.hevc { "" } else { ", another count" }), 0, &eg); }
+}
+fn diff(n: u64, more: bool) {
+    let mut all = films();
+    let fixed = all.len();
+    all.extend((0..n).map(thrown));
+    let all = std::sync::Arc::new(all);
+    let next = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let hs: Vec<_> = (0..3).map(|_| { let (all, next) = (all.clone(), next.clone()); std::thread::spawn(move || {
+    let mut t = Table::default();
+    let mut used = [0; 2];
+    loop {
+        let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let Some(f) = all.get(i) else { break };
+        let g = match good_of(f) { Ok(g) => g, Err(e) => {
+            if i < fixed { println!("not a whole film at 3f93b4c09: {}: {e}", f.name); let o = ops(f, &samples(f, Mk::Entry), true, true); let (r0, r4) = (run(f.hevc, 0, &o, true), run(f.hevc, 4, &o, true)); println!("    f4fc79fb1: shown {}, {:?}; 40b0fd397: shown {}, lost {}, {:?}", r0.frames.len(), r0.errs.first(), r4.frames.len(), r4.lost, r4.errs.first()); }
+            continue } };
+        used[f.hevc as usize] += 1;
+        for by_length in [true, false] {
+            // the reference of f4fc79fb1 on the whole film
+            let o = ops(f, &samples(f, Mk::None), by_length, true);
+            let r = run(f.hevc, 0, &o, true);
+            let c = if f.hevc { "HEVC" } else { "H.264" };
+            if r.frames.iter().copied().collect::<Good>() != g || r.frames.len() != g.len() { t.add(format!("{c} 9 WHOLE FILM DIFFERS FROM f4fc79fb1"), 0, || format!("{}: shown {}, {:?}", f.name, r.frames.len(), r.errs.first())); }
+            for m in MARKS {
+                if more && !matches!(m, Mk::Entry | Mk::Every) { continue }
+                let s = samples(f, m);
+                let nm = |what: &str, a: usize| format!("{}, sample {a} {what} ({}), by length {by_length}", f.name, f.aus.get(a).map_or('-', |x| kind(f.hevc, x)));
+                compare(&mut t, f, &g, &ops(f, &s, by_length, true), "whole", m, &|| nm("whole", 0));
+                if !more { for a in 0..s.len() { for (what, d) in tears(f, a) {
+                    let mut x = s.clone(); x[a].d = d;
+                    compare(&mut t, f, &g, &ops(f, &x, by_length, true), what, m, &|| nm(what, a));
+                } }
+                // a seek: k samples, a reset, and on from sample a
+                for k in [1, s.len() / 2] { for a in 0..s.len() {
+                    let mut o = ops(f, &s[..k], by_length, true);
+                    o.push((-6, Op::Reset));
+                    if by_length || a == 0 { o.extend(ops(f, &s[a..], by_length, true).into_iter().filter(|x| x.0 != -5)); } else { o.extend(ops(f, &s[a..], by_length, true)); }
+                    let q = kind(f.hevc, &f.aus[a]);
+                    compare(&mut t, f, &g, &o, &format!("a seek to a sample of kind {q}"), m, &|| nm(&format!("sought after {k}"), a));
+                } } }
+                if more { for (what, x) in extras(f) { for own in [true, false] { for at in 0..=s.len() {
+                    let mut y = s.clone();
+                    if own { y.insert(at, Smp { tag: -1, key: m == Mk::Every, d: Dat::Units(x.clone()) }); } else {
+                        if at == s.len() || x.is_empty() { continue }
+                        let Dat::Units(u) = &mut y[at].d else { continue };
+                        let k = u.iter().position(|u| vcl(f.hevc, u)).unwrap_or(0);
+                        let t = x[0][0]; let ty = if f.hevc { t >> 1 & 63 } else { t & 31 };
+                        let late = if f.hevc { matches!(ty, 36..=38 | 40..=63 | 10..=31) } else { matches!(ty, 10..=12 | 19..=31) };
+                        let i = if late { u.len() } else { k };
+                        u.splice(i..i, x.clone());
+                    }
+                    compare(&mut t, f, &g, &ops(f, &y, by_length, true), &format!("one more, {}: {what}", if own { "a sample of its own" } else { "in a picture's sample" }), m, &|| nm("+", at));
+                } } } }
+            }
+        }
+    }
+    (t, used) }) }).collect();
+    let (mut t, mut used) = (Table::default(), [0; 2]);
+    for h in hs { let (x, u) = h.join().unwrap(); t.join(x); used[0] += u[0]; used[1] += u[1]; }
+    println!("{} HEVC films and {} H.264 films, {} of them thrown by dice", used[1], used[0], used[0] + used[1] - fixed.min(used[0] + used[1]));
+    t.print();
+}
+
+/// Every way to a picture that is not the one it stands for: each single tear, each pair, on both roads and with every kind of marks; then triples on thrown films.
+fn hunt(secs: u64, seed: u64) {
+    let fixed: Vec<Film> = films().into_iter().filter(|f| f.aus.len() <= 24).collect();
+    let end = Instant::now() + Duration::from_secs(secs);
+    let next = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let fixed = std::sync::Arc::new(fixed);
+    let hs: Vec<_> = (0..2).map(|_| { let (next, fixed) = (next.clone(), fixed.clone()); std::thread::spawn(move || {
+        let mut t = Table::default();
+        let mut films = 0;
+        loop {
+            let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            if if secs == 0 { i >= 400 } else { Instant::now() >= end } { break }
+            let f = if i < fixed.len() { fixed[i].clone() } else { thrown(seed + i as u64) };
+            let Ok(g) = good_of(&f) else { continue };
+            films += 1;
+            let gaps = !f.hevc && [1, 2, 4].iter().any(|&refs| [false, true].iter().any(|&poc2| f.aus[0][0] == hk::sets(hk::Cfg { gaps: true, refs, poc2, ..hk::C })[0]));
+            let c = if f.hevc { "HEVC" } else if gaps { "H.264, gaps allowed," } else { "H.264" };
+            let n = f.aus.len();
+            let all: Vec<Vec<(&str, Dat)>> = (0..n).map(|a| tears(&f, a).into_iter().take(8).collect()).collect();
+            let mut d = dice(seed + 7 * i as u64);
+            for by_length in [true, false] { for m in MARKS {
+                let s = samples(&f, m);
+                let play = |w: &[(usize, usize)]| { let mut x = s.clone(); for &(a, k) in w { x[a].d = all[a][k].1.clone(); } let r = run(f.hevc, 5, &ops(&f, &x, by_length, true), true); (wrong(&r, &g).len() as u64, r) };
+                let mut bad: BTreeSet<(usize, usize)> = BTreeSet::new();
+                let note = |t: &mut Table, w: &[(usize, usize)], bad: &mut BTreeSet<(usize, usize)>| {
+                    let (k, r) = play(w);
+                    t.add(format!("{c} 0 inputs, {} torn", w.len()), 0, String::new);
+                    if k == 0 { return }
+                    if w.len() == 1 { bad.insert(w[0]); }
+                    let told = if r.lost == 0 && r.errs.is_empty() { "0 COUNTED" } else if r.lost == 0 { "0 COUNTED, but an answer" } else { "some counted" };
+                    let one = w.len() > 1 && w.iter().any(|x| bad.contains(x));
+                    if one { t.add(format!("{c} 2 as one of its tears does alone, {told}"), k, String::new); return }
+                    let what: Vec<String> = w.iter().map(|&(a, k)| format!("{} {} before {}", kind(f.hevc, &f.aus[a]), all[a][k].0, f.aus.get(a + 1).map_or('-', |x| kind(f.hevc, x)))).collect();
+                    t.add(format!("{c} 1 WRONG, {told} | marks {m:?} | {}", what.join(" + ")), k, || format!("{} by length {by_length} {w:?} kinds {} marks {}: wrong {k} counted {}", f.name, f.aus.iter().map(|a| kind(f.hevc, a)).collect::<String>(), s.iter().map(|x| if x.key { 'k' } else { '.' }).collect::<String>(), r.lost));
+                };
+                for a in 0..n { for k in 0..8 { note(&mut t, &[(a, k)], &mut bad); } }
+                if secs == 0 { continue }
+                for a in 0..n { for b in a + 1..n { for k in 0..8 { for j in 0..8 {
+                    if i >= fixed.len() && d.r(4) > 0 { continue }
+                    note(&mut t, &[(a, k), (b, j)], &mut bad);
+                } } } }
+            } }
+        }
+        (t, films)
+    }) }).collect();
+    let (mut t, mut n) = (Table::default(), 0);
+    for h in hs { let (a, k) = h.join().unwrap(); t.join(a); n += k; }
+    println!("{n} films, the first {} the fixed ones", fixed.len());
+    t.print();
+}
+
+fn bound() {
+    for (cnt, extra, every) in [(3usize, 0usize, 8usize), (14, 0, 16), (14, 3, 16), (14, 4, 16), (14, 9, 16), (60, 0, 64), (60, 3, 64), (60, 4, 64), (60, 9, 64), (120, 0, 128), (120, 2, 128), (120, 3, 128), (120, 4, 128), (120, 9, 128)] {
+        let c = hk::Cfg { lfn: 10, lpoc: 14, gaps: false, ..hk::C };
+        let n = every * 3;
+        let f = Film { hevc: false, name: format!("a refresh of {cnt} numbers, {} pictures each", extra + 1), aus: { let mut a = hk::refresh(c, n, every, cnt, extra); let mut s = hk::sets(c); s.extend(a[0].clone()); a[0] = s; a } };
+        let s = samples(&f, Mk::Entry);
+        let whole = run(false, 0, &ops(&f, &s, true, true), true);
+        let g: Good = whole.frames.iter().copied().collect();
+        let at = every * (extra + 1);
+        let say = |what: &str, o: Vec<(i64, Op)>| for v in [4u8, 0, 5] { let r = run(false, v, &o, true); println!("{}: {what}: {}: right {}, wrong {}, counted {}, lead-in {}, {}", f.name, ["f4fc79fb1", "", "", "", "40b0fd397", "3f93b4c09"][v as usize], right(&r, &g).len(), wrong(&r, &g).len(), r.lost, r.lead, r.ended.map_or("plays to its end".into(), |e| format!("ENDS at sample {} of {}: {:?}", o[e].0, s.len(), r.errs.last()))); };
+        println!("-- {}: {} samples, f4fc79fb1 shows {}", f.name, s.len(), whole.frames.len());
+        say("whole", ops(&f, &s, true, true));
+        say("the film begins at the second point", ops(&f, &s, true, true).into_iter().filter(|x| x.0 < 0 || x.0 >= at as i64).collect());
+        let mut o = ops(&f, &s[..2], true, true); o.push((-6, Op::Reset)); o.extend(ops(&f, &s[at..], true, true).into_iter().filter(|x| x.0 != -5));
+        say("a seek to the second point", o);
+        let mut x = s.clone(); x[at - 1 - extra].d = Dat::Raw(vec![0; 40]);
+        say("zeros for the last reference before the second point", ops(&f, &x, true, true));
+        x[at - 1 - extra].d = Dat::Gone;
+        say("the last reference before the second point not in the file", ops(&f, &x, true, true));
+        x[at - 1 - extra].d = Dat::Units(vec![]);
+        say("the last reference before the second point of size 0", ops(&f, &x, true, true));
+    }
+    // S1: gaps allowed, each sample in turn not in the file
+    for gaps in [false, true] { for (cnt, every) in [(3, 8), (5, 8), (7, 8)] {
+        let c = hk::Cfg { gaps, ..hk::C };
+        let f = Film { hevc: false, name: String::new(), aus: { let mut a = hk::refresh(c, 32, every, cnt, 0); let mut s = hk::sets(c); s.extend(a[0].clone()); a[0] = s; a } };
+        let s = samples(&f, Mk::Entry);
+        let g: Good = run(false, 0, &ops(&f, &s, true, true), true).frames.into_iter().collect();
+        for gone in every - 3..every + cnt + 2 { let mut x = s.clone(); x[gone].d = Dat::Gone; let o = ops(&f, &x, true, true); let l = |v| { let r = run(false, v, &o, true); format!("right {}, wrong {:?}, counted {}, {}", right(&r, &g).len(), wrong(&r, &g), r.lost, r.ended.map_or("to its end".into(), |e| format!("ENDS at sample {}", o[e].0))) }; println!("S1: gaps {gaps}, points every {every} over {cnt}, sample {gone} not in the file (point at {every}): 40b0fd397 {}; f4fc79fb1 {}; 3f93b4c09 {}", l(4), l(0), l(5)); }
+    } }
+}
+
+/// Each way to a wrong picture by films of its own, at both commits.
+fn ways() {
+    let g = hk::Cfg { gaps: true, ..hk::C };
+    let mk = |hevc: bool, name: &str, aus: Vec<Au>| Film { hevc, name: name.into(), aus };
+    let line = |what: String, f: &Film, runs: Vec<Vec<(i64, Op)>>| {
+        let good: Good = run(f.hevc, 0, &ops(f, &samples(f, Mk::None), true, true), true).frames.into_iter().collect();
+        assert_eq!(good.len(), f.aus.len(), "{what}");
+        for (v, sha) in [(4u8, "40b0fd397"), (0, "f4fc79fb1"), (5, "3f93b4c09")] {
+            let (mut w, mut un, mut p, mut lost, mut ends) = (0, 0, 0, 0, 0);
+            for o in &runs { let r = run(f.hevc, v, o, true); let k = wrong(&r, &good).len(); w += (k > 0) as u32; un += (k > 0 && r.lost == 0) as u32; p += k; lost += r.lost; ends += r.ended.is_some() as u32; }
+            println!("{what}: {sha}: {} inputs, a wrong picture in {w} ({p} pictures), {un} of them with 0 counted; counted in all {lost}; {ends} films ended", runs.len());
+        }
+    };
+    println!("== a plain seek, and a film that begins, at each I picture of open groups; nothing damaged");
+    for (gn, c) in [("", hk::C), (", gaps allowed", g), (", frame_num of 8 bits", hk::Cfg { lfn: 8, ..hk::C })] { for (rn, rec) in [("a recovery point of 0", Some(0)), ("no recovery point", None)] { for leads in [1, 2] {
+        let f = mk(false, "", hk::open_groups(c, 20, 3, rec, leads));
+        let s = samples(&f, Mk::Entry);
+        let at: Vec<usize> = (1..s.len()).filter(|&a| "CI".contains(kind(false, &f.aus[a]))).collect();
+        for by_length in [true, false] {
+            let sets: Vec<(i64, Op)> = f.aus[0].iter().filter(|u| is_set(false, u)).map(|u| (-5, Op::Nal(u.clone()))).collect();
+            let from = |a: usize| ops(&f, &s[a..], by_length, true).into_iter().filter(|x| x.0 != -5).collect::<Vec<_>>();
+            line(format!("I with {rn}, {leads} leading B{gn}, by length {by_length}: a seek"), &f, at.iter().map(|&a| { let mut o = ops(&f, &s[..3], by_length, true); o.push((-6, Op::Reset)); o.extend(from(a)); o }).collect());
+            line(format!("I with {rn}, {leads} leading B{gn}, by length {by_length}: the film begins there"), &f, at.iter().map(|&a| [sets.clone(), from(a)].concat()).collect());
+        }
+    } } }
+    println!("== a reference picture missing before a B picture");
+    for (gn, c) in [("no gaps", hk::C), ("gaps allowed", g)] {
+        let f = mk(false, "", hk::ibp(c, 3, 5));
+        let s = samples(&f, Mk::Entry);
+        for (dn, d) in [("not in the file", Dat::Gone), ("of size 0", Dat::Units(vec![])), ("all zeros", Dat::Raw(vec![0; 40])), ("its header unreadable", Dat::Units(vec![vec![0x61, 0x80]]))] {
+            line(format!("I B P, {gn}, a P {dn}"), &f, (1..s.len()).filter(|&a| f.aus[a].last().unwrap()[0] == 0x61).map(|a| { let mut x = s.clone(); x[a].d = d.clone(); ops(&f, &x, true, true) }).collect());
+        }
+    }
+    println!("== S2: an entry sample without a picture behind a marked picture that is no entry one, the marks mixed");
+    for hevc in [true, false] {
+        let f = if hevc { mk(true, "", hv::films().swap_remove(1).1) } else { mk(false, "", hk::films().swap_remove(1).1) };
+        for (dn, d) in [("of size 0", Dat::Units(vec![])), ("sets only", Dat::Units(f.aus[0].iter().filter(|u| is_set(hevc, u)).cloned().collect()))] { for (mn, odd) in [("only entries marked", false), ("and the P right before marked too", true)] {
+            line(format!("{} groups of 2, {mn}, an IDR {dn}", if hevc { "HEVC" } else { "H.264" }), &f, (2..f.aus.len()).step_by(2).map(|a| { let mut s = samples(&f, Mk::Entry); s[a - 1].key |= odd; s[a].d = d.clone(); ops(&f, &s, true, true) }).collect());
+        } }
+    }
+    println!("== the high of 897d1b830 and the builder's shape: a marked IDR sample without a picture before a CRA, an I, a recovery point");
+    let films = [mk(true, "HEVC, before a CRA", hv::more().swap_remove(0).1), mk(false, "H.264, before an I with a recovery point", hk::ones(hk::C, Some(0))), mk(false, "H.264, before an I", hk::ones(hk::C, None)), mk(false, "H.264, before an I with a recovery point, gaps allowed", hk::ones(g, Some(0)))];
+    for f in &films { for m in [Mk::Entry, Mk::Idr, Mk::Every] { for (dn, d) in [("of size 0", Dat::Units(vec![])), ("an SEI only", Dat::Units(if f.hevc { hv::sei() } else { vec![vec![6, 5, 1, 0, 0x80]] })), ("sets only", Dat::Units(f.aus[0].iter().filter(|u| is_set(f.hevc, u)).cloned().collect())), ("not in the file", Dat::Gone)] {
+        line(format!("{}, marks {m:?}, {dn}", f.name), f, (1..f.aus.len()).filter(|&a| a % 5 == 1).map(|a| { let mut s = samples(f, m); s[a].d = d.clone(); ops(f, &s, true, true) }).collect());
+    } } }
+}
+
+fn sessions(dir: &str) -> Vec<(String, Vec<(i64, Op)>)> {
+    let mut names: Vec<_> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_none()).collect();
+    names.sort();
+    let (mut seen, mut out) = (HashSet::new(), Vec::new());
+    for p in names {
+        let b = std::fs::read(&p).unwrap();
+        if b.len() > 4 << 20 || !seen.insert(fnv(1, &b)) { continue }
+        let (mut at, mut ops) = (0, Vec::new());
+        while at + 5 <= b.len() {
+            let n = u32::from_le_bytes(b[at + 1..at + 5].try_into().unwrap()) as usize;
+            let d = b[at + 5..(at + 5 + n).min(b.len())].to_vec();
+            ops.push((ops.len() as i64, match b[at] { 0 => Op::Annexb(d), 1 => Op::Sample(d), 2 => Op::Conf(d), 3 => Op::Nal(d), 4 => Op::Flush, 5 => Op::End, 6 => Op::Reset, _ => Op::Key(d[0] > 0) }));
+            at += 5 + n;
+        }
+        out.push((p.file_name().unwrap().to_str().unwrap().to_string(), ops));
+    }
+    out
+}
+/// The test suites' own calls again, at the three commits.
+fn replay(hevc: bool, dir: &str) {
+    let s = sessions(dir);
+    let mut t = Table::default();
+    for (name, ops) in &s {
+        for (v, old) in [(0, "f4fc79fb1"), (4, "40b0fd397")] {
+            let (o, n) = (run(hevc, v, ops, false), run(hevc, 5, ops, false));
+            let whole = o.errs.is_empty() && !o.refused && o.lost == 0;
+            let k = match (whole, n.errs.is_empty() && n.lost == 0) {
+                (true, true) if o.frames == n.frames => "whole at both, the same pictures".to_string(),
+                (true, true) => format!("WHOLE AT BOTH, OTHER PICTURES{}", if n.lead > 0 { " (lead-in told)" } else { "" }),
+                (true, false) => { let of: HashSet<_> = o.frames.iter().collect(); format!("WHOLE BEFORE, A LOSS NOW: {}, {}", n.errs.first().map_or("no answer", |e| &e.1), if n.frames.iter().all(|x| of.contains(x)) { "what is shown was shown before" } else { "OTHERS SHOWN" }) }
+                (false, _) if o.frames == n.frames => "broken before, the same pictures".into(),
+                (false, _) => { let of: HashSet<_> = o.frames.iter().collect(); if n.frames.iter().all(|x| of.contains(x)) { "broken before, fewer now".into() } else { "broken before, others now".into() } }
+            };
+            t.add(format!("{old}: {k}"), 0, || format!("{name}: {} then, {} now, lost {}", o.frames.len(), n.frames.len(), n.lost));
+        }
+    }
+    println!("{} sessions, each once", s.len());
+    t.print();
+}
+/// The builder's open shape: points far apart against the refresh; and plain long groups. One reference lost.
+fn far() {
+    let tell = |hevc: bool, what: String, f: &Film, runs: Vec<(String, Vec<(i64, Op)>)>| {
+        let g: Good = run(hevc, 0, &ops(f, &samples(f, Mk::Entry), true, true), true).frames.into_iter().collect();
+        for (n, o) in runs { for (v, sha) in [(4u8, "40b0fd397"), (0, "f4fc79fb1"), (5, "3f93b4c09")] { let r = run(hevc, v, &o, true); println!("{what}; {n}: {sha}: right {}, wrong {}, counted {}, lead-in {}, {}", right(&r, &g).len(), wrong(&r, &g).len(), r.lost, r.lead, r.ended.map_or("to its end".into(), |e| format!("ENDS at sample {} of {}: {:?}", o[e].0, f.aus.len(), r.errs.last().map(|e| &e.1)))); } }
+    };
+    for (cnt, extra, every) in [(40usize, 0usize, 250usize), (40, 2, 84), (120, 0, 250), (30, 0, 600), (30, 0, 650), (30, 0, 661), (30, 0, 670), (30, 0, 659), (30, 0, 662), (30, 0, 664), (30, 0, 900), (30, 3, 210), (30, 3, 212), (30, 3, 225), (5, 0, 300), (5, 0, 620)] {
+        let c = hk::Cfg { lfn: 10, lpoc: 14, gaps: false, ..hk::C };
+        let f = Film { hevc: false, name: String::new(), aus: { let mut a = hk::refresh(c, every * 3, every, cnt, extra); let mut s = hk::sets(c); s.extend(a[0].clone()); a[0] = s; a } };
+        let s = samples(&f, Mk::Entry);
+        let at = every * (extra + 1);
+        let mut v = Vec::new();
+        for (n, k) in [("the reference 3 behind the first point lost", 3), ("the one right behind the refresh", cnt + 1), ("the last before the second point", every - 1), ("the one behind the refresh of the second point", every + cnt + 1)] { let mut x = s.clone(); x[k * (extra + 1)].d = Dat::Gone; v.push((n.to_string(), ops(&f, &x, true, true))); }
+        let mut o = ops(&f, &s[..2], true, true); o.push((-6, Op::Reset)); o.extend(ops(&f, &s[at..], true, true).into_iter().filter(|x| x.0 != -5)); v.push(("nothing lost, a seek to the second point".into(), o));
+        let mut o = ops(&f, &s[..2], true, true); o.push((-6, Op::Reset)); o.extend(ops(&f, &s[(cnt + 2) * (extra + 1)..], true, true).into_iter().filter(|x| x.0 != -5)); v.push(("nothing lost, entered behind the first refresh".into(), o));
+        tell(false, format!("points every {every} numbers ({} pictures), refresh {cnt}, {} a number", every * (extra + 1), extra + 1), &f, v);
+    }
+    for hevc in [false, true] { for n in [250usize, 590, 700, 1500] {
+        // an IDR, n - 1 P pictures, twice: taken from a short film of the same shape by repeating its P pictures is not possible (numbers), so the refresh maker without a point is used
+        if hevc { continue }
+        let c = hk::Cfg { lfn: 10, lpoc: 14, gaps: false, ..hk::C };
+        let one = hk::refresh(c, n, n + 1, 1, 0);
+        let mut a = one.clone(); let mut s = hk::sets(c); s.extend(a[0].clone()); a[0] = s;
+        if let Some(i) = a[0].iter().rposition(|u| u[0] & 31 == 6) { a[0].remove(i); }
+        a.extend(one.iter().map(|x| x.iter().filter(|u| u[0] & 31 != 6).cloned().collect::<Au>()));
+        let f = Film { hevc, name: String::new(), aus: a };
+        println!("kinds of the first and the {n}th: {} {}", kind(hevc, &f.aus[0]), kind(hevc, &f.aus[n]));
+        let s = samples(&f, Mk::Entry);
+        let mut v = Vec::new();
+        for (dn, d) in [("not in the file", Dat::Gone), ("of size 0", Dat::Units(vec![])), ("all zeros", Dat::Raw(vec![0; 40])), ("its slice cut in half", tears(&f, 5).into_iter().find(|x| x.0 == "slice cut in half").unwrap().1)] { let mut x = s.clone(); x[5].d = d; v.push((format!("the sixth picture {dn}"), ops(&f, &x, true, true))); }
+        tell(hevc, format!("H.264, no recovery points, an IDR every {n}"), &f, v);
+    } }
+}
+/// The bound at both commits, and long films with a tear in every eleventh sample: time and memory.
+fn long() {
+    for hevc in [true, false] {
+        let f = Film { hevc, name: String::new(), aus: if hevc { hv::films().swap_remove(0).1 } else { hk::films().swap_remove(0).1 } };
+        let s = samples(&f, Mk::Entry);
+        let (first, idr) = (ops(&f, &s[..1], true, false), ops(&f, &s[8..9], true, false));
+        for n in [600usize, 601, 5000] { for v in [4u8, 5] {
+            let mut o = first.clone();
+            for k in 0..n { o.push((100 + k as i64, Op::Key(false))); o.push((100 + k as i64, Op::Sample(vec![0; 64]))); }
+            o.extend(idr.clone());
+            let (a, b) = (run(hevc, v, &o, true), run(hevc, v, &o, false));
+            println!("{} {}: one good, {n} samples of zeros, an IDR: shown {}, counted {}, {}; fed on past the end: shown {}", if hevc { "HEVC" } else { "H.264" }, if v == 4 { "40b0fd397" } else { "3f93b4c09" }, a.frames.len(), a.lost, a.ended.map_or("to its end".into(), |e| format!("ends at zero sample {}", o[e].0 - 99)), b.frames.len());
+        } }
+        for n in [1000usize, 80_000] { for v in [4u8, 5] {
+            let mut d = dice(5);
+            let t: Vec<Vec<(&str, Dat)>> = (0..8).map(|a| tears(&f, 8 + a)).collect();
+            let mut x = vec![s[0].clone()];
+            for k in 1..n { let mut y = s[8 + k % 8].clone(); y.tag = k as i64; if k % 11 == 3 { let c = &t[k % 8]; y.d = c[d.r(c.len())].1.clone(); } x.push(y); }
+            let o = ops(&f, &x, true, false);
+            let at = Instant::now();
+            let (r, m) = peak(|| run(hevc, v, &o, false));
+            println!("{} {}: {n} samples, every eleventh torn: shown {}, counted {}, {:?}, most memory {} KB beside {} KB of its frames' notes", if hevc { "HEVC" } else { "H.264" }, if v == 4 { "40b0fd397" } else { "3f93b4c09" }, r.frames.len(), r.lost, at.elapsed(), m / 1024, (r.frames.len() * 16 + r.errs.len() * 72) / 1024);
+        } }
+    }
+}
+fn show(hevc: bool, dir: &str, name: &str) {
+    let ops = sessions(dir).into_iter().find(|x| x.0 == name).unwrap().1;
+    for (t, o) in &ops { println!("  {t} {}", match o { Op::Annexb(b) | Op::Sample(b) | Op::Nal(b) | Op::Conf(b) => format!("{} {} bytes {:02x?}", &format!("{o:?}")[..3], b.len(), &b[..b.len().min(24)]), o => format!("{o:?}") }); }
+    for v in [0, 4, 5] { let r = run(hevc, v, &ops, false); println!("v{v}: lost {} lead {} errs {:?} frames {:?}", r.lost, r.lead, r.errs, r.frames.iter().map(|f| (f.0, f.1 % 1000)).collect::<Vec<_>>()); }
+}
+fn film_of(hevc: bool, ops: &[(i64, Op)]) -> Vec<Au> {
+    let (mut size, mut v) = (4, Vec::<Vec<u8>>::new());
+    let units = |b: &[u8]| -> Vec<Vec<u8>> { if hevc { hevc_core::nal::annexb_units(b) } else { h264_core::nal::annexb_units(b) }.into_iter().map(|u| u.to_vec()).collect() };
+    for (_, op) in ops { match op {
+        Op::Annexb(b) => v.extend(units(b)),
+        Op::Nal(b) => v.push(b.clone()),
+        Op::Sample(b) if hevc => { let _ = hevc_core::nal::each_length_prefixed(b, size, |u| v.push(u.to_vec())); }
+        Op::Sample(b) => { let _ = h264_core::nal::each_length_prefixed(b, size, |u| v.push(u.to_vec())); }
+        Op::Conf(b) if hevc => if let Ok(c) = hevc_core::nal::parse_hvcc(b) { size = c.nal_length_size; v.extend(c.units().map(|u| u.to_vec())); },
+        Op::Conf(b) => if let Ok(c) = h264_core::nal::parse_avcc(b) { size = c.nal_length_size; v.extend(c.sps.iter().chain(&c.pps).cloned()); },
+        _ => {}
+    } }
+    v.retain(|u| !u.is_empty());
+    let mut a: Vec<Au> = vec![vec![]];
+    for u in v { if a.last().unwrap().iter().any(|u| vcl(hevc, u)) && (!vcl(hevc, &u) || u.get(if hevc { 2 } else { 1 }).is_some_and(|b| b & 0x80 != 0)) { a.push(vec![]); } a.last_mut().unwrap().push(u); }
+    a
+}
+fn mutate(secs: u64, dirs: &[String]) {
+    let mut seeds = films();
+    let fixed = seeds.len();
+    let mut seen = HashSet::new();
+    for (i, d) in dirs.iter().enumerate() { let hevc = i == 0; for (n, o) in sessions(d) { let a = film_of(hevc, &o); let b = codes(&a.concat()); if b.len() > 8 && b.len() < 8192 && !a.is_empty() && seen.insert(fnv(2, &b)) { seeds.push(Film { hevc, name: n, aus: a }); } } }
+    println!("{} seeds, {} HEVC and {} H.264, {fixed} of them films", seeds.len(), seeds.iter().filter(|f| f.hevc).count(), seeds.iter().filter(|f| !f.hevc).count());
+    std::panic::set_hook(Box::new(|i| eprintln!("PANIC {i}")));
+    let end = Instant::now() + Duration::from_secs(secs);
+    let seeds = std::sync::Arc::new(seeds);
+    let ex: std::sync::Arc<Vec<_>> = std::sync::Arc::new(seeds.iter().map(extras_or_none).collect());
+    let ts: Vec<_> = (0..4u64).map(|th| { let (seeds, ex) = (seeds.clone(), ex.clone()); std::thread::spawn(move || {
+        let mut d = dice(th + 100);
+        let (mut t, mut n, mut slow) = (Table::default(), [0u64; 2], [Duration::ZERO; 2]);
+        let mut top = [(0isize, 0isize); 2];
+        while Instant::now() < end {
+            let s = match d.r(3) { 0 => d.r(fixed), _ => d.r(seeds.len()) };
+            let f = &seeds[s];
+            let (hevc, h) = (f.hevc, f.hevc as usize);
+            let m = MARKS[d.r(6)];
+            let mut g: Vec<(bool, Au)> = f.aus.iter().enumerate().map(|(k, a)| (marked(m, kind_or(hevc, a), k), a.clone())).collect();
+            let mut did = Vec::new();
+            for _ in 0..1 + d.r(3) {
+                if g.is_empty() { break }
+                let a = d.r(g.len());
+                match d.r(15) {
+                    0 if !ex[s].is_empty() => { let e = &ex[s][d.r(ex[s].len())]; let k = d.r(3) == 0; g.insert(a, (k, e.1.clone())); did.push("sample more") }
+                    1 if !ex[s].is_empty() => { let e = &ex[s][d.r(ex[s].len())]; let i = d.r(g[a].1.len() + 1); g[a].1.splice(i..i, e.1.clone()); did.push("unit more") }
+                    2 => { g.remove(a); did.push("sample out") }
+                    3 if !g[a].1.is_empty() => { let i = d.r(g[a].1.len()); g[a].1.remove(i); did.push("unit out") }
+                    4 => { let c = g[a].clone(); g.insert(a, c); did.push("sample twice") }
+                    5 if a + 1 < g.len() => { g.swap(a, a + 1); did.push("samples swapped") }
+                    6 if !g[a].1.is_empty() => { let i = d.r(g[a].1.len()); let u = &mut g[a].1[i]; let k = d.r(u.len()); u[k..].fill(0); did.push("zeros") }
+                    7 => { g[a].1.clear(); did.push("sample emptied") }
+                    8 => { g[a].0 ^= true; did.push("mark turned") }
+                    9 if !hevc => { let n = d.r(20) as u32; let i = d.r(g[a].1.len() + 1); g[a].1.insert(i, hk::recovery(n)); did.push("recovery point") }
+                    _ => { if g[a].1.is_empty() { continue } let i = d.r(g[a].1.len()); let u = &mut g[a].1[i]; if u.is_empty() { continue }
+                        let at = if d.r(2) == 0 { d.r(u.len().min(12)) } else { d.r(u.len()) };
+                        match d.r(8) { 0..=2 => u[at] ^= 1 << d.r(8), 3 => u[at] = d.r(256) as u8, 4 => u[at] = [0, 255, 127, 128][d.r(4)], 5 => u.insert(at, d.r(256) as u8), 6 => { if u.len() > 3 { u.remove(at); } }
+                            _ => { let (o, k) = (d.r(u.len()), 1 + d.r(24)); let p: Vec<u8> = u[o..(o + k).min(u.len())].to_vec(); u.splice(at..at, p); } }
+                        did.push("bytes") }
+                }
+            }
+            let by_length = d.r(2) == 0;
+            let seek = if d.r(6) == 0 { d.r(g.len().max(1)) } else { usize::MAX };
+            let mut o = Vec::new();
+            for (k, (key, a)) in g.iter().enumerate() {
+                if k == seek { o.push((-6, Op::Reset)); }
+                o.push((k as i64, Op::Key(*key)));
+                if by_length { o.push((k as i64, Op::Sample(lengths(a)))); } else { o.push((k as i64, Op::Annexb(codes(a)))); o.push((k as i64, Op::End)); }
+            }
+            let at = Instant::now();
+            let (got, mem) = peak(|| catch_unwind(AssertUnwindSafe(|| run(hevc, 5, &o, false))));
+            slow[h] = slow[h].max(at.elapsed());
+            n[h] += 1;
+            let c = if hevc { "HEVC" } else { "H.264" };
+            let Ok(nw) = got else { t.add(format!("{c} PANIC in 3f93b4c09"), 0, || format!("{} {did:?} {o:?}", f.name)); continue };
+            top[h].0 = top[h].0.max(mem);
+            if n[h] % 4 != 0 { continue }
+            t.add(format!("{c} 0 compared"), 0, String::new);
+            let (od, omem) = peak(|| catch_unwind(AssertUnwindSafe(|| run(hevc, 4, &o, false))));
+            top[h] = (top[h].0.max(mem), top[h].1.max(omem));
+            if mem > omem * 2 + (1 << 20) { t.add(format!("{c} MEMORY more than twice that of 40b0fd397 and 1 MB"), 0, || format!("{} {did:?}: {mem} against {omem}", f.name)); }
+            let Ok(od) = od else { t.add(format!("{c} panic in 40b0fd397"), 0, String::new); continue };
+            let Ok(z) = catch_unwind(AssertUnwindSafe(|| run(hevc, 0, &o, false))) else { continue };
+            let told = |r: &Run| !r.errs.is_empty() || r.lost > 0 || r.refused;
+            let k = match (told(&od), told(&nw)) {
+                (false, false) if od.frames == nw.frames => "1 whole at both, the same pictures",
+                (false, false) if nw.lead > 0 => "2 whole at both, fewer now: a lead-in told",
+                (false, false) => "3 WHOLE AT BOTH, OTHER PICTURES",
+                (false, true) => "4 whole at 40b0fd397, a loss told now",
+                (true, false) => "5 a loss told at 40b0fd397, whole now",
+                _ => "6 a loss at both",
+            };
+            let k = if k.starts_with('3') { format!("{k} | {}", f.name) } else { k.into() };
+            t.add(format!("{c} {k}"), 0, || format!("{} by length {by_length}, marks {m:?} {did:?}: {} then, {} now, lost {} {:?}", f.name, od.frames.len(), nw.frames.len(), nw.lost, nw.errs.first()));
+            if !told(&z) { t.add(format!("{c} 7 whole at f4fc79fb1: {}", if told(&nw) { "a loss told now" } else if z.frames == nw.frames { "the same pictures" } else { "OTHER PICTURES NOW" }), 0, || format!("{} by length {by_length}, marks {m:?} {did:?} {} {}", f.name, z.frames.len(), nw.frames.len())); }
+        }
+        (t, n, slow, top)
+    }) }).collect();
+    let mut all = Table::default();
+    for h in ts { let (t, n, slow, top) = h.join().unwrap(); println!("films: HEVC {}, H.264 {}; slowest {:?} and {:?}; most memory 3f93b4c09 / 40b0fd397: HEVC {:?}, H.264 {:?}", n[1], n[0], slow[1], slow[0], top[1], top[0]); all.join(t); }
+    all.print();
+}
+fn extras_or_none(f: &Film) -> Vec<(String, Au)> { catch_unwind(AssertUnwindSafe(|| extras(f))).unwrap_or_default() }
+fn kind_or(hevc: bool, a: &Au) -> char { catch_unwind(AssertUnwindSafe(|| kind(hevc, a))).unwrap_or('p') }
+fn main() {
+    let a: Vec<String> = std::env::args().collect();
+    let num = |i: usize| a.get(i).and_then(|s| s.parse().ok()).unwrap_or(0u64);
+    match a[1].as_str() { "n1" => n1(), "n1b" => n1b(), "diff" => diff(num(2), false), "more" => diff(0, true), "hunt" => hunt(num(2), num(3)), "bound" => bound(), "long" => long(), "far" => far(), "show" => show(a[2] == "hevc", &a[3], &a[4]), "ways" => ways(), "mutate" => mutate(num(2), &a[3..]), "replay" => replay(a[2] == "hevc", &a[3]), _ => panic!("a mode") }
+}
