@@ -2,9 +2,11 @@
 // CHARTER: Kernel — kernel-by-ruling (R90; NATIVENET: the one network stack of both processors; no policy, no store)
 //! NATIVENET: the network stack: smoltcp's interfaces, the sockets on them (`sock.rs`), una-abi's calls 121 to 132 (`calls.rs`).
 //!
-//! **One lock, short holds.** [`STACK`] is held with interrupts masked for a few packets or one call's look, never across a
-//! sleep and never across a driver: packets wait in queues (`dev.rs`). So nobody is switched out or ended inside it, and
-//! the `Drop` of a socket may take it.
+//! **One lock, and nobody waits for it masked.** The task that moves the packets holds [`STACK`] for a turn as an ordinary
+//! task, which may be switched out. A call holds it only to look or to copy one piece, masked, so that it cannot be ended
+//! inside; when it is taken the call sleeps ([`enter`]). So a call has no memory of its own on its stack when it asks for
+//! the stack: it may be ended there. What may not sleep asks a socket's [`Mark`](sock::Mark) instead: its readiness, who waits for it, and
+//! that its last handle is gone. No driver runs under the lock: packets wait in queues (`dev.rs`).
 //!
 //! **One task moves everything.** `net-stack` ([`task`]) sleeps on [`BELL`] until a call queued something, or until the time smoltcp
 //! named. A call only changes its socket and rings.
@@ -20,7 +22,7 @@ mod sock;
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 use core::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-use core::sync::atomic::{AtomicBool, AtomicU32, Ordering::*};
+use core::sync::atomic::{fence, AtomicBool, AtomicU32, AtomicU64, Ordering::*};
 
 use smoltcp::iface::{Config, Interface, SocketHandle, SocketSet};
 use smoltcp::socket::tcp::{self, State};
@@ -30,9 +32,11 @@ use smoltcp::wire::{HardwareAddress, IpAddress, IpCidr};
 use una_abi::*;
 
 use crate::childio::{self, Rows};
-use crate::drivers::masklock::MaskedMutex;
+use crate::arch::IrqMask;
+use crate::arch::sched::FutexWait;
+use crate::sync::{Mutex, MutexGuard};
 use crate::usermem::{self, Ask, Pool, What};
-use sock::Sock;
+use sock::{Id, Sock};
 
 /// Packets of one link handled in one hold of the lock.
 const AT_ONCE: usize = 16;
@@ -41,7 +45,15 @@ const LOOK_MS: u64 = 250;
 /// smoltcp reads and writes packets on it. Deeper than a plain task's.
 const TASK_STACK: usize = 64 * 1024;
 
-static STACK: MaskedMutex<Option<Box<Stack>>> = MaskedMutex::new(None);
+static STACK: Mutex<Option<Box<Stack>>> = Mutex::new(None);
+/// Somebody sleeps for the lock; counted up when it is free again.
+static WANTED: AtomicBool = AtomicBool::new(false);
+static FREE: AtomicU32 = AtomicU32::new(0);
+/// A socket's last handle is gone ([`Stack::reap`]).
+static GONE: AtomicBool = AtomicBool::new(false);
+/// The longest hold in nanoseconds: by a call, which is masked, and by the task, which is not.
+pub static MASKED_MOST: AtomicU64 = AtomicU64::new(0);
+pub static TURN_MOST: AtomicU64 = AtomicU64::new(0);
 /// Counted up when there is something to do.
 static BELL: AtomicU32 = AtomicU32::new(0);
 static TASK: AtomicBool = AtomicBool::new(false);
@@ -123,14 +135,55 @@ fn now() -> Instant {
     Instant::from_millis(crate::clock::stack_ms())
 }
 
-/// The stack, for a moment. Whoever is to be woken is, after it.
-fn with<R>(f: impl FnOnce(&mut Stack) -> R) -> R {
-    let (r, woken, rung) = {
-        let mut g = STACK.lock();
-        let s = g.get_or_insert_with(|| Box::new(Stack::new()));
-        let r = f(s);
-        (r, s.woken.take(), core::mem::take(&mut s.rung))
+type Held = MutexGuard<'static, Option<Box<Stack>>>;
+
+/// The lock for a call. It may sleep for it, and be ended there: the caller has nothing on its stack that must be dropped.
+fn enter() -> (Held, IrqMask) {
+    /// The other calls hold it for less than this many looks.
+    const LOOKS: usize = 200;
+    let look = || {
+        let mask = IrqMask::new();
+        STACK.try_lock().map(|g| (g, mask))
     };
+    loop {
+        for _ in 0..LOOKS {
+            if let Some(g) = look() {
+                return g;
+            }
+            core::hint::spin_loop();
+        }
+        let seen = FREE.load(Acquire);
+        WANTED.store(true, SeqCst);
+        fence(SeqCst); // the wish before the look: see `leave`
+        if let Some(g) = look() {
+            return g;
+        }
+        if let FutexWait::Killed = crate::arch::sched::futex_wait_until(word_key(&FREE), FREE.as_ptr() as u64, seen, crate::futex::NEVER) {
+            crate::arch::sched::yield_now();
+        }
+    }
+}
+
+fn leave(g: Held) {
+    drop(g);
+    fence(SeqCst); // free before the question
+    if WANTED.swap(false, SeqCst) {
+        FREE.fetch_add(1, AcqRel);
+        crate::arch::sched::futex_wake(word_key(&FREE), usize::MAX);
+    }
+}
+
+/// `f` on the stack. Whoever is to be woken is, after it.
+fn run_on<R>(mut g: Held, most: &AtomicU64, f: impl FnOnce(&mut Stack) -> R) -> R {
+    let t = crate::arch::boot_ns();
+    let s = g.get_or_insert_with(|| Box::new(Stack::new()));
+    if GONE.swap(false, AcqRel) {
+        s.reap();
+    }
+    let r = f(s);
+    let (woken, rung) = (s.woken.take(), core::mem::take(&mut s.rung));
+    leave(g);
+    most.fetch_max(crate::arch::boot_ns().saturating_sub(t), Relaxed);
     childio::wake(&woken);
     if rung {
         ring();
@@ -138,14 +191,20 @@ fn with<R>(f: impl FnOnce(&mut Stack) -> R) -> R {
     r
 }
 
-fn bell_key() -> u64 {
-    crate::futex::kernel_key(BELL.as_ptr().cast())
+/// `f` on the stack, for a call: no more than a look, or the copy of one piece.
+fn with<R>(f: impl FnOnce(&mut Stack) -> R) -> R {
+    let (g, _mask) = enter();
+    run_on(g, &MASKED_MOST, f)
+}
+
+fn word_key(word: &'static AtomicU32) -> u64 {
+    crate::futex::kernel_key(word.as_ptr().cast())
 }
 
 /// There is something to do for the task.
 pub fn ring() {
     BELL.fetch_add(1, AcqRel);
-    crate::arch::sched::futex_wake(bell_key(), usize::MAX);
+    crate::arch::sched::futex_wake(word_key(&BELL), usize::MAX);
 }
 
 /// Start the task that moves the packets, once.
@@ -170,7 +229,8 @@ fn begin() {
 fn task(_: usize) {
     loop {
         let seen = BELL.load(Acquire);
-        let until = match with(Stack::run) {
+        // Whoever else has the lock is a call: masked on another core, and done in a moment.
+        let until = match run_on(STACK.lock(), &TURN_MOST, Stack::run) {
             Some(0) => {
                 crate::arch::sched::yield_now();
                 continue;
@@ -178,7 +238,7 @@ fn task(_: usize) {
             Some(ms) => now_ms() + ms,
             None => crate::futex::NEVER,
         };
-        crate::arch::sched::futex_wait_until(bell_key(), BELL.as_ptr() as u64, seen, until);
+        crate::arch::sched::futex_wait_until(word_key(&BELL), BELL.as_ptr() as u64, seen, until);
     }
 }
 
@@ -232,6 +292,15 @@ impl Stack {
         });
         let own = Link { iface, set: SocketSet::new(Vec::new()), dev };
         Stack { own, socks: Vec::new(), serial: 0, orphans: Vec::new(), woken: Rows::new(), rung: false }
+    }
+
+    /// Close the sockets whose last handle is gone.
+    fn reap(&mut self) {
+        for i in 0..self.socks.len() {
+            if let Some(id) = self.socks[i].as_ref().filter(|s| s.mark.gone.load(Acquire)).map(|s| Id(i, s.serial)) {
+                self.close(id);
+            }
+        }
     }
 
     fn link(&mut self, on: On) -> &mut Link {

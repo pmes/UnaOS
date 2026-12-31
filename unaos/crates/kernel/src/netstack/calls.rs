@@ -2,27 +2,31 @@
 // CHARTER: Kernel — kernel-by-ruling (R90; NATIVENET: una-abi's SYS_NET_*, one body for both processors; no policy, no store)
 //! una-abi's calls 121 to 132, and a socket as an object of the handle table (`handle.rs`).
 //!
-//! A call may be ended at any sleep and its stack is never dropped: what it works on is the row's ([`Using`]), and nothing
-//! here keeps a lock or memory across [`wait`]'s sleep.
+//! A call may be ended at any sleep and its stack is never dropped. To ask for the stack is such a sleep (`with`): what a call
+//! works on is the row's ([`Using`]), and memory is made and given away inside, or gone before the next question.
 
 use alloc::sync::Arc;
 use alloc::vec::Vec;
+use core::sync::atomic::Ordering::*;
 use core::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV6};
 
 use una_abi::*;
 
-use super::sock::{Id, Look};
+use super::sock::{Id, Look, Mark, PIECE};
 use super::{now_ms, with, Stack};
 use crate::childio;
 use crate::handle::{self, Caller, Object, ObjectRef, Using};
 use crate::usermem;
 
 /// A socket. All handles of it, in whatever program, are this one object; it goes with the last.
-pub struct NetSocket(Id);
+pub struct NetSocket(Id, Arc<Mark>);
 
 impl Drop for NetSocket {
+    /// Interrupts may be masked and nothing may wait: the stack closes the socket at the next chance it has.
     fn drop(&mut self) {
-        with(|s| s.close(self.0));
+        self.1.gone.store(true, Release);
+        super::GONE.store(true, Release);
+        super::ring();
     }
 }
 
@@ -35,97 +39,89 @@ fn on<T>(id: Id, f: impl FnOnce(&mut Stack) -> T) -> T {
     })
 }
 
-/// Ask `f` until it has an answer: at most `ns` nanoseconds (0 = for ever), then `late`.
-fn wait<T>(c: &Caller, id: Id, ns: u64, late: i64, mut f: impl FnMut(&mut Stack) -> Look<T>) -> Result<T, i64> {
-    let until = if ns == 0 { crate::futex::NEVER } else { crate::futex::deadline(now_ms(), ns) };
+/// Ask `f` until it has an answer: at most as long as the option `limit` says, then `late`.
+fn wait<T>(c: &Caller, id: Id, limit: u64, late: i64, mut f: impl FnMut(&mut Stack) -> Look<T>) -> Result<T, i64> {
+    let mut until = None;
     loop {
         let seen = childio::seen(c);
-        let got = on(id, |s| {
+        let (got, end) = on(id, |s| {
             let r = f(s);
+            let mut end = crate::futex::NEVER;
             if let (Ok(None), Ok(s)) = (&r, s.sock(id)) {
-                s.watch.add(c.row);
+                s.mark.watch.lock().add(c.row);
+                let ns = s.timeout(limit);
+                if ns != 0 {
+                    end = crate::futex::deadline(now_ms(), ns);
+                }
             }
-            r
-        })?;
-        match got {
+            (r, end)
+        });
+        let end = *until.get_or_insert(end);
+        match got? {
             Some(v) => return Ok(v),
             None if c.nowait => return Err(EAGAIN),
-            None if now_ms() >= until => return Err(late),
-            None => childio::sleep(c, seen, until)?,
+            None if now_ms() >= end => return Err(late),
+            None => childio::sleep(c, seen, end)?,
         }
     }
 }
 
+/// A socket that is on the stack gets a handle, in the hold that made it.
+fn name(s: &mut Stack, row: usize, id: Id) -> Result<u64, i64> {
+    s.publish(id.0);
+    let mark = s.sock(id)?.mark.clone();
+    handle::install(row, Arc::new(NetSocket(id, mark)) as ObjectRef)
+}
+
 impl NetSocket {
-    fn new(slot: usize, family: u16, kind: u64) -> Result<ObjectRef, i64> {
-        super::begin();
-        with(|s| s.open(slot, family, kind)).map(|id| Arc::new(NetSocket(id)) as ObjectRef)
-    }
-
-    fn is_stream(&self) -> Result<bool, i64> {
-        with(|s| s.sock(self.0).map(|s| s.is_stream()))
-    }
-
-    fn timeout(&self, option: u64) -> Result<u64, i64> {
-        with(|s| s.sock(self.0).map(|s| s.timeout(option)))
-    }
-
     /// Up to `len` bytes, or one datagram: how many, who sent it, and whether some of it was cut off.
     fn recv(&self, c: &Caller, len: usize, peek: bool, out: &mut dyn FnMut(&[u8]) -> Result<(), i64>) -> Result<(usize, Option<SocketAddr>, bool), i64> {
-        let (id, ns) = (self.0, self.timeout(NET_OPT_READ_TIMEOUT)?);
-        if !self.is_stream()? {
-            let Some(l) = wait(c, id, ns, EAGAIN, |s| s.letter(id))? else { return Ok((0, None, false)) };
-            let (n, from, cut) = (l.data.len().min(len), l.from, l.data.len() > len);
-            let r = out(&l.data[..n]);
-            if peek || r.is_err() {
-                on(id, |s| s.unletter(id, l));
-            }
-            return r.map(|()| (n, Some(from), cut));
+        let id = self.0;
+        if !self.1.stream {
+            let Some(l) = wait(c, id, NET_OPT_READ_TIMEOUT, EAGAIN, |s| s.letter(id, peek))? else { return Ok((0, None, false)) };
+            let n = l.data.len().min(len);
+            out(&l.data[..n])?; // a bad buffer loses the datagram
+            return Ok((n, Some(l.from), l.data.len() > len));
         }
         if len == 0 {
             return Ok((0, None, false));
         }
-        /// Copied in one go: the most a buffer has by default.
-        const PIECE: usize = 128 * 1024;
         loop {
-            // First whether there is anything, then a buffer for it: none is kept while this sleeps.
-            wait(c, id, ns, EAGAIN, |s| s.look(id, &mut [0]))?;
-            let mut b = usermem::try_zeroed(len.min(PIECE)).ok_or(ENOMEM)?;
-            let Some((at, n)) = on(id, |s| s.look(id, &mut b))? else { continue };
+            let (at, b, from) = wait(c, id, NET_OPT_READ_TIMEOUT, EAGAIN, |s| Ok(s.look(id, len.min(PIECE))?.map(|(at, b)| (at, b, s.peer(id)))))?;
+            let n = b.len();
             if n > 0 {
-                out(&b[..n])?;
+                out(&b)?;
             }
+            drop(b); // the next question may be the last
             // Taken once the program has them: a bad buffer loses none. False: another reader was first.
             if n == 0 || peek || on(id, |s| s.take(id, at, n)) {
-                return Ok((n, with(|s| s.peer(id)), false));
+                return Ok((n, from, false));
             }
         }
     }
 
     fn send(&self, c: &Caller, to: Option<SocketAddr>, data: &[u8]) -> Result<usize, i64> {
-        let (id, ns) = (self.0, self.timeout(NET_OPT_WRITE_TIMEOUT)?);
-        if self.is_stream()? {
+        let id = self.0;
+        if self.1.stream {
             if to.is_some() {
                 return Err(EISCONN);
             }
-            return wait(c, id, ns, EAGAIN, |s| s.write(id, data));
+            return wait(c, id, NET_OPT_WRITE_TIMEOUT, EAGAIN, |s| s.write(id, data));
         }
-        let to = match to {
-            Some(to) => to,
-            None => with(|s| s.peer(id)).ok_or(EDESTADDRREQ)?,
-        };
-        wait(c, id, ns, EAGAIN, |s| s.send(id, to, data))
+        wait(c, id, NET_OPT_WRITE_TIMEOUT, EAGAIN, |s| {
+            let to = to.or_else(|| s.peer(id)).ok_or(EDESTADDRREQ)?;
+            s.send(id, to, data)
+        })
     }
 
     fn connect(&self, c: &Caller, to: Option<SocketAddr>) -> Result<(), i64> {
         let id = self.0;
-        if !self.is_stream()? {
+        if !self.1.stream {
             return on(id, |s| s.connect_datagram(id, to));
         }
         let to = to.ok_or(EINVAL)?;
         on(id, |s| s.connect(id, to))?;
-        let ns = self.timeout(NET_OPT_WRITE_TIMEOUT)?;
-        match wait(c, id, ns, EINPROGRESS, |s| s.connected(id)) {
+        match wait(c, id, NET_OPT_WRITE_TIMEOUT, EINPROGRESS, |s| s.connected(id)) {
             Err(EAGAIN) if c.nowait => Err(EINPROGRESS),
             r => r,
         }
@@ -133,16 +129,12 @@ impl NetSocket {
 
     fn accept(&self, c: &Caller) -> Result<(u64, SocketAddr), i64> {
         let id = self.0;
-        let ns = self.timeout(NET_OPT_READ_TIMEOUT)?;
-        let (new, from) = wait(c, id, ns, EAGAIN, |s| s.accept(id))?;
-        let o = Arc::new(NetSocket(new));
-        match handle::install(c.row, o.clone()) {
-            Ok(h) => Ok((h, from)),
-            Err(e) => {
-                on(id, |s| s.unaccept(id, new)); // the object's drop finds nothing any more
-                Err(e)
-            }
-        }
+        wait(c, id, NET_OPT_READ_TIMEOUT, EAGAIN, |s| {
+            let Some((new, from)) = s.accept(id)? else { return Ok(None) };
+            // No handle for it: the connection is the listener's next again.
+            let h = name(s, c.row, new).inspect_err(|_| s.unaccept(id, new))?;
+            Ok(Some((h, from)))
+        })
     }
 }
 
@@ -166,16 +158,11 @@ impl Object for NetSocket {
     }
 
     fn ready(&self, _: &Caller, want: u32) -> u32 {
-        with(|s| s.ready(self.0)) & (want | POLL_END)
+        self.1.bits.load(SeqCst) & (want | POLL_END)
     }
 
     fn watch(&self, c: &Caller) {
-        with(|s| {
-            s.publish(self.0.0); // from here on a change is one
-            if let Ok(s) = s.sock(self.0) {
-                s.watch.add(c.row);
-            }
-        });
+        self.1.watch.lock().add(c.row);
     }
 
     fn as_socket(&self) -> Option<&NetSocket> {
@@ -185,20 +172,20 @@ impl Object for NetSocket {
 
 /// Close handle `h` when it is the last of a stream that is to wait for its goodbye (LINGER). `None`: it is not.
 pub fn close(c: &Caller, h: u64) -> Option<i64> {
-    let (ends, ms) = {
+    let id = {
         let o = handle::get(c.row, h).ok()?;
-        let id = o.as_socket()?.0;
-        let ms = with(|s| s.sock(id).map_or(NET_LINGER_OFF, |s| s.linger()));
-        if ms == 0 || ms == NET_LINGER_OFF || Arc::strong_count(&o) != 2 {
+        let s = o.as_socket()?;
+        let ms = s.1.linger.load(Relaxed);
+        if c.nowait || ms == 0 || ms == NET_LINGER_OFF || Arc::strong_count(&o) != 2 {
             return None;
         }
-        (with(|s| s.ends(id))?, ms)
+        (s.0, ms)
     };
+    let (ends, until) = (with(|s| s.ends(id.0))?, now_ms() + id.1);
     if let Err(e) = handle::close(c.row, h) {
         return Some(e);
     }
-    let until = now_ms() + ms;
-    while !c.nowait && now_ms() < until && !with(|s| s.said(ends.0, ends.1)) {
+    while now_ms() < until && !with(|s| s.said(ends.0, ends.1)) {
         // Nobody can wait for a socket that is gone, so this looks again.
         if childio::sleep(c, childio::seen(c), until.min(now_ms() + 10)).is_err() {
             break;
@@ -275,8 +262,13 @@ pub fn syscall(nr: u64, a: [u64; 4], c: &Caller) -> i64 {
 fn fulfil(nr: u64, [a0, a1, a2, a3]: [u64; 4], c: &Caller) -> Result<i64, i64> {
     match nr {
         SYS_NET_SOCKET => {
-            let o = NetSocket::new(usermem::caller_slot(), u16::try_from(a0).map_err(|_| EAFNOSUPPORT)?, a1)?;
-            return handle::install(c.row, o).map(|h| h as i64);
+            let family = u16::try_from(a0).map_err(|_| EAFNOSUPPORT)?;
+            super::begin();
+            return with(|s| {
+                let id = s.open(usermem::caller_slot(), family, a1)?;
+                name(s, c.row, id) // without a handle it is gone again
+            })
+            .map(|h| h as i64);
         }
         SYS_NET_RESOLVE => return super::names::sys_resolve(c, a0, a1, a2, a3),
         _ => {}
@@ -289,12 +281,12 @@ fn fulfil(nr: u64, [a0, a1, a2, a3]: [u64; 4], c: &Caller) -> Result<i64, i64> {
             return Err(EINVAL);
         }
         let to = address(&m.addr)?;
-        let stream = using(Vec::new())?.object().as_socket().ok_or(ENOTSOCK)?.is_stream()?;
+        let stream = using(Vec::new())?.object().as_socket().ok_or(ENOTSOCK)?.1.stream;
         let len = usize::try_from(m.len).unwrap_or(usize::MAX);
         if !stream && len > usize::from(u16::MAX) {
             return Err(EMSGSIZE);
         }
-        let mut b = usermem::try_zeroed(len.min(FILE_IO_MAX)).ok_or(ENOMEM)?;
+        let mut b = usermem::try_zeroed(if stream { len.min(PIECE) } else { len }).ok_or(ENOMEM)?;
         if !b.is_empty() {
             (c.copy_in)(&mut b, m.buf)?;
         }

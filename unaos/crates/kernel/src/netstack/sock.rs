@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // CHARTER: Kernel — kernel-by-ruling (R90; NATIVENET: what a socket is and does; no policy, no store)
-//! The sockets. Everything here happens under the stack's lock and nothing waits: what cannot be answered yet is `Ok(None)`.
+//! The sockets. All but a [`Mark`] is under the stack's lock, and nothing here waits: what cannot be answered yet is `Ok(None)`.
 //!
 //! **Listening** is done here and not in smoltcp, whose listener holds one connection and refuses the next. The first packet
 //! of a connection finds its listener in [`Stack::knock`], which makes a smoltcp socket for it alone and puts it in the queue.
@@ -11,7 +11,9 @@
 
 use alloc::boxed::Box;
 use alloc::collections::VecDeque;
+use alloc::sync::Arc;
 use alloc::vec::Vec;
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::*};
 use core::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
 use smoltcp::iface::SocketHandle;
@@ -21,6 +23,7 @@ use una_abi::*;
 
 use super::{meant, now_ms, random, Charge, On, Stack};
 use crate::childio::Rows;
+use crate::drivers::masklock::MaskedMutex;
 
 /// Sockets of the whole machine. A program has as many as it has handles.
 const SOCKS_MAX: usize = 16_384;
@@ -31,6 +34,8 @@ const PORTS: core::ops::Range<u16> = 32_768..49_152;
 /// A connection's buffers each way, as Linux begins; datagrams that wait to be read, as Linux has it.
 const STREAM_BUF: u64 = 128 * 1024;
 const DATAGRAM_BUF: u64 = 212_992;
+/// The most bytes copied in one hold of the lock.
+pub const PIECE: usize = 64 * 1024;
 /// What a waiting datagram costs beside its bytes.
 const DATAGRAM_COST: usize = 128;
 /// The longest datagram: a packet's 65,535 bytes less its headers (IPv6 does not count its own).
@@ -45,8 +50,28 @@ const KNOCK_S: u64 = 60;
 /// An answer, or not yet.
 pub type Look<T> = Result<Option<T>, i64>;
 
+/// What can be asked of a socket without the stack: masked, or where nothing may sleep.
+pub struct Mark {
+    pub stream: bool,
+    /// The last handle is gone. The next one that has the stack closes the socket.
+    pub gone: AtomicBool,
+    /// `POLL_*` as they were when the socket last changed.
+    pub bits: AtomicU32,
+    /// `NET_OPT_LINGER`.
+    pub linger: AtomicU64,
+    /// Who waits for it. Masked for a few instructions.
+    pub watch: MaskedMutex<Rows>,
+}
+
+impl Mark {
+    fn new(stream: bool, linger: u64) -> Arc<Mark> {
+        Arc::new(Mark { stream, gone: AtomicBool::new(false), bits: AtomicU32::new(0), linger: AtomicU64::new(linger), watch: MaskedMutex::new(Rows::new()) })
+    }
+}
+
 pub struct Sock {
     pub serial: u64,
+    pub mark: Arc<Mark>,
     v6: bool,
     opt: [u64; OPTIONS],
     /// Where it is, once it is anywhere.
@@ -58,9 +83,6 @@ pub struct Sock {
     what: What,
     /// Whose budget: this is the socket's own share.
     charge: Charge,
-    pub watch: Rows,
-    /// What [`Stack::publish`] saw last.
-    bits: u32,
     /// The person is being asked whether it may send.
     pub asking: bool,
 }
@@ -120,7 +142,8 @@ struct Datagram {
 pub struct Letter {
     pub from: SocketAddr,
     pub data: Vec<u8>,
-    _charge: Charge,
+    /// `None`: a copy that is on its way to the program.
+    _charge: Option<Charge>,
 }
 
 impl Datagram {
@@ -162,7 +185,7 @@ impl Sock {
     }
 
     pub fn is_stream(&self) -> bool {
-        !matches!(self.what, What::Datagram(_))
+        self.mark.stream
     }
 
     pub fn connecting(&self) -> bool {
@@ -171,10 +194,6 @@ impl Sock {
 
     pub fn timeout(&self, option: u64) -> u64 {
         self.o(option)
-    }
-
-    pub fn linger(&self) -> u64 {
-        self.o(NET_OPT_LINGER)
     }
 
     /// An address as this socket's program sees it.
@@ -238,7 +257,8 @@ impl Stack {
         opt[NET_OPT_RECV_SIZE as usize] = size;
         opt[NET_OPT_SEND_SIZE as usize] = size;
         let charge = Charge::new(slot, core::mem::size_of::<Sock>())?;
-        self.put(Sock { serial: 0, v6, opt, local: None, bound: false, err: None, what, charge, watch: Rows::new(), bits: 0, asking: false })
+        let mark = Mark::new(kind == NET_STREAM, NET_LINGER_OFF);
+        self.put(Sock { serial: 0, mark, v6, opt, local: None, bound: false, err: None, what, charge, asking: false })
     }
 
     fn put(&mut self, mut s: Sock) -> Result<Id, i64> {
@@ -459,7 +479,8 @@ impl Stack {
         let charge = Charge::new(slot, core::mem::size_of::<Sock>())?;
         let s = self.sock(id)?;
         let (v6, opt) = (s.v6, s.opt);
-        let new = Sock { serial: 0, v6, opt, local: None, bound: false, err: None, what: What::Stream(Stream::new()), charge, watch: Rows::new(), bits: 0, asking: false };
+        let mark = Mark::new(true, opt[NET_OPT_LINGER as usize]);
+        let new = Sock { serial: 0, mark, v6, opt, local: None, bound: false, err: None, what: What::Stream(Stream::new()), charge, asking: false };
         let new = self.put(new)?;
         let k = match &mut self.sock(id)?.what {
             What::Listener(l) => l.queue.remove(at),
@@ -635,13 +656,13 @@ impl Stack {
         if data.is_empty() {
             return Ok(Some(0));
         }
-        let n = c.send_slice(data).map_err(|_| EPIPE)?;
+        let n = c.send_slice(&data[..data.len().min(PIECE)]).map_err(|_| EPIPE)?;
         self.rung |= n > 0;
         Ok((n > 0).then_some(n))
     }
 
-    /// Copy what a stream has to read, and where that began. `n` = 0 is the end.
-    pub fn look(&mut self, id: Id, b: &mut [u8]) -> Look<(u64, usize)> {
+    /// A copy of what a stream has to read, up to `len` bytes, and where that began. Empty is the end.
+    pub fn look(&mut self, id: Id, len: usize) -> Look<(u64, Vec<u8>)> {
         let s = self.sock(id)?;
         let What::Stream(t) = &s.what else { return Err(ENOTCONN) };
         let (taken, over) = (t.taken, t.read_over);
@@ -651,18 +672,19 @@ impl Stack {
             _ => {}
         }
         let at = t.at.as_ref().map(|(on, h, _)| (*on, *h));
-        let (mut n, mut more) = (0, false);
+        let (mut b, mut more) = (Vec::new(), false);
         if let Some((on, h)) = at {
             let c = self.link(on).tcp(h);
-            n = c.peek_slice(b).unwrap_or(0);
             more = c.may_recv();
+            b = crate::usermem::try_zeroed(c.recv_queue().min(len)).ok_or(ENOMEM)?;
+            c.peek_slice(&mut b).map_err(|_| EIO)?;
         }
-        if n == 0 {
+        if b.is_empty() {
             if let Some(e) = self.sock(id)?.err.take() {
                 return Err(e);
             }
         }
-        Ok((n > 0 || over || !more).then_some((taken, n)))
+        Ok((!b.is_empty() || over || !more).then_some((taken, b)))
     }
 
     /// Take `n` bytes that were looked at. False: another reader was first.
@@ -686,33 +708,23 @@ impl Stack {
         true
     }
 
-    /// The next datagram, taken off; `None`: reading was shut down.
-    pub fn letter(&mut self, id: Id) -> Look<Option<Letter>> {
+    /// The next datagram, taken off, or a copy of it; `None`: reading was shut down.
+    pub fn letter(&mut self, id: Id, peek: bool) -> Look<Option<Letter>> {
         let s = self.sock(id)?;
         if let Some(e) = s.err.take() {
             return Err(e);
         }
         let What::Datagram(d) = &mut s.what else { return Err(EINVAL) };
-        match d.queue.pop_front() {
-            Some(l) => {
-                d.bytes -= l.data.len() + DATAGRAM_COST;
-                Ok(Some(Some(Letter { from: s.shown(l.from), ..l })))
-            }
-            None if d.read_over => Ok(Some(None)),
-            None => Ok(None),
-        }
-    }
-
-    /// It was only looked at, or the program could not have it.
-    pub fn unletter(&mut self, id: Id, l: Letter) {
-        if let Ok(Sock { what: What::Datagram(d), .. }) = self.sock(id) {
-            d.bytes += l.data.len() + DATAGRAM_COST;
-            let from = match l.from.ip() {
-                IpAddr::V6(ip) => ip.to_ipv4_mapped().map_or(l.from, |ip| SocketAddr::new(ip.into(), l.from.port())),
-                _ => l.from,
-            };
-            d.queue.push_front(Letter { from, ..l });
-        }
+        let Some(first) = d.queue.front() else { return Ok(d.read_over.then_some(None)) };
+        let l = if peek {
+            let mut data = Vec::new();
+            data.try_reserve_exact(first.data.len()).map_err(|_| ENOMEM)?;
+            data.extend_from_slice(&first.data);
+            Some(Letter { from: first.from, data, _charge: None })
+        } else {
+            d.queue.pop_front().inspect(|l| d.bytes -= l.data.len() + DATAGRAM_COST)
+        };
+        Ok(Some(l.map(|l| Letter { from: s.shown(l.from), ..l })))
     }
 
     /// Where a datagram without an address goes.
@@ -820,7 +832,7 @@ impl Stack {
             return;
         }
         copy.extend_from_slice(data);
-        d.queue.push_back(Letter { from, data: copy, _charge: charge });
+        d.queue.push_back(Letter { from, data: copy, _charge: Some(charge) });
         d.bytes += cost;
         self.publish(i);
     }
@@ -912,6 +924,9 @@ impl Stack {
             _ => v,
         };
         s.opt[option as usize] = v;
+        if option == NET_OPT_LINGER {
+            s.mark.linger.store(v, Relaxed);
+        }
         Ok(0)
     }
 
@@ -1002,13 +1017,6 @@ impl Stack {
     }
 
     /// Which of `POLL_*` would not wait now.
-    pub fn ready(&mut self, id: Id) -> u32 {
-        if self.sock(id).is_err() {
-            return POLL_END;
-        }
-        self.bits_of(id.0)
-    }
-
     fn bits_of(&mut self, i: usize) -> u32 {
         let on = |b: bool, bit| if b { bit } else { 0 };
         let Some(s) = self.socks[i].as_deref() else { return 0 };
@@ -1043,13 +1051,14 @@ impl Stack {
             return;
         }
         let now = self.bits_of(i);
-        if let Some(s) = self.socks[i].as_deref_mut() {
-            if now & !s.bits != 0 {
-                for row in s.watch.take().iter() {
+        if let Some(s) = self.socks[i].as_deref() {
+            // The bits before the list: who puts itself on the list after this looks at the bits after that.
+            if now & !s.mark.bits.swap(now, SeqCst) != 0 {
+                let who = s.mark.watch.lock().take();
+                for row in who.iter() {
                     self.woken.add(row);
                 }
             }
-            s.bits = now;
         }
     }
 }

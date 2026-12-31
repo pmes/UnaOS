@@ -299,6 +299,9 @@ fn net_selftest() {
     let mt = crate::shell::vfs_mount_table();
     let Some(bytes) = file(&mt, PATH) else { return not_run("/apps/FILES.ELF could not be read") };
     let base = crate::netstack::sockets();
+    use core::sync::atomic::Ordering::Relaxed;
+    crate::netstack::MASKED_MOST.store(0, Relaxed);
+    crate::netstack::TURN_MOST.store(0, Relaxed);
     let status = match run(&bytes, &["files", "net"], crate::startinfo::StartInfo { env: alloc::vec::Vec::new(), args: b"files\0net\0".to_vec(), folder: None, program: Some(PATH.to_string()) }) {
         Ok(s) => s,
         Err(why) => return not_run(why),
@@ -306,7 +309,9 @@ fn net_selftest() {
     let left = wait(STEP_MS, || crate::netstack::sockets() == base);
     let (ran, passed) = (status >> RAN_SHIFT, status & ((1 << RAN_SHIFT) - 1));
     let program = NET.iter().enumerate().map(|(i, n)| (*n, (ran >> i & 1 == 1).then_some(passed >> i & 1 == 1)));
-    let (line, bad, missing) = verdict(program.chain([("left", Some(left))]));
+    let (mut line, bad, missing) = verdict(program.chain([("left", Some(left))]));
+    // The longest a call held the stack, masked, and the longest turn of its task, which is not.
+    line.push_str(&alloc::format!("masked_us={} turn_us={} ", crate::netstack::MASKED_MOST.load(Relaxed) / 1000, crate::netstack::TURN_MOST.load(Relaxed) / 1000));
     match (bad, missing) {
         (true, _) => serial_println!(":: NATIVENET: {}-> FAIL ::", line),
         (false, Some(leg)) => serial_println!(":: NATIVENET: {}-> NOT RUN reason=leg {} did not run ::", line, leg),

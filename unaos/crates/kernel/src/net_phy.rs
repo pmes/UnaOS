@@ -1917,7 +1917,7 @@ pub mod net6 {
                     let Some(handle) = row(stack, s, Kind::Udp) else { return Some(None) };
                     let sock = stack.sockets.get_mut::<udp::Socket>(handle);
                     while let Ok((data, meta)) = sock.recv() {
-                        let IpAddress::Ipv4(v4) = meta.endpoint.addr;
+                        let IpAddress::Ipv4(v4) = meta.endpoint.addr else { continue };
                         if let Some(d) = q.heard(v4.octets(), meta.endpoint.port, data) {
                             return Some(Some(d));
                         }
@@ -2291,7 +2291,7 @@ pub mod net6 {
                 if let Ok((data, meta)) = sock.recv() {
                     let n = data.len().min(out.len());
                     out[..n].copy_from_slice(&data[..n]);
-                    let IpAddress::Ipv4(v4) = meta.endpoint.addr;
+                    let IpAddress::Ipv4(v4) = meta.endpoint.addr else { return None };
                     return Some(Some((v4.octets(), meta.endpoint.port, n)));
                 }
             }
