@@ -19,14 +19,21 @@ const BOUND_MS: u64 = 50;
 static ON: AtomicBool = AtomicBool::new(false);
 static GONE: AtomicBool = AtomicBool::new(true);
 static AWAY_US: AtomicU64 = AtomicU64::new(0);
+/// The call the program was in at the longest absence, and the pieces written meanwhile.
+static AWAY_IN: crate::sync::Mutex<String> = crate::sync::Mutex::new(String::new());
 
 fn watch(_: usize) {
-    let mut last = crate::hidstall::now_us();
+    let (mut last, mut pieces) = (crate::hidstall::now_us(), sys::PIECES.load(Relaxed));
     while ON.load(Acquire) {
         crate::arch::sched::sleep_ms(1);
         let now = crate::hidstall::now_us();
-        AWAY_US.fetch_max(now.saturating_sub(last), Relaxed);
-        last = now;
+        let (gone, n) = (now.saturating_sub(last), sys::PIECES.load(Relaxed));
+        if AWAY_US.fetch_max(gone, Relaxed) < gone {
+            let mut s = alloc::format!(" us={} pieces={}", gone, n - pieces);
+            super::proc::snapshot().iter().filter(|i| i.is_live()).for_each(|i| i.call.say(&mut s));
+            *super::fd::lk(&AWAY_IN) = s;
+        }
+        (last, pieces) = (crate::hidstall::now_us(), n);
     }
     GONE.store(true, Release);
 }
@@ -51,6 +58,7 @@ fn run(file: &str, whole: bool) -> (bool, u64, u64, u64) {
     sys::WRITE_WHOLE.store(false, Release);
     let worst = sys::PIECE_MAX_US.each_ref().map(|c| c.swap(0, AcqRel));
     serial_println!("[writeyield] whole={} {} ms={} longest_piece_us 16k={} 32k={} 64k={} 128k={} 256k={}", whole, cap.trim_end(), ms, worst[0], worst[1], worst[2], worst[3], worst[4]);
+    serial_println!("[writeyield] whole={} longest absence:{}", whole, core::mem::take(&mut *super::fd::lk(&AWAY_IN)));
     let ok = matches!(r, Ok(rep) if rep.pass && rep.exit == "0") && cap.starts_with("memhog ok write");
     (ok, ms, AWAY_US.swap(0, AcqRel).div_ceil(1000), sys::WRITE_MAX_US.load(Relaxed).div_ceil(1000))
 }

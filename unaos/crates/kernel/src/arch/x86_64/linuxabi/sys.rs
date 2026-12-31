@@ -488,6 +488,8 @@ static PIECE: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize:
 const PIECE_LEAST: usize = 16 << 10;
 /// The longest piece in microseconds, by its size: 16, 32, 64, 128 and 256 KiB (`tests writeyield`).
 pub static PIECE_MAX_US: [core::sync::atomic::AtomicU64; 5] = [const { core::sync::atomic::AtomicU64::new(0) }; 5];
+/// Pieces written since boot.
+pub static PIECES: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 
 /// Write one piece of `v` at `at` of the open object, as its opener: how much of it is written.
 pub fn write_piece(pin: &crate::fs::openobj::Pin, at: u64, v: &[u8]) -> (usize, Result<usize, crate::fs::vfs::VfsError>) {
@@ -497,6 +499,7 @@ pub fn write_piece(pin: &crate::fs::openobj::Pin, at: u64, v: &[u8]) -> (usize, 
     let t0 = crate::hidstall::now_us();
     let r = crate::fs::diskwait::run(|| crate::fs::openobj::write_obj(pin, at, &v[..n]));
     let us = crate::hidstall::now_us().saturating_sub(t0);
+    PIECES.fetch_add(1, Ordering::Relaxed);
     if n == size && !whole {
         PIECE_MAX_US[(size / PIECE_LEAST).ilog2().min(4) as usize].fetch_max(us, Ordering::Relaxed);
         if us > 20_000 {
