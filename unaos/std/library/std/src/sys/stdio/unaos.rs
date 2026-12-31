@@ -4,7 +4,7 @@
 use unaos_abi::*;
 
 use crate::io;
-use crate::sys::pal::{call, cvt};
+use crate::sys::pal::{call, cvt, sleep_ms};
 
 /// Bytes handed to the kernel in one call.
 const WRITE_MAX: usize = 16 * 1024;
@@ -58,6 +58,10 @@ impl io::Read for Stdin {
             if ev == EAGAIN {
                 if n > 0 {
                     break;
+                }
+                if !crate::sys::pipe::Link::pay_ends() {
+                    sleep_ms(2);
+                    continue;
                 }
                 cvt(unsafe { call(SYS_INPUT_WAIT, 0, 0, 0, 0) })?;
                 continue;

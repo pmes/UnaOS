@@ -85,8 +85,11 @@ pub const NO_USER: io::Error = io::const_error!(
 
 /// Whether the program that started this one reads its output. The kernel answers `EBADF` to a
 /// question about a pipe that does not exist and something else about a pipe that does, so the
-/// question is asked with this program's own pid. (It names a pipe just after the child may first
-/// run, so a question in a program's very first moments could still be answered `EBADF`.)
+/// question is asked with this program's own pid.
+///
+/// NOT CERTAIN in a program's first moments: the kernel lets a child run, looks up its icon, which
+/// may read the disk, and only then names its pipe. Until then the answer is `EBADF` as if there
+/// were none, no other call tells the two apart, and nothing bounds the time.
 pub fn output_is_piped() -> bool {
     // SAFETY: a zero length reads nothing.
     unsafe { call(SYS_PIPE_READ, info().pid, 0, 0, 0) != EBADF }
@@ -186,6 +189,7 @@ fn home_of(record: &[u8]) -> Option<&str> {
 /// Ends the program. (The kernel ends the calling task and frees the address space with its last
 /// one; this std makes no second task.)
 pub fn exit(code: i32) -> ! {
+    crate::sys::pipe::Link::end_inputs();
     // SAFETY: no pointers; the call does not come back.
     unsafe { call(SYS_EXIT, code as u32 as u64, 0, 0, 0) };
     crate::intrinsics::abort_immediate()
@@ -208,5 +212,6 @@ pub fn unsupported_err() -> io::Error {
 /// An illegal instruction: the kernel ends the program as faulted, so nobody can take it for an
 /// exit code.
 pub fn abort_internal() -> ! {
+    crate::sys::pipe::Link::end_inputs();
     crate::intrinsics::abort_immediate()
 }

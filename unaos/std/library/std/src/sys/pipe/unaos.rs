@@ -9,9 +9,9 @@ use unaos_abi::*;
 
 use crate::fmt;
 use crate::io::{self, BorrowedCursor, IoSlice, IoSliceMut};
-use crate::sync::Arc;
 use crate::sync::atomic::Ordering::Relaxed;
 use crate::sync::atomic::{Atomic, AtomicBool};
+use crate::sync::{Arc, Mutex};
 use crate::sys::pal::{call, cvt, os_err, sleep_ms};
 
 /// The kernel has no waiting read or write on a pipe, so an empty (or full) one is asked again
@@ -30,8 +30,25 @@ pub struct Link {
     closed: Atomic<bool>,
     /// A `Pipe` that reads it is still held.
     read_held: Atomic<bool>,
-    /// The parent has closed the child's input and the child has not been told yet.
-    end_owed: Atomic<bool>,
+}
+
+/// A child's input that this program writes and whose end the child has not been told.
+struct Input {
+    pid: u64,
+    /// The program still holds the writing `Pipe`.
+    held: bool,
+}
+
+/// The kernel ends a child's input only when its parent says so. It does nothing for the child when
+/// the parent ends, and refuses to pass the end on while the child's input is full or the child
+/// holds the keyboard. So an end that was refused is owed here: whatever reads, writes, sleeps,
+/// waits or starts a child tries again, and the program does not end before it is paid.
+static INPUTS: Mutex<Vec<Input>> = Mutex::new(Vec::new());
+
+/// One write to a child's input that does not wait. An empty one is the end of the input.
+fn write_now(pid: u64, buf: &[u8]) -> i64 {
+    // SAFETY: `buf` is readable for its length.
+    unsafe { call(SYS_PIPE_WRITE, pid, buf.as_ptr() as u64, buf.len() as u64, 0) }
 }
 
 pub struct Pipe(End);
@@ -43,12 +60,29 @@ enum End {
 
 impl Link {
     pub fn new(pid: u64) -> Arc<Link> {
-        Arc::new(Link {
-            pid,
-            closed: AtomicBool::new(false),
-            read_held: AtomicBool::new(false),
-            end_owed: AtomicBool::new(false),
-        })
+        Arc::new(Link { pid, closed: AtomicBool::new(false), read_held: AtomicBool::new(false) })
+    }
+
+    /// Pay the ends that are owed. False if one still is.
+    pub fn pay_ends() -> bool {
+        let mut inputs = INPUTS.lock().unwrap();
+        inputs.retain(|i| i.held || write_now(i.pid, &[]) == EAGAIN);
+        inputs.iter().all(|i| i.held)
+    }
+
+    /// The program is ending, and with it every input it still writes: wait until each child has
+    /// been told or has ended itself. A child that does neither holds this program here, in sight,
+    /// instead of being left to wait for ever for a program that is gone.
+    pub fn end_inputs() {
+        // Taken already only if the program is aborting from inside this file.
+        let Ok(mut inputs) = INPUTS.try_lock() else { return };
+        loop {
+            inputs.retain(|i| write_now(i.pid, &[]) == EAGAIN);
+            if inputs.is_empty() {
+                return;
+            }
+            sleep_ms(POLL_MS);
+        }
     }
 
     pub fn reader(self: &Arc<Self>) -> Pipe {
@@ -57,6 +91,7 @@ impl Link {
     }
 
     pub fn writer(self: &Arc<Self>) -> Pipe {
+        INPUTS.lock().unwrap().push(Input { pid: self.pid, held: true });
         Pipe(End::Write(Arc::clone(self)))
     }
 
@@ -92,27 +127,11 @@ impl Link {
         }
     }
 
-    /// One write that does not wait. An empty one is the end of the child's input.
-    fn write_now(&self, buf: &[u8]) -> i64 {
-        // SAFETY: `buf` is readable for its length.
-        unsafe { call(SYS_PIPE_WRITE, self.pid, buf.as_ptr() as u64, buf.len() as u64, 0) }
-    }
-
-    /// Tell the child its input has ended, if that is still owed. The kernel refuses while the
-    /// child's input is full or the child holds the keyboard, so everything that waits for the
-    /// child asks again.
-    pub fn pay_end(&self) -> bool {
-        if self.end_owed.load(Relaxed) && self.write_now(&[]) != EAGAIN {
-            self.end_owed.store(false, Relaxed);
-        }
-        !self.end_owed.load(Relaxed)
-    }
-
     /// Tell the child its input has ended, waiting at most `for_ms` for room in its ring.
     pub fn end_input(&self, for_ms: u64) -> io::Result<()> {
         let start = crate::sys::pal::ticks_ms();
         loop {
-            match self.write_now(&[]) {
+            match write_now(self.pid, &[]) {
                 EAGAIN if crate::sys::pal::ticks_ms() - start < for_ms => sleep_ms(POLL_MS),
                 EPIPE | ENOSYS => return Ok(()), // the child has ended
                 r => return cvt(r).map(drop),
@@ -136,7 +155,7 @@ impl Pipe {
             return Ok(0);
         }
         loop {
-            link.pay_end();
+            Link::pay_ends();
             if link.dropped()? > 0 {
                 return Err(io::const_error!(
                     io::ErrorKind::Other,
@@ -191,7 +210,8 @@ impl Pipe {
             return Ok(0);
         }
         loop {
-            match link.write_now(clean) {
+            Link::pay_ends();
+            match write_now(link.pid, clean) {
                 EAGAIN => sleep_ms(POLL_MS),
                 // The pipe is gone: the child ended and was read out.
                 ENOSYS => return Err(os_err(EPIPE)),
@@ -212,11 +232,13 @@ impl Pipe {
 impl Drop for Pipe {
     fn drop(&mut self) {
         match &self.0 {
-            // Closing the child's input is how it learns the input ended. This cannot wait for a
-            // child that is busy; reading its output or waiting for it goes on trying.
+            // Closing the child's input is how it learns the input ended. Not waited for here: the
+            // child may be writing, and what this program does not read meanwhile is lost.
             End::Write(l) => {
-                l.end_owed.store(true, Relaxed);
-                l.pay_end();
+                for i in INPUTS.lock().unwrap().iter_mut().filter(|i| i.pid == l.pid) {
+                    i.held = false;
+                }
+                Link::pay_ends();
             }
             End::Read(l) => {
                 l.read_held.store(false, Relaxed);

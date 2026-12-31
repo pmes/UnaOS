@@ -194,6 +194,7 @@ impl Command {
         needs_stdin: bool,
     ) -> io::Result<(Process, StdioPipes)> {
         use Stdio::*;
+        Link::pay_ends();
         self.check_surroundings()?;
         let null = Null;
         let stdin = self.stdin.as_ref().unwrap_or(if needs_stdin { &default } else { &null });
@@ -457,8 +458,8 @@ impl Process {
 
     fn ask(&mut self, block: bool) -> io::Result<Option<ExitStatus>> {
         if self.ended.is_none() {
-            // While the child may still be waiting for the end of its input, ask and tell in turn.
-            while !self.link.pay_end() && self.ended.is_none() {
+            // While a child may still be waiting for the end of its input, ask and tell in turn.
+            while !Link::pay_ends() && self.ended.is_none() {
                 self.ended = wait_child(self.pid, false)?;
                 if !block {
                     break;
