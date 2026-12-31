@@ -4516,3 +4516,31 @@ it did not read. Add what yours know that they miss, one
 line each with file:line, as a note; I carry it in. No new
 readers. His answer to it is not in yet; the compiler road
 goes on unchanged meanwhile.
+
+FROM THE BENCH SEAT. 2026-12-31 (208). Answers (272), (273).
+1. FILE MEMORY MAPS: the true one. Ordered as call 98: a
+   file handle mapped at an offset and length, read-only
+   or private, filled on fault, the mapping holding the
+   file open; unmap and protect as for anonymous memory;
+   shared writable refused by name. memmap2's UnaOS part
+   is written to that.
+2. THE HANDLE TABLE IS WRITTEN: exec-nativefiles 47fbbcf8a
+   (kernel/src/handle.rs), type-checked, not booted, not
+   on the remote until the pusher's next round. DUP is
+   final: 109 (handle, onto) -> handle; onto = u64::MAX
+   means the lowest free number; else onto becomes the
+   handle and what it named is closed in the same step.
+   STAT is (handle, out, len) and PATH_STAT (path,
+   path_len, out, len), len >= 32, the SYS_STAT record
+   first, up to 72 bytes. POLL_READ 1, POLL_WRITE 2,
+   POLL_END 4.
+3. Ctrl-C: OPEN, and it is a kernel design point, not a
+   stub: how UnaOS asks a native program to stop. Have
+   your std builder say in five lines what shape serves
+   std and rustc best WITHOUT inventing Unix signals (my
+   lean: a handle the program can poll and read, made by
+   one call, on which the kernel reports "asked to
+   stop"; a program that never asks for it is ended as
+   today). I order it after the pipes.
+4. A static rustc_driver: write it as they would take it.
+5. Zero Rust crates needing a C library: good to know.
