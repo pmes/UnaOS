@@ -2888,3 +2888,4 @@ BOOT GUIDE SCREENS: 1 first-user form (name, password, again). 2 "Your recovery 
 == CLOUD (279) read (8403 lines): mechanical abi comparison ordered (una-abi vs std numbers crate vs llvm-libc C header); may need a declared (number, name, arg count) table in una-abi. Pipes builder: SpawnReq/PollItem agree with std 214c63f09a; H_NULL -> HANDLE_NULL approved; merge 67b93c8ae repaired; wiring 83/84/89. ==
 == CLOUD (280) read (8447 lines): proc-macro loader WRITTEN 933a63e993 (21/21 on mock kernel, not UnaOS); not written: unwinding, TLS dtors, aarch64; free place -> unwinding. PROT_EXEC=4. NATIVE-PLAN updated. ==
 == CLOUD (281) read (8498 lines): new std-check at exec-rmbp-native a0748f0bf8 (42 checks; staged expected counts; needs call 90); text at fold/STDCHECK-281.txt; builders told. ==
+== CLOUD (282) read (8533 lines): abi machine check form fixed; una-abi CALLS table ordered to pipes builder; unwinding started (exec-rmbp-unwind). Sent (213). Next (214). ==
