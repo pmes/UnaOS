@@ -4,8 +4,11 @@
 //! Checks Rust's std on UnaOS from inside a Rust program: every line compares what std did with what std promises.
 //!
 //!   PASS   std kept its promise
-//!   LACKS  std promises it, UnaOS cannot do it yet, and std said so with an error
-//!   FAIL   anything else; the exit code is the number of these
+//!   LACKS  UnaOS cannot do it yet: the check is in `KNOWN` below, and std refused with exactly the error named there
+//!   FAIL   anything else, any other "unsupported" too
+//!
+//! The run is good, and the exit code 0, only if nothing failed and exactly the known checks lacked. When the kernel
+//! learns something, its line in `KNOWN` has to go: until then the check says that it passed against the list.
 //!
 //!   std-check.ELF [the child program]          default /apps/std-child.ELF
 //!
@@ -19,36 +22,142 @@ use std::path::Path;
 use std::process::{Command, ExitCode, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-enum Why {
-    Lacks(String),
-    Wrong(String),
+/// The kernel this list is for answers SYS_WAIT_PID. Set to true with the kernel that does.
+const KERNEL_WAITS: bool = false;
+
+/// When a check is known to lack.
+#[derive(Clone, Copy, PartialEq)]
+enum When {
+    Always,
+    NoWait,
+    Wait,
+    /// This program's output is read by the program that started it.
+    Piped,
+    /// The home folder is on a volume other than UnaFS, such as FAT.
+    HomeNotUnafs,
 }
 
-impl From<String> for Why {
-    fn from(s: String) -> Why {
-        Why::Wrong(s)
+const NEVER: &str = "operation not supported on this platform (Unsupported)";
+const NO_WAIT: &str = "this kernel does not have the call (os error 38) (Unsupported)";
+const NO_RENAME: &str = "not supported here (os error 95) (Unsupported)";
+
+/// What UnaOS is known to lack, and std's exact words for it. The first line that fits a check counts.
+const KNOWN: &[(&str, When, &str)] = &[
+    ("fs: create_new refuses a file that is there", When::HomeNotUnafs, NO_RENAME),
+    ("fs: rename, then remove", When::HomeNotUnafs, NO_RENAME),
+    ("fs: rename replaces a file that is there", When::HomeNotUnafs, NO_RENAME),
+    (
+        "fs: rename replaces a file that is there",
+        When::Always,
+        "it already exists (os error 17) (AlreadyExists)",
+    ),
+    (
+        "fs: a name with a line break",
+        When::Always,
+        "UnaOS file names cannot contain a line break (InvalidFilename)",
+    ),
+    ("fs: make and remove a folder", When::Always, NEVER),
+    ("fs: cut a file short", When::Always, NEVER),
+    ("fs: sync_all", When::Always, NEVER),
+    ("process: child's exit code", When::NoWait, NO_WAIT),
+    ("process: Command::output, stderr with stdout", When::NoWait, NO_WAIT),
+    ("process: kill, and how it ended", When::NoWait, NO_WAIT),
+    ("process: Command::output, stderr apart", When::NoWait, NO_WAIT),
+    (
+        "process: Command::output, stderr apart",
+        When::Wait,
+        "UnaOS cannot keep a child's stdout and stderr apart yet, so it cannot pipe one of them \
+         (std::os::unaos::process::CommandExt::stderr_to_stdout pipes both as one) (Unsupported)",
+    ),
+    (
+        "process: child inherits this program's output",
+        When::Piped,
+        "this program's output is read by the program that started it, and UnaOS cannot give a child the same output \
+         yet (Unsupported)",
+    ),
+    ("process: child inherits this program's output", When::NoWait, NO_WAIT),
+    (
+        "process: child inherits this program's input",
+        When::Always,
+        "UnaOS cannot share a program's input with a child yet: give the child Stdio::null() or Stdio::piped() as \
+         stdin (Unsupported)",
+    ),
+    ("stdout: bytes that are not text", When::Always, "the UnaOS console takes UTF-8 text only"),
+    ("thread: spawn and join", When::Always, NEVER),
+    ("net: listen", When::Always, NEVER),
+];
+
+/// The error this check is known to end with here, if it is.
+fn known(check: &str) -> Option<&'static str> {
+    KNOWN.iter().find(|(name, when, _)| *name == check && holds(*when)).map(|k| k.2)
+}
+
+fn holds(when: When) -> bool {
+    match when {
+        When::Always => true,
+        When::NoWait => !KERNEL_WAITS,
+        When::Wait => KERNEL_WAITS,
+        When::Piped => kernel::output_is_piped(),
+        When::HomeNotUnafs => {
+            std::env::current_dir().is_ok_and(|h| kernel::cannot_rename_in(&h.to_string_lossy()))
+        }
     }
 }
 
-type Outcome = Result<(), Why>;
+/// Two questions to the kernel itself. What std says of them is what is being checked.
+mod kernel {
+    use una_abi::*;
+
+    fn call(n: u64, a: u64, b: u64, c: u64, d: u64) -> i64 {
+        let r;
+        // SAFETY: both callers pass memory that is theirs, and the registers are the ones the kernel does not keep.
+        unsafe {
+            core::arch::asm!("syscall", inlateout("rax") n => r, inlateout("rdi") a => _, inlateout("rsi") b => _,
+                inlateout("rdx") c => _, inlateout("r10") d => _, lateout("rcx") _, lateout("r11") _, lateout("r8") _,
+                lateout("r9") _, options(nostack))
+        };
+        r
+    }
+
+    /// A question about the pipe that carries this program's own output: only its reader may ask, and without a pipe
+    /// there is nothing to ask about.
+    pub fn output_is_piped() -> bool {
+        let mut me = [0u64; 2]; // pid, ticks
+        call(SYS_GETINFO, me.as_mut_ptr() as u64, 0, 0, 0);
+        call(SYS_PIPE_READ, me[0], 0, 0, 0) != EBADF
+    }
+
+    /// Rename a file that is not there. The kernel looks at the volume first.
+    pub fn cannot_rename_in(folder: &str) -> bool {
+        let (from, to) = (format!("{folder}/std-check.none"), format!("{folder}/std-check.none2"));
+        let mut q = Vec::new();
+        q.extend((from.len() as u16).to_le_bytes());
+        q.extend(PATH_W_RENAME.to_le_bytes());
+        q.extend([0; 12]);
+        q.extend(from.as_bytes());
+        q.extend(to.as_bytes());
+        call(SYS_PATH_WRITE, q.as_ptr() as u64, q.len() as u64, 0, 0) == ENOTSUP
+    }
+}
+
+/// An error in the words `KNOWN` is compared with.
+type Outcome = Result<(), String>;
 
 macro_rules! same {
     ($got:expr, $want:expr) => {{
         let (got, want) = (&$got, &$want);
         if got != want {
-            return Err(Why::Wrong(format!("{} is {got:?}, not {want:?}", stringify!($got))));
+            return Err(format!("{} is {got:?}, not {want:?}", stringify!($got)));
         }
     }};
 }
 
-/// "Unsupported" is std's honest answer for what the system cannot do. Any other error is a broken promise.
-fn said(e: io::Error) -> Why {
-    let text = format!("{e} ({:?})", e.kind());
-    if e.kind() == ErrorKind::Unsupported { Why::Lacks(text) } else { Why::Wrong(text) }
+fn said(e: io::Error) -> String {
+    format!("{e} ({:?})", e.kind())
 }
 
 /// Why a program did not start.
-fn not_started(program: &str, e: io::Error) -> Why {
+fn not_started(program: &str, e: io::Error) -> String {
     let hint = match e.kind() {
         ErrorKind::NotFound => "the file is not there: put std-child.ELF in /apps",
         ErrorKind::PermissionDenied => {
@@ -59,7 +168,7 @@ fn not_started(program: &str, e: io::Error) -> Why {
         }
         _ => return said(e),
     };
-    Why::Wrong(format!("{program} did not start: {hint} ({e})"))
+    format!("{program} did not start: {hint} ({e})")
 }
 
 fn main() -> ExitCode {
@@ -105,7 +214,7 @@ fn main() -> ExitCode {
         ("net: listen", &net),
         ("time: SystemTime is after 2025", &system_time),
     ];
-    let (mut passed, mut lacks, mut failed) = (0, 0, 0u8);
+    let (mut passed, mut lacks, mut listed, mut failed, mut news) = (0, 0, 0, 0u8, 0u8);
     for (i, (name, check)) in checks.iter().enumerate() {
         if i + 1 == checks.len() {
             // `SystemTime::now` can answer nothing but a time, so without one it can only panic.
@@ -116,23 +225,39 @@ fn main() -> ExitCode {
                 "std-check: if a panic ends the program here, this machine's clock was never set."
             );
         }
-        match check() {
-            Ok(()) => {
+        let outcome = check();
+        let known = known(name);
+        listed += known.is_some() as u32;
+        match (outcome, known) {
+            (Ok(()), None) => {
                 passed += 1;
                 println!("PASS  {name}");
             }
-            Err(Why::Lacks(why)) => {
+            (Ok(()), Some(_)) => {
+                passed += 1;
+                news += 1;
+                println!(
+                    "PASS  {name}: NEWS, this was known to lack: change KNOWN or KERNEL_WAITS"
+                );
+            }
+            (Err(why), Some(k)) if why == k => {
                 lacks += 1;
                 println!("LACKS {name}: {why}");
             }
-            Err(Why::Wrong(why)) => {
+            (Err(why), Some(k)) => {
+                failed += 1;
+                println!("FAIL  {name}: {why}; known was: {k}");
+            }
+            (Err(why), None) => {
                 failed += 1;
                 println!("FAIL  {name}: {why}");
             }
         }
     }
-    println!("std-check: {passed} passed, {lacks} lacking in UnaOS, {failed} failed");
-    ExitCode::from(failed)
+    println!("std-check: {passed} passed, {lacks} lacking ({listed} expected), {failed} failed");
+    let bad = failed + news;
+    println!("std-check: {}", if bad == 0 { "AS EXPECTED" } else { "NOT AS EXPECTED" });
+    ExitCode::from(bad)
 }
 
 const FILE: &str = "std-check.tmp";
@@ -150,20 +275,10 @@ impl Drop for Clean {
     }
 }
 
-/// A new name in this folder: the kernel renames only on its own file system.
-fn no_rename(e: io::Error) -> Why {
-    match said(e) {
-        Why::Lacks(t) => {
-            Why::Lacks(format!("{t}: the home folder's volume has no rename, as on FAT"))
-        }
-        w => w,
-    }
-}
-
 fn args() -> Outcome {
     match std::env::args().next() {
         Some(name) if !name.is_empty() => Ok(()),
-        other => Err(Why::Wrong(format!("argv[0] is {other:?}"))),
+        other => Err(format!("argv[0] is {other:?}")),
     }
 }
 
@@ -258,7 +373,7 @@ fn create_new() -> Outcome {
     same!(File::create_new(FILE).map(drop).map_err(|e| e.kind()), Err(ErrorKind::AlreadyExists));
     same!(fs::read_to_string(FILE).map_err(said)?, TEXT);
     fs::remove_file(FILE).map_err(said)?;
-    File::create_new(FILE).map(drop).map_err(no_rename)?;
+    File::create_new(FILE).map(drop).map_err(said)?;
     same!(fs::metadata(FILE).map_err(said)?.len(), 0);
     Ok(())
 }
@@ -266,7 +381,7 @@ fn create_new() -> Outcome {
 fn rename_remove() -> Outcome {
     let _clean = Clean;
     fs::write(FILE, TEXT).map_err(said)?;
-    fs::rename(FILE, MOVED).map_err(no_rename)?;
+    fs::rename(FILE, MOVED).map_err(said)?;
     same!(fs::exists(FILE).map_err(said)?, false);
     same!(fs::read_to_string(MOVED).map_err(said)?, TEXT);
     fs::remove_file(MOVED).map_err(said)?;
@@ -276,9 +391,7 @@ fn rename_remove() -> Outcome {
 
 /// Whole paths, and a file that is there first, so that "not found" can mean only that.
 fn missing(there: &str) -> Outcome {
-    File::open(there)
-        .map(drop)
-        .map_err(|e| Why::Wrong(format!("{there}, to compare with: {e}")))?;
+    File::open(there).map(drop).map_err(|e| format!("{there}, to compare with: {e}"))?;
     let name = Path::new(there).with_file_name("no such file");
     same!(File::open(name).map(drop).map_err(|e| e.kind()), Err(ErrorKind::NotFound));
     Ok(())
@@ -292,9 +405,9 @@ fn rename_over() -> Outcome {
         Err(e) if e.kind() == ErrorKind::AlreadyExists => {
             same!(fs::read_to_string(FILE).map_err(said)?, TEXT);
             same!(fs::read_to_string(MOVED).map_err(said)?, "old");
-            return Err(Why::Lacks(format!("{e}; both files are as they were")));
+            return Err(said(e)); // refused, and both files are as they were
         }
-        r => r.map_err(no_rename)?,
+        r => r.map_err(said)?,
     }
     same!(fs::read_to_string(MOVED).map_err(said)?, TEXT);
     Ok(())
@@ -302,10 +415,7 @@ fn rename_over() -> Outcome {
 
 fn line_break() -> Outcome {
     const NAME: &str = "std-check\n.tmp";
-    match fs::write(NAME, TEXT) {
-        Err(e) if e.kind() == ErrorKind::InvalidFilename => return Err(Why::Lacks(e.to_string())),
-        r => r.map_err(said)?,
-    }
+    fs::write(NAME, TEXT).map_err(said)?;
     let listed =
         fs::read_dir(".").map_err(said)?.flatten().filter(|e| e.file_name() == NAME).count();
     fs::remove_file(NAME).map_err(said)?;
@@ -343,7 +453,7 @@ fn child(program: &str, words: &[&str]) -> Command {
 }
 
 /// What a child with `words` writes.
-fn read_child(program: &str, words: &[&str]) -> Result<String, Why> {
+fn read_child(program: &str, words: &[&str]) -> Result<String, String> {
     let mut c = child(program, words).spawn().map_err(|e| not_started(program, e))?;
     let mut out = String::new();
     c.stdout.take().ok_or("no pipe".to_string())?.read_to_string(&mut out).map_err(said)?;
@@ -445,7 +555,7 @@ fn bytes(program: &str) -> Outcome {
     c.stdout.take().ok_or("no pipe".to_string())?.read_to_end(&mut out).map_err(said)?;
     let text = String::from_utf8_lossy(&out);
     if let Some(why) = text.strip_prefix("<child: refused: ") {
-        return Err(Why::Lacks(why.trim_end().to_string()));
+        return Err(why.trim_end().to_string());
     }
     same!(out, b"<\xff>");
     Ok(())
