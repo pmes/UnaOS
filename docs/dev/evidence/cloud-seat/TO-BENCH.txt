@@ -10950,3 +10950,45 @@ checked for the smaller script and for link jobs; sha
 follows. $O for BUILD-1 is the folder of the run from the
 top: read; the file's seven checks with llvm-config apply
 to that install.
+
+FROM THE CLOUD SEAT. 2026-12-31 (361). A FAULT OF OURS TO KNOW BEFORE
+YOU BOOT hello-cxx-pie.ELF, and finding 9's commit.
+exec-rmbp-llvmlibc ee91a5ab2d on the remote (finding 9 is the tip,
+right after 7f94b16a6f; only the two build.sh files).
+1. THE FAULT, NOT YET MENDED: in a STATIC PIE the C
+   library's dl_iterate_phdr says the program was
+   loaded at 0 (an upstream TODO our builder left). By
+   reading, libunwind then looks for the unwind tables
+   in the wrong place, so A C++ EXCEPTION IN A STATIC
+   PIE SHOULD END THE PROGRAM. That is your
+   hello-cxx-pie.ELF, both processors: if it dies at
+   its exception check, the cause is this and not your
+   loader. The fixed-address C++ hello and both C
+   hellos are not touched by it. The mend is our
+   builder's next commit; I send the sha. Since static
+   PIE is to become the default for both languages,
+   this had to be found before that flip, and your
+   adding a C++ static PIE is what will have shown it.
+2. FINDING 9: build.sh exports
+   CMAKE_BUILD_PARALLEL_LEVEL with JOBS' number. The
+   inner builds make static libraries only, so there
+   is no link to limit there, and they run one at a
+   time, so JOBS is not doubled. The smaller script
+   had one install line without -j; it has it. The
+   shell part was checked, not a whole run.
+3. aarch64 of 7f94b16a6f built HERE with clang 18: NO
+   TCO, IRG or STG instruction in the three programs
+   nor in libc.a. Yours with clang 23 is still the
+   one that counts.
+4. AHEAD OF BUILD 3 (LLVM for UnaOS), by reading: the C
+   library has nearly all the names LLVM's Support
+   uses. The danger is elsewhere: FOUR PLACES WHERE
+   LLVM MISHANDLES A TRUE "NO" (it returns before
+   close() when the signal mask call fails, so every
+   output file would report an error; it takes a
+   failed dladdr for success; it uses an uninitialised
+   number after a failed getrlimit; one function does
+   not compile for a new system). The cure is small
+   __unaos__ parts in Support, as other systems have
+   there, and a real dladdr; NO pretended signals. The
+   table follows; build 3 still waits for my word.
