@@ -10,22 +10,28 @@ Laid on the seat's machine at
 `/root/unaos-bench/fetched/rust-src-2026-10-26/rustc-nightly-src`. The copy takes 740 MB: `vendor/` and
 `src/llvm-project` are links.
 
-## The relocation model is `pie`
+## One static file per program, and objects that it may load
 
-Our JSON left it at the default, `pic`, and rustc's own consistency test refuses that for a target with neither dynamic
-linking nor position-independent executables (`spec/consistency.rs:266`). I then set `static`, as the test's message
-says, **and that was wrong**: I had not linked a program with it. Our programs sit at `0x10000200000`, and the static
-model makes 32-bit addresses. The std builder found it; reproduced here: rust-lld refuses 20 relocations, `R_X86_64_32`
-and `R_X86_64_32S`, as out of range.
+Three demands met in one spec, and no two conflict:
 
-`RelocModel::Pie` makes position-independent code that still links at the one fixed address. The test accepts it: it forbids
-only `Pic` here. No other target in their tree uses `Pie`, and none uses the large code model for x86 either: no
-x86-64 target in the tree is linked at a fixed address above 4 GiB. I took `Pie` because the large model pays
-with a 64-bit address load at each reference, and because the step to `Pic` and static PIE, once the kernel's loader
-applies `R_X86_64_RELATIVE`, changes no generated code of ours.
+| Demand | Fields |
+| --- | --- |
+| programs are one static file | `crt_static_default`, `crt_static_respected` |
+| rustc makes proc-macro objects for UnaOS (`dynload/DYNLOAD-1.md`) | `dynamic_linking`, `crt_static_allows_dylibs`, `relocation_model: Pic`. With `Pie` the object does not link |
+| `rustc_driver` is not a dynamic library | none of its own: bootstrap asks whether the target links programs statically by default. MISSING-1, section 5 |
 
-Compared as `rustc_target` writes them, the built-in target and `unaos/x86_64-unknown-unaos.json` at `0b87ce349c` differ
-only in the description.
+VxWorks and Linux on WebAssembly have the same three `crt_static` fields.
+
+The model was first `static`, **which was wrong**: programs sit at `0x10000200000`, and it makes 32-bit addresses (rust-lld
+refuses 20 relocations as out of range; the std builder found it). Then `pie`, until proc-macro objects needed `pic`.
+rustc's consistency test accepts `pic` because the target now has dynamic linking.
+
+**Static PIE** is ready and not switched on: `unaos/rustc/static-pie.patch`, laid by `lay.sh --static-pie`. It adds
+`position_independent_executables` and `static_position_independent_executables` and drops `--image-base`. Its day is the day
+the kernel's loader applies `R_X86_64_RELATIVE`, together with `unaos/static-pie/x86_64-unknown-unaos.json`.
+
+As `rustc_target` writes them, both variants say what the two JSON files at `exec-rmbp-native` 1425371933 say; the text differs in
+the description and in fields that name a default.
 
 ## New files
 
@@ -39,17 +45,18 @@ Shape: Motor OS (base file, `x86_64-unknown-none-elf` for LLVM) with Hermit's li
 
 | Field | Why |
 | --- | --- |
-| `relocation_model: Pie`, `--image-base=0x10000200000` | the kernel's loader applies no relocations and places a program there |
+| `--image-base=0x10000200000` | the kernel's loader applies no relocations and places a program there |
+| no `panic_strategy` | the default, unwind: std has an unwinder (`unwind/UNWIND-1.md`) |
 | `max-page-size=0x1000`, `stack-size=0x100000` | whole 4 KiB pages; the loader reads the stack's size from `PT_GNU_STACK` |
 | `disable_redzone` | as in the JSON |
 | `linker: rust-lld`, `Gnu(Cc::No, Lld::Yes)` | no C toolchain exists for the system |
 | `exe_suffix: ".ELF"` | UnaOS's names in `/apps/` |
 | `has_thread_local: true`, no `singlethread` | std on threads (`0b87ce349c`). **The target now needs that std**: without `singlethread` rustc sets `target_has_threads`, and the earlier std stops with "Using no_threads implementation on a target with threads" |
-| `dynamic_linking`, PIE, families | the defaults: none |
+| PIE, families | the defaults: none |
 
 ## Their lines we change
 
-+15 -4 in 10 files. Six lines are the target; the rest is their documentation and tests.
+For the target alone, +15 -4 in 10 files; what `rustc.patch` has beyond them is in MISSING-1, section 5. Six lines are the target; the rest is their documentation and tests.
 
 | File | + - | Why |
 | --- | --- | --- |
@@ -63,22 +70,19 @@ Shape: Motor OS (base file, `x86_64-unknown-none-elf` for LLVM) with Hermit's li
 | `tests/rustdoc-html/doc-cfg/all-targets.rs` | 2 1 | the documentation test that names every system |
 
 Not needed: bootstrap's skip that Motor has (`sanity.rs`, `target.contains("motor")`), `library/unwind`, tidy's lists.
-If `unaos-abi` is ever taken from crates.io, tidy's `PERMITTED_STDLIB_DEPENDENCIES` needs its name.
+If std ever takes `unaos-abi` from crates.io, tidy's `PERMITTED_STDLIB_DEPENDENCIES` needs its name.
 
 ## Checks
 
 | Check | Result |
 | --- | --- |
-| `x.py test tidy`, offline, installed toolchain as stage 0, on the tree with target and std | PASS. Nothing asked for the network |
-| the same without the assembly test's three lines | FAILS, naming `x86_64_unknown_unaos` |
+| `x.py test tidy`, offline, installed toolchain as stage 0, with everything laid | PASS |
+| the same without the assembly test's three lines | FAILS, naming `x86_64_unknown_unaos` (seen on the first version) |
 | tidy's parts that need git history or `rustfmt.toml` | NOT RUN: the source archive has neither |
-| `cargo test -p rustc_target`, their consistency test of every target | 342 pass, ours among them. It failed with `pic` |
-| links, through a JSON with exactly the built-in values, std at `0b87ce349c`: a program with threads, files, a child and thread-local variables | links at the fixed address, no relocations left; a thread-local is one read of `fs:0` and an offset, no call |
-| the same program with `static` | FAILS as above |
-| `std-check` with those values | does not compile at `0b87ce349c` (3 errors: `stderr_to_stdout` is gone). With the std of `7eefcd3757` and `singlethread` added, the one thing that std needs: links, no relocations, `elf-entry-check.sh` PASS |
+| `cargo test -p rustc_target`, their consistency test of every target | 342 pass, for the target and for the static-PIE variant |
+| `std-check` with exactly the built-in values, but still `panic=abort` | links: static, no interpreter, no relocations, `elf-entry-check.sh` PASS |
+| a proc-macro object with the same | links: a shared object that needs no library. `main` was left undefined by the std of that hour; std has since made it weak |
 | running any of these | NOT RUN |
-| `elf-entry-check.sh` on the first program | FAIL, and a false alarm: `_start` is now 13 bytes ending in a jump, and the script reads the `int3` padding after it as instructions. The script needs to stop at the jump |
-| rustfmt on the two files | clean, with `unaos/std/rustfmt.toml`, which is not their file |
 | the assembly, UI and rustdoc tests changed above | NOT RUN: they need a built rustc. The expected texts are edited by hand |
 | a rustc that has the target built in | NOT RUN: no LLVM build in this job |
 
