@@ -12,7 +12,7 @@
 #   <out-dir>/toolchain   bin/ and lib/ as hard links to the installed files (a copy if out-dir is on another disk),
 #                         and its own rust-src made from the tree above.
 #
-# Build a program from its own folder with the two lines printed at the end.
+# Build a program from its own folder with the lines printed at the end.
 # The build stops if std's table of numbers differs from una-abi's (abi-check.sh). UNA_ABI=<file> compares with the
 # una-abi lib.rs of another tree than this one.
 set -euo pipefail
@@ -68,4 +68,6 @@ awk -v names="$names" '
 echo "laid: $("$t/bin/rustc" --version) with std for unaos, in $t"
 echo "build a program from its own folder with:"
 echo "  export RUSTC=$t/bin/rustc CARGO_TARGET_DIR=<a folder outside the repo>"
+# As the Rust project's own builds name std's files in what they produce, so that no build folder is in a program.
+echo "  export RUSTFLAGS=--remap-path-prefix=$t/lib/rustlib/src/rust=/rustc/$("$t/bin/rustc" -vV | awk '/^commit-hash/{print $2}')"
 echo "  $t/bin/cargo build --release --offline"
