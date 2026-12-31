@@ -141,23 +141,70 @@ pub fn write(leaf: &str, data: &[u8]) -> Result<(), &'static str> {
     Ok(())
 }
 
-/// Publish `data` as `/system/<live>`: stage `/system/<tmp>`, prove it reads back byte-equal and kernel-owned, then
-/// drop the live leaf and rename the temp over it.
+/// Publish `data` as `/system/<live>` in ONE transaction (ONESAVE, LEDGER SR11149): the old leaf, and a `/system/<tmp>` that an
+/// interrupted save of an earlier version left, go, and the new one comes with its owner and its bytes, read back before the commit.
+/// A refusal or a power cut at any point leaves the old leaf, whole; there is no moment without one, and no half leaf.
 ///
 /// NO HISTORY, ON PURPOSE (LEDGER SR10262): these leaves are the accounts (`USERS.DAT`, password hashes) and the Bluetooth
 /// bonds (`BTBOND.DAT`, link keys) on a UnaFS root, and a replaced hash or key must not stay readable as an earlier version.
-/// They keep none only because the live leaf is UNLINKED here before the rename. Never move this to a call that keeps versions
-/// (`MountTable::save_file`, `put_file_atomic`, `rename_over` with `Keep::Person`). `rename_over` with `Keep::Never` would close
-/// the moment with no live leaf and add no version, but it carries a ring the leaf already has.
+/// They keep none only because the live leaf is UNLINKED here, in the same transaction, before the new one is made. Never move this to
+/// a call that keeps versions (`MountTable::save_file`, `put_file_atomic`, `rename_over` with `Keep::Person`).
+#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
 pub fn publish(live: &str, tmp: &str, data: &[u8]) -> Result<(), &'static str> {
-    write(tmp, data)?;
-    match read(tmp, data.len()) {
-        Leaf::Kernel(b) if b[..] == data[..] => {}
+    use crate::fs::vfs::{NodeKind, KERNEL_PRINCIPAL};
+    use ::unafs::inode::AttributeValue;
+    let mt = crate::shell::vfs_mount_table();
+    match mt.stat(DIR) {
+        Ok(_) => {}
+        Err(e) if stat_absent(&e) => mt.create(DIR, NodeKind::Dir, KERNEL_PRINCIPAL).map(|_| ()).map_err(|_| "mkdir-system")?,
+        Err(_) => return Err("stat"),
+    }
+    let mut rows = alloc::collections::BTreeMap::new();
+    rows.insert(String::from("owner"), AttributeValue::String(String::from(KERNEL_PRINCIPAL)));
+    let r = crate::fs::unafs::with_unafs_write(|fs| {
+        fs.set_autocommit(false);
+        let r = one_save(fs, live, tmp, &rows, data);
+        if r.is_err() && !fs.ram_clean() {
+            crate::fs::unafs::request_mount_discard();
+        }
+        fs.set_autocommit(true);
+        r
+    });
+    crate::fs::ns_bump(r.unwrap_or(Err("busy")))
+}
+
+/// The steps of [`publish`], with autocommit off, and their one commit.
+#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+fn one_save(
+    fs: &mut crate::fs::unafs::KernelUnaFS,
+    live: &str,
+    tmp: &str,
+    rows: &alloc::collections::BTreeMap<String, ::unafs::inode::AttributeValue>,
+    data: &[u8],
+) -> Result<(), &'static str> {
+    use ::unafs::Replaced;
+    let dir = fs.resolve_path(DIR).map_err(|_| "system")?;
+    for name in [tmp, live] {
+        match fs.unlink(dir, name) {
+            Ok(_) => {}
+            Err(e) if crate::fs::unafs::is_absent(&e) => {}
+            Err(_) => return Err("unlink"),
+        }
+    }
+    let id = match fs.replace_fresh(dir, live, rows, data) {
+        Replaced::Staged(id) => id,
+        _ => return Err("write"),
+    };
+    match fs.read_data(id, 0, data.len() as u64) {
+        Ok(b) if b[..] == data[..] => {}
         _ => return Err("readback"),
     }
-    let mt = crate::shell::vfs_mount_table();
-    unlink(live)?;
-    mt.rename(&path(tmp), &path(live), crate::fs::vfs::KERNEL_PRINCIPAL).map_err(|_| "rename")
+    fs.commit().map_err(|_| "commit")
+}
+
+#[cfg(not(any(target_arch = "aarch64", feature = "unafs")))]
+pub fn publish(_live: &str, _tmp: &str, _data: &[u8]) -> Result<(), &'static str> {
+    Err("no-unafs")
 }
 
 /// Rename `/system/<from>` to `/system/<to>`, replacing `to` (the quarantine move).

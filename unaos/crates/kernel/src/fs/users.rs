@@ -3281,6 +3281,14 @@ pub fn installer_create_user(name: &[u8], password: &[u8]) -> Result<(), &'stati
             crate::fs::unafs::usbturn_wit::hold_for(15_000);
         }
     }
+    #[cfg(all(target_arch = "x86_64", feature = "witness", feature = "unafs"))]
+    if name == b"cutnew" && core::arch::x86_64::__cpuid(1).ecx & (1 << 31) != 0 {
+        let r = crate::fs::sysleaf::write(USERS_TMP_FILE, b"");
+        serial_println!("[users] cut here: an empty USERS.NEW, no USERS.DAT ({:?})", r);
+        loop {
+            crate::arch::sched::sleep_ms(1_000);
+        }
+    }
     // F11 (SR10447): what an earlier try on this form left. An account that was finished is simply logged in; half of one goes.
     let half = FIRST_HALF.load(core::sync::atomic::Ordering::Acquire);
     if half != 0 && user_count() == 1 {
@@ -5541,6 +5549,16 @@ fn nonroot(p: &Parsed) -> u8 {
     (0..p.count as usize).filter(|&i| p.rows[i].name() != ROOT_NAME).count().min(255) as u8
 }
 
+/// NEVERSAVED (LEDGER SR11149): a first save that was cut before its bytes leaves an empty `USERS.NEW` and no `USERS.DAT`. It never held
+/// an account, so there are none: the form, not "damaged".
+fn never_saved(leaf: &str, b: &[u8]) -> bool {
+    let empty = leaf == USERS_TMP_FILE && b.is_empty();
+    if empty {
+        serial_println!("[users] {} is empty and there is no {}: a first save was cut, no accounts", USERS_TMP_FILE, USERS_FILE);
+    }
+    empty
+}
+
 fn file_of_image(b: &[u8]) -> seatm::File {
     match parse_image(b) {
         Ok(p) => seatm::File::Users(nonroot(&p)),
@@ -5657,7 +5675,7 @@ fn rung_probe(i: usize) -> (seatm::Rung, Option<alloc::vec::Vec<u8>>) {
             let writable = fs.write_veto().is_none();
             let r = read_root_file(&fs, USERS_FILE).and_then(|d| match d {
                 Some(b) => Ok(Some(b)),
-                None => read_root_file(&fs, USERS_TMP_FILE),
+                None => read_root_file(&fs, USERS_TMP_FILE).map(|t| t.filter(|b| !never_saved(USERS_TMP_FILE, b))),
             });
             let (file, img) = match r {
                 Ok(None) => (seatm::File::Absent, None),
@@ -5682,6 +5700,7 @@ fn volume_probe(i: usize, none: seatm::Rung) -> (seatm::Rung, Option<alloc::vec:
     }
     for f in [USERS_FILE, USERS_TMP_FILE] {
         match crate::fs::unafs::read_beside(h, &alloc::format!("/system/{}", f), USERS_IMAGE_MAX) {
+            Ok(Some(b)) if never_saved(f, &b) => {}
             Ok(Some(b)) => return (seatm::Rung { file: file_of_image(&b), ..read }, Some(b)),
             Ok(None) => {}
             Err(a) => return (seatm::Rung { mount: a, ..none }, None),
@@ -5723,6 +5742,7 @@ fn native_probe() -> (seatm::Native, Option<alloc::vec::Vec<u8>>) {
     }
     for f in [USERS_FILE, USERS_TMP_FILE] {
         match sysleaf::read(f, USERS_IMAGE_MAX) {
+            Leaf::Kernel(b) if never_saved(f, &b) => {}
             Leaf::Kernel(b) => return (n(file_of_image(&b)), Some(b)),
             Leaf::Error(w) => return (n(leaf_err(w)), None),
             Leaf::Foreign => serial_println!("[users] /system/{} REFUSED reason=not-kernel-owned (never adopted; read as absent) ::", f),

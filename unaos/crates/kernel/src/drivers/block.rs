@@ -4333,6 +4333,9 @@ static BLOCK_LOAN_CPU: core::sync::atomic::AtomicU32 = core::sync::atomic::Atomi
 /// PREEMPTOFFXHCILOAN: the longest a MASKED claimant spins on a running holder: past a healthy 32 KiB BOT transaction
 /// (~1-2 ms at USB2), and inside the 20 ms masked goal (CLOCKCORE / HIDSTALL `masked_max_ms`).
 pub const LOAN_MASKED_WAIT_MS: u64 = 10;
+/// How long one waits for a holder that has not said it runs: many times what the USB poll takes, and little for a core.
+#[cfg(target_arch = "x86_64")]
+const LOAN_UNMARKED_WAIT_MS: u64 = 1;
 
 /// PREEMPTOFFXHCILOAN: masked waits that got the loan, and masked claims refused, this boot; the last refusal's why.
 #[cfg(target_arch = "x86_64")]
@@ -4407,12 +4410,15 @@ fn masked_loan_wait() -> Result<BlockLoan, BlockError> {
         Err(XhciClaimError::Busy) => {
             let h = BLOCK_LOAN_CPU.load(core::sync::atomic::Ordering::Acquire);
             if h == 0 {
+                // USBTURN (SR11149): every holder takes the controller a few steps before it says so, and the USB poll never says so:
+                // no mark is believed only when it stays away for longer than either.
                 why.set(1);
-                true
+                crate::arch::now_cycles().wrapping_sub(t0) >= wait::cycles_ms(LOAN_UNMARKED_WAIT_MS)
             } else if h == me {
                 why.set(2);
                 true
             } else {
+                why.set(0);
                 false
             }
         }
@@ -4771,9 +4777,10 @@ fn say_loan_refusal(who: &str, code: u8, t0: u64) {
     if !LOAN_REFUSAL_SAID.swap(true, core::sync::atomic::Ordering::AcqRel) {
         let us = crate::arch::now_cycles().wrapping_sub(t0).saturating_mul(1000) / wait::cycles_ms(1).max(1);
         serial_println!(
-            "[xhci] loan masked claim -> Busy who={} why={} waited_us={} (PREEMPTOFFXHCILOAN Z62, first refusal, once)",
+            "[xhci] loan masked claim -> Busy who={} why={} holder={} waited_us={} (PREEMPTOFFXHCILOAN Z62, first refusal, once)",
             who,
             loan_why_word(code),
+            usbturn::holder(code),
             us
         );
     }
@@ -6475,11 +6482,29 @@ pub mod usbturn {
         *HAS.lock() = crate::arch::sched::current_name().unwrap_or("-");
     }
 
+    /// The USB poll has the controller (it takes the bare claim, so nothing else says so).
+    static POLLING: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+    pub fn polling(on: bool) {
+        POLLING.store(on, Relaxed);
+    }
+
+    /// Who has it, as far as it can be told: a block holder that waits on its disk for long withdraws its publication; any other
+    /// unpublished one took the bare claim.
+    pub(super) fn holder(code: u8) -> &'static str {
+        if code == 1 && !LOAN_SHED.load(Relaxed) {
+            return if POLLING.load(Relaxed) { "usb-pump" } else { "unmarked" };
+        }
+        #[cfg(feature = "witness")]
+        return *HAS.lock();
+        #[cfg(not(feature = "witness"))]
+        "a-disk-call"
+    }
+
     #[cfg(feature = "witness")]
     pub(super) fn refused(code: u8) {
-        // A block holder that waits on its disk for long withdraws its publication; any other unpublished one took the bare claim.
         let shed = code == 1 && LOAN_SHED.load(Relaxed);
-        let who = if code != 1 || shed { *HAS.lock() } else { "a-poll" };
+        let who = holder(code);
         *HAD.lock() = (who, if shed { "slow-transfer" } else { loan_why_word(code) });
     }
 

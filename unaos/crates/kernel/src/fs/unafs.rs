@@ -959,6 +959,8 @@ enum Attempt<R> {
     /// The transaction hit a transient `Busy` and left NOTHING durable behind; the cached mount has
     /// already been marked stale inside the hold, so a fresh attempt starts from the committed root.
     Restart,
+    /// The volume is closed to saves and said so itself, without asking the disk: running the call again at once cannot help.
+    Shut,
     /// Another task took the mount first: wait again. Nothing was touched.
     #[cfg(all(target_arch = "x86_64", feature = "wc"))]
     Held,
@@ -1042,6 +1044,9 @@ fn with_unafs_attempt<R>(f: &mut impl FnMut(&mut KernelUnaFS) -> R, arm: bool, #
         if MOUNT_DISCARD.swap(false, core::sync::atomic::Ordering::Relaxed) && !shut {
             mount_mark_stale(&mut guard);
         }
+        if wait && !busy && !durable && !unsure && clean {
+            return Attempt::Shut;
+        }
         if (busy || wait) && !durable && !unsure { // UNWINDPOISON (SR10338): a root record that may have landed is never written by a second run
             // UNAFSTXN — CLEAN ABORT. Nothing this transaction touched can be on the medium in a
             // half-applied form, and that is a property of the FORMAT, not of this code:
@@ -1110,6 +1115,7 @@ fn with_unafs_attempt<R>(f: &mut impl FnMut(&mut KernelUnaFS) -> R, arm: bool, #
             }
             #[cfg(all(target_arch = "x86_64", feature = "wc"))]
             Attempt::Held => continue,
+            Attempt::Shut => break, // not a restart: the volume comes back by its own task (`writeheal::ask`)
             Attempt::Restart => {}
         }
         restarts += 1;

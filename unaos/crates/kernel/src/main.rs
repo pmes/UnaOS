@@ -5931,7 +5931,7 @@ fn usb_pump(cpu: usize) { // ONEOS5 (R16, LEDGER S7-class row SR21): ONE name, t
         // installed yet; either way this pass skips, exactly as the old `if let Some` did on an
         // empty slot.
         if let Ok(mut loan) = unaos_kernel::drivers::xhci::claim_noted() { // QUEUESLEEP (B512): a Busy refusal is stamped (`pump_wait=claim-busy`); the xhci-poll task retries it next tick
-            let xhci = &mut *loan;
+            unaos_kernel::drivers::block::usbturn::polling(true); let xhci = &mut *loan;
             xhci.poll_events(); unaos_kernel::video::lag::xhci_polled(); // QUEUESLEEP (B512): the poll gap is measured
             // BOOTPACE M2 — CONSOLE-FIRST: `service_ftdi` ahead of `service_storage`, so the console
             // is armed before the deferred SCSI bring-up puts its multi-second chain on the wire.
@@ -5940,7 +5940,7 @@ fn usb_pump(cpu: usize) { // ONEOS5 (R16, LEDGER S7-class row SR21): ONE name, t
             xhci.service_hubs();
             xhci.service_hid_setproto();
             xhci.service_slot_disposal();
-            xhci.service_enum();
+            xhci.service_enum(); unaos_kernel::drivers::block::usbturn::polling(false);
         } unaos_kernel::video::lag::pump_seg(unaos_kernel::video::lag::P_XHCI);
         // EHCI-3 (ehcihid knob): poll the EHCI HID interrupt endpoints (internal rMBP
         // keyboard/trackpad). Same polled-service spot as the xHCI hooks above.

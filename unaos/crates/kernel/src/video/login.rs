@@ -3594,6 +3594,7 @@ fn kb_key(c: u8) -> bool {
             match c {
                 b'\t' => {
                     NO_LOCK_LEAVES.fetch_xor(true, Ordering::Relaxed);
+                    repaint();
                 }
                 b'\n' | b'\r' if NO_LOCK_LEAVES.load(Ordering::Relaxed) => no_lock_leave(),
                 b'\n' | b'\r' => no_lock_again(),
