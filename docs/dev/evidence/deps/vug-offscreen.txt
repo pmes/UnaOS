@@ -1,0 +1,37 @@
+vug's renderer without a window, 2026-12-30: EGL, no surface, a 320x200 framebuffer (RGBA8, 24-bit depth);
+load_gl_functions, init_gl, paint(320, 200), glReadPixels. The program:
+
+use std::ffi::c_void; use std::ptr::null;
+unsafe extern "C" { fn eglGetPlatformDisplay(p:u32,n:*const c_void,a:*const isize)->*mut c_void; fn eglInitialize(d:*mut c_void,a:*mut i32,b:*mut i32)->u32; fn eglBindAPI(a:u32)->u32;
+ fn eglChooseConfig(d:*mut c_void,a:*const i32,c:*mut *mut c_void,n:i32,o:*mut i32)->u32; fn eglCreateContext(d:*mut c_void,c:*mut c_void,s:*mut c_void,a:*const i32)->*mut c_void; fn eglMakeCurrent(d:*mut c_void,a:*mut c_void,b:*mut c_void,c:*mut c_void)->u32; }
+#[link(name="GL")] unsafe extern "C" { fn glGenFramebuffers(n:i32,p:*mut u32); fn glBindFramebuffer(t:u32,f:u32); fn glGenRenderbuffers(n:i32,p:*mut u32); fn glBindRenderbuffer(t:u32,r:u32); fn glRenderbufferStorage(t:u32,f:u32,w:i32,h:i32);
+ fn glFramebufferRenderbuffer(t:u32,a:u32,b:u32,r:u32); fn glCheckFramebufferStatus(t:u32)->u32; fn glViewport(x:i32,y:i32,w:i32,h:i32); fn glReadPixels(x:i32,y:i32,w:i32,h:i32,f:u32,t:u32,p:*mut c_void); }
+fn main(){ unsafe{
+ let d=eglGetPlatformDisplay(0x31DD,std::ptr::null(),null()); let(mut a,mut b)=(0,0); assert!(eglInitialize(d,&mut a,&mut b)!=0); assert!(eglBindAPI(0x30A2)!=0);
+ let mut c=std::ptr::null_mut(); let mut n=0; eglChooseConfig(d,[0x3040,8,0x3038].as_ptr(),&mut c,1,&mut n);
+ let x=eglCreateContext(d,c,std::ptr::null_mut(),[0x3098,3,0x30FB,3,0x3038].as_ptr()); assert!(!x.is_null()); assert!(eglMakeCurrent(d,std::ptr::null_mut(),std::ptr::null_mut(),x)!=0);
+ vug::renderer::Renderer::load_gl_functions(); let mut r=vug::renderer::Renderer::new(); r.init_gl(); println!("glGetError after init_gl: {}", vug::gl::GetError());
+ // a 320x200 framebuffer of our own (colour and depth), one picture, read back
+ use vug::gl; let(mut fb,mut rb)=(0u32,[0u32;2]);
+ glGenFramebuffers(1,&mut fb); glBindFramebuffer(0x8D40,fb); glGenRenderbuffers(2,rb.as_mut_ptr());
+ for(i,(f,at)) in [(0x8058u32,0x8CE0u32),(0x81A6,0x8D00)].into_iter().enumerate(){ glBindRenderbuffer(0x8D41,rb[i]); glRenderbufferStorage(0x8D41,f,320,200); glFramebufferRenderbuffer(0x8D40,at,0x8D41,rb[i]); }
+ println!("framebuffer complete: {}", glCheckFramebufferStatus(0x8D40)==0x8CD5); glViewport(0,0,320,200);
+ r.paint(320,200); println!("glGetError after paint: {}", gl::GetError());
+ let mut px=vec![0u8;320*200*4]; glReadPixels(0,0,320,200,0x1908,0x1401,px.as_mut_ptr() as *mut c_void);
+ let back=px.chunks(4).filter(|p|p[..3]==[26,26,26]||p[..3]==[25,25,25]).count(); let mut u:Vec<_>=px.chunks(4).map(|p|[p[0],p[1],p[2]]).collect(); u.sort(); u.dedup();
+ println!("background {} of 64000 pixels, corner {:?}, centre {:?}, {} colours", back,&px[..4],&px[(100*320+160)*4..][..4],u.len());
+}}
+
+It printed:
+:: VUG :: load_gl_functions() - FINISHED
+:: VUG :: Renderer::new()
+:: VUG :: Renderer::init_gl() - START
+:: VUG :: GL Version: "4.6 (Core Profile) Mesa 26.2.4-1ubuntu1~26.04.1"
+:: VUG :: compiling shaders
+glGetError after init_gl: 0
+framebuffer complete: true
+glGetError after paint: 0
+background 59671 of 64000 pixels, corner [25, 25, 25, 255], centre [128, 67, 127, 255], 4323 colours
+
+Not run: the GTK window (GLArea), which hands paint its size and asks for the next picture. vug is not a member of
+the workspace (Cargo.toml has it commented out), so no gate builds it.

@@ -197,7 +197,13 @@ impl Renderer {
             eprintln!(":: VUG :: draw() - SKIPPING (uninitialized)");
             return glib::Propagation::Proceed;
         }
+        self.paint(area.width(), area.height());
+        area.queue_render(); // Request continuous redraw for animation
+        glib::Propagation::Proceed
+    }
 
+    /// One picture into the framebuffer that is bound, for a view of this size (no widget needed).
+    pub fn paint(&mut self, width: i32, height: i32) {
         unsafe {
             gl::ClearColor(0.1, 0.1, 0.1, 1.0);
             gl::Clear(gl::COLOR_BUFFER_BIT | gl::DEPTH_BUFFER_BIT);
@@ -230,7 +236,7 @@ impl Renderer {
             );
             let projection = Mat4::perspective_rh_gl(
                 45.0f32.to_radians(),
-                area.width() as f32 / area.height() as f32,
+                width as f32 / height as f32,
                 0.1,
                 100.0,
             );
@@ -261,9 +267,6 @@ impl Renderer {
             gl::BindVertexArray(self.vao);
             gl::DrawElements(gl::TRIANGLES, 36, gl::UNSIGNED_INT, ptr::null());
         }
-
-        area.queue_render(); // Request continuous redraw for animation
-        glib::Propagation::Proceed
     }
 }
 
