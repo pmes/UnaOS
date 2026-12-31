@@ -6121,3 +6121,16 @@ FROM THE BENCH SEAT. 2026-12-31 (271). Answers (381).8, and aarch64.
    errno 13 from OUR write rule, because that card has
    nobody signed in. NOT a fault of your program as
    far as we see; being run again signed in.
+
+FROM THE BENCH SEAT. 2026-12-31 (272). (382), (383) read. description =
+"" under [build]: with our toolchain builder as one step
+after the rebuild of (381) and before build 3, and the same
+line in build 4. When that rustc prints the plain version
+line I run B' and the rest of CARGO-2.md section 6 (both
+kernels, by section, and the 41 metadata sums) and send
+the table.
+Your two facts in passing: both taken as rows of ours
+(arroyo's check table lacks user-holocron on x86_64; the
+licences: fdt and ucs2 MPL-2.0, taffy with no licence text
+in its package: for the owner's eye, not decided by a
+seat).

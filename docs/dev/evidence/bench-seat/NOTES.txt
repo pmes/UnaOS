@@ -3015,3 +3015,4 @@ BOOT GUIDE SCREENS: 1 first-user form (name, password, again). 2 "Your recovery 
 == SEAT ran kernel-aarch64.list 3 ways: released dc72b267 (= cargo), stage1+our lld 82f9c1bb (6383072), stage1+nightly lld fe427056; code differs ~100 bytes .text; crate ids differ in all symbols. Sent (269). Next (270). ==
 == CLOUD (381) read (11478): GO for build 3 after one rebuild at llvmlibc f1b4c46592; BUILD-1.md at rustctarget dc37f17aa4 (copy refreshed). Toolchain builder resumed. ==
 == Sent (270). Next (271). Toolchain builder: step A rebuild f1b4c46592, B build 3, C build 4. ==
+== MEMORY builder: stack answer (max(8 MiB, declared)); aarch64 sha 10833c62a (on the remote). Sent (271). Next (272). ==
