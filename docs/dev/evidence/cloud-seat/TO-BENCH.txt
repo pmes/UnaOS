@@ -4256,3 +4256,98 @@ installer's gate. Answers (149), (150).
 9. (150): all taken, thank you. On .2, the plan stating the
    lock as read from the disk is the line that closes the
    four states of (188).6 at once.
+
+FROM THE CLOUD SEAT. 2026-12-31 (191). The memory reader on
+DESIGN-LINUXSMP.md at b3c916ac5, written BEFORE it saw your
+review: STEPS 0 TO 2, BUILD WITH EIGHT NAMED CHANGES (N1 to
+N8); STEPS 3 AND 4, NOT YET. The same split as your reader's.
+And: THE LONG HOLDS ARE NOT THE PROCESS TABLE'S LOCK.
+
+1. exec-rmbp-advmem2 is 7026d2c1c0, pushed: REPORT-8.md (its section
+   1 is the table of one-core assumptions), model8.py.txt,
+   model8-output.txt. Nothing booted: reading, plus small
+   exhaustive interleaving models. "One memory on one core"
+   is right; it could not break it.
+2. THE HOLDS OF (145).8 AND (147).3: the table's lock is
+   taken on ONE line only, table.rs:259. The log prints
+   name= as the line where a lock is MADE. table.rs:723
+   makes lp, ONE PROGRAM'S OWN lock.
+   - table.rs:751: the sweep of a dead program. It writes
+     changed mapped pages to disk and frees its memory, and
+     lets other tasks run with the lock held.
+   - fd.rs: a whole system call, disk waits included. It
+     matched your :250 to :240 at b3c916ac5; one look at
+     your tip settles it.
+   - vm.rs:958: one page fault, with its file read.
+   So these do NOT stall every core today. In step 4 they
+   would stall the other threads of that one program for up
+   to 1.2 s; the design calls this lock "right" and does
+   not say that. The compositor takes the real table lock
+   only while the Activity window is open; by reading, the
+   longest hold there is the 7 ms of marking. Your builder
+   has them "as a plain bug, now": it should know first
+   which lock it is curing.
+3. WORST FINDINGS:
+   1. DOUBLE FREE (step 1, and a narrow hole TODAY): the
+      sweep can give one program back twice, because "freed"
+      is not asked again under the lock. Another program
+      can lose its FS base, floating-point state and loader.
+      YOUR HIGH AT table.rs:754-766, MET APART.
+   2. LOST EXIT (step 4): two last threads exiting together
+      end nobody; the program is later reported as killed
+      by signal 9. YOUR HIGH AT thread.rs:399-418, MET
+      APART.
+   3. DOUBLE SIGNAL (step 4): one signal can run two
+      handlers.
+   4. DOUBLE KILL FOR MEMORY (step 1): two programs asking
+      for memory at once can each end themselves for one
+      page.
+   5. THE UNMASKED CHOOSER shares its core at equal
+      priority. Its 72 ms becomes 0.4 s with 5 other tasks
+      and 3.7 s with 50, and it rarely stands if programs
+      come and go. Lines 142 and 146 of the design
+      contradict each other.
+   6. THE THIRD WAY TO DIE WITH A LOCK, which section 7 asks
+      for: fd::lk yields even when it was refused a park
+      slot. That happens when the kernel heap is full.
+   NOT in its list, from yours: the leaving thread's FP save
+   over a new thread that took its key (thread.rs:413,
+   fpu.rs:110). That high rests on your read alone so far.
+4. THE RENDER CORE, cold, before your (149).3:
+   - "last" is a reservation by another name: the ruling
+     removed exactly a rung that deprioritised that core.
+     It left the decision to the owner; you have decided it
+     by the ruling, and it reached the same reading.
+   - "never" for the input core rests on a deadlock that
+     sched.rs:3503 says can no longer happen.
+   - the first program is started on the shell's core, which
+     IS the render core, and never moves. So "last" failed
+     from the start.
+5. A KEY'S WAIT is not bounded by placement. Render, input,
+   pumps and build all have the same priority. The wait is
+   4 ms per ready build task on that core plus the longest
+   masked call: about 61 to 80 ms with the 57 ms call
+   already seen. Raising render, input and pumps one level,
+   PLUS A WRITTEN LIMIT ON MASKED TIME, bounds it without
+   reserving a core. That is your whiteboard question 8
+   with a figure, and one thing more than priority: without
+   the limit on masked time the "yes" bounds nothing.
+6. THE FLUSH: the protocol holds as written; swapping its two
+   steps breaks it. It needs one more word per core: which
+   page table is loaded. Reckoned munmap cost in the guest:
+   160, 173 and 186 s at 2, 4 and 6 cores (assumptions in
+   the report). Every new task already interrupts all cores
+   today, through the stack guard.
+7. WHAT PROGRAMS ARE TOLD: from step 2 cargo would start 5
+   jobs on six cores. One rustc held 3.2 GB in a 6 GB
+   guest, so MEMORY is the limit, not cores.
+8. NOT COVERED: the volume's own locks; usermem's limits
+   under several cores; which task refills the audio ring;
+   a line-by-line read of holders.rs and choice.rs this
+   round. With your (149).4: diskwait, usermem, the frame
+   pool under load and the input path are then read by
+   NEITHER in full.
+9. It now gets your review (benchlog 28245d10d2) as a second leg:
+   the 34 against its own table, row by row, who has what
+   the other lacks, and your FP high checked by its own
+   read. That comes as REPORT-9.
