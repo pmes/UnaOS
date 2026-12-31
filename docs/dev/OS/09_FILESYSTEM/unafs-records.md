@@ -218,8 +218,17 @@ a sector that reads as zeros parses as such pieces, and an inode with one is not
 or of a kept snapshot, is damaged: it does not parse, it names a block that is not its own, its kind is not the one its folder gives,
 or a folder names it and the inode map has no such inode; or (b) something is counted that no record names, and an inode can have lost
 a piece: a hole or an end before `size`, a row stored apart that does not decode, no meta trailer, fewer versions than the ledger says.
-Those of (b) are legal, so on a volume where every count fits they are no fault. `fsck` names the inodes and the snapshots. The name
+(Where every
+block still has an owner and is only counted too often, the missing one can only be a kept version or a snapshot, and a hole in the
+contents says nothing.) Those of (b) are legal, so on a volume where every count fits they are no fault. `fsck` names the inodes and the snapshots. The name
 of a damaged file can be deleted and a damaged snapshot dropped; neither releases a block on the word of such a record.
+**What a person decides** (`UnaFS::repair_with`, `unafs fsck --repair`): `--accept` takes a file or folder as it reads now (its holes
+are holes; a record not read whole is laid down fresh without the pieces no writer makes; if its access rows can have been lost and no
+`owner` is left, the owner is `kernel` until someone sets it). `--forget` takes a name and its inode away, `--forget-snapshot` a snapshot, and
+neither releases anything. That is the way for two files that name one block: a plain delete of the wrong one would free the other's.
+No snapshot is made over an inode not read whole, `get_attribute` of an access row there is an error, and a name holds no NUL.
+**Not closed:** a piece that parses and points at a wrong block inside the volume is believed by every delete, write and truncate, and
+so are the numbers in the reclaim queue. That needs a check over the record and over the queue.
 
 **`fsck --repair` is all or nothing.** It lowers a count only when every record of the volume says for certain what it owns.
 An inode is damaged (`damaged_inodes`) when it does not parse or is not read whole, when it names a block past the volume or one

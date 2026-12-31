@@ -210,12 +210,13 @@ fn a_file_starts_with_room_and_only_attributes_take_it() {
     let said = |w: &str| SAID.lock().unwrap().iter().filter(|l| l.contains(w)).count();
     let full = fs.create_file(deps, "full".into()).unwrap();
     fs.write_data(full, 0, &[1]).unwrap();
+    let before = said("full (inode"); // the list is shared by every test of this file
     fill(&mut fs, full);
     set(9);
     for n in 0..3 {
         fs.write_data(full, 0, &[n]).unwrap();
     }
-    assert_eq!(said("full (inode"), 1, "said once, by name");
+    assert_eq!(said("full (inode") - before, 1, "said once, by name");
     assert!(fs.no_room_under(target) && fs.no_room_under(deps) && fs.no_room_under(root) && !fs.no_room_under(other));
     assert!(!again(fs).no_room_under(target), "asked of this mount only");
 }

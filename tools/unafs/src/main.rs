@@ -288,6 +288,15 @@ enum Commands {
         /// Actually rebuild the refcount map and scrub stale index entries.
         #[arg(long)]
         repair: bool,
+        /// With --repair: take this file or folder as it reads now; what is missing of it is given up.
+        #[arg(long, requires = "repair", value_name = "PATH")]
+        accept: Vec<String>,
+        /// With --repair: take this file away without freeing anything on its word.
+        #[arg(long, requires = "repair", value_name = "PATH")]
+        forget: Vec<String>,
+        /// With --repair: take this snapshot off the list, likewise.
+        #[arg(long, requires = "repair", value_name = "GENERATION")]
+        forget_snapshot: Vec<u64>,
     },
     /// NAMEINDEX (B432): drop and rebuild the volume's `una:fsname` index (every
     /// name, lower-cased, per word start) and mark it ready — one commit.
@@ -683,19 +692,61 @@ fn sync_warm(fs: &mut FileSystem, plan: &[DirPlan]) -> Result<(RunReport, usize)
     Ok((r, skipped))
 }
 
-/// FSCKFREE (SR10912): what keeps a repair from writing, and the one way on.
-fn print_damage(r: &unafs::fsck::FsckReport) {
+/// FSCKFREE (SR10912): every name on the volume, by inode. A folder that cannot be read is passed over: its files are given by number.
+fn names_of<D: unafs::storage::BlockDevice>(fs: &mut UnaFS<D>) -> std::collections::BTreeMap<u64, String> {
+    let root = fs.superblock().root_inode;
+    let mut names = std::collections::BTreeMap::from([(root, String::from("/"))]);
+    let mut todo = vec![(root, String::new())];
+    while let Some((dir, path)) = todo.pop() {
+        for e in fs.ls(dir).unwrap_or_default() {
+            let p = format!("{path}/{}", e.name);
+            if !names.contains_key(&e.inode_id) {
+                names.insert(e.inode_id, p.clone());
+                if e.kind == unafs::FileKind::Directory {
+                    todo.push((e.inode_id, p));
+                }
+            }
+        }
+    }
+    names
+}
+
+/// FSCKFREE (SR10912): what is damaged, what keeps a repair from writing, and the ways on.
+fn print_damage<D: unafs::storage::BlockDevice>(fs: &mut UnaFS<D>, r: &unafs::fsck::FsckReport) {
+    let names = if r.is_clean() { Default::default() } else { names_of(fs) };
+    let name = |id: &u64| match id {
+        2..=4 => format!("system inode {id}"),
+        _ => names.get(id).map_or_else(|| format!("inode {id} (no name)"), |p| format!("'{p}' (inode {id})")),
+    };
     if !r.short_blocks.is_empty() {
         println!("  counted too low      : {}", r.short_blocks.len());
     }
     for (id, key) in &r.damaged_rows {
-        println!("  damaged attribute    : inode {id} '{key}' (set it anew or remove it)");
+        println!("  damaged attribute    : {} '{key}' (set it anew or remove it)", name(id));
     }
-    if r.in_doubt() {
-        println!("  damaged inodes       : {:?} (snapshots {:?})", r.damaged_inodes, r.damaged_snapshots);
-        println!("  blocks held          : {} (in use, no readable record names them)", r.held_blocks.len());
-        println!("  copy out what can still be read, delete these files, then repair");
+    for id in &r.stray_inodes {
+        println!("  stray bytes          : {} (nothing is lost; --repair writes them over)", name(id));
     }
+    if !r.stray_snapshots.is_empty() {
+        println!("  stray bytes          : in snapshots {:?} (nothing is lost; they go when it is dropped)", r.stray_snapshots);
+    }
+    if !r.in_doubt() {
+        return;
+    }
+    for id in &r.damaged_inodes {
+        println!("  {}: {}", if r.gapped_inodes.contains(id) { "may have lost a part " } else { "damaged              " }, name(id));
+    }
+    for g in &r.damaged_snapshots {
+        println!("  damaged              : snapshot {g}");
+    }
+    for (block, a, b) in &r.shared_blocks {
+        println!("  one block, two owners: block {block} in {} and in {}: one of the two is wrong, and the volume cannot say which", name(a), name(b));
+    }
+    println!("  blocks held          : {} (in use, and no record that can be read names them)", r.held_blocks.len());
+    println!("  what to do           : 1. copy out all of these files that can still be read, to ANOTHER disk, and look at the copies");
+    println!("                         2. fsck --repair with --forget <path> for each damaged file (not a plain rm: it would free what the");
+    println!("                            damaged record names, and that can be another file's), --forget-snapshot <n> for each snapshot,");
+    println!("                            --accept <path> for each file that is whole as it reads, and for each folder");
 }
 
 fn print_report(label: &str, r: &RunReport) {
@@ -1239,21 +1290,30 @@ async fn main() -> Result<()> {
             key_gate_raw(img, &vkey)?; // VOLKEY (B684): a keyed volume's records need its key too
             print!("{}", dump::dump_records(img)?);
         }
-        Commands::Fsck { img, repair } => {
+        Commands::Fsck { img, repair, accept, forget, forget_snapshot } => {
             let device = FileDevice::open(img).context("Failed to open device")?;
             let mut fs = mount_dev(device, &vkey).context("Failed to mount filesystem")?;
             // VERSIONSCOMPAT (SR154): the root record's ROCOMPAT word, named (an unknown bit = read-only here).
             println!("  root flags           : rocompat={} read_only={}", rocompat_label(fs.rocompat()), fs.read_only() as u8);
 
             if *repair {
+                let mut ways = unafs::fsck::Ways { forget_snapshots: forget_snapshot.clone(), ..Default::default() };
+                for path in accept {
+                    ways.accept.push(fs.resolve_path(path).with_context(|| format!("no such path: {path}"))?);
+                }
+                for path in forget {
+                    let (parent, name) = split_parent(path)?;
+                    ways.forget.push((fs.resolve_path(parent).with_context(|| format!("no such folder: {parent}"))?, name.to_string()));
+                }
                 let report = fs
-                    .recover()
+                    .repair_with(&ways)
                     .map_err(|e| anyhow::anyhow!("fsck --repair failed: {:?}", e))?;
                 if report.in_doubt() {
-                    print_damage(&report);
+                    print_damage(&mut fs, &report);
                     anyhow::bail!("fsck --repair wrote nothing: '{}' has records that cannot be read whole, and what they own is not known", img);
                 }
                 println!("🔧 [FSCK] refcount rebuild complete on '{}'", img);
+                print_damage(&mut fs, &report);
                 println!("  stale index inodes   : {}", report.orphan_inodes.len());
                 println!("  catalog entries scrubbed: {}", report.scrubbed_catalog_entries);
                 println!("  blocks reclaimed     : {}", report.reclaimed_blocks);
@@ -1273,7 +1333,11 @@ async fn main() -> Result<()> {
                 println!("  blocks in use        : {}", report.blocks_in_use);
                 println!("  reachable blocks     : {}", report.reachable_blocks);
                 println!("  leaked blocks        : {}", report.leaked_blocks.len());
-                print_damage(&report);
+                print_damage(&mut fs, &report);
+                if report.in_doubt() {
+                    println!("  not checked          : index, parent links, versions, name index (they read the damaged records)");
+                    anyhow::bail!("the volume is NOT clean: {}", report.why().unwrap_or_default());
+                }
                 println!("  stale index inodes   : {}", report.orphan_inodes.len());
                 println!("  bad parent links     : {}", report.bad_parent_links.len());
                 println!(
@@ -1293,6 +1357,8 @@ async fn main() -> Result<()> {
                 );
                 if report.is_clean() {
                     println!("  ✅ volume is clean");
+                } else {
+                    anyhow::bail!("the volume is NOT clean: {}", report.why().unwrap_or_default());
                 }
             }
         }

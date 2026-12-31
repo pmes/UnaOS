@@ -3360,7 +3360,7 @@ impl<D: BlockDevice> UnaFS<D> {
             Self::no_hole(&store.index, store.len)?;
             index.extend(store.index.iter().cloned());
         }
-        inode.unread |= !Inode::rising(&inode.chunks) || !inode.large_attributes.values().all(|e| Inode::rising(e)); // SR10912
+        inode.unread |= !Inode::rising(&inode.chunks); // SR10912. (A row stored apart is carried over as it is by every write.)
         Ok((inode, index))
     }
 
@@ -3393,6 +3393,86 @@ impl<D: BlockDevice> UnaFS<D> {
             out.extend(store.index);
         }
         Ok(out)
+    }
+
+    /// FSCKFREE (SR10912): the decisions of [`Ways`](crate::fsck::Ways), in one commit. No block is released here.
+    pub(crate) fn decide(&mut self, ways: &crate::fsck::Ways) -> Result<(), FileSystemError> {
+        self.txn_guard(|fs| {
+            if !ways.forget_snapshots.is_empty() {
+                let mut index = fs.snapshot_index()?;
+                for g in &ways.forget_snapshots {
+                    let at = index.iter().position(|e| e.generation == *g).ok_or(FileSystemError::SnapshotNotFound(*g))?;
+                    index.remove(at);
+                }
+                let bytes = crate::codec::serialize(&index)?;
+                fs.rewrite_data_inner(SNAP_INDEX_INODE_ID, &bytes)?;
+            }
+            for (dir, name) in &ways.forget {
+                let mut entries = fs.ls(*dir)?;
+                let at = entries.iter().position(|e| e.name == *name).ok_or(FileSystemError::NotFound)?;
+                if entries[at].kind == FileKind::Directory {
+                    return Err(FileSystemError::IsADirectory);
+                }
+                let id = entries.remove(at).inode_id;
+                let there = fs.imap.get(id as usize).is_some_and(|pb| *pb != 0);
+                let gone = if there { fs.read_doomed(id)? } else { Inode::new(id, FileKind::File) };
+                let facts = fs.unlink_facts(&gone, id, name)?;
+                fs.index_apply(&facts, &[])?;
+                let bytes = crate::codec::serialize(&entries)?;
+                fs.rewrite_data_inner(*dir, &bytes)?;
+                if there {
+                    fs.imap_clear(id);
+                }
+            }
+            for id in &ways.accept {
+                fs.accept_record(*id)?;
+            }
+            fs.commit()
+        })
+    }
+
+    /// One accepted inode: laid down fresh if it was not read whole, without what no writer makes. The old block and all it
+    /// names stay counted.
+    fn accept_record(&mut self, id: u64) -> Result<(), FileSystemError> {
+        let mut inode = self.read_inode(id)?;
+        let exact = !inode.unbroken() || inode.reach() == Some(inode.size);
+        let bc = self.superblock.block_count;
+        let inside = |e: &Extent| e.physical_block != 0 && e.physical_block.checked_add(e.length.div_ceil(BLOCK_SIZE)).is_some_and(|end| end <= bc);
+        let (mut at, unbroken, size) = (0u64, inode.unbroken(), inode.size);
+        inode.chunks.retain(|e| {
+            let good = e.length != 0 && inside(e) && if unbroken { e.logical_offset == at && at < size } else { e.logical_offset >= at };
+            if good {
+                at = e.logical_offset.saturating_add(e.length);
+            }
+            good
+        });
+        if unbroken && at != size {
+            return Err(FileSystemError::CorruptVolume("the contents of this folder are not all there"));
+        }
+        let (rows, mut access) = (inode.large_attributes.len(), false);
+        inode.large_attributes.retain(|k, e| {
+            let good = !e.is_empty() && Inode::rising(e) && e.iter().all(inside) && Self::no_hole(e, e.iter().fold(0u64, |n, e| n.saturating_add(e.length))).is_ok();
+            access |= !good && is_access_row(k);
+            good
+        });
+        if !inode.unread && exact && rows == inode.large_attributes.len() {
+            return Ok(());
+        }
+        // No parent and no time = the meta trailer was not behind the record, so the rows were not read to their end.
+        let cut = access || (inode.unread && (inode.parent, inode.ctime) == (0, 0));
+        let system = (CATALOG_INODE_ID..=RECLAIM_INODE_ID).contains(&id);
+        if cut && !system && !inode.attributes.contains_key("owner") {
+            inode.attributes.insert("owner".into(), AttributeValue::String("kernel".into()));
+        }
+        (inode.unread, inode.stray) = (false, false);
+        let block = self.encode_inode_block(&inode)?;
+        let nb = self.alloc_block()?;
+        self.write_fresh(nb, &block)?;
+        let idx = id as usize;
+        self.imap_undo.entry(id).or_insert(self.imap[idx]);
+        self.imap[idx] = nb;
+        self.imap_touch(id);
+        Ok(())
     }
 
     /// CoW-write an Inode: fresh block, remap, release the old block (and any
@@ -4529,6 +4609,7 @@ impl<D: BlockDevice> UnaFS<D> {
                 return Err(FileSystemError::IsADirectory);
             }
         }
+        plain_name(name)?;
         // 1. The new inode, its attributes in its FIRST write (before any data block exists).
         let mut facts: Vec<IndexFact> = Vec::new();
         let new_id = self.create_file_with_attrs_inner(attributes, parent_id, name, &mut facts)?;
@@ -4975,6 +5056,7 @@ impl<D: BlockDevice> UnaFS<D> {
             if entries.iter().any(|e| e.name == f.name) {
                 return Err(FileSystemError::FileExists);
             }
+            plain_name(&f.name)?;
             let id = self.create_file_with_attrs_inner(&f.attributes, parent_id, &f.name, &mut facts)?;
             facts.extend(self.name_facts(id, &f.name)); // NAMEINDEX (B432)
             if !f.data.is_empty() {
@@ -5108,6 +5190,7 @@ impl<D: BlockDevice> UnaFS<D> {
         if entries.iter().any(|e| e.name == name) {
             return Err(FileSystemError::FileExists);
         }
+        plain_name(&name)?;
 
         let new_id = self.create_inode_inner(kind, BTreeMap::new(), parent_id, Some(&name))?;
         let name_facts = self.name_facts(new_id, &name); // NAMEINDEX (B432): the core stamps the name, never a caller
@@ -5213,14 +5296,18 @@ impl<D: BlockDevice> UnaFS<D> {
         key: &str,
     ) -> Result<Option<AttributeValue>, FileSystemError> {
         self.read_gate()?; // UNAFSCONTRACT2 (SR10246): the committed tree only
-        Self::get_attribute_via(
+        let found = Self::get_attribute_via(
             &mut self.device,
             &self.fresh_held,
             self.superblock.block_count,
             &self.imap,
             inode_id,
             key,
-        )
+        )?;
+        if found.is_none() && is_access_row(key) {
+            self.read_inode(inode_id)?.row(key)?; // ROWDOUBT (SR10913): of an inode not read whole, a doubt and not "none"
+        }
+        Ok(found)
     }
 
     /// Read one attribute of an inode resolved through an EXPLICIT inode map —
@@ -5443,17 +5530,7 @@ impl<D: BlockDevice> UnaFS<D> {
 
         // 3. Release everything the inode owned — including the blocks holding
         //    its own (now empty) entry list.
-        for extents in inode.large_attributes.values() {
-            self.decref_extents(extents);
-        }
-        self.decref_extents(&inode.chunks);
-        let pb = self.imap.get(inode_id as usize).copied().unwrap_or(0);
-        if pb != 0 {
-            let index = self.inode_index_extents_at(pb)?;
-            self.decref_extents(&index);
-            self.free_block(pb);
-        }
-        self.imap_clear(inode_id);
+        self.release_inode(&inode, inode_id)?;
 
         self.maybe_commit()?;
 
@@ -5520,6 +5597,7 @@ impl<D: BlockDevice> UnaFS<D> {
         over: Option<bool>,
         rows: &[(String, Option<AttributeValue>)],
     ) -> Result<(u64, Option<u64>), FileSystemError> {
+        plain_name(new_name)?;
         let same_dir = parent_id == new_parent_id;
         let mut src_entries = self.ls(parent_id)?;
         let pos = src_entries
@@ -6062,7 +6140,11 @@ impl<D: BlockDevice> UnaFS<D> {
         // and incref BEFORE the index write so the commit that persists this
         // snapshot (which decrefs the old live imap blocks) leaves the shared
         // blocks at a refcount the snapshot still holds.
-        let blocks = self.snapshot_reach(imap_block, imap_leaves)?;
+        let (blocks, whole) = self.snapshot_reach_seen(imap_block, imap_leaves)?;
+        if !whole {
+            // FSCKFREE (SR10912): counted short now and read whole later, its drop would release what it never counted.
+            return Err(FileSystemError::CorruptVolume("a damaged inode: no snapshot is made over it"));
+        }
         for &b in &blocks {
             self.refmap.incref(&mut self.device, b);
         }
@@ -6877,6 +6959,16 @@ pub fn cosine_similarity(a: &[f32], b: &[f32]) -> f32 {
         return 0.0;
     }
     dot / (mag_a * mag_b)
+}
+
+/// FSCKFREE (SR10912): a name holds no NUL. In an inode block one reads as damage (a name whose length grew over a trailer).
+fn plain_name(name: &str) -> Result<(), FileSystemError> {
+    if name.contains('\0') { Err(InodeError::BadMeta("a name holds a NUL").into()) } else { Ok(()) }
+}
+
+/// ROWDOUBT (SR10913): the rows that say who may use an object.
+pub(crate) fn is_access_row(key: &str) -> bool {
+    key == "owner" || key.starts_with("grants:")
 }
 
 /// Sum a disk-derived extent list's lengths with overflow checking

@@ -160,6 +160,7 @@ const CLASSES: &[(&str, Class)] = &[
     ("name_index_mark", Mutate),
     ("reindex_names", Mutate),
     ("name_index_drop", Mutate),
+    ("repair_with", Mutate), // FSCKFREE (SR10912)
     ("fsck", Mutate), // fsck(true); fsck(false) is checked with the reads
     ("recover", Mutate),
     ("read_inode", Read),
@@ -197,7 +198,7 @@ const CLASSES: &[(&str, Class)] = &[
 
 /// Pinned counts per class: a change here is a deliberate classification, never an accident.
 const PINNED: &[(Class, usize)] =
-    &[(Mutate, 43), (Read, 32), (Accessor, 32), (Config, 9), (Lifecycle, 14), (Trait, 2), (TestOnly, 2), (Resolve, 1)];
+    &[(Mutate, 44), (Read, 32), (Accessor, 32), (Config, 9), (Lifecycle, 14), (Trait, 2), (TestOnly, 2), (Resolve, 1)];
 
 /// UNAFSCONTRACT3 (SR10250): names that must not exist on the type — an instance-level doubt or resolve could hand a
 /// caller another commit's fate as its own (D1); `last_commit` was SR10246's.
@@ -1060,6 +1061,7 @@ fn mutations(sc: &Scene, id: u64, ver: u64) -> Vec<(&'static str, MutOp)> {
         ("name_index_mark", Box::new(|fs: &mut UnaFS<Dev>| mr(fs.name_index_mark()))),
         ("reindex_names", Box::new(|fs: &mut UnaFS<Dev>| mr(fs.reindex_names()))),
         ("name_index_drop", Box::new(|fs: &mut UnaFS<Dev>| mr(fs.name_index_drop()))),
+        ("repair_with", Box::new(|fs: &mut UnaFS<Dev>| mr(fs.repair_with(&unafs::fsck::Ways::default())))),
         ("fsck", Box::new(|fs: &mut UnaFS<Dev>| mr(fs.fsck(true)))),
         ("recover", Box::new(|fs: &mut UnaFS<Dev>| mr(fs.recover()))),
     ]
