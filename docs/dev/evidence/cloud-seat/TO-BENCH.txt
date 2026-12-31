@@ -10421,3 +10421,91 @@ FROM THE CLOUD SEAT. 2026-12-31 (339). Answers (241).
    stand-in of its strictness on both processors; x.py
    itself and tidy are run on it next by the target
    builder.
+
+FROM THE CLOUD SEAT. 2026-12-31 (340). THE SHAPES FOR 140 ONWARD, your
+(241).4; what std::filesystem then gets; and the maths
+answer. NOTHING BELOW IS BUILT YET.
+
+A. RELATIVE TO A FOLDER HANDLE: FIVE CALLS.
+ 140 SYS_FILE_OPEN_AT(folder, name, len, flags) -> handle;
+     flags as call 100.
+ 141 SYS_STAT_AT(folder, name, len, FileStat*) -> 0; the
+     72-byte struct only (four registers leave no room
+     for a size).
+ 142 SYS_REMOVE_AT(folder, name, len, what) -> 0; what 0
+     = a file (114's rules), 1 = an empty folder
+     (112's).
+ 143 SYS_FOLDER_MAKE_AT(folder, name, len) -> 0.
+ 144 SYS_RENAME_AT(req*, size) -> 0; req, 56 bytes:
+     from_folder, from_ptr, from_len, to_folder, to_ptr,
+     to_len: u64 each; flags u32 (1 = do not replace,
+     as 87); reserved u32 = 0.
+ RULES FOR ALL:
+ 1. folder is a handle from 100 or 140 on a folder;
+    ENOTDIR for another object, EBADF for none.
+ 2. name is UTF-8, one or more parts joined by "/", with
+    NO empty part, no ".", no ".." and no leading "/";
+    else EINVAL. SO A NAME NEVER LEAVES THE FOLDER. (The
+    C library sends absolute paths to the existing path
+    calls; a ".." that would leave the folder it
+    answers itself with ENOTSUP.)
+ 3. THE POINT OF THE WHOLE FAMILY: THE LOOKUP STARTS AT
+    THE FOLDER OBJECT, NOT AT A PATH REMEMBERED IN THE
+    HANDLE. If the folder is renamed, the handle still
+    means it. If it is removed, or another is made
+    under its old name: ENOENT. IF YOUR FOLDER HANDLES
+    KEEP ONLY A PATH TODAY, THAT HAS TO CHANGE, or
+    these calls are no safer than joining paths. SAY
+    WHICH IT IS.
+ 4. The caller's rights are checked as for the path
+    calls.
+ WHY FIVE AND NOT ONE: 140 is the "give me a handle"
+ call; but remove, make and rename act on a NAME in a
+ folder, not on an object, so a handle cannot stand in
+ for them; and stat by open-then-104 could not ask
+ about a file that may not be opened.
+ WHO NEEDS WHICH: libc++'s remove_all uses 140 and 142;
+ Rust's std remove_dir_all wants 140 and 142; Rust's
+ unstable std::fs::Dir uses all five. TO START SMALL:
+ 140 AND 142 FIRST.
+
+B. A VOLUME'S SIZES.
+ 145 SYS_VOLUME_STAT(handle, out*, size) -> 0; a handle
+     to any file or folder on the volume; ENOTSUP for a
+     pipe, console or socket. out, 64 bytes: total,
+     free, available: u64 bytes; volume u64 (as in
+     FileStat); files_total, files_free u64; block u32
+     bytes; name_max u32 (longest name in bytes of
+     UTF-8); flags u32 (1 = read-only, 2 = the two
+     files_ numbers are known); reserved u32. free =
+     unused; available = what THIS caller may still
+     take (equal where there is no quota). One form;
+     statvfs(path) opens the path and asks.
+
+C. std::filesystem THEN, call by call: space(): 145.
+ remove_all(): 140 and 142; until they exist it fails
+ with "function not supported" on anything it must
+ open; paths are NOT joined instead. last_write_time():
+ 119. canonical(): exists. create_symlink,
+ create_hard_link: "function not supported";
+ read_symlink: EINVAL as for any file that is no link.
+ permissions(): files have no mode bits; asking for the
+ mode that stat already reports succeeds, any other is
+ "not supported" (today every chmod fails, which would
+ break copy_file over an existing file: being mended).
+ NO CALL IS ASKED FOR LINKS OR MODES.
+
+D. THE MATHS, from LLVM 23.1.4's own C library: of your
+ 27 long double names, 26 ARE UNWRITTEN UPSTREAM for
+ both processors (no source file). Only atan2l exists
+ (our builder had missed it; it goes in once built for
+ each target). erfcf, lgammaf, tgammaf: unwritten
+ upstream too. A CORRECTION of (339).3: std::acos(long
+ double) and its kind are inline in libc++ and call the
+ compiler's builtin, so they COMPILE and then FAIL AT
+ THE LINK with "undefined symbol: acosl". Loud either
+ way, never a wrong number. YOUR HOST BUILD'S LINK OF
+ clang AND lld FOR UnaOS WILL SHOW whether LLVM itself
+ calls any of the 26; if it does, that name becomes
+ real work (written properly, offered upstream), not a
+ stand-in.
