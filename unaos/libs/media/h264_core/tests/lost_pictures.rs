@@ -341,7 +341,7 @@ fn a_refresh_without_an_end_is_not_passed_over_for_ever() {
     let mut d = decoder();
     let f: Vec<_> = std::iter::once(head()).chain((1..1300).map(|k| (k, slice(p(0x01, 5, 8 + k as u32 % 2, 9 + k as u32 % 100), Mbs::Copy(4))))).collect();
     let _ = play(&mut d, &f);
-    assert_eq!((d.lead_in_pictures(), d.lost_pictures(), d.goes_on()), (603, 697, false));
+    assert_eq!((d.lead_in_pictures(), d.lost_pictures(), d.goes_on()), (605, 695, false));
 }
 
 /// What was not there where a film is entered is mid-level grey (H.264 D.2.8, NOTE 3): a stream may say that a picture is right by then but for a rest.
@@ -386,6 +386,65 @@ fn a_long_refresh_is_a_lead_in_to_its_end() {
         assert!(shown.len() as u32 >= 4 * (more + 1), "{count} numbers, {more} more each");
         assert_eq!(d.lead_in_pictures(), (count * (more + 1)) as u64, "{count} numbers, {more} more each");
     }
+}
+
+/// `numbers` frame numbers of `each` pictures, one of them a reference, and a refresh of 15 numbers from every sixteenth on; pictures count from 0.
+fn long_refreshes(numbers: u32, each: u32) -> Vec<(i64, Vec<u8>)> {
+    let one = |k: u32| match (k / each, k % each) {
+        (0, 0) => idr(0, 50, 4),
+        (n, 0) => {
+            let part = slice(p(0x61, 5, n, k % 128), Mbs::One(50, n % 4));
+            if n % 16 == 0 { [recovery(15), part].concat() } else { part }
+        }
+        (n, _) => slice(p(0x01, 5, n + 1, k % 128), Mbs::Copy(4)),
+    };
+    (0..numbers * each).map(|k| (k as i64, one(k))).collect()
+}
+
+/// A film without damage does not end by a seek, however many pictures lie between the point and the one it names. By D.2.8 and 7.4.3 those are up to
+/// MaxFrameNum - 1 frame numbers, and as many pictures as the film likes at each.
+#[test]
+fn a_seek_does_not_end_a_long_refresh() {
+    let f = long_refreshes(40, 60);
+    let mut d = decoder();
+    for _ in 0..2 {
+        let (shown, failed) = play(&mut d, &f[16 * 60..]);
+        assert_eq!((shown.first(), shown.len(), failed.len(), d.goes_on()), (Some(&(31 * 60, 50)), 9 * 60, 0, true));
+        d.reset();
+    }
+    assert_eq!((d.lost_pictures(), d.lead_in_pictures()), (0, 2 * 15 * 60));
+}
+
+/// Nor does a film with refreshes end by one lost picture, though it takes the rest of one refresh and all of the next to be right again.
+#[test]
+fn one_loss_does_not_end_a_film_of_long_refreshes() {
+    for (at, back) in [(17, 47), (40, 63), (30, 47)] {
+        let mut f = long_refreshes(70, 60);
+        f[at * 60].1 = raw(0x61, &[0x80]);
+        let mut d = decoder();
+        let mut shown = Vec::new();
+        for (tag, data) in &f {
+            d.set_tag(*tag);
+            let _ = d.decode_sample(&sample(data));
+            shown.extend(d.take_frames().iter().map(grey));
+            assert!(d.goes_on(), "{at} lost, at {tag}");
+        }
+        d.flush();
+        shown.extend(d.take_frames().iter().map(grey));
+        let right = |r: std::ops::Range<usize>| r.map(|k| (k as i64, 50)).collect::<Vec<_>>();
+        assert_eq!(shown, [right(0..at * 60), right(back * 60..70 * 60)].concat(), "{at} lost");
+        assert_eq!(d.lost_pictures() as usize, (back - at) * 60);
+    }
+}
+
+/// But one whose refreshes are all torn does.
+#[test]
+fn a_film_whose_refreshes_are_all_torn_has_an_end() {
+    let mut f = long_refreshes(200, 60);
+    (1..200).filter(|n| n % 16 == 1).for_each(|n| f[n * 60].1 = raw(0x61, &[0x80]));
+    let mut d = decoder();
+    let _ = play(&mut d, &f);
+    assert!(!d.goes_on(), "{} lost", d.lost_pictures());
 }
 
 /// In temporal direct prediction the co-located block's picture that is in no list is not another one either.
