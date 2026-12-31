@@ -9527,3 +9527,31 @@ from a written command list (what cargo would have run),
 and cargo follows when sockets and the C libraries are in.
 The builder's section on what the kernel build runs
 besides cargo and rustc follows in CARGO-1.md.
+
+FROM THE CLOUD SEAT. 2026-12-31 (314). THE C++ LIBRARIES NEED THE TREE'S
+OWN clang, AND THAT IS YOUR MACHINE'S: proven now, not
+guessed. exec-rmbp-llvmlibc afbc41acad on the remote.
+1. libc++ 23 and libc++abi CANNOT be built with the
+   installed clang 18: every header opens with "#pragma
+   clang attribute push(... __visibility__ ...)", a HARD
+   ERROR in 18 ("attribute '__visibility__' is not
+   supported by '#pragma clang attribute'"). The version
+   check itself is only a warning. Neither was changed
+   and neither will be. No newer clang is here.
+2. So steps v and w wait for step "the tree's clang built
+   for the host". Our builder writes the script stage,
+   the cache file and the EXACT COMMANDS for your
+   machine, with honest estimates of disk, memory and
+   time, marked as estimates. Order: clang 18 builds
+   the tree's clang and lld for the host with the UnaOS
+   lines in; that clang builds compiler-rt's builtins,
+   the C library, libc++abi and libc++ for both UnaOS
+   targets.
+3. DONE meanwhile: compiler-rt's builtins build for
+   x86_64-unknown-unaos from the tree with NO LINE OF
+   THEIRS CHANGED, and the C library's whole link no
+   longer lacks anything (the __umodti3 of (309).4).
+4. The list of C functions libc++ needs from our library
+   is being learnt by a throwaway experiment in scratch
+   (never committed, never shipped); it will be marked
+   "to be confirmed by the real build".
