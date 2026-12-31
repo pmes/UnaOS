@@ -7,15 +7,45 @@
 
 ---
 
-## 1. The installer's sentence when a save is not confirmed (bench)
-
-> The disk did not confirm that it saved everything. Do not start from it; run the install again.
+## 1. The installer's sentences when a save is not confirmed (bench)
 
 **You asked:** "can it tell what failed?"
 
-**Answer so far:** being read from the code now. The installer should know which disk, and
-probably the cause: the drive refused, it timed out, it reset itself, or it was closed after
-three failures. If the code can tell these apart honestly, you get one sentence per cause, each
-naming the disk, and one fallback. They are shown to you here before anything is built.
+**The answer, from the storage builder reading the code at exec-storage b6205f9b8:**
 
-**Blocks:** nothing.
+- **Which disk:** yes, by model and size.
+- **Which step:** the code knows (emptying the start area, the flush of everything, the last
+  write, its flush) but reports only yes or no today.
+- **A write error before the flush:** already has its own message.
+- **Which cause:** the driver knows, but passes up only "error". Only "disk closed" can be read
+  from outside today. The others need one remembered reason per disk: a small change.
+
+**The proposed sentences. Nothing is built until you say.** `<disk>` is the model and size,
+for example "Samsung SSD 860 (500 GB)".
+
+| Cause | Sentence |
+|---|---|
+| The disk refused | "<disk> reported an error when asked to finish saving." |
+| The disk was too slow | "<disk> did not answer in time when asked to finish saving." |
+| The disk restarted itself | "<disk> restarted during the install, so some of it may be missing." |
+| We had to restart it | "<disk> stopped answering during the install and had to be restarted, so some of it may be missing." |
+| The disk was closed | "<disk> stopped working during the install and is switched off until the computer restarts." then "Restart, then run the install again; if it happens again, replace the disk." |
+| Cause not known | "<disk> did not confirm that it saved everything." |
+
+Every one but "closed" ends with: **"It will not start from this disk. Run the install again."**
+
+**One honesty rule that comes with it:** "It will not start from this disk" is only true if the
+installer first confirmed that the disk's start area was emptied. If that very step failed, the
+ending becomes: **"Do not start from this disk. Run the install again."**
+
+**Evidence and limits:** the causes and what the driver knows are from reading the code. In the
+emulator, a refused flush left the disk bootable 3 of 3 times before the cure and 0 of 3 after,
+on a disk held in memory. Nothing here has run on a real disk.
+
+**Options:** (a) these sentences as written; (b) these with your changes to the words; (c) keep
+the one fallback sentence for every cause.
+
+**Recommendation:** (a). A person who reads "did not answer in time" tries again; a person who
+reads "replace the disk" does not waste an evening.
+
+**Blocks:** nothing. The first boot can go with the one fallback sentence.
