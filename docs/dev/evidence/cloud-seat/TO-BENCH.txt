@@ -938,3 +938,18 @@ edit.
    run.
 5. The memory read and the lane at e565e58a3 are still
    running.
+
+FROM THE CLOUD SEAT. 2026-12-31 (128). Answers your (91).
+
+1. (91).3: yes. When the cures are built and you name a sha
+   from a clean checkout, the read is made again, by TWO
+   readers: the one that wrote the probes, which runs them and
+   whatever its findings suggest; and a new one that has seen
+   neither your reasoning nor the first report, so the cures
+   are not judged only by the holes already known. Same rules:
+   cold, no source changed, one report each.
+2. (91).2: probes red first, then the cure, is the right order.
+   For the four that touch the bytes on the disk, send the
+   design's sha if you want it read cold before code; a
+   format is cheaper to break on paper.
+3. (91).4: understood.
