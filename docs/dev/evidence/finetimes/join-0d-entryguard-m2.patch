@@ -1,0 +1,224 @@
+join-0d-entryguard-m2.patch, for the stage tip cad484287 (exec-join-stage), in place of join-0d-entryguard-m.patch (c4ff0ef0f) and the two
+before it (282d0e964, 2caf3833e). M with one condition more: the NAME too stands only once in the folder. One file: unaos/crates/kernel/src/fs/vfs.rs. Apply with `git apply --check` first. Nothing of it
+touches the unafs crate, the check (fsck) or the on-disk form.
+
+THIS IS NOT THE GUARD AGAINST ANOTHER FILE LOST IN THE SAME FOLDER on versions 3 to 5 by what an inode says: there an inode says nothing.
+What stops most of it there is the second question below, which ordered cure 2 grew into. On versions 3 to 5 a number of a file of ANOTHER
+folder is not stopped at all. On versions 6 and 7 see the figures.
+
+A REFUSAL: COPY THE FILE OUT FIRST; NO REPAIR ON THIS VOLUME UNTIL THE FULL CURE. With the folder's list damaged, today's `fsck --repair`
+writes the wrong name into the other file's inode and calls the volume clean, and the next save destroys that file.
+
+WHAT IT ASKS, on the native volume, before an unlink or a rename-over hands an entry to the crate (the file deleted, the file replaced, the
+file moved over it, an orphan freed at its last close). Refused = an I/O error (`Backend("unafs-damaged")`), one line on the serial log, the
+crate is not called.
+  1. `entry_own`: the number is 5 or more, and the inode it leads to says this folder and this name. A stored name passes when it is
+       equal to the entry's; or
+       ONE BIT OFF: the same length in bytes, and exactly one bit differs over all bytes; or
+       CUT SHORT: shorter than the entry's, and the entry's begins with it (any strict beginning, the empty name too).
+     This is the other seat's middle way to the letter (probe9.rs.txt, `road::own`, letter D). It does not ask that the length field be
+     what is damaged. So a file whose whole name is the beginning of another's passes: `one` for `one.new`.
+     Parent 0 (every inode of version 3 to 5) says nothing; a name over 255 bytes is not stored, and then the folder alone is asked.
+  2. `entry_alone`, asked only where the inode does not say exactly the entry's name: is this the only entry of the folder with that
+     number, and the only one with that name? UnaFS has no hard links and makes no name twice, so two are never right. This holds ordered cure 2 (a `.new` that leads to `<path>` itself) and is
+     WIDER than ordered: any two entries of one folder with one number, or with one name. A sound file of version 6 or 7 with a stored name costs no more reads for
+     it; on version 3 to 5, and for a name over 255 bytes, each unlink and rename-over reads its folder once more: 93 blocks for 10,000 names,
+     where the deletion itself reads 202 to 218 (the reviewer's run). A read that FAILS there is a refusal, and is said as damage.
+To take the rule without 2, drop `&& entry_alone(..)` in `entry_guard`; then cure 2 is gone too.
+
+THE SAVE'S SECOND NAME (`put_temp`; the swapped saves and the streamed ones). When `<path>.new` is damaged the first FREE name of
+`<path>.new2` to `<path>.new9` is taken. One that exists is somebody's: never removed. All taken: the error, and `<path>` is untouched.
+A sound `<path>.new` is replaced, as today.
+
+FIGURES. Theirs (REPORT-9, one list of 92 names in one folder, version 7, 838 flips of the list that lead a name to something, a save over
+the name): no guard 795 another file lost and 4 volumes that mount no more; B stops 39 by its guard, 783 lost; the middle way (question 1
+alone) stops 395, 443 lost; A stops 838. False refusals of A and B on sound volumes: none in 199,691 entries, 19,544 acts, 15,420 cuts.
+Cost, bits of one settings file's inode block that make a save fail: A 152, B 64, the middle way 66.
+They have not run question 2, nor this patch.
+Ours (entryguard_m_probe, 92 names `letter NN` beside a folder of 12 files, 582 flips of the NUMBERS alone that lead to a file or to 2, 3
+or 4; not the same mix as theirs):
+                      no guard                             question 1 alone            the patch
+  version 6 and 7     570 lost, 4 mount no more            486 stopped, 96 lost        582 stopped, 0 lost
+  version 3 to 5      570 lost, 4 mount no more             12 stopped, 570 lost       508 stopped, 74 lost (all of another folder)
+These "0 lost" are of flips of the NUMBERS only.
+One flipped bit of a NAME in the list that makes it a neighbour's (`letter 00` becomes `letter 10`), then a save over that name; 270 flips
+with the wrong entry found first, 270 with it second:
+                      no guard          question 1 alone      M (c4ff0ef0f)       this patch
+  version 6 and 7     270 and 270       270 and 270           270 and 270 (*)     0 and 270
+  version 3 to 5      270 and 270       270 and 270           270 and 270         0 and 0
+(*) RAN here on version 3 only, where the test stops; on version 7 it is the reviewer's run, 270 and 270.
+Found second, on version 6 and 7: the right file is found, its inode says the name, nothing is asked, and the crate drops both entries of the
+name. No guard here stops that; it is the crate's (`retain`).
+The reviewer's runs (REVIEW-entryguard-2caf3833e.md, third look), of M: no sound entry of 148,629 and of 44,078 files on 9 images refused; of
+199 flips in a file's own stored name that save today, 182 save and heal, 17 are refused (a stored length that grew).
+Cost by our count: 70 bits of the inode block of a file of 12 letters, 64 of them its folder's number; question 2 adds none.
+(The review's 67 to 75 % for version b counted number flips on image layouts, a third mix.)
+
+WHAT IT DOES NOT CATCH.
+  - versions 3 to 5: a number of a file of another folder.
+  - a file of the same folder whose own entry is gone or damaged too, and whose name passes 1.
+  - a flipped name that stands behind the right entry, on versions 6 and 7 (above).
+  - a person's save of an existing file (`replace_contents`: TextEdit, the shell), a plain write or truncate, a plain rename, a removed
+    folder: none of them asks.
+  - fsck calls such a volume whatever it called it before.
+
+COSTS.
+  - A flipped bit in the inode's own folder number: saves over that file and its deletion are refused FOR GOOD (192 of 192 in the reviewer's
+    run); it can be read. (The
+    rename-over road refused most of these before.) With that bit in the inode of /system/USERS.DAT or HOLOCRON.DAT no account can be made
+    and no password changed; the old accounts stay readable. The same for a leftover USERS.NEW. A damaged entry in /var/orphans leaves
+    that folder not emptied at boot, and then the deletion of an open file answers busy.
+  - Of two entries with one number the sound one is refused too where its inode does not store its name (versions 3 to 5, names over 255
+    bytes). So there a damaged `.new` that leads to `<path>` itself stops the saves of `<path>`, which stays whole.
+  - After a cut in a save that stepped round, the `.new2` to `.new9` stays and is never taken away; after eight such cuts the saves of that
+    file fail. And the readers that adopt `<path>.new` when `<path>` is absent (prefs.rs) do not know `.new2`: after a cut in the FIRST save of a
+    file, its contents stand only there.
+
+HARD LINKS, MOVES, SNAPSHOTS: as in version b. The crate has no call that makes a second entry; a move writes entry and inode in one
+transaction; a snapshot has its own map.
+
+THE SIZE GATE: fs/vfs.rs 135532 over its ceiling 133419, one red of 64 on this tip. It wants the ledger row SR11170, and in kernelwall.registry:
+  raise fs/vfs.rs ceiling=135532 ledger=SR11170 -- exec-finetimes +2113: an unlink and a rename-over ask the number of a folder entry before they act through it (ENTRYGUARD)
+
+RAN on this tip: entryguard_m2_probe.sh.txt, 14 of 14; red without the guard (5), with question 1 alone (3), with version b's `.new2` (2), and
+with M's question 2 (1, the name flips); counts in entryguard_m2_probe.out.txt. Type check of the kernel for x86_64
+(unafs,linuxabi,witness,wc,login,ahci-write,ahciroot) and aarch64 (witness).
+READ ONLY: the road around the guard in the kernel, `put_temp` itself (the probe has a copy), the log line, the orphan road. Nothing was booted.
+
+diff --git a/unaos/crates/kernel/src/fs/vfs.rs b/unaos/crates/kernel/src/fs/vfs.rs
+index f6df5a148..2a34b82fd 100644
+--- a/unaos/crates/kernel/src/fs/vfs.rs
++++ b/unaos/crates/kernel/src/fs/vfs.rs
+@@ -2034,6 +2034,47 @@ fn native_parent(
+     Ok((parent_id, leaf))
+ }
+ 
++/// ENTRYGUARD (SR11170): may the entry `leaf` of folder `parent`, whose number is `id`, lead to the inode `ino`? Asked before an unlink or a
++/// rename-over hands the entry to the crate, which releases whatever inode the number says. No: a number of the volume's own (1 to 4), or an
++/// inode that says another folder or another name. One bit of difference in names of one length, or a stored name that is a beginning of
++/// `leaf`, is not another name: it can be the file's own, damaged, and the next save heals it. [`entry_alone`] is asked about those.
++///
++/// An inode says its folder and its name (of at most 255 bytes) from volume version 6 on, written in the transaction that writes the entry.
++/// Parent 0 says nothing (every inode of a version 3 to 5 volume). UnaFS has no hard links, so there is no second right place.
++///
++/// This is NOT the cure for a damaged entry: on versions 3 to 5 a file of another folder is not known. And it is not asked on a person's
++/// save in place (`replace_contents`), a plain rename, a removed folder, or any other read or write through the entry.
++#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
++fn entry_own(ino: &::unafs::inode::Inode, id: u64, parent: u64, leaf: &str) -> bool {
++    let own = |n: &str| {
++        let bits: u32 = n.bytes().zip(leaf.bytes()).map(|(a, b)| (a ^ b).count_ones()).sum();
++        n == leaf || (n.len() == leaf.len() && bits == 1) || (n.len() < leaf.len() && bits == 0)
++    };
++    id >= ::unafs::superblock::FIRST_USER_INODE_ID && (ino.parent == 0 || (ino.parent == parent && ino.name.as_deref().is_none_or(own)))
++}
++
++/// ENTRYGUARD: where the inode does not say exactly `leaf`: is the entry the only one of its folder with the number `id`, and the only one
++/// called `leaf`? Two are never right, and nothing says which one is, so neither is acted through. (`<path>.new` leading to `<path>` itself
++/// is of the first kind; one flipped bit that makes a name its neighbour's, of the second.) A list that cannot be read is a no.
++#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
++fn entry_alone(ino: &::unafs::inode::Inode, id: u64, leaf: &str, entries: impl FnOnce() -> Option<Vec<::unafs::fs::DirEntry>>) -> bool {
++    (ino.parent != 0 && ino.name.as_deref() == Some(leaf)) || entries().is_some_and(|l| l.iter().filter(|e| e.inode_id == id || e.name == leaf).count() == 1)
++}
++
++/// ENTRYGUARD: [`entry_own`] and [`entry_alone`], or the I/O error. Nothing was changed. One line for each entry (16 are remembered).
++#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
++fn entry_guard(fs: &mut crate::fs::unafs::KernelUnaFS, ino: &::unafs::inode::Inode, id: u64, parent: u64, leaf: &str) -> Result<(), VfsError> {
++    if entry_own(ino, id, parent, leaf) && entry_alone(ino, id, leaf, || fs.ls(parent).ok()) {
++        return Ok(());
++    }
++    static SAID: [core::sync::atomic::AtomicU64; 16] = [const { core::sync::atomic::AtomicU64::new(0) }; 16];
++    let h = (::unafs::hash::hash_bytes(leaf.as_bytes()) ^ parent.rotate_left(32) ^ id) | 1;
++    if SAID[(h >> 1) as usize % SAID.len()].swap(h, core::sync::atomic::Ordering::Relaxed) != h {
++        serial_println!("[unafs] damaged entry: '{}' in folder inode {} says inode {}, which can be another file's; not deleted or replaced. Copy the file out before any repair", leaf, parent, id);
++    }
++    Err(VfsError::Backend("unafs-damaged"))
++}
++
+ #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+ impl NativeBackend {
+     /// `write` / `write_by_program`: `spent` = the program's open, `None` = everybody else.
+@@ -2379,6 +2420,7 @@ impl VfsBackend for NativeBackend {
+                 return Err(VfsError::IsADirectory); // directory removal is a separate verb
+             }
+             let (parent_id, leaf) = native_parent(fs, rel)?; let eo = native_own_row(fs, id); native_write_or_say(fs, parent_id, principal, pathauth_core::Want::Leave(eo.as_deref()), Some(&native_parent_abs(rel)))?; // PATHAUTH2 (SR10257): the leaving directory too — an entry of the kernel's (or another's) directory is removed by nobody else
++            entry_guard(fs, &ino, id, parent_id, &leaf)?;
+             if crate::fs::openobj::native_begin_unlink(id) { return native_unlink_pinned(fs, id, parent_id, &leaf); } fs.unlink(parent_id, &leaf) // PATHAUTH3 R2.5 (SR10269): a pinned file is orphaned, not freed
+                 .map_err(|_| VfsError::Backend("unafs-unlink"))?;
+             Ok(())
+@@ -2438,6 +2480,8 @@ impl VfsBackend for NativeBackend {
+             }
+             let (sparent, sleaf) = native_parent(fs, from_rel)?;
+             let (dparent, dleaf) = native_parent(fs, to_rel)?;
++            let src = fs.read_inode(id).map_err(native_miss)?;
++            entry_guard(fs, &src, id, sparent, &sleaf)?;
+             let mut rows: Vec<(String, Option<AttributeValue>)> = Vec::new();
+             let mut keeps = keep == Keep::Person;
+             let old = match fs.resolve_path(&to).map_err(native_miss) {
+@@ -2457,7 +2501,8 @@ impl VfsBackend for NativeBackend {
+                     serial_println!("[openobj] rename-over refused id={} path={} reason=open", old, to);
+                     return Err(VfsError::Backend(IN_USE));
+                 }
+-                let (src, dst) = (fs.read_inode(id).map_err(native_miss)?, fs.read_inode(old).map_err(native_miss)?);
++                let dst = fs.read_inode(old).map_err(native_miss)?;
++                entry_guard(fs, &dst, old, dparent, &dleaf)?;
+                 if matches!(native_kind(dst.kind), NodeKind::Dir) {
+                     return Err(VfsError::IsADirectory);
+                 }
+@@ -4763,11 +4808,29 @@ impl MountTable {
+         self.put_swapped(path, data, principal, principal, Keep::Never)
+     }
+ 
++    /// ENTRYGUARD (SR11170): `data` in a new file beside `path`: its name, and how that went. `<path>.new`; when that is damaged, for its
++    /// removal is then refused and it must not stand in the way of every later save, the first of `.new2` to `.new9` that is free. One that
++    /// is there is somebody's and stays, and so does the damaged one. None free: the error, and `path` is as it was.
++    fn put_temp(&self, path: &str, data: &[u8], principal: &str) -> (String, Result<usize, VfsError>) {
++        let tmp = alloc::format!("{}.new", path);
++        let put = self.put_file(&tmp, data, principal);
++        if put == Err(VfsError::Backend("unafs-damaged")) {
++            for k in 2..=9 {
++                let next = alloc::format!("{}{}", tmp, k);
++                if matches!(self.stat(&next), Err(VfsError::NoSuchPath)) {
++                    let put = self.put_file(&next, data, principal);
++                    return (next, put);
++                }
++            }
++        }
++        (tmp, put)
++    }
++
+     fn put_swapped(&self, path: &str, data: &[u8], principal: &str, who: &str, keep: Keep) -> Result<bool, VfsError> {
+         #[cfg(target_arch = "x86_64")] let _save = crate::drivers::diskcmd::saving(); // SAVEBOUND (SR10860): all its steps are one save
+         let _fl = self.fat_hold(path, principal)?; // FATREPLACE (SR10253): on FAT the composite holds the volume lock across its steps, so busy comes only before the first
+-        let tmp = alloc::format!("{}.new", path);
+-        if let Err(e) = self.put_file(&tmp, data, principal).and_then(|_| self.read_back(&tmp, data)) {
++        let (tmp, put) = self.put_temp(path, data, principal);
++        if let Err(e) = put.and_then(|_| self.read_back(&tmp, data)) {
+             let _ = self.unlink(&tmp, principal);
+             return Err(e);
+         }
+@@ -5978,7 +6041,13 @@ fn native_unlink_pinned(fs: &mut crate::fs::unafs::KernelUnaFS, id: u64, parent_
+ pub fn native_orphans_free(ids: &[u64]) -> usize {
+     crate::fs::unafs::with_unafs_write(|fs| {
+         let Ok(od) = fs.resolve_path(crate::fs::openobj::ORPHANS) else { return 0 };
+-        ids.iter().filter(|&&id| crate::fs::openobj::native_pins(id).0 == 0 && fs.unlink(od, &crate::fs::openobj::orphan_leaf(id)).is_ok()).count()
++        let mut own = |leaf: &str| {
++            let at = fs.resolve_path(&alloc::format!("{}/{}", crate::fs::openobj::ORPHANS, leaf)).ok()?; // the entry's number, not the leaf's
++            let ino = fs.read_inode(at).ok()?;
++            entry_guard(fs, &ino, at, od, leaf).ok()?;
++            fs.unlink(od, leaf).ok()
++        };
++        ids.iter().filter(|&&id| crate::fs::openobj::native_pins(id).0 == 0 && own(&crate::fs::openobj::orphan_leaf(id)).is_some()).count()
+     })
+     .unwrap_or(0)
+ }
+@@ -6353,8 +6422,8 @@ impl StreamOut {
+         if mt.stat(path).is_ok_and(|s| s.kind == NodeKind::Dir) {
+             return Err(VfsError::IsADirectory);
+         }
+-        let tmp = alloc::format!("{}.new", path);
+-        mt.put_file(&tmp, &[], principal)?;
++        let (tmp, put) = mt.put_temp(path, &[], principal);
++        put?;
+         Ok(StreamOut { path: String::from(path), tmp })
+     }
+ 

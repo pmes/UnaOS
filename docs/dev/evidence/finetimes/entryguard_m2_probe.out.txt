@@ -1,0 +1,139 @@
+== the patch
+v3: 9 cuts before, 2 after the move
+v4: 9 cuts before, 2 after the move
+v5: 9 cuts before, 2 after the move
+v6: 14 cuts before, 4 after the move
+v7: 14 cuts before, 2 after the move
+test a_cut_move_never_leaves_a_file_that_is_refused ... ok
+test a_file_a_snapshot_shares_is_saved_over ... ok
+test a_flip_in_the_files_own_words ... ok
+test a_damaged_leftover_does_not_stop_the_saves ... ok
+test a_moved_file_is_saved_over ... ok
+test a_sound_volume_of_every_form_takes_saves_and_deletes ... ok
+test all_names_taken_is_an_error ... ok
+test an_inode_that_says_nothing_goes_through ... ok
+test another_files_number ... ok
+test every_inode_has_one_name ... ok
+test the_numbers_2_3_4_are_refused ... ok
+v3, name flips, 270 with the wrong entry first and 270 with it second; another file lost: no guard: 270 and 270; the inode's words alone: 270 and 270; the patch: 0 and 0
+v4, name flips, 270 with the wrong entry first and 270 with it second; another file lost: no guard: 270 and 270; the inode's words alone: 270 and 270; the patch: 0 and 0
+v5, name flips, 270 with the wrong entry first and 270 with it second; another file lost: no guard: 270 and 270; the inode's words alone: 270 and 270; the patch: 0 and 0
+v6, name flips, 270 with the wrong entry first and 270 with it second; another file lost: no guard: 270 and 270; the inode's words alone: 270 and 270; the patch: 0 and 270
+v7, name flips, 270 with the wrong entry first and 270 with it second; another file lost: no guard: 270 and 270; the inode's words alone: 270 and 270; the patch: 0 and 270
+test a_flipped_name_is_not_a_neighbours ... ok
+v3, 582 flips. no guard: 0 stopped, 570 another file lost, 4 mount no more; the inode's words alone: 12 stopped, 570 another file lost, 0 mount no more; the patch: 508 stopped, 74 another file lost, 0 mount no more
+v4, 582 flips. no guard: 0 stopped, 570 another file lost, 4 mount no more; the inode's words alone: 12 stopped, 570 another file lost, 0 mount no more; the patch: 508 stopped, 74 another file lost, 0 mount no more
+v6: bits of the inode block that make a save fail for the guard: the inode's words alone 70, the patch 70
+v5, 582 flips. no guard: 0 stopped, 570 another file lost, 4 mount no more; the inode's words alone: 12 stopped, 570 another file lost, 0 mount no more; the patch: 508 stopped, 74 another file lost, 0 mount no more
+v6, 582 flips. no guard: 0 stopped, 570 another file lost, 4 mount no more; the inode's words alone: 486 stopped, 96 another file lost, 0 mount no more; the patch: 582 stopped, 0 another file lost, 0 mount no more
+v7, 582 flips. no guard: 0 stopped, 570 another file lost, 4 mount no more; the inode's words alone: 486 stopped, 96 another file lost, 0 mount no more; the patch: 582 stopped, 0 another file lost, 0 mount no more
+test what_it_stops ... ok
+v7: bits of the inode block that make a save fail for the guard: the inode's words alone 70, the patch 70
+test what_it_costs ... ok
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 50.06s
+== off: no guard
+test a_damaged_leftover_does_not_stop_the_saves ... FAILED
+test a_file_a_snapshot_shares_is_saved_over ... ok
+test a_flip_in_the_files_own_words ... FAILED
+test a_cut_move_never_leaves_a_file_that_is_refused ... ok
+test a_sound_volume_of_every_form_takes_saves_and_deletes ... ok
+test all_names_taken_is_an_error ... FAILED
+test an_inode_that_says_nothing_goes_through ... ok
+test another_files_number ... FAILED
+test every_inode_has_one_name ... ok
+v3, name flips, 270 with the wrong entry first and 270 with it second; another file lost: no guard: 270 and 270; the inode's words alone: 270 and 270; the patch: 0 and 0
+v4, name flips, 270 with the wrong entry first and 270 with it second; another file lost: no guard: 270 and 270; the inode's words alone: 270 and 270; the patch: 0 and 0
+v5, name flips, 270 with the wrong entry first and 270 with it second; another file lost: no guard: 270 and 270; the inode's words alone: 270 and 270; the patch: 0 and 0
+v6, name flips, 270 with the wrong entry first and 270 with it second; another file lost: no guard: 270 and 270; the inode's words alone: 270 and 270; the patch: 0 and 270
+v7, name flips, 270 with the wrong entry first and 270 with it second; another file lost: no guard: 270 and 270; the inode's words alone: 270 and 270; the patch: 0 and 270
+test a_flipped_name_is_not_a_neighbours ... ok
+v3, 582 flips. no guard: 0 stopped, 570 another file lost, 4 mount no more; the inode's words alone: 12 stopped, 570 another file lost, 0 mount no more; the patch: 508 stopped, 74 another file lost, 0 mount no more
+v4, 582 flips. no guard: 0 stopped, 570 another file lost, 4 mount no more; the inode's words alone: 12 stopped, 570 another file lost, 0 mount no more; the patch: 508 stopped, 74 another file lost, 0 mount no more
+v6: bits of the inode block that make a save fail for the guard: the inode's words alone 70, the patch 70
+v5, 582 flips. no guard: 0 stopped, 570 another file lost, 4 mount no more; the inode's words alone: 12 stopped, 570 another file lost, 0 mount no more; the patch: 508 stopped, 74 another file lost, 0 mount no more
+v6, 582 flips. no guard: 0 stopped, 570 another file lost, 4 mount no more; the inode's words alone: 486 stopped, 96 another file lost, 0 mount no more; the patch: 582 stopped, 0 another file lost, 0 mount no more
+v7, 582 flips. no guard: 0 stopped, 570 another file lost, 4 mount no more; the inode's words alone: 486 stopped, 96 another file lost, 0 mount no more; the patch: 582 stopped, 0 another file lost, 0 mount no more
+test what_it_stops ... ok
+v7: bits of the inode block that make a save fail for the guard: the inode's words alone 70, the patch 70
+test what_it_costs ... ok
+test result: FAILED. 9 passed; 5 failed; 0 ignored; 0 measured; 0 filtered out; finished in 60.90s
+== own: question 1 alone
+test a_damaged_leftover_does_not_stop_the_saves ... FAILED
+test a_file_a_snapshot_shares_is_saved_over ... ok
+test a_flip_in_the_files_own_words ... ok
+test a_cut_move_never_leaves_a_file_that_is_refused ... ok
+test a_moved_file_is_saved_over ... ok
+test a_sound_volume_of_every_form_takes_saves_and_deletes ... ok
+test all_names_taken_is_an_error ... FAILED
+test an_inode_that_says_nothing_goes_through ... ok
+test another_files_number ... FAILED
+test every_inode_has_one_name ... ok
+test the_numbers_2_3_4_are_refused ... ok
+v3, name flips, 270 with the wrong entry first and 270 with it second; another file lost: no guard: 270 and 270; the inode's words alone: 270 and 270; the patch: 0 and 0
+v4, name flips, 270 with the wrong entry first and 270 with it second; another file lost: no guard: 270 and 270; the inode's words alone: 270 and 270; the patch: 0 and 0
+v5, name flips, 270 with the wrong entry first and 270 with it second; another file lost: no guard: 270 and 270; the inode's words alone: 270 and 270; the patch: 0 and 0
+v6, name flips, 270 with the wrong entry first and 270 with it second; another file lost: no guard: 270 and 270; the inode's words alone: 270 and 270; the patch: 0 and 270
+v7, name flips, 270 with the wrong entry first and 270 with it second; another file lost: no guard: 270 and 270; the inode's words alone: 270 and 270; the patch: 0 and 270
+test a_flipped_name_is_not_a_neighbours ... ok
+v3, 582 flips. no guard: 0 stopped, 570 another file lost, 4 mount no more; the inode's words alone: 12 stopped, 570 another file lost, 0 mount no more; the patch: 508 stopped, 74 another file lost, 0 mount no more
+v4, 582 flips. no guard: 0 stopped, 570 another file lost, 4 mount no more; the inode's words alone: 12 stopped, 570 another file lost, 0 mount no more; the patch: 508 stopped, 74 another file lost, 0 mount no more
+v6: bits of the inode block that make a save fail for the guard: the inode's words alone 70, the patch 70
+v5, 582 flips. no guard: 0 stopped, 570 another file lost, 4 mount no more; the inode's words alone: 12 stopped, 570 another file lost, 0 mount no more; the patch: 508 stopped, 74 another file lost, 0 mount no more
+v6, 582 flips. no guard: 0 stopped, 570 another file lost, 4 mount no more; the inode's words alone: 486 stopped, 96 another file lost, 0 mount no more; the patch: 582 stopped, 0 another file lost, 0 mount no more
+v7, 582 flips. no guard: 0 stopped, 570 another file lost, 4 mount no more; the inode's words alone: 486 stopped, 96 another file lost, 0 mount no more; the patch: 582 stopped, 0 another file lost, 0 mount no more
+test what_it_stops ... ok
+v7: bits of the inode block that make a save fail for the guard: the inode's words alone 70, the patch 70
+test what_it_costs ... ok
+test result: FAILED. 11 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 91.13s
+== old: version b's .new2
+test a_damaged_leftover_does_not_stop_the_saves ... FAILED
+test a_file_a_snapshot_shares_is_saved_over ... ok
+test a_flip_in_the_files_own_words ... ok
+test a_cut_move_never_leaves_a_file_that_is_refused ... ok
+test a_moved_file_is_saved_over ... ok
+test a_sound_volume_of_every_form_takes_saves_and_deletes ... ok
+test all_names_taken_is_an_error ... FAILED
+test an_inode_that_says_nothing_goes_through ... ok
+test another_files_number ... ok
+test every_inode_has_one_name ... ok
+test the_numbers_2_3_4_are_refused ... ok
+v3, name flips, 270 with the wrong entry first and 270 with it second; another file lost: no guard: 270 and 270; the inode's words alone: 270 and 270; the patch: 0 and 0
+v4, name flips, 270 with the wrong entry first and 270 with it second; another file lost: no guard: 270 and 270; the inode's words alone: 270 and 270; the patch: 0 and 0
+v5, name flips, 270 with the wrong entry first and 270 with it second; another file lost: no guard: 270 and 270; the inode's words alone: 270 and 270; the patch: 0 and 0
+v6, name flips, 270 with the wrong entry first and 270 with it second; another file lost: no guard: 270 and 270; the inode's words alone: 270 and 270; the patch: 0 and 270
+v7, name flips, 270 with the wrong entry first and 270 with it second; another file lost: no guard: 270 and 270; the inode's words alone: 270 and 270; the patch: 0 and 270
+test a_flipped_name_is_not_a_neighbours ... ok
+v3, 582 flips. no guard: 0 stopped, 570 another file lost, 4 mount no more; the inode's words alone: 12 stopped, 570 another file lost, 0 mount no more; the patch: 508 stopped, 74 another file lost, 0 mount no more
+v4, 582 flips. no guard: 0 stopped, 570 another file lost, 4 mount no more; the inode's words alone: 12 stopped, 570 another file lost, 0 mount no more; the patch: 508 stopped, 74 another file lost, 0 mount no more
+v6: bits of the inode block that make a save fail for the guard: the inode's words alone 70, the patch 70
+v5, 582 flips. no guard: 0 stopped, 570 another file lost, 4 mount no more; the inode's words alone: 12 stopped, 570 another file lost, 0 mount no more; the patch: 508 stopped, 74 another file lost, 0 mount no more
+v6, 582 flips. no guard: 0 stopped, 570 another file lost, 4 mount no more; the inode's words alone: 486 stopped, 96 another file lost, 0 mount no more; the patch: 582 stopped, 0 another file lost, 0 mount no more
+v7, 582 flips. no guard: 0 stopped, 570 another file lost, 4 mount no more; the inode's words alone: 486 stopped, 96 another file lost, 0 mount no more; the patch: 582 stopped, 0 another file lost, 0 mount no more
+test what_it_stops ... ok
+v7: bits of the inode block that make a save fail for the guard: the inode's words alone 70, the patch 70
+test what_it_costs ... ok
+test result: FAILED. 12 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 49.39s
+== M's question 2, without the name condition
+test a_cut_move_never_leaves_a_file_that_is_refused ... ok
+test a_file_a_snapshot_shares_is_saved_over ... ok
+test a_damaged_leftover_does_not_stop_the_saves ... ok
+test a_flip_in_the_files_own_words ... ok
+test a_moved_file_is_saved_over ... ok
+test a_sound_volume_of_every_form_takes_saves_and_deletes ... ok
+test all_names_taken_is_an_error ... ok
+test an_inode_that_says_nothing_goes_through ... ok
+test another_files_number ... ok
+test every_inode_has_one_name ... ok
+test the_numbers_2_3_4_are_refused ... ok
+v3, name flips, 270 with the wrong entry first and 270 with it second; another file lost: no guard: 270 and 270; the inode's words alone: 270 and 270; the patch: 270 and 270
+test a_flipped_name_is_not_a_neighbours ... FAILED
+v3, 582 flips. no guard: 0 stopped, 570 another file lost, 4 mount no more; the inode's words alone: 12 stopped, 570 another file lost, 0 mount no more; the patch: 508 stopped, 74 another file lost, 0 mount no more
+v4, 582 flips. no guard: 0 stopped, 570 another file lost, 4 mount no more; the inode's words alone: 12 stopped, 570 another file lost, 0 mount no more; the patch: 508 stopped, 74 another file lost, 0 mount no more
+v5, 582 flips. no guard: 0 stopped, 570 another file lost, 4 mount no more; the inode's words alone: 12 stopped, 570 another file lost, 0 mount no more; the patch: 508 stopped, 74 another file lost, 0 mount no more
+v6, 582 flips. no guard: 0 stopped, 570 another file lost, 4 mount no more; the inode's words alone: 486 stopped, 96 another file lost, 0 mount no more; the patch: 582 stopped, 0 another file lost, 0 mount no more
+v7, 582 flips. no guard: 0 stopped, 570 another file lost, 4 mount no more; the inode's words alone: 486 stopped, 96 another file lost, 0 mount no more; the patch: 582 stopped, 0 another file lost, 0 mount no more
+test what_it_stops ... ok
+v6: bits of the inode block that make a save fail for the guard: the inode's words alone 70, the patch 70
+v7: bits of the inode block that make a save fail for the guard: the inode's words alone 70, the patch 70
+test what_it_costs ... ok
+test result: FAILED. 13 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 54.63s
