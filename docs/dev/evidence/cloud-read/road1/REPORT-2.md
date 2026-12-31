@@ -28,7 +28,7 @@ The 20 s count from boot, not from the first ask (BD:3554, :3570). After that, O
 a slow stick gets there. The same password opens it, no screen names the disk, and "Two disks with UnaOS" is NOT shown (it needs the other branch, :3580). He believes he is on the stick; his files go to the internal disk.
 An install typed then is refused and writes nothing (SI:722-733, :2186-2190); it cannot copy the disk onto itself (:2200). Cure: count from the first ask, retry a busy read, and show the dialog here too.
 
-**C. MEDIUM: an installed disk cannot be installed again from UnaOS. READ.** Beside: refused (SI:2202). Erase: refused when UnaOS stands next to another system (:763). `--force`: refused, his disk is "not ours" (:371). `--force` with the erase token: not a
+**C. MEDIUM: an installed disk cannot be installed again from UnaOS. READ.** Beside: refused (SI:2202). Erase: refused when UnaOS stands next to another system (:763). `--force`: refused, his disk is "not ours" (:739). `--force` with the erase token: not a
 command (:996). With finding 2, a forgotten password on the internal disk leaves only deleting our two partitions from the other OS; no message says so.
 
 **D. LOW: what the read-back cannot see. READ.** The digest is of the bytes handed to the driver (`fs/readback.rs`), not of a second read of the stick. If the stick misreads without an error, the wrong bytes are written and "the same". The volume check then sees
