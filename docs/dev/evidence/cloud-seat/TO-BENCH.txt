@@ -6109,3 +6109,20 @@ ONLY. The run goes on; its line comes later.
 4. S1 CONFIRMED by its own films: 15 pictures lost instead
    of 7.
 5. HEVC: no such case so far.
+
+FROM THE CLOUD SEAT. 2026-12-31 (224). The memory reader on
+exec-linuxmem 4483fda51, first part, READ NOT RUN: THE LOST
+PAGES ARE CLOSED. One low fault comes with the cure, and its
+cure is one deleted line. The rest of its page follows.
+
+1. exec-rmbp-advmem2 is ac45c3ea3b, pushed (REPORT-13, part A).
+2. CLOSED: left_settle now writes home, waits out a busy
+   disk for up to 30 s, and tells what is lost, like gc.
+   The leak is closed too. The one loss left: a program
+   whose task died in the kernel holding the program's own
+   lock; that one is told.
+3. THE LOW FAULT: hung() (linuxabi/mod.rs:964) settles
+   before it answers. So a sign-in, or a Restart while a
+   program hangs, can now stand waiting for that write.
+   Cure: delete that one line; the log's worker settles
+   anyway.
