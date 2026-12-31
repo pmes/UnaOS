@@ -76,6 +76,10 @@ pub const SLOT_VERSION: u32 = 2;
 pub const CIPHER_NONE: u32 = 0;
 /// XTS (B689, VOLKEY M2): every block but block 0 AES-256-XTS from the data key (§R2b).
 pub const CIPHER_AES256_XTS: u32 = 1;
+/// RESERVED, refused by this build ([`KeySlotError::Unsupported`]): a cipher for processors without AES instructions that
+/// enciphers a whole unit at once. Its units are fixed now, for a volume cannot change them later: 512 bytes in block 1, whose
+/// single sector the commit writes, and 4 KiB in every other block (§R2a).
+pub const CIPHER_WHOLE_UNIT: u32 = 2;
 /// XTS (B689): the superblock version a `cipher = 1` volume carries on the disk (§R2 `version`, bytes 5..9 of
 /// block 0). The layout under the cipher is v7's; 8 is the INCOMPAT stamp (BP-storage-6) that makes every
 /// reader built before XTS — which mounts 3..=7 and has never heard of sector 1 — refuse the volume rather than

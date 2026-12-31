@@ -111,7 +111,7 @@ being written again, and a copy of the volume gets a volume key of its own under
 | ---: | ---: | :--- | :--- |
 | 0 | 8 | magic | `"UNAFSKS1"` |
 | 8 | 4 | version `u32` | 2; 1 = the slot of before (184 bytes: no slot key, its password wraps the volume key itself), read and never made; any other is refused (`Unsupported`) |
-| 12 | 4 | cipher `u32` | 1 = AES-256-XTS (§R2b); 0 (blocks not enciphered) only in a version 1 slot; any other is refused (`Unsupported`) |
+| 12 | 4 | cipher `u32` | 1 = AES-256-XTS (§R2b); 0 (blocks not enciphered) only in a version 1 slot; 2 is RESERVED (below) and refused like any other (`Unsupported`) |
 | 16 | 4 | kdf `u32` | 2 = Argon2id v1.3; 0 = open, its costs 0 |
 | 20 | 4 | m_kib `u32` | Argon2 memory, 19456..=65536 (SYS_KDF's bounds; a hostile slot cannot ask for more) |
 | 24 | 4 | t `u32` | passes, 2..=10 |
@@ -151,6 +151,13 @@ being written again, and a copy of the volume gets a volume key of its own under
   the boot, and then everyone signs in to their own account.
 * A volume of before that is not enciphered mounts and works as it did; it gets no slot (`NotEnciphered`). Settings
   and `mount` name it "not enciphered". A new install enciphers it; `tools/unafs key` does so for an image.
+
+**Which cipher a volume has, and cipher 2 (RESERVED; no build makes or opens one).** The slot names the volume's cipher, and
+every build carries every cipher that is in use: the processor decides only which one a NEW volume gets, never whether a volume
+opens. Number 2 is kept for a cipher for processors without AES instructions that enciphers a whole unit at once, so that one
+changed byte changes the whole unit. Its units are fixed here because a volume cannot change them later: **512 bytes in block 1,
+4096 bytes in every other block**. The commit writes ONE 512-byte sector of block 1 (§R12); with a 4096-byte unit it would have to
+write the block, and a power cut could tear both root slots. AES-256-XTS needs no such rule: a sector is enciphered by itself.
 
 ## §R2b Enciphered volume (version 8; XTS, rmbp-ledger B689 = VOLKEY M2)
 

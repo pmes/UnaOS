@@ -272,3 +272,18 @@ fn a_cut_after_any_write_leaves_a_whole_volume() {
     }
     assert!(before > 0 && after > 0);
 }
+
+/// Number 2 is reserved, not built: a slot that names it, of either version, is refused as unsupported.
+#[test]
+fn the_reserved_cipher_number_is_refused() {
+    use unafs::keyslot::{CIPHER_WHOLE_UNIT, SLOT_OFFSET};
+    let mut old = vec![0u8; BS];
+    old[SLOT_OFFSET..][..V1_CIPHERED.len() / 2].copy_from_slice(&unhex(V1_CIPHERED));
+    let mut new = vec![0u8; BS];
+    KeySlot::open(&mut rng).unwrap().0.encode_into(&mut new);
+    for mut raw in [old, new] {
+        assert!(KeySlot::parse(&raw).unwrap().is_some());
+        raw[SLOT_OFFSET + 12] = CIPHER_WHOLE_UNIT as u8;
+        assert!(matches!(KeySlot::parse(&raw), Err(KeySlotError::Unsupported)));
+    }
+}
