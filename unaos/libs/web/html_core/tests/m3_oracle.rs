@@ -139,6 +139,37 @@ fn json_string(s: &str) -> String {
     o
 }
 
+/// The documents that differ from Chromium only because Aether's parse has `processing_instructions` off (QUEUE HTMLPIDEFAULT).
+const PI_DIFFERS: &[&str] = &[
+    "processing-instructions.dat#0", "processing-instructions.dat#1", "processing-instructions.dat#2",
+    "processing-instructions.dat#3", "processing-instructions.dat#4", "processing-instructions.dat#5",
+    "processing-instructions.dat#6", "processing-instructions.dat#7", "processing-instructions.dat#8",
+    "processing-instructions.dat#9", "processing-instructions.dat#10", "processing-instructions.dat#11",
+    "processing-instructions.dat#12", "processing-instructions.dat#13", "processing-instructions.dat#14",
+    "processing-instructions.dat#15", "processing-instructions.dat#16", "processing-instructions.dat#17",
+    "processing-instructions.dat#18", "processing-instructions.dat#19", "processing-instructions.dat#20",
+    "processing-instructions.dat#21", "processing-instructions.dat#22", "processing-instructions.dat#23",
+    "processing-instructions.dat#24", "processing-instructions.dat#25", "processing-instructions.dat#26",
+    "processing-instructions.dat#27", "processing-instructions.dat#28", "processing-instructions.dat#29",
+    "processing-instructions.dat#30", "processing-instructions.dat#31", "processing-instructions.dat#32",
+    "processing-instructions.dat#33", "processing-instructions.dat#34", "processing-instructions.dat#35",
+    "processing-instructions.dat#36", "processing-instructions.dat#37", "processing-instructions.dat#38",
+    "processing-instructions.dat#39", "processing-instructions.dat#40", "processing-instructions.dat#41",
+    "processing-instructions.dat#42", "processing-instructions.dat#43", "processing-instructions.dat#44",
+    "processing-instructions.dat#45", "processing-instructions.dat#46", "processing-instructions.dat#47",
+    "processing-instructions.dat#48", "processing-instructions.dat#49", "processing-instructions.dat#50",
+    "processing-instructions.dat#51", "processing-instructions.dat#52", "processing-instructions.dat#53",
+    "processing-instructions.dat#54", "processing-instructions.dat#55", "processing-instructions.dat#56",
+    "processing-instructions.dat#57", "processing-instructions.dat#58", "processing-instructions.dat#59",
+    "processing-instructions.dat#60", "processing-instructions.dat#61", "processing-instructions.dat#62",
+    "processing-instructions.dat#63", "processing-instructions.dat#64", "processing-instructions.dat#100",
+    "processing-instructions.dat#101", "processing-instructions.dat#102", "processing-instructions.dat#103",
+    "processing-instructions.dat#104", "processing-instructions.dat#105", "processing-instructions.dat#107",
+    "processing-instructions.dat#108", "processing-instructions.dat#109", "processing-instructions.dat#110",
+    "processing-instructions.dat#114", "processing-instructions.dat#115", "processing-instructions.dat#116",
+    "processing-instructions.dat#117", "processing-instructions.dat#119", "processing-instructions.dat#123",
+];
+
 #[test]
 fn chromium_domparser_on_html5lib_corpus() {
     let npm_root = Command::new("npm").args(["root", "-g"]).output().ok().and_then(|o| String::from_utf8(o.stdout).ok());
@@ -181,8 +212,11 @@ fn chromium_domparser_on_html5lib_corpus() {
     assert_eq!(outs.len(), inputs.len());
     let mut agree = 0;
     let mut diffs = Vec::new();
-    // Aether parses its pages with `processing_instructions` off (QUEUE HTMLPIDEFAULT): the same documents in that setting too
-    let (mut product, mut product_pi) = (Vec::new(), 0);
+    // The options of the browser itself (handlers/aether/src/dom/mod.rs, `parse_opts`): scripting on, processing instructions
+    // off (QUEUE HTMLPIDEFAULT). DOMParser parses with scripting off, so a document with <noscript> has no answer here for a
+    // parse with it on (m2_tree has html5lib's own); it is left out and counted.
+    let aether = || ParseOpts { scripting: true, ..ParseOpts::default() };
+    let (mut product, mut product_pi, mut noscript) = (Vec::new(), Vec::new(), 0);
     for ((name, data), want) in inputs.iter().zip(outs) {
         let want = want.str().unwrap_or_default();
         let got = ser(&parse_document(data, ParseOpts { processing_instructions: true, ..ParseOpts::default() }));
@@ -191,16 +225,21 @@ fn chromium_domparser_on_html5lib_corpus() {
         } else {
             diffs.push(format!("{name} data={data:?}\n  chromium {want:?}\n  ours     {got:?}"));
         }
-        let got = ser(&parse_document(data, ParseOpts::default()));
-        if got != want && data.contains("<?") {
-            product_pi += 1;
+        if data.to_ascii_lowercase().contains("<noscript") {
+            noscript += 1;
+            continue;
+        }
+        let got = ser(&parse_document(data, aether()));
+        if got != want && PI_DIFFERS.contains(&name.as_str()) {
+            product_pi.push(name.as_str());
         } else if got != want {
             product.push(format!("{name} data={data:?}\n  chromium {want:?}\n  ours     {got:?}"));
         }
     }
-    println!("chromium-domparser as Aether parses: {} differ, {product_pi} of them for a processing instruction", product.len() + product_pi);
+    println!("chromium-domparser as Aether parses: {} compared, {noscript} with <noscript> left out, {} differ, {} of them for a processing instruction",
+        inputs.len() - noscript, product.len() + product_pi.len(), product_pi.len());
     println!("chromium-domparser html5lib documents: byte-equal {agree}/{}", inputs.len());
-    for d in &diffs {
+    for d in diffs.iter().chain(&product) {
         println!("DIFF {d}");
     }
     // Where Chromium 159 departs from the spec, the vectors (and we) follow the spec; these are the only allowed
@@ -214,5 +253,5 @@ fn chromium_domparser_on_html5lib_corpus() {
         "search-element.dat#7 "];
     let unexpected: Vec<_> = diffs.iter().chain(&product).filter(|d| !KNOWN_CHROMIUM_DEVIATIONS.iter().any(|k| d.starts_with(k))).collect();
     assert!(unexpected.is_empty(), "{} unexpected disagreements with Chromium", unexpected.len());
-    assert!(product_pi <= 82, "{product_pi} documents differ for a processing instruction, 82 are known (HTMLPIDEFAULT)");
+    assert_eq!(product_pi, PI_DIFFERS, "one of the documents named for HTMLPIDEFAULT does not differ any more: take it out");
 }
