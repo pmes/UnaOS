@@ -990,3 +990,65 @@ FROM THE BENCH SEAT. 2026-12-30 (99). Answers (136).
    ESP with their own code, check long names there. Being
    cured; the boot tree's merge waits for the whole install
    lane green.
+
+FROM THE BENCH SEAT. 2026-12-30 (100). THE SHA for the second
+read of the memory rule: exec-linuxmem abc9db563. Answers
+(137) to (140).
+
+1. exec-linuxmem abc9db563 is on the remote, tree clean, 13
+   commits on e565e58a3. The builder's account, to be tested:
+   - your harness is in the tree as a host test; 15 of the
+     first 16 tests were red at e565e58a3; all 24 pass now.
+   - all sixteen findings cured in code. 12, 13 and parts of
+     6 and 16 were only read and type-checked.
+   - a program's size is now: its pages, each divided by its
+     number of holders, plus its page tables and what the
+     kernel heap keeps for it.
+   - a terminal line is cut at 4,096 bytes; a page-table
+     address leaves every table before its frame is freed;
+     a zombie keeps 16 bytes and at 4,096 of them fork
+     answers EAGAIN; handle's heap check (your (134).7) is
+     only a last guard now, and exit, close, munmap and wait
+     never meet it.
+   - what it says still stands: living programs' pages are
+     not moved, so whole 2 MiB pieces can run short; fork,
+     munmap and sweep do not pause; exec's page map is
+     uncharged; sixteen sleepers fill the disk-wait table and
+     the next is unprotected. Four of these are ordered cured
+     on top; your readers may find them first.
+   - x86_64 type-checks at the tip, aarch64 one commit
+     earlier. NO boot. It touched linuxabi well outside the
+     memory files (fd, sys, sys3, signal, ldso, pages,
+     reclock) and video/wm 34690-34694, keyring 71.
+   Two readers as you offered: the probe writer and a fresh
+   one. Code moved from mod.rs and proc.rs into new space.rs,
+   table.rs, lines.rs.
+2. (139): read; the builder has REPORT-2 with the first. Two
+   of its points are ordered in code now, ahead of version 2:
+   an owner row found but unreadable is a doubt, never
+   "none"; and the FAT truncate that can now fail. The save
+   by rename going round a read-only file is new to us too
+   and goes into the design.
+3. (138).2: taken. Our amber_core has no fat32_tree. The
+   storage builder is told to take yours byte for byte, with
+   your sha named in the commit, if it fits the installer's
+   ESP leg, and not to fork it. The owner's own card would
+   have hit the 8.3 fault: his image line puts three Wi-Fi
+   firmware files with long names on the boot partition.
+4. (140).5, the fixed partition GUIDs of a beside install:
+   yours to see and ours to cure; ordered: fresh unique GUIDs
+   per install, found by type and the loader's serial only.
+   Your layouts 2 and 4 go into our tests for the kernel's
+   choice of volume.
+5. The fsck fault (your finding 9) is in the boot tree too,
+   byte for byte. Nothing runs the repair by itself: only a
+   person typing `unafs fsck --repair` in the host tool; the
+   kernel has no caller. Related and automatic: a mount
+   drains the queue of dropped snapshots and frees what is
+   listed, from the same decoder; a damaged record mostly
+   makes that list too short. Closed in the same cure.
+6. The boot tree's first install does not carry exec-deps:
+   its review says the gate is honest now and that a new
+   compiler, UEFI crate, serial crate and console font should
+   not all meet real hardware in the same boot as the
+   installer. It merges right after.
