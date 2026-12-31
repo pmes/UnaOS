@@ -1,0 +1,81 @@
+at f4fc79fb1 (<) and 3f93b4c09 (>), one tear a film, 397 films, input counts
+30,32c30,32
+<     10  H.264 1 WRONG, 0 COUNTED | marks Mixed | R EMPTY before C
+<     14  H.264 1 WRONG, 0 COUNTED | marks Mixed | R EMPTY before I
+<    180  H.264 1 WRONG, 0 COUNTED | marks Mixed | R EMPTY before p
+---
+>      6  H.264 1 WRONG, 0 COUNTED | marks Mixed | R EMPTY before C
+>     10  H.264 1 WRONG, 0 COUNTED | marks Mixed | R EMPTY before I
+>     40  H.264 1 WRONG, 0 COUNTED | marks Mixed | R EMPTY before p
+39,40c39,40
+<      7  H.264 1 WRONG, 0 COUNTED | marks Mixed | R sets only before I
+<    114  H.264 1 WRONG, 0 COUNTED | marks Mixed | R sets only before p
+---
+>      5  H.264 1 WRONG, 0 COUNTED | marks Mixed | R sets only before I
+>     76  H.264 1 WRONG, 0 COUNTED | marks Mixed | R sets only before p
+217d216
+<     20  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Mixed | C EMPTY before p
+219c218
+<     10  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Mixed | C sets only before p
+---
+>      2  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Mixed | C sets only before p
+223c222
+<     10  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Mixed | R EMPTY before C
+---
+>      6  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Mixed | R EMPTY before C
+225c224
+<     48  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Mixed | R EMPTY before p
+---
+>     24  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Mixed | R EMPTY before p
+233c232
+<     38  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Mixed | R sets only before p
+---
+>     32  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Mixed | R sets only before p
+236c235
+<     80  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Mixed | p EMPTY before p
+---
+>     72  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Mixed | p EMPTY before p
+242c241
+<     40  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Mixed | p sets only before p
+---
+>     36  H.264, gaps allowed, 1 WRONG, 0 COUNTED | marks Mixed | p sets only before p
+389d387
+<     20  H.264, gaps allowed, 1 WRONG, some counted | marks Mixed | C EMPTY before p
+391,392c389,390
+<     10  H.264, gaps allowed, 1 WRONG, some counted | marks Mixed | C sets only before p
+<     40  H.264, gaps allowed, 1 WRONG, some counted | marks Mixed | I EMPTY before p
+---
+>      4  H.264, gaps allowed, 1 WRONG, some counted | marks Mixed | C sets only before p
+>     24  H.264, gaps allowed, 1 WRONG, some counted | marks Mixed | I EMPTY before p
+394,395c392,393
+<     20  H.264, gaps allowed, 1 WRONG, some counted | marks Mixed | I sets only before p
+<      6  H.264, gaps allowed, 1 WRONG, some counted | marks Mixed | R EMPTY before C
+---
+>     12  H.264, gaps allowed, 1 WRONG, some counted | marks Mixed | I sets only before p
+>     10  H.264, gaps allowed, 1 WRONG, some counted | marks Mixed | R EMPTY before C
+412c410
+<     76  H.264, gaps allowed, 1 WRONG, some counted | marks Mixed | p EMPTY before p
+---
+>     68  H.264, gaps allowed, 1 WRONG, some counted | marks Mixed | p EMPTY before p
+424c422
+<     38  H.264, gaps allowed, 1 WRONG, some counted | marks Mixed | p sets only before p
+---
+>     34  H.264, gaps allowed, 1 WRONG, some counted | marks Mixed | p sets only before p
+499,501c497,499
+<      8  HEVC 1 WRONG, 0 COUNTED | marks Mixed | R EMPTY before C
+<     16  HEVC 1 WRONG, 0 COUNTED | marks Mixed | R EMPTY before I
+<    324  HEVC 1 WRONG, 0 COUNTED | marks Mixed | R EMPTY before p
+---
+>      4  HEVC 1 WRONG, 0 COUNTED | marks Mixed | R EMPTY before C
+>      4  HEVC 1 WRONG, 0 COUNTED | marks Mixed | R EMPTY before I
+>    104  HEVC 1 WRONG, 0 COUNTED | marks Mixed | R EMPTY before p
+506,507c504,505
+<      8  HEVC 1 WRONG, 0 COUNTED | marks Mixed | R sets only before I
+<    194  HEVC 1 WRONG, 0 COUNTED | marks Mixed | R sets only before p
+---
+>      4  HEVC 1 WRONG, 0 COUNTED | marks Mixed | R sets only before I
+>    124  HEVC 1 WRONG, 0 COUNTED | marks Mixed | R sets only before p
+517d514
+<     20  HEVC 1 WRONG, 0 COUNTED | marks WithI | R EMPTY before p
+523d519
+<     10  HEVC 1 WRONG, 0 COUNTED | marks WithI | R sets only before p

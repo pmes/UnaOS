@@ -1,0 +1,220 @@
+//! My own H.264 writer: 32x32, CAVLC, PCM macroblocks and skips; field widths, gaps, order-count type and buffer as asked.
+pub type Au = Vec<Vec<u8>>;
+#[derive(Default)]
+pub struct Bits(pub Vec<u8>, usize);
+impl Bits {
+    pub fn u(&mut self, n: u32, v: u32) -> &mut Self { for i in (0..n).rev() { if self.1 % 8 == 0 { self.0.push(0); } *self.0.last_mut().unwrap() |= ((v >> i & 1) as u8) << (7 - self.1 % 8); self.1 += 1; } self }
+    pub fn ue(&mut self, v: u32) -> &mut Self { let n = 32 - (v + 1).leading_zeros(); self.u(n - 1, 0).u(n, v + 1) }
+    pub fn align(&mut self) -> &mut Self { while self.1 % 8 != 0 { self.u(1, 0); } self }
+}
+pub fn unit(head: u8, b: &mut Bits) -> Vec<u8> {
+    b.u(1, 1).align();
+    let (mut v, mut zeros) = (vec![head], 0);
+    for &x in &b.0 { if zeros >= 2 && x <= 3 { v.push(3); zeros = 0; } v.push(x); zeros = if x == 0 { zeros + 1 } else { 0 }; }
+    v
+}
+#[derive(Clone, Copy)]
+pub struct Cfg { pub lfn: u32, pub lpoc: u32, pub poc2: bool, pub gaps: bool, pub refs: u32, pub buffer: Option<(u32, u32)> }
+pub const C: Cfg = Cfg { lfn: 4, lpoc: 8, poc2: false, gaps: false, refs: 4, buffer: None };
+pub fn sets(c: Cfg) -> Au {
+    let mut s = Bits::default();
+    s.u(24, 0x4D_00_1E).ue(0).ue(c.lfn - 4);
+    if c.poc2 { s.ue(2); } else { s.ue(0).ue(c.lpoc - 4); }
+    s.ue(c.refs).u(1, c.gaps as u32).ue(1).ue(1).u(2, 0b11).u(1, 0).u(1, c.buffer.is_some() as u32);
+    if let Some((r, m)) = c.buffer { s.u(8, 0).u(2, 0b11).ue(0).ue(0).ue(0).ue(0).ue(r).ue(m); }
+    let mut p = Bits::default();
+    p.ue(0).ue(0).u(2, 0).ue(0).ue(0).ue(0).u(3, 0).ue(0).ue(0).ue(0).u(3, 0);
+    vec![unit(0x67, &mut s), unit(0x68, &mut p)]
+}
+/// recovery_frame_cnt n.
+pub fn recovery(n: u32) -> Vec<u8> { let mut b = Bits::default(); b.ue(n).u(1, 1).u(1, 0).u(2, 0); b.u(1, 1).align(); let mut h = Bits::default(); h.u(8, 6).u(8, b.0.len() as u32); for x in &b.0 { h.u(8, *x as u32); } unit(6, &mut h) }
+#[derive(Clone, Default)]
+pub struct P { pub head: u8, pub st: u32, pub num: u32, pub poc: u32, pub id: u32, pub mods: Vec<(u32, u32)>, pub marks: Vec<u32>, pub rec: Option<u32> }
+/// Which macroblocks are of the picture's own; the others are skips.
+pub fn slice(c: Cfg, p: &P, v: usize, own: &dyn Fn(usize) -> bool, range: std::ops::Range<usize>) -> Vec<u8> {
+    let mut b = Bits::default();
+    b.ue(range.start as u32).ue(p.st).ue(0).u(c.lfn, p.num % (1 << c.lfn));
+    if p.head & 31 == 5 { b.ue(p.id); }
+    if !c.poc2 { b.u(c.lpoc, p.poc % (1 << c.lpoc)); }
+    if p.st == 6 { b.u(1, 1); }
+    if p.st != 7 { b.u(1, 0); for l in 0..if p.st == 6 { 2 } else { 1 } { if l == 0 && !p.mods.is_empty() { b.u(1, 1); for &(o, n) in &p.mods { b.ue(o).ue(n); } b.ue(3); } else { b.u(1, 0); } } }
+    if p.head & 31 == 5 { b.u(2, 0); } else if p.head & 0x60 != 0 { if p.marks.is_empty() { b.u(1, 0); } else { b.u(1, 1); for &m in &p.marks { b.ue(m); } b.ue(0); } }
+    b.ue(0);
+    let mut run = 0;
+    for k in range {
+        if p.st != 7 && !own(k) { run += 1; continue }
+        if p.st != 7 { b.ue(run); run = 0; }
+        b.ue(match p.st { 5 => 30, 6 => 48, _ => 25 }).align();
+        for i in 0..256 { b.u(8, ((v * 37 + (i % 16 + k % 2 * 16) * 5 + (i / 16 + k / 2 * 16) * 3) % 251) as u32 + 1); }
+        for i in 0..128 { b.u(8, ((v * 11 + i) % 100) as u32 + 60); }
+    }
+    if run > 0 { b.ue(run); }
+    unit(p.head, &mut b)
+}
+pub fn pic(c: Cfg, p: &P, v: usize, own: &dyn Fn(usize) -> bool) -> Au { let mut a: Au = p.rec.map(recovery).into_iter().collect(); a.push(slice(c, p, v, own, 0..4)); a }
+fn idr(c: Cfg, id: usize, v: usize) -> Au { pic(c, &P { head: 0x65, st: 7, id: id as u32 % 2, ..P::default() }, v, &|_| true) }
+/// A film: name, sets, access units in decoding order.
+pub type Film = (String, Vec<Au>);
+fn head(c: Cfg, mut f: Vec<Au>) -> Vec<Au> { let mut s = sets(c); s.extend(f[0].clone()); f[0] = s; f }
+fn pp(num: usize, poc: usize) -> P { P { head: 0x61, st: 5, num: num as u32, poc: poc as u32, ..P::default() } }
+pub fn chain(c: Cfg, n: usize, gop: usize) -> Vec<Au> { (0..n).map(|k| if k % gop == 0 { idr(c, k / gop, k + 1) } else { pic(c, &pp(k % gop, 2 * (k % gop)), k + 1, &|m| m == k % 4) }).collect() }
+/// One IDR picture and then a refresh every `every` pictures over `cnt` numbers; each number has `extra` pictures that are no references.
+pub fn refresh(c: Cfg, n: usize, every: usize, cnt: usize, extra: usize) -> Vec<Au> {
+    let mut f = vec![];
+    for k in 0..n {
+        let poc = 2 * k * (extra + 1);
+        if k == 0 { f.push(idr(c, 0, 1)); } else {
+            let mut p = pp(k, poc);
+            if k % every == 0 { p.rec = Some(cnt as u32); }
+            // the stretch of this picture: a quarter each time, the whole within `cnt` numbers from the point on
+            let at = k % every;
+            f.push(pic(c, &p, k + 1, &|m| m == if at > cnt { at % 4 } else { at * 4 / (cnt + 1) }));
+        }
+        for e in 0..extra { f.push(pic(c, &P { head: 0x01, ..pp(k + 1, poc + 2 * (e + 1)) }, 1 + n + k * 11 + e, &|m| m == 0)); }
+    }
+    f
+}
+/// anchors every 4 with a B that is a reference in the middle and two that are none; `open`: groups after the first begin with an I picture and a recovery point.
+fn pyramid(c: Cfg, groups: usize, open: Option<bool>) -> Vec<Au> {
+    let (mut f, mut num, mut base) = (vec![], 0usize, 0usize);
+    let v = |f: &Vec<Au>| f.len() + 1;
+    for g in 0..groups {
+        if g == 0 || open.is_none() { f.push(idr(c, g, v(&f))); num = 1; base = 0; } else {
+            let i = P { head: 0x61, st: 7, num: num as u32, poc: base as u32 + 8, rec: open.unwrap().then_some(0), ..P::default() };
+            f.push(pic(c, &i, v(&f), &|_| true)); num += 1; base += 8;
+            f.push(pic(c, &P { head: 0x01, st: 6, ..pp(num, base - 4) }, v(&f), &|m| m == 1));
+        }
+        for q in 0..2 {
+            let at = base + 8 * q;
+            f.push(pic(c, &pp(num, at + 8), v(&f), &|m| m == q)); num += 1;
+            f.push(pic(c, &P { st: 6, ..pp(num, at + 4) }, v(&f), &|m| m == 2)); num += 1;
+            f.push(pic(c, &P { head: 0x01, st: 6, ..pp(num, at + 2) }, v(&f), &|m| m == 3));
+            f.push(pic(c, &P { head: 0x01, st: 6, ..pp(num, at + 6) }, v(&f), &|m| m == 0));
+        }
+        base += 16;
+    }
+    f
+}
+pub fn films() -> Vec<Film> {
+    let g = Cfg { gaps: true, ..C };
+    let keep = |c: Cfg, n: usize| -> Vec<Au> { (0..n).map(|k| if k % 4 == 0 { idr(c, k / 4, k + 1) } else { pic(c, &P { head: 0x01, ..pp(1, 2 * (k % 4)) }, k + 1, &|m| m == k % 4) }).collect() };
+    let i_groups = |rec: Option<u32>, c: Cfg| -> Vec<Au> { (0..20usize).map(|k| if k == 0 { idr(c, 0, 1) } else if k % 5 == 0 { pic(c, &P { st: 7, rec, ..pp(k, 2 * k) }, k + 1, &|_| true) } else { pic(c, &pp(k, 2 * k), k + 1, &|m| m == k % 4) }).collect() };
+    // the layer above taken out: every second number missing, as the stream allows
+    let layered = |c: Cfg| -> Vec<Au> { (0..24usize).filter(|k| k % 2 == 0).map(|k| if k % 12 == 0 { idr(c, k / 12, k + 1) } else { let j = k % 12; pic(c, &P { mods: vec![(0, 1)], ..pp(j, 2 * j) }, k + 1, &|m| m == j / 2 % 4) }).collect() };
+    let mm5: Vec<Au> = (0..18usize).map(|k| if k == 0 { idr(C, 0, 1) } else if k % 6 == 0 { pic(C, &P { marks: vec![5], ..pp(6, 40) }, k + 1, &|m| m < 2) } else { pic(C, &pp(k % 6, 2 * (k % 6)), k + 1, &|m| m == k % 4) }).collect();
+    let long: Vec<Au> = (0..14usize).map(|k| if k == 0 { idr(C, 0, 1) } else if k == 1 { pic(C, &P { marks: vec![4, 1, 6, 0], ..pp(1, 2) }, 2, &|m| m < 3) } else if k % 3 == 0 { pic(C, &P { mods: vec![(2, 0)], ..pp(k, 2 * k) }, k + 1, &|m| m == 1) } else { pic(C, &pp(k, 2 * k), k + 1, &|m| m == k % 4) }).collect();
+    let two: Vec<Au> = (0..18usize).map(|k| { let p = if k % 6 == 0 { P { head: 0x65, st: 7, id: k as u32 / 6 % 2, ..P::default() } } else { pp(k % 6, 2 * (k % 6)) }; vec![slice(C, &p, k + 1, &|m| m == k % 2, 0..2), slice(C, &p, k + 1, &|m| m == 2 + k % 2, 2..4)] }).collect();
+    let own_sets = |c: Cfg, n: usize, gop: usize| -> Vec<Au> { chain(c, n, gop).into_iter().enumerate().map(|(k, a)| if k % gop == 0 { [sets(c), a].concat() } else { a }).collect() };
+    let one = Cfg { refs: 1, ..C };
+    let p2 = Cfg { poc2: true, ..C };
+    vec![
+        ("IDR and P, groups of 8".into(), head(C, chain(C, 24, 8))),
+        ("IDR and one P, groups of 2".into(), head(C, chain(C, 12, 2))),
+        ("IDR pictures only".into(), head(C, chain(C, 8, 1))),
+        ("one IDR and nothing else".into(), head(C, chain(C, 1, 1))),
+        ("one IDR and 39 P".into(), head(C, chain(C, 40, 40))),
+        ("groups that keep their IDR alone".into(), head(C, keep(C, 16))),
+        ("groups that keep their IDR alone, one reference".into(), head(one, keep(one, 16))),
+        ("order counts of type 2, groups of 6".into(), head(p2, chain(p2, 18, 6))),
+        ("IDR, B pictures in a pyramid".into(), head(C, pyramid(C, 3, None))),
+        ("open groups: I with a recovery point of 0".into(), head(C, pyramid(C, 4, Some(true)))),
+        ("open groups: I and no recovery point".into(), head(C, pyramid(C, 4, Some(false)))),
+        ("I pictures with recovery points, P".into(), head(C, i_groups(Some(0), C))),
+        ("I pictures without recovery points, P".into(), head(C, i_groups(None, C))),
+        ("one reference, I with recovery points".into(), head(one, i_groups(Some(0), one))),
+        ("refresh every 8 over 3".into(), head(C, refresh(C, 32, 8, 3, 0))),
+        ("refresh every 8 over 3, gaps allowed".into(), head(g, refresh(g, 32, 8, 3, 0))),
+        ("refresh every 8 over 5, one more picture each".into(), head(C, refresh(C, 20, 8, 5, 1))),
+        ("groups of 8, gaps allowed".into(), head(g, chain(g, 24, 8))),
+        ("a layer taken out, gaps allowed".into(), head(g, layered(g))),
+        ("I with recovery points, gaps allowed".into(), head(g, i_groups(Some(0), g))),
+        ("pictures that forget all others (command 5)".into(), head(C, mm5)),
+        ("a long-term reference".into(), head(C, long)),
+        ("two slices a picture".into(), head(C, two)),
+        ("the sets before every IDR, groups of 2".into(), own_sets(C, 12, 2)),
+        ("the sets before every IDR, groups of 6".into(), own_sets(C, 18, 6)),
+    ]
+}
+/// A film of groups thrown by dice.
+pub fn thrown(r: &mut dyn FnMut(usize) -> usize) -> Vec<Au> {
+    let c = Cfg { gaps: r(3) == 0, refs: [1, 2, 4][r(3)], lpoc: 8, ..C };
+    let (mut f, mut num, mut base, mut id) = (Vec::<Au>::new(), 0usize, 0usize, 0);
+    for g in 0..3 + r(3) {
+        let v = f.len() + 1;
+        let s = r(4) == 0;
+        let a = match if g == 0 { 0 } else { r(4) } {
+            0 | 1 => { id += 1; (num, base) = (1, 0); idr(c, id, v) }
+            k => { base += 8; let a = pic(c, &P { st: 7, rec: (k == 2).then_some(0), ..pp(num, base) }, v, &|_| true); num += 1; a }
+        };
+        let lead = c.refs > 1 && kind(&a) != 'R' && r(2) == 0;
+        f.push(if s && g > 0 { [sets(c), a].concat() } else { a });
+        if lead { let v = f.len() + 1; f.push(pic(c, &P { head: 0x01, st: 6, ..pp(num, base - 4) }, v, &|m| m == v % 3)); }
+        for _ in 0..r(4) {
+            base += 8;
+            let v = f.len() + 1;
+            match r(4) {
+                0 => f.push(pic(c, &P { head: 0x01, ..pp(num, base) }, v, &|m| m == v % 4)),
+                1 if c.refs > 1 => { f.push(pic(c, &pp(num, base), v, &|m| m == v % 4)); num += 1; f.push(pic(c, &P { head: 0x01, st: 6, ..pp(num, base - 4) }, v + 1, &|m| m == v % 3)); }
+                _ => { f.push(pic(c, &pp(num, base), v, &|m| m == v % 4)); num += 1; }
+            }
+        }
+    }
+    head(c, f)
+}
+pub fn kind(a: &Au) -> char {
+    let mut rec = false;
+    for u in a {
+        match u[0] & 31 {
+            6 if u.get(1) == Some(&6) => rec = true,
+            5 => return 'R',
+            1 => { let mut z = Vec::new(); unescape(&u[1..u.len().min(12)], &mut z); let mut at = 0; let mut bit = || { let b = z.get(at / 8).map_or(1, |x| x >> (7 - at % 8) & 1); at += 1; b as u32 }; let mut ue = || { let mut n = 0; while bit() == 0 { n += 1; } (0..n).fold(1, |v, _| v << 1 | bit()) - 1 }; ue(); let st = ue(); return if rec { if st % 5 == 2 { 'C' } else { 'S' } } else if st % 5 == 2 { 'I' } else { 'p' } }
+            _ => {}
+        }
+    }
+    '-'
+}
+
+/// Open groups of an I picture, a leading B and `n` P, one IDR picture at the head; the I pictures' numbers go through all there are.
+pub fn open_groups(c: Cfg, groups: usize, n: usize, rec: Option<u32>, leads: usize) -> Vec<Au> {
+    let mut f = vec![idr(c, 0, 1)];
+    let (mut num, mut base) = (1usize, 0usize);
+    for g in 0..groups {
+        for _ in 0..if g == 0 { 0 } else { n } { base += 8; let v = f.len() + 1; f.push(pic(c, &pp(num, base), v, &|m| m == v % 4)); num += 1; }
+        base += 8;
+        let v = f.len() + 1;
+        f.push(pic(c, &P { st: 7, rec, ..pp(num, base) }, v, &|_| true)); num += 1;
+        for l in 0..leads { let v = f.len() + 1; f.push(pic(c, &P { head: 0x01, st: 6, ..pp(num, base - 6 + 2 * l) }, v, &|m| m == v % 3)); }
+    }
+    head(c, f)
+}
+/// I B P B P: an IDR picture, then anchors each with a B before it that no other needs.
+pub fn ibp(c: Cfg, groups: usize, n: usize) -> Vec<Au> {
+    let mut f = vec![];
+    for g in 0..groups { let v = f.len() + 1; f.push(idr(c, g, v)); for k in 1..=n { let v = f.len() + 1; f.push(pic(c, &pp(k, 8 * k), v, &|m| m == v % 4)); f.push(pic(c, &P { head: 0x01, st: 6, ..pp(k + 1, 8 * k - 4) }, v + 1, &|m| m == v % 3)); } }
+    head(c, f)
+}
+/// Groups of one before an open group: IDR, IDR, I with a recovery point (or none), a leading B, P.
+pub fn ones(c: Cfg, rec: Option<u32>) -> Vec<Au> {
+    let mut f: Vec<Au> = vec![];
+    for g in 0..3 { let v = f.len() + 1; f.push(idr(c, 2 * g, v)); f.push(idr(c, 2 * g + 1, v + 1)); f.push(pic(c, &P { st: 7, rec, ..pp(1, 8) }, v + 2, &|_| true)); f.push(pic(c, &P { head: 0x01, st: 6, ..pp(2, 4) }, v + 3, &|m| m == 1)); f.push(pic(c, &pp(2, 16), v + 4, &|m| m == 2)); }
+    head(c, f)
+}
+
+fn unescape(b: &[u8], out: &mut Vec<u8>) { let mut z = 0; for &x in b { if z >= 2 && x == 3 { z = 0; continue } z = if x == 0 { z + 1 } else { 0 }; out.push(x); } }
+/// Refreshes that begin before the last is over: a point every `every` pictures over `cnt` numbers, each picture a quarter anew in turn; `gap`: a number is left out
+/// before each point, as the stream allows.
+pub fn overlapping(c: Cfg, n: usize, every: usize, cnt: usize, gap: bool) -> Vec<Au> {
+    let mut num = 0;
+    let f = (0..n).map(|k| if k == 0 { num = 1; idr(c, 0, 1) } else {
+        let at = k % every == 0;
+        let left = at && gap;
+        if left { num += 1; }
+        let p = P { rec: at.then_some(cnt as u32), mods: if left { vec![(0, 1)] } else { vec![] }, ..pp(num, 2 * k) };
+        num += 1;
+        pic(c, &p, k + 1, &|m| m == k % 4)
+    }).collect();
+    head(c, f)
+}
+pub fn groups(c: Cfg, n: usize, gop: usize) -> Vec<Au> { head(c, chain(c, n, gop)) }
+/// A slice of type B (the header's second code).
+pub fn is_b(u: &[u8]) -> bool { let mut z = Vec::new(); unescape(&u[1..u.len().min(12)], &mut z); let mut at = 0; let mut bit = || { let b = z.get(at / 8).map_or(1, |x| x >> (7 - at % 8) & 1); at += 1; b as u32 }; let mut ue = || { let mut n = 0; while bit() == 0 { n += 1; } (0..n).fold(1, |v, _| v << 1 | bit()) - 1 }; ue(); ue() % 5 == 1 }

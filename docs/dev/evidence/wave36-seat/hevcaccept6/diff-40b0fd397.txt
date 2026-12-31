@@ -1,0 +1,275 @@
+not a whole film at 3f93b4c09: no entry picture at all: a film cut from a gradual refresh: shown 0 of 24, lost 24, lead-in 0, Some((0, "hevc: invalid (a picture that needs a lost one)"))
+52 HEVC films and 63 H.264 films, 68 of them thrown by dice
+   218508         0  H.264 0 inputs
+        8        52  H.264 2 RIGHT PICTURES LOST NOW, 40b0fd397 showed nothing wrong | a delimiter only | marks Entry
+        8        52  H.264 2 RIGHT PICTURES LOST NOW, 40b0fd397 showed nothing wrong | a delimiter only | marks Every
+        8        52  H.264 2 RIGHT PICTURES LOST NOW, 40b0fd397 showed nothing wrong | a delimiter only | marks Idr
+      120       512  H.264 2 RIGHT PICTURES LOST NOW, 40b0fd397 showed nothing wrong | a delimiter only | marks Mixed
+        8        52  H.264 2 RIGHT PICTURES LOST NOW, 40b0fd397 showed nothing wrong | a delimiter only | marks None
+        8        52  H.264 2 RIGHT PICTURES LOST NOW, 40b0fd397 showed nothing wrong | a delimiter only | marks WithI
+      163       660  H.264 2 RIGHT PICTURES LOST NOW, 40b0fd397 showed nothing wrong | all zeros | marks Entry
+      163       660  H.264 2 RIGHT PICTURES LOST NOW, 40b0fd397 showed nothing wrong | all zeros | marks Every
+      163       660  H.264 2 RIGHT PICTURES LOST NOW, 40b0fd397 showed nothing wrong | all zeros | marks Idr
+      163       660  H.264 2 RIGHT PICTURES LOST NOW, 40b0fd397 showed nothing wrong | all zeros | marks Mixed
+      163       660  H.264 2 RIGHT PICTURES LOST NOW, 40b0fd397 showed nothing wrong | all zeros | marks None
+      163       660  H.264 2 RIGHT PICTURES LOST NOW, 40b0fd397 showed nothing wrong | all zeros | marks WithI
+        8        52  H.264 2 RIGHT PICTURES LOST NOW, 40b0fd397 showed nothing wrong | an SEI only | marks Entry
+        8        52  H.264 2 RIGHT PICTURES LOST NOW, 40b0fd397 showed nothing wrong | an SEI only | marks Every
+        8        52  H.264 2 RIGHT PICTURES LOST NOW, 40b0fd397 showed nothing wrong | an SEI only | marks Idr
+      120       512  H.264 2 RIGHT PICTURES LOST NOW, 40b0fd397 showed nothing wrong | an SEI only | marks Mixed
+        8        52  H.264 2 RIGHT PICTURES LOST NOW, 40b0fd397 showed nothing wrong | an SEI only | marks None
+        8        52  H.264 2 RIGHT PICTURES LOST NOW, 40b0fd397 showed nothing wrong | an SEI only | marks WithI
+        9        15  H.264 2 RIGHT PICTURES LOST NOW, 40b0fd397 showed nothing wrong | half the sample | marks Entry
+        9        15  H.264 2 RIGHT PICTURES LOST NOW, 40b0fd397 showed nothing wrong | half the sample | marks Every
+        9        15  H.264 2 RIGHT PICTURES LOST NOW, 40b0fd397 showed nothing wrong | half the sample | marks Idr
+        9        15  H.264 2 RIGHT PICTURES LOST NOW, 40b0fd397 showed nothing wrong | half the sample | marks Mixed
+        9        15  H.264 2 RIGHT PICTURES LOST NOW, 40b0fd397 showed nothing wrong | half the sample | marks None
+        9        15  H.264 2 RIGHT PICTURES LOST NOW, 40b0fd397 showed nothing wrong | half the sample | marks WithI
+        8        52  H.264 2 RIGHT PICTURES LOST NOW, 40b0fd397 showed nothing wrong | not in the file | marks Entry
+        8        52  H.264 2 RIGHT PICTURES LOST NOW, 40b0fd397 showed nothing wrong | not in the file | marks Every
+        8        52  H.264 2 RIGHT PICTURES LOST NOW, 40b0fd397 showed nothing wrong | not in the file | marks Idr
+        8        52  H.264 2 RIGHT PICTURES LOST NOW, 40b0fd397 showed nothing wrong | not in the file | marks Mixed
+        8        52  H.264 2 RIGHT PICTURES LOST NOW, 40b0fd397 showed nothing wrong | not in the file | marks None
+        8        52  H.264 2 RIGHT PICTURES LOST NOW, 40b0fd397 showed nothing wrong | not in the file | marks WithI
+        8        52  H.264 2 RIGHT PICTURES LOST NOW, 40b0fd397 showed nothing wrong | of size 0 | marks Entry
+        8        52  H.264 2 RIGHT PICTURES LOST NOW, 40b0fd397 showed nothing wrong | of size 0 | marks Every
+        8        52  H.264 2 RIGHT PICTURES LOST NOW, 40b0fd397 showed nothing wrong | of size 0 | marks Idr
+      120       512  H.264 2 RIGHT PICTURES LOST NOW, 40b0fd397 showed nothing wrong | of size 0 | marks Mixed
+        8        52  H.264 2 RIGHT PICTURES LOST NOW, 40b0fd397 showed nothing wrong | of size 0 | marks None
+        8        52  H.264 2 RIGHT PICTURES LOST NOW, 40b0fd397 showed nothing wrong | of size 0 | marks WithI
+        8        52  H.264 2 RIGHT PICTURES LOST NOW, 40b0fd397 showed nothing wrong | sets only | marks Entry
+        8        52  H.264 2 RIGHT PICTURES LOST NOW, 40b0fd397 showed nothing wrong | sets only | marks Every
+        8        52  H.264 2 RIGHT PICTURES LOST NOW, 40b0fd397 showed nothing wrong | sets only | marks Idr
+      116       508  H.264 2 RIGHT PICTURES LOST NOW, 40b0fd397 showed nothing wrong | sets only | marks Mixed
+        8        52  H.264 2 RIGHT PICTURES LOST NOW, 40b0fd397 showed nothing wrong | sets only | marks None
+        8        52  H.264 2 RIGHT PICTURES LOST NOW, 40b0fd397 showed nothing wrong | sets only | marks WithI
+        8         8  H.264 2 RIGHT PICTURES LOST NOW, 40b0fd397 showed nothing wrong | slice cut by two bytes | marks Entry
+        8         8  H.264 2 RIGHT PICTURES LOST NOW, 40b0fd397 showed nothing wrong | slice cut by two bytes | marks Every
+        8         8  H.264 2 RIGHT PICTURES LOST NOW, 40b0fd397 showed nothing wrong | slice cut by two bytes | marks Idr
+        8         8  H.264 2 RIGHT PICTURES LOST NOW, 40b0fd397 showed nothing wrong | slice cut by two bytes | marks Mixed
+        8         8  H.264 2 RIGHT PICTURES LOST NOW, 40b0fd397 showed nothing wrong | slice cut by two bytes | marks None
+        8         8  H.264 2 RIGHT PICTURES LOST NOW, 40b0fd397 showed nothing wrong | slice cut by two bytes | marks WithI
+      324      1318  H.264 2 RIGHT PICTURES LOST NOW, 40b0fd397 showed nothing wrong | slice zeros, its length kept | marks Entry
+      324      1318  H.264 2 RIGHT PICTURES LOST NOW, 40b0fd397 showed nothing wrong | slice zeros, its length kept | marks Every
+      324      1318  H.264 2 RIGHT PICTURES LOST NOW, 40b0fd397 showed nothing wrong | slice zeros, its length kept | marks Idr
+      324      1318  H.264 2 RIGHT PICTURES LOST NOW, 40b0fd397 showed nothing wrong | slice zeros, its length kept | marks Mixed
+      324      1318  H.264 2 RIGHT PICTURES LOST NOW, 40b0fd397 showed nothing wrong | slice zeros, its length kept | marks None
+      324      1318  H.264 2 RIGHT PICTURES LOST NOW, 40b0fd397 showed nothing wrong | slice zeros, its length kept | marks WithI
+      372      2248  H.264 3 Right pictures lost now, 40b0fd397 showed wrong ones too | a delimiter only | marks Entry
+      372      2248  H.264 3 Right pictures lost now, 40b0fd397 showed wrong ones too | a delimiter only | marks Every
+      372      2248  H.264 3 Right pictures lost now, 40b0fd397 showed wrong ones too | a delimiter only | marks Idr
+      372      2248  H.264 3 Right pictures lost now, 40b0fd397 showed wrong ones too | a delimiter only | marks Mixed
+      372      2248  H.264 3 Right pictures lost now, 40b0fd397 showed wrong ones too | a delimiter only | marks None
+      372      2248  H.264 3 Right pictures lost now, 40b0fd397 showed wrong ones too | a delimiter only | marks WithI
+      610      4162  H.264 3 Right pictures lost now, 40b0fd397 showed wrong ones too | a seek to a sample of kind p | marks Entry
+      610      4162  H.264 3 Right pictures lost now, 40b0fd397 showed wrong ones too | a seek to a sample of kind p | marks Every
+      610      4162  H.264 3 Right pictures lost now, 40b0fd397 showed wrong ones too | a seek to a sample of kind p | marks Idr
+      610      4162  H.264 3 Right pictures lost now, 40b0fd397 showed wrong ones too | a seek to a sample of kind p | marks Mixed
+      610      4162  H.264 3 Right pictures lost now, 40b0fd397 showed wrong ones too | a seek to a sample of kind p | marks None
+      610      4162  H.264 3 Right pictures lost now, 40b0fd397 showed wrong ones too | a seek to a sample of kind p | marks WithI
+      199      1151  H.264 3 Right pictures lost now, 40b0fd397 showed wrong ones too | all zeros | marks Entry
+      199      1151  H.264 3 Right pictures lost now, 40b0fd397 showed wrong ones too | all zeros | marks Every
+      199      1151  H.264 3 Right pictures lost now, 40b0fd397 showed wrong ones too | all zeros | marks Idr
+      199      1151  H.264 3 Right pictures lost now, 40b0fd397 showed wrong ones too | all zeros | marks Mixed
+      199      1151  H.264 3 Right pictures lost now, 40b0fd397 showed wrong ones too | all zeros | marks None
+      199      1151  H.264 3 Right pictures lost now, 40b0fd397 showed wrong ones too | all zeros | marks WithI
+      372      2248  H.264 3 Right pictures lost now, 40b0fd397 showed wrong ones too | an SEI only | marks Entry
+      372      2248  H.264 3 Right pictures lost now, 40b0fd397 showed wrong ones too | an SEI only | marks Every
+      372      2248  H.264 3 Right pictures lost now, 40b0fd397 showed wrong ones too | an SEI only | marks Idr
+      372      2248  H.264 3 Right pictures lost now, 40b0fd397 showed wrong ones too | an SEI only | marks Mixed
+      372      2248  H.264 3 Right pictures lost now, 40b0fd397 showed wrong ones too | an SEI only | marks None
+      372      2248  H.264 3 Right pictures lost now, 40b0fd397 showed wrong ones too | an SEI only | marks WithI
+       43        92  H.264 3 Right pictures lost now, 40b0fd397 showed wrong ones too | half the sample | marks Entry
+       43        92  H.264 3 Right pictures lost now, 40b0fd397 showed wrong ones too | half the sample | marks Every
+       43        92  H.264 3 Right pictures lost now, 40b0fd397 showed wrong ones too | half the sample | marks Idr
+       43        92  H.264 3 Right pictures lost now, 40b0fd397 showed wrong ones too | half the sample | marks Mixed
+       43        92  H.264 3 Right pictures lost now, 40b0fd397 showed wrong ones too | half the sample | marks None
+       43        92  H.264 3 Right pictures lost now, 40b0fd397 showed wrong ones too | half the sample | marks WithI
+      372      2248  H.264 3 Right pictures lost now, 40b0fd397 showed wrong ones too | not in the file | marks Entry
+      372      2248  H.264 3 Right pictures lost now, 40b0fd397 showed wrong ones too | not in the file | marks Every
+      372      2248  H.264 3 Right pictures lost now, 40b0fd397 showed wrong ones too | not in the file | marks Idr
+      372      2248  H.264 3 Right pictures lost now, 40b0fd397 showed wrong ones too | not in the file | marks Mixed
+      372      2248  H.264 3 Right pictures lost now, 40b0fd397 showed wrong ones too | not in the file | marks None
+      372      2248  H.264 3 Right pictures lost now, 40b0fd397 showed wrong ones too | not in the file | marks WithI
+      372      2248  H.264 3 Right pictures lost now, 40b0fd397 showed wrong ones too | of size 0 | marks Entry
+      372      2248  H.264 3 Right pictures lost now, 40b0fd397 showed wrong ones too | of size 0 | marks Every
+      372      2248  H.264 3 Right pictures lost now, 40b0fd397 showed wrong ones too | of size 0 | marks Idr
+      372      2248  H.264 3 Right pictures lost now, 40b0fd397 showed wrong ones too | of size 0 | marks Mixed
+      372      2248  H.264 3 Right pictures lost now, 40b0fd397 showed wrong ones too | of size 0 | marks None
+      372      2248  H.264 3 Right pictures lost now, 40b0fd397 showed wrong ones too | of size 0 | marks WithI
+      202      1096  H.264 3 Right pictures lost now, 40b0fd397 showed wrong ones too | second half of the slice zeros | marks Entry
+      202      1096  H.264 3 Right pictures lost now, 40b0fd397 showed wrong ones too | second half of the slice zeros | marks Every
+      202      1096  H.264 3 Right pictures lost now, 40b0fd397 showed wrong ones too | second half of the slice zeros | marks Idr
+      202      1096  H.264 3 Right pictures lost now, 40b0fd397 showed wrong ones too | second half of the slice zeros | marks Mixed
+      202      1096  H.264 3 Right pictures lost now, 40b0fd397 showed wrong ones too | second half of the slice zeros | marks None
+      202      1096  H.264 3 Right pictures lost now, 40b0fd397 showed wrong ones too | second half of the slice zeros | marks WithI
+      372      2248  H.264 3 Right pictures lost now, 40b0fd397 showed wrong ones too | sets only | marks Entry
+      372      2248  H.264 3 Right pictures lost now, 40b0fd397 showed wrong ones too | sets only | marks Every
+      372      2248  H.264 3 Right pictures lost now, 40b0fd397 showed wrong ones too | sets only | marks Idr
+      372      2248  H.264 3 Right pictures lost now, 40b0fd397 showed wrong ones too | sets only | marks Mixed
+      372      2248  H.264 3 Right pictures lost now, 40b0fd397 showed wrong ones too | sets only | marks None
+      372      2248  H.264 3 Right pictures lost now, 40b0fd397 showed wrong ones too | sets only | marks WithI
+       54        88  H.264 3 Right pictures lost now, 40b0fd397 showed wrong ones too | slice cut in half | marks Entry
+       54        88  H.264 3 Right pictures lost now, 40b0fd397 showed wrong ones too | slice cut in half | marks Every
+       54        88  H.264 3 Right pictures lost now, 40b0fd397 showed wrong ones too | slice cut in half | marks Idr
+       54        88  H.264 3 Right pictures lost now, 40b0fd397 showed wrong ones too | slice cut in half | marks Mixed
+       54        88  H.264 3 Right pictures lost now, 40b0fd397 showed wrong ones too | slice cut in half | marks None
+       54        88  H.264 3 Right pictures lost now, 40b0fd397 showed wrong ones too | slice cut in half | marks WithI
+      372      2248  H.264 3 Right pictures lost now, 40b0fd397 showed wrong ones too | slice zeros, its length kept | marks Entry
+      366      2200  H.264 3 Right pictures lost now, 40b0fd397 showed wrong ones too | slice zeros, its length kept | marks Every
+      366      2200  H.264 3 Right pictures lost now, 40b0fd397 showed wrong ones too | slice zeros, its length kept | marks Idr
+      368      2226  H.264 3 Right pictures lost now, 40b0fd397 showed wrong ones too | slice zeros, its length kept | marks Mixed
+      366      2200  H.264 3 Right pictures lost now, 40b0fd397 showed wrong ones too | slice zeros, its length kept | marks None
+      372      2248  H.264 3 Right pictures lost now, 40b0fd397 showed wrong ones too | slice zeros, its length kept | marks WithI
+       24        60  H.264 3 Right pictures lost now, 40b0fd397 showed wrong ones too | the last slice of several dropped | marks Entry
+       24        60  H.264 3 Right pictures lost now, 40b0fd397 showed wrong ones too | the last slice of several dropped | marks Every
+       24        60  H.264 3 Right pictures lost now, 40b0fd397 showed wrong ones too | the last slice of several dropped | marks Idr
+       24        60  H.264 3 Right pictures lost now, 40b0fd397 showed wrong ones too | the last slice of several dropped | marks Mixed
+       24        60  H.264 3 Right pictures lost now, 40b0fd397 showed wrong ones too | the last slice of several dropped | marks None
+       24        60  H.264 3 Right pictures lost now, 40b0fd397 showed wrong ones too | the last slice of several dropped | marks WithI
+      784      4632  H.264 3 Right pictures lost now, 40b0fd397 showed wrong ones too | the slice of a later picture | marks Entry
+      784      4632  H.264 3 Right pictures lost now, 40b0fd397 showed wrong ones too | the slice of a later picture | marks Every
+      784      4632  H.264 3 Right pictures lost now, 40b0fd397 showed wrong ones too | the slice of a later picture | marks Idr
+      784      4632  H.264 3 Right pictures lost now, 40b0fd397 showed wrong ones too | the slice of a later picture | marks Mixed
+      784      4632  H.264 3 Right pictures lost now, 40b0fd397 showed wrong ones too | the slice of a later picture | marks None
+      784      4632  H.264 3 Right pictures lost now, 40b0fd397 showed wrong ones too | the slice of a later picture | marks WithI
+      740      4432  H.264 3 Right pictures lost now, 40b0fd397 showed wrong ones too | the slice of an earlier picture | marks Entry
+      740      4432  H.264 3 Right pictures lost now, 40b0fd397 showed wrong ones too | the slice of an earlier picture | marks Every
+      740      4432  H.264 3 Right pictures lost now, 40b0fd397 showed wrong ones too | the slice of an earlier picture | marks Idr
+      740      4432  H.264 3 Right pictures lost now, 40b0fd397 showed wrong ones too | the slice of an earlier picture | marks Mixed
+      740      4432  H.264 3 Right pictures lost now, 40b0fd397 showed wrong ones too | the slice of an earlier picture | marks None
+      740      4432  H.264 3 Right pictures lost now, 40b0fd397 showed wrong ones too | the slice of an earlier picture | marks WithI
+        2         2  H.264 4 WRONG NOW AND NOT BEFORE | a delimiter only | marks Entry
+        2         2  H.264 4 WRONG NOW AND NOT BEFORE | a delimiter only | marks Every
+        2         2  H.264 4 WRONG NOW AND NOT BEFORE | a delimiter only | marks Idr
+        2         2  H.264 4 WRONG NOW AND NOT BEFORE | a delimiter only | marks Mixed
+        2         2  H.264 4 WRONG NOW AND NOT BEFORE | a delimiter only | marks None
+        2         2  H.264 4 WRONG NOW AND NOT BEFORE | a delimiter only | marks WithI
+        5         5  H.264 4 WRONG NOW AND NOT BEFORE | all zeros | marks Entry
+        5         5  H.264 4 WRONG NOW AND NOT BEFORE | all zeros | marks Every
+        5         5  H.264 4 WRONG NOW AND NOT BEFORE | all zeros | marks Idr
+        5         5  H.264 4 WRONG NOW AND NOT BEFORE | all zeros | marks Mixed
+        5         5  H.264 4 WRONG NOW AND NOT BEFORE | all zeros | marks None
+        5         5  H.264 4 WRONG NOW AND NOT BEFORE | all zeros | marks WithI
+        2         2  H.264 4 WRONG NOW AND NOT BEFORE | an SEI only | marks Entry
+        2         2  H.264 4 WRONG NOW AND NOT BEFORE | an SEI only | marks Every
+        2         2  H.264 4 WRONG NOW AND NOT BEFORE | an SEI only | marks Idr
+        2         2  H.264 4 WRONG NOW AND NOT BEFORE | an SEI only | marks Mixed
+        2         2  H.264 4 WRONG NOW AND NOT BEFORE | an SEI only | marks None
+        2         2  H.264 4 WRONG NOW AND NOT BEFORE | an SEI only | marks WithI
+        6         6  H.264 4 WRONG NOW AND NOT BEFORE | half the sample | marks Entry
+        6         6  H.264 4 WRONG NOW AND NOT BEFORE | half the sample | marks Every
+        6         6  H.264 4 WRONG NOW AND NOT BEFORE | half the sample | marks Idr
+        6         6  H.264 4 WRONG NOW AND NOT BEFORE | half the sample | marks Mixed
+        6         6  H.264 4 WRONG NOW AND NOT BEFORE | half the sample | marks None
+        6         6  H.264 4 WRONG NOW AND NOT BEFORE | half the sample | marks WithI
+       12        12  H.264 4 WRONG NOW AND NOT BEFORE | header unreadable | marks Entry
+       12        12  H.264 4 WRONG NOW AND NOT BEFORE | header unreadable | marks Every
+       12        12  H.264 4 WRONG NOW AND NOT BEFORE | header unreadable | marks Idr
+       12        12  H.264 4 WRONG NOW AND NOT BEFORE | header unreadable | marks Mixed
+       12        12  H.264 4 WRONG NOW AND NOT BEFORE | header unreadable | marks None
+       12        12  H.264 4 WRONG NOW AND NOT BEFORE | header unreadable | marks WithI
+        2         2  H.264 4 WRONG NOW AND NOT BEFORE | not in the file | marks Entry
+        2         2  H.264 4 WRONG NOW AND NOT BEFORE | not in the file | marks Every
+        2         2  H.264 4 WRONG NOW AND NOT BEFORE | not in the file | marks Idr
+        2         2  H.264 4 WRONG NOW AND NOT BEFORE | not in the file | marks Mixed
+        2         2  H.264 4 WRONG NOW AND NOT BEFORE | not in the file | marks None
+        2         2  H.264 4 WRONG NOW AND NOT BEFORE | not in the file | marks WithI
+        2         2  H.264 4 WRONG NOW AND NOT BEFORE | of size 0 | marks Entry
+        2         2  H.264 4 WRONG NOW AND NOT BEFORE | of size 0 | marks Every
+        2         2  H.264 4 WRONG NOW AND NOT BEFORE | of size 0 | marks Idr
+        2         2  H.264 4 WRONG NOW AND NOT BEFORE | of size 0 | marks Mixed
+        2         2  H.264 4 WRONG NOW AND NOT BEFORE | of size 0 | marks None
+        2         2  H.264 4 WRONG NOW AND NOT BEFORE | of size 0 | marks WithI
+        2         2  H.264 4 WRONG NOW AND NOT BEFORE | sets only | marks Entry
+        2         2  H.264 4 WRONG NOW AND NOT BEFORE | sets only | marks Every
+        2         2  H.264 4 WRONG NOW AND NOT BEFORE | sets only | marks Idr
+        2         2  H.264 4 WRONG NOW AND NOT BEFORE | sets only | marks Mixed
+        2         2  H.264 4 WRONG NOW AND NOT BEFORE | sets only | marks None
+        2         2  H.264 4 WRONG NOW AND NOT BEFORE | sets only | marks WithI
+        2         2  H.264 4 WRONG NOW AND NOT BEFORE | slice zeros, its length kept | marks Entry
+        2         2  H.264 4 WRONG NOW AND NOT BEFORE | slice zeros, its length kept | marks Every
+        2         2  H.264 4 WRONG NOW AND NOT BEFORE | slice zeros, its length kept | marks Idr
+        2         2  H.264 4 WRONG NOW AND NOT BEFORE | slice zeros, its length kept | marks Mixed
+        2         2  H.264 4 WRONG NOW AND NOT BEFORE | slice zeros, its length kept | marks None
+        2         2  H.264 4 WRONG NOW AND NOT BEFORE | slice zeros, its length kept | marks WithI
+        6         6  H.264 4 WRONG NOW AND NOT BEFORE | the slice of a later picture | marks Entry
+        6         6  H.264 4 WRONG NOW AND NOT BEFORE | the slice of a later picture | marks Every
+        6         6  H.264 4 WRONG NOW AND NOT BEFORE | the slice of a later picture | marks Idr
+        6         6  H.264 4 WRONG NOW AND NOT BEFORE | the slice of a later picture | marks Mixed
+        6         6  H.264 4 WRONG NOW AND NOT BEFORE | the slice of a later picture | marks None
+        6         6  H.264 4 WRONG NOW AND NOT BEFORE | the slice of a later picture | marks WithI
+      710      7250  H.264 5 right now and not shown before | a delimiter only
+       48       624  H.264 5 right now and not shown before | a seek to a sample of kind S
+     2952     24924  H.264 5 right now and not shown before | a seek to a sample of kind p
+     4176     39612  H.264 5 right now and not shown before | all zeros
+      710      7250  H.264 5 right now and not shown before | an SEI only
+     7356     70440  H.264 5 right now and not shown before | half the sample
+     8856     83760  H.264 5 right now and not shown before | header unreadable
+      720      7260  H.264 5 right now and not shown before | not in the file
+      710      7250  H.264 5 right now and not shown before | of size 0
+     4506     43416  H.264 5 right now and not shown before | second half of the slice zeros
+      710      7250  H.264 5 right now and not shown before | sets only
+     9024     85296  H.264 5 right now and not shown before | slice cut by two bytes
+     8364     81360  H.264 5 right now and not shown before | slice cut in half
+      660      7200  H.264 5 right now and not shown before | slice zeros, its length kept
+     1344     14076  H.264 5 right now and not shown before | the slice of a later picture
+      252      1524  H.264 5 right now and not shown before | the slice of an earlier picture
+     6908     19896  H.264 6 wrong before and not now | a delimiter only
+      312       312  H.264 6 wrong before and not now | a seek to a sample of kind C
+      144       144  H.264 6 wrong before and not now | a seek to a sample of kind I
+      192       600  H.264 6 wrong before and not now | a seek to a sample of kind S
+    18816     48816  H.264 6 wrong before and not now | a seek to a sample of kind p
+     3882     11166  H.264 6 wrong before and not now | all zeros
+     6908     19896  H.264 6 wrong before and not now | an SEI only
+     1914      3930  H.264 6 wrong before and not now | half the sample
+     6636     19344  H.264 6 wrong before and not now | not in the file
+     6908     19896  H.264 6 wrong before and not now | of size 0
+    11316     21414  H.264 6 wrong before and not now | second half of the slice zeros
+     6886     19848  H.264 6 wrong before and not now | sets only
+    12288     12288  H.264 6 wrong before and not now | slice cut by two bytes
+    12336     15036  H.264 6 wrong before and not now | slice cut in half
+     7085     20302  H.264 6 wrong before and not now | slice zeros, its length kept
+      216       396  H.264 6 wrong before and not now | the last slice of several dropped
+    15108     58020  H.264 6 wrong before and not now | the slice of a later picture
+    14520     44244  H.264 6 wrong before and not now | the slice of an earlier picture
+      744         0  H.264 7 plays on where 40b0fd397 ended the film | a delimiter only
+       72         0  H.264 7 plays on where 40b0fd397 ended the film | a seek to a sample of kind S
+     4632         0  H.264 7 plays on where 40b0fd397 ended the film | a seek to a sample of kind p
+     6102         0  H.264 7 plays on where 40b0fd397 ended the film | all zeros
+      744         0  H.264 7 plays on where 40b0fd397 ended the film | an SEI only
+    10938         0  H.264 7 plays on where 40b0fd397 ended the film | half the sample
+    12336         0  H.264 7 plays on where 40b0fd397 ended the film | header unreadable
+      744         0  H.264 7 plays on where 40b0fd397 ended the film | not in the file
+      744         0  H.264 7 plays on where 40b0fd397 ended the film | of size 0
+     6042         0  H.264 7 plays on where 40b0fd397 ended the film | second half of the slice zeros
+      744         0  H.264 7 plays on where 40b0fd397 ended the film | sets only
+    12336         0  H.264 7 plays on where 40b0fd397 ended the film | slice cut by two bytes
+    11364         0  H.264 7 plays on where 40b0fd397 ended the film | slice cut in half
+      744         0  H.264 7 plays on where 40b0fd397 ended the film | slice zeros, its length kept
+     1404         0  H.264 7 plays on where 40b0fd397 ended the film | the slice of a later picture
+      216         0  H.264 7 plays on where 40b0fd397 ended the film | the slice of an earlier picture
+    47794         0  H.264 8 the same pictures and end
+   144144         0  HEVC 0 inputs
+       16        24  HEVC 2 RIGHT PICTURES LOST NOW, 40b0fd397 showed nothing wrong | a delimiter only | marks Entry
+      124       268  HEVC 2 RIGHT PICTURES LOST NOW, 40b0fd397 showed nothing wrong | a delimiter only | marks Mixed
+       34        62  HEVC 2 RIGHT PICTURES LOST NOW, 40b0fd397 showed nothing wrong | a delimiter only | marks WithI
+       16        24  HEVC 2 RIGHT PICTURES LOST NOW, 40b0fd397 showed nothing wrong | an SEI only | marks Entry
+      124       268  HEVC 2 RIGHT PICTURES LOST NOW, 40b0fd397 showed nothing wrong | an SEI only | marks Mixed
+       34        62  HEVC 2 RIGHT PICTURES LOST NOW, 40b0fd397 showed nothing wrong | an SEI only | marks WithI
+       16        24  HEVC 2 RIGHT PICTURES LOST NOW, 40b0fd397 showed nothing wrong | of size 0 | marks Entry
+      124       268  HEVC 2 RIGHT PICTURES LOST NOW, 40b0fd397 showed nothing wrong | of size 0 | marks Mixed
+       34        62  HEVC 2 RIGHT PICTURES LOST NOW, 40b0fd397 showed nothing wrong | of size 0 | marks WithI
+       16        24  HEVC 2 RIGHT PICTURES LOST NOW, 40b0fd397 showed nothing wrong | sets only | marks Entry
+      112       244  HEVC 2 RIGHT PICTURES LOST NOW, 40b0fd397 showed nothing wrong | sets only | marks Mixed
+       34        62  HEVC 2 RIGHT PICTURES LOST NOW, 40b0fd397 showed nothing wrong | sets only | marks WithI
+        2         3  HEVC 2 RIGHT PICTURES LOST NOW, 40b0fd397 showed nothing wrong | slice zeros, its length kept | marks Entry
+        2         2  HEVC 2 RIGHT PICTURES LOST NOW, 40b0fd397 showed nothing wrong | slice zeros, its length kept | marks Mixed
+        8        15  HEVC 2 RIGHT PICTURES LOST NOW, 40b0fd397 showed nothing wrong | slice zeros, its length kept | marks WithI
+      332       650  HEVC 6 wrong before and not now | a delimiter only
+      332       650  HEVC 6 wrong before and not now | an SEI only
+      332       650  HEVC 6 wrong before and not now | of size 0
+      292       586  HEVC 6 wrong before and not now | sets only
+       41        72  HEVC 6 wrong before and not now | slice zeros, its length kept
+   136839         0  HEVC 8 the same pictures and end
+     5218         0  HEVC 8 the same pictures and end, another count

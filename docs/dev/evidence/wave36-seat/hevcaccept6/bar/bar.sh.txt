@@ -1,0 +1,32 @@
+#!/bin/bash
+# The bar: 6d0a670f3 never shows more of a sound film than the tip. One command, from the worktree's root:
+#   bash docs/dev/evidence/wave36-seat/hevcaccept6/bar/bar.sh.txt <sha of the tip>
+# BAR_DIR: the scratch folder (a copy of each commit's decoders, each tip its own cargo target). BAR_CARGO: the cargo to run. Needs no network.
+set -e -o pipefail
+here=$(cd "$(dirname "$0")" && pwd); top=$(git -C "$here" rev-parse --show-toplevel)
+dir=${BAR_DIR:-/root/unaos-bench/scratch/cloud/wave36/lanebench/bar}; cargo=${BAR_CARGO:-cargo}
+ref=$(git -C "$top" rev-parse 6d0a670f3^{commit}); tip=$(git -C "$top" rev-parse "$1^{commit}"); t=${tip:0:9}
+tree() { # sha version
+  d=$dir/tree-${1:0:9}-$2; [ -f $d/HEAD-OF-COPY ] && { echo $d; return; }
+  mkdir -p $d; git -C "$top" archive $1 unaos/libs libs Cargo.toml | tar x -C $d
+  awk '/^\[workspace.dependencies\]/{p=1} /^\[/&&!/^\[workspace.dependencies\]/{p=0} p{print}' $d/Cargo.toml > $d/dep
+  { printf '[workspace]\nresolver = "2"\nmembers = ["unaos/libs/media/hevc_core","unaos/libs/media/h264_core"]\n'; cat $d/dep; } > $d/Cargo.toml; rm $d/dep
+  if [ $2 != 0.1.0 ]; then for c in media/hevc_core media/h264_core sys/crypto_core sys/budget_core; do sed -i "0,/^version = .*/s//version = \"$2\"/" $d/unaos/libs/$c/Cargo.toml; done; fi
+  echo $1 > $d/HEAD-OF-COPY; echo $d
+}
+R=$(tree $ref 0.1.2); T=$(tree $tip 0.1.0); c=$dir/crate-$t; mkdir -p $c/src
+# what the tip's decoders have decides what its adapter does
+has() { grep -q "pub fn $2" $T/unaos/libs/media/$1/src/decoder.rs; }
+for k in hevc_core h264_core; do
+  key="()"; has $k set_key && key="d.set_key(*on)"
+  lost=0; goes=false; has $k lost_pictures && { lost="d.lost_pictures()"; goes=true; }; has $k goes_on && goes="d.goes_on()"
+  lead=0; has $k lead_in_pictures && lead="d.lead_in_pictures()"
+  skip=false; [ $k = h264_core ] && ! has $k lost_pictures && skip=true
+  if [ $k = hevc_core ]; then echo "runner!(ht, hevc_core, new, configure_hvcc, d, on, $key, $skip, $lost, $lead, $goes);"; else echo "runner!(at, h264_core, with_budget, configure_avcc, d, on, $key, $skip, $lost, $lead, $goes);"; fi
+done > $c/src/tip.rs
+echo "const TIP: &str = \"$t\";" >> $c/src/tip.rs
+for f in main hk hv; do sed "s#REFTREE#$R#" "$here/$f.rs.txt" > $c/src/$f.rs; done
+sed "s#TIPTREE#$T#; s#REFTREE#$R#" "$here/Cargo.toml.txt" > $c/Cargo.toml
+(cd $c && CARGO_TARGET_DIR=$dir/target-$t $cargo build --release --offline 2>&1 | grep -E "^error|-->|warning: unused|Finished" -A7 >&2)
+echo "tip $tip, its copy $T, cargo target $dir/target-$t; reference $ref"; sed 's/^/adapter of the tip: /' $c/src/tip.rs
+exec $dir/target-$t/release/bar

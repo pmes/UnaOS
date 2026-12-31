@@ -1,0 +1,20 @@
+marks None: sets and a slice of zeros for an entry picture, with start codes: 35 tears, a wrong picture at 40b0fd397 in 13, at 3f93b4c09 in 13
+marks None: an ordinary picture's sample of size 0: 416 tears; a picture fewer and 0 counted: 130 and 130; a wrong picture: 0 and 0
+marks Entry: sets and a slice of zeros for an entry picture, with start codes: 35 tears, a wrong picture at 40b0fd397 in 13, at 3f93b4c09 in 0
+marks Entry: an ordinary picture's sample of size 0: 416 tears; a picture fewer and 0 counted: 130 and 130; a wrong picture: 0 and 0
+a film that begins at a CRA, its first leading picture of size 0: 40b0fd397: shown 21 of 21, counted 0
+a film that begins at a CRA, its first leading picture of size 0: 3f93b4c09: shown 21 of 21, counted 0
+a film that begins at a CRA, its first leading picture an SEI only: 40b0fd397: shown 21 of 21, counted 0
+a film that begins at a CRA, its first leading picture an SEI only: 3f93b4c09: shown 21 of 21, counted 0
+a film that begins at a CRA, its first leading picture sets only: 40b0fd397: shown 21 of 21, counted 0
+a film that begins at a CRA, its first leading picture sets only: 3f93b4c09: shown 21 of 21, counted 0
+a film that begins at a CRA, its first leading picture not in the file: 40b0fd397: shown 21 of 21, counted 0
+a film that begins at a CRA, its first leading picture not in the file: 3f93b4c09: shown 21 of 21, counted 0
+a film that begins at a CRA, its first leading picture all zeros: 40b0fd397: shown 14 of 21, counted 10
+a film that begins at a CRA, its first leading picture all zeros: 3f93b4c09: shown 14 of 21, counted 10
+a film that begins at a CRA, its first leading picture header unreadable: 40b0fd397: shown 21 of 21, counted 0
+a film that begins at a CRA, its first leading picture header unreadable: 3f93b4c09: shown 21 of 21, counted 0
+a film that begins at a CRA, its first leading picture slice cut in half: 40b0fd397: shown 21 of 21, counted 0
+a film that begins at a CRA, its first leading picture slice cut in half: 3f93b4c09: shown 21 of 21, counted 0
+a film that begins at a CRA, its first leading picture half the sample: 40b0fd397: shown 14 of 21, counted 10
+a film that begins at a CRA, its first leading picture half the sample: 3f93b4c09: shown 21 of 21, counted 0

@@ -1,0 +1,16 @@
+[package]
+name = "bar"
+version = "0.1.0"
+edition = "2024"
+[dependencies]
+hevc_core = { path = "TIPTREE/unaos/libs/media/hevc_core", features = ["std"] }
+h264_core = { path = "TIPTREE/unaos/libs/media/h264_core", features = ["std"] }
+hevc0 = { package = "hevc_core", path = "REFTREE/unaos/libs/media/hevc_core", features = ["std"] }
+avc0 = { package = "h264_core", path = "REFTREE/unaos/libs/media/h264_core", features = ["std"] }
+h264enc_core = { path = "REFTREE/unaos/libs/media/h264enc_core" }
+[profile.release]
+opt-level = 2
+overflow-checks = true
+debug-assertions = true
+debug = "line-tables-only"
+[workspace]

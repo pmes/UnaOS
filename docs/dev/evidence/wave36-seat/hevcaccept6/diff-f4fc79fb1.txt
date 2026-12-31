@@ -1,0 +1,42 @@
+not a whole film at 3f93b4c09: no entry picture at all: a film cut from a gradual refresh: shown 0 of 24, lost 24, lead-in 0, Some((0, "hevc: invalid (a picture that needs a lost one)"))
+52 HEVC films and 63 H.264 films, 68 of them thrown by dice
+   218508         0  H.264 0 inputs
+       68       266  H.264 2 RIGHT PICTURES LOST NOW, f4fc79fb1 showed nothing wrong | a delimiter only | marks Mixed
+       68       266  H.264 2 RIGHT PICTURES LOST NOW, f4fc79fb1 showed nothing wrong | an SEI only | marks Mixed
+       68       266  H.264 2 RIGHT PICTURES LOST NOW, f4fc79fb1 showed nothing wrong | of size 0 | marks Mixed
+       66       264  H.264 2 RIGHT PICTURES LOST NOW, f4fc79fb1 showed nothing wrong | sets only | marks Mixed
+        2        19  H.264 2 RIGHT PICTURES LOST NOW, f4fc79fb1 showed nothing wrong | slice zeros, its length kept | marks Mixed
+       36       252  H.264 5 right now and not shown before | a delimiter only
+       36       252  H.264 5 right now and not shown before | all zeros
+       36       252  H.264 5 right now and not shown before | an SEI only
+       36       252  H.264 5 right now and not shown before | half the sample
+       36       252  H.264 5 right now and not shown before | header unreadable
+       36       252  H.264 5 right now and not shown before | not in the file
+       36       252  H.264 5 right now and not shown before | of size 0
+       36       252  H.264 5 right now and not shown before | sets only
+       47       317  H.264 5 right now and not shown before | slice zeros, its length kept
+       72       468  H.264 5 right now and not shown before | the slice of a later picture
+       72       504  H.264 5 right now and not shown before | the slice of an earlier picture
+       40        76  H.264 6 wrong before and not now | a delimiter only
+       40        76  H.264 6 wrong before and not now | an SEI only
+       40        76  H.264 6 wrong before and not now | of size 0
+       32        54  H.264 6 wrong before and not now | sets only
+        7         9  H.264 6 wrong before and not now | slice zeros, its length kept
+   217570         0  H.264 8 the same pictures and end
+   144144         0  HEVC 0 inputs
+       32        76  HEVC 2 RIGHT PICTURES LOST NOW, f4fc79fb1 showed nothing wrong | a delimiter only | marks Mixed
+        2         4  HEVC 2 RIGHT PICTURES LOST NOW, f4fc79fb1 showed nothing wrong | a delimiter only | marks WithI
+       32        76  HEVC 2 RIGHT PICTURES LOST NOW, f4fc79fb1 showed nothing wrong | an SEI only | marks Mixed
+        2         4  HEVC 2 RIGHT PICTURES LOST NOW, f4fc79fb1 showed nothing wrong | an SEI only | marks WithI
+       32        76  HEVC 2 RIGHT PICTURES LOST NOW, f4fc79fb1 showed nothing wrong | of size 0 | marks Mixed
+        2         4  HEVC 2 RIGHT PICTURES LOST NOW, f4fc79fb1 showed nothing wrong | of size 0 | marks WithI
+       28        66  HEVC 2 RIGHT PICTURES LOST NOW, f4fc79fb1 showed nothing wrong | sets only | marks Mixed
+        2         4  HEVC 2 RIGHT PICTURES LOST NOW, f4fc79fb1 showed nothing wrong | sets only | marks WithI
+        1         1  HEVC 2 RIGHT PICTURES LOST NOW, f4fc79fb1 showed nothing wrong | slice zeros, its length kept | marks Mixed
+       42        98  HEVC 6 wrong before and not now | a delimiter only
+       42        98  HEVC 6 wrong before and not now | an SEI only
+       42        98  HEVC 6 wrong before and not now | of size 0
+       32        70  HEVC 6 wrong before and not now | sets only
+        2         4  HEVC 6 wrong before and not now | slice zeros, its length kept
+   143059         0  HEVC 8 the same pictures and end
+      770         0  HEVC 8 the same pictures and end, another count

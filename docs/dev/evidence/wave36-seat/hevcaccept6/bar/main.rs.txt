@@ -1,0 +1,304 @@
+//! The bar for a tip of the decoders: 6d0a670f3 never shows more of a sound film than the tip does. See bar.sh.txt.
+//! A SOUND input is one with nothing damaged: a whole film, a film that begins at some sample, a seek to one. A picture counts as shown if it is right, the same as in
+//! the whole film played by 6d0a670f3, and PROMISED: behind the point where the stream says that pictures are right again (an IDR or BLA picture; a CRA or I picture
+//! but for its leading ones; the picture a recovery point names). What 6d0a670f3 shows before that is right only by chance; it is counted beside.
+#![allow(dead_code)]
+use std::collections::{BTreeMap, BTreeSet};
+use hk::Au;
+#[path = "hk.rs"] mod hk;
+#[path = "hv.rs"] mod hv;
+#[derive(Clone, Debug, PartialEq)]
+enum Op { Annexb(Vec<u8>), Sample(Vec<u8>), Conf(Vec<u8>), Nal(Vec<u8>), Flush, End, Reset, Key(bool) }
+#[derive(Clone, Default, Debug)]
+struct Run { errs: Vec<(i64, String)>, frames: Vec<(i64, u64)>, lost: u64, lead: u64, goes_on: bool, refused: bool, ended: Option<usize> }
+fn fnv(h: u64, b: &[u8]) -> u64 { b.iter().fold(h, |h, &x| (h ^ x as u64).wrapping_mul(0x100000001b3)) }
+
+macro_rules! runner {
+    ($name:ident, $k:ident, $new:ident, $conf:ident, $d:ident, $on:ident, $key:expr, $skip:expr, $lost:expr, $lead:expr, $goes:expr) => {
+        /// The ops in turn, each with its tag. `stop`: the film ends at the first error the adapter does not swallow; what waits is shown.
+        fn $name(ops: &[(i64, Op)], stop: bool) -> Run {
+            let mut $d = $k::Decoder::$new($k::Budget::for_host_of(256 << 20));
+            let mut r = Run::default();
+            for (n, (tag, op)) in ops.iter().chain([&(-9, Op::Flush)]).enumerate() {
+                if r.ended.is_some() && !matches!(op, Op::Flush) { continue }
+                $d.set_tag(*tag);
+                let e = match op {
+                    Op::Sample(b) | Op::Annexb(b) if $skip && b.is_empty() => Ok(()),
+                    Op::Annexb(b) => $d.decode_annexb(b), Op::Sample(b) => $d.decode_sample(b), Op::Conf(b) => $d.$conf(b), Op::Nal(b) => $d.decode_nal(b),
+                    Op::Flush => { $d.flush(); Ok(()) } Op::End => { $d.end_access_unit(); Ok(()) } Op::Reset => { $d.reset(); Ok(()) }
+                    Op::Key($on) => { $key; let _ = $on; Ok(()) }
+                };
+                for e in e.err().into_iter().chain($d.take_lost()) {
+                    let refused = e.refusal().is_some();
+                    r.refused |= refused;
+                    r.errs.push((*tag, e.to_string()));
+                    // a unit of its own (`Nal`) is no packet; a packet on the byte road ends with End
+                    if stop && r.ended.is_none() && (refused || matches!(e, $k::Error::Unsupported(_)) || !$goes) { r.ended = Some(n); }
+                }
+                for f in $d.take_frames() {
+                    let mut h = fnv(0xcbf29ce484222325, &[f.width.to_le_bytes(), f.height.to_le_bytes()].concat());
+                    for p in &f.planes { h = fnv(h, p); }
+                    for p in f.planes16.iter().flatten() { for v in p { h = fnv(h, &v.to_le_bytes()); } }
+                    r.frames.push((f.tag, h));
+                }
+            }
+            (r.lost, r.lead, r.goes_on) = ($lost, $lead, $goes);
+            r
+        }
+    };
+}
+include!("tip.rs");
+runner!(h0, hevc0, new, configure_hvcc, d, on, (), false, 0, 0, false);
+runner!(a0, avc0, with_budget, configure_avcc, d, on, (), true, 0, 0, false);
+fn run(hevc: bool, tip: bool, ops: &[(i64, Op)]) -> Run { match (hevc, tip) { (true, true) => ht(ops, true), (true, false) => h0(ops, true), (false, true) => at(ops, true), _ => a0(ops, true) } }
+fn vcl(hevc: bool, u: &[u8]) -> bool { if hevc { hv::vcl(u) } else { matches!(u.first().map(|b| b & 31), Some(1..=5)) } }
+fn is_set(hevc: bool, u: &[u8]) -> bool { if hevc { matches!(hv::ty(u), 32..=34) } else { matches!(u.first().map(|b| b & 31), Some(7 | 8)) } }
+fn kind(hevc: bool, a: &Au) -> char { if hevc { hv::kind(a) } else { hk::kind(a) } }
+fn lengths(a: &[Vec<u8>]) -> Vec<u8> { a.iter().flat_map(|u| [&(u.len() as u32).to_be_bytes()[..], u].concat()).collect() }
+fn codes(a: &[Vec<u8>]) -> Vec<u8> { a.iter().flat_map(|u| [&[0, 0, 0, 1][..], u].concat()).collect() }
+
+/// How a file marks its samples.
+#[derive(Clone, Copy, PartialEq, Debug, PartialOrd, Ord, Eq)]
+enum Mk { None, Idr, Entry, WithI, Every, Mixed }
+const MARKS: [Mk; 6] = [Mk::None, Mk::Idr, Mk::Entry, Mk::WithI, Mk::Every, Mk::Mixed];
+/// R IDR, B BLA, C an entry one that leaves the older in place (CRA; in H.264 an I picture with a recovery point), S a recovery point that is no I picture, I an I picture, p others.
+fn marked(m: Mk, k: char, at: usize) -> bool {
+    match m { Mk::None => false, Mk::Idr => "RB".contains(k), Mk::Entry => "RBCS".contains(k), Mk::WithI => "RBCSI".contains(k), Mk::Every => true, Mk::Mixed => "RBC".contains(k) || at % 3 == 1 }
+}
+#[derive(Clone, Debug)]
+enum Dat { Units(Au), Raw(Vec<u8>), Gone }
+#[derive(Clone)]
+struct Smp { tag: i64, key: bool, d: Dat }
+#[derive(Clone)]
+struct Film { hevc: bool, name: String, aus: Vec<Au> }
+fn samples(f: &Film, m: Mk) -> Vec<Smp> { f.aus.iter().enumerate().map(|(k, a)| Smp { tag: k as i64, key: marked(m, kind(f.hevc, a), k), d: Dat::Units(a.clone()) }).collect() }
+/// The adapter's two roads. `record`: with lengths, the first sample's sets come from the file's header, as in MP4.
+fn ops(f: &Film, s: &[Smp], by_length: bool, record: bool) -> Vec<(i64, Op)> {
+    let mut v = Vec::new();
+    let strip = by_length && record;
+    if strip { v.extend(f.aus[0].iter().filter(|u| is_set(f.hevc, u)).map(|u| (-5, Op::Nal(u.clone())))); }
+    for x in s {
+        let b = match &x.d {
+            Dat::Gone => continue,
+            Dat::Raw(b) => b.clone(),
+            Dat::Units(a) => { let a: Au = if strip && x.tag == 0 { a.iter().filter(|u| !is_set(f.hevc, u)).cloned().collect() } else { a.clone() }; if by_length { lengths(&a) } else { codes(&a) } }
+        };
+        v.push((x.tag, Op::Key(x.key)));
+        if by_length { v.push((x.tag, Op::Sample(b))); } else { v.push((x.tag, Op::Annexb(b))); v.push((x.tag, Op::End)); }
+    }
+    v
+}
+fn films() -> Vec<Film> {
+    hv::films().into_iter().chain(hv::more()).map(|(n, a)| Film { hevc: true, name: n.into(), aus: a }).chain(hk::films().into_iter().map(|(n, a)| Film { hevc: false, name: n, aus: a })).chain(coded()).collect()
+}
+/// The tree's own H.264 encoder: 64x48, CAVLC and CABAC, B pictures, both kinds of direct, weights, the 8x8 transform.
+fn coded() -> Vec<Film> {
+    use h264enc_core::{BiPred, Config, Encoder, Entropy, Yuv420};
+    [("CAVLC, P", Entropy::Cavlc, false, 0, false, BiPred::Average), ("CAVLC, 8x8, 2 B, temporal, implicit", Entropy::Cavlc, true, 2, true, BiPred::Implicit), ("CABAC, 8x8, 3 B, explicit", Entropy::Cabac, true, 3, false, BiPred::Explicit)].into_iter().map(|(name, entropy, transform8x8, bframes, direct_temporal, bipred)| {
+        let (w, h) = (64usize, 48usize);
+        let mut e = Encoder::new(Config { width: 64, height: 48, gop: 6, qp: 24, entropy, transform8x8, bframes, direct_temporal, bipred, deblock: true, ..Config::default() }).unwrap();
+        let mut v: Vec<Au> = Vec::new();
+        for t in 0..20 {
+            let at = |x: usize, y: usize, k: usize| ((x * 5 + y * 3 + t * k) ^ (x * y / 7)) as u8;
+            let y: Vec<u8> = (0..w * h).map(|i| at(i % w, i / w, 9)).collect();
+            let c: Vec<u8> = (0..w * h / 4).map(|i| at(i % (w / 2), i / (w / 2), 4) / 2 + 60).collect();
+            v.extend(e.push(&Yuv420 { width: 64, height: 48, y: &y, u: &c, v: &c, y_stride: w, uv_stride: w / 2 }).unwrap().into_iter().map(|a| a.nals));
+        }
+        v.extend(e.flush().unwrap().into_iter().map(|a| a.nals));
+        Film { hevc: false, name: format!("the tree's encoder: {name}"), aus: v }
+    }).collect()
+}
+/// The tears of sample `a`: the first eight are those `hunt` pairs.
+fn tears(f: &Film, a: usize) -> Vec<(&'static str, Dat)> {
+    let x = &f.aus[a];
+    let own: Au = x.iter().filter(|u| is_set(f.hevc, u)).cloned().collect();
+    let sets: Au = f.aus[0].iter().filter(|u| is_set(f.hevc, u)).cloned().collect();
+    let keep = |more: Au| Dat::Units(if a == 0 { [own.clone(), more].concat() } else { more });
+    let sei = if f.hevc { hv::sei() } else { vec![vec![6, 5, 1, 0, 0x80]] };
+    let bytes = lengths(x);
+    let each = |g: &dyn Fn(&Vec<u8>) -> Vec<u8>| Dat::Units(x.iter().map(|u| if vcl(f.hevc, u) { g(u) } else { u.clone() }).collect());
+    let h = if f.hevc { 2 } else { 1 };
+    let mut v = vec![
+        ("of size 0", keep(vec![])), ("an SEI only", keep(sei)), ("sets only", Dat::Units(sets)), ("not in the file", if a == 0 && !own.is_empty() { keep(vec![]) } else { Dat::Gone }),
+        ("all zeros", if a == 0 { keep(vec![vec![0; 20]]) } else { Dat::Raw(vec![0; bytes.len()]) }), ("header unreadable", each(&|u| [&u[..h], &[0x80]].concat())), ("slice cut in half", each(&|u| u[..u.len() / 2 + 1].to_vec())),
+        ("half the sample", if a == 0 { each(&|u| u[..u.len() / 3 + 1].to_vec()) } else { Dat::Raw(bytes[..bytes.len() / 2].to_vec()) }),
+        ("slice zeros, its length kept", each(&|u| vec![0; u.len()])), ("second half of the slice zeros", each(&|u| [&u[..u.len() / 2 + 1], &vec![0; u.len() - u.len() / 2 - 1]].concat())), ("slice cut by two bytes", each(&|u| u[..u.len() - 2].to_vec())),
+        ("a delimiter only", keep(vec![if f.hevc { vec![70, 1, 0x50] } else { vec![9, 0xF0] }])),
+    ];
+    if x.iter().filter(|u| vcl(f.hevc, u)).count() > 1 { let mut y = x.clone(); y.pop(); v.push(("the last slice of several dropped", Dat::Units(y))); }
+    for d in [1usize, 2] { for (o, n) in [(a.checked_sub(d), "the slice of an earlier picture"), (Some(a + d), "the slice of a later picture")] { if let Some(o) = o.filter(|&o| o < f.aus.len()) {
+        let w: Vec<&Vec<u8>> = f.aus[o].iter().filter(|u| vcl(f.hevc, u)).collect();
+        let mut j = 0;
+        v.push((n, Dat::Units(x.iter().map(|u| if vcl(f.hevc, u) { j += 1; w.get(j - 1).map_or(u.clone(), |w| w.to_vec()) } else { u.clone() }).collect())));
+    } } }
+    v
+}
+type Good = BTreeMap<i64, u64>;
+fn right(r: &Run, g: &Good) -> BTreeSet<i64> { r.frames.iter().filter(|x| g.get(&x.0) == Some(&x.1)).map(|x| x.0).collect() }
+fn wrong(r: &Run, g: &Good) -> BTreeSet<i64> { r.frames.iter().filter(|x| g.get(&x.0) != Some(&x.1)).map(|x| x.0).collect() }
+
+/// For every sample a film can be entered at so that the stream promises right pictures: from which one on, and the leading ones that are not.
+fn entries(f: &Film) -> Vec<(usize, usize, Vec<usize>)> {
+    let nri = |a: &Au| a.iter().find(|u| vcl(f.hevc, u)).is_some_and(|u| f.hevc || u[0] & 0x60 != 0);
+    let bits = |b: &[u8], mut at: usize| { let mut bit = || { let v = b.get(at / 8).map_or(1, |x| x >> (7 - at % 8) & 1) as u32; at += 1; v }; let mut n = 0; while bit() == 0 { n += 1; } (0..n).fold(1, |v, _| v << 1 | bit()) - 1 };
+    (0..f.aus.len()).filter_map(|q| {
+        let a = &f.aus[q];
+        let point = a.iter().find_map(|u| if f.hevc { (hv::ty(u) == 39 && u.get(2) == Some(&6)).then(|| bits(&u[4..], 0).div_ceil(2) as usize) } else { (u[0] & 31 == 6 && u.get(1) == Some(&6)).then(|| bits(&u[3..], 0) as usize) });
+        let k = kind(f.hevc, a);
+        if let Some(cnt) = point { if !"RBC".contains(k) {
+            // the first reference picture so many of them on: in H.264 a number moves on behind each
+            let from = (q..f.aus.len()).filter(|&i| nri(&f.aus[i])).nth(cnt)?;
+            return Some((q, from, vec![]))
+        } }
+        let lead = (q + 1..f.aus.len()).take_while(|&i| f.aus[i].iter().find(|u| vcl(f.hevc, u)).is_some_and(|u| if f.hevc { (6..=9).contains(&hv::ty(u)) } else { u[0] == 1 && hk::is_b(u) }));
+        match k { 'R' | 'B' => Some((q, q, vec![])), 'C' => Some((q, q, lead.collect())), 'I' if !f.hevc => Some((q, q, lead.collect())), _ => None }
+    }).collect()
+}
+/// What the stream promises to one that enters at sample `at`.
+fn promised(f: &Film, e: &[(usize, usize, Vec<usize>)], at: usize) -> BTreeSet<i64> {
+    // the entry whose promise begins first
+    let Some((_, from, lead)) = e.iter().filter(|x| x.0 >= at).min_by_key(|x| x.1) else { return BTreeSet::new() };
+    (*from..f.aus.len()).filter(|i| !lead.contains(i)).map(|i| i as i64).collect()
+}
+#[derive(Default)]
+struct Sum { sound: u32, short: Vec<String>, nothing: u32, less: Vec<String>, chance: u32, any: u32, ended: Vec<String>, hurt: u32, unseen: BTreeMap<String, u32>, wrong_all: u32, hurt_less: u32, hurt_ends: u32, sound_wrong: Vec<String> }
+fn say(r: &Run, g: &Good) -> String { format!("shown {:4} (wrong {:3}) lost {:4} lead-in {:4} ended early {}", r.frames.len(), wrong(r, g).len(), r.lost, r.lead, if r.ended.is_some() { "YES" } else { "no " }) }
+impl Sum {
+    fn judge(&mut self, f: &Film, g: &Good, what: &str, sound: Option<&BTreeSet<i64>>, ops: &[(i64, Op)], loud: bool) {
+        let (o, t) = (run(f.hevc, false, ops), run(f.hevc, true, ops));
+        let (ro, rt) = (right(&o, g), right(&t, g));
+        let name = format!("{} {}; {what}", if f.hevc { "HEVC " } else { "H.264" }, f.name);
+        let mut mark = "";
+        match sound {
+            Some(p) => {
+                self.sound += 1;
+                if ro.intersection(p).count() > rt.intersection(p).count() { mark = "  <-- LESS"; self.less.push(name.clone()); }
+                else if ro.len() > rt.len() { self.chance += 1; }
+                if !p.is_subset(&rt) {
+                    self.short.push(name.clone());
+                    self.nothing += rt.is_disjoint(p) as u32;
+                    if mark.is_empty() { mark = "  <-- SHORT of what the stream promises"; }
+                }
+                self.any += (o.frames.len() > t.frames.len()) as u32;
+                if t.ended.is_some() { self.ended.push(name.clone()); }
+                if !wrong(&t, g).is_empty() && t.lost == 0 { self.sound_wrong.push(name.clone()); }
+            }
+            None => { self.hurt += 1; self.hurt_less += (ro.len() > rt.len()) as u32; self.hurt_ends += (t.ended.is_some() && o.ended.is_none_or(|e| e > t.ended.unwrap())) as u32; }
+        }
+        if !wrong(&t, g).is_empty() && t.lost == 0 {
+            self.wrong_all += 1;
+            let cause = if sound.is_some() { "nothing damaged" } else { what.rsplit("; ").next().unwrap() };
+            *self.unseen.entry(format!("{} {cause}", if f.hevc { "HEVC " } else { "H.264" })).or_default() += 1;
+            if mark.is_empty() { mark = "  <-- WRONG, 0 COUNTED"; }
+        }
+        if loud || (sound.is_some() && !mark.is_empty()) { println!("{name}: 6d0a670f3 {} | {TIP} {}{mark}", say(&o, g), say(&t, g)); }
+    }
+}
+/// The whole film as 6d0a670f3 plays it: the pictures as they should be.
+fn truth(f: &Film) -> Option<Good> { let r = run(f.hevc, false, &ops(f, &samples(f, Mk::None), true, true)); (r.frames.len() == f.aus.len() && r.errs.is_empty()).then(|| r.frames.into_iter().collect()) }
+fn sets_of(f: &Film) -> Vec<(i64, Op)> { f.aus[0].iter().filter(|u| is_set(f.hevc, u)).map(|u| (-5, Op::Nal(u.clone()))).collect() }
+fn begin(f: &Film, s: &[Smp], at: usize, by_length: bool) -> Vec<(i64, Op)> { let mut v = sets_of(f); v.extend(ops(f, &s[at..], by_length, true).into_iter().filter(|x| x.0 != -5)); v }
+fn seek(f: &Film, s: &[Smp], at: usize, by_length: bool) -> Vec<(i64, Op)> { let mut v = ops(f, &s[..2.min(s.len())], by_length, true); v.push((-6, Op::Reset)); v.extend(ops(f, &s[at..], by_length, true).into_iter().filter(|x| x.0 != -5)); v }
+
+fn main() {
+    let mut z = Sum::default();
+    let long = hk::Cfg { lfn: 12, lpoc: 14, gaps: false, ..hk::C };
+    let gaps = hk::Cfg { gaps: true, ..long };
+    let headed = |c: hk::Cfg, mut a: Vec<Au>| { let mut s = hk::sets(c); s.extend(a[0].clone()); a[0] = s; a };
+    let tens = hk::Cfg { lfn: 10, ..long };
+    let film = |hevc: bool, name: String, aus: Vec<Au>| Film { hevc, name, aus };
+    let damaged = |f: &Film, k: usize| -> Vec<(&'static str, Vec<(i64, Op)>)> {
+        [("zeros", Dat::Raw(vec![0; 40])), ("size 0", Dat::Units(vec![])), ("not in the file", Dat::Gone)].into_iter().map(|(n, d)| { let mut x = samples(f, Mk::Entry); x[k].d = d; (n, ops(f, &x, true, true)) }).collect()
+    };
+    let all = |z: &mut Sum, f: &Film, seeks: &[(&str, usize)], losses: &[(&str, usize)]| {
+        let Some(g) = truth(f) else { println!("NO TRUTH: 6d0a670f3 does not play {} whole", f.name); return };
+        let (s, e) = (samples(f, Mk::Entry), entries(f));
+        z.judge(f, &g, "whole", Some(&promised(f, &e, 0)), &ops(f, &s, true, true), true);
+        for &(n, at) in seeks {
+            z.judge(f, &g, &format!("begins {n}"), Some(&promised(f, &e, at)), &begin(f, &s, at, true), true);
+            z.judge(f, &g, &format!("sought {n}"), Some(&promised(f, &e, at)), &seek(f, &s, at, true), true);
+        }
+        for &(n, at) in losses { for (d, o) in damaged(f, at) { z.judge(f, &g, &format!("{n}; {d}"), None, &o, true); } }
+    };
+    println!("== 1. refreshes: numbers over which, pictures at a number, points every so many");
+    for (cnt, extra, every) in [(3usize, 0usize, 8usize), (14, 0, 16), (14, 3, 16), (14, 4, 16), (14, 9, 16), (60, 0, 64), (60, 3, 64), (60, 4, 64), (60, 9, 64), (120, 0, 128), (120, 2, 128), (120, 3, 128), (120, 4, 128), (120, 9, 128)] {
+        let f = film(false, format!("refresh of {cnt} numbers of {}, every {every}", extra + 1), headed(tens, hk::refresh(tens, every * 3, every, cnt, extra)));
+        let at = every * (extra + 1);
+        all(&mut z, &f, &[("at the second point", at)], &[("the last reference before the second point", at - 1 - extra)]);
+    }
+    println!("== 2. points far apart");
+    for (cnt, extra, every) in [(40usize, 0usize, 250usize), (40, 2, 84), (120, 0, 250), (30, 0, 600), (30, 0, 650), (30, 0, 661), (30, 0, 662), (30, 0, 900), (30, 3, 210), (30, 3, 212), (30, 3, 225), (5, 0, 300), (5, 0, 620)] {
+        let f = film(false, format!("refresh of {cnt} numbers of {}, every {every}", extra + 1), headed(tens, hk::refresh(tens, every * 3, every, cnt, extra)));
+        let (w, at) = (extra + 1, every * (extra + 1));
+        all(&mut z, &f, &[("at the second point", at), ("behind the first refresh", (cnt + 2) * w)], &[("a reference before any point", 3 * w), ("the reference behind the second refresh", (every + cnt + 1) * w)]);
+    }
+    println!("== 3. H1: refreshes that begin before the last is over, a number left out before each point, or none");
+    for gap in [true, false] { for (every, cnt) in [(8usize, 6usize), (8, 12), (8, 20), (4, 6), (4, 40)] {
+        let f = film(false, format!("980 pictures, a point every {every} over {cnt} numbers{}", if gap { ", a gap before each" } else { ", gaps allowed and none" }), hk::overlapping(gaps, 980, every, cnt, gap));
+        all(&mut z, &f, &[("at the first point", every), ("at the fifth point", every * 5)], &[("the reference before the second point", every * 2 - 1)]);
+    } }
+    println!("== 4. H2: HEVC, recovery points and no entry picture but the first");
+    for (every, cnt, point) in [(8usize, 3usize, true), (16, 14, true), (64, 60, true), (128, 120, true), (250, 40, true), (900, 30, true), (16, 14, false)] {
+        let f = film(true, format!("refresh of {cnt} pictures, every {every}{}", if point { "" } else { ", no point written" }), hv::refresh(every * 3, every, cnt, point));
+        all(&mut z, &f, &[("at the second point", every), ("mid-group", every / 2)], &[("the picture before the second point", every - 1)]);
+    }
+    println!("== 5. H3: IDR pictures far apart");
+    for n in [250usize, 590, 700, 1500] { for hevc in [false, true] {
+        let f = film(hevc, format!("an IDR every {n}"), if hevc { hv::groups(n * 2, n) } else { hk::groups(long, n * 2, n) });
+        all(&mut z, &f, &[("mid-group", 50)], &[("the sixth picture", 5)]);
+    } }
+    println!("== 6. M1: H.264, the first picture is no entry, or is not read, and points come later");
+    for (every, cnt) in [(8usize, 3usize), (8, 6), (64, 40)] {
+        let f = film(false, format!("640 pictures, a point every {every} over {cnt}"), headed(tens, hk::refresh(tens, 640, every, cnt, 0)));
+        all(&mut z, &f, &[("at the fourth picture", 3)], &[("the first picture", 1)]);
+        let g = truth(&f).unwrap();
+        let mut x = samples(&f, Mk::Entry);
+        x[every].d = Dat::Units(vec![vec![0x61, 0x80]]);
+        z.judge(&f, &g, "begins at a point; its header is not read", None, &begin(&f, &x, every, true), true);
+        x[0].d = Dat::Units(vec![vec![0x65, 0x80]]); x[every] = samples(&f, Mk::Entry)[every].clone();
+        z.judge(&f, &g, "the first picture; its header is not read", None, &begin(&f, &x, 0, true), true);
+    }
+    println!("== 7. small films, both codecs: whole, begun at and sought to every sample, both roads (a line only where the tip shows less)");
+    let mut small = films();
+    for (gn, c) in [("", hk::C), (", gaps allowed", hk::Cfg { gaps: true, ..hk::C }), (", numbers of 8 bits", hk::Cfg { lfn: 8, ..hk::C })] { for (rn, rec) in [("a recovery point of 0", Some(0)), ("no recovery point", None)] { small.push(film(false, format!("open groups through all numbers, I with {rn}{gn}"), hk::open_groups(c, 20, 3, rec, 1))); } }
+    for f in &small {
+        let Some(g) = truth(f) else { println!("no truth, left out: {}", f.name); continue };
+        let e = entries(f);
+        for m in [Mk::None, Mk::Entry] { let s = samples(f, m); for by_length in [true, false] {
+            z.judge(f, &g, "whole", Some(&promised(f, &e, 0)), &ops(f, &s, by_length, true), false);
+            for at in 1..f.aus.len() { let p = promised(f, &e, at); z.judge(f, &g, &format!("begins at sample {at}, by length {by_length}, marks {m:?}"), Some(&p), &begin(f, &s, at, by_length), false); z.judge(f, &g, &format!("sought to sample {at}, by length {by_length}, marks {m:?}"), Some(&p), &seek(f, &s, at, by_length), false); }
+        } }
+    }
+    println!("== 8. the 70 torn entries of hevcaccept4, entries marked");
+    let old: Vec<Film> = hv::films().into_iter().map(|(n, a)| film(true, n.into(), a)).filter(|f| truth(f).is_some()).collect();
+    let mut row: BTreeMap<String, (u32, u32, u32)> = BTreeMap::new();
+    for f in old.iter().filter(|f| f.aus.len() > 1) { let g = truth(f).unwrap(); for a in 1..f.aus.len() { if !"RB".contains(kind(true, &f.aus[a])) { continue } for by_length in [true, false] {
+        for (n, d) in tears(f, a).into_iter().take(4) { let mut x = samples(f, Mk::Entry); x[a].d = d; let o = ops(f, &x, by_length, true); let b = z.wrong_all; z.judge(f, &g, &format!("entry {a}; {n}"), None, &o, false); let r = row.entry(n.into()).or_default(); r.0 += 1; r.1 += z.wrong_all - b; r.2 += (!wrong(&run(true, false, &o), &g).is_empty()) as u32; }
+    } } }
+    for (n, r) in row { println!("   {n}: {} tears, wrong with 0 counted at the tip {}; wrong at 6d0a670f3 {}", r.0, r.1, r.2); }
+    println!("== 9. S1, S2, sets alone, groups of one, a gap before a B picture");
+    for gap in [false, true] { for cnt in [3usize, 5, 7] { let c = hk::Cfg { gaps: gap, ..hk::C }; let f = film(false, format!("S1: points every 8 over {cnt}, gaps {gap}"), headed(c, hk::refresh(c, 32, 8, cnt, 0))); all(&mut z, &f, &[], &[("the reference before the first point", 7)]); } }
+    for hevc in [true, false] {
+        let f = if hevc { film(true, "S2: groups of 2, the P before marked too".into(), hv::films().swap_remove(1).1) } else { film(false, "S2: groups of 2, the P before marked too".into(), hk::films().swap_remove(1).1) };
+        let g = truth(&f).unwrap();
+        for a in (2..f.aus.len()).step_by(2) { for (n, d) in tears(&f, a).into_iter().take(3) { let mut s = samples(&f, Mk::Entry); s[a - 1].key = true; s[a].d = d; z.judge(&f, &g, &format!("IDR {a}; S2, {n}"), None, &ops(&f, &s, true, true), true); } }
+    }
+    let gc = hk::Cfg { gaps: true, ..hk::C };
+    for f in [film(true, "groups of one, then a CRA".into(), hv::more().swap_remove(0).1), film(false, "groups of one, then an I with a recovery point".into(), hk::ones(hk::C, Some(0))), film(false, "groups of one, then an I".into(), hk::ones(hk::C, None)), film(false, "I B P, gaps allowed".into(), hk::ibp(gc, 3, 5)), film(false, "I B P".into(), hk::ibp(hk::C, 3, 5))] {
+        let g = truth(&f).unwrap();
+        let group = f.name.starts_with("groups");
+        for a in 1..f.aus.len() { if (group && a % 5 != 1) || (!group && f.aus[a].last().unwrap()[0] != 0x61) { continue }
+            for (n, d) in tears(&f, a).into_iter().take(4) { let mut s = samples(&f, Mk::Entry); s[a].d = d; z.judge(&f, &g, &format!("sample {a}; {}{n}", if group { "before one that leaves the older in place, " } else { "a reference before a B, " }), None, &ops(&f, &s, true, true), false); } }
+    }
+    println!("== wrong pictures shown and 0 counted at the tip, by cause (inputs)");
+    for (k, n) in &z.unseen { println!("   {n:4}  {k}"); }
+    println!("== sums, tip {TIP}");
+    println!("sound inputs {}; damaged {}", z.sound, z.hurt);
+    println!("sound inputs that END EARLY at the tip: {}", z.ended.len());
+    println!("sound inputs where the tip shows less than the stream promises, whatever 6d0a670f3 shows: {}; nothing of it: {}", z.short.len(), z.nothing);
+    println!("sound inputs where the tip shows less only of what the stream does not promise (right by chance): {}", z.chance);
+    println!("sound inputs where 6d0a670f3 shows more pictures of any kind, wrong ones too: {}", z.any);
+    println!("damaged inputs where 6d0a670f3 shows more right pictures: {}; that end earlier at the tip: {}", z.hurt_less, z.hurt_ends);
+    println!("of the wrong and not counted, nothing damaged: {}; sample not in the file: {}; anything else: {}", z.sound_wrong.len(), z.unseen.iter().filter(|x| x.0.contains("not in the file")).map(|x| x.1).sum::<u32>(), z.unseen.iter().filter(|x| !x.0.contains("not in the file") && !x.0.contains("nothing damaged")).map(|x| x.1).sum::<u32>());
+    println!("BAR {TIP}: sound films where the tip shows less than 6d0a670f3: {}; wrong picture shown and not counted at the tip: {}", z.less.len(), z.wrong_all);
+}
