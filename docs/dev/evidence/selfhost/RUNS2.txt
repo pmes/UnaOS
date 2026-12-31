@@ -530,3 +530,18 @@ ONE core of the guest's six (thread.rs:316, proc.rs:106, mod.rs:710).
 GREEN, clean checkout of 85088e2c6 (scratch: base 451e0607f, join-0-linewait.patch, the recorder), first two boots:
 gg1 :: LINEWAIT: lines=4 handed=4 ms=2 bound=20 -> PASS ::   longest gap of the boot 118 ms
 gg2 :: LINEWAIT: lines=4 handed=4 ms=1 bound=20 -> PASS ::   longest gap of the boot 231 ms, usb-pump running
+
+ALLOCHOLD, by reading only (allocator.rs at 7850dabeb, linked_list_allocator 0.10.6)
+1. It is a hold and not a wait: the clock is read after the lock is taken (sync.rs, `reg::acquire`). at=:64 says `alloc`, not `dealloc`.
+2. Not zeroing: there is no `alloc_zeroed` of our own, so the zeroes are written after `alloc` has given the lock back.
+3. Not growing: the heap is one fixed region of 256 MiB. Nothing is mapped inside the call.
+4. In the call: `heappoison::check` (a walk only after a holder died; that boot had such checks earlier, both answered torn=0), the first-fit walk from the
+   lowest hole, `census::on_alloc` (blocks at or over a size, a short table), the high-water note.
+5. The walk is the only part that grows. 657 ms would take millions of holes at tens of ns each; the count of holes was never recorded. I do not believe it, and cannot rule it out.
+6. The other candidate is the host: the span is read from the TSC, which runs on while the guest's core waits for a host core. The host has 20 threads and ran
+   other builders' guests and builds. The long holds fall on several tasks and three cores, as that would. No capture can tell the two apart.
+7. My recorder cannot catch it: it samples on the tick, and the tick is masked in there. The lock line names no size and no caller.
+8. What would: in `alloc`, when a call took over 20 ms, one line after the lock is back: size, the caller's task, the walk's own length, and the core's tick gap;
+   and beside it a plain masked loop of known length on another core as a clock of the host. A long call with that loop on time is the walk; both long is the host.
+9. Cure if it is the walk: lists by size for small blocks, and big ones straight from the frame allocator, so nobody walks past thousands of small holes.
+10. Cure if it is the host: none in the kernel; the row closes and the lanes' figures carry the host's load. On his laptop there is no host.
