@@ -50,7 +50,7 @@ pub fn routed(line: &str) -> bool {
 }
 
 #[cfg(all(target_arch = "x86_64", feature = "wc"))]
-pub use imp::{ensure_tests, interrupt, job_tid, out, pending, service, submit, submit_glass, submit_wire};
+pub use imp::{aborting, ensure_tests, interrupt, job_tid, out, pending, service, submit, submit_glass, submit_wire};
 #[cfg(all(target_arch = "x86_64", feature = "wc", feature = "witness", feature = "tests-at-boot"))]
 pub use imp::{glasswit_lines, glasswit_queued};
 #[cfg(all(not(all(target_arch = "x86_64", feature = "wc")), feature = "witness", feature = "tests-at-boot"))]
