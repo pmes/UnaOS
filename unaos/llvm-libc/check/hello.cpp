@@ -31,7 +31,6 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
-#include <time.h>
 #include <typeinfo>
 #include <vector>
 
@@ -180,6 +179,20 @@ static bool condition_variable() {
                             std::cv_status::timeout;
 }
 
+// The machine may not know the time of day: these must end all the same.
+static bool timed_waits() {
+  using namespace std::chrono;
+  std::mutex lock;
+  std::condition_variable never;
+  std::unique_lock hold(lock);
+  const auto start = steady_clock::now();
+  return never.wait_until(hold, start + milliseconds(10)) ==
+             std::cv_status::timeout &&
+         !never.wait_until(hold, system_clock::now() + milliseconds(10),
+                           [] { return false; }) &&
+         steady_clock::now() - start < seconds(5);
+}
+
 static bool exception_from_a_thread() {
   std::future<int> result = std::async(std::launch::async, []() -> int {
     int count = 0;
@@ -281,8 +294,8 @@ static bool folders(const std::string &name) {
   // Over a file which is there: it gets the length and the mode of the other.
   fs::copy_file(folder / "a" / "one", folder / "a" / "b" / "two",
                 fs::copy_options::overwrite_existing);
-  const auto time =
-      fs::last_write_time(folder / "a" / "one") - std::chrono::hours(48);
+  // About 2020. Not from now(): the machine may think it is 1970.
+  const fs::file_time_type time(std::chrono::hours(24 * 365 * 50));
   fs::last_write_time(folder / "a" / "one", time);
   int entries = 0;
   for (const auto &entry : fs::recursive_directory_iterator(folder))
@@ -324,20 +337,14 @@ int main(int argc, char **argv) {
   check("dynamic_cast and typeid", type_information);
   check("thread, mutex, thread_local with a destructor", threads);
   check("condition_variable", condition_variable);
+  check("timed waits on both clocks", timed_waits);
   check("future, and an exception from a thread", exception_from_a_thread);
   check("call_once and shared_mutex", once_and_shared);
   check("string streams", streams);
   check("wide characters", wide);
   check("regex", regular_expression);
   check("the steady clock and a sleep", clocks);
-  // now() cannot fail, so without a time of day it ends the program.
-  timespec time;
-  if (clock_gettime(CLOCK_REALTIME, &time) == 0) {
-    check("system_clock", time_of_day);
-  } else {
-    std::cout << "NOT RUN  system_clock: the machine's clock is not set\n";
-    ++not_run;
-  }
+  check("system_clock", time_of_day);
   check("random_device", random_numbers);
   check_file("a file, written, read and removed", file, path);
   check_file("folders and files by std::filesystem", folders, path);

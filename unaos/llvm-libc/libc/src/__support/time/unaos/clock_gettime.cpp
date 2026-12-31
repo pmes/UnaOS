@@ -30,16 +30,20 @@ static ErrorOr<long> monotonic() {
 
 // The kernel knows the time of day in whole seconds. The monotonic clock counts
 // between them, from the last second which was seen to begin.
-static ErrorOr<long> realtime() {
+// For a kernel which does not have SYS_WALL_TIME yet. To go when all have it.
+static ErrorOr<long> realtime_from_seconds() {
   static cpp::Atomic<long> offset = 0;
   constexpr long SECOND = 1_s_ns;
 
-  ErrorOr<long> seconds = unaos_syscalls::syscall_checked<long>(SYS_TIME);
-  if (!seconds)
-    return seconds;
   ErrorOr<long> now = monotonic();
   if (!now)
     return now;
+  ErrorOr<long> seconds = unaos_syscalls::syscall_checked<long>(SYS_TIME);
+  // It is not set. SYS_WALL_TIME counts from 1970 then, and so does Rust's std.
+  if (!seconds && seconds.error() == EAGAIN)
+    return now;
+  if (!seconds)
+    return seconds;
 
   const long begin = seconds.value() * SECOND;
   const long time = now.value() + offset.load(cpp::MemoryOrder::RELAXED);
@@ -50,6 +54,17 @@ static ErrorOr<long> realtime() {
     return begin + SECOND - 1;
   offset.store(begin - now.value(), cpp::MemoryOrder::RELAXED);
   return begin;
+}
+
+static ErrorOr<long> realtime() {
+  unaos_wall_time time;
+  auto result =
+      unaos_syscalls::syscall_checked<int>(SYS_WALL_TIME, &time, sizeof(time));
+  if (result)
+    return static_cast<long>(time.secs) * 1_s_ns + time.nanos;
+  if (result.error() == ENOSYS)
+    return realtime_from_seconds();
+  return Error(result.error());
 }
 
 ErrorOr<int> clock_gettime(clockid_t clockid, timespec *ts) {

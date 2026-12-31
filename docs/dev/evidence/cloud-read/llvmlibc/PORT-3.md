@@ -114,3 +114,22 @@ The runs marked "kernel seat" were made on another machine and reported to me; I
 | All of `unaos/llvm/build.sh` of 7f94b16a6f in an empty folder | kernel seat, JOBS=6 LINKS=1 | clang, lld, tools, libraries for both processors, checks: no error. 2,346 s, at most 3.8 GB resident, 4.0 GB build, 2.8 GB install, 1.3 GB source |
 | The programs of e5d4c49d41 with clang 23.1.4, both processors | kernel seat | linked, not run. Static PIEs have only RELATIVE relocations and no interpreter |
 | hello, hello-pie, files, unwind, unwind-pie, system; x86_64, clang 18 | here, on a **test kernel: a Python program on Linux, not UnaOS** | 15, 15, 36, 10, 10, 29 PASS, no FAIL |
+
+## 5. A machine whose clock is not set
+
+**What happened** (kernel seat, aarch64 UnaOS, first boot): both C++ programs ended at `condition_variable` with "terminating due to uncaught exception ... timespec_get(TIME_UTC)
+failed". libc++'s `wait_for` asked for the time of day, call 63 said `EAGAIN`, and `system_clock::now()` cannot fail. Looking for it showed a second fault, which nobody had seen: a C
+timed lock that never came back. That one is upstream's, and its report is `UPSTREAM-timed-wait-clock-error.md`, not sent.
+
+**Now**: `wait_for` and every steady wait of libc++ use `pthread_cond_clockwait` and never read the time of day; a timed wait ends on every error but `EINTR`; the time of day comes from
+call 147, which does not fail for an unset clock. `check/system.c` has the C cases, `check/hello.cpp` the C++ ones.
+
+**Every loop that waits was read.** A lock without a time limit goes round after an error on purpose. Sleeps end if the kernel refuses the sleep. The others end on their first error.
+
+**Not in the library**: libc++, libc++abi, libunwind, LLVM, clang, lld, Scudo and the builtins name none of them (searched in the source).
+
+| Absent | Who would want it (from memory, not looked up) |
+|---|---|
+| `pthread_mutex_timedlock`, `mtx_timedlock` | some databases and media programs. `std::timed_mutex` does not: it is a condition variable |
+| `clock_nanosleep` | Python's `time.sleep`, which goes on with `select` or `nanosleep` without it |
+| `sem_init`, `sem_wait`, `sem_open` and their kind (`semaphore.h`) | Python's `multiprocessing`; its locks for threads go on with a mutex without them |

@@ -18,8 +18,10 @@
 #include <sys/file.h>
 #include <sys/ioctl.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 #include <sys/utsname.h>
 #include <time.h>
+#include <unaos/time.h>
 #include <unistd.h>
 
 static int failed;
@@ -45,9 +47,9 @@ static int record_lock(int fd, int cmd, short type, off_t start, off_t len) {
   return fcntl(fd, cmd, &lock);
 }
 
-/* 20 ms from now, or in 2027 if the clock has no time. */
+/* 20 ms from now. */
 static struct timespec soon(clockid_t clock) {
-  struct timespec time = {1800000000, 0};
+  struct timespec time;
   clock_gettime(clock, &time);
   time.tv_nsec += 20 * 1000 * 1000;
   if (time.tv_nsec >= 1000000000) {
@@ -57,42 +59,53 @@ static struct timespec soon(clockid_t clock) {
   return time;
 }
 
+static int before(const struct timespec *a, const struct timespec *b) {
+  return a->tv_sec < b->tv_sec ||
+         (a->tv_sec == b->tv_sec && a->tv_nsec < b->tv_nsec);
+}
+
 static pthread_rwlock_t written = PTHREAD_RWLOCK_INITIALIZER;
 static void *read_it(void *end) {
   return (void *)(size_t)pthread_rwlock_timedrdlock(&written, end);
 }
 
-/* The machine may have no time of day: then such a wait must fail, and not wait
- * for ever. */
+/* The machine may not know the time of day. Then its clock counts from 1970,
+ * and these are the same. */
 static void timed_waits(void) {
   pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
   pthread_cond_t condition = PTHREAD_COND_INITIALIZER;
-  struct timespec end;
-  const int unset =
-      clock_gettime(CLOCK_REALTIME, &end) == -1 && errno == EAGAIN;
-  if (unset)
-    printf("      the machine's clock is not set\n");
+  struct timespec end, now;
+  struct timeval same;
+  const int set = unaos_wall_clock_is_set();
+  check("clock_gettime, gettimeofday and time agree",
+        clock_gettime(CLOCK_REALTIME, &now) == 0 &&
+            gettimeofday(&same, NULL) == 0 && same.tv_sec - now.tv_sec <= 1 &&
+            time(NULL) - now.tv_sec <= 1);
+  printf("      the clock is %sset: %lld\n", set ? "" : "not ",
+         (long long)now.tv_sec);
+  check(set ? "it is after 2025" : "it began with 1970",
+        set ? now.tv_sec > 1735689600 : now.tv_sec < 1000000000);
+
   pthread_mutex_lock(&mutex);
   end = soon(CLOCK_MONOTONIC);
   check("pthread_cond_clockwait, 20 ms",
         pthread_cond_clockwait(&condition, &mutex, CLOCK_MONOTONIC, &end) ==
-            ETIMEDOUT);
+                ETIMEDOUT &&
+            clock_gettime(CLOCK_MONOTONIC, &now) == 0 && !before(&now, &end));
   end = soon(CLOCK_REALTIME);
-  check(unset ? "pthread_cond_timedwait without a clock: EAGAIN"
-              : "pthread_cond_timedwait, 20 ms",
-        pthread_cond_timedwait(&condition, &mutex, &end) ==
-            (unset ? EAGAIN : ETIMEDOUT));
+  check("pthread_cond_timedwait, 20 ms",
+        pthread_cond_timedwait(&condition, &mutex, &end) == ETIMEDOUT &&
+            clock_gettime(CLOCK_REALTIME, &now) == 0 &&
+            now.tv_sec - end.tv_sec <= 1);
   pthread_mutex_unlock(&mutex);
 
   pthread_t thread;
   void *result = NULL;
   end = soon(CLOCK_REALTIME);
-  check(unset ? "pthread_rwlock_timedrdlock without a clock: EAGAIN"
-              : "pthread_rwlock_timedrdlock, 20 ms",
+  check("pthread_rwlock_timedrdlock, 20 ms",
         pthread_rwlock_wrlock(&written) == 0 &&
             pthread_create(&thread, NULL, read_it, &end) == 0 &&
-            pthread_join(thread, &result) == 0 &&
-            (size_t)result == (size_t)(unset ? EAGAIN : ETIMEDOUT));
+            pthread_join(thread, &result) == 0 && (size_t)result == ETIMEDOUT);
   pthread_rwlock_unlock(&written);
 }
 

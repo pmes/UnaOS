@@ -73,7 +73,7 @@ Each can go to LLVM alone, before UnaOS.
    the end of a thread read through it. Now it gets them on first use. Rust's std starts its threads itself on UnaOS.
 6. **A timed wait on a clock without a time never ended.** A deadline in the time of day is turned into one of the
    monotonic clock, and nobody looked whether the clocks answered: it went on with whatever was in memory. Linux's
-   clocks always answer; UnaOS has no time of day until something sets it, and a Pi has no battery. Now such a wait
+   clocks always answer; UnaOS's call 63 fails until something has set the clock, and a Pi has no battery. Now such a wait
    fails with the clock's own error, `EAGAIN`, before it has done anything, and a timed wait that the system refuses
    for any reason but `EINTR` is over. A lock without a time limit still goes on: whoever called it must not believe
    that it has the lock.
@@ -95,6 +95,16 @@ Each can go to LLVM alone, before UnaOS.
 - `O_NONBLOCK` is on a handle (call 120). `F_GETFL` tells no more than it: the kernel does not say how a file was opened.
 - `statvfs` opens the path and asks for the volume of the handle (145). `pathconf`: names of 255 bytes, paths of 4096.
 - `link`, `symlink`: `ENOSYS`. The file systems have no links.
+
+## Clocks
+
+- The time of day is call 147, read anew each time. While nothing has set the machine's clock it is 1970 and the time since
+  the machine started, `time()` and its kind succeed, and `unaos_wall_clock_is_set()` in `<unaos/time.h>` says 0. A
+  kernel without 147 answers `ENOSYS`; then it is call 63, with the same made-up time. That part of
+  `clock_gettime.cpp` goes when every kernel has 147.
+- Nothing waits on the time of day. A deadline in it is turned into one of the monotonic clock once, at the call, so a
+  clock that is set in the meantime does not make a wait longer or shorter.
+- `EAGAIN` from a timed wait, as in 6 above, is for a kernel whose clock fails in some other way.
 
 ## aarch64
 

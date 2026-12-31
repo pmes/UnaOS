@@ -68,3 +68,18 @@ add_entrypoint_object(
     libc.src.__support.time.units
     libc.src.errno.errno
 )
+
+add_entrypoint_object(
+  unaos_wall_clock_is_set
+  SRCS
+    unaos_wall_clock_is_set.cpp
+  HDRS
+    unaos_wall_clock_is_set.h
+  DEPENDS
+    libc.hdr.errno_macros
+    libc.include.sys_syscall
+    libc.src.__support.OSUtil.osutil
+    libc.src.__support.common
+    libc.src.__support.macros.config
+    libc.src.errno.errno
+)

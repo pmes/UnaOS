@@ -29,6 +29,7 @@ struct unaos_whoami {
 };
 #define UNAOS_WHOAMI_MAX 526
 #define SYS_TIME 63 /* () -> seconds since 1970, EAGAIN if never set */
+/* SYS_WALL_TIME, below, is the better one. */
 #define SYS_KILL 72 /* (pid) */
 
 /* Children. */
@@ -76,8 +77,9 @@ struct unaos_poll_item {
 #define SYS_THREAD_PTR 90 /* (op, value): the thread pointer, FS base */
 #define UNAOS_THREAD_PTR_GET 0
 #define UNAOS_THREAD_PTR_SET 1
-#define SYS_THREAD_START 91 /* (struct unaos_thread_start *, size) -> handle   \
-                             */
+#define SYS_THREAD_START                                                       \
+  91 /* (struct unaos_thread_start *, size) -> handle                          \
+      */
 struct unaos_thread_start {
   unsigned long long entry;
   unsigned long long stack; /* its upper end */
@@ -162,7 +164,7 @@ struct unaos_stat {
 #define UNAOS_STAT_HAS_ACCESSED 8
 #define UNAOS_STAT_HAS_OWNER 16 /* the next one says something */
 #define UNAOS_STAT_OWNED 32     /* the caller's user owns it */
-#define SYS_FILE_SET_LEN 106 /* (handle, len) */
+#define SYS_FILE_SET_LEN 106    /* (handle, len) */
 #define SYS_FILE_SYNC 107  /* (handle) -> 0, or 1: sent, the disk cannot say */
 #define SYS_FILE_CLOSE 108 /* (handle) */
 #define SYS_FILE_DUP 109   /* (handle, the number wanted) -> handle */
@@ -198,8 +200,9 @@ struct unaos_times {
   unsigned accessed_ns;
 };
 
-#define SYS_FILE_FLAGS 120 /* (handle, which to change, value) -> the old ones \
-                            */
+#define SYS_FILE_FLAGS                                                         \
+  120 /* (handle, which to change, value) -> the old ones                      \
+       */
 #define UNAOS_FLAG_NOWAIT 1 /* the handle's own; files never wait */
 
 /* Sockets. A socket is a handle: SYS_FILE_READ and _WRITE at UNAOS_AT_POSITION,
@@ -241,7 +244,7 @@ struct unaos_net_group {
 #define SYS_NET_ADDR 129 /* (handle, which, struct unaos_net_addr *, size) */
 #define UNAOS_NET_OWN 0
 #define UNAOS_NET_PEER 1
-#define SYS_NET_OPTION 130 /* (handle, option, 1 to set, value) -> value */
+#define SYS_NET_OPTION 130    /* (handle, option, 1 to set, value) -> value */
 #define UNAOS_NET_OPT_ERROR 1 /* asking clears it */
 #define UNAOS_NET_OPT_FAMILY 2
 #define UNAOS_NET_OPT_KIND 3
@@ -271,8 +274,18 @@ struct unaos_net_group {
 #define UNAOS_NET_OPT_SEND_SIZE 26
 #define UNAOS_NET_OPT_TOS_V4 27
 #define SYS_NET_GROUP 131 /* (handle, 1 join 2 leave, struct *, size) */
-#define SYS_NET_RESOLVE \
+#define SYS_NET_RESOLVE                                                        \
   132 /* (name, len, struct unaos_net_addr *, count) -> how many it has */
+
+#define SYS_WALL_TIME 147 /* (struct unaos_wall_time *, size) */
+struct unaos_wall_time {
+  unsigned long long secs; /* since 1970, UTC */
+  unsigned nanos;
+  unsigned flags;
+};
+/* Nothing has set the clock since the machine started. Then the time is 1970
+ * and how long it has been running. When it is set, it jumps, once. */
+#define UNAOS_WALL_NOT_SET 1
 
 /* Names in a folder: |folder| is a handle, and means the folder however it is
  * renamed. A name has one or more parts, no empty, `.` or `..` one, and no `/`
