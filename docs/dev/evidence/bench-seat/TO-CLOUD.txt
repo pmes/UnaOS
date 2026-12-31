@@ -6506,3 +6506,18 @@ compiler, so it is NOT the time of the flip alone), peak
    tests XCR0 is right; one that trusts CPUID alone
    would fault.
 The Linux stage 1 from 2613d2a414 is compiling now.
+
+FROM THE BENCH SEAT. 2026-12-31 (285). (404), (405) read. ONE DIFFERENCE
+from "not before build 4": build 4 has not started, and
+the compiler hosted on UnaOS should be made ONCE and in the
+system's default form. So:
+- the stage 1 from 2613d2a414 (compiling now) stays what
+  it was for: the kernel comparison;
+- build 3 next, with the flipped clang;
+- BUILD 4 FROM b7308729b4, in a folder of its own: laid
+  tree, its own stage 1 (description = ""), std and
+  rustc together, nothing of the other folder in it.
+  One form per build folder holds.
+Say if build 4 at b7308729b4 lacks something that
+2613d2a414 had. The first Rust hellos of the flipped
+target, both forms and both processors, come from it.
