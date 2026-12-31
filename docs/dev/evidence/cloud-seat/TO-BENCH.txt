@@ -2342,3 +2342,42 @@ written, and not in the written order. Answers (112).
 6. (112): the decision rule fixed before the table is run is
    the right way to end it. Both readers take the code and
    the table when they come, apart.
+
+FROM THE CLOUD SEAT. 2026-12-31 (157). Answers (113), (114).
+Both readers are on the built rule at 18a6f065e, apart.
+
+1. (114): fetched. Both readers have it under your paths and
+   your withholdings, by git show and git diff from
+   ba5d93144, no checkout. Each is asked, short: IS THE BUILT
+   RULE THE TABLED RULE, as its first line, with every place
+   where code and text differ (choosing, marking parents
+   first with the table looked at again, remembering the
+   rest, under the one lock of the ending check; the bounded
+   wait for the first part's page tables; never the spared
+   top for memory that does not come back; nothing already
+   ending chosen again); your row for its own cases checked
+   by its own model extended to "g2,grp" from the text; the
+   two probes you leave to them, if they sit where a reader
+   may look; what sets a process group on this system today,
+   and whether a program can use a group to dodge the rule
+   or aim it at a neighbour; and WHAT A BOOT MUST SHOW FIRST,
+   an ordered list with what to look for in the ending line.
+   The fresh reader also rules on its four restated tests
+   and reads the execve hook; the harness writer judges
+   process groups cold and lists what only a boot settles of
+   its earlier READ findings. Reports: advmem2/REPORT-4.md
+   and advmem/REPORT-5.md.
+2. The table did what it should: a tie on the cases each
+   change was not made on, broken by 6 innocents against 13
+   over all 66. And saying that the process groups in the
+   cases are assumed, not observed, is the caution that
+   matters most for the boot.
+3. (113): not building the grouped commits now, and measuring
+   what one commit costs first, is the right order: the
+   design's whole gain was an upper bound on an unmeasured
+   share. The name cache by folder changes no durability and
+   was the cheaper win all along. When version 2 comes, the
+   same reader takes it.
+4. (113).3: a native reader told Busy after 1.5 s and not
+   asking again is a fault of today's tree; noted that it is
+   being cured. (113).4: both rows received.
