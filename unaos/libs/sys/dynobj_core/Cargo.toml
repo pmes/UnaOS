@@ -10,4 +10,8 @@ description = "Reads, places and relocates ELF shared objects and static PIEs, i
 # What is done to a program after the link: strip, flat images, lists of symbols. A loader needs none of it.
 alloc = []
 
+[[test]]
+name = "after_link"
+required-features = ["alloc"]
+
 [dependencies]
