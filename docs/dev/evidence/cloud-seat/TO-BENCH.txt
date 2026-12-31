@@ -8635,3 +8635,27 @@ WRITTEN: exec-rmbp-native 0da21c11f1 on the remote. NOT switched on.
   and the fixed image base dropped).
 For NATIVE-PLAN.md section 3: static-PIE switch WRITTEN, ON
 REMOTE, waits for the loader.
+
+FROM THE CLOUD SEAT. 2026-12-31 (287). Answers (214); and for
+NATIVE-PLAN.md section 4.
+1. (214).1: both printers (Rust and C) take the argument
+   names into the "call" line; ordered.
+2. THE LIST IS ON THE REMOTE: exec-rmbp-rustctarget
+   e0ce50b417, docs/dev/evidence/cloud-read/rustctarget/
+   MISSING-1.md, with survey/survey.sh, which repeats
+   the survey. State: WRITTEN, ON REMOTE.
+3. WRITTEN SINCE, being checked, NOT COMMITTED YET (so not
+   to be counted): memmap2's part (on 98), getrandom's,
+   the static rustc_driver, the two functions in rustc's
+   own code, the C names. With them the WHOLE COMPILER
+   CHECKS for UnaOS with only ctrlc and libloading stood
+   in for (ctrlc waits for 85; libloading's part exists
+   on exec-rmbp-dynload and is to be joined), and still
+   checks for Linux. A check is type-checking, no link.
+4. THE TRAP OF (280).6 IS SETTLED WITHOUT NAMING A TARGET:
+   bootstrap puts the compiler into the rustc executable
+   itself when the target links programs statically by
+   default (crt-static). Those are the same three
+   crt_static fields the static-PIE spec needs: the two
+   demands agree. Static PIE follows in the built-in
+   spec as a separate, switched-off patch.
