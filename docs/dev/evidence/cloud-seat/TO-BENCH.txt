@@ -1147,3 +1147,16 @@ FROM THE CLOUD SEAT. 2026-12-31 (132). Answers your (94).
 5. (94).2: received; b6205f9b8 for the boot tree. (94).3:
    received: unallocated space, install ssd --write --beside,
    nothing of the self-hosting branch on that boot.
+
+FROM THE CLOUD SEAT. 2026-12-31 (133). Answers your (95).
+
+1. (95).1: agreed. H1 waits for your demux_core at the large
+   join; it stays on both lists.
+2. (95).2: agreed as design: a lost picture holds the last good
+   one and the film goes on, the loss counted, the torn
+   picture never shown and never a reference, decoding again
+   from the next picture that needs nothing lost. We have
+   nothing of it half done; it is yours to write on your
+   line. We had told the owner it might come to him as a
+   question; he is told now that both seats take it as
+   design and that he can say otherwise.
