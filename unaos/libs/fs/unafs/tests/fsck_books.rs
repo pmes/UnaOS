@@ -240,3 +240,77 @@ fn a_sound_volume_of_every_form_is_clean() {
         assert_eq!(fs.free_blocks(), free, "v{version}");
     }
 }
+
+/// REPORT-5, 7: a flipped bit in the magic of the meta trailer is a byte that every earlier build reads: put right, named, not
+/// clean, no hold, and laid down whole by the repair. One in the zeros is none of that.
+#[test]
+fn a_flipped_magic_is_not_stray() {
+    let (mut fs, r) = vol(16);
+    let f = fs.create_file(r, "f".into()).unwrap();
+    fs.write_data(f, 0, &[5; 5000]).unwrap();
+    let at = fs.inode_block(f).unwrap();
+    let d = fs.into_device();
+    for bit in 0..64 {
+        let bad = with(&d, at, |b| {
+            let k = b.windows(8).position(|w| w == b"UNAFSMT1").unwrap();
+            b[k + bit / 8] ^= 1 << (bit % 8);
+        });
+        let mut fs = UnaFS::mount(bad).unwrap();
+        let rep = fs.fsck(false).unwrap();
+        assert_eq!((rep.is_clean(), rep.in_doubt(), rep.stray_inodes.len()), (false, false, 0), "bit {bit}");
+        assert!(fs.fsck(true).unwrap().repaired);
+        assert!(fs.fsck(false).unwrap().is_clean());
+        let at = fs.inode_block(f).unwrap();
+        let mut b = vec![0u8; BLK];
+        fs.into_device().read_block(at, &mut b).unwrap();
+        assert!(b.windows(8).any(|w| w == b"UNAFSMT1"), "bit {bit}: not laid down whole");
+    }
+}
+
+/// REPORT-5, 8: a file its folder lost, its name taken and `found-<n>` too.
+#[test]
+fn a_lost_file_always_finds_a_name() {
+    let (mut fs, r) = vol(16);
+    let (a, b) = (fs.create_file(r, "a".into()).unwrap(), fs.create_file(r, "b".into()).unwrap());
+    for n in [format!("found-{b}"), format!("found-{b}-2")] {
+        fs.create_file(r, n).unwrap();
+    }
+    let at = contents(&mut fs, r);
+    // The entry of b becomes a second one of a under b's name.
+    let bad = with(&fs.into_device(), at, |x| {
+        let k = x.windows(8).position(|w| w == b.to_le_bytes()).unwrap();
+        x[k..k + 8].copy_from_slice(&a.to_le_bytes());
+    });
+    let mut fs = UnaFS::mount(bad).unwrap();
+    assert!(!fs.fsck(false).unwrap().is_clean());
+    fs.fsck(true).unwrap();
+    assert_eq!(fs.resolve_path(&format!("/found-{b}-3")).unwrap(), b);
+}
+
+/// REPORT-6, 2: the times trailer that a build of today writes behind the last part of an inode with fine times, whole. Such a
+/// volume is sound, whether this crate reads the trailer or passes it over.
+#[test]
+fn a_whole_times_trailer_is_no_damage() {
+    let (mut fs, r) = vol(16);
+    let home = fs.mkdir(r, "home".into()).unwrap();
+    let f = fs.create_file(home, "f".into()).unwrap();
+    fs.write_data(f, 0, &[5; 5000]).unwrap();
+    let at = [r, home, f].map(|i| fs.inode_block(i).unwrap());
+    let mut d = fs.into_device();
+    for at in at {
+        d = with(&d, at, |b| {
+            // Without fine times the last part is the name; a trailer this crate has written there already is laid over.
+            let end = b.windows(8).position(|w| w == b"UNAFSNS1").unwrap_or_else(|| b.iter().rposition(|x| *x != 0).unwrap() + 1);
+            b[end..end + 8].copy_from_slice(b"UNAFSNS1");
+            for (k, v) in [24u32, 123_456_789, 999_999_999, 1].iter().enumerate() {
+                b[end + 8 + 4 * k..end + 12 + 4 * k].copy_from_slice(&v.to_le_bytes());
+            }
+        });
+    }
+    let mut fs = UnaFS::mount(d).unwrap();
+    let (rep, free) = (fs.fsck(false).unwrap(), fs.free_blocks());
+    assert!(rep.is_clean() && rep.stray_inodes.is_empty(), "{rep:?}");
+    fs.fsck(true).unwrap();
+    assert_eq!(fs.free_blocks(), free);
+    assert_eq!(fs.read_data(f, 0, 5000).unwrap(), [5; 5000]);
+}

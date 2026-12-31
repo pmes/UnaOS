@@ -821,3 +821,31 @@ fn e13_a_touch_on_a_volume_far_ahead_is_in_order() {
     }
     assert!(!said().iter().any(|l| l.contains("given up")), "{:?}", said());
 }
+
+/// REPORT-5, 7: one flipped bit in the magic of the times trailer: the nanoseconds are read all the same, and `fsck` says it. More
+/// than one bit: they are lost, and that is said too.
+#[test]
+fn e14_a_flipped_bit_does_not_lose_the_nanoseconds() {
+    let _g = turn();
+    start(1_800_000_000 * S1 + 123_456_789, true);
+    let (mut fs, r) = vol();
+    let f = fs.create_file(r, "f".into()).unwrap();
+    fs.write_data(f, 0, b"x").unwrap();
+    let (was, at) = (m(&mut fs, f), fs.inode_block(f).unwrap());
+    let d = fs.into_device();
+    for bit in 0..65 {
+        let mut d = d.clone();
+        let mut b = vec![0u8; 4096];
+        d.read_block(at, &mut b).unwrap();
+        let k = b.windows(8).position(|w| w == b"UNAFSNS1").unwrap();
+        if bit < 64 { b[k + bit / 8] ^= 1 << (bit % 8) } else { b[k] ^= 3 }
+        d.write_block(at, &b).unwrap();
+        let mut fs = UnaFS::mount(d).unwrap();
+        let rep = fs.fsck(false).unwrap();
+        assert_eq!((rep.is_clean(), rep.in_doubt()), (false, false), "bit {bit}");
+        assert_eq!(m(&mut fs, f) == was, bit < 64, "bit {bit}");
+        fs.fsck(true).unwrap();
+        assert!(fs.fsck(false).unwrap().is_clean());
+        assert_eq!(m(&mut fs, f) == was, bit < 64, "bit {bit}: after the repair");
+    }
+}
