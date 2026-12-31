@@ -28,9 +28,17 @@ Expected last line (30 checks; predicted from my test kernel, never seen on UnaO
 | Midden (its output is a pipe) | 16 passed, 14 lacking, 0 failed | 19 passed, 11 lacking, 0 failed |
 | `bg` in the kernel shell | 16 passed, 14 lacking, 0 failed | 20 passed, 10 lacking, 0 failed |
 
-A home on FAT turns two more from passed to lacking (`create_new`, `rename`). `LACKS` is something std promises, UnaOS
-cannot do yet, and std refused with an error. `FAIL` is anything else, and is a finding; the exit code is the number of
-FAILs. The program itself says so when nobody is logged in, when the child is missing or refused, when the home's volume
+A home on FAT turns two more from passed to lacking (`create_new`, `rename`). `LACKS` is a check on the
+program's own list of what UnaOS is known to lack, refused with exactly the error named there. `FAIL` is anything else, any
+other "unsupported" too. The last lines are `16 passed, 14 lacking (14 expected), 0 failed` and `AS EXPECTED`; only then is
+the exit code 0.
+
+**The one line to change when SYS_WAIT_PID lands:** `const KERNEL_WAITS: bool = false` in
+`unaos/crates/user-std-check/src/main.rs`. Until it is `true`, the program on such a kernel says NOT AS EXPECTED, exit code
+5: four checks "known to lack" that now pass, and one that lacks with another error. The table's right column is with it
+`true`. For any later kernel piece, its line in `KNOWN` goes.
+
+ The program itself says so when nobody is logged in, when the child is missing or refused, when the home's volume
 has no rename, and that a panic at the last check means the clock was never set.
 
 ## What changed after REVIEW-1
@@ -50,11 +58,38 @@ The rule: what std promises and the kernel cannot do is an error, never an Ok th
 | exit value cut to 32 bits | kept whole; `code()` is `None` for one that is no i32, and only 0 is success | `e5b5178455` |
 | build folder in the bytes | `--remap-path-prefix` to `/rustc/<commit>`. Built from two checkouts in differently named folders, both programs are identical byte for byte | `de1678d0e8` |
 | two NotFound checks could pass for a wrong reason | whole paths, after showing that the same step works with a file that is there | `369f6a34f5` |
+| 8 again (REVIEW-2, B) | see below | `9da1fc5512` |
+| LACKS could hide a broken layer (REVIEW-2, C) | see below | `7c69a16623`, `93ed09a22d` |
 | 9, 10, 11 | cannot be cured in std; on the platform page and in the kernel's list below | `669fb3648d` |
+
+### After REVIEW-2
+
+**B, a child left waiting for its input's end.** What the kernel does at `cad484287` when the parent ends: nothing for the
+child. The only thing that ends a child's input is a zero-length `SYS_PIPE_WRITE`, which only the living launcher may
+make (`arch/x86_64/syscall.rs:31320` on: `pipe_parent_of`, `sys_pipe_write`) and which is refused with EAGAIN while the
+child's 32 places are full or it holds the keyboard. The parent's teardown (`clear_handle_row`, 15105) only makes its pipe
+unowned, and the entry is thrown away at somebody's next launch (`pipe.rs`, `reserve`). So I did not put the 10 seconds
+back, as the review proposes: after them the child would still be left. Instead std keeps a list of the inputs it still has
+to end, tries again whenever the program reads, writes, sleeps, waits or starts a child, and **a program does not end
+before each such child has been told or has ended**. That covers the end of `main`, `process::exit` with the pipe still in
+hand, and a panic. The price: a parent of a child that never reads its input stays until that child ends. It does not
+cover a parent that the kernel kills or that faults; only the kernel can (item 5 below).
+
+**C, LACKS.** As above. Whether the output is a pipe and whether the home's volume can rename, std-check asks the kernel
+itself, not std. With the pipe-write call broken it now says 11 passed, 11 lacking (14 expected), 8 failed.
+
+**A, inherited output that goes missing.** Real, and std cannot detect it: until the pipe has its name the kernel answers
+exactly as if there were none, every other pipe call looks it up by the same name, `SYS_GETINFO` has only the pid and the
+clock, and the time is that of a disk read (`syscall.rs:31008`, `appres::sight` before `pipe_named`). Waiting a fixed time
+first would be a guess and not a proof, so std does not. It is in the list of wrong Oks and is item 2 below.
+
+**D** is a sentence on the platform page: every child std starts has a pipe, so it cannot give its own output to a child.
+
+### The bare name
 
 **Where I differ.** The review says to start it by its bare name in the shell. In the kernel shell a bare name runs the
 same body as `run`, with the same 5 seconds, unless the program carries the windowed note, which ours does not
-(`shell.rs:7570`, limit at 6801, the note at 9183). Hence the two ways above.
+(`shell.rs:7570`, limit at 6801, the note at 9183). Hence the two ways above. REVIEW-2 agrees.
 
 **Not reported even now:** what a program wrote and never flushed, if it cannot be written when the program ends. Rust
 ignores that on every system.
@@ -71,7 +106,7 @@ ignores that on every system.
 | `unaos/x86_64-unknown-unaos.json` | the target |
 | `unaos/crates/user-std-check`, `user-std-child` | the two programs |
 
-Built with rustc 1.101.0-nightly (76456a688 2026-10-25). std-check.ELF is 125,608 bytes, std-child.ELF 45,144.
+Built with rustc 1.101.0-nightly (76456a688 2026-10-25). std-check.ELF is 126,072 bytes, std-child.ELF 44,576.
 
 ## How it was checked
 
@@ -82,8 +117,11 @@ Built with rustc 1.101.0-nightly (76456a688 2026-10-25). std-check.ELF is 125,60
 | the kernel's own load planner (`libs/sys/elf_core`, run here as a host program) | accepts both: 4 segments, 1 MiB stack, guard page |
 | `abi-check.sh` | 83 comparisons with una-abi hold; 92 with the una-abi of `exec-waitpid`, which has the wait names. Given a wrong number, it fails |
 | std-check on the test kernel | the counts above, for all four cases and FAT |
-| the same with nobody logged in; no clock; child missing; pipes that lose bytes; a child that holds the keyboard | 8 FAILs that say nobody is logged in; the panic it announced, after 29 checks; 11 FAILs that name the child; 7 FAILs that say output was lost; as normal |
+| the same with nobody logged in; no clock; child missing; pipes that lose bytes; a child that holds the keyboard | 8 FAILs that say nobody is logged in; the panic it announced, after 29 checks; 10 FAILs that name the child; 6 FAILs that say output was lost; as normal |
 | a second program, in scratch: exit values up to 64 bits, a listing of 3,000 names, one that keeps changing, a name with a line break, a grandchild | each as in the table above |
+| std-check with the pipe-write call broken; with all path calls broken | 8 FAILs; 6 FAILs; NOT AS EXPECTED both times |
+| std-check with `KERNEL_WAITS` set wrong, both ways | NOT AS EXPECTED, exit code 5 |
+| a parent that fills its child's input, then returns, exits, panics, sleeps, or keeps the pipe | the child reads all of it and its end, every time. If the parent faults, the child is left waiting |
 | std's own `library/std/tests` on the test kernel | 295 pass, 141 fail, 35 marked ignored by std, as before |
 | `std.patch` made again from the laid tree | the same bytes |
 | Boot of UnaOS | NOT RUN: no QEMU here |
@@ -149,32 +187,43 @@ cannot give a child: variables, a folder other than the home, thrown-away output
 
 ## What std needs from the kernel, in order
 
-Each is an error in std today, except three known cases where std can still give a wrong answer with Ok: a line break in
-a name that another program made and a large folder that changes and changes back (6); two programs appending to one file
-at the same moment (9); and a file replaced by another while it is open, because a `File` is a path (no kernel need is
-proposed for that: it takes open-file handles). No call numbers proposed except the first.
+Each is an error in std today, with two kinds of exception. One hang: a child whose parent was killed or faulted too early
+waits for ever (5). And five known cases where std can still give a wrong answer with Ok:
+
+- a child's inherited output never reaches the program that reads its parent, if the parent started it in its own first
+  moments (2);
+- a line break in a name that another program made (8);
+- a large folder that changes and changes back while it is read (8);
+- two programs that append to one file at the same moment (11);
+- a file replaced by another while it is open, because a `File` is a path. No kernel need is proposed for that: it takes
+  open-file handles.
+
+No call numbers proposed except the first.
 
 1. **The wait call**, SYS_WAIT_PID, answered. Turns 3 to 4 checks from LACKS to PASS.
-2. **A child's stdout and stderr apart**, or at least separately routed. Then plain `Command::output` works.
-3. **A child that shares its parent's stdin and stdout**, a pipe included. Then plain `spawn()` and `status()` work.
-4. **A full pipe that makes the writer wait** instead of dropping, and more than 8 pipes in the system.
-5. **A console write that takes any bytes.** Then output need not be UTF-8.
-6. **A listing with a length for each name and a cursor**, or a refusal of line breaks in names (`path_ok`). Then
+2. **A child's pipe named before the icon lookup** (`syscall.rs:31008`: `pipe_named` before `appres::sight`), or better
+   before the child can run.
+3. **A child's stdout and stderr apart**, or at least separately routed. Then plain `Command::output` works.
+4. **A child that shares its parent's stdin and stdout**, a pipe included. Then plain `spawn()` and `status()` work.
+5. **A child's input that ends when its writer is gone**, however the writer ended.
+6. **A full pipe that makes the writer wait** instead of dropping, and more than 8 pipes in the system.
+7. **A console write that takes any bytes.** Then output need not be UTF-8.
+8. **A listing with a length for each name and a cursor**, or a refusal of line breaks in names (`path_ok`). Then
    `read_dir` is exact.
-7. **A different error for a program the loader refuses** than for "no room, try again"; both are EAGAIN now.
-8. **Rename that replaces**, and create-only-if-absent as one call on every volume, FAT included.
-9. Make and remove a folder; cut a file to a length; append in one step; a flush to the disk that can be waited for.
-10. Variables, a starting folder and thrown-away output for a child.
-11. Keys that are not text sent some other way than as single bytes among text.
-12. Threads: start, end, a thread pointer, a timed wait on an address.
-13. The program's own path. Network calls, when there is a design for them.
+9. **A different error for a program the loader refuses** than for "no room, try again"; both are EAGAIN now.
+10. **Rename that replaces**, and create-only-if-absent as one call on every volume, FAT included.
+11. Make and remove a folder; cut a file to a length; append in one step; a flush to the disk that can be waited for.
+12. Variables, a starting folder and thrown-away output for a child.
+13. Keys that are not text sent some other way than as single bytes among text.
+14. Threads: start, end, a thread pointer, a timed wait on an address.
+15. The program's own path. Network calls, when there is a design for them.
 
 ## Relocations, measured on std-check
 
 | Link | Kind | Relocations left for a loader |
 | --- | --- | --- |
-| the target as it is (fixed at 0x10000200000) | EXEC, no dynamic section | none. The linker resolved all 285 absolute ones |
-| the same program as a static PIE | DYN | 287, all R_X86_64_RELATIVE |
+| the target as it is (fixed at 0x10000200000) | EXEC, no dynamic section | none. The linker resolved all 308 absolute ones |
+| the same program as a static PIE | DYN | 310, all R_X86_64_RELATIVE |
 
 The fixed address is the kernel's present contract for programs that own their address space, and it is how thirteen of
 UnaOS's programs link today. It was not chosen to avoid the loader's fault. A static PIE is the better long-term form,

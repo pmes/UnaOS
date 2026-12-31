@@ -42,7 +42,7 @@ What `std` does today. "Unsupported" is an error from the call, never a success 
 | `process`: start, `kill` | Supported |
 | `process`: exit status | Supported on a kernel with `SYS_WAIT_PID` |
 | `process`: child's stdin | `Stdio::piped()` and `Stdio::null()`. `Stdio::inherit()` is Unsupported, **and it is the default of `spawn` and `status`**, so these need one of the other two |
-| `process`: child's stdout and stderr inherited | Supported if this program writes to the console. Unsupported if its own output is a pipe |
+| `process`: child's stdout and stderr inherited | Supported if this program writes to the console. Unsupported if its own output is a pipe, which is so in every child that `std` starts. In the first moments of a program that was started with a pipe, the kernel may not say so yet: a child started then is `Ok` and its output goes only to the console |
 | `process`: child's stdout or stderr piped | Unsupported by themselves, and so is plain `Command::output`: a child has one output stream. `std::os::unaos::process::CommandExt::stderr_to_stdout` pipes both as one |
 | `process`: variables, another folder, `Stdio::null()` for output, files or other pipes as stdio | Unsupported |
 | `thread::spawn` | Unsupported. The target is single-threaded; `sleep` and `yield_now` work |
@@ -56,6 +56,10 @@ About a child's pipe:
 - Every child takes one of the 8 pipes the whole system has, until its output is read to the end or it has been waited
   for. Without a free one, starting it is a `WouldBlock` error. So is a file the kernel's loader refuses.
 - The byte 4 cannot be sent to a child. Writing to a child waits while its input is full or it holds the keyboard.
+- The end of a child's input is refused by the kernel in the same two cases. `std` then tries again whenever the program
+  reads, writes, sleeps, waits or starts a child, and **a program does not end, by a panic either, before each child whose
+  input it writes has been told the end or has ended itself**. If the kernel kills the program or it faults, such a child
+  waits for ever.
 
 ## Building the target
 
@@ -92,8 +96,8 @@ export RUSTFLAGS=--remap-path-prefix=<out-dir>/toolchain/lib/rustlib/src/rust=/r
 ## Testing
 
 Copy the program to `/apps/` on a UnaOS system volume and start it from the shell. `unaos/crates/user-std-check` is a
-program that checks these parts of `std`, tells what UnaOS lacks from what is wrong, and exits with the number of the
-latter.
+program that checks these parts of `std`, and exits with 0 only if nothing is wrong and UnaOS lacks exactly what the
+program lists as lacking.
 
 The Rust test suite does not run on the target: many of `std`'s tests start threads, and the runner needs a remote test
 server for UnaOS, which does not exist.
