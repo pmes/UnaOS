@@ -30,13 +30,16 @@ pub mod plan;
 // AMBER1 (SR34): the write half — the block seam, the MBR, plan → disk with an exact dry run, the
 // whole-table verify, backup-header recovery, the complete FAT32 format, and the write-path KATs.
 pub mod block;
+pub mod fat32_check;
 pub mod fat32_format;
+pub mod fat32_tree;
 #[cfg(feature = "std")]
 pub mod file_block;
 pub mod kat_write;
 pub mod mbr;
 pub mod plan_apply;
 pub mod recover;
+pub mod salt;
 pub mod source;
 pub mod verify;
 

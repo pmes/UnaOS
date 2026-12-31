@@ -273,20 +273,20 @@ pub fn run() -> Result<u32, &'static str> {
     check!(n, &p.label == b"UNA ESP    ", "fat: label from text");
     let mut vol = SparseBlock::new(1_048_576);
     let g = fat32_format::format(&mut vol, &p).map_err(|_| "fat: format refused")?;
-    check!(n, g.spc == 8 && g.fat_sz == 1023 && g.count_of_clusters == 130_812, "fat: 512 MiB geometry at 4 KiB clusters");
+    check!(n, g.spc == 8 && g.fat_sz == 1024 && g.count_of_clusters == 130_812, "fat: 512 MiB geometry at 4 KiB clusters");
     let bs = vol.sector(0);
-    check!(n, bs[13] == 8 && bs[36..40] == 1023u32.to_le_bytes() && bs[28..32] == 2048u32.to_le_bytes() && &bs[71..82] == b"UNA ESP    " && bs[67..71] == 0x1234_5678u32.to_le_bytes(), "fat: BPB fields");
+    check!(n, bs[13] == 8 && bs[36..40] == 1024u32.to_le_bytes() && bs[28..32] == 2048u32.to_le_bytes() && &bs[71..82] == b"UNA ESP    " && bs[67..71] == 0x1234_5678u32.to_le_bytes(), "fat: BPB fields");
     check!(n, vol.sector(6) == bs && vol.sector(7) == vol.sector(1), "fat: backup boot sector and FSInfo");
     let fi = vol.sector(1);
     check!(n, fi[0..4] == 0x4161_5252u32.to_le_bytes() && fi[484..488] == 0x6141_7272u32.to_le_bytes() && fi[488..492] == 130_811u32.to_le_bytes() && fi[492..496] == 3u32.to_le_bytes() && fi[510..512] == [0x55, 0xAA], "fat: FSInfo signatures, free count, next free");
     let f1 = vol.sector(32);
-    let f2 = vol.sector(32 + 1023);
+    let f2 = vol.sector(32 + 1024);
     check!(n, f1 == f2 && f1[0..12] == [0xF8, 0xFF, 0xFF, 0x0F, 0xFF, 0xFF, 0xFF, 0x0F, 0xFF, 0xFF, 0xFF, 0x0F] && f1[12..].iter().all(|&b| b == 0), "fat: both FATs seeded identically");
     let root = vol.sector(g.data_start as u64);
     check!(n, &root[0..11] == b"UNA ESP    " && root[11] == fat32_format::ATTR_VOLUME_ID && root[32..].iter().all(|&b| b == 0), "fat: root holds the volume label entry");
     check!(n, vol.map.len() == 7, "fat: nothing else non-zero (boot, FSInfo, their backups, two FAT heads, root)");
     let (_, fw) = fat32_format::writes(1_048_576, &p).map_err(|_| "fat: writes")?;
-    check!(n, fw.len() == 6 && fw.iter().map(|w| w.sectors()).sum::<u64>() == 32 + 2 * 1023 + 8, "fat: dry-run list covers reserved + both FATs + root");
+    check!(n, fw.len() == 6 && fw.iter().map(|w| w.sectors()).sum::<u64>() == 32 + 2 * 1024 + 8, "fat: dry-run list covers reserved + both FATs + root");
 
     Ok(n)
 }
