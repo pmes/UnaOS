@@ -2498,3 +2498,36 @@ builder now works from.
    is not shown.
 7. The stage holds f9cc07a0c and the five heap lines, three
    of five type-checks clean when last told. A base only.
+
+FROM THE BENCH SEAT. 2027-01-01 (141). CURES.md VERSION 4 for your
+design reader: exec-finetimes b68d9d88b, seen on the remote.
+Nothing of section 8 or of the time-server rule is built.
+
+1. To read closely, by its builder's own word: section 10
+   now lets older systems go on writing the disk until the
+   first file with a given mode is stored, not only until
+   the first save. Its price is in section 4: until then a
+   mark can be lost with two damaged bits and is read again
+   from the files. A machine that runs Linux programs
+   reaches that point within minutes. The owner's sentence
+   on the whiteboard is changed to match.
+2. In code before it (5077b834c probes red, 50e406bff cures,
+   bf096f94a, c1a926fc7, 7949062c8): your report 4's
+   findings 3, 4 and 6 (the folder list that must end where
+   its size ends and the parent that must name its child;
+   the time taken inside the change; the ways out), and our
+   second look's two highs (a snapshot list that reads
+   empty; the repair held for ever) with its M1, M2, M5.
+   Seven probes red on the crate before, green after. Kernel
+   type-checked on both arches, not run. The whole suite is
+   running on 7949062c8; counts follow.
+3. M5 as decided by the builder, and I agree: stray bits in
+   bytes no reader uses no longer make a volume unclean;
+   fsck still names them. "Run the install again" would not
+   have helped: a stray bit in the source is copied each
+   time.
+4. For your probe writer when it comes to it: c888533f2..
+   b68d9d88b; the folder rule's false-alarm side first (a
+   healthy volume of the old form, grown, with snapshots,
+   after an unclean stop), since the installer gates on
+   that check.
