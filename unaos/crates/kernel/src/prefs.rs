@@ -502,9 +502,9 @@ fn session_ending() {
     // F12 (SR10448): a change kept because another save held the turn is saved while its person's session still stands.
     // SAVEQUEUE (SR11074): first what `prefs-apply` still holds; then, for a task that does not write, the worker does it.
     crate::prefs_client::settle();
-    #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
+    #[cfg(all(target_arch = "x86_64", feature = "wc"))]
     crate::video::wm::winmemory::settle();
-    let t0 = crate::arch::ms();
+    let end = end_at();
     while kept_here() || MIRROR_OWED.load(Ordering::Acquire) {
         if hands_off() {
             if !REREADING.swap(true, Ordering::AcqRel) {
@@ -517,16 +517,8 @@ fn session_ending() {
         if !kept_here() && !MIRROR_OWED.load(Ordering::Acquire) {
             break;
         }
-        // An answer taken back or changed gets the whole time a disk has for a save: the file still gives the old one.
-        let bound = if revoke_waits().is_empty() { AT_END_MS } else { full_ms() };
-        if crate::arch::ms().saturating_sub(t0) >= bound {
+        if crate::arch::ms() >= end {
             serial_println!("[prefs] settings NOT saved at the end of the session: they stay kept for this person's next login of this boot");
-            let left = revoke_waits();
-            #[cfg(all(feature = "login", any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
-            if let (false, Some(uid)) = (left.is_empty(), crate::fs::users::session_uid()) {
-                let _ = crate::video::dialog::notice_kept(uid, b"Permission not saved", alloc::format!("{}: taken back, but the disk did not take it.", left.join(", ")).as_bytes());
-            }
-            let _ = left;
             break;
         }
         if crate::arch::sched::current_id().is_some() && !crate::arch::irqs_masked() {
@@ -535,59 +527,19 @@ fn session_ending() {
     }
 }
 
-/// How long a logout, a restart or a shutdown waits for the settings.
-const AT_END_MS: u64 = 2_000;
+/// How long a logout, a restart or a shutdown waits for the workers, settings and folder views together.
+const AT_END_MS: u64 = 5_000;
+static END_AT: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 
-fn full_ms() -> u64 {
-    #[cfg(target_arch = "x86_64")]
-    let full = crate::drivers::diskcmd::SAVE_MS;
-    #[cfg(not(target_arch = "x86_64"))]
-    let full = 20_000;
-    #[cfg(all(feature = "witness", target_arch = "x86_64"))]
-    let full = full.min(saveturn::GIVE_UP.load(Ordering::Relaxed));
-    full
-}
-
-/// The open session's answers that were taken back or changed and that the file still holds the old way.
-fn revoke_waits() -> Vec<String> {
-    let u = session_user();
-    KEPT.lock().iter().filter(|e| e.user == u && firm(&e.ns, &e.k) && e.was.is_some() && e.was != e.v).map(|e| shown_name(&e.ns, &e.k)).collect()
-}
-
-/// `power::prelude`, after the save step: a permission taken back that the disk would not take is said on the panel itself, before
-/// the machine goes down (SR11074). `true`: something was said.
-pub(crate) fn last_word() -> bool {
-    let left = revoke_waits();
-    if left.is_empty() {
-        return false;
+/// The end of that wait: the first of the logout's steps to ask starts it.
+pub(crate) fn end_at() -> u64 {
+    let (now, at) = (crate::arch::ms(), END_AT.load(Ordering::Acquire));
+    if now <= at {
+        return at;
     }
-    let who = alloc::format!("{} may be allowed again after the next start.", left.join(", "));
-    serial_println!("[prefs] going down with a permission not taken back on the disk: {}", left.join(", "));
-    #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
-    if let Some(fb) = crate::video::panel_snapshot().filter(|f| f.is_ready()) {
-        #[cfg(feature = "witness")]
-        LAST_SAID.store(true, Ordering::Release);
-        crate::video::publish_panel_owner(crate::video::PanelOwner::Panic, "prefs::last_word");
-        crate::video::stopscreen::block(&fb, &[b"A permission you took back was not saved.", b"The disk did not take it.", who.as_bytes()], 2, None);
-        let t0 = crate::arch::ms();
-        while crate::arch::ms().saturating_sub(t0) < LAST_WORD_MS {
-            if crate::arch::sched::current_id().is_some() && !crate::arch::irqs_masked() {
-                crate::arch::sched::sleep_ticks(1);
-            } else {
-                core::hint::spin_loop();
-            }
-        }
-    }
-    let _ = who;
-    true
+    END_AT.store(now + AT_END_MS, Ordering::Release);
+    now + AT_END_MS
 }
-
-/// `tests savequeue`: the words were put on the panel.
-#[cfg(feature = "witness")]
-static LAST_SAID: AtomicBool = AtomicBool::new(false);
-
-/// The time to read it.
-const LAST_WORD_MS: u64 = 8_000;
 
 /// Is a change of the open session's kept whose file has been read (one that has not cannot be saved over)?
 fn kept_here() -> bool {
@@ -718,6 +670,21 @@ pub fn save_domain(d: &str) -> Result<usize, String> {
 /// ([`admit`]): the tree is `who`'s and `who` is the open session, else [`MOVED`] and nothing is written. A session that
 /// ends during the write itself still gets its own values in its own file.
 fn save_domain_of(who: &str, d: &str) -> Result<usize, String> {
+    let t0 = crate::arch::ms();
+    let r = save_domain_now(who, d);
+    if matches!(&r, Err(e) if e == SAVING || e.starts_with(SWAP)) {
+        REFUSED_N.fetch_add(1, Ordering::Relaxed);
+    }
+    WRITES_N.fetch_add(1, Ordering::Relaxed);
+    WRITE_MAX_MS.fetch_max(crate::arch::ms().saturating_sub(t0), Ordering::Relaxed);
+    r
+}
+
+/// Saves asked of the volume this boot, and the longest of them.
+static WRITES_N: AtomicU32 = AtomicU32::new(0);
+static WRITE_MAX_MS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
+fn save_domain_now(who: &str, d: &str) -> Result<usize, String> {
     let _ = admit(who, d)?;
     let Some(_g) = save_turn() else { return Err(String::from(SAVING)) }; // READSIDE13 (SR10256): never an endless spin
     let (own, want) = admit(who, d)?; // again: SAVE_LOCK may have waited over another person's login
@@ -732,18 +699,18 @@ fn save_domain_of(who: &str, d: &str) -> Result<usize, String> {
     }
     #[cfg(all(feature = "witness", target_arch = "x86_64"))]
     if saveturn::REFUSE.load(Ordering::Relaxed) {
-        return Err(String::from("refused by the test"));
+        return Err(alloc::format!("{}refused by the test", SWAP));
     }
     ensure_dirs(&own);
     // `<d>.new` written, read back byte-equal, then renamed over the domain file; a volume with no rename is written direct.
-    if !store_mt().put_store_atomic(&p, text.as_bytes(), crate::fs::vfs::KERNEL_PRINCIPAL).map_err(|e| alloc::format!("swap {}: {:?}", p, e))? {
+    if !store_mt().put_store_atomic(&p, text.as_bytes(), crate::fs::vfs::KERNEL_PRINCIPAL).map_err(|e| alloc::format!("{}{}: {:?}", SWAP, p, e))? {
         serial_println!("[prefs] swap=direct (the volume has no rename)");
     }
     on_disk_add(d);
     for e in KEPT.lock().iter_mut().filter(|e| e.user == who && prefs_core::files::domain_of(&e.ns, &e.k) == d) {
         (e.was, e.failed) = (want.get(&e.ns, &e.k).cloned(), 0); // SAVEQUEUE: what a kept change goes back to is what the file holds
     }
-    SAID.lock().retain(|e| e.0 != d); // what is refused after this is said again
+    SAID.store(false, Ordering::Release); // the disk takes them again
     SAVED_N.store(n as u32, Ordering::Relaxed);
     serial_println!("[prefs] saved settings/{} keys={} by={}", d, n, by);
     witness(true);
@@ -903,7 +870,7 @@ impl prefs_core::wire::Persist for KernelPersist {
                 let (ns, k) = (self.key.0.clone(), self.key.1.clone());
                 let was = self.was.clone().flatten();
                 let hold = |v: Option<&PrefValue>, turn: bool| keep(&self.who, &d, &ns, &k, v, was.as_ref(), turn);
-                let (off, late) = (hands_off(), firm(&ns, &k) || worker_writes());
+                let off = hands_off();
                 let seq = KEPT_SEQ.load(Ordering::Acquire);
                 for _ in 0..2 {
                     // SAVEQUEUE (SR11074): the task that draws and the input pumps never write; the worker does.
@@ -916,8 +883,8 @@ impl prefs_core::wire::Persist for KernelPersist {
                     }
                     r = save_domain_of(&self.who, &d);
                     // READSIDE13: another save holds the turn and cannot be waited out here: the pass saves this change.
-                    // SAVEQUEUE: a decision, and what a worker writes for a pane, is asked again whatever the refusal was.
-                    if matches!(&r, Err(e) if e == SAVING || (late && e != MOVED)) && !matches!(hold(self.val.as_ref(), true), Keep::No) {
+                    // SAVEQUEUE: and a change the disk refused is kept for the worker, whoever made it.
+                    if matches!(&r, Err(e) if e == SAVING || e.starts_with(SWAP)) && !matches!(hold(self.val.as_ref(), true), Keep::No) {
                         return Ok(());
                     }
                     if !matches!(&r, Err(e) if e == MOVED) {
@@ -926,7 +893,7 @@ impl prefs_core::wire::Persist for KernelPersist {
                 }
                 match &r {
                     Ok(_) => kept_drop(&self.who, &self.key.0, &self.key.1, seq),
-                    Err(_) => not_saved(&d, Some((&self.key.0, &self.key.1))),
+                    Err(_) => not_saved(&d),
                 }
                 r
             }
@@ -3175,7 +3142,7 @@ fn kept_forget(kept: &mut Vec<Kept>, user: &str, d: &str) -> usize {
 fn kept_dropped(d: &str, n: usize) {
     if n > 0 {
         serial_println!("[prefs] kept settings/{} dropped keys={}: the file is damaged", d, n);
-        not_saved(d, None);
+        not_saved(d);
     }
 }
 
@@ -3212,11 +3179,15 @@ const REREAD_MIN_MS: u64 = 1_000;
 const REREAD_MAX_MS: u64 = 8_000;
 /// The kept notice: 0 = not due, 1 = due, 2 = said for this hold.
 static KEPT_SAY: AtomicU32 = AtomicU32::new(0);
-/// What a save was refused for, until it is said: the domain, and the setting's own name (`None`: the whole domain).
-static NOT_SAVED: short::Mutex<Vec<(String, Option<String>)>> = short::Mutex::new(Vec::new());
-/// What was said: each once, until a save of its domain goes through.
-static SAID: short::Mutex<Vec<(String, Option<String>)>> = short::Mutex::new(Vec::new());
+/// The domain whose damaged file held a change back, until it is said; at most one such notice a minute.
+static NOT_SAVED: short::Mutex<Option<String>> = short::Mutex::new(None);
+static NOT_SAVED_AT: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+/// SAVEQUEUE (SR11074): a worker's writes were refused for [`GIVE_UP_MS`]: said once ([`SAID`]), until a save goes through again.
+static FAILED: AtomicBool = AtomicBool::new(false);
+static SAID: AtomicBool = AtomicBool::new(false);
+/// Such notices, and saves the volume or the turn refused, this boot.
 static SAID_N: AtomicU32 = AtomicU32::new(0);
+static REFUSED_N: AtomicU32 = AtomicU32::new(0);
 
 fn unread(d: &str) -> bool {
     UNREAD.lock().iter().any(|h| h == d || h == HOLD_ALL)
@@ -3309,11 +3280,6 @@ pub(crate) fn hands_off() -> bool {
     false
 }
 
-/// A worker that writes what such a task asked for: a refused write is kept too, not lost with the worker's one try.
-fn worker_writes() -> bool {
-    cfg!(target_arch = "x86_64") && matches!(crate::arch::sched::current_name(), Some("prefs-apply" | "winmem-flush"))
-}
-
 /// A person's answer to an ask. One taken back must not come back because a disk was slow, so none ever goes back.
 fn firm(ns: &str, k: &str) -> bool {
     ns == NS && k.strip_prefix(DECISIONS).is_some_and(|r| r.starts_with('.'))
@@ -3334,7 +3300,7 @@ fn kept_refused(own: &Owner, d: &str) -> bool {
     let give_up = GIVE_UP_MS;
     #[cfg(all(feature = "witness", target_arch = "x86_64"))]
     let give_up = saveturn::GIVE_UP.load(Ordering::Relaxed).min(give_up);
-    let (mut back, mut tell, mut owed) = (0usize, Vec::new(), false);
+    let (mut back, mut tell, mut owed) = (0usize, false, false);
     let old = {
         let mut g = KEPT.lock();
         if OWNER.lock().as_ref() != Some(own) {
@@ -3351,8 +3317,7 @@ fn kept_refused(own: &Owner, d: &str) -> bool {
             }
             let over = now.saturating_sub(e.failed) >= give_up;
             if over && !e.told {
-                e.told = true;
-                tell.push((e.ns.clone(), e.k.clone()));
+                (e.told, tell) = (true, true);
             }
             if !over || firm(&e.ns, &e.k) {
                 owed = true;
@@ -3374,8 +3339,8 @@ fn kept_refused(own: &Owner, d: &str) -> bool {
         serial_println!("[prefs] kept settings/{} given up keys={} (this boot {}): the values go back", d, back, n);
         let _ = reload_post(&old, crate::arch::ms());
     }
-    for (ns, k) in &tell {
-        not_saved(d, Some((ns, k)));
+    if tell {
+        save_failed();
     }
     owed
 }
@@ -3453,27 +3418,17 @@ fn kept_flush() {
 }
 
 /// A save was refused and the change was not kept: owed to the person on screen.
-fn not_saved(d: &str, key: Option<(&str, &str)>) {
+fn not_saved(d: &str) {
     if !FIXTURE_QUIET.load(Ordering::Acquire) {
-        let e = (String::from(d), key.map(|(ns, k)| shown_name(ns, k)));
-        if SAID.lock().contains(&e) {
-            return;
-        }
-        let mut g = NOT_SAVED.lock();
-        if !g.contains(&e) {
-            g.push(e);
-        }
+        *NOT_SAVED.lock() = Some(String::from(d));
     }
 }
 
-/// A setting's name in a notice: as `pref list` has it, without `system.`; an answer to an ask by what was asked and for whom.
-fn shown_name(ns: &str, k: &str) -> String {
-    if firm(ns, k) {
-        let mut w = k.splitn(3, '.').skip(1);
-        let (what, whom) = (w.next().unwrap_or("?"), w.next().unwrap_or("?"));
-        return alloc::format!("{} for {}", what, whom.rsplit_once('-').map_or(whom, |x| x.0));
+/// A worker has asked the disk for its whole time and given up: the one notice, for the settings and the folders' views alike.
+pub(crate) fn save_failed() {
+    if !FIXTURE_QUIET.load(Ordering::Acquire) {
+        FAILED.store(true, Ordering::Release);
     }
-    if ns == NS { String::from(k) } else { alloc::format!("{}.{}", ns, k) }
 }
 
 /// The [`service`] pass's half: the due notice, and the re-read when its time has come, on a worker core (never on the render
@@ -3601,23 +3556,21 @@ fn notices() {
     if KEPT_SAY.load(Ordering::Acquire) == 1 && notice(b"Settings can't be saved yet", b"Changes are lost if you restart before that.") {
         let _ = KEPT_SAY.compare_exchange(1, 2, Ordering::AcqRel, Ordering::Relaxed);
     }
-    let owed = NOT_SAVED.try_lock().map(|g| g.clone()).unwrap_or_default();
-    let Some((d, _)) = owed.first() else { return };
-    // One card for what waits: a damaged file by its own name, the settings of files the disk refused by theirs.
-    let damaged = |d: &str| held(d) && !unread(d);
-    let mut now: Vec<(String, Option<String>)> = Vec::new();
-    let line = if damaged(d) {
-        now.extend(owed.iter().filter(|e| e.0 == *d).cloned());
-        alloc::format!("settings/{} is damaged: fix it or delete it.", d)
-    } else {
-        now.extend(owed.iter().filter(|e| !damaged(&e.0)).take(3).cloned());
-        let names: Vec<&str> = now.iter().map(|e| e.1.as_deref().unwrap_or(&e.0)).collect();
-        alloc::format!("{}: the disk refused it.", names.join(", "))
-    };
-    if notice(b"Setting not saved", line.as_bytes()) {
-        SAID_N.fetch_add(now.len() as u32, Ordering::Relaxed);
-        NOT_SAVED.lock().retain(|e| !now.contains(e));
-        SAID.lock().append(&mut now);
+    if FAILED.load(Ordering::Acquire) && (SAID.load(Ordering::Acquire) || notice(b"Settings not saved", b"The disk did not save your changes.")) {
+        FAILED.store(false, Ordering::Release);
+        if !SAID.swap(true, Ordering::AcqRel) {
+            SAID_N.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+    let Some(d) = NOT_SAVED.try_lock().and_then(|g| g.clone()) else { return };
+    let (now, last) = (crate::arch::ms(), NOT_SAVED_AT.load(Ordering::Relaxed));
+    let damaged = held(&d) && !unread(&d);
+    let line = alloc::format!("settings/{} is damaged: fix it or delete it.", d);
+    if !damaged || (last != 0 && now.saturating_sub(last) < 60_000) || notice(b"Setting not saved", line.as_bytes()) {
+        if damaged && (last == 0 || now.saturating_sub(last) >= 60_000) {
+            NOT_SAVED_AT.store(now.max(1), Ordering::Relaxed);
+        }
+        *NOT_SAVED.lock() = None;
     }
 }
 
@@ -3864,6 +3817,8 @@ mod short {
     }
 }
 
+/// A save's refusal by the volume begins with this.
+const SWAP: &str = "swap ";
 /// A save's refusal when another save held the turn past the bound.
 const SAVING: &str = "busy: another save is running";
 /// How long a save waits for its turn: a caller whose core cannot run the holder meanwhile, and any other. The task that draws does not wait
@@ -3932,7 +3887,7 @@ fn mirror_refused(d: &str) {
     MIRROR_FAILED.store(0, Ordering::Release);
     let n = MIRROR_LOST.fetch_add(1, Ordering::Relaxed) + 1;
     serial_println!("[prefs] machine settings/{} given up (this boot {}): the next change of it asks again", d, n);
-    not_saved(d, None);
+    save_failed();
 }
 
 fn mirror_owed() {
@@ -3970,6 +3925,7 @@ pub fn register_tests() {
     crate::tests::register("prefscap", prefscap_selftest);
     #[cfg(all(feature = "witness", feature = "wc", feature = "unafs", feature = "quarry", feature = "tests-at-boot", target_arch = "x86_64"))]
     {
+        crate::tests::register("settingsflow", queuewit::flow);
         crate::tests::register("savequeue", queuewit::now);
         crate::tests::register("savequeueold", queuewit::old);
         crate::tests::register("savecut", queuewit::cut);

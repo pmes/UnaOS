@@ -779,3 +779,13 @@ Who has the name index (by reading, stage tip 09d974936):
     Red by the test's own rule "at most one step in twenty over 10 ms": 78 of 643 were. What a person feels was held: no step on the drawing task, longest 47 ms, input pump 4 ms, drawing task 252 (its beat is 250).
     Type-checks ran on the host beside this boot; whether that made the steps long is not known. To be run again on a quiet host. The bound is not moved.
   :: INPUTSTALL: key_queue_max_ms=116 comp_max_ms=0 hid_gap_max_ms=468 ... -> FAIL ::   the 468 is the old way's leg of PUMPSERIAL itself, in the same minute; the 116 is not explained. The next minute: 20 / 0 / 7 PASS.
+
+== so2: so1's commit (77d3a972e) with the laptop's UNAOS_WCG_PAYGO=1. The reading of so1 holds (SR11070)
+  the stretch behind the draw, in ms:  in the window's creation 19.7, 3.3, 22.4 ... | in the present 4.0, 4.1, 4.0 ...   (so1: 88 to 102)
+  openings: window 39.1 + present 15.9 + focus 29.5 = 85 ms; the next 21.8 + 7.3 + 24.2 = 53 ms   (so1: 119 to 150)
+
+== lo2: the three-disk logout lane (345370b03). `:: SIGNOUTGAP: disk=none -> NOT RUN :: reason=no-mounted-disk-that-is-not-the-system's ::`
+  The UnaFS disk was the second USB stick, behind the root's; the UnaFS probe asks one USB disk (fs/unafs.rs bind_probe_candidates), so it was never mounted. The root is a SATA disk now and that stick is the only one. lo3 to come.
+
+== the bare-metal form (aarch64, `baremetal`) had not type-checked since c8c8b45fe's forerunners: prefs.rs named the window memory, which aarch64 has not; folderview.rs used x86_64's worker core and stack. Cured.
+  Every hand-back now runs five type-checks: x86_64, x86_64 with the tests, aarch64 (witness,wc), and arroyo's own legs arm-pi-image and arm-pi-sdw-ro.

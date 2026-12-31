@@ -453,7 +453,7 @@ fn drain() {
 
 /// SAVEQUEUE (LEDGER SR11074): the folders' views are written by a worker, never by the task that draws. One entry a folder, the
 /// later one wins; written as the person who made it, in their session only. A refused write is asked again for 30 s, then
-/// counted and told. A logout, a restart and a shutdown wait for it, two seconds at most.
+/// counted and told ([`crate::prefs::save_failed`]). A logout, a restart and a shutdown wait for it and for the settings together.
 mod later {
     use super::*;
     use core::sync::atomic::{AtomicBool, AtomicU64};
@@ -471,9 +471,7 @@ mod later {
     static SEQ: AtomicU64 = AtomicU64::new(0);
     static LIVE: AtomicBool = AtomicBool::new(false);
     static LOST: AtomicU32 = AtomicU32::new(0);
-    static TOLD_AT: AtomicU64 = AtomicU64::new(0);
     const GIVE_UP_MS: u64 = 30_000;
-    const AT_LOGOUT_MS: u64 = 2_000;
 
     pub(super) fn put(dir: String, view: Option<View>) {
         // The lock screen may have come up since the person changed it: `upkeep` is that person still.
@@ -521,10 +519,17 @@ mod later {
     }
 
     fn start() {
-        match crate::arch::smp::worker_cpu(0) {
+        #[cfg(target_arch = "x86_64")]
+        let core = crate::arch::smp::worker_cpu(0);
+        #[cfg(not(target_arch = "x86_64"))]
+        let core = crate::arch::sched::worker_cpu_apart();
+        match core {
             Some(cpu) => {
                 if !LIVE.swap(true, Ordering::AcqRel) {
+                    #[cfg(target_arch = "x86_64")]
                     crate::arch::sched::spawn_stack("folderview-save", run, 0, cpu, crate::arch::sched::PRIO_NORMAL, crate::arch::sched::RENDER_PATH_STACK_SIZE);
+                    #[cfg(not(target_arch = "x86_64"))]
+                    crate::arch::sched::spawn_stack("folderview-save", run, 0, cpu, crate::arch::sched::PASS_STACK_SIZE);
                 }
             }
             None => {
@@ -585,19 +590,15 @@ mod later {
             drop(q);
             match r {
                 Ok(()) | Err(VfsError::NoSuchPath) => {} // a folder that is gone has no view to lose
-                Err(e) => lost(&dir, &e, now),
+                Err(e) => lost(&dir, &e),
             }
         }
     }
 
-    fn lost(dir: &str, e: &VfsError, now: u64) {
+    fn lost(dir: &str, e: &VfsError) {
         let n = LOST.fetch_add(1, Ordering::Relaxed) + 1;
         serial_println!("[folderview] view of {} NOT saved: {:?} (this boot {})", dir, e, n);
-        let last = TOLD_AT.load(Ordering::Relaxed);
-        if last == 0 || now.saturating_sub(last) >= 60_000 {
-            TOLD_AT.store(now, Ordering::Relaxed);
-            let _ = crate::video::notify::post_full(b"system", b"Folder view not saved", b"The disk refused it. The folder may open as before.", b"", crate::video::notify::ACT_NONE, &[]);
-        }
+        crate::prefs::save_failed();
     }
 
     fn at_logout(s: crate::fs::pathauth::Logout) -> Option<&'static pathauth_core::Notice> {
@@ -613,14 +614,14 @@ mod later {
             if let Some((d, v)) = last {
                 put(d, Some(v));
             }
-            let t0 = crate::arch::ms();
+            let end = crate::prefs::end_at();
             let me = Actor::upkeep();
             let left = || OWED.lock().iter().filter(|e| e.by.who() == me.who()).count();
             if left() > 0 && !LIVE.load(Ordering::Acquire) {
                 start();
             }
             while left() > 0 {
-                if crate::arch::ms().saturating_sub(t0) >= AT_LOGOUT_MS || crate::arch::sched::current_id().is_none() || crate::arch::irqs_masked() {
+                if crate::arch::ms() >= end || crate::arch::sched::current_id().is_none() || crate::arch::irqs_masked() {
                     serial_println!("[folderview] {} view(s) NOT saved at the end of the session: they stay kept for this person's next login of this boot", left());
                     break;
                 }

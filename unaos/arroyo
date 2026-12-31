@@ -10750,7 +10750,7 @@ test_selfhost() {
 # UNAOS_SELFBUILD_LIST=<folder of fixtures/lanes> (default selfbuild; selfbuild-kernel = rungs 8 to 11, SR10884). The rungs wanted are those the list names.
 # VERDICT: the wire line of each rung listed, read with awk. Fewer = TRUNCATED, never a pass; a rung that prints SKIP or FAIL, or an
 # `oom` probe (the kernel's own rung-6 verdict calls that PASS), is NOT-ALL-OK. rc 0 only when all PASS with no `oom`/`skip`.
-# The media of `tests logoutdisk` (SR11051): a FAT32 stick that is the root (no toolchain on it), and a card of 128 MiB with a UnaFS volume of its own.
+# The media of `tests logoutdisk` (SR11051): a FAT32 root on SATA (no toolchain on it), a FAT card for the accounts, and the only stick, with a UnaFS volume of its own.
 selfbuild_fat_card() {
     local tgt="${WORKSPACE_DIR}/target" d
     local card="${tgt}/unaos-x86-card.img" other="${tgt}/selfbuild-foreign.img" vol="${tgt}/selfbuild-foreign-vol.img"
@@ -10777,7 +10777,7 @@ test_selfbuild() {
     list="${WORKSPACE_DIR}/fixtures/lanes/${UNAOS_SELFBUILD_LIST:-selfbuild}"
     want="$(awk '/^selfbuild[0-9]*( |$)/ { s[$1] = 1 } END { c = 0; for (k in s) c++; print c }' "$list/TESTS.LIST")" || return 1
     if [ -z "${UNAOS_SELFBUILDLANE:-}" ]; then   # re-exec: `_feats` is composed at script load (test_selfhost's note)
-        ! awk '$1 ~ /^(quarrybusy|saveturn|savequeue|viewkept)/ { f = 1 } END { exit !f }' "$list/TESTS.LIST" || export UNAOS_QUARRY=1   # that test opens a folder window
+        ! awk '$1 ~ /^(quarrybusy|settingsflow|saveturn|savequeue|viewkept)/ { f = 1 } END { exit !f }' "$list/TESTS.LIST" || export UNAOS_QUARRY=1   # that test opens a folder window
         eval "$(awk '/^export UNAOS_(WCG_PAYGO|WCDVALVE|BUSREG)=/ { print $1, $2 }' "${WORKSPACE_DIR}/scripts/image-line.env")"   # what the laptop's image puts off of the pixel check, this lane puts off too; and settings can be held by PREFS.ELF, as there
         exec env -u UNAOS_TESTS_AT_BOOT UNAOS_SELFBUILDLANE=1 UNAOS_WITNESS=1 UNAOS_LOGIN=1 UNAOS_LINUXABI=1 UNAOS_UNAFS=1 UNAOS_WC=1 UNAOS_AHCI=1 UNAOS_AHCIROOT=1 \
              UNAOS_NOSRC=1 UNAOS_LOCK_IDLE_MIN=0 UNAOS_BOOTLIST_STAGE="$list" "$0" test-selfbuild "$secs"
@@ -10804,7 +10804,7 @@ test_selfbuild() {
     fi
     local boot=(-device ide-hd,drive=ssd,bootindex=0)
     if awk '$1 == "logoutdisk" { f = 1 } END { exit !f }' "$list/TESTS.LIST"; then
-        what="a FAT stick, a FAT card in the reader, a UnaFS stick"; boot=(-device usb-storage,bus=xhci.0,removable=on,drive=ssd,bootindex=0
+        what="a FAT root on SATA, a FAT card in the reader, a UnaFS stick"; boot=("${boot[@]}"   # the stick is the only one: the UnaFS probe asks one USB disk, not a second (lo2)
             -drive "if=none,id=foreign,format=raw,snapshot=on,file=${tgt}/selfbuild-foreign.img" -device usb-storage,bus=xhci.0,removable=on,drive=foreign
             -drive "if=none,id=accounts,format=raw,snapshot=on,file=${tgt}/selfbuild-accounts.img" -device sdhci-pci,id=sdhci -device sd-card,drive=accounts)
     fi

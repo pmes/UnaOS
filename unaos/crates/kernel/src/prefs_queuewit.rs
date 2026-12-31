@@ -3,17 +3,19 @@
 
 //! CHARTER: Kernel (tests). LEDGER SR11074, SAVEQUEUE: what the task that draws and the input pumps change is written by the worker.
 //!
+//! `tests settingsflow`, first: an ordinary disk, nothing held, a thousand changes of twenty-four settings in three files by the task that draws,
+//! one every 5 ms. No notice, no refused write, and how long that task waited at most; then the files are read.
+//! `:: SETTINGSFLOW: changes=1000 notices=<n> refused=<n> draw_max_ms=<ms> writes=<n> write_max_ms=<ms> on_disk=<n>/24 after_ms=<ms> bound=50 -> PASS|FAIL ::`
+//!
 //! `tests savequeue`, the disk held as a slow commit holds it, this task taken for the one that draws:
 //!  * `press` its longest stay in a change; `order` two changes of one key, the later is in the file; `back` a permission taken back: how it
 //!    is answered at once, and whether it is out of the file after; `pump` the input pump's stay in the save of the Dock's pins;
 //!  * `gaveup` every write refused: the value goes back to the file's and the person is told, and a permission taken back stays taken back;
 //!  * `prefself` with PREFS.ELF holding the settings verbs, as a laptop where it was started: a set through the bus, a read, whether the file
 //!    has it (`-`: this image has no `busreg`);
-//!  * `view` a folder's view: the stay, and whether the folder has it after; `end` a logout's save step with a change waiting; `back_end` the same with a
-//!    permission taken back behind a disk held for 4 s: longer than the settings' 2 s, and out of the file; `last` the words on the panel when
-//!    the disk refuses it to the end.
+//!  * `view` a folder's view: the stay, and whether the folder has it after; `end` a logout's save step with a change waiting.
 //! `tests savequeueold`: the same with the old way (the red; not in a list that must pass).
-//! `:: SAVEQUEUE: way=<now|old> press=<ms> order=<v> back=<asks|given>/<out|in> pump=<ms> gaveup=<v>/<told>/<asks|given> prefself=<set ms>/<read ms>/<0|1> view=<ms>/<0|1> end=<ms>/<left> back_end=<ms>/<out|in> last=<0|1> bound=50 -> PASS|FAIL|NOT RUN ::`
+//! `:: SAVEQUEUE: way=<now|old> press=<ms> order=<v> back=<asks|given>/<out|in> pump=<ms> gaveup=<v>/<told>/<asks|given> prefself=<set ms>/<read ms>/<0|1> view=<ms>/<0|1> end=<ms>/<left> bound=50 -> PASS|FAIL|NOT RUN ::`
 //!
 //! `tests savecut` (the list's last: it ends the boot): twelve changes in three files wait for a held disk, and the machine is reset. The next
 //! boot reads the files (whole, all of them the old ones), makes twelve more and resets while the worker writes them; the third boot reads them
@@ -123,14 +125,15 @@ fn run(old: bool) {
     let _ = decisions_flush();
     let _ = until(8_000, || in_file(NS, &key).is_some() && !kept(NS, &key));
     let said = SAID_N.load(SeqCst);
+    SAID.store(false, SeqCst);
     saveturn::GIVE_UP.store(1_500, SeqCst);
     saveturn::REFUSE.store(true, SeqCst);
     let _ = drawing(|| set(D, "n", int(5)));
     let took = get(D, "n") == Some(int(5));
     let _ = drawing(|| revoke(&key));
-    let _ = until(12_000, || !kept(D, "n") && SAID_N.load(SeqCst) >= said + 2);
+    let _ = until(12_000, || !kept(D, "n") && SAID_N.load(SeqCst) > said);
     let gaveup = get(D, "n").and_then(|v| v.as_int()).unwrap_or(-1);
-    let told = SAID_N.load(SeqCst) - said; // the setting and the permission, each by its name, each once
+    let told = SAID_N.load(SeqCst) - said;
     let firm = word(asks());
     saveturn::REFUSE.store(false, SeqCst);
     saveturn::GIVE_UP.store(u64::MAX, SeqCst);
@@ -142,38 +145,11 @@ fn run(old: bool) {
     // A logout with a change waiting for a held disk.
     let end = hold_as_a_commit(700).then(|| {
         let _ = drawing(|| set(D, "n", int(7)));
+        END_AT.store(0, SeqCst);
         let ms = drawing(session_ending).0;
         (ms, KEPT.lock().iter().filter(|e| e.ns == D).count(), in_file(D, "n") == Some(int(7)))
     });
     let _ = free();
-
-    // The same with a permission taken back, and then a disk that refuses it to the end.
-    let give = || {
-        decide(decide::NET, APP, "-", "allow");
-        let _ = decisions_flush();
-        until(8_000, || in_file(NS, &key).is_some() && !kept(NS, &key))
-    };
-    let back_end = (give() && hold_as_a_commit(4_000)).then(|| {
-        let _ = drawing(|| revoke(&key));
-        (drawing(session_ending).0, if free() && in_file(NS, &key).is_none() { "out" } else { "in" })
-    });
-    let _ = free();
-    let last = give() && {
-        saveturn::GIVE_UP.store(1_500, SeqCst);
-        saveturn::REFUSE.store(true, SeqCst);
-        let _ = drawing(|| revoke(&key));
-        let _ = drawing(session_ending);
-        let owner = crate::video::panel_owner();
-        let said = last_word() && LAST_SAID.load(SeqCst);
-        crate::video::publish_panel_owner(owner, "savequeue");
-        if let Some(fb) = crate::video::panel_snapshot() {
-            let _ = crate::video::wm::damage_intersecting(0, 0, fb.width(), fb.height());
-        }
-        saveturn::REFUSE.store(false, SeqCst);
-        saveturn::GIVE_UP.store(u64::MAX, SeqCst);
-        let _ = until(20_000, || in_file(NS, &key).is_none());
-        said
-    };
 
     let prefself = through_prefs_elf();
     saveturn::OLD.store(false, SeqCst);
@@ -181,14 +157,14 @@ fn run(old: bool) {
     let _ = unset(D, "n");
     let _ = store_mt().unlink(&domain_path(D), crate::fs::vfs::KERNEL_PRINCIPAL);
 
-    let (Some(_), Some(view), Some(end), Some(back_end), Ok(prefself)) = (pins, view, end, back_end, prefself) else { return not_run("the disk was not held for each leg, there is no folder for a view, or PREFS.ELF did not take the verbs") };
-    let ok = press <= BOUND && order == 2 && back_now == "asks" && back_file == "out" && pump <= BOUND && took && gaveup == 2 && told == 2 && firm == "asks" && late
-        && view.0 <= BOUND && view.1 && end.0 <= 2_500 && end.1 == 0 && end.2 && back_end.0 > 2_500 && back_end.1 == "out" && last
+    let (Some(_), Some(view), Some(end), Ok(prefself)) = (pins, view, end, prefself) else { return not_run("the disk was not held for each leg, there is no folder for a view, or PREFS.ELF did not take the verbs") };
+    let ok = press <= BOUND && order == 2 && back_now == "asks" && back_file == "out" && pump <= BOUND && took && gaveup == 2 && told == 1 && firm == "asks" && late
+        && view.0 <= BOUND && view.1 && end.0 <= 2_500 && end.1 == 0 && end.2
         && prefself.is_none_or(|p| p.0 <= BOUND && p.1 <= BOUND && p.2);
     let bus = prefself.map_or(String::from("-"), |p| alloc::format!("{}/{}/{}", p.0, p.1, p.2 as u8));
     serial_println!(
-        ":: SAVEQUEUE: way={} press={} order={} back={}/{} pump={} gaveup={}/{}/{} prefself={} view={}/{} end={}/{} back_end={}/{} last={} bound={} -> {} ::",
-        way, press, order, back_now, back_file, pump as i64, gaveup, told, firm, bus, view.0, view.1 as u8, end.0, end.1, back_end.0, back_end.1, last as u8, BOUND, if ok { "PASS" } else { "FAIL" }
+        ":: SAVEQUEUE: way={} press={} order={} back={}/{} pump={} gaveup={}/{}/{} prefself={} view={}/{} end={}/{} bound={} -> {} ::",
+        way, press, order, back_now, back_file, pump as i64, gaveup, told, firm, bus, view.0, view.1 as u8, end.0, end.1, BOUND, if ok { "PASS" } else { "FAIL" }
     );
 }
 
@@ -222,6 +198,38 @@ fn through_prefs_elf() -> Result<Option<(u64, u64, bool)>, ()> {
         };
         Ok(Some((set_ms, read_ms, there)))
     }
+}
+
+pub(super) fn flow() {
+    const N: i64 = 1000;
+    let at = |i: i64| (FILES[(i % 3) as usize], alloc::format!("k{}", i % 24 / 3));
+    let (said, refused, writes) = (SAID_N.load(SeqCst), REFUSED_N.load(SeqCst), WRITES_N.load(SeqCst));
+    SAID.store(false, SeqCst);
+    let longest_before = WRITE_MAX_MS.swap(0, SeqCst);
+    let (mut longest, mut taken) = (0, 0);
+    for i in 0..N {
+        let (d, k) = at(i);
+        let (ms, r) = drawing(|| set(d, &k, PrefValue::Int(i)));
+        longest = longest.max(ms);
+        taken += r.is_ok() as i64;
+        crate::arch::sched::sleep_ms(5);
+    }
+    let t0 = crate::arch::ms();
+    let there = || (N - 24..N).filter(|&i| { let (d, k) = at(i); in_file(d, &k) == Some(PrefValue::Int(i)) }).count();
+    let _ = until(20_000, || there() == 24);
+    let (n, after) = (there(), crate::arch::ms().saturating_sub(t0));
+    let _ = until(5_000, || waiting() == 0);
+    let (said, refused) = (SAID_N.load(SeqCst) - said, REFUSED_N.load(SeqCst) - refused);
+    let (writes, write_max) = (WRITES_N.load(SeqCst) - writes, WRITE_MAX_MS.fetch_max(longest_before, SeqCst));
+    for i in 0..24 {
+        let (d, k) = at(i);
+        let _ = unset(d, &k);
+    }
+    let ok = taken == N && said == 0 && refused == 0 && longest <= BOUND && n == 24;
+    serial_println!(
+        ":: SETTINGSFLOW: changes={} notices={} refused={} draw_max_ms={} writes={} write_max_ms={} on_disk={}/24 after_ms={} bound={} -> {} ::",
+        taken, said, refused, longest, writes, write_max, n, after, BOUND, if ok { "PASS" } else { "FAIL" }
+    );
 }
 
 // ── the machine is cut ──

@@ -338,7 +338,6 @@ pub fn prelude(action: &str) {
     let _ = action; if hung() { serial_println!("[power] a program hangs in the kernel: nothing more is written to a disk before the {}", action); } #[cfg(all(target_arch = "x86_64", feature = "installdemo"))] if !hung() { crate::install::abimage::note_user_shutdown(action); } // ABIMAGE (B683): the user's Restart / Shut Down (shell verbs, crystal menu) arms a staged image — `SHUTDOWN.REC why=user`, before the dirent flush below. LINE-NEUTRAL append, code first
     if !hung() {
         crate::fs::pathauth::save_before_power(); // F12 (SR10448): before the flush below
-        let _ = crate::prefs::last_word();
     }
     let flushed = crate::fs::fat::dirent_pending() && !hung();
     flush_owed();

@@ -1,5 +1,6 @@
 # `UNAOS_SELFBUILD_LIST=selfbuild-savecut ./arroyo test-selfbuild 600` (LEDGER SR11074): the settings queue, then the machine cut twice with it full.
 # The guest resets itself; the last verdict line comes from its third boot, before any sign-in.
+settingsflow @90
 savequeue @180
 viewkept @120
 savecut @120
