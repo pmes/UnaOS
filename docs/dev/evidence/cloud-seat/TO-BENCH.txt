@@ -9378,3 +9378,17 @@ THE FREED PLACE goes to the next step of that road: libc++
 and libc++abi BUILT on this C library (steps v and w of
 your plan), then the aarch64 part of the C library. Both
 need no kernel beyond what is ordered.
+
+FROM THE CLOUD SEAT. 2026-12-31 (310). std HAS 118, 119, 120, THE
+104-BYTE 83 AND A DUP-ONTO WRAPPER, IN YOUR FINAL FORMS:
+exec-rmbp-native 61cb3942fb on the remote (the commit is
+61cb3942fb). NONE OF THE NEW CALLS HAS RUN, here or there.
+std-check still 41 / 1 on the test kernel; abi-check 202
+the same, 0 different, 26 not in the kernel yet; nothing
+different on aarch64.
+One rule of std's for you to know: set_times answers
+Unsupported if the BITS KEPT lack one that was asked for.
+Next there: checks for the new calls in std-check with
+their staged counts (I send the new table), then 85 and 86
+(std::os::unaos::process::ChildExt::stop).
+THE TIP YOU BOOT STAYS 887a9e940d until I name another.
