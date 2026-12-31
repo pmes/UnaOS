@@ -221,12 +221,13 @@ fn a_film_may_be_entered_where_a_refresh_begins() {
             }
             let whole = |r: std::ops::Range<i64>| r.map(|k| (k, 50)).collect::<Vec<_>>();
             assert_eq!(play(&mut d, &refresh(true)[at..]), (whole(at as i64 + 3..40), vec![]), "at {at}, sought {sought}");
-            assert_eq!(d.lost_pictures(), 0, "at {at}, sought {sought}");
+            assert_eq!((d.lost_pictures(), d.lead_in_pictures()), (0, 3), "at {at}, sought {sought}: three are not shown, and none is lost");
             d.reset();
             let mut f = refresh(true);
             f[at + 1].1 = raw(0x61, &[0x80]);
             let (shown, failed) = play(&mut d, &f[at..]);
             assert_eq!((shown, failed.len(), d.lost_pictures()), (whole(at as i64 + 11..40), 10, 10), "at {at}, sought {sought}, the next one unread");
+            assert_eq!(d.lead_in_pictures(), 4);
         }
     }
     // a B picture shown before the named one is passed over too, though decoded behind it
@@ -236,7 +237,62 @@ fn a_film_may_be_entered_where_a_refresh_begins() {
     f.push((101, slice(p(0x01, 5, 12, 13), Mbs::Copy(4))));
     let mut d = decoder();
     assert_eq!(play(&mut d, &f), (vec![(11, 50), (101, 50)], vec![]));
-    assert_eq!(d.lost_pictures(), 0);
+    assert_eq!((d.lost_pictures(), d.lead_in_pictures()), (0, 4));
+}
+
+/// Behind a refresh that is over, a picture that takes a frame of an allowed gap takes one that was never there: it is lost, and counted, and the next
+/// refresh brings the film back. The refresh is a film's entry, or what ends an earlier loss.
+#[test]
+fn a_gap_behind_a_refresh_is_not_shown_as_right() {
+    let whole = |r: std::ops::Range<i64>| r.map(|k| (k, 50)).collect::<Vec<_>>();
+    for entered in [true, false] {
+        let mut f = refresh(true);
+        f[5].1 = raw(0x61, &[0x80]);
+        f.drain(13..15);
+        f.drain(..if entered { 8 } else { 0 });
+        let mut d = decoder_of(&sets_with(true));
+        let (shown, failed) = play(&mut d, &f);
+        assert_eq!(shown, [whole(if entered { 11..13 } else { 0..5 }), whole(if entered { 19..19 } else { 11..13 }), whole(19..40)].concat(), "entered {entered}");
+        assert_eq!((failed, d.lost_pictures()), (if entered { (15..19).collect() } else { (5..11).chain(15..19).collect() }, if entered { 4 } else { 10 }), "entered {entered}");
+    }
+}
+
+/// A recovery point is its own picture's: where that one is lost unread, the next is not taken for it.
+#[test]
+fn a_recovery_point_goes_with_its_picture() {
+    let mut f = refresh(true);
+    f[5].1 = raw(0x61, &[0x80]);
+    f[8].1 = [recovery(3), raw(0x61, &[0x80])].concat();
+    let mut d = decoder();
+    assert_eq!(play(&mut d, &f), ((0..5).chain(19..40).map(|k| (k, 50)).collect(), (5..19).collect()));
+    assert_eq!(d.lost_pictures(), 14);
+}
+
+/// A film entered at a picture that is no IDR one, and then one that forgets all others, whose order counts begin at 0 again: a loss behind that is one,
+/// though its order count is below the entry's.
+#[test]
+fn a_loss_behind_new_order_counts_is_told() {
+    let f = [
+        (0, slice(p(0x61, 7, 5, 9), Mbs::Own(70, 4))),
+        (1, slice_with(p(0x61, 7, 6, 12), Mbs::Own(90, 4), None, &[5])),
+        (2, copy(1, 2)),
+        (3, copy(2, 4)),
+        (4, idr(0, 50, 4)),
+    ];
+    let mut d = decoder();
+    assert_eq!((play(&mut d, &f), d.lost_pictures()), ((vec![(0, 70), (1, 90), (4, 50)], vec![2, 3]), 2));
+}
+
+/// Two pictures lost in one chunk of a byte stream, a delimiter between them, are two.
+#[test]
+fn two_losses_in_one_chunk_are_two() {
+    let (delimiter, bad) = (raw(0x09, &[0xF0]), raw(0x61, &[0x80]));
+    let mut d = decoder();
+    d.decode_annexb(&idr(0, 50, 4)).unwrap();
+    d.end_access_unit();
+    assert!(d.decode_annexb(&[delimiter.clone(), bad.clone(), delimiter, bad].concat()).is_err());
+    d.end_access_unit();
+    assert_eq!(d.lost_pictures(), 2);
 }
 
 /// A lost picture that no other refers to needs no place, so it moves none out before its time.
@@ -439,6 +495,34 @@ fn a_marked_sample_without_a_picture_lets_go_of_the_old_ones() {
     }
 }
 
+/// The same behind a group of one picture: two marked samples in a row, the second empty. The next picture is not marked, so the file does not mark every
+/// one, and the empty one was the first picture of a group.
+#[test]
+fn a_marked_sample_without_a_picture_behind_a_group_of_one() {
+    for odd in [vec![], sample(&raw(0x06, &[5, 1, 9, 0x80])), sample(&sets())] {
+        let mut d = decoder();
+        let mut shown = Vec::new();
+        for (k, (key, data)) in [(true, sample(&idr(0, 50, 4))), (true, odd), (false, sample(&copy(1, 4))), (false, sample(&copy(2, 4))), (true, sample(&idr(0, 60, 4))), (false, sample(&copy(1, 4)))].iter().enumerate() {
+            (d.set_key(*key), d.set_tag(k as i64));
+            assert_eq!(d.decode_sample(data).is_err(), k == 2 || k == 3, "{k}");
+            shown.extend(d.take_frames().iter().map(grey));
+        }
+        d.flush();
+        shown.extend(d.take_frames().iter().map(grey));
+        assert_eq!((shown, d.lost_pictures()), (vec![(0, 50), (4, 60), (5, 60)], 3));
+    }
+}
+
+/// A missing first picture is counted once, though the next sample cannot be read either.
+#[test]
+fn a_missing_picture_is_not_counted_twice() {
+    let mut d = decoder();
+    for (key, data, lost) in [(true, sample(&idr(0, 50, 4)), 0), (false, sample(&copy(1, 4)), 0), (true, sample(&sets()), 0), (false, vec![0, 0, 9, 9, 0x65], 1), (false, sample(&copy(1, 4)), 2)] {
+        d.set_key(key);
+        assert_eq!((d.decode_sample(&data).is_err(), d.lost_pictures()), (lost > 0, lost));
+    }
+}
+
 /// Marks that say nothing of a loss: on parameter sets before the picture they belong to, and on every sample of a file.
 #[test]
 fn a_mark_alone_is_no_loss() {
@@ -446,8 +530,8 @@ fn a_mark_alone_is_no_loss() {
         let (mut d, mut n) = (decoder(), 0);
         for (tag, data) in film(3) {
             let first = tag % 10 == 0;
-            if (first && !every) || (every && tag % 10 > 1) {
-                d.set_key(true);
+            if first || every {
+                d.set_key(tag > 0); // an empty one at the head of a film is its first picture gone
                 assert_eq!(d.decode_sample(&if every { vec![] } else { sample(&sets()) }), Ok(()), "before {tag}");
             }
             d.set_key(first || every);

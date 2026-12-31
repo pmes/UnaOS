@@ -198,6 +198,15 @@ impl Default for Mb {
     }
 }
 
+/// A picture decoded over what is lost, because a refresh is under way or over (SR11080).
+pub struct Over {
+    /// A block took some of what is lost.
+    pub took: core::cell::Cell<bool>,
+    /// The refresh is over: the stream says that its pictures are right. A block that takes a frame of a gap then takes what was never there, and its
+    /// picture is lost like any other's.
+    pub settled: bool,
+}
+
 /// Everything decoding the macroblocks of one slice reads and writes.
 pub struct SliceCtx<'a> {
     pub sps: &'a Sps,
@@ -215,7 +224,7 @@ pub struct SliceCtx<'a> {
     /// RefPicList0 / RefPicList1 as DPB indices (`usize::MAX` = "no reference picture").
     pub lists: [&'a [usize]; 2],
     /// Behind a recovery point (D.1.8) a lost picture is predicted from all the same, or any there is where there is none, and this says so (SR11080).
-    pub over: Option<&'a core::cell::Cell<bool>>,
+    pub over: Option<&'a Over>,
     /// QPY of the previous macroblock in decoding order (QPY,PRED, 7.4.5).
     pub qp: i32,
     /// mb_qp_delta of the previous macroblock in the slice was non-zero (9.3.3.1.1.5).

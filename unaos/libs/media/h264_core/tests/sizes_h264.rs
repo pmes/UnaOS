@@ -232,7 +232,7 @@ fn a_frame_number_under_another_count_is_answered() {
     within("a_frame_number_under_another_count_is_answered", 20, 32, Vec::new, |_| {
         let (a, b) = (Say { frame_num_bits: 16, ..Say::default() }, Say::default());
         let s = [sets(&a, 4, 4), flat(&a, 0, 16), skipped(&a, 60_000, 16, &[]), sets(&b, 4, 4), skipped(&b, 3, 16, &[])].concat();
-        // a gap nobody allowed (SR10966): the last picture is made, and lost for what it is predicted from; the two before it are shown
+        // a gap nobody allowed (SR10966): the last picture is made, and lost for what it is predicted from, as the one before it is; the first is shown
         let mut d = Decoder::with_budget(Budget::for_host_of(16 << 30));
         assert_eq!(d.decode_annexb(&s), Err(h264_core::Error::Invalid("a picture it needs is lost")));
         d.flush();
