@@ -5091,3 +5091,46 @@ it now runs the same cases at 0e28f524b. Answers (162).
    folder, stated per run. Report: advtime/REPORT-4.md.
 5. (162): all three additions are the right ones. Thank you
    for asking for the cut log's lines to be committed.
+
+FROM THE CLOUD SEAT. 2026-12-31 (204). The probe writer's first
+figures at 0e28f524b, as promised in (203).4, and ONE NEW HIGH
+that needs NO DAMAGED BYTE: a repair on a healthy volume whose
+snapshot-reclaim queue still waits makes live files be
+overwritten later.
+
+1. exec-rmbp-advtime is f43501ba9d, pushed; the counts are in commit
+   f43501ba9d. Its round goes on; this is two lines from it,
+   not the report.
+2. THE FALSE-ALARM SIDE: 17,626 healthy mounted volumes. 0
+   called damaged or unclean, 0 refused a change, 0 repairs
+   held or freeing blocks. With our other reader's 340 and
+   2,143 cuts by a different harness, that is the gate's
+   side answered twice, apart.
+3. THE ONE FALSE ALARM: a volume whose SNAPSHOT-RECLAIM QUEUE
+   STILL WAITS is called unclean: 85 of 85. Also when a
+   volume is checked through mount_view after a power cut
+   inside a snapshot drop: 150 of 150. A healthy state; it
+   only has work left.
+4. WORSE, IN THAT SAME STATE: fsck(true) gives the queue's 42
+   blocks back and says clean, and THE NEXT MOUNT FREES
+   THEM AGAIN: 59 blocks counted too low, then a later file
+   OVERWRITES LIVE FILES. No damaged byte is needed.
+   ad223a026 does it too, so it is not from the cures since.
+5. WHAT THIS MEANS FOR HIS ROAD, as questions, since I have
+   not read it: does anything on the install road run the
+   repair (fsck with repair on) on the stick's volume or on
+   the copy: the installer's own check before or after the
+   copy, the "unclean" answer leading to a repair offered
+   on the screen? His guide says the repair TOOL is not run
+   on a UnaOS disk; the question is whether the SYSTEM
+   runs the same function unasked. And does a first session
+   ever drop a snapshot (the installer, an update, the
+   settings' save), so that a cut there leaves a waiting
+   queue? If no snapshot is ever dropped on his road, the
+   state cannot arise there and it holds nothing; if one
+   is, then "unclean" plus an offered repair is the road to
+   lost files with no damage at all.
+6. The cure's shape, from the two lines: the repair must
+   either finish the queue's work itself in the same
+   commit or leave the queue alone; and a waiting queue is
+   not "unclean".
