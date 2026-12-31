@@ -2040,7 +2040,11 @@ fn scan_gpt(dev_blocks: u64, source: BlockSource) -> Result<FatFs, FatError> {
     let read = |(first_lba, sectors): (u64, u64)| {
         let mut pbs = [0u8; SECTOR_SIZE];
         if let Err(e) = read_sector(source, first_lba, &mut pbs) {
-            serial_println!("[fat] probe handle={:?} gpt lba={} unreadable ({:?}) -> refused, never the next partition", handle_of(source), first_lba, e); // BUSYLEFT (SR10242): an unreadable candidate is the answer, never skipped for the next
+            // BUSYLEFT (SR10242): the answer when it comes first and the loader's volume is not found; until that is known it is passed over.
+            static PASSED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+            if boot.is_none() || !PASSED.swap(true, core::sync::atomic::Ordering::Relaxed) {
+                serial_println!("[fat] probe handle={:?} gpt lba={} unreadable ({:?}) -> {}", handle_of(source), first_lba, e, if boot.is_none() { "refused, never the next partition" } else { "passed over while the loader's volume is sought (said once)" });
+            }
             return Err(e);
         }
         // PARTITION (GR9): bounded by the GPT entry's own extent, exactly as the MBR branch is

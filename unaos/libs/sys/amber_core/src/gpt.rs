@@ -583,8 +583,9 @@ pub fn read_table_with<F: FnMut(u64, &mut [u8]) -> bool>(total: u64, mut read: F
 pub const MAX_CANDIDATES: usize = 128;
 
 /// Which of a table's volumes a system reads: the one whose serial the loader named (`boot`), wherever it stands in the table; else
-/// the first. `read` gives a partition's serial and volume, or `None` when it holds none; its error is the answer at once, for the
-/// partition that cannot be read may be the one. Returns the partition's place in `spans` with the volume.
+/// the first. `read` gives a partition's serial and volume, or `None` when it holds none. Without `boot`, or when nothing matches,
+/// the answer is that of the first partition that is not `None`, be it a volume or an error; an error elsewhere is passed over.
+/// Returns the partition's place in `spans` with the volume.
 pub fn choose_volume<T, E>(
     spans: &[(u64, u64)],
     boot: Option<u32>,
@@ -592,11 +593,16 @@ pub fn choose_volume<T, E>(
 ) -> Result<Option<(usize, T)>, E> {
     let mut first = None;
     for (i, &span) in spans.iter().enumerate().take(MAX_CANDIDATES) {
-        let Some((serial, volume)) = read(span)? else { continue };
-        if boot.is_none() || boot == Some(serial) {
-            return Ok(Some((i, volume)));
+        let r = match read(span) {
+            Ok(None) => continue,
+            Ok(Some((serial, volume))) if boot == Some(serial) => return Ok(Some((i, volume))),
+            Ok(Some((_, volume))) => Ok(Some((i, volume))),
+            Err(e) => Err(e),
+        };
+        if boot.is_none() {
+            return r;
         }
-        first = first.or(Some((i, volume)));
+        first = first.or(Some(r));
     }
-    Ok(first)
+    first.unwrap_or(Ok(None))
 }
