@@ -1620,7 +1620,7 @@ impl<D: BlockDevice> UnaFS<D> {
         // VERSIONSCOMPAT (SR154): a root with ROCOMPAT bits this build does not know mounts READ-ONLY —
         // nothing is drained (the drain is a commit); the queue waits for a reader that knows them.
         if fs.standing_gate().is_ok() {
-            match fs.reclaim_drain() {
+            match fs.reclaim_drain_looked(true) {
                 // FSCKFREE (SR10912): what is queued stays in use, and the volume opens, or nothing could mend it.
                 Err(e) if crate::fsck::of_the_record(&e) => crate::warnlog::warn(&format!("[UNAFS] :: the reclaim queue waits: {e}; `unafs fsck` says what to do")),
                 r => r?,
@@ -6343,15 +6343,26 @@ impl<D: BlockDevice> UnaFS<D> {
     /// [`snapshot_reach`](Self::snapshot_reach), and whether every inode in it was read whole. FSCKFREE (SR10912): one that was
     /// not gives its own block only, so no list of blocks to free is ever made from it.
     pub(crate) fn snapshot_reach_seen(&mut self, imap_block: u64, imap_leaves: u64) -> Result<(Vec<u64>, bool), FileSystemError> {
-        let mut whole = true;
         let block_count = self.superblock.block_count;
         // UNAFSMAP: the retained map's own shape (a snapshot taken before a
         // v6 → v7 migration keeps its legacy map) — sniffed off its top node.
         let (imap, tree) =
             Self::load_imap_via(&mut self.device, block_count, imap_block, imap_leaves, None, None)?;
         let mut blocks: Vec<u64> = tree.blocks().collect();
+        let whole = self.reach_each(&imap, &mut |b| {
+            blocks.extend_from_slice(b);
+            true
+        })?;
+        Ok((blocks, whole))
+    }
+
+    /// The blocks of each inode of `imap`, its own first, given to `each` until that says no. `false` = not every one was read whole,
+    /// or `each` ended it.
+    fn reach_each(&mut self, imap: &[u64], each: &mut dyn FnMut(&[u64]) -> bool) -> Result<bool, FileSystemError> {
+        let block_count = self.superblock.block_count;
+        let (mut whole, mut blocks) = (true, Vec::new());
         {
-            for &inode_pb in &imap {
+            for &inode_pb in imap {
                 // Unallocated inode-map slots are zero (imap leaves are
                 // zero-filled beyond the last live id) — nothing to reach.
                 if inode_pb == 0 {
@@ -6362,6 +6373,7 @@ impl<D: BlockDevice> UnaFS<D> {
                         "snapshot imap entry out of bounds",
                     ));
                 }
+                blocks.clear();
                 blocks.push(inode_pb);
                 let mut ib = alloc::vec![0u8; BLOCK_SIZE as usize];
                 self.device.read_block(inode_pb, &mut ib)?;
@@ -6379,9 +6391,12 @@ impl<D: BlockDevice> UnaFS<D> {
                     }
                     Err(e) => return Err(e),
                 }
+                if !each(&blocks) {
+                    return Ok(false);
+                }
             }
         }
-        Ok((blocks, whole))
+        Ok(whole)
     }
 
     /// The blocks one inode block of a snapshot names, beside itself. `false` (and none) = it was not read whole.
@@ -6894,7 +6909,7 @@ impl<D: BlockDevice> UnaFS<D> {
         self.write_gate()?; // UNAFSCONTRACT2 (SR10246): refused before any I/O on a non-Settled instance
         self.snapshot_drop_enqueue(generation)?;
         // Eager drain (v1): decref the enqueued blocks, empty the queue, commit.
-        self.reclaim_drain()
+        self.reclaim_drain_looked(false)
     }
 
     /// The FIRST, atomic half of [`snapshot_drop`]: remove the index entry and
@@ -6985,6 +7000,77 @@ impl<D: BlockDevice> UnaFS<D> {
             self.txn_unwind();
         }
         r
+    }
+
+    /// QUEUECHECK (SR10912): the drain, unless the queue names a block somebody else has: one flipped bit in it, or in an inode of the
+    /// snapshot before the drop, would give a live block back. Then nothing is freed, the queue stays, and that is no error. So it is with a
+    /// record nobody can read, which can be the owner. No time for the look: the mount leaves the queue to the next one (`waits`), a drop
+    /// goes on as it always did.
+    fn reclaim_drain_looked(&mut self, waits: bool) -> Result<(), FileSystemError> {
+        self.standing_gate()?;
+        let queue = self.reclaim_queue()?;
+        if queue.is_empty() {
+            return Ok(());
+        }
+        // Whatever ends the look early, the device too, is no ground to free and none to refuse the mount.
+        match self.queue_is_sound(&queue).unwrap_or(Some(false)) {
+            Some(false) => {
+                crate::warnlog::warn("[UNAFS] :: work left, held back: the blocks of a deleted snapshot stay in use, for one of them can be a live file's; `unafs fsck` says what to do");
+                Ok(())
+            }
+            None if waits => {
+                crate::warnlog::warn("[UNAFS] :: work left, held back: no time now to look through the volume; the blocks of a deleted snapshot stay in use until a later mount or `unafs fsck --repair`");
+                Ok(())
+            }
+            _ => self.reclaim_drain(),
+        }
+    }
+
+    /// Is every block of the queue that the live tree or a kept snapshot names too counted for all of them and the queue, and every record
+    /// read whole? (One that nobody else names can be given back whatever its count.) One walk of the volume, reads only; its memory is the queue's and one inode's. `None` = no time, or not here.
+    fn queue_is_sound(&mut self, queue: &[ReclaimEntry]) -> Result<Option<bool>, FileSystemError> {
+        use crate::refmap::REFS_PER_LEAF;
+        let Some(from) = crate::clock::look_from() else { return Ok(None) };
+        let block_count = self.superblock.block_count;
+        let mut want: Vec<(u64, u64, u64)> = Vec::new(); // block, times in the queue, times elsewhere
+        want.try_reserve_exact(queue.iter().map(|e| e.blocks.len()).sum()).map_err(|_| FileSystemError::OutOfMemory)?;
+        // One the drain passes over frees nothing.
+        want.extend(queue.iter().flat_map(|e| &e.blocks).filter(|b| **b > ROOT_BLOCK && **b < block_count).map(|b| (*b, 1, 0)));
+        want.sort_unstable();
+        want.dedup_by(|b, a| a.0 == b.0 && { a.1 = a.1.saturating_add(b.1); true });
+        fn name(want: &mut [(u64, u64, u64)], blocks: &[u64]) {
+            for b in blocks {
+                if let Ok(i) = want.binary_search_by_key(b, |w| w.0) {
+                    want[i].2 = want[i].2.saturating_add(1);
+                }
+            }
+        }
+        let own: Vec<u64> = self.map_blocks().collect();
+        name(&mut want, &own);
+        let live = self.imap_ref().to_vec();
+        let mut late = false;
+        let mut each = |blocks: &[u64]| {
+            name(&mut want, blocks);
+            late = !crate::clock::look_on(from);
+            !late
+        };
+        let mut whole = self.reach_each(&live, &mut each)?;
+        for snap in self.snapshot_index()? {
+            let (imap, own) = self.snapshot_map(snap.imap_block, snap.imap_leaves)?;
+            whole = whole && each(&own) && self.reach_each(&imap, &mut each)?;
+        }
+        if late {
+            return Ok(None);
+        }
+        let (mut leaf, mut counts) = (u64::MAX, Vec::new());
+        for (b, queued, others) in want.into_iter().filter(|w| w.2 != 0) {
+            if b / REFS_PER_LEAF != leaf {
+                leaf = b / REFS_PER_LEAF;
+                counts = self.refmap.leaf_counts(&mut self.device, leaf)?;
+            }
+            whole = whole && counts.get((b % REFS_PER_LEAF) as usize).is_some_and(|c| u64::from(*c) >= queued.saturating_add(others));
+        }
+        Ok(Some(whole))
     }
 
     fn reclaim_drain_inner(&mut self) -> Result<(), FileSystemError> {

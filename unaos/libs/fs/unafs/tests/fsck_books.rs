@@ -626,6 +626,8 @@ fn a_flipped_queue_frees_no_live_block_at_the_mount() {
                 assert!(rep.is_clean(), "bit {bit}: {:?}", rep.why());
                 assert!(whole_after_new_files(&mut fs, r, &ids), "bit {bit}: after the repair");
                 mended += 1;
+            } else {
+                panic!("bit {bit}: no way out: {:?}", rep.why());
             }
         }
     }

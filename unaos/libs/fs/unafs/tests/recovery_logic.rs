@@ -172,26 +172,15 @@ fn reclaim_queue_enqueue_is_durable_and_mount_drains_it() {
     let mut fs = fresh_fs(5000);
     let root = fs.superblock().root_inode;
 
-    // Model a dropped root's residue the way K8b's drop path will: blocks
-    // whose only remaining holder is the queue entry. Here: a file's blocks,
-    // unlinked (tree reference gone) — the queue entry then carries them.
-    // Drain's decref saturates at 0, so the mechanism under test is the
-    // DURABILITY of the enqueue and the DRAIN-TO-EMPTY mount policy.
+    // A dropped snapshot's residue: a file only the snapshot still held.
+    // (QUEUECHECK SR10912: blocks already freed are not that; the enqueue
+    // itself takes one of them again, and the mount then holds the queue back.)
     let f = fs.create_file(root, "snapdata.bin".into()).unwrap();
     fs.write_data(f, 0, &vec![0x5A; 2 * BLOCK_SIZE as usize])
         .unwrap();
-    let inode = fs.read_inode(f).unwrap();
-    let mut blocks: Vec<u64> = Vec::new();
-    for e in &inode.chunks {
-        for i in 0..e.length.div_ceil(BLOCK_SIZE) {
-            blocks.push(e.physical_block + i);
-        }
-    }
-    assert_eq!(blocks.len(), 2);
+    let g = fs.snapshot_create("s".into(), "k".into(), 1).unwrap();
     fs.unlink(root, "snapdata.bin").unwrap();
-
-    let generation = fs.root_generation();
-    fs.reclaim_enqueue(ReclaimEntry { generation, blocks }).unwrap();
+    fs.snapshot_drop_enqueue(g).unwrap();
 
     // The enqueue is durable — visible through a fresh read of the object —
     // and a remount finds the pending queue and DRAINS it (eager v1).
@@ -241,10 +230,9 @@ fn a_view_reads_around_a_pending_reclaim_queue_and_writes_nothing() {
     fs.write_data(keep, 0, b"accounts").unwrap();
     let gone = fs.create_file(root, "gone.bin".into()).unwrap();
     fs.write_data(gone, 0, &vec![0x5A; 2 * BLOCK_SIZE as usize]).unwrap();
-    let blocks: Vec<u64> = fs.read_inode(gone).unwrap().chunks.iter().flat_map(|e| (0..e.length.div_ceil(BLOCK_SIZE)).map(move |i| e.physical_block + i)).collect();
+    let g = fs.snapshot_create("s".into(), "k".into(), 1).unwrap();
     fs.unlink(root, "gone.bin").unwrap();
-    let generation = fs.root_generation();
-    fs.reclaim_enqueue(ReclaimEntry { generation, blocks }).unwrap();
+    fs.snapshot_drop_enqueue(g).unwrap();
     let device = fs.test_device_mut().clone();
     drop(fs);
 

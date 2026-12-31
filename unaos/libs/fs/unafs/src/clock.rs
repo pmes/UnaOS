@@ -31,6 +31,10 @@ use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 static CLOCK_HOOK: AtomicUsize = AtomicUsize::new(0);
 /// The same for the clock with nanoseconds, a `fn() -> Now`; it goes before [`CLOCK_HOOK`].
 static FINE_HOOK: AtomicUsize = AtomicUsize::new(0);
+/// QUEUECHECK (SR10912): a `fn() -> Option<u64>`, see [`set_look_hook`].
+static LOOK_HOOK: AtomicUsize = AtomicUsize::new(0);
+/// How long a look may take where a look hook is set, in ms. Below the time the kernel waits for a mount.
+const LOOK_MS: u64 = 1000;
 
 /// A moment as a volume keeps it: unix seconds and the nanoseconds inside the second. (0, 0) = unknown.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -93,6 +97,22 @@ pub fn set_floor(secs: u64) {
 /// That first time: a millisecond into the day, so that it is not taken for a round-up (`fs::lead_of`).
 pub(crate) fn floor() -> Stamp {
     Stamp { secs: FLOOR.load(Ordering::Relaxed), ns: 1_000_000 }
+}
+
+/// Where a mount or a drop may look through the whole volume before it frees a deleted snapshot, and for how long: the hook answers a
+/// running count of ms, or `None` = not here (a lock is held, interrupts are masked). Without a hook there is no limit.
+pub fn set_look_hook(hook: fn() -> Option<u64>) {
+    LOOK_HOOK.store(hook as usize, Ordering::Release);
+}
+
+/// The look's clock: when it began. `None` = not here.
+pub(crate) fn look_from() -> Option<u64> {
+    hook::<Option<u64>>(&LOOK_HOOK).map_or(Some(0), |f| f())
+}
+
+/// May the look that began at `from` go on?
+pub(crate) fn look_on(from: u64) -> bool {
+    hook::<Option<u64>>(&LOOK_HOOK).is_none_or(|f| f().is_some_and(|now| now.saturating_sub(from) < LOOK_MS))
 }
 
 /// Install a clock with nanoseconds.

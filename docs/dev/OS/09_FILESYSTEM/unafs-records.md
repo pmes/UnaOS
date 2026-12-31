@@ -232,6 +232,12 @@ Two names of one inode before version 6, where nothing says which is right, and 
 **A queue that waits is no damage** (QUEUEWAITS, SR10912). A power cut inside the deletion of a snapshot leaves its blocks on the reclaim queue, each with one
 reference, until the next mount gives them back. The walk counts those references (`waiting_blocks`); the volume is clean, and a repair leaves queue and counts
 as they are.
+**A queue is not believed** (QUEUECHECK, SR10912). Before a mount gives a queue's blocks back it looks through the live tree and every kept snapshot, and so
+does the drop of a snapshot. If one of the blocks belongs to somebody else too and is not counted for all of them, or a record cannot be read whole, nothing is
+freed and the queue stays: one log line, no error, the mount succeeds. What frees it: where nothing is damaged, the next mount. Where the number is wrong, `fsck`
+calls the block counted too low and names the inode that has it, which may be sound (nothing says which of the two pointers is wrong, so the volume is not
+clean): a person looks at that file, `--repair --accept` it, and the next mount frees the rest. The kernel looks for 1 s at most, and only at a mount outside the
+volume lock; when that is over the queue waits for a later mount or the host tool. A drop in the kernel runs under the lock and does not look.
 **An inode that names a parent which does not name it**, nor any other folder does, is named by `fsck` (`nameless_inodes`); the volume is
 not clean, and a repair with nothing in doubt puts it back into that folder under its own name (`found-<id>` if that is taken, then `found-<id>-2` and so on; into the top
 folder if its own is no more, and there it is the kernel's if it has no `owner`). An inode with parent 0 was given no folder and is not judged; before
@@ -258,8 +264,8 @@ the count by itself while anything is in doubt, for the low count is the only si
 `--accept`. A name without an inode: `--forget`. A snapshot, also one whose map does not load (`damaged_snapshots`): `--forget-snapshot`. No act: an inode map or
 reference map of the live volume that does not load; `fsck` ends with the error, which is logged, and writes nothing.
 No snapshot is made over an inode not read whole, `get_attribute` of an access row there is an error, and a name holds no NUL.
-**Not closed:** a piece that parses and points at a wrong block inside the volume is believed by every delete, write and truncate, and
-so are the numbers in the reclaim queue. That needs a check over the record and over the queue.
+**Not closed:** a piece that parses and points at a wrong block inside the volume is believed by every delete, write and truncate. That
+needs a check over the record.
 
 **`fsck --repair` is all or nothing.** It lowers a count only when every record of the volume says for certain what it owns.
 An inode is damaged (`damaged_inodes`) when it does not parse or is not read whole, when it names a block past the volume or one

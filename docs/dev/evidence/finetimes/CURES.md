@@ -508,7 +508,7 @@ Its figures are of c14c138ce and ad223a026. "Cured at" = the commit that has the
 | one more mount brings the old date back (F2) | **open** | the same rule (4) |
 | a clock a little behind is missed on a volume without a mark (F3) | **open** | probe a04, left out as red; the same rule (4) |
 | `touch` does not use the cure (F7) | **not ours** | `linuxabi/meta.rs:106`, SR11061, the self-hosting builder after the merge; the crate's `stamp_of` is there since 6efe1fb62 |
-| a program's own time can become the volume's mark (F6) | cured at the commit that brings this section | probe e17: only the change time is asked, which no program gives |
+| a program's own time can become the volume's mark (F6) | cured at 2bc31e769 | probe e17: only the change time is asked, which no program gives |
 | a name with a NUL stopped changes and repair (F4) | cured at 0d178cc0f | no such name is made |
 | one bit in unused bytes stopped changes and repair (F4) | cured at 9edb7a51c | probe; the next write lays it over |
 | a healthy file with a hole could block repair for good (F5) | the block stays, "for good" cured at 0d178cc0f | read. A hole and a lost piece look alike while a block has no owner. `--accept <file>` ends it, in the host tool |
@@ -522,6 +522,20 @@ Its figures are of c14c138ce and ad223a026. "Cured at" = the commit that has the
 | 3 a lost piece written over: repair says clean, 4,092 bytes stay zero (A2) | **open** | read. A write into a hole of a file is legal, and the live system does not know that a block without an owner exists. The check before the write says it |
 | 4 the root: 409 of 32,768 flips refuse every create (A3) | the refusal stays; a way out since 50e406bff, in the host tool alone | read for the 409. `--accept` makes a folder that does not read anew under its number and its files come back. **Open: no kernel file calls it** (8) |
 | 5 repair stamps a damaged name over the good one (A4) | **open** | read. The list and the inode disagree and neither has a checksum. Since 91dabb974 the wrong one is known when the damaged name is another file's too; else the list wins, as before. The name index is a third copy and could decide |
-| 6 one bit in the reclaim queue frees live blocks at the mount (A5, k04) | **open** | read. Since 91dabb974 the check counts the queue, so it would see such a bit; but the mount drains without asking it. Cure: a mount that finds a waiting queue runs the check first and leaves the queue when a block is counted too low. It costs one walk of the volume, only after such a cut |
-| 6 one bit in a snapshot's inode, then the snapshot is dropped (A5, w6) | **open** | read. The same check before a drop; there it costs a walk at every drop |
+| 6 one bit in the reclaim queue frees live blocks at the mount (A5, k04) | cured at the commit that brings section 20 | probe |
+| 6 one bit in a snapshot's inode, then the snapshot is dropped (A5, w6) | cured there for the host tool; **open in the kernel** | probe; section 20 |
 | a waiting queue is called unclean, and a repair frees its blocks twice (0e28f524b) | cured at 91dabb974 | probe, versions 3 to 7 |
+
+## 20. The look before a drain (QUEUECHECK)
+
+| | |
+| :--- | :--- |
+| what was | a mount gave back whatever the waiting queue named. One flipped bit in it, 161 of 600, cost a live file its block, with no repair involved |
+| the rule | a queue is drained only if every block of it that the live tree or a kept snapshot has too is counted for all of them, and every record was read whole. Else it stays: one log line, no error |
+| ran | 600 flips of the queue: 201 held back, none lost a live block. 114 of the held ones were tried further: `--accept` of the file the check names, the next mount drains, all clean. 10 flips of a pointer in a snapshot's inode, then the drop: 2 held back, none lost |
+| "work left, held back", never "not clean"? | so where the kernel had no time to look, or the block is sound and somebody else's record is damaged. **Not where the queue's own number is wrong**: then a file and the queue name one block counted once, and nothing on the disk says which of the two pointers is the flipped one. If it is the file's, its true contents are the blocks that look free. A repair that decided this by itself would free live data half the time. So the check names the file and a person decides |
+| what the look reads | the images of the 4 GiB card, opened read only on the host: 2,384 files 3,058 reads; 5,690 files 7,277; 19,432 files 25,157 (a mount without a queue: 14, 21, 53). Time there 19, 45 and 116 ms, out of the host's cache. **On a real disk not measured**; at 0.1 ms a read it would be 0.3 s, 0.7 s and 2.5 s |
+| when | only when a queue waits: after a power cut inside the deletion of a snapshot, or while one is held back (then at every mount) |
+| under what, in the kernel | read. `prebind` mounts before it takes the `MOUNT` lock, with interrupts open, holding the commit ticket (x86) or the bind latch; a caller with a small stack waits for the task `unafs-bind`, at most 1.5 s. The look ends after 1 s. **Whoever asks first for the volume waits that long**, a drawing task too. Under the lock or masked it is not made and the queue waits; at boot before there is a task it is made |
+| what that leaves | a volume too large for 1 s is never drained by the kernel. The blocks stay in use, nothing is lost, and `unafs fsck --repair` on the host drains when it mounts. To mend it: a worker that looks in pieces and starts again when the volume changed. **A row, not built** |
+| the drop in the kernel | `snap drop` runs under the volume lock, masked. It walks the dropped snapshot there already (2,999, 7,126, 23,804 reads on the same images); the look is as much again, and once more for every other snapshot kept. Not made there. The same worker would do it: the drop only queues, the worker looks and drains. **A row, not built** |

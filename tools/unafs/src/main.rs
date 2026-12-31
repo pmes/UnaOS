@@ -743,7 +743,11 @@ fn print_damage<D: unafs::storage::BlockDevice>(fs: &mut UnaFS<D>, r: &unafs::fs
         println!("  stray bytes          : in snapshots {:?} (nothing is lost; they go when it is dropped)", r.stray_snapshots);
     }
     if r.waiting_blocks != 0 {
-        println!("  waiting to be freed  : {} (of a deleted snapshot; the next mount does it, nothing is wrong)", r.waiting_blocks);
+        println!("  waiting to be freed  : {} (of a deleted snapshot; {})", r.waiting_blocks, if r.is_clean() {
+            "the next mount does it, nothing is wrong"
+        } else {
+            "held back. If a file above is called damaged and reads well, the wrong block number is in this list: --repair --accept <file>, and the next mount frees them"
+        });
     }
     for (dir, n, id) in &r.wrong_names {
         println!("  a name leads astray  : '{n}' in {} says inode {id}, which is not its file (--repair gives the file its name back)", name(dir));

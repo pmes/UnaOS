@@ -38,6 +38,14 @@ fn kernel_now() -> ::unafs::clock::Now {
     ::unafs::clock::of_look(crate::clock::unix_fine_within(LOOKS).map(|r| r.map(|(secs, ns, source)| (secs, ns, set(source)))))
 }
 
+/// QUEUECHECK (SR10912): a mount that finds a deleted snapshot's blocks waiting looks through the volume before it frees them, for 1 s at
+/// most (`unafs::clock`), under the join bound of the bind task (1.5 s). Only where nobody waits masked: the bind runs before the `MOUNT`
+/// hold, on a task with interrupts open; or at boot, before there is a task. Anywhere else the answer is no.
+#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+fn look_clock() -> Option<u64> {
+    (crate::arch::sched::current_id().is_none() || !crate::arch::irqs_masked()).then(|| crate::hidstall::now_us() / 1000)
+}
+
 /// A test holds the volumes' clock at this second; 0 = it runs.
 #[cfg(all(feature = "witness", any(target_arch = "aarch64", feature = "unafs")))]
 pub static HOLD: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
@@ -63,6 +71,7 @@ pub fn install_clock_hook() {
     if !INSTALLED.swap(true, Ordering::AcqRel) {
         ::unafs::clock::set_floor(BUILT);
         ::unafs::clock::set_fine_clock_hook(kernel_now);
+        ::unafs::clock::set_look_hook(look_clock);
     }
 }
 
