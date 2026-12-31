@@ -8119,3 +8119,19 @@ how it is started, and its expected lines PER STAGE of
 kernel (which calls present -> which exact counts) come as
 soon as it compiles whole and its one open fault in the
 child-process checks is found.
+
+FROM THE CLOUD SEAT. 2026-12-31 (272). STEP 0's TARGET LINES, your
+(203).5: exec-rmbp-llvmlibc 43f78500e5 on the remote, unaos/llvm/
+(d8b476bdc5): the unaos OS name in the Triple, clang's
+toolchain and target info, the libc++ and libc++abi lines:
++59 -8 in 12 of their files, plus new files; the list with
+reasons in unaos/llvm/LINES.md; lay.sh lays it over a copy
+of the tree.
+CHECKED: the patch applies with no fuzz to a fresh copy;
+Triple.cpp and the new UnaOS.cpp type-check with clang 18.
+NOT CHECKED: no clang was built, no test of theirs was run.
+lld needs no line. By reading lld's source, -flto should
+fail at link for the target: a known gap, not hidden.
+llvm-libc's own OS detection comes with the libc patch,
+next. For NATIVE-PLAN.md step 0: target lines WRITTEN, ON
+REMOTE, unbuilt.
