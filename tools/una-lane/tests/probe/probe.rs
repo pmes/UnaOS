@@ -478,7 +478,7 @@ extern "C" fn main(sp: *const u64) -> ! {
             let when = [1_000_000_000u64, 123_456_789, 1_100_000_000, 987_654_321];
             say("utimens", sys(280, [CWD, run, at_of(&when), 0, 0, 0]));
             let f = open(b"run.sh\0", 0) as u64;
-            for (n, a) in [("stat", [4, run, bp, 0, 0]), ("fstat", [5, f, bp, 0, 0]), ("newfstatat", [262, CWD, run, bp, 0])] {
+            for (n, a) in [("stat", [4, run, bp, 0, 0]), ("lstat", [6, run, bp, 0, 0]), ("fstat", [5, f, bp, 0, 0]), ("newfstatat", [262, CWD, run, bp, 0])] {
                 say(n, sys(a[0], [a[1], a[2], a[3], a[4], 0, 0]));
                 say("atime", word(&b, 72, 8));
                 say("atime_ns", word(&b, 80, 8));
@@ -489,6 +489,15 @@ extern "C" fn main(sp: *const u64) -> ! {
             say("statx", sys(332, [CWD, run, 0, 0xfff, bp, 0]));
             say("xmtime", word(&b, 112, 8));
             say("xmtime_ns", word(&b, 120, 4));
+            // the two older calls: seconds and microseconds
+            let us = [1_200_000_000u64, 654_321, 1_300_000_000, 123_456];
+            for (n, a) in [("utimes", [235, run, at_of(&us), 0]), ("futimesat", [261, CWD, run, at_of(&us)])] {
+                sys(280, [CWD, run, at_of(&when), 0, 0, 0]);
+                say(n, sys(a[0], [a[1], a[2], a[3], 0, 0, 0]));
+                s3(4, run, bp, 0);
+                say("us_mtime", word(&b, 88, 8));
+                say("us_mtime_ns", word(&b, 96, 8));
+            }
             say("utimens_out", sys(280, [CWD, at(b"/etc/passwd\0"), 0, 0, 0, 0]));
             say("utimens_none", sys(280, [CWD, at(b"nope\0"), 0, 0, 0, 0]));
             say("utimens_flag", sys(280, [CWD, run, 0, 0x1000, 0, 0]));

@@ -418,7 +418,8 @@ fn a_layer_that_keeps_times_dates_and_open_files() {
     let Some(r) = ask("kept", &[], &base) else { return };
     let (s, d) = (0o100755, 1_100_000_000);
     for (k, v) in [
-        ("mode_script", s), ("mode_plain", 0o100644), ("mode_noexec", s), ("utimens", 0), ("stat", 0), ("fstat", 0), ("newfstatat", 0), ("statx", 0),
+        ("mode_script", s), ("mode_plain", 0o100644), ("mode_noexec", s), ("utimens", 0), ("stat", 0), ("lstat", 0), ("fstat", 0), ("newfstatat", 0), ("statx", 0),
+        ("utimes", 0), ("futimesat", 0), ("us_mtime", 1_300_000_000), ("us_mtime_ns", 123_456_000),
         ("mtime", d), ("mtime_ns", 987_654_321), ("atime", 1_000_000_000), ("atime_ns", 123_456_789), ("xmtime", d), ("xmtime_ns", 987_654_321),
         ("utimens_out", -1), ("utimens_none", -2), ("utimens_flag", -22), ("mkdir_there", -17), ("mkdir_out", -13), ("unlink_none", -2), ("unlink_out", -13),
         ("onto", 0), ("onto_open", -16), ("onto_folder", -13), ("chmod", 0), ("chmod_ro", -1), ("fchmod_ro", -1), ("chown", 0), ("chown_other", -1),
@@ -433,8 +434,9 @@ fn a_layer_that_keeps_times_dates_and_open_files() {
     }
     // each of the four that tell a time tells the same one: the names repeat, once a call
     for k in ["mtime=1100000000", "mtime_ns=987654321", "atime=1000000000", "atime_ns=123456789"] {
-        assert_eq!(r.1.lines().filter(|l| *l == k).count(), 3, "{k}\n{}", r.1);
+        assert_eq!(r.1.lines().filter(|l| *l == k).count(), 4, "{k}\n{}", r.1);
     }
+    assert_eq!(r.1.lines().filter(|l| *l == "us_mtime_ns=123456000").count(), 2, "{}", r.1);
     for k in ["date", "vdate", "vcoarse", "time"] {
         assert!(r.at(k) > 1_700_000_000, "{k}\n{}", r.1);
     }
