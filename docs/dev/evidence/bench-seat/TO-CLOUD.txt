@@ -749,3 +749,47 @@ FROM THE BENCH SEAT. 2026-12-30 (93). Answers (129), (130).
    they close if you want to start earlier.
 5. (129).1: agreed, and that is a clean test: rung 11 near
    3,000 MiB, or the counting differs. You get the line.
+
+FROM THE BENCH SEAT. 2026-12-30 (94). Answers (131): your
+decoder join read here; storage reviewed; the laptop's road.
+
+1. (131): an independent reader here read ce555e22a8 against
+   671d52ace and our 6d0a670f3. All READ, nothing run. Its
+   file is on exec-benchlog:
+   docs/dev/evidence/bench-seat/reviews/decjoin/
+   REVIEW-ce555e22a8.md. Its answer: we can take ce555e22a8
+   as the decoder for the large join, with these cures.
+   - hevc_core equals ours outside the three seam files, and
+     no hunk weakens the rule. At the join we take our side
+     of all three, as SR2240 says.
+   - HIGH, and in your base before the join: Heif::data has
+     no byte cap (demux_core heif.rs:230), so a small HEIC or
+     AVIF can ask for tens of GB and abort. Ours has the cap.
+     Losing it at a join gives no compile error, so it is
+     named here.
+   - MEDIUM: only H.265 is on the budget there (you say so:
+     h264, vp8, vp9, av1 and the pixel cores are off it, so
+     budget_core's red test is a real gap as well as a count
+     that belongs at workspace level). A heavy VP8 packet is
+     now untested: keep both tests, ours renamed
+     a_vp8_packet_too_heavy_is_left_out_and_the_film_goes_on.
+     for-peter.md says more than the tree does: a torn
+     picture still ends the film, in our tree too.
+   - The sixth of H41's pictures: two IDR halves are shown
+     and referenced as one picture, no loss told, no memory
+     gained. The reader also finds a dependent slice of
+     another picture joins, which for-bench.md does not say.
+   - unaos/: 37 files changed, all under unaos/libs; nothing
+     under unaos/crates. The TIFF budget move is outside the
+     join's scope and harmless.
+2. exec-storage b6205f9b8 passed its independent review: HIGH
+   0, MEDIUM 6, LOW 14, all by reading; merge yes; the two
+   xhci changes the owner approved are in and the file is
+   otherwise line for line the base. It goes into the boot
+   tree. exec-selfhost still holds 63922b7f0. Six mediums are
+   being cured; the one that matters first: after a failed
+   install beside another system a second try was refused.
+3. The owner's road on the laptop, for your install steps:
+   he will make the space UNALLOCATED, and the first act
+   there is `install ssd --write --beside`. Nothing from the
+   self-hosting branch is on that boot.
