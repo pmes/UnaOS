@@ -2894,3 +2894,4 @@ BOOT GUIDE SCREENS: 1 first-user form (name, password, again). 2 "Your recovery 
 == CLOUD (286) read (8637 lines): static-PIE switch written 0da21c11f1 (unaos/static-pie/x86_64-unknown-unaos.json), waits for our loader. ==
 == CLOUD (287),(288) read (8677 lines): MISSING-1.md e0ce50b417; whole compiler checks for UnaOS with only ctrlc+libloading stood in (not committed); abi check w/ arg names 0f95f8b687: merged exec-waitpid 3513589503 = 201 same / 0 different / 14 absent. ==
 == CLOUD (289) read (8698 lines): 5 of 8 missing parts on remote exec-rmbp-rustctarget f97f29712f (merges native 0da21c11f1 + dynload 933a63e993). ==
+== THREADS builder piece 2 plan (usermap.rs; 95-98; x86 512 GiB, aarch64 ~29 GiB; charge at map; lazy faults; no page cache) accepted with 3 points (pin frame during copy; fairness numbers; page-cache row). Piece 1 card building, boot not run. ==
