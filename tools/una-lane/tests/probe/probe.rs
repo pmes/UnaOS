@@ -535,10 +535,60 @@ extern "C" fn main(sp: *const u64) -> ! {
             say("null", (open(b"/dev/null\0", 1) >= 0) as i64);
             say("null_mode", (s3(4, at(b"/dev/null\0"), bp, 0) == 0) as i64 * word(&b, 24, 4));
             say("tty", open(b"/dev/tty\0", 0));
-            say("onto_null", s3(82, at(b"b\0"), at(b"/dev/null\0"), 0));
-            say("new_dev", open(b"/dev/una-lane-probe\0", RW));
+            // as root the next ones would strike the host's own device: only where the lane answers for /dev
+            let shaped = open(b"/dev/una-lane-probe\0", RW);
+            say("new_dev", shaped);
+            if shaped == -13 {
+                say("onto_null", s3(82, at(b"b\0"), at(b"/dev/null\0"), 0));
+                say("rmdir_dev", s3(84, at(b"/dev/null\0"), 0, 0));
+                say("unlink_dev", s3(87, at(b"/dev/null\0"), 0, 0));
+                say("mkdir_dev", s3(83, at(b"/dev/una-lane-probe\0"), 0o755, 0));
+            }
             let l = [1u64, 0, 1, 0];
             let w = open(b"b\0", 2) as u64;
+            say("access_x", s3(21, run, 1, 0));
+            say("access_x_plain", s3(21, at(b"plain\0"), 1, 0));
+            say("access_x_elf", s3(21, at(b"noexec.elf\0"), 1, 0));
+            say("access_x_null", s3(21, at(b"/dev/null\0"), 1, 0));
+            say("access_bad", s3(21, run, 8, 0));
+            say("exec_plain", exec(b"plain\0", [run, 0].as_ptr()));
+            say("exec_folder", exec(b"d\0", [run, 0].as_ptr()));
+            let done = |path: &[u8]| {
+                let p = fork();
+                if p == 0 {
+                    exec(path, [run, at(b"ok\0"), 0].as_ptr());
+                    s3(231, 99, 0, 0);
+                }
+                let mut st = 0i32;
+                sys(61, [p as u64, &mut st as *mut i32 as u64, 0, 0, 0, 0]);
+                (st >> 8) as i64
+            };
+            say("exec_script", done(b"run.sh\0"));
+            say("exec_elf", done(b"noexec.elf\0"));
+            let mut pipe = [0i32; 2];
+            s3(293, pipe.as_mut_ptr() as u64, 0, 0);
+            say("winsize_pipe", s3(16, pipe[0] as u64, 0x5413, bp));
+            // a pipe under a standard descriptor is no terminal
+            s3(33, pipe[0] as u64, 0, 0);
+            say("winsize_pipe0", s3(16, 0, 0x5413, bp));
+            say("winsize", s3(16, 1, 0x5413, bp));
+            let folder = open(b".\0", 0) as u64;
+            say("sync_folder", s3(74, folder, 0, 0));
+            say("sync_file", s3(75, w, 0, 0));
+            say("sync_pipe", s3(74, pipe[0] as u64, 0, 0));
+            // both widths of AT_FDCWD
+            say("cwd64", sys(262, [CWD, run, bp, 0, 0, 0]));
+            say("cwd32", sys(262, [CWD as u32 as u64, run, bp, 0, 0, 0]));
+            let (mut t0, mut t1, past) = ([0u64; 2], [0u64; 2], [1u64, 0]);
+            s3(228, 1, at_of(&t0), 0);
+            say("sleep_until_past", sys(230, [1, 1, at_of(&past), 0, 0, 0]));
+            let until = [t0[0], t0[1]];
+            say("sleep_until_now", sys(230, [1, 1, at_of(&until), 0, 0, 0]));
+            s3(228, 1, at_of(&t1), 0);
+            say("slept_s", (t1[0] - t0[0]) as i64);
+            t0[0] = 0;
+            t1[0] = 0;
+            say("futimes", s3(280, f, 0, at_of(&when)));
             say("setlk", s3(72, w, 6, at_of(&l)));
             say("ofd", s3(72, w, 37, at_of(&l)));
         }

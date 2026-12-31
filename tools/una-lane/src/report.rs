@@ -26,7 +26,8 @@ pub const UNSHAPED: &[(&str, &str, &str)] = &[
     ("iov-clamp", "readv and writev calls", "UnaOS stops at the first element over 1 MiB"),
     ("wait4-rusage", "wait4 calls that ask for resource use", "UnaOS does not write it"),
     ("sleep-absolute", "clock_nanosleep calls with a flag", "UnaOS reads the time as a span"),
-    ("fsync", "fsync and fdatasync calls", "no device flush there: what a power cut would lose cannot be shown here"),
+    ("fsync", "fsync and fdatasync calls", "whether the disk wrote its cache out, and what a power cut would lose, cannot be shown here"),
+    ("fsync-folder", "of these, on a folder", "the same"),
     ("msync", "msync calls", "UnaOS writes the pages and flushes no device"),
     ("o-sync", "opens with O_SYNC or O_DSYNC", "UnaOS drops the flag"),
     ("exec-self", "execve of /proc/self/exe", "answered by Linux, as UnaOS answers it"),
@@ -111,6 +112,9 @@ pub fn render(t: &Table, s: &Stats, off: bool) -> String {
     for (k, what, why) in UNSHAPED {
         let n = s.unshaped.get(*k).map_or(0, |s| s.count);
         let _ = writeln!(o, "  {k:<20} {n:>8}  {what}; {why}");
+        if let (true, Some(s)) = (k.starts_with("fsync"), s.unshaped.get(*k)) {
+            let _ = writeln!(o, "      by {}", s.by_program.iter().map(|(p, n)| format!("{p} {n}")).collect::<Vec<_>>().join(", "));
+        }
         if let (true, Some(f)) = (k.ends_with("-open"), s.unshaped.get(*k).and_then(|s| s.first.as_ref())) {
             let _ = writeln!(o, "      first at {:.3} s, {}[{}]: {}", f.at, f.program, f.pid, f.call);
         }

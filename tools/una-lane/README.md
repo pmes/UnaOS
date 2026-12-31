@@ -5,7 +5,7 @@ gives, so that what a build would meet there is met here first. For the self-hos
 
     una-lane table                                  what the layer answers, call by call, with file:line
     una-lane table --linuxabi <dir>                 the same for another copy of the layer
-    una-lane table --linuxabi <dir> --hand tools/una-lane/hand-bench.tsv     the bench's copy (branch exec-selfhost at 9c41ff594)
+    una-lane table --linuxabi <dir> --hand tools/una-lane/hand-bench.tsv     the bench's copy (branch exec-selfhost at e565e58a3)
     una-lane run --home <dir> -- rustc hello.rs     a program under those answers; it may write under <dir> alone
     una-lane run --home <dir> --set rung7 -- ...    with the bench's next rung taken as cured
     una-lane run --home <dir> --off -- ...          nothing shaped, the same counts

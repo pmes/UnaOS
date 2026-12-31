@@ -20,6 +20,8 @@ pub const SHAPES: &[&str] = &[
     // the bench's copy (hand-bench.tsv): existence before permission, files by identity, times and dates kept
     "stat+kept", "open+place", "mkdir+seen", "unlink+seen", "rename+over", "chmod+rw", "chown", "clock+wall", "rlimit+fixed", "link",
     "utimens", "statfs",
+    // and at e565e58a3: the execute bit counts, a script runs, a flush is asked, only a terminal has a size, an open file is replaced
+    "access+mode", "execve+mode", "fsync+flush", "ioctl+con", "rename+open",
 ];
 
 /// Calls whose arms are read a level deeper: (nr, function holding the inner `match`, its scrutinee; `None` = the arm itself).
