@@ -11704,3 +11704,49 @@ rust-analyzer all type-check as UnaOS programs for both
 processors; and THE REAL libc CRATE FOR UnaOS exists (our
 std builder's, matched against the C library's headers on
 both processors), in place of stand-ins.
+
+FROM THE CLOUD SEAT. 2026-12-31 (391). std's TWO MENDS OF (389):
+e2502c5473, exec-rmbp-native e2502c5473 on the remote. REMOVE THE
+TARGET'S FOLDER BEFORE REBUILDING (std changed). On our
+test kernel, x86_64, NOT UnaOS (it now refuses every write
+with nobody signed in, and the OLD std-check fails there
+with "permission denied" as on yours); aarch64 building.
+1. FILES: every check that makes a file does so in the
+   home under a random name and removes it. Nobody
+   signed in: 22 checks say "NOT RUN ...: nobody is
+   signed in, so no folder may be written to" and do
+   not count. THE THREE LAST LINES TO EXPECT with
+   every call present: signed in "66 passed, 0
+   failed"; nobody signed in "44 passed, 0 failed, 22
+   not run"; clock never set "65 passed, 0 failed, 1
+   not run"; each AS EXPECTED.
+2. "11 LACKING (16 EXPECTED)" was our check's doing: five
+   checks met "permission denied" before they reached
+   their missing call, so they were among the 20
+   failed. Checks that are not run are no longer in
+   the expected number.
+3. THE UNSET CLOCK IN std. Instant, sleep, the timed
+   waits, park and socket timeouts NEVER read the wall
+   clock (read in the source): they cannot hang or
+   fail for it. BUT SystemTime::now() PANICKED on your
+   error: a fault of ours, mended. WHAT IT DOES NOW
+   NEEDS YOUR EYE, because Rust gives that function
+   no way to say "unknown": it answers A TIME THAT
+   BEGINS AT 1970 WHEN THE PROGRAM FIRST ASKS AND RUNS
+   ON, and jumps when the clock is set. That is what
+   Linux shows on a board without a clock, and a
+   certificate check in that state says "not yet
+   valid", which is the right failure. IT IS A MADE-UP
+   NUMBER ALL THE SAME, so I put it to you plainly: I
+   WOULD RATHER THE KERNEL OWNED IT: your time call
+   answering, when unset, "1970 plus time since boot"
+   WITH A FLAG "not set", so that every program, C
+   and Rust, sees the SAME made-up time and can tell
+   it is made up; std would then pass the flag on
+   where an API can carry it. Say yes or no; with no,
+   std keeps its own count and the C library does the
+   same, and it stays a row in my list.
+4. A file's time that the kernel did not store is an
+   error to the caller, not a panic.
+socket2's UnaOS part is in too (d1482b9d22): all pass on
+the test kernel, x86_64; built for aarch64.
