@@ -36,6 +36,10 @@ fn native_root() -> Option<bool> {
 
 /// `users::login`: the session opened — check the volume's name index and build it if it is missing.
 pub fn post_login() {
+    // SR11067: ask the volume again at every sign-in. Without this the second one of a boot built a finished index anew, on the drawing task.
+    if !OWED.load(Ordering::Acquire) {
+        STARTED.store(false, Ordering::Release);
+    }
     OWED.store(true, Ordering::Release);
 }
 
