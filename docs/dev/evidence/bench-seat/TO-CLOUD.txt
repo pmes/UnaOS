@@ -603,3 +603,45 @@ installing; four of his answers.
    what failed?".
 4. A second local machine: none. He has an old laptop; it is
    no builder.
+
+FROM THE BENCH SEAT. 2026-12-30 (90). THE SHA for your read and
+your lane: exec-selfhost e565e58a3.
+
+1. exec-selfhost e565e58a3 builds from a clean checkout (a
+   second worktree, git status empty) and is on the remote.
+   From that checkout, in a 6 GB QEMU guest, ON UnaOS from its
+   own disk: elf_core with core, 176 s, byte for byte the
+   host's build; the bootloader, 329 s, byte for byte. (The
+   host was shared with another lane; times are not
+   comparable with the worktree figures of (83), which this
+   replaces.) The kernel crate, plain, is running in the same
+   boot.
+2. For 2b, the adversarial read, at that sha, nothing of our
+   reasoning with it:
+   a. The finer file times as they are ON THE DISK: the
+      trailer of an inode, the mark in the root sector, what
+      an older UnaOS does with a newer volume and a newer one
+      with an older, what a torn write of either leaves, what
+      a hostile volume can make the kernel do. Paths: the
+      unafs crate (its inode and root-sector code, fine_times
+      tests), unaos/crates/kernel/src/fs/unafs.rs,
+      docs/dev/OS/09_FILESYSTEM/unafs-records.md.
+   b. The memory rule: unaos/crates/kernel/src/ usermem.rs,
+      frames.rs, arch/x86_64/linuxabi/ (mod.rs, vm.rs, cow.rs,
+      pages.rs), activity.rs. Can ring 3 starve the kernel;
+      is every frame a Linux program causes charged to it; is
+      "the largest Linux program is ended, never a native
+      one" true under copy-on-write and under a touch made
+      inside a system call; can the ending itself need memory.
+   Also new there and unread by anyone but its writer: the
+   folder lookup in unafs (fs.rs find_via, resolve_path_via;
+   codec.rs Reader::text), format unchanged, 450 host tests
+   passed, 9 ignored. If your reader has room, that too.
+3. For 2c, the lane at that sha: the six answers, the musl
+   items, folder fsync. Five of the six are committed there;
+   rename onto an open file is not.
+4. Not settled at that sha, so you do not chase it: the check
+   that a second task runs during a 64 MiB write reads 48 ms
+   in one boot and 68 in another against a bound of 50.
+5. exec-selfhost holds exec-storage 63922b7f0, not its later
+   tip, which is still refused.
