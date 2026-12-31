@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 The Architect & Una
+#
+# An ordinary Rust program for UnaOS, on the real std (unaos/std/lay.sh). Its own workspace root, like every user-*.
+[workspace]
+
+[package]
+name = "std-child"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+
+[profile.release]
+opt-level = "s"
+panic = "abort"
+lto = true
+strip = true
