@@ -1,0 +1,219 @@
+# advmem2, second read: cases of the reader's own, with who a person would let go (may), WRITTEN BEFORE ANY RULE WAS RUN ON THEM.
+# x = run <parent|-> MB : the parent forks, the child execs and takes MB.   x = copy <parent> MB : a fork that has not exec'd, MB more.
+# shared x MB : x maps MB of shared memory and fills it (before its copies).   exit x : it exits and is swept.   passes x N : N short programs of x come and go.
+# The label is before the =, its name is the label without its digits.
+case 01 a build of 111 programs, 3 at once, one of 3,050 | big
+sh = run - 2
+make = run sh 5
+editor = run sh 40
+cargo = run make 60
+passes cargo 108
+big = run cargo 3050
+rustc1 = run cargo 90
+rustc2 = run cargo 60
+case 02 a linker of 1,200 under one of three rustc | ld
+sh = run - 2
+cargo = run sh 60
+rustc1 = run cargo 250
+ld = run rustc1 1200
+rustc2 = run cargo 200
+rustc3 = run cargo 200
+case 03 a server of 400, and a loop in ( ) that started six jobs of 90 | job,loop
+sh = run - 2
+server = run sh 400
+loop = copy sh 0
+job1 = run loop 90
+job2 = run loop 90
+job3 = run loop 90
+job4 = run loop 90
+job5 = run loop 90
+job6 = run loop 90
+case 04 a database of 900 that has run all day, a build of twelve cc of 100 | cc,make
+sh = run - 2
+db = run sh 900
+make = run sh 5
+cc1 = run make 100
+cc2 = run make 100
+cc3 = run make 100
+cc4 = run make 100
+cc5 = run make 100
+cc6 = run make 100
+cc7 = run make 100
+cc8 = run make 100
+cc9 = run make 100
+cc10 = run make 100
+cc11 = run make 100
+cc12 = run make 100
+case 05 a browser, its zygote, five tabs, one of 700 | bad
+sh = run - 2
+browser = run sh 200
+zygote = run browser 60
+tab1 = copy zygote 80
+tab2 = copy zygote 80
+tab3 = copy zygote 100
+tab4 = copy zygote 60
+bad = copy zygote 700
+case 06 a web server of 400 loaded before it forked, six workers of 10, one leaks 600 | leak
+sh = run - 2
+editor = run sh 120
+web = run sh 400
+w1 = copy web 10
+w2 = copy web 10
+w3 = copy web 10
+w4 = copy web 10
+w5 = copy web 10
+leak = copy web 600
+case 07 the same, the leak is at 380 | leak
+sh = run - 2
+editor = run sh 120
+web = run sh 400
+w1 = copy web 10
+w2 = copy web 10
+w3 = copy web 10
+w4 = copy web 10
+w5 = copy web 10
+leak = copy web 380
+case 08 a database: 600 of shared memory, ten backends of 20, an editor of 200 | pg
+sh = run - 2
+editor = run sh 200
+pg = run sh 40
+shared pg 600
+pg1 = copy pg 20
+pg2 = copy pg 20
+pg3 = copy pg 20
+pg4 = copy pg 20
+pg5 = copy pg 20
+pg6 = copy pg 20
+pg7 = copy pg 20
+pg8 = copy pg 20
+pg9 = copy pg 20
+pg10 = copy pg 20
+case 09 a server of 500 whose starter has exited, a build of five rustc of 200 | rustc,cargo
+sh = run - 2
+starter = run sh 5
+server = run starter 500
+exit starter
+cargo = run sh 60
+rustc1 = run cargo 200
+rustc2 = run cargo 200
+rustc3 = run cargo 200
+rustc4 = run cargo 200
+rustc5 = run cargo 200
+case 10 three windows of a terminal server: an editor of 150, six cc of 110, a database of 300 | cc,make
+sh = run - 2
+t = run sh 3
+tmux = run t 10
+exit t
+ash = run tmux 2
+bsh = run tmux 2
+csh = run tmux 2
+editor = run ash 150
+make = run bsh 5
+cc1 = run make 110
+cc2 = run make 110
+cc3 = run make 110
+cc4 = run make 110
+cc5 = run make 110
+cc6 = run make 110
+db = run csh 300
+case 11 an editor of 100 with its helpers: 127, 120, 60, 5 (just under F) | lsp,ts,lint,git
+sh = run - 2
+editor = run sh 100
+lsp = run editor 127
+ts = run editor 120
+lint = run editor 60
+git = run editor 5
+case 12 the same, the first helper holds 130 (just over F) | lsp,ts,lint,git
+sh = run - 2
+editor = run sh 100
+lsp = run editor 130
+ts = run editor 120
+lint = run editor 60
+git = run editor 5
+case 13 an editor of 600 and its language server of 550 | lsp
+sh = run - 2
+editor = run sh 600
+lsp = run editor 550
+case 14 the typed program is a notebook server of 140 (over F) with three notebooks: 139, 60, 40 | train
+notebook = run - 140
+train = run notebook 139
+notes = run notebook 60
+draft = run notebook 40
+case 15 the same, the server holds 120 (under F) | train
+notebook = run - 120
+train = run notebook 139
+notes = run notebook 60
+draft = run notebook 40
+case 16 make itself is what was typed: twelve cc of 110 | cc
+make = run - 3
+cc1 = run make 110
+cc2 = run make 110
+cc3 = run make 110
+cc4 = run make 110
+cc5 = run make 110
+cc6 = run make 110
+cc7 = run make 110
+cc8 = run make 110
+cc9 = run make 110
+cc10 = run make 110
+cc11 = run make 110
+cc12 = run make 110
+case 17 ten programs of 100 whose starter has exited, a build of three rustc of 110 | bee
+sh = run - 2
+hive = run sh 1
+bee1 = run hive 100
+bee2 = run hive 100
+bee3 = run hive 100
+bee4 = run hive 100
+bee5 = run hive 100
+bee6 = run hive 100
+bee7 = run hive 100
+bee8 = run hive 100
+bee9 = run hive 100
+bee10 = run hive 100
+exit hive
+cargo = run sh 60
+rustc1 = run cargo 110
+rustc2 = run cargo 110
+rustc3 = run cargo 110
+case 18 four services under one starter: 300, 200, 60 and a leak of 320 | leak
+sh = run - 2
+up = run sh 5
+db = run up 300
+web = run up 200
+cache = run up 60
+leak = run up 320
+case 19 a test that forks itself three times, 300 each, beside a rustc of 400 | test
+sh = run - 2
+cargo = run sh 60
+rustc = run cargo 400
+test1 = run cargo 300
+test2 = copy test1 300
+test3 = copy test1 300
+test4 = copy test1 300
+case 20 a person's python of 700 with hours of data starts a solver of 650 | solver
+sh = run - 2
+python = run sh 700
+solver = run python 650
+case 21 make started from within an editor of 60: ten cc of 100 | cc,make,bsh
+sh = run - 2
+editor = run sh 60
+bsh = run editor 2
+make = run bsh 5
+cc1 = run make 100
+cc2 = run make 100
+cc3 = run make 100
+cc4 = run make 100
+cc5 = run make 100
+cc6 = run make 100
+cc7 = run make 100
+cc8 = run make 100
+cc9 = run make 100
+cc10 = run make 100
+case 22 a shell in the shell: an editor of 90, a server of 100, a watcher of 70, a script of 125 | script
+sh = run - 2
+bash = run sh 3
+editor = run bash 90
+server = run bash 100
+watch = run bash 70
+script = run bash 125

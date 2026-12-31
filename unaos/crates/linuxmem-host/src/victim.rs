@@ -16,6 +16,8 @@ type I = Arc<ProcInfo>;
 /// What the kernel does not keep yet: the UNIT of a process. `execve` begins one, a fork's child is in its parent's. `(unit of each pid,
 /// the unit that each unit was started from)`.
 static UNITS: std::sync::Mutex<(Vec<(u32, usize)>, Vec<usize>)> = std::sync::Mutex::new((vec![], vec![]));
+/// Of each process that was made: who forked it, and whether it runs a program of its own, for the nodes of (e).
+static MADE: std::sync::Mutex<Vec<(u32, u32, bool)>> = std::sync::Mutex::new(vec![]);
 fn unit(i: &I) -> usize { UNITS.lock().unwrap().0.iter().find(|u| u.0 == i.pid).unwrap().1 }
 
 fn fill_own(i: &I, mib: u64) { let v = map(i, mib.max(1) * MB, true) as u64; (0..mib * 256).for_each(|k| assert!(touch(i, v + k * PAGE))) }
@@ -24,6 +26,7 @@ fn run(name: &str, dad: Option<&I>, mib: u64) -> I {
     let i = mk(name, dad.map_or(0, |d| d.pid), AddrSpace::new().unwrap(), dad.map(|d| &**d)).unwrap();
     let from = dad.map_or(0, unit);
     { let mut u = UNITS.lock().unwrap(); let n = u.1.len(); u.1.push(from); u.0.push((i.pid, n)); }
+    MADE.lock().unwrap().push((i.pid, dad.map_or(0, |d| d.pid), true));
     fill_own(&i, mib);
     i
 }
@@ -32,6 +35,7 @@ fn copy(name: &str, dad: &I, mib: u64) -> I {
     let i = fork(dad, name).unwrap();
     let n = unit(dad);
     UNITS.lock().unwrap().0.push((i.pid, n));
+    MADE.lock().unwrap().push((i.pid, dad.pid, false));
     if mib > 0 { fill_own(&i, mib) }
     i
 }
@@ -99,6 +103,10 @@ fn known(w: &World) -> World {
     }
 }
 impl World {
+    /// Bytes that come back if `ks` end, from the books: no lock of theirs is taken.
+    fn back(&self, ks: &[usize]) -> u64 {
+        l::holders::comes_back(ks.iter().fold(0, |m, k| m | 1 << self.ps[*k].books.number)) * PAGE + ks.iter().map(|k| self.ps[*k].books.size() - self.ps[*k].books.pages.load(Relaxed) as u64 * PAGE).sum::<u64>()
+    }
     fn below(&self, top: usize) -> Vec<usize> { (0..self.ps.len()).filter(|k| { let mut k = Some(*k); while let Some(x) = k { if x == top { return true } k = self.dad[x] } false }).collect() }
     fn members(&self, u: usize) -> Vec<usize> { (0..self.ps.len()).filter(|k| self.unit[*k] == u).collect() }
     /// The unit that `u` hangs under: the nearest one before it that still has a program.
@@ -128,6 +136,43 @@ fn d(w: &World) -> Vec<usize> {
     let copies: u64 = m[1..].iter().map(|k| w.solo[*k]).sum();
     if let Some(k) = m[1..].iter().copied().max_by_key(|k| (w.solo[*k], *k)).filter(|k| w.solo[*k] > w.whole[u] - copies && (w.solo[*k] >= F || u == first)) { return vec![k] }
     w.under(u).iter().flat_map(|u| w.members(*u)).collect()
+}
+
+/// The process that heads the node of `pid`: one that runs a program of its own, or a fork that has started one; any other fork is in its maker's.
+fn head(made: &[(u32, u32, bool)], pid: u32) -> u32 {
+    let Some((_, dad, own)) = made.iter().find(|m| m.0 == pid) else { return pid };
+    if *own || made.iter().any(|m| m.1 == pid && m.2) { pid } else { head(made, *dad) }
+}
+/// (e) (d) with the reader's four changes: such a fork is a node of its own; the top of the branch that ends is `spared`, once, when what
+/// hangs under it gives as much as it holds and `f`; it is asked again only when nothing came back; and it reads the books alone.
+fn e(w: &World, f: u64, spared: &mut Vec<u32>) -> Vec<usize> {
+    let made = MADE.lock().unwrap().clone();
+    let node: Vec<u32> = w.ps.iter().map(|i| head(&made, i.pid)).collect();
+    let first = node[0];
+    let up = |h: u32| {
+        let mut h = h;
+        loop {
+            match made.iter().find(|m| m.0 == h) { Some(m) if h != first && m.1 != 0 => h = head(&made, m.1), _ => return first }
+            if node.contains(&h) { return h }
+        }
+    };
+    let mut nodes = node.clone(); nodes.sort(); nodes.dedup();
+    let members = |h: u32| (0..node.len()).filter(|k| node[*k] == h).collect::<Vec<_>>();
+    let under = |top: u32| (0..node.len()).filter(|k| { let mut h = node[*k]; loop { if h == top { return true } if h == first { return false } h = up(h) } }).collect::<Vec<_>>();
+    let all = |h: u32| w.back(&under(h));
+    let own = |h: u32| w.back(&members(h));
+    let mut top = first;
+    while let Some(c) = nodes.iter().copied().filter(|c| *c != first && up(*c) == top).max_by_key(|c| (all(*c), *c)) {
+        let (a, o) = (all(c), own(top));
+        if !(a >= o && a >= f || top == first && (o < f && a > o || a >= o)) { break }
+        top = c;
+    }
+    let m = members(top);
+    let copies: u64 = m[1..].iter().map(|k| w.solo[*k]).sum();
+    if let Some(k) = m[1..].iter().copied().max_by_key(|k| (w.solo[*k], *k)).filter(|k| w.solo[*k] > own(top) - copies && (w.solo[*k] >= f || top == first)) { return vec![k] }
+    let kids: Vec<usize> = under(top).into_iter().filter(|k| node[*k] != top).collect();
+    if !kids.is_empty() && !spared.contains(&top) && w.back(&kids) >= f.max(own(top)) { spared.push(top); return kids }
+    under(top)
 }
 
 struct Case { name: &'static str, /// What a person would let go; the rest must live.
@@ -163,61 +208,147 @@ const CASES: &[Case] = &[
     Case { name: "the typed program is the hog: 700, two children of 60", may: &["hog", "child"], make: || { let h = run("hog", None, 700); vec![run("child", Some(&h), 60), run("child", Some(&h), 60), h] } },
 ];
 
-tests! {
-    victims_table {
-        boot(4096);
-        let rules: [(&str, fn(&World) -> Vec<usize>); 4] = [("a", a), ("b", b), ("c", c), ("d", d)];
-        let mut wrong = [0; 4];
-        let (mut walk, mut choice) = (Duration::ZERO, Duration::ZERO);
-        println!("| case (MB) | (a) | (b) | (c) | (d) |\n|---|---|---|---|---|");
-        for case in CASES {
-            let mut row = format!("| {} |", case.name);
-            for (r, (_, rule)) in rules.iter().enumerate() {
-                proc::reset_session();
-                *UNITS.lock().unwrap() = (vec![], vec![]);
-                let v = (case.make)();
-                let free = frames::free_bytes() + pages::idle_bytes();
-                let (mut back, mut asks, mut said, mut bad) = (0, 0, vec![], false);
-                while back < F && proc::snapshot().iter().any(|i| i.is_live()) {
-                    let t = std::time::Instant::now();
-                    let w = look();
-                    walk = walk.max(t.elapsed());
-                    let t = std::time::Instant::now();
-                    let v = known(&w);
-                    let known_in = t.elapsed();
-                    assert_eq!((&v.solo, &v.lca, &v.whole), (&w.solo, &w.lca, &w.whole), "{}: the books against the walk", case.name);
-                    let w = v;
-                    let t = std::time::Instant::now();
-                    let ks = rule(&w);
-                    if r == 3 { choice = choice.max(t.elapsed() + known_in) }
-                    let picked: Vec<I> = ks.into_iter().map(|k| w.ps[k].clone()).filter(|i| i.is_live()).collect();
-                    assert!(!picked.is_empty());
-                    let guilty = |i: &I| { let n = memcard::name(i).to_string(); case.may.iter().any(|m| n.starts_with(m)) };
-                    let any = w.ps.iter().any(|i| i.is_live() && guilty(i));
-                    let mut names: Vec<(String, usize)> = vec![];
-                    for i in &picked {
-                        let n = memcard::name(i).to_string();
-                        bad |= any && !guilty(i);
-                        match names.iter_mut().find(|x| x.0 == n) { Some(x) => x.1 += 1, None => names.push((n, 1)) }
-                        i.end(None);
-                    }
-                    drop((w, picked));
-                    others(); others();
-                    back = (frames::free_bytes() + pages::idle_bytes()).saturating_sub(free);
-                    asks += 1;
-                    said.push(names.iter().map(|(n, k)| if *k > 1 { format!("{k} {n}") } else { n.clone() }).collect::<Vec<_>>().join(", "));
+/// A case of either list: its name, who may go, whether a name must be one of those whole, and how it is made.
+struct One { name: String, may: Vec<String>, whole: bool, make: Box<dyn Fn() -> Vec<I>> }
+impl One {
+    fn guilty(&self, i: &I) -> bool {
+        let n = memcard::name(i).to_string();
+        self.may.iter().any(|m| if self.whole { n.trim_end_matches(|c: char| c.is_ascii_digit()) == m } else { n.starts_with(m.as_str()) })
+    }
+}
+fn mine() -> Vec<One> {
+    CASES.iter().map(|c| One { name: c.name.into(), may: c.may.iter().map(|m| m.to_string()).collect(), whole: false, make: Box::new(c.make) }).collect()
+}
+/// The second reader's cases, their file as it was committed before any rule ran on it (`b382fa176`).
+fn readers() -> Vec<One> {
+    include_str!("cases-advmem2.txt").split("\ncase ").skip(1).map(|c| {
+        let (first, rest) = c.split_once('\n').unwrap();
+        let (name, may) = first.rsplit_once(" | ").unwrap();
+        let lines: Vec<String> = rest.lines().map(|l| l.to_string()).collect();
+        One { name: name.into(), may: may.split(',').map(|m| m.to_string()).collect(), whole: true, make: Box::new(move || {
+            let mut v: Vec<(String, I)> = vec![];
+            for l in &lines {
+                let w: Vec<&str> = l.split_whitespace().collect();
+                let of = |v: &[(String, I)], n: &str| v.iter().find(|x| x.0 == n).map(|x| x.1.clone());
+                match w[..] {
+                    [n, "=", "run", dad, mb] => { let i = run(n, of(&v, dad).as_ref(), mb.parse().unwrap()); v.push((n.into(), i)) }
+                    [n, "=", "copy", dad, mb] => { let i = copy(n, &of(&v, dad).unwrap(), mb.parse().unwrap()); v.push((n.into(), i)) }
+                    ["shared", n, mb] => { let (i, mb) = (of(&v, n).unwrap(), mb.parse::<u64>().unwrap()); let a = vm::mmap(&mut i.lp.lock(), 0, mb * MB, 3, 0x4021, u64::MAX, 0) as u64; (0..mb * 256).for_each(|k| assert!(touch(&i, a + k * PAGE))) }
+                    ["exit", n] => { let k = v.iter().position(|x| x.0 == n).unwrap(); let (_, i) = v.remove(k); exits(&i); drop(i); others(); others() }
+                    ["passes", _, n] => (0..n.parse().unwrap()).for_each(|_| { proc::new_pid(); }),
+                    _ => panic!("{l}"),
                 }
-                drop(v);
-                wrong[r] += bad as u32;
-                said.dedup();
-                row += &format!(" {}{}: {} MB{} |", if bad { "**WRONG** " } else { "" }, said.join("; then "), back / MB, if asks > 1 { format!(", {asks} asks") } else { String::new() });
-                for i in proc::snapshot() { i.end(None); i.reaped.store(true, SeqCst) }
-                others(); others();
-                assert_eq!(proc::snapshot().iter().count(), 0);
             }
-            println!("{row}");
+            v.into_iter().map(|x| x.1).collect()
+        }) }
+    }).collect()
+}
+
+/// Every rule on every case, and what is ended is ended by the kernel's own code. (a) to (d) are asked until F has come back, (e) until
+/// anything has. In the last lines: the wrong cells when each is asked once, and those of (e) with another F.
+fn table(cases: Vec<One>) {
+    boot(4608);
+    const OTHER: [u64; 9] = [1, 16, 32, 64, 112, 144, 192, 256, 384];
+    let (mut wrong, mut innocent, mut once, mut other) = ([0; 5], [0; 5], [0; 5], [0; 9]);
+    let mut few = [0; 9]; // cells where what ends first gives less than 128 MB
+    let (mut walk, mut choice) = (Duration::ZERO, Duration::ZERO);
+    println!("| case (MB) | (a) | (b) | (c) | (d) | (e) |\n|---|---|---|---|---|---|");
+    for case in &cases {
+        let mut row = format!("| {} |", case.name);
+        for r in 0..5 {
+            proc::reset_session();
+            *UNITS.lock().unwrap() = (vec![], vec![]);
+            MADE.lock().unwrap().clear();
+            let v = (case.make)();
+            let free = frames::free_bytes() + pages::idle_bytes();
+            let (mut back, mut asks, mut said, mut bad, mut spared) = (0, 0, vec![], false, vec![]);
+            while back < if r == 4 { 1 } else { F } && proc::snapshot().iter().any(|i| i.is_live()) {
+                let t = std::time::Instant::now();
+                let w = look();
+                walk = walk.max(t.elapsed());
+                let v = known(&w);
+                assert_eq!((&v.solo, &v.lca, &v.whole), (&w.solo, &w.lca, &w.whole), "{}: the books against the walk", case.name);
+                let w = v;
+                let wrongly = |ks: &[usize]| w.ps.iter().any(|i| i.is_live() && case.guilty(i)) && ks.iter().any(|k| w.ps[*k].is_live() && !case.guilty(&w.ps[*k]));
+                if r == 4 && asks == 0 { for (n, f) in OTHER.iter().enumerate() { let ks = e(&w, f * MB, &mut vec![]); other[n] += wrongly(&ks) as u32; few[n] += (w.back(&ks) < F) as u32 } }
+                let t = std::time::Instant::now();
+                let ks = match r { 0 => a(&w), 1 => b(&w), 2 => c(&w), 3 => d(&w), _ => e(&w, F, &mut spared) };
+                if r == 4 { choice = choice.max(t.elapsed()) }
+                bad |= wrongly(&ks);
+                if asks == 0 { once[r] += wrongly(&ks) as u32 }
+                let picked: Vec<I> = ks.into_iter().map(|k| w.ps[k].clone()).filter(|i| i.is_live()).collect();
+                assert!(!picked.is_empty());
+                let mut names: Vec<(String, usize)> = vec![];
+                for i in &picked {
+                    let n = memcard::name(i).to_string();
+                    let n = if case.whole { n.trim_end_matches(|c: char| c.is_ascii_digit()).to_string() } else { n };
+                    innocent[r] += !case.guilty(i) as u32;
+                    match names.iter_mut().find(|x| x.0 == n) { Some(x) => x.1 += 1, None => names.push((n, 1)) }
+                    i.end(None);
+                }
+                drop((w, picked));
+                others(); others();
+                back = (frames::free_bytes() + pages::idle_bytes()).saturating_sub(free);
+                asks += 1;
+                said.push(names.iter().map(|(n, k)| if *k > 1 { format!("{k} {n}") } else { n.clone() }).collect::<Vec<_>>().join(", "));
+            }
+            drop(v);
+            wrong[r] += bad as u32;
+            said.dedup();
+            row += &format!(" {}{}: {}{} |", if bad { "**WRONG** " } else { "" }, said.join("; then "), back / MB, if asks > 1 { format!(", {asks} asks") } else { String::new() });
+            for i in proc::snapshot() { i.end(None); i.reaped.store(true, SeqCst) }
+            others(); others();
+            assert_eq!(proc::snapshot().iter().count(), 0);
         }
-        println!("| wrong cells of {} | {} | {} | {} | {} |", CASES.len(), wrong[0], wrong[1], wrong[2], wrong[3]);
-        println!("longest: the walk over all pages {walk:?}, the choice of (d) with its sums from the books {choice:?}");
+        println!("{row}");
+    }
+    let line = |what: &str, n: [u32; 5]| println!("| {what} | {} | {} | {} | {} | {} |", n[0], n[1], n[2], n[3], n[4]);
+    line(&format!("wrong cells of {}", cases.len()), wrong);
+    line("programs ended that a person would keep", innocent);
+    line("wrong cells when each is asked once", once);
+    println!("wrong cells of (e) with F = {OTHER:?} MB: {other:?}; cells where the first ending gives less than 128 MB: {few:?}");
+    println!("longest: the walk over all pages {walk:?}, the whole choice of (e) {choice:?}");
+}
+
+tests! {
+    victims_table { table(mine()) }
+    victims_table_of_the_reader { table(readers()) }
+
+    /// The reader's worst case: an editor and its helpers, the largest on either side of F. The editor stays; what changes with one
+    /// megabyte is whether one helper ends or all of them.
+    victims_an_editor_is_not_lost_for_a_megabyte {
+        boot(2048);
+        for mb in [100, 126, 127, 128, 129, 140] {
+            proc::reset_session();
+            *UNITS.lock().unwrap() = (vec![], vec![]);
+            MADE.lock().unwrap().clear();
+            let s = run("sh", None, 2);
+            let ed = run("editor", Some(&s), 100);
+            let v: Vec<I> = [mb, 120, 60, 5].iter().map(|m| run("helper", Some(&ed), *m)).collect();
+            let w = known(&look());
+            let (ks, old) = (e(&w, F, &mut vec![]), d(&w));
+            println!("   largest helper {mb}: (e) ends {} helpers, editor {}; (d) editor {}", ks.iter().filter(|k| w.ps[**k].pid > ed.pid).count(), if ks.iter().any(|k| w.ps[*k].pid == ed.pid) { "ends" } else { "stays" }, if old.iter().any(|k| w.ps[*k].pid == ed.pid) { "ends" } else { "stays" });
+            assert!(ks.iter().all(|k| w.ps[*k].pid > ed.pid), "the editor ends with a helper of {mb}");
+            drop((w, s, ed, v));
+            for i in proc::snapshot() { i.end(None); i.reaped.store(true, SeqCst) }
+            others(); others();
+        }
+    }
+
+    /// Spared once: a starter that makes its swarm again ends with it the next time.
+    victims_a_starter_is_spared_once {
+        boot(2048);
+        let s = run("sh", None, 2);
+        let make = run("bomb", Some(&s), 1);
+        let mut spared = vec![];
+        for time in 0..2 {
+            let v: Vec<I> = (0..12).map(|_| run("bee", Some(&make), 34)).collect();
+            let w = known(&look());
+            let ks = e(&w, F, &mut spared);
+            assert!(ks.iter().all(|k| w.ps[*k].pid != s.pid));
+            assert_eq!((ks.len(), ks.iter().any(|k| w.ps[*k].pid == make.pid)), (12 + time, time == 1));
+            for k in ks { w.ps[k].end(None) }
+            drop((w, v)); others(); others();
+        }
     }
 }
