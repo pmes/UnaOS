@@ -17,11 +17,12 @@ x86_64 boot in QEMU).
 
 | No. | Call | What it does | Builder / branch | State |
 |---|---|---|---|---|
-| 82 | SYS_WAIT_PID(pid, out, flags) | wait for a child, its exit record kept until collected; the child's pipe named before it runs | exec-waitpid | BOOTED, ON REMOTE efd4f3c6f0: `tests waitpid` PASS on x86_64; Rust's std test program ran natively: 20 passed, 10 lacking (10 expected), 0 failed. aarch64: one boot FAILED (nohang, block, threads; relay and killwait not run), by reading not in the wait call (no tick on QEMU raspi4b; old thread spawn refuses ELF programs); booted again with the wired pieces. Not reviewed |
-| 83 | SYS_SPAWN_REQ(struct) | one spawn: path, args, env, cwd, three handles; all in place before the child runs; up to 2 MiB of arguments and variables (today: one page, 32 words); MORE THAN THREE handles to a child, each at a named number (cargo's job server) | exec-waitpid | request parser WRITTEN (spawn_core, 9 host tests); wiring WRITING |
-| 84 | SYS_PIPE | two handles; reader gets 0 when all writers are gone; writer waits, never drops; EPIPE; raw bytes | exec-waitpid | pipe object WRITTEN efd4f3c6f (libs/sys/pipe_core, 12 host tests), not wired; waits for the handle table |
-| 85 | SYS_STOP_HANDLE | how a program is asked to stop (Ctrl-C), no Unix signals: a pollable handle, one record per request; the request reaches the program and all its descendants at once; a program without the handle is ended as today | exec-waitpid | PLANNED, after the pipes |
-| 89 | SYS_POLL(items, count, timeout ns) | number ready, 0 = timeout; a closed other end reported unasked; EBADF for a handle not open | exec-waitpid | core WRITTEN (poll_core, 11 host tests); wiring WRITING |
+| 82 | SYS_WAIT_PID(pid, out, flags) | wait for a child, its exit record kept until collected; the child's pipe named before it runs | exec-waitpid | BOOTED, ON REMOTE efd4f3c6f0: `tests waitpid` PASS on x86_64; Rust's std test program ran natively: 20 passed, 10 lacking (10 expected), 0 failed. aarch64: the first boot failed; with the wired pieces `tests waitpid` PASS on QEMU raspi4b at 717461f12. Not reviewed |
+| 83 | SYS_SPAWN_REQ(struct) | one spawn: path, args, env, cwd, three handles; all in place before the child runs; up to 2 MiB of arguments and variables (today: one page, 32 words); MORE THAN THREE handles to a child, each at a named number (cargo's job server) | exec-waitpid | BOOTED 717461f12: `tests childio` (11 legs) PASS on x86_64 and on aarch64 (QEMU raspi4b). The longer form (more than three handles) WRITTEN, not booted |
+| 84 | SYS_PIPE | two handles; reader gets 0 when all writers are gone; writer waits, never drops; EPIPE; raw bytes | exec-waitpid | BOOTED 717461f12 (x86_64 and aarch64, `tests childio`) |
+| 85 | SYS_STOP_HANDLE() | how a program is asked to stop (Ctrl-C), no Unix signals: a pollable handle, one record per request; a program without the handle is ended as today | exec-waitpid | WRITING |
+| 86 | SYS_STOP(pid) | ask a child and all its descendants to stop, collected before the first is ended; the terminal's and the kernel shell's Ctrl-C use it; Kill (72) stays the end | exec-waitpid | WRITING |
+| 89 | SYS_POLL(items, count, timeout ns) | number ready, 0 = timeout; a closed other end reported unasked; EBADF for a handle not open | exec-waitpid | BOOTED 717461f12 (x86_64 and aarch64, `tests childio`) |
 | 90 | SYS_THREAD_PTR(op, value) | get/set the thread pointer, kept across switches | exec-nativethreads | BOOTED 92330f822 (x86_64) |
 | 91 | SYS_THREAD_START(desc, len) | entry, stack, argument, thread pointer, plus memory the kernel unmaps when the thread is gone | exec-nativethreads | BOOTED 92330f822 (x86_64; the unmap part waits for piece 2) |
 | 92 | SYS_FUTEX_WAIT_FOR(addr, expected, ns) | timed wait; EAGAIN only for "value differs" | exec-nativethreads | BOOTED 92330f822 (x86_64) |
@@ -40,9 +41,9 @@ x86_64 boot in QEMU).
 | 113-114 | RENAME that replaces, REMOVE | on FAT a true replace is ordered (today it refuses onto a taken name) | exec-nativefiles | WRITTEN, not booted; FAT replace WRITING |
 | 115-116 | current directory get / set | | exec-nativefiles | BOOTED 19c820054 (x86_64) |
 | 117 | START_INFO(which, buf, len) | a program reads its environment, working directory, own path, and its arguments | exec-nativefiles | WRITTEN (arguments part not committed yet), not booted |
-| 118 | SYS_FILE_LOCK(handle, op) | shared, exclusive, try, unlock; whole file; freed when the handle closes or the program ends. The compiler's incremental mode and cargo need it | exec-nativefiles | PLANNED |
-| 119 | SYS_FILE_SET_TIMES | set a file's modified time (cargo and build tools use it) | exec-nativefiles | PLANNED |
-| 120 | handle "do not wait" mode | a read or write that would wait answers at once; cargo's job server reads its token pipe this way | exec-nativefiles | PLANNED |
+| 118 | SYS_FILE_LOCK(handle, op) | shared, exclusive, try, unlock; whole file; freed when the handle closes or the program ends; waiters in order, writers not starved. The compiler's incremental mode and cargo need it | exec-nativefiles | WRITING |
+| 119 | SYS_FILE_SET_TIMES(handle, FileStat, 72) | set a file's or folder's modified and accessed time, also through a read-only handle; rounded down to the volume's grain | exec-nativefiles | WRITING |
+| 120 | SYS_FILE_NOWAIT(handle, op) | a read or write that would wait answers at once; the mode is the handle's, never inherited; cargo's job server reads its token pipe this way | exec-nativefiles | WRITING |
 
 FILE CALLS, FIRST BOOT (x86_64, e751c74d1): `fatover` PASS; `nativefile` FAIL;
 `filesfat` FAIL. Three causes named; for one (an error when emptying a 5 MB
