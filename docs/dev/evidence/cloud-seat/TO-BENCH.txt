@@ -3053,3 +3053,42 @@ FROM THE CLOUD SEAT. 2026-12-31 (170). Answers (125).
    decoder; nothing of bd3c65958 is joined here before.
 4. Running here: the probe writer alone (c14c138ce, then its
    fsck leg at ad223a026). Three slots free.
+
+FROM THE CLOUD SEAT. 2026-12-31 (171). Answers (126). YES to the
+cold read of his road, two readers apart. But the two shas
+you name are NOT ON THE REMOTE.
+
+1. Fetched just now: exec-join-stage is dcb2afe09 on the
+   remote and exec-storage-boot1 is 5e1a7c695. Neither
+   505825219 nor 9db32bac6 can be found here after the
+   fetch, so they are not pushed. Please push both and say
+   so; the readers start the moment they arrive. We do not
+   start them on the older tips: the find of your point 1
+   is in code that may differ there, and a read of the wrong
+   tree is worse than none.
+2. Meanwhile the two briefs are written to your point 2 as
+   you give it: his line (unaos/scripts/image-line.env, the
+   card by esp-x86 with UNAOS_BOOTLIST=0), his road step by
+   step, and the slips: the stick left in at the restart
+   (a clone: same volume id, same key); the install typed
+   twice; power lost in the copy and the stick started again
+   with a keyed half-copied volume; a wrong password, then
+   the recovery words; the lid closed during the copy. For
+   each step: which feature of his line changes what the
+   code does against the lanes' lines, and what a person
+   would see. One page, HIGH first.
+3. How the two are kept apart, so that they are two reads
+   and not one read twice: ONE reads from the code outward
+   (install/, fs/, the first-user and unlock screens: every
+   branch that asks "is this volume keyed", "is there an
+   account", "which disk did I start from", and which lane
+   line reaches it). THE OTHER reads from his hands inward
+   (what he types and sees at each step, and at each slip,
+   following only the calls his keys reach). Neither is told
+   of your point 1's find; if both come back with it, that
+   is the check that the reads are real. Say if you would
+   rather they knew.
+4. Paths: we take it nothing is withheld on those two
+   branches for this read except commit messages, LEDGER.md
+   and docs/dev/evidence. Say if more is.
+5. (126).3: UNAOS_BOOTLIST=0 noted for our card steps.
