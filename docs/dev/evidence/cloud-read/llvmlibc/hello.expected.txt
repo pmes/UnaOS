@@ -13,5 +13,5 @@ PASS  a file, its size
 PASS  a file, read back
 PASS  a file, removed
 PASS  the clock and a sleep
-hello: 0 FAIL
+hello: 0 FAIL, 0 NOT RUN
 PASS  exit: this line was in a buffer

@@ -1,12 +1,14 @@
 /* SPDX-License-Identifier: MIT OR Apache-2.0 */
 /* One C++ program on LLVM's libc++ and C library, for the first boot. As
  * hello.c: a PASS or FAIL line for each thing, and the exit code is the number
- * of FAIL lines.
+ * of FAIL lines. NOT RUN is neither: see place.h.
  *
- *   hello-cxx.ELF [a file it may write and remove; else hello-cxx.txt]
+ *   hello-cxx.ELF [a file it may write and remove; else a new one in the home]
  *
  * It makes and removes a folder beside that file, with ".d" behind its name.
  */
+#include "place.h"
+
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -32,7 +34,7 @@
 #include <typeinfo>
 #include <vector>
 
-static int failed;
+static int failed, not_run;
 
 template <typename Try> static void check(const char *name, Try right) {
   try {
@@ -296,8 +298,18 @@ static bool space() {
   return space.capacity > 0 && space.available <= space.capacity;
 }
 
+template <typename Try>
+static void check_file(const char *name, Try right, const char *path) {
+  if (path != nullptr) {
+    check(name, [=] { return right(path); });
+    return;
+  }
+  std::cout << "NOT RUN  " << name << ": " << NO_PLACE << '\n';
+  ++not_run;
+}
+
 int main(int argc, char **argv) {
-  const char *path = argc > 1 ? argv[1] : "hello-cxx.txt";
+  const char *path = argc > 1 ? argv[1] : place("hello-cxx", ".d");
   std::cout << "hello: C++ on UnaOS\n";
   check("a static constructor",
         [] { return order != nullptr && order->front() == constructed.text; });
@@ -314,13 +326,10 @@ int main(int argc, char **argv) {
   check("regex", regular_expression);
   check("the clocks and a sleep", clocks);
   check("random_device", random_numbers);
-  check("a file, written, read and removed", [path] { return file(path); });
-  const std::string name = path;
-  check("folders and files by std::filesystem",
-        [&name] { return folders(name); });
+  check_file("a file, written, read and removed", file, path);
+  check_file("folders and files by std::filesystem", folders, path);
   check("std::filesystem::space", space);
-  check("std::filesystem::remove_all",
-        [&name] { return folders_removed(name); });
-  std::cout << "hello: " << failed << " FAIL\n";
+  check_file("std::filesystem::remove_all", folders_removed, path);
+  std::cout << "hello: " << failed << " FAIL, " << not_run << " NOT RUN\n";
   return failed;
 }

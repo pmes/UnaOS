@@ -4,8 +4,12 @@
  * the exit code. A line that fails with ENOSYS names a call that the kernel
  * does not have yet.
  *
- *   files.ELF [a folder it may make and remove; else files-c in its folder]
+ *   files.ELF [a folder it may make and remove; else a new one in the home]
+ *
+ * All of it writes: with nobody signed in none of it is run. See place.h.
  */
+#include "place.h"
+
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -65,7 +69,11 @@ static int size_in(int folder, const char *name) {
 }
 
 int main(int argc, char **argv) {
-  const char *path = argc > 1 ? argv[1] : "files-c";
+  const char *path = argc > 1 ? argv[1] : place("files-c", "-moved");
+  if (path == NULL) {
+    printf("NOT RUN  files: %s\n", NO_PLACE);
+    return 0;
+  }
   char moved[PATH_MAX], file[PATH_MAX];
   snprintf(moved, sizeof(moved), "%s-moved", path);
   snprintf(file, sizeof(file), "%s/one", path);
@@ -161,5 +169,6 @@ int main(int argc, char **argv) {
                         unlinkat(folder, "three", 0) == 0 &&
                         count(AT_FDCWD, moved) == 0);
   check("rmdir", close(folder) == 0 && rmdir(moved) == 0);
+  printf("files: %d FAIL\n", failed);
   return failed;
 }

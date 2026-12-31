@@ -3,8 +3,10 @@
  * place, on LLVM's C library. As hello.c: PASS or FAIL, and the number of FAIL
  * lines is the exit code.
  *
- *   system.ELF [a file it may make and remove; else system-c in its folder]
+ *   system.ELF [a file it may make and remove; else a new one in the home]
  */
+#include "place.h"
+
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -42,12 +44,41 @@ static int record_lock(int fd, int cmd, short type, off_t start, off_t len) {
   return fcntl(fd, cmd, &lock);
 }
 
+static void files_and_locks(const char *file, uid_t uid) {
+  struct stat status;
+  struct winsize size;
+  const int one = open(file, O_RDWR | O_CREAT | O_TRUNC, 0666);
+  const int two = open(file, O_RDWR);
+  check("a file, opened twice", one >= 0 && two >= 0);
+  check("it is the caller's",
+        fstat(one, &status) == 0 && (uid == (uid_t)-1 || status.st_uid == uid));
+  check("ioctl(TIOCGWINSZ) of a file: ENOTTY",
+        fails(ioctl(one, TIOCGWINSZ, &size), ENOTTY));
+
+  check("F_SETLK, exclusive", record_lock(one, F_SETLK, F_WRLCK, 0, 0) == 0);
+  check("F_SETLK of the other: EAGAIN",
+        fails(record_lock(two, F_SETLK, F_WRLCK, 0, 0), EAGAIN));
+  check("flock of the other: EWOULDBLOCK",
+        fails(flock(two, LOCK_SH | LOCK_NB), EWOULDBLOCK));
+  check("F_SETLK, unlocked", record_lock(one, F_SETLK, F_UNLCK, 0, 0) == 0);
+  check("F_SETLKW and flock, both shared",
+        record_lock(one, F_SETLKW, F_RDLCK, 0, 0) == 0 &&
+            flock(two, LOCK_SH) == 0);
+  check("F_OFD_SETLK, exclusive over it: EAGAIN",
+        fails(record_lock(two, F_OFD_SETLK, F_WRLCK, 0, 0), EAGAIN));
+  check("LOCK_UN", flock(one, LOCK_UN) == 0 && flock(two, LOCK_UN) == 0);
+  check("a lock of 10 bytes: ENOTSUP",
+        fails(record_lock(one, F_SETLK, F_WRLCK, 0, 10), ENOTSUP));
+  check("flock without a kind: EINVAL", fails(flock(one, LOCK_NB), EINVAL));
+  check("unlink", close(one) == 0 && close(two) == 0 && unlink(file) == 0);
+}
+
 int main(int argc, char **argv) {
   const uid_t uid = getuid();
   struct passwd entry, *user = NULL;
   char buffer[600];
   if (uid == (uid_t)-1) {
-    printf("      nobody is logged in: the user is not checked\n");
+    printf("      nobody is signed in: the user is not checked\n");
   } else {
     check("getpwuid_r finds the user",
           getpwuid_r(uid, &entry, buffer, sizeof(buffer), &user) == 0 &&
@@ -106,30 +137,6 @@ int main(int argc, char **argv) {
 
   check("umask is 0", umask(022) == 0 && umask(0) == 0);
 
-  const char *file = argc > 1 ? argv[1] : "system-c";
-  const int one = open(file, O_RDWR | O_CREAT | O_TRUNC, 0666);
-  const int two = open(file, O_RDWR);
-  check("a file, opened twice", one >= 0 && two >= 0);
-  check("it is the caller's",
-        fstat(one, &status) == 0 && (uid == (uid_t)-1 || status.st_uid == uid));
-  check("ioctl(TIOCGWINSZ) of a file: ENOTTY",
-        fails(ioctl(one, TIOCGWINSZ, &size), ENOTTY));
-
-  check("F_SETLK, exclusive", record_lock(one, F_SETLK, F_WRLCK, 0, 0) == 0);
-  check("F_SETLK of the other: EAGAIN",
-        fails(record_lock(two, F_SETLK, F_WRLCK, 0, 0), EAGAIN));
-  check("flock of the other: EWOULDBLOCK",
-        fails(flock(two, LOCK_SH | LOCK_NB), EWOULDBLOCK));
-  check("F_SETLK, unlocked", record_lock(one, F_SETLK, F_UNLCK, 0, 0) == 0);
-  check("F_SETLKW and flock, both shared",
-        record_lock(one, F_SETLKW, F_RDLCK, 0, 0) == 0 &&
-            flock(two, LOCK_SH) == 0);
-  check("F_OFD_SETLK, exclusive over it: EAGAIN",
-        fails(record_lock(two, F_OFD_SETLK, F_WRLCK, 0, 0), EAGAIN));
-  check("LOCK_UN", flock(one, LOCK_UN) == 0 && flock(two, LOCK_UN) == 0);
-  check("a lock of 10 bytes: ENOTSUP",
-        fails(record_lock(one, F_SETLK, F_WRLCK, 0, 10), ENOTSUP));
-  check("flock without a kind: EINVAL", fails(flock(one, LOCK_NB), EINVAL));
   struct timespec before, after;
   clock_gettime(CLOCK_MONOTONIC, &before);
   const int slept = usleep(20 * 1000);
@@ -139,7 +146,12 @@ int main(int argc, char **argv) {
                               after.tv_nsec - before.tv_nsec >=
                           20 * 1000 * 1000);
   check("sleep(0)", sleep(0) == 0);
-  check("unlink", close(one) == 0 && close(two) == 0 && unlink(file) == 0);
+
+  const char *file = argc > 1 ? argv[1] : place("system-c", "");
+  if (file != NULL)
+    files_and_locks(file, uid);
+  else
+    printf("NOT RUN  a file's user and locks: %s\n", NO_PLACE);
 
   printf("system: %d FAIL\n", failed);
   return failed;

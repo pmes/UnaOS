@@ -1,10 +1,12 @@
 /* SPDX-License-Identifier: MIT OR Apache-2.0 */
 /* One C program on LLVM's C library, for the first boot. One line for each
  * thing it tries, PASS or FAIL; it goes on after a FAIL. Its exit code is the
- * number of FAIL lines.
+ * number of FAIL lines. NOT RUN is neither: see place.h.
  *
- *   hello.ELF [a file it may write and remove; else hello-c.txt in its folder]
+ *   hello.ELF [a file it may write and remove; else a new one in the home]
  */
+#include "place.h"
+
 #include <errno.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -13,7 +15,7 @@
 #include <sys/stat.h>
 #include <time.h>
 
-static int failed;
+static int failed, not_run;
 
 static void check(const char *name, int right) {
   if (right) {
@@ -22,6 +24,16 @@ static void check(const char *name, int right) {
   }
   printf("FAIL  %s (errno %d: %s)\n", name, errno, strerror(errno));
   ++failed;
+}
+
+static void check_file(const char *name, int (*leg)(const char *),
+                       const char *path) {
+  if (path != NULL) {
+    check(name, leg(path));
+    return;
+  }
+  printf("NOT RUN  %s: %s\n", name, NO_PLACE);
+  ++not_run;
 }
 
 static _Thread_local int counter = 41;
@@ -122,7 +134,7 @@ static int sleep_20_ms(void) {
 }
 
 int main(int argc, char **argv) {
-  const char *path = argc > 1 ? argv[1] : "hello-c.txt";
+  const char *path = argc > 1 ? argv[1] : place("hello-c", "");
   char text[80];
 
   printf("hello: C on UnaOS\n");
@@ -138,11 +150,11 @@ int main(int argc, char **argv) {
   check("malloc and realloc, 8 MiB to 16 MiB", one_large());
   check("calloc", zeroed());
   check("aligned_alloc", aligned());
-  check("a file, written", write_file(path));
-  check("a file, its size", size_of_file(path));
-  check("a file, read back", read_file(path));
-  check("a file, removed", remove_file(path));
+  check_file("a file, written", write_file, path);
+  check_file("a file, its size", size_of_file, path);
+  check_file("a file, read back", read_file, path);
+  check_file("a file, removed", remove_file, path);
   check("the clock and a sleep", sleep_20_ms());
-  printf("hello: %d FAIL\n", failed);
+  printf("hello: %d FAIL, %d NOT RUN\n", failed, not_run);
   return failed;
 }
