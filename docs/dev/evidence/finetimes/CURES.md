@@ -1,6 +1,8 @@
-# Cures for the file times' format: faults 4, 5, 6 and 9 (design, no code)
+# Cures for the file times' format: faults 4, 5, 6 and 9; room for every inode; the mode (design, no code)
 
-Base: `exec-finetimes` after SR10900 to SR10907. The faults are those of `docs/dev/evidence/cloud-read/advtime/REPORT.md` (branch
+Second version. New: section 10 (no inode without room), section 11 (the mode); section 9 is decided; the trailer is 32 bytes, not 28.
+
+Base: `exec-finetimes` after SR10900 to SR10911. The faults are those of `docs/dev/evidence/cloud-read/advtime/REPORT.md` (branch
 `exec-rmbp-advtime`). The rules are R7a and R12a of `docs/dev/OS/09_FILESYSTEM/unafs-records.md`. Nothing here is built. RUN = seen in a host test. READ = read
 in the code only. Everything else is a proposal.
 
@@ -12,9 +14,11 @@ section 4. An "e565 build" = one that has SR10806 as it was at e565e58a3.
 | fault | cure | new bytes |
 | :--- | :--- | :--- |
 | 4 older build writes | a flag older builds already obey: they mount the volume read-only. For builds too old to obey it: detect, scan, repair forward, say so | 1 flag bit |
-| 5 one bad bit | a trailer that does not check out is no trailer; it gets a check of its own | trailer 24 -> 28 |
+| 5 one bad bit | a trailer that does not check out is no trailer; it gets a check of its own | trailer 24 -> 32, with the mode |
 | 6 mark not tied | the mark's check covers its root's check; a lost mark is rebuilt from what the last commit changed | mark 32 -> 40 |
-| 9 far ahead, end of range | a bound on marks from a disk, an error at the end, a line at mount. Bringing a volume back: the owner's question | none |
+| 9 far ahead, end of range | a bound on marks from a disk, an error at the end, a line at mount, `times back <volume>` | none |
+| 2, 3, 10, 11 no room | every inode keeps the trailer's 32 bytes; attributes past the bound are stored apart | none |
+| chmod is not true | the mode is stored | 2 of the 32 |
 
 I would take the format step now. Volumes with these records exist only in test images. Later every one of these needs a migration.
 
@@ -73,20 +77,23 @@ trailer": three times of whole seconds, and a mark in RAM on that inode (`ns_bad
 * Bytes after a damaged LENGTH: the trailer is the last part, so nothing behind it is lost.
 
 **Does it need its own check?** Yes, I think. Without one only a value past the second is seen: a flip of bits 0 to 29 mostly gives another legal value, and
-the time moves by up to 0.54 s without a word. That is a wrong order, silently, which is the worst kind. The check is 4 bytes, and 24 bytes have no 4 to spare:
+the time moves by up to 0.54 s without a word. That is a wrong order, silently, which is the worst kind. The check is 4 bytes, and 24 bytes have no 4 to spare. The mode of section 11 lies in the same trailer:
 
 | off | len | field |
 | ---: | ---: | :--- |
 | 0 | 8 | magic `"UNAFSNS1"`, as now |
-| 8 | 4 | `len` = 28 |
+| 8 | 4 | `len` = 32 |
 | 12 | 12 | the three values, as now |
-| 24 | 4 | check: FNV-1a 64 over inode id, the three seconds of R7, and bytes 0..24, folded to 32 bits (high half xor low half) |
+| 24 | 2 | mode (section 11); 0 = not given |
+| 26 | 2 | 0 |
+| 28 | 4 | check: FNV-1a 64 over inode id, the three seconds of R7, and bytes 0..28, folded to 32 bits (high half xor low half) |
 
 * The check covers the seconds and the id, so a trailer beside seconds it does not belong to is seen too.
 * `len` is already the version field: a reader takes the first bytes it knows and passes over the rest. A separate version number would say the same twice.
-* The room shrinks by 4 bytes: the bound of rule 4 goes from 3,048 to 3,044 bytes, and test b06 with it.
-* An e565 build reads a trailer of 28 correctly (RUN: `a_longer_trailer_is_read_and_a_broken_one_refused` has a length of 40), and would write 24, if the bit let it.
-* The new build reads a trailer of 24 without a check, as now, but by the rule above. It writes 28 at the next change.
+* A bad check loses the mode with the nanoseconds: the file is "not given" again. Who may use a file is not touched by that; it is in the owner row and the grants.
+* The room is section 10's matter: every inode has it.
+* An e565 build reads a trailer of 32 correctly (RUN: `a_longer_trailer_is_read_and_a_broken_one_refused` has a length of 40), and would write 24, if the bit let it.
+* The new build reads a trailer of 24 without a check, as now, but by the rule above. It writes 32 at the next change.
 * A build of 227eb2e6a stops before the trailer, as now.
 
 What it costs: for a file whose trailer is bad the time reads as the start of its second. If it was a source edited in the second of its last build, that
@@ -104,14 +111,12 @@ the root's check included. No generation has to be stored: the root's check cove
 | 88 | 8 | `secs` | the same |
 | 96 | 4 | `ns` | the same |
 | 100 | 2 | `version` = 1; a higher one is read as far as it is known | 0 |
-| 102 | 1 | `lead`: the volume's own round-ups in the mark, 0 to 2 | 0 |
-| 103 | 1 | 0 | 0 |
+| 102 | 2 | 0 | 0 |
 | 104 | 8 | 0, kept free | the check of 80..104 |
 | 112 | 8 | FNV-1a 64 of bytes 72..112 | not used |
 
 * A mark of another commit beside this root fails its check. It is lost, not believed (b01b, b04 at 80).
-* `lead` ends the guess of SR10906 (a mark under 1,000,000 ns past a second counts as rounded twice). With it a file without room gets its two round-ups after a
-  restart with a clock behind, which today it does not.
+* The first version kept the count of round-ups here. With section 10 there are none, and SR10906's guess from the mark's nanoseconds goes too.
 * 227eb2e6a reads bytes 0..80 and sees no difference. An e565 build does not know the magic and reads "none"; the bit keeps it from writing.
 * The new build still reads `UNAFSHS1`, once, on a volume without the bit, as a lower bound for the scan. If we agree that test images may be
   thrown away, that line can go too.
@@ -150,26 +155,21 @@ bytes of the record. This needs no format change. Then b04 cut at 80 and at 96 a
 * No arithmetic can overflow below that bound.
 
 **What a person sees.** Once at mount, when the clock is known and the mark is 60 s or more ahead of it: "file times of this volume are 73 years ahead of the clock
-(2099-12-30); new files get that date. If the clock is right: <what the owner decides>". Today the line comes only with the first change, and has only seconds.
+(2099-12-30); new files get that date. If the clock is right: times back <volume>". Today the line comes only with the first change, and has only seconds.
 
 **What a person can do today** (READ). Set the clock by hand (`date -s`). That counts as a clock a person set, and the next change takes the volume back, if
 the mark is a day or more ahead. No time server is needed. Nothing says so, and nothing helps when it is less than a day.
 
 **The wild reading of a battery clock (a09).** The mark follows any clock forward, however far. A machine that was off for two years is not to be told from a clock that is two
-years wrong. I propose no rule that disbelieves a clock. The person decides, by the way chosen below; a09 is changed to show that way.
+years wrong. I propose no rule that disbelieves a clock. A person decides, with `times back`; a09 is changed to show that.
 
-### The question for the owner
+### Who may bring a volume back: decided by the seat, as design
 
-> When a volume's file times are ahead of the clock, who may say "the clock is right, bring the volume back"?
->
-> After it, files changed from then on look older than files made in the wrong time, until those are made again. A build can miss an edit once.
->
-> A. As it is now: whoever sets the clock says it, and only when the difference is a day or more. Smaller ones wait until the clock has caught up.
-> B. A, and a command of its own for one volume (`times back <volume>`), for any difference. It says what it costs and asks once. Only a person who may
->    set the clock may give it.
-> C. B, and the system asks by itself, on the screen, when a volume is a day or more ahead at mount.
-
-My advice is B. A leaves a volume that is 20 hours ahead as it is for 20 hours. C asks a question at the login that most people cannot judge.
+* Whoever sets the clock, as now: when the volume is a day or more ahead, the next change takes it back.
+* `times back <volume>`, for any difference. Only who may set the clock may give it. It says what it costs and asks once:
+  "New files will look older than those made in the wrong time, until these are made again. A build can miss an edit once. Go on?"
+* No question on the screen at mount; only the line above.
+* The command needs a clock that is set. It makes the clock's time the mark, in a commit of its own. It changes no file.
 
 ## Old and new volumes together
 
@@ -177,21 +177,105 @@ My advice is B. A leaves a volume that is 20 hours ahead as it is for 20 hours. 
 | :--- | :--- | :--- |
 | v3 to v5 | no times | the same, no bit |
 | v6, v7 without nanoseconds | the changed file's own time stands in for the mark | one full scan, then mark and bit |
-| of an e565 build (`HS1`, trailer 24, no bit) | read as is | trailer read; mark is a lower bound for one scan; then `HS2`, 28 and the bit |
+| of an e565 build (`HS1`, trailer 24, no bit) | read as is | trailer read; mark is a lower bound for one scan; then `HS2`, 32 and the bit |
 | of the proposed build | mounts read-only: does not know the bit | read as is |
 
 ## Tests I would write
 
 * 4: a volume with the bit under a build whose KNOWN mask lacks it: mounts, reads, refuses a write, the bytes unchanged. A visit that strips the bit, both marks and some trailers:
   every later time is above every ctime on the volume, with the clock 1 s and one hour behind, with none, also for `touch`; said once. a04 green; a03 split in two.
-* 5: each bit of the 28 bytes flipped in turn, in a file and in inode 4: mount, read, write, delete and both `fsck` work; at most the nanoseconds change; each flip is seen.
+* 5: each bit of the 32 bytes flipped in turn, in a file and in inode 4: mount, read, write, delete and both `fsck` work; at most the nanoseconds and the mode change; each flip is seen.
   A trailer of 24 is read. b03 green. c01 again with "never an error of the trailer".
 * 6: the root sector cut at each byte from 72 to 120, by a write that errors: the new or the old contents, no doubt that stays, mark at or above every ctime after the mount. A mark
   copied from the other slot is refused. The number of blocks read by step 1 for a commit of 1, 10 and 100 files among 10,000. b01 and b04 green.
-* 9: a mark at the last second, one above it, and `u64::MAX`: no date a program cannot read, an error for the change, delete works. b02 green. a09 by the owner's answer.
+* 9: a mark at the last second, one above it, and `u64::MAX`: no date a program cannot read, an error for the change, delete works. b02 green. a09: after `times back` a new file has the clock's date;
+  who may not set the clock is refused.
+* 10: the bound at the byte, one more moves a row apart, the largest first; `owner`, `grants:*` never move, and one too many of them is refused. A rename to 255 bytes in a full
+  record works. 300 pieces, a ring of versions, a full record: nanoseconds are there, and mtime has not moved for an attribute. An old full record from before the step.
+* 11: each of the 4,096 modes comes back; a file made with a mode has it; not given = today's answer; after a rename over, a native save, a copy; a native program refused, a Linux one not.
 
-## Also seen, not asked
+## 10. Room for the times in every inode
 
-The state "no room for nanoseconds" is behind faults 2, 3, 10 and 11, and SR10902 leaves one case in which an edit is missed. It need not exist. An attribute that would take
-the last 28 bytes can be stored apart, as attributes over 256 bytes are today (`large_attributes`). Readers of every version already read those. Then a
-file loses its room only by hundreds of attributes, and rule 4 with its cap is hardly ever met. It costs one block for each such attribute.
+**Is it right to end "no room" at the root? Yes.** Every fault that came from it goes with its cause:
+
+| fault | with room always |
+| :--- | :--- |
+| 2 "now" was cut | nothing is cut; `set_stamps` need not tell the volume's time from a program's |
+| 3 an attribute moves mtime | gone, and with it the case SR10902 leaves: a source edited in the second of its output and then given the last attribute |
+| 10 the cap over mounts, round-ups that make a day | no round-ups: the cap, the count and rule 4 of R7a go; the day is the plain difference |
+| 11 where the room ends | the bound stays, but as the place where a row is stored apart; nobody loses anything there |
+
+The warning by the file's name, `no_room_under` and the terminal line tied to `statfs` go as well.
+
+**The rule.** From the step on every inode of a v6+ volume is written with its 32-byte trailer, also when all of it is 0. The bound for the record without its pieces plus the
+meta trailer:
+
+`4096 - 1024 (spill trailer) - 32 (this trailer) - 56 (a ring of versions, stored apart) = 2,984 bytes`
+
+A file under it never runs out, whatever its pieces and versions. When a write would pass it, `write_inode` stores attributes apart, the largest first, as those over 256 bytes are
+stored today (`large_attributes`), until it fits. The rule sits in the writer, so a new attribute, a longer name and a file made with attributes are all covered.
+
+**What it costs in attribute room.** A record is 44 bytes, the meta trailer 42 and the name.
+
+| | inline attributes, a name of 10 bytes | a name of 255 |
+| :--- | ---: | ---: |
+| now, one piece, before the nanoseconds go | 3,952 | 3,707 |
+| now, many pieces, before they go | 2,952 | 2,707 |
+| then, always | 2,888 | 2,643 |
+
+(The 3.6 KB of R7a is 13 texts of 250 bytes, the last that fits whole.) So 64 bytes less than now for a file in many pieces, about 1 KB less for one of one piece. In all a file can hold more
+than now, because a row stored apart takes 40 bytes and its key from the record, whatever its size. Each one costs a block of 4 KB and one read when it is asked for.
+
+**Two things to mind** (READ).
+1. *`owner` and `grants:*` must never be stored apart.* The kernel reads them straight from the inline map (`fs/unafs.rs` 7097, 7108, 7169; `sysleaf.rs`; `rootacl`). An owner
+   row it does not find means a public file. So they stay, and older builds find them too. They then have a limit of their own: a grant with a 64-byte principal is 91 bytes, so about 30 grants
+   for one file where 40 fit now. One more is refused, as a full record is today.
+2. *Other readers of the inline map* must ask `get_attribute`: `handlers/vein/src/vault.rs` (`sender`, `timestamp`, the model's name), `tools/unafs_bench`, `fs/unafs.rs` 1550 to 1563 (`name`, `fc`).
+   Until then a short row stored apart is not there for them.
+
+**Is there an inode that cannot spare 32 bytes?** No kind. The smallest file is 86 bytes and its name. Folders, the root and the system inodes 2 to 4 hold no more than files do; their contents
+and the version ledger lie in blocks of their own. v3 to v5 inodes have no times and no trailer, and stay as they are.
+A single inode can: one made before the step whose record is full of many tiny rows (more than about 100 numbers), which take no less room apart. Only test images can have one. It is still
+read and written, its times are cut to the second and that is logged, and `chmod` answers ENOSPC there. No round-up and no cap for it.
+
+**Also cured** (RUN): today a file with 3,777 bytes of record cannot be renamed to a name of 255 bytes ("Inode too large: 4111 bytes"). The writer would move a row instead.
+
+## 11. The mode
+
+The need is written by the builder of the Linux personality: `exec-selfhost` 260b28b64, `docs/dev/evidence/selfhost/MODE-NEED.md`. cargo and git make files read-only and rely on it.
+
+**Today** (READ). An inode stores no mode bit at all, the execute bit neither. `linuxabi/dev.rs:58` makes one up at each `stat`: 0755 for a folder; 0755 for a file whose first bytes are
+`\x7fELF` or `#!` and whose name has no source-like ending; 0644 for the rest. `chmod` (`sys2.rs:36`) stores nothing and answers 0 to every mode with the owner's read and write in it, also when `stat`
+will show another; EPERM to 0444. The mode given to `open(O_CREAT)` and `mkdir` is dropped.
+
+**The step.** A `u16` at byte 24 of the trailer (section 5). Bits 0 to 11 as Linux has them; bits 12 to 14 are 0; bit 15 = given. All nine permission bits are stored
+and shown as they were given: group and other are no copies of the owner's. A program that asks for 0600 must see 0600. Set-uid, set-gid and sticky are stored and shown, and
+do nothing here, as nothing runs as another user.
+
+| | bytes |
+| :--- | :--- |
+| before | no trailer when the nanoseconds are 0, else 24, no mode |
+| after | 32 in every inode, the mode in 2 of them |
+
+**What older builds do with it.** 227eb2e6a stops before the trailer and shows today's answers; the bit of section 4 keeps it from writing, so the mode is not lost. An e565 build reads the
+nanoseconds and passes over the mode; it cannot write either. A build from before SR154 can write, and drops the trailer of each inode it writes: those files are "not given" again. No build refuses the inode.
+
+**Default modes.**
+* A file or folder a Linux program makes: the mode it gave, less its umask. Always stored, also when it is what the guess would say. The note proposes to store it only when it differs; but
+  then a file made 0644 would turn to 0755 when an ELF is written into it, which Linux does not do.
+* A file a native program makes: not given.
+* Every file of an old volume: not given. Not given = today's guess, kept as the fallback. Nothing is converted.
+* A save that replaces the contents (`replace_data`, `replace_fresh`) keeps the old file's mode. A rename over a file brings its own, as on Linux. A native copy takes the source's mode along.
+* `chmod` is a change of the record: a new ctime, mtime stays. It lands in one commit; so does the mode of a new file with the file.
+
+**What the bits do: Linux's rules, decided by the seat.** `stat` shows the stored bits. On Linux user 0 may write a file of mode 0444, so here too.
+* *Who is user 0 today:* every Linux program. `getuid` and `geteuid` answer 0 for all of them (`sys.rs:1457`), and each file is user 0's to them. So today no write bit
+  stops any Linux program. That is what cargo and git meet when root runs them on Linux: the bits are true in `stat`, and nothing is refused.
+* `execve` and `access(X_OK)`: user 0 also needs one execute bit of the three. A file with a given mode and none of them answers EACCES. Then the guess is not asked.
+* *Who is bound:* native programs, whoever's they are, and any Linux program that one day does not run as user 0. Without the owner's write bit, writing to the file by name, emptying it, replacing its contents and opening it for writing
+  are refused. The kernel itself is not bound.
+* The bits never allow more than the owner row and the grants. Those are asked first, for everyone, user 0 included.
+* What stays allowed on a read-only file: `chmod` itself, times, attributes, a rename, a delete, and writing through a descriptor opened before. **The code asks one question for
+  all of these today** (READ: `native_write_or_say` with `Want::Modify`, also at each write through an open object). So the mode must be asked beside it, at the four places above, not inside it.
+* The volume's verbs are given a person's name and not whether a Linux program asks. That has to be passed along, or the kernel cannot tell the two apart.
+* FAT keeps one bit, read-only: 0444 sets it, 0644 clears it, a mode it cannot show is EPERM, as the note says.
