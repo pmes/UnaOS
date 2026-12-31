@@ -1,0 +1,560 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The Architect & Una
+//
+//! CHARTER: Kernel — kernel-by-ruling (R90)
+//!
+//! NATIVEFILE — the handles of native programs, one table per program: una-abi's `SYS_FILE_*`, one body for both processors.
+//! An arch hands in a [`Caller`] and has only its dispatch arm and the clear at the slot's teardown ([`forget`]).
+//!
+//! What a handle names is an [`Object`]. Files and folders are `fs/nativefile.rs`, the console and the null object are here,
+//! a pipe end brings its own. For a spawn: [`start`] gives the child its 0, 1 and 2 before it can run; a program started
+//! without it has the console three times.
+//!
+//! A killed task is not resumed: what is on its kernel stack is never dropped. So a call keeps the object it works on, and
+//! what it is to write, in the program's row ([`Using`]) and not on its stack, and [`forget`] gives back what a killed task
+//! left there. `forget` runs when the address space goes, which is when its last task has (x86 `memory.rs`
+//! `free_user_space_by_cr3`; aarch64 `teardown_user_slot`): no call of the program is under way then.
+//!
+//! [`forget`] runs with interrupts masked, and so does the `Drop` of an object whose last holder it was: no sleep and no
+//! disk there; waking somebody is fine. A file that was removed while open is freed by the [`sweeper`] task then, or at the
+//! end of the next call here.
+
+use alloc::string::String;
+use alloc::sync::Arc;
+use alloc::vec::Vec;
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::{AcqRel, Acquire, Relaxed, Release}};
+
+use una_abi::*;
+
+use crate::fs::nativefile::{self, OpenFile};
+use crate::fs::openobj;
+use crate::procslot::SlotVec;
+
+/// Who calls, and how the arch reaches its memory and its console.
+pub struct Caller {
+    /// The program's row (x86: its slot; aarch64: its ASID).
+    pub row: usize,
+    /// The principal its files are asked for as.
+    pub who: fn() -> String,
+    /// Fill the buffer from the program's memory.
+    pub copy_in: fn(&mut [u8], u64) -> Result<(), i64>,
+    pub copy_out: fn(u64, &[u8]) -> Result<(), i64>,
+    /// Does the arch hold this path back for a reason of its own?
+    pub held: fn(&str) -> Option<i64>,
+    /// To the program's console, if it may write there: the bytes for its launcher, and the text they are.
+    pub show: fn(&[u8], &str) -> Result<(), i64>,
+    /// The next event of the program's input ring (`SYS_INPUT_POLL`), and the sleep until there may be one (`SYS_INPUT_WAIT`).
+    pub event: fn() -> i64,
+    pub wait: fn() -> i64,
+    /// Is there an event in the ring?
+    pub typed: fn() -> bool,
+    /// The program is being ended: a call that waits comes back.
+    pub ending: fn() -> bool,
+}
+
+/// What a handle names.
+///
+/// A `read` or `write` may be ended for good at any sleep or yield, and nothing on its stack is dropped then: it holds no
+/// lock, count or reference of its own across one, but a [`Turn`], which `left` gives back.
+pub trait Object: Send + Sync {
+    /// `FILE_KIND_*`.
+    fn kind(&self) -> u32;
+    /// Up to `len` bytes to `out`, in one piece; how many, 0 = the end. What `out` refuses is not taken.
+    fn read(&self, c: &Caller, len: usize, out: &mut dyn FnMut(&[u8]) -> Result<(), i64>) -> Result<usize, i64>;
+    /// How many of `data` were taken.
+    fn write(&self, c: &Caller, data: &[u8]) -> Result<usize, i64>;
+    /// Which of `want` (`POLL_*`) would not wait now; `POLL_END` also unasked.
+    fn ready(&self, _c: &Caller, want: u32) -> u32 {
+        want & (POLL_READ | POLL_WRITE)
+    }
+    /// `task` ([`me`]) was ended inside a call on this object. Interrupts may be masked.
+    fn left(&self, _task: u64) {}
+    /// The file or folder it is: only these have places, a length and names.
+    fn as_file(&self) -> Option<&OpenFile> {
+        None
+    }
+}
+pub type ObjectRef = Arc<dyn Object>;
+
+struct Row {
+    files: Vec<Option<ObjectRef>>,
+    /// 0, 1 and 2 were put in.
+    begun: bool,
+    /// What the calls under way hold.
+    uses: Vec<Use>,
+    serial: u64,
+}
+
+struct Use {
+    id: u64,
+    task: u64,
+    obj: ObjectRef,
+    #[allow(dead_code)] // read through `Using::bytes`
+    buf: Vec<u8>,
+}
+
+const fn row_new() -> crate::sync::Mutex<Row> {
+    crate::sync::Mutex::new(Row { files: Vec::new(), begun: false, uses: Vec::new(), serial: 0 })
+}
+
+#[cfg(target_arch = "aarch64")]
+static ROWS: SlotVec<crate::sync::Mutex<Row>> = SlotVec::new_asid(row_new, row_new());
+#[cfg(not(target_arch = "aarch64"))]
+static ROWS: SlotVec<crate::sync::Mutex<Row>> = SlotVec::new(row_new, row_new());
+
+/// The row's table, held for a moment with interrupts off (the teardown takes it so).
+fn with<R>(row: usize, f: impl FnOnce(&mut Vec<Option<ObjectRef>>) -> R) -> R {
+    let begun = crate::arch::without_interrupts(|| ROWS[row].lock().begun);
+    if !begun {
+        begin(row, [console(), console(), console()], false);
+    }
+    crate::arch::without_interrupts(|| f(&mut ROWS[row].lock().files))
+}
+
+fn begin(row: usize, objs: [ObjectRef; 3], anew: bool) {
+    let mut v: Vec<Option<ObjectRef>> = objs.into_iter().map(Some).collect();
+    crate::arch::without_interrupts(|| {
+        let mut r = ROWS[row].lock();
+        if anew || !r.begun {
+            core::mem::swap(&mut r.files, &mut v);
+            r.begun = true;
+        }
+    });
+}
+
+/// The slot is claimed: its row exists before anything runs in it.
+pub fn warm(row: usize) {
+    ROWS.warm(row);
+}
+
+/// A new program's 0, 1 and 2, before it can run. A console is the child's own: what its launcher had half typed or half
+/// written stays the launcher's.
+pub fn start(row: usize, objs: [ObjectRef; 3]) {
+    begin(row, objs.map(|o| if o.kind() == FILE_KIND_CONSOLE { console() } else { o }), true);
+}
+
+/// The program is gone: every handle it had is closed. Interrupts may be masked; no I/O.
+pub fn forget(row: usize) {
+    let Some(r) = ROWS.peek(row) else { return };
+    let gone = crate::arch::without_interrupts(|| {
+        let mut r = r.lock();
+        r.begun = false;
+        (core::mem::take(&mut r.files), core::mem::take(&mut r.uses))
+    });
+    for u in &gone.1 {
+        u.obj.left(u.task);
+    }
+    if gone.0.is_empty() && gone.1.is_empty() {
+        return;
+    }
+    drop(gone); // outside the row's lock: an object's drop takes locks of its own
+    if openobj::REAP_PENDING.load(Acquire) {
+        SWEEP.post();
+    }
+}
+
+static SWEEP: crate::arch::sched::Semaphore = crate::arch::sched::Semaphore::new(0);
+static SWEEPER: AtomicBool = AtomicBool::new(false);
+
+/// The task that frees the files a program had open, and somebody had removed, when it ended. Started at the first open.
+fn sweeper(_: usize) {
+    while SWEEP.wait() {
+        openobj::reap();
+    }
+}
+
+fn sweeper_start() {
+    if !SWEEPER.swap(true, AcqRel) {
+        SWEEP.init();
+        #[cfg(target_arch = "aarch64")]
+        crate::arch::sched::spawn("filesweep", sweeper, 0, crate::arch::sched::CPU_AUTO);
+        #[cfg(not(target_arch = "aarch64"))]
+        crate::arch::sched::spawn("filesweep", sweeper, 0, crate::arch::sched::CPU_AUTO, crate::arch::sched::PRIO_NORMAL);
+    }
+}
+
+/// What `h` names in `row`.
+pub fn get(row: usize, h: u64) -> Result<ObjectRef, i64> {
+    let h = usize::try_from(h).map_err(|_| EBADF)?;
+    with(row, |v| v.get(h).cloned().flatten()).ok_or(EBADF)
+}
+
+/// The running task, as `left` and [`Turn`] name it. Never 0.
+pub fn me() -> u64 {
+    crate::arch::sched::current_id().map_or(u64::MAX, |id| id + 1)
+}
+
+/// An object a call works on, and the bytes it is to write: they are the row's, so a killed task leaves nothing behind.
+pub struct Using {
+    row: usize,
+    id: u64,
+    obj: *const dyn Object,
+    buf: *const [u8],
+}
+
+impl Using {
+    pub fn new(row: usize, obj: ObjectRef, buf: Vec<u8>) -> Result<Using, i64> {
+        let (o, b) = (Arc::as_ptr(&obj), &raw const buf[..]);
+        crate::arch::without_interrupts(|| {
+            let mut r = ROWS[row].lock();
+            r.uses.try_reserve(1).map_err(|_| ENOMEM)?;
+            r.serial += 1;
+            let id = r.serial;
+            r.uses.push(Use { id, task: me(), obj, buf });
+            Ok(Using { row, id, obj: o, buf: b })
+        })
+    }
+
+    /// What `h` names in `row`, for the time of one call.
+    pub fn handle(row: usize, h: u64, buf: Vec<u8>) -> Result<Using, i64> {
+        Using::new(row, get(row, h)?, buf)
+    }
+
+    pub fn object(&self) -> &dyn Object {
+        // SAFETY: the row's `Use` holds the object until this guard's drop, or until `forget`, when no call is under way.
+        unsafe { &*self.obj }
+    }
+
+    pub fn bytes(&self) -> &[u8] {
+        // SAFETY: as `object`; the `Vec` is not touched while it is in the row.
+        unsafe { &*self.buf }
+    }
+}
+
+impl Drop for Using {
+    fn drop(&mut self) {
+        let gone = crate::arch::without_interrupts(|| {
+            let mut r = ROWS[self.row].lock();
+            r.uses.iter().position(|u| u.id == self.id).map(|i| r.uses.swap_remove(i))
+        });
+        drop(gone); // outside the row's lock
+    }
+}
+
+/// A new handle for `o` in `row`: the lowest that is free.
+pub fn install(row: usize, o: ObjectRef) -> Result<u64, i64> {
+    with(row, |v| {
+        let h = match v.iter().position(Option::is_none) {
+            Some(h) => h,
+            None if v.len() >= FILE_HANDLES_MAX => return Err(EMFILE),
+            None => {
+                v.try_reserve(1).map_err(|_| ENOMEM)?;
+                v.push(None);
+                v.len() - 1
+            }
+        };
+        v[h] = Some(o.clone());
+        Ok(h as u64)
+    })
+}
+
+/// `o` becomes what the number `h` names; what it named is closed, in one step.
+pub fn install_at(row: usize, h: u64, o: ObjectRef) -> Result<u64, i64> {
+    let i = usize::try_from(h).ok().filter(|i| *i < FILE_HANDLES_MAX).ok_or(EBADF)?;
+    let was = with(row, |v| {
+        if i >= v.len() {
+            v.try_reserve(i + 1 - v.len()).map_err(|_| ENOMEM)?;
+            v.resize_with(i + 1, || None);
+        }
+        Ok::<_, i64>(v[i].replace(o.clone()))
+    })?;
+    drop(was); // outside the row's lock
+    Ok(h)
+}
+
+/// Close `h`. The object goes with its last handle, after the table's lock.
+pub fn close(row: usize, h: u64) -> Result<(), i64> {
+    let h = usize::try_from(h).map_err(|_| EBADF)?;
+    let gone = with(row, |v| v.get_mut(h).and_then(Option::take));
+    gone.map(drop).ok_or(EBADF)
+}
+
+/// Held by one call at a time: two threads that read through one handle get different bytes. The word is the holder
+/// ([`me`]), 0 = free; the object's `left` calls [`Turn::left`] for it.
+pub struct Turn<'a>(&'a AtomicU64);
+impl<'a> Turn<'a> {
+    pub fn take(busy: &'a AtomicU64) -> Turn<'a> {
+        while busy.compare_exchange(0, me(), Acquire, Relaxed).is_err() {
+            crate::arch::sched::yield_now();
+        }
+        Turn(busy)
+    }
+
+    /// Give back the turn a task that was ended still has.
+    pub fn left(busy: &AtomicU64, task: u64) {
+        let _ = busy.compare_exchange(task, 0, Release, Relaxed);
+    }
+}
+impl Drop for Turn<'_> {
+    fn drop(&mut self) {
+        self.0.store(0, Release);
+    }
+}
+
+/// Reads end at once, writes are taken and thrown away.
+pub struct Null;
+impl Object for Null {
+    fn kind(&self) -> u32 {
+        FILE_KIND_NULL
+    }
+    fn read(&self, _: &Caller, _: usize, _: &mut dyn FnMut(&[u8]) -> Result<(), i64>) -> Result<usize, i64> {
+        Ok(0)
+    }
+    fn write(&self, _: &Caller, data: &[u8]) -> Result<usize, i64> {
+        Ok(data.len())
+    }
+}
+
+/// The program's console: what is typed to it, and its output.
+pub struct Console {
+    reading: AtomicU64,
+    writing: AtomicU64,
+    typed: crate::sync::Mutex<Cut>,
+    /// The end was typed behind bytes that were given first.
+    ended: AtomicBool,
+    shown: crate::sync::Mutex<Cut>,
+}
+
+/// Bytes of one character that wait for the next call.
+#[derive(Clone, Copy)]
+struct Cut {
+    b: [u8; 4],
+    n: usize,
+}
+
+pub fn console() -> ObjectRef {
+    let cut = || crate::sync::Mutex::new(Cut { b: [0; 4], n: 0 });
+    Arc::new(Console { reading: AtomicU64::new(0), writing: AtomicU64::new(0), typed: cut(), ended: AtomicBool::new(false), shown: cut() })
+}
+
+impl Object for Console {
+    fn kind(&self) -> u32 {
+        FILE_KIND_CONSOLE
+    }
+
+    /// Something was typed, or another event came: only a read tells which.
+    fn ready(&self, c: &Caller, want: u32) -> u32 {
+        let typed = self.ended.load(Acquire) || self.typed.lock().n > 0 || (c.typed)();
+        want & if typed { POLL_READ | POLL_WRITE } else { POLL_WRITE }
+    }
+
+    fn left(&self, task: u64) {
+        Turn::left(&self.reading, task);
+        Turn::left(&self.writing, task);
+    }
+
+    fn read(&self, c: &Caller, len: usize, out: &mut dyn FnMut(&[u8]) -> Result<(), i64>) -> Result<usize, i64> {
+        const MOST: usize = 512;
+        let len = len.min(MOST);
+        if len == 0 {
+            return Ok(0);
+        }
+        let _one = Turn::take(&self.reading);
+        let (mut got, mut have) = ([0u8; MOST + 4], 0); // on the stack: a wait may be the task's end
+        let mut put = |b: &[u8], have: &mut usize| {
+            got[*have..*have + b.len()].copy_from_slice(b);
+            *have += b.len();
+        };
+        let old = *self.typed.lock();
+        put(&old.b[..old.n], &mut have);
+        let mut end = self.ended.swap(false, AcqRel);
+        while have < len && !end {
+            let ev = (c.event)();
+            if ev < 0 {
+                if have > 0 {
+                    break;
+                }
+                if (c.ending)() {
+                    return Err(EAGAIN); // nobody sees it
+                }
+                if (c.wait)() < 0 {
+                    return Err(EIO); // a caller with no input of its own
+                }
+                continue;
+            }
+            match (ev as u64 >> INPUT_EV_TYPE_SHIFT) & INPUT_EV_TYPE_MASK {
+                INPUT_EV_KEY_DOWN if ev as u8 == KEY_EOT => end = true,
+                INPUT_EV_KEY_DOWN => put(&[ev as u8], &mut have),
+                INPUT_EV_CHAR => {
+                    if let Some(ch) = char::from_u32(ev as u32) {
+                        put(ch.encode_utf8(&mut [0; 4]).as_bytes(), &mut have);
+                    }
+                }
+                _ => {} // the pointer, a key let go, a window: not text
+            }
+        }
+        let n = have.min(len);
+        let mut rest = Cut { b: [0; 4], n: have - n };
+        rest.b[..rest.n].copy_from_slice(&got[n..have]);
+        *self.typed.lock() = rest;
+        self.ended.store(end && n > 0, Release); // the bytes first, the end at the next read
+        out(&got[..n]).map(|()| n)
+    }
+
+    /// Any bytes: a character cut between two writes is shown when it is whole, and what is no UTF-8 as U+FFFD.
+    fn write(&self, c: &Caller, data: &[u8]) -> Result<usize, i64> {
+        let data = &data[..data.len().min(64 * 1024)];
+        let _one = Turn::take(&self.writing);
+        let old = *self.shown.lock();
+        let mut all = Vec::new();
+        all.try_reserve(old.n + data.len()).map_err(|_| ENOMEM)?;
+        all.extend_from_slice(&old.b[..old.n]);
+        all.extend_from_slice(data);
+        let (mut text, mut rest) = (String::new(), Cut { b: [0; 4], n: 0 });
+        text.try_reserve(all.len()).map_err(|_| ENOMEM)?;
+        let mut left = &all[..];
+        while !left.is_empty() {
+            match core::str::from_utf8(left) {
+                Ok(s) => {
+                    text.push_str(s);
+                    break;
+                }
+                Err(e) => {
+                    let (good, bad) = left.split_at(e.valid_up_to());
+                    text.push_str(core::str::from_utf8(good).unwrap_or(""));
+                    let Some(n) = e.error_len() else {
+                        rest.n = bad.len();
+                        rest.b[..rest.n].copy_from_slice(bad);
+                        break;
+                    };
+                    text.push('\u{FFFD}');
+                    left = &bad[n..];
+                }
+            }
+        }
+        (c.show)(data, &text)?;
+        *self.shown.lock() = rest;
+        Ok(data.len())
+    }
+}
+
+/// One path argument, from the program's memory: whole, from `/`.
+fn path_arg(c: &Caller, ptr: u64, len: u64) -> Result<String, i64> {
+    let n = usize::try_from(len).ok().filter(|n| *n <= FILE_PATH_MAX).ok_or(EINVAL)?;
+    if n == 0 {
+        return Err(ENOENT);
+    }
+    let mut b = crate::usermem::try_zeroed(n).ok_or(ENOMEM)?;
+    (c.copy_in)(&mut b, ptr)?;
+    let p = nativefile::full_path(&cwd(c.row), core::str::from_utf8(&b).map_err(|_| EINVAL)?)?;
+    match (c.held)(&p) {
+        Some(e) => Err(e),
+        None => Ok(p),
+    }
+}
+
+/// The folder relative names start from.
+fn cwd(_row: usize) -> String {
+    String::from("/")
+}
+
+fn stat_out(c: &Caller, va: u64, len: u64, s: FileStat) -> Result<i64, i64> {
+    let n = usize::try_from(len).unwrap_or(usize::MAX).min(FILE_STAT_LEN);
+    if n < USER_STAT_LEN {
+        return Err(EINVAL);
+    }
+    let mut b = [0u8; FILE_STAT_LEN];
+    b[0..4].copy_from_slice(&s.kind.to_le_bytes());
+    b[4..8].copy_from_slice(&s.flags.to_le_bytes());
+    for (i, v) in [s.size, s.id, s.modified, s.volume, s.created, s.accessed].into_iter().enumerate() {
+        b[8 + i * 8..16 + i * 8].copy_from_slice(&v.to_le_bytes());
+    }
+    for (i, v) in [s.modified_ns, s.created_ns, s.accessed_ns, 0].into_iter().enumerate() {
+        b[56 + i * 4..60 + i * 4].copy_from_slice(&v.to_le_bytes());
+    }
+    (c.copy_out)(va, &b[..n]).map(|()| 0)
+}
+
+/// For the part of a call that works on a disk: a busy device is waited for in it (BLKBUSY, SR10274), and a task that is ended
+/// meanwhile comes back out of it first (x86; aarch64 has no such scope). Never around a wait for another program.
+fn disk() -> crate::drivers::block::ParkScope {
+    let s = crate::drivers::block::ParkScope::open();
+    crate::drivers::block::park_keep();
+    s
+}
+
+/// The calls of una-abi's NATIVEFILE block.
+pub fn syscall(nr: u64, a: [u64; 4], c: &Caller) -> i64 {
+    let r = fulfil(nr, a, c);
+    openobj::reap(); // a file this call let go, or an ended program's, that nobody names any more
+    r.unwrap_or_else(|e| e)
+}
+
+fn fulfil(nr: u64, [a0, a1, a2, a3]: [u64; 4], c: &Caller) -> Result<i64, i64> {
+    let len = |n: u64| usize::try_from(n).unwrap_or(usize::MAX).min(FILE_IO_MAX);
+    let using = |buf| Using::handle(c.row, a0, buf);
+    // A call that asks for a file: `no` is the answer of anything else.
+    let on_file = |no: i64, f: &dyn Fn(&OpenFile) -> Result<i64, i64>| {
+        let u = using(Vec::new())?;
+        let _disk = disk();
+        u.object().as_file().map_or(Err(no), f)
+    };
+    let (who, path) = (|| (c.who)(), |p, n| path_arg(c, p, n));
+    match nr {
+        SYS_FILE_OPEN => {
+            let _disk = disk();
+            sweeper_start();
+            nativefile::open(c.row, &path(a0, a1)?, a2, &who()).map(|h| h as i64)
+        }
+        SYS_FILE_READ => {
+            let u = using(Vec::new())?;
+            let mut out = |b: &[u8]| (c.copy_out)(a1, b);
+            match u.object().as_file() {
+                Some(f) => {
+                    let _disk = disk();
+                    f.read_at(a3, len(a2), &mut out)
+                }
+                None if a3 != FILE_AT_POS => Err(ESPIPE),
+                None => u.object().read(c, len(a2), &mut out),
+            }
+            .map(|n| n as i64)
+        }
+        SYS_FILE_WRITE => {
+            let mut b = crate::usermem::try_zeroed(len(a2)).ok_or(ENOMEM)?;
+            (c.copy_in)(&mut b, a1)?;
+            let u = using(b)?;
+            match u.object().as_file() {
+                Some(f) => {
+                    let _disk = disk();
+                    f.write_at(a3, u.bytes())
+                }
+                None if a3 != FILE_AT_POS => Err(ESPIPE),
+                None => u.object().write(c, u.bytes()),
+            }
+            .map(|n| n as i64)
+        }
+        SYS_FILE_SEEK => on_file(ESPIPE, &|f| f.seek(a1 as i64, a2).map(|n| n as i64)),
+        SYS_FILE_STAT => {
+            let u = using(Vec::new())?;
+            let _disk = disk();
+            let s = match u.object().as_file() {
+                Some(f) => f.stat()?,
+                None => FileStat { kind: u.object().kind(), ..FileStat::default() },
+            };
+            stat_out(c, a1, a2, s)
+        }
+        SYS_PATH_STAT => {
+            let _disk = disk();
+            stat_out(c, a2, a3, nativefile::stat_path(&path(a0, a1)?, &who())?)
+        }
+        SYS_FILE_SET_LEN => on_file(EINVAL, &|f| f.set_len(a1).map(|()| 0)),
+        SYS_FILE_SYNC => on_file(EINVAL, &|f| f.sync()),
+        SYS_FILE_CLOSE => close(c.row, a0).map(|()| 0),
+        SYS_FILE_DUP => match (get(c.row, a0)?, a1) {
+            (o, FILE_DUP_ANY) => install(c.row, o),
+            (_, h) if h == a0 => Ok(h),
+            (o, h) => install_at(c.row, h, o),
+        }
+        .map(|h| h as i64),
+        SYS_FILE_LIST => on_file(ENOTDIR, &|f| f.list(len(a2), &mut |b| (c.copy_out)(a1, b)).map(|n| n as i64)),
+        SYS_FOLDER_MAKE => {
+            let _disk = disk();
+            nativefile::folder_make(&path(a0, a1)?, &who()).map(|()| 0)
+        }
+        SYS_FOLDER_REMOVE => {
+            let _disk = disk();
+            nativefile::folder_remove(&path(a0, a1)?, &who()).map(|()| 0)
+        }
+        _ => Err(ENOSYS),
+    }
+}

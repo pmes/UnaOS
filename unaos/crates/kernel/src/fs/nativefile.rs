@@ -1,0 +1,389 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The Architect & Una
+//
+//! CHARTER: Kernel — fs-core
+//!
+//! NATIVEFILE — what a native program's handle on a file or folder is (`handle.rs` has the table and the calls).
+//!
+//! It holds a pin on the object (`openobj.rs`), never a path: the file was authorized once, at the open, as the caller, and
+//! a rename, a removal or another file under the name does not change what the handle reaches. A write asks the volume's
+//! rule again while the file has a name. A disk that is busy is waited for (`diskwait`); -EAGAIN is answered only when
+//! nothing was changed.
+
+use alloc::string::String;
+use alloc::sync::Arc;
+use alloc::vec::Vec;
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::{Acquire, Relaxed, Release}};
+
+use una_abi::*;
+
+use crate::fs::attrsys::errno_of;
+use crate::fs::diskflush::{self, Failed, Reached, Which};
+use crate::fs::openobj::{self, ObjKey, ObjRef, Pin};
+use crate::fs::pathauth::{self, hide_absent, Intent};
+use crate::fs::vfs::{DirEnt, MountTable, NodeKind, VfsError};
+use crate::fs::{diskwait, ns_bump};
+use crate::handle::{self, Caller, Object, Turn, Using};
+
+/// One open file or folder.
+pub struct OpenFile {
+    pub pin: ObjRef,
+    read: bool,
+    write: bool,
+    append: bool,
+    dir: AtomicBool,
+    /// Moved only by who holds `moving`.
+    pos: AtomicU64,
+    moving: AtomicU64,
+    /// The disk's count of lost writes at the open, or at the last sync ([`diskflush::run_since`]).
+    lost: AtomicU32,
+    /// A folder's names, last first, from the first [`list`](Self::list) on.
+    names: crate::sync::Mutex<Option<Vec<DirEnt>>>,
+}
+
+impl Object for OpenFile {
+    fn kind(&self) -> u32 {
+        if self.is_dir() { FILE_KIND_FOLDER } else { FILE_KIND_FILE }
+    }
+    fn read(&self, _: &Caller, len: usize, out: &mut dyn FnMut(&[u8]) -> Result<(), i64>) -> Result<usize, i64> {
+        self.read_at(FILE_AT_POS, len, out)
+    }
+    fn write(&self, _: &Caller, data: &[u8]) -> Result<usize, i64> {
+        self.write_at(FILE_AT_POS, data)
+    }
+    fn left(&self, task: u64) {
+        Turn::left(&self.moving, task);
+    }
+    fn as_file(&self) -> Option<&OpenFile> {
+        Some(self)
+    }
+}
+
+/// The path a program names, from `/`: absolute as written, or from `base`. `.` and `..` go by the text.
+pub fn full_path(base: &str, p: &str) -> Result<String, i64> {
+    if p.is_empty() {
+        return Err(ENOENT);
+    }
+    if p.contains('\0') || p.len() > FILE_PATH_MAX {
+        return Err(EINVAL);
+    }
+    let mut parts: Vec<&str> = Vec::new();
+    let from = if p.starts_with('/') { "" } else { base };
+    for c in from.split('/').chain(p.split('/')) {
+        match c {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            c => parts.push(c),
+        }
+    }
+    let mut out = String::from("/");
+    out.push_str(&parts.join("/"));
+    if out.len() > FILE_PATH_MAX { Err(EINVAL) } else { Ok(out) }
+}
+
+/// `exists` and `not-empty` have errnos of their own here: a program must know them from a disk error.
+pub fn errno(e: &VfsError) -> i64 {
+    match e {
+        VfsError::Backend("exists") => EEXIST,
+        VfsError::Backend("not-empty") => ENOTEMPTY,
+        e => errno_of(e),
+    }
+}
+
+/// What a refusal tells `who`: a name that is not there only where the caller may look.
+fn told(mt: &MountTable, path: &str, who: &str, e: VfsError) -> i64 {
+    hide_absent(mt, path, who, errno(&e))
+}
+
+/// May `who` do this there? Asked before anything is said about the path (PATHAUTH2 1e).
+fn may(mt: &MountTable, path: &str, who: &str, intent: Intent) -> Result<(), i64> {
+    diskwait::run(|| pathauth::may_write(mt, path, who, intent)).map_err(|e| if crate::fs::vfs::is_busy(&e) { EAGAIN } else { EACCES })
+}
+
+/// Open `path` as `who`: a handle in `row`.
+pub fn open(row: usize, path: &str, flags: u64, who: &str) -> Result<u64, i64> {
+    let on = |f: u64| flags & f != 0;
+    let (read, write) = (on(FILE_O_READ), on(FILE_O_WRITE));
+    if flags & !FILE_O_ALL != 0 || !(read || write) || (!write && flags & !FILE_O_READ != 0) {
+        return Err(EINVAL);
+    }
+    let mt = crate::fs::bootdisk::live_table();
+    if write {
+        may(&mt, path, who, Intent::Object)?;
+    }
+    let make = || diskwait::run(|| mt.create(path, NodeKind::File, who).map(|_| ()));
+    let bind = || diskwait::run(|| openobj::open_obj(path, read, write, who));
+    let pin = if on(FILE_O_CREATE_NEW) {
+        make().map_err(|e| told(&mt, path, who, e))?;
+        bind()
+    } else {
+        // Another program may make or remove the name between two of these steps: then the other one is asked again.
+        let mut tries = 0;
+        loop {
+            match bind() {
+                Err(VfsError::NoSuchPath) if on(FILE_O_CREATE) && tries < 16 => {
+                    tries += 1;
+                    match make() {
+                        Ok(()) | Err(VfsError::Backend("exists")) => {}
+                        Err(e) => break Err(e),
+                    }
+                }
+                r => break r,
+            }
+        }
+    };
+    let pin = pin.map_err(|e| told(&mt, path, who, e))?;
+    let file = Arc::new(OpenFile {
+        pin,
+        read,
+        write,
+        append: on(FILE_O_APPEND),
+        dir: AtomicBool::new(false),
+        pos: AtomicU64::new(0),
+        moving: AtomicU64::new(0),
+        lost: AtomicU32::new(0),
+        names: crate::sync::Mutex::new(None),
+    });
+    let _using = Using::new(row, file.clone(), Vec::new())?;
+    let pin = &file.pin;
+    let (dir, size, _) = diskwait::run(|| openobj::stat_obj(pin)).map_err(|e| told(&mt, path, who, e))?;
+    file.dir.store(dir, Release);
+    if dir && write {
+        return Err(EISDIR);
+    }
+    if write {
+        pathauth::changed(path);
+    }
+    if on(FILE_O_TRUNCATE) && size != 0 {
+        ns_bump(diskwait::run(|| openobj::truncate_obj(pin, 0))).map_err(|e| errno(&e))?;
+    }
+    file.lost.store(diskflush::mark(disk_of(pin)), Release);
+    handle::install(row, file.clone())
+}
+
+/// The disk an open file is on.
+fn disk_of(pin: &Pin) -> Which {
+    match pin.key {
+        ObjKey::Native(_) => Which::Root,
+        ObjKey::Fat { source, .. } => Which::Of(source),
+        ObjKey::Path(_) => Which::All,
+    }
+}
+
+impl OpenFile {
+    fn is_dir(&self) -> bool {
+        self.dir.load(Acquire)
+    }
+
+    /// Up to `len` bytes at `off`, or at the position; `out` takes them, and only then the position moves.
+    pub fn read_at(&self, off: u64, len: usize, out: &mut dyn FnMut(&[u8]) -> Result<(), i64>) -> Result<usize, i64> {
+        if !self.read {
+            return Err(EBADF);
+        }
+        if self.is_dir() {
+            return Err(EISDIR);
+        }
+        let m = (off == FILE_AT_POS).then(|| Turn::take(&self.moving));
+        let at = if m.is_some() { self.pos.load(Relaxed) } else { off };
+        let b = diskwait::run(|| openobj::read_obj(&self.pin, at, len.min(FILE_IO_MAX))).map_err(|e| errno(&e))?;
+        out(&b)?;
+        if m.is_some() {
+            self.pos.store(at + b.len() as u64, Relaxed);
+        }
+        Ok(b.len())
+    }
+
+    /// Write `data` at the end (append), or else at `off` or the position. How many bytes went in.
+    pub fn write_at(&self, off: u64, data: &[u8]) -> Result<usize, i64> {
+        if !self.write {
+            return Err(EBADF);
+        }
+        let data = &data[..data.len().min(FILE_IO_MAX)];
+        let m = (off == FILE_AT_POS).then(|| Turn::take(&self.moving));
+        if data.is_empty() {
+            return Ok(0);
+        }
+        let (at, n) = if self.append {
+            diskwait::run(|| openobj::append_obj(&self.pin, data))
+        } else {
+            let at = if m.is_some() { self.pos.load(Relaxed) } else { off };
+            at.checked_add(data.len() as u64).ok_or(EINVAL)?;
+            self.put(at, data).map(|n| (at, n))
+        }
+        .map_err(|e| errno(&e))?;
+        let _ = ns_bump(Ok::<(), ()>(()));
+        if m.is_some() {
+            self.pos.store(at + n as u64, Relaxed);
+        }
+        Ok(n)
+    }
+
+    fn put(&self, at: u64, data: &[u8]) -> Result<usize, VfsError> {
+        // A FAT has no holes: the file is made long enough first.
+        if !matches!(self.pin.key, ObjKey::Native(_)) && self.size()? < at {
+            diskwait::run(|| openobj::truncate_obj(&self.pin, at))?;
+        }
+        diskwait::run(|| openobj::write_obj(&self.pin, at, data))
+    }
+
+    fn size(&self) -> Result<u64, VfsError> {
+        diskwait::run(|| openobj::stat_obj(&self.pin)).map(|s| s.1)
+    }
+
+    pub fn seek(&self, off: i64, whence: u64) -> Result<u64, i64> {
+        if self.is_dir() {
+            if (off, whence) != (0, FILE_SEEK_START) {
+                return Err(EINVAL);
+            }
+            let _m = Turn::take(&self.moving);
+            *self.names.lock() = None;
+            return Ok(0);
+        }
+        let _m = Turn::take(&self.moving);
+        let from = match whence {
+            FILE_SEEK_START => 0,
+            FILE_SEEK_CURRENT => self.pos.load(Relaxed),
+            FILE_SEEK_END => self.size().map_err(|e| errno(&e))?,
+            _ => return Err(EINVAL),
+        };
+        let to = from.checked_add_signed(off).filter(|t| *t <= i64::MAX as u64).ok_or(EINVAL)?;
+        self.pos.store(to, Relaxed);
+        Ok(to)
+    }
+
+    pub fn set_len(&self, len: u64) -> Result<(), i64> {
+        if !self.write {
+            return Err(EBADF);
+        }
+        ns_bump(diskwait::run(|| openobj::truncate_obj(&self.pin, len))).map_err(|e| errno(&e))
+    }
+
+    /// `FILE_SYNC_*`. A lost write is told once to every handle that was open then.
+    pub fn sync(&self) -> Result<i64, i64> {
+        let was = self.lost.load(Acquire);
+        let mut seen = was;
+        let r = diskwait::run(|| match diskflush::run_since(disk_of(&self.pin), &mut seen) {
+            Err(Failed::Busy) => Err(VfsError::Backend(crate::fs::vfs::BUSY)),
+            r => Ok(r),
+        });
+        if seen != was {
+            self.lost.store(seen, Release);
+        }
+        match r {
+            Ok(Ok(Reached::Medium)) => Ok(FILE_SYNC_MEDIUM),
+            Ok(Ok(Reached::Sent)) => Ok(FILE_SYNC_SENT),
+            Ok(Err(_)) => Err(EIO),
+            Err(e) => Err(errno(&e)),
+        }
+    }
+
+    /// The next names of the folder, as whole `ListEntry` records of `len` bytes at most.
+    pub fn list(&self, len: usize, out: &mut dyn FnMut(&[u8]) -> Result<(), i64>) -> Result<usize, i64> {
+        if !self.is_dir() {
+            return Err(ENOTDIR);
+        }
+        if !self.read {
+            return Err(EBADF);
+        }
+        let _m = Turn::take(&self.moving);
+        if self.names.lock().is_none() {
+            let v = self.names_now()?;
+            *self.names.lock() = Some(v);
+        }
+        let mut b = Vec::new();
+        b.try_reserve(len.min(64 * 1024)).map_err(|_| ENOMEM)?;
+        let mut n = 0;
+        {
+            let g = self.names.lock();
+            let names = g.as_deref().unwrap_or(&[]);
+            for e in names.iter().rev() {
+                let size = (LIST_ENTRY_LEN + e.name.len()).next_multiple_of(8);
+                if b.len() + size > len.min(64 * 1024) {
+                    break;
+                }
+                let kind = if e.kind == NodeKind::Dir { FILE_KIND_FOLDER } else { FILE_KIND_FILE };
+                b.extend_from_slice(&0u64.to_le_bytes());
+                b.extend_from_slice(&(size as u16).to_le_bytes());
+                b.extend_from_slice(&(e.name.len() as u16).to_le_bytes());
+                b.extend_from_slice(&kind.to_le_bytes());
+                b.extend_from_slice(e.name.as_bytes());
+                b.resize(b.len().next_multiple_of(8), 0);
+                n += 1;
+            }
+            if n == 0 && !names.is_empty() {
+                return Err(EINVAL);
+            }
+        }
+        out(&b)?;
+        if let Some(v) = self.names.lock().as_mut() {
+            v.truncate(v.len() - n);
+        }
+        Ok(b.len())
+    }
+
+    /// The folder's names now, last first, as its opener may see them. A name is asked by path: the listing counts only if the
+    /// path is this folder's before and after it.
+    fn names_now(&self) -> Result<Vec<DirEnt>, i64> {
+        let mt = crate::fs::bootdisk::live_table();
+        for _ in 0..16 {
+            let path = diskwait::run(|| openobj::current_path(&self.pin)).map_err(|e| errno(&e))?;
+            let r = diskwait::run(|| mt.list_as(&path, &self.pin.who));
+            if diskwait::run(|| openobj::current_path(&self.pin)).is_ok_and(|p| p == path) {
+                let mut v = r.map_err(|e| errno(&e))?;
+                v.retain(|e| e.name != "." && e.name != "..");
+                v.reverse();
+                return Ok(v);
+            }
+        }
+        Err(EAGAIN) // somebody renames it all the time
+    }
+
+    pub fn stat(&self) -> Result<FileStat, i64> {
+        stat_pin(&self.pin).map_err(|e| errno(&e))
+    }
+}
+
+fn stat_pin(pin: &Pin) -> Result<FileStat, VfsError> {
+    let (dir, size, mut modified) = diskwait::run(|| openobj::stat_obj(pin))?;
+    let mut created = 0;
+    if matches!(pin.key, ObjKey::Fat { .. }) {
+        let (m, c) = diskwait::run(|| openobj::fat_times(pin))?;
+        (modified, created) = ((m != 0).then_some(m), c);
+    }
+    let mut flags = STAT_HAS_ID;
+    if modified.is_some() {
+        flags |= STAT_HAS_MTIME;
+    }
+    if created != 0 {
+        flags |= STAT_HAS_CREATED;
+    }
+    Ok(FileStat {
+        kind: if dir { FILE_KIND_FOLDER } else { FILE_KIND_FILE },
+        flags,
+        size: if dir { 0 } else { size },
+        id: if let ObjKey::Native(id) = pin.key { id } else { openobj::ino(pin) }, // the native one as `SYS_STAT` has it
+        volume: pin.mk.vol ^ (pin.mk.inst as u64).rotate_left(32),
+        modified: modified.unwrap_or(0),
+        created,
+        ..FileStat::default()
+    })
+}
+
+/// What `path` names now, for `who`: the same answer a handle on it gives.
+pub fn stat_path(path: &str, who: &str) -> Result<FileStat, i64> {
+    let mt = crate::fs::bootdisk::live_table();
+    let r = diskwait::run(|| openobj::open_obj(path, true, false, who)).and_then(|pin| stat_pin(&pin));
+    r.map_err(|e| told(&mt, path, who, e))
+}
+
+pub fn folder_make(path: &str, who: &str) -> Result<(), i64> {
+    let mt = crate::fs::bootdisk::live_table();
+    diskwait::run(|| mt.create(path, NodeKind::Dir, who).map(|_| ())).map_err(|e| told(&mt, path, who, e))
+}
+
+pub fn folder_remove(path: &str, who: &str) -> Result<(), i64> {
+    let mt = crate::fs::bootdisk::live_table();
+    diskwait::run(|| mt.remove_dir(path, who)).map_err(|e| told(&mt, path, who, e))
+}

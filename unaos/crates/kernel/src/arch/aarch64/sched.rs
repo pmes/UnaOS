@@ -12309,3 +12309,10 @@ pub fn role_split() -> Option<(usize, usize)> {
 pub fn preempt_wired() -> bool {
     SCHED_ACTIVE.load(Ordering::Acquire)
 }
+
+/// NATIVEFILE: is the running task being ended? For a call that waits in a loop; [`kill_check_current`] retires it at the way out.
+pub fn current_kill_armed() -> bool {
+    let raw = SCHED[percpu::this_cpu().cpu_index as usize].current.load(Ordering::Acquire) as *const Task;
+    // SAFETY: the running task's own entry; it lives while it runs.
+    !raw.is_null() && unsafe { kill_slot_for((*raw).id, (*raw).user_ttbr0) }.is_some()
+}

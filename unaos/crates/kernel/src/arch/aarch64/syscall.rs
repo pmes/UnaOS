@@ -4445,7 +4445,7 @@ pub fn clear_handle_row(asid: u64) {
     // deposit stamped for the dying tenant is dead-on-arrival for the ASID's next tenant even if it lands
     // after the sweep passed its slot (RECV verifies the stamp; the sender's post-check re-reads this word).
     // This closes the U7-documented sys_xfer TOCTOU (exit + recycle + consume inside the deposit window).
-    let dying_gen = ASID_GEN[asid as usize].fetch_add(1, Ordering::AcqRel); #[cfg(feature = "desktop_firmware")] crate::video::wmcap::forget(asid); net6_free_owner(asid); #[cfg(feature = "desktop_firmware")] crate::video::wm::spawn_focus_forget(asid); crate::video::wm::app_records_teardown(crate::video::wm::owner_of_launch(asid)); // ARMFORGET-ARM (B1171): wm forgets the dying tenant's name + path (+ the early record under busreg) at the generation bump, final release only, Pi and Orin (wm tail). FOCUSARM64 (SR180): the unconsumed SPAWN-FOCUS token and focussteal's record die with the tenant, x86 `clear_handle_row`'s twin (LINE-NEUTRAL fold, code before this comment). NET6 — close every socket this dying address space still owns, so an EL0 program that exits with sockets open frees its registry slots instead of leaking them for the boot's life. Placed with the generation bump, before the handle sweep, for the same reason that bump is first: past this point nothing the dying tenant held can be resolved. ⚠ LINE-NEUTRAL append — `#[inline(always)]`-empty knob-off, body at the FILE TAIL.
+    let dying_gen = ASID_GEN[asid as usize].fetch_add(1, Ordering::AcqRel); crate::handle::forget(asid as usize); #[cfg(feature = "desktop_firmware")] crate::video::wmcap::forget(asid); net6_free_owner(asid); #[cfg(feature = "desktop_firmware")] crate::video::wm::spawn_focus_forget(asid); crate::video::wm::app_records_teardown(crate::video::wm::owner_of_launch(asid)); // ARMFORGET-ARM (B1171): wm forgets the dying tenant's name + path (+ the early record under busreg) at the generation bump, final release only, Pi and Orin (wm tail). FOCUSARM64 (SR180): the unconsumed SPAWN-FOCUS token and focussteal's record die with the tenant, x86 `clear_handle_row`'s twin (LINE-NEUTRAL fold, code before this comment). NET6 — close every socket this dying address space still owns, so an EL0 program that exits with sockets open frees its registry slots instead of leaking them for the boot's life. Placed with the generation bump, before the handle sweep, for the same reason that bump is first: past this point nothing the dying tenant held can be resolved. ⚠ LINE-NEUTRAL append — `#[inline(always)]`-empty knob-off, body at the FILE TAIL.
     #[cfg(feature = "desktop_firmware")]
     crate::procslot::tenant_gone(crate::video::wm::owner_of_launch(asid), dying_gen); // VUGF2 B3: the DYING tenant's generation, the value the bump at this function's top returned. VUGF2 condition 1: the dying tenant's dialogs are dropped at the next dialog::service pass
     #[cfg(not(feature = "desktop_firmware"))]
@@ -6987,7 +6987,7 @@ extern "C" fn aarch64_svc_handler(frame: *mut u64) {
         SYS_READ => sys_read(a0, a1, a2),
         SYS_SEEK => sys_seek(a0, a1),
         SYS_UNLINK => sys_unlink(a0), una_abi::SYS_RENAME => sys_rename(a0, a1, a2, a3), una_abi::SYS_ATTR_SET..=una_abi::SYS_STAT => sys_attrsurf(nr, a0, a1, a2, a3), una_abi::SYS_GETRANDOM => sys_getrandom(a0, a1), una_abi::SYS_SBRK => super::xwin::sys_sbrk(a0 as i64), una_abi::SYS_MEM_ROOM => super::xwin::sys_mem_room(a0), una_abi::SYS_WIN_CREATE2 => sys_win_create2(a0, a1, a2), una_abi::SYS_WIN_RESURFACE => sys_win_resurface(a0, a1, a2), una_abi::SYS_WIN_SET_TITLE => sys_win_set_title(a0, a1, a2), una_abi::SYS_SHELL => crate::video::wmcap::sys_shell(a0, a1, a2, a3), una_abi::SYS_WHOAMI => sys_whoami(a0, a1), #[cfg(feature = "netring3")] una_abi::SYS_RESOLVE => sys_resolve(a0, a1, a2), // ATTRSURF (B299): the five attribute verbs, body at the FILE TAIL. STOR-2 (B185): the rename verb beside the unlink whose authority it spends — `bus_mv`'s body under the caller's own identity (fourth arg in x3). Fully-qualified so no `use` line is added; body at the FILE TAIL. ⚠ SAME-LINE fold.
-        SYS_CLOSE => sys_close(a0), una_abi::SYS_TIME => sys_time(), una_abi::SYS_PROF => sys_prof(a0, a1, a2), #[cfg(feature = "lumen")] una_abi::SYS_RINGKEY => sys_ringkey(a0, a1, a2), #[cfg(feature = "lumen")] una_abi::SYS_KDF => sys_kdf(a0, a1, a2, a3), una_abi::SYS_PATH_READ | una_abi::SYS_PATH_WRITE => sys_pathio(nr, a0, a1, a2, a3), una_abi::SYS_CURSOR_SHAPE => sys_cursor_shape(a0), una_abi::SYS_PIPE_READ => sys_pipe_read(a0, a1, a2), una_abi::SYS_PIPE_WRITE => sys_pipe_write(a0, a1, a2), una_abi::SYS_KILL => sys_kill(a0), una_abi::SYS_SPAWN_PATH => sys_spawn_path(a0, a1, a2, a3), una_abi::SYS_AUDIO_OPEN => sys_audio_open(a0, a1, a2), una_abi::SYS_AUDIO_WRITE | una_abi::SYS_AUDIO_CLOSE | una_abi::SYS_AUDIO_POS => sys_audio_nostream(nr, a0), // STRIAMETAL (B618): the ring-3 audio stream 73..=76 refused by name on this arch (no sink driver), bodies at the FILE TAIL (same-line fold). ARMPIPE (orin-ledger A108): SYS_SPAWN_PATH (68) with SPAWN_PIPE, and the pipe trio 70/71/72 SERVED on this arch over `crate::pipe` (keys = the ASID and its ASID_GEN), bodies at the FILE TAIL (same-line fold). SHELLABI (B612): the pipe write and kill, first refused by name here. RING3PIPE (B609): refused by name on this arch, body at the FILE TAIL (same-line fold). CURSORSHAPE (B550): the pointer-shape verb, body at the FILE TAIL (same-line fold). HOLOCRONARM (B484): SYS_KDF + the path I/O pair HOLOCRON.ELF's store is, bodies at the FILE TAIL. VEINTLS (SR36): SYS_TIME, body at the FILE TAIL.
+        SYS_CLOSE => sys_close(a0), una_abi::SYS_FILE_OPEN..=una_abi::SYS_FOLDER_REMOVE => sys_nativefile(nr, [a0, a1, a2, a3]), una_abi::SYS_TIME => sys_time(), una_abi::SYS_PROF => sys_prof(a0, a1, a2), #[cfg(feature = "lumen")] una_abi::SYS_RINGKEY => sys_ringkey(a0, a1, a2), #[cfg(feature = "lumen")] una_abi::SYS_KDF => sys_kdf(a0, a1, a2, a3), una_abi::SYS_PATH_READ | una_abi::SYS_PATH_WRITE => sys_pathio(nr, a0, a1, a2, a3), una_abi::SYS_CURSOR_SHAPE => sys_cursor_shape(a0), una_abi::SYS_PIPE_READ => sys_pipe_read(a0, a1, a2), una_abi::SYS_PIPE_WRITE => sys_pipe_write(a0, a1, a2), una_abi::SYS_KILL => sys_kill(a0), una_abi::SYS_SPAWN_PATH => sys_spawn_path(a0, a1, a2, a3), una_abi::SYS_AUDIO_OPEN => sys_audio_open(a0, a1, a2), una_abi::SYS_AUDIO_WRITE | una_abi::SYS_AUDIO_CLOSE | una_abi::SYS_AUDIO_POS => sys_audio_nostream(nr, a0), // STRIAMETAL (B618): the ring-3 audio stream 73..=76 refused by name on this arch (no sink driver), bodies at the FILE TAIL (same-line fold). ARMPIPE (orin-ledger A108): SYS_SPAWN_PATH (68) with SPAWN_PIPE, and the pipe trio 70/71/72 SERVED on this arch over `crate::pipe` (keys = the ASID and its ASID_GEN), bodies at the FILE TAIL (same-line fold). SHELLABI (B612): the pipe write and kill, first refused by name here. RING3PIPE (B609): refused by name on this arch, body at the FILE TAIL (same-line fold). CURSORSHAPE (B550): the pointer-shape verb, body at the FILE TAIL (same-line fold). HOLOCRONARM (B484): SYS_KDF + the path I/O pair HOLOCRON.ELF's store is, bodies at the FILE TAIL. VEINTLS (SR36): SYS_TIME, body at the FILE TAIL.
         SYS_XFER => sys_xfer(a0, a1, a2),
         SYS_RECV => sys_recv(), #[cfg(feature = "net6")] una_abi::SYS_SOCKET => net6_sys_socket(a0, a1, a2), #[cfg(feature = "net6")] una_abi::SYS_BIND => net6_sys_bind(a0, a1), #[cfg(feature = "net6")] una_abi::SYS_SENDTO => net6_sys_sendto(a0, a1, a2), #[cfg(feature = "net6")] una_abi::SYS_RECVFROM => net6_sys_recvfrom(a0, a1, a2), #[cfg(feature = "net6")] una_abi::SYS_CONNECT => net6_sys_connect(a0, a1, a2), #[cfg(feature = "net6")] una_abi::SYS_SEND => net6_sys_send(a0, a1, a2), #[cfg(feature = "net6")] una_abi::SYS_SOCK_RECV => net6_sys_sock_recv(a0, a1, a2), #[cfg(feature = "net6")] una_abi::SYS_LISTEN => net6_sys_listen(a0, a1), #[cfg(feature = "net6")] una_abi::SYS_ACCEPT => net6_sys_accept(a0), // ARMRESOLVE (B560): SYS_LISTEN 47 / SYS_ACCEPT 48, the passive half x86 has answered since SOCK-6/SOCK-7, same fold, bodies at the FILE TAIL. NET6 (SOCKNUM 40..46) — the aarch64 arm of the socket family, over the SHARED `net_phy::net6` stack. Fully-qualified `una_abi::` paths (not `use` lines) and all seven folded onto this ONE existing arm: `syscall.rs` compiles into every aarch64 image and `panic::Location` embeds the source line, so a new line here would move the knob-off jetson/kernel8 images. ⚠ LINE-NEUTRAL append — bodies at the FILE TAIL.
         SYS_FGRANT => sys_fgrant(a0, a1, a2),
@@ -26645,7 +26645,7 @@ fn win_table_grow(t: &mut alloc::vec::Vec<WinEntry>) -> Option<usize> {
 /// `alloc_user_slot`, process context) — the input router and the dispatch paths never allocate.
 pub fn slot_tables_warm(asid: u64) {
     let a = asid as usize;
-    crate::fs::battery::slot_claimed(a); // FIXTURESAFE (SR10275): is this slot the boot battery's?
+    crate::handle::warm(a); crate::fs::battery::slot_claimed(a); // FIXTURESAFE (SR10275): is this slot the boot battery's?
     HANDLES.warm(a);
     HANDLE_RIGHTS.warm(a);
     HANDLE_KIND.warm(a);
@@ -31066,3 +31066,36 @@ fn sockclose_handles(asid: usize) {
 #[cfg(not(all(feature = "net6", feature = "virt_el0", feature = "witness")))]
 #[allow(dead_code)]
 fn sockclose_witness() {}
+
+/// NATIVEFILE: una-abi's 100..=119, the handles of native programs. The body is `handle.rs`, one for both arches.
+fn sys_nativefile(nr: u64, a: [u64; 4]) -> i64 {
+    acl_reask(); // READSIDEFIX (SR10249): this surface can meet the hold, so it asks again first
+    let c = crate::handle::Caller {
+        row: current_asid() as usize,
+        who: || attrsurf_principal_of(&current_principal()),
+        copy_in: |b, va| { let n = b.len(); copy_from_user(b, va, n).map_err(|_| EFAULT) },
+        copy_out: |va, b| copy_to_user(va, b, b.len()).map_err(|_| EFAULT),
+        held: |p| (acl_held() && p != "/" && acl_path_refused(p)).then_some(EIO),
+        show: |raw, text| {
+            let asid = current_asid();
+            if !matches!(handle_resolve(asid, CONSOLE_FD as u64, CAP_WRITE), Ok(HandleTarget::Console)) {
+                return Err(EACCES); // as `sys_write`: a program that gave its console away has none
+            }
+            {
+                let port = super::serial::SERIAL_PORT.lock();
+                text.bytes().for_each(|b| port.write_byte(b));
+            }
+            pipe_feed_write(asid, raw);
+            crate::serial_line::line_watch_check(text);
+            Ok(())
+        },
+        event: sys_input_poll,
+        wait: sys_input_wait,
+        typed: || {
+            let a = current_asid() as usize;
+            (1..=crate::procslot::SLOT_ID_MAX).contains(&a) && USER_INPUT_HEAD[a].load(Ordering::Relaxed) != USER_INPUT_TAIL[a].load(Ordering::Acquire)
+        },
+        ending: super::sched::current_kill_armed,
+    };
+    crate::fs::vfs::pausable(|| crate::handle::syscall(nr, a, &c)) // BUSYKERNEL (SR10235): no lock held here
+}
