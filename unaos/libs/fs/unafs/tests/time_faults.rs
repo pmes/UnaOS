@@ -331,35 +331,7 @@ fn a10_the_volume_s_own_rounding_sets_off_the_day_exception() {
     assert!(m(&mut fs, h) > was);
 }
 
-#[test]
-fn a08_a_contended_clock_brings_a_corrected_date_back() {
-    let _g = turn();
-    // A copy of the kernel's hook, unafstime.rs `kernel_now`: a held clock lock answers that there is no reading (SR10904). The
-    // reader's copy was of the hook at e565e58a3, which answered the highest second it had ever seen; the test was red with that.
-    static BUSY: AtomicBool = AtomicBool::new(false);
-    fn hook() -> Now {
-        if !BUSY.load(SeqCst) {
-            now()
-        } else {
-            Now::UNREAD
-        }
-    }
-    start(3 * 365 * 86400 * S1, true); // the clock is three years ahead
-    clock::set_fine_clock_hook(hook);
-    let (mut fs, r) = vol();
-    let src = fs.create_file(r, "src".into()).unwrap();
-    let out = fs.create_file(r, "out".into()).unwrap();
-    set(0); // a time server corrects it
-    fs.write_data(src, 0, b"1").unwrap();
-    println!("a08 corrected: src {}", p(m(&mut fs, src)));
-    BUSY.store(true, SeqCst); // another core reads the clock at this moment
-    fs.write_data(out, 0, b"built").unwrap();
-    BUSY.store(false, SeqCst);
-    set(5 * S1);
-    fs.write_data(src, 0, b"edit").unwrap();
-    println!("a08 out {} later edit of src {} said {}", p(m(&mut fs, out)), p(m(&mut fs, src)), said().len());
-    assert!(m(&mut fs, out) < m(&mut fs, src));
-}
+// a08 runs the kernel's own hook: tests/kernel_hook.rs (SR10918).
 
 #[test]
 #[ignore = "red: docs/dev/evidence/finetimes/CURES.md, fault 9"]
@@ -715,4 +687,70 @@ fn a12_migrate_drops_times() {
     let rep = unafs::legacy::migrate_k8_into(&mut fs, &mut to).unwrap();
     let b = to.resolve_path("/a").unwrap();
     println!("a12 {:?} -> {:?} ({rep:?})", m(&mut fs, a), m(&mut to, b));
+}
+
+/// What an older build's commit leaves: no last time in either slot.
+fn no_mark(fs: Fs) -> Fs {
+    let mut d = fs.into_device();
+    let mut b = vec![0u8; BLK];
+    d.read_block(1, &mut b).unwrap();
+    for s in [0, 512] { b[s + 80..s + 512].fill(0); }
+    d.write_block(1, &b).unwrap();
+    UnaFS::mount(d).unwrap()
+}
+static HELD: AtomicBool = AtomicBool::new(false);
+fn held() -> Now { if HELD.load(SeqCst) { Now::UNREAD } else { now() } }
+
+/// The second report's e08 (SR10915), turned round, and what follows it: the second file, the folder, a new file.
+#[test]
+fn e08_no_mark_and_no_reading_never_goes_below_what_the_volume_shows() {
+    let _g = turn();
+    for unread in [true, false] {
+        start(100 * S1, true);
+        clock::set_fine_clock_hook(held);
+        let (mut fs, r) = vol();
+        let a = fs.create_file(r, "a".into()).unwrap();
+        set(200 * S1);
+        let b = fs.create_file(r, "b".into()).unwrap();
+        let was = (m(&mut fs, a), m(&mut fs, b));
+        let mut fs = no_mark(fs);
+        HELD.store(unread, SeqCst);
+        ZERO.store(!unread, SeqCst);
+        fs.write_data(a, 0, b"edit").unwrap();
+        fs.write_data(b, 0, b"edit").unwrap();
+        let n = fs.create_file(r, "new".into()).unwrap();
+        let t = fs.stamp_of(b).unwrap();
+        HELD.store(false, SeqCst);
+        ZERO.store(false, SeqCst);
+        println!("e08 held={unread}: a {} -> {}, b {} -> {}", p(was.0), p(m(&mut fs, a)), p(was.1), p(m(&mut fs, b)));
+        assert!(m(&mut fs, a) > was.0 && m(&mut fs, b) > was.1);
+        assert!(m(&mut fs, b) > m(&mut fs, a) && m(&mut fs, n) > m(&mut fs, b) && t > m(&mut fs, n));
+    }
+}
+
+/// The second report's e12 (SR10916), turned round.
+#[test]
+fn e12_an_abandoned_change_leaves_the_mark() {
+    let _g = turn();
+    for go in ["reload", "failed write"] {
+        start(0, true);
+        let (mut fs, r) = vol();
+        let src = fs.create_file(r, "src".into()).unwrap();
+        let out = fs.create_file(r, "out".into()).unwrap();
+        set(100 * S1);
+        fs.write_data(out, 0, b"built").unwrap();
+        set(100 * S1 - 2 * 86_400 * S1); // a server answers two days wrong; one change is begun and given up
+        if go == "reload" {
+            fs.set_autocommit(false);
+            fs.write_data(src, 0, b"never lands").unwrap();
+            fs.reload().unwrap();
+            fs.set_autocommit(true);
+        } else {
+            fs.stamp();
+        }
+        set(99 * S1);
+        fs.write_data(src, 0, b"edit").unwrap();
+        println!("e12 {go}: out {} src {}", p(m(&mut fs, out)), p(m(&mut fs, src)));
+        assert!(m(&mut fs, src) > m(&mut fs, out));
+    }
 }

@@ -308,13 +308,18 @@ exceptions named in 3 and 4 (`UnaFS::stamp`). "The last time" is that of §R12a;
    their number is not known; a last time less than 1,000,000 ns past a whole second is taken to hold both, any other one none.
    Exception: a clock that a person or a time server set lies 86,400 s or more behind the last time. Then the volume's times were wrong
    and not late: the clock's time is given, the last time goes back to it, and the log says so. Files stamped before that look newer
-   than edits after it. A clock that runs from a battery only, or from nothing, never does this.
+   than edits after it. A change that is given up does not take the volume back: the next one starts from the last time as it was (SR10916).
+   A clock that runs from a battery only, or from nothing, never does this.
    Every bound here is measured in nanoseconds between the two times, never by their seconds alone.
    **No clock is set** (SR10905): the times go on from the last one by rule 2, and each mount says once that no clock is set. A volume without a last time begins
-   at the day the system was made (its commit's day; at least 2026-01-01). So no time given is 0 and the order holds; the dates are too early.
+   at the day the system was made (its commit's day; at least 2026-01-01), or right after the highest time (below the year 2100) that the changed file, its folder and the root
+   folder show, if that is later (SR10915); this is asked at each change until a clock is read. So no time given is 0 and the order holds; the dates are too early.
    When the clock comes it is past them, and rule 1 goes on. A clock that is there but could not be read at that moment is the
    same, and nothing is said.
-4. The inode has no room for the 24 bytes: the next whole second, 0 ns, and
+4. (This rule goes when every inode has room, `docs/dev/evidence/finetimes/CURES.md`; until then three faults of it are known and stay: after a million
+   changes in one mount with the clock behind, the round-ups of the mark are no longer seen, and each mount can add 2 s more; an edit after a restart with the clock behind may get no
+   round-up, 19 of 20 on a machine that never has a clock; the kept versions a save by rename carries over can take the last room too.)
+   The inode has no room for the 24 bytes: the next whole second, 0 ns, and
    the last time becomes that. **The cap** (SR10906): only up to the second 2 past the clock's; with the clock further behind than that, twice in
    all until it is past the last time again. It is reckoned from the last time and the clock, so it holds across mounts: after a mount a last time
    less than 1,000,000 ns past a whole second counts as rounded up twice already. Any

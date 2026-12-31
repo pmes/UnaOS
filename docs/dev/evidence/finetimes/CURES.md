@@ -1,7 +1,7 @@
 # The next step of the UnaFS inode record: times, mode, room, damage (design, no code)
 
 Version 2 (the third text). It replaces the one at b5dac8b4f whole. Answered here: the two cold reads, `docs/dev/evidence/cloud-read/advcures/REPORT.md` ("A1" to
-"A18") and `REPORT-2.md` ("B1" to "B14") on `exec-rmbp-advcures`. RUN = seen in a host program. READ = read in code. The rest is a proposal.
+"A18") and `REPORT-2.md` ("B1" to "B14") on `exec-rmbp-advcures`, and the read of the seven code cures, `docs/dev/evidence/cloud-read/advtime/REPORT-2.md` ("F1" to "F8") on `exec-rmbp-advtime`. RUN = seen in a host program. READ = read in code. The rest is a proposal.
 All numbers on the disk are little-endian. "The clock" is `clock::Now`; `sure` = a person or a time server set it.
 
 ## 1. In short
@@ -163,10 +163,11 @@ One function gives every time, also under a clock of whole seconds (its `ns` is 
 
 1. The clock is `sure` and lies 86,400 s or more behind the mark: the clock's time. The mark goes back to it, and that is said.
 2. The clock is past the mark: the clock's time.
-3. Otherwise, and with no clock: the mark + 1 ns. (No mark at all: the day the system was made, as today.)
+3. Otherwise, and with no clock or its lock held: the mark + 1 ns. No mark at all (a volume not adopted yet): after the latest of the day the system was made, what the
+   changed file, its folder and the root folder show, and every ctime the scan has taken so far (the first two are in code, SR10915).
 4. A time past the **last time**, 9,223,372,035.999999999 s (in the year 2262), is given as the last time.
 
-The time given becomes the mark. **Nothing is ever refused for a time.** The last time is the last second whose nanoseconds fit a signed 64-bit number, which is what ninja and others hold (from knowledge). A volume that stands there gives all changes one time, so deletes, the reclaim queue, the catalog and the mount
+The time given becomes the mark. A change that is given up takes its mark with it: the next one starts from the mark of the last commit, or of what is staged (SR10916, in code). **Nothing is ever refused for a time.** The last time is the last second whose nanoseconds fit a signed 64-bit number, which is what ninja and others hold (from knowledge). A volume that stands there gives all changes one time, so deletes, the reclaim queue, the catalog and the mount
 work, and a build cannot tell edits apart. Only a clock or a disk made so gets it there, and every mount says so until the volume is taken back. (The first design refused changes there; that also shut out deletes and mounts.) A mark or a stored second past it is read as the last time.
 
 **Times a program sets** (`utimensat`, archives) never move the mark. They are cut to 0 .. the last time, as Linux cuts them to what a file system holds. **ctime cannot be set**: `set_times` loses that argument, and archives no longer restore it. A restored file was changed now.
@@ -238,6 +239,14 @@ A consequence to know before it ships: a volume formatted or adopted by the new 
 | A16 a clock of whole seconds | yes | the same function (7) |
 | A17 `lead` after a rebuild | yes | no `lead` |
 | A18, B7 apart does not always make room | yes | by gain, ties by key (5) |
+| F1 a changed file dated 2026-01-01 | yes | in code, SR10915; 7, rule 3 |
+| F2 a change given up leaves the mark low | yes | in code, SR10916; 7 |
+| F3 the count of round-ups is guessed | yes | no round-ups: the code of rule 4 of R7a (`whole`, `lead`, the cap, the three warnings, `no_room_under`) is deleted by this step and not mended before |
+| F4 no round-up after a restart | yes | the same: every inode written on an adopted volume has its nanoseconds. Left: an old over-full inode (5), named by `fsck` |
+| F5 kept versions take the last room | yes | the same: the seal's place is fixed, and the bound counts a ring apart (5) |
+| F6 an equal truncate on FAT | yes | in code since f305fbe8f; its write error no longer fails the truncate, SR10914 |
+| F7 the kernel's watchers compare seconds | yes | in code, SR10917 |
+| F8 a day with no upper bound; two commits for a log | in part | the day comes from our own commit and a set clock takes it back; the second commit stays, a truncate is a change. ctime no longer rises by itself (no round-ups) |
 | A(c) a time server may take a volume back | in part | not in the file system: a rule for the clock (8) |
 | B3 a native save goes round read-only | yes | `Save` or `Move` (6) |
 | B4 31 to 41 grants | yes | only what grows is refused (5) |
@@ -258,6 +267,7 @@ separate record for the mode, because damage of any kind makes the inode unreada
 
 * Each of 32,768 bits of an inode block, in five shapes and in inode 4: contents, times, mode, rows and pieces come back right; `fsck` says `mended`; two flips: refused, never another value. Delete, save over, then repair: clean.
 * Each of the 960 bits of a slot; the slot cut at every byte by a write that errs: the old or the new commit, `Doubt` agrees with the next mount, and the mark is that commit's.
+* No clock, or its lock held, with and without a mark, in the middle of the scan; a change given up while a server's date is wrong.
 * A volume brought back by the clock and by the command; then `fsck --repair`, a remount, a torn next commit: new files keep the clock's date each time.
 * Adoption: cut after every commit of it; the log writing meanwhile; ctimes in 2099, 9999 and `u64::MAX`, with a sure clock, an unsure one and none; the bit stripped by hand.
 * A mark at the last time: delete, reclaim at mount, snapshot drop and repair work; no program reads a negative time.

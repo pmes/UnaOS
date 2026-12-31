@@ -487,6 +487,9 @@ fn lead_of(last: Stamp) -> u8 {
     if last != Stamp::default() && last.ns < 1_000_000 { LEAD_MOST } else { 0 }
 }
 
+/// 2100-01-01 in unix seconds.
+const YEAR_2100: u64 = 4_102_444_800;
+
 /// The most folders [`UnaFS::no_room_under`] remembers one by one; past it the answer is yes for every folder.
 const NO_ROOM_MOST: usize = 64;
 
@@ -593,6 +596,12 @@ pub struct UnaFS<D: BlockDevice> {
     /// How many seconds of it are the volume's own round-ups ([`whole`](Self::whole)), not a clock's: 0 to [`LEAD_MOST`]. After
     /// a mount what the mark itself tells ([`lead_of`]).
     lead: u8,
+    /// MARKFLOOR (SR10915): the volume had no last time at the mount and no clock was read since: what it shows is asked at each change.
+    unmarked: bool,
+    /// MARKBACK (SR10916): the last time as it was before it went back with the clock, until a commit makes that so.
+    before: Option<Stamp>,
+    /// The last time whose going back was said.
+    said_back: Stamp,
     /// The clock's last reading; (0, 0) = none yet.
     clock: Stamp,
     /// What this mount has said about its times: 1 = the clock is behind, 2 = files without room past the cap, 4 = a file without room, 8 = no clock is set.
@@ -1445,6 +1454,9 @@ impl<D: BlockDevice> UnaFS<D> {
             tree_no: next_change(),
             last: Stamp::default(),
             lead: 0,
+            unmarked: true,
+            before: None,
+            said_back: Stamp::default(),
             clock: Stamp::default(),
             said: 0,
             no_room: BTreeSet::new(),
@@ -1657,6 +1669,9 @@ impl<D: BlockDevice> UnaFS<D> {
             tree_no: next_change(),
             last: loaded.root.last,
             lead: lead_of(loaded.root.last),
+            unmarked: loaded.root.last == Stamp::default(),
+            before: None,
+            said_back: Stamp::default(),
             clock: Stamp::default(),
             said: 0,
             no_room: BTreeSet::new(),
@@ -2152,10 +2167,11 @@ impl<D: BlockDevice> UnaFS<D> {
         self.tree_no = next_change();
     }
 
-    /// The mark of a tree loaded again, before `root` is replaced. The one this mount already had is no news: after the volume went
-    /// back with the clock it is the higher one, and taking it would go back, and say so, once more (SR10906).
+    /// The mark of a tree loaded again. A higher one stands again: if the volume went back with the clock in a change that was
+    /// given up, it did not go back (MARKBACK, SR10916). The clock is asked anew at the next change.
     fn take_last(&mut self, last: Stamp) {
-        if last != self.root.last && last > self.last {
+        self.before = None;
+        if last > self.last {
             (self.last, self.lead) = (last, lead_of(last));
         }
     }
@@ -2177,12 +2193,51 @@ impl<D: BlockDevice> UnaFS<D> {
     ///   system was made ([`crate::clock::set_floor`]). Never 0.
     /// * a clock without nanoseconds: its seconds as they are, in no order.
     pub fn stamp(&mut self) -> Stamp {
-        self.stamp_at(crate::clock::read())
+        let now = crate::clock::read();
+        self.look_first(now, None);
+        self.stamp_at(now)
+    }
+
+    /// [`stamp`](Self::stamp) for a change of the file `id` that the caller writes itself ([`set_stamps`](Self::set_stamps)):
+    /// never below what the file and its folder show, on a volume without a last time and with no clock to ask either (SR10915).
+    pub fn stamp_of(&mut self, id: u64) -> Result<Stamp, FileSystemError> {
+        let inode = self.read_inode(id)?;
+        Ok(self.stamp_after(&inode))
+    }
+
+    /// MARKFLOOR (SR10915): no reading, and no last time from the disk: the times go on from the highest that the file, its folder
+    /// and the root folder show, when that is past the system's day. A time of 2100 or later is taken for damage.
+    fn look_first(&mut self, now: crate::clock::Now, inode: Option<&Inode>) {
+        if !self.unmarked || !now.fine || now.is_reading() {
+            return;
+        }
+        let of = |i: &Inode| {
+            let t = [Stamp { secs: i.ctime, ns: i.ctime_ns }, Stamp { secs: i.mtime, ns: i.mtime_ns }];
+            t.into_iter().filter(|t| t.secs < YEAR_2100).max().unwrap_or_default()
+        };
+        let mut shown = inode.map(of).unwrap_or_default();
+        for id in [inode.map_or(0, |i| i.parent), ROOT_INODE_ID] {
+            if id != 0 && let Ok(i) = self.read_inode(id) {
+                shown = shown.max(of(&i));
+            }
+        }
+        if shown > self.last && shown >= crate::clock::floor() {
+            self.last = shown;
+        }
     }
 
     fn stamp_at(&mut self, now: crate::clock::Now) -> Stamp {
         if !now.fine {
             return now.at;
+        }
+        // MARKBACK (SR10916): it went back for a change that never came to be.
+        if let Some(b) = self.before
+            && !self.has_staged()
+        {
+            self.before = None;
+            if b > self.last {
+                (self.last, self.lead) = (b, lead_of(b));
+            }
         }
         if !now.is_reading() {
             // FINETIMES2 (SR10905): no clock is set, or its lock was held. The order is kept all the same.
@@ -2194,6 +2249,7 @@ impl<D: BlockDevice> UnaFS<D> {
             return self.last;
         }
         self.clock = now.at;
+        self.unmarked = false;
         if now.at > self.last {
             self.lead = 0;
             self.last = now.at;
@@ -2205,7 +2261,11 @@ impl<D: BlockDevice> UnaFS<D> {
                 crate::warnlog::warn(&format!("[UNAFS] :: the clock is {} s behind the last file time of this volume; a file brought in with its own date may look older than what was built from it, and a build may miss it", behind / SECOND));
             }
             if now.sure && behind >= A_DAY + own {
-                crate::warnlog::warn("[UNAFS] :: file times of this volume go back with the clock: files changed from now on look older than those before it");
+                if self.said_back != self.last {
+                    self.said_back = self.last;
+                    crate::warnlog::warn("[UNAFS] :: file times of this volume go back with the clock: files changed from now on look older than those before it");
+                }
+                self.before = self.before.max(Some(self.last));
                 self.lead = 0;
                 self.last = now.at;
             } else {
@@ -2225,6 +2285,7 @@ impl<D: BlockDevice> UnaFS<D> {
                 self.last = own;
             }
         }
+        self.look_first(now, Some(inode));
         self.stamp_at(now)
     }
 
@@ -2819,6 +2880,7 @@ impl<D: BlockDevice> UnaFS<D> {
         self.fresh_nodes = 0; // UNAFSWRITE2 (B861)
         self.imap_undo.clear();
         self.root = new_root;
+        self.before = None;
         self.active_slot = slot;
         self.imap_tree.finish_commit();
         self.refmap.freeze();

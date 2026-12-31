@@ -23,26 +23,10 @@ use core::sync::atomic::{AtomicBool, Ordering};
 
 #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
 static INSTALLED: AtomicBool = AtomicBool::new(false);
+/// The hook body and nothing else, so that a host test of the crate runs this same text (`unafs/tests/kernel_hook.rs`, SR10918).
 #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
-const LOOKS: u32 = 200;
-
-/// The hook body: one reading, or that there is none; bounded.
-#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
-fn kernel_now() -> ::unafs::clock::Now {
-    use crate::clock::ClockSource;
-    use ::unafs::clock::{Now, Stamp};
-    #[cfg(feature = "witness")]
-    if let secs @ 1.. = HOLD.load(Ordering::Relaxed) {
-        return Now { at: Stamp { secs, ns: 0 }, fine: true, sure: false };
-    }
-    match crate::clock::unix_fine_within(LOOKS) {
-        Some(Some((secs, ns, source))) => {
-            Now { at: Stamp { secs, ns }, fine: true, sure: matches!(source, ClockSource::Manual | ClockSource::Sntp { .. }) }
-        }
-        Some(None) => Now { at: Stamp::default(), fine: true, sure: false }, // no clock is set
-        None => Now::UNREAD,
-    }
-}
+#[path = "unafshook.rs"]
+mod unafshook;
 
 /// A test holds the volumes' clock at this second; 0 = it runs.
 #[cfg(all(feature = "witness", any(target_arch = "aarch64", feature = "unafs")))]
@@ -68,7 +52,7 @@ const BUILT: u64 = {
 pub fn install_clock_hook() {
     if !INSTALLED.swap(true, Ordering::AcqRel) {
         ::unafs::clock::set_floor(BUILT);
-        ::unafs::clock::set_fine_clock_hook(kernel_now);
+        ::unafs::clock::set_fine_clock_hook(unafshook::kernel_now);
     }
 }
 
