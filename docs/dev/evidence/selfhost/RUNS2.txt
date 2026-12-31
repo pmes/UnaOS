@@ -738,3 +738,12 @@ Who has the name index (by reading, stage tip 09d974936):
   The laptop has no such port: `drain_owner` returns at once and nobody ever holds it. A print there is four copies into memory: 6 to 8 us on average, 24 us at most
   (docs/dev/evidence/rmbp-0915/flight17/f17-boot1.log, `[sertx] ... taps_us=1397 prints=247 taps_us_max=24 sink=ftdi`). But the printers' turn (`LINE_BUSY`) is there too, and a holder put aside by the tick keeps it for as long
   as the other tasks of its core run: that wait was possible on the laptop, was not seen there, and is what the cure takes away.
+
+== so1: where the opening of a shell window goes (77d3a972e, a scratch commit with timing lines; four openings; SR11070)
+  whole opening 119 to 150 ms. Of it, in ms:   window made 17 to 38 | text drawn 0.1 | PRESENT 92 to 110 | focus 15 to 24
+  inside the present: caption, frame, strip and content together 2.2 | the pass's stretch behind the draw ("post-draw") 88, 89, 102 and one like them
+  So it is none of the three guessed: no cold glyph cache (0.7 to 1.0 ms for the text), the window is painted twice (n=2, 2 ms in all), no font is loaded.
+  By reading, that stretch (video/wm.rs:6383 to the loop's end) is witness code only: `wcg::end` and `verify_window` (WC-D) read the window's pixels back from the panel's memory and compare them, once for each new window
+  number, and each opening of the shell is a new one. A kernel without `witness` has none of it.
+  The laptop's images carry `witness` too, with UNAOS_WCG_PAYGO=1 and UNAOS_WCDVALVE=1, which put that reading off or cut it in pieces; the lane has neither. Its log (flight 34, boot 1) has shell launches of 90 and 375 ms.
+  The cure named: the lane builds with the laptop's two knobs. No window code is changed. so2, the same commit with UNAOS_WCG_PAYGO=1, is queued: if the stretch falls, this reading holds.
