@@ -109,17 +109,19 @@ fn run(img: &[u8]) -> Result<crate::arch::syscall::RunOutcome, &'static str> {
     crate::arch::syscall::run_user_image_argv("nativepie", img, limit, &["nativepie"]).map(|(o, _)| o)
 }
 
-fn pages() -> u64 {
+/// The window pages slot `s` holds.
+fn held(s: usize) -> u64 {
     #[cfg(target_arch = "x86_64")]
-    return crate::arch::memory::xwin_live_pages();
+    return crate::arch::memory::xwin_slot_pages(s);
     #[cfg(target_arch = "aarch64")]
-    return crate::arch::xwin::live_pages();
+    return crate::arch::xwin::live_slot(s);
 }
 
 /// `:: NATIVEPIE: run=<0|n> relro_write=<fault|ran> kind=<refused|ran> target=<refused|ran> pages_left=<n> -> PASS|FAIL ::`
 pub fn nativepie_selftest() {
     use crate::arch::syscall::RunOutcome;
-    let before = pages();
+    // Only the slots that are empty now: the programs already running (the desktop's own) take and give pages as they like.
+    let empty: alloc::vec::Vec<usize> = (0..crate::procslot::SHARED_ROW).filter(|&s| held(s) == 0).collect();
     let ran = match run(&pie(MACHINE.1, TABLE, false)) {
         Ok(RunOutcome::Exited(n)) => alloc::format!("{}", n),
         Ok(_) => "died".into(),
@@ -129,7 +131,7 @@ pub fn nativepie_selftest() {
     let refused = |img: &[u8], why: reloc::RelocErr| matches!(run(img), Err(e) if e == why.as_str());
     let kind = refused(&pie(1, TABLE, false), reloc::RelocErr::Kind(1));
     let target = refused(&pie(MACHINE.1, CODE as u64, false), reloc::RelocErr::Target(0));
-    let left = pages() as i64 - before as i64;
+    let left: u64 = empty.iter().map(|&s| held(s)).sum();
     let say = |b: bool, yes: &'static str| if b { yes } else { "ran" };
     let pass = ran == "0" && relro && kind && target && left == 0;
     serial_println!(

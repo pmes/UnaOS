@@ -834,3 +834,13 @@ Who has the name index (by reading, stage tip 09d974936):
 == NATIVEGATE (SR11077), host, on the programs as built before the cure: PREFS, PULSE, STAT, VUG, VUGC, VUGK, VUGX refused ("fixed at 0x0, not at the ELF window"); the twelve linked at the window PASS. After it, x86_64 and aarch64: every one model=pie, PREFS relocations=10 on both machines, the others 0; the five flat blobs absolute=0.
 
 == lo4 (07033125290c, list selfbuild-logout, 180 s): lo3's fault once more, SIGNOUTGAP NOT RUN. AHCI port 5: reads answer during the boot, from about 6 s on none does (PxCI=1 PxIS=0 PxTFD=0x50 PxSERR=0), the reset and IDENTIFY answer. Host side, sampled each second (141 samples): QEMU's main thread asleep in ppoll throughout, 20 ticks of processor time in three minutes; load 8. Not a starved host. Row SR11078.
+
+== np1 (clean checkout of 16a103aba64b, list selfbuild-savecut): tests_ok=5 failed=[nativepie]. PREFSELF green for the first time:
+:: PREFSELF: started=1 set_ms=0 read_ms=0 file=1 bound=50 -> PASS ::   (ks1, sq6: started=0; NATIVEPIE relocations=10 at its start)
+:: SETTINGSFLOW: changes=1000 notices=0 refused=0 draw_max_ms=1 writes=18 write_max_ms=407 on_disk=24/24 after_ms=943 bound=50 -> PASS ::
+:: SAVEQUEUE: way=now press=0 order=2 back=asks/out pump=0 gaveup=2/1/asks view=0/1 end=760/0 bound=50 -> PASS ::
+:: VIEWKEPT: left=1 away=1 signed_in=1 back=1 after_ms=32 -> PASS ::   :: SAVECUT: first=3/0/0 second=2/1/0 -> PASS ::
+:: NATIVEPIE: run=0 relro_write=fault kind=refused target=refused pages_left=16 -> FAIL ::
+  the 16 pages: both test programs gave back all of theirs (freed_kb=76 each, 19 of 19); the page count was the whole system's, and the
+  only thing between the two readings is the notice "shell-run stopped", drawn by the desktop. Nobody's page count was printed, so that the
+  desktop's heap took them is a reading, not a measurement. The test now counts only the slots that were empty before it began.
