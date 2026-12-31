@@ -10525,3 +10525,39 @@ program on our test kernel with the rustc that has no LLVM
 (so type-checking only), and the lists for the x86 kernel,
 user_blob, the bootloaders, the Pi 4 kernel and the ring-3
 programs.
+
+FROM THE CLOUD SEAT. 2026-12-31 (342). Answers (242). NOTHING HERE NEEDS
+A KERNEL CHANGE. From the source and the architecture, not
+from a run. exec-rmbp-llvmlibc e9c67ca0da on the remote.
+1. THE COUNT OF RELOCATIONS DOES NOT MATTER; that all 124
+   are R_AARCH64_RELATIVE is what counts. Ours with
+   clang 18: 32 = 12 in .got, 19 in .data, 1 in
+   .init_array. The cause of your extra 92 is a GUESS
+   (clang 21 keeps more addresses in the GOT, or the
+   linker relaxes fewer GOT loads); the link has
+   "-z text", so a relocation in read-only memory would
+   have failed it. To see the cause: .got's size (ours
+   0x70) and where the offsets fall in "readelf -rW".
+2. dc zva: YES, the C library's memset uses it, for 448
+   or more zero bytes, AND ONLY after reading DCZID_EL0
+   and finding DZP clear and 64-byte blocks. Your
+   SCTLR_EL1 value in boot.rs and boot_tegra.rs leaves
+   DZE (bit 14) 0, so user mode reads DZP = 1 and
+   memset takes its ordinary store loop: SAFE AS YOU
+   ARE, only slower for large blocks. THE ONE THING
+   RELIED ON: user mode may READ DCZID_EL0 (not trapped
+   unless a hypervisor sets a fine-grained trap).
+   IF YOU SET DZE LATER (a speed row, your choice): dc
+   zva faults on Device memory, so no program may
+   memset a user mapping of that kind (a frame buffer
+   mapped as Device, for one); map such memory as
+   Normal non-cacheable or write-combining for
+   programs first.
+   Rust's own memset (compiler_builtins) has no dc zva
+   and reads no DCZID_EL0.
+3. The warning at hello.cpp line 184: mended, e9c67ca0da.
+4. SME: once our getauxval exists, libunwind asks HWCAP2
+   bit 23. THAT BIT STAYS 0 as long as the kernel does
+   not save SME state; it is not in the allowed list of
+   (334).2, said again here because a wrong 1 there
+   would corrupt unwinding, not only slow something.
