@@ -1342,7 +1342,7 @@ pub extern "C" fn _start() -> ! {
     selftest::T0.store(now_ms(), core::sync::atomic::Ordering::Relaxed); // STRIAHOME R4.1: the self-test's clock origin
     let _ = &APP_NOTE;
     if let Some((path, text)) = vein_ring3::drill::asked() {
-        vein_ring3::drill::end(vein_ring3::save::save(&path, &text).is_saved());
+        vein_ring3::drill::end(vein_ring3::save::save(&path, &text).code());
     }
     if poster::ran() {
         exit(0);

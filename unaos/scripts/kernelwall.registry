@@ -217,6 +217,7 @@ file pipe.rs KERNEL size=2939 mods=0 mentions=0 tokens=0 -- IPC: a launched prog
 file rand.rs KERNEL size=5319 mods=0 mentions=0 tokens=0 -- the kernel's entropy source
 file rtpi.rs KERNEL size=1434 mods=2 mentions=0 tokens=0 -- the priority-inheritance witness (scheduling self-test)
 file rtwit.rs KERNEL size=4647 mods=2 mentions=0 tokens=0 -- the worst-case latency ruler (scheduling self-test)
+file safesavewit.rs KERNEL size=5564 mods=0 mentions=0 tokens=0 ledger=SR11301 -- the self-test of the programs' saves (test images only)
 file sched_spread.rs KERNEL size=1064 mods=1 mentions=0 tokens=0 -- work-stealing across CPUs (scheduling)
 file serial_line.rs KERNEL size=13613 mods=0 mentions=0 tokens=0 -- the serial line lock (boot console)
 file serial_ring.rs KERNEL size=44412 mods=0 mentions=0 tokens=0 -- the serial staging ring (boot console); its mentions are test hand-offs
@@ -1375,6 +1376,7 @@ raise tests.rs ceiling=308720 ledger=SR10853 -- exec-storage +1000: the rows tha
 raise video/quarry/sidebar.rs ceiling=7602 ledger=SR10854 -- exec-storage +47: the sentence after Eject is the one that is true (SR10843)
 raise drivers/block.rs ceiling=114034 ledger=SR10841 -- exec-storage +556: the count of resets that may have cost writes, an install asks for its flush (SR10861), and a USB sector read refuses a residue (SR10849)
 raise fs/unafs.rs ceiling=189586 ledger=SR10859 -- exec-storage +7131: the second name of a disk (SR11100), a volume watched while it is copied (SR11101), a commit is refused after such a reset, the read-ahead is emptied, the fixture for both (SR10861), one bound for a save, and a save waits for a reset under way (SR10860)
+raise fs/unafs.rs ceiling=191691 ledger=SR11302 -- SAFESAVE +943: the cut at the block layer for `tests safesave`; +1162 was there before it
 raise fs/removable.rs ceiling=30576 ledger=SR10867 -- exec-storage +1806: a stick with an unreadable mark is marked dirty, a write that failed part-way is owed a flush, and the fixture (SR10864)
 raise fs/removable.rs ceiling=30929 ledger=SR11006 -- the join +353: a stick without a file system is NOT RUN, not a failure (kernel business: the USB disks' own test)
 raise fs/vfs.rs ceiling=133419 ledger=SR10868 -- exec-storage +535: busy at a barrier is busy (SR10863), one bound for a save, and no giving up after the old file is removed (SR10860)

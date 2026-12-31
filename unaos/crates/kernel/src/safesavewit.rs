@@ -75,8 +75,8 @@ impl Disk {
     }
 }
 
-/// The program to its end: did it say "saved"?
-fn run(bytes: &[u8], argv: &[&str]) -> Result<bool, String> {
+/// The program to its end: `Ok(0)` when it said "saved", else the errno it stopped at.
+fn run(bytes: &[u8], argv: &[&str]) -> Result<u64, String> {
     let (pid, slot, _) = sc::spawn_user_image_bg_argv(bytes, argv).map_err(String::from)?;
     let t0 = crate::arch::ms();
     loop {
@@ -89,7 +89,7 @@ fn run(bytes: &[u8], argv: &[&str]) -> Result<bool, String> {
             }
             BgPoll::Exited(s) => {
                 let _ = sc::bg_poll(pid, true);
-                return Ok(s == 0);
+                return Ok(s as u64);
             }
             _ => return Err(String::from("it faulted")),
         }
@@ -130,8 +130,8 @@ fn sweep(p: &Place, elf: &str, append: bool) -> (u32, Option<String>) {
         let ok = match (&now, &said) {
             (Some(now), Ok(saved)) => {
                 let done = now.len() == if append { was.len() + new.len() } else { new.len() };
-                // On the FAT the cut writes are dropped and not refused, so there a cut program may well believe that it saved.
-                good(append, &was, &new, now) && (done || cut && (!saved || matches!(p.disk, Disk::Fat(_))))
+                // Both cuts refuse the writes: who says "saved" has saved.
+                good(append, &was, &new, now) && (done || cut && *saved != 0)
             }
             _ => false,
         };
@@ -140,7 +140,7 @@ fn sweep(p: &Place, elf: &str, append: bool) -> (u32, Option<String>) {
         }
         if !cut {
             let beside: Vec<String> = p.mt.read_dir(p.dir).unwrap_or_default().into_iter().map(|e| e.name).filter(|n| n != "." && n != ".." && !n.eq_ignore_ascii_case(LEAF)).collect();
-            return (k, (!beside.is_empty() || said != Ok(true)).then(|| format!("whole run: said={:?} left beside={:?}", said, beside)));
+            return (k, (!beside.is_empty() || said != Ok(0)).then(|| format!("whole run: said={:?} left beside={:?}", said, beside)));
         }
         if append {
             // The next append after the cut: the earlier records and it, each on a line of its own.
@@ -148,7 +148,7 @@ fn sweep(p: &Place, elf: &str, append: bool) -> (u32, Option<String>) {
             let end = whole(p.mt, &file).unwrap_or_default();
             let torn = now.as_ref().is_some_and(|v| v.last() != Some(&b'\n'));
             let at = now.as_ref().map_or(0, |v| v.len()) + torn as usize;
-            if again != Ok(true) || !end.starts_with(&was) || end.get(at..) != Some(&new[..]) {
+            if again != Ok(0) || !end.starts_with(&was) || end.get(at..) != Some(&new[..]) {
                 return (k, Some(format!("k={} the append after the cut: said={:?} {} bytes torn={}", k, again, end.len(), torn)));
             }
         }

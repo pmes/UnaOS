@@ -29,9 +29,9 @@ fn word(verb: &str) -> Option<(String, Vec<u8>)> {
     Some((String::from(path), (0..n).map(|i| if i % 19 == 18 { b'\n' } else { b'A' + (i % 19) as u8 }).collect()))
 }
 
-/// The program ends: 0 = it says "saved".
-pub fn end(saved: bool) -> ! {
-    crate::sys::sys(una_abi::SYS_EXIT, !saved as u64, 0, 0, 0);
+/// The program ends: 0 = it says "saved", else the errno it said that with.
+pub fn end(code: i64) -> ! {
+    crate::sys::sys(una_abi::SYS_EXIT, code.unsigned_abs(), 0, 0, 0);
     loop {
         core::hint::spin_loop();
     }

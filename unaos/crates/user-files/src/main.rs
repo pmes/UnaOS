@@ -19,11 +19,11 @@ extern crate alloc;
 #[global_allocator]
 static HEAP: vein_ring3::heap::Heap = vein_ring3::heap::Heap::sbrk();
 
-fn lib_save(path: &str, text: &[u8]) -> bool {
-    vein_ring3::save::save(path, text).is_saved()
+fn lib_save(path: &str, text: &[u8]) -> i64 {
+    vein_ring3::save::save(path, text).code()
 }
-fn lib_append(path: &str, text: &[u8]) -> bool {
-    vein_ring3::save::append(path, text).is_ok()
+fn lib_append(path: &str, text: &[u8]) -> i64 {
+    vein_ring3::save::append(path, text).map_or_else(|e| e, |_| 0)
 }
 
 #[cfg(target_arch = "aarch64")]

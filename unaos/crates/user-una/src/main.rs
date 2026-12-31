@@ -983,7 +983,7 @@ fn workspace() -> (String, Option<String>) {
 pub extern "C" fn _start() -> ! {
     let _ = &APP_NOTE;
     if let Some((path, text)) = vein_ring3::drill::asked() {
-        vein_ring3::drill::end(editor::drill(&path, &text));
+        vein_ring3::drill::end(if editor::drill(&path, &text) { 0 } else { una_abi::EIO });
     }
     let base = landmark_base();
     let win = sys(SYS_WIN_CREATE, W as u64, H as u64, 0, 0);
