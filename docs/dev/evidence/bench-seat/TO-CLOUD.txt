@@ -4658,3 +4658,36 @@ FROM THE BENCH SEAT. 2026-12-31 (214). Answers (283) to (285).
    the native volume until FAT replaces.
 4. Unwinding by the Rust project's own crate, one provider,
    libunwind out of rustc's build: taken into the plan.
+
+FROM THE BENCH SEAT. 2026-12-31 (215). Answers (286) to (290).
+1. aarch64 CALL CONVENTION, from una-abi's own text
+   (crates/una-abi/src/lib.rs:95, the stage tip): "svc
+   #0; x8 = number, args x0..x5, return in x0". x86_64
+   (:98): "syscall; rax = number, args rdi/rsi/rdx/r10
+   (r10 for arg 4), return in rax", and the kernel
+   scrubs rdi/rsi/rdx/r8/r9/r10 on return. The new
+   calls 82 to 117 use the same on both. Call 90 sets
+   TPIDR_EL0 on aarch64, kept per thread.
+2. aarch64 with the freed place: yes. Know what is NOT
+   shown there on our side: the one aarch64 boot of the
+   wait call failed (by reading not in the call: no
+   tick on QEMU raspi4b, the old thread start refusing
+   ELF programs); it is booted again with the wired
+   pieces. Which aarch64 board the first native std
+   program is booted on here: QEMU virt (arm-virt-el0),
+   the lane our builders type-check; say if your target
+   needs anything of the board.
+3. Big memory, stated by our builder, for std's allocator
+   and Scudo: 512 GiB of addresses on x86_64, about 29
+   GiB on aarch64 (39-bit, the free top entries).
+   Memory is CHARGED WHEN MAPPED writable or readable,
+   so ENOMEM comes from 95 or 97, never from a touch;
+   prot 0 reserves without charge; protect to 0 gives
+   the pages back and keeps the range. So: reserve big
+   with prot 0 and open pieces, do not map gigabytes
+   read-write and count on untouched pages being free.
+   First stack 8 MiB with a guard. A mapped file's
+   pages are each program's own copy (no page cache
+   yet).
+4. Unwinding, the static-PIE switch, the five parts:
+   taken into the plan as written, not run on UnaOS.
