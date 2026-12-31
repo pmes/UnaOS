@@ -1,0 +1,79 @@
+# 1. H4 of the other reader: a leaving thread T saves its FP file late; U makes a thread V that takes T's key. Every interleaving.
+def explore(I,steps,bad):
+    seen={I};todo=[I];hits=set()
+    while todo:
+        s=todo.pop();b=bad(s)
+        if b:hits.add(b);continue
+        for f in steps:
+            for n in f(s):
+                if n not in seen:seen.add(n);todo.append(n)
+    return len(seen),sorted(hits)
+def fp(way):
+    # tpc, upc, vpc, key(1 T/V's number,0 free), live(T's core), area, bad
+    I=(0,0,0,1,1,'T',0)
+    def T(s):
+        t,u,v,k,l,a,b=s
+        if way=='one core':                       # masked from exit to switch-out: one step
+            return [(3,u,v,0,0,'T',b)] if t==0 else []
+        if way=='cure':                           # LIVE dropped before the key is free
+            if t==0:return [(1,u,v,k,0,a,b)]
+            if t==1:return [(2,u,v,0,l,a,b)]
+        else:
+            if t==0:return [(2,u,v,0,l,a,b)]      # release_key: slot.free()
+        if t==2:                                  # switch_out: if LIVE and the place still has my number, fxsave
+            return [(3,u,v,k,0,'T' if l and k==1 else a,b)]
+        return []
+    def U(s):
+        t,u,v,k,l,a,b=s
+        if u==0 and k==0:return [(t,1,v,1,l,a,b)]    # claim the first free number
+        if u==1:return [(t,2,v,k,l,'V0',b)]          # INIT, then the maker's registers
+        if u==2:return [(t,3,1,k,l,a,b)]             # start V
+        return []
+    def V(s):
+        t,u,v,k,l,a,b=s
+        if v==1:return [(t,u,2,k,l,a,b or (1 if a=='T' else 0))]   # first dispatch: fxrstor
+        if v==2:return [(t,u,3,k,l,'V1',b)]                        # off the core: fxsave
+        if v==3:return [(t,u,4,k,l,a,b or (2 if a!='V1' else 0))]  # on again: fxrstor
+        return []
+    return explore(I,[T,U,V],lambda s:{1:"new thread STARTS with the dead one's registers",2:"new thread LOSES its own registers in mid-run"}.get(s[6]))
+for w in ('one core','two cores','cure'):print('H4 %-10s'%w,fp(w))
+# 2. The run queue of sched.rs (push, requeue, age, pop_highest; quantum 4, AGE_TICKS 16, sweep every 4 ticks at a dispatch).
+import random
+def rq(n,base,rp,masked=0,every=0,T=60000,period=16,seed=1,poll=0):
+    R=random.Random(seed);Q=[[] for _ in range(4)];worst=0;waits=[]
+    for i in range(n):Q[base].append([base,base,0,'h'])
+    for i in range(poll):Q[base].append([base,base,0,'p'])
+    now=0;last=0;sleep_until=5;rend=None;wake=0
+    def wakeup():
+        nonlocal rend,wake
+        if rend is None and now>=sleep_until:
+            rend=[rp,rp,0,'r'];wake=sleep_until;Q[rp].append(rend);return True
+        return False
+    k=0
+    while now<T:
+        wakeup()
+        if now-last>=4:
+            e=now-last;last=now
+            for lv in (2,1,0):
+                for _ in range(len(Q[lv])):
+                    t=Q[lv].pop(0);t[2]+=e
+                    if t[2]>=16:t[2]-=16;t[1]=lv+1;Q[lv+1].append(t)
+                    else:Q[lv].append(t)
+        t=next((q.pop(0) for q in reversed(Q) if q),None)
+        if t is None:now+=1;continue
+        if t[3]=='r':
+            w=now-wake;waits.append(w);now+=1;rend=None;sleep_until=now+period+R.randrange(7);continue
+        if t[3]=='p':now+=0.05
+        else:
+            k+=1;m=masked if every and k%every==0 else 0;j=0
+            while j<max(4,m):
+                j+=1;now+=1;w=wakeup()
+                if rend is not None and rp>t[0] and j>=m:break     # need_resched is asked at the tick; poke compares the base priority
+        t[1]=max(t[1]-1,t[0]);t[2]=0;Q[t[1]].append(t)
+    waits.sort();return max(waits),waits[len(waits)*99//100]
+print('wait of a woken render task on a core with n computing build tasks, ms: worst / 99th of 100   (4n in brackets)')
+print('   n    as now: both NORMAL     render HIGH, build NORMAL    render NORMAL, build LOW    as now + one 57 ms call in 50    render HIGH + the same')
+for n in (1,2,3,5,8,16):
+    f=lambda *a,**k:'%4d / %4d'%rq(n,*a,**k)
+    print('  %2d    %s  (%3d)     %s                %s              %s                      %s'%(n,f(1,1),4*n,f(1,2),f(0,1),f(1,1,masked=57,every=50),f(1,2,masked=57,every=50)))
+print('two computing tasks and 20 polling ones (a try of 50 us each), both NORMAL: %d / %d'%tuple(int(x) for x in rq(2,1,1,poll=20)))
