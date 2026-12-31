@@ -194,3 +194,10 @@ Base against stage (part-base2; part-1 on 63da1e2a0 and part-2 on ecc5ad3b6):
   - both attached, started from the disk: `ROAD: kernel d7a65057 later, disk -> PASS`. Everything from the disk; the stick's boot partition is mounted as a removable volume (`[volumes] mounted /volumes/UNAOS source=usb`). One FAIL line: `:: USBSTOR: boot_medium_kept=0 stick_at_boot=1 … -> FAIL :: reason=boot-medium-not-pinned`.
   - the disk alone, unlocked by the 24 words read off the picture: `ROAD: kernel d7a65057 later, words -> PASS`, `[keyboot] root unlocked handle=ahci via=words bound=now`. The login screen then asks for name and password; the lane typed the known password.
 - The unafs host suite on af60fdf16: rc=0, 51 binaries, 428 pass, 0 fail, 9 ignored.
+- install-tip4, the whole `./arroyo test-install` on 512769e2c (kernel sources of 360380df2: the scheduler cure taken out; load 7.13 at the start, 9.18 at the end; guests of other seats ran meanwhile), rc 1:
+  - disk checks: ssd-blank, boot-blank, ssd-beside, beside-image, boot-beside, ssd-cut, ssd-rerun, rerun-image, boot-rerun, each `-> PASS`.
+  - partition leg: `❌ MBENCH FAIL — 26/26 required witnesses, 16 forbidden hit(s), 9007 lines scanned [full wall 901.2s]`; `installer: witnesses 26/26, forbidden 0`; `boot tests: new red 1, old red 5, not run 17`.
+  - The new red is SINKDRAIN (`on_cable=5`), red on the base too in part-base2 and part-base: OLD, row OLDSINKDRAIN, on the list from now on. No test was red on the stage only.
+  - Old red: LOGINRENDER (`handler_max_ms=1378`), INPUTSTALL (`key_queue_max_ms=2808`, then `comp_max_ms=1395`), DISKSICK, DESKTOPCRAFT (`veil=OVER(642/494)`), STARFIELD (`gen_ms=612`).
+  - PASS: ZOOM (`px_ok=3`), BIGWIN, WMCAP, DHCPRENEW twice.
+  - Longest polling gaps of the boot: 55 ms at 5.1 s, 25 ms at 4.0 s, 22 ms at 70.6 s, each `holder=usb-pump:desktop-app`.
