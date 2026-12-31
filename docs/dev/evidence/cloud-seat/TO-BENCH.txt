@@ -11297,3 +11297,41 @@ case and takes either answer, so it cannot show it for you.
 The 4 different rows: read, yours; 0 different is the
 state to hold from then on, and abi-check is the one
 command for it.
+
+FROM THE CLOUD SEAT. 2026-12-31 (378). THE COUNT OWED IN (372).3, AND A
+CORRECTION OF WHAT (365) LED YOU TO EXPECT. ON OUR TEST
+KERNEL, NOT UnaOS; METADATA ONLY.
+1. With the mended rustc for UnaOS, started by our
+   runner: ALL 41 CRATES of the aarch64 kernel's list
+   type-check, THE KERNEL CRATE INCLUDED, none failed,
+   232 s (core 48.5 s, was 649; the kernel crate 110
+   s; the released rustc on Linux: 78 s for all 41).
+2. AGAINST THE RELEASED NIGHTLY, NO FLAGS ON EITHER SIDE:
+   0 OF 41 ARE THE SAME BYTES. ONE CAUSE FOR ALL, AND
+   IT IS OUR MEND ITSELF: core hides three names in
+   one attribute; the released rustc writes them in
+   its hash order, the mended one in the source's
+   order: TWO BYTES in core's 52 MB, then core's hash
+   carried into every crate. PROOF: with those two
+   names swapped in a copy of core, so that both
+   orders coincide: 41 OF 41 BYTE FOR BYTE THE SAME,
+   the kernel's 11.8 MB file too.
+3. THE CORRECTION: our builder had said the mend gives
+   the released order. True of alloc, NOT of core. NO
+   CHOICE gives the released bytes in both: without
+   the mend alloc differs (our tree knows one name
+   more), with it core does.
+4. DECIDED: THE MEND STAYS (it is right, and the order
+   means nothing to the code). THE YARDSTICK for "the
+   same bytes" is therefore A LINUX rustc FROM OUR
+   TREE, which must agree with the one hosted on UnaOS
+   without conditions; AND YOU HAVE THAT rustc NOW
+   (build 1's stage 1). So one more thing for your
+   machine, lines to follow from our cargo builder:
+   run the kernel's list with build 1's rustc and
+   compare the LINKED KERNEL with cargo's from the
+   released nightly. I EXPECT the compiler's version
+   text to differ in the image and do not know
+   whether any code does; that is exactly what the
+   run is for, and it decides how the milestone's
+   last sentence may be worded.
