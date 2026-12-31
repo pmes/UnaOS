@@ -344,6 +344,81 @@ fn fail(out: &mut dyn FnMut(&str), why: &str) {
     out(&alloc::format!("install ssd --write: {}", why));
 }
 
+/// What a person reads when the disk did not say that everything is on it.
+const NOT_SAVED: &str = "The disk did not confirm that it saved everything. Do not start from it; run the install again.";
+
+/// FLUSHDOUBT (SR10861): the disk can start only when all of it is saved. The head of the start partition (boot sector, FAT32
+/// information and their copies) is what makes a firmware see a file system there; it is kept back in memory, its place on the
+/// disk is empty, and it is written last. A failed install, at whatever step, leaves a disk that does not start.
+#[cfg(feature = "ahci-write")]
+pub struct BootLast {
+    first: u64,
+    head: alloc::vec::Vec<u8>,
+}
+
+/// The sectors kept back.
+#[cfg(feature = "ahci-write")]
+const HEAD: usize = 8;
+
+#[cfg(feature = "ahci-write")]
+impl BootLast {
+    /// Empties the place, and has that confirmed (`flush`) before anything else is written: an earlier install's head may be there.
+    fn begin<T: InstallTarget>(disk: &mut T, first: u64, flush: &dyn Fn() -> bool) -> Option<Self> {
+        let head = alloc::vec![0u8; HEAD * super::SECTOR];
+        (disk.write_sectors(first, &head).is_ok() && flush()).then_some(BootLast { first, head })
+    }
+
+    /// The rest is confirmed, then the head is written and confirmed. `false`: the place is empty again, as far as the disk obeys.
+    fn finish<T: InstallTarget>(self, disk: &mut T, flush: &dyn Fn() -> bool) -> bool {
+        if !flush() {
+            return false;
+        }
+        if disk.write_sectors(self.first, &self.head).is_ok() && flush() {
+            return true;
+        }
+        let _ = disk.write_sectors(self.first, &alloc::vec![0u8; self.head.len()]);
+        let _ = flush();
+        false
+    }
+}
+
+/// The disk with that head kept back.
+#[cfg(feature = "ahci-write")]
+struct Withheld<'a, T>(&'a mut T, &'a mut BootLast);
+
+#[cfg(feature = "ahci-write")]
+impl<T: InstallTarget> InstallTarget for Withheld<'_, T> {
+    fn capacity_sectors(&self) -> u64 {
+        self.0.capacity_sectors()
+    }
+    fn id(&self) -> String {
+        self.0.id()
+    }
+    fn read_sectors(&self, lba: u64, buf: &mut [u8]) -> Result<(), InstallError> {
+        self.0.read_sectors(lba, buf)?;
+        for (i, s) in buf.chunks_mut(super::SECTOR).enumerate() {
+            if let Some(k) = (lba + i as u64).checked_sub(self.1.first).filter(|&k| k < HEAD as u64) {
+                s.copy_from_slice(&self.1.head[k as usize * super::SECTOR..][..super::SECTOR]);
+            }
+        }
+        Ok(())
+    }
+    fn write_sectors(&mut self, lba: u64, buf: &[u8]) -> Result<(), InstallError> {
+        let (first, n) = (self.1.first, (buf.len() / super::SECTOR) as u64);
+        if lba >= first + HEAD as u64 || lba + n <= first {
+            return self.0.write_sectors(lba, buf);
+        }
+        for (i, s) in buf.chunks(super::SECTOR).enumerate() {
+            let at = lba + i as u64;
+            match at.checked_sub(first).filter(|&k| k < HEAD as u64) {
+                Some(k) => self.1.head[k as usize * super::SECTOR..][..super::SECTOR].copy_from_slice(s),
+                None => self.0.write_sectors(at, s)?,
+            }
+        }
+        Ok(())
+    }
+}
+
 /// M2: `install ssd --write`.
 #[cfg(feature = "ahci-write")]
 pub fn write_ssd(out: &mut dyn FnMut(&str), force: bool, want: Option<&str>) {
@@ -448,7 +523,7 @@ fn write_ssd_inner(out: &mut dyn FnMut(&str), force: bool, _confirm: Option<&str
                 return oc(true, false, "the SSD is too small for the plan");
             }
         }
-        for s in ["snapshot", "gpt", "esp", "unafs", "fsck", "grow"] {
+        for s in ["snapshot", "gpt", "esp", "unafs", "fsck", "grow", "flush"] {
             stage(s, "dry (not run)");
         }
         stage("done", "dry run — nothing written");
@@ -496,7 +571,7 @@ fn write_ssd_inner(out: &mut dyn FnMut(&str), force: bool, _confirm: Option<&str
             return oc(false, false, "the write grant was refused");
         }
     };
-    #[cfg(feature = "ahciroot")] let _hold = match block::hold_ahci_grant(disk.grant, block::GrantKind::Install) { Some(h) => h, None => { fail(out, "the SATA write grant slot is held (the SSD is the live root, or a test holds it)"); stage("grant", "refused (the grant slot is held)"); return oc(false, false, "the grant slot is held") } }; // AHCIROOT (B332) M1: the kernel-held grant, dropped (and the drive flushed) when this verb returns
+    #[cfg(feature = "ahciroot")] let hold = match block::hold_ahci_grant(disk.grant, block::GrantKind::Install) { Some(h) => h, None => { fail(out, "the SATA write grant slot is held (the SSD is the live root, or a test holds it)"); stage("grant", "refused (the grant slot is held)"); return oc(false, false, "the grant slot is held") } }; // AHCIROOT (B332) M1: the kernel-held grant, dropped (and the drive flushed) when this verb returns
     stage("grant", "issued (held for this install)");
     // SELFINSTALL2: the table comes from the shared core's Plan — ESP + (when the running system has
     // one) a UnaFS partition the size of the running volume.
@@ -512,6 +587,17 @@ fn write_ssd_inner(out: &mut dyn FnMut(&str), force: bool, _confirm: Option<&str
     for line in plan.lines() {
         serial_println!("[install] {}", line);
     }
+    // FLUSHDOUBT (SR10861): the disk itself says that all of it is saved, or the install failed and the disk does not start.
+    #[cfg(feature = "ahciroot")]
+    let flush = || hold.saved();
+    #[cfg(not(feature = "ahciroot"))]
+    let flush = || true; // that build has no flush to ask
+    let start = plan.part(amber_core::PartKind::Esp).expect("plan carries an ESP").first;
+    let Some(mut last) = BootLast::begin(&mut disk, start, &flush) else {
+        out(&alloc::format!("install ssd --write: {}", NOT_SAVED));
+        stage("flush", "fail");
+        return oc(true, false, NOT_SAVED);
+    };
     if let Err(e) = super::gpt::write_plan(&mut disk, &plan) {
         serial_println!("[install] GPT write failed err={:?}", e);
         fail(out, "GPT write/verify failed");
@@ -537,7 +623,7 @@ fn write_ssd_inner(out: &mut dyn FnMut(&str), force: bool, _confirm: Option<&str
         first_lba: layout.esp_first_lba,
         last_lba: layout.esp_last_lba,
     };
-    let w = match partition::write_partition(&mut disk, &entry, &tree, partition::no_grant()) {
+    let w = match partition::write_partition(&mut Withheld(&mut disk, &mut last), &entry, &tree, partition::no_grant()) {
         Ok(w) => w,
         Err(e) => {
             serial_println!("[install] ESP write failed err={:?}", e);
@@ -554,7 +640,13 @@ fn write_ssd_inner(out: &mut dyn FnMut(&str), force: bool, _confirm: Option<&str
     stage("fsck", fsck_tag);
     #[cfg(feature = "unafs")] let unafs_ok = if unafs_ok && fsck_tag == "ok" { drop(tree); let (what, ok) = grow_unafs(&mut disk, &plan); stage("grow", &what); ok } else { stage("grow", "skip (the volume did not fsck clean)"); unafs_ok }; // UNAFSGROW (B347) M2: the volume grows to p2 (the snapshot buffer is freed first: the grown map needs the heap)
     let ms = crate::arch::ticks().wrapping_sub(t0);
-    let pass = w.files > 0 && w.verified == w.files && unafs_ok;
+    let whole = w.files > 0 && w.verified == w.files && unafs_ok;
+    let saved = !whole || last.finish(&mut disk, &flush); // the last write; not made for an install that failed already
+    stage("flush", if !whole { "skip (the install failed before it)" } else if !saved { "fail" } else if cfg!(feature = "ahciroot") { "ok" } else { "not asked" });
+    if !saved {
+        out(&alloc::format!("install ssd --write: {}", NOT_SAVED));
+    }
+    let pass = whole && saved;
     serial_println!(
         ":: SELFINSTALL: files={} bytes={} ms={} verified={} -> {} ::",
         w.files, w.bytes, ms, w.verified, if pass { "PASS" } else { "FAIL" }
@@ -566,7 +658,7 @@ fn write_ssd_inner(out: &mut dyn FnMut(&str), force: bool, _confirm: Option<&str
         if pass { " — the SSD now carries UnaOS; reboot and pick it" } else { " — NOT trustworthy" }
     ));
     stage("done", if pass { "PASS" } else { "FAIL" });
-    oc(true, pass, if pass { "the SSD carries UnaOS" } else { "the install is NOT trustworthy" })
+    oc(true, pass, if pass { "the SSD carries UnaOS" } else if !saved { NOT_SAVED } else { "the install is NOT trustworthy" })
 }
 
 #[cfg(not(feature = "ahci-write"))]
@@ -602,8 +694,85 @@ pub fn verb(out: &mut dyn FnMut(&str), args: &[&str]) {
     }
 }
 
+/// A disk in memory: what was written, and whether the last write that was not zeros was the head of the start partition.
+#[cfg(all(feature = "ahci-write", feature = "witness"))]
+struct RamDisk {
+    at: alloc::collections::BTreeMap<u64, [u8; super::SECTOR]>,
+    first: u64,
+    head_last: bool,
+}
+
+#[cfg(all(feature = "ahci-write", feature = "witness"))]
+impl InstallTarget for RamDisk {
+    fn capacity_sectors(&self) -> u64 {
+        1 << 20
+    }
+    fn id(&self) -> String {
+        String::from("ram")
+    }
+    fn read_sectors(&self, lba: u64, buf: &mut [u8]) -> Result<(), InstallError> {
+        for (i, s) in buf.chunks_mut(super::SECTOR).enumerate() {
+            s.copy_from_slice(self.at.get(&(lba + i as u64)).unwrap_or(&[0; super::SECTOR]));
+        }
+        Ok(())
+    }
+    fn write_sectors(&mut self, lba: u64, buf: &[u8]) -> Result<(), InstallError> {
+        for (i, s) in buf.chunks(super::SECTOR).enumerate() {
+            if s.iter().all(|&b| b == 0) {
+                self.at.remove(&(lba + i as u64));
+                continue;
+            }
+            self.head_last = (self.first..self.first + HEAD as u64).contains(&(lba + i as u64));
+            let mut b = [0u8; super::SECTOR];
+            b.copy_from_slice(s);
+            self.at.insert(lba + i as u64, b);
+        }
+        Ok(())
+    }
+}
+
+/// `tests selfinstall`, and at the boot of a test build: the installer's own steps on a disk in memory that had an earlier install, once with every flush confirmed
+/// and once with each of the three refused. `:: BOOTLAST: confirmed=starts head_last=ok refused_said_ok=0/3 refused_starts=0/3 -> PASS ::`
+#[cfg(all(feature = "ahci-write", feature = "witness"))]
+pub fn bootlast_leg() {
+    const FIRST: u64 = 2048;
+    let entry = super::gpt::GptEntryView { index: 0, type_guid: super::gpt::ESP_TYPE_GUID, first_lba: FIRST, last_lba: FIRST + (96 << 11) - 1 };
+    let file = super::clone::SnapFile { name: String::from("KERNEL.ELF"), data: alloc::vec![7u8; 40_960] };
+    let root = super::clone::SnapDir { files: alloc::vec![file], subdirs: alloc::vec::Vec::new() };
+    let tree = super::clone::SnapTree { root, file_count: 1, total_bytes: 40_960 };
+    let run = |refuse: u32| {
+        let mut disk = RamDisk { at: alloc::collections::BTreeMap::new(), first: FIRST, head_last: false };
+        let mut old = [0u8; super::SECTOR];
+        old[510..].copy_from_slice(&[0x55, 0xAA]);
+        let _ = disk.write_sectors(FIRST, &old);
+        let asked = core::cell::Cell::new(0);
+        let flush = || {
+            asked.set(asked.get() + 1);
+            asked.get() != refuse
+        };
+        let said = BootLast::begin(&mut disk, FIRST, &flush).is_some_and(|mut last| {
+            let w = partition::write_partition(&mut Withheld(&mut disk, &mut last), &entry, &tree, partition::no_grant());
+            matches!(w, Ok(w) if w.files > 0 && w.verified == w.files) && last.finish(&mut disk, &flush)
+        });
+        let mut b = [0u8; super::SECTOR];
+        let _ = disk.read_sectors(FIRST, &mut b);
+        let starts = b[510..] == [0x55, 0xAA];
+        (said, starts, starts && b[0] == 0xEB && b[28..32] == (FIRST as u32).to_le_bytes() && disk.head_last)
+    };
+    let good = run(0);
+    let bad: alloc::vec::Vec<_> = (1..=3).map(run).collect();
+    let (said, starts) = (bad.iter().filter(|r| r.0).count(), bad.iter().filter(|r| r.1).count());
+    let pass = good == (true, true, true) && said == 0 && starts == 0;
+    serial_println!(
+        ":: BOOTLAST: confirmed={} head_last={} refused_said_ok={}/3 refused_starts={}/3 -> {} ::",
+        if good.0 && good.1 { "starts" } else { "FAIL" }, if good.2 { "ok" } else { "FAIL" }, said, starts, if pass { "PASS" } else { "FAIL" }
+    );
+}
+
 /// `tests selfinstall` = the dry run. Prints the plan on the lane's AHCI disk, or SKIPs without one.
 pub fn selftest() {
+    #[cfg(all(feature = "ahci-write", feature = "witness"))]
+    bootlast_leg();
     let mut sink = |_s: &str| {};
     match dry_run(&mut sink) {
         None => serial_println!(":: SELFINSTALL: dry-run disks=0 -> SKIP (no AHCI disk on this lane) ::"),
@@ -1208,22 +1377,26 @@ pub fn write_beside(out: &mut dyn FnMut(&str), typed: &str, want: Option<&str>) 
     let Some(pg) = partition::mint_beside_part_grant(&consent, &rt, esp.first, ufs.last) else { return beside_refuse(out, "grant-refused (the planned extent is not free space)") };
     let Some(ug) = partition::mint_beside_part_grant(&consent, &rt, ufs.first, ufs.last) else { return beside_refuse(out, "grant-refused (the UnaFS extent is not free space)") };
     let Some((hg, tg)) = partition::mint_beside_table_grants(&consent, &rt) else { return beside_refuse(out, "grant-refused (the tables are not outside the usable range)") };
-    let Some(_hold) = block::hold_ahci_grant(ug, block::GrantKind::Install) else { return beside_refuse(out, "grant-slot-held") };
+    let Some(hold) = block::hold_ahci_grant(ug, block::GrantKind::Install) else { return beside_refuse(out, "grant-slot-held") };
     let t0 = crate::arch::ticks();
     let tt_rd = match super::BlockTarget::bind_id(sel) {
         Ok(t) => t,
         Err(_) => return beside_refuse(out, "target-gone (the disk left the registry)"),
     };
     let mut tt = TableTarget { rd: tt_rd, head: hg, tail: tg };
+    let mut disk = AhciDisk { rd, grant: pg };
+    let flush = || hold.saved(); // FLUSHDOUBT (SR10861)
+    let Some(mut last) = BootLast::begin(&mut disk, esp.first, &flush) else {
+        return out(&alloc::format!("install ssd --write --beside: {}", NOT_SAVED));
+    };
     if let Err(e) = super::gpt::add_entries(&mut tt, &rt, &[(bp.slots[0], esp.entry()), (bp.slots[1], ufs.entry())]) {
         serial_println!(":: INSTALL4: beside port={} table=fail err={:?} (the table read before the edit was written back) -> FAIL ::", port, e);
         out("install ssd --write --beside: the partition-table edit FAILED; the table was put back as it was read and nothing else was written");
         return;
     }
     serial_println!("[install] beside table=ok slots={},{} esp={}..{} unafs={}..{} (both headers, both arrays, CRCs, re-read)", bp.slots[0], bp.slots[1], esp.first, esp.last, ufs.first, ufs.last);
-    let mut disk = AhciDisk { rd, grant: pg };
     let entry = super::gpt::GptEntryView { index: bp.slots[0], type_guid: super::gpt::ESP_TYPE_GUID, first_lba: esp.first, last_lba: esp.last };
-    let w = match partition::write_partition(&mut disk, &entry, &tree, partition::no_grant()) {
+    let w = match partition::write_partition(&mut Withheld(&mut disk, &mut last), &entry, &tree, partition::no_grant()) {
         Ok(w) => w,
         Err(e) => {
             serial_println!(":: INSTALL4: beside port={} table=ok esp=fail err={:?} -> FAIL ::", port, e);
@@ -1243,7 +1416,12 @@ pub fn write_beside(out: &mut dyn FnMut(&str), typed: &str, want: Option<&str>) 
     let after = part_heads(&disk.rd, &rt);
     let untouched = after.as_ref().map_or(0, |a| before.iter().filter(|&h| a.contains(h)).count());
     let ms = crate::arch::ticks().wrapping_sub(t0);
-    let pass = w.files > 0 && w.verified == w.files && unafs_ok && fsck_tag == "ok" && untouched == before.len();
+    let whole = w.files > 0 && w.verified == w.files && unafs_ok && fsck_tag == "ok" && untouched == before.len();
+    let saved = !whole || last.finish(&mut disk, &flush); // the last write
+    if !saved {
+        out(&alloc::format!("install ssd --write --beside: {}", NOT_SAVED));
+    }
+    let pass = whole && saved;
     serial_println!(
         ":: INSTALL4: beside port={} table=ok old={}/{} untouched={}/{} esp={} unafs={} cloned={} files={} verified={} fsck={} ms={} -> {} ::",
         port, rt.entries.len(), rt.entries.len(), untouched, before.len(),

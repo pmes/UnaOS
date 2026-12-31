@@ -2785,7 +2785,7 @@ fi
 # ⚠ THIS IS THE ONLY KNOB IN THIS FILE THAT CAN DESTROY DATA ON PETER'S INTERNAL SSD. Arm it for an
 # INSTALL SITTING and for nothing else — never on a routine flight, never in a saved alias. The
 # design makes the wrong write impossible by construction rather than by care, and the construction
-# is a CAPABILITY: `drivers/ahci.rs`'s `write_block_at` has exactly one caller,
+# is a CAPABILITY: `drivers/ahci.rs`'s `write_run_at` has exactly one caller,
 # `block::write_sectors_granted`, which demands a `block::WriteGrant` whose only constructor is
 # called from `install::partition::mint_grant` — after the pre-flight census has read the whole GPT
 # and the six refusals plus INSTALL-SELF have passed. The grant names ONE partition's LBA range and

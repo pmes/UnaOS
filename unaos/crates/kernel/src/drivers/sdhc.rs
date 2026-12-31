@@ -129,6 +129,9 @@
 use crate::sync::Mutex;
 
 use crate::drivers::block::BlockError;
+#[cfg(feature = "witness")]
+use crate::drivers::diskcmd::inject;
+use crate::drivers::diskcmd::{self, Lent, Loan, T_HOLD_MS};
 use crate::drivers::pci::PciScanner;
 
 // ===================================================================================
@@ -536,10 +539,11 @@ fn reset_all(base: u64) -> bool {
 /// Reset only the CMD and DAT circuits. Required by the spec after a command timeout: the CMD line
 /// is left in an undefined state and the next command would be issued into it.
 fn reset_cmd_dat(base: u64) {
-    w8(base, REG_SOFTWARE_RESET, SRST_CMD | SRST_DAT);
-    let _ = wait_ms(RESET_TIMEOUT_MS, || {
-        r8(base, REG_SOFTWARE_RESET) & (SRST_CMD | SRST_DAT) == 0
-    });
+    // One after the other (SDHOLD SR10844): some controllers, and QEMU's, ignore a write that asks for both.
+    for bit in [SRST_CMD, SRST_DAT] {
+        w8(base, REG_SOFTWARE_RESET, bit);
+        let _ = wait_ms(RESET_TIMEOUT_MS, || r8(base, REG_SOFTWARE_RESET) & bit == 0);
+    }
 }
 
 /// Latch interrupt STATUS for polling, and keep interrupt SIGNALLING off.
@@ -936,6 +940,7 @@ impl Adma2State {
 }
 
 /// One identified SD card behind one SDHCI function.
+#[derive(Clone, Copy)]
 pub struct SdCard {
     base: u64,
     bdf: (u8, u8, u8),
@@ -968,7 +973,9 @@ pub struct SdCard {
     adma_bounce: u64,
 }
 
-static CARD: Mutex<Option<SdCard>> = Mutex::new(None);
+/// SDHOLD (LEDGER SR10844): on loan to the one caller whose command is on the card, no lock held while the card works
+/// (`diskcmd::Loan`). A caller that only looks at the record ([`card_num_blocks`]) never waits for a transfer.
+static CARD: Loan<SdCard> = Loan::new();
 
 /// The identified card's 512-byte block count, or `None` until [`probe`] has identified one.
 ///
@@ -979,24 +986,24 @@ static CARD: Mutex<Option<SdCard>> = Mutex::new(None);
 /// (`drivers::block::SDHC_BLOCK_DEVICE`, reached through `read_block_sdhc`) that no pre-existing caller
 /// reads, so `block::info()` still names the boot volume and every current FAT user is untouched.
 pub fn card_num_blocks() -> Option<u64> {
-    crate::arch::without_interrupts(|| CARD.lock().as_ref().map(|c| c.num_blocks)) // TRASHLOCK (B523): CARD only under without_interrupts — a CARD holder is never preemptible, so a masked spin on CARD (the UnaFS mount's sector reads) is bounded by one SD command (sched.rs:32's rule for the mount). LINE-NEUTRAL fold
+    CARD.peek().map(|c| c.num_blocks)
 }
 
 /// Whether the identified card is block-addressed (SDHC/SDXC) rather than byte-addressed (SDSC).
 pub fn card_block_addressed() -> Option<bool> {
-    crate::arch::without_interrupts(|| CARD.lock().as_ref().map(|c| c.block_addressing)) // TRASHLOCK (B523): CARD only under without_interrupts — a CARD holder is never preemptible, so a masked spin on CARD (the UnaFS mount's sector reads) is bounded by one SD command (sched.rs:32's rule for the mount). LINE-NEUTRAL fold
+    CARD.peek().map(|c| c.block_addressing)
 }
 
 /// Whether the identified card implements SD Physical Layer 2.00 or later (it answered CMD8).
 /// `Some(false)` is a pre-v2.00 card identified through the v1.x branch — not a failure.
 pub fn card_spec_v2() -> Option<bool> {
-    crate::arch::without_interrupts(|| CARD.lock().as_ref().map(|c| c.spec_v2)) // TRASHLOCK (B523): CARD only under without_interrupts — a CARD holder is never preemptible, so a masked spin on CARD (the UnaFS mount's sector reads) is bounded by one SD command (sched.rs:32's rule for the mount). LINE-NEUTRAL fold
+    CARD.peek().map(|c| c.spec_v2)
 }
 
 /// SDHC-4a — whether the identified card declares itself write-protected in its own CSD:
 /// `(PERM_WRITE_PROTECT, TMP_WRITE_PROTECT)`. Either being true is a refusal for every write path.
 pub fn card_csd_write_protect() -> Option<(bool, bool)> {
-    crate::arch::without_interrupts(|| CARD.lock().as_ref().map(|c| (c.csd_perm_wp, c.csd_tmp_wp))) // TRASHLOCK (B523): CARD only under without_interrupts — a CARD holder is never preemptible, so a masked spin on CARD (the UnaFS mount's sector reads) is bounded by one SD command (sched.rs:32's rule for the mount). LINE-NEUTRAL fold
+    CARD.peek().map(|c| (c.csd_perm_wp, c.csd_tmp_wp))
 }
 
 /// SDHC-4a — the WRITE PROTECT SWITCH on the card's shell, read live from Present State bit 19.
@@ -1010,9 +1017,7 @@ pub fn card_csd_write_protect() -> Option<(bool, bool)> {
 /// Read fresh on every call rather than cached from bring-up: a slider is a physical
 /// thing and the only reading that can justify a write is the one taken next to it.
 pub fn card_write_protected() -> Option<bool> {
-    crate::arch::without_interrupts(|| CARD.lock() // TRASHLOCK (B523): CARD only under without_interrupts — a CARD holder is never preemptible, so a masked spin on CARD (the UnaFS mount's sector reads) is bounded by one SD command (sched.rs:32's rule for the mount). LINE-NEUTRAL fold
-        .as_ref()
-        .map(|c| r32(c.base, REG_PRESENT_STATE) & PS_WRITE_PROTECT == 0)) // TRASHLOCK (B523): closes the masked span opened at :1039
+    CARD.peek().map(|c| r32(c.base, REG_PRESENT_STATE) & PS_WRITE_PROTECT == 0)
 }
 
 // ===================================================================================
@@ -1508,8 +1513,8 @@ fn identify(base: u64, caps: &HostCaps, bdf: (u8, u8, u8)) -> Option<SdCard> {
 /// handed to a byte-addressed card as if it were a block index reads the wrong 512 bytes without
 /// erroring, which is why that cross-check had to pass before this function could exist.
 pub fn read_block_512(lba: u64, buf: &mut [u8]) -> Result<usize, BlockError> { crate::arch::sched::preemptoff::scoped(|| preempt_span(|| read_block_512_held(lba, buf))) } fn read_block_512_held(lba: u64, buf: &mut [u8]) -> Result<usize, BlockError> { // PREEMPTOFFSDHC (Z61): preempt-off, IF as the caller had it (SDHC vector unarmed); was TRASHLOCK (B523): CARD only under without_interrupts — a CARD holder is never preemptible, so a masked spin on CARD (the UnaFS mount's sector reads) is bounded by one SD command (sched.rs:32's rule for the mount). LINE-NEUTRAL fold
-    let guard = card_lock(); // STACKGUARD3 (B832): a data-path take checks CARD's poison (file tail)
-    let card = guard.as_ref().ok_or(BlockError::NotReady)?;
+    let guard = card_take(lba)?;
+    let card = guard.val.as_ref().ok_or(BlockError::NotReady)?;
     if lba >= card.num_blocks {
         return Err(BlockError::BadLba);
     }
@@ -1547,9 +1552,14 @@ pub fn read_block_512(lba: u64, buf: &mut [u8]) -> Result<usize, BlockError> { c
     // before it is set returns undefined data — this bit is the only thing that makes the FIFO
     // meaningful, and it reads 0 both for a healthy controller mid-transfer and for one that will
     // never deliver, so only the bounded wait separates them.
+    #[cfg(feature = "witness")]
+    let lost = inject::hide() == u64::MAX;
+    #[cfg(not(feature = "witness"))]
+    let lost = false;
     if !wait_ms(DATA_TIMEOUT_MS, || {
-        r32(base, REG_INT_STATUS) & (INT_BUF_READ_READY | INT_ERR_ANY) != 0
+        !lost && r32(base, REG_INT_STATUS) & (INT_BUF_READ_READY | INT_ERR_ANY) != 0
     }) {
+        abort_and_ask(card); // SDHOLD (SR10844): the card may still send this block, and the next command would meet it
         return Err(BlockError::Io);
     }
     let int = r32(base, REG_INT_STATUS);
@@ -1578,6 +1588,7 @@ pub fn read_block_512(lba: u64, buf: &mut [u8]) -> Result<usize, BlockError> { c
     if !wait_ms(DATA_TIMEOUT_MS, || {
         r32(base, REG_INT_STATUS) & (INT_XFER_COMPLETE | INT_ERR_ANY) != 0
     }) {
+        abort_and_ask(card);
         return Err(BlockError::Io);
     }
     let int = r32(base, REG_INT_STATUS);
@@ -1657,11 +1668,22 @@ fn counted_read_cmd(count: u16) -> (u16, u16, &'static str) {
 ///
 /// CMD12 is R1b (the card asserts busy on DAT0 while it finishes), and `send_command`'s own
 /// Command-Inhibit(DAT) wait on the *next* command absorbs that busy. Every leg is bounded:
-/// `send_command` twice at `CMD_TIMEOUT_MS`, `reset_cmd_dat` at `RESET_TIMEOUT_MS`.
+/// `send_command` twice at `CMD_TIMEOUT_MS`, `reset_cmd_dat` at `RESET_TIMEOUT_MS` for each circuit.
+///
+/// SDHOLD (SR10844): the host's circuits are reset BEFORE the CMD12 too. While the lost transfer holds the data line,
+/// `send_command` waits for it and gives up, and the card never hears the stop.
 fn abort_data_transfer(base: u64) {
+    reset_cmd_dat(base);
     let _ = send_command(base, cmd_word(12, RSP_48_BUSY | CMD_CRC_CHECK | CMD_INDEX_CHECK), 0, false);
     reset_cmd_dat(base);
     w32(base, REG_INT_STATUS, 0xFFFF_FFFF);
+}
+
+/// [`abort_data_transfer`] when the card may already be done (SDHOLD SR10844): it then calls the CMD12 illegal, and says so
+/// in its answer to the NEXT command. That answer is taken here, by a CMD13 nobody judges.
+fn abort_and_ask(card: &SdCard) {
+    abort_data_transfer(card.base);
+    let _ = send_command(card.base, cmd_word(13, RSP_48 | CMD_CRC_CHECK | CMD_INDEX_CHECK), card.rca_arg, false);
 }
 
 /// Read `count` contiguous 512-byte blocks starting at `lba` into `buf` via one polled CMD18
@@ -1675,8 +1697,8 @@ fn abort_data_transfer(base: u64) {
 /// Every failure path prints the RAW Interrupt Status word that convicted it and then closes the
 /// card's side with [`abort_data_transfer`], so a failure here cannot poison the next command.
 fn read_blocks_512_pio(lba: u64, count: u16, buf: &mut [u8]) -> Result<usize, BlockError> { crate::arch::sched::preemptoff::scoped(|| preempt_span(|| read_blocks_512_pio_held(lba, count, buf))) } fn read_blocks_512_pio_held(lba: u64, count: u16, buf: &mut [u8]) -> Result<usize, BlockError> { // PREEMPTOFFSDHC (Z61): preempt-off, IF as the caller had it (SDHC vector unarmed); was TRASHLOCK (B523): CARD only under without_interrupts — a CARD holder is never preemptible, so a masked spin on CARD (the UnaFS mount's sector reads) is bounded by one SD command (sched.rs:32's rule for the mount). LINE-NEUTRAL fold
-    let guard = card_lock(); // STACKGUARD3 (B832): a data-path take checks CARD's poison (file tail)
-    let card = guard.as_ref().ok_or(BlockError::NotReady)?;
+    let guard = card_take(lba)?;
+    let card = guard.val.as_ref().ok_or(BlockError::NotReady)?;
     read_blocks_pio_on(card, lba, count, buf)
 }
 
@@ -2202,8 +2224,8 @@ fn read_blocks_adma_on(
 
 /// [`read_blocks_adma_on`] against the published card.
 fn read_blocks_512_adma(lba: u64, count: u16, buf: &mut [u8]) -> Result<(usize, bool), BlockError> { crate::arch::sched::preemptoff::scoped(|| preempt_span(|| read_blocks_512_adma_held(lba, count, buf))) } fn read_blocks_512_adma_held(lba: u64, count: u16, buf: &mut [u8]) -> Result<(usize, bool), BlockError> { // PREEMPTOFFSDHC (Z61): preempt-off, IF as the caller had it (SDHC vector unarmed); was TRASHLOCK (B523): CARD only under without_interrupts — a CARD holder is never preemptible, so a masked spin on CARD (the UnaFS mount's sector reads) is bounded by one SD command (sched.rs:32's rule for the mount). LINE-NEUTRAL fold
-    let guard = card_lock(); // STACKGUARD3 (B832): a data-path take checks CARD's poison (file tail)
-    let card = guard.as_ref().ok_or(BlockError::NotReady)?;
+    let guard = card_take(lba)?;
+    let card = guard.val.as_ref().ok_or(BlockError::NotReady)?;
     if card.adma != Adma2State::Ready {
         return Err(BlockError::NotReady);
     }
@@ -2212,7 +2234,7 @@ fn read_blocks_512_adma(lba: u64, count: u16, buf: &mut [u8]) -> Result<(usize, 
 
 /// The engine's state, copied out from under the lock.
 fn adma_state() -> Option<Adma2State> {
-    crate::arch::without_interrupts(|| CARD.lock().as_ref().map(|c| c.adma)) // TRASHLOCK (B523): CARD only under without_interrupts — a CARD holder is never preemptible, so a masked spin on CARD (the UnaFS mount's sector reads) is bounded by one SD command (sched.rs:32's rule for the mount). LINE-NEUTRAL fold
+    CARD.peek().map(|c| c.adma)
 }
 
 /// One in-boot DMA transfer, so a metal log says whether the engine ever ran at all.
@@ -2621,8 +2643,8 @@ pub fn read_blocks_512(lba: u64, count: usize, buf: &mut [u8]) -> Result<usize, 
         return Err(BlockError::Io);
     }
 
-    let mut guard = card_lock(); // STACKGUARD3 (B832): a data-path take checks CARD's poison (file tail)
-    let card = guard.as_mut().ok_or(BlockError::NotReady)?;
+    let mut guard = card_take(lba)?;
+    let card = guard.val.as_mut().ok_or(BlockError::NotReady)?;
     if lba.checked_add(count as u64).is_none_or(|end| end > card.num_blocks) {
         return Err(BlockError::BadLba);
     }
@@ -2744,8 +2766,8 @@ pub fn read_blocks_512(lba: u64, count: usize, buf: &mut [u8]) -> Result<usize, 
 ///   check that only masks for errors reads that as success.
 #[cfg(feature = "sdw")]
 pub fn write_block_512(lba: u64, buf: &[u8]) -> Result<(), BlockError> { crate::arch::sched::preemptoff::scoped(|| preempt_span(|| write_block_512_held(lba, buf))) } #[cfg(feature = "sdw")] fn write_block_512_held(lba: u64, buf: &[u8]) -> Result<(), BlockError> { // PREEMPTOFFSDHC (Z61): preempt-off, IF as the caller had it (SDHC vector unarmed); was TRASHLOCK (B523): CARD only under without_interrupts — a CARD holder is never preemptible, so a masked spin on CARD (the UnaFS mount's sector reads) is bounded by one SD command (sched.rs:32's rule for the mount). LINE-NEUTRAL fold
-    let guard = card_lock(); // STACKGUARD3 (B832): a data-path take checks CARD's poison (file tail)
-    let card = guard.as_ref().ok_or(BlockError::NotReady)?;
+    let guard = card_take(lba)?;
+    let card = guard.val.as_ref().ok_or(BlockError::NotReady)?;
     if lba >= card.num_blocks {
         return Err(BlockError::BadLba);
     }
@@ -3356,7 +3378,7 @@ fn bring_up(base: u64, bus: u8, slot: u8, func: u8) -> bool {
     // anything) and BEFORE publication (so the card is never visible with a half-built engine).
     // Refusal is not failure: an unavailable engine names itself and the PIO path serves every read.
     adma2_init(&mut card, &caps);
-    crate::arch::without_interrupts(|| *CARD.lock() = Some(card)); // TRASHLOCK (B523): CARD only under without_interrupts — a CARD holder is never preemptible, so a masked spin on CARD (the UnaFS mount's sector reads) is bounded by one SD command (sched.rs:32's rule for the mount). LINE-NEUTRAL fold
+    CARD.publish(Some(card));
 
     // Verification goes through the PUBLIC read path, after the card is published, so what the
     // witness exercises is exactly what a later caller would get — not a private shortcut.
@@ -3404,7 +3426,7 @@ fn bring_up(base: u64, bus: u8, slot: u8, func: u8) -> bool {
     // `:: SDHCBLK: no FAT volume … ::`, which already separates NotFat from Io.
     #[cfg(feature = "sdhcblk")]
     {
-        let block_addressed = crate::arch::without_interrupts(|| CARD.lock().as_ref().map(|c| c.block_addressing).unwrap_or(false)); // TRASHLOCK (B523): CARD only under without_interrupts — a CARD holder is never preemptible, so a masked spin on CARD (the UnaFS mount's sector reads) is bounded by one SD command (sched.rs:32's rule for the mount). LINE-NEUTRAL fold
+        let block_addressed = CARD.peek().is_some_and(|c| c.block_addressing);
         let registered = crate::drivers::block::register_sdhc(num_blocks, block_addressed);
         serial_println!(
             ":: SDHCREG: handle=built register={} blocks={} addressing={} — the internal card {} \
@@ -3596,8 +3618,8 @@ fn wait_prog_busy_ms(base: u64, budget_ms: u64) -> Option<u64> {
 /// twin that [`write_block_512`] already carries.
 #[cfg(feature = "sdw")]
 pub fn write_blocks_512(lba: u64, count: u16, buf: &[u8]) -> Result<u64, BlockError> { crate::arch::sched::preemptoff::scoped(|| preempt_span(|| write_blocks_512_held(lba, count, buf))) } #[cfg(feature = "sdw")] fn write_blocks_512_held(lba: u64, count: u16, buf: &[u8]) -> Result<u64, BlockError> { // PREEMPTOFFSDHC (Z61): preempt-off, IF as the caller had it (SDHC vector unarmed); was TRASHLOCK (B523): CARD only under without_interrupts — a CARD holder is never preemptible, so a masked spin on CARD (the UnaFS mount's sector reads) is bounded by one SD command (sched.rs:32's rule for the mount). LINE-NEUTRAL fold
-    let guard = card_lock(); // STACKGUARD3 (B832): a data-path take checks CARD's poison (file tail)
-    let card = guard.as_ref().ok_or(BlockError::NotReady)?;
+    let guard = card_take(lba)?;
+    let card = guard.val.as_ref().ok_or(BlockError::NotReady)?;
 
     if count == 0 || count > MB_MAX_BLOCKS {
         serial_println!(
@@ -4227,65 +4249,120 @@ fn w2_selftest() {
 // reads) had `CARD` force-released by `sync::release_task` and POISONED; the next data-path take finds the mark and
 // closes whatever the dead holder left open — a CMD18 still streaming, a CMD25 waiting — with the driver's own
 // `abort_data_transfer` (CMD12 + CMD/DAT reset + status clear) before its own command. The small masked reads
-// (`num_blocks`, `block_addressing`, …) issue no command and stay `CARD.lock()`: the mark waits for the next data take.
+// (`num_blocks`, `block_addressing`, …) issue no command and only look: the mark waits for the next data take.
+// SDHOLD (SR10844): CARD is a loan now, so there is no lock to force: `diskcmd::task_dead` marks the record of a dead holder.
 // ===================================================================================
 
-/// `CARD.lock()` for a data path: the acquire site stays the caller's (`#[track_caller]` through `Mutex::lock`), and a
-/// poisoned take is recovered before the guard is handed back.
-#[track_caller]
-fn card_lock() -> crate::sync::MutexGuard<'static, Option<SdCard>> {
-    let guard = CARD.lock();
-    if CARD.take_poison() {
-        match guard.as_ref().map(|c| c.base) {
-            Some(base) => {
-                abort_data_transfer(base);
-                serial_println!("[sdhc] poisoned take -> recovered=abort (STACKGUARD3 B832: CARD's last holder died inside its hold)");
+/// The card for one transfer. SDHOLD (SR10844): asked for with a bounded try and `Busy` after it, at once for the task that
+/// draws the screen: another program's write to a slow card may take seconds. A record whose last holder died is recovered
+/// before it is handed on.
+fn card_take(lba: u64) -> Result<Lent<'static, SdCard>, BlockError> {
+    let render = diskcmd::on_render();
+    let t0 = crate::arch::now_cycles();
+    let mut lent = loop {
+        if let Some(l) = CARD.try_take() {
+            break l;
+        }
+        let spun = crate::arch::now_cycles().wrapping_sub(t0);
+        if render || spun >= cycles_ms(T_HOLD_MS) {
+            static REFUSED: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+            if REFUSED.fetch_add(1, core::sync::atomic::Ordering::Relaxed) < 4 {
+                serial_println!("[sdhc] busy refused lba={} waited_ms={} render={}", lba, spun / cycles_ms(1).max(1), render as u8);
             }
-            None => serial_println!("[sdhc] poisoned take -> recovered=none (no card bound)"),
+            return Err(BlockError::Busy);
+        }
+        core::hint::spin_loop();
+    };
+    if core::mem::take(&mut lent.stale) {
+        if let Some(c) = lent.val.as_ref() {
+            abort_and_ask(c);
+            serial_println!("[sdhc] recovered: the last holder's task ended inside its transfer");
         }
     }
-    guard
+    Ok(lent)
 }
 
 // ===================================================================================
-// KEYBOOT3 (rmbp-ledger B856) — FILE-TAIL append, NOT `sdw`-gated: the PROOF that a CARD hold is in the registry's walk.
-// A CARD holder that dies is released POISONED by `sync::release_task`'s walk (STACKGUARD3 B832) only if its hold was
-// recorded there. `tests lockreg` takes CARD the way the data paths do (masked, `CARD.lock()`) and asks the registry what
-// this task holds: `registered` = CARD's construction site is among them. CARD is never added to `lockowner` (that path
-// force-unlocks without the walk, and the walk already releases it).
+// KEYBOOT3 (rmbp-ledger B856) — a holder of CARD that dies is noticed. SDHOLD (SR10844): the scheduler's word for a dead
+// task (`diskcmd::task_dead`) reaches the loan; `tests lockreg` asks for the record, gives that word for itself, and must
+// find the record back and marked.
 // ===================================================================================
 
-/// `tests lockreg`'s `card=` word: `registered` | `unregistered` | `skip(no-task)` (no task id: the registry is off).
+/// `tests lockreg`'s `card=` word: `registered` | `unregistered` | `skip(no-task)` | `skip(busy)`.
 pub fn card_leg() -> &'static str {
-    use core::fmt::Write;
-    struct Buf {
-        b: [u8; 512],
-        n: usize,
-    }
-    impl Write for Buf {
-        fn write_str(&mut self, s: &str) -> core::fmt::Result {
-            let k = s.len().min(self.b.len() - self.n);
-            self.b[self.n..self.n + k].copy_from_slice(&s.as_bytes()[..k]);
-            self.n += k;
-            Ok(())
+    let Some(tid) = crate::arch::sched::current_id().filter(|&t| t != 0) else { return "skip(no-task)" };
+    crate::arch::sched::preemptoff::scoped(|| {
+        let Some(lent) = CARD.try_take() else { return "skip(busy)" };
+        diskcmd::task_dead(tid);
+        core::mem::forget(lent); // as a dead holder's
+        match CARD.try_take() {
+            Some(mut l) => if core::mem::take(&mut l.stale) { "registered" } else { "unregistered" },
+            None => "unregistered",
         }
+    })
+}
+
+/// A task that died with the card out.
+pub fn task_dead(tid: u64) {
+    CARD.dead(tid);
+}
+
+/// `tests sdhold`: a holder keeps the card for [`HOG_MS`]; the task that draws, a look at the size and another reader each
+/// come back in time; then one read whose data never comes, and the next one is right.
+/// `:: SDHOLD: render=busy(<ms>) look=ok(<ms>) other=busy(<ms>) lost=error next=ok -> PASS ::`
+#[cfg(feature = "witness")]
+pub fn sdhold_selftest() {
+    use core::sync::atomic::{AtomicU8, Ordering::*};
+    const HOG_MS: u64 = 3_000;
+    static HOG: AtomicU8 = AtomicU8::new(0); // 1 = the card is out, 2 = it is back
+    fn hog(_: usize) {
+        crate::arch::sched::preemptoff::scoped(|| {
+            let l = loop {
+                if let Some(l) = CARD.try_take() {
+                    break l;
+                }
+                core::hint::spin_loop();
+            };
+            HOG.store(1, Release);
+            wait_ms(HOG_MS, || false);
+            drop(l);
+        });
+        HOG.store(2, Release);
     }
-    let tid = crate::sync::here_tid();
-    if tid == 0 {
-        return "skip(no-task)";
+    let mut first = [0u8; 512];
+    if card_num_blocks().is_none() {
+        serial_println!(":: SDHOLD: -> SKIP reason=no-card ::");
+        return;
     }
-    let site = CARD.site();
-    let file = site.file().rsplit('/').next().unwrap_or(site.file());
-    let mut want = Buf { b: [0; 512], n: 0 };
-    let _ = write!(want, "{}:{}", file, site.line());
-    let mut held = Buf { b: [0; 512], n: 0 };
-    crate::arch::without_interrupts(|| {
-        let g = CARD.lock(); // TRASHLOCK (B523): CARD only under without_interrupts, as every CARD take
-        let _ = write!(held, "{}", crate::sync::task_holds(tid));
-        drop(g);
-    });
-    let w = &want.b[..want.n];
-    if held.b[..held.n].split(|&c| c == b',').any(|t| t == w) { "registered" } else { "unregistered" }
+    let ready = read_block_512(0, &mut first).is_ok();
+    let cpu = crate::arch::percpu::this_cpu().cpu_index as usize;
+    let Some(away) = super::diskcmd::another_core(cpu) else {
+        serial_println!(":: SDHOLD: -> SKIP reason=one-core ::");
+        return;
+    };
+    HOG.store(0, Release);
+    crate::arch::sched::spawn("sdhold-hog", hog, 0, away, crate::arch::sched::PRIO_NORMAL);
+    wait_ms(5_000, || HOG.load(Acquire) == 1);
+    let timed = |f: &mut dyn FnMut() -> bool| {
+        let t = crate::arch::now_cycles();
+        let ok = f();
+        (ok, crate::arch::now_cycles().wrapping_sub(t) / cycles_ms(1).max(1))
+    };
+    let mut b = [0u8; 512];
+    let (r, r_ms) = timed(&mut || diskcmd::as_render(|| read_block_512(0, &mut b)) == Err(BlockError::Busy));
+    let (l, l_ms) = timed(&mut || card_num_blocks().is_some());
+    let (o, o_ms) = timed(&mut || read_block_512(0, &mut b) == Err(BlockError::Busy));
+    while HOG.load(Acquire) == 1 {
+        crate::arch::sched::sleep_ms(20);
+    }
+    let lost = inject::miss(1, false, || read_block_512(0, &mut b)) == Err(BlockError::Io);
+    let next = read_block_512(0, &mut b).is_ok() && b == first;
+    let pass = ready && r && r_ms < 100 && l && l_ms < 100 && o && o_ms < HOG_MS && lost && next;
+    let w = |ok: bool, s: &'static str| if ok { s } else { "FAIL" };
+    serial_println!(
+        ":: SDHOLD: render={}({}) look={}({}) other={}({}) lost={} next={} -> {} ::",
+        w(r, "busy"), r_ms, w(l, "ok"), l_ms, w(o, "busy"), o_ms, w(lost, "error"), w(next, "ok"), if pass { "PASS" } else { "FAIL" }
+    );
 }
 
 // ===================================================================================

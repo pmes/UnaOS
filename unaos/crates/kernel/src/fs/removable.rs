@@ -314,8 +314,8 @@ fn reconcile() {
     for (v, pulled) in gone.iter() {
         if !*pulled {
             // SR10512: not pulled. It is the disk this kernel runs from, listed before the root was known: `/`, `/boot` only.
-            let (n, safe) = flush(v); // F65 (SR10519): a write through this name marked it dirty; nobody would clear that later
-            if !safe {
+            let (n, kept) = flush(v); // F65 (SR10519): a write through this name marked it dirty; nobody would clear that later
+            if kept == Kept::Unsafe {
                 serial_println!("[volumes] /volumes/{} left marked dirty: flushed={} (busy, or the write failed)", v.name, n);
             }
             serial_println!("[volumes] unmounted /volumes/{} reason=system-disk slot={} ::", v.name, v.slot_id);
@@ -327,7 +327,7 @@ fn reconcile() {
         // mount the stick sees the same answer. The name departs: every path under it answers -ENODEV until a
         // replug of the same stick takes the name back.
         say_pull(v);
-        serial_println!("[volumes] unmounted /volumes/{} reason=detached slot={} ::", v.name, v.slot_id); crate::callout::post(b"quarry", b"Disk ejected", alloc::format!("{} was removed", v.name).as_bytes(), b"", 0, b""); // NOTIFY (B418): the detach is a notification
+        serial_println!("[volumes] unmounted /volumes/{} reason=detached slot={} ::", v.name, v.slot_id); say(b"Disk removed", pulled_says(v).as_bytes()); // NOTIFY (B418): the detach is a notification
         changed = true;
     }
     REFUSED.lock().retain(|d| d.here());
@@ -359,7 +359,7 @@ fn reconcile() {
             Ok(fs) => {
                 let (name, _) = crate::fs::bootdisk::sanitize_label(&fs.label_raw());
                 let fp = fs.volume_fingerprint();
-                let st = Arc::new(VolState { writes: AtomicU64::new(0), marked: AtomicBool::new(false), came_dirty: AtomicBool::new(came_dirty) });
+                let st = Arc::new(VolState { writes: AtomicU64::new(0), marked: AtomicBool::new(false), said_dirty: AtomicBool::new(false), unsaid: AtomicBool::new(false), came_dirty: AtomicBool::new(came_dirty) });
                 let kind = match fs.kind() {
                     fat::FatKind::Fat16 => "fat16",
                     fat::FatKind::Fat32 => "fat32",
@@ -379,7 +379,7 @@ fn reconcile() {
                     "[volumes] mounted /volumes/{} source={} slot={} fs={} removable=1 ::",
                     uniq, src.name(), d.slot_id, kind
                 );
-                crate::callout::post(b"quarry", b"Disk mounted", alloc::format!("{} is in Volumes", uniq).as_bytes(), b"Open", 2, alloc::format!("{}/{}", crate::fs::bootdisk::VOLUMES, uniq).as_bytes()); // NOTIFY (B418): the mount is a notification, `Open` = Quarry at the volume
+                say_mounted(&uniq); // NOTIFY (B418): the mount is a notification, `Open` = Quarry at the volume
                 changed = true;
             }
             Err(_) if !d.here() => continue, // pulled while it was read: it went, it is not a disk that cannot be opened (SR10694)
@@ -392,13 +392,13 @@ fn reconcile() {
                     continue;
                 }
                 if let Some(Ok(name)) = ex.as_ref() {
-                    let vol = RemVol { ix: *ix, slot_id: d.slot_id, disk: *d, name: String::new(), fs: "exfat", serial: None, fat1: None, st: Arc::new(VolState { writes: AtomicU64::new(0), marked: AtomicBool::new(false), came_dirty: AtomicBool::new(false) }), mount_gen: MOUNT_SEQ.fetch_add(1, Ordering::Relaxed) + 1 };
+                    let vol = RemVol { ix: *ix, slot_id: d.slot_id, disk: *d, name: String::new(), fs: "exfat", serial: None, fat1: None, st: Arc::new(VolState { writes: AtomicU64::new(0), marked: AtomicBool::new(false), said_dirty: AtomicBool::new(false), unsaid: AtomicBool::new(false), came_dirty: AtomicBool::new(false) }), mount_gen: MOUNT_SEQ.fetch_add(1, Ordering::Relaxed) + 1 };
                     let Some(uniq) = enter(vol, name, &fixed, None, pass) else { continue };
                     serial_println!(
                         "[volumes] mounted /volumes/{} source={} slot={} fs=exfat removable=1 ::",
                         uniq, src.name(), d.slot_id
                     );
-                    crate::callout::post(b"quarry", b"Disk mounted", alloc::format!("{} is in Volumes", uniq).as_bytes(), b"Open", 2, alloc::format!("{}/{}", crate::fs::bootdisk::VOLUMES, uniq).as_bytes()); // NOTIFY (B418)
+                    say_mounted(&uniq); // NOTIFY (B418)
                     changed = true;
                     continue;
                 }
@@ -491,7 +491,7 @@ pub fn source_named(name: &str) -> Option<BlockSource> {
 
 /// QUARRYPRINCIPAL review R1 (SR10298): the person at the glass ejects `name`. Their own medium, or an administrator any;
 /// another person's, or one a closed session left, is refused with the reason in a person's words.
-pub fn eject_as_person(name: &str) -> Result<(), &'static str> {
+pub fn eject_as_person(name: &str) -> Result<Kept, &'static str> {
     let a = crate::fs::pathauth::Actor::person().map_err(|w| w.clause())?;
     let src = MOUNTED.lock().iter().find(|v| v.name == name).map(|v| v.source()).ok_or(pathauth_core::WHY_GONE)?;
     let mine = a.is_kernel() || crate::fs::volbind::kind_of(crate::fs::volbind::Key::Src(src), a.who()).is_none_or(|(_, mine)| mine);
@@ -500,17 +500,17 @@ pub fn eject_as_person(name: &str) -> Result<(), &'static str> {
         return Err(pathauth_core::WHY_OTHERS);
     }
     let _ = mine;
-    if eject(name) { Ok(()) } else { Err(pathauth_core::WHY_GONE) }
+    eject(name).ok_or(pathauth_core::WHY_GONE)
 }
 
 /// **Eject** `name` (a leaf under `/volumes`): the detach path's unmount — the mount leaves the table on the
 /// next per-verb rebuild (`bind` reads [`MOUNTED`]), `NS_GEN` moves so every listing re-reads, and the disk is
-/// parked so [`reconcile`] does not mount it again while it stays in. `false` = no such removable volume.
+/// parked so [`reconcile`] does not mount it again while it stays in. `None` = no such removable volume.
 /// `[volumes] unmounted /volumes/<name> reason=eject slot=<n> ::`.
-pub fn eject(name: &str) -> bool {
+pub fn eject(name: &str) -> Option<Kept> {
     let v = {
         let mut m = MOUNTED.lock();
-        let Some(i) = m.iter().position(|v| v.name == name) else { return false };
+        let i = m.iter().position(|v| v.name == name)?;
         // F81 (SR10537): ejected, and its name gone, in the hold that unlists it: no [`reconcile`] sees it in neither list.
         let mut e = EJECTED.lock();
         if e.len() >= 8 {
@@ -524,15 +524,15 @@ pub fn eject(name: &str) -> bool {
     // UNPLUG (B703) M2: safe removal. The mount is already out of MOUNTED (no new per-verb table binds it), so
     // the flush is the last writer: the deferred dir entry, then FAT[1]'s clean bit set back in every FAT copy
     // when THIS mount cleared it, read back from copy 0. `flushed` = sectors the flush wrote.
-    let (flushed, safe) = flush(&v);
+    let (flushed, kept) = flush(&v);
     serial_println!(
         "[storage] eject vol={} flushed={} -> {} :: arrived_dirty={} writes={} ::",
-        v.name, flushed, if safe { "safe" } else { "unsafe" }, v.st.came_dirty.load(Ordering::Acquire) as u8, v.st.writes.load(Ordering::Acquire)
+        v.name, flushed, kept.word(), v.st.came_dirty.load(Ordering::Acquire) as u8, v.st.writes.load(Ordering::Acquire)
     );
-    *LAST_EJECT.lock() = Some((v.name.clone(), flushed, safe));
+    *LAST_EJECT.lock() = Some((v.name.clone(), flushed, kept));
     serial_println!("[volumes] unmounted /volumes/{} reason=eject slot={} ::", v.name, v.slot_id);
     crate::fs::NS_GEN.fetch_add(1, Ordering::Release);
-    true
+    Some(kept)
 }
 
 // ── UNPLUG (rmbp-ledger B703) — detach is an unmount; Eject is a flush ────────────────────────────────────────
@@ -544,6 +544,10 @@ struct VolState {
     writes: AtomicU64,
     /// This mount cleared FAT[1]'s clean bit on disk (at its first write) and owes setting it back.
     marked: AtomicBool,
+    /// MARKDIRTY (SR10864): a mount that came dirty has seen to it that the disk says so (it never sets the bit back).
+    said_dirty: AtomicBool,
+    /// EJECTSAID (SR10843): the disk has not yet said that what this mount wrote is on the medium.
+    unsaid: AtomicBool,
     /// The volume arrived with the clean bit already clear (another OS's unsafe pull, or ours): it stays
     /// dirty until something that checks it says otherwise — an Eject never claims it clean.
     came_dirty: AtomicBool,
@@ -594,16 +598,22 @@ fn fat1_locate(disk: DiskId, fs: &fat::FatFs) -> Result<Option<Fat1>, crate::dri
     }))
 }
 
-/// Where the clean bit is, and whether the disk came in dirty. `None`: the disk is busy, so neither is known.
+/// [`fat1_locate`] once more, for a disk whose boot sector did not read when it was mounted.
+fn fat1_again(ix: usize) -> Option<Fat1> {
+    fat1_locate(crate::fs::mountcache::usb_id(ix)?, &fat::mount_source(source_of_ix(ix)).ok()?).ok()?
+}
+
+/// Where the clean bit is, and whether the disk came in dirty (or could not say, so it is checked too). `None`: the disk is busy, so neither is known.
 fn fat1_state(disk: DiskId, fs: &fat::FatFs) -> Option<(Option<Fat1>, bool)> {
     use crate::drivers::block::BlockError::Busy;
     let fat1 = match fat1_locate(disk, fs) {
         Err(Busy) => return None,
-        r => r.ok().flatten(),
+        Err(_) => return Some((None, true)), // CLEANUNREAD (SR10846): a mark that cannot be read does not say "clean"
+        Ok(f) => f,
     };
     match fat1.as_ref().map(|f| fat1_clean(disk.ix, f)) {
         Some(Err(Busy)) => None,
-        c => Some((fat1, matches!(c, Some(Ok(false))))),
+        c => Some((fat1, matches!(c, Some(Ok(false) | Err(_))))),
     }
 }
 
@@ -674,14 +684,45 @@ fn fat1_set(ix: usize, f: &Fat1, clean: bool) -> Result<u32, ()> {
     })
 }
 
-/// Eject's flush: `(sectors written, safe)`. Safe = everything this mount wrote is on the medium and, when this
-/// mount cleared the clean bit, copy 0 reads it set again. An exFAT mount (read-only) has nothing to flush.
-fn flush(v: &RemVol) -> (u32, bool) {
+/// EJECTSAID (LEDGER SR10843): what can be said of a disk's contents when it is let go.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Kept {
+    /// Everything written to it is on the medium, or nothing was written.
+    Safe,
+    /// Every write reached the disk; it was not asked to empty its own cache, or could not say that it did.
+    Unconfirmed,
+    /// Something did not reach it.
+    Unsafe,
+}
+
+impl Kept {
+    pub fn word(self) -> &'static str {
+        match self {
+            Kept::Safe => "safe",
+            Kept::Unconfirmed => "unconfirmed",
+            Kept::Unsafe => "unsafe",
+        }
+    }
+}
+
+/// What a person reads when `name` was ejected.
+pub fn ejected_says(name: &str, kept: Kept) -> String {
+    match kept {
+        Kept::Safe => alloc::format!("{} is ejected. You can remove it.", name),
+        Kept::Unconfirmed => alloc::format!("{} is ejected but may still be saving. Wait a moment before you remove it.", name),
+        Kept::Unsafe => alloc::format!("{} is ejected, but its last changes may not be on it.", name),
+    }
+}
+
+/// Eject's flush: `(sectors written, what can be said)`. The clean bit, when this mount cleared it, must read set again in
+/// copy 0; then the disk is asked for its own flush (`fs::diskflush`), and only its answer makes `Safe`. A mount that wrote
+/// nothing owes nothing (an exFAT mount is read-only).
+fn flush(v: &RemVol) -> (u32, Kept) {
     if !v.disk.here() {
-        return (0, false); // another disk is in its place, or none: what this mount owed is not written there
+        return (0, Kept::Unsafe); // another disk is in its place, or none: what this mount owed is not written there
     }
     let Some(_vl) = fat::replace::vol_lock("flush", v.source()) else {
-        return (0, false); // F59 (SR10510): somebody is writing: the disk stays marked dirty
+        return (0, Kept::Unsafe); // F59 (SR10510): somebody is writing: the disk stays marked dirty
     };
     let mut n = 0u32;
     if fat::dirent_pending() {
@@ -690,7 +731,10 @@ fn flush(v: &RemVol) -> (u32, bool) {
             n += 1;
         }
     }
-    let safe = match v.fat1 {
+    if v.st.writes.load(Ordering::Acquire) > 0 || v.st.marked.load(Ordering::Acquire) {
+        v.st.unsaid.store(true, Ordering::Release);
+    }
+    let sent = match v.fat1 {
         Some(f) if v.st.marked.load(Ordering::Acquire) => match fat1_set(v.ix, &f, true) {
             Ok(w) => {
                 n += w;
@@ -701,10 +745,22 @@ fn flush(v: &RemVol) -> (u32, bool) {
         },
         _ => crate::drivers::block::usb_disk_present(v.ix),
     };
-    if safe {
-        v.st.writes.store(0, Ordering::Release);
+    if !sent {
+        return (n, Kept::Unsafe);
     }
-    (n, safe)
+    v.st.writes.store(0, Ordering::Release);
+    if !v.st.unsaid.load(Ordering::Acquire) {
+        return (n, Kept::Safe);
+    }
+    use crate::fs::diskflush::{run, Reached, Which};
+    match run(Which::Of(v.source())) {
+        Ok(Reached::Medium) => {
+            v.st.unsaid.store(false, Ordering::Release);
+            (n, Kept::Safe)
+        }
+        Ok(Reached::Sent) => (n, Kept::Unconfirmed),
+        Err(_) => (n, Kept::Unsafe),
+    }
 }
 
 /// The FAT backend over a removable mount: every verb is the FAT backend's own; a MUTATING verb first clears the
@@ -718,6 +774,14 @@ struct RemFat {
 }
 
 impl RemFat {
+    /// MARKDIRTY (SR10864): the bit, or its place, could not be read at the mount, so it may still say "clean".
+    fn say_dirty(&self) {
+        if self.st.came_dirty.load(Ordering::Acquire) && !self.st.said_dirty.load(Ordering::Acquire) {
+            let said = self.fat1.or_else(|| fat1_again(self.ix)).is_some_and(|f1| fat1_set(self.ix, &f1, false).is_ok());
+            self.st.said_dirty.store(said, Ordering::Release);
+        }
+    }
+
     fn mutate<T>(&self, f: impl FnOnce() -> Result<T, crate::fs::vfs::VfsError>) -> Result<T, crate::fs::vfs::VfsError> {
         use crate::fs::vfs::VfsBackend;
         if crate::fs::diskwait::over(source_of_ix(self.ix)) {
@@ -734,9 +798,17 @@ impl RemFat {
                 self.st.marked.store(false, Ordering::Release);
             }
         }
+        if self.inner.write_veto().is_none() {
+            self.say_dirty();
+        }
         let r = f();
-        if r.is_ok() {
-            self.st.writes.fetch_add(1, Ordering::AcqRel);
+        match &r {
+            Ok(_) => {
+                self.st.writes.fetch_add(1, Ordering::AcqRel);
+            }
+            // It may have failed part-way: the disk holds something it was not asked about.
+            Err(crate::fs::vfs::VfsError::Backend(w)) if *w != crate::fs::vfs::BUSY => self.st.unsaid.store(true, Ordering::Release),
+            Err(_) => {}
         }
         r
     }
@@ -781,9 +853,9 @@ impl crate::fs::vfs::VfsBackend for RemFat {
 static DEPARTED: Mutex<Vec<(String, Option<(u32, u32)>)>> = Mutex::new(Vec::new());
 /// `DEPARTED.len()`, so the resolver's idle path is one atomic load and never a lock.
 static DEPARTED_N: AtomicUsize = AtomicUsize::new(0);
-/// The last pull `(name, dirty)` and the last Eject `(name, flushed, safe)`, for `tests unplug`.
+/// The last pull `(name, dirty)` and the last Eject `(name, flushed, kept)`, for `tests unplug`.
 static LAST_PULL: Mutex<Option<(String, bool)>> = Mutex::new(None);
-static LAST_EJECT: Mutex<Option<(String, u32, bool)>> = Mutex::new(None);
+static LAST_EJECT: Mutex<Option<(String, u32, Kept)>> = Mutex::new(None);
 
 fn depart(name: &str, serial: Option<(u32, u32)>) {
     let mut d = DEPARTED.lock();
@@ -803,6 +875,15 @@ fn unlist(v: &RemVol) -> bool {
         depart(&v.name, v.serial);
     }
     pulled
+}
+
+/// What a person reads when a disk was pulled out without Eject.
+fn pulled_says(v: &RemVol) -> String {
+    if v.st.writes.load(Ordering::Acquire) > 0 || v.st.unsaid.load(Ordering::Acquire) {
+        alloc::format!("{} may have lost its last changes", v.name)
+    } else {
+        alloc::format!("{} was removed.", v.name)
+    }
 }
 
 fn say_pull(v: &RemVol) {
@@ -840,13 +921,50 @@ pub fn unplug_target() -> Option<(String, usize)> {
     MOUNTED.lock().iter().find(|v| v.fs != "exfat").map(|v| (v.name.clone(), v.ix))
 }
 
+/// `tests ejectsaid`: `name`'s mount counts one more write that reached the disk (no byte is written).
+#[cfg(feature = "witness")]
+pub fn as_if_written(name: &str) {
+    if let Some(v) = MOUNTED.lock().iter().find(|v| v.name == name) {
+        v.st.writes.fetch_add(1, Ordering::AcqRel);
+    }
+}
+
+/// `tests ejectsaid` (MARKDIRTY SR10864), no file is written: `name` as a disk whose clean mark could not be read at the mount,
+/// its bit saying "clean": `(the first write clears it, a write that failed part-way is owed a flush)`. As found afterwards.
+/// `None`: nobody is signed in, so no write may reach the disk (SR10494); QEMU's own stick is then asked past [`RemFat::mutate`],
+/// whose question before the call is not run there.
+#[cfg(feature = "witness")]
+pub fn mark_leg(name: &str) -> (Option<bool>, bool) {
+    use crate::fs::vfs::{FatBackend, VfsBackend, VfsError, KERNEL_PRINCIPAL};
+    let Some((source, ix, fat1, st)) = MOUNTED.lock().iter().find(|v| v.name == name).map(|v| (v.source(), v.ix, v.fat1, v.st.clone())) else {
+        return (Some(false), false);
+    };
+    let Some(f1) = fat1 else { return (Some(false), false) };
+    let was = st.came_dirty.swap(true, Ordering::AcqRel);
+    let clean = fat1_clean(ix, &f1) == Ok(true);
+    let rem = RemFat { inner: FatBackend::new_source(name, KERNEL_PRINCIPAL, true, source), ix, fat1: None, st: st.clone() } /* as if its place had not been read */;
+    let _ = rem.mutate(|| Err::<(), _>(VfsError::Unsupported));
+    let refused = rem.inner.write_veto().is_some();
+    let qemu = crate::drivers::block::usb_disk(ix).is_some_and(|d| d.info.vendor.starts_with(b"QEMU"));
+    if refused && qemu {
+        rem.say_dirty();
+    }
+    let marked = clean && fat1_clean(ix, &f1) == Ok(false) && !st.unsaid.load(Ordering::Acquire);
+    let _ = rem.mutate(|| Err::<(), _>(VfsError::Backend("io")));
+    let owed = st.unsaid.swap(false, Ordering::AcqRel);
+    let back = (refused && !qemu) || fat1_set(ix, &f1, clean).is_ok();
+    st.said_dirty.store(false, Ordering::Release);
+    st.came_dirty.store(was, Ordering::Release);
+    ((!refused || qemu).then_some(marked && back), owed)
+}
+
 /// `tests unplug`: the last pull `(name, dirty)`.
 pub fn last_pull() -> Option<(String, bool)> {
     LAST_PULL.lock().clone()
 }
 
-/// `tests unplug`: the last Eject `(name, flushed, safe)`.
-pub fn last_eject() -> Option<(String, u32, bool)> {
+/// `tests unplug`: the last Eject `(name, flushed, kept)`.
+pub fn last_eject() -> Option<(String, u32, Kept)> {
     LAST_EJECT.lock().clone()
 }
 
@@ -886,7 +1004,7 @@ fn resolve_overdue() {
     };
     for v in dropped {
         serial_println!("[volumes] not mounted /volumes/{} reason=resolve-task-never-ran waited_ms>{} slot={} :: The disk could not be checked and was not mounted.", v.name, RESOLVE_START_MS, v.slot_id);
-        crate::callout::post(b"quarry", b"Disk not mounted", b"The disk could not be checked and was not mounted.", b"", 0, b"");
+        say(b"Disk not mounted", b"The disk could not be checked and was not mounted.");
     }
 }
 
@@ -954,7 +1072,7 @@ fn resolve_task(_: usize) {
         if let Some(b) = bound {
             b.say();
             serial_println!("[volumes] mounted /volumes/{} source={} slot={} fs={} removable=1 ::", v.name, v.source().name(), v.slot_id, v.fs);
-            crate::callout::post(b"quarry", b"Disk mounted", alloc::format!("{} is in Volumes", v.name).as_bytes(), b"Open", 2, alloc::format!("{}/{}", crate::fs::bootdisk::VOLUMES, v.name).as_bytes());
+            say_mounted(&v.name);
         } else {
             say_pull(&v);
             serial_println!("[volumes] not mounted /volumes/{} reason=pulled-during-check slot={} ::", v.name, v.slot_id);
@@ -1096,8 +1214,8 @@ pub fn settle() {
     }
     let all: Vec<RemVol> = MOUNTED.lock().clone();
     for v in all.iter().filter(|v| (v.st.writes.load(Ordering::Acquire) > 0 || v.st.marked.load(Ordering::Acquire)) && crate::fs::sysdisk::left_out(v.source())) {
-        let (n, safe) = flush(v);
-        serial_println!("[storage] log out vol={} flushed={} -> {} ::", v.name, n, if safe { "safe" } else { "unsafe" });
+        let (n, kept) = flush(v);
+        serial_println!("[storage] log out vol={} flushed={} -> {} ::", v.name, n, kept.word());
     }
 }
 
@@ -1151,4 +1269,20 @@ pub fn remount_held() {
     if !again.is_empty() {
         look_again();
     }
+}
+
+/// The notice of a disk that is there now; `Open` is Quarry at the volume.
+fn say_mounted(name: &str) {
+    let at = alloc::format!("{}/{}", crate::fs::bootdisk::VOLUMES, name);
+    crate::callout::post(b"quarry", b"Disk mounted", alloc::format!("{} is in Volumes", name).as_bytes(), b"Open", 2, at.as_bytes());
+}
+
+/// The notice of a USB disk whose sectors are not 512 bytes (USBSHORT SR10845).
+pub fn say_unusable() {
+    say(b"Disk not mounted", b"Its sectors are not 512 bytes. UnaOS cannot use it yet.");
+}
+
+/// A notice with no button.
+fn say(title: &[u8], line: &[u8]) {
+    crate::callout::post(b"quarry", title, line, b"", 0, b"");
 }

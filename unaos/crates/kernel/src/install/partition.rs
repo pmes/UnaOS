@@ -774,7 +774,7 @@ impl<T: InstallTarget> InstallTarget for PartitionTarget<'_, T> {
         let abs = self.map(lba, buf.len())?;
         // AHCIWRITE: the ONE write path that reaches a SATA sector. `write_sectors_granted` re-checks
         // `abs` against the granted extent at the wire and refuses with a witness, then
-        // `ahci::write_block_at` re-checks it against the device's own capacity — three bounds in
+        // `ahci::write_run_at` re-checks it against the device's own capacity — three bounds in
         // three files for one write. Without a grant this falls through to `self.disk`, which for a
         // SATA handle is `install/mod.rs`'s arm and still refuses.
         #[cfg(all(target_arch = "x86_64", feature = "ahci-write"))]

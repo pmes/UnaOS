@@ -413,14 +413,8 @@ pub fn dongleboot_selftest() {
         use crate::drivers::ahci::dongle;
         let (bw, bo) = match dongle::bound_probe() {
             None => (String::from("skip(no-disk)"), true),
-            Some(b) => {
-                let ok = b.timed_out && b.cmd_ms <= 1000 + 2 && b.hold_ms <= dongle::HOLD_CEIL_MS && b.marked && b.refused_after && b.refused_us < 1000 && b.revived;
-                if ok {
-                    (alloc::format!("ok({})", b.hold_ms), true)
-                } else {
-                    (alloc::format!("fail(port={} timed_out={} cmd_ms={} hold_ms={} marked={} refused_after={} refused_us={} revived={})", b.port, b.timed_out as u8, b.cmd_ms, b.hold_ms, b.marked as u8, b.refused_after as u8, b.refused_us, b.revived as u8), false)
-                }
-            }
+            Some((ms, "")) => (alloc::format!("ok({})", ms), true),
+            Some((ms, why)) => (alloc::format!("fail({} hold_ms={})", why, ms), false),
         };
         let (refused, spin_us) = dongle::render_probe();
         let (sw, so) = if refused { (alloc::format!("{}", spin_us / 1000), spin_us < 1000) } else { (String::from("not-refused"), false) };

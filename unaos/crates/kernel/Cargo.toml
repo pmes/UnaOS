@@ -3602,7 +3602,7 @@ ahci = []
 # THE METAL THIS EXISTS FOR IS PETER'S LIVE SSD WITH CATALINA ON IT, so the reachability is built as
 # a TYPE rather than as care (LAWS §5's "check it in code"; R25's STRANGER clause):
 #
-#   * `ahci::write_block_at` has exactly ONE caller in the tree — `block::write_sectors_granted`.
+#   * `ahci::write_run_at` has exactly ONE caller in the tree — `block::write_sectors_granted`.
 #   * `write_sectors_granted` takes a `block::WriteGrant`, a value type whose fields are PRIVATE and
 #     whose only constructor (`WriteGrant::new`) is called from exactly ONE function,
 #     `install::partition::mint_grant`, and only after the pre-flight census and the whole refusal

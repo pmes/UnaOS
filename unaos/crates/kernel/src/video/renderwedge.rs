@@ -49,7 +49,7 @@
 //! sync.rs (owed: a `pub fn waits_on(tid)`, STOP-reported). x86 `wc` only; elsewhere every entry is inline/no-op.
 
 #[cfg(all(target_arch = "x86_64", feature = "wc"))]
-pub use imp::{ensure_tests, roll, run_bounded, wait_unlocked, W_UNAFS};
+pub use imp::{ensure_tests, roll, run_bounded, wait_unlocked, Turn, W_UNAFS};
 
 /// A bounded job's outcome.
 pub enum Bounded<R> {
@@ -108,8 +108,9 @@ mod imp {
     /// The watch's period (SPLASHSTALL's 250 ms).
     const WATCH_MS: u64 = 250;
     /// The render task's bound on the UnaFS mount: twice the longest legitimate masked span flight 28 printed
-    /// (`[filetypes] masked_ms=666`, LOGINRENDER's window), rounded up.
-    pub const MOUNT_BOUND_MS: u64 = 1_500;
+    /// (`[filetypes] masked_ms=666`, LOGINRENDER's window), rounded up. SAVEBOUND (LEDGER SR10860): it was 1,500; the task that
+    /// draws gives up after 100 ms and asks again at a later frame.
+    pub const MOUNT_BOUND_MS: u64 = crate::drivers::diskcmd::RENDER_CALL_MS;
     /// A bounded job's stack (the `shell-job`'s, SHELLTASK: a fixture that went deep on the render stack).
     const JOB_STACK: usize = 64 * 1024;
 
@@ -145,7 +146,7 @@ mod imp {
     static JOB: crate::sync::Mutex<(u64, &'static str)> = crate::sync::Mutex::new((0, "-"));
 
     fn on_render() -> bool {
-        matches!(crate::arch::sched::current_name(), Some(n) if n.starts_with("render"))
+        crate::drivers::diskcmd::on_render()
     }
 
     fn this_cpu() -> usize {
@@ -192,24 +193,68 @@ mod imp {
         crate::hidstall::now_us() // TSC: advances while this core is masked (the UnaFS acquire is)
     }
 
-    /// The render task's acquire of `m`: spin until it is free, at most the bound for `what`. `true` = free (take
-    /// it now); `false` = the bound passed — `[render] wait-timeout what= ms= holder=` is printed and the caller
-    /// refuses. Not the render task: `true` at once (every other caller keeps the old unbounded acquire).
-    #[inline]
-    pub fn wait_unlocked<T: ?Sized>(m: &crate::sync::Mutex<T>, what: u8) -> bool {
-        if !m.is_locked() || !on_render() {
-            return true;
+    /// One caller's wait for `m`, over as many tries as it takes. Asked BEFORE the caller masks, and `m` is then only tried.
+    /// * The render task waits at most the bound in all, and not at all while a disk keeps its caller waiting (whoever holds `m`
+    ///   may be that caller, for seconds) or when it was refused a moment ago. `false`: `[render] wait-timeout what= ms= holder=`
+    ///   is printed and the caller refuses.
+    /// * SAVEBOUND (LEDGER SR10860): any other task gives its core away. One that came in masked cannot: it spins, and is refused
+    ///   after `diskcmd::T_HOLD_MS` when it is a disk that everybody waits for.
+    pub struct Turn(u64);
+
+    impl Turn {
+        pub fn new() -> Self {
+            Turn(now_us())
         }
-        wait_free(m, what, MOUNT_BOUND_MS, false)
+
+        fn ms(&self) -> u64 {
+            now_us().saturating_sub(self.0) / 1000
+        }
+
+        /// The render task's bound has passed.
+        pub fn over(&self) -> bool {
+            on_render() && (self.ms() >= MOUNT_BOUND_MS || crate::drivers::diskcmd::stuck())
+        }
+
+        /// `true`: `m` was free a moment ago.
+        #[inline]
+        pub fn wait<T: ?Sized>(&self, m: &crate::sync::Mutex<T>, what: u8) -> bool {
+            if !m.is_locked() {
+                return true;
+            }
+            if on_render() {
+                return wait_free(m, what, MOUNT_BOUND_MS, self.0, false);
+            }
+            let gives = !crate::arch::irqs_masked() && !crate::arch::sched::preemptoff::witness().0;
+            while m.is_locked() {
+                match self.ms() {
+                    0 => core::hint::spin_loop(),
+                    _ if gives => crate::arch::sched::yield_now(),
+                    ms if ms >= crate::drivers::diskcmd::T_HOLD_MS && crate::drivers::diskcmd::stuck() => return false,
+                    _ => core::hint::spin_loop(),
+                }
+            }
+            true
+        }
     }
 
-    /// The bounded spin itself (`force`: the fixture runs it off the render task).
+    /// [`Turn`] for a caller that takes `m` itself. Not the render task: always `true`.
+    #[inline]
+    pub fn wait_unlocked<T: ?Sized>(m: &crate::sync::Mutex<T>, what: u8) -> bool {
+        Turn::new().wait(m, what) || !on_render()
+    }
+
+    /// When the render task was last refused (us).
+    static REFUSED_AT: AtomicU64 = AtomicU64::new(0);
+
+    /// The bounded spin itself, since `t0` (`force`: the fixture runs it off the render task).
     #[inline(never)]
-    fn wait_free<T: ?Sized>(m: &crate::sync::Mutex<T>, what: u8, bound_ms: u64, force: bool) -> bool {
+    fn wait_free<T: ?Sized>(m: &crate::sync::Mutex<T>, what: u8, bound_ms: u64, t0: u64, force: bool) -> bool {
         if !force {
             note_render();
+            if m.is_locked() && now_us().saturating_sub(REFUSED_AT.load(Relaxed)) < bound_ms * 1000 {
+                return false; // one frame asks many times
+            }
         }
-        let t0 = now_us();
         if !force {
             WAIT_WHAT.store(what, Relaxed);
         }
@@ -218,7 +263,7 @@ mod imp {
                 break true;
             }
             let ms = now_us().saturating_sub(t0) / 1000;
-            if ms >= bound_ms {
+            if ms >= bound_ms || (!force && crate::drivers::diskcmd::stuck()) {
                 break false;
             }
             core::hint::spin_loop();
@@ -227,7 +272,13 @@ mod imp {
             WAIT_WHAT.store(0, Relaxed);
         }
         if !ok {
-            WAIT_TIMEOUTS.fetch_add(1, Relaxed);
+            if !force {
+                REFUSED_AT.store(now_us(), Relaxed);
+            }
+            let n = WAIT_TIMEOUTS.fetch_add(1, Relaxed);
+            if !force && n > 40 {
+                return false; // a disk that is stuck refuses many frames: said often enough
+            }
             let h = if what == W_UNAFS { unafs_holder() } else { fix_holder() };
             serial_println!(
                 "[render] wait-timeout what={} ms={} holder={} on={} (RENDERWEDGE: the render task continues; the caller refuses)",
@@ -494,7 +545,7 @@ mod imp {
         };
         // 2. the render task's bounded wait, the same spin (forced: the fixture is not the render task).
         let t0 = now_us();
-        let waited = wait_free(&SCRATCH, W_SCRATCH, WAIT_BOUND_MS, true);
+        let waited = wait_free(&SCRATCH, W_SCRATCH, WAIT_BOUND_MS, t0, true);
         let wait_ms = now_us().saturating_sub(t0) / 1000;
         // 3. the watch: the fixture's queue clock starts now; the live watch task must print within its bound.
         let f0 = FIX_FIRES.load(Acquire);

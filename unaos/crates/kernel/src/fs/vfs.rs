@@ -4672,6 +4672,7 @@ impl MountTable {
     /// failure, so `path` may now be absent or hold a cut file. Said on the wire every time it is `true`:
     /// `[vfs] put_file path=<p> FAILED after the old file was removed (<err>): the file may be lost or cut`.
     pub fn put_file_said(&self, path: &str, data: &[u8], principal: &str) -> Result<usize, PutFail> {
+        #[cfg(target_arch = "x86_64")] let _save = crate::drivers::diskcmd::saving(); // SAVEBOUND (SR10860): all its steps are one save
         let _fl = self.fat_hold(path, principal).map_err(|e| PutFail { err: e, cut: false })?; // FATREPLACE (SR10253): on FAT the composite holds the volume lock across its steps, so busy comes only before the first. A busy `stat` under it waits like any other (x86: at the block layer; aarch64: `arm_wait`)
         let had = match self.stat(path) {
             Ok(st) if st.kind == NodeKind::Dir => return Err(PutFail { err: VfsError::IsADirectory, cut: false }),
@@ -4688,6 +4689,14 @@ impl MountTable {
                     // Unsure: the old bytes or the new ones, each whole; `cut` only means "do not say nothing changed".
                     return r.map(|_| data.len()).map_err(|err| PutFail { err, cut: matches!(a.outcome, ReplaceOutcome::Unsure(_)) });
                 }
+            }
+            #[cfg(target_arch = "x86_64")]
+            {
+                // SAVEBOUND (SR10860): the last moment to give up is before the old file goes. After it the save runs to its end.
+                if crate::drivers::diskcmd::save_over() {
+                    return Err(PutFail { err: VfsError::Backend("disk-time-over"), cut: false });
+                }
+                crate::drivers::diskcmd::must_finish();
             }
             if let Err(e) = self.unlink(path, principal) {
                 // A FAT unlink marks the entry deleted before it frees the chain, so an error can come after the file is
@@ -4717,6 +4726,7 @@ impl MountTable {
     /// All of `data` at `off` of the existing file `path`, in 64 KiB writes (the export's chunk: one backend call stays
     /// short); a write that makes no progress is `Backend("short-write")`. An append is `off` = the file's end.
     pub fn write_all_at(&self, path: &str, off: u64, data: &[u8], principal: &str) -> Result<usize, VfsError> {
+        #[cfg(target_arch = "x86_64")] let _save = crate::drivers::diskcmd::saving(); // SAVEBOUND (SR10860): all its steps are one save
         let _fl = self.fat_hold(path, principal)?; /* FATREPLACE (SR10253): on FAT the composite holds the volume lock across its steps, so busy comes only before the first */ let mut done = 0usize;
         while done < data.len() {
             match self.write(path, off + done as u64, &data[done..(done + 64 * 1024).min(data.len())], principal)? {
@@ -4754,6 +4764,7 @@ impl MountTable {
     }
 
     fn put_swapped(&self, path: &str, data: &[u8], principal: &str, who: &str, keep: Keep) -> Result<bool, VfsError> {
+        #[cfg(target_arch = "x86_64")] let _save = crate::drivers::diskcmd::saving(); // SAVEBOUND (SR10860): all its steps are one save
         let _fl = self.fat_hold(path, principal)?; // FATREPLACE (SR10253): on FAT the composite holds the volume lock across its steps, so busy comes only before the first
         let tmp = alloc::format!("{}.new", path);
         if let Err(e) = self.put_file(&tmp, data, principal).and_then(|_| self.read_back(&tmp, data)) {
@@ -5607,7 +5618,7 @@ impl FatBackend {
                     KeptWhy::TooLarge => VfsError::Unsupported,
                     KeptWhy::NotAFile | KeptWhy::Changed(_) => VfsError::Backend("changed"),
                     KeptWhy::Claim(fatswap_core::Fault::NoSpace) => VfsError::Backend("nospace"),
-                    KeptWhy::Claim(fatswap_core::Fault::Busy) | KeptWhy::Publish(fatswap_core::Fault::Busy) | KeptWhy::ReadEntry(fatswap_core::Fault::Busy) => VfsError::Backend("busy"),
+                    KeptWhy::Claim(fatswap_core::Fault::Busy) | KeptWhy::Publish(fatswap_core::Fault::Busy) | KeptWhy::ReadEntry(fatswap_core::Fault::Busy) | KeptWhy::Barrier(fatswap_core::Fault::Busy) => VfsError::Backend("busy"),
                     KeptWhy::Mismatch { .. } => VfsError::Backend("read-back"),
                     KeptWhy::Barrier(_) => VfsError::Backend("barrier"),
                     _ => VfsError::Backend("io"),
@@ -5653,7 +5664,7 @@ impl FatBackend {
                     CreateKept::TooLarge => VfsError::Unsupported,
                     CreateKept::DirFull | CreateKept::NoRoom => VfsError::Backend("dir-full"),
                     CreateKept::Claim(fatswap_core::Fault::NoSpace) => VfsError::Backend("nospace"),
-                    CreateKept::Claim(fatswap_core::Fault::Busy) | CreateKept::Publish(fatswap_core::Fault::Busy) | CreateKept::Lookup(fatswap_core::Fault::Busy) | CreateKept::Stage(fatswap_core::Fault::Busy) => VfsError::Backend("busy"),
+                    CreateKept::Claim(fatswap_core::Fault::Busy) | CreateKept::Publish(fatswap_core::Fault::Busy) | CreateKept::Lookup(fatswap_core::Fault::Busy) | CreateKept::Stage(fatswap_core::Fault::Busy) | CreateKept::StageBarrier(fatswap_core::Fault::Busy) | CreateKept::Barrier(fatswap_core::Fault::Busy) => VfsError::Backend("busy"),
                     CreateKept::Disturbed => VfsError::Backend("changed"),
                     CreateKept::Mismatch { .. } | CreateKept::ZeroMismatch { .. } => VfsError::Backend("read-back"),
                     _ => VfsError::Backend("io"),

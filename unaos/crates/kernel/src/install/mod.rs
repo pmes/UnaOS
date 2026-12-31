@@ -340,6 +340,8 @@ fn self_test_hashes() -> bool {
 /// verdict line. One-shot; call once a block device is present. Emits, on success:
 /// `:: INSTALL: gpt+fat32+copy verify => PASS ::` plus the negative-test + refusal-guard evidence.
 pub fn run_demo(_lane: crate::census::TestLane) {
+    #[cfg(all(target_arch = "x86_64", feature = "ahci-write", feature = "witness"))]
+    selfinstall::bootlast_leg();
     match run_demo_inner() {
         Ok(()) => {
             serial_println!(":: INSTALL: gpt+fat32+copy verify => PASS ::");
