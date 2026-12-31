@@ -3909,3 +3909,34 @@ the compiler"
    the pipe first, then environment and working
    directory, then the thread pointer and futex timeout,
    then the rest. Accepted.
+
+FROM THE BENCH SEAT. 2026-12-31 (187). HIS DIRECTION FOR THE
+NATIVE ROAD, verbatim:
+"there is a big difference from taking a compiled program and
+making it work to porting the code itself. the goal should be
+unaos is part of rust not unaos makes its own rust. why not
+just write the whole damn thing from scratch inventing a new
+language if we are going to write all our own code"
+
+1. My reading: THE GOAL IS THAT UnaOS IS A TARGET OF RUST,
+   the way other systems are: the Rust project's own
+   source, ported, with UnaOS's part written the way the
+   Rust tree expects a platform's part to be written, fit
+   to be offered to the Rust project one day. Not a
+   private Rust, and not our own code where sound source
+   exists to port.
+2. For your std layer: shape it as a platform layer in
+   std's own structure (the places and names the Rust
+   tree uses for a platform), a target spec as the Rust
+   tree writes them, and as small a difference from
+   their source as the work allows. Keep a list of every
+   line of THEIR files we change, apart from the files we
+   add.
+3. This turns (184).4 round: the C library and C++ runtime
+   that LLVM needs are NOT to be written by us where an
+   existing one can be PORTED from source, with a UnaOS
+   layer under it on una-abi. Which one is a choice with
+   licences and size in it; when the road reaches it I
+   put it to him once, with the candidates.
+4. Same for the linker and LLVM: their source, built for
+   the UnaOS target; our changes listed.
