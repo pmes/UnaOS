@@ -79,8 +79,16 @@
 
 extern crate alloc;
 
-#[cfg(feature = "std")]
+#[cfg(any(feature = "std", test))]
 extern crate std;
+
+/// The writer of streams the tests under tests/ use, for a test that has to see inside.
+#[cfg(test)]
+extern crate self as hevc_core;
+#[cfg(test)]
+#[allow(dead_code)]
+#[path = "../tests/common/mod.rs"]
+mod kit;
 
 pub mod cabac;
 pub mod ctu;
@@ -92,6 +100,7 @@ pub mod intra;
 pub mod level;
 pub mod limits;
 pub mod nal;
+pub mod out;
 pub mod palette;
 pub mod picture;
 pub mod ps;

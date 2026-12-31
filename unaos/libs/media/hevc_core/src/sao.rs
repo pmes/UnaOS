@@ -16,7 +16,12 @@ use crate::{limits, Result};
 /// hPos / vPos of the two neighbours for SaoEoClass 0..3 (Table 8-13 of the 2013 numbering).
 const EO_POS: [[(i32, i32); 2]; 4] = [[(-1, 0), (1, 0)], [(0, -1), (0, 1)], [(-1, -1), (1, 1)], [(1, -1), (-1, 1)]];
 
-pub fn sao_picture(m: &Meter, pic: &mut Picture, geo: &Geometry, sps: &Sps, pps: &Pps) -> Result<()> {
+/// [`sao_within`] for a caller with one picture in hand, as [`crate::deblock::deblock_picture`].
+pub fn sao_picture(pic: &mut Picture, geo: &Geometry, sps: &Sps, pps: &Pps) {
+    let _ = sao_within(&limits::one_picture(), pic, geo, sps, pps);
+}
+
+pub(crate) fn sao_within(m: &Meter, pic: &mut Picture, geo: &Geometry, sps: &Sps, pps: &Pps) -> Result<()> {
     if !sps.sample_adaptive_offset_enabled_flag {
         return Ok(());
     }

@@ -132,6 +132,10 @@ pub trait VideoDecoder: Send {
     fn flush(&mut self) -> Vec<Frame> {
         Vec::new()
     }
+    /// Why a picture was lost at the last [`VideoDecoder::flush`], once: it has frames to give, and no other place to say so (SR10873).
+    fn take_lost(&mut self) -> Option<DecodeError> {
+        None
+    }
     /// Forget all state (after a seek; the next packet is a keyframe).
     fn reset(&mut self) {}
     /// True when frames are the codec's real output; false for a stand-in (the test pattern

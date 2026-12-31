@@ -536,6 +536,9 @@ impl Vid {
                 None => {
                     self.done = true;
                     let (real, tail) = (self.dec.is_real(), self.dec.flush());
+                    if let Some(e) = self.dec.take_lost() {
+                        log::warn!("[STRIA] :: video decode: a picture lost at the stream's end: {e}");
+                    }
                     self.pending_real.extend(tail.iter().map(|_| real));
                     self.pending.extend(tail.into_iter().map(Ok));
                 }

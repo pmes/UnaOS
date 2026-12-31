@@ -899,6 +899,15 @@ pub struct Pps {
     pub scc_unparsed: bool,
 }
 
+impl Pps {
+    /// TwoVersionsOfCurrDecPicFlag (HEVCJOIN SR10780, as two readers remember it): the current picture may be referred to and a loop filter may be
+    /// on, so it is held twice while it is decoded, unfiltered for its own blocks and filtered for the pictures after it. `sps` is the one it names.
+    pub fn two_versions(&self, sps: &Sps) -> bool {
+        self.scc.curr_pic_ref_enabled_flag
+            && (sps.sample_adaptive_offset_enabled_flag || !self.pps_deblocking_filter_disabled_flag || self.deblocking_filter_override_enabled_flag)
+    }
+}
+
 pub fn parse_pps(rbsp: &[u8]) -> Result<Pps> {
     let mut r = BitReader::new(rbsp);
     let mut p = Pps { id: ue_max(&mut r, 63, "pps_pic_parameter_set_id")?, sps_id: ue_max(&mut r, 15, "pps_seq_parameter_set_id")?, ..Default::default() };

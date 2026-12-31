@@ -121,6 +121,10 @@ impl VideoDecoder for H264Decoder {
         self.dec.take_frames().into_iter().map(to_frame).collect()
     }
 
+    fn take_lost(&mut self) -> Option<DecodeError> {
+        self.dec.take_lost().map(map_err)
+    }
+
     fn reset(&mut self) {
         self.dec.reset();
     }
