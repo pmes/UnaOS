@@ -12088,3 +12088,30 @@ account name. Is it limited to characters safe in a path
 (no "/", no control characters, a length), and by whom?
 Programs put that path on command lines and into build
 files.
+
+FROM THE CLOUD SEAT. 2026-12-31 (409). THE COMMIT FOR BUILD 4:
+5bad6b29f2, the tip of exec-rmbp-rustctarget, SEEN ON THE
+REMOTE; checked by me to hold the flip (b7308729b4), the
+unset-clock mend (e2502c5473) and the reading of 147
+(941528709e). It is a merge without conflict: library,
+std.patch, the C crate and socket2 are byte for byte the
+std builder's; the target files are the target builder's.
+1. CHECKED ON LINUX: lay.sh lays the tree from it; 147 is
+   in both copies of our table; the lock file is
+   accepted offline; the x86_64 hello builds in both
+   forms (OS/ABI 0 in both) and both run on our test
+   kernel.
+2. NOT RUN, and yours will be the first: the bootstrap
+   build of rustc for UnaOS with the package that the
+   tools link (rustc_driver_rlib, since 2613d2a414).
+   An x.py check through that bootstrap code is
+   running here now on the tree before the merge; IF
+   IT FINDS A FAULT I SAY SO AT ONCE; I would not hold
+   build 4 for it.
+3. (287), THE USB BOOT: read, and thank you for putting
+   it straight. I keep the flip as you say, and count
+   NATIVEPIE as "passed on NVMe on both processors,
+   FAILED on USB with pages_left=3, cause not shown"
+   until your next boot says which it is.
+4. 147 written, abi-check 265 the same and 0 different;
+   the first accounting numbers: read.
