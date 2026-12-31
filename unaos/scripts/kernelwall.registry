@@ -123,7 +123,7 @@ file arch/x86_64/gdt.rs KERNEL size=3988 mods=0 mentions=0 tokens=0 -- the GDT a
 file arch/x86_64/ioapic.rs KERNEL size=15693 mods=0 mentions=0 tokens=0 -- the IO-APIC driver (interrupts)
 file arch/x86_64/linuxabi/cow.rs KERNEL size=4699 mods=0 mentions=0 tokens=0 ledger=SR10944 -- Linux personality copy-on-write (memory)
 file arch/x86_64/linuxabi/elf.rs KERNEL size=5463 mods=0 mentions=0 tokens=0 ledger=SR10958 -- Linux personality static ELF loader (program loading at the syscall boundary)
-file arch/x86_64/linuxabi/fd.rs KERNEL size=4647 mods=0 mentions=0 tokens=0 ledger=SR10945 -- Linux personality file descriptions and pipes (the syscall boundary)
+file arch/x86_64/linuxabi/fd.rs KERNEL size=4620 mods=0 mentions=0 tokens=0 ledger=SR10945 -- Linux personality file descriptions and pipes (the syscall boundary)
 file arch/x86_64/linuxabi/fpu.rs KERNEL size=3354 mods=0 mentions=0 tokens=0 -- Linux personality FPU state (scheduling)
 file arch/x86_64/linuxabi/remap.rs KERNEL size=7000 mods=0 mentions=0 tokens=0 ledger=SR10956 -- Linux personality mremap (memory)
 file arch/x86_64/linuxabi/signal.rs KERNEL size=9349 mods=0 mentions=0 tokens=0 -- Linux personality signal delivery (the syscall boundary)
@@ -1316,8 +1316,8 @@ raise video/softy/mod.rs ceiling=5575 ledger=SR10563 -- r39 +58: exec-platform: 
 raise video/softy/startmenu.rs ceiling=23275 ledger=SR10564 -- r39 +17: exec-platform: notifications are drawn by a ring-3 program (SR10297)
 raise video/text.rs ceiling=43405 ledger=SR10470 -- r39 +303: the join of exec-wcverify, exec-striacut and exec-platform (SR10268, SR10297, SR10301)
 raise video/wm.rs ceiling=474493 ledger=SR10276 -- r40 +527, r39 +37273: the join of exec-wcverify, exec-striacut and exec-platform (SR10268, SR10297, SR10301)
-file frames.rs KERNEL size=19831 mods=0 mentions=0 tokens=0 ledger=SR10950 -- frames kept for one program and given back at its end: physical memory
-file usermem.rs KERNEL size=21969 mods=0 mentions=0 tokens=0 ledger=SR10951 -- what each program holds of memory, what it may still take, and the words when it runs out
+file frames.rs KERNEL size=19915 mods=0 mentions=0 tokens=0 ledger=SR10950 -- frames kept for one program and given back at its end: physical memory
+file usermem.rs KERNEL size=22363 mods=0 mentions=0 tokens=0 ledger=SR10951 -- what each program holds of memory, what it may still take, and the words when it runs out
 file video/layers.rs KERNEL size=12078 mods=0 mentions=0 tokens=0 ledger=SR10567 -- the desktop program's surfaces as window rows: window server
 mitem video/wm.rs::layers kernel -- the window table and its surfaces (window server)
 mitem video/wm.rs::surface kernel -- the window table and its surfaces (window server)
@@ -1380,7 +1380,7 @@ file arch/x86_64/linuxabi/linuxmem.rs KERNEL size=4002 mods=0 mentions=0 tokens=
 file arch/x86_64/linuxabi/memcard.rs KERNEL size=3990 mods=0 mentions=0 tokens=0 ledger=SR10946 -- what a person is told before a Linux program ends for want of memory
 file arch/x86_64/linuxabi/meta.rs KERNEL size=6898 mods=0 mentions=0 tokens=0 ledger=SR10796 -- the Linux personality's file times, links and volume figures
 file arch/x86_64/linuxabi/names.rs KERNEL size=1834 mods=0 mentions=0 tokens=0 ledger=SR10893 -- the Linux personality's kept answers about names
-file arch/x86_64/linuxabi/oom.rs KERNEL size=1953 mods=0 mentions=0 tokens=0 ledger=SR10947 -- which Linux program ends when memory is full
+file arch/x86_64/linuxabi/oom.rs KERNEL size=1950 mods=0 mentions=0 tokens=0 ledger=SR10947 -- which Linux program ends when memory is full
 file arch/x86_64/linuxabi/pages.rs KERNEL size=5281 mods=0 mentions=0 tokens=0 ledger=SR10948 -- the Linux personality's kept file pages
 file arch/x86_64/linuxabi/reclock.rs KERNEL size=2511 mods=0 mentions=0 tokens=0 ledger=SR10949 -- the Linux personality's fcntl record locks
 file arch/x86_64/linuxabi/selfbuild7.rs KERNEL size=7311 mods=0 mentions=0 tokens=0 ledger=SR10794 -- the Linux personality's own self-test: rustc and cargo of the pin
@@ -1418,7 +1418,7 @@ mitem arch/x86_64/linuxabi/vm.rs::POOL_PEAK kernel -- the Linux ABI at the sysca
 mitem arch/x86_64/linuxabi/sys.rs::PIECE_MAX_US kernel -- the Linux ABI at the syscall boundary (exec-selfhost, SR10790 to SR10885)
 mitem arch/x86_64/linuxabi/sys.rs::WRITE_MAX_US kernel -- the Linux ABI at the syscall boundary (exec-selfhost, SR10790 to SR10885)
 mitem arch/x86_64/linuxabi/sys.rs::WRITE_WHOLE kernel -- the Linux ABI at the syscall boundary (exec-selfhost, SR10790 to SR10885)
-file arch/x86_64/linuxabi/space.rs KERNEL size=10011 mods=0 mentions=0 tokens=0 ledger=SR10941 -- a Linux program's address space and its size
+file arch/x86_64/linuxabi/space.rs KERNEL size=10298 mods=0 mentions=0 tokens=0 ledger=SR10941 -- a Linux program's address space and its size
 file arch/x86_64/linuxabi/table.rs KERNEL size=11319 mods=0 mentions=0 tokens=0 ledger=SR10942 -- the table of Linux programs, and what an ended one leaves
 file arch/x86_64/linuxabi/lines.rs KERNEL size=828 mods=0 mentions=0 tokens=0 ledger=SR10943 -- a Linux program's output cut into the terminal's lines
 raise arch/x86_64/linuxabi/vm.rs ceiling=25289 ledger=SR10952 -- exec-linuxmem +1033: ranges asked for before they are made, pages by a hint, what counts as free (SR10935, SR10937, SR10939)
@@ -1438,3 +1438,6 @@ raise arch/x86_64/linuxabi/exec.rs ceiling=5877 ledger=SR10958 -- exec-linuxmem 
 raise arch/x86_64/linuxabi/proc.rs ceiling=8749 ledger=SR10970 -- exec-linuxmem +97: ending is a state, and tasks are counted
 raise arch/x86_64/sched.rs ceiling=152898 ledger=SR10970 -- exec-linuxmem +186: a task says that it has left; the tree before it +5331
 raise arch/x86_64/linuxabi/proc.rs ceiling=8771 ledger=SR10971 -- exec-linuxmem +22: output in turns, orphans, the shown size
+raise arch/x86_64/linuxabi/sys.rs ceiling=34987 ledger=SR10974 -- exec-linuxmem +455: one check with the taking of heap memory
+raise arch/x86_64/linuxabi/sys3.rs ceiling=14303 ledger=SR10974 -- exec-linuxmem +103: one check with the taking of heap memory
+raise arch/x86_64/linuxabi/vm.rs ceiling=25599 ledger=SR10974 -- exec-linuxmem +310: one check with the taking of heap memory

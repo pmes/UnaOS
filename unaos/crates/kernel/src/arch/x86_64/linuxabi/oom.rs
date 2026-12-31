@@ -31,7 +31,7 @@ pub fn again(w: &mut Wait, asp: Option<&AddrSpace>) -> bool {
     if me.oom.load(Ordering::Acquire) != 0 || crate::arch::sched::current_kill_armed() {
         return false; // it is ending: nobody else ends for its page
     }
-    if me.books.pages.load(Ordering::Relaxed) >= vm::limit_pages() {
+    if vm::past_share(me.books.pages.load(Ordering::Relaxed)) {
         end(&me);
         return false;
     }

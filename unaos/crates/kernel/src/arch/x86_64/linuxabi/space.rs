@@ -61,8 +61,15 @@ pub struct Books {
     kept: AtomicUsize,
 }
 
-/// The most [`Books::keep`] gives out to one program: 256 socket pairs, or folders with some hundred thousand names.
+/// The most [`Books::keep`] gives out to one program: 256 socket pairs, or folders with some hundred thousand names; and to all together, a
+/// quarter of the kernel heap: many programs may not do what one may not (SR10974).
 const KEPT_MOST: usize = 32 << 20;
+const KEPT_ALL_MOST: usize = 64 << 20;
+static KEPT_ALL: AtomicUsize = AtomicUsize::new(0);
+
+fn take(from: &AtomicUsize, n: usize, most: usize) -> bool {
+    from.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |k| k.checked_add(n).filter(|k| *k <= most)).is_ok()
+}
 
 /// Kernel memory held for a program that made the kernel keep it: a pipe, an open folder. Off its books when dropped (SR10936).
 pub struct Charge {
@@ -73,6 +80,7 @@ pub struct Charge {
 impl Drop for Charge {
     fn drop(&mut self) {
         self.books.kept.fetch_sub(self.n, Ordering::Relaxed);
+        KEPT_ALL.fetch_sub(self.n, Ordering::Relaxed);
     }
 }
 
@@ -90,13 +98,16 @@ impl Books {
         self.size().saturating_sub(self.less.load(Ordering::Relaxed))
     }
 
-    /// `n` bytes of the kernel heap for the program, at most [`KEPT_MOST`] in all and none while the heap is low; `None`: -ENOMEM.
+    /// `n` bytes of the kernel heap for the program, at most [`KEPT_MOST`], and only when the heap has them to spare; `None`: -ENOMEM.
     /// It answers for them also when another program has the thing by then.
     pub fn keep(self: &Arc<Self>, n: usize) -> Option<Charge> {
-        if vm::heap_low() {
+        if !vm::heap_has(n) || !take(&KEPT_ALL, n, KEPT_ALL_MOST) {
             return None;
         }
-        self.kept.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |k| k.checked_add(n).filter(|k| *k <= KEPT_MOST)).ok()?;
+        if !take(&self.kept, n, KEPT_MOST) {
+            KEPT_ALL.fetch_sub(n, Ordering::Relaxed);
+            return None;
+        }
         Some(Charge { books: self.clone(), n })
     }
 

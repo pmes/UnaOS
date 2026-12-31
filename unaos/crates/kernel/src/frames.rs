@@ -228,6 +228,9 @@ fn take_pages(st: &mut St, n: u32, keep: u64) -> Option<u64> {
     }
     FREE_BYTES.fetch_sub(n as u64 * PAGE, Ordering::Relaxed);
     LIVE_PAGES.fetch_add(n as u64, Ordering::Relaxed);
+    if keep == 0 {
+        crate::usermem::drawn(n as u64 * PAGE);
+    }
     Some(granule_pa(g) + k as u64 * PAGE)
 }
 
@@ -247,6 +250,7 @@ fn take_granules(st: &mut St, n: u32) -> Option<u64> {
                 }
                 FREE_BYTES.fetch_sub(n as u64 * GRANULE, Ordering::Relaxed);
                 LIVE_PAGES.fetch_add(n as u64 * PAGES_PER as u64, Ordering::Relaxed);
+                crate::usermem::drawn(n as u64 * GRANULE);
                 return Some(granule_pa(first));
             }
         }

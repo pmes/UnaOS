@@ -541,6 +541,7 @@ fn run_inner(path: &str, argv: &[&str], deadline_ms: u64, interactive: bool, out
     let sp = match elf::build_stack(&mut asp, &plan, &full, argv, &envp) {
         Ok(s) => s,
         Err(e) => {
+            ldso::forget(asp.pml4);
             asp.free_frames();
             return Err(String::from(e));
         }

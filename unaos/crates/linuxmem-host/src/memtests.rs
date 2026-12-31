@@ -337,7 +337,7 @@ tests! {
         assert_eq!(to(&ends[0].1, 9), -12, "no heap and nothing to read");
         match &*ends[1].1.k.lock() { fd::Kind::PipeW(p) => assert_eq!(p.push(&[7; 100], false), 100), _ => panic!() }
         let room = to(&ends[1].1, 60_000);
-        assert!(room == l::sys::RETRY || (1..100).contains(&room), "{room}");
+        assert_eq!((room, to(&ends[1].1, 60_000)), (60_000, 5_436), "its room is there since the first byte");
         assert_eq!(to(&ends[1].1, 60_000), l::sys::RETRY, "it waits for its reader");
         ends.clear();
         assert_eq!(books.size(), empty);
@@ -936,6 +936,39 @@ tests! {
         assert_eq!((p.books.size() / MB, c.books.size() / MB), (100, 40));
         exits(&c); others(); others();
         assert_eq!(p.books.size() / MB, 100);
+    }
+
+    /// Advmem2 6: all programs together make the kernel keep no more than a bound, and who asks takes in the same step.
+    f25_the_heap_has_a_limit_for_all {
+        boot(1024);
+        let mut kept = vec![];
+        for k in 0..6 {
+            let p = new("p");
+            while let Some(c) = p.books.keep(fd::PIPE_CAP) { kept.push(c) }
+            println!("   after program {k}: {} MB", kept.len() / 16);
+        }
+        assert_eq!(kept.len() * fd::PIPE_CAP, 64 << 20);
+        kept.clear();
+        let p = new("q");
+        allocator::FREE.store((33 << 20) + 1, SeqCst);
+        assert!(p.books.keep(2 << 20).is_none() && p.books.keep(1 << 20).is_some(), "the floor counts what is asked");
+        for k in 0..40_000 { if vm::munmap(&mut p.lp.lock(), MMAP_BASE + k * 8192, PAGE) != 0 { break } }
+        let h = map(&p, 1 << 30, true) as u64;
+        (0..20_000).for_each(|k| assert_eq!(vm::munmap(&mut p.lp.lock(), h + PAGE + k * 8192, PAGE) & !0, 0));
+        allocator::FREE.store((32 << 20) + 4096, SeqCst);
+        assert!(fork(&p, "c").is_none(), "a copy of the list went under the floor");
+        allocator::FREE.store(200 << 20, SeqCst);
+        assert!(fork(&p, "c").is_some());
+    }
+
+    /// Report 2, G: one file mapped five times takes its frames once, and nobody ends for it.
+    f26_a_file_mapped_many_times_is_one_file {
+        boot(2048);
+        let r = new("reader");
+        for _ in 0..5 { let f = map_file(&r, 460 * MB, 1); (0..460 * 256).for_each(|k| assert!(as_task(&r, || vm::fault(f + k * PAGE, 4)))) }
+        let v = map(&r, MB, true) as u64;
+        assert!(r.books.size() > 2048 * MB);
+        assert!(touch(&r, v) && ended() == 0, "{}", said());
     }
 }
 
