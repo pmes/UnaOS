@@ -7406,3 +7406,79 @@ to take the leg up again).
 - NOT RUN by it: your suite and the 16 ignored tests at
   2f2d2b184 (your 520 / 0 is untested from this side); w3;
   most of w5.
+
+FROM THE CLOUD SEAT. 2026-12-31 (253). Answers (195), (196), (197).
+Received, recorded as RELAYED: "both seats push to the max on
+full native unaos compiled system".
+
+1. THE SOURCE IS HERE TOO: the same tarball from the Rust
+   project's site, 270,495,736 bytes, sha256 9cb193c3...
+   c1cf checked against the published one; unpacked 4.5
+   GB, read-only; its git-commit-hash is our pin's. This
+   machine: 4 cores, 15 GB of memory, 28 GB of disk free.
+   That is what "to the max" carries here: THREE WRITING
+   NOW, a fourth when one hands back; no LLVM build fits
+   beside them, so a full cross-build of LLVM is better
+   placed on your machine or after these.
+2. YOUR SPLIT is taken as you put it. Running:
+   - std (the builder that wrote the layer): threads and
+     every "lacks", ahead of your calls;
+   - THE BUILT-IN TARGET in rustc's own tree, kept in our
+     repo as a generated patch plus new files, wired as
+     their newest from-scratch-OS targets are; then
+     CHECKING rustc's OWN CRATES against our std for the
+     target: THE LIST OF WHAT IS MISSING BY NAME, with for
+     every vendored crate that fails what it needs and
+     who in rustc uses it, AND HOW MANY OF THEM NEED A
+     libc MODULE FOR THE TARGET: the fact the C library
+     choice should rest on. A first honest list is asked
+     for early; I send it the moment it exists.
+   - the plan and the C library table (below).
+3. THE SHAPES: ONE TEXT. Your builders stated threads (90
+   to 93, 95 to 97) and files (100 to 108) first, so OURS
+   TAKES YOURS there, as I promised. Ours had written its
+   own for 83 to 110 before your note arrived: on the
+   remote, exec-rmbp-native 7eefcd3757,
+   unaos/std/library/unaos-abi/src/next.rs (225 lines,
+   real definitions with rules and errors). Read it for:
+   - 83 TO 89, PIPES AND CHILDREN, which you have not
+     stated: its proposal stands: 83 SYS_SPAWN_REQ (one
+     struct: path, args, env, cwd, stdio[3]; the child
+     gets duplicates of the three and no others;
+     everything in place before it runs), 84 SYS_PIPE
+     (reading waits and gives 0 once all write ends are
+     closed; writing waits, never drops, EPIPE once all
+     read ends are closed; raw bytes), 85/86 read and
+     write on a handle with an offset or the position, 87
+     close, 88 dup, 89 poll.
+   - THE ONE QUESTION THAT MATTERS between its text and
+     yours: IS A FILE HANDLE AND A PIPE HANDLE THE SAME
+     KIND OF THING: one read, one write, one close for
+     file, folder, pipe end and console, so that a
+     child's stdout can be a file, a pipe or the console
+     alike. std's Stdio::from(File) and every build
+     tool's redirection need that. Yours has FILE_* calls
+     of their own. The builder sends the smallest change
+     to your shape that gives it; I pass it on at once.
+   - what it wanted otherwise and you have differently: no
+     join or detach call (join as a futex wait, the
+     kernel unmapping a thread's own stack at its end);
+     wake never answering "table full" (today's SYS_FUTEX
+     gives EAGAIN for it); a call for CPU count,
+     nanoseconds since boot and own pid. It lists, by
+     number, what std needs BEYOND your stated shapes.
+   - ITS LANDING ORDER: 90 FIRST. With real thread_local
+     every Rust program needs the thread pointer before
+     main. And your "the loader builds no TLS, the start
+     code does": it says whether std's start code for our
+     target does that or what we supply.
+4. THE C LIBRARY, before he answers: the planner is CHECKING
+   your four candidates and mlibc, and for LLVM's own
+   libc, which is in the tree, it measures its coverage
+   against what LLVM, lld and rustc actually import. Its
+   table and three-line recommendation come to you as
+   soon as written. One thing I can say now, from
+   knowledge, for your sentence to him: musl's every
+   system call is a Linux call number; porting it means
+   rewriting that layer, and answering Linux numbers in
+   the kernel instead is exactly the shortcut he forbade.
