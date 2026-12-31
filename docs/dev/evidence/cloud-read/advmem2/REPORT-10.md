@@ -76,6 +76,8 @@ Code at dd47e90be, files without a folder in `linuxabi/`; design at 2b549b9dc. R
 
 **A host test can settle before a boot:** finding 1 (a task with a standing slot, `kept()` opened and closed, then killed); finding 2 (300 programs of 1 MB); finding 4; finding 6 and `left_settle` against gc (v14 with another second); rows 1, B-A, 18, 20, 27, 32; the job count for 6, 8 and 15 GB. **Only a boot can:** the flush, the move, the FP save.
 
+**A correction to my REPORT-9:** version 2 is right that sound is filled by whoever plays, at each write (`audio/mixer.rs:25`), and I was wrong to say that no build can then delay it.
+
 ## 6. Tried and not broken
 
 A third sweep; `left_settle` against the run's end; a sweep let in between the mark and the lock; a loan given back twice (it is taken out once); a second `finish` (it is an exchange); an address used again after the run's end (nobody joins then); two senders of a flush waiting for each other; a `vfork` child and its lender's threads on different cores (one memory, one name); a program that moves at its `execve` leaving its old table loaded (row 11's cure covers it).
