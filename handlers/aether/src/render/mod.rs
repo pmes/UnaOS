@@ -4230,7 +4230,7 @@ mod device_damage_tests {
             real_video: true,
             audio_clock: false, info: String::new(),
         });
-        let frame = |n: i64| SMessage::MediaFrame { url: url.into(), pts_ns: n * 40_000_000, width: 160, height: 120, rgba: vec![n as u8; 160 * 120 * 4], levels: vec![] };
+        let frame = |n: i64| SMessage::MediaFrame { url: url.into(), pts_ns: n * 40_000_000, width: 160, height: 120, rgba: vec![n as u8; 160 * 120 * 4], levels: vec![], lost_pictures: 0 };
         e.on_media_message(&frame(0));
         let _ = e.render_frame();
         let mut mark = PresentMark::default();

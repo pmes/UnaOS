@@ -75,7 +75,7 @@ fn js_bytes(name: &str, b: &[u8]) -> String {
 }
 
 fn frame(url: &str, pts_ns: i64) -> SMessage {
-    SMessage::MediaFrame { url: url.into(), pts_ns, width: 4, height: 4, rgba: vec![200; 64], levels: vec![] }
+    SMessage::MediaFrame { url: url.into(), pts_ns, width: 4, height: 4, rgba: vec![200; 64], levels: vec![], lost_pictures: 0 }
 }
 
 fn opened(url: &str, duration_ns: u64) -> SMessage {

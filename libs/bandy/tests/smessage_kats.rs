@@ -648,13 +648,13 @@ kat!(
 );
 kat!(
     kat_media_frame,
-    SMessage::MediaFrame { url: "u".to_string(), pts_ns: 40_000_000, width: 1, height: 1, rgba: vec![1, 2, 3, 255], levels: vec![] },
+    SMessage::MediaFrame { url: "u".to_string(), pts_ns: 40_000_000, width: 1, height: 1, rgba: vec![1, 2, 3, 255], levels: vec![], lost_pictures: 0 },
     r#"{"MediaFrame":{"url":"u","pts_ns":40000000,"width":1,"height":1,"rgba":[1,2,3,255]}}"#
 );
 // AUDIOTRACK (SR45): an audio-only session's meter frame — no pixels, peak L/R per 50 ms.
 kat!(
     kat_media_frame_levels,
-    SMessage::MediaFrame { url: "u".to_string(), pts_ns: 50_000_000, width: 0, height: 0, rgba: vec![], levels: vec![[0.5, 0.25], [1.0, 0.0]] },
+    SMessage::MediaFrame { url: "u".to_string(), pts_ns: 50_000_000, width: 0, height: 0, rgba: vec![], levels: vec![[0.5, 0.25], [1.0, 0.0]], lost_pictures: 0 },
     r#"{"MediaFrame":{"url":"u","pts_ns":50000000,"width":0,"height":0,"rgba":[],"levels":[[0.5,0.25],[1.0,0.0]]}}"#
 );
 kat!(

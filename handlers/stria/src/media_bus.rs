@@ -81,10 +81,10 @@ impl FrameSink for BusSink {
 }
 
 /// SR1415: one tick's meters and frame on the bus (see [`BusSink`]).
-fn fire_tick(synapse: &Synapse, url: &str, audio_only: bool, levels: &mut Vec<[f32; 2]>, due: Vec<crate::media::Levels>, frame: Option<(i64, u32, u32, Vec<u8>)>) {
+fn fire_tick(synapse: &Synapse, url: &str, audio_only: bool, levels: &mut Vec<[f32; 2]>, due: Vec<crate::media::Levels>, lost_pictures: u64, frame: Option<(i64, u32, u32, Vec<u8>)>) {
     for (pts_ns, peaks, _) in due {
         if audio_only {
-            synapse.fire(SMessage::MediaFrame { url: url.to_string(), pts_ns, width: 0, height: 0, rgba: Vec::new(), levels: peaks });
+            synapse.fire(SMessage::MediaFrame { url: url.to_string(), pts_ns, width: 0, height: 0, rgba: Vec::new(), levels: peaks, lost_pictures });
         } else {
             levels.extend_from_slice(&peaks);
             // a video's meters ride its frames; keep at most the last second's worth
@@ -96,7 +96,7 @@ fn fire_tick(synapse: &Synapse, url: &str, audio_only: bool, levels: &mut Vec<[f
     }
     if let Some((pts_ns, width, height, rgba)) = frame {
         let levels = std::mem::take(levels);
-        synapse.fire(SMessage::MediaFrame { url: url.to_string(), pts_ns, width, height, rgba, levels });
+        synapse.fire(SMessage::MediaFrame { url: url.to_string(), pts_ns, width, height, rgba, levels, lost_pictures });
     }
 }
 
@@ -150,7 +150,7 @@ impl MediaService {
                         let audio_only = !s.player.info().has_video;
                         let mut sink = BusSink::default();
                         let ticked = s.player.tick(&mut sink);
-                        fire_tick(&synapse, url, audio_only, &mut s.levels, s.player.take_levels(), sink.frame); // SR1415: the tick's meters, then its frame
+                        fire_tick(&synapse, url, audio_only, &mut s.levels, s.player.take_levels(), s.player.info().lost_pictures, sink.frame); // SR1415: the tick's meters, then its frame
                         if s.player.waiting() != s.waiting {
                             // PLAYERFACE (SR1457): the live session's stall, once at each change (HTML `waiting` / `playing`)
                             s.waiting = s.player.waiting();

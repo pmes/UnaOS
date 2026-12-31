@@ -38,6 +38,7 @@ impl FakeStria {
                     height: H,
                     rgba: TestPattern::render(W, H, n as u32),
                     levels: vec![],
+                    lost_pictures: 0,
                 });
             };
             while !st.load(Ordering::Acquire) {
@@ -462,7 +463,7 @@ fn audio_controls_asks_for_metadata_paints_chromiums_control_and_follows_the_met
     assert_eq!(video_box(&e, 0), (0, 0, 300, 54), "Chromium's 300x54 audio control box");
     e.on_media_message(&audio_opened("file:///page/a.wav", 2_500_000_000));
     // an audio-only session's meter frame: no pixels, peak L/R per 50 ms
-    e.on_media_message(&SMessage::MediaFrame { url: "file:///page/a.wav".into(), pts_ns: 1_000_000_000, width: 0, height: 0, rgba: vec![], levels: vec![[0.25, 0.5], [0.5, 0.75]] });
+    e.on_media_message(&SMessage::MediaFrame { url: "file:///page/a.wav".into(), pts_ns: 1_000_000_000, width: 0, height: 0, rgba: vec![], levels: vec![[0.25, 0.5], [0.5, 0.75]], lost_pictures: 0 });
     let el = &e.media_elements()[0];
     assert_eq!((el.state.clone(), el.duration_ns, el.pts_ns, el.levels), (State::Paused, 2_500_000_000, 1_100_000_000, [0.5, 0.75]));
     assert!(el.frame.is_none() && el.natural.is_none(), "a meter frame is not a picture");
@@ -662,7 +663,7 @@ fn nlesizeswitch_new_frame_size_moves_natural_and_fires_resize_once() {
     let url = e.media_elements()[0].url.clone();
     let node = e.media_elements()[0].node.clone();
     let _ = e.take_media_requests();
-    let frame = |w: u32, h: u32, n: i64| SMessage::MediaFrame { url: url.clone(), pts_ns: n * FRAME_NS, width: w, height: h, rgba: TestPattern::render(w, h, n as u32), levels: vec![] };
+    let frame = |w: u32, h: u32, n: i64| SMessage::MediaFrame { url: url.clone(), pts_ns: n * FRAME_NS, width: w, height: h, rgba: TestPattern::render(w, h, n as u32), levels: vec![], lost_pictures: 0 };
     e.on_media_message(&SMessage::MediaOpened { url: url.clone(), duration_ns: (FRAMES * FRAME_NS) as u64, width: W, height: H, video: "V_AV1".into(), audio: String::new(), real_video: true, audio_clock: false, info: String::new() });
     e.on_media_message(&frame(W, H, 0));
     e.on_media_message(&frame(W, H, 1));
@@ -697,7 +698,7 @@ fn nlesizepolicy_reopen_at_another_size_fires_resize_once() {
     let node = e.media_elements()[0].node.clone();
     let _ = e.take_media_requests();
     let opened = |w: u32, h: u32| SMessage::MediaOpened { url: url.clone(), duration_ns: (FRAMES * FRAME_NS) as u64, width: w, height: h, video: "V_AV1".into(), audio: String::new(), real_video: true, audio_clock: false, info: String::new() };
-    let frame = |w: u32, h: u32, n: i64| SMessage::MediaFrame { url: url.clone(), pts_ns: n * FRAME_NS, width: w, height: h, rgba: TestPattern::render(w, h, n as u32), levels: vec![] };
+    let frame = |w: u32, h: u32, n: i64| SMessage::MediaFrame { url: url.clone(), pts_ns: n * FRAME_NS, width: w, height: h, rgba: TestPattern::render(w, h, n as u32), levels: vec![], lost_pictures: 0 };
     e.on_media_message(&opened(W, H));
     e.on_media_message(&frame(W, H, 0));
     nlesizeswitch_settle(&mut e);

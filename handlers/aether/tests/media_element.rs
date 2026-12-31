@@ -38,11 +38,11 @@ fn opened(url: &str, duration_ns: u64, w: u32, h: u32) -> SMessage {
 }
 
 fn frame(url: &str, pts_ns: i64) -> SMessage {
-    SMessage::MediaFrame { url: url.into(), pts_ns, width: 4, height: 4, rgba: vec![200; 64], levels: vec![] }
+    SMessage::MediaFrame { url: url.into(), pts_ns, width: 4, height: 4, rgba: vec![200; 64], levels: vec![], lost_pictures: 0 }
 }
 
 fn meter(url: &str, pts_ns: i64) -> SMessage {
-    SMessage::MediaFrame { url: url.into(), pts_ns, width: 0, height: 0, rgba: vec![], levels: vec![[0.5, 0.25]] }
+    SMessage::MediaFrame { url: url.into(), pts_ns, width: 0, height: 0, rgba: vec![], levels: vec![[0.5, 0.25]], lost_pictures: 0 }
 }
 
 fn names(reqs: &[SMessage]) -> Vec<String> {

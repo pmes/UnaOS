@@ -359,6 +359,35 @@ fn the_player_goes_on_over_a_loss() {
 }
 
 /// An export that met a loss says so in its result; one that met none says nothing.
+/// PLAYER-LOST-LIVE: each frame on the bus says how many pictures were lost so far.
+#[test]
+fn a_frame_on_the_bus_counts_the_lost_pictures() {
+    use bandy::{SMessage, Synapse};
+    let dir = common::fresh_dir("lost_pictures", "bus");
+    for (torn, most) in [(None, 0), (Some(13), 7)] {
+        let path = dir.join(format!("{most}.mp4"));
+        std::fs::write(&path, film(30, &|k| Some(k) == torn)).unwrap();
+        let url = format!("file://{}", path.display());
+        let synapse = Synapse::new();
+        let mut rx = synapse.subscribe();
+        let _svc = stria::media_bus::MediaService::spawn(synapse.clone(), 120, false);
+        synapse.fire(SMessage::PlayMedia { url: url.clone(), title: String::new(), mime: String::new() });
+        let (mut counts, t0) = (Vec::new(), std::time::Instant::now());
+        loop {
+            assert!(t0.elapsed().as_secs() < 30, "no end in {counts:?}");
+            match rx.try_recv() {
+                Ok(SMessage::MediaFrame { lost_pictures, .. }) => counts.push(lost_pictures),
+                Ok(SMessage::MediaEnded { .. }) => break,
+                Ok(SMessage::MediaError { error, .. }) => panic!("{error}"),
+                Ok(_) => {}
+                Err(_) => std::thread::sleep(std::time::Duration::from_millis(1)),
+            }
+        }
+        assert_eq!((counts.first(), counts.last()), (Some(&0), Some(&most)), "{counts:?}");
+        assert!(counts.is_sorted(), "{counts:?}");
+    }
+}
+
 #[test]
 fn an_export_tells_of_a_loss() {
     use stria::nle_export::{AudioOut, I420Raw, export};

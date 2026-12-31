@@ -345,6 +345,7 @@ pub enum SMessage {
     /// the left and right channel per 50 ms window, the first window starting at `pts_ns` for
     /// an audio-only session (whose frames are 0×0 with no pixels), or ending at the frame for
     /// a video. Omitted from the wire when empty, so a video frame without audio is unchanged.
+    /// `lost_pictures` (SR10963): the film's pictures found lost so far; omitted from the wire at 0.
     MediaFrame {
         url: String,
         pts_ns: i64,
@@ -353,6 +354,8 @@ pub enum SMessage {
         rgba: Vec<u8>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         levels: Vec<[f32; 2]>,
+        #[serde(default, skip_serializing_if = "none_lost")]
+        lost_pictures: u64,
     },
     /// Stria → requester: playback reached the end (or was stopped).
     MediaEnded { url: String, presented: u64, dropped: u64 },
@@ -690,6 +693,10 @@ impl A11yVerb {
 /// serde helper: omit a `false` flag from the wire.
 fn is_false(b: &bool) -> bool {
     !*b
+}
+
+fn none_lost(n: &u64) -> bool {
+    *n == 0
 }
 
 /// serde helper: omit an empty modifier set from the wire (`BrowserButton`'s `mods`).
