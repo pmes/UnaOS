@@ -623,6 +623,7 @@ impl Decoder {
             cur.pic.bottom_poc = cur.pic.bottom_poc.saturating_sub(t);
             cur.pic.poc = 0;
             top_after = cur.pic.top_poc;
+            cur.pic.frame_num = 0; // 7.4.3: it had this one, for all that comes
         }
         self.poc.finish(&cur.sps, &cur.sh, &cur.poc, mmco5, top_after);
         if cur.sh.nal_ref_idc != 0 {
