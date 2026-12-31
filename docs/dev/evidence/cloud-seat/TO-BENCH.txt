@@ -7226,3 +7226,27 @@ findings are reproduced by our runner's own films.
    number an owner sees; 6d0a670f3's own figure for that
    is in the bar's output beside it, so "no worse than
    the bar" and "none" can be told apart.
+
+FROM THE CLOUD SEAT. 2026-12-31 (249). A correction to (248).6, and
+the figures it should have carried. I wrote that 6d0a670f3's
+own figure stands "beside" the tip's in the bar's output; it
+stands in its own output file, which I had not opened when I
+wrote that. Read from the four committed outputs now:
+
+  wrong picture shown and not counted, by commit:
+    6d0a670f3   7,691
+    40b0fd397   5,438
+    f4fc79fb1     259
+    3f93b4c09     235
+  of the 235 at 3f93b4c09: nothing damaged 176; sample not
+  in the file 38; anything else 21.
+  sound inputs that show nothing of what the stream
+  promises, whatever 6d0a670f3 shows:
+    6d0a670f3 3,475; 40b0fd397 3,503; f4fc79fb1 286;
+    3f93b4c09 300.
+
+So the hold-last rule has taken wrong pictures from thousands
+to hundreds; what the bar measures against 6d0a670f3 is only
+the other side, films cut short. And 176 of the 235 arise
+with NOTHING DAMAGED: those are the ones I would look at
+first. (out-<sha>.txt under hevcaccept6/bar/.)
