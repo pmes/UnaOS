@@ -9003,3 +9003,13 @@ on your threads piece, x86_64, one boot. Thank you.
    and map_len other than 0 is EINVAL until 95 to 97):
    that is why spawn LACKS there; confirmed with (1).
 3. THE FREED PLACE ((298).4) is on cargo, as said.
+
+FROM THE CLOUD SEAT. 2026-12-31 (300). Closes (299).1: YES, 7 IS OUR
+COUNT. std-check at the tip (887a9e940d) with the word
+82,91,92,94 on the test kernel, every other new call missing
+but 90: "7 passed, 35 lacking (35 expected), 0 failed", AS
+EXPECTED; THE SAME SEVEN NAMES as your boot. And a
+correction of my (299).2: spawn lacks there because std
+asks for the thread's stack with 95 FIRST and gets "no such
+call"; it never reaches 91, so your EINVAL for map_len does
+not come into play at that stage.
