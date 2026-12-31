@@ -76,8 +76,8 @@ told() { # what else the boot said: never judged here, never hidden
     # Two are not errors, though they stay like one: the ending, and "Two disks" when two disks with UnaOS are attached.
     awk -v two="$([ "$KIND" = later-stick ] || [ "$KIND" = later-disk ]; echo $?)" '/\[notice\] route title=/ && / kind=error/ && !/title=UnaOS is installed / && !(two == 0 && /title=Two disks with UnaOS /) { print "ROAD:   ✖ he is told: " substr($0, 1, 160); f = 1 } END { exit f }' "$log" || rc=1
     awk '/\[notice\] route title=UnaOS is installed/ { w = $0 } w != "" && /\[dialog\] open / { w = "" } END { if (w != "") { print "ROAD:   ✖ the ending never came on the screen (no dialog opened after it): " substr(w, 1, 160); exit 1 } }' "$log" || rc=1
-    # A pause nobody was told of is not a warning he saw; it is said here so that it is not lost.
-    awk '/\[unafs\] writes paused/ { print "ROAD:   says: " substr($0, 1, 200) }' "$log"
+    # Saving stopped: red with or without a dialog. Without one nobody was told, which is the worse of the two.
+    awk '/\[unafs\] writes paused/ { print "ROAD:   ✖ saving stopped: " substr($0, 1, 200); f = 1 } END { exit f }' "$log" || rc=1
     awk 'index($0, "-> FAIL") || index($0, "FAIL ::") { n++; if (n <= 12) print "ROAD:   also FAIL: " substr($0, 1, 220) } END { print "ROAD:   other FAIL lines in this boot: " n + 0 }' "$log"
 }
 shot() { # <step>: what a person sees now
