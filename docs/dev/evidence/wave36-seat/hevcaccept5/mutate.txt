@@ -1,0 +1,127 @@
+825 seeds, 587 HEVC and 238 H.264, 47 of them films
+films: HEVC 426144, H.264 274213; slowest 2.055248506s and 509.479636ms; most memory f4fc79fb1 / 40b0fd397: HEVC (104377984, 104377984), H.264 (78144821, 112612378)
+films: HEVC 423382, H.264 273007; slowest 2.345253883s and 524.137622ms; most memory f4fc79fb1 / 40b0fd397: HEVC (104377950, 103795433), H.264 (113942172, 113941793)
+films: HEVC 425763, H.264 273340; slowest 2.176935847s and 435.526902ms; most memory f4fc79fb1 / 40b0fd397: HEVC (104377946, 104377946), H.264 (113943027, 127984828)
+films: HEVC 432574, H.264 278441; slowest 2.540588545s and 458.372472ms; most memory f4fc79fb1 / 40b0fd397: HEVC (104377938, 104377938), H.264 (113941866, 127984828)
+   274749         0  H.264 0 compared
+                       e.g. 
+                       e.g. 
+                       e.g. 
+    71996         0  H.264 1 whole at both, the same pictures
+                       e.g. the tree's encoder: CABAC, 8x8, 3 B, explicit by length false, marks Mixed ["recovery point"]: 20 then, 20 now, lost 0 None
+                       e.g. 16431-17 by length false, marks None ["bytes", "bytes", "sample emptied"]: 0 then, 0 now, lost 0 None
+                       e.g. 16381-3255 by length false, marks Mixed ["sample twice"]: 3 then, 3 now, lost 0 None
+       68         0  H.264 2 whole at both, fewer now: a lead-in told
+                       e.g. refresh every 8 over 3 by length false, marks None ["bytes", "unit more"]: 24 then, 21 now, lost 0 None
+                       e.g. I pictures without recovery points, P by length true, marks Every ["recovery point", "recovery point"]: 14 then, 11 now, lost 0 None
+                       e.g. I pictures without recovery points, P by length true, marks Idr ["recovery point", "sample twice", "unit out"]: 6 then, 5 now, lost 0 None
+      126         0  H.264 3 WHOLE AT BOTH, OTHER PICTURES | 16381-1
+                       e.g. 16381-1 by length true, marks Idr ["unit out", "sample twice"]: 3 then, 1 now, lost 0 None
+                       e.g. 16381-1 by length true, marks WithI ["unit more", "sample out", "sample more"]: 2 then, 1 now, lost 0 None
+                       e.g. 16381-1 by length true, marks Every ["bytes", "sample emptied"]: 2 then, 1 now, lost 0 None
+      209         0  H.264 3 WHOLE AT BOTH, OTHER PICTURES | 16381-10
+                       e.g. 16381-10 by length true, marks Entry ["sample more"]: 4 then, 4 now, lost 0 None
+                       e.g. 16381-10 by length false, marks Every ["sample emptied", "recovery point"]: 2 then, 1 now, lost 0 None
+                       e.g. 16381-10 by length true, marks Every ["unit more", "bytes", "mark turned"]: 4 then, 4 now, lost 0 None
+       95         0  H.264 3 WHOLE AT BOTH, OTHER PICTURES | 16381-22
+                       e.g. 16381-22 by length false, marks Idr ["unit more"]: 6 then, 6 now, lost 0 None
+                       e.g. 16381-22 by length true, marks Entry ["mark turned"]: 6 then, 6 now, lost 0 None
+                       e.g. 16381-22 by length true, marks Entry ["mark turned", "bytes", "unit more"]: 6 then, 6 now, lost 0 None
+       15         0  H.264 3 WHOLE AT BOTH, OTHER PICTURES | 16381-24
+                       e.g. 16381-24 by length true, marks Entry ["unit more", "unit more", "unit out"]: 5 then, 5 now, lost 0 None
+                       e.g. 16381-24 by length false, marks Every ["recovery point", "mark turned", "unit out"]: 5 then, 5 now, lost 0 None
+                       e.g. 16381-24 by length true, marks Entry ["sample out", "mark turned", "mark turned"]: 5 then, 5 now, lost 0 None
+        2         0  H.264 3 WHOLE AT BOTH, OTHER PICTURES | 16381-3221
+                       e.g. 16381-3221 by length false, marks Mixed ["bytes", "sample twice", "samples swapped"]: 6 then, 6 now, lost 0 None
+                       e.g. 16381-3221 by length false, marks Mixed ["mark turned", "samples swapped", "unit out"]: 4 then, 4 now, lost 0 None
+        1         0  H.264 3 WHOLE AT BOTH, OTHER PICTURES | 16381-3232
+                       e.g. 16381-3232 by length true, marks Idr ["samples swapped", "samples swapped"]: 5 then, 5 now, lost 0 None
+        1         0  H.264 3 WHOLE AT BOTH, OTHER PICTURES | 16381-3292
+                       e.g. 16381-3292 by length false, marks Mixed ["samples swapped", "sample more", "sample out"]: 4 then, 4 now, lost 0 None
+        1         0  H.264 3 WHOLE AT BOTH, OTHER PICTURES | I pictures with recovery points, P
+                       e.g. I pictures with recovery points, P by length false, marks Entry ["unit out"]: 10 then, 14 now, lost 0 None
+        5         0  H.264 3 WHOLE AT BOTH, OTHER PICTURES | one reference, I with recovery points
+                       e.g. one reference, I with recovery points by length true, marks WithI ["unit out", "sample twice"]: 10 then, 15 now, lost 0 None
+                       e.g. one reference, I with recovery points by length false, marks Entry ["sample emptied", "sample emptied"]: 10 then, 14 now, lost 0 None
+                       e.g. one reference, I with recovery points by length true, marks None ["bytes", "sample out", "bytes"]: 19 then, 19 now, lost 0 None
+       33         0  H.264 3 WHOLE AT BOTH, OTHER PICTURES | open groups: I and no recovery point
+                       e.g. open groups: I and no recovery point by length false, marks Every ["bytes", "bytes"]: 30 then, 29 now, lost 0 None
+                       e.g. open groups: I and no recovery point by length false, marks Entry ["samples swapped", "bytes"]: 23 then, 22 now, lost 0 None
+                       e.g. open groups: I and no recovery point by length true, marks WithI ["mark turned"]: 23 then, 22 now, lost 0 None
+       42         0  H.264 3 WHOLE AT BOTH, OTHER PICTURES | open groups: I with a recovery point of 0
+                       e.g. open groups: I with a recovery point of 0 by length true, marks Entry ["zeros", "bytes"]: 30 then, 29 now, lost 0 None
+                       e.g. open groups: I with a recovery point of 0 by length false, marks Entry ["unit more"]: 23 then, 22 now, lost 0 None
+                       e.g. open groups: I with a recovery point of 0 by length true, marks Idr ["recovery point"]: 23 then, 22 now, lost 0 None
+        3         0  H.264 3 WHOLE AT BOTH, OTHER PICTURES | refresh every 8 over 5, one more picture each
+                       e.g. refresh every 8 over 5, one more picture each by length true, marks Mixed ["bytes", "mark turned"]: 40 then, 40 now, lost 0 None
+                       e.g. refresh every 8 over 5, one more picture each by length false, marks Every ["mark turned", "bytes"]: 40 then, 40 now, lost 0 None
+                       e.g. refresh every 8 over 5, one more picture each by length false, marks None ["mark turned", "sample twice", "bytes"]: 41 then, 41 now, lost 0 None
+        7         0  H.264 3 WHOLE AT BOTH, OTHER PICTURES | the tree's encoder: CABAC, 8x8, 3 B, explicit
+                       e.g. the tree's encoder: CABAC, 8x8, 3 B, explicit by length false, marks Idr ["bytes"]: 20 then, 20 now, lost 0 None
+                       e.g. the tree's encoder: CABAC, 8x8, 3 B, explicit by length true, marks Every ["bytes", "sample emptied", "recovery point"]: 19 then, 19 now, lost 0 None
+                       e.g. the tree's encoder: CABAC, 8x8, 3 B, explicit by length true, marks None ["zeros"]: 20 then, 20 now, lost 0 None
+        3         0  H.264 3 WHOLE AT BOTH, OTHER PICTURES | the tree's encoder: CAVLC, 8x8, 2 B, temporal, implicit
+                       e.g. the tree's encoder: CAVLC, 8x8, 2 B, temporal, implicit by length false, marks Entry ["sample twice", "bytes"]: 21 then, 21 now, lost 0 None
+                       e.g. the tree's encoder: CAVLC, 8x8, 2 B, temporal, implicit by length true, marks Entry ["bytes", "unit out"]: 19 then, 19 now, lost 0 None
+                       e.g. the tree's encoder: CAVLC, 8x8, 2 B, temporal, implicit by length false, marks Mixed ["bytes", "bytes"]: 20 then, 20 now, lost 0 None
+    68605         0  H.264 4 whole at 40b0fd397, a loss told now
+                       e.g. 16381-2402 by length true, marks Every ["mark turned", "unit more", "sample emptied"]: 28 then, 20 now, lost 8 Some((8, "h264: invalid (a picture it needs is lost)"))
+                       e.g. 16381-2720 by length false, marks Every ["samples swapped"]: 29 then, 23 now, lost 6 Some((13, "h264: invalid (a picture it needs is lost)"))
+                       e.g. refresh every 8 over 3, gaps allowed by length false, marks Every ["samples swapped"]: 32 then, 23 now, lost 9 Some((10, "h264: invalid (a picture it needs is lost)"))
+      737         0  H.264 5 a loss told at 40b0fd397, whole now
+                       e.g. 16381-59 by length false, marks Mixed ["samples swapped", "sample more", "sample twice"]: 6 then, 6 now, lost 0 None
+                       e.g. 20685-1 by length true, marks Mixed ["sample twice"]: 0 then, 22 now, lost 0 None
+                       e.g. 16381-59 by length true, marks Every ["sample more", "sample twice"]: 6 then, 6 now, lost 0 None
+   132800         0  H.264 6 a loss at both
+                       e.g. 16461-1 by length true, marks WithI ["bytes", "unit out"]: 0 then, 0 now, lost 1 Some((0, "h264: truncated"))
+                       e.g. 16309-42 by length true, marks Every ["sample more", "zeros", "zeros"]: 0 then, 0 now, lost 2 Some((1, "h264: truncated"))
+                       e.g. order counts of type 2, groups of 6 by length true, marks None ["recovery point", "bytes"]: 17 then, 16 now, lost 2 Some((10, "h264: unsupported (SP/SI slices (Extended profile))"))
+      611         0  H.264 7 whole at 6d0a670f3: OTHER PICTURES NOW
+                       e.g. 16381-10 by length true, marks Entry ["sample more"] 4 4
+                       e.g. 16381-22 by length false, marks Idr ["unit more"] 6 6
+                       e.g. 16381-10 by length false, marks Every ["sample emptied", "recovery point"] 2 1
+    68605         0  H.264 7 whole at 6d0a670f3: a loss told now
+                       e.g. 16381-2402 by length true, marks Every ["mark turned", "unit more", "sample emptied"] 28 20
+                       e.g. 16381-2720 by length false, marks Every ["samples swapped"] 29 23
+                       e.g. refresh every 8 over 3, gaps allowed by length false, marks Every ["samples swapped"] 32 23
+    71996         0  H.264 7 whole at 6d0a670f3: the same pictures
+                       e.g. the tree's encoder: CABAC, 8x8, 3 B, explicit by length false, marks Mixed ["recovery point"] 20 20
+                       e.g. 16431-17 by length false, marks None ["bytes", "bytes", "sample emptied"] 0 0
+                       e.g. 16381-3255 by length false, marks Mixed ["sample twice"] 3 3
+        4         0  H.264 MEMORY more than twice that of 40b0fd397 and 1 MB
+                       e.g. 16416-0 ["zeros", "bytes", "sample more"]: 2930362 against 158843
+                       e.g. 16309-42 ["bytes", "sample more"]: 12129348 against 158780
+                       e.g. 16309-42 ["zeros", "mark turned", "sample more"]: 12129348 against 158780
+   426964         0  HEVC 0 compared
+                       e.g. 
+                       e.g. 
+                       e.g. 
+    75200         0  HEVC 1 whole at both, the same pictures
+                       e.g. 15117-32 by length false, marks Entry ["bytes"]: 1 then, 1 now, lost 0 None
+                       e.g. 15088-290 by length true, marks Idr ["bytes"]: 2 then, 2 now, lost 0 None
+                       e.g. 15023-103 by length true, marks Mixed ["unit out", "sample emptied"]: 1 then, 1 now, lost 0 None
+    10646         0  HEVC 4 whole at 40b0fd397, a loss told now
+                       e.g. CRA pictures without leading ones, P by length true, marks None ["sample more", "mark turned", "zeros"]: 20 then, 16 now, lost 5 Some((1, "hevc: invalid (an access unit without a picture)"))
+                       e.g. 15117-13 by length false, marks Mixed ["sample emptied"]: 0 then, 0 now, lost 1 Some((0, "hevc: invalid (an access unit without a picture)"))
+                       e.g. 15117-30 by length false, marks Mixed ["sample emptied"]: 0 then, 0 now, lost 1 Some((0, "hevc: invalid (an access unit without a picture)"))
+     7741         0  HEVC 5 a loss told at 40b0fd397, whole now
+                       e.g. 15117-49 by length false, marks Idr ["sample more"]: 1 then, 1 now, lost 0 None
+                       e.g. 14938-35 by length false, marks Every ["bytes", "sample more", "bytes"]: 2 then, 2 now, lost 0 None
+                       e.g. 15117-21 by length false, marks WithI ["sample more"]: 1 then, 1 now, lost 0 None
+   333377         0  HEVC 6 a loss at both
+                       e.g. CRA pictures without leading ones, P by length true, marks Entry ["sample more"]: 20 then, 20 now, lost 1 Some((0, "hevc: invalid (an access unit without a picture)"))
+                       e.g. 15023-2 by length true, marks Mixed ["bytes", "sample emptied"]: 2 then, 2 now, lost 1 Some((2, "hevc: invalid (a picture that needs a lost one)"))
+                       e.g. BLA pictures and trailing, a pyramid by length false, marks WithI ["bytes", "bytes", "sample more"]: 15 then, 18 now, lost 2 Some((4, "hevc: invalid (slice segment data past the last CTB)"))
+    76938         0  HEVC 7 whole at 6d0a670f3: a loss told now
+                       e.g. CRA pictures without leading ones, P by length true, marks Entry ["sample more"] 20 20
+                       e.g. 15023-2 by length true, marks Mixed ["bytes", "sample emptied"] 3 2
+                       e.g. 15023-52 by length false, marks Every ["unit more", "sample emptied", "mark turned"] 3 2
+    82767         0  HEVC 7 whole at 6d0a670f3: the same pictures
+                       e.g. 15117-32 by length false, marks Entry ["bytes"] 1 1
+                       e.g. 15088-290 by length true, marks Idr ["bytes"] 2 2
+                       e.g. 15023-103 by length true, marks Mixed ["unit out", "sample emptied"] 1 1
+        5         0  HEVC MEMORY more than twice that of 40b0fd397 and 1 MB
+                       e.g. 14938-1 ["sample more", "sample out", "sample twice"]: 24044472 against 10891314
+                       e.g. 14966-1 ["sample more", "sample twice"]: 68461756 against 27573782
+                       e.g. 14966-0 ["sample more"]: 68461748 against 20661830
+DONE

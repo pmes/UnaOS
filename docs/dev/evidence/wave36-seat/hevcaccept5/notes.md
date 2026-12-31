@@ -23,3 +23,4 @@ adapter of that commit would give an error up. H.264 comes under the same rule i
   (b) gaps allowed, a reference picture missing before a B: `ref_lists` drops the gap's frame, the B is made of what is left:
   12 of 15 wrong, 3 with 0 counted (40b0fd397: 15 of 15, all 0 counted).
 ## (5) suites at f4fc79fb1: suite.txt
+## (4) 2,806,864 mutated films, 0 panics (mutate.txt). Closed at f4fc79fb1; hevcaccept6 goes on at 3f93b4c09.

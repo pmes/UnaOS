@@ -1,0 +1,20 @@
+HEVC 40b0fd397: one good, 600 samples of zeros, an IDR: shown 2, counted 600, to its end; fed on past the end: shown 2
+HEVC f4fc79fb1: one good, 600 samples of zeros, an IDR: shown 2, counted 600, to its end; fed on past the end: shown 2
+HEVC 40b0fd397: one good, 601 samples of zeros, an IDR: shown 1, counted 601, ends at zero sample 601; fed on past the end: shown 2
+HEVC f4fc79fb1: one good, 601 samples of zeros, an IDR: shown 1, counted 601, ends at zero sample 601; fed on past the end: shown 2
+HEVC 40b0fd397: one good, 5000 samples of zeros, an IDR: shown 1, counted 601, ends at zero sample 601; fed on past the end: shown 2
+HEVC f4fc79fb1: one good, 5000 samples of zeros, an IDR: shown 1, counted 601, ends at zero sample 601; fed on past the end: shown 2
+HEVC 40b0fd397: 1000 samples, every eleventh torn: shown 596, counted 375, 30.189817ms, most memory 279 KB beside 35 KB of its frames' notes
+HEVC f4fc79fb1: 1000 samples, every eleventh torn: shown 596, counted 376, 31.638615ms, most memory 279 KB beside 35 KB of its frames' notes
+HEVC 40b0fd397: 80000 samples, every eleventh torn: shown 47873, counted 29732, 1.327061165s, most memory 4771 KB beside 2838 KB of its frames' notes
+HEVC f4fc79fb1: 80000 samples, every eleventh torn: shown 47873, counted 29975, 1.435882841s, most memory 4788 KB beside 2851 KB of its frames' notes
+H.264 40b0fd397: one good, 600 samples of zeros, an IDR: shown 2, counted 0, to its end; fed on past the end: shown 2
+H.264 f4fc79fb1: one good, 600 samples of zeros, an IDR: shown 2, counted 600, to its end; fed on past the end: shown 2
+H.264 40b0fd397: one good, 601 samples of zeros, an IDR: shown 2, counted 0, to its end; fed on past the end: shown 2
+H.264 f4fc79fb1: one good, 601 samples of zeros, an IDR: shown 1, counted 601, ends at zero sample 601; fed on past the end: shown 2
+H.264 40b0fd397: one good, 5000 samples of zeros, an IDR: shown 2, counted 0, to its end; fed on past the end: shown 2
+H.264 f4fc79fb1: one good, 5000 samples of zeros, an IDR: shown 1, counted 601, ends at zero sample 601; fed on past the end: shown 2
+H.264 40b0fd397: 1000 samples, every eleventh torn: shown 948, counted 0, 22.382617ms, most memory 226 KB beside 16 KB of its frames' notes
+H.264 f4fc79fb1: 1000 samples, every eleventh torn: shown 602, counted 370, 15.323409ms, most memory 248 KB beside 35 KB of its frames' notes
+H.264 40b0fd397: 80000 samples, every eleventh torn: shown 75832, counted 0, 1.918496837s, most memory 3341 KB beside 1340 KB of its frames' notes
+H.264 f4fc79fb1: 80000 samples, every eleventh torn: shown 48142, counted 29706, 1.152331192s, most memory 4484 KB beside 2837 KB of its frames' notes
