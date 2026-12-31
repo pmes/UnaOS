@@ -72,8 +72,16 @@ pub fn kill(pid: u64) -> i64 {
     unsafe { call::<SYS_KILL, 1>([pid]) }
 }
 
-/// A handle on which the kernel says that this program was asked to stop (Ctrl-C): one record to
-/// read for each time, and `poll` waits for it. A program that never made one is ended instead.
+/// Ask a child, and every program that comes from it, to stop. Those with a `stop_handle` are told;
+/// the others are ended.
+pub fn stop(pid: u64) -> i64 {
+    // SAFETY: no pointers.
+    unsafe { call::<SYS_STOP, 1>([pid]) }
+}
+
+/// A handle on which the kernel says that this program was asked to stop, by Ctrl-C or `stop`: for
+/// each time one record of 8 bytes to read, its number from 1 up. `poll` waits for it too. A
+/// program without one is ended instead, also after it has closed the last.
 pub fn stop_handle() -> i64 {
     // SAFETY: no pointers.
     unsafe { call::<SYS_STOP_HANDLE, 0>([]) }

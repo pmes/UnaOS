@@ -51,10 +51,10 @@ What `std` does on a kernel that has all of its calls:
 | `env::current_dir` | Supported. An error in a program that has no folder, as when nobody is logged in |
 | `io::stdin`, `io::stdout`, `io::stderr`, `io::pipe`, `is_terminal` | Supported |
 | `std::os::unaos::io` | The kernel's handles, owned, borrowed and raw, of files, pipes, the standard streams and a child's. `HandleExt::set_nonblocking`: a read or a write that would wait is `WouldBlock`, through this handle and not through its duplicates |
-| `std::os::unaos::process` | `CommandExt::handle` gives a child more handles than its three streams, under numbers of the parent's choice. It gets no others |
+| `std::os::unaos::process` | `CommandExt::handle` gives a child more handles than its three streams, under numbers of the parent's choice. It gets no others. `ChildExt::stop` asks a child and all that comes from it to stop, as Ctrl-C does; `kill` ends the child itself |
 | `std::os::unaos::ffi`, `std::os::unaos::fs` | `OsStrExt` and `OsStringExt`, as on Unix; `MetadataExt`: a file's volume and its number there |
 | `fs`: files, folders, `read_dir`, `rename`, `try_clone`, `set_len`, `sync_all` | Supported. `sync_all` also answers `Ok` for a disk that has everything but cannot say that it is on the medium |
-| `fs`: times of a file | Read and set, where the volume keeps them, as finely as it does; Unsupported if it does not |
+| `fs`: times of a file | Read and set, where the volume keeps them, as finely as it does; Unsupported if it does not. A time that the volume cannot express is an `InvalidInput` error: outside 1980 to 2107 on FAT, and the very first second of 1970 on UnaOS's own volume |
 | `fs`: `File::lock` and the others | Supported. They hinder only other locks. To make a shared lock exclusive, `lock` gives it back first; a `try_lock` that fails keeps it |
 | `fs`: links, making a file read-only | Unsupported |
 | Paths | UTF-8 only; another path is an `InvalidFilename` error |

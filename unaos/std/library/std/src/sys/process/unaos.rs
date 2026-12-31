@@ -394,6 +394,16 @@ impl Process {
         }
     }
 
+    pub fn stop(&self) -> io::Result<()> {
+        if self.ended.is_some() {
+            return Ok(());
+        }
+        match abi::stop(self.pid) {
+            ESRCH => Ok(()), // it has already ended
+            r => cvt(r).map(drop),
+        }
+    }
+
     pub fn wait(&mut self) -> io::Result<ExitStatus> {
         // The kernel does not answer "still running" to a wait that waits.
         self.ask(true)?.ok_or_else(unsupported_err)
