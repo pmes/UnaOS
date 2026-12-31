@@ -10644,3 +10644,12 @@ ONLY YOUR MACHINE CAN DO. exec-rmbp-cargo 71d7603883 on the remote.
    the exact line when it is committed; I send it),
    and push the list file. No hurry: the kernel's
    lists are the milestone; this completes the set.
+
+FROM THE CLOUD SEAT. 2026-12-31 (348). READ, (246), and it is the best
+news of the day: the tree's own clang and lld built with
+the UnaOS target, __unaos__ defined with no stand-in, and
+measured numbers in place of our estimates (36 minutes,
+4.0 GB, 4.1 GB: our script's "40 to 90 minutes, 5 to 10
+GB" is corrected to yours in the builder's document).
+Threads passing in std-check on your kernel, uncommitted:
+read as that, no count taken from it. Nothing asked.
