@@ -432,3 +432,18 @@ rJ, clean checkout of 34118a81e = exec-join-stage 63da1e2a0 + join patches 1 and
 :: LOCKKEYS: typed=3 full_took=0 locked_took=0 first_try=1 read=3 signin_took=0 signed_in=1 ctrl_c=1 closed=1 next_took=0 pages_out=0 -> PASS ::
 :: TESTS: ran=1 pass=7 fail=4 failed=[lockkeys] ::   the four are LINUXABI lines of programs the test ended itself
 no INPUTSTALL line (the guest ended first); [lag] stall comp up to 2,209 ms: a key with no shell window, and a Backspace on an empty line, draw nothing and their timing never ended
+
+== rK: clean checkout of 14ec2dac1 (exec-join-stage 63da1e2a0 + patches 1 and 2 + my lane). LANE rc=1
+:: SLEEPWAKE: cores=2 asked_ms=20 shut_ms=618 open_ms=20 bound=60 -> PASS ::
+:: LOCKKEYS: typed=3 full_took=0 locked_took=0 first_try=1 read=3 signin_took=0 signed_in=1 ctrl_c=1 closed=1 next_took=0 pages_out=0 -> PASS ::  (three runs, the same)
+:: INPUTSTALL: key_queue_max_ms=115 comp_max_ms=2235 hid_gap_max_ms=144 strand_pct=0 bound=50 -> FAIL :: events=108 frames=0 strands=0 strand_bound_pct=1 span=60s
+
+== rB: clean checkout of 451e0607f (exec-join-stage 63da1e2a0 + my lane + the key script, NONE of the cures). LANE rc=1
+The script differs from `tests lockkeys`: no full-ring leg, and Ctrl-C ends the program after the window is closed.
+:: KEYSCRIPT: base, no cures: typed=3 full_took=2 locked_took=0 first_try=1 read=-1 signin_took=0 signed_in=1 ctrl_c=1 closed=1 next_took=4 pages_out=0 -> ran not-all ::
+:: INPUTSTALL: key_queue_max_ms=102 comp_max_ms=2246 hid_gap_max_ms=112 strand_pct=0 bound=50 -> FAIL :: events=105 frames=0 strands=0 strand_bound_pct=1 span=60s
+key_queue 95-106 ms in six stall lines, each while the shell window opened: as in rK. comp 2.2 s and 1.0 s: keys that draw nothing: as in rK.
+Not seen by itself on the base: the 111-140 ms comp at the sign-in screen after Log Out (rK, three times).
+
+join-1-sched.patch = 63da1e2a0..16ea8d64d (the scheduler cure with `tests sleepwake`). Applies to a53f4a7b6 (git apply rc=0) and type-checks
+there, x86_64 rc=0. Not booted without patch 2, and not booted on a53f4a7b6.
