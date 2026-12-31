@@ -157,4 +157,82 @@ tests! {
         others(); others();
         assert!(a.freed.load(SeqCst));
     }
+    /// The heap has nothing at all, past every floor: a program that would join is refused, nobody is lost, and it can join later.
+    g09_a_program_is_refused_when_the_heap_is_empty {
+        boot(1024);
+        let shell = new("shell");
+        // At every size of the table: where it grows is its own affair.
+        for k in 0..40 {
+            let i = proc::make_info(proc::new_pid(), shell.pid, 1, AddrSpace::new().unwrap(), Arc::new(sched::KillSwitch::new()), |asp| LinuxProc {
+                asp, brk: BRK_BASE, brk_mapped: BRK_BASE, mmap_next: MMAP_BASE, fds: vec![], fs_base: 0, cwd: "/".into(), umask: 0,
+                sleep_until: None, exe: "job".into(), principal: "a".into(), exe_obj: None,
+            });
+            let n = proc::snapshot().len();
+            for left in 0.. {
+                let joined = after(left, || proc::register(&i, Some(&shell)));
+                if joined { break }
+                assert!(proc::snapshot().len() == n, "{k} {left}");
+                assert!(as_task(&i, || proc::cur_info()).is_none(), "{k} {left}: half of it is there");
+            }
+            assert_eq!(as_task(&i, || proc::cur_info()).unwrap().pid, i.pid);
+        }
+    }
+
+    g10_signals_are_refused_when_the_heap_is_empty {
+        boot(1024);
+        for k in 0..20 {
+            let p = new("p");
+            let at = map(&p, MB, true) as u64;
+            p.store(at, &[1; 32]);
+            let set = |a: [u64; 6]| by(task(&p), || signal::sigaction(&mut p.lp.lock(), &p, a));
+            let mask = |a: [u64; 6]| by(task(&p), || signal::sigprocmask(&mut p.lp.lock(), &p, a));
+            DRY.store(true, SeqCst);
+            let r = (set([10, at, 0, 8, 0, 0]), mask([0, at, 0, 8, 0, 0]));
+            DRY.store(false, SeqCst);
+            assert_eq!(r, (-12, -12), "{k}");
+            assert_eq!((set([10, at, 0, 8, 0, 0]), mask([0, at, 0, 8, 0, 0])), (0, 0));
+            DRY.store(true, SeqCst);
+            // A signal to a thread that has no record yet is not lost: the program has it.
+            let taken = signal::post_to(p.pid, Some(999_999), 10);
+            DRY.store(false, SeqCst);
+            assert!(taken);
+        }
+    }
+
+    g11_a_futex_is_refused_when_the_heap_is_empty {
+        boot(1024);
+        let p = new("p");
+        let at = map(&p, MB, true) as u64;
+        p.store(at, &0u32.to_le_bytes());
+        let wait = || by(task(&p), || thread::futex(&mut p.lp.lock(), &p, [at, 0, 0, 0, 0, 0]));
+        DRY.store(true, SeqCst);
+        let r = wait();
+        DRY.store(false, SeqCst);
+        assert_eq!(r, -11, "it looks at the word again");
+        assert_eq!(wait(), RETRY);
+    }
+
+    /// The same for a thread, at each thing that is asked of the heap for it: it is not made, and leaves nothing.
+    g12_a_thread_is_refused_when_the_heap_is_empty {
+        boot(1024);
+        for old in [0, 1, 3, 4, 7, 11, 100] {
+            let p = new("p");
+            for _ in 0..old { more(&p).unwrap(); }
+            let (t, k) = (task(&p), frame());
+            let mut refused = 0;
+            let made = loop {
+                let r = by(t, || { let mut lp = p.lp.lock(); after(refused, || thread::clone_thread(&mut lp, &p, k, 0x10f00, 0x1000, 0, 0, 0, [0; 6])) });
+                if r > 0 { break r }
+                assert_eq!(r, -11);
+                refused += 1;
+            };
+            println!("   {old} threads: refused at {refused} places");
+            let (id, cr3, kill) = sched::SPAWNED.lock().unwrap().take().unwrap();
+            let u = Task { id, cr3, kill: Arc::into_raw(kill), own: true };
+            assert_eq!(by(u, || thread::gettid(&p)), made);
+            p.end(None);
+            others(); others();
+            assert!(p.freed.load(SeqCst), "one that was never started is waited for");
+        }
+    }
 }

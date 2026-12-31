@@ -18,6 +18,7 @@
 #[path = "../../../kernel/src/arch/x86_64/linuxabi/pages.rs"] pub mod pages;
 #[path = "../../../kernel/src/arch/x86_64/linuxabi/slots.rs"] mod slots;
 #[path = "../../../kernel/src/arch/x86_64/linuxabi/space.rs"] mod space;
+#[path = "../../../kernel/src/arch/x86_64/linuxabi/tab.rs"] mod tab;
 #[path = "../../../kernel/src/arch/x86_64/linuxabi/table.rs"] mod table;
 #[path = "../../../kernel/src/arch/x86_64/linuxabi/thread.rs"] pub mod thread;
 #[path = "../../../kernel/src/arch/x86_64/linuxabi/vm.rs"] pub mod vm;
@@ -44,11 +45,17 @@ pub fn principal_ended(_: &str) -> bool { false }
 pub fn sys_name(_: u64) -> &'static str { "?" }
 pub fn dying() -> bool { false }
 pub fn root_exited(_: u64, _: bool) {}
-pub fn fs_tab_set(k: u64, v: u64) -> bool { FS.lock().unwrap().insert(k, v); true }
+pub fn fs_tab_set(k: u64, v: u64) -> bool {
+    let n = crate::LEFT.swap(usize::MAX, Ordering::SeqCst); // what stands in here is not what is tried
+    FS.lock().unwrap().insert(k, v);
+    crate::LEFT.store(n, Ordering::SeqCst);
+    true
+}
 pub fn fs_tab_get(k: u64) -> Option<u64> { FS.lock().unwrap().get(&k).copied() }
 pub fn fs_tab_clear(k: u64) { FS.lock().unwrap().remove(&k); }
 static FS: std::sync::Mutex<std::collections::BTreeMap<u64, u64>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
-pub fn push_fork_regs(_: u64, _: &[u64]) {}
+pub fn push_fork_regs(_: u64, _: &[u64]) -> bool { true }
+pub fn forget_regs(_: u64) {}
 pub fn forget_address(k: u64) { fs_tab_clear(k) }
 
 /// The callee-saved registers and the arguments of a call: a test's frame is 64 words, `ktop` past the last.
@@ -59,13 +66,13 @@ pub fn set_frame_args(ktop: u64, v: [u64; 6]) { ARGS.iter().zip(v).for_each(|(o,
 pub mod fpu { pub fn exec_reset(_: u64) {} pub fn save_live(_: &mut [u8; 512]) -> bool { false } pub fn restore_live(_: &[u8; 512]) -> bool { false } pub fn release_slot(_: u64) {} pub fn hwcap() -> u64 { 0 } pub fn fork_into(_: u64) -> bool { true } }
 pub mod remap {
     use super::proc::ProcInfo;
-    pub fn forget_key(_: u64) {} pub fn forget_pid(_: u32) {} pub fn forget_all() {} pub fn fork_copy(_: &ProcInfo, _: u32, _: u64) {}
+    pub fn forget_key(_: u64) {} pub fn forget_pid(_: u32) {} pub fn forget_all() {} pub fn fork_copy(_: &ProcInfo, _: u32, _: u64) -> bool { true }
     pub fn sig_stack(_: &ProcInfo, usp: u64, _: u64) -> (u64, [u8; 24]) { (usp - 128, [0; 24]) } pub fn sigreturn_restore(_: &ProcInfo, _: &[u8]) {}
 }
 pub mod ldso {
     /// Set: every program asks for the loader, and that finds one library missing.
     pub static MISSING: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
-    pub fn forget(_: u64) {} pub fn fork_copy(_: u64, _: u64) {}
+    pub fn forget(_: u64) {} pub fn fork_copy(_: u64, _: u64) -> bool { true }
     pub fn wants(_: &crate::fs::openobj::Pin) -> Result<bool, i64> { Ok(MISSING.load(core::sync::atomic::Ordering::SeqCst)) }
     pub fn load(_: &mut super::AddrSpace, _: &crate::fs::openobj::ObjRef, _: &str) -> Result<super::elf::Plan, String> { Err("/bin/x: needed libm.so not found (search: /lib)".into()) }
 }

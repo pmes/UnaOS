@@ -53,6 +53,15 @@ impl<T> Mutex<T> {
     pub fn into_inner(self) -> T {
         self.data.into_inner()
     }
+
+    /// The `[lock]` lines say `what` beside the line where this lock was made, for all that are made there: one in each program's record reads
+    /// like one of the table they are in.
+    pub fn called(&self, what: &'static &'static str) {
+        #[cfg(target_arch = "x86_64")]
+        reg::called(self.site, what);
+        #[cfg(not(target_arch = "x86_64"))]
+        let _ = what;
+    }
 }
 
 impl<T: ?Sized> Mutex<T> {
@@ -265,6 +274,20 @@ mod reg {
     static EARLY: AtomicU64 = AtomicU64::new(0);
     static CLASS: [AtomicPtr<Loc>; CLASSES] = [const { AtomicPtr::new(core::ptr::null_mut()) }; CLASSES];
     static CLASS_N: AtomicU32 = AtomicU32::new(0);
+    /// What the locks of a class are ([`super::Mutex::called`]).
+    static WHAT: [AtomicPtr<&'static str>; CLASSES] = [const { AtomicPtr::new(core::ptr::null_mut()) }; CLASSES];
+
+    pub fn called(site: &'static Loc, what: &'static &'static str) {
+        if let Some(w) = (class_of(site) as usize).checked_sub(1).map(|i| &WHAT[i]) {
+            w.store(what as *const _ as *mut _, Release);
+        }
+    }
+
+    fn what(site: &'static Loc) -> Option<&'static str> {
+        let i = CLASS.iter().position(|c| core::ptr::eq(c.load(Acquire), site))?;
+        // SAFETY: null, or the `&'static` that `called` stored.
+        unsafe { WHAT[i].load(Acquire).as_ref() }.copied()
+    }
     /// `a << 16 | b` = class a was held when class b was taken (0 = empty).
     static EDGE: [AtomicU32; EDGES] = [const { AtomicU32::new(0) }; EDGES];
     /// Pending inversions for the scan: `a << 48 | b << 32 | tid << 8 | cpu` (16 kept).
@@ -528,14 +551,15 @@ mod reg {
         serial_println!("[lock] registry armed classes={} cap={} (LOCKREG)", CLASS_N.load(Relaxed), PER * MAX_CPUS);
     }
 
-    /// `<file>:<line>` of a site, the file's last path component.
+    /// `<file>:<line>` of a site, the file's last path component; `(what)` after it when the locks made there have a name.
     pub struct Site(pub Option<&'static Loc>);
     impl core::fmt::Display for Site {
         fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
             match self.0 {
                 Some(l) => {
                     let file = l.file();
-                    write!(f, "{}:{}", file.rsplit('/').next().unwrap_or(file), l.line())
+                    write!(f, "{}:{}", file.rsplit('/').next().unwrap_or(file), l.line())?;
+                    what(l).map_or(Ok(()), |w| write!(f, "({w})"))
                 }
                 None => f.write_str("?"),
             }

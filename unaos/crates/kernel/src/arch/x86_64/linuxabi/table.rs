@@ -9,7 +9,6 @@
 use super::{who::{Who, MOST}, AddrSpace, LinuxProc, CANON_MAX};
 use crate::arch::sched::KillSwitch;
 use alloc::boxed::Box;
-use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -60,6 +59,8 @@ pub struct ProcInfo {
     pub wait_t0: AtomicU64,
     /// The program file it runs, readable without its lock.
     pub name: crate::sync::Mutex<super::memcard::Name>,
+    /// A sweep is at it ([`alone`](Self::alone)).
+    swept: AtomicBool,
     /// What it is charged with.
     pub books: Arc<super::space::Books>,
     /// SR10809: `arch::ms` when it was ended because the machine's memory was full, 0 = not ([`super::oom`]).
@@ -194,6 +195,28 @@ impl ProcInfo {
 }
 
 impl ProcInfo {
+    /// `f`, when no other sweep is at it; `f` looks whether its memory has gone back already. The loop of the `linux` verb sweeps in a task of the
+    /// kernel, which the timer interrupts anywhere, and a call's sweep may run then: both had looked, and both gave back, the second what was the next
+    /// program's by then. And one that finds the record's lock taken in here knows that no sweep has it (SR11137).
+    ///
+    /// Who sweeps comes to the end of it: the task is kept, or, when the heap has no place for that, nothing interrupts it, and it does not rest.
+    pub fn alone<R>(&self, f: impl FnOnce() -> R) -> Option<R> {
+        let _kept = crate::fs::diskwait::kept();
+        let sweep = || {
+            if self.swept.swap(true, Ordering::AcqRel) {
+                return None;
+            }
+            let r = f();
+            self.swept.store(false, Ordering::Release);
+            Some(r)
+        };
+        if crate::arch::sched::current_id().is_some_and(crate::drivers::block::park_keeps) {
+            sweep()
+        } else {
+            x86_64::instructions::interrupts::without_interrupts(sweep)
+        }
+    }
+
     /// Its memory goes back, and first everything that is found by the address of its top page table: that address is the next
     /// process's from the moment the frame is free (SR10932). The caller holds its lock, has written its mapped files home, and knows
     /// that no task of it is left.
@@ -231,12 +254,12 @@ struct Table {
     /// in which they were made.
     procs: Procs,
     /// The same by the address of the top page table: every call and every fault asks who runs.
-    tops: BTreeMap<u64, Arc<ProcInfo>>,
+    tops: super::tab::Tab<u64, Arc<ProcInfo>>,
     dead: Vec<Dead>,
 }
 
 impl Table {
-    const EMPTY: Table = Table { over: false, procs: Procs(None), tops: BTreeMap::new(), dead: Vec::new() };
+    const EMPTY: Table = Table { over: false, procs: Procs(None), tops: super::tab::Tab::new(), dead: Vec::new() };
 }
 
 /// What is left of a process that has given its memory back, until its parent waits for it (SR10933).
@@ -286,7 +309,12 @@ impl Procs {
     /// `false`: the heap has nothing, and the list is as it was.
     fn change(&mut self, more: usize, f: impl FnOnce(&mut Vec<Arc<ProcInfo>>, &[Arc<ProcInfo>])) -> bool {
         let mut v = Vec::new();
-        v.try_reserve_exact(self.len() + more).is_ok() && { f(&mut v, self); self.0 = Some(Arc::new(v)); true }
+        if v.try_reserve_exact(self.len() + more).is_err() {
+            return false;
+        }
+        let Ok(mut a) = Arc::try_new(v) else { return false };
+        // Nothing is asked of the heap any more: what `f` does beside the list is done once.
+        Arc::get_mut(&mut a).is_some_and(|v| { f(v, self); true }) && { self.0 = Some(a); true }
     }
 
     fn same(&self, o: &Procs) -> bool {
@@ -485,7 +513,7 @@ pub fn cur_info() -> Option<Arc<ProcInfo>> {
     if cr3 == 0 {
         return None;
     }
-    table(|t| t.tops.get(&cr3).filter(|i| !i.freed.load(Ordering::Acquire)).cloned())
+    table(|t| t.tops.get(cr3).filter(|i| !i.freed.load(Ordering::Acquire)).cloned())
 }
 
 pub fn find(pid: u32) -> Option<Arc<ProcInfo>> {
@@ -560,13 +588,16 @@ pub fn left_settle() -> bool {
     let mut done: Vec<Arc<ProcInfo>> =
         x86_64::instructions::interrupts::without_interrupts(|| LEFT.lock().iter().filter(|e| e.0.may_be_freed()).map(|e| e.0.clone()).collect());
     done.retain(|i| {
-        let Some(mut lp) = i.lp.try_lock() else { return false };
-        lp.fds.clear();
-        // While its run still stands, that writes its mapped files home and frees it.
-        if !with_table(|t| t.iter().any(|e| Arc::ptr_eq(e, i))) && !i.freed.load(Ordering::Acquire) {
-            i.give_back(&mut lp);
-        }
-        true
+        i.alone(|| {
+            let Some(mut lp) = i.lp.try_lock() else { return false };
+            lp.fds.clear();
+            // While its run still stands, that writes its mapped files home and frees it.
+            if !with_table(|t| t.iter().any(|e| Arc::ptr_eq(e, i))) && !i.freed.load(Ordering::Acquire) {
+                i.give_back(&mut lp);
+            }
+            true
+        })
+        .unwrap_or(false)
     });
     x86_64::instructions::interrupts::without_interrupts(|| {
         let mut l = LEFT.lock();
@@ -597,14 +628,14 @@ pub fn left_say() {
 pub fn register(i: &Arc<ProcInfo>, parent: Option<&ProcInfo>) -> bool {
     table(|t| {
         let may = !t.over && parent.is_none_or(|p| !p.is_ending() && p.is_live() && !crate::arch::sched::current_kill_armed()) && t.procs.len() < MOST && t.procs.iter().filter(|i| i.is_live()).count() < super::proc::MAX_PROCS;
-        may && t.procs.change(1, |v, old| { v.extend_from_slice(old); v.push(i.clone()) }) && {
+        may && t.tops.room() && t.procs.change(1, |v, old| { v.extend_from_slice(old); v.push(i.clone()) }) && {
             if let Some(p) = parent {
                 i.unit.store(p.unit.load(Ordering::Acquire), Ordering::Release);
                 i.above.store(p.above.load(Ordering::Acquire), Ordering::Release);
                 i.maker.store(p.pid, Ordering::Release);
                 i.sid.store(p.sid.load(Ordering::Acquire), Ordering::Release);
             }
-            t.tops.insert(i.pml4, i.clone());
+            let _ = t.tops.put(i.pml4, i.clone()); // there is room
             super::holders::made(i.books.number);
             true
         }
@@ -709,6 +740,7 @@ pub fn make_info(
         reaped: AtomicBool::new(false),
         orphan: AtomicBool::new(false),
         freed: AtomicBool::new(false),
+        swept: AtomicBool::new(false),
         tasks: crate::sync::Mutex::new(alloc::vec![kill.clone()]),
         ending: AtomicU64::new(0),
         kill,
@@ -720,7 +752,11 @@ pub fn make_info(
         name: crate::sync::Mutex::new(super::memcard::Name::of(&lp.exe)),
         books,
         oom: AtomicU64::new(0),
-        lp: Arc::new(crate::sync::Mutex::new(lp)),
+        lp: {
+            let lp = crate::sync::Mutex::new(lp);
+            lp.called(&"one program's own");
+            Arc::new(lp)
+        },
     })
 }
 
@@ -748,21 +784,32 @@ pub fn gc() {
             i.finish(if sig == 0 { 9 } else { sig as i64 });
         }
         if !i.is_live() && !i.freed.load(Ordering::Acquire) && i.may_be_freed() {
-            if let Some(mut lp) = i.lp.try_lock() {
-                lp.fds.clear(); // pipe EOF for the peers
-                lp.exe_obj = None;
-                // LNXZEROPAGE (SR10336): its changed mapped pages go home first. Asked once a pass (this runs in another
-                // program's syscall, or the verb's loop); a busy disk keeps the zombie's pages for the next pass, up to the
-                // bound every wait for the disk has.
-                match lp.asp.writeback(0, CANON_MAX, None) {
-                    h if h.is_busy() && now < i.exit_tick.load(Ordering::Acquire) + crate::fs::diskwait::BOUND_MS => continue,
-                    h => lost.get_or_insert_with(|| (i.owner.clone(), Default::default())).1.join(h),
+            i.alone(|| {
+                if i.freed.load(Ordering::Acquire) {
+                    return;
                 }
-                super::reclock::release(i.pid, None);
-                i.give_back(&mut lp);
-            } else {
-                i.give_loan_back(); // the task that had it may have been ended with it, and then it is never free (SR11125)
-            }
+                if let Some(mut lp) = i.lp.try_lock() {
+                    lp.fds.clear(); // pipe EOF for the peers
+                    lp.exe_obj = None;
+                    // LNXZEROPAGE (SR10336): its changed mapped pages go home first. Asked once a pass (this runs in another
+                    // program's syscall, or the verb's loop); a busy disk keeps the zombie's pages for the next pass, up to the
+                    // bound every wait for the disk has.
+                    match lp.asp.writeback(0, CANON_MAX, None) {
+                        h if h.is_busy() && now < i.exit_tick.load(Ordering::Acquire) + crate::fs::diskwait::BOUND_MS => return,
+                        h => lost.get_or_insert_with(|| (i.owner.clone(), Default::default())).1.join(h),
+                    }
+                    super::reclock::release(i.pid, None);
+                    i.give_back(&mut lp);
+                } else {
+                    // The task that had it may have been ended with it, and then it is never free (SR11125). When it ran in another's memory, that
+                    // is back now: nobody waits for anything of it, and it is no choice that came to nothing (SR11132).
+                    let lent = i.lender().is_some();
+                    i.give_loan_back();
+                    if lent {
+                        i.oom.store(0, Ordering::Release);
+                    }
+                }
+            });
         }
     }
     if let Some((who, h)) = lost {
@@ -781,8 +828,8 @@ pub fn gc() {
                     v.push(i.clone());
                     continue;
                 }
-                if tops.get(&i.pml4).is_some_and(|t| Arc::ptr_eq(t, i)) {
-                    tops.remove(&i.pml4); // the address may be another's by now
+                if tops.get(i.pml4).is_some_and(|t| Arc::ptr_eq(t, i)) {
+                    tops.remove(i.pml4); // the address may be another's by now
                 }
                 if !(i.reaped.load(Ordering::Acquire) || i.orphan.load(Ordering::Acquire) || i.ppid.load(Ordering::Acquire) == 0) {
                     dead.push(Dead { pid: i.pid, ppid: i.ppid.load(Ordering::Acquire), pgid: i.pgid.load(Ordering::Acquire), sid: i.sid.load(Ordering::Acquire), execed: i.execed.load(Ordering::Acquire), status: i.state.load(Ordering::Acquire) as i32 });

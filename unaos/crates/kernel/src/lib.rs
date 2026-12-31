@@ -18,7 +18,7 @@
 #![cfg_attr(test, no_main)]
 // abi_x86_interrupt is only used by the x86_64 interrupt handlers; gating it keeps the
 // aarch64 build free of the "unused feature" warning.
-#![cfg_attr(target_arch = "x86_64", feature(abi_x86_interrupt))]
+#![cfg_attr(target_arch = "x86_64", feature(abi_x86_interrupt, allocator_ext))]
 #![allow(unsafe_op_in_unsafe_fn)]
 
 extern crate alloc;

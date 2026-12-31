@@ -125,9 +125,9 @@ file arch/x86_64/linuxabi/cow.rs KERNEL size=4970 mods=0 mentions=0 tokens=0 led
 file arch/x86_64/linuxabi/elf.rs KERNEL size=5463 mods=0 mentions=0 tokens=0 ledger=SR10958 -- Linux personality static ELF loader (program loading at the syscall boundary)
 file arch/x86_64/linuxabi/fd.rs KERNEL size=4838 mods=0 mentions=0 tokens=0 ledger=SR10945 -- Linux personality file descriptions and pipes (the syscall boundary)
 file arch/x86_64/linuxabi/fpu.rs KERNEL size=3306 mods=0 mentions=0 tokens=0 -- Linux personality FPU state (scheduling)
-file arch/x86_64/linuxabi/remap.rs KERNEL size=7000 mods=0 mentions=0 tokens=0 ledger=SR10956 -- Linux personality mremap (memory)
-file arch/x86_64/linuxabi/signal.rs KERNEL size=9596 mods=0 mentions=0 tokens=0 ledger=SR10970 -- Linux personality signal delivery (the syscall boundary)
-file arch/x86_64/linuxabi/thread.rs KERNEL size=14468 mods=0 mentions=0 tokens=1 ledger=SR10982 -- Linux personality threads (scheduling)
+file arch/x86_64/linuxabi/remap.rs KERNEL size=7085 mods=0 mentions=0 tokens=0 ledger=SR10956 -- Linux personality mremap (memory)
+file arch/x86_64/linuxabi/signal.rs KERNEL size=10007 mods=0 mentions=0 tokens=0 ledger=SR10970 -- Linux personality signal delivery (the syscall boundary)
+file arch/x86_64/linuxabi/thread.rs KERNEL size=14932 mods=0 mentions=0 tokens=1 ledger=SR10982 -- Linux personality threads (scheduling)
 file arch/x86_64/memory.rs KERNEL size=67357 mods=0 mentions=0 tokens=0 -- x86 page tables and the frame allocator (memory); its mentions are syscall hand-offs
 file arch/x86_64/mod.rs KERNEL size=3426 mods=18 mentions=0 tokens=0 -- the x86 arch module root
 file arch/x86_64/pci.rs KERNEL size=19173 mods=0 mentions=0 tokens=1 -- x86 PCI configuration access (bus driver)
@@ -1421,7 +1421,7 @@ mitem arch/x86_64/linuxabi/sys.rs::PIECE_MAX_US kernel -- the Linux ABI at the s
 mitem arch/x86_64/linuxabi/sys.rs::WRITE_MAX_US kernel -- the Linux ABI at the syscall boundary (exec-selfhost, SR10790 to SR10885)
 mitem arch/x86_64/linuxabi/sys.rs::WRITE_WHOLE kernel -- the Linux ABI at the syscall boundary (exec-selfhost, SR10790 to SR10885)
 file arch/x86_64/linuxabi/space.rs KERNEL size=11236 mods=0 mentions=0 tokens=0 ledger=SR10941 -- a Linux program's address space and its size
-file arch/x86_64/linuxabi/table.rs KERNEL size=18062 mods=0 mentions=0 tokens=0 ledger=SR10942 -- the table of Linux programs, and what an ended one leaves
+file arch/x86_64/linuxabi/table.rs KERNEL size=18757 mods=0 mentions=0 tokens=0 ledger=SR10942 -- the table of Linux programs, and what an ended one leaves
 file arch/x86_64/linuxabi/holders.rs KERNEL size=8187 mods=0 mentions=0 tokens=0 ledger=SR10976 -- which Linux address spaces hold each frame
 file arch/x86_64/linuxabi/lines.rs KERNEL size=828 mods=0 mentions=0 tokens=0 ledger=SR10943 -- a Linux program's output cut into the terminal's lines
 raise arch/x86_64/linuxabi/vm.rs ceiling=25289 ledger=SR10952 -- exec-linuxmem +1033: ranges asked for before they are made, pages by a hint, what counts as free (SR10935, SR10937, SR10939)
@@ -1466,3 +1466,10 @@ raise arch/x86_64/linuxabi/sys.rs ceiling=35516 ledger=SR11130 -- exec-linuxmem 
 mitem arch/x86_64/linuxabi/proc.rs::gc_in_turn kernel -- the sweep of ended programs, once a millisecond
 mitem arch/x86_64/linuxabi/sys.rs::write_desc kernel -- a write to an open description
 mitem arch/x86_64/linuxabi/exec.rs::fits kernel -- whether an image's segments can lie where they want
+file arch/x86_64/linuxabi/tab.rs KERNEL size=1148 mods=0 mentions=0 tokens=0 ledger=SR11131 -- a table in the order of its keys that can refuse
+raise arch/x86_64/linuxabi/ldso.rs ceiling=8002 ledger=SR11134 -- exec-linuxmem +23: tables that can refuse when the kernel heap is empty; what a dead borrower leaves is no failed choice
+raise arch/x86_64/linuxabi/mod.rs ceiling=23147 ledger=SR11133 -- exec-linuxmem +167: tables that can refuse when the kernel heap is empty; what a dead borrower leaves is no failed choice
+raise arch/x86_64/linuxabi/proc.rs ceiling=8318 ledger=SR11135 -- exec-linuxmem +19: tables that can refuse when the kernel heap is empty; what a dead borrower leaves is no failed choice
+raise lib.rs ceiling=3916 ledger=SR11136 -- exec-linuxmem +33: tables that can refuse when the kernel heap is empty; what a dead borrower leaves is no failed choice
+raise arch/x86_64/linuxabi/mod.rs ceiling=23203 ledger=SR11138 -- exec-linuxmem +56: the end of a run sweeps alone
+raise sync.rs ceiling=43293 ledger=SR11139 -- exec-linuxmem +1601: what a lock is, in the [lock] lines

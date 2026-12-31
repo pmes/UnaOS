@@ -123,7 +123,8 @@ Host tests are in `unaos/crates/linuxmem-host`; none of this section has been bo
   given back: that happens to one that is ended after 30 s of waiting for its maker's lock (SR11125).
 * **What fails after the old program is gone** (SR11126): a library that is missing, no page for the image or the stack. The maker of a `vfork` child has been told by then that the start went
   well. So the reason goes to the program's descriptor 2, in one line and in the words of Linux's loader: `<program>: error while loading shared libraries: <library>: cannot open shared
-  object file`. When the loader failed the program ends with 127, as on Linux; else by SIGSEGV. When descriptor 2 is a full pipe, the log alone has it. Before the old program goes
+  object file`. When the loader failed the program ends with 127, as on Linux; else by SIGSEGV. When the program has no descriptor 2, or it is a full pipe or
+  a file that another writes just then, the log alone has it, and whoever started it sees 127 with no word why. Before the old program goes
   are looked at: the script's interpreter, the image's headers, its segments against the room they want and, for a dynamic program, the length of its file. Its own interpreter is
   this kernel's loader: a missing file of that name does not matter, and is not asked for. Which libraries it needs is not looked at before; Linux does not either.
 * **After `execve` by a second thread** that thread is the program: `gettid` is the pid, and its mask and pending signals go with it (SR11122). While `execve` waits for the others the log

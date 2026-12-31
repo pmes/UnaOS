@@ -22,7 +22,7 @@
 use super::vm::{self, Vma};
 use super::{elf, AddrSpace, LinuxProc, PAGE};
 use super::proc::ProcInfo;
-use alloc::collections::BTreeMap;
+use super::tab::Tab;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -50,9 +50,9 @@ pub static LAST_WINDOW_REFUSAL: AtomicU64 = AtomicU64::new(0);
 type KLoader = Loader<crate::fs::openobj::ObjRef>; // PATHAUTH3 R2.5: every loaded object is held by its pin
 
 /// The loader of every dynamic address space of the session, by PML4.
-static LOADERS: crate::sync::Mutex<BTreeMap<u64, KLoader>> = crate::sync::Mutex::new(BTreeMap::new());
+static LOADERS: crate::sync::Mutex<Tab<u64, KLoader>> = crate::sync::Mutex::new(Tab::new());
 
-fn loaders<R>(f: impl FnOnce(&mut BTreeMap<u64, KLoader>) -> R) -> R {
+fn loaders<R>(f: impl FnOnce(&mut Tab<u64, KLoader>) -> R) -> R {
     crate::arch::without_interrupts(|| f(&mut LOADERS.lock()))
 }
 
@@ -282,20 +282,20 @@ pub fn load(asp: &mut AddrSpace, main: &crate::fs::openobj::ObjRef, who: &str) -
             if o.tls.is_some() { o.tls_dist as i64 } else { -1 }
         );
     }
-    loaders(|m| m.insert(pml4, l));
+    if !loaders(|m| m.put(pml4, l)) {
+        return Err(String::from("no memory for the loader"));
+    }
     Ok(elf::Plan { entry: st.entry, segs: Vec::new(), phdr_va: st.phdr, phnum: st.phnum, phent: st.phent, pie: false }) // WINDOW2 (B361) added `pie`; ldso already placed and relocated every object, so the static-PIE path does not apply
 }
 
-/// A fork child inherits its parent's loader (same objects at the same addresses, copy-on-write).
-pub fn fork_copy(parent: u64, child: u64) {
-    if let Some(l) = loaders(|m| m.get(&parent).cloned()) {
-        loaders(|m| m.insert(child, l));
-    }
+/// A fork child inherits its parent's loader (same objects at the same addresses, copy-on-write). `false`: the heap has no place for it.
+pub fn fork_copy(parent: u64, child: u64) -> bool {
+    loaders(|m| m.get(parent).cloned()).is_none_or(|l| loaders(|m| m.put(child, l)))
 }
 
 /// The address space is gone (session end) or re-imaged statically (execve): drop its loader.
 pub fn forget(pml4: u64) {
-    loaders(|m| m.remove(&pml4));
+    loaders(|m| m.remove(pml4));
 }
 
 /// The trampoline's gates: 7504 dlopen(path, flags), 7505 dlsym(handle, name), 7506 dlclose(handle), 7507 dladdr(addr, info).
@@ -303,9 +303,9 @@ pub fn forget(pml4: u64) {
 pub fn gate(p: &mut LinuxProc, info: &Arc<ProcInfo>, nr: u64, a: [u64; 6]) -> i64 {
     // LNXZEROPAGE (SR10336): the loader is taken OUT for the call: a dlopen reads the disk and may sleep for it, and a
     // sleeper holding the table would hang every masked taker of its core. The process lock is held, so nobody asks meanwhile.
-    let Some(mut taken) = loaders(|m| m.remove(&info.pml4)) else { return -38 };
+    let Some(mut taken) = loaders(|m| m.remove(info.pml4)) else { return -38 };
     let r = gate_in(p, &mut taken, nr, a);
-    loaders(|m| m.insert(info.pml4, taken));
+    let _ = loaders(|m| m.put(info.pml4, taken)); // in the place it was taken from
     r
 }
 

@@ -113,6 +113,7 @@ mod choice; // SR11028: who ends when memory is full
 mod folder; // SR11022: a folder's names in windows
 mod holders; // SR10976: what comes back if a program ends
 mod replace; // SR11045: one pass of a call, and the second part of `execve`
+mod tab; // SR11131: a table that can refuse
 mod loan; // SR11048: a child in its maker's memory
 mod lines; // SR10930: the terminal's lines, likewise
 use lines::drain_out;
@@ -178,7 +179,8 @@ pub fn on_dispatch(cr3: u64) {
 /// SELFBUILD2: 12 registers — rbx rbp r12-r15, then rdi rsi rdx r10 r8 r9 (a thread gets its creator's; a fork child zeros).
 static FORK_REGS: crate::sync::Mutex<Vec<(u64, [u64; 12])>> = crate::sync::Mutex::new(Vec::new());
 
-pub fn push_fork_regs(key: u64, r: &[u64]) {
+/// `false`: the heap has no place for them.
+pub fn push_fork_regs(key: u64, r: &[u64]) -> bool {
     let mut a = [0u64; 12];
     for (d, s) in a.iter_mut().zip(r.iter()) {
         *d = *s;
@@ -186,8 +188,13 @@ pub fn push_fork_regs(key: u64, r: &[u64]) {
     x86_64::instructions::interrupts::without_interrupts(|| {
         let mut g = FORK_REGS.lock();
         g.retain(|(k, _)| *k != key); // of one that was ended before it ran
-        g.push((key, a));
-    });
+        g.try_reserve(1).is_ok() && { g.push((key, a)); true }
+    })
+}
+
+/// The task they were for is not made.
+pub fn forget_regs(key: u64) {
+    x86_64::instructions::interrupts::without_interrupts(|| FORK_REGS.lock().retain(|(k, _)| *k != key));
 }
 
 /// The process whose top page table is at `pml4` is gone: what waited for a task of it that never ran, FS_BASE, the FP state, the loader
@@ -682,13 +689,18 @@ fn run_inner(path: &str, argv: &[&str], deadline_ms: u64, interactive: bool, key
         if !i.freed.load(Ordering::Acquire) {
             if i.may_be_freed() {
                 // LNXZEROPAGE (SR10336): a task ended while it slept for the disk may have died holding this: leak, never spin
-                if let Some(mut lp) = i.lp.try_lock() {
-                    lost.join(lp.asp.writeback(0, CANON_MAX, Some(&mut crate::fs::diskwait::Wait::new()))); // the last chance: bounded, then said
-                    i.give_back(&mut lp); // under its lock: `write_home` takes nothing from it any more
-                } else {
-                    i.give_loan_back();
-                    serial_println!("[linuxabi] pid={} ended holding its own lock: its memory is not given back", i.pid);
-                }
+                i.alone(|| {
+                    if i.freed.load(Ordering::Acquire) {
+                        return;
+                    }
+                    if let Some(mut lp) = i.lp.try_lock() {
+                        lost.join(lp.asp.writeback(0, CANON_MAX, Some(&mut crate::fs::diskwait::Wait::new()))); // the last chance: bounded, then said
+                        i.give_back(&mut lp); // under its lock: `write_home` takes nothing from it any more
+                    } else {
+                        i.give_loan_back();
+                        serial_println!("[linuxabi] pid={} ended holding its own lock: its memory is not given back", i.pid);
+                    }
+                });
             } else {
                 proc::left_add(i, crate::arch::ms()); // leak the space rather than free tables a still-live task may be running on; its files go when its call returns (`settle_left`)
             }
