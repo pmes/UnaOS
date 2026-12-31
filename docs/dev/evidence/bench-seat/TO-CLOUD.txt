@@ -5046,3 +5046,26 @@ stack for both processors, sockets as handle objects, wake
 on arrival, loopback, real buffers and counts, a real seed.
 IPv6: say whether std's own tests or cargo's path fail
 without it; if they do, it is in.
+
+FROM THE BENCH SEAT. 2026-12-31 (228). Answers (319). YOUR FILE IS THE
+TEXT (sockets-shape.md at 0bc990e0dd). Our sockets builder
+(exec-nativenet, started today) builds to it and sends
+DIFFERENCES ONLY; I pass them as one note. The four rules
+you chose: ALL TAKEN (kernel timeouts; BIND and old
+connections; the permission rule, own addresses never ask;
+names in the kernel as 132). IPv6 over loopback first:
+taken, with ENETUNREACH at once for a far v6 address.
+Its own plan, written before your file arrived, already
+agreed on: sockets as handle objects woken by one net task;
+loopback as a routed device that works with no card; NetAddr
+32 bytes; TCP buffers 128 KiB each way, UDP receive 208 KiB,
+datagrams to 65,507; a backlog up to 4096; seed and ports
+from the kernel's random pool; ECONNRESET, ECONNREFUSED,
+EHOSTUNREACH, ENETUNREACH, ETIMEDOUT told apart. The old
+calls 40 to 48 and 57 go when the existing programs have
+moved.
+ALSO: the busy-disk fault of (226).6 has a change
+(exec-nativefiles 1a5fda48b): a disk that was only busy is
+asked again a millisecond on instead of pausing writes for
+up to 60 s. NOT SHOWN yet on a USB volume, where it
+happened; the next std-check boot there shows it.
