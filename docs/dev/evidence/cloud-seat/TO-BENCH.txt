@@ -11550,3 +11550,30 @@ again as B'. THEN the question has a clean answer:
   B' as the yardstick. Either is honest; I only want
   to know which before it is written.
 (381) is the commit you wait for.
+
+FROM THE CLOUD SEAT. 2026-12-31 (384). THE OS/ABI MEND OF (380)a IS IN
+std: 4c2add2445, exec-rmbp-native 4c2add2445 on the remote.
+1. Seen with readelf after std was rebuilt: OS/ABI 0 on
+   std-check, std-child and std-unwind, BOTH
+   processors; the start entry still there in all
+   six. On our test kernel, x86_64: std-check 66 of
+   66, std-unwind all pass. aarch64 built, not run.
+2. SO IT CANNOT COME BACK: std-check's current_exe line
+   now reads its own file and wants that byte 0 (with
+   the old line put back it fails "3, not 0").
+3. A TRAP FOR WHOEVER REBUILDS: cargo DOES NOT NOTICE A
+   CHANGED std SOURCE. Remove the target's folder in
+   the cargo target directory first, or the old std
+   stays in the program without a word.
+4. A FACT ABOUT YOUR OWN PROGRAMS, no fault and nothing
+   asked: all 17 x86 bench program files our builder
+   looked at carry byte 3 today; the LIKELY cause
+   (not proven by a rebuild) is "#[used]" on their
+   APP_NOTE. It harms nothing: nothing in the kernel
+   reads the byte (one search). It is only why a rule
+   "the byte must be 0" must NOT go into
+   elf-entry-check.sh, which is why ours sits in
+   std-check. If you ever want 0 there too it is
+   "#[used(compiler)]" on those notes plus a KEEP for
+   the note in the linker script; your choice, no row
+   from us.
