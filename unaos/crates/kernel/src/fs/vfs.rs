@@ -2262,7 +2262,7 @@ impl NativeBackend {
             // Both directory rewrites land in ONE CoW transaction, so there is no "in neither
             // directory" window to crash into.
             fs.rename(sparent, &sleaf, dparent, &dleaf)
-                .map_err(|_| VfsError::Backend("unafs-rename"))
+                .map_err(|e| native_make_miss(e, "unafs-rename"))
         })
         .map_err(unafs_err)?
     }
@@ -2460,10 +2460,10 @@ impl VfsBackend for NativeBackend {
             let id = match kind {
                 NodeKind::File => fs
                     .create_file(parent_id, leaf)
-                    .map_err(|_| VfsError::Backend("unafs-create"))?,
+                    .map_err(|e| native_make_miss(e, "unafs-create"))?,
                 NodeKind::Dir => fs
                     .mkdir(parent_id, leaf)
-                    .map_err(|_| VfsError::Backend("unafs-mkdir"))?,
+                    .map_err(|e| native_make_miss(e, "unafs-mkdir"))?,
             };
             // The new object ACQUIRES A REAL OWNER — the creating principal — so
             // it is not left world-writable (do-it-right: a native object carries
@@ -2588,6 +2588,9 @@ impl VfsBackend for NativeBackend {
             let (sparent, sleaf) = self.parent(fs, End::From, from_rel)?;
             let (dparent, dleaf) = self.parent(fs, End::To, to_rel)?;
             self.may_move(fs, id, sparent, dparent, who)?;
+            if !matches!(native_kind(fs.read_inode(dparent).map_err(native_miss)?.kind), NodeKind::Dir) {
+                return Err(VfsError::NotADirectory); // a new name below a file
+            }
             let mut rows: Vec<(String, Option<AttributeValue>)> = Vec::new();
             let mut keeps = keep == Keep::Person;
             let old = match self.find(fs, End::To, to_rel).map_err(native_miss) {
@@ -5327,6 +5330,12 @@ pub(super) fn native_miss(e: ::unafs::fs::FileSystemError) -> VfsError {
     }
 }
 
+/// A new name that was not made: below a file, or for the reason `word`.
+#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+fn native_make_miss(e: ::unafs::fs::FileSystemError, word: &'static str) -> VfsError {
+    if matches!(e, ::unafs::fs::FileSystemError::NotADirectory) { VfsError::NotADirectory } else { VfsError::Backend(word) }
+}
+
 /// `ls`'s miss: a non-directory stays `NotADirectory`; any other failure is a read error.
 #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
 fn native_ls_miss(e: ::unafs::fs::FileSystemError) -> VfsError {
@@ -6237,14 +6246,14 @@ fn native_replace_open(fs: &mut crate::fs::unafs::KernelUnaFS, old: u64, id: u64
     })
 }
 
-/// PATHAUTH3 R2.5 (SR10269): free the queued orphans `ids` (their last pins went). The count freed.
+/// PATHAUTH3 R2.5 (SR10269): free the queued orphans `ids` (their last pins went). The count freed. A busy disk freed none.
 #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
-pub fn native_orphans_free(ids: &[u64]) -> usize {
+pub fn native_orphans_free(ids: &[u64]) -> Result<usize, VfsError> {
     crate::fs::unafs::with_unafs_write(|fs| {
         let Ok(od) = fs.resolve_path(crate::fs::openobj::ORPHANS) else { return 0 };
         ids.iter().filter(|&&id| crate::fs::openobj::native_pins(id).0 == 0 && fs.unlink(od, &crate::fs::openobj::orphan_leaf(id)).is_ok()).count()
     })
-    .unwrap_or(0)
+    .map_err(unafs_err)
 }
 
 // =====================================================================================================================

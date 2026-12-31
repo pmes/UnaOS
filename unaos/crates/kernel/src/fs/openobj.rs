@@ -207,8 +207,16 @@ pub fn reap() {
     #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
     {
         let n = ids.len();
-        let freed = crate::fs::vfs::native_orphans_free(&ids);
-        serial_println!("[openobj] reap orphans={} freed={}", n, freed);
+        match crate::fs::diskwait::run(|| crate::fs::vfs::native_orphans_free(&ids)) {
+            Ok(freed) => serial_println!("[openobj] reap orphans={} freed={}", n, freed),
+            Err(e) if crate::fs::vfs::is_busy(&e) => {
+                // The disk was busy all the while, or this task is being ended: they stay queued for the next `reap`.
+                crate::arch::without_interrupts(|| REAP.lock().extend(ids.into_iter().map(Reap::Native)));
+                REAP_PENDING.store(true, core::sync::atomic::Ordering::Release);
+                serial_println!("[openobj] reap orphans={} disk busy: queued again", n);
+            }
+            Err(e) => serial_println!("[openobj] reap orphans={} not freed err={:?} (the next boot empties the folder)", n, e),
+        }
     }
     #[cfg(not(any(target_arch = "aarch64", feature = "unafs")))]
     let _ = ids;

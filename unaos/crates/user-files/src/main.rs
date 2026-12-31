@@ -286,6 +286,8 @@ fn leg_stat(l: &mut Leg) {
     l.yes(b"id", s.flags & STAT_HAS_ID != 0 && s.id != 0).yes(b"time", s.flags & STAT_HAS_MTIME == 0 || s.modified > 0);
     l.is(b"folder", path_stat(b".").1.kind as i64, FILE_KIND_FOLDER as i64).is(b"absent", path_stat(b"none").0, ENOENT);
     l.is(b"through-a-file", path_stat(b"st/x").0, ENOTDIR).is(b"open-through", open(b"st/x", FILE_O_WRITE | FILE_O_CREATE), ENOTDIR);
+    l.is(b"folder-through", path1(SYS_FOLDER_MAKE, b"st/x"), ENOTDIR).yes(b"make-2", make(b"st2", b"2"));
+    l.is(b"rename-through", rename(b"st2", b"st/x"), ENOTDIR).is(b"new-through", rename_new(b"st2", b"st/x"), ENOTDIR).is(b"rm-2", path1(SYS_PATH_REMOVE, b"st2"), 0);
     // What this program made is its own; `/system` is somebody else's.
     let own = STAT_HAS_OWNER | STAT_OWNED;
     let (r, sys_) = path_stat(b"/system");
