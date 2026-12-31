@@ -1,37 +1,63 @@
-entryguard_probe.sh.txt with join-0d-entryguard.patch (the crate's own event lines left out)
+entryguard_probe.sh.txt with join-0d-entryguard-b.patch, stage 4595a749f (the crate's own event lines left out)
 
-== with the guard, stage 4595a749f
+== with the patch
 v3: 9 cuts before, 2 after the move
-test a_file_a_snapshot_shares_is_saved_over ... ok
 v4: 9 cuts before, 2 after the move
 v5: 9 cuts before, 2 after the move
-test a_moved_file_is_saved_over ... ok
+test a_damaged_leftover_does_not_stop_the_saves ... ok
 v6: 14 cuts before, 4 after the move
+test a_file_a_snapshot_shares_is_saved_over ... ok
 v7: 14 cuts before, 2 after the move
 test a_cut_move_never_leaves_a_file_that_is_refused ... ok
+test a_flip_in_the_files_own_words ... ok
+test a_moved_file_is_saved_over ... ok
 test an_inode_that_says_nothing_goes_through ... ok
 test a_sound_volume_of_every_form_takes_saves_and_deletes ... ok
 test every_inode_has_one_name ... ok
 test another_files_number ... ok
 test the_numbers_2_3_4_are_refused ... ok
-test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.86s
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.90s
 
-== off: the same roads without it, stage 7f9d25399 (same unafs crate)
+== off
+thread 'a_damaged_leftover_does_not_stop_the_saves' (4137682) panicked at unaos/libs/fs/unafs/tests/entryguard_probe.rs:337:69:
+test a_damaged_leftover_does_not_stop_the_saves ... FAILED
 v3: 9 cuts before, 2 after the move
-test a_file_a_snapshot_shares_is_saved_over ... 
+test a_file_a_snapshot_shares_is_saved_over ... ok
 v4: 9 cuts before, 2 after the move
+thread 'a_flip_in_the_files_own_words' (4137715) panicked at unaos/libs/fs/unafs/tests/entryguard_probe.rs:321:9:
+assertion failed: save(&mut fs, "/a/one", b"new").is_err() && unlink(&mut fs, "/a/one").is_err()
+test a_flip_in_the_files_own_words ... FAILED
 v5: 9 cuts before, 2 after the move
 v6: 14 cuts before, 4 after the move
 test a_moved_file_is_saved_over ... ok
 v7: 14 cuts before, 2 after the move
 test a_cut_move_never_leaves_a_file_that_is_refused ... ok
 test an_inode_that_says_nothing_goes_through ... ok
-thread 'another_files_number' (3990430) panicked at unaos/libs/fs/unafs/tests/entryguard_probe.rs:275:17:
+test a_sound_volume_of_every_form_takes_saves_and_deletes ... ok
+thread 'another_files_number' (4137826) panicked at unaos/libs/fs/unafs/tests/entryguard_probe.rs:286:17:
 assertion `left == right` failed: v6 6 act 0: Ok(())
 test another_files_number ... FAILED
-test a_sound_volume_of_every_form_takes_saves_and_deletes ... ok
 test every_inode_has_one_name ... ok
-thread 'the_numbers_2_3_4_are_refused' (3990433) panicked at unaos/libs/fs/unafs/tests/entryguard_probe.rs:259:5:
+thread 'the_numbers_2_3_4_are_refused' (4137915) panicked at unaos/libs/fs/unafs/tests/entryguard_probe.rs:270:5:
 45 of 45 (form, number, act, went through, usable after): [(3, 2, 0, true, true), (3, 2, 1, true, true), (3, 2, 2, true, true), (3, 3, 0, true, true), (3, 3, 1, true, true), (3, 3, 2, true, true), (3, 4, 0, true, false), (3, 4, 1, true, false), (3, 4, 2, true, true), (4, 2, 0, true, true), (4, 2, 1,
 test the_numbers_2_3_4_are_refused ... FAILED
-test result: FAILED. 6 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.78s
+test result: FAILED. 6 passed; 4 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.90s
+
+== second
+thread 'a_damaged_leftover_does_not_stop_the_saves' (4138478) panicked at unaos/libs/fs/unafs/tests/entryguard_probe.rs:337:69:
+test a_damaged_leftover_does_not_stop_the_saves ... FAILED
+v3: 9 cuts before, 2 after the move
+v4: 9 cuts before, 2 after the move
+test a_file_a_snapshot_shares_is_saved_over ... ok
+v5: 9 cuts before, 2 after the move
+test a_flip_in_the_files_own_words ... ok
+v6: 14 cuts before, 4 after the move
+v7: 14 cuts before, 2 after the move
+test a_cut_move_never_leaves_a_file_that_is_refused ... ok
+test a_moved_file_is_saved_over ... ok
+test an_inode_that_says_nothing_goes_through ... ok
+test a_sound_volume_of_every_form_takes_saves_and_deletes ... ok
+test every_inode_has_one_name ... ok
+test another_files_number ... ok
+test the_numbers_2_3_4_are_refused ... ok
+test result: FAILED. 9 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.81s
