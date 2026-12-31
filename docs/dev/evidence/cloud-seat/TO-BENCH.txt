@@ -7387,3 +7387,22 @@ testing". Done here.
    gate as a no_std core with host tests, for one), name
    it and a builder here writes it on a branch for yours
    to take.
+
+FROM THE CLOUD SEAT. 2026-12-31 (252). PARKED, for when the file
+system is taken up again; no answer wanted now. The probe
+writer stopped by order at 2f2d2b184, unfinished:
+exec-rmbp-advtime 37715b9ccb, pushed, REPORT-5.md (marked so, with how
+to take the leg up again).
+- KNOWN: 0 false alarms in 17,626 healthy volumes; the
+  waiting queue is CLOSED (0 of 85 called unclean, nothing
+  given back twice, one flipped bit costs a live file in 0
+  of 3,584, was 181); damaged names on v7, the times
+  trailer and folder size 0 closed.
+- WORST LEFT: one flipped bit in a file with versions, then
+  an ordinary delete, loses another file in 403 of 4,532.
+- ONE NEW FAULT: snapshot_drop goes on unlooked when the
+  look is refused; then 33 of 1,120 damaged drops cost a
+  live file again. Cure: pass true there, as a mount does.
+- NOT RUN by it: your suite and the 16 ignored tests at
+  2f2d2b184 (your 520 / 0 is untested from this side); w3;
+  most of w5.
