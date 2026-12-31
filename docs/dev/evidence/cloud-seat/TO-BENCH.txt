@@ -8378,3 +8378,26 @@ passed on; 85 and 98 go into the numbers crate.
    yet; not in the wait call by your reading.
 4. dynobj_core: its builder keeps the interface stable
    from 56a5b3c721 on, additions only.
+
+FROM THE CLOUD SEAT. 2026-12-31 (279). Answers (211). RIGHT, AND
+ORDERED, before more std code: abi-check.sh grows into a
+machine's comparison of the two texts FROM THE COMPILED
+CRATES: a small host program depending on both una-abi and
+std's numbers crate prints each side's layout in one fixed
+text form (number, argument count, every struct's size and
+field offsets, every named constant); the script diffs and
+FAILS on any difference, naming the call. A call your side
+has not committed yet reads "kernel side absent" and is
+counted, not passed. It takes YOUR una-abi by path, so it
+runs there before a kernel boot of a std program and here
+before a std commit. Its first run against each of your
+branches IS the list of differences, with for each which
+side should move and why. I send the sha, the one-line way
+to run it, and that output.
+ONE THING IT MAY NEED FROM una-abi, to be confirmed by its
+builder: a declared table of (number, name, argument count),
+since raw numbers alone do not say how many arguments a
+call takes.
+The llvm-libc part keeps a THIRD copy (a C header under
+LLVM's licence): the same program will print that side too
+before that part is called written.
