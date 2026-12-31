@@ -4622,6 +4622,7 @@ build_user_xwin_x86() {   # $1 crate dir, $2 NAME (target/<NAME>-X86.ELF), $3 wh
     una_res_stamp "${WORKSPACE_DIR}/crates/${crate}" "$f"
     echo -e "${COLOR_GREEN}✅ x86 ring-3 ${what}: ${name}-X86.ELF${COLOR_RESET}"
 }
+build_user_native_x86() { build_user_xwin_x86 user-native NATIVE "thread test" user-native-x86.ld user-native; }   # NATIVETHREADS: `tests nativethreads`
 build_user_vugcad_x86() { build_user_xwin_x86 user-vug VUGCAD "Vug" user-vugcad-x86.ld vugcad --features cad; }   # VUGF2
 
 # HOLOCRON2 (rmbp-ledger B355, R82): build HOLOCRON.ELF — Holocron, the metal's secrets handler (crates/user-holocron
@@ -4818,6 +4819,7 @@ PY
     echo -e "${COLOR_GREEN}✅ aarch64 ring-3 ${what}: ${name}.ELF${COLOR_RESET}"
 }
 build_user_lumen_aarch64()  { build_user_xwin_aarch64 user-lumen  LUMEN  "Lumen app"  user-lumen.ld  user-lumen  --features cryptocore; }   # VEINTLS (SR36): the product crypto provider, as build_user_lumen_x86
+build_user_native_aarch64() { build_user_xwin_aarch64 user-native NATIVE "thread test" user-native.ld user-native; }   # NATIVETHREADS
 build_user_midden_aarch64() { build_user_xwin_aarch64 user-midden MIDDEN "Midden app" user-midden.ld user-midden; }
 build_user_una_aarch64()    { build_user_xwin_aarch64 user-una    UNA    "Una IDE"    user-una.ld    user-una; }
 build_user_aether_aarch64() { build_user_xwin_aarch64 user-aether AETHER "Aether app" user-aether.ld user-aether --target "${WORKSPACE_DIR}/aarch64-base.json"; }   # its .cargo/config.toml defaults to x86_64-unknown-none.json
@@ -5000,7 +5002,7 @@ launch_x86_64() {
     build_user_net_x86     # NETRING3: target/NET-X86.ELF — staged as APPS/NET.ELF
     build_user_diag_x86    # SELFDIAG: target/DIAG-X86.ELF + target/witness-owners.txt — staged as APPS/DIAG.ELF + system/witness-owners.txt
     build_user_holocron_x86   # HOLOCRON2 (B355): target/HOLOCRON-X86.ELF — staged as APPS/HOLOCRON.ELF
-    build_user_prefs_x86; build_user_big_x86; build_user_micring3_x86; build_user_elessar_x86   # BANDY3: target/PREFS-X86.ELF — staged as APPS/PREFS.ELF. RING3WIN: target/BIG-X86.ELF — staged as APPS/BIG.ELF. MICSTAGE (B744): target/MICRING3-X86.ELF — staged as APPS/MICRING3.ELF (tests micring3)
+    build_user_prefs_x86; build_user_big_x86; build_user_native_x86; build_user_micring3_x86; build_user_elessar_x86   # BANDY3: target/PREFS-X86.ELF — staged as APPS/PREFS.ELF. RING3WIN: target/BIG-X86.ELF — staged as APPS/BIG.ELF. MICSTAGE (B744): target/MICRING3-X86.ELF — staged as APPS/MICRING3.ELF (tests micring3)
     build_kernel_x86_64
 
     echo -e "${COLOR_CYAN}⚡ Launching x86_64 via Builder (kernel + bootloader + QEMU)...${COLOR_RESET}"
@@ -6203,7 +6205,7 @@ test_x86_64() {
     build_user_net_x86     # NETRING3: target/NET-X86.ELF — staged as APPS/NET.ELF
     build_user_diag_x86    # SELFDIAG: target/DIAG-X86.ELF + target/witness-owners.txt — staged as APPS/DIAG.ELF + system/witness-owners.txt
     build_user_holocron_x86   # HOLOCRON2 (B355): target/HOLOCRON-X86.ELF — staged as APPS/HOLOCRON.ELF
-    build_user_prefs_x86; build_user_big_x86; build_user_micring3_x86; build_user_elessar_x86   # BANDY3: target/PREFS-X86.ELF — staged as APPS/PREFS.ELF. RING3WIN: target/BIG-X86.ELF — staged as APPS/BIG.ELF. MICSTAGE (B744): target/MICRING3-X86.ELF — staged as APPS/MICRING3.ELF (tests micring3)
+    build_user_prefs_x86; build_user_big_x86; build_user_native_x86; build_user_micring3_x86; build_user_elessar_x86   # BANDY3: target/PREFS-X86.ELF — staged as APPS/PREFS.ELF. RING3WIN: target/BIG-X86.ELF — staged as APPS/BIG.ELF. MICSTAGE (B744): target/MICRING3-X86.ELF — staged as APPS/MICRING3.ELF (tests micring3)
     build_kernel_x86_64
 
     # VPERF: UNAOS_QMP_SHOT=<png path> arms a QMP framebuffer screendump of the headless x86 run
@@ -6688,6 +6690,7 @@ USER_CHECK_MATRIX=(
   "user-big      x86_64  ${WORKSPACE_DIR}/x86_64-unknown-none.json -C link-arg=-T${WORKSPACE_DIR}/crates/user-big/user-big-x86.ld -C link-arg=-z -C link-arg=max-page-size=0x1000"
   "user-lumen    x86_64  ${WORKSPACE_DIR}/x86_64-unknown-none.json -C link-arg=-T${WORKSPACE_DIR}/crates/user-lumen/user-lumen-x86.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x40000"
   "user-midden   x86_64  ${WORKSPACE_DIR}/x86_64-unknown-none.json -C link-arg=-T${WORKSPACE_DIR}/crates/user-midden/user-midden-x86.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x40000"
+  "user-native   x86_64  ${WORKSPACE_DIR}/x86_64-unknown-none.json -C link-arg=-T${WORKSPACE_DIR}/crates/user-native/user-native-x86.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x40000"
   "user-una      x86_64  ${WORKSPACE_DIR}/x86_64-unknown-none.json -C link-arg=-T${WORKSPACE_DIR}/crates/user-una/user-una-x86.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x40000"
   "user-aether   x86_64  ${WORKSPACE_DIR}/x86_64-unknown-none.json -C link-arg=-T${WORKSPACE_DIR}/crates/user-aether/user-aether-x86.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x100000 -C link-arg=--defsym=__una_stack_bytes=0x100000"
   "user-stria    x86_64  ${WORKSPACE_DIR}/x86_64-unknown-none.json -C link-arg=-T${WORKSPACE_DIR}/crates/user-stria/user-stria-x86.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x40000"
@@ -6706,6 +6709,7 @@ USER_CHECK_MATRIX=(
   "user-holocron aarch64 -                                        -C link-arg=-T${WORKSPACE_DIR}/crates/user-holocron/user-holocron.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x40000"
   "user-elessar  aarch64 -                                        -C link-arg=-T${WORKSPACE_DIR}/crates/user-elessar/user-elessar.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x40000"
   "user-midden   aarch64 -                                        -C link-arg=-T${WORKSPACE_DIR}/crates/user-midden/user-midden.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x40000"
+  "user-native   aarch64 -                                        -C link-arg=-T${WORKSPACE_DIR}/crates/user-native/user-native.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x40000"
   "user-una      aarch64 -                                        -C link-arg=-T${WORKSPACE_DIR}/crates/user-una/user-una.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x40000"
   "user-aether   aarch64 ${WORKSPACE_DIR}/aarch64-base.json        -C link-arg=-T${WORKSPACE_DIR}/crates/user-aether/user-aether.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x100000 -C link-arg=--defsym=__una_stack_bytes=0x100000"
   "user-stria    aarch64 ${WORKSPACE_DIR}/aarch64-base.json        -C link-arg=-T${WORKSPACE_DIR}/crates/user-stria/user-stria.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x40000"
@@ -10418,7 +10422,7 @@ esp_x86() {
     build_user_net_x86     # NETRING3: target/NET-X86.ELF — staged as APPS/NET.ELF
     build_user_diag_x86    # SELFDIAG: target/DIAG-X86.ELF + target/witness-owners.txt — staged as APPS/DIAG.ELF + system/witness-owners.txt
     build_user_holocron_x86   # HOLOCRON2 (B355): target/HOLOCRON-X86.ELF — staged as APPS/HOLOCRON.ELF
-    build_user_prefs_x86; build_user_big_x86; build_user_micring3_x86; build_user_elessar_x86   # BANDY3: target/PREFS-X86.ELF — staged as APPS/PREFS.ELF. RING3WIN: target/BIG-X86.ELF — staged as APPS/BIG.ELF. MICSTAGE (B744): target/MICRING3-X86.ELF — staged as APPS/MICRING3.ELF (tests micring3)
+    build_user_prefs_x86; build_user_big_x86; build_user_native_x86; build_user_micring3_x86; build_user_elessar_x86   # BANDY3: target/PREFS-X86.ELF — staged as APPS/PREFS.ELF. RING3WIN: target/BIG-X86.ELF — staged as APPS/BIG.ELF. MICSTAGE (B744): target/MICRING3-X86.ELF — staged as APPS/MICRING3.ELF (tests micring3)
     _rustc_floor || exit 1; ensure_kfont_noto; cd "$WORKSPACE_DIR/builder"   # KERNELFONT2 (B363): the Noto script faces on the builder host first
     UNAOS_PACKAGE_ONLY=1 cargo run --release
     cd "$WORKSPACE_DIR"
@@ -10484,7 +10488,7 @@ vm_image() {
     build_user_net_x86     # NETRING3: target/NET-X86.ELF — staged as APPS/NET.ELF
     build_user_diag_x86    # SELFDIAG: target/DIAG-X86.ELF + target/witness-owners.txt — staged as APPS/DIAG.ELF + system/witness-owners.txt
     build_user_holocron_x86   # HOLOCRON2 (B355): target/HOLOCRON-X86.ELF — staged as APPS/HOLOCRON.ELF
-    build_user_prefs_x86; build_user_big_x86; build_user_micring3_x86; build_user_elessar_x86   # BANDY3: target/PREFS-X86.ELF — staged as APPS/PREFS.ELF. RING3WIN: target/BIG-X86.ELF — staged as APPS/BIG.ELF. MICSTAGE (B744): target/MICRING3-X86.ELF — staged as APPS/MICRING3.ELF (tests micring3)
+    build_user_prefs_x86; build_user_big_x86; build_user_native_x86; build_user_micring3_x86; build_user_elessar_x86   # BANDY3: target/PREFS-X86.ELF — staged as APPS/PREFS.ELF. RING3WIN: target/BIG-X86.ELF — staged as APPS/BIG.ELF. MICSTAGE (B744): target/MICRING3-X86.ELF — staged as APPS/MICRING3.ELF (tests micring3)
     ensure_kfont_noto; cd "$WORKSPACE_DIR/builder"   # KERNELFONT2 (B363)
     UNAOS_VM_IMAGE=1 UNAOS_VM_GIT7="$git7" cargo run --release
     cd "$WORKSPACE_DIR"
@@ -10534,7 +10538,7 @@ fat_img() {
     build_user_net_x86     # NETRING3: target/NET-X86.ELF — staged as APPS/NET.ELF
     build_user_diag_x86    # SELFDIAG: target/DIAG-X86.ELF + target/witness-owners.txt — staged as APPS/DIAG.ELF + system/witness-owners.txt
     build_user_holocron_x86   # HOLOCRON2 (B355): target/HOLOCRON-X86.ELF — staged as APPS/HOLOCRON.ELF
-    build_user_prefs_x86; build_user_big_x86; build_user_micring3_x86; build_user_elessar_x86   # BANDY3: target/PREFS-X86.ELF — staged as APPS/PREFS.ELF. RING3WIN: target/BIG-X86.ELF — staged as APPS/BIG.ELF. MICSTAGE (B744): target/MICRING3-X86.ELF — staged as APPS/MICRING3.ELF (tests micring3)
+    build_user_prefs_x86; build_user_big_x86; build_user_native_x86; build_user_micring3_x86; build_user_elessar_x86   # BANDY3: target/PREFS-X86.ELF — staged as APPS/PREFS.ELF. RING3WIN: target/BIG-X86.ELF — staged as APPS/BIG.ELF. MICSTAGE (B744): target/MICRING3-X86.ELF — staged as APPS/MICRING3.ELF (tests micring3)
     if [ ! -d "${WORKSPACE_DIR}/target/x86_64_esp" ]; then
         echo -e "${COLOR_YELLOW}⚡ Packaging the x86 ESP first (payload for the FAT image)...${COLOR_RESET}"
         esp_x86
@@ -10756,7 +10760,7 @@ install_ssd_leg() { # $1 = blank|beside|cut|rerun, $2 = wall seconds
     local log="${tgt}/serial-install-ssd-${mode}.log" tlog="${tgt}/install-ssd-${mode}-typist.log"
     build_user_hello_x86; build_user_stat_x86; build_user_vug_x86; build_user_pulse_x86; build_user_lumen_x86
     build_user_midden_x86; build_user_una_x86; build_user_aether_x86; build_user_net_x86; build_user_diag_x86
-    build_user_holocron_x86; build_user_prefs_x86; build_user_big_x86; build_user_micring3_x86; build_user_elessar_x86
+    build_user_holocron_x86; build_user_prefs_x86; build_user_big_x86; build_user_native_x86; build_user_micring3_x86; build_user_elessar_x86
     build_kernel_x86_64
     port="${UNAOS_QMP_PORT:-4484}"
     while lsof -iTCP:"$port" -sTCP:LISTEN >/dev/null 2>&1; do port=$((port + 1)); done
@@ -11576,6 +11580,7 @@ stage_jetson_el0_images() {
     # ARMAPPS (SR100): the image-24 programs, each under its own FEATURE (the knob that puts it in `_feats` is
     # ARMLINE's). AETHER.ELF's page (crates/user-aether/doc/*.html) rides the volume as system/doc/, the builder's
     # stage_welcome shape, read by the program at /boot/system/doc/welcome.html (user-aether main.rs PAGES).
+    build_user_native_aarch64; cp "${WORKSPACE_DIR}/target/NATIVE.ELF" "${APPS_DIR_ARM}/NATIVE.ELF"; staged=$((staged + 1))   # NATIVETHREADS
     case ",${_feats}" in *",midden,"*) build_user_midden_aarch64; cp "${WORKSPACE_DIR}/target/MIDDEN.ELF" "${APPS_DIR_ARM}/MIDDEN.ELF"; staged=$((staged + 1)) ;; esac
     case ",${_feats}" in *",una,"*) build_user_una_aarch64; cp "${WORKSPACE_DIR}/target/UNA.ELF" "${APPS_DIR_ARM}/UNA.ELF"; staged=$((staged + 1)) ;; esac
     case ",${_feats}" in
@@ -13669,6 +13674,7 @@ kernel8() {
     # K8_FEATS is ARMLINE's), as stage_jetson_el0_images stages them on the Orin. MIDDEN.ELF and UNA.ELF read the
     # volume through SYS_PATH_READ (`selfdiag` on aarch64, as for HOLOCRON.ELF); AETHER.ELF's page rides as
     # system/doc/ (the builder's stage_welcome shape), read at /boot/system/doc/welcome.html.
+    build_user_native_aarch64; cp "${WORKSPACE_DIR}/target/NATIVE.ELF" "$KERNEL8_DIR/APPS/NATIVE.ELF"   # NATIVETHREADS
     case ",${K8_FEATS}," in *",midden,"*) build_user_midden_aarch64; cp "${WORKSPACE_DIR}/target/MIDDEN.ELF" "$KERNEL8_DIR/APPS/MIDDEN.ELF" ;; esac
     case ",${K8_FEATS}," in *",una,"*) build_user_una_aarch64; cp "${WORKSPACE_DIR}/target/UNA.ELF" "$KERNEL8_DIR/APPS/UNA.ELF" ;; esac
     case ",${K8_FEATS}," in
@@ -16007,7 +16013,7 @@ case "${1:-}" in
             # Not `esp_x86`: that one makes media for a machine, and its banner check knows a `wc` image only with accounts.
             build_user_hello_x86; build_user_stat_x86; build_user_vug_x86; build_user_pulse_x86; build_user_lumen_x86
             build_user_midden_x86; build_user_una_x86; build_user_aether_x86; build_user_net_x86; build_user_diag_x86
-            build_user_holocron_x86; build_user_prefs_x86; build_user_big_x86; build_user_micring3_x86; build_user_elessar_x86
+            build_user_holocron_x86; build_user_prefs_x86; build_user_big_x86; build_user_native_x86; build_user_micring3_x86; build_user_elessar_x86
             ensure_kfont_noto; (cd "$WORKSPACE_DIR/builder" && UNAOS_PACKAGE_ONLY=1 cargo run --release) || exit $?
             install_ssd_card || exit $?
         else
