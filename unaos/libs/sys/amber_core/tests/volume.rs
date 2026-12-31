@@ -33,10 +33,22 @@ fn a_start_from_elsewhere_or_unnamed_is_the_first() {
 }
 
 #[test]
-fn an_unreadable_candidate_is_the_answer() {
-    assert_eq!(choose(&vec![Err("io"), Ok(Some(OURS))], Some(OURS)).0, Err("io"));
-    assert_eq!(choose(&vec![Ok(Some(MAC)), Err("io"), Ok(Some(OURS))], Some(OURS)).0, Err("io"));
+fn an_unreadable_candidate_never_hides_the_loaders_volume() {
+    assert_eq!(choose(&vec![Err("io"), Ok(Some(OURS))], Some(OURS)).0, Ok(Some(1)));
+    assert_eq!(choose(&vec![Ok(Some(MAC)), Err("io"), Ok(Some(OURS))], Some(OURS)).0, Ok(Some(2)));
     assert_eq!(choose(&vec![Ok(Some(OURS)), Err("io")], Some(OURS)).0, Ok(Some(0)));
+}
+
+/// The rule before there was a choice: in table order the first volume, or the first error.
+#[test]
+fn with_no_match_the_answer_is_the_old_one() {
+    let kinds = [Ok(None), Ok(Some(MAC)), Err("io")];
+    for n in 0..81usize {
+        let d: Disk = (0..4).map(|k| kinds[n / 3usize.pow(k) % 3]).collect();
+        let old = d.iter().enumerate().find(|(_, v)| **v != Ok(None)).map_or(Ok(None), |(i, v)| v.map(|_| Some(i)));
+        assert_eq!(choose(&d, Some(OURS)).0, old, "{d:?}");
+        assert_eq!(choose(&d, None).0, old, "{d:?}");
+    }
 }
 
 #[test]
