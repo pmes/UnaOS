@@ -1,8 +1,12 @@
 {
   "arch": "x86_64",
   "cpu": "x86-64",
+  "crt-static-allows-dylibs": true,
+  "crt-static-default": true,
+  "crt-static-respected": true,
   "data-layout": "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128",
   "disable-redzone": true,
+  "dynamic-linking": true,
   "exe-suffix": ".ELF",
   "has-thread-local": true,
   "linker": "rust-lld",
@@ -16,7 +20,7 @@
     "tier": 3
   },
   "os": "unaos",
-  "panic-strategy": "abort",
+  "panic-strategy": "unwind",
   "pre-link-args": {
     "gnu-lld": [
       "--image-base=0x10000200000",
@@ -26,7 +30,6 @@
       "stack-size=0x100000"
     ]
   },
-  "relocation-model": "pie",
   "stack-probes": {
     "kind": "inline"
   },

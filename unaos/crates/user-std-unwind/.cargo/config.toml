@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Needs the cargo and rustc that unaos/std/lay.sh lays: the installed toolchain has no std for this target.
+[build]
+target = "../../x86_64-unknown-unaos.json"
+
+[unstable]
+build-std = ["std", "panic_unwind"]
+build-std-features = ["panic-unwind"]
+json-target-spec = true
