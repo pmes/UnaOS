@@ -160,7 +160,13 @@ kept from Linux programs. The harm stays within the reserve of 512: the native p
 
 ## Time
 
-The choice took 42 us on the host in the named shapes; the page walk that checks the books in each cell up to 115 ms. It asks the kernel heap for nothing.
+| programs | the choice, on the host | |
+|---|---|---|
+| the named shapes, up to 23 | 0.1 to 0.37 ms | 0.02 to 0.10 before a thousand could live (SR11121): each question reads all 4,096 sets of holders, which are eight times as large |
+| 1,000 that share pages | 14 ms | each program is asked once or twice what comes back with it |
+
+Interrupts are masked meanwhile. It comes once for each time that somebody has to end. The page walk that checks the books in each cell of the tables takes up to 115 ms and is the tests'
+alone. The choice asks the kernel heap for nothing: what it reckons in, 280 KB, is made with the books. No cell of the tables moved.
 
 ## The first seven
 

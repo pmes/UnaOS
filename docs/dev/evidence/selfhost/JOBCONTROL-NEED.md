@@ -61,19 +61,41 @@ child)` in both; the child TIOCSPGRP to its group, then `execve`; when it ends t
 
 ## How many programs and threads at once
 
-Two limits of the personality, older than all this. Past either the call answers -EAGAIN, and a build stops with it: rustc cannot start its linker, or a thread.
+There were two fixed limits, 16 living programs and 64 threads beside their first ones, over all. Past either the call answered -EAGAIN, and a build stopped with it. They are
+lifted (SR11120, SR11121): 1,000 programs live at once, and threads until the kernel heap is low, about 5,000. One job of `cargo build` takes 3 programs at the most and 8 threads
+(rungs 8 to 11), so neither bounds the jobs any more. What bounds them is the one core that all Linux programs share, and memory: one rustc of rung 11 held 3.2 GB.
 
-| limit | what one job of `cargo build` takes | jobs that fit |
+**What one costs.**
+
+| | before | now |
 |---|---|---|
-| 16 programs that live (`proc::MAX_PROCS`), of which a shell and cargo are 2 | 3 at the most: rustc, the program that links for it, and the linker under that | **4** |
-| 64 threads beside the first ones, over all programs (`thread::MAX_THREADS`) | 8 were the most at one time in rungs 8 to 11, cargo's own among them, one job | **8** |
+| a thread | 40 KB of kernel heap for its stack and guard while it lives; and for each of 96 places, used or not, 560 bytes in fixed tables | the same 40 KB, and some 1.5 KB of records, both only while it lives; its place in three lists stays for the next |
+| a program | a thread's, its page tables, some 2 KB of records; 64 records at most | the same; for all together 4.9 MB once, at the first Linux program, for the books of who holds what and the room of the choice |
 
-So `-j 4` fits, and the programs are what bounds it. The 3 is the worst case, all jobs linking at once; it is reckoned, not run. cargo asks how many processors there are, is
-told one, and runs one job unless it is told otherwise. The other bounds are nearer: all Linux programs share one core, so more jobs only fill the waits for the
-disk, and one rustc of rung 11 held 3.2 GB.
+**Why the tables were fixed.** A set of programs was one machine word, which made the books of shared pages and the choice of who ends cheap and free of the heap. The thread
+places were arrays because a page fault and the entry of a call read them with interrupts masked. A set is 1,024 bits now, and the places are lists that only grow.
 
-**Proposal: leave both.** For `-j 8` it would be 32 programs: a constant, and with it 16 KiB more of floating-point slots, and the part of the kernel heap that the
-large programs may have for pipes and folders falls from 48 to 32 MiB (`space.rs`). The table of records (64) and the books' numbers (64) would still have room.
+**Who says no.** A new thread is refused with -EAGAIN when the kernel heap would fall under the 32 MB that are kept free; a program that has more than 64 threads is refused 64 MB
+earlier, so that others can still start. A program is refused for the same reason, or as the 1,001st. Nobody ends for a refusal. Want of pages is another matter: that is the
+rule of `VICTIM-RULE.md`. One program can have 4,095 threads, by the bits its keys have.
+
+**What looks at all of them**, on the host, at 1,000 programs or 1,024 threads:
+
+| walk | when | cost |
+|---|---|---|
+| the sweep of ended programs (`table.rs::gc_in_turn`) | once a millisecond while any call waits; before, at each turn of each such call | 35 us |
+| is an ended child there (`child`) | each turn of `wait4` | 2 us |
+| who runs here, which thread am I | each call | under 0.1 us, by a map |
+| a list of all programs (`snapshot`) | each of these | 0.05 us: a count, no copy. The list is made anew, 8 KB, when a program starts or goes |
+| the threads of one program (`live_threads`), and its new number | each `clone` | 7 us in all |
+| those who wait for a word of memory (`futex`) | each wake, and each turn of a wait | read, not measured: one array of 24 bytes for each waiter |
+| is memory on its way | each turn of one who waits for a page | 18 us |
+| who ends | when nobody's memory is on its way | 14 ms, interrupts masked; with a dozen programs 0.3 ms, before 0.04 |
+
+The scheduler's own queue looks at each task of its core at each tick (`sched.rs`, read); that is not the personality's and is as it was.
+
+**What a program is told about processors:** one (`sched_getaffinity`, `sys2.rs`), and that is so: every Linux task runs on the core of the one that made it. cargo therefore runs one
+job unless it is told otherwise. This is the one place that says it.
 
 ## How to see that it works
 
