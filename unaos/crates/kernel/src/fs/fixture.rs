@@ -290,7 +290,8 @@ impl Fx {
     /// Make the folder `leaf` under the fixture's folder (exclusive). The path when made.
     pub fn mkdir(&mut self, t: &MountTable, leaf: &str) -> Option<String> {
         let p = self.at(leaf);
-        if t.create(&p, NodeKind::Dir, &self.who).is_err() {
+        if let Err(e) = t.create(&p, NodeKind::Dir, &self.who) {
+            serial_println!("[fixture] folder {} not made err={:?}", p, e);
             return None;
         }
         self.made.push((p.clone(), true));

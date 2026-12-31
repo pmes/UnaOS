@@ -2420,7 +2420,9 @@ impl FatFs {
         }
         let within = (offset % SECTOR_SIZE as u64) as usize;
         let mut secs: alloc::vec::Vec<[u8; SECTOR_SIZE]> = alloc::vec::Vec::new(); let mut olds: alloc::vec::Vec<u32> = alloc::vec::Vec::new(); for f in 0..self.num_fats as u64 { let mut b = [0u8; SECTOR_SIZE]; self.rd_sector(self.fat_start + f * self.fat_sz as u64 + sec, &mut b)?; olds.push(if self.kind == FatKind::Fat16 { u16le(&b, within) as u32 } else { u32le(&b, within) }); secs.push(b); } // R14 (B) each copy's word before, for the rollback; R15 (review 3): EVERY copy is read before ANY is written, so a read failure leaves all copies as they were
-        for f in 0..self.num_fats as u64 {
+        // Copy 0 last (SAFESAVE, LEDGER SR11306), as `free_chain`: it is the one that is read. Until it is written nothing has changed, so a
+        // disk that is busy half way is asked again from the start (`with_fat_lock_src`), and that writes the same.
+        for f in (0..self.num_fats as u64).rev() {
             let lba = self.fat_start + f * self.fat_sz as u64 + sec;
             let mut buf = secs[f as usize];
             match self.kind {
@@ -2434,7 +2436,10 @@ impl FatFs {
                     buf[within..within + 4].copy_from_slice(&v.to_le_bytes());
                 }
             }
-            if let Err(e) = self.wr_sector(lba, &buf) { if f == 0 && e == FatError::Busy { return Err(e); } /* READSIDE9 (SR10256): copy 0's claim refused = nothing written: a retry (`with_fat_lock_src`), never a rollback on the same busy device, which answered Io */ return Err(self.fat_word_rollback(sec, within, &olds[..=f as usize], e)); } // R14 (B): a failed copy (it may have landed) and every copy before it get their old word back
+            if let Err(e) = self.wr_sector(lba, &buf) {
+                // R14 (B): a failed copy (it may have landed) and every copy written before it get their old word back.
+                return Err(if e == FatError::Busy { e } else { self.fat_word_rollback(sec, within, &olds, f as usize, e) });
+            }
             FAT_WRITES.fetch_add(1, core::sync::atomic::Ordering::Relaxed); // SDHCMULTI2
         }
         Ok(())
@@ -7275,17 +7280,17 @@ impl FatFs {
                 if let Some(t) = lk {
                     if self.valid_cluster(t) && sec_of(t) >= lo && sec_of(t) <= hi { put(&mut sb, t, run[0]); } else { tail_sep = Some(t); }
                 }
-                // THE CHECK that tells "nothing was written" from "something was": a `Busy` from `wr_sectors` for copy 0. `write_sectors`
-                // answers Busy only when its FIRST chunk's claim was refused, and copy 0 is this claim's first write: `with_fat_lock_src`
-                // re-runs the closure. Any later failure (busy included) is rolled back and NOT re-run: busy when every copy reads as before, else Io.
-                let undo = |copies: u32, e: FatError| -> Result<bool, FatError> {
-                    match self.fat_span_rollback(lo, &orig, copies, e) { FatError::Busy => { undone.set(true); Ok(false) } e => Err(e) }
+                // Copy 0 last (SAFESAVE, LEDGER SR11306), as `free_chain`: it says which clusters are free, so until it is written the claim has
+                // not happened, and a disk that is busy half way is asked again: `with_fat_lock_src` re-runs the closure. Any other failure, and a
+                // busy after copy 0, is rolled back and NOT re-run: busy when every copy reads as before, else Io.
+                let undo = |from: u32, e: FatError| -> Result<bool, FatError> {
+                    match self.fat_span_rollback(lo, &orig, from, e) { FatError::Busy => { undone.set(true); Ok(false) } e => Err(e) }
                 };
-                for f in 0..self.num_fats as u64 {
-                    if let Err(e) = self.wr_sectors(self.fat_start + f * self.fat_sz as u64 + lo, &sb) { if f == 0 && e == FatError::Busy { return Err(e); } return undo(f as u32 + 1, e); } // R14 (B)
+                for f in (0..self.num_fats as u64).rev() {
+                    if let Err(e) = self.wr_sectors(self.fat_start + f * self.fat_sz as u64 + lo, &sb) { return if e == FatError::Busy { Err(e) } else { undo(f as u32, e) }; } // R14 (B)
                     FAT_WRITES.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
                 }
-                if let Some(t) = tail_sep { if let Err(e) = self.set_fat_entry_inner(t, run[0]) { return undo(self.num_fats as u32, e); } } // R14 (B): the tail link failed (its own copies rolled back): the run's copies too
+                if let Some(t) = tail_sep { if let Err(e) = self.set_fat_entry_inner(t, run[0]) { return undo(0, e); } } // R14 (B): the tail link failed (its own copies rolled back): the run's copies too
                 Ok(true)
             })?;
             if undone.get() { return Err(FatError::Busy); }
@@ -7454,9 +7459,9 @@ impl FatFs {
     /// whose write failed is included (a failed write may have landed). The caller holds the FAT lock. Answers `e`
     /// when every rollback write answered Ok (so a Busy stays true to "a Busy call mutated nothing", as the next
     /// reader sees it), else `Io`.
-    fn fat_word_rollback(&self, sec: u64, within: usize, olds: &[u32], e: FatError) -> FatError {
+    fn fat_word_rollback(&self, sec: u64, within: usize, olds: &[u32], from: usize, e: FatError) -> FatError {
         let mut ok = true;
-        for (k, &w) in olds.iter().enumerate() {
+        for (k, &w) in olds.iter().enumerate().skip(from) {
             let lba = self.fat_start + k as u64 * self.fat_sz as u64 + sec;
             let mut buf = [0u8; SECTOR_SIZE];
             if self.rd_sector(lba, &mut buf).is_err() {
@@ -7472,11 +7477,11 @@ impl FatFs {
         if ok { e } else { FatError::Io }
     }
 
-    /// R14 (B): write the FAT span `orig` (sectors from `lo`) back to copies `0..copies` after a failed claim. The
+    /// R14 (B): write the FAT span `orig` (sectors from `lo`) back to the copies from `from` on after a failed claim. The
     /// caller holds the FAT lock. Answers `e` when every rollback write answered Ok, else `Io`.
-    fn fat_span_rollback(&self, lo: u64, orig: &[u8], copies: u32, e: FatError) -> FatError {
+    fn fat_span_rollback(&self, lo: u64, orig: &[u8], from: u32, e: FatError) -> FatError {
         let mut ok = true;
-        for k in 0..copies as u64 {
+        for k in from as u64..self.num_fats as u64 {
             ok &= self.wr_sectors(self.fat_start + k * self.fat_sz as u64 + lo, orig).is_ok();
         }
         if ok { e } else { FatError::Io }

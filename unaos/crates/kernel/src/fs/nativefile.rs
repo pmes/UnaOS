@@ -91,7 +91,13 @@ pub fn errno(e: &VfsError) -> i64 {
     match e {
         VfsError::Backend("exists") => EEXIST,
         VfsError::Backend("not-empty") => ENOTEMPTY,
-        e => errno_of(e),
+        e => match errno_of(e) {
+            EIO => {
+                serial_println!("[nativefile] io refused err={:?}", e); // the program hears the number only
+                EIO
+            }
+            n => n,
+        },
     }
 }
 
@@ -321,7 +327,10 @@ impl OpenFile {
         match r {
             Ok(Ok(Reached::Medium)) => Ok(FILE_SYNC_MEDIUM),
             Ok(Ok(Reached::Sent)) => Ok(FILE_SYNC_SENT),
-            Ok(Err(_)) => Err(EIO),
+            Ok(Err(e)) => {
+                serial_println!("[nativefile] sync failed err={:?}", e);
+                Err(EIO)
+            }
             Err(e) => Err(errno(&e)),
         }
     }

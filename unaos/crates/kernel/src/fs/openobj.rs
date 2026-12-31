@@ -417,7 +417,11 @@ fn gone_check(id: u64) -> Result<State, VfsError> {
 
 /// A FAT step that failed: a busy device is [`BUSY`](crate::fs::vfs::BUSY) (ask again, SR10299), everything else `io`.
 fn fat_io(e: crate::fs::fat::FatError) -> VfsError {
-    VfsError::Backend(if matches!(e, crate::fs::fat::FatError::Busy) { crate::fs::vfs::BUSY } else { "io" })
+    if matches!(e, crate::fs::fat::FatError::Busy) {
+        return VfsError::Backend(crate::fs::vfs::BUSY);
+    }
+    serial_println!("[openobj] fat io err={:?}", e); // the caller hears -EIO only
+    VfsError::Backend("io")
 }
 
 static FAT_SERIAL: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(1);
