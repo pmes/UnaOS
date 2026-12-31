@@ -10,6 +10,7 @@
 //!   both         write OUT to 1 by the old SYS_WRITE and ERR to 2
 //!   late         sleep 200 ms, write one byte to 1, sleep 200 ms, end
 //!   pass <part>  start `<part>` with this program's own 0, 1 and 2, and end as it ended
+//!   extra        copy 7 to 40; end with 0 if 41 is the only other handle besides 0, 1 and 2, all null
 //!   see          end with 0 if it was started as leg `started` says; else with the number of the first thing that is not so
 
 use super::{arg, exit, nap, now, sys, wait, Line, Leg, COULD_NOT, PATH};
@@ -65,7 +66,7 @@ fn at(b: &[u8]) -> SpawnArg {
 fn request<'a>(words: &'a [SpawnArg], env: &'a [SpawnArg], cwd: &'a [u8], stdio: [u64; 3]) -> SpawnReq {
     SpawnReq {
         path: at(PATH), args: words.as_ptr() as u64, args_len: words.len() as u64, env: env.as_ptr() as u64, env_len: env.len() as u64,
-        cwd: at(cwd), stdio,
+        cwd: at(cwd), stdio, extra: 0, extra_len: 0,
     }
 }
 fn ask(r: &SpawnReq) -> i64 {
@@ -271,6 +272,29 @@ fn leg_started() -> Leg {
     Some(e == (WAIT_EXITED, 0))
 }
 
+/// Handles at numbers of the parent's choice; and the request without them.
+fn leg_extra() -> Leg {
+    let ([r0, w0], [r1, w1]) = (pipe()?, pipe()?);
+    let v = [at(b"waitpid"), at(b"extra")];
+    let more = [SpawnHandle { child: 40, handle: w1 }, SpawnHandle { child: 7, handle: r0 }, SpawnHandle { child: 41, handle: w1 }];
+    let pid = ask(&SpawnReq { extra: more.as_ptr() as u64, extra_len: 3, ..request(&v, &[], b"/", [HANDLE_NULL; 3]) });
+    if pid <= 0 {
+        Line::new().put(b"[childio] leg=extra spawn refused rc=").dec(pid).flush();
+        return None;
+    }
+    close(r0);
+    close(w1);
+    let sent = write_all(w0, OUT);
+    close(w0);
+    let ok = is_all(r1, OUT);
+    close(r1);
+    let e = ended(pid);
+    let v = [at(b"waitpid"), at(b"exit"), at(b"0")];
+    let r = SpawnReq { extra: 8, extra_len: 1, ..request(&v, &[], b"/", [HANDLE_NULL; 3]) }; // not looked at
+    let old = sys(SYS_SPAWN_REQ, &r as *const SpawnReq as u64, SPAWN_REQ_LEN_1 as u64, 0, 0);
+    Some(sent == 0 && ok && e == (WAIT_EXITED, 0) && old > 0 && ended(old) == (WAIT_EXITED, 0))
+}
+
 /// What a wrong request answers; nothing is started.
 fn leg_refused() -> Leg {
     let v = [at(b"waitpid"), at(b"exit"), at(b"0")];
@@ -282,6 +306,8 @@ fn leg_refused() -> Leg {
         }
         rc == want
     };
+    let extra = |l: &[SpawnHandle]| ask(&SpawnReq { extra: l.as_ptr() as u64, extra_len: l.len() as u64, ..good() });
+    let h = |child, handle| SpawnHandle { child, handle };
     let r = good();
     let size = sys(SYS_SPAWN_REQ, &r as *const SpawnReq as u64, SPAWN_REQ_LEN as u64 - 8, 0, 0);
     Some(
@@ -293,6 +319,11 @@ fn leg_refused() -> Leg {
             & is(b"file-folder", ask(&request(&v, &[], PATH, null)), ENOTDIR)
             & is(b"no-program", ask(&SpawnReq { path: at(b"/apps/NOT-THERE.ELF"), ..good() }), ENOENT)
             & is(b"folder-program", ask(&SpawnReq { path: at(b"/apps"), ..good() }), EISDIR)
+            & is(b"extra-stdio", extra(&[h(2, 0)]), EINVAL)
+            & is(b"extra-high", extra(&[h(1024, 0)]), EINVAL)
+            & is(b"extra-twice", extra(&[h(5, 0), h(6, 0), h(5, 1)]), EINVAL)
+            & is(b"extra-handle", extra(&[h(5, 0), h(6, 999)]), EBADF)
+            & is(b"extra-null", extra(&[h(5, HANDLE_NULL)]), EBADF)
             & is(b"pipe-pointer", sys(SYS_PIPE, 8, 0, 0, 0), EFAULT),
     )
 }
@@ -340,8 +371,8 @@ fn leg_console() -> Leg {
 
 pub fn legs() -> ! {
     // In the order of their bits; `tests childio` names them in the same order.
-    let legs: [fn() -> Leg; 11] = [
-        leg_full, leg_apart, leg_closed, leg_gone, leg_broken, leg_inherit, leg_poll, leg_started, leg_refused, leg_killed, leg_console,
+    let legs: [fn() -> Leg; 12] = [
+        leg_full, leg_apart, leg_closed, leg_gone, leg_broken, leg_inherit, leg_poll, leg_started, leg_refused, leg_killed, leg_console, leg_extra,
     ];
     let (mut ran, mut passed) = (0u64, 0u64);
     for (i, f) in legs.iter().enumerate() {
@@ -448,6 +479,18 @@ pub fn part(part: &[u8]) {
         b"pass" => {
             let Some(pid) = start(&[arg(2)], [0, 1, 2]) else { exit(COULD_NOT) };
             exit(ended(pid).1)
+        }
+        b"extra" => {
+            let null = FILE_KIND_NULL as i64;
+            let only = [kind(0), kind(1), kind(2)] == [null; 3] && (3..1024).all(|h| h == 7 || h == 40 || h == 41 || kind(h) == EBADF);
+            let mut b = [0u8; 64];
+            loop {
+                match read(7, &mut b) {
+                    0 => exit(!only as u64),
+                    k if k > 0 && write_all(40, &b[..k as usize]) == 0 => {}
+                    _ => exit(COULD_NOT),
+                }
+            }
         }
         b"see" => exit(see()),
         _ => {}

@@ -26,7 +26,7 @@ const LEGS: [&str; 15] = [
 /// The status packs `ran` above `passed`, this many bits each.
 const RAN_SHIFT: u32 = 15;
 const _: () = assert!(LEGS.len() <= RAN_SHIFT as usize && IO_LEGS.len() <= IO_RAN_SHIFT as usize);
-const IO_LEGS: [&str; 11] = ["full", "apart", "closed", "gone", "broken", "inherit", "poll", "started", "refused", "killed", "console"];
+const IO_LEGS: [&str; 12] = ["full", "apart", "closed", "gone", "broken", "inherit", "poll", "started", "refused", "killed", "console", "extra"];
 const IO_RAN_SHIFT: u32 = 16;
 /// Records the program's children leave behind by ending first: `nest` one, `leave` three.
 const LEFT_BEHIND: u64 = 4;

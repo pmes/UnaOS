@@ -16,7 +16,7 @@ extern crate alloc;
 
 use alloc::string::String;
 use alloc::vec::Vec;
-use una_abi::{E2BIG, EINVAL, ENOENT, ENOMEM, SPAWN_PATH_MAX, SPAWN_REQ_LEN, SPAWN_WORDS_MAX, SpawnArg};
+use una_abi::{E2BIG, EINVAL, ENOENT, ENOMEM, FILE_HANDLES_MAX, SPAWN_PATH_MAX, SPAWN_REQ_LEN, SPAWN_REQ_LEN_1, SPAWN_WORDS_MAX, SpawnArg, SpawnHandle};
 
 /// The calling program's memory.
 pub trait Memory {
@@ -54,16 +54,19 @@ pub struct Request {
     pub cwd: Option<String>,
     /// The caller's handles for the child's 0, 1 and 2, not looked at.
     pub stdio: [u64; 3],
+    /// More of them, not looked at, in the order of their numbers in the child: each once, from 3 on.
+    pub extra: Vec<SpawnHandle>,
 }
 
 /// Read the request of `size` bytes at `va`.
 pub fn read(mem: &mut impl Memory, va: u64, size: u64) -> Result<Request, Refused> {
-    if size != SPAWN_REQ_LEN as u64 {
-        return refused(EINVAL, "size");
-    }
-    let mut raw = [0; SPAWN_REQ_LEN];
-    mem.read(&mut raw, va).map_err(|errno| Refused { errno, part: "request" })?;
-    let [path_ptr, path_len, args, args_len, env, env_len, cwd_ptr, cwd_len, s0, s1, s2] = words(&raw);
+    let size = match usize::try_from(size) {
+        Ok(n @ (SPAWN_REQ_LEN_1 | SPAWN_REQ_LEN)) => n,
+        _ => return refused(EINVAL, "size"),
+    };
+    let mut raw = [0; SPAWN_REQ_LEN]; // what an older request does not have is none
+    mem.read(&mut raw[..size], va).map_err(|errno| Refused { errno, part: "request" })?;
+    let [path_ptr, path_len, args, args_len, env, env_len, cwd_ptr, cwd_len, s0, s1, s2, extra, extra_len] = words(&raw);
     let path = path_at(mem, SpawnArg { ptr: path_ptr, len: path_len }, "path")?;
     if path.is_empty() {
         return refused(ENOENT, "path");
@@ -82,7 +85,37 @@ pub fn read(mem: &mut impl Memory, va: u64, size: u64) -> Result<Request, Refuse
         }
         add(&mut vars, &s, "env")
     })?;
-    Ok(Request { path, args: argv, env: vars, cwd: (!cwd.is_empty()).then_some(cwd), stdio: [s0, s1, s2] })
+    Ok(Request { path, args: argv, env: vars, cwd: (!cwd.is_empty()).then_some(cwd), stdio: [s0, s1, s2], extra: handles(mem, extra, extra_len)? })
+}
+
+/// The `count` [`SpawnHandle`]s at `va`, by their numbers.
+fn handles(mem: &mut impl Memory, va: u64, count: u64) -> Result<Vec<SpawnHandle>, Refused> {
+    let Some(count) = usize::try_from(count).ok().filter(|n| *n <= FILE_HANDLES_MAX - 3) else {
+        return refused(EINVAL, "extra-count");
+    };
+    let mut all = Vec::new();
+    all.try_reserve_exact(count).or(refused(ENOMEM, "extra"))?;
+    let mut raw = [0; 32 * core::mem::size_of::<SpawnHandle>()];
+    let mut va = va;
+    while all.len() < count {
+        let n = (count - all.len()).min(32);
+        let raw = &mut raw[..n * core::mem::size_of::<SpawnHandle>()];
+        mem.read(raw, va).map_err(|errno| Refused { errno, part: "extra" })?;
+        for d in raw.chunks_exact(core::mem::size_of::<SpawnHandle>()) {
+            let [child, handle] = words(d);
+            match child {
+                0..=2 => return refused(EINVAL, "extra-number-is-stdio"),
+                n if n >= FILE_HANDLES_MAX as u64 => return refused(EINVAL, "extra-number-too-high"),
+                _ => all.push(SpawnHandle { child, handle }),
+            }
+        }
+        va = va.wrapping_add(raw.len() as u64); // as in `list`
+    }
+    all.sort_unstable_by_key(|h| h.child);
+    if all.windows(2).any(|w| w[0].child == w[1].child) {
+        return refused(EINVAL, "extra-number-twice");
+    }
+    Ok(all)
 }
 
 /// `s` and its zero byte.

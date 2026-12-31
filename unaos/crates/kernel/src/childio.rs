@@ -363,6 +363,10 @@ pub struct Plan {
     from: Tenant,
     /// The child's 0, 1 and 2; the first carries its words, the second its environment.
     stdio: [Using; 3],
+    /// Its other handles and their numbers.
+    extra: Vec<(usize, Using)>,
+    /// Room for its table, so that nothing can fail once there is a child.
+    table: Vec<Option<ObjectRef>>,
     folder: Option<String>,
     program: String,
 }
@@ -371,8 +375,14 @@ impl Plan {
     /// The child has a row and has not run.
     pub fn begin(self, row: usize) {
         let [(o0, args), (o1, env), (o2, _)] = self.stdio.map(Using::take);
+        let mut table = self.table;
+        table.extend([Some(o0), Some(o1), Some(o2)]);
+        for (number, u) in self.extra {
+            table.resize_with(number, || None); // in the order of their numbers
+            table.push(Some(u.take().0));
+        }
         startinfo::set(row, StartInfo { env, args, folder: self.folder, program: Some(self.program) });
-        handle::start(row, [o0, o1, o2], self.from);
+        handle::start(row, table, self.from);
     }
 }
 
@@ -407,6 +417,14 @@ fn sys_spawn_req(c: &Caller, me: Tenant, launch: Launch, va: u64, size: u64) -> 
     };
     let words = page_words(&r.args);
     let stdio = [using(h0, r.args)?, using(h1, r.env)?, using(h2, Vec::new())?];
+    let mut extra = Vec::new();
+    extra.try_reserve_exact(r.extra.len()).map_err(|_| refused(&r.path, "extra", ENOMEM))?;
+    for h in &r.extra {
+        let u = handle::get(c.row, h.handle).and_then(|o| Using::new(c.row, o, Vec::new()));
+        extra.push((h.child as usize, u.map_err(|e| refused(&r.path, "extra-handle", e))?));
+    }
+    let mut table = Vec::new();
+    table.try_reserve_exact(r.extra.last().map_or(3, |h| h.child as usize + 1)).map_err(|_| refused(&r.path, "extra", ENOMEM))?;
     let program = whole(&r.path).map_err(|e| refused(&r.path, "path", e))?;
     let folder = r.cwd.as_deref().map(|d| {
         let d = whole(d)?;
@@ -414,7 +432,7 @@ fn sys_spawn_req(c: &Caller, me: Tenant, launch: Launch, va: u64, size: u64) -> 
     });
     let folder = folder.transpose().map_err(|e| refused(&r.path, "cwd", e))?;
     let path = program.clone();
-    launch(&path, &words, &who, Plan { from: me, stdio, folder, program }).map(|pid| pid as i64).map_err(|(e, why)| refused(&path, why, e))
+    launch(&path, &words, &who, Plan { from: me, stdio, extra, table, folder, program }).map(|pid| pid as i64).map_err(|(e, why)| refused(&path, why, e))
 }
 
 /// The calls of una-abi's SPAWNREQ block. `me` is the calling program.

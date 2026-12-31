@@ -3864,15 +3864,18 @@ const _: () = assert!(SYS_WAIT_PID == SYS_WIN_SET_TITLE + 1 && core::mem::size_o
 // are the program's own table's (0 its input, 1 its output, 2 its error output).
 // =================================================================================================
 
-/// `SYS_SPAWN_REQ(req, len) -> pid / -errno`: start a program as the [`SpawnReq`] at `req` says; `len` is [`SPAWN_REQ_LEN`].
+/// `SYS_SPAWN_REQ(req, len) -> pid / -errno`: start a program as the [`SpawnReq`] at `req` says; `len` is
+/// [`SPAWN_REQ_LEN`], or [`SPAWN_REQ_LEN_1`] for one that ends with `stdio`.
 ///
-/// The child has the three handles of `stdio` as its 0, 1 and 2, and no other. They are duplicates: the caller still has,
+/// The child has the three handles of `stdio` as its 0, 1 and 2, those of `extra` at the numbers it names, and no other.
+/// They are duplicates: the caller still has,
 /// and must close, its own. The caller's console among them stays the caller's: what the child writes goes where the
 /// caller's own output goes, and what is typed to the caller the child can read. Words that do not fit the args page are
 /// only in SYS_START_INFO's `START_ARGS`, and the page then has none. The child belongs to the caller: [`SYS_WAIT_PID`] and [`SYS_KILL`] work on it whatever its
 /// handles are. All that concerns the child is in place before it runs.
 ///
-/// -EINVAL (another `len`, a path or a word that is no text, a variable without a name), -EFAULT, -EBADF (a handle), -E2BIG
+/// -EINVAL (another `len`, a path or a word that is no text, a variable without a name, an extra number that is below 3,
+/// too high or there twice), -EFAULT, -EBADF (a handle), -E2BIG
 /// (over [`SPAWN_WORDS_MAX`]), -ENOENT, -EACCES, -EISDIR, -ENOEXEC (the file), -ENOTDIR, -ENOENT (`cwd` is no folder),
 /// -ENOMEM, -EAGAIN (no room for one more program now).
 pub const SYS_SPAWN_REQ: u64 = 83;
@@ -3904,8 +3907,23 @@ pub struct SpawnReq {
     /// The child's working folder. Empty for the user's home, or none without a login.
     pub cwd: SpawnArg,
     pub stdio: [u64; 3],
+    /// `extra_len` [`SpawnHandle`]s (a count, not bytes): more handles for the child. With 0 it is not looked at.
+    pub extra: u64,
+    pub extra_len: u64,
 }
-pub const SPAWN_REQ_LEN: usize = 88;
+pub const SPAWN_REQ_LEN: usize = 104;
+/// A request without `extra`.
+pub const SPAWN_REQ_LEN_1: usize = 88;
+
+/// One more handle for the child.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SpawnHandle {
+    /// Its number in the child: 3 or more, below [`FILE_HANDLES_MAX`], each once.
+    pub child: u64,
+    /// The caller's handle, for as many numbers as wanted. Not [`HANDLE_NULL`].
+    pub handle: u64,
+}
 pub const SPAWN_PATH_MAX: usize = 4096;
 /// Bytes of all words and variables together, each with the zero byte that ends it.
 pub const SPAWN_WORDS_MAX: usize = 2 << 20;
@@ -3923,7 +3941,7 @@ pub struct PollItem {
 pub const POLL_ITEM_LEN: usize = 16;
 /// The most items of one call: one for each handle a program can have.
 pub const POLL_MAX: usize = 1024;
-const _: () = assert!(core::mem::size_of::<SpawnReq>() == SPAWN_REQ_LEN && core::mem::size_of::<PollItem>() == POLL_ITEM_LEN);
+const _: () = assert!(core::mem::size_of::<SpawnReq>() == SPAWN_REQ_LEN && core::mem::size_of::<SpawnHandle>() == 16 && core::mem::offset_of!(SpawnReq, extra) == SPAWN_REQ_LEN_1 && core::mem::size_of::<PollItem>() == POLL_ITEM_LEN);
 
 // NATIVETHREADS — what a threaded native program needs (Rust's std: thread, thread_local, Mutex, Condvar, park). Older
 // programs are unchanged: 21/22/23 (spawn, exit, join) and 26 (futex) keep their meaning. On both arches SYS_EXIT ends

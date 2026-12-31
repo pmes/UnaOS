@@ -49,7 +49,12 @@ impl Prog {
     fn ask(&mut self, path: [u64; 2], args: [u64; 2], env: [u64; 2], cwd: [u64; 2]) -> Result<spawn_core::Request, Refused> {
         let w = [path, args, env, cwd].concat();
         let va = self.nums(&[&w[..], &[7, HANDLE_NULL, 9]].concat());
-        self.read(va, SPAWN_REQ_LEN as u64)
+        self.read(va, SPAWN_REQ_LEN_1 as u64)
+    }
+    fn extra(&mut self, extra: [u64; 2]) -> Result<Vec<(u64, u64)>, Refused> {
+        let path = self.arg(b"/a");
+        let va = self.nums(&[&path[..], &[0; 9], &extra].concat());
+        self.read(va, SPAWN_REQ_LEN as u64).map(|r| r.extra.iter().map(|h| (h.child, h.handle)).collect())
     }
 }
 
@@ -69,6 +74,7 @@ fn the_whole_request_arrives() {
     assert_eq!(r.args, "rustc\0\0zwei €\0".as_bytes());
     assert_eq!(r.env, b"A=1\0B=\0C=x=y\0");
     assert_eq!(r.stdio, [7, HANDLE_NULL, 9]);
+    assert_eq!(r.extra, []);
 }
 
 #[test]
@@ -91,7 +97,7 @@ fn more_than_one_batch_of_words_keeps_its_order() {
 #[test]
 fn another_size_is_refused_unread() {
     let mut p = Prog::new();
-    for size in [0, SPAWN_REQ_LEN as u64 - 1, SPAWN_REQ_LEN as u64 + 1, u64::MAX] {
+    for size in [0, 87, 89, 96, 103, 105, 1 << 32 | 88, u64::MAX] {
         assert_eq!(p.read(BASE, size), no(EINVAL, "size"));
     }
     assert_eq!(p.reads, 0);
@@ -143,7 +149,7 @@ fn words_are_text_and_variables_have_a_name() {
 fn a_count_or_a_length_beyond_the_bound_reads_nothing_for_it() {
     let mut p = Prog::new();
     let path = p.arg(b"/a");
-    let small = SPAWN_REQ_LEN + 2;
+    let small = SPAWN_REQ_LEN_1 + 2;
     for n in [SPAWN_WORDS_MAX as u64 + 1, u64::MAX / 16 + 1, u64::MAX] {
         p.reads = 0;
         assert_eq!(p.ask(path, [BASE, n], NONE, NONE), no(E2BIG, "args"));
@@ -171,4 +177,37 @@ fn the_bound_is_one_for_words_and_variables_and_is_reached() {
     let (fits, over) = ([p.nums(&[var, half]), 1], [p.nums(&[var, half + 1]), 1]);
     assert!(p.ask(path, args, fits, NONE).is_ok());
     assert_eq!(p.ask(path, args, over, NONE), no(E2BIG, "env"));
+}
+
+#[test]
+fn more_handles_come_by_their_numbers() {
+    let mut p = Prog::new();
+    assert_eq!(p.extra(NONE), Ok(vec![]));
+    let l = p.nums(&[40, 5, 3, 0, 1023, 5]);
+    assert_eq!(p.extra([l, 3]), Ok(vec![(3, 0), (40, 5), (1023, 5)]));
+    let all: Vec<u64> = (3..1024).rev().flat_map(|n| [n, n + 1]).collect();
+    let l = p.nums(&all);
+    assert_eq!(p.extra([l, 1021]), Ok((3..1024).map(|n| (n, n + 1)).collect()));
+}
+
+#[test]
+fn a_wrong_number_for_a_handle_is_named() {
+    let mut p = Prog::new();
+    let no = |part| Err(Refused { errno: EINVAL, part });
+    for n in 0..3 {
+        let l = p.nums(&[3, 9, n, 9]);
+        assert_eq!(p.extra([l, 2]), no("extra-number-is-stdio"));
+    }
+    for n in [1024, u64::MAX] {
+        let l = p.nums(&[n, 9]);
+        assert_eq!(p.extra([l, 1]), no("extra-number-too-high"));
+    }
+    let l = p.nums(&[7, 1, 8, 1, 7, 2]);
+    assert_eq!(p.extra([l, 3]), no("extra-number-twice"));
+    for n in [1022, u64::MAX] {
+        p.reads = 0;
+        assert_eq!(p.extra([l, n]), no("extra-count"));
+        assert_eq!(p.reads, SPAWN_REQ_LEN + 2);
+    }
+    assert_eq!(p.extra([8, 1]), Err(Refused { errno: EFAULT, part: "extra" }));
 }

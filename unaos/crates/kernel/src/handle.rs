@@ -119,13 +119,12 @@ static ROWS: SlotVec<crate::sync::Mutex<Row>> = SlotVec::new(row_new, row_new())
 fn with<R>(row: usize, f: impl FnOnce(&mut Vec<Option<ObjectRef>>) -> R) -> R {
     let begun = crate::arch::without_interrupts(|| ROWS[row].lock().begun);
     if !begun {
-        begin(row, [console(), console(), console()], false);
+        begin(row, alloc::vec![Some(console()), Some(console()), Some(console())], false);
     }
     crate::arch::without_interrupts(|| f(&mut ROWS[row].lock().files))
 }
 
-fn begin(row: usize, objs: [ObjectRef; 3], anew: bool) {
-    let mut v: Vec<Option<ObjectRef>> = objs.into_iter().map(Some).collect();
+fn begin(row: usize, mut v: Vec<Option<ObjectRef>>, anew: bool) {
     crate::arch::without_interrupts(|| {
         let mut r = ROWS[row].lock();
         if anew || !r.begun {
@@ -141,10 +140,15 @@ pub fn warm(row: usize) {
     crate::startinfo::warm(row);
 }
 
-/// A new program's 0, 1 and 2, before it can run, from the program `from`. A console stays `from`'s, and the child shares it;
+/// A new program's handles, 0, 1 and 2 among them, before it can run, from the program `from`. A console stays `from`'s, and the child shares it;
 /// what one of them had half typed or half written stays its own.
-pub fn start(row: usize, objs: [ObjectRef; 3], from: Tenant) {
-    begin(row, objs.map(|o| o.for_child(from).unwrap_or(o)), true);
+pub fn start(row: usize, mut all: Vec<Option<ObjectRef>>, from: Tenant) {
+    for o in all.iter_mut().flatten() {
+        if let Some(own) = o.for_child(from) {
+            *o = own;
+        }
+    }
+    begin(row, all, true);
 }
 
 /// Did another program give this one its 0, 1 and 2? Then its older calls write to them too.
