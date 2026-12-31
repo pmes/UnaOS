@@ -33,7 +33,7 @@ pub fn active() -> bool {
 fn owner_is_kernel(id: u64) -> Option<bool> {
     use ::unafs::inode::AttributeValue;
     crate::fs::unafs::with_unafs_read(|fs| match fs.read_inode(id) {
-        Ok(ino) => Some(matches!(ino.attributes.get("owner"), Some(AttributeValue::String(s)) if s == crate::fs::vfs::KERNEL_PRINCIPAL)),
+        Ok(ino) => ino.row("owner").ok().map(|r| matches!(r, Some(AttributeValue::String(s)) if s == crate::fs::vfs::KERNEL_PRINCIPAL)), // ROWDOUBT (SR10913)
         Err(_) => None,
     })
     .unwrap_or(None)

@@ -277,6 +277,21 @@ impl Inode {
             || (spill && !self.chunks.is_empty() && fits(stored + SPILL_TRAILER_RESERVE)))
     }
 
+    /// ROWDOUBT (SR10913): the attribute `key` as a rule about access must ask for it. `Err` = the row is there, or can have
+    /// been, and is not in its place (stored apart, or the record was not read whole): a doubt, never "none".
+    pub fn row(&self, key: &str) -> Result<Option<&AttributeValue>, InodeError> {
+        match self.attributes.get(key) {
+            Some(v) => Ok(Some(v)),
+            None if self.unread || self.large_attributes.contains_key(key) => Err(InodeError::BadMeta("an attribute row in doubt")),
+            None => Ok(None),
+        }
+    }
+
+    /// [`row`](Self::row) as one level of an owner walk: is it here, or in doubt?
+    pub fn has_row(&self, key: &str) -> Result<bool, ()> {
+        self.row(key).map(|r| r.is_some()).map_err(|_| ())
+    }
+
     /// Create a new Inode with the given ID and default File kind.
     pub fn new(id: u64, kind: FileKind) -> Self {
         Self {

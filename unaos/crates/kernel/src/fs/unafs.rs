@@ -1544,18 +1544,18 @@ pub fn native_acl_read_on(fs: &mut KernelUnaFS, dir_lba: u64, dir_off: u32) -> R
 
 /// K6: extract a [`NativeAclRow`] from an already-resolved ACL-file inode. A row with no `owner` / `name`
 /// attribute is `Ok(None)` (public / not an ACL: content that READ, SECURITY's doubt rule). An inode that does not
-/// read is `Err` (BUSYLEFT SR10242). Shared by the single-row read and the scan.
+/// read is `Err` (BUSYLEFT SR10242), and so is a row that is there and not in its place (ROWDOUBT SR10913). Shared by the single-row read and the scan.
 fn native_acl_row_of(fs: &mut KernelUnaFS, id: u64, dir_lba: u64, dir_off: u32) -> Result<Option<NativeAclRow>, AclUnreadable> {
     let ino = fs.read_inode(id).map_err(|_| AclUnreadable::failed("row"))?;
-    let owner = match ino.attributes.get("owner") {
+    let owner = match ino.row("owner").map_err(|_| AclUnreadable::failed("row"))? {
         Some(AttributeValue::String(s)) => s.as_bytes().to_vec(),
         _ => return Ok(None),
     };
-    let name = match ino.attributes.get("name") {
+    let name = match ino.row("name").map_err(|_| AclUnreadable::failed("row"))? {
         Some(AttributeValue::String(s)) => s.clone(),
         _ => return Ok(None),
     };
-    let first_cluster = match ino.attributes.get("fc") {
+    let first_cluster = match ino.row("fc").map_err(|_| AclUnreadable::failed("row"))? {
         Some(AttributeValue::Int(v)) => *v as u32,
         _ => 0,
     };
@@ -7166,8 +7166,10 @@ pub fn effective_row(fs: &mut KernelUnaFS, ino: &::unafs::inode::Inode, path: Op
 /// [`effective_row`] without the seal question: the object's own row, else its nearest ancestor's.
 pub fn unsealed_row(fs: &mut KernelUnaFS, ino: &::unafs::inode::Inode, path: Option<&str>) -> EffRow {
     use ::unafs::superblock::ROOT_INODE_ID;
-    if ino.attributes.contains_key("owner") {
-        return EffRow::Row(ino.clone());
+    match ino.has_row("owner") {
+        Ok(true) => return EffRow::Row(ino.clone()),
+        Ok(false) => {}
+        Err(()) => return EffRow::Doubt, // ROWDOUBT (SR10913)
     }
     if let Some(h) = rowcache_get(fs, ino.id) {
         if h == 0 {
@@ -7250,11 +7252,11 @@ pub fn unsealed_row(fs: &mut KernelUnaFS, ino: &::unafs::inode::Inode, path: Opt
                     next = Next::Prefix(depth);
                 }
             }
-            let has = i.attributes.contains_key("owner");
-            if has {
+            let has = i.has_row("owner"); // ROWDOUBT (SR10913): a row in doubt ends the walk as a Doubt
+            if has == Ok(true) {
                 held = Some(i);
             }
-            Some(Ok(has))
+            Some(has)
         });
         pathauth_core::nearest_row(levels, pathauth_core::WALK_MAX)
     };
@@ -7464,6 +7466,9 @@ fn sealcache_put(fs: &KernelUnaFS, id: u64, top: u64) {
 /// none and is asked by the path's prefixes. No path, an unreadable level, a cycle: a doubt.
 fn sealed_above(fs: &mut KernelUnaFS, ino: &::unafs::inode::Inode, path: Option<&str>) -> Seal {
     use ::unafs::superblock::ROOT_INODE_ID;
+    if ino.has_row("owner").is_err() {
+        return Seal::Doubt; // ROWDOUBT (SR10913): it may have been the seal
+    }
     if is_sealed(ino) {
         return Seal::Sealed(ino.clone());
     }
@@ -7485,6 +7490,9 @@ fn sealed_above(fs: &mut KernelUnaFS, ino: &::unafs::inode::Inode, path: Option<
         let mut id = first;
         for _ in 0..pathauth_core::SEAL_WALK_MAX {
             let Ok(i) = fs.read_inode(id) else { return Seal::Doubt };
+            if i.has_row("owner").is_err() {
+                return Seal::Doubt;
+            }
             if is_sealed(&i) {
                 sealcache_put(fs, first, i.id);
                 return Seal::Sealed(i);
@@ -7509,6 +7517,9 @@ fn sealed_by_path(fs: &mut KernelUnaFS, path: Option<&str>) -> Seal {
     while let Some(i) = t.rfind('/') {
         t = &t[..i];
         let Ok(ino) = fs.resolve_path(if t.is_empty() { "/" } else { t }).map_err(|_| ()).and_then(|id| fs.read_inode(id).map_err(|_| ())) else { return Seal::Doubt };
+        if ino.has_row("owner").is_err() {
+            return Seal::Doubt;
+        }
         if is_sealed(&ino) {
             return Seal::Sealed(ino);
         }
@@ -8572,7 +8583,7 @@ pub fn read_beside(handle: block::BlockHandle, path: &str, max: usize) -> Result
         Err(e) => return Err(answer_of(&MountError::Fs(e))),
     };
     let ino = fs.read_inode(id).map_err(|e| answer_of(&MountError::Fs(e)))?;
-    if !matches!(ino.attributes.get("owner"), Some(::unafs::inode::AttributeValue::String(s)) if s == KERNEL_PRINCIPAL) {
+    if !matches!(ino.row("owner").map_err(|_| Answer::Damaged)?, Some(::unafs::inode::AttributeValue::String(s)) if s == KERNEL_PRINCIPAL) {
         return Ok(None);
     }
     if ino.size > max as u64 {

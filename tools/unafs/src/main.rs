@@ -688,6 +688,9 @@ fn print_damage(r: &unafs::fsck::FsckReport) {
     if !r.short_blocks.is_empty() {
         println!("  counted too low      : {}", r.short_blocks.len());
     }
+    for (id, key) in &r.damaged_rows {
+        println!("  damaged attribute    : inode {id} '{key}' (set it anew or remove it)");
+    }
     if r.in_doubt() {
         println!("  damaged inodes       : {:?} (snapshots {:?})", r.damaged_inodes, r.damaged_snapshots);
         println!("  blocks held          : {} (in use, no readable record names them)", r.held_blocks.len());
@@ -1380,9 +1383,11 @@ async fn main() -> Result<()> {
                 }
                 Ok(live) => {
                     if as_principal != "kernel" {
-                        if let Some(unafs::AttributeValue::String(owner)) =
-                            live.attributes.get("owner")
-                        {
+                        // ROWDOUBT (SR10913): a row that is there and cannot be read is a doubt, not "public".
+                        let row = live
+                            .row("owner")
+                            .map_err(|_| anyhow::anyhow!("{}: refused — its owner row cannot be read", path))?;
+                        if let Some(unafs::AttributeValue::String(owner)) = row {
                             // Rights-aware: only `rw`/`r` carry the read right
                             // (rights_from_native: rw->R|W, r->R, w->W, else 0).
                             let grant_reads = matches!(

@@ -3139,14 +3139,23 @@ impl<D: BlockDevice> UnaFS<D> {
     pub fn read_inode(&mut self, id: u64) -> Result<Inode, FileSystemError> {
         self.read_gate()?; // UNAFSCONTRACT2 (SR10246): the committed tree only
         let bc = self.superblock.block_count;
-        Self::read_inode_via(&mut self.device, &self.fresh_held, bc, &self.imap, id)
+        let i = Self::read_inode_via(&mut self.device, &self.fresh_held, bc, &self.imap, id)?;
+        Ok(self.of_later_build(i))
+    }
+
+    /// ROWDOUBT (SR10913): a volume with a ROCOMPAT bit this build does not know is read only here, and bytes after the parts it
+    /// knows are a later build's, not damage.
+    fn of_later_build(&self, mut inode: Inode) -> Inode {
+        inode.unread &= !self.read_only();
+        inode
     }
 
     /// An inode and the blocks that hold its own metadata (fsck's walk).
     pub(crate) fn read_inode_index(&mut self, id: u64) -> Result<(Inode, ExtentList), FileSystemError> {
         self.read_gate()?;
         let bc = self.superblock.block_count;
-        Self::read_inode_full_via(&mut self.device, &self.fresh_held, bc, &self.imap, id)
+        let (i, index) = Self::read_inode_full_via(&mut self.device, &self.fresh_held, bc, &self.imap, id)?;
+        Ok((self.of_later_build(i), index))
     }
 
     /// Read an Inode by LOGICAL id, resolving the id through an EXPLICIT inode
@@ -5057,7 +5066,7 @@ impl<D: BlockDevice> UnaFS<D> {
 
         // The value being replaced (if any) leaves the index: read it BEFORE
         // its spilled extents are released.
-        let old = self.attribute_of(&inode, key)?;
+        let old = self.old_value(&inode, key)?;
 
         if let Some(extents) = inode.large_attributes.remove(key) {
             self.decref_extents(&extents);
@@ -5652,7 +5661,7 @@ impl<D: BlockDevice> UnaFS<D> {
             return Err(FileSystemError::AttributeNotFound);
         }
 
-        let old = self.attribute_of(&inode, key)?;
+        let old = self.old_value(&inode, key)?;
         let removes: Vec<IndexFact> = old.iter().map(|v| IndexFact::new(key, v, inode_id)).collect();
         self.index_apply(&removes, &[])?;
 
@@ -5820,7 +5829,7 @@ impl<D: BlockDevice> UnaFS<D> {
                 // blocks — a snapshot references every block its root reaches,
                 // and missing either would let a later drop free live storage.
                 let (inode, index) = Self::reconstruct_inode(&mut self.device, &self.fresh_held, block_count, &ib)?;
-                if inode.unread {
+                if inode.unread && !self.read_only() {
                     whole = false;
                     continue;
                 }
@@ -6867,6 +6876,16 @@ impl<D: BlockDevice> UnaFS<D> {
         Ok(None)
     }
 
+    /// The value a set, a remove or a delete takes out of the index. ROWDOUBT (SR10913): one that cannot be decoded is `None`, or
+    /// nobody could mend the row or delete the file. Its index entry stays behind; a query asks the inode again, and
+    /// `fsck --repair` scrubs what a deleted inode left.
+    fn old_value(&mut self, inode: &Inode, key: &str) -> Result<Option<AttributeValue>, FileSystemError> {
+        match self.attribute_of(inode, key) {
+            Err(FileSystemError::InvalidAttributeData | FileSystemError::CorruptVolume(_)) => Ok(None),
+            r => r,
+        }
+    }
+
     /// Every index fact an inode contributes (one per attribute).
     fn facts_of(&mut self, inode: &Inode) -> Result<Vec<IndexFact>, FileSystemError> {
         let mut out = Vec::new();
@@ -6877,7 +6896,7 @@ impl<D: BlockDevice> UnaFS<D> {
             if inode.attributes.contains_key(&k) {
                 continue;
             }
-            if let Some(v) = self.attribute_of(inode, &k)? {
+            if let Some(v) = self.old_value(inode, &k)? {
                 out.push(IndexFact::new(&k, &v, inode.id));
             }
         }

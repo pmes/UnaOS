@@ -97,6 +97,9 @@ pub struct FsckReport {
     /// FSCKFREE (SR10912): with damage, the blocks in use that no readable record names. They can be the damaged file's, so
     /// they stay in use; `leaked_blocks` is empty then.
     pub held_blocks: Vec<u64>,
+    /// ROWDOUBT (SR10913): attributes that cannot be read, by inode and key: stored apart and the value there does not decode, or an
+    /// access row (`owner`, `grants:`) stored apart at all. A repair leaves them; setting or removing the row mends it.
+    pub damaged_rows: Vec<(u64, alloc::string::String)>,
     /// FSCKFREE (SR10912): blocks named more often than the map counts them; a repair raises the count.
     pub short_blocks: Vec<u64>,
 }
@@ -113,6 +116,7 @@ impl FsckReport {
             && !self.versions_flag_missing
             && !self.dirty_journal
             && self.short_blocks.is_empty()
+            && self.damaged_rows.is_empty()
             && !self.in_doubt()
     }
 
@@ -264,19 +268,26 @@ impl<D: BlockDevice> UnaFS<D> {
                 }
             }
         }
+        let mut damaged_rows = Vec::new();
         for (block, id, key) in core::mem::take(&mut walk.ends) {
-            if leaked_blocks.binary_search(&block).is_err() || walk.damaged.contains(&id) {
+            if walk.damaged.contains(&id) {
                 continue;
             }
             let lost = match key {
                 None => true,
-                Some(k) => match self.get_attribute(id, &k) {
-                    Ok(_) => false,
-                    Err(e) if of_the_record(&e) => true,
-                    Err(e) => return Err(e),
-                },
+                Some(k) => {
+                    let lost = match self.get_attribute(id, &k) {
+                        Ok(_) => false,
+                        Err(e) if of_the_record(&e) => true,
+                        Err(e) => return Err(e),
+                    };
+                    if lost || k == "owner" || k.starts_with("grants:") {
+                        damaged_rows.push((id, k));
+                    }
+                    lost
+                }
             };
-            if lost {
+            if lost && leaked_blocks.binary_search(&block).is_ok() {
                 walk.damaged.insert(id);
             }
         }
@@ -289,6 +300,7 @@ impl<D: BlockDevice> UnaFS<D> {
                 short_blocks,
                 damaged_inodes: walk.damaged.into_iter().collect(),
                 damaged_snapshots: walk.snapshots,
+                damaged_rows,
                 ..FsckReport::default()
             });
         }
@@ -324,6 +336,7 @@ impl<D: BlockDevice> UnaFS<D> {
             version_ledger_stale: ledger_stale,
             versions_flag_missing: census.versions > 0 && self.rocompat() & crate::root::ROOT_FLAG_VERSIONS == 0,
             short_blocks,
+            damaged_rows,
             ..FsckReport::default()
         };
 

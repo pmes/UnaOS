@@ -204,6 +204,7 @@ pre-v4 format.
 there; a remnant that ends sooner is of the name or the times and names no block), or when its name goes on after a NUL (a name
 whose length grew over a trailer). Such an inode is read as far as it goes. It is never written back; deleting it, or saving a
 new file over its name, releases its own block only; a snapshot's list of blocks names only its own block.
+On a volume with a ROCOMPAT bit the reader does not know such bytes are a later build's and no damage; it is read only there (SR10913).
 The extents of a spill index, of a stored `una:versions` payload and of an attribute have no holes, and a ring's payload ends
 with its last version; anything else is damage.
 
@@ -255,6 +256,10 @@ KATs: `Int(-42)` = `00000000 d6ffffffffffffff`; `String("hello")` = `02000000 05
 
 `parent`, `name`, `ctime`, `mtime`, `atime` are NOT part of this record (they ride §R7). Small vs
 large: a `Vector` over 64 elements, a `Blob` or `String` over 256 bytes goes to `large_attributes`.
+An access row (`owner`, `grants:*`) is read in its place in `attributes`. One found in `large_attributes`, or missing from an inode
+not read whole (§R3), is a DOUBT and refuses everyone but the kernel (ROWDOUBT, SR10913); only a row in neither map is "no row". `fsck`
+reads every value stored apart and names those that do not decode, and access rows stored apart, as `damaged_rows`. A value that does
+not decode never stops the set or the removal of that attribute, or the delete of its file.
 KAT: `Inode::new(101, File)` = `6500000000000000 00000000 0000000000000000 0000000000000000
 0000000000000000 0000000000000000` (44 bytes).
 
