@@ -68,7 +68,12 @@ fn leg(build: bool, old: bool, ms: u64) -> Leg {
 }
 
 pub(super) fn selftest() {
-    let ready = super::native_root() == Some(true) && matches!(crate::fs::unafs::with_unafs_read(|fs| fs.name_index_ready()), Ok(Ok(true)));
+    let has = || matches!(crate::fs::unafs::with_unafs_read(|fs| fs.name_index_ready()), Ok(Ok(true)));
+    let stop = crate::arch::ms() + 40_000; // a short list comes here before the first build of the boot is done
+    while super::native_root() == Some(true) && (!has() || super::BUSY.load(SeqCst)) && crate::arch::ms() < stop {
+        crate::arch::sched::sleep_ms(100);
+    }
+    let ready = super::native_root() == Some(true) && has();
     if !ready || super::OWED.load(SeqCst) || super::BUSY.load(SeqCst) {
         serial_println!(":: INDEXBUILD: -> SKIP :: reason=no-finished-index ::");
         return;

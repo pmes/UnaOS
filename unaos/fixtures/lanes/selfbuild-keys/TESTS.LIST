@@ -16,7 +16,8 @@ linuxnames @120
 ticketwait @60
 ticketrace @60
 quarrybusy @60
-indexbuild @60
+saveturn @120
+indexbuild @120
 listbusy @60
 writeyield @120
 writeyield @120

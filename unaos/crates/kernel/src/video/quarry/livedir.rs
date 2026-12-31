@@ -391,6 +391,9 @@ const DISK_SAYS: &str = "the disk did not answer: this list may be old";
 #[cfg(feature = "witness")]
 #[path = "busywit.rs"]
 mod busywit;
+#[cfg(all(feature = "wc", feature = "unafs", feature = "witness", target_arch = "x86_64"))]
+#[path = "savewit.rs"]
+pub(super) mod savewit;
 
 // ── The readers (SR10885, review H1) ──
 
@@ -575,6 +578,8 @@ pub fn tests() {
     crate::tests::register("quarrylive", selftest);
     #[cfg(all(feature = "witness", feature = "wc", feature = "unafs", target_arch = "x86_64"))]
     crate::tests::register("quarrybusy", busywit::selftest);
+    #[cfg(all(feature = "wc", feature = "unafs", feature = "witness", target_arch = "x86_64"))]
+    crate::tests::register("saveturn", savewit::selftest);
 }
 
 fn listed(name: &str) -> bool {

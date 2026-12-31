@@ -3638,14 +3638,19 @@ mod short {
 
 /// A save's refusal when another save held the turn past the bound.
 const SAVING: &str = "busy: another save is running";
-/// How long a save waits for its turn: a caller whose core cannot run the holder meanwhile, and any other.
+/// How long a save waits for its turn: a caller whose core cannot run the holder meanwhile, and any other. The task that draws does not wait
+/// (SAVETURN, SR11073): the holder may be at a disk that does not answer, and one press can save six keys. Its changes are kept.
 const TURN_MASKED_MS: u64 = 20;
 const TURN_MS: u64 = 1_000;
 
 /// SAVE_LOCK, or `None` past the bound (the holder may be a task this very core preempted).
 fn save_turn() -> Option<crate::sync::MutexGuard<'static, ()>> {
     let t0 = crate::arch::ms();
-    let bound = if crate::arch::irqs_masked() || crate::arch::sched::preemptoff::witness().0 { TURN_MASKED_MS } else { TURN_MS };
+    #[cfg(target_arch = "x86_64")]
+    let draws = crate::drivers::diskcmd::on_render() && !saveturn::old();
+    #[cfg(not(target_arch = "x86_64"))]
+    let draws = false;
+    let bound = if draws { 0 } else if crate::arch::irqs_masked() || crate::arch::sched::preemptoff::witness().0 { TURN_MASKED_MS } else { TURN_MS };
     loop {
         if let Some(g) = SAVE_LOCK.try_lock() {
             return Some(g);
@@ -3749,4 +3754,34 @@ pub fn put_back_int(k: &str, was: Option<i64>) {
         Some(v) => crate::prefs_client::pref_set(NS, k, PrefValue::Int(v)).is_ok(),
         None => unset(NS, k).is_ok(),
     };
+}
+
+/// `tests saveturn` (LEDGER SR11073), the store's half: the way it was, the watch's run, and whether a save has its turn now.
+#[cfg(target_arch = "x86_64")]
+pub mod saveturn {
+    #[cfg(feature = "witness")]
+    pub static OLD: super::AtomicBool = super::AtomicBool::new(false);
+
+    #[inline]
+    pub(super) fn old() -> bool {
+        #[cfg(feature = "witness")]
+        return OLD.load(super::Ordering::Relaxed);
+        #[cfg(not(feature = "witness"))]
+        false
+    }
+
+    /// The watch's look at the files, on a task of its own.
+    #[cfg(feature = "witness")]
+    pub fn watch() {
+        fn run(_: usize) {
+            let _ = super::watch_deleted();
+        }
+        let cpu = crate::arch::percpu::this_cpu().cpu_index as usize;
+        crate::arch::sched::spawn_stack("prefs-watch", run, 0, cpu, crate::arch::sched::PRIO_NORMAL, crate::arch::sched::RENDER_PATH_STACK_SIZE);
+    }
+
+    #[cfg(feature = "witness")]
+    pub fn taken() -> bool {
+        super::SAVE_LOCK.is_locked()
+    }
 }

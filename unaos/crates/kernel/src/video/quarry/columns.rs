@@ -234,6 +234,8 @@ pub fn service() {
     if !PERSIST.swap(false, Ordering::AcqRel) {
         return;
     }
+    #[cfg(all(feature = "wc", feature = "unafs", feature = "witness", target_arch = "x86_64"))]
+    let _stay = super::livedir::savewit::Stay::new();
     let (w, key, desc) = {
         let st = COLS.lock();
         (st.widths, st.key, st.desc)
@@ -1483,4 +1485,46 @@ fn nav_leg(dir: &str, sub: &str, relist_show_io: Option<u64>) -> RelistLeg {
         okw(show_io_ok)
     );
     RelistLeg { ok, terms }
+}
+
+/// `tests saveturn`: the six values as they are, others in their place, and those of `t`.
+#[cfg(all(feature = "wc", feature = "unafs", feature = "witness", target_arch = "x86_64"))]
+pub(super) mod six {
+    use super::*;
+    pub type Six = ([usize; 4], SortKey, bool);
+    const FOUR: [Col; 4] = [Col::Size, Col::Modified, Col::Type, Col::Origin];
+
+    pub fn now() -> Six {
+        let st = COLS.lock();
+        (FOUR.map(|c| st.widths.of(c)), st.key, st.desc)
+    }
+
+    /// Put them in the window and have them written, as the View menu's "Use as Default" does.
+    pub fn put(v: &Six) {
+        {
+            let mut st = COLS.lock();
+            for (c, w) in FOUR.into_iter().zip(v.0) {
+                st.widths.set(c, w);
+            }
+            (st.key, st.desc) = (v.1, v.2);
+        }
+        persist_default();
+    }
+
+    pub fn other(v: &Six) -> Six {
+        let key = if v.1 == SortKey::Size { SortKey::Mtime } else { SortKey::Size };
+        (v.0.map(|w| if w > W_MIN + 1 { w - 1 } else { w + 1 }), key, !v.2)
+    }
+
+    /// How many of the six `t` (the files) holds.
+    pub fn found(t: &prefs_core::PrefTree, v: &Six) -> usize {
+        let int = |c: Col| t.get(NS, c.pref_key()).and_then(|x| x.as_int());
+        FOUR.into_iter().zip(v.0).filter(|(c, w)| int(*c) == Some(*w as i64)).count()
+            + t.get(NS, "sort.key").and_then(|x| x.as_str().map(|s| s == v.1.name())).unwrap_or(false) as usize
+            + (t.get(NS, "sort.desc").and_then(|x| x.as_bool()) == Some(v.2)) as usize
+    }
+
+    pub fn asked() -> bool {
+        PERSIST.load(Ordering::Acquire)
+    }
 }

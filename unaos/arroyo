@@ -10778,6 +10778,7 @@ test_selfbuild() {
     want="$(awk '/^selfbuild[0-9]*( |$)/ { s[$1] = 1 } END { c = 0; for (k in s) c++; print c }' "$list/TESTS.LIST")" || return 1
     if [ -z "${UNAOS_SELFBUILDLANE:-}" ]; then   # re-exec: `_feats` is composed at script load (test_selfhost's note)
         ! awk '$1 == "quarrybusy" { f = 1 } END { exit !f }' "$list/TESTS.LIST" || export UNAOS_QUARRY=1   # that test opens a folder window
+        eval "$(awk '/^export UNAOS_(WCG_PAYGO|WCDVALVE)=/ { print $1, $2 }' "${WORKSPACE_DIR}/scripts/image-line.env")"   # what the laptop's image puts off of the pixel check, this lane puts off too
         exec env -u UNAOS_TESTS_AT_BOOT UNAOS_SELFBUILDLANE=1 UNAOS_WITNESS=1 UNAOS_LOGIN=1 UNAOS_LINUXABI=1 UNAOS_UNAFS=1 UNAOS_WC=1 UNAOS_AHCI=1 UNAOS_AHCIROOT=1 \
              UNAOS_NOSRC=1 UNAOS_LOCK_IDLE_MIN=0 UNAOS_BOOTLIST_STAGE="$list" "$0" test-selfbuild "$secs"
     fi
