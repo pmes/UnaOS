@@ -804,3 +804,20 @@ fn e12c_a_forward_change_given_up_takes_its_mark_with_it() {
         }
     }
 }
+
+/// REPORT-4, 4: `utimensat` asks for the time and hands it back in a change of its own. On a volume years ahead of a clock nobody
+/// set, the gate of that change is not to take the time for one given up: the next edit got the same.
+#[test]
+fn e13_a_touch_on_a_volume_far_ahead_is_in_order() {
+    let _g = turn();
+    start(70 * 365 * 86_400 * S1, false);
+    let (mut fs, r) = vol();
+    let (src, out) = (fs.create_file(r, "src".into()).unwrap(), fs.create_file(r, "out".into()).unwrap());
+    set(0);
+    for _ in 0..20 {
+        touch(&mut fs, out);
+        fs.write_data(src, 0, b"edit").unwrap();
+        assert!(m(&mut fs, src) > m(&mut fs, out), "out {} src {}", p(m(&mut fs, out)), p(m(&mut fs, src)));
+    }
+    assert!(!said().iter().any(|l| l.contains("given up")), "{:?}", said());
+}
