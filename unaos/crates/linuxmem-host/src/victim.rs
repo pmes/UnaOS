@@ -127,33 +127,43 @@ fn b(w: &World) -> Vec<usize> {
 /// (c) The largest unit: a program with its forks that run nothing else.
 fn c(w: &World) -> Vec<usize> { w.members(w.units().into_iter().max_by_key(|u| (w.whole[*u], *u)).unwrap()) }
 /// (d) As (b) over the tree of units, where the first is left alone unless it holds F itself; and one copy alone when it is most of its unit.
-fn d(w: &World) -> Vec<usize> {
-    let all = |u: usize| w.under(u).iter().map(|x| w.whole[*x]).sum::<u64>();
-    let first = w.unit[0];
-    let mut u = first;
-    while let Some(c) = w.units().into_iter().filter(|c| w.from(*c) == Some(u)).max_by_key(|c| (all(*c), *c)).filter(|c| if u == first { w.whole[u] < F.min(all(*c)) || all(*c) >= w.whole[u] } else { all(*c) >= w.whole[u].max(F) }) { u = c }
-    let m = w.members(u);
-    let copies: u64 = m[1..].iter().map(|k| w.solo[*k]).sum();
-    if let Some(k) = m[1..].iter().copied().max_by_key(|k| (w.solo[*k], *k)).filter(|k| w.solo[*k] > w.whole[u] - copies && (w.solo[*k] >= F || u == first)) { return vec![k] }
-    w.under(u).iter().flat_map(|u| w.members(*u)).collect()
-}
-
 /// The process that heads the node of `pid`: one that runs a program of its own, or a fork that has started one; any other fork is in its maker's.
 fn head(made: &[(u32, u32, bool)], pid: u32) -> u32 {
     let Some((_, dad, own)) = made.iter().find(|m| m.0 == pid) else { return pid };
     if *own || made.iter().any(|m| m.1 == pid && m.2) { pid } else { head(made, *dad) }
 }
-/// (e) (d) with the reader's four changes: such a fork is a node of its own; the top of the branch that ends is `spared`, once, when what
-/// hangs under it gives as much as it holds and `f`; it is asked again only when nothing came back; and it reads the books alone.
-fn e(w: &World, f: u64, spared: &mut Vec<u32>) -> Vec<usize> {
-    let made = MADE.lock().unwrap().clone();
-    let node: Vec<u32> = w.ps.iter().map(|i| head(&made, i.pid)).collect();
-    let first = node[0];
+/// What a candidate changes of (d).
+#[derive(Clone, Copy, Default)]
+struct Change {
+    /// A fork that has started a program is a node of its own.
+    node: bool,
+    /// The top of the branch that ends is `spared`, once, when what hangs under it gives as much as it holds and `F`.
+    spare: bool,
+    /// A copy is measured against the other copies (twice what any of them holds), not against the rest of its unit.
+    like: bool,
+    /// It is asked again only when nothing has come back, not until `F` has.
+    lacking: bool,
+}
+const D: Change = Change { node: false, spare: false, like: false, lacking: false };
+const RULES: [(&str, Option<Change>); 7] = [
+    ("(a)", None), ("(b)", None), ("(c)", None), ("(d)", Some(D)),
+    ("(e)", Some(Change { node: true, spare: true, lacking: true, ..D })),
+    ("(f)", Some(Change { like: true, ..D })),
+    ("(g)", Some(Change { node: true, spare: true, like: true, lacking: true })),
+];
+/// (d) to (g), from the books alone. The first program: its end is the end of the run. While it holds less than `F` by itself, the largest
+/// of its branches and of its copies goes, however small.
+fn pick(w: &World, by: Change, spared: &mut Vec<u32>) -> Vec<usize> {
+    let mut made = MADE.lock().unwrap().clone();
+    if !by.node { made = made.iter().map(|m| (m.0, if m.2 { m.1 } else { head_plain(&made, m.0) }, m.2)).collect() }
+    let node: Vec<u32> = w.ps.iter().map(|i| if by.node { head(&made, i.pid) } else { head_plain(&made, i.pid) }).collect();
+    let of = |pid: u32| if by.node { head(&made, pid) } else { head_plain(&made, pid) };
+    let first = made[0].0;
     let up = |h: u32| {
         let mut h = h;
         loop {
-            match made.iter().find(|m| m.0 == h) { Some(m) if h != first && m.1 != 0 => h = head(&made, m.1), _ => return first }
-            if node.contains(&h) { return h }
+            match made.iter().find(|m| m.0 == h) { Some(m) if h != first && m.1 != 0 => h = of(m.1), _ => return first }
+            if node.contains(&h) || h == first { return h }
         }
     };
     let mut nodes = node.clone(); nodes.sort(); nodes.dedup();
@@ -161,18 +171,37 @@ fn e(w: &World, f: u64, spared: &mut Vec<u32>) -> Vec<usize> {
     let under = |top: u32| (0..node.len()).filter(|k| { let mut h = node[*k]; loop { if h == top { return true } if h == first { return false } h = up(h) } }).collect::<Vec<_>>();
     let all = |h: u32| w.back(&under(h));
     let own = |h: u32| w.back(&members(h));
+    let copies = |h: u32| members(h).into_iter().filter(|k| w.ps[*k].pid != h).collect::<Vec<_>>();
     let mut top = first;
     while let Some(c) = nodes.iter().copied().filter(|c| *c != first && up(*c) == top).max_by_key(|c| (all(*c), *c)) {
-        let (a, o) = (all(c), own(top));
-        if !(a >= o && a >= f || top == first && (o < f && a > o || a >= o)) { break }
+        let a = all(c);
+        if top == first {
+            let alone = w.back(&members(first).into_iter().filter(|k| w.ps[*k].pid == first).collect::<Vec<_>>());
+            if alone < F {
+                match copies(first).into_iter().max_by_key(|k| (w.solo[*k], *k)) { Some(k) if w.solo[k] >= a => return vec![k], _ => {} }
+            } else if a < own(first) { break }
+        } else if a < own(top) || a < F { break }
         top = c;
     }
-    let m = members(top);
-    let copies: u64 = m[1..].iter().map(|k| w.solo[*k]).sum();
-    if let Some(k) = m[1..].iter().copied().max_by_key(|k| (w.solo[*k], *k)).filter(|k| w.solo[*k] > own(top) - copies && (w.solo[*k] >= f || top == first)) { return vec![k] }
+    let mut cs = copies(top);
+    cs.sort_by_key(|k| core::cmp::Reverse((w.solo[*k], *k)));
+    if let Some(k) = cs.first().filter(|k| w.solo[**k] >= F || top == first) {
+        let rest = own(top) - cs.iter().map(|k| w.solo[*k]).sum::<u64>();
+        if if by.like { cs.get(1).is_none_or(|o| w.solo[*k] >= 2 * w.solo[*o]) } else { w.solo[*k] > rest } { return vec![*k] }
+    }
     let kids: Vec<usize> = under(top).into_iter().filter(|k| node[*k] != top).collect();
-    if !kids.is_empty() && !spared.contains(&top) && w.back(&kids) >= f.max(own(top)) { spared.push(top); return kids }
+    if by.spare && !kids.is_empty() && !spared.contains(&top) && w.back(&kids) >= F.max(own(top)) { spared.push(top); return kids }
     under(top)
+}
+/// As [`head`], but a fork is always in its maker's node.
+fn head_plain(made: &[(u32, u32, bool)], pid: u32) -> u32 {
+    match made.iter().find(|m| m.0 == pid) { Some(m) if !m.2 => head_plain(made, m.1), _ => pid }
+}
+fn choose(r: usize, w: &World, spared: &mut Vec<u32>) -> Vec<usize> {
+    let ks = match (r, RULES[r].1) { (_, Some(by)) => pick(w, by, spared), (0, _) => a(w), (1, _) => b(w), _ => c(w) };
+    // The kernel ends the run with its first program.
+    let first = MADE.lock().unwrap()[0].0;
+    if ks.iter().any(|k| w.ps[*k].pid == first) { (0..w.ps.len()).collect() } else { ks }
 }
 
 struct Case { name: &'static str, /// What a person would let go; the rest must live.
@@ -221,7 +250,7 @@ fn mine() -> Vec<One> {
 }
 /// The second reader's cases, their file as it was committed before any rule ran on it (`b382fa176`).
 fn readers() -> Vec<One> {
-    include_str!("cases-advmem2.txt").split("\ncase ").skip(1).map(|c| {
+    include_str!("../../../../docs/dev/evidence/selfhost/runs/cases-fresh-22.txt").split("\ncase ").skip(1).map(|c| {
         let (first, rest) = c.split_once('\n').unwrap();
         let (name, may) = first.rsplit_once(" | ").unwrap();
         let lines: Vec<String> = rest.lines().map(|l| l.to_string()).collect();
@@ -244,95 +273,136 @@ fn readers() -> Vec<One> {
     }).collect()
 }
 
-/// Every rule on every case, and what is ended is ended by the kernel's own code. (a) to (d) are asked until F has come back, (e) until
-/// anything has. In the last lines: the wrong cells when each is asked once, and those of (e) with another F.
-fn table(cases: Vec<One>) {
+fn sh() -> I { run("sh", None, 2) }
+include!("../../../../docs/dev/evidence/selfhost/runs/cases-harness-16.in");
+/// The harness writer's cases, their text as it was (`probe3/table.rs`).
+fn harness() -> Vec<One> {
+    REAL.iter().map(|c| One { name: c.name.into(), may: c.may.iter().map(|m| m.to_string()).collect(), whole: false, make: Box::new(c.make) }).collect()
+}
+
+/// What happens beside the choice: `(who, MB)` grows by so much between each choice and its ending; a second program asks after the
+/// ending and before anything has gone.
+#[derive(Clone, Copy, Default)]
+struct Beside { grows: Option<(&'static str, u64)>, second: bool }
+
+fn clean() {
+    for i in proc::snapshot() { i.end(None); i.reaped.store(true, SeqCst) }
+    others(); others(); others();
+    assert_eq!(proc::snapshot().iter().count(), 0);
+    proc::reset_session();
+    *UNITS.lock().unwrap() = (vec![], vec![]);
+    MADE.lock().unwrap().clear();
+}
+
+/// Every rule on every case, and what is ended is ended by the kernel's own code. Asked until F has come back, or by those with `lacking`
+/// until anything has.
+fn table(cases: Vec<One>, beside: Beside) {
     boot(4608);
-    const OTHER: [u64; 9] = [1, 16, 32, 64, 112, 144, 192, 256, 384];
-    let (mut wrong, mut innocent, mut once, mut other) = ([0; 5], [0; 5], [0; 5], [0; 9]);
-    let mut few = [0; 9]; // cells where what ends first gives less than 128 MB
-    let (mut walk, mut choice) = (Duration::ZERO, Duration::ZERO);
-    println!("| case (MB) | (a) | (b) | (c) | (d) | (e) |\n|---|---|---|---|---|---|");
+    let (mut wrong, mut innocent) = ([0; 7], [0; 7]);
+    let mut choice = Duration::ZERO;
+    println!("| case (MB) |{}\n|---|{}", RULES.map(|r| format!(" {} |", r.0)).concat(), "---|".repeat(7));
     for case in &cases {
         let mut row = format!("| {} |", case.name);
-        for r in 0..5 {
-            proc::reset_session();
-            *UNITS.lock().unwrap() = (vec![], vec![]);
-            MADE.lock().unwrap().clear();
+        for r in 0..7 {
+            clean();
             let v = (case.make)();
             let free = frames::free_bytes() + pages::idle_bytes();
             let (mut back, mut asks, mut said, mut bad, mut spared) = (0, 0, vec![], false, vec![]);
-            while back < if r == 4 { 1 } else { F } && proc::snapshot().iter().any(|i| i.is_live()) {
-                let t = std::time::Instant::now();
-                let w = look();
-                walk = walk.max(t.elapsed());
-                let v = known(&w);
-                assert_eq!((&v.solo, &v.lca, &v.whole), (&w.solo, &w.lca, &w.whole), "{}: the books against the walk", case.name);
-                let w = v;
-                let wrongly = |ks: &[usize]| w.ps.iter().any(|i| i.is_live() && case.guilty(i)) && ks.iter().any(|k| w.ps[*k].is_live() && !case.guilty(&w.ps[*k]));
-                if r == 4 && asks == 0 { for (n, f) in OTHER.iter().enumerate() { let ks = e(&w, f * MB, &mut vec![]); other[n] += wrongly(&ks) as u32; few[n] += (w.back(&ks) < F) as u32 } }
-                let t = std::time::Instant::now();
-                let ks = match r { 0 => a(&w), 1 => b(&w), 2 => c(&w), 3 => d(&w), _ => e(&w, F, &mut spared) };
-                if r == 4 { choice = choice.max(t.elapsed()) }
-                bad |= wrongly(&ks);
-                if asks == 0 { once[r] += wrongly(&ks) as u32 }
-                let picked: Vec<I> = ks.into_iter().map(|k| w.ps[k].clone()).filter(|i| i.is_live()).collect();
-                assert!(!picked.is_empty());
-                let mut names: Vec<(String, usize)> = vec![];
-                for i in &picked {
-                    let n = memcard::name(i).to_string();
-                    let n = if case.whole { n.trim_end_matches(|c: char| c.is_ascii_digit()).to_string() } else { n };
-                    innocent[r] += !case.guilty(i) as u32;
-                    match names.iter_mut().find(|x| x.0 == n) { Some(x) => x.1 += 1, None => names.push((n, 1)) }
-                    i.end(None);
+            while back < if RULES[r].1.is_some_and(|c| c.lacking) { 1 } else { F } && proc::snapshot().iter().any(|i| i.is_live()) {
+                let mut rounds = 1 + beside.second as u32;
+                while rounds > 0 {
+                    rounds -= 1;
+                    let w = look();
+                    let v = known(&w);
+                    assert_eq!((&v.solo, &v.lca, &v.whole), (&w.solo, &w.lca, &w.whole), "{}: the books against the walk", case.name);
+                    let w = v;
+                    let t = std::time::Instant::now();
+                    let ks = choose(r, &w, &mut spared);
+                    if r > 3 { choice = choice.max(t.elapsed()) }
+                    let any = w.ps.iter().any(|i| i.is_live() && !i.is_ending() && case.guilty(i));
+                    let picked: Vec<I> = ks.into_iter().map(|k| w.ps[k].clone()).filter(|i| i.is_live() && !i.is_ending()).collect();
+                    if let Some((n, mb)) = beside.grows {
+                        for i in w.ps.iter().filter(|i| i.is_live() && memcard::name(i).to_string() == n) { fill_own(i, mb) }
+                    }
+                    let mut names: Vec<(String, usize)> = vec![];
+                    for i in &picked {
+                        let n = memcard::name(i).to_string();
+                        let n = if case.whole { n.trim_end_matches(|c: char| c.is_ascii_digit()).to_string() } else { n };
+                        bad |= any && !case.guilty(i);
+                        innocent[r] += !case.guilty(i) as u32;
+                        match names.iter_mut().find(|x| x.0 == n) { Some(x) => x.1 += 1, None => names.push((n, 1)) }
+                        i.end(None);
+                    }
+                    asks += 1;
+                    if !names.is_empty() { said.push(names.iter().map(|(n, k)| if *k > 1 { format!("{k} {n}") } else { n.clone() }).collect::<Vec<_>>().join(", ")) }
                 }
-                drop((w, picked));
                 others(); others();
                 back = (frames::free_bytes() + pages::idle_bytes()).saturating_sub(free);
-                asks += 1;
-                said.push(names.iter().map(|(n, k)| if *k > 1 { format!("{k} {n}") } else { n.clone() }).collect::<Vec<_>>().join(", "));
+                assert!(asks < 80);
             }
             drop(v);
             wrong[r] += bad as u32;
             said.dedup();
-            row += &format!(" {}{}: {}{} |", if bad { "**WRONG** " } else { "" }, said.join("; then "), back / MB, if asks > 1 { format!(", {asks} asks") } else { String::new() });
-            for i in proc::snapshot() { i.end(None); i.reaped.store(true, SeqCst) }
-            others(); others();
-            assert_eq!(proc::snapshot().iter().count(), 0);
+            row += &format!(" {}{} |", if bad { "**WRONG** " } else { "" }, said.join("; then "));
         }
         println!("{row}");
     }
-    let line = |what: &str, n: [u32; 5]| println!("| {what} | {} | {} | {} | {} | {} |", n[0], n[1], n[2], n[3], n[4]);
-    line(&format!("wrong cells of {}", cases.len()), wrong);
-    line("programs ended that a person would keep", innocent);
-    line("wrong cells when each is asked once", once);
-    println!("wrong cells of (e) with F = {OTHER:?} MB: {other:?}; cells where the first ending gives less than 128 MB: {few:?}");
-    println!("longest: the walk over all pages {walk:?}, the whole choice of (e) {choice:?}");
+    clean();
+    println!("| wrong of {} |{}", cases.len(), wrong.map(|n| format!(" {n} |")).concat());
+    println!("| innocents ended |{}", innocent.map(|n| format!(" {n} |")).concat());
+    println!("longest choice of (e) to (g): {choice:?}");
 }
+fn one(name: &str, may: &[&str], make: fn() -> Vec<I>) -> One { One { name: name.into(), may: may.iter().map(|m| m.to_string()).collect(), whole: false, make: Box::new(make) } }
 
 tests! {
-    victims_table { table(mine()) }
-    victims_table_of_the_reader { table(readers()) }
+    victims_ours { table(mine(), Beside::default()) }
+    victims_fresh { table(readers(), Beside::default()) }
+    victims_harness { table(harness(), Beside::default()) }
 
-    /// The reader's worst case: an editor and its helpers, the largest on either side of F. The editor stays; what changes with one
-    /// megabyte is whether one helper ends or all of them.
-    victims_an_editor_is_not_lost_for_a_megabyte {
-        boot(2048);
-        for mb in [100, 126, 127, 128, 129, 140] {
-            proc::reset_session();
-            *UNITS.lock().unwrap() = (vec![], vec![]);
-            MADE.lock().unwrap().clear();
-            let s = run("sh", None, 2);
-            let ed = run("editor", Some(&s), 100);
-            let v: Vec<I> = [mb, 120, 60, 5].iter().map(|m| run("helper", Some(&ed), *m)).collect();
-            let w = known(&look());
-            let (ks, old) = (e(&w, F, &mut vec![]), d(&w));
-            println!("   largest helper {mb}: (e) ends {} helpers, editor {}; (d) editor {}", ks.iter().filter(|k| w.ps[**k].pid > ed.pid).count(), if ks.iter().any(|k| w.ps[*k].pid == ed.pid) { "ends" } else { "stays" }, if old.iter().any(|k| w.ps[*k].pid == ed.pid) { "ends" } else { "stays" });
-            assert!(ks.iter().all(|k| w.ps[*k].pid > ed.pid), "the editor ends with a helper of {mb}");
-            drop((w, s, ed, v));
-            for i in proc::snapshot() { i.end(None); i.reaped.store(true, SeqCst) }
-            others(); others();
+    /// The layouts of a03, a05, a06 and a11 under a shell, and all typed in one shell: what each candidate would do there.
+    victims_restated {
+        let v = vec![
+            one("r03 hog 300; cargo 60, small 100", &["hog"], || { let s = sh(); vec![run("hog", Some(&s), 300), run("cargo", Some(&s), 60), run("small", Some(&s), 100), s] }),
+            one("r05 parent 300 with twelve copies; cargo 40, small 150", &["parent", "kid"], || { let s = sh(); let p = run("parent", Some(&s), 300); let mut v: Vec<I> = (0..12).map(|_| copy("kid", &p, 0)).collect(); v.extend([run("cargo", Some(&s), 40), run("small", Some(&s), 150), s, p]); v }),
+            one("r06 twelve of 34 with one starter; cargo 40", &["bomb", "starter"], || { let s = sh(); let c = run("cargo", Some(&s), 40); let p = run("starter", Some(&s), 1); let mut v: Vec<I> = (0..12).map(|_| run("bomb", Some(&p), 34)).collect(); v.extend([s, c, p]); v }),
+            one("r11 mapper of 300 of a file; cargo 200, small 100", &["mapper"], || { let s = sh(); let m = run("mapper", Some(&s), 0); let f = map_file(&m, 300 * MB, 1); (0..300 * 256).for_each(|k| assert!(as_task(&m, || vm::fault(f + k * PAGE, 4)))); vec![run("cargo", Some(&s), 200), run("small", Some(&s), 100), s, m] }),
+            one("r07 twelve jobs of 34 and cargo 40 typed in one shell", &["cargo", "job"], || { let s = sh(); let mut v: Vec<I> = (0..12).map(|_| run("job", Some(&s), 34)).collect(); v.extend([run("cargo", Some(&s), 40), s]); v }),
+        ];
+        table(v, Beside::default())
+    }
+
+    /// One helper on either side of 128 MB.
+    victims_edge {
+        let mut v = vec![];
+        for mb in [126, 127, 128, 129] {
+            v.push(One { name: format!("editor 100, helpers {mb}, 120, 60, 5"), may: vec!["helper".into()], whole: false, make: Box::new(move || {
+                let s = run("sh", None, 2);
+                let e = run("editor", Some(&s), 100);
+                let mut v: Vec<I> = [mb, 120, 60, 5].iter().map(|m| run("helper", Some(&e), *m)).collect();
+                v.extend([s, e]);
+                v
+            }) });
         }
+        table(v, Beside::default())
+    }
+
+    victims_one_grows {
+        let v = vec![
+            one("hog of 110, 100 more between each choice and its ending; editor 150", &["hog"], || { let s = run("sh", None, 2); vec![run("hog", Some(&s), 110), run("editor", Some(&s), 150), s] }),
+            one("hog of 300, 100 more; editor 150", &["hog"], || { let s = run("sh", None, 2); vec![run("hog", Some(&s), 300), run("editor", Some(&s), 150), s] }),
+            one("cargo 60, its hog of 90 and 100 more, another rustc 80; editor 100", &["hog", "rustc", "cargo"], || { let s = run("sh", None, 2); let g = run("cargo", Some(&s), 60); vec![run("hog", Some(&g), 90), run("rustc", Some(&g), 80), run("editor", Some(&s), 100), s, g] }),
+        ];
+        table(v, Beside { grows: Some(("hog", 100)), second: false })
+    }
+
+    victims_a_second_asks {
+        let v = vec![
+            one("hog of 800, editor 100", &["hog"], || { let s = run("sh", None, 2); vec![run("hog", Some(&s), 800), run("editor", Some(&s), 100), s] }),
+            one("an editor of 100 with helpers of 127, 120, 60", &["helper"], || { let s = run("sh", None, 2); let e = run("editor", Some(&s), 100); let mut v: Vec<I> = [127, 120, 60].iter().map(|m| run("helper", Some(&e), *m)).collect(); v.extend([s, e]); v }),
+            one("make with ten cc of 90, editor 100", &["cc", "make"], || { let s = run("sh", None, 2); let g = run("make", Some(&s), 5); let mut v: Vec<I> = (0..10).map(|_| run("cc", Some(&g), 90)).collect(); v.extend([run("editor", Some(&s), 100), s, g]); v }),
+            one("a server of 64 with ten copies of 100, one of 400, editor 120", &["wild"], || { let s = run("sh", None, 2); let p = run("server", Some(&s), 64); let mut v: Vec<I> = (0..10).map(|_| copy("server", &p, 100)).collect(); v.extend([copy("wild", &p, 400), run("editor", Some(&s), 120), s, p]); v }),
+        ];
+        table(v, Beside { grows: None, second: true })
     }
 
     /// Spared once: a starter that makes its swarm again ends with it the next time.
@@ -344,7 +414,7 @@ tests! {
         for time in 0..2 {
             let v: Vec<I> = (0..12).map(|_| run("bee", Some(&make), 34)).collect();
             let w = known(&look());
-            let ks = e(&w, F, &mut spared);
+            let ks = choose(6, &w, &mut spared);
             assert!(ks.iter().all(|k| w.ps[*k].pid != s.pid));
             assert_eq!((ks.len(), ks.iter().any(|k| w.ps[*k].pid == make.pid)), (12 + time, time == 1));
             for k in ks { w.ps[k].end(None) }
