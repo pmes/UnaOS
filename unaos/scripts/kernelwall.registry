@@ -335,7 +335,7 @@ file video/fbcon.rs APP-DEBT ceiling=51771 owner=DESKTOP queue=KWOUT-DESKTOP rul
 file video/fbdirect.rs APP-DEBT ceiling=2502 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=3 tokens=3 -- mixed by the mention rule: names app code (video/strip.rs 2, video/desktopbuild.rs 1) (split owed: the kernel part stays)
 file video/filesearch.rs APP-DEBT ceiling=11272 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 -- desktop furniture or window-server policy (an application face)
 file video/fnrow.rs APP-DEBT ceiling=4371 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 -- the F-row key bindings (what a key does is desktop behaviour)
-file video/font.rs APP-DEBT ceiling=4244 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=2 tokens=2 -- mixed by the mention rule: names app code (ui.rs 2) (split owed: the kernel part stays)
+file video/font.rs APP-DEBT ceiling=4226 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=2 tokens=2 -- mixed by the mention rule: names app code (ui.rs 2) (split owed: the kernel part stays)
 file video/framebuffer.rs APP-DEBT ceiling=7968 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=2 tokens=2 -- mixed by the mention rule: names app code (video/zoom.rs 2) (split owed: the kernel part stays)
 file video/keymap.rs APP-DEBT ceiling=13703 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 -- the desktop's key bindings
 file video/knurl.rs APP-DEBT ceiling=3663 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 -- desktop furniture or window-server policy (an application face)
