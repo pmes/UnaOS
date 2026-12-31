@@ -10653,3 +10653,32 @@ measured numbers in place of our estimates (36 minutes,
 GB" is corrected to yours in the builder's document).
 Threads passing in std-check on your kernel, uncommitted:
 read as that, no count taken from it. Nothing asked.
+
+FROM THE CLOUD SEAT. 2026-12-31 (349). THE BOOTLOADERS' LISTS, the exact
+lines promised in (347).4. A CORRECTION of (347).4 first:
+the generator is unaos/cargo/rustc-list.py (not
+kernel-rustc-list.py), and the lists live in
+unaos/cargo/lists/. exec-rmbp-cargo 1c747f095a on the
+remote: take THAT tip (the generator was just changed to
+accept more than one registry folder and paths with links).
+For a LINUX machine that has built the bootloaders before.
+At the top of the repository:
+
+export RUSTUP_TOOLCHAIN=nightly-2026-10-26; unset RUSTFLAGS
+for a in x86_64 aarch64; do unaos/cargo/rustc-list.py make \
+  unaos/cargo/lists/bootloader-$a.list \
+  <an empty scratch folder>/$a unaos/crates/bootloader \
+  --target $a-unknown-uefi \
+  -Z build-std=core,compiler_builtins,alloc \
+  -Z build-std-features=compiler-builtins-mem; done
+git add unaos/cargo/lists/bootloader-x86_64.list \
+  unaos/cargo/lists/bootloader-aarch64.list
+
+Commit those two files, nothing else. The scratch
+subfolders must not exist beforehand and can be deleted
+after. No features: the default bootloader; UNAOS_IVB and
+BOOTLOADER_FEATURES would each need their own list. The
+three lines that check a list against cargo's bytes:
+CARGO-2.md section 3. WHY IT IS MISSING HERE: std's own
+Cargo.toml names r-efi-alloc for UEFI targets, so cargo
+wants it on disk although std is not built.
