@@ -53,7 +53,7 @@ owns the table; the pipes builder plugs the pipe object into it.
 |---|---|
 | std layer on today's kernel; test program std-check | ON REMOTE f7deee8aa8 |
 | wanted call shapes 83-110 (next.rs) | ON REMOTE 7eefcd3757 |
-| threads, thread-locals, futex, allocator on anonymous memory, files on handles, processes, pipes, the three streams, environment | WRITTEN (compiles; nothing has run; NOT yet on the remote) |
+| threads, thread-locals, futex, allocator on anonymous memory, files on handles, processes, pipes, the three streams, environment | ON REMOTE exec-rmbp-native 0b87ce349c (compiles; NOT RUN) |
 | the test program for those | WRITING |
 | switch the target to static PIE | PLANNED, waits for the loader |
 
@@ -74,18 +74,18 @@ The road, from the bench planner's reading of the source
 | Step | Piece | Size | State |
 |---|---|---|---|
 | 0 | build tools; clang knowing a `unaos` target | medium | BLOCKED: clang, cmake, ninja not on the bench machine (owner's yes) |
-| a | llvm-libc UnaOS part; a C hello running natively | small to medium | PLANNED |
-| b1 | memory (LLVM's Scudo allocator on calls 95-97) | medium | PLANNED |
+| a | llvm-libc UnaOS part; a C hello linked for our target (cloud, exec-rmbp-llvmlibc), then booted (bench) | small to medium | WRITING |
+| b1 | memory (LLVM's Scudo allocator on calls 95-97) | medium | WRITING (cloud) |
 | b2 | files and stdio on the handle calls | large | PLANNED |
 | b3 | threads on calls 90-93 | medium to large | PLANNED |
-| t | THE TRIAL: one program, Rust main with two std threads calling a C function that uses a thread-local, malloc and a mutex from llvm-libc | small | PLANNED (cloud; it has clang, cmake, ninja) |
+| t | THE TRIAL: one program, Rust main with two std threads calling a C function that uses a thread-local, malloc and a mutex from llvm-libc | small | WRITING (cloud) |
 | b4 | the rest of C | medium | PLANNED |
 | c | libunwind, libc++abi, libc++ (threads, exceptions, RTTI, locale turned on) | medium to large | PLANNED |
 | d | a C++ hello | small | PLANNED |
 | e | one small LLVM tool native (llvm-nm) | medium | PLANNED |
 | f | lld native | medium | PLANNED |
-| g | rustc without procedural macros; the kernel compiled and booted from it | large | PLANNED |
-| g2 | procedural macros: needs shared libraries loaded at run time; llvm-libc has no dynamic linker, we would write the first | large | PLANNED, the biggest risk |
+| g | rustc without procedural macros; compiles our programs that use none | large | PLANNED |
+| g2 | procedural macros: needs shared libraries loaded at run time; llvm-libc has no dynamic linker, we would write the first; THEN the kernel compiled and booted from it | large | PLANNED, the biggest risk |
 | h | cargo | large | PLANNED |
 
 Gap, bench planner's count: 9 functions LLVM always calls are missing or off
@@ -108,15 +108,23 @@ DECIDED 2026-12-31 (bench seat, on the cloud's reasoning): ONE std, on UnaOS's
 own calls, as today. Not a second std on the C library. In a program holding
 both (rustc), threads are kernel threads, per-thread data is the standard ELF
 layout set up once by the start code, memory comes from map, each allocator
-frees only its own. llvm-libc's UnaOS part comes up through an init function
-that std's start code calls, and answers for threads it did not create. The
+frees only its own. The linker chooses the start code, as Motor OS does in the
+Rust tree: std's start is weak; with llvm-libc linked in, its start sets up
+the C side and calls main. Three weak hooks, no new names: _start,
+__cxa_thread_finalize, exit. llvm-libc must make its per-thread record on
+first use for threads it did not create: that is the risk. The
 trial (row t) shows whether that holds; if it does not, the fallback is the C
 library owning start and threads in such programs, still one std source.
 
 Procedural macros in our kernel build (cloud, cargo metadata, 68 packages):
 four: const_fn, ptr_meta_derive, rustversion, uefi-macros. So the kernel cannot
 be compiled by a compiler without procedural macros as it stands. Which of the
-four the kernel's own crates pull: WRITING (cloud).
+four the kernel's own crates pull: const_fn and rustversion come through the
+outside crate x86_64 (kernel); uefi-macros and ptr_meta_derive through the
+outside crate uefi (bootloader). None of our own crates uses one directly.
+DECIDED (bench seat): they are NOT cut out or replaced; the native compiler
+loads procedural macros (step g2), which cargo needs anyway. So the kernel is
+compiled natively after g2, not after g.
 
 ## 6. Open points between plans
 
