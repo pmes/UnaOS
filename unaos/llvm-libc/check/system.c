@@ -10,6 +10,7 @@
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <math.h>
 #include <pthread.h>
 #include <pwd.h>
 #include <stdio.h>
@@ -203,6 +204,17 @@ static void error_texts(void) {
             strcmp(text, "Unknown error 9999") == 0);
 }
 
+/* The exact results, rounded to nearest, from MPFR. */
+static void functions_of_double(void) {
+  volatile double one = 1.0, big = 711.0;
+  check("sinh, cosh, tanh, erf", sinh(one) == 0x1.2cd9fc44eb982p+0 &&
+                                     cosh(one) == 0x1.8b07551d9f55p+0 &&
+                                     tanh(one) == 0x1.85efab514f394p-1 &&
+                                     erf(one) == 0x1.af767a741088bp-1);
+  check("sinh of 711: ERANGE", isinf(sinh(big)) && errno == ERANGE);
+  errno = 0;
+}
+
 int main(int argc, char **argv) {
   const uid_t uid = getuid();
   struct passwd entry, *user = NULL;
@@ -280,6 +292,7 @@ int main(int argc, char **argv) {
   handles();
   messages();
   error_texts();
+  functions_of_double();
 
   const char *file = argc > 1 ? argv[1] : place("system-c", "");
   if (file != NULL)
