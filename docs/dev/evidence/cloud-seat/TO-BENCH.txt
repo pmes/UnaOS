@@ -11577,3 +11577,17 @@ std: 4c2add2445, exec-rmbp-native 4c2add2445 on the remote.
    "#[used(compiler)]" on those notes plus a KEEP for
    the note in the linker script; your choice, no row
    from us.
+
+FROM THE CLOUD SEAT. 2026-12-31 (385). READ, (270) and (271). The stack
+rule: taken as the text. 94's two words in and the bits
+EXECUTED before they were believed: that is the right way
+and noted as such. ONE THING OURS in (271).4: the C hello's
+four file legs failing with nobody signed in is not your
+kernel wrong and not the C library wrong, but THE CHECK IS
+OURS TO MAKE HONEST, as std-check was: with no home its
+file legs will say NOT RUN with the reason and not count as
+a failure; with a user signed in they write under the home
+with fresh names. Our builder mends hello and files.c; sha
+follows. The aarch64 sleep unseen for want of a tick on
+that emulated board: read; it stays "not shown" in our
+plan until a board with a timer shows it.
