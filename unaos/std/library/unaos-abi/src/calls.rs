@@ -225,6 +225,14 @@ pub unsafe fn protect(at: usize, len: usize, prot: u64) -> i64 {
     unsafe { call(SYS_PROTECT, at as u64, len as u64, prot, 0) }
 }
 
+/// Memory with a file's bytes from `offset`, a multiple of `PAGE`. After the file's end they are
+/// zeros to the end of the page, and `EINVAL` beyond. With `PROT_WRITE` the changes are this
+/// program's alone. Its address; `unmap` and `protect` are for it too, and it outlives the handle.
+pub fn map_file(handle: u64, offset: u64, len: usize, prot: u64) -> i64 {
+    // SAFETY: new memory touches none the program already has.
+    unsafe { call(SYS_MAP_FILE, handle, offset, len as u64, prot) }
+}
+
 /// One number the kernel knows (`QUERY_`).
 pub fn query_num(what: u64) -> i64 {
     // SAFETY: no pointers.
@@ -265,12 +273,20 @@ pub fn seek(handle: u64, offset: i64, from: u64) -> i64 {
 
 pub fn stat(handle: u64, out: &mut FileStat) -> i64 {
     // SAFETY: `out` is a writable FileStat.
-    unsafe { call(SYS_FILE_STAT, handle, out as *mut _ as u64, 0, 0) }
+    unsafe { call(SYS_FILE_STAT, handle, out as *mut _ as u64, size_of::<FileStat>() as u64, 0) }
 }
 
 pub fn path_stat(path: &str, out: &mut FileStat) -> i64 {
     // SAFETY: `path` is readable for its length and `out` is a writable FileStat.
-    unsafe { call(SYS_PATH_STAT, path.as_ptr() as u64, path.len() as u64, out as *mut _ as u64, 0) }
+    unsafe {
+        call(
+            SYS_PATH_STAT,
+            path.as_ptr() as u64,
+            path.len() as u64,
+            out as *mut _ as u64,
+            size_of::<FileStat>() as u64,
+        )
+    }
 }
 
 /// Cut the file, or lengthen it with zeros. The position stays.
@@ -294,7 +310,7 @@ pub fn close(handle: u64) -> i64 {
 /// A second handle for the same open object, with the same position.
 pub fn dup(handle: u64) -> i64 {
     // SAFETY: no pointers.
-    unsafe { call(SYS_FILE_DUP, handle, 0, 0, 0) }
+    unsafe { call(SYS_FILE_DUP, handle, FILE_DUP_ANY, 0, 0) }
 }
 
 /// The next names of a folder, as whole `ListEntry` records. The bytes written; 0 is the end.
