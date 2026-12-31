@@ -15,14 +15,10 @@ add_entrypoint_object(
     ../realpath.h
   DEPENDS
     libc.hdr.errno_macros
-    libc.hdr.limits_macros
     libc.src.__support.CPP.optional
-    libc.src.__support.CPP.string_view
-    libc.src.__support.OSUtil.path
-    libc.src.__support.OSUtil.unaos.syscall_wrappers.getcwd
+    libc.src.__support.OSUtil.unaos.syscall_wrappers.full_path
     libc.src.__support.OSUtil.unaos.syscall_wrappers.stat
     libc.src.__support.common
-    libc.src.__support.error_or
     libc.src.__support.macros.config
     libc.src.errno.errno
     libc.src.string.allocating_string_utils

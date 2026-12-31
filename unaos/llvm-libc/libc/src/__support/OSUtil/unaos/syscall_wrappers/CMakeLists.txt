@@ -23,6 +23,26 @@ add_header_library(
     libc.src.__support.macros.config
 )
 
+add_object_library(
+  full_path
+  SRCS
+    full_path.cpp
+  HDRS
+    full_path.h
+  DEPENDS
+    .getcwd
+    libc.hdr.errno_macros
+    libc.hdr.limits_macros
+    libc.hdr.types.size_t
+    libc.include.sys_syscall
+    libc.src.__support.CPP.string_view
+    libc.src.__support.OSUtil.osutil
+    libc.src.__support.OSUtil.path
+    libc.src.__support.error_or
+    libc.src.__support.macros.config
+    libc.src.string.memory_utils.inline_memcpy
+)
+
 add_header_library(
   getcwd
   HDRS
@@ -112,6 +132,7 @@ add_header_library(
   HDRS
     open.h
   DEPENDS
+    .full_path
     libc.hdr.errno_macros
     libc.hdr.fcntl_macros
     libc.hdr.types.mode_t
@@ -142,6 +163,7 @@ add_header_library(
   HDRS
     stat.h
   DEPENDS
+    .full_path
     libc.include.sys_syscall
     libc.src.__support.CPP.string_view
     libc.src.__support.OSUtil.osutil

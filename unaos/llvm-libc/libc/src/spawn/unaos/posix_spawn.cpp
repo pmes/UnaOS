@@ -14,6 +14,7 @@
 #include "src/__support/CPP/string_view.h"
 #include "src/__support/OSUtil/syscall.h"
 #include "src/__support/OSUtil/unaos/syscall_wrappers/close.h"
+#include "src/__support/OSUtil/unaos/syscall_wrappers/full_path.h"
 #include "src/__support/OSUtil/unaos/syscall_wrappers/getcwd.h"
 #include "src/__support/OSUtil/unaos/syscall_wrappers/open.h"
 #include "src/__support/alloc-checker.h"
@@ -135,6 +136,11 @@ LLVM_LIBC_FUNCTION(int, posix_spawn,
   if (int error = streams.apply(file_actions); error != 0)
     return error;
 
+  unaos_syscalls::FullPath full_path;
+  auto program = full_path.resolve(path);
+  if (!program)
+    return program.error();
+
   const size_t argc = count(argv);
   const size_t envc = count(envp);
   AllocChecker ac;
@@ -151,7 +157,7 @@ LLVM_LIBC_FUNCTION(int, posix_spawn,
   auto cwd_length = unaos_syscalls::getcwd(cwd, PATH_MAX);
 
   unaos_spawn_req request = {};
-  request.path = to_spawn_arg(path);
+  request.path = to_spawn_arg(program.value());
   request.args = reinterpret_cast<uintptr_t>(strings);
   request.args_len = argc;
   request.env = reinterpret_cast<uintptr_t>(strings + argc);

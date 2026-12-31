@@ -14,6 +14,7 @@
 #include "hdr/types/mode_t.h"
 #include "src/__support/CPP/string_view.h"
 #include "src/__support/OSUtil/unaos/syscall.h" // syscall_checked
+#include "src/__support/OSUtil/unaos/syscall_wrappers/full_path.h"
 #include "src/__support/common.h"
 #include "src/__support/error_or.h"
 #include "src/__support/macros/config.h"
@@ -35,8 +36,15 @@ LIBC_INLINE ErrorOr<int> open(cpp::string_view path, int flags,
   if ((flags & O_CREAT) && (flags & O_EXCL))
     kernel_flags = (kernel_flags & ~O_CREAT) | O_EXCL;
 
-  ErrorOr<int> fd = syscall_checked<int>(SYS_FILE_OPEN, path.data(),
-                                         path.size(), kernel_flags);
+  // A folder is not made with this call.
+  if ((flags & O_CREAT) && is_written_as_folder(path))
+    return Error(EISDIR);
+  FullPath full_path;
+  auto view = full_path.resolve(path);
+  if (!view)
+    return Error(view.error());
+  ErrorOr<int> fd = syscall_checked<int>(SYS_FILE_OPEN, view.value().data(),
+                                         view.value().size(), kernel_flags);
   if (!fd || !(flags & O_DIRECTORY))
     return fd;
 

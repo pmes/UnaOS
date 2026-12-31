@@ -21,8 +21,8 @@ add_entrypoint_object(
   DEPENDS
     libc.hdr.errno_macros
     libc.include.sys_syscall
-    libc.src.__support.CPP.string_view
     libc.src.__support.OSUtil.osutil
+    libc.src.__support.OSUtil.unaos.syscall_wrappers.full_path
     libc.src.__support.common
     libc.src.__support.macros.config
     libc.src.errno.errno
@@ -36,8 +36,8 @@ add_entrypoint_object(
     ../rename.h
   DEPENDS
     libc.include.sys_syscall
-    libc.src.__support.CPP.string_view
     libc.src.__support.OSUtil.osutil
+    libc.src.__support.OSUtil.unaos.syscall_wrappers.full_path
     libc.src.__support.common
     libc.src.__support.macros.config
     libc.src.errno.errno

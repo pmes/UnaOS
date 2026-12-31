@@ -11,6 +11,7 @@
 
 #include "src/__support/CPP/string_view.h"
 #include "src/__support/OSUtil/unaos/syscall.h" // syscall_checked
+#include "src/__support/OSUtil/unaos/syscall_wrappers/full_path.h"
 #include "src/__support/common.h"
 #include "src/__support/error_or.h"
 #include "src/__support/macros/config.h"
@@ -24,8 +25,12 @@ LIBC_INLINE ErrorOr<int> fstat(int fd, unaos_stat *buf) {
 }
 
 LIBC_INLINE ErrorOr<int> stat(cpp::string_view path, unaos_stat *buf) {
-  return syscall_checked<int>(SYS_PATH_STAT, path.data(), path.size(), buf,
-                              sizeof(*buf));
+  FullPath full_path;
+  auto view = full_path.resolve(path);
+  if (!view)
+    return Error(view.error());
+  return syscall_checked<int>(SYS_PATH_STAT, view.value().data(),
+                              view.value().size(), buf, sizeof(*buf));
 }
 
 } // namespace unaos_syscalls

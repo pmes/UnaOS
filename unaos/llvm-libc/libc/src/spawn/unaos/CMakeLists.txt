@@ -14,6 +14,7 @@ add_entrypoint_object(
     libc.src.__support.CPP.string_view
     libc.src.__support.OSUtil.osutil
     libc.src.__support.OSUtil.unaos.syscall_wrappers.close
+    libc.src.__support.OSUtil.unaos.syscall_wrappers.full_path
     libc.src.__support.OSUtil.unaos.syscall_wrappers.getcwd
     libc.src.__support.OSUtil.unaos.syscall_wrappers.open
     libc.src.__support.alloc_checker

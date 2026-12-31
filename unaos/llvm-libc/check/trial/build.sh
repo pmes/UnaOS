@@ -20,6 +20,8 @@ clang --target=x86_64-unknown-unaos -D__unaos__ -fPIE -fno-plt -mno-red-zone -O2
     -isystem "$libc/include" -c "$here/trial.c" -o "$w/trial.o"
 cd "$here"
 export RUSTC="$std/toolchain/bin/rustc" CARGO_TARGET_DIR="$w/target"
+# Cargo does not see that the C library changed.
+"$std/toolchain/bin/cargo" clean --quiet --offline --release --package trial --target "$target"
 args="$crt1 $w/trial.o -L$libc/lib -lc -lm"
 RUSTFLAGS="$(for a in $args; do printf -- '-Clink-arg=%s ' "$a"; done)" \
     "$std/toolchain/bin/cargo" build --release --offline --target "$target"

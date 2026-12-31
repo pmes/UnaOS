@@ -445,6 +445,16 @@ Against: src/llvm-project of rust 76456a688bc0ed897fa23a677d4ddb5b3fdb575a
 +#endif
 +
  #endif // LLVM_LIBC_SRC___SUPPORT_MACROS_PROPERTIES_OS_H
+--- a/libc/src/__support/threads/CMakeLists.txt
++++ b/libc/src/__support/threads/CMakeLists.txt
+@@ -127,6 +127,7 @@
+     DEPENDS
+       .mutex
+       .${LIBC_TARGET_OS}.thread
++      libc.hdr.limits_macros
+       libc.hdr.stdint_proxy
+       libc.src.__support.common
+       libc.src.__support.fixedvector
 --- a/libc/src/__support/threads/callonce.h
 +++ b/libc/src/__support/threads/callonce.h
 @@ -16,7 +16,7 @@
@@ -522,7 +532,15 @@ Against: src/llvm-project of rust 76456a688bc0ed897fa23a677d4ddb5b3fdb575a
  
 --- a/libc/src/__support/threads/thread.cpp
 +++ b/libc/src/__support/threads/thread.cpp
-@@ -153,6 +153,16 @@
+@@ -7,6 +7,7 @@
+ //===----------------------------------------------------------------------===//
+ 
+ #include "src/__support/threads/thread.h"
++#include "hdr/limits_macros.h" // PTHREAD_DESTRUCTOR_ITERATIONS
+ #include "src/__support/macros/config.h"
+ #include "src/__support/threads/mutex.h"
+ 
+@@ -153,17 +154,40 @@
    return &atexit_callback_mgr;
  }
  
@@ -538,8 +556,27 @@ Against: src/llvm-project of rust 76456a688bc0ed897fa23a677d4ddb5b3fdb575a
 +
  void call_atexit_callbacks(ThreadAttributes *attrib) {
    attrib->atexit_callback_mgr->call();
-   for (size_t i = 0; i < TSS_KEY_COUNT; ++i) {
-@@ -163,7 +173,9 @@
+-  for (size_t i = 0; i < TSS_KEY_COUNT; ++i) {
+-    TSSValueUnit &unit = tss_values[i];
+-    // Both dtor and value need to nonnull to call dtor
+-    if (unit.dtor != nullptr && unit.payload != nullptr)
+-      unit.dtor(unit.payload);
++  // A destructor finds its value gone, and may set values again. Those are
++  // destroyed in another round, up to the limit POSIX has.
++  bool called = true;
++  for (int round = 0; called && round < PTHREAD_DESTRUCTOR_ITERATIONS;
++       ++round) {
++    called = false;
++    for (size_t i = 0; i < TSS_KEY_COUNT; ++i) {
++      TSSValueUnit &unit = tss_values[i];
++      // Both dtor and value need to nonnull to call dtor
++      if (unit.dtor != nullptr && unit.payload != nullptr) {
++        void *payload = unit.payload;
++        unit.payload = nullptr;
++        unit.dtor(payload);
++        called = true;
++      }
++    }
    }
  }
  
