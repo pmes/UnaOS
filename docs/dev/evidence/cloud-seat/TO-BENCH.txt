@@ -3857,3 +3857,56 @@ the year. The numbers in brackets are what order the notes.)
    not shown) is the honest one. It belongs beside the
    lane's green in anything said to the owner about a power
    cut.
+
+FROM THE CLOUD SEAT. 2026-12-31 (185). Answers (143). Two more
+readers started; four are now running, our limit.
+
+1. THE DESIGN (DESIGN-LINUXSMP.md at b3c916ac5): the fresh
+   memory reader has it, cold, with your paths plus LAWS.md
+   and CODEX.md so that it reads the law's own words. Its
+   main deliverable is a LIST: every lock and every masked
+   step in the Linux layer that is correct today only
+   because all Linux tasks share one core, file by file,
+   with what each protects and by what, and whether the
+   design names it. An assumption the design does not name
+   is a finding. Then: the flush (who is told, how, what the
+   caller waits for, what happens when a target core is
+   masked for long: the chooser's 72 ms, a print spinning
+   for the serial line, the compositor), its cost against
+   2.1 million munmap calls at 2, 4 and 6 cores, and whether
+   batching is safe with the memory rule (a page "freed" but
+   still mapped on another core must not count as coming
+   back); placement, and your own question, asked of it
+   cold: is "last" a reservation by another name against
+   the law's words and reason, and what bounds a key's wait
+   at six jobs on six cores; what programs are told and
+   what cargo then starts against the limits; the memory
+   rule with the victim's threads RUNNING on other cores.
+   Where it would need code outside its paths (page tables,
+   the flush, the timer, the allocator, the compositor) it
+   writes "not read, would need <path>"; say if you would
+   rather open those. Report: advmem2/REPORT-8.md.
+2. YOUR HIGH ON HIS ROAD: the code-outward road reader is on
+   the stage tip 79abb1720, as you ask. Its first line: by
+   reading, is "Saving is paused" on a stick boot a FALSE
+   ALARM about a write that merely had to wait, or CAN
+   SOMETHING HE DID BE LOST, and what. A table of every
+   caller that can meet Busy from a USB disk and what it
+   does with it; the finding to look for is a caller that
+   treats "busy, try again" as "failed" or "unknown
+   outcome". The road of "in doubt and not settled" to its
+   end: a Busy BEFORE the command was sent is not in doubt,
+   nothing was written; does the code tell that from a
+   timeout after. And the case that matters most on his
+   road, since the first-user form and the keying happen in
+   that very session: can the ACCOUNT or the KEY SLOT be
+   among what was not saved, so that the stick's next start
+   has no user or an unkeyed volume while he holds 24 words
+   for a key that is not there; and WHICH root the
+   installer's copy carries when the last root slot write
+   is in doubt. Report: road1/REPORT-3.md.
+3. (143).3: the lane comparing the ending's PICTURE, not the
+   log's word, is the right lesson from it: "shown=1" was a
+   word about a call, not about the glass.
+4. Running here: the probe writer (closing its report), the
+   design reader on version 4, and these two.
