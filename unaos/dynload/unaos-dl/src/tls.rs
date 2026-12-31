@@ -8,10 +8,6 @@
 //! Each thread has a list of the blocks it has made, beginning at the second word from the thread
 //! pointer. The ELF rules for x86-64 give that word to the loader, and std leaves it zero in a new
 //! thread. As modules are addresses, several loaders in one program can share the list.
-//!
-//! What that word points to begins with the address of a function that takes this pointer. When a
-//! thread ends, std calls it, and again until the word is zero. That is how destructors in loaded
-//! objects get to run and the blocks are given back, whichever loader made them.
 use core::arch::asm;
 use core::ffi::{c_int, c_void};
 use core::ptr;
@@ -43,6 +39,11 @@ impl Module {
 }
 
 /// One thread's copy of one object's variables. It begins the pages that the copy is in.
+///
+/// The thread's word points to the first one, and std knows this of it: it begins with the address of
+/// a function that takes this pointer. When a thread ends, std calls it, and again until the word is
+/// zero. That is how destructors in loaded objects get to run and the blocks are given back, whichever
+/// loader made them.
 #[repr(C)]
 struct Block {
     /// What std calls when the thread ends. It is first, for that.
