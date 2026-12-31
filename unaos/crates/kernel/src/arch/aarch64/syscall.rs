@@ -6992,7 +6992,7 @@ extern "C" fn aarch64_svc_handler(frame: *mut u64) {
         una_abi::SYS_THREAD_START => crate::threads::sys_thread_start(a0, a1),
         una_abi::SYS_FUTEX_WAIT_FOR => crate::threads::sys_futex_wait_for(a0, a1, a2),
         una_abi::SYS_THREAD_DETACH => crate::threads::sys_thread_detach(a0),
-        una_abi::SYS_QUERY_NUM => crate::threads::sys_query_num(a0), una_abi::SYS_SPAWN_REQ | una_abi::SYS_PIPE | una_abi::SYS_POLL => sys_childio(nr, [a0, a1, a2, a3]), // CHILDIO
+        una_abi::SYS_QUERY_NUM => crate::threads::sys_query_num(a0), una_abi::SYS_SPAWN_REQ | una_abi::SYS_PIPE | una_abi::SYS_STOP_HANDLE | una_abi::SYS_STOP | una_abi::SYS_POLL => sys_childio(nr, [a0, a1, a2, a3]), // CHILDIO
         SYS_INPUT_POLL => sys_input_poll(),
         SYS_INPUT_WAIT => sys_input_wait(),
         SYS_WIN_CREATE => sys_win_create(a0, a1),

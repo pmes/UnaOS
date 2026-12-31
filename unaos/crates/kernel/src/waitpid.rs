@@ -148,20 +148,26 @@ pub fn open(parent: Tenant) -> Result<u64, i64> {
 
 /// The child exists and has not run yet.
 pub fn bind(token: u64, child: Tenant) {
-    with(|h| {
-        if let Some(r) = find(h, |r| r.token == token) {
+    let parent = with(|h| {
+        find(h, |r| r.token == token).map(|r| {
             r.child = Some(child);
-        }
+            r.parent
+        })
     });
+    crate::stop::starts(child, parent);
 }
 
 /// The child's pid is `pid`; it has not run yet.
 pub fn named(token: u64, pid: u64) {
-    with(|h| {
-        if let Some(r) = find(h, |r| r.token == token) {
+    let child = with(|h| {
+        find(h, |r| r.token == token).and_then(|r| {
             r.pid = pid;
-        }
+            r.child
+        })
     });
+    if let Some(c) = child {
+        crate::stop::named(c, pid);
+    }
 }
 
 /// The spawn failed: there is no child.
@@ -206,6 +212,7 @@ pub fn ended(child: Tenant) {
 
 /// `parent`'s address space is being torn down: nobody can ask for its children any more.
 pub fn parent_gone(parent: Tenant) {
+    crate::stop::gone(parent);
     let n = free(with(|h| unlink(h, |r| r.parent == parent)));
     DROPPED.fetch_add(n, Ordering::AcqRel);
 }
@@ -225,6 +232,11 @@ pub fn look(parent: Tenant, pid: u64) -> Look {
         Some(Record { over: true, how: Some((kind, code)), .. }) => Look::Ended(*kind, *code),
         Some(_) => Look::Running,
     })
+}
+
+/// The running child of `parent` with that pid.
+pub fn child(parent: Tenant, pid: u64) -> Option<Tenant> {
+    with(|h| find(h, |r| r.pid == pid && pid != 0 && r.parent == parent && !r.over).and_then(|r| r.child))
 }
 
 /// Take `pid`'s finished record. `false` = another thread of the caller took it first.

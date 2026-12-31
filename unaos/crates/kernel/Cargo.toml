@@ -3981,6 +3981,7 @@ pathauth_core = { path = "../../libs/sys/pathauth_core" } # PATHAUTH (LEDGER SR1
 pipe_core = { path = "../../libs/sys/pipe_core" }
 poll_core = { path = "../../libs/sys/poll_core" }
 spawn_core = { path = "../../libs/sys/spawn_core" }
+stop_core = { path = "../../libs/sys/stop_core" } # STOP: the family of running programs (crates/kernel/src/stop.rs)
 # LUMENAPP (B323): Vein's shared no_std core — `tests lumen` applies the SAME provider/key rule the ring-3
 # LUMEN.ELF applies (vein_core::prefs::plan). Zero deps; only under feature `lumen`.
 vein_core = { path = "../../libs/sys/vein_core", default-features = false, optional = true }

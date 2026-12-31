@@ -34,13 +34,13 @@ use crate::sync::Mutex;
 use crate::usermem::{self, Ask, Pool, What, Why};
 use crate::waitpid::Tenant;
 
-const ROWS: usize = SHARED_ROW + 1;
-type Rows = Watchers<{ ROWS.div_ceil(64) }>;
+pub const ROWS: usize = SHARED_ROW + 1;
+pub type Rows = Watchers<{ ROWS.div_ceil(64) }>;
 
 /// The events counted for each program.
 static EVENTS: [AtomicU32; ROWS] = [const { AtomicU32::new(0) }; ROWS];
 
-fn wake(who: &Rows) {
+pub fn wake(who: &Rows) {
     for row in who.iter() {
         EVENTS[row].fetch_add(1, AcqRel);
         crate::arch::sched::futex_wake(crate::futex::kernel_key(EVENTS[row].as_ptr().cast()), usize::MAX);
@@ -447,6 +447,8 @@ pub fn syscall(nr: u64, a: [u64; 4], c: &Caller, me: Tenant, launch: Launch) -> 
             r
         }
         SYS_PIPE => sys_pipe(c, a[0]),
+        SYS_STOP_HANDLE => crate::stop::sys_stop_handle(c, me),
+        SYS_STOP => crate::stop::sys_stop(me, a[0]),
         SYS_POLL => sys_poll(c, a[0], a[1], a[2]),
         _ => Err(ENOSYS),
     };

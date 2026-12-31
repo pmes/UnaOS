@@ -3885,6 +3885,18 @@ pub const SYS_SPAWN_REQ: u64 = 83;
 /// handle is closed. Writing waits for room and never drops a byte; -EPIPE once every duplicate of the read handle is
 /// closed. Any bytes, not only text. -EFAULT, -EMFILE and -ENOMEM make nothing.
 pub const SYS_PIPE: u64 = 84;
+/// `SYS_STOP_HANDLE() -> handle / -errno`: this program wants to be told when it is asked to stop, by Ctrl-C where it runs
+/// in front or by [`SYS_STOP`]. While it has the handle open it is told and goes on; without one it is ended as by
+/// [`SYS_KILL`]. A read of at least [`STOP_REQUEST_LEN`] bytes waits for the next request and gives its number, a `u64`: 1 for
+/// the first, and one read for each. [`SYS_POLL`] tells with `POLL_READ`. Asked for again, it is a duplicate. -EMFILE.
+pub const SYS_STOP_HANDLE: u64 = 85;
+pub const STOP_REQUEST_LEN: usize = 8;
+/// The kind of a [`SYS_STOP_HANDLE`], beside `FILE_KIND_*`.
+pub const FILE_KIND_STOP: u32 = 5;
+/// `SYS_STOP(pid) -> 0 / -errno`: ask a child of the caller, and every program that descends from it, to stop, also where one
+/// between them has ended. Each is told or ended by its own rule ([`SYS_STOP_HANDLE`]). Nobody is waited for: [`SYS_WAIT_PID`]
+/// tells how the child ended. -ECHILD (no child of the caller, or collected), -ESRCH (it has ended).
+pub const SYS_STOP: u64 = 86;
 /// `SYS_POLL(items, count, ns) -> how many are ready`: wait until one of the `count` [`PollItem`]s at `items` is, at most
 /// `ns` nanoseconds ([`NO_TIMEOUT`]: for ever); 0 = the time is up. -EBADF: one of them is no handle. -EINVAL: more than [`POLL_MAX`].
 pub const SYS_POLL: u64 = 89;
@@ -4229,6 +4241,8 @@ pub const CALLS: &[(u64, &str, &[&str])] = &[
     (SYS_WAIT_PID, "SYS_WAIT_PID", &["pid", "out_ptr", "flags"]),
     (SYS_SPAWN_REQ, "SYS_SPAWN_REQ", &["req", "len"]),
     (SYS_PIPE, "SYS_PIPE", &["out"]),
+    (SYS_STOP_HANDLE, "SYS_STOP_HANDLE", &[]),
+    (SYS_STOP, "SYS_STOP", &["pid"]),
     (SYS_POLL, "SYS_POLL", &["items", "count", "ns"]),
     (SYS_THREAD_PTR, "SYS_THREAD_PTR", &["op", "value"]),
     (SYS_THREAD_START, "SYS_THREAD_START", &["desc", "len"]),

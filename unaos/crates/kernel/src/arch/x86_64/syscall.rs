@@ -2612,7 +2612,7 @@ fn syscall_dispatch_inner(nr: u64, a0: u64, a1: u64, a2: u64, a3: u64) -> i64 {
         una_abi::SYS_THREAD_START => crate::threads::sys_thread_start(a0, a1),
         una_abi::SYS_FUTEX_WAIT_FOR => crate::threads::sys_futex_wait_for(a0, a1, a2),
         una_abi::SYS_THREAD_DETACH => crate::threads::sys_thread_detach(a0),
-        una_abi::SYS_QUERY_NUM => crate::threads::sys_query_num(a0), una_abi::SYS_SPAWN_REQ | una_abi::SYS_PIPE | una_abi::SYS_POLL => sys_childio(nr, [a0, a1, a2, a3]), // CHILDIO
+        una_abi::SYS_QUERY_NUM => crate::threads::sys_query_num(a0), una_abi::SYS_SPAWN_REQ | una_abi::SYS_PIPE | una_abi::SYS_STOP_HANDLE | una_abi::SYS_STOP | una_abi::SYS_POLL => sys_childio(nr, [a0, a1, a2, a3]), // CHILDIO
         SYS_INPUT_POLL => sys_input_poll(),
         SYS_INPUT_WAIT => sys_input_wait(),
         // PULSE-1: the per-core load sample. Unconditional for the same reason the window verbs are —
@@ -16936,7 +16936,7 @@ pub fn run_user_image_argv(
     // before `spawn_user_preemptible` below, for the same reason `spawn_user_image_bg_inner` arms
     // before its spawn: the task can reach `SYS_WIN_CREATE` the instant it is runnable.
     crate::video::wm::spawn_focus_arm((mapped.slot as u64) + 1); let _ = crate::origin::note_spawn(mapped.slot); // DIALOG2 (B404): the slot's explicit ORIGIN (`[spawn] origin=`). DIALOG (B395): the slot's glass-launch bit (Quarry's `run <path>` line is the glass's)
-    let kill = alloc::sync::Arc::new(crate::arch::sched::KillSwitch::new()); let _fg = fg_arm(&kill); // SHELLTASK2 (B474): Ctrl-C in the shell window reaches THIS program (`fg_interrupt`); cleared on every return
+    let kill = alloc::sync::Arc::new(crate::arch::sched::KillSwitch::new()); let _fg = fg_arm(&kill, (mapped.slot, slot_gen(mapped.slot))); // SHELLTASK2 (B474): Ctrl-C in the shell window reaches THIS program (`fg_interrupt`); cleared on every return
     // SMPBAL-X86: a foreground `run` is load-balanced, not stuck on the caller's core. The caller is
     // `x86_render_service` (the shell runs there since SCHED-X86), so `meter_current_cpu()` put every
     // program on the RENDER core and a `run` degraded the panel for its whole duration — the open
@@ -30743,7 +30743,7 @@ pub fn ladder_selftest() {
 
 // ── SHELLTASK2 (rmbp-ledger B474): the foreground program's kill switch ─────────────────────────────────
 /// The kill switch of the program a foreground `run` (or a bare-name foreground exec) is waiting on, while it waits.
-static FG_RUN: crate::sync::Mutex<Option<alloc::sync::Arc<crate::arch::sched::KillSwitch>>> = crate::sync::Mutex::new(None);
+static FG_RUN: crate::sync::Mutex<Option<(alloc::sync::Arc<crate::arch::sched::KillSwitch>, crate::waitpid::Tenant)>> = crate::sync::Mutex::new(None);
 
 /// Clears [`FG_RUN`] when the foreground wait returns (any return path).
 pub struct FgGuard;
@@ -30753,17 +30753,17 @@ impl Drop for FgGuard {
     }
 }
 
-fn fg_arm(kill: &alloc::sync::Arc<crate::arch::sched::KillSwitch>) -> FgGuard {
-    *FG_RUN.lock() = Some(kill.clone());
+fn fg_arm(kill: &alloc::sync::Arc<crate::arch::sched::KillSwitch>, who: crate::waitpid::Tenant) -> FgGuard {
+    crate::stop::starts(who, None); *FG_RUN.lock() = Some((kill.clone(), who));
     FgGuard
 }
 
-/// Ctrl-C on the shell window while a foreground program runs: kill THE PROGRAM (its own TEARDOWN-1 switch; the
-/// `run` wait sees the reap and returns). `false` when no foreground program is waited on.
+/// Ctrl-C on the shell window while a foreground program runs: THE PROGRAM and its descendants are asked to stop (`stop.rs`);
+/// if it is not told, its own TEARDOWN-1 switch ends it (the `run` wait sees the reap and returns). `false`: none is waited on.
 pub fn fg_interrupt() -> bool {
     match FG_RUN.try_lock().and_then(|g| g.clone()) {
-        Some(k) => {
-            k.request();
+        Some((k, who)) => {
+            if crate::stop::ask(who, true).is_none_or(|a| a.first) { k.request(); }
             true
         }
         None => false,

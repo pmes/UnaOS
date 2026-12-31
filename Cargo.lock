@@ -4855,6 +4855,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "stop_core"
+version = "0.1.0"
+
+[[package]]
 name = "stria"
 version = "0.1.0"
 dependencies = [

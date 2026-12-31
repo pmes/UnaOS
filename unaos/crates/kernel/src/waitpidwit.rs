@@ -10,7 +10,8 @@
 //! Wire: `:: WAITPID: <leg>=<ok|FAIL|not-run> ... parks=<n> live=<before>/<after> -> <PASS|FAIL|NOT RUN reason=...> ::`.
 //! PASS needs every leg to have run and passed. A leg that did not run makes it NOT RUN, unless another one failed.
 //!
-//! CHILDIO: `tests childio`, the same for SYS_SPAWN_REQ, SYS_PIPE and SYS_POLL: `waitpid io`, the legs [`IO_LEGS`], and
+//! CHILDIO: `tests childio`, the same for SYS_SPAWN_REQ, SYS_PIPE, SYS_POLL, SYS_STOP_HANDLE and SYS_STOP, and on x86 `ctrlc`,
+//! the key's way to a foreground program: `waitpid io`, the legs [`IO_LEGS`], and
 //! `:: CHILDIO: <leg>=<ok|FAIL|not-run> ... -> <PASS|FAIL|NOT RUN reason=...> ::`.
 
 use crate::arch::syscall::{self as sc, BgPoll};
@@ -26,7 +27,7 @@ const LEGS: [&str; 15] = [
 /// The status packs `ran` above `passed`, this many bits each.
 const RAN_SHIFT: u32 = 15;
 const _: () = assert!(LEGS.len() <= RAN_SHIFT as usize && IO_LEGS.len() <= IO_RAN_SHIFT as usize);
-const IO_LEGS: [&str; 12] = ["full", "apart", "closed", "gone", "broken", "inherit", "poll", "started", "refused", "killed", "console", "extra"];
+const IO_LEGS: [&str; 14] = ["full", "apart", "closed", "gone", "broken", "inherit", "poll", "started", "refused", "killed", "console", "extra", "told", "untold"];
 const IO_RAN_SHIFT: u32 = 16;
 /// Records the program's children leave behind by ending first: `nest` one, `leave` three.
 const LEFT_BEHIND: u64 = 4;
@@ -123,9 +124,41 @@ fn verdict(name: &str, legs: impl Iterator<Item = Leg>, rest: &str) {
     }
 }
 
+/// What Ctrl-C in the shell window calls while `run` waits: a program that wants to be told is, and ends by itself; one that
+/// does not is ended.
+#[cfg(target_arch = "x86_64")]
+fn ctrl_c(bytes: &[u8]) -> Option<bool> {
+    fn key(_: usize) {
+        if wait(STEP_MS, sc::fg_live) {
+            crate::arch::sched::sleep_ms(700); // the program has opened its handle
+            sc::fg_interrupt();
+        }
+    }
+    let run = |part| {
+        crate::arch::sched::spawn("ctrlc-key", key, 0, crate::arch::sched::CPU_AUTO, crate::arch::sched::PRIO_NORMAL);
+        let t0 = crate::arch::ms();
+        let r = sc::run_user_image_argv("waitpid", bytes, 20_000, &["waitpid", part]);
+        (r.map(|r| r.0), crate::arch::ms() - t0)
+    };
+    let (told, t1) = run("once");
+    let (ended, t2) = run("hold");
+    let ok = matches!(told, Ok(sc::RunOutcome::Exited(41))) && matches!(ended, Ok(sc::RunOutcome::Timeout)) && t1 < 15_000 && t2 < 15_000;
+    serial_println!("[childio] leg=ctrlc told_ms={} ended_ms={} ok={}", t1, t2, ok as u8);
+    Some(ok)
+}
+#[cfg(not(target_arch = "x86_64"))]
+fn ctrl_c(_: &[u8]) -> Option<bool> {
+    None // no key reaches a running foreground program there
+}
+
 fn childio() {
-    match program().and_then(|b| run_legs(&b, "io")) {
-        Ok(status) => verdict("CHILDIO", program_legs(&IO_LEGS, status, IO_RAN_SHIFT), ""),
+    let done = program().and_then(|b| Ok((run_legs(&b, "io")?, ctrl_c(&b))));
+    match done {
+        Ok((status, key)) => {
+            let rest = if key.is_none() && cfg!(target_arch = "aarch64") { "ctrlc=no-such-key-here " } else { "" };
+            let key = (!cfg!(target_arch = "aarch64")).then_some(("ctrlc", key));
+            verdict("CHILDIO", program_legs(&IO_LEGS, status, IO_RAN_SHIFT).chain(key), rest)
+        }
         Err(why) => serial_println!(":: CHILDIO: -> NOT RUN reason={} ::", why),
     }
 }

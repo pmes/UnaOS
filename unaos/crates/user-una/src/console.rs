@@ -599,6 +599,11 @@ impl Console {
                 // Ctrl+C: the line is abandoned, as a terminal does.
                 let line = alloc::format!("{}> {}^C", self.cwd, String::from_utf8_lossy(&self.inp));
                 self.say(Tone::Echo, &line);
+                // On an empty line the newest program, and all it started, is asked to stop.
+                if let Some(pid) = self.pipes.last().map(|p| p.pid).filter(|_| self.inp.is_empty()) {
+                    let r = sys(una_abi::SYS_STOP, pid as u64, 0, 0, 0);
+                    self.say(if r == 0 { Tone::Out } else { Tone::Err }, &alloc::format!("stop: pid {}: {}", pid, if r == 0 { "asked" } else { "it has ended" }));
+                }
                 self.inp.clear();
                 self.caret = 0;
                 self.hist_at = None;

@@ -999,7 +999,13 @@ impl App {
 
     /// SHELLABI (B612): `SYS_KILL(pid)` on one of this shell's jobs; a kill cancels the rest of that job's line.
     fn kill_pid(&mut self, pid: i64, via: &str) -> bool {
-        let r = sys(una_abi::SYS_KILL, pid as u64, 0, 0, 0);
+        self.end_pid(una_abi::SYS_KILL, pid, via)
+    }
+
+    /// `call` is SYS_KILL, or SYS_STOP: a job that wants to be told is told, any other is ended, and so is all it started.
+    fn end_pid(&mut self, call: u64, pid: i64, via: &str) -> bool {
+        let (name, done) = if call == una_abi::SYS_STOP { ("stop", "asked") } else { ("kill", "killed") };
+        let r = sys(call, pid as u64, 0, 0, 0);
         let mut cancelled = false;
         if r == 0 {
             if let Some(p) = self.pipes.iter_mut().find(|p| p.pid == pid) {
@@ -1007,9 +1013,9 @@ impl App {
                 p.feed.clear();
                 p.feed_eof = false;
             }
-            self.say(Tone::Out, &alloc::format!("kill: pid {} killed{}", pid, if cancelled { " (the rest of its line is cancelled)" } else { "" }));
+            self.say(Tone::Out, &alloc::format!("{}: pid {} {}{}", name, pid, done, if cancelled { " (the rest of its line is cancelled)" } else { "" }));
         } else {
-            self.say(Tone::Err, &alloc::format!("kill: pid {}: {} {}", pid, r, errno_text(r)));
+            self.say(Tone::Err, &alloc::format!("{}: pid {}: {} {}", name, pid, r, errno_text(r)));
         }
         let mut l = Line::new(b":: MIDDEN: kill ok=");
         l.dec((r == 0) as i64).put(b" via=").put(via.as_bytes()).put(b" pid=").dec(pid);
@@ -1539,11 +1545,11 @@ impl App {
                 // Ctrl+C: the line is abandoned, as a terminal does; on an empty line, the newest job is named.
                 let text = self.line_text();
                 if text.is_empty() && !self.pipes.is_empty() {
-                    // SHELLABI (B612): Ctrl+C on an empty line kills the newest job (SYS_KILL) and cancels its line.
+                    // SHELLABI (B612): Ctrl+C on an empty line asks the newest job, and all it started, to stop (SYS_STOP), and cancels its line.
                     let pid = self.pipes[self.pipes.len() - 1].pid;
                     let echo = alloc::format!("{}> ^C", self.cwd);
                     self.say(Tone::Echo, &echo);
-                    self.kill_pid(pid, "ctrl-c");
+                    self.end_pid(una_abi::SYS_STOP, pid, "ctrl-c");
                 } else {
                     let shown = midden_core::redact(&text).unwrap_or(text);
                     let line = alloc::format!("{}> {}^C", self.cwd, shown);

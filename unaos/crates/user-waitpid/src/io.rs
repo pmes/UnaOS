@@ -11,6 +11,12 @@
 //!   late         sleep 200 ms, write one byte to 1, sleep 200 ms, end
 //!   pass <part>  start `<part>` with this program's own 0, 1 and 2, and end as it ended
 //!   extra        copy 7 to 40; end with 0 if 41 is the only other handle besides 0, 1 and 2, all null
+//!   hold         write "h" to 1 and stay
+//!   told         start `hold` with this program's 1, and one with its 2 by a `pass`-like `leave` that ends; say "r"; then a
+//!                digit for each request to stop, and end with the number of the second; before it, that its own `hold` was ended
+//!   leave        start `hold` with this program's 1 and end
+//!   untold       open a stop handle and close it, start `hold` with this program's 1, say "r" and stay
+//!   once         open a stop handle, wait for one request, end with 40 + its number
 //!   see          end with 0 if it was started as leg `started` says; else with the number of the first thing that is not so
 
 use super::{arg, exit, nap, now, sys, wait, Line, Leg, COULD_NOT, PATH};
@@ -295,6 +301,64 @@ fn leg_extra() -> Leg {
     Some(sent == 0 && ok && e == (WAIT_EXITED, 0) && old > 0 && ended(old) == (WAIT_EXITED, 0))
 }
 
+/// One byte of `h`, 0 if there is none.
+fn byte(h: u64) -> u8 {
+    let mut b = [0];
+    if read(h, &mut b) == 1 { b[0] } else { 0 }
+}
+
+/// Asked to stop: the program that wants to be told is told, each time; what it started is ended, also what a program
+/// between them, that has ended, had started.
+fn leg_told() -> Leg {
+    let ([r, w], [r2, w2]) = (pipe()?, pipe()?);
+    let pid = start(&[b"told"], [HANDLE_NULL, w, w2])?;
+    close(w);
+    close(w2);
+    let mut up = [byte(r), byte(r)]; // its own `hold`, and itself, in either order
+    up.sort_unstable();
+    let far = byte(r2);
+    let first = sys(SYS_STOP, pid as u64, 0, 0, 0);
+    let one = byte(r);
+    let gone = is_all(r2, b""); // the far one held the last writing end
+    let held = byte(r);
+    let lives = wait(pid, WAIT_NOHANG).0 == EAGAIN;
+    let second = sys(SYS_STOP, pid as u64, 0, 0, 0);
+    let two = byte(r);
+    let e = ended(pid);
+    close(r);
+    close(r2);
+    Line::new().put(b"[childio] leg=told up=").put(&up).put(b" far=").put(&[far]).put(b" rc=").dec(first).put(b",").dec(second).put(b" said=")
+        .put(&[one, held, two]).put(b" gone=").dec(gone as i64).put(b" lives=").dec(lives as i64).put(b" exit=").hex(e.1).flush();
+    Some(up == *b"hr" && far == b'h' && (first, second) == (0, 0) && [one, held, two] == *b"1k2" && gone && lives && e == (WAIT_EXITED, 2))
+}
+
+/// A program that is not told, or no longer, is ended with all it started; and who may ask.
+fn leg_untold() -> Leg {
+    let [r, w] = pipe()?;
+    let pid = start(&[b"untold"], [HANDLE_NULL, w, HANDLE_NULL])?;
+    close(w);
+    let up = [byte(r), byte(r)];
+    let rc = sys(SYS_STOP, pid as u64, 0, 0, 0);
+    let gone = is_all(r, b"");
+    close(r);
+    while wait(pid, WAIT_NOHANG).0 == EAGAIN {
+        nap(10);
+    }
+    let e = ended(pid);
+    let after = sys(SYS_STOP, pid as u64, 0, 0, 0);
+    let me = sys(SYS_QUERY_NUM, QUERY_PID, 0, 0, 0);
+    let own = sys(SYS_STOP, me as u64, 0, 0, 0);
+    let done = start(&[b"hold"], [HANDLE_NULL; 3])?;
+    let k = kill(done);
+    nap(300);
+    let over = sys(SYS_STOP, done as u64, 0, 0, 0);
+    let f = ended(done);
+    Line::new().put(b"[childio] leg=untold rc=").dec(rc).put(b" gone=").dec(gone as i64).put(b" kind=").dec(e.0 as i64).put(b" after=").dec(after)
+        .put(b" own=").dec(own).put(b" over=").dec(over).flush();
+    Some(up.contains(&b'h') && up.contains(&b'r') && rc == 0 && gone && e == (WAIT_KILLED, 0) && after == ECHILD && own == ECHILD
+        && k == 0 && over == ESRCH && f == (WAIT_KILLED, 0))
+}
+
 /// What a wrong request answers; nothing is started.
 fn leg_refused() -> Leg {
     let v = [at(b"waitpid"), at(b"exit"), at(b"0")];
@@ -371,8 +435,8 @@ fn leg_console() -> Leg {
 
 pub fn legs() -> ! {
     // In the order of their bits; `tests childio` names them in the same order.
-    let legs: [fn() -> Leg; 12] = [
-        leg_full, leg_apart, leg_closed, leg_gone, leg_broken, leg_inherit, leg_poll, leg_started, leg_refused, leg_killed, leg_console, leg_extra,
+    let legs: [fn() -> Leg; 14] = [
+        leg_full, leg_apart, leg_closed, leg_gone, leg_broken, leg_inherit, leg_poll, leg_started, leg_refused, leg_killed, leg_console, leg_extra, leg_told, leg_untold,
     ];
     let (mut ran, mut passed) = (0u64, 0u64);
     for (i, f) in legs.iter().enumerate() {
@@ -423,6 +487,37 @@ fn see() -> u64 {
         },
     ];
     checks.iter().position(|c| !c()).map_or(0, |i| i as u64 + 1)
+}
+
+/// The number of the next request to stop.
+fn request_of(h: u64) -> u64 {
+    let mut b = [0u8; 16];
+    if read(h, &mut b) == STOP_REQUEST_LEN as i64 { u64::from_le_bytes([b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]]) } else { 0 }
+}
+
+fn told() -> ! {
+    let h = sys(SYS_STOP_HANDLE, 0, 0, 0, 0) as u64;
+    let same = sys(SYS_STOP_HANDLE, 0, 0, 0, 0) as u64;
+    let mut i = [item(h, POLL_READ)];
+    let quiet = kind(h) == FILE_KIND_STOP as i64 && read(h, &mut [0; 7]) == EINVAL && write(h, b"x") == EBADF && poll(&mut i, 0) == 0;
+    let near = start(&[b"hold"], [0, 1, 0]);
+    let far = start(&[b"leave"], [0, 2, 0]);
+    let (Some(near), Some(far), true) = (near, far, quiet) else { exit(COULD_NOT) };
+    if ended(far) != (WAIT_EXITED, 0) {
+        exit(COULD_NOT)
+    }
+    close(2);
+    write_all(1, b"r");
+    if poll(&mut i, 20_000_000_000) != 1 {
+        exit(COULD_NOT)
+    }
+    let one = request_of(h);
+    write_all(1, &[b'0' + one as u8]);
+    write_all(1, if ended(near) == (WAIT_KILLED, 0) { b"k" } else { b"!" });
+    close(h); // the other handle keeps it told
+    let two = request_of(same);
+    write_all(1, &[b'0' + two as u8]);
+    exit(two)
 }
 
 /// A child's part, if `part` is one of these.
@@ -492,6 +587,22 @@ pub fn part(part: &[u8]) {
                 }
             }
         }
+        b"hold" => {
+            write_all(1, b"h");
+            loop {
+                nap(1000);
+            }
+        }
+        b"leave" => exit(start(&[b"hold"], [0, 1, 0]).map_or(COULD_NOT, |_| 0)),
+        b"told" => told(),
+        b"untold" => {
+            let ok = close(sys(SYS_STOP_HANDLE, 0, 0, 0, 0) as u64) == 0 && start(&[b"hold"], [0, 1, 0]).is_some();
+            write_all(1, if ok { b"r" } else { b"!" });
+            loop {
+                nap(1000);
+            }
+        }
+        b"once" => exit(40 + request_of(sys(SYS_STOP_HANDLE, 0, 0, 0, 0) as u64)),
         b"see" => exit(see()),
         _ => {}
     }
