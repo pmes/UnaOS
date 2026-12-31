@@ -283,6 +283,23 @@ mod imp {
         }
     }
 
+    /// The unfinished line of the program the shell task runs, and the login it is shown in; the render pass takes it.
+    static LINE: crate::sync::Mutex<Option<(Option<String>, Option<u32>)>> = crate::sync::Mutex::new(None);
+
+    /// Show `line` where the shell's prompt stands; `None`: the prompt again. `false`: this task has no shell window.
+    pub fn live_line(line: Option<&str>) -> bool {
+        if TID.load(Acquire) != crate::sync::here_tid() {
+            return false;
+        }
+        *LINE.lock() = Some((line.map(String::from), crate::fs::pathauth::line_session()));
+        PENDING.store(true, Release);
+        true
+    }
+
+    /// `tests linuxecho`: what the shell window shows in the prompt's place (`None`: its prompt).
+    #[cfg(feature = "witness")]
+    pub static LIVE_SHOWN: crate::sync::Mutex<Option<String>> = crate::sync::Mutex::new(None);
+
     /// The `shell-job` task: run the routed lines at the head of the queue, in order, on a throwaway 16x16 pal (the
     /// `witness_capture` shape — a routed verb never draws); stop at an empty queue or a render-bound line.
     fn job(arg: usize) {
@@ -382,6 +399,13 @@ mod imp {
         } else {
             out_left = true;
         }
+        // An ended job takes its line with it, however it ended.
+        let gone = LIVE.load(Acquire) == 0 && console.set_live(None);
+        let lined = LINE.try_lock().and_then(|mut l| l.take()).is_some_and(|(l, typed)| console.set_live(l.filter(|_| live(typed) && LIVE.load(Acquire) != 0))) || gone;
+        #[cfg(feature = "witness")]
+        if lined {
+            *LIVE_SHOWN.lock() = console.live_now().map(String::from);
+        }
         let mut idle = false;
         let mut next: Option<(String, bool, bool, Option<u32>)> = None;
         if let Some(mut q) = QUEUE.try_lock() {
@@ -429,8 +453,10 @@ mod imp {
         }
         if placed > 0 {
             console.draw(pal);
+        } else if lined {
+            console.draw_input_line(pal);
         }
-        placed > 0
+        placed > 0 || lined
     }
 
     pub fn ensure_tests() {
@@ -831,6 +857,22 @@ pub fn service(_console: &mut Console, _pal: &mut TargetPal) -> bool {
 
 #[cfg(not(all(target_arch = "x86_64", feature = "wc")))]
 pub fn ensure_tests() {}
+
+/// No shell task here: a program runs on the task that draws, and its unfinished line is not shown.
+#[cfg(not(all(target_arch = "x86_64", feature = "wc")))]
+pub fn live_line(_line: Option<&str>) -> bool {
+    false
+}
+
+#[cfg(not(all(target_arch = "x86_64", feature = "wc")))]
+pub fn job_tid() -> u64 {
+    0
+}
+
+#[cfg(not(all(target_arch = "x86_64", feature = "wc")))]
+pub fn aborting() -> bool {
+    false
+}
 
 #[cfg(not(all(target_arch = "x86_64", feature = "wc")))]
 pub fn interrupt(_console: &mut Console) -> bool {

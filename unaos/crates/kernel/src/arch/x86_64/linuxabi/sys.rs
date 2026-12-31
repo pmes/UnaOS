@@ -356,7 +356,7 @@ fn do_open(p: &mut LinuxProc, dirfd: i64, path_va: u64, flags: u64, _mode: u64) 
     let acc = flags & 3;
     let want_write = acc != 0 || flags & O_TRUNC != 0;
     let _park = (want_write || flags & O_CREAT != 0).then(crate::fs::diskwait::kept); // READSIDE10: this open may change the volume
-    let fl = (flags as u32) & (fd::O_NONBLOCK | O_APPEND);
+    let fl = (flags as u32) & (fd::O_NONBLOCK | O_APPEND | fd::O_SYNC);
     let cloexec = flags & O_CLOEXEC != 0;
     if let Some(d) = super::dev::at(&full) {
         return install(p, Desc::new(Kind::Ext(super::sys3::Ext::Dev(d)), fl), 0, cloexec); // SR10800
@@ -576,6 +576,9 @@ pub fn do_read(p: &mut LinuxProc, fd: u64, buf: u64, cnt: u64, off: Option<u64>)
                 if v.is_empty() {
                     if fd::stdin_eof_take() {
                         return 0; // LINUXABI3 M5: Ctrl-D in the `linux` verb
+                    }
+                    if super::tty::now().at_once() {
+                        return 0; // VMIN 0
                     }
                     return if nb { -EAGAIN } else { RETRY };
                 }
@@ -1301,8 +1304,8 @@ pub fn handle(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, nr: u64, a: [u
                 return r;
             }
             let is_con = get(p, a[0]).is_some_and(|d| matches!(&*fd::lk(&d.k), Kind::Console));
-            if is_con && a[1] == 0x5401 {
-                if p.asp.copy_out(a[2], &[0u8; 36], false) { 0 } else { -EFAULT }
+            if let Some(r) = is_con.then(|| super::tty::ioctl(p, a[1] & 0xffff_ffff, a[2])).flatten() {
+                r
             } else if is_con && a[1] == 0x5413 {
                 // only a terminal has a size: `isatty` of musl is this call alone (SR10881)
                 // TERMCOLOR M3 — TIOCGWINSZ: struct winsize { u16 rows, cols, xpixel, ypixel } from the console's geometry

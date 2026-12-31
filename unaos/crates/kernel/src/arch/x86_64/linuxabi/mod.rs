@@ -36,6 +36,7 @@
 pub mod elf;
 pub mod fd;
 pub mod fpu;
+pub mod tty; // SR10929: the terminal's settings, and the line that is not finished
 pub mod keys; // SR10899: the one road from the keyboard to a program
 pub mod proc;
 pub mod selfbuild;
@@ -60,6 +61,8 @@ pub mod writeyield; // SR10885: `tests writeyield`
 pub mod spans; // SR10885: what keeps a core from its other tasks
 #[cfg(all(feature = "witness", feature = "wc", feature = "login"))]
 mod lockkeys; // SR10899: `tests lockkeys`
+#[cfg(all(feature = "witness", feature = "wc", feature = "login"))]
+mod echowit; // SR10929: `tests linuxecho`
 #[cfg(feature = "witness")]
 mod sleepwake; // SR10885: `tests sleepwake`
 #[cfg(feature = "witness")]
@@ -766,6 +769,8 @@ pub fn register_selfbuild(f: fn(&'static str, fn())) {
     f("ticketwait", namewit::ticketwait);
     #[cfg(all(feature = "witness", feature = "wc", feature = "login"))]
     f("lockkeys", lockkeys::selftest);
+    #[cfg(all(feature = "witness", feature = "wc", feature = "login"))]
+    f("linuxecho", echowit::selftest);
     #[cfg(feature = "witness")]
     f("keptpages", keptpages::selftest);
 }
@@ -886,30 +891,52 @@ fn pump_keys(keys: &keys::Keys, edit: &mut String, pend: &mut String, out: &mut 
         if keys.stopped() {
             return true;
         }
+        if tty::flush_asked() {
+            edit.clear();
+        }
+        let t = tty::now();
+        if !t.has(tty::ICANON) && !edit.is_empty() {
+            fd::stdin_push(core::mem::take(edit).as_bytes()); // the program reads keys now: what was typed of a line is its
+        }
         let Some(c) = keys.next() else { return false };
+        if !t.intr(c) && !t.has(tty::ICANON) {
+            let c = t.raw(c);
+            fd::stdin_push(&[c]);
+            if t.has(tty::ECHO) && matches!(c, b' '..=b'~' | b'\n') {
+                pend.push(c as char);
+            }
+            continue;
+        }
         {
             match c {
-                3 => return true,
-                4 => {
+                _ if t.intr(c) => return true,
+                _ if t.eof(c) => {
                     // LINUXABI3 M5: Ctrl-D — a partial line is sent as-is (no newline); on an empty line it is end of input.
                     if edit.is_empty() {
                         fd::stdin_eof_set();
                     } else {
-                        pend.push_str(edit);
+                        if t.has(tty::ECHO) {
+                            pend.push_str(edit);
+                        }
                         fd::stdin_push(core::mem::take(edit).as_bytes());
                     }
                 }
                 b'\n' | b'\r' => {
-                    pend.push_str(edit);
-                    pend.push('\n'); // the echo: prompt-so-far + what was typed
+                    if t.has(tty::ECHO) {
+                        pend.push_str(edit);
+                        pend.push('\n'); // the echo: prompt-so-far + what was typed
+                    } else if t.has(tty::ECHONL) {
+                        pend.push('\n');
+                    }
                     let mut l = core::mem::take(edit);
                     l.push('\n');
                     fd::stdin_push(l.as_bytes());
                     drain_out(pend, out, false);
                 }
-                8 | 0x7f => {
+                _ if t.erase(c) => {
                     edit.pop();
                 }
+                _ if t.kill(c) => edit.clear(),
                 0x20..=0x7e => {
                     if edit.len() < 1024 {
                         edit.push(c as char);
@@ -1045,6 +1072,7 @@ fn run_inner(path: &str, argv: &[&str], deadline_ms: u64, interactive: bool, key
     let _tid = crate::arch::sched::spawn_user_preemptible(TASK_NAME, plan.entry, sp, cpu, pml4, kill.clone());
     let deadline = crate::arch::ticks() + deadline_ms;
     let (mut pend, mut edit) = (String::new(), String::new());
+    let mut line = tty::Line::begin(interactive);
     let mut ctrl_c = false;
     let mut hinted = false;
     while root.is_live() && crate::arch::ticks() < deadline && !ctrl_c && !proc::is_left(&root) {
@@ -1053,8 +1081,9 @@ fn run_inner(path: &str, argv: &[&str], deadline_ms: u64, interactive: bool, key
         ctrl_c = memcard::look() | keys.stopped();
         if interactive {
             ctrl_c |= pump_keys(keys, &mut edit, &mut pend, out);
+            line.show(&pend, &edit);
             // LINUXABI3 M5: a program waiting on stdin is not a hang — say so once, after 1 s, with any half-printed prompt shown.
-            if !hinted && edit.is_empty() && BLOCKED.load(Ordering::Acquire) == 1 && BLOCKED_A0.load(Ordering::Acquire) == 0
+            if !hinted && !line.on() && edit.is_empty() && BLOCKED.load(Ordering::Acquire) == 1 && BLOCKED_A0.load(Ordering::Acquire) == 0
                 && !fd::stdin_has_data() && crate::arch::ms().saturating_sub(BLOCKED_T.load(Ordering::Acquire)) >= 1000
             {
                 hinted = true;
@@ -1064,6 +1093,7 @@ fn run_inner(path: &str, argv: &[&str], deadline_ms: u64, interactive: bool, key
         }
         crate::arch::sched::yield_now();
     }
+    drop(line); // the shell has its prompt back
     let timed_out = root.is_live();
     let blocked = if timed_out { blocked_tag() } else { String::new() };
     // Let the finishing tasks leave their CR3 (sched::exit) before any table is freed.

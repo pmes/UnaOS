@@ -65,8 +65,8 @@ fn take(c: u8) -> bool {
     if !open() {
         return false;
     }
-    if c == 3 {
-        return stop();
+    if c == 3 && (!READS.load(Acquire) || super::tty::now().intr(3)) {
+        return stop(); // a program that cleared ISIG reads Ctrl-C as a key; Command+. and closing the window end it all the same
     }
     if SESSION.load(Acquire) != crate::fs::pathauth::session_gen() as u64 {
         shut();

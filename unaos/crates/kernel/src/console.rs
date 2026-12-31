@@ -68,6 +68,8 @@ pub struct Console {
     task_out: bool,
     /// The login generation `current_input` was typed in ([`Self::line_for_session`]).
     line_gen: u32,
+    /// A running program's unfinished line: it stands where the prompt stands (LEDGER SR10929, ECHO). ASCII.
+    live: Option<String>,
 }
 
 impl Console {
@@ -88,7 +90,25 @@ impl Console {
             clear_abs: 0,
             task_out: false,
             line_gen: crate::fs::pathauth::session_gen(),
+            live: None,
         }
+    }
+
+    /// A program's unfinished line in the prompt's place, or the prompt again. `true`: the input line is to be painted.
+    pub fn set_live(&mut self, line: Option<String>) -> bool {
+        let new = self.live != line;
+        self.live = line;
+        new
+    }
+
+    #[cfg(feature = "witness")]
+    pub fn live_now(&self) -> Option<&str> {
+        self.live.as_deref()
+    }
+
+    /// What stands on the input line behind its prompt.
+    fn line_text(&self) -> &str {
+        self.live.as_deref().unwrap_or(&self.current_input)
     }
 
     /// Before a key reaches the line: what was typed in a login that is over goes, so the next person's Enter never runs
@@ -297,11 +317,11 @@ impl Console {
     /// twice the 8×8 text height).
     fn draw_prompt_line(&self, pal: &mut TargetPal, prompt_y: usize) {
         let m = self.face_m(pal);
-        let prompt = format!("{}@unaos:~$ ", self.session.username);
+        let prompt = if self.live.is_some() { String::new() } else { format!("{}@unaos:~$ ", self.session.username) };
         // TERMWRAP M1 — the prompt + input is ONE run of cells wrapped at the window's column count.
         let cols = self.cols_for(m, pal.width() as usize);
         let pc = prompt.len();
-        let len = self.current_input.len();
+        let len = self.line_text().len();
         let rows = self.edit_rows_for(cols);
         for r in 0..rows {
             let (lo, hi) = (r * cols, r * cols + cols);
@@ -311,7 +331,7 @@ impl Console {
             }
             let (a, b) = (lo.max(pc), hi.min(pc + len));
             if a < b {
-                self.face_text(pal, m.margin + m.text_w(a - lo), y, self.current_input.get(a - pc..b - pc).unwrap_or(""), crate::video::theme::CONSOLE_BRIGHT);
+                self.face_text(pal, m.margin + m.text_w(a - lo), y, self.line_text().get(a - pc..b - pc).unwrap_or(""), crate::video::theme::CONSOLE_BRIGHT);
             }
         }
 
@@ -321,14 +341,14 @@ impl Console {
         // TERMSEL2: `cols_on(EDIT_ROW, …)` — the editable line's part of ANY selection, one that
         // started in the scrollback included; for a selection wholly on this line it is `range`.
         if let Some((lo, hi)) = self.sel.cols_on(crate::video::termsel::EDIT_ROW, len, len) {
-            self.draw_band_span(pal, prompt_y, cols, pc + lo, pc + hi, &self.current_input, pc);
+            self.draw_band_span(pal, prompt_y, cols, pc + lo, pc + hi, self.line_text(), pc);
         }
 
         // TERMSEL2 M3 — the CARET: a Mac-style insertion BAR at the caret's cell boundary, one font
         // stroke wide and one cell tall, in the theme's accent; hidden while this line shows a band.
         // TERMWRAP: the caret's flat cell is folded to (row, col) by `wrap_rc`, so it follows the wrap.
         if self.sel.cols_on(crate::video::termsel::EDIT_ROW, len, len).is_none() {
-            let (cr, cc) = crate::video::termsel::wrap_rc(pc + self.sel.caret_col(len), cols);
+            let (cr, cc) = crate::video::termsel::wrap_rc(pc + if self.live.is_some() { len } else { self.sel.caret_col(len) }, cols);
             let cursor_x = m.margin + m.text_w(cc);
             pal.draw_rect(cursor_x, prompt_y + cr * m.line_h, m.scale.max(1), m.cell_h, crate::video::theme::accent());
         }
@@ -405,7 +425,7 @@ impl Console {
 impl Console {
     /// The prompt's width in cells (`draw_prompt_line` prints `{user}@unaos:~$ `).
     pub fn prompt_cells(&self) -> usize {
-        self.session.username.len() + "@unaos:~$ ".len()
+        if self.live.is_some() { 0 } else { self.session.username.len() + "@unaos:~$ ".len() }
     }
 
     /// [`Self::top_y`] for a surface `w`x`h` with metrics `m`.
@@ -558,7 +578,7 @@ impl Console {
 
     /// Visual rows the edit line occupies: prompt + input + one cell for a caret at the end.
     pub fn edit_rows_for(&self, cols: usize) -> usize {
-        crate::video::termsel::visual_rows(self.prompt_cells() + self.current_input.len() + 1, cols)
+        crate::video::termsel::visual_rows(self.prompt_cells() + self.line_text().len() + 1, cols)
     }
 
     /// `(skip, vrows)`: the first history entry shown and the visual rows the shown entries cost.

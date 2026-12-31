@@ -13,6 +13,9 @@ use core::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 pub const PIPE_CAP: usize = 64 * 1024;
 pub const O_NONBLOCK: u32 = 0o4000;
 pub const O_APPEND: u32 = 0o2000;
+/// `O_SYNC` with `O_DSYNC` in it. Every commit is on the medium when its call answers today, so the flag changes nothing; it is kept
+/// (and `F_GETFL` says it) so that no later change to when a commit lands can miss it (LEDGER SR10929, M4).
+pub const O_SYNC: u32 = 0o4010000;
 
 /// A 64 KiB kernel ring. `readers`/`writers` count live DESCRIPTIONS (not fds): the last writer's drop is EOF.
 pub struct Pipe {
@@ -120,8 +123,15 @@ pub fn stdin_has_data() -> bool {
     x86_64::instructions::interrupts::without_interrupts(|| !STDIN.lock().is_empty())
 }
 
-/// Pop up to `max` bytes, stopping after the first `\n` (line discipline).
+/// What was typed and not read goes (`TCSETSF`), an end of input too.
+pub fn stdin_clear() {
+    x86_64::instructions::interrupts::without_interrupts(|| STDIN.lock().clear());
+    let _ = stdin_eof_take();
+}
+
+/// Pop up to `max` bytes, stopping after the first `\n` where the terminal keeps lines (tty.rs).
 pub fn stdin_take_line(max: usize) -> Vec<u8> {
+    let lines = super::tty::now().has(super::tty::ICANON);
     x86_64::instructions::interrupts::without_interrupts(|| {
         let mut q = STDIN.lock();
         let mut v = Vec::new();
@@ -129,7 +139,7 @@ pub fn stdin_take_line(max: usize) -> Vec<u8> {
             match q.pop_front() {
                 Some(b) => {
                     v.push(b);
-                    if b == b'\n' {
+                    if lines && b == b'\n' {
                         break;
                     }
                 }
