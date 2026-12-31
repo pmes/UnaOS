@@ -572,3 +572,7 @@ Patch 2 (keys) over patch 1 and LINEWAIT (09162c360, clean checkout), two boots 
   :: SLEEPWAKE: cores=2 asked_ms=20 shut_ms=615 open_ms=19 bound=60 -> PASS ::   gk2: shut_ms=618 open_ms=20
   :: INPUTSTALL: key_queue_max_ms=144 comp_max_ms=1352 hid_gap_max_ms=234 strand_pct=0 bound=50 -> FAIL ::   gk2: 126, 1393, 187
   longest gap split: 234 ms who=usb-pump:3; 187 ms who=xhci-poll:8.
+
+What INPUTSTALL's `comp_max_ms` of 1,352 and 1,393 ms (gk1, gk2) is, by reading, no boot made for it. `comp` runs from the moment the kernel's own window took a key to the next composite pass (video/lag.rs:22); a key whose handler draws nothing stays charged until the next unrelated pass (lag.rs:578). The figure comes at 59.7 s in gk1 and at 32.7 and 39.7 s in gk2, so not at the first desktop draw, but in `tests lockkeys`: in gk1 between the shell window opened again under a program held up on purpose and that program's end (linuxabi/lockkeys.rs, close_leg). There the test types `zz` and two Backspaces; which of those keys carries the figure the log does not say. Its second had one composite pass, of 1.7 ms: nothing was slow to draw. So it is probably the instrument charging a key that drew nothing, not a wait a person would see.
+
+The three patches (line-wait, patch 1, patch 2, in that order) on the stage tip 79abb1720cd71294e024525c91bafe33ab9c0ca2: each applies, and the tree type-checks for x86_64 (`cargo check -j 2`, my lane's features). Not booted there.
