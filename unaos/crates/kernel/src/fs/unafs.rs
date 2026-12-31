@@ -1078,7 +1078,7 @@ fn with_unafs_attempt<R>(f: &mut impl FnMut(&mut KernelUnaFS) -> R, arm: bool, #
     #[cfg(all(target_arch = "x86_64", feature = "wc"))]
     let waited = splitwrite::TicketWait::new(); // one clock for the whole call: a lost race is waited for again, not counted (SR10885, review M1)
     loop {
-        #[cfg(all(target_arch = "x86_64", feature = "wc"))] { let t0 = crate::arch::now_cycles(); let mine = waited.wait(&turn); crate::drivers::diskcmd::drawing_waited(t0); if !mine { break; } start = start.wrapping_add(crate::arch::now_cycles().wrapping_sub(t0)); } if let Err(e) = prebind() { note_txn_restarts(restarts, true); return Err(e); } match { #[cfg(all(target_arch = "x86_64", feature = "wc"))] let t_wait = crate::hidstall::now_us(); #[cfg(all(target_arch = "x86_64", feature = "wc"))] { let t0 = crate::arch::now_cycles(); let free = turn.wait(&MOUNT, crate::video::renderwedge::W_UNAFS); crate::drivers::diskcmd::drawing_waited(t0); if !free { break; } } let t_mask = crate::hidstall::now_us(); #[cfg(all(target_arch = "x86_64", feature = "wc"))] let tk = lockcensus::Take::open_at(t_wait);                                                                                                                                   let arm = attempt_arm(read); #[cfg(all(target_arch = "x86_64", feature = "wc"))] let a = with_unafs_attempt(&mut f, arm, &tk);                 #[cfg(not(all(target_arch = "x86_64", feature = "wc")))] let a = with_unafs_attempt(&mut f, arm); note_attempt(arm, t_mask); #[cfg(all(target_arch = "x86_64", feature = "wc"))] { drop(tk); }                                 a } { // HIDSTALL (B485): the attempt's IRQ-masked span, on the stall line as `masked_ms=`
+        #[cfg(all(target_arch = "x86_64", feature = "wc"))] { let t0 = crate::arch::now_cycles(); let mine = waited.wait(&turn); crate::drivers::diskcmd::drawing_waited(t0); if !mine { break; } #[cfg(feature = "witness")] splitwrite::race(); start = start.wrapping_add(crate::arch::now_cycles().wrapping_sub(t0)); } if let Err(e) = prebind() { note_txn_restarts(restarts, true); return Err(e); } match { #[cfg(all(target_arch = "x86_64", feature = "wc"))] let t_wait = crate::hidstall::now_us(); #[cfg(all(target_arch = "x86_64", feature = "wc"))] { let t0 = crate::arch::now_cycles(); let free = turn.wait(&MOUNT, crate::video::renderwedge::W_UNAFS); crate::drivers::diskcmd::drawing_waited(t0); if !free { break; } } let t_mask = crate::hidstall::now_us(); #[cfg(all(target_arch = "x86_64", feature = "wc"))] let tk = lockcensus::Take::open_at(t_wait);                                                                                                                                   let arm = attempt_arm(read); #[cfg(all(target_arch = "x86_64", feature = "wc"))] let a = with_unafs_attempt(&mut f, arm, &tk);                 #[cfg(not(all(target_arch = "x86_64", feature = "wc")))] let a = with_unafs_attempt(&mut f, arm); note_attempt(arm, t_mask); #[cfg(all(target_arch = "x86_64", feature = "wc"))] { drop(tk); }                                 a } { // HIDSTALL (B485): the attempt's IRQ-masked span, on the stall line as `masked_ms=`
             Attempt::Settled(out) => {
                 if restarts > 0 {
                     note_txn_restarts(restarts, true);
@@ -4617,6 +4617,52 @@ pub mod splitwrite {
             crate::arch::sched::sleep_ms(10); // the holder of this leg is done before the next begins
         }
         (matches!(r, Ok(true)), ms)
+    }
+
+    /// `tests ticketrace`: whose call loses the race for the ticket, how often still, and how often it did.
+    #[cfg(feature = "witness")]
+    static RACER: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+    #[cfg(feature = "witness")]
+    static RACES: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+    #[cfg(feature = "witness")]
+    static RACED: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
+    /// Between the wait for the ticket and the mount: for the task under test another one takes the ticket, now, for 5 ms.
+    #[cfg(feature = "witness")]
+    pub(super) fn race() {
+        if RACER.load(Ordering::Acquire) == 0 || crate::arch::sched::current_id() != Some(RACER.load(Ordering::Acquire)) || RACES.load(Ordering::Acquire) == 0 {
+            return;
+        }
+        while held_as_a_commit() {
+            crate::arch::sched::sleep_ms(1); // the last one's holder is on its way out
+        }
+        RACES.fetch_sub(1, Ordering::AcqRel);
+        RACED.fetch_add(hold_as_a_commit(5) as u32, Ordering::AcqRel);
+    }
+
+    /// One read, or one save that changes nothing, that loses the race `losses` times: `(answered, ms, lost)`.
+    #[cfg(feature = "witness")]
+    pub fn race_leg(losses: u32, old: bool, save: bool) -> (bool, u64, u32) {
+        while held_as_a_commit() {
+            crate::arch::sched::sleep_ms(10);
+        }
+        RACED.store(0, Ordering::Release);
+        RACES.store(losses, Ordering::Release);
+        OLD_BOUND.store(old, Ordering::Release);
+        RACER.store(crate::arch::sched::current_id().unwrap_or(0), Ordering::Release);
+        let t0 = now_us();
+        let r = timed_leg(save);
+        let ms = now_us().saturating_sub(t0) / 1000;
+        RACER.store(0, Ordering::Release);
+        OLD_BOUND.store(false, Ordering::Release);
+        (r, ms, RACED.load(Ordering::Acquire))
+    }
+
+    /// The call itself: was it answered?
+    #[cfg(feature = "witness")]
+    pub fn timed_leg(save: bool) -> bool {
+        let r = if save { with_unafs_write(|fs| fs.resolve_path("/").is_ok()) } else { super::with_unafs_read(|fs| fs.resolve_path("/").is_ok()) };
+        matches!(r, Ok(true))
     }
 
     /// The tests' slow commit: 0 none, 1 asked for, 2 it holds the ticket, 3 it did not get it.

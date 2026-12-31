@@ -13,6 +13,7 @@ linuxroom @900
 linuxhistory @300
 linuxnames @120
 ticketwait @60
+ticketrace @60
 quarrybusy @60
 indexbuild @60
 listbusy @60

@@ -314,6 +314,8 @@ pub fn register_selfbuild(f: fn(&'static str, fn())) {
     f("linuxnames", namewit::selftest);
     #[cfg(all(feature = "witness", feature = "wc"))]
     f("ticketwait", namewit::ticketwait);
+    #[cfg(all(feature = "witness", feature = "wc"))]
+    f("ticketrace", namewit::ticketrace);
     #[cfg(all(feature = "witness", feature = "unafs"))]
     f("movecut", movecut::selftest);
     #[cfg(all(feature = "witness", feature = "wc", feature = "login"))]
