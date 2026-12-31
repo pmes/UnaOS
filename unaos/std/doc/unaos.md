@@ -1,8 +1,13 @@
-# `x86_64-unknown-unaos`
+# `*-unknown-unaos`
 
 **Tier: 3**
 
-UnaOS programs with the standard library, on x86_64.
+UnaOS programs with the standard library.
+
+Target triplets available so far:
+
+- `x86_64-unknown-unaos`
+- `aarch64-unknown-unaos`
 
 ## Target maintainers
 
@@ -11,18 +16,30 @@ To be named when the target is offered to the Rust project. Tier 3 needs at leas
 ## Requirements
 
 - Cross-compiled only: there are no host tools for UnaOS.
-- `core`, `alloc` and `std` build. `std` calls the kernel directly (`syscall`, in `sys/pal/unaos`); there is no libc.
-  The calls, their numbers and layouts are in the `unaos-abi` crate.
+- `core`, `alloc` and `std` build. `std` calls the kernel directly; there is no libc. The calls, their numbers and
+  layouts are in the `unaos-abi` crate, the same for both processors.
 - The kernel must have the call that sets a thread's pointer (`SYS_THREAD_PTR`, 90): without it no program of `std`
   starts. Any other call from 82 to 117 that it does not have is an `Unsupported` error from the part of `std` that
   needs it, and never a success that is not true. Memory, sleeping, the console and program arguments then use the
   kernel's older calls.
-- Programs are ELF files, linked by `rust-lld` at the fixed address `0x10000200000`. The first thread's stack is as
+- Programs are ELF files, linked by `rust-lld` at a fixed address. The first thread's stack is as
   large as `PT_GNU_STACK` says, 1 MiB. A static-PIE form of the target is ready for a kernel that relocates programs.
-- Thread-local data is laid out as the x86-64 ELF rules say (variant II). Of the 64 bytes from the thread pointer on,
-  the first word is the thread pointer itself; the second is left zero for the system's loader of shared objects.
-- The CPU baseline is `x86-64` (SSE2). Panics unwind; `panic = "abort"` works too.
-- `extern "C"` is the System V AMD64 convention.
+- Panics unwind; `panic = "abort"` works too.
+
+What the processors do differently:
+
+| | `x86_64-unknown-unaos` | `aarch64-unknown-unaos` |
+| --- | --- | --- |
+| CPU baseline | `x86-64` (SSE2) | Armv8.0-A with floating point and NEON, little endian; atomics without LSE |
+| `extern "C"` | System V AMD64 | AAPCS64; x18 is an ordinary register that calls do not keep |
+| A program's address | `0x10000200000` | `0x7840200000` |
+| A call of the kernel | `syscall`, number in rax, arguments in rdi, rsi, rdx, r10, answer in rax | `svc #0`, number in x8, arguments in x0 to x5, answer in x0; the kernel keeps every other register |
+| Thread pointer | FS base | `TPIDR_EL0` |
+| Thread-local data | ELF variant II: it ends at the thread pointer. The first word from there is the thread pointer itself | ELF variant I: it begins after two words from the thread pointer |
+| Left zero for the system's loader of shared objects | the second word from the thread pointer | the first word from the thread pointer |
+
+On `aarch64` the kernel must let programs use the vector registers, have pages of 4 KiB, and make written code visible to
+the instruction cache when pages become executable (`SYS_PROTECT`, `SYS_MAP_FILE`): programs do no cache maintenance.
 
 What `std` does on a kernel that has all of its calls:
 
@@ -47,24 +64,24 @@ What `std` does on a kernel that has all of its calls:
 
 ## Building the target
 
-The target is not built into `rustc`. UnaOS's repository carries it as a target file, UnaOS's own files of `std`, and a
+The targets are not built into `rustc`. UnaOS's repository carries them as target files, UnaOS's own files of `std`, and a
 patch to the rest of `library/`. For the pinned nightly:
 
 ```text
 unaos/std/lay.sh <out-dir>
 ```
 
-makes `<out-dir>/toolchain`, a copy of the installed toolchain whose `rust-src` has the target. In the Rust tree it
-would be built like any other, with `target = ["x86_64-unknown-unaos"]` in `bootstrap.toml`.
+makes `<out-dir>/toolchain`, a copy of the installed toolchain whose `rust-src` has the targets. In the Rust tree it
+would be built like any other, with `target = ["x86_64-unknown-unaos", "aarch64-unknown-unaos"]` in `bootstrap.toml`.
 
 ## Building Rust programs
 
-Rust does not ship compiled artifacts for this target. Use the toolchain above with, in the program's
+Rust does not ship compiled artifacts for these targets. Use the toolchain above with, in the program's
 `.cargo/config.toml`:
 
 ```toml
 [build]
-target = "<path>/unaos/x86_64-unknown-unaos.json"
+target = "<path>/unaos/x86_64-unknown-unaos.json"  # or aarch64-unknown-unaos.json
 
 [unstable]
 build-std = ["std", "panic_unwind"]  # and "panic_abort" for a program with panic = "abort"

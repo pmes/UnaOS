@@ -134,8 +134,12 @@ impl Command {
             return Err(pal::os_err(ENOENT));
         }
         let folders = env.get(OsStr::new("PATH")).map_or(OsStr::new(PROGRAMS), |p| &**p);
+        // As the shell does, which finds a program by its name without the `.ELF` of its file.
+        let mut with_suffix = self.program.clone();
+        with_suffix.push(crate::env::consts::EXE_SUFFIX);
         crate::env::split_paths(folders)
-            .filter_map(|f| absolute(&f.join(&self.program)).ok())
+            .flat_map(|f| [f.join(&self.program), f.join(&with_suffix)])
+            .filter_map(|p| absolute(&p).ok())
             .find(|p| crate::fs::metadata(&p.path).is_ok_and(|m| m.is_file()))
             .map(|p| p.path)
             .ok_or_else(|| pal::os_err(ENOENT))

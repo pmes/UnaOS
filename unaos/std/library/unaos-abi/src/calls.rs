@@ -19,32 +19,15 @@ const fn args_of(number: u64) -> usize {
 
 /// One UnaOS call: `N` with `ARGS` arguments, which must be as many as `CALLS` says.
 ///
-/// The kernel zeroes rdi, rsi, rdx, r8, r9 and r10 on every return and `syscall` itself takes rcx
-/// and r11, so all of them are declared lost.
-///
 /// # Safety
 /// Pointer arguments are valid for what the call does with them.
-#[cfg(target_arch = "x86_64")]
 #[inline]
 unsafe fn call<const N: u64, const ARGS: usize>(args: [u64; ARGS]) -> i64 {
     const { assert!(args_of(N) == ARGS) };
     let mut a = [0; 4];
     a[..ARGS].copy_from_slice(&args);
-    let r: i64;
-    // SAFETY: the caller answers for the pointers; the clobbers are the kernel's whole contract.
-    unsafe {
-        core::arch::asm!(
-            "syscall",
-            inlateout("rax") N => r,
-            inlateout("rdi") a[0] => _,
-            inlateout("rsi") a[1] => _,
-            inlateout("rdx") a[2] => _,
-            inlateout("r10") a[3] => _,
-            lateout("rcx") _, lateout("r11") _, lateout("r8") _, lateout("r9") _,
-            options(nostack),
-        )
-    };
-    r
+    // SAFETY: the caller's.
+    unsafe { arch::call(N, a) }
 }
 
 fn path_call<const N: u64>(path: &str) -> i64 {
@@ -142,7 +125,7 @@ pub fn who_am_i(out: &mut [u8]) -> i64 {
 
 // ---- threads and memory ----
 
-/// Set the calling thread's thread pointer (FS base).
+/// Set the calling thread's thread pointer: the FS base on x86_64, TPIDR_EL0 on aarch64.
 ///
 /// # Safety
 /// Code of this program that uses thread-local data finds it there.
