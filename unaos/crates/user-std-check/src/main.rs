@@ -185,7 +185,8 @@ const THREADS: &[&str] = &[THREAD, TLS, DETACH, SYNC, CHANNEL, EXIT];
 const FILES: &[&str] = &[
     READ, SEEK, NEW, LIST, RENAME, REPLACE, FOLDERS, CUT, TO_DISK, CLONE, MISSING, PIPE, INPUT, OUTPUT, LOUD, TO_FILE,
     WHERE, BYTES, RANDOM, NO_PROGRAM, EXE, MANY,
-    LOCK, TIMES, NO_WAIT, HANDLES, STOP, HOLD, TCP4, TCP6, NET_TIME, NET_CHILD,
+    LOCK, TIMES, NO_WAIT, HANDLES, STOP, HOLD, TCP4, TCP6, REFUSED, NET_TIME, NET_OPTIONS,
+    NET_CHILD,
 ];
 const NETS: &[&str] = &[TCP4, TCP6, REFUSED, UDP, NET_TIME, NET_OPTIONS, NET_GROUP, NET_CHILD];
 const CHILDREN: &[&str] = &[
@@ -1035,12 +1036,15 @@ fn hold(program: &str) -> Outcome {
     f.lock().map_err(said)
 }
 
-/// Both ends of a connection in this program. No second thread: a connection waits for `accept`.
+/// Both ends of a connection in this program, after a byte has gone through it. No second thread: a connection waits
+/// for `accept`.
 fn connected(ip: impl Into<std::net::IpAddr>) -> io::Result<(TcpListener, TcpStream, TcpStream)> {
     let l = TcpListener::bind((ip.into(), 0))?;
-    let ours = TcpStream::connect(l.local_addr()?)?;
-    let (theirs, from) = l.accept()?;
+    let mut ours = TcpStream::connect(l.local_addr()?)?;
+    let (mut theirs, from) = l.accept()?;
     assert_eq!(from, ours.local_addr()?);
+    ours.write_all(b"!")?;
+    theirs.read_exact(&mut [0])?;
     Ok((l, ours, theirs))
 }
 
@@ -1064,7 +1068,7 @@ fn tcp(ip: impl Into<std::net::IpAddr>) -> Outcome {
 }
 
 fn refused() -> Outcome {
-    let l = TcpListener::bind("127.0.0.1:0").map_err(said)?;
+    let (l, ..) = connected(Ipv4Addr::LOCALHOST).map_err(said)?;
     let at = l.local_addr().map_err(said)?;
     let kind = |r: io::Result<TcpListener>| r.map(drop).map_err(|e| e.kind());
     same!(kind(TcpListener::bind(at)), Err(ErrorKind::AddrInUse));

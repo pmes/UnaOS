@@ -19,12 +19,15 @@ To be named when the target is offered to the Rust project. Tier 3 needs at leas
 - `core`, `alloc` and `std` build. `std` calls the kernel directly; there is no libc. The calls, their numbers and
   layouts are in the `unaos-abi` crate, the same for both processors.
 - The kernel must have the call that sets a thread's pointer (`SYS_THREAD_PTR`, 90): without it no program of `std`
-  starts. Any other call from 82 to 120 that it does not have is an `Unsupported` error from the part of `std` that
+  starts. Any other call from 82 to 132 that it does not have is an `Unsupported` error from the part of `std` that
   needs it, and never a success that is not true. Memory, sleeping, the console and program arguments then use the
   kernel's older calls.
 - Programs are ELF files, linked by `rust-lld` at a fixed address. The first thread's stack is as
   large as `PT_GNU_STACK` says, 1 MiB. A static-PIE form of the target is ready for a kernel that relocates programs.
 - Panics unwind; `panic = "abort"` works too.
+- A loader of shared objects must follow this `std`'s rule for the end of a thread: the word that is left for it (below) is
+  zero, or points to a structure that begins with a function, which `std` calls with that pointer until the word is zero. UnaOS's
+  own, `unaos-dl`, does so since `std` does; an older one beside this `std` crashes when a thread ends.
 
 What the processors do differently:
 
@@ -50,7 +53,7 @@ What `std` does on a kernel that has all of its calls:
 | `env::args`, `env::vars`, `env::current_exe`, `env::set_current_dir` | Supported |
 | `env::current_dir` | Supported. An error in a program that has no folder, as when nobody is logged in |
 | `io::stdin`, `io::stdout`, `io::stderr`, `io::pipe`, `is_terminal` | Supported |
-| `std::os::unaos::io` | The kernel's handles, owned, borrowed and raw, of files, pipes, the standard streams and a child's. `HandleExt::set_nonblocking`: a read or a write that would wait is `WouldBlock`, through this handle and not through its duplicates |
+| `std::os::unaos::io` | The kernel's handles, owned, borrowed and raw, of files, pipes, sockets, the standard streams and a child's. `HandleExt::set_nonblocking`: a read or a write that would wait is `WouldBlock`, through this handle and not through its duplicates |
 | `std::os::unaos::process` | `CommandExt::handle` gives a child more handles than its three streams, under numbers of the parent's choice. It gets no others. `ChildExt::stop` asks a child and all that comes from it to stop, as Ctrl-C does; `kill` ends the child itself |
 | `std::os::unaos::ffi`, `std::os::unaos::fs` | `OsStrExt` and `OsStringExt`, as on Unix; `MetadataExt`: a file's volume and its number there |
 | `fs`: files, folders, `read_dir`, `rename`, `try_clone`, `set_len`, `sync_all` | Supported. `sync_all` also answers `Ok` for a disk that has everything but cannot say that it is on the medium |
@@ -61,7 +64,10 @@ What `std` does on a kernel that has all of its calls:
 | `process` | Supported: arguments, variables, a folder, all three streams inherited, piped, from files or empty, exit code, `kill`. Arguments and variables together may be 2 MiB, or the error is `ArgumentListTooLong` |
 | `ExitStatus::code` | `None` for a child that was killed or ended by a fault |
 | `time` | Supported. `SystemTime` steps by 1 s, and `SystemTime::now` panics if the clock was never set |
-| `net` | Unsupported |
+| `net`: TCP, UDP, timeouts, options, multicast | Supported, IPv4 and IPv6, as far as the machine has them: `::1` always. A read that takes too long is `WouldBlock`, as on Unix. A listener needs no option to take the port of an old connection, and never takes another listener's |
+| `net`: whether a program may | The person at the machine is asked before a program reaches another one. No is a `PermissionDenied` error |
+| `net`: names | The kernel resolves them, and knows `localhost` |
+| `net::hostname` | Unsupported |
 | Unwinding | Supported, by the `unwinding` crate. It finds the tables of the program or shared object it is linked into, and of no other |
 | Backtraces | Unsupported |
 
