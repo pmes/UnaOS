@@ -36,6 +36,7 @@
 pub mod elf;
 pub mod fd;
 pub mod fpu;
+pub mod keys; // SR10899: the one road from the keyboard to a program
 pub mod proc;
 pub mod selfbuild;
 pub mod selfbuild2;
@@ -761,11 +762,15 @@ fn drain_out(pend: &mut String, out: &mut dyn FnMut(&str), flush: bool) {
     }
 }
 
-/// The verb's key pump (the `vug`/`pulse` seam): edits one line and, on Enter, hands it to the session's stdin. `true` = Ctrl-C.
-fn pump_keys(edit: &mut String, pend: &mut String, out: &mut dyn FnMut(&str)) -> bool {
+/// The verb's key pump: edits one line and, on Enter, hands it to the session's stdin. `true` = Ctrl-C. SR10899: it takes only the keys that
+/// the desktop's route left to the shell window (keys.rs), never the lock screen's.
+fn pump_keys(keys: &keys::Keys, edit: &mut String, pend: &mut String, out: &mut dyn FnMut(&str)) -> bool {
     for _ in 0..64 {
-        let Some(ev) = crate::pal::pump_and_poll() else { return false };
-        if let crate::pal::Event::Key(c) = ev {
+        if keys.stopped() {
+            return true;
+        }
+        let Some(c) = keys.next() else { return false };
+        {
             match c {
                 3 => return true,
                 4 => {
@@ -924,11 +929,12 @@ fn run_inner(path: &str, argv: &[&str], deadline_ms: u64, interactive: bool, out
     let (mut pend, mut edit) = (String::new(), String::new());
     let mut ctrl_c = false;
     let mut hinted = false;
+    let keys = keys::Keys::begin(interactive);
     while root.is_live() && crate::arch::ticks() < deadline && !ctrl_c && !proc::is_left(&root) {
         proc::gc();
         drain_out(&mut pend, out, false);
         if interactive {
-            ctrl_c = pump_keys(&mut edit, &mut pend, out);
+            ctrl_c = pump_keys(&keys, &mut edit, &mut pend, out);
             // LINUXABI3 M5: a program waiting on stdin is not a hang — say so once, after 1 s, with any half-printed prompt shown.
             if !hinted && edit.is_empty() && BLOCKED.load(Ordering::Acquire) == 1 && BLOCKED_A0.load(Ordering::Acquire) == 0
                 && !fd::stdin_has_data() && crate::arch::ms().saturating_sub(BLOCKED_T.load(Ordering::Acquire)) >= 1000
@@ -940,6 +946,7 @@ fn run_inner(path: &str, argv: &[&str], deadline_ms: u64, interactive: bool, out
         }
         crate::arch::sched::yield_now();
     }
+    drop(keys);
     let timed_out = root.is_live();
     let blocked = if timed_out { blocked_tag() } else { String::new() };
     // Let the finishing tasks leave their CR3 (sched::exit) before any table is freed.
