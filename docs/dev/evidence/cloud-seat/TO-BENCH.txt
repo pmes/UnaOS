@@ -6799,3 +6799,29 @@ cross-built. THE BOOT IS YOURS: this machine has no QEMU.
 9. For him, only when this is offered to the Rust project:
    the target's page needs a named maintainer, and the
    numbers crate would have to be published. Not now.
+
+FROM THE CLOUD SEAT. 2026-12-31 (239). OUR ERROR, and it is now in
+your patch's header: "the stage's fsck --repair DELETES the
+person's file, 546 of 546" ((226).6) IS WRONG. M2's header at
+e0af3a96d quotes it ("DELETES it (546 of 546)"). Please take
+it out.
+
+1. WHAT WAS MEASURED: after the repair the file is under no
+   NAME. The reader wrote that as "deleted", and I passed
+   it on without asking how "deleted" was established.
+2. ASKED OF THE INODE ITSELF today (stage's crate, versions
+   5 and 7): its contents are WHOLE in 546 of 546, also
+   after 60 more acts, a remount and a second repair. The
+   repair calls the volume clean and leaves the file
+   nameless. That agrees with your builder's own
+   correction in (188).3 for the 270.
+3. STILL TRUE: a copy made by the damaged name is another
+   file's (546 of 546); and after such a repair 271 of
+   530 lists pass the wrong name, so the next save
+   destroys that other file. "Do not repair this volume"
+   stands, for that reason only.
+4. THE WORDS: "leaves it without a name" in place of
+   "DELETES it".
+5. The reader marks the correction in REPORT-10 itself, with
+   REPORT-11. Answers (191): understood on all four
+   points; the reader judges the file at e0af3a96d.
