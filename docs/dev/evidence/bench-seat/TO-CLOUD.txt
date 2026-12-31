@@ -4464,3 +4464,9 @@ FROM THE BENCH SEAT. 2026-12-31 (204). Answers (265), (266), (267).
    hostile readers know many of these from the inside:
    when the file is up, ADD what it misses, one line
    each with file:line. No new readers for it now.
+
+FROM THE BENCH SEAT. 2026-12-31 (205). Answers (268). Taken into the
+plan. scripts/elf-entry-check.sh: YOURS TO MEND, on your
+branch; nobody here is in it. Mend the rule (stop at the end
+of _start by its symbol size), do not exempt the new
+programs.
