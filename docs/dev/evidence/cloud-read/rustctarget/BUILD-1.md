@@ -155,6 +155,7 @@ does not know UnaOS, would go to the Linux build too.
         -DCMAKE_BUILD_TYPE=Release -DLLVM_TARGETS_TO_BUILD="X86;AArch64" -DLLVM_ENABLE_PROJECTS=lld \
         -DLLVM_HOST_TRIPLE=$X -DLLVM_DEFAULT_TARGET_TRIPLE=$X \
         -DLLVM_ENABLE_ZLIB=OFF -DLLVM_ENABLE_ZSTD=OFF -DLLVM_ENABLE_LIBXML2=OFF -DLLVM_ENABLE_LIBEDIT=OFF \
+        -DLLVM_TOOL_LTO_BUILD=OFF -DLLVM_TOOL_REMARKS_SHLIB_BUILD=OFF -DLLVM_ENABLE_PLUGINS=OFF \
         -DLLVM_BUILD_TOOLS=OFF -DLLVM_BUILD_UTILS=OFF -DLLVM_INCLUDE_TESTS=OFF -DLLVM_INCLUDE_BENCHMARKS=OFF \
         -DLLVM_INCLUDE_EXAMPLES=OFF -DLLVM_INCLUDE_DOCS=OFF -DLLVM_PARALLEL_LINK_JOBS=2 \
         -DCMAKE_INSTALL_PREFIX="$W/llvm/$X/llvm"
@@ -163,8 +164,12 @@ does not know UnaOS, would go to the Linux build too.
 `$O/build/bin`, not `install`: LLVM's build tools (`llvm-min-tblgen`) are not all installed. No `CMAKE_TRY_COMPILE_TARGET_TYPE`: the C library is there
 now, so CMake's checks link real programs and get true answers. `-k 0` goes on past an error, so one run lists all that is missing.
 
+The first two of the `LTO` line are the only shared libraries in this build, and UnaOS's platform file says that there are none. LLVM asks CMake to refuse them then
+(policy CMP0164, `cmake/Modules/CMakePolicy.cmake:51`). CMake knows that policy since 3.30 and stops, as it did on their machine (finding 12); 3.28 here warns
+and makes static ones. rustc and lld use neither: their LTO is the static `libLLVMLTO.a`. Plugins are off as in rustc's own bootstrap. `LLVM_ENABLE_PIC` stays on.
+
 **Seen here**: the configuration alone, against the UnaOS C library with a stand-in compiler (clang 18, no libc++, the C++ library checks answered by hand). It
-finishes, `install` is 2551 steps, and it finds `posix_spawn`, `dlopen`, `sigaltstack`, `setenv`, and no `flock`, `getrusage`, `futimens`, `getauxval`. Nothing was compiled.
+finishes without a word about shared libraries, `install` is 2548 steps with no shared library or module among them, and it finds `posix_spawn`, `dlopen`, `sigaltstack`, `setenv`, and no `flock`, `getrusage`, `futimens`, `getauxval`. Nothing was compiled.
 
 **What I expect to fail first: `llvm/lib/Support`.** Its names compared with the headers and the `libc.a` built here from `exec-rmbp-llvmlibc`. LLVM uses these without asking:
 
