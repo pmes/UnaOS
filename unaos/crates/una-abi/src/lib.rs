@@ -4005,6 +4005,11 @@ pub const QUERY_BOOT_NS: u64 = 1;
 pub const QUERY_PID: u64 = 2;
 /// The calling thread's own id.
 pub const QUERY_TID: u64 = 3;
+/// Which instructions the processor has beyond the plain ones, in the bits Linux gives as AT_HWCAP and AT_HWCAP2: those that
+/// every core has and that work in user mode here. The same as long as the machine runs; bit 63 is never set. aarch64 only:
+/// `-EINVAL` on x86_64, where CPUID answers.
+pub const QUERY_HWCAP: u64 = 4;
+pub const QUERY_HWCAP2: u64 = 5;
 pub const ETIMEDOUT: i64 = -110;
 
 /// What [`SYS_THREAD_START`] starts.

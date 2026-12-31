@@ -643,6 +643,31 @@ pub fn alloc_user_slots(out: &mut [usize]) -> bool {
     true
 }
 
+/// Held while a slot copies the kernel's table of the first GiB, and while an entry of that table changes in every copy.
+static LOW_TABLE: crate::sync::Mutex<()> = crate::sync::Mutex::new(());
+
+/// Block `i` of the first GiB (2 MiB of RAM) is mapped by the table of pages at `pages` from now on: in the kernel's table
+/// and in the copy of every program, live or to come. Copies made later take it from the kernel's.
+///
+/// # Safety
+/// The block is the caller's alone, so nothing is read or written through the entry while it is empty; `pages` maps the
+/// same memory and stays for ever.
+pub unsafe fn low_block_to_pages(i: usize, pages: u64) {
+    let write = |desc: u64| unsafe {
+        (&raw mut L2_USER as *mut u64).add(i).write_volatile(desc);
+        for l2 in (0..user_slots()).map(slot_l2).filter(|p| !p.is_null()) {
+            l2.cast::<u64>().add(i).write_volatile(desc);
+        }
+    };
+    crate::arch::without_interrupts(|| unsafe {
+        let _held = LOW_TABLE.lock();
+        write(0);
+        core::arch::asm!("dsb ishst", "tlbi vaae1is, {}", "dsb ish", "isb", in(reg) (i << 9) as u64, options(nostack, preserves_flags));
+        write(table_desc(pages));
+        core::arch::asm!("dsb ishst", "isb", options(nostack, preserves_flags));
+    });
+}
+
 /// Build slot `s`'s L1/L2/L3 by COPYING the finished boot tables (511/512 L1 entries, and every kernel
 /// identity leaf, are byte-identical — so kernel code that runs while this root is live resolves its
 /// .text/heap/stack/device mappings exactly) then patching the user branch: the slot's user-window L3
@@ -655,7 +680,7 @@ unsafe fn build_slot(s: usize) {
     // the boot L1/L2/L3 into this slot, so the slot holds a FROZEN snapshot of every kernel mapping as it
     // stood when the slot was built. Any post-boot edit to a KERNEL mapping (a new device window, a kernel
     // W^X/permission flip, a heap remap) is INVISIBLE to already-built slots — it MUST be mirrored into all
-    // live slot L1/L2/L3 copies (or force a slot rebuild + TLBI). Today this holds because M6b/M6d/M6f only
+    // live slot L1/L2/L3 copies (or force a slot rebuild + TLBI); `low_block_to_pages` does so. Else this holds because M6b/M6d/M6f only
     // ever edit USER leaves, which are per-slot by construction; a kernel-mapping edit is out of that lane.
     let user_pa = &raw const USER_REGION as u64; // the shared user VA every slot re-maps to its backing
     let user_end = user_pa + USER_REGION_SIZE as u64;
@@ -686,9 +711,14 @@ unsafe fn build_slot(s: usize) {
             0,
             USER_STATIC_SIZE - USER_REGION_SIZE,
         );
+        crate::arch::without_interrupts(|| {
+            let _held = LOW_TABLE.lock();
+            for i in 0..512 {
+                sl2.add(i).write_volatile(boot_l2.add(i).read_volatile());
+            }
+        });
         for i in 0..512 {
             sl1.add(i).write_volatile(boot_l1.add(i).read_volatile());
-            sl2.add(i).write_volatile(boot_l2.add(i).read_volatile());
             sl3.add(i).write_volatile(boot_l3.add(i).read_volatile());
         }
         // Point the slot's user-window L3 leaves at the slot's own backing (nG data pages — RW so the

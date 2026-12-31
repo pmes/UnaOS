@@ -10,7 +10,8 @@
 //! An empty granule goes back to the pool with its guard pages mapped again; one is kept, so that a program that starts
 //! and ends threads in turn does not change the map each time. Its table of pages stays for the next time.
 //!
-//! Not on the Pi's first GiB: every program has its own copy of the table for it.
+//! The Pi's first GiB is the exception: every program has its own copy of the table for it, so there the entry is changed
+//! in all of them (`boot::low_block_to_pages`).
 
 use super::kstack::{EDGES, Owner, PAGE, PROGRAM};
 use super::mmu_wxn::{ADDR, BLOCK, CONTIG, TABLE, TYPE, Tbl};
@@ -95,7 +96,7 @@ fn pages(base: usize) -> Option<*mut u64> {
     // written through the entry while it is empty.
     unsafe {
         let d1 = root.add(base >> 30).read_volatile();
-        if base >> 30 == 0 && cfg!(feature = "baremetal") || base >> 30 >= GIBS || d1 & TYPE != TABLE {
+        if base >> 30 >= GIBS || d1 & TYPE != TABLE {
             return None;
         }
         let e = ((d1 & ADDR) as *mut u64).add(base >> 21 & 511);
@@ -110,6 +111,12 @@ fn pages(base: usize) -> Option<*mut u64> {
         let attrs = d2 & !ADDR & !TYPE & !CONTIG;
         for i in 0..512 {
             t.add(i).write_volatile((base + i * PAGE) as u64 | attrs | TABLE);
+        }
+        #[cfg(feature = "baremetal")]
+        if base >> 30 == 0 {
+            barrier();
+            super::boot::low_block_to_pages(base >> 21, t as u64);
+            return Some(t);
         }
         e.write_volatile(0);
         core::arch::asm!("dsb ishst", "tlbi vaae1is, {}", "dsb ish", "isb", in(reg) (base >> 12) as u64, options(nostack, preserves_flags));

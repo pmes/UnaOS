@@ -19,6 +19,15 @@ use syscall::BgPoll;
 
 const PATH: &str = "/apps/NATIVE.ELF";
 const ALL: i32 = (1 << 12) - 1;
+/// The part that needs a tick: a sleep lasts as long as it was asked to.
+const SLEEPS: i32 = 1 << 9;
+/// Does this machine have one? QEMU's raspi4b has none, and a sleep is over at once there.
+fn tick() -> bool {
+    #[cfg(target_arch = "aarch64")]
+    return crate::arch::timer::is_live();
+    #[cfg(not(target_arch = "aarch64"))]
+    true
+}
 
 fn program() -> Result<alloc::vec::Vec<u8>, &'static str> {
     let mt = crate::shell::vfs_mount_table();
@@ -201,18 +210,24 @@ pub fn selftest() {
     let t0 = crate::arch::ms();
     let mut ends = [None, None, None, None];
     let mut back = 0;
-    for (i, how) in ["threads", "exit", "fault", "last"].into_iter().enumerate() {
-        match run(&image, how, || ()) {
-            Ok((end, gone)) => {
-                ends[i] = end;
-                back += gone as u32;
-            }
-            Err(why) => {
-                serial_println!("[nativethreads] run={} refused={}", how, why);
-                serial_println!(":: NATIVETHREADS: -> NOT RUN reason=launch-refused ::");
-                return;
+    let mut go = |legs: [(usize, &str); 2]| {
+        for (i, how) in legs {
+            match run(&image, how, || ()) {
+                Ok((end, gone)) => {
+                    ends[i] = end;
+                    back += gone as u32;
+                }
+                Err(why) => {
+                    serial_println!("[nativethreads] run={} refused={}", how, why);
+                    serial_println!(":: NATIVETHREADS: -> NOT RUN reason=launch-refused ::");
+                    return false;
+                }
             }
         }
+        true
+    };
+    if !go([(0, "threads"), (3, "last")]) {
+        return;
     }
     let mut guards = (0, 0, true);
     let look = || {
@@ -226,12 +241,17 @@ pub fn selftest() {
     let more = if cfg!(target_arch = "aarch64") { more() } else { 0 };
     let asid = asid(&image);
     let queued = queue();
+    // Last: these leave a thread spinning, and without a tick it keeps its core for ever.
+    if !go([(1, "exit"), (2, "fault")]) {
+        return;
+    }
     let status = |e: &Option<BgPoll>| if let Some(BgPoll::Exited(s)) = e { *s } else { -1 };
     let (parts, exit, last) = (status(&ends[0]), status(&ends[1]), status(&ends[3]));
     let fault = matches!(ends[2], Some(BgPoll::Faulted));
-    let pass = parts == ALL && exit == 77 && fault && last == 0 && back == 4 && queued == SLEEPERS && crowd == CROWD && guards.2 && stacks_ok(more, guards.0) && asid != Some(false);
+    let judged = if tick() { ALL } else { ALL & !SLEEPS };
+    let pass = parts & judged == judged && parts & !ALL == 0 && exit == 77 && fault && last == 0 && back >= if tick() { 4 } else { 2 } && queued == SLEEPERS && crowd == CROWD && guards.2 && stacks_ok(more, guards.0) && asid != Some(false);
     serial_println!(
         ":: NATIVETHREADS: parts={:#x}/{:#x} exit={} fault={} last={} crowd={}/{} more={} guards={}/{} asid={} back={}/4 queue={}/{} ms={} -> {} ::",
-        parts, ALL, exit, fault as u8, last, crowd, CROWD, more, guards.1, guards.0, match asid { None => "-", Some(true) => "1", _ => "0" }, back, queued, SLEEPERS, crate::arch::ms() - t0, if pass { "PASS" } else { "FAIL" }
+        parts, ALL, exit, fault as u8, last, crowd, CROWD, more, guards.1, guards.0, match asid { None => "-", Some(true) => "1", _ => "0" }, back, queued, SLEEPERS, crate::arch::ms() - t0, match (pass, tick()) { (false, _) => "FAIL", (true, true) => "PASS", (true, false) => "NOT RUN reason=no tick here: a sleep has no length, and the two programs that end with a thread spinning are not judged; the rest held" }
     );
 }
