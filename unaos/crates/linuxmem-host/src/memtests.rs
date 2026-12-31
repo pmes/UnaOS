@@ -1,0 +1,630 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The Architect & Una
+
+//! One test for each thing the reader of `docs/dev/evidence/cloud-read/advmem/REPORT.md` RAN against the memory rule: it states the
+//! right behaviour. `fNN` = the finding. `books` is the reader's own check that held, kept against a relapse.
+
+use crate::arch::linuxabi::{self as l, cow, fd, lines, memcard, oom, pages, proc, thread, vm, AddrSpace, LinuxProc, BRK_BASE, MMAP_BASE};
+use crate::arch::sched::{self, on_stack, set_current, Task};
+use crate::*;
+use proc::ProcInfo;
+use std::sync::Arc;
+
+const MB: u64 = 1 << 20;
+const PAGE: u64 = 4096;
+
+// ---- the frame of a test ----
+
+/// Run `f` in a process of its own, one test at a time.
+fn alone(name: &str, f: fn()) {
+    if std::env::var_os("LINUXMEM_ALONE").is_some() {
+        return f();
+    }
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let o = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", &format!("memtests::{name}"), "--nocapture", "--test-threads=1"])
+        .env("LINUXMEM_ALONE", "1")
+        .env("MALLOC_ARENA_MAX", "1") // a thread that ends as the kernel's do leaves its arena
+        .env("RUST_BACKTRACE", "0")
+        .output()
+        .unwrap();
+    print!("{}", String::from_utf8_lossy(&o.stdout));
+    assert!(o.status.success(), "{name}: {}\n{}", o.status, String::from_utf8_lossy(&o.stderr));
+}
+macro_rules! tests { ($($(#[$m:meta])* $n:ident $b:block)*) => { $($(#[$m])* #[test] fn $n() { fn body() $b alone(stringify!($n), body) })* } }
+
+/// The pool: `mib` MiB at a fixed place, taken page by page as they are touched.
+fn boot(mib: u64) {
+    unsafe extern "C" { fn mmap(a: *mut u8, l: usize, p: i32, f: i32, fd: i32, o: i64) -> *mut u8; }
+    // SAFETY: a fresh anonymous mapping at an address nothing of this process uses (MAP_FIXED_NOREPLACE).
+    let a = unsafe { mmap(0x10_0000_0000 as *mut u8, (mib * MB) as usize, 3, 0x22 | 0x4000 | 0x100000, -1, 0) } as u64;
+    assert_eq!(a, 0x10_0000_0000);
+    let k = Box::leak(vec![0u64; 1024].into_boxed_slice());
+    arch::memory::KPML4.set((k.as_ptr() as u64 + 4095) & !4095).unwrap();
+    arch::memory::POOL.set((a, a + mib * MB)).unwrap();
+    frames::init();
+    assert!(fd::out_room());
+}
+
+/// The other tasks of the core run: who was asked to end is gone, time passes, the sweep runs.
+pub fn others() {
+    sched::tick();
+    for _ in 0..2 {
+        if NOW.fetch_add(60, Relaxed) > fs::BACK.load(Relaxed) { fs::BUSY.store(false, Relaxed) }
+        proc::gc();
+    }
+}
+
+/// What the terminal got.
+fn said() -> String { let mut b = vec![0; 4096]; let n = fd::out_take(&mut b); b.truncate(n); String::from_utf8(b).unwrap() }
+fn used() -> u64 { vm::POOL_PAGES_USED.load(Relaxed) }
+fn ended() -> u64 { oom::ENDED.load(Relaxed) }
+fn asked(i: &Arc<ProcInfo>) -> bool { i.kill.is_requested() }
+
+fn mk(name: &str, ppid: u32, asp: AddrSpace) -> Arc<ProcInfo> {
+    let i = proc::make_info(proc::new_pid(), ppid, 1, asp, Arc::new(sched::KillSwitch::new()), |asp| LinuxProc {
+        asp, brk: BRK_BASE, brk_mapped: BRK_BASE, mmap_next: MMAP_BASE, fds: vec![], fs_base: 0, cwd: "/".into(), umask: 0,
+        sleep_until: None, exe: name.into(), principal: "a".into(), exe_obj: None,
+    });
+    proc::register(i.clone());
+    i
+}
+fn new(name: &str) -> Arc<ProcInfo> { mk(name, 1, AddrSpace::new().unwrap()) }
+fn fork(p: &Arc<ProcInfo>, name: &str) -> Option<Arc<ProcInfo>> {
+    let c = p.lp.lock().asp.fork_cow()?;
+    Some(mk(name, p.pid, c))
+}
+fn task(i: &ProcInfo) -> Task { Task { id: i.pid as u64, cr3: root(i), kill: Arc::as_ptr(&i.kill), own: false } }
+fn root(i: &ProcInfo) -> u64 { i.pml4 }
+
+/// `f` while `i` is the running program.
+fn as_task<R>(i: &Arc<ProcInfo>, f: impl FnOnce() -> R) -> R {
+    let old = set_current(Some(task(i)));
+    let r = f();
+    set_current(old);
+    r
+}
+/// A write to `va` by `i` in ring 3: the page-fault path. `false` = the program ends.
+fn touch(i: &Arc<ProcInfo>, va: u64) -> bool {
+    let there = i.lp.lock().asp.is_mapped(va);
+    as_task(i, || vm::fault(va, 4 | 2 | there as u64))
+}
+fn map(i: &Arc<ProcInfo>, len: u64, noreserve: bool) -> i64 {
+    vm::mmap(&mut i.lp.lock(), 0, len, 3, 0x22 | if noreserve { 0x4000 } else { 0 }, u64::MAX, 0)
+}
+/// `len` bytes of a file, mapped to be read (`prot` 1) or, shared, written (3).
+fn map_file(i: &Arc<ProcInfo>, len: u64, prot: u64) -> u64 {
+    let mut p = i.lp.lock();
+    let pin = Arc::new(fs::openobj::Pin { key: fs::openobj::ObjKey::Native(5), path: "/lib".into() });
+    p.fds = vec![Some(fd::FdEnt { d: fd::Desc::new(fd::Kind::File { path: "/lib".into(), pos: 0, read: true, write: true, pin }, 0), cloexec: false })];
+    vm::mmap(&mut p, 0, len, prot, if prot == 1 { 2 } else { 1 }, 0, 0) as u64
+}
+/// A program that holds `mib` MiB of its own.
+fn holding(name: &str, mib: u64) -> Arc<ProcInfo> {
+    let i = new(name);
+    let v = map(&i, mib * MB, true) as u64;
+    (0..mib * 256).for_each(|k| assert!(touch(&i, v + k * PAGE)));
+    i
+}
+/// `i` takes pages until Linux programs have no room: their addresses.
+fn fill(i: &Arc<ProcInfo>) -> u64 {
+    let v = map(i, 2048 * MB, true) as u64;
+    let mut n = 0;
+    while usermem::room_linux() > 0 && ended() == 0 && touch(i, v + n * PAGE) { n += 1 }
+    v + n * PAGE
+}
+
+/// What a task of process `pid` does in its last system call, as `dispatch` does it: it looks itself up and leaves. Never returns.
+fn exit_call(pid: u64) {
+    let info = proc::cur_info().expect("no process");
+    assert_eq!(info.pid as u64, pid);
+    proc::leave(info, 60, 0)
+}
+/// `i` ends by its own `exit`, on its own stack.
+fn exits(i: &Arc<ProcInfo>) { on_stack(task(i), exit_call, i.pid as u64) }
+
+/// `i` starts a thread that ends at once.
+fn thread_once(i: &Arc<ProcInfo>, ktop: u64) {
+    let tid = as_task(i, || thread::clone_thread(&mut i.lp.lock(), i, ktop, 0x10f00, 0x1000, 0, 0, 0, [0; 6]));
+    assert!(tid > 0, "clone: {tid}");
+    let (id, cr3, kill) = sched::SPAWNED.lock().unwrap().take().unwrap();
+    on_stack(Task { id, cr3, kill: Arc::as_ptr(&kill), own: true }, exit_call, i.pid as u64);
+}
+
+tests! {
+    /// Finding 1: a program that writes 8 MiB and never a line end makes the kernel keep no more than a terminal's line of it, and all of
+    /// it is shown.
+    f01_a_line_without_an_end_is_cut {
+        for byte in [b'x', 0xffu8] {
+            let (mut pend, mut shown, mut most) = (String::new(), 0usize, 0usize);
+            assert!(fd::out_room());
+            for _ in 0..2048 {
+                fd::out_push(&[byte; 4096]);
+                lines::drain_out(&mut pend, &mut |s| shown += s.chars().count(), false);
+                most = most.max(pend.capacity());
+            }
+            lines::drain_out(&mut pend, &mut |s| shown += s.chars().count(), true);
+            assert_eq!(shown, 8 << 20, "byte {byte:#x}: characters shown");
+            assert!(most <= 64 << 10, "byte {byte:#x}: the kernel held {most} bytes for one line");
+        }
+    }
+
+    /// What is kept of the terminal's text is bounded, the newest of it, and characters are not cut in two.
+    f01_the_terminal_keeps_whole_characters {
+        assert!(fd::out_room());
+        let (mut pend, mut got) = (String::new(), String::new());
+        for k in 0..5_000 {
+            fd::out_push(format!("é{k}€\r\n").as_bytes());
+            if k % 700 == 0 { lines::drain_out(&mut pend, &mut |s| { got.push_str(s); got.push('|') }, false) }
+        }
+        lines::drain_out(&mut pend, &mut |s| { got.push_str(s); got.push('|') }, true);
+        assert_eq!(got, (0..5_000).map(|k| format!("é{k}€|")).collect::<String>());
+        let before = heap_out();
+        (0..100).for_each(|_| fd::out_push(&[b'y'; 100_000]));
+        fd::out_push(b"last");
+        assert_eq!(heap_out(), before);
+        lines::drain_out(&mut pend, &mut |s| got = s.into(), true);
+        assert!(got.ends_with("yylast"));
+    }
+
+    /// Finding 2: the child that gets a dead child's top table is itself, not the dead one.
+    f02_the_running_program_is_never_a_dead_one {
+        boot(1024);
+        let sh = holding("sh", 4);
+        let a = fork(&sh, "first").unwrap();
+        exits(&a);
+        others(); // nobody waits for it
+        assert_eq!(proc::child(&sh, -1), (true, Some((a.pid, 0))), "a zombie stays for its parent");
+        for _ in 0..4 {
+            let b = fork(&sh, "second").unwrap();
+            let who = as_task(&b, || proc::cur_info().map(|i| i.pid));
+            assert_eq!(who, Some(b.pid), "who is running");
+            let v = map(&b, MB, false) as u64;
+            assert!(touch(&b, v), "its own new page");
+        }
+    }
+
+    /// Finding 3: 4,000 threads, one after another, leave nothing behind while the program still runs.
+    f03_ended_threads_leave_nothing {
+        boot(1024);
+        let p = new("sh");
+        let frame = Box::leak(Box::new([0u64; 32]));
+        let ktop = frame.as_ptr() as u64 + 256;
+        (0..100).for_each(|_| thread_once(&p, ktop));
+        others();
+        let before = heap_out();
+        (0..4000).for_each(|_| thread_once(&p, ktop));
+        others();
+        let left = heap_out().saturating_sub(before);
+        println!("   4,000 threads left {left} bytes of kernel heap");
+        assert!(left <= 4 << 10, "{left} bytes left");
+    }
+
+    /// Finding 3: 1,000 processes, each started and ended and waited for, leave nothing; also their range lists.
+    f03_ended_processes_leave_nothing {
+        boot(1024);
+        let sh = holding("sh", 1);
+        for k in 0..64 { // some ranges for the children to inherit
+            assert_eq!(vm::munmap(&mut sh.lp.lock(), MMAP_BASE + k * 8192, PAGE), 0);
+        }
+        let run = |n: usize| (0..n).for_each(|_| {
+            let c = fork(&sh, "c").unwrap();
+            exits(&c);
+            assert_eq!(proc::child(&sh, -1), (true, Some((c.pid, 0))));
+            proc::reap(c.pid);
+            drop(c);
+            others();
+            assert_eq!(proc::child(&sh, -1), (false, None));
+        });
+        run(50);
+        let before = (heap_out(), used());
+        run(1000);
+        assert_eq!(proc::snapshot().iter().count(), 1);
+        let left = heap_out().saturating_sub(before.0);
+        println!("   1,000 processes left {left} bytes of kernel heap");
+        assert_eq!(used(), before.1, "pages");
+        assert!(left <= 4 << 10, "{left} bytes left");
+    }
+
+    /// Finding 3: a zombie nobody waits for keeps a small record, not its parent's range list.
+    f03_a_zombie_keeps_a_small_record {
+        boot(1024);
+        let sh = new("sh");
+        let h = map(&sh, 1 << 30, true) as u64;
+        (0..20_000).for_each(|k| assert_eq!(vm::munmap(&mut sh.lp.lock(), h + PAGE + k * 8192, PAGE), 0));
+        let before = heap_out();
+        for _ in 0..20 {
+            let c = fork(&sh, "c").unwrap();
+            c.finish(0);
+            drop(c);
+            others();
+        }
+        let each = heap_out().saturating_sub(before) / 20;
+        println!("   a zombie keeps {each} bytes");
+        assert!(each <= 64, "{each} bytes each");
+        assert_eq!((0..20).filter(|_| proc::child(&sh, -1).1.map(|c| proc::reap(c.0)).is_some()).count(), 20);
+        assert_eq!(proc::child(&sh, -1), (false, None));
+    }
+
+    /// Finding 3: a program that is ended in a call, or whose threads are, leaves no more than one that exits; and its children pass on.
+    f03_killed_programs_leave_nothing {
+        boot(1024);
+        let sh = holding("sh", 1);
+        let frame = Box::leak(Box::new([0u64; 32]));
+        let ktop = frame.as_ptr() as u64 + 256;
+        fn killed_in_a_call(_: u64) {
+            let info = proc::cur_info().unwrap();
+            let (lp, me) = (info.lp.clone(), thread::cur(&info));
+            proc::killed((info, lp, me))
+        }
+        let run = |n: usize| (0..n).for_each(|_| {
+            let c = fork(&sh, "c").unwrap();
+            let grandchild = fork(&c, "g").unwrap();
+            exits(&grandchild);
+            as_task(&c, || thread::clone_thread(&mut c.lp.lock(), &c, ktop, 0x10f00, 0x1000, 0, 0, 0, [0; 6]));
+            let (id, cr3, kill) = sched::SPAWNED.lock().unwrap().take().unwrap();
+            c.killsig.store(9, SeqCst);
+            c.kill.request();
+            thread::kill_group(c.pid);
+            on_stack(Task { id, cr3, kill: Arc::as_ptr(&kill), own: true }, killed_in_a_call, 0);
+            on_stack(task(&c), killed_in_a_call, 0);
+            let pid = c.pid;
+            drop((c, grandchild));
+            others();
+            assert_eq!(proc::child(&sh, -1), (true, Some((pid, 9))));
+            proc::reap(pid);
+            others();
+        });
+        run(20);
+        let before = (heap_out(), used());
+        run(300);
+        let left = heap_out().saturating_sub(before.0);
+        println!("   300 killed families left {left} bytes of kernel heap");
+        assert_eq!(used(), before.1);
+        assert!(left <= 4 << 10, "{left} bytes left");
+    }
+
+    /// Finding 4: memory in page tables is a program's own: who holds the most in tables is who ends.
+    f04_a_holder_of_page_tables_is_the_largest {
+        boot(1024);
+        let cargo = holding("cargo", 200);
+        let hog = new("hog");
+        let h = map(&hog, 400 << 30, true) as u64;
+        // One page touched in each 2 MiB, and given back: with every page gone, the table that led to it is of no use either.
+        for k in 0..20_000 {
+            let va = h + k * 2 * MB;
+            assert!(touch(&hog, va));
+            assert_eq!(vm::madvise(&mut hog.lp.lock(), va, PAGE, 4), 0);
+        }
+        // Then tables that ARE in use: a page in each, none given back.
+        let (mut k, before) = (20_000, ended());
+        while usermem::room_linux() > 4 * PAGE { assert!(touch(&hog, h + k * 2 * MB)); k += 1 }
+        assert_eq!(ended(), before);
+        (0..4).for_each(|j| { touch(&hog, h + (k + j) * 2 * MB); });
+        assert!(asked(&hog), "nobody, or the wrong one, was ended");
+        assert!(!asked(&cargo), "cargo, with 200 MB, was ended for the holder of the tables");
+    }
+
+    /// Finding 4: what is unmapped takes its page tables with it.
+    f04_munmap_gives_the_page_tables_back {
+        boot(1024);
+        let p = new("p");
+        let u0 = used();
+        let h = map(&p, 100 << 30, true) as u64;
+        (0..5_000).for_each(|k| assert!(touch(&p, h + k * 2 * MB)));
+        assert_eq!(vm::munmap(&mut p.lp.lock(), h, 100 << 30), 0);
+        assert!(used() - u0 <= 4, "{} pages still held after munmap", used() - u0);
+    }
+
+    /// Finding 6: what a program makes the kernel hold in pipes is on its books, bounded, and refused when the kernel heap is out.
+    f06_pipes_are_charged_and_may_be_refused {
+        boot(1024);
+        let p = new("p");
+        let books = p.books.clone();
+        let empty = books.size();
+        let mut ends = vec![];
+        while let Some(k) = books.keep(fd::PIPE_CAP) { ends.push(fd::new_pipe(0, k)) }
+        assert_eq!(ends.len(), 512, "32 MiB of pipes");
+        assert_eq!(books.size() - empty, 32 * MB);
+        let to = |w: &fd::Desc, n: usize| match &*w.k.lock() { fd::Kind::PipeW(p) => { let v = vec![7; n]; DRY.store(true, Relaxed); let r = p.push(&v, false); DRY.store(false, Relaxed); r } _ => 0 };
+        assert_eq!(to(&ends[0].1, 9), -12, "no heap and nothing to read");
+        match &*ends[1].1.k.lock() { fd::Kind::PipeW(p) => assert_eq!(p.push(&[7; 100], false), 100), _ => panic!() }
+        let room = to(&ends[1].1, 60_000);
+        assert!(room == l::sys::RETRY || (1..100).contains(&room), "{room}");
+        assert_eq!(to(&ends[1].1, 60_000), l::sys::RETRY, "it waits for its reader");
+        ends.clear();
+        assert_eq!(books.size(), empty);
+    }
+
+    /// Findings 4 and 7: a program's size is what its end gives back, whatever was shared, copied and unmapped before; the tables that go
+    /// are those that lead to nothing.
+    f07_the_size_is_what_the_end_gives_back {
+        boot(1024);
+        let p = holding("p", 40);
+        let h = MMAP_BASE;
+        let kids: Vec<_> = (0..3).map(|_| fork(&p, "c").unwrap()).collect();
+        assert_eq!(p.books.size(), kids[2].books.size(), "shared alike");
+        (0..5 * 256).for_each(|k| assert!(touch(&kids[0], h + k * PAGE)));
+        assert_eq!(vm::munmap(&mut kids[1].lp.lock(), h, 20 * MB + 8 * PAGE), 0);
+        assert_eq!(vm::madvise(&mut kids[2].lp.lock(), h + 21 * MB, 2 * MB, 4), 0);
+        let all = std::iter::once(&p).chain(&kids);
+        let sum: u64 = all.map(|i| { i.lp.lock().asp.measure(); i.books.size() }).sum();
+        assert!(sum.abs_diff(used() * PAGE) <= 64 << 10, "the sizes make {sum}, the pool lent {}", used() * PAGE);
+        assert!((0..40 * 256).all(|k| p.lp.lock().asp.is_mapped(h + k * PAGE)), "the parent lost a page");
+        assert!((8..512).all(|k| kids[1].lp.lock().asp.is_mapped(h + 20 * MB + k * PAGE)), "a table in use went");
+        kids.iter().for_each(exits);
+        others();
+        p.lp.lock().asp.measure();
+        let (size, before) = (p.books.size(), used());
+        exits(&p);
+        others();
+        assert_eq!(size / PAGE, before - used());
+    }
+
+    /// Finding 5: `munmap` keeps the limit of ranges that `mmap` keeps.
+    f05_munmap_keeps_the_limit_of_ranges {
+        boot(1024);
+        let p = new("holes");
+        let h = map(&p, 4 << 30, true) as u64;
+        let mut lp = p.lp.lock();
+        let mut said = 0;
+        for k in 0..70_000 {
+            said = vm::munmap(&mut lp, h + PAGE + k * 8192, PAGE);
+            if said != 0 { break }
+        }
+        assert_eq!(said, -12, "ENOMEM at the limit");
+        assert!(lp.asp.vm.vmas.len() <= 65_530, "{} ranges", lp.asp.vm.vmas.len());
+        assert_eq!(vm::munmap(&mut lp, h, 4 << 30), 0, "all of it can still go");
+    }
+
+    /// Finding 5: a fork whose range list finds no kernel memory is refused.
+    f05_a_fork_without_heap_is_refused {
+        boot(1024);
+        let p = new("p");
+        let h = map(&p, 1 << 30, true) as u64;
+        (0..20_000).for_each(|k| assert_eq!(vm::munmap(&mut p.lp.lock(), h + PAGE + k * 8192, PAGE), 0));
+        let u = used();
+        MOST.store(256 << 10, Relaxed);
+        let c = p.lp.lock().asp.fork_cow().is_some();
+        MOST.store(usize::MAX, Relaxed);
+        assert!(!c);
+        assert_eq!(used(), u, "pages of the child that was not made");
+    }
+
+    /// Finding 7: the pages a family shares are not counted once for each of it: the larger private holder ends.
+    f07_shared_pages_are_counted_in_shares {
+        boot(1024);
+        let parent = holding("parent", 200);
+        let kids: Vec<_> = (0..10).map(|_| fork(&parent, "child").unwrap()).collect();
+        let private = holding("private", 190);
+        let small = new("small");
+        let at = fill(&small);
+        assert!(touch(&small, at));
+        assert!(asked(&private), "the holder of 190 MB of its own is who frees the most");
+        assert!(!asked(&parent) && kids.iter().all(|k| !asked(k)), "the family lives");
+    }
+
+    /// Finding 8: a program that starts while memory is full gets its stack, and the largest is who ends.
+    f08_exec_on_full_memory_makes_room {
+        boot(1024);
+        let big = holding("big", 300);
+        let small = new("sh");
+        fill(&big);
+        assert_eq!(usermem::room_linux(), 0);
+        let got = as_task(&small, || {
+            let mut p = small.lp.lock();
+            let base = l::STACK_TOP - l::STACK_PAGES * PAGE;
+            (0..l::STACK_PAGES).take_while(|i| p.asp.map_new(base + i * PAGE, true, false)).count() as u64
+        });
+        assert_eq!(got, l::STACK_PAGES, "pages of the new program's stack");
+        assert!(asked(&big) && !asked(&small));
+    }
+
+    /// Finding 8: when the one that asks is the largest it ends, and the terminal says why; one that is ending for another reason is not
+    /// said to have wanted memory.
+    f08_who_ends_is_told_the_true_reason {
+        boot(1024);
+        let base = l::STACK_TOP - l::STACK_PAGES * PAGE;
+        let big = holding("big", 300);
+        let stopped = new("stopped");
+        fill(&big);
+        stopped.kill.request();
+        assert!(!as_task(&stopped, || stopped.lp.lock().asp.map_new(base, true, false)));
+        assert!(!said().contains("stopped was stopped"));
+        assert_eq!(stopped.oom.load(SeqCst), 0);
+        assert!(!as_task(&big, || big.lp.lock().asp.map_new(base, true, false)));
+        assert!(said().contains("big was stopped: the memory for programs is full."));
+        assert_eq!(big.killsig.load(SeqCst), 9);
+    }
+
+    /// Finding 15: a fork that fills a shared mapping first is refused on full memory, and ends nobody.
+    f15_a_fork_ends_nobody {
+        boot(1024);
+        let big = holding("big", 300);
+        let p = new("p");
+        assert!(as_task(&p, || vm::mmap(&mut p.lp.lock(), 0, 8 * MB, 3, 0x21, u64::MAX, 0)) > 0);
+        fill(&big);
+        assert!(as_task(&p, || p.lp.lock().asp.fork_cow()).is_none());
+        assert!(!asked(&big) && !asked(&p), "a fork ended a program");
+    }
+
+    /// Finding 9: the card comes when little can be had, though much is kept of a file that a program maps; what nobody maps counts as
+    /// free, and the count of it is right.
+    f09_the_card_comes_when_kept_pages_are_mapped {
+        boot(4096);
+        let p = new("rustc");
+        let f = map_file(&p, 512 * MB, 1);
+        let read = |i: &Arc<ProcInfo>, n: u64| (0..n).for_each(|k| assert!(as_task(i, || vm::fault(f + k * PAGE, 4))));
+        read(&p, 300 * 256);
+        assert_eq!((pages::kept().1 >= 300 * 256, pages::idle_bytes() < MB), (true, true), "{:?} {}", pages::kept(), pages::idle_bytes());
+        memcard::begin();
+        let v = map(&p, 4096 * MB, true) as u64;
+        let mut n = 0;
+        while usermem::room_linux() > 64 * MB { assert!(touch(&p, v + n * PAGE)); n += 1 }
+        NOW.fetch_add(1000, Relaxed);
+        assert!(!memcard::look());
+        assert!(said().contains("Memory is almost full: rustc is using "), "no card with 64 MB left");
+        assert_eq!(vm::munmap(&mut p.lp.lock(), f, 512 * MB), 0);
+        assert_eq!(pages::idle_bytes(), pages::kept().1 * PAGE, "nobody maps any");
+        let room = usermem::room_linux();
+        while pages::give_back() {}
+        assert_eq!((pages::kept().1, pages::idle_bytes()), (0, 0));
+        assert!(usermem::room_linux() >= room + 300 * MB);
+    }
+
+    /// Finding 10: while a program that was ended writes its changed file pages to a slow disk, no second one ends.
+    f10_one_program_ends_while_the_disk_is_slow {
+        boot(1024);
+        let big = holding("big", 300);
+        let f = map_file(&big, 4 * MB, 3);
+        big.lp.lock().asp.vm.who = "a".into(); // whose file it is
+        assert!(as_task(&big, || big.lp.lock().asp.copy_out(f, &[1], false)));
+        let (second, small) = (holding("second", 100), new("small"));
+        let v = map(&small, 2 * MB, true) as u64;
+        assert!(touch(&small, v));
+        fill(&big);
+        fs::BUSY.store(true, Relaxed);
+        fs::BACK.store(NOW.load(Relaxed) + 25_000, Relaxed);
+        assert!((1..40).all(|k| touch(&small, v + k * PAGE)));
+        assert!(asked(&big) && NOW.load(Relaxed) > fs::BACK.load(Relaxed));
+        assert!(!asked(&second) && !asked(&small), "a second program was ended");
+        assert_eq!(ended(), 1);
+    }
+
+    /// Finding 11: a page costs the like in a full pool and in an empty one.
+    f11_a_page_costs_the_same_in_a_full_pool {
+        boot(4096);
+        let (g, mut taken) = (2048u64, 0u64);
+        let mut cost = |pct: u64| {
+            while taken < g * 511 * pct / 100 { frames::alloc_page().unwrap(); taken += 1 }
+            // The least of some goes: the host has other work.
+            (0..8).map(|_| {
+                let t = std::time::Instant::now();
+                (0..500).for_each(|_| { frames::alloc_page().unwrap(); });
+                taken += 500;
+                t.elapsed().as_nanos() / 500
+            }).min().unwrap()
+        };
+        let (low, high) = (cost(1).max(1), cost(90));
+        println!("   a page: {low} ns at 1 %, {high} ns at 90 %");
+        assert!(high <= low * 6, "{low} ns, then {high} ns");
+    }
+
+    /// Finding 14: a window's memory is found although kept pages of files lie in every 2 MiB piece.
+    f14_kept_pages_do_not_spoil_every_piece {
+        boot(2048);
+        let p = new("rustc");
+        let f = map_file(&p, 64 * MB, 1);
+        assert!(f as i64 > 0);
+        let v = map(&p, 1024 * MB, true) as u64;
+        // A page of the file, then half of a 2 MiB piece of its own, over and over.
+        let mut n = 0;
+        while frames::free_bytes() > 1040 * MB { // below that nothing more is kept
+            if n % 256 == 0 { assert!(as_task(&p, || vm::fault(f + (n / 256) * 16 * PAGE, 4))) }
+            assert!(touch(&p, v + n * PAGE));
+            n += 1;
+        }
+        assert!(pages::kept().1 > 100, "{} pages kept", pages::kept().1);
+        exits(&p);
+        others();
+        let free = frames::free_bytes();
+        let mut got = 0;
+        while window_run(2 * MB) { got += 2 * MB }
+        println!("   free {} MB, in whole pieces {} MB", free / MB, got / MB);
+        assert!(got + 16 * MB >= free, "{} MB of {} MB", got / MB, free / MB);
+    }
+
+    /// Finding 15: what is only a hint ends nobody.
+    f15_a_hint_ends_nobody {
+        boot(1024);
+        let big = holding("big", 300);
+        let spare = AddrSpace::new().unwrap();
+        fill(&big);
+        let p = mk("p", 1, spare);
+        let r = as_task(&p, || vm::mmap(&mut p.lp.lock(), 0, 8 * MB, 3, 0x22 | 0x4000 | 0x8000, u64::MAX, 0));
+        assert!(r > 0);
+        assert!(!asked(&big) && !asked(&p), "MAP_POPULATE ended a program");
+    }
+
+    /// Finding 16: a program is ended for want of memory while the kernel heap has nothing.
+    f16_the_ending_needs_no_heap {
+        boot(1024);
+        let big = holding("big", 300);
+        let at = fill(&big);
+        DRY.store(true, Relaxed);
+        let r = touch(&big, at);
+        DRY.store(false, Relaxed);
+        assert!(!r && asked(&big));
+        let said = said();
+        assert!(said.contains("big was stopped: the memory for programs is full. It held "), "{said:?}");
+    }
+
+    /// What the reader tried and could not break: every page is charged once and given back, over random calls.
+    books_every_page_is_counted_once {
+        boot(1024);
+        drop(new("warm"));
+        end_all();
+        let state = || (used(), usermem::held_total(usermem::Pool::Frames), frames::free_bytes());
+        let u0 = state();
+        let mut s = 12345u64;
+        let mut rnd = move |n: u64| { s ^= s << 13; s ^= s >> 7; s ^= s << 17; s % n };
+        for round in 0..12 {
+            let mut ps = vec![new("r")];
+            let mut maps: Vec<Vec<(u64, u64)>> = vec![vec![]];
+            for _ in 0..4000 {
+                let k = rnd(ps.len() as u64) as usize;
+                let i = ps[k].clone();
+                match rnd(12) {
+                    0 => {
+                        let len = (1 + rnd(600)) * PAGE;
+                        let kind = if rnd(4) == 0 { 0x21 } else { 0x22 };
+                        let m = vm::mmap(&mut i.lp.lock(), 0, len, 3, kind, u64::MAX, 0);
+                        if m > 0 { maps[k].push((m as u64, len)) }
+                    }
+                    1 if ps.len() < 12 => if let Some(c) = fork(&i, "c") { ps.push(c); let m = maps[k].clone(); maps.push(m) },
+                    2 | 3 if !maps[k].is_empty() => {
+                        let (a, n) = maps[k][rnd(maps[k].len() as u64) as usize];
+                        let o = rnd(n / PAGE) * PAGE;
+                        let len = (1 + rnd((n - o) / PAGE)) * PAGE;
+                        let mut p = i.lp.lock();
+                        match rnd(4) {
+                            0 => { vm::munmap(&mut p, a + o, len); }
+                            1 => { vm::mprotect(&mut p, a + o, len, [0, 1, 3][rnd(3) as usize]); }
+                            2 => { vm::madvise(&mut p, a + o, len, 4); }
+                            _ => { vm::brk(&mut p, BRK_BASE + rnd(400) * PAGE + 7); }
+                        }
+                    }
+                    4 if ps.len() > 1 && rnd(4) == 0 => { i.finish(0); i.reaped.store(true, SeqCst); ps.remove(k); maps.remove(k); others() }
+                    _ if !maps[k].is_empty() => {
+                        let (a, n) = maps[k][rnd(maps[k].len() as u64) as usize];
+                        let va = a + rnd(n / PAGE) * PAGE;
+                        let p = i.lp.lock();
+                        if rnd(2) == 0 { p.asp.copy_out(va + 8, b"hello", false); } else { p.asp.copy_in(va, &mut [0u8; 8]); }
+                    }
+                    _ => {}
+                }
+                if rnd(50) == 0 {
+                    for q in &ps {
+                        let p = q.lp.lock();
+                        assert_eq!(p.asp.leaves(0, 1 << 47).filter(|e| e.1 & (1 << 52) != 0).count(), p.asp.pages(), "held against the leaves");
+                    }
+                }
+            }
+            drop(ps);
+            end_all();
+            assert_eq!(state(), u0, "round {round}");
+        }
+        assert_eq!(usermem::drift(), 0);
+    }
+}
+
+/// The memory of a window's surface, as `wm::runs` takes it.
+fn window_run(bytes: u64) -> bool { usermem::run(bytes).is_some() }
+
+fn end_all() {
+    for i in proc::snapshot() { i.kill.request(); i.reaped.store(true, SeqCst) }
+    others();
+    others();
+    assert!(proc::snapshot().iter().next().is_none());
+}

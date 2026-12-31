@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 The Architect & Una
+#
+# Host tests of the kernel's Linux memory (LEDGER SR10930). The kernel crate is `no_std` and cannot run `cargo test`; this crate compiles
+# the SAME files by `#[path]` and stands in for what is around them: the disk, the scheduler, the screen. Nothing links it.
+[package]
+name = "linuxmem-host"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[features]
+default = ["linuxabi"]
+linuxabi = []
+
+[dev-dependencies]
+una-abi = { path = "../una-abi" }
+unaos-boot-info = { path = "../boot-info" }
+
+# The kernel's own feature names, which this crate leaves off.
+[lints.rust]
+unexpected_cfgs = "allow"

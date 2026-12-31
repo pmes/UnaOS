@@ -369,17 +369,22 @@ fn do_open(p: &mut LinuxProc, dirfd: i64, path_va: u64, flags: u64, _mode: u64) 
             if want_write {
                 return -EISDIR;
             }
+            if super::vm::heap_low() {
+                return una_abi::ENOMEM;
+            }
             let ents = match list_dir(&full, &who) {
                 Ok(e) => e,
                 Err(e) => return e,
             };
+            let bytes = ents.capacity() * core::mem::size_of::<(String, bool)>() + ents.iter().map(|(n, _)| n.capacity()).sum::<usize>();
+            let Some(kept) = p.asp.books.keep(bytes) else { return una_abi::ENOMEM };
             // PATHAUTH3 R2.14 (SR10269): the directory object, pinned (a mount point's synthetic ancestor keeps its path).
             let pin = match pin(|| crate::fs::openobj::open_obj(&full, true, false, &who)) {
                 Ok(x) => x,
                 Err(e) if crate::fs::vfs::is_disk(&e) => return acl_errno(e), // LNXZEROPAGE (SR10336)
                 Err(_) => crate::fs::openobj::path_pin(&full, &who),
             };
-            install(p, Desc::new(Kind::Dir { path: full, ents, pos: 0, pin }, fl), 0, cloexec)
+            install(p, Desc::new(Kind::Dir { path: full, ents, pos: 0, pin, kept }, fl), 0, cloexec)
         }
         Ok((false, _)) => {
             if flags & O_CREAT != 0 && flags & O_EXCL != 0 {
@@ -460,7 +465,9 @@ fn console_out(v: &[u8]) -> usize {
         while end < v.len() && v[end] & 0xC0 == 0x80 && end > at + 4092 {
             end -= 1;
         }
-        serial_print!("{}", String::from_utf8_lossy(&v[at..end]));
+        for part in v[at..end].utf8_chunks() { // SR10931: no copy of it on the heap
+            serial_print!("{}{}", part.valid(), if part.invalid().is_empty() { "" } else { "\u{FFFD}" });
+        }
         fd::out_push(&v[at..end]);
         at = end;
     }
@@ -542,6 +549,11 @@ pub fn read_pieces(pin: &crate::fs::openobj::Pin, at: u64, cnt: usize) -> Result
     Ok(v)
 }
 
+/// How much of `cnt` bytes one call carries through the kernel heap: less while the heap is low. A short answer is a right one (SR10936).
+fn at_once(cnt: usize) -> usize {
+    if super::vm::heap_low() { cnt.min(64 << 10) } else { cnt }
+}
+
 pub fn do_read(p: &mut LinuxProc, fd: u64, buf: u64, cnt: u64, off: Option<u64>) -> i64 {
     let Some(d) = get(p, fd) else { return -EBADF };
     let cnt = cnt.min(1 << 20) as usize;
@@ -551,6 +563,7 @@ pub fn do_read(p: &mut LinuxProc, fd: u64, buf: u64, cnt: u64, off: Option<u64>)
     if !p.asp.writable_range(buf, cnt) {
         return -EFAULT; // validated BEFORE a pipe/stdin read consumes anything
     }
+    let cnt = at_once(cnt);
     let nb = d.nonblock();
     let file = match &*fd::lk(&d.k) {
         Kind::File { read: false, .. } => return -EBADF,
@@ -616,7 +629,12 @@ pub fn do_write(p: &mut LinuxProc, fd: u64, buf: u64, cnt: u64, off: Option<u64>
     if cnt == 0 {
         return 0;
     }
-    let mut v = alloc::vec![0u8; cnt];
+    let cnt = at_once(cnt);
+    let mut v = Vec::new();
+    if v.try_reserve_exact(cnt).is_err() {
+        return una_abi::ENOMEM;
+    }
+    v.resize(cnt, 0u8);
     if !p.asp.copy_in(buf, &mut v) {
         return -EFAULT;
     }
@@ -625,7 +643,6 @@ pub fn do_write(p: &mut LinuxProc, fd: u64, buf: u64, cnt: u64, off: Option<u64>
 
 /// SELFBUILD2: the body of `write` on a description, from kernel bytes (`sendfile` shares it).
 pub fn write_desc(d: &Desc, v: &[u8], off: Option<u64>, who: &str) -> i64 {
-    let cnt = v.len();
     let nb = d.nonblock();
     let append = d.flags.load(Ordering::Relaxed) & O_APPEND != 0;
     let file = match &*fd::lk(&d.k) {
@@ -685,17 +702,7 @@ pub fn write_desc(d: &Desc, v: &[u8], off: Option<u64>, who: &str) -> i64 {
             console_out(v) as i64
         }
         Kind::PipeW(pp) => {
-            if pp.readers.load(Ordering::Acquire) == 0 {
-                return -EPIPE;
-            }
-            let mut b = fd::lk(&pp.buf);
-            let space = PIPE_CAP - b.len();
-            if space == 0 {
-                return if nb { -EAGAIN } else { RETRY };
-            }
-            let n = space.min(cnt);
-            b.extend(v[..n].iter().copied());
-            n as i64
+            pp.push(v, nb)
         }
         Kind::Ext(x) => super::sys3::write_ext(x, v, nb), // SELFBUILD2
         _ => -EBADF,
@@ -835,7 +842,8 @@ fn do_pipe(p: &mut LinuxProc, buf: u64, flags: u64) -> i64 {
     if !p.asp.writable_range(buf, 8) {
         return -EFAULT;
     }
-    let (r, w) = fd::new_pipe((flags as u32) & fd::O_NONBLOCK);
+    let Some(kept) = p.asp.books.keep(fd::PIPE_CAP) else { return una_abi::ENOMEM };
+    let (r, w) = fd::new_pipe((flags as u32) & fd::O_NONBLOCK, kept);
     let cx = flags & O_CLOEXEC != 0;
     let rf = install(p, r, 0, cx);
     if rf < 0 {
@@ -1248,8 +1256,9 @@ fn now_ts(p: &LinuxProc, clock: u64, buf: u64) -> i64 {
 }
 
 pub fn handle(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, nr: u64, a: [u64; 6]) -> i64 {
-    // What makes the kernel keep more for a program (a range, a child, a thread, a pipe, a queue) is refused while its heap is low (SR10809).
-    if matches!(nr, 9 | 22 | 25 | 53 | 56 | 57 | 58 | 284 | 290 | 291 | 293 | 435) && super::vm::heap_low() {
+    // The last guard, for the small things that have no bound of their own to ask (a child, a thread, a new image, an event queue). Ranges,
+    // pipes, sockets and folders ask where they grow. No call that gives memory back is in the list (SR10809, SR10936).
+    if matches!(nr, 56 | 57 | 58 | 59 | 284 | 290 | 291 | 322 | 435) && super::vm::heap_low() {
         return una_abi::ENOMEM;
     }
     match nr {

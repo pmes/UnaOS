@@ -11,34 +11,43 @@
 use alloc::sync::Arc;
 use core::sync::atomic::{AtomicU64, Ordering};
 
-use super::{fd, proc, proc::ProcInfo, thread, vm, PAGE};
+use super::{proc, proc::ProcInfo, thread, vm, AddrSpace};
 use crate::fs::diskwait::Wait;
 
-/// So long is a program that is ending given to give its pages back, before the next largest is asked.
-const ENDING_MS: u64 = 5_000;
+/// So long is a program that is ending given to give its pages back, before the next largest is asked: the time its changed pages of
+/// mapped files have to reach a busy disk (`proc::gc`), and a little for the sweep (SR10939).
+const ENDING_MS: u64 = crate::fs::diskwait::BOUND_MS + 1_000;
 
 /// Programs ended here since boot.
 pub static ENDED: AtomicU64 = AtomicU64::new(0);
 
 /// The current program was refused a page. `true`: some may be free by now, touch it again. `false`: this program is the one that
 /// ends (it goes at its next `kill_check_current`), or none runs here.
-pub(super) fn again(w: &mut Wait) -> bool {
+/// `asp` = its address space, when the caller has the process's lock.
+pub(super) fn again(w: &mut Wait, asp: Option<&AddrSpace>) -> bool {
     let Some(me) = super::is_linux_task().then(proc::cur_info).flatten() else { return false };
-    if me.oom.load(Ordering::Acquire) != 0 {
-        return false;
+    if me.oom.load(Ordering::Acquire) != 0 || crate::arch::sched::current_kill_armed() {
+        return false; // it is ending: nobody else ends for its page
     }
-    if me.held.load(Ordering::Relaxed) >= vm::limit_pages() {
+    if me.books.pages.load(Ordering::Relaxed) >= vm::limit_pages() {
         end(&me);
         return false;
     }
     let (now, all) = (crate::arch::ms(), proc::snapshot());
     let ending = |i: &Arc<ProcInfo>| {
         let t = i.oom.load(Ordering::Acquire);
-        !i.freed.load(Ordering::Acquire) && i.held.load(Ordering::Relaxed) != 0
+        !i.freed.load(Ordering::Acquire)
             && if t != 0 { now < t + ENDING_MS } else { !i.is_live() && crate::arch::ticks() < i.exit_tick.load(Ordering::Acquire) + ENDING_MS }
     };
     if !all.iter().any(ending) {
-        let most = all.iter().filter(|i| i.is_live() && i.oom.load(Ordering::Acquire) == 0).max_by_key(|i| (i.held.load(Ordering::Relaxed), i.pid));
+        if let Some(a) = asp {
+            a.measure();
+        }
+        let most = all.iter().filter(|i| i.is_live() && i.oom.load(Ordering::Acquire) == 0).max_by_key(|i| {
+            // Interrupts off: a task that is ended while it has another's lock would keep it. One in a call has its own: its last reckoning stands.
+            x86_64::instructions::interrupts::without_interrupts(|| if let Some(lp) = i.lp.try_lock() { lp.asp.measure() });
+            (i.books.size(), i.pid)
+        });
         match most {
             Some(i) if i.pid != me.pid => end(i),
             _ => {
@@ -50,7 +59,16 @@ pub(super) fn again(w: &mut Wait) -> bool {
     if w.again() {
         return true;
     }
-    end(&me);
+    // The wait's own bound is over, and one that is ending still has its time: this one has done nothing to end for (SR10939).
+    if all.iter().any(|i| ending(i) && crate::arch::ms() < i.oom.load(Ordering::Acquire) + ENDING_MS) {
+        *w = Wait::alone();
+        if w.again() {
+            return true;
+        }
+    }
+    if !crate::arch::sched::current_kill_armed() {
+        end(&me); // not one that is ending for another reason: that is not to be called want of memory
+    }
     false
 }
 
@@ -59,11 +77,11 @@ fn end(i: &Arc<ProcInfo>) {
     if i.oom.swap(crate::arch::ms().max(1), Ordering::AcqRel) != 0 {
         return;
     }
-    let mib = i.held.load(Ordering::Relaxed) as u64 * PAGE >> 20;
+    let mib = i.books.size() >> 20;
     ENDED.fetch_add(1, Ordering::Relaxed);
     i.killsig.store(9, Ordering::Release);
     serial_println!("[linuxabi] memory full: pid={} ended, held_mib={} pool_pages={} free_mib={}", i.pid, mib, vm::POOL_PAGES_USED.load(Ordering::Relaxed), crate::frames::free_bytes() >> 20);
-    fd::out_push(super::memcard::ended(i).as_bytes());
+    super::memcard::ended(i);
     i.kill.request();
     thread::kill_group(i.pid);
 }

@@ -8,6 +8,7 @@
 //! person reads about it is in this file.
 
 use alloc::{string::String, sync::Arc};
+use core::fmt::Write;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::{Acquire, Relaxed, Release}};
 
 use super::{fd, proc, proc::ProcInfo, vm, PAGE};
@@ -15,16 +16,34 @@ use super::{fd, proc, proc::ProcInfo, vm, PAGE};
 const TITLE: &str = "Memory is almost full";
 const BUTTON: &str = "Stop";
 
-fn using(name: &str, held: u64, all: u64) -> String {
+fn using(name: &Name, held: u64, all: u64) -> String {
     alloc::format!("{} is using {} MB of {} MB.", name, Num(held >> 20), Num(all >> 20))
 }
 
-/// What the terminal says of a program that was ended so that the others could go on ([`super::oom`]).
-pub(super) fn ended(i: &ProcInfo) -> String {
-    alloc::format!("{} was stopped: the memory for programs is full. It held {} MB.\n", name(i), Num(held(i) >> 20))
+/// Tell the terminal of a program that was ended so that the others could go on ([`super::oom`]). In a page fault: nothing here asks the
+/// kernel heap (SR10940).
+pub(super) fn ended(i: &ProcInfo) {
+    let mut s = Line { b: [0; 128], n: 0 };
+    let _ = write!(s, "{} was stopped: the memory for programs is full. It held {} MB.\n", name(i), Num(held(i) >> 20));
+    fd::out_push(&s.b[..s.n]);
 }
 
-fn by_the_card(name: &str) -> String {
+/// A sentence with room for the longest there is: 16 characters of a name and a number.
+struct Line {
+    b: [u8; 128],
+    n: usize,
+}
+
+impl core::fmt::Write for Line {
+    fn write_str(&mut self, s: &str) -> core::fmt::Result {
+        let to = self.b.get_mut(self.n..self.n + s.len()).ok_or(core::fmt::Error)?;
+        to.copy_from_slice(s.as_bytes());
+        self.n += s.len();
+        Ok(())
+    }
+}
+
+fn by_the_card(name: impl core::fmt::Display) -> String {
     alloc::format!("{} was stopped from the memory card.\n", name)
 }
 
@@ -37,14 +56,40 @@ impl core::fmt::Display for Num {
     }
 }
 
-/// The program's file name, 16 characters at most, as a card has room for.
-pub fn name(i: &ProcInfo) -> String {
-    let n = i.name.lock();
-    n.rsplit('/').next().unwrap_or("").chars().filter(|c| (' '..='~').contains(c)).take(16).collect()
+/// The name of a program's file as a card has room for it: its last part, 16 plain characters at most. It is made where the program starts,
+/// so that no one who reads it asks the heap or holds a lock with interrupts on (SR10940).
+#[derive(Clone, Copy)]
+pub struct Name([u8; 16], u8);
+
+impl Name {
+    pub fn of(path: &str) -> Name {
+        let mut n = Name([0; 16], 0);
+        for (to, c) in n.0.iter_mut().zip(path.rsplit('/').next().unwrap_or("").bytes().filter(|c| (b' '..=b'~').contains(c))) {
+            *to = c;
+            n.1 += 1;
+        }
+        n
+    }
+}
+
+impl core::fmt::Display for Name {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.pad(core::str::from_utf8(&self.0[..self.1 as usize]).unwrap_or(""))
+    }
+}
+
+pub fn name(i: &ProcInfo) -> Name {
+    x86_64::instructions::interrupts::without_interrupts(|| *i.name.lock())
+}
+
+/// `i` runs the program at `path` from now on.
+pub(super) fn rename(i: &ProcInfo, path: &str) {
+    let n = Name::of(path);
+    x86_64::instructions::interrupts::without_interrupts(|| *i.name.lock() = n);
 }
 
 pub fn held(i: &ProcInfo) -> u64 {
-    i.held.load(Relaxed) as u64 * PAGE
+    i.books.size()
 }
 
 /// The largest live program of the run.
@@ -61,7 +106,7 @@ static LOOKED: AtomicU64 = AtomicU64::new(0);
 pub static CARDS: AtomicU64 = AtomicU64::new(0);
 
 /// A run begins: a card of the one before stops nothing of it.
-pub(super) fn begin() {
+pub fn begin() {
     RUN.fetch_add(1, Relaxed);
     TOLD.store(false, Relaxed);
 }
@@ -99,12 +144,12 @@ pub fn stop_from_list() -> &'static str {
 
 /// One look of the run's loop. `true` = the person asked for the run to end.
 ///
-/// Told when less than a quarter of the reserve is left to Linux programs, with the pages the cache can give back counted as left; told
+/// Told when less than a quarter of the reserve is left to Linux programs, with the kept pages that nobody maps counted as left (SR10939); told
 /// again only after more than half of it was.
-pub(super) fn look() -> bool {
+pub fn look() -> bool {
     if STOP.load(Acquire) == RUN.load(Relaxed) {
         STOP.store(0, Relaxed);
-        fd::out_push(by_the_card(&largest().map_or(String::from("The program"), |i| name(&i))).as_bytes());
+        fd::out_push(largest().map_or_else(|| by_the_card("The program"), |i| by_the_card(name(&i))).as_bytes());
         return true;
     }
     let now = crate::arch::ms();
@@ -112,7 +157,10 @@ pub(super) fn look() -> bool {
         return false;
     }
     LOOKED.store(now, Relaxed);
-    let (room, kept) = (crate::usermem::room_linux(), super::pages::kept_bytes());
+    if vm::heap_low() {
+        crate::usermem::make_whole(); // the list of kept pages is on the kernel heap: some go for its sake
+    }
+    let (room, kept) = (crate::usermem::room_linux(), super::pages::idle_bytes());
     let reserve = crate::usermem::reserve(crate::frames::pool_total());
     if reserve == 0 || room + kept > reserve / 2 {
         TOLD.store(false, Relaxed);

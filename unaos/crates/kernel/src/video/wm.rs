@@ -34687,7 +34687,11 @@ pub mod surface {
             reap();
         }
         let grant = um::ask_again(Ask { slot, pool: Pool::Frames, bytes, kernel_extra: 0, limit: va::surf_room(slot), what: what() }).map_err(um::refuse)?;
-        match mint(slot, w, h) {
+        let mut run = mint(slot, w, h);
+        while run == 0 && um::make_whole() {
+            run = mint(slot, w, h); // kept pages of files lay in the whole pieces a surface needs (SR10938)
+        }
+        match run {
             0 => Err(um::refuse_after(grant, Why::Frames, what())),
             run => Ok(Minted { run, w, h, grant }),
         }

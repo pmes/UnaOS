@@ -126,6 +126,7 @@ impl Cache {
                 k.next = page + 1;
                 if cow::holders(f) == 1 {
                     k.pages.remove(&page);
+                    cow::keep(f, false);
                     out[*n] = f;
                     *n += 1;
                     self.pages -= 1;
@@ -143,6 +144,7 @@ impl Cache {
     fn forget(&mut self, id: u64) -> Vec<u64> {
         let old: Vec<u64> = self.files.remove(&id).map_or(Vec::new(), |k| k.pages.into_values().collect());
         self.pages -= old.len() as u64;
+        old.iter().for_each(|f| cow::keep(*f, false));
         old
     }
 }
@@ -179,9 +181,9 @@ pub fn give_back() -> bool {
     false
 }
 
-/// The bytes of all kept pages, mapped or not.
-pub fn kept_bytes() -> u64 {
-    cache(|c| c.pages) * PAGE
+/// The bytes of kept pages that nobody maps: what [`give_back`] can give. A mapped one stays until its program ends or lets go of it.
+pub fn idle_bytes() -> u64 {
+    cow::idle() * PAGE
 }
 
 /// Page `off / 4096` of the file `pin` holds.
@@ -247,6 +249,7 @@ pub fn page(pin: &ObjRef, off: u64) -> Result<Got, crate::fs::vfs::VfsError> {
                 return false;
             }
             k.pages.insert(at + i as u64, f);
+            cow::keep(f, true);
             c.pages += 1;
             true
         });

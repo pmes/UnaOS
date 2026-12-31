@@ -80,7 +80,9 @@ pub fn mremap(p: &mut LinuxProc, old: u64, old_len: u64, new_len: u64, flags: u6
         return -EINVAL;
     }
     let Some(old_end) = old.checked_add(old_len).filter(|e| *e <= CANON_MAX) else { return -EINVAL };
-    if !p.asp.vm.grow() {
+    // A cut at each end of both places and the new entry (SR10935).
+    let shrinks = flags & (MREMAP_FIXED | MREMAP_DONTUNMAP) == 0 && new_len <= old_len;
+    if !if shrinks { p.asp.vm.room(old + new_len, old_end, 0, true) } else { p.asp.vm.room(old, old_end, 3, false) } {
         return -ENOMEM;
     }
     let Some(v) = p.asp.vm.find(old).cloned() else { return -EFAULT };
@@ -165,6 +167,7 @@ pub fn mremap(p: &mut LinuxProc, old: u64, old_len: u64, new_len: u64, flags: u6
     }
     p.asp.vm.insert(nv);
     vm::flush();
+    p.asp.prune(old, old + moved);
     MREMAP_MOVED.fetch_add(1, Ordering::Relaxed);
     MREMAP_PAGES.fetch_add(n, Ordering::Relaxed);
     dest as i64

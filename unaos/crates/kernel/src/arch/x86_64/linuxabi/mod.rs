@@ -85,419 +85,12 @@ use super::memory;
 
 /// Task name — `syscall_dispatch` and `record_ring3_kill` match on it.
 pub const TASK_NAME: &str = "linuxabi";
-pub const PAGE: u64 = 4096;
-pub const BRK_BASE: u64 = 0x0000_0100_0100_0000;
-pub const BRK_MAX: u64 = MMAP_BASE - BRK_BASE; // SELFBUILD3: lazy, so the brk may grow to the first mmap window (1008 MiB)
-pub const MMAP_BASE: u64 = 0x0000_0100_4000_0000;
-pub const MMAP_LIMIT: u64 = 0x0000_0100_7000_0000;
-pub const STACK_TOP: u64 = 0x0000_0100_8000_0000;
-pub const STACK_PAGES: u64 = 128;
-
-const P: u64 = 1;
-const W: u64 = 2;
-const U: u64 = 4;
-const PS: u64 = 1 << 7;
-const NX: u64 = 1 << 63;
-const ADDR: u64 = 0x000F_FFFF_FFFF_F000;
-const CANON_MAX: u64 = 0x0000_8000_0000_0000;
-
-// ---------------------------------------------------------------------------------------------
-// Address space
-// ---------------------------------------------------------------------------------------------
-
-/// A private x86_64 address space built over the kernel's. What it owns is written in its own page tables: [`MINE`] on the entry of
-/// a table it made, [`OWN`] on the leaf of a page it holds; [`AddrSpace::release`] walks them. No list of pages or tables is kept
-/// anywhere, so a process of any size costs the kernel heap nothing (LEDGER SR10809).
-/// SELFBUILD3 (B353): the two counts sit in `Cell`s so a kernel-side `copy_in`/`copy_out` through a shared borrow can back a
-/// lazy page (`vm.rs`); `vm` is the VMA list (lazy ranges: resident only once touched).
-pub struct AddrSpace {
-    pub pml4: u64,
-    /// Pages held (leaves with [`OWN`]), and page tables, this one included.
-    /// Readable without the process's lock ([`proc::ProcInfo::held`]).
-    held: Arc<core::sync::atomic::AtomicUsize>,
-    tables: core::cell::Cell<usize>,
-    pub vm: vm::Vm,
-}
-
-/// Bit 52, the system's in every entry: this space made the table the entry leads to.
-const MINE: u64 = 1 << 52;
-/// Bit 52 of a leaf: this space holds the page, once.
-const OWN: u64 = 1 << 52;
-
-impl AddrSpace {
-    /// `None` = no memory for it: nothing was taken.
-    pub fn new() -> Option<Self> {
-        if !cow::ready() {
-            return None;
-        }
-        let pml4 = vm::frame()?;
-        let a = AddrSpace { pml4, held: Arc::new(core::sync::atomic::AtomicUsize::new(0)), tables: core::cell::Cell::new(1), vm: vm::Vm::default() };
-        for i in 0..512 {
-            a.kernels(i);
-        }
-        Some(a)
-    }
-
-    /// Entry `i` of the top table as the kernel has it. PML4[2] is the shared U1a window / the slots' private window: never inherited.
-    fn kernels(&self, i: usize) {
-        // SAFETY: both are whole page tables behind the identity map and `i` < 512; this space's is written by its one owner.
-        unsafe {
-            let k = (memory::kernel_cr3() & ADDR) as *const u64;
-            *(self.pml4 as *mut u64).add(i) = if i == 2 { 0 } else { *k.add(i) };
-        }
-    }
-
-    pub fn pages(&self) -> usize {
-        self.held.load(Ordering::Relaxed)
-    }
-
-    /// An empty page table, a frame of the pool like any page of the process; `None` = none left.
-    fn new_table(&self) -> Option<u64> {
-        let f = vm::frame()?;
-        self.tables.set(self.tables.get() + 1);
-        Some(f)
-    }
-
-    fn clone_table(&self, src: u64) -> Option<u64> {
-        let f = self.new_table()?;
-        // SAFETY: `src` is a live table of the kernel's, `f` a fresh frame only this call knows; both whole, behind the identity map.
-        unsafe { core::ptr::copy_nonoverlapping(src as *const u64, f as *mut u64, 512) };
-        Some(f)
-    }
-
-    /// Replace a huge leaf (`shift` 30 = 1 GiB, 21 = 2 MiB) by an equivalent table one level down.
-    fn split_huge(&self, e: u64, shift: u32) -> Option<u64> {
-        let f = self.new_table()?;
-        let t = f as *mut u64;
-        unsafe {
-            if shift == 30 {
-                let mask = 0x000F_FFFF_C000_0000u64;
-                let (base, flags) = (e & mask, e & !mask);
-                for i in 0..512u64 {
-                    *t.add(i as usize) = (base + i * (2 << 20)) | flags;
-                }
-            } else {
-                let mask = 0x000F_FFFF_FFE0_0000u64;
-                let (base, all) = (e & mask, e & !mask);
-                let mut fl = all & !PS & !(1 << 12);
-                if all & (1 << 12) != 0 {
-                    fl |= PS; // the 2M PAT bit (12) is the 4K PAT bit (7)
-                }
-                for i in 0..512u64 {
-                    *t.add(i as usize) = (base + i * 4096) | fl;
-                }
-            }
-        }
-        Some(f)
-    }
-
-    /// Walk to `va`'s leaf slot, creating / cloning / splitting private tables on the way. `None` = no frame for one: what was made
-    /// stays, empty, for the next try or the end.
-    fn leaf_slot(&self, va: u64) -> Option<*mut u64> {
-        let mut tbl = self.pml4 as *mut u64;
-        for shift in [39u32, 30, 21] {
-            let idx = ((va >> shift) & 511) as usize;
-            let ep = unsafe { tbl.add(idx) };
-            let e = unsafe { *ep };
-            let next = if e & P == 0 {
-                self.new_table()?
-            } else if e & PS != 0 && shift != 39 {
-                self.split_huge(e, shift)?
-            } else if e & MINE != 0 {
-                e & ADDR
-            } else {
-                self.clone_table(e & ADDR)?
-            };
-            unsafe { *ep = next | P | W | U | MINE };
-            tbl = next as *mut u64;
-        }
-        Some(unsafe { tbl.add(((va >> 12) & 511) as usize) })
-    }
-
-    /// The leaf slot of `va` when this space's own tables reach it: nothing is made.
-    fn leaf_at(&self, va: u64) -> Option<*mut u64> {
-        if va >= CANON_MAX {
-            return None;
-        }
-        let mut tbl = self.pml4;
-        for shift in [39u32, 30, 21] {
-            // SAFETY: `tbl` is this space's top table or one marked as made by it: whole, live, behind the identity map; the index is < 512.
-            let e = unsafe { *(tbl as *const u64).add(((va >> shift) & 511) as usize) };
-            if e & (P | MINE) != P | MINE {
-                return None;
-            }
-            tbl = e & ADDR;
-        }
-        // SAFETY: as above, for the last table.
-        Some(unsafe { (tbl as *mut u64).add(((va >> 12) & 511) as usize) })
-    }
-
-    /// The first USER leaf (present or PROT_NONE-resident) at or after `from` and below `hi`, skipping absent tables wholesale.
-    fn next_leaf(&self, from: u64, hi: u64) -> Option<(u64, u64)> {
-        let (mut va, hi) = (from & !(PAGE - 1), hi.min(CANON_MAX));
-        'table: while va < hi {
-            let mut tbl = self.pml4;
-            for shift in [39u32, 30, 21] {
-                // SAFETY: as `leaf_at`.
-                let e = unsafe { *(tbl as *const u64).add(((va >> shift) & 511) as usize) };
-                if e & (P | MINE) != P | MINE {
-                    va = ((va >> shift) + 1) << shift;
-                    continue 'table;
-                }
-                tbl = e & ADDR;
-            }
-            loop {
-                // SAFETY: as `leaf_at`.
-                let e = unsafe { *(tbl as *const u64).add(((va >> 12) & 511) as usize) };
-                if e & U != 0 && e & (P | vm::SWN) != 0 {
-                    return Some((va, e));
-                }
-                va += PAGE;
-                if va >= hi {
-                    return None;
-                }
-                if va & ((2 << 20) - 1) == 0 {
-                    continue 'table;
-                }
-            }
-        }
-        None
-    }
-
-    /// Every such leaf of `[lo, hi)` in address order, one by one: nothing is collected, and the page just given may be changed or dropped.
-    pub fn leaves(&self, lo: u64, hi: u64) -> impl Iterator<Item = (u64, u64)> + '_ {
-        let mut at = lo;
-        core::iter::from_fn(move || {
-            let (va, e) = self.next_leaf(at, hi)?;
-            at = va + PAGE;
-            Some((va, e))
-        })
-    }
-
-    /// Software walk (no allocation): the leaf PTE for `va`, if present.
-    pub fn pte(&self, va: u64) -> Option<u64> {
-        if va >= CANON_MAX {
-            return None;
-        }
-        let mut tbl = self.pml4 as *const u64;
-        for shift in [39u32, 30, 21, 12] {
-            let e = unsafe { *tbl.add(((va >> shift) & 511) as usize) };
-            if e & P == 0 {
-                return None;
-            }
-            if shift == 12 || (e & PS != 0 && shift != 39) {
-                return Some(e);
-            }
-            tbl = (e & ADDR) as *const u64;
-        }
-        None
-    }
-
-    /// A USER page of this process: `(frame, pte)`. Kernel (non-USER) leaves answer `None`.
-    fn user_page(&self, va: u64) -> Option<(u64, u64)> {
-        let e = self.pte(va & !(PAGE - 1))?;
-        if e & U == 0 || e & PS != 0 {
-            return None;
-        }
-        Some((e & ADDR, e))
-    }
-
-    pub fn is_mapped(&self, va: u64) -> bool {
-        self.user_page(va).is_some()
-    }
-
-    fn leaf_bits(w: bool, x: bool) -> u64 {
-        P | U | if w { W } else { 0 } | if x { 0 } else { NX }
-    }
-
-    /// Map one fresh zeroed page at `va`. `false` = already mapped, resident budget hit (SELFBUILD3: `vm::limit_pages`,
-    /// the limit printed), or W+X asked.
-    pub fn map_new(&mut self, va: u64, w: bool, x: bool) -> bool {
-        if (w && x) || va & (PAGE - 1) != 0 || va >= CANON_MAX {
-            return false;
-        }
-        if self.is_mapped(va) || self.raw_none(va) {
-            return false;
-        }
-        match self.take_frame(va) {
-            Ok(f) => self.install(va, f, Self::leaf_bits(w, x)),
-            Err(_) => false,
-        }
-    }
-
-    /// Change the permissions of an already-mapped page.
-    pub fn set_perms(&mut self, va: u64, w: bool, x: bool) -> bool {
-        if w && x {
-            return false;
-        }
-        let Some((f, e)) = self.user_page(va) else { return false };
-        let Some(slot) = self.leaf_at(va) else { return false };
-        unsafe { *slot = (f & ADDR) | (e & OWN) | Self::leaf_bits(w, x) };
-        true
-    }
-
-    /// Unmap `va`'s page (SELFBUILD3: also a PROT_NONE-resident one) and free its frame. `false` if nothing was there.
-    pub fn unmap(&mut self, va: u64) -> bool {
-        self.drop_page(va)
-    }
-
-    /// Copy `out.len()` bytes from user `va`. `false` = some page unmapped / not USER (SELFBUILD3: a lazy page is backed first).
-    pub fn copy_in(&self, va: u64, out: &mut [u8]) -> bool {
-        let Some(end) = va.checked_add(out.len() as u64) else { return false };
-        if end > CANON_MAX {
-            return false;
-        }
-        let (mut a, mut done) = (va, 0usize);
-        while done < out.len() {
-            let Some((f, _)) = self.user_page(a).or_else(|| self.fault_in(a, false)) else { return false };
-            let off = (a & (PAGE - 1)) as usize;
-            let n = core::cmp::min(4096 - off, out.len() - done);
-            unsafe { core::ptr::copy_nonoverlapping((f as *const u8).add(off), out.as_mut_ptr().add(done), n) };
-            done += n;
-            a += n as u64;
-        }
-        true
-    }
-
-    /// Copy into user `va`. `force` (the loader only) ignores the WRITABLE bit; ring 3 never gets it.
-    pub fn copy_out(&self, va: u64, data: &[u8], force: bool) -> bool {
-        let Some(end) = va.checked_add(data.len() as u64) else { return false };
-        if end > CANON_MAX {
-            return false;
-        }
-        // Validate the whole range first so a bad pointer writes nothing (SELFBUILD3: backing lazy pages on the way).
-        let mut a = va & !(PAGE - 1);
-        while a < end {
-            match self.page_for_store(a, force) { // SELFBUILD4: a copy-on-write page is broken for the store
-                Some((_, e)) if force || e & W != 0 => {}
-                _ => return false,
-            }
-            a += PAGE;
-        }
-        let (mut a, mut done) = (va, 0usize);
-        while done < data.len() {
-            let Some((f, _)) = self.user_page(a) else { return false };
-            let off = (a & (PAGE - 1)) as usize;
-            let n = core::cmp::min(4096 - off, data.len() - done);
-            unsafe { core::ptr::copy_nonoverlapping(data.as_ptr().add(done), (f as *mut u8).add(off), n) };
-            self.mark_dirty(a); // SELFBUILD3: a kernel store into a MAP_SHARED page must reach the file
-            done += n;
-            a += n as u64;
-        }
-        true
-    }
-
-    /// Read a NUL-terminated string (≤ `max` bytes) from user memory.
-    pub fn read_cstr(&self, va: u64, max: usize) -> Option<Vec<u8>> {
-        let mut v = Vec::new();
-        let mut a = va;
-        while v.len() < max {
-            let mut b = [0u8; 1];
-            if !self.copy_in(a, &mut b) {
-                return None;
-            }
-            if b[0] == 0 {
-                return Some(v);
-            }
-            v.push(b[0]);
-            a += 1;
-        }
-        None
-    }
-
-    /// LINUXABI2: is `[va, va+len)` entirely mapped USER+WRITABLE? (validate BEFORE a read consumes pipe/stdin bytes)
-    /// SELFBUILD3: a lazy page of a writable VMA is backed here.
-    pub fn writable_range(&self, va: u64, len: usize) -> bool {
-        let Some(end) = va.checked_add(len as u64) else { return false };
-        if end > CANON_MAX {
-            return false;
-        }
-        let mut a = va & !(PAGE - 1);
-        while a < end {
-            match self.page_for_store(a, false) { // SELFBUILD4: a copy-on-write page is broken for the store
-                Some((_, e)) if e & W != 0 => {}
-                _ => return false,
-            }
-            a += PAGE;
-        }
-        true
-    }
-
-    /// LINUXABI2 execve: drop every user mapping but KEEP this PML4 (the task's `user_cr3` must stay valid). The kernel half
-    /// is restored from the kernel's PML4, the TLB is flushed (caller is running on this space), THEN the old tables/frames are freed.
-    /// The VMA list is emptied. The caller has written the MAP_SHARED pages back (`vm::AddrSpace::writeback`).
-    pub fn reset(&mut self) {
-        self.vm.vmas.clear();
-        self.release();
-    }
-
-    /// Free every frame and table. Call only when no core can be running on `pml4`.
-    /// The caller of a process's end has written the MAP_SHARED pages back first (`proc::gc`, `run_inner`).
-    pub fn free_frames(&mut self) {
-        if self.tables.get() == 0 {
-            return; // done before
-        }
-        self.reset();
-        self.tables.set(0);
-        vm::free_frame(self.pml4);
-    }
-
-    /// Give back every page and every table but the top one, which is the kernel's again.
-    fn release(&self) {
-        for i in 0..512 {
-            // SAFETY: the top table is whole and behind the identity map.
-            let e = unsafe { *(self.pml4 as *const u64).add(i) };
-            if e & (P | MINE) == P | MINE {
-                // The entry goes first and with it the translations; only then are the frames under it anyone's.
-                self.kernels(i);
-                // SAFETY: the same tables stay loaded; the kernel's half of them is not changed.
-                unsafe { memory::load_cr3(memory::current_cr3()) };
-                Self::free_tree(e & ADDR, 30);
-            }
-        }
-        self.held.store(0, Ordering::Relaxed);
-        self.tables.set(1);
-    }
-
-    /// The table `tbl`, whose entries map `1 << shift` bytes each, with all it leads to that is the space's own.
-    fn free_tree(tbl: u64, shift: u32) {
-        for i in 0..512 {
-            // SAFETY: a table this space made, whole and behind the identity map, that nothing leads to any more.
-            let e = unsafe { *(tbl as *const u64).add(i) };
-            if shift > 12 && e & (P | MINE) == P | MINE {
-                Self::free_tree(e & ADDR, shift - 9);
-            } else if shift == 12 && e & OWN != 0 && e & (P | vm::SWN) != 0 {
-                vm::free_frame(e & ADDR);
-            }
-        }
-        vm::free_frame(tbl);
-    }
-}
-
-// ---------------------------------------------------------------------------------------------
-// Process state
-// ---------------------------------------------------------------------------------------------
-
-pub struct LinuxProc {
-    pub asp: AddrSpace,
-    pub brk: u64,
-    pub brk_mapped: u64,
-    pub mmap_next: u64,
-    pub fds: Vec<Option<FdEnt>>,
-    pub fs_base: u64,
-    pub cwd: String,
-    pub umask: u32,
-    /// nanosleep/poll deadline (ms) while a RETRY loop is waiting.
-    pub sleep_until: Option<u64>,
-    /// SELFBUILD1: the image path as the VFS resolved it — what `readlink("/proc/self/exe")` answers.
-    pub exe: String,
-    /// PATHAUTH3 R1a (SR10269): the principal this process acts as on every file door, captured ONCE when the session's
-    /// root process is made (the person at the glass then, `anon` with none), copied at fork, kept across execve, never
-    /// re-read: a program started by alice never becomes the next person to log in.
-    pub principal: String,
-    /// PATHAUTH3 R2.4 (SR10269): the image object this process runs (`/proc/self/exe` execs it, not the name).
-    pub exe_obj: Option<crate::fs::openobj::ObjRef>,
-}
+mod space; // SR10930: the address space, by itself for the host tests
+mod table; // SR10930: the process table, likewise
+mod lines; // SR10930: the terminal's lines, likewise
+use lines::drain_out;
+pub use space::*;
+use space::{ADDR, CANON_MAX, NX, OWN, P, PS, U, W};
 
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 static DONE: AtomicBool = AtomicBool::new(false);
@@ -576,7 +169,20 @@ pub fn push_fork_regs(key: u64, r: &[u64]) {
     for (d, s) in a.iter_mut().zip(r.iter()) {
         *d = *s;
     }
-    x86_64::instructions::interrupts::without_interrupts(|| FORK_REGS.lock().push((key, a)));
+    x86_64::instructions::interrupts::without_interrupts(|| {
+        let mut g = FORK_REGS.lock();
+        g.retain(|(k, _)| *k != key); // of one that was ended before it ran
+        g.push((key, a));
+    });
+}
+
+/// The process whose top page table is at `pml4` is gone: what waited for a task of it that never ran, FS_BASE, the FP state, the loader
+/// (SR10932). The rest of what goes by the address is `thread::release_all`'s.
+pub fn forget_address(pml4: u64) {
+    x86_64::instructions::interrupts::without_interrupts(|| FORK_REGS.lock().retain(|(k, _)| *k & !0xfff != pml4));
+    fs_tab_clear(pml4);
+    fpu::release_slot(pml4);
+    ldso::forget(pml4);
 }
 
 /// Called by `user_task_trampoline` (IF masked) for every first ring-3 entry: `Some` only for a fork child.
@@ -651,9 +257,7 @@ pub fn dispatch(nr: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -
         if traced {
             serial_println!("[linux] sys={} {} pid={} a0={:#x} -> (exit)", nr, sys_name(nr), info.pid, a0);
         }
-        thread::enter(&info, nr);
-        thread::on_exit(&info, nr == 231); // SELFBUILD2: a thread's `exit` ends only that task (never returns then)
-        proc::exit_current(&info, a0, nr == 231); // never returns
+        proc::leave(info, nr, a0); // SELFBUILD2: a thread's `exit` ends only that task
     }
     let args = [a0, a1, a2, a3, a4, a5];
     let t0 = cost::call_t0();
@@ -677,7 +281,9 @@ pub fn dispatch(nr: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -
             thread::sleep_out(&me, &mut p);
             r
         };
-        crate::arch::sched::kill_check_current(); // SR10528: before anything is looked up by pid, which may be the next session's by now
+        if crate::arch::sched::current_kill_armed() {
+            proc::killed((info, lp, me));
+        } // SR10528: before anything is looked up by pid, which may be the next session's by now
         crate::fs::openobj::reap(); // PATHAUTH3 R2.5 (SR10269): an orphan whose last pin this call dropped (no-op when none)
         if rc != sys::RETRY {
             break rc;
@@ -707,7 +313,9 @@ pub fn dispatch(nr: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -
         }
         // would block: no lock is held now. Let the others (pipe peer, children, the verb's key pump) run.
         proc::gc();
-        crate::arch::sched::kill_check_current();
+        if crate::arch::sched::current_kill_armed() {
+            proc::killed((info, lp, me));
+        }
         crate::arch::sched::yield_now();
     };
     if blocked {
@@ -723,7 +331,9 @@ pub fn dispatch(nr: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -
     call.leave();
     calls::note(info.pid, nr, rc);
     cost::call(nr, t0, blocked);
-    crate::arch::sched::kill_check_current();
+    if crate::arch::sched::current_kill_armed() {
+        proc::killed((info, lp, me));
+    }
     rc
 }
 
@@ -837,22 +447,6 @@ pub fn run_path(path: &str, argv: &[&str], deadline_ms: u64, interactive: bool, 
     r
 }
 
-fn drain_out(pend: &mut String, out: &mut dyn FnMut(&str), flush: bool) {
-    let b = fd::out_take();
-    if !b.is_empty() {
-        pend.push_str(&String::from_utf8_lossy(&b));
-    }
-    while let Some(i) = pend.find('\n') {
-        let line: String = String::from(pend[..i].trim_end_matches('\r'));
-        out(&line);
-        pend.drain(..=i);
-    }
-    if flush && !pend.is_empty() {
-        let l = core::mem::take(pend);
-        out(&l);
-    }
-}
-
 /// The verb's key pump (the `vug`/`pulse` seam): edits one line and, on Enter, hands it to the session's stdin. `true` = Ctrl-C.
 fn pump_keys(edit: &mut String, pend: &mut String, out: &mut dyn FnMut(&str)) -> bool {
     for _ in 0..64 {
@@ -867,6 +461,7 @@ fn pump_keys(edit: &mut String, pend: &mut String, out: &mut dyn FnMut(&str)) ->
                     } else {
                         pend.push_str(edit);
                         fd::stdin_push(core::mem::take(edit).as_bytes());
+                        drain_out(pend, out, false); // its bound (SR10931)
                     }
                 }
                 b'\n' | b'\r' => {
@@ -899,7 +494,7 @@ fn run_inner(path: &str, argv: &[&str], deadline_ms: u64, interactive: bool, out
         return Err(String::from(CLOSED));
     }
     // PATHAUTH3 R1a (SR10269): captured here, once; every door of the session's processes acts as it
-    let Some(mut asp) = AddrSpace::new() else { return Err(String::from("not enough memory to start a program (-ENOMEM)")) };
+    let Some(mut asp) = fd::out_room().then(AddrSpace::new).flatten() else { return Err(String::from("not enough memory to start a program (-ENOMEM)")) };
     asp.vm.who = principal.clone();
     // PATHAUTH3 R2.4 (SR10269): bind the image object as the captured principal before anything is built from it.
     let pin = match exec::bind(&dynfull, &principal) {
@@ -968,7 +563,7 @@ fn run_inner(path: &str, argv: &[&str], deadline_ms: u64, interactive: bool, out
     let _ = fd::stdin_eof_take();
     ENOSYS_LIST.lock().clear();
     proc::reset_session();
-    let _ = fd::out_take();
+    fd::out_clear();
     let kill = Arc::new(crate::arch::sched::KillSwitch::new());
     let pid = proc::new_pid();
     proc::ROOT_PID.store(pid, Ordering::Release);
@@ -993,16 +588,9 @@ fn run_inner(path: &str, argv: &[&str], deadline_ms: u64, interactive: bool, out
     if session_closed(&principal) {
         {
             let mut lp = root.lp.lock();
-            lp.fds.clear();
-            lp.exe_obj = None;
-            lp.asp.free_frames();
-            root.freed.store(true, Ordering::Release);
+            root.give_back(&mut lp);
             root.finish(9);
         }
-        fs_tab_clear(pml4);
-        fpu::release_slot(pml4);
-        thread::release_all(pid, pml4);
-        ldso::forget(pml4);
         proc::reset_session();
         crate::fs::openobj::reap();
         serial_println!("[linuxabi] pid={} not started: its session ended while it was loaded", pid);
@@ -1085,21 +673,15 @@ fn run_inner(path: &str, argv: &[&str], deadline_ms: u64, interactive: bool, out
             if safe_to_free {
                 // LNXZEROPAGE (SR10336): a task ended while it slept for the disk may have died holding this: leak, never spin
                 if let Some(mut lp) = i.lp.try_lock() {
-                    lp.fds.clear();
-                    lp.exe_obj = None; // F75 (SR10530): an ended task's stack keeps the process itself
                     lost.join(lp.asp.writeback(0, CANON_MAX, Some(&mut crate::fs::diskwait::Wait::new()))); // the last chance: bounded, then said
-                    lp.asp.free_frames();
-                    i.freed.store(true, Ordering::Release); // under its lock: `write_home` takes nothing from it any more
+                    i.give_back(&mut lp); // under its lock: `write_home` takes nothing from it any more
                 } else {
                     serial_println!("[linuxabi] pid={} ended holding its own lock: its memory is not given back", i.pid);
                 }
             } else {
                 proc::left_add(&i, crate::arch::ms()); // leak the space rather than free tables a still-live task may be running on; its files go when its call returns (`settle_left`)
             }
-            fs_tab_clear(i.pml4);
-            fpu::release_slot(i.pml4); // LINUXABI3
-            thread::release_all(i.pid, i.pml4); // SELFBUILD2: thread keys, waiters, signal state
-            ldso::forget(i.pml4); // SELFBUILD6: the session's loader state
+            i.forget_address(); // also of one that is left where it is
         }
     }
     lost.tell(&root.owner);
