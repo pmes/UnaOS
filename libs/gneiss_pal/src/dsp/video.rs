@@ -142,6 +142,10 @@ pub trait VideoDecoder: Send {
     fn lost_pictures(&self) -> u64 {
         0
     }
+    /// SR10961: the size its pictures are shown at, where the stream's own headers say it before a picture is there.
+    fn picture_size(&self) -> Option<(u32, u32)> {
+        None
+    }
     /// Forget all state (after a seek; the next packet is a keyframe).
     fn reset(&mut self) {}
     /// True when frames are the codec's real output; false for a stand-in (the test pattern

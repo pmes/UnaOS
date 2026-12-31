@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 
 use common::SharedFeed;
 use gneiss_pal::dsp::avsync::ManualTime;
-use hevc_film::{film, pcm, reordered};
+use hevc_film::{film, film_of, film_zeroed, pcm, reordered};
 use stria::media::{Player, Tick};
 use stria::nle::{RenderError, RenderReport, RenderSink, Sources, render};
 use timeline_core::render::FrameSink;
@@ -60,6 +60,71 @@ fn a_render_holds_the_last_good_picture() {
         }
         assert_eq!(r.lost_pictures, lost.len() as u64, "{what}");
         let _ = r;
+    }
+}
+
+/// SR10961: black before the first good picture has the stream's own size, though the file states another: a sink that follows the size and one
+/// that keeps the first are given one size all through.
+#[test]
+fn black_has_the_streams_own_size() {
+    #[derive(Default)]
+    struct Sizes(Vec<(u32, u32, [u8; 4])>);
+    impl RenderSink for Sizes {
+        fn frame(&mut self, _: i64, w: u32, h: u32, rgba: &[u8]) {
+            self.0.push((w, h, rgba[..4].try_into().unwrap()));
+        }
+        fn pcm(&mut self, _: i64, _: u32, _: u16, _: &[f32]) {}
+    }
+    impl FrameSink for Sizes {
+        fn present(&mut self, _: i64, w: u32, h: u32, rgba: &[u8]) {
+            self.0.push((w, h, rgba[..4].try_into().unwrap()));
+        }
+    }
+    for stated in [(640, 352), (64, 48)] {
+        let bytes = film_of((40, 22), stated, 20, &|k| k == 0);
+        let (mut tl, src) = Sources::from_media("A", &bytes, 25).unwrap().unwrap();
+        tl.sources.iter_mut().for_each(|s| s.size_policy = timeline_core::SizePolicy::Adopt);
+        let mut got = Sizes::default();
+        render(&tl, 0..20, &src, &mut got).unwrap();
+        let time = ManualTime::new();
+        let mut p = Player::open(bytes, Arc::new(time.clone()), None, 60).unwrap();
+        p.play();
+        let mut shown = Sizes::default();
+        for _ in 0..100 {
+            if p.tick(&mut shown) == Tick::Ended {
+                break;
+            }
+            time.advance(16_666_667);
+        }
+        for (what, got) in [("render", got.0), ("player", shown.0)] {
+            assert_eq!(got.len(), 20, "{what}");
+            for (k, f) in got.iter().enumerate() {
+                assert_eq!((f.0, f.1), (640, 352), "{what}, stated {stated:?}: frame {k}");
+                assert_eq!(f.2 == [0, 0, 0, 255], k < 10, "{what}: frame {k}");
+            }
+        }
+        let dir = std::env::temp_dir().join(format!("stria-lost-size-{}-{}", std::process::id(), stated.0));
+        std::fs::create_dir_all(&dir).unwrap();
+        let raw = stria::nle_export::I420Raw::default();
+        let size = raw.size();
+        stria::nle_export::export(&tl, 0..20, &src, &dir, Box::new(raw), stria::nle_export::AudioOut::Wav).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(size.get(), Some((640, 352)), "the size an export keeps");
+    }
+}
+
+/// SR10879: a sample that is all zeros is a lost picture, as a torn one is.
+#[test]
+fn a_zeroed_sample_is_held_over() {
+    let clean = rendered(30, &|_| false).0;
+    let black = [0u8, 0, 0, 255].repeat(32 * 32);
+    for (at, lost) in [(0, 0..10), (10, 10..20), (13, 13..20), (29, 29..30)] {
+        let (got, r) = render_of(30, &film_zeroed(30, &|k| k == at));
+        let r = r.unwrap();
+        for (k, f) in got.0.iter().enumerate() {
+            assert!(*f == *stands(k, &lost).map_or(&black, |g| &clean.0[g]), "zeroed {at}: frame {k}");
+        }
+        assert_eq!((got.0.len(), r.lost_pictures), (30, lost.len() as u64), "zeroed {at}");
     }
 }
 

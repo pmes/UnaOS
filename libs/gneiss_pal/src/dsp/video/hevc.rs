@@ -94,6 +94,10 @@ impl VideoDecoder for HevcDecoder {
         self.dec.take_lost().map(map_err)
     }
 
+    fn picture_size(&self) -> Option<(u32, u32)> {
+        self.dec.shown_size()
+    }
+
     fn lost_pictures(&self) -> u64 {
         self.dec.lost_pictures()
     }

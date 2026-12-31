@@ -903,6 +903,15 @@ fn first(a: Option<Error>, b: Option<Error>) -> Result<()> {
 }
 
 impl Decoder {
+    /// SR10961: the size a picture is shown at, by the SPS [`Decoder::profile_tier_level`] reads: known before any picture is.
+    pub fn shown_size(&self) -> Option<(u32, u32)> {
+        let s = self.cur.as_ref().map(|c| &c.sps).or_else(|| self.sps.iter().flatten().next())?;
+        let (sub_w, sub_h) = s.chroma_format()?.sub();
+        let [l, r, t, b] = s.conf_win.map(u64::from);
+        let size = |of: u32, cut: u64| u32::try_from((of as u64).checked_sub(cut)?).ok().filter(|&n| n > 0);
+        Some((size(s.width, sub_w as u64 * (l + r))?, size(s.height, sub_h as u64 * (t + b))?)).filter(|&(w, h)| w as u64 * h as u64 <= limits::MAX_PICTURE)
+    }
+
     /// HEVCLEVELLINE (LEDGER SR368, HEVC-LEVEL-LINE): the profile, tier and level ([`crate::ps::Ptl`], A.3) of the SPS of
     /// the picture under decoding, else of the lowest-id stored SPS (an hvcC's, known from [`Decoder::configure_hvcc`]
     /// before any picture); `None` before any SPS.

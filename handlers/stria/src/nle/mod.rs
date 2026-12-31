@@ -420,14 +420,17 @@ fn samples(ns: i64, rate: u32) -> i64 {
     (if n >= 0 { (n + 500_000_000) / 1_000_000_000 } else { (n - 500_000_000) / 1_000_000_000 }) as i64
 }
 
-/// What stands where a run's very first pictures are lost (SR10876, and CODECSIZE SR10640): nothing, which is black, in the track's shape.
-fn black(t: &Track, pts_ns: i64) -> Frame {
-    let s = (0..16).find(|s| t.width.max(t.height) >> s <= 256).unwrap_or(16);
-    let (w, h) = ((t.width >> s).max(1), (t.height >> s).max(1));
-    let (cw, ch) = (w.div_ceil(2) as usize, h.div_ceil(2) as usize);
+/// What stands where a run's very first pictures are lost (SR10876, and CODECSIZE SR10640): nothing, which is black, at `size`: the stream's own, for
+/// a player follows a picture's size and an encoder keeps the first one (SR10961). `None`: no size is known, and nothing stands.
+fn black(size: (u32, u32), full_range: bool, pts_ns: i64) -> Option<Frame> {
+    let (w, h) = (size.0 as usize, size.1 as usize);
+    if w == 0 || h == 0 || w.saturating_mul(h) > 1 << 26 {
+        return None; // past what any of our decoders gives
+    }
+    let (cw, ch) = (w.div_ceil(2), h.div_ceil(2));
     let of = |n: usize| vec![128u8; n];
-    let y = vec![16u8; w as usize * h as usize];
-    Frame { width: w, height: h, pts_ns, pixels: gneiss_pal::dsp::video::Pixels::I420 { y, u: of(cw * ch), v: of(cw * ch), y_stride: w as usize, uv_stride: cw } }
+    let y = vec![if full_range { 0u8 } else { 16 }; w * h];
+    Some(Frame { width: size.0, height: size.1, pts_ns, pixels: gneiss_pal::dsp::video::Pixels::I420 { y, u: of(cw * ch), v: of(cw * ch), y_stride: w, uv_stride: cw } })
 }
 
 /// A video decode run from one keyframe.
@@ -518,7 +521,12 @@ impl Vid {
                         (Arc::new(f), at)
                     }
                     (Err(at), Some(last)) => (last.clone(), at),
-                    (Err(at), None) => (Arc::new(black(&self.track, at)), at),
+                    (Err(at), None) => {
+                        let size = self.dec.picture_size().unwrap_or((self.track.width, self.track.height));
+                        let full = self.track.colour.as_ref().is_some_and(|c| c.full_range == Some(true));
+                        let Some(f) = black(size, full, at) else { continue };
+                        (Arc::new(f), at)
+                    }
                 };
                 self.held = Some(f.clone());
                 return Ok(Some((f, at)));
