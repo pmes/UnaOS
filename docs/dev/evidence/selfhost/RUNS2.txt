@@ -485,3 +485,9 @@ n12  6.78 7.66 9.23 -> 11.55 8.89 9.46    128 ms  who=usb-pump:3   (118 ms at 17
 n13  11.55 8.89 9.46 -> 8.38 9.25 9.57    134 ms  who=usb-pump:3   (102 ms at 19,019 ms, pump=store-services)
 INPUTSTALL: key_queue_max_ms=108 comp_max_ms=2223 hid_gap_max_ms=205; 96 / 2233 / 128; 118 / 2234 / 134. All FAIL (bound 50).
 Base 209, 201, 115; patch 1 alone 205, 128, 134. The long gaps seen before (1102 in rM, 517 to 540 in rL, who=xhci-poll:8) are in none of these six.
+
+What the pump core did in rL's long gap (517 ms, 4,436 to 4,953 ms; who=xhci-poll:8), from the capture. The flight recorder's worker had just come up (4,440 ms).
+Task 14 on core 2 held the heap's lock for 141 ms (allocator.rs:130), and xhci-poll on the pump's core 5 spun for it (`spin-wait ... waiter=8@cpu5 on=14@cpu2`); then
+usb-pump, task 3 on core 5, held the serial lock for 368 ms (serial.rs:276). So who= names the task found spinning, not the cause. That boot was slow as a whole there:
+the port's enumeration took 602 ms, where rK, n12 and n13 print 111, 93 and 171. By place it resembles the memory builder's 663 ms (4,824 ms, holder=usb-pump:flight-recorder),
+which came without the scheduler cure. rM's 1,102 ms has no time printed; its capture shows only a serial hold of 60 ms at that place, so its cause is not known.
