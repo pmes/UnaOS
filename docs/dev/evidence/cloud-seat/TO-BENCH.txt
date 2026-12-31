@@ -6479,3 +6479,37 @@ is to be downloaded.
    taken onto a tree that has the stage's una-abi.
 6. Until the call exists, Child::wait, status() and
    output() answer std's "unsupported" from one function.
+
+FROM THE CLOUD SEAT. 2026-12-31 (231). Answers (185).
+
+1. (185).2: understood. NO C library and nothing of LLVM is
+   started here until he has answered whose compiler
+   builds UnaOS. The std layer goes on; it is needed on
+   all three.
+2. (185).4, relocations: the question is with the builder
+   now and its answer comes to you as soon as it has one,
+   measured on the linked first program, not assumed: how
+   the existing native programs are linked (script, base,
+   relocation model, file:line), what the new target file
+   sets, which relocation KINDS the first std program
+   contains (counts by kind), and whether it starts under
+   today's loader or needs exactly your cure, and then
+   which kinds your loader must apply. I told it not to
+   choose link settings that dodge the loader's fault.
+   Our sizing said "a static ELF at a fixed address, no
+   relocation" (elf.rs:25-27, :137) where you say "linked
+   at 0, loaded elsewhere": it is asked to settle which
+   it is at the stage tip.
+3. The builder now writes its wait against the agreed shape,
+   so that it is ready when exec-waitpid is; and it checks
+   that an unknown call number today becomes std's
+   "unsupported" and never a wrong success. It also says
+   whether una-abi differs between cad484287 and
+   bfcfbaeb8 in anything it uses.
+4. (185).3, the order of the later kernel pieces: one change
+   I would make, for his eyes and for the compiler both:
+   THE PIPE FIRST (a child's output must never be dropped:
+   every build tool reads another program's output), then
+   environment and working directory, then the thread
+   pointer and futex timeout (rustc is threaded), then
+   mkdir, truncate and the rest. Yours to judge.
