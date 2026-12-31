@@ -17,11 +17,11 @@ x86_64 boot in QEMU).
 
 | No. | Call | What it does | Builder / branch | State |
 |---|---|---|---|---|
-| 82 | SYS_WAIT_PID(pid, out, flags) | wait for a child, its exit record kept until collected; the child's pipe named before it runs | exec-waitpid | BOOTED, ON REMOTE efd4f3c6f0: `tests waitpid` PASS on x86_64; Rust's std test program ran natively: 20 passed, 10 lacking (10 expected), 0 failed. No aarch64 boot. Not reviewed |
-| 83 | SYS_SPAWN_REQ(struct) | one spawn: path, args, env, cwd, three handles; all in place before the child runs | exec-waitpid | PLANNED |
+| 82 | SYS_WAIT_PID(pid, out, flags) | wait for a child, its exit record kept until collected; the child's pipe named before it runs | exec-waitpid | BOOTED, ON REMOTE efd4f3c6f0: `tests waitpid` PASS on x86_64; Rust's std test program ran natively: 20 passed, 10 lacking (10 expected), 0 failed. aarch64: one boot FAILED (nohang, block, threads; relay and killwait not run), by reading not in the wait call (no tick on QEMU raspi4b; old thread spawn refuses ELF programs); booted again with the wired pieces. Not reviewed |
+| 83 | SYS_SPAWN_REQ(struct) | one spawn: path, args, env, cwd, three handles; all in place before the child runs; up to 2 MiB of arguments and variables (today: one page, 32 words) | exec-waitpid | request parser WRITTEN (spawn_core, 9 host tests); wiring WRITING |
 | 84 | SYS_PIPE | two handles; reader gets 0 when all writers are gone; writer waits, never drops; EPIPE; raw bytes | exec-waitpid | pipe object WRITTEN efd4f3c6f (libs/sys/pipe_core, 12 host tests), not wired; waits for the handle table |
 | 85 | SYS_STOP_HANDLE | how a program is asked to stop (Ctrl-C), no Unix signals: a pollable handle, one record per request; the request reaches the program and all its descendants at once; a program without the handle is ended as today | exec-waitpid | PLANNED, after the pipes |
-| 89 | SYS_POLL(items, count, timeout ns) | number ready, 0 = timeout; a closed other end reported unasked; EBADF for a handle not open | exec-waitpid | PLANNED |
+| 89 | SYS_POLL(items, count, timeout ns) | number ready, 0 = timeout; a closed other end reported unasked; EBADF for a handle not open | exec-waitpid | core WRITTEN (poll_core, 11 host tests); wiring WRITING |
 | 90 | SYS_THREAD_PTR(op, value) | get/set the thread pointer, kept across switches | exec-nativethreads | WRITING, lands first |
 | 91 | SYS_THREAD_START(desc, len) | entry, stack, argument, thread pointer, plus memory the kernel unmaps when the thread is gone | exec-nativethreads | PLANNED |
 | 92 | SYS_FUTEX_WAIT_FOR(addr, expected, ns) | timed wait; EAGAIN only for "value differs" | exec-nativethreads | PLANNED |
@@ -39,7 +39,7 @@ x86_64 boot in QEMU).
 | 110-112 | folder LIST (lengths, place kept in the handle), MKDIR, RMDIR | | exec-nativefiles | PLANNED |
 | 113-114 | RENAME that replaces, REMOVE | | exec-nativefiles | PLANNED |
 | 115-116 | current directory get / set | | exec-nativefiles | PLANNED |
-| 117 | START_INFO(which, buf, len) | a program reads its environment, working directory, own path | exec-nativefiles | PLANNED |
+| 117 | START_INFO(which, buf, len) | a program reads its environment, working directory, own path, and its arguments | exec-nativefiles | PLANNED |
 
 One handle table per program (decided 2026-12-31): a handle is a file, a
 folder, a pipe end or the console; 0, 1, 2 filled at start. The files builder
