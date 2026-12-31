@@ -6464,7 +6464,7 @@ pub mod yieldask {
     impl Ask {
         #[inline]
         pub(super) fn begin() -> Ask {
-            if !xhci::ptp::TXN_YIELDED.load(Acquire) {
+            if !OPEN.load(Acquire) {
                 return Ask(Who::Nobody, false);
             }
             let t = crate::arch::sched::current_id().unwrap_or(0);

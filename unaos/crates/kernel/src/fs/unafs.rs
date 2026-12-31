@@ -9087,7 +9087,8 @@ fn usb_parked() {
 /// time and with nothing begun, and the next one is made.
 #[cfg(all(target_arch = "x86_64", feature = "witness"))]
 pub mod usbturn_wit {
-    use super::{block, locate_on, mount_bound_handle, splitwrite, with_unafs_write, writeheal, MountError, Ordering, LAST_BOUND};
+    use super::{locate_on, mount_bound_handle, splitwrite, with_unafs_write, writeheal, MountError, Ordering, LAST_BOUND};
+    use crate::drivers::block::{blkbusy_hold_loan, usbturn, wait, BlockHandle};
     use core::sync::atomic::{AtomicBool, AtomicU64, AtomicU8};
 
     /// The control of [`ticketdraw`]: the task that draws waits for the ticket as the others do.
@@ -9153,7 +9154,7 @@ pub mod usbturn_wit {
 
     fn holder(_: usize) {
         while !STOP.load(Ordering::Acquire) {
-            block::blkbusy_hold_loan(HOLD_MS.load(Ordering::Relaxed), &HELD);
+            blkbusy_hold_loan(HOLD_MS.load(Ordering::Relaxed), &HELD);
             crate::arch::sched::sleep_ms(3);
         }
         OVER.store(true, Ordering::Release);
@@ -9162,12 +9163,12 @@ pub mod usbturn_wit {
     /// Another task keeps the controller for `ms` from now on: in one piece, or `short` = 60 ms at a time with 3 ms between.
     pub fn hold_for(ms: u64, short: bool) {
         fn once(ms: usize) {
-            block::blkbusy_hold_loan(ms as u64, &HELD);
+            blkbusy_hold_loan(ms as u64, &HELD);
         }
         fn often(ms: usize) {
             let t0 = crate::arch::ms();
             while crate::arch::ms() - t0 < ms as u64 {
-                block::blkbusy_hold_loan(60, &HELD);
+                blkbusy_hold_loan(60, &HELD);
                 crate::arch::sched::sleep_ms(3);
             }
         }
@@ -9196,7 +9197,7 @@ pub mod usbturn_wit {
     }
 
     fn save(i: u32) -> bool {
-        crate::shell::vfs_mount_table().write("/var/log/usbturn", 0, &[i as u8; 9000], crate::fs::vfs::KERNEL_PRINCIPAL).is_ok()
+        crate::fs::bootdisk::live_table().write("/var/log/usbturn", 0, &[i as u8; 9000], crate::fs::vfs::KERNEL_PRINCIPAL).is_ok()
     }
 
     /// `n` saves against a holder of `ms`: how many were made, was the volume closed, the longest (ms).
@@ -9234,7 +9235,7 @@ pub mod usbturn_wit {
             while !STOP.load(Ordering::Acquire) {
                 HELD.store(1, Ordering::Release);
                 let t = crate::arch::ms();
-                let ok = block::usbturn::ask();
+                let ok = usbturn::ask();
                 if !STOP.load(Ordering::Acquire) {
                     GOT.fetch_add(ok as u64, Ordering::AcqRel);
                     MAX.fetch_max(crate::arch::ms() - t, Ordering::AcqRel);
@@ -9250,7 +9251,7 @@ pub mod usbturn_wit {
         let mut spawned = false;
         let t0 = crate::arch::ms();
         for _ in 0..100 {
-            let turn = block::usbturn::take(block::BlockHandle::Global);
+            let turn = usbturn::take(BlockHandle::Global);
             if !spawned {
                 // It asks for the first time while a save has the controller.
                 spawned = true;
@@ -9260,7 +9261,7 @@ pub mod usbturn_wit {
                     core::hint::spin_loop();
                 }
             }
-            let _ = block::wait::bounded(5, || false);
+            let _ = wait::bounded(5, || false);
             drop(turn);
         }
         let got = GOT.load(Ordering::Acquire);
@@ -9284,7 +9285,7 @@ pub mod usbturn_wit {
             serial_println!(":: SAVESTREAM: saves={} refused={} ms={} ::", n, bad, crate::arch::ms() - t0);
             BUSY.store(false, Ordering::Release);
         }
-        let mt = crate::shell::vfs_mount_table();
+        let mt = crate::fs::bootdisk::live_table();
         if mt.stat("/var/log/usbturn").is_err() {
             let _ = mt.create("/var/log/usbturn", crate::fs::vfs::NodeKind::File, crate::fs::vfs::KERNEL_PRINCIPAL);
         }
@@ -9314,10 +9315,10 @@ pub mod usbturn_wit {
     }
 
     fn saves() {
-        if !crate::arch::without_interrupts(|| *LAST_BOUND.lock()).is_some_and(block::usbturn::on_usb) {
+        if !crate::arch::without_interrupts(|| *LAST_BOUND.lock()).is_some_and(usbturn::on_usb) {
             return serial_println!(":: USBTURN: -> SKIP (the system volume is not on a USB disk) ::");
         }
-        let mt = crate::shell::vfs_mount_table();
+        let mt = crate::fs::bootdisk::live_table();
         let k = crate::fs::vfs::KERNEL_PRINCIPAL;
         if mt.stat("/var/log/usbturn").is_err() && mt.create("/var/log/usbturn", crate::fs::vfs::NodeKind::File, k).is_err() {
             return serial_println!(":: USBTURN: -> SKIP (no place for its file) ::");
@@ -9329,10 +9330,10 @@ pub mod usbturn_wit {
         let (ok, shut, max) = run(12, 60);
         let (dead, dead_shut, dead_ms) = run(1, 12_000);
         let again = save(99);
-        let _ = crate::shell::vfs_mount_table().unlink("/var/log/usbturn", crate::fs::vfs::KERNEL_PRINCIPAL);
-        block::usbturn::NO_GAP.store(true, Ordering::Release);
+        let _ = crate::fs::bootdisk::live_table().unlink("/var/log/usbturn", crate::fs::vfs::KERNEL_PRINCIPAL);
+        usbturn::NO_GAP.store(true, Ordering::Release);
         let (was, was_ms) = stream();
-        block::usbturn::NO_GAP.store(false, Ordering::Release);
+        usbturn::NO_GAP.store(false, Ordering::Release);
         let (got, got_ms) = stream();
         serial_println!(
             ":: USBTURNFAIR: saves=100 control={} control_wait_ms={} others={} wait_ms={} -> {} ::",
