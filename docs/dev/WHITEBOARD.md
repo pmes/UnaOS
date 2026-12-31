@@ -49,3 +49,43 @@ the one fallback sentence for every cause.
 reads "replace the disk" does not waste an evening.
 
 **Blocks:** nothing. The first boot can go with the one fallback sentence.
+
+## 2. The words the install prints as it works, and one failure screen
+
+Asked 2026-12-30. The typed `install ssd` stood silent for minutes; it now
+says what it does. These are the builder's words, in the tree on
+`exec-storage-boot1`, not yet in any image. Change any of them, or say they
+are good.
+
+While it works, one line at a time:
+
+    Reading the boot files.
+    Writing the partition table.
+    Copying the boot files.
+    Copying the system: 1,024 of 4,096 MB
+    Checking the copy.
+    Checking the copy: 312 MB read
+    Giving the system the whole partition, and checking it again.
+    Making an empty system volume.
+    Checking the new system volume.
+    The install cannot be stopped halfway. It goes on.
+
+(The numbers are examples.)
+
+When a disk had to be restarted during the install, it stops there with:
+
+    The disk stopped answering and had to be restarted, and lost what it
+    had not saved yet. The install was stopped. Do not start from this
+    disk; run the install again.
+
+And one screen at start. If UnaOS comes up from a stick without having
+opened its system volume (a race found on 2026-12-30, cured in the same
+commit; this is what shows if it ever happens again), the existing screen
+titled "Accounts cannot be read", with its buttons Retry, Restart and
+Shut Down unchanged, now reads:
+
+    UnaOS did not open its system volume.
+    Restart the computer.
+
+Before, in that case, it wrongly said "Two disks hold a system volume."
+and "Shut Down, and start UnaOS from the internal disk."
