@@ -353,3 +353,8 @@ pub mod frames; // BIGWIN F1: the physical-frames allocator (granule bitmaps, sp
 pub mod usermem;
 // CALLOUT (SR10671): the kernel's calls out to desktop code, by registered function. Tail statement, so no existing line moves.
 pub mod callout;
+pub mod futex; // NATIVETHREADS: the wait table, both arches
+#[cfg(any(target_arch = "x86_64", feature = "aarch64_el0"))]
+pub mod threads; // NATIVETHREADS: the thread calls, both arches
+#[cfg(any(target_arch = "x86_64", feature = "aarch64_el0"))]
+pub mod nativetest; // NATIVETHREADS: `tests nativethreads`

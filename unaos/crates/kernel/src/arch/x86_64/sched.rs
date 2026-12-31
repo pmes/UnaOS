@@ -308,6 +308,7 @@ const STATE_BLOCKED: u8 = 3;
 // switch (same CPU, sequential; `switch_context` is the barrier).
 const PARK_NONE: u8 = 0;
 const PARK_WAITQ: u8 = 1; // hand the Box to a wait queue, then release that queue's lock
+const PARK_FUTEX: u8 = 3; // put the Box in its locked futex bucket, then unlock it (NATIVETHREADS)
 const PARK_SLEEP: u8 = 2; // push the Box onto this CPU's sleeper list with a wake deadline
 
 /// Number of scheduling priority levels. A CPU always runs a ready task of the HIGHEST non-empty
@@ -467,6 +468,12 @@ pub struct Task {
     /// `fpu::switch_out` saves it here at every switch-back and `fpu::dispatch` restores it at every
     /// dispatch, on whichever core that is. Only ring-3 tasks use it (kernel code is soft-float).
     fpu: fpu::FpuArea,
+    /// NATIVETHREADS: the FS base of a UnaOS ring-3 task (`SYS_THREAD_PTR`), written to the register at every dispatch.
+    user_tp: u64,
+    /// NATIVETHREADS: the id of the program's first task.
+    program: u64,
+    /// NATIVETHREADS: its place in the wait table.
+    waits: crate::futex::Link<Task>,
 
     // ── R1 / rtpi: PRIORITY-INHERITANCE state (feature-gated so a knob-off `Task` is byte-identical) ──
     //
@@ -2476,6 +2483,9 @@ fn spawn_inner_with(
         steal_esc: 0,
         migrate_ms: 0,
         hint_placed: false,
+        user_tp: 0,
+        program: id,
+        waits: crate::futex::Link::new(),
         fpu: fpu::FpuArea::INIT, // FPU (B666): a fresh task starts from the initial x87/SSE image
         #[cfg(feature = "rtpi")]
         held: [const { AtomicU64::new(0) }; PI_HELD_MAX],
@@ -2771,6 +2781,9 @@ fn spawn_user_inner(
         steal_esc: 0,
         migrate_ms: 0,
         hint_placed: false,
+        user_tp: 0,
+        program: id,
+        waits: crate::futex::Link::new(),
         fpu: fpu::FpuArea::INIT, // FPU (B666): a fresh task starts from the initial x87/SSE image
         #[cfg(feature = "rtpi")]
         held: [const { AtomicU64::new(0) }; PI_HELD_MAX],
@@ -2889,6 +2902,16 @@ pub fn user_space_retain(cr3: u64) {
     }
 }
 
+/// NATIVETHREADS: give back a hold whose thread was not started. The caller's own hold remains.
+pub fn user_space_unretain(cr3: u64) {
+    if let Some(s) = cr3_slot(cr3) {
+        USER_SPACE_REFS[s].fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+/// Kernel heap that program threads may not use up.
+const THREAD_HEAP_FLOOR: usize = 16 << 20;
+
 /// WINX-7: drop one hold on the address space `cr3`, freeing it only when the LAST holder leaves.
 /// The caller MUST already have restored the kernel CR3 (that `mov cr3` full-flush is what retires
 /// this slot's user TLB entries) — the same precondition `free_user_space_by_cr3` has always had.
@@ -2896,7 +2919,7 @@ pub fn user_space_retain(cr3: u64) {
 /// The count is decremented with a saturating CAS loop rather than `fetch_sub`, so a stray extra
 /// release (a path that retained nothing) cannot wrap the counter to `u32::MAX` and make the slot
 /// immortal — the fail-closed direction here is "free it", not "leak it forever".
-fn user_space_release(cr3: u64, id: u64) { // APPFAULT (B700): `id` = the releasing task, named on the `[task] terminate` line
+fn user_space_release(cr3: u64, id: u64, program: u64) { // APPFAULT (B700): `id` = the releasing task, named on the `[task] terminate` line
     let Some(s) = cr3_slot(cr3) else {
         // Not one of ours (a CR3 that is not a live slot root — nothing to free, nothing to count).
         return;
@@ -2913,7 +2936,7 @@ fn user_space_release(cr3: u64, id: u64) { // APPFAULT (B700): `id` = the releas
             // Last holder: free the slot for real. `free_user_space_by_cr3` retires the slot's
             // compositor windows, drops its FB leaves, clears its handle/file rows and releases the
             // used-flag — the clear-before-release discipline it already documents.
-            term_release_edge(s, cr3, id); // APPFAULT (B700): the free (`free_user_space_by_cr3`) inside the ONE edge that reads the windows/frames first and prints `[task] terminate`
+            term_release_edge(s, cr3, id, program); // APPFAULT (B700): the free (`free_user_space_by_cr3`) inside the ONE edge that reads the windows/frames first and prints `[task] terminate`
             return;
         }
         match USER_SPACE_REFS[s].compare_exchange_weak(
@@ -2946,9 +2969,10 @@ pub fn spawn_user_thread(
     user_entry: u64,
     user_rsp: u64,
     arg: usize,
+    tp: u64,
     target_cpu: usize,
     user_cr3: u64,
-) -> JoinHandle {
+) -> Option<JoinHandle> {
     // SMPBAL-X86: a thread is spawned PREEMPTIBLE, so the core-0 exclusion does not apply.
     //
     // VUGSPREAD — this used to read `let steal_ok = target_cpu == CPU_AUTO;`, and the note beside it
@@ -2999,7 +3023,14 @@ pub fn spawn_user_thread(
     done.init(); // reserve the waiter list BEFORE the thread can run + post (alloc-free park)
 
     // RENDSTACK: guard span below the usable stack, same shape as `spawn_inner`'s.
-    let mut stack: Box<[u8]> = alloc::vec![0u8; USER_TASK_STACK_SIZE + STACK_GUARD].into_boxed_slice();
+    // NATIVETHREADS: a program may ask for any number of threads, so the stack is refused, not demanded.
+    let n = USER_TASK_STACK_SIZE + STACK_GUARD;
+    let mut stack = alloc::vec::Vec::new();
+    if crate::allocator::heap_free() < THREAD_HEAP_FLOOR || stack.try_reserve_exact(n).is_err() {
+        return None;
+    }
+    stack.resize(n, 0u8);
+    let mut stack: Box<[u8]> = stack.into_boxed_slice();
     paint_stack(&mut stack); super::stackguard::arm(stack.as_ptr() as u64, stack.len(), name); // SMALLFIX M6 (STACKGUARD): the guard page goes NOT-PRESENT after the paint. ⚠ SAME-LINE fold, line-neutral.
     let ctx_rsp = build_initial_frame(&mut stack[STACK_GUARD..], user_task_trampoline);
     let id = NEXT_TID.fetch_add(1, Ordering::Relaxed); crate::prof::note_thread(id, name);
@@ -3027,6 +3058,9 @@ pub fn spawn_user_thread(
         migrate_ms: 0,
         // VUGSPREAD (review F16): this core came from ring 3's `place` argument. Attribution only.
         hint_placed: true,
+        user_tp: tp,
+        program: program_id(),
+        waits: crate::futex::Link::new(),
         fpu: fpu::FpuArea::INIT, // FPU (B666): a thread starts from the initial x87/SSE image, never its creator's
         #[cfg(feature = "rtpi")]
         held: [const { AtomicU64::new(0) }; PI_HELD_MAX],
@@ -3042,7 +3076,7 @@ pub fn spawn_user_thread(
     #[cfg(feature = "wedge2")]
     wedge4::leave(w4cpu);
     poke_for(target_cpu, PRIO_NORMAL);
-    JoinHandle { done, id }
+    Some(JoinHandle { done, id })
 }
 
 /// WINX-7: pick a core for a thread whose caller asked for a SIBLING (`place == 1`) — an online core
@@ -3725,7 +3759,7 @@ pub fn exit() -> ! {
         // we BORROW it (never take/move the Arc out). `post()` may `make_ready` a joiner parked on
         // another core; we are IF=0 and hold no lock, so that is the ordinary cross-CPU wake.
         if let Some(sem) = &(*raw).done_sem {
-            sem.post();
+            sem.post_killable();
         }
         // U3: if this task owned a private address space, tear it down HERE — restore the shared
         // kernel CR3 (that `mov cr3` full-flush retires this process's user TLB entries), THEN free
@@ -3747,7 +3781,7 @@ pub fn exit() -> ! {
             crate::arch::memory::restore_kernel_cr3();
             // VUGSPREAD: keep the `cr3_live` shadow honest across a teardown restore — see `SchedCpu::cr3_live`.
             SCHED[cpu].cr3_live.store(crate::arch::memory::kernel_cr3(), Ordering::Relaxed);
-            user_space_release(user_cr3, (*raw).id);
+            user_space_release(user_cr3, (*raw).id, (*raw).program);
         }
         // DRAINRESCUE — release any window-manager drain barrier this task raised and can no longer
         // lower. `exit()` is this arch's single voluntary terminus (kernel trampoline return,
@@ -4013,84 +4047,28 @@ impl Semaphore {
 // `futex_wake` pops a waiter under the bucket lock but calls `make_ready` only AFTER releasing it, so
 // the run-queue lock is never nested under a bucket lock and the existing acyclic order holds.
 
-/// Distinct futex keys the kernel can have waiters parked on at once (the same fixed discipline as
-/// `USER_SLOTS` / the process table).
-///
-/// HEADROOM — raised 16 -> 64, catching up to the identical raise aarch64 made at VUGPAUSE-2 and
-/// which x86 never took. The doc line that used to sit here ("`user-vug` uses ONE key per process")
-/// is why the audit had to reach this constant at all, and it is the pre-VUGPAUSE-2 claim: a vug
-/// holds THREE live keys while idle — its `DONE` barrier word, the `PHASE` release word BOTH workers
-/// park on, and its input ring.
-///
-/// THE ARITHMETIC THIS HAD TO SATISFY. At 3 keys per program and `MAX_PROCS` = 10, a full fleet
-/// wants 30 buckets; 16 could not seat even six. And the overflow does not fail loudly — that is the
-/// whole danger. `futex_wait` returns `TableFull`, `sys_futex` degrades it to `-EAGAIN` and
-/// `SYS_INPUT_WAIT` degrades it to a yield, so the programs that lost the race quietly stop parking
-/// and start SPINNING: a fleet of identical programs running at two different speeds with nothing in
-/// any program to explain it, which is precisely the symptom HEADROOM exists to remove. It would
-/// have replaced the `NTHREAD` cliff with a futex cliff and looked the same from the panel.
-///
-/// 64 rather than a tighter fit, for the reason aarch64 states: a full `USER_SLOTS` fleet must not
-/// be able to reach it, and a bucket is a lock, a key and a `VecDeque` header. Matching aarch64's
-/// width also means the two arches' vug frame loops now pay the SAME bucket-scan cost, which is the
-/// one real price here (`futex_wait`'s selection is a linear scan under each bucket's raw lock, on
-/// the barrier hot path) — and it is a price aarch64 has been paying, measured, since VUGPAUSE-2.
-const NFUTEX: usize = 64;
+// NATIVETHREADS: the table is `crate::futex`, shared with aarch64. A waiter carries its own key, so no number of distinct
+// addresses fills it, and its own deadline.
 
-/// One futex wait bucket: a keyed FIFO wait queue with a `Semaphore`-style raw lock handed to the
-/// scheduler at park time.
-struct FutexBucket {
-    /// Raw spinlock guarding `key` + `waiters` (Acquire on lock, Release on unlock; the PARK_WAITQ
-    /// lock-handoff releases it AFTER the scheduler has pushed the blocking Box).
-    locked: AtomicBool,
-    /// The key this bucket serves, or 0 = free. Claimed by the first waiter for a key, released back
-    /// to 0 when its last waiter leaves.
-    key: AtomicU64,
-    /// FIFO waiter list; touched only under `locked`, pre-reserved by `futex_init`.
-    waiters: UnsafeCell<VecDeque<Box<Task>>>,
-}
-
-// SAFETY: every access to `key`/`waiters` is serialised by `locked` — identical argument to
-// `Semaphore`'s, including the park-side push performed by the scheduler while the lock is still
-// held, which establishes happens-before with the next `futex_wake` that acquires it.
-unsafe impl Sync for FutexBucket {}
-
-impl FutexBucket {
-    const fn new() -> Self {
-        FutexBucket {
-            locked: AtomicBool::new(false),
-            key: AtomicU64::new(0),
-            waiters: UnsafeCell::new(VecDeque::new()),
-        }
+impl crate::futex::Parks for Task {
+    fn link(&self) -> &crate::futex::Link<Task> {
+        &self.waits
     }
-    #[inline]
-    fn lock_raw(&self) {
-        while self.locked.swap(true, Ordering::Acquire) {
-            core::hint::spin_loop();
-        }
+    fn link_mut(&mut self) -> &mut crate::futex::Link<Task> {
+        &mut self.waits
     }
-    #[inline]
-    fn unlock_raw(&self) {
-        self.locked.store(false, Ordering::Release);
+    fn me() -> u64 {
+        let cpu = percpu::this_cpu().cpu_index as usize;
+        ((cpu as u64 + 1) << 32) | (SCHED[cpu].current_tid.load(Ordering::Relaxed) & 0xffff_ffff)
     }
-    #[inline]
-    fn waiters_empty(&self) -> bool {
-        unsafe { (*self.waiters.get()).is_empty() }
+    fn stalled(_bucket: usize, _holder: u64) {
+        FUTEX_STALLS.fetch_add(1, Ordering::Relaxed);
     }
 }
 
-static FUTEX: [FutexBucket; NFUTEX] = [const { FutexBucket::new() }; NFUTEX];
-
-/// Reserve every futex bucket's waiter capacity on the BSP before any task can park on one, so the
-/// scheduler's park-side `push_back` never reallocates (and so never takes the heap lock) under the
-/// handed-off bucket lock. Called from [`init`].
-pub fn futex_init() {
-    for b in FUTEX.iter() {
-        b.lock_raw();
-        unsafe { (*b.waiters.get()).reserve(WAIT_CAPACITY) };
-        b.unlock_raw();
-    }
-}
+static FUTEX: crate::futex::Table<Task> = crate::futex::Table::new();
+/// Futex buckets found locked past every honest hold.
+static FUTEX_STALLS: AtomicU64 = AtomicU64::new(0);
 
 /// Outcome of [`futex_wait`].
 pub enum FutexWait {
@@ -4098,8 +4076,8 @@ pub enum FutexWait {
     Woken,
     /// `*uaddr != expected` at the compare — the caller must re-check and loop (no sleep happened).
     Mismatch,
-    /// Every bucket is busy with a DIFFERENT live key — the fixed futex pool is exhausted.
-    TableFull,
+    /// The deadline came first.
+    TimedOut,
     /// Called off a scheduled task (no `current` to park) — cannot block.
     NoTask,
     /// TEARDOWN-1: the caller has an ARMED kill and so was refused the park. No sleep happened; the
@@ -4108,301 +4086,168 @@ pub enum FutexWait {
 }
 
 /// Build the futex key for `uaddr` in address-space `slot`. Non-zero by construction (the slot index
-/// is biased by 1, and the top byte of a user VA is 0 — `USER_BASE` is 1 TiB and the window is
-/// 16 KiB + the FB region, so bits [63:56] are provably clear and cannot collide with the tag).
+/// is biased by 1, and the top byte of a user VA is 0).
 pub fn futex_key(slot: usize, uaddr: u64) -> u64 {
     debug_assert!(uaddr >> 56 == 0, "futex_key: user VA overlaps the slot tag");
     (((slot as u64) + 1) << 56) | (uaddr & 0x00FF_FFFF_FFFF_FFFF)
 }
 
-/// FUTEX_WAIT: block the current task on `key` iff the u32 at `uaddr` still equals `expected`.
+/// FUTEX_WAIT without a deadline: [`futex_wait_until`].
+#[track_caller] pub fn futex_wait(key: u64, uaddr: u64, expected: u32) -> FutexWait {
+    futex_wait_until(key, uaddr, expected, crate::futex::NEVER)
+}
+
+/// FUTEX_WAIT: block the current task on `key` iff the u32 at `uaddr` still equals `expected`, until a wake or until
+/// `arch::ms()` reaches `until`.
 ///
 /// `uaddr` must ALREADY be validated by the syscall layer as a 4-aligned, writable address inside the
-/// CALLER's own ring-3 window, and `key` must be `futex_key(caller_slot, uaddr)`; this function
-/// dereferences `uaddr` at CPL 0 under the caller's still-live CR3 (a syscall runs in the caller's
-/// address space) and performs no validation of its own.
-#[track_caller] pub fn futex_wait(key: u64, uaddr: u64, expected: u32) -> FutexWait {
+/// CALLER's own ring-3 window (or be a kernel word that outlives the wait); this function
+/// dereferences it at CPL 0 under the caller's still-live CR3 and performs no validation of its own.
+#[track_caller] pub fn futex_wait_until(key: u64, uaddr: u64, expected: u32, until: u64) -> FutexWait {
     debug_assert!(key != 0, "futex key must be non-zero");
     let was_enabled = x86_64::instructions::interrupts::are_enabled();
     x86_64::instructions::interrupts::disable(); yieldsite::note(); // IF=0 for the whole critical section
-
-    // Select the bucket: an existing one serving this key, else claim a free one. Left LOCKED on
-    // success — the compare and the park both happen under that same hold.
-    let mut chosen: Option<&FutexBucket> = None;
-    for b in FUTEX.iter() {
-        b.lock_raw();
-        if b.key.load(Ordering::Relaxed) == key {
-            chosen = Some(b);
-            break;
-        }
-        b.unlock_raw();
+    let out = futex_wait_masked(key, uaddr, expected, until);
+    if was_enabled {
+        x86_64::instructions::interrupts::enable();
     }
-    let b = match chosen {
-        Some(b) => b,
-        None => {
-            let mut claimed = None;
-            for b in FUTEX.iter() {
-                b.lock_raw();
-                // FUTEX-DUP — the claim pass JOINS a bucket another waiter keyed to `key` between our
-                // find scan above and this pass. The find scan holds each bucket lock only while it
-                // inspects that bucket, so it is not atomic across the table, and IF=0 buys nothing
-                // here: this is SMP with a scheduler per CPU. Two waiters entering together on a key
-                // with no standing bucket could therefore both finish the find scan empty, and a
-                // claim pass testing `== 0` ALONE would mint a SECOND bucket for the same key.
-                //
-                // ONE BUCKET PER KEY IS NO LONGER ASSUMED. This check closes the wide window; the
-                // full scan in `futex_wake` is what makes duplicates harmless rather than merely
-                // rare, and is the correctness argument (a bucket freed by a concurrent drain and
-                // reclaimed for `key` mid-scan is a sliver no claim-side test can close).
-                let k = b.key.load(Ordering::Relaxed);
-                if k == key {
-                    FUTEX_DUP.fetch_add(1, Ordering::Relaxed);
-                    claimed = Some(b);
-                    break;
-                }
-                if k == 0 {
-                    b.key.store(key, Ordering::Relaxed);
-                    claimed = Some(b);
-                    break;
-                }
-                b.unlock_raw();
-            }
-            match claimed {
-                Some(b) => b,
-                None => {
-                    if was_enabled {
-                        x86_64::instructions::interrupts::enable();
-                    }
-                    return FutexWait::TableFull;
-                }
-            }
-        }
-    };
+    out
+}
 
-    // `b` is locked and serves `key`. Compare-and-block under that lock.
-    let cur = unsafe { core::ptr::read_volatile(uaddr as *const u32) };
-    if cur != expected {
-        if b.waiters_empty() {
-            b.key.store(0, Ordering::Relaxed); // release a bucket we claimed but will not park on
-        }
-        b.unlock_raw();
-        if was_enabled {
-            x86_64::instructions::interrupts::enable();
-        }
+fn futex_wait_masked(key: u64, uaddr: u64, expected: u32, until: u64) -> FutexWait {
+    let bucket = FUTEX.hold(key);
+    if unsafe { core::ptr::read_volatile(uaddr as *const u32) } != expected {
         return FutexWait::Mismatch;
     }
     let cpu = percpu::this_cpu().cpu_index as usize;
     let raw = SCHED[cpu].current.load(Ordering::Acquire) as *mut Task;
     if raw.is_null() {
-        if b.waiters_empty() {
-            b.key.store(0, Ordering::Relaxed);
-        }
-        b.unlock_raw();
-        if was_enabled {
-            x86_64::instructions::interrupts::enable();
-        }
         return FutexWait::NoTask;
     }
-    // TEARDOWN-1: the "arm, THEN park" half of the futex leg. `b` has been locked continuously since it
-    // was found/claimed and stays locked until the SCHEDULER pushes our Box and releases it, so this
-    // test and the publish are inside one hold of the very lock `kill_wake_parked`'s sweep takes — the
-    // same losslessness argument the PARK_SLEEP arm of `park_blocked` states. Refuse to park: a task
-    // owed its death must not enter a wait nobody may be left to signal. The bucket we may have just
-    // claimed is released here on the same terms as the `Mismatch` path above, so a refused park never
-    // strands a bucket on a key with no waiters.
+    // TEARDOWN-1: "arm, THEN park". The bucket is held until the scheduler has our Box in it, and `kill_wake_parked`
+    // takes the same lock: either it finds us there or this test sees its flag.
     if unsafe { task_kill_armed(&*raw) } {
-        if b.waiters_empty() {
-            b.key.store(0, Ordering::Relaxed);
-        }
-        b.unlock_raw();
-        if was_enabled {
-            x86_64::instructions::interrupts::enable();
-        }
         return FutexWait::Killed;
     }
-    // Capacity guard: the lock is held continuously until the scheduler pushes, so the length cannot
-    // change before then — asserting here proves the park-side push will not reallocate.
-    assert!(
-        unsafe { (*b.waiters.get()).len() } < WAIT_CAPACITY,
-        "futex waiter overflow (raise WAIT_CAPACITY)"
-    );
     unsafe {
         debug_assert_eq!((*raw).cpu as usize, cpu, "futex_wait: task on the wrong CPU");
+        (*raw).waits.set(key, until);
+        FUTEX.arm(until);
         (*raw).state.store(STATE_BLOCKED, Ordering::Release);
-        // Hand the scheduler this bucket's waiter list + lock (the PARK_WAITQ lock-handoff — see
-        // `Semaphore::wait` for the full lost-wakeup argument).
-        SCHED[cpu].park_waiters.store(b.waiters.get() as u64, Ordering::Relaxed);
-        SCHED[cpu].park_lock.store(&b.locked as *const AtomicBool as u64, Ordering::Relaxed);
-        SCHED[cpu].park_kind.store(PARK_WAITQ, Ordering::Relaxed);
+        SCHED[cpu].park_lock.store(bucket.keep(), Ordering::Relaxed);
+        SCHED[cpu].park_kind.store(PARK_FUTEX, Ordering::Relaxed);
         switch_context(&raw mut (*raw).ctx_rsp, SCHED[cpu].scheduler_rsp.load(Ordering::Acquire));
+        if (*raw).waits.late() { FutexWait::TimedOut } else { FutexWait::Woken }
     }
-    // Resumed (IF=0, carried) once a `futex_wake` moved us back to our run queue; it released the
-    // bucket lock, so we must not touch it here.
-    if was_enabled {
-        x86_64::instructions::interrupts::enable();
-    }
-    FutexWait::Woken
 }
 
-/// FUTEX-DUP — times either side OBSERVED a second bucket serving one key: the claim pass finding the
-/// key already claimed since its own find scan, or a wake finding waiters in more than one bucket for
-/// its key. Expected to read 0 on a healthy boot; nonzero is the double-claim race observed AND
-/// absorbed (before this arc the wake side's `break`-after-first-match made the second bucket's waiter
-/// a permanent strand — a parked ring-3 worker nothing would ever name again).
-static FUTEX_DUP: AtomicU64 = AtomicU64::new(0);
-/// FUTEX-DUP — per-event line budget, on the same terms as every other rate-limited witness here: the
-/// first few occurrences name themselves on the wire, [`futex_dup_witness`] carries the steady state.
-/// A wake/claim path must never print unconditionally — `user-vug` reaches both once per frame.
-static FUTEX_DUP_LOG: AtomicU32 = AtomicU32::new(0);
-const FUTEX_DUP_LOG_MAX: u32 = 8;
-
-/// FUTEX-DUP — read the absorbed-race count (0 on a healthy boot).
-pub fn futex_dup_count() -> u64 {
-    FUTEX_DUP.load(Ordering::Relaxed)
-}
-
-/// FUTEX-DUP — the rollup line, emitted once from the WINX-7 futex verdict rather than from any futex
-/// path, so the count is on the wire in every headless boot without a hot path ever printing.
-pub fn futex_dup_witness() {
-    serial_println!(
-        "[futexdup] observed={} (duplicate same-key buckets absorbed; 0 = the race never happened)",
-        FUTEX_DUP.load(Ordering::Relaxed)
-    );
-}
-
-/// FUTEX_WAKE: wake up to `n` waiters parked on `key`; returns how many were actually woken. Releases
-/// the bucket back to free once its last waiter leaves. Waiters are re-readied OUTSIDE the bucket
-/// lock (the run-queue lock must never nest under a wait-queue lock — the `Semaphore::post` rule).
-///
-/// FUTEX-DUP — the scan visits EVERY bucket serving `key`, and exits early only once `n` waiters have
-/// been woken. One bucket per key is an invariant `futex_wait`'s claim pass now defends but cannot
-/// guarantee, so THIS is where correctness lives: a wake that stopped at the first match would leave
-/// a duplicate bucket's waiters parked on a key no later wake would ever reach. The added cost on the
-/// ordinary single-bucket wake is one pass over the remaining bucket keys — a lock, a load, an unlock
-/// each, with no waiter traffic.
+/// FUTEX_WAKE: wake up to `n` waiters parked on `key`, oldest first; returns how many were woken. They are re-readied
+/// OUTSIDE the bucket lock (the run-queue lock must never nest under a wait-queue lock — the `Semaphore::post` rule).
 pub fn futex_wake(key: u64, n: usize) -> usize {
     debug_assert!(key != 0, "futex key must be non-zero");
-    let was_enabled = x86_64::instructions::interrupts::are_enabled();
-    x86_64::instructions::interrupts::disable();
-    let mut woken = 0usize;
-    // Buckets that held at least one waiter for `key` — more than one IS the race, seen.
-    let mut buckets_served = 0u32;
-    for b in FUTEX.iter() {
-        b.lock_raw();
-        if b.key.load(Ordering::Relaxed) != key {
-            b.unlock_raw();
-            continue;
-        }
-        if !b.waiters_empty() {
-            buckets_served += 1;
-        }
-        while woken < n {
-            let next = unsafe { (*b.waiters.get()).pop_front() };
-            match next {
-                Some(task) => {
-                    b.unlock_raw();
-                    make_ready(task);
-                    woken += 1;
-                    b.lock_raw();
-                    // A concurrent drain may have freed and reclaimed this bucket for another key
-                    // while we were outside the lock; stop rather than pop a stranger's waiter.
-                    if b.key.load(Ordering::Relaxed) != key {
-                        break;
-                    }
-                }
-                None => break,
-            }
-        }
-        if b.key.load(Ordering::Relaxed) == key && b.waiters_empty() {
-            b.key.store(0, Ordering::Relaxed); // last waiter gone — release the bucket
-        }
-        b.unlock_raw();
-        if woken >= n {
-            // The wake's budget is spent; semantics are unchanged from the first-match scan. KNOWN
-            // BLIND SPOT (cross-seat, 2026-07-29): exiting here means an n==1 wake that finds its
-            // waiter in the FIRST bucket serving the key never scans further — a duplicate bucket
-            // beyond it is neither counted by [futexdup] nor drained. Only n>=2 wakes can witness a
-            // duplicate. The trigger pattern in the tree (vug's PHASE barrier) wakes 2, so it is
-            // covered; a future n==1 caller inherits detection-by-luck, not by construction.
-            break;
-        }
-    }
-    if buckets_served > 1 {
-        // Seen and absorbed. Worth a line while the count is small, because this exact shape used to
-        // be a silent permanent strand rather than an event.
-        FUTEX_DUP.fetch_add(1, Ordering::Relaxed);
-        if FUTEX_DUP_LOG.fetch_add(1, Ordering::Relaxed) < FUTEX_DUP_LOG_MAX {
-            serial_println!(
-                "[futexdup] wake key={:#x} buckets={} woken={} n={} (double-claim absorbed)",
-                key,
-                buckets_served,
-                woken,
-                n
-            );
-        }
-    }
-    if was_enabled {
-        x86_64::instructions::interrupts::enable();
-    }
-    woken
+    x86_64::instructions::interrupts::without_interrupts(|| FUTEX.wake(key, n, make_ready))
 }
 
-/// WINX-7 introspection: how many tasks are parked across every futex bucket RIGHT NOW.
-///
-/// A point-in-time sample, and that is the whole caveat: it answers "is anything parked at this
-/// instant", not "did anything park". The WINX-7 witness originally gated on this and was flaky for
-/// exactly that reason — a park that begins and ends between two samples is invisible — so the
-/// verdict now uses `syscall::futex_park_count()`, a monotonic count of `FUTEX_WAIT`s that blocked
-/// and were woken. This function survives as the DEBUGGING view (`is the system parked on a futex
-/// right now?`), which the counter cannot answer.
+/// WINX-7 introspection: how many tasks are parked across every futex bucket RIGHT NOW. A point-in-time sample:
+/// `syscall::futex_park_count()` is the monotonic count of waits that blocked and were woken.
 pub fn futex_parked_total() -> usize {
-    let was_enabled = x86_64::instructions::interrupts::are_enabled();
-    x86_64::instructions::interrupts::disable();
-    let mut n = 0usize;
-    for b in FUTEX.iter() {
-        b.lock_raw();
-        n += unsafe { (*b.waiters.get()).len() };
-        b.unlock_raw();
-    }
-    if was_enabled {
-        x86_64::instructions::interrupts::enable();
-    }
-    n
+    x86_64::instructions::interrupts::without_interrupts(|| FUTEX.parked(None))
 }
 
-/// WINX7-GO introspection: how many tasks are parked on ONE futex key right now.
-///
-/// The keyed twin of [`futex_parked_total`], and the difference is the whole reason it exists. The
-/// global gauge answers "is ANYTHING parked", which makes any handshake built on it depend on
-/// nothing else in the system happening to park at the same moment — a coupling that is invisible
-/// in the source and that a placement change elsewhere can break silently. This one answers "is the
-/// task I am waiting for parked on the word I am about to write", which is the question a launcher
-/// actually has, and it cannot be satisfied by a stranger.
-///
-/// The same point-in-time caveat applies and the same escape from it: as EVIDENCE that a park
-/// happened this is useless (`syscall::futex_park_count()` is the monotonic counter for that), but
-/// as a HANDSHAKE it is exact whenever the parked task cannot leave until the caller releases it —
-/// the state is level-triggered, so there is no window for the sample to miss.
-///
-/// FUTEX-DUP: every bucket serving `key` is counted, not just the first, for the same reason
-/// `futex_wake` scans them all — one bucket per key is an invariant the claim pass defends but
-/// cannot guarantee, and a handshake that undercounted would release its gate early.
+/// WINX7-GO introspection: how many tasks are parked on ONE futex key right now. As a HANDSHAKE it is exact whenever the
+/// parked task cannot leave until the caller releases it.
 pub fn futex_waiters_on(key: u64) -> usize {
     debug_assert!(key != 0, "futex key must be non-zero");
-    let was_enabled = x86_64::instructions::interrupts::are_enabled();
-    x86_64::instructions::interrupts::disable();
-    let mut n = 0usize;
-    for b in FUTEX.iter() {
-        b.lock_raw();
-        if b.key.load(Ordering::Relaxed) == key {
-            n += unsafe { (*b.waiters.get()).len() };
+    x86_64::instructions::interrupts::without_interrupts(|| FUTEX.parked(Some(key)))
+}
+
+// ── NATIVETHREADS: what `threads.rs` asks of this scheduler ─────────────────────────────────────────────────────────
+
+/// IA32_FS_BASE.
+fn write_fs_base(v: u64) {
+    // SAFETY: `v` is below 2^47 (`sys_thread_ptr`, `sys_thread_start`), so canonical; the kernel uses GS, never FS.
+    unsafe { x86_64::registers::model_specific::Msr::new(0xC000_0100).write(v) };
+}
+
+/// The task running here, or null. Interrupts masked.
+fn here() -> *mut Task {
+    SCHED[percpu::this_cpu().cpu_index as usize].current.load(Ordering::Acquire) as *mut Task
+}
+
+/// The running thread's thread pointer.
+pub fn thread_ptr() -> u64 {
+    crate::arch::without_interrupts(|| unsafe { here().as_ref() }.map_or(0, |t| t.user_tp))
+}
+
+/// Set it, in the register and in the task.
+pub fn set_thread_ptr(v: u64) {
+    crate::arch::without_interrupts(|| {
+        if let Some(t) = unsafe { here().as_mut() } {
+            t.user_tp = v;
+            write_fs_base(v);
         }
-        b.unlock_raw();
+    })
+}
+
+/// The id of the running program's first task.
+pub fn program_id() -> u64 {
+    crate::arch::without_interrupts(|| unsafe { here().as_ref() }.map_or(0, |t| t.program))
+}
+
+/// Cores that dispatch.
+pub fn program_cores() -> usize {
+    (0..MAX_CPUS).filter(|&c| SCHED[c].scheduler_rsp.load(Ordering::Acquire) != 0).count()
+}
+
+impl Semaphore {
+    /// The futex key and the word of this semaphore's count, for a waiter a kill must reach.
+    fn word(&self) -> (u64, u64) {
+        let at = &raw const self.count as *const u8;
+        (crate::futex::kernel_key(at), at as u64)
     }
-    if was_enabled {
-        x86_64::instructions::interrupts::enable();
+
+    /// [`Semaphore::post`], for a semaphore somebody may be in [`Semaphore::wait_killable`] on.
+    pub fn post_killable(&self) {
+        let key = self.word().0;
+        self.post();
+        futex_wake(key, usize::MAX);
     }
-    n
+
+    /// Take a permit, waiting in the futex table, where a kill finds the waiter. `false`: no permit, the caller is ending.
+    #[track_caller] pub fn wait_killable(&self) -> bool {
+        let (key, word) = self.word();
+        loop {
+            if self.try_wait() {
+                return true;
+            }
+            if let FutexWait::Killed | FutexWait::NoTask = futex_wait(key, word, 0) {
+                return false;
+            }
+        }
+    }
+}
+
+impl JoinHandle {
+    /// The semaphore the thread's end posts. Good while this handle is.
+    pub fn completion(&self) -> *const Semaphore {
+        Arc::as_ptr(&self.done)
+    }
+}
+
+/// `SYS_EXIT` ends the PROGRAM: every other thread of the caller's address space is owed its death from here on, and the
+/// ones that wait are woken to it. The caller goes on to `exit()`. `true`: another thread had ended the program already.
+pub fn end_program() -> bool {
+    let cr3 = current_user_cr3().unwrap_or(0);
+    let Some(s) = cr3_slot(cr3).filter(|_| cr3 != 0) else { return false };
+    if USER_SPACE_REFS[s].load(Ordering::Acquire) == 0 {
+        return SLOT_DOOMED[s].load(Ordering::Acquire); // alone in it
+    }
+    term_stash(cr3, current_id().unwrap_or(0), Cause::Exit);
+    let was = SLOT_DOOMED[s].swap(true, Ordering::AcqRel);
+    if !was {
+        let _ = kill_wake_parked();
+    }
+    was
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -6412,6 +6257,9 @@ fn run() -> ! {
                 // between the read and the reload leaves this core stamped one generation short and
                 // it reloads again next dispatch. Erring stale-low is the safe direction; erring
                 // stale-high would be the bug.
+                if unsafe { (*raw).user_entry } != 0 {
+                    write_fs_base(unsafe { (*raw).user_tp }); // NATIVETHREADS: its own; the Linux layer's hook below sets its tasks'
+                }
                 let target_cr3 = {
                     let uc = unsafe { (*raw).user_cr3 };
                     { #[cfg(feature = "linuxabi")] if uc != 0 { crate::arch::linuxabi::on_dispatch(uc); } /* LINUXABI2: re-assert this process's FS_BASE per switch-in */ if uc != 0 { uc } else { crate::arch::memory::kernel_cr3() } }
@@ -6608,7 +6456,7 @@ fn reap_killed(task: Box<Task>) { let tid = task.id; crate::callout::task_gone(t
     // it where it stands — so without this a joiner parked on a killed thread would wait forever,
     // which is the one way a `kill` could leave a process MORE stuck than before it was killed.
     if let Some(sem) = &task.done_sem {
-        sem.post();
+        sem.post_killable();
     }
     // WINX-7: refcounted, for the reason `exit()` documents — a killed THREAD must not tear the
     // address space out from under its siblings. (A killed PROCESS is the common case and still frees
@@ -6625,7 +6473,7 @@ fn reap_killed(task: Box<Task>) { let tid = task.id; crate::callout::task_gone(t
         SCHED[percpu::this_cpu().cpu_index as usize]
             .cr3_live
             .store(crate::arch::memory::kernel_cr3(), Ordering::Relaxed);
-        user_space_release(task.user_cr3, task.id);
+        user_space_release(task.user_cr3, task.id, task.program);
     }
     if let Some(k) = &task.kill {
         k.mark_reaped(); // through the Arc — the requester's clone keeps it live
@@ -6710,28 +6558,12 @@ pub fn kill_check_current() {
 /// Every park on this arch routes through one of the three `PARK_*` actions, and only two of them can
 /// hold a ring-3 task indefinitely:
 ///   * PARK_SLEEP — the per-CPU `SLEEPERS` lists (`SYS_SLEEP_MS`). Swept here.
-///   * PARK_WAITQ on a futex bucket (`SYS_FUTEX`). Swept here. This is the one that could park
-///     FOREVER — a barrier whose other side is gone is woken by nobody — and so the one that made a
-///     kill unconfirmable rather than merely late.
-///   * PARK_WAITQ on a `Semaphore` the syscall layer owns (`SYS_THREAD_JOIN`'s join handle,
-///     `SYS_WAIT`'s `Proc::done`). NOT swept: those tables live in `syscall`, not here, and there is no
-///     registry of live semaphores to walk. The honest bound this leaves is stated at the bottom of
-///     this doc rather than papered over.
+///   * PARK_FUTEX — the wait table (`SYS_FUTEX`, the input ring, and `SYS_THREAD_JOIN` / `SYS_WAIT` through
+///     `Semaphore::wait_killable`). Swept here.
 ///
-/// Each half evicts through the park kind's OWN wake path — `make_ready`, called outside the wait
-/// structure's lock, which is precisely what `drain_due_sleepers` and `futex_wake` do. So the lock order
-/// is unchanged (the run-queue lock is never nested under a sleeper or bucket lock), the woken task
-/// resumes inside its own `sleep_ticks`/`futex_wait` exactly as a legitimate wake would leave it, and
-/// nothing reaches around a park to mutate scheduler state behind its back. A futex waiter evicted this
-/// way returns `FutexWait::Woken` and its `SYS_FUTEX` returns 0 — a spurious wake, which is a legal
-/// futex outcome the ring-3 loop must already tolerate, and it does not matter here anyway: the task
-/// retires at the syscall boundary on the way out.
-///
-/// THE REMAINING BOUND, stated: a killed task already parked on a kernel `Semaphore` is not evicted. It
-/// retires at the syscall boundary when that semaphore is posted, so it is LATE, not immortal — and both
-/// ring-3 semaphore parks wait on something that is itself killable (a thread, a child process), so the
-/// post is reachable. Closing it properly needs a `kill_wake_parked_semaphores` hook in `syscall` (the
-/// shape aarch64 uses); that is a separate arc, not a silent gap.
+/// Each half evicts through the park kind's OWN wake path — `make_ready`, called outside the wait structure's lock. The
+/// woken task resumes inside its own `sleep_ticks`/`futex_wait` as a legitimate wake would leave it, and retires at the
+/// syscall boundary on the way out.
 fn kill_wake_parked() -> u32 {
     let was_enabled = x86_64::instructions::interrupts::are_enabled();
     x86_64::instructions::interrupts::disable();
@@ -6761,32 +6593,8 @@ fn kill_wake_parked() -> u32 {
         }
     }
 
-    // (b) PARK_WAITQ on a futex bucket. The bucket lock is the SAME lock `futex_wake` takes, held
-    // across the removal only; the key is released when the removal drains the bucket, exactly as a
-    // wake would — otherwise a bucket emptied here would stay claimed for a key with no waiters.
-    for b in FUTEX.iter() {
-        loop {
-            b.lock_raw();
-            let doomed = unsafe {
-                let w = &mut *b.waiters.get();
-                match w.iter().position(|t| task_kill_armed(t)) {
-                    Some(i) => w.remove(i),
-                    None => None,
-                }
-            };
-            if doomed.is_some() && b.waiters_empty() {
-                b.key.store(0, Ordering::Relaxed);
-            }
-            b.unlock_raw();
-            match doomed {
-                Some(task) => {
-                    make_ready(task);
-                    evicted += 1;
-                }
-                None => break,
-            }
-        }
-    }
+    // (b) the futex table: SYS_FUTEX, the input ring, and every `Semaphore::wait_killable` (SYS_THREAD_JOIN, SYS_WAIT).
+    evicted += FUTEX.evict(task_kill_armed, make_ready) as u32;
 
     if was_enabled {
         x86_64::instructions::interrupts::enable();
@@ -6812,6 +6620,8 @@ fn park_blocked(cpu: usize, park: u8, task: Box<Task>) {
                 (*lock).store(false, Ordering::Release); // release the handed-off lock, LAST
             }
         }
+        // SAFETY: `futex_wait_masked` on this core kept this bucket locked for this task.
+        PARK_FUTEX => unsafe { crate::futex::finish_park(SCHED[cpu].park_lock.load(Ordering::Relaxed), task) },
         PARK_SLEEP => {
             let deadline = SCHED[cpu].park_deadline.load(Ordering::Relaxed);
             // TEARDOWN-1: the "arm, THEN park" half of the sleep leg, closed at the PUBLISH point and
@@ -6841,6 +6651,7 @@ fn park_blocked(cpu: usize, park: u8, task: Box<Task>) {
 /// scheduler loop top with IF=0. The sleeper lock is released before `make_ready` so we never nest
 /// it under the run-queue lock.
 fn drain_due_sleepers(cpu: usize) {
+    FUTEX.take_due(crate::arch::ms(), make_ready);
     let now = percpu::this_cpu().ticks.load(Ordering::Relaxed);
     loop {
         let due = {
@@ -6868,11 +6679,6 @@ pub fn init() {
     for c in 0..RUN_QUEUES.len() {
         let _ = rq_masked(c, |q| q.len());
     }
-    // WINX-7: reserve every futex bucket's waiter capacity here, on the BSP, before any AP can reach
-    // `run()` and therefore before any task can park on one. Doing it at the first `futex_wait`
-    // instead would put a `VecDeque` growth (and the heap lock) inside the handed-off bucket lock,
-    // which is exactly the allocation the park-side push is proven not to perform.
-    futex_init();
 }
 
 /// Number of tasks currently queued on a CPU (best-effort snapshot; for the `sched` shell command).
@@ -8921,12 +8727,21 @@ impl core::fmt::Write for TermBuf<'_> {
 /// three), frees it, prints the one `[task] terminate` line and, for a fault or an OOM, posts the one toast.
 /// Runs where `user_space_release` runs (the dying task's `exit`, IF=0, or the scheduler's reap); takes the wm
 /// table and name locks the free itself takes, in the same order; allocates nothing.
-fn term_release_edge(s: usize, cr3: u64, id: u64) {
+fn term_release_edge(s: usize, cr3: u64, id: u64, program: u64) {
     let owner = s as u64 + 1; #[cfg(feature = "uac")] crate::audio::slot_gone(s); // `wm::owner_of_launch(s)` on x86: a slot's windows are owned by `slot + 1`. MICRING3 (B736): the program's microphone source closes at its end (one call, atomics only); LINE-NEUTRAL fold, code before this line's first `//`.
     let windows = crate::video::wm::owner_rows(owner);
     let freed_kb = crate::arch::memory::xwin_slot_pages(s) * 4;
     let mut nm = [0u8; crate::video::wm::MAX_TITLE];
     let n = crate::video::wm::app_name_of(owner, &mut nm);
+    // NATIVETHREADS: a program whose last thread left through SYS_THREAD_EXIT, or that a fault in a later thread ended,
+    // still has a running row: settle it while the slot is still this program's.
+    if s < TERM_SLOTS {
+        match TERM_CAUSE[s].load(Ordering::Acquire) >> 56 {
+            TERM_KILL => {} // whoever asked for the kill settles it
+            TERM_FAULT | TERM_OOM => crate::arch::syscall::settle_program(program, None),
+            _ => crate::arch::syscall::settle_program(program, Some(0)),
+        }
+    }
     crate::arch::memory::free_user_space_by_cr3(cr3);
     if s >= TERM_SLOTS {
         return;
@@ -9052,7 +8867,7 @@ pub mod tickless {
     /// Milliseconds to this core's nearest deadline: its earliest sleeper (deadlines are in its tick domain, 1 tick =
     /// 1 ms), the input-wait backstop on core 0 (one core runs it for the machine), capped by the beat; at least 1.
     fn nearest_ms(cpu: usize, tick0: u64, now_ms: u64) -> u64 {
-        let mut d = IDLE_BEAT_MS;
+        let mut d = IDLE_BEAT_MS.min(super::FUTEX.next().saturating_sub(now_ms));
         for s in SLEEPERS[cpu].lock().iter() {
             d = d.min(s.deadline.saturating_sub(tick0));
         }

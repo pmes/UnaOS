@@ -2608,6 +2608,11 @@ fn syscall_dispatch_inner(nr: u64, a0: u64, a1: u64, a2: u64, a3: u64) -> i64 {
         SYS_THREAD_JOIN => sys_thread_join(a0),
         SYS_THREAD_EXIT => sys_thread_exit(), // never returns
         SYS_FUTEX => sys_futex(a0, a1, a2),
+        una_abi::SYS_THREAD_PTR => crate::threads::sys_thread_ptr(a0, a1),
+        una_abi::SYS_THREAD_START => crate::threads::sys_thread_start(a0, a1),
+        una_abi::SYS_FUTEX_WAIT_FOR => crate::threads::sys_futex_wait_for(a0, a1, a2),
+        una_abi::SYS_THREAD_DETACH => crate::threads::sys_thread_detach(a0),
+        una_abi::SYS_QUERY_NUM => crate::threads::sys_query_num(a0),
         SYS_INPUT_POLL => sys_input_poll(),
         SYS_INPUT_WAIT => sys_input_wait(),
         // PULSE-1: the per-core load sample. Unconditional for the same reason the window verbs are —
@@ -2649,6 +2654,11 @@ fn syscall_dispatch_inner(nr: u64, a0: u64, a1: u64, a2: u64, a3: u64) -> i64 {
         SYS_ACCEPT => sys_accept(a0),
         SYS_EXIT => {
             if let Some(kb) = crate::arch::memory::current_slot().and_then(|s| crate::usermem::on_exit(s, a0 as i64, false)) { crate::arch::sched::note_oom(kb); } // MEMROOM: EXIT_OOM with the burst open = "closed by memory" (the free edge says cause=oom and posts the card)
+            // NATIVETHREADS: this ends the program, not only the calling thread. A second thread that gets here finds the
+            // row settled and has nothing to say.
+            if crate::arch::sched::end_program() && proc_find_running(crate::arch::sched::program_id()).is_none() {
+                crate::arch::sched::exit();
+            }
             // U7x: the transfer fixtures exit BY NAME, BEFORE the Proc short-circuit below — the CHILD
             // has a launcher-PLANTED Proc entry (the pid->slot map sys_xfer resolves its dest through),
             // so without this precedence its exit would be swallowed by the child-reap path (posting a
@@ -2727,12 +2737,9 @@ fn syscall_dispatch_inner(nr: u64, a0: u64, a1: u64, a2: u64, a3: u64) -> i64 {
             // Record status + EXITED, post `done` so the (blocked or soon-to-block) parent wakes and
             // reads it. The exiting child's id (its Proc key) was stored by sys_spawn before the child
             // could ever be dispatched, so `proc_find_running` always resolves it here.
-            let cpu = crate::arch::percpu::this_cpu().cpu_index as usize;
-            if let Some(id) = crate::arch::sched::current_task_id(cpu) {
-                if let Some(i) = proc_find_running(id) {
-                    proc_publish_exit(i, a0 as i32);
-                    crate::arch::sched::exit(); // never returns
-                }
+            if let Some(i) = proc_find_running(crate::arch::sched::program_id()) { // NATIVETHREADS: whichever thread this is
+                proc_publish_exit(i, a0 as i32);
+                crate::arch::sched::exit(); // never returns
             }
             // Accounting BEFORE the no-return exit, routed by task so the U1a/U1b, Part-0a, U2, and U4x
             // verdicts stay independent (U1a/U1b keep their exact byte-for-byte counts). status 0 =
@@ -6126,7 +6133,7 @@ fn sys_input_wait() -> i64 {
         crate::arch::sched::FutexWait::Woken | crate::arch::sched::FutexWait::Mismatch => 0,
         // Every bucket is busy with another key. Returning 0 degrades this syscall to a `SYS_YIELD`
         // for that iteration — the pre-VUGPAUSE-2 behaviour, which is the right thing to fall back to.
-        crate::arch::sched::FutexWait::TableFull => 0,
+        crate::arch::sched::FutexWait::TimedOut => 0,
         // TEARDOWN-1: the caller has an ARMED kill and was refused the park; it is about to be retired
         // at the syscall boundary on the way out. 0, exactly as `sys_futex`'s `FUTEX_WAIT` arm returns
         // for the same outcome — the value is never observed by ring 3.
@@ -8948,55 +8955,8 @@ pub fn wmdirect_selftest() {
 // and stack a program hands us are inside ITS OWN window, and making a thread handle name a thread
 // that this exact tenant of this exact slot spawned.
 //
-// THE HANDLE TABLE IS GLOBAL AND FIXED, like every other table in this file. That has one consequence
-// worth stating plainly, because aarch64 learned it the hard way (its `[killbound]` note): a row is
-// released by the owner's own voluntary `SYS_THREAD_JOIN`, so a program KILLED before it joins leaks
-// every row it holds — permanently, from a table shared by the whole machine. The remedy here is the
-// same LAZY SCAVENGE, gated on the same kind of positive quiescence witness: `SLOT_GEN[slot]` is
-// bumped by `clear_handle_row` on the slot's teardown edge, so `SLOT_GEN[owner] != rec.tenant_gen` is proof
-// that the tenant which spawned the thread is entirely gone — not idle, gone — and its row is dead.
+// NATIVETHREADS: the handle table and the calls' bodies are `crate::threads`, shared with aarch64.
 // =============================================================================================
-
-/// How many concurrently-tracked joinable ring-3 threads the kernel holds handles for. A small fixed
-/// pool (`user-vug` uses 2 per process); `-EAGAIN` when exhausted, after the scavenge below has had
-/// its chance. STOP tripwire: a deliberate cap, like `USER_SLOTS` — do not raise it for a demo.
-///
-/// HEADROOM (Boot AL, rMBP) — raised 8 -> 24, and this was the cap the operator could actually SEE.
-/// With 6 vugs up, vugs 5 and 6 logged `SYS_THREAD_SPAWN denied a=11 b=11 workers=0 -> inline
-/// raster`: 8 rows / 2 workers per vug = 4 vugs served, and the two that fell back to inline raster
-/// ran at roughly 4x the frame rate of the four with workers. That split — a fleet of identical
-/// programs running at two different speeds with nothing in the program to explain it — is the
-/// "predetermined fps" that has been read off the panel for weeks. It is a table size.
-///
-/// WHY 24 AND NOT 20. `MAX_PROCS` is 10 and a vug takes 2 rows, so 20 is the exact fit and therefore
-/// the wrong number: a row is released by the owner's own voluntary `SYS_THREAD_JOIN`, so a KILLED
-/// program leaks its rows until the lazy scavenge below reclaims them — and the scavenge runs only
-/// under pressure, i.e. only after some later spawn has ALREADY been denied. At an exact fit, one
-/// killed vug means the next launch's second worker takes the `-EAGAIN` path, which is precisely the
-/// asymmetry this raise exists to remove. 24 is 20 plus two dead programs' worth of slack, so the
-/// scavenge stays the belt it was designed to be rather than the thing the steady state depends on.
-/// The cost is 16 more `Option<ThreadRec>` rows (~40 bytes each) behind one `SpinMutex` — under a
-/// kilobyte, and the only loop over it is the `position(is_none)` claim, bounded at 24.
-const NTHREAD: usize = 24;
-
-/// One live thread the kernel can be `SYS_THREAD_JOIN`ed on.
-struct ThreadRec {
-    /// The address-space slot that spawned it — only that process may join it.
-    owner: usize,
-    /// The owner slot's GENERATION at spawn time (`SLOT_GEN[owner]`). Slots are RECYCLED, so `owner`
-    /// alone does not identify a TENANT; the generation is what stops a new tenant of the same slot
-    /// from joining (and reaping) its predecessor's thread handle, and what makes the scavenge's
-    /// "this row is dead" judgement a positive proof rather than a guess.
-    tenant_gen: u64,
-    /// The completion handle, posted by the thread's `exit()` whatever ends it.
-    join: crate::arch::sched::JoinHandle,
-}
-
-/// The thread-handle table; the index IS the handle returned to ring 3. A `SpinMutex` (not the per-slot
-/// atomic sidecars the handle table uses) because a `JoinHandle` is a non-`Copy` owned value that
-/// `join` must MOVE out. The lock is held only for the claim or the take — NEVER across the blocking
-/// join, which would park a task holding a spinlock every other thread verb needs.
-static THREAD_TABLE: SpinMutex<[Option<ThreadRec>; NTHREAD]> = SpinMutex::new([const { None }; NTHREAD]);
 
 /// WINX-7: `SYS_THREAD_SPAWN(entry, sp, arg, place)` -> a thread handle (>= 0), or a negative errno.
 ///
@@ -9022,101 +8982,73 @@ fn sys_thread_spawn(entry: u64, sp: u64, arg: u64, place: u64) -> i64 {
     if sp & 0xF != 0 || sp < 16 || user_range_ok(sp - 16, 16, UserAccess::Write).is_err() {
         return EFAULT;
     }
-    let Some(slot) = crate::arch::x86_64::memory::current_slot() else {
-        return EINVAL; // the shared kernel window owns no private address space to thread within
-    };
-    let cr3 = crate::arch::x86_64::memory::slot_cr3(slot);
     let caller_cpu = crate::arch::sched::meter_current_cpu();
     let cpu = if place == 1 {
         crate::arch::sched::sibling_online_cpu(caller_cpu)
     } else {
         caller_cpu
     };
-    let tenant_gen = SLOT_GEN[slot].load(Ordering::Acquire);
-
-    let mut tab = THREAD_TABLE.lock();
-    let idx = match tab.iter().position(|s| s.is_none()) {
-        Some(i) => i,
-        None => {
-            // SCAVENGE — reclaim rows whose owning TENANT is provably gone. `SLOT_GEN[owner] != tenant_gen`
-            // means that slot reached `clear_handle_row`, which happens only after the last live task
-            // under it retired, so the thread this row tracks is not merely idle — it does not exist
-            // on any core. Deliberately LAZY (under pressure) rather than eager at teardown: the
-            // teardown path runs IRQ-masked, sometimes from the scheduler's own context, and taking
-            // this `SpinMutex` there would add a lock-order hazard for nothing. Here the lock is
-            // already held, in the one context that actually needs the rows.
-            let mut freed = usize::MAX;
-            for (i, row) in tab.iter_mut().enumerate() {
-                let dead = match row {
-                    Some(r) => SLOT_GEN[r.owner].load(Ordering::Acquire) != r.tenant_gen,
-                    None => false,
-                };
-                if dead {
-                    let owner = row.as_ref().map(|r| r.owner).unwrap_or(0);
-                    *row = None; // drops the JoinHandle's Arc clone with the row
-                    serial_println!(
-                        ":: winx7: thread table full — reclaimed row {} from dead slot {} (its tenant reached teardown, so every task under it has retired) ::",
-                        i, owner
-                    );
-                    if freed == usize::MAX {
-                        freed = i;
-                    }
-                }
-            }
-            if freed == usize::MAX {
-                return EAGAIN;
-            }
-            freed
-        }
-    };
-    // RETAIN BEFORE SPAWN. The extra hold on the address space must be published before the task can
-    // be dispatched, because a preemptible task can run on another core the instant it is enqueued —
-    // and if the parent exited in that window an unretained slot would be freed under a live thread.
-    crate::arch::sched::user_space_retain(cr3);
-    let join = crate::arch::sched::spawn_user_thread(
-        USER_THREAD_NAME,
-        entry,
-        sp,
-        arg as usize,
-        cpu,
-        cr3,
-    );
-    tab[idx] = Some(ThreadRec { owner: slot, tenant_gen, join });
-    drop(tab);
-    THREADS_SPAWNED.fetch_add(1, Ordering::AcqRel);
-    idx as i64
+    crate::threads::start(entry, sp, arg, 0, cpu)
 }
 
-/// WINX-7: `SYS_THREAD_JOIN(handle)` -> 0, or `-ESRCH`. Block until the named thread finishes, then
-/// reap its handle (single-shot — the row is taken, so a second join on the same handle is `-ESRCH`
-/// rather than a permanent park on a completion nobody will post twice).
-///
-/// The row is resolved against `(caller slot, slot generation)`, never the slot alone: slots are
-/// recycled and a killed program's rows outlive it until the scavenge reclaims them, so slot-only
-/// ownership would let a NEW tenant block on — and reap — its predecessor's thread. Fail-closed.
-///
-/// The `JoinHandle` is MOVED out UNDER the lock and the lock DROPPED BEFORE the blocking join. Joining
-/// while holding `THREAD_TABLE` would park a task holding the spinlock that every spawn and join needs,
-/// which is a system-wide wedge reachable from ring 3 by a program that simply joins a slow thread.
-fn sys_thread_join(handle: u64) -> i64 {
-    let Some(slot) = crate::arch::x86_64::memory::current_slot() else {
-        return ESRCH;
-    };
-    let idx = handle as usize;
-    if idx >= NTHREAD {
-        return ESRCH;
+/// NATIVETHREADS: the calling program: its slot and that slot's generation.
+pub fn thread_home() -> Option<(usize, u64)> {
+    crate::arch::x86_64::memory::current_slot().map(|s| (s, thread_gen(s)))
+}
+
+/// The generation slot `s` is at.
+pub fn thread_gen(s: usize) -> u64 {
+    SLOT_GEN[s].load(Ordering::Acquire)
+}
+
+/// May a thread begin at `entry` with its stack's top at `sp`? Whether `entry` can be executed is the page's to say.
+pub fn thread_memory_ok(entry: u64, sp: u64) -> bool {
+    user_range_ok(entry, 1, UserAccess::Read).is_ok() && sp >= 16 && user_range_ok(sp - 16, 16, UserAccess::Write).is_ok()
+}
+
+/// A new thread of the calling program. The hold on the address space comes before the spawn: the thread can run on
+/// another core the instant it is queued. `None`: no memory for its kernel stack.
+pub fn thread_spawn(entry: u64, sp: u64, arg: u64, tp: u64, cpu: usize) -> Option<crate::arch::sched::JoinHandle> {
+    let cr3 = crate::arch::x86_64::memory::slot_cr3(crate::arch::x86_64::memory::current_slot()?);
+    crate::arch::sched::user_space_retain(cr3);
+    let join = crate::arch::sched::spawn_user_thread(USER_THREAD_NAME, entry, sp, arg as usize, tp, cpu, cr3);
+    if join.is_none() {
+        crate::arch::sched::user_space_unretain(cr3);
+        return None;
     }
-    let rec = {
-        let mut tab = THREAD_TABLE.lock();
-        let tenant_gen = SLOT_GEN[slot].load(Ordering::Acquire);
-        if !tab[idx].as_ref().is_some_and(|r| r.owner == slot && r.tenant_gen == tenant_gen) {
-            return ESRCH;
-        }
-        tab[idx].take().expect("thread row vanished under its own lock")
-    };
-    rec.join.join(); // blocks until the thread posts its completion (a scheduler wake)
-    THREADS_JOINED.fetch_add(1, Ordering::AcqRel);
-    0
+    THREADS_SPAWNED.fetch_add(1, Ordering::AcqRel);
+    join
+}
+
+/// The key of the futex word at `uaddr`: 4-aligned and in the caller's writable memory.
+pub fn futex_word(uaddr: u64) -> Result<u64, i64> {
+    if uaddr & 3 != 0 || user_range_ok(uaddr, 4, UserAccess::Write).is_err() {
+        return Err(EFAULT);
+    }
+    let slot = crate::arch::x86_64::memory::current_slot().ok_or(EINVAL)?;
+    Ok(crate::arch::sched::futex_key(slot, uaddr))
+}
+
+/// The program whose first task was `program` has no thread left: a row still running gets its status (`None`: it was
+/// ended).
+pub fn settle_program(program: u64, status: Option<i32>) {
+    if let Some(i) = proc_find_running(program) {
+        proc_publish_exit(i, status.unwrap_or(EXEC_KILLED_STATUS));
+    }
+}
+
+/// `src` of the calling program, read into `dst`.
+pub fn read_user(dst: &mut [u8], src: u64) -> bool {
+    copy_from_user(dst, src).is_ok()
+}
+
+/// `SYS_THREAD_JOIN(handle)` -> 0, or `-ESRCH`: wait for the thread to finish; its handle is then gone.
+fn sys_thread_join(handle: u64) -> i64 {
+    let r = crate::threads::sys_thread_join(handle);
+    if r == 0 {
+        THREADS_JOINED.fetch_add(1, Ordering::AcqRel);
+    }
+    r
 }
 
 /// WINX-7: `SYS_THREAD_EXIT()` — terminate the calling ring-3 thread. Never returns.
@@ -9174,13 +9106,10 @@ pub fn thread_stats() -> (u64, u64, u64) {
 /// kept for wire compatibility: a correct futex user re-checks its condition and retries on `-EAGAIN`,
 /// which is the right behaviour under either cause, and merging them keeps one arch-neutral ring-3 loop.
 fn sys_futex(uaddr: u64, op: u64, val: u64) -> i64 {
-    if uaddr & 3 != 0 || user_range_ok(uaddr, 4, UserAccess::Write).is_err() {
-        return EFAULT;
-    }
-    let Some(slot) = crate::arch::x86_64::memory::current_slot() else {
-        return EINVAL; // no private address space => no futex domain
+    let key = match futex_word(uaddr) {
+        Ok(k) => k,
+        Err(e) => return e,
     };
-    let key = crate::arch::sched::futex_key(slot, uaddr);
     match op {
         FUTEX_WAIT => match crate::arch::sched::futex_wait(key, uaddr, val as u32) {
             crate::arch::sched::FutexWait::Woken => {
@@ -9196,7 +9125,7 @@ fn sys_futex(uaddr: u64, op: u64, val: u64) -> i64 {
                 0
             }
             crate::arch::sched::FutexWait::Mismatch => EAGAIN,
-            crate::arch::sched::FutexWait::TableFull => EAGAIN,
+            crate::arch::sched::FutexWait::TimedOut => 0, // no deadline was given
             crate::arch::sched::FutexWait::NoTask => EINVAL,
             // TEARDOWN-1: the caller has an armed kill, so the park was refused. Report SUCCESS rather
             // than an errno: a spurious wake is a legal futex outcome that every correct wait loop
@@ -14807,11 +14736,11 @@ fn proc_find_child(pid: u64) -> Option<usize> {
 fn proc_publish_exit(i: usize, status: i32) {
     PROCS[i].status.store(status, Ordering::Release);
     if PROCS[i].bg_owned.load(Ordering::Acquire) {
-        PROCS[i].done.post();
+        PROCS[i].done.post_killable();
         PROCS[i].state.store(PEXITED, Ordering::Release);
     } else {
         PROCS[i].state.store(PEXITED, Ordering::Release);
-        PROCS[i].done.post();
+        PROCS[i].done.post_killable();
     }
 }
 
@@ -15373,8 +15302,9 @@ fn sys_wait(handle: u64) -> i64 {
     let Some(pi) = proc_find_child(pid) else {
         return ECHILD; // the handle named a pid with no Proc entry (defensive; cannot happen in the demo)
     };
-    let woken = PROCS[pi].done.wait();
-    debug_assert!(woken, "sys_wait: called off a scheduled task");
+    if !PROCS[pi].done.wait_killable() {
+        return 0; // the caller is ending (NATIVETHREADS): it never sees this
+    }
     let status = PROCS[pi].status.load(Ordering::Acquire) as i64;
     proc_free(pi); // reap the Proc entry (its `done` is back at 0 permits, free for reuse)
     handle_clear(row, handle as usize); // consume the handle: a second sys_wait on it now -> -ECHILD
@@ -18682,7 +18612,6 @@ fn winx7_launcher(demo_cpu: usize) {
     // `observed=0` is the healthy reading; nonzero says the race happened and the wake-side full scan
     // absorbed it — the verdict below deliberately does NOT gate on it, because absorbing the race is
     // correct behaviour and a boot that observes one is still a passing boot.
-    crate::arch::sched::futex_dup_witness();
 
     let threads_ok = spawned - spawned_before == 2
         && joined - joined_before == 2
