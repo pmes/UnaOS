@@ -39,7 +39,8 @@ fn deep(n: usize, dropped: &AtomicUsize) -> usize {
 }
 
 // A function whose frame is described by a DWARF expression, as C compilers do for one that realigns its stack. It
-// saves rbx, gives it another value, and calls `f`.
+// saves a register that is its caller's (rbx, x19), gives it another value, and calls `f`.
+#[cfg(target_arch = "x86_64")]
 std::arch::global_asm!(
     ".globl expression_frame",
     ".type expression_frame, @function",
@@ -61,6 +62,34 @@ std::arch::global_asm!(
     "pop rbx",
     "pop rbp",
     ".cfi_def_cfa rsp, 8",
+    "ret",
+    ".cfi_endproc",
+    ".size expression_frame, . - expression_frame",
+);
+#[cfg(target_arch = "aarch64")]
+std::arch::global_asm!(
+    ".globl expression_frame",
+    ".type expression_frame, @function",
+    "expression_frame:",
+    ".cfi_startproc",
+    "stp x29, x30, [sp, #-32]!",
+    ".cfi_def_cfa_offset 32",
+    ".cfi_offset x29, -32",
+    ".cfi_offset x30, -24",
+    "str x19, [sp, #16]",
+    ".cfi_offset x19, -16",
+    "mov x29, sp",
+    // CFA = x29 + 32: DW_CFA_def_cfa_expression, 2 bytes, DW_OP_breg29 32.
+    ".cfi_escape 0x0f, 0x02, 0x8d, 0x20",
+    "mov x19, xzr",
+    "blr x0",
+    "ldr x19, [sp, #16]",
+    ".cfi_def_cfa sp, 32",
+    "ldp x29, x30, [sp], #32",
+    ".cfi_def_cfa_offset 0",
+    ".cfi_restore x19",
+    ".cfi_restore x29",
+    ".cfi_restore x30",
     "ret",
     ".cfi_endproc",
     ".size expression_frame, . - expression_frame",
