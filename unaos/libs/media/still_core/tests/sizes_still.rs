@@ -70,30 +70,30 @@ fn shared(w: u32, h: u32, tile: Option<(u32, u32)>, z: &[u8]) -> Vec<u8> {
 #[test]
 fn a_small_shared_strip_is_read() {
     within("a_small_shared_strip_is_read", 10, 16, || shared(259, 4, None, &zeros(1)), |b| {
-        assert_eq!(tiff::decode(b, &still_core::Budget::for_host()).unwrap().height, 4);
+        assert_eq!(tiff::decode(b, &tiff::desktop_room()).unwrap().height, 4);
     });
 }
 
 #[test]
 fn a_strip_of_one_byte_does_not_inflate_half_a_gigabyte() {
     within("a_strip_of_one_byte_does_not_inflate_half_a_gigabyte", 10, 64, || shared(1, 2000, None, &zeros(2_000_000)), |b| {
-        assert_eq!(tiff::decode(b, &still_core::Budget::for_host()), Err(still_core::Error::Malformed("tiff strips over one another")));
+        assert_eq!(tiff::decode(b, &tiff::desktop_room()), Err(still_core::Error::Malformed("tiff strips over one another")));
     });
 }
 
 #[test]
 fn a_tile_is_not_sixty_million_times_the_picture() {
     within("a_tile_is_not_sixty_million_times_the_picture", 10, 64, || shared(1, 1, Some((8192, 8192)), &zeros(270_000)), |b| {
-        assert_eq!(tiff::decode(b, &still_core::Budget::for_host()).map(|i| (i.width, i.height)), Ok((1, 1)), "the padding is not undone");
+        assert_eq!(tiff::decode(b, &tiff::desktop_room()).map(|i| (i.width, i.height)), Ok((1, 1)), "the padding is not undone");
     });
 }
 
 /// SR2084: each limit is asked, before anything is taken; a blank strip a thousand rows share is no fault.
 #[test]
 fn a_picture_is_held_to_each_limit() {
-    let (b, host) = (shared(259, 1000, None, &zeros(1)), still_core::Budget::for_host());
+    let (b, host) = (shared(259, 1000, None, &zeros(1)), tiff::desktop_room());
     assert_eq!(tiff::decode(&b, &host).unwrap().height, 1000);
-    for room in [still_core::Budget { max_pixels: 258_999, ..host }, still_core::Budget { max_bytes: 1_000_000, ..host }, still_core::Budget { max_work: 1 << 18, ..host }] {
+    for room in [still_core::Budget { max_output: 258_999, ..host }, still_core::Budget { max_bytes: 1_000_000, ..host }, still_core::Budget { max_work: 1 << 18, ..host }] {
         assert_eq!(tiff::decode(&b, &room), Err(still_core::Error::TooLarge), "{room:?}");
     }
 }
@@ -134,7 +134,7 @@ fn jpeg_tiles(side: u32, pad: usize) -> Vec<u8> {
 #[test]
 fn tiles_that_share_their_tables_are_read() {
     within("tiles_that_share_their_tables_are_read", 30, 64, || jpeg_tiles(256, 0), |b| {
-        assert_eq!(tiff::decode(b, &still_core::Budget::for_host()).map(|i| (i.width, i.rgba[0])), Ok((256, 128)));
+        assert_eq!(tiff::decode(b, &tiff::desktop_room()).map(|i| (i.width, i.rgba[0])), Ok((256, 128)));
     });
 }
 
@@ -143,7 +143,7 @@ fn tiles_that_share_their_tables_are_read() {
 #[test]
 fn a_tables_bytes_are_counted_for_every_tile() {
     within("a_tables_bytes_are_counted_for_every_tile", 20, 128, || jpeg_tiles(2048, 16 << 20), |b| {
-        assert_eq!(tiff::decode(b, &still_core::Budget::for_host()), Err(still_core::Error::TooLarge));
+        assert_eq!(tiff::decode(b, &tiff::desktop_room()), Err(still_core::Error::TooLarge));
     });
 }
 
@@ -160,7 +160,7 @@ fn a_directory_is_not_gone_over_for_every_tile() {
         tiff_of(&e, &1u16.to_le_bytes().repeat(n as usize)) // every tile: one byte, the file's second
     };
     within("a_directory_is_not_gone_over_for_every_tile", 20, 128, make, |b| {
-        assert_eq!(tiff::decode(b, &still_core::Budget::for_host()).map(|i| (i.width, i.rgba[0])), Ok((2000, b'I')));
+        assert_eq!(tiff::decode(b, &tiff::desktop_room()).map(|i| (i.width, i.rgba[0])), Ok((2000, b'I')));
     });
 }
 
@@ -175,15 +175,15 @@ fn tiles_over_the_edge_are_read() {
     let rest: Vec<u8> = (0..n).flat_map(|k| (data + k * tw * th).to_le_bytes()).chain((0..n).flat_map(|_| (tw * th).to_le_bytes())).chain((0..n).flat_map(|k| vec![k as u8 + 1; (tw * th) as usize])).collect();
     let one = |t, v| (t, 4, 1, v);
     let b = tiff_of(&[one(256, w), one(257, h), one(258, 8), one(259, 1), one(262, 1), one(277, 1), one(284, 1), one(322, tw), one(323, th), (324, 4, n, at), (325, 4, n, at + 4 * n)], &rest);
-    let i = tiff::decode(&b, &still_core::Budget::for_host()).unwrap();
+    let i = tiff::decode(&b, &tiff::desktop_room()).unwrap();
     for y in 0..h {
         for x in 0..w {
             assert_eq!(i.rgba[((y * w + x) * 4) as usize] as u32, y / th * 2 + x / tw + 1, "{x} {y}");
         }
     }
     let strip = tiff_of(&[one(256, 3), one(257, 2), one(258, 8), one(259, 1), one(262, 1), one(277, 1), one(278, u32::MAX), one(273, 8 + 2 + 108 + 4), one(279, 6)], &[9; 6]);
-    assert!(tiff::decode(&strip, &still_core::Budget::for_host()).unwrap().rgba.chunks(4).all(|p| p == [9, 9, 9, 255]));
+    assert!(tiff::decode(&strip, &tiff::desktop_room()).unwrap().rgba.chunks(4).all(|p| p == [9, 9, 9, 255]));
     // BigTIFF (version 43) is no TIFF here: refused, never read as one.
     assert!(!tiff::is_tiff(b"II\x2b\0\x08\0\0\0\x10\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"));
-    assert!(tiff::decode(b"II\x2b\0\x08\0\0\0\x10\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0", &still_core::Budget::for_host()).is_err());
+    assert!(tiff::decode(b"II\x2b\0\x08\0\0\0\x10\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0", &tiff::desktop_room()).is_err());
 }

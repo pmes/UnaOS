@@ -11,8 +11,10 @@ pixel_core = { path = "../pixel_core" }
 # STILL-TIFF (SR1702): THE LZW, CCITT and predictor decoders, which a PDF and a TIFF share. They would lie better in a leaf both link;
 # that gives pdf_core a dependency and moves unaos/crates/user-aether/Cargo.lock: owed, STRIP-CODECS-LEAF.
 pdf_core = { path = "../../web/pdf_core", default-features = false, optional = true }
+# STILL-BUDGET (DECJOIN SR2238): the house budget: what a TIFF may ask, stated by whoever opens it. No meter: its three numbers are known before the work.
+budget_core = { path = "../../sys/budget_core", optional = true }
 
 [features]
 default = []
 # TIFF, for Facet and the thumbnails. Aether leaves it off: Chromium shows no TIFF.
-tiff = ["dep:pdf_core"]
+tiff = ["dep:pdf_core", "dep:budget_core"]

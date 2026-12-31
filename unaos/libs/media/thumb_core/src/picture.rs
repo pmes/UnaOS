@@ -178,7 +178,7 @@ fn tiff(src: &Arc<Counted>, head: Vec<u8>, len: u64, caps: &Caps, host: &mut dyn
     }
     host.hold(len + more + BESIDE);
     // The room of a thumbnail: its caps, and four times what the file and the picture come to.
-    let room = still_core::Budget { max_pixels: caps.max_pixels, max_bytes: caps.picture_peak().saturating_sub(len), max_work: caps.picture_peak().saturating_mul(4) };
+    let room = still_core::Budget::new(caps.max_pixels, caps.picture_peak().saturating_sub(len), caps.picture_peak().saturating_mul(4));
     let img = tiff::decode(&bytes, &room).map_err(why)?;
     drop(bytes);
     if src.cancelled() {

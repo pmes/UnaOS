@@ -285,13 +285,22 @@ fn packbits(d: &[u8], most: usize) -> Vec<u8> {
     v
 }
 
-/// The picture of a plain TIFF, within `budget` ([`Budget::for_host`] on a desktop); one that asks more is [`Error::TooLarge`].
+/// A desktop's room for a TIFF (SR2084): every picture of pixel_core's own limit (67,108,864 pixels). Of eight 16-bit samples, the most that is read, in
+/// one uncompressed strip, that holds 2.4 GB and goes over 2.1: only padding and shared strips reach these. (A 600 dpi scan of an A3 page in 16-bit
+/// colour, the largest a person has, is 70 million pixels and past the first already; one of A4 holds 0.6 GB.)
+pub const fn desktop_room() -> Budget {
+    Budget::new(pixel_core::MAX_PIXELS, 4 << 30, 1 << 32)
+}
+
+/// The picture of a plain TIFF, within `budget` ([`desktop_room`] on a desktop): its pixels; the bytes held at once beside the file ([`holds`]); as its
+/// work, the bytes gone over: every strip's or tile's as stored, and as undone. One that asks more is [`Error::TooLarge`]. The other parts of a
+/// [`Budget`] (a live heap, a stop) are not asked.
 pub fn decode(b: &[u8], budget: &Budget) -> Result<Image, Error> {
     if raw_core::is_tiff(b) && !is_tiff(b) {
         return Err(Error::Unsupported("a camera's RAW"));
     }
     let p = Plan::of(b)?;
-    if p.w as u64 * p.h as u64 > budget.max_pixels || holds(b)? > budget.max_bytes || p.work() > budget.max_work {
+    if p.w as u64 * p.h as u64 > budget.max_output || holds(b)? > budget.max_bytes || p.work() > budget.max_work {
         return Err(Error::TooLarge);
     }
     let mut rgba: Vec<u8> = Vec::new();
