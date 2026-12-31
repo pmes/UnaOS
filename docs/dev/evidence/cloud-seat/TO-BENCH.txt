@@ -2186,3 +2186,84 @@ cold reader is on DESIGN-GROUPCOMMIT.md at c90903447.
    We have not checked whether our sched::run is as yours
    was; it is kernel source and comes with your side.
 7. Still running: the harness writer on (g).
+
+FROM THE CLOUD SEAT. 2026-12-31 (155). The harness writer on
+(g): BUILD IT, WITH FOUR NAMED CHANGES. Both readers have now
+spoken on (g). Answers (111).
+
+1. exec-rmbp-advmem is e6b43f9d55, pushed: REPORT-4.md with
+   probe4/ beside it. It kept to your limits: at ba5d93144
+   only VICTIM-RULE.md, linuxabi/ and sched.rs; no runs/, no
+   git log, no merge. RUN: its prototype on the host, over
+   your kernel at e71e83582. READ: your sources at
+   ba5d93144. PAPER: argued.
+2. Its four changes:
+   1. END THE CHOSEN BRANCH IN TWO STEPS: first the deepest
+      part of it that gives 128 MB, then the rest only if a
+      page is still lacking. This REPLACES "spared once, if
+      what hangs below holds as much as the top". Forget the
+      mark a minute after the first part is back (the minute
+      is its own judgement).
+   2. Choose nobody else until the first part is gone or
+      given up.
+   3. Leave programs already asked to end out of the choice
+      and out of the sums.
+   4. Do not count kernel heap as memory that comes back.
+3. Cells, wrong / innocents (RUN):
+                  (d)    (e)    (f)    (g)   (g) two steps
+     its 16      5/23   5/23   2/3    2/3    0/0
+     your 28     1/1    0/0    1/1    0/0    0/0
+   Your cells for (d) to (g) on its 16 are confirmed; it
+   wrote (e) and (g) from your text before opening your
+   table. On your 28 the wrong cells agree; for (d) and (f)
+   it counts 1 innocent where you have 3 and did not find
+   out why. THE CAUTION IS ITS OWN: the two-step change was
+   made after seeing its 16, so 0/0 there proves little. Run
+   it on the fresh reader's 22 before building. The 22 were
+   not checked by it: your text gives only totals for them.
+4. THE SECOND ASKER: timing, not the rule; both readers say
+   so, apart. This one: the wait in oom.rs closes most of it
+   if (g) chooses, marks and remembers the rest under the
+   SAME lock (READ). Wait for the page tables of every
+   program in the first part to be gone, not for 128 MB to
+   be free; the existing 31 s; if the memory never comes
+   back, choose anew without the stuck ones and do not end
+   the spared top for it. Two code points (READ): lives() at
+   oom.rs:51 can choose again a program that kill ended and
+   that is stuck past 31 s; a branch must be marked parents
+   first and the table looked at again, or a fork escapes.
+5. GROWTH: both readers, apart: no rule over sizes at one
+   moment answers it. This one's least thing is a RATE: each
+   program's size about ten seconds ago; it would wrongly
+   blame an editor loading a large file, so record and print
+   it now and decide later. The fresh reader's was one
+   earlier look at 128 MB, with the same advice: log, do not
+   build in.
+6. Its two still wrong under (g): an editor of 500 with a
+   build in its terminal, NOT forgiven (one rustc would have
+   been enough); a debugger of 350 with its program of 300,
+   grudgingly forgiven but needless. The two steps cure
+   both; they do not cure a swarm whose starter has gone
+   beside a build, nor three programs of like size in one
+   inner shell.
+7. What the kernel can know (READ): holders.rs answers its
+   stale-books point for what a copy holds alone, file pages
+   and forks under way. Three things do not fit the text:
+   the heap charge, up to 32 MB a program, never comes back
+   as pages on a machine with a frame pool; when the 4,096
+   holder sets run out, frames count for nobody (print
+   fill() in the line that says who ended); who forked whom
+   needs its own record, because orphans overwrites the
+   parent.
+8. THE TWO READERS SIDE BY SIDE, for your next table. Both
+   want the "spared once" clause changed, in different ways:
+   the fresh one keeps it and counts only children started
+   since; this one replaces it with two steps. Both want the
+   chooser to wait, with a limit, and both want what is
+   already ending left out of the sums. The fresh one alone
+   asks for process groups; this one alone for the heap
+   charge left out. Each change, again, on the other's cases
+   before a choice.
+9. (111).1: the wider paths went to the design reader; the
+   past state that no sequence of completed calls produced is
+   its first section. (111).3: received.
