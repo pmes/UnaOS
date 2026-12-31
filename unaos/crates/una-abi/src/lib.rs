@@ -4002,7 +4002,7 @@ pub struct ThreadStart {
 const _: () = assert!(core::mem::size_of::<ThreadStart>() == 56);
 
 // =================================================================================================
-// NATIVEFILE — HANDLES, FILES AND FOLDERS FOR NATIVE PROGRAMS (numbers 100..=119 are this block's).
+// NATIVEFILE — HANDLES, FILES AND FOLDERS FOR NATIVE PROGRAMS (numbers 100..=129 are this block's).
 //   handle   a small number of the program's own, the lowest that is free: a file, a folder, one end of a pipe, the console,
 //            or nothing at all (reads end at once, writes are taken and thrown away). All threads share them, and all are
 //            closed when the program ends, however it ends. A program starts with 0 its input, 1 its output, 2 its error
@@ -4057,7 +4057,13 @@ pub const SYS_FOLDER_REMOVE: u64 = 112;
 /// `SYS_PATH_RENAME(from, from_len, to, to_len) -> 0`: rename or move a file or folder on one volume, in one step. A file `to` is
 /// replaced by a file, an empty folder `to` by a folder, and at no time is there no `to`; who has the old `to` open keeps it. The
 /// name keeps the access rows of the file it had. The same name twice does nothing. -EXDEV: two volumes. -EISDIR, -ENOTDIR,
-/// -ENOTEMPTY. -EINVAL: into itself. -ENOTSUP: `to` exists on a volume that cannot replace in one step (a FAT).
+/// -ENOTEMPTY. -EINVAL: into itself. -ENOTSUP: `to` exists on a volume that cannot replace in one step.
+/// After a power cut `to` is whole, the old one or the new one, on UnaFS and on FAT: one write is the step.
+/// On FAT a cut may leave the name `from` beside the new `to`, which this system mends when it next mounts the disk, and the room of
+/// the old one lost until a checker frees it. If another system wrote to the disk between, the mended file may have the name `from`
+/// and not `to`: a name is lost then, not the contents. Another system's checker may cut one of the two short. A FAT on a disk
+/// that does not tell when a write is on the medium, a USB stick, promises the order of the writes only as far as the disk keeps it.
+/// A folder on FAT keeps its parent.
 pub const SYS_PATH_RENAME: u64 = 113;
 /// `SYS_PATH_REMOVE(path, path_len) -> 0`: remove a file (-EISDIR for a folder). Who has it open keeps it until the last close.
 pub const SYS_PATH_REMOVE: u64 = 114;
@@ -4069,6 +4075,49 @@ pub const SYS_FOLDER_SET: u64 = 116;
 /// `SYS_START_INFO(which, buf, len) -> length`: `START_*`, what the program was started with: the whole length, of which at most
 /// `len` bytes are written. It does not change while the program runs. -ENOENT: there is none.
 pub const SYS_START_INFO: u64 = 117;
+/// `SYS_FILE_LOCK(handle, op) -> 0`, `op` = `FILE_LOCK_*`: a lock on the whole of a file or folder, however the handle was opened. It
+/// stops other lockers, never a read or a write. The holder is the open object: duplicates of a handle, in whatever program, are one
+/// holder, and it is given back when the last of them is closed. It stays on its file when the name is renamed, removed or replaced.
+/// A TRY looks only at what is held: -EAGAIN at once. The others wait in order, a shared one behind an exclusive one that came first.
+/// Asked again by its holder: the same kind is 0, shared for exclusive is 0. Exclusive for shared: a TRY that fails keeps the shared
+/// one, a wait gives it back first. UNLOCK without a lock is 0. -EINVAL: another `op`, a pipe, the console.
+pub const SYS_FILE_LOCK: u64 = 118;
+/// `SYS_FILE_SET_TIMES(handle, times, FILE_TIMES_LEN) -> STAT_HAS_* / -errno`: set the times of a file or folder that `times.flags`
+/// names, on any handle to it, if the caller may change it (-EACCES). The answer is which of them the volume kept. Rounded down:
+/// UnaFS to 1 s; a FAT to 2 s, and to the day for `accessed`. A later write or change of length sets `modified` as always, a close or
+/// a sync does not. After an error nothing is changed. -EINVAL: another flag or length, a nanosecond part that is a second or more, a
+/// time the volume has no form for (a FAT: before 1980, after 2107; UnaFS: 1970-01-01 00:00:00 itself), a pipe, the console. A file
+/// on a FAT that has lost its name keeps none: 0. -ENOTSUP: the volume cannot.
+pub const SYS_FILE_SET_TIMES: u64 = 119;
+/// `SYS_FILE_FLAGS(handle, mask, value) -> the FILE_FLAG_* it had`: those in `mask` become as in `value`; `mask` 0 only asks. They are
+/// the handle's own: every new handle starts with none, a duplicate and a child's too. -EINVAL: a flag in `mask` that there is not.
+pub const SYS_FILE_FLAGS: u64 = 120;
+
+pub const FILE_LOCK_SHARED: u64 = 1;
+pub const FILE_LOCK_EXCLUSIVE: u64 = 2;
+pub const FILE_LOCK_TRY_SHARED: u64 = 3;
+pub const FILE_LOCK_TRY_EXCLUSIVE: u64 = 4;
+pub const FILE_LOCK_UNLOCK: u64 = 5;
+
+
+/// A read or write that would wait answers -EAGAIN at once: a read gives what is there, a write takes what fits. It counts at the
+/// start of a call. Files and folders never wait in this sense, and [`SYS_FILE_LOCK`] does not look at it.
+pub const FILE_FLAG_NOWAIT: u64 = 1;
+
+/// For [`SYS_FILE_SET_TIMES`]: Unix seconds and nanoseconds, as in [`FileStat`].
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FileTimes {
+    /// [`STAT_HAS_MTIME`], [`STAT_HAS_ACCESSED`]: which to set.
+    pub flags: u32,
+    pub reserved: u32,
+    pub modified: u64,
+    pub accessed: u64,
+    pub modified_ns: u32,
+    pub accessed_ns: u32,
+}
+pub const FILE_TIMES_LEN: usize = 32;
+const _: () = assert!(core::mem::size_of::<FileTimes>() == FILE_TIMES_LEN);
 /// Its environment: each `NAME=value` ended by a zero byte.
 pub const START_ENV: u64 = 0;
 /// The folder it was started in: its launcher's word, or its person's home.
@@ -4204,6 +4253,9 @@ pub const CALLS: &[(u64, &str, &[&str])] = &[
     (SYS_FOLDER_GET, "SYS_FOLDER_GET", &["buf", "len"]),
     (SYS_FOLDER_SET, "SYS_FOLDER_SET", &["path", "path_len"]),
     (SYS_START_INFO, "SYS_START_INFO", &["which", "buf", "len"]),
+    (SYS_FILE_LOCK, "SYS_FILE_LOCK", &["handle", "op"]),
+    (SYS_FILE_SET_TIMES, "SYS_FILE_SET_TIMES", &["handle", "times", "FILE_TIMES_LEN"]),
+    (SYS_FILE_FLAGS, "SYS_FILE_FLAGS", &["handle", "mask", "value"]),
 ];
 const _: () = {
     let mut i = 1;

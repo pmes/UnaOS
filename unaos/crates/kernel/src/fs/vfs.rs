@@ -393,7 +393,7 @@ pub trait VfsBackend: Send + Sync {
     /// UNLINKRING-SAVE (SR10262): [`rename`](VfsBackend::rename) that may land on an existing FILE, which it replaces in one step:
     /// the moved file inherits the replaced one's kept versions, and its contents as the newest when `keep` says so ([`Keep`]). `who` is the person
     /// asking: they must be able to READ the replaced file, whose history they would otherwise come by. An error leaves both
-    /// files. Default `Unsupported` (FAT keeps no versions; its callers unlink, then rename).
+    /// files. FAT keeps no versions, so `who` and `keep` say nothing there. Default `Unsupported`.
     fn rename_over(&self, _from_rel: &str, _to_rel: &str, _principal: &str, _who: &str, _keep: Keep) -> Result<(), VfsError> {
         Err(VfsError::Unsupported)
     }
@@ -1401,7 +1401,7 @@ impl FatBackend {
 }
 
 /// Map a FAT error into the VFS error space.
-fn fat_err(e: crate::fs::fat::FatError) -> VfsError {
+pub(crate) fn fat_err(e: crate::fs::fat::FatError) -> VfsError {
     use crate::fs::fat::FatError;
     match e {
         FatError::NotFound => VfsError::NoSuchPath,
@@ -1414,7 +1414,7 @@ fn fat_err(e: crate::fs::fat::FatError) -> VfsError {
 }
 
 /// SR10299: the owner row of a FAT file could not be read or written: the errno the row store answered.
-fn row_err(rc: i64) -> VfsError {
+pub(crate) fn row_err(rc: i64) -> VfsError {
     match rc {
         una_abi::EAGAIN => VfsError::Backend(BUSY),
         una_abi::EBUSY => VfsError::Backend(IN_USE),
@@ -1806,6 +1806,24 @@ impl VfsBackend for FatBackend {
         crate::fs::bootfat::veto(&self.volume).or_else(|| self.source.write_veto()).or_else(|| crate::fs::bootfat::unchosen_veto(self.source)) // SMALLFIX3 (B416): R99 asked BEFORE the write, so a fixture's skip guard (XVOL's `write_veto`) sees the sacred FAT
     }
 
+    /// NATIVEFILE: `fat/nameover.rs`. A name that is free, or the same entry under another spelling, is a plain rename.
+    fn rename_over(&self, from_rel: &str, to_rel: &str, principal: &str, _who: &str, _keep: Keep) -> Result<(), VfsError> {
+        self.authorize_write(to_rel, principal, pathauth_core::Want::Enter)?;
+        self.authorize_write(from_rel, principal, pathauth_core::Want::Modify)?;
+        let _vl = crate::fs::fat::replace::vol_lock("rename-over", self.source).ok_or(VfsError::Backend(BUSY))?;
+        let fs = crate::fs::fat::mount_source(self.source).map_err(fat_err)?;
+        let (from, to) = (self.parent(&fs, from_rel)?, self.parent(&fs, to_rel)?);
+        let (_, sl, so) = fs.locate_in_dir(from.0, &from.1).map_err(fat_err)?;
+        match fs.locate_in_dir(to.0, &to.1) {
+            Ok((_, l, o)) if (l, o) != (sl, so) => {
+                self.authorize_write(to_rel, principal, pathauth_core::Want::Modify)?;
+                crate::fs::fat::nameover::over(&fs, (from.0, &from.1), (to.0, &to.1))
+            }
+            Ok(_) | Err(crate::fs::fat::FatError::NotFound) => self.rename(from_rel, to_rel, principal),
+            Err(e) => Err(fat_err(e)),
+        }
+    }
+
     fn rename(&self, from_rel: &str, to_rel: &str, principal: &str) -> Result<(), VfsError> {
         self.authorize_write(to_rel, principal, pathauth_core::Want::Enter)?; // F56 (SR10507): the new name too
         self.authorize_write(from_rel, principal, pathauth_core::Want::Modify)?; let _vl = crate::fs::fat::replace::vol_lock("rename", self.source).ok_or(VfsError::Backend("busy"))?; // FATREPLACE (SR10253): the FAT volume try-lock for the verb's whole body
@@ -1852,7 +1870,15 @@ impl VfsBackend for FatBackend {
                 let (Some((_, _, first, _)), Some(marked)) = (acl, own) else { return true };
                 if crate::fs::fat::replace::acl_move(self.source, sl, so, dl, dof, name, first, marked) { moved = Some((sl, so, dl, dof)); true } else { refused = true; false }
             };
-            if sparent == dparent { fs.rename_entry_at(sparent, &sleaf, &dleaf, &mut step) } else { fs.move_entry_at(sparent, &sleaf, dparent, &dleaf, &mut step) }
+            // NATIVEFILE: who has it open stays on it, wherever its entry goes.
+            let at = fs.locate_in_dir(sparent, &sleaf).ok().filter(|(d, l, o)| crate::fs::openobj::fat_begin_unlink(self.source, *l, *o, d.first_cluster(), d.size)).map(|(_, l, o)| (l, o));
+            let r = if sparent == dparent { fs.rename_entry_at(sparent, &sleaf, &dleaf, &mut step) } else { fs.move_entry_at(sparent, &sleaf, dparent, &dleaf, &mut step) };
+            match (at, &r) {
+                (Some(at), Ok((_, l, o))) => crate::fs::openobj::fat_moved(self.source, at, (*l, *o), fs.entry_raw_at(*l, *o).ok()),
+                (Some((l, o)), Err(_)) => { crate::fs::openobj::fat_end_unlink(self.source, l, o, false); }
+                _ => {}
+            }
+            r
         };
         if refused {
             return Err(VfsError::Backend("acl"));
@@ -4757,7 +4783,7 @@ impl MountTable {
 // `<path>.new`, which a reader adopts (prefs `read_domain`). The VFS has no fsync: "on the medium" is each backend's own
 // per-op commit (UnaFS one CoW transaction per op). No lock is held across the steps: a caller serializes the writers of one
 // path (prefs holds `SAVE_LOCK`). UNLINKRING-SAVE (SR10262): UnaFS now renames over a name in one transaction
-// (`rename_over`), so the two-step swap and its window are FAT's alone.
+// (`rename_over`), and since NATIVEFILE so does FAT: the two-step swap is for a volume that has neither.
 impl MountTable {
     /// `data` as the whole of `path` by the swap: `<path>.new` written through [`put_file`](Self::put_file) and read back
     /// byte-equal, then swapped over the old file ([`swap_in`](Self::swap_in), whose answers these are). On a volume that keeps
@@ -4789,7 +4815,7 @@ impl MountTable {
 
     /// The swap itself: the finished `tmp` becomes `path`. On UnaFS one step ([`rename_over`](Self::rename_over)): a failure
     /// drops the temp and leaves `path` as it was, and at no point is `path` absent or without the versions it had. On a volume
-    /// without it (FAT) the old file is unlinked, then the temp renamed over its name: an unlink that failed with the old
+    /// without it the old file is unlinked, then the temp renamed over its name: an unlink that failed with the old
     /// file still there drops the temp and leaves `path`; a rename failure after it leaves the temp (it is then the only copy).
     /// A volume with no rename gets the temp's bytes copied to `path`, then the temp dropped: `Ok(false)`.
     pub fn swap_in(&self, tmp: &str, path: &str, principal: &str, who: &str, keep: Keep) -> Result<bool, VfsError> {
@@ -5888,10 +5914,24 @@ pub fn native_obj_read(id: u64, off: u64, len: usize) -> Result<Vec<u8>, VfsErro
 
 /// `(is_dir, size, mtime)` of the bound native object `id`.
 #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
-pub fn native_obj_stat(id: u64) -> Result<(bool, u64, Option<u64>), VfsError> {
+pub fn native_obj_times(id: u64) -> Result<(bool, u64, Option<u64>, u64), VfsError> {
     crate::fs::unafs::with_unafs_read(|fs| {
         let ino = fs.read_inode(id).map_err(obj_gone)?;
-        Ok((matches!(native_kind(ino.kind), NodeKind::Dir), ino.size, if ino.mtime == 0 { None } else { Some(ino.mtime) }))
+        Ok((matches!(native_kind(ino.kind), NodeKind::Dir), ino.size, if ino.mtime == 0 { None } else { Some(ino.mtime) }, ino.atime))
+    })
+    .map_err(unafs_err)?
+}
+
+/// NATIVEFILE: set the times that are given of the bound native object, as [`native_obj_write`] writes to it.
+#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+pub fn native_obj_set_times(id: u64, modified: Option<u64>, accessed: Option<u64>, principal: &str, named: bool, abs: Option<&str>) -> Result<(), VfsError> {
+    crate::fs::unafs::with_unafs_write(|fs| {
+        if named {
+            let p = abs.filter(|a| fs.resolve_path(a).ok() == Some(id));
+            native_write_or_say(fs, id, principal, pathauth_core::Want::Modify, p)?;
+        }
+        let ino = fs.read_inode(id).map_err(obj_gone)?;
+        fs.set_times(id, ino.ctime, modified.unwrap_or(ino.mtime), accessed.unwrap_or(ino.atime)).map_err(truncate_err)
     })
     .map_err(unafs_err)?
 }
@@ -6069,10 +6109,9 @@ pub type FatSlot = (crate::fs::fat::BlockSource, u64, usize, [u8; 32]);
 /// and whether the object still has a name (an orphan is written in place only, with no ACL re-ask).
 #[derive(Clone, Copy)]
 pub struct FatPinWrite<'a> {
-    pub slot: (u64, usize),
-    /// `(named, first cluster, size)` of the pinned object, asked AFTER the volume lock is taken: facts read before it may
+    /// `(named, first cluster, size, slot)` of the pinned object, asked AFTER the volume lock is taken: facts read before it may
     /// describe a chain a replace or unlink has since freed to another file.
-    pub now: &'a dyn Fn() -> Result<(bool, u32, u32), VfsError>,
+    pub now: &'a dyn Fn() -> Result<(bool, u32, u32, (u64, usize)), VfsError>,
     pub op: FatPinOp<'a>,
     pub who: &'a str,
     pub named: bool,
@@ -6089,6 +6128,8 @@ pub enum FatPinOp<'a> {
     Grow(u32),
     /// The file ends at this length (a shorter file is left alone).
     Cut(u32),
+    /// The last change and the last access, in Unix seconds that [`fat_when`] has a form for.
+    Times(Option<u64>, Option<u64>),
 }
 
 /// Where a [`FatPinWrite`] wrote and how much, and the file's first cluster now.
@@ -6134,14 +6175,18 @@ impl FatBackend {
         let _vl = crate::fs::fat::replace::vol_lock("pin-write", self.source).ok_or(VfsError::Backend("busy"))?; // FATREPLACE (SR10253): as every FAT write verb
         let mut fs = crate::fs::fat::mount_source(self.source).map_err(fat_err)?;
         fs.ns_pub = true; // R16: as `write` (NAMESPACE only around write_grow's publish, which compares the slot)
-        let (named, cluster, size) = (w.now)()?;
+        let (named, cluster, size, slot) = (w.now)()?;
         let zeros;
         let still = FatPut { at: size, n: 0, first: cluster };
         let (off, data) = match w.op {
             FatPinOp::Cut(len) if len >= size || !named => return Ok(still), // an orphan's length is the table's alone
-            FatPinOp::Cut(len) => return self.fat_pin_cut(&fs, w.slot, cluster, len).map(|first| FatPut { at: len, n: 0, first }),
+            FatPinOp::Cut(len) => return self.fat_pin_cut(&fs, slot, cluster, len).map(|first| FatPut { at: len, n: 0, first }),
             FatPinOp::Grow(len) if len <= size => return Ok(still),
             FatPinOp::Grow(len) => { zeros = crate::usermem::try_zeroed((len - size) as usize).ok_or(VfsError::Backend("nomem"))?; (size, &zeros[..]) }
+            FatPinOp::Times(m, a) => {
+                let form = |t: Option<u64>| t.and_then(fat_when);
+                return if named { fs.times_located(slot.0, slot.1, cluster, form(m), form(a).map(|w| w.1)).map(|()| still).map_err(fat_err) } else { Err(VfsError::Unsupported) };
+            }
             FatPinOp::At(off, data) => (off, data),
             FatPinOp::End(data) => (size, data),
         };
@@ -6152,9 +6197,9 @@ impl FatBackend {
             }
             return fs.write_at(cluster, size, off, data).map(|n| FatPut { at: off, n, first: cluster }).map_err(fat_err);
         }
-        match fs.write_grow(cluster, size, w.slot.0, w.slot.1, off, data) {
+        match fs.write_grow(cluster, size, slot.0, slot.1, off, data) {
             Ok((n, _, first)) => {
-                crate::fs::openobj::fat_first_is(self.source, w.slot, first); // while the volume lock is held: a cut after it is not undone in the table
+                crate::fs::openobj::fat_first_is(self.source, slot, first); // while the volume lock is held: a cut after it is not undone in the table
                 Ok(FatPut { at: off, n, first })
             }
             Err(crate::fs::fat::FatError::BadChain) if off > size => Err(VfsError::Unsupported),
@@ -6174,20 +6219,24 @@ impl FatBackend {
             return Ok(first);
         }
         // To nothing: the steps of `truncate(0)` (R16, R17), and the open files of this slot stay open.
-        fs.chain_clusters(first).map_err(fat_err)?;
+        fs.chain_clusters(first).map_err(|e| { serial_println!("[openobj] fat to nothing: the chain {} cannot be walked err={:?}", first, e); fat_err(e) })?;
         let ns = replace::ns_hold(self.source);
         let mut adm = replace::admit_old(&ns, slot.0, slot.1).map_err(|_| VfsError::Backend(BUSY))?;
         replace::acl_emptied(fs, self.source, slot.0, slot.1).map_err(row_err)?;
         crate::fs::openobj::fat_first_is(self.source, slot, 0); // before the entry says so: no reader takes it for another file
         if let Err(e) = fs.empty_located(slot.0, slot.1, first) {
             crate::fs::openobj::fat_first_is(self.source, slot, first);
+            serial_println!("[openobj] fat to nothing: the entry was not written err={:?}", e);
             return Err(fat_err(e));
         }
         replace::seq_moved();
         let held = replace::defer_old(&ns, &mut adm, self.source, slot.0, slot.1, first, false);
         drop(ns);
         if first != 0 && !held {
-            fs.free_chain(first).map_err(fat_err)?;
+            fs.free_chain(first).map_err(|e| {
+                serial_println!("[openobj] fat emptied, but the chain {} was not freed err={:?} (lost clusters)", first, e);
+                fat_err(e)
+            })?;
         }
         Ok(0)
     }
@@ -6558,4 +6607,11 @@ fn native_replace_dir(fs: &mut crate::fs::unafs::KernelUnaFS, old: u64, from: (u
         Err(FileSystemError::NoSpace) => Err(VfsError::Backend("nospace")),
         Err(_) => Err(VfsError::Backend("unafs-rename")),
     }
+}
+
+/// NATIVEFILE: a Unix second as a FAT writes it, `(time, date)`, to the 2 s below. `None`: before 1980 or after 2107.
+pub fn fat_when(secs: u64) -> Option<(u16, u16)> {
+    let (y, mo, d, h, mi, s) = crate::clock::civil_from_unix(secs.min(1 << 40));
+    let y = u16::try_from(y - 1980).ok().filter(|y| *y < 128)?;
+    Some(((h << 11 | mi << 5 | s / 2) as u16, y << 9 | (mo << 5 | d) as u16))
 }

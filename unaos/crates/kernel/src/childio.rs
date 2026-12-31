@@ -135,6 +135,7 @@ impl Object for End {
             });
             match look {
                 Read::End => return Ok(0),
+                Read::Wait if c.nowait => return Err(EAGAIN),
                 Read::Wait => sleep(c, seen, crate::futex::NEVER)?,
                 Read::Got(n) => {
                     // The bytes are taken once the program has them: a bad buffer loses none.
@@ -174,6 +175,7 @@ impl Object for End {
                     return Ok(n);
                 }
                 Write::Broken => return Err(EPIPE),
+                Write::Wait if c.nowait => return Err(EAGAIN),
                 Write::Wait => sleep(c, seen, crate::futex::NEVER)?,
             }
         }
@@ -366,7 +368,7 @@ pub struct Plan {
     /// Its other handles and their numbers.
     extra: Vec<(usize, Using)>,
     /// Room for its table, so that nothing can fail once there is a child.
-    table: Vec<Option<ObjectRef>>,
+    table: Vec<Option<handle::Slot>>,
     folder: Option<String>,
     program: String,
 }
@@ -376,10 +378,10 @@ impl Plan {
     pub fn begin(self, row: usize) {
         let [(o0, args), (o1, env), (o2, _)] = self.stdio.map(Using::take);
         let mut table = self.table;
-        table.extend([Some(o0), Some(o1), Some(o2)]);
+        table.extend([o0, o1, o2].map(|o| Some(handle::Slot::new(o))));
         for (number, u) in self.extra {
             table.resize_with(number, || None); // in the order of their numbers
-            table.push(Some(u.take().0));
+            table.push(Some(handle::Slot::new(u.take().0)));
         }
         startinfo::set(row, StartInfo { env, args, folder: self.folder, program: Some(self.program) });
         handle::start(row, table, self.from);
