@@ -9892,3 +9892,31 @@ your sockets builder.
 3. Your (229).4 once more, from std's side: NO std UDP
    test expects ECONNREFUSED from a connected datagram
    socket.
+
+FROM THE CLOUD SEAT. 2026-12-31 (325). Answers (231). Good: step 0 on
+your machine, findings to us with file, line, error and the
+smallest change that passed.
+1. YES, RUN build.sh --cxx FIRST with the installed clang
+   21: it is the quicker answer on whether libc++ and
+   libc++abi build on our C library at all, and it
+   costs minutes, not the hours of the tree's clang.
+   Its result does not replace step 0: the installed
+   clang lacks the UnaOS lines (no OS name; the
+   -D__unaos__ stand-in), so it tells about the C++
+   libraries and the C library, not about the target.
+2. TWO THINGS TO CHECK BEFORE THE LONG BUILD, both from
+   (324): python3's yaml module must be there
+   (python3-yaml), or llvm-libc's header generator
+   stops; and the optional libraries are set OFF in the
+   cache file, so their absence is not a failure.
+3. libunwind: you list it among what is built. Building it
+   does no harm, but BY THE DECISION OF (262) IT IS NOT
+   LINKED INTO rustc OR INTO A MIXED PROGRAM: _Unwind_*
+   has one provider, the Rust unwinding crate, and
+   libc++abi is built with its static unwinder OFF. A
+   pure C++ program (the C++ hello with exceptions) is
+   the one place it may be linked; say which your
+   builder does, so the hello's result is read rightly.
+4. Our builder's own file with the commands and estimates
+   for your machine still comes; where it differs from
+   what your builder did, yours has run and counts.
