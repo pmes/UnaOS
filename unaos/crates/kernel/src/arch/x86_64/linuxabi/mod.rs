@@ -176,9 +176,13 @@ pub fn push_fork_regs(key: u64, r: &[u64]) {
     });
 }
 
-/// The process whose top page table is at `pml4` is gone: what waited for a task of it that never ran (SR10932).
-pub fn fork_regs_drop(pml4: u64) {
+/// The process whose top page table is at `pml4` is gone: what waited for a task of it that never ran, FS_BASE, the FP state, the loader
+/// (SR10932). The rest of what goes by the address is `thread::release_all`'s.
+pub fn forget_address(pml4: u64) {
     x86_64::instructions::interrupts::without_interrupts(|| FORK_REGS.lock().retain(|(k, _)| *k & !0xfff != pml4));
+    fs_tab_clear(pml4);
+    fpu::release_slot(pml4);
+    ldso::forget(pml4);
 }
 
 /// Called by `user_task_trampoline` (IF masked) for every first ring-3 entry: `Some` only for a fork child.

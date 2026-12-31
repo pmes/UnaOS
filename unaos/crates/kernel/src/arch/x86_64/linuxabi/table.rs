@@ -111,11 +111,8 @@ impl ProcInfo {
     /// Take its address out of every table that has it for a key: the registers a new task starts with, FS_BASE, the FP state, threads,
     /// futex waiters, signal stacks, the loader.
     pub fn forget_address(&self) {
-        super::fork_regs_drop(self.pml4);
-        super::fs_tab_clear(self.pml4);
-        super::fpu::release_slot(self.pml4);
+        super::forget_address(self.pml4);
         super::thread::release_all(self.pid, self.pml4);
-        super::ldso::forget(self.pml4);
     }
 }
 
