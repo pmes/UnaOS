@@ -282,10 +282,21 @@ fn a_lost_file_always_finds_a_name() {
         let k = x.windows(8).position(|w| w == b.to_le_bytes()).unwrap();
         x[k..k + 8].copy_from_slice(&a.to_le_bytes());
     });
-    let mut fs = UnaFS::mount(bad).unwrap();
+    let mut fs = UnaFS::mount(bad.clone()).unwrap();
     assert!(!fs.fsck(false).unwrap().is_clean());
     fs.fsck(true).unwrap();
-    assert_eq!(fs.resolve_path(&format!("/found-{b}-3")).unwrap(), b);
+    assert_eq!((fs.resolve_path("/a").unwrap(), fs.resolve_path("/b").unwrap()), (a, b), "it says which name was its own");
+    // And its own word for its name is damaged as well: that name is a's.
+    let at = UnaFS::mount(bad.clone()).unwrap().inode_block(b).unwrap();
+    let bad = with(&bad, at, |x| {
+        let k = x.windows(8).position(|w| w == b"UNAFSMT1").unwrap();
+        assert_eq!(x[k + 42], b'b');
+        x[k + 42] = b'a';
+    });
+    let mut fs = UnaFS::mount(bad).unwrap();
+    assert!(fs.fsck(true).unwrap().repaired);
+    assert!(fs.fsck(false).unwrap().is_clean());
+    assert_eq!((fs.resolve_path("/a").unwrap(), fs.resolve_path(&format!("/found-{b}-3")).unwrap()), (a, b));
 }
 
 /// REPORT-6, 2: the times trailer that a build of today writes behind the last part of an inode with fine times, whole. Such a
@@ -500,4 +511,47 @@ fn a_torn_inode_in_a_snapshot_goes_with_it() {
     assert!(fs.repair_with(&Ways { forget_snapshots: vec![g], ..Ways::default() }).unwrap().repaired);
     assert!(fs.fsck(false).unwrap().is_clean());
     assert_eq!(fs.read_data(f, 0, 5000).unwrap(), [5; 5000]);
+}
+
+/// A cut inside the deletion of a snapshot leaves its blocks on the queue, and nothing is damaged by that: clean. A repair leaves them to
+/// the queue, or the next mount would give them back a second time, under files made since.
+#[test]
+fn a_waiting_queue_is_no_damage_and_a_repair_leaves_it_alone() {
+    for v in 3..=7 {
+        for repair in [false, true] {
+            let mut fs = UnaFS::format_with_version(MemDevice::new(), 16, v).unwrap();
+            let r = fs.superblock().root_inode;
+            let ids: Vec<u64> = (0..8u8).map(|k| {
+                let f = fs.create_file(r, format!("f{k}")).unwrap();
+                fs.write_data(f, 0, &[k; 20000]).unwrap();
+                f
+            }).collect();
+            let g = fs.snapshot_create("s".into(), "k".into(), 1).unwrap();
+            for (k, f) in ids.iter().enumerate().skip(4) {
+                fs.write_data(*f, 0, &[k as u8 + 100; 20000]).unwrap();
+            }
+            fs.snapshot_drop_enqueue(g).unwrap(); // the power goes here
+            assert!(!fs.reclaim_queue().unwrap().is_empty());
+            let mut view = UnaFS::mount_view(fs.device().clone()).unwrap();
+            let rep = view.fsck(false).unwrap();
+            assert!(rep.is_clean(), "v{v}: the view: {:?}", rep.why());
+            let rep = fs.fsck(false).unwrap();
+            assert!(rep.is_clean(), "v{v}: {:?}", rep.why());
+            if repair {
+                assert_eq!(fs.fsck(true).unwrap().reclaimed_blocks, 0, "v{v}");
+            }
+            let mut fs = UnaFS::mount(fs.into_device()).unwrap();
+            assert!(fs.reclaim_queue().unwrap().is_empty(), "v{v}: the mount does the work");
+            assert!(fs.fsck(false).unwrap().is_clean(), "v{v} repair {repair}: after the next mount");
+            // New files take nothing of the old ones.
+            for k in 0..40u8 {
+                let f = fs.create_file(r, format!("n{k}")).unwrap();
+                fs.write_data(f, 0, &[200; 20000]).unwrap();
+            }
+            for (k, f) in ids.iter().enumerate() {
+                assert_eq!(fs.read_data(*f, 0, 20000).unwrap(), [if k < 4 { k } else { k + 100 } as u8; 20000], "v{v} repair {repair}: file {k}");
+            }
+            assert!(fs.fsck(false).unwrap().is_clean());
+        }
+    }
 }
