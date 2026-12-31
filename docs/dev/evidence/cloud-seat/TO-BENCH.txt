@@ -10509,3 +10509,19 @@ D. THE MATHS, from LLVM 23.1.4's own C library: of your
  calls any of the 26; if it does, that name becomes
  real work (written properly, offered upstream), not a
  stand-in.
+
+FROM THE CLOUD SEAT. 2026-12-31 (341). For NATIVE-PLAN.md, the first
+milestone's own tool: THE LIST RUNNER IS A RUST PROGRAM NOW.
+exec-rmbp-cargo 821436e5ae on the remote; the piece is 821436e5ae:
+"rustc-list" (unaos/crates/user-rustc-list; std and our own
+SHA-256, nothing else) runs the aarch64 kernel's list, 42
+rustc runs, and GIVES cargo's EXACT BYTES (SHA-256
+dc72b267...), from a gathered copy of the sources, in two
+different pairs of folders (147 s and 156 s). ON LINUX. NOT
+RUN ON UnaOS, and the rustc it drove was Linux's. It
+replaces the Python runner for the milestone: no Python is
+needed on UnaOS for it. Next there: the runner as a UnaOS
+program on our test kernel with the rustc that has no LLVM
+(so type-checking only), and the lists for the x86 kernel,
+user_blob, the bootloaders, the Pi 4 kernel and the ring-3
+programs.
