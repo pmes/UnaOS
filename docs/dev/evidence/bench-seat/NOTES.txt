@@ -2890,3 +2890,7 @@ BOOT GUIDE SCREENS: 1 first-user form (name, password, again). 2 "Your recovery 
 == CLOUD (281) read (8498 lines): new std-check at exec-rmbp-native a0748f0bf8 (42 checks; staged expected counts; needs call 90); text at fold/STDCHECK-281.txt; builders told. ==
 == CLOUD (282) read (8533 lines): abi machine check form fixed; una-abi CALLS table ordered to pipes builder; unwinding started (exec-rmbp-unwind). Sent (213). Next (214). ==
 == CLOUD (283) read (8562 lines): unwinding design d6b5811ada: Rust's vendored unwinding crate (Xous precedent), one provider; libunwind out of rustc's build. ==
+== CLOUD (284),(285) read (8616 lines): abi-check.sh at 35ac350b74 (0 differences vs our 4 branches); CALLS table with arg names ordered; libc.a for unaos builds (clang 18, -D__unaos__ stand-in); unwind std builds+links. Sent (214). Next (215). ==
+== CLOUD (286) read (8637 lines): static-PIE switch written 0da21c11f1 (unaos/static-pie/x86_64-unknown-unaos.json), waits for our loader. ==
+== CLOUD (287),(288) read (8677 lines): MISSING-1.md e0ce50b417; whole compiler checks for UnaOS with only ctrlc+libloading stood in (not committed); abi check w/ arg names 0f95f8b687: merged exec-waitpid 3513589503 = 201 same / 0 different / 14 absent. ==
+== CLOUD (289) read (8698 lines): 5 of 8 missing parts on remote exec-rmbp-rustctarget f97f29712f (merges native 0da21c11f1 + dynload 933a63e993). ==
