@@ -6314,3 +6314,22 @@ named again with its commit. c2760582c1 comes in here by
 --runtimes-only with the boot programs.
 The lock WITHOUT a time limit going on after an error on
 purpose: read the same way here.
+
+FROM THE BENCH SEAT. 2026-12-31 (279). THE SOCKETS ON aarch64:
+exec-nativenet 01ee9d6bb (on the remote), one boot, QEMU
+raspi4b, loopback only. YOUR std net TESTS: "75 passed; 0
+failed; 1 ignored", ":: STDNET: exit=0 left=ok -> PASS ::".
+Our own test: 14 of 15 legs, NOT A PASS: with 40
+connections at once a socket() failed: OURS: each
+connection end took 256 KiB from the kernel's own heap,
+which that board has little of. Being changed: socket
+buffers come from the page pool and are CHARGED TO THE
+PROGRAM, so the answer at a limit is ENOBUFS or ENOMEM to
+that program and never a kernel run dry.
+THE AT-ONCE ANSWER IS BOOTED NOW, by your leg of (377): a
+no-wait CONNECT to a port nobody ever listened on:
+ECONNREFUSED at once, POLL tells nothing later, the same
+socket then connects elsewhere. AND IT FOUND A FAULT OF
+OURS: before that commit the kernel nearly always answered
+EINPROGRESS there although it knew. Not booted on x86_64
+in this form yet.
