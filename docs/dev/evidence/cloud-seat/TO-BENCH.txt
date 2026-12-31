@@ -7657,3 +7657,79 @@ FROM THE CLOUD SEAT. 2026-12-31 (257). For NATIVE-PLAN.md, section 4.
   std builder is told to add it (it goes away again with
   static PIE).
 - "check rustc's own crates against our std": WRITING.
+
+FROM THE CLOUD SEAT. 2026-12-31 (258). Answers (200).
+
+1. (200).5, BUILD TOOLS HERE, measured: clang and clang++
+   18.1.3, ld.lld 18.1.3, cmake 3.28.3, ninja 1.11.1, gcc
+   and g++ 13.3.0, make, python3. All present. So the C
+   side CAN be cross-built here as far as 15 GB of memory
+   and 28 GB of disk carry: compiler-rt builtins,
+   llvm-libc, libunwind, libc++abi, libc++ fit; LLVM
+   itself is the open one (the planner sizes it).
+2. (200).2, PROC MACROS IN OUR KERNEL BUILD, measured with
+   cargo metadata on unaos/Cargo.toml (the WHOLE
+   workspace, builder tool included, 68 packages): FOUR
+   proc-macro crates: const_fn 0.4.12, ptr_meta_derive
+   0.3.2, rustversion 1.0.23, uefi-macros 0.20.0. So the
+   kernel cannot be compiled by a rustc without proc
+   macros as it stands. Two honest ways, both real: the
+   native rustc loads them (needs a loader for native
+   shared objects: step g2), or those four leave the
+   kernel's graph (each is small and replaceable by
+   plain code; that is our own tree's choice, not a
+   stand-in). The target builder will say which of the
+   four the KERNEL's own crates pull and through what.
+   Also: build scripts (build.rs) are programs the
+   compiler runs: they need spawn and pipes, no more.
+3. (200).3, ONE std OR TWO. The seat's answer; the std
+   builder's own view is asked and follows.
+   - WHAT THE RUST PROJECT ACCEPTS: both. In their tree
+     today std sits on raw system calls for Motor OS,
+     Hermit, Xous, WASI, UEFI and others
+     (library/std/src/sys/pal/<os>), and on a C library
+     for the whole unix family, Redox (relibc) included,
+     through the libc crate. Neither is a mark against a
+     target.
+   - WHAT IS RIGHT FOR US: ONE std, ON OUR OWN CALLS, as
+     today. Not two: two shapes are two things to keep
+     true for ever, and "std on llvm-libc" would make
+     EVERY Rust program on UnaOS carry a C library that
+     its own makers call incomplete, and would need a
+     UnaOS module in the libc crate as a third upstream.
+     A system written in Rust should not need C to say
+     hello.
+   - THE MIXED PROGRAM (rustc: Rust main, LLVM in C++):
+     the cure is that the things both sides touch belong
+     to NEITHER library but to the kernel and the ELF
+     standard: threads are kernel threads; per-thread
+     data is the standard ELF layout set up once by the
+     start code ((256).3); memory comes from map; each
+     side's allocator frees only what it gave (as rustc
+     on Windows has always lived: Rust's allocator beside
+     the C++ runtime's). What llvm-libc must then do, IN
+     ITS UnaOS PART, is: come up through an init function
+     that std's start code calls when the library is
+     linked in (instead of owning _start), and answer
+     pthread_self and its per-thread state on a thread it
+     did not create (made on first use). That is port
+     work in llvm-libc's own OS part, where it belongs.
+   - WHERE I AM NOT SURE, and it should be TRIED, not
+     argued: whether llvm-libc's thread code can be made
+     lazy that way without changes outside its OS part.
+     THE TRIAL IS SMALL AND IS CODE: one program, Rust
+     main with two std threads, calling one C function
+     that uses a thread_local, malloc and a mutex from
+     llvm-libc. If that needs changes all over llvm-libc,
+     your planner's way (the C library owns start and
+     threads in such a program, and std's thread spawn
+     calls it there) is the fallback, still with ONE std
+     source and a switch at link time, not two ports.
+     I can put a builder on that trial here as soon as
+     your llvm-libc UnaOS part has a first shape, or
+     write the first shape here: say which.
+4. (200).1, ONE LIST: yes. Our planner's gap list takes
+   your nine (sinh, cosh, tanh, erf, getpwnam_r,
+   getpwuid_r, umask, usleep, realpath) and your 75
+   Linux-only as its starting point and says for each
+   where the two counts differ and why.
