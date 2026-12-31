@@ -47,27 +47,40 @@ static FS: std::sync::Mutex<std::collections::BTreeMap<u64, u64>> = std::sync::M
 pub fn push_fork_regs(_: u64, _: &[u64]) {}
 pub fn forget_address(k: u64) { fs_tab_clear(k) }
 
-pub mod proc {
-    pub use super::table::*;
-    pub const MAX_PROCS: usize = 16;
-    pub fn clone(_: &mut super::LinuxProc, _: &alloc::sync::Arc<ProcInfo>, _: u64, _: [u64; 6]) -> i64 { -38 }
+/// The callee-saved registers and the arguments of a call: a test's frame is 64 words, `ktop` past the last.
+const ARGS: [u64; 6] = [88, 96, 104, 112, 120, 128];
+pub fn frame_args(ktop: u64) -> [u64; 6] { ARGS.map(|o| unsafe { *((ktop - o) as *const u64) }) }
+pub fn set_frame_args(ktop: u64, v: [u64; 6]) { ARGS.iter().zip(v).for_each(|(o, x)| unsafe { *((ktop - o) as *mut u64) = x }) }
+
+pub mod fpu { pub fn exec_reset() {} pub fn save_live(_: &mut [u8; 512]) -> bool { false } pub fn restore_live(_: &[u8; 512]) -> bool { false } pub fn release_slot(_: u64) {} pub fn hwcap() -> u64 { 0 } pub fn fork_into(_: u64) -> bool { true } }
+pub mod remap {
+    use super::proc::ProcInfo;
+    pub fn forget_key(_: u64) {} pub fn forget_pid(_: u32) {} pub fn forget_all() {} pub fn fork_copy(_: &ProcInfo, _: u32, _: u64) {}
+    pub fn sig_stack(_: &ProcInfo, usp: u64, _: u64) -> (u64, [u8; 24]) { (usp - 128, [0; 24]) } pub fn sigreturn_restore(_: &ProcInfo, _: &[u8]) {}
 }
-pub mod fpu { pub fn release_slot(_: u64) {} pub fn hwcap() -> u64 { 0 } pub fn fork_into(_: u64) -> bool { true } }
-pub mod remap { pub fn forget_key(_: u64) {} }
-pub mod ldso { pub fn forget(_: u64) {} }
+pub mod ldso {
+    pub fn forget(_: u64) {} pub fn fork_copy(_: u64, _: u64) {} pub fn wants(_: &crate::fs::openobj::Pin) -> Result<bool, i64> { Ok(false) }
+    pub fn load(_: &mut super::AddrSpace, _: &crate::fs::openobj::ObjRef, _: &str) -> Result<super::elf::Plan, String> { Err("no loader here".into()) }
+}
+#[path = "../../../kernel/src/arch/x86_64/linuxabi/proc.rs"] pub mod proc;
+#[path = "../../../kernel/src/arch/x86_64/linuxabi/signal.rs"] pub mod signal;
+pub mod sys2 {
+    use super::LinuxProc;
+    pub fn is_self_exe(_: &LinuxProc, _: u64) -> bool { false } pub fn clone_settid(_: &mut LinuxProc, _: u64, _: [u64; 6], _: i64) {}
+}
 pub mod dev { pub fn up_of_wall(ms: u64) -> u64 { ms } pub struct Dev; }
 pub mod names { pub fn forget() {} pub static HITS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0); }
 pub mod reclock { pub fn release(_: u32, _: Option<u64>) {} }
-pub mod signal {
-    pub fn post(_: u32, _: u64) {} pub fn reset() {} pub fn forget(_: u32) {}
-    pub fn thread_new(_: &super::proc::ProcInfo, _: u32) {} pub fn thread_end(_: u32, _: u32) {}
-}
 pub mod sys {
     pub const RETRY: i64 = i64::MIN;
+    pub const AT_FDCWD: i64 = -100;
+    pub fn resolve(p: &super::LinuxProc, _: i64, va: u64) -> Result<String, i64> { p.asp.read_cstr(va, 4096).map(|s| String::from_utf8(s).unwrap()).ok_or(-14) }
+    pub fn resolve_str(_: &super::LinuxProc, s: &str) -> String { s.into() }
+    pub fn no_run(_: &str, _: &str) -> Result<(), i64> { Ok(()) }
     pub fn who() -> String { "a".into() }
     pub fn pin<T>(f: impl FnMut() -> Result<T, crate::fs::vfs::VfsError>) -> Result<T, crate::fs::vfs::VfsError> { { let mut f = f; f() } }
     pub fn hide(_: &str, _: &str, e: i64) -> i64 { e }
-    pub fn errno(_: crate::fs::vfs::VfsError, e: i64) -> i64 { e }
+    pub fn errno(v: crate::fs::vfs::VfsError, e: i64) -> i64 { if crate::fs::vfs::is_busy(&v) { -11 } else { e } }
     pub fn look_errno(_: crate::fs::vfs::VfsError) -> i64 { -5 }
     pub fn losses(_: &crate::fs::openobj::ObjRef) -> u32 { 0 }
     pub fn get(p: &super::LinuxProc, fd: u64) -> Option<alloc::sync::Arc<super::fd::Desc>> { p.fds.get(fd as usize).and_then(|s| s.as_ref()).map(|e| e.d.clone()) }
