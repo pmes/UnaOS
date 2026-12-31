@@ -5,7 +5,7 @@ builtins and `check/hello.c`; with `--cxx` the C++ libraries and `check/hello.cp
 tree. `mkpatch.sh --list` prints the numbers below. Our files are in `libc/` and `compiler-rt/` at the paths they have
 in LLVM's tree; the nearest system in it is Linux, and the shape is Linux's.
 
-## Every line of theirs that changed (+782 -66, 81 files)
+## Every line of theirs that changed (+793 -75, 81 files)
 
 Files under `libc/`:
 

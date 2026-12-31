@@ -773,7 +773,33 @@ Against: src/llvm-project of rust 76456a688bc0ed897fa23a677d4ddb5b3fdb575a
  #include "src/__support/common.h"
  #include "src/__support/macros/config.h"
  
-@@ -48,6 +50,7 @@
+@@ -26,7 +28,7 @@
+ namespace LIBC_NAMESPACE_DECL {
+ 
+ struct dl_phdr_info create_executable_info(ElfW(Ehdr) * executable_header) {
+-  // TODO: Calculate dlpi_addr in the PIE case and set dlpi_name for VDSO.
++  // TODO: Set dlpi_name for VDSO.
+   struct dl_phdr_info to_return;
+   to_return.dlpi_addr = 0;
+   to_return.dlpi_name = "";
+@@ -38,6 +40,16 @@
+   to_return.dlpi_subs = 0;
+   to_return.dlpi_tls_modid = 0;
+   to_return.dlpi_tls_data = nullptr;
++  // Where it is minus where it was linked. The first segment that is loaded
++  // begins with the header.
++  for (auto elf_headers :
++       cpp::span<const ElfW(Phdr)>(to_return.dlpi_phdr, to_return.dlpi_phnum)) {
++    if (elf_headers.p_type == PT_LOAD) {
++      to_return.dlpi_addr = reinterpret_cast<ElfW(Addr)>(executable_header) +
++                            elf_headers.p_offset - elf_headers.p_vaddr;
++      break;
++    }
++  }
+   return to_return;
+ }
+ 
+@@ -48,6 +60,7 @@
        create_executable_info(executable_header);
    int executable_return_code =
        callback(&executable_info, sizeof(executable_info), arg);
@@ -781,9 +807,18 @@ Against: src/llvm-project of rust 76456a688bc0ed897fa23a677d4ddb5b3fdb575a
    if (executable_return_code != 0)
      return executable_return_code;
  
-@@ -67,6 +70,9 @@
-     }
-   }
+@@ -58,15 +71,10 @@
+   if (vdso_header == nullptr)
+     return 0;
+   struct dl_phdr_info vdso_info = create_executable_info(vdso_header);
+-  for (auto elf_headers :
+-       cpp::span<const ElfW(Phdr)>(vdso_info.dlpi_phdr, vdso_info.dlpi_phnum)) {
+-    if (elf_headers.p_type == PT_LOAD) {
+-      vdso_info.dlpi_addr =
+-          reinterpret_cast<ElfW(Addr)>(vdso_header) - elf_headers.p_vaddr;
+-      break;
+-    }
+-  }
    return callback(&vdso_info, sizeof(vdso_info), arg);
 +#else
 +  return executable_return_code;
