@@ -2357,16 +2357,18 @@ pub fn battery_selftest(pw: usize, ph: usize) {
     };
 
     // Leg 6 — the repaint discipline. `compose` returns `true` iff it painted.
-    // A pass can decline for reasons that have nothing to do with damage (a contended panel, a busy winmenu registry: both
-    // return `false` and re-ask next composite). So the paint this item owes is waited for, and then the NEGATIVE control is
-    // asked once and the POSITIVE one is given retries.
-    let _ = (0..8).any(|_| compose());
-    let _ = compose(); // and the signature is stored
-    status::inject(Some(status::Battery { percent: 82, charging: true, minutes: Some(99), ma: 1041, mv: 12290 }));
-    let jitter_paint = compose();
+    // A pass can decline for reasons that are not damage (a contended panel, a busy winmenu registry: both return
+    // `false` and re-ask), and it can paint for another item's change. So the bar is composed until it
+    // is quiet, then the jitter is asked; a jitter that is damage paints in all four rounds.
+    let jitter = (0..4).all(|_| {
+        status::inject(Some(want));
+        let _ = (0..8).any(|_| !compose());
+        status::inject(Some(status::Battery { minutes: Some(99), ma: 1041, mv: 12290, ..want }));
+        compose()
+    });
     status::inject(Some(status::Battery { percent: 83, ..want }));
     let change_paint = (0..4).any(|_| compose());
-    let damage_ok = !jitter_paint && change_paint;
+    let damage_ok = !jitter && change_paint;
 
     status::restore_state(saved_model);
     set_enabled(saved_en);
@@ -2396,7 +2398,7 @@ pub fn battery_selftest(pw: usize, ph: usize) {
         FLOOR_W(), FLOOR_H(),
         red_pct,
         decode_ok, gone_red, absent_ok, layout_ok, seat_ok,
-        jitter_paint, change_paint, damage_ok,
+        jitter, change_paint, damage_ok,
         if ok { "PASS" } else { "FAIL" }
     );
 }

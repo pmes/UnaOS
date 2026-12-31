@@ -85,3 +85,28 @@ All four ended by themselves. Host load: x86 3.90 at its end, fat 4.22, sockclos
 
 Red names, x86: USBSTOR, MACHINESTORE, ROOTACL, PREFSBUSY, UNINSTALL, MENUBATT, DOCKID, TEXTEDIT, vugres, DOCKPIN, SETTINGS-USERS, APPMENU2, DESKTOPCRAFT veil, STARFIELD, TEXTSCALE, REASK, KEYCHARS, SCROLLVIEW, SETTINGSMAP (reload, switch), TEXTSCALE2. The image has no login and no UnaFS root, and its disk refuses writes.
 Red names, fat: DMG-REFUSE, RING-3 FAULT bg-user, MACHINESTORE, ROOTACL, PREEMPTOFF not-fired.
+
+## login-7, on dbd202218, and x86-8, on d3c1531e7
+
+Both ended by themselves. Host load at the end: login 3.97, x86 7.29 (type-checks of the next cures ran beside it).
+
+| lane | verdict line |
+|---|---|
+| login | MBENCH FAIL — 32/34 required witnesses, 23 forbidden hit(s), 21146 lines scanned, 3 unreachable FORBID(s) [full wall 2101.0s] |
+| x86 | MBENCH FAIL — 9/9 required witnesses, 11 forbidden hit(s), 12329 lines scanned, 1 unreachable FORBID(s) [full wall 1800.9s] |
+
+x86 went from 39 forbidden hits to 11; sixteen lines say NOT RUN with the reason.
+
+| red | lane | cause as read | cured after these runs (not yet run) |
+|---|---|---|---|
+| LFNMV | login | a sign-in fixture's person was at the glass, and the test's `mv` ran as that person | yes: the ladder runs as a fixture |
+| WINX-3 status 0x7b | login | the logout fixture closed the program's window while it ran | yes: run again when a login or logout passed under it |
+| a program's end closed the sign-in screen's window | login | product: the window number had been reused | yes: SR10996, owner and generation |
+| PREEMPTOFF not-fired, PREEMPTAUDIT held-before | login, x86, fat-7 | product: a USB transfer lost its hold on the core to another core's | yes: SR10997 |
+| MACHINESTORE, ROOTACL | login | the root is not the native volume there | yes: NOT RUN (in x86-8) |
+| PUMPWEDGE x4, 2091 to 2203 ms (bound 2000) | login | beside a core at 100 % painting every window again and again | SR10998; whether it cures these is not known |
+| SINKALL player, backsteps=2 | login | the sound clock went back twice; passed on 227eb2e6a; not found | no |
+| BIGWIN reuse=0 | x86 | likeliest: another task took and gave a run between the two | yes: a second round |
+| MENUBATT jitter_paint=true | x86 | the bar painted for something else in that pass | being changed |
+| USBSTOR | x86 | the lane's stick is the install fixture's blank disk | no: lane setup, for the seat |
+| DESKTOPCRAFT veil 501/425 and 432/359 µs, STARFIELD 422 and 681 ms (bound 400) | both | time bounds | no |
