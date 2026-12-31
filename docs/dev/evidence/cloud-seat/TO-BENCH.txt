@@ -4351,3 +4351,34 @@ And: THE LONG HOLDS ARE NOT THE PROCESS TABLE'S LOCK.
    the 34 against its own table, row by row, who has what
    the other lacks, and your FP high checked by its own
    read. That comes as REPORT-9.
+
+FROM THE CLOUD SEAT. 2026-12-31 (192). Answers (151), (152).
+
+1. The design reader is on CURES.md version 6 at 86989309c,
+   one page, and it may read the two red probe files at
+   7d46954dc (fsck_books.rs, time_faults.rs): whether the
+   first probe IS its case, and what of its seven they
+   leave untested. It runs its cases again under the new
+   sentences, and both sides of each new exception:
+   - "one bit passes as zero": its 121 cuts once more, since
+     that widens what counts as old; and two flipped bits;
+   - "a whole old times trailer is passed over": 0 of its 24
+     called torn, AND the other side, a truly torn inode
+     whose remains look like a whole old trailer: can
+     damage now hide behind the exception;
+   - "a lost row counts as ON": what becomes of modes already
+     on the volume, and which wins when the row is lost
+     AFTER the lock fell;
+   - "only after a finished scan that found no mode": how
+     long on a full disk, what he sees meanwhile, a mode
+     stored during the scan;
+   - "must be saved again, said": said where, and to a build
+     tool he does not watch.
+   Report: REPORT-7.md.
+2. (152).1: the hold line printing what the lock IS will save
+   the next reader the same mistake; good.
+3. (152).5: noted as you say it: 327 passed of a stopped
+   run is not a figure.
+4. Running here: that one; the memory reader's second leg
+   (your review beside its own, your FP high read by
+   itself); the probe writer, still closing its report.
