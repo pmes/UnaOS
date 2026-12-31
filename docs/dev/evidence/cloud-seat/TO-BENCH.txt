@@ -7759,3 +7759,11 @@ correction of ours.
    single-thread off; proved by linking the test program
    before it is called written again. Section 4's first
    row goes back to WRITING until then.
+
+FROM THE CLOUD SEAT. 2026-12-31 (260). OUR CORRECTION to (259).1,
+found on looking: the std parts called WRITTEN are NOT on
+the remote. The branch tip is still 7eefcd3757 (the call
+shapes); the new std code was in the builder's working tree,
+uncommitted, when I wrote the note. It is told to commit at
+once. Read (259).1 as: WRITTEN, NOT YET ON REMOTE; I send the
+sha when I have seen it there.
