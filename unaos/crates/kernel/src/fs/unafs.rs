@@ -304,7 +304,7 @@ impl SectorDevice for SdSectorDevice {
                 buf.len()
             )));
         }
-        self.own_disk()?; let _writing = super::copywatch::writing(lba, buf.len()); #[cfg(feature = "witness")] writeheal::refuse(lba, 1, true)?; let r = handle_write(self.handle, lba, buf); #[cfg(all(target_arch = "x86_64", feature = "wc"))] { rawrote::warm_drop(lba, 1); }
+        self.own_disk()?; let _writing = super::copywatch::writing(lba, buf.len()); #[cfg(feature = "witness")] let fake = writeheal::refuse(lba, 1, true); #[cfg(not(feature = "witness"))] let fake = Ok::<(), SectorError>(()); if fake.is_err() && !TXN_BUSY.load(Ordering::Relaxed) { return fake; } let r = if fake.is_err() { Err(BlockError::Busy) } else { handle_write(self.handle, lba, buf) }; writeheal::root_started(!matches!(r, Err(BlockError::Busy))); #[cfg(all(target_arch = "x86_64", feature = "wc"))] { rawrote::warm_drop(lba, 1); }
         if let Err(e) = &r { writeheal::refused(self.handle, e); writeheal::unsure(self.handle, e); }
         match &r { Ok(()) => self.ra.write_through(lba, buf), Err(_) => self.ra.invalidate() } // BOOT80: the window stays true to the medium
         match r {
@@ -987,14 +987,15 @@ fn with_unafs_attempt<R>(f: &mut impl FnMut(&mut KernelUnaFS) -> R, arm: bool, #
         // point of a CoW transaction — so comparing it across the closure answers exactly one
         // question: did anything this closure did reach the medium irrevocably? Read from the same
         // mount instance on both sides, inside one hold, so the comparison is meaningful.
-        writeheal::head(fs, guard_handle); let (gate0, doubt0) = (fs.gate_hits(), fs.root_write_in_doubt()); let commits_before = fs.commit_stats().commits; // UNWINDPOISON (SR10338): a mount one failed write closed asks the disk again before anything runs on it
+        writeheal::head(fs, guard_handle); let (gate0, doubt0) = (fs.gate_hits(), fs.root_write_in_doubt()); let commits_before = fs.commit_stats().commits; writeheal::root_started_take(); // UNWINDPOISON (SR10338): a mount one failed write closed asks the disk again before anything runs on it
         let r = f(fs);
         let busy = TXN_BUSY.swap(false, Ordering::Relaxed);
         let durable = fs.commit_stats().commits != commits_before; let clean = fs.ram_clean(); // UNWINDPOISON (SR10338): a busy READ left nothing in RAM: the mount is kept, only the call runs again
         // UNWINDPOISON (SR10338): a mount closed to writes is KEPT whatever failed on it: its RAM is the last saved state
         // (the crate put it back), a remount needs the very disk that does not answer, and reads go on meanwhile. A write
         // it refused only because the disk is busy runs again, as any call that met a busy disk.
-        let unsure = writeheal::unsure_take() || (!doubt0 && fs.root_write_in_doubt()); let (shut, wait) = writeheal::after(fs, busy, durable, fs.gate_hits() != gate0);
+        let unsure = writeheal::unsure_take() || (writeheal::root_started_take() && !doubt0 && fs.root_write_in_doubt()); // a record whose write never began is not in doubt: the call runs again
+         let (shut, wait) = writeheal::after(fs, busy, durable, fs.gate_hits() != gate0);
         // K9-PARITY: mid-staging FAILURE discard (SECURITY.md §K1 K9). A staged ACL persist that
         // fails partway (`native_acl_write_on` -> `request_mount_discard`) leaves UNCOMMITTED in-flight
         // transaction state on this shared, cached mount — the root never flipped (K3 durable-first: the
@@ -8199,6 +8200,19 @@ pub mod writeheal {
         }
     }
 
+    /// Did a write of the root record begin at the disk in this attempt? One refused as [`BlockError::Busy`] did not: no command was
+    /// issued, so the record there is the old one, whatever the crate's own look at a busy disk could not settle.
+    static ROOT_STARTED: AtomicBool = AtomicBool::new(false);
+
+    /// A single sector's write (only the root record is one) was asked for; `yes` = it began.
+    pub(super) fn root_started(yes: bool) {
+        ROOT_STARTED.fetch_or(yes, Ordering::Relaxed);
+    }
+
+    pub(super) fn root_started_take() -> bool {
+        ROOT_STARTED.swap(false, Ordering::Relaxed)
+    }
+
     pub(super) fn unsure_take() -> bool {
         UNSURE.swap(false, Ordering::Relaxed)
     }
@@ -8435,7 +8449,7 @@ pub mod writeheal {
     pub mod flaky {
         use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
-        const EACH_US: u64 = 20_000;
+        const EACH_US: u64 = 60_000;
         const BUSY_US: u64 = 3_000;
         static ON: AtomicBool = AtomicBool::new(false);
         static REFUSED: AtomicU32 = AtomicU32::new(0);
