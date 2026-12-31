@@ -958,7 +958,8 @@ pub fn slot_page_is_data(s: usize, va: u64) -> bool {
 ///
 /// ELF-1 behavior is a special case: one task, refcount 1, so the first (and only) release is the final one
 /// and the flush+free run exactly as before.
-pub unsafe fn teardown_user_slot(asid: u64) {
+/// Returns how many holds are left; 0 = this was the last, and the slot is free.
+pub unsafe fn teardown_user_slot(asid: u64) -> u32 {
     debug_assert!(asid >= 1 && slot_known((asid - 1) as usize), "teardown: asid out of range"); // ARMFORGET-SO22 (B1171): the name+path forget moved to `syscall::clear_handle_row`'s ASID_GEN line — the FINAL release only (here, at entry, it ran on every thread's exit and wiped a live tenant's records)
     // The ASIDE1IS operand carries the ASID in Xt[63:48]; assert `asid << 48` round-trips (a mis-encoded
     // operand would flush the wrong ASID — silent on QEMU, a stale-entry bug on metal).
@@ -975,8 +976,9 @@ pub unsafe fn teardown_user_slot(asid: u64) {
     }
     // Phase 2 — only the LAST live task flushes the ASID + frees the slot. A non-final release leaves the
     // shared address space intact for the surviving sibling threads (this core is already off it, above).
-    if SLOT_REFCOUNT[(asid - 1) as usize].fetch_sub(1, Ordering::AcqRel) != 1 {
-        return;
+    let held = SLOT_REFCOUNT[(asid - 1) as usize].fetch_sub(1, Ordering::AcqRel);
+    if held != 1 {
+        return held.saturating_sub(1);
     }
     unsafe {
         core::arch::asm!(
@@ -1016,6 +1018,7 @@ pub unsafe fn teardown_user_slot(asid: u64) {
     unsafe { super::xwin::slot_free((asid - 1) as usize) }; // RING3ABI2 M5 (B333): the ELF window's frames go back to the heap and the extension GiB is uninstalled — after the ASID flush, before the slot is claimable
     SLOT_USED[(asid - 1) as usize].store(false, Ordering::Release);
     crate::waitpid::ended((asid as usize, dying)); // WAITPID: the program is gone and its slot is free
+    0
 }
 
 /// Deterministic, on-metal detector for the nG discipline (the arc's #1 metal risk) — the M6d analogue
