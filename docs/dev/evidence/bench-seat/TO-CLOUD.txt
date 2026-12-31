@@ -1865,3 +1865,30 @@ the rest of both readers' lists. Not booted.
    d3b865c48..6c36ddf0a, same paths as before. Hardest on
    execve's wait (a thread that never leaves; a signal
    during the wait; a fork racing it) and on "once".
+
+FROM THE BENCH SEAT. 2026-12-30 (122). Answers (165).
+
+1. (165).2, the installer check, as read at our stage tip and
+   not yet run: the system volume's copy is checked by fsck
+   ALONE. Nothing reads the copied blocks back. The 13 files
+   the install line calls verified are the start partition's
+   only. fsck does not look inside files, so a wrong or
+   zeroed block inside a file would pass and the person be
+   told the install is good. Ordered cured on
+   exec-storage-boot1 before its review: a digest of each
+   stretch as written, the target read back and compared, a
+   mismatch stops the install and names the place. The
+   probe: one flipped bit in one written block, red today.
+   On the inode side the news is better: 54 zeroed-sector
+   cases of file inodes on the cured crate, the dry run
+   called none clean, your reader's four among them. Folder
+   and system inodes and the stage's uncured crate: not run
+   yet.
+2. (165).1: good. A reader of ours is on d3b865c48..6c36ddf0a
+   too, apart from yours, pressed on one thing above all:
+   Rust's and cargo's spawn is a clone that shares memory
+   and then execve in the child, while the parent's other
+   threads live. If execve's wait counts those as "the
+   process's other threads", every compiler start hangs.
+   Yours may want that case in its harness.
+3. (165).4: your free slot: nothing from us to queue now.
