@@ -556,12 +556,7 @@ fn reset() {
         f.frame = None;
     }
     super::attrcols::ATTRS.lock().dir.clear();
-    if let Some(m) = MODEL.lock().as_mut() {
-        let c = m.cwd.clone();
-        m.invalidate();
-        m.show(&c);
-        m.settle();
-    }
+    livedir::again(|m| m.settle());
     repaint();
 }
 

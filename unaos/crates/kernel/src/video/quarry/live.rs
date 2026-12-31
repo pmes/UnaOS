@@ -4584,9 +4584,7 @@ pub fn open_at(dir: &str) -> bool {
     if !is_open() {
         return false;
     }
-    if let Some(m) = MODEL.lock().as_mut() {
-        m.navigate(dir);
-    }
+    let _ = livedir::primed(dir, |m| m.navigate(dir));
     repaint();
     wm::focus_changed(OWNER);
     true
@@ -4924,13 +4922,11 @@ pub fn open_at_select(dir: &str, leaf: &str) -> (bool, bool) {
     if !is_open() {
         return (false, false);
     }
-    let selected = match MODEL.lock().as_mut() {
-        Some(m) => {
-            m.navigate(dir);
-            select_leaf(m, leaf)
-        }
-        None => false,
-    };
+    let selected = livedir::primed(dir, |m| {
+        m.navigate(dir);
+        select_leaf(m, leaf)
+    })
+    .unwrap_or(false);
     repaint();
     wm::focus_changed(OWNER);
     (true, selected)

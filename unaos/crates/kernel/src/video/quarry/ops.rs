@@ -572,10 +572,7 @@ fn cwd() -> Option<String> {
 
 /// Re-read the listing and (optionally) select `name`.
 fn refresh(select: Option<&str>) {
-    if let Some(m) = MODEL.lock().as_mut() {
-        let c = m.cwd.clone();
-        m.invalidate();
-        m.show(&c);
+    livedir::again(|m| {
         if let Some(n) = select {
             if let Some(i) = m.list.iter().position(|e| e.name.eq_ignore_ascii_case(n)) {
                 m.list_sel = i;
@@ -583,7 +580,7 @@ fn refresh(select: Option<&str>) {
         }
         m.status = None;
         m.settle();
-    }
+    });
 }
 
 /// READSIDE10 (SR10256): the Trash's records could not be read: the window's status line says so (never "no items").
@@ -837,12 +834,11 @@ fn do_show_trash() {
         refuse_notice("the Trash is empty (nothing has been trashed yet)");
         return;
     }
-    if let Some(m) = MODEL.lock().as_mut() {
-        m.invalidate();
+    let _ = livedir::primed(&td, |m| {
         m.show(&td);
         m.status = None;
         m.settle();
-    }
+    });
 }
 
 /// Restore the selected Trash row to its original path (refused, with a NOTICE, if the folder is gone).

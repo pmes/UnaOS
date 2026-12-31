@@ -401,18 +401,15 @@ pub fn selftest_media(mt: &crate::fs::vfs::MountTable, path: &str, size: u64, mt
 
 /// Re-read the listing (keeping the selected row) and repaint.
 fn relist() {
-    if let Some(m) = MODEL.lock().as_mut() {
-        let sel = m.list.get(m.list_sel).map(|e| e.name.clone());
-        let c = m.cwd.clone();
-        m.invalidate();
-        m.show(&c);
+    let sel = MODEL.lock().as_ref().and_then(|m| m.list.get(m.list_sel).map(|e| e.name.clone()));
+    livedir::again(|m| {
         if let Some(n) = sel {
             if let Some(i) = m.list.iter().position(|e| e.name == n) {
                 m.list_sel = i;
             }
         }
         m.settle();
-    }
+    });
     repaint();
 }
 

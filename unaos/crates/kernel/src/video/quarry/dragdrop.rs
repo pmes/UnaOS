@@ -25,7 +25,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use super::{fill, join, leaf, sidebar, theme, toolbar, wm, Model, NodeKind, Pane, Rect, MODEL, WIN};
+use super::{fill, join, leaf, livedir, sidebar, theme, toolbar, wm, Model, NodeKind, Pane, Rect, MODEL, WIN};
 use crate::video::dnd::{self, Action, Kind, Payload, Target};
 use core::sync::atomic::Ordering;
 
@@ -202,12 +202,7 @@ fn mounts() -> Vec<String> {
 
 /// Re-read the shown folder and the sidebar after a drop; repaint.
 fn refresh_after() {
-    if let Some(m) = MODEL.lock().as_mut() {
-        let c = m.cwd.clone();
-        m.invalidate();
-        m.show(&c);
-        m.settle();
-    }
+    livedir::again(|m| m.settle());
     sidebar::refresh(true);
     super::repaint();
 }

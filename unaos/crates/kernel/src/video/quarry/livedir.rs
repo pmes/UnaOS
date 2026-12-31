@@ -452,6 +452,57 @@ fn open_task(_: usize) {
     OPENER.work(nav_read);
 }
 
+/// `show` the folder `dir`: it is read here, on the calling task, with no lock held, and `show` then runs under MODEL and finds it in the
+/// cache. The drawing task spins for MODEL, and a task that is not it waits for a disk for up to 30 s (SR10885, review's open point 1).
+/// A folder no disk answered about is shown as it is on the glass, or with a sentence, and the pass asks again. `None`: no window.
+pub(super) fn primed<R>(dir: &str, show: impl FnOnce(&mut Model) -> R) -> Option<R> {
+    let (at_gen, at_hard) = (volume_gen(), hard_gen());
+    let here = MODEL.lock().as_ref()?.cwd == dir;
+    let mut paths = alloc::vec![String::from(dir)];
+    if here && toolbar::view() == View::List {
+        paths.extend(open_set(dir).iter().map(|rel| join(dir, rel)));
+    }
+    let read = read_paths(&paths, None);
+    let silent = !read.held.is_empty();
+    let pre = if read.held.iter().any(|p| p == dir) { Vec::new() } else { alloc::vec![pre_read(dir)] };
+    let _ = super::sidebar::refresh_as(at_gen, false);
+    let mut g = MODEL.lock();
+    let m = g.as_mut()?;
+    if hard_gen() != at_hard {
+        SEEN.store(u64::MAX, Ordering::Release); // another person, or a volume went: nothing of this read is shown
+        return None;
+    }
+    let _as_of = AsOf::at(at_gen);
+    m.invalidate();
+    for e in read.ents {
+        m.cache_put(at_gen, e);
+    }
+    for p in read.held {
+        let shown = m.cwd == p;
+        let rows: Vec<DirEnt> = if shown { m.list.iter().filter(|e| !e.name.contains('/')).cloned().collect() } else { Vec::new() };
+        let err = if shown { None } else { read.word.map(String::from) };
+        m.cache_put(at_gen, CacheEnt { path: p, is_dir: true, rows, err });
+    }
+    pre_set(pre);
+    let out = show(m);
+    pre_clear();
+    if silent {
+        SEEN.store(u64::MAX, Ordering::Release);
+    }
+    Some(out)
+}
+
+/// The open folder again, after a change of the window's own, and `then` with it.
+pub(super) fn again(then: impl FnOnce(&mut Model)) {
+    let Some(dir) = MODEL.lock().as_ref().map(|m| m.cwd.clone()) else { return };
+    let _ = primed(&dir, |m| {
+        if m.cwd == dir {
+            m.show(&dir);
+        }
+        then(m);
+    });
+}
+
 /// Is the calling task one of the readers?
 pub(super) fn on_reader() -> bool {
     crate::arch::sched::current_name().is_some_and(|n| n == LISTER.name || n == OPENER.name)

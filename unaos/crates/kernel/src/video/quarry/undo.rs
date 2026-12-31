@@ -477,13 +477,10 @@ fn refused_toast(verb: Verb, text: &str, back: bool) {
 
 /// Re-read the shown folder and say what happened in the status line (Quarry may be closed: then nothing).
 fn refresh(said: String) {
-    if let Some(m) = MODEL.lock().as_mut() {
-        let c = m.cwd.clone();
-        m.invalidate();
-        m.show(&c);
+    livedir::again(|m| {
         m.status = Some(said);
         m.settle();
-    }
+    });
 }
 
 /// Pop the newest entry of one stack (when `seq` is given, only if it is that entry), apply it, and move it to the
