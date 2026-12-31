@@ -916,6 +916,9 @@ enum Attempt<R> {
     /// The transaction hit a transient `Busy` and left NOTHING durable behind; the cached mount has
     /// already been marked stale inside the hold, so a fresh attempt starts from the committed root.
     Restart,
+    /// Another task took the commit ticket between the wait for it and this hold: nothing was tried.
+    #[cfg(all(target_arch = "x86_64", feature = "wc"))]
+    Taken,
 }
 
 /// Run `f` against the one coherent mount, mounting on demand.
@@ -933,7 +936,7 @@ enum Attempt<R> {
 /// `Busy` is RESTARTED — see [`with_unafs`]'s restart loop and [`TXN_BUSY_ATTEMPTS`].
 fn with_unafs_attempt<R>(f: &mut impl FnMut(&mut KernelUnaFS) -> R, arm: bool, #[cfg(all(target_arch = "x86_64", feature = "wc"))] tk: &lockcensus::Take) -> Attempt<R> {
     attempt_span(arm, || { #[cfg(all(target_arch = "x86_64", feature = "wc"))] { if !crate::video::renderwedge::wait_unlocked(&MOUNT, crate::video::renderwedge::W_UNAFS) { return Attempt::Settled(Err(MountError::Busy)); } } #[cfg(all(target_arch = "x86_64", feature = "wc"))] let _rel = tk.release(); // RENDERWEDGE (B520): the RENDER task's acquire of the mount is bounded (MOUNT_BOUND_MS) — f28's wedge was this masked spin with no bound; past it `[render] wait-timeout what=unafs-mount` and a clean Busy (nothing was touched). Every other caller is unchanged. ⚠ SAME-LINE fold: line :794's `MOUNT.lock()` keeps its line and column (its `#[track_caller]` site)
-        let mut guard = MOUNT.lock(); #[cfg(all(target_arch = "x86_64", feature = "wc"))] { tk.took(); }                         let _own = crate::lockowner::own(crate::lockowner::UNAFS); #[cfg(all(target_arch = "x86_64", feature = "wc"))] if splitwrite::ticket_foreign() { return Attempt::Restart; } #[cfg(target_arch = "x86_64")] mount_poison_check(&mut *guard); // POISON2 (B846) MOUNTPOISON: a dead holder's mark discards the in-RAM instance before anything reads it (file tail; LINE-NEUTRAL, before this comment). UNAFSWRITE (B825): another task's commit is writing with MOUNT released — leave MOUNT untouched and restart (LINE-NEUTRAL, before this comment). STACKGUARD2 (B403): the holder, released if it overflows mid-transaction
+        let mut guard = MOUNT.lock(); #[cfg(all(target_arch = "x86_64", feature = "wc"))] { tk.took(); }                         let _own = crate::lockowner::own(crate::lockowner::UNAFS); #[cfg(all(target_arch = "x86_64", feature = "wc"))] if splitwrite::ticket_foreign() { return Attempt::Taken; } #[cfg(target_arch = "x86_64")] mount_poison_check(&mut *guard); // POISON2 (B846) MOUNTPOISON: a dead holder's mark discards the in-RAM instance before anything reads it (file tail; LINE-NEUTRAL, before this comment). UNAFSWRITE (B825): another task's commit is writing with MOUNT released — leave MOUNT untouched and restart (LINE-NEUTRAL, before this comment). STACKGUARD2 (B403): the holder, released if it overflows mid-transaction
         // UNAFSTXN: open the attempt's contention window, INSIDE the hold. Clearing it before the
         // acquire would be an SMP bug: a core waiting on `MOUNT` would wipe the latch belonging to
         // the transaction currently running under it. Under the lock the flag is serialized with
@@ -1049,8 +1052,12 @@ fn with_unafs_attempt<R>(f: &mut impl FnMut(&mut KernelUnaFS) -> R, arm: bool, #
     let mut start = crate::arch::now_cycles(); let _np = crate::drivers::block::NoPark::hold(); // BLKBUSY (SR10274): an attempt runs masked under MOUNT, so no claim inside it parks (its 8 restarts stay as before). LINE-NEUTRAL
     let budget = crate::arch::hw_wait_budget();
     let mut restarts: u32 = 0;
-    for _ in 0..TXN_BUSY_ATTEMPTS {
-        #[cfg(all(target_arch = "x86_64", feature = "wc"))] { let w = crate::arch::now_cycles(); if !splitwrite::ticket_wait() { break; } start = start.wrapping_add(crate::arch::now_cycles().wrapping_sub(w)); } if let Err(e) = prebind() { note_txn_restarts(restarts, true); return Err(e); } match { let t_mask = crate::hidstall::now_us(); #[cfg(all(target_arch = "x86_64", feature = "wc"))] let tk = lockcensus::Take::open_at(t_mask);                                                                                                                                   let arm = attempt_arm(read); #[cfg(all(target_arch = "x86_64", feature = "wc"))] let a = with_unafs_attempt(&mut f, arm, &tk);                 #[cfg(not(all(target_arch = "x86_64", feature = "wc")))] let a = with_unafs_attempt(&mut f, arm); note_attempt(arm, t_mask); #[cfg(all(target_arch = "x86_64", feature = "wc"))] { drop(tk); }                                 a } { // HIDSTALL (B485): the attempt's IRQ-masked span, on the stall line as `masked_ms=`
+    let mut tries: u32 = 0;
+    #[cfg(all(target_arch = "x86_64", feature = "wc"))]
+    let waited = splitwrite::TicketWait::new(); // one clock for the whole call: a lost race is waited for again, not counted (SR10885, review M1)
+    while tries < TXN_BUSY_ATTEMPTS {
+        tries += 1;
+        #[cfg(all(target_arch = "x86_64", feature = "wc"))] { let w = crate::arch::now_cycles(); if !waited.wait() { break; } start = start.wrapping_add(crate::arch::now_cycles().wrapping_sub(w)); } if let Err(e) = prebind() { note_txn_restarts(restarts, true); return Err(e); } match { let t_mask = crate::hidstall::now_us(); #[cfg(all(target_arch = "x86_64", feature = "wc"))] let tk = lockcensus::Take::open_at(t_mask);                                                                                                                                   let arm = attempt_arm(read); #[cfg(all(target_arch = "x86_64", feature = "wc"))] let a = with_unafs_attempt(&mut f, arm, &tk);                 #[cfg(not(all(target_arch = "x86_64", feature = "wc")))] let a = with_unafs_attempt(&mut f, arm); note_attempt(arm, t_mask); #[cfg(all(target_arch = "x86_64", feature = "wc"))] { drop(tk); }                                 a } { // HIDSTALL (B485): the attempt's IRQ-masked span, on the stall line as `masked_ms=`
             Attempt::Settled(out) => {
                 if restarts > 0 {
                     note_txn_restarts(restarts, true);
@@ -1063,6 +1070,14 @@ fn with_unafs_attempt<R>(f: &mut impl FnMut(&mut KernelUnaFS) -> R, arm: bool, #
                 return out;
             }
             Attempt::Restart => {}
+            #[cfg(all(target_arch = "x86_64", feature = "wc"))]
+            Attempt::Taken => {
+                if !waited.lost() {
+                    break;
+                }
+                tries -= 1;
+                continue;
+            }
         }
         restarts += 1;
         if crate::arch::now_cycles().wrapping_sub(start) >= budget {
@@ -4603,19 +4618,37 @@ pub mod splitwrite {
 
     /// :900 fold — wait (bounded) until no other task holds the ticket; `false` = the bound passed.
     pub(super) fn ticket_wait() -> bool {
-        if !ticket_foreign() {
-            return true;
+        TicketWait::new().wait()
+    }
+
+    /// The waits of one call for the ticket, under one bound from its first wait on: commits that come back to back do not make a
+    /// reader that lost the race give up, and it does not begin a new bound each time either.
+    pub(super) struct TicketWait(core::cell::Cell<u64>);
+
+    impl TicketWait {
+        pub(super) fn new() -> Self {
+            TicketWait(core::cell::Cell::new(0))
         }
-        let (t0, bound) = (now_us(), ticket_bound_us());
-        while ticket_foreign() {
-            if now_us().saturating_sub(t0) >= bound {
-                return false;
+
+        /// The race was lost: `true` = there is time to wait again.
+        pub(super) fn lost(&self) -> bool {
+            if self.0.get() == 0 {
+                self.0.set(now_us().max(1));
             }
-            if !pause() {
-                return false; // TICKETPREEMPT (B844): masked — Busy now
-            }
+            now_us().saturating_sub(self.0.get()) < ticket_bound_us()
         }
-        true
+
+        pub(super) fn wait(&self) -> bool {
+            while ticket_foreign() {
+                if !self.lost() {
+                    return false;
+                }
+                if !pause() {
+                    return false; // TICKETPREEMPT (B844): masked — Busy now
+                }
+            }
+            true
+        }
     }
 
     pub(super) fn ticket_take(me: u64) -> bool {
