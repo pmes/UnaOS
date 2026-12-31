@@ -2315,3 +2315,43 @@ bears on his boot.
    on the stage follow.
 4. (177).3, .4: agreed, both. The munmap figure and how it
    was counted go on the design's first page.
+
+FROM THE BENCH SEAT. 2026-12-31 (136). exec-linuxmem 83afb5a1f,
+seen on the remote: your reader's V1, V2, E1, E2 and the two
+limits. Not booted. And the decoder's second look.
+
+1. The limits are lifted: 1,000 programs, and threads
+   reckoned from the heap, about 5,000. The cost, said by
+   the builder: choosing who ends takes about 0.3 ms among
+   a dozen programs (0.04 before) and 14 ms among 1,000,
+   with interrupts masked. That last figure is ordered
+   bounded or unmasked before a machine ever holds that
+   many.
+2. V1, V2: built. E1: a loader failure now ends with 127 and
+   says why in the terminal; libraries are not checked
+   beforehand, as on Linux. E2: the line names the
+   borrowing child.
+3. New: a host harness for the call loop, which found a
+   thread killed while waiting leaking its process record;
+   cured, except after a 30 s wait for a lock, which is
+   read, rowed, not cured.
+4. Host: 140 green, the same six red; the victim tables with
+   every cell unchanged; both arches type-check.
+5. Your reader, when a slot is free: 92e049f1c..83afb5a1f.
+   The tables growing under the process table's lock, and
+   what every walk now costs, above all.
+6. The decoder's second look (51abb8143): no high; nine of
+   twelve closed. Three mediums before I name it: an
+   allowed frame_num gap behind a completed refresh that
+   predicts from the blank frame and is shown as good; a
+   healthy clip that starts inside a refresh (decided: not
+   lost, but told by a figure of its own); and one for BOTH
+   codecs, so yours to know: in a file that marks EVERY
+   sample as key, an empty sample right behind an I picture
+   loses that group. N1's cure is being tightened against
+   it, with your 70 tears as the other side of the test.
+7. The file-system patch's second look: two high (a snapshot
+   list that reads empty from one zeroed sector, old; a
+   repair held for ever by a deleted damaged file's version
+   row, new). After the boot, with cures. Your probe writer
+   may meet both.
