@@ -473,6 +473,20 @@ struct LoadedState {
 const SECOND: u64 = 1_000_000_000;
 /// A clock someone set this far behind a volume takes the volume's times back with it (nanoseconds, as every bound here).
 const A_DAY: u64 = 86_400 * SECOND;
+/// The most seconds the volume's own round-ups may put its last time ahead ([`UnaFS::whole`]).
+const LEAD_MOST: u8 = 2;
+
+/// The next nanosecond.
+fn after(t: Stamp) -> Stamp {
+    if t.ns < 999_999_999 { Stamp { secs: t.secs, ns: t.ns + 1 } } else { Stamp { secs: t.secs.saturating_add(1), ns: 0 } }
+}
+
+/// The round-ups that may be in a mark read from the disk (SR10906): a round-up leaves a whole second and each change after it
+/// adds one nanosecond, so a mark within a million of a whole second may hold all of them. Any other one is a clock's.
+fn lead_of(last: Stamp) -> u8 {
+    if last != Stamp::default() && last.ns < 1_000_000 { LEAD_MOST } else { 0 }
+}
+
 /// The most folders [`UnaFS::no_room_under`] remembers one by one; past it the answer is yes for every folder.
 const NO_ROOM_MOST: usize = 64;
 
@@ -576,9 +590,12 @@ pub struct UnaFS<D: BlockDevice> {
     tree_no: u64,
     /// The highest time given on this volume (SR10806), begun from the root's ([`RootRecord::last`]) and saved with each commit.
     last: Stamp,
-    /// How often it was rounded up to a whole second since the clock was last above it ([`whole`](Self::whole)).
-    rounded: u8,
-    /// What this mount has said about its times: 1 = the clock is behind, 2 = files without room past the cap, 4 = a file without room.
+    /// How many seconds of it are the volume's own round-ups ([`whole`](Self::whole)), not a clock's: 0 to [`LEAD_MOST`]. After
+    /// a mount what the mark itself tells ([`lead_of`]).
+    lead: u8,
+    /// The clock's last reading; (0, 0) = none yet.
+    clock: Stamp,
+    /// What this mount has said about its times: 1 = the clock is behind, 2 = files without room past the cap, 4 = a file without room, 8 = no clock is set.
     said: u8,
     /// The folders of the files that were written without room for exact times in this mount; 0 = any.
     no_room: BTreeSet<u64>,
@@ -1427,7 +1444,8 @@ impl<D: BlockDevice> UnaFS<D> {
             changes: BTreeMap::new(),
             tree_no: next_change(),
             last: Stamp::default(),
-            rounded: 0,
+            lead: 0,
+            clock: Stamp::default(),
             said: 0,
             no_room: BTreeSet::new(),
             root: RootRecord {
@@ -1638,7 +1656,8 @@ impl<D: BlockDevice> UnaFS<D> {
             changes: BTreeMap::new(),
             tree_no: next_change(),
             last: loaded.root.last,
-            rounded: 0,
+            lead: lead_of(loaded.root.last),
+            clock: Stamp::default(),
             said: 0,
             no_room: BTreeSet::new(),
             root: loaded.root,
@@ -2027,8 +2046,8 @@ impl<D: BlockDevice> UnaFS<D> {
         }
         self.device.flush().map_err(|_| FileSystemError::MustRemount)?;
         let loaded = Self::load_committed(&mut self.device, &self.superblock).map_err(|_| FileSystemError::MustRemount)?;
+        self.take_last(loaded.root.last);
         self.root = loaded.root;
-        self.last = self.last.max(loaded.root.last);
         self.active_slot = loaded.active_slot;
         self.imap = loaded.imap;
         self.new_view();
@@ -2133,6 +2152,14 @@ impl<D: BlockDevice> UnaFS<D> {
         self.tree_no = next_change();
     }
 
+    /// The mark of a tree loaded again, before `root` is replaced. The one this mount already had is no news: after the volume went
+    /// back with the clock it is the higher one, and taking it would go back, and say so, once more (SR10906).
+    fn take_last(&mut self, last: Stamp) {
+        if last != self.root.last && last > self.last {
+            (self.last, self.lead) = (last, lead_of(last));
+        }
+    }
+
     /// The highest time this volume has given; (0, 0) = none.
     pub fn last_stamp(&self) -> Stamp {
         self.last
@@ -2146,6 +2173,8 @@ impl<D: BlockDevice> UnaFS<D> {
     /// * a clock that someone set lies a day or more behind: the volume's times were wrong, not late. The clock's, and the volume's
     ///   last time goes back with it, which is said. Less than a day, or a clock nobody set, and the times go on from the last
     ///   one, said once a mount: an edit is never missed for it, but a file brought in with its own date can be.
+    /// * no clock is set, or it could not be read this moment: one nanosecond after the last; on a volume that has none, the day this
+    ///   system was made ([`crate::clock::set_floor`]). Never 0.
     /// * a clock without nanoseconds: its seconds as they are, in no order.
     pub fn stamp(&mut self) -> Stamp {
         self.stamp_at(crate::clock::read())
@@ -2155,23 +2184,32 @@ impl<D: BlockDevice> UnaFS<D> {
         if !now.fine {
             return now.at;
         }
+        if !now.is_reading() {
+            // FINETIMES2 (SR10905): no clock is set, or its lock was held. The order is kept all the same.
+            if !now.sure && self.said & 8 == 0 {
+                self.said |= 8;
+                crate::warnlog::warn("[UNAFS] :: no clock is set: file times of this volume go on from its last one, and their dates are too early");
+            }
+            self.last = if self.last == Stamp::default() { crate::clock::floor() } else { after(self.last) };
+            return self.last;
+        }
+        self.clock = now.at;
         if now.at > self.last {
-            self.rounded = 0;
+            self.lead = 0;
             self.last = now.at;
-        } else if self.last != Stamp::default() {
+        } else {
             let behind = self.last.since(now.at);
-            if behind >= (2 + self.rounded as u64) * SECOND && self.said & 1 == 0 {
+            let own = self.lead as u64 * SECOND; // not the clock's doing
+            if behind >= 2 * SECOND + own && self.said & 1 == 0 {
                 self.said |= 1;
                 crate::warnlog::warn(&format!("[UNAFS] :: the clock is {} s behind the last file time of this volume; a file brought in with its own date may look older than what was built from it, and a build may miss it", behind / SECOND));
             }
-            if now.sure && behind >= A_DAY {
+            if now.sure && behind >= A_DAY + own {
                 crate::warnlog::warn("[UNAFS] :: file times of this volume go back with the clock: files changed from now on look older than those before it");
-                self.rounded = 0;
+                self.lead = 0;
                 self.last = now.at;
-            } else if self.last.ns < 999_999_999 {
-                self.last.ns += 1;
             } else {
-                self.last = Stamp { secs: self.last.secs.saturating_add(1), ns: 0 };
+                self.last = after(self.last);
             }
         }
         self.last
@@ -2191,7 +2229,8 @@ impl<D: BlockDevice> UnaFS<D> {
     }
 
     /// The whole second that stands for `t` in an inode without room for nanoseconds: the next one, and no later time given on the
-    /// volume is below it. Twice at most before the clock has passed it, so that such files cannot run away from the clock;
+    /// volume is below it. Never past the clock's second and [`LEAD_MOST`] more, or, when the clock is far behind, never more than
+    /// that many round-ups in all, so that such files cannot run away from the clock, over mounts neither (SR10906);
     /// then `t`'s own second, which may be equal to or below earlier times, and is said.
     fn whole(&mut self, t: Stamp) -> u64 {
         let next = t.secs.saturating_add(1);
@@ -2199,14 +2238,14 @@ impl<D: BlockDevice> UnaFS<D> {
             return t.secs;
         }
         if next > self.last.secs {
-            if self.rounded >= 2 {
+            if self.lead >= LEAD_MOST && next > self.clock.secs.saturating_add(LEAD_MOST as u64) {
                 if self.said & 2 == 0 {
                     self.said |= 2;
                     crate::warnlog::warn("[UNAFS] :: files without room for exact times are changing faster than one a second: a build here may miss an edit");
                 }
                 return t.secs;
             }
-            self.rounded += 1;
+            self.lead = (self.lead + 1).min(LEAD_MOST);
             self.last = Stamp { secs: next, ns: 0 };
         }
         next
@@ -3241,9 +3280,15 @@ impl<D: BlockDevice> UnaFS<D> {
         {
             self.note_no_room(inode);
             let mut i = inode.clone();
-            for (secs, ns) in [(&mut i.ctime, &mut i.ctime_ns), (&mut i.mtime, &mut i.mtime_ns), (&mut i.atime, &mut i.atime_ns)] {
-                (*secs, *ns) = (self.whole(Stamp { secs: *secs, ns: *ns }), 0);
-            }
+            // FINETIMES2 (SR10902): only a time this change gave is rounded up. It is the volume's last one, or the ctime of a
+            // change not committed yet. Another one, of an earlier change or of a program, keeps its second.
+            let (last, c) = (self.last, Stamp { secs: i.ctime, ns: i.ctime_ns });
+            let given = |t: Stamp| t == last || (t == c && c > self.root.last);
+            let (m, a) = (Stamp { secs: i.mtime, ns: i.mtime_ns }, Stamp { secs: i.atime, ns: i.atime_ns });
+            let (up_m, up_a) = (given(m), given(a));
+            (i.ctime, i.ctime_ns) = (self.whole(c), 0);
+            (i.mtime, i.mtime_ns) = (if up_m { self.whole(m) } else { m.secs }, 0);
+            (i.atime, i.atime_ns) = (if up_a { self.whole(a) } else { a.secs }, 0);
             whole = Some(i);
         }
         let block = self.encode_inode_block(whole.as_ref().unwrap_or(inode))?;
@@ -3967,7 +4012,7 @@ impl<D: BlockDevice> UnaFS<D> {
     /// root returned EIO, SYSKAT2 check 19). Growing zero-extends through
     /// `write_data`; shrinking releases every block past the new end and CoWs
     /// a partial tail block with the bytes past `new_size` zeroed, so a later
-    /// grow reads zeros, never the old tail. One transaction.
+    /// grow reads zeros, never the old tail. One transaction. The size the file already has gives it new times all the same.
     /// UNAFSPERMIT (SR10262): a full volume removes a version only inside a permit, as
     /// [`write_data`](Self::write_data).
     pub fn truncate_data(&mut self, inode_id: u64, new_size: u64) -> Result<(), FileSystemError> {
@@ -3984,7 +4029,10 @@ impl<D: BlockDevice> UnaFS<D> {
     fn truncate_data_once(&mut self, inode_id: u64, new_size: u64) -> Result<(), FileSystemError> {
         let mut inode = self.read_inode(inode_id)?;
         if new_size == inode.size {
-            return Ok(());
+            // FINETIMES2 (SR10901): `: > stamp` on an empty stamp file. Nothing is replaced, so no version is kept; the times are.
+            self.stamp_data(&mut inode);
+            self.write_inode(&inode)?;
+            return self.maybe_commit();
         }
         if new_size > inode.size {
             if new_size > self.volume_bytes() {
@@ -6022,8 +6070,8 @@ impl<D: BlockDevice> UnaFS<D> {
 
     /// Take a loaded committed state whole: root, inode map, refcount map.
     fn adopt(&mut self, loaded: LoadedState) {
+        self.take_last(loaded.root.last);
         self.root = loaded.root;
-        self.last = self.last.max(loaded.root.last);
         self.active_slot = loaded.active_slot;
         self.imap = loaded.imap;
         self.new_view();
@@ -7260,7 +7308,9 @@ impl<D: BlockDevice> UnaFS<D> {
         self.txn_guard(|fs| fs.set_times_staged(inode_id, at(ctime), at(mtime), at(atime)))
     }
 
-    /// [`set_times`](Self::set_times) with nanoseconds. A file whose inode has no room for them keeps the seconds given.
+    /// [`set_times`](Self::set_times) with nanoseconds. A file whose inode has no room for them keeps the seconds given, which
+    /// is said. "Now" is [`stamp`](Self::stamp), asked in the same hold and handed on unchanged: a time equal to
+    /// [`last_stamp`](Self::last_stamp) is the volume's own, and without room it is the next whole second, as for every change.
     pub fn set_stamps(&mut self, inode_id: u64, ctime: Stamp, mtime: Stamp, atime: Stamp) -> Result<(), FileSystemError> {
         self.txn_guard(|fs| fs.set_times_staged(inode_id, ctime, mtime, atime))
     }
@@ -7270,12 +7320,19 @@ impl<D: BlockDevice> UnaFS<D> {
             return Err(InodeError::BadMeta("nanoseconds past the second").into());
         }
         let mut inode = self.read_inode(inode_id)?;
-        (inode.ctime, inode.mtime, inode.atime) = (ctime.secs, mtime.secs, atime.secs);
-        if inode.ns_fits(inode.meta_bytes().len(), self.superblock.spill_capable())? {
-            (inode.ctime_ns, inode.mtime_ns, inode.atime_ns) = (ctime.ns, mtime.ns, atime.ns);
-        } else {
-            (inode.ctime_ns, inode.mtime_ns, inode.atime_ns) = (0, 0, 0);
+        let mut t = [ctime, mtime, atime];
+        if self.superblock.indexed() && !inode.ns_fits(inode.meta_bytes().len(), self.superblock.spill_capable())? {
+            // FINETIMES2 (SR10903): "now" is the time the volume gave last: `write_inode` rounds it up. One a program chose is cut.
+            let mut cut = false;
+            for t in t.iter_mut().filter(|t| **t != self.last && t.ns != 0) {
+                (t.ns, cut) = (0, true);
+            }
+            if cut {
+                self.note_no_room(&inode);
+            }
         }
+        (inode.ctime, inode.mtime, inode.atime) = (t[0].secs, t[1].secs, t[2].secs);
+        (inode.ctime_ns, inode.mtime_ns, inode.atime_ns) = (t[0].ns, t[1].ns, t[2].ns);
         self.write_inode(&inode)?;
         self.maybe_commit()
     }

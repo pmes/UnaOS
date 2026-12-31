@@ -406,8 +406,19 @@ pub fn try_unix_now() -> Option<u64> {
 
 /// The same with the nanoseconds of the second and the anchor's source, all of one reading (SR10806).
 pub fn try_unix_fine() -> Option<(u64, u32, ClockSource)> {
-    let guard = UNIX_ANCHOR.try_lock()?;
-    let a = guard.as_ref()?;
+    unix_fine_within(1).flatten()
+}
+
+/// [`try_unix_fine`] for a caller that must tell the two apart (SR10904): `None` = the anchor's lock was held at each of `tries`
+/// looks, `Some(None)` = no clock is set. Bounded, so it may be asked with interrupts masked: a holder on this same core never lets go.
+pub fn unix_fine_within(tries: u32) -> Option<Option<(u64, u32, ClockSource)>> {
+    let guard = (0..tries).find_map(|n| {
+        if n > 0 {
+            core::hint::spin_loop();
+        }
+        UNIX_ANCHOR.try_lock()
+    })?;
+    let Some(a) = guard.as_ref() else { return Some(None) };
     let (secs, ns) = match monotonic() {
         Some((ticks, freq)) => {
             let t = ticks.wrapping_sub(a.anchor_ticks);
@@ -415,7 +426,7 @@ pub fn try_unix_fine() -> Option<(u64, u32, ClockSource)> {
         }
         None => (0, 0), // no calibrated counter (x86 pre-calibration): frozen at the anchored value
     };
-    Some((a.base_unix.saturating_add(secs), ns as u32, a.source))
+    Some(Some((a.base_unix.saturating_add(secs), ns as u32, a.source)))
 }
 
 /// The source of the current anchor, or `ClockSource::Unset` while never anchored.

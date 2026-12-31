@@ -283,32 +283,55 @@ exceptions named in 3 and 4 (`UnaFS::stamp`). "The last time" is that of §R12a;
 3. The clock was set back, or lost. The times go on from the last one by rule 2: an edit is never missed for it. The volume is then
    ahead of the clock by what it was set back, until the clock has caught up. Once a mount the log says by how many seconds, at the first
    change that finds the clock 2 s or more behind (and 1 s more for each round-up of rule 4 in force).
+   The volume's own round-ups (rule 4) are not the clock's doing: they are taken off before the day below is measured (SR10906). After a mount
+   their number is not known; a last time less than 1,000,000 ns past a whole second is taken to hold both, any other one none.
    Exception: a clock that a person or a time server set lies 86,400 s or more behind the last time. Then the volume's times were wrong
    and not late: the clock's time is given, the last time goes back to it, and the log says so. Files stamped before that look newer
    than edits after it. A clock that runs from a battery only, or from nothing, never does this.
    Every bound here is measured in nanoseconds between the two times, never by their seconds alone.
+   **No clock is set** (SR10905): the times go on from the last one by rule 2, and each mount says once that no clock is set. A volume without a last time begins
+   at the day the system was made (its commit's day; at least 2026-01-01). So no time given is 0 and the order holds; the dates are too early.
+   When the clock comes it is past them, and rule 1 goes on. A clock that is there but could not be read at that moment is the
+   same, and nothing is said.
 4. The inode has no room for the 24 bytes: the next whole second, 0 ns, and
-   the last time becomes that. **The cap:** this is done twice at most until the clock is past the last time again. Any
+   the last time becomes that. **The cap** (SR10906): only up to the second 2 past the clock's; with the clock further behind than that, twice in
+   all until it is past the last time again. It is reckoned from the last time and the clock, so it holds across mounts: after a mount a last time
+   less than 1,000,000 ns past a whole second counts as rounded up twice already. Any
    further change of such a file gets the whole second the volume stands at, 0 ns, and moves the last time only by rule 2's
    nanosecond. With the clock in second S: the first such change gets S+1, the second S+2, all others S+2 again. So such files never put the volume
-   2 s ahead (beside rule 2's nanoseconds), however many they are and however long it goes on. After the cap the order AMONG such files,
+   more than 2 s ahead (beside rule 2's nanoseconds), however many they are and however long it goes on. After the cap the order AMONG such files,
    and between one of them and a file with nanoseconds in the same second, is lost, and each mount says so once.
+   Only a time given by the change itself is rounded up (SR10902). When an attribute, a longer name or many pieces take the last room, the contents time
+   (mtime) keeps its second and loses the part below it: it is never raised, so an output never becomes newer than an edit made after it, and
+   no time a program set is raised. The change time (ctime) is rounded up, since the change gave it.
+   What is left: a source edited in the second its output was made in, and given the last attribute BEFORE it is built, reads
+   as made at that second's start, and that edit is missed. The record has no room to say more; the log names the file.
    **What that costs a build**, both ways (the cloud's lane, 2026-12-30, 12 rounds each): outputs AND source without room, 11 of 12 edits
    missed; dep-info without room beside a source with it, 12 of 12 builds with nothing changed compiled again. So the first such write of
    a mount is logged by the file's name with that consequence, and a Linux program that asks `statfs` of a folder is told, in its terminal,
    when any file below it was written without room in this mount (`UnaFS::no_room_under`).
-   **When it happens.** Only attributes take the room: extents go to blocks of their own, and so does the ring of versions. A file made
+   **When it happens.** Attributes take the room, and how many it takes depends on the file's pieces (SR10907). Extents and the ring of versions
+   go to blocks of their own, but then 1,024 bytes of the record are kept free for the spill trailer. So a file keeps its room however many
+   pieces it comes to have, as long as its record without the pieces and its meta trailer are together 3,048 bytes at most (2,992 with a ring of
+   versions of up to 4,096 bytes): about 2.9 KB of attributes. Above that, up to about 3.9 KB, it has room only while its pieces fit in the record too, 24
+   bytes each, and simply writing data can take it (test b06 of `time_faults.rs`, at the byte). A file made
    without attributes always starts with room, whatever its name, and keeps it with 400 extents, a ring of versions, an owner and eight
-   grants (test `a_file_starts_with_room_and_only_attributes_take_it`). It takes about 3.6 KB of attributes: 13 texts of 250 bytes, or as many
-   vectors of 62 numbers. A file that is given such attributes as it is made (`create_files_batch`) can start without room.
+   grants (test `a_file_starts_with_room_and_only_attributes_take_it`). In a file of
+   one piece it takes about 3.6 KB of attributes: 13 texts of 250 bytes, or as many vectors of 62 numbers. A file that is given such attributes as it is made (`create_files_batch`) can start without room.
    In a build's target folder on UnaOS 0 of 68 files had none.
 5. A clock with whole seconds only (an embedder's `set_clock_hook`): its seconds as they are, in no order, nothing recorded.
 
 What a volume ahead of the clock costs: a source brought in with its own date (`cp -p`, `tar`, `rsync`) after a build can be older than
 the outputs, and is not built. The window is under 2 s by rule 4 and the whole set-back by rule 3.
 
+**A truncate is a change** (SR10901): also one to the size the file already has, so `: > stamp` and `File::create` on an empty stamp file give
+it new times (ctime, mtime, atime), as Linux does. It keeps no version: no byte was replaced.
+
 Times a program sets (`set_times`, `set_stamps`; `utimensat`, `futimens`) are stored exactly as given, never raised, earlier or later than
-the clock; only where there is no room is the part below the second cut. They do not move the last time.
+the clock; only where there is no room is the part below the second cut. That is the one place where a stored time is lower than the one
+asked for, and the log names the file. They do not move the last time.
+"Now" (`touch`, `UTIME_NOW`) is not such a time (SR10903): the volume gives it, by the rules above, and rule 4 rounds it up. `set_stamps`
+knows it because it is the last time given, to the nanosecond.
 A v3 to v5 volume keeps no times (§R7): every one reads 0, so there is no order to keep and none is claimed. A FAT volume keeps them to 2 s:
 a file changed within two seconds of a build is not built again.
 

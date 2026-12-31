@@ -25,7 +25,7 @@
 //! honest "unknown", never a guess. Same shape as [`crate::warnlog`]: a bare
 //! `fn() -> u64` in an atomic, no lock, no dependency, last write wins.
 
-use core::sync::atomic::{AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 /// The registered clock, stored as a `usize`-cast `fn() -> u64`. 0 = none.
 static CLOCK_HOOK: AtomicUsize = AtomicUsize::new(0);
@@ -56,6 +56,32 @@ pub struct Now {
     /// Someone set the clock (a time server, a person). A clock that only runs from a battery, or from nothing, never takes
     /// a volume's time back.
     pub sure: bool,
+}
+
+impl Now {
+    /// A clock with nanoseconds that is there and could not be read this moment (its lock was held). The volume goes on from its
+    /// last time, and nothing is said. With `sure` false the same means: no clock is set, which is said once a mount.
+    pub const UNREAD: Now = Now { at: Stamp { secs: 0, ns: 0 }, fine: true, sure: true };
+
+    /// Is it a time at all?
+    pub fn is_reading(&self) -> bool {
+        self.at != Stamp::default()
+    }
+}
+
+/// 2026-01-01: below any true time of a volume that keeps nanoseconds.
+const FLOOR_LEAST: u64 = 1_767_225_600;
+static FLOOR: AtomicU64 = AtomicU64::new(FLOOR_LEAST);
+
+/// The day this system was made, in unix seconds (SR10905): the first time given on a volume that has none while no clock is set.
+/// A day before 2026 is taken as 2026-01-01.
+pub fn set_floor(secs: u64) {
+    FLOOR.store(secs.max(FLOOR_LEAST), Ordering::Relaxed);
+}
+
+/// That first time: a millisecond into the day, so that it is not taken for a round-up (`fs::lead_of`).
+pub(crate) fn floor() -> Stamp {
+    Stamp { secs: FLOOR.load(Ordering::Relaxed), ns: 1_000_000 }
 }
 
 /// Install a clock with nanoseconds.
