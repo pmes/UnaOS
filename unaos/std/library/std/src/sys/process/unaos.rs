@@ -45,7 +45,7 @@ fn wait_child(pid: u64, block: bool) -> io::Result<Option<ExitStatus>> {
         _ => return Err(ODD_ANSWER),
     }
     match s.kind {
-        WAIT_EXITED => Ok(Some(ExitStatus::Exited(s.code as i32))),
+        WAIT_EXITED => Ok(Some(ExitStatus::Exited(s.code))),
         WAIT_KILLED => Ok(Some(ExitStatus::Killed)),
         WAIT_FAULTED => Ok(Some(ExitStatus::Faulted)),
         _ => Err(ODD_ANSWER),
@@ -345,7 +345,8 @@ impl fmt::Debug for Command {
 
 #[derive(PartialEq, Eq, Clone, Copy, Debug)]
 pub enum ExitStatus {
-    Exited(i32),
+    /// What the child gave `SYS_EXIT`, whole.
+    Exited(u64),
     Killed,
     Faulted,
 }
@@ -363,7 +364,11 @@ impl ExitStatus {
 
     pub fn code(&self) -> Option<i32> {
         match *self {
-            ExitStatus::Exited(c) => Some(c),
+            // An i32 as this std gives it to the kernel, or as a program may that extends the sign.
+            // A larger value has no std exit code; it is not cut down to one that says success.
+            ExitStatus::Exited(c) => {
+                u32::try_from(c).map(|c| c as i32).or_else(|_| i32::try_from(c as i64)).ok()
+            }
             _ => None,
         }
     }
@@ -372,7 +377,10 @@ impl ExitStatus {
 impl fmt::Display for ExitStatus {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            ExitStatus::Exited(c) => write!(f, "exit code: {c}"),
+            ExitStatus::Exited(c) => match self.code() {
+                Some(code) => write!(f, "exit code: {code}"),
+                None => write!(f, "exit code: {c:#x}"),
+            },
             ExitStatus::Killed => f.write_str("it was stopped"),
             ExitStatus::Faulted => f.write_str("it was ended by a fault"),
         }

@@ -2,9 +2,9 @@
 //!
 //! There is no open-file handle behind a `File`: it is a path, a position and what it was opened
 //! for. A file renamed or replaced while open is found by its name again. What the kernel cannot do
-//! is answered "unsupported" here: making a folder by itself or removing one, cutting a file to a length other
-//! than zero, links, locks, permissions, setting times, a flush to the disk that can be waited for,
-//! and a rename onto a file that exists (`AlreadyExists`).
+//! is answered "unsupported" here: making a folder by itself or removing one, cutting a file to a
+//! length other than zero, links, locks, permissions, setting times, and a flush to the disk that
+//! can be waited for. A rename onto a file that exists is `AlreadyExists`.
 use unaos_abi::*;
 
 use crate::ffi::OsString;
@@ -531,8 +531,8 @@ impl DirBuilder {
 
 /// A folder's names as the kernel writes them. One call gives at most `PATH_IO_MAX` bytes, and the
 /// kernel makes the listing afresh for each call, so a folder that changes between two calls would
-/// give a listing it never had. A listing of more than one call is therefore read until two readings
-/// in a row agree.
+/// give a listing it never had. A listing of more than one call is therefore read until two
+/// readings in a row agree.
 fn listing(path: &str) -> io::Result<Vec<u8>> {
     let mut part = vec![0u8; PATH_IO_MAX];
     let mut last = None;

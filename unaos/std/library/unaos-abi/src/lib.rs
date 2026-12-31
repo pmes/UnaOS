@@ -146,7 +146,6 @@ pub struct SpawnArg {
     pub ptr: u64,
     pub len: u64,
 }
-pub const SPAWN_ARG_MAX: usize = 255;
 pub const SPAWN_ARGC_MASK: u64 = 0xffff_ffff;
 /// Beside the argument count: give the caller a pipe to the child.
 pub const SPAWN_PIPE: u64 = 1 << 32;
