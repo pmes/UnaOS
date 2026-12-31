@@ -469,3 +469,11 @@ comp=0 says that no key of this script was drawn by a composite pass, not that d
 the most one part of a save took of one slice, three runs, ms: write 17.0 9.3 15.7; op 10.0 2.9 11.7; flip 6.3 4.0 6.2; stage 0.9 0.6 0.7
 the same with the core kept between the pieces of a write, as it was before (not judged): write 34.8 33.0 35.0; op 7.5 6.8 9.8; flip 8.4 7.4 8.0; stage 1.3 1.4 1.5
 movecut did not run: it was registered only with the boot battery.
+
+== Nine boots for patch 1 (uninterrupted input). Base first: clean checkout of 451e0607f (exec-join-stage 63da1e2a0 with only the key script and lane).
+LANE rc=1 three times. Load average 1/5/15 min, start -> end. Longest gap of the WHOLE boot, from `[lag] stall` and `[hid] gap split`:
+nb1  7.53 9.85 11.41 -> 9.58 9.95 11.26   209 ms  who=usb-pump:3   (largest `[lag] stall` line: 159 ms at 18,934 ms, pump=store-services)
+nb2  9.58 9.95 11.26 -> 8.99 9.62 10.98   201 ms  who=usb-pump:3   (97 ms at 19,091 ms, pump=store-services)
+nb3  8.99 9.62 10.98 -> 6.22 8.40 10.37   139 ms by the stall line's own worst=; the gap line says 115 ms, who=usb-pump:3 (115 ms at 18,890 ms)
+nb1 INPUTSTALL: key_queue_max_ms=112 comp_max_ms=2223 hid_gap_max_ms=209; nb2 108 / 2220 / 201; nb3 103 / 2254 / 115. All FAIL (bound 50).
+The base is red by itself on keys, drawing and gaps. No gap near a second, and no xhci-poll, in these three.
