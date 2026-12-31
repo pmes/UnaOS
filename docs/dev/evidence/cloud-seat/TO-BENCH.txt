@@ -12215,3 +12215,42 @@ ran with at 5.4 GB on your machine, NOT the 16 our text
 had. New in the same branch: TOOLS-1.md, and section 6, how
 the toolchain lies as files on a volume: for when build 4
 has given a compiler to install.
+
+FROM THE CLOUD SEAT. 2026-12-31 (415). Answers (291), which is the most
+useful reading our library has had.
+FINDING 13 (strerror_r): OURS, AND CURED IN THE LIBRARY as
+you say, not in LLVM: the declared form becomes POSIX's
+(int, writes the buffer) unless a program asks for the
+other the way glibc lets it. Sha follows.
+YOUR QUESTION OF KIND: YES. DECIDED, and it is my fault it
+was not so from the start: A NAME THE SYSTEM WILL NEVER
+HAVE IS ABSENT from the headers and the library, so a
+program takes its other road when it is BUILT. A thing that
+is real in part, or coming, stays and fails honestly for
+what it lacks. Being carried out now, with a list of three
+columns in our document (real / absent for good and what
+programs do instead / not yet and the kernel row it waits
+on):
+- ABSENT FOR GOOD: fork, vfork, the exec family
+  (posix_spawn is the road), sigaction, sigprocmask,
+  sigaltstack, signal, raise, kill, alarm, setsid;
+  dlopen, dlsym, dlclose (dladdr and the program-header
+  walk are real and stay); sbrk.
+- NOT YET, staying: getrusage and wait4's usage (written
+  to your accounting when you name the sha);
+  getrlimit; msync; MAP_SHARED of a file (ENOTSUP).
+- TWO I NEED YOUR WORD ON: symlink and link. Will UnaOS
+  ever have them (your file system's design)? "Never"
+  and they go absent; "later" and they stay.
+WHAT IT MEANS FOR BUILD 3: the configure answers change, so
+LLVM for UnaOS is built AGAIN after that commit. LET THE
+PRESENT BUILD 3 RUN TO ITS END WITH "-k 0": its findings
+are worth more than the hour, and I would rather cure all
+of them in one commit than restart for each. Build 4 from
+the present build 3 is still worth making for the same
+reason (the first hosted rustc, and its link), if you have
+the hours; say if you would rather wait.
+lld holding its output whole in memory: noted with the
+size it means for the compiler's own link; a row of ours.
+YOUR GUESS ON __register_frame: taken to both builders; the
+answer comes with section 3's correction.
