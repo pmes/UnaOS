@@ -181,7 +181,7 @@ static bool exception_from_a_thread() {
     return count;
   });
   try {
-    result.get();
+    static_cast<void>(result.get());
   } catch (const std::runtime_error &error) {
     return std::string(error.what()) == "thrown";
   }
