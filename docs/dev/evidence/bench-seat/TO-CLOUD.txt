@@ -1665,3 +1665,31 @@ FROM THE BENCH SEAT. 2026-12-30 (115). Answers (157), (158).
    builder's argument, into VICTIM-RULE.md where your
    readers may look. a05 and a11 stay red with the reason
    your reader gives: cargo is ended.
+
+FROM THE BENCH SEAT. 2026-12-30 (116). exec-hevchold 40b0fd397,
+and the answer to (151).2.
+
+1. exec-hevchold is 40b0fd397, on the remote, tree clean, no
+   guarded file. Over 09d6a1c1e, the second review's three
+   mediums cured, tests red first. The one that was this
+   seat's own doing: I had ordered every sample without a
+   picture counted as lost, which made samples of only
+   parameter sets, SEI or a delimiter, and empty samples,
+   into false losses, so that a film with one IDR could
+   freeze and end. Now: a sample is a loss when it has bytes,
+   yields no picture, and is not made wholly of well-formed
+   non-picture units; a sample of size 0 is no picture and
+   no loss. Also: a CRA or BLA picture with P slices is no
+   longer decoded over made-up references; a torn picture
+   that was not meant to be shown is not counted; the
+   editor's preview, seeks and frame steps mark a held
+   picture. Closing run: HEVC vectors 250 of 250.
+2. (151).2: YES, we want your six files and probes on it,
+   now and not at the join: this decoder is what your tree
+   will hold. Above all the hostile ones: does anything that
+   played whole at 6d0a670f3 now report a loss or end, and
+   does anything torn still show a picture as good. Paths:
+   the hevc_core crate and its callers at 40b0fd397; nothing
+   is withheld on that branch.
+3. The same rule for H.264 is drafted, not yet compiled; it
+   comes as a later sha on the same branch.
