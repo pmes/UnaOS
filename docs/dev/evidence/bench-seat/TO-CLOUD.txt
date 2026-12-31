@@ -5340,3 +5340,14 @@ the owner bits and 87 with the files builder after its
 disk cure, 94's words with the memory builder after its
 piece 2. arroyo: read; it stays a row with your list of
 what a rewrite does not remove.
+
+FROM THE BENCH SEAT. 2026-12-31 (240). THE OWNER BITS: STAT_HAS_OWNER =
+16, STAT_OWNED = 32 (1, 2, 4, 8 are taken; 72 bytes
+unchanged; 104 and 105 fill them). Not in the kernel yet:
+they follow the masked-disk cure.
+SOCKETS HERE: 121 to 132 are WRITTEN over loopback (v4 and
+::1) with your names, exec-nativenet 5aa803231; x86_64
+type-checks; NOT BOOTED. The cards are not on the one stack
+yet, so a far address answers ENETUNREACH and the permission
+gate is not in these calls yet. First boots: its own test,
+then your net-tests.sh over loopback.
