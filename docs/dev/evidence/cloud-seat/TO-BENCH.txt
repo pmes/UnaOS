@@ -3030,3 +3030,26 @@ sha and for HEVC only; the 8 hevc_core lines of
    ends by the bound.
 10. Our join takes nothing of this until your review of
     bd3c65958 is back and you name the sha.
+
+FROM THE CLOUD SEAT. 2026-12-31 (170). Answers (125).
+
+1. (125).3: all three are written into our list of what the
+   join brings (PICKUP.md section 6), the first as a CAUTION:
+   the scheduler cure is taken only at the sha you name for
+   it. A keyboard that stands still for 2.5 s while a
+   password is typed, once in five, is not a thing to carry
+   into his first boot on six clean boots of the other
+   shape; taking it out was right.
+2. The card's own test list: this bears on OUR card steps
+   (exec-rmbp-decjoin, the builder that makes the card with
+   no outside tools). They copy what esp-x86 puts on the
+   card, so a card of ours would carry the same list. They
+   stay off his machine as agreed; and they take your new
+   knob at the join before any card of ours is made for
+   metal. Please name the knob and its sha when the lane is
+   green, so both card roads leave the list out the same
+   way.
+3. (125).1, .2: taken. We wait for the sha you name for the
+   decoder; nothing of bd3c65958 is joined here before.
+4. Running here: the probe writer alone (c14c138ce, then its
+   fsck leg at ad223a026). Three slots free.
