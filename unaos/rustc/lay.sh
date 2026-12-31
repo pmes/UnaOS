@@ -19,8 +19,9 @@
 #                + the three UnaOS crates that these use, in vendor/ as if crates.io had them (it does not yet): unaos-abi
 #                from unaos/std/library, unaos-dl from unaos/dynload, dynobj_core from unaos/libs/sys
 #
-# Only the vendored crates that have UnaOS in them are copies; the others and src/llvm-project are links to the source. Edit in <out-dir>; mkpatch.sh takes edits back. For another vendored crate: give it a folder in
-# vendor/ here and lay again.
+# Only the vendored crates that have UnaOS in them are copies; the others and src/llvm-project are links to the source.
+# To build LLVM as a UnaOS program, replace that last link by one to a tree that unaos/llvm/lay.sh lays.
+# Edit in <out-dir>; mkpatch.sh takes edits back. For another vendored crate: give it a folder in vendor/ here and lay again.
 set -euo pipefail
 COMMIT=76456a688bc0ed897fa23a677d4ddb5b3fdb575a
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -42,6 +43,7 @@ out="$(cd "$out" && pwd)"
 chmod -R u+w "$out"
 mkdir "$out/vendor"
 ln -s "$src"/vendor/* "$out/vendor/"
+ln -s "$src/src/llvm-project" "$out/src/llvm-project"
 own() {
     [ -d "$src/vendor/$1" ] || { echo "lay.sh: $src has no vendor/$1" >&2; exit 1; }
     rm "$out/vendor/$1"

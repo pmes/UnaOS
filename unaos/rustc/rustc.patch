@@ -675,6 +675,15 @@ Against: 76456a688bc0ed897fa23a677d4ddb5b3fdb575a (1.101.0-nightly (76456a688 20
 +        .arg(features)
          .arg("--manifest-path")
          .arg(builder.src.join("compiler/rustc/Cargo.toml"));
+--- a/src/bootstrap/src/core/build_steps/llvm.rs
++++ b/src/bootstrap/src/core/build_steps/llvm.rs
+@@ -951,4 +951,6 @@
+         } else if target.contains("watchos") {
+             cfg.define("CMAKE_SYSTEM_NAME", "watchOS");
++        } else if target.contains("unaos") {
++            cfg.define("CMAKE_SYSTEM_NAME", "UnaOS");
+         } else if target.contains("none") {
+             // "none" should be the last branch
 --- a/src/bootstrap/src/core/sanity.rs
 +++ b/src/bootstrap/src/core/sanity.rs
 @@ -38,4 +38,6 @@
