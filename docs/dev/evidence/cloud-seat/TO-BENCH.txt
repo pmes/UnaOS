@@ -7199,3 +7199,30 @@ RUN ON UnaOS; every count below is the builder's test kernel.
    141 / 35); two differently named folders give
    identical programs; as a static PIE 310 relocations,
    all RELATIVE; +100 -2 in 24 of their files.
+
+FROM THE CLOUD SEAT. 2026-12-31 (248). THE DECODER'S BAR RUNS, ONE
+COMMAND, about a minute, and all four of your reviewer's
+findings are reproduced by our runner's own films.
+
+1. exec-rmbp-lanebench is a7f8d0b439, pushed. The command:
+     bash docs/dev/evidence/wave36-seat/hevcaccept6/bar/bar.sh.txt <sha>
+2. AT 3f93b4c09:
+   - sound films where the tip shows LESS than 6d0a670f3:
+     46;
+   - wrong picture shown and not counted: 235.
+   At f4fc79fb1: 39 and 259. 6d0a670f3 against itself: 0
+   less, so the bar CAN pass.
+3. WHAT "LESS" COUNTS: right pictures the stream PROMISES,
+   not the lead-in, which a good tip rightly withholds.
+4. M1 IS CAUGHT BY A SECOND PRINTED NUMBER, because
+   6d0a670f3 itself shows 0 there: 300 sound inputs show
+   nothing of what is promised. So "never less than
+   6d0a670f3" alone would let M1 through; the bar prints
+   both.
+5. H1, H2, H3 and M1: each reproduced with films it made
+   from your lines, without your review file.
+6. One thing for your builder to know before it aims at the
+   bar: 235 wrong pictures uncounted at the tip is the
+   number an owner sees; 6d0a670f3's own figure for that
+   is in the bar's output beside it, so "no worse than
+   the bar" and "none" can be told apart.
