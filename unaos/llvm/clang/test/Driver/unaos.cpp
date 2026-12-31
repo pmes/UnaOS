@@ -4,12 +4,12 @@
 // RUN: %clang -### %s --target=x86_64-unknown-unaos \
 // RUN:   --sysroot=%S/Inputs/unaos_tree \
 // RUN:   -resource-dir=%S/Inputs/resource_dir_with_per_target_subdir \
-// RUN:   2>&1 | FileCheck %s --check-prefixes=DEFAULT,X86_64
+// RUN:   2>&1 | FileCheck %s --check-prefix=DEFAULT
 
 // RUN: %clang -### %s --target=aarch64-unknown-unaos \
 // RUN:   --sysroot=%S/Inputs/unaos_tree \
 // RUN:   -resource-dir=%S/Inputs/resource_dir_with_per_target_subdir \
-// RUN:   2>&1 | FileCheck %s --check-prefixes=DEFAULT,AARCH64
+// RUN:   2>&1 | FileCheck %s --check-prefix=DEFAULT
 
 // DEFAULT:      "-cc1" "-triple" "[[TRIPLE:(x86_64|aarch64)-unknown-unaos]]"
 // DEFAULT-SAME: "-mrelocation-model" "pic" "-pic-level" "2" "-pic-is-pie"
@@ -20,9 +20,8 @@
 // DEFAULT-SAME: "-internal-externc-isystem" "[[SYSROOT]]/include"
 // DEFAULT:      ld.lld"
 // DEFAULT-SAME: "--sysroot=[[SYSROOT]]"
-// DEFAULT-SAME: "-static"
-// X86_64-SAME:  "--image-base=0x10000200000"
-// AARCH64-SAME: "--image-base=0x7840200000"
+// DEFAULT-SAME: "-static" "-pie" "--no-dynamic-linker" "-z" "text"
+// DEFAULT-NOT:  "--image-base
 // DEFAULT-SAME: "-z" "max-page-size=0x1000" "-z" "stack-size=0x100000"
 // DEFAULT-SAME: "--eh-frame-hdr"
 // DEFAULT-SAME: "-o" "a.out"
@@ -34,7 +33,6 @@
 
 /// There is no dynamic linker.
 // DEFAULT-NOT:  "-dynamic-linker"
-// DEFAULT-NOT:  "-pie"
 
 /// Check the C++ libraries.
 // RUN: %clangxx -### %s --target=x86_64-unknown-unaos \
@@ -94,7 +92,8 @@
 // RUN:   | FileCheck %s --check-prefix=PIE
 // PIE: error: unsupported option '-pie' for target 'x86_64-unknown-unaos'
 
-/// The kernel relocates a static PIE: it has the same start code.
+/// The kernel relocates a static PIE: it has the same start code. Nothing needs
+/// to ask for one, but it can.
 // RUN: %clang -### %s --target=x86_64-unknown-unaos -static-pie \
 // RUN:   --sysroot=%S/Inputs/unaos_tree 2>&1 \
 // RUN:   | FileCheck %s --check-prefix=STATIC-PIE
@@ -105,18 +104,28 @@
 // STATIC-PIE-SAME: "-static" "-pie" "--no-dynamic-linker" "-z" "text"
 // STATIC-PIE-NOT:  "--image-base
 // STATIC-PIE-SAME: "{{[^"]+}}/lib/crt1.o"
-// RUN: %clang -### %s --target=x86_64-unknown-unaos -no-pie 2>&1 \
-// RUN:   | FileCheck %s --check-prefix=NO-PIE
-// NO-PIE: "-static" "--image-base=0x10000200000"
+
+/// -no-pie asks for the fixed address.
+// RUN: %clang -### %s --target=x86_64-unknown-unaos -no-pie \
+// RUN:   --sysroot=%S/Inputs/unaos_tree 2>&1 \
+// RUN:   | FileCheck %s --check-prefixes=NO-PIE,NO-PIE-X86_64
+// RUN: %clang -### %s --target=aarch64-unknown-unaos -no-pie \
+// RUN:   --sysroot=%S/Inputs/unaos_tree 2>&1 \
+// RUN:   | FileCheck %s --check-prefixes=NO-PIE,NO-PIE-AARCH64
+// NO-PIE:              ld.lld"
+// NO-PIE-NOT:          "-pie"
+// NO-PIE-X86_64-SAME:  "-static" "--image-base=0x10000200000"
+// NO-PIE-AARCH64-SAME: "-static" "--image-base=0x7840200000"
+// NO-PIE-SAME:         "{{[^"]+}}/lib/crt1.o"
 // RUN: not %clang -### %s --target=x86_64-unknown-unaos -static-pie -no-pie \
 // RUN:   2>&1 | FileCheck %s --check-prefix=MIX
 // MIX: error: cannot specify '{{-?}}nopie' along with '{{-?}}static-pie'
 
-/// -static is what is done anyway, and is no unused argument.
+/// Every program is static. -static changes nothing, so it is still a PIE.
 // RUN: %clang -### %s --target=x86_64-unknown-unaos -static -pthread 2>&1 \
 // RUN:   | FileCheck %s --check-prefix=STATIC
 // STATIC-NOT: warning: argument unused
-// STATIC:     "-static"
+// STATIC:     "-static" "-pie"
 
 /// -nostdlib, -nostartfiles, -nodefaultlibs, -nolibc and -r.
 // RUN: %clang -### %s --target=x86_64-unknown-unaos -nostdlib 2>&1 \

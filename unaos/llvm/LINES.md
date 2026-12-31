@@ -28,13 +28,13 @@
 
 ## What the driver does
 
-- Always static, at the address where the kernel puts a program: 0x10000200000 on x86_64, as in the Rust target;
-  0x7840200000 on aarch64, the same as in its. 4 KiB pages, a 1 MiB first stack in `PT_GNU_STACK`, `--eh-frame-hdr`
+- Always static, and a static PIE: `-static -pie --no-dynamic-linker -z text`. The kernel chooses the address and
+  applies the relocations, all of them `R_*_RELATIVE`, so there is no `rcrt1.o`, which is a start file that relocates
+  itself. `-static-pie` asks for the same. `-static` changes nothing: it is what every program is. 4 KiB pages, a 1 MiB first stack in `PT_GNU_STACK`, `--eh-frame-hdr`
   for libunwind.
-- `-static-pie`: `-static -pie --no-dynamic-linker -z text`, no fixed address, and the same `crt1.o`. The kernel's
-  loader applies the relocations, all of them `R_*_RELATIVE`, so there is no `rcrt1.o`, which is a start file that
-  relocates itself. `StaticPIEDefault` in `UnaOS.cpp` makes it the default: one word, to be changed together with
-  Rust's targets when the kernel has that loader. `-no-pie` asks for the fixed address either way.
+- `-no-pie` links for a fixed address, and is the only word for it: 0x10000200000 on x86_64 and 0x7840200000 on aarch64,
+  as in the Rust targets. The `crt1.o` is the same. This was the default until the kernel's loader passed its test on
+  both processors; `StaticPIEDefault` in `UnaOS.cpp` is the one word that says it.
 - Code is position independent by default, for the same reason as in the Rust target: the program is above 4 GiB.
 - `-shared` and a dynamic `-pie` are errors: a program has no dynamic linker. rustc calls the linker itself for proc
   macros.

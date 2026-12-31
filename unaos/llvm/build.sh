@@ -72,16 +72,18 @@ for arch in x86_64 aarch64; do
     triple="$arch-unknown-unaos"
     cp -r "$libc/kernel-headers/." "$out/install/include/$triple/"
     clang=("$out/install/bin/clang" "--target=$triple" -O2 -Wall)
-    "${clang[@]}" "$libc/check/hello.c" -o "$out/$arch/hello.ELF"
-    "${clang[@]}" "$libc/check/files.c" -o "$out/$arch/files.ELF"
-    "${clang[@]}" "$libc/check/system.c" -o "$out/$arch/system.ELF"
-    "${clang[@]}" "$libc/check/net.c" -o "$out/$arch/net.ELF"
-    "${clang[@]}" "$libc/check/unwind.c" -o "$out/$arch/unwind.ELF"
-    "${clang[@]}" -static-pie "$libc/check/hello.c" -o "$out/$arch/hello-pie.ELF"
-    "${clang[@]}" -static-pie "$libc/check/unwind.c" -o "$out/$arch/unwind-pie.ELF"
-    "$out/install/bin/clang++" "--target=$triple" -O2 -Wall -std=c++20 "$libc/check/hello.cpp" -o "$out/$arch/hello-cxx.ELF"
+    clangxx=("$out/install/bin/clang++" "--target=$triple" -O2 -Wall -std=c++20)
+    # Each both ways, whatever the default is: for a fixed address, and as a static PIE.
+    for name in hello files system net unwind; do
+        "${clang[@]}" -no-pie "$libc/check/$name.c" -o "$out/$arch/$name.ELF"
+        "${clang[@]}" -static-pie "$libc/check/$name.c" -o "$out/$arch/$name-pie.ELF"
+    done
+    "${clangxx[@]}" -no-pie "$libc/check/hello.cpp" -o "$out/$arch/hello-cxx.ELF"
     # The only check of a C++ exception in a position-independent program.
-    "$out/install/bin/clang++" "--target=$triple" -static-pie -O2 -Wall -std=c++20 "$libc/check/hello.cpp" \
-        -o "$out/$arch/hello-cxx-pie.ELF"
+    "${clangxx[@]}" -static-pie "$libc/check/hello.cpp" -o "$out/$arch/hello-cxx-pie.ELF"
+    # The default is the static PIE.
+    "${clang[@]}" "$libc/check/hello.c" -o "$out/$arch/default"
+    cmp "$out/$arch/default" "$out/$arch/hello-pie.ELF"
+    rm "$out/$arch/default"
     ls "$out/$arch"/*.ELF
 done

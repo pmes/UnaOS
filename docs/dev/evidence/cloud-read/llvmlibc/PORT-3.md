@@ -113,7 +113,18 @@ The runs marked "kernel seat" were made on another machine and reported to me; I
 | Processor features, call 94, 4 and 5 | **UnaOS**, aarch64, Cortex-A72 model, exec-nativethreads 10833c62a (kernel seat) | hwcap 0xfb, hwcap2 0. crc32, aes and sha2 ran in user mode. `DCZID_EL0` reads 0x14: `DC ZVA` is prohibited, and LLVM's `memset` looks at that bit before it uses it (`op_aarch64.h`) |
 | All of `unaos/llvm/build.sh` of 7f94b16a6f in an empty folder | kernel seat, JOBS=6 LINKS=1 | clang, lld, tools, libraries for both processors, checks: no error. 2,346 s, at most 3.8 GB resident, 4.0 GB build, 2.8 GB install, 1.3 GB source |
 | The programs of e5d4c49d41 with clang 23.1.4, both processors | kernel seat | linked, not run. Static PIEs have only RELATIVE relocations and no interpreter |
+| hello and hello-pie, x86_64 | **UnaOS**, exec-waitpid 5a9cf6951 (kernel seat) | 17 lines each, 0 FAIL |
+| hello-cxx and hello-cxx-pie, x86_64 and, earlier, aarch64 | **UnaOS**, the same (kernel seat) | throw and catch PASS; the PIE has 3,926 relocations on x86_64 |
+| unwind and unwind-pie, both processors | **UnaOS**, the same (kernel seat) | 0 FAIL |
 | hello, hello-pie, files, unwind, unwind-pie, system; x86_64, clang 18 | here, on a **test kernel: a Python program on Linux, not UnaOS** | 15, 15, 36, 10, 10, 29 PASS, no FAIL |
+
+### Static PIE is the default
+
+The kernel's loader passed its test on both processors at exec-waitpid 5a9cf6951, so clang and clang++ now make a static PIE. `-no-pie`, and only that, links for a fixed
+address. `-static` changes nothing: every program is static, and build systems pass it to say just that. Both build scripts make every check program both ways, by name, and
+`unaos/llvm/build.sh` compares a program built without either word with the PIE. rustc is not touched: it calls the linker itself, and its targets have their own setting.
+
+The driver's test, `clang/test/Driver/unaos.cpp`, is changed to match and has NOT been run: that needs a clang that is built, and `ninja check-clang-driver` with `LLVM_INCLUDE_TESTS=ON`.
 
 ## 5. A machine whose clock is not set
 

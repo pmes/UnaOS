@@ -22,8 +22,8 @@ using namespace clang;
 using namespace llvm::opt;
 
 /// Whether a program is a static PIE, which the kernel relocates, without
-/// -static-pie or -no-pie. Else it is linked for a fixed address.
-static constexpr bool StaticPIEDefault = false;
+/// -static-pie or -no-pie. With -no-pie it is linked for a fixed address.
+static constexpr bool StaticPIEDefault = true;
 
 /// Where the kernel puts a program that is linked for a fixed address.
 static const char *getImageBase(const llvm::Triple &Triple) {

@@ -11,7 +11,7 @@
 #   --arch          x86_64 without it
 #   <llvm-project>  src/llvm-project of the Rust project's pinned source; read only
 #   <out-dir>/sysroot/include/<arch>-unknown-unaos, <out-dir>/sysroot/lib/<arch>-unknown-unaos/{crt1.o,libc.a,libm.a,libclang_rt.builtins.a}
-#   <out-dir>/{hello,files,system,net,unwind}.ELF, <out-dir>/{hello,unwind}-pie.ELF (the same as static PIEs), <out-dir>/hello-cxx{,-pie}.ELF
+#   <out-dir>/{hello,files,system,net,unwind}{,-pie}.ELF (for a fixed address, and as static PIEs), <out-dir>/hello-cxx{,-pie}.ELF
 #
 # It is for a check without a toolchain of our own. A toolchain gets its C library from unaos/llvm/build.sh alone. A second
 # run into the same <out-dir> takes the source of this checkout and builds what changed.
@@ -128,7 +128,7 @@ for name in hello files system net unwind; do
     echo "$out/$name.ELF"
 done
 # The kernel relocates it, so its start code is the same.
-for name in hello unwind; do
+for name in hello files system net unwind; do
     # shellcheck disable=SC2086
     "$lld" $link -pie --no-dynamic-linker -z text "$lib/crt1.o" "$out/$name.o" -L"$lib" -lc -lm -lclang_rt.builtins \
         -o "$out/$name-pie.ELF"
