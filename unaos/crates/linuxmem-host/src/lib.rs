@@ -20,7 +20,13 @@ use std::alloc::{GlobalAlloc, Layout, System};
 /// `LINUXMEM_LOUD=1` shows the serial line.
 pub fn loud() -> bool { std::env::var_os("LINUXMEM_LOUD").is_some() }
 #[macro_export]
-macro_rules! serial_println { ($($t:tt)*) => { if $crate::loud() { println!("      serial: {}", format!($($t)*)) } } }
+macro_rules! serial_println { ($($t:tt)*) => {
+    if $crate::loud() { println!("      serial: {}", format!($($t)*)) }
+    if $crate::LISTEN.load(core::sync::atomic::Ordering::SeqCst) { $crate::SERIAL.lock().unwrap().push(format!($($t)*)) }
+} }
+/// Set: what goes to the serial line is kept in [`SERIAL`].
+pub static LISTEN: AtomicBool = AtomicBool::new(false);
+pub static SERIAL: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 #[macro_export]
 macro_rules! bootlog_println { ($($t:tt)*) => { $crate::serial_println!($($t)*) } }
 

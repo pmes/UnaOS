@@ -52,7 +52,7 @@ pub fn by<R>(t: Task, f: impl FnOnce() -> R) -> R {
     r
 }
 /// One pass of the call loop with `execve("/bin/x", 0, 0)`.
-fn pass(p: &Arc<ProcInfo>, path: u64, ktop: u64) -> i64 {
+pub fn pass(p: &Arc<ProcInfo>, path: u64, ktop: u64) -> i64 {
     as_task(p, || {
         let r = l::replace::call(&mut thread::begin(&p.lp).expect("asked to end"), p, ktop, 59, [path, 0, 0, 0, 0, 0]);
         if r == RETRY { r } else { signal::deliver(p, ktop, [0; 6], r) }
