@@ -6,6 +6,8 @@
 # nothing, and does not write to the source it is given. unaos/llvm/lay.sh lays the whole tree, this and clang.
 #
 #   unaos/llvm-libc/lay.sh <llvm-project> <out-dir>       # out-dir must not exist, and must not be inside the repo
+#   unaos/llvm-libc/lay.sh --cxx <llvm-project> <out-dir>    with libc++, libc++abi and libunwind, and unaos/llvm's lines
+#                                                            of them
 #
 #   <llvm-project>  src/llvm-project of the Rust project's pinned source (its git-commit-hash is COMMIT below)
 #   <out-dir>       a copy of what the build reads + libc/ and compiler-rt/ here (our files) + llvm-libc.patch (theirs)
@@ -14,7 +16,9 @@
 set -euo pipefail
 COMMIT=76456a688bc0ed897fa23a677d4ddb5b3fdb575a
 here="$(cd "$(dirname "$0")" && pwd)"
-[ "$#" -eq 2 ] || { echo "usage: $0 <llvm-project> <out-dir>" >&2; exit 2; }
+cxx=
+[ "${1:-}" != --cxx ] || { cxx=1; shift; }
+[ "$#" -eq 2 ] || { echo "usage: $0 [--cxx] <llvm-project> <out-dir>" >&2; exit 2; }
 src="$(cd "$1" && pwd)"
 out="$2"
 [ ! -e "$out" ] || { echo "lay.sh: $out exists; name a new folder" >&2; exit 1; }
@@ -22,8 +26,13 @@ out="$2"
 mkdir -p "$out"
 out="$(cd "$out" && pwd)"
 
-(cd "$src" && tar cf - libc compiler-rt cmake runtimes third-party llvm/cmake llvm/utils/llvm-lit) | tar xf - -C "$out"
+(cd "$src" && tar cf - libc compiler-rt cmake runtimes third-party llvm/cmake llvm/utils/llvm-lit \
+    ${cxx:+libcxx libcxxabi libunwind}) | tar xf - -C "$out"
 chmod -R u+w "$out"
 cp -r "$here/libc" "$here/compiler-rt" "$out/"
 patch -d "$out" -p1 --fuzz=0 --no-backup-if-mismatch --quiet < "$here/llvm-libc.patch"
-echo "laid: LLVM's C library with UnaOS, in $out"
+if [ -n "$cxx" ]; then
+    awk '/^--- /{ on = /^--- a\/(libcxx|libcxxabi|libunwind)\// } on' "$here/../llvm/llvm.patch" |
+        patch -d "$out" -p1 --fuzz=0 --no-backup-if-mismatch --quiet
+fi
+echo "laid: LLVM's C ${cxx:+and C++ }library with UnaOS, in $out"
