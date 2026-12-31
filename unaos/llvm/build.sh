@@ -9,7 +9,7 @@
 #   unaos/llvm/build.sh <llvm-project> <out-dir>     # out-dir must not be inside the repo; a second run goes on
 #
 #   <llvm-project>  src/llvm-project of the Rust project's pinned source; read only
-#   <out-dir>/install/bin/clang, <out-dir>/<arch>/hello{,-pie,-cxx}.ELF
+#   <out-dir>/install/bin/clang, <out-dir>/<arch>/*.ELF
 #
 # Needs cmake 3.20, ninja, python3 with yaml, and a C++ compiler: GCC 7.4 or clang 5 at the least.
 # CC=, CXX=      the first compiler; cc and c++ without them
@@ -53,5 +53,8 @@ for arch in x86_64 aarch64; do
     "${clang[@]}" -static-pie "$libc/check/hello.c" -o "$out/$arch/hello-pie.ELF"
     "${clang[@]}" -static-pie "$libc/check/unwind.c" -o "$out/$arch/unwind-pie.ELF"
     "$out/install/bin/clang++" "--target=$triple" -O2 -Wall -std=c++20 "$libc/check/hello.cpp" -o "$out/$arch/hello-cxx.ELF"
+    # The only check of a C++ exception in a position-independent program.
+    "$out/install/bin/clang++" "--target=$triple" -static-pie -O2 -Wall -std=c++20 "$libc/check/hello.cpp" \
+        -o "$out/$arch/hello-cxx-pie.ELF"
     ls "$out/$arch"/*.ELF
 done

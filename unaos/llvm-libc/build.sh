@@ -11,7 +11,7 @@
 #   --arch          x86_64 without it
 #   <llvm-project>  src/llvm-project of the Rust project's pinned source; read only
 #   <out-dir>/sysroot/include/<arch>-unknown-unaos, <out-dir>/sysroot/lib/<arch>-unknown-unaos/{crt1.o,libc.a,libm.a,libclang_rt.builtins.a}
-#   <out-dir>/{hello,files,system,unwind}.ELF, <out-dir>/{hello,unwind}-pie.ELF (the same as static PIEs), <out-dir>/hello-cxx.ELF
+#   <out-dir>/{hello,files,system,unwind}.ELF, <out-dir>/{hello,unwind}-pie.ELF (the same as static PIEs), <out-dir>/hello-cxx{,-pie}.ELF
 #
 # CC=, CXX=: another clang than the one in PATH.
 # LLD=<file>: another linker than the nightly's rust-lld. Not LLD 18: it breaks static programs above 2 GiB.
@@ -138,4 +138,9 @@ if [ -n "$cxx" ]; then
     "$lld" $link $fixed "$lib/crt1.o" "$out/hello-cxx.o" -L"$lib" -lc++ -lunwind -lc -lm \
         -lclang_rt.builtins -o "$out/hello-cxx.ELF"
     echo "$out/hello-cxx.ELF"
+    # The only check of a C++ exception in a position-independent program.
+    # shellcheck disable=SC2086
+    "$lld" $link -pie --no-dynamic-linker -z text "$lib/crt1.o" "$out/hello-cxx.o" -L"$lib" -lc++ -lunwind -lc -lm \
+        -lclang_rt.builtins -o "$out/hello-cxx-pie.ELF"
+    echo "$out/hello-cxx-pie.ELF"
 fi
