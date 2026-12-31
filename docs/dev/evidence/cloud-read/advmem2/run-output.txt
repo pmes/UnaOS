@@ -1,0 +1,60 @@
+test memtests::books_every_page_is_counted_once ... ok
+test memtests::f01_a_line_without_an_end_is_cut ... ok
+test memtests::f01_the_terminal_keeps_whole_characters ... ok
+test memtests::f02_the_running_program_is_never_a_dead_one ... ok
+test memtests::f03_a_zombie_keeps_a_small_record ... ok
+test memtests::f03_ended_processes_leave_nothing ... ok
+test memtests::f03_ended_threads_leave_nothing ... ok
+test memtests::f03_killed_programs_leave_nothing ... ok
+test memtests::f04_a_holder_of_page_tables_is_the_largest ... ok
+test memtests::f04_munmap_gives_the_page_tables_back ... ok
+test memtests::f05_a_fork_without_heap_is_refused ... ok
+test memtests::f05_munmap_keeps_the_limit_of_ranges ... ok
+test memtests::f06_pipes_are_charged_and_may_be_refused ... ok
+test memtests::f07_shared_pages_are_counted_in_shares ... ok
+test memtests::f07_the_size_is_what_the_end_gives_back ... ok
+test memtests::f08_exec_on_full_memory_makes_room ... ok
+test memtests::f08_who_ends_is_told_the_true_reason ... ok
+test memtests::f09_the_card_comes_when_kept_pages_are_mapped ... ok
+test memtests::f10_one_program_ends_while_the_disk_is_slow ... ok
+test memtests::f11_a_page_costs_the_same_in_a_full_pool ... ok
+test memtests::f14_kept_pages_do_not_spoil_every_piece ... ok
+test memtests::f15_a_fork_ends_nobody ... ok
+test memtests::f15_a_hint_ends_nobody ... ok
+test memtests::f16_the_ending_needs_no_heap ... ok
+---
+test memtests::a01_a_program_that_forks_keeps_its_size ... FAILED
+test memtests::a02_the_card_names_the_largest ... FAILED
+test memtests::a03_a_hog_whose_lock_is_held_still_ends ... FAILED
+test memtests::a04_a_thread_being_made_ends_with_its_process ... FAILED
+test memtests::a05_the_family_that_holds_the_memory_ends ... FAILED
+test memtests::a06_many_small_ones_do_not_end_the_one ... FAILED
+test memtests::a07_a_few_pages_do_not_shut_the_pool ... FAILED
+test memtests::a08_a_native_growth_is_counted_once ... FAILED
+test memtests::a09_a_pipe_holds_what_it_is_charged ... FAILED
+test memtests::a10_orphans_do_not_stop_the_run ... FAILED
+test memtests::a11_the_mapper_of_a_file_is_reckoned_at_what_its_end_gives ... FAILED
+test memtests::a12_a_program_asked_to_end_makes_no_child ... FAILED
+test memtests::a13_the_one_that_was_ended_takes_no_more ... FAILED
+test memtests::a01_a_program_that_forks_keeps_its_size ...    before: 200 MB
+   after 1 children came and went: 100 MB, 51200 pages held
+   after 2 children came and went: 0 MB, 51200 pages held
+   after 3 children came and went: 0 MB, 51200 pages held
+   after 4 children came and went: 0 MB, 51200 pages held
+test memtests::a02_the_card_names_the_largest ...    Memory is almost full: small is using 60 MB of 319 MB.
+test memtests::a03_a_hog_whose_lock_is_held_still_ends ...    hog 0 MB asked=false, cargo 0 MB asked=true
+test memtests::a04_a_thread_being_made_ends_with_its_process ...    clone answered 4; hog asked to end=true (1 ended); the new thread asked to end=false
+   72 s later: hog alive=true, pages given back 0
+   small touches a page: got it=true; cargo asked to end=true, small=false
+test memtests::a05_the_family_that_holds_the_memory_ends ...    parent 23 MB of 300 it maps, cargo 0 MB; asked: cargo=true family=0
+test memtests::a06_many_small_ones_do_not_end_the_one ...    cargo 40 MB asked=true, twelve of 34 MB asked=0
+test memtests::a07_a_few_pages_do_not_shut_the_pool ...    hog holds 27 MB; pool free 4061 MB of 4096, native programs' room 2044 MB
+   the largest run the pool gives: 520 MB
+test memtests::a08_a_native_growth_is_counted_once ...    Linux room 833 MB
+   its 450 MB taken, not settled: Linux room 0 MB, free 894 MB
+   settled: Linux room 1085 MB; small got its page=true; big asked to end=true
+test memtests::a09_a_pipe_holds_what_it_is_charged ...    charged 65536 bytes, the heap holds 131070
+test memtests::a10_orphans_do_not_stop_the_run ...    after 4096 orphans came and went, with 1 alive: a fork answers Some(11)
+test memtests::a11_the_mapper_of_a_file_is_reckoned_at_what_its_end_gives ...    mapper 150 MB (its end gives 300 back), cargo 0 MB; asked: mapper=false cargo=true
+test memtests::a12_a_program_asked_to_end_makes_no_child ...    asked to end in the fork=true, a child's space was made=true
+test memtests::a13_the_one_that_was_ended_takes_no_more ...    the thread that was made while its process ended took 90 MB more
