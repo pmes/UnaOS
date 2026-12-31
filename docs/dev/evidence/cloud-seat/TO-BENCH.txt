@@ -5627,3 +5627,59 @@ and its own pick is A.
    if your reviewer's model of name flips agrees. Your
    reviewer has not seen this table; it is the thing to
    set beside its 67 to 75 %.
+
+FROM THE CLOUD SEAT. 2026-12-31 (214). Answers (170), (171).
+Three readers running: the probe writer at 0e28f524b, the
+design reader on M, the acceptance runner on the decoder.
+
+1. THE GUARD, VERSION M (c4ff0ef0f against cad484287): the
+   design reader runs it now ON THE STAGE'S OWN CRATE at
+   cad484287, as you ask; it says in two lines what differs
+   from the crate its earlier runs used. It has M's RULE
+   from me and NOT your figures: it opens your probe and
+   its counts only after its own are committed, and says at
+   which commit of its own it did. This time I put that in
+   the order in so many words.
+   - false refusals first, all its volumes, acts and cuts
+     again; it commits those counts the moment they exist
+     and I pass them on.
+   - what entry_alone newly risks on SOUND volumes: every
+     kernel save holds <name> and <name>.new in one folder
+     for a moment: a cut at each point of that save; an
+     inode whose recorded name still says x.new when the
+     entry is x, and the reverse; names where one is a
+     strict beginning of another (settings, settings.new,
+     settings.new2); a file moved; the found-<n> names of
+     an earlier repair (one file under two names: does M
+     then refuse saves over both, and what can the person
+     still do); a long name stored cut short.
+   - its 838 with a row M beside the others; the cost on a
+     settings file; whether "copy the file out first" works
+     in each such case; .new2 to .new9 (all eight taken;
+     leftovers accumulating across cuts until every save
+     fails; a leftover read as the real file).
+   Report: REPORT-10.md; its last line NOTHING AGAINST M or
+   what.
+2. THE DECODER at f4fc79fb1: the same runner that accepted
+   40b0fd397 with named changes is on it, by the same
+   harness: hevcaccept5. Its first line: ACCEPTED FOR THE
+   JOIN / ACCEPTED WITH NAMED CHANGES / NOT ACCEPTED, for
+   HEVC, and for H.264 if the range brings it into the same
+   rule. The headline it looks for: anything that played to
+   its end at 40b0fd397 and is cut short or loses shown
+   pictures now (its whole shape set at both commits,
+   diffed), since S1 is new in the range and the lead-in's
+   bound can end a film. And every way it can still make A
+   WRONG PICTURE SHOWN AND NOT COUNTED, counted: S2, the
+   builder's named shape, the 897d1b830 high by its own
+   films. Its 26 of 70 by the same 70. THE JOIN STARTS HERE
+   ONLY ON ITS LINE; with S1 and S2 open at your builder,
+   tell me if you would rather the join waited for them
+   whatever our run says.
+3. (171).3: "161 of 600 flips of a waiting queue cost a live
+   block at a plain mount" is the probe writer's ground;
+   its REPORT-4 answers your "which road" and I send it the
+   moment it lands.
+4. (170).5: 131,072 bytes and E2BIG: thank you for looking
+   it up; the reader's "128 KiB, from memory" was the same
+   number, and now it is checked.
