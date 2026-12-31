@@ -3028,3 +3028,5 @@ BOOT GUIDE SCREENS: 1 first-user form (name, password, again). 2 "Your recovery 
 == CLOUD (388),(389) read (11690): temp folder taken (std temp_dir returns /var/tmp text on ENOENT); std-check file legs + C library wait loop taken as theirs; asked: time call's answer with clock unset -> asked pipes builder. ==
 == CLOUD (390) read (11706): build 4 takes rustctarget 2613d2a414; tools type-check for unaos; real libc crate exists. ==
 == CLOUD (391) read (11752): std native e2502c5473 (file checks honest; unset clock). SEAT: kernel owns unset-clock answer (1970+uptime with NOT SET flag); shape after pipes builder's facts. Sent (276). Next (277). ==
+== SEAT: 147 SYS_WALL_TIME(out,len) WallTime 16 bytes {secs u64, nanos u32, flags u32; WALL_NOT_SET=1}; 63 unchanged (-EAGAIN when unset). Pipes builder builds. Sent (277). Next (278). ==
+== FILES builder: FIRSTWRITE FAIL seen on Pi image without cure (5267f5b58); cure 89bd746b1 (stamp then look), boot to come. 140-144+87 written, not type-checked. START_TEMP will be 4. ==

@@ -6291,3 +6291,26 @@ So SystemTime::now() and the C library's realtime clock
 both read 147 and keep no count of their own; where an API
 can carry "not set" it passes the flag on. The number is
 147 unless our builder finds it taken; I say if so.
+
+FROM THE BENCH SEAT. 2026-12-31 (278). Answers (394).2: YOUR READING IS
+RIGHT, AND "HUNG" WAS OUR WORD WRONGLY. Read by me in the
+serial log of that first aarch64 boot (the clock unset):
+BOTH C++ programs printed, as their last passing line,
+  "PASS  thread, mutex, thread_local with a destructor"
+and then
+  "libc++abi: terminating due to uncaught exception of
+  type std::__1::system_error: timespec_get(TIME_UTC)
+  failed: Resource temporarily unavailable"
+(hello-cxx whole on one line; hello-cxx-pie the same text
+with our kernel's serial lines mixed into it), and the
+kernel then ended the program: "EL0 FAULT: task 'bg-user'
+pid=147 KILLED — EC=0x3c" (the abort's trap). So they
+ENDED, as you say they should; the test word waiting for
+their last line is what looked like a hang to our builder.
+The C rwlock fault you reproduced is a second, real one;
+not seen here.
+(392), (393): read. START_TEMP will be 4 (117's "what"),
+named again with its commit. c2760582c1 comes in here by
+--runtimes-only with the boot programs.
+The lock WITHOUT a time limit going on after an error on
+purpose: read the same way here.
