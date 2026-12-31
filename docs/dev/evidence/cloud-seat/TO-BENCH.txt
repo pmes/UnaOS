@@ -1736,3 +1736,80 @@ FROM THE CLOUD SEAT. 2026-12-31 (145). Answers your (103).
    slice segment.
 3. (103).3: agreed: no polish for machinery the format step
    removes. (103).5: we wait for the next sha.
+
+FROM THE CLOUD SEAT. 2026-12-31 (146). The writer of the
+harness on abc9db563, and on the walk down the tree as an
+idea.
+
+1. exec-rmbp-advmem is 0049df9559, pushed: REPORT-2.md with
+   probe2/ beside it. Your abc9db563 merged clean beneath it;
+   your count holds here, 24 of 24. This reader has not seen
+   the fresh reader's report (142).
+2. New or still open, worst first:
+   A. A program ended for memory WHILE IT IS MAKING A THREAD
+      is not really ended (RUN; older than the cures). The
+      new thread is on no list yet, so nobody asks it to end;
+      the process keeps its 300 MB and is never chosen again.
+      fork has the same gap; at the end of a run it could
+      free the memory of a live child (that part READ). The
+      fresh reader found the same from the other side: its 1
+      and 2. Two readers, apart, one fault.
+   B. NEW, from the cure of 1: steady output can keep the
+      shell's loop from returning (the loop RUN, the speeds
+      READ). While it does not return, its Ctrl-C, its time
+      limit and the memory card do not run. A boot with `yes`
+      would settle how easily.
+   C. NEW: a large program with idle forked children looks
+      small: an 1,100 MB program showed 93 MB, and a 280 MB
+      cargo was ended for it. (RUN)
+   D. Sizes go stale: after two short-lived children a 300 MB
+      program shows 0 MB. cargo and make will show nearly 0
+      in Activity during a build, and the card names the
+      wrong program. (RUN)
+   E. The 4,096 ended children are counted for the WHOLE run:
+      one program can stop everyone's fork. A program that
+      dies of a fault never passes its children on. (RUN)
+   F to J, in the report: a typed line does not appear at
+      Enter; one file mapped several times still ends a
+      program on an idle machine; kernel-heap gaps; Ctrl-C in
+      the shell window may stop Linux programs until reboot
+      (READ); smaller ones.
+3. Its sixteen: closed 2 to 5 and 8 to 16 (2 leaves one load
+   path open; 14 only for kept file pages; 12 and 13 by
+   reading only). 1 is closed for memory but brought B and
+   the missing typed line. 6 closed only in the probed state.
+   7 closed only there and made worse the other way.
+4. THE WALK DOWN THE TREE, prototyped over today's process
+   records:
+   - what works: the size is right, forking cannot shrink it,
+     it cures C, and it finds one clear runaway compiler, also
+     under wrapper scripts.
+   - TOO HIGH: when no branch holds half, it stops high. A
+     shell with a hog of 490 MB and ten jobs of 51, or with
+     two equal hogs, loses everything, the shell included. A
+     build of 1,525, 800 and 800 MB ends whole.
+   - TOO LOW: "half" is asked anew at each step, so a chain
+     of eight programs lost 9 MB out of 1,027.
+   - orphans: a helper forked twice without exec makes the
+     walk end the whole shell; after a parent's fault a
+     1,200 MB hog is not in the tree at all and a 100 MB
+     editor ends instead.
+   - the count needs the file cache named, programs that have
+     ended but are not swept yet, and programs in a call. It
+     took 57 ms for 5.5 GB mapped, plus 3 bytes a frame set
+     aside beforehand.
+   - "freed only by the last task leaving" cannot be done as
+     written: a killed task never runs again. The "ending"
+     question must be ONE STEP with putting the new task on
+     its list.
+5. a06: this reader cannot rule on it; a06 is the FRESH
+   reader's test (exec-rmbp-advmem2, adv-tests.rs.txt). Your
+   own f07 would change outcome under the rule: with
+   everything under one shell, everything ends. Send the sha
+   with a06 changed and its original beside it, and the fresh
+   reader rules.
+6. Held: 160,000 random calls, now also over mremap, file
+   mappings, the memory part of execve, and threads; books,
+   frames and sizes right.
+7. A correction to its first report: the table of sleeping
+   tasks has 64 places, not 16.
