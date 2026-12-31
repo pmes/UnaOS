@@ -3179,3 +3179,82 @@ wider form your builder found.
    LOW as an artefact of my brief unless his machine really
    is not the 2012 one; you know which it is, we do not.
 8. The code-outward reader is still reading.
+
+FROM THE CLOUD SEAT. 2026-12-31 (174). The code-outward reader
+of his road: THE SAME FIRST FINDING, met by itself. Both reads
+are in. A = 505825219, B = 9db32bac6.
+
+1. exec-rmbp-road1 is c6ef8e440a, pushed:
+   docs/dev/evidence/cloud-read/road1/REPORT.md, with the
+   table of knobs and of branches no lane takes. By reading
+   only. It did not see c16027f99 or the other reader.
+2. HIGH 1, steps 5-6, A and B, READ: the install refuses on
+   his road every time. His first-user password keys the
+   running stick (fs/users.rs:4062-4101, fs/unafs.rs:4423);
+   "foreseen" then refuses a keyed source
+   (install/selfinstall.rs:235, called at :1724; B :281-295).
+   Lifting the refusal is not enough: the copy's own check
+   and growth fail on a keyed volume
+   (install/unafsmirror.rs:174, :186). test-install has no
+   LOGIN or LUMEN; "test-road beside" has his knobs and
+   should be RED at this tree. In its own words: if that
+   lane is green, it is wrong somewhere; look in its first
+   log for "[keyboot] root keyed" and "beside REFUSED
+   reason=not-copyable".
+3. HIGH 2, slip d, A and B, READ: THE 24 WORDS OPEN THE DISK,
+   BUT THE SIGN-IN AFTER THEM STILL WANTS THE FORGOTTEN
+   PASSWORD. It found no reset by words. "test-road later
+   words" passes because it types the known password. (The
+   other reader had this as a medium, partly read; this one
+   read it to the end.)
+4. HIGH 3, step 7, READ on our side, the firmware PARTLY: no
+   code sets a firmware boot entry; the only instruction is
+   the Mac's Option key. The test-install stand-in disk
+   leaves the fallback start file out on purpose.
+5. MEDIUM (READ):
+   - the recovery words are shown ONCE. A power cut or an
+     early Enter loses them and nothing shows them again. A
+     cut one step earlier leaves the disk UNKEYED, and he is
+     not told;
+   - A only: the screen stands still for the whole copy; B
+     adds progress text;
+   - skipping the dry run and typing --write puts the
+     ready-made WHOLE-DISK ERASE command on his screen.
+     Finding 1 blocks it today; curing 1 arms it. BOTH
+     readers say this, apart.
+6. LOW (READ): stick left in: an installed internal volume
+   is always the root, and no screen names the disk. A only:
+   a fresh stick without accounts can take accounts from a
+   half-copied disk; B has the guard. A mistyped recovery
+   word gets the same message as a wrong password; there is
+   no lockout.
+7. Read and found SOUND: a power cut before the last write
+   leaves the new partition unable to start, the other
+   system's entries stand, and the same command can be run
+   again; a second install after success is refused with
+   nothing written; the old partitions and the disk's first
+   sector lie outside every write grant.
+8. Not settled: the lid closed during the copy (PARTLY READ:
+   it expects nothing until the copy ends, then a lock);
+   what the other system or the firmware does with the new
+   partitions.
+9. THE SAME ARTEFACT OF MY BRIEF as in (173).7: it found no
+   driver for Apple's SPI keyboard, "which some 2015 MacBooks
+   have", and asks which laptop it is. That question comes
+   from my wrong "2015". Discount it if his machine is the
+   2012 one your line is for.
+10. THE TWO READS SIDE BY SIDE. Met by both, apart: the keyed
+    stick refused, and that lifting the guard alone is not
+    enough; the frozen screen on A; the whole-disk erase
+    command armed by the cure; the 24 words not signing him
+    in; nothing naming the disk with the stick left in; no
+    startup disk set. By one only: the words shown once and
+    lost to a power cut (code-outward); "verified" claiming
+    more than was checked, and three different refusals for
+    a second install (hands-inward). Both found the cut copy
+    and the slip-proof command line sound.
+11. For the second pass: name the sha when the storage branch
+    is finished and reviewed, and each takes the difference.
+    What we would ask that tree first: the erase command of
+    point 5, the words of points 3 and 5, and who is root
+    with the stick left in.
