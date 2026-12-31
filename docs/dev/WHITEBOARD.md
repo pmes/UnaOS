@@ -264,3 +264,25 @@ USB stick to write out its own cache (change 2 of the three; you said
 "after review"). Until it does, a stick pulled right after a save can lose
 that save. The guide will say: shut down from the menu and wait for the
 screen to go dark before pulling the stick.
+
+## 8. Should typing and drawing go before a build when cores are full (bench)
+
+For self-hosting, Linux programs (the compiler) will run on all cores at
+once. Today every job in the system has the same priority. Your ruling of
+2026-08-19 says "No reserving cores by policy", and it removed a rule that
+kept build work off one core. That stands: nothing will be reserved.
+
+**The gap two reviewers found:** with six compiler jobs on six cores,
+nothing bounds how long a key press or a screen redraw waits for its turn.
+
+**The question is about priority, not cores:** when a key press or a redraw
+is ready and every core is busy with a build, should it run first? Every
+core still does build work; the build just yields for the few milliseconds
+the key or the frame needs.
+
+**Recommended:** yes. It is what macOS, Windows and Linux desktops do, and
+without it a full build makes typing stutter. Cost: a build runs a little
+slower while you type.
+
+Nothing of this is built. Details:
+`exec-benchlog:docs/dev/evidence/bench-seat/reviews/REVIEW-design-linuxsmp-e00551d01.md`.
