@@ -82,6 +82,11 @@ says what the kernel's network code offers today.
 | the test program for those: ONE build for every kernel stage, 42 checks, exact expected counts per set of calls present (all: 41 passed, 1 lacking) | ON REMOTE exec-rmbp-native 887a9e940d (std's platform part WHOLE, both processors, unwinding in; its builder handed back; the tip to boot); seen on the stand-in kernel only. std's OWN tests, once, before unwinding: 419 pass, 17 fail, 35 ignored; of the 17 run again, 14 pass, 3 left (two expect Windows paths on any non-Unix system, one too slow for the stand-in) |
 | switch the target to static PIE | WRITTEN, ON REMOTE exec-rmbp-native 0da21c11f1 (not switched on; on the stand-in kernel both test programs run at a picked address, 41 / 1; only RELATIVE relocations); waits for our loader |
 
+2026-12-31: std has its side of calls 85, 86, 118, 119, 120 and the longer 83
+(exec-rmbp-native 284f4e948b, on the remote). Its test program has 48 checks:
+47 pass on the stand-in kernel; only listening on a network socket lacks. None
+of the new calls has run on UnaOS.
+
 ## 4. The compiler itself (cloud seat)
 
 | Piece | State |
