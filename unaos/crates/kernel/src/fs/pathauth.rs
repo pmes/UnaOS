@@ -686,6 +686,9 @@ fn orphans_ready(mt: &crate::fs::vfs::MountTable) {
     });
     let emptied = rowed.and_then(|_| {
         let ents = mt.read_dir(ORPHANS).map_err(|_| "list")?;
+        // one that is open now lost its name in this boot, before this sweep: its last close frees it (SR10927)
+        let held = |name: &str| u64::from_str_radix(name, 16).is_ok_and(|id| crate::fs::openobj::native_pins(id).0 != 0);
+        let ents: alloc::vec::Vec<_> = ents.into_iter().filter(|e| !held(&e.name)).collect();
         let n = ents.len();
         let gone = ents.iter().filter(|e| mt.unlink(&alloc::format!("{}/{}", ORPHANS, e.name), K).is_ok()).count();
         if gone == n { Ok(n) } else { Err("empty") }

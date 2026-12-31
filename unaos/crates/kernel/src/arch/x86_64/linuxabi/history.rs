@@ -8,10 +8,10 @@
 //!
 //! One document, saved three times by a person (2 versions), then opened by the program once per leg: 8 overwriting writes
 //! and a rewind (`write`), two mapped pages written back twice (`map`), O_TRUNC and 8 writes (`trunc`), ftruncate (`cut`),
-//! rename(2) over it (`rename`): each adds ONE, and the newest version is the whole document as it was before the leg. A file
+//! rename(2) over it (`rename`), the same while it is open (`open`): each adds ONE, and the newest version is the whole document as it was before the leg. A file
 //! never saved twice (`fresh`) stays at none through the same legs. `direct` is the control, the write the Linux layer made
 //! before: 8 pages by the plain VFS write leave 8 versions of a half-written file.
-//! `:: LINUXHIST: before=2 write=3 map=4 trunc=5 cut=6 rename=7 whole=ok owner=ok fresh=0 direct=8 -> PASS|FAIL|SKIP ::`
+//! `:: LINUXHIST: before=2 write=3 map=4 trunc=5 cut=6 rename=7 open=8/ok whole=ok owner=ok fresh=0 direct=8 -> PASS|FAIL|SKIP ::`
 
 use crate::fs::vfs::{AttrValue, KERNEL_PRINCIPAL as K};
 use alloc::string::String;
@@ -203,7 +203,7 @@ pub fn selftest() {
     let mt = crate::fs::bootdisk::live_table();
     let home = super::sys::home_prefix();
     let at = |leaf: &str| alloc::format!("{}{}", home, leaf);
-    let skip = |why: &str| serial_println!(":: LINUXHIST: before=- write=- map=- trunc=- cut=- rename=- whole=- owner=- fresh=- direct=- -> SKIP reason={} ::", why);
+    let skip = |why: &str| serial_println!(":: LINUXHIST: before=- write=- map=- trunc=- cut=- rename=- open=- whole=- owner=- fresh=- direct=- -> SKIP reason={} ::", why);
     if !matches!(mt.volume_name(&home), Ok(v) if v == "native") {
         return skip("home-not-unafs");
     }
@@ -249,6 +249,16 @@ pub fn selftest() {
         seen = seen && !was.is_empty() && newest(&was) && whole(&doc) != was;
     }
     seen = seen && whole(&doc) == b"renamed over\n" && mt.stat(&new).is_err();
+    // SR10927: the same rename while somebody has the document open: it lands, the history goes with the name, and who has it open reads on.
+    let was = whole(&doc);
+    let pin = crate::fs::openobj::open_obj(&doc, true, true, K).ok();
+    ok = ok && mt.put_file(&new, b"renamed over an open one\n", &who).is_ok() && run("rE", &new, &doc);
+    let open = mt.version_count(&doc);
+    let reads = pin.as_ref().is_some_and(|p| crate::fs::openobj::read_obj(p, 0, 64).is_ok_and(|b| b == was));
+    let held = reads && newest(&was) && whole(&doc) == b"renamed over an open one\n";
+    drop(pin);
+    crate::fs::openobj::reap();
+    let held = held && mt.version_count(&doc) == open && newest(&was);
     let owner = matches!(mt.get_attr(&doc, "owner", K), Ok(AttrValue::Str(s)) if s == who);
     for leg in ["wA", "mB", "tC", "fD"] {
         ok = ok && run(leg, &fresh, "");
@@ -261,10 +271,10 @@ pub fn selftest() {
     let direct = mt.version_count(&plain);
     clean();
     serial_println!("[linuxhist] rename(2) kernel stack high={} of {}", RENAME_HIGH.load(Ordering::Acquire), RENAME_SIZE.load(Ordering::Acquire));
-    let pass = ok && seen && owner && before == 2 && n == [3, 4, 5, 6, 7] && none == 0 && direct == 8;
+    let pass = ok && seen && owner && before == 2 && n == [3, 4, 5, 6, 7] && open == 8 && held && none == 0 && direct == 8;
     let w = |b: bool| if b { "ok" } else { "FAIL" };
     serial_println!(
-        ":: LINUXHIST: before={} write={} map={} trunc={} cut={} rename={} whole={} owner={} fresh={} direct={} -> {} ::{}",
-        before, n[0], n[1], n[2], n[3], n[4], w(seen), w(owner), none, direct, if pass { "PASS" } else { "FAIL" }, why
+        ":: LINUXHIST: before={} write={} map={} trunc={} cut={} rename={} open={}/{} whole={} owner={} fresh={} direct={} -> {} ::{}",
+        before, n[0], n[1], n[2], n[3], n[4], open, w(held), w(seen), w(owner), none, direct, if pass { "PASS" } else { "FAIL" }, why
     );
 }

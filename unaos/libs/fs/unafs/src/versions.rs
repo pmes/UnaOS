@@ -535,6 +535,29 @@ impl<D: BlockDevice> UnaFS<D> {
         self.write_inode(&new)
     }
 
+    /// SR10927: `old_id` loses its name to `new_id` and lives on without one, because a program has it open. Its ring moves to `new_id` as in
+    /// [`rename_over`](Self::rename_over) and its contents as they are now become the newest version there, held by references of their own:
+    /// the open file keeps its blocks, and a write to it goes to new ones. Part of the caller's transaction (autocommit off, both renames
+    /// staged before it); with autocommit on it commits by itself. Both must be files.
+    pub fn versions_hand_over(&mut self, old_id: u64, new_id: u64) -> Result<(), FileSystemError> {
+        self.txn_guard(|fs| {
+            let mut old = fs.read_inode(old_id)?;
+            if old_id == new_id || old.kind != FileKind::File || fs.read_inode(new_id)?.kind != FileKind::File {
+                return Err(FileSystemError::NotFound);
+            }
+            fs.versions_carry(&mut old, new_id, false)?;
+            fs.write_inode(&old)?;
+            if old.size > 0 || !old.chunks.is_empty() {
+                let mut new = fs.read_inode(new_id)?;
+                let cost = block_set(&old.chunks, fs.superblock.block_count).len() as u64;
+                let held = fs.version_hold(&old);
+                fs.version_keep(&mut new, held, cost)?;
+                fs.write_inode(&new)?;
+            }
+            fs.maybe_commit()
+        })
+    }
+
     /// `unlink`: release every version of `inode` (their references) and its ledger row. The ring's own
     /// storage goes with the inode block.
     pub(crate) fn versions_release(&mut self, inode: &Inode) -> Result<(), FileSystemError> {
