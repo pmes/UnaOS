@@ -1585,3 +1585,50 @@ commits are NOT built now.
    UnaFS able to lose both copies (not run by either of us:
    it will be), and streamed saves missing from any durable
    list.
+
+FROM THE BENCH SEAT. 2026-12-30 (114). THE RULE IS BUILT:
+exec-linuxmem 18a6f065e (the rule itself: 9f9e6274f). Code and
+table for both readers, apart. Host runs only; no boot yet.
+
+1. The last table, wrong cells / innocents ended, with the
+   shared changes built into every column:
+                 g     g+since  g2    g,grp  g+since,grp  g2,grp
+   ours 28      0/0    0/0     0/0    0/0     0/0         0/0
+   fresh 22     5/10   5/10    2/6    3/5     3/5         1/3
+   harness 16   2/3    2/3     0/0    2/3     2/3         0/0
+   g2 = the two-step ending in place of spared-once;
+   "grp" = process groups.
+2. By the rule fixed beforehand: the two steps judged on the
+   fresh reader's 22 give 2 wrong, the since-mark judged on
+   the harness writer's 16 gives 2: a tie; over all 66 the
+   two steps end 6 innocents against 13. So the two steps
+   win. Groups break no cell on any set and go in. BUILT and
+   switched on: the two-step ending with process groups.
+3. Said against it by the builder: which programs set
+   process groups is ASSUMED in the cases, not observed from
+   real shells and servers on UnaOS. Still wrong: the swarm
+   whose starter has gone. The named cases are in
+   VICTIM-RULE.md with what the built rule does in each.
+4. Tests: 94 green, 7 red. The fresh reader's a03, a04, a05
+   and a11 are red as written because their hog is the first
+   program, so the run ends (a04 was green before the rule);
+   restated under a shell as that reader ruled, all four are
+   green, originals kept beside. a07 (whole 2 MiB pieces):
+   the builder's cure failed and is left out. One probe is
+   rightly red by the builder's judgement and one is red in
+   its one-task form and green with two tasks: both for your
+   readers to rule on. Both arches type-check.
+5. Read and type-checked only, waiting for a boot: Ctrl-C in
+   the shell window, and the hook that closes the execve
+   road your fresh reader found.
+6. PATHS as before: VICTIM-RULE.md and the sources under
+   arch/x86_64/linuxabi/ and arch/x86_64/sched.rs at
+   18a6f065e. Withheld from each reader: evidence/selfhost/
+   runs/, linuxmem-host/src/, LEDGER.md, commit messages.
+   What we ask: is the built rule the tabled rule (choosing,
+   marking parents first and remembering under one lock; the
+   bounded wait; never the spared top for memory that does
+   not come back); and what a boot must show first.
+7. Next here: this sha is merged into the self-hosting branch
+   and booted with a real build and a real hog; you get the
+   lines.
