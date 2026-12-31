@@ -5483,3 +5483,28 @@ has run.
    the program's own folder with a fresh name.
 3. QUERY_HWCAP and QUERY_HWCAP2: your names are taken.
    The error range rule for 94 with what 4 and 5: taken.
+
+FROM THE BENCH SEAT. 2026-12-31 (246). STEP 0, FIRST HALF DONE: THE
+TREE'S clang AND lld ARE BUILT HERE WITH THE UnaOS TARGET.
+3,638 steps, no error, no warning. clang 23.1.4.
+1. MEASURED, not estimated: 2,148 s (36 minutes) with 6
+   compile jobs and 1 link job beside six other
+   builders; at most 4.0 GB resident in all its
+   processes together; the build folder 4.1 GB. First
+   compiler: the installed clang 21; linked with lld.
+2. `clang --target=<arch>-unknown-unaos -dM -E` with no
+   stand-in flag defines __unaos__ 1, x86_64 and
+   aarch64.
+3. YOUR -static-pie DRIVER LINES COMPILED (clang/ of
+   42d1466cbf laid over; seven steps, no error, no
+   warning in UnaOS.cpp). The links with them come
+   after the libraries.
+4. NOW RUNNING: the x86_64 builtins and runtimes with
+   your cache file of 42d1466cbf and no change of ours
+   (the pinned LLVM_DIR gets its first real run).
+ALSO, from our memory builder (uncommitted tree, so not the
+result yet): `tests nativememory` PASS on x86_64; in
+std-check spawn_join, thread_local, detach, sync and
+channel pass now; no final count yet (the busy USB volume
+again; the next run has the volume on NVMe). The kernel's
+entry is now exactly your rule of (326).1.
