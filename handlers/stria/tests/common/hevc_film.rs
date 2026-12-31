@@ -10,17 +10,46 @@
 mod hevc_kit;
 
 use gneiss_pal::dsp::demux::build::{self, MediaTrack, Mp4Options, SampleSpec, TrackSpec};
-use hevc_kit::{CabacEnc, InterSps, PpsCfg, SliceCfg, SpsCfg, nal, pps, slice_header, sps_rbsp_ext, vps};
+use hevc_kit::{CabacEnc, InterSps, PpsCfg, PpsInter, SliceCfg, SpsCfg, nal, pps_rbsp_ext, slice_header, sps_rbsp_ext, vps};
 
-/// Picture `k` of the film, one luma of its own; an IDR every `every`th; `neg` and `pos` name the pictures it needs.
+/// Picture `k` of the film, one luma of its own; an IDR every `every`th; `neg` and `pos` name the pictures it needs: it has a block from each, brought to
+/// its own luma by a weight, for a picture that takes nothing of a lost one is not lost.
 fn coded((cols, rows): (usize, usize), every: usize, k: usize, torn: bool, neg: Vec<(i32, bool)>, pos: Vec<(i32, bool)>) -> Vec<u8> {
     let ty = if k % every == 0 { 19 } else { 1 };
-    let cfg = SliceCfg { nal_type: ty, slice_type: 2, poc_lsb: (k % every) as u32 % 256, neg, pos, deblocking_disabled: true, ..Default::default() };
+    let luma = |k: usize| 30 + (k % 100) as i32 * 2;
+    let needs: Vec<i32> = neg.iter().chain(&pos).filter(|r| r.1).map(|r| luma((k as i32 + r.0) as usize)).collect();
+    let taken = needs.len();
+    // (weight - 1, offset): the offset alone where it is no small step, and then the luma is a low one
+    let weights = needs.iter().map(|from| Some(if (luma(k) - from).abs() < 100 { (0, luma(k) - from) } else { (-1, luma(k)) })).collect();
+    let cfg = SliceCfg {
+        nal_type: ty,
+        slice_type: if taken > 0 { 1 } else { 2 },
+        poc_lsb: (k % every) as u32 % 256,
+        neg,
+        pos,
+        num_ref: (taken > 1).then_some((taken as u32, 1)),
+        weights: (taken > 0).then_some((0, weights)),
+        five_minus_max_num_merge_cand: 2,
+        deblocking_disabled: true,
+        ..Default::default()
+    };
     let blocks = cols * rows / if torn { 2 } else { 1 };
-    let mut e = CabacEnc::new(slice_header(&cfg), 0, 26);
+    let mut e = CabacEnc::new(slice_header(&cfg), (taken > 0) as usize, 26);
     for b in 0..blocks {
         e.split_cu(0, false);
-        e.pcm_samples_fmt(4, 8, 8, &[30 + (k % 100) as u16 * 2; 256], &[128; 64], &[128; 64], (2, 2));
+        if taken > 0 {
+            // its context counts the skipped blocks to the left and above
+            let inc = (b % cols > 0 && b - 1 < taken) as usize + (b >= cols && b - cols < taken) as usize;
+            e.cu_skip(inc, b < taken);
+        }
+        if b < taken {
+            e.merge_idx(if b == 0 { 0 } else { b as u32 + 1 }, 3); // behind the block to the left, the first of each reference
+        } else {
+            if taken > 0 {
+                e.pred_mode_intra();
+            }
+            e.pcm_samples_fmt(4, 8, 8, &[luma(k) as u16; 256], &[128; 64], &[128; 64], (2, 2));
+        }
         if b + 1 < blocks {
             e.terminate(0);
         }
@@ -45,7 +74,7 @@ pub fn pcm(n: usize) -> Vec<i16> {
 fn mp4((cols, rows): (usize, usize), stated: (u16, u16), every: usize, coded: Vec<(usize, Vec<u8>)>, late: u32, full: bool) -> Vec<u8> {
     let cfg = SpsCfg { width: cols as u32 * 16, height: rows as u32 * 16, log2_ctb: 4, log2_max_tb: 4, pcm: Some((8, 8, 3, 4, true)), ..Default::default() };
     let x = InterSps { max_dec_pic_buffering_minus1: 1 + late, max_num_reorder_pics: late, ..Default::default() };
-    let sets = [vps(false), nal(33, &sps_rbsp_ext(&cfg, &x)), pps(&PpsCfg { init_qp: 26, deblocking_disabled: true, ..Default::default() })];
+    let sets = [vps(false), nal(33, &sps_rbsp_ext(&cfg, &x)), nal(34, &pps_rbsp_ext(&PpsCfg { init_qp: 26, deblocking_disabled: true, ..Default::default() }, &PpsInter { weighted_pred: true, ..Default::default() }))];
     let config = gneiss_pal::dsp::demux::heif::build::hvcc_record(&sets.iter().map(|s| unit(s)).collect::<Vec<_>>());
     let spec = TrackSpec { fourcc: *b"hvc1", config_box: Some(*b"hvcC"), codec_id: "V_MPEGH/ISO/HEVC", config, ..TrackSpec::test_pattern(1, stated.0, stated.1, 25) };
     let n = coded.len();

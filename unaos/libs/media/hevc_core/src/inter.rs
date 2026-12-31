@@ -15,7 +15,8 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use crate::dpb::{Dpb, RefList, CUR_PIC};
+use crate::dpb::{Dpb, RefList, CUR_PIC, NO_PIC};
+use core::cell::Cell;
 use crate::picture::{Picture, Plane, PuMotion};
 use crate::ps::{Geometry, Pps};
 use crate::slice::{SliceHeader, SliceType};
@@ -70,6 +71,23 @@ pub struct Pb {
     pub idx: usize,
 }
 
+/// What a picture took of what is lost, or not there (h264_core's rule, SR10966, SR11080): one none of whose blocks takes any of it is right to the bit.
+#[derive(Default)]
+pub struct Over {
+    /// It is decoded all the same, for a refresh is under way or over; else the first block that takes any of it ends it.
+    pub going: bool,
+    pub took: Cell<bool>,
+    /// And some of that was not there: the latest PicOrderCntVal of such a one.
+    pub gone: Cell<Option<i32>>,
+}
+
+impl Over {
+    fn take(&self, p: Option<&Picture>) {
+        self.took.set(true);
+        self.gone.set(self.gone.get().max(p.filter(|p| p.gone).map(|p| p.poc)));
+    }
+}
+
 /// What an inter slice predicts from: its reference picture lists over the DPB, the current PicOrderCntVal, the
 /// collocated picture of the temporal predictor (slice_temporal_mvp_enabled_flag) and NoBackwardPredFlag.
 #[derive(Clone, Copy)]
@@ -78,26 +96,36 @@ pub struct InterCtx<'a> {
     pub dpb: &'a Dpb,
     pub poc: i32,
     pub col: Option<&'a Picture>,
+    /// The collocated picture is lost, or not there.
+    pub col_lost: bool,
     pub no_backward_pred: bool,
+    pub over: &'a Over,
 }
 
 impl<'a> InterCtx<'a> {
-    pub fn new(lists: &'a [RefList; 2], dpb: &'a Dpb, poc: i32, sh: &SliceHeader) -> InterCtx<'a> {
+    pub fn new(lists: &'a [RefList; 2], dpb: &'a Dpb, poc: i32, sh: &SliceHeader, over: &'a Over) -> InterCtx<'a> {
+        let mut absent = false;
         let col = if sh.temporal_mvp_enabled_flag {
             let l = if sh.slice_type == SliceType::B && !sh.collocated_from_l0_flag { 1 } else { 0 };
-            lists[l].dpb.get(sh.collocated_ref_idx as usize).and_then(|&i| dpb.pics.get(i)).map(|d| &d.pic)
+            let i = lists[l].dpb.get(sh.collocated_ref_idx as usize);
+            absent = i == Some(&NO_PIC);
+            i.and_then(|&i| dpb.pics.get(i)).map(|d| &d.pic)
         } else {
             None
         };
         // NoBackwardPredFlag (8.5.3.2.9): DiffPicOrderCnt(aPic, CurrPic) <= 0 for every picture of both lists.
         let no_backward_pred = lists.iter().all(|l| l.poc.iter().all(|&p| p <= poc));
-        InterCtx { lists, dpb, poc, col, no_backward_pred }
+        InterCtx { lists, dpb, poc, col, col_lost: absent || col.is_some_and(|c| c.lost), no_backward_pred, over }
     }
 
     /// The reference picture RefPicListX[refIdx].
     pub fn ref_pic(&self, x: usize, ref_idx: i8) -> Option<&'a Picture> {
         let i = *self.lists[x].dpb.get(usize::try_from(ref_idx).ok()?)?;
-        self.dpb.pics.get(i).map(|d| &d.pic)
+        let p = self.dpb.pics.get(i).map(|d| &d.pic);
+        if i == NO_PIC || p.is_some_and(|p| p.lost) {
+            self.over.take(p);
+        }
+        p
     }
 
     /// HEVCREXTSCC (SR357): RefPicListX[refIdx] is the current picture (intra block copy).
@@ -241,6 +269,9 @@ pub fn merge_motion(pic: &Picture, geo: &Geometry, ctx: &InterCtx, sh: &SliceHea
     let is_b = sh.slice_type == SliceType::B;
     // The temporal candidate (refIdxLXCol 0).
     if sh.temporal_mvp_enabled_flag {
+        if ctx.col_lost && merge_idx >= list.len() {
+            ctx.over.take(ctx.col);
+        }
         let mut c = PuMotion::default();
         for x in 0..if is_b { 2 } else { 1 } {
             if let Some(mv) = temporal(ctx, pic, geo.log2_ctb, sh, &b, x, 0) {
@@ -360,6 +391,9 @@ pub fn amvp(pic: &Picture, geo: &Geometry, ctx: &InterCtx, sh: &SliceHeader, b: 
     let col = if mva.is_some() && mvb.is_some() && mva != mvb {
         None
     } else if sh.temporal_mvp_enabled_flag {
+        if ctx.col_lost {
+            ctx.over.take(ctx.col);
+        }
         temporal(ctx, pic, geo.log2_ctb, sh, b, x, ref_idx)
     } else {
         None

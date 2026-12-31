@@ -280,6 +280,10 @@ impl CabacEnc {
     pub fn cu_skip(&mut self, inc: usize, v: bool) {
         self.decision(CU_SKIP + inc, v as u32);
     }
+    /// pred_mode_flag 1 (MODE_INTRA).
+    pub fn pred_mode_intra(&mut self) {
+        self.decision(PRED_MODE, 1);
+    }
     /// pred_mode_flag 0 (MODE_INTER).
     pub fn pred_inter(&mut self) {
         self.decision(PRED_MODE, 0);

@@ -236,6 +236,9 @@ impl<'a> SliceDecoder<'a> {
             self.ctbs_done += 1;
             self.meter.charge(tree, limits::SAMPLE)?;
             self.coding_tree_unit()?;
+            if self.inter.as_ref().is_some_and(|i| i.over.took.get() && !i.over.going) {
+                return Err(crate::dpb::ABSENT);
+            }
             let end = self.eng.terminate() == 1;
             if wpp && (rs % w == 1 || (w > 1 && rs > 1 && g.tile_id[ts as usize] != g.tile_id[g.rs_to_ts[rs as usize - 2] as usize])) {
                 self.store.wpp = Some(self.eng.save());

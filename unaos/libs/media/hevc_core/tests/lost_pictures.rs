@@ -228,6 +228,157 @@ fn a_film_torn_all_through_holds_no_more_and_more() {
     assert_eq!(d.take_frames().len(), 1);
 }
 
+/// A P picture whose block `at` is made anew, the others copies of the picture before it.
+fn part(poc: u32, v: u8, at: usize) -> Vec<u8> {
+    let c = SliceCfg { nal_type: 1, slice_type: 1, poc_lsb: poc, neg: vec![(-1, true)], five_minus_max_num_merge_cand: 4, deblocking_disabled: true, ..Default::default() };
+    picture(&c, |mut e| {
+        for k in 0..4 {
+            e.split_cu(0, false);
+            // cu_skip_flag's context counts the skipped neighbours to the left and above
+            let inc = [0, (at != 0) as usize, (at != 0) as usize, (at != 1) as usize + (at != 2) as usize][k];
+            e.cu_skip(inc, k != at);
+            if k == at {
+                e.pred_mode_intra();
+                e.pcm_samples_fmt(4, 8, 8, &[v as u16; 256], &[90; 64], &[90; 64], (2, 2));
+            }
+            if k < 3 {
+                e.terminate(0);
+            }
+        }
+        e.finish().out
+    })
+}
+
+/// The recovery point message (D.2.8) that names the picture `count` further on in output order, with exact_match_flag.
+fn recovery(count: u32) -> Vec<u8> {
+    let mut b = common::BitWriter::default();
+    b.se(count as i32);
+    b.u(0b10, 2); // exact_match_flag, broken_link_flag
+    b.trailing();
+    let p = b.out;
+    nal(39, &[&[6, p.len() as u8][..], &p, &[0x80]].concat())
+}
+
+/// One IDR picture, and no other entry one. A recovery point at every `period`th names the `count`th behind it; each picture makes a quarter anew.
+fn refreshes(total: u32, period: u32, count: u32) -> Vec<(i64, Vec<u8>)> {
+    let one = |k: u32| match k {
+        0 => intra(19, 0, 50, 4),
+        k if k % period == 0 => [recovery(count), part(k % 256, 50, k as usize % 4)].concat(),
+        k => part(k % 256, 50, k as usize % 4),
+    };
+    (0..total).map(|k| (k as i64, one(k))).collect()
+}
+
+/// D.3.8: a film without a second IRAP picture comes back after a loss at the picture its next recovery point names, may begin at such a point, and may be
+/// sought to one; refreshes may overlap, and the next point may be far.
+#[test]
+fn a_recovery_point_brings_a_film_back() {
+    let whole = |r: std::ops::Range<i64>| r.map(|k| (k, 50)).collect::<Vec<_>>();
+    for (period, count, total) in [(16u32, 4u32, 64i64), (16, 12, 100), (8, 20, 100), (800, 100, 1000)] {
+        let f = refreshes(total as u32, period, count);
+        let (point, named) = (period as usize, (period + count) as i64);
+        let mut d = decoder(0);
+        assert_eq!((play(&mut d, &f), d.lost_pictures(), d.lead_in_pictures()), ((whole(0..total), vec![]), 0, 0));
+        for sought in [false, true] {
+            let mut d = decoder(0);
+            if sought {
+                play(&mut d, &f[..5]);
+                d.reset();
+            }
+            assert_eq!(play(&mut d, &f[point..]), (whole(named..total), vec![]), "a point every {period}, {count} on, sought {sought}");
+            assert_eq!((d.lost_pictures(), d.lead_in_pictures()), (0, count as u64), "a point every {period}, {count} on, sought {sought}");
+        }
+        for way in 0..3 {
+            let mut g = f.clone();
+            match way {
+                0 => drop(g.remove(6)),
+                1 => g[6].1 = nal(1, &[0x80]),
+                _ => g[6].1 = inter(1, 6, &[-1], &[], 2),
+            }
+            let mut d = decoder(0);
+            let (shown, failed) = play(&mut d, &g);
+            assert_eq!(shown, [whole(0..6), whole(named..total)].concat(), "a point every {period}, {count} on, way {way}");
+            assert_eq!((failed.len() as u64, d.lost_pictures()), (named as u64 - 6 - u64::from(way == 0), failed.len() as u64), "a point every {period}, {count} on, way {way}");
+        }
+    }
+}
+
+/// A picture lost inside a refresh is not mended by it, and one behind it is lost as ever; the next point mends both. One lost right before a point
+/// ends the refresh that began before it, and not the point's own.
+#[test]
+fn a_loss_inside_a_refresh_waits_for_the_next() {
+    let whole = |r: std::ops::Range<i64>| r.map(|k| (k, 50)).collect::<Vec<_>>();
+    for (period, count, gone, back) in [(16u32, 6u32, 18usize, 38i64), (16, 6, 24, 38), (16, 6, 16, 38), (16, 6, 15, 22), (8, 12, 15, 28), (8, 12, 17, 36)] {
+        for way in 0..2 {
+            let mut f = refreshes(100, period, count);
+            if way == 0 {
+                f.remove(gone);
+            } else {
+                f[gone].1 = nal(1, &[0x80]);
+            }
+            let mut d = decoder(0);
+            let shown = play(&mut d, &f).0;
+            assert_eq!(shown, [whole(0..gone as i64), whole(back..100)].concat(), "a point every {period}, {count} on, {gone} gone, way {way}");
+        }
+    }
+}
+
+/// What is not there where a film is entered at a recovery point is mid-level grey (D.3.8, NOTE 3): a stream may say that a picture is right by then but
+/// for a rest.
+#[test]
+fn what_is_not_there_at_a_films_entry_is_grey() {
+    let f = [[recovery(2), part(8, 50, 0)].concat(), part(9, 50, 1), part(10, 50, 2)];
+    let mut d = decoder(0);
+    f.iter().for_each(|s| assert_eq!(d.decode_sample(&sample(s)), Ok(())));
+    let shown = d.take_frames();
+    assert_eq!((shown.len(), d.lead_in_pictures()), (1, 2));
+    assert_eq!([(0, 0), (16, 0), (0, 16), (16, 16)].map(|(x, y): (usize, usize)| shown[0].planes[0][y * 32 + x]), [50, 50, 50, 128]);
+}
+
+/// A picture none of whose blocks takes what is lost is right, whatever its reference picture set names: one made of intra blocks brings a film back, and
+/// begins one, though it is no IRAP picture and no message says so.
+#[test]
+fn an_intra_picture_that_is_no_entry_one_begins_a_film() {
+    let own = |k: u32| blocks(&SliceCfg { nal_type: 1, slice_type: 2, poc_lsb: k % 256, neg: vec![(-1, true)], deblocking_disabled: true, ..Default::default() }, 50, 4);
+    let film: Vec<_> = (0..1000u32).map(|k| (k as i64, if k == 0 { intra(19, 0, 50, 4) } else if k % 16 == 0 { own(k) } else { inter(1, k % 256, &[-1], &[], 4) })).collect();
+    let whole = |r: std::ops::Range<i64>| r.map(|k| (k, 50)).collect::<Vec<_>>();
+    for (from, first) in [(16, 16), (160, 160), (20, 32)] {
+        for sought in [false, true] {
+            let mut d = decoder(0);
+            if sought {
+                play(&mut d, &film[..5]);
+                d.reset();
+            }
+            assert_eq!((play(&mut d, &film[from..]).0, d.lost_pictures()), (whole(first..1000), first as u64 - from as u64), "from {from}, sought {sought}");
+        }
+    }
+    let mut f = film.clone();
+    f[20].1 = nal(1, &[0x80]);
+    let mut d = decoder(0);
+    assert_eq!((play(&mut d, &f).0, d.lost_pictures()), ([whole(0..20), whole(32..1000)].concat(), 12));
+}
+
+/// Pictures shown before the one a film begins at, which need one from before it, are lost to nobody; nor are those behind a point's named one in
+/// decoding order that are shown before it: they are the lead-in's.
+#[test]
+fn pictures_shown_before_the_entry_are_not_lost() {
+    let own = |k: u32| blocks(&SliceCfg { nal_type: 1, slice_type: 2, poc_lsb: k, neg: vec![(-4, true)], deblocking_disabled: true, ..Default::default() }, 50, 4);
+    // coded 8 6 7 12 10 11
+    let f = [(8, own(8)), (6, inter(1, 6, &[-2], &[2], 4)), (7, inter(1, 7, &[-1], &[1], 4)), (12, inter(1, 12, &[-4], &[], 4)), (10, inter(1, 10, &[-2], &[2], 4)), (11, inter(1, 11, &[-1], &[1], 4))];
+    let mut d = decoder(2);
+    let (mut shown, failed) = play(&mut d, &f);
+    d.flush();
+    shown.extend(d.take_frames().iter().map(|f| (f.tag, f.planes[0][0])));
+    assert_eq!((shown, failed.len(), d.lost_pictures(), d.lead_in_pictures()), (vec![(8, 50), (10, 50), (11, 50), (12, 50)], 0, 0, 0));
+    // coded 4 (a point that names 8) 5 9 7 10
+    let f = [(4, [recovery(4), part(4, 50, 0)].concat()), (5, part(5, 50, 1)), (9, inter(1, 9, &[-4], &[], 4)), (7, inter(1, 7, &[-2], &[2], 4)), (10, inter(1, 10, &[-1], &[], 4))];
+    let mut d = decoder(1);
+    let (mut shown, failed) = play(&mut d, &f);
+    d.flush();
+    shown.extend(d.take_frames().iter().map(|f| (f.tag, 0)));
+    assert_eq!((shown.iter().map(|s| s.0).collect::<Vec<_>>(), failed.len(), d.lost_pictures(), d.lead_in_pictures()), (vec![9, 10], 0, 0, 3));
+}
+
 /// SR10879: a reference that is not there is a lost one, though nothing was seen to go: the film begins behind its first picture, or a sample is not in
 /// the file. It is made up only where the caller asks for that.
 #[test]

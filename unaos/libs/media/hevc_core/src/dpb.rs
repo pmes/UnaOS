@@ -57,6 +57,10 @@ pub struct Rps {
 
 /// HEVCREXTSCC (SR357): the `RefList::dpb` index of the current picture (intra block copy); not a DPB index.
 pub const CUR_PIC: usize = usize::MAX;
+/// [`RefList::dpb`] of a picture that is not there: lost, or never seen.
+pub const NO_PIC: usize = usize::MAX - 1;
+
+pub(crate) const ABSENT: Error = Error::Invalid("a picture that needs a lost one");
 
 /// One reference picture list of a slice (8.3.4): per reference index the DPB index of the picture, its
 /// PicOrderCntVal and whether it is a long-term reference picture.
@@ -133,11 +137,11 @@ impl Dpb {
 
     /// 8.3.2 for the current picture (PicOrderCntVal `poc`) whose first slice header is `sh`. An IRAP picture with
     /// NoRaslOutputFlag 1 first marks every picture unused. A picture of StCurrBefore / StCurrAfter / LtCurr that is
-    /// not in the DPB is a lost one, whether its loss was seen or not, and so is this picture (SR10879), be it an IRAP one, whose set names none by
-    /// the standard (SR10968). Where [`Dpb::conceal`] asks for it, which no product road does, it is generated instead (8.3.3.2,
-    /// [`Dpb::generate_missing`] at the picture geometry `geo`; HEVCINTERCIP SR688), the budget asked before each (SR10757). Missing Foll pictures
-    /// are allowed.
-    pub fn apply_rps(&mut self, sh: &SliceHeader, sps: &Sps, geo: &Geometry, poc: i32, irap_no_rasl: bool) -> Result<Rps> {
+    /// not in the DPB is a lost one, whether its loss was seen or not (SR10879): a block that takes it is lost, and this picture with it ([`NO_PIC`]).
+    /// Where a refresh is under way (`over`) it is generated instead, mid-level grey (8.3.3.2, D.3.8 NOTE 3,
+    /// [`Dpb::generate_missing`] at the picture geometry `geo`; HEVCINTERCIP SR688), the budget asked before each (SR10757); so where
+    /// [`Dpb::conceal`] asks for it, which no product road does, and then it is concealed. Missing Foll pictures are allowed.
+    pub fn apply_rps(&mut self, sh: &SliceHeader, sps: &Sps, geo: &Geometry, poc: i32, irap_no_rasl: bool, over: bool) -> Result<Rps> {
         if irap_no_rasl {
             self.unmark_all();
         }
@@ -176,16 +180,13 @@ impl Dpb {
         let find_lt = |pics: &[DpbPic], (p, msb): (i32, bool)| {
             pics.iter().position(|d| d.is_ref() && if msb { d.pic.poc == p } else { d.pic.poc & (max_lsb - 1) == p })
         };
-        let (makes, mut needs_lost) = (self.conceal, false);
+        let makes = self.conceal || over;
         let mut keep_lt = Vec::new();
         let mut lt_curr_poc = Vec::new();
         for &e in lt_curr.iter() {
             let i = match find_lt(&self.pics, e) {
                 Some(i) => i,
-                None if !makes => {
-                    needs_lost = true;
-                    continue;
-                }
+                None if !makes => continue,
                 None => self.ask_missing(sps).map(|_| self.generate_missing(e.0, true, sps, geo))?,
             };
             keep_lt.push(i);
@@ -203,10 +204,7 @@ impl Dpb {
         for &p in before.iter().chain(after.iter()) {
             keep_st.push(match find_st(&self.pics, p) {
                 Some(i) => i,
-                None if !makes => {
-                    needs_lost = true;
-                    continue;
-                }
+                None if !makes => continue,
                 None => self.ask_missing(sps).map(|_| self.generate_missing(p, false, sps, geo))?,
             });
         }
@@ -222,9 +220,6 @@ impl Dpb {
                 d.marking = Marking::Unused;
             }
         }
-        if needs_lost {
-            return Err(Error::Invalid("a picture that needs a lost one")); // the marking above is done: what comes next goes by it
-        }
         Ok(Rps { st_curr_before: before, st_curr_after: after, lt_curr: lt_curr_poc, curr: None })
     }
 
@@ -238,7 +233,7 @@ impl Dpb {
         let map = |entries: Vec<(i32, bool, bool)>| -> Result<RefList> {
             let mut l = RefList::default();
             for (p, lt, cur) in entries {
-                l.dpb.push(if cur { CUR_PIC } else { self.ref_index(p).ok_or(Error::Invalid("reference picture set names a missing picture (8.3.2)"))? });
+                l.dpb.push(if cur { CUR_PIC } else { self.ref_index(p).unwrap_or(NO_PIC) });
                 l.poc.push(p);
                 l.long_term.push(lt);
             }
@@ -425,10 +420,16 @@ impl Dpb {
         pic.poc = poc;
         pic.bit_depth = sps.bit_depth_luma;
         pic.bit_depth_c = sps.bit_depth_chroma;
-        pic.output = false; if let Some(s) = self.nearest_held(poc) { self.conceal_from(&mut pic, s); }
+        pic.output = false;
+        (pic.lost, pic.gone) = (!self.conceal, !self.conceal);
+        if let Some(s) = self.nearest_held(poc).filter(|_| self.conceal) {
+            self.conceal_from(&mut pic, s);
+        }
         let marking = if long_term { Marking::Long } else { Marking::Short };
         self.pics.push(DpbPic { pic, output_needed: false, latency: 0, marking });
-        self.generated.push(poc);
+        if self.conceal {
+            self.generated.push(poc);
+        }
         self.pics.len() - 1
     }
 }

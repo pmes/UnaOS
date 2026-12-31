@@ -44,6 +44,16 @@ pub fn picture_hash(rbsp: &[u8]) -> Result<Option<PictureHash>> {
 /// HEVCSCCTAIL (SR365): [`picture_hash`] of a picture with `components` colour components (D.2.19: 1 at
 /// chroma_format_idc 0, else 3); the components it does not carry are 0.
 pub fn picture_hash_n(rbsp: &[u8], components: usize) -> Result<Option<PictureHash>> {
+    message(rbsp, 132)?.map_or(Ok(None), |p| decoded_picture_hash(p, components.clamp(1, 3)))
+}
+
+/// D.2.8 recovery_point( payloadSize ): recovery_poc_cnt.
+pub fn recovery_point(rbsp: &[u8]) -> Result<Option<i32>> {
+    Ok(message(rbsp, 6)?.map(|p| h264_core::bits::BitReader::new(p).se()))
+}
+
+/// The payload of the first message of type `ty` (7.3.5).
+fn message(rbsp: &[u8], ty: usize) -> Result<Option<&[u8]>> {
     let mut i = 0;
     // more_rbsp_data(): stop at the rbsp_stop_one_bit byte followed only by zeros.
     while i < rbsp.len() && !(rbsp[i] == 0x80 && rbsp[i + 1..].iter().all(|&b| b == 0)) {
@@ -62,8 +72,8 @@ pub fn picture_hash_n(rbsp: &[u8], components: usize) -> Result<Option<PictureHa
         let payload_size = ff(&mut i)?;
         let payload = rbsp.get(i..i + payload_size).ok_or(Error::Truncated)?;
         i += payload_size;
-        if payload_type == 132 {
-            return decoded_picture_hash(payload, components.clamp(1, 3));
+        if payload_type == ty {
+            return Ok(Some(payload));
         }
     }
     Ok(None)

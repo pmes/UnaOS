@@ -361,7 +361,6 @@ fn the_player_goes_on_over_a_loss() {
     }
 }
 
-/// An export that met a loss says so in its result; one that met none says nothing.
 /// PLAYER-LOST-LIVE: each frame on the bus says how many pictures were lost so far.
 #[test]
 fn a_frame_on_the_bus_counts_the_lost_pictures() {
@@ -391,6 +390,7 @@ fn a_frame_on_the_bus_counts_the_lost_pictures() {
     }
 }
 
+/// An export that met a loss says so in its result; one that met none says nothing.
 #[test]
 fn an_export_tells_of_a_loss() {
     use stria::nle_export::{AudioOut, I420Raw, export};

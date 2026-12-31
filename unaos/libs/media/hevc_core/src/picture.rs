@@ -133,6 +133,9 @@ pub struct Picture {
     pub bit_depth_c: u32,
     /// HEVCCONCEALWEIGHTED (SR741): each independent segment's pred_weight_table (None when it carries none) and high_precision_offsets_enabled_flag, one entry per `slices` entry (dpb.rs `keep_weights`; HEVCCONCEALWEIGHTEDSLICES SR1067), read per block by [`Picture::slice_weights`] when this picture is a concealment source.
     pub weights: Vec<Option<(crate::slice::PredWeights, bool)>>,
+    /// It took some of what is lost, or stands for what is not there (`gone`): who takes of it takes what is lost ([`crate::inter::Over`]).
+    pub(crate) lost: bool,
+    pub(crate) gone: bool,
 }
 
 impl Picture {
@@ -171,6 +174,8 @@ impl Picture {
             chroma,
             bit_depth_c: 8,
             weights: Vec::new(),
+            lost: false,
+            gone: false,
         }
     }
 

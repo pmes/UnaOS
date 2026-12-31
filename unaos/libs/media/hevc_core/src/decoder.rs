@@ -15,16 +15,17 @@
 //!   picture start the reference picture set is applied (8.3.2) before the C.5.2.2 removal, and every independent P
 //!   / B slice gets its reference picture lists (8.3.4, [`Decoder::slice_ref_lists`]) and the collocated picture.
 
+use alloc::collections::VecDeque;
 use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::budget::{Budget, Refused};
 use crate::ctu::{SliceDecoder, Storage};
 use crate::deblock::deblock_within;
-use crate::dpb::{Dpb, RefList, Rps, MAX_POC};
-use crate::inter::InterCtx;
+use crate::dpb::{ABSENT, Dpb, RefList, Rps, MAX_POC};
+use crate::inter::{InterCtx, Over};
 use crate::limits;
-use crate::nal::{self, NalHeader, AUD_NUT, CRA_NUT, EOB_NUT, EOS_NUT, PPS_NUT, SPS_NUT, SUFFIX_SEI_NUT, VPS_NUT};
+use crate::nal::{self, NalHeader, AUD_NUT, CRA_NUT, EOB_NUT, EOS_NUT, PPS_NUT, SPS_NUT, PREFIX_SEI_NUT, SUFFIX_SEI_NUT, VPS_NUT};
 use crate::out::Out;
 use crate::picture::{Picture, SliceInfo, NO_SLICE};
 use crate::ps::{parse_pps, parse_sps, parse_vps, Geometry, Pps, Sps, Vps, MAX_DPB};
@@ -32,6 +33,26 @@ use crate::sao::sao_within;
 use crate::sei::{self, HashCheck, PictureHash};
 use crate::slice::{parse_slice_header, peek_pps_id, SliceHeader, SliceType};
 use crate::{Error, Frame, Result};
+
+/// A recovery point that is under way (D.3.8): the pictures behind it are made anew a stretch at a time, so each still predicts from ones before it. Up to
+/// the PicOrderCntVal it names they are decoded over what is lost, and not shown if they took any of it. h264_core's rule (SR11080).
+struct Point {
+    names: i32,
+    /// Its own PicOrderCntVal: what is not there from before it is a loss the point is there for; one behind it, if a block takes it, is a picture lost
+    /// inside the refresh, and ends it.
+    since: i32,
+    /// The film was entered here: what is not shown up to the one it names is lost to nobody.
+    entry: bool,
+}
+
+/// What became of a picture whose blocks are all there.
+enum End {
+    /// Right to the bit, or right because a point says so.
+    Shown,
+    /// Not to be shown, and lost to nobody; `led`: for the film was entered inside a refresh.
+    Passed { led: bool },
+    Lost,
+}
 
 struct CurPic {
     pic: Picture,
@@ -47,6 +68,9 @@ struct CurPic {
     /// The picture's reference picture set (8.3.2) and the current slice's lists (8.3.4).
     rps: Rps,
     lists: [RefList; 2],
+    /// What it took of what is lost; and whether it is behind the picture a point named.
+    over: Over,
+    settled: bool,
     /// HEVCCONF (SR321): the picture's decoded picture hash (a suffix SEI of its access unit), checked at its end.
     hash: Option<PictureHash>,
     /// The first unit that failed since the picture began, other than one of its slices (such a one drops it at once): what is said of the picture if it
@@ -198,6 +222,18 @@ pub struct Decoder {
     lost: Option<Error>,
     /// The pictures lost since the decoder was made (SR10875).
     lost_all: u64,
+    /// recovery_poc_cnt of the recovery point the next picture is.
+    recovery: Option<i32>,
+    /// The refreshes under way, the earliest first. Each names a later picture than the one before it, for one that is there no later makes the older
+    /// one needless: so they are fewer than MaxPicOrderCntLsb.
+    points: VecDeque<Point>,
+    /// One is over: from the PicOrderCntVal it names on the stream says that pictures are right.
+    over: Option<Point>,
+    /// No picture was good or lost since the start or the last [`Self::reset`]; the PicOrderCntVal the film begins at, if that is no IRAP picture's, for
+    /// what is shown before it may need some from before the start; and whether it was entered inside a refresh.
+    fresh: bool,
+    entry: Option<(i32, bool)>,
+    lead_in: u64,
     /// The picture begun and not yet stored: its PicOrderCntVal, and whether it was to be shown.
     begun: Option<(i32, bool)>,
     /// The picture whose slices come now is counted lost already.
@@ -279,6 +315,12 @@ impl Decoder {
             chroma_420_only: false,
             lost: None,
             lost_all: 0,
+            recovery: None,
+            points: VecDeque::new(),
+            over: None,
+            fresh: true,
+            entry: None,
+            lead_in: 0,
             begun: None,
             dropped: false,
             cut: false,
@@ -316,7 +358,7 @@ impl Decoder {
     /// Bytes of pictures, output frames and the unit read last held now, and of the frames the waiting pictures will go out as: an end of
     /// sequence or a flush makes them all at once, and has nobody to refuse to (SR10761).
     pub fn held_bytes(&self) -> u64 {
-        self.dpb.bytes() + self.cur.as_ref().map_or(0, |c| limits::picture(&c.pic)) + self.out.bytes() + self.rbsp_bytes
+        self.dpb.bytes() + self.cur.as_ref().map_or(0, |c| limits::picture(&c.pic)) + self.out.bytes() + self.rbsp_bytes + (self.points.capacity() * core::mem::size_of::<Point>()) as u64
     }
 
     /// Why a picture was dropped at its end (past the budget), or a frame for want of a place in the list, once. [`Self::decode_nal`] and [`Self::decode_sample`] answer it
@@ -339,13 +381,26 @@ impl Decoder {
         self.lost_all
     }
 
+    /// How many pictures could not be shown because the film was entered in the middle of a refresh (D.3.8): those before the one its recovery point names.
+    /// Nothing in the film is damaged, so none of them is lost. [`Self::reset`] does not set it back.
+    pub fn lead_in_pictures(&self) -> u64 {
+        self.lead_in
+    }
+
+    /// No refresh is under way or over, and nothing is shown before what comes.
+    fn no_points(&mut self) {
+        (self.points, self.over, self.entry) = (VecDeque::new(), None, None);
+    }
+
     /// A picture is lost: the one under decoding if none is left there, or one of NAL unit type `ty` (`None`: not known) that did not begin.
     fn lose(&mut self, ty: Option<u8>) {
+        self.recovery = None;
         let begun = if self.cur.is_none() { self.begun.take() } else { None };
         self.dropped = true;
         if begun.is_none() && self.skip_rasl && matches!(ty, Some(8 | 9)) {
             return; // whole or not, it was not to be shown
         }
+        self.fresh = false;
         let n = 1 + u64::from(core::mem::take(&mut self.key.missing));
         self.lost_all += n - u64::from(matches!(begun, Some((_, false))));
         match begun {
@@ -403,6 +458,8 @@ impl Decoder {
         self.prev_tid0_poc = 0;
         self.lost = None;
         (self.begun, self.dropped, self.cut, self.holds) = (None, false, false, Holds::NoPicture);
+        self.no_points();
+        (self.recovery, self.fresh) = (None, true);
         let k = self.key;
         self.lost_all += u64::from(k.missing);
         self.key = Key { keys: k.keys, every: k.every, mixed: k.mixed, ..Key::default() };
@@ -738,7 +795,15 @@ impl Decoder {
                 }
                 Ok(())
             }
-            // Prefix SEI, filler data, reserved and unspecified types.
+            // D.3.8; a message that cannot be read says nothing
+            PREFIX_SEI_NUT => {
+                if let Ok(Some(n)) = sei::recovery_point(rbsp) {
+                    self.finish_picture();
+                    self.recovery = Some(n);
+                }
+                Ok(())
+            }
+            // Filler data, reserved and unspecified types.
             _ => Ok(()),
         }
     }
@@ -761,7 +826,7 @@ impl Decoder {
         let first = rbsp.first().is_some_and(|b| b & 0x80 != 0);
         if first {
             self.finish_picture();
-            self.key.entry |= nal.is_irap();
+            self.key.entry |= nal.is_irap() || self.recovery.is_some();
             if self.key.gone(nal.is_idr() || nal.is_bla(), self.first_picture) {
                 (self.cut, self.skip_rasl) = (true, false);
                 self.key.missing += 1;
@@ -854,6 +919,7 @@ impl Decoder {
     }
 
     fn start_picture(&mut self, nal: &NalHeader, sh: &SliceHeader, sps: Sps, pps: Pps, poc: i32) -> Result<()> {
+        let recovery = self.recovery.take();
         let chroma = sps.chroma_format().ok_or(Error::Unsupported("separate colour planes (HEVCREXT)"))?;
         let size = sps.width as u64 * sps.height as u64;
         if size > limits::MAX_PICTURE {
@@ -894,6 +960,21 @@ impl Decoder {
         if core::mem::take(&mut self.cut) && !anew {
             self.bump_all();
             self.dpb.clear();
+            self.no_points();
+        }
+        if anew {
+            self.no_points();
+        } else if let Some(n) = recovery.filter(|n| (1..1 << (sps.log2_max_poc_lsb - 1)).contains(n)) {
+            let mut p = Point { names: poc + n, since: poc, entry: self.fresh && self.points.is_empty() };
+            while let Some(old) = self.points.pop_back_if(|old| old.names >= p.names) {
+                p.entry |= old.entry;
+            }
+            // of those that name a picture before this one the last is enough too
+            while self.points.get(1).is_some_and(|next| next.names <= poc) {
+                let old = self.points.pop_front().is_some_and(|old| old.entry);
+                self.points[0].entry |= old;
+            }
+            self.points.push_back(p); // bounded: `names` grows from one to the next, and less than half of MaxPicOrderCntLsb (65536) past this picture
         }
         // 7.4.2.4.2: another SPS may be activated only where the DPB is emptied. A stream that changes its size, format or depth
         // elsewhere refers to pictures that cannot stand for its own: they are shown, and none is kept (SR2080).
@@ -904,13 +985,16 @@ impl Decoder {
         // 8.3.2 (an IRAP with NoRaslOutputFlag 1 marks every picture unused), then C.5.2.2: make room in the DPB.
         // Each picture that stands in for a lost reference is asked for where it is made (SR10757).
         self.dpb.beside = self.held_bytes() - self.dpb.bytes() + need;
-        let rps = self.dpb.apply_rps(sh, &sps, &geo, poc, nal.is_irap() && self.skip_rasl)?.with_curr(pps.scc.curr_pic_ref_enabled_flag, poc);
+        let settled = self.over.as_ref().is_some_and(|p| poc >= p.names);
+        let going = settled || !self.points.is_empty() || self.entry.is_some_and(|(from, _)| poc < from);
+        let over = Over { going, ..Over::default() };
+        let rps = self.dpb.apply_rps(sh, &sps, &geo, poc, nal.is_irap() && self.skip_rasl, going)?.with_curr(pps.scc.curr_pic_ref_enabled_flag, poc);
         let (reorder, latency, max_dec) = self.bump;
         // HEVCSCCTAIL (SR365, HEVCREXT-SCC-DPB; SPEC-CHECK): C.5.2.2 with a slot more for the current picture where it is held in two
         // versions; where no loop filter may be on the one it has is both (SR10780).
         self.dpb.make_room(reorder, latency, max_dec.saturating_sub(pps.two_versions(&sps) as u32), &mut self.out);
         self.lists_log.clear();
-        self.cur = Some(CurPic { pic, sps, pps, geo, store: Storage::default(), nal: *nal, last_ts: 0, indep: None, rps, lists: Default::default(), hash: None, torn: None });
+        self.cur = Some(CurPic { pic, sps, pps, geo, store: Storage::default(), nal: *nal, last_ts: 0, indep: None, rps, lists: Default::default(), over, settled, hash: None, torn: None });
         Ok(())
     }
 
@@ -959,7 +1043,7 @@ impl Decoder {
         let ctb = 1u64 << (2 * cur.sps.log2_ctb);
         let (r, ctbs) = {
             let poc = cur.pic.poc;
-            let inter = if sh.slice_type != SliceType::I { Some(InterCtx::new(&cur.lists, &self.dpb, poc, &sh)) } else { None };
+            let inter = if sh.slice_type != SliceType::I { Some(InterCtx::new(&cur.lists, &self.dpb, poc, &sh, &cur.over)) } else { None };
             let mut d = SliceDecoder::new(&self.dpb.meter, &cur.sps, &cur.pps, &cur.geo, &sh, &mut cur.pic, &mut cur.store, rbsp, slice_idx, addr_rs, inter);
             d.ctbs_left = self.dpb.film.left() / ctb;
             (d.decode(), d.ctbs_done)
@@ -1004,6 +1088,25 @@ impl Decoder {
             self.lose(None);
             return;
         }
+        match self.judge(&cur) {
+            End::Shown => {}
+            end => {
+                // it keeps its place among the references, for a refresh is made over it
+                match end {
+                    End::Passed { led } => {
+                        self.lead_in += u64::from(led);
+                        self.begun = None;
+                    }
+                    _ => {
+                        self.lost = Some(ABSENT);
+                        self.lose(None);
+                    }
+                }
+                (cur.pic.lost, cur.pic.output) = (true, false);
+                self.dpb.store(cur.pic, self.bump.0, self.bump.1, &mut self.out);
+                return;
+            }
+        }
         // HEVCCONF (SR321): D.3.19 over the filtered, uncropped sample arrays.
         if let Some(h) = &cur.hash {
             self.hashes.push((cur.pic.poc, sei::check(&cur.pic.planes, cur.pic.bit_depth, cur.pic.bit_depth_c, h)));
@@ -1012,6 +1115,37 @@ impl Decoder {
         let (reorder, latency, _) = self.bump;
         self.begun = None;
         self.dpb.store(cur.pic, reorder, latency, &mut self.out); self.dpb.conceal_forward();
+    }
+
+    /// What the refreshes say of the picture `cur`, whose own blocks are all there.
+    fn judge(&mut self, cur: &CurPic) -> End {
+        let poc = cur.pic.poc;
+        let reached = |p: &mut Point| p.names <= poc;
+        if cur.over.took.get() {
+            if let Some((_, led)) = self.entry.filter(|&(from, _)| poc < from) {
+                return End::Passed { led };
+            }
+            let gone = cur.over.gone.get();
+            // what was never there is lost in a refresh that began before it, and behind any that is over
+            if let Some(g) = gone {
+                while self.points.pop_front_if(|p| p.since <= g).is_some() {}
+                self.over.take_if(|p| cur.settled || p.since <= g);
+                while self.points.pop_front_if(reached).is_some() {}
+            }
+            if gone.is_some() || !(cur.settled || self.points.front_mut().is_some_and(reached)) {
+                return if self.points.front().is_some_and(|p| p.entry) { End::Passed { led: true } } else { End::Lost };
+            }
+        }
+        if core::mem::take(&mut self.fresh) && !cur.nal.is_irap() {
+            self.entry = Some((poc, false));
+        }
+        while let Some(p) = self.points.pop_front_if(reached) {
+            if p.entry {
+                self.entry = Some((p.names, true));
+            }
+            self.over.get_or_insert(p);
+        }
+        End::Shown
     }
 
     /// C.5.2.4 "bumping" until nothing waits for output.

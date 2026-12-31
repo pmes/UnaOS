@@ -99,6 +99,10 @@ impl VideoDecoder for HevcDecoder {
         self.dec.shown_size()
     }
 
+    fn lead_in_pictures(&self) -> u64 {
+        self.dec.lead_in_pictures()
+    }
+
     fn lost_pictures(&self) -> u64 {
         self.dec.lost_pictures()
     }

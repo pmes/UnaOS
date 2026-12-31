@@ -547,7 +547,6 @@ fn generated_reference_is_grey_intra_and_never_output() {
     let sps10 = Sps { bit_depth_luma: 10, bit_depth_chroma: 10, ..sps.clone() };
     let j = dpb.generate_missing(-3, false, &sps10, &geo);
     assert_eq!((i, j), (0, 1));
-    assert_eq!(dpb.generated, vec![5, -3]);
     for (k, poc, marking, grey) in [(i, 5, hevc_core::dpb::Marking::Long, 128u16), (j, -3, hevc_core::dpb::Marking::Short, 512)] {
         let d = &dpb.pics[k];
         assert_eq!((d.pic.poc, d.marking, d.output_needed, d.pic.output), (poc, marking, false, false));
