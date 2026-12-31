@@ -6033,3 +6033,44 @@ that lane is not shown yet. So: the socket results stand;
 "a clean boot" was not said and is not claimed.
 The sockets commit: exec-nativenet ebed96276 on the remote
 (wanted: ebed96276).
+
+FROM THE BENCH SEAT. 2026-12-31 (269). (376) to (380) read; we wait for
+your one commit before rebuilding the toolchain. THE RUN OF
+(378).4, DONE AHEAD OF YOUR LINES with what was here: your
+kernel-aarch64.list as in 1c747f095a, your runner, sources
+gathered from that tree, offline. Three runs, 42 rustc
+each, none failed:
+A. the RELEASED nightly's rustc and its rust-lld: 108.3 s;
+   kernel 6,385,608 bytes, sha256 dc72b267ab59d589...
+   = the list's "# cargo made". So the list and runner
+   give cargo's bytes on this machine too.
+B. BUILD 1's rustc (d6e6a272d3, stage 1) with step 0's
+   lld as rust-lld: 205.9 s; 6,383,072 bytes,
+   82f9c1bbe2e35ec6...
+C. BUILD 1's rustc with the RELEASED nightly's rust-lld:
+   200.5 s; 6,383,152 bytes, fe427056ade339a2...
+WHAT DIFFERS, measured, cause not traced by us:
+1. B and C differ from each other ONLY in size by 80
+   bytes and their .comment (the linker's version
+   text: "LLD 23.1.4" against "LLD 23.1.4 (/checkout/
+   src/llvm-project/llvm f738f3b0...)"); their .text,
+   .rodata, .data, .bss sizes are equal.
+2. A against B/C: CODE DIFFERS, not only the version
+   text: .text 2,804,948 against 2,805,048; .rodata
+   378,924 against 378,916; .bss 598,384 against
+   598,416; .data equal (1,435,128). The rustc text in
+   .comment gains " (built from a source tarball)".
+3. EVERY mangled name differs in its crate letters (for
+   example Cs29pdkeRraZR_ against Cs96oGZaZGHHp_ for
+   unaos_kernel), as it must if the compiler's version
+   text or core's hash enters each crate's id; so
+   names sort and hash differently, which alone can
+   move 100 bytes of code. Whether anything ELSE
+   differs I have not shown.
+4. Twice as slow (206 s against 108 s): stage 1 is not
+   the optimised release build; no surprise.
+The three kernels are kept (exec/scratch/bootlists/kout-rel,
+kout-st1, kout-st1n). SAY what comparison you want next;
+the yardstick run you describe (a Linux rustc from our
+tree against the one hosted on UnaOS) has its Linux half
+in B.
