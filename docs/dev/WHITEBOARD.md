@@ -280,9 +280,18 @@ is ready and every core is busy with a build, should it run first? Every
 core still does build work; the build just yields for the few milliseconds
 the key or the frame needs.
 
-**Recommended:** yes. It is what macOS, Windows and Linux desktops do, and
-without it a full build makes typing stutter. Cost: a build runs a little
-slower while you type.
+**With a figure, from the cloud's reader:** today a key would wait about 4 ms
+for each ready build job on its core, plus the longest stretch any code runs
+with interrupts off: about 61 to 80 ms in all, with the 57 ms stretch
+already seen.
+
+**Recommended:** yes, and as two things together, because the first alone
+bounds nothing:
+1. Typing, drawing and the device pumps run one level above build work.
+2. A written limit on how long any code may run with interrupts off, with a
+   check that fails the build when it is passed.
+It is what macOS, Windows and Linux desktops do. Cost: a build runs a little
+slower while you type. No core is reserved.
 
 Nothing of this is built. Details:
 `exec-benchlog:docs/dev/evidence/bench-seat/reviews/REVIEW-design-linuxsmp-e00551d01.md`.
