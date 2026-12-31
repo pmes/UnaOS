@@ -239,7 +239,7 @@ fn run_on<R>(mut g: Held, most: &AtomicU64, f: impl FnOnce(&mut Stack) -> R) -> 
 
 /// `f` on the stack, for a call: no more than a look, or the copy of one piece.
 #[track_caller]
-fn with<R>(f: impl FnOnce(&mut Stack) -> R) -> R {
+pub(crate) fn with<R>(f: impl FnOnce(&mut Stack) -> R) -> R {
     let (g, _mask) = enter();
     let before = MASKED_MOST.load(Relaxed);
     let r = run_on(g, &MASKED_MOST, f);
