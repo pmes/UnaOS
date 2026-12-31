@@ -1,0 +1,34 @@
+case p1 the typed python of 60 has a pool of eight equal copies of 150 | python
+python = run - 60
+python1 = copy python 150
+python2 = copy python 150
+python3 = copy python 150
+python4 = copy python 150
+python5 = copy python 150
+python6 = copy python 150
+python7 = copy python 150
+python8 = copy python 150
+case p2 the same, beside one small program it has started | python
+python = run - 60
+python1 = copy python 150
+python2 = copy python 150
+python3 = copy python 150
+helper = run python 5
+case h1 a hog of 1,500 has started a helper program of 200 | hog
+sh = run - 2
+editor = run sh 60
+hog = run sh 1500
+helper = run hog 200
+case r1 after the helpers of an editor have ended: the editor of 100, and a hog of 500 elsewhere | hog
+sh = run - 2
+editor = run sh 100
+hog = run sh 500
+case w1 the typed server of 300 with six workers that share it, and a small program it started | server
+server = run - 300
+server1 = copy server 0
+server2 = copy server 0
+server3 = copy server 0
+server4 = copy server 0
+server5 = copy server 0
+server6 = copy server 0
+helper = run server 20

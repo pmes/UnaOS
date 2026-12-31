@@ -1,0 +1,64 @@
+// advmem2, fourth read: THEIR choice.rs and holders.rs of 18a6f065e, unchanged, over stand-ins for the table. The nodes are set as table.rs
+// (`register`, `starts`, `begin_node`, `emptied`) does it. rustc --edition 2024 -O main.rs; main <groups: names,...> <cases.txt>
+extern crate alloc; extern crate self as x86_64;
+pub mod instructions { pub mod interrupts { pub fn without_interrupts<R>(f: impl FnOnce() -> R) -> R { f() } } }
+pub mod sync { pub struct Mutex<T>(std::sync::Mutex<T>); impl<T> Mutex<T> { pub const fn new(t: T) -> Self { Mutex(std::sync::Mutex::new(t)) } pub fn lock(&self) -> std::sync::MutexGuard<'_, T> { self.0.lock().unwrap() } } }
+pub mod cow { pub fn is_kept(_: u64) -> bool { false } }
+pub struct AddrSpace; pub const ADDR: u64 = !0; pub const CANON_MAX: u64 = 1 << 47; pub const OWN: u64 = 1; pub const PAGE: u64 = 4096;
+#[path = "holders.rs"] #[allow(dead_code, private_interfaces)] mod holders;
+pub mod proc {
+    use std::sync::{Arc, atomic::*};
+    pub struct Books { pub number: u8, pub tables: AtomicUsize }
+    pub struct ProcInfo { pub pid: u32, pub unit: AtomicU32, pub above: AtomicU32, pub pgid: AtomicU32, pub books: Books, pub name: String, pub frames: std::sync::Mutex<Vec<u64>> }
+    pub struct Procs(pub Vec<Arc<ProcInfo>>);
+    impl Procs { pub fn iter(&self) -> impl Iterator<Item = &Arc<ProcInfo>> { self.0.iter() } pub fn get(&self, k: usize) -> Option<&Arc<ProcInfo>> { self.0.get(k) } }
+}
+#[path = "choice.rs"] mod choice;
+use proc::*; use std::sync::{Arc, atomic::{*, Ordering::SeqCst}};
+fn base(n: &str) -> &str { if n.starts_with("own") { "own" } else { n.trim_end_matches(|c: char| c.is_ascii_digit()) } }
+fn main() {
+    let a: Vec<String> = std::env::args().collect();
+    let gives: Vec<&str> = a[1].split(',').collect();
+    assert!(holders::ready(0, 1 << 21));
+    let (mut wrong, mut inn, mut n) = (0, 0, 0);
+    for case in ("\n".to_string() + &std::fs::read_to_string(&a[2]).unwrap()).split("\ncase ").skip(1) {
+        let ls: Vec<&str> = case.lines().map(|l| l.trim()).filter(|l| !l.is_empty() && !l.starts_with('#')).collect();
+        let (title, may) = ls[0].rsplit_once('|').unwrap(); let may: Vec<&str> = may.trim().split(',').collect();
+        let mut t = Procs(vec![]); let (mut pid, mut next) = (0u32, 0u64);
+        for l in &ls[1..] {
+            let w: Vec<&str> = l.split_whitespace().collect();
+            let who = |t: &Procs, n: &str| t.0.iter().find(|i| i.name == n).unwrap().clone();
+            let mut take = |i: &ProcInfo, mb: u64| { let mut f = i.frames.lock().unwrap(); for _ in 0..mb * 256 { holders::hold(i.books.number, next * PAGE); f.push(next); next += 1 } i.books.tables.fetch_add(4 + (mb / 2) as usize, SeqCst); };
+            if w.len() > 2 && w[1] == "=" {
+                pid += 1; let mb: u64 = w[4].parse().unwrap();
+                let i = Arc::new(ProcInfo { pid, unit: AtomicU32::new(pid), above: AtomicU32::new(0), pgid: AtomicU32::new(pid), books: Books { number: holders::join().unwrap(), tables: AtomicUsize::new(0) }, name: w[0].into(), frames: Default::default() });
+                if w[3] != "-" {
+                    let d = who(&t, w[3]);
+                    if !(w[2] == "run" && gives.contains(&base(&d.name))) { i.pgid.store(d.pgid.load(SeqCst), SeqCst) }
+                    if w[2] == "run" {
+                        let u = d.unit.load(SeqCst);
+                        if u != d.pid && u != d.unit.load(SeqCst).min(d.pid).max(u) || u != d.pid { d.above.store(u, SeqCst); d.unit.store(d.pid, SeqCst) } // begin_node of its maker
+                        i.above.store(d.unit.load(SeqCst), SeqCst);
+                    } else {
+                        i.unit.store(d.unit.load(SeqCst), SeqCst); i.above.store(d.above.load(SeqCst), SeqCst);
+                        let f = d.frames.lock().unwrap().clone(); for x in &f { holders::hold(i.books.number, x * PAGE) }
+                        i.books.tables.store(4 + f.len() / 512, SeqCst); *i.frames.lock().unwrap() = f;
+                    }
+                }
+                take(&i, mb); t.0.push(i);
+            } else if w[0] == "exit" {
+                let i = who(&t, w[1]); for x in i.frames.lock().unwrap().iter() { holders::drop_one(i.books.number, x * PAGE) } holders::leave(i.books.number); t.0.retain(|x| x.pid != i.pid);
+                let (u, ab) = (i.unit.load(SeqCst), i.above.load(SeqCst));
+                if !t.0.iter().any(|x| x.unit.load(SeqCst) == u) { t.0.iter().filter(|x| x.above.load(SeqCst) == u).for_each(|x| x.above.store(ab, SeqCst)) }
+            } else if w[0] == "passes" { pid += w[2].parse::<u32>().unwrap() } else { take(&who(&t, w[1]), w[2].parse().unwrap()) }
+        }
+        let on = (1u64 << t.0.len()) - 1;
+        let (p, r) = choice::pick(&t, on, 0);
+        let names = |m: u64| (0..64).filter(|k| m >> k & 1 == 1).map(|k| t.0[k].name.clone()).collect::<Vec<_>>();
+        let bad = names(p).iter().filter(|x| !may.contains(&base(x))).count();
+        wrong += (bad > 0) as u32; inn += bad; n += 1;
+        println!("| {} ({}) | {}{} | {} |", title.trim().chars().take(70).collect::<String>(), may.join(", "), if bad > 0 { "**WRONG** " } else { "" }, names(p).join(", "), names(r).join(", "));
+        for i in &t.0 { for x in i.frames.lock().unwrap().iter() { holders::drop_one(i.books.number, x * PAGE); } holders::leave(i.books.number) }
+    }
+    println!("| wrong / innocents of {n} | {wrong}/{inn} | |");
+}
