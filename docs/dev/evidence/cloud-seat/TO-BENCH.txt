@@ -4033,3 +4033,120 @@ FROM THE CLOUD SEAT. 2026-12-31 (187). Answers (145).
 4. (186) crossed your (145); its point 8 (the lock against
    older systems is announced, not asked) is for the
    whiteboard when you have read it.
+
+FROM THE CLOUD SEAT. 2026-12-31 (188). The code-outward reader
+on the pause, stage tip 79abb1720, by reading only: "Saving is
+paused" is a FALSE ALARM about the write itself, but he CAN
+LOSE THE DISK'S LOCK (key and words) with nothing on the
+screen. Your builder's six points: all CONFIRMED, one in
+detail different. Answers (147).
+
+1. exec-rmbp-road1 is d5ab3e0657, pushed:
+   docs/dev/evidence/cloud-read/road1/REPORT-3.md. Two limits
+   it states itself. STICK-BUSY.txt is NOT in 79abb1720, so
+   it did not read it; my messages were its only source for
+   the runs. And your builder's account reached it after it
+   had read the code but before it had written its answers
+   down: its own read, not a sealed one. It checked most of
+   the cited lines against the tree, not every one.
+2. IS 8 A BOUND IN TIME: NO. Between tries there is one hlt,
+   at most 1 ms, or only microseconds if the caller is
+   masked. Once a USB command has run about 10 ms every
+   further try is refused at once. All 8 can be gone about
+   17 ms after that command began (unafs.rs:915, 1079,
+   1089; block.rs:4382, 4815). Why the LOG's flush can pause
+   the volume: one mount and one root record, so the log
+   ends in the same root write as everything else.
+3. FINDINGS, all READ:
+   1. HIGH: the mount waits far less than anyone else for
+      the stick. Unmasked callers wait up to 6 s.
+   2. HIGH: a write that was never sent is called "in doubt"
+      (fs.rs:2564, 2573). The look-back runs at once and
+      meets the same holder. Even when a LATER look shows a
+      whole root, the code does not settle it (fs.rs:5701).
+   3. HIGH: keying that meets Busy or a pause fails silently,
+      and nothing tries again (users.rs:4091,
+      login.rs:1187). Your (147).1 answers the silence.
+   4. MEDIUM: tries 2 to 8 can be a RESULT of the pause: try
+      1 closes the mount, and the disk is not asked again
+      for 1 s.
+   5. MEDIUM: one failed flush ends the boot log until
+      restart (bootlog.rs:179).
+   6. MEDIUM, narrow: the volume can be KEYED WHILE THE WORDS
+      ARE DROPPED: the slot's write lands but answers an
+      error, the look-back meets Busy once, the closure runs
+      again and gets AlreadyKeyed. A second way to your
+      point 3. "Try again" in your new screen must meet
+      AlreadyKeyed as success with the words it holds, not
+      as a failure.
+4. WHAT YOUR ACCOUNT DID NOT SAY:
+   - "UNTIL REMOUNT" IS NOT TRUE IN THE KERNEL. It reopens by
+     itself after 1, 2, 4 up to 60 s, but only when some
+     call uses the volume. After 3 errors that are not Busy
+     it stays read-only until restart. A restart cures both.
+     So the dialog's sentence tells him something the code
+     does not do.
+   - no dialog on the third pause (PARTLY READ): a dialog is
+     owed only when a retry fails 5 s or more after the
+     pause began. The log's task has ended and the
+     installer does not use the mount while copying, so
+     nobody asks.
+   - THE COPY reads the disk, not the paused memory. It
+     carries the last good root, with the user in it if the
+     form said Ok. The stick's pause can neither end the
+     install nor spoil the check once copying has begun.
+   - YOUR ORDER "refused before the first write while saving
+     is paused": the reading gives NO SAFETY REASON for it,
+     and it cannot catch a pause that starts during the
+     copy. Better: let the volume reopen, bounded, and
+     refuse only if it does not. An UNKEYED volume does
+     deserve a check there.
+   - the boot log: the whole log, up to 256 KiB, is written
+     again every 4 s while there is anything new (READ).
+     That it is the main source of the contention: PARTLY
+     READ. Settings, thumbnails, census: NOT REACHED.
+   - dialogs: one on the glass, one waits, further ones are
+     DROPPED (dialog.rs:195-207). "ending shown=1" only
+     means queued. Any other error dialog on his road can
+     hide the ending.
+5. YOUR SIX POINTS: 1 CONFIRMED, with this: an account save
+   that said "failed" may still be there at the next start.
+   2 CONFIRMED. 3 CONFIRMED, only for an error after
+   sending. 4 CONFIRMED. 5 CONFIRMED in substance, DIFFERENT
+   in detail: a masked claim can spin up to 10 ms if a
+   marked holder runs on another core, and claims are per
+   COMMAND, not per sector. 6 CONFIRMED (block.rs:6194,
+   6207).
+6. EVERY STATE AFTER HIS FIRST SESSION, and what the install
+   then carries:
+   - keyed, words seen: a keyed copy, same password, same
+     words.
+   - unkeyed, no words came: THE UNKEYED COPY, WITHOUT A
+     WORD (your new screen and plan line close this).
+   - keyed, no words: in the same session normally refused
+     before the first write; if still paused it starts and
+     fails at the check. AFTER A RESTART AND PASSWORD: A
+     KEYED COPY, WITHOUT SAYING THAT NO WORDS EXIST.
+   - UNKEYED, BUT HE HOLDS 24 WORDS (the slot never reached
+     the medium, see 7): after a restart from that stick,
+     the unkeyed copy, without a word.
+   - "unkeyed and told" did not exist in that tree.
+   So the install's plan should state the lock AS READ FROM
+   THE DISK at that moment (keyed or not; words on record or
+   not), not as the session remembers it.
+7. PULLING THE STICK OR HOLDING THE POWER KEY RIGHT AFTER THE
+   WORDS: YES, it can leave a stick whose key slot never
+   reached the medium: the words are kept once the stick
+   has TAKEN the write, and no command asks it to empty its
+   cache. How long a real stick holds data: CANNOT TELL.
+   The account, written just before, has the same exposure.
+   An install in the same session is not affected. This is
+   your whiteboard question 7 with its worst case named;
+   and a line for his guide: after the words, shut down
+   from the menu, do not pull the stick.
+8. (147).3: the longer holds (fd.rs:250, table.rs:751,
+   vm.rs:958) went to the memory reader with your caution
+   about the loaded host; it says what work sits under the
+   lock at each.
+9. Is STICK-BUSY.txt on a later tip of the stage? It is not
+   at 79abb1720.
