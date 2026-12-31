@@ -443,6 +443,7 @@ tests! {
     /// Finding 8: a program that starts while memory is full gets its stack, and the largest is who ends.
     f08_exec_on_full_memory_makes_room {
         boot(1024);
+        let _first = holding("sh", 2); // the end of the first program is the end of the run (SR11028)
         let big = holding("big", 300);
         let small = new("sh");
         fill(&big);
@@ -511,6 +512,7 @@ tests! {
     /// Finding 10: while a program that was ended writes its changed file pages to a slow disk, no second one ends.
     f10_one_program_ends_while_the_disk_is_slow {
         boot(1024);
+        let _first = holding("sh", 2);
         let big = holding("big", 300);
         let f = map_file(&big, 4 * MB, 3);
         big.lp.lock().asp.vm.who = "a".into(); // whose file it is
@@ -688,6 +690,8 @@ tests! {
 
     /// a03, a05, a06 and a11 again, as the second reader ruled: a shell is the first program, as on the machine, and in a06 the twelve have one
     /// starter. What they ask is unchanged, and the originals stand in `advtests.rs`. They wait for the rule of VICTIM-RULE.md.
+    /// In r03 the lock is held for less than the 31 s that memory is waited for. Past that both readers rule that one more is chosen, and a03 holds it
+    /// longer (f42 is that case).
     r03_a_hog_whose_lock_is_held_still_ends {
         boot(1024);
         let _sh = holding("sh", 2);
@@ -695,12 +699,30 @@ tests! {
         for _ in 0..2 { let c = fork(&hog, "c").unwrap(); exits(&c); others(); proc::reap(c.pid); others() }
         let cargo = holding("cargo", 60);
         let small = new("small");
-        full(8);
+        full(0);
         let held = hog.lp.lock();
-        let at = fill(&small);
-        (0..4).for_each(|k| { touch(&small, at + k * PAGE); });
+        for _ in 0..100 { assert!(as_task(&small, || oom::again(&mut fs::diskwait::Wait::alone(), None))) }
+        assert!(asked(&hog) && !asked(&cargo) && !asked(&small));
         drop(held);
-        assert!(asked(&hog) && !asked(&cargo));
+        others(); others();
+        let v = map(&small, MB, true) as u64;
+        assert!((0..256).all(|k| touch(&small, v + k * PAGE)) && !asked(&cargo) && ended() == 1);
+    }
+    r04_a_thread_being_made_ends_with_its_process {
+        boot(1024);
+        let _sh = holding("sh", 2);
+        let hog = holding("hog", 300);
+        let cargo = holding("cargo", 60);
+        let small = new("small");
+        let sv = map(&small, 4 * MB, true) as u64;
+        assert!(touch(&small, sv));
+        let ptid = map(&hog, PAGE * 512, true) as u64;
+        fill(&hog);
+        let tid = as_task(&hog, || thread::clone_thread(&mut hog.lp.lock(), &hog, Box::leak(Box::new([0u64; 32])).as_ptr() as u64 + 256, 0x10f00 | 0x100000, 0x1000, ptid, 0, 0, [0; 6]));
+        let made = sched::SPAWNED.lock().unwrap().take();
+        println!("   clone answered {tid}; a thread was made: {}", made.is_some());
+        for _ in 0..600 { others() }
+        assert!(touch(&small, sv + PAGE) && !hog.is_live() && !asked(&cargo));
     }
     r05_the_family_that_holds_the_memory_ends {
         boot(1024);
@@ -1261,6 +1283,7 @@ tests! {
     /// one more is chosen; if that comes to nothing too, whoever asks ends alone, and the terminal says why.
     f42_the_second_who_asks_waits {
         boot(1024);
+        let _first = holding("sh", 2);
         let (big, second, third) = (holding("big", 300), holding("second", 100), holding("third", 50));
         let (a, b) = (new("a"), new("b"));
         let asks = |i: &Arc<ProcInfo>| as_task(i, || oom::again(&mut fs::diskwait::Wait::alone(), None));
@@ -1286,6 +1309,7 @@ tests! {
     /// SR11025: a copy that shares all it has gives no page back: nobody waits for it.
     f43_nobody_waits_for_nothing {
         boot(1024);
+        let _first = holding("sh", 2);
         let big = holding("big", 300);
         let c = fork(&big, "copy").unwrap();
         let a = new("a");
@@ -1324,18 +1348,20 @@ tests! {
     f45_who_took_the_last_is_recorded {
         boot(1024);
         let idle = holding("idle", 100);
+        (0..3).for_each(|_| l::holders_sample());
         let (hog, late) = (new("hog"), new("late"));
         fill(&hog);
         assert_eq!(ended(), 0);
         assert!(as_task(&late, || oom::again(&mut fs::diskwait::Wait::alone(), None)) && asked(&hog));
         let r = oom::record();
-        println!("   {:?}", r.iter().filter(|x| x.0 != 0).map(|x| (x.0, x.1 / 256, x.2 / 256)).collect::<Vec<_>>());
+        println!("   {:?}", r.iter().filter(|x| x.0 != 0).map(|x| (x.0, x.1 / 256, x.2 / 256, x.3 / 256)).collect::<Vec<_>>());
         let of = |i: &Arc<ProcInfo>| *r.iter().find(|x| x.0 == i.pid).unwrap();
         assert_eq!(r[0].0, hog.pid);
         let (h, i) = (of(&hog), of(&idle));
         let least = usermem::reserve(1024 * MB) / 4 / PAGE;
-        assert!((least - 512..least + 512).contains(&(h.2 - h.1)), "{h:?}, {least}");
-        assert!(i.1 == i.2 && i.2 >= 100 * 256);
+        assert!((least - 512..least + 512).contains(&(h.3 - h.2)), "{h:?}, {least}");
+        assert!(i.2 == i.3 && i.3 >= 100 * 256);
+        assert!(i.1 == i.3 && h.1 == 0, "ten seconds ago");
     }
 
     /// The reader's b04 with the kernel's taking in another task than the one that asked: it is no part of the promise (SR11021).

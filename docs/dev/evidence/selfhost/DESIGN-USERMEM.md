@@ -39,7 +39,7 @@ Pools of 8 and 16 GB are estimates. Native programs' own holdings come off the L
 What holds this up: Linux's term subtracts `R`, native's subtracts `R/2`, both under the one `BUDGET` lock, so no order of asks lets Linux into the reserve.
 **Refused how.** Linux programs get memory at first touch, so there is often no call to answer. Today the program then ends with SIGSEGV and no reason in its terminal (`vm.rs:877`).
 Proposed: `mmap`, `brk` and `mremap` of private writable memory larger than the room plus the kept pages answer ENOMEM; a touch past the limit ends the program with SIGKILL and the sentence "out of memory: it held N MiB".
-Decided by the review: the largest is ended, not the one that asks, which may be a small program (cargo) beside the large one (rustc).
+Decided by the review: the largest is ended, not the one that asks, which may be a small program (cargo) beside the large one (rustc). Which is the largest, a program, its copies, a branch or a part of it, is VICTIM-RULE.md, built in `choice.rs` (SR11028).
 
 ## 4. Kept file pages
 They count in `HL`. A Linux ask takes them back before it is refused (`vm.rs:347`), 256 at a time, oldest file first.
@@ -86,6 +86,8 @@ Host tests are in `unaos/crates/linuxmem-host`; none of this section has been bo
 * **The kernel heap** gives all Linux programs together at most 64 MiB for pipes, sockets and folder lists, and one of them 32. Anything of size is checked against the floor of 32 MiB in the step that takes it. A pipe takes its 64 KiB at the first byte. One folder is listed at a time (SR10974; it holds since SR11022). A folder over 64 KiB, or of unknown length, is read in windows (`folder.rs`). FAT and UnaFS stream them. A volume without its own `list_window` (exFAT, PTP) still builds the whole list for each window, and every window reads from the start: the file system needs a place to go on from. That is its builder's.
 * **Counted once:** frames that a native program took from a grant it has not settled yet are not pending as well, for a Linux ask. A page that one program maps several times is one frame, and there is no limit for one program but the room of all (SR10975). The frames must be taken by the task that asked (SR11021): what the kernel takes in another task is no part of a promise. In the same task the two cannot be told apart, until a grant comes along when its frames are taken.
 * **Memory on its way back** is waited for, by everybody who lacks a page (SR11025). What counts is whether a page comes back when all that are ending have ended, 31 s for each and longer while it writes its files home. Two choices that came to nothing are the disk's fault, and whoever asks then ends alone. The wait for one page has a limit.
+* **Who is of whose kind** is kept apart from the parent a program sees (SR11028): the node a process is in, the node that was started from, and who forked it. A fork takes all three over, `execve` begins a node, and so does the fork it came from. When the last of a node has ended, what hangs under it hangs one higher.
+* **Not done:** a program that gives most of its memory back and keeps a page here and there keeps whole pieces of 2 MiB from windows and native programs. A walk that moves the few together was written and did not cure the reader's case yet; it is not in the kernel.
 * **What comes back if a program ends** is known without a look at a page (`holders.rs`, SR10976). The frames are in sets: a set is which
   address spaces hold a frame, and how many times each. A page taken, dropped, forked or copied after a fork moves its frame to another set, and
   each set counts its frames. If some programs end, the frames of all sets that lie within them come back: one sum, exact for one program, a
@@ -111,7 +113,7 @@ Host tests are in `unaos/crates/linuxmem-host`; none of this section has been bo
   taking while such a grant is open is still taken for a part of it, by at most the grant. What is loose in the row that Linux programs keep
   out of is not told them as room (SR10975).
 * **The terminal** says that a program was stopped, and when its memory is back how much came back, measured.
-* **Typed in one shell:** programs that a person started one by one are nobody's swarm; the largest ends alone, the shell stays.
+* **Typed in one shell:** programs that a person started one by one are nobody's swarm; the largest ends alone, the shell stays. In a shell inside a shell as well, for each typed job has a process group of its own (SR11028).
 * **Whole 2 MiB pieces are not made again** once a program has left single pages in them. It would take: on the run's own core, with no Linux
   task in ring 3, move lone private pages out of mostly empty pieces (copy, change the entry, flush), and a way for a native ask on another
   core to request that and wait. About 120 lines and a wait protocol; not done.

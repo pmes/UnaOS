@@ -110,6 +110,8 @@ static RUN: AtomicU64 = AtomicU64::new(0);
 static STOP: AtomicU64 = AtomicU64::new(0);
 static TOLD: AtomicBool = AtomicBool::new(false);
 static LOOKED: AtomicU64 = AtomicU64::new(0);
+/// The sizes of the programs were kept then, for the line that says who ended (SR11029).
+static SAMPLED: AtomicU64 = AtomicU64::new(0);
 /// Not before this moment are kept pages dropped for the kernel heap again.
 static DROP_AT: AtomicU64 = AtomicU64::new(0);
 /// Cards posted since boot.
@@ -167,6 +169,10 @@ pub fn look() -> bool {
         return false;
     }
     LOOKED.store(now, Relaxed);
+    if now >= SAMPLED.load(Relaxed) + 5_000 {
+        SAMPLED.store(now, Relaxed);
+        super::holders::sample();
+    }
     if vm::heap_low() && now >= DROP_AT.load(Relaxed) {
         // The list of kept pages is on the kernel heap: some go for its sake. When that gives it nothing it is low for another reason, and a
         // build would read its libraries again and again for that (SR11024).

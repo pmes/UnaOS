@@ -218,6 +218,7 @@ pub fn execve(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, path_va: u64, 
     }
     // ---- point of no return: the old image is gone (same PML4, so Task.user_cr3 stays valid) ----
     p.asp.reset();
+    starts(info); // SR11028: a node of its own, for the choice of who ends
     super::ldso::forget(info.pml4); // SELFBUILD6: the old image's loader state
     let (full, plan) = match img {
         Some(img) => {

@@ -7,6 +7,7 @@
 #[path = "../../../kernel/src/arch/x86_64/linuxabi/elf.rs"] pub mod elf;
 #[path = "../../../kernel/src/arch/x86_64/linuxabi/exec.rs"] pub mod exec;
 #[path = "../../../kernel/src/arch/x86_64/linuxabi/fd.rs"] pub mod fd;
+#[path = "../../../kernel/src/arch/x86_64/linuxabi/choice.rs"] pub mod choice;
 #[path = "../../../kernel/src/arch/x86_64/linuxabi/folder.rs"] pub mod folder;
 #[path = "../../../kernel/src/arch/x86_64/linuxabi/holders.rs"] pub mod holders;
 #[path = "../../../kernel/src/arch/x86_64/linuxabi/lines.rs"] pub mod lines;
@@ -29,6 +30,7 @@ pub fn holders_of(f: u64) -> u32 { cow::holders(f) }
 pub fn stored(a: &AddrSpace, va: u64) { a.mark_dirty(va) }
 /// Two moves in the books: space 63 takes the frame `f` and lets go of it.
 pub fn two_moves(f: u64) { holders::hold(63, f); holders::drop_one(63, f) }
+pub fn holders_sample() { holders::sample() }
 pub const TASK_NAME: &str = "linuxabi";
 pub static ACTIVE: AtomicBool = AtomicBool::new(true);
 

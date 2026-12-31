@@ -3,10 +3,12 @@
 
 //! CHARTER: Kernel — driver
 //!
-//! LINUXMEM (LEDGER SR10809): the memory Linux programs may have is all taken and one of them touches a new page. There is no call
-//! to refuse, so a program has to end: the one that holds the most, not the one that happened to touch. A small `cargo` is not ended
-//! for a large `rustc`. The toucher waits for the pages as it waits for a busy disk, holding nothing, and touches again. Two that hold
-//! the same: the younger, so a fork's child goes before its parent. A program of UnaOS itself is never ended for a Linux one.
+//! LINUXMEM (LEDGER SR10809, SR11028): the memory Linux programs may have is all taken and one of them touches a new page. There is no call
+//! to refuse, so somebody has to end: whom, says `choice.rs`, which is not the one that happened to touch. The toucher waits for the pages as it
+//! waits for a busy disk, holding nothing, and touches again. A program of UnaOS itself is never ended for a Linux one.
+//!
+//! The question whether memory is on its way, the choice, the marks of all that end together, and what is remembered for the next choice are
+//! ONE step: masked, under [`REST`], on the one core where all of these programs run.
 
 use alloc::sync::Arc;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -27,11 +29,11 @@ pub static ENDED: AtomicU64 = AtomicU64::new(0);
 /// Is the room so small that the memory card speaks, and [`look_early`] has looked?
 static LOW: AtomicBool = AtomicBool::new(false);
 
-/// `(pid, pages it had to itself when the room first fell below a quarter of the reserve, pages it has to itself now)`.
-type Row = (u32, u64, u64);
+/// `(pid, pages it had to itself about ten seconds ago, the same when the room first fell below a quarter of the reserve, and now)`.
+type Row = (u32, u64, u64, u64);
 /// The programs as they were when the last one was chosen to end, the largest first (SR11026). The rule does not go by it: it is there so that a later
 /// one can be judged by real endings, who took the last of the memory and who sat still.
-static RECORD: crate::sync::Mutex<[Row; 8]> = crate::sync::Mutex::new([(0, 0, 0); 8]);
+static RECORD: crate::sync::Mutex<[Row; 8]> = crate::sync::Mutex::new([(0, 0, 0, 0); 8]);
 
 /// Asked where pages are given out, at every MiB: a look now and then would come too late for a fast program. Below a quarter of the
 /// reserve what each program has is kept, once, until there is twice that room again.
@@ -50,22 +52,45 @@ pub fn record() -> [Row; 8] {
 }
 
 fn keep_record(all: &proc::Procs) {
-    let mut r = [(0, 0, 0); 8];
+    let mut r = [(0, 0, 0, 0); 8];
     for i in all.iter().filter(|i| i.is_live()) {
         let now = super::holders::comes_back(1 << i.books.number).0;
-        let at = r.iter().position(|x: &Row| x.2 < now).unwrap_or(r.len());
+        let at = r.iter().position(|x: &Row| x.3 < now).unwrap_or(r.len());
         if at < r.len() {
             r[at..].rotate_right(1);
-            r[at] = (i.pid, super::holders::noted(i.books.number), now);
+            let (ago, low) = super::holders::noted(i.books.number);
+            r[at] = (i.pid, ago, low, now);
         }
     }
     crate::arch::without_interrupts(|| *RECORD.lock() = r);
-    for (pid, then, now) in record().iter().filter(|r| r.0 != 0) {
-        serial_println!("[linuxabi] memory full: pid={} alone_mib={} at_128_left_mib={}", pid, now >> 8, then >> 8);
+}
+
+/// The record in the log, and how sure the sums were: frames whose holders are not known are in none of them for certain.
+fn say_record() {
+    let (sets, unknown) = super::holders::fill();
+    serial_println!("[linuxabi] memory full: sets={} unknown_frames={}", sets, unknown);
+    for (pid, ago, low, now) in record().iter().filter(|r| r.0 != 0) {
+        serial_println!("[linuxabi] memory full: pid={} alone_mib={} ten_s_ago_mib={} at_128_left_mib={}", pid, now >> 8, ago >> 8, low >> 8);
     }
 }
 
-static LOOK: crate::sync::Mutex<()> = crate::sync::Mutex::new(());
+/// What is left of a branch of which a part was chosen (`choice.rs`), and the time in `oom` of that part. It goes next when a page is lacking still.
+struct Rest {
+    pids: [u32; 64],
+    n: usize,
+    of: u64,
+}
+static REST: crate::sync::Mutex<Rest> = crate::sync::Mutex::new(Rest { pids: [0; 64], n: 0, of: 0 });
+/// It is forgotten so long after the memory of the first part came back: after that it is another shortage.
+const REST_MS: u64 = 60_000;
+static GAVE_BACK: AtomicU64 = AtomicU64::new(0);
+/// The time of the last choice; each has one of its own.
+static CHOSEN_AT: AtomicU64 = AtomicU64::new(0);
+
+/// One that was chosen has given its memory back.
+pub(super) fn gave_back() {
+    GAVE_BACK.store(crate::arch::ms(), Ordering::Release);
+}
 
 /// Is the memory of `i` on its way back: was it asked to end, for want of memory, by a `kill` or with its run, or has it ended by itself, and
 /// not given all back yet? `Some(true)`: it is counted as coming. `Some(false)`: its time is over, and it is not (SR10977).
@@ -129,32 +154,22 @@ pub fn again(w: &mut Wait, asp: Option<&AddrSpace>) -> bool {
         end_me(&me, false);
         return false;
     }
-    let all = proc::snapshot();
-    let c = all_coming(&all, crate::arch::ms());
-    if c.over && !c.any {
-        end_me(&me, true);
-        return false;
+    if crate::frames::pool_total() == 0
+        && let Some(a) = asp
+    {
+        a.measure(); // no pool, and no books: the choice goes by the shares
     }
-    // One at a time looks for the largest: the look rests now and then (SR10956), and two would end two.
-    if !c.any && let Some(_one) = LOOK.try_lock() {
-        let room = crate::usermem::room_linux();
-        let _kept = crate::fs::diskwait::kept(); // a task that is ended while it has another's lock would keep it
-        if let Some(a) = asp {
-            a.measure();
-        }
-        let lives = || all.iter().filter(|i| i.is_live() && !i.is_ending());
-        for i in lives() {
-            // One in a call has its own lock: its last reckoning stands.
-            if let Some(lp) = i.lp.try_lock() {
-                lp.asp.measure();
+    match choose() {
+        Did::Wait => {}
+        Did::Chose(all, who) => {
+            say_record();
+            (0..64).filter(|k| who >> k & 1 != 0).filter_map(|k| all.get(k)).for_each(|i| go(i, false));
+            if me.is_ending() {
+                return false;
             }
         }
-        if crate::arch::sched::current_kill_armed() {
-            return false;
-        }
-        // In the rests another may have ended, and all of its memory may be back already.
-        let more = crate::usermem::room_linux() > room + 8 * super::PAGE;
-        if !more && let Some(i) = lives().max_by_key(|i| (i.books.share(), i.pid)) && end_all(&[i]) && i.pid == me.pid {
+        Did::Nobody(disk) => {
+            end_me(&me, disk);
             return false;
         }
     }
@@ -164,7 +179,7 @@ pub fn again(w: &mut Wait, asp: Option<&AddrSpace>) -> bool {
     // The wait's own bound is over, and one that is ending still has its time, whether it was asked to or ended by itself: this one has done
     // nothing to end for (SR10939, SR10977). The bound may have been a whole call's, used up before. Not for ever: in a build something
     // ends all the time (SR11025).
-    let c = all_coming(&all, crate::arch::ms());
+    let c = all_coming(&proc::snapshot(), crate::arch::ms());
     if c.who != 0 && w.renew(RENEWALS[c.writes as usize]) && w.again() {
         return true;
     }
@@ -174,31 +189,87 @@ pub fn again(w: &mut Wait, asp: Option<&AddrSpace>) -> bool {
     false
 }
 
-/// Mark these as ending for want of memory: those that nobody had marked, a bit for each.
-fn mark(who: &[&Arc<ProcInfo>], now: u64) -> u64 {
-    who.iter().enumerate().filter(|(_, i)| i.mark(now)).fold(0, |n, (k, i)| {
-        i.oom.store(now, Ordering::Release);
-        i.killsig.store(9, Ordering::Release);
-        n | 1 << k
+enum Did {
+    /// Memory is on its way.
+    Wait,
+    /// These are marked, a bit for each record.
+    Chose(proc::Procs, u64),
+    /// There is nobody, or it helps no more: then whoever asks ends. `true`: the disk does not take the changes.
+    Nobody(bool),
+}
+
+/// The one step: is memory coming; if not, who ends, all of them marked; and what is left for the next time.
+fn choose() -> Did {
+    crate::arch::without_interrupts(|| {
+        let mut rest = REST.lock();
+        let all = proc::snapshot();
+        let ms = crate::arch::ms();
+        let c = all_coming(&all, ms);
+        if c.any {
+            return Did::Wait;
+        }
+        if c.over {
+            return Did::Nobody(true);
+        }
+        // A program that is ending is not chosen again, whoever asked it to, and is in no sum: not either when its time is over (SR11028).
+        let of = |f: &dyn Fn(&ProcInfo) -> bool| (0..64).filter(|k| all.get(*k).is_some_and(|i| f(i))).fold(0u64, |m, k| m | 1 << k);
+        let mut on = of(&|i| i.is_live() && !i.is_ending());
+        let next = on & of(&|i| rest.pids[..rest.n].contains(&i.pid));
+        let stuck = rest.n != 0 && all.iter().any(|i| i.oom.load(Ordering::Acquire) == rest.of && coming(i, ms) == Some(false));
+        let mut part = 0;
+        if stuck {
+            on &= !next; // the first part gave nothing for a fault of its own: nobody of the rest ends for that
+        } else if ms < rest.of.max(GAVE_BACK.load(Ordering::Acquire)) + REST_MS {
+            part = next;
+        }
+        rest.n = 0;
+        if part == 0 && on != 0 {
+            let after;
+            (part, after) = if crate::frames::pool_total() != 0 { super::choice::pick(&all, on, c.who) } else { (by_share(&all, on), 0) };
+            for i in (0..64).filter(|k| after >> k & 1 != 0).filter_map(|k| all.get(k)) {
+                let n = rest.n;
+                rest.pids[n] = i.pid;
+                rest.n += 1;
+            }
+        }
+        if part == 0 {
+            return Did::Nobody(false);
+        }
+        keep_record(&all);
+        let now = ms.max(CHOSEN_AT.load(Ordering::Relaxed) + 1);
+        CHOSEN_AT.store(now, Ordering::Relaxed);
+        rest.of = now;
+        // Parents are before their children in the table. A child that is made meanwhile is refused (`register`) or found by the second look.
+        (0..64).filter(|k| part >> k & 1 != 0).filter_map(|k| all.get(k)).for_each(|i| { mark(i, now); });
+        let mut seen = proc::snapshot();
+        loop {
+            let new = |i: &&Arc<ProcInfo>| !i.is_ending() && !all.iter().any(|a| Arc::ptr_eq(a, i)) && seen.iter().any(|m| m.oom.load(Ordering::Acquire) == now && i.made_by(m));
+            let Some(i) = seen.iter().find(new) else { break };
+            mark(i, now);
+            seen = proc::snapshot();
+        }
+        let who = (0..64).filter(|k| seen.get(*k).is_some_and(|i| i.oom.load(Ordering::Acquire) == now)).fold(0, |m, k| m | 1 << k);
+        Did::Chose(seen, who)
     })
 }
 
-/// End these, chosen together. All are marked in one step with the question whether memory is on its way: nobody who asks in between sees
-/// half of it and chooses once more (SR11025). `false`: some is coming by now, and nobody was marked. At most 64.
-fn end_all(who: &[&Arc<ProcInfo>]) -> bool {
-    let now = crate::arch::ms().max(1);
-    let all = proc::snapshot();
-    let marked = crate::arch::without_interrupts(|| if all_coming(&all, now).any { 0 } else { mark(who, now) });
-    if marked != 0 {
-        keep_record(&all);
+/// On a machine without a pool a program has a limit of its own, and the books know no frame: the one that holds the most.
+fn by_share(all: &proc::Procs, on: u64) -> u64 {
+    (0..64).filter(|k| on >> k & 1 != 0).filter_map(|k| all.get(k).map(|i| (i.books.share(), i.pid, k))).max().map_or(0, |x| 1 << x.2)
+}
+
+/// Mark `i` as ending for want of memory. `false`: it was ending already.
+fn mark(i: &Arc<ProcInfo>, now: u64) -> bool {
+    i.mark(now) && {
+        i.oom.store(now, Ordering::Release);
+        i.killsig.store(9, Ordering::Release);
+        true
     }
-    who.iter().enumerate().filter(|(k, _)| marked >> k & 1 != 0).for_each(|(_, i)| go(i, false));
-    marked != 0
 }
 
 /// `me` ends by itself. `disk`: memory that should have come back did not.
 fn end_me(me: &Arc<ProcInfo>, disk: bool) {
-    if mark(&[me], crate::arch::ms().max(1)) != 0 {
+    if mark(me, crate::arch::ms().max(1)) {
         go(me, disk);
     }
 }

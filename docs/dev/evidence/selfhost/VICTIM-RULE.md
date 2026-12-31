@@ -1,20 +1,76 @@
 # Who ends when Linux programs have no memory left
 
-A choice to be judged, not built: the kernel still picks by `Books::share`. The candidates ran on the host over the kernel's own address
-spaces, forks, page tables and ending. No boot ran them. What each did in each case is kept apart, in `runs/`, which readers are not given.
+BUILT and switched on (LEDGER SR11028): `linuxabi/choice.rs` is the choice, `oom.rs` asks, waits, marks and ends. Both readers said to build (g)
+with changes; the last table below decided between them, by a rule that was fixed before it was printed. Host runs over the kernel's own files;
+no boot has run it. What each candidate did in each case is kept apart, in `runs/`.
 
-## The words
+## The rule
 
-* **Node:** a program and its forks that have not called `execve`. The kernel does not record it yet.
-* **What comes back:** frames held by nobody else but the cache of files, with page tables and the charge on the kernel heap. Nothing is
-  divided. A program in a system call counts as any other, and so do the pages that a fork under way has shared by then: the books
-  (`holders.rs`) are read without any process's lock.
-* **F:** 128 MB, fixed. It is not tied to the reserve: on a machine of 64 GB that would be 2 GB, and the choice gets worse from 256 MB on.
-* A program whose parent has ended hangs under the first program of the run.
-* **The first program:** its end is the end of the run, for every candidate. While it holds less than F by itself, the largest of its
-  branches and of its own copies goes, however small. The text said so before and the code did not; the text is what holds.
+1. **Node:** a program and its forks that have not called `execve`. A fork that has started a program is a node of its own. The kernel keeps
+   that apart from the parent it shows to programs, which changes when a parent ends.
+2. **What comes back:** frames that only those who end hold, the cache of files being nobody, and their page tables. The kernel heap does not
+   come back as pages and is not counted. A program that is ending already is not chosen and is in no sum; what somebody shares with it alone is.
+3. **The branch:** from the first program down into the largest branch, while that holds at least what its top holds by itself, and F.
+   F is 128 MB. One copy that holds F and twice what any other copy of its node does ends alone.
+4. **Two steps:** first the deepest part of the branch that gives F. The rest goes when a page is lacking still. It is forgotten a minute after
+   the first part came back (the minute is a judgement, not measured), and it does not go when the first part gave nothing for a fault of its own.
+5. **Process groups:** what hangs under one program and holds as much as it is no swarm when it is of several process groups. The largest
+   group ends alone, and nobody is next.
+6. **The first program:** its end is the end of the run. While it holds less than F by itself, the largest of its branches and of its own
+   copies goes, however small.
+7. **Waiting:** nobody is chosen while a page is on its way back. 31 s for each program that ends, longer while it writes its files home. Two
+   choices that come to nothing are the disk's fault: then whoever asks ends alone, and the terminal says so.
 
-## The candidates
+The question whether memory is coming, the choice, the marks of the whole part and the memory of the rest are one step, masked, under one lock.
+On a machine without a frame pool there are no books, and the program with the largest share ends, as before.
+
+## The last table
+
+Wrong cells / innocents ended. Wrong: somebody a person would keep was ended while one they would let go was still there; whom a person would let go
+was written down by the author of each set before a rule ran on it. Points 2 and 7 are in every column. "(g+since)": a spared top goes only for
+what it has started since. "(g2)": two steps instead of sparing the top.
+
+| set | (g) | (g+since) | (g2) | (g), groups | (g+since), groups | (g2), groups |
+|---|---|---|---|---|---|---|
+| our 28 | 0/0 | 0/0 | 0/0 | 0/0 | 0/0 | 0/0 |
+| fresh 22 | 5/10 | 5/10 | 2/6 | 3/5 | 3/5 | **1/3** |
+| harness 16 | 2/3 | 2/3 | 0/0 | 2/3 | 2/3 | **0/0** |
+| all 66 | 7/13 | 7/13 | 2/6 | 5/8 | 5/8 | **1/3** |
+
+The rule of decision: the fewest wrong on the set a candidate was NOT chosen on, two steps on the fresh 22 and the since-mark on the harness 16;
+then the fewest innocents over all; then the shorter text. Without groups that is 2 against 2, and 6 innocents against 13. With groups 1 against 2.
+Groups break no cell on any set. So: two steps, with groups. Which programs give their children groups is an assumption of the cases (shells,
+a terminal server, a notebook server); an editor or a launcher that does it for its helpers loses them one group at a time.
+
+The shapes that both readers named:
+
+| | (g), (g+since) | (g2) | (g2), groups |
+|---|---|---|---|
+| an editor of 100, helpers of 126 or 127, 120, 60, 5 | the four helpers | the same | the same |
+| the same with 128 or 129 | the largest helper | the same | the same |
+| an editor of 600, its server of 550 | **both** | the server | the server |
+| python of 700, its solver of 650 | **both** | the solver | the solver |
+| an editor of 500, in its terminal a build of 350 | **all** | one rustc | one rustc |
+| a debugger of 350, its program of 300 | **both** | the program | the program |
+| a swarm of 480 whose starter has gone, beside a build of 360 | **the three rustc** | **the same** | **the same** |
+| three of like size in an inner shell, 120, 110, 125 | **all three** | **all three** | the largest |
+
+No change among these cures the swarm whose starter has gone. Dropping the comparison of (g) for its choice of part, which the two steps do, cures the
+editor with its server and python with its solver and breaks no cell.
+
+## What it does not know
+
+* **Who grows.** An idle editor of 150 goes before one of 110 that is growing. No rule over the sizes of one moment can tell. The log has, at every
+  ending, what each of the eight largest held about ten seconds before, when 128 MB were left, and then. The choice does not go by it.
+* **A swarm whose starter has gone** is many small programs under the first one; a build beside it is one branch, and larger than any of them.
+* **Sums when sets run out:** 4,096 choices of holders are kept. What a program holds alone is always known. Shared pages may find no set; then the
+  sums say the most it can be, and the log says how many frames that concerns.
+
+## Time
+
+The choice took 42 us on the host in the named shapes; the page walk that checks the books in each cell up to 115 ms. It asks the kernel heap for nothing.
+
+## The first seven
 
 * **(a)** The one program whose end by itself gives the most.
 * **(b)** From the first program down into the largest branch, while the branch holds at least what its top holds by itself, and F. That branch ends.
@@ -26,7 +82,7 @@ spaces, forks, page tables and ending. No boot ran them. What each did in each c
   against its like, not against the rest.
 * **(g)** is both. They contradict in one place: (f) goes on until F has come back, (e) only while a page is lacking. (g) does the second.
 
-## Wrong cells and innocents, each set apart
+### Wrong cells and innocents, each set apart
 
 Wrong: somebody a person would keep was ended while one they would let go was still there. Whom a person would let go was written down by the
 author of each set before a rule ran on it. (e) was made after its reader had seen the 22, (f) after its reader had seen the 16.
@@ -44,23 +100,3 @@ author of each set before a rule ran on it. (e) was made after its reader had se
 
 On cases that it was not made from, the copy clause takes 8 wrong to 7 and 21 innocents to 15 (the 22). The changes of (e) take 5 to 5 and
 23 to 23 (the 16), and 1 to 0 on ours. So the copy clause has shown its worth elsewhere; those of (e) only on small things.
-
-## The pick: (g), not built
-
-* **It must wait for memory on its way back.** A top is spared once. If a second program asks while the first victims are still leaving, the
-  top ends too: an editor for nothing. The wait is in `oom.rs` for every ending (SR10977); (g) needs the mark set and read in one step with it.
-* **128 MB, one megabyte beside it.** An editor of 100 with helpers of N, 120, 60 and 5. N up to 127: (d) and (f) end the editor and all
-  helpers, which is not tolerable; (e) and (g) end the four helpers. N from 128: every candidate ends the largest helper alone. Four helpers
-  or one for a megabyte is harsh and I think tolerable: the editor with the work stays, and three small helpers less give little.
-* **A program that grows.** The choice takes under 0.1 ms with the books and nothing else of the run goes on in it. Between a choice and the
-  next, one of 110 MB that grows by 100 is not seen beside an idle editor of 150: every candidate ends the editor first. No candidate looks
-  at who grew.
-* **What it does not know:** a parent and a child of like size, both large, end together; a swarm whose starter has gone, beside a build; a
-  program that grows under a steady one that is larger; several of like size typed in an inner shell end together, the shell stays.
-* **A promise:** programs typed one by one in one shell are nobody's swarm. The largest ends alone, whatever it is.
-
-## Time
-
-The sums are ready at any moment since SR10976 (`holders.rs`, DESIGN-USERMEM.md). In each cell of the table the test takes them from there and
-from a walk over all pages, and they must be the same. The walk took up to 115 ms on the host, the whole choice of (g) 0.1 ms. A sum
-over a full table of 4,096 sets takes 2 us. What is missing in the kernel for (g): who forked a process that has not called `execve` since, whether it has started a program, and which top was spared.

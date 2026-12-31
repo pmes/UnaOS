@@ -62,6 +62,9 @@ struct All {
     maker: [u8; SPACES],
     /// Frames each space had to itself at the last [`note`]; 0 for one made since.
     noted: [u32; SPACES],
+    /// The same some seconds ago, a new one in turn, and which was the last.
+    ago: [[u32; SPACES]; 3],
+    turn: usize,
 }
 
 static ALL: crate::sync::Mutex<Option<All>> = crate::sync::Mutex::new(None);
@@ -77,7 +80,7 @@ pub(super) fn ready(lo: u64, n: usize) -> bool {
     if all(|_| ()).is_some() {
         return true;
     }
-    let mut a = All { lo, of: Vec::new(), sets: Vec::new(), who: Vec::new(), frames: Vec::new(), heads: [0; HEADS], unused: 0, unused_n: 0, refused: [0; 2], lost: [0; SPACES], spaces: 0, maker: core::array::from_fn(|s| s as u8), noted: [0; SPACES] };
+    let mut a = All { lo, of: Vec::new(), sets: Vec::new(), who: Vec::new(), frames: Vec::new(), heads: [0; HEADS], unused: 0, unused_n: 0, refused: [0; 2], lost: [0; SPACES], spaces: 0, maker: core::array::from_fn(|s| s as u8), noted: [0; SPACES], ago: [[0; SPACES]; 3], turn: 0 };
     if a.of.try_reserve_exact(n).is_err() || a.sets.try_reserve_exact(SETS).is_err() || a.who.try_reserve_exact(SETS).is_err() || a.frames.try_reserve_exact(SETS).is_err() {
         return false;
     }
@@ -103,7 +106,7 @@ pub(super) fn ready(lo: u64, n: usize) -> bool {
 pub(super) fn join() -> Option<u8> {
     all(|a| {
         let s = (!a.spaces).trailing_zeros();
-        (s < SPACES as u32).then(|| { a.spaces |= 1 << s; a.noted[s as usize] = 0; s as u8 })
+        (s < SPACES as u32).then(|| { a.spaces |= 1 << s; a.noted[s as usize] = 0; a.ago.iter_mut().for_each(|x| x[s as usize] = 0); s as u8 })
     })?
 }
 
@@ -163,17 +166,31 @@ pub fn comes_back(who: u64) -> (u64, u64) {
     }).unwrap_or((0, 0))
 }
 
-/// Keep what each space has to itself now, for [`noted`]. One pass over the sets.
+/// What each space has to itself. One pass over the sets.
+fn alone(a: &All) -> [u32; SPACES] {
+    let mut n = [0; SPACES];
+    for (w, k) in a.who.iter().zip(&a.frames).filter(|(w, k)| w.is_power_of_two() && **k != 0) {
+        n[w.trailing_zeros() as usize] += *k;
+    }
+    n
+}
+
+/// Keep that, for [`noted`]: the room is small.
 pub(super) fn note() {
+    all(|a| a.noted = alone(a));
+}
+
+/// The same every five seconds: the oldest of three is about ten seconds old.
+pub(super) fn sample() {
     all(|a| {
-        a.noted = [0; SPACES];
-        for (w, n) in a.who.iter().zip(&a.frames).filter(|(w, n)| w.is_power_of_two() && **n != 0) {
-            a.noted[w.trailing_zeros() as usize] += *n;
-        }
+        a.turn = (a.turn + 1) % 3;
+        a.ago[a.turn] = alone(a);
     });
 }
-pub(super) fn noted(s: u8) -> u64 {
-    all(|a| a.noted[s as usize] as u64).unwrap_or(0)
+
+/// Frames `s` had to itself `(about ten seconds ago, when the room was small first)`.
+pub(super) fn noted(s: u8) -> (u64, u64) {
+    all(|a| (a.ago[(a.turn + 1) % 3][s as usize] as u64, a.noted[s as usize] as u64)).unwrap_or((0, 0))
 }
 
 /// `(sets in use, frames whose holders are not known)`.

@@ -23,6 +23,14 @@ pub struct ProcInfo {
     pub pml4: u64,
     pub ppid: AtomicU32,
     pub pgid: AtomicU32,
+    /// SR11028, for the choice of who ends (`choice.rs`); `ppid` does not say it, for it changes when the parent ends. The NODE it is in, a
+    /// program with its forks that run nothing else: the pid of the process that began it. Set at the fork, and anew at `execve`.
+    pub unit: AtomicU32,
+    /// The node that its node was started from; 0 = the first program has none.
+    pub above: AtomicU32,
+    /// Who forked it, or, when that one has ended, who forked that one; and whether it is the first of these.
+    maker: AtomicU32,
+    moved: AtomicBool,
     /// -1 = live; else the Linux wait status (exit code << 8, or the fatal signal number).
     pub state: AtomicI64,
     pub exit_tick: AtomicU64,
@@ -146,6 +154,10 @@ impl ProcInfo {
         })
     }
 
+    pub fn made_by(&self, m: &ProcInfo) -> bool {
+        self.maker.load(Ordering::Acquire) == m.pid
+    }
+
     /// The process is ending from `now` on; its tasks are asked by [`end`](Self::end). `false` = it was already.
     pub fn mark(&self, now: u64) -> bool {
         self.with_tasks(|_| !self.is_ending() && { self.ending.store(now, Ordering::Release); true })
@@ -179,6 +191,7 @@ impl ProcInfo {
         lp.asp.free_frames();
         if self.oom.load(Ordering::Acquire) != 0 {
             super::memcard::came_back(self, back);
+            super::oom::gave_back();
         }
     }
 
@@ -230,6 +243,10 @@ pub struct Procs([Option<Arc<ProcInfo>>; RECORDS]);
 impl Procs {
     pub fn iter(&self) -> impl Iterator<Item = &Arc<ProcInfo>> {
         self.0.iter().flatten()
+    }
+
+    pub fn get(&self, k: usize) -> Option<&Arc<ProcInfo>> {
+        self.0.get(k)?.as_ref()
     }
 }
 
@@ -321,6 +338,13 @@ fn orphans(i: &ProcInfo) {
             return;
         }
         t.dead.retain(|d| d.ppid != me);
+        // Its forks are its maker's now; and when it was the last of its node, what hangs under that hangs one higher (SR11028).
+        let (maker, unit, above) = (i.maker.load(Ordering::Acquire), i.unit.load(Ordering::Acquire), i.above.load(Ordering::Acquire));
+        t.procs.iter().filter(|c| c.maker.load(Ordering::Acquire) == me).for_each(|c| {
+            c.maker.store(maker, Ordering::Release);
+            c.moved.store(true, Ordering::Release);
+        });
+        emptied(&t.procs, unit, above);
         t.procs.iter().filter(|c| c.ppid.load(Ordering::Acquire) == me && c.pid != me).for_each(|c| {
             c.ppid.store(1, Ordering::Release);
             c.orphan.store(true, Ordering::Release);
@@ -444,8 +468,62 @@ pub fn left_say() {
 pub fn register(i: &Arc<ProcInfo>, parent: Option<&ProcInfo>) -> bool {
     table(|t| {
         let may = !t.over && parent.is_none_or(|p| !p.is_ending() && p.is_live() && !crate::arch::sched::current_kill_armed()) && t.procs.len() < RECORDS && t.procs.iter().filter(|i| i.is_live()).count() < super::proc::MAX_PROCS;
-        may && t.procs.try_reserve(1).is_ok() && { t.procs.push(i.clone()); super::holders::made(i.books.number); true }
+        may && t.procs.try_reserve(1).is_ok() && {
+            if let Some(p) = parent {
+                i.unit.store(p.unit.load(Ordering::Acquire), Ordering::Release);
+                i.above.store(p.above.load(Ordering::Acquire), Ordering::Release);
+                i.maker.store(p.pid, Ordering::Release);
+            }
+            t.procs.push(i.clone());
+            super::holders::made(i.books.number);
+            true
+        }
     })
+}
+
+/// `i` runs a program of its own from now on (`execve`): it begins a node, and so does the fork it came from, if that had none (SR11028).
+pub fn starts(i: &ProcInfo) {
+    table(|t| {
+        begin_node(&t.procs, i);
+        let maker = i.maker.load(Ordering::Acquire);
+        // When its maker has ended it hangs under the node it was in, and that is so already.
+        if !i.moved.load(Ordering::Acquire) && let Some(m) = t.procs.iter().find(|p| p.pid == maker) {
+            begin_node(&t.procs, m);
+            let above = m.unit.load(Ordering::Acquire);
+            t.procs.iter().filter(|p| p.unit.load(Ordering::Acquire) == i.pid).for_each(|p| p.above.store(above, Ordering::Release));
+        }
+    })
+}
+
+/// `p`, a fork in another's node, begins one that hangs under that. Its own forks come with it, and what they have started.
+fn begin_node(procs: &[Arc<ProcInfo>], p: &ProcInfo) {
+    let old = p.unit.load(Ordering::Acquire);
+    if old == p.pid {
+        return;
+    }
+    let over = p.above.load(Ordering::Acquire);
+    p.unit.store(p.pid, Ordering::Release);
+    p.above.store(old, Ordering::Release);
+    // A fork is after its maker in the table: one pass finds them all.
+    for c in procs {
+        let maker = c.maker.load(Ordering::Acquire);
+        let with = maker == p.pid || procs.iter().any(|m| m.pid == maker && m.unit.load(Ordering::Acquire) == p.pid);
+        if with && c.pid != p.pid && c.unit.load(Ordering::Acquire) == old {
+            c.unit.store(p.pid, Ordering::Release);
+            c.above.store(old, Ordering::Release);
+        } else if with && c.unit.load(Ordering::Acquire) != p.pid && c.above.load(Ordering::Acquire) == old {
+            let its = c.unit.load(Ordering::Acquire);
+            procs.iter().filter(|x| x.unit.load(Ordering::Acquire) == its).for_each(|x| x.above.store(p.pid, Ordering::Release));
+        }
+    }
+    emptied(procs, old, over);
+}
+
+/// When nobody lives in the node `unit` any more, what hangs under it hangs under `above`, which it hung under itself.
+fn emptied(procs: &[Arc<ProcInfo>], unit: u32, above: u32) {
+    if !procs.iter().any(|c| c.is_live() && c.unit.load(Ordering::Acquire) == unit) {
+        procs.iter().filter(|c| c.above.load(Ordering::Acquire) == unit).for_each(|c| c.above.store(above, Ordering::Release));
+    }
 }
 
 /// The run is over: no process joins it from now on, and every one there is ends.
@@ -470,6 +548,10 @@ pub fn make_info(
         pml4,
         ppid: AtomicU32::new(ppid),
         pgid: AtomicU32::new(pgid),
+        unit: AtomicU32::new(pid),
+        above: AtomicU32::new(0),
+        maker: AtomicU32::new(0),
+        moved: AtomicBool::new(false),
         state: AtomicI64::new(LIVE),
         exit_tick: AtomicU64::new(0),
         killsig: AtomicU32::new(0),
