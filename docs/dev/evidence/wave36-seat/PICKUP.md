@@ -52,3 +52,17 @@ ledgergate, ledgerowner, sheets. The 20 tests that compile files of docs/dev/evi
 ## 5. How a lost container is survived
 Every executor commit is pushed within minutes by a seat process. Notes for the owner and the bench are written inside the tree's
 evidence folders, not only in scratch. Nothing that matters is left uncommitted across a hand-back.
+
+## 6. What the large join must bring to our tree (added 2026-12-31)
+Faults that are in OUR tree today, known, and not cured here because their source is the bench's. None is reached by a boot, since no boot
+is made from our tree before the join. Each comes with the bench's side when the two trees are joined:
+- **Lock-screen keys reach a running Linux program** (kernel, linuxabi key pump). Shown in a boot on the bench's tree: 14 of 14 keys of a
+  typed password went to the program. Cure: bench's exec-selfhost, patch `lockkeys-join.patch` at 03c08540e; it does NOT apply to our
+  older copy (linuxabi/mod.rs, main.rs conflict). Two older leaks beside it (a full event ring; a program outliving its window).
+- **A HEIC or AVIF can ask for unbounded bytes** (`Heif::data`, demux_core heif.rs:230 in our tree has no cap; the bench's has).
+- **A zero-filled H.265 sample counts no loss** and later pictures are decoded over a made-up reference and shown as good (hevc_core at
+  6d0a670f3, which exec-rmbp-decjoin holds). Cure: bench's exec-hevchold (SR10879), which also holds the last good picture through a loss.
+- **hevc_core's three seam files** (Cargo.toml, lib.rs, nal.rs) go back to the bench's when their h264_core comes whole (our SR2240); the
+  kernel's video player stating its room is the owner's to allow (a guarded file).
+- **Our older Linux layer** as a whole: everything the lane and the readers found is cured, or being cured, on the bench's side only.
+The tree that holds everything of ours is `exec-rmbp-decjoin`; `exec-rmbp-unite` is the same without the card steps and the decoder join.
