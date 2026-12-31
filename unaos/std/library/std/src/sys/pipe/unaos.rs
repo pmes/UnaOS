@@ -30,6 +30,8 @@ pub struct Link {
     closed: Atomic<bool>,
     /// A `Pipe` that reads it is still held.
     read_held: Atomic<bool>,
+    /// The parent has closed the child's input and the child has not been told yet.
+    end_owed: Atomic<bool>,
 }
 
 pub struct Pipe(End);
@@ -41,7 +43,12 @@ enum End {
 
 impl Link {
     pub fn new(pid: u64) -> Arc<Link> {
-        Arc::new(Link { pid, closed: AtomicBool::new(false), read_held: AtomicBool::new(false) })
+        Arc::new(Link {
+            pid,
+            closed: AtomicBool::new(false),
+            read_held: AtomicBool::new(false),
+            end_owed: AtomicBool::new(false),
+        })
     }
 
     pub fn reader(self: &Arc<Self>) -> Pipe {
@@ -91,6 +98,16 @@ impl Link {
         unsafe { call(SYS_PIPE_WRITE, self.pid, buf.as_ptr() as u64, buf.len() as u64, 0) }
     }
 
+    /// Tell the child its input has ended, if that is still owed. The kernel refuses while the
+    /// child's input is full or the child holds the keyboard, so everything that waits for the
+    /// child asks again.
+    pub fn pay_end(&self) -> bool {
+        if self.end_owed.load(Relaxed) && self.write_now(&[]) != EAGAIN {
+            self.end_owed.store(false, Relaxed);
+        }
+        !self.end_owed.load(Relaxed)
+    }
+
     /// Tell the child its input has ended, waiting at most `for_ms` for room in its ring.
     pub fn end_input(&self, for_ms: u64) -> io::Result<()> {
         let start = crate::sys::pal::ticks_ms();
@@ -119,6 +136,7 @@ impl Pipe {
             return Ok(0);
         }
         loop {
+            link.pay_end();
             if link.dropped()? > 0 {
                 return Err(io::const_error!(
                     io::ErrorKind::Other,
@@ -194,9 +212,12 @@ impl Pipe {
 impl Drop for Pipe {
     fn drop(&mut self) {
         match &self.0 {
-            // Closing the child's input is how it learns the input ended. A child that never reads
-            // and never ends would hold this for ever; after ten seconds it goes without.
-            End::Write(l) => drop(l.end_input(10_000)),
+            // Closing the child's input is how it learns the input ended. This cannot wait for a
+            // child that is busy; reading its output or waiting for it goes on trying.
+            End::Write(l) => {
+                l.end_owed.store(true, Relaxed);
+                l.pay_end();
+            }
             End::Read(l) => {
                 l.read_held.store(false, Relaxed);
                 l.give_back();

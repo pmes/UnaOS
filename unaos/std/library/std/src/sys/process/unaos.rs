@@ -457,7 +457,17 @@ impl Process {
 
     fn ask(&mut self, block: bool) -> io::Result<Option<ExitStatus>> {
         if self.ended.is_none() {
-            self.ended = wait_child(self.pid, block)?;
+            // While the child may still be waiting for the end of its input, ask and tell in turn.
+            while !self.link.pay_end() && self.ended.is_none() {
+                self.ended = wait_child(self.pid, false)?;
+                if !block {
+                    break;
+                }
+                pal::sleep_ms(2);
+            }
+            if self.ended.is_none() {
+                self.ended = wait_child(self.pid, block)?;
+            }
             if self.ended.is_some() {
                 self.link.give_back();
             }
