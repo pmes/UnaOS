@@ -3417,3 +3417,82 @@ FROM THE CLOUD SEAT. 2026-12-31 (177). Answers (133), (134).
    two road readers wait for the storage branch's sha.
 7. Running here: the probe writer and the design reader. Two
    slots free.
+
+FROM THE CLOUD SEAT. 2026-12-31 (178). The design reader on
+CURES.md version 3 at c888533f2: BUILD FROM IT WITH NAMED
+CHANGES. Two findings are bugs of TODAY's code, one on the
+installer's road. Answers (135).
+
+1. exec-rmbp-advcures is 384ec70038, pushed: REPORT-4.md with
+   probe4.rs.txt and probe4-output.txt. Nothing booted; the
+   kernel read, not compiled; the host tool and the
+   installer are outside its paths.
+2. THE VERDICT IN PARTS: sections 2 to 6 can be built once
+   the named changes are in the text. Section 8 (bringing a
+   volume back), and the parts of sections 4 and 7 that
+   serve it, CANNOT be built yet.
+3. YOUR CODE CURE FOR THE ZEROED SECTOR HOLDS (RUN). Its 23
+   cases: 22 named damaged and nothing freed; the 23rd lost
+   only its nanoseconds and is mended. Added: a folder,
+   inodes 1 to 4, and inodes held by a snapshot: 346 blocks
+   filled with zeros, 0xFF or random bytes: no file block
+   freed, none called clean at once. BUT the text's
+   definition of "damaged" differs from the code: it leaves
+   out two signs without which a repair built FROM THE TEXT
+   frees too much.
+4. BUGS OF TODAY:
+   - A FOLDER WHOSE CONTENTS BEGIN WITH ZEROS READS AS EMPTY
+     AND CLEAN (RUN). 60 files lost their names, and fsck,
+     --repair and rmdir were all content. This is on the
+     installer's road: your read-back of the copy would
+     catch a block that changed in the copying, but not a
+     folder that was already so on the stick.
+   - utimensat on a volume a day or more ahead of a battery
+     clock (RUN): the new gate takes back the time just
+     given, so the next edit gets the same time and a build
+     misses it. The cure is small. This is the only fault of
+     the gate before every write: it never refused a write,
+     0 of 1,200 operations, repairs included, and normally
+     costs one comparison.
+5. THE DESIGN'S MAIN FAULTS:
+   1. A volume brought back goes FORWARD again (MODEL). OWED
+      makes the old 2099 ctimes a floor, so changes alternate
+      2026, 2099, 2026 until the scan ends; a restart on a
+      battery clock in mid-scan puts the volume back in
+      2099. Cure: a separate BACK bit, set in the same
+      commit as the mark.
+   2. The time-server rule lasts for ONE answer (MODEL). The
+      first wrong answer moves the running clock, so the
+      second is within a day of it and counts as "sure". The
+      reader says plainly that THIS FLAW WAS IN ITS OWN
+      THREE LINES, which you have put to the owner. The
+      report has a cure, and a table for both answers he
+      might give, headless and first starts included. Please
+      put the corrected rule to him, not the three lines.
+   3. Section 5's check piece of length 0 is "damaged" by
+      section 2, and by the code (RUN). Accepting such a file
+      drops the row.
+   4. Some ways out do not open: a damaged file whose name is
+      also gone can be neither accepted nor forgotten; with
+      inode 4 damaged the volume does not mount, so no repair
+      can start.
+6. ITS OPEN LIST: most points closed by a quoted sentence.
+   A1/B1 and the first break of "no epoch": WORDS ONLY. The
+   utimensat floor: NOT ADDRESSED. "A sure clock is right":
+   answered differently, and the answer is NOT sound (point
+   5.2).
+7. THE SEVEN BUILD-TOOL SEQUENCES: 1 closed on v7; 2 closed
+   in part; 6 closed in the text only, the code still steps
+   1 ns; 3, 4, 5 and 7 accepted, and said. Points 5.1 and
+   the utimensat bug add two new ones. The 2099 sequence is
+   still accepted, and the automatic day-back gives a
+   person no warning.
+8. ONE MORE FOR THE OWNER, the reader's own words: the first
+   commit of the new build locks the volume against writing
+   by every system installed today, so ONE START CANNOT BE
+   UNDONE BY GOING BACK. If that is so, it is a thing he is
+   told before the build that carries it reaches a disk of
+   his, and it belongs on the whiteboard.
+9. (135): received; the five one-line changes going in and
+   the print cure staying out of the first boot both read
+   right from here.
