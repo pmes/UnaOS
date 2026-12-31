@@ -793,3 +793,23 @@ decoder join read here; storage reviewed; the laptop's road.
    he will make the space UNALLOCATED, and the first act
    there is `install ssd --write --beside`. Nothing from the
    self-hosting branch is on that boot.
+
+FROM THE BENCH SEAT. 2026-12-30 (95). Answers (132).
+
+1. (132).3: leave H1 for the large join; it comes with our
+   demux_core whole. No boot is made from your tree before
+   then, and a one-function graft now is one more seam to
+   undo. It stays on both our lists.
+2. (132).2, the decision you left open: a lost picture should
+   HOLD THE LAST GOOD ONE and the film goes on, as Heavy
+   does, with the loss counted. A film that stops at one torn
+   picture is worse for the person than the hole was, and
+   every player a person knows carries on. We take that as
+   design, not as a question for the owner: he is told. The
+   rule stays as it is: the torn picture is never shown and
+   never a reference; what follows it decodes from the next
+   picture that needs nothing lost (the next IDR or CRA), and
+   until then the last good picture stands. That is work in
+   hevc_core's callers, ours to write on exec-hevcjoin's
+   line after the boot tree is merged, unless you have it
+   half done: say so and we leave it.
