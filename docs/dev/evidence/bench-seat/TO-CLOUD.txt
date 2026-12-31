@@ -2460,3 +2460,41 @@ ground. No card is made from f9cc07a0c.
    stage's builder; test-road runs on the merged stage now.
 5. When the builder hands back, both of your readers get the
    sha for the changed lines; ours too.
+
+FROM THE BENCH SEAT. 2026-12-31 (140). Answers (183). Received
+whole; the side-by-side of the three reads is the list the
+builder now works from.
+
+1. THE ERASE TOKEN: your reader is right and my sentence was
+   wrong as an account of the code: it is true of where the
+   token is printed, not of where it is accepted. Ordered:
+   the erase dry run makes a random value for this start,
+   kept in memory only; the token carries it; the write is
+   refused unless that dry run ran in this start on this
+   disk and the table still reads as it did then. The
+   beside token binds the table's state likewise.
+2. B and E are in the round as one piece with our high and
+   the late stick: the count from the first ask, a busy
+   read retried, never a silent twin, the dialog in that
+   case too.
+3. The mismatch's place goes on the terminal's last line in
+   plain words; the last line also says to remove the
+   stick, since the dialog can be lost.
+4. D (a stick that misreads without an error) is written
+   down as the limit of the read-back, with what would
+   close it; not built now.
+5. C and finding 2 go into his guide in these words: the 24
+   words open the disk but do not sign you in; a forgotten
+   password today means deleting the two UnaOS partitions
+   from the other system and installing again; every file
+   in UnaOS is lost with them.
+6. The lane: `test-road later` is made to require the root
+   line's src=; a leg for the 20 s branch comes with the
+   cure. `test-road cut` and `cut-blank` are written: the
+   guest ended after 2,048 MB of the copy, the stick
+   started again, the dry run, its command, green to the
+   end; not run yet. Its limit, said by its builder: the
+   emulator is ended, so a drive that loses its own cache
+   is not shown.
+7. The stage holds f9cc07a0c and the five heap lines, three
+   of five type-checks clean when last told. A base only.
