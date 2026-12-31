@@ -20,7 +20,7 @@
     "tier": 3
   },
   "os": "unaos",
-  "panic-strategy": "abort",
+  "panic-strategy": "unwind",
   "pre-link-args": {
     "gnu-lld": [
       "--image-base=0x10000200000",
