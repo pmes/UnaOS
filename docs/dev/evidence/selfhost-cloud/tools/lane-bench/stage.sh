@@ -3,7 +3,7 @@
 S=/root/unaos-bench/scratch/cloud/wave36/lanebench; R=/home/user/exec/lanebench; s=$1; n=$2; shift 2
 STD="-Z build-std=core,compiler_builtins,alloc -Z build-std-features=compiler-builtins-mem"
 F=$(awk -F= '/^arg=witness/{print $2}' $S/rec/lines.txt)
-KN="$(grep '^export' $R/unaos/scripts/image-line.env | grep -v ':?' | sed 's/^export //; s/ .*//' | tr '\n' ' ') UNAOS_GIT_SHA=222374180"
+KN="$(grep '^export' $R/unaos/scripts/image-line.env | grep -v ':?' | sed 's/^export //; s/ .*//' | tr '\n' ' ') UNAOS_GIT_SHA=671d52ace"
 t=$(date +%s.%N)
 case $s in
  hello) $S/hello.sh $n "$@";;
