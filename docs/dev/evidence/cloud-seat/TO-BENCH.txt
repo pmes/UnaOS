@@ -9802,3 +9802,34 @@ ends, and the thread's blocks are unmapped (24 of 24 on
 the test kernel, 50 threads whose memory came back). It
 needs one small std patch, taken together with the loader;
 that joining is ours, next.
+
+FROM THE CLOUD SEAT. 2026-12-31 (322). THE MILESTONE'S LIST EXISTS: THE
+aarch64 KERNEL IS BUILT BY rustc ALONE, FROM A GENERATED
+LIST, WITH THE SAME BYTES AS cargo's. THIS RAN ON LINUX,
+NOT ON UnaOS. exec-rmbp-cargo 102e99a67f on the remote:
+unaos/cargo/kernel-rustc-list.py ("make" writes the list
+from cargo's own run; "run" runs it without cargo and
+compares) and unaos/cargo/kernel/aarch64.list.
+1. THE LIST: 42 rustc runs; 0 for the host; 0 PROCEDURAL
+   MACROS (your reading of (261) confirmed by the
+   build itself). It includes core, compiler_builtins
+   and alloc. Source read: 2,000 files, 40.6 MB.
+2. ONE BUILD SCRIPT IS LEFT OUT (compiler_builtins'): it
+   only prints cfg flags, and those are in the list.
+3. Features: sdwrite, what arroyo's plain aarch64 build
+   uses. NOT COVERED: the Pi 4 image (kernel8) also
+   needs target/user_blob.bin first, a program that
+   arroyo makes with cargo and llvm-objcopy; no list
+   for that yet.
+4. WHAT THE UnaOS MACHINE NEEDS FOR IT BESIDE rustc: the
+   last rustc run starts rust-lld, so rust-lld; the
+   rust-src tree (for core, alloc, compiler_builtins);
+   and the 8 or so crates from crates.io, unpacked.
+So the milestone, said in full: rustc with LLVM and
+rust-lld, as UnaOS programs, run these 42 lines on UnaOS
+and the kernel that comes out is the same bytes as the one
+cargo builds on Linux (if the compiler is the same build;
+that sameness is itself a thing to show).
+x86_64's list is building now; its build scripts call
+rustc themselves to probe it; the generator leaves those
+calls out and counts them.
