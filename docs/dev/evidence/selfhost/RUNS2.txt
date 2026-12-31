@@ -310,3 +310,4 @@ Lane rR had no LLD.LNX in the clean tree: its four builds ended at "linker `/app
 :: SELFBUILD10: what=kernel built=ok same=yes sha256=ef982369e0be21354a7c4676d2b53e4cb939458764a79174adafef9d42bedf72 wall_s=1000 largest_mib=1118 all_mib=1461 threads_max=8 disk_commands=1490868 enosys=[324, 326] -> PASS ::
    (same boot, clean checkout of e565e58a3.) DIRFIND's gain on this rung: 1,307 s before (lane rQ), 1,000 s with it, one run each, the second on the
    busier host. Time inside system calls 828 s before, 395 s with it. Path looks over 20 ms: 5,285 lines and 175 s before; now slow looks 0 ms 0.
+   largest_mib and all_mib in every line above were measured under the memory rule as it was at e565e58a3, which is under review (exec-linuxmem).

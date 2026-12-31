@@ -88,6 +88,9 @@ unless told not to (`UNAOS_NOSMOLNET`, line 1182, an `is_err()` line). So the im
 difference, 32 against 17 MB, was ours: disk blocks and not bytes.
 
 ### c. Memory
+The rule below is under review: a cold reader found sixteen faults in it at e565e58a3 (exec-rmbp-advmem, `docs/dev/evidence/cloud-read/advmem/REPORT.md`),
+and the cures are made on exec-linuxmem. The figures are what was measured under the rule as it was at that sha.
+
 **The kernel with the plain features was built in a 6 GB guest: the largest program held 1,118 MiB, all together 1,425 MiB** (SELFBUILD10, RUNS2.txt).
 On the host the same rustc, run through ldrun, peaked at 3,292 MiB resident for the image line's features: ldrun reads whole files into memory,
 UnaOS brings in the pages that are used. Linux programs may now take the frame pool less a reserve of 512 MiB or an eighth of it, the larger
