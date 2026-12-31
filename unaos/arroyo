@@ -10871,6 +10871,21 @@ PY
 
 # The volume serial of the EFI partition the installer added, off the image, as the kernel prints it (`0x%08x`): the entry
 # named UNAOS-ESP.
+# The card the beside legs start from, over the ESP folder the builder just packaged.
+install_ssd_card() {
+    # SR11003: the owner's card holds the Wi-Fi firmware under these names. Stand-ins, off the ESP folder again after.
+    local f fw="${WORKSPACE_DIR}/target/x86_64_esp/FIRMWARE" keep="${WORKSPACE_DIR}/target/x86-firmware.kept" crc=0
+    # A real set that a build left there is moved aside and put back, never deleted.
+    [ ! -e "$keep" ] || { echo -e "${COLOR_RED}❌ test-install: ${keep} is there from a run that was cut: put it back first${COLOR_RESET}"; return 1; }
+    [ ! -e "$fw" ] || mv "$fw" "$keep" || return 1
+    mkdir -p "$fw"
+    for f in $INSTALL_SSD_LONG; do python3 -c 'import sys; sys.stdout.write((sys.argv[1] + " stands in\n") * 3000)' "$f" > "$fw/$f"; done
+    rm -rf "${WORKSPACE_DIR}/target/ssd-firmware"; cp -r "$fw" "${WORKSPACE_DIR}/target/ssd-firmware"
+    esp_x86_unafs_card || crc=$?
+    rm -rf "$fw"; [ ! -e "$keep" ] || mv "$keep" "$fw"
+    [ "$crc" -eq 0 ] || return "$crc"
+}
+
 INSTALL_SSD_LONG="ucode29_mimo.fw ht0initvals29.fw ht0bsinitvals29.fw"
 # SR11003: the long names of the card are on the boot partition the installer made, with their bytes (read by mtools, not by us).
 install_ssd_long_names() { # $1 = the written image
@@ -15975,17 +15990,7 @@ case "${1:-}" in
             build_user_midden_x86; build_user_una_x86; build_user_aether_x86; build_user_net_x86; build_user_diag_x86
             build_user_holocron_x86; build_user_prefs_x86; build_user_big_x86; build_user_micring3_x86; build_user_elessar_x86
             ensure_kfont_noto; (cd "$WORKSPACE_DIR/builder" && UNAOS_PACKAGE_ONLY=1 cargo run --release) || exit $?
-            # SR11003: the owner's card holds the Wi-Fi firmware under these names. Stand-ins, off the ESP folder again after.
-            local f fw="${WORKSPACE_DIR}/target/x86_64_esp/FIRMWARE" keep="${WORKSPACE_DIR}/target/x86-firmware.kept" crc=0
-            # A real set that a build left there is moved aside and put back, never deleted.
-            [ ! -e "$keep" ] || { echo -e "${COLOR_RED}❌ test-install: ${keep} is there from a run that was cut: put it back first${COLOR_RESET}"; exit 1; }
-            [ ! -e "$fw" ] || mv "$fw" "$keep" || exit 1
-            mkdir -p "$fw"
-            for f in $INSTALL_SSD_LONG; do python3 -c 'import sys; sys.stdout.write((sys.argv[1] + " stands in\n") * 3000)' "$f" > "$fw/$f"; done
-            rm -rf "${WORKSPACE_DIR}/target/ssd-firmware"; cp -r "$fw" "${WORKSPACE_DIR}/target/ssd-firmware"
-            esp_x86_unafs_card || crc=$?
-            rm -rf "$fw"; [ ! -e "$keep" ] || mv "$keep" "$fw"
-            [ "$crc" -eq 0 ] || exit "$crc"
+            install_ssd_card || exit $?
         else
             install_ssd_leg "${2:-blank}" "${3:-600}"
         fi
