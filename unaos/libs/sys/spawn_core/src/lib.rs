@@ -16,7 +16,7 @@ extern crate alloc;
 
 use alloc::string::String;
 use alloc::vec::Vec;
-use una_abi::{E2BIG, EINVAL, ENOENT, ENOMEM, FILE_HANDLES_MAX, SPAWN_PATH_MAX, SPAWN_REQ_EXTRA_LEN, SPAWN_REQ_LEN, SPAWN_WORDS_MAX, SpawnArg, SpawnHandle};
+use una_abi::{E2BIG, EINVAL, ENOENT, ENOMEM, FILE_HANDLES_MAX, SPAWN_PATH_MAX, SPAWN_REQ_LEN, SPAWN_REQ_LEN_1, SPAWN_WORDS_MAX, SpawnArg, SpawnHandle};
 
 /// The calling program's memory.
 pub trait Memory {
@@ -61,10 +61,10 @@ pub struct Request {
 /// Read the request of `size` bytes at `va`.
 pub fn read(mem: &mut impl Memory, va: u64, size: u64) -> Result<Request, Refused> {
     let size = match usize::try_from(size) {
-        Ok(n @ (SPAWN_REQ_LEN | SPAWN_REQ_EXTRA_LEN)) => n,
+        Ok(n @ (SPAWN_REQ_LEN_1 | SPAWN_REQ_LEN)) => n,
         _ => return refused(EINVAL, "size"),
     };
-    let mut raw = [0; SPAWN_REQ_EXTRA_LEN]; // what an older request does not have is none
+    let mut raw = [0; SPAWN_REQ_LEN]; // what an older request does not have is none
     mem.read(&mut raw[..size], va).map_err(|errno| Refused { errno, part: "request" })?;
     let [path_ptr, path_len, args, args_len, env, env_len, cwd_ptr, cwd_len, s0, s1, s2, extra, extra_len] = words(&raw);
     let path = path_at(mem, SpawnArg { ptr: path_ptr, len: path_len }, "path")?;

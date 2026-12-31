@@ -4129,7 +4129,7 @@ Witness: `tests waitpid` (`kernel/src/waitpidwit.rs`) starts `apps/WAITPID.ELF`,
 block; the rules that need no kernel are host-tested in `pipe_core`, `poll_core`, `spawn_core` and `stop_core`.
 
 - **83 `SYS_SPAWN_REQ`** starts a program from a `SpawnReq`: path, words, variables, working folder, and the handles that
-  become its 0, 1 and 2. The longer request (`SpawnReqExtra`) names more handles, each with its number in the child. The
+  become its 0, 1 and 2. With `extra` it names more handles, each with its number in the child. The
   child has those and no other. Everything is looked at before anything is started. Words and variables together may be 2 MiB.
 - **84 `SYS_PIPE`** makes a pipe of 64 KiB, on the budget of the program that made it. Writing waits for room and loses
   nothing. The end comes when the last handle of the other side is closed, also by the end of a killed program.

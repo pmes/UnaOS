@@ -49,12 +49,12 @@ impl Prog {
     fn ask(&mut self, path: [u64; 2], args: [u64; 2], env: [u64; 2], cwd: [u64; 2]) -> Result<spawn_core::Request, Refused> {
         let w = [path, args, env, cwd].concat();
         let va = self.nums(&[&w[..], &[7, HANDLE_NULL, 9]].concat());
-        self.read(va, SPAWN_REQ_LEN as u64)
+        self.read(va, SPAWN_REQ_LEN_1 as u64)
     }
     fn extra(&mut self, extra: [u64; 2]) -> Result<Vec<(u64, u64)>, Refused> {
         let path = self.arg(b"/a");
         let va = self.nums(&[&path[..], &[0; 9], &extra].concat());
-        self.read(va, SPAWN_REQ_EXTRA_LEN as u64).map(|r| r.extra.iter().map(|h| (h.child, h.handle)).collect())
+        self.read(va, SPAWN_REQ_LEN as u64).map(|r| r.extra.iter().map(|h| (h.child, h.handle)).collect())
     }
 }
 
@@ -108,7 +108,7 @@ fn each_bad_pointer_is_named() {
     let mut p = Prog::new();
     let ok = p.arg(b"/a");
     let bad = [u64::MAX - 3, 2];
-    assert_eq!(p.read(0, SPAWN_REQ_EXTRA_LEN as u64), no(EFAULT, "request"));
+    assert_eq!(p.read(0, SPAWN_REQ_LEN as u64), no(EFAULT, "request"));
     assert_eq!(p.ask(bad, NONE, NONE, NONE), no(EFAULT, "path"));
     assert_eq!(p.ask(ok, bad, NONE, NONE), no(EFAULT, "args"));
     assert_eq!(p.ask(ok, NONE, bad, NONE), no(EFAULT, "env"));
@@ -149,7 +149,7 @@ fn words_are_text_and_variables_have_a_name() {
 fn a_count_or_a_length_beyond_the_bound_reads_nothing_for_it() {
     let mut p = Prog::new();
     let path = p.arg(b"/a");
-    let small = SPAWN_REQ_LEN + 2;
+    let small = SPAWN_REQ_LEN_1 + 2;
     for n in [SPAWN_WORDS_MAX as u64 + 1, u64::MAX / 16 + 1, u64::MAX] {
         p.reads = 0;
         assert_eq!(p.ask(path, [BASE, n], NONE, NONE), no(E2BIG, "args"));
@@ -207,7 +207,7 @@ fn a_wrong_number_for_a_handle_is_named() {
     for n in [1022, u64::MAX] {
         p.reads = 0;
         assert_eq!(p.extra([l, n]), no("extra-count"));
-        assert_eq!(p.reads, SPAWN_REQ_EXTRA_LEN + 2);
+        assert_eq!(p.reads, SPAWN_REQ_LEN + 2);
     }
     assert_eq!(p.extra([8, 1]), Err(Refused { errno: EFAULT, part: "extra" }));
 }
