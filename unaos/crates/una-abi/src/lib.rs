@@ -3917,3 +3917,179 @@ pub struct ThreadStart {
     pub flags: u64,
 }
 const _: () = assert!(core::mem::size_of::<ThreadStart>() == 56);
+
+// =================================================================================================
+// NATIVEFILE — HANDLES, FILES AND FOLDERS FOR NATIVE PROGRAMS (numbers 100..=119 are this block's).
+//   handle   a small number of the program's own, the lowest that is free: a file, a folder, one end of a pipe, the console,
+//            or nothing at all (reads end at once, writes are taken and thrown away). All threads share them, and all are
+//            closed when the program ends, however it ends. A program starts with 0 its input, 1 its output, 2 its error
+//            output. (The handles of the older calls 1, 11..=17, 59 and 60 are another set of numbers, and unchanged.)
+//            A handle is the object, not its name: it stays on its file when the name is renamed, removed or replaced.
+//   path     (pointer, length): UTF-8, 1..=FILE_PATH_MAX bytes, no NUL. From `/`, or from the program's current folder
+//            when it does not start with `/`; `.` and `..` are resolved by the text of the path (there are no links).
+//   offset   a byte position, or FILE_AT_POS: at the handle's position, which then moves past the bytes. Any other offset
+//            leaves the position alone. A pipe and the console take only FILE_AT_POS (-ESPIPE).
+//   answer   >= 0, or a negative errno. -EAGAIN: the disk stayed busy for the whole wait and nothing was changed.
+// =================================================================================================
+
+/// `SYS_FILE_OPEN(path, path_len, flags) -> handle / -errno`, `flags` = `FILE_O_*`. At least one of READ and WRITE.
+/// A folder opens with READ alone (-EISDIR), for [`SYS_FILE_LIST`] and [`SYS_FILE_STAT`]. -EMFILE: too many handles.
+pub const SYS_FILE_OPEN: u64 = 100;
+/// `SYS_FILE_READ(handle, buf, len, offset) -> bytes`, 0 = the end. At most [`FILE_IO_MAX`] in one call. The console gives
+/// what is typed as UTF-8, waits for at least one byte, and ends at Ctrl-D.
+pub const SYS_FILE_READ: u64 = 101;
+/// `SYS_FILE_WRITE(handle, buf, len, offset) -> bytes`. At most [`FILE_IO_MAX`] in one call. With `FILE_O_APPEND` the bytes
+/// go to the end the file has at that moment, whatever the offset, and no other program's bytes come between or under them.
+/// An offset past the end leaves zeros between.
+pub const SYS_FILE_WRITE: u64 = 102;
+/// `SYS_FILE_SEEK(handle, offset i64, whence) -> the new position`. Past the end is allowed; before the start is -EINVAL.
+/// A folder takes only the start: its names are then given from the first again.
+pub const SYS_FILE_SEEK: u64 = 103;
+/// `SYS_FILE_STAT(handle, out, len) -> 0`: the first `len` bytes of a [`FileStat`], `len` >= [`USER_STAT_LEN`].
+pub const SYS_FILE_STAT: u64 = 104;
+/// `SYS_PATH_STAT(path, path_len, out, len) -> 0`: the same of a path. The caller must be allowed to read the object.
+pub const SYS_PATH_STAT: u64 = 105;
+/// `SYS_FILE_SET_LEN(handle, len) -> 0`: cut the file, or make it longer with zeros. The position stays.
+pub const SYS_FILE_SET_LEN: u64 = 106;
+/// `SYS_FILE_SYNC(handle) -> FILE_SYNC_* / -errno`: every write that answered before this call is sent to the disk and the
+/// disk is told to keep it. -EIO: the disk refused, or it was reset since the last sync and may have lost some of it.
+/// It may take 15 seconds.
+pub const SYS_FILE_SYNC: u64 = 107;
+/// `SYS_FILE_CLOSE(handle) -> 0`. The number is free again.
+pub const SYS_FILE_CLOSE: u64 = 108;
+/// `SYS_FILE_DUP(handle, onto) -> handle`: a second handle for the same open object, with the same position. `onto` is
+/// [`FILE_DUP_ANY`], the lowest number that is free, or the number it is to have: what that one named is closed in the same
+/// step. Onto itself does nothing. -EBADF: `onto` is not below [`FILE_HANDLES_MAX`].
+pub const SYS_FILE_DUP: u64 = 109;
+/// `SYS_FILE_LIST(folder handle, buf, len) -> bytes`, 0 = the end: the next names, as whole [`ListEntry`] records. The handle
+/// keeps the place. The names are the folder's at the first call: one that is there throughout is given exactly once, one
+/// that comes or goes meanwhile once or not at all. No `.` or `..`; a name whose object the caller may not read is left out.
+/// -EINVAL: `len` is too short for the next record ([`LIST_MIN`] never is).
+pub const SYS_FILE_LIST: u64 = 110;
+/// `SYS_FOLDER_MAKE(path, path_len) -> 0`. -EEXIST: there is something of that name. -ENOENT: its parent is not there.
+pub const SYS_FOLDER_MAKE: u64 = 111;
+/// `SYS_FOLDER_REMOVE(path, path_len) -> 0`: an empty folder. -ENOTEMPTY, -ENOTDIR.
+pub const SYS_FOLDER_REMOVE: u64 = 112;
+
+/// `SYS_PATH_RENAME(from, from_len, to, to_len) -> 0`: rename or move a file or folder on one volume, in one step. A file `to` is
+/// replaced by a file, an empty folder `to` by a folder, and at no time is there no `to`; who has the old `to` open keeps it. The
+/// name keeps the access rows of the file it had. The same name twice does nothing. -EXDEV: two volumes. -EISDIR, -ENOTDIR,
+/// -ENOTEMPTY. -EINVAL: into itself. -ENOTSUP: `to` exists on a volume that cannot replace in one step.
+/// After a power cut `to` is whole, the old one or the new one, on UnaFS and on FAT: one write is the step.
+/// On FAT a cut may leave the name `from` beside the new `to`, which this system mends when it next mounts the disk, and the room of
+/// the old one lost until a checker frees it. If another system wrote to the disk between, the mended file may have the name `from`
+/// and not `to`: a name is lost then, not the contents. Another system's checker may cut one of the two short. A FAT on a disk
+/// that does not tell when a write is on the medium, a USB stick, promises the order of the writes only as far as the disk keeps it.
+/// A folder on FAT keeps its parent.
+pub const SYS_PATH_RENAME: u64 = 113;
+/// `SYS_PATH_REMOVE(path, path_len) -> 0`: remove a file (-EISDIR for a folder). Who has it open keeps it until the last close.
+pub const SYS_PATH_REMOVE: u64 = 114;
+/// `SYS_FOLDER_GET(buf, len) -> length`: the program's current folder, where relative paths start: the whole length, of which at
+/// most `len` bytes are written. At the start it is the folder its launcher gave it, or its person's home, or `/`.
+pub const SYS_FOLDER_GET: u64 = 115;
+/// `SYS_FOLDER_SET(path, path_len) -> 0`: a folder the program may read (-ENOTDIR). For all its threads.
+pub const SYS_FOLDER_SET: u64 = 116;
+/// `SYS_START_INFO(which, buf, len) -> length`: `START_*`, what the program was started with: the whole length, of which at most
+/// `len` bytes are written. It does not change while the program runs. -ENOENT: there is none.
+pub const SYS_START_INFO: u64 = 117;
+/// Its environment: each `NAME=value` ended by a zero byte.
+pub const START_ENV: u64 = 0;
+/// The folder it was started in: its launcher's word, or its person's home.
+pub const START_FOLDER: u64 = 1;
+/// The path of the program itself.
+pub const START_PROGRAM: u64 = 2;
+/// Its arguments, its name first, each ended by a zero byte: all of them, where the page at `USER_ARGS_VA` has them only when they
+/// fit. -ENOENT: its launcher recorded none here, and they are on the page.
+pub const START_ARGS: u64 = 3;
+
+pub const FILE_O_READ: u64 = 1 << 0;
+pub const FILE_O_WRITE: u64 = 1 << 1;
+/// Every write goes to the end (needs WRITE).
+pub const FILE_O_APPEND: u64 = 1 << 2;
+/// Make the file when there is none (needs WRITE).
+pub const FILE_O_CREATE: u64 = 1 << 3;
+/// Make the file, and -EEXIST when the name is taken; the look and the making are one step (needs WRITE).
+pub const FILE_O_CREATE_NEW: u64 = 1 << 4;
+/// Empty the file (needs WRITE).
+pub const FILE_O_TRUNCATE: u64 = 1 << 5;
+pub const FILE_O_ALL: u64 = (1 << 6) - 1;
+
+pub const FILE_AT_POS: u64 = u64::MAX;
+pub const FILE_DUP_ANY: u64 = u64::MAX;
+pub const FILE_SEEK_START: u64 = 0;
+pub const FILE_SEEK_CURRENT: u64 = 1;
+pub const FILE_SEEK_END: u64 = 2;
+pub const FILE_PATH_MAX: usize = 4096;
+pub const FILE_IO_MAX: usize = 1024 * 1024;
+pub const FILE_HANDLES_MAX: usize = 1024;
+
+/// The disk said that it is on the medium.
+pub const FILE_SYNC_MEDIUM: i64 = 0;
+/// Every write reached the disk; this kind of disk (a USB stick) does not say when it is on the medium.
+pub const FILE_SYNC_SENT: i64 = 1;
+
+/// What a handle or a path is: [`UserStat`], with the same values, and more after it. Times are Unix seconds and
+/// nanoseconds; one the volume does not keep has no flag and is 0.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FileStat {
+    /// `FILE_KIND_*`.
+    pub kind: u32,
+    /// [`STAT_HAS_ID`], [`STAT_HAS_MTIME`], [`STAT_HAS_CREATED`], [`STAT_HAS_ACCESSED`].
+    pub flags: u32,
+    /// Length in bytes; 0 for all but a file.
+    pub size: u64,
+    /// With `volume`: the same two numbers mean the same file, as long as it exists.
+    pub id: u64,
+    /// Last change of the contents.
+    pub modified: u64,
+    pub volume: u64,
+    pub created: u64,
+    pub accessed: u64,
+    pub modified_ns: u32,
+    pub created_ns: u32,
+    pub accessed_ns: u32,
+    pub reserved: u32,
+}
+pub const FILE_STAT_LEN: usize = 72;
+pub const FILE_KIND_FILE: u32 = 0;
+pub const FILE_KIND_FOLDER: u32 = 1;
+pub const FILE_KIND_PIPE: u32 = 2;
+pub const FILE_KIND_CONSOLE: u32 = 3;
+pub const FILE_KIND_NULL: u32 = 4;
+pub const STAT_HAS_CREATED: u32 = 4;
+pub const STAT_HAS_ACCESSED: u32 = 8;
+
+/// What precedes each name of [`SYS_FILE_LIST`]. The next record is `size` bytes after this one.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ListEntry {
+    /// 0: not known without a look at the object.
+    pub id: u64,
+    /// This header, the name and up to 7 bytes of 0, so that it is a multiple of 8.
+    pub size: u16,
+    pub name_len: u16,
+    /// `FILE_KIND_*`.
+    pub kind: u32,
+}
+pub const LIST_ENTRY_LEN: usize = 16;
+pub const LIST_MIN: usize = 1024;
+
+/// What a handle is asked for, and is, in a wait for several (`PollItem`): a read, or a write, would not wait.
+pub const POLL_READ: u32 = 1;
+pub const POLL_WRITE: u32 = 2;
+/// The other end is closed: reading gives what is left and then 0.
+pub const POLL_END: u32 = 4;
+
+/// The two paths are on different volumes.
+pub const EXDEV: i64 = -18;
+/// The program has its share of handles.
+pub const EMFILE: i64 = -24;
+/// A pipe or the console has no places.
+pub const ESPIPE: i64 = -29;
+/// The folder has something in it.
+pub const ENOTEMPTY: i64 = -39;
+
+const _: () = assert!(core::mem::size_of::<FileStat>() == FILE_STAT_LEN && core::mem::offset_of!(FileStat, volume) == USER_STAT_LEN);
+const _: () = assert!(core::mem::size_of::<ListEntry>() == LIST_ENTRY_LEN);
+const _: () = assert!(SYS_FILE_OPEN == 100 && SYS_START_INFO == 117);

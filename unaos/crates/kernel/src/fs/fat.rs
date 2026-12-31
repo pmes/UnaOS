@@ -4265,6 +4265,7 @@ pub fn probe_once() {
             // BPACE: the boot volume is readable. `d=` from `stor-ready` is the BPB + FAT read cost
             // — the first real filesystem I/O of the boot, and the gate every fixture waits on.
             // Inside `probe_once`'s one-shot, so it can only ever record once.
+            #[cfg(target_arch = "x86_64")] if fs.write_veto().is_none() && !crate::fs::removable::owns(fs.source) && fs.is_clean() != Ok(true) { crate::arch::sched::spawn_stack("fat-resolve", resolve_boot_task, 0, crate::arch::sched::CPU_AUTO, crate::arch::sched::PRIO_NORMAL, 36 * 1024); } // NATIVEFILE
             crate::bootpace::record("fat-mount"); #[cfg(target_arch = "x86_64")] crate::tests::memroom_vol_late(); // MEMROOM leg g2: the FAT half the battery ran too early for (nothing unless it skipped)
             match fs.read_root() {
                 Ok(entries) => {
@@ -7388,7 +7389,7 @@ pub fn store_absent(e: FatError) -> bool {
 
 // FATREPLACE (LEDGER SR10253): the kernel half of `fatswap_core`'s chain swap — a CHILD module, so it calls the
 // primitives above (claim_run, write_span, read_span, rd/wr_sector, with_dir_lock_src, free_chain) instead of copying them.
-pub mod replace;
+pub mod replace; pub mod nameover;
 
 // =========================================================================================
 // FATREPLACE R14 (SR10253) — the directory lock's body, the PEND wrappers and the compare-under-DIR helpers.
@@ -7735,9 +7736,9 @@ struct ResRec {
 /// More records than this: resolve nothing (about 48 B per record, 3 MiB at the cap).
 const RESOLVE_CAP: usize = 65_536;
 
-/// M4: two 32-byte entries are one file's if bytes 11..32 agree except the access date (18..19).
+/// M4: two 32-byte entries are one file's if bytes 11..32 agree except the access date (18..19); or a cut `nameover::over` left them.
 fn resolve_fields_match(x: &[u8], y: &[u8]) -> bool {
-    x[11..18] == y[11..18] && x[20..32] == y[20..32]
+    x[11..18] == y[11..18] && x[20..32] == y[20..32] || nameover::stays_first(x, y).is_some()
 }
 
 /// The 8.3 display of an 11-byte name field (`NAME.EXT`), the owner rebuild's key for a root entry.
@@ -7888,9 +7889,13 @@ impl FatFs {
         if !resolve_fields_match(&sa[a.off..a.off + 32], &sb[b.off..b.off + 32]) {
             return Err("fields");
         }
+        // NATIVEFILE: a cut `nameover::over` says itself which name stays.
+        let told = nameover::stays_first(&sa[a.off..a.off + 32], &sb[b.off..b.off + 32]);
         // Which name: a file keeps the lower (lba, off); a folder keeps the name whose parent its `..` names (M5: a `..` of 0
         // is the root), else the lower.
-        let (mut kept, mut ret) = if a.is_dir {
+        let (mut kept, mut ret) = if let Some(first) = told {
+            if first { (*a, *b) } else { (*b, *a) }
+        } else if a.is_dir {
             match self.resolve_dotdot(a.first) {
                 Some(d) => {
                     let d = if d == 0 { root_key } else { d };
@@ -7917,11 +7922,11 @@ impl FatFs {
         // REVIEW-R1 condition 2b: a root/subfolder file pair where only the ROOT slot is owned keeps the root name. A
         // root slot's row is the durable one (the rebuild resolves root names only, LEDGER SO35); moving it onto the
         // subfolder name would leave a RAM-only row and the file public after the next reboot.
-        if rows == 2 && ret.parent == root_key && kept.parent != root_key {
+        if told.is_none() && rows == 2 && ret.parent == root_key && kept.parent != root_key {
             core::mem::swap(&mut kept, &mut ret);
             rows = 1;
         }
-        if rows == 4 {
+        if rows == 4 && told.is_none() {
             return Err("rows"); // M4: both slots owned, by different rows
         }
         // M1: the row to the kept slot first (only when the kept slot has none), then the 0xE5, then the retired row.
@@ -7964,6 +7969,13 @@ impl FatFs {
         self.lfn_retire_prior(ret.lba, trail);
         Ok(())
     }
+}
+
+/// NATIVEFILE: x86, where the boot FAT is the system's writable volume (it is read-only beside a native root): [`resolve_boot_once`] in a
+/// task of its own, when the volume says that it was not closed cleanly. A removable disk is mended before it is mounted (`removable::resolve_task`).
+#[cfg(target_arch = "x86_64")]
+fn resolve_boot_task(_: usize) {
+    resolve_boot_once();
 }
 
 /// MOVEWIN R2 (M2): the aarch64 EL0 volume's resolve, once per boot, after the owner rows are rebuilt and before the EL0
@@ -8189,4 +8201,25 @@ pub fn glasswit_sector0() -> Option<alloc::vec::Vec<u8>> {
     let mut b = [0u8; SECTOR_SIZE];
     read_sector(fs.source(), 0, &mut b).ok()?;
     Some(b.to_vec())
+}
+
+impl FatFs {
+    /// NATIVEFILE: the file at this slot, whose chain starts at `first`, ends at `len` bytes: more than none, fewer than it has. The
+    /// entry goes to the disk first, then the chain is ended and what follows is freed: a power cut between leaves a chain
+    /// longer than its file, or lost clusters. The caller holds the volume lock.
+    pub fn cut_located(&self, dir_lba: u64, dir_off: usize, first: u32, len: u32) -> Result<(), FatError> {
+        let chain = self.chain_clusters(first)?;
+        let keep = (len as usize).div_ceil(self.sec_per_clus as usize * SECTOR_SIZE);
+        if keep == 0 || keep > chain.len() {
+            return Err(FatError::BadChain);
+        }
+        replace::publish_dirent_if(self, first, dir_lba, dir_off, first, len)?;
+        settle_dirent(self.source)?; // the internal card holds an entry back
+        replace::seq_moved();
+        if keep < chain.len() {
+            self.set_fat_entry(chain[keep - 1], 0x0FFF_FFFF)?;
+            self.free_chain(chain[keep])?;
+        }
+        Ok(())
+    }
 }

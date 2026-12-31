@@ -686,6 +686,9 @@ fn orphans_ready(mt: &crate::fs::vfs::MountTable) {
     });
     let emptied = rowed.and_then(|_| {
         let ents = mt.read_dir(ORPHANS).map_err(|_| "list")?;
+        // one that is open now lost its name in this boot, before this sweep: its last close frees it (SR10927)
+        let held = |name: &str| u64::from_str_radix(name, 16).is_ok_and(|id| crate::fs::openobj::native_pins(id).0 != 0);
+        let ents: alloc::vec::Vec<_> = ents.into_iter().filter(|e| !held(&e.name)).collect();
         let n = ents.len();
         let gone = ents.iter().filter(|e| mt.unlink(&alloc::format!("{}/{}", ORPHANS, e.name), K).is_ok()).count();
         if gone == n { Ok(n) } else { Err("empty") }
@@ -1778,3 +1781,10 @@ fn screen_now() -> bool {
 /// `screen` leg has run with it up.
 #[cfg(all(feature = "witness", feature = "tests-at-boot"))]
 pub static GLASSWIT_DOWN: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// NATIVEFILE: the file at `path` is about to change through an open handle: a copy of it the kernel keeps no longer stands for it.
+pub fn changed(path: &str) {
+    #[cfg(feature = "selfdiag")]
+    face_forget(path);
+    let _ = path;
+}

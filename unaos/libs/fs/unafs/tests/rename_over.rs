@@ -149,6 +149,68 @@ fn the_cap_holds_and_two_rings_become_one() {
     clean(&mut fs, "merged");
 }
 
+/// The three steps of a rename onto a file that a program has open, uncommitted: the old file goes to `/dir/held`.
+fn over_open(fs: &mut UnaFS<Dev>, root: u64, old: u64, new: u64) {
+    let dir = fs.resolve_path("/dir").unwrap();
+    fs.rename(root, DOC, dir, "held").unwrap();
+    fs.rename(root, TMP, root, DOC).unwrap();
+    fs.versions_hand_over(old, new).unwrap();
+}
+
+#[test]
+fn an_open_file_lives_on_and_its_versions_go_with_the_name() {
+    let (old, new) = (pattern(5, 2 * BLK + 9), pattern(6, 3 * BLK));
+    let (sc, base) = laid(&old, &new);
+    let (old_id, before) = sc.old.clone().unwrap();
+    let mut fs = open(&base);
+    let id = fs.resolve_path(TMP).unwrap();
+    fs.set_autocommit(false);
+    over_open(&mut fs, sc.root, old_id, id);
+    fs.commit().unwrap();
+    fs.set_autocommit(true);
+    let kept = |fs: &mut UnaFS<Dev>, what: &str| {
+        assert_eq!(fs.resolve_path(DOC).unwrap(), id, "{what}");
+        let v = view(fs, id);
+        assert!(v.data == new, "{what}: the name has the new contents");
+        assert_eq!(v.versions.len(), before.versions.len() + 1, "{what}");
+        assert!(v.versions[0].2 == old, "{what}: the replaced contents are the newest version");
+        assert_eq!(&v.versions[1..], &before.versions[..], "{what}: and the older ones follow");
+        clean(fs, what);
+    };
+    kept(&mut fs, "renamed");
+    assert!(view(&mut fs, old_id).data == old, "the open file reads as before");
+    assert_eq!(fs.versions(old_id).unwrap().len(), 0, "its ring went with the name");
+    fs.set_versioning(false);
+    fs.write_data(old_id, 0, &pattern(9, BLK)).unwrap();
+    kept(&mut fs, "written through the open file");
+    let dir = fs.resolve_path("/dir").unwrap();
+    fs.unlink(dir, "held").unwrap();
+    kept(&mut fs, "closed");
+    assert!(matches!(fs.versions_hand_over(id, id), Err(FileSystemError::NotFound)));
+    assert!(matches!(fs.versions_hand_over(dir, id), Err(FileSystemError::NotFound)));
+    kept(&mut fs, "refused");
+    let base = fs.test_device_mut().flatten();
+    kept(&mut open(&base), "mounted again");
+}
+
+#[test]
+fn an_open_file_without_its_commit_leaves_everything_as_it_was() {
+    let (old, new) = (pattern(5, 2 * BLK + 9), pattern(6, 3 * BLK));
+    let (sc, base) = laid(&old, &new);
+    let (old_id, before) = sc.old.clone().unwrap();
+    let mut fs = open(&base);
+    let id = fs.resolve_path(TMP).unwrap();
+    fs.set_autocommit(false);
+    over_open(&mut fs, sc.root, old_id, id);
+    let cut = fs.test_device_mut().flatten(); // the power goes before the commit
+    let mut fs = open(&cut);
+    assert_eq!((fs.resolve_path(DOC).unwrap(), fs.resolve_path(TMP).unwrap()), (old_id, id));
+    let v = view(&mut fs, old_id);
+    assert!(v.data == old && v.versions == before.versions);
+    assert!(view(&mut fs, id).data == new);
+    clean(&mut fs, "cut");
+}
+
 /// Every write of the clean run fails in every way (cuts and torn writes included), auto and split drivers: the medium
 /// holds both files as they were, or the new file with the whole history. Nothing else.
 #[test]
