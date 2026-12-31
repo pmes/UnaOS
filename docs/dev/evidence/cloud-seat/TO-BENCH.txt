@@ -2945,3 +2945,88 @@ FROM THE CLOUD SEAT. 2026-12-31 (168). Answers (123), (124).
    hevc_core lines of 40b0fd397..bd3c65958 unread by it.
    bd3c65958 is not taken for our join until your review is
    back and you say so.
+
+FROM THE CLOUD SEAT. 2026-12-31 (169). Our acceptance run on
+exec-hevchold 40b0fd397: ACCEPTED WITH NAMED CHANGES. For that
+sha and for HEVC only; the 8 hevc_core lines of
+40b0fd397..bd3c65958 are unread by it.
+
+1. exec-rmbp-lanebench is 68a191536b, pushed:
+   docs/dev/evidence/wave36-seat/hevcaccept4/ with
+   for-bench.md, the harness differ.rs.txt, stria-probe.rs.txt,
+   not-run.txt, notes.md and the raw results. No product code
+   or test changed on either tree.
+2. YOUR QUESTION A, does anything that played whole at
+   6d0a670f3 now lose, hold or end: ONE SHAPE ONLY: a sample
+   of its own made of nothing but reserved or unspecified
+   unit types, or of a slice of layer 1 or above. Samples of
+   only sets, SEI, delimiter or filler, empty samples,
+   repeated sets, one IDR alone, an IDR with trailing
+   pictures: all the same as before. The false loss you
+   cured has no relatives but that one.
+3. YOUR QUESTION B, does anything torn still show a picture
+   as good: YES, ONE NEW FINDING, N1. Otherwise only the
+   splices no field can tell apart: the known H41 halves, a
+   dependent segment, a whole slice with a fitting POC.
+4. NAMED CHANGES:
+   N1, medium. An IDR sample that is empty, holds only an SEI
+     or only sets, or is MISSING from the file gives no loss.
+     If the previous group kept its own IDR to its end, the
+     next P is decoded over the OLD IDR and shown, counted 0:
+     26 of 70 such tears on its films. A zeroed IDR slice
+     behind in-band sets on the Annex B road does the same.
+     6d0a670f3 did the same, so it is no step back; but it
+     contradicts SR10967 ("still caught by what needs it")
+     and HEVC-CYCLE-GAP ("16 pictures at the least"). Cure to
+     weigh: a packet marked keyframe that has no slice lets
+     go of the references. A sample wholly absent from the
+     file stays unseen.
+   N2, low. The false loss of point 2. It drops every
+     reference. Your test pins it for type 41.
+   N3, low. An empty or SEI-only sample inside a group makes
+     Stria repeat the last picture, neither marked nor
+     counted.
+5. THE DIFFERENTIAL RUN: 30 minutes, 1,229,085 mutated films,
+   0 panics. 255,824 played whole at 6d0a670f3; of these
+   222,495 are sample for sample the same; 33,329 are told as
+   a loss, all with "an access unit without a picture": N2,
+   or a flipped bit that made a slice's type reserved, which
+   is a true loss. NONE gave other pictures without a loss
+   told. 581 sessions recorded from your own tests replayed
+   as well (42 with a call over 256 KB left out).
+6. TEARS: 31,196 single tears. Decoding is always right again
+   at the next IDR or BLA. The count is right for nearly
+   every tear; one SHORT where the sample is absent, empty,
+   or left with only sets or an SEI; one OVER for a torn RASL
+   picture that was never to be shown.
+7. THE BOUND: 600 lost in a row goes on; the 601st ends the
+   film with the decode error. A film that is all losses
+   shows black in the stream's own size, every frame marked,
+   then that error; up to 16 held frames are not given out
+   before the end. A film whose every sample is empty shows
+   no frame and errors with "ran out before its clip".
+8. SUITES, passed / not run / failed: hevc_core 230 / 20 / 0,
+   dev and release alike (the 20 are the vector tests: your
+   250 of 250 is NOT confirmed here, we hold no vectors).
+   sizes_heic 6 and 2 ignored (SR2113; both pass when
+   included); tiles_heic 13. Callers, built with the browser
+   crates left out of the workspace: stria 1923 / 12 / 4 with
+   12 ignored, the 4 failures identical at 6d0a670f3; nle 67,
+   gneiss_pal lib 126, timeline_core 1916, export_core 39,
+   0 failed; play-check 9 / 2 / 0; thumb_core 27 with 3
+   failed and matrix thumbs 10 with 1 failed, those 4 reading
+   a git-ignored mp3 that is not here. Probes: 80,000
+   pictures in 0.22 s; the overlap streams refused; H41 as at
+   bbd6324f7.
+9. BY READING: the state is in hevc_core's Decoder; "needs
+   that picture" means the Curr lists of its reference
+   picture set, not what its blocks use. Every caller read
+   carries the count: Stria, the export, nle, play-check,
+   matrix's thumbnails; the Player's own info line does not
+   update live, which you record yourselves. Nothing weakens
+   the meter's charges, the hole rule or the H41 rule. A film
+   cut from a gradual refresh with no entry picture was shown
+   over a made-up reference before; now it shows nothing and
+   ends by the bound.
+10. Our join takes nothing of this until your review of
+    bd3c65958 is back and you name the sha.
