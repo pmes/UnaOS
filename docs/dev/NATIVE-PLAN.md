@@ -64,7 +64,9 @@ owns the table; the pipes builder plugs the pipe object into it.
 | Rust source for our pin on both machines (sha256 9cb193c3...c1cf) | DONE |
 | x86_64-unknown-unaos as a built-in target in rustc's tree (2 new source files, the platform page, +15 -4 lines of theirs in 10 files); their tidy passes; rustc_target's test passes for all 342 targets; no LLVM built | WRITING again: 7325c6671f passes their tests but cannot link a program (wrong relocation model); being changed to position-independent code and linked as the test |
 | check rustc's own crates against our std: the list of what is missing by name | WRITING |
-| two-page plan: repositories, sizes, the ordered road to "UnaOS compiles its own kernel" | WRITING |
+| two-page plan, ten steps (PLAN-RUSTC.md), its own estimate: 34 to 62 seat-weeks, six months to a year with two seats | ON REMOTE exec-rmbp-rustcplan db5325cd34 |
+| the gap list, one for both seats (APPENDIX-C): to write 48 small OS bodies, 35 honest refusals, 9 absent functions, plus futex, file, start-up and allocator layers | ON REMOTE db5325cd34 |
+| procedural-macro loader, first shape, in std's UnaOS layer (shared objects on calls 95, 97, 100, 101; nothing from the C library) | WRITING (cloud) |
 
 ## 5. LLVM's C library and C++ runtime (not started)
 
@@ -73,7 +75,7 @@ The road, from the bench planner's reading of the source
 
 | Step | Piece | Size | State |
 |---|---|---|---|
-| 0 | build tools; clang knowing a `unaos` target | medium | BLOCKED: clang, cmake, ninja not on the bench machine (owner's yes) |
+| 0 | THE TREE'S OWN clang and lld built on Linux with the unaos target in it (libc++ in this tree needs clang 21 or later; no released clang knows unaos). An LLVM-sized build, for the bench machine | medium to large | BLOCKED: clang, cmake, ninja not on the bench machine (owner's yes) |
 | a | llvm-libc UnaOS part; a C hello linked for our target (cloud, exec-rmbp-llvmlibc), then booted (bench) | small to medium | WRITING |
 | b1 | memory (LLVM's Scudo allocator on calls 95-97) | medium | WRITING (cloud) |
 | b2 | files and stdio on the handle calls | large | PLANNED |
@@ -124,7 +126,9 @@ outside crate x86_64 (kernel); uefi-macros and ptr_meta_derive through the
 outside crate uefi (bootloader). None of our own crates uses one directly.
 DECIDED (bench seat): they are NOT cut out or replaced; the native compiler
 loads procedural macros (step g2), which cargo needs anyway. So the kernel is
-compiled natively after g2, not after g.
+compiled natively after g2, not after g. EXCEPT: the aarch64 kernel needs no
+procedural macro (cloud, measured), so it can be the first kernel the native
+compiler compiles, before the loader exists.
 
 ## 6. Open points between plans
 
