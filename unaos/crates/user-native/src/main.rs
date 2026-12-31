@@ -50,8 +50,11 @@ fn tls_word() -> u64 {
 
 #[cfg(target_arch = "x86_64")]
 core::arch::global_asm!(
-    ".section .text.entry,\"ax\"", ".globl _start", "_start:", "xor ebp, ebp", "and rsp, -16", "call {main}", "ud2",
-    ".text", ".globl thread_entry", "thread_entry:", "xor ebp, ebp", "call {thread}", "ud2",
+    // Neither function returns: a jump with the stack as a call would leave it. The entry block is 64 bytes of code
+    // ring 3 can run, which is what scripts/elf-entry-check.sh reads.
+    ".section .text.entry,\"ax\"", ".globl _start", "_start:", "xor ebp, ebp", "and rsp, -16", "push rbp", "jmp {main}",
+    ".balign 64, 0x90",
+    ".text", ".globl thread_entry", "thread_entry:", "xor ebp, ebp", "push rbp", "jmp {thread}",
     main = sym main, thread = sym thread);
 #[cfg(target_arch = "aarch64")]
 core::arch::global_asm!(

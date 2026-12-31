@@ -4122,3 +4122,28 @@ does. Named after the spawn and after the icon lookup, as it was, a child that a
 
 Witness: `tests waitpid` (`kernel/src/waitpidwit.rs`) starts `apps/WAITPID.ELF`, which is the parent and every child →
 `:: WAITPID: zero=ok … killwait=ok parks=<n> live=<a>/<b> -> PASS ::`; a leg that did not run makes it `NOT RUN`.
+
+## NATIVETHREADS — threads of a native program (2026-12-31, x86 and aarch64; SR11180)
+
+What Rust's std asks of a kernel for threads. The bodies are `kernel/src/threads.rs`, one for both arches; the waits are
+`kernel/src/futex.rs`. The words of each call are una-abi's NATIVETHREADS block.
+
+- **90 `SYS_THREAD_PTR`** reads and sets the calling thread's thread pointer (FS base; TPIDR_EL0). It is kept per thread
+  across every switch. The loader builds no TLS block: a program's start code does, and sets the pointer.
+- **91 `SYS_THREAD_START`** starts a thread from a `ThreadStart` (entry, stack top, argument, thread pointer). Its handle
+  is joined (23) or detached (93); after either nothing is left of it. The table of handles grows. A join sleeps where a
+  kill finds the sleeper and returns only when the thread is off its stack.
+- **92 `SYS_FUTEX_WAIT_FOR`** is the futex wait with a time limit. `-EAGAIN` means the word differed and nothing else.
+- **94 `SYS_QUERY_NUM`** answers cores, nanoseconds since boot, the program's id from any thread, the thread's own id.
+
+**No wait has a number of sleepers that is too many.** A futex bucket and a wait queue (`Semaphore`, `Condvar`) are lists
+through the sleeping tasks themselves, so a sleep allocates nothing. A queue once held 32, and one more stopped the machine.
+
+**A program's end reaches all its threads.** x86 marks the slot (`SLOT_DOOMED`). aarch64 marks the ASID at its generation
+(`ASID_DOOMED`): the mark cannot meet the ASID's next tenant, and it needs no row in the table of kill requests.
+
+How many threads: x86, as many as memory gives kernel stacks (`-EAGAIN` below 16 MiB of free heap). aarch64, the guarded
+kernel-stack slots: 128 for all programs together, `-EAGAIN` beyond.
+
+Witness: `tests nativethreads` runs `apps/NATIVE.ELF` four times →
+`:: NATIVETHREADS: parts=0x7ff/0x7ff exit=77 fault=1 last=0 back=4/4 queue=40/40 ms=<n> -> PASS ::`.
