@@ -40,3 +40,20 @@ Agents (resumable by id): selfbuild a6486a2fc2bdc9b65, selfcut afffca79d87027cf3
 2026-12-31 bench (114): rule BUILT at exec-linuxmem 18a6f065e (two-step ending + process groups). Both memory readers resumed (advmem2 REPORT-4, advmem REPORT-5). Note 157.
 2026-12-31 advmem2 REPORT-4 31a1778e3c: built rule not quite the tabled one; pid list between runs before first boot. Note 158.
 2026-12-31 advmem REPORT-5 9e944a6bb2. Note 159. NO executors running. Waiting on bench: cured memory rule sha (both readers), CURES.md v2 (both time readers), group-commit v2 (advgroup), hevchold close, join.
+2026-12-31 bench (116): exec-hevchold 40b0fd397; acceptance run started (lanebench agent, hevcaccept4). Note 160.
+2026-12-31 bench (118): three holds cured at exec-linuxmem d3b865c48; advmem resumed for a short look (REPORT-6). Note 161.
+2026-12-31 bench (119): exec-finetimes c14c138ce (cures + CURES.md v2). advtime (REPORT-3, code) and advcures (REPORT-3, design) resumed. FOUR running: lanebench(hevcaccept4), advmem(REPORT-6), advtime, advcures. Note 162.
+2026-12-31 advmem REPORT-6 de4bb7a64f: nothing stops the boot. Note 163. THREE running: lanebench(hevcaccept4), advtime, advcures.
+2026-12-31 advcures REPORT-3 1ba343cc21: v2 build with named changes; fsck --repair frees live blocks TODAY. Note 164. TWO running: lanebench(hevcaccept4), advtime.
+2026-12-31 bench (120): fsck bug taken first; v3 of CURES to come (advcures); time server goes to owner; PICKUP +3. No reply owed.
+2026-12-31 bench (121): exec-linuxmem 6c36ddf0a; advmem2 resumed (REPORT-5: execve wait, once). Note 165. THREE running: lanebench, advtime, advmem2.
+2026-12-31 bench (122): installer verifies system volume by fsck alone (being cured, exec-storage-boot1); vfork-spawn case sent to advmem2. Note 166.
+2026-12-31 advmem2 REPORT-5 0c833b6cc9: nothing stops the boot; compiler starts do not hang. Note 167. TWO running: lanebench(hevcaccept4), advtime.
+2026-12-31 bench (123),(124): hevchold moved to bd3c65958 (not for join yet); repair cures at exec-finetimes ad223a026, advtime to rerun fsck leg there. Note 168.
+2026-12-31 hevcaccept4 DONE lanebench 68a191536b: ACCEPTED WITH NAMED CHANGES (N1 lost IDR shows wrong picture). Note 169. ONE running: advtime.
+2026-12-31 bench (125): N1-N3 taken; H.264 review two high; scheduler cure OUT of first boot; card test list knob. PICKUP updated. Note 170.
+2026-12-31 bench (126): asks cold read of owner's install road at exec-join-stage 505825219 + exec-storage-boot1 9db32bac6: NOT ON REMOTE (tips dcb2afe09, 5e1a7c695). Note 171 asks for push. Briefs to write: road1 (code outward), road2 (hands inward).
+2026-12-31 road1 (aed098e72a22f826e) and road2 (ae66bb8f0080deaa5) launched at exec-join-stage 505825219 + exec-storage-boot1 9db32bac6. Note 172. THREE running: advtime, road1, road2.
+2026-12-31 bench (129): keyed-copy cure at exec-storage-boot1 c16027f99 (not run, not for readers yet). FACTS: first user's key slot is cipher 0 = volume LOCKED not ENCRYPTED (never say encrypted to owner); UnaFS superblock has no volume id (stick and installed disk same volume/key; which is root unsettled); 'unfinished' mark only for beside installs. Readers not told.
+2026-12-31 road2 DONE 74b60b053e: road stops at step 5 (keyed stick refused); curing it arms whole-disk erase command. Seat's brief wrongly said '2015' laptop. Note 173. TWO running: advtime, road1.
+2026-12-31 road1 DONE c6ef8e440a: same first finding; 24 words do not sign in; no firmware boot entry. Note 174. ONE running: advtime (REPORT-3 + repair cures at ad223a026).
