@@ -8,6 +8,9 @@ use crate::time::Duration;
 #[derive(Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Debug, Hash)]
 pub struct Instant(Duration);
 
+/// `Instant`s count from this long before boot, so that one from before boot can be computed.
+const BEFORE_BOOT: Duration = Duration::from_secs(1 << 40);
+
 /// Time since 1970. UnaOS has no earlier times.
 #[derive(Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Debug, Hash)]
 pub struct SystemTime(Duration);
@@ -16,7 +19,7 @@ pub const UNIX_EPOCH: SystemTime = SystemTime(Duration::ZERO);
 
 impl Instant {
     pub fn now() -> Instant {
-        Instant(Duration::from_millis(ticks_ms()))
+        Instant(BEFORE_BOOT + Duration::from_millis(ticks_ms()))
     }
 
     pub fn checked_sub_instant(&self, other: &Instant) -> Option<Duration> {
