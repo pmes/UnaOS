@@ -160,3 +160,58 @@ LOW
 - L1. `boot.last` refused: the boot number stands still, silently (READ).
 - L2. "Settings can't be saved yet" is a wrong sentence for a lasting refusal, retried every 8 s for the session (READ).
 - L3. No installed, keyed volume was swept by the author or by me.
+
+## SECOND LOOK: B at 282d0e964
+
+**B may go into the first-boot tree: yes. No change is required first.** The kernel was not built or booted by me; the crate checks ran on the host.
+
+### 1. The `.new2` road
+
+It gives no caller a right it did not have (READ).
+- The error that opens it, `"unafs-damaged"`, is made only by the UnaFS mount (`entry_guard`, `native_miss`). There `Actor::hand` never lends the
+  kernel's authority: `desk_write` is `false` for every backend but FAT. So a person's `.new2` is made as that person, and the unasked third
+  name does not matter. On FAT, where the authority is lent, the error does not arise.
+- `.new2` goes through the same calls as `.new`: the machine-store wall, the right on the object, the right on its folder.
+
+| `.new2` is already there and is | what happens (READ) |
+|---|---|
+| someone else's, caller a person | `Denied`; nothing removed; the clean-up `unlink` is denied too |
+| someone else's, caller the kernel | removed and replaced, exactly as `.new` is today |
+| a folder | `IsADirectory`; the clean-up answers the same and removes nothing |
+| a link | cannot be: the crate has no links |
+| the caller's own document of that name | replaced without a word, as `.new` is today; only while `.new` is damaged |
+| damaged too | one retry only, then `"unafs-damaged"`; the save fails, `<path>` is untouched |
+| a sound leftover of a cut | replaced by the next save that needs it (RAN, the author's probe) |
+
+Rights are per folder and per object, not per name, so "may write `x` but not `x.new2`" arises only when `x.new2` exists and is another's.
+
+Name length: no limit found in the crate's create road or in the VFS (READ). My random operations made and saved 255- and 256-byte names (RAN);
+B's predicate does not ask names at all. A 254- or 255-byte name plus `.new2` was not run as such.
+
+### 2. Does B refuse anything on a sound volume
+
+No case found. RAN with B's own `entry_own`, cut out of the patched file:
+- random operations, versions 3 to 7: 148,629 questions, 0 refused; 60 migrated volumes, 0 refused; 400-extent inode on v6 and v7, 0 refused;
+- 9 real images, 88,154 files: 0 refused. Keyed volumes were not opened (no password), so an installed, keyed volume is still unswept;
+- the author's probe: 10 of 10 with the patch; `off` 4 fail; `second` 1 fails. Same as the author's out file.
+
+One bit flipped, B against today (RAN): own name and length, no difference (H1 is gone); entry number, other file lost 2 instead of 10 of 192;
+own parent, 192 of 192 never save, where today all do. That last one is the known price of B (M1) and stands.
+
+### 3. What else changed between the two patches
+
+Only: the name dropped from `entry_own`, `put_temp` and its two callers, comments, the patch text and the size row (READ). The guard sits in the same places.
+M1, M3 and the USERS.NEW leftover are now said in the text. M2 is cured for the swapped and the streamed saves, except as in L4.
+
+### Findings (all LOW, none blocks)
+
+- L4. `.new2` is not reached when the damaged `.new` leads to a folder (`IsADirectory`) or to an object the caller may not change (`Denied`, asked
+  before the guard). Saves of that path stay blocked, as today (READ).
+- L5. `.new2` is unknown to the code that looks for `.new`: `prefs.rs` 327, 452, 2043, 3672 and `install/uninstall.rs` 189. A cut can leave one
+  behind for good. It does not become a settings domain (`valid_segment` refuses the dot) (READ).
+- L6. If `<path>` is missing and the swap fails, the only copy is kept as `.new2`, and the settings reader adopts `.new` only (READ). Needs two faults.
+
+### A rule I broke
+
+The three runs of the author's probe started with 7 GB of memory available, under the 8 GB floor: my script printed the number and did not stop on it.
+They finished normally. The later runs were behind a check that refuses under 8 GB, and started at 8.6 and 8.5 GB.
