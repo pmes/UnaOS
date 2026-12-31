@@ -564,3 +564,11 @@ Patch 1 (scheduler cure) over the reviewed LINEWAIT, with the recorder (71a1155b
   :: LINEWAIT: held=4/1 or 4/2 live=5/0 bound=50 -> PASS :: in six of six. SLEEPWAKE PASS in six of six (shut_ms=618, open_ms=19 or 20, bound 60).
 
 WINDOW2 (row SR11065), read in the join tree's capture r44/serial-sleepwake-tip3.txt, not a boot of mine: `/var/tmp/linux/window2-fixed20m.lnx: refused (-EACCES)`. Cause open.
+
+LINEWAIT reviewed version, red: the same tree with only the cure taken out (7797fa653, clean checkout), one boot gs1:
+  :: LINEWAIT: held=4/741 live=5/182 bound=50 -> FAIL ::   (green six of six above)
+Patch 2 (keys) over patch 1 and LINEWAIT (09162c360, clean checkout), two boots gk1, gk2, `tests lockkeys` three times in each:
+  :: LOCKKEYS: typed=3 full_took=0 locked_took=0 first_try=1 read=3 signin_took=0 signed_in=1 ctrl_c=1 closed=1 next_took=0 drawn=1 pages_out=0 -> PASS ::   six of six
+  :: SLEEPWAKE: cores=2 asked_ms=20 shut_ms=615 open_ms=19 bound=60 -> PASS ::   gk2: shut_ms=618 open_ms=20
+  :: INPUTSTALL: key_queue_max_ms=144 comp_max_ms=1352 hid_gap_max_ms=234 strand_pct=0 bound=50 -> FAIL ::   gk2: 126, 1393, 187
+  longest gap split: 234 ms who=usb-pump:3; 187 ms who=xhci-poll:8.

@@ -1,0 +1,587 @@
+diff --git a/unaos/crates/kernel/src/arch/x86_64/linuxabi/keys.rs b/unaos/crates/kernel/src/arch/x86_64/linuxabi/keys.rs
+index b39756d66..70d4b4235 100644
+--- a/unaos/crates/kernel/src/arch/x86_64/linuxabi/keys.rs
++++ b/unaos/crates/kernel/src/arch/x86_64/linuxabi/keys.rs
+@@ -13,11 +13,21 @@ use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::{Acquire, Relaxed, Rel
+ 
+ static OPEN: AtomicBool = AtomicBool::new(false);
+ static STOP: AtomicBool = AtomicBool::new(false);
++/// The run's window is closed, or the person it was started for is gone (`SESSION`): what is typed now is not for it (SR10929).
++static SHUT: AtomicBool = AtomicBool::new(false);
++static SESSION: AtomicU64 = AtomicU64::new(0);
++/// The run was asked for over the serial wire: no window is its own.
++static WIRE: AtomicBool = AtomicBool::new(false);
+ /// When the run last looked. A run that was killed, or that hangs, must not keep the shell's keyboard: past [`STALE_MS`] it gets no key.
+ static SEEN_MS: AtomicU64 = AtomicU64::new(0);
+ const STALE_MS: u64 = 2000;
+ const CAP: usize = 4096;
+ static IN: crate::sync::Mutex<VecDeque<u8>> = crate::sync::Mutex::new(VecDeque::new());
++/// `tests lockkeys` only: the run has looked for its keys; the run is held up for so long, once.
++#[cfg(feature = "witness")]
++static LOOKED: AtomicBool = AtomicBool::new(false);
++#[cfg(feature = "witness")]
++pub static HOLD_MS: AtomicU64 = AtomicU64::new(0);
+ /// Keys programs were given since boot.
+ pub static TAKEN: AtomicU64 = AtomicU64::new(0);
+ 
+@@ -30,9 +40,39 @@ pub fn open() -> bool {
+     OPEN.load(Acquire) && crate::arch::ms().saturating_sub(SEEN_MS.load(Acquire)) < STALE_MS
+ }
+ 
++/// Its window is closed, and it is still ending.
++#[cfg(feature = "witness")]
++pub fn shut_now() -> bool {
++    OPEN.load(Acquire) && SHUT.load(Acquire)
++}
++
++/// It is started and reads the keyboard.
++#[cfg(feature = "witness")]
++pub fn looked() -> bool {
++    OPEN.load(Acquire) && LOOKED.load(Acquire)
++}
++
++/// The run's memory is back, however long it did not look.
++#[cfg(feature = "witness")]
++pub fn over() -> bool {
++    !OPEN.load(Acquire) && !super::ACTIVE.load(Acquire)
++}
++
+ /// The shell's key route (`main.rs` `handle_key`: the shell window, or the bare console where there is no desktop), after every screen and prompt: `true` = the running program has the key.
+ pub fn offer(c: u8) -> bool {
+-    if !open() {
++    let took = take(c);
++    #[cfg(feature = "wc")]
++    if took {
++        crate::video::lag::key_done(); // it draws nothing here: what the program answers is the program's (INPUTSTALL)
++    }
++    took
++}
++
++fn take(c: u8) -> bool {
++    if OPEN.load(Acquire) && SESSION.load(Acquire) != crate::fs::pathauth::session_gen() as u64 {
++        shut();
++    }
++    if !open() || SHUT.load(Acquire) || (WIRE.load(Acquire) && c != 3) {
+         return false;
+     }
+     if c == 3 {
+@@ -43,6 +83,21 @@ pub fn offer(c: u8) -> bool {
+     true
+ }
+ 
++/// The run gets nothing more, not even what was typed before, and ends.
++fn shut() {
++    SHUT.store(true, Release);
++    queue(|q| q.clear());
++    STOP.store(true, Release);
++}
++
++/// The shell window was closed: the program that ran in it ends, as by Ctrl-C.
++pub fn window_closed() {
++    if !WIRE.load(Acquire) && OPEN.load(Acquire) {
++        shut();
++        serial_println!("[linuxabi] the shell window was closed: its program is ended");
++    }
++}
++
+ /// The keys of one interactive run; dropped, the shell has its keyboard back.
+ pub struct Keys {
+     routed: bool,
+@@ -54,6 +109,11 @@ impl Keys {
+         if routed {
+             queue(|q| q.clear());
+             STOP.store(false, Release);
++            SHUT.store(false, Release);
++            #[cfg(feature = "witness")]
++            LOOKED.store(false, Release);
++            SESSION.store(crate::fs::pathauth::session_gen() as u64, Release);
++            WIRE.store(crate::fs::pathauth::wire_now(), Release);
+             SEEN_MS.store(crate::arch::ms(), Release);
+             OPEN.store(true, Release);
+         }
+@@ -74,7 +134,15 @@ impl Keys {
+     fn look(&self) -> Option<u8> {
+         if self.routed {
+             SEEN_MS.store(crate::arch::ms(), Release);
+-            return queue(|q| q.pop_front());
++            #[cfg(feature = "witness")]
++            {
++                LOOKED.store(true, Release);
++                match HOLD_MS.swap(0, Relaxed) {
++                    0 => {}
++                    ms => crate::arch::sched::sleep_ms(ms),
++                }
++            }
++            return if SHUT.load(Acquire) { None } else { queue(|q| q.pop_front()) };
+         }
+         for _ in 0..64 {
+             if let crate::pal::Event::Key(c) = crate::pal::pump_and_poll()? {
+diff --git a/unaos/crates/kernel/src/arch/x86_64/linuxabi/lockkeys.rs b/unaos/crates/kernel/src/arch/x86_64/linuxabi/lockkeys.rs
+new file mode 100644
+index 000000000..19da620a2
+--- /dev/null
++++ b/unaos/crates/kernel/src/arch/x86_64/linuxabi/lockkeys.rs
+@@ -0,0 +1,217 @@
++//! CHARTER: Kernel (tests). `tests lockkeys` (LEDGER SR10899): a key typed at a password field never reaches a running Linux program.
++//!
++//! Every key goes in where a keyboard's does (`pal::push_event`) and takes the desktop's whole road. `linux LOCKKEYS.LNX` runs
++//! on the shell task, as in the shell window; it reads its stdin and exits with the number of bytes. (A guest without the graphics takeover
++//! has the bare console for a shell: its key route is the window's, `main.rs` `handle_key`.) (1) `ab` and Enter reach it, 3 bytes.
++//! `full_took=` (SR10928): another window has the keyboard and its ring is full; what is typed then is dropped, and the program gets none of
++//! it. (2) The screen locks, the password is typed once: the screen opens at the first try and the program was given 0 bytes. (3) Ctrl-D ends
++//! the program: it says 3. (4) Again a program, then Log Out: name and password typed at the sign-in screen sign in, and no program was given
++//! a byte. (5) Ctrl-C ends a program. (6) Closing the shell window ends one; keys typed at the next window while it is still ending do not
++//! reach it (`next_took=`, SR10929); `pages_out=` is how many more pages Linux programs hold than before it started. The account is the
++//! lane's own test account; with any other person signed in the test does not run.
++//!
++//! `:: LOCKKEYS: typed=3 full_took=0 locked_took=0 first_try=1 read=3 signin_took=0 signed_in=1 ctrl_c=1 closed=1 next_took=0 drawn=1 pages_out=0 -> PASS|FAIL ::`; `drawn=0`: no drawn key was timed, so the figures of INPUTSTALL say nothing: `-> NOT RUN`
++
++use super::{keys, vm::POOL_PAGES_USED as PAGES};
++use crate::arch::{ms, sched::sleep_ms};
++use crate::fs::users;
++use crate::video::{crystal::login, lag::FRAMED, lock};
++use core::sync::atomic::Ordering::{Acquire, Relaxed, Release};
++
++// The program: it reads its stdin to the end and exits with the number of bytes (200 at most). Assembled into the kernel and written out as a
++// static ELF, so the test needs nothing on the card.
++core::arch::global_asm!(
++    ".pushsection .rodata.lockkeys,\"a\",@progbits",
++    ".global lockkeys_start",
++    ".global lockkeys_end",
++    ".type lockkeys_start, @object", // data to the kernel, as in history.rs
++    ".type lockkeys_end, @object",
++    "lockkeys_start:",
++    "sub rsp, 256",
++    "xor ebx, ebx",
++    "2:",
++    "xor edi, edi",
++    "mov rsi, rsp",
++    "mov edx, 256",
++    "xor eax, eax", // read
++    "syscall",
++    "test rax, rax",
++    "jle 3f",
++    "add ebx, eax",
++    "jmp 2b",
++    "3:",
++    "cmp ebx, 200",
++    "jbe 4f",
++    "mov ebx, 200",
++    "4:",
++    "mov edi, ebx",
++    "mov eax, 231", // exit_group
++    "syscall",
++    "ud2",
++    "lockkeys_end:",
++    ".size lockkeys_start, lockkeys_end - lockkeys_start",
++    ".byte 0", // the end label names a byte of its own
++    ".size lockkeys_end, 1",
++    ".popsection",
++);
++
++unsafe extern "C" {
++    static lockkeys_start: u8;
++    static lockkeys_end: u8;
++}
++
++const PROG: &str = "/home/una/LOCKKEYS.LNX";
++
++/// Write the program out, as the person who is signed in.
++fn lay() -> bool {
++    // SAFETY: the two labels bound the bytes assembled above, in the kernel's read-only data.
++    let code = unsafe {
++        let (a, z) = (&raw const lockkeys_start, &raw const lockkeys_end);
++        core::slice::from_raw_parts(a, z as usize - a as usize)
++    };
++    let mt = crate::fs::bootdisk::live_table();
++    matches!(mt.stat(PROG), Err(crate::fs::vfs::VfsError::NoSuchPath)) && mt.put_file(PROG, &super::history::elf(code), &super::sys::who()).is_ok()
++}
++
++const ME: &[u8] = b"una";
++const PW: &[u8] = b"correct-horse";
++
++fn typed(s: &[u8]) {
++    for &b in s {
++        crate::pal::push_event(crate::pal::Event::Key(b));
++        sleep_ms(15);
++    }
++}
++
++fn wait(bound_ms: u64, f: impl Fn() -> bool) -> bool {
++    let t0 = ms();
++    while !f() && ms().saturating_sub(t0) < bound_ms {
++        sleep_ms(5);
++    }
++    f()
++}
++
++fn me() -> bool {
++    let mut nb = [0u8; users::NAME_MAX];
++    matches!(users::whoami(&mut nb), Some(n) if &nb[..n] == ME)
++}
++
++fn took() -> u64 {
++    keys::TAKEN.load(Relaxed)
++}
++
++/// A program that reads its stdin, on the shell task, as a line typed in the shell window runs it.
++fn start() -> bool {
++    let mut con = crate::console::Console::new();
++    con.mark_in_window();
++    for _ in 0..20 {
++        // refused or queued while the shell is busy with the run before: the queue takes one line, and that is enough
++        if crate::shelltask::submit("linux /home/una/LOCKKEYS.LNX", &mut con) {
++            return wait(20_000, || super::BLOCKED.load(Acquire) == 1 && keys::looked());
++        }
++        sleep_ms(200);
++    }
++    false
++}
++
++/// Lock, type the password, and say: did it open at the first try, and how many keys did the program get?
++fn through_lock() -> (bool, u64) {
++    let (wrong, t) = (lock::wrong_count(), took());
++    if !login::lock() || !wait(5000, lock::active) {
++        return (false, u64::MAX);
++    }
++    typed(PW);
++    typed(b"\n");
++    let open = wait(20_000, || !lock::active());
++    (open && lock::wrong_count() == wrong, took() - t)
++}
++
++/// Close the shell's window under a program: did it end, and how many pages are held that were not before?
++fn close_leg() -> (u64, bool, u64) {
++    let mut out = (u64::MAX, false, u64::MAX);
++    for _ in 0..2 {
++        // twice: the first run fills what the kernel keeps (tables, kept file pages)
++        crate::video::dock::post_launch(crate::video::dock::PinnedApp::Shell);
++        sleep_ms(2000);
++        let before = PAGES.load(Acquire);
++        if !start() {
++            return out;
++        }
++        let shell = (1..=crate::video::wm::slots() as u32).find(|&id| crate::video::wm::owner_of(id) == Some(crate::video::wm::KERNEL_OWNER_DESKTOP));
++        let Some(id) = shell else { return out };
++        keys::HOLD_MS.store(1500, Release);
++        wait(1000, || keys::HOLD_MS.load(Acquire) == 0);
++        let t = took();
++        crate::video::wm::close(id);
++        let shut = wait(2000, keys::shut_now); // its run is held up, so it is still there
++        crate::video::dock::post_launch(crate::video::dock::PinnedApp::Shell);
++        typed(b"zz"); // and what is typed at the next window is not its
++        sleep_ms(300);
++        typed(b"\x08\x08"); // apart, so that both are drawn
++        typed(b"zz\x08\x08"); // and once more, with the window surely open
++        let alive = keys::shut_now();
++        let ended = wait(10_000, || keys::over());
++        sleep_ms(3000);
++        out = (PAGES.load(Acquire).saturating_sub(before), ended && shut && alive, took() - t);
++    }
++    out
++}
++
++pub fn selftest() {
++    if !me() || !users::verify(ME, PW) || lock::active() || login::is_open() {
++        serial_println!(":: LOCKKEYS: -> SKIP reason=not-the-test-account ::");
++        return;
++    }
++    if !lay() {
++        serial_println!(":: LOCKKEYS: -> SKIP reason=no-program ::");
++        return;
++    }
++    let mut ok = start();
++    let t = took();
++    typed(b"ab\n");
++    ok &= wait(3000, || took() - t >= 3);
++    let n = took() - t;
++    let t = took();
++    crate::arch::syscall::full_ring(true);
++    typed(b"zz");
++    sleep_ms(200);
++    crate::arch::syscall::full_ring(false);
++    let full = took() - t;
++    let (first, locked) = through_lock();
++    typed(b"\x04");
++    ok &= wait(10_000, || keys::over());
++    let eof = super::EXIT_CODE.load(Acquire);
++
++    ok &= start();
++    let t = took();
++    let _ = users::logout();
++    if !login::is_open() {
++        login::reopen_after_logout();
++    }
++    ok &= wait(5000, login::is_open);
++    typed(ME);
++    typed(b"\t");
++    typed(PW);
++    typed(b"\n");
++    let signed = wait(30_000, || me() && !login::is_open());
++    let signin = took() - t;
++    ok &= wait(10_000, || keys::over());
++
++    sleep_ms(3000);
++    ok &= start();
++    typed(b"\x03");
++    let ctrl_c = wait(5000, || keys::over());
++    sleep_ms(2000);
++    let (out, closed, after) = close_leg();
++    // INPUTSTALL: a key that is drawn, in an idle shell window, is still timed to its frame.
++    let f = FRAMED[0].load(Relaxed);
++    typed(b"z");
++    let drawn = wait(500, || FRAMED[0].load(Relaxed) > f);
++    typed(b"\x08");
++    let _ = crate::fs::bootdisk::live_table().unlink(PROG, crate::fs::vfs::KERNEL_PRINCIPAL);
++    let pass = ok && drawn && closed && after == 0 && out == 0 && n == 3 && full == 0 && first && locked == 0 && eof == 3 && signed && signin == 0 && ctrl_c;
++    serial_println!(
++        ":: LOCKKEYS: typed={} full_took={} locked_took={} first_try={} read={} signin_took={} signed_in={} ctrl_c={} closed={} next_took={} drawn={} pages_out={} -> {} ::",
++        n, full, locked, first as u8, eof, signin, signed as u8, ctrl_c as u8, closed as u8, after, drawn as u8, out, if !drawn { "NOT RUN" } else if pass { "PASS" } else { "FAIL" }
++    );
++}
+diff --git a/unaos/crates/kernel/src/arch/x86_64/linuxabi/mod.rs b/unaos/crates/kernel/src/arch/x86_64/linuxabi/mod.rs
+index 2a612457f..b111ac3e7 100644
+--- a/unaos/crates/kernel/src/arch/x86_64/linuxabi/mod.rs
++++ b/unaos/crates/kernel/src/arch/x86_64/linuxabi/mod.rs
+@@ -37,6 +37,8 @@ pub mod elf;
+ pub mod fd;
+ pub mod fpu;
+ pub mod keys; // SR10899: the one road from the keyboard to a program
++#[cfg(all(feature = "witness", feature = "wc", feature = "login"))]
++pub mod lockkeys; // SR10899: `tests lockkeys`
+ #[cfg(feature = "witness")]
+ pub mod sleepwake; // SR10885: `tests sleepwake`
+ pub mod proc;
+@@ -1050,13 +1052,17 @@ fn is_busybox(path: &str) -> bool {
+ }
+ 
+ fn report(path: &str, argv: &[&str], console: &mut crate::console::Console) {
++    let session = crate::fs::pathauth::session_gen();
+     let res = {
+         let mut sink = |l: &str| console.println(l);
+         run_path(path, argv, 600_000, true, &mut sink)
+     };
+     match res {
+         Ok(r) => {
+-            let w = r.witness(path);
++            let mut w = r.witness(path);
++            if r.exit == "INTERRUPTED" || (r.exit == "SIG9" && crate::fs::pathauth::session_gen() != session) {
++                w = w.replace("-> FAIL ::", "-> ENDED ::"); // by Ctrl-C, a closed window or Log Out: the person ended it, it did not fail
++            }
+             console.println(&w);
+             serial_println!("{}", w);
+         }
+diff --git a/unaos/crates/kernel/src/arch/x86_64/syscall.rs b/unaos/crates/kernel/src/arch/x86_64/syscall.rs
+index 4ab520178..5d8fd8ca9 100644
+--- a/unaos/crates/kernel/src/arch/x86_64/syscall.rs
++++ b/unaos/crates/kernel/src/arch/x86_64/syscall.rs
+@@ -5707,11 +5707,41 @@ pub fn user_input_route(ev: crate::pal::Event) -> crate::pal::Event {
+     if user_input_enqueue(ev) {
+         crate::pal::cursor::track_routed(&ev);
+         crate::pal::Event::Unknown
++    } else if keyboard_event(&ev) && window_has_keyboard() {
++        #[cfg(feature = "wc")]
++        crate::video::lag::consumed(); // nothing is drawn for it
++        crate::pal::Event::Unknown // SR10928: its ring is full; the key is the window's or nobody's, never the shell's
+     } else {
+         ev
+     }
+ }
+ 
++/// `tests lockkeys`: the keyboard goes to a window of no program whose ring is full (`true`), and back to who had it (`false`).
++#[cfg(feature = "witness")]
++pub fn full_ring(on: bool) {
++    static WAS: AtomicU64 = AtomicU64::new(0);
++    let slot = crate::procslot::SLOT_ID_MAX - 1;
++    clear_input_row(slot);
++    if on {
++        while user_input_push(slot, una_abi::input_ev_pack(INPUT_EV_KEY_DOWN, b'.' as u64)) {}
++        WAS.store(USER_INPUT_ACTIVE.swap(slot as u64 + 1, Ordering::AcqRel), Ordering::Release);
++    } else {
++        USER_INPUT_ACTIVE.store(WAS.load(Ordering::Acquire), Ordering::Release);
++    }
++}
++
++/// What a keyboard makes, as against the pointer.
++fn keyboard_event(ev: &crate::pal::Event) -> bool {
++    use crate::pal::Event;
++    matches!(ev, Event::Key(_) | Event::KeyUp(_) | Event::Char(_) | Event::Action(_))
++}
++
++/// A ring-3 program holds the keyboard.
++fn window_has_keyboard() -> bool {
++    let active = USER_INPUT_ACTIVE.load(Ordering::Acquire);
++    active != 0 && slot_in_range((active - 1) as usize)
++}
++
+ /// WC-TAB/x86 — [`crate::video::wm::focus_ring`] with the KERNEL rows removed, which is what that
+ /// helper's own contract already claims to return and what it actually returns only on aarch64.
+ ///
+diff --git a/unaos/crates/kernel/src/main.rs b/unaos/crates/kernel/src/main.rs
+index a68d05da5..42cc0bc5a 100644
+--- a/unaos/crates/kernel/src/main.rs
++++ b/unaos/crates/kernel/src/main.rs
+@@ -2811,16 +2811,25 @@ fn handle_key(
+             console.draw(pal);
+         }
+         return took_screen;
+-    } else if unaos_kernel::shellux::wants(c) { let r = unaos_kernel::shellux::console_key(c, console); unaos_kernel::pwwire::note_line(&console.current_input); console.repaint(r, pal); } else if c == 8 || c == 0x7F { // SHELLUX (R75) — Up/Down history, Tab completion, Ctrl-C/L/A/E/U/W reach the line editor; line-neutral fold.
++    } else if unaos_kernel::shellux::wants(c) { let r = unaos_kernel::shellux::console_key(c, console); unaos_kernel::pwwire::note_line(&console.current_input); key_drew(console.repaint(r, pal)); } else if c == 8 || c == 0x7F { // SHELLUX (R75) — Up/Down history, Tab completion, Ctrl-C/L/A/E/U/W reach the line editor; line-neutral fold.
+         let r = console.sel.type_byte(c, &mut console.current_input); unaos_kernel::pwwire::note_line(&console.current_input); // TERMSEL2 M3 — the edit happens AT THE CARET (`LineSel::type_byte`): Backspace deletes the byte before it, and with a selection on the line deletes the selection.
+-        console.repaint(r, pal);
++        key_drew(console.repaint(r, pal));
+     } else if c >= 32 && c <= 126 {
+         let r = console.sel.type_byte(c, &mut console.current_input); unaos_kernel::pwwire::note_line(&console.current_input); // CONSOLEFIX M3 (B365): the line editor publishes whether the line has reached its secret. TERMSEL2 M3 — a printable byte is INSERTED at the caret, and REPLACES a selection on the line; a scrollback selection is dropped first (repaint 2).
+-        console.repaint(r, pal);
++        key_drew(console.repaint(r, pal));
+     }
+     false
+ }
+ 
++/// INPUTSTALL (SR10899): a key that paints nothing (Backspace on an empty line) owes no frame, so its timing ends at its route.
++fn key_drew(drew: bool) {
++    #[cfg(all(feature = "wc", target_arch = "x86_64"))]
++    if !drew {
++        unaos_kernel::video::lag::key_done();
++    }
++    let _ = drew;
++}
++
+ /// JD11: the tegra command-output serial sink. `console.set_output_sink(jd2_out_sink)` routes every
+ /// `Console::println` line here, and it echoes the line on the serial UART framed to pair with the
+ /// per-keystroke `:: tegra: JD2 — KEY … ::` markers — so a single `awk '/:: tegra: JD2 —/'` over the
+@@ -6861,8 +6870,8 @@ fn x86_render_service(cpu: usize) {
+                                     if took {
+                                         break;
+                                     }
+-                                } else if unaos_kernel::serialdoor::take_door() { unaos_kernel::serialdoor::key(c); }
+-                            } else if handle_key(c, &mut console, &mut pal) {
++                                } else { if unaos_kernel::serialdoor::take_door() { unaos_kernel::serialdoor::key(c); } unaos_kernel::video::lag::key_done(); } // no shell window: nothing is drawn for this key
++                            } else if { let took = handle_key(c, &mut console, &mut pal); unaos_kernel::video::lag::layer_owes(); took } { // INPUTSTALL (SR10899): this layer is drawn by `pal.render()` below, which ends the key's timing; no composite pass does
+                                 break;
+                             }
+                         }
+@@ -6959,7 +6968,7 @@ fn x86_render_service(cpu: usize) {
+                 && (wm::owner_of(shell_id) != Some(wm::KERNEL_OWNER_DESKTOP)
+                     || wm::winid_gen(shell_id) != shell_gen);
+             if row_gone {
+-                dock::app_quit(PinnedApp::Shell, shell_id, shell_gen, "x86_render_service");
++                dock::app_quit(PinnedApp::Shell, shell_id, shell_gen, "x86_render_service"); #[cfg(feature = "linuxabi")] unaos_kernel::arch::linuxabi::keys::window_closed(); // SR10929
+                 _shell_store = alloc::vec::Vec::new();
+                 shell_console = unaos_kernel::console::Console::new();
+                 shell_screen =
+@@ -7013,7 +7022,7 @@ fn x86_render_service(cpu: usize) {
+ 
+         // Present: flush the damaged region of the back buffer to the framebuffer. A no-op when
+         // nothing was drawn, so a pure cursor pass (front-buffer sprite) costs almost nothing.
+-        pal.render(); unaos_kernel::video::lag::seg(unaos_kernel::video::lag::S_RENDER); // INPUTSTALL2 M1 (B388): each render-loop step is named by a mark after it (same-line folds)
++        pal.render(); #[cfg(feature = "wc")] unaos_kernel::video::lag::layer_drawn(); unaos_kernel::video::lag::seg(unaos_kernel::video::lag::S_RENDER); // INPUTSTALL2 M1 (B388): each render-loop step is named by a mark after it (same-line folds)
+ 
+         // SHELLWIN — flush the shell window's surface and composite it ONCE per drained burst, the same
+         // drain-then-present-once discipline the backdrop above follows: `handle_key` drew into the
+diff --git a/unaos/crates/kernel/src/tests.rs b/unaos/crates/kernel/src/tests.rs
+index b4f3aba61..ed6c5a038 100644
+--- a/unaos/crates/kernel/src/tests.rs
++++ b/unaos/crates/kernel/src/tests.rs
+@@ -464,7 +464,7 @@ fn ensure_shellux() {
+     #[cfg(all(feature = "linuxabi", target_arch = "x86_64"))]
+     {
+         static LDONE: AtomicBool = AtomicBool::new(false);
+-        if !LDONE.swap(true, Ordering::AcqRel) { register("linuxabi", crate::arch::linuxabi::selftest); #[cfg(feature = "witness")] { register("sleepwake", crate::arch::linuxabi::sleepwake::selftest); register("filewait", crate::arch::linuxabi::filewait::selftest); register("maphome", crate::arch::linuxabi::selfbuild3::maphome); } register("linuxabi2", crate::arch::linuxabi::selftest2); register("linuxabi3", crate::arch::linuxabi::selftest3); register("selfbuild", crate::arch::linuxabi::selfbuild::selftest); register("selfbuild2", crate::arch::linuxabi::selfbuild2::selftest); register("selfbuild3", crate::arch::linuxabi::selfbuild3::selftest); register("selfbuild4", crate::arch::linuxabi::selfbuild4::selftest); register("selfbuild5", crate::arch::linuxabi::selfbuild5::selftest); register("selfbuild6", crate::arch::linuxabi::selfbuild6::selftest); #[cfg(feature = "unafs")] register("linuxhistory", crate::arch::x86_64::linuxabi::history::selftest); #[cfg(all(feature = "witness", feature = "unafs", feature = "tests-at-boot"))] register("writepaused", crate::arch::linuxabi::writepause::selftest); }
++        if !LDONE.swap(true, Ordering::AcqRel) { register("linuxabi", crate::arch::linuxabi::selftest); #[cfg(feature = "witness")] { register("sleepwake", crate::arch::linuxabi::sleepwake::selftest); #[cfg(all(feature = "wc", feature = "login"))] register("lockkeys", crate::arch::linuxabi::lockkeys::selftest); register("filewait", crate::arch::linuxabi::filewait::selftest); register("maphome", crate::arch::linuxabi::selfbuild3::maphome); } register("linuxabi2", crate::arch::linuxabi::selftest2); register("linuxabi3", crate::arch::linuxabi::selftest3); register("selfbuild", crate::arch::linuxabi::selfbuild::selftest); register("selfbuild2", crate::arch::linuxabi::selfbuild2::selftest); register("selfbuild3", crate::arch::linuxabi::selfbuild3::selftest); register("selfbuild4", crate::arch::linuxabi::selfbuild4::selftest); register("selfbuild5", crate::arch::linuxabi::selfbuild5::selftest); register("selfbuild6", crate::arch::linuxabi::selfbuild6::selftest); #[cfg(feature = "unafs")] register("linuxhistory", crate::arch::x86_64::linuxabi::history::selftest); #[cfg(all(feature = "witness", feature = "unafs", feature = "tests-at-boot"))] register("writepaused", crate::arch::linuxabi::writepause::selftest); }
+     }
+     #[cfg(all(feature = "witness", target_arch = "x86_64"))]
+     {
+diff --git a/unaos/crates/kernel/src/video/dock.rs b/unaos/crates/kernel/src/video/dock.rs
+index 7043f0fd1..dfd068066 100644
+--- a/unaos/crates/kernel/src/video/dock.rs
++++ b/unaos/crates/kernel/src/video/dock.rs
+@@ -591,7 +591,7 @@ static LAUNCH_OWED: AtomicU32 = AtomicU32::new(0);
+ /// APPPIN — post a launch for `app`. Called by [`press_at`] on the app's pin tile, inside the click
+ /// router, which may neither allocate a surface nor take a panel lock (LOCKFIX `7847ceea`) — so the
+ /// mint waits for the owning body's next pass, the same deferral Quarry's tile takes.
+-fn post_launch(app: PinnedApp) {
++pub(crate) fn post_launch(app: PinnedApp) {
+     LAUNCH_OWED.fetch_or(app.bit(), Ordering::AcqRel);
+ }
+ 
+diff --git a/unaos/crates/kernel/src/video/lag.rs b/unaos/crates/kernel/src/video/lag.rs
+index 081cfc50d..af6bda40d 100644
+--- a/unaos/crates/kernel/src/video/lag.rs
++++ b/unaos/crates/kernel/src/video/lag.rs
+@@ -222,7 +222,7 @@ pub fn route(ev: &Event) -> RouteGuard {
+         return RouteGuard(None, now, r);
+     };
+     pend_routed(); // INPUTSTALL M3: a key/press left the queue
+-    if SLOTS[c].advance(ISR, QUEUE, now) { RouteGuard(Some(c), now, r) } else { RouteGuard(None, now, r) }
++    let own = SLOTS[c].advance(ISR, QUEUE, now); #[cfg(all(target_arch = "x86_64", feature = "wc"))] KEY_OWNS[c].store(own, Release); if own { RouteGuard(Some(c), now, r) } else { RouteGuard(None, now, r) }
+ }
+ 
+ impl Drop for RouteGuard {
+@@ -353,8 +353,9 @@ impl Drop for PassGuard {
+         }
+         let now = now_us();
+         sec_pass(self.0, now, self.1); #[cfg(all(target_arch = "x86_64", feature = "wc"))] { rt_pass(self.0, now); } // INPUTSTALL M1. LOGINCOMP (B1104): a pass that began after a QUEUE slot's in-route present request carried its frame (LINE-NEUTRAL, body at the tail)
+-        for s in &SLOTS {
++        for (c, s) in SLOTS.iter().enumerate() {
+             if s.stage.compare_exchange(COMP, IDLE, AcqRel, Relaxed).is_ok() {
++                FRAMED[c].fetch_add(1, Relaxed);
+                 s.t[5].store(now, Relaxed);
+                 finish(s, None);
+             }
+@@ -1572,3 +1573,55 @@ pub fn route_age_us() -> Option<u64> {
+     }
+     None
+ }
++
++// INPUTSTALL (LEDGER SR10899) — TAIL-APPENDED. The shell's keys are handled after `wc_route_event` has returned, so their slot is at
++// APP, where [`consumed`] (a route's own word, at QUEUE) does nothing: a key that drew nothing waited for whatever frame came next.
++/// The key or press routed last started the timing its slot holds; a coalesced one did not, and may not end another's.
++#[cfg(all(target_arch = "x86_64", feature = "wc"))]
++static KEY_OWNS: [core::sync::atomic::AtomicBool; 2] = [const { core::sync::atomic::AtomicBool::new(false) }; 2];
++
++/// Timings a composite pass (or, for the plain shell layer, its render) has ended since boot: the keys (0) and presses (1) that were drawn. `tests lockkeys` asks that a drawn key is still timed.
++pub static FRAMED: [AtomicU32; 2] = [const { AtomicU32::new(0) }; 2];
++
++/// The key being handled behind its route owes no frame of a composite pass: it drew nothing, or it is on a layer no pass draws. Its
++/// timing ends here. An earlier key's that still waits for its frame goes on.
++#[cfg(all(target_arch = "x86_64", feature = "wc"))]
++pub fn key_done() {
++    if !ON || !KEY_OWNS[C_KEY].swap(false, AcqRel) {
++        return;
++    }
++    let s = &SLOTS[C_KEY];
++    if s.stage.load(Acquire) == APP && s.ring.load(Relaxed) == 0 {
++        let now = now_us();
++        let _ = RT_DREW[C_KEY].compare_exchange(0, now.max(1), Relaxed, Relaxed);
++        rt_finish(C_KEY, now);
++        RT_NODRAW.fetch_add(1, Relaxed);
++    }
++}
++
++/// A key was drawn on the plain shell layer (no desktop) and waits for that layer's own render.
++#[cfg(all(target_arch = "x86_64", feature = "wc"))]
++static LAYER_OWED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
++
++/// The key just handled went to the plain shell layer. One that drew nothing has already ended its timing ([`key_done`]).
++#[cfg(all(target_arch = "x86_64", feature = "wc"))]
++pub fn layer_owes() {
++    if ON && KEY_OWNS[C_KEY].load(Acquire) {
++        LAYER_OWED.store(true, Release);
++    }
++}
++
++/// That layer has been rendered: the key is on the glass, and its timing ends here.
++#[cfg(all(target_arch = "x86_64", feature = "wc"))]
++pub fn layer_drawn() {
++    if !LAYER_OWED.swap(false, AcqRel) || !KEY_OWNS[C_KEY].swap(false, AcqRel) {
++        return;
++    }
++    let s = &SLOTS[C_KEY];
++    let now = now_us();
++    if s.ring.load(Relaxed) == 0 && s.advance(APP, COMP, now) && s.stage.compare_exchange(COMP, IDLE, AcqRel, Relaxed).is_ok() {
++        FRAMED[C_KEY].fetch_add(1, Relaxed);
++        s.t[5].store(now, Relaxed);
++        finish(s, None);
++    }
++}

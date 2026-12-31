@@ -298,6 +298,7 @@ pub fn register_selfbuild(f: fn(&'static str, fn())) {
     f("selfbuild9", selfbuild8::bootloader);
     f("selfbuild10", selfbuild8::kernel);
     f("selfbuild11", selfbuild8::kernel_image);
+    f("selfbuild11j2", selfbuild8::kernel_image_two);
     f("linuxmem", linuxmem::selftest);
     f("writeyield", writeyield::selftest);
     #[cfg(feature = "witness")]

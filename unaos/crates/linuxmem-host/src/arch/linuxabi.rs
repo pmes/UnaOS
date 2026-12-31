@@ -116,6 +116,8 @@ pub mod sys3 {
     pub fn flock_drop(_: usize) {} pub fn flock_reset() {}
 }
 pub mod cost { pub const LOOK: usize = 0; pub const READ: usize = 1; pub const FAULT: usize = 2; pub fn span(_: usize) -> Option<()> { None } pub fn call_t0() -> u64 { 0 } pub fn call(_: u64, _: u64, _: bool) {} pub fn kind(nr: u64, _: u64, _: u64) -> u64 { nr } pub fn inside(_: u64) {} pub fn refused(_: u64, _: i64) {} }
+/// The terminal gives whole lines, as at a shell.
+pub mod tty { pub const ICANON: u32 = 2; pub struct Tio; pub fn now() -> Tio { Tio } impl Tio { pub fn has(&self, f: u32) -> bool { f == ICANON } } }
 pub mod calls { pub fn note(_: u32, _: u64, _: i64) {} }
 pub mod filewait {
     use crate::fs::{diskwait::Wait, openobj::ObjRef, vfs::VfsError, BUSY};
