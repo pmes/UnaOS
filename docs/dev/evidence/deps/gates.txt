@@ -1,0 +1,74 @@
+cd unaos; ./arroyo gates      at 09adc6a1b, 2026-12-30, exit 1. Its table:
+gate=glassauth rc=1 glassauth-allow.txt:76: video/elessarapp.rs|login_selftest|table matches nothing: delete the row
+gate=charter rc=1 ❌ GATE-CHARTER: /home/pmes/src/github.com/pmes/exec/deps/unaos/crates/kernel/src/fs/heldwit/latewit.rs declares no owner — add a header line `CHARTER: <CODEX handler|Kernel> — <seam>` (seams: wm driver fs-core shared-core fulfiller kernel-by-
+gate=arch rc=0 ✅ arch (GATE-ARCH: 469 kernel files; 17 baseline findings, none new)
+gate=attrkeys rc=0 GATE-ATTRKEYS: files=2904 findings=9 baseline=9 new=0 stale=0
+gate=status rc=0 status-check: rows=417 confirmed=173 open=12 parked=4 refuted=17 unflown=211 claiming-uncited=0 baseline=0 -> PASS
+gate=prefs rc=0 prefs-schema-check: declared=90 referenced=81 undeclared=0 -> PASS
+gate=appearance rc=0 appearance-check: literals_outside_theme=0 files=0 certified=0 allow_rows=35 allowed_hits=41 stale=0 plants=34 painters=9 unlisted=0 ring3=4 core_literals=331
+gate=deps rc=1 deps-audit --check (policy any): 91 crates, 0 failing, 3 held; outside pins, 1 failing, 5 held
+gate=knob rc=0 ✔ HOST-LINT: toolchain=0 hostidiom=0 allowed=45
+gate=verbs rc=0 GATE-VERBS: GREEN — both differences empty
+gate=banner rc=0 banner-cert --registry: rows=119 measured=94 unmeasured=17 findings=0 -> PASS
+gate=k8reach rc=0 ✅ k8 reachability (203 knobs: 40 armed, 163 registered unarmed — 99 still TODO; env knobs: 27 option_env!, 19 named by arroyo, 4 dual-keyed with a _feats line, 4 unnamed and registered ENV)
+gate=sanity rc=0 GATE-SANITY: files=469 const_asserts=17 fixture_asserts=0 findings=0 -> PASS
+gate=image-line rc=0 ✅ image-line OK: 52 kernel knobs in arroyo's map AND the builder's, 1 [media] knob(s) arroyo stages and nothing compiles, nothing unknown, in knob order
+gate=knob-parity-orin rc=0 ✅ image-line[orin] OK: 19 kernel knobs in arroyo's top-level _feats map (esp_jetson), every feature in Cargo.toml and banner-cert; 14 shared in arroyo's map AND the builder's, 5 BOARD_ONLY_orin; 0 [media]; nothing unknown, in board-m
+gate=knob-parity-pi rc=0 ✅ image-line[pi] OK: 23 kernel knobs in kernel8()'s K8_FEATS arms, every feature in Cargo.toml and banner-cert; 15 shared in arroyo's map AND the builder's, 8 BOARD_ONLY_pi; 0 [media]; nothing unknown, in board-map order
+gate=mbench-selftest rc=0 ✅ SELF-TEST PASS — 59/59
+gate=specscore rc=0 ✅ SPECSCORE SELF-TEST PASS — 52/52
+gate=blueprint rc=0 BLUEPRINT: sheets=16 ids=320 anchors-checked findings=0 -> PASS
+gate=nonet rc=0 NONET: furniture_fns=1258 edges=16195 walk=paths net=smolnet+net_fetch+net_dns+netring3 allow=1 findings=0 -> PASS
+gate=nonetreach rc=0 NONET-REACH: roots=5618 edges=22823 reach=0 -> PASS
+gate=neutral rc=0 NEUTRAL: files=383 findings=111 allowed=111 new=0 stale=0 -> PASS
+gate=firmware rc=0 FIRMWARE: census=git files=4 pins=4 digests=12 other=0 findings=0 -> PASS
+gate=locktype rc=0 LOCKTYPE: files=469 raw=0 allowed=9 stale=0 -> PASS
+gate=oneface rc=0 ONEFACE: apps=2 stria=0 aether=12 files=794 kernel_decls=41315 findings=12 baseline=12 new=0 stale=0 -> PASS
+gate=kernelwall rc=1 GATE-KERNELWALL: deps=45 kernel=25 app-debt=20 files=469 app-debt-files=281 app-debt-bytes=9266973 red=60
+gate=knob-parity-zenbook rc=0 ✅ image-line OK: 28 kernel knobs in arroyo's map AND the builder's, 1 [media] knob(s) arroyo stages and nothing compiles, nothing unknown, in knob order
+gate=speccov rc=0 SPEC-COVERAGE: lanes=2 unscored=0 -> PASS
+gate=buffers rc=0 BUFFERS: vp9_core: 0 of 0 lines without a bound; vp8_core: 0 of 0 lines without a bound; hevc_core: 155 of 155 lines without a bound; h264_core: 0 of 0 lines without a bound; av1_core: 0 of 0 lines without a bound -> PASS
+gate=kernelhost rc=0 KERNELHOST: 6 resolutions read, none turns a host's feature on -> PASS
+GATES: 30 run 26 green -> FAIL  (logs: target/gates/)
+
+Red: glassauth, charter, kernelwall were red at 227eb2e6a too; deps: one outside pin behind, Chromium 158 (AETHERCHROMIUM159).
+
+The same at 895dc5bc2, 2026-12-30, exit 1:
+gate=glassauth rc=1 glassauth-allow.txt:76: video/elessarapp.rs|login_selftest|table matches nothing: delete the row
+gate=charter rc=1 ❌ GATE-CHARTER: /home/pmes/src/github.com/pmes/exec/deps/unaos/crates/kernel/src/fs/heldwit/latewit.rs declares no owner — add a header line `CHARTER: <CODEX handler|Kernel> — <seam>` (seams: wm driver fs-core shared-core fulfiller kernel-by-
+gate=arch rc=0 ✅ arch (GATE-ARCH: 469 kernel files; 17 baseline findings, none new)
+gate=attrkeys rc=0 GATE-ATTRKEYS: files=2906 findings=9 baseline=9 new=0 stale=0
+gate=status rc=0 status-check: rows=417 confirmed=173 open=12 parked=4 refuted=17 unflown=211 claiming-uncited=0 baseline=0 -> PASS
+gate=prefs rc=0 prefs-schema-check: declared=90 referenced=81 undeclared=0 -> PASS
+gate=appearance rc=0 appearance-check: literals_outside_theme=0 files=0 certified=0 allow_rows=35 allowed_hits=41 stale=0 plants=34 painters=9 unlisted=0 ring3=4 core_literals=331
+gate=deps rc=1 deps-audit self-test: PASS
+gate=knob rc=0 ✔ HOST-LINT: toolchain=0 hostidiom=0 allowed=45
+gate=verbs rc=0 GATE-VERBS: GREEN — both differences empty
+gate=banner rc=0 banner-cert --registry: rows=119 measured=94 unmeasured=17 findings=0 -> PASS
+gate=k8reach rc=0 ✅ k8 reachability (203 knobs: 40 armed, 163 registered unarmed — 99 still TODO; env knobs: 27 option_env!, 19 named by arroyo, 4 dual-keyed with a _feats line, 4 unnamed and registered ENV)
+gate=sanity rc=0 GATE-SANITY: files=469 const_asserts=17 fixture_asserts=0 findings=0 -> PASS
+gate=image-line rc=0 ✅ image-line OK: 52 kernel knobs in arroyo's map AND the builder's, 1 [media] knob(s) arroyo stages and nothing compiles, nothing unknown, in knob order
+gate=knob-parity-orin rc=0 ✅ image-line[orin] OK: 19 kernel knobs in arroyo's top-level _feats map (esp_jetson), every feature in Cargo.toml and banner-cert; 14 shared in arroyo's map AND the builder's, 5 BOARD_ONLY_orin; 0 [media]; nothing unknown, in board-m
+gate=knob-parity-pi rc=0 ✅ image-line[pi] OK: 23 kernel knobs in kernel8()'s K8_FEATS arms, every feature in Cargo.toml and banner-cert; 15 shared in arroyo's map AND the builder's, 8 BOARD_ONLY_pi; 0 [media]; nothing unknown, in board-map order
+gate=mbench-selftest rc=0 ✅ SELF-TEST PASS — 59/59
+gate=specscore rc=0 ✅ SPECSCORE SELF-TEST PASS — 52/52
+gate=blueprint rc=0 BLUEPRINT: sheets=16 ids=320 anchors-checked findings=0 -> PASS
+gate=nonet rc=0 NONET: furniture_fns=1258 edges=16195 walk=paths net=smolnet+net_fetch+net_dns+netring3 allow=1 findings=0 -> PASS
+gate=nonetreach rc=0 NONET-REACH: roots=5618 edges=22823 reach=0 -> PASS
+gate=neutral rc=0 NEUTRAL: files=383 findings=111 allowed=111 new=0 stale=0 -> PASS
+gate=firmware rc=0 FIRMWARE: census=git files=4 pins=4 digests=12 other=0 findings=0 -> PASS
+gate=locktype rc=0 LOCKTYPE: files=469 raw=0 allowed=9 stale=0 -> PASS
+gate=oneface rc=0 ONEFACE: apps=2 stria=0 aether=12 files=794 kernel_decls=41315 findings=12 baseline=12 new=0 stale=0 -> PASS
+gate=kernelwall rc=1 GATE-KERNELWALL: deps=45 kernel=25 app-debt=20 files=469 app-debt-files=281 app-debt-bytes=9266963 red=59
+gate=knob-parity-zenbook rc=0 ✅ image-line OK: 28 kernel knobs in arroyo's map AND the builder's, 1 [media] knob(s) arroyo stages and nothing compiles, nothing unknown, in knob order
+gate=speccov rc=0 SPEC-COVERAGE: lanes=2 unscored=0 -> PASS
+gate=buffers rc=0 BUFFERS: vp9_core: 0 of 0 lines without a bound; vp8_core: 0 of 0 lines without a bound; hevc_core: 155 of 155 lines without a bound; h264_core: 0 of 0 lines without a bound; av1_core: 0 of 0 lines without a bound -> PASS
+gate=kernelhost rc=0 KERNELHOST: 6 resolutions read, none turns a host's feature on -> PASS
+GATES: 30 run 26 green -> FAIL  (logs: target/gates/)
+OUTSIDE Rust toolchain: pinned nightly-2026-12-30, latest stable 2026-12-31
+OUTSIDE rustc and musl std staged for the self-build: pinned 2026-12-30, latest stable 2026-12-31
+OUTSIDE Chromium (aether engine tests): pinned 158.0.8127.36, latest stable 159.0.8154.112
+deps-audit --check (outside): 111 pins, 3 failing, 6 held
+deps-audit --check (policy any): 91 crates, 0 failing, 3 held; outside pins, 3 failing, 6 held
+deps: Chromium 158 as before, and the toolchain twice: a nightly of 2026-12-31 is out, the tree is on 2026-12-30. A pin on a
+nightly is behind one day after it is set, by the rule as the gate reads it.
