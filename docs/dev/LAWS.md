@@ -775,12 +775,12 @@ seat. Peter's own words are never paraphrased here: they live verbatim in
   lock-in; two GUI modes only (self-drawn, or real host widgets). The bench loop is a scaffold and
   serial is a dev hack; self-hosting is the goal; it is UnaOS, not OrinOS (Peter 2026-08-25).
 
-- **UnaOS builds itself with native UnaOS programs. No compatibility layer for another system
-  (`linuxabi` or its like) is on the road to any goal of the OS.** A shorter road Peter did not
-  choose is not taken; it is put to him first in one plain sentence (Peter 2026-12-31: "IS THIS
-  LINUX OR IS THIS UNAOS"; "DID I SAY TAKE A ... SHORTCUT"). Enforcer: the seat, at every design
-  that names a foreign ABI, runtime or toolchain binary. Bench seat entry, on `exec-benchlog`,
-  for Peter to take or change.
+- **NO SHORTCUTS. Build the real thing, the way the OS is meant to work.** Not one kind of
+  shortcut named and the next one taken: none. If the real way is long, it is done in order; it is
+  never swapped for a stand-in, a borrowed part of another system, or a special case (Peter
+  2026-12-31: "DID I SAY TAKE A ... SHORTCUT"; "YOU CANNOT JUST SIMPLY NOT TAKE ... SHORTCUTS").
+  First case: self-hosting through `linuxabi` running a Linux-built compiler. Bench seat entry on
+  `exec-benchlog`, for Peter to take or change.
 - **RESTORED BY THE rmbp 18 FOLD (2026-09-10).** The two rules below were on `hw-rmbp`'s LAWS.md and are
   absent from the 2026-09-09 consolidation — dropped by accident, not retired. Both name an enforcer, which is
   why they are restored rather than reported: the first is enforced every run by the SERWIT-1 fixture, the
