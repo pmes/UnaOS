@@ -1,0 +1,72 @@
+=== 1
+P1: 50 volumes, 4150 entries (500 folders), refused 0 [] ; 3735 acts, refused by the guard 0 [], by something else {}
+=== 2
+P2: 640 volumes, 26119 entries (4893 folders), refused 0 [] ; 15689 acts, refused by the guard 0 [], by something else {"exists": 511}
+P2 a folder of 4,000 names: 6 volumes, 24006 entries (6 folders), refused 0 [] ; 120 acts, refused by the guard 0 [], by something else {}
+=== s
+S8 4500 random operations on 30 sound volumes with holes, versions and snapshots: not clean 0
+P random use with versions and snapshots: 30 volumes, 712 entries, of them 30 folders; refused 0 []
+T2 random use, grown, used again, v3 to v7: 240 sound volumes, not clean: []
+T2 full volumes: 24 , not clean: []
+T2 lists of a chosen length: 21 of 21 hit exactly; 42 volumes, not clean: []
+T2 a folder of 4,000 and 800 small ones: 4 volumes, not clean: []
+P versions 3 to 7: random, remounted, grown (6 becomes 7), used again, full, lists of 4 KiB edges, 4,000 names, 800 folders; each before and after a repair: 620 volumes, 114572 entries, of them 12296 folders; refused 0 []
+T3 2143 power cuts in random use (v5 to v7): no mount 0, not clean {}
+P power cuts in random use, versions 5 to 7: 2143 volumes, 30132 entries, of them 2881 folders; refused 0 []
+=== 3
+P3 v3 a file to another folder: 10 writes, 245 cuts: no mount 0, not clean 0, a file named twice in the two folders 0, a name the guard refuses 0 ; before 235, after or between 10
+P3 v3 a file over one in another folder: 13 writes, 269 cuts: no mount 0, not clean 0, a file named twice in the two folders 0, a name the guard refuses 0 ; before 259, after or between 10
+P3 v3 a save: 28 writes, 673 cuts: no mount 0, not clean 0, a file named twice in the two folders 0, a name the guard refuses 0 ; before 227, after or between 446
+P3 v3 a folder to another folder: 10 writes, 245 cuts: no mount 0, not clean 0, a file named twice in the two folders 0, a name the guard refuses 0 ; before 235, after or between 10
+P3 v3 an open file deleted: 27 writes, 665 cuts: no mount 0, not clean 0, a file named twice in the two folders 0, a name the guard refuses 0 ; before 235, after or between 430
+P3 v3 a file of a long name: 10 writes, 245 cuts: no mount 0, not clean 0, a file named twice in the two folders 0, a name the guard refuses 0 ; before 235, after or between 10
+P3 v3 five moves in one commit: 30 writes, 405 cuts: no mount 0, not clean 0, a file named twice in the two folders 0, a name the guard refuses 0 ; before 395, after or between 10
+P3 v4 a file to another folder: 10 writes, 245 cuts: no mount 0, not clean 0, a file named twice in the two folders 0, a name the guard refuses 0 ; before 235, after or between 10
+P3 v4 a file over one in another folder: 13 writes, 269 cuts: no mount 0, not clean 0, a file named twice in the two folders 0, a name the guard refuses 0 ; before 259, after or between 10
+P3 v4 a save: 28 writes, 673 cuts: no mount 0, not clean 0, a file named twice in the two folders 0, a name the guard refuses 0 ; before 227, after or between 446
+P3 v4 a folder to another folder: 10 writes, 245 cuts: no mount 0, not clean 0, a file named twice in the two folders 0, a name the guard refuses 0 ; before 235, after or between 10
+P3 v4 an open file deleted: 27 writes, 665 cuts: no mount 0, not clean 0, a file named twice in the two folders 0, a name the guard refuses 0 ; before 235, after or between 430
+P3 v4 a file of a long name: 10 writes, 245 cuts: no mount 0, not clean 0, a file named twice in the two folders 0, a name the guard refuses 0 ; before 235, after or between 10
+P3 v4 five moves in one commit: 30 writes, 405 cuts: no mount 0, not clean 0, a file named twice in the two folders 0, a name the guard refuses 0 ; before 395, after or between 10
+P3 v5 a file to another folder: 10 writes, 245 cuts: no mount 0, not clean 0, a file named twice in the two folders 0, a name the guard refuses 0 ; before 235, after or between 10
+P3 v5 a file over one in another folder: 13 writes, 269 cuts: no mount 0, not clean 0, a file named twice in the two folders 0, a name the guard refuses 0 ; before 259, after or between 10
+P3 v5 a save: 28 writes, 673 cuts: no mount 0, not clean 0, a file named twice in the two folders 0, a name the guard refuses 0 ; before 227, after or between 446
+P3 v5 a folder to another folder: 10 writes, 245 cuts: no mount 0, not clean 0, a file named twice in the two folders 0, a name the guard refuses 0 ; before 235, after or between 10
+P3 v5 an open file deleted: 27 writes, 665 cuts: no mount 0, not clean 0, a file named twice in the two folders 0, a name the guard refuses 0 ; before 235, after or between 430
+P3 v5 a file of a long name: 10 writes, 245 cuts: no mount 0, not clean 0, a file named twice in the two folders 0, a name the guard refuses 0 ; before 235, after or between 10
+P3 v5 five moves in one commit: 30 writes, 405 cuts: no mount 0, not clean 0, a file named twice in the two folders 0, a name the guard refuses 0 ; before 395, after or between 10
+P3 v6 a file to another folder: 19 writes, 320 cuts: no mount 0, not clean 0, a file named twice in the two folders 0, a name the guard refuses 0 ; before 291, after or between 29
+P3 v6 a file over one in another folder: 24 writes, 360 cuts: no mount 0, not clean 0, a file named twice in the two folders 0, a name the guard refuses 0 ; before 331, after or between 29
+P3 v6 a save: 49 writes, 844 cuts: no mount 0, not clean 0, a file named twice in the two folders 0, a name the guard refuses 0 ; before 275, after or between 569
+P3 v6 a folder to another folder: 19 writes, 320 cuts: no mount 0, not clean 0, a file named twice in the two folders 0, a name the guard refuses 0 ; before 291, after or between 29
+P3 v6 an open file deleted: 44 writes, 844 cuts: no mount 0, not clean 0, a file named twice in the two folders 0, a name the guard refuses 0 ; before 291, after or between 553
+P3 v6 a file of a long name: 20 writes, 328 cuts: no mount 0, not clean 0, a file named twice in the two folders 0, a name the guard refuses 0 ; before 299, after or between 29
+P3 v6 five moves in one commit: 59 writes, 640 cuts: no mount 0, not clean 0, a file named twice in the two folders 0, a name the guard refuses 0 ; before 611, after or between 29
+P3 v7 a file to another folder: 17 writes, 301 cuts: no mount 0, not clean 0, a file named twice in the two folders 0, a name the guard refuses 0 ; before 291, after or between 10
+P3 v7 a file over one in another folder: 22 writes, 341 cuts: no mount 0, not clean 0, a file named twice in the two folders 0, a name the guard refuses 0 ; before 331, after or between 10
+P3 v7 a save: 47 writes, 825 cuts: no mount 0, not clean 0, a file named twice in the two folders 0, a name the guard refuses 0 ; before 275, after or between 550
+P3 v7 a folder to another folder: 17 writes, 301 cuts: no mount 0, not clean 0, a file named twice in the two folders 0, a name the guard refuses 0 ; before 291, after or between 10
+P3 v7 an open file deleted: 42 writes, 825 cuts: no mount 0, not clean 0, a file named twice in the two folders 0, a name the guard refuses 0 ; before 291, after or between 534
+P3 v7 a file of a long name: 18 writes, 309 cuts: no mount 0, not clean 0, a file named twice in the two folders 0, a name the guard refuses 0 ; before 299, after or between 10
+P3 v7 five moves in one commit: 57 writes, 621 cuts: no mount 0, not clean 0, a file named twice in the two folders 0, a name the guard refuses 0 ; before 611, after or between 10
+P3 all: 15420 cuts
+=== 5
+P5 v7, each of 32,768 bits of /settings/display.toml's inode block (175 bytes used): {"a save fails without any guard": 504, "a save goes through without the guard, refused by A": 88, "a save goes through without the guard, refused by AB": 64, "saved under all": 32112}
+P5   bit 1114: the inode says Some("display.") in 5 ; rename: Err("Corrupt volume: damaged inode record: it is not rewritten")
+P5   bit 1115: the inode says Some("disp") in 5 ; rename: Err("Corrupt volume: damaged inode record: it is not rewritten")
+P5   2 refused: contents kept true, .new left over false, delete goes false, written in place and then saved false, renamed away and back then saved false, renamed away and a new one saved false, the check names it true, repair then saved true
+P5   150 refused: contents kept true, .new left over false, delete goes false, written in place and then saved false, renamed away and back then saved true, renamed away and a new one saved true, the check names it true, repair then saved true
+P5 v5, each of 32,768 bits of /settings/display.toml's inode block (91 bytes used): {"a save fails without any guard": 417, "saved under all": 32351}
+=== 6
+P6 v5, two folders damaged (way 0), accepted in order [0, 1]: ["wrote false", "wrote true"], clean true; files with two names 8 Some(["p/found-15", "q/file 0"]); refused by the guard 0 ; contents missing 0
+P6 v5, two folders damaged (way 1), accepted in order [0, 1]: ["wrote false", "wrote true"], clean true; files with two names 8 Some(["p/found-15", "q/file 0"]); refused by the guard 0 ; contents missing 0
+P6 v5, two folders damaged (way 2), accepted in order [0, 1]: ["wrote false", "wrote true"], clean true; files with two names 0 None; refused by the guard 0 ; contents missing 0
+P6 v5, two folders damaged (way 0), accepted in order [1, 0]: ["wrote false", "wrote true"], clean true; files with two names 8 Some(["p/file 0", "q/found-7"]); refused by the guard 0 ; contents missing 0
+P6 v5, two folders damaged (way 1), accepted in order [1, 0]: ["wrote false", "wrote true"], clean true; files with two names 8 Some(["p/file 0", "q/found-7"]); refused by the guard 0 ; contents missing 0
+P6 v5, two folders damaged (way 2), accepted in order [1, 0]: ["wrote false", "wrote true"], clean true; files with two names 0 None; refused by the guard 0 ; contents missing 0
+P6 v7, two folders damaged (way 0), accepted in order [0, 1]: ["wrote false", "wrote true"], clean true; files with two names 0 None; refused by the guard 0 ; contents missing 0
+P6 v7, two folders damaged (way 1), accepted in order [0, 1]: ["wrote false", "wrote true"], clean true; files with two names 0 None; refused by the guard 0 ; contents missing 0
+P6 v7, two folders damaged (way 2), accepted in order [0, 1]: ["wrote false", "wrote true"], clean true; files with two names 0 None; refused by the guard 0 ; contents missing 0
+P6 v7, two folders damaged (way 0), accepted in order [1, 0]: ["wrote false", "wrote true"], clean true; files with two names 0 None; refused by the guard 0 ; contents missing 0
+P6 v7, two folders damaged (way 1), accepted in order [1, 0]: ["wrote false", "wrote true"], clean true; files with two names 0 None; refused by the guard 0 ; contents missing 0
+P6 v7, two folders damaged (way 2), accepted in order [1, 0]: ["wrote false", "wrote true"], clean true; files with two names 0 None; refused by the guard 0 ; contents missing 0
