@@ -82,9 +82,15 @@ struct Key {
     /// It has a parameter set that was read, and the type of its picture is an entry one.
     sets: bool,
     entry: bool,
-    /// The last marked picture was an entry one: in a file that marks every sample the marks say nothing.
+    /// The last marked picture was an entry one: where others are marked the marks say nothing.
     trusted: bool,
-    /// A marked one was parameter sets alone: its picture is the next one, if that is an entry one, or is not there.
+    /// A picture that is not marked came behind the last one that is: the next marked sample begins another group, and if it is empty that one's first
+    /// picture is gone. Right behind a marked picture it may as well be a dropped one, in a file that marks every sample: the next picture tells, for
+    /// such a file marks that one too, and another file does not (SR10967). And whether any picture was not marked so far.
+    followed: bool,
+    mixed: bool,
+    /// A marked one was parameter sets alone, or it stands right behind a marked picture: its picture is the next one, if that is marked or is
+    /// an entry one, or is not there.
     owed: bool,
     /// It was not there, and is counted with the next that is lost.
     missing: bool,
@@ -246,7 +252,7 @@ impl Decoder {
             dropped: false,
             cut: false,
             holds: Holds::NoPicture,
-            key: Key { trusted: true, ..Key::default() },
+            key: Key { trusted: true, followed: true, ..Key::default() },
             shown_sps: 0,
             unread: false,
             whole: false,
@@ -320,7 +326,9 @@ impl Decoder {
             Some(_) => {}
             None => {
                 // the order count of none goes by one of these types, and none is an entry (8.3.1; SR10968)
-                self.cut |= !matches!(ty, Some(0 | 2 | 4 | 6..=9));
+                if !matches!(ty, Some(0 | 2 | 4 | 6..=9)) {
+                    (self.cut, self.key.owed) = (true, false); // this one may be the one that is owed, and nothing is left to let go of
+                }
                 self.skip_rasl &= ty.is_some_and(|t| t != CRA_NUT); // a lost CRA's leading pictures are not the last one's: they are lost, and counted
             }
         }
@@ -368,7 +376,8 @@ impl Decoder {
         self.prev_tid0_poc = 0;
         self.lost = None;
         (self.lost_run, self.begun, self.dropped, self.cut, self.holds) = (0, None, false, false, Holds::NoPicture);
-        self.key = Key { trusted: self.key.trusted, ..Key::default() };
+        let k = self.key;
+        self.key = Key { trusted: k.trusted, followed: k.mixed, mixed: k.mixed, ..Key::default() };
         self.settle();
     }
 
@@ -487,10 +496,10 @@ impl Decoder {
         let k = self.key;
         (self.key.marked, self.key.sets, self.key.entry) = (false, false, false);
         match core::mem::take(&mut self.holds) {
-            Holds::Slice if k.marked => self.key.trusted = k.entry,
-            Holds::NoPicture if k.marked && k.trusted && k.sets => self.key.owed = true,
+            Holds::Slice if k.marked => (self.key.trusted, self.key.followed) = (k.entry, false),
+            Holds::Slice => (self.key.followed, self.key.mixed) = (true, true),
+            Holds::NoPicture if k.marked && k.trusted && (k.sets || !k.followed) => self.key.owed = true,
             Holds::NoPicture if !(k.marked && k.trusted) => {}
-            Holds::Slice => {}
             _ => {
                 self.lose(None);
                 self.lost.get_or_insert(Error::Invalid("an access unit without a picture"));
@@ -711,7 +720,7 @@ impl Decoder {
         let first = rbsp.first().is_some_and(|b| b & 0x80 != 0);
         if first {
             self.finish_picture();
-            if core::mem::take(&mut self.key.owed) && !nal.is_irap() {
+            if core::mem::take(&mut self.key.owed) && !nal.is_irap() && !self.key.marked {
                 (self.cut, self.skip_rasl, self.key.missing) = (true, false, true);
             }
         }

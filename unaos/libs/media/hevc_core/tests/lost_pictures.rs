@@ -385,6 +385,37 @@ fn a_marked_sample_without_a_picture_lets_go_of_the_old_ones() {
     }
 }
 
+/// SR10967: the same behind a group of one picture: two marked samples in a row, the second empty. The next picture is not marked, so the file does not
+/// mark every one, and the empty one was the first picture of a group.
+#[test]
+fn a_marked_sample_without_a_picture_behind_a_group_of_one() {
+    let both = |u: Vec<u8>| (sample(&u), u);
+    let p = |poc| both(inter(1, poc, &[-1], &[], 4));
+    for by_length in [true, false] {
+        for odd in [both(vec![]), both(nal(39, &[0x80])), both(sets(0))] {
+            let (mut d, mut shown) = (decoder(0), Vec::new());
+            d.end_access_unit();
+            let film = [(true, both(intra(19, 0, 50, 4))), (true, odd), (false, p(1)), (false, p(2)), (true, both(intra(19, 0, 60, 4))), (false, p(1))];
+            for (k, (key, data)) in film.iter().enumerate() {
+                d.set_tag(k as i64);
+                assert_eq!(marked(&mut d, by_length, *key, data).is_err(), k == 2 || k == 3, "{k}");
+                shown.extend(d.take_frames().iter().map(|f| (f.tag, f.planes[0][0])));
+            }
+            assert_eq!((shown, d.lost_pictures()), (vec![(0, 50), (4, 60), (5, 60)], 3), "by length {by_length}");
+        }
+    }
+}
+
+/// SR10967: a missing entry picture is counted once, though the next sample cannot be read either.
+#[test]
+fn a_missing_picture_is_not_counted_twice() {
+    let mut d = decoder(0);
+    for (key, data, lost) in [(true, sample(&intra(19, 0, 50, 4)), 0), (false, sample(&inter(1, 1, &[-1], &[], 4)), 0), (true, sample(&sets(0)), 0), (false, vec![0, 0, 9, 9, 0x26], 1), (false, sample(&inter(1, 1, &[-1], &[], 4)), 2)] {
+        d.set_key(key);
+        assert_eq!((d.decode_sample(&data).is_err(), d.lost_pictures()), (lost > 0, lost));
+    }
+}
+
 /// SR10967: marks that say nothing of a loss: on parameter sets before the entry picture they belong to, and on every sample of a file.
 #[test]
 fn a_mark_alone_is_no_loss() {
@@ -410,7 +441,7 @@ fn a_mark_alone_is_no_loss() {
         let mut d = decoder(0);
         let mut n = 0;
         for (tag, data) in film(3) {
-            if tag % 10 > 1 {
+            if tag > 0 {
                 assert_eq!(marked(&mut d, by_length, true, &both(vec![])), Ok(()), "before {tag}");
             }
             assert_eq!(marked(&mut d, by_length, true, &both(data)), Ok(()), "{tag}");
