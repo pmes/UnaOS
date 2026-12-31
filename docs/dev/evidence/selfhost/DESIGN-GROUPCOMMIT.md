@@ -70,7 +70,7 @@ From a grep of the callers of the changing calls, tests left out. "Now" = durabl
 | video/prtscr.rs, shotmask.rs | wait for the pieces, now at the end | a picture is whole or not there |
 | shell.rs verbs (`mkdir`, `cp`, `mv`, `rm`, `touch`) | wait | as on Linux |
 | quarry dragdrop.rs, folderview.rs, live.rs (move, new folder, rename) | wait | the window shows it; at most 5 s |
-| quarry copy of a file from another disk, before the source is deleted (a move across disks) | now, before the delete | else both copies can be lost |
+| a verb that copies to another disk and then deletes the source (the desktop only copies there, dragdrop.rs:15; the shell's `mv` to be read) | now, before the delete | else both copies can be lost |
 | fs/assoc.rs, filetype.rs, sysleaf.rs, attrsys.rs, attrfacts.rs, appres.rs | wait | the system makes them again at boot |
 | fs/nameindex.rs, geodew.rs | wait | an index, rebuilt |
 | fs/heldhome.rs | now | moves a person's home |
