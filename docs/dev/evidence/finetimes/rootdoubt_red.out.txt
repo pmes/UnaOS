@@ -1,0 +1,22 @@
+c888533f2
+  inode 1 by Some("/"): in doubt, wanted open
+  inode 5 by None: in doubt, wanted open
+  inode 6 by None: in doubt, wanted open
+  inode 11 by Some("/home/old"): in doubt, wanted open
+  inode 7 by None: set aside, wanted set aside
+  inode 8 by None: set aside, wanted set aside
+  inode 9 by None: in doubt, wanted in doubt
+  inode 10 by None: in doubt, wanted in doubt
+  inode 11 by None: in doubt, wanted in doubt
+RED
+WORK
+  inode 1 by Some("/"): open, wanted open
+  inode 5 by None: open, wanted open
+  inode 6 by None: open, wanted open
+  inode 11 by Some("/home/old"): open, wanted open
+  inode 7 by None: set aside, wanted set aside
+  inode 8 by None: set aside, wanted set aside
+  inode 9 by None: in doubt, wanted in doubt
+  inode 10 by None: in doubt, wanted in doubt
+  inode 11 by None: in doubt, wanted in doubt
+GREEN

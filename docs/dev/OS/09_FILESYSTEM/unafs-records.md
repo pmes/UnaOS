@@ -207,12 +207,22 @@ names a block has a block number and a length; a remnant that ends sooner is of 
 NUL. A folder or a system inode whose meta trailer is right behind the record and whose contents go to `size` without a hole has lost
 nothing, whatever follows. **Who may write over stray bytes:** every change of an inode that is read whole (its block is laid down fresh, and
 that is the repair), and `fsck --repair`, also of one not read whole when every block in use has exactly the owners the reference map
-counts. `fsck` names stray bytes and does not call the volume clean. An inode not read whole is read as far as it goes. No other write touches it; deleting it, or saving a
+counts. `fsck` names stray bytes, and they alone are no fault: the volume is clean. (No reader uses them; the installer goes by the
+verdict, and one such bit in the source would come again with every copy.) An inode not read whole is read as far as it goes. No other write touches it; deleting it, or saving a
 new file over its name, releases its own block only; a snapshot's list of blocks names only its own block.
 On a volume with a ROCOMPAT bit the reader does not know such bytes are a later build's and no damage; it is read only there (SR10913).
 The extents of a spill index, of a stored `una:versions` payload and of an attribute have no holes, and a ring's payload ends
 with its last version; anything else is damage. So is a piece of length 0, at block 0, or that starts before the one before it ends:
 a sector that reads as zeros parses as such pieces, and an inode with one is not read whole.
+
+**A list ends where its contents end** (SR10912). The entries of a folder, of the snapshot index and of the reclaim queue fill the
+contents to `size`; a sector of zeros, or a lower count, reads as a list of none or of fewer, and is damage of that inode. A
+name that is not in what can be read of such a list is an error, not "no such name", and the list is not written back. While
+the snapshot index is so, nothing is released: no repair, no drain at mount, no new snapshot. A damaged queue waits, and the volume mounts.
+**An inode that names a parent which does not name it**, nor any other folder does, is named by `fsck` (`nameless_inodes`); the volume is
+not clean, and a repair with nothing in doubt puts it back into that folder under its own name (`found-<id>` if that is taken; into the top
+folder if its own is no more, and there it is the kernel's if it has no `owner`). An inode with parent 0 was given no folder and is not judged; before
+version 6 no inode names its parent, so there only the end of the list is looked at. Children of a damaged folder are not named one by one.
 
 **A repair lowers a count only when no record can have named what it counts.** It lowers none, and frees nothing, while (a) an inode, live
 or of a kept snapshot, is damaged: it does not parse, it names a block that is not its own, its kind is not the one its folder gives,
@@ -224,8 +234,16 @@ contents says nothing.) Those of (b) are legal, so on a volume where every count
 of a damaged file can be deleted and a damaged snapshot dropped; neither releases a block on the word of such a record.
 **What a person decides** (`UnaFS::repair_with`, `unafs fsck --repair`): `--accept` takes a file or folder as it reads now (its holes
 are holes; a record not read whole is laid down fresh without the pieces no writer makes; if its access rows can have been lost and no
-`owner` is left, the owner is `kernel` until someone sets it). `--forget` takes a name and its inode away, `--forget-snapshot` a snapshot, and
-neither releases anything. That is the way for two files that name one block: a plain delete of the wrong one would free the other's.
+`owner` is left, the owner is `kernel` until someone sets it). A folder, or one of the inodes 1 to 4, that does not read whole is made anew
+under the same id: a folder with the entries that still read (its children come back as above; `owner` is `kernel` if its record was lost), the
+index from all inodes, the snapshot index with its entries if only their count was wrong and else empty, the queue and the version ledger empty (the
+ledger is counted again). `--forget` takes a name and its inode away, `--forget-snapshot` a snapshot, and
+neither releases anything. `--accept-inode` and `--forget-inode` do the same by number, for what has no name. What is not damaged cannot be forgotten. That is the way for two files that name one block: a plain delete of the wrong one would free the other's.
+**Every hold has an act that ends it.** A damaged file: `--forget`, or `--accept` if it parses. Its row in the version ledger goes with it, also in a
+plain delete. A file with a hole or a short end beside blocks without an owner: `--accept`. A block counted too low: `--accept` its owner; a repair does not raise
+the count by itself while anything is in doubt, for the low count is the only sign that the owner's pointer may be the wrong one. A folder, inodes 1 to 4:
+`--accept`. A name without an inode: `--forget`. A snapshot, also one whose map does not load (`damaged_snapshots`): `--forget-snapshot`. No act: an inode map or
+reference map of the live volume that does not load; `fsck` ends with the error, which is logged, and writes nothing.
 No snapshot is made over an inode not read whole, `get_attribute` of an access row there is an error, and a name holds no NUL.
 **Not closed:** a piece that parses and points at a wrong block inside the volume is believed by every delete, write and truncate, and
 so are the numbers in the reclaim queue. That needs a check over the record and over the queue.
@@ -234,6 +252,7 @@ so are the numbers in the reclaim queue. That needs a check over the record and 
 An inode is damaged (`damaged_inodes`) when it does not parse or is not read whole, when it names a block past the volume or one
 that another live inode or the maps name, when it names a block the map counts too low while another count would go down, or when
 one of its lists stops short of what follows (a hole, the size) and the block right behind that piece is in use and nobody's.
+Counts that are too high for a block that has an owner are `high_blocks`: room lost, no fault.
 With one damaged inode the repair writes nothing at all (`repaired` false), the blocks without an owner are `held_blocks` and
 stay in use, and the volume is not clean. The way on is to copy out what can be read, delete the file, and repair again. Not
 seen: damage of a time, a size, an attribute's value or a name that leaves every list whole. It frees nothing.
@@ -279,7 +298,9 @@ KATs: `Int(-42)` = `00000000 d6ffffffffffffff`; `String("hello")` = `02000000 05
 `parent`, `name`, `ctime`, `mtime`, `atime` are NOT part of this record (they ride §R7). Small vs
 large: a `Vector` over 64 elements, a `Blob` or `String` over 256 bytes goes to `large_attributes`.
 An access row (`owner`, `grants:*`) is read in its place in `attributes`. One found in `large_attributes`, or missing from an inode
-not read whole (§R3), is a DOUBT and refuses everyone but the kernel (ROWDOUBT, SR10913); only a row in neither map is "no row". The `name` row of a FAT file's access record (up to 765 bytes) is read apart, where it is stored. `fsck`
+not read whole (§R3), is a DOUBT and refuses everyone but the kernel (ROWDOUBT, SR10913); only a row in neither map is "no row".
+The top folder is never a set-aside home, so damage there puts no object below it in doubt: refused are changes directly in it, and objects
+that have no owner row of their own or of a nearer folder. The mount logs it. The `name` row of a FAT file's access record (up to 765 bytes) is read apart, where it is stored. `fsck`
 reads every value stored apart and names those that do not decode, and access rows stored apart, as `damaged_rows`. A value that does
 not decode never stops the set or the removal of that attribute, or the delete of its file.
 KAT: `Inode::new(101, File)` = `6500000000000000 00000000 0000000000000000 0000000000000000
@@ -331,6 +352,7 @@ exceptions named in 3 and 4 (`UnaFS::stamp`). "The last time" is that of §R12a;
    Exception: a clock that a person or a time server set lies 86,400 s or more behind the last time. Then the volume's times were wrong
    and not late: the clock's time is given, the last time goes back to it, and the log says so. Files stamped before that look newer
    than edits after it. A change that is given up does not take the volume back: the next one starts from the last time as it was (SR10916).
+   A time that `set_stamps` hands back in the next change is in use and not given up.
    Nor does one take it forward by a day or more: when the clock then lies a day behind a last time that no commit holds, the last
    committed one stands again. A smaller step goes on, because a program can have read that time.
    A clock that runs from a battery only, or from nothing, never does this.

@@ -109,7 +109,7 @@ fn a_later_builds_part_is_no_damage() {
     b[4056..4064].copy_from_slice(b"UNAFSEA1");
     d.write_block(at, &b).unwrap();
     let mut fs = UnaFS::mount(d).unwrap();
-    // Every block has its owner, so nothing is lost and the volume is not in doubt; it is not clean either.
+    // Every block has its owner, so nothing is lost and the volume is clean, and the bytes are named.
     let rep = fs.fsck(false).unwrap();
     assert_eq!((fs.read_inode(f).unwrap().unread, rep.in_doubt(), rep.is_clean(), rep.stray_inodes), (true, false, true, vec![f]));
     let mut d = fs.into_device();

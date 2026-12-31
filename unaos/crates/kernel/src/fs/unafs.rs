@@ -7468,14 +7468,14 @@ fn sealcache_put(fs: &KernelUnaFS, id: u64, top: u64) {
 /// none and is asked by the path's prefixes. No path, an unreadable level, a cycle: a doubt.
 fn sealed_above(fs: &mut KernelUnaFS, ino: &::unafs::inode::Inode, path: Option<&str>) -> Seal {
     use ::unafs::superblock::ROOT_INODE_ID;
+    if ino.id == ROOT_INODE_ID {
+        return Seal::Open; // never a home, so never set aside: damage there is no doubt about what lies in it (SR10913)
+    }
     if ino.has_row("owner").is_err() {
         return Seal::Doubt; // ROWDOUBT (SR10913): it may have been the seal
     }
     if is_sealed(ino) {
         return Seal::Sealed(ino.clone());
-    }
-    if ino.id == ROOT_INODE_ID {
-        return Seal::Open;
     }
     let first = ino.parent;
     if first != 0 {
@@ -7491,6 +7491,10 @@ fn sealed_above(fs: &mut KernelUnaFS, ino: &::unafs::inode::Inode, path: Option<
         }
         let mut id = first;
         for _ in 0..pathauth_core::SEAL_WALK_MAX {
+            if id == ROOT_INODE_ID {
+                sealcache_put(fs, first, 0);
+                return Seal::Open;
+            }
             let Ok(i) = fs.read_inode(id) else { return Seal::Doubt };
             if i.has_row("owner").is_err() {
                 return Seal::Doubt;
@@ -7498,10 +7502,6 @@ fn sealed_above(fs: &mut KernelUnaFS, ino: &::unafs::inode::Inode, path: Option<
             if is_sealed(&i) {
                 sealcache_put(fs, first, i.id);
                 return Seal::Sealed(i);
-            }
-            if i.id == ROOT_INODE_ID {
-                sealcache_put(fs, first, 0);
-                return Seal::Open;
             }
             if i.parent == 0 {
                 return sealed_by_path(fs, path); // a pre-v6 ancestor
@@ -7518,7 +7518,10 @@ fn sealed_by_path(fs: &mut KernelUnaFS, path: Option<&str>) -> Seal {
     let mut t = p.trim_end_matches('/');
     while let Some(i) = t.rfind('/') {
         t = &t[..i];
-        let Ok(ino) = fs.resolve_path(if t.is_empty() { "/" } else { t }).map_err(|_| ()).and_then(|id| fs.read_inode(id).map_err(|_| ())) else { return Seal::Doubt };
+        if t.is_empty() {
+            break; // the top folder is never set aside
+        }
+        let Ok(ino) = fs.resolve_path(t).map_err(|_| ()).and_then(|id| fs.read_inode(id).map_err(|_| ())) else { return Seal::Doubt };
         if ino.has_row("owner").is_err() {
             return Seal::Doubt;
         }

@@ -1,0 +1,47 @@
+#!/bin/bash
+# rootdoubt_red.sh.txt <commit or WORK> <empty work folder>: SR10913, the top folder in doubt, on the host. Cuts `sealed_above` and
+# `sealed_by_path` out of the kernel's fs/unafs.rs, unchanged but for the crate's path, and asks them about files under a root whose record lost a part. rustc alone.
+set -e
+C=$1; O=$2; F=unaos/crates/kernel/src/fs/unafs.rs
+src() { if [ "$C" = WORK ]; then cat $F; else git show "$C:$F"; fi | sed 's|::unafs::|crate::unafs::|g'; }
+{
+cat <<'R'
+#![allow(dead_code, unused_imports)]
+use std::collections::BTreeMap;
+mod unafs { pub mod inode { pub use crate::Inode; } pub mod superblock { pub const ROOT_INODE_ID: u64 = 1; } }
+mod pathauth_core { pub const SEAL_WALK_MAX: usize = 64; }
+#[derive(Clone)] pub struct Inode { id: u64, parent: u64, sealed: bool, unread: bool }
+impl Inode { fn has_row(&self, _: &str) -> Result<bool, ()> { if self.unread { Err(()) } else { Ok(self.sealed) } } }
+pub struct KernelUnaFS(BTreeMap<u64, Inode>, BTreeMap<&'static str, u64>);
+impl KernelUnaFS {
+    fn read_inode(&self, id: u64) -> Result<Inode, ()> { self.0.get(&id).cloned().ok_or(()) }
+    fn resolve_path(&self, p: &str) -> Result<u64, ()> { self.1.get(p).copied().ok_or(()) }
+}
+enum Seal { Sealed(Inode), Open, Doubt }
+fn is_sealed(i: &Inode) -> bool { i.sealed }
+fn sealcache_get(_: &KernelUnaFS, _: u64) -> Option<u64> { None }
+fn sealcache_put(_: &KernelUnaFS, _: u64, _: u64) {}
+R
+src | awk '/^fn sealed_above\(/{f=1} f{print} f&&/^}$/{exit}'
+src | awk '/^fn sealed_by_path\(/{f=1} f{print} f&&/^}$/{exit}'
+cat <<'R'
+fn main() {
+    // 1 root, damaged; 5 /home; 6 /home/f; 7 /aside, set aside; 8 /aside/g; 9 /torn, damaged; 10 /torn/h; 11 /home/old, of the old form (no parent)
+    let i = |id, parent, sealed, unread| (id, Inode { id, parent, sealed, unread });
+    let mut fs = KernelUnaFS(BTreeMap::from([i(1, 0, false, true), i(5, 1, false, false), i(6, 5, false, false), i(7, 1, true, false),
+        i(8, 7, false, false), i(9, 1, false, true), i(10, 9, false, false), i(11, 0, false, false)]),
+        BTreeMap::from([("/", 1), ("/home", 5), ("/aside", 7), ("/torn", 9)]));
+    let mut bad = 0;
+    for (id, path, want) in [(1, Some("/"), "open"), (5, None, "open"), (6, None, "open"), (11, Some("/home/old"), "open"),
+        (7, None, "set aside"), (8, None, "set aside"), (9, None, "in doubt"), (10, None, "in doubt"), (11, None, "in doubt")] {
+        let ino = fs.read_inode(id).unwrap();
+        let got = match sealed_above(&mut fs, &ino, path) { Seal::Open => "open", Seal::Sealed(_) => "set aside", Seal::Doubt => "in doubt" };
+        println!("  inode {id} by {path:?}: {got}, wanted {want}");
+        bad += (got != want) as i32;
+    }
+    println!("{}", if bad == 0 { "GREEN" } else { "RED" });
+}
+R
+} > "$O/lift.rs"
+rustc --edition 2024 -A warnings -o "$O/lift" "$O/lift.rs"
+echo "$C"; "$O/lift"
