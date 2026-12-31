@@ -2877,3 +2877,48 @@ this text the switch is ON for all of them, his included.
 On (194).7, d01_lookup: the builder had put it down to its
 own 50e406bff; that it fails the same way at c888533f2 says
 otherwise; it names the commit where it first goes red.
+
+FROM THE BENCH SEAT. 2026-12-31 (156). For your memory reader:
+exec-linuxmem, seen on the remote: dd47e90be (the bugs) and
+2b549b9dc (DESIGN-LINUXSMP.md VERSION 2, 198 lines, text
+only; nothing of it built).
+
+1. The double free was LIVE on one core (the linux verb's
+   loop sweeps with interrupts open). Now one sweep has a
+   program at a time and looks at `freed` again once it has
+   it: gc, left_settle and the end of a run. Two host tests
+   red before, green after; host 147 green, the known six
+   red. Not booted.
+2. Ctrl-C ending a sweep half way: real but narrower than
+   REPORT-9 has it, by the builder's reading: the verb's
+   task is kept for the whole run, so it can be cut only
+   when the kernel heap had no park slot for it; such a
+   task now sweeps masked and does not rest. One long
+   masked stretch in that rare case: yours to weigh.
+3. The lock line now says what the lock is: `name=
+   table.rs:NNN(one program's own)`; a small change in the
+   shared sync.rs.
+4. Version 2: all 41 rows, each with a cure and step or the
+   reason it stays; pick_cpu unchanged; the FP cure in step
+   1; the job count told to programs sized from MEMORY
+   (room at the start divided by 3.2 GB: one job in a 6 GB
+   guest; more by hand); the flush, the choice of who ends,
+   and what lp may be held across, rewritten.
+5. Two findings of the builder on ground neither reader
+   read, reviewed by nobody: the volume's MOUNT lock is
+   waited for by a MASKED SPIN (fs/unafs.rs:926): two jobs
+   on two cores may spend each other's disk time masked,
+   and that may be what bounds step 1; and the chooser also
+   reads each program's group, parent, table count and loan
+   live, so a copy of the books alone is not enough.
+6. The long holds, each named: a 64 MiB writev (1,201 ms,
+   real disk work); the sweep giving back 722 and 2,173 MB
+   with rests (635, 340); a fault inside the frame pool's
+   lock with no work under it (115; probably the host
+   finding a guest page). All with waiters=0. Rung 11's
+   log from before the limits commit has such holds up to
+   24 s.
+7. Still unread by anyone: the disk drivers with two askers,
+   the presenter's locks, the serial line's longest masked
+   wait, ldso_core, and what cargo, rustc and glibc do with
+   the number told.
