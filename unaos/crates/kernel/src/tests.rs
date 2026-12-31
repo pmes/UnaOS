@@ -819,7 +819,7 @@ const VERDICTS_REWORDED: u32 = 12;
 
 fn ensure_bootverdicts() {
     static DONE: AtomicBool = AtomicBool::new(false);
-    if !DONE.swap(true, Ordering::AcqRel) { register("verdicts", verdicts_selftest); }
+    if !DONE.swap(true, Ordering::AcqRel) { register("verdicts", verdicts_selftest); #[cfg(any(target_arch = "aarch64", feature = "unafs"))] register("diskcipher", crate::fs::diskcipher::selftest); }
 }
 
 /// `tests verdicts`: how many verdict lines printed before the deferred line on THIS boot.
