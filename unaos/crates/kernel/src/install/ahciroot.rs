@@ -129,12 +129,12 @@ pub fn bind_ssd_root(port: u8) -> bool {
     //
 }
 
-/// `install ssd --write`'s fresh p2: `UnaFS::format` over `first..` (`mib` MiB) on `port`, through the
-/// port write path — so the install grant in the slot (held by the caller) is what admits each sector.
+/// `install ssd --write`'s fresh p2: `UnaFS::format` over `first..` (`mib` MiB) on `t`, the disk on `port` as the caller's
+/// grant admits it.
 /// Returns the volume's 4 KiB block count.
-pub fn format_fresh(port: u8, first: u64, mib: u64) -> Result<u64, &'static str> {
+pub fn format_fresh<T: super::InstallTarget>(t: &mut T, port: u8, first: u64, mib: u64) -> Result<u64, &'static str> {
     ROOT_NONE.set(0); // DONGLEBOOT (B658): a fresh root is being written — walk again next time
-    let dev = crate::fs::unafs::SdSectorDevice::open_on(BlockHandle::Ahci { port }).map_err(|_| "the SSD has no sector device")?;
+    let dev = super::unafsmirror::TargetSectors { t, said: &mut |_| {}, read: 0 };
     let blocks = mib * 256;
     let span = ::unafs::adapter::PartitionSpan { base_lba: first, block_count: blocks };
     let adapter = ::unafs::adapter::BlockAdapter::for_partition(dev, &span);

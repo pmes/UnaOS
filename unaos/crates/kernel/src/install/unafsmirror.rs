@@ -158,11 +158,11 @@ pub fn clone_span<T: InstallTarget>(t: &mut T, src: &Source, cp: &ClonePlan, sai
 }
 
 /// A granted `InstallTarget` seen as the unafs crate's `SectorDevice`, so the crate can mount the copy.
-struct TargetSectors<'a, T: InstallTarget> {
-    t: &'a mut T,
+pub(super) struct TargetSectors<'a, T: InstallTarget> {
+    pub(super) t: &'a mut T,
     /// Told the bytes read so far.
-    said: &'a mut dyn FnMut(u64),
-    read: u64,
+    pub(super) said: &'a mut dyn FnMut(u64),
+    pub(super) read: u64,
 }
 
 impl<T: InstallTarget> SectorDevice for TargetSectors<'_, T> {
