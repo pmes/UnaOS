@@ -128,7 +128,8 @@ fn speed(fs: Option<UnaFS<MemDevice>>, mb: u64) -> (u64, u64) {
 
 /// `tests diskcipher`: a volume is made and given a password; a known pattern is written before and after it. The RAW medium must
 /// not hold the pattern. The password and the words read it back; a wrong password is refused; with the slot zeroed nothing opens.
-/// `:: DISKCIPHER: raw_pattern=0 right=ok words=ok wrong=refused no_password=refused zeroed_slot=refused -> PASS ::`
+/// `:: DISKCIPHER: raw_pattern=0 right=ok words=ok wrong=refused no_password=refused zeroed_slot=refused aes=<same|software-only> -> PASS ::`
+/// `aes=same`: the processor's instructions and the software cipher write and read the same bytes.
 /// Then what the cipher costs on this machine, on a volume in memory: `[diskcipher] KiB/s …` (in QEMU an emulator's numbers).
 pub fn selftest() {
     const PW: &[u8] = b"diskcipher-fixture-pw";
@@ -161,14 +162,42 @@ pub fn selftest() {
     let mut erased = raw.clone();
     erased[512..BLOCK_SIZE as usize].fill(0);
     let zeroed = UnaFS::mount(MemDevice::from_bytes(erased.clone())).is_err() && UnaFS::mount_with(MemDevice::from_bytes(erased), &Unlock::Password(PW)).is_err();
-    let pass = scan && seen == 0 && right && by_words && wrong && none && zeroed;
+    let aes = both_ways();
+    let pass = scan && seen == 0 && right && by_words && wrong && none && zeroed && aes != "DIFFER";
     let w = |ok: bool, yes: &'static str, no: &'static str| if ok { yes } else { no };
     serial_println!(
-        ":: DISKCIPHER: raw_pattern={} right={} words={} wrong={} no_password={} zeroed_slot={} -> {} ::",
-        seen, w(right, "ok", "FAIL"), w(by_words, "ok", "FAIL"), w(wrong, "refused", "OPENS"), w(none, "refused", "OPENS"), w(zeroed, "refused", "OPENS"), w(pass, "PASS", "FAIL")
+        ":: DISKCIPHER: raw_pattern={} right={} words={} wrong={} no_password={} zeroed_slot={} aes={} -> {} ::",
+        seen, w(right, "ok", "FAIL"), w(by_words, "ok", "FAIL"), w(wrong, "refused", "OPENS"), w(none, "refused", "OPENS"), w(zeroed, "refused", "OPENS"), aes, w(pass, "PASS", "FAIL")
     );
     const MB: u64 = 2;
     let plain = speed(UnaFS::format_with_version(MemDevice::with_blocks(2048), 0, VERSION).ok(), MB);
-    let enciphered = speed(made(2048), MB);
-    serial_println!("[diskcipher] KiB/s in memory: plain write={} read={} enciphered write={} read={} aes={} mb={}", plain.0, plain.1, enciphered.0, enciphered.1, aes(), MB);
+    let soft = in_software(|| speed(made(2048), MB));
+    let hard = if crypto_core::aes_hw::enabled() { speed(made(2048), MB) } else { (0, 0) };
+    serial_println!(
+        "[diskcipher] KiB/s in memory, {} MiB: plain write={} read={} software write={} read={} instructions write={} read={} (0: not there)",
+        MB, plain.0, plain.1, soft.0, soft.1, hard.0, hard.1
+    );
+}
+
+/// `f` with the software cipher for every key it expands.
+fn in_software<R>(f: impl FnOnce() -> R) -> R {
+    crypto_core::aes_hw::disable();
+    let r = f();
+    crypto_core::aes_hw::enable(section);
+    r
+}
+
+/// One block sealed and opened by the instructions and by the software, each the other's.
+fn both_ways() -> &'static str {
+    use crypto_core::xts::Xts;
+    if !crypto_core::aes_hw::enabled() {
+        return "software-only";
+    }
+    let key: [u8; 64] = core::array::from_fn(|i| i as u8);
+    let clear: alloc::vec::Vec<u8> = (0..BLOCK_SIZE as usize).map(|i| (i * 7) as u8).collect();
+    let (Ok(hard), Ok(soft)) = (Xts::new(&key), in_software(|| Xts::new(&key))) else { return "DIFFER" };
+    let (mut a, mut b) = (clear.clone(), clear.clone());
+    let sealed = hard.encrypt_unit(9, &mut a).is_ok() && soft.encrypt_unit(9, &mut b).is_ok() && a == b && a != clear;
+    let opened = hard.decrypt_unit(9, &mut b).is_ok() && soft.decrypt_unit(9, &mut a).is_ok() && a == clear && b == clear;
+    if sealed && opened { "same" } else { "DIFFER" }
 }
