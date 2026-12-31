@@ -1364,13 +1364,13 @@ tests! {
         assert!(i.1 == i.3 && h.1 == 0, "ten seconds ago");
     }
 
-    /// SR11040: "when 128 MB were left" is 128 MB on a larger machine too, where a quarter of the reserve is 192.
+    /// SR11040: "when 128 MB were left" is 128 MB on a larger machine too, where a quarter of the reserve is 160.
     f62_the_record_is_of_128_mb {
-        boot(6144);
+        boot(5120); // the host's own limit does not allow 6 GB
         full(700);
-        let hog = new("hog");
+        let _first = new("first");
+        let (hog, late) = (new("hog"), new("late"));
         fill(&hog);
-        let late = new("late");
         assert!(as_task(&late, || oom::again(&mut fs::diskwait::Wait::alone(), None)) && asked(&hog));
         let h = oom::record()[0];
         println!("   the hog took {} MB after the record", (h.3 - h.2) / 256);
