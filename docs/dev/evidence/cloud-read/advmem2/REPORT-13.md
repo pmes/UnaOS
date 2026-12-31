@@ -58,3 +58,19 @@ after each write of at most 256 pages. Underneath it takes the volume's lock lik
 
 **What a cure broke, low.** A program that died with its own lock now stays on the list for good. From then on **every Log Out of that person waits its full 2 s** for it (`table.rs:978-1002`: `gone`, but the lock can
 never be had) and logs "still leaving", which is not so. Cure, one condition: `write_home` passes over an entry whose loss has been told (its fourth field is `u64::MAX`).
+
+## C. `try-spawn.patch`, version 2
+
+**It applies to 4483fda51, all seven files** (`git apply --cached --check` on a separate index; nothing was changed). **Native starts are untouched:** in `sched.rs` it only adds lines, and nobody but the three Linux callers uses them.
+
+| a start that fails at | what goes back | times |
+|---|---|---|
+| the Task's box, the stack, room in the queue or among the sleepers | box and stack by drop; the guard page is not yet touched | once |
+| the push | the Task's drop maps the guard page back (`sched.rs:7838`), then stack and box; `prof` keeps a name under a number never used again | once |
+| `clone_thread`, on either | the task off the process's list (`dismiss`), then `refused`: key, signals, registers, FS, floating-point slot | once |
+| `fork`, on either | `never_ran`: files, loan, pages and tables, FS, registers, floating-point slot, the loader's record; the program's entry goes at the next sweep | once: under the mark, looks at `freed`, off the list last. Another sweep finds it not `gone` until then |
+| the first program | the same, then the session is reset | once. Were the mark refused there, nobody would come after `reset_session`; it cannot be, for `run_path` is kept (`mod.rs:375-382`) |
+
+Sound. **But I would not apply it: it is not needed.** That is my finding, and it goes against what I let pass twice. Every way to it asks first for a heap with **32 MiB free**: `fork`, `clone`, `vfork`, `clone3` at `sys.rs:1302`, a thread
+again with its 44 KB (`thread.rs:268`), the first program when its strings are taken (`elf.rs:194`). A start needs some 44 KB in one piece. To be refused, a heap with 32 MiB free must have no hole of that size. For that the patch
+brings a second copy of the scheduler's start, to be kept alike by hand, `dismiss`, and `never_ran`. **Plainest cure: the check that is there.** If a boot ever shows "no 44 KB with 32 MiB free", take the patch then; it is ready. (PAPER; with several cores the 32 MiB is still some 90 starts for each of 8 cores.)
