@@ -91,5 +91,5 @@ awk 'NR == FNR { if ($1 == "call") seen[$3] = 1; next }
             seen[n] = 1
         }' "$w/kernel_side.txt" "$una" > "$w/counts"
 cat "$w/counts" >> "$w/kernel_side.txt"
-for f in "$w"/*_side.txt; do LC_ALL=C sort -o "$f" "$f"; done
+for f in "$w"/*_side.txt; do LC_ALL=C sort -u -o "$f" "$f"; done
 awk -v side=std -f "$here/abi-diff.awk" "$w/kernel_side.txt" "$w/std_side.txt"

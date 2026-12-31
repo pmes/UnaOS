@@ -14,9 +14,6 @@ pub mod handle;
 pub mod path;
 pub mod tls;
 
-#[cfg(not(target_arch = "x86_64"))]
-compile_error!("std for UnaOS: only x86_64 has its call and entry code so far");
-
 /// A call's answer as an `io::Result`. The raw OS error is the errno as a positive number.
 #[inline]
 pub fn cvt(r: i64) -> io::Result<u64> {
@@ -81,7 +78,17 @@ pub fn home() -> io::Result<String> {
 #[linkage = "weak"]
 #[unsafe(naked)]
 unsafe extern "C" fn _start() -> ! {
-    crate::arch::naked_asm!("xor ebp, ebp", "and rsp, -16", "push 0", "jmp {}", sym start)
+    #[cfg(target_arch = "x86_64")]
+    crate::arch::naked_asm!("xor ebp, ebp", "and rsp, -16", "push 0", "jmp {}", sym start);
+    #[cfg(target_arch = "aarch64")]
+    crate::arch::naked_asm!(
+        "mov x29, xzr",
+        "mov x30, xzr",
+        "mov x9, sp",
+        "and sp, x9, #-16",
+        "b {}",
+        sym start,
+    );
 }
 
 #[cfg(not(test))]
