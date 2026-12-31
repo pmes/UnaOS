@@ -8,7 +8,7 @@ Branch `exec-rmbp-cargo`, 2026-12-31. Follows CARGO-1.md. `R` is the pinned Rust
 | The runner for `x86_64-` and `aarch64-unknown-unaos` | builds and links; 121 and 113 KB |
 | The runner on the test kernel, with the rustc for UnaOS that has no LLVM | @TK@ |
 | Those files against the released rustc's | the same, once two named causes are taken out (section 2) |
-| Lists | 32: the kernels (aarch64, x86_64, Pi 4), both bootloaders, user_blob, 26 of the ring-3 programs |
+| Lists | 32: the kernels (aarch64, x86_64, Pi 4), both bootloaders, user_blob, the x86 `hello.bin` and 25 ELF programs of ring 3 |
 | Machine code by a rustc on UnaOS | NOT RUN: needs LLVM |
 
 ## 1. THE RUNNER
@@ -36,7 +36,7 @@ On the test kernel, with the rustc of `rustctarget/keep`: no LLVM, not optimised
 | core | 649 s | 19 s |
 | compiler_builtins | 111 s | 2 s |
 | alloc | 130 s | 4 s |
-| the 37 other library crates | @T37@ | |
+| the 37 other library crates | 843 s together | |
 | the kernel crate | @TKRN@ | 49 s |
 
 The newer test kernel (`native/testkernel`) stopped the first run after core was written, since it lacks call 98, mapping a file.
@@ -169,7 +169,7 @@ All are permissive but two: **fdt and ucs2 are MPL-2.0**, which asks that their 
 
 - 113 has four arguments, and the x86 convention has four registers: a flag does not fit. The new call has the same four.
 - `EEXIST` if anything has the new name, and then nothing has changed. Otherwise 113's errors. The check and the rename are one step against every other call that makes a name in that folder.
-- In std it is `std::fs::rename_noreplace` (unstable, issue 161427, `R/library/std/src/fs.rs:3223`), which answers "unsupported" on UnaOS today.
+- In std it is `std::fs::rename_noreplace` (unstable, issue 161427, `R/library/std/src/fs.rs:3223`), which std has for UnaOS by call 87.
 - **No caller**: a search of cargo, its vendored crates and the compiler finds none. tempfile's `persist_noclobber` is called by its own tests only; gix-lock, gix-odb and gix-pack use `persist`, which replaces, and that is 113. It is the last of the three.
 
 **(c) The console's width and height: a query on a handle, and no notice of a change.**

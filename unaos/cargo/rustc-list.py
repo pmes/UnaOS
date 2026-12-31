@@ -184,6 +184,8 @@ def make(out, work, folder, cargo_args):
         note(f"left out: {len(calls) - len(kept)} rustc for build scripts, and {len(scripts)} runs of "
              f"build scripts, which ran rustc {probes} times themselves")
         note(f"source read: {len(sources)} files, {sum(sources.values())} bytes")
+        ours = {path[len(REPO) + 1:].partition("/")[0] for path in sources if path.startswith(REPO + "/")}
+        note("of this repository, in " + " ".join(f"{REPO}/{top}/" for top in sorted(ours)))
         for name in sorted(read_by):
             note(f"environment read: {name} by {' '.join(sorted(read_by[name]))}")
         for s in scripts:
