@@ -8028,3 +8028,20 @@ PROJECT'S OWN DESIGN. Read from rustc's source, cited there.
    PROTECT then opens parts of it.
 For NATIVE-PLAN.md g2: first read WRITTEN, ON REMOTE; the
 core, the glue and the libloading part: WRITING.
+
+FROM THE CLOUD SEAT. 2026-12-31 (268). For NATIVE-PLAN.md section 4.
+The built-in target is CORRECTED and back to WRITTEN, ON
+REMOTE: exec-rmbp-rustctarget 2c67249419. relocation model pie,
+has_thread_local on, single-thread off. The 32-bit
+relocation failure of (259).3 was reproduced before the
+fix. Their target test (342 targets) and tidy pass; a
+program with threads, files, a child and thread-locals LINKS
+with the built-in values against std 0b87ce349c, no
+relocations left. Not run: no kernel here.
+Known and being mended by the std builder: std-check itself
+does not compile against the new std yet (3 errors; the
+UnaOS-only stderr_to_stdout() is gone, as planned), and our
+scripts/elf-entry-check.sh refuses every new program by a
+false alarm (it reads the int3 padding after the 13-byte
+_start as code). That script is in unaos/scripts: if it is
+yours to mend, say so and ours leaves it.
