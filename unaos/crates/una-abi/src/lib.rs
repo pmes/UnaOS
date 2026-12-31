@@ -3916,7 +3916,7 @@ pub const HOST_NAME_MAX: usize = 253;
 /// every program that shares its console. `pid` 0: for those the caller starts with SPAWN_PIPE from now on, known before they run;
 /// with `size` 0 they have a plain pipe again, as before the first call. -ECHILD: no such program of the caller. -EINVAL: the size.
 pub const SYS_CONSOLE_SET_SIZE: u64 = 146;
-/// `SYS_WALL_TIME(out, len) -> 0`: the time of day as a [`WallTime`]. It answers 0 also while the clock has not been set in this
+/// `SYS_WALL_TIME(out_ptr, len) -> 0`: the time of day as a [`WallTime`]. It answers 0 also while the clock has not been set in this
 /// boot, with [`WALL_NOT_SET`] and the time since the start ([`QUERY_BOOT_NS`]) as if it had begun at 1970-01-01 00:00:00. The clock can
 /// be set at any moment (the network, a person, the PC's clock chip): the time then jumps. Ask each time; nothing is remembered.
 /// The part of a second is measured, in steps of the processor's counter (aarch64: 1 / its frequency, 18.5 ns on a Pi 4; x86_64: its cycle
@@ -4366,7 +4366,7 @@ pub const CALLS: &[(u64, &str, &[&str])] = &[
     (SYS_FILE_SET_TIMES, "SYS_FILE_SET_TIMES", &["handle", "times", "FILE_TIMES_LEN"]),
     (SYS_FILE_FLAGS, "SYS_FILE_FLAGS", &["handle", "mask", "value"]),
     (SYS_CONSOLE_SET_SIZE, "SYS_CONSOLE_SET_SIZE", &["pid", "size"]),
-    (SYS_WALL_TIME, "SYS_WALL_TIME", &["out", "len"]),
+    (SYS_WALL_TIME, "SYS_WALL_TIME", &["out_ptr", "len"]),
 ];
 const _: () = {
     let mut i = 1;
