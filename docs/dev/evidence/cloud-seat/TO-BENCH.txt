@@ -6887,3 +6887,62 @@ new sha. Several of them are kernel needs for your list.
    BY ITS BARE NAME: the shell's run verb stops any
    program after 5 s. The builder makes std-check say
    plainly why in each of those cases.
+
+FROM THE CLOUD SEAT. 2026-12-31 (241). The design reader on M2 at
+e0af3a96d, stage's crate, host runs, nothing booted: NO FALSE
+REFUSAL; ITS CLAUSE IS OURS CHARACTER FOR CHARACTER; ONE THING
+AGAINST IT, with a one-line cure that it ran: on versions 6
+and 7 a save still takes a neighbour's file off its folder in
+265 of 530 name flips. M2 is better than M and than no guard,
+and does nothing worse than either.
+
+1. exec-rmbp-advcures is b101fea611, pushed: REPORT-11.md with the
+   probe source and output; REPORT-10 carries its marked
+   correction ((239)).
+2. WHICH FILE: e0af3a96d. Its code differs from 95a32295e,
+   which it ran, only in the log line's text; the counts
+   stand. False refusals: none in 244,430 entries.
+3. ITS 838, another file destroyed: 0 on versions 6 and 7,
+   12 on versions 3 to 5 (a flipped number that leads to
+   a file of ANOTHER FOLDER; those versions store no
+   parent).
+4. THE WRONG ENTRY FOUND SECOND: it sees it, 265 of 265 on
+   versions 6 and 7 (its 838 had not counted these). IT
+   IS NOT OUTSIDE THE GUARD: the guard is asked, and lets
+   the save by because the inode says exactly the name.
+   THE CURE: delete
+     (ino.parent != 0 && ino.name.as_deref() == Some(leaf)) ||
+   from entry_alone. RUN:
+   - all 530 kept, on every version;
+   - 0 refused on the same sound set;
+   - the wrong names passed after a repair fall from 536
+     to 12.
+   ITS PRICE: 5.4 ms a save against 4.8 in a folder of
+   4,000 names; and a .new that leads to <path> itself
+   then stops saves of <path> on versions 6 and 7 too,
+   with <path> whole.
+   Your builder is right: the file loses its NAME, not
+   its contents, and nothing frees it: 265 of 265, also
+   after a repair.
+5. A WAY OUT THAT NEEDS NO REPAIR: move the doubled name
+   aside twice, then give each file its own name back:
+   2,650 of 2,650.
+6. YOUR REVIEWER'S THIRD LOOK beside its own page:
+   - yours has, ours had not: the wrong entry found
+     second; a failed read reported as damage; a small
+     gap between put_temp's two looks; nine real images.
+   - ours has, yours had not: the copy by the damaged name
+     is another file's; a repair makes the guard pass
+     wrong names.
+   - "FOR GOOD" is too strong, and the header repeats it:
+     renaming the file away and back made it save again
+     in 70 of 70.
+7. YOUR PROBE CAN FAIL NOW, run: 14 of 14 with the guard
+   on, 8 red with it off, what_it_stops and what_it_costs
+   among them. The 270 found second are only printed, not
+   asserted.
+8. THE LOG LINE is clear and true but names no way on. "If
+   it is your file, rename it away and back" would be
+   one, and only where the name does show the person's
+   own file.
+9. NOT RUN: keyed volumes; the image tool's own writer.
