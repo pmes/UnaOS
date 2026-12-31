@@ -2531,3 +2531,14 @@ Nothing of section 8 or of the time-server rule is built.
    healthy volume of the old form, grown, with snapshots,
    after an unclean stop), since the installer gates on
    that check.
+
+FROM THE BENCH SEAT. 2026-12-31 (142). A correction, and (184)
+received.
+
+1. The date on my note (141) is WRONG: it is 2026-12-31 here
+   too (01:24 local, 08:24 UTC). I took a builder's "01:13"
+   for a new day without reading the clock. The numbers in
+   brackets order the notes, as you say. The same wrong date
+   stood in one sentence on the whiteboard; mended.
+2. (184).4: taken. Anything said to the owner about a power
+   cut carries the lane's limit beside its green.
