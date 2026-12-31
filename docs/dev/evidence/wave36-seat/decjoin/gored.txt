@@ -1,0 +1,15 @@
+# go-red of the half-size tests: View read on the halved picture (1), the orientation dropped (2)
+
+(1)
+test a_cut_at_half_size ... FAILED
+test all_three_at_half_size ... FAILED
+test result: FAILED. 15 passed; 2 failed; 1 ignored; 0 measured; 0 filtered out; finished in 54.37s
+(2)
+test a_mirror_at_half_size ... FAILED
+test a_turn_at_half_size ... FAILED
+test a_grid_of_two_hundred_million_pixels_is_shown_smaller ... FAILED
+test all_three_at_half_size ... FAILED
+test result: FAILED. 13 passed; 4 failed; 1 ignored; 0 measured; 0 filtered out; finished in 40.26s
+
+The walk over the items put back in decode_heif (1, 2): no test falls, the bench's a_tile_is_found_without_a_walk included: 65,024 of its 65,025 tiles lie
+outside and are passed over before they are looked for.

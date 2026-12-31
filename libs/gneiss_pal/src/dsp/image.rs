@@ -36,43 +36,96 @@ pub use demux_core::heif::is_avif;
 /// image has `orientation` 1.
 #[cfg(any(feature = "hevc", feature = "av1"))]
 pub fn decode_heif(bytes: &[u8]) -> Result<Image, Error> {
+    super::room::turns(Error::OutOfMemory, || heif_once(bytes, super::room::host()))
+}
+
+/// [`decode_heif`] in the room its caller states (SR10773): never more than `room`, and less where the picture's size allows less.
+#[cfg(any(feature = "hevc", feature = "av1"))]
+pub fn decode_heif_within(bytes: &[u8], room: budget_core::Budget) -> Result<Image, Error> {
+    heif_once(bytes, room)
+}
+
+/// CODECSIZE (SR10637): [`decode_heif`] for a caller who may go away: soon after `asker` has it ends with [`GONE`].
+#[cfg(any(feature = "hevc", feature = "av1"))]
+pub fn decode_heif_until(bytes: &[u8], asker: &std::sync::Arc<super::room::Asker>) -> Result<Image, Error> {
+    super::room::until(asker, || decode_heif(bytes))
+}
+
+/// The answer to a caller who went away.
+pub const GONE: Error = Error::Unsupported("heif: stopped, nobody waits for it");
+
+/// A refusal that is a whole sentence, for a person: Facet shows it as it stands (SR10760).
+pub const ODD_PARTS: &str = "This picture is very large, and UnaOS cannot make the parts it is stored in smaller yet.";
+
+/// One go of [`decode_heif`].
+#[cfg(any(feature = "hevc", feature = "av1"))]
+fn heif_once(bytes: &[u8], host: budget_core::Budget) -> Result<Image, Error> {
     use demux_core::heif::{self, ItemKind};
     let h = heif::parse_heif(bytes).map_err(heic_demux_err)?;
     let primary = h.item(h.primary).ok_or(Error::Malformed("heif: primary item missing"))?;
+    let mut room = still_room(host, primary.ispe, 1, (0, 0));
+    // by how much the picture is made smaller, and its whole size
+    let (mut by, mut full) = (1, None);
     let (mut w, mut ht, mut rgba) = match primary.kind {
-        ItemKind::Hvc1 | ItemKind::Av01 => heif_tile(&h, bytes, primary, None)?,
+        ItemKind::Hvc1 | ItemKind::Av01 => heif_tile(&h, bytes, primary, None, &mut room)?,
         ItemKind::Grid => {
             let g = heif::parse_grid(&h.data(bytes, primary).map_err(heic_demux_err)?).map_err(heic_demux_err)?;
-            heic_dims(g.width, g.height)?;
+            // READFIX (SR10755): a grid past MAX_PIXELS, up to four times that (a phone's 200 Mpx), is made at half its size, tile by
+            // tile: `by` is 2. Its tiles are no larger than ever, and its shown size is what is made.
+            by = if g.width as u64 * g.height as u64 > MAX_PIXELS as u64 { 2 } else { 1 };
+            full = Some((g.width, g.height));
+            if g.width.max(g.height) > MAX_DIM {
+                return Err(Error::TooLarge);
+            }
+            heic_dims(g.width.div_ceil(by), g.height.div_ceil(by))?;
             if primary.dimg.len() != (g.rows * g.columns) as usize {
                 return Err(Error::Malformed("heif: grid tile count is not rows x columns"));
             }
-            let (gw, gh) = (g.width as usize, g.height as usize);
+            let (gw, gh) = (g.width.div_ceil(by) as usize, g.height.div_ceil(by) as usize);
+            // one room for the whole grid: a tile listed again is paid for again
+            let one = h.item(primary.dimg.first().copied().unwrap_or(0)).and_then(|t| t.ispe).unwrap_or((512, 512));
+            room = still_room(host, Some((g.width, g.height)), primary.dimg.len() as u64, one);
+            // HEVCJOIN (SR10778): the canvas is asked of the room before it is made
+            if (gw * gh * 4) as u64 > room.max_bytes {
+                return Err(Error::TooLarge);
+            }
+            room = room.less((gw * gh * 4) as u64);
             let mut canvas = Vec::new();
             canvas.try_reserve_exact(gw * gh * 4).map_err(|_| Error::OutOfMemory)?;
             canvas.resize(gw * gh * 4, 0);
-            let mut size = None;
+            // READFIX (SR10760): the items by their numbers, the first of a number first: there may be 65,536 tiles to find among as many
+            let mut by_id = Vec::new();
+            by_id.try_reserve_exact(h.items.len()).map_err(|_| Error::OutOfMemory)?;
+            by_id.extend(h.items.iter().enumerate().map(|(i, t)| (t.id, i)));
+            by_id.sort_unstable();
+            let mut size: Option<(u32, u32)> = None;
             for (i, &id) in primary.dimg.iter().enumerate() {
-                let tile = h.item(id).ok_or(Error::Malformed("heif: grid tile item missing"))?;
+                let (col, row) = (i % g.columns as usize, i / g.columns as usize);
+                // READFIX (SR10752): a tile that begins at the picture's edge or past it shows nothing, and is not decoded
+                if size.is_some_and(|(tw, th)| col as u64 * tw as u64 >= g.width as u64 || row as u64 * th as u64 >= g.height as u64) {
+                    continue;
+                }
+                let found = by_id.get(by_id.partition_point(|e| e.0 < id)).filter(|e| e.0 == id);
+                let tile = found.map(|e| &h.items[e.1]).ok_or(Error::Malformed("heif: grid tile item missing"))?;
                 if !matches!(tile.kind, ItemKind::Hvc1 | ItemKind::Av01) {
                     return Err(Error::Unsupported("heif: grid tile is not an hvc1 / av01 item"));
                 }
-                let (tw, th, px) = heif_tile(&h, bytes, tile, primary.nclx)?;
+                let (tw, th, px) = heif_tile(&h, bytes, tile, primary.nclx, &mut room)?;
                 if *size.get_or_insert((tw, th)) != (tw, th) {
                     return Err(Error::Malformed("heif: grid tiles differ in size"));
                 }
                 if (tw * g.columns) < g.width || (th * g.rows) < g.height {
                     return Err(Error::Malformed("heif: grid tiles do not cover the output"));
                 }
-                let (tw, th) = (tw as usize, th as usize);
-                let (x0, y0) = ((i % g.columns as usize) * tw, (i / g.columns as usize) * th);
+                let (tw, th, px) = if by == 1 { (tw as usize, th as usize, px) } else { halved(tw as usize, th as usize, px)? };
+                let (x0, y0) = (col * tw, row * th);
                 for row in 0..th.min(gh.saturating_sub(y0)) {
                     let n = tw.min(gw.saturating_sub(x0)) * 4;
                     let d = ((y0 + row) * gw + x0) * 4;
                     canvas[d..d + n].copy_from_slice(&px[row * tw * 4..row * tw * 4 + n]);
                 }
             }
-            (g.width, g.height, canvas)
+            (gw as u32, gh as u32, canvas)
         }
         ItemKind::Exif => return Err(Error::Malformed("heif: the primary item is Exif metadata")),
         ItemKind::Other(k) => {
@@ -84,11 +137,20 @@ pub fn decode_heif(bytes: &[u8]) -> Result<Image, Error> {
             }));
         }
     };
-    let v = heif::View::of(w, ht, &primary.transforms).ok_or(Error::Malformed("heif: clap outside the image"))?;
-    if (v.x, v.y, v.w, v.h) != (0, 0, w, ht) {
-        let row = |r: u32| ((r * w + v.x) as usize * 4)..((r * w + v.x + v.w) as usize * 4);
-        rgba = (v.y..v.y + v.h).flat_map(|r| &rgba[row(r)]).copied().collect();
-        (w, ht) = (v.w, v.h);
+    // HEIF-IMIR (SR1698) over SR10755's half size (DECJOIN SR2235): the file speaks of the whole picture's pixels, so its rectangle is read there and
+    // then halved: from the pixel its corner lies in, and a half pixel at its end is a whole one.
+    let (fw, fh) = full.unwrap_or((w, ht));
+    let v = heif::View::of(fw, fh, &primary.transforms).ok_or(Error::Malformed("heif: clap outside the image"))?;
+    let (x, y) = (v.x / by, v.y / by);
+    let (cw, ch) = (v.w.div_ceil(by).min(w - x), v.h.div_ceil(by).min(ht - y));
+    if (x, y, cw, ch) != (0, 0, w, ht) {
+        let mut out = Vec::new();
+        out.try_reserve_exact(cw as usize * ch as usize * 4).map_err(|_| Error::OutOfMemory)?;
+        for row in y..y + ch {
+            let o = (row as usize * w as usize + x as usize) * 4;
+            out.extend_from_slice(&rgba[o..o + cw as usize * 4]);
+        }
+        (w, ht, rgba) = (cw, ch, out);
     }
     // HEIF-NCLX-WIDE (LEDGER SR1788): colours stated by code points, where no profile states them (a profile is the
     // caller's to run); the photo's own, else its first tile's.
@@ -112,6 +174,98 @@ pub fn decode_heif(bytes: &[u8]) -> Result<Image, Error> {
     Ok(img)
 }
 
+/// READFIX (SR10755): a tile at half its size, each pixel the mean of four, in the tile's own buffer.
+#[cfg(any(feature = "hevc", feature = "av1"))]
+fn halved(tw: usize, th: usize, mut px: Vec<u8>) -> Result<(usize, usize, Vec<u8>), Error> {
+    if tw % 2 != 0 || th % 2 != 0 {
+        return Err(Error::Unsupported(ODD_PARTS)); // its neighbours would share a pixel
+    }
+    let (w, h) = (tw / 2, th / 2);
+    for y in 0..h {
+        for x in 0..w {
+            for c in 0..4 {
+                let i = (2 * y * tw + 2 * x) * 4 + c;
+                let sum = px[i] as u16 + px[i + 4] as u16 + px[i + tw * 4] as u16 + px[i + tw * 4 + 4] as u16;
+                px[(y * w + x) * 4 + c] = ((sum + 2) / 4) as u8; // never past what is still to be read
+            }
+        }
+    }
+    px.truncate(w * h * 4);
+    Ok((w, h, px))
+}
+
+/// The words of a core's refusal that a person reads: without the tag of a ledger row behind them.
+#[cfg(any(feature = "hevc", feature = "av1"))]
+fn plain(s: &'static str) -> &'static str {
+    let tag = |t: &str| t.strip_suffix(')').is_some_and(|t| t.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'-'));
+    s.rsplit_once(" (").filter(|(_, t)| tag(t)).map_or(s, |(words, _)| words)
+}
+
+/// SR10636, SR10637: what an HEIF still may make, hold and do, from the size its container states (`None`: as many pixels as any
+/// still here), over `host`'s room. An `ispe` is the size of the picture that is shown, so a stream whose frames are
+/// larger is refused before one is made. The work is three times one HEVC picture's with every tool on, with a row and a column of
+/// `tile`s past the edge, and one small picture's for each tile; a file that needs more is refused. A caller who may go away has
+/// [`decode_heif_until`]. DECJOIN (SR2234): av1_core here has no budget, so AV1's own bytes and work are not asked: of an AVIF only the
+/// canvas, the tiles listed and the bytes put together are.
+#[cfg(any(feature = "hevc", feature = "av1"))]
+fn still_room(host: budget_core::Budget, stated: Option<(u32, u32)>, tiles: u64, tile: (u32, u32)) -> budget_core::Budget {
+    const MOST: u64 = MAX_PIXELS as u64;
+    let stated = stated.filter(|&(w, h)| w != 0 && h != 0);
+    let pixels = stated.map_or(MOST, |(w, h)| w as u64 * h as u64).min(MOST);
+    let host = host.with_output(pixels).with_bytes(host.max_bytes.min(48 * pixels + (64 << 20)));
+    #[cfg(feature = "hevc")]
+    let host = {
+        let past = |a: u32, t: u32| a as u64 + t.min(a.max(1024)) as u64;
+        let coded = stated.map_or(MOST, |(w, h)| past(w, tile.0).saturating_mul(past(h, tile.1))).min(4 * MOST);
+        // a grid made at half its size (SR10755) has one picture's: a third more than the largest whole one, not four times
+        let times = if stated.is_some_and(|(w, h)| w as u64 * h as u64 > MOST) { 1 } else { 3 };
+        host.with_work(times * hevc_core::picture_work(8192, (coded / 8192) as u32 + 1) + tiles * hevc_core::picture_work(64, 64))
+    };
+    #[cfg(not(feature = "hevc"))]
+    let _ = (tiles, tile);
+    host
+}
+
+/// `room` for one item: the size its own box says, be it a tile that reaches past a small grid or one of a large grid (SR2114, SR10760); an
+/// HEVC picture reaches `past` what it shows by a coding tree block. The bytes are 48 a pixel of it, and `beside`.
+#[cfg(feature = "hevc")]
+fn item_room(room: &budget_core::Budget, ispe: Option<(u32, u32)>, past: u64, beside: u64) -> budget_core::Budget {
+    ispe.filter(|&(w, _)| w != 0).map_or(*room, |(w, h)| {
+        // MAX_PIXELS is for what is shown, and `heic_dims` holds the box to it. A picture is coded in whole blocks: past it the stream has room up to
+        // the next multiple of 64 a side, the largest smallest-coding-block there is, and none beside that (SR2114, SR10785, SR10789)
+        let blocks = |a: u32| (a as u64).next_multiple_of(64);
+        let most = blocks(w).saturating_mul(blocks(h)).max(MAX_PIXELS as u64);
+        let n = (w as u64 + past).saturating_mul(h as u64 + past).min(most);
+        room.with_output(n).with_bytes(room.max_bytes.min(n.saturating_mul(48).saturating_add(beside)))
+    })
+}
+
+/// READFIX (SR10760): what is done with an item's bytes beside decoding them, each time it is listed: its extents put together, its
+/// lengths gone through.
+#[cfg(any(feature = "hevc", feature = "av1"))]
+fn pay_for_bytes(item: &demux_core::heif::Item, room: &mut budget_core::Budget) -> Result<(), Error> {
+    let mut pay = |n: u64| {
+        room.max_work = room.max_work.checked_sub(n).ok_or(refused(budget_core::Refused::Work))?;
+        Ok(())
+    };
+    let extents = item.extents.as_deref().unwrap_or(&[]);
+    pay(16 * extents.len() as u64)?;
+    let record = item.hvcc.as_ref().or(item.av1c.as_ref()).map_or(0, |r| r.len() as u64);
+    pay(extents.iter().fold(record, |n, e| n.saturating_add(e.1 as u64)))
+}
+
+/// A good picture perhaps, and not for here: said so, never "malformed".
+#[cfg(any(feature = "hevc", feature = "av1"))]
+fn refused(r: budget_core::Refused) -> Error {
+    use budget_core::Refused;
+    match r {
+        Refused::Output | Refused::Bytes => Error::TooLarge,
+        Refused::Memory => Error::OutOfMemory,
+        Refused::Work => Error::Unsupported("heif: too much work for its size"),
+        Refused::Stopped => GONE,
+    }
+}
+
 /// HEIFONE (SR303): one coded image item to straight RGBA through its codec's core — what [`decode_heif`]'s compositor
 /// calls for a primary item and for every grid tile. `fallback` is the grid's `colr` for a tile that carries none.
 #[cfg(any(feature = "hevc", feature = "av1"))]
@@ -120,8 +274,10 @@ fn heif_tile(
     bytes: &[u8],
     item: &demux_core::heif::Item,
     fallback: Option<demux_core::heif::Nclx>,
+    room: &mut budget_core::Budget,
 ) -> Result<(u32, u32, Vec<u8>), Error> {
-    decode_heif_item(item, &h.data(bytes, item).map_err(heic_demux_err)?, fallback)
+    pay_for_bytes(item, room)?;
+    item_pixels(item, &h.data(bytes, item).map_err(heic_demux_err)?, fallback, room)
 }
 
 /// HEIF-STREAM-COLOUR (LEDGER SR1834): the (primaries, transfer, matrix) of H.273 the coded picture `data` of `item` states in its
@@ -155,13 +311,20 @@ fn vui_colours(hvcc: &[u8]) -> Option<(u8, u8, u8)> {
 }
 
 /// THUMB-HEIC (SR1680): `item`, an `hvc1` or `av01` one, whose coded bytes are `data`, to straight RGBA: `(width, height,
-/// rgba)`. None of its transforms are applied. [`decode_heif`]'s tiles and thumb_core's (`Host::still`) both.
+/// rgba)`. None of its transforms are applied. thumb_core's (`Host::still`), in the host's room and that of the size its box says (SR2235).
 #[cfg(any(feature = "hevc", feature = "av1"))]
 pub fn decode_heif_item(item: &demux_core::heif::Item, data: &[u8], fallback: Option<demux_core::heif::Nclx>) -> Result<(u32, u32, Vec<u8>), Error> {
+    super::room::turns(Error::OutOfMemory, || item_pixels(item, data, fallback, &mut still_room(super::room::host(), item.ispe, 1, (0, 0))))
+}
+
+/// [`decode_heif_item`] in `room`, whose work it uses up: a grid's tiles have one.
+#[cfg(any(feature = "hevc", feature = "av1"))]
+fn item_pixels(item: &demux_core::heif::Item, data: &[u8], fallback: Option<demux_core::heif::Nclx>, room: &mut budget_core::Budget) -> Result<(u32, u32, Vec<u8>), Error> {
     use demux_core::heif::ItemKind;
+    let _ = &room; // AV1 alone does not ask it
     match item.kind {
         #[cfg(feature = "hevc")]
-        ItemKind::Hvc1 => heic_tile(data, item, fallback),
+        ItemKind::Hvc1 => heic_tile(data, item, fallback, room),
         #[cfg(not(feature = "hevc"))]
         ItemKind::Hvc1 => Err(Error::Unsupported("heif: hvc1 needs gneiss_pal's hevc feature")),
         #[cfg(feature = "av1")]
@@ -196,7 +359,7 @@ fn avif_tile(
 #[cfg(feature = "av1")]
 fn avif_err(e: av1_core::Error) -> Error {
     match e {
-        av1_core::Error::Unsupported(s) => Error::Unsupported(s),
+        av1_core::Error::Unsupported(s) => Error::Unsupported(plain(s)),
         av1_core::Error::Truncated => Error::Truncated,
         av1_core::Error::Invalid(s) => Error::Malformed(s),
     }
@@ -209,17 +372,23 @@ fn heic_tile(
     data: &[u8],
     item: &demux_core::heif::Item,
     fallback: Option<demux_core::heif::Nclx>,
+    room: &mut budget_core::Budget,
 ) -> Result<(u32, u32, Vec<u8>), Error> {
-    let room = item.ispe.map_or(MAX_PIXELS as u64, |(w, ht)| (w as u64 + 64).saturating_mul(ht as u64 + 64).min(MAX_PIXELS as u64)); // SR2114: the box's, and a coding block beside
-    let mut d = hevc_core::Decoder::new(hevc_core::Budget { max_pixels: room, max_bytes: (room * 48 + (1 << 20)).min(4 << 30), ..hevc_core::Budget::for_host() }); // one picture held is 24 bytes a pixel; SR2081: asked before a plane is made; COLOURONE422 (SR359): to_frame carries 4:2:2 / 4:4:4 and both depths; no 4:2:0-only opt-in
-    let rec = item.hvcc.as_deref().ok_or(Error::Malformed("heic: hvc1 item has no hvcC"))?;
     if let Some((w, ht)) = item.ispe {
         heic_dims(w, ht)?;
     }
+    // SR10637: held to `room`, whose work it uses up
+    let mut d = hevc_core::Decoder::new(item_room(room, item.ispe, 64, 1 << 20)); // COLOURONE422 (SR359): to_frame carries 4:2:2 / 4:4:4 and both depths; no 4:2:0-only opt-in
+    let rec = item.hvcc.as_deref().ok_or(Error::Malformed("heic: hvc1 item has no hvcC"))?;
     let nclx = item.nclx.or(fallback);
     d.configure_hvcc(rec).map_err(heic_hevc_err)?;
+    room.max_work = room.max_work.saturating_sub(d.work_done());
     d.decode_sample(data).map_err(heic_hevc_err)?;
     d.flush();
+    if let Some(e) = d.take_lost() {
+        return Err(heic_hevc_err(e));
+    }
+    room.max_work = room.max_work.saturating_sub(d.work_done());
     let mut frames = d.take_frames();
     if frames.len() != 1 {
         return Err(Error::Malformed("heic: an image item must decode to exactly one picture"));
@@ -270,9 +439,10 @@ fn heic_demux_err(e: demux_core::Error) -> Error {
 #[cfg(feature = "hevc")]
 fn heic_hevc_err(e: hevc_core::Error) -> Error {
     match e {
+        hevc_core::Error::Refused(r) => refused(r),
         hevc_core::Error::Truncated => Error::Truncated,
         hevc_core::Error::Invalid(s) => Error::Malformed(s),
-        hevc_core::Error::Unsupported(s) => Error::Unsupported(s),
+        hevc_core::Error::Unsupported(s) => Error::Unsupported(plain(s)),
     }
 }
 
@@ -565,6 +735,14 @@ mod heic_tests {
         assert_eq!((img.width, img.height), (32, 32));
         assert!(img.rgba.chunks_exact(4).all(|p| p == [87, 145, 176, 255]), "{:?}", &img.rgba[..4]);
         assert_ne!(rgb(128, 150, 100), [87, 145, 176, 255]);
+    }
+
+    /// SR10755: a ledger tag is no word of a sentence; other brackets stay.
+    #[test]
+    fn a_refusal_has_no_ledger_tag() {
+        assert_eq!(heic_hevc_err(hevc_core::Error::Unsupported("bit depth above 16 (HEVCREXT-TOOLS)")), Error::Unsupported("bit depth above 16"));
+        assert_eq!(plain("chroma (4:4:4)"), "chroma (4:4:4)");
+        assert_eq!(halved(3, 2, vec![0; 24]).err(), Some(Error::Unsupported(ODD_PARTS)));
     }
 
     #[test]

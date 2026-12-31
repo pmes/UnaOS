@@ -19,6 +19,7 @@ use crate::dsp::demux::{Packet, Timebase, Track};
 
 pub struct HevcDecoder {
     dec: hevc_core::Decoder,
+    film: crate::dsp::room::Film,
     timebase: Timebase,
     /// Samples are length-prefixed (an hvcC was present) rather than Annex B.
     length_prefixed: bool,
@@ -26,6 +27,7 @@ pub struct HevcDecoder {
 
 fn map_err(e: hevc_core::Error) -> DecodeError {
     match e {
+        hevc_core::Error::Refused(r) => super::over(r, &e),
         hevc_core::Error::Unsupported(_) => DecodeError::Unsupported(format!("{e}")),
         _ => DecodeError::Corrupt(format!("{e}")),
     }
@@ -37,22 +39,18 @@ pub use hevc_core::ps::hvcc_reorder_depth;
 
 impl HevcDecoder {
     pub fn new(track: &Track) -> Result<HevcDecoder, DecodeError> {
-        HevcDecoder::within(track, hevc_core::Budget::for_host())
+        HevcDecoder::within(track, crate::dsp::room::host())
     }
 
-    /// [`HevcDecoder::new`] within `budget`. Frames that wait to be taken wait in the decoder, where the budget counts them (LEDGER SR2108): a packet may
-    /// hold any number of pictures, and a player takes one a packet.
-    pub fn within(track: &Track, budget: hevc_core::Budget) -> Result<HevcDecoder, DecodeError> {
-        let mut dec = hevc_core::Decoder::new(budget); // COLOURONE422 (SR359): to_frame carries every format and depth; no 4:2:0-only opt-in
+    /// [`HevcDecoder::new`] in the room its caller states.
+    pub fn within(track: &Track, room: budget_core::Budget) -> Result<HevcDecoder, DecodeError> {
+        let mut film = crate::dsp::room::Film::within(room, track.width, track.height, hevc_core::picture_work);
+        let mut dec = hevc_core::Decoder::new(film.packet()); // COLOURONE422 (SR359): to_frame carries every format and depth; no 4:2:0-only opt-in
         let length_prefixed = !track.config.is_empty();
         if length_prefixed {
             dec.configure_hvcc(&track.config).map_err(map_err)?;
         }
-        Ok(HevcDecoder { dec, timebase: track.timebase, length_prefixed })
-    }
-
-    fn next(&mut self) -> Option<Frame> {
-        self.dec.next_frame().map(to_frame)
+        Ok(HevcDecoder { dec, film, timebase: track.timebase, length_prefixed })
     }
 }
 
@@ -63,23 +61,37 @@ impl VideoDecoder for HevcDecoder {
 
     fn decode(&mut self, pkt: &Packet) -> Result<Option<Frame>, DecodeError> {
         if pkt.data.is_empty() {
-            return Ok(self.next());
+            return Ok(self.dec.next_frame().map(to_frame));
         }
+        self.dec.set_budget(self.film.packet());
         self.dec.set_tag(self.timebase.to_ns(pkt.pts));
         let r = if self.length_prefixed {
             self.dec.decode_sample(&pkt.data)
         } else {
             let r = self.dec.decode_annexb(&pkt.data);
             self.dec.end_access_unit();
-            r
+            // the packet's own error first, but work that ran out at its end before all: that is no broken stream
+            match self.dec.take_lost() {
+                Some(e) if r.is_ok() || matches!(e.refusal(), Some(budget_core::Refused::Work | budget_core::Refused::Stopped)) => Err(e),
+                _ => r,
+            }
         };
+        self.film.spent(self.dec.work_done());
         r.map_err(map_err)?;
-        Ok(self.next())
+        // one a packet: the others wait in the core's queue, which its budget counts (SR2108)
+        Ok(self.dec.next_frame().map(to_frame))
     }
 
     fn flush(&mut self) -> Vec<Frame> {
+        // a share of its own, for a last picture that waits because its packet's work ran out (SR10781)
+        self.dec.set_budget(self.film.packet());
         self.dec.flush();
-        std::iter::from_fn(|| self.next()).collect()
+        self.film.spent(self.dec.work_done());
+        self.dec.take_frames().into_iter().map(to_frame).collect()
+    }
+
+    fn take_lost(&mut self) -> Option<DecodeError> {
+        self.dec.take_lost().map(map_err)
     }
 
     fn reset(&mut self) {
@@ -91,7 +103,7 @@ impl VideoDecoder for HevcDecoder {
 /// (`configure_hvcc`, `Decoder::profile_tier_level`) — what `dsp::video::profile_level` formats. `None` when the record
 /// carries no SPS that parses.
 pub fn hvcc_ptl(hvcc: &[u8]) -> Option<hevc_core::ps::Ptl> {
-    let mut d = hevc_core::Decoder::new(hevc_core::Budget::for_host());
+    let mut d = hevc_core::Decoder::new(hevc_core::Budget::for_host_of(64 << 20));
     d.configure_hvcc(hvcc).ok()?;
     d.profile_tier_level()
 }
@@ -118,10 +130,51 @@ mod tests {
         let sub = [(2, 2), (2, 2), (2, 1), (1, 1)][idc as usize];
         e.pcm_cu_fmt(0, 5, bdy, bdc, y, cb, cr, sub);
         s.extend(nal(19, &e.finish().out));
-        let mut d = hevc_core::Decoder::new(hevc_core::Budget::for_host());
+        let mut d = hevc_core::Decoder::new(hevc_core::Budget::for_host_of(64 << 20));
         d.decode_annexb(&s).expect("decode");
         d.flush();
         super::to_frame(d.take_frames().remove(0))
+    }
+
+    /// HEVCJOIN (SR10781): the last packet of a film holds a whole picture and a slice too long for the packet's work. The picture is shown at the end.
+    #[test]
+    fn the_last_picture_is_shown_though_its_packets_work_ran_out() {
+        use crate::dsp::demux::{Codec, Demuxer, Packet, build};
+        use crate::dsp::video::VideoDecoder;
+        let samples = vec![build::SampleSpec { data: vec![0], dts: 0, pts: 0, duration: 40, keyframe: true }];
+        let file = build::mp4(&[build::MediaTrack { spec: build::TrackSpec::test_pattern(1, 32, 32, 25), samples }], &build::Mp4Options::default());
+        let mut t = Demuxer::open(file).unwrap().tracks()[0].clone();
+        (t.codec, t.config) = (Codec::Hevc, Vec::new());
+        let mut e = CabacEnc::new(idr_slice_header(false, false, false, false), 0, 26);
+        e.split_cu(0, false);
+        e.dc_cu(1);
+        let slice = nal(19, &e.finish().out);
+        let mut data = [vps(false), sps(&SpsCfg { width: 32, height: 32, log2_ctb: 5, ..Default::default() }), pps(&PpsCfg { init_qp: 26, ..Default::default() }), slice.clone(), slice].concat();
+        data.resize(48 << 20, 0x55);
+        let mut d = super::HevcDecoder::within(&t, hevc_core::Budget::for_host_of(256 << 20)).unwrap();
+        let r = d.decode(&Packet { track: t.id, pts: 0, dts: 0, duration: 1, keyframe: true, data, discard_ns: 0 });
+        assert!(r.err().is_some_and(|e| e.to_string().contains("over the budget: work")));
+        assert_eq!(d.flush().len(), 1);
+    }
+
+    /// SR10873: half a picture is what a stream ends with. No frame comes out, and the flush says why, once.
+    #[test]
+    fn a_flush_says_that_a_picture_was_lost() {
+        use crate::dsp::demux::{Codec, Demuxer, build};
+        use crate::dsp::video::{DecodeError, VideoDecoder};
+        let samples = vec![build::SampleSpec { data: vec![0], dts: 0, pts: 0, duration: 40, keyframe: true }];
+        let file = build::mp4(&[build::MediaTrack { spec: build::TrackSpec::test_pattern(1, 32, 32, 25), samples }], &build::Mp4Options::default());
+        let mut t = Demuxer::open(file).unwrap().tracks()[0].clone();
+        (t.codec, t.config) = (Codec::Hevc, Vec::new());
+        let mut e = CabacEnc::new(idr_slice_header(false, false, false, false), 0, 26);
+        e.split_cu(0, false);
+        e.dc_cu(1); // one block of two
+        let half = [vps(false), sps(&SpsCfg { width: 64, height: 32, log2_ctb: 5, ..Default::default() }), pps(&PpsCfg { init_qp: 26, ..Default::default() }), nal(19, &e.finish().out)].concat();
+        let mut d = super::HevcDecoder::within(&t, hevc_core::Budget::for_host_of(256 << 20)).unwrap();
+        d.dec.decode_annexb(&half).unwrap();
+        assert!(d.flush().is_empty());
+        assert!(matches!(d.take_lost(), Some(DecodeError::Corrupt(_))));
+        assert_eq!(d.take_lost(), None);
     }
 
     fn bt601_limited() -> Colour {

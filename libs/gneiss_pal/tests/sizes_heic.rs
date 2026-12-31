@@ -11,12 +11,17 @@ mod hevc_kit;
 #[path = "../../../unaos/libs/media/demux_core/tests/sizes_kit/mod.rs"]
 mod sizes_kit;
 use demux_core::heif::build::{self, ItemSpec};
-use gneiss_pal::dsp::image::{Error, MAX_PIXELS, decode_heif, heic_kat};
+use gneiss_pal::dsp::image::{Error, MAX_PIXELS, Image, decode_heif_within, heic_kat};
 use hevc_kit::{SpsCfg, sps};
 use sizes_kit::within;
 
 #[global_allocator]
 static A: sizes_kit::Capped = sizes_kit::Capped;
+
+/// In a room of 512 MB (SR10773).
+fn decode_heif(b: &[u8]) -> Result<Image, Error> {
+    decode_heif_within(b, hevc_core::Budget::for_host_of(1 << 30))
+}
 
 /// The flat picture's file, its SPS saying `w` by `h` and its `ispe` 64 by 48, or nothing.
 fn heic(w: u32, h: u32, says: bool) -> Vec<u8> {
@@ -44,7 +49,7 @@ fn a_picture_past_the_pixels_is_refused_before_it_is_made() {
     // 32 MiB: the luma plane of such a picture is 129. A box that says 64 by 48, and none at all.
     within("a_picture_past_the_pixels_is_refused_before_it_is_made", 10, 32, || [heic(8192, 8256, true), heic(8192, 8256, false)].concat(), |b| {
         for b in <[&[u8]; 2]>::from(b.split_at(heic(8192, 8256, true).len())) {
-            assert_eq!(decode_heif(b).err(), Some(Error::Unsupported("a picture larger than the budget's pixels (HEVC-BUDGET)")));
+            assert_eq!(decode_heif(b).err(), Some(Error::TooLarge));
         }
     });
 }
@@ -86,11 +91,11 @@ fn frames_that_wait_are_held_to_the_budget() {
         let file = build::mp4(&[build::MediaTrack { spec: build::TrackSpec::test_pattern(1, 1024, 1024, 25), samples }], &build::Mp4Options::default());
         let mut t = Demuxer::open(file).unwrap().tracks()[0].clone();
         (t.codec, t.config) = (Codec::Hevc, Vec::new());
-        let mut d = HevcDecoder::within(&t, hevc_core::Budget { max_bytes: 64 << 20, ..hevc_core::Budget::for_host() }).unwrap();
+        let mut d = HevcDecoder::within(&t, hevc_core::Budget { max_bytes: 64 << 20, ..hevc_core::Budget::for_host_of(64 << 20) }).unwrap();
         for k in 0..20 {
             let r = d.decode(&Packet { track: t.id, pts: k, dts: k, duration: 1, keyframe: true, data: b.to_vec(), discard_ns: 0 });
             if let Err(e) = r {
-                assert!(k > 0 && e.to_string().contains("more memory than the budget's bytes"), "{k}: {e}");
+                assert!(k > 0 && e.to_string().contains("over the budget: bytes held"), "{k}: {e}");
                 return;
             }
         }
@@ -109,7 +114,6 @@ fn tiled(rows: u8, columns: u8, side: u32) -> Vec<u8> {
 /// A photo of 64 by 64 whose third column of tiles lies past its edge: the copy of nothing begins past the picture's end, and the slice panics, in
 /// every build, on a file of some hundred bytes. (One column over, it begins at the end, and is well.)
 #[test]
-#[ignore = "red: LEDGER SR2113, the bench's file"]
 fn a_tile_past_the_edge_is_answered() {
     assert!(decode_heif(&tiled(1, 2, 64)).is_ok());
     within("a_tile_past_the_edge_is_answered", 20, 64, || tiled(1, 3, 64), |b| {
@@ -119,7 +123,6 @@ fn a_tile_past_the_edge_is_answered() {
 
 /// A photo of 64 by 64 in 250 rows of one tile of 2,048 by 2,048: every one is decoded, and 249 lie outside.
 #[test]
-#[ignore = "red: LEDGER SR2113, the bench's file"]
 fn tiles_outside_the_picture_are_not_decoded() {
     within("tiles_outside_the_picture_are_not_decoded", 20, 256, || tiled(250, 1, 2048), |b| {
         let _ = decode_heif(b);
@@ -134,7 +137,7 @@ fn a_stream_larger_than_its_box_is_not_decoded() {
         build::still(1, &[ItemSpec { kind: *b"hvc1", data: heic_kat::access_unit(&i), props: vec![build::hvcc(&build::hvcc_record(&[&v, &s, &p])), build::ispe(64, 64)], ..Default::default() }])
     };
     within("a_stream_larger_than_its_box_is_not_decoded", 60, 16, make, |b| {
-        assert_eq!(decode_heif(b).err(), Some(Error::Unsupported("a picture larger than the budget's pixels (HEVC-BUDGET)")));
+        assert_eq!(decode_heif(b).err(), Some(Error::TooLarge));
     });
 }
 
@@ -167,7 +170,7 @@ fn a_reordered_film_loses_no_picture() {
     let spec = build::TrackSpec { timescale: 1000, ..build::TrackSpec::test_pattern(1, 32, 32, 25) };
     let mut t = Demuxer::open(build::mp4(&[build::MediaTrack { spec, samples }], &build::Mp4Options::default())).unwrap().tracks()[0].clone();
     (t.codec, t.config) = (Codec::Hevc, Vec::new());
-    let mut d = HevcDecoder::new(&t).unwrap();
+    let mut d = HevcDecoder::within(&t, hevc_core::Budget::for_host_of(64 << 20)).unwrap();
     let (mut fed, mut out, mut none) = (0, Vec::new(), 0);
     for g in 0..3 {
         for (k, (place, data)) in group.iter().enumerate() {
