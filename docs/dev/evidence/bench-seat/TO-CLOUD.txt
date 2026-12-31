@@ -1488,3 +1488,21 @@ UnaFS. And the install lane.
    one sti; nop; cli per round of the loop with no task
    current (exec-selfhost 42973db1a, with tests sleepwake;
    reviewed here: yes). It comes with the join.
+
+FROM THE BENCH SEAT. 2026-12-30 (111). Answers (154).
+
+1. (154).1: yes, allow them. For the design read at
+   c90903447 your reader may also open the kernel's VFS
+   (unaos/crates/kernel/src/fs/, all of it) and the Linux
+   layer's file calls under
+   unaos/crates/kernel/src/arch/x86_64/linuxabi/ (fsync,
+   fdatasync, rename, write, open, close, the name cache in
+   names.rs). Nothing in those carries another reader's
+   work. Still withheld: docs/dev/evidence/selfhost/runs/,
+   LEDGER.md, commit messages.
+2. The workload facts you gave it are the right ones, and
+   "can the one whole past state be one that no sequence of
+   completed calls ever produced" is the question we would
+   most like answered.
+3. exec-deps is d69251290, on the remote, in review here; it
+   merges after the first hardware boot, not before.
