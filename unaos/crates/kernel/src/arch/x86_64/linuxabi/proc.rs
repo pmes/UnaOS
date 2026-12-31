@@ -149,7 +149,38 @@ fn read_strv(p: &LinuxProc, mut va: u64, left: &mut usize) -> Result<Vec<String>
     }
 }
 
-pub fn execve(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, path_va: u64, argv_va: u64, envp_va: u64) -> i64 {
+/// What `execve` has found out, once, before it asks the caller's other threads to end (SR11045).
+pub struct New {
+    /// The task that calls.
+    task: u64,
+    /// `arch::ms` when it asked the others first, 0 = not yet; and when it was last said that it waits.
+    asked: u64,
+    said: u64,
+    full: String,
+    args: Vec<String>,
+    envs: Vec<String>,
+    pin: crate::fs::openobj::ObjRef,
+    /// `None`: a program for the loader.
+    img: Option<super::exec::Image>,
+}
+
+/// One pass of a system call, under the process's lock. What the call loop asks instead of `sys::handle`.
+///
+/// `execve` is in two parts. The first, [`execve`], does all that can fail, and changes nothing. What it found is kept, and the second,
+/// [`replace`], asks the other threads to end: from there on there is no way back into the old program, whose threads may have held its locks.
+/// So the passes that wait for them do nothing else, and what fails after them ends the program, as on Linux (SR11045).
+pub fn call(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, nr: u64, a: [u64; 6]) -> i64 {
+    if info.next(|n| n.is_none()) {
+        let r = sys::handle(p, info, ktop, nr, a);
+        if info.next(|n| n.is_none()) {
+            return r;
+        }
+    }
+    replace(p, info, ktop)
+}
+
+/// The first part. 0: the new program is kept in `info`; else the errno, and nothing has changed.
+pub fn execve(p: &mut LinuxProc, info: &Arc<ProcInfo>, path_va: u64, argv_va: u64, envp_va: u64) -> i64 {
     let mut full = match if super::sys2::is_self_exe(p, path_va) { Ok(p.exe.clone()) } else { sys::resolve(p, sys::AT_FDCWD, path_va) } { // SELFBUILD1: execve("/proc/self/exe") = this image (busybox applets)
         Ok(f) => f,
         Err(e) => return e,
@@ -216,10 +247,48 @@ pub fn execve(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, path_va: u64, 
     if info.is_ending() {
         return -EAGAIN;
     }
-    if !super::thread::exec_kill_others(info) {
-        return sys::RETRY; // SR11042: with the lock given back, which some of them need to leave
+    let task = crate::arch::sched::current_id().unwrap_or(0);
+    let new = alloc::boxed::Box::new(New { task, asked: 0, said: 0, full, args, envs, pin, img });
+    info.next(|n| *n = Some(new));
+    0
+}
+
+/// So often a line says that `execve` still waits for the other threads.
+const SAY_MS: u64 = 10_000;
+
+/// The second part: the caller's other threads end, then the old program does. `RETRY`: not all have left; the lock is given back meanwhile,
+/// for some of them need it to leave (SR11042).
+///
+/// The wait has no bound, and nothing is told to the caller: there is no caller any more to go back to. What it waits for has bounds: a thread leaves
+/// at the end of its time slice, at the next turn of a call that waits, or when the disk has answered (`diskwait::BOUND_MS`). The wait ends
+/// with the process, by a `kill`, by Ctrl+C or for want of memory.
+fn replace(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64) -> i64 {
+    let now = crate::arch::ms().max(1);
+    if info.next(|n| n.as_ref().is_some_and(|n| Some(n.task) != crate::arch::sched::current_id())) {
+        return -EAGAIN; // another thread replaces the program, and has asked this one to end
     }
-    // ---- point of no return: the old image is gone (same PML4, so Task.user_cr3 stays valid) ----
+    if !super::thread::exec_kill_others(info) {
+        let say = info.next(|n| n.as_mut().is_some_and(|n| {
+            if n.asked == 0 {
+                (n.asked, n.said) = (now, now);
+            }
+            now >= n.said + SAY_MS && { n.said = now; true }
+        }));
+        if say {
+            let mut who = String::new();
+            super::thread::tasks_of(info.pid).say(&mut who);
+            serial_println!("[linuxabi] execve pid={} waits for its other threads:{}", info.pid, who);
+        }
+        return sys::RETRY;
+    }
+    let Some(new) = info.next(|n| n.take()) else { return -EAGAIN };
+    let New { asked, full, args, envs, pin, img, .. } = *new;
+    if asked != 0 {
+        // They may have changed a page of a mapped file since the first part wrote them home. Nobody is left to tell but the person.
+        p.asp.writeback(0, CANON_MAX, Some(&mut crate::fs::diskwait::Wait::new())).tell(&p.principal);
+    }
+    super::thread::forget_waits(info.pid); // SR11046: their waits for a word at an address that is the new program's now
+    // ---- the old image goes (same PML4, so Task.user_cr3 stays valid) ----
     p.asp.reset();
     starts(info); // SR11028: a node of its own, for the choice of who ends
     super::ldso::forget(info.pml4); // SELFBUILD6: the old image's loader state
@@ -227,20 +296,18 @@ pub fn execve(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, path_va: u64, 
         Some(img) => {
             super::exec::begin(&img);
             if super::exec::load(&mut p.asp, &img).is_err() {
-                serial_println!("[linuxabi] execve {}: load failed after reset — process ends", full);
-                return -ENOEXEC; // returns into unmapped memory: the process dies SIGSEGV
+                return no_way_back(info, &full, "the image did not load");
             }
             (img.full, img.plan)
         }
         None => match super::ldso::load(&mut p.asp, &pin, &p.principal.clone()) {
             Ok(plan) => (full, plan),
             Err(e) => {
-                serial_println!("[linuxabi] execve {}: dynamic load failed after reset ({}) — process ends", full, e);
                 let why = if e.contains("(-EIO)") { super::vm::Refuse::Io.sentence() } else if e.contains("(-EAGAIN)") { super::vm::Refuse::Busy.sentence() } else { None };
                 if let Some(t) = why {
                     super::fd::out_push(t.as_bytes()); // LNXZEROPAGE (SR10336): the program cannot be told any more; the person is
                 }
-                return -ENOEXEC;
+                return no_way_back(info, &full, &e);
             }
         },
     };
@@ -248,7 +315,7 @@ pub fn execve(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, path_va: u64, 
     let envp: Vec<&str> = envs.iter().map(|s| s.as_str()).collect();
     let sp = match elf::build_stack(&mut p.asp, &plan, &full, &argv, &envp) {
         Ok(s) => s,
-        Err(_) => return -ENOMEM,
+        Err(e) => return no_way_back(info, &full, e),
     };
     p.brk = BRK_BASE;
     p.brk_mapped = BRK_BASE;
@@ -277,6 +344,16 @@ pub fn execve(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, path_va: u64, 
     super::set_frame_args(ktop, [0; 6]); // SELFBUILDMETAL (B367): the new image starts with zero rdi..r9 (glibc's _start reads rdx as rtld_fini)
     serial_println!("[linuxabi] execve pid={} path={} entry={:#x}", info.pid, full, plan.entry);
     0
+}
+
+/// The old program is gone and the new one cannot run: the process ends, by SIGSEGV as on Linux when nothing else has ended it.
+fn no_way_back(info: &ProcInfo, full: &str, why: &str) -> i64 {
+    serial_println!("[linuxabi] execve {}: {}: process {} ends", full, why, info.pid);
+    if !info.is_ending() {
+        info.killsig.store(11, Ordering::Release);
+    }
+    info.end(None);
+    -ENOEXEC
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -339,7 +416,8 @@ pub fn waitid(p: &mut LinuxProc, me: &Arc<ProcInfo>, idtype: u64, id: u64, infop
     }
 }
 
-fn fatal_sig(sig: u64) -> bool {
+/// Does this signal end a program that does nothing about it?
+pub(super) fn fatal_sig(sig: u64) -> bool {
     !matches!(sig, 0 | 17 | 18 | 19 | 20 | 21 | 22 | 23 | 28)
 }
 

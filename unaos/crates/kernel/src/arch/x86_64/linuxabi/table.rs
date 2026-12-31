@@ -8,6 +8,7 @@
 
 use super::{AddrSpace, LinuxProc, CANON_MAX};
 use crate::arch::sched::KillSwitch;
+use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -64,6 +65,8 @@ pub struct ProcInfo {
     pub oom: AtomicU64,
     /// SR10522: the call its task is in; a threaded process keeps one per thread (`Thr::call`).
     pub call: InCall,
+    /// The program it is about to run, from when nothing of `execve` can be refused any more (SR11045).
+    next: crate::sync::Mutex<Option<Box<super::proc::New>>>,
 }
 
 /// SR10522: the kernel call a task is in, for the line that names what a session's end hangs on.
@@ -144,6 +147,11 @@ impl ProcInfo {
         }
     }
 
+    /// The program it is about to run.
+    pub(super) fn next<R>(&self, f: impl FnOnce(&mut Option<Box<super::proc::New>>) -> R) -> R {
+        x86_64::instructions::interrupts::without_interrupts(|| f(&mut self.next.lock()))
+    }
+
     /// No task of it is left on any core, nor will be.
     pub fn gone(&self) -> bool {
         self.with_tasks(|t| t.iter().all(|k| k.is_gone()))
@@ -190,6 +198,7 @@ impl ProcInfo {
     pub fn give_back(&self, lp: &mut LinuxProc) {
         lp.fds = Vec::new();
         lp.exe_obj = None;
+        drop(self.next(|n| n.take()));
         self.freed.store(true, Ordering::Release);
         self.forget_address();
         // Its own frames, from the books: others may take and give while this rests.
@@ -205,7 +214,7 @@ impl ProcInfo {
     /// futex waiters, signal stacks, the loader.
     pub fn forget_address(&self) {
         super::forget_address(self.pml4);
-        super::thread::release_all(self.pid, self.pml4);
+        super::thread::release_all(self.pid);
     }
 }
 
@@ -649,6 +658,7 @@ pub fn make_info(
         owner: lp.principal.clone(),
         wait_t0: AtomicU64::new(0),
         call: InCall::new(),
+        next: crate::sync::Mutex::new(None),
         name: crate::sync::Mutex::new(super::memcard::Name::of(&lp.exe)),
         books,
         oom: AtomicU64::new(0),

@@ -1399,7 +1399,7 @@ pub fn handle(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, nr: u64, a: [u
         110 => info.ppid.load(Ordering::Acquire) as i64,
         56 => if super::principal_ended(&p.principal) { -11 } else { proc::clone(p, info, ktop, a) }, // review C6: -EAGAIN
         57 | 58 => if super::principal_ended(&p.principal) { -11 } else { proc::fork(p, info, ktop, 0) }, // review C6: -EAGAIN
-        59 => proc::execve(p, info, ktop, a[0], a[1], a[2]),
+        59 => proc::execve(p, info, a[0], a[1], a[2]),
         61 => proc::wait4(p, info, a[0] as i32 as i64, a[1], a[2]),
         247 => proc::waitid(p, info, a[0], a[1], a[2], a[3]),
         62 => proc::kill(info, a[0] as i32 as i64, a[1]),

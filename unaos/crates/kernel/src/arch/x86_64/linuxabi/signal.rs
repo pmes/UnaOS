@@ -334,7 +334,14 @@ pub fn deliver(info: &ProcInfo, ktop: u64, a: [u64; 6], rc: i64) -> i64 {
         (act, old)
     });
     if act.handler < 2 {
-        return rc; // reset to SIG_DFL / SIG_IGN since it was posted
+        // Reset since it was posted, by the program or by its `execve`: now it does what it does by itself (SR11047).
+        if act.handler == 0 && super::proc::fatal_sig(sig) {
+            if !info.is_ending() {
+                info.killsig.store(sig as u32, Ordering::Release);
+            }
+            info.end(None);
+        }
+        return rc;
     }
     let mut p = fd::lk(&info.lp);
     let usp = fw(ktop, 16);

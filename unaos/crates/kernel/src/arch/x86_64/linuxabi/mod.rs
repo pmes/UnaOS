@@ -260,6 +260,9 @@ pub fn dispatch(nr: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -
     NSYS.fetch_add(1, Ordering::AcqRel);
     let traced = TRACE_N.fetch_add(1, Ordering::AcqRel) < TRACE_MAX; // LINUXABI3 M5: the first TRACE_MAX syscalls of a session
     if nr == 60 || nr == 231 {
+        if crate::arch::sched::current_kill_armed() && !info.is_ending() {
+            proc::killed(info); // `execve` of another thread has asked it to end: it takes nobody with it (SR11045)
+        }
         if traced {
             serial_println!("[linux] sys={} {} pid={} a0={:#x} -> (exit)", nr, sys_name(nr), info.pid, a0);
         }
@@ -279,7 +282,7 @@ pub fn dispatch(nr: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -
             thread::sleep_in(&me, &mut p);
             p.asp.vm.disk.set(0);
             info.wait_t0.store(0, Ordering::Release);
-            let r = match (sys::handle(&mut p, &info, ktop, nr, args), p.asp.vm.disk.get()) {
+            let r = match (proc::call(&mut p, &info, ktop, nr, args), p.asp.vm.disk.get()) {
                 (-14, d) if d != 0 => d, // LNXZEROPAGE (SR10336): the address is good; the disk did not give its page
                 (r, _) => r,
             };

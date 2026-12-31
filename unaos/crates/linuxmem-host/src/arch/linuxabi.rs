@@ -74,6 +74,15 @@ pub mod reclock { pub fn release(_: u32, _: Option<u64>) {} }
 pub mod sys {
     pub const RETRY: i64 = i64::MIN;
     pub const AT_FDCWD: i64 = -100;
+    pub fn handle(p: &mut super::LinuxProc, i: &alloc::sync::Arc<super::proc::ProcInfo>, ktop: u64, nr: u64, a: [u64; 6]) -> i64 {
+        match nr {
+            56 => super::proc::clone(p, i, ktop, a),
+            59 => super::proc::execve(p, i, a[0], a[1], a[2]),
+            202 => super::thread::futex(p, i, a),
+            435 => super::thread::clone3(p, i, ktop, a),
+            _ => -38,
+        }
+    }
     pub fn resolve(p: &super::LinuxProc, _: i64, va: u64) -> Result<String, i64> { p.asp.read_cstr(va, 4096).map(|s| String::from_utf8(s).unwrap()).ok_or(-14) }
     pub fn resolve_str(_: &super::LinuxProc, s: &str) -> String { s.into() }
     pub fn no_run(_: &str, _: &str) -> Result<(), i64> { Ok(()) }
