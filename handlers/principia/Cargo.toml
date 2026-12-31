@@ -13,6 +13,8 @@ license = "LGPL-3.0-or-later"
 
 [dependencies]
 bandy = { path = "../../libs/bandy" }
+# SAFESAVE: `gneiss_pal::fs`, the one host file writer (the system root's path; the store keeps its own swap).
+gneiss_pal = { path = "../../libs/gneiss_pal", default-features = false }
 # PREFS (rmbp-ledger B300): the shared no_std core — the validation rule and the TOML subset codec the
 # kernel reads and writes this store with. PRINCIPIAFILES (B445): the store is prefs_core's `files` folder
 # (`<home>/settings/<domain>`), read and written ONLY through prefs_core — no second (lenient) TOML parser.

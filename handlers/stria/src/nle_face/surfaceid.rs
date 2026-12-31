@@ -329,7 +329,7 @@ impl Face {
         let Some(path) = self.doc_path.clone() else { return Err("no document path".into()) };
         self.keep_through_marks(); // STRIACLIPTHROUGHMARKSAVE (SR9913): the face's through-marks flag rides the document (file tail)
         self.state.keep_source_mon(); let text = self.doc_text(&path)?; // STRIASEQAUTOSAVE (SR10161): the one text, `doc_text` (its write: seq_doc_rel over seq_rated over doc_timeline, versions through snapshot_doc), the autosave's too (file tail); STRIASNAPSHOTEDL (SR9918): the kept versions after the document (file tail); STRIAVIEWSTATEAUTOSAVE (SR9927): the timeline as saved, the autosave's one fn, equal to the live one after the two keep lines (file tail); STRIASEQRELINK (SR9174): a pattern under the document's folder written relative to it (nle.rs `seq_doc_rel`); STRIASEQRATEEDL (SR9053): each sequence reel's open rate rides the document (nle.rs `Sources::seq_rated`); STRIASOURCEKEPT (SR9206): the loaded source monitor rides the document (timeline_core editor.rs tail)
-        std::fs::write(&path, text.as_bytes()).map_err(|e| format!("{}: {e}", path.display()))?;
+        gneiss_pal::fs::save_bytes(&path, text.as_bytes()).map_err(|e| format!("{}: {e}", path.display()))?;
         self.clean = self.state.timeline.clone(); self.drop_autosave();
         Ok(text.len())
     }

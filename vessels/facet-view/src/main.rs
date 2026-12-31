@@ -140,7 +140,7 @@ fn main() {
             }
             match frame {
                 Some(SMessage::SurfaceBlit { width, height, pixels, .. }) => {
-                    if let Err(e) = std::fs::write(&out, facet::png::encode(width, height, &pixels)) {
+                    if let Err(e) = gneiss_pal::fs::save_bytes(std::path::Path::new(&out), &facet::png::encode(width, height, &pixels)) {
                         eprintln!("facet-view: {out}: {e}");
                         return 1;
                     }

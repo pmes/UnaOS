@@ -399,7 +399,9 @@ impl LocalStorage {
 
     fn save(&self) {
         if let Ok(content) = serde_json::to_string(&self.data) {
-            let _ = fs::write(&self.path, content);
+            if let Err(e) = gneiss_pal::fs::save_bytes(&self.path, content.as_bytes()) {
+                eprintln!("aether: {} was not saved ({e}); it is as it was", self.path.display());
+            }
         }
     }
 }

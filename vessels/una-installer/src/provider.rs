@@ -243,7 +243,7 @@ fn job(p: Arc<dyn ModelProvider>, req: ChatRequest, dir: PathBuf, tx: Sender<Msg
     };
     let body = format!("# Reply — {} / {}\n\n{cut}{}\n", name, p.model(), resp.text);
     let path = reply_path(&dir);
-    if std::fs::write(&path, &body).is_err() {
+    if gneiss_pal::fs::save_bytes(&path, body.as_bytes()).is_err() {
         return (say(line(&name, true, "refused", "no-landing", 0, ms, first_ms)), None);
     }
     (say(line(&name, true, "ok", "-", (body.len() as u64).div_ceil(1024), ms, first_ms)), Some(path))

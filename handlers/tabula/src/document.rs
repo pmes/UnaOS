@@ -395,7 +395,7 @@ impl TabulaDocument {
         let path = self.path.as_ref().ok_or_else(|| {
             io::Error::new(io::ErrorKind::InvalidInput, "TabulaDocument has no path to save to")
         })?;
-        fs::write(path, self.core.to_string().as_bytes())?;
+        gneiss_pal::fs::save_bytes(path, self.core.to_string().as_bytes())?;
         self.dirty = false;
         Ok(())
     }

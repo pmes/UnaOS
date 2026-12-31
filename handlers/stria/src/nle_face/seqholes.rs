@@ -954,7 +954,7 @@ impl Face {
                     Err(e) => Err(e.to_string()),
                 }
             }
-            "keys-save!" => std::fs::write(path, keys_dump(self.keys()).as_bytes()).map_err(|e| e.to_string()),
+            "keys-save!" => gneiss_pal::fs::save_bytes(std::path::Path::new(path), keys_dump(self.keys()).as_bytes()).map_err(|e| e.to_string()),
             _ => match std::fs::read_to_string(path).map_err(|e| e.to_string()).and_then(|text| parse_keys(&text)) {
                 Ok(keys) => {
                     self.help_table = timeline_core::face::HelpTable::host(&keys); // STRIAKEYSDEFAULT (SR1312): the help follows the table

@@ -7031,10 +7031,10 @@ fn striaautosave_split(face: &mut Face, t: i64) {
     assert!(face.notes.error.is_none(), "{:?}", face.notes.error);
 }
 
-/// The `.tmp` sibling the atomic write goes through.
+/// The `.part` sibling the one host writer goes through (SAFESAVE).
 fn striaautosave_tmp(doc: &std::path::Path) -> std::path::PathBuf {
     let mut t = autosave_path(doc).into_os_string();
-    t.push(".tmp");
+    t.push(".part");
     std::path::PathBuf::from(t)
 }
 
@@ -36145,7 +36145,7 @@ fn redreview_keys_avoid_desktop_chords() {
     println!("redreview: no KEYS row takes one of {} desktop chords", taken.len());
 }
 
-/// An autosave write that fails (a directory where its `.tmp` goes) stands on the message row; a successful save makes it
+/// An autosave write that fails (a directory where its `.part` goes) stands on the message row; a successful save makes it
 /// moot: the error goes and the user reads the save line.
 #[test]
 fn redreview_save_clears_a_moot_autosave_error() {

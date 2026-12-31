@@ -18,6 +18,8 @@ syntax_core = { path = "../../unaos/libs/text/syntax_core" }
 # (the Vein shape: `principia::PrefStore::load(principia::default_prefs_path())`).
 principia = { path = "../principia" }
 elessar = { path = "../../libs/elessar" }
+# SAFESAVE: `gneiss_pal::fs`, the one host file writer.
+gneiss_pal = { path = "../../libs/gneiss_pal", default-features = false }
 # TABULABUS (SR74): `tabula::ignite` serves the Editor verbs on the Synapse.
 bandy = { path = "../../libs/bandy" }
 libspelling = { version = "0.5.0", optional = true }

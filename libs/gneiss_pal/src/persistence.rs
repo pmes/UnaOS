@@ -41,7 +41,9 @@ impl BrainManager {
 
     pub fn save(&self, messages: &[SavedMessage]) {
         if let Ok(json) = serde_json::to_string_pretty(messages) {
-            let _ = fs::write(&self.file_path, json);
+            if let Err(e) = crate::fs::save_bytes(&self.file_path, json.as_bytes()) {
+                log::error!("{} was not saved ({e}); it is as it was", self.file_path.display());
+            }
         }
     }
 

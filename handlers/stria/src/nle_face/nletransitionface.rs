@@ -651,7 +651,7 @@ pub fn save_frame(tl: &Timeline, sources: &Sources, t: i64, path: &std::path::Pa
     frame_format(path)?;
     let still = preview_as(tl, sources, t, false).map_err(FrameError::Render)?.ok_or(FrameError::NoFrame(t))?; // STRIAPROXYSAVEFRAME (SR10142): a saved frame reads the original (file tail)
     let png = gneiss_pal::dsp::image::encode_rgba(still.width, still.height, &still.rgba).map_err(FrameError::Png)?;
-    std::fs::write(path, &png).map_err(|e| FrameError::Io(path.to_path_buf(), e))?;
+    gneiss_pal::fs::save_bytes(path, &png).map_err(|e| FrameError::Io(path.to_path_buf(), e))?;
     Ok((still.width, still.height))
 }
 

@@ -163,7 +163,9 @@ impl Principia {
                     if let Some(lobe) = self.config_path.parent() {
                         let _ = fs::create_dir_all(lobe);
                     }
-                    let _ = fs::write(&self.config_path, path.to_string_lossy().as_ref());
+                    if let Err(e) = gneiss_pal::fs::save_bytes(&self.config_path, path.to_string_lossy().as_bytes()) {
+                        log::error!("{} was not saved ({e}); it is as it was", self.config_path.display());
+                    }
 
                     // Fire the echo back across the bus
                     return Some(SMessage::Principia(PrincipiaCommand::SystemRootChanged(

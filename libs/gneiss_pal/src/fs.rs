@@ -9,7 +9,8 @@
 //! (streamed and resumed: `part` + `land`) and the HTTP cache's disk tier (`api::http`) write through it too. Two writers
 //! stay their own by design: Principia's prefs (`<domain>.new` is the kernel's swap name, read back and parsed before the
 //! rename) and Holocron's store (a hidden `.<name>.tmp` no secret's name can be, `0600` `create_new`, file and folder
-//! fsync); neither crate links gneiss_pal.
+//! fsync). SAFESAVE: every save of a person's file on the host lands here. The part is forced to the disk before the rename
+//! and the folder after it, so a power cut leaves the whole old file or the whole new one.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -21,15 +22,35 @@ pub fn part(to: &Path) -> PathBuf {
     to.with_file_name(name)
 }
 
-/// The complete [`part`] takes its real name (a file already at `to` is replaced).
+/// The complete [`part`] takes its real name (a file already at `to` is replaced), forced to the disk before and after.
 pub fn land(to: &Path) -> io::Result<()> {
-    std::fs::rename(part(to), to)
+    let p = part(to);
+    std::fs::File::open(&p)?.sync_all()?;
+    std::fs::rename(&p, to)?;
+    #[cfg(unix)]
+    {
+        let dir = to.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
+        // The new file has the name by now: a folder that cannot be forced is no failed save.
+        let _ = std::fs::File::open(dir).and_then(|d| d.sync_all());
+    }
+    Ok(())
 }
 
-/// Write `bytes` to `to` through [`part`] and [`land`]; on any failure the part is removed and `to` is untouched.
+/// Write `bytes` to `to` through [`part`] and [`land`]; on any failure the part is removed and `to` is untouched. A link is
+/// followed, and the file keeps the permissions it had.
 pub fn save_bytes(to: &Path, bytes: &[u8]) -> io::Result<()> {
-    let p = part(to);
-    std::fs::write(&p, bytes).and_then(|()| land(to)).map_err(|e| {
+    let real = std::fs::canonicalize(to).unwrap_or_else(|_| to.to_path_buf());
+    let (to, p) = (real.as_path(), part(&real));
+    let was = std::fs::metadata(to).ok();
+    if was.as_ref().is_some_and(|m| !m.is_file() && !m.is_dir()) {
+        return std::fs::write(to, bytes); // a device or a pipe has no contents to lose
+    }
+    let kept = was.map(|m| m.permissions());
+    let write = || {
+        std::fs::write(&p, bytes)?;
+        kept.map_or(Ok(()), |k| std::fs::set_permissions(&p, k))
+    };
+    write().and_then(|()| land(to)).map_err(|e| {
         let _ = std::fs::remove_file(&p);
         e
     })
@@ -57,6 +78,23 @@ mod tests {
         save_bytes(&to, b"two").unwrap();
         assert_eq!(std::fs::read(&to).unwrap(), b"two", "an existing file is replaced");
         assert!(!part(&to).exists(), "no .part left behind");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// SAFESAVE: an existing file keeps its permissions, and a link stays a link.
+    #[cfg(unix)]
+    #[test]
+    fn savedialog_fs_keeps_mode_and_link() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = scratch("mode");
+        let (to, link) = (dir.join("run.sh"), dir.join("link.sh"));
+        std::fs::write(&to, b"one").unwrap();
+        std::fs::set_permissions(&to, std::fs::Permissions::from_mode(0o750)).unwrap();
+        std::os::unix::fs::symlink(&to, &link).unwrap();
+        save_bytes(&link, b"two").unwrap();
+        assert_eq!(std::fs::read(&to).unwrap(), b"two");
+        assert_eq!(std::fs::metadata(&to).unwrap().permissions().mode() & 0o777, 0o750);
+        assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

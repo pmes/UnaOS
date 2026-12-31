@@ -357,7 +357,7 @@ pub fn chapters_done(dir: &std::path::Path, text: &str) -> String {
         return String::new();
     }
     let n = text.lines().filter(|l| *l == "[CHAPTER]").count();
-    match std::fs::write(dir.join(CHAPTERS_FILE), text) {
+    match gneiss_pal::fs::save_bytes(&dir.join(CHAPTERS_FILE), text.as_bytes()) {
         Ok(()) => format!(", {CHAPTERS_FILE} {n} chapter{}", if n == 1 { "" } else { "s" }),
         Err(e) => format!(", {CHAPTERS_FILE}: {e}"),
     }

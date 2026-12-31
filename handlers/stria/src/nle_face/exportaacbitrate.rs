@@ -161,7 +161,7 @@ pub fn normalize_gain_cdb(peak: f32, target_cdb: i32) -> Option<i32> {
 
 // ---- STRIAAUTOSAVE (LEDGER SR883): <doc>.autosave.edl beside the document; recover at open (named tail block) ----
 // The autosave is `save`'s text (`doc_text`: `edl::write` titled by the document's stem, as `save` titles it) written to the
-// sibling `<stem>.autosave.edl` through `<stem>.autosave.edl.tmp` + rename; the document itself is never written. It is
+// sibling `<stem>.autosave.edl` through gneiss_pal::fs; the document itself is never written. It is
 // written on `serve`'s clock (`autosave_tick`; the clock runs while `autosave_pending`) after AUTOSAVE_EDITS edits (the undo
 // depth's distance from the last write) or AUTOSAVE_SECS of clock ticks at the timeline's frame rate, synchronously on the
 // face's thread (a 60-clip EDL is ~6 KB: the cost `save` already pays inline). `save` and a return to the clean timeline
@@ -243,18 +243,11 @@ impl Face {
         let tl = crate::nle::seq_doc_rel(self.sources.seq_rated(&self.doc_timeline()), doc); // STRIASEQAUTOSAVE (SR10161): save's sequence rate, pattern and size, and paths relative to the document's folder (file tail)
         timeline_core::edl::write_kept(&tl, title, &self.snapshot_doc(doc)).map_err(|e| format!("{}: {e}", doc.display())) // STRIASEQAUTOSAVE (SR10161): the kept versions as save writes them, `snapshot_doc` (file tail); STRIASNAPSHOTEDLAUTOSAVE (SR10090): the kept versions after it (file tail); STRIAVIEWSTATEAUTOSAVE (SR9927): the timeline as saved, a clone carrying the through-marks flag and the source monitor (file tail)
     }
-    /// STRIAAUTOSAVE (SR883): write the autosave atomically (the `.tmp` sibling, then rename over the autosave).
+    /// STRIAAUTOSAVE (SR883): write the autosave through the one host writer (gneiss_pal::fs).
     fn write_autosave(&mut self, doc: &std::path::Path) -> Result<(), String> {
         let path = autosave_path(doc); self.keep_foreign_autosave(doc)?;
         let text = self.doc_text(doc)?;
-        let mut tmp = path.clone().into_os_string();
-        tmp.push(".tmp");
-        let tmp = std::path::PathBuf::from(tmp);
-        std::fs::write(&tmp, text.as_bytes()).map_err(|e| format!("{}: {e}", tmp.display()))?;
-        if let Err(e) = std::fs::rename(&tmp, &path) {
-            let _ = std::fs::remove_file(&tmp);
-            return Err(format!("{}: {e}", path.display()));
-        }
+        gneiss_pal::fs::save_bytes(&path, text.as_bytes()).map_err(|e| format!("{}: {e}", path.display()))?;
         self.autosave.written = Some(self.state.timeline.clone());
         Ok(())
     }

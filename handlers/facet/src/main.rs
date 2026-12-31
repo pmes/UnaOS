@@ -145,7 +145,7 @@ fn open_edited(a: &Args) -> (Facet, u64) {
 }
 
 fn write_png(path: &str, r: &facet::raster::Raster) {
-    std::fs::write(path, facet::png::encode(r.width, r.height, &r.rgba)).unwrap_or_else(|e| die(format!("{path}: {e}")));
+    gneiss_pal::fs::save_bytes(std::path::Path::new(path), &facet::png::encode(r.width, r.height, &r.rgba)).unwrap_or_else(|e| die(format!("{path}: {e}")));
 }
 
 fn main() {
