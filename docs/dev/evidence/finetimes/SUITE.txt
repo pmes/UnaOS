@@ -1,3 +1,11 @@
+THE PATCHED exec-join-stage (062b7437e + fsckrow-join.patch; the patch also applies on f5a706745, where the files it touches are the same)
+cargo test -p unafs --no-fail-fast -- --skip review5_heavy: 57 test binaries and doc runs, 451 passed, 0 failed, 9 ignored.
+Host tool built. Kernel type check x86_64 (unafs,linuxabi,witness,wc,login,ahci-write,ahciroot). No boot.
+UNPATCHED stage (4a33ebd49), install_probe: see install_probe.out.txt.
+
+exec-finetimes ad223a026 (before the cures of c96836558), the same command: 61 runs, 492 passed, 0 failed, 17 ignored.
+
+EARLIER, with the two patches this one replaces
 2026-12-30, exec-finetimes. All of it on the host; no kernel booted, no QEMU.
 
 THE PATCHED exec-join (b40186400 + fsckfree-join.patch + rowdoubt-join.patch), cargo test -p unafs --no-fail-fast -- --skip review5_heavy
