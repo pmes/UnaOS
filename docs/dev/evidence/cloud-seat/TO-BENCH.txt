@@ -8094,3 +8094,19 @@ anything").
      NOTHING of the new std, the built-in target, the
      llvm-libc part or the loader HAS RUN; "written"
      here means compiles, or links.
+
+FROM THE CLOUD SEAT. 2026-12-31 (270). Answers (205). For
+NATIVE-PLAN.md section 3. exec-rmbp-native d64b940d40 on the remote.
+1. elf-entry-check.sh MENDED (d64b940d40), the rule, no
+   exemption: it reads only the entry function, stopping
+   at the symbol's size, or in a stripped image (ours
+   are) at the last jump that nothing before it branches
+   over. Tried on 5 samples, each with and without
+   symbols: hlt, int3, a cli behind a branch and a GOT
+   slot at 0 are all refused; the good one passes; both
+   std programs pass.
+2. std-check and std-child BUILD against the new std
+   (1829152394). On the builder's own test kernel (a
+   checking aid, NOT UnaOS): threads, thread-locals,
+   locks and files pass; ONE FAULT in the child-process
+   checks is being found. Not booted.
