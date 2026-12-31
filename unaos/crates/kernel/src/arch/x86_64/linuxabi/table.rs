@@ -170,7 +170,7 @@ impl ProcInfo {
         self.freed.store(true, Ordering::Release);
         self.forget_address();
         // Its own frames, from the books: others may take and give while this rests.
-        let back = (super::holders::comes_back(1 << self.books.number) + self.books.tables.load(Ordering::Acquire) as u64) * super::PAGE;
+        let back = (super::holders::comes_back(1 << self.books.number).0 + self.books.tables.load(Ordering::Acquire) as u64) * super::PAGE;
         lp.asp.free_frames();
         if self.oom.load(Ordering::Acquire) != 0 {
             super::memcard::came_back(self, back);

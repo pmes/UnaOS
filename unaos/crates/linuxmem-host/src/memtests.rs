@@ -40,7 +40,7 @@ fn books_are_right(all: bool) {
     let ps: Vec<_> = proc::snapshot().into_iter().collect();
     let locks: Vec<_> = ps.iter().filter_map(|i| i.lp.try_lock()).filter(|p| p.asp.books().tables.load(Relaxed) != 0).collect();
     for p in &locks { assert_eq!(l::holders::check(&p.asp), 0, "the books of {}", p.exe) }
-    if !all || locks.len() != ps.iter().filter(|i| i.books.tables.load(Relaxed) != 0).count() || l::holders::fill().1 != 0 { return }
+    if !all || locks.len() != ps.iter().filter(|i| i.books.tables.load(Relaxed) != 0).count() { return }
     let mut of = std::collections::HashMap::<u64, u64>::new();
     for p in &locks { for (_, e) in p.asp.leaves(0, 1 << 47).filter(|e| e.1 & (1 << 52) != 0) { *of.entry(e & 0x000F_FFFF_FFFF_F000).or_default() |= 1 << p.asp.books().number } }
     let mut sets = std::collections::HashMap::<u64, u64>::new();
@@ -50,7 +50,9 @@ fn books_are_right(all: bool) {
     for k in 0..64 + 64 {
         r ^= r << 13; r ^= r >> 7; r ^= r << 17;
         let who = if k < 64 { 1 << k } else { r & nums };
-        assert_eq!(l::holders::comes_back(who), sets.iter().filter(|(w, _)| *w & !who == 0).map(|(_, n)| n).sum::<u64>(), "who {who:x}");
+        let (n, more) = l::holders::comes_back(who);
+        let is = sets.iter().filter(|(w, _)| *w & !who == 0).map(|(_, n)| n).sum::<u64>();
+        assert!(n <= is && is <= n + more, "who {who:x}: {is} pages, the books {n} and at most {more} more");
     }
 }
 
@@ -674,14 +676,14 @@ tests! {
         static AT: AtomicU64 = AtomicU64::new(0);
         static LEAST: AtomicU64 = AtomicU64::new(u64::MAX);
         AT.store(n as u64, Relaxed);
-        *fs::diskwait::HOOK.lock().unwrap() = Some(|| { LEAST.fetch_min(l::holders::comes_back(1 << AT.load(Relaxed)), Relaxed); });
+        *fs::diskwait::HOOK.lock().unwrap() = Some(|| { LEAST.fetch_min(l::holders::comes_back(1 << AT.load(Relaxed)).0, Relaxed); });
         let c = fork(&h, "copy").unwrap();
         *fs::diskwait::HOOK.lock().unwrap() = None;
         least.store(LEAST.load(Relaxed), Relaxed);
-        println!("   least in the rests: {} MB of 800; after it {} MB", least.load(Relaxed) / 256, l::holders::comes_back(1 << n) / 256);
+        println!("   least in the rests: {} MB of 800; after it {} MB", least.load(Relaxed) / 256, l::holders::comes_back(1 << n).0 / 256);
         assert!((800 * 256..u64::MAX).contains(&least.load(Relaxed)));
-        assert!(l::holders::comes_back(1 << n) < 256, "the child is a program of its own now");
-        assert!(l::holders::comes_back(1 << n | 1 << c.books.number) >= 800 * 256);
+        assert!(l::holders::comes_back(1 << n).0 < 256, "the child is a program of its own now");
+        assert!(l::holders::comes_back(1 << n | 1 << c.books.number).0 >= 800 * 256);
     }
 
     /// a03, a05, a06 and a11 again, as the second reader ruled: a shell is the first program, as on the machine, and in a06 the twelve have one
@@ -1209,16 +1211,50 @@ tests! {
         assert!(unknown > 0);
         let c = fork(&ps[14], "child").unwrap();
         let both = 1 << ps[14].books.number | 1 << c.books.number;
-        let own = l::holders::comes_back(both);
+        let own = l::holders::comes_back(both).0;
         assert!((15 * 256..15 * 256 + 100).contains(&own), "{own}");
         let t = std::time::Instant::now();
-        let n: u64 = (0..200).map(|k| l::holders::comes_back(both | 1 << (k % 64))).sum();
+        let n: u64 = (0..200).map(|k| l::holders::comes_back(both | 1 << (k % 64)).0).sum();
         println!("   200 sums over all sets: {:?} ({n})", t.elapsed());
         exits(&c); for p in &ps { exits(p) }
         drop((c, ps));
         others(); others();
         while pages::give_back() {}
         assert_eq!((l::holders::fill(), used()), ((0, 0), 0));
+    }
+
+    /// SR11020: one program with twelve copies has every set there is in use, for each page is held by another choice of the thirteen. What
+    /// a program started after that holds by itself is known all the same.
+    f41_a_family_cannot_blind_the_books {
+        boot(4096);
+        let p = new("p");
+        let n = 8191u64;
+        let v = map(&p, n * PAGE, true) as u64;
+        (0..n).for_each(|k| assert!(touch(&p, v + k * PAGE)));
+        let mut fam = vec![p.clone()];
+        for _ in 0..12 { fam.push(fork(&p, "c").unwrap()) }
+        for k in 0..n { for (b, i) in fam.iter().enumerate() { if (k + 1) >> b & 1 == 0 { assert_eq!(vm::munmap(&mut i.lp.lock(), v + k * PAGE, PAGE), 0) } } }
+        println!("   sets and unknown frames: {:?}", l::holders::fill());
+        books_are_right(true);
+        let hog = holding("hog", 1000);
+        let (back, more) = l::holders::comes_back(1 << hog.books.number);
+        println!("   a program of 1,000 MB after it: {} MB come back, at most {} more pages", back / 256, more);
+        assert!(back == 1000 * 256 && more == 0);
+        let all = fam.iter().fold(0, |w, i| w | 1 << i.books.number);
+        let (back, more) = l::holders::comes_back(all);
+        println!("   the family: {back} pages known, at most {more} more, of {n}");
+        assert!(back < n && back + more == n);
+        // One of the family takes pages of its own: known too. And with the family everything is known again.
+        let v = map(&fam[5], 100 * MB, true) as u64;
+        (0..100 * 256).for_each(|k| assert!(touch(&fam[5], v + k * PAGE)));
+        assert!(l::holders::comes_back(1 << fam[5].books.number).0 >= 100 * 256);
+        books_are_right(true);
+        for i in &fam { exits(i) }
+        drop((fam, p));
+        others(); others();
+        assert_eq!(l::holders::fill().1, 0);
+        assert_eq!(l::holders::comes_back(!0), (1000 * 256, 0));
+        assert_eq!(l::holders::WRONG.load(Relaxed), 0);
     }
 
     /// SR10976: what it costs: a page taken, forked, written after the fork and given back.

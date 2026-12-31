@@ -92,8 +92,11 @@ Host tests are in `unaos/crates/linuxmem-host`; none of this section has been bo
   - The cache of file pages is nobody: a page that only the ending programs map counts. Kept pages that nobody maps are in no set.
   - It costs 2 bytes a frame beside the 2 of the holder count (`cow.rs`; `frames.rs` has a bit a frame and no owner), and 0.4 MB for 4,096 sets.
     All of it is made with the first program; nothing is allocated later. A page moved costs about 60 ns on the host.
-  - More sets than that can only come from file pages that each of many programs maps by its own choice. Then such a page comes back for nobody
-    until it is free: too little is said to come back, never too much. A quarter of the sets is left for programs' own pages.
+  - The sets can run out: by file pages that each of many programs maps by its own choice, and by a program with a dozen copies in which each
+    page is held by another choice of them. So what one program holds alone and once has a set of its own, made with the books and never
+    refused: that is always known. Only shared pages can find no set. Each program counts how many of those it holds, and the sum has a second
+    number: how much more may come back at most (SR11020). Too much may be said then, and it is marked; never nothing. A quarter of the
+    sets is left for programs' own pages.
   - No frame is freed by what the sets say, and the rule of who ends does not use them yet.
   - Every host test ends with a walk over all pages that must give the same, and so does `tests linuxmem`.
 * **Memory on its way back is waited for** by a clock of its own, whatever the call has waited before, as long as a program that ended still

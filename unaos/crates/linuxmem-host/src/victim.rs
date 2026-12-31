@@ -40,6 +40,9 @@ fn copy(name: &str, dad: &I, mib: u64) -> I {
     i
 }
 
+/// What comes back at most: the rule rather ends one who gives less than it thinks than that it does not see a large one.
+fn sum(who: u64) -> u64 { let (n, more) = l::holders::comes_back(who); n + more }
+
 /// All that has memory, and what of it is whose.
 struct World {
     ps: Vec<I>,
@@ -90,7 +93,7 @@ fn look() -> World {
 }
 /// The same from the books, without a look at a page.
 fn known(w: &World) -> World {
-    let back = |ks: &[usize]| l::holders::comes_back(ks.iter().fold(0, |m, k| m | 1 << w.ps[*k].books.number)) * PAGE + ks.iter().map(|k| w.ps[*k].books.size() - w.ps[*k].books.pages.load(Relaxed) as u64 * PAGE).sum::<u64>();
+    let back = |ks: &[usize]| sum(ks.iter().fold(0, |m, k| m | 1 << w.ps[*k].books.number)) * PAGE + ks.iter().map(|k| w.ps[*k].books.size() - w.ps[*k].books.pages.load(Relaxed) as u64 * PAGE).sum::<u64>();
     let all: Vec<u64> = (0..w.ps.len()).map(|k| back(&w.below(k))).collect();
     let mut lca: Vec<u64> = (0..w.ps.len()).map(|k| all[k] - (0..w.ps.len()).filter(|c| w.dad[*c] == Some(k)).map(|c| all[c]).sum::<u64>()).collect();
     // When the first program is gone too, what two without a common one share is put down to the first of the list, as in `look`.
@@ -105,7 +108,7 @@ fn known(w: &World) -> World {
 impl World {
     /// Bytes that come back if `ks` end, from the books: no lock of theirs is taken.
     fn back(&self, ks: &[usize]) -> u64 {
-        l::holders::comes_back(ks.iter().fold(0, |m, k| m | 1 << self.ps[*k].books.number)) * PAGE + ks.iter().map(|k| self.ps[*k].books.size() - self.ps[*k].books.pages.load(Relaxed) as u64 * PAGE).sum::<u64>()
+        sum(ks.iter().fold(0, |m, k| m | 1 << self.ps[*k].books.number)) * PAGE + ks.iter().map(|k| self.ps[*k].books.size() - self.ps[*k].books.pages.load(Relaxed) as u64 * PAGE).sum::<u64>()
     }
     fn below(&self, top: usize) -> Vec<usize> { (0..self.ps.len()).filter(|k| { let mut k = Some(*k); while let Some(x) = k { if x == top { return true } k = self.dad[x] } false }).collect() }
     fn members(&self, u: usize) -> Vec<usize> { (0..self.ps.len()).filter(|k| self.unit[*k] == u).collect() }

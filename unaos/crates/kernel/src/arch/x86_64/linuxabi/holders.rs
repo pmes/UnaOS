@@ -11,8 +11,11 @@
 //!   a program with its forks, for a whole branch. Who started whom is not in the sets, so a new parent or an `execve` changes nothing here.
 //! * The cache of file pages is nobody: a page that only `who` map counts, for the cache gives it when it is asked. How often a frame is
 //!   held in all is still `cow.rs`'s count, and no frame is freed by what is said here.
-//! * 2 bytes for each 4 KiB, and [`SETS`] sets, made once with `cow::ready`. Nothing here allocates afterwards. When the sets run out a
-//!   frame is of the [`UNKNOWN`] one and comes back for nobody until it is free; file pages leave the last quarter to the private ones.
+//! * 2 bytes for each 4 KiB, and [`SETS`] sets, made once with `cow::ready`. Nothing here allocates afterwards.
+//! * A page that one space holds once, and nobody else, is of a set made with the books, one for each space: it is never refused, so what a
+//!   program holds by itself is always known (SR11020). Only the sets of SHARED pages can run out; file pages leave the last quarter of them
+//!   to the private ones. A frame that found none is of the [`UNKNOWN`] one until it is free, and each space counts what it holds of
+//!   those: [`comes_back`] says beside what it knows how much more it may be at most, never 0 for what it does not know.
 
 use super::{cow, AddrSpace, ADDR, CANON_MAX, OWN, PAGE};
 use alloc::vec::Vec;
@@ -24,6 +27,9 @@ const SETS: usize = 4096;
 /// The set of nobody, which a free frame is in; and that of a frame whose holders are not known.
 const NOBODY: u16 = 0;
 const UNKNOWN: u16 = 1;
+/// The set of what the space `s` alone holds, once, is `ALONE + s`; the first set for any other choice.
+const ALONE: u16 = 2;
+const SHARED: usize = ALONE as usize + SPACES;
 const HEADS: usize = 1024;
 
 /// How many times each space holds a frame of the set.
@@ -49,6 +55,8 @@ struct All {
     unused_n: usize,
     /// Asks refused since the last sweep, of private pages and of file pages.
     refused: [u32; 2],
+    /// How many times each space holds a frame of the [`UNKNOWN`] set.
+    lost: [u64; SPACES],
     spaces: u64,
     /// Of a space that a fork is filling, whose program is in no table yet: the space it is copied from; else itself.
     maker: [u8; SPACES],
@@ -67,7 +75,7 @@ pub(super) fn ready(lo: u64, n: usize) -> bool {
     if all(|_| ()).is_some() {
         return true;
     }
-    let mut a = All { lo, of: Vec::new(), sets: Vec::new(), who: Vec::new(), frames: Vec::new(), heads: [0; HEADS], unused: 0, unused_n: 0, refused: [0; 2], spaces: 0, maker: core::array::from_fn(|s| s as u8) };
+    let mut a = All { lo, of: Vec::new(), sets: Vec::new(), who: Vec::new(), frames: Vec::new(), heads: [0; HEADS], unused: 0, unused_n: 0, refused: [0; 2], lost: [0; SPACES], spaces: 0, maker: core::array::from_fn(|s| s as u8) };
     if a.of.try_reserve_exact(n).is_err() || a.sets.try_reserve_exact(SETS).is_err() || a.who.try_reserve_exact(SETS).is_err() || a.frames.try_reserve_exact(SETS).is_err() {
         return false;
     }
@@ -75,6 +83,11 @@ pub(super) fn ready(lo: u64, n: usize) -> bool {
     a.sets.resize_with(SETS, || Set { key: [0; SPACES], next: 0, last: [NOBODY; 2] });
     a.who.resize(SETS, 0);
     a.frames.resize(SETS, 0);
+    for s in 0..SPACES {
+        let c = ALONE as usize + s;
+        a.sets[c].key[s] = 1;
+        a.who[c] = 1 << s;
+    }
     a.sweep();
     let more = x86_64::instructions::interrupts::without_interrupts(|| {
         let mut l = ALL.lock();
@@ -95,7 +108,8 @@ pub(super) fn join() -> Option<u8> {
 /// The space `s` holds nothing more: its number is the next one's.
 pub(super) fn leave(s: u8) {
     all(|a| {
-        if (0..SETS).any(|c| a.frames[c] != 0 && a.who[c] & 1 << s != 0) {
+        let lost = core::mem::take(&mut a.lost[s as usize]);
+        if lost != 0 || (0..SETS).any(|c| a.frames[c] != 0 && a.who[c] & 1 << s != 0) {
             WRONG.fetch_add(1, Relaxed);
         }
         a.spaces &= !(1 << s);
@@ -135,13 +149,16 @@ pub(super) fn freed(f: u64) {
     });
 }
 
-/// The frames that come back if the spaces `who`, a bit for each, end; what the cache keeps of them is given when it is asked.
+/// The frames that come back if the spaces `who`, a bit for each, end; what the cache keeps of them is given when it is asked. `(those that
+/// are known, how many more it may be at most)`: the second is 0 unless the sets of shared pages have run out.
 #[allow(dead_code)] // the rule of who ends asks it once it is decided (VICTIM-RULE.md)
-pub fn comes_back(who: u64) -> u64 {
+pub fn comes_back(who: u64) -> (u64, u64) {
     all(|a| {
         let who = a.maker.iter().enumerate().fold(who, |w, (s, m)| w | (who >> m & 1) << s);
-        a.who.iter().zip(&a.frames).skip(UNKNOWN as usize + 1).map(|(w, n)| if w & !who == 0 { *n as u64 } else { 0 }).sum()
-    }).unwrap_or(0)
+        let known = a.who.iter().zip(&a.frames).skip(UNKNOWN as usize + 1).map(|(w, n)| if w & !who == 0 { *n as u64 } else { 0 }).sum();
+        let lost: u64 = a.lost.iter().enumerate().map(|(s, n)| if who >> s & 1 != 0 { *n } else { 0 }).sum();
+        (known, lost.min(a.frames[UNKNOWN as usize] as u64))
+    }).unwrap_or((0, 0))
 }
 
 /// `(sets in use, frames whose holders are not known)`.
@@ -164,6 +181,11 @@ impl All {
         let Some(i) = self.at(f) else { return };
         let old = self.of[i];
         if old == UNKNOWN {
+            let n = &mut self.lost[s as usize];
+            match if more { n.checked_add(1) } else { n.checked_sub(1) } {
+                Some(m) => *n = m,
+                None => { WRONG.fetch_add(1, Relaxed); }
+            }
             return;
         }
         let mut key = self.sets[old as usize].key;
@@ -178,6 +200,13 @@ impl All {
                 UNKNOWN
             }
         };
+        if to == UNKNOWN {
+            // From now on each space counts for itself what it holds of it.
+            let had = &self.sets[old as usize].key;
+            self.lost.iter_mut().zip(had).for_each(|(l, n)| *l += *n as u64);
+            let l = &mut self.lost[s as usize];
+            *l = if more { *l + 1 } else { l.saturating_sub(1) };
+        }
         if old != NOBODY {
             self.frames[old as usize] -= 1;
         }
@@ -233,7 +262,7 @@ impl All {
     fn sweep(&mut self) {
         (self.heads, self.unused, self.unused_n) = ([0; HEADS], 0, 0);
         for c in (UNKNOWN as usize + 1..SETS).rev() {
-            let next = if self.frames[c] == 0 {
+            let next = if self.frames[c] == 0 && c >= SHARED {
                 self.sets[c].key = [0; SPACES];
                 self.who[c] = 0;
                 self.unused_n += 1;
@@ -264,7 +293,7 @@ pub fn check(a: &AddrSpace) -> u64 {
         for c in UNKNOWN as usize + 1..SETS {
             bad += seen[c].abs_diff(all.frames[c] as u64 * all.sets[c].key[s] as u64);
         }
-        bad += seen[NOBODY as usize] + (unknown != 0 && all.frames[UNKNOWN as usize] == 0) as u64;
+        bad += seen[NOBODY as usize] + all.lost[s].abs_diff(unknown);
     });
     bad + WRONG.load(Relaxed)
 }

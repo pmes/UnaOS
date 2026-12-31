@@ -1417,8 +1417,8 @@ mitem arch/x86_64/linuxabi/sys.rs::PIECE_MAX_US kernel -- the Linux ABI at the s
 mitem arch/x86_64/linuxabi/sys.rs::WRITE_MAX_US kernel -- the Linux ABI at the syscall boundary (exec-selfhost, SR10790 to SR10885)
 mitem arch/x86_64/linuxabi/sys.rs::WRITE_WHOLE kernel -- the Linux ABI at the syscall boundary (exec-selfhost, SR10790 to SR10885)
 file arch/x86_64/linuxabi/space.rs KERNEL size=10727 mods=0 mentions=0 tokens=0 ledger=SR10941 -- a Linux program's address space and its size
-file arch/x86_64/linuxabi/table.rs KERNEL size=11927 mods=0 mentions=0 tokens=0 ledger=SR10942 -- the table of Linux programs, and what an ended one leaves
-file arch/x86_64/linuxabi/holders.rs KERNEL size=5141 mods=0 mentions=0 tokens=0 ledger=SR10976 -- which Linux address spaces hold each frame
+file arch/x86_64/linuxabi/table.rs KERNEL size=11929 mods=0 mentions=0 tokens=0 ledger=SR10942 -- the table of Linux programs, and what an ended one leaves
+file arch/x86_64/linuxabi/holders.rs KERNEL size=5804 mods=0 mentions=0 tokens=0 ledger=SR10976 -- which Linux address spaces hold each frame
 file arch/x86_64/linuxabi/lines.rs KERNEL size=828 mods=0 mentions=0 tokens=0 ledger=SR10943 -- a Linux program's output cut into the terminal's lines
 raise arch/x86_64/linuxabi/vm.rs ceiling=25289 ledger=SR10952 -- exec-linuxmem +1033: ranges asked for before they are made, pages by a hint, what counts as free (SR10935, SR10937, SR10939)
 raise arch/x86_64/linuxabi/sys.rs ceiling=34532 ledger=SR10953 -- exec-linuxmem +339: writes, pipes and folders that may be refused (SR10936)
