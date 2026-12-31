@@ -7,6 +7,9 @@
 #              `install ssd --dry-run`, then the write to its end. beside: the disk holds a Mac's EFI and APFS partitions and free
 #              space, and `install ssd --write --beside <the token the dry run printed>` is typed. blank: an empty disk, `--write`.
 #     boot 2   the disk alone: the unlock form if the root is keyed, the login screen, the desktop
+#   ./arroyo test-road cut|cut-blank [--keep]    as beside, as blank, but the machine goes off in the middle of the copy; then the stick is
+#     started again (its volume has its key by now), the dry run and the plain write are typed, and the install has to end. The emulator
+#     is ended, so what the guest had written stays on the disk: a drive that loses its own cache is not shown.
 #   ./arroyo test-road later stick|disk|words    on what `test-road beside` left (road-ssd-beside.img and road-stick.img):
 #     stick, disk: both attached, the firmware starting the one named; which volume becomes the root, and what the other is taken for.
 #     words: the disk alone, unlocked by the 24 recovery words in target/road-words.txt. The kernel never prints them: whoever
@@ -17,7 +20,7 @@
 # What differs from the owner's image and machine: no Wi-Fi firmware files (UNAOS_WIFI_FW_PATH), no toolchain payload (SELFBUILD's staging is
 # stubbed, as in twoboot), QEMU's machine and disk, a stand-in for macOS (its partition table, a loader file, an APFS head).
 # Exit 0 PASS, 1 FAIL, 2 no verdict (no card, no firmware for the emulator).
-U="$1"; KIND="${2:-beside}"; shift 2; T="$U/target"; CARD="$T/road-card.img" SSD="$T/road-ssd-$KIND.img"; case "$KIND" in beside|blank|later) ;; *) echo "ROAD: beside, blank or later"; exit 2;; esac; HERE="$U/scripts"
+U="$1"; KIND="${2:-beside}"; shift 2; T="$U/target"; CARD="$T/road-card.img" SSD="$T/road-ssd-$KIND.img"; DISK=blank; case "$KIND" in beside|cut) DISK=beside;; blank|cut-blank|later) ;; *) echo "ROAD: beside, blank, cut, cut-blank or later"; exit 2;; esac; HERE="$U/scripts"
 LEN="${UNAOS_ROAD_SECS:-1800}"   # the longest wait for one line
 rc=0; bad() { echo "ROAD:   ✖ $*"; rc=1; }; good() { echo "ROAD:   ✔ $*"; }
 
@@ -107,14 +110,28 @@ if [ "$KIND" = later ]; then
 fi
 
 rm -f "$SSD" "$T"/road-"$KIND"-*.png "$T/road-typist.log"
-if [ "$KIND" = beside ]; then
+if [ "$DISK" = beside ]; then
     ( cd "$U" && ./arroyo test-road stranger "$SSD.mac" ) || { echo "ROAD: the Mac stand-in was not made -> NO VERDICT"; exit 2; }
     cp --sparse=always "$SSD.mac" "$SSD" || exit 2
 else truncate -s 8G "$SSD"; fi
 cp --sparse=always "$CARD" "$T/road-stick.img"
 echo "ROAD: boot 1: the card as a USB stick, a SATA disk beside it ($KIND) (serial: target/road-$KIND-1.log)"
-start "$T/road-$KIND-1.log" -drive "if=none,id=card,format=raw,file=$T/road-stick.img" -device usb-storage,bus=xhci.0,drive=card,bootindex=0 \
-    -drive "if=none,id=ssd,format=raw,file=$SSD" -device ide-hd,drive=ssd
+both() { start "$1" -drive "if=none,id=card,format=raw,file=$T/road-stick.img" -device usb-storage,bus=xhci.0,drive=card,bootindex=0 \
+    -drive "if=none,id=ssd,format=raw,file=$SSD" -device ide-hd,drive=ssd; }
+dry_run() { # sets $token beside
+    sleep 15; shot "$1-desktop"; command_ 5 'install ssd --dry-run'
+    if [ "$DISK" = beside ]; then until_line 300 '[install] beside token='; else until_line 300 '[install] target=ahci'; fi
+    sleep 10; shot "$1-dry-run"
+    token="$(awk 'index($0, "[install] beside token=") { s = substr($0, index($0, "token=") + 6); sub(/[ \t\r].*$/, "", s); print s; exit }' "$log")"
+}
+write_it() { # types the write the dry run named
+    if [ "$DISK" = blank ]; then command_ 1 'install ssd --write'
+    elif [ -n "$token" ]; then command_ 1 "install ssd --write --beside $token"
+    else bad "the dry run printed no token"; return 1; fi
+}
+ended() { local no='beside REFUSED'; [ "$DISK" = beside ] || no='[install] REFUSED target=ahci'
+    until_line "$LEN" ':: SELFINSTALL: files=' "$no" 'table=fail' 'table=not-written' 'esp=fail'; sleep 15; shot "$1-installed"; }
+both "$T/road-$KIND-1.log"
 if until_line "$LEN" '[login] installer: first-user form open'; then
     good "the first-user form is open"
     sleep 4; shot 1-first-user; key --wait 1 --text una --chord tab; key --wait 1 --text "$TYPIST_TEST_PW" --chord tab; key --wait 1 --text "$TYPIST_TEST_PW" --enter
@@ -122,27 +139,26 @@ if until_line "$LEN" '[login] installer: first-user form open'; then
     if [ "$hit" = '[login] recovery words shown' ]; then good "the recovery words are shown"; sleep 4; shot 2-recovery-words; key --wait 1 --enter; until_line "$LEN" '[desktop] built at='; fi
     need '[desktop] built at='
     until_line 120 '[bootlist] '; need '[bootlist] list=absent path=/boot/TESTS.LIST (nothing runs)'
-    sleep 15; shot 3-desktop; command_ 5 'install ssd --dry-run'
-    if [ "$KIND" = beside ]; then
-        until_line 300 '[install] beside token='; sleep 10; shot 4-dry-run
-        token="$(awk 'index($0, "[install] beside token=") { s = substr($0, index($0, "token=") + 6); sub(/[ \t\r].*$/, "", s); print s; exit }' "$log")"
-        if [ -n "$token" ]; then
-            command_ 1 "install ssd --write --beside $token"
-            until_line "$LEN" ':: SELFINSTALL: files=' 'beside REFUSED' 'table=fail' 'table=not-written' 'esp=fail'; sleep 10; shot 5-installed
-        fi
-        need ':: INSTALL4: beside port=' 'table=ok old=2/2 untouched=3/3'; need ':: INSTALL4: beside port=' 'fsck=ok'
-    else
-        until_line 300 'verdict=blank'; sleep 10; shot 4-dry-run
-        command_ 1 'install ssd --write'
-        until_line "$LEN" ':: SELFINSTALL: files='; sleep 15; shot 5-installed
-        need ':: SELFINSTALL2: plan=2' 'fsck=ok boot_pick='
-    fi
+    dry_run 3; write_it
+    case "$KIND" in cut*)
+        if until_line "$LEN" '[install] unafs mirror 2048/'; then good "the machine goes off after 2048 MiB of the copy"; else bad "the copy never came to 2048 MiB"; fi
+        told; stop
+        echo "ROAD: boot 1 again: the stick, after the cut (serial: target/road-$KIND-again.log)"
+        both "$T/road-$KIND-again.log"; sign_in; need '[desktop] built at='
+        dry_run 9
+        # Recorded, not judged: the plain write, which on a disk with another system is never the way.
+        if [ "$DISK" = beside ]; then command_ 1 'install ssd --write'; sleep 20; shot 9-plain-write; fi
+        write_it && ended 9
+        [ "$DISK" = blank ] || need '[install] beside again=1' ;;
+    *) ended 5 ;; esac
+    if [ "$DISK" = beside ]; then need ':: INSTALL4: beside port=' 'table=ok old=2/2 untouched=3/3'; need ':: INSTALL4: beside port=' 'fsck=ok'
+    else need ':: SELFINSTALL2: plan=2' 'fsck=ok boot_pick='; fi
     need ':: SELFINSTALL: files=' '-> PASS'
-    awk '/\[install\].*(fsck|keyed|FAILED|beside)/ { print "ROAD:   says: " substr($0, 1, 260) }' "$log"
+    awk '/\[install\].*(fsck|keyed|FAILED|REFUSED|refused|again=|table=)/ { print "ROAD:   says: " substr($0, 1, 260) }' "$log"
     if awk '(index($0, "[bootlist]") && !index($0, "list=absent")) || index($0, ":: BOOTLIST:") { print "ROAD:   ✖ a test ran: " substr($0, 1, 200); f = 1 } END { exit !f }' "$log"; then rc=1; else good "no line of the test list in this boot"; fi
 else bad "the first-user form never opened"; fi
 told; stop
-if [ "$KIND" = beside ]; then ( cd "$U" && ./arroyo test-road image "$SSD.mac" "$SSD" ) | sed 's/^/ROAD:   /'; [ "${PIPESTATUS[0]}" = 0 ] || bad "the disk image, read from outside"; fi
+if [ "$DISK" = beside ]; then ( cd "$U" && ./arroyo test-road image "$SSD.mac" "$SSD" ) | sed 's/^/ROAD:   /'; [ "${PIPESTATUS[0]}" = 0 ] || bad "the disk image, read from outside"; fi
 files="$(python3 - "$SSD" <<'PY'
 import struct, sys   # the start of the boot partition the installer made, in bytes
 f = open(sys.argv[1], 'rb'); f.seek(1024); a = f.read(128 * 128)
