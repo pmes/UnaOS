@@ -9,7 +9,7 @@
 dep amber_core path:unaos/libs/sys/amber_core KERNEL size=135494 ledger=SR11114 cite=arch/aarch64/sdmmc_tegra.rs:1093 features=- -- the GPT reader the kernel finds its root with
 dep audio_core path:unaos/libs/media/audio_core APP-DEBT owner=STRIA queue=KWOUT-STRIA ruled:R142 cite=audio/mixer.rs:44 features=- -- the audio decoders and resampler (Stria)
 dep cfg-if crates.io KERNEL cite=arch/mod.rs:1 features=- -- the per-arch module switch
-dep crypto_core path:unaos/libs/sys/crypto_core KERNEL size=257271 ledger=SR11230 cite=boot.rs:476 features=alloc,default -- hashes and ciphers the kernel itself needs (boot digest, WPA, entropy)
+dep crypto_core path:unaos/libs/sys/crypto_core KERNEL size=257271 ledger=SR11236 cite=boot.rs:476 features=alloc,default -- hashes and ciphers the kernel itself needs (boot digest, WPA, entropy)
 dep demux_core path:unaos/libs/media/demux_core APP-DEBT owner=STRIA queue=KWOUT-STRIA ruled:R142 cite=fs/filetype.rs:81 features=- -- the video container demuxer (Stria)
 dep diag_core path:unaos/libs/sys/diag_core APP-DEBT owner=VEIN queue=KWOUT-VEIN ruled:R142 size=22606 cite=bootwit.rs:65 features=- -- the record formats of the installer's diagnosis program (crates/user-diag); the boot witness names it at counted places
 dep elf_core path:unaos/libs/sys/elf_core KERNEL size=10321 cite=arch/aarch64/xwin.rs:585 features=- -- the ELF reader the ring-3 loader maps programs with
@@ -41,7 +41,7 @@ dep type_core path:unaos/libs/sys/type_core APP-DEBT owner=MATRIX queue=KWOUT-MA
 dep type_registry_core path:unaos/libs/sys/type_registry_core APP-DEBT owner=MATRIX queue=KWOUT-MATRIX ruled:R142 size=6483 cite=fs/appres.rs:42 features=- -- the type registry (which program opens what)
 dep uart_16550 crates.io KERNEL cite=arch/x86_64/serial.rs:19 features=default -- the x86 serial port driver
 dep una-abi path:unaos/crates/una-abi KERNEL size=59902 cite=aether.rs:271 features=- -- the ring-3 ABI (syscall numbers and wire layouts)
-dep unafs path:unaos/libs/fs/unafs KERNEL size=996803 ledger=SR11230 cite=keyring.rs:713 features=- -- the native filesystem the kernel mounts as root
+dep unafs path:unaos/libs/fs/unafs KERNEL size=996955 ledger=SR11237 cite=keyring.rs:713 features=- -- the native filesystem the kernel mounts as root
 dep unaos-boot-info path:unaos/crates/boot-info KERNEL size=14245 cite=hw.rs:750 features=unaos_ivb -- the loader-to-kernel boot record
 dep unaos-xusb-fw path:unaos/crates/xusb-fw KERNEL size=1060 build=yes buildrs=38edcc5205acbf80f359c3fdb64ab79122976b7aa5dd5503dc798ca6a79d9f3d cite=arch/aarch64/xusb_tegra.rs:1499 features=- -- the Tegra xHCI controller firmware blob (optional)
 dep usbnet_core path:unaos/libs/sys/usbnet_core KERNEL size=9694 cite=drivers/xhci/mod.rs:17307 features=- -- the USB Ethernet framing codec the usbnet driver speaks
@@ -1419,13 +1419,13 @@ file fs/diskcipher.rs KERNEL size=5852 mods=0 mentions=0 tokens=0 ledger=SR11230
 mitem fs/bootfat.rs::native_root kernel -- the start partition's gate: has this boot a native root
 mitem fs/bootfat.rs::accounts_unlock kernel -- the start partition's gate: the accounts file's grant
 raise fs/users.rs ceiling=163293 ledger=SR11231 -- accounts under Argon2id, the FAT copy deleted, an open disk locked at a sign-in
-raise video/login.rs ceiling=109656 ledger=SR11231 -- the words after such a sign-in
+raise video/login.rs ceiling=109656 ledger=SR11238 -- the words after such a sign-in
 raise fs/unafs.rs ceiling=190539 ledger=SR11233 -- plans read through the volume's cipher
 raise install/selfinstall.rs ceiling=80097 ledger=SR11232 -- the copy's own key, and its fixture
-raise install/unafsmirror.rs ceiling=9475 ledger=SR11232 -- the copy goes from one cipher into the other
-raise install/ahciroot.rs ceiling=6320 ledger=SR11232 -- the copy's own key
-raise install/clone.rs ceiling=7084 ledger=SR11232 -- the accounts file is left out of the copy
-raise install/pi.rs ceiling=7337 ledger=SR11232 -- the accounts file is left out of the copy
-raise keyring.rs ceiling=39022 ledger=SR11234 -- the fixtures on the new slot
+raise install/unafsmirror.rs ceiling=9475 ledger=SR11239 -- the copy goes from one cipher into the other
+raise install/ahciroot.rs ceiling=6320 ledger=SR11240 -- the copy's own key
+raise install/clone.rs ceiling=7084 ledger=SR11241 -- the accounts file is left out of the copy
+raise install/pi.rs ceiling=7337 ledger=SR11242 -- the accounts file is left out of the copy
+raise keyring.rs ceiling=39022 ledger=SR11243 -- the fixtures on the new slot
 raise tests.rs ceiling=309365 ledger=SR11234 -- one more test by name
 raise video/settings.rs ceiling=194093 ledger=SR11235 -- one line on how the disk stands
