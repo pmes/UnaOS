@@ -1176,9 +1176,10 @@ fn frame(app: &mut App, page: &mut Page, fonts: &mut txt::Fonts) {
     }
 }
 
-#[cfg_attr(not(test), no_mangle)]
-#[cfg_attr(not(test), link_section = ".text.entry")]
-pub extern "C" fn _start() -> ! {
+#[cfg(not(test))]
+include!("../../user-entry.rs");
+#[cfg_attr(test, allow(dead_code))]
+extern "C" fn main_entry() -> ! {
     let _ = &APP_NOTE;
     if stack_bytes() < style::NEED_STACK as u64 {
         // AETHERDEEP (SR10595): a page nested to the limit could run off the stack.

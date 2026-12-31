@@ -62,9 +62,9 @@ core::arch::global_asm!(
 // Two pieces of code of one length that say which they are; and one that is reached through a map of this file.
 #[cfg(target_arch = "x86_64")]
 core::arch::global_asm!(
-    ".section .text.entry,\"ax\"", ".globl _start", "_start:", "xor ebp, ebp", "and rsp, -16", "push rbp", "jmp {main}",
+    ".section .text.entry,\"ax\"", ".globl _start", "_start:", "xor ebp, ebp", "call {main}", "2: jmp 2b",
     ".balign 64, 0x90",
-    ".text", ".globl thread_entry", "thread_entry:", "xor ebp, ebp", "push rbp", "jmp {thread}",
+    ".text", ".globl thread_entry", "thread_entry:", "xor ebp, ebp", "call {thread}", "2: jmp 2b",
     ".balign 16", ".globl says_1", "says_1:", "mov eax, 1", "ret", ".balign 16", ".globl says_2", "says_2:", "mov eax, 2", "ret", ".balign 16",
     main = sym main, thread = sym thread);
 #[cfg(target_arch = "aarch64")]
@@ -199,13 +199,15 @@ fn short() -> bool {
 }
 /// The first stack grows as it is used, to nearly its whole size.
 fn stack() -> bool {
+    /// Down to 7 MiB below `top`; each frame's words must still be its own on the way back.
     #[inline(never)]
-    fn down(n: u64) -> u64 {
+    fn down(top: usize, n: u64) -> bool {
         let b = black_box([n; 128]);
-        if n == 0 { 0 } else { down(n - 1) + (b[(n % 128) as usize] == n) as u64 }
+        let deep = top - b.as_ptr() as usize >= (USER_STACK_MAIN - MIB) as usize;
+        (deep || down(top, n + 1)) && black_box(&b).iter().all(|&w| w == n)
     }
-    let n = (USER_STACK_MAIN - MIB) / 1200;
-    down(n) == n
+    let here = 0u8;
+    down(black_box(&here) as *const u8 as usize, 0)
 }
 /// This program: each page is the one its address in the table says.
 fn image() -> bool {

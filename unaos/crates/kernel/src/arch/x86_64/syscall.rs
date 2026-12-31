@@ -8991,7 +8991,7 @@ fn sys_thread_spawn(entry: u64, sp: u64, arg: u64, place: u64) -> i64 {
     } else {
         caller_cpu
     };
-    crate::threads::start(entry, sp, arg, 0, cpu, (0, 0))
+    crate::threads::start(entry, sp - 8, arg, 0, cpu, (0, 0)) // its entry is a function: as if called
 }
 
 /// NATIVETHREADS: the calling program: its slot and that slot's generation.

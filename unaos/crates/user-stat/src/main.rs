@@ -432,9 +432,8 @@ fn landmark_base() -> u64 {
 #[cfg(target_arch = "aarch64")]
 static NOBASE: [u8; 47] = *b":: STAT: no args page (window base unknown) ::\n";
 
-#[no_mangle]
-#[link_section = ".text.entry"]
-pub extern "C" fn _start() -> ! {
+include!("../../user-entry.rs");
+extern "C" fn main_entry() -> ! {
     let base = landmark_base();
 
     // Create the window. Fail-closed: a negative return means no window (no free slot, no per-process FB

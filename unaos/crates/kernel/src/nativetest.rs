@@ -18,7 +18,7 @@ use crate::arch::{sched, syscall};
 use syscall::BgPoll;
 
 const PATH: &str = "/apps/NATIVE.ELF";
-const ALL: i32 = (1 << 11) - 1;
+const ALL: i32 = (1 << 12) - 1;
 
 fn program() -> Result<alloc::vec::Vec<u8>, &'static str> {
     let mt = crate::shell::vfs_mount_table();
@@ -179,7 +179,7 @@ pub fn memory() {
             }
         }
     }
-    let _ = within(5_000, || pool_free() + SLACK >= before);
+    let _ = within(5_000, || pool_free() >= before); // the pages go back in a task of their own
     let lost = before.saturating_sub(pool_free());
     let parts = if let Some(BgPoll::Exited(s)) = ends[0] { s } else { -1 };
     let fault = |i: usize| matches!(ends[i], Some(BgPoll::Faulted));

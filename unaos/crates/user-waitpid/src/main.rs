@@ -442,9 +442,8 @@ extern "C" fn deputy(code: u64) -> ! {
 /// The status of a child that could not do its part (no leg expects it).
 const COULD_NOT: u64 = 0xBAD;
 
-#[no_mangle]
-#[link_section = ".text.entry"]
-pub extern "C" fn _start() -> ! {
+include!("../../user-entry.rs");
+extern "C" fn main_entry() -> ! {
     match arg(1) {
         b"legs" => legs(),
         b"exit" => exit(unhex(arg(2))),

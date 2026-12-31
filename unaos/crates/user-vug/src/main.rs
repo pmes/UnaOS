@@ -3170,9 +3170,8 @@ const WORKER_STACK: usize = 16 << 10;
 struct WorkerStack([u8; WORKER_STACK]);
 static mut WORKER_STACKS: [WorkerStack; 2] = [const { WorkerStack([0; WORKER_STACK]) }; 2];
 
-#[no_mangle]
-#[link_section = ".text.entry"]
-pub extern "C" fn _start() -> ! {
+include!("../../user-entry.rs");
+extern "C" fn main_entry() -> ! {
     let base = landmark_base();
 
     // WC-C: create a 128x128 WINDOW instead of mapping the 32x32 compat surface. `SYS_WIN_CREATE`
