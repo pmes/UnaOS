@@ -12,15 +12,15 @@
 4. Why the copy is not clean stands in the log as `UNAFS: [UNAFS] :: fsck: not clean: ...` once the join patch is in. The road of `selfinstall.rs:1232` says nothing of its own when the answer is no.
 
 ## For the owner: how far a time server is believed
-Read in the code and on paper, not run. A server's answer is not signed: a wrong or a forged one looks like a right one.
-**Today** it is believed at once, whatever it says. A file saved under a wrong date keeps it. If that date was ahead, the file afterwards looks newer than every later edit; if it was behind, it looks older than what was built from it. Either way a build can leave out an edit, and correcting the clock does not mend it.
+Read in the code and on paper; nothing of it is built. A server's answer is not signed: a wrong or a forged one looks like a right one.
+**Today** it is believed at once, whatever it says. Files saved under a wrong date keep it. After that a build can leave out an edit, and correcting the clock does not mend it.
 
-**Proposed** (the rule is the cold reader's, REPORT-3 section 4):
-1. An answer less than a day from the running clock is taken, and nobody is asked. So is the first answer on a machine whose clock is not running (no battery), unless it lies before the newest date on its disks.
-2. Any other answer changes the clock on the screen only. The dates of files go on in order from the last one, and no disk is set back for it.
-3. A person who sets or confirms the time makes it count for files too.
+**Proposed:** the computer keeps one trusted time: what a person has set, or its battery clock.
+1. An answer less than a day from the trusted time is taken, and nobody is asked.
+2. Any other answer changes nothing: not the clock, not the dates of files. It is always compared with the trusted time, so a second wrong answer is no more believed than the first.
+3. A computer without a battery has no trusted time when it starts. It takes an answer that is not before the newest date on the disk it runs from. Sticks and other disks have no say.
 
-**What a person sees**, only in case 2, once: "The time server says 3 March 2031. This computer said 30 December 2026. Is 3 March 2031 right?" with *Yes* and *Set the time myself*. Until the answer files keep their order, but can have the old date.
-**What it costs:** a computer that was off for days with a clock that ran wrong asks once. One that nobody looks at goes on with old dates.
-**What it does not catch:** a first answer too far ahead on a machine without a battery. There is nothing to compare it with; the first correct answer afterwards is then case 2, and asks.
-**Recommended:** the proposal. The question to decide is whether a person may be asked at all, or whether case 2 should only be logged.
+**What a person sees**, only in case 2, once: "The time server says 3 March 2031. This computer says 30 December 2026. Which is right?" with *Keep 30 December 2026*, *Use 3 March 2031* and *Set the time myself*. If the time goes back by this, it adds: "Files made in the wrong time will look newer than new ones. Delete what was built in that time."
+**With nobody there** the computer goes on with its own clock and says so at every start. If its battery clock is wrong, the dates are wrong until someone comes; the order of files stays right.
+**Not caught:** a first answer too far ahead on a computer without a battery, and a person who types the wrong year.
+**The question:** may a person be asked, or should case 2 only be written to the log? Logged only, a battery clock that is wrong by more than a day stays wrong until someone reads the log.

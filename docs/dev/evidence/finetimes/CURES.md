@@ -1,6 +1,6 @@
 # The next step of the UnaFS inode record: times, mode, room, damage (design, no code)
 
-Version 3 (the fourth text). It answers the third cold read, `docs/dev/evidence/cloud-read/advcures/REPORT-3.md` ("C1" to "C17" = its findings 1 to 17); section 13 has the list. Answered before: the two cold reads, `docs/dev/evidence/cloud-read/advcures/REPORT.md` ("A1" to
+Version 4 (the fifth text). It answers the fourth cold read, `docs/dev/evidence/cloud-read/advcures/REPORT-4.md` ("D1" to "D10" = its findings 1 to 10; section 14), and the second look at the join patch. Version 3 answered REPORT-3 ("C1" to "C17"; section 13). **Section 8 and what serves it is not built before this text has been read.** Answered before: the two cold reads, `docs/dev/evidence/cloud-read/advcures/REPORT.md` ("A1" to
 "A18") and `REPORT-2.md` ("B1" to "B14") on `exec-rmbp-advcures`, and the read of the seven code cures, `docs/dev/evidence/cloud-read/advtime/REPORT-2.md` ("F1" to "F8") on `exec-rmbp-advtime`. RUN = seen in a host program. READ = read in code. The rest is a proposal.
 All numbers on the disk are little-endian. "The clock" is `clock::Now`; `sure` = a person or a time server set it.
 
@@ -10,7 +10,7 @@ The first design patched each way a time could be lost. Both readers broke the p
 
 1. **An inode block has one check, over all of it.** It puts one flipped bit right. Anything worse makes the inode unreadable, for reading, access and repair alike. No field has a
    damaged state of its own. (On a ciphered volume one bit of the medium is 16 bytes of the block: there nothing is put right, and a flip in the empty part takes the inode too.)
-2. **A root slot is valid only when its mark is whole too.** So the mark ("the last time given") is never lost while its commit stands, and is never worked out from files again.
+2. **A root slot is valid only when its mark is whole too** (from the first given mode on, section 4). So the mark ("the last time given") is never lost while its commit stands, and is never worked out from files again.
 3. **A write is never refused for the sake of the new bytes.** An old, over-full inode stays in its old form until it shrinks.
 4. **A volume is adopted by its first commit, not after a scan.** What the scan still owes is one bit on the disk.
 
@@ -42,24 +42,53 @@ taken for good or for a single one. (The polynomial has the factor x + 1, so an 
 **A block without a seal** is judged by these rules, in this order:
 1. The volume is `ALLSEALED` (section 4) and it is an inode of the live tree: it is in the old form only if its parts END PAST byte 4056, where a seal would have to be (and then the signs of rule 2 hold for it too). Otherwise it is damaged. So a sealed inode whose last sector is lost is damaged, for
    what is left of it ends before 4056, or ends in the middle of a part.
-2. Else (a volume that still owes the scan, or an inode that only a snapshot holds) it is in the old form, and damaged when one of these holds (SR10912, in code, `unafs-records.md` §R3):
-   the record does not parse; its pieces are not in rising order, or one has length 0 or block 0; behind the last part stand two or more bytes that are not 0, of no known part; it is a folder or an inode 1 to 4 and its pieces do not cover its size;
-   or the volume's books name the inode (a folder entry, the map) and nothing is there.
-3. A hole in a file is no damage by itself, for programs make holes. But when blocks are counted that no record names, every file with a hole, or an end, where they can have been is in doubt too, and a repair lowers no count (in code).
+2. Else (a volume that still owes the scan, or an inode that only a snapshot holds) it is in the old form, and damaged when one of these holds (in code, SR10912, `unafs-records.md` §R3):
+   * the record does not parse, or its kind is not the one its folder's entry gives;
+   * its pieces are not in rising order, or one has length 0 (but the LAST piece of a row stored apart, which is that row's check, section 5) or lies in block 0 or 1;
+   * it names a block that another inode or the volume's own maps name, one past the volume, or, while another count would go down, one the map counts too low;
+   * a row stored apart does not decode, or the version ledger says more versions than it has: only while blocks are counted that no record names;
+   * two or more bytes that are not 0 stand 24 or more bytes behind the last part, AND a part can be missing. A folder or an inode 1 to 4 whose contents reach its size misses nothing; nor does any inode when every block in use has its owners. There the bytes are *stray*: no damage, not even "not clean",
+     and the next write lays them over;
+   * the volume's books name it (a folder entry, the map) and nothing is there;
+   * it is a folder or an inode 1 to 4 and its pieces do not cover its size, or its LIST does not end where its size ends. A sector of zeros reads as a list of none.
+3. A hole in a file is no damage by itself, for programs make holes. But when blocks are counted that no record names, every file WITHOUT a seal that has a hole, or an end, where they can have been is in doubt too, and a repair lowers no count (in code). A sealed one is not: its seal says that the hole was written so. So on an `ALLSEALED` volume a
+   deleted damaged file no longer brings sound sparse files under suspicion; until then they are accepted in one command, which the tool prints whole.
+4. **An inode that names a parent which does not name it**, nor any other folder does, is a finding (in code): the volume is not clean, nothing is held, and a repair puts the name back. Inodes of v3 to v5 volumes do not say whose child they are: there only the end of the list is looked at.
 
-A seal says that the block is as it was written. It does not say that what was in the old form before was right: nobody can (A7).
+A seal says that the block is as it was written, ONCE. A write that the drive lost leaves the inode's own older block, whole and with a good seal, and neither the seal nor any rule here sees it (D7): a repair then frees what only the newer one named. Seen when the older one has another size, in a folder or by a missing name; else not. Accepted: the medium broke its word, and
+only a check kept outside the block (in the map) would show it.
+
+A seal does not say more than that. It does not say that what was in the old form before was right: nobody can (A7).
 
 **A damaged inode** is one whose `read_inode` answers an error. That is a state the tree already has, and all that follows from it is written:
 * Reading, writing, renaming, its attributes: an error. Its owner row counts as in doubt, so access is refused to all but the kernel.
-* `fsck` names it; a repair then writes nothing (SR10912), its blocks stay held.
+* `fsck` names it; a repair without a person's word then writes nothing (SR10912), its blocks stay held. What ends each hold is in the table below.
   Nobody runs a repair by itself, but the INSTALLER runs the dry run on the copied volume and goes by its verdict (`install/unafsmirror.rs`), so that verdict is on the
   first boot's road. Run on the unpatched stage crate (`install_probe.out.txt`): none of 43 zeroed inode sectors was called clean; a zeroed block of a file's contents was. The
   check over the record does not mend that: only comparing the copy with its source does.
 * **Who may take it away.** Whose it is cannot be read, so it fails closed: a person's delete, save over it, move or `chmod` is refused, with "this file is damaged; an administrator can take it away". An administrator (and the kernel) can delete it. That releases its
   own block and nothing else. There is no save over a damaged file, for anyone: the new one would need an owner, and the folder's row can make a private file readable. After the delete a new file is an ordinary new file.
-* **What a person decides** is in code (`repair_with`; `fsck --repair --accept / --forget / --forget-snapshot`): no block is released on the word of a damaged record.
-* **A damaged folder** is not deleted: its files would lose their way. **New:** the repair makes it anew, empty and owned by the kernel, and puts into it every inode whose trailer names it as parent, under the name in that trailer. Inode 1 is made anew the same
-  way. Inode 2 (catalog) is built again from the inodes, inode 4 (reclaim queue) is made empty, inode 3 (snapshot list) empty when the person says `--forget-snapshot all`. Blocks that then have no owner are freed by that repair, when no other record is in doubt.
+* **Every hold has an act that ends it** (in code, SR10912; `fsck --repair` with the word given, all of one volume in one command). No act releases a block on the word of a damaged record; the repair after it does, when nothing else is in doubt.
+
+| what holds the repair | the act |
+| :--- | :--- |
+| a damaged file | `--forget <path>` (name and record go, its versions' row in the ledger too); `--accept <path>` if it parses and is good as it reads; or a plain delete by an administrator |
+| the same, its name gone too | `--forget-inode <n>` |
+| a file with a hole or a short end, beside blocks without an owner | `--accept <path>` |
+| two files that name one block | `--forget` the wrong one |
+| a block counted too low, its owner sound | `--accept` that owner. The count is NOT put right before a person has said so: it is the only sign that the owner's pointer may be the wrong one |
+| a damaged folder, or its list | `--accept`: made anew, see below |
+| a name without an inode | `--forget <path>` |
+| inode 1 | `--accept-inode 1`: made anew |
+| inode 2, the index | `--accept-inode 2`: built again from the inodes |
+| inode 3, the list of snapshots | `--accept-inode 3`: its entries stay if only their count was wrong; else the snapshots are given up |
+| inode 4, the queue and the version ledger | `--accept-inode 4`: empty; the ledger is counted again. The volume mounts all the same, and what is queued waits |
+| a snapshot with a damaged inode or map | `--forget-snapshot <n>`, or dropping it |
+| the inode map or the reference map itself does not load | none: the check ends with an error and nothing is written. Each leaf has a check on v7; the way is a copy of the disk |
+
+* **A folder made anew** keeps its record if that could be read, else it is the kernel's until someone sets its owner. It holds what its list still gives; then rule 4 brings back every inode that names it, by the name it carries, or `found-<n>` if that is taken or too long to be stored. A child whose folder is no more comes to the top folder the same way, and is the kernel's if it has no owner of
+  its own. On v3 to v5 all inodes that no folder names come into it as `found-<n>`. On a stick a top folder made anew is shut to all but the kernel too: closed too far, never too open.
+* **The top folder in doubt** refuses only what depends on it: a change directly in it, and objects with no owner row of their own or of a nearer folder. All else is read and written as before (in code), and the mount says it.
 * **A snapshot.** Its inodes in the old form stay in the old form, whatever the bit says; a repair never rewrites them. A damaged one is named with its snapshot. The snapshot can be dropped or forgotten: the damaged inode releases its own block only (in code).
 * **A block put right** (`mended`) is not clean, and a repair writes it only when nothing else on the volume is damaged. The log names the bit's place: three flips can look like one (the reader: 70 of 6 million draws).
 * **New:** `unafs salvage <img> <inode> <out>` in the host tool reads what the lenient decoder can. It is for the person who holds the disk, not for a mounted system.
@@ -79,13 +108,13 @@ The root record keeps its 80 bytes. After it, in the same 512-byte slot:
 | 80 | 8 | magic `"UNAFSHS2"` |
 | 88 | 8 | `secs` |
 | 96 | 4 | `ns` < 1,000,000,000 |
-| 100 | 2 | bit 0 `ALLSEALED`, bit 1 `OWED` (section 4), never both; bits 2 to 15 are 0 |
+| 100 | 2 | bit 0 `ALLSEALED`, bit 1 `OWED` (section 4), never both; bit 2 `BACK` (section 8), with either; bits 3 to 15 are 0 |
 | 102 | 14 | 0 |
 | 116 | 4 | CRC-32C of bytes 0..116 of the slot |
 
 **Which slot is valid**, in this order:
-1. The check at 116 fits, or fits after one bit of bytes 0..120 is turned, and the magic at 80 is there: valid, with its mark. (Flags bit 33 must be set and the zeros be 0, else the slot is not valid.)
-2. Otherwise the record's own check at 72 fits and flags bit 33 is NOT set: valid, no mark: a volume not adopted yet (section 4).
+1. The check at 116 fits, or fits after one bit of bytes 0..120 is turned, and the magic at 80 is there: valid, with its mark. (The zeros must be 0, else the slot is not valid. Flags bit 33 may be clear: section 4.)
+2. Otherwise the record's own check at 72 fits and flags bit 33 is NOT set: valid, no mark: a volume not adopted yet, or written by an older build since (section 4).
 3. Otherwise the slot is **not valid**, the same as a record with a bad check today.
 
 The mount and `Doubt::look` use this one function; `look` compares all 120 bytes, after the one bit is put right, as the mount does. The mark a mount starts from is the mark of the slot it took.
@@ -94,34 +123,36 @@ The mount and `Doubt::look` use this one function; `look` compares all 120 bytes
   is then taken, with its own mark and its own files. Such a commit was never answered as landed.
 * The price: damage of two or more bits in the 40 new bytes of a landed slot costs that commit, as damage in the 80 does today. When a mount takes the older slot because the newer one is not valid, one line in the log says that the last change is lost. One bit costs nothing, in either part; on a ciphered volume it costs the commit (1,024 bits of the sector against 640 today).
 * **A generation is used once.** A slot write that answered an error burns its number: the next commit of this mount takes the next one. (Across a restart it can come again; the check covers the mark, so nothing mixes.)
-* No commit reads a ctime to find the mark, and `fsck` does not compare the two. After a volume was brought back many files have a ctime above the mark, and that is right.
+* A commit reads no ctime to find the mark, but for the few of section 7, rule 3, while `OWED` stands. `fsck` does not compare the two: while `BACK` stands many files have a ctime above the mark.
 
 ## 4. Taking a volume over ("adopting")
 
-Flags bit 33, ROCOMPAT, `SEALED`: "this volume has a mark, and inodes may have seals". Builds from SR154 on that do not know it mount read-only.
+Flags bit 33, ROCOMPAT, `SEALED`: "this volume holds what an older build would lose without a sign: a given mode". Builds from SR154 on that do not know it mount read-only. It is set by the first commit that stores a given mode, and never cleared again (section 10, "Can a system").
 
-**Every commit of the new build on a v7 volume writes the bit and a mark**, from the first one on. So there is no time in which new files are written in the old form, and no half state. A new seal is written on every inode that has room; one that had a seal keeps it.
+**Every commit of the new build on a v7 volume writes a mark**, from the first one on. So there is no time in which new files are written in the old form, and no half state. A new seal is written on every inode that has room; one that had a seal keeps it.
 
 | bit 33 | mark | what it is |
 | :--- | :--- | :--- |
-| set | whole, `ALLSEALED` | everything is done |
-| set | whole, `OWED` | adopted, but old times and old inodes are not all seen yet: the scan runs |
+| either | whole, `ALLSEALED` | everything is done |
+| either | whole, `OWED` | adopted, but old times and old inodes are not all seen yet: the scan runs |
+| either | whole, neither | the times are seen, some inodes wait for room to be sealed |
 | set | not whole | not a valid slot (section 3) |
-| not set | (not looked at) | never adopted, or written since by a build from before SR154: the first commit adopts it, with `OWED` |
+| not set | not whole | never adopted, or written since by an older build, or two bits of the mark are damaged: the first commit adopts it, with `OWED` |
 
+So while the bit is clear a mark CAN be lost, by damage of two bits, and is then read from the ctimes again by the scan; with it a `BACK` that was not done is lost, and said. No mode is lost, for there is none.
 The state is read again from the disk after a `reload`. A volume formatted by the new tools is `ALLSEALED` from its first commit. v3 to v6 volumes are never adopted and keep whole seconds and no mode; the mount says so once: "a build on this volume can miss an edit".
 
 **The scan** runs on a mount that may write while `OWED` stands, 256 inodes to a commit, so that no hold is long and little is lost when it is cut (the number is a choice). For each inode of the live tree:
-* its ctime raises the mark if it is above it. Not when the inode is damaged (it is named), and not when the ctime is 2100-01-01 or later, or more than 86,400 s past a `sure` clock: then the inode gets a NEW ctime, the mark's next. So a false date is gone from the volume and cannot come back;
+* its ctime raises the mark if it is above it. Not when the inode is damaged (it is named), and not when the ctime is 2100-01-01 or later, or more than 86,400 s past a `sure` clock: then it is passed over and counted, and the log says so. The clock is not asked to judge a true date: a clock ten years low would rewrite them all. False dates are taken away by `BACK` only (section 8);
 * an inode without a seal is written with one, its times as they are, if it has room. One without room is named.
 
-When all are seen, the next commit sets `ALLSEALED` and clears `OWED`. A power cut leaves `OWED`, and the next mount scans again; what is sealed is only read. On a full disk it stops and says so. Snapshots keep the old blocks, so with one the scan can take a block an inode (100,000 files: 400 MB): it stops when less than a tenth of the volume is free.
+When all are seen, the next commit sets `ALLSEALED` and clears `OWED`. A power cut leaves `OWED`, and the next mount scans again; what is sealed is only read. On a full disk it stops and says so. Snapshots keep the old blocks, so with one the scan can take a block an inode (100,000 files: 400 MB): the SEALING stops when less than a tenth of the volume is free. The reading goes on to the end: then `OWED` is cleared, `ALLSEALED` is not set, and the sealing goes on when there is room. Both bits clear means: marks good, some inodes not sealed.
 
 **Until the scan is over** a time is never below what the mark, the changed file, its folder and the root folder show (section 7, rule 3; also with a clock). Not known is a ctime elsewhere that is above all of these: one line says, at the START, "file times of this volume are being read;
 until then a build can miss an edit if the clock is behind", with the number of seconds once it is known.
 *Cost:* a read an inode, and once a write. Reckoned, not measured: 100,000 files some minutes to half an hour, in the background, once in the life of a volume.
 
-**What cannot be cured.** A build from before SR154 ignores the bit, writes, and leaves the slot without it. What it wrote has whole seconds, no mode and its own clock. We see that it was there and say so; we cannot say which files. The scan runs again. After `times back` or the clock's day-back no false ctime is left for it to find (section 8), so that visit does not send the volume forward again (A1).
+**What cannot be cured.** A build from before SR154 ignores the bit, writes, and leaves the slot without it; one from SR154 to today does so while the bit is clear. What it wrote has whole seconds, no mode and its own clock. We see that it was there and say so; we cannot say which files. The scan runs again. After `times back` or the clock's day-back `BACK` stands until no false ctime is left; a visit in the middle of that removes the bit with the mark, and the volume can go forward once more. It is said, and the command is given again.
 
 ## 5. Room, and rows stored apart
 
@@ -138,10 +169,10 @@ Bound for record without pieces + meta trailer: `4096 - 1024 (spill trailer) - 4
 * A change that makes "record + meta trailer, after rule 3" larger and ends above the bound is refused (`InodeTooLarge`; for a grant: "this file has too many grants", about 30 of a 64-byte name).
 * Any other change is written: taking a grant back, a save, a time, a move of pieces. With the seal if there are 40 bytes for it; without, in the old form, if there are not. That is only so when its parts end past byte 4056, so rule 1 of section 2 still tells it from damage. A save of a file with 31 to 41 grants is therefore written, with a seal while 40 bytes are left.
 * A longer name counts as a change that makes it larger. A rename to 255 bytes in a file with 30 grants is refused, by that rule.
-* A ring of versions that leaves no room drops its oldest version until it fits, in a save only, and the log says it. A `chmod`, a rename or a time never drops one: there the inode loses its seal instead, as above.
+* A ring of versions that leaves no room drops its oldest version until it fits, in a save only, and the log says it. A `chmod`, a rename or a time never drops one: there the inode loses its seal instead, as above. **An inode with a given mode is never written without its seal**: the change is refused with ENOSPC, as `chmod` answers (D9).
 
 **A check for a row apart.** Its list of pieces ends with one more: `logical_offset` = the length of the value, `length` = 0, `physical_block` = the CRC-32C of `inode id ‖ key ‖ stored bytes` as a `u64`. A piece of length 0 names no block, so every build
-reads and frees such a row as before. The new code must take the last piece with a LENGTH as the row's end; `fsck.rs` looks behind the last piece of any kind today (READ: the reader, the release, the walk of `fsck` and of a snapshot all count blocks by `length`). A row without it is an older one and is believed as today. A bad check: the row is
+reads such a row as before. The code of today calls it damaged (D5), so the change to `Inode::rising` for a row's last piece, and to the walk, belongs to the same commit as the check itself (READ: the reader, the release, the walk of `fsck` and of a snapshot all count blocks by `length`). A row without it is an older one and is believed as today. A bad check: the row is
 unreadable. It can be set, removed, and goes with its file (SR10913, done now), and `fsck` names it. An archive writes the other rows and says which one it left out.
 
 **Other readers of the map in place** (READ: `handlers/vein/src/vault.rs`, `tools/unafs_bench`) must ask `get_attribute` from this step on.
@@ -175,17 +206,19 @@ Bytes 4076..4078 of the seal. Bits 0 to 11 as Linux has them; bit 15 = given; bi
 
 One function gives every time, also under a clock of whole seconds (its `ns` is 0; the special case for it goes, A16):
 
-1. The clock is `sure` and lies 86,400 s or more behind the mark: the clock's time. The mark goes back to it, and that is said.
+1. The clock is `sure` and lies 86,400 s or more behind the mark: the clock's time. The mark goes back to it and `BACK` is set, in this commit, and that is said, with the words of `times back` (section 8).
 2. The clock is past the mark: the clock's time.
-3. Otherwise, and with no clock or its lock held: the mark + 1,000 ns. With the lock held the mark is first raised to the last reading of this mount. While `OWED` stands, or with no mark, the time is also past the ctimes (not the mtimes: a program sets those) below 2100
+3. Otherwise, and with no clock or its lock held: the mark + 1,000 ns. With the lock held the mark is first raised to the last reading of this mount. While `OWED` stands, or with no mark, and `BACK` does not, the time is also past the ctimes (not the mtimes: a program sets those) below 2100
    of the changed file, its folder and the root folder, and past the day the system was made. This holds before rule 2 as well, so a clock an hour behind does not give an edit a time below the file's own.
 4. A time past the **last time**, 9,223,372,035.999999999 s (in the year 2262), is given as the last time.
 
-The time given becomes the mark. A change that is given up takes its mark with it: the next one starts from the mark of the last commit, or of what is staged. SR10916, in code, does this for a mark that went back, and for one that lies a day or more past the clock; a smaller step goes on, because a program can have read that time. **Nothing is ever refused for a time.** The last time is the last second whose nanoseconds fit a signed 64-bit number, which is what ninja and others hold (from knowledge). A volume that stands there gives all changes one time, so deletes, the reclaim queue, the catalog and the mount
+The time given becomes the mark. A change that is given up takes its mark with it: the next one starts from the mark of the last commit, or of what is staged. SR10916, in code, does this for a mark that went back, and for one that lies a day or more past the clock and was not just asked for by the change that begins; a smaller step goes on, because a program can have read that time. **Nothing is ever refused for a time.** The last time is the last second whose nanoseconds fit a signed 64-bit number, which is what ninja and others hold (from knowledge). A volume that stands there gives all changes one time, so deletes, the reclaim queue, the catalog and the mount
 work, and a build cannot tell edits apart. Only a clock or a disk made so gets it there, and every mount says so until the volume is taken back. (The first design refused changes there; that also shut out deletes and mounts.) A mark or a stored second past it is read as the last time.
 
 **One volume only.** The order holds inside a volume. A build with its source on one and its output on another (or on FAT) is right only when neither is ahead of the clock. **Steps of 1 ns**: while a volume is ahead of the clock its times are 1 ns apart, and a program that keeps microseconds or a 64-bit float takes them for equal.
 Step 1,000 ns instead: it costs 1 ms for 1,000 changes and cures both.
+
+**`utimensat`** takes "now" inside its own change, from the changed file (`stamp_of`): asked for before it, the time belongs to no change yet. (`meta.rs:106` calls `stamp()`; the need is in OWED.md. Since D4 the crate takes a time handed back for one in use.)
 
 **Times a program sets** (`utimensat`, archives) never move the mark. They are cut to 0 .. the last time, as Linux cuts them to what a file system holds. **ctime cannot be set**: `set_times` loses that argument, and archives no longer restore it. A restored file was changed now.
 
@@ -193,12 +226,16 @@ Step 1,000 ns instead: it costs 1 ms for 1,000 changes and cures both.
 
 * By the clock: rule 1 above. By hand, for any difference: `times back <volume>`, by whoever may set the clock. It says what it costs and asks once: "New files will look older than those made in the wrong time, until these are made again. A build can miss an edit once. Go on?" No question on the
   screen at mount, only: "file times of this volume are 73 years ahead of the clock (2099-12-30); new files get that date. If the clock is right: times back <volume>", from 60 s on.
-* What it does: every inode of the live tree whose ctime is past the clock gets the clock's time as ctime, 256 to a commit, and then the mark is the clock's, in a commit of its own. Cut before that last commit, nothing has gone back, and the command is given again. Rule 1 of section 7 takes the mark back at once and sets `OWED`,
-  and the scan does the same to the ctimes. mtimes stay: they are a program's. So the message says: "delete what was built in the wrong time".
-* **That mark is the durable record**, and no ctime is left that says otherwise. So no epoch number is needed: the first place where it was missed (the scan with a battery clock after a visit from before SR154) finds nothing ahead; the second (a set mtime taken for the mark) is closed by asking ctimes only.
-* It needs a clock that gives a time; a battery clock is one, since the person says it is right. With a change of someone else open or staged it answers "busy". While `OWED` stands: "not yet, the volume is still being read".
-* **A time server** (the rule is REPORT-3's; the owner decides, `OWED.md`): its answer makes the clock `sure` only if it lies less than 86,400 s from the running clock or, when none runs, not before the latest mark of any mounted volume. Another answer may move the clock shown, but is not `sure`: no volume goes back for it. A person who sets or
-  confirms the time makes it `sure`. The 86,400 s here, in the scan and in rule 1 are one constant. Not caught: a first answer too far ahead on a machine without a battery.
+* What it does: ONE commit, with the clock's time as mark and `BACK` set. Rule 1 of section 7 does the same. From that commit on every change has the clock's time.
+* **While `BACK` stands** a ctime that lies 86,400 s or more past the mark is false, under any clock or none: it raises no mark, it is no floor for rule 3, and the scan gives its inode a new ctime, the mark's next, 256 to a commit. An inode that is written for another reason gets a new ctime anyway. `ALLSEALED` stays set meanwhile. When the scan has seen every inode of the live tree, a commit clears `BACK`.
+  A ctime less than a day past the mark stays: it is late by less than a day, and soon passed.
+* Cut anywhere: `BACK` is on the disk, and the next mount goes on. With an unsure clock too: the bit judges, not the clock. If the mark itself is then moved forward by a clock (rule 2), ctimes between are no longer "past the mark by a day": they are then in the past, and true or false they mislead nobody. A clock that jumps to the false year again is what the owner's rule on servers is for.
+* mtimes stay: they are a program's. So the message says: "delete what was built in the wrong time". Rule 1 gives the same message; it does not ask, because its clock was set by a person or is trusted, and the same person can be asked only where one is.
+* No epoch number is needed: "this volume went back" is that bit, and it is cleared when nothing is left that says otherwise. The second place where one was missed (a set mtime taken for the mark) is closed by asking ctimes only.
+* It needs a clock that gives a time; a battery clock is one, since the person says it is right. With a change of someone else open or staged it answers "busy". It works while `OWED` stands too: `BACK` makes the scan pass over the false ones.
+* **A time server.** The owner decides (`OWED.md`), nothing of it is built. The rule put to them: there is ONE trusted time, given by a person or by a battery clock, or by an answer that fits it. An answer is compared with the trusted time only, never with a clock that an earlier answer moved (D2). One that lies less than 86,400 s from it is taken, and is `sure`.
+  Another one moves nothing that a file system reads: it is kept beside the clock until a person has said which is right. With no trusted time (no battery), an answer is taken if it is not before the mark of the volume the system runs from; other disks and sticks have no vote; it is not `sure`. Not caught: a first answer too far ahead there, and a person's own typing error.
+  The 86,400 s here, in the scan and in rule 1 are one constant.
 
 ## 9. Who may read: a row that is not there
 
@@ -217,7 +254,7 @@ Today (READ, and both readers): an object without an `owner` row takes the neare
 | Over which bytes, in which order, are the checks? | The raw bytes of the block, 0..4092, and of the slot, 0..116. Nothing is put together first, but for a row apart: `u64` id, key bytes, stored bytes |
 | A longer or shorter seal, a higher version? | There are none. The next change of the seal or the slot is INCOMPAT: this build would take the new ones for damage. The spare bytes are 0 and are not for later use |
 | Reserved bytes not 0? | Damaged; in a slot: not valid |
-| Bit and mark not together? | Section 4's table |
+| Bit and mark not together? | Section 4's table; with the bit clear and a whole mark the volume is open to old builds (below, "Can a system") |
 | Which commit is the first with a mark? | The first of the new build, whatever it changes |
 | A mount that writes nothing (`mount_view`, a read-only volume)? | No scan, no line about times. Seals are checked, a mended bit is mended in RAM |
 | A file without room at the last time? | There are no round-ups, so nothing special |
@@ -226,30 +263,33 @@ Today (READ, and both readers): an object without an `owner` row takes the neare
 | An inode over the bound with nothing to move? | Section 5: refused only when the change makes it larger |
 | Several commits in one change (grow, migration)? | Each writes mark and bit |
 | Is a volume with a mended block clean? | No |
-| The scan seals an inode: its times? | As they were, but for a false ctime (section 4) |
+| The scan seals an inode: its times? | As they were, but for a false ctime while `BACK` stands (section 8) |
 | Is an unsealed inode staged with the last commit of the scan? | Not possible: every inode the new build writes has its seal, or its parts end past 4056 |
 
 | build | a volume of the new build | what it does to it |
 | :--- | :--- | :--- |
 | before SR154 | reads, whole seconds | writes, and unlocks it: adopted anew next time |
-| SR154 to today | read-only, whole seconds, the guess for the mode, rows apart as ever | nothing |
+| SR154 to today | whole seconds, rows apart as ever; read-only from the first given mode on | until then: writes, drops seals and mark, adopted anew next time |
 | exec-join with SR10912 only | read-only; calls every inode with a seal unread | nothing, but refuses what has no row: needs SR10913 |
 | the new one | | |
 
-A consequence to know before it ships: a volume formatted or adopted by the new build can only be read by any system installed today, a home volume included.
+**Can a system installed today go on writing?** Longer than version 3 said, not for ever. What an old build does to a sealed inode is not to misread it: it writes it without the seal, and the slot without the mark. Lost are nanoseconds, the order of the next few minutes, and the MODE. The first two are what such a system gives anyway, and `OWED` mends them. A lost mode makes a 0444 file writable, unseen.
+So bit 33 is set by the first commit that stores a GIVEN MODE, not by the first commit. Until then the volume is written with seals and mark and the bit clear; an old build writes on it, its slot has no mark, and the next start of the new build finds `OWED` as after any such visit. `chmod`, and every file a Linux program makes, gives a mode: a machine that builds programs shuts its volume in the first minutes; a home volume on
+which only native programs save stays open.
+*Two conditions.* A build with SR10912 takes a seal on a volume without the bit for two stray bytes or more: it must know the magic at 4056 before one is installed anywhere. And going back by starting the old system works only until that first mode: the screen says it once, before: "From now on older versions of UnaOS can read this disk, but not write on it."
 
 ## 11. The findings, one by one
 
 | # | accepted? | the rule now |
 | :--- | :--- | :--- |
 | A1, B1 brought back, sent forward again | yes | no scan, repair or slot works out a mark; the mark in its commit is the record (3, 8). No epoch |
-| A2 one bad ctime becomes the mark | yes | ctimes are read only when a volume is adopted, with a bound; ctime cannot be set (4, 7) |
+| A2 one bad ctime becomes the mark | yes | ctimes are read only by the scan, with a bound; ctime cannot be set (4, 7) |
 | A3 the rebuild from the other slot | yes | there is no rebuild (3) |
-| A4 a half scan made final | yes | old form until the scan has ended (4) |
+| A4 a half scan made final | yes | `OWED` stands on the disk until the scan has ended (4) |
 | A5 the end refuses too much | yes | nothing is refused; pinned (7). Day-back is asked first |
 | A6 65 of 224 flips unseen | yes | one check, fixed place, the magic under it (2) |
 | A7, B2 damaged seconds or mode sealed as good | yes | a damaged inode is not read, so not written back (2) |
-| A8 bit and mark part | yes | one boolean (4) |
+| A8 bit and mark part | yes | every commit writes the mark; what the bit says beside it is in section 4's table |
 | A9 a repair frees live blocks | yes | SR10912, in code; sealed inodes are also seen at any bit |
 | A10 a visit from before SR154 | yes | the line says by how much, not "one second"; the unlocking is stated (4) |
 | A11 the root's check names no commit | yes | the check covers record and mark; a generation is used once (3) |
@@ -286,7 +326,7 @@ taken: without it the first commits had to be written in the old form, which los
 
 ## 12. Tests
 
-* Each of 32,768 bits of an inode block, in five shapes and in inode 4: contents, times, mode, rows and pieces come back right; `fsck` says `mended`; two flips: refused, never another value. Delete, save over, then repair: clean.
+* Each of 32,768 bits of an inode block, in five shapes and in inode 4: contents, times, mode, rows and pieces come back right; `fsck` says `mended`; two flips: refused, never another value. An administrator deletes it, then repair: clean; a save over it: refused.
 * Each of the 960 bits of a slot; the slot cut at every byte by a write that errs: the old or the new commit, `Doubt` agrees with the next mount, and the mark is that commit's.
 * No clock, or its lock held, with and without a mark, in the middle of the scan; a change given up while a server's date is wrong.
 * A volume brought back by the clock and by the command; then `fsck --repair`, a remount, a torn next commit: new files keep the clock's date each time.
@@ -305,7 +345,7 @@ taken: without it the first commits had to be written in the old form, which los
 | :--- | :--- |
 | C1 a repair frees live blocks; "damaged" without a seal | in code, SR10912; the three rules are in section 2 |
 | C2 snapshots | old form for good; damaged ones named, dropped or forgotten (2). The first two in code |
-| C3 before adoption | there is no such time: adopted by the first commit, `OWED` on the disk (4) |
+| C3 before adoption | there is no such time: a mark from the first commit, `OWED` on the disk (4) |
 | C4 who may delete, whose is the new one | an administrator; no save over it; folders and inodes 1 to 4 are made anew (2) |
 | C5 a lost last sector | rule 1 of section 2. **Left:** while `OWED` stands, it reads as an old file: whole seconds and no mode. Its owner row stands at the front of the block, so it becomes writable for its owner, not readable for others. Accepted for the length of one scan |
 | C6 31 to 41 grants | in a save the old file is "as it was" (5) |
@@ -332,3 +372,20 @@ taken: without it the first commits had to be written in the old form, which los
 | 5 an old over-full inode as source | **accepted**: 40 bytes are not there. The scan names it in the log, and `fsck` does |
 | 6 microseconds or floats | closed by the step of 1,000 ns |
 | 7 an old mtime by `cp -p`, an archive or a restored version | **accepted**: so on every system |
+
+## 14. The fourth read and the second look, one by one
+
+| # | the rule now |
+| :--- | :--- |
+| D1 a volume brought back goes forward again | `BACK`, in the commit that moves the mark (8). Not built before it is read |
+| D2 the server's second answer is believed | one trusted time (8, `OWED.md`). Not built before the owner has answered |
+| D3 a folder that reads empty is clean | in code: a list ends where its size ends; an inode its folder does not name (2). Also the list of snapshots and the queue |
+| D4 `utimensat` far ahead | in code |
+| D5 a row's check is damage | excepted (2), and built with the check (5) |
+| D6 ways out that do not open | in code: the table in section 2 |
+| D7 an older block of the same inode | said, accepted (2) |
+| D8 `OWED` need not end | the reading ends whatever the room (4) |
+| D9 a dropped seal takes the mode | refused with ENOSPC (5) |
+| D10 left over | A2, A4, A8 and line 97 put right; the first commit no longer shuts the volume (10) |
+| Sequence 8, a build while a volume that went back is scanned | closed by `BACK`: every change has the clock's time |
+| Sequence 9, `utimensat` far ahead | closed, in code |
