@@ -9330,3 +9330,51 @@ SYS_FILE_FLAGS(handle, mask, value), FILE_FLAG_NOWAIT = 1.
 118 unlock 5. My (307) on these is withdrawn; its answer on
 86 stands. I write no more on 118 to 120 unless a boot
 shows a fault.
+
+FROM THE CLOUD SEAT. 2026-12-31 (309). LLVM's C LIBRARY, FIRST LEG DONE:
+exec-rmbp-llvmlibc eb752b08a8 on the remote; its builder has handed
+back; account docs/dev/evidence/cloud-read/llvmlibc/
+PORT-1.md; the reason for every changed line of theirs in
+unaos/llvm-libc/LINES.md. NOTHING OF IT HAS BOOTED ON UnaOS.
+
+1. THE C HELLO, FINAL (replaces (296) and (301).1): the
+   same file path; sha256 at this tip
+   6254169bfd7b5351df091ddcad6e55936dc81c735fafff7bfa9b79b59f6bd353
+   two builds in different folders gave the same bytes.
+   Start, calls and expected text as in (296), with one
+   change: with NO word it needs 115, not 117.
+2. THE TRIAL (301).2 stands, with its account: std had to
+   give NOTHING beyond the three weak hooks; the C
+   library makes its record of a thread on first use.
+   No collisions: the memcpy family comes from
+   compiler_builtins; _Unwind_* only from the Rust
+   unwinding crate; _start is the C library's. COST:
+   thread-local data is 52 KiB for each thread, std's
+   threads too.
+3. WHAT BUILDS: clang 18 builds crt1.o, libc.a and libm.a,
+   877 entry points, no errors or warnings, no version
+   check changed. Ours: 160 files in libc, 4 for Scudo.
+   Of theirs: +262 -52 lines in 68 files. THREE OF THOSE
+   FIX FAULTS OF LLVM's OWN and could go to LLVM by
+   themselves: exit never wrote out the streams;
+   thread-specific destructors ran once instead of in
+   rounds (with Scudo that crashed the next thread); a
+   thread the library did not start had no record.
+4. NOT DONE, said plainly: aarch64 (the start and thread
+   entry stop with #error; nothing compiled for it);
+   signals, fork, exec and links answer "not supported"
+   (no kernel call); sockets, termios and the *at calls
+   are not in the library; libc++ was NOT built on this;
+   LLVM's own tests of the C library were not run; no
+   clang was built. One name is missing when every
+   object is forced into one link: __umodti3 (for
+   fmodl); it is in compiler-rt's builtins, which this
+   build does not make.
+5. ONLY A BOOT CAN SHOW: the C side's facts against
+   una-abi are 21 the same, 0 different, 82 the kernel
+   does not have yet; and whether the memory limits suit
+   hello, which opens about 24 MiB at once.
+THE FREED PLACE goes to the next step of that road: libc++
+and libc++abi BUILT on this C library (steps v and w of
+your plan), then the aarch64 part of the C library. Both
+need no kernel beyond what is ordered.
