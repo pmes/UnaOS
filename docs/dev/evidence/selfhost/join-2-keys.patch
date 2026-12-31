@@ -1,3 +1,9 @@
+Patch 2, the keyboard while a Linux program runs (SR10898, SR10899, SR10928, SR10929) with the COMPNODRAW cure (SR11066). For the stage AFTER the first boot,
+after join-0-linewait.patch and join-1-sched.patch, in that order; checked on 4595a749f; type-checked there on x86_64, features of the self-build lane, rc=0.
+It carries the keys as they were before the job-control work: exec-selfhost has a newer keys.rs, and a merge of that branch replaces this patch.
+Boots: the cure of COMPNODRAW on exec-selfhost 784f0d99f, green (ns1: burst=10/10 empty=10/10 nodraw=10 longest_ms=35) and red without it (nr1: burst=0/10).
+This text itself on the stage: see RUNS2.txt, "np2".
+
 diff --git a/unaos/crates/kernel/src/arch/x86_64/linuxabi/keys.rs b/unaos/crates/kernel/src/arch/x86_64/linuxabi/keys.rs
 index b39756d66..70d4b4235 100644
 --- a/unaos/crates/kernel/src/arch/x86_64/linuxabi/keys.rs
@@ -118,10 +124,10 @@ index b39756d66..70d4b4235 100644
              if let crate::pal::Event::Key(c) = crate::pal::pump_and_poll()? {
 diff --git a/unaos/crates/kernel/src/arch/x86_64/linuxabi/lockkeys.rs b/unaos/crates/kernel/src/arch/x86_64/linuxabi/lockkeys.rs
 new file mode 100644
-index 000000000..19da620a2
+index 000000000..f15ff9b5d
 --- /dev/null
 +++ b/unaos/crates/kernel/src/arch/x86_64/linuxabi/lockkeys.rs
-@@ -0,0 +1,217 @@
+@@ -0,0 +1,252 @@
 +//! CHARTER: Kernel (tests). `tests lockkeys` (LEDGER SR10899): a key typed at a password field never reaches a running Linux program.
 +//!
 +//! Every key goes in where a keyboard's does (`pal::push_event`) and takes the desktop's whole road. `linux LOCKKEYS.LNX` runs
@@ -281,6 +287,41 @@ index 000000000..19da620a2
 +    out
 +}
 +
++/// `tests compnodraw` (LEDGER SR11066): in an idle shell window every key's timing ends, soon: ten bursts of four keys that are drawn together, and ten
++/// Ctrl-Bs, which the line editor has no use for: they draw nothing and are counted apart.
++/// `:: COMPNODRAW: burst=10/10 empty=10/10 nodraw=<n> longest_ms=<n> -> PASS|FAIL ::`
++pub fn nodraw_selftest() {
++    use crate::video::lag::{key_waits, nodraw};
++    let ended = |longest: &mut u64| {
++        let t0 = crate::arch::ms();
++        let ok = wait(1000, || !key_waits());
++        *longest = (*longest).max(crate::arch::ms() - t0);
++        ok as u32
++    };
++    let (mut burst, mut empty, mut longest) = (0, 0, 0);
++    typed(b"\x15"); // Ctrl-U: whatever the test before left on the line
++    wait(3000, || !key_waits());
++    for _ in 0..10 {
++        for _ in 0..4 {
++            crate::pal::push_event(crate::pal::Event::Key(b'z'));
++        }
++        sleep_ms(20); // the first is on its way
++        burst += ended(&mut longest);
++        typed(&[8; 4]);
++        wait(3000, || !key_waits());
++    }
++    typed(b"\x15");
++    wait(3000, || !key_waits());
++    let n = nodraw();
++    for _ in 0..10 {
++        typed(b"\x02"); // Ctrl-B: the line editor has no use for it (Backspace on an empty line is drawn again)
++        empty += ended(&mut longest);
++    }
++    let n = nodraw() - n;
++    let pass = burst == 10 && empty == 10 && n == 10;
++    serial_println!(":: COMPNODRAW: burst={}/10 empty={}/10 nodraw={} longest_ms={} -> {} ::", burst, empty, n, longest, if pass { "PASS" } else { "FAIL" });
++}
++
 +pub fn selftest() {
 +    if !me() || !users::verify(ME, PW) || lock::active() || login::is_open() {
 +        serial_println!(":: LOCKKEYS: -> SKIP reason=not-the-test-account ::");
@@ -372,7 +413,7 @@ index 2a612457f..b111ac3e7 100644
              serial_println!("{}", w);
          }
 diff --git a/unaos/crates/kernel/src/arch/x86_64/syscall.rs b/unaos/crates/kernel/src/arch/x86_64/syscall.rs
-index 4ab520178..5d8fd8ca9 100644
+index eaa43101e..8bce0a1d9 100644
 --- a/unaos/crates/kernel/src/arch/x86_64/syscall.rs
 +++ b/unaos/crates/kernel/src/arch/x86_64/syscall.rs
 @@ -5707,11 +5707,41 @@ pub fn user_input_route(ev: crate::pal::Event) -> crate::pal::Event {
@@ -418,10 +459,10 @@ index 4ab520178..5d8fd8ca9 100644
  /// helper's own contract already claims to return and what it actually returns only on aarch64.
  ///
 diff --git a/unaos/crates/kernel/src/main.rs b/unaos/crates/kernel/src/main.rs
-index a68d05da5..42cc0bc5a 100644
+index a68d05da5..b41032a34 100644
 --- a/unaos/crates/kernel/src/main.rs
 +++ b/unaos/crates/kernel/src/main.rs
-@@ -2811,16 +2811,25 @@ fn handle_key(
+@@ -2811,16 +2811,27 @@ fn handle_key(
              console.draw(pal);
          }
          return took_screen;
@@ -434,11 +475,13 @@ index a68d05da5..42cc0bc5a 100644
          let r = console.sel.type_byte(c, &mut console.current_input); unaos_kernel::pwwire::note_line(&console.current_input); // CONSOLEFIX M3 (B365): the line editor publishes whether the line has reached its secret. TERMSEL2 M3 — a printable byte is INSERTED at the caret, and REPLACES a selection on the line; a scrollback selection is dropped first (repaint 2).
 -        console.repaint(r, pal);
 +        key_drew(console.repaint(r, pal));
++    } else {
++        key_drew(false); // no line editor's key: nothing is drawn for it (SR11066)
      }
      false
  }
  
-+/// INPUTSTALL (SR10899): a key that paints nothing (Backspace on an empty line) owes no frame, so its timing ends at its route.
++/// INPUTSTALL (SR10899): a key that paints nothing (a letter of a password, Ctrl-B) owes no frame, so its timing ends at its route.
 +fn key_drew(drew: bool) {
 +    #[cfg(all(feature = "wc", target_arch = "x86_64"))]
 +    if !drew {
@@ -450,7 +493,7 @@ index a68d05da5..42cc0bc5a 100644
  /// JD11: the tegra command-output serial sink. `console.set_output_sink(jd2_out_sink)` routes every
  /// `Console::println` line here, and it echoes the line on the serial UART framed to pair with the
  /// per-keystroke `:: tegra: JD2 — KEY … ::` markers — so a single `awk '/:: tegra: JD2 —/'` over the
-@@ -6861,8 +6870,8 @@ fn x86_render_service(cpu: usize) {
+@@ -6861,8 +6872,8 @@ fn x86_render_service(cpu: usize) {
                                      if took {
                                          break;
                                      }
@@ -461,7 +504,7 @@ index a68d05da5..42cc0bc5a 100644
                                  break;
                              }
                          }
-@@ -6959,7 +6968,7 @@ fn x86_render_service(cpu: usize) {
+@@ -6959,7 +6970,7 @@ fn x86_render_service(cpu: usize) {
                  && (wm::owner_of(shell_id) != Some(wm::KERNEL_OWNER_DESKTOP)
                      || wm::winid_gen(shell_id) != shell_gen);
              if row_gone {
@@ -470,7 +513,7 @@ index a68d05da5..42cc0bc5a 100644
                  _shell_store = alloc::vec::Vec::new();
                  shell_console = unaos_kernel::console::Console::new();
                  shell_screen =
-@@ -7013,7 +7022,7 @@ fn x86_render_service(cpu: usize) {
+@@ -7013,7 +7024,7 @@ fn x86_render_service(cpu: usize) {
  
          // Present: flush the damaged region of the back buffer to the framebuffer. A no-op when
          // nothing was drawn, so a pure cursor pass (front-buffer sprite) costs almost nothing.
@@ -480,7 +523,7 @@ index a68d05da5..42cc0bc5a 100644
          // SHELLWIN — flush the shell window's surface and composite it ONCE per drained burst, the same
          // drain-then-present-once discipline the backdrop above follows: `handle_key` drew into the
 diff --git a/unaos/crates/kernel/src/tests.rs b/unaos/crates/kernel/src/tests.rs
-index b4f3aba61..ed6c5a038 100644
+index 465319a38..d3df8e0c7 100644
 --- a/unaos/crates/kernel/src/tests.rs
 +++ b/unaos/crates/kernel/src/tests.rs
 @@ -464,7 +464,7 @@ fn ensure_shellux() {
@@ -488,7 +531,7 @@ index b4f3aba61..ed6c5a038 100644
      {
          static LDONE: AtomicBool = AtomicBool::new(false);
 -        if !LDONE.swap(true, Ordering::AcqRel) { register("linuxabi", crate::arch::linuxabi::selftest); #[cfg(feature = "witness")] { register("sleepwake", crate::arch::linuxabi::sleepwake::selftest); register("filewait", crate::arch::linuxabi::filewait::selftest); register("maphome", crate::arch::linuxabi::selfbuild3::maphome); } register("linuxabi2", crate::arch::linuxabi::selftest2); register("linuxabi3", crate::arch::linuxabi::selftest3); register("selfbuild", crate::arch::linuxabi::selfbuild::selftest); register("selfbuild2", crate::arch::linuxabi::selfbuild2::selftest); register("selfbuild3", crate::arch::linuxabi::selfbuild3::selftest); register("selfbuild4", crate::arch::linuxabi::selfbuild4::selftest); register("selfbuild5", crate::arch::linuxabi::selfbuild5::selftest); register("selfbuild6", crate::arch::linuxabi::selfbuild6::selftest); #[cfg(feature = "unafs")] register("linuxhistory", crate::arch::x86_64::linuxabi::history::selftest); #[cfg(all(feature = "witness", feature = "unafs", feature = "tests-at-boot"))] register("writepaused", crate::arch::linuxabi::writepause::selftest); }
-+        if !LDONE.swap(true, Ordering::AcqRel) { register("linuxabi", crate::arch::linuxabi::selftest); #[cfg(feature = "witness")] { register("sleepwake", crate::arch::linuxabi::sleepwake::selftest); #[cfg(all(feature = "wc", feature = "login"))] register("lockkeys", crate::arch::linuxabi::lockkeys::selftest); register("filewait", crate::arch::linuxabi::filewait::selftest); register("maphome", crate::arch::linuxabi::selfbuild3::maphome); } register("linuxabi2", crate::arch::linuxabi::selftest2); register("linuxabi3", crate::arch::linuxabi::selftest3); register("selfbuild", crate::arch::linuxabi::selfbuild::selftest); register("selfbuild2", crate::arch::linuxabi::selfbuild2::selftest); register("selfbuild3", crate::arch::linuxabi::selfbuild3::selftest); register("selfbuild4", crate::arch::linuxabi::selfbuild4::selftest); register("selfbuild5", crate::arch::linuxabi::selfbuild5::selftest); register("selfbuild6", crate::arch::linuxabi::selfbuild6::selftest); #[cfg(feature = "unafs")] register("linuxhistory", crate::arch::x86_64::linuxabi::history::selftest); #[cfg(all(feature = "witness", feature = "unafs", feature = "tests-at-boot"))] register("writepaused", crate::arch::linuxabi::writepause::selftest); }
++        if !LDONE.swap(true, Ordering::AcqRel) { register("linuxabi", crate::arch::linuxabi::selftest); #[cfg(feature = "witness")] { register("sleepwake", crate::arch::linuxabi::sleepwake::selftest); #[cfg(all(feature = "wc", feature = "login"))] register("lockkeys", crate::arch::linuxabi::lockkeys::selftest); #[cfg(all(feature = "wc", feature = "login"))] register("compnodraw", crate::arch::linuxabi::lockkeys::nodraw_selftest); register("filewait", crate::arch::linuxabi::filewait::selftest); register("maphome", crate::arch::linuxabi::selfbuild3::maphome); } register("linuxabi2", crate::arch::linuxabi::selftest2); register("linuxabi3", crate::arch::linuxabi::selftest3); register("selfbuild", crate::arch::linuxabi::selfbuild::selftest); register("selfbuild2", crate::arch::linuxabi::selfbuild2::selftest); register("selfbuild3", crate::arch::linuxabi::selfbuild3::selftest); register("selfbuild4", crate::arch::linuxabi::selfbuild4::selftest); register("selfbuild5", crate::arch::linuxabi::selfbuild5::selftest); register("selfbuild6", crate::arch::linuxabi::selfbuild6::selftest); #[cfg(feature = "unafs")] register("linuxhistory", crate::arch::x86_64::linuxabi::history::selftest); #[cfg(all(feature = "witness", feature = "unafs", feature = "tests-at-boot"))] register("writepaused", crate::arch::linuxabi::writepause::selftest); }
      }
      #[cfg(all(feature = "witness", target_arch = "x86_64"))]
      {
@@ -506,7 +549,7 @@ index 7043f0fd1..dfd068066 100644
  }
  
 diff --git a/unaos/crates/kernel/src/video/lag.rs b/unaos/crates/kernel/src/video/lag.rs
-index 081cfc50d..af6bda40d 100644
+index 081cfc50d..90655bb9a 100644
 --- a/unaos/crates/kernel/src/video/lag.rs
 +++ b/unaos/crates/kernel/src/video/lag.rs
 @@ -222,7 +222,7 @@ pub fn route(ev: &Event) -> RouteGuard {
@@ -529,7 +572,7 @@ index 081cfc50d..af6bda40d 100644
                  s.t[5].store(now, Relaxed);
                  finish(s, None);
              }
-@@ -1572,3 +1573,55 @@ pub fn route_age_us() -> Option<u64> {
+@@ -1572,3 +1573,66 @@ pub fn route_age_us() -> Option<u64> {
      }
      None
  }
@@ -559,6 +602,17 @@ index 081cfc50d..af6bda40d 100644
 +    }
 +}
 +
++/// `tests compnodraw`: a key's timing is still open; and the keys that drew nothing, since boot.
++#[cfg(all(target_arch = "x86_64", feature = "wc"))]
++pub fn key_waits() -> bool {
++    SLOTS[C_KEY].stage.load(Acquire) != IDLE
++}
++
++#[cfg(all(target_arch = "x86_64", feature = "wc"))]
++pub fn nodraw() -> u32 {
++    RT_NODRAW.load(Relaxed)
++}
++
 +/// A key was drawn on the plain shell layer (no desktop) and waits for that layer's own render.
 +#[cfg(all(target_arch = "x86_64", feature = "wc"))]
 +static LAYER_OWED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
@@ -574,8 +628,8 @@ index 081cfc50d..af6bda40d 100644
 +/// That layer has been rendered: the key is on the glass, and its timing ends here.
 +#[cfg(all(target_arch = "x86_64", feature = "wc"))]
 +pub fn layer_drawn() {
-+    if !LAYER_OWED.swap(false, AcqRel) || !KEY_OWNS[C_KEY].swap(false, AcqRel) {
-+        return;
++    if !LAYER_OWED.swap(false, AcqRel) {
++        return; // COMPNODRAW (SR11066): not whose key was last: of two in one burst the second is not timed, and the first one's frame is this one too
 +    }
 +    let s = &SLOTS[C_KEY];
 +    let now = now_us();

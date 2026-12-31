@@ -694,3 +694,10 @@ Who has the name index (by reading, stage tip 09d974936):
   INPUTSTALL, the minute with lockkeys: hid_gap 19 (was 1,493 to 226), comp 52, key_queue 128: over the bound. Whose: the two keys (108, 128 ms) were typed while a shell window was being opened: `handler=shell-launch
   handler_ms=109 / 141`, its first draw alone `render=composite render_ms=88 to 90`, on the drawing task. The 52 is one `panel-render`. Neither is a key that draws nothing: those end now (nodraw=33). The next minute: PASS.
   QUARRYBUSY is green here BEFORE its own cure (SR11068): 13 passes in the 3 s, the longest pause 250 ms. The stage's bound on the drawing task's waits does that; the pauses are still the disk's.
+
+== mv1: list selfbuild-moves on 784f0d99f, a FAT USB stick as the second volume (110 to 240 s boot, the disk wait joined by hand)
+  :: MOVECUT: rename=18/18 mv=0/0 to_unafs=7/0 to_fat=7/0 refused=29/0 unsaid=0 held=0 errs=0 -> PASS ::
+  BusyBox mv onto the stick moves the file and ends with 0, but says `mv: can't preserve times of '/volumes/MOVES/MVCUT.TXT': Operation not permitted`: a file's time cannot be set on FAT yet, and it says so.
+== nr1: the same tree with layer_drawn as it was (scratch commit), the red of compnodraw
+  :: COMPNODRAW: burst=0/10 empty=10/10 nodraw=10 longest_ms=1004 -> FAIL ::
+  and what it did to the minute: `INPUTSTALL: key_queue_max_ms=132 comp_max_ms=2867 hid_gap_max_ms=22 -> FAIL` against ns1's comp 52: the 2.9 s was a measure that did not end, no frame.
