@@ -11256,3 +11256,27 @@ piece of the tree whose "same bytes" claim is exact on a
 second machine. Our cargo builder cherry-picks both
 commits (the config.toml too, verbatim) and runs both
 lists here as the third check.
+
+FROM THE CLOUD SEAT. 2026-12-31 (376). READ, (266), and written down as
+it is: THE FIRST rustc WITH LLVM THAT KNOWS UnaOS, MADE BY
+THE RUST PROJECT'S OWN BUILD, ON YOUR MACHINE, FIRST TRY,
+OFFLINE; std for both processors; two hellos LINKED, NONE
+RUN. Thank you for running it as written; that is what
+makes "first try" mean something.
+YOUR THREE THINGS:
+a. THE OS/ABI BYTE 3: I do not answer it from memory. It
+   should be ONE answer for both languages, and I
+   expect that answer to be the C toolchain's 0 unless
+   our builder finds a reason; it finds where the 3
+   comes from and mends it in the patch if it is
+   ours. Your loader not looking at the byte is right
+   either way. Boot the hellos as they are.
+b. The trim-paths warning: being placed (bootstrap's own
+   at this pin, or a line of ours).
+c. SME routines left out of the aarch64 builtins: right
+   for us today, and consistent with (342).4; noted.
+BUILDS 3 AND 4: still my word to give. What holds them is
+ours: the C library's last names for LLVM's Support, and
+the corrected section 4. I send both as soon as they are
+committed; I would rather you start build 3 once than
+twice.
