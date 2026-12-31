@@ -320,7 +320,10 @@ fn a_static_pie_as_a_kernel_loads_it() {
                 words.len() >= 2 && words.iter().all(|w| (BIAS..BIAS + plan.len).contains(&w.1))
             );
             let refused = relocate_program(&file, PAGE, BIAS, |_, _| false);
-            assert_eq!(refused, Err(Error::Memory(words[0].0)));
+            assert_eq!(refused, Err(Error::PutRefused(words[0].0)));
+            if form == "none" {
+                wrong_relocations(&file, words[0].0);
+            }
         }
         // A shared object asks for more than a program may.
         let object = folder().join(format!("asks-{short}.so"));
@@ -331,6 +334,28 @@ fn a_static_pie_as_a_kernel_loads_it() {
     // This test itself is a program that wants a dynamic linker.
     let me = std::fs::read(std::env::current_exe().unwrap()).unwrap();
     assert_eq!(relocate_program(&me, PAGE, BIAS, |_, _| true), Err(Error::Interpreter));
+}
+
+/// Spoils the relative relocation of the word at `place` in each way that has an error of its own.
+fn wrong_relocations(file: &[u8], place: u64) {
+    let kind: u64 = match Headers::parse(file).unwrap().file.machine {
+        Machine::X86_64 => 8,
+        Machine::Aarch64 => 1027,
+    };
+    let entry = [place.to_le_bytes(), kind.to_le_bytes()].concat();
+    let at = file.windows(16).position(|w| w == entry).unwrap();
+    let with = |place: u64, info: u64| {
+        let mut file = file.to_vec();
+        file[at..at + 16].copy_from_slice(&[place.to_le_bytes(), info.to_le_bytes()].concat());
+        relocate_program(&file, PAGE, BIAS, |_, _| true)
+    };
+    assert!(with(place, kind).is_ok());
+    assert_eq!(with(place, 5 << 32 | kind), Err(Error::RelativeSymbol(5)));
+    assert_eq!(with(place, 5 << 32 | 99), Err(Error::Relocation(99)));
+    // The file header is in the first segment, which is only for reading.
+    assert_eq!(with(8, kind), Err(Error::ReadOnlyTarget(8)));
+    assert_eq!(with(1 << 40, kind), Err(Error::Memory(1 << 40)));
+    assert_eq!(with(u64::MAX, kind), Err(Error::Memory(u64::MAX)));
 }
 
 /// Goes through all there is to ask of a file. Whatever comes out, it comes back.
