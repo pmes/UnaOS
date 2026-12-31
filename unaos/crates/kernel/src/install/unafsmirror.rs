@@ -124,7 +124,11 @@ pub fn clone_span<T: InstallTarget>(t: &mut T, src: &Source, cp: &ClonePlan, sai
             serial_println!("[install] unafs mirror: {} failed at lba {}", what, lba);
             CloneError::Io
         };
-        dev.read_sectors(s, b).map_err(|_| failed("read", s))?;
+        // The system reads and saves on the same disk meanwhile: one refusal is not the end of the install.
+        (0..5).any(|i| {
+            if i > 0 { crate::arch::sched::sleep_ms(20 * i); }
+            dev.read_sectors(s, b).is_ok()
+        }).then_some(()).ok_or_else(|| failed("read", s))?;
         t.write_sectors(d, b).map_err(|_| failed("write", d))
     };
     for (s, d, n) in cp.chunks(CHUNK) {

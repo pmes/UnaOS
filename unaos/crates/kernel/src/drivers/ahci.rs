@@ -1008,19 +1008,23 @@ fn bring_up_port(abar: u64, port: u8, cap: u32, next_ix: usize) -> Option<usize>
     let mut buffers = None;
     let mut sig = pr32(abar, port, P_SIG);
     if sig == SIG_NONE {
+        let declined = |reason: &str| {
+            serial_println!(":: AHCI: selfcheck port={} identify=none sector0=none -> declined reason={} ::", port, reason);
+            DECLINED.fetch_add(1, core::sync::atomic::Ordering::Release);
+            None
+        };
         if !port_stop(abar, port) {
-            return None;
+            return declined("port-does-not-stop");
         }
         buffers = port_buffers(abar, port);
-        if buffers.is_some() {
-            sig = receive_signature(abar, port);
+        if buffers.is_none() {
+            return declined("no-memory");
         }
+        sig = receive_signature(abar, port);
         serial_println!("[ahci] port {} signature not taken in by the firmware; received {:#010x}", port, sig);
         if sig == SIG_NONE {
             port_stop(abar, port);
-            serial_println!(":: AHCI: selfcheck port={} identify=none sector0=none -> declined reason=no-signature ::", port);
-            DECLINED.fetch_add(1, core::sync::atomic::Ordering::Release);
-            return None;
+            return declined("no-signature");
         }
     }
     if sig != SIG_SATA_DISK {

@@ -513,7 +513,10 @@ impl BootLast {
             return false;
         }
         if disk.write_sectors(self.first, start).is_ok() && flush() {
-            return true;
+            let mut back = alloc::vec![0u8; self.head.len()];
+            if disk.read_sectors(self.first, &mut back).is_ok() && back[..] == self.head[..] {
+                return true;
+            }
         }
         let _ = disk.write_sectors(self.first, &self.meanwhile);
         let _ = flush();
@@ -1030,7 +1033,7 @@ pub fn beside_rerun_leg() {
         let entries = super::gpt::read_raw_table(&d).map_or(0, |t| t.entries.len());
         well &= kept(&d);
         stranger += well as u32;
-        rerun += (ok && entries == 3 && p2.is_some_and(|p| starts(&d, p.0) && !unfinished_on(&d))) as u32;
+        rerun += (ok && entries == 3 && p2.is_some_and(|p| starts(&d, p.0) && unfinished_on(&d) == Ok(false))) as u32;
         same += (p2 == place) as u32;
     }
     // GPTUNIQUE: two installs of each kind have no GUID in common; the stranger's disk keeps its own.
@@ -1044,7 +1047,7 @@ pub fn beside_rerun_leg() {
     let ok = beside.len() == 4 && apart(&beside) && disks.len() >= 4 && apart(&disks) && kept(&second);
     serial_println!(":: GPTUNIQUE: beside={} whole_disk={} apart={} source={} -> {} ::", beside.len(), disks.len(), (apart(&beside) && apart(&disks)) as u8, crate::rand::source().name(), if ok { "PASS" } else { "FAIL" });
     // Each differs in one thing from an install of ours that did not finish; the first is it.
-    let is_ours = unfinished_on(&half);
+    let is_ours = unfinished_on(&half) == Ok(true);
     let (e, u) = place.map_or((0, 0), |p| (p.0, p.1));
     let ours: alloc::vec::Vec<Entry> = super::gpt::read_raw_table(&half).map_or(alloc::vec::Vec::new(), |t| t.entries.iter().map(|x| x.1).collect());
     let mut alike = 0;
@@ -1063,9 +1066,9 @@ pub fn beside_rerun_leg() {
             _ => {}
         }
         table(&mut d, &v, if k == 4 { 8 } else { 9 });
-        alike += (unfinished_on(&d) || beside_find(&d, None).is_ok_and(|b| b.again)) as u32;
+        alike += (unfinished_on(&d) != Ok(false) || beside_find(&d, None).is_ok_and(|b| b.again)) as u32;
     }
-    let finished = (unfinished_on(&whole) || beside_find(&whole, None).is_ok()) as u32;
+    let finished = (unfinished_on(&whole) != Ok(false) || beside_find(&whole, None).is_ok()) as u32;
     let pass = good && is_ours && said == 0 && started == 0 && stranger == stopped && rerun == stopped && same == stopped && alike == 0 && finished == 0;
     serial_println!(
         ":: BESIDERERUN: sectors={} stopped={} said_ok={} started={} stranger={}/{} rerun={}/{} same_place={}/{} alike_taken={}/5 finished_taken={} -> {} ::",
@@ -1583,9 +1586,30 @@ fn beside_unfinished<T: InstallTarget>(t: &T, rt: &super::gpt::RawTable) -> Opti
     Some(BesidePlan { plan, free: (esp.0, ufs.1), slots: [s0, s1], existing: base.entries.len(), base, again: true, laid: true })
 }
 
-/// Does this disk hold a beside install that did not finish? Then its UnaFS volume is not a root (`ahciroot`).
-pub fn unfinished_on<T: InstallTarget>(t: &T) -> bool {
-    super::gpt::read_raw_table(t).is_ok_and(|rt| beside_unfinished(t, &rt).is_some())
+/// Does this disk hold a beside install that did not finish? Then its UnaFS volume is not a root (`ahciroot`). A disk that could
+/// not be read is an error, not a "no".
+pub fn unfinished_on<T: InstallTarget>(t: &T) -> Result<bool, InstallError> {
+    let t = Noted(t, core::cell::Cell::new(false));
+    let found = super::gpt::read_raw_table(&t).is_ok_and(|rt| beside_unfinished(&t, &rt).is_some());
+    if t.1.get() && !found { Err(InstallError::Io) } else { Ok(found) }
+}
+
+/// A disk that is only read, and whether a read failed.
+struct Noted<'a, T>(&'a T, core::cell::Cell<bool>);
+
+impl<T: InstallTarget> InstallTarget for Noted<'_, T> {
+    fn capacity_sectors(&self) -> u64 {
+        self.0.capacity_sectors()
+    }
+    fn id(&self) -> String {
+        self.0.id()
+    }
+    fn read_sectors(&self, lba: u64, buf: &mut [u8]) -> Result<(), InstallError> {
+        self.0.read_sectors(lba, buf).inspect_err(|_| self.1.set(true))
+    }
+    fn write_sectors(&mut self, _: u64, _: &[u8]) -> Result<(), InstallError> {
+        Err(InstallError::BadArg)
+    }
 }
 
 /// BESIDERERUN (SR10861): where a beside install goes: the two partitions of one that did not finish, or else free space. A table
