@@ -54,6 +54,8 @@ struct unaos_poll_item {
   unsigned ready;
 };
 #define UNAOS_POLL_READ 1
+#define UNAOS_POLL_WRITE 2
+#define UNAOS_POLL_END 4 /* the other end is closed; told unasked */
 
 /* Threads. */
 #define SYS_THREAD_EXIT 22
@@ -71,6 +73,7 @@ struct unaos_thread_start {
   unsigned long long thread_pointer;
   unsigned long long map; /* unmapped by the kernel after the thread */
   unsigned long long map_len;
+  unsigned long long flags; /* 0 */
 };
 #define SYS_FUTEX_WAIT_FOR 92 /* (word, expected, timeout ns) */
 #define UNAOS_NO_TIMEOUT (~0ull)
@@ -86,12 +89,15 @@ struct unaos_thread_start {
 #define SYS_MAP 95     /* (0, len, prot) -> zeroed pages */
 #define SYS_UNMAP 96   /* (addr, len) */
 #define SYS_PROTECT 97 /* (addr, len, prot) */
+#define SYS_MAP_FILE 98 /* (handle, offset, len, prot) -> address */
 #define UNAOS_PROT_NONE 0
 #define UNAOS_PROT_READ 1
 #define UNAOS_PROT_WRITE 2
 
-/* Files and folders. Paths are absolute, with no empty, `.` or `..` part. */
-#define SYS_FILE_OPEN 100 /* (path, len, flags) -> handle */
+/* Files and folders. A path is UTF-8, from `/` or from the program's current
+ * folder. The kernel resolves `.` and `..` by the text: there are no links. */
+#define UNAOS_PATH_MAX 4096
+#define SYS_FILE_OPEN 100 /* (path, len, flags) -> handle, the lowest free */
 #define UNAOS_OPEN_READ 1
 #define UNAOS_OPEN_WRITE 2
 #define UNAOS_OPEN_APPEND 4
@@ -101,28 +107,41 @@ struct unaos_thread_start {
 #define SYS_FILE_READ 101  /* (handle, buf, len, offset) */
 #define SYS_FILE_WRITE 102 /* (handle, buf, len, offset) */
 #define UNAOS_AT_POSITION (~0ull)
+#define UNAOS_IO_MAX 0x100000 /* the most bytes of one read or write */
 #define SYS_FILE_SEEK 103 /* (handle, offset, from) */
 #define UNAOS_SEEK_START 0
 #define UNAOS_SEEK_CURRENT 1
 #define UNAOS_SEEK_END 2
-#define SYS_FILE_STAT 104 /* (handle, struct unaos_stat *) */
-#define SYS_PATH_STAT 105 /* (path, len, struct unaos_stat *) */
+#define SYS_FILE_STAT 104 /* (handle, struct unaos_stat *, size) */
+#define SYS_PATH_STAT 105 /* (path, len, struct unaos_stat *, size) */
 struct unaos_stat {
   unsigned kind;
-  unsigned flags;
+  unsigned flags; /* which of the numbers below are known */
   unsigned long long size;
   unsigned long long id;
-  unsigned long long mtime;
+  unsigned long long modified; /* seconds since 1970 */
+  unsigned long long volume;
+  unsigned long long created;
+  unsigned long long accessed;
+  unsigned modified_ns;
+  unsigned created_ns;
+  unsigned accessed_ns;
+  unsigned reserved;
 };
 #define UNAOS_KIND_FILE 0
 #define UNAOS_KIND_FOLDER 1
+#define UNAOS_KIND_PIPE 2
 #define UNAOS_KIND_CONSOLE 3
+#define UNAOS_KIND_NULL 4
 #define UNAOS_STAT_HAS_ID 1
-#define UNAOS_STAT_HAS_MTIME 2
+#define UNAOS_STAT_HAS_MODIFIED 2
+#define UNAOS_STAT_HAS_CREATED 4
+#define UNAOS_STAT_HAS_ACCESSED 8
 #define SYS_FILE_SET_LEN 106 /* (handle, len) */
-#define SYS_FILE_SYNC 107    /* (handle) */
+#define SYS_FILE_SYNC 107    /* (handle) -> 0, or 1: sent, the disk cannot say */
 #define SYS_FILE_CLOSE 108   /* (handle) */
-#define SYS_FILE_DUP 109     /* (handle) -> handle */
+#define SYS_FILE_DUP 109     /* (handle, the number wanted) -> handle */
+#define UNAOS_ANY_HANDLE (~0ull)
 #define SYS_FOLDER_LIST 110  /* (handle, buf, len) */
 struct unaos_list_entry {
   unsigned long long id;
@@ -141,8 +160,7 @@ struct unaos_list_entry {
 /* What the program was started with. */
 #define SYS_START_INFO 117 /* (what, buf, len) -> the whole length */
 #define UNAOS_START_ENV 0  /* each NAME=value, ended by a zero byte */
-#define UNAOS_START_CWD 1
-#define UNAOS_START_EXE 2
+#define UNAOS_START_EXE 1  /* the program's own path */
 
 /* The arguments page, mapped in every program: this, then argc pointers and a
  * null pointer, then the strings. */
