@@ -1172,7 +1172,7 @@ fn stack_recvfrom_bounded(s: Sock, out: &mut [u8]) -> Option<([u8; 4], u16, usiz
             if let Ok((data, meta)) = sock.recv() {
                 let n = data.len().min(out.len());
                 out[..n].copy_from_slice(&data[..n]);
-                let IpAddress::Ipv4(v4) = meta.endpoint.addr;
+                let IpAddress::Ipv4(v4) = meta.endpoint.addr else { return None };
                 return Some(Some((v4.octets(), meta.endpoint.port, n)));
             }
         }
@@ -2427,7 +2427,7 @@ fn lookup(host: &str, ring3: bool) -> Result<Option<[u8; 4]>, ()> {
             let Some(handle) = udp_handle(stack, s) else { return Some(None) };
             let sock = stack.sockets.get_mut::<udp::Socket>(handle);
             while let Ok((data, meta)) = sock.recv() {
-                let IpAddress::Ipv4(v4) = meta.endpoint.addr;
+                let IpAddress::Ipv4(v4) = meta.endpoint.addr else { return None };
                 if let Some(d) = q.heard(v4.octets(), meta.endpoint.port, data) {
                     return Some(Some(d));
                 }

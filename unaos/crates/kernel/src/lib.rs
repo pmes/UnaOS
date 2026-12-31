@@ -365,3 +365,5 @@ pub mod waitpidwit;
 pub mod waitpid; // the records SYS_WAIT_PID reads
 #[cfg(any(target_arch = "x86_64", feature = "aarch64_el0"))]
 pub mod childio; // SYS_SPAWN_REQ, SYS_PIPE, SYS_POLL
+#[cfg(all(feature = "netstack", any(target_arch = "x86_64", feature = "aarch64_el0")))]
+pub mod netstack; // NATIVENET: the sockets of una-abi 121 to 132

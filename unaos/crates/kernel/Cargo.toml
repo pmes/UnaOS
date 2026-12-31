@@ -1065,7 +1065,9 @@ xhcikbd = ["witness"]
 # net path, byte-identical to the pre-flip default. The hand-rolled stack stays compiled and live
 # regardless (it still owns nc/curl, the TCP echo listener, and driver DHCP). Poll-driven,
 # static buffers (no heap growth). See unaos/docs/dev/OS/08_NET/networking.md.
-smolnet = ["dep:smoltcp"]
+smolnet = ["dep:smoltcp", "netstack"]
+# NATIVENET: the one network stack of both processors and the sockets of native programs on it (src/netstack, una-abi 121 to 132).
+netstack = ["dep:smoltcp"]
 # Jetson Orin Nano (Tegra234) build: point the aarch64 serial at the Tegra UART — a 16550-style
 # controller at a Tegra MMIO base (NOT the QEMU `virt` PL011) — so the board has a real serial
 # console from boot #1 over the carrier's button-header USB-TTL (115200 8N1). Mutually exclusive
@@ -1701,7 +1703,7 @@ vnet = ["dep:smoltcp"]
 # and every entry point reports "no NIC adapter registered" honestly rather than faulting. Pulls the
 # smoltcp dep (the same optional dep net4/vnet/genet use). The ARMED polarity is type-checked by the
 # `arm-virt-net6` and `arm-tegra-net6` legs of KERNEL_CFG_MATRIX, never by the knob map in `arroyo`.
-net6 = ["dep:smoltcp"]
+net6 = ["dep:smoltcp", "netstack"]
 
 # SNTP-NET6 (`sntp6` / UNAOS_SNTP6=1): the internet TIME CLIENT over the NET6 socket surface, plus the
 # menu bar's bounded clock-transition witness. `crates/kernel/src/net_sntp_client.rs` — the RFC 4330
@@ -4058,7 +4060,7 @@ geode_core = { path = "../../libs/fs/geode_core" }
 # ORIN-NET-4: the mature TCP/IP stack for the aarch64/tegra NIC bind — the same crate/version/feature
 # set the x86 `smolnet` uses, declared here (aarch64) as optional so it is pulled ONLY under the
 # `net4` feature (via `dep:smoltcp`). Default-OFF net4 => not compiled => aarch64 media byte-identical.
-smoltcp = { version = "=0.14.0", default-features = false, features = ["medium-ethernet", "proto-ipv4", "socket-icmp", "socket-udp", "socket-tcp", "socket-dhcpv4", "multicast"], optional = true }
+smoltcp = { version = "=0.14.0", default-features = false, features = ["alloc", "medium-ethernet", "medium-ip", "proto-ipv4", "proto-ipv6", "socket-icmp", "socket-udp", "socket-tcp", "socket-dhcpv4", "multicast", "iface-max-addr-count-8", "assembler-max-segment-count-32"], optional = true }
 # XUSBFW: the bench-only Tegra234 XUSB Falcon firmware injection point (`XUSB_FW: Option<&[u8]>`).
 # aarch64-only (its one consumer is arch/aarch64/xusb_tegra.rs::xusbfw) AND optional, pulled only
 # under the `xusbfw` feature via `dep:unaos-xusb-fw`. It is a separate crate SO THAT the kernel
@@ -4067,7 +4069,7 @@ smoltcp = { version = "=0.14.0", default-features = false, features = ["medium-e
 unaos-xusb-fw = { path = "../xusb-fw", optional = true }
 
 [target.'cfg(target_arch = "x86_64")'.dependencies]
-smoltcp = { version = "=0.14.0", default-features = false, features = ["medium-ethernet", "proto-ipv4", "socket-icmp", "socket-udp", "socket-tcp", "socket-dhcpv4", "multicast"], optional = true }
+smoltcp = { version = "=0.14.0", default-features = false, features = ["alloc", "medium-ethernet", "medium-ip", "proto-ipv4", "proto-ipv6", "socket-icmp", "socket-udp", "socket-tcp", "socket-dhcpv4", "multicast", "iface-max-addr-count-8", "assembler-max-segment-count-32"], optional = true }
 # UNAFSX86: the same no_std UnaFS core, OPTIONAL on x86 — pulled only by the `unafs` feature (UNAOS_UNAFS=1).
 unafs = { path = "../../libs/fs/unafs", default-features = false, optional = true }
 # GEODEDEP (SR160): the `.geode` v1 codec fs/geodew.rs uses, a normal dependency (was `#[path]`), pulled only by `unafs`.

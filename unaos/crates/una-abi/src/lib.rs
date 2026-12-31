@@ -4183,6 +4183,8 @@ pub const FILE_KIND_FOLDER: u32 = 1;
 pub const FILE_KIND_PIPE: u32 = 2;
 pub const FILE_KIND_CONSOLE: u32 = 3;
 pub const FILE_KIND_NULL: u32 = 4;
+/// NATIVENET: [`SYS_NET_SOCKET`].
+pub const FILE_KIND_SOCKET: u32 = 5;
 pub const STAT_HAS_CREATED: u32 = 4;
 pub const STAT_HAS_ACCESSED: u32 = 8;
 
@@ -4221,6 +4223,169 @@ const _: () = assert!(core::mem::size_of::<ListEntry>() == LIST_ENTRY_LEN);
 const _: () = assert!(SYS_FILE_OPEN == 100 && SYS_START_INFO == 117);
 
 // =================================================================================================
+// NATIVENET — sockets as handles: 121 to 132 (133 is kept for the list of name servers). Rust's `std::net` and the C library sit on these.
+//
+// A socket is one more kind of handle, [`FILE_KIND_SOCKET`]: SYS_FILE_READ, SYS_FILE_WRITE (connected ones, at
+// [`FILE_AT_POS`]), SYS_FILE_CLOSE, SYS_FILE_DUP, SYS_FILE_FLAGS and SYS_POLL work on it. Its options, its errors and its
+// connection are the socket's, shared by duplicates and children; only [`FILE_FLAG_NOWAIT`] is the handle's. A `len` that
+// goes with a struct is the struct's size, else -EINVAL. Another kind of handle is -ENOTSOCK. A name the caller may not
+// reach (the person said "never") is -EPERM; while the person is being asked a call waits, or says -EAGAIN / -EINPROGRESS.
+// 127.0.0.0/8, ::1 and the machine's own address are the machine itself, with or without a network, and ask nobody.
+// =================================================================================================
+
+/// `SYS_NET_SOCKET(family, kind) -> handle`: [`NET_V4`] or [`NET_V6`]; [`NET_STREAM`] or [`NET_DATAGRAM`]. -EAFNOSUPPORT, -EINVAL,
+/// -EMFILE (the program's share), -ENFILE (the machine's), -ENOMEM.
+pub const SYS_NET_SOCKET: u64 = 121;
+/// `SYS_NET_BIND(handle, addr, len) -> 0`: port 0 = a free one. -EADDRINUSE; -EADDRNOTAVAIL: not this machine's; -EINVAL: bound
+/// already, or the wrong family. A closed connection never keeps a port.
+pub const SYS_NET_BIND: u64 = 122;
+/// `SYS_NET_CONNECT(handle, addr, len) -> 0`: a stream waits until there is a connection. -ECONNREFUSED, -ECONNRESET, -ENETUNREACH,
+/// -EHOSTUNREACH, -EADDRNOTAVAIL, -ETIMEDOUT; -EINPROGRESS: it goes on, and POLL_WRITE says when it is over; -EALREADY, -EISCONN. A
+/// datagram socket hears and sends to this peer alone from now on; family 0 undoes that.
+pub const SYS_NET_CONNECT: u64 = 123;
+/// `SYS_NET_LISTEN(handle, backlog) -> 0`: not bound = on a free port. The backlog may be lowered.
+pub const SYS_NET_LISTEN: u64 = 124;
+/// `SYS_NET_ACCEPT(handle, addr, len) -> handle`: the next connection; who it is goes to `addr`, 0 = not wanted. It has the
+/// listener's options, and waits. -EINVAL: not listening. -EMFILE and -ENFILE leave the connection where it was.
+pub const SYS_NET_ACCEPT: u64 = 125;
+/// `SYS_NET_SEND(handle, msg, len) -> bytes`: a [`NetMsg`]. `addr.family` 0 = to the connected peer. An empty datagram is sent.
+/// -ENOTCONN, -EDESTADDRREQ, -EISCONN (a stream with an address), -EMSGSIZE (nothing was sent), -EACCES (see [`NET_OPT_BROADCAST`]).
+pub const SYS_NET_SEND: u64 = 126;
+/// `SYS_NET_RECV(handle, msg, len) -> bytes`: a [`NetMsg`]; the kernel writes `addr`, who sent it, and `got`.
+pub const SYS_NET_RECV: u64 = 127;
+/// `SYS_NET_SHUTDOWN(handle, how) -> 0`: 1 reading, 2 writing, 3 both; again is 0 too. -ENOTCONN.
+pub const SYS_NET_SHUTDOWN: u64 = 128;
+/// `SYS_NET_ADDR(handle, which, out, len) -> 0`: a [`NetAddr`]: 0 its own (not bound: the family alone), 1 the peer's (-ENOTCONN).
+pub const SYS_NET_ADDR: u64 = 129;
+/// `SYS_NET_OPTION(handle, option, set, value) -> value`: `set` 0 asks, 1 sets and answers 0. -EINVAL: no such option, or not for
+/// this socket. -ENOTSUP: known, and not built.
+pub const SYS_NET_OPTION: u64 = 130;
+/// `SYS_NET_GROUP(handle, op, group, len) -> 0`: a [`NetGroup`]: 1 join, 2 leave. -EADDRINUSE: joined; -EADDRNOTAVAIL: not joined, or
+/// no such interface.
+pub const SYS_NET_GROUP: u64 = 131;
+/// `SYS_NET_RESOLVE(name, name_len, out, count) -> how many`: the addresses of a name, the best first, port 0, at most `count`
+/// written; the answer counts all. `localhost` asks nobody. -ENOENT: no such name; -ENODATA: it has no address; -ETIMEDOUT: no
+/// server answered; -ENETUNREACH: no network; -EINVAL: not a name (a number is the caller's to read).
+pub const SYS_NET_RESOLVE: u64 = 132;
+
+/// [`NetAddr::family`]. 0 = no address.
+pub const NET_V4: u16 = 4;
+pub const NET_V6: u16 = 6;
+pub const NET_STREAM: u64 = 1;
+pub const NET_DATAGRAM: u64 = 2;
+/// [`SYS_NET_SHUTDOWN`]; both = 3.
+pub const NET_SHUT_READ: u64 = 1;
+pub const NET_SHUT_WRITE: u64 = 2;
+/// [`SYS_NET_ADDR`].
+pub const NET_ADDR_OWN: u64 = 0;
+pub const NET_ADDR_PEER: u64 = 1;
+/// [`SYS_NET_GROUP`].
+pub const NET_GROUP_JOIN: u64 = 1;
+pub const NET_GROUP_LEAVE: u64 = 2;
+/// [`NetMsg::flags`]: leave the bytes there; this once, as if [`FILE_FLAG_NOWAIT`] were on.
+pub const NET_PEEK: u32 = 1;
+pub const NET_NOWAIT: u32 = 2;
+/// [`NetMsg::got`]: the datagram was longer than `len`, and the rest is gone.
+pub const NET_CUT: u32 = 1;
+
+/// An address and a port. Numbers are plain numbers; the address is in the order it is written.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct NetAddr {
+    pub family: u16,
+    pub port: u16,
+    /// IPv6: the flow label; read, and given back as 0.
+    pub flow: u32,
+    /// IPv4: the first four.
+    pub addr: [u8; 16],
+    /// IPv6: the number of an interface ([`NET_IFACE_SELF`], [`NET_IFACE_WIRE`]), else 0.
+    pub scope: u32,
+    pub reserved: u32,
+}
+/// What a SEND sends and where a RECV puts it.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct NetMsg {
+    pub buf: u64,
+    pub len: u64,
+    pub flags: u32,
+    pub got: u32,
+    pub addr: NetAddr,
+}
+/// A group and the interface to hear it on: IPv4 by its address (0.0.0.0 = the kernel chooses), IPv6 by `scope`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct NetGroup {
+    pub group: NetAddr,
+    pub iface: NetAddr,
+}
+pub const NET_ADDR_LEN: usize = 32;
+pub const NET_MSG_LEN: usize = 56;
+pub const NET_GROUP_LEN: usize = 64;
+/// The machine itself, and its network.
+pub const NET_IFACE_SELF: u32 = 1;
+pub const NET_IFACE_WIRE: u32 = 2;
+
+/// The options of [`SYS_NET_OPTION`]. This one: the waiting error as a positive errno, 0 = none; asking takes it.
+pub const NET_OPT_ERROR: u64 = 1;
+/// [`NET_V4`], [`NET_V6`]; [`NET_STREAM`], [`NET_DATAGRAM`]; 0, 1. Only asked, as is the next.
+pub const NET_OPT_FAMILY: u64 = 2;
+pub const NET_OPT_KIND: u64 = 3;
+pub const NET_OPT_LISTENING: u64 = 4;
+/// Bytes that can be read now.
+pub const NET_OPT_READABLE: u64 = 5;
+/// Nanoseconds a call waits at most, then -EAGAIN (a connect: -EINPROGRESS); 0 = for ever.
+pub const NET_OPT_READ_TIMEOUT: u64 = 6;
+pub const NET_OPT_WRITE_TIMEOUT: u64 = 7;
+pub const NET_OPT_NODELAY: u64 = 8;
+/// Milliseconds the close of the last handle waits until all is sent; 0 = it resets; [`NET_LINGER_OFF`] = it does not wait.
+pub const NET_OPT_LINGER: u64 = 9;
+pub const NET_LINGER_OFF: u64 = 0xFFFF_FFFF;
+/// 0, 1; seconds of silence before the first probe; the next two are not built.
+pub const NET_OPT_KEEPALIVE: u64 = 10;
+pub const NET_OPT_KEEP_IDLE: u64 = 11;
+pub const NET_OPT_KEEP_EVERY: u64 = 12;
+pub const NET_OPT_KEEP_COUNT: u64 = 13;
+pub const NET_OPT_TTL_V4: u64 = 14;
+pub const NET_OPT_HOPS_V6: u64 = 15;
+/// 0: an IPv6 socket on `::` takes IPv4 too, as `::ffff:a.b.c.d`. Before bind only.
+pub const NET_OPT_ONLY_V6: u64 = 16;
+/// 0: sending to a broadcast address is -EACCES.
+pub const NET_OPT_BROADCAST: u64 = 17;
+pub const NET_OPT_GROUP_LOOP_V4: u64 = 18;
+pub const NET_OPT_GROUP_TTL_V4: u64 = 19;
+/// The interface's address as a number, 127.0.0.1 = 0x7F00_0001.
+pub const NET_OPT_GROUP_IFACE_V4: u64 = 20;
+pub const NET_OPT_GROUP_LOOP_V6: u64 = 21;
+pub const NET_OPT_GROUP_HOPS_V6: u64 = 22;
+pub const NET_OPT_GROUP_IFACE_V6: u64 = 23;
+/// Datagrams: sockets that all have it may have one port.
+pub const NET_OPT_SHARE_PORT: u64 = 24;
+/// Buffer bytes; the kernel may choose another number.
+pub const NET_OPT_RECV_SIZE: u64 = 25;
+pub const NET_OPT_SEND_SIZE: u64 = 26;
+/// Not built.
+pub const NET_OPT_TOS_V4: u64 = 27;
+
+/// The machine has no room for another handle of this kind.
+pub const ENFILE: i64 = -23;
+pub const ENOTSOCK: i64 = -88;
+pub const EDESTADDRREQ: i64 = -89;
+pub const EMSGSIZE: i64 = -90;
+pub const EAFNOSUPPORT: i64 = -97;
+pub const EADDRINUSE: i64 = -98;
+pub const EADDRNOTAVAIL: i64 = -99;
+pub const ENETDOWN: i64 = -100;
+pub const ENETUNREACH: i64 = -101;
+pub const ECONNABORTED: i64 = -103;
+pub const EISCONN: i64 = -106;
+pub const EHOSTUNREACH: i64 = -113;
+pub const EALREADY: i64 = -114;
+
+const _: () = assert!(core::mem::size_of::<NetAddr>() == NET_ADDR_LEN && core::mem::offset_of!(NetAddr, addr) == 8 && core::mem::offset_of!(NetAddr, scope) == 24);
+const _: () = assert!(core::mem::size_of::<NetMsg>() == NET_MSG_LEN && core::mem::offset_of!(NetMsg, addr) == 24 && core::mem::size_of::<NetGroup>() == NET_GROUP_LEN);
+
+// =================================================================================================
 // CALLS — the calls from 82 on, for the machine check of this file against Rust's std and the C library.
 // =================================================================================================
 
@@ -4256,6 +4421,18 @@ pub const CALLS: &[(u64, &str, &[&str])] = &[
     (SYS_FILE_LOCK, "SYS_FILE_LOCK", &["handle", "op"]),
     (SYS_FILE_SET_TIMES, "SYS_FILE_SET_TIMES", &["handle", "times", "FILE_TIMES_LEN"]),
     (SYS_FILE_FLAGS, "SYS_FILE_FLAGS", &["handle", "mask", "value"]),
+    (SYS_NET_SOCKET, "SYS_NET_SOCKET", &["family", "kind"]),
+    (SYS_NET_BIND, "SYS_NET_BIND", &["handle", "addr", "len"]),
+    (SYS_NET_CONNECT, "SYS_NET_CONNECT", &["handle", "addr", "len"]),
+    (SYS_NET_LISTEN, "SYS_NET_LISTEN", &["handle", "backlog"]),
+    (SYS_NET_ACCEPT, "SYS_NET_ACCEPT", &["handle", "addr", "len"]),
+    (SYS_NET_SEND, "SYS_NET_SEND", &["handle", "msg", "len"]),
+    (SYS_NET_RECV, "SYS_NET_RECV", &["handle", "msg", "len"]),
+    (SYS_NET_SHUTDOWN, "SYS_NET_SHUTDOWN", &["handle", "how"]),
+    (SYS_NET_ADDR, "SYS_NET_ADDR", &["handle", "which", "out", "len"]),
+    (SYS_NET_OPTION, "SYS_NET_OPTION", &["handle", "option", "set", "value"]),
+    (SYS_NET_GROUP, "SYS_NET_GROUP", &["handle", "op", "group", "len"]),
+    (SYS_NET_RESOLVE, "SYS_NET_RESOLVE", &["name", "name_len", "out", "count"]),
 ];
 const _: () = {
     let mut i = 1;

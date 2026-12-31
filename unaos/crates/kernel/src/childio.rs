@@ -35,12 +35,13 @@ use crate::usermem::{self, Ask, Pool, What, Why};
 use crate::waitpid::Tenant;
 
 const ROWS: usize = SHARED_ROW + 1;
-type Rows = Watchers<{ ROWS.div_ceil(64) }>;
+pub(crate) type Rows = Watchers<{ ROWS.div_ceil(64) }>;
 
 /// The events counted for each program.
 static EVENTS: [AtomicU32; ROWS] = [const { AtomicU32::new(0) }; ROWS];
 
-fn wake(who: &Rows) {
+/// Everybody on the list looks again.
+pub(crate) fn wake(who: &Rows) {
     for row in who.iter() {
         EVENTS[row].fetch_add(1, AcqRel);
         crate::arch::sched::futex_wake(crate::futex::kernel_key(EVENTS[row].as_ptr().cast()), usize::MAX);

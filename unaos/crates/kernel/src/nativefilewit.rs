@@ -47,6 +47,8 @@ pub fn ensure() {
         crate::tests::register_root("filesfat", fat_selftest);
         crate::tests::register_root("filelock", lock_selftest);
         crate::tests::register_root("stdcheck", std_selftest);
+        #[cfg(feature = "netstack")]
+        crate::tests::register_root("nativenet", net_selftest);
         #[cfg(feature = "witness")]
         crate::tests::register_root("fatover", crate::fs::fat::nameover::fixture::selftest);
     }
@@ -282,6 +284,34 @@ fn lock_kills(mt: &MountTable, bytes: &[u8], dir: &str, base: (usize, usize)) ->
     }
     serial_println!("[files] leg=lock-kills held={} waiting={}/{} waiter={} holder={}", held as u8, one as u8, two as u8, waiter as u8, goes as u8);
     [("kill-waiter", ready.then_some(waiter)), ("kill-holder", ready.then_some(goes))]
+}
+
+/// The program's legs of `files net` (crates/user-files/src/net.rs).
+#[cfg(feature = "netstack")]
+const NET: [&str; 15] = [
+    "tcp4", "tcp6", "much", "wake", "backlog", "errors", "nowait", "udp4", "udp6", "longest", "both", "far6", "options", "names", "many",
+];
+
+/// `tests nativenet`: the sockets of una-abi 121 to 132 inside the machine, and nothing is left of them when the program is gone.
+#[cfg(feature = "netstack")]
+fn net_selftest() {
+    let not_run = |why: &str| serial_println!(":: NATIVENET: -> NOT RUN reason={} ::", why);
+    let mt = crate::shell::vfs_mount_table();
+    let Some(bytes) = file(&mt, PATH) else { return not_run("/apps/FILES.ELF could not be read") };
+    let base = crate::netstack::sockets();
+    let status = match run(&bytes, &["files", "net"], crate::startinfo::StartInfo { env: alloc::vec::Vec::new(), args: b"files\0net\0".to_vec(), folder: None, program: Some(PATH.to_string()) }) {
+        Ok(s) => s,
+        Err(why) => return not_run(why),
+    };
+    let left = wait(STEP_MS, || crate::netstack::sockets() == base);
+    let (ran, passed) = (status >> RAN_SHIFT, status & ((1 << RAN_SHIFT) - 1));
+    let program = NET.iter().enumerate().map(|(i, n)| (*n, (ran >> i & 1 == 1).then_some(passed >> i & 1 == 1)));
+    let (line, bad, missing) = verdict(program.chain([("left", Some(left))]));
+    match (bad, missing) {
+        (true, _) => serial_println!(":: NATIVENET: {}-> FAIL ::", line),
+        (false, Some(leg)) => serial_println!(":: NATIVENET: {}-> NOT RUN reason=leg {} did not run ::", line, leg),
+        (false, None) => serial_println!(":: NATIVENET: {}-> PASS ::", line),
+    }
 }
 
 /// What this kernel has, for `std-check` (its own words: unaos/crates/user-std-check).

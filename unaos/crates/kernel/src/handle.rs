@@ -97,6 +97,11 @@ pub trait Object: Send + Sync {
     fn as_file(&self) -> Option<&OpenFile> {
         None
     }
+    /// The socket it is.
+    #[cfg(feature = "netstack")]
+    fn as_socket(&self) -> Option<&crate::netstack::calls::NetSocket> {
+        None
+    }
 }
 pub type ObjectRef = Arc<dyn Object>;
 
@@ -239,6 +244,11 @@ fn flags(row: usize, h: u64, mask: u64, value: u64) -> Result<u64, i64> {
         s.flags = was & !mask | value & mask;
         Ok(was)
     })
+}
+
+/// Is `h` one that does not wait (`FILE_FLAG_NOWAIT`)?
+pub fn nowait(row: usize, h: u64) -> Result<bool, i64> {
+    flags(row, h, 0, 0).map(|f| f & FILE_FLAG_NOWAIT != 0)
 }
 
 /// The running task, as `left` and [`Turn`] name it. Never 0.
@@ -594,6 +604,13 @@ pub fn disk() -> crate::drivers::block::ParkScope {
 
 /// The calls of una-abi's NATIVEFILE block.
 pub fn syscall(nr: u64, a: [u64; 4], c: &Caller) -> i64 {
+    #[cfg(feature = "netstack")]
+    if nr == SYS_FILE_CLOSE {
+        let c = Caller { nowait: nowait(c.row, a[0]).unwrap_or(true), ..*c };
+        if let Some(r) = crate::netstack::calls::close(&c, a[0]) {
+            return r; // it waited, which nothing inside a `pause` may
+        }
+    }
     let mut r = Err(EAGAIN);
     if matches!(nr, SYS_FILE_READ | SYS_FILE_WRITE | SYS_FILE_LOCK) {
         r = fulfil(nr, a, c); // may wait for another program: only its disk part is one
@@ -617,7 +634,7 @@ fn fulfil(nr: u64, [a0, a1, a2, a3]: [u64; 4], c: &Caller) -> Result<i64, i64> {
     };
     let (who, path) = (|| (c.who)(), |p, n| path_arg(c, p, n));
     // The caller, as the handle has it: may it wait?
-    let patient = |h| flags(c.row, h, 0, 0).map(|f| Caller { nowait: f & FILE_FLAG_NOWAIT != 0, ..*c });
+    let patient = |h| nowait(c.row, h).map(|nowait| Caller { nowait, ..*c });
     match nr {
         SYS_FILE_OPEN => {
             let _disk = disk();
