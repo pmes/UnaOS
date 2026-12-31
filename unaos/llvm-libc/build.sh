@@ -13,6 +13,9 @@
 #   <out-dir>/sysroot/include/<arch>-unknown-unaos, <out-dir>/sysroot/lib/<arch>-unknown-unaos/{crt1.o,libc.a,libm.a,libclang_rt.builtins.a}
 #   <out-dir>/{hello,files,system,unwind}.ELF, <out-dir>/{hello,unwind}-pie.ELF (the same as static PIEs), <out-dir>/hello-cxx{,-pie}.ELF
 #
+# It is for a check without a toolchain of our own. A toolchain gets its C library from unaos/llvm/build.sh alone. A second
+# run into the same <out-dir> takes the source of this checkout and builds what changed.
+#
 # CC=, CXX=: another clang than the one in PATH.
 # LLD=<file>: another linker than the nightly's rust-lld. Not LLD 18: it breaks static programs above 2 GiB.
 # JOBS=<n>: compilers at once, 2 without it.
@@ -38,7 +41,7 @@ lld="${LLD:-$(cd "$here/.." && rustc --print sysroot)/lib/rustlib/x86_64-unknown
 [ -x "$lld" ] || { echo "build.sh: no linker at $lld; name one in LLD" >&2; exit 1; }
 triple=$arch-unknown-unaos
 include="$out/sysroot/include/$triple" lib="$out/sysroot/lib/$triple"
-[ -d "$out/src" ] || "$here/lay.sh" ${cxx:+--cxx} "$1" "$out/src"
+"$here/source.sh" "$here/lay.sh" ${cxx:+--cxx} "$1" "$out/src"
 
 # An installed clang does not know the name unaos and takes the target for a machine without a system. These are what
 # clang's target for UnaOS does by itself (unaos/llvm): the macro, code for any address, calls that reach an absent weak
@@ -70,6 +73,8 @@ run() { # <log> <command...>
     "$@" >> "$log" 2>&1 || { tail -30 "$log" >&2; exit 1; }
 }
 rm -f "$out"/{cmake,ninja,builtins}.log
+# An install removes nothing: what an earlier source had stays without this.
+rm -rf "$out/sysroot"
 
 # A check for a library only makes an archive here, so it finds every library. What it would have found:
 absent=(-DLIBCXX_HAS_{PTHREAD,RT,ATOMIC,GCC,GCC_S}_LIB=OFF -DLIBCXXABI_HAS_{PTHREAD,DL,GCC,GCC_S}_LIB=OFF

@@ -7,6 +7,11 @@
 # libc++; then both hellos with nothing but `clang --target=<arch>-unknown-unaos`. Fetches nothing.
 #
 #   unaos/llvm/build.sh <llvm-project> <out-dir>     # out-dir must not be inside the repo; a second run goes on
+#   unaos/llvm/build.sh --runtimes-only <llvm-project> <out-dir>
+#
+# The second is THE way to bring a changed C library into the toolchain: it builds the builtins, the C library and the
+# C++ libraries again where their source changed, and puts them into <out-dir>/install in place of the old ones. It
+# stops if the compiler's own source changed too: then the first is needed. Either way the source is this checkout's.
 #
 #   <llvm-project>  src/llvm-project of the Rust project's pinned source; read only
 #   <out-dir>/install/bin/clang, <out-dir>/<arch>/*.ELF
@@ -16,16 +21,24 @@
 # JOBS=<n>       compilers at once: one for each 1.5 GB of memory, no more than there are processors
 # LINKS=<n>      links at once, 2 without it
 #
-# Measured, clang and lld alone: 3,638 steps, 36 minutes with JOBS=6 LINKS=1 on a machine that was building six other
-# things, at most 4.0 GB of memory; the build folder takes 4.1 GB. The libraries then take under two minutes for each
-# processor, and the installed toolchain 323 MB.
+# Measured, all of it from an empty folder: 2,346 seconds with JOBS=6 LINKS=1 on a machine that was building other things
+# too, at most 3.8 GB of memory. The build folder takes 4.0 GB, the source 1.3 GB and the installed toolchain 2.8 GB.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 libc="$here/../llvm-libc"
-[ "$#" -eq 2 ] || { echo "usage: $0 <llvm-project> <out-dir>" >&2; exit 2; }
+runtimes_only=
+[ "${1:-}" != --runtimes-only ] || { runtimes_only=1; shift; }
+[ "$#" -eq 2 ] || { echo "usage: $0 [--runtimes-only] <llvm-project> <out-dir>" >&2; exit 2; }
 mkdir -p "$2"
 out="$(cd "$2" && pwd)"
-[ -d "$out/src" ] || "$here/lay.sh" "$1" "$out/src"
+# What the installed clang and lld were built from.
+built="$out/install/unaos-compiler"
+compiler="$("$libc/source.sh" --hash-compiler)"
+if [ -n "$runtimes_only" ] && [ "$(cat "$built" 2> /dev/null)" != "$compiler" ]; then
+    echo "build.sh: $out/install has no clang from this checkout's source; run it without --runtimes-only" >&2
+    exit 1
+fi
+"$libc/source.sh" "$here/lay.sh" "$1" "$out/src"
 jobs="${JOBS:-$(awk -v n="$(nproc)" '/^MemTotal/{m = int($2 / 1572864); print m < 1 ? 1 : m < n ? m : n}' /proc/meminfo)}"
 # The libraries are builds inside this one, which do not see its -j.
 export CMAKE_BUILD_PARALLEL_LEVEL="$jobs"
@@ -38,8 +51,21 @@ cmake -G Ninja -S "$out/src/llvm" -B "$out/build" \
     -C "$out/src/clang/cmake/caches/UnaOS.cmake" \
     -DCMAKE_C_COMPILER="${CC:-cc}" -DCMAKE_CXX_COMPILER="${CXX:-c++}" "${lld[@]}" \
     -DLLVM_PARALLEL_LINK_JOBS="${LINKS:-2}" -DCMAKE_INSTALL_PREFIX="$out/install"
-ninja -C "$out/build" -j "$jobs"
-ninja -C "$out/build" -j "$jobs" install
+# An install removes nothing: what an earlier source had stays without this.
+fresh() { rm -rf "$out/install"/{include,lib}/{x86_64,aarch64}-unknown-unaos; }
+if [ -n "$runtimes_only" ]; then
+    ninja -C "$out/build" -j "$jobs" builtins runtimes
+    fresh
+    ninja -C "$out/build" -j "$jobs" install-builtins install-runtimes
+else
+    ninja -C "$out/build" -j "$jobs"
+    fresh
+    rm -f "$built"
+    ninja -C "$out/build" -j "$jobs" install
+    echo "$compiler" > "$built"
+fi
+# Which source the libraries are from: unaos/llvm-libc/source.sh --hash says the same in the checkout they came from.
+"$libc/source.sh" --hash > "$out/install/unaos-source"
 
 for arch in x86_64 aarch64; do
     mkdir -p "$out/$arch"
