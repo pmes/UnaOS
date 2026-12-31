@@ -19,6 +19,7 @@
 
 use super::{InstallError, InstallTarget};
 use crate::drivers::block;
+use crate::fs::readback::Sent;
 use crate::fs::unafs as kunafs;
 use ::unafs::adapter::{BlockAdapter, PartitionSpan, SectorDevice, SectorError};
 use amber_core::ClonePlan;
@@ -158,11 +159,11 @@ pub fn clone_span<T: InstallTarget>(t: &mut T, src: &Source, cp: &ClonePlan, sai
 }
 
 /// A granted `InstallTarget` seen as the unafs crate's `SectorDevice`, so the crate can mount the copy.
-pub(super) struct TargetSectors<'a, T: InstallTarget> {
-    pub(super) t: &'a mut T,
+struct TargetSectors<'a, T: InstallTarget> {
+    t: &'a mut T,
     /// Told the bytes read so far.
-    pub(super) said: &'a mut dyn FnMut(u64),
-    pub(super) read: u64,
+    said: &'a mut dyn FnMut(u64),
+    read: u64,
 }
 
 impl<T: InstallTarget> SectorDevice for TargetSectors<'_, T> {
@@ -178,9 +179,43 @@ impl<T: InstallTarget> SectorDevice for TargetSectors<'_, T> {
     fn write_sector(&mut self, lba: u64, buf: &[u8]) -> Result<(), SectorError> {
         self.t.write_sectors(lba, buf).map_err(|e| SectorError::Io(format!("install target: {e:?}")))
     }
+    fn write_sectors(&mut self, lba: u64, buf: &[u8]) -> Result<(), SectorError> {
+        self.write_sector(lba, buf) // a block is one write
+    }
     fn sector_count(&self) -> u64 {
         self.t.capacity_sectors()
     }
+}
+
+/// A target whose writes are noted, to be read back (SR11116).
+pub struct Noting<'a, T>(pub &'a mut T, pub &'a mut Sent);
+
+impl<T: InstallTarget> InstallTarget for Noting<'_, T> {
+    fn capacity_sectors(&self) -> u64 {
+        self.0.capacity_sectors()
+    }
+    fn id(&self) -> alloc::string::String {
+        self.0.id()
+    }
+    fn read_sectors(&self, lba: u64, buf: &mut [u8]) -> Result<(), InstallError> {
+        self.0.read_sectors(lba, buf)
+    }
+    fn write_sectors(&mut self, lba: u64, buf: &[u8]) -> Result<(), InstallError> {
+        if !self.1.takes(lba, buf) {
+            return Err(InstallError::BadArg);
+        }
+        self.0.write_sectors(lba, buf)?;
+        self.1.note(lba, buf);
+        Ok(())
+    }
+}
+
+/// An empty volume of `mib` MiB at `first_lba` on the target; its 4 KiB blocks.
+pub fn format_target<T: InstallTarget>(t: &mut T, first_lba: u64, mib: u64) -> Result<u64, &'static str> {
+    let span = PartitionSpan { base_lba: first_lba, block_count: mib * 256 };
+    let mut quiet = |_: u64| {};
+    let adapter = BlockAdapter::for_partition(TargetSectors { t, said: &mut quiet, read: 0 }, &span);
+    ::unafs::UnaFS::format(adapter, mib).map(|fs| fs.superblock().block_count).map_err(|_| "UnaFS::format failed")
 }
 
 /// Mount the copy at `first_lba` (`block_count` 4 KiB blocks) on the target and run `fsck(false)`.

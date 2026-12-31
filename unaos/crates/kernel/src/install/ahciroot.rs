@@ -129,20 +129,9 @@ pub fn bind_ssd_root(port: u8) -> bool {
     //
 }
 
-/// `install ssd --write`'s fresh p2: `UnaFS::format` over `first..` (`mib` MiB) on `t`, the disk on `port` as the caller's
-/// grant admits it.
-/// Returns the volume's 4 KiB block count.
-pub fn format_fresh<T: super::InstallTarget>(t: &mut T, port: u8, first: u64, mib: u64) -> Result<u64, &'static str> {
-    ROOT_NONE.set(0); // DONGLEBOOT (B658): a fresh root is being written — walk again next time
-    let dev = super::unafsmirror::TargetSectors { t, said: &mut |_| {}, read: 0 };
-    let blocks = mib * 256;
-    let span = ::unafs::adapter::PartitionSpan { base_lba: first, block_count: blocks };
-    let adapter = ::unafs::adapter::BlockAdapter::for_partition(dev, &span);
-    let fs = ::unafs::UnaFS::format(adapter, mib).map_err(|_| "UnaFS::format failed")?;
-    let n = fs.superblock().block_count;
-    drop(fs);
-    block::flush_ahci_port(port).map_err(|_| "FLUSH CACHE EXT failed")?;
-    Ok(n)
+/// A fresh root is being written: walk again next time (DONGLEBOOT, B658).
+pub fn root_changes() {
+    ROOT_NONE.set(0);
 }
 
 /// The volume's end (exclusive, absolute LBA) read off its superblock at `first`, or `None`.

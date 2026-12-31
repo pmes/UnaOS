@@ -417,14 +417,14 @@ impl AhciDisk {
     }
     /// READBACK (SR11116): the disk saves what it holds, then everything in `sent` is read back from it and compared.
     #[cfg(feature = "unafs")]
-    fn kept(&mut self, sent: &super::readback::Sent, flush: &dyn Fn() -> bool, said: &mut dyn FnMut(u64)) -> Option<u64> {
+    fn kept(&mut self, sent: &crate::fs::readback::Sent, flush: &dyn Fn() -> bool, said: &mut dyn FnMut(u64)) -> Option<u64> {
         let t0 = crate::arch::ms();
         if !flush() {
             serial_println!("[install] read back: the disk did not confirm that all is saved");
             self.stop = Some(NOT_SAVED);
             return None;
         }
-        match sent.check(self, said) {
+        match sent.check(&mut |lba, b| self.read_sectors(lba, b).is_ok(), said) {
             Ok(n) => {
                 serial_println!("[install] read back sectors={} same=all ms={}", n, crate::arch::ms().wrapping_sub(t0));
                 Some(n)
@@ -856,7 +856,7 @@ fn write_ssd_inner(out: &mut dyn FnMut(&str), force: bool, _confirm: Option<&str
     stage("esp", &alloc::format!("ok, read back {} of {} files", w.verified, w.files));
     // SELFINSTALL2 M2: mirror the UnaFS volume (sector clone of the running span) and fsck the copy.
     #[cfg(feature = "unafs")] let (cloned_mib, fsck_tag, unafs_ok) = mirror_unafs(&mut disk, &plan, unafs_src, &flush, out); #[cfg(not(feature = "unafs"))] let (cloned_mib, fsck_tag, unafs_ok) = { let _ = unafs_src; (0u64, "skip", true) };
-    #[cfg(feature = "ahciroot")] let (cloned_mib, fsck_tag, unafs_ok) = if unafs_src.is_none() { fresh_unafs(&mut disk, &plan, port, &flush, out) } else { (cloned_mib, fsck_tag, unafs_ok) }; // AHCIROOT (B332) M3
+    #[cfg(feature = "ahciroot")] let (cloned_mib, fsck_tag, unafs_ok) = if unafs_src.is_none() { fresh_unafs(&mut disk, &plan, &flush, out) } else { (cloned_mib, fsck_tag, unafs_ok) }; // AHCIROOT (B332) M3
     let read = alloc::format!("read back {} of {} MB", thousands(amber_core::sectors_mib(disk.system.0)), thousands(amber_core::sectors_mib(disk.system.1)));
     stage("unafs", &alloc::format!("{}, {}", if unafs_ok { "ok" } else { "fail" }, read));
     stage("fsck", fsck_tag);
@@ -1017,7 +1017,8 @@ pub fn bootlast_leg() {
 /// `:: READBACK: same=ok flipped=6/6 stale=named again=ok part=refused volume=ok volume_flipped=named -> PASS ::`
 #[cfg(all(feature = "ahciroot", feature = "unafs", feature = "witness"))]
 pub fn readback_leg() {
-    use super::readback::{Noting, Sent, Wrong};
+    use super::unafsmirror::{format_target, Noting};
+    use crate::fs::readback::{Sent, Wrong};
     const FIRST: u64 = 2048;
     const PIECE: usize = 64 * super::SECTOR;
     let ram = || RamDisk { at: alloc::collections::BTreeMap::new(), first: FIRST, head_last: false, size: 1 << 20, left: u64::MAX, dies: false };
@@ -1027,37 +1028,32 @@ pub fn readback_leg() {
         b[300] ^= 4;
         let _ = d.write_sectors(lba, &b);
     };
+    let check = |d: &RamDisk, sent: &Sent| sent.check(&mut |lba, b| d.read_sectors(lba, b).is_ok(), &mut |_| {});
     let (mut d, mut sent) = (ram(), Sent::new(FIRST, 64));
     let data = |k: u64, with: u8| alloc::vec![k as u8 ^ with; if k == 5 { 7 * super::SECTOR } else { PIECE }];
     let mut to = Noting(&mut d, &mut sent);
     let mut ok = (0..6).all(|k| to.write_sectors(FIRST + k * 64, &data(k, 0x50)).is_ok());
     ok &= to.write_sectors(FIRST + 2 * 64, &data(2, 0xA0)).is_ok();
     let part = to.write_sectors(FIRST + 1, &data(0, 0)).is_err() && to.write_sectors(FIRST, &data(0, 0)[..super::SECTOR]).is_err();
-    let same = ok && sent.check(&d, &mut |_| {}) == Ok(5 * 64 + 7);
+    let same = ok && check(&d, &sent) == Ok(5 * 64 + 7);
     let named = |r: Result<u64, Wrong>, k: u64| r == Err(Wrong { first: FIRST + k * 64, last: FIRST + k * 64 + if k == 5 { 6 } else { 63 }, how: "differs" });
     let flipped = (0..6).filter(|&k| {
         flip(&mut d, FIRST + k * 64 + k);
-        let r = sent.check(&d, &mut |_| {});
+        let r = check(&d, &sent);
         flip(&mut d, FIRST + k * 64 + k);
         named(r, k)
     }).count();
     let _ = d.write_sectors(FIRST + 2 * 64, &data(2, 0x50));
-    let stale = named(sent.check(&d, &mut |_| {}), 2);
+    let stale = named(check(&d, &sent), 2);
     let _ = d.write_sectors(FIRST + 2 * 64, &data(2, 0xA0));
-    let again = sent.check(&d, &mut |_| {}).is_ok();
+    let again = check(&d, &sent).is_ok();
     // The volume's own writes: made, then grown.
     let (mut d, mut sent) = (ram(), Sent::new(FIRST, 8));
-    let made = ::unafs::UnaFS::format(
-        ::unafs::adapter::BlockAdapter::for_partition(
-            super::unafsmirror::TargetSectors { t: &mut Noting(&mut d, &mut sent), said: &mut |_| {}, read: 0 },
-            &::unafs::adapter::PartitionSpan { base_lba: FIRST, block_count: 16 * 256 },
-        ),
-        16,
-    ).is_ok();
+    let made = format_target(&mut Noting(&mut d, &mut sent), FIRST, 16) == Ok(16 * 256);
     let grown = matches!(super::unafsmirror::grow_target(&mut Noting(&mut d, &mut sent), FIRST, 24 * 256, 24 * 256, &mut |_| {}), Ok((_, 6144, true)));
-    let volume = made && grown && sent.check(&d, &mut |_| {}).is_ok();
+    let volume = made && grown && check(&d, &sent).is_ok();
     flip(&mut d, FIRST + 3); // block 0, which the grow wrote again
-    let volume_flipped = sent.check(&d, &mut |_| {}) == Err(Wrong { first: FIRST, last: FIRST + 7, how: "differs" });
+    let volume_flipped = check(&d, &sent) == Err(Wrong { first: FIRST, last: FIRST + 7, how: "differs" });
     let pass = same && flipped == 6 && stale && again && part && volume && volume_flipped;
     let w = |b: bool, yes: &'static str| if b { yes } else { "FAIL" };
     serial_println!(
@@ -1398,8 +1394,8 @@ fn mirror_unafs(
     };
     serial_println!("[install] unafs mirror: {} src={}", cp, super::unafsmirror::handle_name(s.handle));
     let mut far = Progress::new(out);
-    let mut sent = super::readback::Sent::new(dst.first, 64);
-    let copied = super::unafsmirror::clone_span(&mut super::readback::Noting(disk, &mut sent), &s, &cp, &mut |done| far.say(done == cp.sectors, || {
+    let mut sent = crate::fs::readback::Sent::new(dst.first, 64);
+    let copied = super::unafsmirror::clone_span(&mut super::unafsmirror::Noting(disk, &mut sent), &s, &cp, &mut |done| far.say(done == cp.sectors, || {
         alloc::format!("Copying the system: {} of {} MB", thousands(amber_core::sectors_mib(done)), thousands(amber_core::sectors_mib(cp.sectors)))
     }));
     match copied {
@@ -1482,13 +1478,14 @@ const PLAN_SCRATCH: u64 = 0;
 /// AHCIROOT (B332) M3: `--write`'s UnaFS leg when there is no running volume to mirror — format p2 with
 /// `UnaFS::format` through the held install grant, then fsck the result. Returns `(0, fsck tag, ok)`.
 #[cfg(feature = "ahciroot")]
-fn fresh_unafs(disk: &mut AhciDisk, plan: &amber_core::Plan, port: u8, flush: &dyn Fn() -> bool, out: &mut dyn FnMut(&str)) -> (u64, &'static str, bool) {
+fn fresh_unafs(disk: &mut AhciDisk, plan: &amber_core::Plan, flush: &dyn Fn() -> bool, out: &mut dyn FnMut(&str)) -> (u64, &'static str, bool) {
     let Some(dst) = plan.part(amber_core::PartKind::UnaFS) else { return (0, "skip", false) };
     let mib = super::ahciroot::FRESH_UNAFS_MIB;
     serial_println!("[install] unafs fresh: UnaFS::format {} MiB at lba={} (p2 {}..{}, scratch tail {} sectors)", mib, dst.first, dst.first, dst.last, super::ahciroot::SCRATCH_SECTORS);
     begins(out, "Making an empty system volume.");
-    let mut sent = super::readback::Sent::new(dst.first, 8);
-    let blocks = match super::ahciroot::format_fresh(&mut super::readback::Noting(disk, &mut sent), port, dst.first, mib) {
+    let mut sent = crate::fs::readback::Sent::new(dst.first, 8);
+    super::ahciroot::root_changes();
+    let blocks = match super::unafsmirror::format_target(&mut super::unafsmirror::Noting(disk, &mut sent), dst.first, mib) {
         Ok(n) => n,
         Err(why) => {
             serial_println!("[install] unafs fresh FAILED: {}", why);
@@ -1607,8 +1604,8 @@ fn grow_unafs(disk: &mut AhciDisk, plan: &amber_core::Plan, flush: &dyn Fn() -> 
     let Some(dst) = plan.part(amber_core::PartKind::UnaFS) else { return (String::from("skip (no UnaFS partition)"), true) };
     let want = grow_target_blocks(dst.sectors());
     begins(out, "Giving the system the whole partition, and checking it again.");
-    let mut sent = super::readback::Sent::new(dst.first, 8);
-    let grown = super::unafsmirror::grow_target(&mut super::readback::Noting(disk, &mut sent), dst.first, dst.sectors() / 8, want, &mut Progress::new(out).checked());
+    let mut sent = crate::fs::readback::Sent::new(dst.first, 8);
+    let grown = super::unafsmirror::grow_target(&mut super::unafsmirror::Noting(disk, &mut sent), dst.first, dst.sectors() / 8, want, &mut Progress::new(out).checked());
     if disk.kept(&sent, flush, &mut |_| {}).is_none() {
         return (String::from("fail (the disk does not hold what was written)"), false);
     }
@@ -2075,7 +2072,7 @@ pub fn write_beside(out: &mut dyn FnMut(&str), typed: &str, want: Option<&str>) 
             return;
         }
     };
-    let (cloned_mib, fsck_tag, unafs_ok) = if unafs_src.is_some() { mirror_unafs(&mut disk, &bp.plan, unafs_src, &flush, out) } else { fresh_unafs(&mut disk, &bp.plan, port, &flush, out) };
+    let (cloned_mib, fsck_tag, unafs_ok) = if unafs_src.is_some() { mirror_unafs(&mut disk, &bp.plan, unafs_src, &flush, out) } else { fresh_unafs(&mut disk, &bp.plan, &flush, out) };
     drop(tree);
     let unafs_ok = if unafs_ok && fsck_tag == "ok" {
         let (what, ok) = grow_unafs(&mut disk, &bp.plan, &flush, out);
