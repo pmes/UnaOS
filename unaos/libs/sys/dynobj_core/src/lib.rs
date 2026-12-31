@@ -29,7 +29,7 @@ use core::fmt;
 
 pub use dynamic::{Dynamic, Name, Outside, Relocated, Symbol, elf_hash, gnu_hash};
 pub use file::{FileHeader, Headers, Load, MAX_SEGMENTS, Plan, Segment, Tls};
-pub use program::{File, relocate_program};
+pub use program::{Bytes, File, relocate_file, relocate_program};
 
 /// The memory an object is loaded in, at the addresses that are written in its file.
 pub trait Memory {

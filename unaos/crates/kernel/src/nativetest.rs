@@ -1,10 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// CHARTER: Kernel — shared-core (NATIVETHREADS: `tests nativethreads`, a program that is run and judged; no preference)
+// CHARTER: Kernel — shared-core (NATIVETHREADS, NATIVEMEMORY: programs that are run and judged; no preference)
 //! `tests nativethreads` — NATIVE.ELF (crates/user-native) run once per way a threaded program ends:
-//! `:: NATIVETHREADS: parts=<bits>/<all> exit=<status> fault=<0|1> last=<status> back=<n>/4 queue=<n>/40 ms=<n> -> PASS|FAIL|NOT RUN ::`
-//! `parts`: one bit per thread call that held to its contract, set by the program itself. `back`: how many of the four
+//! `:: NATIVETHREADS: parts=<bits>/<all> exit=<status> fault=<0|1> last=<status> crowd=<n>/200 more=<n> guards=<n>/<n> asid=<1|0|-> back=<n>/<n> queue=<n>/40 ms=<n> -> PASS|FAIL|NOT RUN ::`
+//! `parts`: one bit per thread call that held to its contract, set by the program itself. `back`: how many of the
 //! runs gave their address space back, so that no thread is left in it, within 2 s of the program's end. `queue`: kernel
-//! tasks that slept in one wait queue at the same time (it once held 32) and all woke, 0 if any did not.
+//! tasks that slept in one wait queue at the same time (it once held 32) and all woke, 0 if any did not. `crowd`: threads of one
+//! program alive at once and joined; on aarch64 `more` is the most kernel stacks beyond the static ones, and `guards` how many
+//! of their guard pages were absent from the map each time they were looked at. `asid` (aarch64): while a death is asked for
+//! under the id of a program that has ended and the ASID the next one has, the next one runs to its own end.
+//!
+//! `tests nativememory` — MEMORY.ELF (crates/user-nativemem), large enough to be loaded as maps of its file:
+//! `:: NATIVEMEMORY: parts=<bits>/<all> write=<0|1> reserved=<0|1> deep=<0|1> file=<bytes> back=<n>/4 lost=<KiB> ms=<n> -> … ::`
+//! `write`, `reserved`, `deep`: the fault that had to end the program did. `lost`: memory that did not come back within 5 s of
+//! the four ends; up to [`SLACK`] is other work of the system.
 
 use crate::arch::{sched, syscall};
 use syscall::BgPoll;
@@ -35,21 +43,24 @@ fn within(ms: u64, mut done: impl FnMut() -> bool) -> bool {
     }
 }
 
-/// Run it with `how`: the way it ended (`None`: it did not in 20 s, and was killed) and whether its address
+/// Run it with `how`: the way it ended (`None`: it did not in 60 s, and was killed) and whether its address
 /// space was given back, which happens when its last thread is gone.
-fn run(image: &[u8], how: &str) -> Result<(Option<BgPoll>, bool), &'static str> {
+fn run<'a>(image: impl Into<crate::bigimage::Image<'a>>, how: &str, mut look: impl FnMut()) -> Result<(Option<BgPoll>, bool), &'static str> {
     let (pid, space, _) = syscall::spawn_user_image_bg_argv(image, &["native", how])?;
     let tenant = syscall::slot_gen(space as usize);
     let mut end = None;
-    let ended = within(20_000, || match syscall::bg_poll(pid, true) {
-        BgPoll::Running => false,
+    let ended = within(60_000, || match syscall::bg_poll(pid, true) {
+        BgPoll::Running => {
+            look();
+            false
+        }
         e => {
             end = Some(e);
             true
         }
     });
     if !ended {
-        serial_println!("[nativethreads] run={} still running after 20 s, kill={}", how, syscall::bg_kill(pid, space));
+        serial_println!("[nativethreads] run={} still running after 60 s, kill={}", how, syscall::bg_kill(pid, space));
     }
     Ok((end, within(2_000, || syscall::slot_gen(space as usize) != tenant)))
 }
@@ -83,6 +94,102 @@ fn queue() -> usize {
     if all && QUEUE.sleepers() == 0 { SLEEPERS } else { 0 }
 }
 
+const CROWD: i32 = 200;
+/// The most kernel stacks there were beyond the static ones.
+fn more() -> u64 {
+    #[cfg(target_arch = "aarch64")]
+    return crate::arch::kstackmore::tally().1;
+    #[cfg(not(target_arch = "aarch64"))]
+    0
+}
+/// Guard pages of those stacks: `(looked at, absent from the map)`.
+fn guard_pages() -> (usize, usize) {
+    #[cfg(target_arch = "aarch64")]
+    return crate::arch::kstackmore::audit();
+    #[cfg(not(target_arch = "aarch64"))]
+    (0, 0)
+}
+/// 201 threads do not fit the 128 static stacks: some had to be of the others, and those were looked at.
+fn stacks_ok(more: u64, looked: usize) -> bool {
+    !cfg!(target_arch = "aarch64") || (more >= CROWD as u64 + 1 - 128 && looked as u64 >= more)
+}
+/// `None`: x86_64 has no such number.
+#[cfg(not(target_arch = "aarch64"))]
+fn asid(_: &[u8]) -> Option<bool> {
+    None
+}
+/// Ask for the death of a program that has ended, with the ASID of the one that runs now: that one must not be hit.
+#[cfg(target_arch = "aarch64")]
+fn asid(image: &[u8]) -> Option<bool> {
+    let go = || syscall::spawn_user_image_bg_argv(image, &["native", "last"]);
+    let ended = |pid| {
+        let mut end = None;
+        within(5_000, || match syscall::bg_poll(pid, true) {
+            BgPoll::Running => false,
+            e => {
+                end = Some(e);
+                true
+            }
+        });
+        matches!(end, Some(BgPoll::Exited(0)))
+    };
+    let Ok((old, _, _)) = go() else { return Some(false) };
+    if !ended(old) {
+        return Some(false);
+    }
+    let Ok((new, space, _)) = go() else { return Some(false) };
+    let ticket = sched::kill(old, space);
+    let lived = ended(new);
+    let armed = ticket.is_some();
+    if let Some(t) = ticket {
+        sched::kill_retract(t);
+    }
+    Some(lived && armed)
+}
+
+const SLACK: u64 = 4 << 20;
+fn pool_free() -> u64 {
+    crate::frames::free_bytes() + crate::allocator::heap_free() as u64
+}
+
+pub fn memory() {
+    const BIG: &str = "/apps/MEMORY.ELF";
+    const PARTS: i32 = (1 << 11) - 1;
+    let full = crate::shell::vfs_path(BIG);
+    let image = match crate::bigimage::open(&full, "root") {
+        Ok(Some(l)) => l,
+        r => {
+            serial_println!(":: NATIVEMEMORY: -> NOT RUN reason={} ::", if r.is_err() { "no-MEMORY.ELF" } else { "not-a-large-program" });
+            return;
+        }
+    };
+    let (t0, before) = (crate::arch::ms(), pool_free());
+    let mut ends = [None, None, None, None];
+    let mut back = 0;
+    for (i, how) in ["parts", "write", "reserved", "deep"].into_iter().enumerate() {
+        match run(&image, how, || ()) {
+            Ok((end, gone)) => {
+                ends[i] = end;
+                back += gone as u32;
+            }
+            Err(why) => {
+                serial_println!("[nativememory] run={} refused={}", how, why);
+                serial_println!(":: NATIVEMEMORY: -> NOT RUN reason=launch-refused ::");
+                return;
+            }
+        }
+    }
+    let _ = within(5_000, || pool_free() + SLACK >= before);
+    let lost = before.saturating_sub(pool_free());
+    let parts = if let Some(BgPoll::Exited(s)) = ends[0] { s } else { -1 };
+    let fault = |i: usize| matches!(ends[i], Some(BgPoll::Faulted));
+    let pass = parts == PARTS && fault(1) && fault(2) && fault(3) && back == 4 && lost <= SLACK;
+    serial_println!(
+        ":: NATIVEMEMORY: parts={:#x}/{:#x} write={} reserved={} deep={} file={} back={}/4 lost={} ms={} -> {} ::",
+        parts, PARTS, fault(1) as u8, fault(2) as u8, fault(3) as u8, image.size(), back, lost >> 10, crate::arch::ms() - t0, if pass { "PASS" } else { "FAIL" }
+    );
+}
+
 pub fn selftest() {
     let image = match program() {
         Ok(b) => b,
@@ -95,7 +202,7 @@ pub fn selftest() {
     let mut ends = [None, None, None, None];
     let mut back = 0;
     for (i, how) in ["threads", "exit", "fault", "last"].into_iter().enumerate() {
-        match run(&image, how) {
+        match run(&image, how, || ()) {
             Ok((end, gone)) => {
                 ends[i] = end;
                 back += gone as u32;
@@ -107,13 +214,24 @@ pub fn selftest() {
             }
         }
     }
+    let mut guards = (0, 0, true);
+    let look = || {
+        let (n, out) = guard_pages();
+        guards = (guards.0.max(n), guards.1.max(out), guards.2 && n == out);
+    };
+    let crowd = match run(&image, "crowd", look) {
+        Ok((Some(BgPoll::Exited(n)), true)) => n,
+        _ => -1,
+    };
+    let more = if cfg!(target_arch = "aarch64") { more() } else { 0 };
+    let asid = asid(&image);
     let queued = queue();
     let status = |e: &Option<BgPoll>| if let Some(BgPoll::Exited(s)) = e { *s } else { -1 };
     let (parts, exit, last) = (status(&ends[0]), status(&ends[1]), status(&ends[3]));
     let fault = matches!(ends[2], Some(BgPoll::Faulted));
-    let pass = parts == ALL && exit == 77 && fault && last == 0 && back == 4 && queued == SLEEPERS;
+    let pass = parts == ALL && exit == 77 && fault && last == 0 && back == 4 && queued == SLEEPERS && crowd == CROWD && guards.2 && stacks_ok(more, guards.0) && asid != Some(false);
     serial_println!(
-        ":: NATIVETHREADS: parts={:#x}/{:#x} exit={} fault={} last={} back={}/4 queue={}/{} ms={} -> {} ::",
-        parts, ALL, exit, fault as u8, last, back, queued, SLEEPERS, crate::arch::ms() - t0, if pass { "PASS" } else { "FAIL" }
+        ":: NATIVETHREADS: parts={:#x}/{:#x} exit={} fault={} last={} crowd={}/{} more={} guards={}/{} asid={} back={}/4 queue={}/{} ms={} -> {} ::",
+        parts, ALL, exit, fault as u8, last, crowd, CROWD, more, guards.1, guards.0, match asid { None => "-", Some(true) => "1", _ => "0" }, back, queued, SLEEPERS, crate::arch::ms() - t0, if pass { "PASS" } else { "FAIL" }
     );
 }

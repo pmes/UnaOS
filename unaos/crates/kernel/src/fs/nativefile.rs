@@ -102,6 +102,16 @@ fn may(mt: &MountTable, path: &str, who: &str, intent: Intent) -> Result<(), i64
     diskwait::run(|| pathauth::may_write(mt, path, who, intent)).map_err(|e| if crate::fs::vfs::is_busy(&e) { EAGAIN } else { EACCES })
 }
 
+/// Open `path` as `who` to read, for the kernel's own loader: no handle.
+pub fn for_reading(path: &str, who: &str) -> Result<Arc<OpenFile>, i64> {
+    let mt = crate::fs::bootdisk::live_table();
+    let pin = diskwait::run(|| openobj::open_obj(path, true, false, who)).map_err(|e| told(&mt, path, who, e))?;
+    let (dir, _, _) = diskwait::run(|| openobj::stat_obj(&pin)).map_err(|e| told(&mt, path, who, e))?;
+    let file = OpenFile::new(pin, FILE_O_READ);
+    file.dir.store(dir, Release);
+    Ok(Arc::new(file))
+}
+
 /// Open `path` as `who`: a handle in `row`.
 pub fn open(row: usize, path: &str, flags: u64, who: &str) -> Result<u64, i64> {
     let on = |f: u64| flags & f != 0;
@@ -135,17 +145,7 @@ pub fn open(row: usize, path: &str, flags: u64, who: &str) -> Result<u64, i64> {
         }
     };
     let pin = pin.map_err(|e| told(&mt, path, who, e))?;
-    let file = Arc::new(OpenFile {
-        pin,
-        read,
-        write,
-        append: on(FILE_O_APPEND),
-        dir: AtomicBool::new(false),
-        pos: AtomicU64::new(0),
-        moving: AtomicU64::new(0),
-        lost: AtomicU32::new(0),
-        names: crate::sync::Mutex::new(None),
-    });
+    let file = Arc::new(OpenFile::new(pin, flags));
     let _using = Using::new(row, file.clone(), Vec::new())?;
     let pin = &file.pin;
     let (dir, size, _) = diskwait::run(|| openobj::stat_obj(pin)).map_err(|e| told(&mt, path, who, e))?;
@@ -173,6 +173,21 @@ fn disk_of(pin: &Pin) -> Which {
 }
 
 impl OpenFile {
+    fn new(pin: Arc<Pin>, flags: u64) -> OpenFile {
+        let on = |f: u64| flags & f != 0;
+        OpenFile {
+            pin,
+            read: on(FILE_O_READ),
+            write: on(FILE_O_WRITE),
+            append: on(FILE_O_APPEND),
+            dir: AtomicBool::new(false),
+            pos: AtomicU64::new(0),
+            moving: AtomicU64::new(0),
+            lost: AtomicU32::new(0),
+            names: crate::sync::Mutex::new(None),
+        }
+    }
+
     fn is_dir(&self) -> bool {
         self.dir.load(Acquire)
     }

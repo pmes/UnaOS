@@ -3930,7 +3930,11 @@ const _: () = assert!(core::mem::size_of::<ThreadStart>() == 56);
 //   rights   PROT_READ, PROT_WRITE (reads too), PROT_EXEC (reads too), or PROT_NONE. Write and run together is `-EINVAL`.
 //            Memory that was written may become PROT_EXEC: the kernel makes the instruction caches agree on every core
 //            (a program cannot do that itself on aarch64), here and for files.
-//   first stack   USER_STACK_MAIN bytes at the top of the area, over a page that is never there. Counted as it is touched.
+//   first stack   at the top of the area, over a page that is never there, counted as it is touched: USER_STACK_MAIN bytes,
+//            or what PT_GNU_STACK declares if that is more. A program that declares less than USER_STACK_MAX, but not 0, has
+//            exactly that at the top of its ELF window instead, whole from the start.
+//   program  a file of 4 MiB or more is not copied: its segments are maps of it. Position-independent, it goes to the start
+//            of the area; linked for an address, that must be in the area.
 // =================================================================================================
 /// `SYS_MAP(0, len, prot) -> address / -errno` — `len` bytes, rounded up to whole pages, all zero.
 pub const SYS_MAP: u64 = 95;

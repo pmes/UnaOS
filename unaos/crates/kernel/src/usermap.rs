@@ -68,6 +68,7 @@ struct Space {
     regions: Vec<Region>,
     /// Bytes held in `usermem` for pages and tables, and for the list itself.
     held: u64,
+    most: u64,
     list: u64,
     /// Frames out of the tables, until every core dropped them.
     batch: Vec<u64>,
@@ -110,7 +111,7 @@ impl Turn {
         let t = Turn(s);
         if with(s, |_| ()).is_none() {
             let sink = frame(s)?;
-            let mut n = Space { regions: Vec::new(), held: 0, list: 0, batch: Vec::new(), sink, sunk: false, tops: Vec::new(), next: None };
+            let mut n = Space { regions: Vec::new(), held: 0, most: 0, list: 0, batch: Vec::new(), sink, sunk: false, tops: Vec::new(), next: None };
             if n.batch.try_reserve_exact(512).is_err() || n.tops.try_reserve_exact(512).is_err() {
                 give(sink);
                 return None;
@@ -165,7 +166,10 @@ fn charge(s: usize, bytes: u64) -> Result<(), i64> {
         Err(r) => return Err(um::refuse(r)),
     }
     um::granted(s);
-    with(s, |p| p.held += bytes);
+    with(s, |p| {
+        p.held += bytes;
+        p.most = p.most.max(p.held);
+    });
     Ok(())
 }
 fn release(s: usize, bytes: u64) {
@@ -306,6 +310,10 @@ impl Space {
             }
         }
     }
+    /// Is nothing of `[lo, hi)` in a region?
+    fn free(&self, lo: u64, hi: u64) -> bool {
+        self.regions.get(self.regions.partition_point(|r| r.hi <= lo)).is_none_or(|r| r.lo >= hi)
+    }
     /// The first hole of `len` bytes.
     fn hole(&self, len: u64) -> Option<u64> {
         let mut to = umem::AREA.0;
@@ -392,12 +400,12 @@ fn prot_ok(prot: u64) -> bool {
     prot & !(PROT_READ | PROT_WRITE | PROT_EXEC) == 0 && prot & (PROT_WRITE | PROT_EXEC) != PROT_WRITE | PROT_EXEC
 }
 
-/// `of` is asked at the end, when nothing here sleeps any more.
-fn map_region(s: usize, len: u64, prot: u64, of: impl FnOnce() -> Result<Of, i64>) -> Result<u64, i64> {
+/// `of` is asked at the end, when nothing here sleeps any more. `at`: the loader names the place.
+fn map_region(s: usize, at: Option<u64>, len: u64, prot: u64, of: impl FnOnce() -> Result<Of, i64>) -> Result<u64, i64> {
     let len = len.checked_next_multiple_of(PG).filter(|l| *l != 0).ok_or(EINVAL)?;
     let _turn = Turn::take(s).ok_or(ENOMEM)?;
     list_room(s)?;
-    let Some((Some(lo), sunk)) = with(s, |p| (p.hole(len), p.sunk)) else { return Err(ENOMEM) };
+    let Some((Some(lo), sunk)) = with(s, |p| (at.map_or_else(|| p.hole(len), |a| p.free(a, a + len).then_some(a)), p.sunk)) else { return Err(ENOMEM) };
     let hi = lo + len;
     if prot != PROT_NONE {
         afford(s, len, lo, hi)?;
@@ -422,7 +430,7 @@ pub fn sys_map(addr: u64, len: u64, prot: u64) -> i64 {
     if addr != 0 || !prot_ok(prot) {
         return EINVAL;
     }
-    answer(map_region(s, len, prot, || Ok(Of::Zero)))
+    answer(map_region(s, None, len, prot, || Ok(Of::Zero)))
 }
 
 pub fn sys_map_file(h: u64, off: u64, len: u64, prot: u64) -> i64 {
@@ -443,7 +451,7 @@ pub fn sys_map_file(h: u64, off: u64, len: u64, prot: u64) -> i64 {
     if !off.checked_add(len).is_some_and(|end| (end - 1) & !(PG - 1) < size) {
         return EINVAL;
     }
-    answer(map_region(s, len, prot, || match handle::get(umem::row(s), h) {
+    answer(map_region(s, None, len, prot, || match handle::get(umem::row(s), h) {
         Ok(o) if core::ptr::addr_eq(Arc::as_ptr(&o), u.object()) => Ok(Of::File(o, off)),
         _ => Err(EBADF), // another thread closed the number meanwhile
     }))
@@ -639,18 +647,24 @@ fn grow(s: usize, lo: u64, hi: u64) -> bool {
 fn file_in(s: usize, o: ObjectRef, off: u64, lo: u64) -> bool {
     let Ok(u) = handle::Using::new(umem::row(s), o, Vec::new()) else { return false };
     let Some(f) = u.object().as_file() else { return false };
+    match read_piece(f, off, AROUND as usize) {
+        Ok((b, end)) => {
+            place(s, u.object(), off, lo, &b, end);
+            true
+        }
+        Err(e) => {
+            serial_println!("[usermap] a file's page for {:#x} could not be read: {}", lo, e);
+            false
+        }
+    }
+}
+/// `len` bytes at `off`, fewer only at the file's end, and whether that is where they end. A busy disk is waited for.
+pub fn read_piece(f: &crate::fs::nativefile::OpenFile, off: u64, len: usize) -> Result<(Vec<u8>, bool), i64> {
     let t0 = crate::arch::ms();
     loop {
-        match f.read_for_map(off, AROUND as usize) {
-            Ok((b, end)) => {
-                place(s, u.object(), off, lo, &b, end);
-                return true;
-            }
+        match f.read_for_map(off, len) {
             Err(EAGAIN) if crate::arch::ms() - t0 < crate::fs::diskwait::BOUND_MS => sched::yield_now(),
-            Err(e) => {
-                serial_println!("[usermap] a file's page for {:#x} could not be read: {}", lo, e);
-                return false;
-            }
+            r => return r,
         }
     }
 }
@@ -772,13 +786,76 @@ pub fn stack(s: usize, bytes: u64) -> Result<u64, i64> {
     let _turn = Turn::take(s).ok_or(ENOMEM)?;
     list_room(s)?;
     let hi = umem::AREA.1;
-    let lo = hi - bytes;
+    // Half of the area at most; the rest is for maps.
+    let lo = hi.checked_sub(bytes).filter(|_| bytes <= (umem::AREA.1 - umem::AREA.0) / 2).ok_or(ENOMEM)?;
     afford(s, 0, lo, hi)?;
     with(s, |p| {
         p.regions.push(Region { lo: lo - PG, hi: lo, prot: PROT_NONE, of: Of::Zero });
         p.regions.push(Region { lo, hi, prot: PROT_READ | PROT_WRITE, of: Of::Stack });
     });
     if grow(s, hi - AROUND, hi) { Ok(hi) } else { Err(ENOMEM) }
+}
+/// Where the stack of a program goes that declares `asked` bytes for it (PT_GNU_STACK): `Some(bytes)`, here, or `None`, the
+/// ELF window, exactly as large as declared. Here goes one that says nothing, or `USER_STACK_MAX` or more: that was the
+/// most there was to ask for, so who asked for it wants what there is.
+pub fn main_stack(asked: u64) -> Option<u64> {
+    let whole = asked.checked_next_multiple_of(PG).unwrap_or(u64::MAX);
+    (asked == 0 || asked >= USER_STACK_MAX).then_some(whole.max(USER_STACK_MAIN))
+}
+/// The loader's maps, at the place the program is linked for.
+pub fn zeros_at(s: usize, at: u64, len: u64, prot: u64) -> Result<u64, i64> {
+    map_region(s, Some(at), len, prot, || Ok(Of::Zero))
+}
+pub fn file_at(s: usize, at: u64, len: u64, prot: u64, o: ObjectRef, off: u64) -> Result<u64, i64> {
+    map_region(s, Some(at), len, prot, || Ok(Of::File(o, off)))
+}
+pub fn protect(s: usize, lo: u64, hi: u64, prot: u64) -> Result<(), i64> {
+    allow(s, lo, hi, prot)
+}
+/// Write `bytes` into the program's memory at `va`, whatever the program itself may do there. For the loader, before the
+/// program runs.
+pub fn poke(s: usize, mut va: u64, mut bytes: &[u8]) -> bool {
+    while !bytes.is_empty() {
+        let n = bytes.len().min((PG - va % PG) as usize);
+        let (now, rest) = bytes.split_at(n);
+        let put = |p: &mut Space| {
+            let e = leaf(s, va).map(get).filter(|e| e & 1 != 0 && e & ADDR != p.sink)?;
+            let pa = e & ADDR;
+            // SAFETY: a page of this program, which its entry names, under the program's lock; `n` ends inside it.
+            unsafe { core::ptr::copy_nonoverlapping(now.as_ptr(), (pa + va % PG) as *mut u8, n) };
+            if p.find(va).is_some_and(|i| p.regions[i].prot & PROT_EXEC != 0) {
+                umem::code_ready(pa);
+            }
+            Some(())
+        };
+        if with(s, put).flatten().is_none() {
+            if !fill(s, va, false, false) {
+                return false;
+            }
+            continue;
+        }
+        (va, bytes) = (va + n as u64, rest);
+    }
+    true
+}
+/// What the running program has at `va`, for the line that says how it ended.
+pub fn word(va: u64) -> &'static str {
+    umem::current()
+        .and_then(|s| {
+            with(s, |p| match p.find(va).map(|i| &p.regions[i]) {
+                None => "no-map",
+                Some(r) if matches!(r.of, Of::Stack) => "stack",
+                Some(r) if r.prot == PROT_NONE && p.regions.iter().any(|t| t.lo == r.hi && matches!(t.of, Of::Stack)) => "stack-guard",
+                Some(r) if r.prot == PROT_NONE => "map-no-rights",
+                Some(r) if matches!(r.of, Of::File(..)) => "map-file",
+                Some(_) => "map",
+            })
+        })
+        .unwrap_or("none")
+}
+/// `(held now, the most at once)` for pages and tables, bytes.
+pub fn held(s: usize) -> (u64, u64) {
+    with(s, |p| (p.held, p.most)).unwrap_or((0, 0))
 }
 /// Is `[addr, addr + len)` whole pages, all of them mapped?
 pub fn mapped(addr: u64, len: u64) -> bool {
@@ -806,6 +883,9 @@ pub fn slot_free(s: usize) {
         }
     }
     umem::wrote();
+    if b.most >= 1 << 20 {
+        serial_println!("[usermap] slot={} ended: the most it held at once was {} KiB, now {} KiB go back", s, b.most >> 10, b.held >> 10);
+    }
     um::release_what(s, um::slot_pool(s), What::Heap, b.held);
     um::release_what(s, Pool::Heap, What::Table, b.list);
     crate::arch::without_interrupts(|| {

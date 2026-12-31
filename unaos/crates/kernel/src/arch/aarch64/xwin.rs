@@ -594,6 +594,8 @@ pub struct Plan {
     pub nsegs: usize,
     pub entry: u64,
     pub stack: usize,
+    /// NATIVEMEMORY: or its bytes in the area (`usermap::main_stack`), 0 = it is in the window.
+    main_stack: u64,
     min_va: u64,
     max_end: u64,
     bias: u64,
@@ -651,11 +653,8 @@ pub fn plan(b: &[u8]) -> Result<Plan, &'static str> {
     }
     let entry = entry.checked_sub(EXT_BASE).ok_or("entry below the window")?;
     let top = (XWIN_OFF + XWIN_BYTES) as u64;
-    let stack = if stack_req == 0 { una_abi::USER_STACK_DEFAULT as usize } else { (stack_req + 0xFFF) & !0xFFF };
-    if stack > una_abi::USER_STACK_MAX as usize {
-        serial_println!(":: RING3ABI2: refused stack={} max={} -ENOMEM ::", stack, una_abi::USER_STACK_MAX);
-        return Err("declared stack exceeds the 1 MiB cap (-ENOMEM)");
-    }
+    let main_stack = crate::usermap::main_stack(stack_req as u64).unwrap_or(0);
+    let stack = if main_stack != 0 { 0 } else { (stack_req + 0xFFF) & !0xFFF };
     let limit = top - stack as u64 - 4096;
     let (mut max_end, mut min_va, mut entry_ok) = (0u64, u64::MAX, false);
     for sg in &segs[..n] {
@@ -686,19 +685,19 @@ pub fn plan(b: &[u8]) -> Result<Plan, &'static str> {
             args: elf_core::Range { lo: una_abi::USER_ARGS_OFF, hi: una_abi::USER_ARGS_OFF + una_abi::USER_ARGS_BYTES as u64 },
             elf: true,
             refuse_overlap: true,
-            stack_default: una_abi::USER_STACK_DEFAULT,
+            stack_default: 0,
             stack_max: una_abi::USER_STACK_MAX,
         };
-        if let Err(e) = elf_core::plan(&v[..n], stack_req as u64, &w) {
+        if let Err(e) = elf_core::plan(&v[..n], stack as u64, &w) {
             serial_println!(":: STORMFAULT: refused model=elf arch=aarch64 reason={} ::", e.word());
             return Err(e.as_str());
         }
     }
-    Ok(Plan { segs, nsegs: n, entry, stack, min_va, max_end, bias, relro })
+    Ok(Plan { segs, nsegs: n, entry, stack, main_stack, min_va, max_end, bias, relro })
 }
 
 fn place(b: &[u8]) -> Result<(usize, u64, u64, u32), &'static str> {
-    let Plan { segs, nsegs: n, entry, stack, min_va, max_end, bias, relro } = plan(b)?;
+    let Plan { segs, nsegs: n, entry, stack, main_stack, min_va, max_end, bias, relro } = plan(b)?;
     let top = (XWIN_OFF + XWIN_BYTES) as u64;
     // MEMROOM: the image's pages, its stack and their tables are asked for before the slot is claimed (pending until
     // mapped, then held by the slot); refused = nothing claimed, the line and the card.
@@ -771,13 +770,24 @@ fn place(b: &[u8]) -> Result<(usize, u64, u64, u32), &'static str> {
     }
     um::settle(g, (live_slot(s) + wired_tables(s)) * 4096); // MEMROOM: pending -> held, exactly what was mapped
     publish();
+    let sp = if main_stack == 0 {
+        EXT_BASE + top
+    } else {
+        match crate::usermap::stack(s, main_stack) {
+            Ok(sp) => sp,
+            Err(_) => {
+                unsafe { super::uslots::teardown_user_slot(asid_of(s)) };
+                return Err("not enough memory for the program's stack (-ENOMEM)");
+            }
+        }
+    };
     let heap_lo = (max_end + 0xFFF) & !0xFFF;
     set_heap(s, heap_lo, stack_lo - 4096);
     serial_println!(
         ":: RING3ABI2: model=elf arch=aarch64 slot={} segs={} span={} stack={} heap=[{:#x},{:#x}) frames={} ::",
         s, n, max_end - min_va, stack, EXT_BASE + heap_lo, EXT_BASE + stack_lo - 4096, live_pages()
     );
-    Ok((s, EXT_BASE + entry, (EXT_BASE + top) & !0xF, n as u32))
+    Ok((s, EXT_BASE + entry, sp, n as u32))
 }
 
 // ── `tests ring3abi` probes ───────────────────────────────────────────────────────────────────────────

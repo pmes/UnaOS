@@ -560,13 +560,15 @@ fn ensure_netring3() {
     }
 }
 
-/// NATIVETHREADS: `tests nativethreads`.
+/// NATIVETHREADS: `tests nativethreads`. NATIVEMEMORY: `tests nativememory`.
 #[cfg(any(target_arch = "x86_64", feature = "aarch64_el0"))]
 fn ensure_native() {
     static DONE: AtomicBool = AtomicBool::new(false);
     if !DONE.swap(true, Ordering::AcqRel) {
         #[cfg(feature = "witness")]
         register("nativethreads", crate::nativetest::selftest);
+        #[cfg(feature = "witness")]
+        register("nativememory", crate::nativetest::memory);
     }
 }
 
