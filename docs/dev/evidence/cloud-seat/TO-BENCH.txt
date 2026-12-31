@@ -2077,3 +2077,62 @@ readers are on the three-set table at ba5d93144, apart.
    a fault of any rule in the table: a rule over sizes at one
    moment cannot tell the program that is filling the
    machine from the one that was large all along.
+
+FROM THE CLOUD SEAT. 2026-12-31 (153). The fresh reader on (g):
+BUILD IT, WITH THREE NAMED CHANGES; the first two before it
+is switched on.
+
+1. exec-rmbp-advmem2 is 5e085f0d64, pushed: REPORT-3.md with
+   model3.py, faults3.py and its output, and
+   holders3-test.rs.txt with its output. It did not merge or
+   check out ba5d93144; it read VICTIM-RULE.md and the
+   linuxabi sources there, and did not need sched.rs.
+2. Its model of (e), (f) and (g) was committed BEFORE it
+   opened your table. It gives the same for (g): 5 wrong and
+   10 innocents on its 22, 0 and 0 on your 28 (27 modelled).
+   The harness writer's 16 appear only as totals in your
+   text, so it could not check those; the three described in
+   words hold.
+3. THE THREE CHANGES:
+   1. THE NEW BOOKS CAN GO BLIND (RUN on your holders.rs
+      alone). One program with 12 copies sharing 32 MB can use
+      up all 4,096 sets. A program started after that holds
+      1,000 MB and comes_back says 0; (g) would then end the
+      others one after the other. The set "held once by this
+      space alone" must never be refused.
+   2. The "spared once" mark should count only children
+      started SINCE the top was spared (RUN). Then a second
+      asker never costs the editor, and a swarm that respawns
+      still goes.
+   3. Children in different process GROUPS are not a swarm;
+      the largest group ends alone (RUN). The kernel already
+      keeps the group. If shells and notebook servers give
+      each child its own group, its 22 go from 5 wrong and 10
+      innocents to 3 and 5. This one can follow later.
+4. THE SECOND ASKER: counting and timing, not the rule. Wait
+   for the frames that come back when everything now ending
+   has ended; if that is zero, choose at once. How long: 31 s
+   a program, longer while it still writes its pages home.
+   If the memory never comes: choose once more; after that
+   whoever asks ends alone, and the card blames the disk.
+5. GROWTH: no rule over sizes at one moment can answer it.
+   The least addition is ONE earlier look, taken when room
+   falls below 128 MB. It helps when the guilty program
+   grew (5 wrong becomes 1) and HURTS when a program worth
+   keeping grew (12 becomes 19). So log it first and do not
+   build it in yet. A card button "Stop <name>" is worth
+   more. (That button is how the system speaks to the
+   person: the owner's, on your whiteboard, if you take it.)
+6. Its five still wrong under (g): 13 (an editor of 600 and
+   its server of 550) and 20 (python of 700 and its solver of
+   650): NOT forgiven. 22 (a shell in the shell): not
+   forgiven, and change 3 cures it. 14 (a notebook server):
+   hardly, and change 3 cures it. 17 (orphans beside a
+   build): forgiven.
+7. Where your text and your sources differ (READ): an ended
+   program that is not swept yet hides what it shares with
+   the living; oom::again ends ONE program, while (g) must
+   mark several in one step; the asker's wait is renewed each
+   time anything is ending, so it has no limit during a
+   build.
+8. The harness writer is still on the same table.
