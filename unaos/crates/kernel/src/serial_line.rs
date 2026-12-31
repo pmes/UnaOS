@@ -35,11 +35,11 @@ pub const LINE_MAX: usize = 2048;
 const MASKED_SPINS: u32 = 4096;
 const UNMASKED_SPINS: u32 = 1 << 22;
 
-/// Whose turn: [`FREE`], [`MASKED`], or the holder's core + 1. The core is written down in the same step that takes the turn. A holder with
-/// interrupts off is not named: nothing puts it aside (and so early that a core cannot say its number, all are masked).
+/// Whose turn: [`FREE`], [`UNNAMED`], or the holder's core + 1, written down in the same step that takes the turn. A holder is named only if
+/// the tick can put it aside: interrupts on, and the scheduler running (before that a core may not know its own number yet).
 static LINE_BUSY: AtomicU32 = AtomicU32::new(FREE);
 const FREE: u32 = 0;
-const MASKED: u32 = u32::MAX;
+const UNNAMED: u32 = u32::MAX;
 static LINES: AtomicU64 = AtomicU64::new(0);
 static MERGED_FIXED: AtomicU64 = AtomicU64::new(0);
 static TRUNC: AtomicU64 = AtomicU64::new(0);
@@ -104,6 +104,17 @@ fn preempt_off() -> bool {
     }
 }
 
+/// The name a turn is taken under: this core + 1, or [`UNNAMED`].
+#[inline]
+fn turn_name(masked: bool) -> u32 {
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+    if !masked && crate::arch::sched::preemptoff::ticking() {
+        return crate::arch::sched::meter_current_cpu() as u32 + 1;
+    }
+    let _ = masked;
+    UNNAMED
+}
+
 #[inline]
 fn forward(s: &str) {
     crate::arch::serial::_print(format_args!("{}", s));
@@ -138,7 +149,7 @@ fn emit_src(args: fmt::Arguments, nl: bool, user: bool) {
 
     let masked = irq_masked();
     let bound = if masked { MASKED_SPINS } else { UNMASKED_SPINS };
-    let me = if masked { MASKED } else { crate::arch::sched::meter_current_cpu() as u32 + 1 };
+    let me = turn_name(masked);
     let mut spins: u32 = 0;
     loop {
         let Err(holder) = LINE_BUSY.compare_exchange(FREE, me, core::sync::atomic::Ordering::Acquire, Relaxed) else {
@@ -150,7 +161,7 @@ fn emit_src(args: fmt::Arguments, nl: bool, user: bool) {
             break;
         };
         // LINEWAIT (SR11058): the turn is with a task of this core that the tick has put aside, and this one keeps it from running.
-        let stuck = holder == me && !masked && preempt_off();
+        let stuck = holder == me && me != UNNAMED && preempt_off();
         spins += 1;
         if stuck || spins >= bound {
             if masked || stuck {
@@ -677,7 +688,7 @@ fn serline_one(i: u64) -> bool {
     crate::arch::without_interrupts(|| {
         let mut got = false;
         for _ in 0..UNMASKED_SPINS {
-            if LINE_BUSY.compare_exchange(FREE, MASKED, core::sync::atomic::Ordering::Acquire, Relaxed).is_ok() {
+            if LINE_BUSY.compare_exchange(FREE, UNNAMED, core::sync::atomic::Ordering::Acquire, Relaxed).is_ok() {
                 got = true;
                 break;
             }
@@ -753,7 +764,7 @@ pub fn linewait_selftest() {
     const LINES: u64 = 4;
     const MOST_MS: u64 = 20;
     let held = crate::arch::sched::preemptoff::hold(); // from here on this task stays on its core
-    let me = crate::arch::sched::meter_current_cpu() as u32 + 1;
+    let me = turn_name(false);
     if irq_masked() || serline_retry(|| LINE_BUSY.compare_exchange(FREE, me, core::sync::atomic::Ordering::Acquire, Relaxed).ok()).is_none() {
         crate::arch::sched::preemptoff::put(held);
         serial_println!(":: LINEWAIT: -> SKIP reason=busy ::");

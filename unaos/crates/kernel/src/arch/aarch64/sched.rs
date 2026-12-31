@@ -11313,6 +11313,11 @@ pub mod preemptoff {
     /// The FAT/DIR spans converted from `without_interrupts` (the aarch64 audit's `converted_fat=`).
     pub const CONVERTED_FAT: u32 = 2;
 
+    /// LINEWAIT (SR11058): the scheduler runs, so the tick may put a task aside (and every core knows its number).
+    pub fn ticking() -> bool {
+        super::SCHED_ACTIVE.load(Ordering::Acquire)
+    }
+
     /// LINEWAIT (SR11058): this core's count is held.
     pub fn held() -> bool {
         crate::arch::without_interrupts(|| nopreempt_held(meter_current_cpu()))

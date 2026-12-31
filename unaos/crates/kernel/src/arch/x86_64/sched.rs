@@ -9628,6 +9628,11 @@ pub mod preemptoff {
         }
     }
 
+    /// LINEWAIT (SR11058): the scheduler runs, so the tick may put a task aside (and every core knows its number).
+    pub fn ticking() -> bool {
+        super::SCHED_ACTIVE.load(Ordering::Acquire)
+    }
+
     /// LINEWAIT (SR11058): this CPU's count is held. Masked, so that the CPU read and its count belong together.
     pub fn held() -> bool {
         x86_64::instructions::interrupts::without_interrupts(|| {
