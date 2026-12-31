@@ -2569,7 +2569,7 @@ fn main() {
         // the one this verb kept, because `arroyo` hands the pid to this builder and never holds
         // it. `qemu_test_wall` is that rule arriving here: it ends the run when the capture shows
         // the run FINISHED, and sleeps out the rest of `secs` in every other case.
-        qemu_test_wall(&workspace_dir, &log_path, secs);
+        qemu_test_wall(&workspace_dir, &log_path, secs, &mut child);
         let _ = child.kill();
         let _ = child.wait();
     } else {
@@ -2611,17 +2611,25 @@ fn main() {
 // anything and long before `arroyo` reads it — so a stale line from a previous run can never be
 // read as this run's: an absent file means "the fast path did not report", which `arroyo` renders
 // as `mode=full`. The stamp is never a verdict; `arroyo` re-reads the capture itself for that.
-fn qemu_test_wall(workspace_dir: &std::path::Path, log_path: &str, secs: u64) {
+fn qemu_test_wall(workspace_dir: &std::path::Path, log_path: &str, secs: u64, guest: &mut std::process::Child) {
     let t0 = std::time::Instant::now();
     let stamp = std::path::PathBuf::from(format!("{log_path}.await"));
     let _ = std::fs::remove_file(&stamp);
 
     // Pay whatever is left of `secs` since `t0`. Saturating: a waiter that came back AFTER the
     // cap (a loaded box, a slow interpreter) owes nothing, it must not wrap into a second wall.
-    let pay_the_rest = |why: &str| {
+    // A guest that has exited writes nothing more: the wall ends with it, and the reader is told so.
+    let mut pay_the_rest = |why: &str| {
         let left = std::time::Duration::from_secs(secs).saturating_sub(t0.elapsed());
         println!("   [test mode] {why} — paying the rest of the {secs}s wall ({:.1}s).", left.as_secs_f64());
-        std::thread::sleep(left);
+        let end = std::time::Instant::now() + left;
+        while std::time::Instant::now() < end {
+            if let Ok(Some(st)) = guest.try_wait() {
+                println!("   [test mode] the guest exited ({st}) at {:.1}s of the {secs}s wall — nothing more to wait for.", t0.elapsed().as_secs_f64());
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_secs(1).min(left));
+        }
     };
 
     if std::env::var("UNAOS_QEMU_FULL").ok().as_deref() == Some("1") {
