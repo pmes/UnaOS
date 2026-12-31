@@ -546,8 +546,8 @@ fn run_inner(path: &str, argv: &[&str], deadline_ms: u64, interactive: bool, out
         }
         proc::reset_session();
         crate::fs::openobj::reap();
-        serial_println!("[linuxabi] pid={} not started: its session ended while it was loaded", pid);
-        return Err(String::from(CLOSED));
+        serial_println!("[linuxabi] pid={} not started: its session ended while it was loaded, or there is no memory for its records", pid);
+        return Err(String::from(if session_closed(&principal) { CLOSED } else { NO_ROOM }));
     }
     memcard::begin();
     let t0 = crate::arch::ms();

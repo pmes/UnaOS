@@ -162,13 +162,19 @@ impl ProcInfo {
 
     /// One more task, which the caller starts next. `false`: the process ends, or there is no memory for the record; it is not started.
     pub fn admit(&self, kill: &Arc<KillSwitch>) -> bool {
-        self.with_tasks(|t| {
+        let left = left_tasks();
+        with_table(|t| place_for_one_more(left, t)) && self.with_tasks(|t| {
             if self.is_ending() {
                 return false;
             }
             t.retain(|k| !k.is_gone() || Arc::ptr_eq(k, &self.kill));
             t.try_reserve(1).is_ok() && { t.push(kill.clone()); true }
         })
+    }
+
+    /// Its tasks that are still there.
+    fn running(&self) -> usize {
+        self.with_tasks(|t| t.iter().filter(|k| !k.is_gone()).count())
     }
 
     pub fn made_by(&self, m: &ProcInfo) -> bool {
@@ -563,6 +569,22 @@ pub fn is_left(i: &Arc<ProcInfo>) -> bool {
     left_any() && x86_64::instructions::interrupts::without_interrupts(|| LEFT.lock().iter().any(|e| Arc::ptr_eq(&e.0, i)))
 }
 
+/// Tasks of theirs that are still there.
+fn left_tasks() -> usize {
+    if !left_any() {
+        return 0;
+    }
+    x86_64::instructions::interrupts::without_interrupts(|| LEFT.lock().iter().map(|e| e.0.running()).sum())
+}
+
+/// Is there a slot for each Linux task at once in the table of who waits (`drivers/parktab.rs`), and for one more? Whoever waits there with a
+/// process's lock held is not ended for it (SR11152). `left` = [`left_tasks`]. So many more may be counted but not in their lists yet, one a core:
+/// the caller lists its own before it lets go of the core.
+fn place_for_one_more(left: usize, procs: &[Arc<ProcInfo>]) -> bool {
+    const ON_THE_WAY: usize = 8;
+    crate::drivers::parktab::promise(left + procs.iter().map(|p| p.running()).sum::<usize>() + 1 + ON_THE_WAY)
+}
+
 /// Is every task of it gone?
 fn left_gone(e: &Left) -> bool {
     e.0.gone()
@@ -620,9 +642,10 @@ pub fn left_say() {
 /// `i`, a child of `parent` or the first of a run, joins the table; the caller starts its task next. `false`: the run, the parent or the
 /// thread that asks ends, or the table has no room: nothing is started, and the caller gives back what it made.
 pub fn register(i: &Arc<ProcInfo>, parent: Option<&ProcInfo>) -> bool {
+    let left = left_tasks();
     table(|t| {
         let may = !t.over && parent.is_none_or(|p| !p.is_ending() && p.is_live() && !crate::arch::sched::current_kill_armed()) && t.procs.len() < MOST && t.procs.iter().filter(|i| i.is_live()).count() < super::proc::MAX_PROCS;
-        may && t.tops.room() && t.procs.change(1, |v, old| { v.extend_from_slice(old); v.push(i.clone()) }) && {
+        may && place_for_one_more(left, &t.procs) && t.tops.room() && t.procs.change(1, |v, old| { v.extend_from_slice(old); v.push(i.clone()) }) && {
             if let Some(p) = parent {
                 i.unit.store(p.unit.load(Ordering::Acquire), Ordering::Release);
                 i.above.store(p.above.load(Ordering::Acquire), Ordering::Release);

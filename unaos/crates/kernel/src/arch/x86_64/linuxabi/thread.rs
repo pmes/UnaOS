@@ -305,7 +305,7 @@ pub fn clone_thread(
     // Everything that the heap may refuse comes first: once the process has admitted a task it waits for it (SR11131). Or the process or this
     // thread was ended while one of these stores waited (SR10970).
     let Ok(t) = t else { return refused(info, key, tid) };
-    if !with(|v| v.put(key, t.clone())) || !super::signal::thread_new(info, tid) || crate::arch::sched::current_kill_armed() || !info.admit(&kill) {
+    if !with(|v| v.put(key, t.clone())) || !super::signal::thread_new(info, tid) || crate::arch::sched::current_kill_armed() || !x86_64::instructions::interrupts::without_interrupts(|| info.admit(&kill)) {
         return refused(info, key, tid);
     }
     PEAK.fetch_max(live_threads() as u64, Ordering::AcqRel);

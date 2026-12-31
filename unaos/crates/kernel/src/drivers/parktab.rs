@@ -7,10 +7,15 @@
 //! is what keeps the scheduler from ending a task where it sleeps with its process's lock held ([`Slot::keep`]), so there is always one
 //! more: the table grows by a block of [`BLOCK`] when fewer than [`SPARE`] are free behind the one just taken, and never shrinks (LEDGER
 //! SR10957). It was 64 slots: the next task slept without one, and when it was ended there its lock and its memory were lost.
+//!
+//! A Linux task cannot do without: it waits with its process's lock held, and also yields to who holds one (`linuxabi/fd.rs`, `lk`). So there are as many
+//! slots as there may be Linux tasks, over those that others use, before each is made ([`promise`]); else it is not made (LEDGER SR11152). No slot is
+//! anybody's before it is taken: to have one means to wait, and a task that has one marked is not ended.
+//!
 //! Atomics only, for the scheduler asks with interrupts off; `take` alone may use the kernel heap, and does without when that is full.
 
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicU64, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
 pub const BLOCK: usize = 64;
 /// So many are left when the heap first refuses a block: each later `take` asks again.
@@ -27,6 +32,8 @@ pub struct Slot {
     pub nopark: AtomicU32,
     /// The task may hold a lock over its sleep (`block::park_keep`).
     pub keep: AtomicBool,
+    /// It is counted in [`OTHERS`].
+    other: AtomicBool,
 }
 
 impl Slot {
@@ -37,6 +44,7 @@ impl Slot {
         last: AtomicU64::new(0),
         nopark: AtomicU32::new(0),
         keep: AtomicBool::new(false),
+        other: AtomicBool::new(false),
     };
 
     fn clear(&self) {
@@ -50,7 +58,18 @@ impl Slot {
     /// The scope of task `tid` is over.
     pub fn give(&self, tid: u64) {
         self.clear();
-        let _ = self.tid.compare_exchange(tid, 0, Ordering::AcqRel, Ordering::Relaxed);
+        self.free(tid);
+    }
+
+    /// `true`: it was `tid`'s, and is nobody's now.
+    fn free(&self, tid: u64) -> bool {
+        // Only the one whose slot it is, or who ends that one, comes here with its number.
+        let other = self.tid.load(Ordering::Acquire) == tid && self.other.swap(false, Ordering::AcqRel);
+        let was = self.tid.compare_exchange(tid, 0, Ordering::AcqRel, Ordering::Relaxed).is_ok();
+        if other {
+            OTHERS.fetch_sub(1, Ordering::SeqCst);
+        }
+        was
     }
 }
 
@@ -69,6 +88,10 @@ impl Block {
 }
 
 static FIRST: Block = Block::EMPTY;
+/// Slots that [`take_promised`] always finds: the most there were asked for at once. It does not go down, for the table does not shrink.
+static PROMISED: AtomicUsize = AtomicUsize::new(0);
+/// Slots taken by [`take`]: never more than [`size`] without [`PROMISED`].
+static OTHERS: AtomicUsize = AtomicUsize::new(0);
 
 fn slots() -> impl Iterator<Item = &'static Slot> {
     core::iter::successors(Some(&FIRST), |b| b.next()).flat_map(|b| b.slots.iter())
@@ -79,42 +102,73 @@ pub fn of(tid: u64) -> Option<&'static Slot> {
     slots().find(|s| s.tid.load(Ordering::Acquire) == tid)
 }
 
-/// A free slot for task `tid`, which has none. `None` = all are taken and the heap has refused a block [`SPARE`] times.
-pub fn take(tid: u64) -> Option<&'static Slot> {
-    let mine = slots().find(|s| s.tid.compare_exchange(0, tid, Ordering::AcqRel, Ordering::Relaxed).is_ok());
-    if let Some(s) = mine {
-        s.clear();
-    }
-    if slots().filter(|s| s.tid.load(Ordering::Relaxed) == 0).take(SPARE).count() < SPARE {
-        grow();
-        if mine.is_none() {
-            return slots().find(|s| s.tid.compare_exchange(0, tid, Ordering::AcqRel, Ordering::Relaxed).is_ok());
-        }
-    }
-    mine
+fn claim(tid: u64) -> Option<&'static Slot> {
+    let s = slots().find(|s| s.tid.compare_exchange(0, tid, Ordering::AcqRel, Ordering::Relaxed).is_ok())?;
+    s.clear();
+    Some(s)
 }
 
-fn grow() {
+/// One of those that nobody is promised, for task `tid`, which has none. `None` = all are taken and the heap has refused a block [`SPARE`] times.
+pub fn take(tid: u64) -> Option<&'static Slot> {
+    let more = || OTHERS.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| (n + PROMISED.load(Ordering::SeqCst) < size()).then_some(n + 1)).is_ok();
+    if !more() && !(grow() && more()) {
+        return None;
+    }
+    if OTHERS.load(Ordering::SeqCst) + PROMISED.load(Ordering::SeqCst) + SPARE > size() {
+        grow();
+    }
+    let s = claim(tid);
+    match s {
+        Some(s) => s.other.store(true, Ordering::Release),
+        None => _ = OTHERS.fetch_sub(1, Ordering::SeqCst), // one was given back behind the search, and another taken before it
+    }
+    s
+}
+
+/// One of the promised ones, for a task that was counted in a [`promise`].
+pub fn take_promised(tid: u64) -> Option<&'static Slot> {
+    // There is one. A search may miss it when others give and take meanwhile, so it is made again, but not for ever.
+    (0..BLOCK).find_map(|_| claim(tid))
+}
+
+/// From now on `n` tasks at once find a slot by [`take_promised`]. `false`: the heap has nothing for that, and it is as before.
+#[must_use]
+pub fn promise(n: usize) -> bool {
+    let old = PROMISED.fetch_max(n, Ordering::SeqCst); // first: the others take no more than is left
+    if old >= n {
+        return true;
+    }
+    while size() < n + OTHERS.load(Ordering::SeqCst) + SPARE && grow() {}
+    let kept = size() >= n + OTHERS.load(Ordering::SeqCst);
+    if !kept {
+        let _ = PROMISED.compare_exchange(n, old, Ordering::SeqCst, Ordering::SeqCst);
+    }
+    kept
+}
+
+/// One block more. `false`: the heap has nothing.
+fn grow() -> bool {
     let mut v: Vec<Block> = Vec::new();
     if v.try_reserve_exact(1).is_err() {
-        return;
+        return false;
     }
     v.push(Block::EMPTY);
-    let Some(new) = v.leak().first_mut() else { return };
+    let Some(new) = v.leak().first_mut() else { return false };
     let mut at = &FIRST;
     // Another core may add one at the same time: both stay.
     while at.next.compare_exchange(core::ptr::null_mut(), new, Ordering::AcqRel, Ordering::Acquire).is_err() {
         let Some(b) = at.next() else { continue };
         at = b;
     }
+    true
 }
 
 /// Task `tid` was ended: its slots are free again. How many there were.
 pub fn dead(tid: u64) -> u32 {
-    slots().filter(|s| tid != 0 && s.tid.compare_exchange(tid, 0, Ordering::AcqRel, Ordering::Relaxed).is_ok()).count() as u32
+    slots().filter(|s| tid != 0 && s.free(tid)).count() as u32
 }
 
 /// Slots there are.
 pub fn size() -> usize {
-    slots().count()
+    BLOCK * core::iter::successors(Some(&FIRST), |b| b.next()).count()
 }

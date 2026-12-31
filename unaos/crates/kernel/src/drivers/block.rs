@@ -5676,7 +5676,11 @@ impl ParkScope {
             if park_slot_of(tid).is_some() {
                 return ParkScope { slot: None };
             }
-            if let Some(s) = parktab::take(tid) {
+            #[cfg(feature = "linuxabi")]
+            let s = if crate::arch::sched::current_name() == Some(crate::arch::linuxabi::TASK_NAME) { parktab::take_promised(tid) } else { parktab::take(tid) }; // SR11152
+            #[cfg(not(feature = "linuxabi"))]
+            let s = parktab::take(tid);
+            if let Some(s) = s {
                 return ParkScope { slot: Some(s) };
             }
             if PARK_DECLINED_SCOPE.fetch_add(1, Ordering::Relaxed) == 0 {

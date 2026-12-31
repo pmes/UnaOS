@@ -182,6 +182,8 @@ mod manytests;
 mod refusetests;
 #[path = "sweeptests.rs"]
 mod sweeptests;
+#[path = "slottests.rs"]
+mod slottests;
 #[path = "looptests.rs"]
 mod looptests;
 

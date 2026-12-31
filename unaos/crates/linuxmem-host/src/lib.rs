@@ -107,7 +107,7 @@ pub mod sync {
     const NOBODY: u64 = 0;
     fn me() -> u64 { crate::arch::sched::current_id().map_or(1, |t| t + 2) }
     /// The locks that are held, by the place of their `taken`.
-    static HELD: [AtomicUsize; 64] = [const { AtomicUsize::new(0) }; 64];
+    static HELD: [AtomicUsize; 4096] = [const { AtomicUsize::new(0) }; 4096];
     fn note(a: usize, from: usize, to: usize) { assert!(HELD.iter().any(|h| h.compare_exchange(from, to, SeqCst, SeqCst).is_ok()), "{a:#x}: {from:#x} is not there") }
     /// The task died in the kernel: every lock it held is free. The kernel's (`sync.rs`) says so by the address too. How many there were.
     pub fn release_task(tid: u64) -> usize {
@@ -166,7 +166,8 @@ pub mod drivers {
     pub use crate::parktab;
     /// `KEEPS` = a task that may be asked to end is not ended where it stands: it got a place for that.
     pub mod block { pub static KEEPS: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(true);
-        pub fn park_keeps(_: u64) -> bool { KEEPS.load(core::sync::atomic::Ordering::SeqCst) }
+        /// As the kernel's: the task has a slot, and in it the mark.
+        pub fn park_keeps(t: u64) -> bool { KEEPS.load(core::sync::atomic::Ordering::SeqCst) && crate::parktab::of(t).is_some_and(|s| s.keep.load(core::sync::atomic::Ordering::SeqCst)) }
         pub struct NoPark; impl NoPark { pub fn hold() -> Self { NoPark } } } }
 /// The disk: one volume whose files are zeros; `BUSY` = it does not answer.
 pub mod fs {
@@ -216,8 +217,16 @@ pub mod fs {
     pub mod pathauth { pub fn session_principal() -> Option<String> { None } pub fn notice(_: &[u8], _: &[u8]) -> bool { false } pub fn notice_over(_: &[u8]) {} }
     pub mod users { pub fn lost_later(_: &str, _: String) {} }
     pub mod diskwait {
-        pub struct Kept;
-        pub fn kept() -> Kept { Kept }
+        /// The kernel's `ParkScope` with its mark set: one inside another has none of its own.
+        pub struct Kept(Option<(&'static crate::parktab::Slot, u64)>);
+        pub fn kept() -> Kept {
+            let Some(t) = crate::arch::sched::current_id() else { return Kept(None) };
+            let had = crate::parktab::of(t);
+            let s = if had.is_none() { crate::parktab::take_promised(t) } else { None };
+            if let Some(s) = s.or(had) { s.keep.store(true, core::sync::atomic::Ordering::SeqCst) }
+            Kept(s.map(|s| (s, t)))
+        }
+        impl Drop for Kept { fn drop(&mut self) { if let Some((s, t)) = self.0 { s.give(t) } } }
         pub const BOUND_MS: u64 = 30_000;
         /// The other tasks of the core may run here: what is measured is the core's time between two of these ([`longest`]).
         pub fn breathe() {

@@ -40,6 +40,7 @@ pub fn current_kill_armed() -> bool { current().is_some_and(|t| unsafe { (*t.kil
 pub fn kill_check_current() {
     if let Some(t) = current().filter(|t| t.own && unsafe { (*t.kill).is_requested() }) {
         unsafe { (*t.kill).gone.store(true, SeqCst) };
+        crate::parktab::dead(t.id); // `reap_killed`
         exit()
     }
 }
