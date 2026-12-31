@@ -64,7 +64,7 @@ DUP is final: 109 (handle, onto).
 | std layer on today's kernel; test program std-check | ON REMOTE f7deee8aa8 |
 | wanted call shapes 83-110 (next.rs) | ON REMOTE 7eefcd3757 |
 | threads, thread-locals, futex, allocator on anonymous memory, files on handles, processes, pipes, the three streams, environment | ON REMOTE exec-rmbp-native 0b87ce349c (compiles; NOT RUN) |
-| the test program for those: ONE build for every kernel stage, 42 checks, exact expected counts per set of calls present (all: 41 passed, 1 lacking) | ON REMOTE exec-rmbp-native 1425371933 (one std tree again, unwinding merged; the tip to boot); seen on the stand-in kernel only. std's OWN tests, once, before unwinding: 419 pass, 17 fail (12 needed unwinding), 35 ignored |
+| the test program for those: ONE build for every kernel stage, 42 checks, exact expected counts per set of calls present (all: 41 passed, 1 lacking) | ON REMOTE exec-rmbp-native 1bc58fab81 (one std tree, unwinding merged, split per processor; the tip to boot); seen on the stand-in kernel only. std's OWN tests, once, before unwinding: 419 pass, 17 fail (12 needed unwinding), 35 ignored |
 | switch the target to static PIE | WRITTEN, ON REMOTE exec-rmbp-native 0da21c11f1 (not switched on; on the stand-in kernel both test programs run at a picked address, 41 / 1; only RELATIVE relocations); waits for our loader |
 
 ## 4. The compiler itself (cloud seat)
