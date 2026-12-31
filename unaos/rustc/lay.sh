@@ -8,6 +8,8 @@
 #
 #   unaos/rustc/lay.sh <rustc-src> <out-dir>     # out-dir must not exist, and must not be inside the repo
 #   unaos/rustc/lay.sh --no-std <rustc-src> <out-dir>    only the target, without UnaOS's std
+#   unaos/rustc/lay.sh --static-pie <rustc-src> <out-dir>    with static-pie.patch: the target as it will be when the
+#                                kernel relocates programs. Not a tree for mkpatch.sh
 #
 #   <rustc-src>  the source of the pinned nightly (rustc-nightly-src, whose git-commit-hash is COMMIT below)
 #   <out-dir>    a copy of it + compiler/ and src/ here (our files) + rustc.patch (their lines),
@@ -23,8 +25,12 @@ set -euo pipefail
 COMMIT=76456a688bc0ed897fa23a677d4ddb5b3fdb575a
 here="$(cd "$(dirname "$0")" && pwd)"
 std=1
-[ "${1:-}" != --no-std ] || { std=; shift; }
-[ "$#" -eq 2 ] || { echo "usage: $0 [--no-std] <rustc-src> <out-dir>" >&2; exit 2; }
+pie=
+case "${1:-}" in
+    --no-std) std=; shift ;;
+    --static-pie) pie=1; shift ;;
+esac
+[ "$#" -eq 2 ] || { echo "usage: $0 [--no-std | --static-pie] <rustc-src> <out-dir>" >&2; exit 2; }
 src="$(cd "$1" && pwd)"
 out="$2"
 [ ! -e "$out" ] || { echo "lay.sh: $out exists; name a new folder" >&2; exit 1; }
@@ -60,6 +66,7 @@ done
 
 cp -r "$here/compiler" "$here/src" "$out/"
 patch -d "$out" -p1 --fuzz=0 --no-backup-if-mismatch --quiet < "$here/rustc.patch"
+[ -z "$pie" ] || patch -d "$out" -p1 --fuzz=0 --no-backup-if-mismatch --quiet < "$here/static-pie.patch"
 if [ -n "$std" ]; then
     cp -r "$here/../std/library/." "$out/library/"
     patch -d "$out/library" -p1 --fuzz=0 --no-backup-if-mismatch --quiet < "$here/../std/std.patch"
