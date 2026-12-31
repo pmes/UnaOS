@@ -1,0 +1,171 @@
+// advmem2, fifth read: THEIR choice.rs, holders.rs, oom.rs, table.rs and thread.rs of 6c36ddf0a, all five unchanged, together, over stand-ins for
+// the scheduler, the address space, signals and the clock. Nothing here runs in time: a task "runs" when the driver says so.
+// rustc --edition 2024 -O main.rs; main <groups: names,...|-> <cases.txt>...   or   main threads
+#![allow(dead_code, unused_imports, unused_variables, private_interfaces, static_mut_refs)]
+extern crate alloc; extern crate self as x86_64; extern crate self as spin;
+pub struct Spin;
+pub struct VirtAddr; impl VirtAddr { pub fn try_new(_: u64) -> Result<u64, ()> { Ok(0) } }
+pub mod instructions { pub mod interrupts { pub fn without_interrupts<R>(f: impl FnOnce() -> R) -> R { f() } } }
+use std::sync::{Arc, atomic::{*, Ordering::SeqCst}};
+pub static LOG: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(vec![]);
+#[macro_export] macro_rules! serial_println { ($($a:tt)*) => { crate::LOG.lock().unwrap().push(format!($($a)*)) } }
+pub mod sync {
+    use std::ops::*;
+    pub struct Mutex<T>(std::sync::Mutex<T>);
+    pub struct MutexGuard<'a, T, R>(std::sync::MutexGuard<'a, T>, std::marker::PhantomData<R>);
+    impl<T, R> Deref for MutexGuard<'_, T, R> { type Target = T; fn deref(&self) -> &T { &self.0 } }
+    impl<T, R> DerefMut for MutexGuard<'_, T, R> { fn deref_mut(&mut self) -> &mut T { &mut self.0 } }
+    impl<T> Mutex<T> {
+        pub const fn new(t: T) -> Self { Mutex(std::sync::Mutex::new(t)) }
+        pub fn lock(&self) -> MutexGuard<'_, T, crate::Spin> { MutexGuard(self.0.try_lock().expect("a lock taken twice"), Default::default()) }
+        pub fn try_lock(&self) -> Option<MutexGuard<'_, T, crate::Spin>> { self.0.try_lock().ok().map(|g| MutexGuard(g, Default::default())) }
+    }
+}
+pub static MS: AtomicU64 = AtomicU64::new(1000);
+static CUR: std::sync::Mutex<(u64, u64, Option<Arc<arch::sched::KillSwitch>>)> = std::sync::Mutex::new((0, 0, None)); // task, cr3, its switch
+pub mod arch {
+    use super::*;
+    pub fn ms() -> u64 { MS.load(SeqCst) } pub fn ticks() -> u64 { ms() }
+    pub fn without_interrupts<R>(f: impl FnOnce() -> R) -> R { f() }
+    pub mod percpu { pub struct C { pub cpu_index: u32 } pub fn this_cpu() -> C { C { cpu_index: 0 } } }
+    pub mod sched {
+        use super::super::*;
+        #[derive(Default)] pub struct KillSwitch { pub requested: AtomicBool, pub away: AtomicBool }
+        impl KillSwitch { pub fn new() -> Self { Self::default() } pub fn request(&self) { self.requested.store(true, SeqCst) } pub fn is_gone(&self) -> bool { self.away.load(SeqCst) } }
+        pub fn current_id() -> Option<u64> { Some(CUR.lock().unwrap().0) }
+        pub fn current_user_cr3() -> Option<u64> { Some(CUR.lock().unwrap().1) }
+        pub fn current_kill_armed() -> bool { CUR.lock().unwrap().2.as_ref().is_some_and(|k| k.requested.load(SeqCst)) }
+        pub fn kill_check_current() {} pub fn yield_now() {} pub fn exit() -> ! { panic!("exit") }
+        pub static TASK: AtomicU64 = AtomicU64::new(100);
+        pub static NEW: std::sync::Mutex<Vec<(u64, u64, Arc<KillSwitch>)>> = std::sync::Mutex::new(vec![]);
+        pub fn spawn_user_preemptible(_: &str, _: u64, _: u64, _: usize, cr3: u64, k: Arc<KillSwitch>) -> u64 { let id = TASK.fetch_add(1, SeqCst); NEW.lock().unwrap().push((id, cr3, k)); id }
+    }
+}
+pub mod frames { pub fn pool_total() -> u64 { 1 } pub fn free_bytes() -> u64 { 0 } }
+pub mod usermem { pub fn room_linux() -> u64 { 0 } }
+pub mod fs { pub mod diskwait { pub const BOUND_MS: u64 = 30_000; pub struct Wait; impl Wait { pub fn again(&mut self) -> bool { true } pub fn renew(&mut self, _: u8) -> bool { true } } } }
+pub const PAGE: u64 = 4096; pub const CANON_MAX: u64 = 1 << 47; pub const ADDR: u64 = !0; pub const OWN: u64 = 1; pub const TASK_NAME: &str = "linuxabi";
+pub mod cow { pub fn is_kept(_: u64) -> bool { false } }
+pub mod names { pub fn forget() {} } pub mod reclock { pub fn release(_: u32, _: Option<()>) {} } pub mod sys3 { pub fn flock_reset() {} }
+pub mod dev { pub fn up_of_wall(m: u64) -> u64 { m } } pub mod pages { pub fn idle_bytes() -> u64 { 0 } }
+pub mod remap { pub fn forget_key(_: u64) {} } pub mod fpu { pub fn fork_into(_: u64) -> bool { true } pub fn release_slot(_: u64) {} }
+pub mod signal { use super::proc::ProcInfo; pub fn forget(_: u32) {} pub fn post(_: u32, _: u64) -> bool { false } pub fn reset() {} pub fn thread_end(_: u32, _: u32) {} pub fn thread_new(_: &ProcInfo, _: u32) {} }
+pub mod sys { pub const RETRY: i64 = i64::MIN; } pub mod fd { pub fn lk<T>(m: &crate::sync::Mutex<T>) -> crate::sync::MutexGuard<'_, T, crate::Spin> { m.lock() } }
+pub mod vm { pub static POOL_PAGES_USED: super::AtomicU64 = super::AtomicU64::new(0); pub fn past_share(_: u64) -> bool { false } pub fn told_reset() {}
+    #[derive(Default)] pub struct Home; impl Home { pub fn is_busy(&self) -> bool { false } pub fn join(&mut self, _: Home) {} pub fn tell(&self, _: &str) {} } }
+pub mod space { use super::*; #[derive(Default)] pub struct Books { pub number: u8, pub tables: AtomicUsize, pub pages: AtomicU64, pub wrote: AtomicU64 } impl Books { pub fn size(&self) -> u64 { 0 } pub fn share(&self) -> u64 { 0 } } }
+pub mod memcard { use super::proc::ProcInfo; pub type Out = String; #[derive(Clone)] pub struct Name(pub String); impl Name { pub fn of(p: &str) -> Name { Name(p.into()) } }
+    pub fn name(i: &ProcInfo) -> String { i.name.lock().0.clone() } pub fn ended(_: &ProcInfo, _: bool) {} pub fn came_back(_: &ProcInfo, _: u64) {} }
+pub struct AddrSpace { pub pml4: u64, pub books: Arc<space::Books>, pub mem: Vec<u64>, pub wrote: std::sync::Mutex<Vec<u64>> }
+impl AddrSpace {
+    pub fn copy_out(&self, va: u64, _: &[u8], _: bool) -> bool { self.wrote.lock().unwrap().push(va); true } pub fn copy_in(&self, _: u64, _: &mut [u8]) -> bool { true } pub fn measure(&self) {}
+    pub fn writeback(&self, _: u64, _: u64, _: Option<&mut fs::diskwait::Wait>) -> vm::Home { vm::Home }
+    pub fn free_frames(&mut self) { for x in self.mem.drain(..) { holders::drop_one(self.books.number, x * PAGE) } holders::leave(self.books.number); self.books.tables.store(0, SeqCst) }
+}
+pub struct LinuxProc { pub asp: AddrSpace, pub fds: Vec<()>, pub exe_obj: Option<()>, pub principal: String, pub exe: String, pub fs_base: u64, pub sleep_until: Option<u64> }
+pub fn is_linux_task() -> bool { true } pub fn sys_name(_: u64) -> &'static str { "" } pub fn forget_address(_: u64) {} pub fn root_exited(_: u64, _: bool) {}
+pub fn fs_tab_get(_: u64) -> Option<u64> { Some(0) } pub fn fs_tab_set(_: u64, _: u64) {} pub fn fs_tab_clear(_: u64) {} pub fn push_fork_regs(_: u64, _: &[u64; 12]) {}
+pub mod proc { pub use super::table::*; pub const MAX_PROCS: usize = 40; pub fn clone(_: &mut super::LinuxProc, _: &std::sync::Arc<ProcInfo>, _: u64, _: [u64; 6]) -> i64 { 0 } } // the kernel's is 16: my cases have more
+#[path = "choice.rs"] mod choice; #[path = "holders.rs"] mod holders; #[path = "oom.rs"] mod oom; #[path = "table.rs"] mod table; #[path = "thread.rs"] mod thread;
+
+use proc::*;
+static NEXT: AtomicU64 = AtomicU64::new(0); static ROOTS: AtomicU64 = AtomicU64::new(1);
+fn base(n: &str) -> &str { if n.starts_with("own") { "own" } else { n.trim_end_matches(|c: char| c.is_ascii_digit()) } }
+fn take(i: &ProcInfo, mb: u64) { let mut p = i.lp.lock(); for _ in 0..mb * 256 { let f = NEXT.fetch_add(1, SeqCst); assert!(f < 1 << 21); holders::hold(i.books.number, f * PAGE); p.asp.mem.push(f) } i.books.tables.fetch_add(4 + (mb / 2) as usize, SeqCst); }
+fn who(n: &str) -> Option<Arc<ProcInfo>> { snapshot().into_iter().find(|i| i.name.lock().0 == n && i.is_live()) }
+fn on(i: &ProcInfo) { *CUR.lock().unwrap() = (i.pid as u64, i.pml4, Some(i.kill.clone())) }
+fn make(name: &str, d: Option<&Arc<ProcInfo>>, prog: bool, gives: &[&str], mb: u64) -> Option<Arc<ProcInfo>> { // as proc::fork, then as proc::execve
+    let mem = d.map_or(vec![], |d| d.lp.lock().asp.mem.clone()); let n = holders::join()?; let pid = new_pid();
+    let books = Arc::new(space::Books { number: n, tables: AtomicUsize::new(4 + mem.len() / 512), ..Default::default() }); for x in &mem { holders::hold(n, x * PAGE) }
+    let asp = AddrSpace { pml4: ROOTS.fetch_add(1, SeqCst) << 20, books, mem, wrote: Default::default() };
+    if let Some(d) = d { on(d) } else { *CUR.lock().unwrap() = (0, 0, None) }
+    let i = make_info(pid, d.map_or(0, |d| d.pid), d.map_or(pid, |d| d.pgid.load(SeqCst)), asp, Arc::new(arch::sched::KillSwitch::new()), |asp| LinuxProc { asp, fds: vec![], exe_obj: None, principal: "".into(), exe: name.into(), fs_base: 0, sleep_until: None });
+    if !register(&i, d.map(|d| &**d)) { i.give_back(&mut i.lp.lock()); return None }
+    if prog { if let Some(d) = d {
+        if gives.contains(&base(&d.name.lock().0)) { assert_eq!(setpgid(d, i.pid as u64, i.pid as u64), 0); assert_eq!(setpgid(&i, 0, 0), 0) } // both sides, as a shell
+        on(&i); assert!(thread::exec_kill_others(&i)); let mut p = i.lp.lock(); for x in p.asp.mem.drain(..) { holders::drop_one(n, x * PAGE) } i.books.tables.store(0, SeqCst); drop(p); starts(&i);
+    } }
+    take(&i, mb); Some(i)
+}
+fn sweep() { for i in snapshot() { if i.is_ending() { i.kill.away.store(true, SeqCst) } } proc::gc() }
+fn full(asker: &str) -> (Vec<String>, String) { // the asker touches a page that is lacking, until somebody is chosen; those have ended when this returns
+    let Some(a) = who(asker).or_else(|| snapshot().into_iter().find(|i| i.is_live())) else { return (vec![], "nobody left".into()) };
+    on(&a); LOG.lock().unwrap().clear(); let was: Vec<u32> = snapshot().iter().filter(|i| i.is_ending()).map(|i| i.pid).collect();
+    oom::again(&mut fs::diskwait::Wait, None);
+    let e: Vec<String> = snapshot().iter().filter(|i| i.is_ending() && !was.contains(&i.pid)).map(|i| i.name.lock().0.clone()).collect();
+    let part = LOG.lock().unwrap().iter().find_map(|l| l.split(" part=").nth(1).map(|x| x.split(' ').next().unwrap().to_string())).unwrap_or("-".into());
+    (e, part)
+}
+fn main() {
+    let a: Vec<String> = std::env::args().collect(); assert!(holders::ready(0, 1 << 21));
+    if a[1] == "threads" { return threads() }
+    let gives: Vec<&str> = a[1].split(',').collect();
+    for file in &a[2..] { let (mut wrong, mut inn, mut n) = (0, 0, 0);
+    for case in ("\n".to_string() + &std::fs::read_to_string(file).unwrap()).split("\ncase ").skip(1) {
+        let ls: Vec<&str> = case.lines().map(|l| l.trim()).filter(|l| !l.is_empty() && !l.starts_with('#')).collect();
+        let (title, may) = ls[0].rsplit_once('|').unwrap(); let may: Vec<&str> = may.trim().split(',').collect();
+        reset_session(); NEXT.store(0, SeqCst); let mut steps = vec![]; let mut asked = false; let mut first = vec![];
+        MS.fetch_add(1_000_000, SeqCst);
+        for l in ls[1..].iter().copied().chain(["end"]) {
+            let w: Vec<&str> = l.split_whitespace().collect();
+            if w[0] == "full" || (w[0] == "end" && !asked) {
+                let r = snapshot().iter().next().map_or("".into(), |i| i.name.lock().0.clone()); let (e, p) = full(w.get(1).unwrap_or(&r.as_str()));
+                if !asked { first = e.clone() } asked = true; steps.push(format!("{} [{p}]", if e.is_empty() { "nobody".into() } else { e.join(", ") }));
+                if w.get(2) != Some(&"stuck") { sweep(); MS.fetch_add(100, SeqCst); }
+            } else if w[0] == "end" { } else if w[0] == "wait" { MS.fetch_add(w[1].parse::<u64>().unwrap(), SeqCst); }
+            else if w[0] == "newrun" { end_run(); sweep(); reset_session(); steps.push("(new run)".into()) }
+            else if w[0] == "exit" { let Some(i) = who(w[1]) else { continue }; i.finish(0); i.kill.away.store(true, SeqCst); proc::gc() }
+            else if w[0] == "passes" { for _ in 0..w[2].parse::<u32>().unwrap() { new_pid(); } }
+            else if w.len() > 2 && w[1] == "=" { let d = if w[3] == "-" { None } else { match who(w[3]) { Some(d) => Some(d), None => { steps.push(format!("({} gone)", w[3])); continue } } }; make(w[0], d.as_ref(), w[2] == "run", &gives, w[4].parse().unwrap()).expect("refused"); }
+            else if let Some(i) = who(w[1]) { take(&i, w[2].parse().unwrap()) }
+        }
+        let bad = first.iter().filter(|x| !may.contains(&base(x))).count(); wrong += (bad > 0) as u32; inn += bad; n += 1;
+        println!("| {} ({}) | {}{} |", title.trim().chars().take(90).collect::<String>(), may.join(", "), if bad > 0 { "**WRONG** " } else { "" }, steps.join(" | "));
+        for i in snapshot() { i.end(None) } sweep();
+    }
+    println!("| first choices, wrong / innocents of {n} | {wrong}/{inn} |"); }
+}
+fn threads() {
+    // execve's wait: pass() is what dispatch does for a call 59: begin (the task's own switch), then exec_kill_others under the process's lock.
+    const T: u64 = 0x10f00; // CLONE_THREAD with VM, FS, FILES, SIGHAND
+    reset_session(); let cargo = make("cargo", None, true, &[], 1).unwrap();
+    let frame = vec![0u64; 16]; let ktop = frame.as_ptr() as u64 + 128;
+    let thr = |p: &Arc<ProcInfo>, ctid: u64| { let mut lp = p.lp.lock(); thread::clone_thread(&mut lp, p, ktop, T | 0x20_0000, 0x1000, 0, ctid, 0, [0; 6]) };
+    on(&cargo); for k in 0..3 { assert!(thr(&cargo, 0x5000 + 4 * k) > 0) }
+    let ts: Vec<_> = arch::sched::NEW.lock().unwrap().clone(); let as_task = |k: usize| *CUR.lock().unwrap() = (ts[k].0, ts[k].1, Some(ts[k].2.clone()));
+    let armed = |k: usize| ts[k].2.requested.load(SeqCst);
+    // (1) how a compiler is started: thread 0 of cargo makes a child (fork, vfork and CLONE_VM|CLONE_VFORK are all proc::fork) and the child calls execve
+    let child = make("rustc", Some(&cargo), false, &[], 1).unwrap(); on(&child);
+    println!("child of a program with 4 tasks calls execve: alone at once = {}; cargo's threads asked to end = {:?}; same top table = {}", thread::exec_kill_others(&child), (0..3).filter(|k| armed(*k)).collect::<Vec<_>>(), child.pml4 == cargo.pml4);
+    // (2) a thread calls execve itself, the leader and two more are there
+    as_task(1); let p1 = thread::exec_kill_others(&cargo);
+    println!("thread 1 calls execve: alone = {p1}; asked = {:?}, the leader too = {}; itself = {}; the program is ending = {}", (0..3).filter(|k| armed(*k)).collect::<Vec<_>>(), cargo.kill.requested.load(SeqCst), armed(1), cargo.is_ending());
+    // (3) a second execve, a clone, a fork by one that was asked
+    as_task(2); println!("thread 2 calls execve too: begin lets it in = {}; it clones: {}; it forks: {}", thread::begin(&cargo.lp).is_some(), thr(&cargo, 0x6000), register(&child, Some(&cargo)));
+    as_task(1); println!("again, nobody has left: alone = {}", thread::exec_kill_others(&cargo));
+    cargo.kill.away.store(true, SeqCst); ts[0].2.away.store(true, SeqCst); println!("the leader and thread 0 have left, thread 2 has not: alone = {}", thread::exec_kill_others(&cargo));
+    // thread 2 sits in a futex wait when it is ended: its record of the wait
+    let w = |va: u64| { let mut lp = cargo.lp.lock(); let mut a = [0u64; 6]; a[0] = va; thread::futex(&mut lp, &cargo, a) };
+    *CUR.lock().unwrap() = (ts[2].0, ts[2].1, None); assert_eq!(w(0x7000), sys::RETRY); // (it slept there before it was asked)
+    ts[2].2.away.store(true, SeqCst); as_task(1); proc::gc();
+    println!("all have left: alone = {}; the program is gone = {}, live = {}", thread::exec_kill_others(&cargo), cargo.gone(), cargo.is_live());
+    println!("the old program's waiter at 0x7000 still takes a wake of the new one: woken = {}", thread::wake(cargo.pml4, 0x7000, 1, u32::MAX));
+    println!("the id of the program after that: getpid {} gettid {}", cargo.pid, thread::gettid(&cargo));
+    // the caller's own clear_tid, taken over by the new program when it does not set its own
+    cargo.lp.lock().asp.wrote.lock().unwrap().clear(); assert!(thr(&cargo, 0) > 0); let end = thread::on_exit(&cargo, false);
+    println!("the new program's thread that called execve exits: the process ends = {end}; it wrote zero at {:x?} (0x5004 is the OLD program's address)", cargo.lp.lock().asp.wrote.lock().unwrap());
+    // a fatal end of the whole program while a thread waits in execve
+    reset_session(); arch::sched::NEW.lock().unwrap().clear(); let c = make("cargo", None, true, &[], 1).unwrap(); on(&c); { let mut lp = c.lp.lock(); thread::clone_thread(&mut lp, &c, ktop, T, 0x1000, 0, 0, 0, [0; 6]); }
+    on(&c); let alone = thread::exec_kill_others(&c); c.end(None); println!("the program is ended while its leader waits (alone = {alone}): begin lets it in again = {}", thread::begin(&c.lp).is_some());
+    // process groups. 1 the shell; EPERM -1, ESRCH -3, EACCES -13
+    reset_session(); let sh = make("sh", None, true, &[], 1).unwrap(); let f = |d: &Arc<ProcInfo>| { let c = make("x", Some(d), false, &[], 0).unwrap(); on(&c); c };
+    let g = |m: &ProcInfo, p: u32, g: u32| setpgid(m, p as u64, g as u64);
+    let a = f(&sh); println!("job start, parent first: parent {} then child {}; group {}", g(&sh, a.pid, a.pid), g(&a, 0, 0), a.pgid.load(SeqCst) == a.pid);
+    let b = f(&sh); println!("second of the pipe, child first: child {} then parent {}", g(&b, 0, a.pid), g(&sh, b.pid, a.pid));
+    let c = f(&sh); let r = g(&c, 0, 0); starts(&c); println!("the child was faster and has called execve: child {r}, parent {} (EACCES), its group stands = {}", g(&sh, c.pid, c.pid), c.pgid.load(SeqCst) == c.pid);
+    a.finish(0); a.kill.away.store(true, SeqCst); proc::gc(); let e = f(&sh); println!("first of the pipe has ended, not waited for: a third joins its group {}; the parent names the dead one's group {}", g(&sh, e.pid, a.pid), g(&sh, a.pid, a.pid));
+    println!("a stranger's: b moves c {}; b moves the shell {}; b moves its parent's child e {}", g(&b, c.pid, b.pid), g(&b, 1, b.pid), g(&b, e.pid, b.pid));
+    println!("oneself into a neighbour's group: b into c's {}; into a number nobody has {}", g(&b, 0, c.pid), g(&b, 0, 999));
+    println!("setsid by a group's head {}; by a fork of it {}; the shell sets the group of one in another session {}", setsid(&c), { let h = f(&c); let r = setsid(&h) == h.pid as i64; r }, { let h = f(&sh); setsid(&h); g(&sh, h.pid, e.pid) });
+    println!("the first program sets its own group (it heads its session) {}", g(&sh, 0, 0));
+}

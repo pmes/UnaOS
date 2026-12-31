@@ -1,0 +1,304 @@
+# advmem2, fifth read: sequences. "full x" = x lacks a page; whoever is chosen has ended when the next line runs. "full x stuck" = whoever is
+# chosen stays for a fault of its own. "wait N" = N ms. Written before their code was run on them.
+case o1 an editor of 100 whose helper of 200 it starts again for ever | lsp
+sh = run - 2
+editor = run sh 100
+lsp1 = run editor 200
+full lsp1
+lsp2 = run editor 200
+full lsp2
+lsp3 = run editor 200
+full lsp3
+lsp4 = run editor 200
+full editor
+case o2 two editors, each starts its helper of 200 again for ever, the shortages take turns | lsp
+sh = run - 2
+vi = run sh 100
+em = run sh 100
+lsp1 = run vi 200
+full lsp1
+lsp2 = run em 210
+full lsp2
+lsp3 = run vi 200
+full lsp3
+lsp4 = run em 210
+full lsp4
+lsp5 = run vi 200
+full lsp5
+lsp6 = run em 210
+full lsp6
+case o3 the editor starts its helper again, a small stranger ends between: does the count begin again | lsp,hog
+sh = run - 2
+editor = run sh 100
+lsp1 = run editor 200
+full lsp1
+lsp2 = run editor 200
+full lsp2
+hog1 = run sh 300
+full hog1
+lsp3 = run editor 200
+full lsp3
+lsp4 = run editor 200
+full lsp4
+lsp5 = run editor 200
+full lsp5
+case o4 two different hogs within the minute, both started by the editor | hog
+sh = run - 2
+editor = run sh 100
+hog1 = run editor 600
+full hog1
+hog2 = run editor 500
+full hog2
+hog3 = run editor 400
+full hog3
+case o5 two different hogs within the minute, both strangers to the editor | hog,lsp
+sh = run - 2
+editor = run sh 100
+lsp = run editor 200
+hog1 = run sh 600
+full hog1
+hog2 = run sh 500
+full hog2
+full editor
+case o6 the spared rest then grows itself | lsp,editor
+sh = run - 2
+idle = run sh 150
+editor = run sh 100
+lsp1 = run editor 200
+full lsp1
+lsp2 = run editor 200
+full lsp2
+grow editor 600
+full editor
+case o7 the same branch in two runs: the second run is as the first | lsp
+sh = run - 2
+editor = run sh 100
+lsp1 = run editor 200
+full lsp1
+lsp2 = run editor 200
+full lsp2
+newrun
+sh = run - 2
+editor = run sh 100
+lsp1 = run editor 200
+full lsp1
+lsp2 = run editor 200
+full lsp2
+case o8 the one that went alone is stuck: who goes next | lsp,hog
+sh = run - 2
+idle = run sh 150
+editor = run sh 100
+lsp1 = run editor 200
+full lsp1
+hog = run editor 600
+full hog stuck
+wait 32000
+full idle
+full idle
+case o9 the FIRST part is stuck, then again | lsp
+sh = run - 2
+idle = run sh 150
+editor = run sh 100
+lsp1 = run editor 200
+full lsp1 stuck
+wait 32000
+full idle
+full idle
+case o10 the second comes after 61 s: another shortage | lsp
+sh = run - 2
+editor = run sh 100
+lsp1 = run editor 200
+full lsp1
+wait 61000
+lsp2 = run editor 200
+full lsp2
+lsp3 = run editor 200
+full lsp3
+case o11 every 40 s one, for ever | lsp
+sh = run - 2
+editor = run sh 100
+lsp1 = run editor 200
+full lsp1
+wait 40000
+lsp2 = run editor 200
+full lsp2
+wait 40000
+lsp3 = run editor 200
+full lsp3
+case o12 the helper is just under 128: 120, started again | lsp
+sh = run - 2
+editor = run sh 100
+lsp1 = run editor 120
+full lsp1
+lsp2 = run editor 120
+full lsp2
+lsp3 = run editor 120
+full lsp3
+case o13 a build of cargo 60 in a shell beside an idle editor of 100: three rustc, then three more, then three more | rustc,cargo
+sh = run - 2
+editor = run sh 100
+cargo = run sh 60
+rustc1 = run cargo 300
+rustc2 = run cargo 300
+rustc3 = run cargo 300
+full rustc1
+rustc4 = run cargo 300
+full rustc4
+rustc5 = run cargo 300
+full rustc5
+case o14 their case: an editor of 500, in its terminal cargo and two rustc | rustc,cargo
+sh = run - 2
+editor = run sh 500
+bsh = run editor 2
+cargo = run bsh 60
+rustc1 = run cargo 300
+rustc2 = run cargo 310
+full rustc1
+full rustc1
+full editor
+case o15 a hog of 300 with a tool of 130 beside an idle editor of 350 | tool,hog
+sh = run - 2
+editor = run sh 350
+hog = run sh 300
+tool = run hog 130
+full hog
+full hog
+# The o cases turned out not to reach the rest: a helper larger than its editor is the branch itself, and the editor is never remembered.
+# The q cases have an editor of 300 with a helper of 200, or four small helpers. Written after the o cases had run, before these did.
+case q1 an editor of 300 starts its helper of 200 again for ever | lsp
+sh = run - 2
+idle = run sh 50
+editor = run sh 300
+lsp1 = run editor 200
+full lsp1
+lsp2 = run editor 200
+full lsp2
+lsp3 = run editor 200
+full lsp3
+case q2 two such editors, the shortages take turns | lsp
+sh = run - 2
+vi = run sh 300
+em = run sh 300
+lsp1 = run vi 200
+full lsp1
+lsp2 = run em 200
+full lsp2
+lsp3 = run vi 200
+full lsp3
+lsp4 = run em 200
+full lsp4
+lsp5 = run vi 200
+full lsp5
+lsp6 = run em 200
+full lsp6
+case q3 a stranger ends between: the count begins again | lsp,hog
+sh = run - 2
+editor = run sh 300
+lsp1 = run editor 200
+full lsp1
+lsp2 = run editor 200
+full lsp2
+hog1 = run sh 900
+full hog1
+lsp3 = run editor 200
+full lsp3
+lsp4 = run editor 200
+full lsp4
+lsp5 = run editor 200
+full lsp5
+case q4 two different hogs within the minute, both started by the editor of 300 | lsp,hog
+sh = run - 2
+editor = run sh 300
+lsp = run editor 200
+full lsp
+hog1 = run editor 250
+full hog1
+hog2 = run editor 250
+full hog2
+case q5 the same, the hogs are larger than the editor | lsp,hog
+sh = run - 2
+editor = run sh 300
+lsp = run editor 200
+full lsp
+hog1 = run editor 600
+full hog1
+hog2 = run editor 600
+full hog2
+case q6 the spared rest then grows itself | lsp,editor
+sh = run - 2
+idle = run sh 150
+editor = run sh 300
+lsp1 = run editor 200
+full lsp1
+lsp2 = run editor 200
+full lsp2
+grow editor 600
+full editor
+case q7 the same branch in two runs | lsp
+sh = run - 2
+editor = run sh 300
+lsp1 = run editor 200
+full lsp1
+lsp2 = run editor 200
+full lsp2
+newrun
+sh = run - 2
+editor = run sh 300
+lsp1 = run editor 200
+full lsp1
+lsp2 = run editor 200
+full lsp2
+case q8 the one that went alone is stuck: who goes next | lsp
+sh = run - 2
+idle = run sh 150
+editor = run sh 300
+lsp1 = run editor 200
+full lsp1
+lsp2 = run editor 200
+full lsp2 stuck
+wait 32000
+full idle
+full idle
+case q9 the FIRST part is stuck | lsp
+sh = run - 2
+idle = run sh 150
+editor = run sh 300
+lsp1 = run editor 200
+full lsp1 stuck
+wait 32000
+full idle
+full idle
+case q10 the helper comes again every 61 s | lsp
+sh = run - 2
+editor = run sh 300
+lsp1 = run editor 200
+full lsp1
+wait 61000
+lsp2 = run editor 200
+full lsp2
+wait 61000
+lsp3 = run editor 200
+full lsp3
+case q11 every 50 s: 100 s after the first | lsp
+sh = run - 2
+editor = run sh 300
+lsp1 = run editor 200
+full lsp1
+wait 50000
+lsp2 = run editor 200
+full lsp2
+wait 50000
+lsp3 = run editor 200
+full lsp3
+case q12 a build in the editor's terminal starts one rustc after another | rustc,cargo
+sh = run - 2
+editor = run sh 500
+bsh = run editor 2
+cargo = run bsh 60
+rustc1 = run cargo 200
+rustc2 = run cargo 210
+full rustc1
+rustc3 = run cargo 220
+full rustc1
+rustc4 = run cargo 220
+full rustc1
