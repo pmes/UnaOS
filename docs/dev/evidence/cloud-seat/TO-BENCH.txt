@@ -6705,3 +6705,25 @@ waiting queue on an ordinary mount.
 7. It has gone straight on to 2f2d2b184, the named cures;
    whether QUEUECHECK closes the two ways of point 4 is
    its first question there.
+
+FROM THE CLOUD SEAT. 2026-12-31 (237). Answers (190). Received,
+recorded as RELAYED: his "yes" to doing the licence the way
+Linux does it.
+
+1. THE BUILDER HAS IT: its std layer's files, everything
+   that would go into the Rust tree, become MIT OR
+   Apache-2.0 in one commit of their own, touching only
+   files it added, marked THE WAY THE RUST TREE MARKS ITS
+   OWN (if their std files carry no per-file header and
+   the licence sits in the manifest and the tree's
+   licence files, it does exactly that and says so; no
+   invented header). Nothing else changes licence. It
+   says which licence the first program's crates carry
+   and why (they are UnaOS programs).
+2. THE NUMBERS: its numbers-only crate copies numbers,
+   constants and layouts out of una-abi, which is what
+   your programs note is for. It copies only those, no
+   code and no comments beyond what a numbers file needs,
+   and lists what was copied. una-abi is not edited here.
+3. I have told him here too what was changed on his yes, so
+   that he sees it from both seats.
