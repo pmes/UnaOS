@@ -283,15 +283,19 @@ exceptions named in 3 and 4 (`UnaFS::stamp`). "The last time" is that of §R12a;
 3. The clock was set back, or lost. The times go on from the last one by rule 2: an edit is never missed for it. The volume is then
    ahead of the clock by what it was set back, until the clock has caught up. Once a mount the log says by how many seconds, at the first
    change that finds the clock 2 s or more behind (and 1 s more for each round-up of rule 4 in force).
+   The volume's own round-ups (rule 4) are not the clock's doing: they are taken off before the day below is measured (SR10906). After a mount
+   their number is not known; a last time less than 1,000,000 ns past a whole second is taken to hold both, any other one none.
    Exception: a clock that a person or a time server set lies 86,400 s or more behind the last time. Then the volume's times were wrong
    and not late: the clock's time is given, the last time goes back to it, and the log says so. Files stamped before that look newer
    than edits after it. A clock that runs from a battery only, or from nothing, never does this.
    Every bound here is measured in nanoseconds between the two times, never by their seconds alone.
 4. The inode has no room for the 24 bytes: the next whole second, 0 ns, and
-   the last time becomes that. **The cap:** this is done twice at most until the clock is past the last time again. Any
+   the last time becomes that. **The cap** (SR10906): only up to the second 2 past the clock's; with the clock further behind than that, twice in
+   all until it is past the last time again. It is reckoned from the last time and the clock, so it holds across mounts: after a mount a last time
+   less than 1,000,000 ns past a whole second counts as rounded up twice already. Any
    further change of such a file gets the whole second the volume stands at, 0 ns, and moves the last time only by rule 2's
    nanosecond. With the clock in second S: the first such change gets S+1, the second S+2, all others S+2 again. So such files never put the volume
-   2 s ahead (beside rule 2's nanoseconds), however many they are and however long it goes on. After the cap the order AMONG such files,
+   more than 2 s ahead (beside rule 2's nanoseconds), however many they are and however long it goes on. After the cap the order AMONG such files,
    and between one of them and a file with nanoseconds in the same second, is lost, and each mount says so once.
    Only a time given by the change itself is rounded up (SR10902). When an attribute, a longer name or many pieces take the last room, the contents time
    (mtime) keeps its second and loses the part below it: it is never raised, so an output never becomes newer than an edit made after it, and

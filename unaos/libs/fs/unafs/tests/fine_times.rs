@@ -337,6 +337,38 @@ fn whole_seconds_stay_near_the_clock() {
     assert_eq!(mtime(&mut fs, out).secs, T + 201);
 }
 
+/// The cap holds over mounts, the clock an hour behind, and those round-ups are not taken for the clock's doing: a set-back just short of
+/// a day does not take the volume back, before a mount or after it; one of a day does.
+#[test]
+fn the_cap_and_the_day_hold_over_mounts() {
+    let _g = at(500_000_000, true);
+    let hour = 3600 * 1_000_000_000i64;
+    let (mut fs, root) = volume();
+    let full = fs.create_file(root, "full".into()).unwrap();
+    fs.write_data(full, 0, &[1]).unwrap();
+    fill(&mut fs, full);
+    set(10_500_000_000); // past the round-ups of the filling
+    fs.create_file(root, "roomy".into()).unwrap();
+    let from = fs.last_stamp();
+    assert_eq!(from.secs, T + 10);
+    set(-hour);
+    for n in 0..50u8 {
+        for _ in 0..3 {
+            fs.write_data(full, 0, &[n]).unwrap();
+        }
+        fs = again(fs);
+    }
+    let last = fs.last_stamp();
+    assert!(last.secs == from.secs + 2 && last.ns < 1000, "{from:?} -> {last:?}");
+    // `from` is the clock's: 86,399.9 s before it is less than a day, though the mark is more than one ahead.
+    for (back, follows) in [(86_399_900_000_000i64, false), (86_402_500_000_000, true)] {
+        set(10_500_000_000 - back);
+        fs = again(fs);
+        let g = fs.create_file(root, format!("{back}")).unwrap();
+        assert_eq!(mtime(&mut fs, g) < last, follows, "{back} ns back");
+    }
+}
+
 /// What an older build sees: it stops before the trailer, so the block it knows is the one with whole seconds.
 #[test]
 fn an_older_reader_sees_the_same_seconds() {
