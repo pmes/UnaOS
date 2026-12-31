@@ -4077,6 +4077,19 @@ fn keyboot_key_root(name: &[u8], password: &[u8]) {
     let _ = (name, password);
 }
 
+/// An administrator signed in at the screen and the disk stands open: the accounts came from an older start partition, or the first
+/// password could not lock it then (no memory, a busy disk). This password locks it, and the words screen follows as it does the first.
+#[cfg(feature = "login")]
+#[allow(dead_code)] // called by the builds that have the login screen
+pub fn lock_open_disk(name: &[u8], password: &[u8]) {
+    #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+    if role_of(name) == Some(Role::Admin) && crate::fs::sysleaf::active() && matches!(crate::fs::unafs::with_unafs_read(|fs| fs.key_slot().is_some_and(|s| s.is_open())), Ok(true)) {
+        keyboot_key_root(name, password);
+    }
+    #[cfg(not(any(target_arch = "aarch64", feature = "unafs")))]
+    let _ = (name, password);
+}
+
 /// KEYBOOT: the recovery words for the glass — `Some` once after the keying, `None` ever after (the screen holds
 /// them until Continue, then drops them: wiped).
 #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
@@ -4115,7 +4128,7 @@ pub fn keyboot_rekey(name: &[u8], old: &[u8], new: &[u8]) {
             return; // not enciphered (or no mount): nothing follows the password
         };
         if slot.is_open() {
-            return keyboot_key_root(name, new); // the first administrator's password did not lock the disk (no memory then, a busy disk): this one does
+            return; // not locked yet: the next sign-in at the screen locks it ([`lock_open_disk`]), where the words can be shown
         }
         let t0 = crate::arch::ms();
         let next = slot.rewrap_password(&::unafs::Unlock::Password(old), new, &mut |b: &mut [u8]| {

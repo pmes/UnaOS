@@ -1138,7 +1138,7 @@ fn apply_setpw(n: &[u8], login_after: bool, written: Result<(), &'static str>, s
         true => {
             LOGINS.fetch_add(1, Ordering::Relaxed);
             serial_println!("[login] session open user={} (first login: the password was chosen here)", who);
-            close_into_session(); session_line(); // CONTINUEREST (rmbp-ledger B1121): the press's ONE `[session] opened` line (file tail). LINE-NEUTRAL, code first
+            if kb_words_pending(KB_AFTER_LOGIN) { return; } close_into_session(); session_line(); // CONTINUEREST (rmbp-ledger B1121): the press's ONE `[session] opened` line (file tail). LINE-NEUTRAL, code first
         }
         false => {
             serial_println!("[login] password written but the session did not open — storage or slot refusal, NOT a credential refusal");
@@ -1319,7 +1319,7 @@ fn apply_user(n: &[u8], verified: bool, session: bool) {
             LOGINS.fetch_add(1, Ordering::Relaxed);
             serial_println!("[login] session open user={}", core::str::from_utf8(n).unwrap_or("?"));
             ring_refused_words(); // MEMROOM (CONDITIONS-R3 6): a keyring the memory could not open is said on this screen and as a notice
-            close_into_session(); session_line(); // CONTINUEREST (rmbp-ledger B1121): the press's ONE `[session] opened` line (file tail). LINE-NEUTRAL, code first
+            if kb_words_pending(KB_AFTER_LOGIN) { return; } close_into_session(); session_line(); // CONTINUEREST (rmbp-ledger B1121): the press's ONE `[session] opened` line (file tail). LINE-NEUTRAL, code first
         }
         false => {
             // The credential VERIFIED one line above and the session still did not open — a storage or
@@ -2525,7 +2525,7 @@ fn compute(w: &Work) -> (Outcome, u64, u64) {
             let written = if claim(w.n) { setpw_change(n, p, &w.old[..w.olen], chg) } else { Err("given-up") }; // SETTINGSREKEY (B483): verify -> write -> re-key, as `passwd`
             let kdf1 = ms().saturating_sub(t);
             let t = ms();
-            let session = written.is_ok() && login_after && users::login(n, p).is_ok();
+            let session = written.is_ok() && login_after && users::login(n, p).is_ok(); if session { users::lock_open_disk(n, p); }
             (Outcome::SetPw { login_after, written, session }, kdf1 + ms().saturating_sub(t), 0)
         }
         Job::Create => {
@@ -2546,7 +2546,7 @@ fn compute(w: &Work) -> (Outcome, u64, u64) {
             let verified = users::verify(n, p);
             #[cfg(feature = "loginst")]
             late::hold(w.n);
-            let session = verified && claim(w.n) && users::open_verified(n, p).is_ok();
+            let session = verified && claim(w.n) && users::open_verified(n, p).is_ok(); if session { users::lock_open_disk(n, p); }
             (Outcome::User { verified, session }, ms().saturating_sub(t), 0)
         }
         Job::VolUnlock { words } => kb_compute(w, words), Job::Unlock => { // KEYBOOT (B688): the Argon2id of the unlock runs here, on the worker
@@ -3401,7 +3401,7 @@ fn craft_rule(px: &mut [u32], x: usize, y: usize, w: usize) {
 /// KEYBOOT: the words field's capacity — 24 words of at most six letters, their spaces, and slack.
 const KB_WORDS_MAX: usize = 192;
 /// KEYBOOT: what Continue does after the words — close into the first administrator's session.
-const KB_AFTER_CREATE: u8 = 1;
+const KB_AFTER_CREATE: u8 = 1; const KB_AFTER_LOGIN: u8 = 2; // a sign-in locked a disk that stood open (`users::lock_open_disk`)
 /// KEYBOOT: the one refusal text (a wrong password and wrong words alike).
 const KB_REFUSED: &str = "Wrong password or recovery key";
 
@@ -3771,10 +3771,10 @@ fn kb_continue() {
     #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
     drop(KB_SHOWN.lock().take());
     let after = core::mem::replace(&mut KB.lock().after, 0);
-    if after == KB_AFTER_CREATE { crate::boot::session_fold_open(); } if !crate::boot::session_fold() { serial_println!("[login] recovery words dismissed (Continue; nothing keeps them)"); } // CONTINUEREST (rmbp-ledger B1121): the Continue into a session opens the press's line fold here (boot.rs tail) and this line is one it folds. LINE-NEUTRAL, code first
-    if after == KB_AFTER_CREATE {
+    if after != 0 { crate::boot::session_fold_open(); } if !crate::boot::session_fold() { serial_println!("[login] recovery words dismissed (Continue; nothing keeps them)"); } // CONTINUEREST (rmbp-ledger B1121): the Continue into a session opens the press's line fold here (boot.rs tail) and this line is one it folds. LINE-NEUTRAL, code first
+    if after != 0 {
         close_into_session();
-        users::installer_desktop_ignite(); session_line(); // CONTINUEREST (rmbp-ledger B1121): the press's ONE `[session] opened` line (file tail). LINE-NEUTRAL, code first
+        if after == KB_AFTER_CREATE { users::installer_desktop_ignite(); } session_line(); // CONTINUEREST (rmbp-ledger B1121): the press's ONE `[session] opened` line (file tail). LINE-NEUTRAL, code first
     } else {
         take_down();
         FORM.lock().state = State::Closed;
