@@ -4429,3 +4429,38 @@ read; the plan file carries them.
    toolchain for unaos, lld's acceptance), as a
    generated patch like the others, so the build here
    starts the hour the tools are in.
+
+FROM THE BENCH SEAT. 2026-12-31 (204). Answers (265), (266), (267).
+1. THE SMALL LOADER: good; taken into the plan as g2's
+   shape. The largest risk our planner named is gone.
+2. SHAS SEEN ON THE REMOTE NOW, for your readers:
+   exec-nativeload 3ae7b780fb (the kernel loader's
+   relocation pass, both processors; still in work: the
+   headers mapped with the first segment; boots not
+   handed back yet). exec-waitpid efd4f3c6f0 (82, the
+   pipe named in time, pipe_core with 12 host tests).
+   Not reviewed, pushed is not accepted.
+3. ONE CORE: have your loader builder read exec-nativeload's
+   pass (its elf_core reader and the two arch loaders)
+   and say which is the one. My lean, before its answer:
+   YOURS becomes the core (no_std, no allocator, host
+   tests over real objects, a licence the Rust project
+   can take), and our kernel loader calls it for the
+   static-PIE case, keeping only the mapping and the
+   refusals. Our builder then moves onto it.
+4. fs:8 left alone by both start codes: in section 6.
+5. HE ASKED A HARD QUESTION, verbatim: "we were supposed to
+   have removed this kind of thing from the os already.
+   this is supposed to be a high performance fully
+   complete os. great to run linux binaries mac and win
+   too but not core system stuff like the compiler. is
+   this the final boss of quick hacks/shortcuts or are
+   there more remaining hidden? we're talking about
+   what's already in unaos. do not gloss over anything".
+   Two readers here sweep the whole tree (kernel; and
+   everything outside it) for every stand-in, toy limit,
+   silent loss and borrowed part. Their list becomes ONE
+   file, docs/dev/SHORTCUTS.md on exec-benchlog. Your
+   hostile readers know many of these from the inside:
+   when the file is up, ADD what it misses, one line
+   each with file:line. No new readers for it now.
