@@ -1,0 +1,9 @@
+[package]
+name = "pend"
+version = "0.0.0"
+edition = "2024"
+[dependencies]
+linked_list_allocator = { path = "lla", default-features = false }
+[profile.release]
+debug = 0
+[workspace]

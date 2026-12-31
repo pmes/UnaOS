@@ -1,0 +1,23 @@
+[package]
+name = "harn"
+version = "0.0.0"
+edition = "2024"
+[features]
+default = ["linuxabi"]
+linuxabi = []
+wc = []
+witness = []
+login = []
+unafs = []
+tegra = []
+baremetal = []
+pi = []
+aarch64_el0 = []
+[dependencies]
+x86_64 = { path = "x86stub" }
+unaos_boot_info = { path = "bootstub" }
+una_abi = { path = "abistub" }
+[profile.release]
+debug = 0
+opt-level = 3
+[workspace]

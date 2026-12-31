@@ -1,0 +1,153 @@
+== books: is every frame charged once and given back?
+   40 rounds x 4000 random calls: pages, books and free bytes back to (0, 0, 1073741824); drift=0
+== reuse: the top table of a zombie nobody waited for
+      serial: [linuxabi] frame pool: first frame 0x103ffff000 (pool 262144 pages = 1024 MiB past the heap)
+   child pid=2 pml4=0x103fbf8000 exits; its parent does not wait; 60 ms pass
+   zombie still in the table: true
+   next child pid=3 pml4=0x103fbf8000 (same frame: true)
+   the kernel asks `who is running` while pid=3 runs -> pid=2 live=false freed=true
+   pid=3 grows: mmap through the kernel goes to pid 2's books; a touch of its own new page:
+      serial: [linuxabi] fault va=0x10040400000 err=0x6 -> NoVma (SIGSEGV)
+   -> resolved=false
+== ranges: munmap makes holes
+      serial: [linuxabi] frame pool: first frame 0x103ffff000 (pool 262144 pages = 1024 MiB past the heap)
+   65530 munmaps: ranges=65531 (VMAS_MOST=65530) list=2 MB of kernel heap, 10.160005ms; frames used=1
+   500000 munmaps: ranges=500001 (VMAS_MOST=65530) list=20 MB of kernel heap, 117.509013ms; frames used=1
+   1000000 munmaps: ranges=1000001 (VMAS_MOST=65530) list=40 MB of kernel heap, 258.589816ms; frames used=1
+   2000000 munmaps: ranges=2000001 (VMAS_MOST=65530) list=80 MB of kernel heap, 476.210552ms; frames used=1
+   heap_low is asked by munmap: never; mmap now says -12
+   its child has exited and was swept (freed=true): the child's record still holds a list of 76 MB (0 ranges); a record is 416 bytes, a range 40
+== tables: a program that owns page tables and no pages
+      serial: [linuxabi] frame pool: first frame 0x107ffff000 (pool 524288 pages = 2048 MiB past the heap)
+   before
+      pid=1 cargo      held=300 MB  its page tables=0 MB
+      pid=2 small      held=0 MB  its page tables=0 MB
+      pool in use=300 MB, room for Linux=1234 MB, free=1746 MB
+   after 228864 touches, each given back with madvise(DONTNEED)
+      pid=1 cargo      held=300 MB  its page tables=0 MB
+      pid=2 small      held=0 MB  its page tables=0 MB
+      pid=3 hog        held=0 MB  its page tables=895 MB
+      pool in use=1196 MB, room for Linux=337 MB, free=849 MB
+   munmap of all of it: 0
+   after munmap
+      pid=1 cargo      held=300 MB  its page tables=0 MB
+      pid=2 small      held=0 MB  its page tables=0 MB
+      pid=3 hog        held=0 MB  its page tables=895 MB
+      pool in use=1196 MB, room for Linux=337 MB, free=849 MB
+   a second one, until all is taken
+      pid=1 cargo      held=300 MB  its page tables=0 MB
+      pid=2 small      held=0 MB  its page tables=0 MB
+      pid=3 hog        held=0 MB  its page tables=895 MB
+      pid=4 hog2       held=0 MB  its page tables=336 MB
+      pool in use=1532 MB, room for Linux=0 MB, free=512 MB
+   now `small` writes one page after another:
+      serial: [linuxabi] memory full: pid=1 ended, held_mib=300 pool_pages=392447 free_mib=512
+      terminal: cargo was stopped: the memory for programs is full. It held 300 MB.
+   after
+      pid=2 small      held=64 MB  its page tables=0 MB
+      pid=3 hog        held=0 MB  its page tables=895 MB
+      pid=4 hog2       held=0 MB  its page tables=336 MB
+      pool in use=1296 MB, room for Linux=236 MB, free=748 MB
+== cow: a parent, idle children, and a larger private holder
+      serial: [linuxabi] frame pool: first frame 0x107ffff000 (pool 524288 pages = 2048 MiB past the heap)
+   full
+      pid=1 parent     held=650 MB  its page tables=1 MB
+      pid=2 child0     held=650 MB  its page tables=1 MB
+      pid=3 child1     held=650 MB  its page tables=1 MB
+      pid=4 child2     held=650 MB  its page tables=1 MB
+      pid=5 child3     held=650 MB  its page tables=1 MB
+      pid=6 child4     held=650 MB  its page tables=1 MB
+      pid=7 child5     held=650 MB  its page tables=1 MB
+      pid=8 child6     held=650 MB  its page tables=1 MB
+      pid=9 child7     held=650 MB  its page tables=1 MB
+      pid=10 child8     held=650 MB  its page tables=1 MB
+      pid=11 child9     held=650 MB  its page tables=1 MB
+      pid=12 private    held=640 MB  its page tables=1 MB
+      pid=13 small      held=227 MB  its page tables=0 MB
+      pool in use=1533 MB, room for Linux=0 MB, free=512 MB
+   small goes on writing:
+      terminal: child9 was stopped: the memory for programs is full. It held 650 MB.
+      ended 1 so far; that freed 1312 KB
+      terminal: child8 was stopped: the memory for programs is full. It held 650 MB.
+      ended 2 so far; that freed 1312 KB
+      terminal: child7 was stopped: the memory for programs is full. It held 650 MB.
+      ended 3 so far; that freed 1312 KB
+      terminal: child6 was stopped: the memory for programs is full. It held 650 MB.
+      ended 4 so far; that freed 1312 KB
+      terminal: child5 was stopped: the memory for programs is full. It held 650 MB.
+      ended 5 so far; that freed 1312 KB
+      terminal: child4 was stopped: the memory for programs is full. It held 650 MB.
+      ended 6 so far; that freed 1312 KB
+      terminal: child3 was stopped: the memory for programs is full. It held 650 MB.
+      ended 7 so far; that freed 1312 KB
+      terminal: child2 was stopped: the memory for programs is full. It held 650 MB.
+      ended 8 so far; that freed 1312 KB
+      terminal: child1 was stopped: the memory for programs is full. It held 650 MB.
+      ended 9 so far; that freed 1312 KB
+      terminal: child0 was stopped: the memory for programs is full. It held 650 MB.
+      ended 10 so far; that freed 1312 KB
+      terminal: parent was stopped: the memory for programs is full. It held 650 MB.
+      ended 11 so far; that freed 668216 KB
+   after
+      pid=12 private    held=640 MB  its page tables=1 MB
+      pid=13 small      held=239 MB  its page tables=0 MB
+      pool in use=881 MB, room for Linux=652 MB, free=1164 MB
+== exec: a small program starts another while memory is full and a large one holds it
+   full
+      pid=1 big        held=1529 MB  its page tables=3 MB
+      pid=2 sh         held=0 MB  its page tables=0 MB
+      pool in use=1533 MB, room for Linux=0 MB, free=512 MB
+   execve: old image gone, 0 of 128 stack pages mapped, programs ended to make room: 0; `big` lives: true
+== threads: what a thread's exit leaves on its abandoned stack (thread.rs:373-376, the same expression)
+   1000 threads started and ended one after another: 5 MB left behind (entries kept in THREADS: 1001)
+   2000 threads started and ended one after another: 20 MB left behind (entries kept in THREADS: 2001)
+   4000 threads started and ended one after another: 82 MB left behind (entries kept in THREADS: 4001)
+   8000 threads started and ended one after another: 329 MB left behind (entries kept in THREADS: 8001)
+== frag: whole 2 MiB pieces after a large run, when one page in 512 stays (kept pages of files)
+   the run took 1533 MB and stopped at 512 MB free (reserve 512 MB)
+   it ends; 768 pages (3 MB) are kept: free=2042 MB
+   2 MiB pieces a window surface can have: 256 = 512 MB
+== scan: what one page costs as the pool fills (one lock, interrupts off)
+     1% of 8 GiB taken:     660 ns a page
+    10% of 8 GiB taken:    2088 ns a page
+    25% of 8 GiB taken:   23168 ns a page
+    50% of 8 GiB taken:   49480 ns a page
+    75% of 8 GiB taken:   75293 ns a page
+    90% of 8 GiB taken:   78712 ns a page
+   whole fill 79.17711563s
+== long: work done in one call with interrupts off, no pause in it
+      serial: [linuxabi] frame pool: first frame 0x10bffff000 (pool 786432 pages = 3072 MiB past the heap)
+   fork of 1 GiB: 12.973126ms
+   sweep of that child (in another program's call): 5.376679ms
+   munmap of 1 GiB: 18.199278ms
+byte 0x61, no newline; heap 256 MiB, 139 MiB in use by the rest of the kernel
+  written 4 KB, kernel String holds 4 KB, capacity 4 KB
+  written 8 KB, kernel String holds 8 KB, capacity 8 KB
+  written 12 KB, kernel String holds 12 KB, capacity 16 KB
+  written 20 KB, kernel String holds 20 KB, capacity 32 KB
+  written 36 KB, kernel String holds 36 KB, capacity 64 KB
+  written 68 KB, kernel String holds 68 KB, capacity 128 KB
+  written 132 KB, kernel String holds 132 KB, capacity 256 KB
+  written 260 KB, kernel String holds 260 KB, capacity 512 KB
+  written 516 KB, kernel String holds 516 KB, capacity 1024 KB
+  written 1028 KB, kernel String holds 1028 KB, capacity 2048 KB
+  written 2052 KB, kernel String holds 2052 KB, capacity 4096 KB
+  written 4100 KB, kernel String holds 4100 KB, capacity 8192 KB
+  written 8196 KB, kernel String holds 8196 KB, capacity 16384 KB
+  written 16388 KB, kernel String holds 16388 KB, capacity 32768 KB
+memory allocation of 67108864 bytes failed
+byte 0xff, no newline; heap 256 MiB, 139 MiB in use by the rest of the kernel
+  written 4 KB, kernel String holds 12 KB, capacity 12 KB
+  written 8 KB, kernel String holds 24 KB, capacity 24 KB
+  written 12 KB, kernel String holds 36 KB, capacity 48 KB
+  written 20 KB, kernel String holds 60 KB, capacity 96 KB
+  written 36 KB, kernel String holds 108 KB, capacity 192 KB
+  written 68 KB, kernel String holds 204 KB, capacity 384 KB
+  written 132 KB, kernel String holds 396 KB, capacity 768 KB
+  written 260 KB, kernel String holds 780 KB, capacity 1536 KB
+  written 516 KB, kernel String holds 1548 KB, capacity 3072 KB
+  written 1028 KB, kernel String holds 3084 KB, capacity 6144 KB
+  written 2052 KB, kernel String holds 6156 KB, capacity 12288 KB
+  written 4100 KB, kernel String holds 12300 KB, capacity 24576 KB
+  written 8196 KB, kernel String holds 24588 KB, capacity 49152 KB
+memory allocation of 100663296 bytes failed
