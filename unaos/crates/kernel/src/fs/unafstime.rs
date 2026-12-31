@@ -8,9 +8,9 @@
 //! without it a `no_std` build stamps 0. [`install_clock_hook`] runs at every mount attempt
 //! (`fs/unafs.rs` `mount_on`, beside the warn hook) and is idempotent.
 //!
-//! The hook is called INSIDE `with_unafs`'s masked `MOUNT` hold, so it must never spin: it reads
-//! [`crate::clock::try_unix_fine`] and, on a momentarily contended anchor, answers the last second it
-//! saw (never a guess past it). An unanchored clock answers 0: the volume's stamps go on from its last one, and on a volume that has
+//! The hook is called INSIDE `with_unafs`'s masked `MOUNT` hold, so it must never wait without a bound: it looks at the
+//! clock's lock [`LOOKS`] times and, if it is held at each, says that it has no reading (`Now::UNREAD`): the volume goes on from its last
+//! time by one nanosecond. Never a second it remembers: the clock may have been corrected since (SR10904). An unanchored clock answers 0: the volume's stamps go on from its last one, and on a volume that has
 //! none from the day this kernel was made ([`BUILT`], SR10905), so an edit is still newer than what was made before it. Such a
 //! date is a lower bound of the real one. Only a clock set by a person or a time server
 //! may take a volume's time back.
@@ -19,14 +19,14 @@
 //! native object's ctime through `UnaFS::stat` (`vfs::Stat` gains no field: keep-both fold).
 
 #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
-use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use core::sync::atomic::{AtomicBool, Ordering};
 
 #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
 static INSTALLED: AtomicBool = AtomicBool::new(false);
 #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
-static LAST_SECS: AtomicU64 = AtomicU64::new(0);
+const LOOKS: u32 = 200;
 
-/// The hook body: unix seconds, never blocking.
+/// The hook body: one reading, or that there is none; bounded.
 #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
 fn kernel_now() -> ::unafs::clock::Now {
     use crate::clock::ClockSource;
@@ -35,18 +35,18 @@ fn kernel_now() -> ::unafs::clock::Now {
     if let secs @ 1.. = HOLD.load(Ordering::Relaxed) {
         return Now { at: Stamp { secs, ns: 0 }, fine: true, sure: false };
     }
-    match crate::clock::try_unix_fine() {
-        Some((secs, ns, source)) => {
-            LAST_SECS.fetch_max(secs, Ordering::Relaxed);
+    match crate::clock::unix_fine_within(LOOKS) {
+        Some(Some((secs, ns, source))) => {
             Now { at: Stamp { secs, ns }, fine: true, sure: matches!(source, ClockSource::Manual | ClockSource::Sntp { .. }) }
         }
-        None => Now { at: Stamp { secs: LAST_SECS.load(Ordering::Relaxed), ns: 0 }, fine: true, sure: false },
+        Some(None) => Now { at: Stamp::default(), fine: true, sure: false }, // no clock is set
+        None => Now::UNREAD,
     }
 }
 
 /// A test holds the volumes' clock at this second; 0 = it runs.
 #[cfg(all(feature = "witness", any(target_arch = "aarch64", feature = "unafs")))]
-pub static HOLD: AtomicU64 = AtomicU64::new(0);
+pub static HOLD: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 
 /// The day of this kernel's commit in unix seconds (`UNAOS_GIT_DATE`, from arroyo); 0 = built without it, and the crate's own floor stands.
 #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
@@ -67,9 +67,6 @@ const BUILT: u64 = {
 #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
 pub fn install_clock_hook() {
     if !INSTALLED.swap(true, Ordering::AcqRel) {
-        if let Some(s) = crate::clock::try_unix_now() {
-            LAST_SECS.store(s, Ordering::Relaxed);
-        }
         ::unafs::clock::set_floor(BUILT);
         ::unafs::clock::set_fine_clock_hook(kernel_now);
     }

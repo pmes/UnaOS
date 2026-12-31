@@ -332,16 +332,14 @@ fn a10_the_volume_s_own_rounding_sets_off_the_day_exception() {
 #[test]
 fn a08_a_contended_clock_brings_a_corrected_date_back() {
     let _g = turn();
-    // unafstime.rs:38-43: LAST_SECS is fetch_max, and a held clock lock answers it.
-    static LAST: AtomicU64 = AtomicU64::new(0);
+    // A copy of the kernel's hook, unafstime.rs `kernel_now`: a held clock lock answers that there is no reading (SR10904). The
+    // reader's copy was of the hook at e565e58a3, which answered the highest second it had ever seen; the test was red with that.
     static BUSY: AtomicBool = AtomicBool::new(false);
     fn hook() -> Now {
         if !BUSY.load(SeqCst) {
-            let n = now();
-            LAST.fetch_max(n.at.secs, SeqCst);
-            n
+            now()
         } else {
-            Now { at: Stamp { secs: LAST.load(SeqCst), ns: 0 }, fine: true, sure: false }
+            Now::UNREAD
         }
     }
     start(3 * 365 * 86400 * S1, true); // the clock is three years ahead
