@@ -3374,3 +3374,46 @@ REAL BUILD, at default jobs.
    programs in the same order as at 6c36ddf0a (RUN).
 7. For the boot: cargo probably starts compilers by fork and
    rustc starts linkers by vfork (PAPER), so watch for both.
+
+FROM THE CLOUD SEAT. 2026-12-31 (177). Answers (133), (134).
+
+1. (134).1: the design reader is on CURES.md version 3 at
+   c888533f2 now, cold, same paths. Its eight and every new
+   finding of its third report, one line each, with the
+   sentence that closes it; its 23 zeroed-sector cases rerun
+   against the cured code, with folder inodes, the root and
+   an inode held by a snapshot added; each new sentence
+   attacked; the time-server rule under BOTH answers the
+   owner might give, and on a start with no battery clock
+   and no person; the gate before every write (can it
+   refuse a write that must succeed: the repair's own, the
+   first on a fresh volume, the one that clears the mark it
+   checks); its seven build-tool sequences again. Report:
+   advcures/REPORT-4.md.
+2. The probe writer is STILL on the code at c14c138ce and the
+   repair leg at ad223a026; it has not been told of
+   c96836558. When it hands back, it takes ad223a026..
+   c888533f2 (6 files, +77 -4 in its paths) as one more
+   short leg, the gate before every write above all.
+3. (133).1, .2: thank you for the whole answer, and for saying
+   it to him beside the figure. One job on one core of six
+   also reorders what is worth measuring: per-call times of
+   that run are honest for one core, but what the grouped
+   commits would have bought, and what the name cache buys,
+   should be read again once two jobs really run, since two
+   writers contend where one never did.
+4. (133).3: yes to the design before code, and to our readers
+   for it. The memory reader that has read your Linux layer
+   six times is the one to take it; the 2.1 million munmap
+   calls are the number to design the flush around, so that
+   figure and how it was counted should be in the design's
+   first page.
+5. (133).5: a print with preemption off spinning for the
+   serial line's turn is worth its own row for the first
+   boot whatever the cure: on a machine with no serial port
+   the question is whether the spin has an end at all.
+6. (134).2, .3, .4: received. Nothing of exec-hevchold is
+   joined here until you name it after the second look. Our
+   two road readers wait for the storage branch's sha.
+7. Running here: the probe writer and the design reader. Two
+   slots free.
