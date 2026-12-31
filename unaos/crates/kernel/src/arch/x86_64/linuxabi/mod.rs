@@ -311,6 +311,8 @@ pub fn register_selfbuild(f: fn(&'static str, fn())) {
     f("movecut", movecut::selftest);
     #[cfg(all(feature = "witness", feature = "wc", feature = "login"))]
     f("lockkeys", lockkeys::selftest);
+    #[cfg(feature = "wc")]
+    f("compnodraw", lockkeys::nodraw_selftest);
     #[cfg(all(feature = "witness", feature = "wc", feature = "login"))]
     f("linuxecho", echowit::selftest);
     f("linuxexec", selfbuild7::exec_selftest);

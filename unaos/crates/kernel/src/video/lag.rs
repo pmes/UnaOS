@@ -896,9 +896,9 @@ fn sec_roll(now_ms: u64) {
     }
     let pct = strand_pct(sd, fr);
     serial_println!(
-        ":: INPUTSTALL: key_queue_max_ms={} comp_max_ms={} hid_gap_max_ms={} strand_pct={} bound={} -> {} :: events={} frames={} strands={} strand_bound_pct={} span={}s steal_ms={}",
+        ":: INPUTSTALL: key_queue_max_ms={} comp_max_ms={} hid_gap_max_ms={} strand_pct={} bound={} -> {} :: events={} frames={} strands={} strand_bound_pct={} span={}s steal_ms={} nodraw={}",
         kq, cm, hg, pct, STALL_MS, crate::tests::boot_word(verdict(kq, cm, hg, pct)), // SMALLFIX7 (B501): the minute's line is a record before the deferral point
-        ev, fr, sd, STRAND_PCT_BOUND, now_ms.saturating_sub(m0) / 1000, minute_stolen
+        ev, fr, sd, STRAND_PCT_BOUND, now_ms.saturating_sub(m0) / 1000, minute_stolen, MIN_NODRAW.swap(0, Relaxed)
     );
 }
 
@@ -1600,7 +1600,22 @@ pub fn key_done() {
         let _ = RT_DREW[C_KEY].compare_exchange(0, now.max(1), Relaxed, Relaxed);
         rt_finish(C_KEY, now);
         RT_NODRAW.fetch_add(1, Relaxed);
+        MIN_NODRAW.fetch_add(1, Relaxed);
     }
+}
+
+/// COMPNODRAW (SR11066): this minute's keys that drew nothing; they are no part of `comp_max_ms`.
+static MIN_NODRAW: AtomicU32 = AtomicU32::new(0);
+
+/// `tests compnodraw`: a key's timing is still open; and the keys that drew nothing, since boot.
+#[cfg(all(target_arch = "x86_64", feature = "wc"))]
+pub fn key_waits() -> bool {
+    SLOTS[C_KEY].stage.load(Acquire) != IDLE
+}
+
+#[cfg(all(target_arch = "x86_64", feature = "wc"))]
+pub fn nodraw() -> u32 {
+    RT_NODRAW.load(Relaxed)
 }
 
 /// A key was drawn on the plain shell layer (no desktop) and waits for that layer's own render.
@@ -1618,8 +1633,8 @@ pub fn layer_owes() {
 /// That layer has been rendered: the key is on the glass, and its timing ends here.
 #[cfg(all(target_arch = "x86_64", feature = "wc"))]
 pub fn layer_drawn() {
-    if !LAYER_OWED.swap(false, AcqRel) || !KEY_OWNS[C_KEY].swap(false, AcqRel) {
-        return;
+    if !LAYER_OWED.swap(false, AcqRel) {
+        return; // COMPNODRAW (SR11066): not whose key was last: of two in one burst the second is not timed, and the first one's frame is this one too
     }
     let s = &SLOTS[C_KEY];
     let now = now_us();

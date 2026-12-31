@@ -5,6 +5,7 @@ heapwalk @30
 sleepwake @60
 linuxexec @90
 lockkeys @400
+compnodraw @60
 linuxecho @60
 linuxjobs @90
 linuxmem @900

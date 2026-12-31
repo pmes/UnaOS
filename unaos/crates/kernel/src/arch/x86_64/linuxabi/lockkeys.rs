@@ -176,6 +176,38 @@ fn close_leg() -> (u64, bool, u64) {
     out
 }
 
+/// `tests compnodraw` (LEDGER SR11066): in an idle shell window every key's timing ends, soon: ten bursts of four keys that are drawn together, and ten
+/// Backspaces on the empty line, which draw nothing and are counted apart.
+/// `:: COMPNODRAW: burst=10/10 empty=10/10 nodraw=<n> longest_ms=<n> -> PASS|FAIL ::`
+pub fn nodraw_selftest() {
+    use crate::video::lag::{key_waits, nodraw};
+    let ended = |longest: &mut u64| {
+        let t0 = crate::arch::ms();
+        let ok = wait(1000, || !key_waits());
+        *longest = (*longest).max(crate::arch::ms() - t0);
+        ok as u32
+    };
+    let (mut burst, mut empty, mut longest) = (0, 0, 0);
+    wait(3000, || !key_waits());
+    for _ in 0..10 {
+        for _ in 0..4 {
+            crate::pal::push_event(crate::pal::Event::Key(b'z'));
+        }
+        sleep_ms(20); // the first is on its way
+        burst += ended(&mut longest);
+        typed(&[8; 4]);
+        wait(3000, || !key_waits());
+    }
+    let n = nodraw();
+    for _ in 0..10 {
+        typed(b"\x08");
+        empty += ended(&mut longest);
+    }
+    let n = nodraw() - n;
+    let pass = burst == 10 && empty == 10 && n == 10;
+    serial_println!(":: COMPNODRAW: burst={}/10 empty={}/10 nodraw={} longest_ms={} -> {} ::", burst, empty, n, longest, if pass { "PASS" } else { "FAIL" });
+}
+
 pub fn selftest() {
     if !me() || !users::verify(ME, PW) || lock::active() || login::is_open() {
         serial_println!(":: LOCKKEYS: -> SKIP reason=not-the-test-account ::");
