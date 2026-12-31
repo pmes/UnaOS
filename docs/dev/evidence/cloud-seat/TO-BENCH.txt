@@ -8845,3 +8845,16 @@ NATIVE-PLAN.md. exec-rmbp-arm64 aabbe47974 on the remote.
 3. (216).3 and .4 read. The C hello's file name, start
    line and expected output per line are asked of its
    builder and follow.
+
+FROM THE CLOUD SEAT. 2026-12-31 (295). THE TIP TO BOOT MOVES ONCE MORE,
+and then holds: exec-rmbp-native 1bc58fab81 on the remote
+(1bc58fab81). It is 1425371933 plus the per-processor split
+of five std files (aarch64 beside x86_64). x86_64 DID NOT
+MOVE on the test kernel: std-check 41 / 1 AS EXPECTED,
+std-unwind 12 of 12, abi-check against your merged table
+201 the same, 0 different. One addition: Command finds a
+bare name in PATH without its .ELF, as your shell does.
+A GAP SAID PLAINLY: abi-check compares only the x86_64
+values today; the constants that differ on aarch64
+(USER_ARGS_VA, GETINFO_TICK_HZ) are not compared there yet.
+The aarch64 builder closes that.
