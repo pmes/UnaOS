@@ -103,6 +103,7 @@ pub const QUERY_TID: u64 = 3;
 pub const SYS_SPAWN_REQ: u64 = 83;
 pub const SYS_PIPE: u64 = 84;
 pub const SYS_STOP_HANDLE: u64 = 85;
+pub const SYS_STOP: u64 = 86;
 pub const SYS_POLL: u64 = 89;
 pub const SYS_START_INFO: u64 = 117;
 
@@ -128,7 +129,13 @@ pub struct SpawnReq {
     pub cwd: SpawnArg,
     /// The caller's handles, or `HANDLE_NULL`.
     pub stdio: [u64; 3],
+    /// `extra_len` `SpawnHandle`s, no `child` twice.
+    pub extra: u64,
+    pub extra_len: u64,
 }
+/// The length of a `SpawnReq` without its last two fields. A kernel that does not know them answers
+/// `EINVAL` for the whole.
+pub const SPAWN_REQ_LEN_1: usize = 88;
 /// One more handle for a child: a duplicate of the caller's `handle`, as the child's number `child`
 /// (3 or more, below 1024).
 #[repr(C)]
@@ -137,19 +144,8 @@ pub struct SpawnHandle {
     pub child: u64,
     pub handle: u64,
 }
-/// What `SYS_SPAWN_REQ` reads, by its length, for a child that gets more than three handles.
-///
-/// A kernel that does not know it answers `EINVAL`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub struct SpawnReqExtra {
-    pub req: SpawnReq,
-    /// `extra_len` `SpawnHandle`s, no `child` twice.
-    pub extra: u64,
-    pub extra_len: u64,
-}
 /// The most that a child's words and variables may be together, each with a zero byte at its end.
-pub const SPAWN_BYTES_MAX: usize = 2 * 1024 * 1024;
+pub const SPAWN_WORDS_MAX: usize = 2 * 1024 * 1024;
 /// Reads end at once; writes are taken and thrown away.
 pub const HANDLE_NULL: u64 = u64::MAX;
 
@@ -199,9 +195,9 @@ pub const SYS_FILE_FLAGS: u64 = 120;
 pub const FILE_LOCK_SHARED: u64 = 1;
 pub const FILE_LOCK_EXCLUSIVE: u64 = 2;
 /// The two above, but `EAGAIN` instead of waiting.
-pub const FILE_TRY_LOCK_SHARED: u64 = 3;
-pub const FILE_TRY_LOCK_EXCLUSIVE: u64 = 4;
-pub const FILE_UNLOCK: u64 = 5;
+pub const FILE_LOCK_TRY_SHARED: u64 = 3;
+pub const FILE_LOCK_TRY_EXCLUSIVE: u64 = 4;
+pub const FILE_LOCK_UNLOCK: u64 = 5;
 
 /// A flag of `SYS_FILE_FLAGS`: what would wait answers `EAGAIN`.
 pub const FILE_FLAG_NOWAIT: u64 = 1;
@@ -363,6 +359,7 @@ pub const CALLS: &[(u64, &str, &[&str])] = &[
     (SYS_SPAWN_REQ, "SYS_SPAWN_REQ", &["req", "len"]),
     (SYS_PIPE, "SYS_PIPE", &["out"]),
     (SYS_STOP_HANDLE, "SYS_STOP_HANDLE", &[]),
+    (SYS_STOP, "SYS_STOP", &["pid"]),
     (SYS_POLL, "SYS_POLL", &["items", "count", "ns"]),
     (SYS_THREAD_PTR, "SYS_THREAD_PTR", &["op", "value"]),
     (SYS_THREAD_START, "SYS_THREAD_START", &["desc", "len"]),

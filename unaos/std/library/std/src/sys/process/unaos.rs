@@ -174,7 +174,7 @@ impl Command {
             .collect();
         let args = spawn_args(&self.args)?;
         let vars = spawn_args(&vars)?;
-        if args.iter().chain(&vars).map(|a| a.len as usize + 1).sum::<usize>() > SPAWN_BYTES_MAX {
+        if args.iter().chain(&vars).map(|a| a.len as usize + 1).sum::<usize>() > SPAWN_WORDS_MAX {
             return Err(pal::os_err(E2BIG));
         }
 
@@ -182,15 +182,6 @@ impl Command {
         let stdin = self.stdin.as_ref().unwrap_or(default_in).open(0)?;
         let stdout = self.stdout.as_ref().unwrap_or(&default).open(1)?;
         let stderr = self.stderr.as_ref().unwrap_or(&default).open(2)?;
-        let req = SpawnReq {
-            path: spawn_arg(path.as_bytes()),
-            args: args.as_ptr() as u64,
-            args_len: args.len() as u64,
-            env: vars.as_ptr() as u64,
-            env_len: vars.len() as u64,
-            cwd: spawn_arg(cwd.as_bytes()),
-            stdio: [stdin.child, stdout.child, stderr.child],
-        };
         let extra: Vec<SpawnHandle> = self
             .handles
             .iter()
@@ -199,7 +190,17 @@ impl Command {
         // SAFETY: all of it is readable and outlives the call. The child's ends of the pipes close
         // here when this function returns: the child has its own by then.
         let pid = cvt(unsafe {
-            if extra.is_empty() { abi::spawn(&req) } else { abi::spawn_extra(&req, &extra) }
+            abi::spawn(&SpawnReq {
+                path: spawn_arg(path.as_bytes()),
+                args: args.as_ptr() as u64,
+                args_len: args.len() as u64,
+                env: vars.as_ptr() as u64,
+                env_len: vars.len() as u64,
+                cwd: spawn_arg(cwd.as_bytes()),
+                stdio: [stdin.child, stdout.child, stderr.child],
+                extra: extra.as_ptr() as u64,
+                extra_len: extra.len() as u64,
+            })
         })?;
         let pipes = StdioPipes { stdin: stdin.ours, stdout: stdout.ours, stderr: stderr.ours };
         Ok((Process { pid, ended: None }, pipes))
@@ -389,6 +390,16 @@ impl Process {
             return Ok(());
         }
         match abi::kill(self.pid) {
+            ESRCH => Ok(()), // it has already ended
+            r => cvt(r).map(drop),
+        }
+    }
+
+    pub fn stop(&self) -> io::Result<()> {
+        if self.ended.is_some() {
+            return Ok(());
+        }
+        match abi::stop(self.pid) {
             ESRCH => Ok(()), // it has already ended
             r => cvt(r).map(drop),
         }

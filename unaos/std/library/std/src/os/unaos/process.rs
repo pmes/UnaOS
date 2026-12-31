@@ -4,8 +4,8 @@
 #![stable(feature = "rust1", since = "1.0.0")]
 
 use crate::os::unaos::io::{OwnedHandle, RawHandle};
-use crate::process;
-use crate::sys::AsInnerMut;
+use crate::sys::{AsInner, AsInnerMut};
+use crate::{io, process};
 
 /// UnaOS-specific extensions to the [`process::Command`] builder.
 #[stable(feature = "process_extensions", since = "1.2.0")]
@@ -35,5 +35,26 @@ impl CommandExt for process::Command {
     ) -> &mut process::Command {
         self.as_inner_mut().handle(child, handle.into());
         self
+    }
+}
+
+/// UnaOS-specific extensions to [`process::Child`].
+#[stable(feature = "process_extensions", since = "1.2.0")]
+pub impl(self) trait ChildExt {
+    /// Asks the child, and every program that comes from it, to stop, as Ctrl-C does.
+    ///
+    /// A program that has said that it wants to know is told, and may first finish what it does or
+    /// go on. Any other is ended. [`Child::kill`] ends the child in every case. If the child has
+    /// already ended, `Ok(())` is returned.
+    ///
+    /// [`Child::kill`]: process::Child::kill
+    #[stable(feature = "process_extensions", since = "1.2.0")]
+    fn stop(&self) -> io::Result<()>;
+}
+
+#[stable(feature = "process_extensions", since = "1.2.0")]
+impl ChildExt for process::Child {
+    fn stop(&self) -> io::Result<()> {
+        self.as_inner().stop()
     }
 }

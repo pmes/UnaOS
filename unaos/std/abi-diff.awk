@@ -23,7 +23,7 @@
 BEGIN {
     # The call that takes each struct.
     split("WaitStatus SYS_WAIT_PID ThreadStart SYS_THREAD_START SpawnReq SYS_SPAWN_REQ SpawnArg SYS_SPAWN_REQ " \
-          "SpawnReqExtra SYS_SPAWN_REQ SpawnHandle SYS_SPAWN_REQ " \
+          "SpawnHandle SYS_SPAWN_REQ " \
           "PollItem SYS_POLL FileStat SYS_FILE_STAT ListEntry SYS_FILE_LIST FileTimes SYS_FILE_SET_TIMES", u, " ")
     for (i = 1; i in u; i += 2) call_of[u[i]] = " (" u[i + 1] ")"
     if (side == "") side = "the copy"

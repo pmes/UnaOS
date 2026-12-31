@@ -37,27 +37,15 @@ fn path_call<const N: u64>(path: &str) -> i64 {
 
 // ---- children and pipes ----
 
-/// Start a program. Its pid. It has duplicates of the three handles of `stdio` as its 0, 1 and 2
-/// and no others, and all that concerns it is in place before it runs.
+/// Start a program. Its pid. It has duplicates of the three handles of `stdio` as its 0, 1 and 2,
+/// those of `extra`, and no others, and all that concerns it is in place before it runs.
 ///
 /// # Safety
 /// What `req` points to is readable.
 pub unsafe fn spawn(req: &SpawnReq) -> i64 {
+    let len = if req.extra_len == 0 { SPAWN_REQ_LEN_1 } else { size_of::<SpawnReq>() };
     // SAFETY: the caller answers for what is in it.
-    unsafe { call::<SYS_SPAWN_REQ, 2>([req as *const _ as u64, size_of::<SpawnReq>() as u64]) }
-}
-
-/// Start a program that gets `extra` handles beside its three streams.
-///
-/// # Safety
-///
-/// As `spawn`.
-pub unsafe fn spawn_extra(req: &SpawnReq, extra: &[SpawnHandle]) -> i64 {
-    let (at, n) = (extra.as_ptr() as u64, extra.len() as u64);
-    let req = SpawnReqExtra { req: *req, extra: at, extra_len: n };
-    let len = size_of::<SpawnReqExtra>() as u64;
-    // SAFETY: the caller answers for what is in it.
-    unsafe { call::<SYS_SPAWN_REQ, 2>([&raw const req as u64, len]) }
+    unsafe { call::<SYS_SPAWN_REQ, 2>([req as *const _ as u64, len as u64]) }
 }
 
 /// How a child ended, into `out`. With `WAIT_NOHANG`, `EAGAIN` while it runs.
@@ -72,8 +60,16 @@ pub fn kill(pid: u64) -> i64 {
     unsafe { call::<SYS_KILL, 1>([pid]) }
 }
 
-/// A handle on which the kernel says that this program was asked to stop (Ctrl-C): one record to
-/// read for each time, and `poll` waits for it. A program that never made one is ended instead.
+/// Ask a child, and every program that comes from it, to stop. Those with a `stop_handle` are told;
+/// the others are ended.
+pub fn stop(pid: u64) -> i64 {
+    // SAFETY: no pointers.
+    unsafe { call::<SYS_STOP, 1>([pid]) }
+}
+
+/// A handle on which the kernel says that this program was asked to stop, by Ctrl-C or `stop`: for
+/// each time one record of 8 bytes to read, its number from 1 up. `poll` waits for it too. A
+/// program without one is ended instead, also after it has closed the last.
 pub fn stop_handle() -> i64 {
     // SAFETY: no pointers.
     unsafe { call::<SYS_STOP_HANDLE, 0>([]) }
@@ -311,9 +307,9 @@ pub fn sync(handle: u64) -> i64 {
     unsafe { call::<SYS_FILE_SYNC, 1>([handle]) }
 }
 
-/// Lock the file that `handle` is, or give the lock back: `FILE_LOCK_*`, `FILE_TRY_LOCK_*` and
-/// `FILE_UNLOCK`. The lock belongs to what is open, so duplicates share it, and it ends with the
-/// last of them. It hinders nothing but other locks.
+/// Lock the file that `handle` is, or give the lock back: `FILE_LOCK_*`, `FILE_LOCK_TRY_*` and
+/// `FILE_LOCK_UNLOCK`. The lock belongs to what is open, so duplicates share it, and it ends with
+/// the last of them. It hinders nothing but other locks.
 pub fn lock(handle: u64, op: u64) -> i64 {
     // SAFETY: no pointers.
     unsafe { call::<SYS_FILE_LOCK, 2>([handle, op]) }

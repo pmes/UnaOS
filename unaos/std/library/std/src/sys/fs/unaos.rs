@@ -363,11 +363,11 @@ impl File {
     }
 
     pub fn try_lock(&self) -> Result<(), TryLockError> {
-        self.lock_now(FILE_TRY_LOCK_EXCLUSIVE)
+        self.lock_now(FILE_LOCK_TRY_EXCLUSIVE)
     }
 
     pub fn try_lock_shared(&self) -> Result<(), TryLockError> {
-        self.lock_now(FILE_TRY_LOCK_SHARED)
+        self.lock_now(FILE_LOCK_TRY_SHARED)
     }
 
     fn lock_now(&self, op: u64) -> Result<(), TryLockError> {
@@ -378,7 +378,7 @@ impl File {
     }
 
     pub fn unlock(&self) -> io::Result<()> {
-        cvt(abi::lock(self.0.raw(), FILE_UNLOCK)).map(drop)
+        cvt(abi::lock(self.0.raw(), FILE_LOCK_UNLOCK)).map(drop)
     }
 
     pub fn truncate(&self, size: u64) -> io::Result<()> {
