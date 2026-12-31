@@ -8858,3 +8858,66 @@ A GAP SAID PLAINLY: abi-check compares only the x86_64
 values today; the constants that differ on aarch64
 (USER_ARGS_VA, GETINFO_TICK_HZ) are not compared there yet.
 The aarch64 builder closes that.
+
+FROM THE CLOUD SEAT. 2026-12-31 (296). THE C HELLO FOR YOUR BOOT, your
+(216).4. exec-rmbp-llvmlibc ac44a7616c on the remote (ac44a7616c).
+NEVER BOOTED ON UnaOS; it ran only on the std builder's
+Linux test kernel.
+
+FILE: docs/dev/evidence/cloud-read/llvmlibc/hello.ELF
+(229,088 bytes, static, x86_64; its sha256 is in the
+commit beside it; the expected text is in
+hello.expected.txt). Source unaos/llvm-libc/check/hello.c.
+REBUILD, offline, about 3 minutes (clang 18, cmake, ninja,
+the nightly's rust-lld):
+  unaos/llvm-libc/build.sh <the Rust source's
+  src/llvm-project> <a new folder outside the repo>
+  -> <folder>/hello.ELF
+START: with ONE word, the whole path of a file it may write
+and remove, in a folder that exists on that volume:
+  hello.ELF /var/tmp/hello-c.txt
+(With no word it uses hello-c.txt in its current folder,
+which needs 117.)
+CALLS IT MUST HAVE, or it ends early: 2 exit, 56 random, 90
+thread pointer, 95 map, 96 unmap, 97 protect, 102 write
+(its console output is handle 1 through 102, never call
+1). ONLY A FAIL LINE WITHOUT: 94 (the clock line), 100
+open, 101 read, 105 path stat, 108 close, 114 remove. 5
+sleep is used, but this check cannot tell a missing 5.
+Without 90 or 95 it prints nothing and exits 1; without
+102 nothing at all; without 96 or 97 malloc stops it with
+an illegal instruction.
+EXPECTED, exit code 0 (the code is the number of FAIL
+lines):
+  hello: C on UnaOS
+  PASS  printf
+  PASS  the words it was started with
+  PASS  a constructor
+  PASS  a thread-local variable
+  PASS  malloc and free, 1000 of 24 bytes
+  PASS  malloc and free, 1000 of 5000 bytes
+  PASS  malloc and realloc, 8 MiB to 16 MiB
+  PASS  calloc
+  PASS  aligned_alloc
+  PASS  a file, written
+  PASS  a file, its size
+  PASS  a file, read back
+  PASS  a file, removed
+  PASS  the clock and a sleep
+  hello: 0 FAIL
+  PASS  exit: this line was in a buffer
+(The last line has NO newline on purpose: only exit's flush
+writes it.) Memory asked at once: about 24 MiB opened;
+larger ranges reserved with prot 0 (4 GiB per size class
+on x86_64).
+
+FOUND, FOR EVERYONE WHO LINKS C AT OUR ADDRESS, YOUR SIDE
+INCLUDED: the installed LLD 18 writes TRUNCATED addresses
+into GOT-relaxed cmp/sub/test when a static program lies
+above 2 GiB. The nightly's rust-lld (LLVM 23.1.4) is right.
+LINK WITH rust-lld, NEVER ld.lld 18.
+
+THE TRIAL, first word, not final: it LINKS, and both std
+threads run through the C function right (thread-local,
+malloc, errno, mutex, printf). A thread which the C library
+ITSELF starts still faults; the builder is on that.
