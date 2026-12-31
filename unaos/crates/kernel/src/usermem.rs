@@ -324,6 +324,25 @@ pub fn reclaim(r: &Refusal) -> bool {
     false
 }
 
+/// The budget had room and no run of whole granules was found: kept pages of files lie in too many of them. Some thousand go back; `true`:
+/// some did, look again (SR10938). The caller holds no lock.
+pub fn make_whole() -> bool {
+    #[cfg(all(target_arch = "x86_64", feature = "linuxabi"))]
+    return (0..16).fold(false, |any, _| crate::arch::linuxabi::pages::give_back() || any);
+    #[cfg(not(all(target_arch = "x86_64", feature = "linuxabi")))]
+    false
+}
+
+/// [`crate::frames::alloc_run`], and again after [`make_whole`] until no kept page is left to give.
+pub fn run(bytes: u64) -> Option<crate::frames::Run> {
+    loop {
+        match crate::frames::alloc_run(bytes) {
+            None if make_whole() => {}
+            r => return r,
+        }
+    }
+}
+
 /// [`ask`], and again after a [`reclaim`], a few times: for an asker that holds no lock.
 pub fn ask_again(mut a: Ask) -> Result<Grant, Refusal> {
     for _ in 0..4 {

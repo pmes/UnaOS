@@ -572,7 +572,7 @@ tests! {
 }
 
 /// The memory of a window's surface, as `wm::runs` takes it.
-fn window_run(bytes: u64) -> bool { frames::alloc_run(bytes).is_some() }
+fn window_run(bytes: u64) -> bool { usermem::run(bytes).is_some() }
 
 fn end_all() {
     for i in proc::snapshot() { i.kill.request(); i.reaped.store(true, SeqCst) }
