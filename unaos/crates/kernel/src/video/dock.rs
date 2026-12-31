@@ -591,7 +591,7 @@ static LAUNCH_OWED: AtomicU32 = AtomicU32::new(0);
 /// APPPIN — post a launch for `app`. Called by [`press_at`] on the app's pin tile, inside the click
 /// router, which may neither allocate a surface nor take a panel lock (LOCKFIX `7847ceea`) — so the
 /// mint waits for the owning body's next pass, the same deferral Quarry's tile takes.
-fn post_launch(app: PinnedApp) {
+pub(crate) fn post_launch(app: PinnedApp) {
     LAUNCH_OWED.fetch_or(app.bit(), Ordering::AcqRel);
 }
 

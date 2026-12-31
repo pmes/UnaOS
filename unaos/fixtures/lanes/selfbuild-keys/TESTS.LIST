@@ -1,0 +1,2 @@
+# `UNAOS_SELFBUILD_LIST=selfbuild-keys ./arroyo test-selfbuild 900` (LEDGER SR10899): who has the keyboard while a Linux program runs.
+lockkeys @400
