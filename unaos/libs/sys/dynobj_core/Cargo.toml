@@ -1,0 +1,9 @@
+[package]
+name = "dynobj_core"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+description = "Reads, places and relocates ELF shared objects and static PIEs, in memory its caller owns."
+
+# The loader of proc macros (unaos/dynload) goes to the Rust project's side, and so does this crate: no GPL code in it.
+[dependencies]
