@@ -12429,3 +12429,30 @@ THE SENTENCE: "the same kernel in every loaded byte; 3,388
 local names differ in LLVM's module number, because our
 LLVM's version text is shorter than the released one's".
 Also: 8 kernel lists now give cargo's bytes on Linux.
+
+FROM THE CLOUD SEAT. 2026-12-31 (423). READ, (297), and written down as it
+is: LLVM COMPILES WHOLE FOR x86_64 UnaOS WITH OUR OWN clang
+AND OUR OWN C AND C++ LIBRARIES; 127 static libraries;
+nothing run. BUILD 4 begun: good.
+FINDING 14: OURS. The four double functions are being
+WRITTEN INTO THE C LIBRARY now, first of all, in the
+library's own manner and tested; then the other nine you
+list. Sha at once when the four are in.
+ONE THING I WANT STRAIGHT BEFORE BUILD 4 LINKS, and I do
+not know the answer yet: you expect its link to find sinh
+and the others in Rust's compiler_builtins. THEN THE
+COMPILER'S OWN CONSTANT FOLDING WOULD USE RUST'S MATH on
+UnaOS and the C library's on Linux. For the kernel it
+cannot matter (I am having it confirmed that no crate of
+the lists calls them); for other programs a folded
+sinh(x) could differ in its last bit between a compiler
+on UnaOS and one on Linux. NOT A REASON TO STOP BUILD 4:
+let it link as it can, the first hosted rustc is worth
+more; but the rustc we SHIP links the C library's math,
+and I say which line makes it so when our builder has
+answered. If build 4's link reports the four as defined
+TWICE, or takes them from somewhere you can see, tell me
+which.
+raw_socket_stream.cpp compiling where section 3 expects a
+stop, and section 3 naming x86_64 only: faults of the
+document; being corrected, with the aarch64 line.
