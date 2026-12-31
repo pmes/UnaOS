@@ -733,7 +733,11 @@ impl Decoder {
             self.out.meter.charge(1, limits::GAP)?;
             let blank = match self.dpb.blank().filter(|b| (b.mb_w, b.mb_h) == (mb_w, mb_h)) {
                 Some(b) => b.clone(), // bounded: an `Arc`, no copy
-                None => Arc::new(self.picture(mb_w, mb_h)?), // bounded: one blank picture's head; `picture` asked for its planes
+                None => {
+                    let mut b = self.picture(mb_w, mb_h)?;
+                    b.planes[0].data.fill(128); // mid-level grey, what D.2.8 (NOTE 3) has a film entered at a refresh begin over; 8.2.5.2 leaves it free
+                    Arc::new(b) // bounded: one blank picture's head; `picture` asked for its planes
+                }
             };
             let mut p = Picture::inferred(blank, self.next_id);
             self.next_id = self.next_id.wrapping_add(1);

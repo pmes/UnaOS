@@ -344,6 +344,22 @@ fn a_refresh_without_an_end_is_not_passed_over_for_ever() {
     assert_eq!((d.lead_in_pictures(), d.lost_pictures(), d.goes_on()), (603, 697, false));
 }
 
+/// What was not there where a film is entered is mid-level grey (H.264 D.2.8, NOTE 3): a stream may say that a picture is right by then but for a rest.
+#[test]
+fn what_is_not_there_at_a_films_entry_is_grey() {
+    let mut f = refresh(true)[8..12].to_vec();
+    f[3].1 = slice(p(0x61, 5, 11, 11), Mbs::Copy(4)); // the last stretch is made by none
+    let mut d = decoder();
+    for (_, data) in &f {
+        let _ = d.decode_sample(&sample(data));
+    }
+    d.flush();
+    let shown = d.take_frames();
+    assert_eq!(shown.len(), 1);
+    let at = |x: usize, y: usize| shown[0].planes[0][y * 32 + x];
+    assert_eq!([at(0, 0), at(16, 0), at(0, 16), at(16, 16)], [50, 50, 50, 128]);
+}
+
 /// The blank frame a film entered at a refresh begins over is not the named picture's to take.
 #[test]
 fn the_named_picture_does_not_take_the_blank_frame() {
