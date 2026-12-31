@@ -138,6 +138,8 @@ fn thread_once(i: &Arc<ProcInfo>, ktop: u64) {
 
 #[path = "advtests.rs"]
 mod advtests;
+#[path = "victim.rs"]
+mod victim;
 
 tests! {
     /// Finding 1: a program that writes 8 MiB and never a line end makes the kernel keep no more than a terminal's line of it, and all of

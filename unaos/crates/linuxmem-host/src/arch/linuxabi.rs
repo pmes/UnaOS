@@ -21,6 +21,8 @@ use space::{ADDR, CANON_MAX, NX, OWN, P, PS, U, W};
 use super::memory;
 use core::sync::atomic::{AtomicBool, Ordering};
 
+/// Who holds the frame `f`, the cache of file pages with them.
+pub fn holders_of(f: u64) -> u32 { cow::holders(f) }
 pub const TASK_NAME: &str = "linuxabi";
 pub static ACTIVE: AtomicBool = AtomicBool::new(true);
 
