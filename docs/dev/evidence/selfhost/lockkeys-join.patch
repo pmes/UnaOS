@@ -1,0 +1,186 @@
+LOCKKEYS (LEDGER SR10899), for exec-join: a running Linux program gets a key only after the lock screen, sign-in, dialogs and shell prompts have passed on it; before, linuxabi/mod.rs pump_keys read the key queue beside the desktop and could take letters of a password. Three files: linuxabi/keys.rs (new), linuxabi/mod.rs, main.rs handle_key. The 600 s limit is not touched.
+Checked: git apply --check at 185ba3001 and at b40186400 (exec-join's tip); x86_64 type check at 185ba3001 (features witness,ehcihid,kbdwit,sdw,sdhcblk,login,smolnet,wc,linuxabi,sdwrite,ahci,unafs,ahciroot), no error; no boot of this tree with it. `tests lockkeys` is on exec-selfhost only.
+On the first hardware boot: in the shell window type `linux /apps/TCC.LNX -E -` (it reads until Ctrl-D, then prints what it read; run on Linux, not yet on UnaOS) and Enter, then ab and Enter. Lock from the menu or with Command+L. Type the password ONCE and Enter: the screen must open. Type cd and Enter, then Ctrl-D: it must print ab and cd and nothing else. Any letter of the password there, or a password refused though typed right, is the fault. Then start it again and choose Log Out: signing in must work at the first try. It must be done within 10 minutes: this tree still ends a program then.
+diff --git a/unaos/crates/kernel/src/arch/x86_64/linuxabi/keys.rs b/unaos/crates/kernel/src/arch/x86_64/linuxabi/keys.rs
+new file mode 100644
+index 000000000..b39756d66
+--- /dev/null
++++ b/unaos/crates/kernel/src/arch/x86_64/linuxabi/keys.rs
+@@ -0,0 +1,110 @@
++//! CHARTER: Kernel. The keyboard of a Linux program (LEDGER SR10899): one owner of the keys, not two readers of one queue.
++//!
++//! The desktop's render task reads every key and asks in order: the focused window, the installer, the login and lock screen and the
++//! dialogs over it (`users::screen_key`), a prompt in the shell (`users::prompt_key`). What is left belongs to the shell window, and while a
++//! Linux program runs there [`offer`] gives it to the program. Before, the program's own pump read the shared queue beside the desktop and
++//! asked nobody: a password typed on the locked screen could reach its stdin.
++//!
++//! Where the run holds the render task itself (no shell task: a build without a window, or the bare console) nobody else reads the queue,
++//! and [`Keys::next`] reads it as before, but asks the same screen first.
++
++use alloc::collections::VecDeque;
++use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::{Acquire, Relaxed, Release}};
++
++static OPEN: AtomicBool = AtomicBool::new(false);
++static STOP: AtomicBool = AtomicBool::new(false);
++/// When the run last looked. A run that was killed, or that hangs, must not keep the shell's keyboard: past [`STALE_MS`] it gets no key.
++static SEEN_MS: AtomicU64 = AtomicU64::new(0);
++const STALE_MS: u64 = 2000;
++const CAP: usize = 4096;
++static IN: crate::sync::Mutex<VecDeque<u8>> = crate::sync::Mutex::new(VecDeque::new());
++/// Keys programs were given since boot.
++pub static TAKEN: AtomicU64 = AtomicU64::new(0);
++
++fn queue<R>(f: impl FnOnce(&mut VecDeque<u8>) -> R) -> R {
++    x86_64::instructions::interrupts::without_interrupts(|| f(&mut IN.lock()))
++}
++
++/// A program is running and looks for its keys.
++pub fn open() -> bool {
++    OPEN.load(Acquire) && crate::arch::ms().saturating_sub(SEEN_MS.load(Acquire)) < STALE_MS
++}
++
++/// The shell's key route (`main.rs` `handle_key`: the shell window, or the bare console where there is no desktop), after every screen and prompt: `true` = the running program has the key.
++pub fn offer(c: u8) -> bool {
++    if !open() {
++        return false;
++    }
++    if c == 3 {
++        STOP.store(true, Release);
++    } else {
++        queue(|q| if q.len() < CAP { q.push_back(c) });
++    }
++    true
++}
++
++/// The keys of one interactive run; dropped, the shell has its keyboard back.
++pub struct Keys {
++    routed: bool,
++}
++
++impl Keys {
++    pub fn begin(interactive: bool) -> Keys {
++        let routed = interactive && on_shell_task();
++        if routed {
++            queue(|q| q.clear());
++            STOP.store(false, Release);
++            SEEN_MS.store(crate::arch::ms(), Release);
++            OPEN.store(true, Release);
++        }
++        Keys { routed }
++    }
++
++    /// Ctrl-C was typed.
++    pub fn stopped(&self) -> bool {
++        self.routed && STOP.load(Acquire)
++    }
++
++    pub fn next(&self) -> Option<u8> {
++        self.look().inspect(|_| {
++            TAKEN.fetch_add(1, Relaxed);
++        })
++    }
++
++    fn look(&self) -> Option<u8> {
++        if self.routed {
++            SEEN_MS.store(crate::arch::ms(), Release);
++            return queue(|q| q.pop_front());
++        }
++        for _ in 0..64 {
++            if let crate::pal::Event::Key(c) = crate::pal::pump_and_poll()? {
++                #[cfg(feature = "login")]
++                if crate::fs::users::screen_key(c) {
++                    continue;
++                }
++                return Some(c);
++            }
++        }
++        None
++    }
++}
++
++impl Drop for Keys {
++    fn drop(&mut self) {
++        if self.routed {
++            OPEN.store(false, Release);
++            queue(|q| q.clear());
++        }
++    }
++}
++
++/// Is this the shell task? Then the render task runs beside it and reads the keys.
++fn on_shell_task() -> bool {
++    #[cfg(feature = "wc")]
++    {
++        let t = crate::shelltask::job_tid();
++        return t != 0 && crate::arch::sched::current_id() == Some(t);
++    }
++    #[allow(unreachable_code)]
++    false
++}
+diff --git a/unaos/crates/kernel/src/arch/x86_64/linuxabi/mod.rs b/unaos/crates/kernel/src/arch/x86_64/linuxabi/mod.rs
+index f126df924..735ddaeca 100644
+--- a/unaos/crates/kernel/src/arch/x86_64/linuxabi/mod.rs
++++ b/unaos/crates/kernel/src/arch/x86_64/linuxabi/mod.rs
+@@ -36,6 +36,7 @@
+ pub mod elf;
+ pub mod fd;
+ pub mod fpu;
++pub mod keys; // SR10899: the one road from the keyboard to a program
+ pub mod proc;
+ pub mod selfbuild;
+ pub mod selfbuild2;
+@@ -761,11 +762,15 @@ fn drain_out(pend: &mut String, out: &mut dyn FnMut(&str), flush: bool) {
+     }
+ }
+ 
+-/// The verb's key pump (the `vug`/`pulse` seam): edits one line and, on Enter, hands it to the session's stdin. `true` = Ctrl-C.
+-fn pump_keys(edit: &mut String, pend: &mut String, out: &mut dyn FnMut(&str)) -> bool {
++/// The verb's key pump: edits one line and, on Enter, hands it to the session's stdin. `true` = Ctrl-C. SR10899: it takes only the keys that
++/// the desktop's route left to the shell window (keys.rs), never the lock screen's.
++fn pump_keys(keys: &keys::Keys, edit: &mut String, pend: &mut String, out: &mut dyn FnMut(&str)) -> bool {
+     for _ in 0..64 {
+-        let Some(ev) = crate::pal::pump_and_poll() else { return false };
+-        if let crate::pal::Event::Key(c) = ev {
++        if keys.stopped() {
++            return true;
++        }
++        let Some(c) = keys.next() else { return false };
++        {
+             match c {
+                 3 => return true,
+                 4 => {
+@@ -924,11 +929,12 @@ fn run_inner(path: &str, argv: &[&str], deadline_ms: u64, interactive: bool, out
+     let (mut pend, mut edit) = (String::new(), String::new());
+     let mut ctrl_c = false;
+     let mut hinted = false;
++    let keys = keys::Keys::begin(interactive);
+     while root.is_live() && crate::arch::ticks() < deadline && !ctrl_c && !proc::is_left(&root) {
+         proc::gc();
+         drain_out(&mut pend, out, false);
+         if interactive {
+-            ctrl_c = pump_keys(&mut edit, &mut pend, out);
++            ctrl_c = pump_keys(&keys, &mut edit, &mut pend, out);
+             // LINUXABI3 M5: a program waiting on stdin is not a hang — say so once, after 1 s, with any half-printed prompt shown.
+             if !hinted && edit.is_empty() && BLOCKED.load(Ordering::Acquire) == 1 && BLOCKED_A0.load(Ordering::Acquire) == 0
+                 && !fd::stdin_has_data() && crate::arch::ms().saturating_sub(BLOCKED_T.load(Ordering::Acquire)) >= 1000
+@@ -940,6 +946,7 @@ fn run_inner(path: &str, argv: &[&str], deadline_ms: u64, interactive: bool, out
+         }
+         crate::arch::sched::yield_now();
+     }
++    drop(keys);
+     let timed_out = root.is_live();
+     let blocked = if timed_out { blocked_tag() } else { String::new() };
+     // Let the finishing tasks leave their CR3 (sched::exit) before any table is freed.
+diff --git a/unaos/crates/kernel/src/main.rs b/unaos/crates/kernel/src/main.rs
+index f336b198c..a68d05da5 100644
+--- a/unaos/crates/kernel/src/main.rs
++++ b/unaos/crates/kernel/src/main.rs
+@@ -2783,7 +2783,7 @@ fn handle_key(
+     console: &mut unaos_kernel::console::Console,
+     pal: &mut unaos_kernel::pal::TargetPal<'_>,
+ ) -> bool {
+-    console.line_for_session(); /* SR10298: text typed before a logout is not the next person's line */ console.snap_for_key(c); /* SCROLLBACK (R75) — a typing key snaps a scrolled-up view back to the live bottom */ #[cfg(feature = "login")] match unaos_kernel::fs::users::prompt_key(c, console) { 0 => {} 1 => return false, _ => { console.draw(pal); return false; } } if c == b'\n' || c == b'\r' { console.sel.on_edit(c, console.current_input.len()); // TERMSEL2 — the edit rule now splits: CR/LF drops any selection here (and parks the caret at the end of the empty line it leaves), and the two edit arms below go through `LineSel::type_byte`, which REPLACES a selection on the line instead of dropping it — the rule TERMSEL had to defer for want of a caret. // TERMSEL — THE EDIT RULE, ahead of every edit this function makes: a typed byte, BS/DEL and CR/LF drop a live selection first (`video::termsel::LineSel::on_edit`, which prints `[termsel] none … by=edit` only when one was live and ignores bytes that edit nothing, e.g. the arrow byte a `Shift+←` pushes just ahead of its `SelectLeft`). The editor has no caret, so a selection cannot be REPLACED by what is typed; keeping it across the edit would paint the band over cells that moved. A paste types through this same function, so it drops the selection the same way. Runs on every surface that calls `handle_key`; where no selection can be made (no `Event::Action` consumer) it is a no-op. ⚠ FOLDED onto the existing `if` — `main.rs` embeds `panic::Location` line numbers (PARITY §5.3); CODE FIRST (A10FIX).
++    console.line_for_session(); /* SR10298: text typed before a logout is not the next person's line */ console.snap_for_key(c); /* SCROLLBACK (R75) — a typing key snaps a scrolled-up view back to the live bottom */ #[cfg(feature = "login")] match unaos_kernel::fs::users::prompt_key(c, console) { 0 => {} 1 => return false, _ => { console.draw(pal); return false; } } #[cfg(all(feature = "linuxabi", target_arch = "x86_64"))] if unaos_kernel::arch::linuxabi::keys::offer(c) { return false; } /* SR10899: a Linux program running in this shell has the keys no screen or prompt took */ if c == b'\n' || c == b'\r' { console.sel.on_edit(c, console.current_input.len()); // TERMSEL2 — the edit rule now splits: CR/LF drops any selection here (and parks the caret at the end of the empty line it leaves), and the two edit arms below go through `LineSel::type_byte`, which REPLACES a selection on the line instead of dropping it — the rule TERMSEL had to defer for want of a caret. // TERMSEL — THE EDIT RULE, ahead of every edit this function makes: a typed byte, BS/DEL and CR/LF drop a live selection first (`video::termsel::LineSel::on_edit`, which prints `[termsel] none … by=edit` only when one was live and ignores bytes that edit nothing, e.g. the arrow byte a `Shift+←` pushes just ahead of its `SelectLeft`). The editor has no caret, so a selection cannot be REPLACED by what is typed; keeping it across the edit would paint the band over cells that moved. A paste types through this same function, so it drops the selection the same way. Runs on every surface that calls `handle_key`; where no selection can be made (no `Event::Action` consumer) it is a no-op. ⚠ FOLDED onto the existing `if` — `main.rs` embeds `panic::Location` line numbers (PARITY §5.3); CODE FIRST (A10FIX).
+         let cmd = console.current_input.clone();
+         console.current_input.clear(); unaos_kernel::pwwire::note_line(""); if unaos_kernel::shelltask::submit(&cmd, console) { console.draw(pal); return false; } // SHELLTASK (B458): a routed line runs on the shell task, the render task only repaints. CONSOLEFIX M3: the line is submitted — the next byte is not secret
+         // GUI-CLICK-2: mark the screen app-owned across the (possibly long-running, full-screen)
