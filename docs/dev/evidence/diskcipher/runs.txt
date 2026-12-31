@@ -1,0 +1,90 @@
+== exec-waitpid tree with only the fixture added (QEMU x86_64)
+[keyboot] root=none hold=none
+[16:53:40Z] [users] seat store=unafs:/system/USERS.DAT src=unafs users=0 (FAT copy read-only: installer bare-boot path, R99) ::
+[16:53:50Z] [keyboot] root keyed user=una handle=Nvme kdf=argon2id m=49152KiB t=3 p=4 seal_ms=1278 words=held-for-the-glass (shown once there; never on the wire)
+[16:53:52Z] [login] recovery words shown (KEYBOOT: 24 words, once, on the glass only; Continue: a click, or Enter/Space after 2 s; the pointer held visible)
+[16:53:57Z] [desktop] built at=login ok bar_ms=374 battery=absent dock=painted pins=8 held_ms=70 batt_ms=21 gap_max_ms=21 heap_kb=50436 high_kb=50574 furniture_kb=369 high_delta_pct=0
+[16:54:01Z] :: DISKCIPHER: raw_pattern=1995 right=ok words=ok wrong=refused no_password=refused zeroed_slot=OPENS -> FAIL ::
+[16:54:01Z] :: BOOTLIST: ran=1 pass=0 fail=1 skip=0 heavy=none ms=3555 ::
+== c8dcac8b1, new disk, first user (QEMU x86_64)
+[17:27:11Z] :: UNAFSX86: root=fat disk=nvme blocks=0 gen=0 home=/HOME -> skipped reason=fat-root ::
+[keyboot] root=none hold=none
+[17:27:28Z] [disk] root state=enciphered-not-locked aes=instructions
+[17:27:28Z] [users] seat store=unafs:/system/USERS.DAT src=unafs users=0 (the accounts are here and nowhere else) ::
+[17:27:40Z] [disk] root state=enciphered-locked aes=instructions
+[17:27:40Z] [keyboot] root keyed user=una handle=Nvme kdf=argon2id cipher=aes-256-xts m=49152KiB t=3 p=4 seal_ms=1558 words=held-for-the-glass (shown once there; never on the wire)
+[17:27:44Z] [login] recovery words shown (KEYBOOT: 24 words, once, on the glass only; Continue: a click, or Enter/Space after 2 s; the pointer held visible)
+[17:27:48Z] [desktop] built at=login ok bar_ms=278 battery=absent dock=painted pins=8 held_ms=77 batt_ms=21 gap_max_ms=20 heap_kb=50462 high_kb=50539 furniture_kb=369 high_delta_pct=0
+[17:27:50Z] :: DISKCIPHER: raw_pattern=0 right=ok words=ok wrong=refused no_password=refused zeroed_slot=refused aes=same -> PASS ::
+[17:27:51Z] [diskcipher] KiB/s in memory, 2 MiB: plain write=38085 read=280273 software write=4882 read=5859 instructions write=27343 read=93750 (0: not there)
+[17:29:09Z] :: UNAFSX86-T: root=unafs create=ok write=ok remount-read=ok owner=ok unlink=ok -> PASS ::
+[17:29:09Z] :: BOOTLIST: ran=8 pass=5 fail=2 skip=1 heavy=none ms=80748 ::
+== c8dcac8b1, the same disk again, an old accounts file on its NVMe start partition (QEMU x86_64)
+[17:32:51Z] :: UNAFSX86: root=fat disk=nvme blocks=0 gen=0 home=/HOME -> skipped reason=fat-root ::
+[keyboot] root=none hold=none
+[17:33:07Z] [keyboot] hold OPEN root=keyed cand=0 (the unlock form is up; nothing binds the root until its password or its recovery words open it)
+[17:33:07Z] [keyboot] unlock form up kdf_pending=1 on=worker (KEYBOOT3: the boot holds here until the root's password or words; the KDF runs after Enter)
+[17:33:16Z] [disk] root state=enciphered-locked aes=instructions
+[17:33:16Z] [keyboot] root unlocked handle=nvme via=password bound=now (the data key lives only with the open root, in RAM, wiped on drop)
+[17:33:16Z] [keyboot] hold released held_ms=8258 (the root is bound with its key; the boot goes on: users-load, root-mount, stage-resolve)
+[17:33:16Z] [users] seat store=unafs:/system/USERS.DAT src=unafs users=1 (the accounts are here and nowhere else) ::
+[17:33:16Z] [users] fat copy USERS.DAT NOT deleted reason=the volume rides the NVMe namespace, which is mounted READ-ONLY for FAT — the block layer admits a write only inside the boot's NVMe root grant, one UnaFS extent (NVMEBOOT) (it is not enciphered) ::
+[17:33:26Z] [desktop] built at=login ok bar_ms=207 battery=absent dock=painted pins=8 held_ms=54 batt_ms=18 gap_max_ms=19 heap_kb=50450 high_kb=50497 furniture_kb=369 high_delta_pct=0
+[17:33:28Z] :: DISKCIPHER: raw_pattern=0 right=ok words=ok wrong=refused no_password=refused zeroed_slot=refused aes=same -> PASS ::
+[17:33:31Z] [diskcipher] KiB/s in memory, 2 MiB: plain write=18554 read=186523 software write=1953 read=2929 instructions write=7812 read=34179 (0: not there)
+[17:34:46Z] :: UNAFSX86-T: root=unafs create=ok write=ok remount-read=ok owner=ok unlink=ok -> PASS ::
+[17:34:47Z] :: BOOTLIST: ran=8 pass=7 fail=0 skip=1 heavy=none ms=80700 ::
+== 6da4eead2, the card as a stick: first user, install beside another system (QEMU x86_64)
+[keyboot] root=none hold=none
+[17:47:23Z] [disk] root state=enciphered-not-locked aes=instructions
+[17:47:24Z] :: UNAFSX86: root=unafs disk=global blocks=1048576 gen=40 home=/home -> mounted ::
+[17:47:24Z] [users] seat store=unafs:/system/USERS.DAT src=unafs users=0 (the accounts are here and nowhere else) ::
+[17:47:51Z] [disk] root state=enciphered-locked aes=instructions
+[17:47:51Z] [keyboot] root keyed user=una handle=Global kdf=argon2id cipher=aes-256-xts m=49152KiB t=3 p=4 seal_ms=2215 words=held-for-the-glass (shown once there; never on the wire)
+[17:47:55Z] [login] recovery words shown (KEYBOOT: 24 words, once, on the glass only; Continue: a click, or Enter/Space after 2 s; the pointer held visible)
+[17:48:03Z] [desktop] built at=login ok bar_ms=207 battery=absent dock=painted pins=8 held_ms=3 batt_ms=49 gap_max_ms=49 heap_kb=48553 high_kb=48583 furniture_kb=369 high_delta_pct=0
+[17:48:30Z] :: INSTALL4: beside port=5 free=935936..16777182 esp=512 unafs=7222 slots=2,3 existing=2 -> DRY ::
+[17:52:08Z] :: INSTALL4: beside port=5 table=ok old=2/2 untouched=3/3 esp=512 unafs=7222 cloned=4096 esp_files=12/12 system_read_back_mib=4096/4096 fsck=ok ms=200303 -> PASS ::
+[17:52:08Z] :: SELFINSTALL: files=12 bytes=111286153 ms=200303 esp_files=12/12 system_read_back_mib=4096/4096 -> PASS ::
+== 6da4eead2, the installed disk alone (QEMU x86_64)
+[17:52:39Z] :: UNAFSX86: root=fat disk=ahci5 blocks=0 gen=0 home=/HOME -> skipped reason=fat-root ::
+[keyboot] hold OPEN root=keyed cand=0 (the unlock form is up; nothing binds the root until its password or its recovery words open it)
+[17:52:41Z] [keyboot] unlock form up kdf_pending=1 on=worker (KEYBOOT3: the boot holds here until the root's password or words; the KDF runs after Enter)
+[17:52:52Z] [disk] root state=enciphered-locked aes=instructions
+[17:52:52Z] [keyboot] root unlocked handle=ahci via=password bound=now (the data key lives only with the open root, in RAM, wiped on drop)
+[17:52:52Z] [keyboot] hold released held_ms=10826 (the root is bound with its key; the boot goes on: users-load, root-mount, stage-resolve)
+[17:52:52Z] [users] seat store=unafs:/system/USERS.DAT src=unafs users=1 (the accounts are here and nowhere else) ::
+[17:53:16Z] [desktop] built at=login ok bar_ms=149 battery=absent dock=painted pins=8 held_ms=2 batt_ms=30 gap_max_ms=30 heap_kb=49257 high_kb=49285 furniture_kb=369 high_delta_pct=0
+== d7fc7e686, a stick with an old accounts file: imported, deleted, locked at the sign-in (QEMU x86_64)
+[18:11:29Z] [keyboot] root=unkeyed hold=none
+[18:11:29Z] [disk] root state=enciphered-not-locked aes=instructions
+[18:11:29Z] :: UNAFSX86: root=unafs disk=global blocks=1048576 gen=40 home=/home -> mounted ::
+[18:11:29Z] [users] seat store=unafs:/system/USERS.DAT src=fat users=1 (the accounts are here and nowhere else) ::
+[18:11:30Z] [users] fat copy USERS.DAT overwritten and deleted bytes=160 ::
+[18:11:51Z] [users] rehash user=una kdf=2->argon2id m=49152KiB ms=1070
+[18:11:54Z] [disk] root state=enciphered-locked aes=instructions
+[18:11:54Z] [keyboot] root keyed user=una handle=Global kdf=argon2id cipher=aes-256-xts m=49152KiB t=3 p=4 seal_ms=1307 words=held-for-the-glass (shown once there; never on the wire)
+[18:11:54Z] [login] recovery words shown (KEYBOOT: 24 words, once, on the glass only; Continue: a click, or Enter/Space after 2 s; the pointer held visible)
+[18:12:00Z] [desktop] built at=login ok bar_ms=196 battery=absent dock=painted pins=8 held_ms=8 batt_ms=51 gap_max_ms=52 heap_kb=48292 high_kb=48325 furniture_kb=369 high_delta_pct=0
+== d7fc7e686, that stick again (QEMU x86_64)
+[18:12:21Z] :: UNAFSX86: root=fat disk=global blocks=0 gen=0 home=/HOME -> skipped reason=fat-root ::
+[18:12:21Z] [keyboot] hold OPEN root=keyed cand=0 (the unlock form is up; nothing binds the root until its password or its recovery words open it)
+[18:12:21Z] [keyboot] unlock form up kdf_pending=1 on=worker (KEYBOOT3: the boot holds here until the root's password or words; the KDF runs after Enter)
+[18:12:30Z] [disk] root state=enciphered-locked aes=instructions
+[18:12:30Z] [keyboot] root unlocked handle=global via=password bound=now (the data key lives only with the open root, in RAM, wiped on drop)
+[18:12:30Z] [keyboot] hold released held_ms=8782 (the root is bound with its key; the boot goes on: users-load, root-mount, stage-resolve)
+[18:12:30Z] [users] seat store=unafs:/system/USERS.DAT src=unafs users=1 (the accounts are here and nowhere else) ::
+[18:12:52Z] [desktop] built at=login ok bar_ms=185 battery=absent dock=painted pins=8 held_ms=62 batt_ms=0 gap_max_ms=0 heap_kb=48333 high_kb=48516 furniture_kb=369 high_delta_pct=0
+== d7fc7e686, that stick, tests typed (QEMU x86_64)
+[18:13:05Z] [keyboot] hold OPEN root=keyed cand=0 (the unlock form is up; nothing binds the root until its password or its recovery words open it)
+[18:13:05Z] :: UNAFSX86: root=fat disk=global blocks=0 gen=0 home=/HOME -> skipped reason=fat-root ::
+[18:13:05Z] [keyboot] unlock form up kdf_pending=1 on=worker (KEYBOOT3: the boot holds here until the root's password or words; the KDF runs after Enter)
+[18:13:13Z] [disk] root state=enciphered-locked aes=instructions
+[18:13:13Z] [keyboot] root unlocked handle=global via=password bound=now (the data key lives only with the open root, in RAM, wiped on drop)
+[18:13:13Z] [keyboot] hold released held_ms=7882 (the root is bound with its key; the boot goes on: users-load, root-mount, stage-resolve)
+[18:13:13Z] [users] seat store=unafs:/system/USERS.DAT src=unafs users=1 (the accounts are here and nowhere else) ::
+[18:13:35Z] [desktop] built at=login ok bar_ms=175 battery=absent dock=painted pins=8 held_ms=56 batt_ms=0 gap_max_ms=0 heap_kb=48353 high_kb=48381 furniture_kb=369 high_delta_pct=0
+[18:14:00Z] :: DISKCIPHER: raw_pattern=0 right=ok words=ok wrong=refused no_password=refused zeroed_slot=refused aes=same -> PASS ::
+[18:14:01Z] [diskcipher] KiB/s in memory, 2 MiB: plain write=48828 read=114257 software write=4882 read=3906 instructions write=18554 read=50781 (0: not there)
+[18:14:07Z] :: KEYCOPY: slots=3 open_slots=0 same_blocks=0 line=0 checked=ok grown=ok password=opens words=open old=refused no_password=refused source_key=refused -> PASS ::
+[18:14:09Z] :: SELFINSTALL: dry-run disks=0 -> SKIP (no AHCI disk on this lane) ::

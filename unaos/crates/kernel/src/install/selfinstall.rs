@@ -1135,7 +1135,7 @@ pub fn readback_leg() {
     );
 }
 
-/// The target of `tests keycopy`: a disk in memory, and the slots that were written to the volume's first block.
+/// The target of `tests selfinstall` (KEYCOPY): a disk in memory, and the slots that were written to the volume's first block.
 #[cfg(all(feature = "ahciroot", feature = "unafs", feature = "witness"))]
 struct Slots<'a>(&'a mut RamDisk, u32, u32);
 

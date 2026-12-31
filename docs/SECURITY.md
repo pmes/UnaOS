@@ -537,7 +537,8 @@ AES-256-XTS, one 4 KiB block at a time. What opens it is in its key slot.
   can read it. Settings, Security says so.
 - **The first administrator's password** locks it. The key is then released only by that password (Argon2id, 48 MiB and 3 passes on
   x86, 19 MiB and 3 passes on ARM) or by the 24 recovery words. A wrong one is refused by the slot's own check and learns only
-  that it was wrong. Erase the slot and the data cannot be read by anyone.
+  that it was wrong. Erase the slot and the data cannot be read by anyone. A disk still open when an administrator signs in at the
+  screen (accounts brought over from an older start partition, or a first password that found no memory) is locked by that sign-in.
 - **Changing that password** writes the slot again and nothing else. Other users have no slot: the administrator's password or the
   words open the disk at the start, then everyone signs in. Who may read whose files after that is the kernel's access check, not
   the cipher.
@@ -552,7 +553,7 @@ What it does not cover, and why:
 - **A card that was open once.** A card image holds its own open key. Once a password is set the open slot is overwritten, but a
   flash card or an SSD may keep the old block among its spare ones, and a copy made while it was open keeps the key for good.
   An installed disk does not have this: an install from a locked system draws a new key and its slot is under the password from
-  its first write (`tests keycopy`). An install from a system without a password yet is open until its first one.
+  its first write (`tests selfinstall` (KEYCOPY)). An install from a system without a password yet is open until its first one.
 - **A volume of an older UnaOS** is not enciphered, whatever its slot says. It still opens, and Settings, Security and `mount` say
   that it is not enciphered. A new install enciphers it.
 - **A machine without a native volume** keeps its accounts on the FAT start partition, as Argon2id hashes, not enciphered. The
@@ -560,7 +561,8 @@ What it does not cover, and why:
 
 The accounts file moves to the native volume on both processors, and the FAT copy is then overwritten and deleted, because its hash
 of the disk's own password could be guessed at beside the disk. A flash medium may still keep it in a spare block, and so may
-clusters an earlier save of the file gave back. Where the kernel may not write that FAT the copy stays, and the boot log says so.
+clusters an earlier save of the file gave back. Where the kernel may not write that FAT the copy stays, and the boot log says so. An install does not put
+the accounts file on the new disk's start partition.
 
 ### Ring-0 parser audits (today's practical attack surface)
 - [ ] Network stack: header-length/bounds audit (Ethernet/ARP/IP/TCP options/DHCP options)

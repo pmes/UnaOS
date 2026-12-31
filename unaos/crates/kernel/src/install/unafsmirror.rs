@@ -332,7 +332,7 @@ pub fn grow_target<T: InstallTarget>(t: &mut T, first_lba: u64, span_blocks: u64
     Ok((from, r.to, clean))
 }
 
-/// `tests keycopy`: a file on the volume at `first_lba`, and the password on its slot.
+/// `tests selfinstall` (KEYCOPY): a file on the volume at `first_lba`, and the password on its slot.
 #[cfg(feature = "witness")]
 pub fn first_user<T: InstallTarget>(t: &mut T, first_lba: u64, blocks: u64, line: &[u8], password: &[u8]) -> Option<(KeySlot, ::unafs::RecoveryWords, VolumeKey)> {
     let mut quiet = |_: u64| {};
@@ -344,7 +344,7 @@ pub fn first_user<T: InstallTarget>(t: &mut T, first_lba: u64, blocks: u64, line
     Some((slot, words, key))
 }
 
-/// `tests keycopy`: does the volume open with `key` and give the file back?
+/// `tests selfinstall` (KEYCOPY): does the volume open with `key` and give the file back?
 #[cfg(feature = "witness")]
 pub fn reads<T: InstallTarget>(t: &mut T, first_lba: u64, blocks: u64, line: &[u8], key: &VolumeKey) -> bool {
     let mut quiet = |_: u64| {};
