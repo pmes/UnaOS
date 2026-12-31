@@ -95,7 +95,7 @@ Copy the program to `/apps/` on a UnaOS system volume and start it from the shel
 program that checks these parts of `std`, tells what UnaOS lacks from what is wrong, and exits with the number of the
 latter.
 
-The Rust test suite does not run on the target: most of `std`'s tests start threads, and the runner needs a remote test
+The Rust test suite does not run on the target: many of `std`'s tests start threads, and the runner needs a remote test
 server for UnaOS, which does not exist.
 
 ## Cross-compilation toolchains and C code
