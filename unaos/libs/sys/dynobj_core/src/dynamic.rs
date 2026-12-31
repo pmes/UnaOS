@@ -60,7 +60,7 @@ fn half(m: &impl Memory, at: u64) -> Result<u32, Error> {
 }
 
 fn put(m: &mut impl Memory, at: u64, value: u64) -> Result<(), Error> {
-    if m.write(at, &value.to_le_bytes()) { Ok(()) } else { Err(Error::Memory(at)) }
+    if m.write(at, &value.to_le_bytes()) { Ok(()) } else { Err(m.write_error(at)) }
 }
 
 /// Entry `i` of a table. A sum that wraps names memory the object does not have.
@@ -234,6 +234,9 @@ impl Rela {
             // TLS_TPREL and IRELATIVE.
             (Machine::Aarch64, 1030) => return Err(Error::InitialExecTls),
             (Machine::Aarch64, 1032) => return Err(Error::IndirectFunction),
+            (Machine::X86_64, 8) | (Machine::Aarch64, 1027) => {
+                return Err(Error::RelativeSymbol(self.symbol));
+            }
             (_, other) => return Err(Error::Relocation(other)),
         })
     }
@@ -499,6 +502,7 @@ impl Dynamic {
                     put(m, r.place, bias.wrapping_add(r.addend))?;
                     relative += 1;
                 }
+                Err(e @ Error::RelativeSymbol(_)) => return Err(e),
                 _ => return Err(Error::Relocation(r.kind)),
             }
         }
