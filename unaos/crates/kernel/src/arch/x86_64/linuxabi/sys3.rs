@@ -330,6 +330,9 @@ fn put(pin: &crate::fs::openobj::Pin, at: u64, bytes: &[u8]) -> i64 {
 fn rewrite(pin: &crate::fs::openobj::Pin, len: u64) -> i64 {
     use crate::fs::vfs::{ReplaceOpts, ReplaceOutcome, VfsError};
     let mut keep: Vec<u8> = Vec::new();
+    if !super::vm::heap_has(len as usize) || keep.try_reserve_exact(len as usize).is_err() {
+        return una_abi::ENOMEM; // all of it at once, or none (SR10974)
+    }
     while (keep.len() as u64) < len {
         if crate::fs::diskwait::pause() {
             return -EINTR;

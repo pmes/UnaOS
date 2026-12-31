@@ -164,10 +164,13 @@ pub fn kept_of(key: &ObjKey) -> usize {
 const LOOKS: usize = 4096;
 
 /// Give frames nobody maps back to the pool, some hundred at most. `false` = there were none. Needs no memory, and the caller holds no
-/// lock that a page's release takes (`FRAMES`, `BUDGET`).
+/// lock that a page's release takes (`FRAMES`, `BUDGET`), nor one that is spun for.
 pub fn give_back() -> bool {
+    if cow::idle() == 0 {
+        return false; // not found out by a walk over all of them (SR10956)
+    }
     let mut out = [0u64; 256];
-    let mut ends = 0;
+    let (mut ends, mut looks) = (0, 0);
     // From where the last call stopped to the end, then once from the start.
     while ends < 2 {
         let mut n = 0;
@@ -176,6 +179,10 @@ pub fn give_back() -> bool {
             GONE[0].fetch_add(n as u64, Relaxed);
             out[..n].iter().for_each(|f| vm::free_frame(*f));
             return true;
+        }
+        looks += 1;
+        if looks % 16 == 0 {
+            crate::fs::diskwait::breathe(); // gigabytes may be kept (SR10956)
         }
     }
     false

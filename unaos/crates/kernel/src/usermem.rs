@@ -296,6 +296,7 @@ fn global_room(p: Pool, x: u64, linux: bool) -> (u64, u64) {
     let (h, pd) = (TOT_H[i].load(Relaxed), TOT_P[i].load(Relaxed));
     let lim = LIMIT[i].load(Relaxed);
     let f_eff = if lim != 0 { f.min(lim.saturating_sub(h + pd)) } else { f };
+    let pd = if linux && p == Pool::Frames && lim == 0 { pd.saturating_sub(DRAWN.load(Relaxed)) } else { pd };
     let r = if p == Pool::Frames && lim == 0 { reserve(crate::frames::pool_total()) } else { 0 }; // a pool modelled by a test: the plain rule
     (rule(linux, f_eff, h, HL[i].load(Relaxed), K[i].load(Relaxed), pd, x, r), f_eff)
 }
@@ -433,6 +434,18 @@ fn say_drift(at: &str, drift: bool) {
 static DRIFT_SAID_MS: AtomicU64 = AtomicU64::new(0);
 static DRIFT_SAID_N: AtomicU64 = AtomicU64::new(0);
 
+/// Bytes of the frame pool that were taken while some were pending: a grant that is being spent is in the free count already, and not twice
+/// in what Linux programs have no room for (SR10975). It may count a page the kernel took for itself: that errs by as much, for as long
+/// as the grant is open. Back at 0 with the last one.
+static DRAWN: AtomicU64 = AtomicU64::new(0);
+
+/// `n` bytes of frames were taken, not for a Linux program ([`crate::frames`]).
+pub fn drawn(n: u64) {
+    if TOT_P[Pool::Frames as usize].load(Relaxed) != 0 {
+        DRAWN.fetch_add(n, Relaxed);
+    }
+}
+
 /// The grant leaves the pending books; `false` = stale (its slot ended since: `slot_end` already returned it).
 fn unpend(g: &Grant) -> bool {
     let i = g.pool as usize;
@@ -445,6 +458,10 @@ fn unpend(g: &Grant) -> bool {
         if let Some(c) = g.class {
             d |= sub(&PC[c as usize][g.slot], g.bytes);
         }
+    }
+    if g.pool == Pool::Frames && !g.linux {
+        let none = TOT_P[i].load(Relaxed) == 0;
+        let _ = DRAWN.fetch_update(Relaxed, Relaxed, |x| Some(if none { 0 } else { x.saturating_sub(g.bytes + g.kernel_extra) }));
     }
     if d {
         DRIFT_AT.store(1, Relaxed);

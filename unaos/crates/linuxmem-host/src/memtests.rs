@@ -23,7 +23,7 @@ fn alone(name: &str, f: fn()) {
     static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
     let o = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", &format!("memtests::{name}"), "--nocapture", "--test-threads=1"])
+        .args(["--exact", name.split_once("::").unwrap().1, "--nocapture", "--test-threads=1"])
         .env("LINUXMEM_ALONE", "1")
         .env("MALLOC_ARENA_MAX", "1") // a thread that ends as the kernel's do leaves its arena
         .env("RUST_BACKTRACE", "0")
@@ -32,17 +32,20 @@ fn alone(name: &str, f: fn()) {
     print!("{}", String::from_utf8_lossy(&o.stdout));
     assert!(o.status.success(), "{name}: {}\n{}", o.status, String::from_utf8_lossy(&o.stderr));
 }
-macro_rules! tests { ($($(#[$m:meta])* $n:ident $b:block)*) => { $($(#[$m])* #[test] fn $n() { fn body() $b alone(stringify!($n), body) })* } }
+macro_rules! tests { ($($(#[$m:meta])* $n:ident $b:block)*) => { $($(#[$m])* #[test] fn $n() { fn body() $b alone(concat!(module_path!(), "::", stringify!($n)), body) })* } }
 
 /// The pool: `mib` MiB at a fixed place, taken page by page as they are touched.
-fn boot(mib: u64) {
+fn boot(mib: u64) { boot_in(mib, 0, 0) }
+/// The same with the lowest `short` ranges `each` MiB long, a 2 MiB hole after each.
+fn boot_in(mib: u64, short: u64, each: u64) {
     unsafe extern "C" { fn mmap(a: *mut u8, l: usize, p: i32, f: i32, fd: i32, o: i64) -> *mut u8; }
     // SAFETY: a fresh anonymous mapping at an address nothing of this process uses (MAP_FIXED_NOREPLACE).
     let a = unsafe { mmap(0x10_0000_0000 as *mut u8, (mib * MB) as usize, 3, 0x22 | 0x4000 | 0x100000, -1, 0) } as u64;
     assert_eq!(a, 0x10_0000_0000);
     let k = Box::leak(vec![0u64; 1024].into_boxed_slice());
     arch::memory::KPML4.set((k.as_ptr() as u64 + 4095) & !4095).unwrap();
-    arch::memory::POOL.set((a, a + mib * MB)).unwrap();
+    let at = |k: u64| a + k * (each + 2) * MB;
+    arch::memory::POOL.set((0..short).map(|k| (at(k), at(k) + each * MB)).chain([(at(short), a + mib * MB)]).collect()).unwrap();
     frames::init();
     assert!(fd::out_room());
 }
@@ -62,18 +65,19 @@ fn used() -> u64 { vm::POOL_PAGES_USED.load(Relaxed) }
 fn ended() -> u64 { oom::ENDED.load(Relaxed) }
 fn asked(i: &Arc<ProcInfo>) -> bool { i.kill.is_requested() }
 
-fn mk(name: &str, ppid: u32, asp: AddrSpace) -> Arc<ProcInfo> {
+fn mk(name: &str, ppid: u32, asp: AddrSpace, parent: Option<&ProcInfo>) -> Option<Arc<ProcInfo>> {
     let i = proc::make_info(proc::new_pid(), ppid, 1, asp, Arc::new(sched::KillSwitch::new()), |asp| LinuxProc {
         asp, brk: BRK_BASE, brk_mapped: BRK_BASE, mmap_next: MMAP_BASE, fds: vec![], fs_base: 0, cwd: "/".into(), umask: 0,
         sleep_until: None, exe: name.into(), principal: "a".into(), exe_obj: None,
     });
-    proc::register(i.clone());
-    i
+    if proc::register(&i, parent) { return Some(i) }
+    i.give_back(&mut i.lp.lock());
+    None
 }
-fn new(name: &str) -> Arc<ProcInfo> { mk(name, 1, AddrSpace::new().unwrap()) }
+fn new(name: &str) -> Arc<ProcInfo> { mk(name, 1, AddrSpace::new().unwrap(), None).unwrap() }
 fn fork(p: &Arc<ProcInfo>, name: &str) -> Option<Arc<ProcInfo>> {
     let c = p.lp.lock().asp.fork_cow()?;
-    Some(mk(name, p.pid, c))
+    mk(name, p.pid, c, Some(p))
 }
 fn task(i: &ProcInfo) -> Task { Task { id: i.pid as u64, cr3: root(i), kill: Arc::as_ptr(&i.kill), own: false } }
 fn root(i: &ProcInfo) -> u64 { i.pml4 }
@@ -131,6 +135,11 @@ fn thread_once(i: &Arc<ProcInfo>, ktop: u64) {
     let (id, cr3, kill) = sched::SPAWNED.lock().unwrap().take().unwrap();
     on_stack(Task { id, cr3, kill: Arc::as_ptr(&kill), own: true }, exit_call, i.pid as u64);
 }
+
+#[path = "advtests.rs"]
+mod advtests;
+#[path = "victim.rs"]
+mod victim;
 
 tests! {
     /// Finding 1: a program that writes 8 MiB and never a line end makes the kernel keep no more than a terminal's line of it, and all of
@@ -236,7 +245,7 @@ tests! {
         let before = heap_out();
         for _ in 0..20 {
             let c = fork(&sh, "c").unwrap();
-            c.finish(0);
+            exits(&c);
             drop(c);
             others();
         }
@@ -265,8 +274,7 @@ tests! {
             as_task(&c, || thread::clone_thread(&mut c.lp.lock(), &c, ktop, 0x10f00, 0x1000, 0, 0, 0, [0; 6]));
             let (id, cr3, kill) = sched::SPAWNED.lock().unwrap().take().unwrap();
             c.killsig.store(9, SeqCst);
-            c.kill.request();
-            thread::kill_group(c.pid);
+            c.end(None);
             on_stack(Task { id, cr3, kill: Arc::as_ptr(&kill), own: true }, killed_in_a_call, 0);
             on_stack(task(&c), killed_in_a_call, 0);
             let pid = c.pid;
@@ -331,7 +339,7 @@ tests! {
         assert_eq!(to(&ends[0].1, 9), -12, "no heap and nothing to read");
         match &*ends[1].1.k.lock() { fd::Kind::PipeW(p) => assert_eq!(p.push(&[7; 100], false), 100), _ => panic!() }
         let room = to(&ends[1].1, 60_000);
-        assert!(room == l::sys::RETRY || (1..100).contains(&room), "{room}");
+        assert_eq!((room, to(&ends[1].1, 60_000)), (60_000, 5_436), "its room is there since the first byte");
         assert_eq!(to(&ends[1].1, 60_000), l::sys::RETRY, "it waits for its reader");
         ends.clear();
         assert_eq!(books.size(), empty);
@@ -344,19 +352,19 @@ tests! {
         let p = holding("p", 40);
         let h = MMAP_BASE;
         let kids: Vec<_> = (0..3).map(|_| fork(&p, "c").unwrap()).collect();
-        assert_eq!(p.books.size(), kids[2].books.size(), "shared alike");
+        assert_eq!(p.books.share(), kids[2].books.share(), "shared alike");
         (0..5 * 256).for_each(|k| assert!(touch(&kids[0], h + k * PAGE)));
         assert_eq!(vm::munmap(&mut kids[1].lp.lock(), h, 20 * MB + 8 * PAGE), 0);
         assert_eq!(vm::madvise(&mut kids[2].lp.lock(), h + 21 * MB, 2 * MB, 4), 0);
         let all = std::iter::once(&p).chain(&kids);
-        let sum: u64 = all.map(|i| { i.lp.lock().asp.measure(); i.books.size() }).sum();
+        let sum: u64 = all.map(|i| { i.lp.lock().asp.measure(); i.books.share() }).sum();
         assert!(sum.abs_diff(used() * PAGE) <= 64 << 10, "the sizes make {sum}, the pool lent {}", used() * PAGE);
         assert!((0..40 * 256).all(|k| p.lp.lock().asp.is_mapped(h + k * PAGE)), "the parent lost a page");
         assert!((8..512).all(|k| kids[1].lp.lock().asp.is_mapped(h + 20 * MB + k * PAGE)), "a table in use went");
         kids.iter().for_each(exits);
         others();
         p.lp.lock().asp.measure();
-        let (size, before) = (p.books.size(), used());
+        let (size, before) = (p.books.share(), used());
         exits(&p);
         others();
         assert_eq!(size / PAGE, before - used());
@@ -541,7 +549,7 @@ tests! {
         let big = holding("big", 300);
         let spare = AddrSpace::new().unwrap();
         fill(&big);
-        let p = mk("p", 1, spare);
+        let p = mk("p", 1, spare, None).unwrap();
         let r = as_task(&p, || vm::mmap(&mut p.lp.lock(), 0, 8 * MB, 3, 0x22 | 0x4000 | 0x8000, u64::MAX, 0));
         assert!(r > 0);
         assert!(!asked(&big) && !asked(&p), "MAP_POPULATE ended a program");
@@ -558,6 +566,195 @@ tests! {
         assert!(!r && asked(&big));
         let said = said();
         assert!(said.contains("big was stopped: the memory for programs is full. It held "), "{said:?}");
+    }
+
+    /// No call keeps the core long, however large the program (SR10956): the longest piece of each, with 1 GiB held, on the host.
+    f17_a_large_program_does_not_hold_the_core {
+        use fs::diskwait::longest;
+        boot(3072);
+        let big = holding("big", 1024);
+        let mut worst = vec![];
+        let mut note = |what: &str, piece: u64, all: u64| {
+            println!("   {what}: longest {piece} us, in all {all} us for 1 GiB");
+            if piece > 10_000 { worst.push(format!("{what}: {piece} us")) }
+        };
+        let (c, a, b) = longest(|| as_task(&big, || fork(&big, "c").unwrap()));
+        note("fork", a, b);
+        let (_, a, b) = longest(|| as_task(&big, || big.lp.lock().asp.measure()));
+        note("size", a, b);
+        exits(&c);
+        NOW.fetch_add(1000, Relaxed);
+        let (_, a, b) = longest(|| proc::gc());
+        note("sweep, shared pages", a, b);
+        let (r, a, b) = longest(|| as_task(&big, || vm::mprotect(&mut big.lp.lock(), vm::MMAP2_BASE, 1024 * MB, 1)));
+        assert_eq!(r, 0);
+        note("mprotect", a, b);
+        assert_eq!(as_task(&big, || vm::mprotect(&mut big.lp.lock(), vm::MMAP2_BASE, 1024 * MB, 3)), 0);
+        let c = as_task(&big, || fork(&big, "c").unwrap());
+        let (r, a, b) = longest(|| as_task(&c, || vm::munmap(&mut c.lp.lock(), vm::MMAP2_BASE, 1024 * MB)));
+        assert_eq!(r, 0);
+        note("munmap, shared pages", a, b);
+        exits(&big);
+        NOW.fetch_add(1000, Relaxed);
+        let (_, a, b) = longest(|| proc::gc());
+        note("sweep, own pages", a, b);
+        assert!(big.freed.load(SeqCst));
+        assert!(worst.is_empty(), "more than 10 ms: {worst:?}");
+    }
+
+    /// To find that no kept page can go is not a walk over all that are kept, and to find the one that can is short (SR10956).
+    f17_a_full_cache_does_not_hold_the_core {
+        boot(4096);
+        let (p, q) = (new("rustc"), new("cc"));
+        let f = map_file(&p, 2048 * MB, 1);
+        let n = 1000 * 256;
+        (0..n).for_each(|k| assert!(as_task(&p, || vm::fault(f + k * PAGE, 4))));
+        assert!(pages::kept().1 >= n - 16);
+        while pages::idle_bytes() != 0 { pages::give_back(); }
+        let (r, none, _) = fs::diskwait::longest(|| pages::give_back());
+        assert!(!r);
+        let last = pages::kept().1 - 1;
+        assert_eq!(vm::munmap(&mut p.lp.lock(), f + last * PAGE, PAGE), 0);
+        let (r, one, _) = fs::diskwait::longest(|| pages::give_back());
+        println!("   kept pages, {} MB: none to give {none} us, one {one} us", pages::kept().1 / 256);
+        assert!(r && none < 1000 && one < 10_000, "{none} {one}");
+        drop(q);
+    }
+
+    /// A kill lands between two pieces of a long call: what it had done is undone or left for the end, and all of it goes back (SR10956).
+    f17_a_kill_lands_between_the_pieces {
+        use fs::diskwait::{BREATHS, END_AT};
+        boot(2048);
+        drop(new("warm"));
+        end_all();
+        let u0 = used();
+        let long = |f: &dyn Fn(&mut LinuxProc) -> bool| {
+            let p = holding("p", 256);
+            END_AT.store(BREATHS.load(Relaxed) + 2, Relaxed);
+            let before = BREATHS.load(Relaxed);
+            assert!(!as_task(&p, || f(&mut p.lp.lock())), "it went on to its end");
+            assert_eq!(p.lp.lock().asp.pages() > 128 * 256, true, "much was still to do");
+            assert!(p.kill.is_requested() && BREATHS.load(Relaxed) >= before + 2);
+            END_AT.store(u64::MAX, Relaxed);
+            p.reaped.store(true, SeqCst);
+            drop(p);
+            others();
+            others();
+            assert_eq!(used(), u0, "pages left");
+        };
+        long(&|p| p.asp.fork_cow().is_some());
+        long(&|p| vm::munmap(p, MMAP_BASE, 256 * MB) == 0);
+        long(&|p| vm::madvise(p, MMAP_BASE, 256 * MB, 4) == 0);
+        assert_eq!(usermem::drift(), 0);
+    }
+
+    /// The surface of a large screen is found while Linux programs hold all they may, also when the lowest memory is in short ranges; and
+    /// they hold no less for it (SR10959).
+    f20_a_surface_is_found_when_programs_hold_all {
+        boot_in(2048 + 16 * 34, 16, 32); // as much as the reserve, in ranges too short for the surface
+        let total = frames::pool_total();
+        let p = new("p");
+        fill(&p);
+        let free = frames::free_bytes();
+        println!("   free {} MB of {} MB", free / MB, total / MB);
+        assert!(free <= usermem::reserve(total) + 4 * MB, "programs could have had more");
+        assert!((0..4).all(|_| window_run(64 * MB)), "no 64 MB in a row with {} MB free", frames::free_bytes() / MB);
+    }
+
+    /// While one gives a large program's memory back, with rests, another that wants a page ends nobody for it (SR10956).
+    f17_memory_on_its_way_back_is_waited_for {
+        boot(1024);
+        let (big, second, small) = (holding("big", 300), holding("second", 100), new("small"));
+        exits(&big);
+        let mut lp = big.lp.lock();
+        big.freed.store(true, SeqCst); // as `give_back` does; the frames follow piece by piece
+        let again = || as_task(&small, || oom::again(&mut fs::diskwait::Wait::alone(), None));
+        assert!(again());
+        assert!(!asked(&second) && !asked(&small), "a program was ended for memory that is on its way");
+        assert!(proc::snapshot().iter().any(|i| i.pid == big.pid), "its record went before its memory");
+        lp.asp.free_frames();
+        drop(lp);
+        others();
+        assert!(!proc::snapshot().iter().any(|i| i.pid == big.pid && !i.freed.load(SeqCst)));
+        assert!(again() && asked(&second), "nobody gives any back, and the largest ends");
+    }
+
+    /// The table of who waits for the disk has a slot for each task that asks, also when the heap has nothing for a while (SR10957).
+    f18_every_sleeper_has_a_slot {
+        use drivers::parktab::{self, BLOCK};
+        let take = |t: u64| { let s = parktab::take(t); if let Some(s) = s { s.keep.store(true, SeqCst) } s.is_some() };
+        assert!((1..=1000).all(take), "a task without a slot");
+        assert!((1..=1000).all(|t| parktab::of(t).is_some_and(|s| s.keep.load(SeqCst))));
+        (1..=1000).for_each(|t| assert_eq!(parktab::dead(t), 1));
+        let n = parktab::size();
+        for round in 0..100u64 { (1..=900).for_each(|t| { let t = 2000 + round * 1000 + t; let s = parktab::take(t).unwrap(); assert!(!s.keep.load(SeqCst)); s.give(t) }) }
+        assert_eq!(parktab::size(), n, "it grew with nobody waiting");
+        // The heap refuses: those that are left are given out, and the next asks again.
+        (1..=n as u64 - 40).for_each(|t| assert!(take(t)));
+        DRY.store(true, Relaxed);
+        let more = (10_000..10_100).take_while(|t| take(*t)).count();
+        DRY.store(false, Relaxed);
+        assert_eq!(more, 40);
+        assert!(take(20_000), "the heap has room again");
+        assert!(parktab::size() == n + BLOCK);
+    }
+
+    /// The image of a program is laid out as the page-by-page map did it, and the largest one keeps nothing of the kernel heap (SR10958).
+    f19_an_image_needs_no_list_of_its_pages {
+        use l::{elf::{Plan, Seg, PIE_BASE}, exec};
+        boot(1024);
+        let img = |segs: Vec<Seg>| exec::Image {
+            full: "/x".into(), pin: Arc::new(fs::openobj::Pin { key: fs::openobj::ObjKey::Native(9), path: "/x".into() }),
+            plan: Plan { entry: 0, segs, phdr_va: 0, phnum: 0, phent: 56, pie: true }, size: 4 << 30, read: 64,
+        };
+        let seg = |off, at, filesz, memsz, flags| Seg { off, vaddr: PIE_BASE + at, filesz, memsz, flags };
+        // 1 GiB in one segment: the kernel heap gives no piece of more than 4 KB meanwhile.
+        let mut a = AddrSpace::new().unwrap();
+        MOST.store(4096, Relaxed);
+        let before = heap_out();
+        let i = img(vec![seg(0, 0, 0x1234, 1 << 30, 6)]);
+        assert_eq!(exec::load(&mut a, &i), Ok(()));
+        MOST.store(usize::MAX, Relaxed);
+        assert!(heap_out() - before < 4096, "{} bytes", heap_out() - before);
+        a.free_frames();
+        // Images by chance, against the rule stated page by page.
+        let mut s = 99u64;
+        let mut rnd = move |n: u64| { s ^= s << 13; s ^= s >> 7; s ^= s << 17; s % n };
+        for round in 0..400 {
+            let mut at = 0;
+            let segs: Vec<Seg> = (0..1 + rnd(5)).map(|k| {
+                let start = at + rnd(3) * 4096 + [0, rnd(4096)][rnd(2) as usize];
+                let filesz = [0, rnd(30_000), 4096 * rnd(6)][rnd(3) as usize];
+                let memsz = filesz + [0, rnd(30_000)][rnd(2) as usize];
+                at = start + memsz;
+                seg(k * 100_000 + start % 4096, start, filesz, memsz, 4 | 2 * (rnd(2) as u32))
+            }).collect();
+            let mut a = AddrSpace::new().unwrap();
+            let i = img(segs.clone());
+            let r = exec::load(&mut a, &i);
+            if segs.iter().all(|s| s.memsz == 0 && s.vaddr % 4096 == 0) { assert!(r.is_err()); a.free_frames(); continue }
+            assert_eq!(r, Ok(()), "round {round}");
+            for va in (PIE_BASE..PIE_BASE + at + 8192).step_by(4096) {
+                let here: Vec<&Seg> = segs.iter().filter(|s| va >= s.vaddr & !4095 && va < (s.vaddr + s.memsz + 4095) & !4095).collect();
+                let v = a.vm.find(va);
+                if here.is_empty() { assert!(v.is_none() && !a.is_mapped(va)); continue }
+                let w = here.iter().any(|s| s.flags & 2 != 0);
+                assert_eq!(v.map_or_else(|| a.pte(va).unwrap() & 2 != 0, |v| v.w), w);
+                let mut got = [0u8; 4096];
+                if v.is_some_and(|v| v.file.is_some()) {
+                    let v = v.unwrap();
+                    got = std::array::from_fn(|k| ((v.foff + va - v.start + k as u64) % 251) as u8);
+                } else {
+                    assert!(a.copy_in(va, &mut got));
+                }
+                for (k, g) in got.iter().enumerate() {
+                    let b = va + k as u64;
+                    let from = segs.iter().rfind(|s| b >= s.vaddr && b < s.vaddr + s.filesz);
+                    assert_eq!(*g, from.map_or(0, |s| ((s.off + b - s.vaddr) % 251) as u8), "round {round}, byte {:#x}", b - PIE_BASE);
+                }
+            }
+            a.free_frames();
+        }
     }
 
     /// What the reader tried and could not break: every page is charged once and given back, over random calls.
@@ -595,7 +792,7 @@ tests! {
                             _ => { vm::brk(&mut p, BRK_BASE + rnd(400) * PAGE + 7); }
                         }
                     }
-                    4 if ps.len() > 1 && rnd(4) == 0 => { i.finish(0); i.reaped.store(true, SeqCst); ps.remove(k); maps.remove(k); others() }
+                    4 if ps.len() > 1 && rnd(4) == 0 => { exits(&i); i.reaped.store(true, SeqCst); ps.remove(k); maps.remove(k); others() }
                     _ if !maps[k].is_empty() => {
                         let (a, n) = maps[k][rnd(maps[k].len() as u64) as usize];
                         let va = a + rnd(n / PAGE) * PAGE;
@@ -616,6 +813,164 @@ tests! {
             assert_eq!(state(), u0, "round {round}");
         }
         assert_eq!(usermem::drift(), 0);
+    }
+
+    /// Advmem2 1: a child that is being made while the run ends is not made, and one that would join later is refused.
+    f21_nobody_joins_a_run_that_is_over {
+        boot(1024);
+        let p = holding("forker", 40);
+        let u = used();
+        for shared in [false, true] {
+            if shared { assert!(as_task(&p, || vm::mmap(&mut p.lp.lock(), 0, 2 * MB, 3, 0x21, u64::MAX, 0)) > 0) }
+            *fs::diskwait::HOOK.lock().unwrap() = Some(proc::end_run);
+            assert!(as_task(&p, || p.lp.lock().asp.fork_cow()).is_none(), "a child's space was made");
+        }
+        let late = AddrSpace::new().unwrap();
+        assert!(mk("late", p.pid, late, Some(&p)).is_none(), "a child joined");
+        assert_eq!(proc::snapshot().iter().count(), 1);
+        others();
+        others();
+        assert_eq!(p.books.pages.load(Relaxed), 0);
+        assert!(used() < u - 40 * 256);
+    }
+
+    /// Advmem2 1, 2: memory goes back when the last task has left, by whichever way each leaves; nobody joins a process that ends.
+    f21_memory_waits_for_the_last_task {
+        boot(1024);
+        let ktop = Box::leak(Box::new([0u64; 32])).as_ptr() as u64 + 256;
+        let clone = |p: &Arc<ProcInfo>| as_task(p, || thread::clone_thread(&mut p.lp.lock(), p, ktop, 0x10f00, 0x1000, 0, 0, 0, [0; 6]));
+        for ended in [false, true] {
+            let p = holding("p", 4);
+            assert!(clone(&p) > 0);
+            let (id, cr3, kill) = sched::SPAWNED.lock().unwrap().take().unwrap();
+            exits(&p); // the leader's own `exit`: the thread goes on
+            for _ in 0..4 { others() }
+            assert!(p.is_live() && !p.gone() && p.books.pages.load(Relaxed) >= 1024);
+            if ended { p.end(None) }
+            proc::gc();
+            assert!(p.books.pages.load(Relaxed) >= 1024, "freed under a task");
+            assert_eq!(clone(&p) > 0, !ended, "a thread of a process that ends");
+            if let Some((id, cr3, kill)) = sched::SPAWNED.lock().unwrap().take() { on_stack(Task { id, cr3, kill: Arc::as_ptr(&kill), own: true }, exit_call, p.pid as u64) }
+            if !ended { on_stack(Task { id, cr3, kill: Arc::as_ptr(&kill), own: true }, exit_call, p.pid as u64) }
+            others();
+            assert!(p.gone() && !p.is_live());
+            assert_eq!((p.books.pages.load(Relaxed), p.books.tables.load(Relaxed)), (0, 0));
+        }
+    }
+
+    /// Report 2, B: a program that writes as fast as the shell takes does not keep the call from returning; and nothing is lost or left.
+    f22_a_turn_of_output_ends {
+        assert!(fd::out_room());
+        let (mut pend, mut n) = (String::new(), 0u64);
+        for _ in 0..3 {
+            let mut got = 0u64;
+            fd::out_push(&b"y\n".repeat(2048));
+            lines::drain_out(&mut pend, &mut |_| { got += 1; fd::out_push(b"y\n"); assert!(got < 100_000, "it does not return") }, false);
+            n = n.max(got);
+        }
+        println!("   the longest turn gave {n} lines");
+        assert!(n >= 512 && n <= 1024);
+        let mut got = 0;
+        lines::drain_out(&mut pend, &mut |_| { got += 1; fd::out_push(b"y\n") }, true);
+        assert!(got <= 128 * 1024 && fd::out_len() == got * 2);
+        fd::out_clear();
+        fd::out_push(&b"line\n".repeat(20_000));
+        let (mut turns, mut got) = (0, 0);
+        while fd::out_len() > 0 { lines::drain_out(&mut pend, &mut |s| { assert_eq!(s, "line"); got += 1 }, false); turns += 1 }
+        assert_eq!(got, 20_000);
+        assert!(turns <= 40, "{turns} turns");
+    }
+
+    /// Report 2, F: a typed line is shown at Enter, behind the program's prompt, and the next line stands alone.
+    f22_a_typed_line_is_shown_at_enter {
+        assert!(fd::out_room());
+        let (mut pend, got) = (String::new(), std::cell::RefCell::new(vec![]));
+        let mut out = |s: &str| got.borrow_mut().push(s.to_string());
+        fd::out_push(b"name? ");
+        lines::drain_out(&mut pend, &mut out, false);
+        lines::echo(&mut pend, "hello", &mut out);
+        assert_eq!(*got.borrow(), ["name? hello"]);
+        fd::out_push(b"answer\n");
+        lines::drain_out(&mut pend, &mut out, false);
+        assert_eq!(*got.borrow(), ["name? hello", "answer"]);
+    }
+
+    /// Report 2, E: a parent that never waits stops itself and nobody else; the children of a program that faults leave nothing, and the
+    /// first program does not find them among its own.
+    f23_who_does_not_wait_stops_only_itself {
+        boot(1024);
+        let (root, bad, good) = (new("root"), new("bad"), new("good"));
+        for _ in 0..proc::DEAD_MOST { let c = fork(&bad, "c").unwrap(); exits(&c); others() }
+        assert!(proc::waits_for_none(&bad) && !proc::waits_for_none(&good) && !proc::waits_for_none(&root));
+        assert_eq!(proc::room_for_one(), Some(0));
+        for how in 0..3 {
+            let mid = fork(&good, "mid").unwrap();
+            let (d, e) = (fork(&mid, "alive").unwrap(), fork(&mid, "ended").unwrap());
+            exits(&e);
+            match how { 0 => exits(&mid), 1 => { mid.finish(11); mid.end(None) } _ => mid.end(None) }
+            others(); others();
+            assert_eq!(d.ppid.load(SeqCst), 1, "way {how}: its child is under nobody");
+            assert!(proc::find(d.pid).is_some(), "a signal finds it");
+            assert!(proc::child(&root, d.pid as i64) == (false, None));
+            exits(&d);
+            others(); others();
+            assert_eq!(proc::child(&good, -1).1.map(|c| c.0), Some(mid.pid));
+            proc::reap(mid.pid);
+        }
+        others();
+        let h = heap_out();
+        exits(&bad);
+        others(); others();
+        assert_eq!(proc::snapshot().iter().count(), 2);
+        let _ = h;
+    }
+
+    /// Report 2, D: what a person is shown is right whoever came and went, and also while the program is in a call.
+    f24_the_shown_size_is_the_present_one {
+        boot(1024);
+        let p = holding("p", 100);
+        let c = fork(&p, "c").unwrap();
+        let lp = p.lp.lock();
+        for i in [&p, &c] { assert!(i.books.size() / MB == 100, "{}", i.books.size() / MB) }
+        drop(lp);
+        assert!(touch(&c, MMAP_BASE));
+        assert_eq!(vm::munmap(&mut c.lp.lock(), MMAP_BASE, 60 * MB), 0);
+        assert_eq!((p.books.size() / MB, c.books.size() / MB), (100, 40));
+        exits(&c); others(); others();
+        assert_eq!(p.books.size() / MB, 100);
+    }
+
+    /// Advmem2 6: all programs together make the kernel keep no more than a bound, and who asks takes in the same step.
+    f25_the_heap_has_a_limit_for_all {
+        boot(1024);
+        let mut kept = vec![];
+        for k in 0..6 {
+            let p = new("p");
+            while let Some(c) = p.books.keep(fd::PIPE_CAP) { kept.push(c) }
+            println!("   after program {k}: {} MB", kept.len() / 16);
+        }
+        assert_eq!(kept.len() * fd::PIPE_CAP, 64 << 20);
+        kept.clear();
+        let p = new("q");
+        allocator::FREE.store((33 << 20) + 1, SeqCst);
+        assert!(p.books.keep(2 << 20).is_none() && p.books.keep(1 << 20).is_some(), "the floor counts what is asked");
+        for k in 0..40_000 { if vm::munmap(&mut p.lp.lock(), MMAP_BASE + k * 8192, PAGE) != 0 { break } }
+        let h = map(&p, 1 << 30, true) as u64;
+        (0..20_000).for_each(|k| assert_eq!(vm::munmap(&mut p.lp.lock(), h + PAGE + k * 8192, PAGE) & !0, 0));
+        allocator::FREE.store((32 << 20) + 4096, SeqCst);
+        assert!(fork(&p, "c").is_none(), "a copy of the list went under the floor");
+        allocator::FREE.store(200 << 20, SeqCst);
+        assert!(fork(&p, "c").is_some());
+    }
+
+    /// Report 2, G: one file mapped five times takes its frames once, and nobody ends for it.
+    f26_a_file_mapped_many_times_is_one_file {
+        boot(2048);
+        let r = new("reader");
+        for _ in 0..5 { let f = map_file(&r, 460 * MB, 1); (0..460 * 256).for_each(|k| assert!(as_task(&r, || vm::fault(f + k * PAGE, 4)))) }
+        let v = map(&r, MB, true) as u64;
+        assert!(r.books.size() > 2048 * MB);
+        assert!(touch(&r, v) && ended() == 0, "{}", said());
     }
 }
 

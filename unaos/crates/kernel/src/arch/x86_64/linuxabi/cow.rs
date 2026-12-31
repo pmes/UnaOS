@@ -147,7 +147,7 @@ impl AddrSpace {
                     }
                     a += PAGE;
                     if (a - lo) % vm::STEP == 0 && crate::fs::diskwait::pause() {
-                        break; // F66 (SR10523)
+                        return None; // F66 (SR10523): the parent is being ended
                     }
                 }
             }
@@ -158,6 +158,7 @@ impl AddrSpace {
         let keep = P | W | U | NX | vm::SWN | COW | CW;
         let mut n = 0u64;
         let mut whole = true;
+        let mut pace = super::space::Pace::default();
         for (va, e) in self.leaves(0, CANON_MAX).filter(|(_, e)| e & OWN != 0) {
             let f = e & ADDR;
             let in_shared = self.vm.find(va).is_some_and(|v| v.shared);
@@ -173,8 +174,15 @@ impl AddrSpace {
                 break; // no frame for the child's tables: the parent takes its pages back one by one as it writes them
             }
             n += 1;
+            if pace.due(1) {
+                vm::flush(); // another thread of the parent may run now: it writes no shared page through an old translation
+                whole = !crate::fs::diskwait::pause();
+                if !whole {
+                    break; // the parent is being ended
+                }
+            }
         }
-        unsafe { super::memory::load_cr3(super::memory::current_cr3()) };
+        vm::flush();
         if !whole {
             c.free_frames();
             self.measure();

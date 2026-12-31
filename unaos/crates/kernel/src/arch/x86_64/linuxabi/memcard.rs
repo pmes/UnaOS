@@ -92,9 +92,9 @@ pub fn held(i: &ProcInfo) -> u64 {
     i.books.size()
 }
 
-/// The largest live program of the run.
+/// The live program that holds the most; of those that hold the same, the oldest: a child that has just been made holds what its parent does.
 fn largest() -> Option<Arc<ProcInfo>> {
-    proc::snapshot().into_iter().filter(|i| i.is_live()).max_by_key(|i| (held(i), i.pid))
+    proc::snapshot().into_iter().filter(|i| i.is_live()).max_by_key(|i| (held(i), core::cmp::Reverse(i.pid)))
 }
 
 /// The run now going, counted from 1; the run whose card's button was pressed.

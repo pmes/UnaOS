@@ -5584,25 +5584,9 @@ fn park_site_word(site: u8) -> &'static str {
     }
 }
 
-/// BLKBUSY: scope slots (the `LoanPtpMark` shape: task-id keyed, CAS 0 -> tid, tid -> 0).
+/// BLKBUSY: the scope slots; the table grows (SR10957).
 #[cfg(target_arch = "x86_64")]
-const PARK_SLOTS: usize = 64; // LNXZEROPAGE (SR10336): was 16; the threads of one Linux compiler can fault on a busy disk together
-#[cfg(target_arch = "x86_64")]
-static PARK_TID: [core::sync::atomic::AtomicU64; PARK_SLOTS] = [const { core::sync::atomic::AtomicU64::new(0) }; PARK_SLOTS];
-/// BLKBUSY: the scope's deadline in `arch::ms` (0 = no refusal yet in this scope).
-#[cfg(target_arch = "x86_64")]
-static PARK_DEADLINE: [core::sync::atomic::AtomicU64; PARK_SLOTS] = [const { core::sync::atomic::AtomicU64::new(0) }; PARK_SLOTS];
-/// BLKBUSY: `arch::ms` at the scope's first refusal, and at its last park step.
-#[cfg(target_arch = "x86_64")]
-static PARK_FIRST: [core::sync::atomic::AtomicU64; PARK_SLOTS] = [const { core::sync::atomic::AtomicU64::new(0) }; PARK_SLOTS];
-#[cfg(target_arch = "x86_64")]
-static PARK_LAST: [core::sync::atomic::AtomicU64; PARK_SLOTS] = [const { core::sync::atomic::AtomicU64::new(0) }; PARK_SLOTS];
-/// BLKBUSY: `NoPark` depth held by the slot's task.
-#[cfg(target_arch = "x86_64")]
-static PARK_NOPARK: [core::sync::atomic::AtomicU32; PARK_SLOTS] = [const { core::sync::atomic::AtomicU32::new(0) }; PARK_SLOTS];
-/// LNXZEROPAGE (SR10336): the slot's task may hold a lock over its sleep ([`park_keep`]).
-#[cfg(target_arch = "x86_64")]
-static PARK_KEEP: [core::sync::atomic::AtomicBool; PARK_SLOTS] = [const { core::sync::atomic::AtomicBool::new(false) }; PARK_SLOTS];
+use super::parktab::{self, Slot};
 
 /// BLKBUSY counters (`busy_census`): scopes that parked, the longest parked span, eligible callers past the bound outside a
 /// forced leg / inside one, kill probes that stopped a parker, slots the reap backstop gave back, 17th callers, leaked swaps,
@@ -5649,8 +5633,8 @@ fn park_me() -> Option<u64> {
 }
 
 #[cfg(target_arch = "x86_64")]
-fn park_slot_of(tid: u64) -> Option<usize> {
-    PARK_TID.iter().position(|s| s.load(core::sync::atomic::Ordering::Acquire) == tid)
+fn park_slot_of(tid: u64) -> Option<&'static Slot> {
+    parktab::of(tid)
 }
 
 /// BLKBUSY: the unmasked `claim_xhci_for_io` hlt wait's budget: 3 x `hw_wait_budget()` at preempt-off count 0 (a schedulable
@@ -5676,11 +5660,11 @@ fn masked_park_claim() -> Result<BlockLoan, BlockError> {
 }
 
 /// BLKBUSY: a park scope — while it lives, the current task (an x86 ring-3 path syscall) parks on a busy device instead of
-/// failing. Nested opens are no-ops (the outer scope owns the deadline). A full table (16) gives the 17th caller today's
-/// behaviour, counted and said once. Released by drop, or by `park_release_dead` when the task is reaped.
+/// failing. Nested opens are no-ops (the outer scope owns the deadline). The table grows; a caller that finds no slot, for the kernel
+/// heap is full too, does not sleep at all: it is told that the device is busy (SR10957). Released by drop, or by `park_release_dead` when the task is reaped.
 pub struct ParkScope {
     #[cfg(target_arch = "x86_64")]
-    slot: Option<usize>,
+    slot: Option<&'static Slot>,
 }
 
 impl ParkScope {
@@ -5692,18 +5676,11 @@ impl ParkScope {
             if park_slot_of(tid).is_some() {
                 return ParkScope { slot: None };
             }
-            for (i, s) in PARK_TID.iter().enumerate() {
-                if s.compare_exchange(0, tid, Ordering::AcqRel, Ordering::Relaxed).is_ok() {
-                    PARK_DEADLINE[i].store(0, Ordering::Release);
-                    PARK_FIRST[i].store(0, Ordering::Relaxed);
-                    PARK_LAST[i].store(0, Ordering::Relaxed);
-                    PARK_NOPARK[i].store(0, Ordering::Release);
-                    PARK_KEEP[i].store(false, Ordering::Release);
-                    return ParkScope { slot: Some(i) };
-                }
+            if let Some(s) = parktab::take(tid) {
+                return ParkScope { slot: Some(s) };
             }
             if PARK_DECLINED_SCOPE.fetch_add(1, Ordering::Relaxed) == 0 {
-                serial_println!("[blkbusy] park scope table full ({}): today's refusal", PARK_SLOTS);
+                serial_println!("[blkbusy] park scope table full ({}): no wait", parktab::size());
             }
             ParkScope { slot: None }
         }
@@ -5716,9 +5693,9 @@ impl ParkScope {
         #[cfg(target_arch = "x86_64")]
         if let Some(i) = self.slot {
             use core::sync::atomic::Ordering;
-            let f = PARK_FIRST[i].load(Ordering::Relaxed);
+            let f = i.first.load(Ordering::Relaxed);
             if f != 0 {
-                return PARK_LAST[i].load(Ordering::Relaxed).saturating_sub(f);
+                return i.last.load(Ordering::Relaxed).saturating_sub(f);
             }
         }
         0
@@ -5742,20 +5719,15 @@ impl Drop for ParkScope {
         #[cfg(target_arch = "x86_64")]
         if let Some(i) = self.slot {
             use core::sync::atomic::Ordering;
-            let tid = PARK_TID[i].load(Ordering::Acquire);
+            let tid = i.tid.load(Ordering::Acquire);
             let w = self.waited_ms();
-            if PARK_FIRST[i].load(Ordering::Relaxed) != 0 {
+            if i.first.load(Ordering::Relaxed) != 0 {
                 PARK_MAX_MS.fetch_max(w, Ordering::Relaxed);
                 if !PARK_FIRST_SAID.swap(true, Ordering::AcqRel) {
                     serial_println!("[blkbusy] park first who={} waited_ms={}", tid, w);
                 }
             }
-            PARK_DEADLINE[i].store(0, Ordering::Release);
-            PARK_FIRST[i].store(0, Ordering::Relaxed);
-            PARK_LAST[i].store(0, Ordering::Relaxed);
-            PARK_KEEP[i].store(false, Ordering::Release);
-            PARK_NOPARK[i].store(0, Ordering::Release);
-            let _ = PARK_TID[i].compare_exchange(tid, 0, Ordering::AcqRel, Ordering::Relaxed);
+            i.give(tid);
         }
     }
 }
@@ -5764,7 +5736,7 @@ impl Drop for ParkScope {
 /// `with_unafs_write`: the commit ticket held, which the reap backstop does not give back).
 pub struct NoPark {
     #[cfg(target_arch = "x86_64")]
-    slot: Option<usize>,
+    slot: Option<&'static Slot>,
 }
 
 impl NoPark {
@@ -5774,7 +5746,7 @@ impl NoPark {
         {
             let slot = park_me().and_then(park_slot_of);
             if let Some(i) = slot {
-                PARK_NOPARK[i].fetch_add(1, core::sync::atomic::Ordering::AcqRel);
+                i.nopark.fetch_add(1, core::sync::atomic::Ordering::AcqRel);
             }
             NoPark { slot }
         }
@@ -5788,7 +5760,7 @@ impl Drop for NoPark {
     fn drop(&mut self) {
         #[cfg(target_arch = "x86_64")]
         if let Some(i) = self.slot {
-            PARK_NOPARK[i].fetch_sub(1, core::sync::atomic::Ordering::AcqRel); // balanced: the hold incremented this slot, and the scope outlives it
+            i.nopark.fetch_sub(1, core::sync::atomic::Ordering::AcqRel); // balanced: the hold incremented this slot, and the scope outlives it
         }
     }
 }
@@ -5802,19 +5774,19 @@ pub fn busy_park(site: u8) -> ParkStep {
         use core::sync::atomic::Ordering;
         let Some(tid) = park_me() else { return ParkStep::NotMine };
         let Some(i) = park_slot_of(tid) else { return ParkStep::NotMine };
-        if crate::arch::sched::preemptoff::witness().0 || PARK_NOPARK[i].load(Ordering::Acquire) != 0 {
+        if crate::arch::sched::preemptoff::witness().0 || i.nopark.load(Ordering::Acquire) != 0 {
             return ParkStep::NotMine;
         }
         let now = crate::arch::ms();
-        let mut dl = PARK_DEADLINE[i].load(Ordering::Acquire);
+        let mut dl = i.deadline.load(Ordering::Acquire);
         if dl == 0 {
             dl = now.saturating_add(park_bound_ms()).max(1);
-            PARK_DEADLINE[i].store(dl, Ordering::Release);
-            PARK_FIRST[i].store(now.max(1), Ordering::Relaxed);
+            i.deadline.store(dl, Ordering::Release);
+            i.first.store(now.max(1), Ordering::Relaxed);
             PARK_WAITS.fetch_add(1, Ordering::Relaxed);
         }
-        PARK_LAST[i].store(now.max(1), Ordering::Relaxed);
-        let waited = now.saturating_sub(PARK_FIRST[i].load(Ordering::Relaxed));
+        i.last.store(now.max(1), Ordering::Relaxed);
+        let waited = now.saturating_sub(i.first.load(Ordering::Relaxed));
         if crate::arch::sched::current_kill_armed() {
             #[cfg(feature = "witness")]
             let skip = PARK_SKIP_PROBE_ONCE.swap(false, Ordering::AcqRel);
@@ -5835,7 +5807,7 @@ pub fn busy_park(site: u8) -> ParkStep {
             return ParkStep::Stop;
         }
         crate::arch::sched::sleep_ticks(1);
-        PARK_LAST[i].store(crate::arch::ms().max(1), Ordering::Relaxed);
+        i.last.store(crate::arch::ms().max(1), Ordering::Relaxed);
         ParkStep::Slept
     }
     #[cfg(not(target_arch = "x86_64"))]
@@ -5900,13 +5872,7 @@ pub fn park_release_dead(tid: u64, vol_freed: u32) {
     {
         use core::sync::atomic::Ordering;
         let mut n = vol_freed;
-        if tid != 0 {
-            for s in PARK_TID.iter() {
-                if s.compare_exchange(tid, 0, Ordering::AcqRel, Ordering::Relaxed).is_ok() {
-                    n += 1;
-                }
-            }
-        }
+        n += parktab::dead(tid);
         if n != 0 {
             PARK_KILLED_RELEASED.fetch_add(n, Ordering::Relaxed);
         }
@@ -6107,7 +6073,7 @@ fn nvme_err(e: crate::drivers::nvme::NvmeErr) -> BlockError {
 pub fn park_renew() {
     #[cfg(target_arch = "x86_64")]
     if let Some(i) = park_me().and_then(park_slot_of) {
-        PARK_DEADLINE[i].store(0, core::sync::atomic::Ordering::Release);
+        i.deadline.store(0, core::sync::atomic::Ordering::Release);
     }
 }
 
@@ -6117,30 +6083,14 @@ pub fn park_renew() {
 pub fn park_keep() {
     #[cfg(target_arch = "x86_64")]
     if let Some(i) = park_me().and_then(park_slot_of) {
-        PARK_KEEP[i].store(true, core::sync::atomic::Ordering::Release);
+        i.keep.store(true, core::sync::atomic::Ordering::Release);
     }
 }
 
 /// Is task `tid` in a [`park_keep`] scope? Asked by the scheduler only of a task whose kill is armed.
 #[cfg(target_arch = "x86_64")]
 pub fn park_keeps(tid: u64) -> bool {
-    park_slot_of(tid).is_some_and(|i| PARK_KEEP[i].load(core::sync::atomic::Ordering::Acquire))
-}
-
-/// LNXZEROPAGE (SR10336): one tick of sleep for a task that found no free scope slot. `false` = it may not sleep here, or it
-/// is being ended.
-pub fn park_plain() -> bool {
-    #[cfg(target_arch = "x86_64")]
-    {
-        let Some(tid) = park_me() else { return false };
-        if park_slot_of(tid).is_some() || crate::arch::sched::preemptoff::witness().0 || crate::arch::sched::current_kill_armed() {
-            return false;
-        }
-        crate::arch::sched::sleep_ticks(1);
-        true
-    }
-    #[cfg(not(target_arch = "x86_64"))]
-    false
+    park_slot_of(tid).is_some_and(|i| i.keep.load(core::sync::atomic::Ordering::Acquire))
 }
 
 // ===================== DISKFLUSH (LEDGER SR10842) — the one barrier call =====================

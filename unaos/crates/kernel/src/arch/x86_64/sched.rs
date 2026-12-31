@@ -248,12 +248,14 @@ const RFLAGS_IF: u64 = 1 << 9;
 pub struct KillSwitch {
     requested: AtomicBool,
     reaped: AtomicBool,
+    /// The task has ended by itself and has left its address space.
+    left: AtomicBool,
 }
 
 impl KillSwitch {
     /// A fresh, un-requested kill switch. `const` so a fixture can build one before the Arc.
     pub const fn new() -> Self {
-        KillSwitch { requested: AtomicBool::new(false), reaped: AtomicBool::new(false) }
+        KillSwitch { requested: AtomicBool::new(false), reaped: AtomicBool::new(false), left: AtomicBool::new(false) }
     }
     /// Request termination at the target's next kill boundary (idempotent).
     ///
@@ -277,6 +279,10 @@ impl KillSwitch {
     }
     fn is_requested(&self) -> bool {
         self.requested.load(Ordering::Acquire)
+    }
+    /// Reaped or ended by itself: the task runs no more and no core is on its address space for it.
+    pub fn is_gone(&self) -> bool {
+        self.is_reaped() || self.left.load(Ordering::Acquire)
     }
     fn mark_reaped(&self) {
         self.reaped.store(true, Ordering::Release);
@@ -3748,6 +3754,9 @@ pub fn exit() -> ! {
             // VUGSPREAD: keep the `cr3_live` shadow honest across a teardown restore — see `SchedCpu::cr3_live`.
             SCHED[cpu].cr3_live.store(crate::arch::memory::kernel_cr3(), Ordering::Relaxed);
             user_space_release(user_cr3, (*raw).id);
+            if let Some(k) = &(*raw).kill {
+                k.left.store(true, Ordering::Release); // the root is the kernel's again: who counts the tasks may free it
+            }
         }
         // DRAINRESCUE — release any window-manager drain barrier this task raised and can no longer
         // lower. `exit()` is this arch's single voluntary terminus (kernel trampoline return,

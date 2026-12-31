@@ -61,8 +61,15 @@ pub struct Books {
     kept: AtomicUsize,
 }
 
-/// The most [`Books::keep`] gives out to one program: 256 socket pairs, or folders with some hundred thousand names.
+/// The most [`Books::keep`] gives out to one program: 256 socket pairs, or folders with some hundred thousand names; and to all together, a
+/// quarter of the kernel heap: many programs may not do what one may not (SR10974).
 const KEPT_MOST: usize = 32 << 20;
+const KEPT_ALL_MOST: usize = 64 << 20;
+static KEPT_ALL: AtomicUsize = AtomicUsize::new(0);
+
+fn take(from: &AtomicUsize, n: usize, most: usize) -> bool {
+    from.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |k| k.checked_add(n).filter(|k| *k <= most)).is_ok()
+}
 
 /// Kernel memory held for a program that made the kernel keep it: a pipe, an open folder. Off its books when dropped (SR10936).
 pub struct Charge {
@@ -73,24 +80,34 @@ pub struct Charge {
 impl Drop for Charge {
     fn drop(&mut self) {
         self.books.kept.fetch_sub(self.n, Ordering::Relaxed);
+        KEPT_ALL.fetch_sub(self.n, Ordering::Relaxed);
     }
 }
 
 impl Books {
-    /// THE SIZE OF A PROGRAM, in bytes: its pages, each divided by the number of its holders, its page tables, and
-    /// what the kernel heap keeps for it. That is what its end gives back, or its share of what the end of all holders does (SR10934). A kept page of a file counts the cache as one holder.
+    /// What the program holds, in bytes, as the person is shown it: every page it has, shared or not, its page tables, and what the kernel
+    /// heap keeps for it. Always as it is now. Programs that share a page each show it, so the sum of all is no total: that is the
+    /// frames in use (SR10973).
     pub fn size(&self) -> u64 {
-        let all = (self.pages.load(Ordering::Relaxed) + self.tables.load(Ordering::Relaxed)) as u64 * PAGE;
-        all.saturating_sub(self.less.load(Ordering::Relaxed)) + (self.list.load(Ordering::Relaxed) + self.kept.load(Ordering::Relaxed)) as u64
+        (self.pages.load(Ordering::Relaxed) + self.tables.load(Ordering::Relaxed)) as u64 * PAGE + (self.list.load(Ordering::Relaxed) + self.kept.load(Ordering::Relaxed)) as u64
     }
 
-    /// `n` bytes of the kernel heap for the program, at most [`KEPT_MOST`] in all and none while the heap is low; `None`: -ENOMEM.
+    /// The same with each page divided by the number of its holders, as of the last [`AddrSpace::measure`]: for the choice of who ends
+    /// (SR10934), which measures first.
+    pub fn share(&self) -> u64 {
+        self.size().saturating_sub(self.less.load(Ordering::Relaxed))
+    }
+
+    /// `n` bytes of the kernel heap for the program, at most [`KEPT_MOST`], and only when the heap has them to spare; `None`: -ENOMEM.
     /// It answers for them also when another program has the thing by then.
     pub fn keep(self: &Arc<Self>, n: usize) -> Option<Charge> {
-        if vm::heap_low() {
+        if !vm::heap_has(n) || !take(&KEPT_ALL, n, KEPT_ALL_MOST) {
             return None;
         }
-        self.kept.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |k| k.checked_add(n).filter(|k| *k <= KEPT_MOST)).ok()?;
+        if !take(&self.kept, n, KEPT_MOST) {
+            KEPT_ALL.fetch_sub(n, Ordering::Relaxed);
+            return None;
+        }
         Some(Charge { books: self.clone(), n })
     }
 
@@ -100,6 +117,31 @@ impl Books {
 
     pub(super) fn less_sub(&self, n: u64) {
         let _ = self.less.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |l| Some(l.saturating_sub(n)));
+    }
+}
+
+/// Counts the pages of a long walk, so that the core is let go after some thousand of them: a program may hold gigabytes, and a system
+/// call is not preempted (SR10956). From the first rest on, the task is not ended where it stands: it holds a lock or loose pages.
+#[derive(Default)]
+pub(super) struct Pace {
+    n: u64,
+    kept: Option<crate::fs::diskwait::Kept>,
+}
+
+impl Pace {
+    /// Pages between two rests: about a millisecond of the slowest walk (a fork's).
+    const PIECE: u64 = 4096;
+
+    /// `n` more were done. `true`: rest now, by `diskwait::pause` or `breathe`, with no translation left that is not to be used any more.
+    #[must_use]
+    pub(super) fn due(&mut self, n: u64) -> bool {
+        self.n += n;
+        if self.n < Self::PIECE {
+            return false;
+        }
+        self.n = 0;
+        self.kept.get_or_insert_with(crate::fs::diskwait::kept);
+        true
     }
 }
 
@@ -140,9 +182,17 @@ impl AddrSpace {
         self.books.pages.load(Ordering::Relaxed)
     }
 
-    /// Reckon again what of its pages is others' to answer for: a walk over all of them.
+    /// Reckon again what of its pages is others' to answer for: a walk over all of them, with rests: the caller may sleep here.
     pub fn measure(&self) {
-        let less = self.leaves(0, CANON_MAX).filter(|(_, e)| e & OWN != 0).map(|(_, e)| others_part(e & ADDR)).sum();
+        let (mut less, mut pace) = (0, Pace::default());
+        for (_, e) in self.leaves(0, CANON_MAX) {
+            if e & OWN != 0 {
+                less += others_part(e & ADDR);
+            }
+            if pace.due(1) {
+                crate::fs::diskwait::breathe();
+            }
+        }
         self.books.less.store(less, Ordering::Relaxed);
         self.books.list.store(self.vm.vmas.capacity() * core::mem::size_of::<vm::Vma>(), Ordering::Relaxed);
     }
@@ -523,8 +573,10 @@ impl AddrSpace {
         vm::free_frame(self.pml4);
     }
 
-    /// Give back every page and every table but the top one, which is the kernel's again.
+    /// Give back every page and every table but the top one, which is the kernel's again. With rests, and to the end, also when the task
+    /// is asked to end meanwhile.
     fn release(&self) {
+        let mut pace = Pace::default();
         for i in 0..512 {
             // SAFETY: the top table is whole and behind the identity map.
             let e = unsafe { *(self.pml4 as *const u64).add(i) };
@@ -533,7 +585,7 @@ impl AddrSpace {
                 self.kernels(i);
                 // SAFETY: the same tables stay loaded; the kernel's half of them is not changed.
                 unsafe { memory::load_cr3(memory::current_cr3()) };
-                Self::free_tree(e & ADDR, 30);
+                self.free_tree(e & ADDR, 30, &mut pace);
             }
         }
         self.books.pages.store(0, Ordering::Relaxed);
@@ -542,17 +594,23 @@ impl AddrSpace {
     }
 
     /// The table `tbl`, whose entries map `1 << shift` bytes each, with all it leads to that is the space's own.
-    fn free_tree(tbl: u64, shift: u32) {
+    fn free_tree(&self, tbl: u64, shift: u32, pace: &mut Pace) {
+        let mut n = 0;
         for i in 0..512 {
             // SAFETY: a table this space made, whole and behind the identity map, that nothing leads to any more.
             let e = unsafe { *(tbl as *const u64).add(i) };
             if shift > 12 && e & (P | MINE) == P | MINE {
-                Self::free_tree(e & ADDR, shift - 9);
+                self.free_tree(e & ADDR, shift - 9, pace);
             } else if shift == 12 && e & OWN != 0 && e & (P | vm::SWN) != 0 {
                 vm::free_frame(e & ADDR);
+                n += 1;
             }
         }
         vm::free_frame(tbl);
+        self.books.pages.fetch_sub(n, Ordering::Relaxed); // so that who looks for the largest program meanwhile sees what it still has
+        if pace.due(n as u64 + 1) {
+            crate::fs::diskwait::breathe();
+        }
     }
 }
 

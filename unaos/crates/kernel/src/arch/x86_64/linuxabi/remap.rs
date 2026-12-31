@@ -148,7 +148,8 @@ pub fn mremap(p: &mut LinuxProc, old: u64, old_len: u64, new_len: u64, flags: u6
     };
     let moved = old_len.min(new_len);
     // The tables of the new place first: a refusal comes before anything has moved.
-    if !p.asp.leaves(old, old + moved).all(|(va, _)| p.asp.leaf_slot(dest + (va - old)).is_some()) {
+    let mut pace = super::space::Pace::default();
+    if !p.asp.leaves(old, old + moved).all(|(va, _)| p.asp.leaf_slot(dest + (va - old)).is_some() && !(pace.due(1) && crate::fs::diskwait::pause())) {
         return -ENOMEM;
     }
     let mut n = 0;
@@ -159,6 +160,10 @@ pub fn mremap(p: &mut LinuxProc, old: u64, old_len: u64, new_len: u64, flags: u6
                 *to = e;
             }
             n += 1;
+        }
+        if pace.due(1) {
+            vm::flush(); // and to the end: a part here and a part there is no mapping
+            crate::fs::diskwait::breathe();
         }
     }
     let nv = Vma { start: dest, end: dest + new_len, foff: v.foff + (old - v.start), ..v };
