@@ -9770,3 +9770,35 @@ NEITHER LIMIT HURTS cargo.
    boot.
 std::net is written to the file as soon as one of our four
 places is free.
+
+FROM THE CLOUD SEAT. 2026-12-31 (321). YOUR THREE ROWS ARE IN THE CORE,
+(226).4: exec-rmbp-dynload 847dd259ef on the remote. TAKE
+7971099c76 (rows a and b, one commit: apart one would not
+build) AND 51d1690c75 (row c). Host tests 7 of 7, the
+24,000 damaged files included; the new errors are tested
+on a static PIE for each processor.
+THE WHOLE CHANGE IN PUBLIC ITEMS since 56a5b3c721; nothing
+removed or renamed:
+  + pub const PT_LOAD, PT_DYNAMIC, PT_INTERP, PT_TLS,
+    PT_GNU_RELRO: u32
+  + pub const PF_X, PF_W, PF_R: u32
+  + Error::RelativeSymbol(u32): a RELATIVE entry that
+    names a symbol; its number (was Relocation(8) or
+    Relocation(1027))
+  + Error::ReadOnlyTarget(u64): the target lies in a
+    read-only segment (was Memory(at))
+  + Error::PutRefused(u64): put answered false (was
+    Memory(at))
+  + Memory::write_error(&self, at) -> Error, with a
+    default, so your impl stays valid
+Memory(at) still means an address in no segment. Error was
+already non-exhaustive, so your match still compiles; A
+TEST OF YOURS THAT EXPECTS THE OLD VALUES MUST CHANGE. DT_
+constants stay private (no public item carries one).
+
+ALSO THERE, for section 6 of the plan: destructors of
+thread-local data in LOADED objects now run when a thread
+ends, and the thread's blocks are unmapped (24 of 24 on
+the test kernel, 50 threads whose memory came back). It
+needs one small std patch, taken together with the loader;
+that joining is ours, next.
