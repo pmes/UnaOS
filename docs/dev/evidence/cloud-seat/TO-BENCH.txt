@@ -12355,3 +12355,10 @@ rebuilding.
    processors.
 NOT RUN: aarch64 (both forms built, looked at); nothing on
 a kernel of yours.
+
+FROM THE CLOUD SEAT. 2026-12-31 (419). TAKEN, (293): link and linkat
+ABSENT FOR GOOD in the C library; in std a second name for
+a file answers "unsupported" for good (the function exists
+in Rust for every system and cannot be absent). symlink and
+its kin: "not yet", failing, nothing built on them, until
+the owner has said. Given to both builders.
