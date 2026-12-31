@@ -17,6 +17,7 @@
 //!   orphan       start `hold` with this program's 1 and end
 //!   untold       open a stop handle and close it, start `hold` with this program's 1, say "r" and stay
 //!   once         open a stop handle, wait for one request, end with 40 + its number
+//!   size         end with the size of its 1 and 2, PLAIN if they are a plain pipe; `size turn plain|window`: with the size that comes after that
 //!   see          end with 0 if it was started as leg `started` says; else with the number of the first thing that is not so
 
 use super::{arg, exit, nap, now, sys, wait, Line, Leg, COULD_NOT, PATH};
@@ -434,10 +435,78 @@ fn leg_console() -> Leg {
     Some(typed == 6 && &b[..n] == b"say: hello\n" && e == (WAIT_EXITED, 0))
 }
 
+/// `size` was told a plain pipe.
+const PLAIN: u64 = 0xF1A1;
+const fn shows(cols: u64, rows: u64) -> u64 {
+    cols | rows << 32
+}
+
+/// Start `words` by SYS_SPAWN_PATH with a pipe, tell it `then` once it runs, and wait for its end.
+fn piped(words: &[&[u8]], then: Option<u64>) -> Option<(u32, u64)> {
+    let mut v = [at(b"waitpid"); 4];
+    for (to, w) in v[1..].iter_mut().zip(words) {
+        *to = at(w);
+    }
+    let pid = sys(SYS_SPAWN_PATH, PATH.as_ptr() as u64, PATH.len() as u64, v.as_ptr() as u64, (words.len() + 1) as u64 | SPAWN_PIPE);
+    if pid <= 0 {
+        return None;
+    }
+    if let Some(size) = then {
+        nap(200);
+        if sys(SYS_CONSOLE_SET_SIZE, pid as u64, size, 0, 0) != 0 {
+            return Some((u32::MAX, 0));
+        }
+    }
+    let e = ended(pid);
+    let mut b = [0u8; 16];
+    while sys(SYS_PIPE_READ, pid as u64, b.as_mut_ptr() as u64, 16, 0) != 0 {
+        nap(5);
+    }
+    Some(e)
+}
+
+/// A program's console: a plain pipe, until its launcher says it is a window; then that window's size, also for a child's child.
+fn leg_window() -> Leg {
+    let size = |h: u64| sys(SYS_CONSOLE_SIZE, h, 0, 0, 0);
+    let set = |pid: u64, size: u64| sys(SYS_CONSOLE_SET_SIZE, pid, size, 0, 0);
+    let (a, b) = (shows(132, 43), shows(90, 20));
+    let before = piped(&[b"size"], None)?;
+    let ok = set(0, a);
+    let first = piped(&[b"size"], None)?;
+    let below = piped(&[b"pass", b"size"], None)?;
+    let turned = piped(&[b"size", b"turn", b"window"], Some(b))?;
+    let off = set(0, 0);
+    let after = piped(&[b"size"], None)?;
+    let late = piped(&[b"size", b"turn", b"plain"], Some(a))?;
+    let [r, w] = pipe()?;
+    let bad = [size(w), size(999), set(1 << 40, a), set(0, 1 << 16)];
+    close(r);
+    close(w);
+    Line::new().put(b"[childio] leg=window before=").hex(before.1).put(b" first=").hex(first.1).put(b" below=").hex(below.1).put(b" turned=").hex(turned.1)
+        .put(b" after=").hex(after.1).put(b" late=").hex(late.1).put(b" own=").hex(size(1) as u64).flush();
+    let is = |e: (u32, u64), s: u64| e == (WAIT_EXITED, s);
+    Some(is(before, PLAIN) && is(first, a) && is(below, a) && is(turned, b) && is(after, PLAIN) && is(late, a) && (ok, off) == (0, 0)
+        && bad == [ENOTTY, EBADF, ECHILD, EINVAL] && size(1) >= 0)
+}
+
+/// The machine's name, whole and cut; and this program's own path, which the kernel started, not SYS_SPAWN_REQ.
+fn leg_named() -> Leg {
+    let mut b = [b'#'; HOST_NAME_MAX + 1];
+    let whole = sys(SYS_HOST_NAME, b.as_mut_ptr() as u64, b.len() as u64, 0, 0);
+    let n = whole.clamp(0, HOST_NAME_MAX as i64) as usize;
+    let good = n > 0 && core::str::from_utf8(&b[..n]).is_ok() && !b[..n].contains(&0) && b[n] == b'#';
+    let mut c = [b'#'; 4];
+    let cut = sys(SYS_HOST_NAME, c.as_mut_ptr() as u64, 3, 0, 0);
+    let bad = sys(SYS_HOST_NAME, 8, 3, 0, 0);
+    let path = started_with(START_PROGRAM) == PATH;
+    Line::new().put(b"[childio] leg=named name=").put(&b[..n]).put(b" cut=").dec(cut).put(b" bad=").dec(bad).put(b" path=").dec(path as i64).flush();
+    Some(whole > 3 && good && cut == whole && c[..3] == b[..3] && c[3] == b'#' && bad == EFAULT && path)
+}
+
 pub fn legs() -> ! {
     // In the order of their bits; `tests childio` names them in the same order.
-    let legs: [fn() -> Leg; 14] = [
-        leg_full, leg_apart, leg_closed, leg_gone, leg_broken, leg_inherit, leg_poll, leg_started, leg_refused, leg_killed, leg_console, leg_extra, leg_told, leg_untold,
+    let legs: [fn() -> Leg; 16] = [
+        leg_full, leg_apart, leg_closed, leg_gone, leg_broken, leg_inherit, leg_poll, leg_started, leg_refused, leg_killed, leg_console, leg_extra, leg_told, leg_untold, leg_window, leg_named,
     ];
     let (mut ran, mut passed) = (0u64, 0u64);
     for (i, f) in legs.iter().enumerate() {
@@ -604,6 +673,27 @@ pub fn part(part: &[u8]) {
             }
         }
         b"once" => exit(40 + request_of(sys(SYS_STOP_HANDLE, 0, 0, 0, 0) as u64)),
+        b"size" => {
+            let size = || {
+                let s = [sys(SYS_CONSOLE_SIZE, 1, 0, 0, 0), sys(SYS_CONSOLE_SIZE, 2, 0, 0, 0)];
+                match (s, kind(1) as u32) {
+                    ([ENOTTY, ENOTTY], FILE_KIND_PIPE) => PLAIN,
+                    ([a, b], FILE_KIND_CONSOLE) if a == b && a >= 0 => a as u64,
+                    _ => exit(COULD_NOT),
+                }
+            };
+            if arg(2) == b"turn" {
+                let old = if arg(3) == b"plain" { PLAIN } else { shows(132, 43) };
+                for _ in 0..500 {
+                    if size() != old {
+                        exit(size())
+                    }
+                    nap(10);
+                }
+                exit(COULD_NOT)
+            }
+            exit(size())
+        }
         b"see" => exit(see()),
         _ => {}
     }

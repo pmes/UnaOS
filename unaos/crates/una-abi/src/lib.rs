@@ -683,6 +683,8 @@ pub const ELF1_WITNESS_TOKEN: u64 = 0x1E;
 
 /// No such process / thread handle.
 pub const ESRCH: i64 = -3;
+/// The handle is no console.
+pub const ENOTTY: i64 = -25;
 /// No such file or directory.
 pub const ENOENT: i64 = -2;
 /// Bad file descriptor / handle.
@@ -3897,10 +3899,23 @@ pub const FILE_KIND_STOP: u32 = 5;
 /// between them has ended. Each is told or ended by its own rule ([`SYS_STOP_HANDLE`]). Nobody is waited for: [`SYS_WAIT_PID`]
 /// tells how the child ended. -ECHILD (no child of the caller, or collected), -ESRCH (it has ended).
 pub const SYS_STOP: u64 = 86;
+/// `SYS_CONSOLE_SIZE(handle) -> columns | rows << 32`: how many characters the console of an input or output handle shows. 0 in
+/// either half = unknown (a serial line). Nothing tells of a change: ask again. -ENOTTY: a file, a pipe, and a console whose output a
+/// program takes that has not said it is a terminal ([`SYS_CONSOLE_SET_SIZE`]); `SYS_FILE_STAT` calls such a one a pipe.
+pub const SYS_CONSOLE_SIZE: u64 = 88;
 /// `SYS_POLL(items, count, ns) -> how many are ready`: wait until one of the `count` [`PollItem`]s at `items` is, at most
 /// `ns` nanoseconds ([`NO_TIMEOUT`]: for ever); 0 = the time is up. -EBADF: one of them is no handle. -EINVAL: more than [`POLL_MAX`].
 pub const SYS_POLL: u64 = 89;
 pub const NO_TIMEOUT: u64 = u64::MAX;
+/// `SYS_HOST_NAME(buf, len) -> length`: the machine's name, UTF-8, 1 to [`HOST_NAME_MAX`] bytes: the whole length, of which at most
+/// `len` bytes are written; no zero byte.
+pub const SYS_HOST_NAME: u64 = 99;
+pub const HOST_NAME_MAX: usize = 253;
+/// `SYS_CONSOLE_SET_SIZE(pid, size) -> 0 / -errno`: the caller is a terminal: what the program `pid` writes is shown in a window of
+/// `size` = columns | rows << 32 (each below 65536, 0 = unknown). `pid`: one that the caller started with [`SPAWN_PIPE`]; it holds for
+/// every program that shares its console. `pid` 0: for those the caller starts with SPAWN_PIPE from now on, known before they run;
+/// with `size` 0 they have a plain pipe again, as before the first call. -ECHILD: no such program of the caller. -EINVAL: the size.
+pub const SYS_CONSOLE_SET_SIZE: u64 = 146;
 /// In [`SpawnReq::stdio`]: reads end at once, writes are taken and thrown away.
 pub const HANDLE_NULL: u64 = u64::MAX;
 
@@ -4249,12 +4264,14 @@ pub const CALLS: &[(u64, &str, &[&str])] = &[
     (SYS_PIPE, "SYS_PIPE", &["out"]),
     (SYS_STOP_HANDLE, "SYS_STOP_HANDLE", &[]),
     (SYS_STOP, "SYS_STOP", &["pid"]),
+    (SYS_CONSOLE_SIZE, "SYS_CONSOLE_SIZE", &["handle"]),
     (SYS_POLL, "SYS_POLL", &["items", "count", "ns"]),
     (SYS_THREAD_PTR, "SYS_THREAD_PTR", &["op", "value"]),
     (SYS_THREAD_START, "SYS_THREAD_START", &["desc", "len"]),
     (SYS_FUTEX_WAIT_FOR, "SYS_FUTEX_WAIT_FOR", &["addr", "expected", "ns"]),
     (SYS_THREAD_DETACH, "SYS_THREAD_DETACH", &["handle"]),
     (SYS_QUERY_NUM, "SYS_QUERY_NUM", &["what"]),
+    (SYS_HOST_NAME, "SYS_HOST_NAME", &["buf", "len"]),
     (SYS_FILE_OPEN, "SYS_FILE_OPEN", &["path", "path_len", "flags"]),
     (SYS_FILE_READ, "SYS_FILE_READ", &["handle", "buf", "len", "offset"]),
     (SYS_FILE_WRITE, "SYS_FILE_WRITE", &["handle", "buf", "len", "offset"]),
@@ -4276,6 +4293,7 @@ pub const CALLS: &[(u64, &str, &[&str])] = &[
     (SYS_FILE_LOCK, "SYS_FILE_LOCK", &["handle", "op"]),
     (SYS_FILE_SET_TIMES, "SYS_FILE_SET_TIMES", &["handle", "times", "len"]),
     (SYS_FILE_FLAGS, "SYS_FILE_FLAGS", &["handle", "mask", "value"]),
+    (SYS_CONSOLE_SET_SIZE, "SYS_CONSOLE_SET_SIZE", &["pid", "size"]),
 ];
 const _: () = {
     let mut i = 1;

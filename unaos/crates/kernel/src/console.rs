@@ -762,11 +762,15 @@ pub fn scrollback_selftest() {
 }
 
 // --- TERMCOLOR (R75) — ingest, the span painter, the style seam, the geometry ------------------------
-static GEOM_COLS: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(80);
-static GEOM_ROWS: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(25);
+static GEOM_COLS: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+static GEOM_ROWS: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
 /// The console's last painted geometry `(cols, rows)` — what a LINUXABI program's `TIOCGWINSZ` is told.
 pub fn geometry() -> (usize, usize) {
-    (GEOM_COLS.load(core::sync::atomic::Ordering::Relaxed).max(1), GEOM_ROWS.load(core::sync::atomic::Ordering::Relaxed).max(1))
+    match shown_geometry() { (0, _) | (_, 0) => (80, 25), g => g }
+}
+/// `(cols, rows)` of the last painted console, 0 before the first.
+pub fn shown_geometry() -> (usize, usize) {
+    (GEOM_COLS.load(core::sync::atomic::Ordering::Relaxed), GEOM_ROWS.load(core::sync::atomic::Ordering::Relaxed))
 }
 
 /// Place one ingested line (escapes parsed) into the store; returns how many lines were appended (0 or 1).

@@ -366,4 +366,4 @@ pub mod waitpidwit;
 #[cfg(any(target_arch = "x86_64", feature = "aarch64_el0"))]
 pub mod waitpid; // the records SYS_WAIT_PID reads
 #[cfg(any(target_arch = "x86_64", feature = "aarch64_el0"))]
-pub mod childio; #[cfg(any(target_arch = "x86_64", feature = "aarch64_el0"))] pub mod stop; // SYS_SPAWN_REQ, SYS_PIPE, SYS_POLL; SYS_STOP_HANDLE, SYS_STOP
+pub mod childio; pub mod hostname; #[cfg(any(target_arch = "x86_64", feature = "aarch64_el0"))] pub mod stop; // SYS_SPAWN_REQ, SYS_PIPE, SYS_POLL; SYS_STOP_HANDLE, SYS_STOP

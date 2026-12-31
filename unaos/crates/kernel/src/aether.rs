@@ -106,7 +106,7 @@ pub fn selftest() {
     crate::serial_line::line_watch_arm(REPORT);
     crate::serial_line::tail_arm();
     let t_spawn = crate::arch::ms();
-    let (pid, slot, entry) = match sc::spawn_user_image_bg(&img) {
+    let (pid, slot, entry) = match sc::spawn_program(IMAGE, &img, &[]) {
         Ok(t) => {
             crate::video::wm::app_name_arm_launch(sc::owner_of_launch(t.1), IMAGE);
             t

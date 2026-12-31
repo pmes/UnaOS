@@ -810,6 +810,12 @@ impl App {
         }
         // RING3PIPE: ask for a pipe; a kernel without the flag answers E2BIG to the high argc bits — launch plainly.
         let mut piped = !self.oneshot;
+        if piped {
+            // What it writes is shown in this window, unless the next stage of a pipeline takes it.
+            let shown = cont.as_ref().map_or(true, |c| c.rest.is_empty());
+            let size = if shown { self.cols() as u64 | (self.fit() as u64) << 32 } else { 0 };
+            sys(una_abi::SYS_CONSOLE_SET_SIZE, 0, size, 0, 0);
+        }
         let mut r = if piped { fsio::spawn_piped(&path, argv) } else { fsio::spawn_path(&path, argv) };
         if piped && r == una_abi::E2BIG {
             piped = false;

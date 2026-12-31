@@ -89,6 +89,8 @@ pub struct Console {
     pub last_verb: u8,
     /// The pane's text columns, set by the painter before any text is pushed.
     pub cols: usize,
+    /// `SYS_CONSOLE_SET_SIZE`'s word for the pane, as the kernel was last told.
+    size: u64,
     pub dirty: bool,
     /// RING3PIPE: the launched programs whose output is still arriving.
     pipes: Vec<Piped>,
@@ -110,6 +112,7 @@ impl Console {
             last_kind: 0,
             last_verb: 0,
             cols,
+            size: 0,
             dirty: true,
             pipes: Vec::new(),
         }
@@ -282,6 +285,18 @@ impl Console {
         } else {
             self.say(Tone::Err, &alloc::format!("{}: {}: {} {}", verb, path, r, errno_text(r)));
             Err(r)
+        }
+    }
+
+    /// The painter's columns and rows: the programs whose output is shown here are told, those that run and those to come.
+    pub fn shown(&mut self, cols: usize, rows: usize) {
+        self.cols = cols;
+        let size = cols as u64 | (rows as u64) << 32;
+        if size != self.size {
+            self.size = size;
+            for pid in core::iter::once(0).chain(self.pipes.iter().map(|p| p.pid as u64)) {
+                sys(una_abi::SYS_CONSOLE_SET_SIZE, pid, size, 0, 0);
+            }
         }
     }
 

@@ -275,7 +275,7 @@ fn spawn_run(img: &[u8], wait_ms: u64) -> Result<SpawnRun, &'static str> {
     FAULT_PID.store(0, Ordering::Release);
     crate::serial_line::line_watch_arm(FIRST);
     let t_spawn = crate::arch::ms(); // SMALLFIX6 (B495): the spawn's own cost (the ELF load), on the line below
-    let (pid, slot, entry) = match crate::arch::syscall::spawn_user_image_bg(img) {
+    let (pid, slot, entry) = match crate::arch::syscall::spawn_program(IMAGE, img, &[]) {
         Ok(t) => { crate::video::wm::app_name_arm_launch(crate::arch::syscall::owner_of_launch(t.1), IMAGE); t } // SMALLFIX4 item 11: a path launch arms its APPRES name
         Err(e) => {
             crate::serial_line::line_watch_disarm();

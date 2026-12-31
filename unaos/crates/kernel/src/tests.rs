@@ -4312,7 +4312,7 @@ fn oneinstance_selftest() {
     }
     let Some((path, bytes)) = pick else { return skip("no-windowed-elf") };
     let launch = |argv: &[&str], new: bool| {
-        with(Origin::Glass, || if new { sc::spawn_user_image_bg_argv_new(&bytes, argv) } else { sc::spawn_user_image_bg_argv(&bytes, argv) })
+        with(Origin::Glass, || if new { sc::spawn_user_image_bg_argv_new(&path, &bytes, argv) } else { sc::spawn_program(&path, &bytes, argv) })
     };
     let framed = |slot: u64| -> bool {
         let t0 = crate::arch::ms();

@@ -315,7 +315,7 @@ pub fn parked_display_witness() -> bool {
 
 /// The mDNS / DNS-SD host name the Pi answers on the share segment (net11/net17). A fixed literal —
 /// the strip names it for the operator; it is not derived from any driver's private state.
-const HOSTNAME: &str = "unaos.local";
+// It is `crate::hostname`'s.
 
 /// Strip background (a shade darker than the Moonstone console background, so the bar reads as a
 /// distinct chrome band rather than more terminal).
@@ -366,7 +366,7 @@ fn compose() -> String {
         ),
         None => String::from("unsynced"),
     };
-    format!("{}   {}   {}", HOSTNAME, ip, time)
+    format!("{}   {}   {}", crate::hostname::get(), ip, time)
 }
 
 /// Draw the status strip along the bottom line of `pal`. Clears its own band to the strip background

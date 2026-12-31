@@ -27,7 +27,7 @@ const LEGS: [&str; 15] = [
 /// The status packs `ran` above `passed`, this many bits each.
 const RAN_SHIFT: u32 = 15;
 const _: () = assert!(LEGS.len() <= RAN_SHIFT as usize && IO_LEGS.len() <= IO_RAN_SHIFT as usize);
-const IO_LEGS: [&str; 14] = ["full", "apart", "closed", "gone", "broken", "inherit", "poll", "started", "refused", "killed", "console", "extra", "told", "untold"];
+const IO_LEGS: [&str; 16] = ["full", "apart", "closed", "gone", "broken", "inherit", "poll", "started", "refused", "killed", "console", "extra", "told", "untold", "window", "named"];
 const IO_RAN_SHIFT: u32 = 16;
 /// Records the program's children leave behind by ending first: `nest` one, `leave` three.
 const LEFT_BEHIND: u64 = 4;
@@ -59,7 +59,7 @@ pub fn ensure() {
 
 /// `waitpid <part>` to its end: its exit status, or why there is none.
 fn run_legs(bytes: &[u8], part: &str) -> Result<u32, &'static str> {
-    let (pid, slot, _) = sc::spawn_user_image_bg_argv(bytes, &["waitpid", part])?;
+    let (pid, slot, _) = sc::spawn_program(PATH, bytes, &["waitpid", part])?;
     wait(RUN_MS, || !matches!(sc::bg_poll(pid, false), BgPoll::Running));
     match sc::bg_poll(pid, true) {
         BgPoll::Exited(s) => Ok(s as u32),

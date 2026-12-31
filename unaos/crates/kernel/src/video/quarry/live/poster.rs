@@ -293,7 +293,7 @@ fn run(s: &mut State, now: u64) -> Result<(), &'static str> {
         None => &["stria-poster", "facts", &j.key.0],
     };
     // not the program's own path: a run without a window is not the one instance a double-click raises
-    match sc::spawn_user_image_bg_argv(&s.image, argv) {
+    match sc::spawn_program(STRIA_PATH, &s.image, argv) {
         Ok((pid, slot, _)) => {
             j.run = Some((pid, slot, now));
             let program = Writer::Program(sc::owner_of_launch(slot), sc::slot_gen(slot as usize));
