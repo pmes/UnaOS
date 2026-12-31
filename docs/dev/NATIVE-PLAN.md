@@ -18,7 +18,7 @@ x86_64 boot in QEMU).
 | No. | Call | What it does | Builder / branch | State |
 |---|---|---|---|---|
 | 82 | SYS_WAIT_PID(pid, out, flags) | wait for a child, its exit record kept until collected; the child's pipe named before it runs | exec-waitpid | BOOTED, ON REMOTE efd4f3c6f0: `tests waitpid` PASS on x86_64; Rust's std test program ran natively: 20 passed, 10 lacking (10 expected), 0 failed. aarch64: one boot FAILED (nohang, block, threads; relay and killwait not run), by reading not in the wait call (no tick on QEMU raspi4b; old thread spawn refuses ELF programs); booted again with the wired pieces. Not reviewed |
-| 83 | SYS_SPAWN_REQ(struct) | one spawn: path, args, env, cwd, three handles; all in place before the child runs; up to 2 MiB of arguments and variables (today: one page, 32 words) | exec-waitpid | request parser WRITTEN (spawn_core, 9 host tests); wiring WRITING |
+| 83 | SYS_SPAWN_REQ(struct) | one spawn: path, args, env, cwd, three handles; all in place before the child runs; up to 2 MiB of arguments and variables (today: one page, 32 words); MORE THAN THREE handles to a child, each at a named number (cargo's job server) | exec-waitpid | request parser WRITTEN (spawn_core, 9 host tests); wiring WRITING |
 | 84 | SYS_PIPE | two handles; reader gets 0 when all writers are gone; writer waits, never drops; EPIPE; raw bytes | exec-waitpid | pipe object WRITTEN efd4f3c6f (libs/sys/pipe_core, 12 host tests), not wired; waits for the handle table |
 | 85 | SYS_STOP_HANDLE | how a program is asked to stop (Ctrl-C), no Unix signals: a pollable handle, one record per request; the request reaches the program and all its descendants at once; a program without the handle is ended as today | exec-waitpid | PLANNED, after the pipes |
 | 89 | SYS_POLL(items, count, timeout ns) | number ready, 0 = timeout; a closed other end reported unasked; EBADF for a handle not open | exec-waitpid | core WRITTEN (poll_core, 11 host tests); wiring WRITING |
@@ -40,6 +40,7 @@ x86_64 boot in QEMU).
 | 113-114 | RENAME that replaces, REMOVE | on FAT a true replace is ordered (today it refuses onto a taken name) | exec-nativefiles | WRITTEN, not booted; FAT replace WRITING |
 | 115-116 | current directory get / set | | exec-nativefiles | WRITTEN, not booted |
 | 117 | START_INFO(which, buf, len) | a program reads its environment, working directory, own path, and its arguments | exec-nativefiles | WRITTEN (arguments part not committed yet), not booted |
+| 118 | SYS_FILE_LOCK(handle, op) | shared, exclusive, try, unlock; whole file; freed when the handle closes or the program ends. The compiler's incremental mode and cargo need it | exec-nativefiles | PLANNED |
 
 One handle table per program (decided 2026-12-31): a handle is a file, a
 folder, a pipe end or the console; 0, 1, 2 filled at start. The files builder
@@ -74,6 +75,7 @@ DUP is final: 109 (handle, onto).
 | Rust source for our pin on both machines (sha256 9cb193c3...c1cf) | DONE |
 | x86_64-unknown-unaos as a built-in target in rustc's tree (2 new source files, the platform page, +15 -4 lines of theirs in 10 files); their tidy passes; rustc_target's test passes for all 342 targets; no LLVM built | ON REMOTE exec-rmbp-rustctarget 2c67249419 (corrected: position-independent code, thread-locals on; a program with threads, files, a child and thread-locals LINKS against std 0b87ce349c; not run) |
 | THE WHOLE COMPILER, LLVM's binding included, passes `cargo check` for UnaOS with NOTHING stood in for; their tidy passes in full; 342 target tests pass. All eight missing parts written (Ctrl-C's waits for kernel call 85). A check is type-checking: NOT LINKED, NOT RUN. A link without LLVM is building | ON REMOTE exec-rmbp-rustctarget be9d8adf56 |
+| rustc WITHOUT the code generator: links as ONE static UnaOS program (353 MB unoptimised) and, on the stand-in kernel, type-checks a real program against our std in 0.75 s, reports errors, exits by unwinding, writes and reads library metadata through the file map. NOT run: rustc with LLVM, a proc macro loaded by rustc, starting a linker, anything on UnaOS. Found by running it: no file locks (call 118), the compiler stops at its start without call 85 (made soft on their side), a lock crate whose waiters spin (a real part being written), more than three handles to a child | ON REMOTE exec-rmbp-rustctarget c06502f9ea |
 | cargo: what its own crates need beyond rustc's (file locks, the job server between cargo and rustc, sockets for fetching): the list, then the parts | WRITING (cloud) |
 | two-page plan, ten steps (PLAN-RUSTC.md), its own estimate: 34 to 62 seat-weeks, six months to a year with two seats | ON REMOTE exec-rmbp-rustcplan db5325cd34 |
 | the gap list, one for both seats (APPENDIX-C): to write 48 small OS bodies, 35 honest refusals, 9 absent functions, plus futex, file, start-up and allocator layers | ON REMOTE db5325cd34 |
