@@ -1,0 +1,234 @@
+// advmem2, seventh read: THEIR choice, holders, oom, table, thread, loan, replace, proc, signal, who, slots and callloop .rs of 83afb5a1f, all twelve unchanged, together, over stand-ins for
+// the scheduler, the address space, signals and the clock. Nothing here runs in time: a task "runs" when the driver says so.
+// rustc --edition 2024 -O main.rs; main <groups: names,...|-> <cases.txt>...   or   main threads | vfork
+#![allow(dead_code, unused_imports, unused_variables, private_interfaces, static_mut_refs)]
+extern crate alloc; extern crate self as x86_64; extern crate self as spin;
+pub struct Spin;
+pub struct VirtAddr; impl VirtAddr { pub fn try_new(_: u64) -> Result<u64, ()> { Ok(0) } }
+pub mod instructions { pub mod interrupts { pub fn without_interrupts<R>(f: impl FnOnce() -> R) -> R { f() } } }
+use std::sync::{Arc, atomic::{*, Ordering::SeqCst}};
+pub static LOG: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(vec![]);
+#[macro_export] macro_rules! serial_println { ($($a:tt)*) => { crate::LOG.lock().unwrap().push(format!($($a)*)) } }
+pub mod sync {
+    use std::ops::*;
+    pub struct Mutex<T>(std::sync::Mutex<T>);
+    pub struct MutexGuard<'a, T, R>(std::sync::MutexGuard<'a, T>, std::marker::PhantomData<R>);
+    impl<T, R> Deref for MutexGuard<'_, T, R> { type Target = T; fn deref(&self) -> &T { &self.0 } }
+    impl<T, R> DerefMut for MutexGuard<'_, T, R> { fn deref_mut(&mut self) -> &mut T { &mut self.0 } }
+    impl<T> Mutex<T> {
+        pub const fn new(t: T) -> Self { Mutex(std::sync::Mutex::new(t)) }
+        pub fn lock(&self) -> MutexGuard<'_, T, crate::Spin> { MutexGuard(self.0.try_lock().expect("a lock taken twice"), Default::default()) }
+        pub fn try_lock(&self) -> Option<MutexGuard<'_, T, crate::Spin>> { self.0.try_lock().ok().map(|g| MutexGuard(g, Default::default())) }
+    }
+}
+pub static MS: AtomicU64 = AtomicU64::new(1000);
+static CUR: std::sync::Mutex<(u64, u64, Option<Arc<arch::sched::KillSwitch>>)> = std::sync::Mutex::new((0, 0, None)); // task, cr3, its switch
+pub mod arch {
+    use super::*;
+    pub fn ms() -> u64 { MS.load(SeqCst) } pub fn ticks() -> u64 { ms() }
+    pub fn without_interrupts<R>(f: impl FnOnce() -> R) -> R { f() }
+    pub mod gdt { pub const USER_CODE_SEL: u16 = 0; pub const USER_DATA_SEL: u16 = 0; } pub mod percpu { pub struct C { pub cpu_index: u32 } pub fn this_cpu() -> C { C { cpu_index: 0 } } }
+    pub mod sched {
+        use super::super::*;
+        #[derive(Default)] pub struct KillSwitch { pub requested: AtomicBool, pub away: AtomicBool }
+        impl KillSwitch { pub fn new() -> Self { Self::default() } pub fn request(&self) { self.requested.store(true, SeqCst) } pub fn is_gone(&self) -> bool { self.away.load(SeqCst) } }
+        pub fn current_id() -> Option<u64> { Some(CUR.lock().unwrap().0) }
+        pub static YIELDS: AtomicU64 = AtomicU64::new(0); pub fn current_user_cr3() -> Option<u64> { Some(CUR.lock().unwrap().1) }
+        pub fn current_kill_armed() -> bool { CUR.lock().unwrap().2.as_ref().is_some_and(|k| k.requested.load(SeqCst)) }
+        pub fn kill_check_current() {} pub fn yield_now() { let f = HOOK.lock().unwrap().take(); if let Some(f) = f { f() } } pub static HOOK: std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>> = std::sync::Mutex::new(None); pub fn exit() -> ! { panic!("exit") }
+        pub static TASK: AtomicU64 = AtomicU64::new(100);
+        pub static NEW: std::sync::Mutex<Vec<(u64, u64, Arc<KillSwitch>)>> = std::sync::Mutex::new(vec![]);
+        pub fn spawn_user_preemptible(_: &str, _: u64, _: u64, _: usize, cr3: u64, k: Arc<KillSwitch>) -> u64 { let id = TASK.fetch_add(1, SeqCst); NEW.lock().unwrap().push((id, cr3, k)); id }
+    }
+}
+pub mod frames { pub fn pool_total() -> u64 { 1 } pub fn free_bytes() -> u64 { 0 } }
+pub mod usermem { pub fn room_linux() -> u64 { 0 } }
+pub mod fs { pub mod openobj { pub type ObjRef = String; pub fn reap() {} } pub mod diskwait { pub const BOUND_MS: u64 = 30_000; pub struct Wait; impl Wait { pub fn new() -> Wait { Wait } pub fn again(&mut self) -> bool { true } pub fn renew(&mut self, _: u8) -> bool { true } } } }
+pub const PAGE: u64 = 4096; pub const CANON_MAX: u64 = 1 << 47; pub const ADDR: u64 = !0; pub const OWN: u64 = 1; pub const TASK_NAME: &str = "linuxabi";
+pub mod cow { pub fn is_kept(_: u64) -> bool { false } }
+pub mod names { pub fn forget() {} } pub mod reclock { pub fn release(_: u32, _: Option<()>) {} } pub mod sys3 { pub fn flock_reset() {} }
+pub mod dev { pub fn up_of_wall(m: u64) -> u64 { m } } pub mod pages { pub fn idle_bytes() -> u64 { 0 } }
+pub mod remap { use super::proc::ProcInfo; pub fn forget_key(_: u64) {} pub fn fork_copy(_: &ProcInfo, _: u32, _: u64) {} pub fn forget_pid(_: u32) {} pub fn forget_all() {} pub fn sig_stack(_: &ProcInfo, usp: u64, _: u64) -> (u64, [u8; 24]) { (usp, [0; 24]) } pub fn sigreturn_restore(_: &ProcInfo, _: &[u8]) {} }
+pub mod fpu { pub fn fork_into(_: u64) -> bool { true } pub fn release_slot(_: u64) {} pub fn exec_reset(_: u64) {} pub fn first(_: u64) -> bool { true } pub fn save_live(_: &mut [u8; 512]) -> bool { false } pub fn restore_live(_: &[u8; 512]) {} }
+pub mod memory { pub unsafe fn load_cr3(_: u64) {} pub fn current_cr3() -> u64 { 0 } }
+pub mod elf { pub struct Plan { pub entry: u64 } pub fn build_stack(_: &mut super::AddrSpace, _: &Plan, f: &str, _: &[&str], _: &[&str]) -> Result<u64, &'static str> { if f == "/badstack" { Err("no stack") } else { Ok(0x7000_0000) } } }
+pub mod exec { pub struct Image { pub full: String, pub plan: super::elf::Plan }
+    pub fn bind(f: &str, _: &str) -> Result<String, i64> { if f == "/missing" { Err(-2) } else { Ok(f.into()) } } pub fn script(_: &String) -> Result<Option<(String, Option<String>)>, i64> { Ok(None) }
+    pub fn image(f: &String) -> Result<Image, String> { Ok(Image { full: f.clone(), plan: super::elf::Plan { entry: 0x40_0000 } }) } pub fn begin(_: &Image) {} pub fn fits(i: &Image) -> Result<(), &'static str> { if i.full == "/unfit" { Err("unfit") } else { Ok(()) } } pub fn load(_: &mut super::AddrSpace, i: &Image) -> Result<(), &'static str> { if i.full == "/badload" { Err("image read failed") } else { Ok(()) } } }
+pub mod ldso { pub fn wants(p: &String) -> Result<bool, i64> { Ok(p == "/nolib") } pub fn fork_copy(_: u64, _: u64) {} pub fn forget(_: u64) {} pub fn load(_: &mut super::AddrSpace, _: &String, _: &str) -> Result<super::elf::Plan, String> { Err("/nolib: needed libx.so not found (search: /lib)".into()) } }
+pub mod sys2 { pub fn is_self_exe(_: &super::LinuxProc, _: u64) -> bool { false } pub fn clone_settid(_: &mut super::LinuxProc, _: u64, _: [u64; 6], _: i64) {} }
+pub fn frame_args(_: u64) -> [u64; 6] { [0; 6] } pub fn set_frame_args(_: u64, _: [u64; 6]) {} pub const STACK_TOP: u64 = 0x7fff_0000; pub const BRK_BASE: u64 = 1 << 32; pub const MMAP_BASE: u64 = 1 << 33;
+pub mod sys { pub const RETRY: i64 = i64::MIN; pub const AT_FDCWD: u64 = 0; use super::*;
+    pub fn get(p: &LinuxProc, n: u64) -> Option<FdEnt> { p.fds.get(n as usize)?.clone() } pub fn write_desc(_: &FdEnt, v: &[u8], _: Option<u64>, _: &str) -> i64 { SAID.lock().unwrap().push(String::from_utf8_lossy(v).into()); v.len() as i64 } pub static SAID: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(vec![]); pub fn sleep_left(_: &mut LinuxProc, _: u64, _: [u64; 6]) -> Result<(), i64> { Ok(()) }
+    pub fn resolve(p: &LinuxProc, _: u64, va: u64) -> Result<String, i64> { p.asp.read_cstr(va, 99).map(|b| String::from_utf8(b).unwrap()).ok_or(-14) } pub fn resolve_str(_: &LinuxProc, s: &str) -> String { s.into() } pub fn no_run(_: &str, _: &str) -> Result<(), i64> { Ok(()) }
+    pub fn handle(p: &mut LinuxProc, i: &Arc<proc::ProcInfo>, ktop: u64, nr: u64, a: [u64; 6]) -> i64 { match nr { 56 => proc::clone(p, i, ktop, a), 57 => proc::fork(p, i, ktop, 0, 0), 59 => proc::execve(p, i, a[0], a[1], a[2]), 202 => thread::futex(p, i, a), 1000 => { p.asp.copy_out(a[0], &a[1].to_le_bytes(), false); 0 } _ => -38 } } } pub mod fd { pub fn out_push(_: &[u8]) {} pub fn lk<T>(m: &crate::sync::Mutex<T>) -> crate::sync::MutexGuard<'_, T, crate::Spin> { m.lock() } }
+pub mod vm { pub static POOL_PAGES_USED: super::AtomicU64 = super::AtomicU64::new(0); pub static HEAP: super::AtomicUsize = super::AtomicUsize::new(1 << 40); pub fn heap_has(n: usize) -> bool { HEAP.load(super::SeqCst) >= n } pub fn past_share(_: u64) -> bool { false } pub fn told_reset() {}
+    #[derive(Default)] pub struct Home; pub enum Refuse { Io, Busy } impl Refuse { pub fn sentence(&self) -> Option<&'static str> { None } } impl Home { pub fn is_busy(&self) -> bool { false } pub fn join(&mut self, _: Home) {} pub fn tell(&self, _: &str) {} } }
+pub mod space { use super::*; #[derive(Default)] pub struct Books { pub number: u16, pub tables: AtomicUsize, pub pages: AtomicU64, pub wrote: AtomicU64 } pub static LEADS: std::sync::Mutex<std::collections::BTreeMap<u64, u64>> = std::sync::Mutex::new(std::collections::BTreeMap::new()); pub fn leads_nowhere(p: u64) { LEADS.lock().unwrap().remove(&p); } impl Books { pub fn size(&self) -> u64 { 0 } pub fn share(&self) -> u64 { 0 } } }
+pub mod memcard { use super::proc::ProcInfo; pub type Out = String; #[derive(Clone)] pub struct Name(pub String); impl Name { pub fn of(p: &str) -> Name { Name(p.into()) } }
+    pub fn rename(i: &ProcInfo, f: &str) { i.name.lock().0 = f.trim_start_matches('/').into() } pub fn name(i: &ProcInfo) -> String { i.name.lock().0.clone() } pub fn ended(_: &ProcInfo, _: bool) {} pub fn came_back(_: &ProcInfo, _: u64) {} }
+#[derive(Default)] pub struct Vm { pub disk: std::cell::Cell<i64>, pub who: String }
+pub struct AddrSpace { pub pml4: u64, pub books: Arc<space::Books>, pub mem: Vec<u64>, pub bytes: std::sync::Mutex<std::collections::BTreeMap<u64, u8>>, pub leads: AtomicU64, pub vm: Vm }
+impl AddrSpace {
+    pub fn fresh(n: u16) -> AddrSpace { AddrSpace { pml4: ROOTS.fetch_add(1, SeqCst) << 20, books: Arc::new(space::Books { number: n, tables: AtomicUsize::new(1), ..Default::default() }), mem: vec![], bytes: Default::default(), leads: AtomicU64::new(0), vm: Default::default() } }
+    pub fn copy_out(&self, va: u64, b: &[u8], _: bool) -> bool { let mut m = self.bytes.lock().unwrap(); for (k, x) in b.iter().enumerate() { m.insert(va + k as u64, *x); } true }
+    pub fn copy_in(&self, va: u64, b: &mut [u8]) -> bool { let m = self.bytes.lock().unwrap(); for (k, x) in b.iter_mut().enumerate() { *x = *m.get(&(va + k as u64)).unwrap_or(&0) } true }
+    pub fn read_cstr(&self, va: u64, _: usize) -> Option<Vec<u8>> { let mut v = vec![]; loop { let mut b = [0]; self.copy_in(va + v.len() as u64, &mut b); if b[0] == 0 { return Some(v) } v.push(b[0]) } }
+    pub fn is_mapped(&self, _: u64) -> bool { false } pub fn map_new(&self, _: u64, _: bool, _: bool) -> bool { true } pub fn may_go(&self, _: u64, _: u64) -> bool { true } pub fn measure(&self) {}
+    pub fn fork_cow(&self) -> Option<AddrSpace> { let c = AddrSpace::fresh(holders::join()?); let n = c.books.number; for x in &self.mem { holders::hold(n, x * PAGE) } c.books.tables.store(4 + self.mem.len() / 512, SeqCst); Some(AddrSpace { mem: self.mem.clone(), bytes: std::sync::Mutex::new(self.bytes.lock().unwrap().clone()), ..c }) }
+    pub fn lent(&self) -> Option<AddrSpace> { let c = AddrSpace::fresh(holders::join()?); space::LEADS.lock().unwrap().insert(c.pml4, self.pml4); Some(c) }
+    pub fn writeback(&self, _: u64, _: u64, _: Option<&mut fs::diskwait::Wait>) -> vm::Home { vm::Home }
+    pub fn reset(&mut self) { for x in self.mem.drain(..) { holders::drop_one(self.books.number, x * PAGE) } self.bytes.lock().unwrap().clear(); self.books.tables.store(1, SeqCst) }
+    pub fn free_frames(&mut self) { self.reset(); holders::leave(self.books.number); self.books.tables.store(0, SeqCst) }
+}
+#[derive(Clone)] pub struct FdEnt { pub cloexec: bool }
+pub struct LinuxProc { pub asp: AddrSpace, pub brk: u64, pub brk_mapped: u64, pub mmap_next: u64, pub fds: Vec<Option<FdEnt>>, pub fs_base: u64, pub cwd: String, pub umask: u32, pub sleep_until: Option<u64>, pub exe: String, pub principal: String, pub exe_obj: Option<String> }
+pub fn is_linux_task() -> bool { true } pub fn sys_name(_: u64) -> &'static str { "" } pub fn forget_address(_: u64) {} pub fn root_exited(_: u64, _: bool) {}
+pub fn fs_tab_get(_: u64) -> Option<u64> { Some(0) } pub fn fs_tab_set(_: u64, _: u64) -> bool { true } pub fn fs_tab_clear(_: u64) {} pub fn push_fork_regs(_: u64, _: &[u64; 12]) {}
+#[path = "proc.rs"] pub mod proc; #[path = "signal.rs"] pub mod signal; #[path = "loan.rs"] pub mod loan; #[path = "replace.rs"] pub mod replace;
+#[path = "choice.rs"] mod choice; #[path = "holders.rs"] mod holders; #[path = "oom.rs"] mod oom; #[path = "table.rs"] mod table; #[path = "thread.rs"] mod thread;
+#[path = "who.rs"] mod who; #[path = "slots.rs"] mod slots; #[path = "callloop.rs"] mod callloop; pub mod cost { pub fn call_t0() -> u64 { 0 } pub fn call(_: u64, _: u64, _: bool) {} } pub mod calls { pub fn note(_: u32, _: u64, _: i64) {} }
+
+use proc::*;
+use Ordering::Relaxed; static NEXT: AtomicU64 = AtomicU64::new(0); static ROOTS: AtomicU64 = AtomicU64::new(1);
+fn base(n: &str) -> &str { if n.starts_with("own") { "own" } else { n.trim_end_matches(|c: char| c.is_ascii_digit()) } }
+fn take(i: &ProcInfo, mb: u64) { let mut p = i.lp.lock(); for _ in 0..mb * 256 { let f = NEXT.fetch_add(1, SeqCst); assert!(f < 1 << 21); holders::hold(i.books.number, f * PAGE); p.asp.mem.push(f) } i.books.tables.fetch_add(4 + (mb / 2) as usize, SeqCst); }
+fn who(n: &str) -> Option<Arc<ProcInfo>> { snapshot().into_iter().find(|i| i.name.lock().0 == n && i.is_live()) }
+fn on(i: &ProcInfo) { *CUR.lock().unwrap() = (i.pid as u64, i.pml4, Some(i.kill.clone())) }
+fn make(name: &str, d: Option<&Arc<ProcInfo>>, prog: bool, gives: &[&str], mb: u64) -> Option<Arc<ProcInfo>> { // proc::fork and execve themselves
+    let i = if let Some(d) = d { on(d); let r = one(d, 57, [0; 6]); if r <= 0 { return None } snapshot().iter().find(|i| i.pid as i64 == r).unwrap().clone() } else {
+        *CUR.lock().unwrap() = (0, 0, None); let asp = AddrSpace::fresh(holders::join()?); let pid = new_pid();
+        let i = make_info(pid, 0, pid, asp, Arc::new(arch::sched::KillSwitch::new()), |asp| LinuxProc { asp, brk: 0, brk_mapped: 0, mmap_next: 0, fds: vec![], fs_base: 0, cwd: "/".into(), umask: 0, sleep_until: None, exe: name.into(), principal: "".into(), exe_obj: None }); if !register(&i, None) { return None } i };
+    arch::sched::NEW.lock().unwrap().clear(); i.name.lock().0 = name.into();
+    if prog { if let Some(d) = d {
+        if gives.contains(&base(&d.name.lock().0)) { assert_eq!(setpgid(d, i.pid as u64, i.pid as u64), 0); assert_eq!(setpgid(&i, 0, 0), 0) }
+        on(&i); i.lp.lock().asp.copy_out(0x100, format!("/{name}\0").as_bytes(), false); assert_eq!(one(&i, 59, [0x100, 0, 0, 0, 0, 0]), 0);
+    } }
+    take(&i, mb); Some(i)
+}
+static FRAME: [AtomicU64; 32] = [const { AtomicU64::new(0) }; 32];
+fn one(i: &Arc<ProcInfo>, nr: u64, a: [u64; 6]) -> i64 { let mut p = i.lp.lock(); replace::call(&mut p, i, FRAME.as_ptr() as u64 + 256, nr, a) } // one pass of a call, as dispatch: lock, call
+fn sweep() { for i in snapshot() { if i.is_ending() { i.kill.away.store(true, SeqCst) } } table::gc(); table::gc() }
+fn full(asker: &str) -> (Vec<String>, String) { // the asker touches a page that is lacking, until somebody is chosen; those have ended when this returns
+    let Some(a) = who(asker).or_else(|| snapshot().into_iter().find(|i| i.is_live())) else { return (vec![], "nobody left".into()) };
+    on(&a); LOG.lock().unwrap().clear(); let was: Vec<u32> = snapshot().iter().filter(|i| i.is_ending()).map(|i| i.pid).collect();
+    oom::again(&mut fs::diskwait::Wait, None);
+    let e: Vec<String> = snapshot().iter().filter(|i| i.is_ending() && !was.contains(&i.pid)).map(|i| i.name.lock().0.clone()).collect();
+    let part = LOG.lock().unwrap().iter().find_map(|l| l.split(" part=").nth(1).map(|x| x.split(' ').next().unwrap().to_string())).unwrap_or("-".into());
+    (e, part)
+}
+fn main() {
+    let a: Vec<String> = std::env::args().collect(); assert!(holders::ready(0, 1 << 21));
+    if a[1] == "vfork" { return vfork() } if a[1] == "times" { return times() } if a[1] == "worst" { return worst() } if a[1] == "more" { return more() }
+    let gives: Vec<&str> = a[1].split(',').collect();
+    for file in &a[2..] { let (mut wrong, mut inn, mut n) = (0, 0, 0);
+    for case in ("\n".to_string() + &std::fs::read_to_string(file).unwrap()).split("\ncase ").skip(1) {
+        let ls: Vec<&str> = case.lines().map(|l| l.trim()).filter(|l| !l.is_empty() && !l.starts_with('#')).collect();
+        let (title, may) = ls[0].rsplit_once('|').unwrap(); let may: Vec<&str> = may.trim().split(',').collect();
+        reset_session(); NEXT.store(0, SeqCst); let mut steps = vec![]; let mut asked = false; let mut first = vec![];
+        MS.fetch_add(1_000_000, SeqCst);
+        for l in ls[1..].iter().copied().chain(["end"]) {
+            let w: Vec<&str> = l.split_whitespace().collect();
+            if w[0] == "full" || (w[0] == "end" && !asked) {
+                let r = snapshot().iter().next().map_or("".into(), |i| i.name.lock().0.clone()); let (e, p) = full(w.get(1).unwrap_or(&r.as_str()));
+                if !asked { first = e.clone() } asked = true; steps.push(format!("{} [{p}]", if e.is_empty() { "nobody".into() } else { e.join(", ") }));
+                if w.get(2) != Some(&"stuck") { sweep(); MS.fetch_add(100, SeqCst); }
+            } else if w[0] == "end" { } else if w[0] == "wait" { MS.fetch_add(w[1].parse::<u64>().unwrap(), SeqCst); }
+            else if w[0] == "newrun" { end_run(); sweep(); reset_session(); steps.push("(new run)".into()) }
+            else if w[0] == "exit" { let Some(i) = who(w[1]) else { continue }; i.finish(0); i.kill.away.store(true, SeqCst); table::gc() }
+            else if w[0] == "passes" { for _ in 0..w[2].parse::<u32>().unwrap() { new_pid(); } }
+            else if w.len() > 2 && w[1] == "=" { let d = if w[3] == "-" { None } else { match who(w[3]) { Some(d) => Some(d), None => { steps.push(format!("({} gone)", w[3])); continue } } }; make(w[0], d.as_ref(), w[2] == "run", &gives, w[4].parse().unwrap()).expect("refused"); }
+            else if let Some(i) = who(w[1]) { take(&i, w[2].parse().unwrap()) }
+        }
+        let bad = first.iter().filter(|x| !may.contains(&base(x))).count(); wrong += (bad > 0) as u32; inn += bad; n += 1;
+        println!("| {} ({}) | {}{} |", title.trim().chars().take(90).collect::<String>(), may.join(", "), if bad > 0 { "**WRONG** " } else { "" }, steps.join(" | "));
+        for i in snapshot() { i.end(None) } sweep();
+    }
+    println!("| first choices, wrong / innocents of {n} | {wrong}/{inn} |"); }
+}
+
+fn task(i: &Arc<ProcInfo>, id: u64, k: &Arc<arch::sched::KillSwitch>) { *CUR.lock().unwrap() = (id, i.pml4, Some(k.clone())) }
+fn show(r: i64) -> String { if r == sys::RETRY { "waits".into() } else { r.to_string() } }
+fn put(i: &Arc<ProcInfo>, va: u64, s: &str) { i.lp.lock().asp.copy_out(va, format!("{s}\0").as_bytes(), false); }
+fn get(i: &Arc<ProcInfo>, va: u64) -> u64 { let mut b = [0u8; 8]; i.lp.lock().asp.copy_in(va, &mut b); u64::from_le_bytes(b) }
+fn away(i: &Arc<ProcInfo>) { i.kill.away.store(true, SeqCst); table::gc() }
+fn leaves(i: &Arc<ProcInfo>, code: u64) { on(i); thread::on_exit(i, true); i.finish(exit_status_for(code)); away(i) } // leave() up to sched::exit
+fn thr(p: &Arc<ProcInfo>) -> (u64, Arc<arch::sched::KillSwitch>) { on(p); arch::sched::NEW.lock().unwrap().clear(); let r = one(p, 56, [0x10f00, 0x1000, 0, 0, 0, 0]); assert!(r > 0); let n = arch::sched::NEW.lock().unwrap(); (n[0].0, n[0].2.clone()) }
+fn spawn(p: &Arc<ProcInfo>) -> Arc<ProcInfo> { let r = one(p, 58, [0; 6]); assert_eq!(r, sys::RETRY); let c = snapshot().iter().filter(|i| i.lender().is_some()).last().unwrap().clone(); c.name.lock().0 = "child".into(); c }
+fn start(t: &str) -> Arc<ProcInfo> { for i in snapshot() { i.end(None) } sweep(); sweep(); reset_session(); NEXT.store(0, SeqCst); MS.fetch_add(1_000_000, SeqCst); println!("-- {t}"); let sh = make("sh", None, true, &[], 2).unwrap(); make("cargo", Some(&sh), true, &[], 60).unwrap() }
+fn st(i: &Arc<ProcInfo>) -> String { let s = i.state.load(SeqCst); if s < 0 { "live".into() } else { format!("status {s:#x}") } }
+fn vfork() {
+    let c = start("v1 posix_spawn of a program that is there"); put(&c, 0x100, "/rustc"); on(&c); let k = spawn(&c); println!("maker {}, child in its memory {}, its own top table {}", show(one(&c, 58, [0; 6])), k.lender().is_some(), k.pml4 != c.pml4);
+    on(&k); println!("child execve {}; loan over {}; the maker's word stays {:#x}", one(&k, 59, [0x100, 0, 0, 0, 0, 0]), !c.lends(), get(&c, 0x100)); on(&c); println!("maker goes on with {} (child {})", show(one(&c, 58, [0; 6])), k.pid);
+    let c = start("v2 the program is not there: the error reaches the maker"); put(&c, 0x100, "/missing"); on(&c); let k = spawn(&c); on(&k); let e = one(&k, 59, [0x100, 0, 0, 0, 0, 0]); one(&k, 1000, [0x200, (-e) as u64, 0, 0, 0, 0]); println!("child execve {e}, loan still {}; maker reads {} in its memory", c.lends(), get(&c, 0x200)); leaves(&k, 127); on(&c); println!("after _exit the maker goes on: {}", show(one(&c, 58, [0; 6])) == k.pid.to_string());
+    for f in ["/badload", "/badstack", "/nolib"] { let c = start(&format!("v3 {f}: fails after the point of no return")); put(&c, 0x100, f); on(&c); let k = spawn(&c); on(&k); let r = one(&k, 59, [0x100, 0, 0, 0, 0, 0]); println!("child {r}, ending {}, loan {}", k.is_ending(), c.lends()); away(&k); on(&c); println!("maker told it started: {}; the child has {}", show(one(&c, 58, [0; 6])), st(&k)); }
+    let c = start("v4 the maker is killed by a signal while the child runs in its memory"); on(&c); let k = spawn(&c); proc::kill(&k, c.pid as i64, 9); away(&c); println!("maker {} freed {}, child {} ending {}", st(&c), c.freed.load(SeqCst), st(&k), k.is_ending()); on(&k); put(&c, 0x100, "/rustc"); println!("child execve {}", one(&k, 59, [0x100, 0, 0, 0, 0, 0])); table::gc(); println!("then the maker's memory is given back: {}", c.freed.load(SeqCst));
+    let c = start("v5 the memory rule chooses the maker"); take(&c, 900); on(&c); let k = spawn(&c); let (e, p) = full("sh"); println!("end: {} [{p}]", e.join(", ")); sweep(); println!("freed {} {}", c.freed.load(SeqCst), k.freed.load(SeqCst));
+    let c = start("v6 the child asks for the page, a hog is elsewhere"); let sh = who("sh").unwrap(); make("hog", Some(&sh), true, &[], 700); on(&c); let k = spawn(&c); println!("end: {:?}", full("child"));
+    for late in [1_000u64, 40_000] { let c = start(&format!("v7 the maker of 900 is killed, the child runs on in its memory; a page is lacking {late} ms later")); let sh = who("sh").unwrap(); make("editor", Some(&sh), true, &[], 300); take(&c, 900); on(&c); let k = spawn(&c); proc::kill(&k, c.pid as i64, 9); away(&c); MS.fetch_add(late, SeqCst);
+        println!("first choice {:?}", full("editor")); println!("asked again before the child has left {:?}", full("sh")); }
+    let c = start("v8 the child forks, and vforks, in the memory it has borrowed"); one(&{ on(&c); c.clone() }, 1000, [0x300, 7, 0, 0, 0, 0]); on(&c); let k = spawn(&c); on(&k); let f = one(&k, 57, [0; 6]); let g = snapshot().iter().find(|i| i.pid as i64 == f).unwrap().clone(); println!("fork: a copy {}, it reads {}", g.lender().is_none(), get(&g, 0x300)); on(&k); let r = one(&k, 58, [0; 6]); let m = snapshot().iter().last().unwrap().clone(); println!("vfork: {}; the grandchild runs in the first maker's memory {}", show(r), m.lender().is_some_and(|o| o.pid == c.pid)); leaves(&m, 0); on(&k); println!("child goes on {}", one(&k, 58, [0; 6]) > 0); on(&c); println!("the maker still {}", show(one(&c, 58, [0; 6]))); leaves(&k, 0); on(&c); println!("then {}", one(&c, 58, [0; 6]) == k.pid as i64);
+    let c = start("v9 two threads of one maker call vfork at once; a third calls execve"); let (a, b, x) = (thr(&c), thr(&c), thr(&c)); put(&c, 0x100, "/other"); task(&c, a.0, &a.1); let k1 = spawn(&c); task(&c, b.0, &b.1); let k2 = spawn(&c); println!("two children {}, two loans {}", k1.pid != k2.pid, c.lends()); leaves(&k2, 0); task(&c, a.0, &a.1); let ra = show(one(&c, 58, [0; 6])); task(&c, b.0, &b.1); println!("the second has left: first maker {ra}, second gets its own {}", one(&c, 58, [0; 6]) == k2.pid as i64);
+    task(&c, x.0, &x.1); println!("third thread execve {}; held thread asked to end {}", show(one(&c, 59, [0x100, 0, 0, 0, 0, 0])), a.1.requested.load(SeqCst)); for t in [&a.1, &b.1, &c.kill] { t.away.store(true, SeqCst) } LOG.lock().unwrap().clear(); MS.fetch_add(11_000, SeqCst); println!("all threads have left, the child has not: {}", show(one(&c, 59, [0x100, 0, 0, 0, 0, 0]))); println!("the line: {:?}", LOG.lock().unwrap().iter().filter(|l| l.contains("waits")).collect::<Vec<_>>()); leaves(&k1, 0); task(&c, x.0, &x.1); println!("the child has left: {}", show(one(&c, 59, [0x100, 0, 0, 0, 0, 0])));
+    let c = start("v10 another thread calls exit_group while the loan is out"); let a = thr(&c); task(&c, a.0, &a.1); let k = spawn(&c); on(&c); thread::on_exit(&c, true); c.finish(0); a.1.away.store(true, SeqCst); away(&c); println!("maker {} freed {}; child {} ending {}", st(&c), c.freed.load(SeqCst), st(&k), k.is_ending()); leaves(&k, 0); table::gc(); println!("child gone: freed {}", c.freed.load(SeqCst));
+    let c = start("v11 a caught signal to the held maker, and one to a caller of execve that waits"); let sa = |i: &Arc<ProcInfo>, sig: u64, h: u64| { i.lp.lock().asp.copy_out(0x400, &h.to_le_bytes(), false); let mut p = i.lp.lock(); signal::sigaction(&mut p, i, [sig, 0x400, 0, 8, 0, 0]) }; on(&c); sa(&c, 15, 0x9000); let k = spawn(&c); proc::kill(&k, c.pid as i64, 15); on(&c); println!("held maker: interrupted {}, still {}", signal::interrupts(&c, 58), show(one(&c, 58, [0; 6])));
+    leaves(&k, 0); on(&c); let r = one(&c, 58, [0; 6]); signal::deliver(&c, FRAME.as_ptr() as u64 + 256, [0; 6], r); println!("after the child: ending {}, handlers run {}", c.is_ending(), signal::DELIVERED.load(SeqCst));
+    let c = start("v12 execve waits, a caught SIGTERM comes"); let a = thr(&c); on(&c); sa(&c, 15, 0x9000); put(&c, 0x100, "/other"); println!("{}", show(one(&c, 59, [0x100, 0, 0, 0, 0, 0]))); proc::kill(&c, c.pid as i64, 15); a.1.away.store(true, SeqCst); let r = one(&c, 59, [0x100, 0, 0, 0, 0, 0]); signal::deliver(&c, FRAME.as_ptr() as u64 + 256, [0; 6], r); println!("execve {r}; the new program is ending {} by {}", c.is_ending(), c.killsig.load(SeqCst));
+    let c = start("v13 futex records at execve"); let (a, b) = (thr(&c), thr(&c)); on(&c); let k = spawn(&c); let w = |i: &Arc<ProcInfo>| one(i, 202, [0x7000, 0, 0, 0, 0, 0]); task(&c, a.0, &a.1); w(&c); on(&k); w(&k); println!("maker's thread and the child wait on one word; the child wakes: {}", thread::wake(c.memory(), 0x7000, 9, !0)); task(&c, a.0, &a.1); println!("each sees it: {} {}", w(&c), { on(&k); w(&k) }); println!("(new waits) {} {}", { task(&c, a.0, &a.1); show(w(&c)) }, { on(&k); show(w(&k)) }); thread::forget_waits(k.pid); println!("the child's execve forgets its own only: a wake finds {}", thread::wake(c.memory(), 0x7000, 9, !0));
+    let c = start("v14 sixteen live programs, 64 threads"); let mut n = 0; let r = loop { on(&c); let r = one(&c, 57, [0; 6]); if r < 0 { break r } n += 1 }; println!("sh, cargo and {n} children; the next fork gets {r}"); let c = start("  "); let mut n = 0; let r = loop { on(&c); let r = one(&c, 56, [0x10f00, 0x1000, 0, 0, 0, 0]); if r < 0 { break r } n += 1 }; println!("{n} extra threads; the next gets {r}");
+}
+fn us(n: u32, mut f: impl FnMut()) -> f64 { let mut b = f64::MAX; for _ in 0..5 { let t = std::time::Instant::now(); for _ in 0..n { f() } b = b.min(t.elapsed().as_secs_f64() * 1e6 / n as f64) } b }
+fn mk(shape: &str, n: usize) -> Arc<ProcInfo> {
+    let c = start(&format!("{shape}, {n} programs")); let mut last = c.clone();
+    for k in 0..n - 2 { match shape {
+        "one group" => { make(&format!("rustc{k}"), Some(&c), true, &[], 2).unwrap(); }
+        "each its own group" => { make(&format!("rustc{k}"), Some(&c), true, &["cargo"], 2).unwrap(); }
+        "each in the one before" => { last = make(&format!("sh{k}"), Some(&last), true, &[], 2).unwrap(); }
+        "forks of one, no exec" => { make(&format!("fork{k}"), Some(&c), false, &[], 2).unwrap(); }
+        _ => unreachable!() } }
+    if shape == "each in the one before" { take(&last, 200) } // what lacks is held at the end of the chain
+    c
+}
+fn times() {
+    for shape in ["one group", "each its own group", "each in the one before", "forks of one, no exec"] { for n in [12, 100, 1000] {
+        let c = mk(shape, n); let all = snapshot(); let sh = who("sh").unwrap(); on(&c);
+        let live: who::Who = (0..all.len()).collect();
+        println!("chooser (choice::pick) {:9.1} us", us(3, || { std::hint::black_box(choice::pick(&all, live, who::Who::NONE)); }));
+        if shape == "one group" {
+            println!("comes_back {:.2} | all_coming {:.2} | sample {:.2} | cur_info {:.3} | gc with nothing to do {:.2} | child (each turn of wait4) {:.2} | find {:.3} | room_for_one {:.2} | starts {:.2} us",
+              us(200, || { std::hint::black_box(holders::comes_back(who::Who::one(3))); }), us(200, || { oom::all_coming(&all, 5); }), us(200, || holders::sample()), us(2000, || { cur_info(); }), us(200, || table::gc()), us(200, || { child(&c, -1); }), us(2000, || { find(5); }), us(200, || { room_for_one(); }), us(200, || table::starts(&c)));
+            let t = std::time::Instant::now(); for _ in 0..50 { on(&c); let r = one(&c, 57, [0; 6]); if r < 0 { break } let i = find(r as u32).unwrap(); i.finish(0); i.kill.away.store(true, SeqCst); drop(i); table::gc(); reap(r as u32); } println!("fork, exit and reap of a program of 60 MB {:.0} us", t.elapsed().as_secs_f64() * 2e4);
+        }
+        drop(all); let t = std::time::Instant::now(); let (e, p) = full("sh"); println!("a whole choice (oom::again, marks and all) {:.1} us, {} end [{p}]", t.elapsed().as_secs_f64() * 1e6, e.len());
+    } }
+    for t in [8usize, 100, 1000, 4000] { let c = start(&format!("{t} threads of one program wait on a futex")); let ts: Vec<_> = (0..t).map(|_| thr(&c)).collect(); on(&c);
+        for x in &ts { *CUR.lock().unwrap() = (x.0, c.pml4, Some(x.1.clone())); one(&c, 202, [0x7000, 0, 0, 0, 0, 0]); }
+        let round = us(1, || for x in &ts { *CUR.lock().unwrap() = (x.0, c.pml4, None); one(&c, 202, [0x7000, 0, 0, 0, 0, 0]); });
+        on(&c); println!("one round in which each asks once {round:.0} us; a wake that finds none {:.2} us; cur {:.3} us", us(200, || { thread::wake(c.memory(), 0x7004, 1, !0); }), us(2000, || { thread::cur(&c); })); }
+    for n in [12, 100, 1000] { let c = mk("each in the one before", n); let all = snapshot(); println!("one round in which each asks wait4 once {:.0} us", us(1, || for i in all.iter() { child(i, -1); })); }
+}
+fn more() {
+    let c = start("w1 the borrower dies with its own lock (V2)"); on(&c); let k = spawn(&c); std::mem::forget(k.lp.lock()); k.end(None); k.kill.away.store(true, SeqCst); table::gc();
+    on(&c); println!("loan still out {}; the maker's call answers {}; child {}", c.lends(), show(one(&c, 58, [0; 6])), st(&k)); println!("wait4 finds it: {:?}", child(&c, -1)); reap(k.pid); table::gc(); println!("reaped: found by pid {}, still a record {}, live {}, records {}; its books {:?}", find(k.pid).is_some(), snapshot().iter().any(|i| i.pid == k.pid), live_count(), snapshot().len(), holders::comes_back(who::Who::one(k.books.number as usize)));
+    c.end(None); c.kill.away.store(true, SeqCst); table::gc(); println!("the maker ends: its memory is back {}", c.freed.load(SeqCst));
+    for (t, choice) in [("two such dead that a kill had ended", false), ("two such dead that the rule had chosen, at two times", true)] {
+        let c = start(&format!("w2 {t}; 40 s later a page is lacking")); let sh = who("sh").unwrap(); make("hog", Some(&sh), true, &[], 700);
+        for n in 0..2u64 { on(&c); let k = spawn(&c); if choice { k.oom.store(MS.load(SeqCst) + n, SeqCst) } std::mem::forget(k.lp.lock()); k.end(None); k.kill.away.store(true, SeqCst); table::gc(); on(&c); one(&c, 58, [0; 6]); reap(k.pid); }
+        MS.fetch_add(40_000, SeqCst); println!("small sh asks: {:?}", full("sh")); }
+    let c = start("w3 threads and the heap"); let sh = who("sh").unwrap(); for _ in 0..80 { thr(&c); } vm::HEAP.store((64 << 20) + (44 << 10) - 1, SeqCst);
+    on(&c); let a = one(&c, 56, [0x10f00, 0x1000, 0, 0, 0, 0]); on(&sh); let b = one(&sh, 56, [0x10f00, 0x1000, 0, 0, 0, 0]); println!("64 MB left: one with 80 threads gets {a}, one with none gets {b}"); vm::HEAP.store(1000, SeqCst); println!("nothing left: {}", one(&sh, 56, [0x10f00, 0x1000, 0, 0, 0, 0])); vm::HEAP.store(1 << 40, SeqCst);
+    let c = start("w4 one program forks until it gets no more; then the shell wants one"); let sh = who("sh").unwrap(); on(&c); while one(&c, 57, [0; 6]) > 0 {} on(&sh); println!("sh gets {}", one(&sh, 57, [0; 6]));
+    let c = start("w5 what a task holds while it waits (callloop::run)"); on(&c); let n0 = Arc::strong_count(&c); static AT: AtomicUsize = AtomicUsize::new(0); let (w, m) = (Arc::downgrade(&c), c.memory());
+    *arch::sched::HOOK.lock().unwrap() = Some(Box::new(move || { AT.store(w.strong_count(), SeqCst); thread::wake(m, 0x7000, 9, !0); }));
+    let r = callloop::run(c.clone(), FRAME.as_ptr() as u64 + 256, 202, [0x7000, 0, 0, 0, 0, 0], false); println!("answer {r}; counts of its record before {n0}, while it waits {}", AT.load(SeqCst));
+    let c = start("w6 /nolib and /unfit with a descriptor 2, and with none"); for (p, f) in [("/nolib", true), ("/nolib", false), ("/unfit", true)] { put(&c, 0x100, p); if f { c.lp.lock().fds = vec![Some(FdEnt { cloexec: false }); 3] } else { c.lp.lock().fds.clear() } on(&c); let k = spawn(&c); on(&k); LOG.lock().unwrap().clear(); let r = one(&k, 59, [0x100, 0, 0, 0, 0, 0]); println!("{p} fd2 {f}: execve {r}, {}, said {:?}, log {:?}", st(&k), sys::SAID.lock().unwrap().drain(..).collect::<Vec<_>>(), LOG.lock().unwrap()); leaves(&k, 1); on(&c); one(&c, 58, [0; 6]); }
+    let c = start("w7 a second thread's execve, then a new thread and a fork"); let a = thr(&c); put(&c, 0x100, "/other"); task(&c, a.0, &a.1); one(&c, 59, [0x100, 0, 0, 0, 0, 0]); c.kill.away.store(true, SeqCst); println!("execve {}; gettid is the pid {}", one(&c, 59, [0x100, 0, 0, 0, 0, 0]), thread::gettid(&c) == c.pid as i64); table::gc(); task(&c, a.0, &a.1); println!("program live {} ending {}; clone {}; fork {}", c.is_live(), c.is_ending(), one(&c, 56, [0x10f00, 0x1000, 0, 0, 0, 0]) > 0, one(&c, 57, [0; 6]) > 0);
+}
+fn worst() {
+    for n in [12, 100, 1000] { let c = mk("each its own group", n); let all = snapshot(); let nums: Vec<u16> = all.iter().map(|i| i.books.number).collect(); // and pairs of them share a page, as many different pairs as there are sets for
+        let mut f = 2_000_000u64; let mut s = 0; 'o: for d in 1..n { for a in 0..n - d { if s == 4000 { break 'o } holders::hold(nums[a], f * PAGE); holders::hold(nums[a + d], f * PAGE); f += 1; s += 1 } }
+        let live: who::Who = (0..all.len()).collect(); println!("+ {s} different pairs share a page: sets in use {:?}; comes_back {:.1} us; all_coming {:.1}; chooser {:.0} us", holders::fill(), us(200, || { holders::comes_back(who::Who::one(3)); }), us(200, || { oom::all_coming(&all, 5); }), us(2, || { choice::pick(&all, live, who::Who::NONE); }));
+        // give those pages back, or the books of the next case are wrong
+        let mut f = 2_000_000u64; let mut s = 0; 'p: for d in 1..n { for a in 0..n - d { if s == 4000 { break 'p } holders::drop_one(nums[a], f * PAGE); holders::drop_one(nums[a + d], f * PAGE); f += 1; s += 1 } } }
+    for n in [12, 100, 1000] { mk("each in the one before", n); let t = std::time::Instant::now(); let a = full("sh"); let t1 = t.elapsed(); sweep(); MS.fetch_add(100, SeqCst); let t = std::time::Instant::now(); let b = full("sh"); println!("first {} end, {:.0} us; next choice {} end [{}], {:.0} us", a.0.len(), t1.as_secs_f64() * 1e6, b.0.len(), b.1, t.elapsed().as_secs_f64() * 1e6); }
+}
