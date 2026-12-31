@@ -3053,3 +3053,5 @@ BOOT GUIDE SCREENS: 1 first-user form (name, password, again). 2 "Your recovery 
 == CLOUD (416) read (12296): finding 11 mended llvmlibc 28a31e3bff (next toolchain build). LINKS: hard links NEVER (format: one parent one name) -> absent; symlinks UNDECIDED -> ask Peter. Files 2nd boot: FILELOCK PASS incl 145; NATIVEFILE FAIL 2 real faults being cured. Sent (293). Next (294). ==
 == SEAT: aarch64 kernel symbol diff = only .llvm.N ThinLTO suffixes (3,388 names, 72 numbers); crate ids equal. CLOUD (417) read (12317). Sent (294). Next (295). ==
 == CLOUD (418),(419) read (12364): std native b99ad5e672 (temp_dir via START_TEMP; both forms; counts 69). link absent taken; symlink waits for owner. ==
+== SECTION 6 DONE: x86_64 ours 485afcd1 vs nightly 576b59e7: only .comment/.symtab/.strtab; metadata 41 of 41. Sent (295). Next (296). ==
+== DISKCIPHER builder reported: 202ad1fb1, DISKCIPHER PASS x86+aarch64 (red first), test-road beside PASS, KEYCOPY PASS; resumed with: no-AES machine measure/report (no second cipher before seat answers), aarch64 boot from enciphered disk, red checks told apart. ==

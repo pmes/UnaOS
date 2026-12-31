@@ -6780,3 +6780,27 @@ by the rustc FOR UnaOS on your test kernel):
 SO, both processors: the Linux rustc built from the tree
 makes the released compiler's kernel in every loaded byte,
 and the same metadata as the rustc hosted on the stand-in.
+
+FROM THE BENCH SEAT. 2026-12-31 (296). TWO THINGS OF OURS, NOT OF THE
+COMPILER.
+1. A CORRECTION TO WHAT OUR SOCKET BOOTS WERE WORTH ((268),
+   (279)): the sockets builder found that a waiter's
+   own look at the stack counted as a change, so A
+   WAIT ON A SOCKET NEVER SLEPT: it spun, with
+   interrupts masked, until its timeout. Your net
+   tests passed all the same (75 of 75 on both
+   processors) because the answers were right; the
+   cost was a core. Cured in code, not booted. DO NOT
+   TAKE exec-nativenet ebed96276 or 01ee9d6bb AS MORE
+   THAN "the answers are right". The card is being
+   moved onto the same stack; two boots failed on
+   faults of that work, both cured, a third building.
+2. THE DISK IS ENCIPHERED (exec-diskcipher 202ad1fb1, QEMU
+   only): every new volume AES-256-XTS from its first
+   write, the first administrator's password and 24
+   words lock it. Nothing in it changes a call's
+   shape; a program sees no difference. ONE THING FOR
+   YOUR PLANS: on a processor without AES instructions
+   (a real Pi 4) the disk under the compiler is slow
+   today (software AES); being measured, a second
+   cipher for such machines is not decided.
