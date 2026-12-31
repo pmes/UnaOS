@@ -12,7 +12,6 @@
 #include "src/__support/OSUtil/syscall.h"
 #include "src/__support/OSUtil/unaos/syscall_wrappers/getrandom.h"
 #include "src/__support/OSUtil/unaos/syscall_wrappers/mmap.h"
-#include "src/__support/OSUtil/unaos/syscall_wrappers/munmap.h"
 #include "src/__support/macros/config.h"
 #include "src/__support/threads/thread.h"
 #include "src/__support/threads/unaos/tls.h"
@@ -68,11 +67,14 @@ static void call_fini_array_callbacks() {
     syscall_impl<long>(SYS_EXIT, 1);
 }
 
+LIBC_INLINE static size_t round_to_page(size_t size) {
+  return (size + EXEC_PAGESIZE - 1) & -EXEC_PAGESIZE;
+}
+
 static ThreadAttributes main_thread_attrib;
 
 static void init_main_thread() {
-  size_t size =
-      (internal::tls_area_size() + EXEC_PAGESIZE - 1) & -EXEC_PAGESIZE;
+  size_t size = round_to_page(internal::tls_area_size());
   ErrorOr<void *> area = unaos_syscalls::map(size, PROT_READ | PROT_WRITE);
   if (!area)
     give_up();
@@ -88,46 +90,53 @@ static void init_main_thread() {
   self.attrib = &main_thread_attrib;
 }
 
-// The kernel keeps the environment as one block of strings, each with its null
-// character. Return the array of pointers to them which C programs expect.
-static char **read_environment() {
-  static char *no_environment[] = {nullptr};
+// The arguments and the environment.
+struct StartStrings {
+  int count = 0;
+  // Ends with a null pointer.
+  char **array = nullptr;
+};
 
-  auto length = unaos_syscalls::syscall_checked<size_t>(
-      SYS_START_INFO, UNAOS_START_ENV, nullptr, 0);
-  if (!length || length.value() == 0)
-    return no_environment;
+// The kernel keeps the strings which the program was started with as one block,
+// each with its null character. C programs expect an array of pointers to them.
+// Both stay as long as the program runs.
+static bool read_start_strings(int which, StartStrings &result) {
+  auto length = unaos_syscalls::syscall_checked<size_t>(SYS_START_INFO, which,
+                                                        nullptr, 0);
+  if (!length)
+    return false;
 
-  // A string has two bytes or more, so there are at most half as many pointers
-  // as bytes, and the one which ends the array.
-  const size_t array_size = (length.value() / 2 + 1) * sizeof(char *);
-  const size_t size =
-      (array_size + length.value() + EXEC_PAGESIZE - 1) & -EXEC_PAGESIZE;
-  ErrorOr<void *> memory = unaos_syscalls::map(size, PROT_READ | PROT_WRITE);
-  if (!memory)
-    return no_environment;
-
-  char **environment = static_cast<char **>(memory.value());
-  char *strings = static_cast<char *>(memory.value()) + array_size;
-  auto copied = unaos_syscalls::syscall_checked<size_t>(
-      SYS_START_INFO, UNAOS_START_ENV, strings, length.value());
-  if (!copied || copied.value() != length.value() ||
-      strings[length.value() - 1] != '\0') {
-    unaos_syscalls::munmap(memory.value(), size);
-    return no_environment;
-  }
-
+  const size_t size = length.value();
+  char *strings = nullptr;
   size_t count = 0;
-  for (size_t i = 0; i < length.value(); ++i) {
-    // An empty string is no variable.
-    if (strings[i] == '\0')
-      continue;
-    environment[count++] = &strings[i];
-    while (strings[i] != '\0')
-      ++i;
+  if (size > 0) {
+    ErrorOr<void *> memory =
+        unaos_syscalls::map(round_to_page(size), PROT_READ | PROT_WRITE);
+    if (!memory)
+      give_up();
+    strings = static_cast<char *>(memory.value());
+    auto copied = unaos_syscalls::syscall_checked<size_t>(SYS_START_INFO, which,
+                                                          strings, size);
+    if (!copied || copied.value() != size || strings[size - 1] != '\0')
+      give_up();
+    for (size_t i = 0; i < size; ++i)
+      if (strings[i] == '\0')
+        ++count;
   }
-  environment[count] = nullptr;
-  return environment;
+
+  ErrorOr<void *> memory = unaos_syscalls::map(
+      round_to_page((count + 1) * sizeof(char *)), PROT_READ | PROT_WRITE);
+  if (!memory)
+    give_up();
+  result.array = static_cast<char **>(memory.value());
+  for (size_t i = 0; i < count; ++i) {
+    result.array[i] = strings;
+    while (*strings++ != '\0')
+      ;
+  }
+  result.array[count] = nullptr;
+  result.count = static_cast<int>(count);
+  return true;
 }
 
 [[noreturn]] static void do_start() {
@@ -139,17 +148,21 @@ static char **read_environment() {
                                  0))
     give_up();
 
-  static char *no_arguments[] = {nullptr};
-  int argc = 0;
-  char **argv = no_arguments;
-  auto *args = reinterpret_cast<unaos_args_page *>(UNAOS_ARGS_PAGE);
-  if (args->magic == UNAOS_ARGS_MAGIC) {
-    argc = static_cast<int>(args->argc);
-    argv = args->argv;
+  StartStrings args;
+  if (!read_start_strings(UNAOS_START_ARGS, args)) {
+    // A kernel without the call puts all of them on a page.
+    auto *page = reinterpret_cast<unaos_args_page *>(UNAOS_ARGS_PAGE);
+    if (page->magic != UNAOS_ARGS_MAGIC)
+      give_up();
+    args.count = static_cast<int>(page->argc);
+    args.array = page->argv;
   }
 
   // Initialize the POSIX global declared in unistd.h
-  environ = read_environment();
+  static char *no_environment[] = {nullptr};
+  StartStrings env;
+  environ =
+      read_start_strings(UNAOS_START_ENV, env) ? env.array : no_environment;
 
   // We want the fini array callbacks to be run after other atexit
   // callbacks are run. So, we register them before running the init
@@ -157,9 +170,9 @@ static char **read_environment() {
   // callbacks.
   atexit(&call_fini_array_callbacks);
 
-  call_init_array_callbacks(argc, argv, environ);
+  call_init_array_callbacks(args.count, args.array, environ);
 
-  exit(main(argc, argv, environ));
+  exit(main(args.count, args.array, environ));
 }
 
 } // namespace LIBC_NAMESPACE_DECL

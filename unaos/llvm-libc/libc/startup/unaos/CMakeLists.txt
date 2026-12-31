@@ -10,7 +10,6 @@ add_object_library(
     libc.src.__support.OSUtil.osutil
     libc.src.__support.OSUtil.unaos.syscall_wrappers.getrandom
     libc.src.__support.OSUtil.unaos.syscall_wrappers.mmap
-    libc.src.__support.OSUtil.unaos.syscall_wrappers.munmap
     libc.src.__support.macros.config
     libc.src.__support.threads.thread
     libc.src.__support.threads.unaos.tls

@@ -65,7 +65,8 @@ struct unaos_poll_item {
 #define SYS_THREAD_PTR 90 /* (op, value): the thread pointer, FS base */
 #define UNAOS_THREAD_PTR_GET 0
 #define UNAOS_THREAD_PTR_SET 1
-#define SYS_THREAD_START 91 /* (struct unaos_thread_start *, size) -> handle */
+#define SYS_THREAD_START 91 /* (struct unaos_thread_start *, size) -> handle   \
+                             */
 struct unaos_thread_start {
   unsigned long long entry;
   unsigned long long stack; /* its upper end */
@@ -86,9 +87,9 @@ struct unaos_thread_start {
 #define UNAOS_NUM_THREAD 3 /* the calling thread's own id */
 
 /* Memory. */
-#define SYS_MAP 95     /* (0, len, prot) -> zeroed pages */
-#define SYS_UNMAP 96   /* (addr, len) */
-#define SYS_PROTECT 97 /* (addr, len, prot) */
+#define SYS_MAP 95      /* (0, len, prot) -> zeroed pages */
+#define SYS_UNMAP 96    /* (addr, len) */
+#define SYS_PROTECT 97  /* (addr, len, prot) */
 #define SYS_MAP_FILE 98 /* (handle, offset, len, prot) -> address */
 #define UNAOS_PROT_NONE 0
 #define UNAOS_PROT_READ 1
@@ -108,7 +109,7 @@ struct unaos_thread_start {
 #define SYS_FILE_WRITE 102 /* (handle, buf, len, offset) */
 #define UNAOS_AT_POSITION (~0ull)
 #define UNAOS_IO_MAX 0x100000 /* the most bytes of one read or write */
-#define SYS_FILE_SEEK 103 /* (handle, offset, from) */
+#define SYS_FILE_SEEK 103     /* (handle, offset, from) */
 #define UNAOS_SEEK_START 0
 #define UNAOS_SEEK_CURRENT 1
 #define UNAOS_SEEK_END 2
@@ -138,11 +139,11 @@ struct unaos_stat {
 #define UNAOS_STAT_HAS_CREATED 4
 #define UNAOS_STAT_HAS_ACCESSED 8
 #define SYS_FILE_SET_LEN 106 /* (handle, len) */
-#define SYS_FILE_SYNC 107    /* (handle) -> 0, or 1: sent, the disk cannot say */
-#define SYS_FILE_CLOSE 108   /* (handle) */
-#define SYS_FILE_DUP 109     /* (handle, the number wanted) -> handle */
+#define SYS_FILE_SYNC 107  /* (handle) -> 0, or 1: sent, the disk cannot say */
+#define SYS_FILE_CLOSE 108 /* (handle) */
+#define SYS_FILE_DUP 109   /* (handle, the number wanted) -> handle */
 #define UNAOS_ANY_HANDLE (~0ull)
-#define SYS_FOLDER_LIST 110  /* (handle, buf, len) */
+#define SYS_FOLDER_LIST 110 /* (handle, buf, len) */
 struct unaos_list_entry {
   unsigned long long id;
   unsigned short size; /* from this record to the next */
@@ -150,6 +151,7 @@ struct unaos_list_entry {
   unsigned kind;
   /* the name follows, not ended by a zero byte */
 };
+#define UNAOS_LIST_MIN 1024   /* a buffer which always takes the next record */
 #define SYS_FOLDER_MAKE 111   /* (path, len) */
 #define SYS_FOLDER_REMOVE 112 /* (path, len) */
 #define SYS_PATH_RENAME 113   /* (from, len, to, len) */
@@ -158,9 +160,11 @@ struct unaos_list_entry {
 #define SYS_CWD_SET 116       /* (path, len) */
 
 /* What the program was started with. */
-#define SYS_START_INFO 117 /* (what, buf, len) -> the whole length */
-#define UNAOS_START_ENV 0  /* each NAME=value, ended by a zero byte */
-#define UNAOS_START_EXE 1  /* the program's own path */
+#define SYS_START_INFO 117   /* (what, buf, len) -> the whole length */
+#define UNAOS_START_ENV 0    /* each NAME=value, ended by a zero byte */
+#define UNAOS_START_FOLDER 1 /* the folder it was started in */
+#define UNAOS_START_EXE 2    /* the program's own path */
+#define UNAOS_START_ARGS 3   /* its words, each ended by a zero byte */
 
 /* The arguments page, mapped in every program: this, then argc pointers and a
  * null pointer, then the strings. */
@@ -170,6 +174,8 @@ struct unaos_args_page {
   unsigned long long window;
   char *argv[];
 };
+/* The page takes no more words than this. */
+#define UNAOS_ARGS_MAX 32
 #define UNAOS_ARGS_MAGIC 0x53475241u /* "ARGS" */
 #if defined(__x86_64__)
 #define UNAOS_ARGS_PAGE 0x100001ff000ull
