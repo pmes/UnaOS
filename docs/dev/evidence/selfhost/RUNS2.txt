@@ -789,3 +789,10 @@ Who has the name index (by reading, stage tip 09d974936):
 
 == the bare-metal form (aarch64, `baremetal`) had not type-checked since c8c8b45fe's forerunners: prefs.rs named the window memory, which aarch64 has not; folderview.rs used x86_64's worker core and stack. Cured.
   Every hand-back now runs five type-checks: x86_64, x86_64 with the tests, aarch64 (witness,wc), and arroyo's own legs arm-pi-image and arm-pi-sdw-ro.
+
+== sq1, sq0, lo3 (cfb3ce4cd): three boots that say nothing of the settings
+  sq1: `settingsflow`, `savequeue`, `savecut` -> NOT-FOUND. They were compiled only with `tests-at-boot`, which the lane does not set: my fault, the type-check with that feature passed and hid it. Cured: they need `witness` now, as their neighbours do.
+  sq0: `:: PUMPSERIAL: way=old pump=699 draw=703 masked=0 said=3 lost=0 bound=50 -> FAIL ::` the red, as wanted. `savequeueold` NOT-FOUND, as above. `:: SAVETURN: way=old back=6 -> NOT RUN (the turn was not held across the held disk) ::`
+       by reading: on a fresh disk there is no settings/quarry for the watch to look at, so it never takes the turn; the test writes one first now.
+  lo3: SIGNOUTGAP not reached: nobody could sign in. Root FAT on SATA, accounts FAT card, a UnaFS stick: the sign-in screen went to and fro between "This disk has no UnaOS system volume to keep accounts on." and "The disk reported a read error." until the end.
+       Not looked into. SR11051 stays open, not shown cured.

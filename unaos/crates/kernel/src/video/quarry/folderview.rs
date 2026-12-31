@@ -747,7 +747,7 @@ fn reset() {
 }
 
 /// `tests savequeue` (SR11074): a view of a folder of its own, changed by the task that draws while the disk is held.
-#[cfg(all(feature = "witness", feature = "wc", feature = "unafs", feature = "tests-at-boot", target_arch = "x86_64"))]
+#[cfg(all(feature = "witness", feature = "wc", feature = "unafs", target_arch = "x86_64"))]
 pub(crate) fn savequeue_leg(hold: impl Fn() -> bool, drawing: impl Fn(&mut dyn FnMut()) -> u64, free: impl Fn() -> bool) -> Option<(u64, bool)> {
     let a = Actor::upkeep();
     let dir = "/savequeue";

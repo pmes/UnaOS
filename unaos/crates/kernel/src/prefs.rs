@@ -577,7 +577,7 @@ fn service_pass() {
         let _ = decisions_flush();
     }
     #[cfg(all(feature = "witness", feature = "tests-at-boot"))] latefix::arm();
-    #[cfg(all(feature = "witness", feature = "wc", feature = "unafs", feature = "quarry", feature = "tests-at-boot", target_arch = "x86_64"))]
+    #[cfg(all(feature = "witness", feature = "wc", feature = "unafs", feature = "quarry", target_arch = "x86_64"))]
     queuewit::after_cut();
     reread_pass(); // READSIDE10 (SR10256): the paced re-read, the kept changes, the notice (file tail)
     let now = crate::arch::ms();
@@ -3923,7 +3923,7 @@ fn defer_masked() -> bool {
 pub fn register_tests() {
     crate::tests::register("prefs", selftest);
     crate::tests::register("prefscap", prefscap_selftest);
-    #[cfg(all(feature = "witness", feature = "wc", feature = "unafs", feature = "quarry", feature = "tests-at-boot", target_arch = "x86_64"))]
+    #[cfg(all(feature = "witness", feature = "wc", feature = "unafs", feature = "quarry", target_arch = "x86_64"))]
     {
         crate::tests::register("settingsflow", queuewit::flow);
         crate::tests::register("savequeue", queuewit::now);
@@ -3971,7 +3971,7 @@ pub fn put_back_int(k: &str, was: Option<i64>) {
     };
 }
 
-#[cfg(all(feature = "witness", feature = "wc", feature = "unafs", feature = "quarry", feature = "tests-at-boot", target_arch = "x86_64"))]
+#[cfg(all(feature = "witness", feature = "wc", feature = "unafs", feature = "quarry", target_arch = "x86_64"))]
 #[path = "prefs_queuewit.rs"]
 pub(crate) mod queuewit;
 

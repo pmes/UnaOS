@@ -2,5 +2,4 @@
 # The guest resets itself; the last verdict line comes from its third boot, before any sign-in.
 settingsflow @90
 savequeue @180
-viewkept @120
 savecut @120

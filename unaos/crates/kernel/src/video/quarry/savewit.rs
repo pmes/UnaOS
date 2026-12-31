@@ -84,6 +84,12 @@ pub(super) fn selftest_old() {
 fn run(old: bool) {
     const BOUND: u64 = 50;
     let was = six::now();
+    // the watch takes the turn only for a file that is there: one is written first (sq0: a fresh disk has none)
+    for v in [six::other(&was), was.clone()] {
+        six::put(&v);
+        let _ = until(10_000, || !six::asked());
+        let _ = on_disk(&v);
+    }
     let r = round(&six::other(&was), old);
     six::put(&was);
     let _ = until(10_000, || !six::asked());
