@@ -1,0 +1,27 @@
+load-gate: load 0.17 avail 15460 MB disk 48050 MB at 04:22:39
+    Finished `release` profile [optimized] target(s) in 5.73s
+     Running `/root/unaos-bench/scratch/cloud/wave36/advgroup/tgt/release/advgroup`
+P01 prefix: groups=96 calls_ok=626 cuts=3052 old_tree=2868 whole_group=184 OTHER=0 fsck_unclean=0 trees_with_a_time_past_the_volumes_mark=0 fsck_of_the_open_group_unclean=0
+P02a batch create of a name that exists (a plain refusal): seen_before="NEW OUTPUT" other_call=Err("File already exists") stamp_write_ok=true next_group=Ok(()) standing=Settled | after a cut: lib="OLD OUTPUT" stamp="stamp of the NEW output" fsck_clean=true
+P02b snapshot drop of one that is not there (a plain refusal): seen_before="NEW OUTPUT" other_call=Err("Snapshot not found (generation 77)") stamp_write_ok=true next_group=Ok(()) standing=Settled | after a cut: lib="OLD OUTPUT" stamp="stamp of the NEW output" fsck_clean=true
+P02c a write past the free space: seen_before="NEW OUTPUT" other_call=Err("No free space available") stamp_write_ok=true next_group=Ok(()) standing=Settled | after a cut: lib="OLD OUTPUT" stamp="stamp of the NEW output" fsck_clean=true
+P02d kernel: a busy READ (mount_mark_stale -> reload, unafs.rs:1064,1197): seen_before="NEW OUTPUT" other_call=ram_clean=false, reloaded, the busy caller runs again and is told nothing stamp_write_ok=true next_group=Ok(()) standing=Settled | after a cut: lib="OLD OUTPUT" stamp="stamp of the NEW output" fsck_clean=true
+P02e the group's flush fails (and the kernel's second try of it), then a good disk: seen_before="NEW OUTPUT" other_call=Err("commit again: Storage error: IO Error: injected flush error") stamp_write_ok=true next_group=Ok(()) standing=Settled | after a cut: lib="OLD OUTPUT" stamp="stamp of the NEW output" fsck_clean=true
+P02g the group's flush fails once: the kernel tries the group again by itself: seen_before="NEW OUTPUT" other_call=Ok(()) stamp_write_ok=true next_group=Ok(()) standing=Settled | after a cut: lib="NEW OUTPUT" stamp="stamp of the NEW output" fsck_clean=true
+P02f heap low at the stage: seen_before="NEW OUTPUT" other_call=Err("stage: Storage error: Allocation of 4096 bytes refused (corrupt or hostile geometry)") stamp_write_ok=true next_group=Ok(()) standing=Settled | after a cut: lib="OLD OUTPUT" stamp="stamp of the NEW output" fsck_clean=true
+P03 one bad read of one refcount leaf: leaf 2325: unlink answered Ok(5); staged=true files_seen=20/20 group_commit=Err("stage: Storage error: IO Error: injected read error, once") files_after=0/20 standing=Settled
+P04 split read of a staged file: generation_unchanged=true (accepted) blocks=24 right=0 zero=4 of_a_deleted_file=19; the crate's own read_data right=true
+P05a one 27 MiB write inside a group: chunked=false held_blocks=2047 (cap 2048) blocks_written_to_disk_inside_the_call=4871 counted=4871
+P05b 37 MiB of small files in one group: most held = 2047 blocks = 7 MiB; a trigger of 32 MiB of HELD blocks (8192) fires: false
+P06a overwrite 256 KiB of one file 100 times with 800 KiB free: a commit per call -> (100, "all Ok"); one group -> (100, "all Ok")
+P06c delete a big file, write one as big: a commit per call -> unlink ok=true, write Ok(()), then the folder shows ["new-target", "note"]; one group -> unlink ok=true, write Err("No free space available"), then the folder shows ["old-target"]
+P06b metadata into the reserve: groups=60 groups_lost_at_commit=1; e.g. 1 calls answered Ok, then the commit: stage: No free space available; standing Settled
+P07 id reuse after a lost group: commit=Err("commit again: Storage error: IO Error: injected flush error") alice_id=5 bob_id=5 same=true; a read by alice's descriptor gives "bob's own bytes"
+P08 the person allows old versions to be dropped to make room: commit per call -> Landed(()); inside a group -> NotLanded { cause: NoSpace, unwound: true }
+P09 blocks of the call before given out again by the next call of the same group: 39 of 40 (their old bytes are gone from the held set: an undo of counts and map entries alone cannot bring them back)
+P09b past the held cap: 1029 blocks of the call before were overwritten ON THE DISK inside the group
+P10 memory: held=1875 blocks, group in RAM=7584 KiB, at the stage=7584 KiB more (peak 15181 KiB)
+P11 path lookup + inode read: 11.1 us with nothing held, 21.6 us with 2047 held; a create+write then 306 us
+P12 change_of(a file nobody touched): before=(20617, false) while another file is staged=(20617, true); has_staged=true (native_obj_open refuses every open on it, vfs.rs:5836)
+P13 one read error at each read of a call, one earlier call in the group. verb: reads / the call's failure undid the earlier call / the group's commit then failed / harmless: create: 6/2/0/4 mkdir: 6/2/0/4 write: 9/3/1/5 truncate: 8/2/1/5 replace: 6/1/1/4 rename: 8/5/0/3 rename_over: 10/6/0/4 unlink: 8/3/1/4 rmdir: 8/3/0/5 set_attribute: 7/3/0/4 set_times: 6/1/1/4
+P14 a cut between two chunks of one 27 MiB write (more_to_come=true): the file is 4 MiB long, which no completed call made

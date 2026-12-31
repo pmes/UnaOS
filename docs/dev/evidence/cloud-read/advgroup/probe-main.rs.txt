@@ -1,0 +1,464 @@
+// advgroup probes: a grouped volume modelled on the PRESENT unafs crate, the way DESIGN-GROUPCOMMIT.md says to build it:
+// autocommit off, the crate's hold on, many calls, then stage / write_staged / flip. No source of the tree is changed.
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashMap};
+use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::*};
+use unafs::fs::{BatchFile, FlipOutcome, Replaced, RoomPermit, Standing};
+use unafs::inode::{AttributeValue, FileKind};
+use unafs::storage::Error;
+use unafs::{BlockDevice, UnaFS};
+const BS: usize = 4096;
+
+// ---- an allocator that counts, and refuses blocks of 4096 bytes past a cap (a kernel heap that is low)
+struct A;
+static LIVE: AtomicUsize = AtomicUsize::new(0);
+static PEAK: AtomicUsize = AtomicUsize::new(0);
+static CAP: AtomicUsize = AtomicUsize::new(usize::MAX);
+unsafe impl GlobalAlloc for A {
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+        if l.size() == BS && l.align() == 1 && LIVE.load(Relaxed) + l.size() > CAP.load(Relaxed) { return core::ptr::null_mut(); }
+        let p = System.alloc(l);
+        if !p.is_null() { let n = LIVE.fetch_add(l.size(), Relaxed) + l.size(); PEAK.fetch_max(n, Relaxed); }
+        p
+    }
+    // `vec![0; n]` cannot be refused politely (it aborts): only the crate's fallible requests are refused here
+    unsafe fn alloc_zeroed(&self, l: Layout) -> *mut u8 { let c = CAP.swap(usize::MAX, Relaxed); let p = self.alloc(l); CAP.store(c, Relaxed); if !p.is_null() { p.write_bytes(0, l.size()); } p }
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) { LIVE.fetch_sub(l.size(), Relaxed); System.dealloc(p, l) }
+}
+#[global_allocator]
+static G: A = A;
+
+// ---- a device: shared base image + overlay, a write log, faults
+#[derive(Clone, Debug)]
+enum W { Block(u64, Vec<u8>), Sector(u64, usize, Vec<u8>), Flush }
+#[derive(Default)]
+struct S { blocks: HashMap<u64, Vec<u8>>, n: u64, log: Vec<W>, logging: bool, fail_flush: u32, fail_read: Option<u64>, fail_kth: Option<u32>, fail_write_after: Option<u32> }
+#[derive(Clone, Default)]
+struct Dev(Rc<RefCell<S>>);
+impl Dev {
+    fn new(n: u64) -> Self { let d = Dev::default(); d.0.borrow_mut().n = n; d }
+    fn image(&self) -> HashMap<u64, Vec<u8>> { self.0.borrow().blocks.clone() }
+    fn of(n: u64, blocks: HashMap<u64, Vec<u8>>) -> Self { let d = Dev::new(n); d.0.borrow_mut().blocks = blocks; d }
+    fn raw(&self, b: u64) -> Vec<u8> { self.0.borrow().blocks.get(&b).cloned().unwrap_or(vec![0; BS]) }
+}
+fn io(s: &str) -> Error { Error::Io(s.into()) }
+impl BlockDevice for Dev {
+    fn read_block(&mut self, id: u64, buf: &mut [u8]) -> Result<(), Error> {
+        let mut s = self.0.borrow_mut();
+        if id >= s.n { return Err(Error::OutOfBounds(id)); }
+        if s.fail_read == Some(id) { s.fail_read = None; return Err(io("injected read error, once")); }
+        if let Some(k) = s.fail_kth { s.fail_kth = if k == 0 { None } else { Some(k - 1) }; if k == 0 { return Err(io("injected read error, once")); } }
+        match s.blocks.get(&id) { Some(b) => buf.copy_from_slice(b), None => buf.fill(0) }
+        Ok(())
+    }
+    fn write_block(&mut self, id: u64, buf: &[u8]) -> Result<(), Error> {
+        let mut s = self.0.borrow_mut();
+        if id >= s.n { return Err(Error::OutOfBounds(id)); }
+        if let Some(k) = s.fail_write_after.as_mut() { if *k == 0 { return Err(io("injected write error")); } *k -= 1; }
+        if s.logging { s.log.push(W::Block(id, buf.to_vec())); }
+        s.blocks.insert(id, buf.to_vec());
+        Ok(())
+    }
+    fn write_sector_in_block(&mut self, id: u64, sector: usize, buf: &[u8]) -> Result<(), Error> {
+        let mut s = self.0.borrow_mut();
+        if s.logging { s.log.push(W::Sector(id, sector, buf.to_vec())); }
+        s.blocks.entry(id).or_insert(vec![0; BS])[sector * 512..sector * 512 + 512].copy_from_slice(buf);
+        Ok(())
+    }
+    fn block_count(&self) -> u64 { self.0.borrow().n }
+    fn flush(&mut self) -> Result<(), Error> {
+        let mut s = self.0.borrow_mut();
+        if s.fail_flush > 0 { s.fail_flush -= 1; return Err(io("injected flush error")); }
+        if s.logging { s.log.push(W::Flush); }
+        Ok(())
+    }
+}
+type Fs = UnaFS<Dev>;
+static TICK: AtomicU64 = AtomicU64::new(0);
+fn clock() -> unafs::clock::Now {
+    let t = TICK.fetch_add(1000, Relaxed);
+    unafs::clock::Now { at: unafs::clock::Stamp { secs: 1_798_000_000 + t / 1_000_000_000, ns: (t % 1_000_000_000) as u32 }, fine: true, sure: true }
+}
+fn mkfs(mb: u64) -> (Fs, Dev) {
+    let d = Dev::new(mb * 256);
+    let mut fs = UnaFS::format(d.clone(), mb).expect("format");
+    fs.set_versioning(false);
+    (fs, d)
+}
+fn group_on(fs: &mut Fs) { fs.set_autocommit(false); fs.hold_fresh(true); }
+/// the design's group commit with the present crate's three phases
+fn land(fs: &mut Fs, d: &Dev) -> Result<(), String> {
+    let Some(s) = fs.stage().map_err(|e| format!("stage: {e}"))? else { return Ok(()) };
+    s.write_staged(&mut d.clone()).map_err(|e| format!("write: {e}"))?;
+    match fs.flip(&s).map_err(|e| format!("flip: {e}"))? { FlipOutcome::Landed => Ok(()), FlipOutcome::Restage => Err("restage".into()), FlipOutcome::Lost => Err("lost".into()) }
+}
+/// the kernel's road (unafs.rs `run`): a failed write phase commits the whole group again under the lock
+fn land_kernel(fs: &mut Fs, d: &Dev) -> Result<(), String> {
+    let Some(s) = fs.stage().map_err(|e| format!("stage: {e}"))? else { return Ok(()) };
+    if s.write_staged(&mut d.clone()).is_err() { return if fs.holds_staged(&s) { fs.commit().map_err(|e| format!("commit again: {e}")) } else { Err("lost".into()) }; }
+    fs.flip(&s).map(|_| ()).map_err(|e| format!("flip: {e}"))
+}
+fn put(fs: &mut Fs, dir: u64, name: &str, data: &[u8]) -> u64 { let id = fs.create_file(dir, name.into()).unwrap(); fs.write_data(id, 0, data).unwrap(); id }
+fn over(fs: &mut Fs, a: &str, b: &str) { match fs.rename_over(1, a, 1, b, false, &[]) { Replaced::Staged(_) | Replaced::Landed(_) => {}, r => panic!("rename_over {:?}", r.map(|_| ())) } }
+fn cat(fs: &mut Fs, p: &str) -> String {
+    match fs.resolve_path(p) { Err(_) => "(absent)".into(), Ok(id) => { let n = fs.read_inode(id).unwrap().size; String::from_utf8_lossy(&fs.read_data(id, 0, n).unwrap()).into_owned() } }
+}
+fn remount(d: &Dev) -> Fs { UnaFS::mount(Dev::of(d.0.borrow().n, d.image())).expect("mount") }
+type Tree = BTreeMap<String, String>;
+fn tree(fs: &mut Fs) -> Tree {
+    fn go(fs: &mut Fs, id: u64, p: String, t: &mut Tree) {
+        for e in fs.ls(id).unwrap() {
+            let i = fs.read_inode(e.inode_id).unwrap();
+            let q = format!("{p}/{}", e.name);
+            let h = if i.kind == FileKind::File { fnv(&fs.read_data(e.inode_id, 0, i.size).unwrap()) } else { 0 };
+            t.insert(q.clone(), format!("{:?} {} {:x} {}.{} {}.{} {:?}", i.kind, i.size, h, i.mtime, i.mtime_ns, i.ctime, i.ctime_ns, i.attributes));
+            if i.kind == FileKind::Directory { go(fs, e.inode_id, q, t); }
+        }
+    }
+    let mut t = Tree::new();
+    go(fs, 1, String::new(), &mut t);
+    t
+}
+fn fnv(b: &[u8]) -> u64 { b.iter().fold(0xcbf29ce484222325, |h, x| (h ^ *x as u64).wrapping_mul(0x100000001b3)) }
+struct R(u64);
+impl R { fn n(&mut self, m: u64) -> u64 { self.0 ^= self.0 << 13; self.0 ^= self.0 >> 7; self.0 ^= self.0 << 17; (self.0 >> 11) % m } }
+
+/// one random call; true = it answered Ok
+fn call(fs: &mut Fs, r: &mut R, dirs: &[u64]) -> bool {
+    let (d, e) = (dirs[r.n(dirs.len() as u64) as usize], dirs[r.n(dirs.len() as u64) as usize]);
+    let (a, b) = (format!("f{}", r.n(9)), format!("f{}", r.n(9)));
+    let find = |fs: &mut Fs, d: u64, n: &str| fs.ls(d).unwrap().into_iter().find(|x| x.name == n).map(|x| x.inode_id);
+    match r.n(9) {
+        0 | 1 => fs.create_file(d, a).is_ok(),
+        2 | 3 | 4 => { let Some(id) = find(fs, d, &a) else { return false }; let n = 1 + r.n(20000) as usize; let sz = fs.read_inode(id).unwrap().size; let at = if r.n(2) == 0 { 0 } else { sz }; fs.write_data(id, at, &vec![r.n(256) as u8; n]).is_ok() }
+        5 => { let Some(id) = find(fs, d, &a) else { return false }; fs.truncate_data(id, r.n(9000)).is_ok() }
+        6 => find(fs, d, &a).is_some() && (d, &a) != (e, &b) && matches!(fs.rename_over(d, &a, e, &b, false, &[]), Replaced::Staged(_)),
+        7 => find(fs, d, &a).is_some() && fs.unlink(d, &a).is_ok(),
+        _ => { let Some(id) = find(fs, d, &a) else { return false }; fs.set_attribute(id, b, AttributeValue::Int(r.n(99) as i64)).is_ok() }
+    }
+}
+
+fn tmax(fs: &mut Fs, id: u64) -> unafs::clock::Stamp {
+    let mut t = unafs::clock::Stamp::default();
+    for e in fs.ls(id).unwrap() { let i = fs.read_inode(e.inode_id).unwrap(); t = t.max(unafs::clock::Stamp { secs: i.mtime, ns: i.mtime_ns }); if i.kind == FileKind::Directory { t = t.max(tmax(fs, e.inode_id)); } }
+    t
+}
+fn p01_prefix() {
+    let (mut groups, mut cuts, mut old, mut new, mut bad, mut calls, mut fsck_bad, mut ahead, mut open_unclean) = (0, 0, 0, 0, 0, 0, 0, 0, 0);
+    for seed in 1..=12u64 {
+        let mut r = R(seed.wrapping_mul(0x9E3779B97F4A7C15));
+        let (mut fs, d) = mkfs(16);
+        let dirs = [1, fs.mkdir(1, "a".into()).unwrap(), fs.mkdir(1, "b".into()).unwrap()];
+        fs.set_versioning(seed % 2 == 0);
+        for _ in 0..8 {
+            group_on(&mut fs);
+            let (before, img) = (tree(&mut fs), d.image());
+            let k = 1 + r.n(30);
+            for _ in 0..k { calls += call(&mut fs, &mut r, &dirs) as u32; }
+            let after = tree(&mut fs);
+            open_unclean += !fs.fsck(false).unwrap().is_clean() as u32;
+            { let mut s = d.0.borrow_mut(); s.log.clear(); s.logging = true; }
+            land(&mut fs, &d).expect("land");
+            let log = { let mut s = d.0.borrow_mut(); s.logging = false; std::mem::take(&mut s.log) };
+            groups += 1;
+            let bar = log.iter().position(|w| matches!(w, W::Flush)).unwrap_or(0);
+            for cut in 0..=log.len() + 6 {
+                let (mut im, pick) = (img.clone(), cut > log.len());
+                for (i, w) in log.iter().enumerate() {
+                    // a prefix; or, past it, a random subset of what was written before the first barrier (a cache that reorders)
+                    if if pick { i >= bar || r.n(2) == 0 } else { i >= cut } { continue; }
+                    match w { W::Block(b, v) => { im.insert(*b, v.clone()); } W::Sector(b, s, v) => im.entry(*b).or_insert(vec![0; BS])[s * 512..s * 512 + 512].copy_from_slice(v), W::Flush => {} }
+                }
+                cuts += 1;
+                let mut m = UnaFS::mount(Dev::of(4096, im)).expect("mount after cut");
+                let t = tree(&mut m);
+                ahead += tmax(&mut m, 1).gt(&m.last_stamp()) as u32;
+                if t == before { old += 1 } else if t == after { new += 1 } else { bad += 1 }
+                fsck_bad += !m.fsck(false).unwrap().is_clean() as u32;
+            }
+        }
+    }
+    println!("P01 prefix: groups={groups} calls_ok={calls} cuts={cuts} old_tree={old} whole_group={new} OTHER={bad} fsck_unclean={fsck_bad} trees_with_a_time_past_the_volumes_mark={ahead} fsck_of_the_open_group_unclean={open_unclean}");
+}
+
+/// The build tool's own case. out=target/lib, stamp=its fingerprint. `kill` is the other program's call that undoes the group.
+fn hole(name: &str, kill: impl FnOnce(&mut Fs, &Dev) -> String) {
+    let (mut fs, d) = mkfs(16);
+    put(&mut fs, 1, "lib.rlib", b"OLD OUTPUT");
+    put(&mut fs, 1, "stamp", b"stamp of the OLD output");
+    put(&mut fs, 1, "taken", b"x");
+    group_on(&mut fs);
+    put(&mut fs, 1, "tmp", b"NEW OUTPUT");             // rustc: Ok
+    over(&mut fs, "tmp", "lib.rlib");                  // rustc: Ok, exits 0
+    let seen = cat(&mut fs, "/lib.rlib");
+    let said = kill(&mut fs, &d);                      // somebody else's call
+    group_on(&mut fs);
+    let id = fs.resolve_path("/stamp").unwrap();       // cargo: writes the stamp of the output it was told of
+    let w = matches!(fs.replace_data(id, b"stamp of the NEW output", false), Replaced::Staged(()));
+    let l = land(&mut fs, &d);
+    let mut m = remount(&d);
+    println!("{name}: seen_before={seen:?} other_call={said} stamp_write_ok={w} next_group={l:?} standing={:?} | after a cut: lib={:?} stamp={:?} fsck_clean={}", fs.standing(), cat(&mut m, "/lib.rlib"), cat(&mut m, "/stamp"), m.fsck(false).unwrap().is_clean());
+}
+
+fn p02_holes() {
+    hole("P02a batch create of a name that exists (a plain refusal)", |fs, _| { let r = fs.create_files_batch(1, vec![BatchFile { name: "taken".into(), data: vec![], attributes: Default::default() }]); format!("{:?}", r.map_err(|e| e.to_string())) });
+    hole("P02b snapshot drop of one that is not there (a plain refusal)", |fs, _| format!("{:?}", fs.snapshot_drop_enqueue(77).map_err(|e| e.to_string())));
+    hole("P02c a write past the free space", |fs, _| { let id = fs.create_file(1, "big".into()).unwrap(); let n = (fs.free_blocks() as usize + 1) * BS; format!("{:?}", fs.write_data(id, 0, &vec![1; n]).map_err(|e| e.to_string())) });
+    hole("P02d kernel: a busy READ (mount_mark_stale -> reload, unafs.rs:1064,1197)", |fs, _| { let clean = fs.ram_clean(); if !clean { fs.reload().unwrap(); } format!("ram_clean={clean}, reloaded, the busy caller runs again and is told nothing") });
+    hole("P02e the group's flush fails (and the kernel's second try of it), then a good disk", |fs, d| { d.0.borrow_mut().fail_flush = 2; format!("{:?}", land_kernel(fs, d)) });
+    hole("P02g the group's flush fails once: the kernel tries the group again by itself", |fs, d| { d.0.borrow_mut().fail_flush = 1; format!("{:?}", land_kernel(fs, d)) });
+    hole("P02f heap low at the stage", |fs, d| { CAP.store(LIVE.load(Relaxed) + 3 * BS, Relaxed); let r = land(fs, d); CAP.store(usize::MAX, Relaxed); format!("{r:?}") });
+}
+
+fn p03_refmap_fault() {
+    // one transient read error of one refcount leaf, met by one call, against a group of others
+    let (mut fs, d) = mkfs(64);
+    let keep = put(&mut fs, 1, "far", &vec![7; 9 * 1024 * 1024]); let _ = keep;
+    let d2 = d.clone(); drop(fs); let mut fs = UnaFS::mount(d2).unwrap(); fs.set_versioning(false);
+    group_on(&mut fs);
+    for i in 0..20 { put(&mut fs, 1, &format!("ok{i}"), b"answered Ok"); }
+    // find the leaf read the unlink of "far" needs: fail each read id until the call errs
+    let mut res = String::from("no fault met");
+    let reads: Vec<u64> = (2..d.0.borrow().n).filter(|b| d.0.borrow().blocks.contains_key(b)).collect();
+    // leaves of the refmap: blocks whose bytes are u32 counts of 1 mostly; try from the top of the image down
+    for b in reads.iter().rev() {
+        let v = d.raw(*b); let ones = v.chunks(4).filter(|c| *c == [1, 0, 0, 0]).count();
+        if ones < 1000 { continue; }
+        d.0.borrow_mut().fail_read = Some(*b);
+        let r = fs.unlink(1, "far");
+        if d.0.borrow().fail_read.is_none() { res = format!("leaf {b}: unlink answered {:?}", r.map_err(|e| e.to_string())); break; }
+        d.0.borrow_mut().fail_read = None; break;
+    }
+    let staged = fs.has_staged();
+    let alive = (0..20).filter(|i| fs.resolve_path(&format!("/ok{i}")).is_ok()).count();
+    let l = land(&mut fs, &d);
+    let after = (0..20).filter(|i| fs.resolve_path(&format!("/ok{i}")).is_ok()).count();
+    println!("P03 one bad read of one refcount leaf: {res}; staged={staged} files_seen={alive}/20 group_commit={l:?} files_after={after}/20 standing={:?}", fs.standing());
+}
+
+fn p04_splitread() {
+    // fs/unafs.rs splitread: extents under the lock, the blocks from the DISK, valid if the root generation did not move
+    let (mut fs, d) = mkfs(16);
+    let s = put(&mut fs, 1, "secret", &vec![b'S'; 40 * BS]); let _ = s;
+    fs.unlink(1, "secret").unwrap();
+    drop(fs); let mut fs = UnaFS::mount(d.clone()).unwrap(); // the allocator looks from the front again
+    group_on(&mut fs);
+    let id = put(&mut fs, 1, "new", &vec![b'N'; 24 * BS]);
+    let g0 = fs.root_generation();
+    let ino = fs.read_inode(id).unwrap();
+    let mut out = Vec::new();
+    for e in &ino.chunks { for i in 0..e.length.div_ceil(BS as u64) { out.extend(d.raw(e.physical_block + i)); } }
+    let same = g0 == fs.root_generation();
+    let c = |b: u8| out.iter().filter(|x| **x == b).count() / BS;
+    println!("P04 split read of a staged file: generation_unchanged={same} (accepted) blocks={} right={} zero={} of_a_deleted_file={}; the crate's own read_data right={}", out.len() / BS, c(b'N'), c(0), c(b'S'), fs.read_data(id, 0, 24 * 4096).unwrap().iter().all(|b| *b == b'N'));
+}
+
+fn p05_threshold() {
+    let (mut fs, d) = mkfs(256);
+    group_on(&mut fs);
+    let id = fs.create_file(1, "elf".into()).unwrap(); // something is staged, as in any group
+    let c0 = fs.commit_stats().held_direct;
+    { let mut s = d.0.borrow_mut(); s.log.clear(); s.logging = true; }
+    fs.write_data(id, 0, &vec![5; 27 << 20]).unwrap();
+    let under = d.0.borrow().log.len(); d.0.borrow_mut().logging = false;
+    println!("P05a one 27 MiB write inside a group: chunked={} held_blocks={} (cap {}) blocks_written_to_disk_inside_the_call={} counted={}", fs.take_again().is_some(), fs.fresh_held(), unafs::fs::FRESH_HOLD_MAX, under, fs.commit_stats().held_direct - c0);
+    land(&mut fs, &d).unwrap();
+    group_on(&mut fs);
+    let mut n = 0; let mut most = 0;
+    for i in 0..600 { put(&mut fs, 1, &format!("s{i}"), &vec![1; 64 * 1024]); n += 64 * 1024; most = most.max(fs.fresh_held()); }
+    println!("P05b {} MiB of small files in one group: most held = {} blocks = {} MiB; a trigger of 32 MiB of HELD blocks (8192) fires: {}", n >> 20, most, most * BS >> 20, most >= 8192);
+}
+
+fn p06_space() {
+    // the same calls, one commit a call and grouped, on a volume with little room
+    let run = |group: bool| -> (u32, String) {
+        let (mut fs, d) = mkfs(16);
+        let id = put(&mut fs, 1, "db", &vec![0; 64 * BS]);
+        let fill = fs.free_blocks() - 200; put(&mut fs, 1, "fill", &vec![0; fill as usize * BS]);
+        if group { group_on(&mut fs); }
+        for i in 0..100 { if let Err(e) = fs.write_data(id, 0, &vec![i as u8; 64 * BS]) { let _ = &d; return (i, e.to_string()); } }
+        (100, "all Ok".into())
+    };
+    println!("P06a overwrite 256 KiB of one file 100 times with 800 KiB free: a commit per call -> {:?}; one group -> {:?}", run(false), run(true));
+    let run = |group: bool| -> String {
+        let (mut fs, d) = mkfs(16);
+        let n = fs.free_blocks() as usize - 300;
+        put(&mut fs, 1, "old-target", &vec![0; n * BS]);
+        if group { group_on(&mut fs); }
+        put(&mut fs, 1, "note", b"n");
+        let u = fs.unlink(1, "old-target").is_ok();
+        let id = fs.create_file(1, "new-target".into()).unwrap();
+        let w = fs.write_data(id, 0, &vec![1; n * BS]).map_err(|e| e.to_string());
+        let names: Vec<String> = fs.ls(1).unwrap().into_iter().map(|e| e.name).collect(); let _ = &d;
+        format!("unlink ok={u}, write {w:?}, then the folder shows {names:?}")
+    };
+    println!("P06c delete a big file, write one as big: a commit per call -> {}; one group -> {}", run(false), run(true));
+    // the reverse: every call Ok, and the commit itself has no room
+    let mut worst = String::from("the commit always had room");
+    let (mut tried, mut lost) = (0, 0);
+    for left in 0..60u64 {
+        let (mut fs, d) = mkfs(16);
+        let fill = fs.free_blocks(); put(&mut fs, 1, "fill", &vec![0; (fill - 2) as usize * BS]);
+        group_on(&mut fs);
+        let (mut ok, mut err) = (0, None);
+        // files with a spilled attribute: metadata, which may spend the reserve to zero
+        for i in 0..left { match fs.create_file(1, format!("n{i}")) { Ok(_) => ok += 1, Err(e) => { err = Some(e.to_string()); break; } } }
+        if err.is_some() { continue; }
+        // spend the rest of the free blocks with one spilled attribute of just that size
+        tried += 1;
+        let f = fs.resolve_path("/n0").or(fs.resolve_path("/fill")).unwrap();
+        for sz in (1..200usize).rev() {
+            if fs.set_attribute(f, "blob".into(), AttributeValue::Blob(vec![1; sz * BS])).is_ok() { ok += 1; break; }
+            if fs.resolve_path("/n0").is_err() && left > 0 { ok = 0; break; } // the failed probe itself undid the group
+        }
+        if ok == 0 { continue; }
+        if let Err(e) = land(&mut fs, &d) { lost += 1; worst = format!("{ok} calls answered Ok, then the commit: {e}; standing {:?}", fs.standing()); }
+    }
+    println!("P06b metadata into the reserve: groups={tried} groups_lost_at_commit={lost}; e.g. {worst}");
+}
+
+fn p07_ids() {
+    let (mut fs, d) = mkfs(16);
+    group_on(&mut fs);
+    let a = put(&mut fs, 1, "alice-private", b"alice"); // open descriptor of A holds this id
+    let _ = fs.set_attribute(a, "owner".into(), AttributeValue::String("user:alice".into()));
+    d.0.borrow_mut().fail_flush = 2; let l = land_kernel(&mut fs, &d);
+    group_on(&mut fs);
+    let b = put(&mut fs, 1, "bob-file", b"bob's own bytes");
+    println!("P07 id reuse after a lost group: commit={l:?} alice_id={a} bob_id={b} same={}; a read by alice's descriptor gives {:?}", a == b, String::from_utf8_lossy(&fs.read_data(a, 0, 15).unwrap_or_default()));
+}
+
+fn p08_permit() {
+    let run = |group: bool| {
+        let (mut fs, _d) = mkfs(16); fs.set_versioning(true);
+        let id = put(&mut fs, 1, "doc", &vec![1; 900 * BS]);
+        fs.write_data(id, 0, &vec![2; 900 * BS]).unwrap();
+        let v = fs.versions(id).unwrap();
+        let fill = fs.free_blocks() - 20; fs.set_versioning(false); put(&mut fs, 1, "fill", &vec![0; fill as usize * BS]);
+        let list = RoomPermit::versions(v.iter().map(|x| (id, x.seq)));
+        let n = fs.create_file(1, "save".into()).unwrap();
+        if group { group_on(&mut fs); fs.create_file(1, "someone-else".into()).unwrap(); }
+        let r = fs.with_room_permit(list, |fs| fs.replace_data(n, &vec![3; 100 * BS], false)).unwrap();
+        format!("{:?}", r.map(|_| ()))
+    };
+    println!("P08 the person allows old versions to be dropped to make room: commit per call -> {}; inside a group -> {}", run(false), run(true));
+}
+
+fn p09_reuse() {
+    // a block a call that SUCCEEDED wrote, freed by a later call of the same group, given out again and overwritten by it
+    let (mut fs, _d) = mkfs(16);
+    group_on(&mut fs);
+    let a = put(&mut fs, 1, "a", &vec![b'A'; 40 * BS]);
+    let ba: Vec<u64> = fs.read_inode(a).unwrap().chunks.iter().flat_map(|e| e.physical_block..e.physical_block + e.length.div_ceil(4096)).collect();
+    fs.write_data(a, 0, &vec![b'B'; 40 * BS]).unwrap(); // imagine this call failing at its last step
+    let bb: Vec<u64> = fs.read_inode(a).unwrap().chunks.iter().flat_map(|e| e.physical_block..e.physical_block + e.length.div_ceil(4096)).collect();
+    let re = bb.iter().filter(|b| ba.contains(b)).count();
+    println!("P09 blocks of the call before given out again by the next call of the same group: {re} of {} (their old bytes are gone from the held set: an undo of counts and map entries alone cannot bring them back)", ba.len());
+    let (mut fs, d) = mkfs(64);
+    group_on(&mut fs);
+    let a = put(&mut fs, 1, "a", &vec![b'A'; 12 << 20]);
+    let ba: Vec<u64> = fs.read_inode(a).unwrap().chunks.iter().flat_map(|e| e.physical_block..e.physical_block + e.length.div_ceil(4096)).collect();
+    fs.write_data(a, 0, &vec![b'B'; 12 << 20]).unwrap();
+    let gone = ba.iter().filter(|b| d.raw(**b)[0] == b'B').count();
+    println!("P09b past the held cap: {gone} blocks of the call before were overwritten ON THE DISK inside the group");
+}
+
+fn p10_memory() {
+    let (mut fs, d) = mkfs(64);
+    let base = LIVE.load(Relaxed);
+    group_on(&mut fs);
+    for i in 0..110 { put(&mut fs, 1, &format!("s{i}"), &vec![1; 64 * 1024]); }
+    let held = LIVE.load(Relaxed) - base; PEAK.store(LIVE.load(Relaxed), Relaxed);
+    let s = fs.stage().unwrap().unwrap();
+    println!("P10 memory: held={} blocks, group in RAM={} KiB, at the stage={} KiB more (peak {} KiB)", fs.fresh_held(), held >> 10, (LIVE.load(Relaxed) - base - held) >> 10, (PEAK.load(Relaxed) - base) >> 10);
+    let _ = (s, d);
+}
+
+fn p11_cost() {
+    // the held set is a list searched from the front: the cost of a call grows with the group
+    let (mut fs, _d) = mkfs(256);
+    for i in 0..400 { put(&mut fs, 1, &format!("old{i}"), b"x"); }
+    let time = |fs: &mut Fs| { let t = std::time::Instant::now(); for i in 0..400 { let id = fs.resolve_path(&format!("/old{i}")).unwrap(); fs.read_inode(id).unwrap(); } t.elapsed().as_micros() as f64 / 400.0 };
+    let empty = time(&mut fs);
+    group_on(&mut fs);
+    for i in 0..120 { put(&mut fs, 1, &format!("s{i}"), &vec![1; 64 * 1024]); }
+    let full = time(&mut fs);
+    let t = std::time::Instant::now(); for i in 0..50 { put(&mut fs, 1, &format!("t{i}"), b"y"); }
+    println!("P11 path lookup + inode read: {empty:.1} us with nothing held, {full:.1} us with {} held; a create+write then {:.0} us", fs.fresh_held(), t.elapsed().as_micros() as f64 / 50.0);
+}
+
+fn p12_flags() {
+    let (mut fs, d) = mkfs(16);
+    let id = put(&mut fs, 1, "never-touched", b"x");
+    let n0 = fs.change_of(id);
+    group_on(&mut fs);
+    fs.create_file(1, "other".into()).unwrap();
+    let n1 = fs.change_of(id);
+    println!("P12 change_of(a file nobody touched): before={n0:?} while another file is staged={n1:?}; has_staged={} (native_obj_open refuses every open on it, vfs.rs:5836)", fs.has_staged());
+    let _ = d;
+}
+
+type Verb = (&'static str, fn(&mut Fs) -> bool);
+fn p13_late() {
+    let verbs: [Verb; 11] = [
+        ("create", |f| { let d = f.resolve_path("/d").unwrap_or(0); f.create_file(d, "n".into()).is_ok() }),
+        ("mkdir", |f| { let d = f.resolve_path("/d").unwrap_or(0); f.mkdir(d, "n".into()).is_ok() }),
+        ("write", |f| { let d = f.resolve_path("/d/x").unwrap_or(0); f.write_data(d, 100, &[1; 9000]).is_ok() }),
+        ("truncate", |f| { let d = f.resolve_path("/d/x").unwrap_or(0); f.truncate_data(d, 5000).is_ok() }),
+        ("replace", |f| { let d = f.resolve_path("/d/x").unwrap_or(0); matches!(f.replace_data(d, &[1; 9000], false), Replaced::Staged(_)) }),
+        ("rename", |f| { let d = f.resolve_path("/d").unwrap_or(0); f.rename(d, "x", d, "z").is_ok() }),
+        ("rename_over", |f| { let d = f.resolve_path("/d").unwrap_or(0); matches!(f.rename_over(d, "x", d, "y", false, &[]), Replaced::Staged(_)) }),
+        ("unlink", |f| { let d = f.resolve_path("/d").unwrap_or(0); f.unlink(d, "x").is_ok() }),
+        ("rmdir", |f| { let d = f.resolve_path("/d").unwrap_or(0); f.rmdir(d, "e").is_ok() }),
+        ("set_attribute", |f| { let d = f.resolve_path("/d/x").unwrap_or(0); f.set_attribute(d, "k".into(), AttributeValue::Int(1)).is_ok() }),
+        ("set_times", |f| { let d = f.resolve_path("/d/x").unwrap_or(0); f.set_times(d, 1, 2, 3).is_ok() }),
+    ];
+    let (mut fs, d) = mkfs(64);
+    let dir = fs.mkdir(1, "d".into()).unwrap();
+    fs.mkdir(dir, "e".into()).unwrap();
+    for n in ["x", "y"] { let i = fs.create_file(dir, n.into()).unwrap(); fs.write_data(i, 0, &[7; 20000]).unwrap(); }
+    // spread the counts over several leaves, so that a call can meet one the group has not read yet
+    let i = fs.create_file(1, "pad".into()).unwrap(); fs.write_data(i, 0, &vec![1; 24 << 20]).unwrap();
+    for n in ["x", "y"] { let i = fs.resolve_path(&format!("/d/{n}")).unwrap(); let _ = fs.replace_data(i, &[8; 20000], false); }
+    fs.unlink(1, "pad").unwrap();
+    drop(fs);
+    let img = d.image();
+    let mut line = String::new();
+    for (name, f) in verbs {
+        let (mut points, mut clean, mut undone, mut later) = (0, 0, 0, 0);
+        for k in 0..400 {
+            let d = Dev::of(64 * 256, img.clone());
+            let mut fs = UnaFS::mount(d.clone()).unwrap();
+            group_on(&mut fs);
+            put(&mut fs, 1, "earlier", b"answered Ok");
+            d.0.borrow_mut().fail_kth = Some(k);
+            let ok = f(&mut fs);
+            let hit = d.0.borrow().fail_kth.is_none();
+            d.0.borrow_mut().fail_kth = None;
+            if !hit { break; }
+            points += 1;
+            if fs.resolve_path("/earlier").is_err() { undone += 1; continue; }
+            let _ = ok;
+            if land(&mut fs, &d).is_err() || fs.resolve_path("/earlier").is_err() { later += 1 } else { clean += 1 }
+        }
+        line += &format!(" {name}: {points}/{undone}/{later}/{clean}");
+    }
+    println!("P13 one read error at each read of a call, one earlier call in the group. verb: reads / the call's failure undid the earlier call / the group's commit then failed / harmless:{line}");
+}
+fn p14_chunks() {
+    let (mut fs, d) = mkfs(64);
+    let id = fs.create_file(1, "tmp".into()).unwrap();
+    group_on(&mut fs);
+    fs.write_data(id, 0, &vec![9; 27 << 20]).unwrap(); // nothing staged before it: the first of its chunks
+    let more = fs.take_again().is_some();
+    land(&mut fs, &d).unwrap();
+    let mut m = remount(&d); let i = m.resolve_path("/tmp").unwrap();
+    println!("P14 a cut between two chunks of one 27 MiB write (more_to_come={more}): the file is {} MiB long, which no completed call made", m.read_inode(i).unwrap().size >> 20);
+}
+fn main() {
+    unafs::clock::set_fine_clock_hook(clock);
+    p01_prefix(); p02_holes(); p03_refmap_fault(); p04_splitread(); p05_threshold(); p06_space(); p07_ids(); p08_permit(); p09_reuse(); p10_memory(); p11_cost(); p12_flags(); p13_late(); p14_chunks();
+    let _ = Standing::Settled;
+}

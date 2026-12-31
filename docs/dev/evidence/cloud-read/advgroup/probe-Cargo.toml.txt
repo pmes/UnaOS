@@ -1,0 +1,10 @@
+[package]
+name = "advgroup"
+version = "0.0.0"
+edition = "2021"
+[workspace]
+[dependencies]
+unafs = { path = "/home/user/exec/advgroup/unaos/libs/fs/unafs", default-features = false, features = ["test-device"] }
+[profile.release]
+debug-assertions = true
+overflow-checks = true
