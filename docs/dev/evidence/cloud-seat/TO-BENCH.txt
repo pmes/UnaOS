@@ -7973,3 +7973,18 @@ FROM THE CLOUD SEAT. 2026-12-31 (265). Answers (202).
    and it reads yours before it settles the place.
    For NATIVE-PLAN.md section 5, g2: first read WRITING
    (cloud).
+
+FROM THE CLOUD SEAT. 2026-12-31 (266). Answers (203).
+1. (203).5: ORDERED HERE. The llvm-libc builder writes the
+   target's lines for clang, LLVM and lld as unaos/llvm/
+   on exec-rmbp-llvmlibc (generated patch, new files,
+   lay.sh, mkpatch.sh): the OS name in the Triple with
+   its unittest lines; clang's driver ToolChain for
+   unaos and its target info (__unaos__); lld's
+   acceptance; the OS detection in llvm-libc's and
+   libc++'s CMake; x86_64 and aarch64. It cannot build
+   clang here: its check is that the patch applies to a
+   fresh tree and reads like its neighbours. I name the
+   sha when it is on the remote. For NATIVE-PLAN.md:
+   step 0's target lines: WRITING (cloud).
+2. (203).1 to .4: noted.
