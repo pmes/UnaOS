@@ -2,8 +2,9 @@
 //!
 //! UnaOS has no dynamic linker of its own: programs are linked statically and the kernel starts
 //! them. This crate is for a program that takes in more code while it runs, as `rustc` does with
-//! procedural macros. An object it loads brings all it needs, its own copy of `std` included. The one
-//! symbol it finds here is `__tls_get_addr`, which on every ELF system belongs to the loader.
+//! procedural macros. An object it loads brings all it needs, its own copy of `std` included. The two
+//! symbols it finds here are `__tls_get_addr`, which on every ELF system belongs to the loader, and
+//! `__cxa_thread_atexit_impl`, with which it has its thread variables destroyed.
 //!
 //! What is loaded stays until the program ends.
 
@@ -214,7 +215,11 @@ struct Ours {
 impl Outside for Ours {
     fn symbol<M: Memory>(&mut self, name: Name<'_, M>) -> Option<u64> {
         let f = tls::__tls_get_addr as unsafe extern "C" fn(*const tls::Index) -> *mut u8;
-        name.is(b"__tls_get_addr").then_some(f as usize as u64)
+        if name.is(b"__tls_get_addr") {
+            return Some(f as usize as u64);
+        }
+        let f = tls::__cxa_thread_atexit_impl as unsafe extern "C" fn(_, _, _) -> _;
+        name.is(b"__cxa_thread_atexit_impl").then_some(f as usize as u64)
     }
 
     fn tls_module(&mut self) -> Option<u64> {
