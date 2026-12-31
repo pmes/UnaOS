@@ -4122,20 +4122,14 @@ pub fn note_killed_task_retired(pid: u64) {
 
 /// KILLBOUND — the `syscall`-owned half of `sched::kill_wake_parked`: evict every task an ARMED kill
 /// names from the SEMAPHORES this module owns, and re-ready it so the off-CPU dispatch boundary retires
-/// it. Returns how many were evicted. The futex half lives in `sched` (see `futex_wake_killed`).
+/// it. Returns how many were evicted. The futex half lives in `sched` (`kill_wake_parked`).
 ///
 /// THE ENUMERATION IS THE POINT — these are every `Semaphore` an EL0 task can be parked on:
 ///   * `Proc::done`  — `SYS_WAIT` blocking on a spawned child (`sys_wait`, this file).
 ///   * `BUS_SEM[asid]` — `SYS_MRECV` blocking on an empty bus mailbox (`sys_mrecv`, this file).
-///   * a `ThreadRec`'s `JoinHandle` — `SYS_THREAD_JOIN` blocking on a worker's completion.
+/// `SYS_THREAD_JOIN` waits in the futex table (`Semaphore::wait_killable`), which `sched` sweeps.
 /// Everything else in the kernel that blocks on a `Semaphore` (`REAPER_SEM`, the `Mutex`/`Condvar`
 /// internals) is reachable only from kernel tasks, which are never `kill` targets.
-///
-/// `THREAD_TABLE` is taken with `try_lock`, never `lock`: this runs from an arbitrary requester's
-/// context (the shell task, or an EL0 task's SVC), and blocking a kill behind a spinlock held by a
-/// preempted task on the SAME core would be a new deadlock in exchange for a rarely-taken sweep. A
-/// missed pass is not a correctness hole — the pre-park check in `Semaphore::wait` covers the arm-then-
-/// park order, and the row-reclaim half (`proc_scavenge_orphaned`) covers the residue either way.
 #[cfg_attr(not(feature = "baremetal"), allow(dead_code))]
 pub fn kill_wake_parked_semaphores() -> u32 {
     let mut n = 0u32;
@@ -4150,11 +4144,6 @@ pub fn kill_wake_parked_semaphores() -> u32 {
             if let Some(s) = BUS_SEM.peek(r) {
                 n += s.wake_killed();
             }
-        }
-    }
-    if let Some(tab) = THREAD_TABLE.try_lock() {
-        for rec in tab.iter().flatten() {
-            n += rec.join.wake_killed();
         }
     }
     n
@@ -6468,7 +6457,8 @@ pub fn record_el0_kill(name: &str, ec: u64, far: u64, far_valid: bool) {
     // and route the kill OFF the M6b `killed_unexpected` count — a fault in an operator-launched untrusted
     // program is CONTAINED, not an M6b regression. Byte-identical for the boot battery: every Proc-tracked
     // fixture is already matched by a name arm above, so no existing task reaches here with a live Proc entry.
-    if let Some(id) = super::sched::current_id() {
+    {
+        let id = super::sched::program_id(); // NATIVETHREADS: a fault in any of its threads
         // UVUG-8r2: an ORPHANED row's task faulting is the other way a timed-out run finally dies. Reclaim the
         // row (no status, no `done` post — no parent is waiting) and route the kill off the M6b accounting,
         // exactly as the live-child arm below does.
@@ -7000,6 +6990,11 @@ extern "C" fn aarch64_svc_handler(frame: *mut u64) {
         SYS_FB_MAP => sys_fb_map(),
         SYS_FB_PRESENT => sys_fb_present(),
         SYS_FUTEX => sys_futex(a0, a1, a2),
+        una_abi::SYS_THREAD_PTR => crate::threads::sys_thread_ptr(a0, a1),
+        una_abi::SYS_THREAD_START => crate::threads::sys_thread_start(a0, a1),
+        una_abi::SYS_FUTEX_WAIT_FOR => crate::threads::sys_futex_wait_for(a0, a1, a2),
+        una_abi::SYS_THREAD_DETACH => crate::threads::sys_thread_detach(a0),
+        una_abi::SYS_QUERY_NUM => crate::threads::sys_query_num(a0),
         SYS_INPUT_POLL => sys_input_poll(),
         SYS_INPUT_WAIT => sys_input_wait(),
         SYS_WIN_CREATE => sys_win_create(a0, a1),
@@ -7021,7 +7016,7 @@ extern "C" fn aarch64_svc_handler(frame: *mut u64) {
             // `slot_thread_retain` keeps mapped, with no parent, no joiner, and no terminus. A worker
             // whose release signal is a yield-poll then pegs its core forever — and the `Proc` row the
             // operator can see was reaped by the leader's own exit, so `jobs` reads clean while a core
-            // reads 99%. It is also unrecoverable: the orphan's `THREAD_TABLE` row can only be
+            // reads 99%. It is also unrecoverable: the orphan's `threads::ROWS` row can only be
             // scavenged after the slot's `ASID_GEN` bump, which needs the teardown the orphan prevents.
             //
             // Unjoined siblings are therefore reaped by the SAME armed-kill machinery a `kill` uses —
@@ -7035,6 +7030,10 @@ extern "C" fn aarch64_svc_handler(frame: *mut u64) {
                 let asid = current_asid();
                 if asid != 0 {
                     let live = super::sched::asid_live_threads(asid);
+                    // NATIVETHREADS: a second thread that gets here finds the program's row settled and has nothing to say.
+                    if super::sched::program_ending() && proc_find_running(super::sched::program_id()).is_none() {
+                        super::sched::exit();
+                    }
                     if live > 1 {
                         // Race-free positive witness for the SPINHUNT leg. A poller on another core
                         // cannot reliably catch the "leader + 2 workers all live" instant — the whole
@@ -7154,14 +7153,16 @@ extern "C" fn aarch64_svc_handler(frame: *mut u64) {
             // no `done` post: the parent is long gone, the shell already took its screen and keyboard back, and
             // posting would signal a semaphore nobody waits on. Freeing the row here is what keeps a wedged-app
             // Timeout from permanently consuming one of the MAX_PROCS entries.
-            if let Some(id) = super::sched::current_id() {
+            // NATIVETHREADS: rows are the program's, whichever of its threads this is.
+            let id = super::sched::program_id();
+            {
                 if let Some(i) = proc_find_orphaned(id) {
                     serial_println!("[uvug8] orphaned EL0 task exited (status={}) — Proc row {} reclaimed", a0 as i32, i);
                     proc_free(i);
                     super::sched::exit(); // never returns
                 }
             }
-            if let Some(id) = super::sched::current_id() {
+            {
                 if let Some(i) = proc_find_running(id) {
                     PROCS[i].status.store(a0 as i32, Ordering::Release);
                     PROCS[i].state.store(PEXITED, Ordering::Release);
@@ -8015,11 +8016,6 @@ pub fn run_user_image_argv(
     // Cleared rather than merely "not set": ASIDs recycle, and a slot last used by a `bg` spawn would
     // otherwise hand its stale detached bit to the next foreground program that inherits the number.
     set_detached(asid, false);
-    // Ensure the FUTEX waiter pool is initialised before the program can run: an EL0 program loaded through
-    // this path (e.g. the UVUG mini-vug) may call SYS_FUTEX, and on a plain (non-witness) boot the in-kernel
-    // fb-test launcher — the other futex_init caller — never runs. `futex_init` is idempotent (it only
-    // reserves waiter-list capacity), so re-calling it here is a cheap no-op once armed.
-    super::sched::futex_init();
     // Endow the fresh slot with a console write-cap so the program's SYS_WRITE(fd 1) reaches the console.
     // Done BEFORE the spawn, on a slot no other core can resolve yet (the co-location invariant below).
     install_console_cap(asid);
@@ -8494,9 +8490,6 @@ pub fn spawn_user_image_bg_argv(bytes: &[u8], argv: &[&str]) -> Result<(u64, u64
     // VUG-BG: mark the address space DETACHED before the task can be dispatched, so the program observes
     // the bit on its very first info-page read rather than racing the launcher. See `set_detached`.
     set_detached(asid, true);
-    // Same rationale as `run_user_image`: the program may call SYS_FUTEX on a plain boot where no
-    // other `futex_init` caller ran; idempotent, cheap.
-    super::sched::futex_init();
     install_console_cap(asid);
     // BG-SPREAD: place the bg parent on the LEAST-LOADED online core, not the launcher's.
     //
@@ -10996,16 +10989,13 @@ fn bgrun_witness(_demo_cpu: usize) {
 /// the row to be GONE and the ASID to be drained inside a bounded window. Every round must pass.
 ///
 /// WHY `NKB` ROUNDS AND NOT ONE. Each round spawns 2 threads and is killed before it can join them, so
-/// each round leaks 2 `THREAD_TABLE` rows on the pre-fix code — the root of the P60 chain. `NTHREAD` is
-/// 8, so rounds 1-4 fill the table and round 5 is the one that must scavenge. A single round would
+/// each round leaves 2 `threads::ROWS` rows whose program is gone: the next round's spawns must take them back. A single round would
 /// witness the kill-awareness half and miss the reclamation half entirely.
 ///
 /// TEETH: on the unfixed kernel round 1 already fails — the parked fixture never confirms, `bg_kill`
 /// falls back to PORPHANED, and the row is never gone.
 fn killbound_witness() {
-    /// Rounds: `NTHREAD / 2` rounds fill the global thread table (2 threads each), and one more forces
-    /// the scavenge. Deliberately derived from `NTHREAD` so the leg keeps its teeth if the pool changes.
-    const NKB: usize = NTHREAD / 2 + 1;
+    const NKB: usize = 5;
 
     let bstart = &raw const __killbound_blob_start as usize;
     let bend = &raw const __killbound_blob_end as usize;
@@ -11164,28 +11154,7 @@ fn uvug_witness(_demo_cpu: usize) {
 // (see boot.rs) so the final ASID flush races no live root on the sibling core.
 // =============================================================================================
 
-/// How many concurrently-tracked joinable EL0 threads the kernel holds handles for (the test uses 2). A small
-/// fixed pool; `-EAGAIN` when exhausted (never grown — same discipline as the Proc/handle tables).
-const NTHREAD: usize = 8; // `kstack::CLASSES` keeps a stack for each
-
-/// One live thread the kernel can be `SYS_THREAD_JOIN`ed on: the owning ASID (only that process's parent may
-/// join) plus the completion `JoinHandle` (an `Arc<Semaphore>` posted in `exit()`). Taken out of the table by
-/// the join (single-shot), and by construction never observed by two joiners (one live parent per ASID).
-struct ThreadRec {
-    owner: u64,
-    /// KILLBOUND: the owner ASID's GENERATION at spawn time (`ASID_GEN[owner]`). ASIDs are RECYCLED, so
-    /// `owner` alone does not identify a tenant — and `clear_handle_row` bumps this word on the slot's
-    /// 1->0 teardown edge, which makes `ASID_GEN[owner] != gen` a POSITIVE proof that the tenant that
-    /// spawned this thread is entirely gone. That is both the scavenge witness and the fail-closed check
-    /// that stops a recycled-ASID successor from joining (and reaping) its predecessor's thread handle.
-    agen: u64,
-    join: super::sched::JoinHandle,
-}
-
-/// The thread-handle table: a small fixed pool of live joinable threads, index = the handle returned to EL0.
-/// A `crate::sync::Mutex` (not per-ASID atomics like `HANDLES`) because a `JoinHandle` is a non-Copy owned value that
-/// `join` must MOVE out; the lock is held only for the claim/take, never across the blocking `join`.
-static THREAD_TABLE: SpinMutex<[Option<ThreadRec>; NTHREAD]> = SpinMutex::new([const { None }; NTHREAD]);
+// NATIVETHREADS: the handle table and the calls' bodies are `crate::threads`, shared with x86_64.
 
 /// ELF-2 threads-test witnesses (captured kernel-side, printed by `threads_launcher`). Global (not per-ASID)
 /// because these three syscalls are used only by this one test this arc.
@@ -11222,122 +11191,78 @@ fn sys_thread_spawn(entry: u64, sp: u64, arg: u64, place: u64) -> i64 {
     if sp & 0xF != 0 || sp > win_end || sp < 16 || !user_range_ok(sp - 16, 16, true) {
         return EFAULT;
     }
-    let ttbr0 = current_ttbr0();
-    let asid = ttbr0 >> 48;
-    if asid == 0 {
-        return EINVAL; // the shared-window (ASID 0) context owns no private slot to thread within
-    }
     let caller = super::percpu::this_cpu().cpu_index as usize;
     let cpu = if place == 1 { super::sched::other_online_cpu(caller) } else { caller };
-    // EL0-EL1CORE — REFUSE BEFORE THE RETAIN. `spawn_user_thread` filters the EL0 candidate set to
-    // cores at EL1 and refuses when it is empty, returning a `JoinHandle` with id 0; the retain below
-    // is taken BEFORE that call and its balancing release is the new thread's own `exit()`, so a
-    // refusal discovered after the retain would leak a slot reference permanently. Asking here costs
-    // nothing and keeps the failure a defined syscall return the EL0 program can read.
-    //
-    // `other_online_cpu` already applies the same filter to the `place == 1` sibling HINT and falls
-    // back to `caller` when no EL1 sibling qualifies, so on the Orin a threaded program keeps working
-    // — co-placed with its parent rather than refused. This arm therefore fires only if the CALLER's
-    // own core is not at EL1, which for a live EL0 task is impossible by construction (nothing could
-    // have placed it there). It is the fail-closed backstop for that "impossible".
-    //
-    // EAGAIN is reused rather than given a code of its own, and that is a KNOWN CONFLATION worth
-    // naming: it already means "the thread table is full, try later", which is transient, while this
-    // condition is a standing platform limitation until the secondaries drop to EL1. The serial line
-    // `spawn_user_thread` emits is what distinguishes them today.
-    if !super::sched::el0_placement_possible(cpu) || !super::kstack::program_room(true) { // SR10306: no guarded stack for it
-        return EAGAIN;
-    }
-    // Claim a tracking slot, retain the shared address space for the new thread, then spawn it. The retain
-    // precedes the spawn so the slot cannot be torn down between here and the thread's first dispatch; the
-    // thread's own exit balances it (`teardown_user_slot`). The lock spans the spawn (a brief critical
-    // section, no cross-core contention) so the returned handle index is stable before EL0 sees it.
-    let mut tab = THREAD_TABLE.lock();
-    let idx = match tab.iter().position(|s| s.is_none()) {
-        Some(i) => i,
-        // KILLBOUND — the THREAD-TABLE half of the reclaim, and the ROOT of the P60 wedge. A row is
-        // released only by the owner's own voluntary `SYS_THREAD_JOIN`, so a program that is KILLED
-        // before its join leaks every row it holds, permanently, from a table that is GLOBAL (8 rows for
-        // the whole machine). Four killed two-thread programs exhaust it; from then on every
-        // `SYS_THREAD_SPAWN` returns `-EAGAIN` and a windowed app that does not check the return blocks
-        // at its first frame barrier forever — the empty window, the unkillable pid, and the permanent
-        // `bg` refusal, all from this one leak.
-        //
-        // The scavenge is the `BGRUN-SCAV` discipline applied to this table, gated on the same kind of
-        // POSITIVE QUIESCENCE WITNESS as `proc_reserve`'s: `ASID_GEN[owner] != rec.agen` means the slot
-        // that owned the row reached `teardown_user_slot`'s 1->0 edge (`clear_handle_row` bumps the gen
-        // there), which happens only after the LAST live task under that ASID has retired. The thread
-        // this row tracks therefore cannot be mid-execution on ANY core — it is not merely idle, it is
-        // gone, and the `SLOT_REFCOUNT` that proves it is decremented by the task itself.
-        //
-        // Deliberately LAZY (reclaim under pressure) rather than eager at teardown: `teardown_user_slot`
-        // runs IRQ-masked, sometimes on the scheduler's own stack (`retire_killed`), and taking this
-        // `SpinMutex` there would add a lock-order hazard to the teardown path in exchange for nothing —
-        // here the lock is already held, in the one context that needs the rows.
-        None => {
-            let mut freed = usize::MAX;
-            for (i, slot) in tab.iter_mut().enumerate() {
-                let dead = match slot {
-                    Some(r) => ASID_GEN[r.owner as usize].load(Ordering::Acquire) != r.agen,
-                    None => false,
-                };
-                if dead {
-                    let owner = slot.as_ref().map(|r| r.owner).unwrap_or(0);
-                    *slot = None; // drops the JoinHandle's Arc clone with the row
-                    serial_println!(
-                        "[killbound] thread table full — reclaimed row {} from dead ASID {} (quiescence witness: the slot was torn down, so every task under it has retired)",
-                        i, owner
-                    );
-                    if freed == usize::MAX {
-                        freed = i;
-                    }
-                }
-            }
-            if freed == usize::MAX {
-                return EAGAIN;
-            }
-            freed
-        }
-    };
-    super::uslots::slot_thread_retain(asid);
-    let join = super::sched::spawn_user_thread("el0-thread-w", entry, sp, arg, ttbr0, cpu);
-    let agen = ASID_GEN[asid as usize].load(Ordering::Acquire);
-    tab[idx] = Some(ThreadRec { owner: asid, agen, join });
-    drop(tab);
-    THREADS_SPAWNED.fetch_add(1, Ordering::AcqRel);
-    idx as i64
+    crate::threads::start(entry, sp, arg, 0, cpu)
 }
 
-/// SYS_THREAD_JOIN(handle): block until the thread named by `handle` finishes, then reap its handle. Resolves
-/// the handle against the CALLER's ASID (only the owning process may join); `-ESRCH` if out of range, empty,
-/// or foreign. The `JoinHandle` is MOVED out under the lock, which is then dropped BEFORE the blocking `join`
-/// (never block holding the spinlock). The wake is the thread's `exit()` completion post — a scheduler wake,
-/// so it works under QEMU (like `sys_wait`).
+/// NATIVETHREADS: the calling program: its ASID and that ASID's generation. `None` in the shared window (ASID 0).
+pub fn thread_home() -> Option<(usize, u64)> {
+    let asid = current_asid() as usize;
+    (asid != 0).then(|| (asid, thread_gen(asid)))
+}
+
+/// The generation ASID `a` is at.
+pub fn thread_gen(a: usize) -> u64 {
+    ASID_GEN[a].load(Ordering::Acquire)
+}
+
+/// May a thread begin at `entry` with its stack's top at `sp`? Whether `entry` can be executed is the page's to say.
+pub fn thread_memory_ok(entry: u64, sp: u64) -> bool {
+    entry & 3 == 0 && user_range_ok(entry, 4, false) && sp >= 16 && user_range_ok(sp - 16, 16, true)
+}
+
+/// A new thread of the calling program. `None`: no core at EL1 for it, or no kernel stack left (SR10306). Both are asked
+/// before the hold on the address space is taken, because only the thread's own end gives that back; the hold comes
+/// before the spawn, because the thread can run on another core the instant it is queued.
+pub fn thread_spawn(entry: u64, sp: u64, arg: u64, tp: u64, cpu: usize) -> Option<super::sched::JoinHandle> {
+    if !super::sched::el0_placement_possible(cpu) || !super::kstack::program_room(true) {
+        return None;
+    }
+    let ttbr0 = current_ttbr0();
+    super::uslots::slot_thread_retain(ttbr0 >> 48);
+    let join = super::sched::spawn_user_thread("el0-thread-w", entry, sp, arg, tp, ttbr0, cpu);
+    THREADS_SPAWNED.fetch_add(1, Ordering::AcqRel);
+    Some(join)
+}
+
+/// The key of the futex word at `uaddr` (its physical address): 4-aligned and in the caller's writable memory.
+pub fn futex_word(uaddr: u64) -> Result<u64, i64> {
+    if uaddr & 3 != 0 || !user_range_ok(uaddr, 4, true) {
+        return Err(EFAULT);
+    }
+    match user_va_to_phys(uaddr) {
+        0 => Err(EFAULT),
+        key => Ok(key),
+    }
+}
+
+/// `src` of the calling program, read into `dst`.
+pub fn read_user(dst: &mut [u8], src: u64) -> bool {
+    let n = dst.len();
+    copy_from_user(dst, src, n).is_ok()
+}
+
+/// The program whose first task was `program` has no thread left, and nobody asked for its death: a row still running
+/// ended with 0, a row whose waiter gave up is free.
+pub fn settle_program(program: u64) {
+    if let Some(i) = proc_find_orphaned(program) {
+        proc_free(i);
+    } else if let Some(i) = proc_find_running(program) {
+        PROCS[i].status.store(0, Ordering::Release);
+        PROCS[i].state.store(PEXITED, Ordering::Release);
+        PROCS[i].done.post();
+    }
+}
+
+/// SYS_THREAD_JOIN(handle): wait for the thread to finish; its handle is then gone. `-ESRCH`: not the caller's thread.
 fn sys_thread_join(handle: u64) -> i64 {
-    let asid = current_asid();
-    let idx = handle as usize;
-    let rec = {
-        let mut tab = THREAD_TABLE.lock();
-        // KILLBOUND: the owner check is now (asid, gen), not asid alone. ASIDs are recycled, and a
-        // killed program's rows outlive it until the scavenge above reclaims them — so a NEW tenant of
-        // the same ASID could otherwise join, block on, and reap its predecessor's thread handle. The
-        // gen word makes the row identify a TENANT rather than a slot number. Fail-closed: `-ESRCH`.
-        if idx >= NTHREAD {
-            return ESRCH;
-        }
-        let agen = ASID_GEN[asid as usize].load(Ordering::Acquire);
-        if !tab[idx].as_ref().is_some_and(|r| r.owner == asid && r.agen == agen) {
-            return ESRCH;
-        }
-        tab[idx].take().unwrap()
-    };
-    rec.join.join(); // blocks until the thread posts its completion (scheduler wake)
-    // `JoinHandle::join` -> `Semaphore::wait` restores the SVC-entry DAIF (IRQ masked on exception entry);
-    // re-mask defensively so the `__vec_svc` epilogue's banked ELR/SPSR/SP_EL0 restore is I-masked (the
-    // sys_wait contract).
-    remask_irq();
-    THREADS_JOINED.fetch_add(1, Ordering::AcqRel);
-    0
+    let r = crate::threads::sys_thread_join(handle);
+    remask_irq(); // the `__vec_svc` epilogue runs masked (the sys_wait contract)
+    if r == 0 {
+        THREADS_JOINED.fetch_add(1, Ordering::AcqRel);
+    }
+    r
 }
 
 /// SYS_THREAD_EXIT(): terminate the calling EL0 thread. Records the exiting worker's core for the witness
@@ -13041,18 +12966,14 @@ mod wc_shim {
 ///     / table full);
 ///   FUTEX_WAKE: wake up to `val` waiters on the key; return the count woken.
 fn sys_futex(uaddr: u64, op: u64, val: u64) -> i64 {
-    if uaddr & 3 != 0 || !user_range_ok(uaddr, 4, true) {
-        return EFAULT;
-    }
-    let key = user_va_to_phys(uaddr);
-    if key == 0 {
-        return EFAULT;
-    }
+    let key = match futex_word(uaddr) {
+        Ok(k) => k,
+        Err(e) => return e,
+    };
     match op {
         FUTEX_WAIT => match super::sched::futex_wait(key, uaddr, val as u32) {
-            super::sched::FutexWait::Woken => 0,
+            super::sched::FutexWait::Woken | super::sched::FutexWait::TimedOut | super::sched::FutexWait::Killed => 0,
             super::sched::FutexWait::Mismatch => EAGAIN,
-            super::sched::FutexWait::TableFull => EAGAIN,
             super::sched::FutexWait::NoTask => EINVAL,
         },
         FUTEX_WAKE => super::sched::futex_wake(key, val as usize) as i64,
@@ -14892,9 +14813,7 @@ fn sys_input_wait() -> i64 {
         // Woken by a wake edge, or the ring moved under the compare (`Mismatch`) — either way the caller's
         // next drain is the thing that decides, so both are simply "go look".
         super::sched::FutexWait::Woken | super::sched::FutexWait::Mismatch => 0,
-        // Every bucket is busy with another key. Returning 0 degrades this syscall to a `SYS_YIELD` for
-        // that iteration — the pre-VUGPAUSE-2 behaviour, which is the right thing to fall back to.
-        super::sched::FutexWait::TableFull => 0,
+        super::sched::FutexWait::TimedOut | super::sched::FutexWait::Killed => 0,
         super::sched::FutexWait::NoTask => EINVAL,
     }
 }
@@ -15267,7 +15186,6 @@ fn fb_launcher(_demo_cpu: usize) {
         serial_println!(":: EL0: fb test — blob {} B > code page, SKIP ::", blen);
         return;
     }
-    super::sched::futex_init();
     let (base, size) = super::uslots::user_region();
     let sp = (base + size as u64) & !0xF; // 16-aligned window top = the parent's initial SP_EL0
     let Some(slot) = super::uslots::alloc_user_slot() else {
@@ -25083,7 +25001,6 @@ fn net6_spawn_pinned(bytes: &[u8]) -> Result<(u64, u64), &'static str> {
     };
     let asid = mapped.ttbr0 >> 48;
     set_detached(asid, true);
-    super::sched::futex_init();
     install_console_cap(asid);
     PROCS[pi].asid.store(asid, Ordering::Release);
     let pid = super::sched::spawn_user_slot("el0-net6", mapped.base, mapped.sp, mapped.ttbr0, 0);

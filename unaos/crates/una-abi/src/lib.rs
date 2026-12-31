@@ -3862,7 +3862,7 @@ const _: () = assert!(SYS_WAIT_PID == SYS_WIN_SET_TITLE + 1 && core::mem::size_o
 // =================================================================================================
 // SPAWNREQ — one call that starts a program with all that concerns it, a pipe, and a wait for several handles. The handles
 // are the program's own table's (0 its input, 1 its output, 2 its error output).
-// =================================================================================================
+// ==========================================================================================
 
 /// `SYS_SPAWN_REQ(*const SpawnReq, size) -> pid / -errno`: start a program. `size` is [`SPAWN_REQ_LEN`].
 ///
@@ -3922,3 +3922,64 @@ pub const POLL_ITEM_LEN: usize = 16;
 /// The most items of one call: one for each handle a program can have.
 pub const POLL_MAX: usize = 1024;
 const _: () = assert!(core::mem::size_of::<SpawnReq>() == SPAWN_REQ_LEN && core::mem::size_of::<PollItem>() == POLL_ITEM_LEN);
+||||||| efd4f3c6f
+=======
+
+// =================================================================================================
+// NATIVETHREADS — what a threaded native program needs (Rust's std: thread, thread_local, Mutex, Condvar, park). Older
+// programs are unchanged: 21/22/23 (spawn, exit, join) and 26 (futex) keep their meaning. On both arches SYS_EXIT ends
+// the whole program, and so does a fault in any thread. SYS_THREAD_EXIT ends the calling thread; the last thread to leave
+// that way ends the program with 0.
+// =================================================================================================
+/// `SYS_THREAD_PTR(op, value) -> 0 / the value / -EINVAL` — the calling thread's thread pointer: the FS base on x86_64,
+/// TPIDR_EL0 on aarch64. Kept per thread. A program's start code sets it for its first thread (the loader builds no TLS
+/// block); [`ThreadStart::tp`] sets it for the others. `value` must be below [`THREAD_PTR_END`].
+pub const SYS_THREAD_PTR: u64 = 90;
+pub const THREAD_PTR_GET: u64 = 0;
+pub const THREAD_PTR_SET: u64 = 1;
+/// One past the highest thread pointer (the lower half of a 48-bit address space).
+pub const THREAD_PTR_END: u64 = 1 << 47;
+/// `SYS_THREAD_START(desc, len) -> handle / -errno` — a new thread of the calling program, on whichever core has room.
+/// `desc` points at a [`ThreadStart`], `len` is its size. The handle is for SYS_THREAD_JOIN or [`SYS_THREAD_DETACH`].
+/// `-EFAULT`: desc, entry or sp is not the program's memory; `-EINVAL`: len, flags, tp or the map fields; `-EAGAIN`: no
+/// memory for it. A joined or detached thread leaves nothing behind.
+pub const SYS_THREAD_START: u64 = 91;
+/// `SYS_FUTEX_WAIT_FOR(addr, expected, ns) -> 0 / -errno` — SYS_FUTEX's wait with a limit in nanoseconds, counted in
+/// whole milliseconds rounded up; [`FUTEX_FOREVER`] is no limit. 0: woken (a wake may be spurious: check the word again);
+/// `-EAGAIN`: the word is not `expected`, and nothing else; [`ETIMEDOUT`]: the time is up. The wake is SYS_FUTEX with FUTEX_WAKE.
+pub const SYS_FUTEX_WAIT_FOR: u64 = 92;
+pub const FUTEX_FOREVER: u64 = u64::MAX;
+/// `SYS_THREAD_DETACH(handle) -> 0 / -ESRCH` — nobody will join this thread; the handle is gone at once.
+pub const SYS_THREAD_DETACH: u64 = 93;
+/// `SYS_QUERY_NUM(what) -> the number / -EINVAL` — one number, `what` is a `QUERY_*`.
+pub const SYS_QUERY_NUM: u64 = 94;
+/// Cores that run programs, at least 1.
+pub const QUERY_CPUS: u64 = 0;
+/// Nanoseconds since boot; never goes back.
+pub const QUERY_BOOT_NS: u64 = 1;
+/// The program's id, the same from each of its threads (SYS_GETINFO's `pid` is the calling thread's).
+pub const QUERY_PID: u64 = 2;
+/// The calling thread's own id.
+pub const QUERY_TID: u64 = 3;
+pub const ETIMEDOUT: i64 = -110;
+
+/// What [`SYS_THREAD_START`] starts.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ThreadStart {
+    /// The first instruction, in the program's executable memory.
+    pub entry: u64,
+    /// The top of the thread's stack, 16-aligned.
+    pub sp: u64,
+    /// Given to `entry` in the first argument register.
+    pub arg: u64,
+    /// Its thread pointer ([`SYS_THREAD_PTR`]); 0 for none.
+    pub tp: u64,
+    /// Memory the kernel unmaps when the thread is off its stack, before a join returns: the whole of what
+    /// SYS_MEM_MAP gave for the stack. `map_len` 0 for none.
+    pub map_addr: u64,
+    pub map_len: u64,
+    /// 0. Any other value is `-EINVAL`.
+    pub flags: u64,
+}
+const _: () = assert!(core::mem::size_of::<ThreadStart>() == 56);

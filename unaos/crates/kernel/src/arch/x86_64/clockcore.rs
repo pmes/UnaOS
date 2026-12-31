@@ -437,3 +437,18 @@ fn max_core_ok(by: &crate::hidstall::MaskedBy, spin_core: usize) -> bool {
         Some(l) => by.core().is_some_and(|c| c < MAX_CPUS && (l.file() != file!() || c == spin_core)),
     }
 }
+
+static LAST_NS: AtomicU64 = AtomicU64::new(0);
+
+/// NATIVETHREADS: nanoseconds since boot on the same clock as [`ms`], never going back; whole milliseconds before the TSC
+/// clock is up or without an invariant TSC.
+pub fn ns() -> u64 {
+    let v = if TSC_CLOCK.load(Acquire) {
+        let d = tsc_global().saturating_sub(BASE_TSC.load(Relaxed));
+        let ms32 = (d as u128 * MUL.load(Relaxed) as u128) >> 32; // milliseconds, 32 fraction bits
+        BASE_MS.load(Relaxed) * 1_000_000 + ((ms32 * 1_000_000) >> 32) as u64
+    } else {
+        ms() * 1_000_000
+    };
+    LAST_NS.fetch_max(v, Relaxed).max(v)
+}

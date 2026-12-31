@@ -1549,7 +1549,7 @@ fn main() {
     // QEMUCLASS1 (rmbp-ledger B566): the QEMU `/apps` is the ESP's APPS (`apps mount /apps = fat boot volume … rooted=APPS`),
     // and only LUMEN and AETHER were copied there — MIDDEN.ELF and UNA.ELF rode the DATA volume only (below), so the dock
     // pins read `refused=stat` under `./arroyo test`/`twoboot` (QEMUIMAGE26: `:: DOCKPINS: … landed=2`). Same shape as LUMEN.
-    for (src, dst) in [("MIDDEN-X86.ELF", "MIDDEN.ELF"), ("UNA-X86.ELF", "UNA.ELF")] {
+    for (src, dst) in [("MIDDEN-X86.ELF", "MIDDEN.ELF"), ("UNA-X86.ELF", "UNA.ELF"), ("NATIVE-X86.ELF", "NATIVE.ELF")] {
         let elf = target_dir.join(src);
         if elf.exists() {
             std::fs::copy(&elf, esp_apps.join(dst)).unwrap();
@@ -1706,6 +1706,7 @@ fn main() {
         (target_dir.join("NET-X86.ELF"), "NET.ELF"),
         // RING3WIN (B316): the ELF-window proof program — `tests ring3win` reads /apps/BIG.ELF there.
         (target_dir.join("BIG-X86.ELF"), "BIG.ELF"),
+        (target_dir.join("NATIVE-X86.ELF"), "NATIVE.ELF"), // NATIVETHREADS: `tests nativethreads`
         (target_dir.join("MICRING3-X86.ELF"), "MICRING3.ELF"), // MICSTAGE (B744): `tests micring3` reads /apps/MICRING3.ELF there
         (target_dir.join("WAITPID-X86.ELF"), "WAITPID.ELF"), // WAITPID: `tests waitpid` reads /apps/WAITPID.ELF there
         // SELFDIAG M2 (B324): the diagnosis program rides the DATA volume too — `diag` reads it there.
