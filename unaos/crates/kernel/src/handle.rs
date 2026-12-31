@@ -65,7 +65,7 @@ impl Caller {
     fn take_in(&self, b: &mut [u8], va: u64) -> Result<(), i64> {
         if b.is_empty() { Ok(()) } else { (self.copy_in)(b, va) }
     }
-    fn give_out(&self, va: u64, b: &[u8]) -> Result<(), i64> {
+    pub fn give_out(&self, va: u64, b: &[u8]) -> Result<(), i64> {
         if b.is_empty() { Ok(()) } else { (self.copy_out)(va, b) }
     }
 }
@@ -93,6 +93,10 @@ pub trait Object: Send + Sync {
     }
     /// `task` ([`me`]) was ended inside a call on this object. Interrupts may be masked.
     fn left(&self, _task: u64) {}
+    /// Columns and rows, `columns | rows << 32`, 0 = unknown: only what a person sees has them.
+    fn size(&self, _c: &Caller) -> Result<u64, i64> {
+        Err(ENOTTY)
+    }
     /// The file or folder it is: only these have places, a length and names.
     fn as_file(&self) -> Option<&OpenFile> {
         None
@@ -188,6 +192,7 @@ pub fn given(row: usize) -> bool {
 /// The program is gone: every handle it had is closed. Interrupts may be masked; no I/O.
 pub fn forget(row: usize) {
     crate::startinfo::forget(row);
+    crate::serial_line::user_gone(row);
     let Some(r) = ROWS.peek(row) else { return };
     let gone = crate::arch::without_interrupts(|| {
         let mut r = r.lock();
@@ -399,6 +404,8 @@ impl Object for Null {
 pub struct Console {
     /// Whose it is: a program shares the console of the one that started it with it. `None`: the caller's own.
     of: Option<Tenant>,
+    /// `of`'s output went to its launcher.
+    piped: bool,
     reading: AtomicU64,
     writing: AtomicU64,
     typed: crate::sync::Mutex<Cut>,
@@ -415,12 +422,12 @@ struct Cut {
 }
 
 pub fn console() -> ObjectRef {
-    console_of(None)
+    console_of(None, false)
 }
 
-fn console_of(of: Option<Tenant>) -> ObjectRef {
+fn console_of(of: Option<Tenant>, piped: bool) -> ObjectRef {
     let cut = || crate::sync::Mutex::new(Cut { b: [0; 4], n: 0 });
-    Arc::new(Console { of, reading: AtomicU64::new(0), writing: AtomicU64::new(0), typed: cut(), ended: AtomicBool::new(false), shown: cut() })
+    Arc::new(Console { of, piped, reading: AtomicU64::new(0), writing: AtomicU64::new(0), typed: cut(), ended: AtomicBool::new(false), shown: cut() })
 }
 
 impl Console {
@@ -449,7 +456,20 @@ impl Object for Console {
     }
 
     fn for_child(&self, from: Tenant) -> Option<ObjectRef> {
-        Some(console_of(Some(self.of.unwrap_or(from))))
+        let of = self.of.unwrap_or(from);
+        Some(console_of(Some(of), self.piped || crate::pipe::window(of).is_some()))
+    }
+
+    fn size(&self, c: &Caller) -> Result<u64, i64> {
+        let of = self.of.unwrap_or_else(|| (c.row, crate::arch::syscall::slot_gen(c.row)));
+        match crate::pipe::window(of) {
+            Some(w) => w.ok_or(ENOTTY),
+            None if self.piped => Err(ENOTTY), // whoever showed it is gone, or has read it to its end
+            None => {
+                let (cols, rows) = crate::console::shown_geometry();
+                Ok(cols.min(0xFFFF) as u64 | (rows.min(0xFFFF) as u64) << 32)
+            }
+        }
     }
 
     fn left(&self, task: u64) {
@@ -682,7 +702,11 @@ fn fulfil(nr: u64, [a0, a1, a2, a3]: [u64; 4], c: &Caller) -> Result<i64, i64> {
             let _disk = disk();
             let s = match u.object().as_file() {
                 Some(f) => f.stat()?,
-                None => FileStat { kind: u.object().kind(), ..FileStat::default() },
+                None => {
+                    let k = u.object().kind();
+                    let k = if k == FILE_KIND_CONSOLE && u.object().size(c).is_err() { FILE_KIND_PIPE } else { k };
+                    FileStat { kind: k, ..FileStat::default() }
+                }
             };
             stat_out(c, a1, a2, s)
         }

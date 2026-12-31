@@ -2191,7 +2191,8 @@ impl VfsBackend for NativeBackend {
         crate::fs::unafs::with_unafs_read(|fs| {
             tx.start(); let id = fs.resolve_path(&path); tx.resolved(fs.root_generation()); let id = id.map_err(native_miss)?;
             let entries = fs.ls(id).map_err(native_ls_miss)?;
-            Ok(entries
+            let mut busy = false; // the record of an entry could not be read because the disk was busy: this listing is no answer
+            let list: Vec<DirEnt> = entries
                 .into_iter()
                 .filter(|e| {
                     // `.`/`..` are not names in this namespace (see `DirEnt`); `System` objects are
@@ -2199,7 +2200,7 @@ impl VfsBackend for NativeBackend {
                     // arc deleted — the filter moves here rather than disappearing.
                     e.name != "." && e.name != ".." && e.kind != ::unafs::FileKind::System
                 })
-                .map(|e| { let ino = fs.read_inode(e.inode_id).map_err(|_| serial_println!("[vfs] list {}: the record of {} could not be read; its size shows as 0", path, e.name)).ok(); DirEnt {
+                .map(|e| { let ino = if busy { None } else { fs.read_inode(e.inode_id).map_err(|_| if crate::fs::unafs::runs_again(fs) { busy = true } else { serial_println!("[vfs] list {}: the record of {} could not be read; its size shows as 0", path, e.name) }).ok() }; DirEnt {
                     name: e.name,
                     kind: native_kind(e.kind),
                     // unafs holds size on the inode, not the directory entry, so the listing costs
@@ -2210,7 +2211,8 @@ impl VfsBackend for NativeBackend {
                     // 0 = unknown (pre-v6 volume, unanchored clock) renders `None`, never fabricated.
                     mtime: ino.as_ref().and_then(|i| crate::fs::unafstime::vfs_time(i.mtime)),
                 } })
-                .collect())
+                .collect();
+            if busy { Err(VfsError::Backend("busy")) } else { Ok(list) }
         })
         .map_err(unafs_err).and_then(|r| { tx.report("list", &path); r }) // VFSTXCOST (B522): `[vfs] tx` over 20 ms, after the hold
     }
@@ -6019,18 +6021,21 @@ fn native_orphans_dir(fs: &mut crate::fs::unafs::KernelUnaFS) -> Result<u64, ::u
 /// PATHAUTH3 R2.5 (SR10269) step 3 of a native unlink of a PINNED file, in the caller's one `with_unafs_write` hold (no
 /// new pin can bind meanwhile: binding takes the same hold): move it to `/var/orphans/<id 16 hex>`, make it the
 /// kernel's (owner row `kernel`, every grant gone), then mark it `Orphan` — or free it now if its last pin went.
-/// Failure → `Live` again and `Backend("busy")` (`[openobj] unlink busy id= reason=`).
+/// Failure → `Live` again: `Backend("busy")` when the disk was busy (the call runs again), else what failed, said once per call.
 #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
 fn native_unlink_pinned(fs: &mut crate::fs::unafs::KernelUnaFS, id: u64, parent_id: u64, leaf: &str) -> Result<(), VfsError> {
     use crate::fs::openobj;
-    let busy = |why: &str| {
+    let failed = |fs: &crate::fs::unafs::KernelUnaFS, why: &str, e: ::unafs::fs::FileSystemError| {
         openobj::native_set_state(id, openobj::State::Live);
-        serial_println!("[openobj] unlink busy id={} reason={}", id, why);
-        VfsError::Backend("busy")
+        if crate::fs::unafs::runs_again(fs) {
+            return VfsError::Backend("busy");
+        }
+        serial_println!("[openobj] unlink failed id={} step={} reason={:?}", id, why, e);
+        VfsError::Backend(if matches!(e, ::unafs::fs::FileSystemError::NoSpace) { "nospace" } else { "unafs-unlink" })
     };
-    let od = native_orphans_dir(fs).map_err(|_| busy("no-orphan-dir"))?;
+    let od = native_orphans_dir(fs).map_err(|e| failed(fs, "orphans-folder", e))?;
     let ol = openobj::orphan_leaf(id);
-    fs.rename(parent_id, leaf, od, &ol).map_err(|_| busy("rename"))?;
+    fs.rename(parent_id, leaf, od, &ol).map_err(|e| failed(fs, "rename", e))?;
     let _ = fs.set_attribute(id, String::from("owner"), ::unafs::inode::AttributeValue::String(String::from(KERNEL_PRINCIPAL)));
     let grants: Vec<String> = fs.read_inode(id).map(|i| i.attributes.keys().filter(|k| k.starts_with("grants:")).cloned().collect()).unwrap_or_default();
     for g in grants.iter() {

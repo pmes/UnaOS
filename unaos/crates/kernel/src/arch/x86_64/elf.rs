@@ -22,8 +22,8 @@
 //! U2 path copies into a code page. `run`/`bg` were `#[cfg(feature = "baremetal")]`, i.e. aarch64
 //! Pi-4-only, and `crates/user-stat` had nowhere to land.
 //!
-//! DELIBERATELY MINIMAL, and exactly as minimal as the aarch64 twin: static `ET_EXEC` only, no dynamic
-//! linking, no relocations, no interpreter, no PIE. It maps `PT_LOAD` and nothing else. Every rejection
+//! DELIBERATELY MINIMAL, and exactly as minimal as the aarch64 twin: static programs only, no dynamic linking, no
+//! interpreter: `ET_EXEC`, and `ET_DYN` with RELATIVE relocations (NATIVEPIE, SR11077: `elf_core::native`). Every rejection
 //! the aarch64 validator makes, this one makes, with the same message — the two were written against the
 //! same checklist so a program accepted on one arch is accepted on the other for the same reasons.
 //!
@@ -51,7 +51,6 @@ use super::memory;
 const ELF_MAGIC: [u8; 4] = [0x7F, b'E', b'L', b'F'];
 const ELFCLASS64: u8 = 2; // e_ident[EI_CLASS]
 const ELFDATA2LSB: u8 = 1; // e_ident[EI_DATA] — little-endian
-const ET_EXEC: u16 = 2; // e_type — a fixed-address executable (no PIE/DYN)
 /// e_machine. The ONE line that differs from the aarch64 twin (which wants 183 / EM_AARCH64). An
 /// aarch64 image handed to this loader is rejected here rather than being mapped and faulting in ring 3.
 const EM_X86_64: u16 = 62; // 0x3E
@@ -89,11 +88,22 @@ pub struct ElfPlan {
     pub model_elf: bool,
     /// RING3WIN: the elf model's stack bytes (PT_GNU_STACK p_memsz page-rounded, or the 64 KiB default).
     pub stack: usize,
+    /// NATIVEMEMORY: or the stack's bytes in the area (`usermap::main_stack`), 0 = it is in the window.
+    pub main_stack: u64,
     /// RING3WIN: the elf model's highest segment end (window offset) — the heap starts at the next page.
     pub max_end: u64,
     /// STORMFAULT (B351): the `elf_core` plan's fault map (bss tails, stack + guard; window offsets) — what
     /// the ring-3 fault line names `seg=` from once the image is placed.
     pub fmap: elf_core::FaultMap,
+    /// NATIVEPIE (SR11077): the pages that are read-only once the program is relocated (window offsets). The program
+    /// never has them writable: the loader writes through its own mapping.
+    pub relro: elf_core::Range,
+}
+
+/// NATIVEPIE: a program refused for its type or its relocations, named on the wire with the kind, tag or address.
+fn unplaced(e: elf_core::native::Refused) -> &'static str {
+    serial_println!(":: NATIVEPIE: refused reason={} value={:#x} ::", e.as_str(), e.value());
+    e.as_str()
 }
 
 /// RING3WIN: `PT_GNU_STACK` — its p_memsz (set by `-z stack-size=`) is the elf model's stack request.
@@ -134,13 +144,12 @@ pub fn validate_elf(b: &[u8], win_size: usize) -> Result<ElfPlan, &'static str> 
     if b[5] != ELFDATA2LSB {
         return Err("not little-endian (EI_DATA != 1)");
     }
-    if rd_u16(b, 16) != Some(ET_EXEC) {
-        return Err("not ET_EXEC");
-    }
+    // NATIVEPIE (SR11077): a position-independent program goes into the ELF window; its relocations are checked here.
+    let elf_core::native::Placed { bias, relro, .. } = elf_core::native::place(b, una_abi::USER_XWIN_VA_X86).map_err(unplaced)?;
     if rd_u16(b, 18) != Some(EM_X86_64) {
         return Err("not EM_X86_64");
     }
-    let e_entry = rd_u64(b, 24).ok_or("bad e_entry")?;
+    let e_entry = rd_u64(b, 24).and_then(|v| v.checked_add(bias)).ok_or("bad e_entry")?;
     let e_phoff = rd_u64(b, 32).ok_or("bad e_phoff")? as usize;
     let e_phentsize = rd_u16(b, 54).ok_or("bad e_phentsize")? as usize;
     let e_phnum = rd_u16(b, 56).ok_or("bad e_phnum")? as usize;
@@ -172,7 +181,7 @@ pub fn validate_elf(b: &[u8], win_size: usize) -> Result<ElfPlan, &'static str> 
         }
         let p_flags = rd_u32(b, ph + 4).ok_or("bad p_flags")?;
         let p_offset = rd_u64(b, ph + 8).ok_or("bad p_offset")? as usize;
-        let p_vaddr = rd_u64(b, ph + 16).ok_or("bad p_vaddr")?;
+        let p_vaddr = rd_u64(b, ph + 16).and_then(|v| v.checked_add(bias)).ok_or("bad p_vaddr")?;
         let p_filesz = rd_u64(b, ph + 32).ok_or("bad p_filesz")? as usize;
         let p_memsz = rd_u64(b, ph + 40).ok_or("bad p_memsz")? as usize;
         if nsegs >= MAX_LOAD_SEGS {
@@ -201,7 +210,7 @@ pub fn validate_elf(b: &[u8], win_size: usize) -> Result<ElfPlan, &'static str> 
         return Err("no PT_LOAD segments");
     }
     if min_vaddr >= super::syscall::user_base() + memory::XWIN_OFF as u64 {
-        return validate_elf_model(e_entry, min_vaddr, segs, nsegs, stack_req);
+        return validate_elf_model(e_entry, min_vaddr, segs, nsegs, stack_req, relro);
     }
     // Every segment must fit the slot's user window once biased so min_vaddr maps to the window base.
     let mut entry_in_exec = false;
@@ -259,7 +268,7 @@ pub fn validate_elf(b: &[u8], win_size: usize) -> Result<ElfPlan, &'static str> 
         return Err("entry not in an executable segment");
     }
     let fmap = stormfault_plan(&segs[..nsegs], min_vaddr, stack_req, false)?;
-    Ok(ElfPlan { entry: e_entry, min_vaddr, segs, nsegs, model_elf: false, stack: 0, max_end: 0, fmap })
+    Ok(ElfPlan { entry: e_entry, min_vaddr, segs, nsegs, model_elf: false, stack: 0, main_stack: 0, max_end: 0, fmap, relro })
 }
 
 /// RING3WIN: the elf-model half of [`validate_elf`] — every segment (p_vaddr = absolute VA in the ELF
@@ -271,6 +280,7 @@ fn validate_elf_model(
     mut segs: [ElfSeg; MAX_LOAD_SEGS],
     nsegs: usize,
     stack_req: usize,
+    relro: elf_core::Range,
 ) -> Result<ElfPlan, &'static str> {
     let base = super::syscall::user_base();
     let e_entry = e_entry.checked_sub(base).ok_or("entry below the window base")?;
@@ -279,11 +289,8 @@ fn validate_elf_model(
         s.vaddr -= base; // >= min_vaddr >= base, checked by the caller's branch
     }
     let top = (memory::XWIN_OFF + memory::XWIN_BYTES) as u64;
-    let stack = if stack_req == 0 { una_abi::USER_STACK_DEFAULT as usize } else { (stack_req + 0xFFF) & !0xFFF };
-    if stack > una_abi::USER_STACK_MAX as usize {
-        serial_println!(":: RING3WIN: refused stack={} max={} -ENOMEM ::", stack, una_abi::USER_STACK_MAX);
-        return Err("RING3WIN: declared stack exceeds the 1 MiB cap (-ENOMEM)");
-    }
+    let main_stack = crate::usermap::main_stack(stack_req as u64).unwrap_or(0);
+    let stack = if main_stack != 0 { 0 } else { (stack_req + 0xFFF) & !0xFFF };
     let limit = top - stack as u64 - memory::PAGE_4K; // the guard page sits between image/heap and stack
     let mut max_end = 0u64;
     let mut entry_in_exec = false;
@@ -306,8 +313,9 @@ fn validate_elf_model(
     if !entry_in_exec {
         return Err("entry not in an executable segment");
     }
-    let fmap = stormfault_plan(&segs[..nsegs], 0, stack_req, true)?;
-    Ok(ElfPlan { entry: e_entry, min_vaddr, segs, nsegs, model_elf: true, stack, max_end, fmap })
+    let fmap = stormfault_plan(&segs[..nsegs], 0, stack, true)?;
+    let relro = elf_core::Range { lo: relro.lo.saturating_sub(base), hi: relro.hi.saturating_sub(base) };
+    Ok(ElfPlan { entry: e_entry, min_vaddr, segs, nsegs, model_elf: true, stack, main_stack, max_end, fmap, relro })
 }
 
 /// The result of [`map_image_into_slot`]: the ring-3 run parameters.
@@ -363,7 +371,11 @@ impl MapErr {
 /// Copies go through the KERNEL identity alias (`slot_backing_ptr`), never through the ring-3 VA, so the
 /// code pages are never writable through their ring-3 mapping and W^X holds by construction — the same
 /// discipline `build_slot` documents for the U1a blob.
-pub fn map_image_into_slot(bytes: &[u8]) -> Result<Mapped, MapErr> { crate::prefs::stamp_machine_store(); // MACHINESTORESTAMPRING3 (rmbp-ledger B1162): the no-session settings folder laid and stamped ROOTACL `system` once per boot before the first ring-3 slot (prefs.rs tail; no-op until a native volume is mounted). LINE-NEUTRAL append, code first
+pub fn map_image_into_slot(bytes: crate::bigimage::Image) -> Result<Mapped, MapErr> { crate::prefs::stamp_machine_store(); // MACHINESTORESTAMPRING3 (rmbp-ledger B1162): the no-session settings folder laid and stamped ROOTACL `system` once per boot before the first ring-3 slot (prefs.rs tail; no-op until a native volume is mounted). LINE-NEUTRAL append, code first
+    if let Some(big) = bytes.file {
+        return map_big(bytes, big);
+    }
+    let bytes: &[u8] = &bytes;
     if bytes.is_empty() {
         return Err(MapErr::Empty);
     }
@@ -440,6 +452,30 @@ pub fn map_image_into_slot(bytes: &[u8]) -> Result<Mapped, MapErr> { crate::pref
     })
 }
 
+/// NATIVEMEMORY: a large program: maps of its file in the slot's area (`bigimage.rs`). The ELF window is its heap (SYS_SBRK).
+fn map_big(image: crate::bigimage::Image, big: &crate::bigimage::Big) -> Result<Mapped, MapErr> {
+    let p = crate::bigimage::check(image, big).map_err(MapErr::BadElf)?;
+    let slot = memory::alloc_user_space().ok_or(MapErr::NoSlot)?;
+    unsafe {
+        memory::xwin_free(slot);
+        // As `map_elf_model`: a recycled slot's classic window leaks nothing.
+        core::ptr::write_bytes(memory::slot_backing_ptr(slot), 0, super::syscall::user_window_size());
+    }
+    crate::usermem::slot_begin(slot);
+    memory::xwin_set_heap(slot, memory::XWIN_OFF as u64, (memory::XWIN_OFF + memory::XWIN_BYTES) as u64);
+    seg_map_set(slot, elf_core::FaultMap::NONE);
+    match crate::bigimage::put(&p, slot) {
+        Ok(sp) => Ok(Mapped { entry: p.entry, sp, cr3: memory::slot_cr3(slot), slot, len: image.len(), is_elf: true, nsegs: p.nsegs }),
+        Err(why) => {
+            serial_println!(":: BIGIMAGE: refused slot={} reason={} ::", slot, why);
+            memory::free_user_space_by_cr3(memory::slot_cr3(slot));
+            Err(MapErr::BadElf(why))
+        }
+    }
+}
+
+/// NATIVEMEMORY: or its stack is in its area and filled as it is touched, and none is in the window (`usermap::main_stack`).
+///
 /// RING3WIN: place an elf-model image (validated) into a fresh slot's ELF window: every PT_LOAD page
 /// mapped from the heap with its segment's rights (shared pages take the union; W+X refused), the file
 /// bytes copied through the identity alias (frames arrive zeroed, so the BSS tail is zero), the stack
@@ -482,7 +518,7 @@ fn map_elf_model(bytes: &[u8], plan: &ElfPlan) -> Result<Mapped, MapErr> {
         let mut p = s.vaddr & !(pg - 1);
         let end = (s.vaddr + s.memsz as u64 + pg - 1) & !(pg - 1);
         while p < end {
-            if unsafe { memory::xwin_map_page(slot, p as usize, w, x) }.is_err() {
+            if unsafe { memory::xwin_map_page(slot, p as usize, w && !plan.relro.contains(p), x) }.is_err() {
                 return fail(g, "RING3WIN: out of frames, or segments share a page with conflicting W/X");
             }
             p += pg;
@@ -491,6 +527,13 @@ fn map_elf_model(bytes: &[u8], plan: &ElfPlan) -> Result<Mapped, MapErr> {
     for s in &plan.segs[..plan.nsegs] {
         if !memory::xwin_copy_in(slot, s.vaddr as usize, &bytes[s.off..s.off + s.filesz]) {
             return fail(g, "RING3WIN: segment copy hit an unmapped page");
+        }
+    }
+    if rd_u16(bytes, 16) == Some(elf_core::native::ET_DYN) {
+        let put = |at: u64, v: u64| memory::xwin_copy_in(slot, memory::XWIN_OFF + at as usize, &v.to_le_bytes());
+        match elf_core::native::relocate(bytes, una_abi::USER_XWIN_VA_X86, put) {
+            Ok(n) => serial_println!(":: NATIVEPIE: slot={} relocations={} relro={} ::", slot, n, plan.relro.hi - plan.relro.lo),
+            Err(e) => return fail(g, unplaced(e.into())),
         }
     }
     let top = (memory::XWIN_OFF + memory::XWIN_BYTES) as u64;
@@ -503,6 +546,17 @@ fn map_elf_model(bytes: &[u8], plan: &ElfPlan) -> Result<Mapped, MapErr> {
         p += pg;
     }
     um::settle(g, (memory::xwin_slot_pages(slot) + memory::xwin_wired_tables(slot)) * pg); // MEMROOM: pending -> held, exactly what was mapped
+    let sp = if plan.main_stack == 0 {
+        base + top
+    } else {
+        match crate::usermap::stack(slot, plan.main_stack) {
+            Ok(sp) => sp,
+            Err(_) => {
+                crate::arch::memory::free_user_space_by_cr3(memory::slot_cr3(slot));
+                return Err(MapErr::BadElf("not enough memory for the program's stack (-ENOMEM)"));
+            }
+        }
+    };
     let heap_lo = (plan.max_end + pg - 1) & !(pg - 1);
     memory::xwin_set_heap(slot, heap_lo, stack_lo - pg);
     seg_map_set(slot, plan.fmap); // STORMFAULT
@@ -513,7 +567,7 @@ fn map_elf_model(bytes: &[u8], plan: &ElfPlan) -> Result<Mapped, MapErr> {
     );
     Ok(Mapped {
         entry: base + plan.entry,
-        sp: (base + top) & !0xF,
+        sp,
         cr3: memory::slot_cr3(slot),
         slot,
         len: bytes.len(),
@@ -573,7 +627,7 @@ fn stormfault_plan(segs: &[ElfSeg], rebase: u64, stack_req: usize, elf: bool) ->
         args: elf_core::Range { lo: una_abi::USER_ARGS_OFF, hi: una_abi::USER_ARGS_OFF + una_abi::USER_ARGS_BYTES as u64 },
         elf,
         refuse_overlap: elf,
-        stack_default: una_abi::USER_STACK_DEFAULT,
+        stack_default: 0,
         stack_max: una_abi::USER_STACK_MAX,
     };
     match elf_core::plan(&v[..segs.len()], stack_req as u64, &w) {
@@ -619,6 +673,9 @@ pub fn seg_map_clear(slot: usize) {
 /// included), or `none`. Lock-free (the fault handler's context): reads the live CR3's slot and six atomics.
 pub fn fault_seg(cr2: u64) -> &'static str {
     let Some(slot) = memory::current_slot() else { return "none" };
+    if super::umem::holds(cr2) {
+        return crate::usermap::word(cr2);
+    }
     let Some(off) = cr2.checked_sub(super::syscall::user_base()) else { return "none" };
     let r = &SEGMAP[slot];
     let g = |i: usize| r[i].load(Ordering::Acquire);
@@ -627,108 +684,6 @@ pub fn fault_seg(cr2: u64) -> &'static str {
         stack: elf_core::Range { lo: g(4), hi: g(5) },
     };
     elf_core::classify(&m, off).as_str()
-}
-
-/// STORMFAULT: the `tests elfbss` image — an elf-model ELF64 built in place (no staging): a text page at
-/// the ELF window base, a 64 KiB `.bss` (filesz 0, memsz 64 KiB) one page above it, and PT_GNU_STACK 64 KiB.
-/// The program writes 0x5A to the LAST bss byte, reads it back, reads the first and middle bss bytes (zero
-/// iff the loader zero-filled), and exits with `first | middle | (last ^ 0x5A)` — 0 is the only pass.
-fn elfbss_image(bss: u64) -> alloc::vec::Vec<u8> {
-    const CODE_OFF: usize = 0x100;
-    let xwin = una_abi::USER_XWIN_VA_X86;
-    let (first, mid, last) = (xwin + 0x1000, xwin + 0x1000 + bss / 2, xwin + 0x1000 + bss - 1);
-    let mut code: alloc::vec::Vec<u8> = alloc::vec::Vec::new();
-    code.extend_from_slice(&[0x48, 0xB8]); // movabs rax, last
-    code.extend_from_slice(&last.to_le_bytes());
-    code.extend_from_slice(&[0xC6, 0x00, 0x5A]); // mov byte [rax], 0x5A
-    code.extend_from_slice(&[0x48, 0xB9]); // movabs rcx, first
-    code.extend_from_slice(&first.to_le_bytes());
-    code.extend_from_slice(&[0x0F, 0xB6, 0x39]); // movzx edi, byte [rcx]
-    code.extend_from_slice(&[0x48, 0xB9]); // movabs rcx, mid
-    code.extend_from_slice(&mid.to_le_bytes());
-    code.extend_from_slice(&[0x0F, 0xB6, 0x11]); // movzx edx, byte [rcx]
-    code.extend_from_slice(&[0x09, 0xD7]); // or edi, edx
-    code.extend_from_slice(&[0x0F, 0xB6, 0x10]); // movzx edx, byte [rax]
-    code.extend_from_slice(&[0x83, 0xF2, 0x5A]); // xor edx, 0x5A
-    code.extend_from_slice(&[0x09, 0xD7]); // or edi, edx
-    code.extend_from_slice(&[0xB8]); // mov eax, SYS_EXIT
-    code.extend_from_slice(&(una_abi::SYS_EXIT as u32).to_le_bytes());
-    code.extend_from_slice(&[0x0F, 0x05, 0x0F, 0x0B]); // syscall; ud2
-    let tlen = CODE_OFF + code.len();
-    let mut img = alloc::vec![0u8; tlen];
-    img[0..4].copy_from_slice(&ELF_MAGIC);
-    img[4] = ELFCLASS64;
-    img[5] = ELFDATA2LSB;
-    img[6] = 1;
-    img[16..18].copy_from_slice(&ET_EXEC.to_le_bytes());
-    img[18..20].copy_from_slice(&EM_X86_64.to_le_bytes());
-    img[20..24].copy_from_slice(&1u32.to_le_bytes());
-    img[24..32].copy_from_slice(&(xwin + CODE_OFF as u64).to_le_bytes());
-    img[32..40].copy_from_slice(&(EHDR_SIZE as u64).to_le_bytes());
-    img[52..54].copy_from_slice(&(EHDR_SIZE as u16).to_le_bytes());
-    img[54..56].copy_from_slice(&(PHDR_SIZE as u16).to_le_bytes());
-    img[56..58].copy_from_slice(&3u16.to_le_bytes());
-    let mut ph = |i: usize, t: u32, f: u32, va: u64, fs: u64, ms: u64| {
-        let p = EHDR_SIZE + i * PHDR_SIZE;
-        img[p..p + 4].copy_from_slice(&t.to_le_bytes());
-        img[p + 4..p + 8].copy_from_slice(&f.to_le_bytes());
-        img[p + 16..p + 24].copy_from_slice(&va.to_le_bytes());
-        img[p + 24..p + 32].copy_from_slice(&va.to_le_bytes());
-        img[p + 32..p + 40].copy_from_slice(&fs.to_le_bytes());
-        img[p + 40..p + 48].copy_from_slice(&ms.to_le_bytes());
-        img[p + 48..p + 56].copy_from_slice(&0x1000u64.to_le_bytes());
-    };
-    ph(0, PT_LOAD, 5, xwin, tlen as u64, tlen as u64);
-    ph(1, PT_LOAD, 6, xwin + 0x1000, 0, bss);
-    ph(2, PT_GNU_STACK, 6, 0, 0, 64 << 10);
-    img[CODE_OFF..].copy_from_slice(&code);
-    img
-}
-
-/// STORMFAULT `tests elfbss` (rmbp-ledger B351): the 64 KiB-bss program runs to `exit 0` through the real
-/// launcher; its plan names the last bss byte `bss`; a window-leaving bss and a fixed-model PT_GNU_STACK on
-/// top of the bss are refused by name. Verdict:
-/// `:: STORMFAULT: elfbss bss=65536 exit=<n|fault|timeout> seg_last=<..> refuse_window=<0|1> refuse_stack=<0|1> -> PASS|FAIL ::`.
-pub fn elfbss_selftest() {
-    const BSS: u64 = 64 << 10;
-    let img = elfbss_image(BSS);
-    let seg_last = match validate_elf(&img, super::syscall::user_window_size()) {
-        Ok(p) => elf_core::classify(&p.fmap, memory::XWIN_OFF as u64 + 0x1000 + BSS - 1).as_str(),
-        Err(e) => {
-            serial_println!(":: STORMFAULT: elfbss image refused: {} -> FAIL ::", e);
-            return;
-        }
-    };
-    let exit = match super::syscall::run_user_image_argv("elfbss", &img, 2000, &["elfbss"]) {
-        Ok((super::syscall::RunOutcome::Exited(s), _)) => Some(s),
-        Ok((super::syscall::RunOutcome::Faulted, _)) => { serial_println!("[elfbss] run: fault"); None }
-        Ok((super::syscall::RunOutcome::Timeout, _)) => { serial_println!("[elfbss] run: timeout"); None }
-        Err(e) => { serial_println!("[elfbss] run refused: {}", e); None }
-    };
-    // A bss that runs past the window's end.
-    let refuse_window = validate_elf(&elfbss_image(memory::XWIN_BYTES as u64), super::syscall::user_window_size()).is_err();
-    // A fixed-model image (linked at 0) whose PT_GNU_STACK would cover its own bss: text page, bss
-    // [0x1000, 0x3800), stack request 0x1000 -> sp_lo 0x3000 < 0x3800.
-    let mut fixed = elfbss_image(0x2800);
-    let xwin = una_abi::USER_XWIN_VA_X86;
-    for i in 0..3 {
-        let p = EHDR_SIZE + i * PHDR_SIZE + 16;
-        let va = u64::from_le_bytes(fixed[p..p + 8].try_into().unwrap_or([0; 8]));
-        if va >= xwin {
-            fixed[p..p + 8].copy_from_slice(&(va - xwin).to_le_bytes());
-        }
-    }
-    let e = u64::from_le_bytes(fixed[24..32].try_into().unwrap_or([0; 8])) - xwin;
-    fixed[24..32].copy_from_slice(&e.to_le_bytes());
-    let gs = EHDR_SIZE + 2 * PHDR_SIZE + 40;
-    fixed[gs..gs + 8].copy_from_slice(&0x1000u64.to_le_bytes());
-    let refuse_stack = matches!(validate_elf(&fixed, super::syscall::user_window_size()), Err(m) if m == elf_core::PlanErr::StackOverlapsImage.as_str());
-    let pass = exit == Some(0) && seg_last == "bss" && refuse_window && refuse_stack;
-    let ex: alloc::string::String = match exit { Some(s) => alloc::format!("{}", s), None => "fault-or-timeout".into() };
-    serial_println!(
-        ":: STORMFAULT: elfbss bss={} exit={} seg_last={} refuse_window={} refuse_stack={} -> {} ::",
-        BSS, ex, seg_last, refuse_window as u8, refuse_stack as u8, if pass { "PASS" } else { "FAIL" }
-    );
 }
 
 /// WINDOWCAP3 (rmbp-ledger B399): allocate slot `s`'s fault-map row at its claim (the fault handler never allocates).

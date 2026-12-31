@@ -4671,7 +4671,7 @@ struct KillReq {
     /// The target task id. Only meaningful while `state != KILL_FREE`.
     tid: AtomicU64,
     /// The target's address-space ASID, or 0 for a kernel task / a tid-only request. NON-ZERO makes the
-    /// request ADDRESS-SPACE SCOPED: it names every EL0 thread sharing that ASID, not just `tid`. See
+    /// request PROGRAM SCOPED: it names every thread of the program whose id is `tid`, not just that thread. See
     /// `kill` for why that is the correct unit.
     asid: AtomicU64,
     /// `KILL_*`. The ownership token: a requester CASes FREE->PENDING to claim.
@@ -4713,19 +4713,17 @@ fn asid_thread_enter(user_ttbr0: u64) {
     }
 }
 
-/// Retire an EL0 task from its slot's live count, returning how many threads REMAIN under that ASID.
-/// Called from every task-death path (`exit` and the off-CPU `retire_killed`) beside the slot teardown, so
-/// the count tracks live tasks exactly. Returns 0 for kernel tasks, which is also the right answer for a
-/// tid-scoped request: "no siblings outstanding".
-fn asid_thread_leave(user_ttbr0: u64) -> u32 {
+/// Retire an EL0 task from its ASID's live count. Called from every task-death path (`exit` and the off-CPU
+/// `retire_killed`) beside the slot teardown, so the count tracks live tasks. It is for who asks from outside; the ASID may
+/// have its next tenant by now, so "was this the last of the program" is `teardown_user_slot`'s answer, not this one's.
+fn asid_thread_leave(user_ttbr0: u64) {
     let asid = (user_ttbr0 >> 48) as usize;
     if asid == 0 || asid > crate::procslot::SLOT_ID_MAX {
-        return 0;
+        return;
     }
-    let Some(row) = ASID_THREADS.peek(asid) else { return 0 };
+    let Some(row) = ASID_THREADS.peek(asid) else { return };
     let prev = row.fetch_sub(1, Ordering::AcqRel);
     debug_assert!(prev > 0, "asid_thread_leave: underflow (a task retired twice?)");
-    prev.saturating_sub(1)
 }
 
 /// How many EL0 tasks are still live under `asid`. Introspection for the kill witness.
@@ -4761,8 +4759,8 @@ fn asid_doomed(user_ttbr0: u64) -> bool {
 }
 
 /// Must this task die at its next kill boundary: an armed request names it, or its program has ended?
-fn owed_death(tid: u64, user_ttbr0: u64) -> bool {
-    asid_doomed(user_ttbr0) || kill_slot_for(tid, user_ttbr0).is_some()
+fn owed_death(t: &Task) -> bool {
+    asid_doomed(t.user_ttbr0) || kill_slot_for(t.id, t.program).is_some()
 }
 
 /// A requester's claim on one `KILLS` slot. Not `Copy`: it must be surrendered exactly once, via
@@ -4771,18 +4769,17 @@ pub struct KillTicket {
     idx: usize,
 }
 
-/// The index of the ARMED kill request naming this task, if any — matched by TID, or by ASID when the
-/// request is address-space scoped (so every sibling thread of a killed process is caught by the same
-/// request). A lock-free scan of the rows ever used, `KILL_FREE` in the common case: cheap enough for the dispatch path.
-fn kill_slot_for(tid: u64, user_ttbr0: u64) -> Option<usize> {
-    let asid = user_ttbr0 >> 48;
+/// The index of the ARMED kill request naming this task, if any — matched by TID, or by the PROGRAM's id (its first task's,
+/// never given out twice) when the request is for a whole program, so every sibling thread of a killed process is caught by
+/// the same request. Never by ASID: that number goes to the next program while the last thread of this one is still leaving. A lock-free scan of the rows ever used, `KILL_FREE` in the common case: cheap enough for the dispatch path.
+fn kill_slot_for(tid: u64, program: u64) -> Option<usize> {
     (0..KILLS.hwm()).find(|&i| {
         let st = KILLS[i].state.load(Ordering::Acquire);
         if st != KILL_PENDING && st != KILL_DETACHED {
             return false;
         }
-        KILLS[i].tid.load(Ordering::Acquire) == tid
-            || (asid != 0 && KILLS[i].asid.load(Ordering::Acquire) == asid)
+        let t = KILLS[i].tid.load(Ordering::Acquire);
+        t == tid || (t == program && KILLS[i].asid.load(Ordering::Acquire) != 0)
     })
 }
 
@@ -4830,9 +4827,9 @@ fn kill_settle(idx: usize, program: u64, remaining: u32) {
 }
 
 /// Settle EVERY request that names this retired task. Two may: the operator's kill of a program whose deadline has passed.
-/// One left armed by ASID would kill the ASID's next tenant.
-fn settle_requests(tid: u64, program: u64, user_ttbr0: u64, remaining: u32) {
-    while let Some(idx) = kill_slot_for(tid, user_ttbr0) {
+/// None is left armed: its row would be lost.
+fn settle_requests(tid: u64, program: u64, remaining: u32) {
+    while let Some(idx) = kill_slot_for(tid, program) {
         kill_settle(idx, program, remaining);
         if remaining > 0 {
             return; // they stay armed for the siblings
@@ -4845,7 +4842,7 @@ fn settle_requests(tid: u64, program: u64, user_ttbr0: u64, remaining: u32) {
 /// core's next tick.
 ///
 /// SCOPE. `tid` names the task the caller knows about; `asid` (non-zero) widens the request to EVERY EL0
-/// task sharing that address space. Pass the ASID whenever the target is a user process: an ELF-2 program
+/// task of the program whose id `tid` is (a process row's pid, its first task's id). Pass the ASID whenever the target is a user process: an ELF-2 program
 /// may hold several tasks under one slot (`SYS_THREAD_SPAWN`), and killing only the tid the caller happens
 /// to hold would leave the program running under a row the caller is about to reclaim. With the ASID set,
 /// each sibling is matched by this same request at its own boundary and `kill_settle` withholds the
@@ -5018,8 +5015,7 @@ pub fn kill_check_current() {
     if raw.is_null() {
         return;
     }
-    let (id, ttbr0) = unsafe { ((*raw).id, (*raw).user_ttbr0) };
-    if owed_death(id, ttbr0) {
+    if owed_death(unsafe { &*raw }) {
         exit();
     }
 }
@@ -5052,6 +5048,10 @@ fn retire_killed(task: Box<Task>) {
         // takes against a fleet the storm had already stopped scheduling.
         EL0_REAPED.kill_offcpu.fetch_add(1, Ordering::Relaxed);
     }
+    // How many of the program are left: the slot's own count, taken where the slot is given up. Counted later it would
+    // hold the ASID's next tenant too.
+    #[allow(unused_mut)]
+    let mut remaining = 0;
     // M6d: the same slot retirement `exit()` performs, executed on the scheduler stack. Legal here for
     // the same reason it is legal there — the kernel half of every root is Global and identical, so
     // repointing TTBR0 to the boot root pulls nothing out from under the running (scheduler) context.
@@ -5060,7 +5060,7 @@ fn retire_killed(task: Box<Task>) {
         let asid = task.user_ttbr0 >> 48;
         if asid != 0 {
             super::syscall::note_killed(asid); // WAITPID
-            unsafe { super::uslots::teardown_user_slot(asid) };
+            remaining = unsafe { super::uslots::teardown_user_slot(asid) };
         }
     }
     // Release any joiner: a killed task must not leave a `JoinHandle` blocked forever. Same single-post
@@ -5085,11 +5085,11 @@ fn retire_killed(task: Box<Task>) {
     #[cfg(feature = "witness")] if task.user_entry == 0 { serial_println!("[taskexit] tid={} name='{}' core={} reason=killed", tid, task.name, task.cpu); } drop(task); // frees the kernel stack — TASKEXIT (B211): the off-CPU reap names the task's recorded placement first; kernel threads only, same-line fold.
     // Drop this task out of its slot's live count, then settle — which withholds the confirmation while
     // sibling threads of the same address space are still alive (they are caught by this same request).
-    let remaining = asid_thread_leave(ttbr0);
-    if remaining == 0 && !kill_asked(tid, ttbr0) {
+    asid_thread_leave(ttbr0);
+    if remaining == 0 && !kill_asked(tid, program) {
         settle_program(program, ttbr0);
     }
-    settle_requests(tid, program, ttbr0, remaining);
+    settle_requests(tid, program, remaining);
 }
 
 /// Terminate the current task: mark it finished and switch to the scheduler for good (which frees
@@ -5100,6 +5100,8 @@ pub fn exit() -> ! {
     let raw = SCHED[cpu].current.load(Ordering::Acquire) as *mut Task;
     assert!(!raw.is_null(), "exit: no current task"); crate::callout::task_gone(unsafe { (*raw).id } as u64); // MEMROOM: a task that ends while it is the SYS_KDF waiter leaves the waiter word (condition 2). SAME-LINE fold
     unsafe {
+        #[allow(unused_mut)]
+        let mut remaining = 0; // of the program, as the slot counts them (`retire_killed`)
         let doomed = asid_doomed((*raw).user_ttbr0); // read before the teardown below moves the generation on
         // M6d (baremetal only): if this task owns a private address-space slot (ASID != 0), tear it down
         // HERE — repoint this core's TTBR0 off the dead slot root and broadcast-invalidate its ASID (see
@@ -5112,8 +5114,8 @@ pub fn exit() -> ! {
         {
             let asid = (*raw).user_ttbr0 >> 48;
             if asid != 0 {
-                if kill_slot_for((*raw).id, (*raw).user_ttbr0).is_some() { super::syscall::note_killed(asid); } // WAITPID: a no-op when the program already said how it ends
-                super::uslots::teardown_user_slot(asid);
+                if kill_asked((*raw).id, (*raw).program) { super::syscall::note_killed(asid); } // WAITPID: a no-op when the program already said how it ends
+                remaining = super::uslots::teardown_user_slot(asid);
             }
         }
         // Signal completion to any joiner — the SINGLE post point for `done_sem`, covering BOTH a kernel
@@ -5128,7 +5130,7 @@ pub fn exit() -> ! {
         }
         // SKILL-1: drop this task out of its address space's live-thread count — on EVERY exit path, not
         // just the killed one, or the count drifts and a later ASID-scoped kill would never confirm.
-        let remaining = asid_thread_leave((*raw).user_ttbr0);
+        asid_thread_leave((*raw).user_ttbr0);
         last_thread_out(&*raw, remaining);
         // SPREAD-3: the on-CPU reap arm — release this task's committed EL0 residency. `user_entry != 0`
         // is exactly the EL0 test used at placement (kernel threads are constructed with `user_entry: 0`),
@@ -5159,7 +5161,7 @@ pub fn exit() -> ! {
         // published; the scheduler reclaims the Box a moment later, after the `switch_context` below.
         // What IS guaranteed at this point — and all the requester's contract claims — is that the
         // address-space slot is retired, the joiner is released, and this task will never execute again.
-        if doomed || kill_slot_for((*raw).id, (*raw).user_ttbr0).is_some() {
+        if doomed || kill_asked((*raw).id, (*raw).program) {
             // EL0-LIVE: the ON-CPU kill arm of the reap ledger, taken at the lookup this path
             // ALREADY performs. Deliberately not hoisted next to the residency release above: this
             // read must stay after `asid_thread_leave`, because a kill armed in the window between
@@ -5168,7 +5170,7 @@ pub fn exit() -> ! {
             if (*raw).user_entry != 0 {
                 EL0_REAPED.kill_oncpu.fetch_add(1, Ordering::Relaxed);
             }
-            settle_requests((*raw).id, (*raw).program, (*raw).user_ttbr0, remaining);
+            settle_requests((*raw).id, (*raw).program, remaining);
         }
         // DRAINRESCUE — release any window-manager drain barrier this task raised and can no longer
         // lower. THE ON-CPU ARM, and it is the one the DRAGFIX M2 ledger names: `yield_now()` and
@@ -5468,7 +5470,7 @@ fn dispatch_next(cpu: usize) -> bool {
     // target at all, and it covers ready, sleeping and wait-queued tasks alike: they all come back
     // through a dispatch. IRQ is masked and the run-queue lock was dropped above, so the teardown inside
     // is on the same footing as `exit()`'s. Returning `true` re-enters the loop for a real pass.
-    if owed_death(task.id, task.user_ttbr0) {
+    if owed_death(&task) {
         retire_killed(task);
         return true; // leaves IRQ MASKED, exactly like the ordinary busy return below
     }
@@ -6871,8 +6873,7 @@ impl Semaphore {
         // a kill boundary for exactly the reasons `kill_check_current`'s do — IRQ-masked, on the task's
         // own kernel stack. RELEASE the raw lock first: `exit()` never returns, and a lock held across
         // it would wedge every future waiter/poster on this semaphore.
-        let (id, ttbr0) = unsafe { ((*raw).id, (*raw).user_ttbr0) };
-        if owed_death(id, ttbr0) {
+        if owed_death(unsafe { &*raw }) {
             self.unlock_raw();
             exit(); // diverges
         }
@@ -6941,7 +6942,7 @@ impl Semaphore {
             self.lock_raw();
             let found = unsafe {
                 let q = &mut *self.waiters.get();
-                q.take_first(&|t| owed_death(t.id, t.user_ttbr0))
+                q.take_first(&|t| owed_death(t))
             };
             self.unlock_raw();
             match found {
@@ -7059,7 +7060,7 @@ fn futex_wait_masked(key: u64, uaddr: u64, expected: u32, until: u64) -> FutexWa
     }
     // KILLBOUND — the PRE-PARK kill boundary, the `Semaphore::wait` twin. The bucket is released before the
     // never-returning `exit()`.
-    if owed_death(unsafe { (*raw).id }, unsafe { (*raw).user_ttbr0 }) {
+    if owed_death(unsafe { &*raw }) {
         drop(bucket);
         exit(); // diverges
     }
@@ -7130,19 +7131,14 @@ pub fn program_cores() -> usize {
 }
 
 /// Did somebody ask for this program's death (`kill`, a deadline, the close box)? Not the end it ordered itself.
-fn kill_asked(tid: u64, ttbr0: u64) -> bool {
-    let asid = ttbr0 >> 48;
-    (0..KILLS.hwm()).any(|i| {
-        let st = KILLS[i].state.load(Ordering::Acquire);
-        let t = KILLS[i].tid.load(Ordering::Acquire);
-        (st == KILL_PENDING || st == KILL_DETACHED) && (t == tid || (asid != 0 && KILLS[i].asid.load(Ordering::Acquire) == asid))
-    })
+fn kill_asked(tid: u64, program: u64) -> bool {
+    kill_slot_for(tid, program).is_some()
 }
 
 /// `t` is ending and `remaining` threads of its program are left. After the last, a process row that is still running (every
 /// thread left through SYS_THREAD_EXIT) is settled; one whose death was asked for is the asker's.
 fn last_thread_out(t: &Task, remaining: u32) {
-    if remaining == 0 && !kill_asked(t.id, t.user_ttbr0) {
+    if remaining == 0 && !kill_asked(t.id, t.program) {
         settle_program(t.program, t.user_ttbr0);
     }
 }
@@ -7270,7 +7266,7 @@ pub fn fluid3_drain() -> (u64, u64, u64, [u32; FL3_BUCKETS]) {
 /// here; the semaphore half is delegated to `syscall`, which owns those tables — the same hook shape
 /// `note_killed_task_retired` already uses.
 fn kill_wake_parked() -> u32 {
-    let mut n = irq_masked(|| FUTEX.evict(|t| owed_death(t.id, t.user_ttbr0), make_ready)) as u32;
+    let mut n = irq_masked(|| FUTEX.evict(|t| owed_death(t), make_ready)) as u32;
     #[cfg(feature = "aarch64_el0")]
     {
         n += super::syscall::kill_wake_parked_semaphores();
@@ -12181,7 +12177,7 @@ impl Semaphore {
             Some(Park::Ready)
         } else if raw.is_null() {
             Some(Park::NoTask)
-        } else if unsafe { owed_death((*raw).id, (*raw).user_ttbr0) } {
+        } else if unsafe { owed_death(&*raw) } {
             Some(Park::Killed) // tested under the lock the kill's sweep takes, so an armed kill is never slept through
         } else {
             None
@@ -12226,5 +12222,5 @@ impl Semaphore {
 pub fn current_kill_armed() -> bool {
     let raw = SCHED[percpu::this_cpu().cpu_index as usize].current.load(Ordering::Acquire) as *const Task;
     // SAFETY: the running task's own entry; it lives while it runs.
-    !raw.is_null() && unsafe { kill_slot_for((*raw).id, (*raw).user_ttbr0) }.is_some()
+    !raw.is_null() && unsafe { kill_asked((*raw).id, (*raw).program) }
 }

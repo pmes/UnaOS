@@ -683,6 +683,8 @@ pub const ELF1_WITNESS_TOKEN: u64 = 0x1E;
 
 /// No such process / thread handle.
 pub const ESRCH: i64 = -3;
+/// The handle is no console.
+pub const ENOTTY: i64 = -25;
 /// No such file or directory.
 pub const ENOENT: i64 = -2;
 /// Bad file descriptor / handle.
@@ -3864,8 +3866,8 @@ const _: () = assert!(SYS_WAIT_PID == SYS_WIN_SET_TITLE + 1 && core::mem::size_o
 // are the program's own table's (0 its input, 1 its output, 2 its error output).
 // =================================================================================================
 
-/// `SYS_SPAWN_REQ(req, len) -> pid / -errno`: start a program as the [`SpawnReq`] at `req` says; `len` is
-/// [`SPAWN_REQ_LEN`], or [`SPAWN_REQ_LEN_1`] for one that ends with `stdio`.
+/// `SYS_SPAWN_REQ(req, len) -> pid / -errno`: start a program as the [`SpawnReq`] at `req` says, `len` being
+/// [`SPAWN_REQ_LEN`], or the [`SpawnReqExtra`], `len` being [`SPAWN_REQ_EXTRA_LEN`].
 ///
 /// The child has the three handles of `stdio` as its 0, 1 and 2, those of `extra` at the numbers it names, and no other.
 /// They are duplicates: the caller still has,
@@ -3885,10 +3887,35 @@ pub const SYS_SPAWN_REQ: u64 = 83;
 /// handle is closed. Writing waits for room and never drops a byte; -EPIPE once every duplicate of the read handle is
 /// closed. Any bytes, not only text. -EFAULT, -EMFILE and -ENOMEM make nothing.
 pub const SYS_PIPE: u64 = 84;
+/// `SYS_STOP_HANDLE() -> handle / -errno`: this program wants to be told when it is asked to stop, by Ctrl-C where it runs
+/// in front or by [`SYS_STOP`]. While it has the handle open it is told and goes on; without one it is ended as by
+/// [`SYS_KILL`]. A read of at least [`STOP_REQUEST_LEN`] bytes waits for the next request and gives its number, a `u64`: 1 for
+/// the first, and one read for each. [`SYS_POLL`] tells with `POLL_READ`. Asked for again, it is a duplicate. -EMFILE.
+pub const SYS_STOP_HANDLE: u64 = 85;
+pub const STOP_REQUEST_LEN: usize = 8;
+/// The kind of a [`SYS_STOP_HANDLE`], beside `FILE_KIND_*`.
+pub const FILE_KIND_STOP: u32 = 5;
+/// `SYS_STOP(pid) -> 0 / -errno`: ask a child of the caller, and every program that descends from it, to stop, also where one
+/// between them has ended. Each is told or ended by its own rule ([`SYS_STOP_HANDLE`]). Nobody is waited for: [`SYS_WAIT_PID`]
+/// tells how the child ended. -ECHILD (no child of the caller, or collected), -ESRCH (it has ended).
+pub const SYS_STOP: u64 = 86;
+/// `SYS_CONSOLE_SIZE(handle) -> columns | rows << 32`: how many characters the console of an input or output handle shows. 0 in
+/// either half = unknown (a serial line). Nothing tells of a change: ask again. -ENOTTY: a file, a pipe, and a console whose output a
+/// program takes that has not said it is a terminal ([`SYS_CONSOLE_SET_SIZE`]); `SYS_FILE_STAT` calls such a one a pipe.
+pub const SYS_CONSOLE_SIZE: u64 = 88;
 /// `SYS_POLL(items, count, ns) -> how many are ready`: wait until one of the `count` [`PollItem`]s at `items` is, at most
 /// `ns` nanoseconds ([`NO_TIMEOUT`]: for ever); 0 = the time is up. -EBADF: one of them is no handle. -EINVAL: more than [`POLL_MAX`].
 pub const SYS_POLL: u64 = 89;
 pub const NO_TIMEOUT: u64 = u64::MAX;
+/// `SYS_HOST_NAME(buf, len) -> length`: the machine's name, UTF-8, 1 to [`HOST_NAME_MAX`] bytes: the whole length, of which at most
+/// `len` bytes are written; no zero byte.
+pub const SYS_HOST_NAME: u64 = 99;
+pub const HOST_NAME_MAX: usize = 253;
+/// `SYS_CONSOLE_SET_SIZE(pid, size) -> 0 / -errno`: the caller is a terminal: what the program `pid` writes is shown in a window of
+/// `size` = columns | rows << 32 (each below 65536, 0 = unknown). `pid`: one that the caller started with [`SPAWN_PIPE`]; it holds for
+/// every program that shares its console. `pid` 0: for those the caller starts with SPAWN_PIPE from now on, known before they run;
+/// with `size` 0 they have a plain pipe again, as before the first call. -ECHILD: no such program of the caller. -EINVAL: the size.
+pub const SYS_CONSOLE_SET_SIZE: u64 = 146;
 /// In [`SpawnReq::stdio`]: reads end at once, writes are taken and thrown away.
 pub const HANDLE_NULL: u64 = u64::MAX;
 
@@ -3907,13 +3934,19 @@ pub struct SpawnReq {
     /// The child's working folder. Empty for the user's home, or none without a login.
     pub cwd: SpawnArg,
     pub stdio: [u64; 3],
-    /// `extra_len` [`SpawnHandle`]s (a count, not bytes): more handles for the child. With 0 it is not looked at.
+}
+pub const SPAWN_REQ_LEN: usize = 88;
+
+/// The request for a child with more handles.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SpawnReqExtra {
+    pub req: SpawnReq,
+    /// `extra_len` [`SpawnHandle`]s (a count, not bytes). With 0 it is not looked at.
     pub extra: u64,
     pub extra_len: u64,
 }
-pub const SPAWN_REQ_LEN: usize = 104;
-/// A request without `extra`.
-pub const SPAWN_REQ_LEN_1: usize = 88;
+pub const SPAWN_REQ_EXTRA_LEN: usize = 104;
 
 /// One more handle for the child.
 #[repr(C)]
@@ -3941,7 +3974,7 @@ pub struct PollItem {
 pub const POLL_ITEM_LEN: usize = 16;
 /// The most items of one call: one for each handle a program can have.
 pub const POLL_MAX: usize = 1024;
-const _: () = assert!(core::mem::size_of::<SpawnReq>() == SPAWN_REQ_LEN && core::mem::size_of::<SpawnHandle>() == 16 && core::mem::offset_of!(SpawnReq, extra) == SPAWN_REQ_LEN_1 && core::mem::size_of::<PollItem>() == POLL_ITEM_LEN);
+const _: () = assert!(core::mem::size_of::<SpawnReq>() == SPAWN_REQ_LEN && core::mem::size_of::<SpawnReqExtra>() == SPAWN_REQ_EXTRA_LEN && core::mem::size_of::<SpawnHandle>() == 16 && core::mem::offset_of!(SpawnReqExtra, extra) == SPAWN_REQ_LEN && core::mem::size_of::<PollItem>() == POLL_ITEM_LEN);
 
 // NATIVETHREADS — what a threaded native program needs (Rust's std: thread, thread_local, Mutex, Condvar, park). Older
 // programs are unchanged: 21/22/23 (spawn, exit, join) and 26 (futex) keep their meaning. On both arches SYS_EXIT ends
@@ -3984,22 +4017,66 @@ pub const ETIMEDOUT: i64 = -110;
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ThreadStart {
-    /// The first instruction, in the program's executable memory.
+    /// The first instruction, in the program's executable memory. Entered as if by a jump: no return address is on the
+    /// stack, and no register but the argument's and the thread pointer holds anything. So is a program's first thread.
     pub entry: u64,
-    /// The top of the thread's stack, 16-aligned.
+    /// The top of the thread's stack, 16-aligned: its stack pointer at `entry`, exactly.
     pub sp: u64,
     /// Given to `entry` in the first argument register.
     pub arg: u64,
     /// Its thread pointer ([`SYS_THREAD_PTR`]); 0 for none.
     pub tp: u64,
-    /// Memory the kernel unmaps when the thread is off its stack, before a join returns: the whole of what
-    /// SYS_MEM_MAP gave for the stack. `map_len` 0 for none.
+    /// Whole pages of [`SYS_MAP`]'s memory that the kernel unmaps when the thread ends with SYS_THREAD_EXIT and is off
+    /// its stack, before a join returns; joined, detached or neither. `map_len` 0 for none.
     pub map_addr: u64,
     pub map_len: u64,
     /// 0. Any other value is `-EINVAL`.
     pub flags: u64,
 }
 const _: () = assert!(core::mem::size_of::<ThreadStart>() == 56);
+
+// =================================================================================================
+// NATIVEMEMORY — memory a native program asks for by the page: anonymous, or a file's.
+//   where    x86_64: MAP_BASE_X86..MAP_END_X86, 504 GiB: the program's own 512 GiB (one entry of the top table) above the
+//            window, the args page and the surfaces, which lie in its first 2 GiB. aarch64: MAP_BASE_ARM..MAP_END_ARM,
+//            29 GiB: addresses have 39 bits there, and the machine's own memory is mapped below 480 GiB under every
+//            program. The kernel chooses the address, the lowest hole that is long enough.
+//   cost     memory with a right is counted against the program when the right is given, whole, with its page tables:
+//            `-ENOMEM` is the call's answer, a later touch does not fail for it. Pages are filled at the first touch.
+//            Memory without rights (PROT_NONE) costs nothing but the addresses. It all goes back when the program ends.
+//   rights   PROT_READ, PROT_WRITE (reads too), PROT_EXEC (reads too), or PROT_NONE. Write and run together is `-EINVAL`.
+//            Memory that was written may become PROT_EXEC: the kernel makes the instruction caches agree on every core
+//            (a program cannot do that itself on aarch64), here and for files.
+//   first stack   at the top of the area, over a page that is never there, counted as it is touched: USER_STACK_MAIN bytes,
+//            or what PT_GNU_STACK declares if that is more. A program that declares less than USER_STACK_MAX, but not 0, has
+//            exactly that at the top of its ELF window instead, whole from the start.
+//   program  a file of 4 MiB or more is not copied: its segments are maps of it. Position-independent, it goes to the start
+//            of the area; linked for an address, that must be in the area.
+// =================================================================================================
+/// `SYS_MAP(0, len, prot) -> address / -errno` — `len` bytes, rounded up to whole pages, all zero.
+pub const SYS_MAP: u64 = 95;
+/// `SYS_UNMAP(addr, len) -> 0 / -EINVAL` — whole pages, any that are mapped: a part of a map, or a range over the border
+/// of maps that lie side by side. A page in it that is not mapped: `-EINVAL`, and nothing is done.
+pub const SYS_UNMAP: u64 = 96;
+/// `SYS_PROTECT(addr, len, prot) -> 0 / -errno` — the rights of whole pages; the range as in [`SYS_UNMAP`]. PROT_NONE gives
+/// the pages back and keeps the addresses: what was there is gone, and they are zero (or the file's) when a right is given again.
+pub const SYS_PROTECT: u64 = 97;
+/// `SYS_MAP_FILE(handle, offset, len, prot) -> address / -errno` — the file's bytes from `offset`, a multiple of
+/// [`MAP_PAGE`]. The handle was opened to read, and may be closed after. What is written is the program's own and never
+/// reaches the file. Bytes after the file's end in its last page are zero; a page wholly after it is `-EINVAL`. The map
+/// keeps the file: a new file under its name, or its removal, changes nothing. A page that cannot be read when it is
+/// touched, or that the file no longer has, ends the program as a fault.
+pub const SYS_MAP_FILE: u64 = 98;
+pub const MAP_PAGE: u64 = 4096;
+pub const PROT_NONE: u64 = 0;
+pub const PROT_READ: u64 = 1;
+pub const PROT_WRITE: u64 = 2;
+pub const PROT_EXEC: u64 = 4;
+pub const MAP_BASE_X86: u64 = USER_BASE_X86 + (8 << 30);
+pub const MAP_END_X86: u64 = USER_BASE_X86 + (512 << 30);
+pub const MAP_BASE_ARM: u64 = 483 << 30;
+pub const MAP_END_ARM: u64 = 512 << 30;
+pub const USER_STACK_MAIN: u64 = 8 << 20;
 
 // =================================================================================================
 // NATIVEFILE — HANDLES, FILES AND FOLDERS FOR NATIVE PROGRAMS (numbers 100..=129 are this block's).
@@ -4082,7 +4159,7 @@ pub const SYS_START_INFO: u64 = 117;
 /// Asked again by its holder: the same kind is 0, shared for exclusive is 0. Exclusive for shared: a TRY that fails keeps the shared
 /// one, a wait gives it back first. UNLOCK without a lock is 0. -EINVAL: another `op`, a pipe, the console.
 pub const SYS_FILE_LOCK: u64 = 118;
-/// `SYS_FILE_SET_TIMES(handle, times, FILE_TIMES_LEN) -> STAT_HAS_* / -errno`: set the times of a file or folder that `times.flags`
+/// `SYS_FILE_SET_TIMES(handle, times, len) -> STAT_HAS_* / -errno`: set the times of a file or folder that `times.flags`
 /// names, on any handle to it, if the caller may change it (-EACCES). The answer is which of them the volume kept. Rounded down:
 /// UnaFS to 1 s; a FAT to 2 s, and to the day for `accessed`. A later write or change of length sets `modified` as always, a close or
 /// a sync does not. After an error nothing is changed. -EINVAL: another flag or length, a nanosecond part that is a second or more, a
@@ -4394,12 +4471,20 @@ pub const CALLS: &[(u64, &str, &[&str])] = &[
     (SYS_WAIT_PID, "SYS_WAIT_PID", &["pid", "out_ptr", "flags"]),
     (SYS_SPAWN_REQ, "SYS_SPAWN_REQ", &["req", "len"]),
     (SYS_PIPE, "SYS_PIPE", &["out"]),
+    (SYS_STOP_HANDLE, "SYS_STOP_HANDLE", &[]),
+    (SYS_STOP, "SYS_STOP", &["pid"]),
+    (SYS_CONSOLE_SIZE, "SYS_CONSOLE_SIZE", &["handle"]),
     (SYS_POLL, "SYS_POLL", &["items", "count", "ns"]),
     (SYS_THREAD_PTR, "SYS_THREAD_PTR", &["op", "value"]),
     (SYS_THREAD_START, "SYS_THREAD_START", &["desc", "len"]),
     (SYS_FUTEX_WAIT_FOR, "SYS_FUTEX_WAIT_FOR", &["addr", "expected", "ns"]),
     (SYS_THREAD_DETACH, "SYS_THREAD_DETACH", &["handle"]),
     (SYS_QUERY_NUM, "SYS_QUERY_NUM", &["what"]),
+    (SYS_MAP, "SYS_MAP", &["addr", "len", "prot"]),
+    (SYS_UNMAP, "SYS_UNMAP", &["addr", "len"]),
+    (SYS_PROTECT, "SYS_PROTECT", &["addr", "len", "prot"]),
+    (SYS_MAP_FILE, "SYS_MAP_FILE", &["handle", "offset", "len", "prot"]),
+    (SYS_HOST_NAME, "SYS_HOST_NAME", &["buf", "len"]),
     (SYS_FILE_OPEN, "SYS_FILE_OPEN", &["path", "path_len", "flags"]),
     (SYS_FILE_READ, "SYS_FILE_READ", &["handle", "buf", "len", "offset"]),
     (SYS_FILE_WRITE, "SYS_FILE_WRITE", &["handle", "buf", "len", "offset"]),
@@ -4419,7 +4504,7 @@ pub const CALLS: &[(u64, &str, &[&str])] = &[
     (SYS_FOLDER_SET, "SYS_FOLDER_SET", &["path", "path_len"]),
     (SYS_START_INFO, "SYS_START_INFO", &["which", "buf", "len"]),
     (SYS_FILE_LOCK, "SYS_FILE_LOCK", &["handle", "op"]),
-    (SYS_FILE_SET_TIMES, "SYS_FILE_SET_TIMES", &["handle", "times", "FILE_TIMES_LEN"]),
+    (SYS_FILE_SET_TIMES, "SYS_FILE_SET_TIMES", &["handle", "times", "len"]),
     (SYS_FILE_FLAGS, "SYS_FILE_FLAGS", &["handle", "mask", "value"]),
     (SYS_NET_SOCKET, "SYS_NET_SOCKET", &["family", "kind"]),
     (SYS_NET_BIND, "SYS_NET_BIND", &["handle", "addr", "len"]),
@@ -4433,6 +4518,7 @@ pub const CALLS: &[(u64, &str, &[&str])] = &[
     (SYS_NET_OPTION, "SYS_NET_OPTION", &["handle", "option", "set", "value"]),
     (SYS_NET_GROUP, "SYS_NET_GROUP", &["handle", "op", "group", "len"]),
     (SYS_NET_RESOLVE, "SYS_NET_RESOLVE", &["name", "name_len", "out", "count"]),
+    (SYS_CONSOLE_SET_SIZE, "SYS_CONSOLE_SET_SIZE", &["pid", "size"]),
 ];
 const _: () = {
     let mut i = 1;

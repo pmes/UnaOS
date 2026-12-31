@@ -2775,9 +2775,8 @@ fn landmark_base() -> u64 {
     }
 }
 
-#[no_mangle]
-#[link_section = ".text.entry"]
-pub extern "C" fn _start() -> ! {
+include!("../../user-entry.rs");
+extern "C" fn main_entry() -> ! {
     let _ = &APP_NOTE;
     let base = landmark_base();
     let t_start = now_ms(); // SMALLFIX6 (B495): the start's split, said before the first line

@@ -3983,6 +3983,7 @@ pathauth_core = { path = "../../libs/sys/pathauth_core" } # PATHAUTH (LEDGER SR1
 pipe_core = { path = "../../libs/sys/pipe_core" }
 poll_core = { path = "../../libs/sys/poll_core" }
 spawn_core = { path = "../../libs/sys/spawn_core" }
+stop_core = { path = "../../libs/sys/stop_core" } # STOP: the family of running programs (crates/kernel/src/stop.rs)
 # LUMENAPP (B323): Vein's shared no_std core — `tests lumen` applies the SAME provider/key rule the ring-3
 # LUMEN.ELF applies (vein_core::prefs::plan). Zero deps; only under feature `lumen`.
 vein_core = { path = "../../libs/sys/vein_core", default-features = false, optional = true }
@@ -4012,6 +4013,7 @@ amber_core = { path = "../../libs/sys/amber_core", default-features = false }
 # STORMFAULT (rmbp-ledger B351, R79): the ring-3 ELF segment plan — bss tails, PT_GNU_STACK, the args page,
 # the window edge, and the fault line's seg= classifier — the SAME crate the host tests link. no_std, zero deps.
 elf_core = { path = "../../libs/sys/elf_core" }
+dynobj_core = { path = "../../libs/sys/dynobj_core" } # NATIVEPIE (SR11077): the ELF reader under elf_core::native
 # TYPECORE (rmbp-ledger B450, R79): the one extension-to-MIME table, the built-in sniff order and the ELF split —
 # `fs/filetype.rs` reads it, and so does the host's `libs/bandy`. no_std, no allocator; depends only on elf_core.
 type_core = { path = "../../libs/sys/type_core" }

@@ -443,9 +443,8 @@ impl Desk {
     }
 }
 
-#[no_mangle]
-#[link_section = ".text.entry"]
-pub extern "C" fn _start() -> ! {
+include!("../../user-entry.rs");
+extern "C" fn main_entry() -> ! {
     if shell(SHELL_OP_WAKE, 0, 0, 0) != 0 {
         write(b"elessar: the desktop starts this program\n");
         exit(1);

@@ -1335,9 +1335,8 @@ fn notice_path() -> Option<String> {
     }
 }
 
-#[no_mangle]
-#[link_section = ".text.entry"]
-pub extern "C" fn _start() -> ! {
+include!("../../user-entry.rs");
+extern "C" fn main_entry() -> ! {
     budget::init(); // STRIAHOME C3: the break before any allocation (budget.rs)
     selftest::T0.store(now_ms(), core::sync::atomic::Ordering::Relaxed); // STRIAHOME R4.1: the self-test's clock origin
     let _ = &APP_NOTE;

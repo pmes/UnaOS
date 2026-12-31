@@ -121,6 +121,26 @@ fn home() -> Option<(String, String)> {
     Some((who, home))
 }
 
+/// The legs on a disk that is busy again and again. `None`: the disk was never refused, or nothing here can make it busy.
+#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+fn busy_leg(mt: &MountTable, home: &str, who: &str, bytes: &[u8], base: usize, r: &Result<u32, &'static str>) -> Option<bool> {
+    let mut fx = crate::fs::fixture::Fx::open_as(mt, home, "FILESBSY", who).ok()?;
+    let flaky = crate::fs::unafs::writeheal::flaky::Flaky::start();
+    let t0 = crate::arch::ms();
+    let b = run_legs(bytes, "legs", fx.dir());
+    let (n, ms) = (flaky.refused(), crate::arch::ms() - t0);
+    drop(flaky);
+    fx.own_tree(mt);
+    fx.close(mt);
+    serial_println!("[files] leg=busy refused={} ms={} status={:x?}", n, ms, b);
+    (n > 0 && wait(STEP_MS, || orphans(mt) == base)).then(|| b == *r)
+}
+/// This build has no native volume, and it is that volume's reads that the leg makes fail.
+#[cfg(not(any(target_arch = "aarch64", feature = "unafs")))]
+fn busy_leg(_: &MountTable, _: &str, _: &str, _: &[u8], _: usize, _: &Result<u32, &'static str>) -> Option<bool> {
+    None
+}
+
 fn selftest() {
     let not_run = |why: &str| serial_println!(":: NATIVEFILE: -> NOT RUN reason={} ::", why);
     let mt = crate::shell::vfs_mount_table();
@@ -137,6 +157,8 @@ fn selftest() {
     let base = orphans(&mt);
     let r = run_legs(&bytes, "legs", fx.dir());
     let left = wait(STEP_MS, || orphans(&mt) == base);
+    // The same on a disk that is busy again and again: the program sees the same answers, later.
+    let busy = r.is_ok().then(|| busy_leg(&mt, &home, &who, &bytes, base, &r)).flatten();
     let kill = r.is_ok().then(|| kill_holding(&mt, &bytes, fx.dir(), base)).flatten();
     let after = orphans(&mt);
     fx.own_tree(&mt);
@@ -148,7 +170,7 @@ fn selftest() {
 
     let (ran, passed) = (status >> RAN_SHIFT, status & ((1 << RAN_SHIFT) - 1));
     let program = LEGS.iter().enumerate().map(|(i, n)| (*n, (ran >> i & 1 == 1).then_some(passed >> i & 1 == 1)));
-    let (mut line, bad, missing) = verdict(program.chain([("left", Some(left)), ("kill", kill)]));
+    let (mut line, bad, missing) = verdict(program.chain([("left", Some(left)), ("busy", busy), ("kill", kill)]));
     line.push_str(&alloc::format!("orphans={}/{} ", base, after));
     match (bad, missing) {
         (true, _) => serial_println!(":: NATIVEFILE: {}-> FAIL ::", line),
@@ -341,7 +363,7 @@ fn stdnet_selftest() {
 }
 
 /// What this kernel has, for `std-check` (its own words: unaos/crates/user-std-check).
-const STD_CALLS: &str = "82,91,92,94,100,106,107,109,110,111,113,114,115,117";
+const STD_CALLS: &str = "82,91,92,94,100,106,107,109,110,111,113,114,115,117,118,119,120";
 
 /// `tests stdcheck`: Rust's own std on this kernel. The program says itself whether the kernel lacks exactly what it was told.
 fn std_selftest() {

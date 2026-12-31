@@ -2595,11 +2595,8 @@ extern "C" fn user_task_trampoline() -> ! {
         }
     }
 
-    // FPU (B666): enter a UnaOS program AS IF CALLED — rsp = 8 (mod 16), what a SysV `extern "C"` entry
-    // (`_start`, a SYS_THREAD_SPAWN worker) assumes. The loaders and SYS_THREAD_SPAWN hand a 16-aligned
-    // top; hardware-float code spills with `movaps`, which would #GP one slot off. A Linux task keeps its
-    // exact rsp (argc lives at [rsp]). See `fpu::entry_pad`.
-    let user_rsp = user_rsp - fpu::entry_pad(unsafe { (*raw).name });
+    // Entered as if by a jump: the stack pointer is exactly what the task was made with, a multiple of 16 for a program.
+    // Only SYS_THREAD_SPAWN, whose entry is a function, takes off the 8 bytes of a call (`sys_thread_spawn`).
     // Drop to ring 3. `swapgs` parks this CPU's PerCpuData pointer in the GS shadow for the syscall
     // path; the `iretq` frame is [SS, RSP, RFLAGS, CS, RIP] (RIP pushed LAST so `iretq` pops it
     // first). Interrupts are masked HERE, so the swapgs/iretq window can't take an IRQ; a preemptible
@@ -7944,16 +7941,6 @@ pub mod fpu {
     /// Cores whose CR4.OSFXSR is set (by the shadow) — the `tests fpu` detail line.
     pub fn osfxsr_cores() -> usize {
         CR4_ON.iter().filter(|b| b.load(Ordering::Relaxed)).count()
-    }
-
-    /// `user_task_trampoline`'s entry pad: 8 for a UnaOS program (enter as if called), 0 for a Linux-ABI task.
-    pub fn entry_pad(name: &str) -> u64 {
-        #[cfg(feature = "linuxabi")]
-        if name == crate::arch::linuxabi::TASK_NAME {
-            return 0;
-        }
-        let _ = name;
-        8
     }
 
     /// The scheduler's dispatch hook (IF=0, `current` published, before the switch into `t`).

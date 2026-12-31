@@ -19,6 +19,8 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+pub mod native; // NATIVEPIE (SR11077): where a native program goes, and its relocations
+
 /// `p_type` — a loadable segment.
 pub const PT_LOAD: u32 = 1;
 /// `p_type` — the stack request (`-z stack-size=` writes its `p_memsz`).

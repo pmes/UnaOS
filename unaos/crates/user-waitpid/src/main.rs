@@ -273,7 +273,7 @@ fn leg_pointer() -> Leg {
     let pid = child(b"pointer", &[b"exit", b"9"], 0)?;
     nap(300);
     let mut ok = true;
-    for p in [0, _start as *const () as u64, 0xFFFF_8000_0000_0000, u64::MAX - 7] {
+    for p in [0, main_entry as *const () as u64, 0xFFFF_8000_0000_0000, u64::MAX - 7] {
         let rc = sys(SYS_WAIT_PID, pid as u64, p, 0, 0);
         Line::new().put(b"[waitpid] leg=pointer step=bad out=").hex(p).put(b" rc=").dec(rc).flush();
         ok &= rc == EFAULT;
@@ -458,9 +458,8 @@ extern "C" fn deputy(code: u64) -> ! {
 /// The status of a child that could not do its part (no leg expects it).
 const COULD_NOT: u64 = 0xBAD;
 
-#[no_mangle]
-#[link_section = ".text.entry"]
-pub extern "C" fn _start() -> ! {
+include!("../../user-entry.rs");
+extern "C" fn main_entry() -> ! {
     io::part(arg(1));
     match arg(1) {
         b"legs" => legs(),

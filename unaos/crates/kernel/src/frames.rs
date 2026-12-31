@@ -58,6 +58,9 @@ static N_RANGES: AtomicUsize = AtomicUsize::new(0);
 static N_GRANULES: AtomicUsize = AtomicUsize::new(0);
 static USED: Shared<[u64; WORDS]> = Shared(UnsafeCell::new([0; WORDS]));
 static SPLIT: Shared<[u64; WORDS]> = Shared(UnsafeCell::new([0; WORDS]));
+/// The split granules that have a free page: a page is found without a look at the full ones, of which a program with
+/// gigabytes has thousands.
+static OPEN: Shared<[u64; WORDS]> = Shared(UnsafeCell::new([0; WORDS]));
 static FREE_BYTES: AtomicU64 = AtomicU64::new(0);
 static TOTAL_BYTES: AtomicU64 = AtomicU64::new(0);
 static LIVE_PAGES: AtomicU64 = AtomicU64::new(0);
@@ -108,7 +111,7 @@ fn range_span(g: usize) -> (usize, usize) {
     (0, 0)
 }
 
-struct St { used: &'static mut [u64; WORDS], split: &'static mut [u64; WORDS] }
+struct St { used: &'static mut [u64; WORDS], split: &'static mut [u64; WORDS], open: &'static mut [u64; WORDS] }
 
 impl St {
     fn used(&self, g: usize) -> bool { self.used[g / 64] >> (g % 64) & 1 != 0 }
@@ -121,7 +124,7 @@ impl St {
 fn locked<R>(f: impl FnOnce(&mut St) -> R) -> R {
     crate::arch::without_interrupts(|| {
         let _g = FRAMES.lock();
-        let mut st = unsafe { St { used: &mut *USED.0.get(), split: &mut *SPLIT.0.get() } };
+        let mut st = unsafe { St { used: &mut *USED.0.get(), split: &mut *SPLIT.0.get(), open: &mut *OPEN.0.get() } };
         f(&mut st)
     })
 }
@@ -151,6 +154,7 @@ fn split_granule(st: &mut St, g: usize) {
         (*m).magic = MAP_MAGIC;
     }
     St::set(st.split, g, true);
+    St::set(st.open, g, true);
     St::set(st.used, g, true);
     FREE_BYTES.fetch_sub(PAGE, Ordering::Relaxed);
 }
@@ -181,7 +185,7 @@ fn take_pages(st: &mut St, n: u32) -> Option<u64> {
     let ng = N_GRANULES.load(Ordering::Relaxed);
     let mut hit: Option<(usize, u32)> = None;
     'scan: for w in (0..WORDS).rev() {
-        let mut bits = st.split[w];
+        let mut bits = st.open[w];
         while bits != 0 {
             let b = 63 - bits.leading_zeros() as usize;
             let g = w * 64 + b;
@@ -204,7 +208,8 @@ fn take_pages(st: &mut St, n: u32) -> Option<u64> {
     for p in k..k + n {
         page_mark(m, p, true);
     }
-    unsafe { (*m).free -= n };
+    let free = unsafe { (*m).free -= n; (*m).free };
+    St::set(st.open, g, free != 0);
     FREE_BYTES.fetch_sub(n as u64 * PAGE, Ordering::Relaxed);
     LIVE_PAGES.fetch_add(n as u64, Ordering::Relaxed);
     Some(granule_pa(g) + k as u64 * PAGE)
@@ -272,10 +277,12 @@ fn release_pages(st: &mut St, pa: u64, n: u32) -> Result<(), Why> {
     let free = unsafe { (*m).free += n; (*m).free };
     FREE_BYTES.fetch_add(n as u64 * PAGE, Ordering::Relaxed);
     LIVE_PAGES.fetch_sub(n as u64, Ordering::Relaxed);
+    St::set(st.open, g, true);
     if free == PAGES_PER - 1 {
         // Re-join: only the map page is left; the granule is whole and free again.
         unsafe { (*m).magic = 0 };
         St::set(st.split, g, false);
+        St::set(st.open, g, false);
         St::set(st.used, g, false);
         FREE_BYTES.fetch_add(PAGE, Ordering::Relaxed);
     }

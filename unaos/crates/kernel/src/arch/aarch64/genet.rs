@@ -2078,7 +2078,7 @@ Connection: close\r\nServer: UnaOS/genet\r\n\r\n",
     /// The mDNS IPv4 link-local multicast group.
     const MDNS_MCAST: [u8; 4] = [224, 0, 0, 251];
     /// The name we answer for (a single-label host under `.local`).
-    const MDNS_HOST: &[u8] = b"unaos";
+    const MDNS_HOST: &[u8] = crate::hostname::LABEL.as_bytes();
     const MDNS_TLD: &[u8] = b"local";
     /// mDNS answer TTL (seconds) — the RFC 6762 default host-record TTL.
     const MDNS_TTL: u32 = 120;

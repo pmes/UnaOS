@@ -5,8 +5,7 @@
 # raw bytes), this crate's link product is kept AS AN ELF — the kernel's aarch64 loader validates the
 # ident, walks the PT_LOAD program headers, and maps each segment into a slot with per-segment
 # permissions (R/X code page, R/W data page). `arroyo kernel8` builds this for the bare aarch64 target
-# with its own linker script (crates/user-elf/user-elf.ld, which declares two PT_LOAD segments via a
-# PHDRS clause) and stages the ELF onto the FAT media as ELFHELLO.ELF.
+# (position-independent, NATIVEPIE SR11077) and stages the ELF onto the FAT media as ELFHELLO.ELF.
 #
 # The empty [workspace] table makes this crate its OWN workspace root, so the parent UnaOS workspace
 # never tries to build this no_std/no_main EL0 blob for the host toolchain during `./arroyo check`.

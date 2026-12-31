@@ -1294,7 +1294,7 @@ pub fn keyboot_selftest() {
 /// KNOBOFF (seat, 2026-10-26): the ring-3 spawn exists on x86 and the aarch64 EL0 image; the aarch64 leg without EL0
 /// has no program to start, so the login's Holocron spawn reads as not started through this one fn.
 #[cfg(any(target_arch = "x86_64", feature = "aarch64_el0"))]
-fn holocron_spawn(b: &[u8]) -> Result<(u64, u64, u64), &'static str> { crate::arch::syscall::spawn_user_image_bg_argv(b, &["holocron"]) }
+fn holocron_spawn(b: &[u8]) -> Result<(u64, u64, u64), &'static str> { crate::arch::syscall::spawn_program("/apps/HOLOCRON.ELF", b, &["holocron"]) }
 #[cfg(not(any(target_arch = "x86_64", feature = "aarch64_el0")))]
 fn holocron_spawn(_b: &[u8]) -> Result<(u64, u64, u64), &'static str> { Err("no-el0") }
 

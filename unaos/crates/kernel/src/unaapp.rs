@@ -328,7 +328,7 @@ fn trash_drive(mt: &crate::fs::vfs::MountTable, img: &[u8], home: &str, victim: 
         alloc::format!(":: UNA: tree op=trash path={} to={} via=rename rc=0 ", victim, trashed).into_boxed_str(),
     );
     crate::serial_line::line_watch_arm(OPENED);
-    let (pid, slot, _) = match sc::spawn_user_image_bg_argv(img, &["UNA.ELF", victim]) {
+    let (pid, slot, _) = match sc::spawn_program(IMAGE, img, &["UNA.ELF", victim]) {
         Ok(t) => {
             crate::video::wm::app_name_arm_launch(sc::owner_of_launch(t.1), IMAGE);
             t
@@ -546,7 +546,7 @@ pub fn selftest() {
     // The spawn `bg` makes: APPRES sight first, then the image, then the launch name.
     crate::fs::appres::sight(IMAGE);
     crate::serial_line::line_watch_arm(if laid.is_ok() { OPENED } else { START });
-    let (pid, slot, entry) = match sc::spawn_user_image_bg_argv(&img, argv) {
+    let (pid, slot, entry) = match sc::spawn_program(IMAGE, &img, argv) {
         Ok(t) => {
             crate::video::wm::app_name_arm_launch(sc::owner_of_launch(t.1), IMAGE);
             t
@@ -723,7 +723,7 @@ pub fn undo_leg() -> (&'static str, bool) {
         _ => return ("skip", true),
     }
     crate::serial_line::line_watch_arm(START);
-    let (pid, slot, _) = match sc::spawn_user_image_bg_argv(&img, &["UNA.ELF"]) {
+    let (pid, slot, _) = match sc::spawn_program(IMAGE, &img, &["UNA.ELF"]) {
         Ok(t) => {
             crate::video::wm::app_name_arm_launch(sc::owner_of_launch(t.1), IMAGE);
             t

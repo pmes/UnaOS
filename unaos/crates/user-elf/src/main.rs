@@ -6,10 +6,10 @@
 // ELF-1: the minimal static ELF64 (aarch64) EL0 "hello" user program. UNLIKE the flat `user-blob`
 // (objcopy'd to raw bytes and copied to one code page), this crate's link product is kept AS AN ELF.
 // The kernel's aarch64 loader (arch/aarch64/syscall.rs::load_elf_into_slot) validates the ident
-// (EI_CLASS=2, little-endian, EM_AARCH64, ET_EXEC), walks the PT_LOAD program headers, and maps each
+// (EI_CLASS=2, little-endian, EM_AARCH64, ET_DYN since NATIVEPIE), walks the PT_LOAD program headers, and maps each
 // segment into a fresh slot with per-segment permissions.
 //
-// Two PT_LOAD segments (see user-elf.ld's PHDRS):
+// Two PT_LOAD segments that matter (lld's own layout):
 //   * text (R+X): this routine — mapped to an EL0-RX / EL1-RO code page.
 //   * data (R+W): the witness message + a .bss tail — mapped to an EL0+EL1-RW, never-exec data page.
 // The routine `adr`-loads the message out of the DATA segment (a different page from its own code),
@@ -26,7 +26,7 @@
 
 use core::arch::global_asm;
 
-// The whole program as explicit-section asm so the linker script's PHDRS assigns .text.entry to the
+// The whole program as explicit-section asm so the linker puts .text.entry in the
 // R+X segment and .data/.bss to the R+W segment. `_start` writes the witness message (read out of the
 // DATA segment via `adr`), reports the ELF-1 witness token 0x1E, then exits 0.
 //

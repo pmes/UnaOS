@@ -258,9 +258,8 @@ fn find_owners(m: Owners<'_>, path: &str, tags: &[&str]) -> Result<(), i64> {
     }
 }
 
-#[no_mangle]
-#[link_section = ".text.entry"]
-pub extern "C" fn _start() -> ! {
+include!("../../user-entry.rs");
+extern "C" fn main_entry() -> ! {
     let _ = &APP_NOTE;
     let m = unsafe { &mut *core::ptr::addr_of_mut!(MEM) };
 

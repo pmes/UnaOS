@@ -1067,8 +1067,8 @@
   > and it is what `BGRUN-ST` leg 3 rests on. It also puts its pid on screen, which is what makes the TAB
   > walk checkable against `jobs`.
   - **`crates/user-stat` → `STAT.ELF`** is that app: a static ELF64 EL0 program built and staged exactly
-    like `VUG.ELF` (own workspace + `user-stat.ld` PHDRS: R+X text, R+W data; `arroyo kernel8` builds it,
-    checks the ELF magic and the 16 KiB `USER_REGION_SIZE` bound, and copies it to the FAT staging dir).
+    like `VUG.ELF`: its own workspace, linked position-independent and placed in the ELF window by the loader
+    (NATIVEPIE, SR11077), copied to the FAT staging dir.
     ~8.5 KiB. It creates one 128x128 window (`SYS_WIN_CREATE`, the same one-slot geometry UVUG negotiates),
     and each frame repaints its **own pid in large digits** (from `SYS_GETINFO`), a **frame counter** and a
     **sweep block**, then `SYS_WIN_PRESENT`s and `SYS_SLEEP_MS(50)`s (~20 fps; on metal that is a real timed
@@ -4123,6 +4123,51 @@ does. Named after the spawn and after the icon lookup, as it was, a child that a
 Witness: `tests waitpid` (`kernel/src/waitpidwit.rs`) starts `apps/WAITPID.ELF`, which is the parent and every child →
 `:: WAITPID: zero=ok … killwait=ok parks=<n> live=<a>/<b> -> PASS ::`; a leg that did not run makes it `NOT RUN`.
 
+## CHILDIO — starting a program with all that concerns it, pipes, waiting for several, being asked to stop (2026-12-31, both arches; SR11220)
+
+`kernel/src/childio.rs` and `kernel/src/stop.rs`, one body for both processors. The words of each call are una-abi's SPAWNREQ
+block; the rules that need no kernel are host-tested in `pipe_core`, `poll_core`, `spawn_core` and `stop_core`.
+
+- **83 `SYS_SPAWN_REQ`** starts a program from a `SpawnReq`: path, words, variables, working folder, and the handles that
+  become its 0, 1 and 2. The longer request (`SpawnReqExtra`) names more handles, each with its number in the child. The
+  child has those and no other. Everything is looked at before anything is started. Words and variables together may be 2 MiB.
+- **84 `SYS_PIPE`** makes a pipe of 64 KiB, on the budget of the program that made it. Writing waits for room and loses
+  nothing. The end comes when the last handle of the other side is closed, also by the end of a killed program.
+- **89 `SYS_POLL`** waits until one of up to 1024 handles is ready, or for a time.
+- **85 `SYS_STOP_HANDLE`, 86 `SYS_STOP`**: being asked to stop, and asking.
+
+**A console is shared, not copied.** A child given its parent's console writes where the parent's own output goes and reads
+what is typed to the parent. When that program has ended, a read of its console is at the end.
+
+**Sleep.** Each program has one count of events and sleeps on it in the futex table. An object keeps the set of programs that
+wait on it. Whoever changes it takes the set under its lock, raises their counts and wakes them, so no change is slept through.
+
+**Asked to stop.** Ctrl-C and `SYS_STOP` reach a program and every program that descends from it. One that has a stop handle
+open is told: each read gives the number of one request, so a second request differs from the first. Every other one is ended as
+by `SYS_KILL`. The kernel knows each running program's parent; when a program ends, its children become its parent's, so a
+descendant stays one. All of them are marked in one step before the first is ended, and a child that a marked program still
+starts is marked with it. Ctrl-C does this in the x86 kernel shell for the program `run` waits for, in the terminal and in
+Una's console for the newest job. The typed `kill` is still the end of one program. The aarch64 kernel shell has no key that
+reaches a running foreground program: its shell does not run on a task of its own.
+
+**What a console is (88 `SYS_CONSOLE_SIZE`, 146 `SYS_CONSOLE_SET_SIZE`).** The output of a program started with SPAWN_PIPE goes to
+its launcher. Whether that is a terminal only the launcher knows, so only the launcher can say it, with 146: before the start (`pid` 0,
+for all it starts from then on) or later for one of its children. Until then the handle is a plain pipe: `SYS_FILE_STAT` says
+FILE_KIND_PIPE and 88 answers -ENOTTY. After it, both see a console of that size, and so does every program that shares it. A program
+cannot say it of itself. Midden says it for each start, but not for a stage whose output the next stage takes; Una's console says it at
+its first picture and when the pane changes. A program started without a pipe writes to the kernel's console and gets its size, 0 before
+the first picture. Handle 0 of a later pipeline stage answers as its output does: a program cannot see there that its input is a stage.
+
+**The machine's name (99 `SYS_HOST_NAME`).** `kernel/src/hostname.rs` is the one source for the call, the status strip and the name
+service. No machine has a name of its own yet; one would be kept in `/system`, beside `USERS.DAT`, as it is the machine's and no person's.
+
+**A program's own path.** The one body on each processor that starts a program from a file takes the path and fills START_PROGRAM before
+the program can run: `run`, `bg`, a bare name, the dock, Quarry, the login's Holocron, the desktop's own programs, 21 and 83. An image
+that is no file (the built-in test images) has none, and the call answers -ENOENT.
+
+Witness: `tests childio` (`kernel/src/waitpidwit.rs`, the program is WAITPID.ELF) →
+`:: CHILDIO: full=ok … told=ok untold=ok ctrlc=ok -> PASS ::`; on aarch64 the line says `ctrlc=no-such-key-here`.
+
 ## NATIVETHREADS — threads of a native program (2026-12-31, x86 and aarch64; SR11180)
 
 What Rust's std asks of a kernel for threads. The bodies are `kernel/src/threads.rs`, one for both arches; the waits are
@@ -4142,8 +4187,27 @@ through the sleeping tasks themselves, so a sleep allocates nothing. A queue onc
 **A program's end reaches all its threads.** x86 marks the slot (`SLOT_DOOMED`). aarch64 marks the ASID at its generation
 (`ASID_DOOMED`): the mark cannot meet the ASID's next tenant, and it needs no row in the table of kill requests.
 
-How many threads: x86, as many as memory gives kernel stacks (`-EAGAIN` below 16 MiB of free heap). aarch64, the guarded
-kernel-stack slots: 128 for all programs together, `-EAGAIN` beyond.
+How many threads: x86, as many as memory gives kernel stacks (`-EAGAIN` below 16 MiB of free heap). aarch64 has 128 static
+guarded kernel stacks and then takes granules of 2 MiB, 36 guarded stacks each, from the frames pool (`kstackmore.rs`): 56.9 KiB a
+thread, so 1 GiB of memory carries 18432 of them. Beyond memory: `-EAGAIN`.
 
 Witness: `tests nativethreads` runs `apps/NATIVE.ELF` four times →
-`:: NATIVETHREADS: parts=0x7ff/0x7ff exit=77 fault=1 last=0 back=4/4 queue=40/40 ms=<n> -> PASS ::`.
+`:: NATIVETHREADS: parts=0x7ff/0x7ff exit=77 fault=1 last=0 crowd=200/200 more=<n> guards=<n>/<n> asid=<1|-> back=4/4 queue=40/40 ms=<n> -> PASS ::`.
+
+## NATIVEMEMORY — memory by the page, maps of files, large programs (2026-12-31, x86 and aarch64; SR11181)
+
+The words of the calls are una-abi's NATIVEMEMORY block; the body is `kernel/src/usermap.rs`, the loader `kernel/src/bigimage.rs`.
+
+- **Where.** x86_64: 8 GiB to 512 GiB of the program's own entry of the top table, so nothing of the kernel or of another program
+  is near. aarch64: 483 to 512 GiB, because addresses have 39 bits and the machine's memory is mapped one to one below.
+- **95 `SYS_MAP`, 96 `SYS_UNMAP`, 97 `SYS_PROTECT`, 98 `SYS_MAP_FILE`.** The room is asked for when the rights are given and the
+  pages are filled when they are touched. Memory without rights is addresses only. A range may lie over several maps.
+- **Written memory that becomes code** is first nobody's to write on any core, then made ready in the instruction caches, then runs.
+- **A program of 4 MiB or more** is opened, not copied: its segments are maps of its file. Its relocations are written into its own
+  pages before it starts, and PT_GNU_RELRO is read-only after that.
+- **The first stack** is 8 MiB at the top of the area over a page that is never there, asked for as it grows; what declares less than
+  1 MiB in PT_GNU_STACK has that, whole, in its ELF window.
+- **A copy into memory that another thread takes away** ends in a page of the program's own that nobody reads (`Space::sink`).
+
+Witness: `tests nativememory` runs `apps/MEMORY.ELF` four times →
+`:: NATIVEMEMORY: parts=0x7ff/0x7ff write=1 reserved=1 deep=1 file=<bytes> back=4/4 lost=<KiB> ms=<n> -> PASS ::`.

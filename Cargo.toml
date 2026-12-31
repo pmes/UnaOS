@@ -18,6 +18,7 @@ members = [
     "unaos/libs/sys/palette_core", # PALETTECORE (B559): the one no_std palette table the kernel and the four ring-3 programs link
     "unaos/libs/sys/budget_core", # BUDGETCORE (SR10636): what one reader of a stranger's file may make, hold and do; no_std, zero deps, every picture and film core asks it
     "unaos/libs/sys/pipe_core", # PIPECORE: one pipe between programs (its bytes, who holds its ends, who has to wait); no_std, zero deps
+    "unaos/libs/sys/stop_core", # STOPCORE: which running programs descend from which, and who is told and who is ended when one is asked to stop; no_std, zero deps
     "unaos/libs/sys/poll_core", # POLLCORE: waiting until one of several handles is ready: the order of looking, telling and sleeping; no_std, zero deps
     "unaos/libs/sys/spawn_core", # SPAWNCORE: SYS_SPAWN_REQ's request read out of the caller's memory; no_std, una-abi only
     "unaos/libs/sys/keyname_core", # KEYNAMECORE (SR1399): the names of keys as a ring-3 program receives them (ring byte <-> key + modifiers, the named keys' GTK / AppKit / ring names); timeline_core::keys re-exports it
@@ -47,6 +48,7 @@ members = [
     "unaos/libs/sys/type_core", # TYPECORE (B450): the one extension-to-MIME table, sniff order and ELF split both rings read
     "unaos/libs/sys/type_registry_core", # CARDREGISTRY (B833): the FILETYPES facts, built-in blocks and stamp the kernel and tools/unafs share
     "unaos/libs/sys/ldso_core", # SELFBUILD6 (B360): the dynamic loader core the kernel shim and the host runner share
+    "unaos/libs/sys/dynobj_core", # DYNLOAD: the ELF core that the native loaders share (static PIE, shared objects)
     # VEINTLS (SR36): the ring-3 Vein library joins the host workspace so its offline TLS + Messages test runs here.
     "unaos/libs/sys/vein_ring3",
     "unaos/libs/media/audio_core",

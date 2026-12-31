@@ -566,9 +566,8 @@ fn now_unix() -> i64 {
 
 // ---- the program -----------------------------------------------------------------------------------------
 
-#[no_mangle]
-#[link_section = ".text.entry"]
-pub extern "C" fn _start() -> ! {
+include!("../../user-entry.rs");
+extern "C" fn main_entry() -> ! {
     let _ = &APP_NOTE;
     if una_abi::args().and_then(|a| arg(&a, 1)).as_deref() == Some("--kdf-selftest") {
         kdf_selftest();

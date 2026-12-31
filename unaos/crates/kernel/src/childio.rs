@@ -34,14 +34,13 @@ use crate::sync::Mutex;
 use crate::usermem::{self, Ask, Pool, What, Why};
 use crate::waitpid::Tenant;
 
-const ROWS: usize = SHARED_ROW + 1;
-pub(crate) type Rows = Watchers<{ ROWS.div_ceil(64) }>;
+pub const ROWS: usize = SHARED_ROW + 1;
+pub type Rows = Watchers<{ ROWS.div_ceil(64) }>;
 
 /// The events counted for each program.
 static EVENTS: [AtomicU32; ROWS] = [const { AtomicU32::new(0) }; ROWS];
 
-/// Everybody on the list looks again.
-pub(crate) fn wake(who: &Rows) {
+pub fn wake(who: &Rows) {
     for row in who.iter() {
         EVENTS[row].fetch_add(1, AcqRel);
         crate::arch::sched::futex_wake(crate::futex::kernel_key(EVENTS[row].as_ptr().cast()), usize::MAX);
@@ -441,6 +440,10 @@ fn sys_spawn_req(c: &Caller, me: Tenant, launch: Launch, va: u64, size: u64) -> 
 /// The calls of una-abi's SPAWNREQ block. `me` is the calling program.
 pub fn syscall(nr: u64, a: [u64; 4], c: &Caller, me: Tenant, launch: Launch) -> i64 {
     let r = match nr {
+        SYS_HOST_NAME => {
+            let n = crate::hostname::get().as_bytes();
+            c.give_out(a[0], &n[..n.len().min(usize::try_from(a[1]).unwrap_or(usize::MAX))]).map(|()| n.len() as i64)
+        }
         _ if me.0 == SHARED_ROW => Err(EACCES), // the shared window has no handles of one program
         SYS_SPAWN_REQ => {
             let mut r = Err(EAGAIN);
@@ -448,6 +451,10 @@ pub fn syscall(nr: u64, a: [u64; 4], c: &Caller, me: Tenant, launch: Launch) -> 
             r
         }
         SYS_PIPE => sys_pipe(c, a[0]),
+        SYS_STOP_HANDLE => crate::stop::sys_stop_handle(c, me),
+        SYS_STOP => crate::stop::sys_stop(me, a[0]),
+        SYS_CONSOLE_SIZE => handle::get(c.row, a[0]).and_then(|o| o.size(c)).map(|s| s as i64),
+        SYS_CONSOLE_SET_SIZE => crate::pipe::set_window(me, a[0], a[1], |row, life| crate::arch::syscall::slot_gen(row) == life).map(|()| 0),
         SYS_POLL => sys_poll(c, a[0], a[1], a[2]),
         _ => Err(ENOSYS),
     };

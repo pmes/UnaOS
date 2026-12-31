@@ -1,0 +1,5 @@
+# The same source gives the same bytes: lld writes the link time, and a debug id made from a PDB that lies in rustc's random
+# temporary folder. /Brepro makes the time a hash of the file, /DEBUG:NONE leaves the PDB out; one of them alone is not enough.
+# Every build of the loader starts in this folder (unaos/arroyo, builder). A RUSTFLAGS variable would replace this.
+[target.'cfg(target_os = "uefi")']
+rustflags = ["-C", "link-arg=/Brepro", "-C", "link-arg=/DEBUG:NONE"]

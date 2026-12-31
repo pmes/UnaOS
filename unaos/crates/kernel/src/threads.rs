@@ -42,14 +42,47 @@ fn free_row(rows: &mut Vec<Option<Row>>) -> Option<usize> {
     Some(rows.len() - 1)
 }
 
-/// The caller has checked `entry` and `sp`. `cpu` is a core or `CPU_AUTO`.
-pub fn start(entry: u64, sp: u64, arg: u64, tp: u64, cpu: usize) -> i64 {
+/// What the kernel unmaps when a thread ends: the thread, its program, the pages.
+struct Leave {
+    tid: u64,
+    owner: usize,
+    tenant: u64,
+    map: (u64, u64),
+}
+static LEAVES: Mutex<Vec<Leave>> = Mutex::new(Vec::new());
+
+/// The calling thread ends and its program goes on: it is off its stack, so the memory it named goes. Before the thread's
+/// end is told to who joins it.
+pub fn leaving() {
+    let (Some((owner, tenant)), Some(tid)) = (syscall::thread_home(), sched::current_id()) else { return };
+    let map = {
+        let mut v = LEAVES.lock();
+        v.iter().position(|l| l.tid == tid && l.owner == owner && l.tenant == tenant).map(|i| v.swap_remove(i).map)
+    };
+    if let Some((addr, len)) = map {
+        crate::usermap::sys_unmap(addr, len);
+    }
+}
+
+/// The caller has checked `entry` and `sp`. `cpu` is a core or `CPU_AUTO`. `map` is what goes with the thread, len 0 = nothing.
+pub fn start(entry: u64, sp: u64, arg: u64, tp: u64, cpu: usize, map: (u64, u64)) -> i64 {
     let Some((owner, tenant)) = syscall::thread_home() else {
         return EINVAL; // the shared window has no address space of its own
     };
     let mut rows = ROWS.lock();
     let Some(i) = free_row(&mut rows) else { return EAGAIN };
+    // Held until the new thread is written down: it may end before this call does, and then waits for it in `leaving`.
+    let mut leaves = LEAVES.lock();
+    if map.1 != 0 {
+        leaves.retain(|l| syscall::slot_gen(l.owner) == l.tenant);
+        if leaves.try_reserve(1).is_err() {
+            return EAGAIN;
+        }
+    }
     let Some(join) = syscall::thread_spawn(entry, sp, arg, tp, cpu) else { return EAGAIN };
+    if map.1 != 0 {
+        leaves.push(Leave { tid: join.id(), owner, tenant, map });
+    }
     rows[i] = Some(Row { owner, tenant, join, joining: false });
     i as i64
 }
@@ -65,14 +98,13 @@ pub fn sys_thread_start(desc: u64, len: u64) -> i64 {
     }
     // SAFETY: seven u64s, any bytes are a value.
     let d: ThreadStart = unsafe { core::ptr::read_unaligned(b.as_ptr().cast()) };
-    // The map fields need SYS_MEM_MAP, which this kernel does not have yet: nothing it gave out can be named here.
-    if d.flags != 0 || d.tp >= THREAD_PTR_END || d.map_len != 0 {
+    if d.flags != 0 || d.tp >= THREAD_PTR_END || (d.map_len != 0 && !crate::usermap::mapped(d.map_addr, d.map_len)) {
         return EINVAL;
     }
     if d.sp & 15 != 0 || !syscall::thread_memory_ok(d.entry, d.sp) {
         return EFAULT;
     }
-    start(d.entry, d.sp, d.arg, d.tp, sched::CPU_AUTO)
+    start(d.entry, d.sp, d.arg, d.tp, sched::CPU_AUTO, (d.map_addr, d.map_len))
 }
 
 /// The caller's row `handle`, if nobody joins it yet.

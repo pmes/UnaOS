@@ -266,7 +266,7 @@ fn run_once(img: &[u8], path: &str) -> &'static str {
     #[cfg(any(target_arch = "x86_64", feature = "aarch64_el0"))]
     {
         use crate::arch::syscall::{self as sc, BgPoll};
-        let (pid, slot, _) = match sc::spawn_user_image_bg_argv(img, &[path, "-c", "help"]) {
+        let (pid, slot, _) = match sc::spawn_program(path, img, &[path, "-c", "help"]) {
             Ok(t) => t,
             Err(e) => {
                 serial_println!("[uninstall] fixture spawn refused ({})", e);

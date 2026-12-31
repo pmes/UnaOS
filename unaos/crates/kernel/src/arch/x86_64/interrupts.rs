@@ -511,6 +511,12 @@ extern "x86-interrupt" fn page_fault_handler(
                 core::arch::asm!("swapgs", options(nostack, preserves_flags));
                 return;
             }
+            // NATIVEMEMORY: a page of the program's maps or of its stack is filled at its first touch. Bits 1 and 4 of
+            // the code: a write, a fetch.
+            if crate::usermap::fault(cr2, error_code.bits() & 2 != 0, error_code.bits() & 16 != 0) {
+                core::arch::asm!("swapgs", options(nostack, preserves_flags));
+                return;
+            }
             ring3_fault_kill(
                 VEC_PF,
                 error_code.bits(),
@@ -518,6 +524,10 @@ extern "x86-interrupt" fn page_fault_handler(
                 cr2,
             );
         }
+    }
+    // NATIVEMEMORY: a system call's copy met a page that another thread of the program took away meanwhile.
+    if crate::usermap::kernel_fault(cr2, error_code.bits() & 2 != 0) {
+        return;
     }
     super::stackguard::on_kernel_fault(cr2, stack_frame.instruction_pointer.as_u64(), false); // SMALLFIX M6 (STACKGUARD): a CPL-0 #PF in the current task's guard page halts THAT task (never returns); anything else falls through.
     // CPL-0 page fault: a kernel bug — fatal.

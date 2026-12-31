@@ -889,7 +889,7 @@ impl App {
         let r = R_CON;
         self.fill(r, th.con_bg);
         let cols = self.cols_in(r.w);
-        self.con.cols = cols;
+        self.con.shown(cols, ((r.h - lh - 2 - 6) / lh).max(1) as usize);
         // The prompt line at the bottom; the scrollback fills upward from it (MIDDEN.ELF's paint).
         let py = r.y + r.h - lh - 2;
         let prompt = alloc::format!("{}> ", self.con.cwd);
@@ -978,9 +978,8 @@ fn workspace() -> (String, Option<String>) {
     }
 }
 
-#[no_mangle]
-#[link_section = ".text.entry"]
-pub extern "C" fn _start() -> ! {
+include!("../../user-entry.rs");
+extern "C" fn main_entry() -> ! {
     let _ = &APP_NOTE;
     let base = landmark_base();
     let win = sys(SYS_WIN_CREATE, W as u64, H as u64, 0, 0);

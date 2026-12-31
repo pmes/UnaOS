@@ -944,7 +944,7 @@ pub fn desktop_app_service() {
     // cannot read it. The window this replaces was `KERNEL_OWNER_DESKTOP` and was outside the focus
     // ring by construction; this is that property carried across the eviction. The app stays
     // hittable and stays in the TAB ring — only the automatic grant is withheld.
-    match crate::arch::syscall::spawn_user_image_bg_no_autofocus(&bytes) {
+    match crate::arch::syscall::spawn_user_image_bg_no_autofocus(&alloc::format!("/apps/{}", DESKTOP_APP), &bytes) {
         Ok((pid, slot, entry)) => {
             // Register it in the shell's job table, under the same canonical path a typed launch
             // would record. `jobs` must list the desktop app and `kill <pid>` must reach it: the

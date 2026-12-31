@@ -144,9 +144,8 @@ impl Line {
     }
 }
 
-#[no_mangle]
-#[link_section = ".text.entry"]
-pub extern "C" fn _start() -> ! {
+include!("../../user-entry.rs");
+extern "C" fn main_entry() -> ! {
     if una_abi::args().and_then(|a| a.get(1)) == Some(b"fpu".as_slice()) {
         fpu_verb(); // FPU (B666): never returns
     }

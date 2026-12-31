@@ -11,6 +11,13 @@
 //!   late         sleep 200 ms, write one byte to 1, sleep 200 ms, end
 //!   pass <part>  start `<part>` with this program's own 0, 1 and 2, and end as it ended
 //!   extra        copy 7 to 40; end with 0 if 41 is the only other handle besides 0, 1 and 2, all null
+//!   hold         write "h" to 1 and stay
+//!   told         start `hold` with this program's 1, and one with its 2 by an `orphan` that ends; say "r"; then a
+//!                digit for each request to stop, and end with the number of the second; before it, that its own `hold` was ended
+//!   orphan       start `hold` with this program's 1 and end
+//!   untold       open a stop handle and close it, start `hold` with this program's 1, say "r" and stay
+//!   once         open a stop handle, wait for one request, end with 40 + its number
+//!   size         end with the size of its 1 and 2, PLAIN if they are a plain pipe; `size turn plain|window`: with the size that comes after that
 //!   see          end with 0 if it was started as leg `started` says; else with the number of the first thing that is not so
 
 use super::{arg, exit, nap, now, sys, wait, Line, Leg, COULD_NOT, PATH};
@@ -66,11 +73,15 @@ fn at(b: &[u8]) -> SpawnArg {
 fn request<'a>(words: &'a [SpawnArg], env: &'a [SpawnArg], cwd: &'a [u8], stdio: [u64; 3]) -> SpawnReq {
     SpawnReq {
         path: at(PATH), args: words.as_ptr() as u64, args_len: words.len() as u64, env: env.as_ptr() as u64, env_len: env.len() as u64,
-        cwd: at(cwd), stdio, extra: 0, extra_len: 0,
+        cwd: at(cwd), stdio,
     }
 }
 fn ask(r: &SpawnReq) -> i64 {
     sys(SYS_SPAWN_REQ, r as *const SpawnReq as u64, SPAWN_REQ_LEN as u64, 0, 0)
+}
+fn ask_extra(req: SpawnReq, extra: &[SpawnHandle]) -> i64 {
+    let r = SpawnReqExtra { req, extra: extra.as_ptr() as u64, extra_len: extra.len() as u64 };
+    sys(SYS_SPAWN_REQ, &r as *const SpawnReqExtra as u64, SPAWN_REQ_EXTRA_LEN as u64, 0, 0)
 }
 
 /// Start the part `words` with these handles. The pid, `None` if it did not start.
@@ -277,7 +288,7 @@ fn leg_extra() -> Leg {
     let ([r0, w0], [r1, w1]) = (pipe()?, pipe()?);
     let v = [at(b"waitpid"), at(b"extra")];
     let more = [SpawnHandle { child: 40, handle: w1 }, SpawnHandle { child: 7, handle: r0 }, SpawnHandle { child: 41, handle: w1 }];
-    let pid = ask(&SpawnReq { extra: more.as_ptr() as u64, extra_len: 3, ..request(&v, &[], b"/", [HANDLE_NULL; 3]) });
+    let pid = ask_extra(request(&v, &[], b"/", [HANDLE_NULL; 3]), &more);
     if pid <= 0 {
         Line::new().put(b"[childio] leg=extra spawn refused rc=").dec(pid).flush();
         return None;
@@ -290,9 +301,64 @@ fn leg_extra() -> Leg {
     close(r1);
     let e = ended(pid);
     let v = [at(b"waitpid"), at(b"exit"), at(b"0")];
-    let r = SpawnReq { extra: 8, extra_len: 1, ..request(&v, &[], b"/", [HANDLE_NULL; 3]) }; // not looked at
-    let old = sys(SYS_SPAWN_REQ, &r as *const SpawnReq as u64, SPAWN_REQ_LEN_1 as u64, 0, 0);
+    let r = SpawnReqExtra { req: request(&v, &[], b"/", [HANDLE_NULL; 3]), extra: 8, extra_len: 0 }; // not looked at
+    let old = sys(SYS_SPAWN_REQ, &r as *const SpawnReqExtra as u64, SPAWN_REQ_EXTRA_LEN as u64, 0, 0);
     Some(sent == 0 && ok && e == (WAIT_EXITED, 0) && old > 0 && ended(old) == (WAIT_EXITED, 0))
+}
+
+/// One byte of `h`, 0 if there is none.
+fn byte(h: u64) -> u8 {
+    let mut b = [0];
+    if read(h, &mut b) == 1 { b[0] } else { 0 }
+}
+
+/// Asked to stop: the program that wants to be told is told, each time; what it started is ended, also what a program
+/// between them, that has ended, had started.
+fn leg_told() -> Leg {
+    let ([r, w], [r2, w2]) = (pipe()?, pipe()?);
+    let pid = start(&[b"told"], [HANDLE_NULL, w, w2])?;
+    close(w);
+    close(w2);
+    let mut up = [byte(r), byte(r)]; // its own `hold`, and itself, in either order
+    up.sort_unstable();
+    let far = byte(r2);
+    let first = sys(SYS_STOP, pid as u64, 0, 0, 0);
+    let one = byte(r);
+    let gone = is_all(r2, b""); // the far one held the last writing end
+    let held = byte(r);
+    let lives = wait(pid, WAIT_NOHANG).0 == EAGAIN;
+    let second = sys(SYS_STOP, pid as u64, 0, 0, 0);
+    let two = byte(r);
+    let e = ended(pid);
+    close(r);
+    close(r2);
+    Line::new().put(b"[childio] leg=told up=").put(&up).put(b" far=").put(&[far]).put(b" rc=").dec(first).put(b",").dec(second).put(b" said=")
+        .put(&[one, held, two]).put(b" gone=").dec(gone as i64).put(b" lives=").dec(lives as i64).put(b" exit=").hex(e.1).flush();
+    Some(up == *b"hr" && far == b'h' && (first, second) == (0, 0) && [one, held, two] == *b"1k2" && gone && lives && e == (WAIT_EXITED, 2))
+}
+
+/// A program that is not told, or no longer, is ended with all it started; and who may ask.
+fn leg_untold() -> Leg {
+    let [r, w] = pipe()?;
+    let pid = start(&[b"untold"], [HANDLE_NULL, w, HANDLE_NULL])?;
+    close(w);
+    let up = [byte(r), byte(r)];
+    let rc = sys(SYS_STOP, pid as u64, 0, 0, 0);
+    let gone = is_all(r, b"");
+    close(r);
+    let e = ended(pid);
+    let after = sys(SYS_STOP, pid as u64, 0, 0, 0);
+    let me = sys(SYS_QUERY_NUM, QUERY_PID, 0, 0, 0);
+    let own = sys(SYS_STOP, me as u64, 0, 0, 0);
+    let done = start(&[b"hold"], [HANDLE_NULL; 3])?;
+    let k = kill(done);
+    nap(300);
+    let over = sys(SYS_STOP, done as u64, 0, 0, 0);
+    let f = ended(done);
+    Line::new().put(b"[childio] leg=untold rc=").dec(rc).put(b" gone=").dec(gone as i64).put(b" kind=").dec(e.0 as i64).put(b" after=").dec(after)
+        .put(b" own=").dec(own).put(b" over=").dec(over).flush();
+    Some(up.contains(&b'h') && up.contains(&b'r') && rc == 0 && gone && e == (WAIT_KILLED, 0) && after == ECHILD && own == ECHILD
+        && k == 0 && over == ESRCH && f == (WAIT_KILLED, 0))
 }
 
 /// What a wrong request answers; nothing is started.
@@ -306,13 +372,13 @@ fn leg_refused() -> Leg {
         }
         rc == want
     };
-    let extra = |l: &[SpawnHandle]| ask(&SpawnReq { extra: l.as_ptr() as u64, extra_len: l.len() as u64, ..good() });
+    let extra = |l: &[SpawnHandle]| ask_extra(good(), l);
     let h = |child, handle| SpawnHandle { child, handle };
     let r = good();
     let size = sys(SYS_SPAWN_REQ, &r as *const SpawnReq as u64, SPAWN_REQ_LEN as u64 - 8, 0, 0);
     Some(
         is(b"size", size, EINVAL)
-            & is(b"pointer", sys(SYS_SPAWN_REQ, 8, SPAWN_REQ_LEN as u64, 0, 0), EFAULT)
+            & is(b"pointer", sys(SYS_SPAWN_REQ, 8, SPAWN_REQ_EXTRA_LEN as u64, 0, 0), EFAULT)
             & is(b"handle", ask(&request(&v, &[], b"/", [0, 999, 0])), EBADF)
             & is(b"variable", ask(&request(&v, &[at(b"=x")], b"/", null)), EINVAL)
             & is(b"no-folder", ask(&request(&v, &[], b"/not-there", null)), ENOENT)
@@ -369,10 +435,78 @@ fn leg_console() -> Leg {
     Some(typed == 6 && &b[..n] == b"say: hello\n" && e == (WAIT_EXITED, 0))
 }
 
+/// `size` was told a plain pipe.
+const PLAIN: u64 = 0xF1A1;
+const fn shows(cols: u64, rows: u64) -> u64 {
+    cols | rows << 32
+}
+
+/// Start `words` by SYS_SPAWN_PATH with a pipe, tell it `then` once it runs, and wait for its end.
+fn piped(words: &[&[u8]], then: Option<u64>) -> Option<(u32, u64)> {
+    let mut v = [at(b"waitpid"); 4];
+    for (to, w) in v[1..].iter_mut().zip(words) {
+        *to = at(w);
+    }
+    let pid = sys(SYS_SPAWN_PATH, PATH.as_ptr() as u64, PATH.len() as u64, v.as_ptr() as u64, (words.len() + 1) as u64 | SPAWN_PIPE);
+    if pid <= 0 {
+        return None;
+    }
+    if let Some(size) = then {
+        nap(200);
+        if sys(SYS_CONSOLE_SET_SIZE, pid as u64, size, 0, 0) != 0 {
+            return Some((u32::MAX, 0));
+        }
+    }
+    let e = ended(pid);
+    let mut b = [0u8; 16];
+    while sys(SYS_PIPE_READ, pid as u64, b.as_mut_ptr() as u64, 16, 0) != 0 {
+        nap(5);
+    }
+    Some(e)
+}
+
+/// A program's console: a plain pipe, until its launcher says it is a window; then that window's size, also for a child's child.
+fn leg_window() -> Leg {
+    let size = |h: u64| sys(SYS_CONSOLE_SIZE, h, 0, 0, 0);
+    let set = |pid: u64, size: u64| sys(SYS_CONSOLE_SET_SIZE, pid, size, 0, 0);
+    let (a, b) = (shows(132, 43), shows(90, 20));
+    let before = piped(&[b"size"], None)?;
+    let ok = set(0, a);
+    let first = piped(&[b"size"], None)?;
+    let below = piped(&[b"pass", b"size"], None)?;
+    let turned = piped(&[b"size", b"turn", b"window"], Some(b))?;
+    let off = set(0, 0);
+    let after = piped(&[b"size"], None)?;
+    let late = piped(&[b"size", b"turn", b"plain"], Some(a))?;
+    let [r, w] = pipe()?;
+    let bad = [size(w), size(999), set(1 << 40, a), set(0, 1 << 16)];
+    close(r);
+    close(w);
+    Line::new().put(b"[childio] leg=window before=").hex(before.1).put(b" first=").hex(first.1).put(b" below=").hex(below.1).put(b" turned=").hex(turned.1)
+        .put(b" after=").hex(after.1).put(b" late=").hex(late.1).put(b" own=").hex(size(1) as u64).flush();
+    let is = |e: (u32, u64), s: u64| e == (WAIT_EXITED, s);
+    Some(is(before, PLAIN) && is(first, a) && is(below, a) && is(turned, b) && is(after, PLAIN) && is(late, a) && (ok, off) == (0, 0)
+        && bad == [ENOTTY, EBADF, ECHILD, EINVAL] && size(1) >= 0)
+}
+
+/// The machine's name, whole and cut; and this program's own path, which the kernel started, not SYS_SPAWN_REQ.
+fn leg_named() -> Leg {
+    let mut b = [b'#'; HOST_NAME_MAX + 1];
+    let whole = sys(SYS_HOST_NAME, b.as_mut_ptr() as u64, b.len() as u64, 0, 0);
+    let n = whole.clamp(0, HOST_NAME_MAX as i64) as usize;
+    let good = n > 0 && core::str::from_utf8(&b[..n]).is_ok() && !b[..n].contains(&0) && b[n] == b'#';
+    let mut c = [b'#'; 4];
+    let cut = sys(SYS_HOST_NAME, c.as_mut_ptr() as u64, 3, 0, 0);
+    let bad = sys(SYS_HOST_NAME, 8, 3, 0, 0);
+    let path = started_with(START_PROGRAM) == PATH;
+    Line::new().put(b"[childio] leg=named name=").put(&b[..n]).put(b" cut=").dec(cut).put(b" bad=").dec(bad).put(b" path=").dec(path as i64).flush();
+    Some(whole > 3 && good && cut == whole && c[..3] == b[..3] && c[3] == b'#' && bad == EFAULT && path)
+}
+
 pub fn legs() -> ! {
     // In the order of their bits; `tests childio` names them in the same order.
-    let legs: [fn() -> Leg; 12] = [
-        leg_full, leg_apart, leg_closed, leg_gone, leg_broken, leg_inherit, leg_poll, leg_started, leg_refused, leg_killed, leg_console, leg_extra,
+    let legs: [fn() -> Leg; 16] = [
+        leg_full, leg_apart, leg_closed, leg_gone, leg_broken, leg_inherit, leg_poll, leg_started, leg_refused, leg_killed, leg_console, leg_extra, leg_told, leg_untold, leg_window, leg_named,
     ];
     let (mut ran, mut passed) = (0u64, 0u64);
     for (i, f) in legs.iter().enumerate() {
@@ -423,6 +557,37 @@ fn see() -> u64 {
         },
     ];
     checks.iter().position(|c| !c()).map_or(0, |i| i as u64 + 1)
+}
+
+/// The number of the next request to stop.
+fn request_of(h: u64) -> u64 {
+    let mut b = [0u8; 16];
+    if read(h, &mut b) == STOP_REQUEST_LEN as i64 { u64::from_le_bytes([b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]]) } else { 0 }
+}
+
+fn told() -> ! {
+    let h = sys(SYS_STOP_HANDLE, 0, 0, 0, 0) as u64;
+    let same = sys(SYS_STOP_HANDLE, 0, 0, 0, 0) as u64;
+    let mut i = [item(h, POLL_READ)];
+    let quiet = kind(h) == FILE_KIND_STOP as i64 && read(h, &mut [0; 7]) == EINVAL && write(h, b"x") == EBADF && poll(&mut i, 0) == 0;
+    let near = start(&[b"hold"], [0, 1, 0]);
+    let far = start(&[b"orphan"], [0, 2, 0]);
+    let (Some(near), Some(far), true) = (near, far, quiet) else { exit(COULD_NOT) };
+    if ended(far) != (WAIT_EXITED, 0) {
+        exit(COULD_NOT)
+    }
+    close(2);
+    write_all(1, b"r");
+    if poll(&mut i, 20_000_000_000) != 1 {
+        exit(COULD_NOT)
+    }
+    let one = request_of(h);
+    write_all(1, &[b'0' + one as u8]);
+    write_all(1, if ended(near) == (WAIT_KILLED, 0) { b"k" } else { b"!" });
+    close(h); // the other handle keeps it told
+    let two = request_of(same);
+    write_all(1, &[b'0' + two as u8]);
+    exit(two)
 }
 
 /// A child's part, if `part` is one of these.
@@ -491,6 +656,43 @@ pub fn part(part: &[u8]) {
                     _ => exit(COULD_NOT),
                 }
             }
+        }
+        b"hold" => {
+            write_all(1, b"h");
+            loop {
+                nap(1000);
+            }
+        }
+        b"orphan" => exit(start(&[b"hold"], [0, 1, 0]).map_or(COULD_NOT, |_| 0)),
+        b"told" => told(),
+        b"untold" => {
+            let ok = close(sys(SYS_STOP_HANDLE, 0, 0, 0, 0) as u64) == 0 && start(&[b"hold"], [0, 1, 0]).is_some();
+            write_all(1, if ok { b"r" } else { b"!" });
+            loop {
+                nap(1000);
+            }
+        }
+        b"once" => exit(40 + request_of(sys(SYS_STOP_HANDLE, 0, 0, 0, 0) as u64)),
+        b"size" => {
+            let size = || {
+                let s = [sys(SYS_CONSOLE_SIZE, 1, 0, 0, 0), sys(SYS_CONSOLE_SIZE, 2, 0, 0, 0)];
+                match (s, kind(1) as u32) {
+                    ([ENOTTY, ENOTTY], FILE_KIND_PIPE) => PLAIN,
+                    ([a, b], FILE_KIND_CONSOLE) if a == b && a >= 0 => a as u64,
+                    _ => exit(COULD_NOT),
+                }
+            };
+            if arg(2) == b"turn" {
+                let old = if arg(3) == b"plain" { PLAIN } else { shows(132, 43) };
+                for _ in 0..500 {
+                    if size() != old {
+                        exit(size())
+                    }
+                    nap(10);
+                }
+                exit(COULD_NOT)
+            }
+            exit(size())
         }
         b"see" => exit(see()),
         _ => {}
