@@ -3041,3 +3041,4 @@ BOOT GUIDE SCREENS: 1 first-user form (name, password, again). 2 "Your recovery 
 == MEMORY builder: AVX 880dc2b1f + CPU count d4b76bf0a (NOT yet on the remote): NATIVEAVX PASS, FPU PASS, NATIVETHREADS PASS cpus=5/6 on x86. Accounting begun on merged tip. Sent (283). Next (284). ==
 == TOOLCHAIN: flipped toolchain built from 2a3561b476 (290 s); boot folders remade, 12 per arch, sums checked by seat; stage 1 from 2613d2a414 compiling. CLOUD (402),(403) read (11995). Sent (284). Next (285). ==
 == CLOUD (404),(405) read (12045): Rust static PIE flip rustctarget b7308729b4. SEAT: build 4 from b7308729b4 in own folder after build 3; stage 1 2613d2a414 only for kernel comparison. Sent (285). Next (286). ==
+== CLOUD (406),(407) read (12074): build 4 NOT from b7308729b4 (std lacks unset-clock mend + 147); sha to come; toolchain builder told to hold build 4. ==
