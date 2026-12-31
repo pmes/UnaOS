@@ -72,11 +72,15 @@ fn at(b: &[u8]) -> SpawnArg {
 fn request<'a>(words: &'a [SpawnArg], env: &'a [SpawnArg], cwd: &'a [u8], stdio: [u64; 3]) -> SpawnReq {
     SpawnReq {
         path: at(PATH), args: words.as_ptr() as u64, args_len: words.len() as u64, env: env.as_ptr() as u64, env_len: env.len() as u64,
-        cwd: at(cwd), stdio, extra: 0, extra_len: 0,
+        cwd: at(cwd), stdio,
     }
 }
 fn ask(r: &SpawnReq) -> i64 {
     sys(SYS_SPAWN_REQ, r as *const SpawnReq as u64, SPAWN_REQ_LEN as u64, 0, 0)
+}
+fn ask_extra(req: SpawnReq, extra: &[SpawnHandle]) -> i64 {
+    let r = SpawnReqExtra { req, extra: extra.as_ptr() as u64, extra_len: extra.len() as u64 };
+    sys(SYS_SPAWN_REQ, &r as *const SpawnReqExtra as u64, SPAWN_REQ_EXTRA_LEN as u64, 0, 0)
 }
 
 /// Start the part `words` with these handles. The pid, `None` if it did not start.
@@ -283,7 +287,7 @@ fn leg_extra() -> Leg {
     let ([r0, w0], [r1, w1]) = (pipe()?, pipe()?);
     let v = [at(b"waitpid"), at(b"extra")];
     let more = [SpawnHandle { child: 40, handle: w1 }, SpawnHandle { child: 7, handle: r0 }, SpawnHandle { child: 41, handle: w1 }];
-    let pid = ask(&SpawnReq { extra: more.as_ptr() as u64, extra_len: 3, ..request(&v, &[], b"/", [HANDLE_NULL; 3]) });
+    let pid = ask_extra(request(&v, &[], b"/", [HANDLE_NULL; 3]), &more);
     if pid <= 0 {
         Line::new().put(b"[childio] leg=extra spawn refused rc=").dec(pid).flush();
         return None;
@@ -296,8 +300,8 @@ fn leg_extra() -> Leg {
     close(r1);
     let e = ended(pid);
     let v = [at(b"waitpid"), at(b"exit"), at(b"0")];
-    let r = SpawnReq { extra: 8, extra_len: 1, ..request(&v, &[], b"/", [HANDLE_NULL; 3]) }; // not looked at
-    let old = sys(SYS_SPAWN_REQ, &r as *const SpawnReq as u64, SPAWN_REQ_LEN_1 as u64, 0, 0);
+    let r = SpawnReqExtra { req: request(&v, &[], b"/", [HANDLE_NULL; 3]), extra: 8, extra_len: 0 }; // not looked at
+    let old = sys(SYS_SPAWN_REQ, &r as *const SpawnReqExtra as u64, SPAWN_REQ_EXTRA_LEN as u64, 0, 0);
     Some(sent == 0 && ok && e == (WAIT_EXITED, 0) && old > 0 && ended(old) == (WAIT_EXITED, 0))
 }
 
@@ -370,13 +374,13 @@ fn leg_refused() -> Leg {
         }
         rc == want
     };
-    let extra = |l: &[SpawnHandle]| ask(&SpawnReq { extra: l.as_ptr() as u64, extra_len: l.len() as u64, ..good() });
+    let extra = |l: &[SpawnHandle]| ask_extra(good(), l);
     let h = |child, handle| SpawnHandle { child, handle };
     let r = good();
     let size = sys(SYS_SPAWN_REQ, &r as *const SpawnReq as u64, SPAWN_REQ_LEN as u64 - 8, 0, 0);
     Some(
         is(b"size", size, EINVAL)
-            & is(b"pointer", sys(SYS_SPAWN_REQ, 8, SPAWN_REQ_LEN as u64, 0, 0), EFAULT)
+            & is(b"pointer", sys(SYS_SPAWN_REQ, 8, SPAWN_REQ_EXTRA_LEN as u64, 0, 0), EFAULT)
             & is(b"handle", ask(&request(&v, &[], b"/", [0, 999, 0])), EBADF)
             & is(b"variable", ask(&request(&v, &[at(b"=x")], b"/", null)), EINVAL)
             & is(b"no-folder", ask(&request(&v, &[], b"/not-there", null)), ENOENT)
