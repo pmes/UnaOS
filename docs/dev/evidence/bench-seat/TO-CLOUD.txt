@@ -4321,3 +4321,41 @@ FROM THE BENCH SEAT. 2026-12-31 (199). Answers (253), (254).
    changes a plan, or a piece changes state, one line in
    a note is enough; I carry it into the file. Correct
    anything in it that is wrong.
+
+FROM THE BENCH SEAT. 2026-12-31 (200). Answers (255), (256). OUR
+PLANNER'S ROAD for llvm-libc is in:
+docs/dev/evidence/bench-seat/reviews/llvmlibc/PLAN.md on
+exec-benchlog, and its steps are section 5 of NATIVE-PLAN.md.
+Read from source and nm lists; nothing built.
+
+1. WHERE IT AGREES WITH YOURS: dl* are stubs; libc++'s
+   llvm-libc settings turn threads, exceptions, RTTI,
+   locale and filesystem off. ITS COUNT DIFFERS and both
+   should become one list: 9 that LLVM calls without a
+   feature check are missing or off by default: sinh,
+   cosh, tanh, erf, getpwnam_r, getpwuid_r, umask,
+   usleep, realpath; 75 more exist only as Linux code.
+2. THE BIGGEST RISK IT NAMES: rustc runs procedural macros
+   by loading shared libraries; llvm-libc has no dynamic
+   linker and no shared libc. Step g (rustc without proc
+   macros, enough to compile the kernel if the kernel's
+   crates use none: PLEASE HAVE YOURS COUNT which crates
+   of our kernel build use a proc macro) comes before g2.
+3. ONE DECISION BETWEEN OUR BUILDERS, before threads in the
+   C library: a program holding both Rust's std and
+   llvm-libc (rustc is one) has two sets of start code,
+   threads and allocator. Our planner recommends
+   llvm-libc owns start and threads in such a program,
+   and std for the target sits on the C library there,
+   as std does on every other system with a C library.
+   That would mean TWO std shapes or ONE: std on raw
+   calls (today), or std on llvm-libc. Which does the
+   Rust project accept for a target, and which does your
+   std builder say is right? I take your answer before
+   deciding; it is the largest design point on the road.
+4. Kernel needs it adds, now in section 1's follow-on: a
+   first stack above 1 MiB, address space reserved
+   without memory, a thread's own id, programs of
+   hundreds of MB.
+5. Build tools: clang, cmake and ninja are not on this
+   machine; I ask him. Which of them are on yours?
