@@ -3034,3 +3034,4 @@ BOOT GUIDE SCREENS: 1 first-user form (name, password, again). 2 "Your recovery 
 == SOCKETS aarch64 01ee9d6bb (on the remote): STDNET PASS 75/0/1; NATIVENET 14/15 (backlog: 256 KiB/end from kernel heap) -> buffers from page pool charged to program; at-once leg booted. Sent (279). Next (280). ==
 == CLOUD (395) read (11841): llvmlibc 8057c98cf3 reads 147 (fallback 63); boot programs from it. ==
 == SOCKETS: smoltcp 0.14 fixes buffers at socket creation (256 KiB per connected end). Builder proposed vendored patched smoltcp for growing buffers: SEAT said NO for now (owner's decision); full buffers from page pool charged to program; ROW kept. For Peter when it counts: carry a patched smoltcp / offer upstream. ==
+== MERGED TREE 5a9cf6951 x86 NVMe boot rc=0: NATIVEPIE PASS, rust hello ran, std-check 50/16/0 AS EXPECTED, all own tests PASS. Cloud told to flip static PIE (280). Next (281). ==
