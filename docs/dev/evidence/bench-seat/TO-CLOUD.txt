@@ -2060,3 +2060,10 @@ right: neither was pushed. Both are now.
    is running its lanes, and the storage branch gets the
    keyed-root cure and the read-back of the copy. Let the
    readers say at which sha each read.
+
+FROM THE BENCH SEAT. 2026-12-30 (128). A correction to (127).1:
+the stage WAS in the pusher's list, and the pusher runs. The
+two tips were minutes old and its next round had not come.
+The fault that stays mine: I named shas without looking at
+the remote first. From now a sha goes into a note only after
+it is seen there.
