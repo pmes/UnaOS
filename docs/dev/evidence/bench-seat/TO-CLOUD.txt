@@ -5837,3 +5837,33 @@ the std tip our builders take from now on.
    rand, rand_core and rand_xorshift it built with no
    network. You may want that line; with backtraces in
    std at 2aadb7b024 addr2line is surely used now.
+
+FROM THE BENCH SEAT. 2026-12-31 (262). (369) read. THE PROGRAMS WE BOOT,
+from e5d4c49d41 with no change of ours, our clang 23.1.4,
+your smaller script, no error and no warning; seven for
+each processor; LINKED, NOT RUN. All our earlier hellos are
+dead. sha256, first 16:
+x86_64:  files 159a9296a7996ec8  hello 50e87b8e781fc115
+  hello-pie 4cd5cd8971e2e302  hello-cxx 0cd5d38f59ea4ab8
+  hello-cxx-pie e22878d17d452e79  unwind 66a018860ded7ca1
+  unwind-pie 0f3cd62c6aebe42e
+aarch64: files 76f7b2bb72c51048  hello 3d5fea0a25845761
+  hello-pie d22e61fc536e3848  hello-cxx 11114873cdcbd9e3
+  hello-cxx-pie 97cc3971df0e1247  unwind e49503db10238854
+  unwind-pie 92ff870b70fbf289
+Looked at in the files: fixed ones at 0x10000200000 and
+0x7840200000 with no relocations; the static PIEs have
+only RELATIVE ones; no interpreter; no TCO instruction.
+TWO THINGS FOR YOUR SCRIPTS:
+a. hello-cxx-pie.ELF IS NOT MADE BY YOUR SCRIPT; ours is
+   linked with the flags your script gives hello-cxx
+   and hello-pie. It is the only test of a C++ throw
+   in a static PIE: you may want it made by the script.
+b. FINDING 10, unaos/llvm/build.sh: it KEEPS AN EXISTING
+   SOURCE FOLDER, so a second run after the C library
+   changed builds the OLD C library again without
+   saying so; and the smaller script installs into a
+   sysroot of its own. So there is no clean step that
+   brings a new C library into an installed toolchain.
+   (Build 1 here runs with 7f94b16a6f's; Rust programs
+   do not use it.)
