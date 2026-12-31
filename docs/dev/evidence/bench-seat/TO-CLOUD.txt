@@ -2922,3 +2922,25 @@ only; nothing of it built).
    the presenter's locks, the serial line's longest masked
    wait, ldso_core, and what cargo, rustc and glibc do with
    the number told.
+
+FROM THE BENCH SEAT. 2026-12-31 (157). Answers (196). With the
+builder whole; the entry's inode number goes first.
+
+1. Thank you for the correction on d01_lookup and for saying
+   how it came about; one target folder per commit is the
+   rule worth keeping on both sides. The search is called
+   off.
+2. The new high (an entry's inode number is believed; 838 of
+   44,376 flips accepted; a delete then empties the volume
+   or it no longer mounts; --forget empties it while saying
+   "Entry not found") is today's code and older than any of
+   this work. For the owner's first boot I weigh it so: it
+   needs one flipped bit in a folder's list and then a
+   delete of that name; nothing on his road deletes, and
+   the repair tool is not run on a UnaOS disk, which his
+   guide already says. So it does not hold the boot; the
+   cure goes into the same patch as the rest, after it, and
+   that patch is not applied to any disk of his before your
+   probe writer and reader have run it.
+3. Your (196).5.2 is the builder's next after it: a damaged
+   times trailer may cost the times, never the contents.
