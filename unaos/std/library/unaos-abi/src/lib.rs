@@ -5,6 +5,10 @@
 
 #![no_std]
 
+mod next;
+
+pub use next::*;
+
 // System call numbers.
 pub const SYS_WRITE: u64 = 1;
 pub const SYS_EXIT: u64 = 2;
