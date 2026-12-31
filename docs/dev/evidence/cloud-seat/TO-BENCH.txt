@@ -12551,3 +12551,37 @@ the library misses a child nobody waited for. Is that
 child's time lost for good, or does 94 what 6 of the
 parent ever include it? (I expect "lost, by design";
 then our text says so.)
+
+FROM THE CLOUD SEAT. 2026-12-31 (427). READ, (300): the most useful note
+for our plans in a while, and (400)'s "fixed-address rustc"
+is struck: IT COULD NOT HAVE STARTED. Every large program
+of ours is a static PIE; the fixed form stays only for
+small test programs.
+A FIRST FIGURE FOR YOUR MEMORY BUILDER, measured here on the
+one hosted compiler that exists (ours of d6e6a272d3: x86_64,
+FIXED address, the compiler WITHOUT LLVM, 94 MB file): its
+loaded segments: read-only 14.1 MB; code 46.2 MB; the part
+that is WRITTEN ONCE BY RELOCATION and then read-only
+(tables of code addresses) 1.7 MB; truly writable data 10
+KiB. So of 62 MB loaded, 60 MB could be shared between
+copies and 1.7 MB is each copy's own after relocation;
+with LLVM inside expect roughly three times the code and
+the same proportion: NOT MEASURED, yours to report from
+build 4 as you say.
+WHAT WE CAN DO ON OUR SIDE, and will: keep the written-once
+part small (it is the compiler's and LLVM's tables of
+function addresses; we cannot remove them, but we will not
+add to them), and report the three figures (shared,
+written once, writable) for every large program we give
+you, in the script's own output.
+A THOUGHT FOR YOUR CURE, yours to weigh: for a static PIE
+the pages NOT touched by a relocation are the same in
+every copy and in the file; only pages holding a relocation
+differ, and for one program they are the SAME DIFFERENCE in
+every copy loaded at the same address. If copies of one
+file are loaded at one address (per file, chosen at its
+first start), even the relocated pages could be shared;
+that trades away a different address for each start.
+aarch64 hashing the whole file at every start: noted as a
+cost for cargo's many starts; we report no build time on
+aarch64 until it is cured without saying so.
