@@ -1,9 +1,12 @@
 //! UnaOS: starting another program (`SYS_SPAWN_PATH`), its pipe, its end.
 //!
 //! What the kernel gives a child is a program path and words. It starts with an empty environment
-//! in the user's home folder, with its own input, and one output stream that always reaches the
-//! console, and the pipe too when there is one. A `Command` that asks for anything else is refused
-//! before the child starts:
+//! in the user's home folder. Its input is its own, empty unless its launcher writes to it: nothing
+//! the parent could read reaches it. Its one output stream always goes to the console, and to its
+//! launcher's pipe too: never to the parent's own output. A `Command` that asks for anything else
+//! is refused before the child starts:
+//! * the parent's input, which is what std gives a child by default: it would wait for ever;
+//! * the parent's output, if that is a pipe and not the console;
 //! * environment variables the child should see, or a folder other than the home;
 //! * output thrown away, or output or input joined to a file.
 //! * its stdout or its stderr alone: they are one stream, and
@@ -201,12 +204,25 @@ impl Command {
             false => self.stderr.as_ref().unwrap_or(&default),
         };
         match stdin {
-            Inherit | Null | MakePipe => {}
+            Null | MakePipe => {}
+            Inherit => {
+                return Err(refuse(
+                    "UnaOS cannot share a program's input with a child yet: give the child \
+                     Stdio::null() or Stdio::piped() as stdin",
+                ));
+            }
             _ => return Err(refuse("UnaOS cannot join a child's input to a file or a stream yet")),
         }
         for out in [stdout, stderr] {
             match out {
-                Inherit | MakePipe | ParentStdout | ParentStderr => {}
+                MakePipe => {}
+                Inherit | ParentStdout | ParentStderr if !pal::output_is_piped() => {}
+                Inherit | ParentStdout | ParentStderr => {
+                    return Err(refuse(
+                        "this program's output is read by the program that started it, and UnaOS \
+                         cannot give a child the same output yet",
+                    ));
+                }
                 Null => return Err(refuse("UnaOS cannot throw a child's output away yet")),
                 _ => {
                     return Err(refuse(
@@ -234,14 +250,10 @@ impl Command {
         if words.iter().any(|w| w.len == 0) {
             return Err(refuse("UnaOS cannot pass an empty argument to a child yet"));
         }
-        // The kernel's one pipe carries both directions, so ending the child's input takes one as
-        // well.
-        let piped = !matches!(stdin, Inherit) || matches!(stdout, MakePipe);
         let argc = words.len() as u64;
         if argc > SPAWN_ARGC_MASK {
             return Err(pal::os_err(E2BIG));
         }
-        let argc = argc | if piped { SPAWN_PIPE } else { 0 };
         // SAFETY: the path, the table and the words it points to are readable and outlive the call.
         let pid = cvt(unsafe {
             call(
@@ -249,26 +261,21 @@ impl Command {
                 path.as_ptr() as u64,
                 path.len() as u64,
                 words.as_ptr() as u64,
-                argc,
+                // Always a pipe: the child's input goes through it, and if only its end.
+                argc | SPAWN_PIPE,
             )
         })?;
-        let link = piped.then(|| Link::new(pid));
-        let mut process = Process { pid, link, ended: None };
+        let link = Link::new(pid);
+        let mut process = Process { pid, link: Arc::clone(&link), ended: None };
         let mut pipes = StdioPipes { stdin: None, stdout: None, stderr: None };
-        if let Some(link) = &process.link {
-            if matches!(stdout, MakePipe) {
-                pipes.stdout = Some(link.reader());
-            }
-            match stdin {
-                MakePipe => pipes.stdin = Some(link.writer()),
-                Null => {
-                    if let Err(e) = link.end_input(2000) {
-                        let _ = process.kill();
-                        return Err(e);
-                    }
-                }
-                _ => {}
-            }
+        if matches!(stdout, MakePipe) {
+            pipes.stdout = Some(link.reader());
+        }
+        if matches!(stdin, MakePipe) {
+            pipes.stdin = Some(link.writer());
+        } else if let Err(e) = link.end_input(2000) {
+            let _ = process.kill();
+            return Err(e);
         }
         Ok((process, pipes))
     }
@@ -407,7 +414,7 @@ impl From<u8> for ExitCode {
 
 pub struct Process {
     pid: u64,
-    link: Option<Arc<Link>>,
+    link: Arc<Link>,
     ended: Option<ExitStatus>,
 }
 
@@ -416,13 +423,10 @@ impl Process {
         self.pid as u32
     }
 
-    /// The kernel stops a child for its parent only through its pipe.
+    /// The kernel lets a parent stop a child it holds the pipe of, and every child here has one.
     pub fn kill(&mut self) -> io::Result<()> {
         if self.ended.is_some() {
             return Ok(());
-        }
-        if self.link.is_none() {
-            return Err(refuse("UnaOS can stop only a child that was started with a pipe yet"));
         }
         // SAFETY: no pointers.
         match unsafe { call(SYS_KILL, self.pid, 0, 0, 0) } {
@@ -446,10 +450,8 @@ impl Process {
     fn ask(&mut self, block: bool) -> io::Result<Option<ExitStatus>> {
         if self.ended.is_none() {
             self.ended = wait_child(self.pid, block)?;
-            if self.ended.is_some()
-                && let Some(link) = &self.link
-            {
-                link.give_back();
+            if self.ended.is_some() {
+                self.link.give_back();
             }
         }
         Ok(self.ended)

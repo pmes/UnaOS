@@ -78,6 +78,15 @@ pub fn info() -> UserInfo {
     i
 }
 
+/// Whether the program that started this one reads its output. The kernel answers `EBADF` to a
+/// question about a pipe that does not exist and something else about a pipe that does, so the
+/// question is asked with this program's own pid. (It names a pipe just after the child may first
+/// run, so a question in a program's very first moments could still be answered `EBADF`.)
+pub fn output_is_piped() -> bool {
+    // SAFETY: a zero length reads nothing.
+    unsafe { call(SYS_PIPE_READ, info().pid, 0, 0, 0) != EBADF }
+}
+
 /// Milliseconds since boot.
 pub fn ticks_ms() -> u64 {
     info().ticks * 1000 / GETINFO_TICK_HZ
