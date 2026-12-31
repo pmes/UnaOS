@@ -98,9 +98,6 @@ impl VideoDecoder for H264Decoder {
     }
 
     fn decode(&mut self, pkt: &Packet) -> Result<Option<Frame>, DecodeError> {
-        if pkt.data.is_empty() {
-            return Ok(self.dec.next_frame().map(to_frame));
-        }
         self.dec.set_budget(self.film.packet());
         self.dec.set_tag(self.timebase.to_ns(pkt.pts));
         let r = if self.length_prefixed {
@@ -108,10 +105,17 @@ impl VideoDecoder for H264Decoder {
         } else {
             let r = self.dec.decode_annexb(&pkt.data);
             self.dec.end_access_unit();
-            r.and(self.dec.take_lost().map_or(Ok(()), Err))
+            // the packet's own error first, but work that ran out at its end before all: that is no broken stream
+            match self.dec.take_lost() {
+                Some(e) if r.is_ok() || matches!(e.refusal(), Some(budget_core::Refused::Work | budget_core::Refused::Stopped)) => Err(e),
+                _ => r,
+            }
         };
         self.film.spent(self.dec.work_done());
-        r.map_err(map_err)?;
+        match r.map_err(map_err) {
+            Err(DecodeError::Corrupt(_)) if self.dec.goes_on() => {} // it cost a picture, or none, and not the film (SR10966)
+            r => r?,
+        }
         // one a packet: the others wait in the core's queue, which its budget counts (SR2108)
         Ok(self.dec.next_frame().map(to_frame))
     }
@@ -123,6 +127,14 @@ impl VideoDecoder for H264Decoder {
 
     fn take_lost(&mut self) -> Option<DecodeError> {
         self.dec.take_lost().map(map_err)
+    }
+
+    fn picture_size(&self) -> Option<(u32, u32)> {
+        self.dec.shown_size()
+    }
+
+    fn lost_pictures(&self) -> u64 {
+        self.dec.lost_pictures()
     }
 
     fn reset(&mut self) {
