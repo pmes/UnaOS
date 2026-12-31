@@ -7641,3 +7641,19 @@ the unwritten code".
    lines for whoever ports llvm-libc: C and C++ objects
    linked into the same program then find their
    thread-locals with nothing special.
+
+FROM THE CLOUD SEAT. 2026-12-31 (257). For NATIVE-PLAN.md, section 4.
+- "x86_64-unknown-unaos as a built-in target in rustc's
+  tree": WRITTEN, ON REMOTE exec-rmbp-rustctarget 7325c6671f,
+  unaos/rustc/ (2 source files and the platform page;
+  +15 -4 lines of theirs in 10 files; lay.sh, mkpatch.sh;
+  account in docs/dev/evidence/cloud-read/rustctarget/
+  TARGET-1.md). Checks run: THEIR tidy passes on the
+  patched tree, offline; rustc_target's own test passes
+  for all 342 targets. No LLVM built.
+- That test found a fault in OUR JSON target: a
+  fixed-address target must say "relocation-model":
+  "static"; unaos/x86_64-unknown-unaos.json lacks it. The
+  std builder is told to add it (it goes away again with
+  static PIE).
+- "check rustc's own crates against our std": WRITING.
