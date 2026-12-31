@@ -36,25 +36,31 @@ Against: 76456a688bc0ed897fa23a677d4ddb5b3fdb575a (1.101.0-nightly (76456a688 20
 + "unaos-abi",
  ]
  
-@@ -3810,5 +3819,4 @@
+@@ -2922,4 +2931,5 @@
+  "redox_syscall",
+  "smallvec",
++ "unaos-abi",
+  "windows-link 0.2.1",
+ ]
+@@ -3810,5 +3820,4 @@
   "gimli 0.34.0",
   "itertools",
 - "libc",
   "libloading",
   "measureme",
-@@ -4398,5 +4406,4 @@
+@@ -4398,5 +4407,4 @@
  dependencies = [
   "cc",
 - "libc",
   "shlex 1.3.0",
  ]
-@@ -4798,5 +4805,4 @@
+@@ -4798,5 +4806,4 @@
  dependencies = [
   "bitflags",
 - "libc",
   "rustc_abi",
   "rustc_attr_ir",
-@@ -6149,4 +6155,18 @@
+@@ -6149,4 +6156,18 @@
  ]
  
 +[[package]]
@@ -434,6 +440,29 @@ Against: 76456a688bc0ed897fa23a677d4ddb5b3fdb575a (1.101.0-nightly (76456a688 20
 -use libc::c_uint;
  use rustc_abi::{AddressSpace, Align, Integer, Reg, Size};
  use rustc_codegen_ssa::common::TypeKind;
+--- a/compiler/rustc_driver_impl/src/lib.rs
++++ b/compiler/rustc_driver_impl/src/lib.rs
+@@ -1666,5 +1666,5 @@
+ pub fn install_ctrlc_handler() {
+     #[cfg(all(not(miri), not(target_family = "wasm")))]
+-    ctrlc::set_handler(move || {
++    let installed = ctrlc::set_handler(move || {
+         // Indicate that we have been signaled to stop, then give the rest of the compiler a bit of
+         // time to check CTRL_C_RECEIVED and run its own shutdown logic, but after a short amount
+@@ -1674,6 +1674,11 @@
+         std::thread::sleep(std::time::Duration::from_millis(100));
+         std::process::exit(1);
+-    })
+-    .expect("Unable to install ctrlc handler");
++    });
++    #[cfg(all(not(miri), not(target_family = "wasm")))]
++    match installed {
++        // The system cannot tell a program of a Ctrl-C. There is no handler then, as on wasm.
++        Err(ctrlc::Error::System(error)) if error.kind() == io::ErrorKind::Unsupported => {}
++        installed => installed.expect("Unable to install ctrlc handler"),
++    }
+ }
+ 
 --- a/compiler/rustc_fs_util/src/lib.rs
 +++ b/compiler/rustc_fs_util/src/lib.rs
 @@ -96,5 +96,6 @@
@@ -692,7 +721,13 @@ Against: 76456a688bc0ed897fa23a677d4ddb5b3fdb575a (1.101.0-nightly (76456a688 20
 + "unaos-dl",
   "windows-link",
  ]
-@@ -4892,4 +4898,18 @@
+@@ -3494,4 +3500,5 @@
+  "redox_syscall",
+  "smallvec",
++ "unaos-abi",
+  "windows-link",
+ ]
+@@ -4892,4 +4899,18 @@
  
  [[package]]
 +name = "unaos-abi"
@@ -719,7 +754,13 @@ Against: 76456a688bc0ed897fa23a677d4ddb5b3fdb575a (1.101.0-nightly (76456a688 20
 + "unaos-abi",
  ]
  
-@@ -3915,4 +3916,9 @@
+@@ -2327,4 +2328,5 @@
+  "redox_syscall",
+  "smallvec",
++ "unaos-abi",
+  "windows-link",
+ ]
+@@ -3915,4 +3917,9 @@
  
  [[package]]
 +name = "unaos-abi"
