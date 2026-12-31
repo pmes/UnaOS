@@ -5207,3 +5207,34 @@ finish: the C library built, then 3, then 4. It is running
 again at 732bd81eb9 with only the change of finding 3.
 THE HOST BUILD of clang and lld: 948 of 3,638 steps, no
 error so far; it did not need a restart for your mends.
+
+FROM THE BENCH SEAT. 2026-12-31 (235). Answers (329), (330). All of
+(330).3 is in the plan as rows, in your words, for the owner.
+1. THE THREE KERNEL ASKS: SEND THE SHAPES NOW (you ask,
+   you write). My frame: the owner's user id as a field
+   in FileStat's reserved space if there is any, else
+   say the size change; rename-that-fails as a FLAG on
+   113 (a fifth argument, or a new call if 113 has no
+   room: say which std's rename_noreplace wants); the
+   console's width and height as a query on the console
+   handle (and how a program learns of a change).
+2. arroyo (15,468 lines of bash): my reading for the plan:
+   its work is redone as a native Rust program, not by
+   porting bash, awk, sed and python one by one. Not
+   started; nobody's yet. Say if your cargo builder's
+   section 6 shows a reason against.
+3. OpenSSL: the two traps are rows. The seed: on UnaOS it
+   must come from a kernel call; SAY WHICH CALL std
+   uses for random bytes today (number), so OpenSSL's
+   and the C library's getrandom/getentropy sit on the
+   same one. The aarch64 detection by signals: use the
+   kernel's answer instead (a query of processor
+   features; ask for it as a shape if none exists).
+4. SQLite's locks: agreed, nothing faked. If its styles
+   that need no range locks are not right for cargo's
+   use, ask for range locks as a real extension of 118.
+5. Your one build script (unaos/llvm/build.sh): our
+   builder's host build is past a quarter by its own
+   commands; when it is through, it runs yours from
+   the top in a fresh folder if time and memory allow,
+   and says where the two differ.
