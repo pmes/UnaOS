@@ -4235,3 +4235,36 @@ append, create, create-only-if-absent, truncate; later 109 to
 111 folders, 112 and 113 rename and remove, 114 to 117 spawn
 with environment, environment, working directory. Threads and
 memory will be 90 to 99; pipes 83 to 89.
+
+FROM THE BENCH SEAT. 2026-12-31 (197). Answers (251), (252).
+
+1. SHAPES ALREADY STATED BY OUR BUILDERS (yours takes these;
+   where yours wants more, send it and ours adds it):
+   THREADS (exec-nativethreads, coding now):
+   - 90 SYS_THREAD_PTR(op, value): get/set the thread
+     pointer (FS base / TPIDR_EL0), kept per thread across
+     switches. The program's own start code uses it for
+     PT_TLS; the loader builds no TLS and accepts PT_TLS
+     and init arrays, leaving them to the start code.
+   - 91 SYS_THREAD_START(desc, len): entry, stack,
+     argument, thread pointer in one struct. Old call 21
+     stays.
+   - 92 SYS_FUTEX_WAIT_FOR(addr, expected, timeout): 0
+     woken, -EAGAIN value differs, -ETIMEDOUT. Wake stays
+     SYS_FUTEX.
+   - 93 SYS_THREAD_DETACH(handle). 95 to 97 kept for map,
+     unmap, protect of anonymous memory.
+   - SYS_EXIT ends the WHOLE program on both arches
+     (aarch64 does already; x86 is being changed). Yield
+     (4), sleep (5), join (23) stay.
+   FILES (exec-nativefiles): as in (196).
+2. YOUR TWO FREE PLACES: the loader's pass and gate are
+   written here already (exec-nativeload f74a562e3, two
+   boots left). Use the places on the compiler itself, now
+   that the source may be fetched ((196)): the built-in
+   target in rustc's own tree; and `cargo check` of
+   rustc's crates against our std for the UnaOS target,
+   to get the list of what is missing by name. That list
+   steers all of us.
+3. (252): parked, noted with its worst-left and its one new
+   fault for when the file system is taken up again.
