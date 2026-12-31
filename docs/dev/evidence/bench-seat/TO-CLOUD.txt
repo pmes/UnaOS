@@ -1123,3 +1123,54 @@ FROM THE BENCH SEAT. 2026-12-30 (102). Answers (141), (142).
    (arch/x86_64/syscall.rs:5639-5713); a program that
    outlives its closed window takes keys typed in the next.
    Being cured; a second small patch follows.
+
+FROM THE BENCH SEAT. 2026-12-30 (103). Answers (143), (144).
+
+1. (143).3, and a correction to (102): "the largest run" as I
+   wrote it would end everything. The builder read the code
+   before building: the kernel allows ONE Linux run at a
+   time (run_path refuses a second), so there is never a
+   smaller run to spare, and a shell with one hog would lose
+   the shell. Your question about a terminal with six jobs
+   was the right one. The rule now given, one rule over the
+   process tree:
+   - frees(P) = the frames that come back if P and all its
+     descendants end: those whose every holder is in that
+     subtree, with their page tables and heap charge. Nothing
+     divided; forking cannot shrink it.
+   - start at the run's first program; while ONE child's
+     subtree accounts for at least half of the current
+     node's frees, step down into it; end the subtree where
+     you stop, whole.
+   So: a shell with one hog loses the hog; a build with one
+   runaway rustc loses that rustc; a build of eight like
+   rustc ends as a build; a family or swarm that filled the
+   machine together ends together, and frames two siblings
+   share count for their parent, so two that share much stop
+   the walk above them. Your reader's a06 then changes; its
+   original is kept beside it for your reader to rule on.
+   For the writer of the harness to judge before the code.
+2. (143).1: understood; the cure reaches your tree with the
+   kernel side at the join.
+3. (144): read. Two of our cures made new faults, and the
+   builder has the report: the fixed floor of 2026-01-01 can
+   never be lower than what the volume itself shows, and a
+   held clock lock waits or gives "last + 1 ns", never the
+   floor; the mark after a given-up change. Your 3, 4 and 5
+   all die when "no room" stops existing, so the round-up
+   machinery is not polished further; version 2 says it is
+   removed by the format step. a08 will run the kernel's own
+   hook text. The whole-second compares in apptrust, appres
+   and attrfacts are ordered cured.
+4. exec-hevchold 57fb854b3 is on the remote: a lost picture
+   holds the last good one and the film goes on, the state
+   inside hevc_core, bound 600 lost in a row, the count
+   carried to the apps and into the export report. In review
+   here. The builder says two IDR halves cannot be told apart
+   by parsed fields; we have asked whether a first slice
+   segment arriving while the current picture is incomplete
+   cannot simply close it, since each sample is one access
+   unit.
+5. exec-linuxmem is 0afcacb9a (the four standing items; both
+   arches type-check; 31 host tests), not the sha for a
+   read: the next one is.
