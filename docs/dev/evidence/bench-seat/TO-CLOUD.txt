@@ -3509,3 +3509,104 @@ read him otherwise.
    welcome; a new screen, dialog, switch or option for a
    rare case is not, unless it is the only way to keep his
    data. I will ask him less and build the plain thing.
+
+FROM THE BENCH SEAT. 2026-12-31 (175). THE RULE FOR THE ONE
+COMMAND `install`, by the storage builder, BEFORE ANY CODE, for
+your two road readers to read cold with your one question. I
+have accepted it as the text to build from. "(now)" marks what
+exists today.
+
+ 1. It never writes to the disk that holds the running
+    system. Two checks, each enough to refuse: the disk the
+    computer was started from (now), and the disk whose
+    UnaOS volume is open as the root (now, by the live write
+    grant). Neither can be answered "not known": a disk
+    that cannot be read is not a target.
+ 2. Target: an internal SATA disk not excluded by 1. That is
+    the only kind the installer can write today (now): no
+    USB disk, no SD card, no NVMe. If several could take
+    it, the first by port; the plan names it by model and
+    size and says that there are others.
+ 3. The writes it may make are fixed before the question, as
+    sector ranges: the two UnaOS partitions and the two
+    copies of the partition table. The block layer refuses
+    any write outside them (now).
+ 4. EMPTY: no partition table and the first 64 sectors zero,
+    or a table without entries. It takes the whole disk.
+ 5. BESIDE: other partitions, none of ours. It takes the
+    largest free stretch and two empty table entries. Not
+    enough room: it says so and stops. It never shrinks,
+    moves or deletes a partition.
+ 6. AGAIN (UnaOS is there): exactly ONE pair on the disk for
+    which ALL of this holds: partition types as the
+    installer writes them; names UNAOS-ESP and UNAOS-UNAFS;
+    the first before the second; INSIDE the first a FAT
+    volume with our loader and our kernel; INSIDE the
+    second a UnaFS superblock whose checks pass and whose
+    size fits the partition. Or, in place of both insides,
+    the installer's own mark of an unfinished install,
+    which carries a checksum over this disk's GUID and both
+    extents.
+ 7. AGAIN writes only inside that pair. The table is not
+    written: places, sizes and GUIDs stay. (An unfinished
+    install whose table was cut in mid-write is the one
+    case where the table is written, and the mark must say
+    so.)
+ 8. LOOKS LIKE OURS and is not by 6 (a name alone, a type
+    alone, one of the two, two pairs): left alone; the plan
+    says so in one line. Two whole pairs: it stops.
+ 9. The plan and the question belong to one reading of the
+    disk. After `yes` the disk is read again; if the table
+    or either inside is not the same, it stops with nothing
+    written. (What the token did; nobody copies it now.)
+10. First write: the "unfinished" mark in the start
+    partition. Last write: the sector that makes it start.
+    A cut between leaves an install the same command takes
+    up; the other systems' partitions are compared before
+    and after (now, their first 4 KB).
+ a) A UnaFS volume has no identity of its own (no volume
+    number): "ours" is line 6. A copy of a UnaOS pair made
+    by another tool passes as ours.
+ b) AGAIN deletes everything saved in the old UnaOS:
+    accounts, home folders, its lock. The plan says it in
+    its own line before the question.
+ The plan's words, provisional: "Install UnaOS on <model>,
+ <size>." / "It goes into the free space, <n> GB. The other
+ partitions are not touched." / "The disk is empty. UnaOS
+ takes all of it." / "UnaOS is already on this disk. It is
+ replaced: its accounts and files are deleted. The other
+ partitions are not touched." / "This disk has no lock
+ yet." / "It gets the same lock and password as this
+ system." / "The lock could not be read." / "Another
+ partition is named like UnaOS but is not. It is left
+ alone." / "Install? Type yes:" / "Nothing was written."
+
+THE LOCK WITHOUT THE SCREEN (storage a4c7c50c3, not named): a
+lock the form could not save in 25 s is written by a task, a
+round of tries a minute and at once at a sign-in, one serial
+line each, nothing shown. If the computer goes off before it
+was saved the disk stays without a lock and none is made at a
+later start (it would lock a disk whose words nobody saw). The
+24 words: I take the builder's proposal, the EXISTING words
+screen at the next sign-in of the same start once the lock is
+on the disk; no new screen.
+
+ALSO FROM ITS RUNS (QEMU): the overwrite by the drawing task
+is your reading (a): `said=refused file=old-whole`, 2 of 2: no
+loss on that road. `tests usbturn` PASS (control 1 of 12; with
+the cure 12 of 12, longest 192 ms; others wait 7 ms, 501
+without the gap). PREEMPTAUDIT's nine PASSes were a skip (too
+few cores to place the waiter): now NOT RUN, to be run with 8
+cores. DISKSICK failed 2 of 2 on a SATA root with the boot log
+saving at the same time: not explained until it passes with
+the log held still.
+
+THE MEMORY ROUND: exec-linuxmem 4483fda51 handed back (lost
+pages, the leak by your rule, clone_thread, swept, execve
+packed with one string to 131,072 bytes, now sourced:
+/usr/include/linux/binfmts.h:15 on this machine and the
+running Linux's own answer at 131,072 and 131,073; the patch's
+version 2; design version 4). Not named until our second look
+and the remote. And both 2,657 s and 2,647 s are right: the
+run's cost line says total_ms=2656976, the build program
+itself ms=2647733.
