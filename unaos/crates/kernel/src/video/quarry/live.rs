@@ -567,17 +567,23 @@ static PAINTS: AtomicUsize = AtomicUsize::new(0);
 /// empty child list, so the root row could never grow one, and [`Model::new`]'s landing rule saw no
 /// candidates and stayed on `/`.
 fn collect(path: &str) -> Result<(bool, Vec<DirEnt>), String> {
+    collect_or(path).map_err(|e| e.1)
+}
+
+/// [`collect`], and whether the refusal is a busy disk (`true`): that is no answer about the folder, and is asked again.
+#[allow(clippy::type_complexity)]
+fn collect_or(path: &str) -> Result<(bool, Vec<DirEnt>), (bool, String)> {
     columns::io_note(); // QUARRYIO (B660): every directory read Quarry makes passes here — the witness counts where it ran
     // VOLUMES (B366) M2: Peter's layout — the boot partition under Volumes only, and only its EFI tree.
     // QUARRYPRINCIPAL C3 (SR10298): as the person at the glass. A name in a folder that they may not read is not shown; a
     // folder they may not read says so.
     let shown = |why: &str| crate::fs::pathauth::says(&pathauth_core::NOT_LISTED, &leaf(path), why);
-    let a = crate::fs::pathauth::Actor::person().map_err(|w| shown(w.clause()))?;
+    let a = crate::fs::pathauth::Actor::person().map_err(|w| (false, shown(w.clause())))?;
     crate::shell::vfs_ls_collect_as(&a, path)
         .map(|(d, rows)| (d, if d { crate::fs::volumes::view(path, rows, crate::fs::volumes::boot_alias_bound()) } else { rows }))
         .map_err(|(e, s)| match e {
-            Some(e @ crate::fs::vfs::VfsError::Denied) => shown(a.why(path, &e)),
-            _ => s,
+            Some(e @ crate::fs::vfs::VfsError::Denied) => (false, shown(a.why(path, &e))),
+            e => (e.is_some_and(|e| crate::fs::vfs::is_busy(&e)), s),
         })
 }
 

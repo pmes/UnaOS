@@ -322,9 +322,17 @@ fn relist_now(ng: u64, now: u64) -> Option<(String, usize)> {
     if super::columns::painting() {
         return None;
     }
+    if busy_rest() {
+        return None;
+    }
     LAST_MS.store(now, Ordering::Relaxed);
     let plan = relist_plan(ng)?;
-    let r = relist_install(relist_read(plan))?;
+    BUSY_AT.store(0, Ordering::Release);
+    let read = relist_read(plan);
+    if met_busy("relist", &read.plan.cwd) {
+        return None; // SEEN is unmoved: a later pass lists again
+    }
+    let r = relist_install(read)?;
     relist_done(ng, r)
 }
 
@@ -493,15 +501,41 @@ fn relist_read(plan: RelistPlan) -> RelistRead {
     RelistRead { plan, ents, pre, read_ms, read_cycles }
 }
 
+/// When a read of this pass last met a busy disk (ms; 0: none). A busy disk says nothing about a folder: the read is not
+/// installed, the window keeps what it shows, and the pass asks again after [`BUSY_AGAIN_MS`] (LEDGER SR10885).
+static BUSY_AT: AtomicU64 = AtomicU64::new(0);
+const BUSY_AGAIN_MS: u64 = 1000;
+
+/// Is it too soon to ask a busy disk again?
+fn busy_rest() -> bool {
+    let at = BUSY_AT.load(Ordering::Acquire);
+    at != 0 && crate::arch::ms().saturating_sub(at) < BUSY_AGAIN_MS
+}
+
+/// Did the read just made meet a busy disk? Said once per stretch.
+fn met_busy(what: &str, dir: &str) -> bool {
+    static SAID: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+    let busy = BUSY_AT.load(Ordering::Acquire) != 0;
+    if busy != SAID.swap(busy, Ordering::AcqRel) {
+        serial_println!("[quarry] {} dir={} {}", what, dir, if busy { "the disk is busy: kept as shown, asked again" } else { "the disk answers again" });
+    }
+    busy
+}
+
 /// The ONE off-lock directory read (QUARRYRELIST's, shared by NAVREAD): every path through `collect`, no Quarry lock
 /// taken; `up` is read too when the first path fails and it is not already planned. `(entries, read_ms, read_cycles)`.
 /// RELISTREAD (B853) RELISTERR: a failed read is an entry too — NEGATIVE (`err`), installed in the one take and
 /// stamped with the read's generation, so the install's `show` answers the error from the cache instead of re-reading.
 fn read_paths(paths: &[String], up: Option<String>) -> (Vec<CacheEnt>, u64, u64) {
     let (t0, c0) = (crate::arch::ms(), crate::arch::now_cycles());
-    let ent = |p: &str| match collect(p) {
+    let ent = |p: &str| match super::collect_or(p) {
         Ok((is_dir, rows)) => CacheEnt { path: String::from(p), is_dir, rows, err: None },
-        Err(e) => CacheEnt { path: String::from(p), is_dir: false, rows: Vec::new(), err: Some(e) },
+        Err((busy, e)) => {
+            if busy {
+                BUSY_AT.store(crate::arch::ms().max(1), Ordering::Release);
+            }
+            CacheEnt { path: String::from(p), is_dir: false, rows: Vec::new(), err: Some(e) }
+        }
     };
     let mut ents: Vec<CacheEnt> = Vec::new();
     let mut extra: Option<String> = None;
@@ -1150,7 +1184,15 @@ pub(super) fn nav_now() -> NavStep {
         return NavStep::Declined;
     }
     let Some(plan) = nav_plan() else { return NavStep::Idle };
-    nav_done(nav_install(nav_read(plan)))
+    if busy_rest() {
+        return NavStep::Retry;
+    }
+    BUSY_AT.store(0, Ordering::Release);
+    let read = nav_read(plan);
+    if met_busy("navigate", &read.plan.intent.label()) {
+        return NavStep::Retry; // the intent stays: the path bar says "opening ..." until the disk answers
+    }
+    nav_done(nav_install(read))
 }
 
 /// The last installed navigation's account (the fixture reads it; a leaf lock).
