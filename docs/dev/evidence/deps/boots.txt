@@ -21,3 +21,8 @@ cd unaos; UNAOS_TESTF=0 ./arroyo test 200
 ❌ x86_64 test FAILED — the serial log carries fault text (lines above). Log at /home/pmes/src/github.com/pmes/exec/deps/unaos/target/serial.log
 :: PREEMPTOFF: held_ticks=9 switched=0 deferred=1 -> PASS ::
 :: PREEMPTOFF: held_ticks=9 switched=0 deferred=1 -> PASS ::
+
+At 1b46ce34e, 2026-12-30:
+cd unaos; ./arroyo test-arm      exit 0
+⚡ ladder [test-arm/gicv2]: reached its declared tail ":: BOT: tx single=" at line 685 of 694 — the capture is COMPLETE (census 4/4 rungs present).
+✅ aarch64 test complete. Log at /home/pmes/src/github.com/pmes/exec/deps/unaos/target/serial-arm.log

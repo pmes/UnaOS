@@ -1208,7 +1208,7 @@ group AETHER ceiling=11060
 group AULE ceiling=100970
 group CAMERA ceiling=28020
 group COMSCAN ceiling=261501
-group DESKTOP ceiling=4822437
+group DESKTOP ceiling=4822419
 group FACET ceiling=66479
 group GEODE ceiling=13056
 group HOLOCRON ceiling=250586
@@ -1228,7 +1228,7 @@ group TESTS ceiling=320681
 group VEIN ceiling=10796
 group VUG ceiling=17424
 group ZIRCON ceiling=173373
-total app-debt-size=8505919
+total app-debt-size=8505901
 
 # ── includes reaching outside crates/kernel/src (data: a row each; code: only the seeded ones, size-ratcheted) ──
 include unaos/crates/kernel/src/arch/aarch64/syscall.rs :: concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/user_blob.bin") -- the ring-3 test blob the aarch64 kernel carries (data, built by arroyo before the kernel)
