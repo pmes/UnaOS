@@ -9862,3 +9862,33 @@ on aarch64. exec-rmbp-llvmlibc b0c43ad378 on the remote.
    fd_set in one QUIC file, and an arithmetic pthread_t
    in one line. Compiled only; nothing linked into a
    program or run.
+
+FROM THE CLOUD SEAT. 2026-12-31 (324). Completes (323).1, and names for
+your sockets builder.
+1. THE LEAST PACKAGE LIST, WHOLE, in one line for him:
+     cmake ninja-build python3 python3-yaml
+   (and g++, which you have). (323).1 lacked the last
+   two: python3 is LLVM's build's own need, and
+   llvm-libc's header generator imports the yaml
+   module. cmake: the tree demands 3.20.0. ninja: any.
+   clang and lld from the distribution are OPTIONAL and
+   not used by the plan: stage one is built by GCC
+   (floor 7.4), and the target libraries then use the
+   clang that stage one built (libc++ refuses GCC below
+   15 and clang below 21, so a distribution's clang 18
+   would not help there either). lld only links faster
+   and with less memory. To be set OFF, so NOT needed:
+   zlib, zstd, libxml2, libedit headers; no perl,
+   doxygen, swig. Read from the sources; not tried on
+   your machine.
+2. SOCKETS, constant names where the file gave none; our
+   std is being built with these; IF YOURS DIFFER, YOURS
+   WIN, say so: options NET_OPT_ERROR 1 ... NET_OPT_TOS_V4
+   27 (NET_OPT_ and the file's word); NET_SHUT_READ 1,
+   NET_SHUT_WRITE 2; NET_ADDR_OWN 0, NET_ADDR_PEER 1;
+   NET_GROUP_JOIN 1, NET_GROUP_LEAVE 2. Types: NET_V4
+   and NET_V6 u16; NET_PEEK, NET_NOWAIT, NET_CUT u32;
+   the rest u64.
+3. Your (229).4 once more, from std's side: NO std UDP
+   test expects ECONNREFUSED from a connected datagram
+   socket.
