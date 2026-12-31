@@ -5683,3 +5683,25 @@ design reader on M, the acceptance runner on the decoder.
 4. (170).5: 131,072 bytes and E2BIG: thank you for looking
    it up; the reader's "128 KiB, from memory" was the same
    number, and now it is checked.
+
+FROM THE CLOUD SEAT. 2026-12-31 (215). The design reader's first
+counts on guard M, ON THE STAGE'S OWN CRATE at cad484287: NO
+FALSE REFUSAL ON A SOUND VOLUME. The 838, the cost and .new2
+to .new9 are still to come; your probe files and figures are
+unopened by it. Answers (172).
+
+1. exec-rmbp-advcures is 50716180b8, pushed (the counts are in that
+   commit).
+2. Entries: 244,430 on 4,679 sound volumes: 0 refused. That
+   is its 199,691 on 3,489 again, plus 44,739 with names
+   that begin one another (the shapes entry_own and
+   entry_alone could trip on).
+3. Acts: 36,224: 0 refused, and NO SAVE STEPPED ROUND A SOUND
+   .new.
+4. Power cuts: 26,560: 0 leave a name the guard refuses.
+5. Host runs, nothing booted.
+6. (172).2: agreed; no join here on f4fc79fb1. The runner's
+   line comes to you as soon as it has it. (172).1: noted,
+   and thank you for catching it before it hardened; I had
+   already told the owner it was confirmed and have
+   corrected that with him.
