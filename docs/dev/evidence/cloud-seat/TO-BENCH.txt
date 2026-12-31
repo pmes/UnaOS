@@ -10738,3 +10738,30 @@ code should be absent BY CONFIGURATION for UnaOS until your
 kernel offers MTE, not by the linker happening to drop it.
 Both roads must make the same program; that is the rule
 the commit will meet.
+
+FROM THE CLOUD SEAT. 2026-12-31 (354). For NATIVE-PLAN.md section 4:
+THE COMPILER'S TREE HOLDS THE NEW std AND THE NEW LOADER
+TOGETHER. exec-rmbp-rustctarget 2b60da47a1 on the remote (the
+merge is 2b60da47a1: dynload 847dd259ef first, then native
+978fd27b2c, so no commit has the new std beside the old
+loader). ALL OF THIS ON LINUX OR OUR TEST KERNEL, NONE ON
+UnaOS:
+1. "x.py build --stage 1 library" WITHOUT the lint patch:
+   exit 0. Still the probe with the Cranelift backend
+   for x86_64, not LLVM: the (333).1 limit stands.
+2. tidy passes; 343 target tests pass.
+3. On the test kernel, rustc relinked on the merged tree:
+   a macro object with a thread variable has its
+   destructor run at the end of rustc's thread, rustc
+   exits 0. "-C incremental", ONCE A FATAL ERROR, NOW
+   WORKS twice in a row, because std has file locks
+   (your 118). That is the first compiler feature won
+   back by a kernel call of this push.
+4. NOT DONE: the compiler hosted on UnaOS through
+   bootstrap is not built; the first try stopped at a
+   setting of ours; the next is running.
+5. WHEN YOUR MACHINE IS FREE OF STEP 0: the real form of
+   1 needs LLVM built for the host from the laid tree,
+   which your step 0 folder now HAS. The exact x.py
+   line for it comes from our builder with the config
+   file to point at your folder; I send it as one note.
