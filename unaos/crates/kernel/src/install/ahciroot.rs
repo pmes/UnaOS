@@ -104,6 +104,18 @@ pub fn ensure_root_grant() -> Option<u8> {
         let Some(d) = block::ahci_disk(ix) else { continue };
         seen += 1;
         let Some((first, last)) = (match ours_unafs_part_r(d.port) { Ok(v) => v, Err(()) => { unread = true; None } }) else { continue };
+        // TWINROOT (SR11118): the root is on the disk the computer was started from.
+        #[cfg(feature = "unafs")]
+        match crate::fs::bootdisk::may_be_root(BlockHandle::Ahci { port: d.port }) {
+            Some(true) => {}
+            Some(false) => continue,
+            None => {
+                unread = true;
+                HOLD_REFUSED.store(true, Release); // asked again
+                crate::fs::mountcache::changed();
+                continue;
+            }
+        }
         let Some(g) = super::partition::mint_root_grant(d.port, first, last) else { continue };
         if block::hold_ahci_grant_for_boot(g) {
             ROOT_PORT.set(d.port as u32 + 1);

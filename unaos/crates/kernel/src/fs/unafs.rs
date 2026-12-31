@@ -5738,6 +5738,12 @@ pub fn ensure_nvme_root_grant() -> bool {
     if block::nvme_info().is_none() {
         return false; // no namespace published (yet): never remembered as absent
     }
+    // TWINROOT (SR11118): the root is on the disk the computer was started from.
+    match crate::fs::bootdisk::may_be_root(block::BlockHandle::Nvme) {
+        Some(true) => {}
+        Some(false) => { NVME_ROOT_NONE.set(1); return false; }
+        None => { nvme_answer_note(wholefile_core::presence::Answer::Busy); crate::fs::mountcache::changed(); return false; }
+    }
     let span = match locate_on(block::BlockHandle::Nvme) {
         Ok(span) => span,
         Err(ref e) if store_absent(e) => { // READSIDEFIX (SR10249): the ONE absence test — a blank namespace (no MBR: NoSignature) is absent too
@@ -8343,6 +8349,8 @@ pub mod writeheal {
 
     /// After the hold: the owed notice (kept owed while no screen takes it).
     pub(super) fn tell() {
+        #[cfg(target_arch = "x86_64")]
+        crate::fs::bootdisk::twin_tell();
         let owed = OWED.load(Ordering::Relaxed);
         if owed == NONE || OWED.compare_exchange(owed, NONE, Ordering::Relaxed, Ordering::Relaxed).is_err() {
             return;
@@ -8683,6 +8691,10 @@ pub fn read_beside(handle: block::BlockHandle, path: &str, max: usize) -> Result
             Ok(true) => return Ok(None),
             Err(_) => return Err(Answer::Failed),
         }
+    }
+    #[cfg(target_arch = "x86_64")]
+    if crate::fs::bootdisk::has_twin() {
+        return Ok(None); // TWINROOT (SR11118)
     }
     let mut fs = view_on(handle).map_err(|e| answer_of(&e))?;
     let id = match fs.resolve_path(path) {
