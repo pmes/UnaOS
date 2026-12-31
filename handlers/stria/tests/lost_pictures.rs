@@ -270,7 +270,10 @@ fn a_clip_that_begins_inside_a_refresh_says_so() {
     std::fs::create_dir_all(&dir).unwrap();
     let r = export(&tl, 0..24, &src, &dir, Box::new(I420Raw::default()), AudioOut::Wav).unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
-    assert_eq!((r.frames, r.lost_pictures, r.lead_in_pictures, r.lost_words()), (24, 0, 3, String::new()));
+    assert_eq!((r.frames, r.lost_pictures, r.lead_in_pictures, r.lost_words()), (24, 0, 3, "; 3 frames at the start show a later picture: the clip begins mid-refresh".to_string()));
+    let words = |lost_pictures, lead_in_pictures| stria::nle_export::ExportReport { lost_pictures, lead_in_pictures, ..Default::default() }.lost_words();
+    assert_eq!(words(0, 1), "; 1 frame at the start shows a later picture: the clip begins mid-refresh");
+    assert_eq!(words(2, 0) + &words(0, 3), words(2, 3));
 
     let time = ManualTime::new();
     let mut p = Player::open(film, Arc::new(time.clone()), None, 60).unwrap();

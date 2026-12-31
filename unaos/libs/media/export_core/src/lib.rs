@@ -196,18 +196,22 @@ pub struct Report {
     pub stand_in_audio: u32,
     /// SR10876: the frames that stand for lost pictures of the film: the one before them, or black (the face fills it, and says so).
     pub lost_pictures: u64,
-    /// SR11083: the frames at a clip's head that show a later picture, because the clip starts inside an intra refresh (the face fills it). No word says
-    /// so yet.
+    /// SR11083: the frames at a clip's head that show a later picture, because the clip starts inside an intra refresh (the face fills it, and says so).
     pub lead_in_pictures: u64,
 }
 
 impl Report {
-    /// What an export that met a loss says, beside its count of frames; nothing without one.
+    /// What an export that met a loss, or a clip that starts inside a refresh, says beside its count of frames; nothing without one.
     pub fn lost_words(&self) -> alloc::string::String {
-        match self.lost_pictures {
+        let lost = match self.lost_pictures {
             0 => Default::default(),
             1 => "; 1 frame stands for a lost picture of the film".into(),
             n => alloc::format!("; {n} frames stand for lost pictures of the film"),
+        };
+        match self.lead_in_pictures {
+            0 => lost,
+            1 => lost + "; 1 frame at the start shows a later picture: the clip begins mid-refresh",
+            n => lost + &alloc::format!("; {n} frames at the start show a later picture: the clip begins mid-refresh"),
         }
     }
 }
