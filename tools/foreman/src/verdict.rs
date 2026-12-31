@@ -31,6 +31,19 @@ use regex::Regex;
 /// of a rationale is how two divergent ones happen.
 pub const DEFAULT_FORBIDS: [&str; 5] = [r"-> FAIL", r"FAIL ::", r"PANIC(?:[^S]|$)", r"-> NOT RUN reason=others-printed", r"-> FLICKER"];
 
+/// NOTWHOLE (SR11017): mbench's `LEFT_OUT`, the same source. A `-> PASS` line that names a part it left out never
+/// satisfies a REQUIRE or a COUNT.
+pub const LEFT_OUT: &str = r"((?:\S+?[=(]|-> )(?:skip|SKIP|NOT[- ]RUN)(?:\([^)]*\))?|\b\w+=n/a)(?:[^-/\w=]|$)|(\b\w+=(?:unmeasured|unbuilt|not-built)|\b(?:radio|usb)=absent|\baudio=none|\breason=no-cable|\bno FAT volume)\b";
+
+fn left_out(text: &str) -> Option<String> {
+    static RX: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| Regex::new(LEFT_OUT).expect("LEFT_OUT compiles"));
+    if !text.contains("-> PASS") {
+        return None;
+    }
+    let m = RX.captures(text)?;
+    m.get(1).or(m.get(2)).map(|p| p.as_str().to_string())
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Kind {
     Complete,
@@ -135,6 +148,8 @@ pub struct Directive {
     pub hits: usize,
     pub first_lineno: Option<usize>,
     pub first_text: Option<String>,
+    /// NOTWHOLE: `(part, line)` of the first pass refused as a witness.
+    pub partial: Option<(String, usize)>,
     /// Every matching line number, capped — the `context` module reads these to
     /// window the capture around FORBID hits without re-scanning.
     pub hit_linenos: Vec<usize>,
@@ -326,6 +341,7 @@ impl Directive {
             hits: 0,
             first_lineno: None,
             first_text: None,
+            partial: None,
             hit_linenos: Vec::new(),
             reach: None,
             reach_run: None,
@@ -350,6 +366,12 @@ impl Directive {
 
     fn feed(&mut self, text: &str, lineno: usize) -> bool {
         if !self.rx.is_match(text) {
+            return false;
+        }
+        if matches!(self.kind, Kind::Require | Kind::Count)
+            && let Some(part) = left_out(text)
+        {
+            self.partial.get_or_insert((part, lineno));
             return false;
         }
         self.hits += 1;
@@ -422,6 +444,10 @@ impl Directive {
         format!(" (pinned at {}:{})", self.spec_name, self.spec_line)
     }
 
+    fn refused(&self) -> String {
+        self.partial.as_ref().map_or(String::new(), |(p, l)| format!(" (a pass @ line {l} left a part out: {p})"))
+    }
+
     pub fn note(&self) -> String {
         let first = self.first_lineno.unwrap_or(0);
         match self.kind {
@@ -454,12 +480,12 @@ impl Directive {
                     return match self.kind {
                         Kind::Pending => "0 hits — awaiting metal/code (never fails)".to_string(),
                         Kind::Optional => "0 hits (informational)".to_string(),
-                        _ => format!("0 hits — MISSING{}", self.origin()),
+                        _ => format!("0 hits — MISSING{}{}", self.refused(), self.origin()),
                     };
                 }
                 let mut n = format!("{} hit(s), first @ line {first}", self.hits);
                 if self.kind == Kind::Count && !self.satisfied() {
-                    n.push_str(&format!(" — SHORT of {}{}", self.need, self.origin()));
+                    n.push_str(&format!(" — SHORT of {}{}{}", self.need, self.refused(), self.origin()));
                 }
                 if self.kind == Kind::Pending {
                     n.push_str(" — MATCHED: consider promoting to REQUIRE");

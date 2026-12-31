@@ -153,6 +153,18 @@ def clean_line(raw: bytes) -> str:
 # `PANIC(?:[^S]|$)`: every panic line, and not the good verdict `:: PANICSCREEN: … -> PASS ::` (its FAIL is a `-> FAIL`).
 DEFAULT_FORBIDS = [r"-> FAIL", r"FAIL ::", r"PANIC(?:[^S]|$)", r"-> NOT RUN reason=others-printed", r"-> FLICKER"]
 
+# NOTWHOLE (SR11016, SR11017): what a line says of a part of its test that did not run: `x=skip(why)`, `NOT-RUN(why)`, `n/a`, and the
+# absences the tests name in other words. A `-> PASS` line with one of these is no witness: it never satisfies a REQUIRE or a
+# COUNT, whatever the spec's pattern allows. foreman's `verdict.rs` carries a copy of this source, as of the list above.
+LEFT_OUT = re.compile(r"((?:\S+?[=(]|-> )(?:skip|SKIP|NOT[- ]RUN)(?:\([^)]*\))?|\b\w+=n/a)(?:[^-/\w=]|$)|(\b\w+=(?:unmeasured|unbuilt|not-built)|\b(?:radio|usb)=absent|\baudio=none|\breason=no-cable|\bno FAT volume)\b")
+
+
+def left_out(text):
+    """The part a `-> PASS` line says it left out, else None."""
+    m = "-> PASS" in text and LEFT_OUT.search(text)
+    return (m[1] or m[2]) if m else None
+
+
 KIND_ORDER = {"COMPLETE": 0, "REQUIRE": 1, "COUNT": 2, "PENDING": 3,
               "OPTIONAL": 4, "FORBID": 5}
 
@@ -285,6 +297,7 @@ class Directive:
         self.hits = 0
         self.first_lineno = None
         self.first_text = None
+        self.partial = None       # NOTWHOLE: (part, line) of the first pass refused as a witness
         # FORBID-UNREACHABLE: None = not checked (no artifact, not a spec FORBID, or no literal run of
         # REACH_MIN); otherwise the literal's byte count in the artifact, and which literal/artifact.
         self.reach = None
@@ -307,6 +320,9 @@ class Directive:
     def feed(self, text, lineno):
         """Returns True if this line matched this directive."""
         if not self.rx.search(text):
+            return False
+        if self.kind in ("REQUIRE", "COUNT") and (part := left_out(text)):
+            self.partial = self.partial or (part, lineno)
             return False
         self.hits += 1
         if self.first_lineno is None:
@@ -376,6 +392,9 @@ class Directive:
             return ""
         return f" (pinned at {self.spec_name}:{self.spec_line})"
 
+    def refused(self):
+        return f" (a pass @ line {self.partial[1]} left a part out: {self.partial[0]})" if self.partial else ""
+
     def note(self):
         if self.kind == "COMPLETE":
             if self.hits:
@@ -394,10 +413,10 @@ class Directive:
                 return "0 hits — awaiting metal/code (never fails)"
             if self.kind == "OPTIONAL":
                 return "0 hits (informational)"
-            return f"0 hits — MISSING{self.origin()}"
+            return f"0 hits — MISSING{self.refused()}{self.origin()}"
         n = f"{self.hits} hit(s), first @ line {self.first_lineno}"
         if self.kind == "COUNT" and not self.satisfied():
-            n += f" — SHORT of {self.need}{self.origin()}"
+            n += f" — SHORT of {self.need}{self.refused()}{self.origin()}"
         if self.kind == "PENDING":
             n += " — MATCHED: consider promoting to REQUIRE"
         return n
@@ -1060,6 +1079,16 @@ def run_self_test():
         _write(log3, CANNED)  # no CAPSTONE COMPLETE, count short
         rc, _ = muted(run_replay, log3, spec, quiet=True)
         check("replay: missing REQUIRE fails the run", rc != 0)
+
+        # 3b. NOTWHOLE: a pass that names a part it left out is no witness, though the pattern allows it; its whole twin is.
+        nspec = os.path.join(td, "notwhole.spec")
+        _write(nspec, b"REQUIRE :: A: x=(ok|skip) y=.* -> PASS\n")
+        for part, want in ((b"x=skip y=1", 1), (b"x=ok y=NOT-RUN(no-disk)", 1), (b"x=ok y=n/a", 1), (b"x=ok y=1 radio=absent", 1),
+                           (b"x=ok y=1", 0), (b"x=ok y=n/a-by-design", 0), (b"x=ok y=0 skipped=0 budget_skips=0 row=absent", 0)):
+            _write(log3, b":: A: " + part + b" -> PASS ::\n")
+            rc, table = muted(run_replay, log3, nspec, quiet=True)
+            check(f"replay: a pass with `{part.decode()}` is {'no' if want else 'a'} witness",
+                  (rc != 0) == bool(want) and ("left a part out" in table) == bool(want))
 
         # 4. follow: background writer appends canned lines (split mid-line,
         #    mid-UTF-8) — follow must catch every witness and end on completion

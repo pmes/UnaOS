@@ -22,10 +22,7 @@ TAG = re.compile(r'\[([a-z][a-z0-9_-]*)\]')
 OURS = re.compile(r':: (?:INSTALL[A-Z0-9]*|INSTGUI)\b|\[wc-x\] instgui')
 FAIL = re.compile(r'-> FAIL\b|(?:^|\s)FAIL (?:::|—|-)|^FAIL\b')
 IDLE = re.compile(r'-> (?:NOT RUN|SKIP)\b(?!.*-> PASS)')
-PASS = re.compile(r'-> PASS\b')
-# What a line says of a part that did not run: `x=skip(why)`, `NOT-RUN(why)`, `n/a`; and the absences the tests name in other words.
-GAP = re.compile(r'(?:\S+?[=(]|-> )(?:skip|SKIP|NOT[- ]RUN)(?![\w=])(?:\([^)]*\))?|\b\w+=n/a(?![-\w])|\b\w+=(?:unmeasured|unbuilt|not-built)\b'
-                 r'|\b(?:radio|usb)=absent\b|\baudio=none\b|\breason=no-cable\b|\bno FAT volume\b')
+PASS = re.compile(r'-> PASS\b')  # and what such a line says it left out: mbench.left_out
 
 
 def judge(raw, old, spec):
@@ -44,8 +41,8 @@ def judge(raw, old, spec):
         elif t and IDLE.search(t[2]):
             idle.setdefault(t[1], 0)
         elif (t := ANY.search(l)) and PASS.search(t[2]):
-            g = GAP.findall(t[2])
-            part.setdefault(t[1], g[0]) if g else whole.add(t[1])
+            g = mbench.left_out(t[2])
+            part.setdefault(t[1], g) if g else whole.add(t[1])
     need = [d for d in spec if d.kind in ('REQUIRE', 'COUNT')]
     return {'need': len(need), 'short': [d.pattern for d in need if not d.satisfied()], 'bad': bad,
             'new': [n for n in red if n not in old], 'old': [n for n in red if n in old],
