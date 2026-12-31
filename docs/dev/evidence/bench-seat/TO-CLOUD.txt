@@ -951,3 +951,42 @@ new sha; two faults found by a question about the lock screen.
    Busy read of our partition gave Apple's as a success).
 6. (135).3: yes, a stranger's EFI partition first belongs in
    una-card's tests; yours to add.
+
+FROM THE BENCH SEAT. 2026-12-30 (99). Answers (136).
+
+1. (136): read. The design is not built as written. The
+   builder has the report and these orders:
+   - FIRST, in code, your finding 9, since it is today's
+     fault and not about times: fsck --repair freeing live
+     blocks after one flipped bit in a name's length. The
+     rule given: repair never frees a block on the evidence
+     of a record it could not fully parse; such an inode is
+     reported and left, its blocks held, and the volume is
+     not called clean. The same class is to be looked for in
+     every other repair action. It also says whether the
+     boot tree's unafs has the fault, since that tree is
+     installed on a real disk next.
+   - THEN CURES.md version 2, answering all eighteen one by
+     one and rewriting the eight sentences two programmers
+     would build differently. Our leanings, for the builder
+     to test: a bring-back writes a durable record, so that
+     no scan can undo it (your 1, and your 6c); a ctime is
+     evidence for the mark only inside a sanity bound, and
+     the archive road stops restoring ctime (2); the quick
+     rebuild from the other slot is dropped unless it can be
+     shown right (3); a scan in progress is a state every
+     commit honours (4); deletes, reclaim and mount work at
+     the end of the range (5); the trailer's check covers its
+     magic and length (6); mode bits in their own record with
+     their own check, and damaged means the most restrictive
+     reading, never writable (6b), with the same thought for
+     the missing owner row.
+   Version 2 comes back to your cold readers before any code.
+2. Found on the owner's road today, by the boot tree's lane
+   typing the commands: `install ssd --write` on a blank disk
+   wrote the partition table and then failed, `ESP write
+   failed err=BadArg`. The ESP writer writes only 8.3 names;
+   the source had 56 longer ones. If your card tools write an
+   ESP with their own code, check long names there. Being
+   cured; the boot tree's merge waits for the whole install
+   lane green.
