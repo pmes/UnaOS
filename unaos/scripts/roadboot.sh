@@ -137,9 +137,13 @@ if [ "$KIND" = later ]; then
         awk '/\[session\] opened user=una/ { n++ } /\[unafs\] name-index / { print "ROAD:   says: sign-in " n + 0 ": " substr($0, 1, 200); if (/built/ && k) f = 1; k++ } END { if (f) { print "ROAD:   ✖ the name index was built again"; exit 1 } if (k < 2) { print "ROAD:   ✖ the second sign-in never asked for the name index"; exit 1 } }' "$log" || rc=1
     fi
     if [ "$WHAT" = sick ]; then # the disk faults on an image that writes its SATA root: the flush and the UnaFS parts, which test-install's partition leg has not
+        unrun=""
         for t in diskslow disksick; do
             command_ 2 "tests $t"; until_line 400 ":: ${t^^}: disk=" || bad "tests $t ended with no line"
-            awk -v t=":: ${t^^}: disk=" 'index($0, t) { ok = 0; if (/-> PASS ::/) ok = 1; print "ROAD:   " (ok ? "✔" : "✖") " " $0 } index($0, t) && !ok { f = 1 } END { exit f }' "$log" || rc=1
+            until_line 20 "[tests] fixture=$t on=" || true   # said after the verdict
+            # On the drawing task a disk command is given up after 99 ms by design, and these ask for waits of 1600 ms and more:
+            # there the answer says nothing about the disk (the seat's class, 2026-12-31). On any other task it is judged.
+            awk -v t=":: ${t^^}: disk=" -v on="[tests] fixture=$t on=render " 'index($0, t) { v = $0; ok = /-> PASS ::/ } index($0, on) { r = 1 } END { print "ROAD:   " (ok ? "✔" : r && v != "" ? "NOT RUN reason=fixture-on-render:" : "✖") " " v; exit ok ? 0 : r && v != "" ? 3 : 1 }' "$log" || { [ $? = 3 ] && unrun="$unrun $t" || rc=1; }
         done
     fi
     told; stop
@@ -148,7 +152,9 @@ if [ "$KIND" = later ]; then
         if [ -n "$at" ] && cmp -s -i "$((at * 512))" "$ssd" "$T/road-ssd-beside.img"; then good "the disk's system volume is as it was, every byte"; else bad "the disk's system volume was written, or its place is not known (${at:-none})"; fi
     fi
     rm -f "$ssd" "$stick"
-    echo "ROAD: kernel $(awk '/match=\/KERNEL.ELF/ { s = $0; sub(/.* sha=/, "", s); sub(/ .*/, "", s); print s; exit }' "$log") later, $WHAT -> $([ "$rc" = 0 ] && echo PASS || echo FAIL)"; exit "$rc"
+    echo "ROAD: kernel $(awk '/match=\/KERNEL.ELF/ { s = $0; sub(/.* sha=/, "", s); sub(/ .*/, "", s); print s; exit }' "$log") later, $WHAT -> $([ "$rc" = 0 ] || echo FAIL; [ "$rc" != 0 ] || [ -n "${unrun:-}" ] || echo PASS)${unrun:+ NOT RUN reason=fixture-on-render:$unrun}"
+    [ "$rc" != 0 ] || [ -z "${unrun:-}" ] || rc=3   # never a pass
+    exit "$rc"
 fi
 
 rm -f "$SSD" "$T"/road-"$KIND"-*.png "$T/road-typist.log"
