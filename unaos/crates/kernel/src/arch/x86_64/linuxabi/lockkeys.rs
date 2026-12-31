@@ -1,6 +1,6 @@
 //! CHARTER: Kernel (tests). `tests lockkeys` (LEDGER SR10899): a key typed at a password field never reaches a running Linux program.
 //!
-//! Every key goes in where a keyboard's does (`pal::push_event`) and takes the desktop's whole road. `linux /apps/MEMHOG.LNX read` runs
+//! Every key goes in where a keyboard's does (`pal::push_event`) and takes the desktop's whole road. `linux LOCKKEYS.LNX` runs
 //! on the shell task, as in the shell window; it reads its stdin and exits with the number of bytes. (A guest without the graphics takeover
 //! has the bare console for a shell: its key route is the window's, `main.rs` `handle_key`.) (1) `ab` and Enter reach it, 3 bytes, though its run
 //! is held up for three seconds while they are typed (SR10929). (2) The screen locks, the password is typed once: the screen opens
@@ -18,6 +18,61 @@ use crate::arch::{ms, sched::sleep_ms};
 use crate::fs::users;
 use crate::video::{crystal::login, lock};
 use core::sync::atomic::Ordering::{Acquire, Relaxed, Release};
+
+// The program: it reads its stdin to the end and exits with the number of bytes (200 at most). Assembled into the kernel and written out as a
+// static ELF, so the test needs nothing on the card.
+core::arch::global_asm!(
+    ".pushsection .rodata.lockkeys,\"a\",@progbits",
+    ".global lockkeys_start",
+    ".global lockkeys_end",
+    ".type lockkeys_start, @object", // data to the kernel, as in history.rs
+    ".type lockkeys_end, @object",
+    "lockkeys_start:",
+    "sub rsp, 256",
+    "xor ebx, ebx",
+    "2:",
+    "xor edi, edi",
+    "mov rsi, rsp",
+    "mov edx, 256",
+    "xor eax, eax", // read
+    "syscall",
+    "test rax, rax",
+    "jle 3f",
+    "add ebx, eax",
+    "jmp 2b",
+    "3:",
+    "cmp ebx, 200",
+    "jbe 4f",
+    "mov ebx, 200",
+    "4:",
+    "mov edi, ebx",
+    "mov eax, 231", // exit_group
+    "syscall",
+    "ud2",
+    "lockkeys_end:",
+    ".size lockkeys_start, lockkeys_end - lockkeys_start",
+    ".byte 0", // the end label names a byte of its own
+    ".size lockkeys_end, 1",
+    ".popsection",
+);
+
+unsafe extern "C" {
+    static lockkeys_start: u8;
+    static lockkeys_end: u8;
+}
+
+const PROG: &str = "/home/una/LOCKKEYS.LNX";
+
+/// Write the program out, as the person who is signed in.
+fn lay() -> bool {
+    // SAFETY: the two labels bound the bytes assembled above, in the kernel's read-only data.
+    let code = unsafe {
+        let (a, z) = (&raw const lockkeys_start, &raw const lockkeys_end);
+        core::slice::from_raw_parts(a, z as usize - a as usize)
+    };
+    let mt = crate::fs::bootdisk::live_table();
+    matches!(mt.stat(PROG), Err(crate::fs::vfs::VfsError::NoSuchPath)) && mt.put_file(PROG, &super::history::elf(code), &super::sys::who()).is_ok()
+}
 
 const ME: &[u8] = b"una";
 const PW: &[u8] = b"correct-horse";
@@ -52,7 +107,7 @@ fn start() -> bool {
     con.mark_in_window();
     for _ in 0..20 {
         // refused or queued while the shell is busy with the run before: the queue takes one line, and that is enough
-        if crate::shelltask::submit("linux /apps/MEMHOG.LNX read", &mut con) {
+        if crate::shelltask::submit("linux /home/una/LOCKKEYS.LNX", &mut con) {
             return wait(20_000, || super::BLOCKED.load(Acquire) == 1 && keys::looked());
         }
         sleep_ms(200);
@@ -124,6 +179,10 @@ pub fn selftest() {
         serial_println!(":: LOCKKEYS: -> SKIP reason=not-the-test-account ::");
         return;
     }
+    if !lay() {
+        serial_println!(":: LOCKKEYS: -> SKIP reason=no-program ::");
+        return;
+    }
     let mut ok = start();
     let t = took();
     keys::HOLD_MS.store(3000, Release);
@@ -179,6 +238,7 @@ pub fn selftest() {
     let again = pressed_twice();
     sleep_ms(2000);
     let (out, closed, after) = close_leg();
+    let _ = crate::fs::bootdisk::live_table().unlink(PROG, crate::fs::vfs::KERNEL_PRINCIPAL);
     let pass = ok && closed && after == 0 && out == 0 && n == 3 && full == 0 && first && locked == 0 && eof == 3 && signed && signin == 0 && ctrl_c && again;
     serial_println!(
         ":: LOCKKEYS: typed={} full_took={} locked_took={} first_try={} read={} signin_took={} signed_in={} ctrl_c={} again={} closed={} next_took={} pages_out={} raw_took={} -> {} ::",

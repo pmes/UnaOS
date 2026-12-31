@@ -6289,6 +6289,10 @@ fn try_steal(cpu: usize) -> bool {
     true
 }
 
+/// `tests sleepwake` only: the loop as it was, no interrupt taken between two tasks.
+#[cfg(feature = "witness")]
+pub static SHUT_WINDOW: AtomicBool = AtomicBool::new(false);
+
 fn run() -> ! {
     let cpu = percpu::this_cpu().cpu_index as usize;
     // SMPBAL-X86: register as DISPATCHING before the first pop, so `pick_cpu` and `try_steal` may use
@@ -6302,6 +6306,16 @@ fn run() -> ! {
     loop {
         // From here through the switch we keep IF=0 so no handler can re-enter the scheduler on
         // its own stack or be caught mid-requeue holding the run-queue lock.
+        // SR10885: no task is current here, as in the idle arm below. Take what is due once a round: tasks that yield with interrupts off (a
+        // Linux call that waits) would keep the timer out of this core for as long as one of them is ready, and no sleeper here would wake.
+        #[cfg(feature = "witness")]
+        let window = !SHUT_WINDOW.load(Ordering::Relaxed);
+        #[cfg(not(feature = "witness"))]
+        let window = true;
+        if window {
+            x86_64::instructions::interrupts::enable();
+            x86_64::instructions::nop();
+        }
         x86_64::instructions::interrupts::disable();
         // ABI-clean DF regardless of what the last switch inherited.
         unsafe { core::arch::asm!("cld", options(nomem, nostack, preserves_flags)) };
