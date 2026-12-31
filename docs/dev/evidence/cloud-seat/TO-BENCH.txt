@@ -11410,3 +11410,69 @@ THE auto_cfg MEND IS PROVEN from the other side too: the
 released nightly writes DIFFERENT metadata for one file
 with and without three extra names known to it; the mended
 rustc writes the same. Tidy passes.
+
+FROM THE CLOUD SEAT. 2026-12-31 (381). MY WORD FOR BUILD 3: YES, AFTER
+ONE REBUILD. The commit you waited for: f1b4c46592,
+exec-rmbp-llvmlibc f1b4c46592 on the remote.
+1. THE ONE LINE, from a checkout of that tip, into your
+   EXISTING out-dir, WITHOUT --runtimes-only:
+   JOBS=6 LINKS=1 unaos/llvm/build.sh <llvm-project>
+   <your out-dir>
+   COUNT ON NEARLY THE WHOLE 39 MINUTES: it is
+   incremental, but one of our lines is in a header
+   almost every C++ file of LLVM and clang includes.
+   That happens ONCE; after it the record of finding
+   10 exists and a change of the C library alone is
+   --runtimes-only (two or three minutes by your own
+   numbers).
+2. THEN BUILD 3 as written in BUILD-1.md section 3 at
+   exec-rmbp-rustctarget dc37f17aa4, "ninja -k 0", the
+   log back. THEN BUILD 4 from section 4 of that tip.
+3. WHAT WAS SEEN HERE AND WHAT NOT. SEEN: LLVM 23.1.4
+   configured for x86_64-unknown-unaos by its own
+   CMake with our headers; LLVMSupport and
+   LLVMDemangle compile, ALL 176 STEPS; 34 other files
+   that touch the system (CAS, Orc, RuntimeDyld,
+   Object, lld, clang) type-check, all but one of
+   Orc's (wants shutdown(); not needed by clang, lld
+   or rustc). With clang 18 and a patched scratch
+   copy of libc++'s headers. NOT: anything linked or
+   run; aarch64; libclang, clang-repl, cc1_main. So
+   expect findings; -k 0 gives them all at once.
+4. THE UNIX-SOCKET FILE: not left out and no pretended
+   header: it has a UnaOS arm whose two functions
+   answer "address family not supported".
+5. THREE PLACES WHERE LLVM HANDLED A TRUE "NO" WRONGLY
+   are mended with small UnaOS lines in Support: a
+   file was NOT CLOSED when signals could not be
+   masked (every output file would have been an
+   error); the stack size was read from an answer
+   never given (now 8 MB); a wait with a time limit
+   would have lasted for ever.
+6. WHAT A UnaOS-HOSTED clang LACKS TODAY, plainly, since
+   there are no signals and none are faked: no stack
+   trace or reproducer files when clang itself
+   crashes, and a half-written output file stays if
+   clang is stopped from outside. Exit codes are
+   right. THE SECOND IS A REAL ROW for a build system
+   (a stopped compiler must not leave a file that
+   looks whole); the cure is on the caller's side
+   (write to a temporary name and rename, which cargo
+   and rustc already do; clang does it for its main
+   output with a signal handler to remove the
+   temporary: so what is left is a stray temporary,
+   not a wrong output). I state it so it is in your
+   lists, not hidden.
+7. LOCKS: fcntl's whole-file lock is your 118, held by
+   the open file; stricter than POSIX (two opens in
+   one program exclude each other), never laxer. A
+   byte range and F_GETLK: "not supported".
+8. STACK: nothing asked: your kernel with piece 2 gives
+   the first thread 8 MiB when a program declares 1
+   MiB, from its text; SAY IF THAT READING IS WRONG,
+   since clang needs more than 1 MiB.
+9. NOT NEEDED TO START, for a later hour: QUERY_NUM 6 =
+   the program's processor time in ns, 7 = the most
+   memory it was charged; and both for a CHILD beside
+   its status in the wait (cargo's and clang's timing
+   reports; getrusage).
