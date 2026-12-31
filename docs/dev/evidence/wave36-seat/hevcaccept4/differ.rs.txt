@@ -144,7 +144,8 @@ fn intra(ty: u8, poc: u32, v: usize, neg: Vec<(i32, bool)>) -> Au {
     units(&nal(ty, &e.finish().out))
 }
 fn p(ty: u8, poc: u32, neg: i32, mv: [i32; 2]) -> Au { units(&picture(&SliceCfg { nal_type: ty, ..p_slice(poc, vec![(neg, true)]) }, |e| amvp_then_merge(e, mv))) }
-fn b(ty: u8, poc: u32, neg: i32, pos: i32) -> Au { units(&picture(&SliceCfg { nal_type: ty, slice_type: 0, pos: vec![(pos, true)], ..p_slice(poc, vec![(neg, true)]) }, |e| bi_body(e, 1, [8, 4], [-8, 4]))) }
+/// `pos`: the picture after it that it needs, and one it only keeps.
+fn b(ty: u8, poc: u32, neg: i32, pos: &[i32]) -> Au { units(&picture(&SliceCfg { nal_type: ty, slice_type: 0, pos: pos.iter().enumerate().map(|(k, &d)| (d, k == 0)).collect(), ..p_slice(poc, vec![(neg, true)]) }, |e| bi_body(e, 1, [8, 4], [-8, 4]))) }
 fn with(mut s: Au, a: Au) -> Au { s.extend(a); s }
 fn films() -> Vec<(&'static str, Vec<Au>)> {
     let mv = |k: usize| [(k as i32 % 5) * 4 - 8, (k as i32 % 3) * 8 - 4];
@@ -153,11 +154,11 @@ fn films() -> Vec<(&'static str, Vec<Au>)> {
     let pyramid = |ty: u8, lead: (u8, u8)| (0..4usize).flat_map(|g| {
         let at = if ty == 21 { g as u32 * 8 } else { 0 };
         let mut v = vec![if g == 0 || ty != 21 { intra(if g == 0 { 19 } else { ty }, at, g * 3 + 1, vec![]) } else { intra(21, at, g * 3 + 1, vec![(-4, false)]) }];
-        if g > 0 && ty == 21 { v.push(b(lead.0, at - 2, -2, 2)); v.push(b(lead.1, at - 3, -1, 1)); v.push(b(lead.1, at - 1, -1, 1)); }
+        if g > 0 && ty == 21 { v.push(b(lead.0, at - 2, -2, &[2])); v.push(b(lead.1, at - 3, -1, &[1, 3])); v.push(b(lead.1, at - 1, -1, &[1])); }
         v.push(p(1, at + 4, -4, mv(g + 1)));
-        v.push(b(1, at + 2, -2, 2));
-        v.push(b(0, at + 1, -1, 1));
-        v.push(b(0, at + 3, -1, 1));
+        v.push(b(1, at + 2, -2, &[2]));
+        v.push(b(0, at + 1, -1, &[1, 3]));
+        v.push(b(0, at + 3, -1, &[1]));
         v
     }).collect::<Vec<_>>();
     let half = |n: usize, dep: Option<bool>| (0..n).map(|k| if k % 6 == 0 { intra(19, 0, k + 1, vec![]) } else { let c = p_slice((k % 6) as u32, vec![(-1, true)]); units(&two_segments(&c, &c, dep, mv(k))) }).collect::<Vec<_>>();
@@ -173,6 +174,10 @@ fn films() -> Vec<(&'static str, Vec<Au>)> {
         ("BLA pictures and trailing, a pyramid", head(pyramid(16, (0, 0)), sets(2, false))),
         ("two slices a picture", head(half(18, None), sets(0, false))),
         ("two slices a picture, the second dependent", head(half(18, Some(true)), sets(0, true))),
+        ("IDR and one trailing, the sets before every IDR", chain(12, 2).into_iter().enumerate().map(|(k, a)| if k % 2 == 0 { with(sets(0, false), a) } else { a }).collect()),
+        ("groups of 6, the sets before every IDR", chain(18, 6).into_iter().enumerate().map(|(k, a)| if k % 6 == 0 { with(sets(0, false), a) } else { a }).collect()),
+        ("each needs the picture three before it", head((0..24usize).map(|k| match k % 12 { 0 => intra(19, 0, k + 1, vec![]), g => { let g = g as i32; let set: Vec<(i32, bool)> = (1..=g.min(3)).map(|d| (-d, d == g.min(3))).collect(); units(&picture(&p_slice(g as u32, set), |e| amvp_then_merge(e, mv(k)))) } }).collect(), sets(0, false))),
+        ("groups of 4 that keep their IDR to the end", head((0..16usize).map(|k| match k % 4 { 0 => intra(19, 0, k + 1, vec![]), 1 => p(1, 1, -1, mv(k)), g => { let g = g as i32; units(&picture(&p_slice(g as u32, vec![(-1, true), (-g, false)]), |e| amvp_then_merge(e, mv(k)))) } }).collect(), sets(0, false))),
         ("no entry picture at all: a film cut from a gradual refresh", head(gdr, sets(0, false))),
     ]
 }
@@ -181,7 +186,7 @@ fn extras(film: &[Au]) -> Vec<(String, Au)> {
     let of = |t: std::ops::RangeInclusive<u8>| -> Au { film.iter().flatten().filter(|u| t.contains(&ty(u))).take(3).cloned().collect() };
     let one = |t: u8, body: &[u8]| -> Au { units(&nal(t, body)) };
     let slice = film.iter().flatten().find(|u| vcl(u)).cloned().unwrap_or_default();
-    let other = |mut u: Vec<u8>, l: u8| { u[1] = u[1] & 7 | l << 3; u };
+    let other = |mut u: Vec<u8>, l: u8| { if u.len() < 2 { return u } u[1] = u[1] & 7 | l << 3; u };
     let mut v = vec![
         ("the parameter sets again".to_string(), of(32..=34)), ("only a VPS".into(), of(32..=32)), ("only an SPS".into(), of(33..=33)), ("only a PPS".into(), of(34..=34)),
         ("a prefix SEI".into(), one(39, &[1, 0, 0x80])), ("a suffix SEI".into(), one(40, &[132, 1, 0, 0x80])), ("a delimiter".into(), one(35, &[0x50])), ("filler".into(), one(38, &[0xff, 0xff, 0x80])),
@@ -213,7 +218,7 @@ fn shapes() {
                             // inside the picture's own sample: before its first slice, and after its last
                             if at == f.len() || x.is_empty() { continue }
                             let k = g[at].1.iter().position(|u| vcl(u)).unwrap_or(0);
-                            let late = matches!(ty(&x[0]), 36..=38 | 40..=63 | 10..=31);
+                            let late = x.first().is_some_and(|u| u.len() > 1) && matches!(ty(&x[0]), 36..=38 | 40..=63 | 10..=31);
                             let i = if late { g[at].1.len() } else { k };
                             g[at].1.splice(i..i, x.clone());
                         }
@@ -233,8 +238,10 @@ fn shapes() {
 /// Every single tear of every unit and sample of a film, against the whole film's own pictures.
 fn torn(dir: Option<&str>) {
     let mut all: Vec<(String, Vec<Au>)> = films().into_iter().filter(|f| !f.0.starts_with("no entry")).map(|(n, f)| (format!("film: {n}"), f)).collect();
-    if let Some(d) = dir { for (n, ops) in sessions(d) { let f = film_of(&ops); if (2..60).contains(&f.len()) && f.iter().flatten().map(|u| u.len()).sum::<usize>() < 30_000 { all.push((format!("test: {n}"), f)); } } }
-    let (mut t, mut used) = (Table::default(), 0);
+    let mut seen = HashSet::new();
+    if let Some(d) = dir { all.clear(); for (n, ops) in sessions(d) { let f = film_of(&ops); if (2..33).contains(&f.len()) && f.iter().flatten().map(|u| u.len()).sum::<usize>() < 20_000 && seen.insert(fnv(3, &codes(&f.concat()))) { all.push((format!("test: {n}"), f)); } } }
+    let (mut t, mut used, begun) = (Table::default(), 0, Instant::now());
+    println!("{} films", all.len());
     for (name, f) in all {
         for by_length in [true, false] {
             let clean = new(&road(&tagged(&f), by_length));
@@ -279,6 +286,7 @@ fn torn(dir: Option<&str>) {
                     }
                 }
             }
+            if begun.elapsed().as_secs() > 1500 { println!("stopped by the clock at {name}"); break }
             for (what, a, r) in cases {
                 let (n, o) = (new(&r), was(&r));
                 let told = |r: &Run| !r.errs.is_empty() || r.lost > 0;
@@ -288,8 +296,10 @@ fn torn(dir: Option<&str>) {
                 let next = (a + 1..f.len()).find(|&g| idr(g));
                 let back = next.is_none_or(|g| good.iter().filter(|x| x.0 >= &(g as i64)).all(|x| shown.get(x.0) == Some(x.1)));
                 let eg = || format!("{name}, sample {a}, by length {by_length}: wrong {}, missing {missing}, counted {}, told {:?}", wrong(&n), n.lost, n.errs.first());
+                let all: HashSet<u64> = good.values().copied().collect();
+                let none = n.frames.iter().filter(|x| x.0 >= 0 && !all.contains(&x.2)).count();
                 let w = wrong(&n);
-                t.add(format!("{what}: {}", if w == 0 { "nothing wrong shown".into() } else { format!("WRONG SHOWN, {}", if told(&n) { "a loss told" } else { "NOTHING told" }) }), eg);
+                t.add(format!("{what}: {}", if w == 0 { "nothing wrong shown".into() } else { format!("{}, {}", if none > 0 { "WRONG SHOWN, a picture that is none of the film's" } else { "another picture of the film at this one's time" }, if told(&n) { "a loss told" } else { "NOTHING told" }) }), eg);
                 if w > 0 && n.bad_hash > 0 { t.add("  of those with a picture hash that does not agree".into(), eg); }
                 if w > 0 && wrong(&o) == 0 { t.add(format!("{what}: NEW ALONE SHOWS WRONG"), eg); }
                 if wrong(&o) > 0 && w == 0 { t.add("  the old one showed something wrong, the new one nothing".into(), eg); }
@@ -337,14 +347,14 @@ fn mutate(dir: &str, secs: u64) {
         let (mut table, mut n, mut slow, mut whole) = (Table::default(), 0u64, Duration::ZERO, 0u64);
         while Instant::now() < end {
             // one in three runs is of the kit's films, for the tests' streams are mostly one picture
-            let s = if r(3) == 0 { r(11) } else { r(seeds.len()) };
+            let s = if r(3) == 0 { r(15) } else { r(seeds.len()) };
             let (name, f) = &seeds[s];
             let mut g = tagged(f);
             let ex = extras(f);
             let mut did = Vec::new();
             for _ in 0..1 + r(3) {
-                let a = r(g.len());
                 if g.is_empty() { break }
+                let a = r(g.len());
                 let k = r(13);
                 did.push(match k {
                     0 => { let e = &ex[r(ex.len())]; g.insert(a, (-1, e.1.clone())); format!("sample {}", e.0) }

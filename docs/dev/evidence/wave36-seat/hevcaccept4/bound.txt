@@ -1,0 +1,13 @@
+LOST_RUN 600
+one good, 599 lost: shown 1, goes_on turns false at lost number None; a P after: Err(Invalid("a picture that needs a lost one")), goes on true; an IDR after: Ok(()), frames 1, goes on true, counted 600, held bytes 9581
+one good, 600 lost: shown 1, goes_on turns false at lost number None; a P after: Err(Invalid("a picture that needs a lost one")), goes on false; an IDR after: Ok(()), frames 1, goes on true, counted 601, held bytes 9581
+one good, 601 lost: shown 1, goes_on turns false at lost number Some(601); a P after: Err(Invalid("a picture that needs a lost one")), goes on false; an IDR after: Ok(()), frames 1, goes on true, counted 602, held bytes 9581
+one good, 602 lost: shown 1, goes_on turns false at lost number Some(601); a P after: Err(Invalid("a picture that needs a lost one")), goes on false; an IDR after: Ok(()), frames 1, goes on true, counted 603, held bytes 9581
+one good, 5000 lost: shown 1, goes_on turns false at lost number Some(601); a P after: Err(Invalid("a picture that needs a lost one")), goes on false; an IDR after: Ok(()), frames 1, goes on true, counted 5001, held bytes 9581
+all lost from the first sample, no sets: shown 0, told 700, counted 700, goes on false
+size before any set None
+size with the sets Some((32, 32)), lost 0
+
+real	0m0.005s
+user	0m0.005s
+sys	0m0.000s

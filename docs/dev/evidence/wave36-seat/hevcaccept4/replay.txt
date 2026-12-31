@@ -1,0 +1,25 @@
+581 sessions, each once
+        6  as samples: FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 1, shown all of old's)
+             e.g. 19072-183, by length true: old shows 29 new 29 lost 1 Some((29, "hevc: invalid (an access unit without a picture)"))
+             e.g. 19072-183, by length false: old shows 29 new 29 lost 1 Some((29, "hevc: invalid (an access unit without a picture)"))
+             e.g. 19072-88, by length true: old shows 29 new 29 lost 1 Some((29, "hevc: invalid (an access unit without a picture)"))
+             e.g. 19072-88, by length false: old shows 29 new 29 lost 1 Some((29, "hevc: invalid (an access unit without a picture)"))
+      366  as samples: old: an error
+      278  as samples: old: over a made-up reference; new: told as lost
+       24  as samples: refused by one
+      488  as samples: same
+       14  as the test calls it: FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 1, shown all of old's)
+             e.g. 19072-182: old shows 29 new 29 lost 1 Some((61, "hevc: invalid (an access unit without a picture)"))
+             e.g. 19072-183: old shows 29 new 29 lost 1 Some((62, "hevc: invalid (an access unit without a picture)"))
+             e.g. 19072-201: old shows 29 new 29 lost 1 Some((61, "hevc: invalid (an access unit without a picture)"))
+             e.g. 19072-202: old shows 29 new 29 lost 1 Some((62, "hevc: invalid (an access unit without a picture)"))
+        1  as the test calls it: FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 9, shown fewer of old's)
+             e.g. 19072-149: old shows 45 new 7 lost 294 Some((13, "hevc: invalid (an access unit without a picture)"))
+      196  as the test calls it: old: an error
+      132  as the test calls it: old: over a made-up reference; new: told as lost
+       12  as the test calls it: refused by one
+      226  as the test calls it: same
+
+real	0m15.904s
+user	0m14.965s
+sys	0m0.936s

@@ -1,0 +1,203 @@
+IDR and trailing, groups of 8, by length true: 24 samples; old shows 24, errors 0, made up 0; new shows 24, errors 0, lost 0, goes on true: same
+IDR and trailing, groups of 8, by length false: 24 samples; old shows 24, errors 0, made up 0; new shows 24, errors 0, lost 0, goes on true: same
+IDR and one trailing, groups of 2, by length true: 12 samples; old shows 12, errors 0, made up 0; new shows 12, errors 0, lost 0, goes on true: same
+IDR and one trailing, groups of 2, by length false: 12 samples; old shows 12, errors 0, made up 0; new shows 12, errors 0, lost 0, goes on true: same
+IDR pictures only, by length true: 8 samples; old shows 8, errors 0, made up 0; new shows 8, errors 0, lost 0, goes on true: same
+IDR pictures only, by length false: 8 samples; old shows 8, errors 0, made up 0; new shows 8, errors 0, lost 0, goes on true: same
+one IDR and nothing else, by length true: 1 samples; old shows 1, errors 0, made up 0; new shows 1, errors 0, lost 0, goes on true: same
+one IDR and nothing else, by length false: 1 samples; old shows 1, errors 0, made up 0; new shows 1, errors 0, lost 0, goes on true: same
+one IDR and 39 trailing, by length true: 40 samples; old shows 40, errors 0, made up 0; new shows 40, errors 0, lost 0, goes on true: same
+one IDR and 39 trailing, by length false: 40 samples; old shows 40, errors 0, made up 0; new shows 40, errors 0, lost 0, goes on true: same
+IDR, B pictures in a pyramid, by length true: 20 samples; old shows 20, errors 0, made up 0; new shows 20, errors 0, lost 0, goes on true: same
+IDR, B pictures in a pyramid, by length false: 20 samples; old shows 20, errors 0, made up 0; new shows 20, errors 0, lost 0, goes on true: same
+CRA with RASL pictures, by length true: 29 samples; old shows 29, errors 0, made up 0; new shows 29, errors 0, lost 0, goes on true: same
+CRA with RASL pictures, by length false: 29 samples; old shows 29, errors 0, made up 0; new shows 29, errors 0, lost 0, goes on true: same
+BLA pictures and trailing, a pyramid, by length true: 20 samples; old shows 20, errors 0, made up 0; new shows 20, errors 0, lost 0, goes on true: same
+BLA pictures and trailing, a pyramid, by length false: 20 samples; old shows 20, errors 0, made up 0; new shows 20, errors 0, lost 0, goes on true: same
+two slices a picture, by length true: 18 samples; old shows 18, errors 0, made up 0; new shows 18, errors 0, lost 0, goes on true: same
+two slices a picture, by length false: 18 samples; old shows 18, errors 0, made up 0; new shows 18, errors 0, lost 0, goes on true: same
+two slices a picture, the second dependent, by length true: 18 samples; old shows 18, errors 0, made up 0; new shows 18, errors 0, lost 0, goes on true: same
+two slices a picture, the second dependent, by length false: 18 samples; old shows 18, errors 0, made up 0; new shows 18, errors 0, lost 0, goes on true: same
+no entry picture at all: a film cut from a gradual refresh, by length true: 24 samples; old shows 24, errors 0, made up 1; new shows 0, errors 24, lost 24, goes on true: old: over a made-up reference; new: told as lost
+no entry picture at all: a film cut from a gradual refresh, by length false: 24 samples; old shows 24, errors 0, made up 1; new shows 0, errors 24, lost 24, goes on true: old: over a made-up reference; new: told as lost
+-- one unit or sample more, at every place
+       88  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 1, shown all of old's) | a slice of layer 1, a sample of its own
+       88  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 1, shown all of old's) | a unit of type 10, a sample of its own
+       88  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 1, shown all of old's) | a unit of type 11, a sample of its own
+       88  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 1, shown all of old's) | a unit of type 22, a sample of its own
+       88  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 1, shown all of old's) | a unit of type 24, a sample of its own
+       88  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 1, shown all of old's) | a unit of type 31, a sample of its own
+       88  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 1, shown all of old's) | a unit of type 41, a sample of its own
+       88  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 1, shown all of old's) | a unit of type 44, a sample of its own
+       88  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 1, shown all of old's) | a unit of type 47, a sample of its own
+       88  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 1, shown all of old's) | a unit of type 48, a sample of its own
+       88  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 1, shown all of old's) | a unit of type 55, a sample of its own
+       88  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 1, shown all of old's) | a unit of type 56, a sample of its own
+       88  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 1, shown all of old's) | a unit of type 62, a sample of its own
+       88  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 1, shown all of old's) | a unit of type 63, a sample of its own
+       50  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 2, shown fewer of old's) | a slice of layer 1, a sample of its own
+       50  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 2, shown fewer of old's) | a unit of type 10, a sample of its own
+       50  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 2, shown fewer of old's) | a unit of type 11, a sample of its own
+       50  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 2, shown fewer of old's) | a unit of type 22, a sample of its own
+       50  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 2, shown fewer of old's) | a unit of type 24, a sample of its own
+       50  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 2, shown fewer of old's) | a unit of type 31, a sample of its own
+       50  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 2, shown fewer of old's) | a unit of type 41, a sample of its own
+       50  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 2, shown fewer of old's) | a unit of type 44, a sample of its own
+       50  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 2, shown fewer of old's) | a unit of type 47, a sample of its own
+       50  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 2, shown fewer of old's) | a unit of type 48, a sample of its own
+       50  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 2, shown fewer of old's) | a unit of type 55, a sample of its own
+       50  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 2, shown fewer of old's) | a unit of type 56, a sample of its own
+       50  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 2, shown fewer of old's) | a unit of type 62, a sample of its own
+       50  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 2, shown fewer of old's) | a unit of type 63, a sample of its own
+       38  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 3, shown fewer of old's) | a slice of layer 1, a sample of its own
+       38  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 3, shown fewer of old's) | a unit of type 10, a sample of its own
+       38  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 3, shown fewer of old's) | a unit of type 11, a sample of its own
+       38  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 3, shown fewer of old's) | a unit of type 22, a sample of its own
+       38  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 3, shown fewer of old's) | a unit of type 24, a sample of its own
+       38  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 3, shown fewer of old's) | a unit of type 31, a sample of its own
+       38  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 3, shown fewer of old's) | a unit of type 41, a sample of its own
+       38  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 3, shown fewer of old's) | a unit of type 44, a sample of its own
+       38  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 3, shown fewer of old's) | a unit of type 47, a sample of its own
+       38  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 3, shown fewer of old's) | a unit of type 48, a sample of its own
+       38  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 3, shown fewer of old's) | a unit of type 55, a sample of its own
+       38  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 3, shown fewer of old's) | a unit of type 56, a sample of its own
+       38  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 3, shown fewer of old's) | a unit of type 62, a sample of its own
+       38  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 3, shown fewer of old's) | a unit of type 63, a sample of its own
+       44  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 4, shown fewer of old's) | a slice of layer 1, a sample of its own
+       44  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 4, shown fewer of old's) | a unit of type 10, a sample of its own
+       44  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 4, shown fewer of old's) | a unit of type 11, a sample of its own
+       44  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 4, shown fewer of old's) | a unit of type 22, a sample of its own
+       44  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 4, shown fewer of old's) | a unit of type 24, a sample of its own
+       44  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 4, shown fewer of old's) | a unit of type 31, a sample of its own
+       44  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 4, shown fewer of old's) | a unit of type 41, a sample of its own
+       44  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 4, shown fewer of old's) | a unit of type 44, a sample of its own
+       44  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 4, shown fewer of old's) | a unit of type 47, a sample of its own
+       44  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 4, shown fewer of old's) | a unit of type 48, a sample of its own
+       44  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 4, shown fewer of old's) | a unit of type 55, a sample of its own
+       44  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 4, shown fewer of old's) | a unit of type 56, a sample of its own
+       44  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 4, shown fewer of old's) | a unit of type 62, a sample of its own
+       44  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 4, shown fewer of old's) | a unit of type 63, a sample of its own
+       44  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 5, shown fewer of old's) | a slice of layer 1, a sample of its own
+       44  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 5, shown fewer of old's) | a unit of type 10, a sample of its own
+       44  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 5, shown fewer of old's) | a unit of type 11, a sample of its own
+       44  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 5, shown fewer of old's) | a unit of type 22, a sample of its own
+       44  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 5, shown fewer of old's) | a unit of type 24, a sample of its own
+       44  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 5, shown fewer of old's) | a unit of type 31, a sample of its own
+       44  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 5, shown fewer of old's) | a unit of type 41, a sample of its own
+       44  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 5, shown fewer of old's) | a unit of type 44, a sample of its own
+       44  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 5, shown fewer of old's) | a unit of type 47, a sample of its own
+       44  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 5, shown fewer of old's) | a unit of type 48, a sample of its own
+       44  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 5, shown fewer of old's) | a unit of type 55, a sample of its own
+       44  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 5, shown fewer of old's) | a unit of type 56, a sample of its own
+       44  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 5, shown fewer of old's) | a unit of type 62, a sample of its own
+       44  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 5, shown fewer of old's) | a unit of type 63, a sample of its own
+       28  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 6, shown fewer of old's) | a slice of layer 1, a sample of its own
+       28  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 6, shown fewer of old's) | a unit of type 10, a sample of its own
+       28  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 6, shown fewer of old's) | a unit of type 11, a sample of its own
+       28  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 6, shown fewer of old's) | a unit of type 22, a sample of its own
+       28  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 6, shown fewer of old's) | a unit of type 24, a sample of its own
+       28  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 6, shown fewer of old's) | a unit of type 31, a sample of its own
+       28  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 6, shown fewer of old's) | a unit of type 41, a sample of its own
+       28  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 6, shown fewer of old's) | a unit of type 44, a sample of its own
+       28  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 6, shown fewer of old's) | a unit of type 47, a sample of its own
+       28  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 6, shown fewer of old's) | a unit of type 48, a sample of its own
+       28  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 6, shown fewer of old's) | a unit of type 55, a sample of its own
+       28  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 6, shown fewer of old's) | a unit of type 56, a sample of its own
+       28  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 6, shown fewer of old's) | a unit of type 62, a sample of its own
+       28  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 6, shown fewer of old's) | a unit of type 63, a sample of its own
+       16  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 7, shown fewer of old's) | a slice of layer 1, a sample of its own
+       16  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 7, shown fewer of old's) | a unit of type 10, a sample of its own
+       16  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 7, shown fewer of old's) | a unit of type 11, a sample of its own
+       16  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 7, shown fewer of old's) | a unit of type 22, a sample of its own
+       16  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 7, shown fewer of old's) | a unit of type 24, a sample of its own
+       16  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 7, shown fewer of old's) | a unit of type 31, a sample of its own
+       16  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 7, shown fewer of old's) | a unit of type 41, a sample of its own
+       16  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 7, shown fewer of old's) | a unit of type 44, a sample of its own
+       16  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 7, shown fewer of old's) | a unit of type 47, a sample of its own
+       16  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 7, shown fewer of old's) | a unit of type 48, a sample of its own
+       16  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 7, shown fewer of old's) | a unit of type 55, a sample of its own
+       16  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 7, shown fewer of old's) | a unit of type 56, a sample of its own
+       16  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 7, shown fewer of old's) | a unit of type 62, a sample of its own
+       16  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 7, shown fewer of old's) | a unit of type 63, a sample of its own
+       16  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 8, shown fewer of old's) | a slice of layer 1, a sample of its own
+       16  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 8, shown fewer of old's) | a unit of type 10, a sample of its own
+       16  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 8, shown fewer of old's) | a unit of type 11, a sample of its own
+       16  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 8, shown fewer of old's) | a unit of type 22, a sample of its own
+       16  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 8, shown fewer of old's) | a unit of type 24, a sample of its own
+       16  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 8, shown fewer of old's) | a unit of type 31, a sample of its own
+       16  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 8, shown fewer of old's) | a unit of type 41, a sample of its own
+       16  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 8, shown fewer of old's) | a unit of type 44, a sample of its own
+       16  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 8, shown fewer of old's) | a unit of type 47, a sample of its own
+       16  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 8, shown fewer of old's) | a unit of type 48, a sample of its own
+       16  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 8, shown fewer of old's) | a unit of type 55, a sample of its own
+       16  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 8, shown fewer of old's) | a unit of type 56, a sample of its own
+       16  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 8, shown fewer of old's) | a unit of type 62, a sample of its own
+       16  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 8, shown fewer of old's) | a unit of type 63, a sample of its own
+       76  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 9, shown fewer of old's) | a slice of layer 1, a sample of its own
+       76  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 9, shown fewer of old's) | a unit of type 10, a sample of its own
+       76  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 9, shown fewer of old's) | a unit of type 11, a sample of its own
+       76  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 9, shown fewer of old's) | a unit of type 22, a sample of its own
+       76  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 9, shown fewer of old's) | a unit of type 24, a sample of its own
+       76  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 9, shown fewer of old's) | a unit of type 31, a sample of its own
+       76  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 9, shown fewer of old's) | a unit of type 41, a sample of its own
+       76  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 9, shown fewer of old's) | a unit of type 44, a sample of its own
+       76  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 9, shown fewer of old's) | a unit of type 47, a sample of its own
+       76  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 9, shown fewer of old's) | a unit of type 48, a sample of its own
+       76  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 9, shown fewer of old's) | a unit of type 55, a sample of its own
+       76  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 9, shown fewer of old's) | a unit of type 56, a sample of its own
+       76  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 9, shown fewer of old's) | a unit of type 62, a sample of its own
+       76  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 9, shown fewer of old's) | a unit of type 63, a sample of its own
+       50  old: over a made-up reference; new: told as lost | a delimiter, a sample of its own
+       48  old: over a made-up reference; new: told as lost | a delimiter, in a picture's sample
+       50  old: over a made-up reference; new: told as lost | a prefix SEI, a sample of its own
+       48  old: over a made-up reference; new: told as lost | a prefix SEI, in a picture's sample
+       50  old: over a made-up reference; new: told as lost | a slice of layer 1, a sample of its own
+       48  old: over a made-up reference; new: told as lost | a slice of layer 1, in a picture's sample
+       50  old: over a made-up reference; new: told as lost | a suffix SEI, a sample of its own
+       48  old: over a made-up reference; new: told as lost | a suffix SEI, in a picture's sample
+       50  old: over a made-up reference; new: told as lost | a unit of type 10, a sample of its own
+       48  old: over a made-up reference; new: told as lost | a unit of type 10, in a picture's sample
+       50  old: over a made-up reference; new: told as lost | a unit of type 11, a sample of its own
+       48  old: over a made-up reference; new: told as lost | a unit of type 11, in a picture's sample
+       50  old: over a made-up reference; new: told as lost | a unit of type 22, a sample of its own
+       48  old: over a made-up reference; new: told as lost | a unit of type 22, in a picture's sample
+       50  old: over a made-up reference; new: told as lost | a unit of type 24, a sample of its own
+       48  old: over a made-up reference; new: told as lost | a unit of type 24, in a picture's sample
+       50  old: over a made-up reference; new: told as lost | a unit of type 31, a sample of its own
+       48  old: over a made-up reference; new: told as lost | a unit of type 31, in a picture's sample
+       50  old: over a made-up reference; new: told as lost | a unit of type 41, a sample of its own
+       48  old: over a made-up reference; new: told as lost | a unit of type 41, in a picture's sample
+       50  old: over a made-up reference; new: told as lost | a unit of type 44, a sample of its own
+       48  old: over a made-up reference; new: told as lost | a unit of type 44, in a picture's sample
+       50  old: over a made-up reference; new: told as lost | a unit of type 47, a sample of its own
+       48  old: over a made-up reference; new: told as lost | a unit of type 47, in a picture's sample
+       50  old: over a made-up reference; new: told as lost | a unit of type 48, a sample of its own
+       48  old: over a made-up reference; new: told as lost | a unit of type 48, in a picture's sample
+       50  old: over a made-up reference; new: told as lost | a unit of type 55, a sample of its own
+       48  old: over a made-up reference; new: told as lost | a unit of type 55, in a picture's sample
+       50  old: over a made-up reference; new: told as lost | a unit of type 56, a sample of its own
+       48  old: over a made-up reference; new: told as lost | a unit of type 56, in a picture's sample
+       50  old: over a made-up reference; new: told as lost | a unit of type 62, a sample of its own
+       48  old: over a made-up reference; new: told as lost | a unit of type 62, in a picture's sample
+       50  old: over a made-up reference; new: told as lost | a unit of type 63, a sample of its own
+       48  old: over a made-up reference; new: told as lost | a unit of type 63, in a picture's sample
+       50  old: over a made-up reference; new: told as lost | an end of bitstream, a sample of its own
+       48  old: over a made-up reference; new: told as lost | an end of bitstream, in a picture's sample
+       50  old: over a made-up reference; new: told as lost | an end of sequence, a sample of its own
+       48  old: over a made-up reference; new: told as lost | an end of sequence, in a picture's sample
+       50  old: over a made-up reference; new: told as lost | delimiter, sets, SEI, a sample of its own
+       48  old: over a made-up reference; new: told as lost | delimiter, sets, SEI, in a picture's sample
+       50  old: over a made-up reference; new: told as lost | filler, a sample of its own
+       48  old: over a made-up reference; new: told as lost | filler, in a picture's sample
+       50  old: over a made-up reference; new: told as lost | nothing: an empty sample, a sample of its own
+       50  old: over a made-up reference; new: told as lost | only a PPS, a sample of its own
+       48  old: over a made-up reference; new: told as lost | only a PPS, in a picture's sample
+       50  old: over a made-up reference; new: told as lost | only a VPS, a sample of its own
+       48  old: over a made-up reference; new: told as lost | only a VPS, in a picture's sample
+       50  old: over a made-up reference; new: told as lost | only an SPS, a sample of its own
+       48  old: over a made-up reference; new: told as lost | only an SPS, in a picture's sample
+       50  old: over a made-up reference; new: told as lost | sets of layer 1, a sample of its own
+       48  old: over a made-up reference; new: told as lost | sets of layer 1, in a picture's sample
+       50  old: over a made-up reference; new: told as lost | the parameter sets again, a sample of its own
+       48  old: over a made-up reference; new: told as lost | the parameter sets again, in a picture's sample
+    15080  same

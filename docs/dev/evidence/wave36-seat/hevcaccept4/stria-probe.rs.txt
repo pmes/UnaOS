@@ -1,0 +1,38 @@
+//! hevcaccept4, scratch: Stria's render over an empty entry sample, an SEI in its place, a unit of type 62 alone, and the bound.
+#[path = "common/hevc_film.rs"]
+mod hevc_film;
+use stria::nle::{RenderSink, Sources, render};
+#[derive(Default)]
+struct Got(Vec<(u8, bool)>, bool);
+impl RenderSink for Got {
+    fn frame(&mut self, _: i64, _: u32, _: u32, rgba: &[u8]) { self.0.push((rgba[0], self.1)); }
+    fn stands_in(&mut self, l: bool) { self.1 = l; }
+    fn pcm(&mut self, _: i64, _: u32, _: u16, _: &[f32]) {}
+}
+#[test]
+fn a4() {
+    let sei = [&3u32.to_be_bytes()[..], &[0x4e, 1, 0x80]].concat();
+    let rpu = [&4u32.to_be_bytes()[..], &[0x7c, 1, 0x55, 0x80]].concat();
+    let zero = vec![0u8; 512];
+    let say = |what: &str, n: usize, by: &[u8], gone: &dyn Fn(usize) -> bool| {
+        let f = hevc_film::film_by(n, 10, by, gone);
+        let (tl, src) = Sources::from_media("A", &f, 25).unwrap().unwrap();
+        let mut g = Got::default();
+        let r = render(&tl, 0..n as i64, &src, &mut g);
+        let told = g.0.iter().filter(|f| f.1).count();
+        let still = g.0.windows(2).filter(|w| w[0].0 == w[1].0).count();
+        let quiet: Vec<usize> = (1..g.0.len()).filter(|&k| g.0[k].0 == g.0[k - 1].0 && !g.0[k].1).collect();
+        println!("A4 {what}: frames {}, same as the one before {still}, said to stand for a lost one {told}, silent repeats at {:?}, result {:?}", g.0.len(), &quiet[..quiet.len().min(12)], r.map(|r| r.lost_pictures).map_err(|e| e.to_string()));
+    };
+    say("whole", 30, &[], &|_| false);
+    say("sample 13 empty", 30, &[], &|k| k == 13);
+    say("the IDR at 10 empty", 30, &[], &|k| k == 10);
+    say("the IDR at 10 an SEI alone", 30, &sei, &|k| k == 10);
+    say("sample 13 a unit of type 62 alone", 30, &rpu, &|k| k == 13);
+    say("every sample from the first empty", 30, &[], &|_| true);
+    say("every sample from the first zeros", 30, &zero, &|_| true);
+    say("590 zeros after the first, then good", 620, &zero, &|k| (1..590).contains(&k));
+    say("599 lost, IDR at 600", 620, &zero, &|k| (1..600).contains(&k));
+    say("the IDR at 600 lost too: 609 in a row", 620, &zero, &|k| (1..=600).contains(&k));
+    say("700 zeros", 700, &zero, &|_| true);
+}

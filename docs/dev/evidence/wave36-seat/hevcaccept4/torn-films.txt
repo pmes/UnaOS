@@ -1,0 +1,118 @@
+14 films
+26 runs of whole films torn
+     6169    the old one showed something wrong, the new one nothing
+       20  a slice all zeros, its length kept: COUNT IS NOT WHAT IS MISSING (less)
+             e.g. film: IDR and trailing, groups of 8, sample 0, by length false: wrong 0, missing 8, counted 7, told Some((1, "hevc: invalid (a picture that needs a lost one)"))
+             e.g. film: IDR and one trailing, groups of 2, sample 0, by length false: wrong 0, missing 2, counted 1, told Some((1, "hevc: invalid (a picture that needs a lost one)"))
+             e.g. film: IDR pictures only, sample 0, by length false: wrong 0, missing 1, counted 0, told None
+             e.g. film: one IDR and 39 trailing, sample 0, by length false: wrong 0, missing 40, counted 39, told Some((1, "hevc: invalid (a picture that needs a lost one)"))
+        5  a slice all zeros, its length kept: WRONG SHOWN, a picture that is none of the film's, NOTHING told
+             e.g. film: IDR and one trailing, the sets before every IDR, sample 2, by length false: wrong 1, missing 1, counted 0, told None
+             e.g. film: IDR and one trailing, the sets before every IDR, sample 4, by length false: wrong 1, missing 1, counted 0, told None
+             e.g. film: IDR and one trailing, the sets before every IDR, sample 6, by length false: wrong 1, missing 1, counted 0, told None
+             e.g. film: IDR and one trailing, the sets before every IDR, sample 8, by length false: wrong 1, missing 1, counted 0, told None
+      573  a slice all zeros, its length kept: nothing wrong shown
+      548  a slice cut by one byte: nothing wrong shown
+      548  a slice cut by two bytes: nothing wrong shown
+      578  a slice cut in half: nothing wrong shown
+      578  a slice cut to its two header bytes: nothing wrong shown
+      120  a slice dropped, of several: nothing wrong shown
+      578  a slice's second half zeros: nothing wrong shown
+       70  an entry picture's sample holds an SEI only: COUNT IS NOT WHAT IS MISSING (less)
+             e.g. film: IDR and trailing, groups of 8, sample 8, by length true: wrong 0, missing 8, counted 7, told Some((9, "hevc: invalid (a picture that needs a lost one)"))
+             e.g. film: IDR and trailing, groups of 8, sample 16, by length true: wrong 0, missing 8, counted 7, told Some((17, "hevc: invalid (a picture that needs a lost one)"))
+             e.g. film: IDR and trailing, groups of 8, sample 8, by length false: wrong 0, missing 8, counted 7, told Some((9, "hevc: invalid (a picture that needs a lost one)"))
+             e.g. film: IDR and trailing, groups of 8, sample 16, by length false: wrong 0, missing 8, counted 7, told Some((17, "hevc: invalid (a picture that needs a lost one)"))
+       26  an entry picture's sample holds an SEI only: WRONG SHOWN, a picture that is none of the film's, NOTHING told
+             e.g. film: IDR and one trailing, groups of 2, sample 2, by length true: wrong 1, missing 1, counted 0, told None
+             e.g. film: IDR and one trailing, groups of 2, sample 4, by length true: wrong 1, missing 1, counted 0, told None
+             e.g. film: IDR and one trailing, groups of 2, sample 6, by length true: wrong 1, missing 1, counted 0, told None
+             e.g. film: IDR and one trailing, groups of 2, sample 8, by length true: wrong 1, missing 1, counted 0, told None
+       44  an entry picture's sample holds an SEI only: nothing wrong shown
+             e.g. film: IDR and trailing, groups of 8, sample 8, by length true: wrong 0, missing 8, counted 7, told Some((9, "hevc: invalid (a picture that needs a lost one)"))
+             e.g. film: IDR and trailing, groups of 8, sample 16, by length true: wrong 0, missing 8, counted 7, told Some((17, "hevc: invalid (a picture that needs a lost one)"))
+             e.g. film: IDR and trailing, groups of 8, sample 8, by length false: wrong 0, missing 8, counted 7, told Some((9, "hevc: invalid (a picture that needs a lost one)"))
+             e.g. film: IDR and trailing, groups of 8, sample 16, by length false: wrong 0, missing 8, counted 7, told Some((17, "hevc: invalid (a picture that needs a lost one)"))
+       70  an entry picture's sample not in the file: COUNT IS NOT WHAT IS MISSING (less)
+             e.g. film: IDR and trailing, groups of 8, sample 8, by length true: wrong 0, missing 8, counted 7, told Some((9, "hevc: invalid (a picture that needs a lost one)"))
+             e.g. film: IDR and trailing, groups of 8, sample 16, by length true: wrong 0, missing 8, counted 7, told Some((17, "hevc: invalid (a picture that needs a lost one)"))
+             e.g. film: IDR and trailing, groups of 8, sample 8, by length false: wrong 0, missing 8, counted 7, told Some((9, "hevc: invalid (a picture that needs a lost one)"))
+             e.g. film: IDR and trailing, groups of 8, sample 16, by length false: wrong 0, missing 8, counted 7, told Some((17, "hevc: invalid (a picture that needs a lost one)"))
+       26  an entry picture's sample not in the file: WRONG SHOWN, a picture that is none of the film's, NOTHING told
+             e.g. film: IDR and one trailing, groups of 2, sample 2, by length true: wrong 1, missing 1, counted 0, told None
+             e.g. film: IDR and one trailing, groups of 2, sample 4, by length true: wrong 1, missing 1, counted 0, told None
+             e.g. film: IDR and one trailing, groups of 2, sample 6, by length true: wrong 1, missing 1, counted 0, told None
+             e.g. film: IDR and one trailing, groups of 2, sample 8, by length true: wrong 1, missing 1, counted 0, told None
+       44  an entry picture's sample not in the file: nothing wrong shown
+       70  an entry picture's sample of size 0: COUNT IS NOT WHAT IS MISSING (less)
+             e.g. film: IDR and trailing, groups of 8, sample 8, by length true: wrong 0, missing 8, counted 7, told Some((9, "hevc: invalid (a picture that needs a lost one)"))
+             e.g. film: IDR and trailing, groups of 8, sample 16, by length true: wrong 0, missing 8, counted 7, told Some((17, "hevc: invalid (a picture that needs a lost one)"))
+             e.g. film: IDR and trailing, groups of 8, sample 8, by length false: wrong 0, missing 8, counted 7, told Some((9, "hevc: invalid (a picture that needs a lost one)"))
+             e.g. film: IDR and trailing, groups of 8, sample 16, by length false: wrong 0, missing 8, counted 7, told Some((17, "hevc: invalid (a picture that needs a lost one)"))
+       26  an entry picture's sample of size 0: WRONG SHOWN, a picture that is none of the film's, NOTHING told
+             e.g. film: IDR and one trailing, groups of 2, sample 2, by length true: wrong 1, missing 1, counted 0, told None
+             e.g. film: IDR and one trailing, groups of 2, sample 4, by length true: wrong 1, missing 1, counted 0, told None
+             e.g. film: IDR and one trailing, groups of 2, sample 6, by length true: wrong 1, missing 1, counted 0, told None
+             e.g. film: IDR and one trailing, groups of 2, sample 8, by length true: wrong 1, missing 1, counted 0, told None
+       44  an entry picture's sample of size 0: nothing wrong shown
+      422  another picture's sample holds an SEI only: COUNT IS NOT WHAT IS MISSING (less)
+             e.g. film: IDR and trailing, groups of 8, sample 1, by length true: wrong 0, missing 7, counted 6, told Some((2, "hevc: invalid (a picture that needs a lost one)"))
+             e.g. film: IDR and trailing, groups of 8, sample 2, by length true: wrong 0, missing 6, counted 5, told Some((3, "hevc: invalid (a picture that needs a lost one)"))
+             e.g. film: IDR and trailing, groups of 8, sample 3, by length true: wrong 0, missing 5, counted 4, told Some((4, "hevc: invalid (a picture that needs a lost one)"))
+             e.g. film: IDR and trailing, groups of 8, sample 4, by length true: wrong 0, missing 4, counted 3, told Some((5, "hevc: invalid (a picture that needs a lost one)"))
+      422  another picture's sample holds an SEI only: nothing wrong shown
+             e.g. film: IDR and trailing, groups of 8, sample 1, by length true: wrong 0, missing 7, counted 6, told Some((2, "hevc: invalid (a picture that needs a lost one)"))
+             e.g. film: IDR and trailing, groups of 8, sample 2, by length true: wrong 0, missing 6, counted 5, told Some((3, "hevc: invalid (a picture that needs a lost one)"))
+             e.g. film: IDR and trailing, groups of 8, sample 3, by length true: wrong 0, missing 5, counted 4, told Some((4, "hevc: invalid (a picture that needs a lost one)"))
+             e.g. film: IDR and trailing, groups of 8, sample 4, by length true: wrong 0, missing 4, counted 3, told Some((5, "hevc: invalid (a picture that needs a lost one)"))
+      422  another picture's sample not in the file: COUNT IS NOT WHAT IS MISSING (less)
+             e.g. film: IDR and trailing, groups of 8, sample 1, by length true: wrong 0, missing 7, counted 6, told Some((2, "hevc: invalid (a picture that needs a lost one)"))
+             e.g. film: IDR and trailing, groups of 8, sample 2, by length true: wrong 0, missing 6, counted 5, told Some((3, "hevc: invalid (a picture that needs a lost one)"))
+             e.g. film: IDR and trailing, groups of 8, sample 3, by length true: wrong 0, missing 5, counted 4, told Some((4, "hevc: invalid (a picture that needs a lost one)"))
+             e.g. film: IDR and trailing, groups of 8, sample 4, by length true: wrong 0, missing 4, counted 3, told Some((5, "hevc: invalid (a picture that needs a lost one)"))
+      422  another picture's sample not in the file: nothing wrong shown
+      422  another picture's sample of size 0: COUNT IS NOT WHAT IS MISSING (less)
+             e.g. film: IDR and trailing, groups of 8, sample 1, by length true: wrong 0, missing 7, counted 6, told Some((2, "hevc: invalid (a picture that needs a lost one)"))
+             e.g. film: IDR and trailing, groups of 8, sample 2, by length true: wrong 0, missing 6, counted 5, told Some((3, "hevc: invalid (a picture that needs a lost one)"))
+             e.g. film: IDR and trailing, groups of 8, sample 3, by length true: wrong 0, missing 5, counted 4, told Some((4, "hevc: invalid (a picture that needs a lost one)"))
+             e.g. film: IDR and trailing, groups of 8, sample 4, by length true: wrong 0, missing 4, counted 3, told Some((5, "hevc: invalid (a picture that needs a lost one)"))
+      422  another picture's sample of size 0: nothing wrong shown
+     9566  cases
+        6  one slice of several from another picture: another picture of the film at this one's time, NOTHING told
+             e.g. film: two slices a picture, the second dependent, sample 5, by length true: wrong 1, missing 0, counted 0, told None
+             e.g. film: two slices a picture, the second dependent, sample 11, by length true: wrong 1, missing 0, counted 0, told None
+             e.g. film: two slices a picture, the second dependent, sample 17, by length true: wrong 1, missing 0, counted 0, told None
+             e.g. film: two slices a picture, the second dependent, sample 5, by length false: wrong 1, missing 0, counted 0, told None
+       18  one slice of several from another picture: another picture of the film at this one's time, a loss told
+      564  one slice of several from another picture: nothing wrong shown
+       26  the only slice dropped, its sets left: COUNT IS NOT WHAT IS MISSING (less)
+             e.g. film: IDR and trailing, groups of 8, sample 0, by length true: wrong 0, missing 8, counted 7, told Some((1, "hevc: invalid (a picture that needs a lost one)"))
+             e.g. film: IDR and trailing, groups of 8, sample 0, by length false: wrong 0, missing 8, counted 7, told Some((1, "hevc: invalid (a picture that needs a lost one)"))
+             e.g. film: IDR and one trailing, groups of 2, sample 0, by length true: wrong 0, missing 2, counted 1, told Some((1, "hevc: invalid (a picture that needs a lost one)"))
+             e.g. film: IDR and one trailing, groups of 2, sample 0, by length false: wrong 0, missing 2, counted 1, told Some((1, "hevc: invalid (a picture that needs a lost one)"))
+       26  the only slice dropped, its sets left: nothing wrong shown
+       18  the only slice from another picture: COUNT IS NOT WHAT IS MISSING (less)
+             e.g. film: CRA with RASL pictures, sample 3, by length true: wrong 0, missing 1, counted 0, told None
+             e.g. film: CRA with RASL pictures, sample 4, by length true: wrong 0, missing 1, counted 0, told None
+             e.g. film: CRA with RASL pictures, sample 4, by length true: wrong 0, missing 1, counted 0, told None
+             e.g. film: CRA with RASL pictures, sample 5, by length true: wrong 1, missing 10, counted 7, told Some((9, "hevc: invalid (a picture that needs a lost one)"))
+      200  the only slice from another picture: WRONG SHOWN, a picture that is none of the film's, NOTHING told
+             e.g. film: IDR and one trailing, groups of 2, sample 0, by length true: wrong 2, missing 0, counted 0, told None
+             e.g. film: IDR and one trailing, groups of 2, sample 1, by length true: wrong 1, missing 0, counted 0, told None
+             e.g. film: IDR and one trailing, groups of 2, sample 2, by length true: wrong 2, missing 0, counted 0, told None
+             e.g. film: IDR and one trailing, groups of 2, sample 2, by length true: wrong 2, missing 0, counted 0, told None
+       30  the only slice from another picture: WRONG SHOWN, a picture that is none of the film's, a loss told
+             e.g. film: IDR, B pictures in a pyramid, sample 3, by length true: wrong 1, missing 1, counted 1, told Some((4, "hevc: invalid (a picture that needs a lost one)"))
+             e.g. film: IDR, B pictures in a pyramid, sample 8, by length true: wrong 1, missing 1, counted 1, told Some((9, "hevc: invalid (a picture that needs a lost one)"))
+             e.g. film: IDR, B pictures in a pyramid, sample 13, by length true: wrong 1, missing 1, counted 1, told Some((14, "hevc: invalid (a picture that needs a lost one)"))
+             e.g. film: IDR, B pictures in a pyramid, sample 3, by length false: wrong 1, missing 1, counted 1, told Some((4, "hevc: invalid (a picture that needs a lost one)"))
+      412  the only slice from another picture: another picture of the film at this one's time, NOTHING told
+             e.g. film: IDR and trailing, groups of 8, sample 7, by length true: wrong 1, missing 0, counted 0, told None
+             e.g. film: IDR and trailing, groups of 8, sample 7, by length true: wrong 1, missing 0, counted 0, told None
+             e.g. film: IDR and trailing, groups of 8, sample 15, by length true: wrong 1, missing 0, counted 0, told None
+             e.g. film: IDR and trailing, groups of 8, sample 15, by length true: wrong 1, missing 0, counted 0, told None
+      532  the only slice from another picture: another picture of the film at this one's time, a loss told
+     1298  the only slice from another picture: nothing wrong shown
+      492  the sample all zeros: nothing wrong shown
+      492  the sample cut in half: nothing wrong shown
+      492  the sample's second half zeros: nothing wrong shown
