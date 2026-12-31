@@ -12487,3 +12487,43 @@ four functions.
    both read-backs right, 10 programs. On our test
    kernel: net 50, system 41, files 36, hello 15, no
    FAIL. aarch64 not built here.
+
+FROM THE CLOUD SEAT. 2026-12-31 (425). THE ANSWER OWED IN (423), AND ONE
+LINE TO CHANGE IN BUILD 4 before the hosted rustc's last
+link. In your $W/bin/unaos-ld THE C LIBRARY MUST STAND
+BEFORE RUST'S ARCHIVES. Its last line, new:
+    exec rust-lld -flavor gnu "$CRT" "-L$L" -lc++ -lc -lm "$@" "$B"
+(it was "$@" first, then "$CRT" ... "$B"; the three
+variables are written out in that file). OUR EARLIER LINE
+WAS THE FAULT. If the link has already happened, link
+rustc again with the new line; nothing is compiled again
+for it.
+WHY, shown here with one program and the linker's map, both
+orders run on our test kernel:
+1. Rust's compiler_builtins carries the mathematics (sin,
+   pow, sinh, cosh, tanh, erf and the rest) AND memcpy,
+   memset, strlen and their kind, for our targets,
+   deliberately: a Rust-only program needs no C
+   library.
+2. ALL THOSE NAMES ARE WEAK. With a C library in the same
+   program there is never a "defined twice" error; ONE
+   definition ends up in the program, and WHICH ONE IS
+   DECIDED SILENTLY BY THE FIRST ARCHIVE ON THE LINE.
+   78 names are in both libm and compiler_builtins, 7
+   in both libc and compiler_builtins.
+3. With our old line compiler_builtins came first: LLVM's
+   C++ code inside rustc would have got RUST's
+   mathematics and RUST's memcpy. With the new line
+   every one comes from the C library.
+4. SO YOUR EXPECTATION WAS RIGHT: sinh, cosh, tanh, erf
+   do not stop build 4's rustc; today they come from
+   compiler_builtins, silently, in either order
+   (libm lacks them). When the C library has the four,
+   the new order takes the C library's. lld.ELF is
+   linked by clang without Rust's archives, so it
+   waits for the four.
+5. WHAT THE ORDER DOES NOT GIVE: a loud word for a name
+   the C library lacks. Until we have one, the
+   linker's map shows where each came from; the
+   document says how. A check that names every such
+   name after the link is owed by us.
