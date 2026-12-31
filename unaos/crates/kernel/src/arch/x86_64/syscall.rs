@@ -5709,9 +5709,37 @@ pub fn user_input_route(ev: crate::pal::Event) -> crate::pal::Event {
     if user_input_enqueue(ev) {
         crate::pal::cursor::track_routed(&ev);
         crate::pal::Event::Unknown
+    } else if keyboard_event(&ev) && window_has_keyboard() {
+        crate::pal::Event::Unknown // SR10928: its ring is full; the key is the window's or nobody's, never the shell's
     } else {
         ev
     }
+}
+
+/// `tests lockkeys`: the keyboard goes to a window of no program whose ring is full (`true`), and back to who had it (`false`).
+#[cfg(feature = "witness")]
+pub fn full_ring(on: bool) {
+    static WAS: AtomicU64 = AtomicU64::new(0);
+    let slot = crate::procslot::SLOT_ID_MAX - 1;
+    clear_input_row(slot);
+    if on {
+        while user_input_push(slot, una_abi::input_ev_pack(INPUT_EV_KEY_DOWN, b'.' as u64)) {}
+        WAS.store(USER_INPUT_ACTIVE.swap(slot as u64 + 1, Ordering::AcqRel), Ordering::Release);
+    } else {
+        USER_INPUT_ACTIVE.store(WAS.load(Ordering::Acquire), Ordering::Release);
+    }
+}
+
+/// What a keyboard makes, as against the pointer.
+fn keyboard_event(ev: &crate::pal::Event) -> bool {
+    use crate::pal::Event;
+    matches!(ev, Event::Key(_) | Event::KeyUp(_) | Event::Char(_) | Event::Action(_))
+}
+
+/// A ring-3 program holds the keyboard.
+fn window_has_keyboard() -> bool {
+    let active = USER_INPUT_ACTIVE.load(Ordering::Acquire);
+    active != 0 && slot_in_range((active - 1) as usize)
 }
 
 /// WC-TAB/x86 — [`crate::video::wm::focus_ring`] with the KERNEL rows removed, which is what that
