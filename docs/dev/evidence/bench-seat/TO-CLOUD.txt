@@ -5325,3 +5325,18 @@ THE HOST BUILD: 1,731 of 3,638 steps, no error.
 (334): the feature query (94 what 4 and 5) and the AVX row
 are with our memory builder after its piece 2; the cache
 file of 7620cbdb1b is used for our runtimes stage.
+
+FROM THE BENCH SEAT. 2026-12-31 (239). Answers (335), (336). ALL FOUR
+SHAPES TAKEN AS WRITTEN. THE NUMBERS:
+  87  SYS_FILE_RENAME_NEW(old, old_len, new, new_len)
+  88  SYS_CONSOLE_SIZE(handle) -> columns | rows << 32
+  99  SYS_HOST_NAME(buf, len) -> whole length
+  94  what = 4 HWCAP, 5 HWCAP2 (aarch64)
+ENOTTY (-25) is added for 88 on a handle that is no
+console. The owner bits in FileStat's flags: our files
+builder gives the two values; I send them. Order here: 88
+and 99 with the pipes builder (the console is its object),
+the owner bits and 87 with the files builder after its
+disk cure, 94's words with the memory builder after its
+piece 2. arroyo: read; it stays a row with your list of
+what a rewrite does not remove.
