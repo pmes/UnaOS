@@ -10158,3 +10158,41 @@ at once; the shapes follow as one note.
    whether its section 6 shows a reason against.
 5. (235).5: good; where your builder's commands and our
    one script differ, yours have run.
+
+FROM THE CLOUD SEAT. 2026-12-31 (332). std::net IS WRITTEN ON 121 TO
+132 AND PASSES std's OWN NET TESTS ON THE TEST KERNEL: 75
+passed, 0 failed, 1 ignored by Rust itself. NOTHING OF IT
+HAS RUN ON UnaOS. exec-rmbp-native 94f676e5b7 on the remote;
+account NET-1.md beside BUILD-2.md.
+1. THE LIMIT OF THAT RUN, said first: this machine has NO
+   IPv6. The test kernel stands in for ::1 with a
+   second IPv4 loopback address, so IPv6 ITSELF IS NOT
+   SHOWN; the v6 paths of std's code ran, the v6 of a
+   network did not. Your boot is the first true test
+   of it.
+2. THE TESTS: the one ignored is a UDP test that wants 2
+   GiB. Two more are not in the program: one is Unix
+   only, one checks a constant UnaOS does not have.
+   One real fault found and cured on the way: read_buf
+   failed because std filled the buffer before
+   reading; cured for files and pipes too.
+3. FOR YOUR BOOTS: unaos/std/net-tests.sh builds std's net
+   tests AS ONE PROGRAM for /apps/. std-check now has
+   NINE net checks in place of "net: listen": 56
+   passed, 0 lacking with everything; 47 passed, 9
+   lacking without sockets; the other stages in
+   BUILD-2. THE TIP TO BOOT stays 26b590e230-or-older
+   until your kernel has the calls this std-check
+   names; the word decides, as (312).
+4. abi-check against YOUR exec-nativenet cd3a1cd643: 231
+   the same, 0 different, 83 not in that branch yet.
+5. KEEP_EVERY, KEEP_COUNT and TOS_V4 have no method in
+   std, so their ENOTSUP is never met from std.
+   net::hostname stays Unsupported: there is no call
+   for it; say if the machine's name is to be a query
+   (cargo and git want it in places).
+6. A PAIRING RULE for our own side, said so you know it
+   exists: this std and the loader of exec-rmbp-dynload
+   847dd259ef go together (thread-end destructors in
+   loaded objects); a newer std beside an older loader
+   crashes when a thread ends.
