@@ -1,0 +1,150 @@
+== hevc_core, fault 0: none
+test result: ok. 24 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.22s
+== hevc_core, fault 1: the marks ignored
+test a_marked_picture_that_is_no_entry_does_not_end_the_marks ... FAILED
+test a_marked_sample_without_a_picture_behind_a_group_of_one ... FAILED
+test a_missing_first_picture_is_lost_at_its_own_time ... FAILED
+test a_missing_picture_is_counted_though_nothing_needs_it ... FAILED
+test a_marked_sample_without_a_picture_lets_go_of_the_old_ones ... FAILED
+test a_missing_picture_is_counted_with_the_next_loss_or_by_a_seek ... FAILED
+test an_older_group_does_not_answer_behind_a_cra ... FAILED
+test result: FAILED. 17 passed; 7 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+test an_older_group_does_not_answer_for_a_torn_entry_picture ... FAILED
+test an_older_group_does_not_answer_where_groups_are_of_one ... FAILED
+test result: FAILED. 1 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+== hevc_core, fault 2: a marked empty sample is not lost there and then
+test a_marked_picture_that_is_no_entry_does_not_end_the_marks ... FAILED
+test a_marked_sample_without_a_picture_lets_go_of_the_old_ones ... FAILED
+test a_missing_first_picture_is_lost_at_its_own_time ... FAILED
+test a_missing_picture_is_counted_though_nothing_needs_it ... FAILED
+test an_older_group_does_not_answer_behind_a_cra ... FAILED
+test result: FAILED. 19 passed; 5 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test an_older_group_does_not_answer_for_a_torn_entry_picture ... FAILED
+test an_older_group_does_not_answer_where_groups_are_of_one ... FAILED
+test result: FAILED. 1 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+== hevc_core, fault 3: the next picture never tells
+test a_marked_sample_without_a_picture_behind_a_group_of_one ... FAILED
+test a_missing_picture_is_counted_though_nothing_needs_it ... FAILED
+test a_missing_picture_is_counted_with_the_next_loss_or_by_a_seek ... FAILED
+test a_marked_sample_without_a_picture_lets_go_of_the_old_ones ... FAILED
+test an_older_group_does_not_answer_behind_a_cra ... FAILED
+test result: FAILED. 19 passed; 5 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+test an_older_group_does_not_answer_where_groups_are_of_one ... FAILED
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.15s
+== hevc_core, fault 4: one with nothing is never missing
+test a_marked_sample_without_a_picture_behind_a_group_of_one ... FAILED
+test a_missing_picture_is_counted_though_nothing_needs_it ... FAILED
+test a_missing_picture_is_counted_with_the_next_loss_or_by_a_seek ... FAILED
+test an_older_group_does_not_answer_behind_a_cra ... FAILED
+test result: FAILED. 20 passed; 4 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+test an_older_group_does_not_answer_where_groups_are_of_one ... FAILED
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.23s
+== hevc_core, fault 5: sets alone are never a missing picture
+test a_marked_sample_without_a_picture_behind_a_group_of_one ... FAILED
+test a_marked_sample_without_a_picture_lets_go_of_the_old_ones ... FAILED
+test an_older_group_does_not_answer_behind_a_cra ... FAILED
+test result: FAILED. 21 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.15s
+== hevc_core, fault 6: a file that marks all is not seen
+test a_missing_picture_is_counted_though_nothing_needs_it ... FAILED
+test result: FAILED. 23 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+test an_empty_sample_in_a_file_that_marks_every_one_costs_nothing ... FAILED
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.15s
+== hevc_core, fault 7: an unmarked picture is not noted
+test a_marked_picture_that_is_no_entry_does_not_end_the_marks ... FAILED
+test a_missing_picture_is_counted_though_nothing_needs_it ... FAILED
+test result: FAILED. 22 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+test an_older_group_does_not_answer_where_groups_are_of_one ... FAILED
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.17s
+== hevc_core, fault 8: the missing one lets go of nothing
+test a_marked_sample_without_a_picture_behind_a_group_of_one ... FAILED
+test a_marked_sample_without_a_picture_lets_go_of_the_old_ones ... FAILED
+test an_older_group_does_not_answer_behind_a_cra ... FAILED
+test result: FAILED. 21 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+test an_older_group_does_not_answer_where_groups_are_of_one ... FAILED
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.23s
+== hevc_core, fault 9: the missing one is not counted
+test a_marked_sample_without_a_picture_behind_a_group_of_one ... FAILED
+test a_missing_picture_is_counted_though_nothing_needs_it ... FAILED
+test a_missing_picture_is_counted_with_the_next_loss_or_by_a_seek ... FAILED
+test a_marked_sample_without_a_picture_lets_go_of_the_old_ones ... FAILED
+test an_older_group_does_not_answer_behind_a_cra ... FAILED
+test result: FAILED. 19 passed; 5 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.22s
+== hevc_core, fault 10: the marks of others make it say nothing (S2 back)
+test a_marked_picture_that_is_no_entry_does_not_end_the_marks ... FAILED
+test result: FAILED. 23 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.17s
+== h264_core, fault 0: none
+test result: ok. 43 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.26s
+== h264_core, fault 1: the marks ignored
+test a_marked_picture_that_is_no_entry_does_not_end_the_marks ... FAILED
+test a_marked_sample_without_a_picture_behind_a_group_of_one ... FAILED
+test a_missing_first_picture_is_lost_at_its_own_time ... FAILED
+test a_marked_sample_without_a_picture_lets_go_of_the_old_ones ... FAILED
+test a_missing_picture_is_counted_though_nothing_needs_it ... FAILED
+test a_missing_picture_is_counted_with_the_next_loss_or_by_a_seek ... FAILED
+test an_older_group_does_not_answer_behind_a_picture_that_leaves_it_in_place ... FAILED
+test what_the_marks_mean_is_kept_over_a_seek ... FAILED
+test result: FAILED. 35 passed; 8 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.26s
+== h264_core, fault 2: a marked empty sample is not lost there and then
+test a_marked_picture_that_is_no_entry_does_not_end_the_marks ... FAILED
+test a_missing_first_picture_is_lost_at_its_own_time ... FAILED
+test a_marked_sample_without_a_picture_lets_go_of_the_old_ones ... FAILED
+test a_missing_picture_is_counted_though_nothing_needs_it ... FAILED
+test an_older_group_does_not_answer_behind_a_picture_that_leaves_it_in_place ... FAILED
+test what_the_marks_mean_is_kept_over_a_seek ... FAILED
+test result: FAILED. 37 passed; 6 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.28s
+== h264_core, fault 3: the next picture never tells
+test a_marked_sample_without_a_picture_behind_a_group_of_one ... FAILED
+test a_marked_sample_without_a_picture_lets_go_of_the_old_ones ... FAILED
+test a_missing_picture_is_counted_though_nothing_needs_it ... FAILED
+test a_missing_picture_is_counted_with_the_next_loss_or_by_a_seek ... FAILED
+test an_older_group_does_not_answer_behind_a_picture_that_leaves_it_in_place ... FAILED
+test result: FAILED. 38 passed; 5 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.25s
+== h264_core, fault 4: one with nothing is never missing
+test a_marked_sample_without_a_picture_behind_a_group_of_one ... FAILED
+test a_missing_picture_is_counted_though_nothing_needs_it ... FAILED
+test a_missing_picture_is_counted_with_the_next_loss_or_by_a_seek ... FAILED
+test an_older_group_does_not_answer_behind_a_picture_that_leaves_it_in_place ... FAILED
+test result: FAILED. 39 passed; 4 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.24s
+== h264_core, fault 5: sets alone are never a missing picture
+test a_marked_sample_without_a_picture_behind_a_group_of_one ... FAILED
+test a_marked_sample_without_a_picture_lets_go_of_the_old_ones ... FAILED
+test an_older_group_does_not_answer_behind_a_picture_that_leaves_it_in_place ... FAILED
+test result: FAILED. 40 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.26s
+== h264_core, fault 6: a file that marks all is not seen
+test what_the_marks_mean_is_kept_over_a_seek ... FAILED
+test result: FAILED. 42 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.25s
+== h264_core, fault 7: an unmarked picture is not noted
+test a_marked_picture_that_is_no_entry_does_not_end_the_marks ... FAILED
+test a_missing_picture_is_counted_though_nothing_needs_it ... FAILED
+test an_older_group_does_not_answer_behind_a_picture_that_leaves_it_in_place ... FAILED
+test what_the_marks_mean_is_kept_over_a_seek ... FAILED
+test result: FAILED. 39 passed; 4 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.24s
+== h264_core, fault 8: NOT PUT IN, 0 places: the missing one lets go of nothing
+test result: ok. 43 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.28s
+== h264_core, fault 9: the missing one is not counted
+test a_marked_sample_without_a_picture_behind_a_group_of_one ... FAILED
+test a_marked_sample_without_a_picture_lets_go_of_the_old_ones ... FAILED
+test a_missing_picture_is_counted_though_nothing_needs_it ... FAILED
+test a_missing_picture_is_counted_with_the_next_loss_or_by_a_seek ... FAILED
+test an_older_group_does_not_answer_behind_a_picture_that_leaves_it_in_place ... FAILED
+test result: FAILED. 38 passed; 5 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.25s
+== h264_core, fault 10: the marks of others make it say nothing (S2 back)
+test a_marked_picture_that_is_no_entry_does_not_end_the_marks ... FAILED
+test result: FAILED. 42 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.33s
+== h264_core, fault 11: a point does not mend the gap before it (S1 back)
+test a_gap_before_a_recovery_point_is_mended_by_it ... FAILED
+test result: FAILED. 42 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.30s
+== h264_core, fault 12: a frame of a gap before the point is refused
+test a_gap_before_a_recovery_point_is_mended_by_it ... FAILED
+test result: FAILED. 42 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.32s
+== h264_core, fault 13: a point does not lengthen the bound
+test a_long_refresh_is_a_lead_in_to_its_end ... FAILED
+test a_refresh_without_an_end_is_not_passed_over_for_ever ... FAILED
+test a_seek_does_not_end_a_long_refresh ... FAILED
+test one_loss_does_not_end_a_film_of_long_refreshes ... FAILED
+test result: FAILED. 39 passed; 4 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.18s
+FAULT-END

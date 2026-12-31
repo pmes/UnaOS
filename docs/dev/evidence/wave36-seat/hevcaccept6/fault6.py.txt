@@ -1,0 +1,20 @@
+import sys
+p=sys.argv[1];k=int(sys.argv[2]);s=open(p+".orig").read()
+M=[("none","",""),
+("the marks ignored","    fn empty(&mut self) -> bool {\n","    fn empty(&mut self) -> bool {\n        if true { return false; }\n"),
+("a marked empty sample is not lost there and then","        self.owed.is_none()\n","        false\n"),
+("the next picture never tells","            None => false,\n","            _ if true => false,\n            None => false,\n"),
+("one with nothing is never missing","!(self.marked && alone), //","false, //"),
+("sets alone are never a missing picture","!(self.entry && (self.marked || alone || new)), //","false, //"),
+("a file that marks all is not seen","if self.every && !self.mixed {","if false {"),
+("an unmarked picture is not noted","            self.mixed = true;\n","            self.mixed = false;\n"),
+("the missing one lets go of nothing","(self.cut, self.skip_rasl) = (true, false);","(self.cut, self.skip_rasl) = (self.cut, false);"),
+("the missing one is not counted","                self.key.missing += 1;\n",""),
+("the marks of others make it say nothing (S2 back)","if self.every && !self.mixed {","if self.every {"),
+("a point does not mend the gap before it (S1 back)","                self.mend = None; // this one mends the gap, and an earlier one does not\n",""),
+("a frame of a gap before the point is refused","since: self.next_id,","since: i32::MIN,"),
+("a point does not lengthen the bound","            self.run.point(count);\n",""),
+]
+n,a,b=M[k]
+if a and s.count(a)!=1: print("NOT PUT IN,",s.count(a),"places:",n); open(p,"w").write(s); sys.exit()
+open(p,"w").write(s.replace(a,b,1) if a else s); print(n)

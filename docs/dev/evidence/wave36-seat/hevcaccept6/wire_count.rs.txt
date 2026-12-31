@@ -1,0 +1,50 @@
+mod common;
+#[path = "common/hevc_film.rs"] mod hevc_film;
+#[path = "common/h264_film.rs"] mod h264_film;
+use bandy::{SMessage, Synapse};
+fn direct(hevc: bool) -> (u64, u64, i64) {
+    let (conf, s) = hevc_film::LAST.with(|l| l.borrow().clone());
+    // lost in all, and the number of the last picture shown (by tag)
+    macro_rules! go { ($d:expr, $c:ident) => {{ let mut d = $d; d.$c(&conf).unwrap(); let (mut last, mut at) = (-1, 0); 
+        for (k, (b, key)) in s.iter().enumerate() { d.set_tag(k as i64); d.set_key(*key); let _ = d.decode_sample(b); while d.take_lost().is_some() {} for f in d.take_frames() { last = last.max(f.tag); at = d.lost_pictures(); } }
+        d.flush(); while d.take_lost().is_some() {} for f in d.take_frames() { last = last.max(f.tag); at = d.lost_pictures(); } (d.lost_pictures(), at, last) }} }
+    if hevc { go!(hevc_core::Decoder::new(hevc_core::Budget::for_host_of(1 << 28)), configure_hvcc) } else { go!(h264_core::Decoder::with_budget(h264_core::Budget::for_host_of(1 << 28)), configure_avcc) }
+}
+#[test]
+fn wire() {
+    let dir = common::fresh_dir("wire_count", "bus");
+    let next = std::sync::atomic::AtomicU64::new(0);
+    let lossy = std::sync::atomic::AtomicU64::new(0);
+    let sum = std::sync::Mutex::new((0u32, 0u32, 0u32, 0u32));
+    std::thread::scope(|sc| { for _ in 0..8 { sc.spawn(|| loop {
+        let n = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        if n >= 240 { break }
+        let hevc = n % 2 == 0;
+        let mut x = (n + 1).wrapping_mul(0x9E3779B97F4A7C15);
+        let mut r = |m: u64| { x ^= x << 13; x ^= x >> 7; x ^= x << 17; x % m };
+        let torn: std::collections::BTreeMap<usize, u64> = (0..r(4)).map(|_| (r(30) as usize, r(3))).collect();
+        let of = |k: usize| torn.get(&k).map(|w| match w { 0 => vec![], 1 => vec![0; 300], _ => { let mut v = vec![0, 0, 0, 60]; v.extend([0x41; 20]); v } });
+        let key = [10, 1, 5][r(3) as usize];
+        let film = if hevc { hevc_film::film_with(30, &of) } else { h264_film::film_keyed(30, key, &of) };
+        let (all, at, last) = direct(hevc);
+        lossy.fetch_add((all > 0) as u64, std::sync::atomic::Ordering::Relaxed);
+        let path = dir.join(format!("{n}.mp4"));
+        std::fs::write(&path, film).unwrap();
+        let url = format!("file://{}", path.display());
+        let synapse = Synapse::new();
+        let mut rx = synapse.subscribe();
+        let _svc = stria::media_bus::MediaService::spawn(synapse.clone(), 120, false);
+        synapse.fire(SMessage::PlayMedia { url, title: String::new(), mime: String::new() });
+        let (mut c, t0, mut end) = (Vec::new(), std::time::Instant::now(), "end".to_string());
+        loop {
+            if t0.elapsed().as_secs() > 60 { end = "NO END".into(); break }
+            match rx.try_recv() { Ok(SMessage::MediaFrame { lost_pictures, .. }) => c.push(lost_pictures), Ok(SMessage::MediaEnded { .. }) => break, Ok(SMessage::MediaError { error, .. }) => { end = error; break } Ok(_) => {} Err(_) => std::thread::sleep(std::time::Duration::from_millis(1)) }
+        }
+        let got = c.last().copied().unwrap_or(0);
+        let mut s = sum.lock().unwrap();
+        s.0 += 1; s.1 += (got == all) as u32; s.2 += (got != all && got == at) as u32; s.3 += !c.is_sorted() as u32;
+        if got != all || end != "end" { println!("{} film {n} torn {torn:?} key {key}: wire {got}, decoder {all} ({at} when the last picture {last} came), frames {}, {end}", if hevc { "HEVC" } else { "H.264" }, c.len()); }
+    }); } });
+    let s = sum.lock().unwrap();
+    println!("films {}, wire = decoder {}, short by what comes behind the last picture {}, falling counts {}; films with a loss {}", s.0, s.1, s.2, s.3, lossy.load(std::sync::atomic::Ordering::Relaxed));
+}

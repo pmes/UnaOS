@@ -16,3 +16,7 @@ Still ends where 40b0fd397 played on (far.txt): the shape the builder names, and
 - a film with no recovery points and IDR pictures 700 or 1500 apart: one missing, empty or zero reference picture ends the film
   601 pictures on. 40b0fd397 played to the end. The same at f4fc79fb1.
 - entered (a seek) behind a refresh in such a film, nothing damaged: 0 shown, ends.
+
+## The rest
+Copy n6f 3f93b4c09, target tgt-n6f: faults (fault6.py, fault.txt) and the bus count (wire_count.rs, wire.txt). Copy n6s, tgt-n6s: the cores' suites
+(suite-cores.txt); the crates above were stopped when the job changed. The bar keeps its own copies and one cargo target a tip, named in its first line.

@@ -1,0 +1,124 @@
+HEAD 3f93b4c09df929166edf6c4d0677167539fc6df6 target /root/unaos-bench/scratch/cloud/wave36/lanebench/tgt-n6s
+== --release -p hevc_core -- --nocapture --test-threads=2
+test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.40s
+test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.81s
+rext: 0 passed, 0 refused and known, 64 NOT RUN
+test result: ok. 38 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+NOT RUN hevc_core::amp_a_samsung_7: hevc/AMP_A_Samsung_7.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::amvp_a_mtk_4: hevc/AMVP_A_MTK_4.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::cip_a_panasonic_3: hevc/CIP_A_Panasonic_3.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::dblk_a_main10_vixs_4: hevc/DBLK_A_MAIN10_VIXS_4.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::dblk_a_sony_3: hevc/DBLK_A_SONY_3.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::initqp_b_main10_sony_1: hevc/INITQP_B_Main10_Sony_1.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::ltrpsps_a_qualcomm_1: hevc/LTRPSPS_A_Qualcomm_1.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::merge_a_ti_3: hevc/MERGE_A_TI_3.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::merge_f_mtk_4: hevc/MERGE_F_MTK_4.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::mvclip_a_qualcomm_3: hevc/MVCLIP_A_qualcomm_3.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::mvedge_a_qualcomm_3: hevc/MVEDGE_A_qualcomm_3.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::poc_a_bossen_3: hevc/POC_A_Bossen_3.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::rext_vectors_decode_or_are_refused_by_name: hevc/rext/ADJUST_IPRED_ANGLE_A_RExt_Mitsubishi_2.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::rps_a_docomo_5: hevc/RPS_A_docomo_5.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::sao_a_mediatek_4: hevc/SAO_A_MediaTek_4.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::tmvp_a_ms_3: hevc/TMVP_A_MS_3.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::wp_a_main10_toshiba_3: hevc/WP_A_MAIN10_Toshiba_3.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::wp_a_toshiba_3: hevc/WP_A_Toshiba_3.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::wpp_a_ericsson_main10_2: hevc/WPP_A_ericsson_MAIN10_2.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::wpp_a_ericsson_main_2: hevc/WPP_A_ericsson_MAIN_2.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+test result: ok. 64 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.18s
+test result: ok. 24 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 27 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.12s
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.27s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+== --release -p h264_core -- --nocapture --test-threads=2
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.34s
+test result: ok. 42 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+NOT RUN h264_core::ba1_ft_c: jvt/BA1_FT_C.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::ba1_sony_d: jvt/BA1_Sony_D.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::ba2_sony_f: jvt/BA2_Sony_F.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::ba_mw_d: jvt/BA_MW_D.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::bamq1_jvc_c: jvt/BAMQ1_JVC_C.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::banm_mw_d: jvt/BANM_MW_D.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::caba1_sva_b: jvt/CABA1_SVA_B.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::caba2_sony_e: jvt/CABA2_Sony_E.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::caba3_sva_b: jvt/CABA3_SVA_B.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::caba3_toshiba_e: jvt/CABA3_TOSHIBA_E.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::cabast3_sony_e: jvt/CABAST3_Sony_E.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::cacqp3_sony_d: jvt/CACQP3_Sony_D.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::capcm1_sand_e: jvt/CAPCM1_Sand_E.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::cawp1_toshiba_e: jvt/CAWP1_TOSHIBA_E.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::chroma_422_is_refused_by_name: jvt/FRExt/Hi422FR1_SONY_A.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::ci_mw_d: jvt/CI_MW_D.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::cvbs3_sony_c: jvt/CVBS3_Sony_C.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::cvfc1_sony_c: jvt/CVFC1_Sony_C.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::cvpcmnl1_sva_c: jvt/CVPCMNL1_SVA_C.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::cvse2_sony_b: jvt/CVSE2_Sony_B.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::cvwp1_toshiba_e: jvt/CVWP1_TOSHIBA_E.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::cvwp2_toshiba_e: jvt/CVWP2_TOSHIBA_E.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::field_pictures_are_refused_by_name: jvt/CVFI1_Sony_D.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::fmo_is_refused_by_name: jvt/FM1_BT_B.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::frext1_panasonic_d: jvt/FRExt/FRExt1_Panasonic_D.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::frext2_panasonic_c: jvt/FRExt/FRExt2_Panasonic_C.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::hcafr1_hhi: jvt/FRExt/HCAFR1_HHI.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::hpcadq_brcm_b: jvt/FRExt/HPCADQ_BRCM_B.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::hpcalq_brcm_b: jvt/FRExt/HPCALQ_BRCM_B.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::hpcv_brcm_a: jvt/FRExt/HPCV_BRCM_A.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::hpcvnl_brcm_a: jvt/FRExt/HPCVNL_BRCM_A.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::ls_sva_d: jvt/LS_SVA_D.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::mbaff_is_refused_by_name: jvt/CAMA1_Sony_C.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::midr_mw_d: jvt/MIDR_MW_D.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::mps_mw_a: jvt/MPS_MW_A.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::mr1_bt_a: jvt/MR1_BT_A.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::mr2_tandberg_e: jvt/MR2_TANDBERG_E.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::nl1_sony_d: jvt/NL1_Sony_D.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::nl2_sony_h: jvt/NL2_Sony_H.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::nrf_mw_e: jvt/NRF_MW_E.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::sva_ba1_b: jvt/SVA_BA1_B.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::sva_nl1_b: jvt/SVA_NL1_B.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.20s
+test result: ok. 43 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.38s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.18s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.45s
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+== -p hevc_core -- --nocapture --test-threads=2
+test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.97s
+test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.56s
+rext: 0 passed, 0 refused and known, 64 NOT RUN
+test result: ok. 38 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+NOT RUN hevc_core::amp_a_samsung_7: hevc/AMP_A_Samsung_7.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::amvp_a_mtk_4: hevc/AMVP_A_MTK_4.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::cip_a_panasonic_3: hevc/CIP_A_Panasonic_3.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::dblk_a_main10_vixs_4: hevc/DBLK_A_MAIN10_VIXS_4.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::dblk_a_sony_3: hevc/DBLK_A_SONY_3.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::initqp_b_main10_sony_1: hevc/INITQP_B_Main10_Sony_1.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::ltrpsps_a_qualcomm_1: hevc/LTRPSPS_A_Qualcomm_1.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::merge_a_ti_3: hevc/MERGE_A_TI_3.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::merge_f_mtk_4: hevc/MERGE_F_MTK_4.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::mvclip_a_qualcomm_3: hevc/MVCLIP_A_qualcomm_3.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::mvedge_a_qualcomm_3: hevc/MVEDGE_A_qualcomm_3.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::poc_a_bossen_3: hevc/POC_A_Bossen_3.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::rext_vectors_decode_or_are_refused_by_name: hevc/rext/ADJUST_IPRED_ANGLE_A_RExt_Mitsubishi_2.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::rps_a_docomo_5: hevc/RPS_A_docomo_5.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::sao_a_mediatek_4: hevc/SAO_A_MediaTek_4.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::tmvp_a_ms_3: hevc/TMVP_A_MS_3.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::wp_a_main10_toshiba_3: hevc/WP_A_MAIN10_Toshiba_3.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::wp_a_toshiba_3: hevc/WP_A_Toshiba_3.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::wpp_a_ericsson_main10_2: hevc/WPP_A_ericsson_MAIN10_2.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::wpp_a_ericsson_main_2: hevc/WPP_A_ericsson_MAIN_2.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+test result: ok. 64 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.23s
+test result: ok. 24 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.22s
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 27 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 15.70s
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.25s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+== -p h264_core -- --nocapture --test-threads=2
