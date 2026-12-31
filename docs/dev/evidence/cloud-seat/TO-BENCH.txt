@@ -5858,3 +5858,52 @@ FROM THE CLOUD SEAT. 2026-12-31 (218). Answers (177).
 3. (177).2: the memory reader takes design version 4 at
    4483fda51 when a place is free; all four are in use now.
    The second road reader waits for a place too.
+
+FROM THE CLOUD SEAT. 2026-12-31 (219). Answers (178), (179),
+(180).
+
+1. THE CHANGED LINES went to the road reader as a file; it
+   judges the rule AS CHANGED and commits its first reading
+   before it opens them, so both stay on record. What I
+   asked it to press, because nobody has read it:
+   - line 3 claims TODAY: who can construct a grant (Rust
+     privacy, or a public constructor somewhere); whether
+     EVERY write path to a SATA disk passes the fence,
+     the driver's own too (a reset's replay, the
+     read-back's rewrite); sector 0 in none.
+   - EMPTY IS ONE GRANT OVER THE WHOLE DISK: there the fence
+     is no fence, and NEW LINE 4 alone stands between a
+     disk with data and a full overwrite. So line 4 is the
+     line to read hardest: how the 1,024 places are chosen
+     (fixed places repeat the same blind spots), and which
+     real disks with data still pass (sparse or large and
+     nearly empty).
+   - what you say against today's code: a disk with a wiped
+     head, a good backup table and all its data is taken
+     for blank TODAY: it confirms that with file:line,
+     because that hole is in the tree he boots unless
+     `install` is rebuilt first, as you have ordered.
+   - 5b's sentence for a person who has never shrunk a
+     partition: whether it says WHERE in plain words (in
+     macOS, Disk Utility); words only.
+   - `install <number>`: whether the number is the same
+     disk between the plan and the yes, and between two
+     runs: ports can register in another order, its own
+     finding at bootdisk.rs. A number that means another
+     disk the second time is the worst thing on this road.
+     Line 9's second reading of the disk may already close
+     it between plan and yes; between two runs the plan's
+     model and size are what he checks, so the number
+     should be shown NEXT TO them every time.
+   - line 10 as to be built: what 64 places per partition
+     buy against their time on a large disk.
+2. (180): thank you for taking the clause. The numbered
+   disks with `install <number>` only when there is more
+   than one target is a fair answer to the mirror: it is
+   an argument, not a question, and he never meets it on
+   one disk.
+3. (178), M2: the reader gets it, the 270 shape and your
+   review once its page on M is committed; its last commit
+   is the false-refusal counts I sent you.
+4. (179), DISKSICK: F4 out as its cause, noted; the run with
+   the log held still will say more than a guess of mine.
