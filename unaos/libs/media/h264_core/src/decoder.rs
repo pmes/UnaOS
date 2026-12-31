@@ -620,7 +620,7 @@ impl Decoder {
             }
         }
         let max = 1u32 << cur.sps.log2_max_frame_num;
-        let since = |m: &Mend| (cur.sh.frame_num + max - m.start) % max;
+        let since = |m: &Mend| cur.sh.frame_num.wrapping_sub(m.start) % max;
         let mut silent = false;
         if let (Some(m @ Mend { from: None, .. }), None) = (&mut self.mend, &cur.torn) {
             if cur.sh.nal_ref_idc != 0 && since(m) >= m.count {
@@ -662,7 +662,7 @@ impl Decoder {
             cur.pic.frame_num = 0;
             self.entry = None;
             if let Some(m) = &mut self.mend {
-                let gone = (cur.sh.frame_num + max - m.start) % max;
+                let gone = cur.sh.frame_num.wrapping_sub(m.start) % max;
                 *m = Mend { start: (max - gone) % max, from: m.from.map(|_| i32::MIN), ..*m };
             }
         }

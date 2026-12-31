@@ -256,6 +256,30 @@ fn an_unreadable_slice_costs_its_own_bytes() {
     });
 }
 
+/// A recovery point under frame numbers of 16 bits, and the pictures it speaks of under numbers of 4.
+#[test]
+fn a_recovery_point_under_another_count_is_answered() {
+    within("a_recovery_point_under_another_count_is_answered", 20, 32, Vec::new, |_| {
+        let (a, b) = (Say { frame_num_bits: 16, ..Say::default() }, Say::default());
+        let mut n = Bits::default();
+        n.ue(3).u(4, 0).u(1, 1);
+        let point = [&[0, 0, 0, 1, 6, 6, n.0.len() as u8][..], &n.0, &[0x80]].concat();
+        for whole in [16, 9] {
+            let s = [sets(&a, 4, 4), flat(&a, 0, 16), point.clone(), skipped(&a, 60_000, whole, &[]), sets(&b, 4, 4), skipped(&b, 3, 16, &[]), skipped(&b, 4, 16, &[])].concat();
+            for sought in [false, true] {
+                let mut d = Decoder::with_budget(Budget::for_host_of(16 << 30));
+                if sought {
+                    d.decode_annexb(&s[..s.len() / 9]).ok();
+                    d.reset();
+                }
+                let _ = d.decode_annexb(&s);
+                d.flush();
+                assert!(d.take_frames().len() <= 4);
+            }
+        }
+    });
+}
+
 /// Slices that each begin one macroblock before the last and run to the end of the picture.
 #[test]
 fn a_macroblock_is_decoded_once() {
