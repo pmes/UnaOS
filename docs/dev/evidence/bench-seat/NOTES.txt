@@ -2978,3 +2978,5 @@ BOOT GUIDE SCREENS: 1 first-user form (name, password, again). 2 "Your recovery 
 == CLOUD (351) read (10719). TOOLCHAIN: aarch64 through with new clang; finding 8 (driver lacks --gc-sections); build.sh from the top STARTED (est 45-75 min, 10 GB). Sent (251). Next (252). ==
 == CLOUD (352),(353) read (10740). FILES builder: row on masked USB transfer (small step: irqs on during polling; full: irq-driven xhci = guarded, Peter). Owner bits committed; lane boot running. ==
 == CLOUD (354) read (10767): rustctarget 2b60da47a1 merges std+loader; x.py stage1 library exit 0 (cranelift); incremental works via 118; x.py line with LLVM for bench coming. ==
+== CLOUD (355) read (10810): paths not a finding; BOOTLOADER NOT REPRODUCIBLE (lld timestamp + PDB id); check run here: 12 bytes differ each target. Cure (/Brepro + /DEBUG:NONE in builder+arroyo) -> pipes builder. Sent (252). Next (253). ==
+== CLOUD (356) read (10848): std has 140-145 at native b465f48f99 (66 checks). Asked files builder what HOME is at each start. Bootloader repro cure sent to pipes builder. ==
