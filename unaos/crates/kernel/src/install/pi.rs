@@ -320,7 +320,8 @@ fn install_flow(t: &mut EmmcInstallTarget) -> Result<usize, InstallError> {
     let tree = {
         let src = crate::fs::fat::mount().map_err(|_| InstallError::NotReady)?;
         serial_println!("{}   INSTALL: mounted the card's own boot partition — {} ::", PS, src.describe());
-        clone::snapshot(&src).map_err(stopped)?
+        let t = clone::snapshot(&src).map_err(stopped)?;
+        if crate::fs::bootfat::native_root() { t.without_accounts() } else { t }
     };
     if tree.file_count == 0 {
         // A boot partition with no files is not a self to clone — refuse rather than "PASS" a hollow card.

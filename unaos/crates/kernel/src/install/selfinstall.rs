@@ -218,6 +218,8 @@ fn read_source(src: BlockSource, want: Option<&str>) -> Result<super::clone::Sna
     let gone = |why: String| super::clone::Stopped { why, err: InstallError::Io };
     let fs = fat::mount_source(src).map_err(|e| gone(alloc::format!("it could not be opened ({:?})", e)))?;
     let t = super::clone::snapshot_capped(&fs, SNAP_MAX_FILE, SNAP_MAX_TOTAL)?;
+    // The new disk gets a native volume: the accounts come with its copy, or its first user is asked for.
+    let t = if cfg!(feature = "ahciroot") || crate::fs::bootfat::native_root() { t.without_accounts() } else { t };
     crate::fs::bootdisk::still_source(src, want).then_some(t).ok_or_else(|| gone(String::from("another disk is in its place")))
 }
 

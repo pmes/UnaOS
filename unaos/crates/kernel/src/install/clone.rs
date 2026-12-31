@@ -96,6 +96,23 @@ pub struct SnapTree {
     pub total_bytes: usize,
 }
 
+impl SnapTree {
+    /// The accounts file is not copied to a start partition beside a native volume: its password hashes would stand readable there,
+    /// next to the disk the password locks, and an internal disk's start partition is never written again to remove it.
+    pub fn without_accounts(mut self) -> Self {
+        let (count, bytes) = (&mut self.file_count, &mut self.total_bytes);
+        self.root.files.retain(|f| {
+            let accounts = ["USERS.DAT", "USERS.NEW"].iter().any(|n| f.name.eq_ignore_ascii_case(n));
+            if accounts {
+                *count -= 1;
+                *bytes -= f.data.len();
+            }
+            !accounts
+        });
+        self
+    }
+}
+
 /// A cloned file as it was read back: its path on the boot tree, the SHA-256 of what was to be written, and whether the volume
 /// holds just that.
 pub struct FileRec {
