@@ -761,8 +761,8 @@ impl VDec {
             #[cfg(feature = "h264")]
             Pic::Avc(a) => match a.waiting(end) {
                 None => Ok(None),
-                Some(crate::avc::Next::Held(at)) => Ok(Some(Waiting::Held(at))),
-                Some(crate::avc::Next::Picture(fr)) => avc_picture(&fr, (self.colour, yuv_core::Chroma::Nearest), &mut |p, t, how| Planes::from_ref(&p, t, how)).map(|p| Some(Waiting::Picture(p))).ok_or_else(no_room),
+                Some(crate::avc::AvcOut::Held(at)) => Ok(Some(Waiting::Held(at))),
+                Some(crate::avc::AvcOut::Picture(fr)) => avc_picture(&fr, (self.colour, yuv_core::Chroma::Nearest), &mut |p, t, how| Planes::from_ref(&p, t, how)).map(|p| Some(Waiting::Picture(p))).ok_or_else(no_room),
             },
             _ => Ok(None),
         }

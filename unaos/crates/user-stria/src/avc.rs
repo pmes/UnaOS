@@ -26,7 +26,7 @@ pub struct Avc {
 }
 
 /// What comes next, in the order of times.
-pub enum Next {
+pub enum AvcOut {
     Picture(Frame),
     /// The last picture again, at this time.
     Held(i64),
@@ -115,14 +115,14 @@ impl Avc {
     }
 
     /// What is ready to be shown; `end`: no packet follows. A lost picture's turn has come when a later one is out, or none before it can be.
-    pub fn waiting(&mut self, end: bool) -> Option<Next> {
+    pub fn waiting(&mut self, end: bool) -> Option<AvcOut> {
         let next = self.dec.next_tag();
         if let Some(&(at, age)) = self.owed.first() {
             if next.map_or(end || age >= MOST_HELD, |t| at < t) {
                 self.owed.remove(0);
-                return Some(Next::Held(at));
+                return Some(AvcOut::Held(at));
             }
         }
-        self.dec.next_frame().map(Next::Picture)
+        self.dec.next_frame().map(AvcOut::Picture)
     }
 }

@@ -15,7 +15,7 @@ mod h264_film;
 #[allow(dead_code)]
 mod hevc_film;
 
-use avc::{Avc, Next};
+use avc::{Avc, AvcOut};
 use demux_core::Demuxer;
 use h264_core::Budget;
 
@@ -31,8 +31,8 @@ fn run(film: Vec<u8>, hold: bool) -> (Vec<(i64, Option<Vec<u8>>)>, u64) {
     loop {
         while let Some(n) = a.waiting(end) {
             out.push(match n {
-                Next::Picture(f) => (f.tag, Some(f.planes[0].clone())),
-                Next::Held(at) => (at, None),
+                AvcOut::Picture(f) => (f.tag, Some(f.planes[0].clone())),
+                AvcOut::Held(at) => (at, None),
             });
         }
         if end {
@@ -108,8 +108,8 @@ fn a_loss_among_reordered_pictures_is_held_in_its_place() {
             told += a.take_loss().is_some() as u32;
             while let Some(n) = a.waiting(data.is_empty()) {
                 out.push(match n {
-                    Next::Picture(f) => (f.tag, true),
-                    Next::Held(at) => (at, false),
+                    AvcOut::Picture(f) => (f.tag, true),
+                    AvcOut::Held(at) => (at, false),
                 });
             }
         }
