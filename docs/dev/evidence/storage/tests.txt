@@ -250,3 +250,28 @@ EJECTSAID's first run on that road: FAIL in this boot, in two more SKIP and FAIL
 :: USBSHORT: whole=ok short=error counted=error after=ok sectors4k=refused -> PASS ::
 Two-boot lane: twoboot-fourth.log.
 Two-boot at dc28077f2 (the code of d92ac2f1e): PASS. Kernel wall there: red=56, none of a file this branch changed. Ledger check: rc=1 as before, no line about SR10840 to SR10869.
+
+FIFTH ROUND (code of af124013c; QEMU q35, KVM; nothing on metal)
+== r5-legs (witness card on SATA, disks in memory)
+:: BOOTNAMED: both-kernels boot=the-loaders -> PASS ::
+:: BOOTLAST: confirmed=starts head_last=ok refused_said_ok=0/3 refused_starts=0/3 -> PASS ::
+:: COPYWATCH: saves=5 same=1 rounds=3 unwatched_same=0 restless=1 second_watch=refused -> PASS ::
+:: LONGNAMES: files=9/9 refused=7/7 named=7/7 stopped=named [the volume's tables: could not be written (Io, medium I/O error) | FIRMWARE/ht0initvals29.fw: could not be written (Io, medium I/O error) | the volume's tables: could not be written (Io, medium I/O error)] -> PASS ::
+:: GPTUNIQUE: beside=4 whole_disk=6 apart=1 source=jitter -> PASS ::
+:: BESIDERERUN: sectors=2181 stopped=45 said_ok=0 started=0 stranger=45/45 rerun=45/45 same_place=45/45 alike_taken=0/5 finished_taken=0 -> PASS ::
+== r5-beside (plain card on USB, Mac-like disk on SATA, commands typed)
+[ahci] port 5 signature not taken in by the firmware; received 0x00000101
+[install] beside table=ok slots=2,3 esp=935936..1984511 unafs=1984512..12582878 (both headers, both arrays, CRCs, re-read)
+[install] unafs mirror done 4096 MiB ms=111546 saved_meanwhile=1 rounds=1 again_kib=2368
+[install] unafs grow: from=1048576 to=1324787 blocks (4096 MiB -> 5174 MiB) fsck=ok
+:: INSTALL4: beside port=5 table=ok old=2/2 untouched=3/3 esp=512 unafs=5174 cloned=4096 files=18 verified=18 fsck=ok ms=241347 -> PASS ::
+:: SELFINSTALL: files=18 bytes=17335296 ms=241347 verified=18 -> PASS ::
+host: fsck.fat clean, 18 of 18 files equal to the card's, neighbours byte for byte (chkmac.py); hello.txt, kernel.elf, readme.txt are upper case in the copy
+== r5-only (that disk alone, signed in; ls /boot/FIRMWARE shows the three .fw names and sizes; ls /boot/NAMES: permission denied)
+:: UNAFSX86: root=unafs src=ahci:5 blocks=1324787 gen=140 home=/home boot=ahci5 -> PASS ::
+== r5-both (that disk started, the card still on USB)
+:: UNAFSX86: root=unafs src=ahci:5 blocks=1324787 gen=158 home=/home boot=ahci5 -> PASS ::
+[vfs] boot mount /boot = fat boot volume source=ahci5 rw=no ::
+[volumes] mounted /volumes/UNAOS source=usb slot=1 fs=fat32 removable=1 ::
+failed on the way, each cured: BESIDERERUN's stop past the end (141e59a27); no disk found from a USB start (aebd75f8e); a 99 ms write ended the copy (39cb9e281); SourceMoved (522d5a622)
+Not run at this code: DISKSICK's new half, the cut and rerun on SATA, NVMe, kernel wall, ledger check.
