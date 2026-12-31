@@ -104,11 +104,20 @@ if until_line "$LEN" '[login] installer: first-user form open'; then
 else bad "the first-user form never opened"; fi
 told; stop
 if [ "$KIND" = beside ]; then ( cd "$U" && ./arroyo test-road image "$SSD.mac" "$SSD" ) | sed 's/^/ROAD:   /'; [ "${PIPESTATUS[0]}" = 0 ] || bad "the disk image, read from outside"; fi
+files="$(python3 - "$SSD" <<'PY'
+import struct, sys   # the start of the boot partition the installer made, in bytes
+f = open(sys.argv[1], 'rb'); f.seek(1024); a = f.read(128 * 128)
+print(next((struct.unpack_from('<Q', a, i + 32)[0] * 512 for i in range(0, 128 * 128, 128) if a[i + 56:i + 128].decode('utf-16-le', 'replace').rstrip('\0') == 'UNAOS-ESP'), ''))
+PY
+)"
+[ -z "$files" ] || files="$(mdir -b -i "$SSD@@$files" ::EFI/BOOT 2>&1 | tr '\n' ' ')"
+case "$files" in *BOOTX64.EFI*) good "the new boot partition holds: $files";; *) bad "the new boot partition has no start file; EFI/BOOT holds: ${files:-nothing}";; esac
 
-if [ "$rc" = 0 ]; then
+# Boot 2 runs after a failed install too: what the machine then shows is part of the answer.
+if [ "$(du -k "$SSD" | cut -f1)" -gt 4096 ]; then
     echo "ROAD: boot 2: the disk alone (serial: target/road-$KIND-2.log)"
     start "$T/road-$KIND-2.log" -drive "if=none,id=ssd,format=raw,file=$SSD" -device ide-hd,drive=ssd,bootindex=0
-    hit=""; until_line "$LEN" '[keyboot] unlock form up' '[login] screen open'
+    hit=""; if until_line 300 '[keyboot] '; then until_line "$LEN" '[keyboot] unlock form up' '[login] screen open'; else shot 6-no-start; bad "the disk alone starts no kernel in 300 s"; awk 'NF { l = $0 } END { print "ROAD:   the last serial line: " substr(l, 1, 200) }' "$log"; fi
     if [ "$hit" = '[keyboot] unlock form up' ]; then good "the unlock form is open"; sleep 4; shot 6-unlock; key --wait 1 --text "$TYPIST_TEST_PW" --enter; until_line "$LEN" '[login] screen open'; fi
     if [ -n "$hit" ]; then
         until_line 30 'power_row=1'; sleep 6; shot 7-login; key --wait 1 --text una --chord tab; key --wait 1 --text "$TYPIST_TEST_PW" --enter
