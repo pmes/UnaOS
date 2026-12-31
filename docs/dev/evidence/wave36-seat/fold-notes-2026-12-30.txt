@@ -37,3 +37,6 @@ Agents (resumable by id): selfbuild a6486a2fc2bdc9b65, selfcut afffca79d87027cf3
 2026-12-31 bench (110): DESIGN-GROUPCOMMIT.md at exec-selfhost c90903447; advgroup launched (cold design read). Scheduler fault (sti;nop;cli) comes with the join.
 2026-12-31 advmem REPORT-4 e6b43f9d55: build (g) with four changes (two-step ending). Note 155. Running: advgroup (group-commit design).
 2026-12-31 advgroup DONE 212da61bd6: group-commit design: build with named changes. Note 156. NO executors running.
+2026-12-31 bench (114): rule BUILT at exec-linuxmem 18a6f065e (two-step ending + process groups). Both memory readers resumed (advmem2 REPORT-4, advmem REPORT-5). Note 157.
+2026-12-31 advmem2 REPORT-4 31a1778e3c: built rule not quite the tabled one; pid list between runs before first boot. Note 158.
+2026-12-31 advmem REPORT-5 9e944a6bb2. Note 159. NO executors running. Waiting on bench: cured memory rule sha (both readers), CURES.md v2 (both time readers), group-commit v2 (advgroup), hevchold close, join.
