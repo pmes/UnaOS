@@ -956,15 +956,25 @@ fn ask(cr2: u64, err: u64) -> Ask {
     }
     let Some(info) = super::proc::cur_info() else { return Ask::Answer(false) };
     let Some(p) = info.lp.try_lock() else { return Ask::Held(info.wait_t0.load(Ordering::Acquire) != 0) };
+    let Some(of) = info.lender() else { return ask_in(&p.asp, info.pid, cr2, err) };
+    // It runs in another's memory: the page is that one's, and on its books (SR11048).
+    let Some(o) = of.lp.try_lock() else { return Ask::Held(of.wait_t0.load(Ordering::Acquire) != 0) };
+    let a = ask_in(&o.asp, info.pid, cr2, err);
+    p.asp.share_with(&o.asp);
+    a
+}
+
+/// [`ask`], of the memory `asp`, which the process `pid` runs in and whose lock is held.
+fn ask_in(asp: &AddrSpace, pid: u32, cr2: u64, err: u64) -> Ask {
     let _np = crate::drivers::block::NoPark::hold(); // the wait is in `fault`, after the lock is given back
     let va = cr2 & !(PAGE - 1);
     let (write, fetch) = (err & 2 != 0, err & 16 != 0);
     let mut low = false;
     if err & 1 != 0 {
         // Protection fault on a present page: legal only if the PTE already allows it (a stale TLB entry).
-        if let Some((_, e)) = p.asp.user_page(va) {
+        if let Some((_, e)) = asp.user_page(va) {
             if write && e & super::cow::COW != 0 && e & super::cow::CW != 0 {
-                return p.asp.cow_break(va, false).map_or(Ask::Full, |_| Ask::Answer(true)); // SELFBUILD4: copy-on-write; it fails only for want of a frame
+                return asp.cow_break(va, false).map_or(Ask::Full, |_| Ask::Answer(true)); // SELFBUILD4: copy-on-write; it fails only for want of a frame
             }
             if (!write || e & W != 0) && (!fetch || e & NX == 0) {
                 flush();
@@ -973,12 +983,12 @@ fn ask(cr2: u64, err: u64) -> Ask {
             return Ask::Answer(false);
         }
         // SELFBUILD4: present but not USER = the kernel's identity map under a lazy ELF page (PML4[0]): back it below.
-        if p.asp.vm.find(va).is_none() {
+        if asp.vm.find(va).is_none() {
             return Ask::Answer(false);
         }
         low = true;
     }
-    match p.asp.populate(va, write, fetch) {
+    match asp.populate(va, write, fetch) {
         Ok(_) => {
             if low {
                 flush(); // the supervisor translation (and the split huge entry) may be cached
@@ -989,9 +999,9 @@ fn ask(cr2: u64, err: u64) -> Ask {
         Err(Refuse::Budget) => Ask::Full,
         Err(r) => {
             if r.sentence().is_some() {
-                disk_gone(info.pid, cr2, err, r);
+                disk_gone(pid, cr2, err, r);
             } else if r == Refuse::Bus {
-                FAULT_SIG.store(((info.pid as u64) << 8) | 7, Ordering::Release);
+                FAULT_SIG.store(((pid as u64) << 8) | 7, Ordering::Release);
                 serial_println!("[linuxabi] fault va={:#x} err={:#x} -> Bus (SIGBUS: file page past EOF)", cr2, err);
             } else {
                 serial_println!("[linuxabi] fault va={:#x} err={:#x} -> {:?} (SIGSEGV)", cr2, err, r);

@@ -140,6 +140,9 @@ pub struct Coming {
 pub fn all_coming(all: &proc::Procs, now: u64) -> Coming {
     let (mut c, mut late) = (Coming::default(), None);
     for i in all.iter() {
+        if i.lends() && all.iter().any(|b| b.is_live() && !b.is_ending() && b.lender().is_some_and(|o| Arc::ptr_eq(&o, i))) {
+            continue; // it has ended, but one that has not runs in its memory (SR11048)
+        }
         match coming(i, now) {
             None => {}
             Some(true) => {
@@ -168,7 +171,7 @@ pub fn again(w: &mut Wait, asp: Option<&AddrSpace>) -> bool {
     if me.oom.load(Ordering::Acquire) != 0 || crate::arch::sched::current_kill_armed() {
         return false; // it is ending: nobody else ends for its page
     }
-    if vm::past_share(me.books.pages.load(Ordering::Relaxed)) {
+    if vm::past_share(me.answers().pages.load(Ordering::Relaxed)) {
         end_me(&me, false);
         return false;
     }
@@ -231,7 +234,8 @@ fn choose() -> Did {
         }
         // A program that is ending is not chosen again, whoever asked it to, and is in no sum: not either when its time is over (SR11028).
         let of = |f: &dyn Fn(&ProcInfo) -> bool| (0..64).filter(|k| all.get(*k).is_some_and(|i| f(i))).fold(0u64, |m, k| m | 1 << k);
-        let mut on = of(&|i| i.is_live() && !i.is_ending());
+        // Who runs in the memory of another is not asked for by itself: that one stands for both, and takes it along (SR11048).
+        let mut on = of(&|i| i.is_live() && !i.is_ending() && !i.stands_behind());
         let left = on & of(&|i| rest.who[..rest.n].contains(&i.born));
         let stuck = rest.n != 0 && all.iter().any(|i| i.oom.load(Ordering::Acquire) == rest.of && coming(i, ms) == Some(false));
         let mut next = 0;
@@ -253,7 +257,7 @@ fn choose() -> Did {
             // spared (SR11034).
             again = part != 0 && part & !next == 0;
             // What of it was chosen gives enough by itself: the others stay remembered, once (SR11044).
-            let spaces = (0..64).filter(|k| part >> k & 1 != 0).filter_map(|k| all.get(k)).fold(c.who, |m, i| m | 1 << i.books.number);
+            let spaces = (0..64).filter(|k| part >> k & 1 != 0).filter_map(|k| all.get(k)).fold(c.who, |m, i| m | 1 << i.answers().number);
             if again && rest.spared < SPARED && super::holders::comes_back(spaces).0 * super::PAGE >= F {
                 (after, again) = (next & !part, false);
                 rest.spared += 1;

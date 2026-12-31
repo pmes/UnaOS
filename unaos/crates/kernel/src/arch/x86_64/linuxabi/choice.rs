@@ -81,7 +81,7 @@ impl<'a> World<'a> {
 
     /// Bytes that come back if `m` end beside those that are ending.
     fn back(&self, m: u64) -> u64 {
-        let who = bits(m).filter_map(|k| self.all.get(k)).fold(self.going, |w, i| w | 1 << i.books.number);
+        let who = bits(m).filter_map(|k| self.all.get(k)).fold(self.going, |w, i| w | 1 << i.answers().number);
         let tables: usize = bits(m).filter_map(|k| self.all.get(k)).map(|i| i.books.tables.load(Relaxed)).sum();
         (frames(who).saturating_sub(self.base) + tables as u64) * PAGE
     }

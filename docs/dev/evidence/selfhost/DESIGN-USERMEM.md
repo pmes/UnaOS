@@ -113,6 +113,11 @@ Host tests are in `unaos/crates/linuxmem-host`; none of this section has been bo
   every 10 s; a `kill`, Ctrl+C or the want of memory ends the process and the wait with it. When all have left, their waits for a word are
   forgotten (SR11046), or they would take the wakes of the new program. A caught signal that comes meanwhile stays pending: the new program has no handler for
   it, so it ends by it, or, when the caller had it blocked, finds it pending (SR11047).
+* **`vfork`** (SR11048, `loan.rs`): a child of `CLONE_VM|CLONE_VFORK` runs in its maker's memory until it calls `execve` or ends, and the one thread
+  that made it waits as long; a `kill` or the end of the process ends that wait, a caught signal does not. The child has a number, files and a top page
+  table of its own, and that table leads to the maker's tables: no page is copied and none is counted twice. The kernel does what it does with that
+  memory in the maker's record and on its books. The memory stays until the last child has let go: when the maker is ended first, and when another
+  thread of the maker calls `execve`, which waits. A pipe or a folder that the child opens before its `execve` is on the maker's books too.
 * **An ending task does nothing more** (SR10970): one that `execve` ended while it waited for the process's lock leaves before its call is
   carried out, and its place goes back when it runs no more. A process of the last run touches nobody of the next.
 * **Pipes and folders:** of the 64 MB for all, each of 16 programs is sure of 1 MB, whatever the others hold (SR10974).

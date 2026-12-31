@@ -190,6 +190,40 @@ impl AddrSpace {
         }
     }
 
+    /// An empty one that leads to the memory of `self`, for a child that runs in it; `None` = no memory for it.
+    pub(super) fn lent(&self) -> Option<Self> {
+        let mut a = Self::new()?;
+        a.vm.who = self.vm.who.clone();
+        a.share_with(self);
+        Some(a)
+    }
+
+    /// The top table leads to the tables of `of`, and does not say that they are its own. `of` takes none of these away while it lives and does not
+    /// call `execve`; it may have made one since.
+    pub(super) fn share_with(&self, of: &AddrSpace) {
+        const SEEN: u64 = 1 << 5; // the processor's own mark
+        let mut new = false;
+        for i in 0..512 {
+            // SAFETY: both top tables are whole, behind the identity map, and `i` < 512; this space's is written under its lock.
+            unsafe {
+                let (e, to) = (*(of.pml4 as *const u64).add(i) & !MINE, (self.pml4 as *mut u64).add(i));
+                if (*to ^ e) & !SEEN != 0 {
+                    *to = e;
+                    new = true;
+                }
+            }
+        }
+        if new {
+            vm::flush();
+        }
+    }
+
+    /// It leads to nothing of another's any more.
+    pub(super) fn share_no_more(&self) {
+        (0..512).for_each(|i| self.kernels(i));
+        vm::flush();
+    }
+
     pub fn books(&self) -> &Books {
         &self.books
     }

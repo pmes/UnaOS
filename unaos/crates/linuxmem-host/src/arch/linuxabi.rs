@@ -11,6 +11,7 @@
 #[path = "../../../kernel/src/arch/x86_64/linuxabi/folder.rs"] pub mod folder;
 #[path = "../../../kernel/src/arch/x86_64/linuxabi/holders.rs"] pub mod holders;
 #[path = "../../../kernel/src/arch/x86_64/linuxabi/lines.rs"] pub mod lines;
+#[path = "../../../kernel/src/arch/x86_64/linuxabi/loan.rs"] pub mod loan;
 #[path = "../../../kernel/src/arch/x86_64/linuxabi/memcard.rs"] pub mod memcard;
 #[path = "../../../kernel/src/arch/x86_64/linuxabi/oom.rs"] pub mod oom;
 #[path = "../../../kernel/src/arch/x86_64/linuxabi/pages.rs"] pub mod pages;
@@ -77,6 +78,7 @@ pub mod sys {
     pub fn handle(p: &mut super::LinuxProc, i: &alloc::sync::Arc<super::proc::ProcInfo>, ktop: u64, nr: u64, a: [u64; 6]) -> i64 {
         match nr {
             56 => super::proc::clone(p, i, ktop, a),
+            57 | 58 => super::proc::fork(p, i, ktop, 0, if nr == 58 { super::proc::VFORK } else { 0 }),
             59 => super::proc::execve(p, i, a[0], a[1], a[2]),
             202 => super::thread::futex(p, i, a),
             435 => super::thread::clone3(p, i, ktop, a),

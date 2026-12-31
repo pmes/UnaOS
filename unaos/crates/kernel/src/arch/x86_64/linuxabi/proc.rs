@@ -38,7 +38,14 @@ fn frame_w(ktop: u64, off: u64) -> u64 {
     unsafe { *((ktop - off) as *const u64) }
 }
 
-pub fn fork(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, child_sp: u64) -> i64 {
+const CLONE_VM: u64 = 0x100;
+const CLONE_VFORK: u64 = 0x4000;
+/// What `vfork` asks.
+pub const VFORK: u64 = CLONE_VM | CLONE_VFORK;
+
+/// `how`: with [`CLONE_VM`] the child runs in the caller's memory until its `execve` or end, with [`CLONE_VFORK`] the calling thread is held as long
+/// (`loan.rs`); else it has a copy, and nobody waits.
+pub fn fork(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, child_sp: u64, how: u64) -> i64 {
     match room_for_one() {
         Some(0) => {}
         Some(e) => return -e,
@@ -48,7 +55,7 @@ pub fn fork(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, child_sp: u64) -
         return -EAGAIN;
     }
     // SELFBUILD4: copy-on-write — the child SHARES the parent's frames (cow.rs), so the 64 MiB eager bound is gone.
-    let Some(mut casp) = p.asp.fork_cow() else { return -ENOMEM };
+    let Some(mut casp) = (if how & CLONE_VM != 0 { p.asp.lent() } else { p.asp.fork_cow() }) else { return -ENOMEM };
     if !super::fpu::fork_into(casp.pml4) {
         casp.free_frames(); // LINUXABI3: no FP slot for the child — refuse the fork rather than run it without its x87/XMM state
         return -EAGAIN;
@@ -86,6 +93,9 @@ pub fn fork(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, child_sp: u64) -
         principal,
         exe_obj: p.exe_obj.clone(), // PATHAUTH3 R2.4: the child runs the same image object
     });
+    if how & VFORK != 0 {
+        cinfo.borrows((how & CLONE_VM != 0).then(|| info.lender().unwrap_or_else(|| info.clone())));
+    }
     let pml4 = cinfo.pml4;
     super::ldso::fork_copy(info.pml4, pml4); // SELFBUILD6: the child inherits the loader's tables (same objects, COW)
     super::fs_tab_set(pml4, fs_base);
@@ -99,14 +109,15 @@ pub fn fork(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, child_sp: u64) -
     let cpu = crate::arch::percpu::this_cpu().cpu_index as usize;
     let _ = crate::arch::sched::spawn_user_preemptible(TASK_NAME, rip, usp, cpu, pml4, kill);
     FORKS.fetch_add(1, Ordering::AcqRel);
+    if how & CLONE_VFORK != 0 {
+        info.waits_for(&cinfo); // `call` holds it there
+    }
     pid as i64
 }
 
 /// `clone(flags, stack, ptid, ctid, tls)`: only the fork-shaped flag sets (and vfork) are honoured.
 pub fn clone(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, a: [u64; 6]) -> i64 {
-    const CLONE_VM: u64 = 0x100;
     const CLONE_THREAD: u64 = 0x10000;
-    const CLONE_VFORK: u64 = 0x4000;
     let flags = a[0];
     if flags & CLONE_THREAD != 0 {
         return super::thread::clone_thread(p, info, ktop, flags, a[1], a[2], a[3], a[4], a); // SELFBUILD2 M1
@@ -114,7 +125,7 @@ pub fn clone(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, a: [u64; 6]) ->
     if flags & CLONE_VM != 0 && flags & CLONE_VFORK == 0 {
         return -38; // a shared-VM clone that is not a thread (nor vfork): not answered
     }
-    let pid = fork(p, info, ktop, a[1]);
+    let pid = fork(p, info, ktop, a[1], flags & VFORK);
     super::sys2::clone_settid(p, flags, a, pid); // SELFBUILD1: CLONE_PARENT_SETTID / CLONE_CHILD_SETTID (glibc's fork asks for the latter)
     pid
 }
@@ -171,7 +182,14 @@ pub struct New {
 /// So the passes that wait for them do nothing else, and what fails after them ends the program, as on Linux (SR11045).
 pub fn call(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, nr: u64, a: [u64; 6]) -> i64 {
     if info.next(|n| n.is_none()) {
-        let r = sys::handle(p, info, ktop, nr, a);
+        let makes = matches!(nr, 56 | 58 | 435);
+        if makes && let Some(r) = info.held() {
+            return r; // it has made its child, and waits for it (SR11048)
+        }
+        let r = super::loan::with(info, p, |p| sys::handle(p, info, ktop, nr, a));
+        if makes && r > 0 && let Some(r) = info.held() {
+            return r;
+        }
         if info.next(|n| n.is_none()) {
             return r;
         }
@@ -241,7 +259,7 @@ pub fn execve(p: &mut LinuxProc, info: &Arc<ProcInfo>, path_va: u64, argv_va: u6
         Err(_) => return -ENOEXEC,
     }) };
     // LNXZEROPAGE (SR10336): the old image's changed mapped pages go home while there is still a program to tell.
-    if !p.asp.may_go(0, CANON_MAX) {
+    if info.lender().is_none() && !p.asp.may_go(0, CANON_MAX) {
         return -5;
     }
     if info.is_ending() {
@@ -267,7 +285,7 @@ fn replace(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64) -> i64 {
     if info.next(|n| n.as_ref().is_some_and(|n| Some(n.task) != crate::arch::sched::current_id())) {
         return -EAGAIN; // another thread replaces the program, and has asked this one to end
     }
-    if !super::thread::exec_kill_others(info) {
+    if !super::thread::exec_kill_others(info) || info.lends() {
         let say = info.next(|n| n.as_mut().is_some_and(|n| {
             if n.asked == 0 {
                 (n.asked, n.said) = (now, now);
@@ -288,6 +306,7 @@ fn replace(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64) -> i64 {
         p.asp.writeback(0, CANON_MAX, Some(&mut crate::fs::diskwait::Wait::new())).tell(&p.principal);
     }
     super::thread::forget_waits(info.pid); // SR11046: their waits for a word at an address that is the new program's now
+    info.give_loan_back(p); // a child of `vfork` leaves the memory it ran in as it is
     // ---- the old image goes (same PML4, so Task.user_cr3 stays valid) ----
     p.asp.reset();
     starts(info); // SR11028: a node of its own, for the choice of who ends

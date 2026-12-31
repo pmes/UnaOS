@@ -26,11 +26,11 @@ fn program(name: &'static str) {
 const ENTRY: u64 = l::elf::PIE_BASE + 0x100;
 
 /// The return frame of a call.
-fn frame() -> u64 { Box::leak(vec![0u64; 64].into_boxed_slice()).as_ptr() as u64 + 512 }
+pub fn frame() -> u64 { Box::leak(vec![0u64; 64].into_boxed_slice()).as_ptr() as u64 + 512 }
 fn word(ktop: u64, off: u64) -> u64 { unsafe { *((ktop - off) as *const u64) } }
 
 /// `p`, with "/bin/x" at the address given back.
-fn caller(name: &str) -> (Arc<ProcInfo>, u64) {
+pub fn caller(name: &str) -> (Arc<ProcInfo>, u64) {
     let p = new(name);
     let v = map(&p, MB, true) as u64;
     p.store(v, b"/bin/x\0");
@@ -38,14 +38,14 @@ fn caller(name: &str) -> (Arc<ProcInfo>, u64) {
     (p, v)
 }
 /// One more thread of `p`, that has not run yet.
-fn thread(p: &Arc<ProcInfo>) -> Task {
+pub fn thread(p: &Arc<ProcInfo>) -> Task {
     assert!(as_task(p, || thread::clone_thread(&mut p.lp.lock(), p, frame(), 0x10f00, 0x1000, 0, 0, 0, [0; 6])) > 0);
     let (id, cr3, kill) = sched::SPAWNED.lock().unwrap().take().unwrap();
     let kill = Arc::into_raw(kill);
     Task { id, cr3, kill, own: true }
 }
 /// `f` while the thread `t` runs.
-fn by<R>(t: Task, f: impl FnOnce() -> R) -> R {
+pub fn by<R>(t: Task, f: impl FnOnce() -> R) -> R {
     let old = set_current(Some(t));
     let r = f();
     set_current(old);

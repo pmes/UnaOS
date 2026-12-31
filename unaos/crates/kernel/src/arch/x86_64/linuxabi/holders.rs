@@ -156,7 +156,6 @@ pub(super) fn freed(f: u64) {
 
 /// The frames that come back if the spaces `who`, a bit for each, end; what the cache keeps of them is given when it is asked. `(those that
 /// are known, how many more it may be at most)`: the second is 0 unless the sets of shared pages have run out.
-#[allow(dead_code)] // the rule of who ends asks it once it is decided (VICTIM-RULE.md)
 pub fn comes_back(who: u64) -> (u64, u64) {
     all(|a| {
         let who = a.maker.iter().enumerate().fold(who, |w, (s, m)| w | (who >> m & 1) << s);

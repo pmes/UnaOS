@@ -90,6 +90,7 @@ mod table; // SR10930: the process table, likewise
 mod choice; // SR11028: who ends when memory is full
 mod folder; // SR11022: a folder's names in windows
 mod holders; // SR10976: what comes back if a program ends
+mod loan; // SR11048: a child in its maker's memory
 mod lines; // SR10930: the terminal's lines, likewise
 use lines::drain_out;
 pub use space::*;
@@ -303,7 +304,7 @@ pub fn dispatch(nr: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -
             {
                 let mut p = fd::lk(&lp);
                 thread::sleep_in(&me, &mut p);
-                let left = sys::sleep_left(&mut p, nr, args);
+                let left = loan::with(&info, &mut p, |p| sys::sleep_left(p, nr, args));
                 p.sleep_until = None;
                 thread::sleep_out(&me, &mut p);
                 if let Err(e) = left {
@@ -680,9 +681,11 @@ fn run_inner(path: &str, argv: &[&str], deadline_ms: u64, interactive: bool, out
     let nsys = NSYS.load(Ordering::Acquire);
     let enosys = ENOSYS_LIST.lock().clone();
     let mut lost = vm::Home::default();
-    for i in proc::snapshot() {
+    // The last made first: one that runs in another's memory was made after that one, which has it back then (SR11048).
+    let all = proc::snapshot();
+    for i in (0..64).rev().filter_map(|k| all.get(k)) {
         if !i.freed.load(Ordering::Acquire) {
-            if i.gone() {
+            if i.may_be_freed() {
                 // LNXZEROPAGE (SR10336): a task ended while it slept for the disk may have died holding this: leak, never spin
                 if let Some(mut lp) = i.lp.try_lock() {
                     lost.join(lp.asp.writeback(0, CANON_MAX, Some(&mut crate::fs::diskwait::Wait::new()))); // the last chance: bounded, then said
@@ -691,7 +694,7 @@ fn run_inner(path: &str, argv: &[&str], deadline_ms: u64, interactive: bool, out
                     serial_println!("[linuxabi] pid={} ended holding its own lock: its memory is not given back", i.pid);
                 }
             } else {
-                proc::left_add(&i, crate::arch::ms()); // leak the space rather than free tables a still-live task may be running on; its files go when its call returns (`settle_left`)
+                proc::left_add(i, crate::arch::ms()); // leak the space rather than free tables a still-live task may be running on; its files go when its call returns (`settle_left`)
             }
             i.forget_address(); // also of one that is left where it is
         }
