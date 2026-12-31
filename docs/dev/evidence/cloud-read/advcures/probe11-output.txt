@@ -1,0 +1,600 @@
+=== 12
+P12 v3 - save: {"wrong one first: went through, the neighbour's file DESTROYED, check says clean before": 265, "wrong one second: went through, the neighbour's file LOST ITS ENTRY, inode whole, check says clean before": 265}
+P12 v3 - delete: {"wrong one first: went through, the neighbour's file DESTROYED, check says clean before": 265, "wrong one second: went through, the neighbour's file KEPT, check says clean before": 265}
+P12 v3 A save: {"wrong one first: went through, the neighbour's file DESTROYED, check says clean before": 265, "wrong one second: went through, the neighbour's file LOST ITS ENTRY, inode whole, check says clean before": 265}
+P12 v3 A delete: {"wrong one first: went through, the neighbour's file DESTROYED, check says clean before": 265, "wrong one second: went through, the neighbour's file KEPT, check says clean before": 265}
+P12 v3 M save: {"wrong one first: went through, the neighbour's file DESTROYED, check says clean before": 265, "wrong one second: went through, the neighbour's file LOST ITS ENTRY, inode whole, check says clean before": 265}
+P12 v3 M delete: {"wrong one first: went through, the neighbour's file DESTROYED, check says clean before": 265, "wrong one second: went through, the neighbour's file KEPT, check says clean before": 265}
+P12 v3 W save: {"wrong one first: unafs-damaged(guard), the neighbour's file KEPT, check says clean before": 265, "wrong one second: unafs-damaged(guard), the neighbour's file KEPT, check says clean before": 265}
+P12 v3 W delete: {"wrong one first: unafs-damaged(guard), the neighbour's file KEPT, check says clean before": 265, "wrong one second: unafs-damaged(guard), the neighbour's file KEPT, check says clean before": 265}
+P12 v3 Y save: {"wrong one first: unafs-damaged(guard), the neighbour's file KEPT, check says clean before": 265, "wrong one second: unafs-damaged(guard), the neighbour's file KEPT, check says clean before": 265}
+P12 v3 Y delete: {"wrong one first: unafs-damaged(guard), the neighbour's file KEPT, check says clean before": 265, "wrong one second: unafs-damaged(guard), the neighbour's file KEPT, check says clean before": 265}
+P12 v3 Z save: {"wrong one first: unafs-damaged(guard), the neighbour's file KEPT, check says clean before": 265, "wrong one second: unafs-damaged(guard), the neighbour's file KEPT, check says clean before": 265}
+P12 v3 Z delete: {"wrong one first: unafs-damaged(guard), the neighbour's file KEPT, check says clean before": 265, "wrong one second: unafs-damaged(guard), the neighbour's file KEPT, check says clean before": 265}
+P12 v3 the way out by renaming: {"second false: both moved aside true, both back under their own names true, both whole true, saves go again true, clean true": 265, "second true: both moved aside true, both back under their own names true, both whole true, saves go again true, clean true": 265}
+P12 v4 - save: {"wrong one first: went through, the neighbour's file DESTROYED, check says clean before": 265, "wrong one second: went through, the neighbour's file LOST ITS ENTRY, inode whole, check says clean before": 265}
+P12 v4 - delete: {"wrong one first: went through, the neighbour's file DESTROYED, check says clean before": 265, "wrong one second: went through, the neighbour's file KEPT, check says clean before": 265}
+P12 v4 A save: {"wrong one first: went through, the neighbour's file DESTROYED, check says clean before": 265, "wrong one second: went through, the neighbour's file LOST ITS ENTRY, inode whole, check says clean before": 265}
+P12 v4 A delete: {"wrong one first: went through, the neighbour's file DESTROYED, check says clean before": 265, "wrong one second: went through, the neighbour's file KEPT, check says clean before": 265}
+P12 v4 M save: {"wrong one first: went through, the neighbour's file DESTROYED, check says clean before": 265, "wrong one second: went through, the neighbour's file LOST ITS ENTRY, inode whole, check says clean before": 265}
+P12 v4 M delete: {"wrong one first: went through, the neighbour's file DESTROYED, check says clean before": 265, "wrong one second: went through, the neighbour's file KEPT, check says clean before": 265}
+P12 v4 W save: {"wrong one first: unafs-damaged(guard), the neighbour's file KEPT, check says clean before": 265, "wrong one second: unafs-damaged(guard), the neighbour's file KEPT, check says clean before": 265}
+P12 v4 W delete: {"wrong one first: unafs-damaged(guard), the neighbour's file KEPT, check says clean before": 265, "wrong one second: unafs-damaged(guard), the neighbour's file KEPT, check says clean before": 265}
+P12 v4 Y save: {"wrong one first: unafs-damaged(guard), the neighbour's file KEPT, check says clean before": 265, "wrong one second: unafs-damaged(guard), the neighbour's file KEPT, check says clean before": 265}
+P12 v4 Y delete: {"wrong one first: unafs-damaged(guard), the neighbour's file KEPT, check says clean before": 265, "wrong one second: unafs-damaged(guard), the neighbour's file KEPT, check says clean before": 265}
+P12 v4 Z save: {"wrong one first: unafs-damaged(guard), the neighbour's file KEPT, check says clean before": 265, "wrong one second: unafs-damaged(guard), the neighbour's file KEPT, check says clean before": 265}
+P12 v4 Z delete: {"wrong one first: unafs-damaged(guard), the neighbour's file KEPT, check says clean before": 265, "wrong one second: unafs-damaged(guard), the neighbour's file KEPT, check says clean before": 265}
+P12 v4 the way out by renaming: {"second false: both moved aside true, both back under their own names true, both whole true, saves go again true, clean true": 265, "second true: both moved aside true, both back under their own names true, both whole true, saves go again true, clean true": 265}
+P12 v5 - save: {"wrong one first: went through, the neighbour's file DESTROYED, check says clean before": 265, "wrong one second: went through, the neighbour's file LOST ITS ENTRY, inode whole, check says clean before": 265}
+P12 v5 - delete: {"wrong one first: went through, the neighbour's file DESTROYED, check says clean before": 265, "wrong one second: went through, the neighbour's file KEPT, check says clean before": 265}
+P12 v5 A save: {"wrong one first: went through, the neighbour's file DESTROYED, check says clean before": 265, "wrong one second: went through, the neighbour's file LOST ITS ENTRY, inode whole, check says clean before": 265}
+P12 v5 A delete: {"wrong one first: went through, the neighbour's file DESTROYED, check says clean before": 265, "wrong one second: went through, the neighbour's file KEPT, check says clean before": 265}
+P12 v5 M save: {"wrong one first: went through, the neighbour's file DESTROYED, check says clean before": 265, "wrong one second: went through, the neighbour's file LOST ITS ENTRY, inode whole, check says clean before": 265}
+P12 v5 M delete: {"wrong one first: went through, the neighbour's file DESTROYED, check says clean before": 265, "wrong one second: went through, the neighbour's file KEPT, check says clean before": 265}
+P12 v5 W save: {"wrong one first: unafs-damaged(guard), the neighbour's file KEPT, check says clean before": 265, "wrong one second: unafs-damaged(guard), the neighbour's file KEPT, check says clean before": 265}
+P12 v5 W delete: {"wrong one first: unafs-damaged(guard), the neighbour's file KEPT, check says clean before": 265, "wrong one second: unafs-damaged(guard), the neighbour's file KEPT, check says clean before": 265}
+P12 v5 Y save: {"wrong one first: unafs-damaged(guard), the neighbour's file KEPT, check says clean before": 265, "wrong one second: unafs-damaged(guard), the neighbour's file KEPT, check says clean before": 265}
+P12 v5 Y delete: {"wrong one first: unafs-damaged(guard), the neighbour's file KEPT, check says clean before": 265, "wrong one second: unafs-damaged(guard), the neighbour's file KEPT, check says clean before": 265}
+P12 v5 Z save: {"wrong one first: unafs-damaged(guard), the neighbour's file KEPT, check says clean before": 265, "wrong one second: unafs-damaged(guard), the neighbour's file KEPT, check says clean before": 265}
+P12 v5 Z delete: {"wrong one first: unafs-damaged(guard), the neighbour's file KEPT, check says clean before": 265, "wrong one second: unafs-damaged(guard), the neighbour's file KEPT, check says clean before": 265}
+P12 v5 the way out by renaming: {"second false: both moved aside true, both back under their own names true, both whole true, saves go again true, clean true": 265, "second true: both moved aside true, both back under their own names true, both whole true, saves go again true, clean true": 265}
+P12 v6 - save: {"wrong one first: went through, the neighbour's file DESTROYED": 265, "wrong one second: went through, the neighbour's file LOST ITS ENTRY, inode whole": 265}
+P12 v6 - delete: {"wrong one first: went through, the neighbour's file DESTROYED": 265, "wrong one second: went through, the neighbour's file KEPT": 265}
+P12 v6 A save: {"wrong one first: unafs-damaged(guard), the neighbour's file KEPT": 265, "wrong one second: went through, the neighbour's file LOST ITS ENTRY, inode whole": 265}
+P12 v6 A delete: {"wrong one first: unafs-damaged(guard), the neighbour's file KEPT": 265, "wrong one second: went through, the neighbour's file KEPT": 265}
+P12 v6 M save: {"wrong one first: went through, the neighbour's file DESTROYED": 265, "wrong one second: went through, the neighbour's file LOST ITS ENTRY, inode whole": 265}
+P12 v6 M delete: {"wrong one first: went through, the neighbour's file DESTROYED": 265, "wrong one second: went through, the neighbour's file KEPT": 265}
+P12 v6 W save: {"wrong one first: unafs-damaged(guard), the neighbour's file KEPT": 265, "wrong one second: went through, the neighbour's file LOST ITS ENTRY, inode whole": 265}
+P12 v6 W delete: {"wrong one first: unafs-damaged(guard), the neighbour's file KEPT": 265, "wrong one second: went through, the neighbour's file KEPT": 265}
+P12 v6 Y save: {"wrong one first: unafs-damaged(guard), the neighbour's file KEPT": 265, "wrong one second: unafs-damaged(guard), the neighbour's file KEPT": 265}
+P12 v6 Y delete: {"wrong one first: unafs-damaged(guard), the neighbour's file KEPT": 265, "wrong one second: unafs-damaged(guard), the neighbour's file KEPT": 265}
+P12 v6 Z save: {"wrong one first: unafs-damaged(guard), the neighbour's file KEPT": 265, "wrong one second: unafs-damaged(guard), the neighbour's file KEPT": 265}
+P12 v6 Z delete: {"wrong one first: unafs-damaged(guard), the neighbour's file KEPT": 265, "wrong one second: unafs-damaged(guard), the neighbour's file KEPT": 265}
+P12 v6 the way out by renaming: {"second false: both moved aside true, both back under their own names true, both whole true, saves go again true, clean true": 265, "second true: both moved aside true, both back under their own names true, both whole true, saves go again true, clean true": 265}
+P12 v7 - save: {"wrong one first: went through, the neighbour's file DESTROYED": 265, "wrong one second: went through, the neighbour's file LOST ITS ENTRY, inode whole": 265}
+P12 v7 - delete: {"wrong one first: went through, the neighbour's file DESTROYED": 265, "wrong one second: went through, the neighbour's file KEPT": 265}
+P12 v7 A save: {"wrong one first: unafs-damaged(guard), the neighbour's file KEPT": 265, "wrong one second: went through, the neighbour's file LOST ITS ENTRY, inode whole": 265}
+P12 v7 A delete: {"wrong one first: unafs-damaged(guard), the neighbour's file KEPT": 265, "wrong one second: went through, the neighbour's file KEPT": 265}
+P12 v7 M save: {"wrong one first: went through, the neighbour's file DESTROYED": 265, "wrong one second: went through, the neighbour's file LOST ITS ENTRY, inode whole": 265}
+P12 v7 M delete: {"wrong one first: went through, the neighbour's file DESTROYED": 265, "wrong one second: went through, the neighbour's file KEPT": 265}
+P12 v7 W save: {"wrong one first: unafs-damaged(guard), the neighbour's file KEPT": 265, "wrong one second: went through, the neighbour's file LOST ITS ENTRY, inode whole": 265}
+P12 v7 W delete: {"wrong one first: unafs-damaged(guard), the neighbour's file KEPT": 265, "wrong one second: went through, the neighbour's file KEPT": 265}
+P12 v7 Y save: {"wrong one first: unafs-damaged(guard), the neighbour's file KEPT": 265, "wrong one second: unafs-damaged(guard), the neighbour's file KEPT": 265}
+P12 v7 Y delete: {"wrong one first: unafs-damaged(guard), the neighbour's file KEPT": 265, "wrong one second: unafs-damaged(guard), the neighbour's file KEPT": 265}
+P12 v7 Z save: {"wrong one first: unafs-damaged(guard), the neighbour's file KEPT": 265, "wrong one second: unafs-damaged(guard), the neighbour's file KEPT": 265}
+P12 v7 Z delete: {"wrong one first: unafs-damaged(guard), the neighbour's file KEPT": 265, "wrong one second: unafs-damaged(guard), the neighbour's file KEPT": 265}
+P12 v7 the way out by renaming: {"second false: both moved aside true, both back under their own names true, both whole true, saves go again true, clean true": 265, "second true: both moved aside true, both back under their own names true, both whole true, saves go again true, clean true": 265}
+=== 13
+P13 v5 (under M):
+P13    265 saved true; after a new mount and 60 other acts: contents whole true, under a name false, the check says clean true (blocks without an owner false); after --repair: contents whole true, under a name false
+P13 v7 (under M2):
+P13    265 saved true; after a new mount and 60 other acts: contents whole true, under a name false, the check says clean true (blocks without an owner false); after --repair: contents whole true, under a name false
+=== 14
+P14 v7:
+P14    546 inode whole before true; repair Ok((true, 0, 0)); whole after it true; whole after 60 acts and a second repair true; under a name false
+P14 v5:
+P14    546 inode whole before true; repair Ok((true, 0, 0)); whole after it true; whole after 60 acts and a second repair true; under a name false
+=== 11
+P11 v7, one number of a file's entry flipped to another inode:
+P11    530 M refuses true, leads to a folder false, a copy by name is the person's own file false, its inode still whole true ; the repair says Ok(true), clean true, the person's file is under some name after it false
+P11     16 M refuses true, leads to a folder true, a copy by name is the person's own file false, its inode still whole true ; the repair says Ok(true), clean true, the person's file is under some name after it false
+P11 v5, one number of a file's entry flipped to another inode:
+P11     12 M refuses false, leads to a folder false, a copy by name is the person's own file false, its inode still whole true ; the repair says Ok(true), clean true, the person's file is under some name after it false
+P11      8 M refuses false, leads to a folder true, a copy by name is the person's own file false, its inode still whole true ; the repair says Ok(true), clean true, the person's file is under some name after it false
+P11    518 M refuses true, leads to a folder false, a copy by name is the person's own file false, its inode still whole true ; the repair says Ok(true), clean true, the person's file is under some name after it false
+P11      8 M refuses true, leads to a folder true, a copy by name is the person's own file false, its inode still whole true ; the repair says Ok(true), clean true, the person's file is under some name after it false
+P11 v5 40 saves in a folder of 4,000 names under A: 3.0 ms each, listed 0 times
+P11 v5 40 saves in a folder of 4,000 names under W: 5.9 ms each, listed 80 times
+P11 v5 40 saves in a folder of 4,000 names under Y: 3.5 ms each, listed 80 times
+P11 v5 40 saves in a folder of 4,000 names under Z: 3.5 ms each, listed 80 times
+P11 v7 40 saves in a folder of 4,000 names under A: 4.9 ms each, listed 0 times
+P11 v7 40 saves in a folder of 4,000 names under W: 4.8 ms each, listed 0 times
+P11 v7 40 saves in a folder of 4,000 names under Y: 5.2 ms each, listed 80 times
+P11 v7 40 saves in a folder of 4,000 names under Z: 5.4 ms each, listed 80 times
+=== s
+S8 4500 random operations on 30 sound volumes with holes, versions and snapshots: not clean 0
+P random use with versions and snapshots: 30 volumes, 712 entries, of them 30 folders; refused 0 []
+T2 random use, grown, used again, v3 to v7: 240 sound volumes, not clean: []
+T2 full volumes: 24 , not clean: []
+T2 lists of a chosen length: 21 of 21 hit exactly; 42 volumes, not clean: []
+T2 a folder of 4,000 and 800 small ones: 4 volumes, not clean: []
+P versions 3 to 7: random, remounted, grown (6 becomes 7), used again, full, lists of 4 KiB edges, 4,000 names, 800 folders; each before and after a repair: 620 volumes, 114572 entries, of them 12296 folders; refused 0 []
+T3 2143 power cuts in random use (v5 to v7): no mount 0, not clean {}
+P power cuts in random use, versions 5 to 7: 2143 volumes, 30132 entries, of them 2881 folders; refused 0 []
+=== 3
+P3 v3 a file to another folder: 10 writes, 245 cuts: no mount 0, not clean 0, a file named twice in the two folders 0, a name the guard refuses 0 ; before 235, after or between 10
+P3 v3 a file over one in another folder: 13 writes, 269 cuts: no mount 0, not clean 0, a file named twice in the two folders 0, a name the guard refuses 0 ; before 259, after or between 10
+P3 v3 a save: 28 writes, 673 cuts: no mount 0, not clean 0, a file named twice in the two folders 0, a name the guard refuses 0 ; before 227, after or between 446
+P3 v3 a folder to another folder: 10 writes, 245 cuts: no mount 0, not clean 0, a file named twice in the two folders 0, a name the guard refuses 0 ; before 235, after or between 10
+P3 v3 an open file deleted: 27 writes, 665 cuts: no mount 0, not clean 0, a file named twice in the two folders 0, a name the guard refuses 0 ; before 235, after or between 430
+P3 v3 a first save: 25 writes, 609 cuts: no mount 0, not clean 0, a file named twice in the two folders 0, a name the guard refuses 0 ; before 227, after or between 382
+P3 v3 a save of a name of 253 bytes: 27 writes, 602 cuts: no mount 0, not clean 0, a file named twice in the two folders 0, a name the guard refuses 0 ; before 227, after or between 375
+P3 v3 a save with sound .new and .new2 there: 35 writes, 788 cuts: no mount 0, not clean 0, a file named twice in the two folders 0, a name the guard refuses 0 ; before 179, after or between 609
+P3 v3 a file of a long name: 10 writes, 245 cuts: no mount 0, not clean 0, a file named twice in the two folders 0, a name the guard refuses 0 ; before 235, after or between 10
+P3 v3 five moves in one commit: 30 writes, 405 cuts: no mount 0, not clean 0, a file named twice in the two folders 0, a name the guard refuses 0 ; before 395, after or between 10
+P3 v4 a file to another folder: 10 writes, 245 cuts: no mount 0, not clean 0, a file named twice in the two folders 0, a name the guard refuses 0 ; before 235, after or between 10
+P3 v4 a file over one in another folder: 13 writes, 269 cuts: no mount 0, not clean 0, a file named twice in the two folders 0, a name the guard refuses 0 ; before 259, after or between 10
+P3 v4 a save: 28 writes, 673 cuts: no mount 0, not clean 0, a file named twice in the two folders 0, a name the guard refuses 0 ; before 227, after or between 446
+P3 v4 a folder to another folder: 10 writes, 245 cuts: no mount 0, not clean 0, a file named twice in the two folders 0, a name the guard refuses 0 ; before 235, after or between 10
+P3 v4 an open file deleted: 27 writes, 665 cuts: no mount 0, not clean 0, a file named twice in the two folders 0, a name the guard refuses 0 ; before 235, after or between 430
+P3 v4 a first save: 25 writes, 609 cuts: no mount 0, not clean 0, a file named twice in the two folders 0, a name the guard refuses 0 ; before 227, after or between 382
+P3 v4 a save of a name of 253 bytes: 27 writes, 602 cuts: no mount 0, not clean 0, a file named twice in the two folders 0, a name the guard refuses 0 ; before 227, after or between 375
+P3 v4 a save with sound .new and .new2 there: 35 writes, 788 cuts: no mount 0, not clean 0, a file named twice in the two folders 0, a name the guard refuses 0 ; before 179, after or between 609
+P3 v4 a file of a long name: 10 writes, 245 cuts: no mount 0, not clean 0, a file named twice in the two folders 0, a name the guard refuses 0 ; before 235, after or between 10
+P3 v4 five moves in one commit: 30 writes, 405 cuts: no mount 0, not clean 0, a file named twice in the two folders 0, a name the guard refuses 0 ; before 395, after or between 10
+P3 v5 a file to another folder: 10 writes, 245 cuts: no mount 0, not clean 0, a file named twice in the two folders 0, a name the guard refuses 0 ; before 235, after or between 10
+P3 v5 a file over one in another folder: 13 writes, 269 cuts: no mount 0, not clean 0, a file named twice in the two folders 0, a name the guard refuses 0 ; before 259, after or between 10
+P3 v5 a save: 28 writes, 673 cuts: no mount 0, not clean 0, a file named twice in the two folders 0, a name the guard refuses 0 ; before 227, after or between 446
+P3 v5 a folder to another folder: 10 writes, 245 cuts: no mount 0, not clean 0, a file named twice in the two folders 0, a name the guard refuses 0 ; before 235, after or between 10
+P3 v5 an open file deleted: 27 writes, 665 cuts: no mount 0, not clean 0, a file named twice in the two folders 0, a name the guard refuses 0 ; before 235, after or between 430
+P3 v5 a first save: 25 writes, 609 cuts: no mount 0, not clean 0, a file named twice in the two folders 0, a name the guard refuses 0 ; before 227, after or between 382
+P3 v5 a save of a name of 253 bytes: 27 writes, 602 cuts: no mount 0, not clean 0, a file named twice in the two folders 0, a name the guard refuses 0 ; before 227, after or between 375
+P3 v5 a save with sound .new and .new2 there: 35 writes, 788 cuts: no mount 0, not clean 0, a file named twice in the two folders 0, a name the guard refuses 0 ; before 179, after or between 609
+P3 v5 a file of a long name: 10 writes, 245 cuts: no mount 0, not clean 0, a file named twice in the two folders 0, a name the guard refuses 0 ; before 235, after or between 10
+P3 v5 five moves in one commit: 30 writes, 405 cuts: no mount 0, not clean 0, a file named twice in the two folders 0, a name the guard refuses 0 ; before 395, after or between 10
+P3 v6 a file to another folder: 19 writes, 320 cuts: no mount 0, not clean 0, a file named twice in the two folders 0, a name the guard refuses 0 ; before 291, after or between 29
+P3 v6 a file over one in another folder: 24 writes, 360 cuts: no mount 0, not clean 0, a file named twice in the two folders 0, a name the guard refuses 0 ; before 331, after or between 29
+P3 v6 a save: 49 writes, 844 cuts: no mount 0, not clean 0, a file named twice in the two folders 0, a name the guard refuses 0 ; before 275, after or between 569
+P3 v6 a folder to another folder: 19 writes, 320 cuts: no mount 0, not clean 0, a file named twice in the two folders 0, a name the guard refuses 0 ; before 291, after or between 29
+P3 v6 an open file deleted: 44 writes, 844 cuts: no mount 0, not clean 0, a file named twice in the two folders 0, a name the guard refuses 0 ; before 291, after or between 553
+P3 v6 a first save: 42 writes, 788 cuts: no mount 0, not clean 0, a file named twice in the two folders 0, a name the guard refuses 0 ; before 275, after or between 513
+P3 v6 a save of a name of 253 bytes: 48 writes, 773 cuts: no mount 0, not clean 0, a file named twice in the two folders 0, a name the guard refuses 0 ; before 275, after or between 498
+P3 v6 a save with sound .new and .new2 there: 62 writes, 1047 cuts: no mount 0, not clean 0, a file named twice in the two folders 0, a name the guard refuses 0 ; before 267, after or between 780
+P3 v6 a file of a long name: 19 writes, 320 cuts: no mount 0, not clean 0, a file named twice in the two folders 0, a name the guard refuses 0 ; before 291, after or between 29
+P3 v6 five moves in one commit: 59 writes, 640 cuts: no mount 0, not clean 0, a file named twice in the two folders 0, a name the guard refuses 0 ; before 611, after or between 29
+P3 v7 a file to another folder: 17 writes, 301 cuts: no mount 0, not clean 0, a file named twice in the two folders 0, a name the guard refuses 0 ; before 291, after or between 10
+P3 v7 a file over one in another folder: 22 writes, 341 cuts: no mount 0, not clean 0, a file named twice in the two folders 0, a name the guard refuses 0 ; before 331, after or between 10
+P3 v7 a save: 47 writes, 825 cuts: no mount 0, not clean 0, a file named twice in the two folders 0, a name the guard refuses 0 ; before 275, after or between 550
+P3 v7 a folder to another folder: 17 writes, 301 cuts: no mount 0, not clean 0, a file named twice in the two folders 0, a name the guard refuses 0 ; before 291, after or between 10
+P3 v7 an open file deleted: 42 writes, 825 cuts: no mount 0, not clean 0, a file named twice in the two folders 0, a name the guard refuses 0 ; before 291, after or between 534
+P3 v7 a first save: 40 writes, 769 cuts: no mount 0, not clean 0, a file named twice in the two folders 0, a name the guard refuses 0 ; before 275, after or between 494
+P3 v7 a save of a name of 253 bytes: 46 writes, 754 cuts: no mount 0, not clean 0, a file named twice in the two folders 0, a name the guard refuses 0 ; before 275, after or between 479
+P3 v7 a save with sound .new and .new2 there: 60 writes, 1028 cuts: no mount 0, not clean 0, a file named twice in the two folders 0, a name the guard refuses 0 ; before 267, after or between 761
+P3 v7 a file of a long name: 17 writes, 301 cuts: no mount 0, not clean 0, a file named twice in the two folders 0, a name the guard refuses 0 ; before 291, after or between 10
+P3 v7 five moves in one commit: 57 writes, 621 cuts: no mount 0, not clean 0, a file named twice in the two folders 0, a name the guard refuses 0 ; before 611, after or between 10
+P3 all: 26560 cuts; entries whose inode says another name than the entry 0, saves that stepped round 0
+=== 5
+P5 v7, each of 32,768 bits of /settings/display.toml's inode block (153 bytes used): {"a save fails without any guard": 472, "a save goes through without the guard, refused by A": 86, "a save goes through without the guard, refused by AWDMYZ": 70, "saved under all": 32140}
+P5   70 refused under M: copied out true, saved under another name true, renamed away true and saved anew under its own true, the bad one then deleted true, or copied, repaired and saved true ; contents kept true, .new left over false, delete goes false, written in place and then saved false, renamed away and back then saved true, renamed away and a new one saved true, the check names it true, repair then saved true
+P5 v5, each of 32,768 bits of /settings/display.toml's inode block (91 bytes used): {"a save fails without any guard": 425, "saved under all": 32343}
+=== 4
+P4 number flips not among the hits: 0 []
+P4 ids [9, 10, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100, 101]
+P4 flips 838 ; hits by how often the name stands in that block {0: 6, 1: 619, 2: 213} ; order [12, 13, 14, 15]
+P4 v7: 838 flips of 44376 leave a list that is taken while a name leads elsewhere: {"1 to 4": 15, "elsewhere": 24, "same folder": 799}
+P4   W save: {"refused by the guard, 1 to 4": 15, "refused by the guard, elsewhere": 24, "refused by the guard, same folder": 799} ; of those that went through: {}
+P4   Z save: {"refused by the guard, 1 to 4": 15, "refused by the guard, elsewhere": 24, "refused by the guard, same folder": 799} ; of those that went through: {}
+P4   v7 after `fsck --repair` alone:
+P4       12 a save under LV then destroys the other file false, clean before false, clean after the repair false, one file under two names false, the guard now passes the WRONG name false, a name it refuses false
+P4       11 a save under LV then destroys the other file false, clean before false, clean after the repair false, one file under two names true, the guard now passes the WRONG name false, a name it refuses false
+P4        3 a save under LV then destroys the other file false, clean before true, clean after the repair true, one file under two names false, the guard now passes the WRONG name false, a name it refuses true
+P4      276 a save under LV then destroys the other file false, clean before true, clean after the repair true, one file under two names true, the guard now passes the WRONG name false, a name it refuses true
+P4      265 a save under LV then destroys the other file true, clean before false, clean after the repair true, one file under two names false, the guard now passes the WRONG name true, a name it refuses true
+P4      271 a save under LV then destroys the other file true, clean before false, clean after the repair true, one file under two names true, the guard now passes the WRONG name true, a name it refuses true
+P4     such as ["0sub in 5 -> 1 which says (no name) in 0", "a file with a rather lon in 5 -> 12 which says a file with a rather lon in 5"]
+P4 flips 838 ; hits by how often the name stands in that block {0: 6, 1: 619, 2: 213} ; order [12, 13, 14, 15]
+P4 v6: 838 flips of 44376 leave a list that is taken while a name leads elsewhere: {"1 to 4": 15, "elsewhere": 24, "same folder": 799}
+P4   W save: {"refused by the guard, 1 to 4": 15, "refused by the guard, elsewhere": 24, "refused by the guard, same folder": 799} ; of those that went through: {}
+P4   Z save: {"refused by the guard, 1 to 4": 15, "refused by the guard, elsewhere": 24, "refused by the guard, same folder": 799} ; of those that went through: {}
+P4   v6 after `fsck --repair` alone:
+P4       12 a save under LV then destroys the other file false, clean before false, clean after the repair false, one file under two names false, the guard now passes the WRONG name false, a name it refuses false
+P4       11 a save under LV then destroys the other file false, clean before false, clean after the repair false, one file under two names true, the guard now passes the WRONG name false, a name it refuses false
+P4        3 a save under LV then destroys the other file false, clean before true, clean after the repair true, one file under two names false, the guard now passes the WRONG name false, a name it refuses true
+P4      276 a save under LV then destroys the other file false, clean before true, clean after the repair true, one file under two names true, the guard now passes the WRONG name false, a name it refuses true
+P4      265 a save under LV then destroys the other file true, clean before false, clean after the repair true, one file under two names false, the guard now passes the WRONG name true, a name it refuses true
+P4      271 a save under LV then destroys the other file true, clean before false, clean after the repair true, one file under two names true, the guard now passes the WRONG name true, a name it refuses true
+P4     such as ["0sub in 5 -> 1 which says (no name) in 0", "a file with a rather lon in 5 -> 12 which says a file with a rather lon in 5"]
+P4 flips 838 ; hits by how often the name stands in that block {0: 6, 1: 619, 2: 213} ; order [12, 13, 14, 15]
+P4 v5: 838 flips of 44376 leave a list that is taken while a name leads elsewhere: {"1 to 4": 15, "elsewhere": 24, "same folder": 799}
+P4   W save: {"refused by something else, elsewhere": 12, "refused by the guard, 1 to 4": 15, "refused by the guard, same folder": 799, "went through, elsewhere": 12} ; of those that went through: {"ONE OTHER FILE LOST": 12}
+P4   Z save: {"refused by something else, elsewhere": 12, "refused by the guard, 1 to 4": 15, "refused by the guard, same folder": 799, "went through, elsewhere": 12} ; of those that went through: {"ONE OTHER FILE LOST": 12}
+P4 flips 838 ; hits by how often the name stands in that block {0: 6, 1: 619, 2: 213} ; order [12, 13, 14, 15]
+P4 v3: 838 flips of 44376 leave a list that is taken while a name leads elsewhere: {"1 to 4": 15, "elsewhere": 24, "same folder": 799}
+P4   W save: {"refused by something else, elsewhere": 12, "refused by the guard, 1 to 4": 15, "refused by the guard, same folder": 799, "went through, elsewhere": 12} ; of those that went through: {"ONE OTHER FILE LOST": 12}
+P4   Z save: {"refused by something else, elsewhere": 12, "refused by the guard, 1 to 4": 15, "refused by the guard, same folder": 799, "went through, elsewhere": 12} ; of those that went through: {"ONE OTHER FILE LOST": 12}
+P4 flips 168 ; hits by how often the name stands in that block {0: 7, 1: 133, 2: 28} ; order [14, 15, 16, 17]
+P4 v7, names of 302 bytes: 168 flips of 62280 leave a list that is taken while a name leads elsewhere: {"1 to 4": 10, "elsewhere": 14, "same folder": 144}
+P4   W save: {"refused by the guard, 1 to 4": 10, "refused by the guard, elsewhere": 14, "refused by the guard, same folder": 144} ; of those that went through: {}
+P4   Z save: {"refused by the guard, 1 to 4": 10, "refused by the guard, elsewhere": 14, "refused by the guard, same folder": 144} ; of those that went through: {}
+=== 4 after a repair, without the way past the list (Z)
+P4       12 a save under LV then destroys the other file false, clean before false, clean after the repair false, one file under two names false, the guard now passes the WRONG name false, a name it refuses false
+P4       11 a save under LV then destroys the other file false, clean before false, clean after the repair false, one file under two names true, the guard now passes the WRONG name false, a name it refuses false
+P4      265 a save under LV then destroys the other file false, clean before false, clean after the repair true, one file under two names false, the guard now passes the WRONG name false, a name it refuses true
+P4      259 a save under LV then destroys the other file false, clean before false, clean after the repair true, one file under two names true, the guard now passes the WRONG name false, a name it refuses true
+P4        3 a save under LV then destroys the other file false, clean before true, clean after the repair true, one file under two names false, the guard now passes the WRONG name false, a name it refuses true
+P4      276 a save under LV then destroys the other file false, clean before true, clean after the repair true, one file under two names true, the guard now passes the WRONG name false, a name it refuses true
+P4       12 a save under LV then destroys the other file true, clean before false, clean after the repair true, one file under two names true, the guard now passes the WRONG name true, a name it refuses true
+P4     such as ["0sub in 5 -> 1 which says (no name) in 0", "a file with a rather lon in 5 -> 12 which says a file with a rather lon in 5"]
+P4       12 a save under LV then destroys the other file false, clean before false, clean after the repair false, one file under two names false, the guard now passes the WRONG name false, a name it refuses false
+P4       11 a save under LV then destroys the other file false, clean before false, clean after the repair false, one file under two names true, the guard now passes the WRONG name false, a name it refuses false
+P4      265 a save under LV then destroys the other file false, clean before false, clean after the repair true, one file under two names false, the guard now passes the WRONG name false, a name it refuses true
+P4      259 a save under LV then destroys the other file false, clean before false, clean after the repair true, one file under two names true, the guard now passes the WRONG name false, a name it refuses true
+P4        3 a save under LV then destroys the other file false, clean before true, clean after the repair true, one file under two names false, the guard now passes the WRONG name false, a name it refuses true
+P4      276 a save under LV then destroys the other file false, clean before true, clean after the repair true, one file under two names true, the guard now passes the WRONG name false, a name it refuses true
+P4       12 a save under LV then destroys the other file true, clean before false, clean after the repair true, one file under two names true, the guard now passes the WRONG name true, a name it refuses true
+P4     such as ["0sub in 5 -> 1 which says (no name) in 0", "a file with a rather lon in 5 -> 12 which says a file with a rather lon in 5"]
+=== W 1
+P1: 50 volumes, 4150 entries (500 folders), refused 0 [] ; 3735 acts, refused by the guard 0 [], by something else {}, saves that stepped round .new so far 0, times the folder was listed 4907
+=== W 2
+P2: 640 volumes, 26119 entries (4893 folders), refused 0 [] ; 15689 acts, refused by the guard 0 [], by something else {"exists": 511}, saves that stepped round .new so far 0, times the folder was listed 14084
+P2 a folder of 4,000 names: 6 volumes, 24006 entries (6 folders), refused 0 [] ; 120 acts, refused by the guard 0 [], by something else {}, saves that stepped round .new so far 0, times the folder was listed 14164
+=== W 7
+P7 v5, p there, a person's p.new2 false
+P7   p.new leads to /: by p.new Err("folder"), again by p.new Err("folder") ; p = old, p.new = home, p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to /settings: by p.new Err("folder"), again by p.new Err("folder") ; p = old, p.new = other, p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to /home: by p.new Err("folder"), again by p.new Err("folder") ; p = old, p.new = letter, p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to /sub: by p.new Err("folder"), again by p.new Err("folder") ; p = old, p.new = , p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to /home/letter: by p.new Ok(()), again by p.new Ok(()) ; p = new two, p.new = absent, p.new2 = absent, other = other settings, letter = REFUSED
+P7   p.new leads to /settings/other: by p.new2 Ok(()), again by p.new2 Ok(()) ; p = new two, p.new = other settings, p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to /settings/p: by p.new2 Err("unafs-damaged(guard)"), again by p.new2 Err("unafs-damaged(guard)") ; p = old, p.new = old, p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to the catalog: by p.new2 Ok(()), again by p.new2 Ok(()) ; p = new two, p.new = , p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to the ledger: by p.new2 Ok(()), again by p.new2 Ok(()) ; p = new two, p.new = , p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to a number of nothing: by p.new2 Ok(()), again by p.new2 Ok(()) ; p = new two, p.new = REFUSED, p.new2 = absent, other = other settings, letter = a letter
+P7 v5, p there, a person's p.new2 true
+P7   p.new leads to /: by p.new Err("folder"), again by p.new Err("folder") ; p = old, p.new = home, p.new2 = a person's own file, other = other settings, letter = a letter
+P7   p.new leads to /settings: by p.new Err("folder"), again by p.new Err("folder") ; p = old, p.new = other, p.new2 = a person's own file, other = other settings, letter = a letter
+P7   p.new leads to /home: by p.new Err("folder"), again by p.new Err("folder") ; p = old, p.new = letter, p.new2 = a person's own file, other = other settings, letter = a letter
+P7   p.new leads to /sub: by p.new Err("folder"), again by p.new Err("folder") ; p = old, p.new = , p.new2 = a person's own file, other = other settings, letter = a letter
+P7   p.new leads to /home/letter: by p.new Ok(()), again by p.new Ok(()) ; p = new two, p.new = absent, p.new2 = a person's own file, other = other settings, letter = REFUSED
+P7   p.new leads to /settings/other: by p.new3 Ok(()), again by p.new3 Ok(()) ; p = new two, p.new = other settings, p.new2 = a person's own file, other = other settings, letter = a letter
+P7   p.new leads to /settings/p: by p.new3 Err("unafs-damaged(guard)"), again by p.new3 Err("unafs-damaged(guard)") ; p = old, p.new = old, p.new2 = a person's own file, other = other settings, letter = a letter
+P7   p.new leads to /settings/p.new2: by p.new3 Ok(()), again by p.new3 Ok(()) ; p = new two, p.new = a person's own file, p.new2 = a person's own file, other = other settings, letter = a letter
+P7   p.new leads to the catalog: by p.new3 Ok(()), again by p.new3 Ok(()) ; p = new two, p.new = , p.new2 = a person's own file, other = other settings, letter = a letter
+P7   p.new leads to the ledger: by p.new3 Ok(()), again by p.new3 Ok(()) ; p = new two, p.new = , p.new2 = a person's own file, other = other settings, letter = a letter
+P7   p.new leads to a number of nothing: by p.new3 Ok(()), again by p.new3 Ok(()) ; p = new two, p.new = REFUSED, p.new2 = a person's own file, other = other settings, letter = a letter
+P7   BOTH lead to another folder's file: ("/settings/p.new3", Ok(())) ; p = new one, letter = a letter, commits 3
+P7 v5, p NOT there, a person's p.new2 false
+P7   p.new leads to /: by p.new Err("folder"), again by p.new Err("folder") ; p = absent, p.new = home, p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to /settings: by p.new Err("folder"), again by p.new Err("folder") ; p = absent, p.new = other, p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to /home: by p.new Err("folder"), again by p.new Err("folder") ; p = absent, p.new = letter, p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to /sub: by p.new Err("folder"), again by p.new Err("folder") ; p = absent, p.new = , p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to /home/letter: by p.new Ok(()), again by p.new Ok(()) ; p = new two, p.new = absent, p.new2 = absent, other = other settings, letter = REFUSED
+P7   p.new leads to /settings/other: by p.new2 Ok(()), again by p.new2 Ok(()) ; p = new two, p.new = other settings, p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to the catalog: by p.new2 Ok(()), again by p.new2 Ok(()) ; p = new two, p.new = , p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to the ledger: by p.new2 Ok(()), again by p.new2 Ok(()) ; p = new two, p.new = , p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to a number of nothing: by p.new2 Ok(()), again by p.new2 Ok(()) ; p = new two, p.new = REFUSED, p.new2 = absent, other = other settings, letter = a letter
+P7 v7, p there, a person's p.new2 false
+P7   p.new leads to /: by p.new Err("folder"), again by p.new Err("folder") ; p = old, p.new = home, p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to /settings: by p.new Err("folder"), again by p.new Err("folder") ; p = old, p.new = other, p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to /home: by p.new Err("folder"), again by p.new Err("folder") ; p = old, p.new = letter, p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to /sub: by p.new Err("folder"), again by p.new Err("folder") ; p = old, p.new = , p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to /home/letter: by p.new2 Ok(()), again by p.new2 Ok(()) ; p = new two, p.new = a letter, p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to /settings/other: by p.new2 Ok(()), again by p.new2 Ok(()) ; p = new two, p.new = other settings, p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to /settings/p: by p.new2 Ok(()), again by p.new2 Ok(()) ; p = new two, p.new = REFUSED, p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to the catalog: by p.new2 Ok(()), again by p.new2 Ok(()) ; p = new two, p.new = UNAFSCX1%, p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to the ledger: by p.new2 Ok(()), again by p.new2 Ok(()) ; p = new two, p.new = , p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to a number of nothing: by p.new2 Ok(()), again by p.new2 Ok(()) ; p = new two, p.new = REFUSED, p.new2 = absent, other = other settings, letter = a letter
+P7 v7, p there, a person's p.new2 true
+P7   p.new leads to /: by p.new Err("folder"), again by p.new Err("folder") ; p = old, p.new = home, p.new2 = a person's own file, other = other settings, letter = a letter
+P7   p.new leads to /settings: by p.new Err("folder"), again by p.new Err("folder") ; p = old, p.new = other, p.new2 = a person's own file, other = other settings, letter = a letter
+P7   p.new leads to /home: by p.new Err("folder"), again by p.new Err("folder") ; p = old, p.new = letter, p.new2 = a person's own file, other = other settings, letter = a letter
+P7   p.new leads to /sub: by p.new Err("folder"), again by p.new Err("folder") ; p = old, p.new = , p.new2 = a person's own file, other = other settings, letter = a letter
+P7   p.new leads to /home/letter: by p.new3 Ok(()), again by p.new3 Ok(()) ; p = new two, p.new = a letter, p.new2 = a person's own file, other = other settings, letter = a letter
+P7   p.new leads to /settings/other: by p.new3 Ok(()), again by p.new3 Ok(()) ; p = new two, p.new = other settings, p.new2 = a person's own file, other = other settings, letter = a letter
+P7   p.new leads to /settings/p: by p.new3 Ok(()), again by p.new3 Ok(()) ; p = new two, p.new = REFUSED, p.new2 = a person's own file, other = other settings, letter = a letter
+P7   p.new leads to /settings/p.new2: by p.new3 Ok(()), again by p.new3 Ok(()) ; p = new two, p.new = a person's own file, p.new2 = a person's own file, other = other settings, letter = a letter
+P7   p.new leads to the catalog: by p.new3 Ok(()), again by p.new3 Ok(()) ; p = new two, p.new = UNAFSCX1', p.new2 = a person's own file, other = other settings, letter = a letter
+P7   p.new leads to the ledger: by p.new3 Ok(()), again by p.new3 Ok(()) ; p = new two, p.new = , p.new2 = a person's own file, other = other settings, letter = a letter
+P7   p.new leads to a number of nothing: by p.new3 Ok(()), again by p.new3 Ok(()) ; p = new two, p.new = REFUSED, p.new2 = a person's own file, other = other settings, letter = a letter
+P7   BOTH lead to another folder's file: ("/settings/p.new3", Ok(())) ; p = new one, letter = a letter, commits 3
+P7 v7, p NOT there, a person's p.new2 false
+P7   p.new leads to /: by p.new Err("folder"), again by p.new Err("folder") ; p = absent, p.new = home, p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to /settings: by p.new Err("folder"), again by p.new Err("folder") ; p = absent, p.new = other, p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to /home: by p.new Err("folder"), again by p.new Err("folder") ; p = absent, p.new = letter, p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to /sub: by p.new Err("folder"), again by p.new Err("folder") ; p = absent, p.new = , p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to /home/letter: by p.new2 Ok(()), again by p.new2 Ok(()) ; p = new two, p.new = a letter, p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to /settings/other: by p.new2 Ok(()), again by p.new2 Ok(()) ; p = new two, p.new = other settings, p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to the catalog: by p.new2 Ok(()), again by p.new2 Ok(()) ; p = new two, p.new = UNAFSCX1%, p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to the ledger: by p.new2 Ok(()), again by p.new2 Ok(()) ; p = new two, p.new = , p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to a number of nothing: by p.new2 Ok(()), again by p.new2 Ok(()) ; p = new two, p.new = REFUSED, p.new2 = absent, other = other settings, letter = a letter
+P7 v6: a save that steps round, p there, cut at 425 points:
+P7      2 p = "new one", p.new = "a letter", p.new2 = "absent", letter = "a letter" ; next save Ok(()), then p = after the cut, p.new2 absent
+P7     71 p = "old", p.new = "a letter", p.new2 = "", letter = "a letter" ; next save Ok(()), then p = after the cut, p.new2 
+P7    174 p = "old", p.new = "a letter", p.new2 = "absent", letter = "a letter" ; next save Ok(()), then p = after the cut, p.new2 absent
+P7    178 p = "old", p.new = "a letter", p.new2 = "new one", letter = "a letter" ; next save Ok(()), then p = after the cut, p.new2 new one
+P7 v6: a save that steps round, p NOT there, cut at 422 points:
+P7     71 p = "absent", p.new = "a letter", p.new2 = "", letter = "a letter" ; next save Ok(()), then p = after the cut, p.new2 
+P7    174 p = "absent", p.new = "a letter", p.new2 = "absent", letter = "a letter" ; next save Ok(()), then p = after the cut, p.new2 absent
+P7    175 p = "absent", p.new = "a letter", p.new2 = "new one", letter = "a letter" ; next save Ok(()), then p = after the cut, p.new2 new one
+P7      2 p = "new one", p.new = "a letter", p.new2 = "absent", letter = "a letter" ; next save Ok(()), then p = after the cut, p.new2 absent
+P7 v7: a save that steps round, p there, cut at 420 points:
+P7      2 p = "new one", p.new = "a letter", p.new2 = "absent", letter = "a letter" ; next save Ok(()), then p = after the cut, p.new2 absent
+P7     66 p = "old", p.new = "a letter", p.new2 = "", letter = "a letter" ; next save Ok(()), then p = after the cut, p.new2 
+P7    174 p = "old", p.new = "a letter", p.new2 = "absent", letter = "a letter" ; next save Ok(()), then p = after the cut, p.new2 absent
+P7    178 p = "old", p.new = "a letter", p.new2 = "new one", letter = "a letter" ; next save Ok(()), then p = after the cut, p.new2 new one
+P7 v7: a save that steps round, p NOT there, cut at 417 points:
+P7     66 p = "absent", p.new = "a letter", p.new2 = "", letter = "a letter" ; next save Ok(()), then p = after the cut, p.new2 
+P7    174 p = "absent", p.new = "a letter", p.new2 = "absent", letter = "a letter" ; next save Ok(()), then p = after the cut, p.new2 absent
+P7    175 p = "absent", p.new = "a letter", p.new2 = "new one", letter = "a letter" ; next save Ok(()), then p = after the cut, p.new2 new one
+P7      2 p = "new one", p.new = "a letter", p.new2 = "absent", letter = "a letter" ; next save Ok(()), then p = after the cut, p.new2 absent
+=== W 9
+P2 names that begin one another: 640 volumes, 24729 entries (4894 folders), refused 0 [] ; 15365 acts, refused by the guard 0 [], by something else {"exists": 443}, saves that stepped round .new so far 0, times the folder was listed 12877
+P9 names that begin one another, by hand: 550 volumes, 20010 entries (1100 folders), refused 0 [] ; 1315 acts, refused by the guard 0 [], by something else {}, saves that stepped round .new so far 0, times the folder was listed 14284
+P9 entries whose inode says another name than the entry, so far in this run: 0
+P9 v5, .new damaged and all eight taken: ("/settings/p.new", Err("unafs-damaged(guard)")), p = old, commits 0, .new2 = person's 2, .new9 = person's 9
+P9 v5   one deleted by hand Ok(()), then ("/settings/p.new4", Ok(()))
+P9 v5   cut 9: before it, the save itself: ("/settings/p.new", Err("unafs-damaged(guard)"))
+P9 v5   there now ["p", "p.new", "p.new2", "p.new3", "p.new4", "p.new5", "p.new6", "p.new7", "p.new8", "p.new9"], p = old
+P9 v5   a repair, clean true: ["p", "p.new", "p.new2", "p.new3", "p.new4", "p.new5", "p.new6", "p.new7", "p.new8", "p.new9"]; then ("/settings/p.new", Err("unafs-damaged(guard)"))
+P9 v7, .new damaged and all eight taken: ("/settings/p.new", Err("unafs-damaged(guard)")), p = old, commits 0, .new2 = person's 2, .new9 = person's 9
+P9 v7   one deleted by hand Ok(()), then ("/settings/p.new4", Ok(()))
+P9 v7   cut 9: before it, the save itself: ("/settings/p.new", Err("unafs-damaged(guard)"))
+P9 v7   there now ["p", "p.new", "p.new2", "p.new3", "p.new4", "p.new5", "p.new6", "p.new7", "p.new8", "p.new9"], p = old
+P9 v7   a repair, clean false: ["p", "p.new", "p.new2", "p.new3", "p.new4", "p.new5", "p.new6", "p.new7", "p.new8", "p.new9"]; then ("/settings/p.new", Err("unafs-damaged(guard)"))
+=== W 10
+P10 one number flipped, repaired, called clean, one file under two names: 530
+P10     12 both names in one folder false: a save over the file's TRUE name goes false, over the wrong name goes true ; a save then loses the file under its other name [true, false] ; copied out, both moved aside and saved anew: works true, clean false
+P10    259 both names in one folder true: a save over the file's TRUE name goes false, over the wrong name goes true ; a save then loses the file under its other name [true, false] ; copied out, both moved aside and saved anew: works true, clean false
+P10    259 both names in one folder true: a save over the file's TRUE name goes true, over the wrong name goes false ; a save then loses the file under its other name [true, false] ; copied out, both moved aside and saved anew: works true, clean false
+=== Y 1
+P1: 50 volumes, 4150 entries (500 folders), refused 0 [] ; 3735 acts, refused by the guard 0 [], by something else {}, saves that stepped round .new so far 0, times the folder was listed 6984
+=== Y 2
+P2: 640 volumes, 26119 entries (4893 folders), refused 0 [] ; 15689 acts, refused by the guard 0 [], by something else {"exists": 511}, saves that stepped round .new so far 0, times the folder was listed 21519
+P2 a folder of 4,000 names: 6 volumes, 24006 entries (6 folders), refused 0 [] ; 120 acts, refused by the guard 0 [], by something else {}, saves that stepped round .new so far 0, times the folder was listed 21759
+=== Y 7
+P7 v5, p there, a person's p.new2 false
+P7   p.new leads to /: by p.new Err("folder"), again by p.new Err("folder") ; p = old, p.new = home, p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to /settings: by p.new Err("folder"), again by p.new Err("folder") ; p = old, p.new = other, p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to /home: by p.new Err("folder"), again by p.new Err("folder") ; p = old, p.new = letter, p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to /sub: by p.new Err("folder"), again by p.new Err("folder") ; p = old, p.new = , p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to /home/letter: by p.new Ok(()), again by p.new Ok(()) ; p = new two, p.new = absent, p.new2 = absent, other = other settings, letter = REFUSED
+P7   p.new leads to /settings/other: by p.new2 Ok(()), again by p.new2 Ok(()) ; p = new two, p.new = other settings, p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to /settings/p: by p.new2 Err("unafs-damaged(guard)"), again by p.new2 Err("unafs-damaged(guard)") ; p = old, p.new = old, p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to the catalog: by p.new2 Ok(()), again by p.new2 Ok(()) ; p = new two, p.new = , p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to the ledger: by p.new2 Ok(()), again by p.new2 Ok(()) ; p = new two, p.new = , p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to a number of nothing: by p.new2 Ok(()), again by p.new2 Ok(()) ; p = new two, p.new = REFUSED, p.new2 = absent, other = other settings, letter = a letter
+P7 v5, p there, a person's p.new2 true
+P7   p.new leads to /: by p.new Err("folder"), again by p.new Err("folder") ; p = old, p.new = home, p.new2 = a person's own file, other = other settings, letter = a letter
+P7   p.new leads to /settings: by p.new Err("folder"), again by p.new Err("folder") ; p = old, p.new = other, p.new2 = a person's own file, other = other settings, letter = a letter
+P7   p.new leads to /home: by p.new Err("folder"), again by p.new Err("folder") ; p = old, p.new = letter, p.new2 = a person's own file, other = other settings, letter = a letter
+P7   p.new leads to /sub: by p.new Err("folder"), again by p.new Err("folder") ; p = old, p.new = , p.new2 = a person's own file, other = other settings, letter = a letter
+P7   p.new leads to /home/letter: by p.new Ok(()), again by p.new Ok(()) ; p = new two, p.new = absent, p.new2 = a person's own file, other = other settings, letter = REFUSED
+P7   p.new leads to /settings/other: by p.new3 Ok(()), again by p.new3 Ok(()) ; p = new two, p.new = other settings, p.new2 = a person's own file, other = other settings, letter = a letter
+P7   p.new leads to /settings/p: by p.new3 Err("unafs-damaged(guard)"), again by p.new3 Err("unafs-damaged(guard)") ; p = old, p.new = old, p.new2 = a person's own file, other = other settings, letter = a letter
+P7   p.new leads to /settings/p.new2: by p.new3 Ok(()), again by p.new3 Ok(()) ; p = new two, p.new = a person's own file, p.new2 = a person's own file, other = other settings, letter = a letter
+P7   p.new leads to the catalog: by p.new3 Ok(()), again by p.new3 Ok(()) ; p = new two, p.new = , p.new2 = a person's own file, other = other settings, letter = a letter
+P7   p.new leads to the ledger: by p.new3 Ok(()), again by p.new3 Ok(()) ; p = new two, p.new = , p.new2 = a person's own file, other = other settings, letter = a letter
+P7   p.new leads to a number of nothing: by p.new3 Ok(()), again by p.new3 Ok(()) ; p = new two, p.new = REFUSED, p.new2 = a person's own file, other = other settings, letter = a letter
+P7   BOTH lead to another folder's file: ("/settings/p.new3", Ok(())) ; p = new one, letter = a letter, commits 3
+P7 v5, p NOT there, a person's p.new2 false
+P7   p.new leads to /: by p.new Err("folder"), again by p.new Err("folder") ; p = absent, p.new = home, p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to /settings: by p.new Err("folder"), again by p.new Err("folder") ; p = absent, p.new = other, p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to /home: by p.new Err("folder"), again by p.new Err("folder") ; p = absent, p.new = letter, p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to /sub: by p.new Err("folder"), again by p.new Err("folder") ; p = absent, p.new = , p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to /home/letter: by p.new Ok(()), again by p.new Ok(()) ; p = new two, p.new = absent, p.new2 = absent, other = other settings, letter = REFUSED
+P7   p.new leads to /settings/other: by p.new2 Ok(()), again by p.new2 Ok(()) ; p = new two, p.new = other settings, p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to the catalog: by p.new2 Ok(()), again by p.new2 Ok(()) ; p = new two, p.new = , p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to the ledger: by p.new2 Ok(()), again by p.new2 Ok(()) ; p = new two, p.new = , p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to a number of nothing: by p.new2 Ok(()), again by p.new2 Ok(()) ; p = new two, p.new = REFUSED, p.new2 = absent, other = other settings, letter = a letter
+P7 v7, p there, a person's p.new2 false
+P7   p.new leads to /: by p.new Err("folder"), again by p.new Err("folder") ; p = old, p.new = home, p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to /settings: by p.new Err("folder"), again by p.new Err("folder") ; p = old, p.new = other, p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to /home: by p.new Err("folder"), again by p.new Err("folder") ; p = old, p.new = letter, p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to /sub: by p.new Err("folder"), again by p.new Err("folder") ; p = old, p.new = , p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to /home/letter: by p.new2 Ok(()), again by p.new2 Ok(()) ; p = new two, p.new = a letter, p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to /settings/other: by p.new2 Ok(()), again by p.new2 Ok(()) ; p = new two, p.new = other settings, p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to /settings/p: by p.new2 Ok(()), again by p.new2 Ok(()) ; p = new two, p.new = REFUSED, p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to the catalog: by p.new2 Ok(()), again by p.new2 Ok(()) ; p = new two, p.new = UNAFSCX1%, p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to the ledger: by p.new2 Ok(()), again by p.new2 Ok(()) ; p = new two, p.new = , p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to a number of nothing: by p.new2 Ok(()), again by p.new2 Ok(()) ; p = new two, p.new = REFUSED, p.new2 = absent, other = other settings, letter = a letter
+P7 v7, p there, a person's p.new2 true
+P7   p.new leads to /: by p.new Err("folder"), again by p.new Err("folder") ; p = old, p.new = home, p.new2 = a person's own file, other = other settings, letter = a letter
+P7   p.new leads to /settings: by p.new Err("folder"), again by p.new Err("folder") ; p = old, p.new = other, p.new2 = a person's own file, other = other settings, letter = a letter
+P7   p.new leads to /home: by p.new Err("folder"), again by p.new Err("folder") ; p = old, p.new = letter, p.new2 = a person's own file, other = other settings, letter = a letter
+P7   p.new leads to /sub: by p.new Err("folder"), again by p.new Err("folder") ; p = old, p.new = , p.new2 = a person's own file, other = other settings, letter = a letter
+P7   p.new leads to /home/letter: by p.new3 Ok(()), again by p.new3 Ok(()) ; p = new two, p.new = a letter, p.new2 = a person's own file, other = other settings, letter = a letter
+P7   p.new leads to /settings/other: by p.new3 Ok(()), again by p.new3 Ok(()) ; p = new two, p.new = other settings, p.new2 = a person's own file, other = other settings, letter = a letter
+P7   p.new leads to /settings/p: by p.new3 Ok(()), again by p.new3 Ok(()) ; p = new two, p.new = REFUSED, p.new2 = a person's own file, other = other settings, letter = a letter
+P7   p.new leads to /settings/p.new2: by p.new3 Ok(()), again by p.new3 Ok(()) ; p = new two, p.new = a person's own file, p.new2 = a person's own file, other = other settings, letter = a letter
+P7   p.new leads to the catalog: by p.new3 Ok(()), again by p.new3 Ok(()) ; p = new two, p.new = UNAFSCX1', p.new2 = a person's own file, other = other settings, letter = a letter
+P7   p.new leads to the ledger: by p.new3 Ok(()), again by p.new3 Ok(()) ; p = new two, p.new = , p.new2 = a person's own file, other = other settings, letter = a letter
+P7   p.new leads to a number of nothing: by p.new3 Ok(()), again by p.new3 Ok(()) ; p = new two, p.new = REFUSED, p.new2 = a person's own file, other = other settings, letter = a letter
+P7   BOTH lead to another folder's file: ("/settings/p.new3", Ok(())) ; p = new one, letter = a letter, commits 3
+P7 v7, p NOT there, a person's p.new2 false
+P7   p.new leads to /: by p.new Err("folder"), again by p.new Err("folder") ; p = absent, p.new = home, p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to /settings: by p.new Err("folder"), again by p.new Err("folder") ; p = absent, p.new = other, p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to /home: by p.new Err("folder"), again by p.new Err("folder") ; p = absent, p.new = letter, p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to /sub: by p.new Err("folder"), again by p.new Err("folder") ; p = absent, p.new = , p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to /home/letter: by p.new2 Ok(()), again by p.new2 Ok(()) ; p = new two, p.new = a letter, p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to /settings/other: by p.new2 Ok(()), again by p.new2 Ok(()) ; p = new two, p.new = other settings, p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to the catalog: by p.new2 Ok(()), again by p.new2 Ok(()) ; p = new two, p.new = UNAFSCX1%, p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to the ledger: by p.new2 Ok(()), again by p.new2 Ok(()) ; p = new two, p.new = , p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to a number of nothing: by p.new2 Ok(()), again by p.new2 Ok(()) ; p = new two, p.new = REFUSED, p.new2 = absent, other = other settings, letter = a letter
+P7 v6: a save that steps round, p there, cut at 425 points:
+P7      2 p = "new one", p.new = "a letter", p.new2 = "absent", letter = "a letter" ; next save Ok(()), then p = after the cut, p.new2 absent
+P7     71 p = "old", p.new = "a letter", p.new2 = "", letter = "a letter" ; next save Ok(()), then p = after the cut, p.new2 
+P7    174 p = "old", p.new = "a letter", p.new2 = "absent", letter = "a letter" ; next save Ok(()), then p = after the cut, p.new2 absent
+P7    178 p = "old", p.new = "a letter", p.new2 = "new one", letter = "a letter" ; next save Ok(()), then p = after the cut, p.new2 new one
+P7 v6: a save that steps round, p NOT there, cut at 422 points:
+P7     71 p = "absent", p.new = "a letter", p.new2 = "", letter = "a letter" ; next save Ok(()), then p = after the cut, p.new2 
+P7    174 p = "absent", p.new = "a letter", p.new2 = "absent", letter = "a letter" ; next save Ok(()), then p = after the cut, p.new2 absent
+P7    175 p = "absent", p.new = "a letter", p.new2 = "new one", letter = "a letter" ; next save Ok(()), then p = after the cut, p.new2 new one
+P7      2 p = "new one", p.new = "a letter", p.new2 = "absent", letter = "a letter" ; next save Ok(()), then p = after the cut, p.new2 absent
+P7 v7: a save that steps round, p there, cut at 420 points:
+P7      2 p = "new one", p.new = "a letter", p.new2 = "absent", letter = "a letter" ; next save Ok(()), then p = after the cut, p.new2 absent
+P7     66 p = "old", p.new = "a letter", p.new2 = "", letter = "a letter" ; next save Ok(()), then p = after the cut, p.new2 
+P7    174 p = "old", p.new = "a letter", p.new2 = "absent", letter = "a letter" ; next save Ok(()), then p = after the cut, p.new2 absent
+P7    178 p = "old", p.new = "a letter", p.new2 = "new one", letter = "a letter" ; next save Ok(()), then p = after the cut, p.new2 new one
+P7 v7: a save that steps round, p NOT there, cut at 417 points:
+P7     66 p = "absent", p.new = "a letter", p.new2 = "", letter = "a letter" ; next save Ok(()), then p = after the cut, p.new2 
+P7    174 p = "absent", p.new = "a letter", p.new2 = "absent", letter = "a letter" ; next save Ok(()), then p = after the cut, p.new2 absent
+P7    175 p = "absent", p.new = "a letter", p.new2 = "new one", letter = "a letter" ; next save Ok(()), then p = after the cut, p.new2 new one
+P7      2 p = "new one", p.new = "a letter", p.new2 = "absent", letter = "a letter" ; next save Ok(()), then p = after the cut, p.new2 absent
+=== Y 9
+P2 names that begin one another: 640 volumes, 24729 entries (4894 folders), refused 0 [] ; 15365 acts, refused by the guard 0 [], by something else {"exists": 443}, saves that stepped round .new so far 0, times the folder was listed 21525
+P9 names that begin one another, by hand: 550 volumes, 20010 entries (1100 folders), refused 0 [] ; 1315 acts, refused by the guard 0 [], by something else {}, saves that stepped round .new so far 0, times the folder was listed 22932
+P9 entries whose inode says another name than the entry, so far in this run: 0
+P9 v5, .new damaged and all eight taken: ("/settings/p.new", Err("unafs-damaged(guard)")), p = old, commits 0, .new2 = person's 2, .new9 = person's 9
+P9 v5   one deleted by hand Ok(()), then ("/settings/p.new4", Ok(()))
+P9 v5   cut 9: before it, the save itself: ("/settings/p.new", Err("unafs-damaged(guard)"))
+P9 v5   there now ["p", "p.new", "p.new2", "p.new3", "p.new4", "p.new5", "p.new6", "p.new7", "p.new8", "p.new9"], p = old
+P9 v5   a repair, clean true: ["p", "p.new", "p.new2", "p.new3", "p.new4", "p.new5", "p.new6", "p.new7", "p.new8", "p.new9"]; then ("/settings/p.new", Err("unafs-damaged(guard)"))
+P9 v7, .new damaged and all eight taken: ("/settings/p.new", Err("unafs-damaged(guard)")), p = old, commits 0, .new2 = person's 2, .new9 = person's 9
+P9 v7   one deleted by hand Ok(()), then ("/settings/p.new4", Ok(()))
+P9 v7   cut 9: before it, the save itself: ("/settings/p.new", Err("unafs-damaged(guard)"))
+P9 v7   there now ["p", "p.new", "p.new2", "p.new3", "p.new4", "p.new5", "p.new6", "p.new7", "p.new8", "p.new9"], p = old
+P9 v7   a repair, clean false: ["p", "p.new", "p.new2", "p.new3", "p.new4", "p.new5", "p.new6", "p.new7", "p.new8", "p.new9"]; then ("/settings/p.new", Err("unafs-damaged(guard)"))
+=== Y 10
+P10 one number flipped, repaired, called clean, one file under two names: 530
+P10     12 both names in one folder false: a save over the file's TRUE name goes false, over the wrong name goes true ; a save then loses the file under its other name [true, false] ; copied out, both moved aside and saved anew: works true, clean false
+P10    259 both names in one folder true: a save over the file's TRUE name goes false, over the wrong name goes true ; a save then loses the file under its other name [true, false] ; copied out, both moved aside and saved anew: works true, clean false
+P10    259 both names in one folder true: a save over the file's TRUE name goes true, over the wrong name goes false ; a save then loses the file under its other name [true, false] ; copied out, both moved aside and saved anew: works true, clean false
+=== Z 1
+P1: 50 volumes, 4150 entries (500 folders), refused 0 [] ; 3735 acts, refused by the guard 0 [], by something else {}, saves that stepped round .new so far 0, times the folder was listed 6984
+=== Z 2
+P2: 640 volumes, 26119 entries (4893 folders), refused 0 [] ; 15689 acts, refused by the guard 0 [], by something else {"exists": 511}, saves that stepped round .new so far 0, times the folder was listed 21519
+P2 a folder of 4,000 names: 6 volumes, 24006 entries (6 folders), refused 0 [] ; 120 acts, refused by the guard 0 [], by something else {}, saves that stepped round .new so far 0, times the folder was listed 21759
+=== Z 7
+P7 v5, p there, a person's p.new2 false
+P7   p.new leads to /: by p.new Err("folder"), again by p.new Err("folder") ; p = old, p.new = home, p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to /settings: by p.new Err("folder"), again by p.new Err("folder") ; p = old, p.new = other, p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to /home: by p.new Err("folder"), again by p.new Err("folder") ; p = old, p.new = letter, p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to /sub: by p.new Err("folder"), again by p.new Err("folder") ; p = old, p.new = , p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to /home/letter: by p.new Ok(()), again by p.new Ok(()) ; p = new two, p.new = absent, p.new2 = absent, other = other settings, letter = REFUSED
+P7   p.new leads to /settings/other: by p.new2 Ok(()), again by p.new2 Ok(()) ; p = new two, p.new = other settings, p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to /settings/p: by p.new2 Err("unafs-damaged(guard)"), again by p.new2 Err("unafs-damaged(guard)") ; p = old, p.new = old, p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to the catalog: by p.new2 Ok(()), again by p.new2 Ok(()) ; p = new two, p.new = , p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to the ledger: by p.new2 Ok(()), again by p.new2 Ok(()) ; p = new two, p.new = , p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to a number of nothing: by p.new2 Ok(()), again by p.new2 Ok(()) ; p = new two, p.new = REFUSED, p.new2 = absent, other = other settings, letter = a letter
+P7 v5, p there, a person's p.new2 true
+P7   p.new leads to /: by p.new Err("folder"), again by p.new Err("folder") ; p = old, p.new = home, p.new2 = a person's own file, other = other settings, letter = a letter
+P7   p.new leads to /settings: by p.new Err("folder"), again by p.new Err("folder") ; p = old, p.new = other, p.new2 = a person's own file, other = other settings, letter = a letter
+P7   p.new leads to /home: by p.new Err("folder"), again by p.new Err("folder") ; p = old, p.new = letter, p.new2 = a person's own file, other = other settings, letter = a letter
+P7   p.new leads to /sub: by p.new Err("folder"), again by p.new Err("folder") ; p = old, p.new = , p.new2 = a person's own file, other = other settings, letter = a letter
+P7   p.new leads to /home/letter: by p.new Ok(()), again by p.new Ok(()) ; p = new two, p.new = absent, p.new2 = a person's own file, other = other settings, letter = REFUSED
+P7   p.new leads to /settings/other: by p.new3 Ok(()), again by p.new3 Ok(()) ; p = new two, p.new = other settings, p.new2 = a person's own file, other = other settings, letter = a letter
+P7   p.new leads to /settings/p: by p.new3 Err("unafs-damaged(guard)"), again by p.new3 Err("unafs-damaged(guard)") ; p = old, p.new = old, p.new2 = a person's own file, other = other settings, letter = a letter
+P7   p.new leads to /settings/p.new2: by p.new3 Ok(()), again by p.new3 Ok(()) ; p = new two, p.new = a person's own file, p.new2 = a person's own file, other = other settings, letter = a letter
+P7   p.new leads to the catalog: by p.new3 Ok(()), again by p.new3 Ok(()) ; p = new two, p.new = , p.new2 = a person's own file, other = other settings, letter = a letter
+P7   p.new leads to the ledger: by p.new3 Ok(()), again by p.new3 Ok(()) ; p = new two, p.new = , p.new2 = a person's own file, other = other settings, letter = a letter
+P7   p.new leads to a number of nothing: by p.new3 Ok(()), again by p.new3 Ok(()) ; p = new two, p.new = REFUSED, p.new2 = a person's own file, other = other settings, letter = a letter
+P7   BOTH lead to another folder's file: ("/settings/p.new3", Ok(())) ; p = new one, letter = a letter, commits 3
+P7 v5, p NOT there, a person's p.new2 false
+P7   p.new leads to /: by p.new Err("folder"), again by p.new Err("folder") ; p = absent, p.new = home, p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to /settings: by p.new Err("folder"), again by p.new Err("folder") ; p = absent, p.new = other, p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to /home: by p.new Err("folder"), again by p.new Err("folder") ; p = absent, p.new = letter, p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to /sub: by p.new Err("folder"), again by p.new Err("folder") ; p = absent, p.new = , p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to /home/letter: by p.new Ok(()), again by p.new Ok(()) ; p = new two, p.new = absent, p.new2 = absent, other = other settings, letter = REFUSED
+P7   p.new leads to /settings/other: by p.new2 Ok(()), again by p.new2 Ok(()) ; p = new two, p.new = other settings, p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to the catalog: by p.new2 Ok(()), again by p.new2 Ok(()) ; p = new two, p.new = , p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to the ledger: by p.new2 Ok(()), again by p.new2 Ok(()) ; p = new two, p.new = , p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to a number of nothing: by p.new2 Ok(()), again by p.new2 Ok(()) ; p = new two, p.new = REFUSED, p.new2 = absent, other = other settings, letter = a letter
+P7 v7, p there, a person's p.new2 false
+P7   p.new leads to /: by p.new Err("folder"), again by p.new Err("folder") ; p = old, p.new = home, p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to /settings: by p.new Err("folder"), again by p.new Err("folder") ; p = old, p.new = other, p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to /home: by p.new Err("folder"), again by p.new Err("folder") ; p = old, p.new = letter, p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to /sub: by p.new Err("folder"), again by p.new Err("folder") ; p = old, p.new = , p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to /home/letter: by p.new2 Ok(()), again by p.new2 Ok(()) ; p = new two, p.new = a letter, p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to /settings/other: by p.new2 Ok(()), again by p.new2 Ok(()) ; p = new two, p.new = other settings, p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to /settings/p: by p.new2 Err("unafs-damaged(guard)"), again by p.new2 Err("unafs-damaged(guard)") ; p = old, p.new = old, p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to the catalog: by p.new2 Ok(()), again by p.new2 Ok(()) ; p = new two, p.new = UNAFSCX1%, p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to the ledger: by p.new2 Ok(()), again by p.new2 Ok(()) ; p = new two, p.new = , p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to a number of nothing: by p.new2 Ok(()), again by p.new2 Ok(()) ; p = new two, p.new = REFUSED, p.new2 = absent, other = other settings, letter = a letter
+P7 v7, p there, a person's p.new2 true
+P7   p.new leads to /: by p.new Err("folder"), again by p.new Err("folder") ; p = old, p.new = home, p.new2 = a person's own file, other = other settings, letter = a letter
+P7   p.new leads to /settings: by p.new Err("folder"), again by p.new Err("folder") ; p = old, p.new = other, p.new2 = a person's own file, other = other settings, letter = a letter
+P7   p.new leads to /home: by p.new Err("folder"), again by p.new Err("folder") ; p = old, p.new = letter, p.new2 = a person's own file, other = other settings, letter = a letter
+P7   p.new leads to /sub: by p.new Err("folder"), again by p.new Err("folder") ; p = old, p.new = , p.new2 = a person's own file, other = other settings, letter = a letter
+P7   p.new leads to /home/letter: by p.new3 Ok(()), again by p.new3 Ok(()) ; p = new two, p.new = a letter, p.new2 = a person's own file, other = other settings, letter = a letter
+P7   p.new leads to /settings/other: by p.new3 Ok(()), again by p.new3 Ok(()) ; p = new two, p.new = other settings, p.new2 = a person's own file, other = other settings, letter = a letter
+P7   p.new leads to /settings/p: by p.new3 Err("unafs-damaged(guard)"), again by p.new3 Err("unafs-damaged(guard)") ; p = old, p.new = old, p.new2 = a person's own file, other = other settings, letter = a letter
+P7   p.new leads to /settings/p.new2: by p.new3 Ok(()), again by p.new3 Ok(()) ; p = new two, p.new = a person's own file, p.new2 = a person's own file, other = other settings, letter = a letter
+P7   p.new leads to the catalog: by p.new3 Ok(()), again by p.new3 Ok(()) ; p = new two, p.new = UNAFSCX1', p.new2 = a person's own file, other = other settings, letter = a letter
+P7   p.new leads to the ledger: by p.new3 Ok(()), again by p.new3 Ok(()) ; p = new two, p.new = , p.new2 = a person's own file, other = other settings, letter = a letter
+P7   p.new leads to a number of nothing: by p.new3 Ok(()), again by p.new3 Ok(()) ; p = new two, p.new = REFUSED, p.new2 = a person's own file, other = other settings, letter = a letter
+P7   BOTH lead to another folder's file: ("/settings/p.new3", Ok(())) ; p = new one, letter = a letter, commits 3
+P7 v7, p NOT there, a person's p.new2 false
+P7   p.new leads to /: by p.new Err("folder"), again by p.new Err("folder") ; p = absent, p.new = home, p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to /settings: by p.new Err("folder"), again by p.new Err("folder") ; p = absent, p.new = other, p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to /home: by p.new Err("folder"), again by p.new Err("folder") ; p = absent, p.new = letter, p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to /sub: by p.new Err("folder"), again by p.new Err("folder") ; p = absent, p.new = , p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to /home/letter: by p.new2 Ok(()), again by p.new2 Ok(()) ; p = new two, p.new = a letter, p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to /settings/other: by p.new2 Ok(()), again by p.new2 Ok(()) ; p = new two, p.new = other settings, p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to the catalog: by p.new2 Ok(()), again by p.new2 Ok(()) ; p = new two, p.new = UNAFSCX1%, p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to the ledger: by p.new2 Ok(()), again by p.new2 Ok(()) ; p = new two, p.new = , p.new2 = absent, other = other settings, letter = a letter
+P7   p.new leads to a number of nothing: by p.new2 Ok(()), again by p.new2 Ok(()) ; p = new two, p.new = REFUSED, p.new2 = absent, other = other settings, letter = a letter
+P7 v6: a save that steps round, p there, cut at 425 points:
+P7      2 p = "new one", p.new = "a letter", p.new2 = "absent", letter = "a letter" ; next save Ok(()), then p = after the cut, p.new2 absent
+P7     71 p = "old", p.new = "a letter", p.new2 = "", letter = "a letter" ; next save Ok(()), then p = after the cut, p.new2 
+P7    174 p = "old", p.new = "a letter", p.new2 = "absent", letter = "a letter" ; next save Ok(()), then p = after the cut, p.new2 absent
+P7    178 p = "old", p.new = "a letter", p.new2 = "new one", letter = "a letter" ; next save Ok(()), then p = after the cut, p.new2 new one
+P7 v6: a save that steps round, p NOT there, cut at 422 points:
+P7     71 p = "absent", p.new = "a letter", p.new2 = "", letter = "a letter" ; next save Ok(()), then p = after the cut, p.new2 
+P7    174 p = "absent", p.new = "a letter", p.new2 = "absent", letter = "a letter" ; next save Ok(()), then p = after the cut, p.new2 absent
+P7    175 p = "absent", p.new = "a letter", p.new2 = "new one", letter = "a letter" ; next save Ok(()), then p = after the cut, p.new2 new one
+P7      2 p = "new one", p.new = "a letter", p.new2 = "absent", letter = "a letter" ; next save Ok(()), then p = after the cut, p.new2 absent
+P7 v7: a save that steps round, p there, cut at 420 points:
+P7      2 p = "new one", p.new = "a letter", p.new2 = "absent", letter = "a letter" ; next save Ok(()), then p = after the cut, p.new2 absent
+P7     66 p = "old", p.new = "a letter", p.new2 = "", letter = "a letter" ; next save Ok(()), then p = after the cut, p.new2 
+P7    174 p = "old", p.new = "a letter", p.new2 = "absent", letter = "a letter" ; next save Ok(()), then p = after the cut, p.new2 absent
+P7    178 p = "old", p.new = "a letter", p.new2 = "new one", letter = "a letter" ; next save Ok(()), then p = after the cut, p.new2 new one
+P7 v7: a save that steps round, p NOT there, cut at 417 points:
+P7     66 p = "absent", p.new = "a letter", p.new2 = "", letter = "a letter" ; next save Ok(()), then p = after the cut, p.new2 
+P7    174 p = "absent", p.new = "a letter", p.new2 = "absent", letter = "a letter" ; next save Ok(()), then p = after the cut, p.new2 absent
+P7    175 p = "absent", p.new = "a letter", p.new2 = "new one", letter = "a letter" ; next save Ok(()), then p = after the cut, p.new2 new one
+P7      2 p = "new one", p.new = "a letter", p.new2 = "absent", letter = "a letter" ; next save Ok(()), then p = after the cut, p.new2 absent
+=== Z 9
+P2 names that begin one another: 640 volumes, 24729 entries (4894 folders), refused 0 [] ; 15365 acts, refused by the guard 0 [], by something else {"exists": 443}, saves that stepped round .new so far 0, times the folder was listed 21525
+P9 names that begin one another, by hand: 550 volumes, 20010 entries (1100 folders), refused 0 [] ; 1315 acts, refused by the guard 0 [], by something else {}, saves that stepped round .new so far 0, times the folder was listed 22932
+P9 entries whose inode says another name than the entry, so far in this run: 0
+P9 v5, .new damaged and all eight taken: ("/settings/p.new", Err("unafs-damaged(guard)")), p = old, commits 0, .new2 = person's 2, .new9 = person's 9
+P9 v5   one deleted by hand Ok(()), then ("/settings/p.new4", Ok(()))
+P9 v5   cut 9: before it, the save itself: ("/settings/p.new", Err("unafs-damaged(guard)"))
+P9 v5   there now ["p", "p.new", "p.new2", "p.new3", "p.new4", "p.new5", "p.new6", "p.new7", "p.new8", "p.new9"], p = old
+P9 v5   a repair, clean true: ["p", "p.new", "p.new2", "p.new3", "p.new4", "p.new5", "p.new6", "p.new7", "p.new8", "p.new9"]; then ("/settings/p.new", Err("unafs-damaged(guard)"))
+P9 v7, .new damaged and all eight taken: ("/settings/p.new", Err("unafs-damaged(guard)")), p = old, commits 0, .new2 = person's 2, .new9 = person's 9
+P9 v7   one deleted by hand Ok(()), then ("/settings/p.new4", Ok(()))
+P9 v7   cut 9: before it, the save itself: ("/settings/p.new", Err("unafs-damaged(guard)"))
+P9 v7   there now ["p", "p.new", "p.new2", "p.new3", "p.new4", "p.new5", "p.new6", "p.new7", "p.new8", "p.new9"], p = old
+P9 v7   a repair, clean false: ["p", "p.new", "p.new2", "p.new3", "p.new4", "p.new5", "p.new6", "p.new7", "p.new8", "p.new9"]; then ("/settings/p.new", Err("unafs-damaged(guard)"))
+=== Z 10
+P10 one number flipped, repaired, called clean, one file under two names: 530
+P10     12 both names in one folder false: a save over the file's TRUE name goes false, over the wrong name goes true ; a save then loses the file under its other name [true, false] ; copied out, both moved aside and saved anew: works true, clean false
+P10    518 both names in one folder true: a save over the file's TRUE name goes false, over the wrong name goes false ; a save then loses the file under its other name [false, false] ; copied out, both moved aside and saved anew: works true, clean false
+=== their probe at e0af3a96d, guard on
+test a_cut_move_never_leaves_a_file_that_is_refused ... ok
+test a_file_a_snapshot_shares_is_saved_over ... ok
+test a_flip_in_the_files_own_words ... ok
+test a_damaged_leftover_does_not_stop_the_saves ... ok
+test a_moved_file_is_saved_over ... ok
+test a_sound_volume_of_every_form_takes_saves_and_deletes ... ok
+test all_names_taken_is_an_error ... ok
+test an_inode_that_says_nothing_goes_through ... ok
+test another_files_number ... ok
+test every_inode_has_one_name ... ok
+test the_numbers_2_3_4_are_refused ... ok
+v3, name flips, 270 with the wrong entry first and 270 with it second; another file lost: no guard: 270 and 270; the inode's words alone: 270 and 270; this run's rule: 0 and 0
+v4, name flips, 270 with the wrong entry first and 270 with it second; another file lost: no guard: 270 and 270; the inode's words alone: 270 and 270; this run's rule: 0 and 0
+v5, name flips, 270 with the wrong entry first and 270 with it second; another file lost: no guard: 270 and 270; the inode's words alone: 270 and 270; this run's rule: 0 and 0
+v6, name flips, 270 with the wrong entry first and 270 with it second; another file lost: no guard: 270 and 270; the inode's words alone: 270 and 270; this run's rule: 0 and 270
+v7, name flips, 270 with the wrong entry first and 270 with it second; another file lost: no guard: 270 and 270; the inode's words alone: 270 and 270; this run's rule: 0 and 270
+test a_flipped_name_is_not_a_neighbours ... ok
+v3, 582 flips. no guard: 0 stopped, 570 another file lost, 4 mount no more; the inode's words alone: 12 stopped, 570 another file lost, 0 mount no more; this run's rule: 508 stopped, 74 another file lost, 0 mount no more
+v4, 582 flips. no guard: 0 stopped, 570 another file lost, 4 mount no more; the inode's words alone: 12 stopped, 570 another file lost, 0 mount no more; this run's rule: 508 stopped, 74 another file lost, 0 mount no more
+v6: bits of the inode block that make a save fail for the guard: the inode's words alone 70, this run's rule 70
+v5, 582 flips. no guard: 0 stopped, 570 another file lost, 4 mount no more; the inode's words alone: 12 stopped, 570 another file lost, 0 mount no more; this run's rule: 508 stopped, 74 another file lost, 0 mount no more
+v6, 582 flips. no guard: 0 stopped, 570 another file lost, 4 mount no more; the inode's words alone: 486 stopped, 96 another file lost, 0 mount no more; this run's rule: 582 stopped, 0 another file lost, 0 mount no more
+v7, 582 flips. no guard: 0 stopped, 570 another file lost, 4 mount no more; the inode's words alone: 486 stopped, 96 another file lost, 0 mount no more; this run's rule: 582 stopped, 0 another file lost, 0 mount no more
+test what_it_stops ... ok
+v7: bits of the inode block that make a save fail for the guard: the inode's words alone 70, this run's rule 70
+test what_it_costs ... ok
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 27.63s
+=== their probe at e0af3a96d, guard off
+test a_damaged_leftover_does_not_stop_the_saves ... FAILED
+test a_file_a_snapshot_shares_is_saved_over ... ok
+test a_flip_in_the_files_own_words ... FAILED
+test a_cut_move_never_leaves_a_file_that_is_refused ... ok
+test a_moved_file_is_saved_over ... ok
+test a_sound_volume_of_every_form_takes_saves_and_deletes ... ok
+test all_names_taken_is_an_error ... FAILED
+test an_inode_that_says_nothing_goes_through ... ok
+test another_files_number ... FAILED
+test every_inode_has_one_name ... ok
+test the_numbers_2_3_4_are_refused ... FAILED
+v3, name flips, 270 with the wrong entry first and 270 with it second; another file lost: no guard: 270 and 270; the inode's words alone: 270 and 270; this run's rule: 270 and 270
+test a_flipped_name_is_not_a_neighbours ... FAILED
+v3, 582 flips. no guard: 0 stopped, 570 another file lost, 4 mount no more; the inode's words alone: 12 stopped, 570 another file lost, 0 mount no more; this run's rule: 0 stopped, 570 another file lost, 4 mount no more
+test what_it_stops ... FAILED
+v6: bits of the inode block that make a save fail for the guard: the inode's words alone 70, this run's rule 0
+test what_it_costs ... FAILED
+test result: FAILED. 6 passed; 8 failed; 0 ignored; 0 measured; 0 filtered out; finished in 17.91s
