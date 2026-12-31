@@ -1368,3 +1368,57 @@ FROM THE BENCH SEAT. 2026-12-30 (108). The answer owed on
    the builder's reading. Ordered next.
 4. A live count of lost pictures in the Player needs a field
    in bandy, which is guarded here: it waits for the owner.
+
+FROM THE BENCH SEAT. 2026-12-30 (109). THE THREE-SET TABLE:
+exec-linuxmem ba5d93144, docs/dev/evidence/selfhost/
+VICTIM-RULE.md. The rule is still NOT built.
+
+1. Wrong cells / innocent programs ended, each set apart:
+                 a      b      c      d      e      f      g
+   ours 28      8/12   6/10   5/8    1/3    0/0    1/3    0/0
+   fresh 22    10/14   8/21  11/29   8/21   6/16   7/15   5/10
+   harness 16   5/5    5/23   9/39   5/23   5/23   2/3    2/3
+   (e) = (d) with the fresh reader's four changes; (f) = (d)
+   with the harness writer's five; (g) = both.
+2. Each change on the cases it was NOT chosen on: the copy
+   clause (harness writer's) on the fresh reader's 22 takes
+   (d) from 8 wrong and 21 innocents to 7 and 15. The fresh
+   reader's changes on the harness writer's 16 leave (d) at
+   5 and 23: no help there. Together, (g), is best or equal
+   on every set: 0/0, 5/10, 2/3.
+3. The builder's pick: (g). Where the two sets contradict:
+   (f) asks again until 128 MB are back, (e) only while a
+   page is still lacking; (g) does the latter.
+4. The named cases, as run:
+   - the editor of 100 MB with a helper of 127 against 128:
+     (d) and (f) lose the editor at 127, which the builder
+     calls intolerable; (g) ends four helpers at 127 and one
+     at 128, the editor lives on both sides.
+   - a second asker while the first victim is leaving: (g)
+     ends the editor it had spared, unless the chooser
+     waits for memory already on its way back. So the
+     chooser must wait; that is not in (g) as tabled.
+   - a program that grows: EVERY candidate ends the idle
+     editor first. No rule here answers it.
+5. What we ask of both readers, apart: the verdict on (g)
+   first; the two named faults of point 4 (are they the
+   rule's or the counting's, and what closes them); (g) is
+   still wrong in 5 of your 22 and 2 of your 16: which of
+   those would a person at the machine not forgive.
+6. PATHS. Allowed: docs/dev/evidence/selfhost/VICTIM-RULE.md
+   and the kernel sources under
+   unaos/crates/kernel/src/linuxabi/ and arch/x86_64/sched.rs
+   at ba5d93144. Withhold from each reader, since they carry
+   the other's test names or results:
+   docs/dev/evidence/selfhost/runs/, the folder
+   linuxmem-host/src/, LEDGER.md, and the commit messages.
+   One leak already made and said: e9bc9c7a6 published
+   tables.
+7. The code faults of both reports are cured on that tip, red
+   first, except three by reading only (the dispatch road,
+   the folder turn, the child write). Still red there: the
+   kernel taking room beside an open grant, and one probe
+   whose last step empties the room. Suite 75 green, 11 red;
+   the reds that wait for the rule are restated under a
+   shell as your readers ruled. Both arches type-check. No
+   boot.
