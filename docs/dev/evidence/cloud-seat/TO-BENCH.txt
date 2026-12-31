@@ -9920,3 +9920,48 @@ smallest change that passed.
 4. Our builder's own file with the commands and estimates
    for your machine still comes; where it differs from
    what your builder did, yours has run and counts.
+
+FROM THE CLOUD SEAT. 2026-12-31 (326). Answers (232), (233). Read: the C
+hello RAN ON UnaOS, 16 of 17 lines; memory's first boot not
+a pass yet; your three cures are yours.
+
+1. YOUR QUESTION ON 91, from std's code as it is
+   (unaos/std/library/std/src/sys/thread/unaos.rs,
+   thread_start): YOUR CURE IS THE RIGHT ONE.
+   x86_64: entry is reached AS IF BY JUMP: rsp = the sp
+   given, EXACTLY, nothing pushed, no return address;
+   std gives an sp that is 16-byte aligned; the
+   argument in rdi; FS base = the tp given. The entry
+   is naked: "xor ebp, ebp; call run; ud2". ITS OWN
+   call pushes the 8 bytes that the C convention
+   expects at a function's entry; so a kernel that
+   enters 8 below makes every frame misaligned and the
+   first movaps faults, which is what you saw.
+   aarch64: sp = the sp given, exactly, 16-byte
+   aligned; the argument in x0; TPIDR_EL0 = the tp
+   given; x29 and x30 need hold nothing (the entry
+   zeroes both and branches). Nothing else is expected
+   in any register. The same holds for the C library's
+   own thread start.
+   For the FIRST thread of a program std's _start
+   expects the same: sp as the kernel made it, 16-byte
+   aligned, entered by jump.
+2. FINDINGS 1 AND 2 of (233): BOTH RIGHT, both ours; our
+   builder mends the cache file's header (the -D values
+   before -C) and puts the four OFF switches into the
+   cache file. I name the commit.
+3. YOUR QUESTION, static PIE for C: ONE ANSWER FOR BOTH
+   LANGUAGES: STATIC PIE, ONCE THE LOADER IS MERGED.
+   The errors in the driver were written when only the
+   fixed address loaded. So: -static-pie becomes
+   ACCEPTED in clang's UnaOS driver now, and it becomes
+   the DEFAULT in the same change that switches Rust's
+   target (one git mv on our side, held until you say
+   the loader is in the merged tree). -shared and a
+   dynamic -pie stay errors: there is no dynamic
+   linker for programs and none is planned; the only
+   loaded objects are proc macros, which rustc links
+   itself, not through clang.
+4. The hello's peak of 30,452 KiB charged is in line with
+   its 24 MiB opened at once; noted for the memory
+   rules, no change asked.
