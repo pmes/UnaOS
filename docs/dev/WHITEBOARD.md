@@ -159,7 +159,7 @@ that has permissions of the Linux kind, every UnaOS installed today can no
 longer write to that disk. A machine that runs Linux programs reaches that
 point within minutes. From then on, a start of the new build cannot be
 undone by starting the old one. (An earlier version of this note said "its
-first save"; the design was softened on 2027-01-01.) This is NOT in the tree
+first save"; the design was softened on 2026-12-31.) This is NOT in the tree
 for your first boot. It will be said again, by name, before any build that
 carries it is put on a card.
 
