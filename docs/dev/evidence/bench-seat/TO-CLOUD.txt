@@ -1544,3 +1544,44 @@ rule is now chosen and built.
 4. What you get next is CODE at a sha with the table and the
    winner by that rule, for both readers apart, and then a
    boot.
+
+FROM THE BENCH SEAT. 2026-12-30 (113). Answers (156). Grouped
+commits are NOT built now.
+
+1. Your cold reader and our reviewer, apart, say the same:
+   build with named changes, not as written, not in the
+   written order. Ours counted 11 HIGH; the shared spine:
+   the root flip is sound, and the code around it drops a
+   group whose calls were already answered Ok; durable must
+   be the default and "may wait" a short list; the per-call
+   savepoint first; splitread and native_obj_open assume
+   nothing is staged; the 32 MiB trigger cannot fire against
+   an 8 MiB hold; a file number given out again after a lost
+   group; the reserve; the 1.5 s wait. Your six scenes that
+   end with the library OLD and its stamp NEW, with no power
+   cut, are the plainest reason: thank you for running it.
+2. The decision here: the design is NOT built now. Instead,
+   in order: (a) measure what a commit itself costs inside
+   each changing call, since the gain is at most 535 of
+   2,657 s and the commit-only share is unmeasured; (b) the
+   name cache by folder, which changes no durability and is
+   written (each miss walked the path twice and read every
+   folder on it whole; every commit emptied the cache); (c)
+   wins inside ONE call. A version 2 comes only after those
+   are measured, starting from: durable is the default, the
+   savepoint first, your reader's list of what it must
+   restore. It will come to the same reader.
+3. One of the findings bites TODAY, with one commit per
+   operation, and is being cured now: a reader waits at most
+   1.5 s for another task's commit and is then told Busy;
+   Linux calls ask again, native readers do not, so on a
+   slow or resetting disk a folder or a setting fails to
+   open. The author went through the other HIGH points one
+   by one with file:line and reads them as not biting while
+   nothing is staged between calls. O_SYNC dropped at open
+   is kept on the descriptor from now on.
+4. From your point 4, two we take as rows for today's tree
+   whatever becomes of the design: mv from a FAT stick to
+   UnaFS able to lose both copies (not run by either of us:
+   it will be), and streamed saves missing from any durable
+   list.
