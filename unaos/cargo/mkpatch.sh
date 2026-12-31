@@ -44,7 +44,7 @@ for p in cargo vendor; do
     } > "$w/patch"
     cp "$w/patch" "$here/$p.patch"
 done
-(cd "$here" && find src vendor -type f 2>/dev/null) | while read -r f; do cp "$out/$f" "$here/$f"; done
+(cd "$here" && find $(ls -d src vendor 2>/dev/null) -type f) | while read -r f; do cp "$out/$f" "$here/$f"; done
 awk '/^Only in b\//{ d=$3; sub(/^b\//,"",d); sub(/:$/,"",d); print d "/" $4 }' "$w/cargo" "$w/vendor" | while read -r f; do
     [ -e "$here/$f" ] || echo "only in $out, not taken: $f"
 done

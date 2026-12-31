@@ -226,7 +226,16 @@ Against: 76456a688bc0ed897fa23a677d4ddb5b3fdb575a (1.101.0-nightly (76456a688 20
 +
              #[cfg(windows)]
              fn symlink(src: &Path, dst: &Path) -> io::Result<()> {
-@@ -771,6 +779,6 @@
+@@ -693,5 +701,7 @@
+         if self.preserve_mtime {
+             if let Some(mtime) = get_mtime(&self.header) {
+-                filetime::set_file_handle_times(&f, Some(mtime), Some(mtime)).map_err(|e| {
++                // UnaOS says so when a volume does not keep the time of the last access.
++                let atime = (!cfg!(target_os = "unaos")).then_some(mtime);
++                filetime::set_file_handle_times(&f, atime, Some(mtime)).map_err(|e| {
+                     TarError::new(format!("failed to set mtime for `{}`", dst.display()), e)
+                 })?;
+@@ -771,6 +781,6 @@
          }
  
 -        // Windows does not support posix numeric ownership IDs
@@ -235,7 +244,7 @@ Against: 76456a688bc0ed897fa23a677d4ddb5b3fdb575a (1.101.0-nightly (76456a688 20
 +        #[cfg(any(windows, target_os = "unaos", target_arch = "wasm32"))]
          fn _set_ownerships(
              _: &Path,
-@@ -821,4 +829,16 @@
+@@ -821,4 +831,16 @@
          }
  
 +        // UnaOS has no permissions on files
