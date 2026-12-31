@@ -117,11 +117,11 @@ fn held(s: usize) -> u64 {
     return crate::arch::xwin::live_slot(s);
 }
 
-/// `:: NATIVEPIE: run=<0|n> relro_write=<fault|ran> kind=<refused|ran> target=<refused|ran> pages_left=<n> -> PASS|FAIL ::`
+/// `:: NATIVEPIE: run=<0|n> relro_write=<fault|ran> kind=<refused|ran> target=<refused|ran> pages_left=<n> others=[slot<s>:<before>-><after> ..] -> PASS|FAIL ::`
 pub fn nativepie_selftest() {
     use crate::arch::syscall::RunOutcome;
     // Only the slots that are empty now: the programs already running (the desktop's own) take and give pages as they like.
-    let empty: alloc::vec::Vec<usize> = (0..crate::procslot::SHARED_ROW).filter(|&s| held(s) == 0).collect();
+    let before: alloc::vec::Vec<u64> = (0..crate::procslot::SHARED_ROW).map(held).collect();
     let ran = match run(&pie(MACHINE.1, TABLE, false)) {
         Ok(RunOutcome::Exited(n)) => alloc::format!("{}", n),
         Ok(_) => "died".into(),
@@ -131,12 +131,19 @@ pub fn nativepie_selftest() {
     let refused = |img: &[u8], why: reloc::RelocErr| matches!(run(img), Err(e) if e == why.as_str());
     let kind = refused(&pie(1, TABLE, false), reloc::RelocErr::Kind(1));
     let target = refused(&pie(MACHINE.1, CODE as u64, false), reloc::RelocErr::Target(0));
-    let left: u64 = empty.iter().map(|&s| held(s)).sum();
+    let (mut left, mut others) = (0, alloc::string::String::new());
+    for (s, &b) in before.iter().enumerate() {
+        match held(s) {
+            now if b == 0 => left += now,
+            now if now != b => others += &alloc::format!(" slot{}:{}->{}", s, b, now),
+            _ => {}
+        }
+    }
     let say = |b: bool, yes: &'static str| if b { yes } else { "ran" };
     let pass = ran == "0" && relro && kind && target && left == 0;
     serial_println!(
-        ":: NATIVEPIE: run={} relro_write={} kind={} target={} pages_left={} -> {} ::",
-        ran, say(relro, "fault"), say(kind, "refused"), say(target, "refused"), left, if pass { "PASS" } else { "FAIL" }
+        ":: NATIVEPIE: run={} relro_write={} kind={} target={} pages_left={} others=[{}] -> {} ::",
+        ran, say(relro, "fault"), say(kind, "refused"), say(target, "refused"), left, others.trim_start(), if pass { "PASS" } else { "FAIL" }
     );
 }
 
