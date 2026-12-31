@@ -1911,8 +1911,37 @@ pub mod fixture {
         if let Ok(run) = r {
             let _ = fs.free_chain(run[0]);
         }
+        if !ok {
+            let _ = fs.free_chain(t);
+            return "tail";
+        }
+        // Case 3: BUSY between the claim's two copies (write 1), then between the tail link's two (write 3). Nothing failed: the
+        // claim is asked again and lands, linked, the same in both copies.
+        let mut said = "ok";
+        for (at, why) in [(1, "busy-claim"), (3, "busy-tail")] {
+            fs.set_alloc_hint(cb);
+            wrhook::arm(src, wrhook::BUSY, at, None);
+            let r = fs.claim_run(1, Some(t), true);
+            let writes = wrhook::disarm();
+            let same = |c: u32| {
+                let (a, b) = (fs.fat_entry_copy(c, 0).ok(), fs.fat_entry_copy(c, 1).ok());
+                a.filter(|_| a == b)
+            };
+            // More writes than the four of a quiet claim: the refused one was asked again.
+            let landed = r.as_ref().is_ok_and(|run| writes > 4 && same(t) == Some(run[0]) && same(run[0]).is_some_and(|e| e != 0));
+            serial_println!("[fatreplace] claimfault busy at={} writes={} landed={} answer={:?}", at, writes, landed, r);
+            if !landed && said == "ok" {
+                said = why;
+            }
+            // The next round starts with `t` alone again.
+            if let Ok(run) = r {
+                if fs.set_fat_entry(t, 0x0FFF_FFFF).is_err() || fs.free_chain(run[0]).is_err() {
+                    return "undo";
+                }
+            }
+        }
         let _ = fs.free_chain(t);
-        if ok { "ok" } else { "tail" }
+        said
     }
 
     static SC_LBA: AtomicU64 = AtomicU64::new(0);

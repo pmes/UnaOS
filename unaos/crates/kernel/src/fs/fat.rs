@@ -920,7 +920,7 @@ fn read_sectors(source: BlockSource, lba: u64, buf: &mut [u8]) -> Result<(), Fat
 /// `MAX_BLOCKS_PER_OP`. The write twin of [`read_sectors`], with the same whole-sector precondition.
 /// Callers reach this ONLY for spans they have proven are fully covered by `buf`, which is what
 /// makes it sound to issue the write with no preceding read.
-fn write_sectors(source: BlockSource, lba: u64, buf: &[u8]) -> Result<(), FatError> { crate::fs::bootfat::raw_guard(source, "write_sectors", lba)?; let fx = replace::wrhook::take(source, lba); if fx & 0x7f == 1 || fx & 0x7f == 4 { return Err(FatError::Io); } /* FATREPLACE (SR10253): the write-fault hook, as `write_sector` (a run answers Io, as its Busy already did) */ // BOOTFATSEAM (B453, R99): see `write_sector`
+fn write_sectors(source: BlockSource, lba: u64, buf: &[u8]) -> Result<(), FatError> { crate::fs::bootfat::raw_guard(source, "write_sectors", lba)?; let fx = replace::wrhook::take(source, lba); if fx & 0x7f == 1 { return Err(FatError::Io); } if fx & 0x7f == 4 { return Err(FatError::Busy); } /* FATREPLACE (SR10253): the write-fault hook, as `write_sector` (Busy: the first piece refused, nothing written) */ // BOOTFATSEAM (B453, R99): see `write_sector`
     if buf.is_empty() || buf.len() % SECTOR_SIZE != 0 {
         return Err(FatError::Io);
     }
