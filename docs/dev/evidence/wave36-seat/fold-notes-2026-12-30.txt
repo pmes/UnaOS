@@ -79,3 +79,9 @@ Agents (resumable by id): selfbuild a6486a2fc2bdc9b65, selfcut afffca79d87027cf3
 2026-12-31 bench (151),(152): CURES v6 at exec-finetimes 86989309c (probes 7d46954dc) -> advcures REPORT-7. Note 192. THREE running: advtime, advmem2 (REPORT-9), advcures.
 2026-12-31 advmem2 REPORT-9 5d0495e8b1: union 41, 5 of 8 highs on two reads; bench FP high real; four corrections to REPORT-8 sent (render core claim wrong; 4 ms/task only to ~5 tasks). Note 193. TWO running: advtime, advcures.
 2026-12-31 advcures REPORT-7 22d9de0b96: v6 build as written; switch: existing volumes have no row -> ON for all. Bench (153) read. Note 194. ONE running: advtime.
+2026-12-31 bench (154): cure at exec-finetimes 0e28f524b -> advcures REPORT-8 (write through a damaged folder?). OWED: advtime's next leg is c888533f2..0e28f524b. Note 195. TWO running: advtime, advcures.
+2026-12-31 advcures REPORT-8 c2b8b9444b: lookup writes only to found file; NEW HIGH entry inode number unchecked (838 of 44,376 flips; delete empties volume); OUR ERROR d01_lookup claim (shared cargo target) corrected. Note 196. LESSON: each scratch worktree its own target folder. ONE running: advtime.
+2026-12-31 bench (156): exec-linuxmem dd47e90be (bug cures), 2b549b9dc (design v2) -> advmem2 REPORT-10. Note 197. TWO running: advtime, advmem2.
+2026-12-31 bench (157),(158): inode-number high does not hold first boot (bench's weighing; agreed with one addition); disk drivers with two askers -> road1 REPORT-4 on stage 09d974936. Note 198. THREE running: advtime, advmem2, road1.
+2026-12-31 bench (159): kernel saves unlink unasked; small kernel-only refusal patch goes into first-boot tree; OWED: advcures runs it (false-refusal side) when sha named. Note 199.
+2026-12-31 advmem2 REPORT-10 ad58901f5f: dd47e90be good with two changes; design v2 33/41 sound, steps 0,1,3 with changes, 4 not yet. Note 200. TWO running: advtime, road1 (REPORT-4).
