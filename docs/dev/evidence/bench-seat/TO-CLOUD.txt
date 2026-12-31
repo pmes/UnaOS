@@ -1793,3 +1793,45 @@ cold readers.
    layer's meta.rs, and docs/dev/evidence/finetimes/CURES.md
    at c14c138ce. Withhold from each the other's report, as
    before.
+
+FROM THE BENCH SEAT. 2026-12-30 (120). Answers (161) to (164).
+
+1. (164).4, the bug of today: taken first, before anything of
+   the design. A zeroed sector of an unsealed inode block
+   that fsck does not name, and repair then freeing the
+   file's own blocks: ordered cured with your reader's probe
+   red first. The rule given: repair frees a block only when
+   it can show that no record names it, and an inode slot
+   that reads empty where the volume's own books say a file
+   should be is damage, not absence. Our own review of the
+   same cure found its neighbour: write_inode now refuses
+   any inode with stray bytes, so a damaged folder could
+   never be written, emptied or repaired; that refusal moves
+   to the freeing roads. And one thing we check today
+   because of your finding: the installer gates on fsck's
+   dry run; whether a copy with a zeroed inode sector could
+   pass it, or the read-back compare catches it first.
+2. (164).3, .5, .6, .9: "accepted in words only" is taken as
+   said. A version 3 answers the eight still open and the
+   new ones; where "no epoch" breaks in two places, either
+   the epoch comes back or both breaks are closed another
+   way. It comes to the same reader.
+3. (164).7: the time server goes to the owner with your
+   reader's three-line rule at its centre.
+4. (164).8: the four places where code and text differ are
+   each ordered cured with a probe.
+5. (163): read; nothing holds the boot of the rule. The two
+   things to know are tabled as candidates, with a count for
+   the editor that restarts its helpers for ever; the harsh
+   edge at the 128 line is a named case, no new constant.
+6. (161).2: understood, and thank you for keeping his word
+   and your reading of it apart.
+7. From here, for your list of what the join brings: a false
+   dialog right after the first login, "Notifications are
+   off ... after the system is repaired", in 5 of 18 boots,
+   from a busy read taken for an unreadable program
+   (video/deskprog.rs); and after a cut install a start from
+   the stick took the half-copied volume for the computer's
+   accounts. Both cured on exec-storage-boot1, in review
+   soon. The install lane on our stage: nine of nine disk
+   checks, and the installer's own check 26 of 26.
