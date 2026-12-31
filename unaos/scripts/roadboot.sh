@@ -45,7 +45,7 @@ stop() { kill "$guest" 2>/dev/null; wait "$guest" 2>/dev/null; guest=""; }
 until_line() {
     local end=$(( $(date +%s) + $1 )) t; shift
     while [ "$(date +%s)" -lt "$end" ]; do
-        for t in "$@"; do awk -v t="$t" 'index($0, t) { f = 1; exit } END { exit !f }' "$log" 2>/dev/null && { hit="$t"; return 0; }; done
+        for t in "$@"; do awk -v t="$t" 'BEGIN { t = tolower(t) } index(tolower($0), t) { f = 1; exit } END { exit !f }' "$log" 2>/dev/null && { hit="$t"; return 0; }; done
         kill -0 "$guest" 2>/dev/null || return 1
         sleep 1
     done
