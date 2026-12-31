@@ -3274,11 +3274,11 @@ pub fn installer_create_user(name: &[u8], password: &[u8]) -> Result<(), &'stati
         return Err("not the create-user stage");
     }
     #[cfg(all(target_arch = "x86_64", feature = "witness", feature = "unafs"))]
-    if name == b"busylog" && core::arch::x86_64::__cpuid(1).ecx & (1 << 31) != 0 {
-        // The lane's fault, in a guest only: Enter while another keeps the stick, longer than one save waits.
+    if (name == b"busylog" || name == b"busylong") && core::arch::x86_64::__cpuid(1).ecx & (1 << 31) != 0 {
+        // The lane's fault, in a guest only: Enter while others use the stick all the time, or one keeps it for longer than the form tries.
         static ONCE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
         if !ONCE.swap(true, core::sync::atomic::Ordering::Relaxed) {
-            crate::fs::unafs::usbturn_wit::hold_for(15_000);
+            crate::fs::unafs::usbturn_wit::hold_for(if name == b"busylog" { 12_000 } else { 60_000 }, name == b"busylog");
         }
     }
     #[cfg(all(target_arch = "x86_64", feature = "witness", feature = "unafs"))]

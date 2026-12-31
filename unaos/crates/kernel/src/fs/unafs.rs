@@ -9083,19 +9083,26 @@ pub mod usbturn_wit {
         OVER.store(true, Ordering::Release);
     }
 
-    /// Another task keeps the controller for `ms`, from now on.
-    pub fn hold_for(ms: u64) {
+    /// Another task keeps the controller for `ms` from now on: in one piece, or `short` = 60 ms at a time with 3 ms between.
+    pub fn hold_for(ms: u64, short: bool) {
         fn once(ms: usize) {
             block::blkbusy_hold_loan(ms as u64, &HELD);
         }
+        fn often(ms: usize) {
+            let t0 = crate::arch::ms();
+            while crate::arch::ms() - t0 < ms as u64 {
+                block::blkbusy_hold_loan(60, &HELD);
+                crate::arch::sched::sleep_ms(3);
+            }
+        }
         HELD.store(0, Ordering::Release);
         let me = crate::arch::percpu::this_cpu().cpu_index as usize;
-        crate::arch::sched::spawn("busylog", once, ms as usize, crate::arch::sched::sibling_online_cpu(me), crate::arch::sched::PRIO_NORMAL);
+        crate::arch::sched::spawn("busylog", if short { often } else { once }, ms as usize, crate::arch::sched::sibling_online_cpu(me), crate::arch::sched::PRIO_NORMAL);
         let t0 = crate::arch::ms();
-        while HELD.load(Ordering::Acquire) != 1 && crate::arch::ms() - t0 < 10_000 {
+        while HELD.load(Ordering::Acquire) == 0 && crate::arch::ms() - t0 < 10_000 {
             crate::arch::sched::sleep_ms(1);
         }
-        serial_println!("[usbturn] the controller is kept for {} ms", ms);
+        serial_println!("[usbturn] the controller is kept for {} ms short={}", ms, short);
     }
 
     /// The task whose writes of block 0, where the lock of a volume is, answer busy (0 = none), and the block's first sector.
