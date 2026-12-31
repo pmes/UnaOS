@@ -2898,3 +2898,5 @@ BOOT GUIDE SCREENS: 1 first-user form (name, password, again). 2 "Your recovery 
 == FILES builder: FAT rename-over plan (fs/fat/nameover.rs; one sector write; resolver tiebreak by zero access date; once-per-boot resolver on x86) accepted w/ 3 exactness points; START_ARGS+test committed 73c14197a; x86 boot building. Row: FAT lost clusters never freed. ==
 == CLOUD (290) read (8746 lines): unwinding WRITTEN b45fcde580 (12/12 on mock kernel); free place -> aarch64 userland; sent (215) with call conventions (una-abi lib.rs:95,98) and memory facts. Next (216). ==
 == CLOUD (291),(292) read (8795 lines): BOOT std tip 1425371933 (not a0748f0bf8); std own tests 419/17/35; C hello LINKED 3ec520d118 w/ Scudo; thread stacks charged whole (2 MiB default) -> row for threads builder. ==
+== CLOUD (293) read (8829 lines): aarch64 kernel must do icache sync in 97/98 w/ PROT_EXEC (ordered to threads builder); aarch64 entry reads only x0..x3 (ordered x0..x5); exec-rmbp-arm64 f6a77bc5db. Sent (216). Next (217). ==
+== CLOUD (294) read (8847 lines): std builds for aarch64-unknown-unaos, 3 test programs link (aabbe47974); nothing aarch64 run. ==
