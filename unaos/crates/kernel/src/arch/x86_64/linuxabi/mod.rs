@@ -1125,7 +1125,8 @@ fn run_inner(path: &str, argv: &[&str], deadline_ms: u64, interactive: bool, out
 // Shell verb + `tests linuxabi` / `tests linuxabi2`
 // ---------------------------------------------------------------------------------------------
 
-/// `linux <path> [args…]` — runs interactively: the verb pumps the keyboard into the program's stdin (Ctrl-C ends the session).
+/// `linux <path> [args…]` — runs interactively, for as long as the program does: the verb hands the shell window's keys to its stdin; Ctrl-C
+/// or closing the window ends it.
 pub fn shell_verb(args: &[&str], console: &mut crate::console::Console) {
     let Some(&path) = args.first() else {
         console.println("usage: linux <path> [args...]   (run a static Linux x86_64 ELF; Ctrl-C ends it)");
@@ -1148,7 +1149,7 @@ fn is_busybox(path: &str) -> bool {
 fn report(path: &str, argv: &[&str], console: &mut crate::console::Console) {
     let res = {
         let mut sink = |l: &str| console.println(l);
-        run_path(path, argv, 600_000, true, &mut sink)
+        run_path(path, argv, u64::MAX / 2, true, &mut sink) // SR10898: no time limit; Ctrl-C, closing the shell window or Log Out ends it
     };
     match res {
         Ok(r) => {

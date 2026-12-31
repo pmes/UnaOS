@@ -13,6 +13,8 @@ use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::{Acquire, Relaxed, Rel
 
 static OPEN: AtomicBool = AtomicBool::new(false);
 static STOP: AtomicBool = AtomicBool::new(false);
+/// The run was asked for over the serial wire: no window is its own.
+static WIRE: AtomicBool = AtomicBool::new(false);
 /// When the run last looked. A run that was killed, or that hangs, must not keep the shell's keyboard: past [`STALE_MS`] it gets no key.
 static SEEN_MS: AtomicU64 = AtomicU64::new(0);
 const STALE_MS: u64 = 2000;
@@ -39,11 +41,27 @@ pub fn offer(c: u8, in_window: bool) -> bool {
         return false;
     }
     if c == 3 {
-        STOP.store(true, Release);
+        return stop();
     } else {
         queue(|q| if q.len() < CAP { q.push_back(c) });
     }
     true
+}
+
+/// Ctrl-C from the serial door: the run ends itself and gives its memory back, where ending the shell task would leave both. `false` = no run.
+pub fn stop() -> bool {
+    let on = open();
+    if on {
+        STOP.store(true, Release);
+    }
+    on
+}
+
+/// The shell window was closed: the program that ran in it ends, as by Ctrl-C.
+pub fn window_closed() {
+    if !WIRE.load(Acquire) && stop() {
+        serial_println!("[linuxabi] the shell window was closed: its program is ended");
+    }
 }
 
 /// The keys of one interactive run; dropped, the shell has its keyboard back.
@@ -57,6 +75,7 @@ impl Keys {
         if routed {
             queue(|q| q.clear());
             STOP.store(false, Release);
+            WIRE.store(crate::fs::pathauth::wire_now(), Release);
             SEEN_MS.store(crate::arch::ms(), Release);
             OPEN.store(true, Release);
         }

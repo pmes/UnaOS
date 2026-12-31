@@ -6959,7 +6959,7 @@ fn x86_render_service(cpu: usize) {
                 && (wm::owner_of(shell_id) != Some(wm::KERNEL_OWNER_DESKTOP)
                     || wm::winid_gen(shell_id) != shell_gen);
             if row_gone {
-                dock::app_quit(PinnedApp::Shell, shell_id, shell_gen, "x86_render_service");
+                dock::app_quit(PinnedApp::Shell, shell_id, shell_gen, "x86_render_service"); #[cfg(feature = "linuxabi")] unaos_kernel::arch::linuxabi::keys::window_closed(); // SR10898
                 _shell_store = alloc::vec::Vec::new();
                 shell_console = unaos_kernel::console::Console::new();
                 shell_screen =

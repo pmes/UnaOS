@@ -494,7 +494,7 @@ mod imp {
         }
         let tid = TID.load(Acquire);
         let v = CUR_VERB.try_lock().map(|v| v.clone()).unwrap_or_else(|| String::from("?"));
-        if crate::arch::syscall::fg_interrupt() {
+        if crate::arch::syscall::fg_interrupt() || linux_stop() {
             let q = QUEUE.try_lock().map(|q| q.lines.len()).unwrap_or(0);
             serial_println!("[shelltask] abort verb={} tid={} after_ms=0 locks_released=0 queued_kept={} how=child", v, tid, q);
             ABORTS.fetch_add(1, Relaxed);
@@ -511,6 +511,14 @@ mod imp {
         k.request();
         PENDING.store(true, Release);
         true
+    }
+
+    /// SR10898: a Linux program is ended by its own run, which gives its memory back.
+    fn linux_stop() -> bool {
+        #[cfg(feature = "linuxabi")]
+        return crate::arch::linuxabi::keys::stop();
+        #[cfg(not(feature = "linuxabi"))]
+        false
     }
 
     /// The render pass while an abort is in flight: reaped (or ended by itself) → free its locks, place what it
