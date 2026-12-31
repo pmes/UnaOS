@@ -17,10 +17,10 @@ To be named when the target is offered to the Rust project. Tier 3 needs at leas
   starts. Any other call from 82 to 117 that it does not have is an `Unsupported` error from the part of `std` that
   needs it, and never a success that is not true. Memory, sleeping, the console and program arguments then use the
   kernel's older calls.
-- Programs are ELF files, linked by `rust-lld` at the fixed address `0x10000200000`. The first thread's stack is as large
-  as `PT_GNU_STACK` says, 1 MiB. A static-PIE form of the target is ready for a kernel that relocates programs.
-- Thread-local data is laid out as the x86-64 ELF rules say (variant II). Of the 64 bytes from the thread pointer on, the
-  first word is the thread pointer itself; the second is left zero for the system's loader of shared objects.
+- Programs are ELF files, linked by `rust-lld` at the fixed address `0x10000200000`. The first thread's stack is as
+  large as `PT_GNU_STACK` says, 1 MiB. A static-PIE form of the target is ready for a kernel that relocates programs.
+- Thread-local data is laid out as the x86-64 ELF rules say (variant II). Of the 64 bytes from the thread pointer on,
+  the first word is the thread pointer itself; the second is left zero for the system's loader of shared objects.
 - The CPU baseline is `x86-64` (SSE2). Panics abort.
 - `extern "C"` is the System V AMD64 convention.
 
@@ -78,13 +78,13 @@ export RUSTFLAGS=--remap-path-prefix=<out-dir>/toolchain/lib/rustlib/src/rust=/r
 ## Testing
 
 Copy the program to `/apps/` on a UnaOS system volume and start it from the shell. `unaos/crates/user-std-check`, with
-`user-std-child`, checks these parts of `std`, and exits with 0 only if nothing is wrong and the kernel lacks exactly what
-it was told on the command line that it lacks.
+`user-std-child`, checks these parts of `std`, and exits with 0 only if nothing is wrong and the kernel lacks exactly
+what it was told on the command line that it lacks.
 
 The Rust test suite does not run on the target: its runner needs a remote test server for UnaOS, which does not exist.
 
 ## Cross-compilation toolchains and C code
 
-There is no C library or C toolchain for UnaOS yet, so C code that expects one cannot be linked. `std` is ready for one in
-the same program: its `_start` is weak, so that a C library's own is taken, `exit` calls C's `exit` if there is one, and at
-the end of a thread `__cxa_thread_finalize` is called if there is one.
+There is no C library or C toolchain for UnaOS yet, so C code that expects one cannot be linked. `std` is ready for one
+in the same program: its `_start` is weak, so that a C library's own is taken, `exit` calls C's `exit` if there is one, and
+at the end of a thread `__cxa_thread_finalize` is called if there is one.
