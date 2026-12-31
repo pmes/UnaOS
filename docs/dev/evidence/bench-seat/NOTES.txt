@@ -2932,3 +2932,4 @@ BOOT GUIDE SCREENS: 1 first-user form (name, password, again). 2 "Your recovery 
 == FILES builder: busy-disk cause in fs/unafs.rs writeheal backoff (1..60 s) + endless remove; cure 1a5fda48b (type-checks, boot starting; NOT shown on USB; its lane is NVMe). Holder = usb-pump unpublished claim (reading, in GUARDED xhci/mod.rs: row for Peter). Pipes builder told to merge 1a5fda48b and report the USB std-check. ==
 == CLOUD (319) read (9736 lines): socket shape at exec-rmbp-native 0bc990e0dd unaos/std/doc/sockets-shape.md (saved fold/SOCKETS-SHAPE-319.md): 121-132, IPv6 over loopback first, kernel timeouts, own addresses never ask, names in kernel (132). Sockets builder plan accepted; told to build to the file and state differences only. ==
 == sent (228). Next (229). ==
+== SOCKETS builder takes cloud's shape whole; six differences (smoltcp limits) sent as (229). Next (230). ==
