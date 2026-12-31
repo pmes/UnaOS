@@ -15,7 +15,7 @@ struct Maps;
 unsafe impl dlmalloc::Allocator for Maps {
     fn alloc(&self, size: usize) -> (*mut u8, usize, u32) {
         let r = match abi::map(size, PROT_READ | PROT_WRITE) {
-            // A kernel that cannot map has the old heap. `size` is whole pages, so it stays aligned.
+            // A kernel that cannot map has the old heap. `size` is whole pages: it stays aligned.
             ENOSYS => abi::grow_heap(size),
             r => r,
         };

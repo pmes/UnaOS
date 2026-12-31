@@ -56,36 +56,42 @@ pub const SYS_QUERY_NUM: u64 = 94;
 pub const SYS_MAP: u64 = 95;
 pub const SYS_UNMAP: u64 = 96;
 pub const SYS_PROTECT: u64 = 97;
+pub const SYS_MAP_FILE: u64 = 98;
 
 /// What `SYS_THREAD_START` reads.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct ThreadStart {
-    /// Entered with `arg` in rdi and `stack` in rsp.
+    /// Entered with `arg` in rdi and `sp` in rsp.
     pub entry: u64,
     /// The stack's upper end, a multiple of 16.
-    pub stack: u64,
+    pub sp: u64,
     pub arg: u64,
-    pub thread_pointer: u64,
+    pub tp: u64,
     /// Pages the kernel unmaps when the thread is off its stack, before a join comes back.
-    pub map: u64,
+    pub map_addr: u64,
     pub map_len: u64,
+    /// 0.
+    pub flags: u64,
 }
 pub const PAGE: usize = 4096;
 pub const PROT_NONE: u64 = 0;
 pub const PROT_READ: u64 = 1;
 pub const PROT_WRITE: u64 = 2;
-pub const NO_TIMEOUT: u64 = u64::MAX;
+pub const FUTEX_FOREVER: u64 = u64::MAX;
 /// How many threads of this program can run at one time.
-pub const NUM_CPUS: u64 = 0;
+pub const QUERY_CPUS: u64 = 0;
 /// Nanoseconds since boot. Never less than any thread was told before.
-pub const NUM_CLOCK: u64 = 1;
+pub const QUERY_BOOT_NS: u64 = 1;
 /// The program's pid, the same in each of its threads.
-pub const NUM_PID: u64 = 2;
+pub const QUERY_PID: u64 = 2;
+/// The calling thread, a number of its own in the whole system.
+pub const QUERY_TID: u64 = 3;
 
 // Children and pipes.
 pub const SYS_SPAWN_REQ: u64 = 83;
 pub const SYS_PIPE: u64 = 84;
+pub const SYS_STOP_HANDLE: u64 = 85;
 pub const SYS_POLL: u64 = 89;
 pub const SYS_START_INFO: u64 = 117;
 
@@ -129,7 +135,7 @@ pub const POLL_READ: u32 = 1;
 /// Each `NAME=value`, ended by a zero byte.
 pub const START_ENV: u64 = 0;
 /// The program's own path.
-pub const START_EXE: u64 = 2;
+pub const START_PROGRAM: u64 = 2;
 
 // Files and folders.
 pub const SYS_FILE_OPEN: u64 = 100;
@@ -142,36 +148,38 @@ pub const SYS_FILE_SET_LEN: u64 = 106;
 pub const SYS_FILE_SYNC: u64 = 107;
 pub const SYS_FILE_CLOSE: u64 = 108;
 pub const SYS_FILE_DUP: u64 = 109;
-pub const SYS_FOLDER_LIST: u64 = 110;
+/// As the second argument of `SYS_FILE_DUP`: whichever number is free.
+pub const FILE_DUP_ANY: u64 = u64::MAX;
+pub const SYS_FILE_LIST: u64 = 110;
 pub const SYS_FOLDER_MAKE: u64 = 111;
 pub const SYS_FOLDER_REMOVE: u64 = 112;
 pub const SYS_PATH_RENAME: u64 = 113;
 pub const SYS_PATH_REMOVE: u64 = 114;
-pub const SYS_CWD_GET: u64 = 115;
-pub const SYS_CWD_SET: u64 = 116;
+pub const SYS_FOLDER_GET: u64 = 115;
+pub const SYS_FOLDER_SET: u64 = 116;
 
-pub const OPEN_READ: u64 = 1;
-pub const OPEN_WRITE: u64 = 2;
+pub const FILE_O_READ: u64 = 1;
+pub const FILE_O_WRITE: u64 = 2;
 /// Each write finds the end of the file and writes there, in one step.
-pub const OPEN_APPEND: u64 = 4;
+pub const FILE_O_APPEND: u64 = 4;
 /// Make the file if it is not there.
-pub const OPEN_CREATE: u64 = 8;
+pub const FILE_O_CREATE: u64 = 8;
 /// Make the file; `EEXIST` if there is anything of that name.
-pub const OPEN_CREATE_NEW: u64 = 16;
+pub const FILE_O_CREATE_NEW: u64 = 16;
 /// Empty the file.
-pub const OPEN_TRUNCATE: u64 = 32;
+pub const FILE_O_TRUNCATE: u64 = 32;
 /// As an offset: where the handle is.
-pub const AT_POSITION: u64 = u64::MAX;
-pub const SEEK_START: u64 = 0;
-pub const SEEK_CURRENT: u64 = 1;
-pub const SEEK_END: u64 = 2;
+pub const FILE_AT_POS: u64 = u64::MAX;
+pub const FILE_SEEK_START: u64 = 0;
+pub const FILE_SEEK_CURRENT: u64 = 1;
+pub const FILE_SEEK_END: u64 = 2;
 
-// `UserStat::kind`.
-pub const KIND_FILE: u32 = 0;
-pub const KIND_FOLDER: u32 = 1;
-pub const KIND_CONSOLE: u32 = 3;
+// `FileStat::kind`.
+pub const FILE_KIND_FILE: u32 = 0;
+pub const FILE_KIND_FOLDER: u32 = 1;
+pub const FILE_KIND_CONSOLE: u32 = 3;
 
-/// What precedes each name that `SYS_FOLDER_LIST` writes.
+/// What precedes each name that `SYS_FILE_LIST` writes.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct ListEntry {
@@ -179,7 +187,7 @@ pub struct ListEntry {
     /// From this record to the next: header, name, and up to 7 bytes to a multiple of 8.
     pub size: u16,
     pub name_len: u16,
-    /// As in `UserStat`.
+    /// As in `FileStat`.
     pub kind: u32,
 }
 
@@ -246,16 +254,25 @@ pub const WHOAMI_MAX: usize = 526;
 /// The most bytes one `SYS_GETRANDOM` gives.
 pub const GETRANDOM_MAX: usize = 256;
 
-/// What `SYS_FILE_STAT` and `SYS_PATH_STAT` write.
+/// What `SYS_FILE_STAT` and `SYS_PATH_STAT` write. Times are seconds since 1970 and nanoseconds.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
-pub struct UserStat {
-    /// `KIND_FILE` and so on.
+pub struct FileStat {
+    /// `FILE_KIND_FILE` and so on.
     pub kind: u32,
+    /// Which of the times are there (`STAT_HAS_`).
     pub flags: u32,
     pub size: u64,
     pub id: u64,
-    /// Seconds since 1970, if `flags` has `STAT_HAS_MTIME`.
-    pub mtime: u64,
+    pub modified: u64,
+    pub volume: u64,
+    pub created: u64,
+    pub accessed: u64,
+    pub modified_ns: u32,
+    pub created_ns: u32,
+    pub accessed_ns: u32,
+    pub reserved: u32,
 }
 pub const STAT_HAS_MTIME: u32 = 2;
+pub const STAT_HAS_CREATED: u32 = 4;
+pub const STAT_HAS_ACCESSED: u32 = 8;

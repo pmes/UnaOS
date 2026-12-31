@@ -1,9 +1,9 @@
-//! One kernel handle: a file, a folder, an end of a pipe or the console. `File` and `Pipe` are this.
+//! One kernel handle: a file, a folder, an end of a pipe or the console.
 #![unstable(reason = "not public", issue = "none", feature = "fd")]
 
-use unaos_abi::{self as abi, AT_POSITION, UserStat};
+use unaos_abi::{self as abi, FILE_AT_POS, FileStat};
 
-use super::{cvt, retry_busy};
+use super::cvt;
 use crate::io::{self, BorrowedCursor, IoSlice, IoSliceMut, Read};
 use crate::mem::ManuallyDrop;
 
@@ -31,8 +31,8 @@ impl Handle {
 
     pub fn read(&self, buf: &mut [u8]) -> io::Result<usize> {
         // SAFETY: `buf` is writable for its length.
-        let once = || unsafe { abi::read(self.0, buf.as_mut_ptr(), buf.len(), AT_POSITION) };
-        cvt(retry_busy(once)).map(|n| n as usize)
+        let r = unsafe { abi::read(self.0, buf.as_mut_ptr(), buf.len(), FILE_AT_POS) };
+        cvt(r).map(|n| n as usize)
     }
 
     pub fn read_buf(&self, cursor: BorrowedCursor<'_, u8>) -> io::Result<()> {
@@ -48,12 +48,11 @@ impl Handle {
     }
 
     pub fn read_to_end(&self, buf: &mut Vec<u8>) -> io::Result<usize> {
-        let mut me = self;
-        me.read_to_end(buf)
+        Read::read_to_end(&mut &*self, buf)
     }
 
     pub fn write(&self, buf: &[u8]) -> io::Result<usize> {
-        cvt(retry_busy(|| abi::write(self.0, buf, AT_POSITION))).map(|n| n as usize)
+        cvt(abi::write(self.0, buf, FILE_AT_POS)).map(|n| n as usize)
     }
 
     pub fn write_vectored(&self, bufs: &[IoSlice<'_>]) -> io::Result<usize> {
@@ -64,9 +63,9 @@ impl Handle {
         false
     }
 
-    pub fn stat(&self) -> io::Result<UserStat> {
-        let mut s = UserStat::default();
-        cvt(retry_busy(|| abi::stat(self.0, &mut s)))?;
+    pub fn stat(&self) -> io::Result<FileStat> {
+        let mut s = FileStat::default();
+        cvt(abi::stat(self.0, &mut s))?;
         Ok(s)
     }
 }

@@ -1,4 +1,4 @@
-use unaos_abi::{self as abi, ENOSYS, ETIMEDOUT, NO_TIMEOUT};
+use unaos_abi::{self as abi, ENOSYS, ETIMEDOUT, FUTEX_FOREVER};
 
 use crate::sync::atomic::Atomic;
 use crate::time::Duration;
@@ -20,7 +20,7 @@ pub type SmallPrimitive = u32;
 /// Returns false on timeout, and true in all other cases.
 pub fn futex_wait(futex: &Atomic<u32>, expected: u32, timeout: Option<Duration>) -> bool {
     // A time too long for the kernel's number is as good as none.
-    let ns = timeout.and_then(|t| u64::try_from(t.as_nanos()).ok()).unwrap_or(NO_TIMEOUT);
+    let ns = timeout.and_then(|t| u64::try_from(t.as_nanos()).ok()).unwrap_or(FUTEX_FOREVER);
     // SAFETY: the word is there for as long as `futex` is borrowed.
     match unsafe { abi::futex_wait(futex.as_ptr(), expected, ns) } {
         ETIMEDOUT => false,

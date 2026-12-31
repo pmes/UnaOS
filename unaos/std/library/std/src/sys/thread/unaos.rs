@@ -1,7 +1,9 @@
 //! UnaOS threads. A thread's stack and its thread-local data are one piece of memory, with a page
 //! below it that nothing may touch. The thread cannot give that memory back while it stands on it,
 //! so the kernel does, when the thread is gone.
-use unaos_abi::{self as abi, ENOMEM, NUM_CPUS, PAGE, PROT_NONE, PROT_READ, PROT_WRITE};
+use unaos_abi::{
+    self as abi, ENOMEM, ENOSYS, PAGE, PROT_NONE, PROT_READ, PROT_WRITE, QUERY_CPUS, QUERY_TID,
+};
 
 use crate::num::NonZero;
 use crate::sys::pal::{self, cvt, tls};
@@ -34,11 +36,12 @@ impl Thread {
                 cvt(abi::thread_start(&abi::ThreadStart {
                     entry: thread_start as unsafe extern "C" fn(*mut ThreadInit) -> ! as usize
                         as u64,
-                    stack: top as u64,
+                    sp: top as u64,
                     arg: data.expose_provenance() as u64,
-                    thread_pointer: tls::init(ptr::with_exposed_provenance_mut(top)),
-                    map: map as u64,
+                    tp: tls::init(ptr::with_exposed_provenance_mut(top)),
+                    map_addr: map as u64,
                     map_len: map_len as u64,
+                    flags: 0,
                 }))
             })
         };
@@ -81,12 +84,15 @@ unsafe extern "C" fn run(data: *mut ThreadInit) -> ! {
 }
 
 pub fn available_parallelism() -> io::Result<NonZero<usize>> {
-    let n = cvt(abi::query_num(NUM_CPUS))?;
+    let n = cvt(abi::query_num(QUERY_CPUS))?;
     NonZero::new(n as usize).ok_or(io::Error::UNKNOWN_THREAD_COUNT)
 }
 
 pub fn current_os_id() -> Option<u64> {
-    Some(pal::info().pid)
+    match abi::query_num(QUERY_TID) {
+        ENOSYS => Some(pal::info().pid),
+        r => Some(r as u64),
+    }
 }
 
 pub fn yield_now() {

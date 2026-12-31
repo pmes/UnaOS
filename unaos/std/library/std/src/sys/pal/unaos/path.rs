@@ -1,6 +1,6 @@
-//! UnaOS paths. The kernel takes only whole paths: absolute, UTF-8, with no empty, `.` or `..` part.
-//! The rest is read here. UnaOS has no symbolic links, so dropping the part before a `..` names the
-//! same place.
+//! UnaOS paths. The kernel takes only whole paths: absolute, UTF-8, with no empty, `.` or `..`
+//! part. The rest is read here. UnaOS has no symbolic links, so dropping the part before a `..`
+//! names the same place.
 use unaos_abi::{self as abi, ENOENT, ENOSYS};
 
 use super::{NO_USER, cvt, home, os_err, text};

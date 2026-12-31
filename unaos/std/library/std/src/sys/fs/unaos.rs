@@ -13,7 +13,7 @@ pub use crate::sys::fs::common::{
 };
 use crate::sys::pal::handle::Handle;
 use crate::sys::pal::path::{Abs, absolute};
-use crate::sys::pal::{cvt, os_err, retry_busy, unsupported, unsupported_err};
+use crate::sys::pal::{cvt, os_err, unsupported, unsupported_err};
 use crate::sys::time::SystemTime;
 
 #[derive(Debug)]
@@ -24,6 +24,8 @@ pub struct FileAttr {
     size: u64,
     kind: FileType,
     modified: Option<SystemTime>,
+    accessed: Option<SystemTime>,
+    created: Option<SystemTime>,
 }
 
 pub struct ReadDir {
@@ -67,20 +69,24 @@ pub struct FileType(u32);
 #[derive(Debug)]
 pub struct DirBuilder {}
 
-impl From<UserStat> for FileAttr {
-    fn from(s: UserStat) -> FileAttr {
+impl From<FileStat> for FileAttr {
+    fn from(s: FileStat) -> FileAttr {
+        let time =
+            |has: u32, secs, ns| (s.flags & has != 0).then(|| SystemTime::from_unix(secs, ns));
         FileAttr {
             size: s.size,
             kind: FileType(s.kind),
-            modified: (s.flags & STAT_HAS_MTIME != 0).then(|| SystemTime::from_unix(s.mtime)),
+            modified: time(STAT_HAS_MTIME, s.modified, s.modified_ns),
+            accessed: time(STAT_HAS_ACCESSED, s.accessed, s.accessed_ns),
+            created: time(STAT_HAS_CREATED, s.created, s.created_ns),
         }
     }
 }
 
 fn stat_abs(abs: &Abs) -> io::Result<FileAttr> {
-    let mut s = UserStat::default();
-    cvt(retry_busy(|| abi::path_stat(&abs.path, &mut s)))?;
-    if abs.folder && s.kind != KIND_FOLDER { Err(os_err(ENOTDIR)) } else { Ok(s.into()) }
+    let mut s = FileStat::default();
+    cvt(abi::path_stat(&abs.path, &mut s))?;
+    if abs.folder && s.kind != FILE_KIND_FOLDER { Err(os_err(ENOTDIR)) } else { Ok(s.into()) }
 }
 
 impl FileAttr {
@@ -97,20 +103,20 @@ impl FileAttr {
     }
 
     pub fn modified(&self) -> io::Result<SystemTime> {
-        self.modified.ok_or(io::const_error!(
-            io::ErrorKind::Unsupported,
-            "this volume keeps no modification time for the file",
-        ))
+        self.modified.ok_or(NO_TIME)
     }
 
     pub fn accessed(&self) -> io::Result<SystemTime> {
-        unsupported()
+        self.accessed.ok_or(NO_TIME)
     }
 
     pub fn created(&self) -> io::Result<SystemTime> {
-        unsupported()
+        self.created.ok_or(NO_TIME)
     }
 }
+
+const NO_TIME: io::Error =
+    io::const_error!(io::ErrorKind::Unsupported, "this volume does not keep that time of a file");
 
 impl FilePermissions {
     pub fn readonly(&self) -> bool {
@@ -129,11 +135,11 @@ impl FileTimes {
 
 impl FileType {
     pub fn is_dir(&self) -> bool {
-        self.0 == KIND_FOLDER
+        self.0 == FILE_KIND_FOLDER
     }
 
     pub fn is_file(&self) -> bool {
-        self.0 == KIND_FILE
+        self.0 == FILE_KIND_FILE
     }
 
     pub fn is_symlink(&self) -> bool {
@@ -161,7 +167,7 @@ impl Iterator for ReadDir {
             let folder = self.folder.as_ref()?;
             self.records.resize(8 * 1024, 0);
             self.at = 0;
-            let n = cvt(retry_busy(|| abi::list(folder.raw(), &mut self.records)));
+            let n = cvt(abi::list(folder.raw(), &mut self.records));
             self.records.truncate(*n.as_ref().unwrap_or(&0) as usize);
             if self.records.is_empty() {
                 self.folder = None;
@@ -254,12 +260,12 @@ impl OpenOptions {
         }
         let mut flags = 0;
         for (asked, flag) in [
-            (self.read, OPEN_READ),
-            (writing, OPEN_WRITE),
-            (self.append, OPEN_APPEND),
-            (self.create_new, OPEN_CREATE_NEW),
-            (self.create && !self.create_new, OPEN_CREATE),
-            (self.truncate && !self.create_new, OPEN_TRUNCATE),
+            (self.read, FILE_O_READ),
+            (writing, FILE_O_WRITE),
+            (self.append, FILE_O_APPEND),
+            (self.create_new, FILE_O_CREATE_NEW),
+            (self.create && !self.create_new, FILE_O_CREATE),
+            (self.truncate && !self.create_new, FILE_O_TRUNCATE),
         ] {
             if asked {
                 flags |= flag;
@@ -273,13 +279,10 @@ impl File {
     pub fn open(path: &Path, opts: &OpenOptions) -> io::Result<File> {
         let flags = opts.flags()?;
         let abs = absolute(path)?;
-        if abs.folder && flags != OPEN_READ {
+        if abs.folder && flags != FILE_O_READ {
             return Err(os_err(EISDIR));
         }
-        let once = || abi::open(&abs.path, flags);
-        // Asked twice, a file made the first time would be "already there".
-        let r = if opts.create_new { once() } else { retry_busy(once) };
-        let file = File(Handle::from_answer(r)?);
+        let file = File(Handle::from_answer(abi::open(&abs.path, flags))?);
         if abs.folder && !file.file_attr()?.kind.is_dir() {
             return Err(os_err(ENOTDIR));
         }
@@ -295,7 +298,7 @@ impl File {
     }
 
     pub fn fsync(&self) -> io::Result<()> {
-        cvt(retry_busy(|| abi::sync(self.0.raw()))).map(drop)
+        cvt(abi::sync(self.0.raw())).map(drop)
     }
 
     pub fn datasync(&self) -> io::Result<()> {
@@ -323,7 +326,7 @@ impl File {
     }
 
     pub fn truncate(&self, size: u64) -> io::Result<()> {
-        cvt(retry_busy(|| abi::set_len(self.0.raw(), size))).map(drop)
+        cvt(abi::set_len(self.0.raw(), size)).map(drop)
     }
 
     pub fn read(&self, buf: &mut [u8]) -> io::Result<usize> {
@@ -361,9 +364,9 @@ impl File {
 
     pub fn seek(&self, to: SeekFrom) -> io::Result<u64> {
         let (offset, from) = match to {
-            SeekFrom::Start(n) => (i64::try_from(n).map_err(|_| os_err(EINVAL))?, SEEK_START),
-            SeekFrom::Current(d) => (d, SEEK_CURRENT),
-            SeekFrom::End(d) => (d, SEEK_END),
+            SeekFrom::Start(n) => (i64::try_from(n).map_err(|_| os_err(EINVAL))?, FILE_SEEK_START),
+            SeekFrom::Current(d) => (d, FILE_SEEK_CURRENT),
+            SeekFrom::End(d) => (d, FILE_SEEK_END),
         };
         cvt(abi::seek(self.0.raw(), offset, from))
     }
@@ -404,12 +407,10 @@ pub fn readdir(p: &Path) -> io::Result<ReadDir> {
     if !stat_abs(&abs)?.kind.is_dir() {
         return Err(os_err(ENOTDIR));
     }
-    let folder = Handle::from_answer(retry_busy(|| abi::open(&abs.path, OPEN_READ)))?;
+    let folder = Handle::from_answer(abi::open(&abs.path, FILE_O_READ))?;
     let root = Arc::new(p.to_owned());
     Ok(ReadDir { root, folder: Some(folder), records: Vec::new(), at: 0 })
 }
-
-// What follows may land and still answer "busy", so it is asked once.
 
 pub fn unlink(p: &Path) -> io::Result<()> {
     let abs = absolute(p)?;

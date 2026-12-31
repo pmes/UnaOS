@@ -1,6 +1,6 @@
-//! One thread's `#[thread_local]` data, laid out as the x86-64 ELF rules say: the program's initial
-//! data ends at the thread pointer, and the word at the thread pointer is its own address. C and C++
-//! objects in the same program find theirs the same way.
+//! One thread's `#[thread_local]` data, laid out as the x86-64 ELF rules say (their variant II):
+//! the data ends at the thread pointer, and the word at the thread pointer is its own address. C
+//! and C++ objects in the same program find theirs the same way.
 use crate::{mem, ptr, slice};
 
 /// What the program file says of its thread-local data.

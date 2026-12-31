@@ -26,20 +26,6 @@ pub fn os_err(errno: i64) -> io::Error {
     io::Error::from_raw_os_error(errno.wrapping_neg() as i32)
 }
 
-/// `-EAGAIN` from storage means the device stayed busy and nothing changed. Ask again every 20 ms
-/// for two seconds from the first ask (the bound every other UnaOS program uses). Only for a call
-/// that is safe to repeat as it is.
-pub fn retry_busy(mut f: impl FnMut() -> i64) -> i64 {
-    let start = ticks_ms();
-    loop {
-        let r = f();
-        if r != EAGAIN || ticks_ms().saturating_sub(start) >= 2000 {
-            return r;
-        }
-        sleep_ms(20);
-    }
-}
-
 pub fn sleep_ms(ms: u64) {
     abi::sleep_ms(ms);
 }
@@ -85,8 +71,12 @@ pub fn home() -> io::Result<String> {
 
 /// The first instruction of every program. The kernel enters here with a 16-aligned stack and
 /// nothing in the registers; the arguments are on their own page.
+///
+/// Weak: in a program with a C library that library's own is taken. It does what `start` does and
+/// calls the same `main`; nothing else in std counts on `start`.
 #[cfg(not(test))]
 #[unsafe(no_mangle)]
+#[linkage = "weak"]
 #[unsafe(naked)]
 unsafe extern "C" fn _start() -> ! {
     crate::arch::naked_asm!("xor ebp, ebp", "and rsp, -16", "push 0", "jmp {}", sym start)
@@ -138,10 +128,19 @@ fn start_thread_locals() {
     }
 }
 
-/// Drops the calling thread's thread-local values.
+/// Drops the calling thread's thread-local values, and then those of C++ code in the program.
 pub fn end_thread_locals() {
+    unsafe extern "C" {
+        #[linkage = "extern_weak"]
+        static __cxa_thread_finalize: Option<unsafe extern "C" fn()>;
+    }
     // SAFETY: the thread's own code has come back, so nothing borrows them any more.
-    unsafe { crate::sys::thread_local::destructors::run() };
+    unsafe {
+        crate::sys::thread_local::destructors::run();
+        if let Some(finalize) = linked(&raw const __cxa_thread_finalize) {
+            finalize();
+        }
+    }
     crate::rt::thread_cleanup();
 }
 
@@ -190,15 +189,37 @@ pub fn text(call: impl Fn(&mut [u8]) -> i64) -> io::Result<Vec<u8>> {
 
 /// The program's pid, in whichever thread.
 pub fn pid() -> u64 {
-    match abi::query_num(NUM_PID) {
+    match abi::query_num(QUERY_PID) {
         // A kernel without the call runs programs of one thread.
         ENOSYS => info().pid,
         r => r as u64,
     }
 }
 
+/// A function that only a C library in the program has.
+///
+/// The compiler must not see through this: it would call the function directly, and nothing at
+/// address 0 is within reach of a direct call from where programs are.
+///
+/// # Safety
+/// `f` is a weak symbol's.
+unsafe fn linked<F: Copy>(f: *const Option<F>) -> Option<F> {
+    // SAFETY: the caller's.
+    unsafe { f.read_volatile() }
+}
+
 /// Ends the program, with every thread of it.
 pub fn exit(code: i32) -> ! {
+    unsafe extern "C" {
+        #[linkage = "extern_weak"]
+        static exit: Option<unsafe extern "C" fn(i32) -> !>;
+    }
+    // SAFETY: a C library in the program writes out its buffers here.
+    unsafe {
+        if let Some(c_exit) = linked(&raw const exit) {
+            c_exit(code)
+        }
+    }
     abi::exit(code as u32 as u64);
     crate::intrinsics::abort_immediate()
 }
