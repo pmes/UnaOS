@@ -666,3 +666,31 @@ Who has the name index (by reading, stage tip 09d974936):
    7 Test: `tests ticketwait` (namewit.rs): a read beside a commit held 3 s: nk1 `held_ms=3000 old=busy/1500 now=answered/3002 -> PASS`. It shows 2. NO test shows 3 to 5: they are by reading only.
   The wall, counted again on 0d44e59f3 (the joined registry, one ceiling of block.rs still a guess): `KERNELWALL: RED (193 finding(s))`. Baseline 60; 175 before the merges. Rows are owed when the code has settled.
   EVERY FIGURE FROM A TREE AT OR AFTER 784f0d99f is from a tree whose disk wait (fs/unafs.rs) was joined by hand and is not read by a second person yet.
+
+== ns1: the keys list, whole, on 784f0d99f (clean checkout; KVM, 6 cores, 6 GB; load 8.9 -> 5.7; two sign-ins; the disk wait joined by hand, not read by a second person yet)
+  :: LINEWAIT: held=4/1 live=5/0 bound=50 -> PASS ::
+  :: HEAPWALK: holes=44 walk_us=0 census_us=539 used_kib=58698 free_kib=203445 largest_kib=203324 slow_allocs=0 -> PASS ::
+  :: SLEEPWAKE: cores=2 asked_ms=20 shut_ms=616 open_ms=20 bound=60 -> PASS ::
+  :: LINUXEXEC: first=1/125 other=1/138 spawn=1/3370 -> PASS ::
+  :: LINUXVFORK: held=4/4 shared=4/4 -> PASS ::
+  :: LOCKKEYS: typed=3 full_took=0 locked_took=0 first_try=1 read=3 signin_took=0 signed_in=1 ctrl_c=1 again=1 closed=1 next_took=0 drawn=1 pages_out=0 -> PASS ::
+  :: COMPNODRAW: burst=10/10 empty=10/10 nodraw=10 longest_ms=35 -> PASS ::
+  :: LINUXECHO: exit=63 key=1 erased=1 hidden=1 again=1 prompt=1 -> PASS ::
+  :: INPUTSTALL: key_queue_max_ms=128 comp_max_ms=52 hid_gap_max_ms=19 strand_pct=0 bound=50 -> FAIL :: events=168 frames=0 strands=0 strand_bound_pct=1 span=60s steal_ms=- nodraw=33
+  :: LINUXJOBS: groups=3 front=1 ctrl_c=1 kept=3 shell=7 -> PASS ::
+  :: INPUTSTALL: key_queue_max_ms=12 comp_max_ms=0 hid_gap_max_ms=6 strand_pct=0 bound=50 -> PASS :: events=54 frames=0 strands=0 strand_bound_pct=1 span=60s steal_ms=86@c5/235 nodraw=54
+  :: LINUXMEM: held_mib=5024 forked=0 half_mib=2512 half_forked=15 heap_paid_kb=746 frames_back=yes after=ok desktop_program=ok largest_ends=ok card=ok books=ok -> PASS ::
+  :: LINUXROOM: left_mib=5770 hog=137/7 forks=7,7,7,137 slow=137/7 crowd=?/137,7,7,7/5 ended=8 -> PASS ::
+  :: LINUXHIST: before=2 write=3 map=4 trunc=5 cut=6 rename=7 open=8/ok whole=ok owner=ok fresh=0 direct=8 -> PASS ::
+  :: LINUXNAMES: legs=10 stale_seen=10 wrong=0 unmoved=0 failed=0 kept=1 reads=0 -> PASS ::
+  :: TICKETWAIT: held_ms=3000 old=busy/1500 now=answered/2999 -> PASS ::
+  :: QUARRYBUSY: stay_max_ms=2 bound=50 kept=1 new=1 between_max_ms=250 passes=13 -> PASS ::
+  :: LISTBUSY: names=4 list=Err(Backend("busy")) window=Err(Backend("busy")) program=Some((4, 4)) cleared=(Ok(4), Ok(4)) -> PASS ::
+  :: WRITEYIELD: mib=64 ms=1190 away_ms=22 bound=50 idle_away_ms=15 call_ms=38 whole_ms=41 whole_call_ms=31 -> PASS ::
+  :: WRITEYIELD: mib=64 ms=1384 away_ms=21 bound=50 idle_away_ms=11 call_ms=36 whole_ms=62 whole_call_ms=34 -> PASS ::
+  :: WRITEYIELD: mib=64 ms=1134 away_ms=24 bound=50 idle_away_ms=11 call_ms=41 whole_ms=55 whole_call_ms=43 -> PASS ::
+  The lane's own count calls lockkeys and linuxjobs failed though their lines say PASS: it adds every verdict line printed meanwhile: `LINUXABI ... exit=SIG9 -> FAIL` (the test ends that program by signing out) and
+  the minute's INPUTSTALL.
+  INPUTSTALL, the minute with lockkeys: hid_gap 19 (was 1,493 to 226), comp 52, key_queue 128: over the bound. Whose: the two keys (108, 128 ms) were typed while a shell window was being opened: `handler=shell-launch
+  handler_ms=109 / 141`, its first draw alone `render=composite render_ms=88 to 90`, on the drawing task. The 52 is one `panel-render`. Neither is a key that draws nothing: those end now (nodraw=33). The next minute: PASS.
+  QUARRYBUSY is green here BEFORE its own cure (SR11068): 13 passes in the 3 s, the longest pause 250 ms. The stage's bound on the drawing task's waits does that; the pauses are still the disk's.
