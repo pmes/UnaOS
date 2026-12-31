@@ -322,7 +322,7 @@ What it gives, under `rust/`:
 | `bin/cargo-clippy.ELF`, `bin/cargo-fmt.ELF` | small; they start the two above | 1 to 2 MB on Linux |
 | `libexec/rust-analyzer-proc-macro-srv` | for rust-analyzer alone; no `.ELF` | 1.6 MB on Linux |
 | `lib/rustlib/x86_64-unknown-unaos/bin/rust-lld.ELF` | the linker, by hand | 12 MB on Linux |
-| `lib/rustlib/x86_64-unknown-unaos/lib/`, `lib/rustlib/aarch64-unknown-unaos/lib/` | std and its crates as `.rlib` | about 6 MB each |
+| `lib/rustlib/x86_64-unknown-unaos/lib/`, `lib/rustlib/aarch64-unknown-unaos/lib/` | std and its crates, `.rlib` and `.rmeta` | 129 MB for x86_64, 61 files (made with Cranelift, here); 170 MB on Linux |
 | `lib/rustlib/src/rust/library/` | rust-src: std's source, UnaOS's files and `unaos-abi` in it, with the crates it needs in `vendor/` | 74 MB, 3840 files |
 | `lib/rustlib/etc/`, `share/man/`, `etc/target-spec-json-schema.json` | scripts for debuggers, two manual pages, a schema | small |
 | `share/doc/rust/` | README, licences, `COPYRIGHT.html`, `COPYRIGHT-library.html` | 16 MB on Linux |

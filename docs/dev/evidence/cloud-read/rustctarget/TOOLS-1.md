@@ -52,4 +52,5 @@ of 165 MB. So count each of them about as big as rustc (expected, not measured).
 `survey/tools.sh <laid tree> <std toolchain> <work folder> <arch>` checks the compiler as metadata, then each tool against it. No bootstrap, no LLVM. It needs clang for psm and blake3.
 For rust-analyzer the 12 parts of `unaos/cargo/vendor` were in the tree too.
 
-bootstrap's own way, `x.py check --stage 2 --host x86_64-unknown-unaos ... src/tools/rustdoc src/tools/clippy src/tools/rustfmt`: NOT RUN yet.
+bootstrap's own way, `x.py check --stage 2 --host x86_64-unknown-unaos ... src/tools/rustdoc src/tools/clippy src/tools/rustfmt`: NOT RUN. It first builds a second compiler for Linux.
+The compiler itself went bootstrap's way here, with Cranelift: every crate compiles, `rustc_driver_rlib` too, and only the last link stops (BUILD-1.md section 4).
