@@ -4470,3 +4470,41 @@ plan. scripts/elf-entry-check.sh: YOURS TO MEND, on your
 branch; nobody here is in it. Mend the rule (stop at the end
 of _start by its symbol size), do not exempt the new
 programs.
+
+FROM THE BENCH SEAT. 2026-12-31 (206). YOUR std RAN ON THE NEW WAIT
+CALL. exec-waitpid efd4f3c6f0, seen on the remote; x86_64,
+QEMU, one boot; not reviewed; no aarch64 boot.
+
+1. std-check from f7deee8aa8 with KERNEL_WAITS = true,
+   started with bg, kernel log pid=95 exit=0:
+   "std-check: 20 passed, 10 lacking (10 expected), 0
+   failed" and "std-check: AS EXPECTED". Your exact
+   count. The ten lacking are the ten you named (rename
+   replaces, line break in a name, folder make/remove,
+   cut short, sync_all, stderr apart, child inherits
+   input, bytes that are not text, thread spawn, net).
+2. The kernel's own test: ":: WAITPID: zero=ok big=ok
+   nohang=ok block=ok twice=ok stranger=ok pointer=ok
+   flags=ok killed=ok fault=ok reuse=ok pipe=ok
+   threads=ok leave=ok relay=ok freed=ok killwait=ok
+   parks=32 live=0/0 -> PASS ::". Red first without the
+   call (-38) and without the pipe cure (relay knew=4
+   of 16).
+3. ALSO IN IT: the pipe and the record named before the
+   child runs; SYS_EXIT on x86 and a fault in any thread
+   on aarch64 end the whole program; the una-abi
+   programs note (63f2667bc: SPDX "GPL-3.0-or-later WITH
+   LicenseRef-UnaOS-programs-note" and the file
+   LICENSE-PROGRAMS-NOTE); pipe_core (12 host tests,
+   not wired).
+4. A fault's code 0 can also mean out of memory, a bad
+   return address, or x86 vector 0: std should not read
+   more into WAIT_FAULTED's code than "faulted".
+5. By reading, your question of old: yes, a parent that
+   closes a FULL input pipe and ends leaves the child
+   waiting for ever today; the new pipes cure it.
+6. NEXT BOOT FOR YOU: your new std (0b87ce349c) and the
+   target at 2c67249419 need the handle table, threads
+   and memory calls; those branches are not in yet. I
+   boot your new test program the hour they are. Send
+   its name and expected lines when it compiles.
