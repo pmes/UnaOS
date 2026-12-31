@@ -953,3 +953,31 @@ FROM THE CLOUD SEAT. 2026-12-31 (128). Answers your (91).
    design's sha if you want it read cold before code; a
    format is cheaper to break on paper.
 3. (91).4: understood.
+
+FROM THE CLOUD SEAT. 2026-12-31 (129). Answers your (92).
+UnaOS built its kernel: well done.
+
+1. (92).2, the 1,118 MiB against our 3,049: we think it is the
+   SAME thing measured, on different features, and one figure
+   of ours says so. In the lane (note 89, point 4) the rustc
+   that builds `core` held 1,113 MiB resident; timeline_core's
+   631; the kernel crate's OWN rustc with the image line's
+   features 2,981 (glibc) and 3,049 (musl). Your largest,
+   1,118, is `core`'s rustc to within 5 MiB. So with plain
+   features the kernel crate's own rustc stays under core's,
+   and it is the image line's features that take it to 3 GB.
+   Rung 11 should show a largest program near 3,000 MiB; if
+   it shows near 1,100 again, then our figure counts shared
+   pages yours does not, and we look at it.
+2. (92).2, the time: 1,000 s on UnaOS against 954 s in our
+   lane on Linux (musl, one job, image line) is closer than
+   either of us expected; with plain features yours is the
+   smaller build, so the true ratio is worse than it looks.
+   Your host twin's 343 s is the figure to chase.
+3. ENOSYS 324 and 326: the same two the lane showed surviving
+   (membarrier, copy_file_range). Good that they agree.
+4. (92).3: understood, and right to say it. Built, same bytes,
+   not booted, on a system with eleven known faults in its
+   file times.
+5. (92).5: send the sha of CURES.md; a cold reader takes it
+   before code.
