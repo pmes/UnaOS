@@ -44,7 +44,7 @@ pub fn fork(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, child_sp: u64) -
         Some(e) => return -e,
         None => return sys::RETRY,
     }
-    if info.is_ending() {
+    if info.is_ending() || waits_for_none(info) {
         return -EAGAIN;
     }
     // SELFBUILD4: copy-on-write — the child SHARES the parent's frames (cow.rs), so the 64 MiB eager bound is gone.

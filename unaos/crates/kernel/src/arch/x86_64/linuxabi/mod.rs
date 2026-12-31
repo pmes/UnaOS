@@ -468,12 +468,11 @@ fn pump_keys(edit: &mut String, pend: &mut String, out: &mut dyn FnMut(&str)) ->
                     }
                 }
                 b'\n' | b'\r' => {
-                    pend.push_str(edit);
-                    pend.push('\n'); // the echo: prompt-so-far + what was typed
+                    drain_out(pend, out, false);
+                    lines::echo(pend, edit, out);
                     let mut l = core::mem::take(edit);
                     l.push('\n');
                     fd::stdin_push(l.as_bytes());
-                    drain_out(pend, out, false);
                 }
                 8 | 0x7f => {
                     edit.pop();

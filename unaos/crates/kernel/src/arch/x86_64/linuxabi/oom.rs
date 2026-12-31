@@ -58,7 +58,7 @@ pub fn again(w: &mut Wait, asp: Option<&AddrSpace>) -> bool {
             return false;
         }
         if !all.iter().any(ending) {
-            match lives().max_by_key(|i| (i.books.size(), i.pid)) {
+            match lives().max_by_key(|i| (i.books.share(), i.pid)) {
                 Some(i) if i.pid != me.pid => end(i),
                 _ => {
                     end(&me);

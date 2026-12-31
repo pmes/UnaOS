@@ -215,6 +215,11 @@ pub fn out_take(to: &mut [u8]) -> usize {
     })
 }
 
+/// How many bytes wait to be shown.
+pub fn out_len() -> usize {
+    x86_64::instructions::interrupts::without_interrupts(|| OUT.lock().len())
+}
+
 pub fn out_clear() {
     x86_64::instructions::interrupts::without_interrupts(|| OUT.lock().clear());
 }

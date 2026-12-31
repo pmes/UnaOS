@@ -77,11 +77,17 @@ impl Drop for Charge {
 }
 
 impl Books {
-    /// THE SIZE OF A PROGRAM, in bytes: its pages, each divided by the number of its holders, its page tables, and
-    /// what the kernel heap keeps for it. That is what its end gives back, or its share of what the end of all holders does (SR10934). A kept page of a file counts the cache as one holder.
+    /// What the program holds, in bytes, as the person is shown it: every page it has, shared or not, its page tables, and what the kernel
+    /// heap keeps for it. Always as it is now. Programs that share a page each show it, so the sum of all is no total: that is the
+    /// frames in use (SR10973).
     pub fn size(&self) -> u64 {
-        let all = (self.pages.load(Ordering::Relaxed) + self.tables.load(Ordering::Relaxed)) as u64 * PAGE;
-        all.saturating_sub(self.less.load(Ordering::Relaxed)) + (self.list.load(Ordering::Relaxed) + self.kept.load(Ordering::Relaxed)) as u64
+        (self.pages.load(Ordering::Relaxed) + self.tables.load(Ordering::Relaxed)) as u64 * PAGE + (self.list.load(Ordering::Relaxed) + self.kept.load(Ordering::Relaxed)) as u64
+    }
+
+    /// The same with each page divided by the number of its holders, as of the last [`AddrSpace::measure`]: for the choice of who ends
+    /// (SR10934), which measures first.
+    pub fn share(&self) -> u64 {
+        self.size().saturating_sub(self.less.load(Ordering::Relaxed))
     }
 
     /// `n` bytes of the kernel heap for the program, at most [`KEPT_MOST`] in all and none while the heap is low; `None`: -ENOMEM.

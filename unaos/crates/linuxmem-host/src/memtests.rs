@@ -350,19 +350,19 @@ tests! {
         let p = holding("p", 40);
         let h = MMAP_BASE;
         let kids: Vec<_> = (0..3).map(|_| fork(&p, "c").unwrap()).collect();
-        assert_eq!(p.books.size(), kids[2].books.size(), "shared alike");
+        assert_eq!(p.books.share(), kids[2].books.share(), "shared alike");
         (0..5 * 256).for_each(|k| assert!(touch(&kids[0], h + k * PAGE)));
         assert_eq!(vm::munmap(&mut kids[1].lp.lock(), h, 20 * MB + 8 * PAGE), 0);
         assert_eq!(vm::madvise(&mut kids[2].lp.lock(), h + 21 * MB, 2 * MB, 4), 0);
         let all = std::iter::once(&p).chain(&kids);
-        let sum: u64 = all.map(|i| { i.lp.lock().asp.measure(); i.books.size() }).sum();
+        let sum: u64 = all.map(|i| { i.lp.lock().asp.measure(); i.books.share() }).sum();
         assert!(sum.abs_diff(used() * PAGE) <= 64 << 10, "the sizes make {sum}, the pool lent {}", used() * PAGE);
         assert!((0..40 * 256).all(|k| p.lp.lock().asp.is_mapped(h + k * PAGE)), "the parent lost a page");
         assert!((8..512).all(|k| kids[1].lp.lock().asp.is_mapped(h + 20 * MB + k * PAGE)), "a table in use went");
         kids.iter().for_each(exits);
         others();
         p.lp.lock().asp.measure();
-        let (size, before) = (p.books.size(), used());
+        let (size, before) = (p.books.share(), used());
         exits(&p);
         others();
         assert_eq!(size / PAGE, before - used());
@@ -854,6 +854,88 @@ tests! {
             assert!(p.gone() && !p.is_live());
             assert_eq!((p.books.pages.load(Relaxed), p.books.tables.load(Relaxed)), (0, 0));
         }
+    }
+
+    /// Report 2, B: a program that writes as fast as the shell takes does not keep the call from returning; and nothing is lost or left.
+    f22_a_turn_of_output_ends {
+        assert!(fd::out_room());
+        let (mut pend, mut n) = (String::new(), 0u64);
+        for _ in 0..3 {
+            let mut got = 0u64;
+            fd::out_push(&b"y\n".repeat(2048));
+            lines::drain_out(&mut pend, &mut |_| { got += 1; fd::out_push(b"y\n"); assert!(got < 100_000, "it does not return") }, false);
+            n = n.max(got);
+        }
+        println!("   the longest turn gave {n} lines");
+        assert!(n >= 512 && n <= 1024);
+        let mut got = 0;
+        lines::drain_out(&mut pend, &mut |_| { got += 1; fd::out_push(b"y\n") }, true);
+        assert!(got <= 128 * 1024 && fd::out_len() == got * 2);
+        fd::out_clear();
+        fd::out_push(&b"line\n".repeat(20_000));
+        let (mut turns, mut got) = (0, 0);
+        while fd::out_len() > 0 { lines::drain_out(&mut pend, &mut |s| { assert_eq!(s, "line"); got += 1 }, false); turns += 1 }
+        assert_eq!(got, 20_000);
+        assert!(turns <= 40, "{turns} turns");
+    }
+
+    /// Report 2, F: a typed line is shown at Enter, behind the program's prompt, and the next line stands alone.
+    f22_a_typed_line_is_shown_at_enter {
+        assert!(fd::out_room());
+        let (mut pend, got) = (String::new(), std::cell::RefCell::new(vec![]));
+        let mut out = |s: &str| got.borrow_mut().push(s.to_string());
+        fd::out_push(b"name? ");
+        lines::drain_out(&mut pend, &mut out, false);
+        lines::echo(&mut pend, "hello", &mut out);
+        assert_eq!(*got.borrow(), ["name? hello"]);
+        fd::out_push(b"answer\n");
+        lines::drain_out(&mut pend, &mut out, false);
+        assert_eq!(*got.borrow(), ["name? hello", "answer"]);
+    }
+
+    /// Report 2, E: a parent that never waits stops itself and nobody else; the children of a program that faults leave nothing, and the
+    /// first program does not find them among its own.
+    f23_who_does_not_wait_stops_only_itself {
+        boot(1024);
+        let (root, bad, good) = (new("root"), new("bad"), new("good"));
+        for _ in 0..proc::DEAD_MOST { let c = fork(&bad, "c").unwrap(); exits(&c); others() }
+        assert!(proc::waits_for_none(&bad) && !proc::waits_for_none(&good) && !proc::waits_for_none(&root));
+        assert_eq!(proc::room_for_one(), Some(0));
+        for how in 0..3 {
+            let mid = fork(&good, "mid").unwrap();
+            let (d, e) = (fork(&mid, "alive").unwrap(), fork(&mid, "ended").unwrap());
+            exits(&e);
+            match how { 0 => exits(&mid), 1 => { mid.finish(11); mid.end(None) } _ => mid.end(None) }
+            others(); others();
+            assert_eq!(d.ppid.load(SeqCst), 1, "way {how}: its child is under nobody");
+            assert!(proc::find(d.pid).is_some(), "a signal finds it");
+            assert!(proc::child(&root, d.pid as i64) == (false, None));
+            exits(&d);
+            others(); others();
+            assert_eq!(proc::child(&good, -1).1.map(|c| c.0), Some(mid.pid));
+            proc::reap(mid.pid);
+        }
+        others();
+        let h = heap_out();
+        exits(&bad);
+        others(); others();
+        assert_eq!(proc::snapshot().iter().count(), 2);
+        let _ = h;
+    }
+
+    /// Report 2, D: what a person is shown is right whoever came and went, and also while the program is in a call.
+    f24_the_shown_size_is_the_present_one {
+        boot(1024);
+        let p = holding("p", 100);
+        let c = fork(&p, "c").unwrap();
+        let lp = p.lp.lock();
+        for i in [&p, &c] { assert!(i.books.size() / MB == 100, "{}", i.books.size() / MB) }
+        drop(lp);
+        assert!(touch(&c, MMAP_BASE));
+        assert_eq!(vm::munmap(&mut c.lp.lock(), MMAP_BASE, 60 * MB), 0);
+        assert_eq!((p.books.size() / MB, c.books.size() / MB), (100, 40));
+        exits(&c); others(); others();
+        assert_eq!(p.books.size() / MB, 100);
     }
 }
 
