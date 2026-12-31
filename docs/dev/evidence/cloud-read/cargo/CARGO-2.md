@@ -271,3 +271,37 @@ sums="$PWD/$E/kernel-aarch64.rmeta.sha256"; (cd $W/metadata && sha256sum --quiet
 Expected: 41 of 41. If none is right, look at the version first.
 
 For x86_64 there are no such files: two of its crates are procedural macros, which the rustc without LLVM cannot make, and what depends on them cannot be checked.
+
+**(3) What came of (1) for aarch64, and why the names differ.** The kernel seat ran it with a stage 1 from our tree at 2613d2a414: every section marked `memory` is the same bytes. `.comment` differs (the released linker has its checkout in its name), and `.symtab` and `.strtab`: 3,388 of 7,534 names. All of them end in `.llvm.<number>`, and without that ending both lists are the same.
+
+ThinLTO gives a local name that ending when another module needs it (`getPromotedName`, `llvm/lib/Transforms/Utils/FunctionImportUtils.cpp`). The number is the first 64 bits of a SHA-1 over the module's bitcode, **from behind the identification block** (`ModuleBitcodeWriter::write` and `writeModuleHash`, `llvm/lib/Bitcode/Writer/BitcodeWriter.cpp`). So the text of that block, `"LLVM" LLVM_VERSION_STRING`, is not hashed. **Its length is**: the module has the offset of each function and of its symbol table, and these count from the start of the block (`bitcodeStartBit`).
+
+- The released LLVM writes `LLVM23.1.4-rust-1.101.0-nightly`: bootstrap builds LLVM with `LLVM_VERSION_SUFFIX` (`src/bootstrap/src/core/build_steps/llvm.rs:700`).
+- Ours comes in by `llvm-config` and was built without it: `LLVM23.1.4`. `rustc -vV` shows 23.1.4 for both.
+- LLVM's revision, which the released one also has, is not in this hash.
+
+Shown here, without a compiler from our tree: in a copy of the released `libLLVM` the length of that one string was changed from 31 to 10, two bytes in all, and the kernel of this list compiled with it.
+
+| | released | released, the string cut | the kernel seat's |
+| --- | --- | --- | --- |
+| `.strtab` | 713,950 | 714,124 | 714,124 |
+| names that differ from the released one's | | 3,388 of 7,534 | 3,388 of 7,534 |
+| different numbers | 72 | 72 | 72 |
+| sections in memory | | the same bytes | the same bytes |
+
+The lines, with `n` and `o` from (1); `llvm-nm` is in the released toolchain:
+
+```
+llvm-nm "$n" | sort > $W/n.nm; llvm-nm "$o" | sort > $W/o.nm
+wc -l < $W/n.nm; comm -23 $W/n.nm $W/o.nm | wc -l                                          # 7534, 3388
+for f in n o; do grep -o '\.llvm\.[0-9]*$' $W/$f.nm | sort -u | wc -l; done                 # 72, 72
+cmp <(sed 's/\.llvm\.[0-9]*$//' $W/n.nm) <(sed 's/\.llvm\.[0-9]*$//' $W/o.nm) && echo same
+sha256sum $W/o.nm                                                                          # see below
+<the llvm-config of bootstrap.toml> --version                                               # 23.1.4, with no suffix
+```
+
+If the string is the only cause, `o.nm` is `1e9f9dd6c8e0476ce776df0b0a4fbb5ea4b375b7098bd8f8964f25b605581089`, and our kernel's `.strtab` is `effe3b5e206c3bf9387bbbe13067fdc7d0fbf9121c16cb61da1a247ae98f09c5`, `.symtab` `7775b2a869093d6fda7610b53bcb2e4e1b48269057ef62c688437552288dee8d`. Those are the names and numbers of the kernel made here.
+
+**To be rid of it**: `-DLLVM_VERSION_SUFFIX=-rust-1.101.0-nightly` in the CMake line of our LLVM. `llvm.version-suffix` in `bootstrap.toml` does it only for an LLVM that bootstrap builds itself. It means building LLVM again, for names that are on no medium but the ELF's own table, so it is not worth a build of its own; with the next one, yes. **The LLVM for UnaOS and the one for Linux must have the same suffix**, or the milestone's two kernels differ in this too. Today both have none.
+
+The sentence for the milestone: *the same kernel in every loaded byte; 3,388 local names differ in LLVM's module number, because our LLVM's version text is shorter than the released one's.*

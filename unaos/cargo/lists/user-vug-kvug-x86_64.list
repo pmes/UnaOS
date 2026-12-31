@@ -1,7 +1,7 @@
 # Written by unaos/cargo/rustc-list.py, which says what this is and is not.
 # in {SRC}/UnaOS/unaos/crates/user-vug: cargo build --release --offline --message-format=json -Z json-target-spec --target {SRC}/UnaOS/unaos/x86_64-unknown-none.json --features kvug
 # RUSTFLAGS=-C link-arg=-T{SRC}/UnaOS/unaos/crates/user-vug/user-vug-x86.ld -C link-arg=-z -C link-arg=max-page-size=0x1000
-# made of bed01cf8e1-dirty, with UNAOS_GIT_SHA=bed01cf8-d769f32
+# made of eb016e5032-dirty, with UNAOS_GIT_SHA=bed01cf8-dcf3212
 # rustc 1.101.0-nightly (76456a688 2026-10-25)
 # 4 rustc: 4 target, 0 host, 0 of them procedural macros
 # left out: 1 rustc for build scripts, and 1 runs of build scripts, which ran rustc 0 times themselves
@@ -20,10 +20,7 @@ input	01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b	{SRC}/Una
 input	e86512eb90550878f6a56b10c363fc3380d615f92c1ad1411e1f6425b2a79e76	{SRC}/UnaOS/unaos/Cargo.lock
 input	16d684a43e411d92cd214135729198d5fa778a989408af031604a14d39841282	{SRC}/UnaOS/unaos/Cargo.toml
 input	-	{SRC}/UnaOS/unaos/crates/.cargo/config.toml
-input	-	{SRC}/UnaOS/unaos/crates/Cargo.lock
-input	-	{SRC}/UnaOS/unaos/crates/Cargo.toml
 input	-	{SRC}/UnaOS/unaos/crates/rust-toolchain.toml
-input	-	{SRC}/UnaOS/unaos/crates/una-abi/Cargo.lock
 input	d117c4a67c182df87de02c1b7abbf230405bb03656574b682d630be8c7d239a3	{SRC}/UnaOS/unaos/crates/una-abi/Cargo.toml
 input	-	{SRC}/UnaOS/unaos/crates/una-abi/build.rs
 input	6c9d7e2d0a6c4d2ea2fc37a6f06249039251df174a58813ff45dc611bb98918c	{SRC}/UnaOS/unaos/crates/user-vug/.cargo/config.toml
@@ -32,17 +29,12 @@ input	9761cacd9edfe2d34873a21fc968fd9b7589f3c15e9cbab67dc830e019d350be	{SRC}/Una
 input	-	{SRC}/UnaOS/unaos/crates/user-vug/build.rs
 input	-	{SRC}/UnaOS/unaos/crates/user-vug/rust-toolchain.toml
 input	-	{SRC}/UnaOS/unaos/rust-toolchain.toml
-input	-	{SRC}/rust-src/Cargo.lock
-input	-	{SRC}/rust-src/Cargo.toml
 input	e3007071f73ee4fddcf817e4a19c1ecea766b590c9a5469980341aa79473914e	{SRC}/rust-src/library/Cargo.lock
 input	b346ae33bd9648949894510a2bcc1d1f8b78c7301c3110e4a98b68bacd3b4584	{SRC}/rust-src/library/Cargo.toml
-input	9cbe3a08ab5098504ffcc74f9f662654ab1b10faf92d1c0f75a8e3abd7e9ac3a	{SRC}/rust-src/library/compiler-builtins/Cargo.lock
 input	a0e67ebd1a5c154ec1fe48ce005e93e9b632d5b61d128f98b13328fa9577507d	{SRC}/rust-src/library/compiler-builtins/Cargo.toml
-input	-	{SRC}/rust-src/library/compiler-builtins/compiler-builtins/Cargo.lock
 input	d89e31fed70f2cad9c6e91b787bf4c0fb680c631196b2a7215c81745aaf7fb7e	{SRC}/rust-src/library/compiler-builtins/compiler-builtins/Cargo.toml
 input	f4d089d2d5446010b91493ccf993c13bc397f407021180340d6196f3a89eb485	{SRC}/rust-src/library/compiler-builtins/compiler-builtins/build.rs
 input	20b2cd78bef3ab90b5768bae961d8ba5e8ebfaf2c5ae930d15a5cd38ccab63aa	{SRC}/rust-src/library/compiler-builtins/libm/configure.rs
-input	-	{SRC}/rust-src/library/core/Cargo.lock
 input	f5a8a316d28c1f1f132ff65ec38abd6a55b8078703cf7b5f54058a18a074fc1d	{SRC}/rust-src/library/core/Cargo.toml
 input	-	{SRC}/rust-src/library/core/build.rs
 every	--remap-path-prefix={OUT}=/root/unaos-bench/scratch/cloud/wave36/cargo/k/lw/one/target	--remap-path-prefix={SRC}/crates=/root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f	--remap-path-prefix={SRC}/rust-src=/root/.rustup/toolchains/nightly-2026-10-26-x86_64-unknown-linux-gnu/lib/rustlib/src/rust	--remap-path-prefix={SRC}/UnaOS=/home/user/exec/cargo
