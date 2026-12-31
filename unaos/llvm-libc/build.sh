@@ -11,7 +11,7 @@
 #   <out-dir>/sysroot/include, <out-dir>/sysroot/lib/x86_64-unknown-unaos/{crt1.o,libc.a,libm.a}
 #   <out-dir>/hello.ELF
 #
-# LLD=<file>: a linker of LLVM 19 or later, as rust-lld. LLD 18 breaks programs that are above 2 GiB.
+# LLD=<file>: another linker than the nightly's rust-lld. Not LLD 18: it breaks static programs above 2 GiB.
 # JOBS=<n>: compilers at once, 2 without it.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"

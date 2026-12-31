@@ -71,6 +71,7 @@ use are not given back.
 
 `hello.ELF` beside this file, from `unaos/llvm-libc/check/hello.c`. One PASS or FAIL line for each thing; exit code =
 number of FAIL lines; `hello.expected.txt` has all of its output.
+`build.sh` makes the same bytes from any folder (sha256 6254169b...).
 
 - Start: `hello.ELF /var/tmp/hello-c.txt`, the whole path of a file it may write and remove. Without a word it uses
   `hello-c.txt` in the current folder and needs 115.
