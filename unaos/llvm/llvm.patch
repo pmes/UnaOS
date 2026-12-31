@@ -151,6 +151,18 @@ Against: src/llvm-project of rust 76456a688bc0ed897fa23a677d4ddb5b3fdb575a
 -#endif // defined(__linux__) || defined(__Fuchsia__)
 +#endif // defined(__linux__) || defined(__Fuchsia__) || defined(__unaos__)
  } // namespace __cxxabiv1
+--- a/llvm/include/llvm/ADT/bit.h
++++ b/llvm/include/llvm/ADT/bit.h
+@@ -30,7 +30,8 @@
+ 
+ #if defined(__linux__) || defined(__GNU__) || defined(__HAIKU__) ||            \
+     defined(__Fuchsia__) || defined(__EMSCRIPTEN__) || defined(__NetBSD__) ||  \
+-    defined(__OpenBSD__) || defined(__DragonFly__) || defined(__managarm__)
++    defined(__OpenBSD__) || defined(__DragonFly__) || defined(__managarm__) ||  \
++    defined(__unaos__)
+ #include <endian.h>
+ #elif defined(_AIX)
+ #include <sys/machine.h>
 --- a/llvm/include/llvm/TargetParser/Triple.h
 +++ b/llvm/include/llvm/TargetParser/Triple.h
 @@ -349,7 +349,8 @@
@@ -183,6 +195,189 @@ Against: src/llvm-project of rust 76456a688bc0ed897fa23a677d4ddb5b3fdb575a
  
  #undef TRIPLE_OS
  #undef TRIPLE_OS_ALIAS
+--- a/llvm/lib/Support/ProgramStack.cpp
++++ b/llvm/lib/Support/ProgramStack.cpp
+@@ -42,7 +42,7 @@
+ }
+ 
+ unsigned llvm::getDefaultStackSize() {
+-#ifdef LLVM_ON_UNIX
++#if defined(LLVM_ON_UNIX) && !defined(__unaos__)
+   rlimit RL;
+   getrlimit(RLIMIT_STACK, &RL);
+   return RL.rlim_cur;
+--- a/llvm/lib/Support/Threading.cpp
++++ b/llvm/lib/Support/Threading.cpp
+@@ -89,6 +89,9 @@
+   // This limit is easily reached when doing link-time thinLTO. AIX library
+   // developers have used 4MB, so we'll do the same.
+ const std::optional<unsigned> llvm::thread::DefaultStackSize = 4 * 1024 * 1024;
++#elif defined(__unaos__)
++  // Threads get less than the main one by default, which has 8MB.
++const std::optional<unsigned> llvm::thread::DefaultStackSize = 8 * 1024 * 1024;
+ #else
+ const std::optional<unsigned> llvm::thread::DefaultStackSize;
+ #endif
+--- a/llvm/lib/Support/Unix/Path.inc
++++ b/llvm/lib/Support/Unix/Path.inc
+@@ -522,6 +522,9 @@
+ #elif defined(__EMSCRIPTEN__)
+   // Emscripten doesn't currently support remote filesystem mounts.
+   return true;
++#elif defined(__unaos__)
++  // UnaOS doesn't currently support remote filesystems.
++  return true;
+ #elif defined(__HAIKU__)
+   // Haiku doesn't expose this information.
+   return false;
+--- a/llvm/lib/Support/Unix/Process.inc
++++ b/llvm/lib/Support/Unix/Process.inc
+@@ -252,6 +252,12 @@
+ }
+ 
+ std::error_code Process::SafelyCloseFileDescriptor(int FD) {
++#ifdef __unaos__
++  // UnaOS doesn't have signals, so none can interrupt this.
++  if (::close(FD) < 0)
++    return errnoAsErrorCode();
++  return std::error_code();
++#else
+   // Create a signal set filled with *all* signals.
+   sigset_t FullSet, SavedSet;
+   if (sigfillset(&FullSet) < 0 || sigfillset(&SavedSet) < 0)
+@@ -284,6 +290,7 @@
+   if (ErrnoFromClose)
+     return std::error_code(ErrnoFromClose, std::generic_category());
+   return std::error_code(EC, std::generic_category());
++#endif
+ }
+ 
+ bool Process::StandardInIsUserInput() {
+--- a/llvm/lib/Support/Unix/Program.inc
++++ b/llvm/lib/Support/Unix/Program.inc
+@@ -413,6 +413,24 @@
+   if (ProcStat)
+     ProcStat->reset();
+ 
++#ifdef __unaos__
++  // UnaOS doesn't have signals, so no alarm ends a wait. Look for the child
++  // until the time is over.
++  const auto Deadline = std::chrono::steady_clock::now() +
++                        std::chrono::seconds(SecondsToWait.value_or(0));
++  while (SecondsToWait && *SecondsToWait != 0) {
++    WaitResult.Pid = sys::wait4(ChildPid, &status, WNOHANG, &Info);
++    if (WaitResult.Pid != 0)
++      break;
++    if (std::chrono::steady_clock::now() >= Deadline) {
++      WaitResult.Pid = -1;
++      errno = EINTR;
++      break;
++    }
++    usleep(1000);
++  }
++  if (!SecondsToWait || *SecondsToWait == 0)
++#endif
+   do {
+     WaitResult.Pid = sys::wait4(ChildPid, &status, WaitPidOptions, &Info);
+   } while (WaitUntilTerminates && WaitResult.Pid == -1 && errno == EINTR);
+--- a/llvm/lib/Support/Unix/Threading.inc
++++ b/llvm/lib/Support/Unix/Threading.inc
+@@ -162,6 +162,8 @@
+   return uint64_t(syscall(__NR_gettid));
+ #elif defined(_AIX)
+   return uint64_t(thread_self());
++#elif defined(__LLVM_LIBC__)
++  return uint64_t(pthread_getthreadid_np());
+ #elif defined(__MVS__)
+   return llvm_thread_get_id_impl(pthread_self());
+ #else
+@@ -178,7 +180,7 @@
+   return 64;
+ #elif defined(__sun__) && defined(__svr4__)
+   return 31;
+-#elif defined(__linux__) && HAVE_PTHREAD_SETNAME_NP
++#elif (defined(__linux__) || defined(__unaos__)) && HAVE_PTHREAD_SETNAME_NP
+   return 16;
+ #elif defined(__FreeBSD__) || defined(__FreeBSD_kernel__) ||                   \
+     defined(__DragonFly__)
+@@ -263,7 +265,8 @@
+   }
+   free(kp);
+   return;
+-#elif (defined(__linux__) || defined(__CYGWIN__)) && HAVE_PTHREAD_GETNAME_NP
++#elif (defined(__linux__) || defined(__CYGWIN__) || defined(__unaos__)) &&     \
++    HAVE_PTHREAD_GETNAME_NP
+   constexpr uint32_t len = get_max_thread_name_length_impl();
+   char Buffer[len] = {'\0'}; // FIXME: working around MSan false positive.
+   if (0 == ::pthread_getname_np(::pthread_self(), Buffer, len))
+--- a/llvm/lib/Support/raw_socket_stream.cpp
++++ b/llvm/lib/Support/raw_socket_stream.cpp
+@@ -20,7 +20,10 @@
+ #include <fcntl.h>
+ #include <functional>
+ 
+-#ifndef _WIN32
++#if defined(__unaos__)
++// UnaOS doesn't have UNIX domain sockets.
++#include <poll.h>
++#elif !defined(_WIN32)
+ #include <poll.h>
+ #include <sys/socket.h>
+ #include <sys/un.h>
+@@ -68,6 +71,17 @@
+ #define INVALID_SOCKET -1
+ #endif
+ 
++#ifdef __unaos__
++static Error makeNoUnixSocketsError() {
++  return make_error<StringError>(
++      std::make_error_code(std::errc::address_family_not_supported),
++      "UNIX domain sockets are not supported");
++}
++
++static Expected<int> getSocketFD(StringRef SocketPath) {
++  return makeNoUnixSocketsError();
++}
++#else
+ static int closeSocket(NativeSocket Socket) {
+ #ifdef _WIN32
+   return ::closesocket(Socket);
+@@ -125,6 +139,7 @@
+   return Socket;
+ #endif // _WIN32
+ }
++#endif // __unaos__
+ 
+ ListeningSocket::ListeningSocket(int SocketFD, StringRef SocketPath,
+                                  int PipeFD[2])
+@@ -169,6 +184,9 @@
+         "Socket address unavailable");
+   }
+ 
++#ifdef __unaos__
++  return makeNoUnixSocketsError();
++#else
+ #ifdef _WIN32
+   WSABalancer _;
+ #endif
+@@ -219,6 +237,7 @@
+ #else
+   return ListeningSocket{Socket, SocketPath, PipeFD};
+ #endif // _WIN32
++#endif // __unaos__
+ }
+ 
+ // If a file descriptor being monitored by ::poll is closed by another thread,
+@@ -305,6 +324,9 @@
+ #ifdef _WIN32
+   SOCKET WinAcceptSock = ::accept(_get_osfhandle(FD), NULL, NULL);
+   AcceptFD = _open_osfhandle(WinAcceptSock, 0);
++#elif defined(__unaos__)
++  AcceptFD = -1;
++  errno = EAFNOSUPPORT;
+ #else
+   AcceptFD = ::accept(FD, NULL, NULL);
+ #endif
 --- a/llvm/unittests/TargetParser/TripleTest.cpp
 +++ b/llvm/unittests/TargetParser/TripleTest.cpp
 @@ -1410,6 +1410,22 @@

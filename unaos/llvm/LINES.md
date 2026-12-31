@@ -3,7 +3,7 @@
 `build.sh <llvm-project> <out-dir>` builds the toolchain. `lay.sh` makes only its tree; `clang/cmake/caches/UnaOS.cmake` in it is the configuration.
 `mkpatch.sh --list` prints the numbers. Written like Serenity, Fuchsia and Managarm, the nearest systems in the tree.
 
-## Every line of theirs that changed (+59 -8, 12 files)
+## Every line of theirs that changed (+121 -13, 20 files)
 
 | File | Lines | Why |
 |---|---|---|
@@ -16,6 +16,13 @@
 | `clang/lib/Driver/CMakeLists.txt` | +1 | `ToolChains/UnaOS.cpp`. |
 | `clang/lib/Driver/Driver.cpp` | +4 | The triple picks the toolchain. |
 | `clang/lib/Driver/ToolChain.cpp` | +1 -1 | compiler-rt comes with LLVM's libunwind, as on Serenity. |
+| `llvm/include/llvm/ADT/bit.h` | +2 -1 | `<endian.h>`, as on Linux. |
+| `llvm/lib/Support/Unix/Process.inc` | +7 | `SafelyCloseFileDescriptor` masks every signal first, and when that fails it returns **without closing**: each output file would have been an error. There are no signals; it closes. |
+| `llvm/lib/Support/Unix/Program.inc` | +18 | A wait with a time limit is ended by `SIGALRM` elsewhere. Without this a child that hangs is waited for without end. |
+| `llvm/lib/Support/{ProgramStack.cpp,Threading.cpp}` | +4 -1 | 8 MB, for the main thread and for LLVM's own. The first asked `getrlimit` and did not look whether it answered; ours does not. |
+| `llvm/lib/Support/Unix/Threading.inc` | +5 -2 | `pthread_t` is a struct in LLVM's C library on every system, so `get_threadid` asks for the number, as the function beside it does. A thread's name has 16 bytes, as on Linux. |
+| `llvm/lib/Support/raw_socket_stream.cpp` | +23 -1 | There are no UNIX domain sockets: "address family not supported". LLVM takes every system but Windows to have them, with no check; in this tree only its own test uses the file. |
+| `llvm/lib/Support/Unix/Path.inc` | +3 | No file is on another machine, as on Emscripten. |
 | `libcxx/include/__config` | +3 -2 | Threads are pthreads; `random_device` uses `getentropy` (there is no `/dev/urandom`). |
 | `libcxxabi/include/cxxabi.h`, `libcxxabi/src/cxa_thread_atexit.cpp` | +4 -4 | `__cxa_thread_atexit`, for destructors of `thread_local`, on llvm-libc's `__cxa_thread_atexit_impl`. |
 
@@ -56,6 +63,9 @@
 llvm-libc's lines, its OS detection from the triple among them, are in `../llvm-libc`.
 
 ## Checked, and not
+
+LLVMSupport and LLVMDemangle, for a clang that runs on UnaOS, compile for x86_64 with clang 18 against `../llvm-libc`,
+every file. Nothing of it was linked or run, and aarch64 was not tried.
 
 The kernel seat's machine built clang and lld from this tree, and with them the libraries and the hellos for both
 processors, with `--target=<arch>-unknown-unaos` and no flag for UnaOS; no warning in `UnaOS.cpp`. The programs were
