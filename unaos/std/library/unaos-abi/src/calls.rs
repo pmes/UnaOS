@@ -63,6 +63,13 @@ pub fn kill(pid: u64) -> i64 {
     unsafe { call(SYS_KILL, pid, 0, 0, 0) }
 }
 
+/// A handle on which the kernel says that this program was asked to stop (Ctrl-C): one record to
+/// read for each time, and `poll` waits for it. A program that never made one is ended instead.
+pub fn stop_handle() -> i64 {
+    // SAFETY: no pointers.
+    unsafe { call(SYS_STOP_HANDLE, 0, 0, 0, 0) }
+}
+
 /// Make a pipe: its read handle, then its write handle, into `out`. Reading waits for a byte, and
 /// ends when every duplicate of the write handle is closed. Writing waits for room, and is `EPIPE`
 /// when every duplicate of the read handle is closed.

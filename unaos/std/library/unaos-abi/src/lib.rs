@@ -89,6 +89,7 @@ pub const NUM_THREAD: u64 = 3;
 // Children and pipes.
 pub const SYS_SPAWN_REQ: u64 = 83;
 pub const SYS_PIPE: u64 = 84;
+pub const SYS_STOP_HANDLE: u64 = 85;
 pub const SYS_POLL: u64 = 89;
 pub const SYS_START_INFO: u64 = 117;
 
