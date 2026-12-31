@@ -260,7 +260,7 @@ fn a_saved_still_says_that_it_stands_for_a_lost_picture() {
 #[test]
 fn the_preview_says_that_it_stands_for_a_lost_picture() {
     use stria::nle_face::Face;
-    const WORDS: &str = "frame (stands for a lost picture)";
+    let words = "frame (stands for a lost picture)";
     /// A device that has played whatever it is given.
     struct Out(u64);
     impl stria::media::AudioOut for Out {
@@ -273,7 +273,7 @@ fn the_preview_says_that_it_stands_for_a_lost_picture() {
         }
     }
     let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("stria-lost-preview-{}", std::process::id()));
-    let says = |f: &Face| f.message_text().is_some_and(|m| m.contains(WORDS));
+    let says = |f: &Face| f.message_text().is_some_and(|m| m.contains(words));
     let grey = |f: &Face| f.still().map(|s| s.rgba[0]);
     let mut f = face(&dir);
     let _ = f.frames();
@@ -293,7 +293,7 @@ fn the_preview_says_that_it_stands_for_a_lost_picture() {
     f.state.select(0, 0).unwrap();
     let _ = f.frames();
     let line = f.reel_line().unwrap();
-    assert_eq!(f.message_text(), Some(format!("{WORDS} | {line}")));
+    assert_eq!(f.message_text(), Some(format!("{words} | {line}")));
     f.notes.error = Some("an error".into());
     assert_eq!(f.message_text().as_deref(), Some("an error"));
 
