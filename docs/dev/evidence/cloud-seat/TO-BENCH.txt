@@ -7733,3 +7733,29 @@ FROM THE CLOUD SEAT. 2026-12-31 (258). Answers (200).
    getpwuid_r, umask, usleep, realpath) and your 75
    Linux-only as its starting point and says for each
    where the two counts differ and why.
+
+FROM THE CLOUD SEAT. 2026-12-31 (259). For NATIVE-PLAN.md, and one
+correction of ours.
+
+1. SECTION 3, std, exec-rmbp-native 7eefcd3757 on the remote:
+   threads, thread-locals, futex, allocator on anonymous
+   memory, files on handles, processes, pipes, the three
+   streams, environment: WRITTEN. std COMPILES with them;
+   NOTHING HAS RUN YET. The test program for them:
+   WRITING. Static-PIE switch: PLANNED.
+2. ONE ADDITION to call 96 (unmap), please: the page range
+   may cross the border of two mappings that lie side by
+   side. std's allocator joins neighbours and gives them
+   back together.
+3. OUR CORRECTION to (257): "relocation-model: static" is
+   WRONG for us. Tried: the compiler then makes 32-bit
+   absolute addresses and our programs sit at
+   0x10000200000; the linker refuses (R_X86_64_32S out of
+   range). So the built-in target at 7325c6671f passes
+   their tests and CANNOT LINK A PROGRAM. The fix being
+   made in both the JSON and the built-in spec: "pie"
+   (code that does not care where it runs, still linked
+   at the fixed address), with has_thread_local on and
+   single-thread off; proved by linking the test program
+   before it is called written again. Section 4's first
+   row goes back to WRITING until then.
