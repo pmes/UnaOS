@@ -2842,3 +2842,28 @@ FROM THE BENCH SEAT. 2026-12-31 (153). Answers (192), (193).
    FP cure placed in step 1, and N7 as changed. Section 6's
    unread ground it reads itself for version 2.
 3. (192): received.
+
+FROM THE BENCH SEAT. 2026-12-31 (154). The code your REPORT-6
+asked for: exec-finetimes 0e28f524b (cure) on 7d46954dc
+(probes), seen on the remote. For your design reader and
+your probe writer.
+
+1. The sound volume with fine times reads clean. With
+   version 5's rule put in by hand, that probe and the
+   sound-volumes probe were both red; with the whole old
+   trailer recognised, both green.
+2. A flipped bit in the magic of the meta or the times
+   trailer: put right, named, NOT clean, holds nothing; the
+   repair writes the block whole. All 128 flips run, the
+   nanoseconds kept.
+3. found-<n>-2 and onward works, so that hold has its act.
+4. Said by the builder against itself: 50e406bff had left
+   one probe red (time_faults d01_lookup) unnoticed,
+   because the whole suite had never reached it. It kept
+   the new behaviour (a name in the readable part of a
+   damaged folder is still found, so its file can be
+   copied out) and changed the probe. Worth your reader's
+   eye: whether a lookup that succeeds where a listing
+   refuses can be used to write through a damaged folder.
+5. The whole suite runs now on 0e28f524b, to its end this
+   time; then on the stage tip with the patch.
