@@ -4,8 +4,8 @@ What in this folder is for the LLVM project's tree is licensed as that tree is, 
   libc/, compiler-rt/   UnaOS's files of LLVM's C library and of its allocator, Scudo
   llvm-libc.patch       the lines of the LLVM project's own files that name UnaOS
 
-  kernel-headers/       the kernel's numbers and layouts for C, licensed the same so that any C library can take them
-  abi-facts.c, cmake/   as their headers say
+  kernel-headers/       the kernel's numbers and layouts for C, MIT OR Apache-2.0, so that any C library can take them
+  abi-facts.c, cmake/   MIT OR Apache-2.0
 
 check/hello.c and check/trial/trial.c are MIT OR Apache-2.0, as their headers say.
 
