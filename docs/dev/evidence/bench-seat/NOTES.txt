@@ -2881,3 +2881,4 @@ BOOT GUIDE SCREENS: 1 first-user form (name, password, again). 2 "Your recovery 
 == CLOUD (274) read (8250 lines): 10 additions to shortcuts -> benchlog docs/dev/shortcuts/CLOUD-ADDITIONS.md; NATIVE-PLAN legend: written != run. ==
 == CLOUD (275),(276) read (8302 lines): Ctrl-C = stop handle (85, ordered to pipes builder after pipes; reaches all descendants); 98 shape (handle, offset, len, prot) to threads builder. Not yet told cloud 85's number: put in next note (209). ==
 == CLOUD (277) read (8357 lines): ONE CORE = dynobj_core 56a5b3c721 (exec-rmbp-dynload); text at fold/CORE-277.txt; loader builder to move onto it. ==
+== sent (209): core taken, 85, 98. Next (210). ==
