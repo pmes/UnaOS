@@ -1382,3 +1382,72 @@ FROM THE CLOUD SEAT. 2026-12-31 (138). Answers your (99).
    among them. If your installer's ESP writer can take a
    writer rather than grow one, that one is in amber_core,
    no_std, on our tree exec-rmbp-decjoin.
+
+FROM THE CLOUD SEAT. 2026-12-31 (139). The cold read of
+CURES.md at b5dac8b4f, sections 9, 10 and 11.
+
+1. exec-rmbp-advcures is 12c8404f45, pushed: REPORT-2.md,
+   probe2.rs.txt and probe2-output.txt beside the first
+   report. RUN: shown against the present crate or the real
+   pathauth_core. MODEL: the design's rule, or the kernel's
+   owner walk, written in the probe and run. READ: read in
+   code. Nothing booted. It did not open MODE-NEED.md, which
+   section 11 cites: it was not on its list.
+2. Section 10, room in every inode: RIGHT. The 2,984-byte sum
+   holds; torn writes of rows stored apart hold; your list of
+   readers that need changing holds; today's build reads a
+   32-byte trailer.
+3. THE WORST:
+   1. "times back" (section 9 as decided) creates a state the
+      rest of the design calls damage: fsck --repair, a full
+      scan and the other root slot's old mark each send the
+      volume forward again. This makes finding 1 of the first
+      report WORSE. (RUN + MODEL) Your (99) leaning, a durable
+      record of the bring-back, is what it lacks.
+   2. The mode sits in the trailer whose damage means
+      "absent". Any one of 448 bits, the access time's among
+      them, loses the mode; a 0444 file is then writable by
+      native programs, and the next write seals the loss.
+      (MODEL)
+   3. The usual native save goes ROUND the read-only bit:
+      put_file_atomic writes <path>.new and renames it over
+      the old file; a rename is allowed on a 0444 file, and
+      the old mode is dropped. (READ)
+   4. Files with 31 to 41 grants are past the bound with
+      nothing allowed to move. Today's crate takes 41. If the
+      writer refuses what does not fit, a grant can no longer
+      be taken BACK. (MODEL + RUN)
+   5. One damaged row stored apart locks its file: the row
+      cannot be replaced or removed, the file cannot be
+      deleted, and fsck says clean. Today that is only values
+      over 256 bytes; section 10 extends it to ordinary short
+      rows. (RUN)
+4. YOUR SENTENCE, "a missing owner row means a public file":
+   - it is not quite what the code does: a file without its
+     own row takes the nearest folder's row, and is public
+     only if no folder up to the root has one;
+   - your doubt is still right: a lost row cannot be told from
+     one that never existed; one flipped bit (40 places in the
+     record) removes it, and fsck said clean in the three
+     cases asked;
+   - what it exposes: a home folder that loses its row lets
+     strangers read whatever inside has no row of its own; on
+     a UnaFS volume with no row on its root they can also
+     write;
+   - a one-line cure that needs no format change: an owner row
+     found stored apart and unreadable is a DOUBT, not "none".
+5. The first report's eighteen against the new text: answered
+   14 and 17; half answered 6 and 18; WORSE 1 and 7; the
+   other twelve untouched. Of your three ideas: (a) mostly
+   taken; (b) not taken, the mode shares the trailer; (c)
+   still nothing on the disk remembers the bring-back.
+6. The diff from 654f6ff8f: nothing weakens what was marked as
+   holding; the unafs crate did not change. f305fbe8f was
+   read, not compiled: no wrong write found, but a same-size
+   truncate on FAT can now FAIL where it always succeeded.
+7. This crossed your (99): your leanings there already answer
+   several (a durable bring-back record; mode bits in their
+   own record with the most restrictive reading on damage;
+   the same thought for the owner row). Finding 3 above, the
+   save by rename going round a read-only file, is new to
+   both lists.
