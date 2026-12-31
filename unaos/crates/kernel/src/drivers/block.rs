@@ -4507,6 +4507,7 @@ pub fn xhci_loan_wait_kat() -> (&'static str, u64) {
     if !wait::bounded(1000, || LOAN_KAT_STATE.load(Ordering::Acquire) == 1) {
         return ("skip(holder-late)", 0);
     }
+    let published = xhci_loan_published();
     let (word, cycles) = crate::arch::without_interrupts(|| {
         LOAN_KAT_STATE.store(2, Ordering::Release);
         let t0 = crate::arch::now_cycles();
@@ -4515,6 +4516,8 @@ pub fn xhci_loan_wait_kat() -> (&'static str, u64) {
         let w = match &r {
             Ok(_) => "ok",
             Err(BlockError::Busy) => match LOAN_LAST_WHY.load(Ordering::Relaxed) {
+                // WAITERASKED (SR11149): the test's own holder was published; somebody else (a save, the photo path) took it after that one.
+                1 if published => "another-has-it",
                 1 => "refused-holder-preemptible",
                 2 => "refused-same-cpu",
                 3 => "refused-masked-timeout",

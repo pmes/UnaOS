@@ -6388,6 +6388,7 @@ pub fn unafs_leg() -> &'static str {
         match r {
             Ok(w) => w,
             Err(MountError::NoVolume | MountError::NoStorage | MountError::BadSectorSize(_)) => "skip(no-volume)",
+            Err(MountError::Busy) => "busy", // another task has the volume: nothing was held
             Err(_) => "mount",
         }
     }
@@ -9280,7 +9281,14 @@ pub mod usbturn_wit {
             let (t0, mut n, mut bad) = (crate::arch::ms(), 0u32, 0u32);
             while crate::arch::ms() - t0 < 40_000 {
                 n += 1;
-                bad += !save(n) as u32;
+                let t = crate::arch::ms();
+                let r = crate::fs::bootdisk::live_table().write("/var/log/usbturn", 0, &[n as u8; 9000], crate::fs::vfs::KERNEL_PRINCIPAL);
+                if let Err(e) = r {
+                    if bad < 8 {
+                        serial_println!("[savestream] refused at_ms={} after_ms={} shut={} {:?}", t - t0, crate::arch::ms() - t, writeheal::shut() as u8, e);
+                    }
+                    bad += 1;
+                }
             }
             serial_println!(":: SAVESTREAM: saves={} refused={} ms={} ::", n, bad, crate::arch::ms() - t0);
             BUSY.store(false, Ordering::Release);

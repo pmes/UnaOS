@@ -173,7 +173,7 @@ file drivers/gpu/mod.rs KERNEL size=807 mods=10 mentions=0 tokens=0 -- the GPU d
 file drivers/gpu/pcihealth.rs KERNEL size=19638 mods=0 mentions=0 tokens=0 -- GPU PCI link health (driver)
 file drivers/hda_stream.rs KERNEL size=12835 mods=0 mentions=0 tokens=0 -- the HDA stream discipline (audio driver device side)
 file drivers/diskcmd.rs KERNEL size=11251 mods=1 mentions=0 tokens=0 ledger=SR10840 -- what every SSD command shares: its time, who holds the disk, what a miss costs (driver)
-file drivers/diskslow.rs KERNEL size=18966 mods=0 mentions=0 tokens=0 ledger=SR10866 -- `tests diskslow` and `tests diskrun` over the disk drivers (driver)
+file drivers/diskslow.rs KERNEL size=19593 mods=0 mentions=0 tokens=0 ledger=SR10866 -- `tests diskslow` and `tests diskrun` over the disk drivers (driver)
 file fs/diskflush.rs KERNEL size=5725 mods=0 mentions=0 tokens=0 ledger=SR10864 -- the one name for "is it on the disk" (filesystem)
 file fs/copywatch.rs KERNEL size=3907 mods=0 mentions=0 tokens=0 ledger=SR11101 -- which blocks of a volume were written while it is copied (filesystem)
 file fs/readback.rs KERNEL size=1859 mods=0 mentions=0 tokens=0 ledger=SR11116 -- what was written to a disk is read back and compared (filesystem)
@@ -1398,21 +1398,22 @@ mitem drivers/block.rs::YieldAsk kernel -- the USB controller: the same, on the 
 mitem drivers/xhci/mod.rs::pump_yield_skips kernel -- the USB controller: polls given back inside a window (SR11149)
 mitem fs/unafs.rs::usbturn_wit kernel -- the native volume: saves against a busy controller (SR11149)
 mitem fs/unafs.rs::request_mount_discard kernel -- the native volume: a mount is read anew after a refused commit (SR11149)
-mitem fs/unafs.rs::lock_on_disk kernel -- the native volume: its lock as the disk has it (SR11149)
 mitem fs/unafs.rs::nap kernel -- a sleep on either architecture (SR11149)
 mitem fs/bootdisk.rs::starter_awaited kernel -- the root: is the disk it was started from waited for (SR11145)
-raise drivers/block.rs ceiling=123577 ledger=SR11149 -- exec-storage-boot1: a save has the USB controller to its end, and the yield test counts asks
-raise drivers/xhci/ptp.rs ceiling=50201 ledger=SR11149 -- exec-storage-boot1: the yield test judges by its waiter's asks, with a control
+raise drivers/block.rs ceiling=123577 ledger=SR11201 -- exec-storage-boot1: a save has the USB controller to its end (SR11149), and the yield test counts asks
+raise drivers/xhci/ptp.rs ceiling=50201 ledger=SR11202 -- exec-storage-boot1: the yield test judges by its waiter's asks, with a control (SR11149)
 raise fs/bootdisk.rs ceiling=62047 ledger=SR11145 -- exec-storage-boot1: the disk the computer was started from is waited for
-raise fs/bootlog.rs ceiling=6560 ledger=SR11149 -- exec-storage-boot1: the log is appended, and tried again
-raise fs/sysleaf.rs ceiling=4577 ledger=SR11149 -- exec-storage-boot1: a system file is replaced in one commit
-raise fs/unafs.rs ceiling=202279 ledger=SR11149 -- exec-storage-boot1: a save on USB waits its turn, one clock for the task that draws, and their tests
-raise fs/users.rs ceiling=168657 ledger=SR11149 -- exec-storage-boot1: the lock is tried again and said, and a cut first save is no accounts
-raise fs/vfs.rs ceiling=133761 ledger=SR11149 -- exec-storage-boot1: a failed whole-file save names its step
-raise install/selfinstall.rs ceiling=83894 ledger=SR11147 -- exec-storage-boot1: one answer to whether it is installed, tokens of this table, the ending kept
+raise fs/sysleaf.rs ceiling=4577 ledger=SR11204 -- exec-storage-boot1: a system file is replaced in one commit (SR11149)
+raise fs/vfs.rs ceiling=133761 ledger=SR11207 -- exec-storage-boot1: a failed whole-file save names its step (SR11149)
 raise install/unafsmirror.rs ceiling=7529 ledger=SR11148 -- exec-storage-boot1: a source that does not answer is not an empty one
-raise tests.rs ceiling=320533 ledger=SR11149 -- exec-storage-boot1: the rows that run `tests usbturn`, `ticketdraw` and `savestream`
-raise video/crystal.rs ceiling=37837 ledger=SR11147 -- exec-storage-boot1: the session does not end while an install runs
+raise tests.rs ceiling=320533 ledger=SR11210 -- exec-storage-boot1: the rows that run `tests usbturn`, `ticketdraw` and `savestream` (SR11149)
+raise video/crystal.rs ceiling=37837 ledger=SR11211 -- exec-storage-boot1: the session does not end while an install runs (SR11147)
 raise video/dialog.rs ceiling=43356 ledger=SR11147 -- exec-storage-boot1: dialogs wait in their order, and the ending is told
-raise video/login.rs ceiling=112114 ledger=SR11149 -- exec-storage-boot1: the step that says the lock was not saved, and the form's own tries
-raise video/renderwedge.rs ceiling=12395 ledger=SR11149 -- exec-storage-boot1: one clock for the task that draws
+raise video/renderwedge.rs ceiling=12395 ledger=SR11213 -- exec-storage-boot1: one clock for the task that draws (SR11149)
+raise fs/bootlog.rs ceiling=7316 ledger=SR11203 -- exec-storage-boot1: the log is appended, tried again, and held still while a disk test runs (SR11149)
+raise fs/unafs.rs ceiling=202331 ledger=SR11205 -- exec-storage-boot1: a save on USB waits its turn, one clock for the task that draws, and their tests (SR11149)
+raise fs/users.rs ceiling=168937 ledger=SR11206 -- exec-storage-boot1: an owed lock is saved later, and a cut first save is no accounts (SR11149)
+raise install/mod.rs ceiling=16434 ledger=SR11208 -- exec-storage-boot1: what may be called an empty disk (SR11148)
+raise install/selfinstall.rs ceiling=86471 ledger=SR11209 -- exec-storage-boot1: one answer to whether it is installed, tokens of this table, the ending kept, an empty disk (SR11146 to SR11148)
+raise video/login.rs ceiling=109851 ledger=SR11212 -- exec-storage-boot1: the form's own tries, and the words of a late lock (SR11149)
+mitem fs/bootlog.rs::Quiet kernel -- the boot log is not written while a disk test runs (SR11149)
