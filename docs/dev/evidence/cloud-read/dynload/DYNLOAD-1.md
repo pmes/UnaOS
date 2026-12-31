@@ -9,7 +9,7 @@ Branch `exec-rmbp-dynload`, code at `ceee0dec16`, with `exec-rmbp-native` 214c63
 Built for `x86_64-unknown-unaos` by the pinned nightly with our std, linked by its `rust-lld`, and run on a **test kernel: a Linux
 program (`tk2.py`) that answers UnaOS's calls with Linux's. It is not UnaOS. Nothing here has run on UnaOS.**
 
-The check program passes 18 of 18, and 22 of 22 with four bad objects added:
+The check program passes 17 of 17, and 21 of 21 with four bad objects added (the message of ceee0dec16 says 18: it counted the last line, ALL PASS):
 - plain object: symbols, initialiser run once, relocated pointers, thread variables (first thread, four others, one the object
   starts itself), reopening gives the same object, a missing symbol is an error;
 - proc-macro object with three macros (function-like, derive, attribute): found by its `__rustc_proc_macro_decls_` symbol and
