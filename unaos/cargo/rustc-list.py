@@ -38,7 +38,7 @@ import shutil
 import subprocess
 import sys
 
-REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 RECORD = "UNAOS_RUSTC_LIST_RECORD"
 # Of the machine or of the one cargo run, not of the crate. CARGO_MAKEFLAGS has handles of cargo's.
 NOT_THE_CRATES = ("CARGO", "CARGO_MAKEFLAGS", "LD_LIBRARY_PATH", "PWD", "SHLVL", "SSL_CERT_DIR",
@@ -61,7 +61,7 @@ def toolchain(folder):
 
 def registry():
     home = os.environ.get("CARGO_HOME", os.path.expanduser("~/.cargo")) + "/registry/src"
-    folder, = os.listdir(home)
+    folder, = (name for name in os.listdir(home) if name.startswith("index.crates.io-"))
     return home + "/" + folder
 
 
@@ -98,8 +98,8 @@ def environment_read(args):
 
 def make(out, work, folder, cargo_args):
     os.makedirs(work)
-    work = os.path.abspath(work)
-    folder = os.path.abspath(folder)
+    work = os.path.realpath(work)
+    folder = os.path.realpath(folder)
     record = work + "/record"
     environment = dict(os.environ, CARGO_TARGET_DIR=work + "/target", CARGO_BUILD_JOBS="1")
     environment[RECORD] = record

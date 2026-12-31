@@ -2,6 +2,30 @@
 
 Branch `exec-rmbp-cargo`, 2026-12-31. Follows CARGO-1.md. `R` is the pinned Rust source, nightly-2026-10-26; `C` is `R/src/tools/cargo`.
 
+## 3. THE LISTS
+
+**The two bootloaders are to be made on another machine.** Here cargo stops at `r-efi-alloc 2.1.0`, which is not in this machine's registry, and nothing was downloaded. The bootloader does not name it: std's own `Cargo.toml` does, for UEFI, and cargo wants every package of std's lock file for the target there, even if `-Z build-std` leaves std out. On a **Linux** machine whose cargo has built the bootloaders before (one procedural macro is in the list by its file name, `.so` on Linux and `.dylib` on macOS), at the top of the repository:
+
+```
+export RUSTUP_TOOLCHAIN=nightly-2026-10-26; unset RUSTFLAGS
+for a in x86_64 aarch64; do
+  unaos/cargo/rustc-list.py make unaos/cargo/lists/bootloader-$a.list <empty scratch folder>/$a unaos/crates/bootloader --target $a-unknown-uefi -Z build-std=core,compiler_builtins,alloc -Z build-std-features=compiler-builtins-mem
+done
+git add unaos/cargo/lists/bootloader-x86_64.list unaos/cargo/lists/bootloader-aarch64.list
+```
+
+`<empty scratch folder>/x86_64` and `/aarch64` must not exist yet, and can go afterwards. These are the arguments of `builder/src/main.rs:1231` and `unaos/arroyo:4898`, without the features of `UNAOS_IVB` and `BOOTLOADER_FEATURES`. The two lists are all there is to commit.
+
+To see that a list gives cargo's bytes, once for each:
+
+```
+CARGO_TARGET_DIR=<scratch>/runner cargo build --release --offline --manifest-path unaos/crates/user-rustc-list/Cargo.toml
+unaos/cargo/rustc-list.py gather <scratch>/sources unaos/cargo/lists/bootloader-*.list
+<scratch>/runner/release/rustc-list "$(rustc --print sysroot)/bin/rustc" unaos/cargo/lists/bootloader-x86_64.list <scratch>/sources <scratch>/out
+```
+
+The last SHA-256 printed is to be the one in the list's line `# cargo made`.
+
 ## 5. THE SHAPES OF THE THREE KERNEL ASKS
 
 **(a) "Is this file mine": two bits in `FileStat`, no change of size.**
