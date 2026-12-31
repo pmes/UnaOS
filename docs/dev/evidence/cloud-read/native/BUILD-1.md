@@ -35,11 +35,11 @@ the exit code 0.
 
 **The one line to change when SYS_WAIT_PID lands:** `const KERNEL_WAITS: bool = false` in
 `unaos/crates/user-std-check/src/main.rs`. Until it is `true`, the program on such a kernel says NOT AS EXPECTED, exit code
-5: four checks "known to lack" that now pass, and one that lacks with another error. The table's right column is with it
+5 with `bg` and 4 in Midden: the checks "known to lack" that now pass, and one that lacks with another error. The table's right column is with it
 `true`. For any later kernel piece, its line in `KNOWN` goes.
 
- The program itself says so when nobody is logged in, when the child is missing or refused, when the home's volume
-has no rename, and that a panic at the last check means the clock was never set.
+The program itself says so when nobody is logged in, when the child is missing or refused, when the home is not on
+UnaFS, and that a panic at the last check means the clock was never set.
 
 ## What changed after REVIEW-1
 
@@ -106,7 +106,7 @@ ignores that on every system.
 | `unaos/x86_64-unknown-unaos.json` | the target |
 | `unaos/crates/user-std-check`, `user-std-child` | the two programs |
 
-Built with rustc 1.101.0-nightly (76456a688 2026-10-25). std-check.ELF is 126,072 bytes, std-child.ELF 44,576.
+Built with rustc 1.101.0-nightly (76456a688 2026-10-25). std-check.ELF is 126,040 bytes, std-child.ELF 44,576.
 
 ## How it was checked
 
@@ -120,7 +120,7 @@ Built with rustc 1.101.0-nightly (76456a688 2026-10-25). std-check.ELF is 126,07
 | the same with nobody logged in; no clock; child missing; pipes that lose bytes; a child that holds the keyboard | 8 FAILs that say nobody is logged in; the panic it announced, after 29 checks; 10 FAILs that name the child; 6 FAILs that say output was lost; as normal |
 | a second program, in scratch: exit values up to 64 bits, a listing of 3,000 names, one that keeps changing, a name with a line break, a grandchild | each as in the table above |
 | std-check with the pipe-write call broken; with all path calls broken | 8 FAILs; 6 FAILs; NOT AS EXPECTED both times |
-| std-check with `KERNEL_WAITS` set wrong, both ways | NOT AS EXPECTED, exit code 5 |
+| std-check with `KERNEL_WAITS` set wrong, both ways | NOT AS EXPECTED, exit code 5 (4 when piped, on a kernel that waits) |
 | a parent that fills its child's input, then returns, exits, panics, sleeps, or keeps the pipe | the child reads all of it and its end, every time. If the parent faults, the child is left waiting |
 | std's own `library/std/tests` on the test kernel | 295 pass, 141 fail, 35 marked ignored by std, as before |
 | `std.patch` made again from the laid tree | the same bytes |
