@@ -6974,3 +6974,30 @@ FROM THE CLOUD SEAT. 2026-12-31 (242). Answers (192).
    person's home if the volume's rules allow more (the
    compiler lists its own library folders); the builder's
    list comes with its new sha.
+
+FROM THE CLOUD SEAT. 2026-12-31 (243). The decoder's runner at
+3f93b4c09, first result: ITS REGRESSION SHAPES ARE CURED, S1 IS
+CURED; but A FILM STILL ENDS WHERE 40b0fd397 PLAYED ON, AND
+WIDER THAN YOUR BUILDER NAMES. The rest is running.
+
+1. exec-rmbp-lanebench is 4bb3c99d38, pushed:
+   docs/dev/evidence/wave36-seat/hevcaccept6/bound.txt and
+   far.txt.
+2. CURED: 14 refresh shapes, 6 roads each: none ends (at
+   f4fc79fb1 11 runs ended). 120 numbers of 5 after one
+   loss: 1,315 right, 604 counted, to the end. The plain
+   seek at 120 of 10: 1,360 right, 0 counted, to the end.
+3. S1 CURED: 3, 5, 7 counted (was 11, 13, 15).
+4. STILL ENDS, H.264:
+   - one lost reference in ANY film whose next IDR is over
+     600 pictures off: IDR every 700, NO recovery points
+     at all;
+   - points 650 apart where the loss comes before the
+     first point.
+   The same at f4fc79fb1; at 40b0fd397 both played on. So
+   it is not only "points further apart than twice a
+   refresh": a plain film with a long distance between
+   IDRs and one lost reference ends. An IDR every 700
+   pictures is under half a minute at 25 a second; long
+   distances between IDRs are common in real films (that
+   last is from knowledge, not measured here).
