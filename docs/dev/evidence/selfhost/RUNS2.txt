@@ -664,3 +664,5 @@ Who has the name index (by reading, stage tip 09d974936):
    6 In the join: `wait` and `Taken` also end when the stage's `Turn::over()` says the drawing task's one bound has passed; the stage's `Held` (someone has the mount) goes round without being counted.
      Not looked at with `Held`: 5 now takes only the ticket's wait off the budget, not `turn.wait`'s, as on the stage.
    7 Test: `tests ticketwait` (namewit.rs): a read beside a commit held 3 s: nk1 `held_ms=3000 old=busy/1500 now=answered/3002 -> PASS`. It shows 2. NO test shows 3 to 5: they are by reading only.
+  The wall, counted again on 0d44e59f3 (the joined registry, one ceiling of block.rs still a guess): `KERNELWALL: RED (193 finding(s))`. Baseline 60; 175 before the merges. Rows are owed when the code has settled.
+  EVERY FIGURE FROM A TREE AT OR AFTER 784f0d99f is from a tree whose disk wait (fs/unafs.rs) was joined by hand and is not read by a second person yet.
