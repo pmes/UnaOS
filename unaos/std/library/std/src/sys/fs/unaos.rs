@@ -526,8 +526,12 @@ pub fn rmdir(p: &Path) -> io::Result<()> {
 
 pub fn remove_dir_all(p: &Path) -> io::Result<()> {
     match remove_dir_all_recursive(None, &absolute(p)?.path) {
-        // A kernel without the calls from a folder's handle. It has them all or none.
-        Err(e) if e.raw_os_error() == Some(-ENOSYS as i32) => common::remove_dir_all(p),
+        // A kernel without the calls from a folder's handle, which has them all or none, or a
+        // volume whose folders cannot be held, such as exFAT. The files that
+        // are gone already do no harm.
+        Err(e) if [Some(-ENOSYS as i32), Some(-ENOTSUP as i32)].contains(&e.raw_os_error()) => {
+            common::remove_dir_all(p)
+        }
         r => r,
     }
 }

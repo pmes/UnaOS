@@ -179,6 +179,9 @@ pub const START_ENV: u64 = 0;
 pub const START_PROGRAM: u64 = 2;
 /// Its words, the name it was started by first, each ended by a zero byte.
 pub const START_ARGS: u64 = 3;
+/// The folder for the temporary files of whoever the program runs for, a whole path: nobody else's
+/// programs may look into it, and it is empty after a restart. `ENOENT`: this system has none.
+pub const START_TEMP: u64 = 4;
 
 // Files and folders.
 pub const SYS_FILE_RENAME_NEW: u64 = 87;

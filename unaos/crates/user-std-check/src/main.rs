@@ -17,8 +17,9 @@
 //! The child is /apps/std-child.ELF if none is named. What the kernel has is `all`, `none`, or the numbers that begin
 //! the lines of `PIECES`, such as `82,91,95`; without it the table's own `true` and `false` count.
 //!
-//! What it writes is in the home of the user who is signed in, under names nobody had, and it removes it again. With
-//! nobody signed in no folder may be written to, and the checks that write are NOT RUN.
+//! What it writes is in the kernel's folder for temporary files, under names nobody had, and it removes it again. If the
+//! kernel names no such folder it is in the home of the user who is signed in. With neither, the checks that write are
+//! NOT RUN.
 
 #![feature(dirfd, gethostname, rename_noreplace)]
 
@@ -62,7 +63,7 @@ const PIECES: &[(&str, bool, &[&str])] = &[
     ("107 to the disk", false, &[TO_DISK]),
     ("109 a second handle", false, &[CLONE, TO_FILE, LOCK, NO_WAIT, NET_CHILD]),
     ("110 list a folder", false, &[LIST, FOLDERS]),
-    ("111 and 112 folders", false, &[LIST, FOLDERS, TIMES, DIR, DIR_REMOVE]),
+    ("111 and 112 folders", false, &[LIST, RENAME_NEW, FOLDERS, TIMES, DIR, DIR_REMOVE]),
     ("113 rename", false, &[RENAME, REPLACE, DIR]),
     ("114 remove", false, &[FOLDERS, RENAME, RENAME_NEW, NEW, LOCK]),
     ("115 and 116 current folder", false, &[CHDIR, WHERE]),
@@ -91,7 +92,8 @@ const NO_ROOM: &str = "memory allocation failed because the memory allocator ret
 const NOT_TOLD: &str = "the child was not told";
 const NO_OWNER: &str = "nothing is said of an owner";
 /// The reasons not to run a check.
-const NO_HOME: &str = "nobody is signed in, so no folder may be written to";
+const NO_PLACE: &str = "the kernel names no folder for temporary files, and nobody is signed in";
+const NO_TEMP: &str = "the kernel names no folder for temporary files";
 const NO_CLOCK: &str = "this machine's clock is not set yet";
 const NOT_X86: &str = "this processor is no x86";
 
@@ -183,6 +185,7 @@ const TO_DISK: &str = "fs: sync_all";
 const CLONE: &str = "fs: try_clone shares the position";
 const LOCK: &str = "fs: locks, shared and not, and whose they are";
 const TIMES: &str = "fs: set the times of a file and a folder";
+const TEMP: &str = "env: temp_dir is there and nobody else's";
 const READ: &str = "fs: write, read_to_string";
 const SEEK: &str = "fs: seek, append, grow, metadata";
 const MISSING: &str = "fs: a missing file is NotFound";
@@ -221,8 +224,8 @@ const NET_CHILD: &str = "net: a child answers on a connection";
 
 const THREADS: &[&str] = &[THREAD, TLS, DETACH, SYNC, CHANNEL, EXIT];
 const FILES: &[&str] = &[
-    READ, SEEK, NEW, LIST, RENAME, REPLACE, FOLDERS, CUT, TO_DISK, CLONE, MISSING, PIPE, INPUT, OUTPUT, LOUD, TO_FILE,
-    WHERE, BYTES, RANDOM, NO_PROGRAM, EXE, MANY, KILL,
+    TEMP, READ, SEEK, NEW, LIST, RENAME, REPLACE, FOLDERS, CUT, TO_DISK, CLONE, MISSING, PIPE, INPUT, OUTPUT, LOUD,
+    TO_FILE, WHERE, BYTES, RANDOM, NO_PROGRAM, EXE, MANY, KILL,
     LOCK, TIMES, NO_WAIT, HANDLES, STOP, HOLD, TCP4, TCP6, REFUSED, NET_TIME, NET_OPTIONS,
     NET_CHILD, RENAME_NEW, OWNER, CONSOLE, DIR, DIR_STAT, DIR_REMOVE, DIR_MAKE, DIR_RENAME, VOLUME,
 ];
@@ -246,6 +249,7 @@ fn main() -> ExitCode {
         (BIG, &big),
         ("env: set, read, remove", &env),
         ("time: Instant runs with sleep", &instant),
+        (TEMP, &temp_dir),
         (CPUS, &cpus),
         ("arch: AVX2 is detected rightly, and if there, its registers survive a yield", &avx2),
         (WAIT, &word),
@@ -314,7 +318,7 @@ fn main() -> ExitCode {
     for (name, check) in checks {
         let outcome = check();
         if let Err(why) = &outcome
-            && [NO_HOME, NO_CLOCK, NOT_X86].contains(&why.as_str())
+            && [NO_PLACE, NO_TEMP, NO_CLOCK, NOT_X86].contains(&why.as_str())
         {
             not_run += 1;
             println!("NOT RUN {name}: {why}");
@@ -357,7 +361,7 @@ const TEXT: &str = "first line\nzweite Zeile: äöü €\n";
 
 /// What a check makes. It is removed however the check ends.
 struct Made {
-    home: PathBuf,
+    place: PathBuf,
     file: PathBuf,
     moved: PathBuf,
     folder: PathBuf,
@@ -368,9 +372,9 @@ struct Made {
 
 impl Made {
     fn new() -> Result<Made, &'static str> {
-        let home = std::env::home_dir().ok_or(NO_HOME)?;
+        let place = kernels_temp().or_else(std::env::home_dir).ok_or(NO_PLACE)?;
         let ours = format!("std-check-{:016x}", RandomState::new().hash_one(0));
-        let at = |end: &str| home.join(format!("{ours}{end}"));
+        let at = |end: &str| place.join(format!("{ours}{end}"));
         Ok(Made {
             file: at(".tmp"),
             moved: at("-2.tmp"),
@@ -378,7 +382,7 @@ impl Made {
             made_folder: at("-2.dir"),
             held_folder: at("-3.dir"),
             moved_folder: at("-4.dir"),
-            home,
+            place,
         })
     }
 }
@@ -395,6 +399,31 @@ impl Drop for Made {
             let _ = fs::remove_dir(folder);
         }
     }
+}
+
+/// The kernel's folder for temporary files, if it names one. This text is std's word for "none".
+fn kernels_temp() -> Option<PathBuf> {
+    Some(std::env::temp_dir()).filter(|t| t != Path::new("/var/tmp"))
+}
+
+/// It is there, may be written to, stays the same, and is ours alone: what lies beside it cannot be looked into.
+fn temp_dir() -> Outcome {
+    let temp = kernels_temp().ok_or(NO_TEMP)?;
+    println!("      it is {}", temp.display());
+    same!((temp.is_absolute(), fs::metadata(&temp).map_err(said)?.is_dir()), (true, true));
+    let made = Made::new()?;
+    same!(&made.place, &temp);
+    fs::write(&made.file, TEXT).map_err(said)?;
+    same!(fs::read_to_string(&made.file).map_err(said)?, TEXT);
+    let beside = temp.parent().map(fs::read_dir).ok_or("it is the root")?;
+    // Whoever may not list them sees none, which is as good.
+    for other in beside.into_iter().flatten().flatten().filter(|o| o.path() != temp) {
+        if other.file_type().is_ok_and(|t| t.is_dir()) {
+            println!("      beside it is {}", other.path().display());
+            same!(fs::read_dir(other.path()).map(drop).map_err(|e| e.kind()), Err(ErrorKind::PermissionDenied));
+        }
+    }
+    Ok(())
 }
 
 /// A path's name in its folder.
@@ -659,7 +688,7 @@ fn listing() -> Outcome {
     let made = Made::new()?;
     fs::write(&made.file, TEXT).map_err(said)?;
     let mut found = 0;
-    for entry in fs::read_dir(&made.home).map_err(said)? {
+    for entry in fs::read_dir(&made.place).map_err(said)? {
         let entry = entry.map_err(said)?;
         if entry.file_name() == name(&made.file) {
             found += 1;
@@ -725,7 +754,8 @@ fn rename_new() -> Outcome {
     fs::rename_noreplace(&made.file, &made.moved).map_err(said)?;
     same!(fs::exists(&made.file).map_err(said)?, false);
     fs::write(&made.file, "new").map_err(said)?;
-    for to in [&made.moved, &made.file, &made.home] {
+    fs::create_dir(&made.made_folder).map_err(said)?;
+    for to in [&made.moved, &made.file, &made.made_folder] {
         let refused = fs::rename_noreplace(&made.file, to).map_err(|e| e.kind());
         same!(refused, Err(ErrorKind::AlreadyExists));
     }
@@ -734,8 +764,8 @@ fn rename_new() -> Outcome {
     Ok(())
 }
 
-/// A new file in the home is the user's. A volume without owners, such as FAT, says nothing of one: with a home on one,
-/// what the kernel has must be named without `104+`.
+/// A new file is the user's. A volume without owners, such as FAT, says nothing of one: on such a volume what the kernel
+/// has must be named without `104+`.
 fn owner() -> Outcome {
     let made = Made::new()?;
     let file = File::create_new(&made.file).map_err(said)?;
@@ -788,7 +818,7 @@ fn dir() -> Outcome {
 fn dir_stat() -> Outcome {
     let made = Made::new()?;
     fs::write(&made.file, TEXT).map_err(said)?;
-    let dir = Dir::open(&made.home).map_err(said)?;
+    let dir = Dir::open(&made.place).map_err(said)?;
     let m = dir.metadata(name(&made.file)).map_err(said)?;
     same!((m.len(), m.is_file()), (TEXT.len() as u64, true));
     same!(m.file_id(), fs::metadata(&made.file).map_err(said)?.file_id());
@@ -801,7 +831,7 @@ fn dir_remove() -> Outcome {
     let made = Made::new()?;
     fs::write(&made.file, TEXT).map_err(said)?;
     fs::create_dir(&made.made_folder).map_err(said)?;
-    let dir = Dir::open(&made.home).map_err(said)?;
+    let dir = Dir::open(&made.place).map_err(said)?;
     dir.remove_dir(name(&made.made_folder)).map_err(said)?;
     dir.remove_file(name(&made.file)).map_err(said)?;
     same!(fs::exists(&made.made_folder).map_err(said)?, false);
@@ -811,7 +841,7 @@ fn dir_remove() -> Outcome {
 
 fn dir_make() -> Outcome {
     let made = Made::new()?;
-    let dir = Dir::open(&made.home).map_err(said)?;
+    let dir = Dir::open(&made.place).map_err(said)?;
     dir.create_dir(name(&made.made_folder)).map_err(said)?;
     same!(fs::metadata(&made.made_folder).map_err(said)?.is_dir(), true);
     same!(dir.create_dir(name(&made.made_folder)).map_err(|e| e.kind()), Err(ErrorKind::AlreadyExists));
@@ -822,7 +852,7 @@ fn dir_rename() -> Outcome {
     let made = Made::new()?;
     fs::write(&made.file, TEXT).map_err(said)?;
     fs::write(&made.moved, "old").map_err(said)?;
-    let (from, to) = (Dir::open(&made.home).map_err(said)?, Dir::open(&made.home).map_err(said)?);
+    let (from, to) = (Dir::open(&made.place).map_err(said)?, Dir::open(&made.place).map_err(said)?);
     from.rename(name(&made.file), &to, name(&made.moved)).map_err(said)?;
     same!(fs::exists(&made.file).map_err(said)?, false);
     same!(fs::read_to_string(&made.moved).map_err(said)?, TEXT);

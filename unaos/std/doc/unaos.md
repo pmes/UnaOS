@@ -56,6 +56,7 @@ What `std` does on a kernel that has all of its calls:
 | `available_parallelism` | The cores that the kernel places a program's threads on; it may keep one of the machine's for itself |
 | `env::args`, `env::vars`, `env::current_exe`, `env::set_current_dir` | Supported |
 | `env::home_dir` | The signed-in user's, as the kernel says it; `HOME` is not asked. `None` when nobody is signed in: such a program has no home, its current folder is `/`, and its files belong to `anon` |
+| `env::temp_dir` | `TMPDIR`, or the folder that the kernel has for the user: nobody else's programs may look into it, and it is empty after a restart. On a system without such folders (its root is a FAT) it is `/var/tmp`, where nothing can be made |
 | `env::current_dir` | Supported. An error if the kernel knows no folder for the program |
 | `io::stdin`, `io::stdout`, `io::stderr`, `io::pipe`, `is_terminal` | Supported |
 | `std::os::unaos::io` | The kernel's handles, owned, borrowed and raw, of files, pipes, sockets, the standard streams and a child's. `HandleExt::set_nonblocking`: a read or a write that would wait is `WouldBlock`, through this handle and not through its duplicates. `HandleExt::terminal_size`: the console's lines and columns, as far as the kernel knows them |
@@ -64,7 +65,7 @@ What `std` does on a kernel that has all of its calls:
 | `MetadataExt::is_owned` | A new file is its maker's, with three exceptions: in a folder of the system's it is the system's; a file that was there keeps its owner when it is opened with `create`; and a file renamed over another gets the other's owner. `None` on a volume without owners, such as FAT |
 | `fs`: files, folders, `read_dir`, `rename`, `rename_noreplace`, `try_clone`, `set_len`, `sync_all` | Supported. `sync_all` also answers `Ok` for a disk that has everything but cannot say that it is on the medium |
 | `fs::Dir` | A folder's handle, which stays with the folder when it is renamed. A path that leads out of the folder by `..` is an `InvalidInput` error; an absolute one begins at `/`. Folders are only read, so opening one for writing is an `IsADirectory` error |
-| `fs::remove_dir_all` | Goes from handle to handle, so a folder that someone puts in the place of another is not emptied for it. On a kernel without those calls (`SYS_FILE_OPEN_AT`, 140, to `SYS_RENAME_AT`, 144) it goes by whole paths |
+| `fs::remove_dir_all` | Goes from handle to handle, so a folder that someone puts in the place of another is not emptied for it. On a kernel without those calls (`SYS_FILE_OPEN_AT`, 140, to `SYS_RENAME_AT`, 144), and on a volume that cannot do it, such as exFAT, it goes by whole paths |
 | `fs`: times of a file | Read and set, where the volume keeps them, as finely as it does; Unsupported if it does not. A time that the volume cannot express is an `InvalidInput` error: outside 1980 to 2107 on FAT, and the very first second of 1970 on UnaOS's own volume |
 | `fs`: `File::lock` and the others | Supported. They hinder only other locks. To make a shared lock exclusive, `lock` gives it back first; a `try_lock` that fails keeps it |
 | `fs`: links, making a file read-only | Unsupported |
