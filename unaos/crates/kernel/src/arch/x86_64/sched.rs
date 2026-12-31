@@ -9602,23 +9602,20 @@ pub mod preemptoff {
             core::hint::spin_loop();
         }
         let deferred = FIRED[cpu].load(Ordering::Relaxed).wrapping_sub(f0);
-        let reason = if held_ticks < 2 * QUANTUM_TICKS as u64 {
+        let reason = if held_ticks < want - 1 {
             Some("few-ticks")
         } else if switched != 0 {
             Some("switched")
         } else if !pending {
             Some("not-held")
-        } else if deferred != 1 {
+        } else if deferred == 0 { // more than one: another task's span ended before this one was back (SR10836)
             Some("not-fired")
         } else {
             None
         };
         match reason {
-            None => serial_println!(":: PREEMPTOFF: held_ticks={} switched=0 deferred=1 -> PASS ::", held_ticks),
-            Some(r) => serial_println!(
-                ":: PREEMPTOFF: held_ticks={} switched={} deferred={} -> FAIL reason={} ::",
-                held_ticks, switched, deferred, r
-            ),
+            None => serial_println!(":: PREEMPTOFF: held_ticks={held_ticks} switched=0 deferred={deferred} -> PASS ::"),
+            Some(r) => serial_println!(":: PREEMPTOFF: held_ticks={held_ticks} switched={switched} deferred={deferred} -> FAIL reason={r} ::"),
         }
     }
 

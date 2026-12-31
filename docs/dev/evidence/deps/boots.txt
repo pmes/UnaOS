@@ -11,3 +11,13 @@ cd unaos; UNAOS_TESTF=0 ./arroyo test 200
 cd unaos; ./arroyo test-arm
 ⚡ ladder [test-arm/gicv2]: reached its declared tail ":: BOT: tx single=" at line 685 of 694 — the capture is COMPLETE (census 4/4 rungs present).
 ✅ aarch64 test complete. Log at /home/pmes/src/github.com/pmes/exec/deps/unaos/target/serial-arm.log
+
+At 63bfea511 + the PREEMPTOFF cure of this commit, 2026-12-30:
+cd unaos; UNAOS_TESTF=0 ./arroyo test 200
+  ✖ serial.log:1149: :: VERDICTS: before_deferred=51 moved=22 reworded=19 announced=0 tags=WXAUDIT-0,FRAMES,USBUNPUB,LBA32,RTC,WXAUDIT-NXE,U2-0c,U2-0c,SNTP-X86-GATE,NETFETCH-PARSE,U1a,U1b -> FAIL ::
+  ✖ serial.log:2327: :: zeolite: DNS sinkhole FAIL — witness=0x0 (list=false fat=false blocked+built=false subdomain=false nearmiss_ok=false fwd_decided=false fwd_relayed=false) cleared=false killed=0 done=0 ::
+  ✖ serial.log:2597: :: TESTF: staged=0/24 missing=all -> FAIL :: reason=no-dir (looked in /system/test-f, /boot/system/test-f; the builder stages it from builder/testf.list) ::
+  ❌ MBENCH FAIL — 34/34 required witnesses, 4 forbidden hit(s), 2852 lines scanned, 3 unreachable FORBID(s) [fast: completion +82.5s grace 20s wall 201.8s]
+❌ x86_64 test FAILED — the serial log carries fault text (lines above). Log at /home/pmes/src/github.com/pmes/exec/deps/unaos/target/serial.log
+:: PREEMPTOFF: held_ticks=9 switched=0 deferred=1 -> PASS ::
+:: PREEMPTOFF: held_ticks=9 switched=0 deferred=1 -> PASS ::
