@@ -4,8 +4,8 @@
 //! Checks Rust's std on UnaOS from inside a Rust program: every line compares what std did with what std promises.
 //!
 //!   PASS   std kept its promise
-//!   LACKS  UnaOS cannot do it yet: the check is under a piece in `PIECES` that the kernel does not have, or in
-//!          `NEVER`, and std refused with exactly the error known for that
+//!   LACKS  UnaOS cannot do it yet: the check is under a piece in `PIECES` that the kernel does not have, and std
+//!          refused with exactly the error known for that
 //!   FAIL   anything else, any other "unsupported" too
 //!
 //! The run is good, and the exit code 0, only if nothing failed and exactly the known checks lacked. When the kernel
@@ -19,9 +19,11 @@
 //! It writes only in files and a folder of its own name in the current folder and removes them.
 
 use std::cell::Cell;
-use std::fs::{self, File, OpenOptions};
-use std::io::{self, ErrorKind, IsTerminal, Read, Seek, SeekFrom, Write};
-use std::os::unaos::io::{FromRawHandle, IntoRawHandle, OwnedHandle};
+use std::fs::{self, File, OpenOptions, TryLockError};
+use std::io::{self, BufRead, BufReader, ErrorKind, IsTerminal, Read, Seek, SeekFrom, Write};
+use std::net::{Ipv4Addr, Ipv6Addr, Shutdown, TcpListener, TcpStream, ToSocketAddrs, UdpSocket};
+use std::os::unaos::io::{FromRawHandle, HandleExt, IntoRawHandle, OwnedHandle};
+use std::os::unaos::process::{ChildExt, CommandExt};
 use std::path::Path;
 use std::process::{Command, ExitCode, Output, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
@@ -32,10 +34,13 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 /// The kernel's pieces: its calls, whether the kernel this list is for has them, and the checks that need them.
 /// Without `SYS_THREAD_PTR` (90) no program of std starts at all.
 const PIECES: &[(&str, bool, &[&str])] = &[
-    ("82 how a child ended", false, &[CODE, KILL, EXIT, OUTPUT, LOUD, INHERIT, NULL, TO_FILE, WHERE]),
+    ("82 how a child ended", false, &[CODE, KILL, EXIT, OUTPUT, LOUD, INHERIT, NULL, TO_FILE, WHERE, STOP, NET_CHILD]),
     ("83 start a program", false, CHILDREN),
-    ("84 pipe", false, &[PIPE, NO_PROGRAM, INPUT, KILL, OUTPUT, LOUD, BYTES, RANDOM, WHERE, MANY]),
-    ("89 wait for several", false, &[OUTPUT, LOUD, WHERE]),
+    ("83+ and give it more than three handles", false, &[HANDLES]),
+    ("84 pipe", false, &[PIPE, NO_PROGRAM, INPUT, KILL, OUTPUT, LOUD, BYTES, RANDOM, WHERE, MANY, HANDLES, STOP, HOLD, NO_WAIT]),
+    ("85 be asked to stop", false, &[STOP]),
+    ("86 ask a child to stop", false, &[STOP]),
+    ("89 wait for several", false, &[OUTPUT, LOUD, WHERE, NET_TIME]),
     ("91 and 93 threads", false, THREADS),
     ("92 wait on a word", false, &[WAIT]),
     ("94 numbers", false, &[CPUS]),
@@ -43,20 +48,25 @@ const PIECES: &[(&str, bool, &[&str])] = &[
     ("100 to 105, 108 files", false, FILES),
     ("106 set the length", false, &[CUT]),
     ("107 to the disk", false, &[TO_DISK]),
-    ("109 a second handle", false, &[CLONE, TO_FILE]),
+    ("109 a second handle", false, &[CLONE, TO_FILE, LOCK, NO_WAIT, NET_CHILD]),
     ("110 list a folder", false, &[LIST, FOLDERS]),
-    ("111 and 112 folders", false, &[LIST, FOLDERS]),
+    ("111 and 112 folders", false, &[LIST, FOLDERS, TIMES]),
     ("113 rename", false, &[RENAME, REPLACE]),
-    ("114 remove", false, &[FOLDERS, RENAME, NEW]),
+    ("114 remove", false, &[FOLDERS, RENAME, NEW, LOCK]),
     ("115 and 116 current folder", false, &[CHDIR, WHERE]),
     ("117 what a program was started with", false, &[EXE, WHERE, MANY]),
+    ("118 lock a file", false, &[LOCK, HOLD]),
+    ("119 set a file's times", false, &[TIMES]),
+    ("120 not wait", false, &[NO_WAIT, NET_TIME]),
+    ("121 to 129 sockets", false, NETS),
+    ("130 their options", false, &[NET_TIME, NET_OPTIONS]),
+    ("131 groups of machines", false, &[NET_GROUP]),
+    ("132 names of machines", false, &[NET_NAMES]),
 ];
 
-/// Not in std for UnaOS at all.
-const NEVER: &[&str] = &[NET];
-
 const NO_CALL: &str = "this kernel does not have the call (os error 38) (Unsupported)";
-const NOT_HERE: &str = "operation not supported on this platform (Unsupported)";
+/// The kernel knows no request of that length.
+const NO_REQUEST: &str = "invalid argument (os error 22) (InvalidInput)";
 /// A list is refused memory as a whole, without the kernel's reason.
 const NO_ROOM: &str = "memory allocation failed because the memory allocator returned an error";
 /// What the child itself says when it cannot find out.
@@ -72,18 +82,17 @@ fn has(piece: &str, table: bool) -> bool {
 
 /// The error this check is known to end with here, if it is.
 fn known(check: &str) -> Option<&'static str> {
-    if NEVER.contains(&check) {
-        return Some(NOT_HERE);
-    }
     let lacks = |n: &str| {
         PIECES.iter().any(|(piece, table, checks)| {
-            checks.contains(&check) && piece.starts_with(n) && !has(piece, *table)
+            let named = n.is_empty() || piece.split(' ').next() == Some(n);
+            checks.contains(&check) && named && !has(piece, *table)
         })
     };
     match check {
         _ if !lacks("") => None,
         BIG => Some(NO_ROOM),
         WHERE if !["82", "83", "84", "89", "100"].iter().any(|n| lacks(n)) => Some(NOT_TOLD),
+        HANDLES if !["83", "84", "100"].iter().any(|n| lacks(n)) => Some(NO_REQUEST),
         MANY if !["83", "84", "100"].iter().any(|n| lacks(n)) => Some(NOT_TOLD),
         _ => Some(NO_CALL),
     }
@@ -136,12 +145,15 @@ const FOLDERS: &str = "fs: make and remove folders";
 const CUT: &str = "fs: cut a file short";
 const TO_DISK: &str = "fs: sync_all";
 const CLONE: &str = "fs: try_clone shares the position";
+const LOCK: &str = "fs: locks, shared and not, and whose they are";
+const TIMES: &str = "fs: set the times of a file and a folder";
 const READ: &str = "fs: write, read_to_string";
 const SEEK: &str = "fs: seek, append, grow, metadata";
 const MISSING: &str = "fs: a missing file is NotFound";
 const CHDIR: &str = "env: set_current_dir";
 const EXE: &str = "env: current_exe";
 const PIPE: &str = "io: pipe";
+const NO_WAIT: &str = "io: a pipe that does not wait";
 const NO_PROGRAM: &str = "process: a missing program is NotFound";
 const CODE: &str = "process: child's exit code";
 const INPUT: &str = "process: child's input and its end";
@@ -155,16 +167,31 @@ const TO_FILE: &str = "process: child's outputs in one file";
 const WHERE: &str = "process: child's variables, folder and program";
 const BYTES: &str = "process: bytes that are not text";
 const MANY: &str = "process: more words than a page holds, and too many";
+const HANDLES: &str = "process: child gets two more handles, and no others";
+const STOP: &str = "process: ask a child to stop";
+const HOLD: &str = "process: wait for a lock that a child holds until it ends";
 const RANDOM: &str = "random: two programs get different hash seeds";
-const NET: &str = "net: listen";
+const TCP4: &str = "net: TCP in this machine, IPv4";
+const TCP6: &str = "net: TCP in this machine, IPv6";
+const REFUSED: &str = "net: a closed port, a port in use, another machine's address";
+const UDP: &str = "net: UDP, datagrams whole, empty, cut short";
+const NET_TIME: &str = "net: timeouts, and not waiting";
+const NET_OPTIONS: &str = "net: options";
+const NET_GROUP: &str = "net: a group, joined and left";
+const NET_NAMES: &str = "net: localhost has a name";
+const NET_CHILD: &str = "net: a child answers on a connection";
 
 const THREADS: &[&str] = &[THREAD, TLS, DETACH, SYNC, CHANNEL, EXIT];
 const FILES: &[&str] = &[
     READ, SEEK, NEW, LIST, RENAME, REPLACE, FOLDERS, CUT, TO_DISK, CLONE, MISSING, PIPE, INPUT, OUTPUT, LOUD, TO_FILE,
     WHERE, BYTES, RANDOM, NO_PROGRAM, EXE, MANY,
+    LOCK, TIMES, NO_WAIT, HANDLES, STOP, HOLD, TCP4, TCP6, REFUSED, NET_TIME, NET_OPTIONS,
+    NET_CHILD,
 ];
+const NETS: &[&str] = &[TCP4, TCP6, REFUSED, UDP, NET_TIME, NET_OPTIONS, NET_GROUP, NET_CHILD];
 const CHILDREN: &[&str] = &[
     NO_PROGRAM, CODE, INPUT, KILL, EXIT, OUTPUT, LOUD, INHERIT, NULL, TO_FILE, WHERE, BYTES, RANDOM, MANY,
+    HANDLES, STOP, HOLD, NET_CHILD,
 ];
 
 fn main() -> ExitCode {
@@ -198,10 +225,13 @@ fn main() -> ExitCode {
         (CUT, &cut),
         (TO_DISK, &to_disk),
         (CLONE, &clone),
+        (LOCK, &locks),
+        (TIMES, &times),
         (MISSING, &|| missing(&child)),
         (CHDIR, &chdir),
         (EXE, &exe),
         (PIPE, &pipe),
+        (NO_WAIT, &no_wait),
         (NO_PROGRAM, &|| no_program(&child)),
         (CODE, &|| code(&child)),
         (INPUT, &|| input(&child)),
@@ -216,7 +246,18 @@ fn main() -> ExitCode {
         (BYTES, &|| bytes(&child)),
         (MANY, &|| many(&child)),
         (RANDOM, &|| random(&child)),
-        (NET, &net),
+        (HANDLES, &|| handles(&child)),
+        (STOP, &|| stop(&child)),
+        (HOLD, &|| hold(&child)),
+        (TCP4, &|| tcp(Ipv4Addr::LOCALHOST)),
+        (TCP6, &|| tcp(Ipv6Addr::LOCALHOST)),
+        (REFUSED, &refused),
+        (UDP, &udp),
+        (NET_TIME, &net_time),
+        (NET_OPTIONS, &net_options),
+        (NET_GROUP, &group),
+        (NET_NAMES, &names),
+        (NET_CHILD, &|| net_child(&child)),
         ("time: SystemTime is after 2025", &system_time),
     ];
     let (mut passed, mut lacks, mut listed, mut failed, mut news) = (0, 0, 0, 0u8, 0u8);
@@ -649,6 +690,70 @@ fn clone() -> Outcome {
     Ok(())
 }
 
+/// Whether a try got the lock.
+fn got(r: Result<(), TryLockError>) -> Result<bool, String> {
+    match r {
+        Ok(()) => Ok(true),
+        Err(TryLockError::WouldBlock) => Ok(false),
+        Err(TryLockError::Error(e)) => Err(said(e)),
+    }
+}
+
+fn locks() -> Outcome {
+    let _clean = Clean;
+    let a = File::create(FILE).map_err(said)?;
+    let b = File::open(FILE).map_err(said)?;
+    same!(got(a.try_lock())?, true);
+    same!((got(b.try_lock())?, got(b.try_lock_shared())?), (false, false));
+    // A duplicate is the same holder, and keeps the lock.
+    let c = a.try_clone().map_err(said)?;
+    drop(a);
+    same!(got(b.try_lock())?, false);
+    c.unlock().map_err(said)?;
+    c.unlock().map_err(said)?;
+    same!((got(b.try_lock_shared())?, got(c.try_lock_shared())?), (true, true));
+    // Two share it, so neither can have it alone; the one that asked keeps its share.
+    same!(got(c.try_lock())?, false);
+    b.unlock().map_err(said)?;
+    same!(got(b.try_lock())?, false);
+    same!(got(c.try_lock())?, true);
+    // The last handle that closes gives it back. This waits for ever if it does not.
+    drop(c);
+    b.lock().map_err(said)?;
+    // The lock is the file's, not its name's.
+    fs::remove_file(FILE).map_err(said)?;
+    File::create(FILE).map_err(said)?.lock().map_err(said)
+}
+
+fn times() -> Outcome {
+    let _clean = Clean;
+    // 2001-02-03 04:05:06, an even second, which is as fine as FAT is.
+    let then = UNIX_EPOCH + Duration::from_secs(981_173_106);
+    let when = |name: &str| fs::metadata(name).and_then(|m| m.modified()).map_err(said);
+    let mut f = File::create(FILE).map_err(said)?;
+    f.set_modified(then).map_err(said)?;
+    same!(when(FILE)?, then);
+    f.write_all(b"x").map_err(said)?;
+    // Set after the write, it outlives the end of the file's use.
+    f.set_modified(then).map_err(said)?;
+    drop(f);
+    same!(when(FILE)?, then);
+    // One leaves the other as it is, and a file open for reading will do. A day is as fine as FAT is.
+    let f = File::open(FILE).map_err(said)?;
+    if f.metadata().map_err(said)?.accessed().is_ok() {
+        let day = Duration::from_secs(86_400);
+        f.set_times(fs::FileTimes::new().set_accessed(then + 9 * day)).map_err(said)?;
+        let m = f.metadata().map_err(said)?;
+        let read = m.accessed().map_err(said)?;
+        same!((read > then + 8 * day, read <= then + 9 * day), (true, true));
+        same!(m.modified().map_err(said)?, then);
+    }
+    fs::create_dir_all(FOLDER).map_err(said)?;
+    File::open(FOLDER).and_then(|f| f.set_modified(then)).map_err(said)?;
+    same!(when(FOLDER)?, then);
+    Ok(())
+}
+
 fn chdir() -> Outcome {
     let before = std::env::current_dir().map_err(said)?;
     std::env::set_current_dir("/apps/../apps").map_err(said)?;
@@ -671,6 +776,46 @@ fn pipe() -> Outcome {
     let (r, mut w) = io::pipe().map_err(said)?;
     drop(r);
     same!(w.write_all(b"x").map_err(|e| e.kind()), Err(ErrorKind::BrokenPipe));
+    Ok(())
+}
+
+fn no_wait() -> Outcome {
+    let (mut r, mut w) = io::pipe().map_err(said)?;
+    let mut part = [0; 4096];
+    r.set_nonblocking(true).map_err(said)?;
+    match r.read(&mut part) {
+        Err(e) if e.kind() == ErrorKind::WouldBlock => {}
+        Err(e) => return Err(said(e)),
+        Ok(n) => return Err(format!("{n} bytes from an empty pipe")),
+    }
+    w.write_all(b"ab").map_err(said)?;
+    // The duplicate waits, but here it need not.
+    let mut one = [0];
+    r.try_clone().map_err(said)?.read_exact(&mut one).map_err(said)?;
+    same!((one[0], r.read(&mut part).map_err(said)?, part[0]), (b'a', 1, b'b'));
+    // As much as the pipe holds, and not a byte more or less.
+    w.set_nonblocking(true).map_err(said)?;
+    let (mut written, mut read) = (0, 0);
+    let full = loop {
+        match w.write(&part) {
+            Ok(n) => written += n,
+            Err(e) => break e.kind(),
+        }
+        if written > 64 << 20 {
+            return Err("a pipe that is never full".into());
+        }
+    };
+    let empty = loop {
+        match r.read(&mut part) {
+            Ok(n) => read += n,
+            Err(e) => break e.kind(),
+        }
+    };
+    same!((full, empty), (ErrorKind::WouldBlock, ErrorKind::WouldBlock));
+    same!((written > 0, read), (true, written));
+    // The end is an end, not a wait.
+    drop(w);
+    same!(r.read(&mut part).map_err(said)?, 0);
     Ok(())
 }
 
@@ -833,8 +978,195 @@ fn random(program: &str) -> Outcome {
     Ok(())
 }
 
-fn net() -> Outcome {
-    std::net::TcpListener::bind("127.0.0.1:0").map(drop).map_err(said)
+fn handles(program: &str) -> Outcome {
+    let (theirs, mut to) = io::pipe().map_err(said)?;
+    let (from, back) = io::pipe().map_err(said)?;
+    let mut c = one_pipe(program, &["0", "handles", "9", "5"]);
+    let mut child = c.handle(9, theirs).handle(5, back).spawn().map_err(|e| not_started(program, e))?;
+    // The command has the child's ends still.
+    drop(c);
+    to.write_all(b"through two pipes").map_err(said)?;
+    drop(to);
+    same!(io::read_to_string(from).map_err(said)?, "through two pipes");
+    let out = io::read_to_string(child.stdout.take().ok_or("no pipe")?).map_err(said)?;
+    same!(out, "open: [5, 9]\n");
+    Ok(())
+}
+
+fn stop(program: &str) -> Outcome {
+    // One that has not said that it wants to know.
+    let mut c = one_pipe(program, &["0", "repeat"]);
+    let mut c = c.stdin(Stdio::piped()).spawn().map_err(|e| not_started(program, e))?;
+    if let Err(e) = c.stop() {
+        let _ = c.kill();
+        return Err(said(e));
+    }
+    let status = c.wait().map_err(said)?;
+    same!((status.success(), status.code()), (false, None));
+    // One that has.
+    let mut c = one_pipe(program, &["7", "stop"]).spawn().map_err(|e| not_started(program, e))?;
+    let mut out = BufReader::new(c.stdout.take().ok_or("no pipe")?).lines();
+    let mut line = || out.next().unwrap_or(Ok("nothing".into())).map_err(said);
+    let first = line()?;
+    if first != "ready" {
+        let _ = c.kill();
+        return Err(first);
+    }
+    c.stop().map_err(said)?;
+    same!(line()?, "asked: 1");
+    c.stop().map_err(said)?;
+    same!(line()?, "asked: 2");
+    same!(c.wait().map_err(said)?.code(), Some(7));
+    // And one that has ended.
+    c.stop().map_err(said)
+}
+
+fn hold(program: &str) -> Outcome {
+    let _clean = Clean;
+    let f = File::create(FILE).map_err(said)?;
+    f.unlock().map_err(said)?;
+    let mut c = one_pipe(program, &["0", "lock", FILE]);
+    let mut c = c.stdin(Stdio::piped()).spawn().map_err(|e| not_started(program, e))?;
+    let mut line = String::new();
+    BufReader::new(c.stdout.take().ok_or("no pipe")?).read_line(&mut line).map_err(said)?;
+    same!(line, "locked\n");
+    same!(got(f.try_lock())?, false);
+    // It ends when its input does, without unlocking.
+    drop(c.stdin.take());
+    f.lock().map_err(said)
+}
+
+/// Both ends of a connection in this program, after a byte has gone through it. No second thread: a connection waits
+/// for `accept`.
+fn connected(ip: impl Into<std::net::IpAddr>) -> io::Result<(TcpListener, TcpStream, TcpStream)> {
+    let l = TcpListener::bind((ip.into(), 0))?;
+    let mut ours = TcpStream::connect(l.local_addr()?)?;
+    let (mut theirs, from) = l.accept()?;
+    assert_eq!(from, ours.local_addr()?);
+    ours.write_all(b"!")?;
+    theirs.read_exact(&mut [0])?;
+    Ok((l, ours, theirs))
+}
+
+fn tcp(ip: impl Into<std::net::IpAddr>) -> Outcome {
+    let ip = ip.into();
+    let (l, mut ours, mut theirs) = connected(ip).map_err(said)?;
+    let at = l.local_addr().map_err(said)?;
+    same!((at.ip(), at.port() != 0), (ip, true));
+    same!(ours.peer_addr().map_err(said)?, at);
+    ours.write_all(b"a question").map_err(said)?;
+    ours.shutdown(Shutdown::Write).map_err(said)?;
+    same!(io::read_to_string(&theirs).map_err(said)?, "a question");
+    theirs.write_all(b"an answer").map_err(said)?;
+    let mut two = [0; 2];
+    same!((ours.peek(&mut two).map_err(said)?, &two), (2, b"an"));
+    drop(theirs);
+    let mut text = String::new();
+    ours.read_to_string(&mut text).map_err(said)?;
+    same!(text, "an answer");
+    Ok(())
+}
+
+fn refused() -> Outcome {
+    let (l, ..) = connected(Ipv4Addr::LOCALHOST).map_err(said)?;
+    let at = l.local_addr().map_err(said)?;
+    let kind = |r: io::Result<TcpListener>| r.map(drop).map_err(|e| e.kind());
+    same!(kind(TcpListener::bind(at)), Err(ErrorKind::AddrInUse));
+    // An address that is given to nobody, for texts.
+    same!(kind(TcpListener::bind("192.0.2.1:0")), Err(ErrorKind::AddrNotAvailable));
+    drop(l);
+    same!(TcpStream::connect(at).map(drop).map_err(|e| e.kind()), Err(ErrorKind::ConnectionRefused));
+    Ok(())
+}
+
+fn udp() -> Outcome {
+    let a = UdpSocket::bind("127.0.0.1:0").map_err(said)?;
+    let b = UdpSocket::bind("127.0.0.1:0").map_err(said)?;
+    let (at, from) = (b.local_addr().map_err(said)?, a.local_addr().map_err(said)?);
+    let long = vec![7; 1472];
+    for text in [&b"one"[..], b"", b"three", &long] {
+        same!(a.send_to(text, at).map_err(said)?, text.len());
+    }
+    let mut buf = [0; 2000];
+    same!(b.peek_from(&mut buf).map_err(said)?, (3, from));
+    same!(b.recv_from(&mut buf).map_err(said)?, (3, from));
+    same!(b.recv_from(&mut buf).map_err(said)?, (0, from));
+    // The rest of this one is gone.
+    same!(b.recv_from(&mut buf[..2]).map_err(said)?, (2, from));
+    same!(&buf[..2], b"th");
+    b.connect(from).map_err(said)?;
+    same!(b.peer_addr().map_err(said)?, from);
+    let n = b.recv(&mut buf).map_err(said)?;
+    same!(buf[..n] == long[..], true);
+    same!(b.send(b"back").map_err(said)?, 4);
+    same!(a.recv_from(&mut buf).map_err(said)?, (4, at));
+    Ok(())
+}
+
+fn net_time() -> Outcome {
+    let (l, ours, _theirs) = connected(Ipv4Addr::LOCALHOST).map_err(said)?;
+    let limit = Duration::from_millis(100);
+    ours.set_read_timeout(Some(limit)).map_err(said)?;
+    same!(ours.read_timeout().map_err(said)?, Some(limit));
+    let (start, r) = (Instant::now(), (&ours).read(&mut [0]));
+    same!(r.map_err(|e| e.kind()), Err(ErrorKind::WouldBlock));
+    same!(start.elapsed() >= limit, true);
+    l.set_nonblocking(true).map_err(said)?;
+    same!(l.accept().map(drop).map_err(|e| e.kind()), Err(ErrorKind::WouldBlock));
+    let at = l.local_addr().map_err(said)?;
+    let third = TcpStream::connect_timeout(&at, Duration::from_secs(10)).map_err(said)?;
+    same!(l.accept().map_err(said)?.1, third.local_addr().map_err(said)?);
+    drop(l);
+    let r = TcpStream::connect_timeout(&at, Duration::from_secs(10)).map(drop);
+    same!(r.map_err(|e| e.kind()), Err(ErrorKind::ConnectionRefused));
+    Ok(())
+}
+
+fn net_options() -> Outcome {
+    let (_l, s, _theirs) = connected(Ipv4Addr::LOCALHOST).map_err(said)?;
+    s.set_nodelay(true).map_err(said)?;
+    same!(s.nodelay().map_err(said)?, true);
+    s.set_ttl(9).map_err(said)?;
+    same!(s.ttl().map_err(said)?, 9);
+    same!(s.take_error().map_err(said)?.is_none(), true);
+    let u = UdpSocket::bind("127.0.0.1:0").map_err(said)?;
+    same!(u.broadcast().map_err(said)?, false);
+    u.set_broadcast(true).map_err(said)?;
+    same!(u.broadcast().map_err(said)?, true);
+    u.set_multicast_ttl_v4(3).map_err(said)?;
+    same!((u.multicast_ttl_v4().map_err(said)?, u.multicast_loop_v4().map_err(said)?), (3, true));
+    Ok(())
+}
+
+fn group() -> Outcome {
+    let (all, here) = (Ipv4Addr::new(224, 0, 0, 251), Ipv4Addr::LOCALHOST);
+    let s = UdpSocket::bind("127.0.0.1:0").map_err(said)?;
+    s.join_multicast_v4(&all, &here).map_err(said)?;
+    s.leave_multicast_v4(&all, &here).map_err(said)?;
+    let again = s.leave_multicast_v4(&all, &here).map_err(|e| e.kind());
+    same!(again, Err(ErrorKind::AddrNotAvailable));
+    Ok(())
+}
+
+fn names() -> Outcome {
+    let mut all = ("localhost", 80).to_socket_addrs().map_err(said)?;
+    same!(all.any(|a| a == (Ipv4Addr::LOCALHOST, 80).into()), true);
+    Ok(())
+}
+
+fn net_child(program: &str) -> Outcome {
+    let (_l, ours, theirs) = connected(Ipv4Addr::LOCALHOST).map_err(said)?;
+    let back = theirs.try_clone().map_err(said)?;
+    let mut c = Command::new(program);
+    c.args(["7", "repeat"]).stdin(OwnedHandle::from(theirs)).stdout(OwnedHandle::from(back));
+    let mut child = c.spawn().map_err(|e| not_started(program, e))?;
+    // The command has the child's end still.
+    drop(c);
+    (&ours).write_all(b"over there").map_err(said)?;
+    ours.shutdown(Shutdown::Write).map_err(said)?;
+    same!(io::read_to_string(&ours).map_err(said)?, "child: input: \"over there\"\n");
+    same!(child.wait().map_err(said)?.code(), Some(7));
+    Ok(())
 }
 
 fn system_time() -> Outcome {

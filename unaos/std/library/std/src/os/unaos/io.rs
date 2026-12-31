@@ -1,7 +1,7 @@
 //! UnaOS-specific extensions to general I/O primitives.
 //!
-//! A handle is the number by which the kernel knows an open file, a folder, one end of a pipe or
-//! the console in this program. All threads of the program share them.
+//! A handle is the number by which the kernel knows an open file, a folder, one end of a pipe, the
+//! console or a socket in this program. All threads of the program share them.
 //!
 //! Just like raw pointers, raw handles point to resources with dynamic lifetimes, and they can
 //! dangle if they outlive their resources or be forged if they're created from invalid values.
@@ -25,7 +25,7 @@ use crate::marker::PhantomData;
 use crate::mem::ManuallyDrop;
 use crate::process::{ChildStderr, ChildStdin, ChildStdout, Stdio};
 use crate::sys::{AsInner, FromInner, IntoInner};
-use crate::{fmt, fs, io, sys};
+use crate::{fmt, fs, io, net, sys};
 
 /// Raw handles.
 #[stable(feature = "rust1", since = "1.0.0")]
@@ -49,6 +49,32 @@ pub struct BorrowedHandle<'handle> {
 #[stable(feature = "io_safety", since = "1.63.0")]
 pub struct OwnedHandle {
     handle: RawHandle,
+}
+
+/// What only UnaOS can do with a handle.
+#[stable(feature = "rust1", since = "1.0.0")]
+pub impl(self) trait HandleExt: AsHandle {
+    /// Moves the handle into or out of nonblocking mode.
+    ///
+    /// In nonblocking mode a read from a pipe or the console, a write to a pipe, or anything a
+    /// socket does that would wait fails with [`io::ErrorKind::WouldBlock`] instead. Everything
+    /// else is as before.
+    ///
+    /// The mode belongs to this handle alone: not to its duplicates, in this program or a child,
+    /// which start out waiting.
+    #[stable(feature = "rust1", since = "1.0.0")]
+    fn set_nonblocking(&self, nonblocking: bool) -> io::Result<()>;
+}
+
+#[stable(feature = "rust1", since = "1.0.0")]
+impl<T: AsHandle + ?Sized> HandleExt for T {
+    fn set_nonblocking(&self, nonblocking: bool) -> io::Result<()> {
+        let value = if nonblocking { abi::FILE_FLAG_NOWAIT } else { 0 };
+        match abi::flags(self.as_handle().as_raw_handle(), abi::FILE_FLAG_NOWAIT, value) {
+            r if r < 0 => Err(io::Error::from_raw_os_error(-r as i32)),
+            _ => Ok(()),
+        }
+    }
 }
 
 impl BorrowedHandle<'_> {
@@ -335,6 +361,9 @@ impl_owner! {
     ChildStdin: as_inner(),
     ChildStdout: as_inner(),
     ChildStderr: as_inner(),
+    net::TcpStream: as_inner(),
+    net::TcpListener: as_inner(),
+    net::UdpSocket: as_inner(),
 }
 
 /// The handles that every program starts with, and that std never closes.

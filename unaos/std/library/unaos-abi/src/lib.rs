@@ -103,6 +103,7 @@ pub const QUERY_TID: u64 = 3;
 pub const SYS_SPAWN_REQ: u64 = 83;
 pub const SYS_PIPE: u64 = 84;
 pub const SYS_STOP_HANDLE: u64 = 85;
+pub const SYS_STOP: u64 = 86;
 pub const SYS_POLL: u64 = 89;
 pub const SYS_START_INFO: u64 = 117;
 
@@ -128,9 +129,23 @@ pub struct SpawnReq {
     pub cwd: SpawnArg,
     /// The caller's handles, or `HANDLE_NULL`.
     pub stdio: [u64; 3],
+    /// `extra_len` `SpawnHandle`s, no `child` twice.
+    pub extra: u64,
+    pub extra_len: u64,
+}
+/// The length of a `SpawnReq` without its last two fields. A kernel that does not know them answers
+/// `EINVAL` for the whole.
+pub const SPAWN_REQ_LEN_1: usize = 88;
+/// One more handle for a child: a duplicate of the caller's `handle`, as the child's number `child`
+/// (3 or more, below 1024).
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct SpawnHandle {
+    pub child: u64,
+    pub handle: u64,
 }
 /// The most that a child's words and variables may be together, each with a zero byte at its end.
-pub const SPAWN_BYTES_MAX: usize = 2 * 1024 * 1024;
+pub const SPAWN_WORDS_MAX: usize = 2 * 1024 * 1024;
 /// Reads end at once; writes are taken and thrown away.
 pub const HANDLE_NULL: u64 = u64::MAX;
 
@@ -144,6 +159,10 @@ pub struct PollItem {
 }
 /// There is something to read, or the end.
 pub const POLL_READ: u32 = 1;
+/// There is room to write, or writing would fail at once.
+pub const POLL_WRITE: u32 = 2;
+/// Nothing more can come or go.
+pub const POLL_END: u32 = 4;
 
 /// Each `NAME=value`, ended by a zero byte.
 pub const START_ENV: u64 = 0;
@@ -172,6 +191,20 @@ pub const SYS_PATH_RENAME: u64 = 113;
 pub const SYS_PATH_REMOVE: u64 = 114;
 pub const SYS_FOLDER_GET: u64 = 115;
 pub const SYS_FOLDER_SET: u64 = 116;
+pub const SYS_FILE_LOCK: u64 = 118;
+pub const SYS_FILE_SET_TIMES: u64 = 119;
+pub const SYS_FILE_FLAGS: u64 = 120;
+
+// What `SYS_FILE_LOCK` is to do.
+pub const FILE_LOCK_SHARED: u64 = 1;
+pub const FILE_LOCK_EXCLUSIVE: u64 = 2;
+/// The two above, but `EAGAIN` instead of waiting.
+pub const FILE_LOCK_TRY_SHARED: u64 = 3;
+pub const FILE_LOCK_TRY_EXCLUSIVE: u64 = 4;
+pub const FILE_LOCK_UNLOCK: u64 = 5;
+
+/// A flag of `SYS_FILE_FLAGS`: what would wait answers `EAGAIN`.
+pub const FILE_FLAG_NOWAIT: u64 = 1;
 
 pub const FILE_O_READ: u64 = 1;
 pub const FILE_O_WRITE: u64 = 2;
@@ -192,7 +225,9 @@ pub const FILE_SEEK_END: u64 = 2;
 // `FileStat::kind`.
 pub const FILE_KIND_FILE: u32 = 0;
 pub const FILE_KIND_FOLDER: u32 = 1;
+pub const FILE_KIND_PIPE: u32 = 2;
 pub const FILE_KIND_CONSOLE: u32 = 3;
+pub const FILE_KIND_SOCKET: u32 = 5;
 
 /// What precedes each name that `SYS_FILE_LIST` writes.
 #[repr(C)]
@@ -204,6 +239,120 @@ pub struct ListEntry {
     pub name_len: u16,
     /// As in `FileStat`.
     pub kind: u32,
+}
+
+// Sockets. A socket is a handle: reading, writing, closing, duplicating, polling and not waiting
+// are the calls above.
+pub const SYS_NET_SOCKET: u64 = 121;
+pub const SYS_NET_BIND: u64 = 122;
+pub const SYS_NET_CONNECT: u64 = 123;
+pub const SYS_NET_LISTEN: u64 = 124;
+pub const SYS_NET_ACCEPT: u64 = 125;
+pub const SYS_NET_SEND: u64 = 126;
+pub const SYS_NET_RECV: u64 = 127;
+pub const SYS_NET_SHUTDOWN: u64 = 128;
+pub const SYS_NET_ADDR: u64 = 129;
+pub const SYS_NET_OPTION: u64 = 130;
+pub const SYS_NET_GROUP: u64 = 131;
+pub const SYS_NET_RESOLVE: u64 = 132;
+
+// `NetAddr::family`; 0 is no address.
+pub const NET_V4: u16 = 4;
+pub const NET_V6: u16 = 6;
+/// TCP.
+pub const NET_STREAM: u64 = 1;
+/// UDP.
+pub const NET_DATAGRAM: u64 = 2;
+/// In `NetMsg::flags`: leave what is received where it is.
+pub const NET_PEEK: u32 = 1;
+/// In `NetMsg::flags`: do not wait, this once.
+pub const NET_NOWAIT: u32 = 2;
+/// In `NetMsg::got`: the datagram was longer than the buffer, and the rest of it is gone.
+pub const NET_CUT: u32 = 1;
+// What `SYS_NET_SHUTDOWN` ends; both together end both.
+pub const NET_SHUT_READ: u64 = 1;
+pub const NET_SHUT_WRITE: u64 = 2;
+// Whose address `SYS_NET_ADDR` tells.
+pub const NET_ADDR_OWN: u64 = 0;
+pub const NET_ADDR_PEER: u64 = 1;
+// What `SYS_NET_GROUP` does.
+pub const NET_GROUP_JOIN: u64 = 1;
+pub const NET_GROUP_LEAVE: u64 = 2;
+
+// The options of `SYS_NET_OPTION`. Those without a word are 0 or 1, or the number their name says.
+/// Ask only: the waiting error as a positive errno, 0 for none. Asking clears it.
+pub const NET_OPT_ERROR: u64 = 1;
+/// Ask only.
+pub const NET_OPT_FAMILY: u64 = 2;
+/// Ask only.
+pub const NET_OPT_KIND: u64 = 3;
+/// Ask only.
+pub const NET_OPT_LISTENING: u64 = 4;
+/// Ask only: bytes that can be read now.
+pub const NET_OPT_READABLE: u64 = 5;
+/// Nanoseconds, 0 for none.
+pub const NET_OPT_READ_TIMEOUT: u64 = 6;
+/// Nanoseconds, 0 for none. It bounds a connect too.
+pub const NET_OPT_WRITE_TIMEOUT: u64 = 7;
+pub const NET_OPT_NODELAY: u64 = 8;
+/// Milliseconds, or `NET_LINGER_OFF`. With 0 a close resets the connection.
+pub const NET_OPT_LINGER: u64 = 9;
+pub const NET_OPT_KEEPALIVE: u64 = 10;
+/// Seconds.
+pub const NET_OPT_KEEP_IDLE: u64 = 11;
+/// Seconds.
+pub const NET_OPT_KEEP_EVERY: u64 = 12;
+pub const NET_OPT_KEEP_COUNT: u64 = 13;
+pub const NET_OPT_TTL_V4: u64 = 14;
+pub const NET_OPT_HOPS_V6: u64 = 15;
+/// Before the socket is bound.
+pub const NET_OPT_ONLY_V6: u64 = 16;
+pub const NET_OPT_BROADCAST: u64 = 17;
+pub const NET_OPT_GROUP_LOOP_V4: u64 = 18;
+pub const NET_OPT_GROUP_TTL_V4: u64 = 19;
+pub const NET_OPT_GROUP_IFACE_V4: u64 = 20;
+pub const NET_OPT_GROUP_LOOP_V6: u64 = 21;
+pub const NET_OPT_GROUP_HOPS_V6: u64 = 22;
+pub const NET_OPT_GROUP_IFACE_V6: u64 = 23;
+/// Datagram sockets that all have it may be bound to one port.
+pub const NET_OPT_SHARE_PORT: u64 = 24;
+pub const NET_OPT_RECV_SIZE: u64 = 25;
+pub const NET_OPT_SEND_SIZE: u64 = 26;
+pub const NET_OPT_TOS_V4: u64 = 27;
+pub const NET_LINGER_OFF: u64 = 0xffff_ffff;
+
+/// An address and a port.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct NetAddr {
+    pub family: u16,
+    pub port: u16,
+    pub flow: u32,
+    /// As it is written, first part first. An IPv4 address is the first four; the rest is 0.
+    pub addr: [u8; 16],
+    /// The number of the interface that a link-local IPv6 address belongs to, or 0.
+    pub scope: u32,
+    pub reserved: u32,
+}
+/// What `SYS_NET_SEND` and `SYS_NET_RECV` read.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct NetMsg {
+    pub buf: u64,
+    pub len: u64,
+    pub flags: u32,
+    /// Written by `SYS_NET_RECV`.
+    pub got: u32,
+    /// To whom; family 0 is the connected peer. `SYS_NET_RECV` writes who sent it.
+    pub addr: NetAddr,
+}
+/// What `SYS_NET_GROUP` reads: a multicast group, and on which interface. That is an address of its
+/// own for IPv4, and `scope` for IPv6; 0 is the kernel's choice.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct NetGroup {
+    pub group: NetAddr,
+    pub iface: NetAddr,
 }
 
 // Errors, as a call returns them.
@@ -226,6 +375,7 @@ pub const ENODEV: i64 = -19;
 pub const ENOTDIR: i64 = -20;
 pub const EISDIR: i64 = -21;
 pub const EINVAL: i64 = -22;
+pub const ENFILE: i64 = -23;
 pub const EMFILE: i64 = -24;
 pub const ENOSPC: i64 = -28;
 pub const ESPIPE: i64 = -29;
@@ -235,11 +385,23 @@ pub const ENAMETOOLONG: i64 = -36;
 pub const ENOSYS: i64 = -38;
 pub const ENOTEMPTY: i64 = -39;
 pub const ENODATA: i64 = -61;
+pub const ENOTSOCK: i64 = -88;
+pub const EDESTADDRREQ: i64 = -89;
+pub const EMSGSIZE: i64 = -90;
 pub const ENOTSUP: i64 = -95;
+pub const EAFNOSUPPORT: i64 = -97;
+pub const EADDRINUSE: i64 = -98;
+pub const EADDRNOTAVAIL: i64 = -99;
+pub const ENETDOWN: i64 = -100;
+pub const ENETUNREACH: i64 = -101;
+pub const ECONNABORTED: i64 = -103;
 pub const ECONNRESET: i64 = -104;
+pub const EISCONN: i64 = -106;
 pub const ENOTCONN: i64 = -107;
 pub const ETIMEDOUT: i64 = -110;
 pub const ECONNREFUSED: i64 = -111;
+pub const EHOSTUNREACH: i64 = -113;
+pub const EALREADY: i64 = -114;
 pub const EINPROGRESS: i64 = -115;
 
 // The arguments page: `[magic u32][argc u32][window u64][argv: argc pointers][0]`, then the
@@ -296,6 +458,19 @@ pub const STAT_HAS_MTIME: u32 = 2;
 pub const STAT_HAS_CREATED: u32 = 4;
 pub const STAT_HAS_ACCESSED: u32 = 8;
 
+/// What `SYS_FILE_SET_TIMES` reads. Times are as in `FileStat`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct FileTimes {
+    /// Which to set: `STAT_HAS_MTIME`, `STAT_HAS_ACCESSED`. The other stays as it is.
+    pub flags: u32,
+    pub reserved: u32,
+    pub modified: u64,
+    pub accessed: u64,
+    pub modified_ns: u32,
+    pub accessed_ns: u32,
+}
+
 /// Every call of this crate with the names of its arguments in their order. `calls.rs` cannot pass
 /// another number of them, and `abi-check.sh` compares the table with the kernel's.
 pub const CALLS: &[(u64, &str, &[&str])] = &[
@@ -316,6 +491,7 @@ pub const CALLS: &[(u64, &str, &[&str])] = &[
     (SYS_SPAWN_REQ, "SYS_SPAWN_REQ", &["req", "len"]),
     (SYS_PIPE, "SYS_PIPE", &["out"]),
     (SYS_STOP_HANDLE, "SYS_STOP_HANDLE", &[]),
+    (SYS_STOP, "SYS_STOP", &["pid"]),
     (SYS_POLL, "SYS_POLL", &["items", "count", "ns"]),
     (SYS_THREAD_PTR, "SYS_THREAD_PTR", &["op", "value"]),
     (SYS_THREAD_START, "SYS_THREAD_START", &["desc", "len"]),
@@ -343,5 +519,20 @@ pub const CALLS: &[(u64, &str, &[&str])] = &[
     (SYS_PATH_REMOVE, "SYS_PATH_REMOVE", &["path", "path_len"]),
     (SYS_FOLDER_GET, "SYS_FOLDER_GET", &["buf", "len"]),
     (SYS_FOLDER_SET, "SYS_FOLDER_SET", &["path", "path_len"]),
+    (SYS_FILE_LOCK, "SYS_FILE_LOCK", &["handle", "op"]),
+    (SYS_FILE_SET_TIMES, "SYS_FILE_SET_TIMES", &["handle", "times", "FILE_TIMES_LEN"]),
+    (SYS_FILE_FLAGS, "SYS_FILE_FLAGS", &["handle", "mask", "value"]),
     (SYS_START_INFO, "SYS_START_INFO", &["which", "buf", "len"]),
+    (SYS_NET_SOCKET, "SYS_NET_SOCKET", &["family", "kind"]),
+    (SYS_NET_BIND, "SYS_NET_BIND", &["handle", "addr", "len"]),
+    (SYS_NET_CONNECT, "SYS_NET_CONNECT", &["handle", "addr", "len"]),
+    (SYS_NET_LISTEN, "SYS_NET_LISTEN", &["handle", "backlog"]),
+    (SYS_NET_ACCEPT, "SYS_NET_ACCEPT", &["handle", "addr", "len"]),
+    (SYS_NET_SEND, "SYS_NET_SEND", &["handle", "msg", "len"]),
+    (SYS_NET_RECV, "SYS_NET_RECV", &["handle", "msg", "len"]),
+    (SYS_NET_SHUTDOWN, "SYS_NET_SHUTDOWN", &["handle", "how"]),
+    (SYS_NET_ADDR, "SYS_NET_ADDR", &["handle", "which", "out", "len"]),
+    (SYS_NET_OPTION, "SYS_NET_OPTION", &["handle", "option", "set", "value"]),
+    (SYS_NET_GROUP, "SYS_NET_GROUP", &["handle", "op", "group", "len"]),
+    (SYS_NET_RESOLVE, "SYS_NET_RESOLVE", &["name", "name_len", "out", "count"]),
 ];

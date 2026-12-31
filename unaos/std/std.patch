@@ -69,6 +69,47 @@ Against: rustc 1.101.0-nightly (76456a688 2026-10-25)
 +    /// * `"unaos"`
      /// * `"vexos"`
      /// * `"visionos"`
+--- a/std/src/net/tcp/tests.rs
++++ b/std/src/net/tcp/tests.rs
+@@ -698,5 +698,9 @@
+     #[cfg(target_env = "sgx")]
+     use crate::os::fortanix_sgx::io::AsRawFd;
+-    #[cfg(not(windows))]
++    #[cfg(target_os = "unaos")]
++    fn render_inner(addr: &dyn crate::os::unaos::io::AsRawHandle) -> impl fmt::Debug {
++        addr.as_raw_handle()
++    }
++    #[cfg(not(any(windows, target_os = "unaos")))]
+     fn render_inner(addr: &dyn AsRawFd) -> impl fmt::Debug {
+         addr.as_raw_fd()
+@@ -707,5 +711,11 @@
+     }
+ 
+-    let inner_name = if cfg!(windows) { "socket" } else { "fd" };
++    let inner_name = if cfg!(windows) {
++        "socket"
++    } else if cfg!(target_os = "unaos") {
++        "handle"
++    } else {
++        "fd"
++    };
+ 
+     let listener = t!(TcpListener::bind(LOCALHOST_IP4));
+--- a/std/src/net/udp/tests.rs
++++ b/std/src/net/udp/tests.rs
+@@ -176,5 +176,11 @@
+ #[test]
+ fn debug() {
+-    let name = if cfg!(windows) { "socket" } else { "fd" };
++    let name = if cfg!(windows) {
++        "socket"
++    } else if cfg!(target_os = "unaos") {
++        "handle"
++    } else {
++        "fd"
++    };
+ 
+     let udpsock = t!(UdpSocket::bind(LOCALHOST_IP4));
 --- a/std/src/os/mod.rs
 +++ b/std/src/os/mod.rs
 @@ -140,4 +140,6 @@
@@ -182,6 +223,17 @@ Against: rustc 1.101.0-nightly (76456a688 2026-10-25)
 +        }
          _ => {
              mod unsupported;
+--- a/std/src/sys/net/connection/mod.rs
++++ b/std/src/sys/net/connection/mod.rs
+@@ -30,4 +30,8 @@
+         pub use uefi::*;
+     }
++    target_os = "unaos" => {
++        mod unaos;
++        pub use unaos::*;
++    }
+     _ => {
+         mod unsupported;
 --- a/std/src/sys/pal/mod.rs
 +++ b/std/src/sys/pal/mod.rs
 @@ -29,4 +29,8 @@
@@ -357,13 +409,15 @@ Against: rustc 1.101.0-nightly (76456a688 2026-10-25)
          mod xous;
 --- a/std/src/sys/thread_local/mod.rs
 +++ b/std/src/sys/thread_local/mod.rs
-@@ -131,5 +131,5 @@
-             }
+@@ -140,4 +140,8 @@
+             pub(crate) use retained::{LOCAL_POINTER_NEEDS_DTOR, cleanup_pending};
          }
--        any(target_os = "hermit", target_os = "xous") => {
-+        any(target_os = "hermit", target_os = "xous", target_os = "unaos") => {
-             // `std` is the only runtime, so it just calls the destructor functions
-             // itself when the time comes.
++        target_os = "unaos" => {
++            mod unaos;
++            pub(crate) use unaos::enable;
++        }
+         target_os = "solid_asp3" => {
+             mod solid;
 --- a/std/src/sys/time/mod.rs
 +++ b/std/src/sys/time/mod.rs
 @@ -19,4 +19,8 @@

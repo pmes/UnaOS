@@ -3,8 +3,8 @@
 //! Every answer is the kernel's: zero or more, or an error of this crate. A kernel that does not
 //! have a call yet answers `ENOSYS`. Paths are UTF-8; one that does not begin with `/` begins in
 //! the current folder. Times are in nanoseconds, with `FUTEX_FOREVER` for none. A handle names a
-//! file, a folder, one end of a pipe or the console; a program starts with 0 its input, 1 its
-//! output and 2 its error output.
+//! file, a folder, one end of a pipe, the console or a socket; a program starts with 0 its input, 1
+//! its output and 2 its error output.
 
 use crate::*;
 
@@ -37,14 +37,15 @@ fn path_call<const N: u64>(path: &str) -> i64 {
 
 // ---- children and pipes ----
 
-/// Start a program. Its pid. It has duplicates of the three handles of `stdio` as its 0, 1 and 2
-/// and no others, and all that concerns it is in place before it runs.
+/// Start a program. Its pid. It has duplicates of the three handles of `stdio` as its 0, 1 and 2,
+/// those of `extra`, and no others, and all that concerns it is in place before it runs.
 ///
 /// # Safety
 /// What `req` points to is readable.
 pub unsafe fn spawn(req: &SpawnReq) -> i64 {
+    let len = if req.extra_len == 0 { SPAWN_REQ_LEN_1 } else { size_of::<SpawnReq>() };
     // SAFETY: the caller answers for what is in it.
-    unsafe { call::<SYS_SPAWN_REQ, 2>([req as *const _ as u64, size_of::<SpawnReq>() as u64]) }
+    unsafe { call::<SYS_SPAWN_REQ, 2>([req as *const _ as u64, len as u64]) }
 }
 
 /// How a child ended, into `out`. With `WAIT_NOHANG`, `EAGAIN` while it runs.
@@ -59,8 +60,16 @@ pub fn kill(pid: u64) -> i64 {
     unsafe { call::<SYS_KILL, 1>([pid]) }
 }
 
-/// A handle on which the kernel says that this program was asked to stop (Ctrl-C): one record to
-/// read for each time, and `poll` waits for it. A program that never made one is ended instead.
+/// Ask a child, and every program that comes from it, to stop. Those with a `stop_handle` are told;
+/// the others are ended.
+pub fn stop(pid: u64) -> i64 {
+    // SAFETY: no pointers.
+    unsafe { call::<SYS_STOP, 1>([pid]) }
+}
+
+/// A handle on which the kernel says that this program was asked to stop, by Ctrl-C or `stop`: for
+/// each time one record of 8 bytes to read, its number from 1 up. `poll` waits for it too. A
+/// program without one is ended instead, also after it has closed the last.
 pub fn stop_handle() -> i64 {
     // SAFETY: no pointers.
     unsafe { call::<SYS_STOP_HANDLE, 0>([]) }
@@ -298,6 +307,29 @@ pub fn sync(handle: u64) -> i64 {
     unsafe { call::<SYS_FILE_SYNC, 1>([handle]) }
 }
 
+/// Lock the file that `handle` is, or give the lock back: `FILE_LOCK_*`, `FILE_LOCK_TRY_*` and
+/// `FILE_LOCK_UNLOCK`. The lock belongs to what is open, so duplicates share it, and it ends with
+/// the last of them. It hinders nothing but other locks.
+pub fn lock(handle: u64, op: u64) -> i64 {
+    // SAFETY: no pointers.
+    unsafe { call::<SYS_FILE_LOCK, 2>([handle, op]) }
+}
+
+/// Set those of a file's or a folder's times that `times.flags` names. The answer is the flags of
+/// those that the volume keeps.
+pub fn set_times(handle: u64, times: &FileTimes) -> i64 {
+    let len = size_of::<FileTimes>() as u64;
+    // SAFETY: `times` is a readable FileTimes.
+    unsafe { call::<SYS_FILE_SET_TIMES, 3>([handle, times as *const _ as u64, len]) }
+}
+
+/// Give the flags of `handle` that `mask` names the values they have in `value`. They are this
+/// handle's alone: a duplicate starts without any. The answer is the flags it had.
+pub fn flags(handle: u64, mask: u64, value: u64) -> i64 {
+    // SAFETY: no pointers.
+    unsafe { call::<SYS_FILE_FLAGS, 3>([handle, mask, value]) }
+}
+
 pub fn close(handle: u64) -> i64 {
     // SAFETY: no pointers.
     unsafe { call::<SYS_FILE_CLOSE, 1>([handle]) }
@@ -307,6 +339,12 @@ pub fn close(handle: u64) -> i64 {
 pub fn dup(handle: u64) -> i64 {
     // SAFETY: no pointers.
     unsafe { call::<SYS_FILE_DUP, 2>([handle, FILE_DUP_ANY]) }
+}
+
+/// The same, but under the number `onto`, which is the answer. What was open there is closed.
+pub fn dup_onto(handle: u64, onto: u64) -> i64 {
+    // SAFETY: no pointers.
+    unsafe { call::<SYS_FILE_DUP, 2>([handle, onto]) }
 }
 
 /// The next names of a folder, as whole `ListEntry` records. The bytes written; 0 is the end.
@@ -351,6 +389,117 @@ pub fn rename(from: &str, to: &str) -> i64 {
             f.len() as u64,
             t.as_ptr() as u64,
             t.len() as u64,
+        ])
+    }
+}
+
+// ---- sockets ----
+
+/// A new socket, `NET_STREAM` or `NET_DATAGRAM`.
+pub fn net_socket(family: u16, kind: u64) -> i64 {
+    // SAFETY: no pointers.
+    unsafe { call::<SYS_NET_SOCKET, 2>([family.into(), kind]) }
+}
+
+/// Give a socket its own address. Port 0 is one that is free.
+pub fn net_bind(handle: u64, addr: &NetAddr) -> i64 {
+    // SAFETY: `addr` is readable for the length given.
+    unsafe {
+        call::<SYS_NET_BIND, 3>([handle, addr as *const _ as u64, size_of::<NetAddr>() as u64])
+    }
+}
+
+/// Connect a stream, and wait for it: on a handle that does not wait, `EINPROGRESS`, and the socket
+/// can be written when it is known how it went. A datagram socket only remembers the address; of
+/// family 0 it forgets it.
+pub fn net_connect(handle: u64, addr: &NetAddr) -> i64 {
+    // SAFETY: `addr` is readable for the length given.
+    unsafe {
+        call::<SYS_NET_CONNECT, 3>([handle, addr as *const _ as u64, size_of::<NetAddr>() as u64])
+    }
+}
+
+/// Let others connect to a stream socket. Up to `backlog` of them wait for `net_accept`.
+pub fn net_listen(handle: u64, backlog: u64) -> i64 {
+    // SAFETY: no pointers.
+    unsafe { call::<SYS_NET_LISTEN, 2>([handle, backlog]) }
+}
+
+/// The next connection to a listening socket, a new handle, and who it is.
+pub fn net_accept(handle: u64, peer: &mut NetAddr) -> i64 {
+    // SAFETY: `peer` is writable for the length given.
+    unsafe {
+        call::<SYS_NET_ACCEPT, 3>([handle, peer as *mut _ as u64, size_of::<NetAddr>() as u64])
+    }
+}
+
+/// Send what `msg` says. How many bytes: all of a datagram, even of an empty one.
+///
+/// # Safety
+/// `msg.buf` is readable for `msg.len` bytes.
+pub unsafe fn net_send(handle: u64, msg: &NetMsg) -> i64 {
+    // SAFETY: the caller's; `msg` is readable for the length given.
+    unsafe { call::<SYS_NET_SEND, 3>([handle, msg as *const _ as u64, size_of::<NetMsg>() as u64]) }
+}
+
+/// Receive into what `msg` says. How many bytes.
+///
+/// # Safety
+/// `msg.buf` is writable for `msg.len` bytes.
+pub unsafe fn net_recv(handle: u64, msg: &mut NetMsg) -> i64 {
+    // SAFETY: the caller's; `msg` is readable and writable for the length given.
+    unsafe { call::<SYS_NET_RECV, 3>([handle, msg as *mut _ as u64, size_of::<NetMsg>() as u64]) }
+}
+
+/// End one direction of a connection, or both.
+pub fn net_shutdown(handle: u64, how: u64) -> i64 {
+    // SAFETY: no pointers.
+    unsafe { call::<SYS_NET_SHUTDOWN, 2>([handle, how]) }
+}
+
+/// The address of the socket (`NET_ADDR_OWN`) or of its peer (`NET_ADDR_PEER`).
+pub fn net_addr(handle: u64, which: u64, out: &mut NetAddr) -> i64 {
+    // SAFETY: `out` is writable for the length given.
+    unsafe {
+        call::<SYS_NET_ADDR, 4>([handle, which, out as *mut _ as u64, size_of::<NetAddr>() as u64])
+    }
+}
+
+/// The value of one of the `NET_OPT_`.
+pub fn net_option(handle: u64, option: u64) -> i64 {
+    // SAFETY: no pointers.
+    unsafe { call::<SYS_NET_OPTION, 4>([handle, option, 0, 0]) }
+}
+
+/// Set one of the `NET_OPT_`.
+pub fn net_set_option(handle: u64, option: u64, value: u64) -> i64 {
+    // SAFETY: no pointers.
+    unsafe { call::<SYS_NET_OPTION, 4>([handle, option, 1, value]) }
+}
+
+/// Join or leave a multicast group.
+pub fn net_group(handle: u64, op: u64, group: &NetGroup) -> i64 {
+    // SAFETY: `group` is readable for the length given.
+    unsafe {
+        call::<SYS_NET_GROUP, 4>([
+            handle,
+            op,
+            group as *const _ as u64,
+            size_of::<NetGroup>() as u64,
+        ])
+    }
+}
+
+/// The addresses of the machine `name`, the best first and with port 0. How many there are, also
+/// when `out` has no room for all.
+pub fn net_resolve(name: &str, out: &mut [NetAddr]) -> i64 {
+    // SAFETY: `name` is readable and `out` writable for the lengths given.
+    unsafe {
+        call::<SYS_NET_RESOLVE, 4>([
+            name.as_ptr() as u64,
+            name.len() as u64,
+            out.as_mut_ptr() as u64,
+            out.len() as u64,
         ])
     }
 }
