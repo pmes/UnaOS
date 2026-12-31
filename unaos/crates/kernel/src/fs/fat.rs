@@ -2032,6 +2032,13 @@ fn push_unique(out: &mut alloc::vec::Vec<u32>, v: u32) {
     }
 }
 
+/// How often a mount gave a volume although a partition of that disk could not be read and the loader's was not found: the root
+/// survey then does not know that this disk has no root.
+static PASSED_OVER: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+pub fn passed_over() -> u32 {
+    PASSED_OVER.load(core::sync::atomic::Ordering::Acquire)
+}
+
 /// The FAT volume of a GPT disk: the one the loader came from (BESIDEROOT, SR10861: beside macOS the first is the Mac's own EFI
 /// partition), else the first. NotFat if there is no GPT or no FAT partition. Read-only; at most 128 partitions are asked.
 fn scan_gpt(dev_blocks: u64, source: BlockSource) -> Result<FatFs, FatError> {
@@ -2040,9 +2047,10 @@ fn scan_gpt(dev_blocks: u64, source: BlockSource) -> Result<FatFs, FatError> {
     let read = |(first_lba, sectors): (u64, u64)| {
         let mut pbs = [0u8; SECTOR_SIZE];
         if let Err(e) = read_sector(source, first_lba, &mut pbs) {
-            // BUSYLEFT (SR10242): the answer when it comes first and the loader's volume is not found; until that is known it is passed over.
-            static PASSED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
-            if boot.is_none() || !PASSED.swap(true, core::sync::atomic::Ordering::Relaxed) {
+            // BUSYLEFT (SR10242): `read_sector` knows two errors. Busy is asked again (`choose_volume` gives it to the caller); Io is
+            // passed over while the loader's volume is sought, and the answer when it came first and that is not found.
+            static SAID: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+            if e != FatError::Busy && (boot.is_none() || !SAID.swap(true, core::sync::atomic::Ordering::Relaxed)) {
                 serial_println!("[fat] probe handle={:?} gpt lba={} unreadable ({:?}) -> {}", handle_of(source), first_lba, e, if boot.is_none() { "refused, never the next partition" } else { "passed over while the loader's volume is sought (said once)" });
             }
             return Err(e);
@@ -2058,12 +2066,15 @@ fn scan_gpt(dev_blocks: u64, source: BlockSource) -> Result<FatFs, FatError> {
         };
         Ok(parse_bpb(&pbs, first_lba, dev_blocks, Some(range), 0, source).ok().map(|fs| (fs.vol_id, fs)))
     };
-    let (at, fs) = amber_core::gpt::choose_volume(&spans, boot, read)?.ok_or(FatError::NotFat)?;
+    let amber_core::Choice { at, volume: fs, passed } = amber_core::choose_volume(&spans, boot, read, |e| *e == FatError::Busy)?.ok_or(FatError::NotFat)?;
+    if passed {
+        PASSED_OVER.fetch_add(1, core::sync::atomic::Ordering::Release);
+    }
     static SAID: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
     if boot == Some(fs.vol_id) && !SAID.swap(true, core::sync::atomic::Ordering::Relaxed) {
         // Once: a partition copied on the same disk has the same serial, and the loader names nothing else.
-        let twin = amber_core::gpt::choose_volume(&spans[at + 1..], boot, |s| Ok::<_, FatError>(read(s).ok().flatten()));
-        let twin = twin.ok().flatten().filter(|(_, t)| t.vol_id == fs.vol_id).map_or(0, |(_, t)| t.part_lba);
+        let twin = amber_core::choose_volume(&spans[at + 1..], boot, |s| Ok::<_, FatError>(read(s).ok().flatten()), |_| false);
+        let twin = twin.ok().flatten().filter(|t| t.volume.vol_id == fs.vol_id).map_or(0, |t| t.volume.part_lba);
         serial_println!("[fat] handle={:?} gpt lba={} serial=0x{:08x} is the volume the loader came from; the same serial again at lba={} (0 = nowhere)", handle_of(source), fs.part_lba, fs.vol_id, twin);
     }
     Ok(fs)

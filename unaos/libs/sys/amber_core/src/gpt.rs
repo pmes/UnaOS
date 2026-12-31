@@ -582,27 +582,54 @@ pub fn read_table_with<F: FnMut(u64, &mut [u8]) -> bool>(total: u64, mut read: F
 /// More partitions than this are not asked what they hold.
 pub const MAX_CANDIDATES: usize = 128;
 
+/// The volume [`choose_volume`] settled on: its partition's place in the list, and whether a partition that could not be read was
+/// passed over without the loader's volume being found. That one may have been it, so "not here" is then not known.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Choice<T> {
+    pub at: usize,
+    pub volume: T,
+    pub passed: bool,
+}
+
 /// Which of a table's volumes a system reads: the one whose serial the loader named (`boot`), wherever it stands in the table; else
-/// the first. `read` gives a partition's serial and volume, or `None` when it holds none. Without `boot`, or when nothing matches,
-/// the answer is that of the first partition that is not `None`, be it a volume or an error; an error elsewhere is passed over.
-/// Returns the partition's place in `spans` with the volume.
+/// the first. `read` gives a partition's serial and volume, or `None` when it holds none.
+///
+/// An error for which `busy` says yes means "ask again": when nothing matches it is the answer. Any other error means that the
+/// partition cannot be read: it is passed over, and when nothing matches the answer is that of the first partition that is not
+/// `None`, be it a volume or an error. Without `boot` that is the answer at once, whatever the error.
 pub fn choose_volume<T, E>(
     spans: &[(u64, u64)],
     boot: Option<u32>,
     mut read: impl FnMut((u64, u64)) -> Result<Option<(u32, T)>, E>,
-) -> Result<Option<(usize, T)>, E> {
-    let mut first = None;
-    for (i, &span) in spans.iter().enumerate().take(MAX_CANDIDATES) {
+    busy: impl Fn(&E) -> bool,
+) -> Result<Option<Choice<T>>, E> {
+    let (mut first, mut again, mut passed) = (None, None, false);
+    for (at, &span) in spans.iter().enumerate().take(MAX_CANDIDATES) {
         let r = match read(span) {
             Ok(None) => continue,
-            Ok(Some((serial, volume))) if boot == Some(serial) => return Ok(Some((i, volume))),
-            Ok(Some((_, volume))) => Ok(Some((i, volume))),
+            Ok(Some((serial, volume))) => {
+                let c = Choice { at, volume, passed: false };
+                if boot == Some(serial) {
+                    return Ok(Some(c));
+                }
+                Ok(Some(c))
+            }
             Err(e) => Err(e),
         };
         if boot.is_none() {
             return r;
         }
-        first = first.or(Some(r));
+        match r {
+            Err(e) if busy(&e) => again = again.or(Some(e)),
+            r => {
+                passed |= r.is_err();
+                first = first.or(Some(r));
+            }
+        }
     }
-    first.unwrap_or(Ok(None))
+    match (again, first) {
+        (Some(e), _) => Err(e),
+        (None, Some(Ok(Some(c)))) => Ok(Some(Choice { passed, ..c })),
+        (None, r) => r.unwrap_or(Ok(None)),
+    }
 }

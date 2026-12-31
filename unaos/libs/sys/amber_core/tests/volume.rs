@@ -10,8 +10,12 @@ fn choose(disk: &Disk, boot: Option<u32>) -> (Result<Option<usize>, &'static str
     let r = choose_volume(&spans, boot, |(i, _)| {
         reads += 1;
         disk[i as usize].map(|v| v.map(|serial| (serial, i as usize)))
-    });
-    (r.map(|v| v.map(|(at, i)| { assert_eq!(at, i); i })), reads)
+    }, |e| *e == "busy");
+    // "Passed over" is said when, and only when, a volume that was not the sought one is given on a disk with an unreadable partition.
+    let (errs, unread) = (disk.iter().take(MAX_CANDIDATES).any(|v| v.is_err()), r.as_ref().is_ok_and(|c| c.as_ref().is_some_and(|c| c.passed)));
+    let other = r.as_ref().is_ok_and(|c| c.as_ref().is_some_and(|c| disk[c.at] != Ok(boot)));
+    assert_eq!(unread, boot.is_some() && errs && other, "{disk:?}");
+    (r.map(|v| v.map(|c| { assert_eq!(c.at, c.volume); c.volume })), reads)
 }
 
 const MAC: u32 = 0x0B0B_0B0B;
@@ -37,6 +41,16 @@ fn an_unreadable_candidate_never_hides_the_loaders_volume() {
     assert_eq!(choose(&vec![Err("io"), Ok(Some(OURS))], Some(OURS)).0, Ok(Some(1)));
     assert_eq!(choose(&vec![Ok(Some(MAC)), Err("io"), Ok(Some(OURS))], Some(OURS)).0, Ok(Some(2)));
     assert_eq!(choose(&vec![Ok(Some(OURS)), Err("io")], Some(OURS)).0, Ok(Some(0)));
+}
+
+/// A busy disk is asked again: the Mac's volume is not the answer while ours may be the one that did not get its turn.
+#[test]
+fn a_busy_candidate_is_asked_again_unless_ours_is_found() {
+    assert_eq!(choose(&vec![Ok(Some(MAC)), Err("busy")], Some(OURS)).0, Err("busy"));
+    assert_eq!(choose(&vec![Ok(Some(MAC)), Ok(None), Err("busy"), Err("io")], Some(OURS)).0, Err("busy"));
+    assert_eq!(choose(&vec![Err("io"), Err("busy")], Some(OURS)).0, Err("busy"));
+    assert_eq!(choose(&vec![Err("busy"), Ok(Some(OURS))], Some(OURS)).0, Ok(Some(1)));
+    assert_eq!(choose(&vec![Err("busy"), Ok(Some(MAC))], None), (Err("busy"), 1));
 }
 
 /// The rule before there was a choice: in table order the first volume, or the first error.
