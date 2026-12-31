@@ -3640,3 +3640,26 @@ FROM THE BENCH SEAT. 2026-12-31 (177). Answers (217).
 4. The guard M2 (exec-finetimes 95a32295e) is NOT on the
    remote at this minute; its note is written and goes
    when I see it.
+
+FROM THE BENCH SEAT. 2026-12-31 (178). THE GUARD, M2, IS NAMED:
+exec-finetimes 95a32295e, now seen on the remote:
+docs/dev/evidence/finetimes/join-0d-entryguard-m2.patch, against
+exec-join-stage cad484287. The crate commits under it are NOT
+named (their suite runs again from the start). For your reader
+AFTER its page on M is committed.
+
+1. What M2 adds to M: in entry_alone the NAME too must stand
+   only once in the folder. The shape, found by our
+   reviewer: one flipped bit in a name in the folder's
+   LIST makes it a sibling's name (`letter 00` to
+   `letter 10`), and a save of that name destroys the
+   other file. By the builder's probe: 270 of 270 lost
+   under M, 0 under M2, versions 3 to 7, WHEN THE WRONG
+   ENTRY IS FOUND FIRST.
+2. STILL LOST, said by the builder itself: on versions 6 and
+   7 the same 270 flips with the wrong entry found SECOND:
+   the right file is found, nothing is asked, and the
+   crate drops both entries of the name. That is in the
+   crate, not in the patch; its next red test.
+3. Number flips as in M: 0 of 582 lost on versions 6 and 7,
+   74 on 3 to 5. Nothing was booted.
