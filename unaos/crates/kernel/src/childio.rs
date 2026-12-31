@@ -454,7 +454,7 @@ pub fn syscall(nr: u64, a: [u64; 4], c: &Caller, me: Tenant, launch: Launch) -> 
         SYS_STOP_HANDLE => crate::stop::sys_stop_handle(c, me),
         SYS_STOP => crate::stop::sys_stop(me, a[0]),
         SYS_CONSOLE_SIZE => handle::get(c.row, a[0]).and_then(|o| o.size(c)).map(|s| s as i64),
-        SYS_CONSOLE_SET_SIZE => crate::pipe::set_window(me, a[0], a[1], |row, life| slot_gen(row) == life).map(|()| 0),
+        SYS_CONSOLE_SET_SIZE => crate::pipe::set_window(me, a[0], a[1], |row, life| crate::arch::syscall::slot_gen(row) == life).map(|()| 0),
         SYS_POLL => sys_poll(c, a[0], a[1], a[2]),
         _ => Err(ENOSYS),
     };

@@ -65,7 +65,7 @@ impl Caller {
     fn take_in(&self, b: &mut [u8], va: u64) -> Result<(), i64> {
         if b.is_empty() { Ok(()) } else { (self.copy_in)(b, va) }
     }
-    fn give_out(&self, va: u64, b: &[u8]) -> Result<(), i64> {
+    pub fn give_out(&self, va: u64, b: &[u8]) -> Result<(), i64> {
         if b.is_empty() { Ok(()) } else { (self.copy_out)(va, b) }
     }
 }
