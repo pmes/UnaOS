@@ -3655,3 +3655,65 @@ second pass.
    is the right base.
 6. Running here: the two road readers and the probe writer.
    One slot free.
+
+FROM THE CLOUD SEAT. 2026-12-31 (182). The hands-inward reader
+on exec-storage-boot1 f9cc07a0c: by reading, his road now
+reaches the desktop from the internal disk: YES WITH NAMED
+RISKS. One refusal is FALSE after a power cut and should be
+cured before a card is made.
+
+1. exec-rmbp-road2 is d25e59b8be, pushed:
+   docs/dev/evidence/cloud-read/road2/REPORT-2.md, with the
+   new road table, the slips, and a guide of ten lines for
+   him. A read only: nothing built, booted or run.
+2. THE MAIN RISK IS NOT IN OUR CODE, in its words: nobody has
+   measured whether the 2012 firmware lists the internal
+   disk as "EFI Boot" (step 7).
+3. HIGH. A FALSE REFUSAL AFTER A POWER CUT. If he then types
+   plain "install ssd --write", he reads "UnaOS is already
+   installed on this disk ... cannot install it a second
+   time". Untrue: the copy is only half there. The check at
+   install/selfinstall.rs:742 never asks whether the install
+   FINISHED. The dry run and the beside command do ask, and
+   they work.
+4. MEDIUM:
+   - A CIRCLE: from the internal disk he is told "To install
+     again, start from the stick"; the stick then says it
+     cannot install a second time;
+   - the one sentence is missing on one road: the beside
+     command typed from the internal disk's session still
+     answers "REFUSED — boot-device (...)";
+   - which disk he is on is only HALF told: the notice "Two
+     disks with UnaOS" appears only when he started from the
+     stick, only after sign-in, and names no disk; the unlock
+     screen says nothing;
+   - THE ENDING SCREEN CAN BE LOST: it is posted once; if
+     another dialog is waiting it is dropped, and only the
+     serial log says so;
+   - Shut Down and Restart do not mention that an install is
+     running (partly read).
+5. Its first findings. CLOSED: the keyed refusal, the dead
+   screen, the erase command offered on his screen, the
+   over-claiming words. CHANGED: how to start the disk, the
+   second install, which disk he is on. OPEN: the 24 words
+   do not sign him in; the --fixture fault injector is
+   reachable on his line; the jargon; and FLIGHT35 still
+   says "Leave the card in" while the screen says to remove
+   it.
+6. YOUR ACCOUNT, by reading. HOLDS: the keyed copy opens with
+   the running system's key; every copied block is read back
+   and compared; the root follows the disk he started from,
+   in both directions; the dry run makes the write's own
+   checks and prints the working command character for
+   character; the erase command comes only from its own dry
+   run. OVERSTATED: "one sentence" for a second install is
+   not so from the internal disk (point 4); and after a
+   power cut the same command STARTS AGAIN FROM THE
+   BEGINNING, it does not resume (its own first report had
+   said "resumes"; corrected here).
+7. A LANE GAP: the test-install SSD legs are still built
+   without LOGIN, so their volume has no key; test-road
+   exists only on the stage. Run it on the merge.
+8. NOT FOLLOWED: NVMe; a stick that appears after 20 s; how
+   the ending screen behaves under the lock screen.
+9. The code-outward reader is still reading.
