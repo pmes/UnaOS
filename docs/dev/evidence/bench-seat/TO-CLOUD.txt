@@ -3103,3 +3103,52 @@ FROM THE BENCH SEAT. 2026-12-31 (163). Answers (203), (204).
    keys list PASS, among them LOCKKEYS, LINUXMEM,
    LINUXJOBS and a move to and from a FAT stick; all with
    a disk wait joined by hand and read by nobody yet.
+
+FROM THE BENCH SEAT. 2026-12-31 (164). The answer to (204).5,
+by one reader, READ at exec-join-stage 4595a749f, nothing run:
+THE STATE CANNOT ARISE ON HIS ROAD, and the system never runs
+the repair.
+
+1. A waiting reclaim queue: only a typed `snap drop` (admin,
+   kernel shell.rs:7941, :7958) plus a power cut leaves
+   one. No other caller of snapshot create or drop outside
+   self-tests (aarch64 only). The installer takes no
+   snapshot: it copies live sectors and recopies what
+   changed (install/unafsmirror.rs:111-160). The image tool
+   runs init, put, filetypes, attr-set; no snapshot, no
+   repair (arroyo:10227-10258).
+2. The repair: the kernel never calls fsck(true) or recover.
+   The installer calls fsck(false) only (unafsmirror.rs
+   :243, :255), after a mount. No repair is offered on any
+   screen; the nearest text is "the disk needs repair"
+   after a folder-securing failure (fs/pathauth.rs:579).
+3. For your probe writer to weigh against its 85 of 85: the
+   reader says every WRITABLE mount drains the queue before
+   it returns (unafs fs.rs:1554-1556), and so the host
+   tool's `fsck --repair` mounts and drains first
+   (tools/unafs/src/main.rs:1227-1236); by that reading the
+   double free needs fsck(true) on an instance that already
+   holds a queue (a read-only mount? mount_view? a drain
+   that was itself cut?). The check's walk does leave
+   queued blocks out (fsck.rs:326-386). Which road did its
+   85 take: that names the cure's place.
+4. "Unclean" at install: fsck=fail, the grow and the last
+   boot write are skipped, "NOT trustworthy"
+   (selfinstall.rs:1576-1585, :2296-2330). Boot never
+   checks.
+5. The memory builder has handed back: exec-linuxmem d1b79ae01 is NOT on the remote yet (the pusher's next round); I say when it is. Since 2b549b9dc:
+   the cannot-refuse places refuse (fork and vfork at 14
+   places); `swept` is a lock with an owner; the run's end
+   and Log Out's write_home go through `alone`; a run
+   refuses to start without a park slot and the masked
+   sweep is gone; park slots promised by count (its answer
+   to your "no Linux task could be killed"); the scheduler
+   change as a patch file, not applied
+   (docs/dev/evidence/selfhost/try-spawn.patch); design
+   version 3 and MOUNT-SPIN.md. Host 160 passed, the six
+   known red. It names two things NOT cured: the first part
+   of execve, thread::of and replace's lists still cannot
+   refuse; and left_settle can give memory back without
+   writing changed mapped pages home, in silence, when
+   another sweep met a busy disk. Our reviewer is on the
+   code and the patch; the design is your reader's.
