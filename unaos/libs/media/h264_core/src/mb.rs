@@ -202,8 +202,9 @@ impl Default for Mb {
 pub struct Over {
     /// A block took some of what is lost.
     pub took: core::cell::Cell<bool>,
-    /// The refresh is over: the stream says that its pictures are right. A block that takes a frame of a gap then takes what was never there, and its
-    /// picture is lost like any other's.
+    /// It is the picture the recovery point names, or one behind it: the stream says that it is right. A block that takes what was never there, a frame
+    /// of a gap or a picture that is not held, then loses it like any other. One of a gap the stream allows does so in the refresh too: that had
+    /// nothing in its place that could be missed, so no whole stream takes it.
     pub settled: bool,
 }
 

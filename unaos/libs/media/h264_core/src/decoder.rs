@@ -57,8 +57,21 @@ struct Mend {
     start: u32,
     count: u32,
     from: Option<i32>,
-    /// The film was entered here: what is not shown before `from` is lost to nobody.
+    /// The film was entered here: what is not shown before `from` is lost to nobody, as long as no more pictures than this are not (SR11083).
     entry: bool,
+    left: u32,
+}
+
+impl Mend {
+    /// Whether the picture `sh` begins is the one the point names, or one behind it.
+    fn names(&self, sh: &SliceHeader, max_frame_num: u32) -> bool {
+        sh.nal_ref_idc != 0 && sh.frame_num.wrapping_sub(self.start) % max_frame_num >= self.count
+    }
+
+    /// The most pictures a refresh of `count` frame numbers may take: three that are no references for each, and a margin; no more than a film may lose.
+    fn most(count: u32) -> u32 {
+        count.saturating_mul(4).saturating_add(16).min(LOST_RUN as u32)
+    }
 }
 
 /// The most pictures lost one after another that a film goes on over ([`Decoder::goes_on`], SR10966): hevc_core's number.
@@ -87,18 +100,55 @@ struct Key {
     entry: bool,
     /// The last marked picture was such a one: where others are marked the marks say nothing.
     trusted: bool,
-    /// A picture that is not marked came behind the last one that is: the next marked sample begins another group, and if it is empty that one's first
-    /// picture is gone. Right behind a marked picture it may as well be a dropped one, in a file that marks every sample: the next picture tells, for
-    /// such a file marks that one too, and another file does not (SR10967). And whether any picture was not marked so far.
-    followed: bool,
-    mixed: bool,
-    /// Any picture was marked so far.
+    /// What the marks of the file were so far, kept over a [`Decoder::reset`]: any picture was marked; one that is not such a one was marked; one was not.
     keys: bool,
-    /// A marked one was parameter sets alone, or it stands right behind a marked picture: its picture is the next one, if that is marked or is
-    /// such a one, or is not there.
-    owed: bool,
-    /// It was not there, and is counted with the next that is lost.
-    missing: bool,
+    every: bool,
+    mixed: bool,
+    /// A marked one had no picture, and the next one tells what that says ([`Key::gone`]).
+    owed: Option<Owed>,
+    /// So many were not there, and are counted with the next that is lost, or at the end.
+    missing: u32,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Owed {
+    /// A sample of parameter sets alone: the picture may have a sample of its own behind it.
+    Sets,
+    /// One with nothing, in a file that may mark every sample: it may as well be a dropped one.
+    Nothing,
+}
+
+impl Key {
+    /// A marked sample without a picture: whether an entry picture was there and is lost, as far as it can be told now; else the next picture may tell. A
+    /// file that marks a picture that is not such a one marks them all, and there it says nothing (SR10967).
+    fn empty(&mut self) -> bool {
+        if !self.trusted || (self.every && !self.mixed) {
+            return false;
+        }
+        self.owed = if self.sets { Some(Owed::Sets) } else { (self.keys && !self.mixed).then_some(Owed::Nothing) };
+        self.owed.is_none()
+    }
+
+    /// The next picture is here: whether the one that was owed is missing. `alone`: it is an IDR one, behind which nothing older is held; `new`:
+    /// nothing was decoded before it. One that leaves older pictures in place is no sign that nothing is missing: they would answer for the missing one.
+    fn gone(&mut self, alone: bool, new: bool) -> bool {
+        match self.owed.take() {
+            None => false,
+            Some(_) if self.marked && !self.entry => false, // the file marks every one
+            Some(Owed::Sets) => !(self.entry && (self.marked || alone || new)), // else it is the sets' own
+            Some(Owed::Nothing) => !(self.marked && alone), // it cannot be told, and no older picture can answer
+        }
+    }
+
+    /// The access unit had a picture.
+    fn seen(&mut self, marked: bool, entry: bool) {
+        if marked {
+            (self.trusted, self.keys) = (entry, true);
+            self.every |= !entry;
+        } else {
+            self.mixed = true;
+        }
+    }
 }
 
 /// An H.264 decoder for one stream.
@@ -135,6 +185,8 @@ pub struct Decoder {
     /// The film was entered inside a refresh, and the pictures that were not shown for it, all of them.
     led: bool,
     lead_in: u64,
+    /// Pictures passed over since the last good one because they are shown before the entry: past [`LOST_RUN`] they are lost like others.
+    passed: u64,
 }
 
 impl Decoder {
@@ -157,7 +209,7 @@ impl Decoder {
             lost_all: 0,
             lost_run: 0,
             holds: Holds::NoPicture,
-            key: Key { trusted: true, followed: true, ..Key::default() },
+            key: Key { trusted: true, ..Key::default() },
             counted: false,
             fresh: true,
             entry: None,
@@ -165,6 +217,7 @@ impl Decoder {
             recovery: None,
             mend: None,
             led: false,
+            passed: 0,
             lead_in: 0,
         }
     }
@@ -197,8 +250,10 @@ impl Decoder {
         self.dims = None;
         (self.lost_run, self.holds, self.counted, self.fresh, self.entry) = (0, Holds::NoPicture, false, true, None);
         (self.recovery, self.mend) = (None, None);
+        (self.led, self.passed) = (false, 0);
         let k = self.key;
-        self.key = Key { trusted: k.trusted, followed: k.mixed || !k.keys, mixed: k.mixed, keys: k.keys, ..Key::default() };
+        self.lost_all += u64::from(k.missing);
+        self.key = Key { trusted: k.trusted, keys: k.keys, every: k.every, mixed: k.mixed, ..Key::default() };
     }
 
     /// How many pictures were lost so far: refused, torn, or in need of a lost one. [`Self::reset`] does not set it back.
@@ -225,7 +280,7 @@ impl Decoder {
 
     fn count_lost(&mut self) {
         if !core::mem::replace(&mut self.counted, true) {
-            let n = 1 + core::mem::take(&mut self.key.missing) as u64;
+            let n = 1 + u64::from(core::mem::take(&mut self.key.missing));
             self.lost_all += n;
             self.lost_run += n;
         }
@@ -237,7 +292,7 @@ impl Decoder {
         self.count_lost();
         self.recovery = None; // that was its picture's
         if needed {
-            self.key.owed = false; // this one may be the one that is owed, and nothing is left to let go of
+            self.key.owed = None; // this one may be the one that is owed, and nothing is left to let go of
             self.forget();
         }
     }
@@ -349,12 +404,12 @@ impl Decoder {
     pub fn end_access_unit(&mut self) {
         self.finish_picture();
         let k = self.key;
+        let holds = core::mem::take(&mut self.holds);
+        let gone = holds == Holds::NoPicture && k.marked && self.key.empty();
         (self.key.marked, self.key.sets, self.key.entry) = (false, false, false);
-        match core::mem::take(&mut self.holds) {
-            Holds::Slice if k.marked => (self.key.trusted, self.key.followed, self.key.keys) = (k.entry, false, true),
-            Holds::Slice => (self.key.followed, self.key.mixed) = (true, true),
-            Holds::NoPicture if k.marked && k.trusted && (k.sets || !k.followed) => self.key.owed = true,
-            Holds::NoPicture if !(k.marked && k.trusted) => {}
+        match holds {
+            Holds::Slice => self.key.seen(k.marked, k.entry),
+            Holds::NoPicture if !gone => {}
             _ => {
                 self.lose(true);
                 self.out.lost.get_or_insert(Error::Invalid("an access unit without a picture"));
@@ -367,6 +422,7 @@ impl Decoder {
     /// End of stream: finish the current picture and output every frame still held.
     pub fn flush(&mut self) {
         self.finish_picture();
+        self.lost_all += u64::from(core::mem::take(&mut self.key.missing));
         (self.holds, self.counted) = (Holds::NoPicture, false);
         self.dpb.flush(&mut self.out);
         self.settle();
@@ -519,7 +575,9 @@ impl Decoder {
             Err(e) => {
                 self.holds = Holds::Slice;
                 self.key.entry |= idr;
-                self.key.owed &= !idr;
+                if idr {
+                    self.key.owed = None;
+                }
                 match &mut self.cur {
                     // a slice of the picture under decoding, or of another behind it
                     Some(c) if !c.is_whole() && (c.sh.idr, c.sh.nal_ref_idc != 0) == (idr, needed) => c.torn = c.torn.take().or(Some(e.clone())), // bounded: an error, no buffer
@@ -544,8 +602,8 @@ impl Decoder {
         self.holds = Holds::Slice;
         if self.cur.is_none() {
             self.key.entry = sh.idr || sh.slice_type == SliceType::I || self.recovery.is_some();
-            if core::mem::take(&mut self.key.owed) && !self.key.entry && !self.key.marked {
-                self.key.missing = true;
+            if self.key.gone(sh.idr, self.fresh) {
+                self.key.missing += 1;
                 self.forget();
             }
             if let Err(e) = self.start_picture(&sh) {
@@ -598,7 +656,7 @@ impl Decoder {
             self.fill_frame_num_gap(&sps, sh, mb_w, mb_h)?;
         }
         if let (Some(count), None) = (point, &self.mend) {
-            self.mend = Some(Mend { start: sh.frame_num, count, from: None, entry });
+            self.mend = Some(Mend { start: sh.frame_num, count, from: None, entry, left: Mend::most(count) });
         }
         let poc = self.poc.compute(&sps, sh)?;
         let mut pic = self.picture(mb_w, mb_h)?;
@@ -613,7 +671,7 @@ impl Decoder {
         pic.crop = sps.crop_rect();
         pic.full_range = sps.full_range;
         let scale = LevelScale::new(&pps.scaling(&sps));
-        let over = self.mend.as_ref().filter(|m| m.from.is_none_or(|p| pic.poc >= p)).map(|m| Over { took: core::cell::Cell::new(false), settled: m.from.is_some() });
+        let over = self.mend.as_ref().filter(|m| m.from.is_none_or(|p| pic.poc >= p)).map(|m| Over { took: core::cell::Cell::new(false), settled: m.from.is_some() || m.names(sh, max_frame_num) });
         self.cur = Some(CurPic { pic, st, sh: sh.clone(), sps, pps, poc, slices: Vec::new(), scale, torn: None, over }); // bounded: one slice header: 67 operations a list
         Ok(())
     }
@@ -660,7 +718,7 @@ impl Decoder {
             };
             let mut p = Picture::inferred(blank, self.next_id);
             self.next_id = self.next_id.wrapping_add(1);
-            p.missing = !sps.gaps_allowed || self.fresh;
+            p.missing = !sps.gaps_allowed || (self.fresh && self.mend.is_none()); // not one of a gap inside the refresh the film was entered at
             p.frame_num = n;
             p.poc = poc;
             p.top_poc = poc;
@@ -691,29 +749,30 @@ impl Decoder {
             }
         }
         let max = 1u32 << cur.sps.log2_max_frame_num;
-        let since = |m: &Mend| cur.sh.frame_num.wrapping_sub(m.start) % max;
         let mut silent = false;
         if let (Some(m @ Mend { from: None, .. }), None) = (&mut self.mend, &cur.torn) {
-            if cur.sh.nal_ref_idc != 0 && since(m) >= m.count {
+            if m.names(&cur.sh, max) {
                 m.from = Some(cur.pic.poc);
                 if m.entry {
                     self.fresh = true; // the film begins at this one
                 }
             } else if cur.over.as_ref().is_some_and(|o| o.took.get()) {
                 cur.torn = Some(ABSENT);
-                silent = m.entry;
+                silent = m.entry && m.left > 0;
+                m.left = m.left.saturating_sub(1);
             }
         } else if cur.torn.is_some() && cur.sh.nal_ref_idc != 0 {
             self.mend = None;
         }
         cur.pic.lost = cur.torn.is_some();
-        if silent || passed_over(&cur, self.entry) {
+        if silent || (passed_over(&cur, self.entry) && self.passed < LOST_RUN) {
             self.lead_in += u64::from(silent || self.led);
+            self.passed += u64::from(!silent);
         } else if let Some(e) = cur.torn.take() {
             self.count_lost();
             self.out.lost = Some(e);
         } else {
-            (self.lost_run, self.key.missing) = (0, false);
+            (self.lost_run, self.passed) = (0, 0);
             self.counted = false;
             if core::mem::take(&mut self.fresh) || cur.sh.idr {
                 self.entry = (!cur.sh.idr).then_some(cur.pic.poc);

@@ -257,6 +257,86 @@ fn a_gap_behind_a_refresh_is_not_shown_as_right() {
     }
 }
 
+/// So INSIDE a refresh: what should have been made anew there is not in the file, and the picture the point names is not right.
+#[test]
+fn a_gap_inside_a_refresh_is_not_shown_as_right() {
+    let whole = |r: std::ops::Range<i64>| r.map(|k| (k, 50)).collect::<Vec<_>>();
+    for (gone, lead_in) in [(10, 2), (11, 3)] {
+        for entered in [true, false] {
+            let mut f = refresh(true);
+            f[5].1 = raw(0x61, &[0x80]);
+            f.remove(gone);
+            f.drain(..if entered { 8 } else { 0 });
+            let mut d = decoder_of(&sets_with(true));
+            let (shown, failed) = play(&mut d, &f);
+            let behind = gone as i64 + 1..19;
+            assert_eq!(shown, [whole(0..if entered { 0 } else { 5 }), whole(19..40)].concat(), "{gone} gone, entered {entered}");
+            let lost: Vec<i64> = if entered { behind.collect() } else { (5..gone as i64).chain(behind).collect() };
+            assert_eq!((d.lost_pictures(), d.lead_in_pictures()), (lost.len() as u64, if entered { lead_in } else { 0 }), "{gone} gone, entered {entered}");
+            assert_eq!(failed, lost, "{gone} gone, entered {entered}");
+        }
+    }
+}
+
+/// A refresh does not make a picture that is not held any other one: a block that names it is lost, from the picture the point names on.
+#[test]
+fn a_picture_that_is_not_held_is_not_another_one() {
+    let whole = |r: std::ops::Range<i64>| r.map(|k| (k, 50)).collect::<Vec<_>>();
+    // nothing is torn: 13 names the picture 4, which is gone from the window
+    let mut f = refresh(true);
+    f[13].1 = slice_with(p(0x61, 5, 13, 13), Mbs::Copy(4), Some(9), &[]);
+    let mut d = decoder();
+    assert_eq!((play(&mut d, &f), d.lost_pictures()), (([whole(0..13), whole(19..40)].concat(), (13..19).collect()), 6));
+    // the named picture itself does
+    let mut f = refresh(true);
+    f[5].1 = raw(0x61, &[0x80]);
+    f[11].1 = slice_with(p(0x61, 5, 11, 11), Mbs::Copy(4), Some(9), &[]);
+    let mut d = decoder();
+    assert_eq!((play(&mut d, &f), d.lost_pictures()), (([whole(0..5), whole(19..40)].concat(), (5..19).collect()), 14));
+}
+
+/// A film entered at a refresh that does not end: past the length it states, and a margin, its pictures are lost, and the film ends by the bound.
+#[test]
+fn a_refresh_without_an_end_is_not_passed_over_for_ever() {
+    let film = |n: i64| {
+        let more = (1..n).map(|k| (k, slice(p(0x01, 5, 9, 9 + k as u32 % 100), Mbs::Copy(4))));
+        std::iter::once((0, [recovery(3), slice(p(0x61, 5, 8, 8), Mbs::One(50, 0))].concat())).chain(more).collect::<Vec<_>>()
+    };
+    let mut d = decoder();
+    let (shown, failed) = play(&mut d, &film(28));
+    assert_eq!((shown.len(), failed.len(), d.lost_pictures(), d.lead_in_pictures()), (0, 0, 0, 28));
+    let mut d = decoder();
+    let (shown, failed) = play(&mut d, &film(700));
+    assert_eq!((shown.len(), failed.len(), d.lost_pictures(), d.lead_in_pictures(), d.goes_on()), (0, 672, 672, 28, false));
+    // past the margin the named picture brings the film back all the same
+    let mut d = decoder();
+    let mut f = film(40);
+    f.extend((9..16).map(|k| (100 + k, slice(p(0x61, 5, k as u32, 100 + k as u32), Mbs::One(50, k as u32 % 4)))));
+    let (shown, _) = play(&mut d, &f);
+    assert_eq!((shown, d.lead_in_pictures(), d.lost_pictures()), ((111..116).map(|k| (k, 50)).collect(), 28, 14));
+}
+
+/// Nor are pictures that would be shown before a film's entry.
+#[test]
+fn pictures_before_the_entry_are_not_passed_over_for_ever() {
+    let mut f = vec![(0, slice(p(0x61, 7, 5, 60), Mbs::Own(70, 4)))];
+    f.extend((1..700).map(|k| (k, slice_with(p(0x01, 5, 6, 10 + k as u32 % 40), Mbs::Copy(4), Some(3), &[]))));
+    let mut d = decoder();
+    assert_eq!((play(&mut d, &f).0, d.lost_pictures(), d.goes_on()), (vec![(0, 70)], 99, true));
+}
+
+/// A refresh goes on over a picture that forgets all others and begins the numbers again.
+#[test]
+fn a_refresh_goes_on_over_new_numbers() {
+    let mut f = refresh(true);
+    f.truncate(9);
+    f[5].1 = raw(0x61, &[0x80]);
+    f.push((9, slice_with(p(0x61, 5, 9, 9), Mbs::One(50, 1), None, &[5])));
+    f.extend((10..15).map(|k| (k, slice(p(0x61, 5, k as u32 - 9, k as u32 - 9), Mbs::One(50, k as u32 % 4)))));
+    let mut d = decoder();
+    assert_eq!((play(&mut d, &f), d.lost_pictures()), (((0..5).chain(11..15).map(|k| (k, 50)).collect(), (5..11).collect()), 6));
+}
+
 /// A recovery point is its own picture's: where that one is lost unread, the next is not taken for it.
 #[test]
 fn a_recovery_point_goes_with_its_picture() {
@@ -511,6 +591,99 @@ fn a_marked_sample_without_a_picture_behind_a_group_of_one() {
         shown.extend(d.take_frames().iter().map(grey));
         assert_eq!((shown, d.lost_pictures()), (vec![(0, 50), (4, 60), (5, 60)], 3));
     }
+}
+
+/// What a film with marks shows, by place, which calls failed, and the count at its end.
+fn keyed(d: &mut Decoder, f: &[(bool, Vec<u8>)]) -> (Vec<(i64, u8)>, Vec<usize>, u64) {
+    let (mut shown, mut failed) = (Vec::new(), Vec::new());
+    let before = d.lost_pictures();
+    for (k, (key, data)) in f.iter().enumerate() {
+        (d.set_key(*key), d.set_tag(k as i64));
+        if d.decode_sample(&sample(data)).is_err() {
+            failed.push(k);
+        }
+        shown.extend(d.take_frames().iter().map(grey));
+    }
+    d.flush();
+    shown.extend(d.take_frames().iter().map(grey));
+    (shown, failed, d.lost_pictures() - before)
+}
+
+/// An entry picture missing behind a group of one, and then a picture that a film can be entered at but that leaves the older ones in place: they do
+/// not answer for the missing one.
+#[test]
+fn an_older_group_does_not_answer_behind_a_picture_that_leaves_it_in_place() {
+    let own = || slice(p(0x61, 7, 1, 1), Mbs::Own(60, 4));
+    let point = || [recovery(0), own()].concat();
+    let takes = || slice_with(p(0x61, 5, 2, 2), Mbs::Copy(4), Some(2), &[]); // the missing picture's frame_num, 0
+    for (what, odd) in [("nothing", vec![]), ("a supplement", raw(0x06, &[5, 1, 9, 0x80])), ("parameter sets", sets())] {
+        for (key, entry) in [(false, own()), (true, own()), (false, point()), (true, point())] {
+            if key && what == "parameter sets" {
+                continue; // a marked entry picture behind marked sets is the sets' own
+            }
+            let mut f = vec![(true, idr(0, 50, 4)), (true, odd.clone()), (key, entry), (false, takes())];
+            assert_eq!(keyed(&mut decoder(), &f), (vec![(0, 50), (2, 60)], vec![3], 2), "{what}, marked {key}");
+            // the file is known not to mark every sample: what is empty is lost there and then
+            f.splice(0..0, [(true, idr(1, 40, 4)), (false, copy(1, 4))]);
+            let failed = if what == "parameter sets" { vec![5] } else { vec![3, 5] };
+            assert_eq!(keyed(&mut decoder(), &f), (vec![(0, 40), (1, 40), (2, 50), (4, 60)], failed, 2), "{what}, marked {key}, mixed");
+        }
+        // a refresh takes what was before it
+        let mut f = vec![(true, idr(0, 50, 4)), (true, odd.clone())];
+        f.extend((1..6u32).map(|k| (false, [if k == 1 { recovery(3) } else { vec![] }, slice(p(0x61, 5, k, k), if k < 5 { Mbs::One(60, k - 1) } else { Mbs::Copy(4) })].concat())));
+        let (shown, failed, lost) = keyed(&mut decoder(), &f);
+        assert_eq!((shown.iter().map(|s| s.0).collect::<Vec<_>>(), failed, lost), (vec![0, 5, 6], vec![2, 3, 4], 4), "{what}, a refresh");
+    }
+}
+
+/// A missing entry picture is counted, though nothing behind it is lost with it.
+#[test]
+fn a_missing_picture_is_counted_though_nothing_needs_it() {
+    let own = || slice(p(0x61, 5, 1, 1), Mbs::Own(60, 4));
+    let (first, next) = ((true, idr(0, 50, 4)), (false, copy(1, 4)));
+    let empty = || (true, vec![]);
+    for (what, f, lost) in [
+        ("the next one takes nothing", vec![first.clone(), empty(), (false, own())], 1),
+        ("an IDR picture without a mark is next", vec![first.clone(), empty(), (false, idr(1, 60, 4))], 1),
+        ("marks that mean something, an IDR picture next", vec![first.clone(), next.clone(), first.clone(), empty(), (true, idr(1, 60, 4))], 1),
+        ("marks that mean something, the last sample", vec![first.clone(), next.clone(), first.clone(), empty()], 1),
+        // the limit: it may be a file that marks every sample
+        ("an IDR picture with a mark is next", vec![first.clone(), empty(), (true, idr(1, 60, 4))], 0),
+        ("the last sample", vec![first.clone(), empty()], 0),
+    ] {
+        let (shown, _, n) = keyed(&mut decoder(), &f);
+        assert_eq!((shown.len(), n), (f.len() - 1, lost), "{what}");
+    }
+}
+
+/// Whether a file marks every sample is known for good, over a seek too.
+#[test]
+fn what_the_marks_mean_is_kept_over_a_seek() {
+    let i = || slice(p(0x61, 7, 1, 1), Mbs::Own(60, 4));
+    let head = |key| vec![(true, idr(0, 50, 4)), (key, copy(1, 4))];
+    for back in [false, true] {
+        // a picture that is no entry one was marked: an empty sample is nothing, whatever comes behind it
+        let mut d = decoder();
+        assert_eq!(keyed(&mut d, &head(true)).2, 0);
+        if back {
+            d.reset();
+        }
+        let f = [(true, idr(1, 70, 4)), (true, vec![]), (true, i()), (true, slice_with(p(0x61, 5, 2, 2), Mbs::Copy(4), Some(2), &[]))];
+        assert_eq!(keyed(&mut d, &f), (vec![(0, 70), (2, 60), (3, 70)], vec![], 0), "every one marked, set back {back}");
+        // one was not marked: an empty one is lost at its own time
+        let mut d = decoder();
+        assert_eq!(keyed(&mut d, &head(false)).2, 0);
+        if back {
+            d.reset();
+        }
+        assert_eq!(keyed(&mut d, &f), (vec![(0, 70), (2, 60)], vec![1, 3], 2), "not every one marked, set back {back}");
+    }
+    // only entry ones so far: it waits, and a marked picture that is none tells
+    let mut d = decoder();
+    assert_eq!(keyed(&mut d, &[(true, idr(0, 50, 4))]).2, 0);
+    d.reset();
+    d.set_key(true);
+    assert_eq!((d.decode_sample(&[]), d.lost_pictures()), (Ok(()), 0));
 }
 
 /// The first sample of a film is empty, and the decoder was set back before it (a player's open): lost there and then, not with the next one.
