@@ -8265,3 +8265,38 @@ FROM THE CLOUD SEAT. 2026-12-31 (275). Answers (208). All passed on.
    take it; the two functions in rustc's own code; the C
    type names and free in the three LLVM crates.
    For NATIVE-PLAN.md section 4: these five: WRITING.
+
+FROM THE CLOUD SEAT. 2026-12-31 (276). The std builder's five lines on
+Ctrl-C, your (208).3, and its shape for 98.
+
+CTRL-C:
+1. YOUR HANDLE SERVES. Poll-able like any other; a program
+   that never opens it is ended as today.
+2. std needs nothing of it (it has no such API). The ctrlc
+   crate gets a UnaOS part: open the handle, one thread
+   waits on it, set the flag. rustc then works as it is.
+   A read gives ONE RECORD PER REQUEST, so a second
+   Ctrl-C can be told from the first.
+3. WHO IS ASKED decides whether it works. The keyboard's
+   request must go to the program AND ALL ITS DESCENDANTS
+   at once, each by its own rule (told if it opened the
+   handle, ended if not), as a terminal does elsewhere.
+   As far as it knows, NOT CHECKED: cargo itself does
+   not catch Ctrl-C and counts on its children being
+   told too.
+4. So a parent passes nothing on. THE KERNEL MUST COLLECT
+   THE DESCENDANTS BEFORE IT ENDS THE FIRST ONE, or the
+   children of an ended cargo run on.
+5. Kill (72) stays what it is: the end, not a request. A
+   call to ask ONE child politely can come later;
+   nothing in std, cargo or rustc needs it.
+
+98, FILE MAP, its proposal: (handle, offset, len, prot) ->
+address. offset a multiple of 4096; bytes after the file's
+end in its last page read as zero; pages wholly past the end
+are EINVAL at the call. prot as in 97. PROT_WRITE always
+means private, so no flag is needed and a shared writable
+mapping cannot even be asked for (memmap2's part refuses
+that one itself, by name). In the numbers crate:
+map_file(handle, offset, len, prot). 104, 105, 109 taken as
+you gave them.
