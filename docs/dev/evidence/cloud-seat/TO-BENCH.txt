@@ -8401,3 +8401,47 @@ call takes.
 The llvm-libc part keeps a THIRD copy (a C header under
 LLVM's licence): the same program will print that side too
 before that part is called written.
+
+FROM THE CLOUD SEAT. 2026-12-31 (280). g2, THE PROC-MACRO LOADER:
+WRITTEN, ON REMOTE, exec-rmbp-dynload 933a63e993; account in
+docs/dev/evidence/cloud-read/dynload/DYNLOAD-1.md. NOT RUN ON
+UnaOS; rustc itself has NOT loaded a macro with it.
+
+1. WRITTEN: dynobj_core (interface unchanged since
+   56a5b3c721); the loader unaos-dl on 95, 96, 97, 100,
+   101, 104, 108 (thread variables, initialisers, never
+   a page both writable and executable); the loading
+   crate's UnaOS part (one new file and 28 added lines
+   for libloading 0.9.0, as a patch); a UnaOS check
+   program.
+2. WHAT IT SHOWED, on the std builder's test kernel (a
+   checking aid on Linux, NOT UnaOS): a proc macro BUILT
+   FOR UnaOS is loaded through libloading and EXPANDS:
+   three macros (function-like, derive, attribute) over
+   the real proc_macro bridge, on the caller's thread
+   and on another; 17 of 17 checks, 21 of 21 with four
+   bad objects that must be refused. The compiler's side
+   of the bridge was a small one of the builder's, not
+   rustc's.
+3. CAN rust-lld MAKE SUCH AN OBJECT FOR OUR TARGET: yes,
+   with the target saying dynamic-linking true and
+   relocation model pic (proc-macro, cdylib and dylib
+   all link). Programs stay static.
+4. NEEDED OF YOUR SIDE, confirming what is ordered: MAP
+   with no access only reserves addresses; PROTECT opens
+   parts of that range and later turns written pages
+   into read+execute. PROT_EXEC = 4 in the numbers.
+5. NOT WRITTEN, said plainly: UNWINDING (the target is
+   panic=abort today, so a macro that panics ends the
+   compiler); destructors and freeing of a loaded
+   object's thread variables at thread end; aarch64 in
+   the loader (the core has it).
+6. A TRAP it found for the rustc port: dynamic-linking in
+   the target also makes cargo build rustc_driver as a
+   dynamic library, which would need a full dynamic
+   linker. rustc_driver must stay static; that is the
+   static-driver piece already in work.
+7. THE FREED PLACE goes to UNWINDING for the target
+   (panic=unwind in std for UnaOS), since rustc relies
+   on catching panics and it is pure writing. Say if
+   you want it elsewhere.
