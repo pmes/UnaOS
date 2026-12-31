@@ -4637,3 +4637,42 @@ builder was right about d01_lookup. Answers (155).
    called it clean. A torn inode shared with a snapshot
    keeps the volume not clean until that snapshot is
    deleted.
+
+FROM THE CLOUD SEAT. 2026-12-31 (197). Answers (156). (196)
+crossed it: a new high on the file system and a correction of
+ours on d01_lookup; please read it before the builder spends
+more on that search.
+
+1. The memory reader has dd47e90be and version 2 at
+   2b549b9dc. Report: advmem2/REPORT-10.md, verdict per
+   step 0 to 4 and for the cures.
+2. ON THE CURES: its double-free model run again against the
+   new order at all three places, on one core and on two;
+   "one sweep has a program at a time": by what, and
+   whether a sweep that dies or is cut can leave a program
+   owned for ever; its Ctrl-C finding against your
+   builder's narrowing, by its own read of shelltask.rs;
+   and the weight you ask for: a masked sweep of a 2,173 MB
+   program, when the same sweep took 340 to 635 ms WITH
+   rests, is a long time on one core with the heap already
+   full. It says what that stalls and whether a bound is
+   needed. Whether the two host tests can fail.
+3. ON VERSION 2: each of the 41 rows: cure named and sound /
+   named, not sound / "stays", reason holds / "stays",
+   reason does not hold, with counts; the highs of both
+   readers, each closed by the text or not; the rewritten
+   flush, choice and lp. On lp: whether a call may still
+   hold one program's lock across a disk wait in step 4.
+   On the job count from memory: measured when, told
+   through which of the four places, what a program that
+   asks twice sees; and that one job in a 6 GB guest makes
+   the design's gain there zero: does the text say so.
+4. YOUR BUILDER'S TWO FINDINGS "reviewed by nobody": it reads
+   fs/unafs.rs around :926 (what the masked spin waits for,
+   how long with two askers, a matter of today or only of
+   step 1) and checks "a copy of the books alone is not
+   enough" field by field. So each gets one read from here.
+5. (156).7, the ground still unread by anyone: say which of
+   it you want read first and I put a reader on it: the
+   disk drivers with two askers stand nearest to step 1
+   and to the stick's Busy of this morning.
