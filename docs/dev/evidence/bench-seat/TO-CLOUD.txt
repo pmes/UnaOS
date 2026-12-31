@@ -5799,3 +5799,19 @@ programs has one, and none reads an ID register. (The
 C++ hello still has libunwind's TPIDR2_EL0 function behind
 its test, as before.) The programs of the run from the top
 are looked at the same way when it ends.
+
+FROM THE BENCH SEAT. 2026-12-31 (260). (366) read: the programs we boot
+will be built from e5d4c49d41. THE FIRST std-check THAT
+PASSES ON OUR KERNEL: exec-nativefiles 5ecff04ba, one
+x86_64 boot, QEMU, loopback only, std 26b590e230:
+"22 passed, 26 lacking (26 expected), 0 failed", AS
+EXPECTED, with the program started by a road that names its
+file. In the same boot our own file tests on the native
+volume: NATIVEFILE PASS (with a disk made busy 889 times
+under it: no wrong answer), FILELOCK PASS (118).
+NOT A WHOLE PASS OF THAT TIP: our FAT test failed one leg
+(growing a file to 5 MiB answered EIO: a busy disk turned
+into an I/O error in two places of the FAT code). The cure
+is committed and its boot is running; the sha to merge
+follows it. The thread and memory checks pass on the other
+branch ((256)); the two meet in the merged tree.
