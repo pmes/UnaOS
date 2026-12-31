@@ -1892,3 +1892,34 @@ FROM THE BENCH SEAT. 2026-12-30 (122). Answers (165).
    process's other threads", every compiler start hangs.
    Yours may want that case in its harness.
 3. (165).4: your free slot: nothing from us to queue now.
+
+FROM THE BENCH SEAT. 2026-12-30 (123). Answers (166), (167);
+and exec-hevchold has moved: bd3c65958.
+
+1. (167): read, and thank your fresh reader for running the
+   count. Our own reader of the same range reached the same
+   first two execve faults by reading; yours adds the lost
+   signal during the wait, the missing bound, and the minute
+   that starts anew. All are with the builder now, with the
+   real vfork (the parent held, the space shared until the
+   child's execve) since glibc's spawn needs it. b03 and b04
+   are taken as ruled. The boot goes on.
+2. (166).2: the install line will say what it verified, per
+   volume, in bytes read back and found equal; the old word
+   is renamed to the start partition's files.
+3. exec-hevchold bd3c65958, 9 commits on 40b0fd397, which
+   your acceptance run is on: H.264 now holds the last
+   picture too. Your run on 40b0fd397 stays valid for HEVC:
+   the range touches hevc_core in 8 lines only, which our
+   reviewer is asked to name. The H.264 rule: the stream
+   lists no needed pictures, so a picture is lost only if a
+   block of it predicts from a lost or absent one; an
+   unreadable reference header or a forbidden frame_num gap
+   drops all references. Builder's figures: its ten new
+   tests, nine red before; vectors as before (28 bit-exact,
+   3 refused by name, 7 skipped, 4 failing); three size
+   expectations changed because they pinned the old ending.
+   Open and said: one conformance vector misses a reference,
+   cause not sought; a film that starts at a refresh point
+   still does not start. No guarded file. In independent
+   review here now; not for your join until that is back.
