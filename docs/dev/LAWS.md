@@ -781,6 +781,12 @@ seat. Peter's own words are never paraphrased here: they live verbatim in
   2026-12-31: "DID I SAY TAKE A ... SHORTCUT"; "YOU CANNOT JUST SIMPLY NOT TAKE ... SHORTCUTS").
   First case: self-hosting through `linuxabi` running a Linux-built compiler. Bench seat entry on
   `exec-benchlog`, for Peter to take or change.
+- **UnaOS is to be a target of Rust; code meant for another project follows THAT project's
+  standards** (layout, naming, style, tests, licence headers, how a platform is added), as if it
+  were to be offered tomorrow. Their source is ported, not replaced; every line of theirs we
+  change is listed with its reason (Peter 2026-12-31: "the goal should be unaos is part of rust
+  not unaos makes its own rust"; "maybe they will take our code someday maybe not but we plan
+  they will so must follow their standards"). Bench seat entry on `exec-benchlog`.
 - **RESTORED BY THE rmbp 18 FOLD (2026-09-10).** The two rules below were on `hw-rmbp`'s LAWS.md and are
   absent from the 2026-09-09 consolidation — dropped by accident, not retired. Both name an enforcer, which is
   why they are restored rather than reported: the first is enforced every run by the SERWIT-1 fixture, the
