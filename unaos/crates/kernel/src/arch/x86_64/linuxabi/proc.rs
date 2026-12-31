@@ -155,7 +155,8 @@ pub fn clone(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, a: [u64; 6]) ->
 /// lie in the 512 KiB of the stack that a program starts with, and count as its memory (SR10805). Linux allows a quarter of the stack's limit, 2 MiB
 /// of the usual 8: here those 512 KiB are mapped at once and hold it all, so 2 MiB would cost each program, however small, as much more memory.
 const ARG_BYTES: usize = 384 << 10;
-/// What one string may have with its end: Linux's `MAX_ARG_STRLEN`, 32 pages (SR11160). A `sh -c` line of a build is one string.
+/// What one string may have with its end: Linux's `MAX_ARG_STRLEN`, `PAGE_SIZE * 32` (`include/uapi/linux/binfmts.h`), over it E2BIG (SR11160). A
+/// `sh -c` line of a build is one string.
 const ARG_ONE: usize = 32 * 4096;
 
 /// The strings at `va`; `left` is what may still be taken.
