@@ -375,7 +375,9 @@ pub fn dry_run(out: &mut dyn FnMut(&str), want: Option<&str>) -> Option<Probe> {
                 "install ssd (dry run, nothing written): ahci:{} {} sectors={} gpt={} verdict={}",
                 p.port, p.model, p.sectors, p.gpt, p.verdict.tag()
             ));
-            out(&alloc::format!("  plan: {}", plan));
+            if beside.is_ok() || !matches!(p.verdict, Verdict::Stranger(_)) {
+                out(&alloc::format!("  plan: {}", plan)); // a refusal is said once, below
+            }
             if matches!(p.verdict, Verdict::Stranger(_)) { print_beside(&p, &beside, out); } else {
                 print_plan(&p, out);
                 #[cfg(feature = "ahci-write")]
@@ -729,7 +731,7 @@ fn write_ssd_inner(out: &mut dyn FnMut(&str), force: bool, _confirm: Option<&str
         stage("guard", "refused (a SATA disk is in use)");
         return oc(false, false, &why);
     }
-    #[cfg(feature = "ahciroot")] if let (Verdict::Stranger(why), Some(tok)) = (&p.verdict, _confirm) { if tok == stranger_token(port, p.sectors).as_str() { serial_println!("[install] target=ahci:{} verdict=stranger CONFIRMED by the operator token — the disk will be erased (R25: the operator's word, typed)", port); p.verdict = Verdict::Confirmed(why.clone()); } } // AHCIROOT (B332)
+    #[cfg(feature = "ahciroot")] if let (Verdict::Stranger(why), Some(tok)) = (&p.verdict, _confirm) { if tok == stranger_token(port, p.sectors).as_str() { serial_println!("[install] target=ahci:{} verdict=stranger CONFIRMED by the operator token — {} (R25: the operator's word, typed)", port, if dry { "dry run, nothing is erased" } else { "the disk will be erased" }); p.verdict = Verdict::Confirmed(why.clone()); } } // AHCIROOT (B332)
     serial_println!(
         "[install] target=ahci:{} model={} sectors={} gpt={} verdict={} saw={}",
         p.port, p.model, p.sectors, p.gpt, p.verdict.tag(), p.saw
@@ -2061,6 +2063,9 @@ fn print_beside(p: &Probe, beside: &Result<BesidePlan, String>, out: &mut dyn Fn
         Err(why) => {
             serial_println!(":: INSTALL4: beside port={} reason={} -> REFUSED ::", p.port, beside_reason(why));
             serial_println!("[install] beside refused: {}", why);
+            if beside_reason(why) == "beside-present" {
+                return out(&alloc::format!("  {} This version cannot install it a second time next to another system.", ALREADY));
+            }
             out(&alloc::format!("  beside: REFUSED — {}", why));
         }
     }
