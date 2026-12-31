@@ -3142,6 +3142,13 @@ impl<D: BlockDevice> UnaFS<D> {
         Self::read_inode_via(&mut self.device, &self.fresh_held, bc, &self.imap, id)
     }
 
+    /// An inode and the blocks that hold its own metadata (fsck's walk).
+    pub(crate) fn read_inode_index(&mut self, id: u64) -> Result<(Inode, ExtentList), FileSystemError> {
+        self.read_gate()?;
+        let bc = self.superblock.block_count;
+        Self::read_inode_full_via(&mut self.device, &self.fresh_held, bc, &self.imap, id)
+    }
+
     /// Read an Inode by LOGICAL id, resolving the id through an EXPLICIT inode
     /// map rather than `self.imap`. The single physical read primitive shared by
     /// the live mount (`imap == self.imap`) and a retained-root
@@ -3222,6 +3229,7 @@ impl<D: BlockDevice> UnaFS<D> {
                 if inode.chunks.len() as u64 != t.total_extents {
                     return Err(FileSystemError::CorruptVolume("indirect extent count"));
                 }
+                Self::no_hole(&t.index, t.overflow_len)?;
                 t.index
             }
         };
@@ -3233,9 +3241,22 @@ impl<D: BlockDevice> UnaFS<D> {
             if inode.versions.len() as u64 != store.len {
                 return Err(FileSystemError::CorruptVolume("versions payload short"));
             }
+            Self::no_hole(&store.index, store.len)?;
             index.extend(store.index.iter().cloned());
         }
         Ok((inode, index))
+    }
+
+    /// FSCKFREE (SR10912): an inode's own metadata has no holes. The reader fills one with zeros, and zeros decode as pieces.
+    pub(crate) fn no_hole(index: &ExtentList, len: u64) -> Result<(), FileSystemError> {
+        let mut at = 0u64;
+        for e in index {
+            if e.logical_offset != at {
+                break;
+            }
+            at = at.saturating_add(e.length);
+        }
+        if at < len { Err(FileSystemError::CorruptVolume("inode metadata has a hole")) } else { Ok(()) }
     }
 
     /// Read the INDIRECT INDEX extents of the inode at physical block `pb`
@@ -3270,6 +3291,10 @@ impl<D: BlockDevice> UnaFS<D> {
         let idx = inode.id as usize;
         if idx >= self.imap.len() {
             return Err(FileSystemError::CorruptVolume("inode id beyond map"));
+        }
+        // FSCKFREE (SR10912): written back, the short list would be the only one, and a repair would free what it lost.
+        if inode.unread {
+            return Err(FileSystemError::CorruptVolume("damaged inode record: it is not rewritten"));
         }
         let old = self.imap[idx];
 
@@ -5186,7 +5211,18 @@ impl<D: BlockDevice> UnaFS<D> {
     /// attributes, its data, its versions, its spill index, its inode block) and clear its inode-map slot. Stages only;
     /// the frozen view keeps the committed tree's blocks until the flip. Shared by [`unlink`](Self::unlink) and
     /// [`replace_fresh`](Self::replace_fresh), so a replaced inode is released exactly as an unlinked one.
+    ///
+    /// FSCKFREE (SR10912): of an inode that was not read whole only its own block is released. The rest stays counted until a
+    /// repair, on a volume where every other record is read whole, shows that nobody owns it.
     fn release_inode(&mut self, inode: &Inode, inode_id: u64) -> Result<(), FileSystemError> {
+        if inode.unread {
+            let pb = self.imap.get(inode_id as usize).copied().unwrap_or(0);
+            if pb != 0 {
+                self.free_block(pb);
+            }
+            self.imap_clear(inode_id);
+            return Ok(());
+        }
         for extents in inode.large_attributes.values() {
             self.decref_extents(extents);
         }
@@ -5751,6 +5787,13 @@ impl<D: BlockDevice> UnaFS<D> {
         imap_block: u64,
         imap_leaves: u64,
     ) -> Result<Vec<u64>, FileSystemError> {
+        Ok(self.snapshot_reach_seen(imap_block, imap_leaves)?.0)
+    }
+
+    /// [`snapshot_reach`](Self::snapshot_reach), and whether every inode in it was read whole. FSCKFREE (SR10912): one that was
+    /// not gives its own block only, so no list of blocks to free is ever made from it.
+    pub(crate) fn snapshot_reach_seen(&mut self, imap_block: u64, imap_leaves: u64) -> Result<(Vec<u64>, bool), FileSystemError> {
+        let mut whole = true;
         let block_count = self.superblock.block_count;
         // UNAFSMAP: the retained map's own shape (a snapshot taken before a
         // v6 → v7 migration keeps its legacy map) — sniffed off its top node.
@@ -5777,6 +5820,10 @@ impl<D: BlockDevice> UnaFS<D> {
                 // blocks — a snapshot references every block its root reaches,
                 // and missing either would let a later drop free live storage.
                 let (inode, index) = Self::reconstruct_inode(&mut self.device, &self.fresh_held, block_count, &ib)?;
+                if inode.unread {
+                    whole = false;
+                    continue;
+                }
                 Self::push_extent_blocks(&inode.chunks, block_count, &mut blocks)?;
                 Self::push_extent_blocks(&index, block_count, &mut blocks)?;
                 for extents in inode.large_attributes.values() {
@@ -5797,7 +5844,7 @@ impl<D: BlockDevice> UnaFS<D> {
                 }
             }
         }
-        Ok(blocks)
+        Ok((blocks, whole))
     }
 
     /// Append every block an extent list covers to `out`, bounded to the

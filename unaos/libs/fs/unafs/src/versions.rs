@@ -216,6 +216,9 @@ pub fn decode_ring(b: &[u8]) -> Result<Vec<VersionEntry>, FileSystemError> {
         }
         ring.push(VersionEntry { seq, mtime, size, kept, extents });
     }
+    if at != b.len() {
+        return Err(FileSystemError::CorruptVolume("versions ring has a tail")); // FSCKFREE (SR10912): a version nobody counted
+    }
     Ok(ring)
 }
 
@@ -495,6 +498,9 @@ impl<D: BlockDevice> UnaFS<D> {
     /// there gets a new number, so an (inode, seq) pair names one version. Past the ring cap that file's own oldest versions
     /// go, counted in `versions_dropped`, never `versions_permitted`. `old.versions` is emptied too.
     pub(crate) fn versions_carry(&mut self, old: &mut Inode, new_id: u64, keep: bool) -> Result<(), FileSystemError> {
+        if old.unread {
+            return Ok(()); // FSCKFREE (SR10912): no block changes hands on a record not read whole
+        }
         let theirs = decode_ring(&old.versions)?;
         let keep = keep && old.kind == FileKind::File && (old.size > 0 || !old.chunks.is_empty());
         if theirs.is_empty() && !keep {

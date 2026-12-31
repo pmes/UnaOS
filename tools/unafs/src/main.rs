@@ -683,6 +683,18 @@ fn sync_warm(fs: &mut FileSystem, plan: &[DirPlan]) -> Result<(RunReport, usize)
     Ok((r, skipped))
 }
 
+/// FSCKFREE (SR10912): what keeps a repair from writing, and the one way on.
+fn print_damage(r: &unafs::fsck::FsckReport) {
+    if !r.short_blocks.is_empty() {
+        println!("  counted too low      : {}", r.short_blocks.len());
+    }
+    if r.in_doubt() {
+        println!("  damaged inodes       : {:?} (snapshots {:?})", r.damaged_inodes, r.damaged_snapshots);
+        println!("  blocks held          : {} (in use, no readable record names them)", r.held_blocks.len());
+        println!("  copy out what can still be read, delete these files, then repair");
+    }
+}
+
 fn print_report(label: &str, r: &RunReport) {
     println!(
         "  {:<22} files={:<5} dirs={:<4} scan={:>8.2} build={:>9.2} commit={:>10.2} \
@@ -1234,6 +1246,10 @@ async fn main() -> Result<()> {
                 let report = fs
                     .recover()
                     .map_err(|e| anyhow::anyhow!("fsck --repair failed: {:?}", e))?;
+                if report.in_doubt() {
+                    print_damage(&report);
+                    anyhow::bail!("fsck --repair wrote nothing: '{}' has records that cannot be read whole, and what they own is not known", img);
+                }
                 println!("🔧 [FSCK] refcount rebuild complete on '{}'", img);
                 println!("  stale index inodes   : {}", report.orphan_inodes.len());
                 println!("  catalog entries scrubbed: {}", report.scrubbed_catalog_entries);
@@ -1254,6 +1270,7 @@ async fn main() -> Result<()> {
                 println!("  blocks in use        : {}", report.blocks_in_use);
                 println!("  reachable blocks     : {}", report.reachable_blocks);
                 println!("  leaked blocks        : {}", report.leaked_blocks.len());
+                print_damage(&report);
                 println!("  stale index inodes   : {}", report.orphan_inodes.len());
                 println!("  bad parent links     : {}", report.bad_parent_links.len());
                 println!(

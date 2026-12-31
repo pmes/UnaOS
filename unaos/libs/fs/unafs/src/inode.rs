@@ -174,6 +174,10 @@ pub struct Inode {
     /// fresh (inline, or new storage), and the old block's storage is released with the old block, exactly
     /// like the spill trailer's indirect blocks.
     pub versions_store: Option<VersionsStore>,
+    /// FSCKFREE (SR10912): the block this inode was decoded from holds bytes this build could not account for, where a part
+    /// that names blocks can have been (unafs-records.md §R3). What it owns is then not known: it is read as far as it goes,
+    /// never rewritten, its blocks never released, and `fsck` holds the whole volume. Read-side only.
+    pub unread: bool,
 }
 
 /// FILEVERSIONS (B714): an extent-backed `una:versions` payload (§R17 form 1): `len` bytes across `index`.
@@ -215,6 +219,15 @@ pub const INODE_NS_MAGIC: u64 = u64::from_le_bytes(*b"UNAFSNS1");
 /// Bytes of the times trailer this build writes.
 pub const INODE_NS_LEN: usize = 24;
 
+/// FSCKFREE (SR10912): can a part that names blocks lie unread in this inode block? `rest` = what follows the last part found;
+/// the writers leave zeros there. The spill and the versions trailer both hold a byte that is not 0 at 24 or later (the index
+/// count; the payload's tag or the index count), so a remnant that ends before 24 is of the name or of the times, and names no
+/// block. A name whose length grew can also have swallowed a trailer whole: it then goes on after a NUL.
+fn owner_lost(rest: &[u8], name: Option<&str>) -> bool {
+    let swallowed = |n: &str| n.trim_end_matches('\0').contains('\0');
+    rest.iter().skip(INODE_NS_LEN).any(|b| *b != 0) || name.is_some_and(swallowed)
+}
+
 impl Inode {
     /// The times trailer; empty when all three times are whole seconds.
     pub fn ns_bytes(&self) -> Vec<u8> {
@@ -230,11 +243,11 @@ impl Inode {
         out
     }
 
-    /// Parse a times trailer at the head of `bytes`; absent = whole seconds.
-    fn apply_ns(&mut self, bytes: &[u8]) -> Result<(), InodeError> {
+    /// Parse a times trailer at the head of `bytes`; absent = whole seconds. The length it takes.
+    fn apply_ns(&mut self, bytes: &[u8]) -> Result<usize, InodeError> {
         let word = |o: usize| bytes.get(o..o + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
         if bytes.get(..8) != Some(&INODE_NS_MAGIC.to_le_bytes()[..]) {
-            return Ok(());
+            return Ok(0);
         }
         let (Some(len), Some(c), Some(m), Some(a)) = (word(8), word(12), word(16), word(20)) else {
             return Err(InodeError::BadMeta("truncated times trailer"));
@@ -243,7 +256,7 @@ impl Inode {
             return Err(InodeError::BadMeta("times trailer"));
         }
         (self.ctime_ns, self.mtime_ns, self.atime_ns) = (c, m, a);
-        Ok(())
+        Ok(len as usize)
     }
 
     /// Can the block of this inode, written now, hold a times trailer beside `meta` bytes of meta trailer? Said before anything is
@@ -283,6 +296,7 @@ impl Inode {
             atime_ns: 0,
             versions: Vec::new(),
             versions_store: None,
+            unread: false,
         }
     }
 
@@ -490,8 +504,9 @@ impl Inode {
         }
         if bytes.len() > len {
             len += inode.apply_versions(&bytes[len..])?;
-            inode.apply_ns(bytes.get(len..).unwrap_or_default())?;
+            len += inode.apply_ns(bytes.get(len..).unwrap_or_default())?;
         }
+        inode.unread = owner_lost(bytes.get(len..).unwrap_or_default(), inode.name.as_deref());
         Ok((inode, spill))
     }
 
@@ -671,6 +686,7 @@ impl Decode for Inode {
             atime_ns: 0,
             versions: Vec::new(),
             versions_store: None,
+            unread: false,
         })
     }
 }

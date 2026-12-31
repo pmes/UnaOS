@@ -708,17 +708,19 @@ impl RefMap {
     /// block absent is 0). Leaf by leaf; only leaves that differ are touched
     /// (and pinned). Returns how many in-use blocks became free. `freeze` is
     /// NOT implied — the caller commits.
-    pub fn rebuild_from<D: BlockDevice>(
+    pub fn rebuild_from<D: BlockDevice, V>(
         &mut self,
         device: &mut D,
-        truth: &BTreeMap<u64, u32>,
+        truth: &BTreeMap<u64, V>,
+        count: impl Fn(&V) -> u32,
     ) -> Result<u64, FileSystemError> {
         let mut reclaimed = 0u64;
         for leaf in 0..self.tree.leaf_count() {
             let base = leaf * REFS_PER_LEAF;
             let mut want = [0u32; RPL];
             let mut any = false;
-            for (&b, &c) in truth.range(base..base + REFS_PER_LEAF) {
+            for (&b, v) in truth.range(base..base + REFS_PER_LEAF) {
+                let c = count(v);
                 if b < self.block_count {
                     want[(b - base) as usize] = c;
                     any = any || c != 0;

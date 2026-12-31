@@ -38,7 +38,7 @@
 //!
 //! Repair's "never eat live data" guarantee rests on every live inode being
 //! reachable through the name tree or a reserved system id (root, catalog,
-//! snapshot index, reclaim queue); the catalog is a purely secondary index.
+//! snapshot index, reclaim queue) AND on every record being read whole; the catalog is a purely secondary index.
 //! K8b's retained roots ADD roots to this walk — that arc must extend
 //! [`UnaFS::fsck`]'s root set before it lands (standing STOP-class note).
 
@@ -88,6 +88,17 @@ pub struct FsckReport {
     /// the ROCOMPAT `versions` bit (one B714 wrote before SR154), so a reader that cannot see the rings is not
     /// told to stay read-only; repair sets the bit (SR154).
     pub versions_flag_missing: bool,
+    /// FSCKFREE (SR10912): inodes whose record does not say for certain which blocks are theirs: it does not parse, it holds
+    /// bytes nobody read, it names a block past the volume, one of another inode or one the map never gave out while others
+    /// have no owner, or a hole of it is followed by blocks without an owner. While there is one, a repair writes NOTHING.
+    pub damaged_inodes: Vec<u64>,
+    /// FSCKFREE (SR10912): kept snapshots (by generation) that hold such an inode. The same rule.
+    pub damaged_snapshots: Vec<u64>,
+    /// FSCKFREE (SR10912): with damage, the blocks in use that no readable record names. They can be the damaged file's, so
+    /// they stay in use; `leaked_blocks` is empty then.
+    pub held_blocks: Vec<u64>,
+    /// FSCKFREE (SR10912): blocks named more often than the map counts them; a repair raises the count.
+    pub short_blocks: Vec<u64>,
 }
 
 impl FsckReport {
@@ -101,6 +112,75 @@ impl FsckReport {
             && !self.version_ledger_stale
             && !self.versions_flag_missing
             && !self.dirty_journal
+            && self.short_blocks.is_empty()
+            && !self.in_doubt()
+    }
+
+    /// FSCKFREE (SR10912): some record could not be read whole, so nothing here proves that a block is nobody's. A repair
+    /// that answers this has written nothing (`repaired` is false).
+    pub fn in_doubt(&self) -> bool {
+        !self.damaged_inodes.is_empty() || !self.damaged_snapshots.is_empty()
+    }
+}
+
+/// FSCKFREE (SR10912): what the walk saw.
+#[derive(Default)]
+struct Walk {
+    /// Block → (how many roots and records name it, the live inode that named it first; 0 = the volume's own maps). The id's
+    /// low 32 bits: the inode map cannot hold more.
+    counts: BTreeMap<u64, (u32, u32)>,
+    damaged: BTreeSet<u64>,
+    snapshots: Vec<u64>,
+    /// Where a list of pieces stops short of what follows: the block after the piece, the inode, the attribute.
+    ends: Vec<(u64, u64, Option<alloc::string::String>)>,
+}
+
+/// Is this error about what the bytes say (and not about reading them, or about this machine)?
+fn of_the_record(e: &FileSystemError) -> bool {
+    use FileSystemError as E;
+    matches!(e, E::Inode(_) | E::Serialization(_) | E::CorruptVolume(_) | E::InvalidAttributeData)
+}
+
+/// The block after a piece's last one.
+fn piece_end(e: &crate::inode::Extent) -> Option<u64> {
+    e.physical_block.checked_add(e.length.div_ceil(BLOCK_SIZE))
+}
+
+impl Walk {
+    /// The live inode `id` names `block`. False: past the volume, or named before by another inode, the maps or (unless
+    /// `shared`) this one. No two live files share a block, so one of the two records is wrong.
+    fn claim(&mut self, block: u64, block_count: u64, id: u64, shared: bool) -> bool {
+        if block >= block_count {
+            return false;
+        }
+        let first = !self.counts.contains_key(&block);
+        let n = self.counts.entry(block).or_insert((0, id as u32));
+        n.0 = n.0.saturating_add(1);
+        let by = n.1;
+        let sound = first || (shared && by == id as u32);
+        if !sound && by != 0 {
+            self.damaged.insert(by as u64);
+        }
+        sound
+    }
+
+    fn claim_all(&mut self, extents: &[crate::inode::Extent], block_count: u64, id: u64, shared: bool) -> bool {
+        extents.iter().all(|e| {
+            (0..e.length.div_ceil(BLOCK_SIZE)).all(|i| e.physical_block.checked_add(i).is_some_and(|b| self.claim(b, block_count, id, shared)))
+        })
+    }
+
+    /// Note every place where the contents have a hole, or end before `size`. A hole is legal; a hole with blocks nobody
+    /// owns right behind the piece before it is a piece that was longer.
+    fn short_of(&mut self, extents: &[crate::inode::Extent], size: u64, id: u64) {
+        for (i, e) in extents.iter().enumerate() {
+            let next = extents.get(i + 1).map_or(size, |n| n.logical_offset);
+            if e.logical_offset.checked_add(e.length).is_some_and(|end| end < next)
+                && let Some(b) = piece_end(e)
+            {
+                self.ends.push((b, id, None));
+            }
+        }
     }
 }
 
@@ -136,38 +216,91 @@ impl<D: BlockDevice> UnaFS<D> {
         let block_count = self.superblock.block_count;
 
         // Phase 0: read-only reachability + orphan detection.
-        let reach = self.reachability_walk()?;
-        let catalog_ids = self.catalog_inode_ids()?;
-
-        let orphan_inodes: Vec<u64> = catalog_ids
-            .iter()
-            .copied()
-            .filter(|&id| self.imap_ref().get(id as usize).copied().unwrap_or(0) == 0)
-            .collect();
+        let mut walk = self.reachability_counts()?;
+        let reach = &walk.counts;
 
         // UNAFSMAP: walk the map LEAF by leaf (a leaf with no in-use entry —
         // every hole — is skipped without a read; pages go through the
         // bounded cache).
         let mut leaked_blocks = Vec::new();
         let mut blocks_in_use = 0u64;
+        let (mut short_blocks, mut lowers) = (Vec::new(), false);
         {
             let (rm, dev) = self.refmap_and_device();
             for leaf in 0..rm.leaf_count() {
+                let base = leaf * crate::refmap::REFS_PER_LEAF;
                 if rm.leaf_used(leaf) == 0 {
+                    short_blocks.extend(reach.range(base..base + crate::refmap::REFS_PER_LEAF).map(|(b, _)| *b));
                     continue;
                 }
-                let base = leaf * crate::refmap::REFS_PER_LEAF;
                 for (i, c) in rm.leaf_counts(dev, leaf)?.into_iter().enumerate() {
                     let block = base + i as u64;
-                    if c != 0 && block < block_count {
+                    if block >= block_count {
+                        continue;
+                    }
+                    let named = reach.get(&block).map_or(0, |v| v.0);
+                    if c != 0 {
                         blocks_in_use += 1;
-                        if !reach.contains(&block) {
+                        if named == 0 {
                             leaked_blocks.push(block);
                         }
+                    }
+                    lowers |= c > named;
+                    if named > c {
+                        short_blocks.push(block);
                     }
                 }
             }
         }
+
+        // FSCKFREE (SR10912): a count goes down only when nothing speaks for another reading. A record that names blocks the map
+        // did not give it, while other blocks have lost their owner, points at the wrong ones; and a list that stops short,
+        // with blocks nobody owns right behind it, was longer.
+        if lowers {
+            for b in &short_blocks {
+                match walk.counts.get(b) {
+                    Some((_, id)) if *id != 0 => drop(walk.damaged.insert(*id as u64)),
+                    _ => {}
+                }
+            }
+        }
+        for (block, id, key) in core::mem::take(&mut walk.ends) {
+            if leaked_blocks.binary_search(&block).is_err() || walk.damaged.contains(&id) {
+                continue;
+            }
+            let lost = match key {
+                None => true,
+                Some(k) => match self.get_attribute(id, &k) {
+                    Ok(_) => false,
+                    Err(e) if of_the_record(&e) => true,
+                    Err(e) => return Err(e),
+                },
+            };
+            if lost {
+                walk.damaged.insert(id);
+            }
+        }
+        if !walk.damaged.is_empty() || !walk.snapshots.is_empty() {
+            // The other checks read every record too; what they would say of this volume is no ground to write on it.
+            return Ok(FsckReport {
+                blocks_in_use,
+                reachable_blocks: walk.counts.len() as u64,
+                held_blocks: leaked_blocks,
+                short_blocks,
+                damaged_inodes: walk.damaged.into_iter().collect(),
+                damaged_snapshots: walk.snapshots,
+                ..FsckReport::default()
+            });
+        }
+        let reachable_blocks = walk.counts.len() as u64;
+        drop(walk);
+
+        let catalog_ids = self.catalog_inode_ids()?;
+        let orphan_inodes: Vec<u64> = catalog_ids
+            .iter()
+            .copied()
+            .filter(|&id| self.imap_ref().get(id as usize).copied().unwrap_or(0) == 0)
+            .collect();
 
         let link_faults = self.parent_link_faults()?;
         let names = self.name_index_check()?;
@@ -177,7 +310,7 @@ impl<D: BlockDevice> UnaFS<D> {
         let mut report = FsckReport {
             dirty_journal: false,
             blocks_in_use,
-            reachable_blocks: reach.len() as u64,
+            reachable_blocks,
             leaked_blocks,
             orphan_inodes: orphan_inodes.clone(),
             reclaimed_blocks: 0,
@@ -190,6 +323,8 @@ impl<D: BlockDevice> UnaFS<D> {
             version_blocks: census.kept,
             version_ledger_stale: ledger_stale,
             versions_flag_missing: census.versions > 0 && self.rocompat() & crate::root::ROOT_FLAG_VERSIONS == 0,
+            short_blocks,
+            ..FsckReport::default()
         };
 
         if !repair {
@@ -242,12 +377,15 @@ impl<D: BlockDevice> UnaFS<D> {
             // so the rebuild counts multiplicities, not a flat 1 (a flat rebuild
             // would under-count shared blocks and a later snapshot drop could then
             // free a block another root still lives on).
-            let count_map = self.reachability_counts()?;
+            let walk = self.reachability_counts()?;
+            if !walk.damaged.is_empty() || !walk.snapshots.is_empty() {
+                return Err(FileSystemError::CorruptVolume("a record changed under the repair")); // FSCKFREE (SR10912)
+            }
             // UNAFSMAP: leaf by leaf, touching (and pinning) only the leaves whose
             // counts differ from the truth — no 4 B/block vector.
             let reclaimed = {
                 let (rm, dev) = self.refmap_and_device();
-                rm.rebuild_from(dev, &count_map)?
+                rm.rebuild_from(dev, &walk.counts, |v| v.0)?
             };
             report.reclaimed_blocks = reclaimed;
             self.commit()?;
@@ -266,14 +404,6 @@ impl<D: BlockDevice> UnaFS<D> {
         self.fsck(true)
     }
 
-    /// The set of every block reachable from ANY of the volume's roots (the
-    /// live root and every retained snapshot). Used for leak detection: a
-    /// block counted in-use but in no root's reach is a leak. Derived from
-    /// [`reachability_counts`] (a block is reachable iff its count > 0).
-    fn reachability_walk(&mut self) -> Result<BTreeSet<u64>, FileSystemError> {
-        Ok(self.reachability_counts()?.into_keys().collect())
-    }
-
     /// The TRUE refcount of every reachable block: how many roots reach it.
     /// The live tree contributes the static system blocks (superblock + root
     /// area), the committed inode-map and refcount-map blocks, and the trees
@@ -281,17 +411,18 @@ impl<D: BlockDevice> UnaFS<D> {
     /// snapshot (K8b) contributes the blocks its own root reaches through its
     /// inode map. A block shared by N roots is counted N times — this is the
     /// ground truth the persisted refcount map must match, and what repair
-    /// rebuilds. Read-only; any parse failure aborts with `Err` so repair
-    /// never acts on a partial walk.
-    fn reachability_counts(&mut self) -> Result<BTreeMap<u64, u32>, FileSystemError> {
+    /// rebuilds. Read-only. FSCKFREE (SR10912): a record that does not parse, or not to its end, is named in the answer and
+    /// the walk goes on; the caller then frees nothing. An error of the device ends it.
+    fn reachability_counts(&mut self) -> Result<Walk, FileSystemError> {
         let block_count = self.superblock.block_count;
-        let mut counts: BTreeMap<u64, u32> = BTreeMap::new();
+        let mut walk = Walk::default();
+        let counts = &mut walk.counts;
 
         // --- The live root ---
-        Self::bump_block(0, block_count, &mut counts);
-        Self::bump_block(ROOT_BLOCK, block_count, &mut counts);
+        Self::bump_block(0, block_count, counts);
+        Self::bump_block(ROOT_BLOCK, block_count, counts);
         for b in self.map_blocks().collect::<Vec<_>>() {
-            Self::bump_block(b, block_count, &mut counts);
+            Self::bump_block(b, block_count, counts);
         }
         // Every ALLOCATED inode-map slot is a reference: under CoW the imap
         // is the pointer graph's spine (root → imap → inode → extents), so a
@@ -304,33 +435,21 @@ impl<D: BlockDevice> UnaFS<D> {
             .collect();
         for id in ids {
             let pb = self.imap_ref()[id as usize];
-            let inode = self.read_inode(id)?;
-            Self::bump_block(pb, block_count, &mut counts);
-            // `read_inode` reconstructs a spilled inode, so `chunks` already
-            // covers its overflow DATA blocks. The INDIRECT index blocks that
-            // hold the overflow extent list are inode metadata outside `chunks`
-            // — bump them too, or fsck would call them leaked and repair free
-            // live extent-list storage.
-            for e in &inode.chunks {
-                Self::bump_extent(e, block_count, &mut counts);
-            }
-            for e in &self.inode_index_extents_at(pb)? {
-                Self::bump_extent(e, block_count, &mut counts);
-            }
-            for extents in inode.large_attributes.values() {
-                for e in extents {
-                    Self::bump_extent(e, block_count, &mut counts);
+            if let Err(e) = self.walk_inode(id, pb, &mut walk) {
+                if !of_the_record(&e) {
+                    return Err(e);
                 }
-            }
-            // FILEVERSIONS (B714): every kept version holds one reference on each block it names (the
-            // ring's own storage is in the index above).
-            for e in &crate::fs::versions::ring_extents(&inode.versions)? {
-                Self::bump_extent(e, block_count, &mut counts);
+                walk.damaged.insert(id);
             }
         }
         // v6: the catalog's two index trees are owned by the catalog inode.
-        for b in self.catalog_tree_blocks()? {
-            Self::bump_block(b, block_count, &mut counts);
+        let catalog = self.superblock.catalog_inode;
+        if !walk.damaged.contains(&catalog) {
+            for b in self.catalog_tree_blocks()? {
+                if !walk.claim(b, block_count, catalog, false) {
+                    walk.damaged.insert(catalog);
+                }
+            }
         }
 
         // --- Every retained snapshot root (K8b) ---
@@ -338,37 +457,57 @@ impl<D: BlockDevice> UnaFS<D> {
         // reaches; `snapshot_reach` enumerates exactly that set (the same set
         // `snapshot_create` increfed and `snapshot_drop` decrefs), so bumping
         // once per listed block reproduces the runtime refcounts precisely.
-        for snap in self.snapshot_index()? {
-            for b in self.snapshot_reach(snap.imap_block, snap.imap_leaves)? {
-                Self::bump_block(b, block_count, &mut counts);
+        if !walk.damaged.contains(&crate::superblock::SNAP_INDEX_INODE_ID) {
+            for snap in self.snapshot_index()? {
+                match self.snapshot_reach_seen(snap.imap_block, snap.imap_leaves) {
+                    Ok((blocks, whole)) => {
+                        for b in blocks {
+                            Self::bump_block(b, block_count, &mut walk.counts);
+                        }
+                        if !whole {
+                            walk.snapshots.push(snap.generation);
+                        }
+                    }
+                    // Often the live file's own block. A snapshot that cannot be walked for another reason is an error, as before.
+                    Err(e) if of_the_record(&e) && !walk.damaged.is_empty() => walk.snapshots.push(snap.generation),
+                    Err(e) => return Err(e),
+                }
             }
         }
 
-        Ok(counts)
+        Ok(walk)
+    }
+
+    /// One live inode's claims. The INDIRECT index blocks that hold a spilled extent list, and an extent-backed ring's storage,
+    /// are inode metadata outside `chunks`: named too, or a repair would free them.
+    fn walk_inode(&mut self, id: u64, pb: u64, walk: &mut Walk) -> Result<(), FileSystemError> {
+        let block_count = self.superblock.block_count;
+        let (inode, index) = self.read_inode_index(id)?;
+        let mut sound = walk.claim(pb, block_count, id, false) && !inode.unread;
+        sound &= walk.claim_all(&inode.chunks, block_count, id, false);
+        walk.short_of(&inode.chunks, inode.size, id);
+        sound &= walk.claim_all(&index, block_count, id, false);
+        for (key, extents) in &inode.large_attributes {
+            sound &= walk.claim_all(extents, block_count, id, false);
+            Self::no_hole(extents, extents.iter().fold(0u64, |n, e| n.saturating_add(e.length)))?;
+            if let Some(end) = extents.last().and_then(piece_end) {
+                walk.ends.push((end, id, Some(key.clone())));
+            }
+        }
+        // FILEVERSIONS (B714): every kept version holds one reference on each block it names, and shares blocks with the live
+        // contents and with other versions of the same file.
+        for v in crate::fs::versions::decode_ring(&inode.versions)? {
+            sound &= walk.claim_all(&v.extents, block_count, id, true);
+            walk.short_of(&v.extents, v.size, id);
+        }
+        if sound { Ok(()) } else { Err(FileSystemError::CorruptVolume("inode record")) }
     }
 
     /// Bump one block's reachable-root count, bounded to the volume span.
-    fn bump_block(block: u64, block_count: u64, counts: &mut BTreeMap<u64, u32>) {
+    fn bump_block(block: u64, block_count: u64, counts: &mut BTreeMap<u64, (u32, u32)>) {
         if block < block_count {
-            *counts.entry(block).or_insert(0) += 1;
-        }
-    }
-
-    /// Bump the count of every block a single extent covers (bounded to the
-    /// volume span; a hostile extent marks nothing real).
-    fn bump_extent(
-        extent: &crate::inode::Extent,
-        block_count: u64,
-        counts: &mut BTreeMap<u64, u32>,
-    ) {
-        let n = extent.length.div_ceil(BLOCK_SIZE);
-        for i in 0..n {
-            match extent.physical_block.checked_add(i) {
-                Some(block) if block < block_count => {
-                    *counts.entry(block).or_insert(0) += 1;
-                }
-                _ => break,
-            }
+            let n = counts.entry(block).or_insert((0, 0));
+            n.0 = n.0.saturating_add(1);
         }
     }
 

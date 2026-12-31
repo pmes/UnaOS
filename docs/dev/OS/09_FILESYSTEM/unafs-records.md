@@ -199,6 +199,22 @@ discriminated by their magic at the exact end of the previous part; zero padding
 magic. A v3–v5 block has no meta trailer; a block without a spill trailer is byte-identical to the
 pre-v4 format.
 
+**What was not read is not nothing** (FSCKFREE, SR10912). After the last part found, the rest of the block is 0. An inode is
+*not read whole* when a byte that is not 0 lies 24 or more bytes after that point (a spill or a versions trailer always has one
+there; a remnant that ends sooner is of the name or the times and names no block), or when its name goes on after a NUL (a name
+whose length grew over a trailer). Such an inode is read as far as it goes. It is never written back; deleting it, or saving a
+new file over its name, releases its own block only; a snapshot's list of blocks names only its own block.
+The extents of a spill index, of a stored `una:versions` payload and of an attribute have no holes, and a ring's payload ends
+with its last version; anything else is damage.
+
+**`fsck --repair` is all or nothing.** It lowers a count only when every record of the volume says for certain what it owns.
+An inode is damaged (`damaged_inodes`) when it does not parse or is not read whole, when it names a block past the volume or one
+that another live inode or the maps name, when it names a block the map counts too low while another count would go down, or when
+one of its lists stops short of what follows (a hole, the size) and the block right behind that piece is in use and nobody's.
+With one damaged inode the repair writes nothing at all (`repaired` false), the blocks without an owner are `held_blocks` and
+stay in use, and the volume is not clean. The way on is to copy out what can be read, delete the file, and repair again. Not
+seen: damage of a time, a size, an attribute's value or a name that leaves every list whole. It frees nothing.
+
 ## §R4 `FileKind` (enum, 4 bytes)
 
 | discriminant | variant |
