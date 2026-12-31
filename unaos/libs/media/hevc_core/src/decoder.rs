@@ -64,13 +64,30 @@ pub const LOST_RUN: u64 = 600;
 /// What the units of the access unit going on were so far; of two the later named counts (SR10967).
 #[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
 enum Holds {
-    /// No unit at all, or well-formed ones that are no picture's: parameter sets, supplements, delimiters, filler, ends.
+    /// No unit at all, or well-formed ones that are no picture's: those of types 32 on (parameter sets, supplements, delimiters, filler, ends, and what
+    /// is reserved or unspecified there, which 7.4.2.2 has a decoder pass over), and any unit of a layer above the base.
     #[default]
     NoPicture,
-    /// Bytes that are neither those nor a slice.
+    /// Bytes that are neither those nor a slice; a reserved type of the base layer among those of slices (10 to 15, 22 to 31) is one.
     Junk,
     /// A slice of the base layer, read or not, or its picture is counted lost.
     Slice,
+}
+
+/// SR10967: what the container's mark of an entry picture says of an access unit without one ([`Decoder::set_key`]).
+#[derive(Clone, Copy, Default)]
+struct Key {
+    /// The access unit going on is marked.
+    marked: bool,
+    /// It has a parameter set that was read, and the type of its picture is an entry one.
+    sets: bool,
+    entry: bool,
+    /// The last marked picture was an entry one: in a file that marks every sample the marks say nothing.
+    trusted: bool,
+    /// A marked one was parameter sets alone: its picture is the next one, if that is an entry one, or is not there.
+    owed: bool,
+    /// It was not there, and is counted with the next that is lost.
+    missing: bool,
 }
 
 impl CurPic {
@@ -151,6 +168,7 @@ pub struct Decoder {
     /// picture held from before it could answer to another's: none is a reference any more (SR10960).
     cut: bool,
     holds: Holds,
+    key: Key,
     /// The sequence parameter set the latest picture begun names (SR10968).
     shown_sps: usize,
     /// The unit under decoding was not looked into yet.
@@ -228,6 +246,7 @@ impl Decoder {
             dropped: false,
             cut: false,
             holds: Holds::NoPicture,
+            key: Key { trusted: true, ..Key::default() },
             shown_sps: 0,
             unread: false,
             whole: false,
@@ -289,9 +308,13 @@ impl Decoder {
     /// A picture is lost: the one under decoding if none is left there, or one of NAL unit type `ty` (`None`: not known) that did not begin.
     fn lose(&mut self, ty: Option<u8>) {
         let begun = if self.cur.is_none() { self.begun.take() } else { None };
-        self.lost_all += u64::from(!matches!(begun, Some((_, false))));
-        self.lost_run += 1;
         self.dropped = true;
+        if begun.is_none() && self.skip_rasl && matches!(ty, Some(8 | 9)) {
+            return; // whole or not, it was not to be shown
+        }
+        let n = 1 + u64::from(core::mem::take(&mut self.key.missing));
+        self.lost_all += n - u64::from(matches!(begun, Some((_, false))));
+        self.lost_run += n;
         match begun {
             Some((poc, true)) => self.dpb.store_lost(poc, self.bump.0, self.bump.1, &mut self.out),
             Some(_) => {}
@@ -345,6 +368,7 @@ impl Decoder {
         self.prev_tid0_poc = 0;
         self.lost = None;
         (self.lost_run, self.begun, self.dropped, self.cut, self.holds) = (0, None, false, false, Holds::NoPicture);
+        self.key = Key { trusted: self.key.trusted, ..Key::default() };
         self.settle();
     }
 
@@ -366,6 +390,12 @@ impl Decoder {
     /// The tag frames decoded from the next access unit carry (a presentation time).
     pub fn set_tag(&mut self, tag: i64) {
         self.tag = tag;
+    }
+
+    /// Whether the container marks the next access unit as an entry one (a sync sample, a key frame), on either road into the decoder. A marked one
+    /// that has no slice had an entry picture that is gone: no picture behind it may find an old one under its reference's order count (SR10967).
+    pub fn set_key(&mut self, on: bool) {
+        self.key.marked = on;
     }
 
     /// Decode an Annex B byte stream chunk (whole NAL units with start codes). It ends at the first unit that fails, and the units after that are not
@@ -409,8 +439,18 @@ impl Decoder {
         self.dpb.meter.begin(self.held_bytes())?;
         // every length is right before the first unit is decoded
         let asked = self.dpb.meter.prepay(data.len(), limits::PREFIX).map_err(Error::from);
-        let mut told = 0;
-        if let Err(e) = asked.and_then(|()| Ok(nal::each_length_prefixed(data, self.nal_length_size, |u| told += self.nal_length_size + u.len())?)) {
+        (self.key.sets, self.key.entry) = (false, false); // those of a configuration record are no sample's
+        let (mut told, mut ty) = (0, None);
+        let each = |u: &[u8]| {
+            told += self.nal_length_size + u.len();
+            ty = ty.or(slice_of(u));
+        };
+        if let Err(e) = asked.and_then(|()| Ok(nal::each_length_prefixed(data, self.nal_length_size, each)?)) {
+            (self.key.marked, self.key.sets, self.key.entry) = (false, false, false);
+            let ty = ty.or_else(|| slice_of(data.get(told + self.nal_length_size..)?)).filter(|t| matches!(t.0, 8 | 9));
+            if ty.is_some() && self.skip_rasl {
+                return Ok(()); // cut short, but it was not to be shown
+            }
             self.lose(None);
             self.dropped = false;
             return Err(e);
@@ -439,12 +479,22 @@ impl Decoder {
 
     /// The current access unit is complete: finish its picture. One that has bytes but no slice is a lost picture (SR10879), for the film has a time for
     /// it, unless it is made of nothing but well-formed units of the other kinds: such a one, and one of no bytes at all, which MP4 allows, shows
-    /// nothing, loses nothing, and leaves the references as they are (SR10967). Was a picture meant to be there, what needs it says so.
+    /// nothing, loses nothing, and leaves the references as they are (SR10967). Was a picture meant to be there, what needs it says so. Only an entry
+    /// picture takes the references with it: where the container marks one ([`Self::set_key`]) and there is none, it is lost; but parameter sets alone may
+    /// stand before it in a sample of their own, so there the next picture tells. Without a mark nothing does.
     pub fn end_access_unit(&mut self) {
         self.finish_picture();
-        if core::mem::take(&mut self.holds) == Holds::Junk {
-            self.lose(None);
-            self.lost.get_or_insert(Error::Invalid("an access unit without a picture"));
+        let k = self.key;
+        (self.key.marked, self.key.sets, self.key.entry) = (false, false, false);
+        match core::mem::take(&mut self.holds) {
+            Holds::Slice if k.marked => self.key.trusted = k.entry,
+            Holds::NoPicture if k.marked && k.trusted && k.sets => self.key.owed = true,
+            Holds::NoPicture if !(k.marked && k.trusted) => {}
+            Holds::Slice => {}
+            _ => {
+                self.lose(None);
+                self.lost.get_or_insert(Error::Invalid("an access unit without a picture"));
+            }
         }
         self.dropped = false;
         self.settle();
@@ -548,6 +598,7 @@ impl Decoder {
         }
         if let Some((ty, first)) = slice_of(data) {
             self.holds = Holds::Slice;
+            self.key.entry |= ty >= 16;
             if r.is_err() && (first || (self.cur.is_none() && !self.dropped)) {
                 self.lose(Some(ty));
             } else if first {
@@ -557,8 +608,9 @@ impl Decoder {
             if data.first().is_some_and(|b| b >> 1 & 63 == AUD_NUT) {
                 self.dropped = false;
             }
-            if r.is_err() || !matches!(nal::parse_header(data), Ok(NalHeader { nal_type: VPS_NUT..=SUFFIX_SEI_NUT, .. })) {
-                self.holds = self.holds.max(Holds::Junk);
+            match nal::parse_header(data) {
+                Ok(h) if r.is_ok() && (h.nal_type >= VPS_NUT || h.layer_id > 0) => self.key.sets |= h.layer_id == 0 && h.nal_type <= PPS_NUT,
+                _ => self.holds = self.holds.max(Holds::Junk),
             }
         }
         r
@@ -656,15 +708,18 @@ impl Decoder {
     }
 
     fn decode_slice(&mut self, nal: &NalHeader, rbsp: &[u8]) -> Result<()> {
-        if rbsp.is_empty() {
-            return Err(Error::Truncated);
-        }
-        let first = rbsp[0] & 0x80 != 0;
+        let first = rbsp.first().is_some_and(|b| b & 0x80 != 0);
         if first {
             self.finish_picture();
+            if core::mem::take(&mut self.key.owed) && !nal.is_irap() {
+                (self.cut, self.skip_rasl, self.key.missing) = (true, false, true);
+            }
         }
         if nal.is_rasl() && self.skip_rasl {
             return Ok(());
+        }
+        if rbsp.is_empty() {
+            return Err(Error::Truncated);
         }
         self.dpb.meter.charge(1, limits::SLICE)?;
         let pps_id = peek_pps_id(rbsp, nal)? as usize;
@@ -903,7 +958,7 @@ impl Decoder {
         }
         // C.5.2.3: every picture is stored (a reference even when not output), then bumped as the DPB requires.
         let (reorder, latency, _) = self.bump;
-        (self.begun, self.lost_run) = (None, 0);
+        (self.begun, self.lost_run, self.key.missing) = (None, 0, false);
         self.dpb.store(cur.pic, reorder, latency, &mut self.out); self.dpb.conceal_forward();
     }
 

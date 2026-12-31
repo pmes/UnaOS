@@ -382,12 +382,11 @@ fn a_sample_without_a_picture_is_a_lost_one() {
         ("zeros", vec![0; 512], vec![0; 512]),
         ("zeros, not a whole number of lengths", vec![0; 511], vec![0; 511]),
         ("garbage", garbage.clone(), garbage.clone()),
-        both("a unit of a type nobody knows", raw(0x38, &[0x80])),
-        both("a slice under a reserved type", raw(0x36, &copy(3, 4)[5..])),
+        both("a slice under type 0", raw(0x20, &copy(3, 4)[5..])),
         both("forbidden_zero_bit", raw(0x86, &[1, 0, 0x80])),
         both("a parameter set that fails", raw(0x67, &[0xff])),
-        ("parameter sets, then zeros where the picture was", two(&sample(&sets()), &[0; 512]), two(&sets(), &raw(0x38, &[0x80]))),
-        ("garbage before a supplement", two(&sample(&raw(0x38, &[0x80])), &sample(&raw(0x06, &[0x80]))), two(&[7; 40], &raw(0x06, &[0x80]))),
+        ("parameter sets, then zeros where the picture was", two(&sample(&sets()), &[0; 512]), two(&sets(), &raw(0x20, &[0x80]))),
+        ("garbage before a supplement", two(&sample(&raw(0x20, &[0x80])), &sample(&raw(0x06, &[0x80]))), two(&[7; 40], &raw(0x06, &[0x80]))),
     ];
     for b in &bad {
         for at in [0, 10, 13, 29] {
@@ -396,6 +395,67 @@ fn a_sample_without_a_picture_is_a_lost_one() {
                 assert_eq!(over(b, at, by_length), ((at..end).collect(), whole((0..at).chain(end..30)), (end - at) as u64), "{} at {at}, by length {by_length}", b.0);
             }
         }
+    }
+}
+
+/// An entry picture that is not in its sample, where the group before kept its own IDR picture alone: the next picture's frame_num is 1 and fits, and no
+/// field of it says that the picture there is the old one. It was shown over that; the file's mark says that there was another (SR10967's rule).
+#[test]
+fn a_marked_sample_without_a_picture_lets_go_of_the_old_ones() {
+    let film: Vec<Vec<u8>> = (0..8u8).map(|k| if k % 2 == 0 { idr(k as u32 / 2 % 2, 50 + k, 4) } else { slice(Pic { head: 0x01, slice: 5, frame_num: 1, order: 2, first: 0, id: 0 }, Mbs::Copy(4)) }).collect();
+    let run = |odd: Option<&(Vec<u8>, Vec<u8>)>, at: i64, by_length: bool, marks: bool| {
+        let (mut d, mut shown) = (decoder(), Vec::new());
+        for (k, data) in (0i64..).zip(&film) {
+            d.set_tag(k);
+            d.set_key(marks && k % 2 == 0);
+            let own = (sample(data), data.clone());
+            let (lengths, codes) = odd.filter(|_| k == at).unwrap_or(&own);
+            if by_length {
+                let _ = d.decode_sample(lengths);
+            } else {
+                let _ = d.decode_annexb(codes);
+                d.end_access_unit();
+                d.take_lost();
+            }
+            shown.extend(d.take_frames().iter().map(grey));
+        }
+        d.flush();
+        shown.extend(d.take_frames().iter().map(grey));
+        (shown, d.lost_pictures())
+    };
+    let good = |gone: i64| (0..8i64).filter(|k| k / 2 * 2 != gone).map(|k| (k, 50 + (k / 2 * 2) as u8)).collect::<Vec<_>>();
+    let both = |u: Vec<u8>| (sample(&u), u);
+    let zeros = (sample(&sets()), [sets(), vec![0; 64]].concat());
+    for (what, odd) in [("nothing", both(vec![])), ("a supplement", both(raw(0x06, &[5, 1, 9, 0x80]))), ("parameter sets", both(sets())), ("parameter sets and zeros", zeros)] {
+        for by_length in [true, false] {
+            assert_eq!(run(None, 0, by_length, true), (good(-2), 0));
+            for at in [0, 2, 4, 6] {
+                assert_eq!(run(Some(&odd), at, by_length, true), (good(at), 2), "{what} for {at}, by length {by_length}");
+            }
+            // without a mark nothing tells: the old picture answers
+            let (shown, lost) = run(Some(&odd), 4, by_length, false);
+            assert_eq!((shown.iter().any(|s| *s == (5, 52)), lost), (true, 0), "{what}, by length {by_length}");
+        }
+    }
+}
+
+/// Marks that say nothing of a loss: on parameter sets before the picture they belong to, and on every sample of a file.
+#[test]
+fn a_mark_alone_is_no_loss() {
+    for every in [false, true] {
+        let (mut d, mut n) = (decoder(), 0);
+        for (tag, data) in film(3) {
+            let first = tag % 10 == 0;
+            if (first && !every) || (every && tag % 10 > 1) {
+                d.set_key(true);
+                assert_eq!(d.decode_sample(&if every { vec![] } else { sample(&sets()) }), Ok(()), "before {tag}");
+            }
+            d.set_key(first || every);
+            assert_eq!(d.decode_sample(&sample(&data)), Ok(()), "{tag}, every one marked: {every}");
+            n += d.take_frames().len();
+        }
+        d.flush();
+        assert_eq!((n + d.take_frames().len(), d.lost_pictures()), (30, 0));
     }
 }
 
@@ -410,6 +470,9 @@ fn a_sample_that_is_rightly_no_picture_costs_nothing() {
         ("a delimiter", raw(0x09, &[0xF0])),
         ("filler", raw(0x0C, &[0xff, 0xff, 0x80])),
         ("an end of the sequence", raw(0x0A, &[])),
+        ("a slice of another view", raw(0x74, &copy(3, 4)[5..])),
+        ("a reserved type", raw(0x36, &copy(3, 4)[5..])),
+        ("a type left to others", raw(0x38, &[0x80])),
         ("all of them", [raw(0x09, &[0xF0]), sets(), raw(0x06, &[5, 1, 9, 0x80]), raw(0x0C, &[0xff, 0x80])].concat()),
     ];
     for (what, codes) in good {

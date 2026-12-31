@@ -67,13 +67,30 @@ pub const LOST_RUN: u64 = 600;
 /// What the units of the access unit going on were so far; of two the later named counts (hevc_core's rule, SR10967).
 #[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
 enum Holds {
-    /// No unit at all, or well-formed ones that are no picture's: parameter sets, supplements, delimiters, filler, ends.
+    /// No unit at all, or well-formed ones that are no picture's: those of types 6 on (parameter sets, supplements, delimiters, filler, ends, slices of
+    /// another layer or view, and what is reserved or unspecified there, which a decoder passes over).
     #[default]
     NoPicture,
-    /// Bytes that are neither those nor a slice.
+    /// Bytes that are neither those nor a slice; a unit of type 0 is one, for that is what zeros read as.
     Junk,
     /// A slice, read or not.
     Slice,
+}
+
+/// What the container's mark of an entry picture says of an access unit without one ([`Decoder::set_key`]); hevc_core's rule (SR10967).
+#[derive(Clone, Copy, Default)]
+struct Key {
+    /// The access unit going on is marked.
+    marked: bool,
+    /// It has a parameter set that was read, and its picture is one a film can be entered at.
+    sets: bool,
+    entry: bool,
+    /// The last marked picture was such a one: in a file that marks every sample the marks say nothing.
+    trusted: bool,
+    /// A marked one was parameter sets alone: its picture is the next one, if that is such a one, or is not there.
+    owed: bool,
+    /// It was not there, and is counted with the next that is lost.
+    missing: bool,
 }
 
 /// An H.264 decoder for one stream.
@@ -95,6 +112,7 @@ pub struct Decoder {
     lost_all: u64,
     lost_run: u64,
     holds: Holds,
+    key: Key,
     /// A lost picture of the access unit going on is counted.
     counted: bool,
     /// No picture was good or lost since the start or the last [`Self::reset`]; and the order count of the first, if it was good and not an IDR one:
@@ -128,6 +146,7 @@ impl Decoder {
             lost_all: 0,
             lost_run: 0,
             holds: Holds::NoPicture,
+            key: Key { trusted: true, ..Key::default() },
             counted: false,
             fresh: true,
             entry: None,
@@ -165,6 +184,7 @@ impl Decoder {
         self.dims = None;
         (self.lost_run, self.holds, self.counted, self.fresh, self.entry) = (0, Holds::NoPicture, false, true, None);
         (self.recovery, self.mend) = (None, None);
+        self.key = Key { trusted: self.key.trusted, ..Key::default() };
     }
 
     /// How many pictures were lost so far: refused, torn, or in need of a lost one. [`Self::reset`] does not set it back.
@@ -185,8 +205,9 @@ impl Decoder {
 
     fn count_lost(&mut self) {
         if !core::mem::replace(&mut self.counted, true) {
-            self.lost_all += 1;
-            self.lost_run += 1;
+            let n = 1 + core::mem::take(&mut self.key.missing) as u64;
+            self.lost_all += n;
+            self.lost_run += n;
         }
         self.fresh = false;
     }
@@ -232,6 +253,13 @@ impl Decoder {
         self.tag = tag;
     }
 
+    /// Whether the container marks the next access unit as one a film can be entered at (a sync sample, a key frame), on either road into the decoder.
+    /// A marked one that has no slice had such a picture, and it is gone. Its numbers begin again behind it, so where the group before kept only its own
+    /// IDR picture, the next picture's frame_num fits, and no other field of it tells that the picture there is the old one.
+    pub fn set_key(&mut self, on: bool) {
+        self.key.marked = on;
+    }
+
     /// Decode an Annex B byte stream chunk (whole NAL units with start codes). A picture whose
     /// last slice is in this chunk finishes when the next access unit begins or on [`flush`]. A unit that fails costs its own picture: the ones after
     /// it are read, and the first error is the answer.
@@ -255,9 +283,11 @@ impl Decoder {
         // Every length is read before the first unit is decoded: a sample cut short decodes nothing.
         let begun = self.out.meter.begin(self.held_bytes()).map_err(Error::from);
         let mut told = 0;
+        (self.key.sets, self.key.entry) = (false, false); // those of a configuration record are no sample's
         if let Err(e) = begun.and_then(|()| nal::each_length_prefixed(data, self.nal_length_size, |u| told += self.nal_length_size + u.len())) {
             self.lose(true);
             self.counted = false;
+            self.key.marked = false;
             return Err(e);
         }
         // a length of 0 is no unit: a sample of zeros is made of them, and so is what a damaged file has where the slices were
@@ -289,12 +319,21 @@ impl Decoder {
 
     /// The current access unit is complete: finish its picture. One that has bytes but no slice is a lost picture, for the film has a time for it,
     /// unless it is made of nothing but well-formed units of the other kinds: such a one, and one of no bytes at all, shows nothing, loses nothing, and
-    /// leaves the references as they are (SR10966).
+    /// leaves the references as they are (SR10966). Where the container marks an entry picture ([`Self::set_key`]) and there is none, it is lost; but
+    /// parameter sets alone may stand before it in a sample of their own, so there the next picture tells. Without a mark nothing does.
     pub fn end_access_unit(&mut self) {
         self.finish_picture();
-        if core::mem::take(&mut self.holds) == Holds::Junk {
-            self.lose(true);
-            self.out.lost.get_or_insert(Error::Invalid("an access unit without a picture"));
+        let k = self.key;
+        (self.key.marked, self.key.sets, self.key.entry) = (false, false, false);
+        match core::mem::take(&mut self.holds) {
+            Holds::Slice if k.marked => self.key.trusted = k.entry,
+            Holds::NoPicture if k.marked && k.trusted && k.sets => self.key.owed = true,
+            Holds::NoPicture if !(k.marked && k.trusted) => {}
+            Holds::Slice => {}
+            _ => {
+                self.lose(true);
+                self.out.lost.get_or_insert(Error::Invalid("an access unit without a picture"));
+            }
         }
         self.counted = false;
         self.settle();
@@ -363,9 +402,9 @@ impl Decoder {
     /// One unit of the call going on.
     fn unit(&mut self, data: &[u8]) -> Result<()> {
         let r = self.nal(data);
-        let other = data.first().is_some_and(|&b| b & 0x80 == 0 && matches!(b & 31, nal::NAL_SEI..=13 | 15));
-        if r.is_err() || !other {
-            self.holds = self.holds.max(Holds::Junk);
+        match data.first() {
+            Some(&b) if r.is_ok() && b & 0x80 == 0 && b & 31 >= nal::NAL_SEI => self.key.sets |= matches!(b & 31, nal::NAL_SPS | nal::NAL_PPS),
+            _ => self.holds = self.holds.max(Holds::Junk),
         }
         match self.take_lost() {
             Some(e) => r.and(Err(e)),
@@ -454,6 +493,8 @@ impl Decoder {
             Ok(sh) => sh,
             Err(e) => {
                 self.holds = Holds::Slice;
+                self.key.entry |= idr;
+                self.key.owed &= !idr;
                 match &mut self.cur {
                     // a slice of the picture under decoding, or of another behind it
                     Some(c) if !c.is_whole() && (c.sh.idr, c.sh.nal_ref_idc != 0) == (idr, needed) => c.torn = c.torn.take().or(Some(e.clone())), // bounded: an error, no buffer
@@ -477,6 +518,11 @@ impl Decoder {
         }
         self.holds = Holds::Slice;
         if self.cur.is_none() {
+            self.key.entry = sh.idr || sh.slice_type == SliceType::I || self.recovery.is_some();
+            if core::mem::take(&mut self.key.owed) && !self.key.entry {
+                self.key.missing = true;
+                self.forget();
+            }
             if let Err(e) = self.start_picture(&sh) {
                 self.lose(needed);
                 return Err(e);
@@ -641,7 +687,7 @@ impl Decoder {
             self.count_lost();
             self.out.lost = Some(e);
         } else {
-            self.lost_run = 0;
+            (self.lost_run, self.key.missing) = (0, false);
             self.counted = false;
             if core::mem::take(&mut self.fresh) || cur.sh.idr {
                 self.entry = (!cur.sh.idr).then_some(cur.pic.poc);
