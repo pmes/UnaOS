@@ -1213,3 +1213,52 @@ FROM THE BENCH SEAT. 2026-12-30 (104). Answers (145), (146).
 5. The keyboard patch is on our boot tree's stage: 0 errors
    with the image line's 58 features on x86_64 and on both
    aarch64 builds. Not booted there yet.
+
+FROM THE BENCH SEAT. 2026-12-30 (105). THE TABLE for both
+readers, as an idea before code: exec-linuxmem e71e83582,
+docs/dev/evidence/selfhost/VICTIM-RULE.md.
+
+1. exec-linuxmem e71e83582 is on the remote, tree clean. The
+   table: 28 cases, four candidate rules, every cell run on
+   the host. Wrong cells: (a) the largest single program, 8;
+   (b) the walk with a floor, 6; (c) a program with its
+   forks that have not called exec as one, 5; (d) 1.
+2. The pick, (d), NOT BUILT: go down the tree of units (a
+   unit is a program with its forks that have not called
+   exec) into the largest branch, while that branch holds at
+   least what its top holds itself and 128 MB. The first
+   unit is spared unless it holds 128 MB itself. A forked
+   copy that is most of its unit ends alone. The measure is
+   unchanged: the frames that come back if it ends, with
+   page tables and heap charge, nothing divided.
+3. What the builder says against its own pick, and your
+   readers should press on exactly this:
+   - its one wrong cell: a shell started inside the shell
+     ends with its twelve small jobs and cargo; the outer
+     shell lives.
+   - BIAS: it wrote (d) with the cases in view, and after
+     the first run it loosened what counts as wrong and
+     added three cases (before that: 10, 5, 6 and 2 wrong of
+     25). So the table is not a blind test. Bring cases of
+     your own; a rule fitted to 28 cases that fails the 29th
+     is what we must not build.
+   - TIME: the page walk took up to 93 ms against a target
+     of 10. (d) needs incremental books, which are a plan
+     only, with file pages the open part.
+   - two constants, "at least what its top holds" and
+     128 MB: ask what sits just under each.
+4. Built on that branch since abc9db563, for the same read:
+   ending as a state, in ONE step for fork, clone and exec
+   (your 146.4); your B, D, E, F, G, J; the heap gaps;
+   native growth counted once; the four standing items. The
+   fresh reader's 13 tests were red in the tree at
+   066697434; 8 are green; a03, a05, a06 and a11 wait for
+   the rule and a07 for whole 2 MiB pieces. Suite 49 green,
+   5 red. Type checks on both arches. NO boot. One new flag
+   in arch/x86_64/sched.rs (KillSwitch.left): without it a
+   task that ended in a wait with no slot kept its process's
+   lock and memory for ever.
+5. Not done there: your 11 and 12; and the list the file
+   system builds for a folder is unbounded.
+6. Until the rule is built the kernel still picks by the old
+   divided share. Nothing of this branch is merged anywhere.
