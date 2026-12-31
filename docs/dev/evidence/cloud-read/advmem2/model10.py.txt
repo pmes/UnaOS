@@ -1,0 +1,106 @@
+# Every interleaving. No kernel code is run: the rules as written.
+def explore(I,steps,bad,end=None):
+    seen={I};todo=[I];hits=set()
+    while todo:
+        s=todo.pop();b=bad(s)
+        if b:hits.add(b);continue
+        nx=[n for f in steps for n in f(s)]
+        if not nx and end:
+            e=end(s)
+            if e:hits.add(e)
+        for n in nx:
+            if n not in seen:seen.add(n);todo.append(n)
+    return len(seen),sorted(hits)
+# --- 1. Two that give back one ended program. kind: gc (busy disk: goes away without giving back), left (left_settle), end (the run's end: no later pass)
+# state: per party (pc, freed as seen), swept, lp, freed, given, kept-in-LEFT, dead-holder
+def sweep(kinds,new,busy=(),dies=None,cure=False,relook=True):
+    N=len(kinds);I=(tuple(('a',) for _ in kinds),0,0,0,0,0)
+    def P(i):
+        k=kinds[i]
+        def f(s):
+            pc,sw,lp,fr,gv,left=s;p=pc[i][0]
+            def go(q,**d):
+                v=dict(sw=sw,lp=lp,fr=fr,gv=gv,left=left);v.update(d)
+                return (pc[:i]+((q,),)+pc[i+1:],v['sw'],v['lp'],v['fr'],v['gv'],v['left'])
+            if p=='a': return [go('d' if fr else ('s' if new else 'l'))] if k!='left' else [go('s' if new else 'l')]
+            if p=='s': 
+                if sw: return [go('d',left=1 if (cure and k=='end') else left)]
+                return [go('l',sw=1)]
+            if p=='l':
+                if lp: return [go('x')]
+                return [go('f',lp=1)]
+            if p=='f':                                   # looks again (the new order always; the old one only in left_settle)
+                if ((new and relook) or k=='left') and fr: return [go('x',lp=0)]
+                r=[go('w')]
+                if dies==i: r.append(go('dead'))
+                return r
+            if p=='w': return [go('x',lp=0)] if i in busy else [go('g',fr=1)]
+            if p=='g': return [go('x',lp=0,gv=gv+1)]
+            if p=='x': return [go('d',sw=0)]
+            return []
+        return f
+    def later(s):                                        # nobody runs any more: does a later pass find it? gc runs again only while the table stands
+        pc,sw,lp,fr,gv,left=s
+        if gv==0 and 'end' in kinds and not left:return 'given back by nobody, on no list: lost'
+        if gv==0 and sw:return 'marked swept for ever: no later pass takes it'
+    return explore(I,[P(i) for i in range(N)],lambda s:'given back twice' if s[4]>1 else None,later)
+for a in (('gc','gc'),('gc','left'),('gc','end'),('gc','gc','left'),('gc','gc','end')):
+    print('1 %-20s old %-60s new %s'%('+'.join(a),sweep(a,False),sweep(a,True)))
+print('1 new, without the second look at freed      ',sweep(('gc','gc'),True,relook=False))
+print('1 new, gc meets a busy disk, the run ends    ',sweep(('gc','end'),True,busy=(0,)))
+print('1 the same, the end puts it on the left list ',sweep(('gc','end'),True,busy=(0,),cure=True))
+print('1 new, a sweeper dies in the middle (a fault in the kernel)',sweep(('gc','gc'),True,dies=0))
+# --- 2. Section 6 as version 2 words it, on x86: a store waits in the core's buffer until a locked instruction, IRET or the next step of the machine lets it out.
+def flush(fence):
+    # target: pc, U in memory, U in buffer, reg, G, tlb ; sender: pc, gen, pte, freed ; bad
+    I=('k',0,0,0,0,1,'e',0,1,0,0)                         # it was in ring 3 before: the entry is remembered (tlb=1)
+    def T(s):
+        pc,U,B,reg,G,tlb,sp,g,pte,fr,bad=s;o=[]
+        def go(**d):
+            v=dict(pc=pc,U=U,B=B,reg=reg,G=G,tlb=tlb,bad=bad);v.update(d)
+            return (v['pc'],v['U'],v['B'],v['reg'],v['G'],v['tlb'],sp,g,pte,fr,v['bad'])
+        if B:o.append(go(U=1,B=0))                        # the buffer drains by itself some time
+        if pc=='k':o.append(go(pc='r',U=1) if fence else go(pc='r',B=1))
+        if pc=='r':o.append(go(pc='c',reg=g))
+        if pc=='c':o.append(go(pc='i',tlb=0,G=reg) if reg>G else go(pc='i'))
+        if pc=='i' and not B:o.append(go(pc='u'))         # IRET drains it
+        if pc=='u' and tlb and fr:o.append(go(bad=1))
+        return o
+    def S(s):
+        pc,U,B,reg,G,tlb,sp,g,pte,fr,bad=s
+        def go(**d):
+            v=dict(sp=sp,g=g,pte=pte,fr=fr);v.update(d)
+            return (pc,U,B,reg,G,tlb,v['sp'],v['g'],v['pte'],v['fr'],bad)
+        if sp=='e':return [go(sp='g',pte=0)]
+        if sp=='g':return [go(sp='u',g=g+1)]
+        if sp=='u':return [go(sp='w' if U else 'f')]
+        if sp=='w':return [go(sp='f')] if G>=g else []
+        if sp=='f':return [go(sp='z',fr=1)]
+        return []
+    return explore(I,[T,S],lambda s:'freed page read in ring 3' if s[10] else None)
+print('2 the word written by a plain store          ',flush(False))
+print('2 the word written by an exchange            ',flush(True))
+# --- 3. One G for each core, as worded ("the generation of its last flush"), and two memories whose generations have nothing to do with each other.
+def twomem(per):
+    # core: loaded memory(0 A,1 B), pc, G, tlb of B ; B's gen, its page freed; switches left
+    I=(1,'u',0,1,0,0,2)
+    A=9
+    def C(s):
+        m,pc,G,t,gb,fr,n=s;o=[]
+        if pc=='u':
+            o.append((m,'k',G,t,gb,fr,n))
+        if pc=='k':
+            if n:                                         # a switch loads the other table: a whole flush; a core may then walk B's tables unasked
+                m2=1-m;G2=(gb if m2 else A) if per else G
+                o.append((m2,'k',G2,0,gb,fr,n-1))
+            g=gb if m else A                              # into ring 3
+            if g>G:o.append((m,'u',g,0,gb,fr,n))
+            else:o.append((m,'u',G,t,gb,fr,n))
+            if m==1 and not fr:o.append((m,'k',G,1,gb,fr,n))   # walked unasked while the table is loaded
+        return o
+    def S(s):
+        m,pc,G,t,gb,fr,n=s
+        return [(m,pc,G,t,gb+1,1,n)] if not fr and not (m==1 and pc=='u') else []   # the sender sees U of B clear: it frees at once
+    return explore(I,[C,S],lambda s:'freed page read in ring 3' if s[0]==1 and s[1]=='u' and s[3] and s[5] else None)
+print('3 G kept over a change of memory             ',twomem(False))
+print('3 G set anew at each load of a table         ',twomem(True))
