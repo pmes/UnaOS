@@ -4367,8 +4367,12 @@ fn take_block_loan() -> Result<BlockLoan, XhciClaimError> {
         crate::arch::sched::preemptoff::put(held);
         return Ok(BlockLoan { loan: Some(l), tag: usbturn::TAG });
     }
+    #[cfg(feature = "uvc")]
+    let ask = yieldask::Ask::begin();
     match xhci::claim() {
         Ok(l) => {
+            #[cfg(feature = "uvc")]
+            ask.got();
             if loan_poll_yield_skip() || loan_ptp_yield_wait() { drop(l); crate::arch::sched::preemptoff::put(held); return Err(XhciClaimError::Busy); } let tag = crate::arch::percpu::this_cpu().cpu_index.saturating_add(1); loan_shed_arm(); loan_held_set(held); loan_yield_close(); // XHCILOANPTPYIELDPOLLSKIP (Z86): the xhci-poll take inside an open PTP yield window goes straight back (unpublished, the closer left OPEN). XHCILOANFAILHOLD (Z66): the loan's age starts here, its shed mark cleared. XHCILOANPTPYIELDPOLLTAKE (Z82): an open PTP yield window records its closer BEFORE the publish below. XHCILOANPTPYIELDPTPWAIT (Z90): so does a second PTP claimant's take (claim_only's mark, not the window's holder), which then waits the window out in claim_xhci_for_io's hlt loop
             #[cfg(feature = "witness")]
             usbturn::took();
@@ -4376,6 +4380,8 @@ fn take_block_loan() -> Result<BlockLoan, XhciClaimError> {
             Ok(BlockLoan { loan: Some(l), tag })
         }
         Err(e) => {
+            #[cfg(feature = "uvc")]
+            ask.refused();
             crate::arch::sched::preemptoff::put(held);
             Err(e)
         }
@@ -4632,7 +4638,7 @@ impl BlockLoan {
         }
         let before: *const crate::drivers::xhci::XhciController = &***self;
         let t0 = crate::arch::now_cycles();
-        loan_yield_holder_set(); LOAN_YIELD_CLOSER.store(LOAN_CLOSER_OPEN, Ordering::Release); drop(self.loan.take()); // the PUT: XhciLoan's masked O(1) put. XHCILOANPTPYIELDPTPWAIT (Z90): this hold is recorded as the window's holder (its own re-take is never the second claimant). XHCILOANPTPYIELDPOLLTAKE (Z82): the window is marked open while this hold still has the loan
+        loan_yield_holder_set(); LOAN_YIELD_CLOSER.store(LOAN_CLOSER_OPEN, Ordering::Release); let kept = yieldask::open(); if !kept { drop(self.loan.take()); } yieldask::offered(); // the PUT: XhciLoan's masked O(1) put. XHCILOANPTPYIELDPTPWAIT (Z90): this hold is recorded as the window's holder (its own re-take is never the second claimant). XHCILOANPTPYIELDPOLLTAKE (Z82): the window is marked open while this hold still has the loan
         let m0 = crate::arch::ms();
         let mut taken = false;
         loop {
@@ -4644,6 +4650,10 @@ impl BlockLoan {
                 break;
             }
             crate::arch::sched::yield_now(); // a same-CPU claimant runs
+        }
+        yieldask::close(t0);
+        if kept {
+            return Ok((1, false));
         }
         let mut tries = 0u32;
         let mut l = loop {
@@ -4704,6 +4714,7 @@ static LOAN_YIELD_KAT: core::sync::atomic::AtomicU8 = core::sync::atomic::Atomic
 #[cfg(all(feature = "uvc", target_arch = "x86_64"))]
 fn loan_yield_kat_claimant(_: usize) {
     use core::sync::atomic::Ordering;
+    yieldask::waiter();
     LOAN_YIELD_KAT.store(1, Ordering::Release); loan_yield_kat_order_wait(); // XHCILOANPTPYIELDWAITCOUNT (Z108): parked until both PTP claimants are refused by Z90 inside the window (LINE-NEUTRAL)
     match claim_xhci_for_io() {
         Ok(l) => {
@@ -4727,6 +4738,7 @@ pub fn xhci_loan_yield_kat_arm() -> Result<(), &'static str> {
         return Err("skip(one-cpu)");
     }
     LOAN_YIELD_KAT.store(0, Ordering::Release);
+    yieldask::reset();
     crate::arch::sched::spawn("ptpyield-kat", loan_yield_kat_claimant, 0, cpu, crate::arch::sched::PRIO_HIGH);
     if !wait::bounded(1000, || LOAN_YIELD_KAT.load(Ordering::Acquire) == 1) {
         return Err("skip(claimant-late)");
@@ -5553,7 +5565,7 @@ fn loan_yield_kat_ptp_cpus(block: usize) -> Option<[usize; LOAN_YIELD_KAT_PTPS]>
 fn loan_yield_kat_order_wait() {
     use core::sync::atomic::Ordering;
     if wait::bounded(2500, || xhci::ptp::TXN_YIELDED.load(Ordering::Acquire)) {
-        let _ = wait::bounded(LOAN_YIELD_KAT_ORDER_MS, || LOAN_PTP_REFUSED.load(Ordering::Acquire).count_ones() as usize >= LOAN_YIELD_KAT_PTPS);
+        let _ = wait::bounded(LOAN_YIELD_KAT_ORDER_MS, || LOAN_PTP_REFUSED.load(Ordering::Acquire).count_ones() as usize >= LOAN_YIELD_KAT_PTPS || yieldask::nothing_offered());
     }
 }
 
@@ -6347,6 +6359,183 @@ pub mod usbshort {
             w(whole, "ok"), w(s1, "error"), w(s2, "error"), w(after, "ok"), w(refused, "refused"),
             if whole && s1 && s2 && after && refused { "PASS" } else { "FAIL" }
         );
+    }
+}
+
+// ===================== WAITERASKED (LEDGER SR11150) — a yield window is judged by a waiter that asked in it =====================
+
+/// `tests preemptaudit`, the word `ptp_yield`: a photo transfer offers the controller for 3 ms. Whether the test's waiter ran at all
+/// in those 3 ms is the host's business. So its asks are counted: one that got the controller, and one that was refused although
+/// nobody but the one who should offer it had it.
+#[cfg(feature = "uvc")]
+pub mod yieldask {
+    #[cfg(target_arch = "x86_64")]
+    use super::{loan_ptp_marked, wait, xhci, BLOCK_LOAN_CPU, LOAN_CLOSER_OPEN, LOAN_PTP_MARKS, LOAN_PTP_REFUSED, LOAN_PTP_TAKERS, LOAN_YIELD_CLOSER, LOAN_YIELD_HOLDER, LOAN_YIELD_KAT_PTPS};
+    use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::{AcqRel, Acquire, Relaxed, Release}};
+
+    /// The window is open (from just before the put to its end); it is offered (from just after the put).
+    static OPEN: AtomicBool = AtomicBool::new(false);
+    static OFFERED: AtomicBool = AtomicBool::new(false);
+    /// The control: the holder opens the window and keeps the controller.
+    static KEEP: AtomicBool = AtomicBool::new(false);
+    static WAITER: AtomicU64 = AtomicU64::new(0);
+    static ASKS: AtomicU32 = AtomicU32::new(0);
+    static GOT: AtomicBool = AtomicBool::new(false);
+    static LEN_US: AtomicU64 = AtomicU64::new(0);
+    /// Takes that go straight back (the poll and a second photo transfer), running now and in all.
+    #[cfg(target_arch = "x86_64")]
+    static BACK: AtomicU32 = AtomicU32::new(0);
+    #[cfg(target_arch = "x86_64")]
+    static BACKS: AtomicU32 = AtomicU32::new(0);
+    /// Plain refusals of each marked photo transfer in this window.
+    #[cfg(target_arch = "x86_64")]
+    static PTP: [AtomicU32; LOAN_PTP_MARKS] = [const { AtomicU32::new(0) }; LOAN_PTP_MARKS];
+
+    pub fn keep(on: bool) {
+        KEEP.store(on, Release);
+    }
+
+    /// `(asks in the window, the waiter got it, the window in microseconds)`.
+    pub fn seen() -> (u32, bool, u64) {
+        (ASKS.load(Acquire), GOT.load(Acquire), LEN_US.load(Acquire))
+    }
+
+    pub fn reset() {
+        WAITER.store(0, Release);
+        ASKS.store(0, Release);
+        GOT.store(false, Release);
+        LEN_US.store(0, Release);
+        #[cfg(target_arch = "x86_64")]
+        PTP.iter().for_each(|p| p.store(0, Release));
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    pub(super) fn waiter() {
+        WAITER.store(crate::arch::sched::current_id().unwrap_or(0), Release);
+    }
+
+    /// `true` = the control: keep the controller.
+    #[cfg(target_arch = "x86_64")]
+    pub(super) fn open() -> bool {
+        OPEN.store(true, Release);
+        KEEP.load(Acquire)
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    pub(super) fn offered() {
+        OFFERED.store(true, Release);
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    pub(super) fn close(t0: u64) {
+        OPEN.store(false, Release);
+        OFFERED.store(false, Release);
+        LEN_US.store(crate::arch::now_cycles().wrapping_sub(t0).saturating_mul(1000) / wait::cycles_ms(1).max(1), Release);
+    }
+
+    /// Every second photo transfer was refused twice and none by the window's own rule: the holder has not let go.
+    #[cfg(target_arch = "x86_64")]
+    pub(super) fn nothing_offered() -> bool {
+        LOAN_PTP_REFUSED.load(Acquire) == 0 && PTP.iter().filter(|p| p.load(Acquire) >= 2).count() >= LOAN_YIELD_KAT_PTPS
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[derive(Clone, Copy, PartialEq)]
+    enum Who {
+        Nobody,
+        /// Its take goes straight back.
+        Back(Option<usize>),
+        /// The test's waiter; `Some` = nobody else had a hand on the controller when it asked (the count of takes given back).
+        Waiter(Option<u32>),
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    pub(super) struct Ask(Who, bool);
+
+    #[cfg(target_arch = "x86_64")]
+    impl Ask {
+        #[inline]
+        pub(super) fn begin() -> Ask {
+            if !xhci::ptp::TXN_YIELDED.load(Acquire) {
+                return Ask(Who::Nobody, false);
+            }
+            let t = crate::arch::sched::current_id().unwrap_or(0);
+            let offered = OFFERED.load(Acquire);
+            if t != 0 && t == WAITER.load(Acquire) {
+                return Ask(Who::Waiter(alone()), OPEN.load(Acquire));
+            }
+            let slot = LOAN_PTP_TAKERS.iter().position(|s| t != 0 && s.load(Acquire) == t);
+            if crate::arch::sched::current_name() == Some("xhci-poll") || loan_ptp_marked(t) && t != LOAN_YIELD_HOLDER.load(Acquire) {
+                BACK.fetch_add(1, AcqRel);
+                BACKS.fetch_add(1, AcqRel);
+                return Ask(Who::Back(slot), offered);
+            }
+            Ask(Who::Nobody, false)
+        }
+
+        pub(super) fn got(&self) {
+            if self.1 && matches!(self.0, Who::Waiter(_)) {
+                ASKS.fetch_add(1, AcqRel);
+                GOT.store(true, Release);
+            }
+        }
+
+        pub(super) fn refused(&self) {
+            match self.0 {
+                Who::Waiter(Some(n)) if self.1 && alone() == Some(n) && OPEN.load(Acquire) => {
+                    ASKS.fetch_add(1, AcqRel);
+                }
+                Who::Back(Some(j)) if self.1 && OPEN.load(Acquire) => {
+                    PTP[j].fetch_add(1, AcqRel);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    impl Drop for Ask {
+        fn drop(&mut self) {
+            if matches!(self.0, Who::Back(_)) {
+                BACK.fetch_sub(1, AcqRel);
+            }
+        }
+    }
+
+    /// The window is offered and nobody took it, not even to give it straight back; the count of those that did before.
+    #[cfg(target_arch = "x86_64")]
+    fn alone() -> Option<u32> {
+        let n = BACKS.load(Acquire).wrapping_add(xhci::pump_yield_skips());
+        (OFFERED.load(Acquire) && BACK.load(Acquire) == 0 && BLOCK_LOAN_CPU.load(Acquire) == 0 && LOAN_YIELD_CLOSER.load(Acquire) == LOAN_CLOSER_OPEN).then_some(n)
+    }
+
+    /// The control's word (`untaken` = it is told apart), and what the PREEMPTAUDIT line says of the last window.
+    static CONTROL: AtomicU32 = AtomicU32::new(0);
+    const WORDS: [&str; 5] = ["not-run", "untaken", "not-asked", "wrong", "skip"];
+
+    pub fn control_set(w: &str) {
+        let i = WORDS.iter().position(|x| *x == w).unwrap_or(if w.starts_with("skip") { 4 } else { 3 });
+        CONTROL.store(i as u32, Relaxed);
+    }
+
+    pub fn control() -> &'static str {
+        WORDS[CONTROL.load(Relaxed) as usize % WORDS.len()]
+    }
+}
+
+/// ` ptp_yield_asks=.. ptp_yield_us=.. ptp_yield_control=..` on the PREEMPTAUDIT line.
+pub struct YieldAsk;
+
+impl core::fmt::Display for YieldAsk {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        #[cfg(feature = "uvc")]
+        {
+            let (asks, _, us) = yieldask::seen();
+            write!(f, " ptp_yield_asks={} ptp_yield_us={} ptp_yield_control={}", asks, us, yieldask::control())?;
+        }
+        #[cfg(not(feature = "uvc"))]
+        let _ = f;
+        Ok(())
     }
 }
 
