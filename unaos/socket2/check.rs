@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use socket2::*;
 
 type R = std::io::Result<()>;
+type Test = (&'static str, fn() -> R);
 fn addr(v6: bool) -> SockAddr {
     let ip: IpAddr = if v6 { Ipv6Addr::LOCALHOST.into() } else { Ipv4Addr::LOCALHOST.into() };
     SocketAddr::from((ip, 0)).into()
@@ -264,7 +265,7 @@ fn refused() -> R {
     Ok(())
 }
 fn main() {
-    let all: [(&str, fn() -> R); 8] = [
+    let all: [Test; 8] = [
         ("stream v4", || stream(false)),
         ("stream v6", || stream(true)),
         ("datagram v4", || datagram(false)),
