@@ -652,3 +652,15 @@ Who has the name index (by reading, stage tip 09d974936):
   keys.rs, linuxabi/mod.rs, main.rs (key route), activity.rs: this branch's (the stage has the older keys). linuxabi/linuxmem.rs: the program's own slot, usermem::last_begun() is gone on the stage.
   Dropped: nothing of behaviour. LEDGER SR10840, SR10866: the stage's newer rows. The wall's registry is joined and not counted again. This merge brings exec-storage dd5ff79b2 in, which was to wait before.
   Type check x86_64 rc=0; not booted.
+
+== FOR THE STORAGE BUILDER: my rule in `with_unafs_loop` and `TicketWait` (fs/unafs.rs, SR10885), as joined in 784f0d99f. NOT YET READ BY ANYBODY ELSE. EVERY FIGURE FROM A BOOT OF THAT TREE STANDS ON IT.
+   1 A save holds a ticket while it writes with the mount let go; a call that meets another task's ticket leaves the mount alone and waits.
+   2 A task that can sleep and does not draw waits for the ticket up to fs::diskwait::BOUND_MS; the drawing task, a masked caller and one that may not be put aside: 1.5 s (`ticket_bound_us`).
+     Why: a commit on a slow or resetting disk takes more than 1.5 s, and "busy" was then the answer to every read of a folder or a setting.
+   3 The race: the ticket is free when asked, another save takes it before this call has the mount. That was a "restart", and 8 restarts were "busy": a reader beside a program that saves without
+     pause was refused in milliseconds, though nothing had failed. Now it is `Attempt::Taken`: nothing was tried, so it is no try; the call waits again.
+   4 All waits of one call share ONE clock, begun at its first wait: back-to-back saves cannot hold a reader for ever, and it gets no new bound each time.
+   5 The time waited for the ticket is taken off the restart budget (`start` moves on), which is for tries on the disk.
+   6 In the join: `wait` and `Taken` also end when the stage's `Turn::over()` says the drawing task's one bound has passed; the stage's `Held` (someone has the mount) goes round without being counted.
+     Not looked at with `Held`: 5 now takes only the ticket's wait off the budget, not `turn.wait`'s, as on the stage.
+   7 Test: `tests ticketwait` (namewit.rs): a read beside a commit held 3 s: nk1 `held_ms=3000 old=busy/1500 now=answered/3002 -> PASS`. It shows 2. NO test shows 3 to 5: they are by reading only.
