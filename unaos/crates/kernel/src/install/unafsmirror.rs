@@ -54,17 +54,36 @@ pub fn handle_name(h: block::BlockHandle) -> &'static str {
     }
 }
 
-/// The running UnaFS volume, if the kernel has one bound (binding it lazily if nothing has yet).
+/// The running UnaFS volume, if the kernel has one bound (binding it lazily if nothing has yet) and it answers.
 pub fn source() -> Option<Source> {
-    let h = match kunafs::mount_bound_handle() {
-        Some(h) => h,
-        None => {
-            let _ = kunafs::bind_now();
-            kunafs::mount_bound_handle()?
+    source_now().ok().flatten()
+}
+
+/// The lane's fault: the next question finds the volume busy.
+#[cfg(feature = "witness")]
+pub static DEAF: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// [`source`], and whether the system has a volume that does not answer now (`Err`): that is not "no volume".
+pub fn source_now() -> Result<Option<Source>, ()> {
+    let mut h = kunafs::mount_bound_handle();
+    if h.is_none() {
+        let _ = kunafs::bind_now();
+        h = kunafs::mount_bound_handle();
+    }
+    let Some(handle) = h else { return if crate::fs::sysleaf::active() { Err(()) } else { Ok(None) } };
+    #[cfg(feature = "witness")]
+    if DEAF.swap(false, core::sync::atomic::Ordering::Relaxed) {
+        return Err(());
+    }
+    let mut tries = 0;
+    loop {
+        match kunafs::locate_on(handle) {
+            Ok(span) => return Ok(Some(Source { handle, span })),
+            Err(_) if tries < 5 => tries += 1,
+            Err(_) => return Err(()),
         }
-    };
-    let span = kunafs::locate_on(h).ok()?;
-    Some(Source { handle: h, span })
+        crate::arch::sched::sleep_ms(20 * tries);
+    }
 }
 
 /// Measured read rate of the source medium in bytes/s, over `sectors` sectors from the volume start.

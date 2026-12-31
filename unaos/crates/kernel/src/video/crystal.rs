@@ -1464,6 +1464,9 @@ fn power_ask(verb: Verb) -> bool {
 
 /// The confirm's OK (or its countdown's expiry): the verb fires through [`fire`], the one place an action happens.
 pub fn power_fire(kind: u8) {
+    if kind != 4 && super::dialog::install_goes_on() {
+        return power_confirm_again(kind); // it began after the question was asked
+    }
     match kind {
         1 => fire(Verb::Restart),
         2 => fire(Verb::ShutDown),
@@ -1471,6 +1474,10 @@ pub fn power_fire(kind: u8) {
         3 => fire(Verb::LogOut),
         4 => fire(Verb::Sleep), _ => {} // DIALOG2 (B404): 4 = the login power row's Sleep (instant, no confirm)
     }
+}
+
+fn power_confirm_again(kind: u8) {
+    let _ = super::dialog::power_confirm_on_screen(kind);
 }
 
 /// APPMENU2 (B393) — does the system menu carry a row labelled `label`? The `tests appmenu` probe.

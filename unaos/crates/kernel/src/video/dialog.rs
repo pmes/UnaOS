@@ -788,7 +788,25 @@ pub fn power_confirm_on_screen(kind: u8) -> bool {
     power_confirm_at(kind, true)
 }
 
+/// INSTALLSTAYS (SR11147): does an install write to a disk now? Restart, Shut Down and Log Out would leave half a system there.
+pub fn install_goes_on() -> bool {
+    #[cfg(target_arch = "x86_64")]
+    return crate::drivers::diskcmd::installing();
+    #[cfg(not(target_arch = "x86_64"))]
+    false
+}
+
 fn power_confirm_at(kind: u8, screen: bool) -> bool {
+    if (1..=3).contains(&kind) && install_goes_on() {
+        // Refused, with the sentence Ctrl-C gets in the terminal.
+        serial_println!("[power] kind={} refused: an install is running", kind);
+        let mut d = Dlg::new(Icon::System, b"UnaOS", b"The install cannot be stopped halfway.", b"It goes on.", &[b"OK"]);
+        d.user = true;
+        d.screen = screen;
+        let up = post(d);
+        open_pending();
+        return up;
+    }
     let (msg, info, verb): (&[u8], &[u8], &'static str) = match kind {
         1 => (b"Are you sure you want to restart your computer now?", b"If you do nothing, the computer will restart", "Restart"),
         2 => (b"Are you sure you want to shut down your computer now?", b"If you do nothing, the computer will shut down", "Shut Down"),

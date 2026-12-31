@@ -7,6 +7,9 @@
 //! every write is noted by a digest of the bytes as they were sent, the latest write of a place in the place of the one before; the
 //! source is not read again, it changes meanwhile. The caller has the disk save what it holds first (its flush); a disk may still
 //! answer a read from its own memory, and nothing here can tell.
+//!
+//! The limit: it compares the disk with what was read from the source, once. A source that gives wrong bytes and calls them good is
+//! not seen inside a file. The source read a second time, or sums of the files kept in its volume, would show it; neither is built.
 
 use alloc::collections::BTreeMap;
 
@@ -44,6 +47,10 @@ impl Sent {
     /// `unit` divides [`RUN`]. A volume writes single sectors too (its roots): its own writes are noted by one.
     pub fn new(first: u64, unit: u64) -> Self {
         Sent { first, unit, pieces: BTreeMap::new() }
+    }
+
+    pub fn first(&self) -> u64 {
+        self.first
     }
 
     /// Can a write of `buf` at `lba` be noted? It begins with a piece, and leaves no rest of one that was noted whole.

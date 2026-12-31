@@ -260,7 +260,6 @@ impl Progress<'_> {
 }
 
 /// 4096 as "4,096".
-#[cfg(feature = "ahci-write")]
 fn thousands(n: u64) -> String {
     let d = alloc::format!("{}", n);
     let mut s = String::new();
@@ -287,7 +286,7 @@ fn foreseen(tree: &super::clone::SnapTree, plan: &amber_core::Plan) -> Result<()
     let esp = plan.part(PartKind::Esp).map_or(0, |p| p.sectors());
     super::clone::check(tree, esp).map_err(|e| alloc::format!("cannot be copied: {}", e))?;
     #[cfg(feature = "unafs")]
-    if let Some(s) = super::unafsmirror::source().filter(|s| !s.is_ahci()) {
+    if let Some(s) = mirror_source()? {
         // KEYCOPY (SR11117): the copy of a keyed volume is opened with the key the system holds.
         let keyed = crate::fs::unafs::with_unafs_read(|fs| fs.key_slot().is_some()).map_err(|_| String::from("cannot be copied: the system volume could not be read"))?;
         if keyed && crate::fs::unafs::root_key(s.handle).is_none() {
@@ -404,13 +403,15 @@ pub struct AhciDisk {
     system: (u64, u64),
     /// Why the disk cannot be trusted with this install, once it is known.
     stop: Option<&'static str>,
+    /// What the last line says besides: where the copy differs, or that the system did not get the whole partition.
+    said: String,
 }
 
 #[cfg(feature = "ahci-write")]
 impl AhciDisk {
     fn on(rd: super::BlockTarget, grant: block::WriteGrant) -> Self {
         let losses = block::losses(rd.handle());
-        Self { rd, grant, losses, system: (0, 0), stop: None }
+        Self { rd, grant, losses, system: (0, 0), stop: None, said: String::new() }
     }
     /// The disk had to be restarted since: what it had not yet saved is gone, and nothing says which writes that was.
     fn lost(&self) -> bool {
@@ -425,7 +426,7 @@ impl AhciDisk {
         let mib = amber_core::sectors_mib;
         (
             alloc::format!("esp_files={}/{} system_read_back_mib={}/{}", w.verified, w.files, mib(self.system.0), mib(self.system.1)),
-            alloc::format!("read back and the same: {} of {} start files, {} of {} MB of the system", w.verified, w.files, thousands(mib(self.system.0)), thousands(mib(self.system.1))),
+            alloc::format!("read back and the same: {} of {} start files, {} of {} MB of the system{}", w.verified, w.files, thousands(mib(self.system.0)), thousands(mib(self.system.1)), self.said),
         )
     }
     /// What a person reads when the disk itself ended the install.
@@ -449,6 +450,7 @@ impl AhciDisk {
             Err(w) => {
                 serial_println!("[install] read back lba {}..{} {}: stopped", w.first, w.last, w.how);
                 self.stop = Some(NOT_KEPT);
+                self.said = alloc::format!("; the system {} at {} MB", if w.how == "differs" { "differs" } else { "could not be read" }, thousands(amber_core::sectors_mib(w.first - sent.first())));
                 None
             }
         }
@@ -489,20 +491,26 @@ impl InstallTarget for AhciDisk {
     }
 }
 
-/// The lane's faults for the next typed install, on its real road: `install ssd --write .. --fixture slow|reset|name`.
+/// The lane's faults for the next typed install, on its real road: `install ssd --write .. --fixture slow|reset|name|flip|grow|source`.
 #[cfg(all(feature = "ahci-write", feature = "witness"))]
 mod fixture {
     use crate::drivers::diskcmd::inject;
     use alloc::string::String;
     use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
-    /// Writes until the fault, and which: 1 slow, 2 reset, 3 a name no FAT volume can have, 4 one bit; 0 none.
+    /// Writes until the fault, and which: 1 slow, 2 reset, 3 a name no FAT volume can have, 4 one bit, 5 a grow that is refused; 0 none.
     static LEFT: AtomicU32 = AtomicU32::new(0);
     static WHAT: AtomicU32 = AtomicU32::new(0);
 
     pub fn arm(what: &str) {
-        WHAT.store(match what { "slow" => 1, "reset" => 2, "name" => 3, "flip" => 4, _ => 0 }, Relaxed);
+        WHAT.store(match what { "slow" => 1, "reset" => 2, "name" => 3, "flip" => 4, "grow" => 5, _ => 0 }, Relaxed);
         LEFT.store(3_000, Relaxed); // past the start partition, in the system's copy
+        #[cfg(feature = "unafs")]
+        super::super::unafsmirror::DEAF.store(what == "source", Relaxed);
         serial_println!("[install] fixture {} armed", what);
+    }
+    /// Is fault `what` due here? Once.
+    pub fn takes(what: u32) -> bool {
+        WHAT.compare_exchange(what, 0, Relaxed, Relaxed).is_ok()
     }
     pub fn spoil(mut t: crate::install::clone::SnapTree) -> crate::install::clone::SnapTree {
         if WHAT.compare_exchange(3, 0, Relaxed, Relaxed).is_ok() {
@@ -563,13 +571,12 @@ const NOT_SAVED: &str = "The disk did not confirm that it saved everything. Do n
 /// A second install after one that finished (SR11141): the same first sentence on every road.
 const ALREADY: &str = "UnaOS is already installed on this disk.";
 /// Beside another system there is no second install yet.
-#[cfg(feature = "ahciroot")]
+#[cfg_attr(not(feature = "ahciroot"), allow(dead_code))]
 const BESIDE_PRESENT: &str = "beside-present (UnaOS is already installed on this disk. This version cannot install it a second time next to another system)";
 
-/// INSTALLEND (SR11140): the end of an install that passed, in a dialog that stays until it is answered: what was read back, and
-/// how UnaOS is started from the disk.
+/// What the person does next, in two lines of a dialog (it cuts a line at 50 characters); the terminal's last line says the same.
 #[cfg(feature = "ahci-write")]
-fn ending(src: BlockSource) {
+fn next_step(src: BlockSource) -> String {
     let away = match src {
         BlockSource::Usb | BlockSource::UsbN(_) => " and remove the stick",
         // The first stick is `global` as well.
@@ -578,13 +585,51 @@ fn ending(src: BlockSource) {
         BlockSource::Sdhc => " and remove the card",
         _ => "",
     };
-    // The dialog cuts a line at 50 characters.
-    let text = if crate::hw::is_mac() {
-        alloc::format!("The copy was read back and is the same.\nShut down{}. To start UnaOS,\nhold Option at the start and pick EFI Boot.", away)
+    if crate::hw::is_mac() {
+        alloc::format!("Shut down{}. To start UnaOS,\nhold Option at the start and pick EFI Boot.", away)
     } else {
-        alloc::format!("The copy was read back and is the same.\nShut down{}. Then start, and\npick this disk in the start menu (often F12).", away)
-    };
-    serial_println!("[install] ending shown={} text={:?}", crate::fs::pathauth::notice(b"UnaOS is installed", text.as_bytes()) as u8, text);
+        alloc::format!("Shut down{}. Then start, and\npick this disk in the start menu (often F12).", away)
+    }
+}
+
+#[cfg(feature = "ahci-write")]
+use core::sync::atomic::Ordering::{AcqRel, Acquire, Relaxed, Release};
+/// INSTALLEND (SR11140): the end of an install that passed, in a dialog that stays until it is answered. Owed until a screen takes it:
+/// another dialog may be up, or the screen may be locked.
+#[cfg(feature = "ahci-write")]
+static ENDING: crate::sync::Mutex<Option<String>> = crate::sync::Mutex::new(None);
+#[cfg(feature = "ahci-write")]
+static ENDING_OWED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+#[cfg(feature = "ahci-write")]
+fn ending(src: BlockSource) {
+    let text = alloc::format!("The copy was read back and is the same.\n{}", next_step(src));
+    let _was = core::mem::replace(&mut *ENDING.lock(), Some(text));
+    ENDING_OWED.store(true, Release);
+    ending_tell();
+}
+
+/// Tells what [`ending`] owes, once.
+#[cfg(feature = "ahci-write")]
+pub fn ending_tell() {
+    static NEXT: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+    let now = crate::arch::ms();
+    if !ENDING_OWED.load(Acquire) || now < NEXT.load(Relaxed) || locked() {
+        return;
+    }
+    NEXT.store(now + 1_000, Relaxed);
+    let Some(text) = ENDING.lock().clone() else { return };
+    if crate::fs::pathauth::notice(b"UnaOS is installed", text.as_bytes()) && ENDING_OWED.swap(false, AcqRel) {
+        serial_println!("[install] ending shown=1 text={:?}", text);
+    }
+}
+
+#[cfg(feature = "ahci-write")]
+fn locked() -> bool {
+    #[cfg(all(feature = "login", feature = "wc"))]
+    return crate::video::lock::active();
+    #[cfg(not(all(feature = "login", feature = "wc")))]
+    false
 }
 
 /// FLUSHDOUBT (SR10861): the disk can start only when all of it is saved. The head of the start partition (boot sector, FAT32
@@ -675,7 +720,7 @@ pub fn write_ssd(out: &mut dyn FnMut(&str), force: bool, want: Option<&str>) {
 }
 
 /// AHCIROOT (B332): `install ssd --write [--force] [--erase-stranger <token>]` — `confirm` is the token
-/// the operator typed; it clears a Stranger verdict only when it equals [`stranger_token`] for THIS disk.
+/// the operator typed; it clears a Stranger verdict only when [`erase_armed`] says so.
 #[cfg(feature = "ahci-write")]
 pub fn write_ssd_confirmed(out: &mut dyn FnMut(&str), force: bool, _confirm: Option<&str>, want: Option<&str>) {
     let _ = write_ssd_inner(out, force, _confirm, want, None, false);
@@ -717,12 +762,23 @@ fn write_ssd_inner(out: &mut dyn FnMut(&str), force: bool, _confirm: Option<&str
             return oc(false, false, "the disk cannot be read");
         }
     };
+    let there = match super::BlockTarget::bind_id(sel).map_err(|e| alloc::format!("unreadable ({:?})", e)).and_then(|t| installed(&p, &t)) {
+        Ok(there) => there,
+        Err(why) => {
+            serial_println!("[install] target=ahci:{} probe {} — nothing written", port, why);
+            out("install ssd --write: cannot read the disk; nothing written");
+            stage("probe", "refused (the disk cannot be read)");
+            return oc(false, false, "the disk cannot be read");
+        }
+    };
     stage("probe", &alloc::format!("ok ahci:{} verdict={}", port, p.verdict.tag()));
     #[cfg(feature = "ahciroot")]
     if let Some((gp, _, _, k)) = block::ahci_live_grant() {
         // AHCIROOT (B332): one SATA write grant at a time; the running root's is held as long as the system runs.
         serial_println!("[install] REFUSED target=ahci:{} reason={} (port {} holds the grant, kind={}) — nothing written ::", port, if k == block::GrantKind::Root { "ssd-is-live-root" } else { "grant-slot-held" }, gp, k.tag());
         let why = match k {
+            // Next to another system the stick would refuse it as well.
+            block::GrantKind::Root if gp == port && matches!(p.verdict, Verdict::Stranger(_)) => alloc::format!("{} This computer is running from it.", ALREADY),
             block::GrantKind::Root if gp == port => alloc::format!("{} This computer is running from it. To install again, start from the stick.", ALREADY),
             block::GrantKind::Root => String::from("This computer is running from another disk inside it. To install, start from the stick."),
             _ => String::from("Another install is using the disk. Try again when it has finished."),
@@ -731,7 +787,7 @@ fn write_ssd_inner(out: &mut dyn FnMut(&str), force: bool, _confirm: Option<&str
         stage("guard", "refused (a SATA disk is in use)");
         return oc(false, false, &why);
     }
-    #[cfg(feature = "ahciroot")] if let (Verdict::Stranger(why), Some(tok)) = (&p.verdict, _confirm) { if tok == stranger_token(port, p.sectors).as_str() { serial_println!("[install] target=ahci:{} verdict=stranger CONFIRMED by the operator token — {} (R25: the operator's word, typed)", port, if dry { "dry run, nothing is erased" } else { "the disk will be erased" }); p.verdict = Verdict::Confirmed(why.clone()); } } // AHCIROOT (B332)
+    #[cfg(feature = "ahciroot")] if let (Verdict::Stranger(why), Some(tok)) = (&p.verdict, _confirm) { if erase_armed(port, tok) { serial_println!("[install] target=ahci:{} verdict=stranger CONFIRMED by the operator token — {} (R25: the operator's word, typed)", port, if dry { "dry run, nothing is erased" } else { "the disk will be erased" }); p.verdict = Verdict::Confirmed(why.clone()); } } // AHCIROOT (B332)
     serial_println!(
         "[install] target=ahci:{} model={} sectors={} gpt={} verdict={} saw={}",
         p.port, p.model, p.sectors, p.gpt, p.verdict.tag(), p.saw
@@ -740,13 +796,16 @@ fn write_ssd_inner(out: &mut dyn FnMut(&str), force: bool, _confirm: Option<&str
         // R20: no destructive work on a disk that is not ours.
         serial_println!("[install] REFUSED target=ahci:{} verdict=stranger saw: {} — nothing was written (R20) ::", port, why);
         #[cfg(feature = "ahciroot")]
-        if p.unafs_present {
+        if there {
             out(&alloc::format!("install ssd: {} This version cannot install it a second time next to another system. Nothing was written.", ALREADY));
             stage("guard", "refused (UnaOS is already installed)");
             return oc(false, false, ALREADY);
         }
         out(&alloc::format!("install ssd --write: REFUSED — this disk is not ours ({}). Nothing was written.", why));
-        #[cfg(feature = "ahciroot")] out(&alloc::format!("  to install BESIDE it (every partition on it kept): `install ssd --dry-run` prints the plan, then install ssd --write --beside {}", beside_token(port, p.sectors))); // INSTALL4 (B619): the additive path first
+        #[cfg(feature = "ahciroot")]
+        if let Ok(b) = beside_for(&p) {
+            out(&alloc::format!("  to install BESIDE it (every partition on it kept): `install ssd --dry-run` prints the plan, then install ssd --write --beside {}", beside_token(port, &b.base)));
+        }
         #[cfg(feature = "ahciroot")] out("  Erasing the whole disk is a separate command with its own dry run: install ssd --erase-stranger");
         stage("guard", "refused (not ours, and not confirmed)");
         return oc(false, false, "the disk is not ours and the erase was not confirmed");
@@ -760,20 +819,30 @@ fn write_ssd_inner(out: &mut dyn FnMut(&str), force: bool, _confirm: Option<&str
         return oc(false, false, "the disk is the one the system booted from");
     }
     #[cfg(feature = "ahciroot")]
-    if p.unafs_present && !force && matches!(p.verdict, Verdict::Confirmed(_)) {
+    if there && !force && matches!(p.verdict, Verdict::Confirmed(_)) {
         serial_println!("[install] REFUSED target=ahci:{} reason=unafs-present (next to another system) — nothing written ::", port);
         out(&alloc::format!("install ssd: {} This version cannot erase a disk that has it next to another system. Nothing was written.", ALREADY));
         stage("guard", "refused (UnaOS is already installed)");
         return oc(false, false, ALREADY);
     }
-    if p.unafs_present && !force {
+    if there && !force {
         serial_println!("[install] REFUSED target=ahci:{} reason=unafs-present (a UnaFS volume is already on the target; --force replaces it) — nothing written ::", port);
         out(&alloc::format!("install ssd: {} To replace it and lose every file on it: install ssd --write --force. Nothing was written.", ALREADY));
         stage("guard", "refused (a UnaFS volume is present; --force)");
         return oc(false, false, "a UnaFS volume is present");
     }
     stage("guard", &alloc::format!("ok verdict={}", p.verdict.tag()));
-    #[cfg(feature = "unafs")] let unafs_src = super::unafsmirror::source().filter(|s| !s.is_ahci()); #[cfg(not(feature = "unafs"))] let unafs_src: Option<()> = None;
+    #[cfg(feature = "unafs")]
+    let unafs_src = match mirror_source() {
+        Ok(s) => s,
+        Err(why) => {
+            fail(out, why);
+            stage("snapshot", &alloc::format!("fail ({})", why));
+            return oc(false, false, why);
+        }
+    };
+    #[cfg(not(feature = "unafs"))]
+    let unafs_src: Option<()> = None;
     #[cfg(feature = "unafs")] let unafs_sectors = unafs_src.map(|s| s.sectors()); #[cfg(not(feature = "unafs"))] let unafs_sectors: Option<u64> = None;
     let plan_for = |sectors: u64| match glayout {
         Some((esp, ufs)) => ssd_plan_layout(sectors, esp, ufs, unafs_sectors),
@@ -941,7 +1010,7 @@ fn write_ssd_inner(out: &mut dyn FnMut(&str), force: bool, _confirm: Option<&str
     out(&alloc::format!(
         "install ssd --write: {}{}",
         same_said,
-        if pass { " — the SSD now carries UnaOS; reboot and pick it" } else { " — NOT trustworthy" }
+        if pass { alloc::format!(". {}", next_step(src_id).replace('\n', " ")) } else { String::from(" — NOT trustworthy") }
     ));
     stage("done", if pass { "PASS" } else { "FAIL" });
     if pass {
@@ -962,7 +1031,8 @@ pub fn verb(out: &mut dyn FnMut(&str), args: &[&str]) {
     if let (Some("--write"), Err(w)) = (args.first().copied(), crate::fs::users::admin_authority("install-ssd-write")) {
         return out(&alloc::format!("install ssd --write: {}", crate::fs::users::install_words(w))); // FIRSTUSER (B409)
     }
-    #[cfg(all(feature = "ahci-write", feature = "witness"))]
+    // The lane's faults: no image but the tests' knows the word.
+    #[cfg(all(feature = "ahci-write", feature = "witness", feature = "tests-at-boot"))]
     let args = match args {
         [rest @ .., "--fixture", what] => {
             fixture::arm(what);
@@ -1377,7 +1447,7 @@ pub fn longnames_leg() {
 fn drysame_leg() {
     let probed = first_ahci().and_then(|(port, sel)| probe(sel, port).ok()).filter(|p| matches!(p.verdict, Verdict::Stranger(_)));
     let Some(mut p) = probed else { return serial_println!(":: DRYSAME: -> SKIP (no disk with another system on it) ::") };
-    let tok = beside_token(p.port, p.sectors);
+    let tok = beside_for(&p).map_or_else(|_| String::new(), |b| beside_token(p.port, &b.base));
     let mut said = String::new();
     let mut same = 0;
     let mut ask = |name: &str, p: &Probe, spoil: bool, reason: Option<&str>| {
@@ -1573,7 +1643,13 @@ fn mirror_unafs(
     disk.system.0 = n;
     drop(sent);
     begins(out, "Checking the copy.");
-    match super::unafsmirror::fsck_target(disk, dst.first, s.span.block_count, crate::fs::unafs::root_key(s.handle).as_ref(), &mut Progress::new(out).checked()) {
+    // The check may finish what the volume had begun: what it writes is read back too.
+    let mut sent = crate::fs::readback::Sent::new(dst.first, 1);
+    let clean = super::unafsmirror::fsck_target(&mut super::unafsmirror::Noting(disk, &mut sent), dst.first, s.span.block_count, crate::fs::unafs::root_key(s.handle).as_ref(), &mut Progress::new(out).checked());
+    if disk.kept(&sent, flush, &mut |_| {}).is_none() {
+        return (cloned, "fail", false);
+    }
+    match clean {
         Ok(true) => (cloned, "ok", true),
         Ok(false) => {
             serial_println!("[install] unafs fsck of the copy: NOT clean");
@@ -1619,11 +1695,44 @@ pub fn install_selftest() {
 // AHCIROOT (rmbp-ledger B332) — the operator's confirmation token for a Stranger disk.
 // ---------------------------------------------------------------------------------------------
 
-/// The token the refusal prints and `--erase-stranger` must repeat: the port and the disk's exact
-/// sector count, so a token copied from another machine (or another disk) does not match.
+/// TOKENSTATE (SR11146): the one erase that may be made. Kept in memory only, so it ends with this start of the computer.
+#[cfg(feature = "ahciroot")]
+struct Armed {
+    token: String,
+    /// A sum of the disk's partition table as it was when its contents were listed.
+    table: [u8; 32],
+}
+#[cfg(feature = "ahciroot")]
+static ARMED: crate::sync::Mutex<Option<Armed>> = crate::sync::Mutex::new(None);
+
+/// The first 34 sectors and the last 33: the start sector and both tables where a standard table keeps them.
+#[cfg(feature = "ahciroot")]
+fn table_sum(port: u8) -> Option<[u8; 32]> {
+    let t = super::BlockTarget::bind_id(block::ahci_info_port(port)?.id(BlockHandle::Ahci { port })).ok()?;
+    let mut b = alloc::vec![0u8; 67 * super::SECTOR];
+    let (head, tail) = b.split_at_mut(34 * super::SECTOR);
+    t.read_sectors(0, head).ok()?;
+    t.read_sectors(t.capacity_sectors().checked_sub(33)?, tail).ok()?;
+    Some(super::hash::sha256(&b))
+}
+
+/// The token `--erase-stranger` must repeat: the port, the sector count and a random value of this moment. The erase dry run makes it
+/// when it has listed what would be lost, and the installer window when the disk's name was typed; the one before it is void.
 #[cfg(feature = "ahciroot")]
 pub fn stranger_token(port: u8, sectors: u64) -> String {
-    alloc::format!("ERASE-{}-{}", port, sectors)
+    let mut r = [0u8; 32];
+    crate::rand::fill(&mut r);
+    let token = alloc::format!("ERASE-{}-{}-{:02X}{:02X}{:02X}{:02X}", port, sectors, r[0], r[1], r[2], r[3]);
+    let armed = table_sum(port).map(|table| Armed { token: token.clone(), table });
+    let _was = core::mem::replace(&mut *ARMED.lock(), armed);
+    token
+}
+
+/// Was `typed` made in this start for this disk, and does its table still read as it did then?
+#[cfg(feature = "ahciroot")]
+fn erase_armed(port: u8, typed: &str) -> bool {
+    let table = ARMED.lock().as_ref().filter(|a| a.token.eq_ignore_ascii_case(typed)).map(|a| a.table);
+    table.is_some_and(|t| table_sum(port) == Some(t))
 }
 
 /// ERASEAPART (SR11141): `install ssd --erase-stranger` writes nothing. Lists what an erase would lose, and only then prints the command.
@@ -1649,6 +1758,8 @@ fn erase_dry(out: &mut dyn FnMut(&str), want: Option<&str>) {
     let done = write_ssd_inner(out, false, Some(&tok), want, None, true);
     if done.pass {
         out(&alloc::format!("  to erase all of it and install UnaOS alone: install ssd --write --erase-stranger {}", tok));
+    } else {
+        let _was = core::mem::take(&mut *ARMED.lock());
     }
 }
 
@@ -1753,6 +1864,13 @@ pub fn ssd_plan_layout(disk_sectors: u64, esp_sectors: u64, p2: Option<u64>, una
     }
 }
 
+/// The running system's volume, to be copied. `None`: the system has none, and the disk gets a new, empty one. SOURCEBUSY (SR11148):
+/// one that is there and does not answer is not "none".
+#[cfg(feature = "unafs")]
+fn mirror_source() -> Result<Option<super::unafsmirror::Source>, &'static str> {
+    super::unafsmirror::source_now().map(|s| s.filter(|s| !s.is_ahci())).map_err(|()| "cannot be copied: the system volume could not be read")
+}
+
 /// The running UnaFS volume's sectors when there is one to mirror (the layout screen's minimum).
 pub fn mirror_source_sectors() -> Option<u64> {
     #[cfg(feature = "unafs")]
@@ -1782,14 +1900,23 @@ pub fn grow_target_blocks(p2_sectors: u64) -> u64 {
 
 /// `--write`'s grow leg, after the volume was copied (or formatted) and fsck'd clean: grow it to
 /// [`grow_target_blocks`] through the held grant and fsck it again. Returns the stage text and whether
-/// the volume is still trustworthy (a refused grow writes nothing and keeps the old size: still `true`).
+/// the volume is still trustworthy (after a grow that failed: checked again at the size it has).
 #[cfg(all(feature = "unafs", feature = "ahci-write"))]
 fn grow_unafs(disk: &mut AhciDisk, plan: &amber_core::Plan, src: Option<super::unafsmirror::Source>, flush: &dyn Fn() -> bool, out: &mut dyn FnMut(&str)) -> (String, bool) {
     let Some(dst) = plan.part(amber_core::PartKind::UnaFS) else { return (String::from("skip (no UnaFS partition)"), true) };
     let want = grow_target_blocks(dst.sectors());
     begins(out, "Giving the system the whole partition, and checking it again.");
     let mut sent = crate::fs::readback::Sent::new(dst.first, 1);
-    let grown = super::unafsmirror::grow_target(&mut super::unafsmirror::Noting(disk, &mut sent), dst.first, dst.sectors() / 8, want, src.and_then(|s| crate::fs::unafs::root_key(s.handle)).as_ref(), &mut Progress::new(out).checked());
+    let key = src.and_then(|s| crate::fs::unafs::root_key(s.handle));
+    let mut note = super::unafsmirror::Noting(disk, &mut sent);
+    let span = dst.sectors() / 8;
+    #[cfg(feature = "witness")]
+    let refused = fixture::takes(5);
+    #[cfg(not(feature = "witness"))]
+    let refused = false;
+    let grown = if refused { Err("the grow was refused") } else { super::unafsmirror::grow_target(&mut note, dst.first, span, want, key.as_ref(), &mut Progress::new(out).checked()) };
+    // GROWCHECK (SR11149): it can fail when it has begun, so the volume is checked again as it is now.
+    let grown = grown.map_err(|why| (why, super::unafsmirror::fsck_target(&mut note, dst.first, span, key.as_ref(), &mut Progress::new(out).checked()) == Ok(true)));
     if disk.kept(&sent, flush, &mut |_| {}).is_none() {
         return (String::from("fail (the disk does not hold what was written)"), false);
     }
@@ -1802,9 +1929,11 @@ fn grow_unafs(disk: &mut AhciDisk, plan: &amber_core::Plan, src: Option<super::u
             serial_println!("[install] unafs grow: from={} to={} fsck NOT clean", from, to);
             (alloc::format!("from={} to={} fail (fsck not clean)", from, to), false)
         }
-        Err(why) => {
-            serial_println!("[install] unafs grow: {} — the volume keeps its size", why);
-            (alloc::format!("from=? to={} fail ({}; the volume keeps its size)", want, why), true)
+        Err((why, clean)) => {
+            let have = if disk.system.1 == 0 { super::ahciroot::FRESH_UNAFS_MIB } else { amber_core::sectors_mib(disk.system.1) };
+            serial_println!("[install] unafs grow: {} — the volume keeps its size, fsck={}", why, if clean { "ok" } else { "NOT clean" });
+            disk.said = alloc::format!("; the system uses {} MB of its partition's {} MB", thousands(have), thousands(amber_core::sectors_mib(dst.sectors())));
+            (alloc::format!("from=? to={} fail ({}; {})", want, why, if clean { "the volume keeps its size" } else { "fsck not clean" }), clean)
         }
     }
 }
@@ -1830,9 +1959,19 @@ impl AhciDisk {
 // whole-disk install runs, through an `AhciDisk` whose grant is the new partitions only. File tail.
 // ---------------------------------------------------------------------------------------------
 
-/// The token `install ssd --write --beside` must repeat: the port and the disk's exact sector count.
-pub fn beside_token(port: u8, sectors: u64) -> String {
-    alloc::format!("BESIDE-{}-{}", port, sectors)
+/// The token `install ssd --write --beside` must repeat: the port, the disk's exact sector count, and a sum of its table as the dry
+/// run read it, without our own two entries (TOKENSTATE, SR11146): the partitions that are to stay are the ones that were shown, and
+/// the command of an install that was cut stays the same.
+fn beside_token(port: u8, others: &super::gpt::RawTable) -> String {
+    let mut v = alloc::vec::Vec::from(&others.primary.disk_guid[..]);
+    for (slot, e) in &others.entries {
+        let at = v.len() + 4;
+        v.extend_from_slice(&slot.to_le_bytes());
+        v.resize(at + 128, 0);
+        e.encode_into(&mut v[at..]);
+    }
+    let sum = super::hash::sha256(&v);
+    alloc::format!("BESIDE-{}-{}-{:02X}{:02X}{:02X}{:02X}", port, others.total_sectors, sum[0], sum[1], sum[2], sum[3])
 }
 
 /// The additive plan: two partitions laid in the largest free extent, in two empty slots.
@@ -2007,14 +2146,22 @@ pub fn beside_plan(rt: &super::gpt::RawTable, unafs_sectors: Option<u64>) -> Res
     Ok(BesidePlan { plan, free: (a, b), slots: [slots[0], slots[1]], existing: rt.entries.len(), base: rt.without(&[]), again: false, laid: false })
 }
 
+/// HALFSAID (SR11147): is there a system on the probed disk whose install finished? Every road asks this one before it says "already
+/// installed": half a copy looks like a system too.
+fn installed<T: InstallTarget>(p: &Probe, t: &T) -> Result<bool, String> {
+    if !p.unafs_present {
+        return Ok(false);
+    }
+    unfinished_on(t).map(|half| !half).map_err(|e| alloc::format!("unreadable ({:?})", e))
+}
+
 /// The beside plan for the probed disk ([`beside_find`]). A finished install is not written over.
 fn beside_for(p: &Probe) -> Result<BesidePlan, String> {
     let t = super::BlockTarget::bind_id(p.id).map_err(|e| alloc::format!("unreadable ({:?})", e))?;
-    match beside_find(&t, mirror_source_sectors()) {
-        Ok(b) if b.again => Ok(b),
-        _ if p.unafs_present => Err(alloc::format!("beside-present ({} This version cannot install it a second time next to another system)", ALREADY)),
-        r => r,
+    if installed(p, &t)? {
+        return Err(String::from(BESIDE_PRESENT));
     }
+    beside_find(&t, mirror_source_sectors())
 }
 
 fn beside_reason(why: &str) -> &str {
@@ -2028,7 +2175,7 @@ fn beside_text(p: &Probe, beside: &Result<BesidePlan, String>, want: Option<&str
             "beside(free={}..{} {} MiB: esp {} MiB + unafs {} MiB in empty slots {},{}; the {} existing partitions untouched) then --write --beside {}; {}",
             b.free.0, b.free.1, amber_core::sectors_mib(b.free.1 - b.free.0 + 1),
             amber_core::sectors_mib(b.plan.parts[0].sectors()), amber_core::sectors_mib(b.plan.parts[1].sectors()),
-            b.slots[0], b.slots[1], b.existing, beside_token(p.port, p.sectors), from_words(p.port, want)
+            b.slots[0], b.slots[1], b.existing, beside_token(p.port, &b.base), from_words(p.port, want)
         ),
         Err(why) => alloc::format!("REFUSE(stranger: {} — never a wipe)", why),
     }
@@ -2050,7 +2197,13 @@ fn print_beside(p: &Probe, beside: &Result<BesidePlan, String>, out: &mut dyn Fn
                 serial_println!("[install] {}", line);
                 out(&alloc::format!("  {}", line));
             }
-            let tok = beside_token(p.port, p.sectors);
+            #[cfg(feature = "unafs")]
+            out(&match mirror_source() {
+                Ok(Some(s)) => alloc::format!("  the system: a copy of this one, {} MB", thousands(amber_core::sectors_mib(s.sectors()))),
+                Ok(None) => String::from("  the system: new and empty"),
+                Err(why) => alloc::format!("  the system {}", why),
+            });
+            let tok = beside_token(p.port, &b.base);
             serial_println!("[install] beside token={}", tok);
             out(&alloc::format!("  to install it (administrator; UNAOS_AHCIROOT build): install ssd --write --beside {}", tok));
             serial_println!(
@@ -2102,10 +2255,11 @@ impl BesideConsent {
 }
 
 #[cfg(feature = "ahciroot")]
-fn beside_consent(port: u8, sectors: u64, typed: &str) -> Option<BesideConsent> {
-    // Case-blind: the token binds the port and the exact sector count, not the shift key (the QEMU typist
+fn beside_consent(port: u8, others: &super::gpt::RawTable, typed: &str) -> Option<BesideConsent> {
+    let sectors = others.total_sectors;
+    // Case-blind: the token binds the port, the exact sector count and the table, not the shift key (the QEMU typist
     // types letters lower-case, and so may a person).
-    typed.eq_ignore_ascii_case(&beside_token(port, sectors)).then_some(BesideConsent { port, sectors })
+    typed.eq_ignore_ascii_case(&beside_token(port, others)).then_some(BesideConsent { port, sectors })
 }
 
 /// The table editor's target: reads through the disk, writes ONLY through the two table grants.
@@ -2181,29 +2335,26 @@ fn beside_ready(out: &mut dyn FnMut(&str), p: &Probe, typed: Option<&str>, want:
     if !matches!(p.verdict, Verdict::Stranger(_)) {
         return Err(alloc::format!("not-a-stranger (verdict={}; a blank or ours disk takes `install ssd --write`)", p.verdict.tag()));
     }
-    if is_boot_disk(sel) {
-        return Err(String::from("boot-device (this disk is the one the system booted from)"));
-    }
-    if let Some((gp, _, _, k)) = block::ahci_live_grant() {
-        if gp == port && k == block::GrantKind::Root && p.unafs_present {
-            return Err(String::from(BESIDE_PRESENT));
-        }
-        return Err(alloc::format!("grant-slot-held (port {} kind={})", gp, k.tag()));
-    }
-    let Some(consent) = beside_consent(port, p.sectors, typed.unwrap_or(&beside_token(port, p.sectors))) else {
-        return Err(String::from("token-mismatch (`install ssd --dry-run` prints this disk's token)"));
-    };
     let rd = match super::BlockTarget::bind_id(sel) {
         Ok(t) => t,
         Err(_) => return Err(String::from("target-gone (the disk left the registry)")),
     };
-    let unafs_src = super::unafsmirror::source().filter(|s| !s.is_ahci());
-    let bp = match beside_find(&rd, unafs_src.map(|s| s.sectors())) {
-        r if p.unafs_present && !r.as_ref().is_ok_and(|b| b.again) => return Err(String::from(BESIDE_PRESENT)),
-        Ok(b) => b,
-        Err(why) => return Err(why),
-    };
+    // Before what this computer runs from: the one sentence, wherever it is typed.
+    if installed(p, &rd)? {
+        return Err(String::from(BESIDE_PRESENT));
+    }
+    if is_boot_disk(sel) {
+        return Err(String::from("boot-device (this disk is the one the system booted from)"));
+    }
+    if let Some((gp, _, _, k)) = block::ahci_live_grant() {
+        return Err(alloc::format!("grant-slot-held (port {} kind={})", gp, k.tag()));
+    }
+    let unafs_src = mirror_source().map_err(|why| alloc::format!("not-copyable ({})", why))?;
+    let bp = beside_find(&rd, unafs_src.map(|s| s.sectors()))?;
     let rt = &bp.base;
+    let Some(consent) = beside_consent(port, rt, typed.unwrap_or(&beside_token(port, rt))) else {
+        return Err(String::from("token-mismatch (`install ssd --dry-run` prints this disk's token)"));
+    };
     serial_println!("[install] beside again={} table={}", bp.again as u8, if bp.laid { "kept" } else { "to-write" });
     let (esp, ufs) = (bp.plan.parts[0].clone(), bp.plan.parts[1].clone());
     for line in bp.plan.lines() {
@@ -2327,7 +2478,7 @@ pub fn write_beside(out: &mut dyn FnMut(&str), typed: &str, want: Option<&str>) 
         "install ssd --write --beside: {}; UnaFS fsck={}, the first 4 KB of the {} existing partitions {}{}",
         same_said, fsck_tag, rt.entries.len(),
         if untouched == before.len() { "as before" } else { "CHANGED" },
-        if pass { " — reboot holding Option and pick EFI Boot" } else { " — NOT trustworthy" }
+        if pass { alloc::format!(". {}", next_step(src).replace('\n', " ")) } else { String::from(" — NOT trustworthy") }
     ));
     if pass {
         ending(src);

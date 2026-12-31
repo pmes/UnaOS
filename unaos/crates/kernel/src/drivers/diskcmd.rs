@@ -472,6 +472,11 @@ pub fn is_patient(tid: u64) -> bool {
     tid != 0 && PATIENT_TID.load(Acquire) == tid
 }
 
+/// Is an install (or its dry run) at a disk now?
+pub fn installing() -> bool {
+    PATIENT_TID.load(Acquire) != 0
+}
+
 /// Is this the task that draws the screen? It never waits for a held disk: it is told Busy at once.
 pub fn on_render() -> bool {
     if PATIENT_TID.load(Relaxed) == me() {
