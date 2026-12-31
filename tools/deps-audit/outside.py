@@ -85,6 +85,8 @@ def load(table: Path = TABLE, answers: Path = ANSWERS) -> tuple[list[dict], str 
 
 MAX_AGE = 30          # days a refresh stays good; after that the gate is red until the next one
 AHEAD = "a stable release"   # held because the tree is past the newest stable release: a downgrade is never made
+SCHEDULE = "nightly"  # a nightly is not a release: its age is a schedule (the coordinating seat, 2026-12-30), counted from the pin's own date
+WARN_DAYS, RED_DAYS = 28, 42   # 42 days: one release cycle of Rust
 NEEDS = ("a real machine", "the owner's files", "a missing SDK", AHEAD)   # the only reasons a pin may be held
 REFRESH = "run tools/deps-audit/run.py --refresh"
 
@@ -98,7 +100,23 @@ def hold_fault(r: dict) -> str | None:
             return f"held without a {what}"
     if not re.fullmatch(r"\d{4}-\d\d-\d\d", str(r.get("since", ""))):
         return "held without a date (`since`)"
+    if r["needs"] != AHEAD and not re.match(r"\d", str(r.get("until", ""))):   # AHEAD ends by itself
+        return "held without an end (`until`): the newest version the hold was judged against"
     return None
+
+
+def nightly(r: dict) -> tuple[str, str]:
+    """a pin that is a day: too old is counted in days, and the newest nightly does not matter"""
+    d = re.search(r"\d{4}-\d\d-\d\d", r["pinned"])
+    if r["schedule"] != SCHEDULE or "nightly" not in r.get("read", "") or not d:
+        return "fault", "`schedule` is only for a dated Rust nightly"
+    days = (date.today() - date.fromisoformat(d[0])).days
+    if days < 0:
+        return "fault", f"pinned {r['pinned']}, a day that has not come"
+    words = f"pinned {r['pinned']}, {days} days old; move it in a commit of its own, with the self-build rungs run again"
+    if days >= RED_DAYS:
+        return "behind", f"{words} (red from {RED_DAYS} days)"
+    return ("late", f"{words} (red from {RED_DAYS} days)") if days >= WARN_DAYS else ("current", "")
 
 
 def hold_line(name: str, pinned: str, latest: str, r: dict) -> str:
@@ -155,7 +173,7 @@ def names_pin(r: dict) -> bool:
 
 
 def judge(root: Path, r: dict) -> tuple[str, str]:
-    """('current' | 'behind' | 'held' | 'fault', the words)"""
+    """('current' | 'late', a warning | 'behind' | 'held' | 'fault', the words)"""
     p = root / r["file"]
     if not p.exists():
         return "fault", f"{r['file']} is gone"
@@ -165,11 +183,15 @@ def judge(root: Path, r: dict) -> tuple[str, str]:
         return "fault", "no way to ask for a newer one (`probe`)"
     if not names_pin(r):
         return "fault", f"the row says {r['pinned']}, its pin says `{r['at']}`"
-    if any(k in r for k in ("held", "needs", "releases", "since")):
+    if any(k in r for k in ("held", "needs", "releases", "since", "until")):
         why = hold_fault(r)
         if not why and r["needs"] == AHEAD and r["latest"] and not newer(r["pinned"], r["latest"]):   # a stable release has caught up
             return "behind", f"held at {r['pinned']} until a stable release reached it: {r['latest']} has"
+        if not why and "until" in r and r["latest"] and newer(r["latest"], r["until"]):
+            return "behind", f"held at {r['pinned']} until {r['until']}, and {r['latest']} is out: judge the hold again"
         return ("fault", why) if why else ("held", hold_line(r["name"], r["pinned"], r["latest"], r))
+    if "schedule" in r:
+        return nightly(r)
     why = behind(r)
     return ("behind", why) if why else ("current", "")
 
@@ -186,6 +208,8 @@ def check(root: Path, table: Path = TABLE, answers: Path = ANSWERS) -> tuple[int
         if state == "held":
             held += 1
             print(words)
+        elif state == "late":
+            print(f"WARN {r['name']}: {words}")
         elif state != "current":
             bad += 1
             print(f"OUTSIDE {r['name']}: {words}")

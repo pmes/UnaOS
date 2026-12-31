@@ -18,7 +18,11 @@
 #              still answers with the SHA-256 beside it (a file over 4 MB is only asked for)
 #   HELD, only for want of a real machine, of the owner's files, of an SDK, or because the tree is past the newest stable
 #   release and no pin is ever moved down ("a stable release": behind again as soon as one has caught up):
-#     held = the reason, needs = which of the four, releases = who releases it, since = the date it was held
+#     held = the reason, needs = which of the four, releases = who releases it, since = the date it was held,
+#     until = the newest version the hold was judged against: a newer one makes the row red again (not for "a stable release")
+#   schedule = "nightly", only for a dated Rust nightly. It is not a release, and moving it changes every byte the self-build
+#     compares. Its age, from the pin's own date, is what counts: a warning from 28 days, red from 42 (one Rust release
+#     cycle). Moving it is a commit of its own with the self-build rungs run again, never part of other work.
 # WHAT A PIN IS: a thing fetched, a source something is generated or ported from, a program whose ANSWERS a test compares with.
 # A file that is only an INPUT of a test (a stream, a font, a certificate), whatever wrote it, has no newer version.
 [[outside]]
@@ -29,6 +33,7 @@ at = "nightly-2026-12-30"
 read = "https://static.rust-lang.org/dist/channel-rust-nightly.toml"
 probe = "page"
 match = '(?m)^date = "(\d{4}-\d\d-\d\d)"'
+schedule = "nightly"
 how = "one date with the two rows below"
 
 [[outside]]
@@ -39,6 +44,7 @@ at = 'SELFBUILD6_RUSTC_DATE="2026-12-30"'
 read = "https://static.rust-lang.org/dist/channel-rust-nightly.toml"
 probe = "page"
 match = '(?m)^date = "(\d{4}-\d\d-\d\d)"'
+schedule = "nightly"
 how = "two tarballs by SHA-256; moves with the toolchain"
 
 [[outside]]
@@ -182,6 +188,7 @@ held = "it must match the bootloader of the bench board, and a new one needs a b
 needs = "a real machine"
 releases = "the owner, after a boot on the Pi"
 since = "2026-12-30"
+until = "1.20260915"
 
 [[outside]]
 name = "MediaTek MT7925 Wi-Fi firmware, patch"
@@ -216,6 +223,7 @@ held = "cut from a driver package the owner keeps; another cut needs that packag
 needs = "the owner's files"
 releases = "the owner"
 since = "2026-12-30"
+until = "6.30.163.46"
 
 [[outside]]
 name = "NVIDIA driver package (Kepler firmware)"
@@ -230,6 +238,7 @@ held = "extract_firmware.py knows the archive order of this package only; anothe
 needs = "a real machine"
 releases = "the owner, after a boot on the MacBook Pro"
 since = "2026-12-30"
+until = "470.256.02"
 
 [[outside]]
 name = "Unicode data (edit_core)"
@@ -646,11 +655,11 @@ how = "commit id; generated table. The newest commit, not the release: it is 62 
 name = "OpenSSL (tls_core test oracle)"
 pinned = "4.1.1"
 file = "unaos/libs/sys/tls_core/tests/oracle/build_openssl35.sh"
-at = "TAG=openssl-4.1.1"
+at = "COMMIT=e6d19b7ea82019f3b12f1dc6c291e4d7bda36e39"
 read = "https://github.com/openssl/openssl.git"
 probe = "tags"
 match = 'openssl-(\d+\.\d+\.\d+)'
-how = "tag"
+how = "tag, and its commit checked before it is built"
 
 [[outside]]
 name = "RFC 8448 traces (Botan)"
@@ -1133,3 +1142,4 @@ held = "recording again needs a signed-in account, and one is the owner's"
 needs = "the owner's files"
 releases = "the owner"
 since = "2026-12-30"
+until = "2.2.0"

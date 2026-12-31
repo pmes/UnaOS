@@ -1,4 +1,4 @@
-{"sum": "39773ce2b16b593a4bc129c5c558ee46c6a32dfb42c6596bcc3af4d75eafc1a4",
+{"sum": "857ae91be1fa354680c59916c5a1cae381882951994f2b04970e65f0199ed4c0",
  "rows": {
   "Rust toolchain": {"latest": "2026-12-31", "asked": "2026-12-30", "failed": "", "of": "85623e804c4a"},
   "rustc and musl std staged for the self-build": {"latest": "2026-12-31", "asked": "2026-12-30", "failed": "", "of": "b51a29361454"},
@@ -62,7 +62,7 @@
   "Public Suffix List (psl_core)": {"latest": "2026-12-23", "asked": "2026-12-30", "failed": "", "of": "acf25f91f187"},
   "WHATWG encoding indexes (aether)": {"latest": "2024-10-04 2c3853e461af", "asked": "2026-12-30", "failed": "", "of": "189c74178eb0"},
   "AV1 specification tables (av1_core)": {"latest": "2023-06-12 5e04f3f75e73", "asked": "2026-12-30", "failed": "", "of": "1e642e91e728"},
-  "OpenSSL (tls_core test oracle)": {"latest": "4.1.1", "asked": "2026-12-30", "failed": "", "of": "0971b87802ba"},
+  "OpenSSL (tls_core test oracle)": {"latest": "4.1.1", "asked": "2026-12-30", "failed": "", "of": "1caf030c47d3"},
   "RFC 8448 traces (Botan)": {"latest": "3.14.1", "asked": "2026-12-30", "failed": "", "of": "4843ebf97c94"},
   "RFC 8448 secrets (s2n-tls)": {"latest": "1.7.17", "asked": "2026-12-30", "failed": "", "of": "8382ceeebac8"},
   "RFC 8448 keys (Mbed TLS)": {"latest": "4.3.0", "asked": "2026-12-30", "failed": "", "of": "1071bdd84002"},

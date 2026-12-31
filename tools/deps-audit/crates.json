@@ -1,4 +1,4 @@
-{"sum": "1191def2460a9073a4e2929b8925603d4878ef344bfb14719af9724f3671446d",
+{"sum": "b52dde5dcd332b827e37d9bd93cb8febc0239a48295bf67f35a009fa74d6bbba",
  "rows": {
   "aes-gcm": {"latest": "0.11.1", "asked": "2026-12-30", "failed": "", "pre": ""},
   "anyhow": {"latest": "1.0.105", "asked": "2026-12-30", "failed": "", "pre": ""},
@@ -79,7 +79,7 @@
   "sysinfo": {"latest": "0.40.5", "asked": "2026-12-30", "failed": "", "pre": ""},
   "taffy": {"latest": "0.17.0", "asked": "2026-12-30", "failed": "", "pre": ""},
   "tempfile": {"latest": "3.27.0", "asked": "2026-12-30", "failed": "", "pre": ""},
-  "thiserror": {"latest": "2.0.27", "asked": "2026-12-30", "failed": "", "pre": ""},
+  "thiserror": {"latest": "2.0.28", "asked": "2026-12-30", "failed": "", "pre": ""},
   "tokio": {"latest": "1.55.1", "asked": "2026-12-30", "failed": "", "pre": ""},
   "toml": {"latest": "1.2.3+spec-1.1.0", "asked": "2026-12-30", "failed": "", "pre": ""},
   "uart_16550": {"latest": "0.10.0", "asked": "2026-12-30", "failed": "", "pre": ""},

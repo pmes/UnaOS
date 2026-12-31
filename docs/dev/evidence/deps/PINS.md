@@ -5,8 +5,8 @@ Upstreams asked 2026-12-30 or later. Line numbers are as at the writing. Crates 
 
 | name | pinned | where | source, and address read | how the bytes are pinned | latest stable | state |
 |---|---|---|---|---|---|---|
-| Rust toolchain | nightly-2026-12-30 | `rust-toolchain.toml:5` | https://static.rust-lang.org/dist/channel-rust-nightly.toml | one date with the two rows below | 2026-12-31 | **behind**: pinned nightly-2026-12-30, latest stable 2026-12-31 |
-| rustc and musl std staged for the self-build | 2026-12-30 | `unaos/arroyo:4336` | https://static.rust-lang.org/dist/channel-rust-nightly.toml | two tarballs by SHA-256; moves with the toolchain | 2026-12-31 | **behind**: pinned 2026-12-30, latest stable 2026-12-31 |
+| Rust toolchain | nightly-2026-12-30 | `rust-toolchain.toml:5` | https://static.rust-lang.org/dist/channel-rust-nightly.toml | one date with the two rows below | 2026-12-31 | current |
+| rustc and musl std staged for the self-build | 2026-12-30 | `unaos/arroyo:4336` | https://static.rust-lang.org/dist/channel-rust-nightly.toml | two tarballs by SHA-256; moves with the toolchain | 2026-12-31 | current |
 | LLVM (LLD.LNX) | 23.1.8 | `unaos/arroyo:4177` | https://github.com/llvm/llvm-project.git | source tarball by SHA-256; follows the compiler | 23.1.8 | current |
 | musl | 1.2.6 | `unaos/arroyo:3992` | https://git.musl-libc.org/git/musl | commit id; fetched from github.com/kraj/musl | 1.2.6 | current |
 | busybox | 1.38.0 | `unaos/arroyo:3987` | https://busybox.net/ | tag by commit id; busybox.net calls 1.38.0 unstable. The tree was on a snapshot of 2024-07 before | 1.36.1 | held since 2026-12-30: ahead of the newest stable (1.36.1); returns to stable at the first stable release at or above it (the seat) |
@@ -67,7 +67,7 @@ Upstreams asked 2026-12-30 or later. Line numbers are as at the writing. Crates 
 | Public Suffix List (psl_core) | 2026-12-23 | `unaos/libs/net/psl_core/src/table.rs:3` | https://publicsuffix.org/list/public_suffix_list.dat | generated table, input by SHA-256 | 2026-12-23 | current |
 | WHATWG encoding indexes (aether) | 2024-10-04 2c3853e461af | `handlers/aether/src/api/encoding/gen_index.py:5` | https://github.com/whatwg/encoding | generated table, input by commit id and SHA-256 | commit 2024-10-04 2c3853e461af | current |
 | AV1 specification tables (av1_core) | 2023-06-12 5e04f3f75e73 | `unaos/libs/media/av1_core/src/tables.rs:4` | https://github.com/AOMediaCodec/av1-spec | commit id; generated table. The newest commit, not the release: it is 62 commits past v1.0.0-errata1, the newest release, and a pin is never moved down | commit 2023-06-12 5e04f3f75e73 | current |
-| OpenSSL (tls_core test oracle) | 4.1.1 | `unaos/libs/sys/tls_core/tests/oracle/build_openssl35.sh:7` | https://github.com/openssl/openssl.git | tag | 4.1.1 | current |
+| OpenSSL (tls_core test oracle) | 4.1.1 | `unaos/libs/sys/tls_core/tests/oracle/build_openssl35.sh:8` | https://github.com/openssl/openssl.git | tag, and its commit checked before it is built | 4.1.1 | current |
 | RFC 8448 traces (Botan) | 3.14.1 | `unaos/libs/sys/tls_core/vectors.txt:7` | https://github.com/randombit/botan.git | SHA-256 | 3.14.1 | current |
 | RFC 8448 secrets (s2n-tls) | 1.7.17 | `unaos/libs/sys/tls_core/vectors.txt:12` | https://github.com/aws/s2n-tls.git | SHA-256 | 1.7.17 | current |
 | RFC 8448 keys (Mbed TLS) | 4.3.0 | `unaos/libs/sys/tls_core/vectors.txt:16` | https://github.com/Mbed-TLS/mbedtls.git | SHA-256 | 4.3.0 | current |

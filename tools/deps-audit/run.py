@@ -299,7 +299,7 @@ def selftest() -> int:
         today, old = date.today().isoformat(), (date.today() - timedelta(days=outside.MAX_AGE + 1)).isoformat()
         row = '[[outside]]\nname = "p"\npinned = "%s"\nfile = "f"\nat = "%s"\n%s\n'
         tags, hold = 'probe = "tags"\n', 'needs = "%s"\nreleases = "the owner"\nsince = "2026-12-30"\nheld = "%s"\n'
-        ahead, metal = hold % (outside.AHEAD, "why"), hold % ("a real machine", "why")
+        ahead, metal = hold % (outside.AHEAD, "why"), hold % ("a real machine", "why") + 'until = "1.2.10"\n'
         out = []
         for want, asked, failed, latest, at, more, hand in (
                 ((0, 0), today, "", "1.2.9", "1.2.9", tags, ""),                 # current
@@ -314,6 +314,9 @@ def selftest() -> int:
                 ((1, 0), today, "", "1.2.9", "1.2.9", 'none = "x"\n', ""),       # exempt by a sentence
                 ((0, 1), today, "", "1.2.10", "1.2.9", tags + metal, ""),        # held
                 ((1, 1), old, "", "1.2.10", "1.2.9", tags + metal, ""),          # held, and not asked for too long
+                ((1, 0), today, "", "1.2.11", "1.2.9", tags + metal, ""),        # a newer one than the hold was judged against
+                ((1, 0), today, "", "1.2.10", "1.2.9", tags + hold % ("a real machine", "why"), ""),   # held with no end
+                ((1, 0), today, "", "1.2.10", "1.2.9", tags + 'schedule = "nightly"\n', ""),   # a release has no schedule
                 ((1, 0), today, "", "1.2.10", "1.2.9", metal, ""),               # held, and nobody can ask
                 ((1, 0), today, "", "1.2.10", "1.2.9", tags + hold % ("a real machine", ""), ""),   # held with no reason
                 ((1, 0), today, "", "1.2.10", "1.2.9", tags + hold % ("patience", "why"), ""),
@@ -345,6 +348,15 @@ def selftest() -> int:
             t.write_text(row % (*is_now, more))
             outside.write_answers(a, {"p": {"latest": is_now[0], "asked": today, "failed": "", "of": q}})
             out.append(outside.check(ROOT, t, a) == want)
+        # a nightly: its age in days, whatever the newest one is
+        for days, want in ((-1, "fault"), (0, "current"), (27, "current"), (28, "late"), (41, "late"), (42, "behind")):
+            pin = f"nightly-{date.today() - timedelta(days=days)}"
+            (ROOT / "f").write_text(pin)
+            t.write_text(row % (pin, pin, 'probe = "page"\nread = "https://x/channel-rust-nightly.toml"\nschedule = "nightly"\n'))
+            q = outside.question(outside.load(t, a)[0][0])
+            outside.write_answers(a, {"p": {"latest": today, "asked": today, "failed": "", "of": q}})
+            out.append(outside.judge(ROOT, outside.load(t, a)[0][0])[0] == want)
+            out.append(outside.check(ROOT, t, a) == (int(want in ("fault", "behind")), 0))
         # the refresh itself: the commit in `at` is resolved every time, also when `pinned` is the newest one
         real, outside.commit = outside.commit, lambda repo, ctx, sha="", path="": was[0] if sha.startswith("aaa") else now[0]
         for pinned, at, good in ((*now, True), (now[0], old_id, False), (*was, True)):
