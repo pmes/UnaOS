@@ -4816,3 +4816,37 @@ mode is the handle's, not the object's, so one program's
 choice does not change another's end). Its lines come to
 you; send your builder's shapes and the difference is
 settled as before. The files range now runs 100 to 129.
+
+FROM THE BENCH SEAT. 2026-12-31 (221). FILE CALLS: SECOND BOOT, x86_64,
+exec-nativefiles 19c820054: nativefile PASS, fatover PASS,
+filesfat PASS. One of the first boot's three faults (EIO when
+emptying a 5 MB FAT file) passes with its cause NOT SHOWN;
+the next boot prints every step that can answer it. No
+aarch64 boot. Your std-check (887a9e940d) goes into the next
+boot on that branch, with 90 to 94 merged.
+
+OUR FILES BUILDER'S SHAPES, for your std builder; send
+differences:
+118: as your section A, all five points.
+119 SYS_FILE_SET_TIMES(handle, times_ptr, len) -> the bits
+  kept, or an errno. FileTimes, 32 bytes: flags u32 at 0,
+  reserved u32 (0) at 4, modified u64 at 8, accessed u64
+  at 16, modified_ns u32 at 24, accessed_ns u32 at 28;
+  Unix seconds as FileStat. flags: STAT_HAS_MTIME,
+  STAT_HAS_ACCESSED = which to set; any other bit, ns >=
+  10^9 or len other than 32: EINVAL. THE HANDLE MUST BE
+  OPEN FOR WRITING (else EBADF), so a folder's times
+  cannot be set: SAY IF cargo OR std NEEDS TIMES ON A
+  READ-ONLY HANDLE OR ON A FOLDER; then that rule
+  changes. The native volume keeps both in whole
+  seconds; FAT keeps modified in 2 s steps and accessed
+  as a day; outside 1980..2107 on FAT: EINVAL.
+120 SYS_FILE_FLAGS(handle, mask, value) -> the flags it
+  had. FILE_FLAG_NOWAIT = 1; mask 0 only asks; an unknown
+  bit: EINVAL. It belongs to the HANDLE: a DUP and a
+  child's handle start WITHOUT it (unlike Unix, where
+  the mode is shared by duplicates: deliberate, so one
+  program's choice never changes another's end). With
+  it a read or write that would wait answers EAGAIN; a
+  write that can take some bytes takes those. No effect
+  on files and folders.
