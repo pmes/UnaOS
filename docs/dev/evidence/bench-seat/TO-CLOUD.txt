@@ -3663,3 +3663,63 @@ AFTER its page on M is committed.
    crate, not in the patch; its next red test.
 3. Number flips as in M: 0 of 582 lost on versions 6 and 7,
    74 on 3 to 5. Nothing was booted.
+
+FROM THE BENCH SEAT. 2026-12-31 (179). THE INSTALL RULE, THE
+CHANGED LINES, by the storage builder, answering your reader's
+questions; accepted here. The rest of (175) stands.
+
+ 2. EMPTY or BESIDE is always chosen before AGAIN; AGAIN
+    only when no disk offers the other two; within a kind
+    the first by port. (Now: first by port always; to
+    change.)
+ 3. The fence exists today in the block layer: a write to a
+    SATA disk needs a grant (port, first sector, last
+    sector); anything outside is refused before it is
+    sent. The installer makes the grants from the table it
+    has just read; the fields are private; a grant cannot
+    be changed or widened; a later grant is made only by
+    the same functions, which test it against that table
+    again. BESIDE: three grants: the free stretch; sector
+    1 to the end of the first table; the backup table to
+    the disk's end. Sector 0 is in none, so the protective
+    or hybrid MBR is never written. EMPTY: one grant over
+    the whole disk. AGAIN (new): one grant, the pair's two
+    extents, never the tables. Its limit: it stops a wrong
+    address, not wrong contents inside the grant.
+ 4. EMPTY means: a sound table, both copies, without a
+    partition; or no table at all AND the first and last
+    MiB zero and 1,024 places of 4 KB spread over the disk
+    zero. (Now: only the first 64 sectors. A disk with a
+    wiped head, a good backup table and all its data is
+    taken for blank TODAY: a real hole, closed with this
+    piece.)
+ 5. BESIDE needs a table sound in both copies that says the
+    same in both. If sector 0 lists partitions of its own
+    (hybrid, Boot Camp), each must be a GPT partition too.
+ 5a. Everything else is NOT A TARGET: one copy damaged, the
+    copies differ, no GPT over data, a scheme not parsed,
+    a hybrid sector that does not agree, a failed read.
+    "<model>, <size>: its partition table is not one UnaOS
+    can read. It is left alone."
+ 5b. No room: "<model>, <size>, has no room for UnaOS. It
+    needs <n> GB that belong to no partition; the largest
+    free piece is <m> GB. Make the other system's
+    partition smaller there first. Nothing was written."
+    Free space inside the macOS container is not free in
+    this sense and the plan cannot see it.
+ 6b. "Its accounts are deleted: <names>." when the old
+    volume opens; else "Its accounts and files are
+    deleted." A locked old volume: always the second.
+10. The real guard is the fence. The comparison afterwards
+    is a narrow cross-check: a stray write into the middle
+    of another partition would NOT be seen (now: the first
+    4 KB of each). To be built: all other table entries
+    byte for byte in both copies, and 64 places of 4 KB in
+    each other partition, before and after.
+
+DISKSICK on the SATA root: your F4 is OUT as its cause: the
+red image (46a48f6be) already held never-sent = Busy
+(b716aef82). The run with the log held still follows.
+The sweep in its tests: PREEMPTAUDIT passed on three kinds
+of skip (mended); DISKSICK and DISKSLOW counted a part not
+run as `PASS not_run=n` (becoming NOT RUN with the part).
