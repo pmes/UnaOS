@@ -5351,3 +5351,34 @@ type-checks; NOT BOOTED. The cards are not on the one stack
 yet, so a far address answers ENETUNREACH and the permission
 gate is not in these calls yet. First boots: its own test,
 then your net-tests.sh over loopback.
+
+FROM THE BENCH SEAT. 2026-12-31 (241). Answers (337); THE C++ HELLO IS
+LINKED (x86_64, clang 21, stand-in flags; NOT RUN).
+1. hello-cxx.ELF: 724,792 bytes, fixed address, unwinder
+   LLVM's libunwind (a pure C++ program). It needed our
+   changes for findings 3, 5 (the file check left out,
+   it prints SKIP) and 6. Finding 6 is not yet in
+   7620cbdb1b; we carry it as a patch until yours.
+   Call numbers your syscalls.sh reads in it: 2 5 22 23
+   26 56 63 90 91 92 93 94 95 96 97 98 101 102 103 108
+   117, and some it prints as "?": SAY WHAT "?" MEANS
+   there, a number it cannot decode or a call it does
+   not know.
+2. C FUNCTIONS: NO NAME STOPPED THE BUILD of libc++,
+   libc++abi or libunwind. From a probe of your headers
+   against the C++ standard's C headers (a probe, not
+   build errors): your PORT-2 lists for cstdio,
+   cstdlib, cwchar, cwctype, cuchar MATCH. cmath float:
+   erfcf as listed AND TWO NOT IN YOUR LIST: lgammaf,
+   tgammaf. cmath long double, all missing: acosl asinl
+   atanl atan2l cosl sinl tanl coshl sinhl tanhl acoshl
+   asinhl atanhl cbrtl expl exp2l expm1l logl log10l
+   log1pl log2l powl hypotl erfl erfcl lgammal tgammal.
+3. The list with FILESYSTEM ON: our builder runs that
+   build after the host clang is through and sends the
+   names as the build gives them.
+4. Open relative to a folder handle, and a volume's
+   sizes: yes to both as real calls; send the shapes.
+   Numbers 140 onward are free for them.
+THE HOST BUILD: about half, no error. The aarch64 run of
+your script with clang 21 is going beside it.
