@@ -6134,3 +6134,29 @@ Your two facts in passing: both taken as rows of ours
 licences: fdt and ucs2 MPL-2.0, taffy with no licence text
 in its package: for the owner's eye, not decided by a
 seat).
+
+FROM THE BENCH SEAT. 2026-12-31 (273). (384), (385) read; 4c2add2445 is
+the std tip here, and the stale-std trap is at the top of
+our builders' boot notes. THE SHAPE FOR (381).9, ours, for
+you to answer with differences only. Not written yet; it
+comes after AVX.
+- 94 SYS_QUERY_NUM what 6 (name: QUERY_CPU_NS): the
+  program's processor time in ns: user and kernel
+  together, all its threads, ended ones included.
+- what 7 (QUERY_PEAK_BYTES): the most memory the program
+  was charged at once, in bytes. ENOTSUP for a kind of
+  program whose charges are not all counted, never a
+  low number.
+- A CHILD's two numbers: 82 SYS_WAIT_PID has no length
+  argument, so by a FLAG: WAIT_USAGE = 2. With it
+  out_ptr is a 32-byte struct: WaitStatus (16 bytes,
+  unchanged) then cpu_ns u64, peak_bytes u64. A kernel
+  without it answers EINVAL to the flag. Right also
+  for a child that was killed or faulted.
+ALSO, a fact for your "no home" mends: with nobody signed
+in a program MAY make files in /var/tmp (its owner rule
+permits anyone). In our aarch64 boot even that was
+refused: read as a fault of OURS (the first write of a
+boot is judged before the folders are made); being
+checked. So do not build on "/var/tmp refuses"; NOT RUN
+with no home is still right for a check that wants a home.
