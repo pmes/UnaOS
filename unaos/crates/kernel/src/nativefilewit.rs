@@ -46,6 +46,8 @@ pub fn ensure() {
         crate::tests::register_root("nativefile", selftest);
         crate::tests::register_root("filesfat", fat_selftest);
         crate::tests::register_root("firstwrite", first_selftest);
+        #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+        crate::tests::register_root("tempdir", temp_selftest);
         crate::tests::register_root("filelock", lock_selftest);
         crate::tests::register_root("stdcheck", std_selftest);
         #[cfg(feature = "witness")]
@@ -223,6 +225,76 @@ fn first_selftest() {
     let (Ok(a), Ok(b)) = (a, b) else { return not_run("the program did not end by itself") };
     let ok = a == 0 && there && b == 13 && kept_out;
     serial_println!(":: FIRSTWRITE: scratch_was_absent={} scratch=errno {} file={} var=errno {} kept_out={} -> {} ::", new as u8, a, there as u8, b, kept_out as u8, if ok { "PASS" } else { "FAIL" });
+}
+
+/// `tests tempdir`: a program's folder for temporary files. `ask`: the program gets the one of whom it runs for and can write there.
+/// `apart`: two principals make the same name each in their own, and see and remove nothing in the other's. `swept`: the boot's step
+/// empties a folder with folders in it. `reboot`: what the test left in nobody's folder in an earlier boot is gone in this one; the
+/// first boot of a disk can only leave it, so the test is to be run in two boots.
+#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+fn temp_selftest() {
+    use crate::fs::tempdir;
+    use crate::fs::vfs::{NodeKind, KERNEL_PRINCIPAL as K};
+    const LEFT: &str = "/var/tmp/anon/FILESLFT.TST";
+    const MARK: &str = "/var/tmp/FILESLFT.TST"; // straight in /var/tmp, which stays: this disk had the test before
+    static THIS_BOOT: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+    let not_run = |why: &str| serial_println!(":: TEMPDIR: -> NOT RUN reason={} ::", why);
+    let mt = crate::shell::vfs_mount_table();
+    if !matches!(mt.volume_name("/"), Ok(v) if v == "native") {
+        return not_run("the root is not a UnaFS volume");
+    }
+    let Some(bytes) = file(&mt, PATH) else { return not_run("/apps/FILES.ELF could not be read") };
+    let who = crate::fs::pathauth::session_principal().unwrap_or_else(|| "anon".to_string());
+
+    let info = crate::startinfo::StartInfo { env: b"\0".to_vec(), args: b"files\0".to_vec(), folder: Some("/".to_string()), program: Some(PATH.to_string()) };
+    let said = run(&bytes, &["files", "temp"], info);
+    let mine = tempdir::of(&mt, &who).unwrap_or_default();
+    let made = alloc::format!("{}/FILES.TST", mine);
+    let ask = said.ok().map(|s| s == 0 && !mine.is_empty() && file(&mt, &made).as_deref() == Some(mine.as_bytes()));
+    let _ = mt.unlink(&made, K);
+
+    let (a, b) = ("user:filesta#9001", "user:filestb#9002");
+    let (da, db) = (tempdir::of(&mt, a), tempdir::of(&mt, b));
+    let mut line = alloc::format!("who={} folder={} asked={:?} a={:?} b={:?} ", who, mine, said, da, db);
+    let (mut apart, mut swept) = (None, None);
+    if let (Ok(da), Ok(db)) = (da, db) {
+        let (fa, fb) = (alloc::format!("{}/x", da), alloc::format!("{}/x", db));
+        let each = mt.create(&fa, NodeKind::File, a).is_ok() && mt.create(&fb, NodeKind::File, b).is_ok();
+        let across = mt.create(&fa, NodeKind::File, b).is_err() && mt.create(&alloc::format!("{}/y", da), NodeKind::File, b).is_err();
+        let unseen = mt.list_as(&da, b).is_err() && mt.open_read(&fa, b).is_err() && mt.list_as(&da, "anon").is_err();
+        let kept = mt.unlink(&fa, b).is_err() && mt.rename_over(&fb, &fa, b, b, crate::fs::vfs::Keep::Program).is_err() && mt.stat(&fa).is_ok();
+        line.push_str(&alloc::format!("each={} across={} unseen={} kept={} ", each as u8, across as u8, unseen as u8, kept as u8));
+        apart = Some(each && across && unseen && kept);
+
+        let deep = alloc::format!("{}/d/e", da);
+        let laid = mt.create(&alloc::format!("{}/d", da), NodeKind::Dir, a).is_ok() && mt.create(&deep, NodeKind::Dir, a).is_ok() && mt.create(&alloc::format!("{}/z", deep), NodeKind::File, a).is_ok();
+        if laid {
+            for d in [&da, &db] {
+                tempdir::boot_step(&mt, d.rsplit('/').next());
+            }
+            let away = mt.stat(&da).is_err() && mt.stat(&db).is_err();
+            let n = tempdir::drop_old(&mt);
+            let none = mt.read_dir("/var/tmp").is_ok_and(|v| !v.iter().any(|e| e.name.starts_with(".gone-")));
+            // a: its folder, x, d, d/e, d/e/z; b: its folder, x
+            line.push_str(&alloc::format!("away={} removed={}/7 none_left={} ", away as u8, n, none as u8));
+            swept = Some(away && n == 7 && none);
+        }
+    }
+
+    use core::sync::atomic::Ordering::AcqRel;
+    let mut reboot = None;
+    if !THIS_BOOT.swap(true, AcqRel) {
+        reboot = mt.stat(MARK).is_ok().then(|| mt.stat(LEFT).is_err());
+        let _ = (mt.create(MARK, NodeKind::File, K), mt.create(LEFT, NodeKind::File, "anon"));
+    }
+    let left = mt.stat(MARK).is_ok() && mt.stat(LEFT).is_ok();
+    line.push_str(&alloc::format!("left_for_next_boot={} ", left as u8));
+    let (words, bad, missing) = verdict([("ask", ask), ("apart", apart), ("swept", swept), ("reboot", reboot)].into_iter());
+    match (bad || !left, missing) {
+        (true, _) => serial_println!(":: TEMPDIR: {}{}-> FAIL ::", line, words),
+        (false, Some(leg)) => serial_println!(":: TEMPDIR: {}{}-> NOT RUN reason=leg {} did not run ::", line, words, leg),
+        (false, None) => serial_println!(":: TEMPDIR: {}{}-> PASS ::", line, words),
+    }
 }
 
 /// The program's legs that a FAT disk can be asked for (`FAT_LEGS` there).

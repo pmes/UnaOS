@@ -11,6 +11,7 @@
 //   keep <file>       lock the file alone, write "k" to its end, and wait for a key: the kernel test kills it there
 //   wait <file>       lock the file alone, waiting for it, and write "x" to its end; waits: the same shared, with "s"
 //   first <file>     make the file and write "first" to it; the status is the errno, 0 = made
+//   temp              ask for the folder of temporary files, make "FILES.TST" in it with that path as its contents; the status as `first`
 //   hold <folder>     open a file, remove it, say so, and wait for a key: the kernel test kills it there
 use una_abi::*;
 
@@ -824,6 +825,18 @@ pub extern "C" fn _start() -> ! {
             let h = open(arg(2), FILE_O_WRITE | FILE_O_CREATE_NEW);
             let n = if h < 0 { h } else { write(h, b"first", FILE_AT_POS) };
             exit(if n == 5 { 0 } else { n.min(-1).unsigned_abs() })
+        }
+        b"temp" => {
+            let mut b = [0u8; 200];
+            let n = sys(SYS_START_INFO, START_TEMP, b.as_mut_ptr() as u64, 180, 0);
+            if !(1..=180).contains(&n) {
+                exit(if n < 0 { n.unsigned_abs() } else { COULD_NOT });
+            }
+            let n = n as usize;
+            b[n..n + 10].copy_from_slice(b"/FILES.TST");
+            let h = open(&b[..n + 10], FILE_O_WRITE | FILE_O_CREATE_NEW);
+            let w = if h < 0 { h } else { write(h, &b[..n], FILE_AT_POS) };
+            exit(if w == n as i64 { 0 } else { w.min(-1).unsigned_abs() })
         }
         b"hold" => {
             path1(SYS_FOLDER_SET, arg(2));

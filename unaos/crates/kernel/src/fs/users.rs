@@ -923,6 +923,7 @@ pub fn open_verified(name: &[u8], password: &[u8]) -> Result<(), UsersError> {
         s.1 = name.len() as u8;
         s.2 = id; ROOT_LIVE.store(false, core::sync::atomic::Ordering::Release); SESSION_GEN.fetch_add(1, core::sync::atomic::Ordering::AcqRel); /* SESSIONGEN (B462): under SESSION_LOCAL */ // R63 (LOGIN13): a user session SUPERSEDES the root session — root is never re-entered this boot (there is no root row in the store; root is reached by booting). See `root_session`.
     }
+    #[cfg(any(target_arch = "aarch64", feature = "unafs"))] crate::fs::tempdir::signed_in(&alloc::format!("user:{}#{}", core::str::from_utf8(name).unwrap_or("?"), id)); // NATIVEFILE
     let mut nb = [0u8; NAME_MAX];
     nb[..name.len()].copy_from_slice(name);
     serial_println!(

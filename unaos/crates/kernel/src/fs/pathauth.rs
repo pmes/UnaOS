@@ -370,6 +370,8 @@ pub fn stamp_trees_once(mt: &crate::fs::vfs::MountTable) -> Result<(), &'static 
         Ok((wrote, logs, held, healed)) => {
             STATE.store(2, Ordering::Release);
             serial_println!("[pathauth] trees owner=machine dirs={} stamped={} scratch={} varlog_rows={} varlog_held={} healed={}", pathauth_core::KERNEL_TREES.len(), wrote, pathauth_core::PUBLIC_SCRATCH, logs, held, healed);
+            #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+            crate::fs::tempdir::drop_old(mt); // no caller waits for the stamp any more
             Ok(())
         }
         Err(r) => {
@@ -513,6 +515,7 @@ fn stamp_trees(mt: &crate::fs::vfs::MountTable) -> Result<(usize, usize, usize, 
     #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
     if mt.volume_id("/var").ok().flatten() == Some(crate::fs::vfs::NATIVE_VOL) {
         orphans_ready(mt);
+        crate::fs::tempdir::boot_step(mt, None); // NATIVEFILE: every principal's temporary folder starts empty
         seal_held_trees(mt); // HELDHOME (SR10305): the ones an earlier kernel held without a seal
         #[cfg(all(feature = "login", feature = "unafs"))]
         crate::fs::heldhome::seal_older(mt); // HELDHOME (SR10305)
@@ -939,7 +942,7 @@ fn probe_read(path: &str, off: u64, cap: usize) -> Option<Result<(Vec<u8>, i64),
 
 /// Rename the tree `d` to `to` and seal it, in one commit. Where the seal cannot be written (what is on the disk may be
 /// damaged, which is why it is held) the plain rename still happens; the next boot's pass tries the seal again.
-fn hold_move(mt: &crate::fs::vfs::MountTable, d: &str, to: &str) -> Result<(), crate::fs::vfs::VfsError> {
+pub(super) fn hold_move(mt: &crate::fs::vfs::MountTable, d: &str, to: &str) -> Result<(), crate::fs::vfs::VfsError> {
     #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
     {
         match crate::fs::unafs::relabel_move(d, Some(to), &sealed_row()) {

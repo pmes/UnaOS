@@ -107,7 +107,7 @@ pub fn perf_op<T>(_op: &str, _path: &str, f: impl FnOnce() -> T) -> T {
 #[cfg(feature = "login")]
 pub mod users;
 pub mod volbind;
-pub mod openobj; pub mod nativefile; pub mod filelock; // PATHAUTH3 R2.5 (SR10269): the open-object table (pins) // PATHAUTH3 R2.2 (SR10269): removable volumes bound to the session present at insert
+pub mod openobj; pub mod nativefile; pub mod filelock; #[cfg(any(target_arch = "aarch64", feature = "unafs"))] pub mod tempdir; // PATHAUTH3 R2.5 (SR10269): the open-object table (pins) // PATHAUTH3 R2.2 (SR10269): removable volumes bound to the session present at insert
 
 /// NSGEN (LEDGER SR3): **the VFS NAMESPACE GENERATION — one arch-neutral counter that every
 /// listing-changing mutation the mount table performs advances exactly once.**

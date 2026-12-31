@@ -4019,6 +4019,10 @@ pub const START_PROGRAM: u64 = 2;
 /// Its arguments, its name first, each ended by a zero byte: all of them, where the page at `USER_ARGS_VA` has them only when they
 /// fit. -ENOENT: its launcher recorded none here, and they are on the page.
 pub const START_ARGS: u64 = 3;
+/// The folder for the caller's temporary files, a whole path: nobody else's programs may list, read or change what is in it, and it
+/// is empty after a restart. Not what the program was started with: the kernel answers it for whom the program runs. -ENOENT: this
+/// system has no place for one (its root is a FAT).
+pub const START_TEMP: u64 = 4;
 
 pub const FILE_O_READ: u64 = 1 << 0;
 pub const FILE_O_WRITE: u64 = 1 << 1;

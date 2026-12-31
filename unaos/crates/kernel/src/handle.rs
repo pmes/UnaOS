@@ -707,6 +707,7 @@ fn fulfil(nr: u64, [a0, a1, a2, a3]: [u64; 4], c: &Caller) -> Result<i64, i64> {
         }
         SYS_START_INFO => {
             let room = usize::try_from(a2).unwrap_or(usize::MAX);
+            let _disk = (a0 == START_TEMP).then(disk);
             crate::startinfo::get(c.row, a0, &who(), room, |at, b| c.give_out(a1.checked_add(at as u64).ok_or(EFAULT)?, b)).map(|n| n as i64)
         }
         _ => Err(ENOSYS),

@@ -81,6 +81,16 @@ fn home(who: &str) -> Option<String> {
     }
 }
 
+fn temp(who: &str) -> Result<String, i64> {
+    #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+    return crate::fs::diskwait::run(|| crate::fs::tempdir::of(&crate::fs::bootdisk::live_table(), who)).map_err(|e| crate::fs::nativefile::errno(&e));
+    #[cfg(not(any(target_arch = "aarch64", feature = "unafs")))]
+    {
+        let _ = who;
+        Err(ENOENT)
+    }
+}
+
 /// The folder relative paths of the program in `row` start from.
 pub fn folder(row: usize, who: &str) -> String {
     with(row, |r| r.now.clone().or_else(|| r.start.folder.clone())).or_else(|| home(who)).unwrap_or_else(|| String::from("/"))
@@ -94,8 +104,12 @@ pub fn folder_set(row: usize, path: String) {
 /// `SYS_START_INFO`'s answer: the whole length, of which `out(offset, bytes)` was given at most `room` bytes. In pieces, so that no
 /// lock is held over the copy and nothing long is left on the stack of a task that is killed in it.
 pub fn get(row: usize, which: u64, who: &str, room: usize, mut out: impl FnMut(usize, &[u8]) -> Result<(), i64>) -> Result<usize, i64> {
-    if which > START_ARGS {
+    if which > START_TEMP {
         return Err(EINVAL);
+    }
+    if which == START_TEMP {
+        let t = temp(who)?;
+        return out(0, &t.as_bytes()[..t.len().min(room)]).map(|()| t.len());
     }
     if which == START_FOLDER && with(row, |r| r.start.folder.is_none()) {
         let h = home(who).ok_or(ENOENT)?;
