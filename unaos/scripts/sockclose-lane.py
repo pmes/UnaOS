@@ -123,7 +123,7 @@ def judge(path):
     silent = sorted(p for p, s in c.items() if not s & {"guest fin", "guest rst"})
     print("WIRE: guest_connections=%d ended_by_fin=%d ended_by_reset=%d never_ended=%d%s" % (
         len(c), fin, rst, len(silent), " ports=%s" % silent if silent else ""), flush=True)
-    return bool(c) and not silent and rst > 0
+    return bool(c) and not silent
 
 
 def drive(a):

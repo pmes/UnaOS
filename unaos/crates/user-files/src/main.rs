@@ -10,7 +10,8 @@
 //   more <folder>     as `legs`, for locks, times and handle flags; fatmore the same on a FAT
 //   keep <file>       lock the file alone, write "k" to its end, and wait for a key: the kernel test kills it there
 //   wait <file>       lock the file alone, waiting for it, and write "x" to its end; waits: the same shared, with "s"
-//   net               as `legs`, for sockets (net.rs); netpeer <port>: the other program of one of them
+//   net               as `legs`, for sockets (net.rs); netpeer <port>: the other program of one of them; netget <name>
+//                     <port>: look a name up, and fetch its page over the network
 //   hold <folder>     open a file, remove it, say so, and wait for a key: the kernel test kills it there
 use una_abi::*;
 
@@ -664,6 +665,7 @@ extern "C" fn main_entry() -> ! {
             exit(bits)
         }
         b"netpeer" => exit(net::peer(arg(2))),
+        b"netget" => exit(net::get(arg(2), arg(3))),
         b"keep" => {
             if locked(arg(2), FILE_LOCK_EXCLUSIVE, b"k") >= 0 {
                 read(0, &mut [0; 8], FILE_AT_POS);

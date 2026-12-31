@@ -152,7 +152,14 @@ impl Sock {
             return Err(Refused::NoNetwork);
         }
         table(|t| room_for(t, owner))?;
-        let id = with(|s| s.open(owner, NET_V4, if stream { NET_STREAM } else { NET_DATAGRAM })).map_err(|_| Refused::Machine)?;
+        let id = with(|s| {
+            let id = s.open(owner, NET_V4, if stream { NET_STREAM } else { NET_DATAGRAM })?;
+            if !stream {
+                s.option(id, NET_OPT_SHARE_PORT, Some(1))?; // the old calls never refused a datagram port that is taken
+            }
+            Ok::<_, i64>(id)
+        })
+        .map_err(|_| Refused::Machine)?;
         put(id, owner, stream)
     }
 

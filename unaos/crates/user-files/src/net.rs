@@ -200,6 +200,35 @@ pub fn peer(p: &[u8]) -> u64 {
     (ok && write(h, b"ping", FILE_AT_POS) == 4) as u64
 }
 
+/// Every address of a name, then the page on its first one: over the network, so the person is asked.
+pub fn get(name: &[u8], port: &[u8]) -> u64 {
+    let mut a = [NetAddr::default(); 8];
+    let n = sys(SYS_NET_RESOLVE, name.as_ptr() as u64, name.len() as u64, a.as_mut_ptr() as u64, a.len() as u64);
+    // SAFETY: a live local; read as the kernel left it.
+    let got = unsafe { core::ptr::read_volatile(&a) };
+    let v4s = got.iter().filter(|a| a.family == NET_V4).count() as i64;
+    let v6s = got.iter().filter(|a| a.family == NET_V6).count() as i64;
+    Line::new().put(b"[files] name=").put(name).put(b" answer=").dec(n).put(b" v4=").dec(v4s).put(b" v6=").dec(v6s).put(b" first=").dec(i64::from(got[0].addr[0])).put(b"..").dec(i64::from(got[0].addr[3])).say();
+    if n <= 0 || port.is_empty() {
+        return 0;
+    }
+    let port = port.iter().fold(0u16, |n, d| n.wrapping_mul(10).wrapping_add(u16::from(d.wrapping_sub(b'0'))));
+    let h = socket(NET_V4, NET_STREAM);
+    let c = connect(h, NetAddr { port, ..got[0] });
+    let w = if c == 0 { write(h, b"GET / HTTP/1.0\r\n\r\n", FILE_AT_POS) } else { 0 };
+    let (mut b, mut all, mut end) = ([0u8; 4096], 0, 0);
+    while w > 0 {
+        end = read(h, &mut b, FILE_AT_POS);
+        if end <= 0 {
+            break;
+        }
+        all += end;
+    }
+    Line::new().put(b"[files] page connect=").dec(c).put(b" sent=").dec(w).put(b" bytes=").dec(all).put(b" end=").dec(end).say();
+    close(h);
+    (c == 0 && all > 0 && end == 0) as u64
+}
+
 /// More than one connection waits, more than the backlog do not; none is lost.
 fn leg_backlog(l: &mut Leg) {
     const N: usize = 40;

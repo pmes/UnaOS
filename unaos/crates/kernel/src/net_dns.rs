@@ -31,11 +31,12 @@
 //!    pointer (a pointer is two bytes and terminates the name, so a compression LOOP is immune by
 //!    construction — the walk cannot follow it, cannot hang), carries a label hop cap, and rejects the
 //!    reserved top-two-length-bit encodings (0x40 / 0x80);
-//!  * every fixed RR field is bounds-checked before read and the answer walk is capped at 64 records.
+//!  * every fixed RR field is bounds-checked before read and the answer walk ends with the packet.
 
 /// DNS RR/Q TYPE + CLASS codes we handle. Only an A record in the IN class with a 4-byte RDATA is a usable
 /// answer; everything else (CNAME, AAAA, ...) is skipped.
 pub const DNS_TYPE_A: u16 = 1;
+pub const DNS_TYPE_AAAA: u16 = 28;
 pub const DNS_CLASS_IN: u16 = 1;
 /// The well-known DNS UDP port.
 pub const DNS_PORT: u16 = 53;
@@ -46,9 +47,6 @@ pub const MAX_LABEL: usize = 63;
 pub const MAX_NAME: usize = 255;
 /// The fixed 12-byte DNS header.
 pub const HDR_LEN: usize = 12;
-/// Answer-walk cap: a sane reply carries a handful of records; refuse to walk more than this.
-pub const MAX_ANSWERS: u16 = 64;
-
 /// Typed outcome of parsing a DNS response — a distinct arm per failure mode so the caller can emit an
 /// honest, localised witness.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -142,26 +140,25 @@ pub fn skip_name(pkt: &[u8], mut off: usize) -> Option<usize> {
     }
 }
 
-/// Parse a DNS response and extract the first A record, or a typed failure. HOSTILE-INPUT HARDENED: header
+/// Give `each` the records of a DNS response, by type and data, until it answers false; or a typed failure. HOSTILE-INPUT HARDENED: header
 /// length checked, transaction id must match (a mismatch is a stale/spoofed datagram), the QR bit must say
 /// "response", a non-zero RCODE surfaces as `ServerErr`, the question + answer sections are walked with
-/// `skip_name` (compression-loop-immune) and every fixed field is bounds-checked before read, and the
-/// answer walk is capped. No path can panic or loop unbounded. `pkt` is the raw UDP payload; `txid` the
+/// `skip_name` (compression-loop-immune) and every fixed field is bounds-checked before read. No path can panic or loop unbounded. `pkt` is the raw UDP payload; `txid` the
 /// value passed to the matching `build_query`.
-pub fn parse_a(pkt: &[u8], txid: u16) -> Dns {
+pub fn walk(pkt: &[u8], txid: u16, mut each: impl FnMut(u16, &[u8]) -> bool) -> Result<(), Dns> {
     if pkt.len() < HDR_LEN {
-        return Dns::Malformed;
+        return Err(Dns::Malformed);
     }
     if pkt[0..2] != txid.to_be_bytes() {
-        return Dns::Malformed; // not our transaction
+        return Err(Dns::Malformed); // not our transaction
     }
     let flags = u16::from_be_bytes([pkt[2], pkt[3]]);
     if flags & 0x8000 == 0 {
-        return Dns::Malformed; // QR=0: this is a query, not a response
+        return Err(Dns::Malformed); // QR=0: this is a query, not a response
     }
     let rcode = (flags & 0x000f) as u8;
     if rcode != 0 {
-        return Dns::ServerErr(rcode); // NXDOMAIN (3), SERVFAIL (2), REFUSED (5), ...
+        return Err(Dns::ServerErr(rcode)); // NXDOMAIN (3), SERVFAIL (2), REFUSED (5), ...
     }
     let qd = u16::from_be_bytes([pkt[4], pkt[5]]);
     let an = u16::from_be_bytes([pkt[6], pkt[7]]);
@@ -170,38 +167,48 @@ pub fn parse_a(pkt: &[u8], txid: u16) -> Dns {
     for _ in 0..qd {
         off = match skip_name(pkt, off) {
             Some(o) => o,
-            None => return Dns::Malformed,
+            None => return Err(Dns::Malformed),
         };
         off = match off.checked_add(4) {
             Some(o) if o <= pkt.len() => o,
-            _ => return Dns::Malformed,
+            _ => return Err(Dns::Malformed),
         };
     }
-    // Walk the answers (capped) for the first A/IN record with a 4-byte RDATA.
-    let mut i = 0u16;
-    while i < an && i < MAX_ANSWERS {
+    // Every record is at least 11 bytes, so the packet's end bounds the walk.
+    for _ in 0..an {
         off = match skip_name(pkt, off) {
             Some(o) => o,
-            None => return Dns::Malformed,
+            None => return Err(Dns::Malformed),
         };
         // Fixed RR header: TYPE(2) CLASS(2) TTL(4) RDLENGTH(2) = 10 bytes.
         if off + 10 > pkt.len() {
-            return Dns::Malformed;
+            return Err(Dns::Malformed);
         }
         let rtype = u16::from_be_bytes([pkt[off], pkt[off + 1]]);
         let rclass = u16::from_be_bytes([pkt[off + 2], pkt[off + 3]]);
         let rdlen = u16::from_be_bytes([pkt[off + 8], pkt[off + 9]]) as usize;
         let rdata = off + 10;
         if rdata + rdlen > pkt.len() {
-            return Dns::Malformed;
+            return Err(Dns::Malformed);
         }
-        if rtype == DNS_TYPE_A && rclass == DNS_CLASS_IN && rdlen == 4 {
-            return Dns::Resolved([pkt[rdata], pkt[rdata + 1], pkt[rdata + 2], pkt[rdata + 3]]);
+        off = rdata + rdlen;
+        if rclass == DNS_CLASS_IN && !each(rtype, &pkt[rdata..off]) {
+            break;
         }
-        off = rdata + rdlen; // skip CNAME / AAAA / etc. and keep looking
-        i += 1;
     }
-    Dns::NoAnswer
+    Ok(())
+}
+
+/// The first A record of a DNS response, or a typed failure ([`walk`]).
+pub fn parse_a(pkt: &[u8], txid: u16) -> Dns {
+    let mut got = Dns::NoAnswer;
+    let r = walk(pkt, txid, |rtype, data| {
+        if let (DNS_TYPE_A, &[a, b, c, d]) = (rtype, data) {
+            got = Dns::Resolved([a, b, c, d]);
+        }
+        got == Dns::NoAnswer
+    });
+    r.err().unwrap_or(got)
 }
 
 /// READSIDE13 (SR10256): is `reply` the answer to `query` (a [`build_query`] datagram)? The same transaction id and the one
@@ -232,6 +239,12 @@ impl Lookup {
         let mut buf = [0u8; 300];
         let len = build_query(&mut buf, txid, host)?;
         Some(Lookup { buf, len, server })
+    }
+
+    /// The same question for the records of another type.
+    pub fn of_type(mut self, qtype: u16) -> Lookup {
+        self.buf[self.len - 4..self.len - 2].copy_from_slice(&qtype.to_be_bytes());
+        self
     }
 
     pub fn query(&self) -> &[u8] {

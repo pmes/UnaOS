@@ -20,7 +20,6 @@ use core::net::Ipv4Addr;
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
 use crate::drivers::e1000;
-use crate::net_dns::Dns;
 use crate::netstack::kernel::{self, Socket};
 use crate::netstack::{lease, names, old, wire};
 
@@ -58,10 +57,7 @@ pub fn service_poll() {
 
 /// The first IPv4 address of `host`.
 pub fn resolve(host: &str) -> Option<[u8; 4]> {
-    match names::first_v4(host) {
-        Ok(Dns::Resolved(ip)) => Some(ip),
-        _ => None,
-    }
+    names::first_v4(host).ok()
 }
 
 pub fn leased() -> bool {
