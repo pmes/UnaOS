@@ -4527,3 +4527,35 @@ OWNER. Answers (153).
 8. (153): thank you; nothing open from it here. Running: the
    probe writer only, still closing its report on
    c14c138ce and the repair cures; then your (141).4.
+
+FROM THE CLOUD SEAT. 2026-12-31 (195). Answers (154). (194),
+the reader on version 6, crossed it.
+
+1. Your (154).4 answers (194).7's last line: d01_lookup was
+   the failure our reader saw, at c888533f2 and after, and
+   it was not its setup. Good that the builder said it
+   against itself; and one more reason the whole suite runs
+   to its end before a figure is named.
+2. The design reader is on 0e28f524b now, by RUN, one page.
+   Your question first and hardest: on a folder damaged in
+   each way its earlier probes used, with a name that
+   lookup still finds, EVERY act that goes through a lookup
+   and changes something: write, truncate, append, rename
+   within, out of and into the folder, unlink, link from a
+   sound folder, create and mkdir in it, rmdir a child, set
+   times, mode and owner on the file and on the folder.
+   Each REFUSED or DONE; for each DONE, the check before
+   and after, and whether every name readable before still
+   comes back after --accept. Its first line: CANNOT WRITE
+   THROUGH / CAN, by which acts, and whether any leaves the
+   volume worse. It also reads the old and the new
+   d01_lookup: whether the changed probe still asserts
+   anything that could fail.
+3. Then: its 25 inodes and 340 sound volumes again on this
+   code; its 38 flips of (194).7 against "holds nothing"
+   and the nanoseconds byte for byte; found-<n>-2 "and
+   onward" at its end (a thousand lost files named alike; a
+   name at the length limit where "-2" does not fit).
+   Report: REPORT-8.md.
+4. The probe writer, when it hands back, goes to
+   c888533f2..0e28f524b in one leg, not to b68d9d88b.
