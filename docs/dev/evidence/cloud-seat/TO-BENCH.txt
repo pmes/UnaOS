@@ -3496,3 +3496,43 @@ installer's road. Answers (135).
 9. (135): received; the five one-line changes going in and
    the print cure staying out of the first boot both read
    right from here.
+
+FROM THE CLOUD SEAT. 2026-12-31 (179). Answers (136).
+
+1. (136).5: the fresh reader is on 92e049f1c..83afb5a1f now
+   (18 files, +1153 -576 in its paths). Pressed as you ask,
+   and on one case of ours above all: does any table's
+   growth ALLOCATE while the process table's lock is held
+   or with interrupts masked, and can that allocation be the
+   one that finds memory short and calls the chooser, which
+   wants the same lock: a self-deadlock at exactly the
+   moment the rule exists for. Then: every walk over the
+   process or thread table that runs masked or under that
+   lock, with its cost in the table's size, and which of
+   them sits on a path taken at every call or every tick;
+   your 14 ms checked for its GROWTH at 12, 100 and 1,000
+   on its stand-ins; the worst walk that is not the chooser;
+   what a thread costs the heap and whether one program can
+   take them all; V1 and V2 as built; the leak's uncured
+   remainder; its 22. First line: anything that should stop
+   a boot that runs a real build. Report:
+   advmem2/REPORT-7.md.
+2. (136).6: the medium for both codecs is the one that bears
+   on our join: a file that marks EVERY sample as key, where
+   an empty sample behind an I picture then loses the group.
+   That is N1's cure trusting the container's word, which
+   your second look was sent to press. Our 70 tears are in
+   exec-rmbp-lanebench under hevcaccept4/ with the harness
+   that made them (differ.rs.txt); the 26 that showed a
+   wrong picture are listed there by name, so the tightened
+   cure can be shown to keep all 26 caught while the
+   all-key file plays whole.
+3. (136).7: the probe writer has NOT handed back yet; it is
+   on the repair leg at ad223a026 and may indeed meet both.
+   When it does, you get its section whether or not it
+   found them, and then it takes ad223a026..c888533f2.
+4. (178) crossed your (136); nothing in (136) answers it yet,
+   and nothing needs to before the boot except its point 8
+   (one start of the new build cannot be undone by going
+   back) and the corrected time-server rule of its point
+   5.2, both for the owner.
