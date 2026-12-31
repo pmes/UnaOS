@@ -90,18 +90,35 @@ def header(f, title, srcs):
     f.write('\n#![allow(clippy::all)]\n\n')
 
 
-def write_ranges(f, name, rows, ty, fmt):
-    f.write('pub static %s: &[(u32, u32, %s)] = &[\n' % (name, ty))
-    for lo, hi, v in rows:
-        f.write('    (0x%04X, 0x%04X, %s),\n' % (lo, hi, fmt(v)))
+def write_words(f, words):
+    for i in range(0, len(words), 12):
+        f.write('    ' + ', '.join('0x%X' % w for w in words[i:i + 12]) + ',\n')
     f.write('];\n\n')
 
 
-def write_set(f, name, rows):
-    f.write('pub static %s: &[(u32, u32)] = &[\n' % name)
-    for lo, hi, _ in rows:
-        f.write('    (0x%04X, 0x%04X),\n' % (lo, hi))
-    f.write('];\n\n')
+def write_runs(f, name, arr):
+    """one word for each run of code points with one value: its first code point << 8 | the value (`ucd::run`)"""
+    rows = runs(arr)
+    assert rows[0][0] == 0 and all(0 <= v < 256 for _, _, v in rows)
+    f.write('/// First code point << 8 | value, for each run.\npub static %s: &[u32] = &[\n' % name)
+    write_words(f, [lo << 8 | v for lo, _, v in rows])
+
+
+def write_enum(f, name, arr, ty):
+    vals = sorted(set(arr))
+    f.write('pub static %s_OF: &[%s] = &[\n' % (name, ty))
+    for i in range(0, len(vals), 6):
+        f.write('    ' + ', '.join('%s::%s' % (ty, v) for v in vals[i:i + 6]) + ',\n')
+    f.write('];\n')
+    at = {v: i for i, v in enumerate(vals)}
+    write_runs(f, name, [at[v] for v in arr])
+
+
+def write_set(f, name, arr):
+    """the code points where membership changes (`ucd::in_set`)"""
+    rows = runs(arr, skip=False)
+    f.write('/// Where the set begins and ends, in turn.\npub static %s: &[u32] = &[\n' % name)
+    write_words(f, [x for lo, hi, _ in rows for x in (lo, hi + 1)])
 
 
 # ---------------------------------------------------------------- UnicodeData (gc, ccc, decompositions)
@@ -141,8 +158,8 @@ with open(os.path.join(OUT, 'gc.rs'), 'w') as f:
     header(f, 'General_Category (UnicodeData.txt field 2; unlisted = Cn) and Default_Ignorable_Code_Point.',
            [('UnicodeData.txt', ud_sha), ('DerivedCoreProperties.txt', dcp_sha0)])
     f.write('use super::Gc;\n\n')
-    write_ranges(f, 'GC', runs(gc, skip='Cn'), 'Gc', lambda v: 'Gc::' + v)
-    write_set(f, 'DEFAULT_IGNORABLE', runs(dicp, skip=False))
+    write_enum(f, 'GC', gc, 'Gc')
+    write_set(f, 'DEFAULT_IGNORABLE', dicp)
 
 # ---------------------------------------------------------------- Bidi
 bc_text, bc_sha = read('DerivedBidiClass.txt')
@@ -182,7 +199,7 @@ with open(os.path.join(OUT, 'bidi.rs'), 'w') as f:
     header(f, 'Bidi_Class (DerivedBidiClass.txt incl. @missing defaults), Bidi_Mirroring_Glyph, Bidi_Paired_Bracket(_Type).',
            [('extracted/DerivedBidiClass.txt', bc_sha), ('BidiMirroring.txt', mi_sha), ('BidiBrackets.txt', br_sha)])
     f.write('use crate::bidi::BidiClass;\n\n')
-    write_ranges(f, 'BIDI_CLASS', runs(bc, skip='L'), 'BidiClass', lambda v: 'BidiClass::' + v)
+    write_enum(f, 'BIDI_CLASS', bc, 'BidiClass')
     f.write('/// (code point, Bidi_Mirroring_Glyph), sorted.\npub static MIRROR: &[(u32, u32)] = &[\n')
     for a, b in sorted(mirrors):
         f.write('    (0x%04X, 0x%04X),\n' % (a, b))
@@ -220,9 +237,9 @@ with open(os.path.join(OUT, 'grapheme.rs'), 'w') as f:
     header(f, 'Grapheme_Cluster_Break, Extended_Pictographic, Indic_Conjunct_Break (UAX #29).',
            [('auxiliary/GraphemeBreakProperty.txt', gb_sha), ('emoji/emoji-data.txt', em_sha), ('DerivedCoreProperties.txt', dcp_sha)])
     f.write('use super::{Gcb, InCb};\n\n')
-    write_ranges(f, 'GCB', runs(gcb, skip='Other'), 'Gcb', lambda v: 'Gcb::' + v)
-    write_set(f, 'EXT_PICT', runs(ext_pict, skip=False))
-    write_ranges(f, 'INCB', runs(incb, skip='None'), 'InCb', lambda v: 'InCb::' + v)
+    write_enum(f, 'GCB', gcb, 'Gcb')
+    write_set(f, 'EXT_PICT', ext_pict)
+    write_enum(f, 'INCB', incb, 'InCb')
 
 # ---------------------------------------------------------------- Scripts + Script_Extensions
 sc_text, sc_sha = read('Scripts.txt')
@@ -244,9 +261,9 @@ for line in scx_text.splitlines():
     lo, hi = rng(a)
     for c in range(lo, hi + 1):
         scx[c] = tuple(sorted(sidx[sc_alias.get(x, x)] for x in v.split()))
-sets = sorted(set(scx.values()))
+sets = [()] + sorted(set(scx.values()))
 setidx = {s: i for i, s in enumerate(sets)}
-scx_arr = [None] * (MAXCP + 1)
+scx_arr = [0] * (MAXCP + 1)
 for c, s in scx.items():
     scx_arr[c] = setidx[s]
 with open(os.path.join(OUT, 'script.rs'), 'w') as f:
@@ -257,9 +274,9 @@ with open(os.path.join(OUT, 'script.rs'), 'w') as f:
     for s in scripts:
         f.write('    *b"%s",\n' % s)
     f.write('];\n\n')
-    write_ranges(f, 'SCRIPT', runs([sidx[v] for v in sc], skip=0), 'u8', str)
-    write_ranges(f, 'SCRIPT_EXT', runs(scx_arr, skip=None), 'u16', str)
-    f.write('/// Script_Extensions sets (script ids), indexed by SCRIPT_EXT values.\npub static SCX_SETS: &[&[u8]] = &[\n')
+    write_runs(f, 'SCRIPT', [sidx[v] for v in sc])
+    write_runs(f, 'SCRIPT_EXT', scx_arr)
+    f.write('/// Script_Extensions sets (script ids), indexed by SCRIPT_EXT values; 0 = none of its own.\npub static SCX_SETS: &[&[u8]] = &[\n')
     for s in sets:
         f.write('    &[%s],\n' % ', '.join(str(x) for x in s))
     f.write('];\n')
@@ -283,22 +300,20 @@ with open(os.path.join(OUT, 'norm.rs'), 'w') as f:
     header(f, 'Canonical_Combining_Class, canonical Decomposition_Mapping (one level; Hangul is algorithmic) and the primary '
               'composites (two-code-point canonical decompositions minus Full_Composition_Exclusion).',
            [('UnicodeData.txt', ud_sha), ('DerivedNormalizationProps.txt', dn_sha)])
-    write_ranges(f, 'CCC', runs(ccc, skip=0), 'u8', str)
+    write_runs(f, 'CCC', ccc)
     data = []
     rows = []
     for cp in sorted(decomp):
         rows.append((cp, len(data), len(decomp[cp])))
         data.extend(decomp[cp])
-    f.write('/// (code point, start, len) into DECOMP_DATA, sorted.\npub static DECOMP: &[(u32, u16, u8)] = &[\n')
-    for cp, s, n in rows:
-        f.write('    (0x%04X, %d, %d),\n' % (cp, s, n))
-    f.write('];\n\npub static DECOMP_DATA: &[u32] = &[\n')
-    for i in range(0, len(data), 12):
-        f.write('    ' + ', '.join('0x%04X' % x for x in data[i:i + 12]) + ',\n')
-    f.write('];\n\n/// (first, second, composite), sorted by (first, second).\npub static COMPOSE: &[(u32, u32, u32)] = &[\n')
-    for a, b, c in sorted(comp):
-        f.write('    (0x%04X, 0x%04X, 0x%04X),\n' % (a, b, c))
-    f.write('];\n')
+    assert len(data) < 1 << 12 and max(decomp) < 1 << 20
+    f.write('/// Code point << 12 | where its mapping starts in DECOMP_DATA (it ends where the next one starts), sorted.\npub static DECOMP: &[u32] = &[\n')
+    write_words(f, [cp << 12 | s for cp, s, _ in rows])
+    f.write('pub static DECOMP_DATA: &[u32] = &[\n')
+    write_words(f, data)
+    f.write('/// The primary composites, as places in DECOMP, sorted by (first, second) of their mapping.\npub static COMPOSE: &[u16] = &[\n')
+    place = {cp: i for i, (cp, _, _) in enumerate(rows)}
+    write_words(f, [place[c] for _, _, c in sorted(comp)])
 
 # ---------------------------------------------------------------- Arabic joining (ArabicShaping.txt)
 as_text, as_sha = read('ArabicShaping.txt')
@@ -318,7 +333,7 @@ for line in as_text.splitlines():
 with open(os.path.join(OUT, 'joining.rs'), 'w') as f:
     header(f, 'Joining_Type (ArabicShaping.txt; unlisted Mn/Me/Cf are T, the rest U).', [('ArabicShaping.txt', as_sha), ('UnicodeData.txt', ud_sha)])
     f.write('use super::Jt;\n\n')
-    write_ranges(f, 'JOINING', runs(jt, skip='U'), 'Jt', lambda v: 'Jt::' + v)
+    write_enum(f, 'JOINING', jt, 'Jt')
 
 # ---------------------------------------------------------------- Indic categories (USE / Indic shaping)
 isc_text, isc_sha = read('IndicSyllabicCategory.txt')
@@ -328,8 +343,8 @@ ipc = full_map(ipc_text, 'Not_Applicable')
 with open(os.path.join(OUT, 'indic.rs'), 'w') as f:
     header(f, 'Indic_Syllabic_Category and Indic_Positional_Category.', [('IndicSyllabicCategory.txt', isc_sha), ('IndicPositionalCategory.txt', ipc_sha)])
     f.write('use super::{Isc, Ipc};\n\n')
-    write_ranges(f, 'ISC', runs(isc, skip='Other'), 'Isc', lambda v: 'Isc::' + v)
-    write_ranges(f, 'IPC', runs(ipc, skip='Not_Applicable'), 'Ipc', lambda v: 'Ipc::' + v)
+    write_enum(f, 'ISC', isc, 'Isc')
+    write_enum(f, 'IPC', ipc, 'Ipc')
 
 # ---------------------------------------------------------------- Line breaking (UAX #14)
 lb_text, lb_sha = read('LineBreak.txt')
@@ -340,8 +355,8 @@ with open(os.path.join(OUT, 'linebreak.rs'), 'w') as f:
     header(f, 'Line_Break (LineBreak.txt) and the East_Asian_Width F/W/H set UAX #14 LB19a/LB30 need.',
            [('LineBreak.txt', lb_sha), ('EastAsianWidth.txt', ea_sha)])
     f.write('use crate::linebreak::Lb;\n\n')
-    write_ranges(f, 'LINE_BREAK', runs(lb, skip='XX'), 'Lb', lambda v: 'Lb::' + v)
-    write_set(f, 'EAST_ASIAN_FWH', runs([v in ('F', 'W', 'H') for v in ea], skip=False))
+    write_enum(f, 'LINE_BREAK', lb, 'Lb')
+    write_set(f, 'EAST_ASIAN_FWH', [v in ('F', 'W', 'H') for v in ea])
 
 # ---------------------------------------------------------------- Indic vowel constraints (Microsoft data)
 vc_text, vc_sha = read('IndicShapingInvalidCluster.txt')

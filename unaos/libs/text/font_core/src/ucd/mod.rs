@@ -13,39 +13,16 @@ pub(crate) mod norm;
 pub(crate) mod script;
 pub(crate) mod vowel_constraints;
 
-/// Binary search a sorted, non-overlapping range table.
+/// The value `cp` has in a table of runs (first code point << 8 | value; the first run starts at 0).
 #[inline]
-pub(crate) fn lookup<T: Copy>(t: &[(u32, u32, T)], cp: u32) -> Option<T> {
-    let (mut lo, mut hi) = (0usize, t.len());
-    while lo < hi {
-        let mid = (lo + hi) / 2;
-        let (s, e, v) = t[mid];
-        if cp < s {
-            hi = mid;
-        } else if cp > e {
-            lo = mid + 1;
-        } else {
-            return Some(v);
-        }
-    }
-    None
+pub(crate) fn run(t: &[u32], cp: u32) -> u8 {
+    t[t.partition_point(|&r| r >> 8 <= cp) - 1] as u8
 }
 
+/// Whether `cp` is in a set written as the code points where it begins and ends, in turn.
 #[inline]
-pub(crate) fn in_set(t: &[(u32, u32)], cp: u32) -> bool {
-    let (mut lo, mut hi) = (0usize, t.len());
-    while lo < hi {
-        let mid = (lo + hi) / 2;
-        let (s, e) = t[mid];
-        if cp < s {
-            hi = mid;
-        } else if cp > e {
-            lo = mid + 1;
-        } else {
-            return true;
-        }
-    }
-    false
+pub(crate) fn in_set(t: &[u32], cp: u32) -> bool {
+    t.partition_point(|&e| e <= cp) % 2 == 1
 }
 
 /// General_Category.
@@ -55,7 +32,7 @@ pub enum Gc {
 }
 
 pub fn general_category(c: char) -> Gc {
-    lookup(gc::GC, c as u32).unwrap_or(Gc::Cn)
+    gc::GC_OF[run(gc::GC, c as u32) as usize]
 }
 
 /// Default_Ignorable_Code_Point.
@@ -87,7 +64,7 @@ pub enum Jt {
 }
 
 pub fn joining_type(c: char) -> Jt {
-    lookup(joining::JOINING, c as u32).unwrap_or(Jt::U)
+    joining::JOINING_OF[run(joining::JOINING, c as u32) as usize]
 }
 
 /// Indic_Syllabic_Category.
@@ -110,9 +87,9 @@ pub enum Ipc {
 }
 
 pub fn indic_syllabic_category(c: char) -> Isc {
-    lookup(indic::ISC, c as u32).unwrap_or(Isc::Other)
+    indic::ISC_OF[run(indic::ISC, c as u32) as usize]
 }
 
 pub fn indic_positional_category(c: char) -> Ipc {
-    lookup(indic::IPC, c as u32).unwrap_or(Ipc::Not_Applicable)
+    indic::IPC_OF[run(indic::IPC, c as u32) as usize]
 }

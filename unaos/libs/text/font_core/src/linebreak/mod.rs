@@ -6,7 +6,7 @@
 //! — the conformance file assumes none). `tests/linebreak.rs` runs LineBreakTest-18.0.0.txt in full.
 
 use crate::grapheme::is_extended_pictographic;
-use crate::ucd::{self, general_category, in_set, lookup, Gc};
+use crate::ucd::{self, general_category, in_set, run, Gc};
 
 use alloc::vec::Vec;
 
@@ -20,7 +20,7 @@ pub enum Lb {
 
 /// Raw Line_Break class of a code point (LineBreak-18.0.0.txt; unlisted code points are `XX`).
 pub fn class(c: char) -> Lb {
-    lookup(ucd::linebreak::LINE_BREAK, c as u32).unwrap_or(Lb::XX)
+    ucd::linebreak::LINE_BREAK_OF[run(ucd::linebreak::LINE_BREAK, c as u32) as usize]
 }
 
 /// Every code point is covered since FONTBIDI (kept for callers of the FONTCORE-era API).

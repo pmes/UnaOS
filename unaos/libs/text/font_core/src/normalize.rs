@@ -3,7 +3,7 @@
 //! the blocking rule, excluding Full_Composition_Exclusion. Tables in `ucd::norm` are generated from
 //! UnicodeData.txt and DerivedNormalizationProps.txt. `tests/normalize.rs` runs NormalizationTest-18.0.0.txt.
 
-use crate::ucd::{self, lookup};
+use crate::ucd::{self, run};
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -19,15 +19,19 @@ const S_COUNT: u32 = L_COUNT * N_COUNT;
 
 /// Canonical_Combining_Class.
 pub fn ccc(c: char) -> u8 {
-    lookup(ucd::norm::CCC, c as u32).unwrap_or(0)
+    run(ucd::norm::CCC, c as u32)
+}
+
+/// The mapping at place `i` of DECOMP.
+fn mapping(i: usize) -> &'static [u32] {
+    let (t, d) = (ucd::norm::DECOMP, ucd::norm::DECOMP_DATA);
+    let start = |i: usize| t.get(i).map_or(d.len(), |r| (r & 0xFFF) as usize);
+    &d[start(i)..start(i + 1)]
 }
 
 /// One level of the canonical decomposition mapping (non-Hangul).
 pub fn decomposition(c: char) -> Option<&'static [u32]> {
-    let t = ucd::norm::DECOMP;
-    let i = t.binary_search_by_key(&(c as u32), |r| r.0).ok()?;
-    let (_, s, n) = t[i];
-    Some(&ucd::norm::DECOMP_DATA[s as usize..s as usize + n as usize])
+    ucd::norm::DECOMP.binary_search_by_key(&(c as u32), |r| r >> 12).ok().map(mapping)
 }
 
 fn decompose_into(cp: u32, out: &mut Vec<char>) {
@@ -91,8 +95,8 @@ pub fn compose_pair(a: char, b: char) -> Option<char> {
         return char::from_u32(a + (b - T_BASE));
     }
     let t = ucd::norm::COMPOSE;
-    let i = t.binary_search_by(|r| (r.0, r.1).cmp(&(a, b))).ok()?;
-    char::from_u32(t[i].2)
+    let i = t.binary_search_by(|&p| mapping(p as usize).cmp(&[a, b][..])).ok()?;
+    char::from_u32(ucd::norm::DECOMP[t[i] as usize] >> 12)
 }
 
 /// Canonical composition (UAX #15 §1.3 / D117) over an NFD sequence, in place.

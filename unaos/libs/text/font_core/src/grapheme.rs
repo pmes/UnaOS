@@ -2,15 +2,15 @@
 //! GB11 (emoji ZWJ sequences), from Grapheme_Cluster_Break, Indic_Conjunct_Break and Extended_Pictographic
 //! (`ucd::grapheme`, generated). `tests/grapheme.rs` runs GraphemeBreakTest-18.0.0.txt in full.
 
-use crate::ucd::{self, in_set, lookup, Gcb, InCb};
+use crate::ucd::{self, in_set, run, Gcb, InCb};
 use alloc::vec::Vec;
 
 pub fn grapheme_break_property(c: char) -> Gcb {
-    lookup(ucd::grapheme::GCB, c as u32).unwrap_or(Gcb::Other)
+    ucd::grapheme::GCB_OF[run(ucd::grapheme::GCB, c as u32) as usize]
 }
 
 pub fn indic_conjunct_break(c: char) -> InCb {
-    lookup(ucd::grapheme::INCB, c as u32).unwrap_or(InCb::None)
+    ucd::grapheme::INCB_OF[run(ucd::grapheme::INCB, c as u32) as usize]
 }
 
 pub fn is_extended_pictographic(c: char) -> bool {

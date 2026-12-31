@@ -4,7 +4,7 @@
 //! (L4 via Bidi_Mirroring_Glyph). Bidi_Class, Bidi_Paired_Bracket(_Type) and Bidi_Mirroring_Glyph come from the UCD
 //! files only (`ucd::bidi`, generated). `tests/bidi.rs` runs BidiTest.txt and BidiCharacterTest.txt in full.
 
-use crate::ucd::{self, lookup};
+use crate::ucd::{self, run};
 use alloc::vec::Vec;
 
 /// Bidi_Class.
@@ -16,7 +16,7 @@ pub enum BidiClass {
 use BidiClass::*;
 
 pub fn bidi_class(c: char) -> BidiClass {
-    lookup(ucd::bidi::BIDI_CLASS, c as u32).unwrap_or(L)
+    ucd::bidi::BIDI_CLASS_OF[run(ucd::bidi::BIDI_CLASS, c as u32) as usize]
 }
 
 /// Bidi_Mirroring_Glyph (rule L4).
@@ -42,9 +42,8 @@ pub struct Bracket {
 }
 
 fn canonical_singleton(cp: u32) -> u32 {
-    let t = ucd::norm::DECOMP;
-    match t.binary_search_by_key(&cp, |r| r.0) {
-        Ok(i) if t[i].2 == 1 => ucd::norm::DECOMP_DATA[t[i].1 as usize],
+    match char::from_u32(cp).and_then(crate::normalize::decomposition) {
+        Some(&[one]) => one,
         _ => cp,
     }
 }

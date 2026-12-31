@@ -3,7 +3,7 @@
 //! whose Script_Extensions contain the current run's script stays in it, and a closing paired bracket takes the
 //! script of its opening bracket. Codes are ISO 15924 (`*b"Arab"`); [`ot_script_tag`] maps them to OpenType tags.
 
-use crate::ucd::{self, lookup};
+use crate::ucd::{self, run};
 use alloc::vec::Vec;
 
 /// ISO 15924 code.
@@ -13,7 +13,7 @@ pub const INHERITED: Script = *b"Zinh";
 pub const UNKNOWN: Script = *b"Zzzz";
 
 fn id(c: char) -> u8 {
-    lookup(ucd::script::SCRIPT, c as u32).unwrap_or(0)
+    run(ucd::script::SCRIPT, c as u32)
 }
 
 /// The Script property of `c`.
@@ -23,9 +23,9 @@ pub fn script(c: char) -> Script {
 
 /// Script_Extensions of `c` (its Script alone when it has no explicit extensions).
 pub fn script_extensions(c: char) -> Vec<Script> {
-    match lookup(ucd::script::SCRIPT_EXT, c as u32) {
-        Some(set) => ucd::script::SCX_SETS[set as usize].iter().map(|&i| ucd::script::SCRIPT_CODES[i as usize]).collect(),
-        None => alloc::vec![script(c)],
+    match run(ucd::script::SCRIPT_EXT, c as u32) {
+        set @ 1.. => ucd::script::SCX_SETS[set as usize].iter().map(|&i| ucd::script::SCRIPT_CODES[i as usize]).collect(),
+        0 => alloc::vec![script(c)],
     }
 }
 
@@ -78,7 +78,7 @@ pub fn itemize(text: &str) -> Vec<(usize, usize, Script)> {
             continue;
         }
         // A character whose extensions include the current script stays in the run.
-        if lookup(ucd::script::SCRIPT_EXT, c as u32).is_some() && script_extensions(c).contains(&cur) {
+        if run(ucd::script::SCRIPT_EXT, c as u32) != 0 && script_extensions(c).contains(&cur) {
             continue;
         }
         runs.push((start, i, cur));
