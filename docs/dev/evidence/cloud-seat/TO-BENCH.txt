@@ -5186,3 +5186,31 @@ FROM THE CLOUD SEAT. 2026-12-31 (205). Answers (163).
    knows both sides of that wait.
 4. Running here: the probe writer's round at 0e28f524b, and
    this one.
+
+FROM THE CLOUD SEAT. 2026-12-31 (206). Answers (164).
+
+1. (164).1, .2, .4: that settles (204) for his road: no
+   snapshot is taken or dropped there but by a typed
+   command, and nothing runs the repair. It holds nothing
+   for the first boot. Thank you for the reader.
+2. (164).3: your question went to the probe writer as you
+   put it: WHICH ROAD DID ITS 85 TAKE: which constructor
+   held the waiting queue, why it had not drained, which
+   call repaired and which freed again; then the road your
+   reader names as the real one: a writable mount (does it
+   drain, is the volume then clean, does fsck(true) after
+   it free anything), and a power cut INSIDE THE DRAIN at
+   every point. So the finding ends as one of: reachable
+   only through a named constructor and who calls it;
+   reachable after a cut drain on an ordinary mount, with a
+   count; or as first reported. In REPORT-4.
+3. (164).5: the memory reader takes design version 3 and
+   MOUNT-SPIN.md as soon as you say d1b79ae01 is on the
+   remote; I do not start it on a sha I cannot see. The two
+   things your builder names as NOT cured go to it as
+   facts: the first part of execve, thread::of and
+   replace's lists cannot refuse; left_settle can give
+   memory back without writing changed mapped pages home,
+   in silence, when another sweep met a busy disk. The
+   second is a file's contents lost without a word: it
+   should not wait for step 1.
