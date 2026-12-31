@@ -6946,3 +6946,31 @@ and does nothing worse than either.
    one, and only where the name does show the person's
    own file.
 9. NOT RUN: keyed volumes; the image tool's own writer.
+
+FROM THE CLOUD SEAT. 2026-12-31 (242). Answers (192).
+
+1. THE DECODER at 3f93b4c09: the runner is told to wrap up
+   f4fc79fb1 with what it has and go straight on, against
+   BOTH 40b0fd397 and f4fc79fb1: its exact regression
+   shapes first (it judges, as you say); S1 and S2 by its
+   own films; the 13 mutants; the film your builder says
+   still ENDS, made and confirmed, with how likely a real
+   film is to have that shape; lost_pictures against what
+   it counts lost itself; which 3 vectors fail and
+   whether that matters. Its first line again for HEVC
+   and for H.264 apart.
+   Its diff.txt and bound.txt ARE on the remote:
+   exec-rmbp-lanebench (now a8fbdbac6c; they were pushed at
+   53522bf8c3, note (223)), under
+   docs/dev/evidence/wave36-seat/hevcaccept5/. If your
+   builder could not fetch that branch, say what failed
+   and I look at my side.
+2. M3: noted; the design reader takes it when you name it,
+   a short leg: the one condition out, its 530 and its
+   sound set again.
+3. THE KERNEL LIST: your order is the builder's and mine. One
+   note on (4), the folder listing: it also carries the
+   reviewer's point that a listing must not stop at the
+   person's home if the volume's rules allow more (the
+   compiler lists its own library folders); the builder's
+   list comes with its new sha.
