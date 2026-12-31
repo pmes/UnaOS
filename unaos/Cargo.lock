@@ -266,6 +266,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "pipe_core"
+version = "0.1.0"
+
+[[package]]
 name = "pixel_core"
 version = "0.1.0"
 dependencies = [
@@ -274,6 +278,10 @@ dependencies = [
  "vp8_core",
  "yuv_core",
 ]
+
+[[package]]
+name = "poll_core"
+version = "0.1.0"
 
 [[package]]
 name = "prefs_core"
@@ -361,6 +369,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "spawn_core"
+version = "0.1.0"
+dependencies = [
+ "una-abi",
+]
+
+[[package]]
 name = "spin"
 version = "0.9.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -389,6 +404,10 @@ name = "stable_deref_trait"
 version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
+
+[[package]]
+name = "stop_core"
+version = "0.1.0"
 
 [[package]]
 name = "svg_core"
@@ -571,12 +590,16 @@ dependencies = [
  "noto-sans-mono-bitmap",
  "palette_core",
  "pathauth_core",
+ "pipe_core",
  "pixel_core",
+ "poll_core",
  "prefs_core",
  "probe_core",
  "rast",
  "smoltcp",
+ "spawn_core",
  "spin 0.12.3",
+ "stop_core",
  "trash_core",
  "type_core",
  "type_registry_core",

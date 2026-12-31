@@ -70,6 +70,10 @@ pub enum BlockError {
 /// every healthy BOT transaction: the driver itself budgets a first attempt at 3× this wait (`BOT_BUDGET_SCALE_FIRST` in `xhci/mod.rs`), so a slow-but-healthy transfer can hold the loan past this whole wait, and `Busy` is then a NORMAL, RETRYABLE outcome — not a wedge verdict (`usb_xhci.md` §32.3).
 /// Still short enough that a wedged 25 s failing-transfer hold surfaces as `Busy` instead of hanging the caller forever.
 fn claim_xhci_for_io() -> Result<BlockLoan, BlockError> {
+    #[cfg(target_arch = "x86_64")]
+    if let Some(l) = kept_loan() {
+        return Ok(l);
+    }
     match take_block_loan() { // PREEMPTOFFXHCILOAN (Z62): the take holds this CPU's preempt-off count and publishes the holder
         Ok(l) => return Ok(l),
         Err(XhciClaimError::NotReady) => return Err(BlockError::NotReady),
@@ -4282,6 +4286,8 @@ pub fn nvme_rmw_count() -> u32 {
 pub struct BlockLoan {
     loan: Option<XhciLoan>,
     tag: u32,
+    /// Its drop hands it back to the [`LoanKept`] it came from.
+    kept: bool,
 }
 
 impl core::ops::Deref for BlockLoan {
@@ -4301,6 +4307,12 @@ impl core::ops::DerefMut for BlockLoan {
 
 impl Drop for BlockLoan {
     fn drop(&mut self) {
+        #[cfg(target_arch = "x86_64")]
+        if self.kept && !LOAN_SHED.load(core::sync::atomic::Ordering::Acquire) {
+            let back = BlockLoan { loan: self.loan.take(), tag: self.tag, kept: true };
+            crate::arch::without_interrupts(|| *KEPT_LOAN.lock() = Some(back));
+            return;
+        }
         // The put first (XhciLoan's masked O(1) put), while this CPU is still preempt-off; then the publication is
         // withdrawn (only if it is still ours) and the count released.
         #[cfg(target_arch = "x86_64")] let (shed, held) = (loan_shed_take(), loan_held_take()); drop(self.loan.take()); // LOANHOLD (SR10997): the hold is read before the put too: once the loan is free, another CPU's take writes ITS hold in the one word, and this CPU's count would never be given back
@@ -4359,7 +4371,7 @@ fn take_block_loan() -> Result<BlockLoan, XhciClaimError> {
         Ok(l) => {
             if loan_poll_yield_skip() || loan_ptp_yield_wait() { drop(l); crate::arch::sched::preemptoff::put(held); return Err(XhciClaimError::Busy); } let tag = crate::arch::percpu::this_cpu().cpu_index.saturating_add(1); loan_shed_arm(); loan_held_set(held); loan_yield_close(); // XHCILOANPTPYIELDPOLLSKIP (Z86): the xhci-poll take inside an open PTP yield window goes straight back (unpublished, the closer left OPEN). XHCILOANFAILHOLD (Z66): the loan's age starts here, its shed mark cleared. XHCILOANPTPYIELDPOLLTAKE (Z82): an open PTP yield window records its closer BEFORE the publish below. XHCILOANPTPYIELDPTPWAIT (Z90): so does a second PTP claimant's take (claim_only's mark, not the window's holder), which then waits the window out in claim_xhci_for_io's hlt loop
             BLOCK_LOAN_CPU.store(tag, core::sync::atomic::Ordering::Release);
-            Ok(BlockLoan { loan: Some(l), tag })
+            Ok(BlockLoan { loan: Some(l), tag, kept: false })
         }
         Err(e) => {
             crate::arch::sched::preemptoff::put(held);
@@ -4371,7 +4383,7 @@ fn take_block_loan() -> Result<BlockLoan, XhciClaimError> {
 /// PREEMPTOFFXHCILOAN: the aarch64 take is the plain claim (no preempt-off count there yet: PREEMPTOFF-ARM).
 #[cfg(not(target_arch = "x86_64"))]
 fn take_block_loan() -> Result<BlockLoan, XhciClaimError> {
-    xhci::claim().map(|l| BlockLoan { loan: Some(l), tag: 0 })
+    xhci::claim().map(|l| BlockLoan { loan: Some(l), tag: 0, kept: false })
 }
 
 /// PREEMPTOFFXHCILOAN: a MASKED claimant met a held loan. Spin re-taking it for at most [`LOAN_MASKED_WAIT_MS`], but only
@@ -6324,5 +6336,68 @@ pub mod usbshort {
             w(whole, "ok"), w(s1, "error"), w(s2, "error"), w(after, "ok"), w(refused, "refused"),
             if whole && s1 && s2 && after && refused { "PASS" } else { "FAIL" }
         );
+    }
+}
+
+// ===================== NATIVEFILE — a loan kept over several reads and writes =====================
+
+/// The kept loan while no read or write is using it, and the task it belongs to (0 = none).
+#[cfg(target_arch = "x86_64")]
+static KEPT_LOAN: crate::sync::Mutex<Option<BlockLoan>> = crate::sync::Mutex::new(None);
+#[cfg(target_arch = "x86_64")]
+static KEPT_TID: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
+#[cfg(target_arch = "x86_64")]
+fn kept_loan() -> Option<BlockLoan> {
+    let tid = KEPT_TID.load(core::sync::atomic::Ordering::Acquire);
+    if tid == 0 || park_me() != Some(tid) {
+        return None;
+    }
+    crate::arch::without_interrupts(|| KEPT_LOAN.lock().take())
+}
+
+/// The USB controller stays with the current task while this lives: none of its reads and writes is refused as busy. The task does
+/// not leave its core meanwhile (the loan's own preempt-off), so it is for a short piece of work.
+#[cfg(target_arch = "x86_64")]
+pub struct LoanKept(());
+
+#[cfg(target_arch = "x86_64")]
+impl LoanKept {
+    /// Waits as any claim does: a caller that may sleep sleeps. `None`: it stayed busy, or there is no controller.
+    pub fn take() -> Option<LoanKept> {
+        let me = park_me()?;
+        if KEPT_TID.load(core::sync::atomic::Ordering::Acquire) == me {
+            return None; // an outer one of this task
+        }
+        let mut l = claim_xhci_for_io().ok()?;
+        KEPT_TID.store(me, core::sync::atomic::Ordering::Release);
+        l.kept = true;
+        drop(l); // into the slot
+        Some(LoanKept(()))
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+impl Drop for LoanKept {
+    fn drop(&mut self) {
+        kept_give_back();
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+fn kept_give_back() {
+    let l = crate::arch::without_interrupts(|| KEPT_LOAN.lock().take());
+    KEPT_TID.store(0, core::sync::atomic::Ordering::Release);
+    if let Some(mut l) = l {
+        l.kept = false;
+        drop(l);
+    }
+}
+
+/// Task `tid` died with the controller kept: it goes back.
+#[cfg(target_arch = "x86_64")]
+pub fn kept_release_dead(tid: u64) {
+    if tid != 0 && KEPT_TID.load(core::sync::atomic::Ordering::Acquire) == tid {
+        kept_give_back();
     }
 }

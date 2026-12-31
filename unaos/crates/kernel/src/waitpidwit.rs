@@ -9,6 +9,10 @@
 //!
 //! Wire: `:: WAITPID: <leg>=<ok|FAIL|not-run> ... parks=<n> live=<before>/<after> -> <PASS|FAIL|NOT RUN reason=...> ::`.
 //! PASS needs every leg to have run and passed. A leg that did not run makes it NOT RUN, unless another one failed.
+//!
+//! CHILDIO: `tests childio`, the same for SYS_SPAWN_REQ, SYS_PIPE, SYS_POLL, SYS_STOP_HANDLE and SYS_STOP, and on x86 `ctrlc`,
+//! the key's way to a foreground program: `waitpid io`, the legs [`IO_LEGS`], and
+//! `:: CHILDIO: <leg>=<ok|FAIL|not-run> ... -> <PASS|FAIL|NOT RUN reason=...> ::`.
 
 use crate::arch::syscall::{self as sc, BgPoll};
 use crate::waitpid::{counts, Counts};
@@ -22,7 +26,9 @@ const LEGS: [&str; 15] = [
 ];
 /// The status packs `ran` above `passed`, this many bits each.
 const RAN_SHIFT: u32 = 15;
-const _: () = assert!(LEGS.len() <= RAN_SHIFT as usize);
+const _: () = assert!(LEGS.len() <= RAN_SHIFT as usize && IO_LEGS.len() <= IO_RAN_SHIFT as usize);
+const IO_LEGS: [&str; 16] = ["full", "apart", "closed", "gone", "broken", "inherit", "poll", "started", "refused", "killed", "console", "extra", "told", "untold", "window", "named"];
+const IO_RAN_SHIFT: u32 = 16;
 /// Records the program's children leave behind by ending first: `nest` one, `leave` three.
 const LEFT_BEHIND: u64 = 4;
 /// The whole run of legs, and one step of the kernel's own legs.
@@ -47,12 +53,13 @@ pub fn ensure() {
     static DONE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
     if !DONE.swap(true, core::sync::atomic::Ordering::AcqRel) {
         crate::tests::register_root("waitpid", selftest);
+        crate::tests::register_root("childio", childio);
     }
 }
 
-/// `waitpid legs` to its end: its exit status, or why there is none.
-fn run_legs(bytes: &[u8]) -> Result<u32, &'static str> {
-    let (pid, slot, _) = sc::spawn_user_image_bg_argv(bytes, &["waitpid", "legs"])?;
+/// `waitpid <part>` to its end: its exit status, or why there is none.
+fn run_legs(bytes: &[u8], part: &str) -> Result<u32, &'static str> {
+    let (pid, slot, _) = sc::spawn_program(PATH, bytes, &["waitpid", part])?;
     wait(RUN_MS, || !matches!(sc::bg_poll(pid, false), BgPoll::Running));
     match sc::bg_poll(pid, true) {
         BgPoll::Exited(s) => Ok(s as u32),
@@ -76,28 +83,28 @@ fn kill_waiting(bytes: &[u8], base: &Counts) -> Option<bool> {
     parked.then_some(said.starts_with("killed") && freed)
 }
 
-fn selftest() {
-    let not_run = |why: &str| serial_println!(":: WAITPID: -> NOT RUN reason={} ::", why);
+fn program() -> Result<alloc::vec::Vec<u8>, &'static str> {
     let mt = crate::shell::vfs_mount_table();
     let full = crate::shell::vfs_path(PATH);
-    let Ok(st) = mt.stat(&full) else { return not_run("no /apps/WAITPID.ELF on this volume") };
-    let bytes = match mt.read(&full, 0, st.size as usize) {
-        Ok(b) if b.len() as u64 == st.size => b,
-        _ => return not_run("/apps/WAITPID.ELF could not be read"),
-    };
-    let base = counts();
-    let status = match run_legs(&bytes) {
-        Ok(s) => s,
-        Err(why) => return not_run(why),
-    };
-    let (ran, passed) = (status >> RAN_SHIFT, status & ((1 << RAN_SHIFT) - 1));
-    let freed = wait(STEP_MS, || counts().live <= base.live && counts().dropped >= base.dropped + LEFT_BEHIND);
-    let killwait = kill_waiting(&bytes, &counts());
+    let Ok(st) = mt.stat(&full) else { return Err("no /apps/WAITPID.ELF on this volume") };
+    match mt.read(&full, 0, st.size as usize) {
+        Ok(b) if b.len() as u64 == st.size => Ok(b),
+        _ => Err("/apps/WAITPID.ELF could not be read"),
+    }
+}
 
+type Leg = (&'static str, Option<bool>);
+
+/// Each of `names` with its bit of `status`.
+fn program_legs(names: &'static [&'static str], status: u32, shift: u32) -> impl Iterator<Item = Leg> {
+    names.iter().enumerate().map(move |(i, n)| (*n, (status >> shift >> i & 1 == 1).then_some(status >> i & 1 == 1)))
+}
+
+/// The line of the test `name`: each leg, `rest`, and what they come to.
+fn verdict(name: &str, legs: impl Iterator<Item = Leg>, rest: &str) {
     let mut line = String::new();
     let (mut bad, mut missing) = (false, None);
-    let program = LEGS.iter().enumerate().map(|(i, n)| (*n, (ran >> i & 1 == 1).then_some(passed >> i & 1 == 1)));
-    for (name, r) in program.chain([("freed", Some(freed)), ("killwait", killwait)]) {
+    for (name, r) in legs {
         let word = match r {
             Some(true) => "ok",
             Some(false) => "FAIL",
@@ -109,11 +116,69 @@ fn selftest() {
         }
         line.push_str(&alloc::format!("{}={} ", name, word));
     }
-    let now = counts();
-    line.push_str(&alloc::format!("parks={} live={}/{} ", now.parks - base.parks, base.live, now.live));
+    line.push_str(rest);
     match (bad, missing) {
-        (true, _) => serial_println!(":: WAITPID: {}-> FAIL ::", line),
-        (false, Some(leg)) => serial_println!(":: WAITPID: {}-> NOT RUN reason=leg {} did not run ::", line, leg),
-        (false, None) => serial_println!(":: WAITPID: {}-> PASS ::", line),
+        (true, _) => serial_println!(":: {}: {}-> FAIL ::", name, line),
+        (false, Some(leg)) => serial_println!(":: {}: {}-> NOT RUN reason=leg {} did not run ::", name, line, leg),
+        (false, None) => serial_println!(":: {}: {}-> PASS ::", name, line),
     }
+}
+
+/// What Ctrl-C in the shell window calls while `run` waits: a program that wants to be told is, and ends by itself; one that
+/// does not is ended.
+#[cfg(target_arch = "x86_64")]
+fn ctrl_c(bytes: &[u8]) -> Option<bool> {
+    fn key(_: usize) {
+        if wait(STEP_MS, sc::fg_live) {
+            crate::arch::sched::sleep_ms(700); // the program has opened its handle
+            sc::fg_interrupt();
+        }
+    }
+    let run = |part| {
+        crate::arch::sched::spawn("ctrlc-key", key, 0, crate::arch::sched::CPU_AUTO, crate::arch::sched::PRIO_NORMAL);
+        let t0 = crate::arch::ms();
+        let r = sc::run_user_image_argv("waitpid", bytes, 20_000, &["waitpid", part]);
+        (r.map(|r| r.0), crate::arch::ms() - t0)
+    };
+    let (told, t1) = run("once");
+    let (ended, t2) = run("hold");
+    let ok = matches!(told, Ok(sc::RunOutcome::Exited(41))) && matches!(ended, Ok(sc::RunOutcome::Timeout)) && t1 < 15_000 && t2 < 15_000;
+    serial_println!("[childio] leg=ctrlc told_ms={} ended_ms={} ok={}", t1, t2, ok as u8);
+    Some(ok)
+}
+#[cfg(not(target_arch = "x86_64"))]
+fn ctrl_c(_: &[u8]) -> Option<bool> {
+    None // no key reaches a running foreground program there
+}
+
+fn childio() {
+    let done = program().and_then(|b| Ok((run_legs(&b, "io")?, ctrl_c(&b))));
+    match done {
+        Ok((status, key)) => {
+            let rest = if key.is_none() && cfg!(target_arch = "aarch64") { "ctrlc=no-such-key-here " } else { "" };
+            let key = (!cfg!(target_arch = "aarch64")).then_some(("ctrlc", key));
+            verdict("CHILDIO", program_legs(&IO_LEGS, status, IO_RAN_SHIFT).chain(key), rest)
+        }
+        Err(why) => serial_println!(":: CHILDIO: -> NOT RUN reason={} ::", why),
+    }
+}
+
+fn selftest() {
+    let not_run = |why: &str| serial_println!(":: WAITPID: -> NOT RUN reason={} ::", why);
+    let bytes = match program() {
+        Ok(b) => b,
+        Err(why) => return not_run(why),
+    };
+    let base = counts();
+    let status = match run_legs(&bytes, "legs") {
+        Ok(s) => s,
+        Err(why) => return not_run(why),
+    };
+    let freed = wait(STEP_MS, || counts().live <= base.live && counts().dropped >= base.dropped + LEFT_BEHIND);
+    let killwait = kill_waiting(&bytes, &counts());
+
+    let now = counts();
+    let rest = alloc::format!("parks={} live={}/{} ", now.parks - base.parks, base.live, now.live);
+    let legs = program_legs(&LEGS, status, RAN_SHIFT).chain([("freed", Some(freed)), ("killwait", killwait)]);
+    verdict("WAITPID", legs, &rest);
 }

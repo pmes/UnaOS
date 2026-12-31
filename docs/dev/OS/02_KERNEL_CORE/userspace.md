@@ -4123,6 +4123,51 @@ does. Named after the spawn and after the icon lookup, as it was, a child that a
 Witness: `tests waitpid` (`kernel/src/waitpidwit.rs`) starts `apps/WAITPID.ELF`, which is the parent and every child →
 `:: WAITPID: zero=ok … killwait=ok parks=<n> live=<a>/<b> -> PASS ::`; a leg that did not run makes it `NOT RUN`.
 
+## CHILDIO — starting a program with all that concerns it, pipes, waiting for several, being asked to stop (2026-12-31, both arches; SR11220)
+
+`kernel/src/childio.rs` and `kernel/src/stop.rs`, one body for both processors. The words of each call are una-abi's SPAWNREQ
+block; the rules that need no kernel are host-tested in `pipe_core`, `poll_core`, `spawn_core` and `stop_core`.
+
+- **83 `SYS_SPAWN_REQ`** starts a program from a `SpawnReq`: path, words, variables, working folder, and the handles that
+  become its 0, 1 and 2. With `extra` it names more handles, each with its number in the child. The
+  child has those and no other. Everything is looked at before anything is started. Words and variables together may be 2 MiB.
+- **84 `SYS_PIPE`** makes a pipe of 64 KiB, on the budget of the program that made it. Writing waits for room and loses
+  nothing. The end comes when the last handle of the other side is closed, also by the end of a killed program.
+- **89 `SYS_POLL`** waits until one of up to 1024 handles is ready, or for a time.
+- **85 `SYS_STOP_HANDLE`, 86 `SYS_STOP`**: being asked to stop, and asking.
+
+**A console is shared, not copied.** A child given its parent's console writes where the parent's own output goes and reads
+what is typed to the parent. When that program has ended, a read of its console is at the end.
+
+**Sleep.** Each program has one count of events and sleeps on it in the futex table. An object keeps the set of programs that
+wait on it. Whoever changes it takes the set under its lock, raises their counts and wakes them, so no change is slept through.
+
+**Asked to stop.** Ctrl-C and `SYS_STOP` reach a program and every program that descends from it. One that has a stop handle
+open is told: each read gives the number of one request, so a second request differs from the first. Every other one is ended as
+by `SYS_KILL`. The kernel knows each running program's parent; when a program ends, its children become its parent's, so a
+descendant stays one. All of them are marked in one step before the first is ended, and a child that a marked program still
+starts is marked with it. Ctrl-C does this in the x86 kernel shell for the program `run` waits for, in the terminal and in
+Una's console for the newest job. The typed `kill` is still the end of one program. The aarch64 kernel shell has no key that
+reaches a running foreground program: its shell does not run on a task of its own.
+
+**What a console is (88 `SYS_CONSOLE_SIZE`, 146 `SYS_CONSOLE_SET_SIZE`).** The output of a program started with SPAWN_PIPE goes to
+its launcher. Whether that is a terminal only the launcher knows, so only the launcher can say it, with 146: before the start (`pid` 0,
+for all it starts from then on) or later for one of its children. Until then the handle is a plain pipe: `SYS_FILE_STAT` says
+FILE_KIND_PIPE and 88 answers -ENOTTY. After it, both see a console of that size, and so does every program that shares it. A program
+cannot say it of itself. Midden says it for each start, but not for a stage whose output the next stage takes; Una's console says it at
+its first picture and when the pane changes. A program started without a pipe writes to the kernel's console and gets its size, 0 before
+the first picture. Handle 0 of a later pipeline stage answers as its output does: a program cannot see there that its input is a stage.
+
+**The machine's name (99 `SYS_HOST_NAME`).** `kernel/src/hostname.rs` is the one source for the call, the status strip and the name
+service. No machine has a name of its own yet; one would be kept in `/system`, beside `USERS.DAT`, as it is the machine's and no person's.
+
+**A program's own path.** The one body on each processor that starts a program from a file takes the path and fills START_PROGRAM before
+the program can run: `run`, `bg`, a bare name, the dock, Quarry, the login's Holocron, the desktop's own programs, 21 and 83. An image
+that is no file (the built-in test images) has none, and the call answers -ENOENT.
+
+Witness: `tests childio` (`kernel/src/waitpidwit.rs`, the program is WAITPID.ELF) →
+`:: CHILDIO: full=ok … told=ok untold=ok ctrlc=ok -> PASS ::`; on aarch64 the line says `ctrlc=no-such-key-here`.
+
 ## NATIVETHREADS — threads of a native program (2026-12-31, x86 and aarch64; SR11180)
 
 What Rust's std asks of a kernel for threads. The bodies are `kernel/src/threads.rs`, one for both arches; the waits are

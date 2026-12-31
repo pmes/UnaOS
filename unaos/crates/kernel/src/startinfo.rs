@@ -58,6 +58,16 @@ pub fn set(row: usize, start: StartInfo) {
     drop(old); // outside the lock
 }
 
+/// The program in `row` is the file `path`, before it can run; a start with a [`StartInfo`] of its own calls [`set`] after this.
+/// `None`: an image that is no file.
+pub fn named(row: usize, path: Option<&str>) {
+    let old = path.map(|p| {
+        let p = Some(String::from(p));
+        with(row, |r| core::mem::replace(&mut r.start.program, p))
+    });
+    drop(old); // outside the lock
+}
+
 /// The program is gone. Interrupts may be masked.
 pub fn forget(row: usize) {
     if ROWS.peek(row).is_some() {

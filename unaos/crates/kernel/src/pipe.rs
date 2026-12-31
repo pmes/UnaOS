@@ -45,6 +45,8 @@ struct Pipe {
     len: usize,
     total: u64,
     dropped: u64,
+    /// The launcher shows the output in a window of this size (`SYS_CONSOLE_SET_SIZE`); `None`: a plain pipe.
+    window: Option<u64>,
 }
 
 static PIPES: Mutex<[Option<Pipe>; PIPE_MAX]> = Mutex::new([const { None }; PIPE_MAX]);
@@ -72,6 +74,7 @@ pub enum Read {
 pub fn reserve(reader: usize, reader_gen: u64, alive: impl Fn(usize, u64) -> bool) -> Result<usize, &'static str> {
     // The ring is allocated before the lock: the table lock never waits on the allocator.
     let ring = alloc::vec![0u8; PIPE_RING_BYTES].into_boxed_slice();
+    let window = crate::arch::without_interrupts(|| WINDOWS.lock().iter().find(|w| w.0 == (reader, reader_gen)).map(|w| w.1));
     let mut t = PIPES.lock();
     for s in t.iter_mut() {
         let dead = matches!(s, Some(p) if !alive(p.reader, p.reader_gen));
@@ -85,7 +88,7 @@ pub fn reserve(reader: usize, reader_gen: u64, alive: impl Fn(usize, u64) -> boo
     let Some(i) = t.iter().position(|s| s.is_none()) else {
         return Err("pipe-table-full");
     };
-    t[i] = Some(Pipe { state: RESERVED, reader, reader_gen, child: 0, child_gen: 0, pid: 0, ring, head: 0, len: 0, total: 0, dropped: 0 });
+    t[i] = Some(Pipe { state: RESERVED, reader, reader_gen, child: 0, child_gen: 0, pid: 0, ring, head: 0, len: 0, total: 0, dropped: 0, window });
     Ok(i)
 }
 
@@ -195,4 +198,37 @@ pub fn read(reader: usize, reader_gen: u64, pid: u64, out: &mut [u8], child_aliv
     drop(t);
     serial_println!("[pipe] close pid={} bytes={} dropped={}", pid, total, dropped);
     Read::Eof(total, dropped)
+}
+
+/// `(launcher, size)`: the programs that said they are a terminal, for what they start next.
+static WINDOWS: Mutex<alloc::vec::Vec<((usize, u64), u64)>> = Mutex::new(alloc::vec::Vec::new());
+
+/// `SYS_CONSOLE_SET_SIZE`'s body for the caller `me`.
+pub fn set_window(me: (usize, u64), pid: u64, size: u64, alive: impl Fn(usize, u64) -> bool) -> Result<(), i64> {
+    if size as u32 > 0xFFFF || size >> 32 > 0xFFFF {
+        return Err(una_abi::EINVAL);
+    }
+    if pid != 0 {
+        let mut t = PIPES.lock();
+        let p = t.iter_mut().flatten().find(|p| p.state == BOUND && p.pid == pid && (p.reader, p.reader_gen) == me).ok_or(una_abi::ECHILD)?;
+        p.window = Some(size);
+        return Ok(());
+    }
+    crate::arch::without_interrupts(|| {
+        let mut t = WINDOWS.lock();
+        t.retain(|w| w.0 != me && alive(w.0 .0, w.0 .1));
+        if size != 0 {
+            t.try_reserve(1).map_err(|_| una_abi::ENOMEM)?;
+            t.push((me, size));
+        }
+        Ok(())
+    })
+}
+
+/// What the program `child` writes goes to a launcher: into a window of that size, or `Some(None)`, a plain pipe. `None`: to no launcher.
+pub fn window(child: (usize, u64)) -> Option<Option<u64>> {
+    if LIVE.load(Ordering::Acquire) == 0 {
+        return None;
+    }
+    PIPES.lock().iter().flatten().find(|p| p.state == BOUND && (p.child, p.child_gen) == child).map(|p| p.window)
 }

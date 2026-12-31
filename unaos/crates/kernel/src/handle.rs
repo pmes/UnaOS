@@ -28,6 +28,8 @@ use una_abi::*;
 
 use crate::fs::nativefile::{self, OpenFile};
 use crate::fs::openobj;
+use crate::childio;
+use crate::waitpid::Tenant;
 use crate::procslot::SlotVec;
 
 /// Who calls, and how the arch reaches its memory and its console.
@@ -43,13 +45,17 @@ pub struct Caller {
     pub copy_out: fn(u64, &[u8]) -> Result<(), i64>,
     /// Does the arch hold this path back for a reason of its own?
     pub held: fn(&str) -> Option<i64>,
-    /// To the program's console, if it may write there: the bytes for its launcher, and the text they are.
-    pub show: fn(&[u8], &str) -> Result<(), i64>,
-    /// The next event of the program's input ring (`SYS_INPUT_POLL`), and the sleep until there may be one (`SYS_INPUT_WAIT`).
-    pub event: fn() -> i64,
+    /// To the console of that program, or of the caller, if the caller may write there: the bytes for its launcher, and the
+    /// text they are.
+    pub show: fn(Option<Tenant>, &[u8], &str) -> Result<(), i64>,
+    /// The next event of a row's input ring (`SYS_INPUT_POLL`), and the caller's sleep until there may be one in its own
+    /// (`SYS_INPUT_WAIT`).
+    pub event: fn(usize) -> i64,
     pub wait: fn() -> i64,
-    /// Is there an event in the ring?
-    pub typed: fn() -> bool,
+    /// Is there an event in a row's ring?
+    pub typed: fn(usize) -> bool,
+    /// Run a part that works on a disk and waits for no other program (aarch64: with a permit to wait for a busy one).
+    pub pause: fn(&mut dyn FnMut()),
     /// The program is being ended: a call that waits comes back.
     pub ending: fn() -> bool,
 }
@@ -59,7 +65,7 @@ impl Caller {
     fn take_in(&self, b: &mut [u8], va: u64) -> Result<(), i64> {
         if b.is_empty() { Ok(()) } else { (self.copy_in)(b, va) }
     }
-    fn give_out(&self, va: u64, b: &[u8]) -> Result<(), i64> {
+    pub fn give_out(&self, va: u64, b: &[u8]) -> Result<(), i64> {
         if b.is_empty() { Ok(()) } else { (self.copy_out)(va, b) }
     }
 }
@@ -79,8 +85,18 @@ pub trait Object: Send + Sync {
     fn ready(&self, _c: &Caller, want: u32) -> u32 {
         want & (POLL_READ | POLL_WRITE)
     }
+    /// The caller sleeps soon, until this may have changed: `childio` wakes it. Nothing for what is always ready.
+    fn watch(&self, _c: &Caller) {}
+    /// What a child gets for it from the program `from`. `None`: the object itself.
+    fn for_child(&self, _from: Tenant) -> Option<ObjectRef> {
+        None
+    }
     /// `task` ([`me`]) was ended inside a call on this object. Interrupts may be masked.
     fn left(&self, _task: u64) {}
+    /// Columns and rows, `columns | rows << 32`, 0 = unknown: only what a person sees has them.
+    fn size(&self, _c: &Caller) -> Result<u64, i64> {
+        Err(ENOTTY)
+    }
     /// The file or folder it is: only these have places, a length and names.
     fn as_file(&self) -> Option<&OpenFile> {
         None
@@ -89,13 +105,13 @@ pub trait Object: Send + Sync {
 pub type ObjectRef = Arc<dyn Object>;
 
 /// One handle.
-struct Slot {
+pub struct Slot {
     obj: ObjectRef,
     /// `FILE_FLAG_*`.
     flags: u64,
 }
 impl Slot {
-    fn new(obj: ObjectRef) -> Slot {
+    pub fn new(obj: ObjectRef) -> Slot {
         Slot { obj, flags: 0 }
     }
 }
@@ -104,6 +120,8 @@ struct Row {
     files: Vec<Option<Slot>>,
     /// 0, 1 and 2 were put in.
     begun: bool,
+    /// By the program that started it.
+    given: bool,
     /// What the calls under way hold.
     uses: Vec<Use>,
     serial: u64,
@@ -113,12 +131,11 @@ struct Use {
     id: u64,
     task: u64,
     obj: ObjectRef,
-    #[allow(dead_code)] // read through `Using::bytes`
     buf: Vec<u8>,
 }
 
 const fn row_new() -> crate::sync::Mutex<Row> {
-    crate::sync::Mutex::new(Row { files: Vec::new(), begun: false, uses: Vec::new(), serial: 0 })
+    crate::sync::Mutex::new(Row { files: Vec::new(), begun: false, given: false, uses: Vec::new(), serial: 0 })
 }
 
 #[cfg(target_arch = "aarch64")]
@@ -130,18 +147,17 @@ static ROWS: SlotVec<crate::sync::Mutex<Row>> = SlotVec::new(row_new, row_new())
 fn with<R>(row: usize, f: impl FnOnce(&mut Vec<Option<Slot>>) -> R) -> R {
     let begun = crate::arch::without_interrupts(|| ROWS[row].lock().begun);
     if !begun {
-        begin(row, [console(), console(), console()], false);
+        begin(row, (0..3).map(|_| Some(Slot::new(console()))).collect(), false);
     }
     crate::arch::without_interrupts(|| f(&mut ROWS[row].lock().files))
 }
 
-fn begin(row: usize, objs: [ObjectRef; 3], anew: bool) {
-    let mut v: Vec<Option<Slot>> = objs.into_iter().map(|o| Some(Slot::new(o))).collect();
+fn begin(row: usize, mut v: Vec<Option<Slot>>, anew: bool) {
     crate::arch::without_interrupts(|| {
         let mut r = ROWS[row].lock();
         if anew || !r.begun {
             core::mem::swap(&mut r.files, &mut v);
-            r.begun = true;
+            (r.begun, r.given) = (true, anew);
         }
     });
 }
@@ -152,10 +168,20 @@ pub fn warm(row: usize) {
     crate::startinfo::warm(row);
 }
 
-/// A new program's 0, 1 and 2, before it can run. A console is the child's own: what its launcher had half typed or half
-/// written stays the launcher's.
-pub fn start(row: usize, objs: [ObjectRef; 3]) {
-    begin(row, objs.map(|o| if o.kind() == FILE_KIND_CONSOLE { console() } else { o }), true);
+/// A new program's handles, 0, 1 and 2 among them, before it can run, from the program `from`. A console stays `from`'s, and the child shares it;
+/// what one of them had half typed or half written stays its own.
+pub fn start(row: usize, mut all: Vec<Option<Slot>>, from: Tenant) {
+    for s in all.iter_mut().flatten() {
+        if let Some(own) = s.obj.for_child(from) {
+            s.obj = own;
+        }
+    }
+    begin(row, all, true);
+}
+
+/// Did another program give this one its 0, 1 and 2? Then its older calls write to them too.
+pub fn given(row: usize) -> bool {
+    ROWS.peek(row).is_some_and(|r| crate::arch::without_interrupts(|| r.lock().given))
 }
 
 /// The program is gone: every handle it had is closed. Interrupts may be masked; no I/O.
@@ -165,7 +191,7 @@ pub fn forget(row: usize) {
     let Some(r) = ROWS.peek(row) else { return };
     let gone = crate::arch::without_interrupts(|| {
         let mut r = r.lock();
-        r.begun = false;
+        (r.begun, r.given) = (false, false);
         (core::mem::take(&mut r.files), core::mem::take(&mut r.uses))
     });
     for u in &gone.1 {
@@ -249,6 +275,16 @@ impl Using {
     /// What `h` names in `row`, for the time of one call.
     pub fn handle(row: usize, h: u64, buf: Vec<u8>) -> Result<Using, i64> {
         Using::new(row, get(row, h)?, buf)
+    }
+
+    /// The object and the bytes, no longer the row's.
+    pub fn take(self) -> (ObjectRef, Vec<u8>) {
+        let this = core::mem::ManuallyDrop::new(self); // its entry is taken out here
+        let u = crate::arch::without_interrupts(|| {
+            let mut r = ROWS[this.row].lock();
+            r.uses.iter().position(|u| u.id == this.id).map(|i| r.uses.swap_remove(i))
+        });
+        u.map_or_else(|| (Arc::new(Null) as ObjectRef, Vec::new()), |u| (u.obj, u.buf))
     }
 
     pub fn object(&self) -> &dyn Object {
@@ -356,6 +392,10 @@ impl Object for Null {
 
 /// The program's console: what is typed to it, and its output.
 pub struct Console {
+    /// Whose it is: a program shares the console of the one that started it with it. `None`: the caller's own.
+    of: Option<Tenant>,
+    /// `of`'s output went to its launcher.
+    piped: bool,
     reading: AtomicU64,
     writing: AtomicU64,
     typed: crate::sync::Mutex<Cut>,
@@ -372,8 +412,22 @@ struct Cut {
 }
 
 pub fn console() -> ObjectRef {
+    console_of(None, false)
+}
+
+fn console_of(of: Option<Tenant>, piped: bool) -> ObjectRef {
     let cut = || crate::sync::Mutex::new(Cut { b: [0; 4], n: 0 });
-    Arc::new(Console { reading: AtomicU64::new(0), writing: AtomicU64::new(0), typed: cut(), ended: AtomicBool::new(false), shown: cut() })
+    Arc::new(Console { of, piped, reading: AtomicU64::new(0), writing: AtomicU64::new(0), typed: cut(), ended: AtomicBool::new(false), shown: cut() })
+}
+
+impl Console {
+    /// Would a read find an event, or the end?
+    fn there(&self, c: &Caller) -> bool {
+        match self.of {
+            None => (c.typed)(c.row),
+            Some((row, life)) => (c.typed)(row) || crate::arch::syscall::slot_gen(row) != life,
+        }
+    }
 }
 
 impl Object for Console {
@@ -383,8 +437,29 @@ impl Object for Console {
 
     /// Something was typed, or another event came: only a read tells which.
     fn ready(&self, c: &Caller, want: u32) -> u32 {
-        let typed = self.ended.load(Acquire) || self.typed.lock().n > 0 || (c.typed)();
+        let typed = self.ended.load(Acquire) || self.typed.lock().n > 0 || self.there(c);
         want & if typed { POLL_READ | POLL_WRITE } else { POLL_WRITE }
+    }
+
+    fn watch(&self, c: &Caller) {
+        childio::typed_watch(self.of.map_or(c.row, |of| of.0), c);
+    }
+
+    fn for_child(&self, from: Tenant) -> Option<ObjectRef> {
+        let of = self.of.unwrap_or(from);
+        Some(console_of(Some(of), self.piped || crate::pipe::window(of).is_some()))
+    }
+
+    fn size(&self, c: &Caller) -> Result<u64, i64> {
+        let of = self.of.unwrap_or_else(|| (c.row, crate::arch::syscall::slot_gen(c.row)));
+        match crate::pipe::window(of) {
+            Some(w) => w.ok_or(ENOTTY),
+            None if self.piped => Err(ENOTTY), // whoever showed it is gone, or has read it to its end
+            None => {
+                let (cols, rows) = crate::console::shown_geometry();
+                Ok(cols.min(0xFFFF) as u64 | (rows.min(0xFFFF) as u64) << 32)
+            }
+        }
     }
 
     fn left(&self, task: u64) {
@@ -408,7 +483,17 @@ impl Object for Console {
         put(&old.b[..old.n], &mut have);
         let mut end = self.ended.swap(false, AcqRel);
         while have < len && !end {
-            let ev = (c.event)();
+            let seen = childio::seen(c);
+            let ev = match self.of {
+                None => (c.event)(c.row),
+                Some(of) => match childio::typed_next(c, of) {
+                    Some(ev) => ev,
+                    None => {
+                        end = true; // nobody types to it any more
+                        break;
+                    }
+                },
+            };
             if ev < 0 {
                 if have > 0 {
                     break;
@@ -416,7 +501,9 @@ impl Object for Console {
                 if c.nowait || (c.ending)() {
                     return Err(EAGAIN); // an ending program does not see it
                 }
-                if (c.wait)() < 0 {
+                if self.of.is_some() {
+                    childio::sleep(c, seen, crate::futex::NEVER)?;
+                } else if (c.wait)() < 0 {
                     return Err(EIO); // a caller with no input of its own
                 }
                 continue;
@@ -474,7 +561,7 @@ impl Object for Console {
                 }
             }
         }
-        (c.show)(data, &text)?;
+        (c.show)(self.of, data, &text)?;
         *self.shown.lock() = rest;
         Ok(data.len())
     }
@@ -519,7 +606,7 @@ fn stat_out(c: &Caller, va: u64, len: u64, s: FileStat) -> Result<i64, i64> {
 
 /// For the part of a call that works on a disk: a busy device is waited for in it (BLKBUSY, SR10274), and a task that is ended
 /// meanwhile comes back out of it first (x86; aarch64 has no such scope). Never around a wait for another program.
-fn disk() -> crate::drivers::block::ParkScope {
+pub fn disk() -> crate::drivers::block::ParkScope {
     let s = crate::drivers::block::ParkScope::open();
     crate::drivers::block::park_keep();
     s
@@ -527,8 +614,15 @@ fn disk() -> crate::drivers::block::ParkScope {
 
 /// The calls of una-abi's NATIVEFILE block.
 pub fn syscall(nr: u64, a: [u64; 4], c: &Caller) -> i64 {
-    let r = fulfil(nr, a, c);
-    openobj::reap(); // a file this call let go, or an ended program's, that nobody names any more
+    let mut r = Err(EAGAIN);
+    if matches!(nr, SYS_FILE_READ | SYS_FILE_WRITE | SYS_FILE_LOCK) {
+        r = fulfil(nr, a, c); // may wait for another program: only its disk part is one
+    } else {
+        (c.pause)(&mut || r = fulfil(nr, a, c));
+    }
+    if openobj::REAP_PENDING.load(Acquire) {
+        (c.pause)(&mut || { openobj::reap(); }); // a file this call let go, or an ended program's, that nobody names any more
+    }
     r.unwrap_or_else(|e| e)
 }
 
@@ -555,8 +649,12 @@ fn fulfil(nr: u64, [a0, a1, a2, a3]: [u64; 4], c: &Caller) -> Result<i64, i64> {
             let mut out = |b: &[u8]| c.give_out(a1, b);
             match u.object().as_file() {
                 Some(f) => {
-                    let _disk = disk();
-                    f.read_at(a3, len(a2), &mut out)
+                    let mut r = Err(EAGAIN);
+                    (c.pause)(&mut || {
+                        let _disk = disk();
+                        r = f.read_at(a3, len(a2), &mut out);
+                    });
+                    r
                 }
                 None if a3 != FILE_AT_POS => Err(ESPIPE),
                 None => u.object().read(&patient(a0)?, len(a2), &mut out),
@@ -569,8 +667,12 @@ fn fulfil(nr: u64, [a0, a1, a2, a3]: [u64; 4], c: &Caller) -> Result<i64, i64> {
             let u = using(b)?;
             match u.object().as_file() {
                 Some(f) => {
-                    let _disk = disk();
-                    f.write_at(a3, u.bytes())
+                    let mut r = Err(EAGAIN);
+                    (c.pause)(&mut || {
+                        let _disk = disk();
+                        r = f.write_at(a3, u.bytes());
+                    });
+                    r
                 }
                 None if a3 != FILE_AT_POS => Err(ESPIPE),
                 None => u.object().write(&patient(a0)?, u.bytes()),
@@ -582,8 +684,12 @@ fn fulfil(nr: u64, [a0, a1, a2, a3]: [u64; 4], c: &Caller) -> Result<i64, i64> {
             let u = using(Vec::new())?;
             let _disk = disk();
             let s = match u.object().as_file() {
-                Some(f) => f.stat()?,
-                None => FileStat { kind: u.object().kind(), ..FileStat::default() },
+                Some(f) => f.stat(&who())?,
+                None => {
+                    let k = u.object().kind();
+                    let k = if k == FILE_KIND_CONSOLE && u.object().size(c).is_err() { FILE_KIND_PIPE } else { k };
+                    FileStat { kind: k, ..FileStat::default() }
+                }
             };
             stat_out(c, a1, a2, s)
         }

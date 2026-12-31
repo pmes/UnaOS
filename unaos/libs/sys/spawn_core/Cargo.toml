@@ -1,0 +1,9 @@
+[package]
+name = "spawn_core"
+version = "0.1.0"
+edition = "2024"
+license = "LGPL-3.0-or-later"
+description = "SPAWNCORE: reads SYS_SPAWN_REQ's request out of the caller's memory: every pointer checked by the caller's door, every size bounded before memory is asked for; no_std + alloc."
+
+[dependencies]
+una-abi = { path = "../../../crates/una-abi" }

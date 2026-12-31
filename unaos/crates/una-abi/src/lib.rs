@@ -683,6 +683,8 @@ pub const ELF1_WITNESS_TOKEN: u64 = 0x1E;
 
 /// No such process / thread handle.
 pub const ESRCH: i64 = -3;
+/// The handle is no console.
+pub const ENOTTY: i64 = -25;
 /// No such file or directory.
 pub const ENOENT: i64 = -2;
 /// Bad file descriptor / handle.
@@ -3860,6 +3862,114 @@ pub const WAIT_NOHANG: u64 = 1 << 0;
 const _: () = assert!(SYS_WAIT_PID == SYS_WIN_SET_TITLE + 1 && core::mem::size_of::<WaitStatus>() == 16);
 
 // =================================================================================================
+// SPAWNREQ — one call that starts a program with all that concerns it, a pipe, and a wait for several handles. The handles
+// are the program's own table's (0 its input, 1 its output, 2 its error output).
+// =================================================================================================
+
+/// `SYS_SPAWN_REQ(req, len) -> pid / -errno`: start a program as the [`SpawnReq`] at `req` says; `len` is
+/// [`SPAWN_REQ_LEN`], or [`SPAWN_REQ_LEN_1`] for one that ends with `stdio`.
+///
+/// The child has the three handles of `stdio` as its 0, 1 and 2, those of `extra` at the numbers it names, and no other.
+/// They are duplicates: the caller still has,
+/// and must close, its own. The caller's console among them stays the caller's: what the child writes goes where the
+/// caller's own output goes, and what is typed to the caller the child can read. Words that do not fit the args page are
+/// only in SYS_START_INFO's `START_ARGS`, and the page then has none. The child belongs to the caller: [`SYS_WAIT_PID`] and [`SYS_KILL`] work on it whatever its
+/// handles are. All that concerns the child is in place before it runs.
+///
+/// -EINVAL (another `len`, a path or a word that is no text, a variable without a name, an extra number that is below 3,
+/// too high or there twice), -EFAULT, -EBADF (a handle), -E2BIG
+/// (over [`SPAWN_WORDS_MAX`]), -ENOENT, -EACCES, -EISDIR, -ENOEXEC (the file), -ENOTDIR, -ENOENT (`cwd` is no folder),
+/// -ENOMEM, -EAGAIN (no room for one more program now).
+pub const SYS_SPAWN_REQ: u64 = 83;
+/// `SYS_PIPE(out) -> 0 / -errno`: make a pipe. Its read handle, then its write handle, go to the two `u64` at `out`.
+///
+/// Reading waits for at least one byte; 0 is the end, which comes when the pipe is empty and every duplicate of the write
+/// handle is closed. Writing waits for room and never drops a byte; -EPIPE once every duplicate of the read handle is
+/// closed. Any bytes, not only text. -EFAULT, -EMFILE and -ENOMEM make nothing.
+pub const SYS_PIPE: u64 = 84;
+/// `SYS_STOP_HANDLE() -> handle / -errno`: this program wants to be told when it is asked to stop, by Ctrl-C where it runs
+/// in front or by [`SYS_STOP`]. While it has the handle open it is told and goes on; without one it is ended as by
+/// [`SYS_KILL`]. A read of at least [`STOP_REQUEST_LEN`] bytes waits for the next request and gives its number, a `u64`: 1 for
+/// the first, and one read for each. [`SYS_POLL`] tells with `POLL_READ`. Asked for again, it is a duplicate. -EMFILE.
+pub const SYS_STOP_HANDLE: u64 = 85;
+pub const STOP_REQUEST_LEN: usize = 8;
+/// The kind of a [`SYS_STOP_HANDLE`], beside `FILE_KIND_*`.
+pub const FILE_KIND_STOP: u32 = 5;
+/// `SYS_STOP(pid) -> 0 / -errno`: ask a child of the caller, and every program that descends from it, to stop, also where one
+/// between them has ended. Each is told or ended by its own rule ([`SYS_STOP_HANDLE`]). Nobody is waited for: [`SYS_WAIT_PID`]
+/// tells how the child ended. -ECHILD (no child of the caller, or collected), -ESRCH (it has ended).
+pub const SYS_STOP: u64 = 86;
+/// `SYS_CONSOLE_SIZE(handle) -> columns | rows << 32`: how many characters the console of an input or output handle shows. 0 in
+/// either half = unknown (a serial line). Nothing tells of a change: ask again. -ENOTTY: a file, a pipe, and a console whose output a
+/// program takes that has not said it is a terminal ([`SYS_CONSOLE_SET_SIZE`]); `SYS_FILE_STAT` calls such a one a pipe.
+pub const SYS_CONSOLE_SIZE: u64 = 88;
+/// `SYS_POLL(items, count, ns) -> how many are ready`: wait until one of the `count` [`PollItem`]s at `items` is, at most
+/// `ns` nanoseconds ([`NO_TIMEOUT`]: for ever); 0 = the time is up. -EBADF: one of them is no handle. -EINVAL: more than [`POLL_MAX`].
+pub const SYS_POLL: u64 = 89;
+pub const NO_TIMEOUT: u64 = u64::MAX;
+/// `SYS_HOST_NAME(buf, len) -> length`: the machine's name, UTF-8, 1 to [`HOST_NAME_MAX`] bytes: the whole length, of which at most
+/// `len` bytes are written; no zero byte.
+pub const SYS_HOST_NAME: u64 = 99;
+pub const HOST_NAME_MAX: usize = 253;
+/// `SYS_CONSOLE_SET_SIZE(pid, size) -> 0 / -errno`: the caller is a terminal: what the program `pid` writes is shown in a window of
+/// `size` = columns | rows << 32 (each below 65536, 0 = unknown). `pid`: one that the caller started with [`SPAWN_PIPE`]; it holds for
+/// every program that shares its console. `pid` 0: for those the caller starts with SPAWN_PIPE from now on, known before they run;
+/// with `size` 0 they have a plain pipe again, as before the first call. -ECHILD: no such program of the caller. -EINVAL: the size.
+pub const SYS_CONSOLE_SET_SIZE: u64 = 146;
+/// In [`SpawnReq::stdio`]: reads end at once, writes are taken and thrown away.
+pub const HANDLE_NULL: u64 = u64::MAX;
+
+/// What [`SYS_SPAWN_REQ`] reads.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SpawnReq {
+    /// 1..=[`SPAWN_PATH_MAX`] bytes.
+    pub path: SpawnArg,
+    /// `args_len` [`SpawnArg`]s, the program's name first. None at all is the path alone.
+    pub args: u64,
+    pub args_len: u64,
+    /// `env_len` [`SpawnArg`]s, each `NAME=value`: all the child gets.
+    pub env: u64,
+    pub env_len: u64,
+    /// The child's working folder. Empty for the user's home, or none without a login.
+    pub cwd: SpawnArg,
+    pub stdio: [u64; 3],
+    /// `extra_len` [`SpawnHandle`]s (a count, not bytes): more handles for the child. With 0 it is not looked at.
+    pub extra: u64,
+    pub extra_len: u64,
+}
+pub const SPAWN_REQ_LEN: usize = 104;
+/// A request without `extra`.
+pub const SPAWN_REQ_LEN_1: usize = 88;
+
+/// One more handle for the child.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SpawnHandle {
+    /// Its number in the child: 3 or more, below [`FILE_HANDLES_MAX`], each once.
+    pub child: u64,
+    /// The caller's handle, for as many numbers as wanted. Not [`HANDLE_NULL`].
+    pub handle: u64,
+}
+pub const SPAWN_PATH_MAX: usize = 4096;
+/// Bytes of all words and variables together, each with the zero byte that ends it.
+pub const SPAWN_WORDS_MAX: usize = 2 << 20;
+
+/// One handle [`SYS_POLL`] waits for.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PollItem {
+    pub handle: u64,
+    /// `POLL_READ`, `POLL_WRITE`.
+    pub want: u32,
+    /// Written by the kernel. `POLL_END` is there without being asked for.
+    pub ready: u32,
+}
+pub const POLL_ITEM_LEN: usize = 16;
+/// The most items of one call: one for each handle a program can have.
+pub const POLL_MAX: usize = 1024;
+const _: () = assert!(core::mem::size_of::<SpawnReq>() == SPAWN_REQ_LEN && core::mem::size_of::<SpawnHandle>() == 16 && core::mem::offset_of!(SpawnReq, extra) == SPAWN_REQ_LEN_1 && core::mem::size_of::<PollItem>() == POLL_ITEM_LEN);
+
 // NATIVETHREADS — what a threaded native program needs (Rust's std: thread, thread_local, Mutex, Condvar, park). Older
 // programs are unchanged: 21/22/23 (spawn, exit, join) and 26 (futex) keep their meaning. On both arches SYS_EXIT ends
 // the whole program, and so does a fault in any thread. SYS_THREAD_EXIT ends the calling thread; the last thread to leave
@@ -4127,7 +4237,7 @@ pub const FILE_SYNC_SENT: i64 = 1;
 pub struct FileStat {
     /// `FILE_KIND_*`.
     pub kind: u32,
-    /// [`STAT_HAS_ID`], [`STAT_HAS_MTIME`], [`STAT_HAS_CREATED`], [`STAT_HAS_ACCESSED`].
+    /// [`STAT_HAS_ID`], [`STAT_HAS_MTIME`], [`STAT_HAS_CREATED`], [`STAT_HAS_ACCESSED`], [`STAT_HAS_OWNER`], [`STAT_OWNED`].
     pub flags: u32,
     /// Length in bytes; 0 for all but a file.
     pub size: u64,
@@ -4151,6 +4261,11 @@ pub const FILE_KIND_CONSOLE: u32 = 3;
 pub const FILE_KIND_NULL: u32 = 4;
 pub const STAT_HAS_CREATED: u32 = 4;
 pub const STAT_HAS_ACCESSED: u32 = 8;
+/// The object has an owner: its own, or its folder's where it has none of its own. Without it nobody is known to own it (a FAT, a
+/// public file).
+pub const STAT_HAS_OWNER: u32 = 16;
+/// The owner is the calling program's own principal. A right somebody granted is not ownership.
+pub const STAT_OWNED: u32 = 32;
 
 /// What precedes each name of [`SYS_FILE_LIST`]. The next record is `size` bytes after this one.
 #[repr(C)]
@@ -4185,3 +4300,57 @@ pub const ENOTEMPTY: i64 = -39;
 const _: () = assert!(core::mem::size_of::<FileStat>() == FILE_STAT_LEN && core::mem::offset_of!(FileStat, volume) == USER_STAT_LEN);
 const _: () = assert!(core::mem::size_of::<ListEntry>() == LIST_ENTRY_LEN);
 const _: () = assert!(SYS_FILE_OPEN == 100 && SYS_START_INFO == 117);
+
+// =================================================================================================
+// CALLS — the calls from 82 on, for the machine check of this file against Rust's std and the C library.
+// =================================================================================================
+
+/// The number, the name, and the arguments in the order the kernel reads them.
+pub const CALLS: &[(u64, &str, &[&str])] = &[
+    (SYS_WAIT_PID, "SYS_WAIT_PID", &["pid", "out_ptr", "flags"]),
+    (SYS_SPAWN_REQ, "SYS_SPAWN_REQ", &["req", "len"]),
+    (SYS_PIPE, "SYS_PIPE", &["out"]),
+    (SYS_STOP_HANDLE, "SYS_STOP_HANDLE", &[]),
+    (SYS_STOP, "SYS_STOP", &["pid"]),
+    (SYS_CONSOLE_SIZE, "SYS_CONSOLE_SIZE", &["handle"]),
+    (SYS_POLL, "SYS_POLL", &["items", "count", "ns"]),
+    (SYS_THREAD_PTR, "SYS_THREAD_PTR", &["op", "value"]),
+    (SYS_THREAD_START, "SYS_THREAD_START", &["desc", "len"]),
+    (SYS_FUTEX_WAIT_FOR, "SYS_FUTEX_WAIT_FOR", &["addr", "expected", "ns"]),
+    (SYS_THREAD_DETACH, "SYS_THREAD_DETACH", &["handle"]),
+    (SYS_QUERY_NUM, "SYS_QUERY_NUM", &["what"]),
+    (SYS_MAP, "SYS_MAP", &["addr", "len", "prot"]),
+    (SYS_UNMAP, "SYS_UNMAP", &["addr", "len"]),
+    (SYS_PROTECT, "SYS_PROTECT", &["addr", "len", "prot"]),
+    (SYS_MAP_FILE, "SYS_MAP_FILE", &["handle", "offset", "len", "prot"]),
+    (SYS_HOST_NAME, "SYS_HOST_NAME", &["buf", "len"]),
+    (SYS_FILE_OPEN, "SYS_FILE_OPEN", &["path", "path_len", "flags"]),
+    (SYS_FILE_READ, "SYS_FILE_READ", &["handle", "buf", "len", "offset"]),
+    (SYS_FILE_WRITE, "SYS_FILE_WRITE", &["handle", "buf", "len", "offset"]),
+    (SYS_FILE_SEEK, "SYS_FILE_SEEK", &["handle", "offset", "whence"]),
+    (SYS_FILE_STAT, "SYS_FILE_STAT", &["handle", "out", "len"]),
+    (SYS_PATH_STAT, "SYS_PATH_STAT", &["path", "path_len", "out", "len"]),
+    (SYS_FILE_SET_LEN, "SYS_FILE_SET_LEN", &["handle", "len"]),
+    (SYS_FILE_SYNC, "SYS_FILE_SYNC", &["handle"]),
+    (SYS_FILE_CLOSE, "SYS_FILE_CLOSE", &["handle"]),
+    (SYS_FILE_DUP, "SYS_FILE_DUP", &["handle", "onto"]),
+    (SYS_FILE_LIST, "SYS_FILE_LIST", &["handle", "buf", "len"]),
+    (SYS_FOLDER_MAKE, "SYS_FOLDER_MAKE", &["path", "path_len"]),
+    (SYS_FOLDER_REMOVE, "SYS_FOLDER_REMOVE", &["path", "path_len"]),
+    (SYS_PATH_RENAME, "SYS_PATH_RENAME", &["from", "from_len", "to", "to_len"]),
+    (SYS_PATH_REMOVE, "SYS_PATH_REMOVE", &["path", "path_len"]),
+    (SYS_FOLDER_GET, "SYS_FOLDER_GET", &["buf", "len"]),
+    (SYS_FOLDER_SET, "SYS_FOLDER_SET", &["path", "path_len"]),
+    (SYS_START_INFO, "SYS_START_INFO", &["which", "buf", "len"]),
+    (SYS_FILE_LOCK, "SYS_FILE_LOCK", &["handle", "op"]),
+    (SYS_FILE_SET_TIMES, "SYS_FILE_SET_TIMES", &["handle", "times", "FILE_TIMES_LEN"]),
+    (SYS_FILE_FLAGS, "SYS_FILE_FLAGS", &["handle", "mask", "value"]),
+    (SYS_CONSOLE_SET_SIZE, "SYS_CONSOLE_SET_SIZE", &["pid", "size"]),
+];
+const _: () = {
+    let mut i = 1;
+    while i < CALLS.len() {
+        assert!(CALLS[i - 1].0 < CALLS[i].0, "CALLS is in the order of the numbers, each once");
+        i += 1;
+    }
+};

@@ -3976,6 +3976,12 @@ wholefile_core = { path = "../../libs/fs/wholefile_core" }
 # FATREPLACE (LEDGER SR10253): the FAT chain swap's ONE rule (order + answer) — fs/fat/replace.rs is only its device.
 fatswap_core = { path = "../../libs/fs/fatswap_core" }
 pathauth_core = { path = "../../libs/sys/pathauth_core" } # PATHAUTH (LEDGER SR10251): the pure half of the ring-3 path door's access decision (fs/pathauth.rs, fs/vfs.rs)
+# CHILDIO (B521): the rules of a pipe, of a wait for several handles and of a spawn request; crates/kernel/src/childio.rs has
+# only the locks and the sleep. no_std; pipe_core and spawn_core with alloc.
+pipe_core = { path = "../../libs/sys/pipe_core" }
+poll_core = { path = "../../libs/sys/poll_core" }
+spawn_core = { path = "../../libs/sys/spawn_core" }
+stop_core = { path = "../../libs/sys/stop_core" } # STOP: the family of running programs (crates/kernel/src/stop.rs)
 # LUMENAPP (B323): Vein's shared no_std core — `tests lumen` applies the SAME provider/key rule the ring-3
 # LUMEN.ELF applies (vein_core::prefs::plan). Zero deps; only under feature `lumen`.
 vein_core = { path = "../../libs/sys/vein_core", default-features = false, optional = true }

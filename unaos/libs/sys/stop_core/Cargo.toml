@@ -1,0 +1,8 @@
+[package]
+name = "stop_core"
+version = "0.1.0"
+edition = "2024"
+license = "LGPL-3.0-or-later"
+description = "STOPCORE: which running programs descend from which, also when one between them has ended; and who is told and who is ended when a program and all its descendants are asked to stop; no_std, no alloc, zero deps."
+
+[dependencies]

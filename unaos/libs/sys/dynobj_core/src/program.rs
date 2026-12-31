@@ -1,5 +1,5 @@
 //! A program that needs nobody: a kernel relocates it from the file, before or while it maps it.
-use crate::{Dynamic, Error, Headers, Memory, Plan, Relocated};
+use crate::{Dynamic, Error, Headers, Load, Memory, Plan, Relocated};
 
 /// The bytes of a file: all of them in memory, or read by pieces.
 pub trait Bytes {
@@ -48,9 +48,23 @@ impl<B: Bytes, F: FnMut(u64, u64) -> bool> Memory for File<'_, B, F> {
 
     fn write(&mut self, at: u64, bytes: &[u8]) -> bool {
         let Ok(word) = bytes.try_into().map(u64::from_le_bytes) else { return false };
-        let Some(end) = at.checked_add(8) else { return false };
-        let mut loads = self.plan.loads().filter(|l| l.protection.write);
-        loads.any(|l| l.address <= at && end - l.address <= l.mem_len) && (self.put)(at, word)
+        self.segment(at).is_some_and(|l| l.protection.write) && (self.put)(at, word)
+    }
+
+    fn write_error(&self, at: u64) -> Error {
+        match self.segment(at) {
+            Some(l) if l.protection.write => Error::PutRefused(at),
+            Some(_) => Error::ReadOnlyTarget(at),
+            None => Error::Memory(at),
+        }
+    }
+}
+
+impl<B, F> File<'_, B, F> {
+    /// The segment that has the whole word at `at`.
+    fn segment(&self, at: u64) -> Option<Load> {
+        let end = at.checked_add(8)?;
+        self.plan.loads().find(|l| l.address <= at && end - l.address <= l.mem_len)
     }
 }
 

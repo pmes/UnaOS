@@ -99,6 +99,21 @@ fn a_closed_end_does_not_come_back() {
 }
 
 #[test]
+fn bytes_that_were_only_looked_at_are_still_there() {
+    let mut p = pipe();
+    assert_eq!((p.look(), p.peek(&mut [0; 4])), (Read::Wait, (0, 0)));
+    assert_eq!(p.write(b"abcd"), Write::Took(4));
+    let (mut a, mut b) = ([0; 3], [0; 2]);
+    let ((at_a, n_a), (at_b, n_b)) = (p.peek(&mut a), p.peek(&mut b));
+    assert_eq!((&a, n_a, &b, n_b, p.look()), (b"abc", 3, b"ab", 2, Read::Got(4)));
+    assert!(p.take(at_b, n_b));
+    assert!(!p.take(at_a, n_a)); // the other reader was first
+    assert_eq!(p.write(b"xyz"), Write::Took(3));
+    assert!(!p.take(at_a, n_a));
+    assert_eq!(drain(&mut p), b"cdxyz");
+}
+
+#[test]
 fn nothing_asked_is_nothing_done() {
     let mut p = pipe();
     assert_eq!(p.read(&mut []), Read::Got(0));

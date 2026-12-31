@@ -4433,7 +4433,7 @@ pub fn clear_handle_row(asid: u64) {
     // deposit stamped for the dying tenant is dead-on-arrival for the ASID's next tenant even if it lands
     // after the sweep passed its slot (RECV verifies the stamp; the sender's post-check re-reads this word).
     // This closes the U7-documented sys_xfer TOCTOU (exit + recycle + consume inside the deposit window).
-    let dying_gen = ASID_GEN[asid as usize].fetch_add(1, Ordering::AcqRel); crate::handle::forget(asid as usize); crate::waitpid::parent_gone((asid as usize, dying_gen)); #[cfg(feature = "desktop_firmware")] crate::video::wmcap::forget(asid); net6_free_owner(asid); #[cfg(feature = "desktop_firmware")] crate::video::wm::spawn_focus_forget(asid); crate::video::wm::app_records_teardown(crate::video::wm::owner_of_launch(asid)); // ARMFORGET-ARM (B1171): wm forgets the dying tenant's name + path (+ the early record under busreg) at the generation bump, final release only, Pi and Orin (wm tail). FOCUSARM64 (SR180): the unconsumed SPAWN-FOCUS token and focussteal's record die with the tenant, x86 `clear_handle_row`'s twin (LINE-NEUTRAL fold, code before this comment). NET6 — close every socket this dying address space still owns, so an EL0 program that exits with sockets open frees its registry slots instead of leaking them for the boot's life. Placed with the generation bump, before the handle sweep, for the same reason that bump is first: past this point nothing the dying tenant held can be resolved. ⚠ LINE-NEUTRAL append — `#[inline(always)]`-empty knob-off, body at the FILE TAIL.
+    let dying_gen = ASID_GEN[asid as usize].fetch_add(1, Ordering::AcqRel); crate::handle::forget(asid as usize); crate::waitpid::parent_gone((asid as usize, dying_gen)); crate::childio::console_gone(asid as usize); #[cfg(feature = "desktop_firmware")] crate::video::wmcap::forget(asid); net6_free_owner(asid); #[cfg(feature = "desktop_firmware")] crate::video::wm::spawn_focus_forget(asid); crate::video::wm::app_records_teardown(crate::video::wm::owner_of_launch(asid)); // ARMFORGET-ARM (B1171): wm forgets the dying tenant's name + path (+ the early record under busreg) at the generation bump, final release only, Pi and Orin (wm tail). FOCUSARM64 (SR180): the unconsumed SPAWN-FOCUS token and focussteal's record die with the tenant, x86 `clear_handle_row`'s twin (LINE-NEUTRAL fold, code before this comment). NET6 — close every socket this dying address space still owns, so an EL0 program that exits with sockets open frees its registry slots instead of leaking them for the boot's life. Placed with the generation bump, before the handle sweep, for the same reason that bump is first: past this point nothing the dying tenant held can be resolved. ⚠ LINE-NEUTRAL append — `#[inline(always)]`-empty knob-off, body at the FILE TAIL.
     #[cfg(feature = "desktop_firmware")]
     crate::procslot::tenant_gone(crate::video::wm::owner_of_launch(asid), dying_gen); // VUGF2 B3: the DYING tenant's generation, the value the bump at this function's top returned. VUGF2 condition 1: the dying tenant's dialogs are dropped at the next dialog::service pass
     #[cfg(not(feature = "desktop_firmware"))]
@@ -6993,7 +6993,7 @@ extern "C" fn aarch64_svc_handler(frame: *mut u64) {
         una_abi::SYS_THREAD_START => crate::threads::sys_thread_start(a0, a1),
         una_abi::SYS_FUTEX_WAIT_FOR => crate::threads::sys_futex_wait_for(a0, a1, a2),
         una_abi::SYS_THREAD_DETACH => crate::threads::sys_thread_detach(a0),
-        una_abi::SYS_QUERY_NUM => crate::threads::sys_query_num(a0),
+        una_abi::SYS_QUERY_NUM => crate::threads::sys_query_num(a0), una_abi::SYS_SPAWN_REQ | una_abi::SYS_PIPE | una_abi::SYS_STOP_HANDLE | una_abi::SYS_STOP | una_abi::SYS_CONSOLE_SIZE | una_abi::SYS_HOST_NAME | una_abi::SYS_CONSOLE_SET_SIZE | una_abi::SYS_POLL => sys_childio(nr, [a0, a1, a2, a3]), // CHILDIO
         una_abi::SYS_MAP..=una_abi::SYS_MAP_FILE => sys_memory(nr, [a0, a1, a2, a3, a4, a5]),
         SYS_INPUT_POLL => sys_input_poll(),
         SYS_INPUT_WAIT => sys_input_wait(),
@@ -7361,7 +7361,7 @@ fn sys_write(fd: u64, buf: u64, len: u64) -> i64 {
     // falls through to the serial path below; a `File` with CAP_WRITE routes to the in-place FAT writer.
     let asid = current_asid();
     match handle_resolve(asid, fd, CAP_WRITE) {
-        Ok(HandleTarget::Console) => {} // fall through to the console-streaming path below
+        Ok(HandleTarget::Console) => if crate::handle::given(asid as usize) { return crate::childio::old_write(len, |at, n| sys_nativefile(una_abi::SYS_FILE_WRITE, [1, buf.wrapping_add(at), n, una_abi::FILE_AT_POS])); } // fall through to the console-streaming path below. CHILDIO: a child with handles of its own writes to its 1
         Ok(HandleTarget::File(file_id)) => return sys_write_file(asid, file_id, buf, len),
         _ => return EACCES,
     }
@@ -8033,11 +8033,11 @@ const RUN_IMAGE_KSTACK_SIZE: usize = 48 * 1024; // PRINTSTACK (SR10335): as `sch
 /// invariant (shell.rs). `deadline_ticks` is a CNTPCT span (`timer::cntfrq()` = 1 s).
 /// Returns `(outcome, entry)` where `entry` is the EL0 entry VA the image was mapped at (for the caller's
 /// witness line) — or an operator string if the image could not be loaded.
-pub fn run_user_image_argv<'a>(
+fn run_user_image_inner<'a>(
     name: &'static str,
     bytes: impl Into<crate::bigimage::Image<'a>>,
     deadline_ticks: u64,
-    argv: &[&str],
+    argv: &[&str], program: Option<&str>,
 ) -> Result<(RunOutcome, u64), &'static str> {
     let bytes = bytes.into();
     // Fail-closed backstop (the caller also bounds): the whole image must fit the slot window. The mapper
@@ -8074,7 +8074,7 @@ pub fn run_user_image_argv<'a>(
             });
         }
     };
-    let asid = mapped.ttbr0 >> 48; super::xwin::args_write(mapped.slot, argv); #[cfg(feature = "desktop_firmware")] crate::video::wm::spawn_focus_arm(asid); // FOCUSARM64 (SR180): the operator's `run` arms its first window's focus token before the task exists, x86 `run_user_image_argv`'s twin (LINE-NEUTRAL fold). RING3ABI2 M2: the words, before the task exists
+    let asid = mapped.ttbr0 >> 48; crate::startinfo::named(asid as usize, program); super::xwin::args_write(mapped.slot, argv); #[cfg(feature = "desktop_firmware")] crate::video::wm::spawn_focus_arm(asid); // FOCUSARM64 (SR180): the operator's `run` arms its first window's focus token before the task exists, x86 `run_user_image_argv`'s twin (LINE-NEUTRAL fold). RING3ABI2 M2: the words, before the task exists
     // VUG-BG: this is the FOREGROUND launcher, so the new address space is explicitly NOT detached.
     // Cleared rather than merely "not set": ASIDs recycle, and a slot last used by a `bg` spawn would
     // otherwise hand its stale detached bit to the next foreground program that inherits the number.
@@ -8498,8 +8498,8 @@ pub enum BgPoll {
 /// (the shell's `bg` verb) records the pid and reaps it later via [`bg_poll`]. Mirrors
 /// `run_user_image`'s front half exactly — same bounds, same console-cap endowment, same EXEC1-M
 /// publish order — and diverges only where the contract block above says it does.
-pub fn spawn_user_image_bg_argv<'a>(bytes: impl Into<crate::bigimage::Image<'a>>, argv: &[&str]) -> Result<(u64, u64, u64), &'static str> { spawn_user_image_bg_piped(bytes.into(), argv, None, None, false, argv.first().copied(), false) } fn spawn_user_image_bg_piped(bytes: crate::bigimage::Image, argv: &[&str], pipe: Option<usize>, wait: Option<u64>, ring3: bool, early: Option<&str>, desk: bool) -> Result<(u64, u64, u64), &'static str> { // ARMPIPE (A108): the bg body with SYS_SPAWN_PATH's two extras — the reserved pipe bound before the task exists, and the caller's principal rule; the shell's `bg` passes neither. ⚠ LINE-NEUTRAL fold.
-    #[cfg(feature = "desktop_firmware")] if !desk && oneinstance_gate(argv, pipe.is_some()).is_some() { return Err(ONEINSTANCE_RAISED); } if bytes.len() > super::xwin::IMAGE_CAP { // RING3ABI2 M5: the 4 MiB ELF window. ONEINSTANCE2 (rmbp-ledger B751): a second launch of a running program by the user's verb raises it instead of spawning (file tail), BEFORE anything is claimed; LINE-NEUTRAL fold, code before this line's first `//`.
+pub fn spawn_user_image_bg_argv<'a>(bytes: impl Into<crate::bigimage::Image<'a>>, argv: &[&str]) -> Result<(u64, u64, u64), &'static str> { spawn_user_image_bg_piped(bytes.into(), argv, None, None, false, argv.first().copied(), false, None, None) } fn spawn_user_image_bg_piped(bytes: crate::bigimage::Image, argv: &[&str], pipe: Option<usize>, wait: Option<u64>, ring3: bool, early: Option<&str>, desk: bool, plan: Option<crate::childio::Plan>, program: Option<&str>) -> Result<(u64, u64, u64), &'static str> { // ARMPIPE (A108): the bg body with SYS_SPAWN_PATH's two extras — the reserved pipe bound before the task exists, and the caller's principal rule; the shell's `bg` passes neither. ⚠ LINE-NEUTRAL fold.
+    #[cfg(feature = "desktop_firmware")] if !desk && oneinstance_gate(argv, pipe.is_some() || plan.is_some()).is_some() { return Err(ONEINSTANCE_RAISED); } if bytes.len() > super::xwin::IMAGE_CAP { // RING3ABI2 M5: the 4 MiB ELF window. ONEINSTANCE2 (rmbp-ledger B751): a second launch of a running program by the user's verb raises it instead of spawning (file tail), BEFORE anything is claimed; LINE-NEUTRAL fold, code before this line's first `//`.
         return Err("image larger than the user image cap (USER_WINDOW_BYTES)");
     }
     if !super::xwin::argv_fits(argv) {
@@ -8537,7 +8537,7 @@ pub fn spawn_user_image_bg_argv<'a>(bytes: impl Into<crate::bigimage::Image<'a>>
             });
         }
     };
-    let asid = mapped.ttbr0 >> 48; spawn_path_bind(asid, mapped.who, pipe, ring3); if let Some(w) = wait { crate::waitpid::bind(w, (asid as usize, slot_gen(asid as usize))); } super::xwin::args_write(mapped.slot, argv); #[cfg(feature = "desktop_firmware")] if desk { desktop_restamp(asid); let _ = crate::video::wmcap::bind(asid, slot_gen(asid as usize), desktop_epoch(asid)); } else { crate::video::wm::spawn_focus_arm(asid); } #[cfg(not(feature = "desktop_firmware"))] let _ = desk; crate::video::wm::app_mint_note(crate::video::wm::owner_of_launch(asid), Some(slot_gen(asid as usize))); /* ARMLATE-KNOBOFF (B1184): every mint, every build, notes the row's generation for the late arm's stamp (file tail) */ #[cfg(all(feature = "busreg", feature = "aarch64_el0"))] crate::bus_route::arm_early(asid as usize, early, ring3); #[cfg(not(all(feature = "busreg", feature = "aarch64_el0")))] let _ = early; /* BUSREG-ARM-EARLY (B1164) + BUSREG-ARM-EARLY-RING3 (B1172): the early path the CALLER chose (a kernel road its own argv[0], SYS_SPAWN_PATH its kernel-opened path, never ring-3 argv) armed for the bus check before the task can run; `ring3` is the road label only (bus_route tail) */ // FOCUSARM64 (SR180): every launch through this funnel arms its first window's focus token before the task can run, x86 `spawn_user_image_bg_inner`'s twin (aarch64 has no desktop-app exemption to make; LINE-NEUTRAL fold). ARMPIPE (A108): the pipe bound and the principal ruled BEFORE the task can run (fn at the FILE TAIL). RING3ABI2 M2
+    let asid = mapped.ttbr0 >> 48; spawn_path_bind(asid, mapped.who, pipe, ring3); if let Some(w) = wait { crate::waitpid::bind(w, (asid as usize, slot_gen(asid as usize))); } crate::startinfo::named(asid as usize, program); if let Some(p) = plan { p.begin(asid as usize); } super::xwin::args_write(mapped.slot, argv); #[cfg(feature = "desktop_firmware")] if desk { desktop_restamp(asid); let _ = crate::video::wmcap::bind(asid, slot_gen(asid as usize), desktop_epoch(asid)); } else { crate::video::wm::spawn_focus_arm(asid); } #[cfg(not(feature = "desktop_firmware"))] let _ = desk; crate::video::wm::app_mint_note(crate::video::wm::owner_of_launch(asid), Some(slot_gen(asid as usize))); /* ARMLATE-KNOBOFF (B1184): every mint, every build, notes the row's generation for the late arm's stamp (file tail) */ #[cfg(all(feature = "busreg", feature = "aarch64_el0"))] crate::bus_route::arm_early(asid as usize, early, ring3); #[cfg(not(all(feature = "busreg", feature = "aarch64_el0")))] let _ = early; /* BUSREG-ARM-EARLY (B1164) + BUSREG-ARM-EARLY-RING3 (B1172): the early path the CALLER chose (a kernel road its own argv[0], SYS_SPAWN_PATH its kernel-opened path, never ring-3 argv) armed for the bus check before the task can run; `ring3` is the road label only (bus_route tail) */ // FOCUSARM64 (SR180): every launch through this funnel arms its first window's focus token before the task can run, x86 `spawn_user_image_bg_inner`'s twin (aarch64 has no desktop-app exemption to make; LINE-NEUTRAL fold). ARMPIPE (A108): the pipe bound and the principal ruled BEFORE the task can run (fn at the FILE TAIL). RING3ABI2 M2
     // VUG-BG: mark the address space DETACHED before the task can be dispatched, so the program observes
     // the bit on its very first info-page read rather than racing the launcher. See `set_detached`.
     set_detached(asid, true);
@@ -13171,7 +13171,7 @@ fn user_input_wake(asid: u64) -> usize {
 /// line now carries `n=`, that ASID's exact cumulative resume count, so a reader can subtract across two
 /// lines and know how many were elided. The first two resumes of every ASID print, which is what the
 /// "was this vug stranded or resumed?" read actually needs; a flood is what it does not.
-fn user_input_wake_edge(asid: u64, edge: &str) -> usize {
+fn user_input_wake_edge(asid: u64, edge: &str) -> usize { crate::childio::typed(asid as usize);
     if asid == 0 || asid as usize > crate::procslot::SLOT_ID_MAX {
         return 0;
     }
@@ -14741,7 +14741,7 @@ fn sys_input_poll() -> i64 {
     // wedge watchdog — the escape hatch that hands the screen back when a full-screen app dies — for every
     // LATER app of that boot, and it is the one part of the P54b orphan residue that outlives the run. Only the
     // app that actually OWNS INPUT can be making screen progress, which is exactly this predicate.
-    let asid = current_asid();
+    input_next(current_asid()) } fn input_next(asid: u64) -> i64 { loop { // CHILDIO: the next event of `asid`'s ring; a child that shares its console takes from it too. LINE-NEUTRAL fold
     if asid == 0 || asid as usize > crate::procslot::SLOT_ID_MAX {
         return EAGAIN;
     }
@@ -14757,20 +14757,20 @@ fn sys_input_poll() -> i64 {
         EL0_TAKEOVER_HB.store(super::timer::cntpct(), Ordering::Release);
     }
     let a = asid as usize;
-    let head = USER_INPUT_HEAD[a].load(Ordering::Relaxed); // this task is the sole consumer
+    let head = USER_INPUT_HEAD[a].load(Ordering::Acquire);
     let tail = USER_INPUT_TAIL[a].load(Ordering::Acquire);
     if head == tail {
         return EAGAIN; // empty
     }
     let packed = USER_INPUT_BUF[a][(head as usize) & (INPUT_RING_CAP - 1)].load(Ordering::Acquire);
-    USER_INPUT_HEAD[a].store(head.wrapping_add(1), Ordering::Release); // consume AFTER the load
+    if USER_INPUT_HEAD[a].compare_exchange(head, head.wrapping_add(1), Ordering::AcqRel, Ordering::Acquire).is_err() { continue; } // consume AFTER the load
     // UVUG-8r2: the app just CONSUMED a real input event — the interactive-takeover edge, observed on the
     // consumer side (see `EL0_TAKEOVER_ASID` for why the producer side was wrong). Latch it, but only for the
     // FOCUSED app: a background EL0 task draining its own stale ring is not taking over the screen. Idempotent.
     if USER_INPUT_ACTIVE.load(Ordering::Acquire) == asid {
         EL0_TAKEOVER_ASID.store(asid, Ordering::Release);
     }
-    packed as i64
+    return packed as i64; }
 }
 
 /// SYS_INPUT_WAIT(): block until the CALLING process's input ring is (or may be) non-empty. Returns 0 —
@@ -27180,7 +27180,7 @@ fn sys_spawn_path(path_ptr: u64, path_len: u64, argv_ptr: u64, argc: u64) -> i64
         }
     }
     let who = attrsurf_principal_of(&current_principal());
-    match spawn_path_checked(path, &words, &who, caller, pipe) {
+    match spawn_path_checked(path, &words, &who, caller, pipe, None) {
         Ok(pid) => pid as i64,
         Err((e, why)) => {
             serial_println!("[spawnpath] path={} principal={} argc={} -> refused={} errno={}", path, who, words.len(), why, e);
@@ -27191,7 +27191,7 @@ fn sys_spawn_path(path_ptr: u64, path_len: u64, argv_ptr: u64, argc: u64) -> i64
 
 /// ARMPIPE: x86's `spawn_path_checked` on this arch — the shell's checks on `path` as `who`, APPTRUST's door, then
 /// `bg`'s body (with the pipe and the principal rule). `Ok(pid)` once the child is spawned.
-fn spawn_path_checked(path: &str, words: &[alloc::string::String], who: &str, caller: u64, pipe: bool) -> Result<u64, (i64, &'static str)> {
+fn spawn_path_checked(path: &str, words: &[alloc::string::String], who: &str, caller: u64, pipe: bool, plan: Option<crate::childio::Plan>) -> Result<u64, (i64, &'static str)> {
     use crate::fs::vfs::{NodeKind, VfsError};
     if crate::video::wmcap::spawn_refused(path) {
         return Err((una_abi::EACCES, "desktop-image")); // WMCAP: the kernel starts the desktop program, nobody else
@@ -27260,7 +27260,7 @@ fn spawn_path_checked(path: &str, words: &[alloc::string::String], who: &str, ca
         }
     };
     crate::prof::launching(path);
-    match spawn_user_image_bg_piped((&bytes).into(), &argv, pipe_idx, Some(rec), true, Some(path), false) { // BUSREG-ARM-EARLY-RING3 (B1172): the kernel-opened path, never ring-3 argv
+    match spawn_user_image_bg_piped((&bytes).into(), &argv, pipe_idx, Some(rec), true, Some(path), false, plan, Some(path)) { // BUSREG-ARM-EARLY-RING3 (B1172): the kernel-opened path, never ring-3 argv
         Ok((pid, asid, entry)) => {
             crate::video::wm::app_name_arm(crate::video::wm::owner_of_launch(asid), path);
             crate::fs::appres::sight(path);
@@ -27373,7 +27373,7 @@ fn sys_pipe_write(pid: u64, buf: u64, len: u64) -> i64 {
 /// through `bg_kill`. 0 on a kill (or an already-armed one); the refusal is named on the wire.
 fn sys_kill(pid: u64) -> i64 {
     let asid = current_asid();
-    if let Err((e, _)) = pipe_parent_of(asid, pid) {
+    if let Some((e, _)) = pipe_parent_of(asid, pid).err().filter(|_| crate::waitpid::look((asid as usize, slot_gen(asid as usize)), pid) == crate::waitpid::Look::NotMine) { // a child without the old pipe is the caller's too
         serial_println!("[kill] pid={} by={} -> refused=not-my-child", pid, asid);
         return e;
     }
@@ -28223,9 +28223,9 @@ static ONEINST_NEW: AtomicBool = AtomicBool::new(false);
 
 /// [`spawn_user_image_bg_argv`] with `new=1`.
 #[cfg(feature = "desktop_firmware")]
-pub fn spawn_user_image_bg_argv_new<'a>(bytes: impl Into<crate::bigimage::Image<'a>>, argv: &[&str]) -> Result<(u64, u64, u64), &'static str> {
+pub fn spawn_user_image_bg_argv_new<'a>(path: &str, bytes: impl Into<crate::bigimage::Image<'a>>, argv: &[&str]) -> Result<(u64, u64, u64), &'static str> {
     ONEINST_NEW.store(true, Ordering::Release);
-    let r = spawn_user_image_bg_piped(bytes.into(), argv, None, None, false, argv.first().copied(), false);
+    let r = spawn_user_image_bg_piped(bytes.into(), argv, None, None, false, argv.first().copied(), false, None, Some(path));
     ONEINST_NEW.store(false, Ordering::Release);
     r
 }
@@ -30537,7 +30537,7 @@ pub fn desk_owed(owner: u64) -> bool {
 /// question, under the desktop principal, the holder record written before the task can run. `(pid, owner)`.
 #[cfg(feature = "desktop_firmware")]
 pub fn spawn_desktop(bytes: &[u8]) -> Result<(u64, u64), &'static str> {
-    spawn_user_image_bg_piped(bytes.into(), &[crate::video::wmcap::PATH], None, None, false, None, true).map(|(pid, asid, _)| (pid, asid))
+    spawn_user_image_bg_piped(bytes.into(), &[crate::video::wmcap::PATH], None, None, false, None, true, None, Some(crate::video::wmcap::PATH)).map(|(pid, asid, _)| (pid, asid))
 }
 
 // LAYERS (SHELLPLAT "Elessar" S4, LEDGER SR10297): the arch half of `SYS_SHELL`'s layer ops (`wmcap.rs` asked who, and which op).
@@ -31025,42 +31025,6 @@ fn sockclose_handles(asid: usize) {
 #[allow(dead_code)]
 fn sockclose_witness() {}
 
-/// NATIVEFILE: una-abi's 100..=129, the handles of native programs. The body is `handle.rs`, one for both arches.
-fn sys_nativefile(nr: u64, a: [u64; 4]) -> i64 {
-    acl_reask(); // READSIDEFIX (SR10249): this surface can meet the hold, so it asks again first
-    let c = crate::handle::Caller {
-        row: current_asid() as usize,
-        who: || attrsurf_principal_of(&current_principal()),
-        nowait: false,
-        copy_in: |b, va| { let n = b.len(); copy_from_user(b, va, n).map_err(|_| EFAULT) },
-        copy_out: |va, b| copy_to_user(va, b, b.len()).map_err(|_| EFAULT),
-        held: |p| (acl_held() && p != "/" && acl_path_refused(p)).then_some(EIO),
-        show: |raw, text| {
-            let asid = current_asid();
-            if !matches!(handle_resolve(asid, CONSOLE_FD as u64, CAP_WRITE), Ok(HandleTarget::Console)) {
-                return Err(EACCES); // as `sys_write`: a program that gave its console away has none
-            }
-            {
-                let port = super::serial::SERIAL_PORT.lock();
-                text.bytes().for_each(|b| port.write_byte(b));
-            }
-            pipe_feed_write(asid, raw);
-            crate::serial_line::line_watch_check(text);
-            Ok(())
-        },
-        event: sys_input_poll,
-        wait: sys_input_wait,
-        typed: || {
-            let a = current_asid() as usize;
-            (1..=crate::procslot::SLOT_ID_MAX).contains(&a) && USER_INPUT_HEAD[a].load(Ordering::Relaxed) != USER_INPUT_TAIL[a].load(Ordering::Acquire)
-        },
-        ending: super::sched::current_kill_armed,
-    };
-    let r = crate::fs::vfs::pausable(|| crate::handle::syscall(nr, a, &c)); // BUSYKERNEL (SR10235): no lock held here
-    remask_irq(); // as `sys_wait_pid`: a lock may have been slept for
-    r
-}
-
 // ══ WAITPID — SYS_WAIT_PID (82) and the ends it tells of; the records are `crate::waitpid`. TAIL-APPENDED. ══
 
 /// WAITPID: a calling thread that ends its program, and what is left for it to do.
@@ -31158,4 +31122,73 @@ pub fn fault_ends(ec: u64) {
     if asid != 0 && super::sched::asid_live_threads(asid) > 1 {
         super::sched::orphan_kill(asid);
     }
+}
+
+/// NATIVEFILE: una-abi's 100..=129, the handles of native programs. The body is `handle.rs`, one for both arches.
+fn sys_nativefile(nr: u64, a: [u64; 4]) -> i64 {
+    acl_reask(); // READSIDEFIX (SR10249): this surface can meet the hold, so it asks again first
+    let r = crate::handle::syscall(nr, a, &native_caller());
+    remask_irq(); // as `sys_wait_pid`: a lock may have been slept for
+    r
+}
+
+/// CHILDIO: una-abi's 83, 84 and 89. The body is `childio.rs`, one for both arches.
+fn sys_childio(nr: u64, a: [u64; 4]) -> i64 {
+    if nr == una_abi::SYS_SPAWN_REQ {
+        acl_reask(); // as `sys_nativefile`
+    }
+    // ASID 0 is the shared window, whose row `childio` knows by the shared row's number.
+    let row = if current_asid() == 0 { crate::procslot::SHARED_ROW } else { current_asid() as usize };
+    let launch: crate::childio::Launch = |path, words, who, plan| spawn_path_checked(path, words, who, current_asid(), false, Some(plan));
+    let r = crate::childio::syscall(nr, a, &native_caller(), (row, slot_gen(row)), launch);
+    remask_irq(); // as `sys_wait_pid`: it may have slept
+    r
+}
+
+/// The calling program, as `handle.rs` and `childio.rs` reach it.
+fn native_caller() -> crate::handle::Caller {
+    crate::handle::Caller {
+        row: current_asid() as usize,
+        who: || attrsurf_principal_of(&current_principal()),
+        nowait: false, // `handle.rs` says it for each read and write
+        copy_in: |b, va| { let n = b.len(); copy_from_user(b, va, n).map_err(|_| EFAULT) },
+        copy_out: |va, b| copy_to_user(va, b, b.len()).map_err(|_| EFAULT),
+        held: |p| (acl_held() && p != "/" && acl_path_refused(p)).then_some(EIO),
+        show: |of, raw, text| {
+            let asid = current_asid();
+            if !matches!(handle_resolve(asid, CONSOLE_FD as u64, CAP_WRITE), Ok(HandleTarget::Console)) {
+                return Err(EACCES); // as `sys_write`: a program that gave its console away has none
+            }
+            {
+                let port = super::serial::SERIAL_PORT.lock();
+                text.bytes().for_each(|b| port.write_byte(b));
+            }
+            match of {
+                Some((of, life)) => crate::pipe::feed(of, life, raw), // the launcher of the program whose console it is
+                None => pipe_feed_write(asid, raw),
+            }
+            crate::serial_line::line_watch_check(text);
+            Ok(())
+        },
+        event: |row| input_next(row as u64),
+        wait: sys_input_wait,
+        typed: |a| {
+            (1..=crate::procslot::SLOT_ID_MAX).contains(&a) && USER_INPUT_HEAD[a].load(Ordering::Relaxed) != USER_INPUT_TAIL[a].load(Ordering::Acquire)
+        },
+        pause: |f| crate::fs::vfs::pausable(f), // BUSYKERNEL (SR10235): no lock held here
+        ending: super::sched::current_kill_armed,
+    }
+}
+
+/// Start the program that is the file `path`, detached, with `argv`. ([`spawn_user_image_bg_argv`]: an image that is no file.)
+pub fn spawn_program<'a>(path: &str, bytes: impl Into<crate::bigimage::Image<'a>>, argv: &[&str]) -> Result<(u64, u64, u64), &'static str> {
+    spawn_user_image_bg_piped(bytes.into(), argv, None, None, false, argv.first().copied(), false, None, Some(path))
+}
+/// [`run_user_image_argv`] for the program that is the file `path`.
+pub fn run_program<'a>(path: &str, name: &'static str, bytes: impl Into<crate::bigimage::Image<'a>>, deadline_ticks: u64, argv: &[&str]) -> Result<(RunOutcome, u64), &'static str> {
+    run_user_image_inner(name, bytes, deadline_ticks, argv, Some(path))
+}
+/// Run an image that is no file to its end.
+pub fn run_user_image_argv<'a>(name: &'static str, bytes: impl Into<crate::bigimage::Image<'a>>, deadline_ticks: u64, argv: &[&str]) -> Result<(RunOutcome, u64), &'static str> {
+    run_user_image_inner(name, bytes, deadline_ticks, argv, None)
 }

@@ -319,6 +319,18 @@ pub fn stat_times_obj(pin: &Pin) -> Result<(bool, u64, Option<u64>, u64), VfsErr
     }
 }
 
+/// NATIVEFILE: the pinned object's owner. `None`: none is known; only the native volume keeps one.
+pub fn owner_obj(pin: &Pin) -> Result<Option<String>, VfsError> {
+    match &pin.key {
+        #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+        ObjKey::Native(id) => {
+            gone_check(*id)?;
+            crate::fs::vfs::native_obj_owner(*id)
+        }
+        _ => Ok(None),
+    }
+}
+
 /// `(is_dir, size, mtime)` of the pinned object.
 pub fn stat_obj(pin: &Pin) -> Result<(bool, u64, Option<u64>), VfsError> {
     stat_times_obj(pin).map(|(d, s, m, _)| (d, s, m))
@@ -754,7 +766,7 @@ pub fn ino_at(path: &str) -> u64 {
     let vol = mt.volume_id(path).ok().flatten().unwrap_or(0);
     #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
     if vol == crate::fs::vfs::NATIVE_VOL {
-        if let Some(id) = crate::fs::vfs::native_volume_abs(&mt, path).ok().and_then(|abs| crate::fs::vfs::native_obj_id(&abs)) {
+        if let Some(id) = crate::fs::vfs::native_volume_abs(&mt, path).ok().and_then(|abs| crate::fs::vfs::native_obj_id(&abs).ok().flatten()) {
             return ino_hash(&[vol, 0, id]);
         }
     }
@@ -775,10 +787,10 @@ pub fn current_path(pin: &Pin) -> Result<String, VfsError> {
         ObjKey::Native(id) => {
             gone_check(*id)?;
             let abs = crate::fs::vfs::native_volume_abs(&mt, &pin.path)?;
-            if crate::fs::vfs::native_obj_id(&abs) == Some(*id) {
+            if crate::fs::vfs::native_obj_id(&abs)? == Some(*id) {
                 return Ok(pin.path.clone());
             }
-            let now = crate::fs::vfs::native_obj_path(*id).ok_or(VfsError::NoSuchPath)?;
+            let now = crate::fs::vfs::native_obj_path(*id)?.ok_or(VfsError::NoSuchPath)?;
             // The mount prefix of the opening path, then the object's volume path.
             let prefix = pin.path.strip_suffix(abs.as_str()).unwrap_or("");
             Ok(if prefix.is_empty() { now } else if now == "/" { String::from(prefix) } else { alloc::format!("{}{}", prefix, now) })

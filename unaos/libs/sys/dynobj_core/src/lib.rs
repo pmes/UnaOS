@@ -28,7 +28,10 @@ mod program;
 use core::fmt;
 
 pub use dynamic::{Dynamic, Name, Outside, Relocated, Symbol, elf_hash, gnu_hash};
-pub use file::{FileHeader, Headers, Load, MAX_SEGMENTS, Plan, Segment, Tls};
+pub use file::{
+    FileHeader, Headers, Load, MAX_SEGMENTS, PF_R, PF_W, PF_X, PT_DYNAMIC, PT_GNU_RELRO, PT_INTERP,
+    PT_LOAD, PT_TLS, Plan, Segment, Tls,
+};
 pub use program::{Bytes, File, relocate_file, relocate_program};
 
 /// The memory an object is loaded in, at the addresses that are written in its file.
@@ -37,6 +40,10 @@ pub trait Memory {
     fn read(&self, at: u64, out: &mut [u8]) -> bool;
     /// Writes all of `bytes`, or answers `false` if any of the place is not writable.
     fn write(&mut self, at: u64, bytes: &[u8]) -> bool;
+    /// Why the word at `at` was not written, asked right after [`Memory::write`] answered `false`.
+    fn write_error(&self, at: u64) -> Error {
+        Error::Memory(at)
+    }
 }
 
 /// A loaded image in one buffer.
@@ -102,6 +109,8 @@ pub enum Error {
     Needed,
     /// A relocation of this type is not known, or not one this loader applies.
     Relocation(u32),
+    /// A relative relocation that names a symbol, the one of this number. It has no use for one.
+    RelativeSymbol(u32),
     /// Thread variables at a fixed distance from the thread pointer. There is no room there for an
     /// object that comes late.
     InitialExecTls,
@@ -113,6 +122,11 @@ pub enum Error {
     NoTls,
     /// The memory at this address cannot be read or written.
     Memory(u64),
+    /// A relocation of a program is to change this address, which is in a segment that is not
+    /// writable.
+    ReadOnlyTarget(u64),
+    /// The caller's `put` did not write the word at this address.
+    PutRefused(u64),
 }
 
 impl Error {
@@ -129,6 +143,7 @@ impl Error {
             Error::Interpreter => "it needs a dynamic linker",
             Error::Needed => "it needs other libraries",
             Error::Relocation(_) => "an unsupported relocation type",
+            Error::RelativeSymbol(_) => "a relative relocation with a symbol",
             Error::InitialExecTls => {
                 "its thread variables are for a program loaded together with it"
             }
@@ -136,6 +151,8 @@ impl Error {
             Error::Undefined(_) => "a symbol that nobody defines",
             Error::NoTls => "it has thread variables",
             Error::Memory(_) => "an address outside its memory",
+            Error::ReadOnlyTarget(_) => "a relocation in a read-only segment",
+            Error::PutRefused(_) => "a word that could not be written",
         }
     }
 
@@ -143,8 +160,8 @@ impl Error {
     pub const fn value(self) -> Option<u64> {
         match self {
             Error::WrongMachine(n) | Error::WrongKind(n) => Some(n as u64),
-            Error::Relocation(n) | Error::Undefined(n) => Some(n as u64),
-            Error::Memory(n) => Some(n),
+            Error::Relocation(n) | Error::RelativeSymbol(n) | Error::Undefined(n) => Some(n as u64),
+            Error::Memory(n) | Error::ReadOnlyTarget(n) | Error::PutRefused(n) => Some(n),
             _ => None,
         }
     }

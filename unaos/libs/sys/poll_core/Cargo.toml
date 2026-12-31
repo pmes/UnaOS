@@ -1,0 +1,8 @@
+[package]
+name = "poll_core"
+version = "0.1.0"
+edition = "2024"
+license = "LGPL-3.0-or-later"
+description = "POLLCORE: SYS_POLL's order of steps: look, say who is watching, look again, sleep, look again; and the list of watchers an object keeps; no_std + alloc, zero deps."
+
+[dependencies]

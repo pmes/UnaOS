@@ -18,13 +18,10 @@
 //! `__ehdr_start`, which the linker defines, is that address wherever the program runs.
 
 use crate::{Range, PAGE};
-use dynobj_core::{relocate_program, Error, Headers};
+use dynobj_core::{relocate_program, Error, Headers, PT_GNU_RELRO, PT_INTERP};
 
 /// `e_type` of a position-independent program.
 pub const ET_DYN: u16 = 3;
-
-const PT_INTERP: u32 = 3;
-const PT_GNU_RELRO: u32 = 0x6474_E552;
 
 /// Why a program is not placed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -197,7 +194,7 @@ mod tests {
         let to = std::vec![(0x2000, 0x1_0000_0010), (0x2008, 0x1_0000_0020), (0x2018, 0x1_0000_0040)];
         assert_eq!(run(&b), (Ok(3), to));
         w(&mut b, 0x400, 8, 0x800); // into the read-only segment
-        assert_eq!(place(&b, AT), Err(Error::Memory(0x800).into()));
+        assert_eq!(place(&b, AT), Err(Error::ReadOnlyTarget(0x800).into()));
         let plt = |k| pie(X86, &[(23, 0x400), (2, 24), (20, 7), (0, 0)], &[[0x2000, k, 0x10]], (0, 0));
         assert_eq!(run(&plt(8)), (Ok(1), std::vec![(0x2000, 0x1_0000_0010)]));
         assert_eq!(place(&plt(7), AT), Err(Error::Relocation(7).into()));
@@ -239,7 +236,8 @@ mod tests {
         // R_X86_64_64, GLOB_DAT, JUMP_SLOT, IRELATIVE, a TPOFF64, RELATIVE with a symbol, and the other machine's kind.
         for (m, kinds) in [(X86, [1, 6, 7, 37, 18, 8 | 1 << 32, 1027]), (ARM, [257, 1025, 1026, 1032, 1030, 1027 | 1 << 32, 8])] {
             for k in kinds {
-                assert_eq!(run(&pie(m, &table(1), &[[0x2000, k, 0]], (0, 0))), (Err(Error::Relocation(k as u32)), Vec::new()));
+                let why = if k >> 32 == 0 { Error::Relocation(k as u32) } else { Error::RelativeSymbol(1) };
+                assert_eq!(run(&pie(m, &table(1), &[[0x2000, k, 0]], (0, 0))), (Err(why), Vec::new()));
             }
         }
         assert_eq!(run(&pie(8, &table(1), &[[0x2000, 8, 0]], (0, 0))).0, Err(Error::WrongMachine(8)));
@@ -247,8 +245,12 @@ mod tests {
 
     #[test]
     fn a_target_outside_the_writable_segment_is_refused() {
-        for to in [0, 0x800, 0x1FFC, 0x1FFF, 0x4FF9, 0x5000, u64::MAX - 3] {
-            assert_eq!(run(&pie(X86, &table(1), &[[to, 8, 0]], (0, 0))), (Err(Error::Memory(to)), Vec::new()));
+        let to = |to| run(&pie(X86, &table(1), &[[to, 8, 0]], (0, 0)));
+        for at in [0, 0x800] {
+            assert_eq!(to(at), (Err(Error::ReadOnlyTarget(at)), Vec::new()));
+        }
+        for at in [0x1FFC, 0x1FFF, 0x4FF9, 0x5000, u64::MAX - 3] {
+            assert_eq!(to(at), (Err(Error::Memory(at)), Vec::new()));
         }
     }
 
@@ -293,7 +295,7 @@ mod tests {
     #[test]
     fn a_word_that_cannot_be_written_stops_the_load() {
         let b = pie(X86, &table(1), &[[0x2000, 8, 0]], (0, 0));
-        assert_eq!(relocate(&b, 0, |_, _| false), Err(Error::Memory(0x2000)));
+        assert_eq!(relocate(&b, 0, |_, _| false), Err(Error::PutRefused(0x2000)));
     }
 
     #[test]

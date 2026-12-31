@@ -5351,12 +5351,12 @@ fn dp_spawn(pin: Option<usize>, bytes: &[u8], path: &str) -> Result<(u64, u64, u
     #[cfg(any(feature = "wc", target_arch = "aarch64"))]
     if let Some(i) = pin {
         if DP_DIRECT_NEW.fetch_and(!(1u32 << i), Ordering::AcqRel) & (1 << i) != 0 {
-            return crate::arch::syscall::spawn_user_image_bg_argv_new(bytes, &[path]);
+            return crate::arch::syscall::spawn_user_image_bg_argv_new(path, bytes, &[path]);
         }
     }
     #[cfg(not(any(feature = "wc", target_arch = "aarch64")))]
     let _ = pin;
-    crate::arch::syscall::spawn_user_image_bg_argv(bytes, &[path])
+    crate::arch::syscall::spawn_program(path, bytes, &[path])
 }
 
 /// Shift held on a running program's tile: `new=1` (the press is consumed; nothing is raised).
