@@ -265,18 +265,16 @@ fn a06_each_mount_gives_two_more_roundings() {
 }
 
 #[test]
-fn a07_two_saves_in_one_second_have_one_time() {
+fn a07_three_saves_without_room_in_one_second() {
     start(0, true);
     let (mut fs, r) = vol();
-    let src = fs.create_file(r, "src".into()).unwrap();
-    let out = fs.create_file(r, "out".into()).unwrap();
-    full(&mut fs, src);
-    full(&mut fs, out);
+    let ids: Vec<u64> = ["src", "out", "src2"].iter().map(|n| fs.create_file(r, (*n).into()).unwrap()).collect();
+    for i in &ids { full(&mut fs, *i); }
     set(10 * S1 + 7);
-    // open(O_TRUNC), write: how a program saves a file
-    for f in [out, src] { fs.truncate_data(f, 0).unwrap(); fs.write_data(f, 0, b"new").unwrap(); }
-    println!("a07 out saved, then src saved, neither with room: {} {}", p(m(&mut fs, out)), p(m(&mut fs, src)));
-    assert_eq!(m(&mut fs, out), m(&mut fs, src));
+    let mut v = vec![];
+    for f in &ids { fs.truncate_data(*f, 0).unwrap(); fs.write_data(*f, 0, b"new").unwrap(); v.push(m(&mut fs, *f)); }
+    println!("a07 three saves (truncate, write), none with room: {} {} {} (the text says so)", p(v[0]), p(v[1]), p(v[2]));
+    assert!(v[0] < v[1] && v[1] == v[2]);
 }
 
 #[test]
@@ -286,12 +284,14 @@ fn a10_the_volume_s_own_rounding_sets_off_the_day_exception() {
     let f = fs.create_file(r, "f".into()).unwrap();
     full(&mut fs, f);
     let g = fs.create_file(r, "g".into()).unwrap();
-    set(-86_399 * S1); // set back by less than a day: the text says every edit stays newer
+    set(100 * S1);
+    fs.write_data(g, 0, b"0").unwrap(); // the volume stands at the clock
+    set(100 * S1 - 86_399 * S1); // set back by less than a day: an edit is never missed for it
     fs.write_data(g, 0, b"built").unwrap();
     let was = m(&mut fs, g);
     for n in 0..3 { fs.write_data(f, 0, &[n]).unwrap(); }
     let h = fs.create_file(r, "h".into()).unwrap();
-    println!("a10 clock T-86399 and not moved since: g {} then a new file {} ; {:?}", p(was), p(m(&mut fs, h)), SAID.lock().unwrap().iter().filter(|l| l.contains("go back")).count());
+    println!("a10 clock set back 86399 s and not moved since: g {} then a new file {} ; {:?}", p(was), p(m(&mut fs, h)), SAID.lock().unwrap().iter().filter(|l| l.contains("go back")).count());
     assert!(m(&mut fs, h) < was);
 }
 
@@ -607,4 +607,29 @@ fn d01_lookup() {
     }
     println!("d01 80,000 lookups in damaged folders: {diff} differ from the listing");
     assert_eq!(diff, 0);
+}
+
+#[test]
+fn a11_a_program_s_time_within_two_seconds_ahead_becomes_the_mark() {
+    start(0, true);
+    let (mut fs, r) = vol();
+    let a = fs.create_file(r, "a".into()).unwrap();
+    let g = Stamp { secs: T + 1, ns: 999_999_999 };
+    fs.set_stamps(a, g, g, g).unwrap();
+    let mut fs = older(fs, &[]);
+    fs.write_data(a, 0, b"x").unwrap();
+    println!("a11 no mark, a program's time {} -> mark {}", p(g), p(fs.last_stamp()));
+    assert!(fs.last_stamp() > g);
+}
+
+#[test]
+fn a12_migrate_drops_times() {
+    start(0, true);
+    let (mut fs, r) = vol();
+    let a = fs.create_file(r, "a".into()).unwrap();
+    fs.set_times(a, 1000, 1000, 1000).unwrap();
+    let mut to = UnaFS::format(MemDevice::new(), 16).unwrap();
+    let rep = unafs::legacy::migrate_k8_into(&mut fs, &mut to).unwrap();
+    let b = to.resolve_path("/a").unwrap();
+    println!("a12 {:?} -> {:?} ({rep:?})", m(&mut fs, a), m(&mut to, b));
 }

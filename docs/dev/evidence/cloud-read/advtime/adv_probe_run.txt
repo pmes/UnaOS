@@ -1,8 +1,8 @@
-load-gate: load 2.63 avail 14980 MB disk 45548 MB at 00:34:10
-    Finished `test` profile [unoptimized] target(s) in 0.92s
+load-gate: load 2.95 avail 14202 MB disk 45495 MB at 00:34:49
+    Finished `test` profile [unoptimized] target(s) in 0.98s
      Running tests/adv.rs (/root/unaos-bench/scratch/cloud/wave36/advtime/tgt/debug/build/advprobe/1a5a0dd7fceb1185/out/adv-1a5a0dd7fceb1185)
 
-running 20 tests
+running 22 tests
 test a01_an_attribute_moves_the_mtime_of_an_output_past_a_later_edit ... a01 src T+0.500000000 out T+0.300000000 -> after set_attribute(out) mtime T+1.000000000 (last T+30.000000001)
 a01b given T-5000.000000001 -> T-4999.000000000
 ok
@@ -22,24 +22,19 @@ test a05_a_fresh_volume_without_a_clock_has_no_order ... a05 src Stamp { secs: 0
 ok
 test a06_each_mount_gives_two_more_roundings ... a06 clock T+60.000000007, 50 mounts: last T+160.000000001 = 100 s ahead
 ok
-test a07_two_saves_in_one_second_have_one_time ... a07 out saved, then src saved, neither with room: T+11.000000000 T+12.000000000
-
-thread 'a07_two_saves_in_one_second_have_one_time' (12327) panicked at tests/adv.rs:279:5:
-assertion `left == right` failed
-  left: Stamp { secs: 1790000011, ns: 0 }
- right: Stamp { secs: 1790000012, ns: 0 }
-note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
-FAILED
+test a07_three_saves_without_room_in_one_second ... a07 three saves (truncate, write), none with room: T+11.000000000 T+12.000000000 T+12.000000000 (the text says so)
+ok
 test a08_a_contended_clock_brings_a_corrected_date_back ... a08 corrected: src T+0.000000000
 a08 out T+94608000.000000000 later edit of src T+5.000000000 said 3
 ok
 test a09_one_wild_reading_of_an_unsure_clock_is_kept_for_ever ... a09 unsure clock T+1, a new file is dated T+2302128000.000000001
 ok
-test a10_the_volume_s_own_rounding_sets_off_the_day_exception ... a10 clock T-86399 and not moved since: g T-86399.000000000 then a new file T-86397.000000002 ; 1
-
-thread 'a10_the_volume_s_own_rounding_sets_off_the_day_exception' (12332) panicked at tests/adv.rs:295:5:
-assertion failed: m(&mut fs, h) < was
-FAILED
+test a10_the_volume_s_own_rounding_sets_off_the_day_exception ... a10 clock set back 86399 s and not moved since: g T+100.000000001 then a new file T-86298.000000001 ; 1
+ok
+test a11_a_program_s_time_within_two_seconds_ahead_becomes_the_mark ... a11 no mark, a program's time T+1.999999999 -> mark T+2.000000000
+ok
+test a12_migrate_drops_times ... a12 Stamp { secs: 1000, ns: 0 } -> Stamp { secs: 1790000000, ns: 8 } (MigrationReport { files: 1, directories: 0, bytes: 0 })
+ok
 test b01_the_mark_can_be_lost_without_a_word ... b01 mark lost: last Stamp { secs: 0, ns: 0 } fsck clean=true said=0
 b01b stale mark trusted: fsck clean=true src T+90.000000000 out T+100.000000011
 ok
@@ -92,12 +87,5 @@ d01 cycle depth 3000: true
 d01 80,000 lookups in damaged folders: 0 differ from the listing
 ok
 
-failures:
+test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 14.57s
 
-failures:
-    a07_two_saves_in_one_second_have_one_time
-    a10_the_volume_s_own_rounding_sets_off_the_day_exception
-
-test result: FAILED. 18 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 14.17s
-
-error: test failed, to rerun pass `--test adv`
