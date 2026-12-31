@@ -1,0 +1,289 @@
+diff --git a/unaos/dynload/unaos-dl/src/lib.rs b/unaos/dynload/unaos-dl/src/lib.rs
+index 49be8f4..49deac2 100644
+--- a/unaos/dynload/unaos-dl/src/lib.rs
++++ b/unaos/dynload/unaos-dl/src/lib.rs
+@@ -3,15 +3,16 @@
+ //! UnaOS has no dynamic linker of its own: programs are linked statically and the kernel starts
+ //! them. This crate is for a program that takes in more code while it runs, as `rustc` does with
+ //! procedural macros. An object it loads brings all it needs, its own copy of `std` included. The one
+-//! symbol it finds here is `__tls_get_addr`, which on every ELF system belongs to the loader.
++//! symbol it finds here is `__tls_get_addr`, which on every ELF system belongs to the loader. On
++//! aarch64 it has no use for that and calls a function that its relocations ask for.
+ //!
+ //! What is loaded stays until the program ends.
+ 
+ #![no_std]
+ #![deny(unsafe_op_in_unsafe_fn)]
+ 
+-#[cfg(not(all(target_os = "unaos", target_arch = "x86_64")))]
+-compile_error!("unaos-dl: only UnaOS on x86-64 has its calls and thread-local data so far");
++#[cfg(not(target_os = "unaos"))]
++compile_error!("unaos-dl is for UnaOS");
+ 
+ extern crate alloc;
+ 
+@@ -74,6 +75,12 @@ impl From<dynobj_core::Error> for Error {
+     }
+ }
+ 
++/// The processor whose code can run here, and the other one's number in an ELF header.
++#[cfg(target_arch = "x86_64")]
++const MACHINE: (Machine, u16) = (Machine::X86_64, 183);
++#[cfg(target_arch = "aarch64")]
++const MACHINE: (Machine, u16) = (Machine::Aarch64, 62);
++
+ /// A call's answer, or what was asked for and why not.
+ fn cvt(what: &'static str, answer: i64) -> Result<u64, Error> {
+     if answer < 0 { Err(Error::Kernel(what, answer)) } else { Ok(answer as u64) }
+@@ -158,8 +165,8 @@ unsafe fn load(path: String, file: &File) -> Result<Object, Error> {
+     let mut start = [0; FileHeader::LEN];
+     file.read(&mut start, 0)?;
+     let header = FileHeader::parse(&start)?;
+-    if header.machine != Machine::X86_64 {
+-        return Err(dynobj_core::Error::WrongMachine(183).into());
++    if header.machine != MACHINE.0 {
++        return Err(dynobj_core::Error::WrongMachine(MACHINE.1).into());
+     }
+     if header.fixed {
+         return Err(dynobj_core::Error::WrongKind(2).into());
+@@ -181,7 +188,11 @@ unsafe fn load(path: String, file: &File) -> Result<Object, Error> {
+         return Err(Error::Needs(name.to_string()));
+     }
+     let bias = place.bias();
+-    let mut ours = Ours { module: plan.tls.map(|tls| Box::new(Module::new(&tls, bias))) };
++    let mut ours = Ours {
++        module: plan.tls.map(|tls| Box::new(Module::new(&tls, bias))),
++        #[cfg(target_arch = "aarch64")]
++        indexes: Vec::new(),
++    };
+     dynamic.relocate(&mut place, bias, &mut ours).map_err(|e| match e {
+         dynobj_core::Error::Undefined(i) => match dynamic.name(&place, i) {
+             Ok(name) => Error::Undefined(name.to_string()),
+@@ -194,8 +205,12 @@ unsafe fn load(path: String, file: &File) -> Result<Object, Error> {
+     }
+     let initialisers = dynamic.initialisers(&place, bias).collect::<Result<Vec<_>, _>>()?;
+     // From here on nothing fails, and code that may keep addresses of the object is about to run.
+-    // The address of its module is in the object already.
++    // The addresses of its module and indexes are in the object already.
+     ours.module.map(Box::leak);
++    #[cfg(target_arch = "aarch64")]
++    for index in ours.indexes {
++        Box::leak(index);
++    }
+     place.keep();
+     for f in initialisers {
+         let f = ptr::with_exposed_provenance::<()>(f as usize);
+@@ -209,6 +224,9 @@ unsafe fn load(path: String, file: &File) -> Result<Object, Error> {
+ /// What an object gets from this program.
+ struct Ours {
+     module: Option<Box<Module>>,
++    /// One for each TLS descriptor.
++    #[cfg(target_arch = "aarch64")]
++    indexes: Vec<Box<tls::Index>>,
+ }
+ 
+ impl Outside for Ours {
+@@ -220,6 +238,15 @@ impl Outside for Ours {
+     fn tls_module(&mut self) -> Option<u64> {
+         self.module.as_deref().map(|m| ptr::from_ref(m).expose_provenance() as u64)
+     }
++
++    #[cfg(target_arch = "aarch64")]
++    fn tls_descriptor(&mut self, offset: u64) -> Option<[u64; 2]> {
++        let index = Box::new(tls::Index::new(self.module.as_deref()?, offset));
++        let address = ptr::from_ref(&*index).expose_provenance() as u64;
++        self.indexes.push(index);
++        let f = tls::descriptor as unsafe extern "C" fn();
++        Some([f as usize as u64, address])
++    }
+ }
+ 
+ /// An open file.
+diff --git a/unaos/dynload/unaos-dl/src/memory.rs b/unaos/dynload/unaos-dl/src/memory.rs
+index 746240e..592b5bd 100644
+--- a/unaos/dynload/unaos-dl/src/memory.rs
++++ b/unaos/dynload/unaos-dl/src/memory.rs
+@@ -59,6 +59,9 @@ impl Place {
+     }
+ 
+     /// Reads one segment in. If it is not for writing, it is final after this.
++    ///
++    /// On aarch64 the instruction cache does not see what was written, and a program may not clean the
++    /// caches on UnaOS: the call that makes pages executable does it.
+     pub fn fill(&mut self, load: Load, file: &File) -> Result<(), Error> {
+         self.protect(&load.pages, PROT_READ | PROT_WRITE)?;
+         // SAFETY: the plan has checked that the bytes are inside the segment, and it is ours.
+diff --git a/unaos/dynload/unaos-dl/src/tls.rs b/unaos/dynload/unaos-dl/src/tls.rs
+index 82ba621..a9e83de 100644
+--- a/unaos/dynload/unaos-dl/src/tls.rs
++++ b/unaos/dynload/unaos-dl/src/tls.rs
+@@ -1,13 +1,16 @@
+ //! Thread variables of loaded objects.
+ //!
+-//! The thread variables of the program itself lie right below the thread pointer, and the threads
+-//! that run when an object comes have no room left there. The object is compiled for that: it calls
+-//! `__tls_get_addr` with a module and an offset, and two of its relocations ask the loader what to
+-//! give. Here a module is the address of a [`Module`].
++//! The thread variables of the program itself lie right beside the thread pointer, and the threads
++//! that run when an object comes have no room left there. The object is compiled for that. On x86-64
++//! it calls `__tls_get_addr` with a module and an offset, and two of its relocations ask the loader
++//! what to give. On aarch64 it calls the function in a descriptor of two words, which the loader
++//! fills in: the function is [`descriptor`], and the second word is the address of the same module
++//! and offset, an [`Index`]. Here a module is the address of a [`Module`].
+ //!
+-//! Each thread has a list of the blocks it has made, beginning at the second word from the thread
+-//! pointer. The ELF rules for x86-64 give that word to the loader, and std leaves it zero in a new
+-//! thread. As modules are addresses, several loaders in one program can share the list.
++//! Each thread has a list of the blocks it has made. It begins at the word that the processor's ELF
++//! rules give to the loader, the second from the thread pointer on x86-64 and the first on aarch64,
++//! and std leaves that zero in a new thread. As modules are addresses, several loaders in one program
++//! can share the list.
+ use core::arch::asm;
+ use core::ptr;
+ 
+@@ -51,6 +54,36 @@ pub struct Index {
+     offset: usize,
+ }
+ 
++#[cfg(target_arch = "aarch64")]
++impl Index {
++    pub fn new(module: &Module, offset: u64) -> Index {
++        Index { module, offset: offset as usize }
++    }
++}
++
++#[cfg(target_arch = "aarch64")]
++fn thread_pointer() -> *mut *mut Block {
++    let tp: usize;
++    // SAFETY: only reads the register.
++    unsafe { asm!("mrs {}, TPIDR_EL0", out(reg) tp, options(nostack, preserves_flags, nomem)) };
++    ptr::with_exposed_provenance_mut(tp)
++}
++
++#[cfg(target_arch = "aarch64")]
++fn first() -> *mut Block {
++    // SAFETY: std gives every thread a thread pointer and this word.
++    unsafe { *thread_pointer() }
++}
++
++/// # Safety
++/// `block` is the head of a list of this thread's blocks.
++#[cfg(target_arch = "aarch64")]
++unsafe fn set_first(block: *mut Block) {
++    // SAFETY: as in `first`; the word is the loader's.
++    unsafe { *thread_pointer() = block };
++}
++
++#[cfg(target_arch = "x86_64")]
+ fn first() -> *mut Block {
+     let first;
+     // SAFETY: std gives every thread a thread pointer and this word.
+@@ -62,6 +95,7 @@ fn first() -> *mut Block {
+ 
+ /// # Safety
+ /// `block` is the head of a list of this thread's blocks.
++#[cfg(target_arch = "x86_64")]
+ unsafe fn set_first(block: *mut Block) {
+     // SAFETY: as in `first`; the word is the loader's.
+     unsafe { asm!("mov fs:[8], {}", in(reg) block, options(nostack, preserves_flags)) };
+@@ -83,6 +117,100 @@ pub unsafe extern "C" fn __tls_get_addr(index: *const Index) -> *mut u8 {
+     }
+ }
+ 
++/// What an object calls with the address of a descriptor in x0, for the way from the thread pointer to
++/// a thread variable. The caller counts on every other register but x30 and the flags, so nothing
++/// here is an ordinary function until all of them are saved.
++///
++/// # Safety
++/// The descriptor's second word is the address of an [`Index`], as for `__tls_get_addr`.
++#[cfg(target_arch = "aarch64")]
++#[unsafe(naked)]
++pub unsafe extern "C" fn descriptor() {
++    core::arch::naked_asm!(
++        "stp x1, x2, [sp, #-32]!",
++        "stp x3, x4, [sp, #16]",
++        "ldr x0, [x0, #8]",
++        // The thread's first block is this object's, as a rule.
++        "mrs x1, TPIDR_EL0",
++        "ldr x2, [x1]",
++        "cbz x2, 2f",
++        "ldr x3, [x2, #{block_module}]",
++        "ldp x4, x0, [x0]",
++        "cmp x3, x4",
++        "b.ne 1f",
++        "ldr x3, [x2, #{block_data}]",
++        "add x0, x3, x0",
++        "sub x0, x0, x1",
++        "ldp x3, x4, [sp, #16]",
++        "ldp x1, x2, [sp], #32",
++        "ret",
++        // Look for it, or make it. x4 and x0 are the module and the offset again.
++        "2:",
++        "ldp x4, x0, [x0]",
++        "1:",
++        "stp x4, x0, [sp, #-16]!",
++        "stp x29, x30, [sp, #-128]!",
++        "mov x29, sp",
++        "stp x5, x6, [sp, #16]",
++        "stp x7, x8, [sp, #32]",
++        "stp x9, x10, [sp, #48]",
++        "stp x11, x12, [sp, #64]",
++        "stp x13, x14, [sp, #80]",
++        "stp x15, x16, [sp, #96]",
++        "stp x17, x18, [sp, #112]",
++        "add x0, sp, #128",
++        "stp q0, q1, [sp, #-512]!",
++        "stp q2, q3, [sp, #32]",
++        "stp q4, q5, [sp, #64]",
++        "stp q6, q7, [sp, #96]",
++        "stp q8, q9, [sp, #128]",
++        "stp q10, q11, [sp, #160]",
++        "stp q12, q13, [sp, #192]",
++        "stp q14, q15, [sp, #224]",
++        "stp q16, q17, [sp, #256]",
++        "stp q18, q19, [sp, #288]",
++        "stp q20, q21, [sp, #320]",
++        "stp q22, q23, [sp, #352]",
++        "stp q24, q25, [sp, #384]",
++        "stp q26, q27, [sp, #416]",
++        "stp q28, q29, [sp, #448]",
++        "stp q30, q31, [sp, #480]",
++        "bl {address}",
++        "mrs x1, TPIDR_EL0",
++        "sub x0, x0, x1",
++        "ldp q2, q3, [sp, #32]",
++        "ldp q4, q5, [sp, #64]",
++        "ldp q6, q7, [sp, #96]",
++        "ldp q8, q9, [sp, #128]",
++        "ldp q10, q11, [sp, #160]",
++        "ldp q12, q13, [sp, #192]",
++        "ldp q14, q15, [sp, #224]",
++        "ldp q16, q17, [sp, #256]",
++        "ldp q18, q19, [sp, #288]",
++        "ldp q20, q21, [sp, #320]",
++        "ldp q22, q23, [sp, #352]",
++        "ldp q24, q25, [sp, #384]",
++        "ldp q26, q27, [sp, #416]",
++        "ldp q28, q29, [sp, #448]",
++        "ldp q30, q31, [sp, #480]",
++        "ldp q0, q1, [sp], #512",
++        "ldp x5, x6, [sp, #16]",
++        "ldp x7, x8, [sp, #32]",
++        "ldp x9, x10, [sp, #48]",
++        "ldp x11, x12, [sp, #64]",
++        "ldp x13, x14, [sp, #80]",
++        "ldp x15, x16, [sp, #96]",
++        "ldp x17, x18, [sp, #112]",
++        "ldp x29, x30, [sp], #144",
++        "ldp x3, x4, [sp, #16]",
++        "ldp x1, x2, [sp], #32",
++        "ret",
++        block_module = const core::mem::offset_of!(Block, module),
++        block_data = const core::mem::offset_of!(Block, data),
++        address = sym __tls_get_addr,
++    )
++}
++
+ /// The calling thread's copy of the variables of `module`, which after this is first in the list.
+ ///
+ /// # Safety

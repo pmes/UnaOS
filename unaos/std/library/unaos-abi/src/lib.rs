@@ -5,8 +5,9 @@
 //! | | instruction | number | arguments | answer |
 //! | --- | --- | --- | --- | --- |
 //! | x86_64 | `syscall` | rax | rdi, rsi, rdx, r10 | rax |
-//! | aarch64 | `svc #0` | x8 | x0, x1, x2, x3 | x0 |
+//! | aarch64 | `svc #0` | x8 | x0 to x5 | x0 |
 //!
+//! No call has more than four arguments yet.
 //! An answer is zero or more for success, one of the errors below for failure.
 
 #![no_std]
