@@ -39,8 +39,10 @@ fn frame_w(ktop: u64, off: u64) -> u64 {
 }
 
 pub fn fork(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, child_sp: u64) -> i64 {
-    if live_count() >= MAX_PROCS {
-        return -EAGAIN;
+    match room_for_one() {
+        Some(0) => {}
+        Some(e) => return -e,
+        None => return sys::RETRY,
     }
     // SELFBUILD4: copy-on-write — the child SHARES the parent's frames (cow.rs), so the 64 MiB eager bound is gone.
     let Some(mut casp) = p.asp.fork_cow() else { return -ENOMEM };
@@ -269,42 +271,18 @@ pub fn execve(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, path_va: u64, 
 // wait / kill / ids
 // ---------------------------------------------------------------------------------------------
 
-/// Children of `me` matching a wait4 `pid` selector: `(any_child, first_zombie)`.
-fn scan_children(me: &ProcInfo, sel: i64) -> (bool, Option<Arc<ProcInfo>>) {
-    let (mut any, mut z) = (false, None);
-    for c in snapshot() {
-        if c.ppid.load(Ordering::Acquire) != me.pid || c.pid == me.pid || c.reaped.load(Ordering::Acquire) {
-            continue;
-        }
-        let ok = match sel {
-            -1 => true,
-            0 => c.pgid.load(Ordering::Acquire) == me.pgid.load(Ordering::Acquire),
-            s if s > 0 => c.pid as i64 == s,
-            s => c.pgid.load(Ordering::Acquire) as i64 == -s,
-        };
-        if !ok {
-            continue;
-        }
-        any = true;
-        if z.is_none() && !c.is_live() {
-            z = Some(c);
-        }
-    }
-    (any, z)
-}
-
 pub fn wait4(p: &mut LinuxProc, me: &Arc<ProcInfo>, pid: i64, status_va: u64, options: u64) -> i64 {
-    let (any, z) = scan_children(me, pid);
+    let (any, z) = child(me, pid);
     if !any {
         return -ECHILD;
     }
-    if let Some(c) = z {
-        let st = (c.state.load(Ordering::Acquire) as i32).to_le_bytes();
+    if let Some((pid, st)) = z {
+        let st = (st as i32).to_le_bytes();
         if status_va != 0 && !p.asp.copy_out(status_va, &st, false) {
             return -EFAULT;
         }
-        c.reaped.store(true, Ordering::Release);
-        return c.pid as i64;
+        reap(pid);
+        return pid as i64;
     }
     if options & WNOHANG != 0 {
         0
@@ -320,23 +298,22 @@ pub fn waitid(p: &mut LinuxProc, me: &Arc<ProcInfo>, idtype: u64, id: u64, infop
         2 => -(id as i64),
         _ => return -EINVAL,
     };
-    let (any, z) = scan_children(me, sel);
+    let (any, z) = child(me, sel);
     if !any {
         return -ECHILD;
     }
-    if let Some(c) = z {
-        let st = c.state.load(Ordering::Acquire);
+    if let Some((pid, st)) = z {
         let mut si = [0u8; 128];
         si[0..4].copy_from_slice(&17i32.to_le_bytes()); // SIGCHLD
         let (code, status) = if st >= 256 || st == 0 { (1i32, (st >> 8) as i32) } else { (2i32, st as i32) };
         si[8..12].copy_from_slice(&code.to_le_bytes()); // CLD_EXITED / CLD_KILLED
-        si[16..20].copy_from_slice(&c.pid.to_le_bytes());
+        si[16..20].copy_from_slice(&pid.to_le_bytes());
         si[24..28].copy_from_slice(&status.to_le_bytes());
         if infop != 0 && !p.asp.copy_out(infop, &si, false) {
             return -EFAULT;
         }
         if options & 0x0100_0000 == 0 {
-            c.reaped.store(true, Ordering::Release); // not WNOWAIT
+            reap(pid); // not WNOWAIT
         }
         return 0;
     }
@@ -404,7 +381,8 @@ pub fn setpgid(me: &Arc<ProcInfo>, pid: u64, pgid: u64) -> i64 {
     } else {
         match find(pid as u32) {
             Some(t) => t,
-            None => return -ESRCH,
+            // One that has ended: a shell names its child's group from both sides.
+            None => return dead_group(pid as u32, Some(if pgid == 0 { pid as u32 } else { pgid as u32 })).map_or(-ESRCH, |_| 0),
         }
     };
     let g = if pgid == 0 { t.pid } else { pgid as u32 };
@@ -418,6 +396,6 @@ pub fn getpgid(me: &Arc<ProcInfo>, pid: u64) -> i64 {
     }
     match find(pid as u32) {
         Some(t) => t.pgid.load(Ordering::Acquire) as i64,
-        None => -ESRCH,
+        None => dead_group(pid as u32, None).map_or(-ESRCH, |g| g as i64),
     }
 }

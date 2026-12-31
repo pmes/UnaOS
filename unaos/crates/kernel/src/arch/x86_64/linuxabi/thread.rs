@@ -363,46 +363,51 @@ fn clear_tid_wake(info: &ProcInfo, t: &Thr) {
     }
 }
 
-/// `exit` / `exit_group` hook (from `dispatch`, before `proc::exit_current`). Returns when the PROCESS ends (exit_group, or the
-/// last live thread's exit); a thread's `exit` with siblings still live ends the task here and never returns.
-pub fn on_exit(info: &Arc<ProcInfo>, group: bool) {
+/// Each thread of `pid`, one after another, with no lock held over `f` and nothing asked of the heap: threads are ended in a page fault,
+/// when the heap may be empty too (SR10933).
+fn each(pid: u32, mut f: impl FnMut(&Arc<Thr>)) {
+    let mut k = 0;
+    while let Some(t) = (NTHR.load(Ordering::Acquire) > k).then(|| with(|v| v.get(k).cloned())).flatten() {
+        if t.pid == pid {
+            f(&t);
+        }
+        k += 1;
+    }
+}
+
+/// `exit` / `exit_group` hook (`proc::leave`). `true`: the PROCESS ends (exit_group, or the last live thread's exit). `false`: only this
+/// task does, and its record is gone (SR10933: it stayed until the process ended).
+pub fn on_exit(info: &ProcInfo, group: bool) -> bool {
     if NTHR.load(Ordering::Acquire) == 0 {
-        return;
+        return true;
     }
     let me = cur(info);
-    let others: Vec<Arc<Thr>> = of_pid(info.pid)
-        .into_iter()
-        .filter(|t| !t.gone() && me.as_ref().is_none_or(|m| !Arc::ptr_eq(m, t)))
-        .collect();
-    if group || others.is_empty() {
-        for t in &others {
-            t.kill.request(); // exit_group: the siblings leave at their next kill boundary
-        }
+    let other = |t: &Arc<Thr>| !t.gone() && me.as_ref().is_none_or(|m| !Arc::ptr_eq(m, t));
+    let mut others = false;
+    each(info.pid, |t| others |= other(t));
+    if group || !others || me.is_none() {
+        // The siblings leave at their next kill boundary.
+        each(info.pid, |t| if other(t) { t.kill.request() });
         if let Some(m) = &me {
             m.exited.store(true, Ordering::Release);
         }
-        return;
+        return true;
     }
-    let Some(m) = me else {
-        for t in &others {
-            t.kill.request();
+    if let Some(m) = &me {
+        clear_tid_wake(info, m);
+        m.exited.store(true, Ordering::Release);
+        super::signal::thread_end(info.pid, m.tid);
+        release_key(m);
+        if !m.leader {
+            with(|v| v.retain(|t| !Arc::ptr_eq(t, m))); // the leader's says who the process is
         }
-        return;
-    };
-    clear_tid_wake(info, &m);
-    m.exited.store(true, Ordering::Release);
-    super::signal::thread_end(info.pid, m.tid);
-    release_key(&m);
-    crate::arch::sched::exit()
+    }
+    false
 }
 
 /// A fatal signal / ring-3 fault takes the whole thread group.
 pub fn kill_group(pid: u32) {
-    for t in of_pid(pid) {
-        if !t.gone() {
-            t.kill.request();
-        }
-    }
+    each(pid, |t| if !t.gone() { t.kill.request() });
 }
 
 /// A ring-3 fault in the current task (it leaves through `ring3_fault_kill`, not a reap): mark it gone, then take the group.

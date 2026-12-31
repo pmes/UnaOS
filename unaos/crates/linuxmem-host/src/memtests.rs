@@ -112,9 +112,7 @@ fn fill(i: &Arc<ProcInfo>) -> u64 {
 fn exit_call(pid: u64) {
     let info = proc::cur_info().expect("no process");
     assert_eq!(info.pid as u64, pid);
-    thread::enter(&info, 60);
-    thread::on_exit(&info, false);
-    proc::exit_current(&info, 0, false)
+    proc::leave(info, 60, 0)
 }
 /// `i` ends by its own `exit`, on its own stack.
 fn exits(i: &Arc<ProcInfo>) { on_stack(task(i), exit_call, i.pid as u64) }
@@ -170,7 +168,7 @@ tests! {
         let a = fork(&sh, "first").unwrap();
         exits(&a);
         others(); // nobody waits for it
-        assert!(proc::snapshot().iter().any(|i| i.pid == a.pid), "a zombie stays for its parent");
+        assert_eq!(proc::child(&sh, -1), (true, Some((a.pid, 0))), "a zombie stays for its parent");
         for _ in 0..4 {
             let b = fork(&sh, "second").unwrap();
             let who = as_task(&b, || proc::cur_info().map(|i| i.pid));
@@ -193,7 +191,7 @@ tests! {
         others();
         let left = heap_out().saturating_sub(before);
         println!("   4,000 threads left {left} bytes of kernel heap");
-        assert!(left <= 64 << 10, "{left} bytes left");
+        assert!(left <= 4 << 10, "{left} bytes left");
     }
 
     /// Finding 3: 1,000 processes, each started and ended and waited for, leave nothing; also their range lists.
@@ -206,18 +204,20 @@ tests! {
         let run = |n: usize| (0..n).for_each(|_| {
             let c = fork(&sh, "c").unwrap();
             exits(&c);
-            c.reaped.store(true, SeqCst); // its parent waits for it
+            assert_eq!(proc::child(&sh, -1), (true, Some((c.pid, 0))));
+            proc::reap(c.pid);
             drop(c);
             others();
+            assert_eq!(proc::child(&sh, -1), (false, None));
         });
         run(50);
         let before = (heap_out(), used());
         run(1000);
-        assert_eq!(proc::snapshot().len(), 1);
+        assert_eq!(proc::snapshot().iter().count(), 1);
         let left = heap_out().saturating_sub(before.0);
         println!("   1,000 processes left {left} bytes of kernel heap");
         assert_eq!(used(), before.1, "pages");
-        assert!(left <= 64 << 10, "{left} bytes left");
+        assert!(left <= 4 << 10, "{left} bytes left");
     }
 
     /// Finding 3: a zombie nobody waits for keeps a small record, not its parent's range list.
@@ -235,7 +235,47 @@ tests! {
         }
         let each = heap_out().saturating_sub(before) / 20;
         println!("   a zombie keeps {each} bytes");
-        assert!(each <= 1024, "{each} bytes each");
+        assert!(each <= 64, "{each} bytes each");
+        assert_eq!((0..20).filter(|_| proc::child(&sh, -1).1.map(|c| proc::reap(c.0)).is_some()).count(), 20);
+        assert_eq!(proc::child(&sh, -1), (false, None));
+    }
+
+    /// Finding 3: a program that is ended in a call, or whose threads are, leaves no more than one that exits; and its children pass on.
+    f03_killed_programs_leave_nothing {
+        boot(1024);
+        let sh = holding("sh", 1);
+        let frame = Box::leak(Box::new([0u64; 32]));
+        let ktop = frame.as_ptr() as u64 + 256;
+        fn killed_in_a_call(_: u64) {
+            let info = proc::cur_info().unwrap();
+            let (lp, me) = (info.lp.clone(), thread::cur(&info));
+            proc::killed((info, lp, me))
+        }
+        let run = |n: usize| (0..n).for_each(|_| {
+            let c = fork(&sh, "c").unwrap();
+            let grandchild = fork(&c, "g").unwrap();
+            exits(&grandchild);
+            as_task(&c, || thread::clone_thread(&mut c.lp.lock(), &c, ktop, 0x10f00, 0x1000, 0, 0, 0, [0; 6]));
+            let (id, cr3, kill) = sched::SPAWNED.lock().unwrap().take().unwrap();
+            c.killsig.store(9, SeqCst);
+            c.kill.request();
+            thread::kill_group(c.pid);
+            on_stack(Task { id, cr3, kill: Arc::as_ptr(&kill), own: true }, killed_in_a_call, 0);
+            on_stack(task(&c), killed_in_a_call, 0);
+            let pid = c.pid;
+            drop((c, grandchild));
+            others();
+            assert_eq!(proc::child(&sh, -1), (true, Some((pid, 9))));
+            proc::reap(pid);
+            others();
+        });
+        run(20);
+        let before = (heap_out(), used());
+        run(300);
+        let left = heap_out().saturating_sub(before.0);
+        println!("   300 killed families left {left} bytes of kernel heap");
+        assert_eq!(used(), before.1);
+        assert!(left <= 4 << 10, "{left} bytes left");
     }
 
     /// Finding 4: memory in page tables is a program's own: who holds the most in tables is who ends.
@@ -465,5 +505,5 @@ fn end_all() {
     for i in proc::snapshot() { i.kill.request(); i.reaped.store(true, SeqCst) }
     others();
     others();
-    assert!(proc::snapshot().is_empty());
+    assert!(proc::snapshot().iter().next().is_none());
 }

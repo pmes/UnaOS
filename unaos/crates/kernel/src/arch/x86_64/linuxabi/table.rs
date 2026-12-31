@@ -119,18 +119,129 @@ impl ProcInfo {
     }
 }
 
-static TABLE: crate::sync::Mutex<Vec<Arc<ProcInfo>>> = crate::sync::Mutex::new(Vec::new());
+/// The most records at once: the live ([`super::proc::MAX_PROCS`]), and those that ended some milliseconds ago and still have their memory.
+const RECORDS: usize = 64;
+/// The most ended children nobody has waited for.
+const DEAD_MOST: usize = 4096;
+
+struct Table {
+    procs: Vec<Arc<ProcInfo>>,
+    dead: Vec<Dead>,
+}
+
+/// What is left of a process that has given its memory back, until its parent waits for it (SR10933).
+struct Dead {
+    pid: u32,
+    ppid: u32,
+    pgid: u32,
+    status: i32,
+}
+
+static TABLE: crate::sync::Mutex<Table> = crate::sync::Mutex::new(Table { procs: Vec::new(), dead: Vec::new() });
 static NEXT_PID: AtomicU32 = AtomicU32::new(1);
 pub static FORKS: AtomicU64 = AtomicU64::new(0);
 pub static CHILD_EXIT_OK: AtomicU64 = AtomicU64::new(0);
 pub static ROOT_PID: AtomicU32 = AtomicU32::new(0);
 
-fn with_table<R>(f: impl FnOnce(&mut Vec<Arc<ProcInfo>>) -> R) -> R {
+fn table<R>(f: impl FnOnce(&mut Table) -> R) -> R {
     x86_64::instructions::interrupts::without_interrupts(|| f(&mut TABLE.lock()))
 }
 
-pub fn snapshot() -> Vec<Arc<ProcInfo>> {
-    with_table(|t| t.clone())
+fn with_table<R>(f: impl FnOnce(&mut Vec<Arc<ProcInfo>>) -> R) -> R {
+    table(|t| f(&mut t.procs))
+}
+
+/// The records of a moment, taken without the heap: it is asked for in a page fault, when there may be none (SR10933).
+pub struct Procs([Option<Arc<ProcInfo>>; RECORDS]);
+
+impl Procs {
+    pub fn iter(&self) -> impl Iterator<Item = &Arc<ProcInfo>> {
+        self.0.iter().flatten()
+    }
+}
+
+impl IntoIterator for Procs {
+    type Item = Arc<ProcInfo>;
+    type IntoIter = core::iter::Flatten<core::array::IntoIter<Option<Arc<ProcInfo>>, RECORDS>>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter().flatten()
+    }
+}
+
+/// Every process that is alive or still has its memory.
+pub fn snapshot() -> Procs {
+    with_table(|t| {
+        let mut p = Procs([const { None }; RECORDS]);
+        p.0.iter_mut().zip(t.iter()).for_each(|(p, i)| *p = Some(i.clone()));
+        p
+    })
+}
+
+pub fn live_count() -> usize {
+    with_table(|t| t.iter().filter(|i| i.is_live()).count())
+}
+
+/// May a process be made now? `Some(0)`: yes. `Some(errno)`: no. `None`: when one that has ended has given its memory back; ask again.
+pub fn room_for_one() -> Option<i64> {
+    table(|t| match t.procs.iter().filter(|i| i.is_live()).count() {
+        n if n >= super::proc::MAX_PROCS || t.dead.len() >= DEAD_MOST => Some(11), // EAGAIN
+        _ if t.procs.len() >= RECORDS => None,
+        _ => Some(0),
+    })
+}
+
+/// The children of `me` that `wait4`'s `sel` names: is there any, and one that has ended, with its status.
+pub fn child(me: &ProcInfo, sel: i64) -> (bool, Option<(u32, i64)>) {
+    let mine = me.pgid.load(Ordering::Acquire);
+    let named = |pid: u32, ppid: u32, pgid: u32| {
+        ppid == me.pid && pid != me.pid
+            && match sel {
+                -1 => true,
+                0 => pgid == mine,
+                s if s > 0 => pid as i64 == s,
+                s => pgid as i64 == -s,
+            }
+    };
+    table(|t| {
+        let live = t.procs.iter().filter(|c| !c.reaped.load(Ordering::Acquire) && named(c.pid, c.ppid.load(Ordering::Acquire), c.pgid.load(Ordering::Acquire)));
+        let all = t.dead.iter().filter(|d| named(d.pid, d.ppid, d.pgid)).map(|d| (d.pid, d.status as i64)).chain(live.map(|c| (c.pid, c.state.load(Ordering::Acquire))));
+        let (mut any, mut z) = (false, None);
+        for c in all {
+            any = true;
+            if c.1 != LIVE {
+                z = Some(c);
+                break;
+            }
+        }
+        (any, z)
+    })
+}
+
+/// The ended process `pid` was waited for.
+pub fn reap(pid: u32) {
+    table(|t| {
+        t.dead.retain(|d| d.pid != pid);
+        t.procs.iter().filter(|i| i.pid == pid).for_each(|i| i.reaped.store(true, Ordering::Release));
+    })
+}
+
+/// The process group of the ended process `pid`, after it was set to `to` when that is given.
+pub fn dead_group(pid: u32, to: Option<u32>) -> Option<u32> {
+    table(|t| {
+        let d = t.dead.iter_mut().find(|d| d.pid == pid)?;
+        d.pgid = to.unwrap_or(d.pgid);
+        Some(d.pgid)
+    })
+}
+
+/// `me` ends: its children are the first process's now, and those that have ended nobody's: no one is left to wait for them.
+fn orphans(me: u32) {
+    table(|t| {
+        t.dead.retain(|d| d.ppid != me);
+        t.procs.iter().filter(|c| c.ppid.load(Ordering::Acquire) == me && c.pid != me).for_each(|c| {
+            if c.is_live() { c.ppid.store(1, Ordering::Release) } else { c.reaped.store(true, Ordering::Release) }
+        });
+    })
 }
 
 pub fn cur_info() -> Option<Arc<ProcInfo>> {
@@ -145,10 +256,6 @@ pub fn find(pid: u32) -> Option<Arc<ProcInfo>> {
     with_table(|t| t.iter().find(|i| i.pid == pid && !i.reaped.load(Ordering::Acquire)).cloned())
 }
 
-pub fn live_count() -> usize {
-    with_table(|t| t.iter().filter(|i| i.is_live()).count())
-}
-
 pub fn new_pid() -> u32 {
     NEXT_PID.fetch_add(1, Ordering::AcqRel)
 }
@@ -157,7 +264,7 @@ pub fn reset_session() {
     NEXT_PID.store(1, Ordering::Release);
     FORKS.store(0, Ordering::Release);
     CHILD_EXIT_OK.store(0, Ordering::Release);
-    with_table(|t| t.clear());
+    table(|t| *t = Table { procs: Vec::new(), dead: Vec::new() });
     if !left_in_call() {
         super::sys3::flock_reset(); // F75 (SR10530): no Linux process is left, so no lock has an owner
     }
@@ -293,6 +400,7 @@ pub fn gc() {
         if i.is_live() && super::thread::proc_reaped(&i) { // SELFBUILD2: with threads, every task gone
             let sig = i.killsig.load(Ordering::Acquire);
             i.finish(if sig == 0 { 9 } else { sig as i64 });
+            orphans(i.pid);
         }
         if !i.is_live() && !i.freed.load(Ordering::Acquire) && now >= i.exit_tick.load(Ordering::Acquire) + 50 && super::thread::all_gone(i.pid) {
             if let Some(mut lp) = i.lp.try_lock() {
@@ -313,7 +421,22 @@ pub fn gc() {
     if let Some((who, h)) = lost {
         h.tell(&who);
     }
-    with_table(|t| t.retain(|i| !(i.reaped.load(Ordering::Acquire) && i.freed.load(Ordering::Acquire))));
+    // Of a process that has given its memory back stays what a wait asks for, when its parent may still ask.
+    table(|Table { procs, dead }| {
+        procs.retain(|i| {
+            if !i.freed.load(Ordering::Acquire) {
+                return true;
+            }
+            if i.reaped.load(Ordering::Acquire) || i.ppid.load(Ordering::Acquire) == 0 {
+                return false;
+            }
+            if dead.try_reserve(1).is_err() {
+                return true; // the next pass asks again
+            }
+            dead.push(Dead { pid: i.pid, ppid: i.ppid.load(Ordering::Acquire), pgid: i.pgid.load(Ordering::Acquire), status: i.state.load(Ordering::Acquire) as i32 });
+            false
+        })
+    });
 }
 
 /// Ring-3 fault (called from `record_ring3_kill` via `note_fault`): the current process is a SIGSEGV zombie.
@@ -327,19 +450,32 @@ pub fn exit_status_for(code: u64) -> i64 {
     ((code & 0xff) as i64) << 8
 }
 
-/// Tear the calling process down (never returns). Descriptors close here so pipe peers see EOF at once.
-pub fn exit_current(info: &Arc<ProcInfo>, code: u64, group: bool) -> ! {
-    {
-        let mut g = super::fd::lk(&info.lp);
-        g.fds.clear();
+/// The current task ends (`exit`, `exit_group`), and with its last thread the process. Nothing that is on a kernel stack is dropped after
+/// `sched::exit`, so what this one holds is let go before (SR10933). Never returns.
+pub fn leave(info: Arc<ProcInfo>, nr: u64, code: u64) -> ! {
+    let group = nr == 231;
+    super::thread::enter(&info, nr);
+    if super::thread::on_exit(&info, group) {
+        end(&info, code, group);
     }
-    let me = info.pid;
-    super::reclock::release(me, None);
-    for c in snapshot() {
-        if c.ppid.load(Ordering::Acquire) == me && c.pid != me {
-            c.ppid.store(1, Ordering::Release);
-        }
+    drop(info);
+    crate::arch::sched::exit() // restores the kernel CR3 and retires the task
+}
+
+/// The current task was asked to end. As [`leave`]: `held` is what its stack holds, let go first. Never returns.
+pub fn killed<T>(held: T) -> ! {
+    drop(held);
+    loop {
+        crate::arch::sched::kill_check_current();
+        crate::arch::sched::yield_now();
     }
+}
+
+/// The calling process is over. Descriptors close here so pipe peers see EOF at once.
+fn end(info: &Arc<ProcInfo>, code: u64, group: bool) {
+    super::fd::lk(&info.lp).fds = Vec::new();
+    super::reclock::release(info.pid, None);
+    orphans(info.pid);
     let is_root = info.pid == ROOT_PID.load(Ordering::Acquire);
     if !is_root && code & 0xff == 0 {
         CHILD_EXIT_OK.fetch_add(1, Ordering::AcqRel);
@@ -349,5 +485,4 @@ pub fn exit_current(info: &Arc<ProcInfo>, code: u64, group: bool) -> ! {
     if is_root {
         super::root_exited(code, group);
     }
-    crate::arch::sched::exit() // restores the kernel CR3 and retires the task
 }

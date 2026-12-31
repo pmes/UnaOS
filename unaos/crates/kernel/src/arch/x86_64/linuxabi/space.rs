@@ -356,7 +356,7 @@ impl AddrSpace {
     /// is restored from the kernel's PML4, the TLB is flushed (caller is running on this space), THEN the old tables/frames are freed.
     /// The VMA list is emptied. The caller has written the MAP_SHARED pages back (`vm::AddrSpace::writeback`).
     pub fn reset(&mut self) {
-        self.vm.vmas.clear();
+        self.vm.vmas = Vec::new(); // its room too: the list of a large program is megabytes (SR10933)
         self.release();
     }
 

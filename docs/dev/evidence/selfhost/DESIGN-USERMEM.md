@@ -62,3 +62,8 @@ Under 1 GiB of pool the reserve would be half or more of it: there `R = T/2`, to
 
 ## As built
 Measured in the 6 GB guest at 68382f36c: Linux held 5,024 MiB (2,879 before). See RUNS2.txt, group B.
+
+## After the outside read (REPORT.md of exec-rmbp-advmem; SR10930 to SR10939)
+Host tests are in `unaos/crates/linuxmem-host`; none of this section has been booted.
+* **Who somebody is.** The address of a top page table names a process only until its frames go back. `ProcInfo::give_back` clears every table that has the address for a key, then frees (SR10932).
+* **What an ended program leaves.** A thread's record goes with the thread. A process that has given its memory back leaves 16 bytes (its number, its parent's, its group, its status) until its parent waits; at most 4,096 of them, then `fork` answers EAGAIN. Children of a parent that ended are waited for by nobody and leave nothing (SR10933).

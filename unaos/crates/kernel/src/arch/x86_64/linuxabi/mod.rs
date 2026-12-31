@@ -253,9 +253,7 @@ pub fn dispatch(nr: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -
         if traced {
             serial_println!("[linux] sys={} {} pid={} a0={:#x} -> (exit)", nr, sys_name(nr), info.pid, a0);
         }
-        thread::enter(&info, nr);
-        thread::on_exit(&info, nr == 231); // SELFBUILD2: a thread's `exit` ends only that task (never returns then)
-        proc::exit_current(&info, a0, nr == 231); // never returns
+        proc::leave(info, nr, a0); // SELFBUILD2: a thread's `exit` ends only that task
     }
     let args = [a0, a1, a2, a3, a4, a5];
     let t0 = cost::call_t0();
@@ -279,7 +277,9 @@ pub fn dispatch(nr: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -
             thread::sleep_out(&me, &mut p);
             r
         };
-        crate::arch::sched::kill_check_current(); // SR10528: before anything is looked up by pid, which may be the next session's by now
+        if crate::arch::sched::current_kill_armed() {
+            proc::killed((info, lp, me));
+        } // SR10528: before anything is looked up by pid, which may be the next session's by now
         crate::fs::openobj::reap(); // PATHAUTH3 R2.5 (SR10269): an orphan whose last pin this call dropped (no-op when none)
         if rc != sys::RETRY {
             break rc;
@@ -309,7 +309,9 @@ pub fn dispatch(nr: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -
         }
         // would block: no lock is held now. Let the others (pipe peer, children, the verb's key pump) run.
         proc::gc();
-        crate::arch::sched::kill_check_current();
+        if crate::arch::sched::current_kill_armed() {
+            proc::killed((info, lp, me));
+        }
         crate::arch::sched::yield_now();
     };
     if blocked {
@@ -325,7 +327,9 @@ pub fn dispatch(nr: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -
     call.leave();
     calls::note(info.pid, nr, rc);
     cost::call(nr, t0, blocked);
-    crate::arch::sched::kill_check_current();
+    if crate::arch::sched::current_kill_armed() {
+        proc::killed((info, lp, me));
+    }
     rc
 }
 
