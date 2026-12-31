@@ -14,9 +14,11 @@ no boot has run it. What each candidate did in each case is kept apart, in `runs
    F is 128 MB. One copy that holds F and twice what any other copy of its node does ends alone.
 4. **Two steps:** first the deepest part of the branch that gives F. What is left of the branch is remembered for a minute after the first part
    came back (the minute is a judgement, not measured). When a page is lacking again the choice is made anew, among all. The rest goes only if
-   everyone whom the new choice names is of the rest, or was forked by one of it since; then the whole rest goes. When the new choice names anybody else,
+   everyone whom the new choice names is of the rest, or was forked by one of it since. If those named give F by themselves they go alone, once, and the
+   others stay remembered (SR11044); the next time the whole rest goes. When the new choice names anybody else,
    that one goes by the ordinary rule, and the old rest is forgotten (SR11034). The rest does not go when the first part gave nothing for a fault of
-   its own, and one run remembers nothing of another (SR11033). The tables below stop after the first part: none of them has tried this step.
+   its own, and one run remembers nothing of another (SR11033). The last table
+   stops after the first part; the one after it is of this step.
 5. **Process groups:** what hangs under one program and holds as much as it is no swarm when it is of several process groups. When no
    single branch there gives F, the largest group ends alone and nobody is next. When one does, it is chosen as in 4, and only what is of its own
    group can be next (SR11039). A program sets its own group and that of its children until they call `execve`, no others' (SR11037).
@@ -51,6 +53,21 @@ The rule of decision: the fewest wrong on the set a candidate was NOT chosen on,
 then the fewest innocents over all; then the shorter text. Without groups that is 2 against 2, and 6 innocents against 13. With groups 1 against 2.
 Groups break no cell on any set. So: two steps, with groups. Which programs give their children groups is an assumption of the cases (shells,
 a terminal server, a notebook server); an editor or a launcher that does it for its helpers loses them one group at a time.
+
+The second step was decided apart. Two shortages within the minute, wrong cells / innocents, the first program asking; in most cells nothing guilty is
+left at the second, so the numbers are higher:
+
+| set | the whole rest at the second | what gives F alone, once |
+|---|---|---|
+| our 28 | 2/19 | 2/19 |
+| fresh 22 | 5/38 | 5/38 |
+| harness 16 | 3/42 | **2/40** |
+| an editor of 100 starts a hog of 600 | hog and editor | the hog |
+| an editor of 500, in its terminal cargo and two rustc | rustc; editor, shell, cargo, rustc | rustc; rustc |
+| an editor starts its four helpers again for ever | the editor goes at the second | at the third |
+
+No cell gets worse. The count is 1: with none the first two cases stay wrong, without a bound the last never ends, and 2 gains nothing here and lets
+that one go on once more. The number is the readers' to argue.
 
 The shapes that both readers named:
 

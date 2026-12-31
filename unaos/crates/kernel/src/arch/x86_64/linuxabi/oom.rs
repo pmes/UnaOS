@@ -82,8 +82,12 @@ struct Rest {
     who: [u64; 64],
     n: usize,
     of: u64,
+    /// So often has a part of it gone alone since the first part did.
+    spared: u8,
 }
-static REST: crate::sync::Mutex<Rest> = crate::sync::Mutex::new(Rest { who: [0; 64], n: 0, of: 0 });
+/// So often it may: the least with which a program that starts its helpers again for ever comes to its end (SR11044).
+const SPARED: u8 = 1;
+static REST: crate::sync::Mutex<Rest> = crate::sync::Mutex::new(Rest { who: [0; 64], n: 0, of: 0, spared: 0 });
 /// It is forgotten so long after the memory of the first part came back: after that it is another shortage.
 const REST_MS: u64 = 60_000;
 static GAVE_BACK: AtomicU64 = AtomicU64::new(0);
@@ -94,7 +98,7 @@ static CHOSEN_AT: AtomicU64 = AtomicU64::new(0);
 pub(super) fn forget() {
     crate::arch::without_interrupts(|| {
         let mut r = REST.lock();
-        (r.n, r.of) = (0, 0);
+        (r.n, r.of, r.spared) = (0, 0, 0);
         *RECORD.lock() = [(0, 0, 0, 0); 8];
     });
     GAVE_BACK.store(0, Ordering::Release);
@@ -243,13 +247,21 @@ fn choose() -> Did {
         rest.n = 0;
         let (mut part, mut again) = (0, false);
         if on != 0 {
-            let after;
+            let mut after;
             (part, after) = if crate::frames::pool_total() != 0 { super::choice::pick(&all, on, c.who) } else { (by_share(&all, on), 0) };
-            // Always chosen anew, among all. The rest goes too when everyone chosen is of it; when somebody else holds the memory it is
+            // Always chosen anew, among all. The rest may go too when everyone chosen is of it; when somebody else holds the memory it is
             // spared (SR11034).
             again = part != 0 && part & !next == 0;
-            if again {
-                part = next;
+            // What of it was chosen gives enough by itself: the others stay remembered, once (SR11044).
+            let spaces = (0..64).filter(|k| part >> k & 1 != 0).filter_map(|k| all.get(k)).fold(c.who, |m, i| m | 1 << i.books.number);
+            if again && rest.spared < SPARED && super::holders::comes_back(spaces).0 * super::PAGE >= F {
+                (after, again) = (next & !part, false);
+                rest.spared += 1;
+            } else {
+                rest.spared = 0;
+                if again {
+                    part = next;
+                }
             }
             for i in (0..64).filter(|k| !again && after >> k & 1 != 0).filter_map(|k| all.get(k)) {
                 let n = rest.n;

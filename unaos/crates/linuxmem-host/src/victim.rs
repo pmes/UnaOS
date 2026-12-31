@@ -534,8 +534,8 @@ tests! {
         }
     }
 
-    /// SR11034: who goes when a page is lacking again, after four cc of a make have ended. Another four of the same make: they and the make,
-    /// within the minute; they alone, later. A hog elsewhere: the hog, and the make lives.
+    /// SR11034: who goes when a page is lacking again, after four cc of a make have ended. Another four of the same make: they alone, and
+    /// when there are four more within the minute the make goes with them. A hog elsewhere: the hog, and the make lives.
     f55_the_rest_goes_only_for_its_own_doing {
         for (what, after) in [("its own", 40_000), ("its own", 61_000), ("a hog", 1_000)] {
             if arch::memory::POOL.get().is_none() { boot(2048) } else { clean() }
@@ -553,12 +553,20 @@ tests! {
             assert!(asks());
             println!("   {what}, {after} ms later: new ones end={}, make ends={}, editor ends={}", new.iter().filter(|i| asked(i)).count(), asked(&make), asked(&e));
             assert!(new.iter().all(asked) && !asked(&e));
-            assert_eq!(asked(&make), what == "its own" && after < 60_000);
+            assert!(!asked(&make), "what was chosen gives enough alone, once (SR11044)");
             others(); others();
+            if what == "its own" {
+                let new = four();
+                NOW.fetch_add(after, Relaxed);
+                assert!(asks() && new.iter().all(asked) && !asked(&e));
+                println!("   and once more: make ends={}", asked(&make));
+                assert_eq!(asked(&make), after < 60_000);
+                others(); others();
+            }
         }
     }
 
-    /// SR11034, the harness writer's case: an editor starts its four helpers again at once. The next shortage ends it with the new ones, and no swarm
+    /// SR11034, the harness writer's case: an editor starts its four helpers again at once. The next shortage but one ends it with the new ones, and no swarm
     /// without a starter is left, for which somebody of 90 would end.
     f56_the_rest_goes_with_what_it_started_since {
         boot(2048);
@@ -569,6 +577,9 @@ tests! {
         let asks = || as_task(&a, || oom::again(&mut fs::diskwait::Wait::alone(), None));
         let v = four();
         assert!(asks() && v.iter().all(asked) && !asked(&e));
+        others(); others();
+        let v = four();
+        assert!(asks() && v.iter().all(asked) && !asked(&e), "they give enough alone, once (SR11044)");
         others(); others();
         let v = four();
         assert!(asks());
@@ -715,6 +726,53 @@ tests! {
             println!("   a group each={own}: ends {part:#b}, next {rest:#b}");
             assert_eq!((part, rest), (0b10, if own { 0 } else { 0b1101 }));
             drop((n, v, all));
+        }
+    }
+
+    /// Two shortages within the minute, by the kernel's road, over all sets. What it was with the whole rest at the second is in `runs/WHO-ENDS.md`.
+    victims_two_shortages {
+        boot(4608);
+        for (set, cases) in [("ours", mine()), ("fresh", readers()), ("harness", harness())] {
+            let mut total = [0; 2];
+            for case in &cases {
+                clean();
+                let v = (case.make)();
+                let (mut bad, mut log) = (false, vec![]);
+                for _ in 0..2 {
+                    let ps: Vec<I> = proc::snapshot().into_iter().filter(|i| i.is_live() && !i.is_ending()).collect();
+                    let Some(first) = ps.iter().find(|i| i.pid == 1) else { break };
+                    let any = ps.iter().any(|i| case.guilty(i));
+                    as_task(first, || oom::again(&mut fs::diskwait::Wait::alone(), None));
+                    let gone: Vec<&I> = ps.iter().filter(|i| asked(first) || asked(i)).collect();
+                    bad |= any && gone.iter().any(|i| !case.guilty(i));
+                    total[1] += gone.iter().filter(|i| !case.guilty(i)).count();
+                    log.push(gone.iter().map(|i| memcard::name(i).to_string()).collect::<Vec<_>>().join(","));
+                    others(); others();
+                }
+                drop(v);
+                total[0] += bad as usize;
+                println!("   {}{} | {}", if bad { "WRONG " } else { "" }, case.name, log.join("; then "));
+            }
+            println!("   {set}: wrong {}, innocents {} after two shortages", total[0], total[1]);
+        }
+        {
+            for what in ["starts a hog of 600", "has cargo and two rustc of 150 in its terminal", "starts four helpers again for ever"] {
+                clean();
+                let s = sh();
+                let e = run("editor", Some(&s), if what.starts_with("has") { 500 } else { 100 });
+                let four = || (0..4).for_each(|_| { run("helper", Some(&e), 75); });
+                if what.starts_with("has") { let t = run("esh", Some(&e), 2); let g = run("cargo", Some(&t), 50); (0..2).for_each(|_| { run("rustc", Some(&g), 150); }) } else { four() }
+                let mut log = vec![];
+                for n in 0..6 {
+                    let ps: Vec<I> = proc::snapshot().into_iter().filter(|i| i.is_live()).collect();
+                    assert!(as_task(&s, || oom::again(&mut fs::diskwait::Wait::alone(), None)));
+                    log.push(ps.iter().filter(|i| asked(i)).map(|i| memcard::name(i).to_string()).collect::<Vec<_>>().join(","));
+                    others(); others();
+                    if !e.is_live() || what.starts_with("has") && n == 1 { break }
+                    if what.contains("hog") { if n == 1 { break } run("hog", Some(&e), 600); } else if what.contains("ever") { four() }
+                }
+                println!("   an editor {what}: {}", log.join("; then "));
+            }
         }
     }
 
