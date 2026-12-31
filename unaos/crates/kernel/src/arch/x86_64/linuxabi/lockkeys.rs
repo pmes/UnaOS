@@ -177,7 +177,7 @@ fn close_leg() -> (u64, bool, u64) {
 }
 
 /// `tests compnodraw` (LEDGER SR11066): in an idle shell window every key's timing ends, soon: ten bursts of four keys that are drawn together, and ten
-/// Backspaces on the empty line, which draw nothing and are counted apart.
+/// Ctrl-Bs, which the line editor has no use for: they draw nothing and are counted apart.
 /// `:: COMPNODRAW: burst=10/10 empty=10/10 nodraw=<n> longest_ms=<n> -> PASS|FAIL ::`
 pub fn nodraw_selftest() {
     use crate::video::lag::{key_waits, nodraw};
@@ -203,7 +203,7 @@ pub fn nodraw_selftest() {
     wait(3000, || !key_waits());
     let n = nodraw();
     for _ in 0..10 {
-        typed(b"\x08");
+        typed(b"\x02"); // Ctrl-B: the line editor has no use for it (Backspace on an empty line is drawn again)
         empty += ended(&mut longest);
     }
     let n = nodraw() - n;

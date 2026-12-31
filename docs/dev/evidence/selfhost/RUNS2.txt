@@ -628,7 +628,7 @@ INPUTSTALL first minute 9 / 0 / 26 ms PASS; second 0 / 106 / 5 FAIL.
 :: QUARRYBUSY: opened=1 ready=1 held=1 passes=0 -> NOT RUN ::     that word was wrong: in the 3 s the disk was held the drawing task did not come round once.
     [quarryio] facts dir=/home/una/QBUSYTMP rows=1 passes=1 ms=3082 (read on the service pass ...)     [lag] stall ... stage=render-handler stage_ms=2891
     The list of a folder no longer waits for the disk; the "facts" of its rows still do, on the drawing task. The test says FAIL for that now. Not cured.
-    Process table lock, fd.rs:250: 1530 ms (writeyield); table.rs:751: 782 (crowd), 667, 333, 72 ms.
+    (name=table.rs:723 is one program's OWN lock, not the process table's, as I had it here and above: so main) fd.rs:250: 1530 ms (writeyield); table.rs:751: 782 (crowd), 667, 333, 72 ms.
 
 == ni1: clean checkout of c811969af, the keys list for 110 s (cut on purpose; it reached linuxjobs)
 [unafs] name-index ready (marked)     at the first sign-in and at the second; no `name-index built`, no PUMPWEDGE          (741744532 without the cure: built again, 58 s)

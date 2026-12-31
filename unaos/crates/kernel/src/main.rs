@@ -2817,11 +2817,13 @@ fn handle_key(
     } else if c >= 32 && c <= 126 {
         let r = console.sel.type_byte(c, &mut console.current_input); unaos_kernel::pwwire::note_line(&console.current_input); // CONSOLEFIX M3 (B365): the line editor publishes whether the line has reached its secret. TERMSEL2 M3 — a printable byte is INSERTED at the caret, and REPLACES a selection on the line; a scrollback selection is dropped first (repaint 2).
         key_drew(console.repaint(r, pal));
+    } else {
+        key_drew(false); // no line editor's key: nothing is drawn for it (SR11066)
     }
     false
 }
 
-/// INPUTSTALL (SR10899): a key that paints nothing (Backspace on an empty line) owes no frame, so its timing ends at its route.
+/// INPUTSTALL (SR10899): a key that paints nothing (a letter of a password, Ctrl-B) owes no frame, so its timing ends at its route.
 fn key_drew(drew: bool) {
     #[cfg(all(feature = "wc", target_arch = "x86_64"))]
     if !drew {
