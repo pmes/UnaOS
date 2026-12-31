@@ -5,15 +5,16 @@
 2. Today, on a disk an older system wrote last, with no clock set (or its lock held at that moment), `touch notes.c` can date the file 2026-01-01, months before the date it had.
 3. `make` then takes the file just touched for older than what was built from it, and does not build it again. `stamp()` does not know which file is meant; `stamp_of` starts from that file's own time.
 
-## For the owner: when a time server says a date more than a day away from the machine's own clock
-Read in the code, not run. Its answer is not signed: a wrong or a forged server looks like a right one.
+## For the owner: how far a time server is believed
+Read in the code and on paper, not run. A server's answer is not signed: a wrong or a forged one looks like a right one.
+**Today** it is believed at once, whatever it says. A file saved under a wrong date keeps it. If that date was ahead, the file afterwards looks newer than every later edit; if it was behind, it looks older than what was built from it. Either way a build can leave out an edit, and correcting the clock does not mend it.
 
-**A. Believe it at once (today).** A file saved while the date is wrong keeps the wrong date, also after the clock is right.
-- Wrong date ahead: afterwards new files get the right date again, so that file looks newer than every later edit until it is saved again. A build can miss an edit.
-- Wrong date behind: the file looks older than what was built before it. A build can miss that very edit.
+**Proposed** (the rule is the cold reader's, REPORT-3 section 4):
+1. An answer less than a day from the running clock is taken, and nobody is asked. So is the first answer on a machine whose clock is not running (no battery), unless it lies before the newest date on its disks.
+2. Any other answer changes the clock on the screen only. The dates of files go on in order from the last one, and no disk is set back for it.
+3. A person who sets or confirms the time makes it count for files too.
 
-**B. Ask a person first.** The clock stays as it is, and the screen says: "A time server says 3 March 2031. This machine says 30 December 2026. Use the server's date?" A file saved meanwhile gets the machine's own date, in order.
-- Without asking: a difference under a day; a machine with no clock at all; a clock that stands before the day the system was made (an empty battery).
-- The cost: if the machine's own clock is the wrong one, files get wrong dates until someone answers; an unattended machine stays wrong.
-
-**Recommended: B.** A wrong server then harms no file by itself, and the question comes only when one of the two clocks is more than a day off.
+**What a person sees**, only in case 2, once: "The time server says 3 March 2031. This computer said 30 December 2026. Is 3 March 2031 right?" with *Yes* and *Set the time myself*. Until the answer files keep their order, but can have the old date.
+**What it costs:** a computer that was off for days with a clock that ran wrong asks once. One that nobody looks at goes on with old dates.
+**What it does not catch:** a first answer too far ahead on a machine without a battery. There is nothing to compare it with; the first correct answer afterwards is then case 2, and asks.
+**Recommended:** the proposal. The question to decide is whether a person may be asked at all, or whether case 2 should only be logged.

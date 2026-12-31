@@ -1,0 +1,36 @@
+//! What the dry run of THIS crate says of a copy with one zeroed sector in an inode block.
+use unafs::storage::{BlockDevice, MemDevice};
+use unafs::{AttributeValue as A, UnaFS};
+const BLK: usize = 4096;
+#[test]
+fn zeroed() {
+    let mut fs = UnaFS::format(MemDevice::new(), 64).unwrap();
+    let r = fs.superblock().root_inode;
+    fs.set_versioning(true);
+    let home = fs.mkdir(r, "home".into()).unwrap();
+    let mut ids = vec![1, 2, 3, 4, home];
+    for k in 0..20 {
+        fs.set_attribute(home, format!("row{k:02}"), A::String("v".repeat(120))).unwrap();
+        let f = fs.create_file(home, format!("file {k}")).unwrap();
+        for n in 0..4u8 { fs.write_data(f, 0, &vec![n + 1; 2 * BLK]).unwrap(); }
+        if k == 0 { for j in 0..24 { fs.set_attribute(f, format!("row{j:02}"), A::String("v".repeat(120))).unwrap(); } ids.push(f); }
+        if k == 1 { ids.push(f); }
+    }
+    for n in [40u64, 100, 150, 400] { let f = fs.create_file(r, format!("p{n}")).unwrap(); for k in 0..n { fs.write_data(f, k * 3 * 4096, &[1; 4096]).unwrap(); } ids.push(f); }
+    let at: Vec<(u64, u64)> = ids.iter().map(|i| (*i, fs.inode_block(*i).unwrap())).collect();
+    let data = fs.read_inode(home + 1).unwrap().chunks[0].physical_block;
+    let base = fs.into_device();
+    let say = |d: MemDevice| match UnaFS::mount(d) { Err(e) => format!("does not mount: {e}"), Ok(mut fs) => match fs.fsck(false) { Err(e) => format!("fsck errored: {e}"), Ok(r) if r.is_clean() => "CLEAN".into(), Ok(_) => "not clean".to_string() } };
+    println!("PROBE whole: {}", say(base.clone()));
+    let (mut n, mut m) = (0, std::collections::BTreeMap::new());
+    for (id, at) in at { for sec in 0..8 {
+        let mut d = base.clone(); let mut b = vec![0u8; BLK]; d.read_block(at, &mut b).unwrap();
+        if b[sec * 512..][..512].iter().all(|x| *x == 0) { continue }
+        b[sec * 512..][..512].fill(0); d.write_block(at, &b).unwrap(); n += 1;
+        let w = say(d); if w == "CLEAN" { println!("PROBE inode {id} sector {sec}: CLEAN"); }
+        *m.entry(w.split(':').next().unwrap().to_string()).or_insert(0) += 1;
+    } }
+    println!("PROBE {n} zeroed inode sectors: {m:?}");
+    let mut d = base.clone(); d.write_block(data, &vec![0; BLK]).unwrap(); println!("PROBE a zeroed block of a file's contents: {}", say(d));
+    let mut d = base.clone(); let a = { let f = UnaFS::mount(base.clone()).unwrap(); f.inode_block(1).unwrap() }; let mut b = vec![0u8; BLK]; d.read_block(a, &mut b).unwrap(); b[4095] ^= 1; d.write_block(a, &b).unwrap(); println!("PROBE one flipped bit in the zeros of the root folder: {}", say(d));
+}

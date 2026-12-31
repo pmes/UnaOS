@@ -1,0 +1,5 @@
+tests/install_probe.rs in the crate of exec-join-stage 4a33ebd49, without the join patches:
+PROBE whole: CLEAN
+PROBE 43 zeroed inode sectors: {"does not mount": 1, "fsck errored": 10, "not clean": 32}
+PROBE a zeroed block of a file's contents: CLEAN
+PROBE one flipped bit in the zeros of the root folder: CLEAN

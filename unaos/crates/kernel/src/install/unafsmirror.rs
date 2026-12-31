@@ -147,7 +147,7 @@ pub fn fsck_target<T: InstallTarget>(t: &mut T, first_lba: u64, block_count: u64
     let span = PartitionSpan { base_lba: first_lba, block_count };
     let adapter = BlockAdapter::for_partition(TargetSectors(t), &span);
     let mut fs = ::unafs::UnaFS::mount(adapter).map_err(|e| if matches!(e, ::unafs::fs::FileSystemError::KeyRequired) { "the volume is keyed: it opens only with its key, which the install does not carry" } else { "the copy did not mount" })?; // KEYBOOT (B688): a keyed copy says so
-    let r = fs.fsck(false).map_err(|_| "fsck errored")?;
+    let r = fs.fsck(false).map_err(|e| { serial_println!("[install] unafs fsck: {}", e); "fsck errored" })?; if let Some(w) = r.why() { serial_println!("[install] unafs fsck: {}", w); } // SR10912
     Ok(r.is_clean())
 }
 
