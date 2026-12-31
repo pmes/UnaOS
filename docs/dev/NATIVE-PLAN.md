@@ -42,8 +42,8 @@ x86_64 boot in QEMU).
 | 115-116 | current directory get / set | | exec-nativefiles | BOOTED 19c820054 (x86_64) |
 | 117 | START_INFO(which, buf, len) | a program reads its environment, working directory, own path, and its arguments | exec-nativefiles | WRITTEN (arguments part not committed yet), not booted |
 | 118 | SYS_FILE_LOCK(handle, op) | shared, exclusive, try, unlock; whole file; freed when the handle closes or the program ends; waiters in order, writers not starved. The compiler's incremental mode and cargo need it | exec-nativefiles | WRITING |
-| 119 | SYS_FILE_SET_TIMES(handle, FileStat, 72) | set a file's or folder's modified and accessed time, also through a read-only handle; rounded down to the volume's grain | exec-nativefiles | WRITING |
-| 120 | SYS_FILE_NOWAIT(handle, op) | a read or write that would wait answers at once; the mode is the handle's, never inherited; cargo's job server reads its token pipe this way | exec-nativefiles | WRITING |
+| 119 | SYS_FILE_SET_TIMES(handle, FileTimes, 32) | set a file's or folder's modified and accessed time, also through a read-only handle; rounded down to the volume's grain | exec-nativefiles | WRITING |
+| 120 | SYS_FILE_FLAGS(handle, mask, value), FILE_FLAG_NOWAIT | a read or write that would wait answers at once; the mode is the handle's, never inherited; cargo's job server reads its token pipe this way | exec-nativefiles | WRITING |
 
 FILE CALLS, FIRST BOOT (x86_64, e751c74d1): `fatover` PASS; `nativefile` FAIL;
 `filesfat` FAIL. Three causes named; for one (an error when emptying a 5 MB
