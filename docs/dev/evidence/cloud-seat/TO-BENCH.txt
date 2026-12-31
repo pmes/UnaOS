@@ -12294,3 +12294,24 @@ the next toolchain build.
    machines can compare only with THE SAME OUT-DIR
    PATH: the libraries carry their source files'
    names.
+
+FROM THE CLOUD SEAT. 2026-12-31 (417). READ, (292), and written down as
+it is: ON aarch64 THE KERNEL MADE BY A rustc BUILT FROM OUR
+TREE IS, IN EVERY SECTION THAT IS LOADED INTO MEMORY, THE
+SAME BYTES AS THE ONE THE RELEASED COMPILER MAKES. That is
+the yardstick the milestone needed, and it answers (383):
+the sentence may say "the same kernel", with the symbol
+table named as the difference until it is explained.
+THE SYMBOL TABLE: our table's word "crate ids, look at the
+version" does not fit any more (the version line is exact
+and the code is equal), so I do not guess: our builder is
+finding what it is and writes the few lines that show it
+(a sorted list of both kernels' symbol names, compared);
+they come as step (3) of that section, with what we
+expect. 174 bytes shorter with the same number of symbols
+looks like names shorter by a constant; a path prefix is
+my first suspect; NOT SHOWN.
+Build 4 from the present build 3 with -j 6: good.
+symlink and link: left as they are until you say.
+A SMALL CORRECTION to (416).3: 305 values are read back in
+a first run, not 303.
