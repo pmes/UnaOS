@@ -68,6 +68,7 @@ root_is() { # <disk or nothing>: the system volume is the root. A locked one is 
     if awk 'index($0, "[keyboot] hold OPEN root=keyed") { f = 1 } END { exit !f }' "$log"; then
         need "[keyboot] root unlocked handle=$1" 'bound=now'; need '[users] seat store=unafs:/system/USERS.DAT src=unafs users=1'; need '[users] home=/home/una exists volume=unafs'
     else need ":: UNAFSX86: root=unafs src=$1" '-> PASS'; fi
+    need '[vfs] root = boot volume' " source=$1"   # and the start files are that disk's too
 }
 told() { # what else the boot said: never judged here, never hidden
     awk '/PANIC|panicked/ { print "ROAD:   ✖ " substr($0, 1, 240); f = 1 } END { exit f }' "$log" || rc=1
@@ -173,7 +174,7 @@ if [ "$(du -k "$SSD" | cut -f1)" -gt 4096 ]; then
     echo "ROAD: boot 2: the disk alone (serial: target/road-$KIND-2.log)"
     start "$T/road-$KIND-2.log" -drive "if=none,id=ssd,format=raw,file=$SSD" -device ide-hd,drive=ssd,bootindex=0
     sign_in
-    root_is ahci; need '[vfs] root = boot volume'; need '[desktop] built at='
+    root_is ahci; need '[desktop] built at='
     told; stop
 else echo "ROAD: boot 2 -> NOT RUN"; fi
 rm -f "$SSD.mac"   # the stick and the disk stay for `test-road later`
