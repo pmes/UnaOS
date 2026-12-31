@@ -8669,6 +8669,15 @@ pub fn view_on(handle: block::BlockHandle) -> Result<KernelUnaFS, MountError> {
 /// without that file, or whose file is not the kernel's. `Err`: what the disk answered ([`answer_of`]).
 pub fn read_beside(handle: block::BlockHandle, path: &str, max: usize) -> Result<Option<Vec<u8>>, wholefile_core::presence::Answer> {
     use wholefile_core::presence::Answer;
+    #[cfg(all(target_arch = "x86_64", feature = "ahciroot"))]
+    if let block::BlockHandle::Ahci { port } = handle {
+        // HALFSTORE (SR11115): half a copy of the system holds nobody's accounts.
+        match crate::install::unfinished_on_port(port) {
+            Ok(false) => {}
+            Ok(true) => return Ok(None),
+            Err(_) => return Err(Answer::Failed),
+        }
+    }
     let mut fs = view_on(handle).map_err(|e| answer_of(&e))?;
     let id = match fs.resolve_path(path) {
         Ok(id) => id,
