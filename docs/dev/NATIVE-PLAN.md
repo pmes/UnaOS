@@ -255,6 +255,8 @@ span measured before and after. FULL CURE: the transfer's end comes by
 interrupt and wakes the sleeping task; that is in the USB controller driver,
 a guarded file, so it needs the owner's leave when its turn comes.
 
+SAME BYTES, 2026-12-31: a rustc built from our tree (Linux, with LLVM, commit 2613d2a414) builds BOTH kernels equal to the released compiler's in every section that is loaded into memory; only the tool-name note and the symbol names' LLVM endings differ. Its 41 metadata files for the aarch64 kernel equal those written by the rustc hosted on the cloud's stand-in: 41 of 41.
+
 DECIDED (seat, 2026-12-31): THE TEMPORARY FOLDER. Today /var/tmp is shared by name, never emptied, and no program is told where it is. It becomes one folder per person (and one for nobody signed in), private to its owner, emptied at every boot, and a program asks the kernel for its path (a new START info word). Files builder, after calls 140 and 142.
 WRITTEN 2026-12-31: exec-nativefiles 60bbd6859: the six folder-relative calls, rename-new and the temporary folder (/var/tmp/<name>.<uid>, START info word 4). Booted in part on x86; one wrong error answer cured, that cure and call 145 and the reboot leg not booted yet. Not in the merged tree.
 
