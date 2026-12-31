@@ -64,7 +64,7 @@ DUP is final: 109 (handle, onto).
 | std layer on today's kernel; test program std-check | ON REMOTE f7deee8aa8 |
 | wanted call shapes 83-110 (next.rs) | ON REMOTE 7eefcd3757 |
 | threads, thread-locals, futex, allocator on anonymous memory, files on handles, processes, pipes, the three streams, environment | ON REMOTE exec-rmbp-native 0b87ce349c (compiles; NOT RUN) |
-| the test program for those: ONE build for every kernel stage, 42 checks, exact expected counts per set of calls present (all: 41 passed, 1 lacking) | ON REMOTE exec-rmbp-native a0748f0bf8; seen on the stand-in kernel only |
+| the test program for those: ONE build for every kernel stage, 42 checks, exact expected counts per set of calls present (all: 41 passed, 1 lacking) | ON REMOTE exec-rmbp-native 1425371933 (one std tree again, unwinding merged; the tip to boot); seen on the stand-in kernel only. std's OWN tests, once, before unwinding: 419 pass, 17 fail (12 needed unwinding), 35 ignored |
 | switch the target to static PIE | WRITTEN, ON REMOTE exec-rmbp-native 0da21c11f1 (not switched on; on the stand-in kernel both test programs run at a picked address, 41 / 1; only RELATIVE relocations); waits for our loader |
 
 ## 4. The compiler itself (cloud seat)
@@ -86,8 +86,8 @@ The road, from the bench planner's reading of the source
 | Step | Piece | Size | State |
 |---|---|---|---|
 | 0 | target lines for clang, LLVM, libc++ (+59 -8 in 12 of their files; exec-rmbp-llvmlibc 43f78500e5): WRITTEN, ON REMOTE, unbuilt. THE TREE'S OWN clang and lld built on Linux with the unaos target in it (libc++ in this tree needs clang 21 or later; no released clang knows unaos). An LLVM-sized build, for the bench machine | medium to large | BLOCKED: clang, cmake, ninja not on the bench machine (owner's yes) |
-| a | llvm-libc UnaOS part; a C hello linked for our target (cloud, exec-rmbp-llvmlibc), then booted (bench) | small to medium | the first libc.a for the target BUILDS with clang 18 (0 errors; `-D__unaos__` stands in for the target name until our own clang exists); not linked, not booted |
-| b1 | memory (LLVM's Scudo allocator on calls 95-97) | medium | WRITING (cloud) |
+| a | llvm-libc UnaOS part; a C hello linked for our target (cloud, exec-rmbp-llvmlibc), then booted (bench) | small to medium | A C HELLO IS LINKED for UnaOS from our crt1.o and libc.a (exec-rmbp-llvmlibc 3ec520d118; clang 18 with `-D__unaos__` standing in for the target name until our own clang exists). NOT BOOTED: needs calls 95-97 and the handle calls |
+| b1 | memory (LLVM's Scudo allocator on calls 95-97) | medium | WRITTEN, linked into the hello (reserves with no access, opens with protect); not booted |
 | b2 | files and stdio on the handle calls | large | PLANNED |
 | b3 | threads on calls 90-93 | medium to large | PLANNED |
 | t | THE TRIAL: one program, Rust main with two std threads calling a C function that uses a thread-local, malloc and a mutex from llvm-libc | small | WRITING (cloud) |
