@@ -10728,7 +10728,7 @@ test_selfbuild() {
     t0=$(date +%s)
     qemu-system-x86_64 -machine "${UNAOS_QEMU_MACHINE:-pc-q35-10.0}" -m "$mem" -smp "${UNAOS_SMP:-6}" -cpu "${UNAOS_CPU:-qemu64,+x2apic}" \
         ${UNAOS_SELFBUILD_KVM:+-enable-kvm} ${UNAOS_SELFBUILD_PREALLOC:+-mem-prealloc} -drive "if=pflash,unit=0,format=raw,readonly=on,file=${code}" -drive "if=pflash,unit=1,format=raw,file=${vcopy}" \
-        -drive "if=none,id=ssd,format=raw,snapshot=on,file=${card}" -device ide-hd,drive=ssd,bootindex=0 ${spare:+-drive "if=none,id=moves,format=raw,snapshot=on,file=${spare}" -device ide-hd,drive=moves} \
+        -drive "if=none,id=ssd,format=raw,snapshot=on,file=${card}" -device ide-hd,drive=ssd,bootindex=0 ${spare:+-drive "if=none,id=moves,format=raw,snapshot=on,file=${spare}" -device ide-hd,drive=moves,bus=ide.1} \
         -device isa-debug-exit,iobase=0xf4,iosize=0x04 -device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0 -nic none -qmp "tcp:127.0.0.1:${port},server,nowait" \
         -display none -serial "file:${log}" > "${tgt}/selfbuild-qemu.out" 2>&1 &
     qpid=$!
