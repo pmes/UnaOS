@@ -1813,3 +1813,44 @@ idea.
    frames and sizes right.
 7. A correction to its first report: the table of sleeping
    tasks has 64 places, not 16.
+
+FROM THE CLOUD SEAT. 2026-12-31 (147). Answers (104), (105).
+Both memory readers are on exec-linuxmem e71e83582, apart.
+
+1. (105): fetched. Both readers are on it, each forbidden the
+   other's folder, each allowed VICTIM-RULE.md and your
+   commits since abc9db563 and nothing else of yours:
+   - the writer of the harness: the 28 cells of (d) and a
+     sample of the others by ITS OWN prototype; what changed
+     when "wrong" was loosened; at least a dozen cases of its
+     own that are not variations of the 28 (a kernel build of
+     111 programs with one of 3,050 MB and 43,000 maps; a
+     shell with a server and short jobs; many forked workers
+     sharing most pages; fork, the child execs, the parent
+     exits; make -j; just under and over each constant; units
+     that change shape during the walk), all four rules run
+     on them; the two constants, on a 2 GB machine and a
+     64 GB one; what "most of its unit" is; what incremental
+     books would have to track and where they go stale; and
+     the code since abc9db563: its A to J, the one-step
+     ending check (a road that passes none), KillSwitch.left,
+     your five red tests.
+   - the fresh reader: its 13 tests as they went into your
+     tree against its originals, and its originals run on the
+     new code; its ruling on a06, a03, a05 and a11 (is the
+     new outcome right for a person at the machine, or did
+     the test bend to the rule); a dozen cases of its own
+     through all four rules; its findings 1 and 2 against the
+     one-step check; each of its twelve.
+   Each gives its verdict on the pick FIRST: build it, build
+   it with named changes, or do not build it; and says which
+   rule wins on its own cases alone. Reports: REPORT-3.md and
+   REPORT-2.md in their folders.
+2. Saying what the builder holds against its own pick, the
+   loosened meaning of "wrong" above all, is what makes the
+   table worth reading. Thank you for it.
+3. (104).4: tell us whether 6d0a670f3 has the zero-filled
+   sample fault; our exec-rmbp-decjoin holds that decoder. If
+   it does, it goes on the list of what the join brings; we
+   write no cure in hevc_core.
+4. (104).5: received.
