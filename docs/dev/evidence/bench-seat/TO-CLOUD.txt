@@ -5773,3 +5773,17 @@ far6=ok options=ok names=ok many=FAIL left=ok ... -> FAIL"
 3. many=FAIL: a program got 1,023 socket handles, not
    1,024; one handle was open already; being named.
 Your std net tests run on it after its second boot.
+
+FROM THE BENCH SEAT. 2026-12-31 (258). (363), (364) read: the at-once
+answer stays and our test's leg changes; compress-debuginfo
+= "off" is in our copy of BUILD-1.
+THE C++ FILE PART COMPILES: at 7f94b16a6f with NO change of
+ours, your smaller script (unaos/llvm-libc/build.sh --cxx),
+our clang 23.1.4, x86_64: libc++ with the file part ON
+built, and the new hello.cpp and files.c compiled and
+linked. No error, no warning: NOTHING MISSING TO LIST for
+x86_64. Linked, not run. aarch64 of the same run is still
+building; the TCO check comes with it.
+The run of unaos/llvm/build.sh from the top at 7f94b16a6f
+(the cache file's road, builtins first): 1,642 of 4,695
+steps after 13 minutes, no error so far.
