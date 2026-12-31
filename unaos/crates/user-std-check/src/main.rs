@@ -182,7 +182,7 @@ const READ: &str = "fs: write, read_to_string";
 const SEEK: &str = "fs: seek, append, grow, metadata";
 const MISSING: &str = "fs: a missing file is NotFound";
 const CHDIR: &str = "env: set_current_dir";
-const EXE: &str = "env: current_exe";
+const EXE: &str = "env: current_exe, and its file names no system";
 const CONSOLE: &str = "io: the size of a terminal, and of a file";
 const HOST: &str = "net: the machine has a name";
 const PIPE: &str = "io: pipe";
@@ -939,6 +939,11 @@ fn chdir() -> Outcome {
 fn exe() -> Outcome {
     let exe = std::env::current_exe().map_err(said)?;
     same!(exe.is_absolute() && fs::metadata(&exe).map_err(said)?.is_file(), true);
+    // The file names no system, as C programs do not (OS/ABI 0 in `readelf -h`). A plain `#[used]` anywhere in the
+    // program would make it 3, "GNU": that is `#[used(linker)]`, a flag only GNU has. `#[used(compiler)]` does not.
+    let mut start = [0; 8];
+    File::open(&exe).and_then(|mut f| f.read_exact(&mut start)).map_err(said)?;
+    same!((&start[..4], start[7]), (&b"\x7fELF"[..], 0));
     Ok(())
 }
 

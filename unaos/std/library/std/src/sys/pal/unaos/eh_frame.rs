@@ -13,7 +13,7 @@ static FINDER: Finder = Finder;
 
 /// A constructor, because it is what runs both in a program, also in one where a C library has its
 /// own `_start`, and in a loaded object. The number puts it before those that have none.
-#[used]
+#[used(compiler)]
 #[unsafe(link_section = ".init_array.00099")]
 static SET_FINDER: extern "C" fn() = set_finder;
 
