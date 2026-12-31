@@ -185,6 +185,11 @@ fn main() -> ExitCode {
         Ok(home) => println!("std-check: in {}", home.display()),
         Err(e) => println!("std-check: NO HOME FOLDER, so the fs checks will fail: {e}"),
     }
+    if holds(When::HomeNotUnafs) {
+        println!(
+            "std-check: the home folder is not on UnaFS (FAT?): the kernel cannot rename there, so three checks lack"
+        );
+    }
     if let Err(e) = fs::metadata(&child) {
         println!("std-check: NO CHILD PROGRAM, so the process checks will fail: {child}: {e}");
     }
