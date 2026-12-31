@@ -10,5 +10,9 @@ version = "0.1.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
 
+[features]
+# trial.cpp too: build.sh --cxx.
+cxx = []
+
 [profile.release]
 opt-level = "s"
