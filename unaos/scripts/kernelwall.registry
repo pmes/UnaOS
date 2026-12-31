@@ -196,7 +196,26 @@ file fs/exfat.rs KERNEL size=5313 mods=0 mentions=0 tokens=0 -- the exFAT filesy
 file fs/fat/replace.rs KERNEL size=82372 mods=5 mentions=0 tokens=0 ledger=SR10863 -- the FAT whole-file replace: chain swap, volume lock, reader fence, duplicate resolve, the busy fixture (filesystem)
 file fs/openobj.rs KERNEL size=17171 mods=0 mentions=0 tokens=0 ledger=SR10269 -- the open-object table: a descriptor holds the object it opened, not a name
 file fs/pathauth.rs KERNEL size=43215 mods=0 mentions=0 tokens=0 ledger=SR10692 -- the ring-3 path door: one body on both arches, always as the caller
-file elfwit.rs KERNEL size=7809 mods=0 mentions=0 tokens=0 ledger=SR11077 -- the native program loaders' self-tests (`tests nativepie`, `tests elfbss`)
+file arch/x86_64/linuxabi/echowit.rs WITNESS ledger=SR11056 -- `tests linuxecho`: what is typed is shown once
+file arch/x86_64/linuxabi/job.rs KERNEL size=1816 mods=0 mentions=0 tokens=0 ledger=SR11056 -- a terminal's foreground job, for Linux programs
+file arch/x86_64/linuxabi/jobwit.rs WITNESS ledger=SR11056 -- `tests linuxjobs`: Ctrl-C reaches the job that has the terminal
+file arch/x86_64/linuxabi/keys.rs KERNEL size=3139 mods=0 mentions=0 tokens=0 ledger=SR10899 -- a Linux program's keys, from the desktop's key road
+file arch/x86_64/linuxabi/lockkeys.rs WITNESS ledger=SR10899 -- `tests lockkeys`: no key reaches a program behind the lock screen
+file arch/x86_64/linuxabi/movecut.rs WITNESS ledger=SR11054 -- `tests movecut`: a move between two volumes, cut after each step
+file arch/x86_64/linuxabi/namewit.rs WITNESS ledger=SR11071 -- `tests linuxnames`: a name's kept answer and what makes it stale
+file arch/x86_64/linuxabi/roomwit.rs WITNESS ledger=SR11057 -- `tests linuxroom`: four cases of too little memory
+file arch/x86_64/linuxabi/spans.rs WITNESS ledger=SR10885 -- `tests writeyield`: what holds a core, by name
+file arch/x86_64/linuxabi/tty.rs KERNEL size=3690 mods=0 mentions=0 tokens=0 ledger=SR11056 -- a terminal's settings, for Linux programs
+file arch/x86_64/sleepwake.rs KERNEL size=1967 mods=0 mentions=0 tokens=0 ledger=SR11008 -- `tests sleepwake`: a sleeper is woken on another core
+file elfwit.rs KERNEL size=7974 mods=0 mentions=0 tokens=0 ledger=SR11077 -- the native program loaders' self-tests (`tests nativepie`, `tests elfbss`)
+file fs/indexbuildwit.rs WITNESS ledger=SR11069 -- `tests indexbuild`: the name index is built in short steps
+file fs/listbusy.rs WITNESS ledger=SR10792 -- `tests listbusy`: a listing that meets a busy disk is whole or busy
+file fs/ticketwit.rs WITNESS ledger=SR11050 -- `tests ticketwait`, `tests ticketrace`: the file system's ticket
+file prefs_queuewit.rs WITNESS ledger=SR11074 -- `tests savequeue`, `tests savecut`: the settings queue
+file seatwit.rs WITNESS ledger=SR11066 -- `tests compnodraw`, `tests logoutdisk`
+file steal.rs KERNEL size=3554 mods=0 mentions=0 tokens=0 ledger=SR11059 -- the time the host took from each core, beside the stall lines
+file video/quarry/busywit.rs WITNESS ledger=SR11068 -- `tests quarrybusy`: the drawing task never waits for a disk
+file video/quarry/savewit.rs WITNESS ledger=SR11073 -- `tests saveturn`, `tests settingsflow`: a save does not hold the drawing task
 file fs/pathwit.rs KERNEL size=60277 mods=0 mentions=0 tokens=0 ledger=SR10257 -- the path door's self-test (test images only)
 file fs/volbind.rs KERNEL size=6626 mods=0 mentions=0 tokens=0 ledger=SR10538 -- a removable volume is bound to the session present when it was connected
 file stacks.rs KERNEL size=6827 mods=0 mentions=0 tokens=0 ledger=SR10277 -- the kernel stack verdict: high-water and overrun of every task
