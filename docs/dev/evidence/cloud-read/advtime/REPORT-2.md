@@ -148,7 +148,10 @@ Both rest on files with about 3 KB of attributes, and on those only.
 
 ## Their suite, as I count it
 
-SUITE_COUNT
+**466 passed, 0 failed, 17 ignored**, the same as they say. The ignored ones: the eight probes of mine that wait for the format (a03 a04 a09 a11 b01 b02 b03 b04), six heavy
+enumerations meant for a release build, and three that are benches or make a volume. On the new code my originals of those eight still show the fault.
+The repository's workspace does not resolve offline here (`image` is missing), so this ran in a workspace cut from the merge commit: the crate and what it links, unchanged,
+its default features, the tree's lock. `unafs` was built at opt-level 2 with debug assertions and overflow checks on, since the plain debug build takes too long.
 
 ## The kernel side of 1, 7 and 8
 
