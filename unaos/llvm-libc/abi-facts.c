@@ -8,7 +8,7 @@
  * One line for each fact, in any order. Names are the kernel's (una-abi), also
  * where C has another one. Numbers are decimal and unsigned, 64 bits wide.
  *
- *   call <number> <name> args <n>
+ *   call <number> <name> args <n> <name1>,<name2>,...
  *   struct <name> size <n>
  *   field <struct>.<field> offset <n> size <n>
  *   const <NAME> <value>
@@ -21,8 +21,9 @@
 #include <unaos/param.h>
 #include <unaos/syscall.h>
 
-#define CALL(number, name, args)                                               \
-  printf("call %d " name " args %d\n", number, args)
+#define CALL(number, name, args, names)                                        \
+  printf("call %d " name " args %d%s\n", number, args,                         \
+         sizeof(names) > 1 ? " " names : "")
 #define STRUCT(type, name)                                                     \
   printf("struct " name " size %zu\n", sizeof(struct type))
 #define FIELD(type, field, name)                                               \
@@ -32,48 +33,48 @@
   printf("const " name " %llu\n", (unsigned long long)(value))
 
 int main(void) {
-  CALL(SYS_WRITE, "SYS_WRITE", 3);
-  CALL(SYS_EXIT, "SYS_EXIT", 1);
-  CALL(SYS_YIELD, "SYS_YIELD", 0);
-  CALL(SYS_SLEEP_MS, "SYS_SLEEP_MS", 1);
-  CALL(SYS_GETRANDOM, "SYS_GETRANDOM", 2);
-  CALL(SYS_WHOAMI, "SYS_WHOAMI", 2);
-  CALL(SYS_TIME, "SYS_TIME", 0);
-  CALL(SYS_KILL, "SYS_KILL", 1);
-  CALL(SYS_WAIT_PID, "SYS_WAIT_PID", 3);
-  CALL(SYS_SPAWN_REQ, "SYS_SPAWN_REQ", 2);
-  CALL(SYS_PIPE, "SYS_PIPE", 1);
-  CALL(SYS_POLL, "SYS_POLL", 3);
-  CALL(SYS_THREAD_EXIT, "SYS_THREAD_EXIT", 0);
-  CALL(SYS_THREAD_JOIN, "SYS_THREAD_JOIN", 1);
-  CALL(SYS_FUTEX, "SYS_FUTEX", 3);
-  CALL(SYS_THREAD_PTR, "SYS_THREAD_PTR", 2);
-  CALL(SYS_THREAD_START, "SYS_THREAD_START", 2);
-  CALL(SYS_FUTEX_WAIT_FOR, "SYS_FUTEX_WAIT_FOR", 3);
-  CALL(SYS_THREAD_DETACH, "SYS_THREAD_DETACH", 1);
-  CALL(SYS_QUERY_NUM, "SYS_QUERY_NUM", 1);
-  CALL(SYS_MAP, "SYS_MAP", 3);
-  CALL(SYS_UNMAP, "SYS_UNMAP", 2);
-  CALL(SYS_PROTECT, "SYS_PROTECT", 3);
-  CALL(SYS_MAP_FILE, "SYS_MAP_FILE", 4);
-  CALL(SYS_FILE_OPEN, "SYS_FILE_OPEN", 3);
-  CALL(SYS_FILE_READ, "SYS_FILE_READ", 4);
-  CALL(SYS_FILE_WRITE, "SYS_FILE_WRITE", 4);
-  CALL(SYS_FILE_SEEK, "SYS_FILE_SEEK", 3);
-  CALL(SYS_FILE_STAT, "SYS_FILE_STAT", 3);
-  CALL(SYS_PATH_STAT, "SYS_PATH_STAT", 4);
-  CALL(SYS_FILE_SET_LEN, "SYS_FILE_SET_LEN", 2);
-  CALL(SYS_FILE_SYNC, "SYS_FILE_SYNC", 1);
-  CALL(SYS_FILE_CLOSE, "SYS_FILE_CLOSE", 1);
-  CALL(SYS_FILE_DUP, "SYS_FILE_DUP", 2);
-  CALL(SYS_FOLDER_LIST, "SYS_FILE_LIST", 3);
-  CALL(SYS_FOLDER_MAKE, "SYS_FOLDER_MAKE", 2);
-  CALL(SYS_FOLDER_REMOVE, "SYS_FOLDER_REMOVE", 2);
-  CALL(SYS_PATH_RENAME, "SYS_PATH_RENAME", 4);
-  CALL(SYS_PATH_REMOVE, "SYS_PATH_REMOVE", 2);
-  CALL(SYS_CWD_GET, "SYS_FOLDER_GET", 2);
-  CALL(SYS_CWD_SET, "SYS_FOLDER_SET", 2);
-  CALL(SYS_START_INFO, "SYS_START_INFO", 3);
+  CALL(SYS_WRITE, "SYS_WRITE", 3, "fd,buf,len");
+  CALL(SYS_EXIT, "SYS_EXIT", 1, "status");
+  CALL(SYS_YIELD, "SYS_YIELD", 0, "");
+  CALL(SYS_SLEEP_MS, "SYS_SLEEP_MS", 1, "ms");
+  CALL(SYS_GETRANDOM, "SYS_GETRANDOM", 2, "buf,len");
+  CALL(SYS_WHOAMI, "SYS_WHOAMI", 2, "buf,len");
+  CALL(SYS_TIME, "SYS_TIME", 0, "");
+  CALL(SYS_KILL, "SYS_KILL", 1, "pid");
+  CALL(SYS_WAIT_PID, "SYS_WAIT_PID", 3, "pid,out_ptr,flags");
+  CALL(SYS_SPAWN_REQ, "SYS_SPAWN_REQ", 2, "req,len");
+  CALL(SYS_PIPE, "SYS_PIPE", 1, "out");
+  CALL(SYS_POLL, "SYS_POLL", 3, "items,count,ns");
+  CALL(SYS_THREAD_EXIT, "SYS_THREAD_EXIT", 0, "");
+  CALL(SYS_THREAD_JOIN, "SYS_THREAD_JOIN", 1, "handle");
+  CALL(SYS_FUTEX, "SYS_FUTEX", 3, "uaddr,op,val");
+  CALL(SYS_THREAD_PTR, "SYS_THREAD_PTR", 2, "op,value");
+  CALL(SYS_THREAD_START, "SYS_THREAD_START", 2, "desc,len");
+  CALL(SYS_FUTEX_WAIT_FOR, "SYS_FUTEX_WAIT_FOR", 3, "addr,expected,ns");
+  CALL(SYS_THREAD_DETACH, "SYS_THREAD_DETACH", 1, "handle");
+  CALL(SYS_QUERY_NUM, "SYS_QUERY_NUM", 1, "what");
+  CALL(SYS_MAP, "SYS_MAP", 3, "addr,len,prot");
+  CALL(SYS_UNMAP, "SYS_UNMAP", 2, "addr,len");
+  CALL(SYS_PROTECT, "SYS_PROTECT", 3, "addr,len,prot");
+  CALL(SYS_MAP_FILE, "SYS_MAP_FILE", 4, "handle,offset,len,prot");
+  CALL(SYS_FILE_OPEN, "SYS_FILE_OPEN", 3, "path,path_len,flags");
+  CALL(SYS_FILE_READ, "SYS_FILE_READ", 4, "handle,buf,len,offset");
+  CALL(SYS_FILE_WRITE, "SYS_FILE_WRITE", 4, "handle,buf,len,offset");
+  CALL(SYS_FILE_SEEK, "SYS_FILE_SEEK", 3, "handle,offset,whence");
+  CALL(SYS_FILE_STAT, "SYS_FILE_STAT", 3, "handle,out,len");
+  CALL(SYS_PATH_STAT, "SYS_PATH_STAT", 4, "path,path_len,out,len");
+  CALL(SYS_FILE_SET_LEN, "SYS_FILE_SET_LEN", 2, "handle,len");
+  CALL(SYS_FILE_SYNC, "SYS_FILE_SYNC", 1, "handle");
+  CALL(SYS_FILE_CLOSE, "SYS_FILE_CLOSE", 1, "handle");
+  CALL(SYS_FILE_DUP, "SYS_FILE_DUP", 2, "handle,onto");
+  CALL(SYS_FOLDER_LIST, "SYS_FILE_LIST", 3, "handle,buf,len");
+  CALL(SYS_FOLDER_MAKE, "SYS_FOLDER_MAKE", 2, "path,path_len");
+  CALL(SYS_FOLDER_REMOVE, "SYS_FOLDER_REMOVE", 2, "path,path_len");
+  CALL(SYS_PATH_RENAME, "SYS_PATH_RENAME", 4, "from,from_len,to,to_len");
+  CALL(SYS_PATH_REMOVE, "SYS_PATH_REMOVE", 2, "path,path_len");
+  CALL(SYS_CWD_GET, "SYS_FOLDER_GET", 2, "buf,len");
+  CALL(SYS_CWD_SET, "SYS_FOLDER_SET", 2, "path,path_len");
+  CALL(SYS_START_INFO, "SYS_START_INFO", 3, "which,buf,len");
 
   STRUCT(unaos_wait_status, "WaitStatus");
   FIELD(unaos_wait_status, kind, "WaitStatus.kind");
