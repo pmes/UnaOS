@@ -135,6 +135,24 @@ pub fn boot_ns() -> u64 {
     clockcore::ns()
 }
 
+/// NATIVETHREADS (`progstat`): the clock the time of programs is counted on, on one timeline for all cores, and its ticks in
+/// nanoseconds.
+pub fn run_clock() -> u64 {
+    clockcore::tsc_global()
+}
+pub fn run_ns(ticks: u64) -> u64 {
+    (ticks as u128 * 1_000_000_000 / apic::tsc_hz().max(1) as u128) as u64
+}
+pub const CORES_MAX: usize = gdt::MAX_CPUS;
+/// The slot of a program's row: the same number here.
+pub fn row_slot(row: usize) -> usize {
+    row
+}
+/// The other way; `None` for no slot.
+pub fn slot_row(slot: usize) -> Option<usize> {
+    (slot != crate::usermem::SLOT_NONE).then(|| slot)
+}
+
 /// Convert a millisecond duration to local-APIC timer ticks for `sched::sleep_ms`. The heartbeat is
 /// calibrated to `apic::TICK_HZ` (1000 Hz), so one tick is one millisecond and this is `ms *
 /// TICK_HZ / 1000`. Deriving it from `TICK_HZ` (rather than returning `ms` outright) keeps the

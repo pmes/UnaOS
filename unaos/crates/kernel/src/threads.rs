@@ -168,6 +168,14 @@ pub fn sys_query_num(what: u64) -> i64 {
         QUERY_TID => sched::current_id().unwrap_or(0) as i64,
         #[cfg(target_arch = "aarch64")]
         QUERY_HWCAP | QUERY_HWCAP2 => crate::arch::cpufeat::hwcap((what - QUERY_HWCAP) as usize),
+        QUERY_CPU_NS | QUERY_PEAK_BYTES => {
+            let slot = crate::usermem::caller_slot();
+            match crate::arch::slot_row(slot) {
+                None => ENOTSUP, // the window that programs without an address space of their own share
+                Some(row) if what == QUERY_CPU_NS => crate::progstat::cpu_ns(row) as i64,
+                Some(_) => crate::usermem::peak(slot) as i64,
+            }
+        }
         _ => EINVAL,
     }
 }

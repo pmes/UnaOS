@@ -7,8 +7,9 @@
 // (una-abi's WAITPID block). `tests waitpid` launches it and reads its exit status. argv[1] picks the part it plays:
 //
 //   io, and its children: io.rs
-//   legs          the parent: every leg below, one `[waitpid] leg=...` line each, then exit(ran << 15 | passed)
+//   legs          the parent: every leg below, one `[waitpid] leg=...` line each, then exit(ran << 16 | passed)
 //   exit <hex>    end with that value
+//   spend <how>   use SPEND_BYTES and SPEND_NS, say so, and end as `how` says with a second thread still running
 //   nap <ms> <hex>   sleep, then end with that value
 //   hang          sleep again and again; only a kill ends it
 //   fault         store through a null pointer
@@ -25,7 +26,8 @@ use core::sync::atomic::{AtomicU64, Ordering};
 use una_abi::{
     SpawnArg, WaitStatus, EACCES, EAGAIN, ECHILD, EFAULT, EINVAL, SPAWN_PIPE, SYS_EXIT, SYS_GETINFO, SYS_KILL, SYS_PIPE_READ,
     SYS_SLEEP_MS, SYS_SPAWN_PATH, SYS_THREAD_JOIN, SYS_QUERY_NUM, SYS_THREAD_START, SYS_WAIT_PID, SYS_WRITE, SYS_YIELD, WAIT_EXITED,
-    QUERY_BOOT_NS, WAIT_FAULTED, WAIT_KILLED, WAIT_NOHANG,
+    PROT_READ, PROT_WRITE, QUERY_BOOT_NS, QUERY_CPU_NS, QUERY_PEAK_BYTES, SYS_MAP, SYS_UNMAP, WAIT_FAULTED, WAIT_KILLED, WAIT_NOHANG,
+    WAIT_USAGE, WaitUsage,
 };
 
 #[cfg(target_arch = "aarch64")]
@@ -286,7 +288,7 @@ fn leg_pointer() -> Leg {
 /// A flag the call does not define is refused and collects nothing.
 fn leg_flags() -> Leg {
     let pid = child(b"flags", &[b"exit", b"a"], 0)?;
-    let (a, b) = (wait(pid, 1 << 1), wait(pid, WAIT_NOHANG | 1 << 63));
+    let (a, b) = (wait(pid, 1 << 2), wait(pid, WAIT_NOHANG | 1 << 63));
     say(b"flags", b"unknown", pid, &a);
     let r = wait(pid, 0);
     say(b"flags", b"good", pid, &r);
@@ -382,6 +384,100 @@ fn leg_relay() -> Leg {
     Some(knew == ROUNDS && whole == ROUNDS)
 }
 
+/// What a `spend` child uses at least.
+const SPEND_BYTES: u64 = 8 << 20;
+const SPEND_NS: u64 = 400_000_000;
+/// More than a child of this program that does nothing uses.
+const LITTLE_NS: u64 = SPEND_NS / 2;
+
+/// SYS_WAIT_PID with WAIT_USAGE.
+fn wait_usage(pid: i64) -> (i64, WaitUsage) {
+    let mut u = WaitUsage { status: UNSET, cpu_ns: u64::MAX, peak_bytes: u64::MAX };
+    let rc = sys(SYS_WAIT_PID, pid as u64, &mut u as *mut WaitUsage as u64, WAIT_USAGE, 0);
+    // SAFETY: `u` is a live local; read as the kernel left it.
+    (rc, unsafe { core::ptr::read_volatile(&u) })
+}
+
+/// What a child used is told however it ended: by itself, killed, by a fault, each with two threads running; and one that did
+/// nothing, started after them, has nothing of theirs.
+fn leg_usage() -> Leg {
+    let mut ok = true;
+    for (how, kind, code) in [(&b"exit"[..], WAIT_EXITED, 12), (b"kill", WAIT_KILLED, 0), (b"fault", WAIT_FAULTED, NULL_STORE)] {
+        let t = now();
+        let pid = child(b"usage", &[b"spend", how], SPAWN_PIPE)?;
+        let mut b = [0u8; 1];
+        let told = loop {
+            match sys(SYS_PIPE_READ, pid as u64, b.as_mut_ptr() as u64, 1, 0) {
+                EAGAIN if now() - t < 30_000_000_000 => nap(5),
+                n => break n == 1 && b[0] == b'+',
+            }
+        };
+        if how == b"kill" && sys(SYS_KILL, pid as u64, 0, 0, 0) != 0 {
+            return None;
+        }
+        let r = wait_usage(pid);
+        let wall = now() - t;
+        ok &= told && is(&(r.0, r.1.status), kind, code) && usage_line(how, &r.1, wall)
+            && r.1.cpu_ns >= SPEND_NS && r.1.cpu_ns <= 2 * wall && r.1.peak_bytes >= SPEND_BYTES && r.1.peak_bytes < 4 * SPEND_BYTES;
+    }
+    let t = now();
+    let pid = child(b"usage", &[b"exit", b"0"], 0)?;
+    let r = wait_usage(pid);
+    ok &= is(&(r.0, r.1.status), WAIT_EXITED, 0) && usage_line(b"little", &r.1, now() - t)
+        && r.1.cpu_ns > 0 && r.1.cpu_ns < LITTLE_NS && r.1.peak_bytes > 0 && r.1.peak_bytes < SPEND_BYTES;
+    Some(ok)
+}
+fn usage_line(how: &[u8], u: &WaitUsage, wall: u64) -> bool {
+    Line::new().put(b"[waitpid] leg=usage step=").put(how).put(b" cpu_ns=").dec(u.cpu_ns as i64).put(b" wall_ns=").dec(wall as i64)
+        .put(b" peak_bytes=").dec(u.peak_bytes as i64).flush();
+    true
+}
+
+fn query(what: u64) -> i64 {
+    sys(SYS_QUERY_NUM, what, 0, 0, 0)
+}
+
+extern "C" fn spin(_: u64) -> ! {
+    STARTED.store(1, Ordering::Release);
+    loop {
+        query(QUERY_CPU_NS);
+    }
+}
+
+/// The `spend` child: '+' when its own numbers are as they must be: the peak stays when the memory went back, the time never
+/// goes back.
+fn spend(how: &[u8]) -> ! {
+    let m = sys(SYS_MAP, 0, SPEND_BYTES, PROT_READ | PROT_WRITE, 0);
+    if m < 0 {
+        exit(COULD_NOT);
+    }
+    for at in (0..SPEND_BYTES).step_by(4096) {
+        // SAFETY: inside the map made above.
+        unsafe { core::ptr::write_volatile((m as u64 + at) as *mut u8, 1) };
+    }
+    let mut good = sys(SYS_UNMAP, m as u64, SPEND_BYTES, 0, 0) == 0 && query(QUERY_PEAK_BYTES) >= SPEND_BYTES as i64;
+    good &= thread(spin, 0) >= 0;
+    let mut was = 0;
+    while was < SPEND_NS as i64 {
+        let t = query(QUERY_CPU_NS);
+        good &= t >= was;
+        if t < was {
+            break;
+        }
+        was = t;
+    }
+    sys(SYS_WRITE, CONSOLE, if good { b"+" } else { b"-" }.as_ptr() as u64, 1, 0);
+    match how {
+        b"exit" => exit(12),
+        b"fault" => {
+            // SAFETY: none; the store faults, which is this child's part.
+            unsafe { core::ptr::write_volatile(core::hint::black_box(0usize) as *mut u32, 1) };
+            exit(COULD_NOT)
+        }
+        _ => spin(0),
+    }
+}
+
 // The legs in the order of their bits in the exit status; `tests waitpid` names them in the same order.
 const ZERO: usize = 0;
 const BIGCODE: usize = 1;
@@ -398,7 +494,8 @@ const PIPE: usize = 11;
 const THREADS: usize = 12;
 const LEAVE: usize = 13;
 const RELAY: usize = 14;
-const LEGS: usize = 15;
+const USAGE: usize = 15;
+const LEGS: usize = 16;
 
 fn legs() -> ! {
     let mut out: [Leg; LEGS] = [None; LEGS];
@@ -415,12 +512,13 @@ fn legs() -> ! {
     out[THREADS] = leg_threads();
     out[LEAVE] = leg_leave();
     out[RELAY] = leg_relay();
+    out[USAGE] = leg_usage();
     let (mut ran, mut passed) = (0u64, 0u64);
     for (i, l) in out.iter().enumerate() {
         ran |= (l.is_some() as u64) << i;
         passed |= (*l == Some(true)) as u64 * (1 << i);
     }
-    exit(ran << 15 | passed)
+    exit(ran << 16 | passed)
 }
 
 const STACK: usize = 16 * 1024;
@@ -469,6 +567,7 @@ extern "C" fn main_entry() -> ! {
             nap(arg(2).iter().fold(0, |v, &c| v * 10 + (c - b'0') as u64));
             exit(unhex(arg(3)))
         }
+        b"spend" => spend(arg(2)),
         b"hang" => loop {
             nap(50);
         },

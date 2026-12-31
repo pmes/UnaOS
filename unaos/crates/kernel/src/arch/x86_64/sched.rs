@@ -2893,6 +2893,20 @@ fn cr3_slot(cr3: u64) -> Option<usize> {
     (0..crate::arch::memory::user_slots()).find(|&s| crate::arch::memory::slot_known(s) && crate::arch::memory::slot_cr3(s) == cr3)
 }
 
+/// NATIVETHREADS: [`cr3_slot`] for every dispatch: the last root of each core and its slot. A slot's root never changes.
+fn row_of(cpu: usize, cr3: u64) -> Option<usize> {
+    static LAST: [(AtomicU64, AtomicUsize); MAX_CPUS] = [const { (AtomicU64::new(0), AtomicUsize::new(0)) }; MAX_CPUS];
+    if cr3 == 0 {
+        return None;
+    }
+    let (root, slot) = &LAST[cpu];
+    if root.load(Ordering::Relaxed) != cr3 {
+        slot.store(cr3_slot(cr3)?, Ordering::Relaxed);
+        root.store(cr3, Ordering::Relaxed);
+    }
+    Some(slot.load(Ordering::Relaxed))
+}
+
 /// WINX-7: claim one extra hold on the address space `cr3` — called by the syscall layer BEFORE it
 /// spawns a thread into that space, so the slot cannot be torn down in the window between the
 /// decision to spawn and the new task's first dispatch. Not idempotent, and
@@ -2925,6 +2939,7 @@ fn user_space_release(cr3: u64, id: u64, program: u64) { // APPFAULT (B700): `id
         // Not one of ours (a CR3 that is not a live slot root — nothing to free, nothing to count).
         return;
     };
+    crate::progstat::leave(percpu::this_cpu().cpu_index as usize, s);
     let mut cur = USER_SPACE_REFS[s].load(Ordering::Acquire);
     loop {
         if cur == 0 {
@@ -6259,6 +6274,9 @@ fn run() -> ! {
                 // R1/M3: the same reading is also PUBLISHED (`run_t0`), which is what lets this core
                 // read its own in-flight span before the switch back closes it. Cleared by the fold
                 // below, so while it is set the span it anchors is provably not yet banked.
+                if let Some(s) = row_of(cpu, unsafe { (*raw).user_cr3 }) {
+                    crate::progstat::on(cpu, s);
+                }
                 let busy_t0 = crate::arch::now_cycles();
                 ACCT[cpu].run_t0.store(busy_t0, Ordering::Relaxed);
                 unsafe {
@@ -6280,6 +6298,7 @@ fn run() -> ! {
                 // Anything that balances against these numbers must know that ISR load is invisible
                 // here. Documented in `scheduler.md` under the SCHEDLOAD-X86 limits.
                 ACCT[cpu].account(crate::arch::now_cycles().wrapping_sub(busy_t0), 0);
+                crate::progstat::off(cpu);
 
                 // RENDSTACK — read the guard span of the task that JUST RAN, here and not at the
                 // next dispatch. This is the tightest moment the check can be taken: the dip that

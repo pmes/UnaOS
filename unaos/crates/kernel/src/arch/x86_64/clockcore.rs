@@ -62,7 +62,7 @@ fn rdtsc() -> u64 {
 /// This core's TSC on the BSP's timeline. Uncorrected unless an AP measured out of sync (and then
 /// only after every core's per-CPU block exists — `OFFS_APPLY` is set after SMP bring-up).
 #[inline]
-fn tsc_global() -> u64 {
+pub fn tsc_global() -> u64 {
     let t = rdtsc();
     if OFFS_APPLY.load(Relaxed) {
         let cpu = crate::arch::percpu::this_cpu().cpu_index as usize;

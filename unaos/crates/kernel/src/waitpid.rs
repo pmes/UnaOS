@@ -39,6 +39,8 @@ struct Record {
     pid: u64,
     /// How the child ended, once known.
     how: Option<(u32, u64)>,
+    /// Its processor time in ns and the most bytes it had charged at once, from its address space's end on.
+    used: (u64, u64),
     /// The child is gone; `how` stands.
     over: bool,
     /// Whose memory budget holds this record: the parent's slot and its charge generation.
@@ -131,7 +133,7 @@ pub fn open(parent: Tenant) -> Result<u64, i64> {
         return Err(usermem::refuse_after(grant, Why::Heap, What::Table));
     }
     let token = NEXT_TOKEN.fetch_add(1, Ordering::Relaxed);
-    let r = Record { token, parent, child: None, pid: 0, how: None, over: false, slot, sgen: grant.sgen(), next: None };
+    let r = Record { token, parent, child: None, pid: 0, how: None, used: (0, 0), over: false, slot, sgen: grant.sgen(), next: None };
     // SAFETY: `p` is a fresh allocation of `Record`'s own layout from the global allocator, written before it is owned.
     let mut r = unsafe {
         p.write(r);
@@ -210,8 +212,14 @@ pub fn ended(child: Tenant) {
     }
 }
 
-/// `parent`'s address space is being torn down: nobody can ask for its children any more.
+/// `parent`'s address space is being torn down: nobody can ask for its children any more, and what it used itself is known.
 pub fn parent_gone(parent: Tenant) {
+    let used = crate::progstat::take(parent.0);
+    with(|h| {
+        if let Some(r) = find(h, |r| r.child == Some(parent) && !r.over) {
+            r.used = used;
+        }
+    });
     crate::stop::gone(parent);
     let n = free(with(|h| unlink(h, |r| r.parent == parent)));
     DROPPED.fetch_add(n, Ordering::AcqRel);
@@ -223,13 +231,14 @@ pub enum Look {
     /// No uncollected child of the caller has that pid.
     NotMine,
     Running,
-    Ended(u32, u64),
+    /// How: the kind and the code. What it used: processor time in ns, bytes at the most.
+    Ended(u32, u64, (u64, u64)),
 }
 
 pub fn look(parent: Tenant, pid: u64) -> Look {
     with(|h| match find(h, |r| r.pid == pid && pid != 0 && r.parent == parent) {
         None => Look::NotMine,
-        Some(Record { over: true, how: Some((kind, code)), .. }) => Look::Ended(*kind, *code),
+        Some(Record { over: true, how: Some((kind, code)), used, .. }) => Look::Ended(*kind, *code, *used),
         Some(_) => Look::Running,
     })
 }
@@ -259,12 +268,18 @@ pub fn wake_killed() -> u32 {
     (0..SLEEPERS.hwm()).filter_map(|i| SLEEPERS.peek(i)).map(|q| q.wake_killed()).sum()
 }
 
-/// `SYS_WAIT_PID`'s record as the caller reads it.
-pub fn bytes(kind: u32, code: u64) -> [u8; core::mem::size_of::<una_abi::WaitStatus>()] {
+/// `SYS_WAIT_PID`'s record as the caller reads it: a `WaitUsage`, whose first [`record_len`] bytes are written.
+pub fn bytes(kind: u32, code: u64, used: (u64, u64)) -> [u8; core::mem::size_of::<una_abi::WaitUsage>()] {
     use core::mem::offset_of;
-    use una_abi::WaitStatus;
-    let mut b = [0; core::mem::size_of::<WaitStatus>()];
+    use una_abi::{WaitStatus, WaitUsage};
+    let mut b = [0; core::mem::size_of::<WaitUsage>()];
     b[offset_of!(WaitStatus, kind)..][..4].copy_from_slice(&kind.to_le_bytes());
     b[offset_of!(WaitStatus, code)..][..8].copy_from_slice(&code.to_le_bytes());
+    b[offset_of!(WaitUsage, cpu_ns)..][..8].copy_from_slice(&used.0.to_le_bytes());
+    b[offset_of!(WaitUsage, peak_bytes)..][..8].copy_from_slice(&used.1.to_le_bytes());
     b
+}
+/// How much of it a call with `flags` asked for.
+pub fn record_len(flags: u64) -> usize {
+    if flags & una_abi::WAIT_USAGE != 0 { core::mem::size_of::<una_abi::WaitUsage>() } else { core::mem::size_of::<una_abi::WaitStatus>() }
 }
