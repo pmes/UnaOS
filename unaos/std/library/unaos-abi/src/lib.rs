@@ -496,7 +496,8 @@ pub struct FileTimes {
 }
 
 /// What `SYS_WALL_TIME` writes: the time since 1970, UTC. The kernel answers also when nobody has
-/// told it the time: then it is the time since the machine started, and `flags` says `WALL_NOT_SET`.
+/// told it the time: then it is the time since the machine started, and `flags` says
+/// `WALL_NOT_SET`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct WallTime {

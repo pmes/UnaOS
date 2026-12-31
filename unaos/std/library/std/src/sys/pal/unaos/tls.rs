@@ -132,8 +132,9 @@ pub unsafe fn init(at: *mut u8) -> u64 {
 /// Give up what loaders of shared objects keep for this thread, and run the destructors in there.
 ///
 /// A loader has one word of the thread for itself, the one that the processor's ELF rules give
-/// it: the second from the thread pointer on x86_64, the first on aarch64. If it is not zero it points to a
-/// structure that begins with a function, to be called with this pointer until the word is zero.
+/// it: the second from the thread pointer on x86_64, the first on aarch64. If it is not
+/// zero it points to a structure that begins with a function, to be called with this pointer until
+/// the word is zero.
 ///
 /// # Safety
 /// The thread ends, and nothing borrows thread-local data of loaded objects any more.
