@@ -1,0 +1,47 @@
+6,15c6,15
+< #[path = "../../../kernel/src/arch/x86_64/linuxabi/cow.rs"] pub mod cow;
+< #[path = "../../../kernel/src/arch/x86_64/linuxabi/fd.rs"] pub mod fd;
+< #[path = "../../../kernel/src/arch/x86_64/linuxabi/lines.rs"] pub mod lines;
+< #[path = "../../../kernel/src/arch/x86_64/linuxabi/memcard.rs"] pub mod memcard;
+< #[path = "../../../kernel/src/arch/x86_64/linuxabi/oom.rs"] pub mod oom;
+< #[path = "../../../kernel/src/arch/x86_64/linuxabi/pages.rs"] pub mod pages;
+< #[path = "../../../kernel/src/arch/x86_64/linuxabi/space.rs"] mod space;
+< #[path = "../../../kernel/src/arch/x86_64/linuxabi/table.rs"] mod table;
+< #[path = "../../../kernel/src/arch/x86_64/linuxabi/thread.rs"] pub mod thread;
+< #[path = "../../../kernel/src/arch/x86_64/linuxabi/vm.rs"] pub mod vm;
+---
+> #[path = "cow_copy.rs"] pub mod cow;
+> #[path = "/home/user/exec/advmem/unaos/crates/kernel/src/arch/x86_64/linuxabi/fd.rs"] pub mod fd;
+> #[path = "/home/user/exec/advmem/unaos/crates/kernel/src/arch/x86_64/linuxabi/lines.rs"] pub mod lines;
+> #[path = "/home/user/exec/advmem/unaos/crates/kernel/src/arch/x86_64/linuxabi/memcard.rs"] pub mod memcard;
+> #[path = "/home/user/exec/advmem/unaos/crates/kernel/src/arch/x86_64/linuxabi/oom.rs"] pub mod oom;
+> #[path = "/home/user/exec/advmem/unaos/crates/kernel/src/arch/x86_64/linuxabi/pages.rs"] pub mod pages;
+> #[path = "/home/user/exec/advmem/unaos/crates/kernel/src/arch/x86_64/linuxabi/space.rs"] mod space;
+> #[path = "/home/user/exec/advmem/unaos/crates/kernel/src/arch/x86_64/linuxabi/table.rs"] mod table;
+> #[path = "/home/user/exec/advmem/unaos/crates/kernel/src/arch/x86_64/linuxabi/thread.rs"] pub mod thread;
+> #[path = "/home/user/exec/advmem/unaos/crates/kernel/src/arch/x86_64/linuxabi/vm.rs"] pub mod vm;
+44c44
+< pub mod remap { pub fn forget_key(_: u64) {} }
+---
+> #[path = "/home/user/exec/advmem/unaos/crates/kernel/src/arch/x86_64/linuxabi/remap.rs"] pub mod remap;
+76a77,78
+> pub fn holders_of(f: u64) -> u32 { cow::holders(f) } // the second read: a reader for the test
+> pub fn is_kept(f: u64) -> bool { cow::kept_mark(f) }
+45c45
+< static NEXT: AtomicU64 = AtomicU64::new(100);
+---
+> static NEXT: AtomicU64 = AtomicU64::new(1 << 32); // second read: was 100, which a process number reaches
+164c164
+< #[path = "../../kernel/src/frames.rs"]
+---
+> #[path = "/home/user/exec/advmem/unaos/crates/kernel/src/frames.rs"]
+166c166
+< #[path = "../../kernel/src/usermem.rs"]
+---
+> #[path = "/home/user/exec/advmem/unaos/crates/kernel/src/usermem.rs"]
+169,170c169,170
+< mod memtests;
+< pub use memtests::others;
+---
+> #[macro_use] mod mine; mod rounds; mod originals;
+> pub use mine::others;

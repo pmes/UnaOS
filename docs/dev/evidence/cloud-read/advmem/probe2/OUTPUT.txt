@@ -1,0 +1,132 @@
+### the second read's probes (rounds.rs)
+test rounds::books2 ...    40 rounds x 4,000 calls, by kind [11483, 11387, 11405, 11428, 11650, 11363, 11509, 11231, 11399, 11356, 11514, 11368, 11551, 11356]: pages, tables' frames, budget, free bytes and idle count right; sizes against frames differ by at most 15995 bytes (rounding); kernel heap over the start 1136 bytes
+test rounds::r01_a_writer_as_fast_as_the_shell ...    BAD   one call of drain_out gave 5097984 lines before it returned (it returned only because the writer stopped at 5,000,000); before the cure one call took at most what the buffer held, 131,072
+test rounds::r01_one_program_pushes_out_anothers_words ...    BAD   program A wrote 280 KiB before the shell looked: B's line shown=false, 159744 bytes of A's left, nothing says that some went
+test rounds::r01_the_echo_of_a_typed_line ...    BAD   after Enter the shell shows []; after the program's next line ["hello\nanswer"]
+test rounds::r03_a_program_that_never_waits_stops_every_fork ...    BAD   after 4096 children of `bad` that nobody waited for, `good` (which has none) is answered Some(11)
+      and when `bad` ends: Some(0)
+test rounds::r03_children_of_a_program_that_faults ...    BAD   its live child still names the dead one as parent (ppid=2, want 1); ended, it is a zombie of nobody: root's wait finds (false, None), pid 3 stays to the run's end
+test rounds::r03_orphans_stay_when_the_first_process_does_not_wait ...    BAD   4096 grandchildren whose parent had ended, `make` waits only for its own: fork is answered Some(11) until the run ends
+test rounds::r05_one_past_the_limit_by_every_call ...    HOLDS stopped at 65530 ranges, 65530 after [("mprotect a middle", -12), ("mmap", -12), ("mmap fixed in a middle", -12), ("mremap a middle away", -12), ("brk", 1099528404992)]; with 1 MB of kernel heap left whole ranges go (0) and all of it (0); end 0x10300000000
+test rounds::r06_the_floor_is_kept_and_who_pays ...    heap under its floor because of one program's pipes: another program's mmap answers -12, its pipe is refused, and nobody is ended for it (0 ended)
+test rounds::r07_a_large_program_hides_behind_idle_children ...    BAD   hog holds 1,100 MB and has 11 idle children: its size is 93 MB, cargo's 280; ended first: ["cargo"]
+test rounds::r07_a_parent_of_short_children_shrinks ...    BAD   it holds 300 MB of its own throughout; the size that the card and Activity read, after 0..4 children that came and went: [300, 150, 0, 0, 0] MB; reckoned again: 300
+test rounds::r07_a_program_in_a_call_keeps_its_old_size ...    BAD   rustc holds 260 MB and is in a read of a file: ended first ["cargo"] (rustc 0 MB, small 100 MB, cargo 0 MB)
+test rounds::r07_one_file_mapped_many_times ...    BAD   5 maps of one 900 MB file, all read; 3185 MB of 4,096 are free; one more page of its own: resolved=false, terminal: "reader was stopped: the memory for programs is full. It held 1,313 MB."
+test rounds::r07_pipes_of_a_dead_maker ...    BAD   512 full pipes, 32 MB of kernel heap, live on in the child, whose size is 4 KB
+test rounds::r07_the_card_names_the_wrong_one ...    BAD   make holds 300 MB, other 60, f 50: "Memory is almost full: other is using 60 MB of 511 MB."
+test rounds::r07_the_shared_mapping_nobody_answers_for ...    BAD   1,000 MB shared by 12 programs: ended in order ["cargo", "small"]; freed in all 0 MB
+test rounds::r08_exec_when_the_caller_is_all_there_is ...    HOLDS nine programs of 56 MB fill memory, a shell starts another: 128 of 128 stack pages, 1 ended for it
+test rounds::r08_the_page_map_of_an_image ...    a program of 64 MiB: 1763 KB of kernel heap while it is loaded (the floor is 32,768 KB)
+   a static PIE whose .bss is 1 GiB, a file of 5 KB: 28232 KB of kernel heap while it is loaded (the floor is 32,768 KB)
+test rounds::r10_how_long_everyone_waits ...    HOLDS the disk is away for ten minutes: after 30 s the small program's page came=true, second ended=false, small ended=false
+test rounds::r13_a_program_whose_lock_is_lost ...    a dead program whose lock nobody gives back holds 300 MB: the next page came after 31 s, resolved=false, ended: second=false small=true
+test rounds::r14_whole_pieces_while_two_grow_together ...    a large program (3352 MB) ended beside one of 209 MB that grew at the same time: free 3879 MB, in whole pieces 518 MB (the reserve is 512)
+test rounds::r_work_without_a_pause ...    3,050 MB: reckoning its size 22.678365ms
+   fork 92.301397ms
+   sweep of the child 24.701079ms
+   munmap of all 114.371985ms (0 pages left)
+test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 12.16s
+
+### the first read's probes on the new code (originals.rs)
+== tables: a program that owns page tables and no pages
+   before
+      pid=1 cargo      pages=300 MB, tables=0 MB, size=300 MB
+      pid=2 small      pages=0 MB, tables=0 MB, size=0 MB
+      pool in use=300 MB, room for Linux=1234 MB, free=1746 MB
+   after 228864 touches, each given back with madvise(DONTNEED)
+      pid=1 cargo      pages=300 MB, tables=0 MB, size=300 MB
+      pid=2 small      pages=0 MB, tables=0 MB, size=0 MB
+      pid=3 hog        pages=0 MB, tables=0 MB, size=0 MB
+      pool in use=300 MB, room for Linux=1234 MB, free=1746 MB
+   munmap of all of it: 0
+   after munmap
+      pid=1 cargo      pages=300 MB, tables=0 MB, size=300 MB
+      pid=2 small      pages=0 MB, tables=0 MB, size=0 MB
+      pid=3 hog        pages=0 MB, tables=0 MB, size=0 MB
+      pool in use=300 MB, room for Linux=1234 MB, free=1746 MB
+thread 'originals::o_tables' (16009) panicked at src/originals.rs:18:65:
+assertion failed: touch(&hog2, va)
+test originals::o_tables ... FAILED
+== reuse: the top table of a zombie nobody waited for
+   child pid=2 pml4=0x103fbf8000 exits; its parent does not wait; 60 ms pass
+   zombie still in the table: false
+   next child pid=3 pml4=0x103fbf8000 (same frame: true)
+   the kernel asks `who is running` while pid=3 runs -> pid=3 live=true freed=false
+   pid=3 grows: mmap through the kernel goes to pid 3's books; a touch of its own new page:
+   -> resolved=true
+test originals::o_reuse ... ok
+== ranges: munmap makes holes
+thread 'originals::o_ranges' (16017) panicked at src/originals.rs:31:75:
+assertion `left == right` failed
+  left: -12
+ right: 0
+test originals::o_ranges ... FAILED
+== cow: a parent, idle children, and a larger private holder
+   full
+      pid=1 parent     pages=650 MB, tables=1 MB, size=60 MB
+      pid=2 child0     pages=650 MB, tables=1 MB, size=326 MB
+      pid=3 child1     pages=650 MB, tables=1 MB, size=217 MB
+      pid=4 child2     pages=650 MB, tables=1 MB, size=163 MB
+      pid=5 child3     pages=650 MB, tables=1 MB, size=131 MB
+      pid=6 child4     pages=650 MB, tables=1 MB, size=109 MB
+      pid=7 child5     pages=650 MB, tables=1 MB, size=94 MB
+      pid=8 child6     pages=650 MB, tables=1 MB, size=82 MB
+      pid=9 child7     pages=650 MB, tables=1 MB, size=73 MB
+      pid=10 child8     pages=650 MB, tables=1 MB, size=66 MB
+      pid=11 child9     pages=650 MB, tables=1 MB, size=60 MB
+      pid=12 private    pages=640 MB, tables=1 MB, size=641 MB
+      pid=13 small      pages=227 MB, tables=0 MB, size=227 MB
+      pool in use=1533 MB, room for Linux=0 MB, free=512 MB
+   small goes on writing:
+      ended 1 so far; that freed 657932 KB
+   after
+      pid=1 parent     pages=650 MB, tables=1 MB, size=60 MB
+      pid=2 child0     pages=650 MB, tables=1 MB, size=60 MB
+      pid=3 child1     pages=650 MB, tables=1 MB, size=60 MB
+      pid=4 child2     pages=650 MB, tables=1 MB, size=60 MB
+      pid=5 child3     pages=650 MB, tables=1 MB, size=60 MB
+      pid=6 child4     pages=650 MB, tables=1 MB, size=60 MB
+      pid=7 child5     pages=650 MB, tables=1 MB, size=60 MB
+      pid=8 child6     pages=650 MB, tables=1 MB, size=60 MB
+      pid=9 child7     pages=650 MB, tables=1 MB, size=60 MB
+      pid=10 child8     pages=650 MB, tables=1 MB, size=60 MB
+      pid=11 child9     pages=650 MB, tables=1 MB, size=60 MB
+      pid=13 small      pages=400 MB, tables=0 MB, size=400 MB
+      pool in use=1064 MB, room for Linux=469 MB, free=981 MB
+test originals::o_cow ... ok
+== scan: what one page costs as the pool fills (one lock, interrupts off)
+     1% of 4 GiB taken:     353 ns a page
+    10% of 4 GiB taken:     358 ns a page
+    25% of 4 GiB taken:     360 ns a page
+    50% of 4 GiB taken:     368 ns a page
+    75% of 4 GiB taken:     369 ns a page
+    90% of 4 GiB taken:     341 ns a page
+   whole fill 344.058998ms
+test originals::o_scan ... ok
+== long: work done in one call with interrupts off, no pause in it
+   fork of 1 GiB: 32.174304ms
+   sweep of that child (in another program's call): 8.371601ms
+   munmap of 1 GiB: 38.547057ms
+test originals::o_long ... ok
+== books: is every frame charged once and given back?
+   40 rounds x 4000 random calls: pages, books and free bytes back to (0, 0, 1073741824); drift=0
+test originals::o_books ... ok
+== exec: a small program starts another while memory is full and a large one holds it
+   full
+      pid=1 big        pages=1529 MB, tables=3 MB, size=1532 MB
+      pid=2 sh         pages=0 MB, tables=0 MB, size=0 MB
+      pool in use=1533 MB, room for Linux=0 MB, free=512 MB
+   execve: old image gone, 128 of 128 stack pages mapped, programs ended to make room: 1; `big` lives: false
+test originals::o_exec ... ok
+== threads: what a thread's exit leaves on its abandoned stack (thread.rs:373-376, the same expression)
+   1000 threads started and ended one after another: 5 MB left behind (entries kept in THREADS: 1001)
+   2000 threads started and ended one after another: 20 MB left behind (entries kept in THREADS: 2001)
+   4000 threads started and ended one after another: 82 MB left behind (entries kept in THREADS: 4001)
+   8000 threads started and ended one after another: 329 MB left behind (entries kept in THREADS: 8001)
+test originals::o_threads ... ok
+== frag: whole 2 MiB pieces after a large run, when one page in 512 stays (kept pages of files)
+   the run took 1533 MB and stopped at 512 MB free (reserve 512 MB)
+   it ends; 768 pages (3 MB) are kept: free=2042 MB
+   2 MiB pieces a window surface can have: 256 = 512 MB
+test originals::o_frag ... ok
