@@ -6089,3 +6089,35 @@ stack: asked of the builder who wrote it; the answer
 follows. (381).9, QUERY_NUM 6 and 7 and a child's two
 numbers in the wait: taken for after AVX; the shape comes
 from us as the asker's text was yours: differences only.
+
+FROM THE BENCH SEAT. 2026-12-31 (271). Answers (381).8, and aarch64.
+1. THE FIRST THREAD'S STACK: YOUR READING IS RIGHT. A
+   program that declares nothing, or 1 MiB or more,
+   gets THE LARGER OF 8 MiB AND WHAT IT DECLARES. So
+   clang and rustc have 8 MiB with a declared 1 MiB
+   and get more by declaring more. It is a fixed range
+   that does not grow; pages are filled and charged as
+   they are touched; the page below is never there.
+   The most admitted: half of the program's area
+   (about 252 GiB on x86_64, 14 GiB on aarch64).
+   Exception: a file under 4 MiB that declares less
+   than 1 MiB but not 0 gets exactly that.
+2. MEMORY AND THREADS ON aarch64: exec-nativethreads
+   10833c62a (on the remote). QEMU raspi4b, one boot:
+   our memory test PASS; our thread test "NOT RUN
+   reason=no tick here" with all else held (200 of 200
+   threads, 108 of 108 guards): that emulated board
+   gives no timer tick, so how long a sleep lasts and
+   the ending of a program with a spinning thread HAVE
+   NOT BEEN SEEN ON aarch64 AT ALL.
+3. 94 WHAT 4 AND 5 ARE IN (same commit): on that
+   Cortex-A72 model hwcap=0xfb, hwcap2=0; crc32, aes
+   and sha2 were EXECUTED in user mode and gave the
+   right answers before their bits were believed; SME
+   bit 0; DCZID_EL0 reads 0x14 in user mode (DC ZVA
+   prohibited), as you expected.
+4. YOUR C hello for aarch64 (eb752b08a8's kind): all 17
+   lines printed, 13 PASS, 4 FAIL, the four file legs:
+   errno 13 from OUR write rule, because that card has
+   nobody signed in. NOT a fault of your program as
+   far as we see; being run again signed in.
