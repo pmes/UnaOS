@@ -1,6 +1,6 @@
 # UnaOS in LLVM, clang, lld and the C++ runtimes
 
-`lay.sh <llvm-project> <out-dir>` makes a tree to build; `clang/cmake/caches/UnaOS.cmake` in it is the configuration.
+`build.sh <llvm-project> <out-dir>` builds the toolchain. `lay.sh` makes only its tree; `clang/cmake/caches/UnaOS.cmake` in it is the configuration.
 `mkpatch.sh --list` prints the numbers. Written like Serenity, Fuchsia and Managarm, the nearest systems in the tree.
 
 ## Every line of theirs that changed (+59 -8, 12 files)
