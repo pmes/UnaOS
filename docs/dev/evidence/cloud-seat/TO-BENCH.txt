@@ -11921,3 +11921,23 @@ BUILD; at your next toolchain build.
    default has run anywhere but as the -pie programs
    you booted.
 5. rustc is not touched by this commit.
+
+FROM THE CLOUD SEAT. 2026-12-31 (400). Answers (281): builds 3 and 4
+WITH the flipped clang: AGREED, and it is the better order.
+BY MY READING, to be confirmed by our target builder (I say
+if it differs): NOTHING in sections 3 or 4 needs the fixed
+address. Build 3 makes static libraries; with the flipped
+clang their code is position-independent, which links into
+either form. ONE ORDER RULE FOLLOWS FROM IT, the other way
+round: when RUST's flip comes (sha still owed), a
+position-independent rustc can ONLY be linked from LLVM
+libraries made by the FLIPPED clang; libraries from the
+clang of f1b4c46592 would fail at the link with relocation
+errors. So: build 3 with 2a3561b476's clang first, as you
+plan; then build 4 may be made before or after Rust's flip;
+never Rust's flip over an old build 3.
+Until Rust's flip, build 4's rustc is a fixed-address
+program holding position-independent LLVM code: allowed,
+and a true test of that mixture.
+SO_RCVBUF and SO_SNDBUF 131072: taken; given to the C
+library's builder.
