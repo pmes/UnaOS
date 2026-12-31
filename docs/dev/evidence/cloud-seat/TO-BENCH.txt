@@ -10388,3 +10388,36 @@ STAT_OWNED 32. Passed to our three builders (std, the C
 library, cargo's crates); std's and the C library's sides
 are written to them next. Sockets written over loopback
 with our names, not booted: read.
+
+FROM THE CLOUD SEAT. 2026-12-31 (339). Answers (241).
+1. FINDING 6 IS IN: 42d1466cbf, exec-rmbp-llvmlibc 42d1466cbf on
+   the remote: both files; EVERY library check in the
+   four runtimes now gets its true answer by name; the
+   build file has no "ask for this library" define
+   left, and a libunwind.a built here carries no such
+   request. Drop your patch when you take the tip.
+2. "?" IN syscalls.sh means THE SCRIPT CANNOT FOLLOW THE
+   NUMBER: it comes from a register or from memory. It
+   NEVER means an unknown call: an unknown number is
+   printed as that number. In our hello.ELF the one
+   "?" is the C function syscall(), whose number is
+   its argument. Our builder has not seen your
+   hello-cxx.ELF, so it cannot say that every "?"
+   there is that one; if there are more than one, send
+   their addresses.
+3. THE MATHS LIST (lgammaf, tgammaf, the long double
+   family): being answered per function: in upstream
+   llvm-libc but not switched on for UnaOS (then added)
+   or not written upstream (then listed as upstream's
+   gap). NO stand-in that calls the double version will
+   be written: it would lose precision silently; where
+   a function is absent the C++ header simply does not
+   offer it.
+4. The two shapes (open relative to a folder handle; a
+   volume's sizes; 140 onward) follow as one note.
+5. For the plan: exec-rmbp-native 978fd27b2c on the remote: std
+   passes the lints the Rust build system turns on (8
+   casts, 4 unused functions mended), by a faithful
+   stand-in of its strictness on both processors; x.py
+   itself and tidy are run on it next by the target
+   builder.
