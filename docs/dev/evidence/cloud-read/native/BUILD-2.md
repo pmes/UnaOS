@@ -227,7 +227,7 @@ Line numbers are in the changed file. All of it is in `std.patch`, written by `m
 | `std/tests/sync/rwlock.rs` | 921 | +1 -0 | their list of systems with the futex version |
 | `std_detect/Cargo.toml` | 25-27 | +3 -0 | unaos-abi as a dependency on this target |
 | `std_detect/src/detect/mod.rs` | 80-83 | +4 -0 | the arm that takes our `unaos` file |
-| `std_detect/src/detect/os/linux/aarch64.rs` | 408 | +1 -1 | its table of bits is used for UnaOS too |
+| `std_detect/src/detect/os/linux/aarch64.rs` | 408 | +1 -1 | its tests read Linux's own files, so not here |
 | `unwind/Cargo.toml` | 22-24 | +3 -0 | the crate `unwinding` |
 | `unwind/src/lib.rs` | 33 | +1 -0 | the target has an unwinder |
 | `unwind/src/libunwind.rs` | 5-6 | +2 -2 | the finder's types, as for Xous |
