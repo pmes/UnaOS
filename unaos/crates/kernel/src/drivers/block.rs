@@ -4313,6 +4313,10 @@ impl Drop for BlockLoan {
         if self.tag == usbturn::TAG {
             return usbturn::back(self.loan.take());
         }
+        #[cfg(target_arch = "x86_64")]
+        if self.tag == usbturn::LENT {
+            return usbturn::returned(self.loan.take());
+        }
         #[cfg(target_arch = "x86_64")] let shed = loan_shed_take(); #[cfg(feature = "witness")] let late = usbturn::holdlate(); #[cfg(not(feature = "witness"))] let late = false; /* HOLDWORD (SR11149): this loan's hold leaves its word BEFORE the controller is given back: the next holder writes its own there */ let held = if shed || late || self.tag == 0 { None } else { loan_held_take() }; drop(self.loan.take()); // XHCILOANFAILHOLD (Z66): the shed mark is read BEFORE the put (still held: no other block loan can exist to clear it)
         #[cfg(target_arch = "x86_64")]
         { if self.tag == 0 { return; } if shed { return; } // XHCILOANPTPCOPY (Z69): a demoted (claim-only) loan holds no count and no publication. XHCILOANFAILHOLD (Z66): a shed loan already withdrew its publication and released its count (`xhci_loan_shed`)
@@ -4424,6 +4428,10 @@ fn masked_loan_wait() -> Result<BlockLoan, BlockError> {
             true
         }
         Err(XhciClaimError::Busy) => {
+            if let Some(l) = usbturn::borrow() {
+                got.set(Some(Ok(BlockLoan { loan: Some(l), tag: usbturn::LENT })));
+                return true;
+            }
             let h = BLOCK_LOAN_CPU.load(core::sync::atomic::Ordering::Acquire);
             if h == 0 {
                 // USBTURN (SR11149): every holder takes the controller a few steps before it says so, and the USB poll never says so:
@@ -4604,7 +4612,7 @@ impl BlockLoan {
     fn demote(&mut self) {
         #[cfg(target_arch = "x86_64")]
         {
-            if self.tag != 0 && self.tag != usbturn::TAG {
+            if self.tag != 0 && self.tag != usbturn::TAG && self.tag != usbturn::LENT {
                 let _ = BLOCK_LOAN_CPU.compare_exchange(
                     self.tag,
                     0,
@@ -6664,7 +6672,7 @@ pub mod usbturn {
             CPU.store(0, Release);
             TID.store(0, Release);
             if let Some(mut o) = self.outer.take() {
-                o.loan = SLOT.lock().take();
+                o.loan = take_out();
                 drop(o);
             }
             if let Some(h) = self.hold.take() {
@@ -6679,7 +6687,71 @@ pub mod usbturn {
         if c == 0 || c != crate::arch::percpu::this_cpu().cpu_index.saturating_add(1) {
             return None;
         }
-        SLOT.lock().take()
+        loop {
+            {
+                let mut slot = SLOT.lock();
+                if slot.is_some() || BORROWER.load(Acquire) == 0 {
+                    WANTED.store(false, Release);
+                    return slot.take();
+                }
+            }
+            // Its borrower runs on another core with interrupts off, and brings it back after its one command.
+            WANTED.store(true, Release);
+            core::hint::spin_loop();
+        }
+    }
+
+    // LENDING. A call keeps the controller from its first command to its last, but uses it only during them. Between two it lies in
+    // [`SLOT`], and an asker with interrupts off, who cannot sleep and may wait only [`LOAN_MASKED_WAIT_MS`], may have it for one
+    // command. The call's own next command waits for it and is never refused; and it goes before the next borrower.
+    /// The core (+1) that has borrowed it.
+    static BORROWER: AtomicU32 = AtomicU32::new(0);
+    /// The call waits for it.
+    static WANTED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+    /// The tag of a borrowed loan.
+    pub(super) const LENT: u32 = u32::MAX - 1;
+    /// The control of `tests usbturn`'s USBLEND leg: nothing is lent.
+    #[cfg(feature = "witness")]
+    pub static NO_LENDING: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+    /// The controller of another core's call, between two of its commands. Asked with interrupts off, which stay off until it is back.
+    pub(super) fn borrow() -> Option<XhciLoan> {
+        #[cfg(feature = "witness")]
+        if NO_LENDING.load(Relaxed) {
+            return None;
+        }
+        let me = crate::arch::percpu::this_cpu().cpu_index.saturating_add(1);
+        let mut slot = SLOT.lock();
+        let c = CPU.load(Acquire);
+        if c == 0 || c == me || WANTED.load(Acquire) || !crate::arch::irqs_masked() {
+            return None;
+        }
+        let l = slot.take()?;
+        BORROWER.store(me, Release);
+        Some(l)
+    }
+
+    pub(super) fn returned(l: Option<XhciLoan>) {
+        let mut slot = SLOT.lock();
+        let me = BORROWER.swap(0, AcqRel);
+        if CPU.load(Acquire) != 0 {
+            *slot = l;
+            return;
+        }
+        drop(slot);
+        drop(l); // the call has ended meanwhile
+        let _ = BLOCK_LOAN_CPU.compare_exchange(me, 0, AcqRel, Relaxed);
+    }
+
+    /// At the end of the call: `None` = it is lent, and the borrower, who is the holder from now on, gives it back.
+    fn take_out() -> Option<XhciLoan> {
+        let mut slot = SLOT.lock();
+        let l = slot.take();
+        let b = BORROWER.load(Acquire);
+        if l.is_none() && b != 0 {
+            BLOCK_LOAN_CPU.store(b, Release);
+        }
+        l
     }
 
     pub(super) fn back(l: Option<XhciLoan>) {
@@ -6753,7 +6825,7 @@ pub mod usbturn {
     pub fn dead(tid: u64) {
         if tid != 0 && TID.compare_exchange(tid, 0, AcqRel, Relaxed).is_ok() {
             let tag = CPU.swap(0, AcqRel);
-            let l = SLOT.lock().take();
+            let l = take_out();
             let _ = loan_shed_take();
             drop(l);
             let _ = BLOCK_LOAN_CPU.compare_exchange(tag, 0, AcqRel, Relaxed);

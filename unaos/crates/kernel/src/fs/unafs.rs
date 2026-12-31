@@ -9274,15 +9274,67 @@ pub mod usbturn_wit {
         (got, MAX.load(Ordering::Acquire))
     }
 
+    /// One task keeps the controller for a call of 200 ms, with a command every 5 ms, as a save does. Another core asks for it with
+    /// interrupts off meanwhile. `(asked, refused, longest wait us, commands of the call, of them not right)`
+    fn lend() -> (u32, u32, u64, u64, u64) {
+        static STATE: AtomicU8 = AtomicU8::new(0);
+        static DONE: AtomicU64 = AtomicU64::new(0);
+        static BAD: AtomicU64 = AtomicU64::new(0);
+        fn read() -> Option<alloc::vec::Vec<u8>> {
+            let mut b = alloc::vec![0u8; 64 * 512];
+            super::handle_read_multi(BlockHandle::Global, 0, &mut b).is_ok().then_some(b)
+        }
+        fn keeper(_: usize) {
+            let first = read();
+            let Ok(Some(turn)) = usbturn::take(BlockHandle::Global) else { return STATE.store(3, Ordering::Release) };
+            STATE.store(1, Ordering::Release);
+            let t0 = crate::arch::ms();
+            while crate::arch::ms() - t0 < 200 {
+                let b = read();
+                DONE.fetch_add(1, Ordering::Relaxed);
+                BAD.fetch_add((b.is_none() || b != first) as u64, Ordering::Relaxed);
+                let _ = wait::bounded(5, || false);
+            }
+            STATE.store(2, Ordering::Release);
+            drop(turn);
+        }
+        STATE.store(0, Ordering::Relaxed);
+        DONE.store(0, Ordering::Relaxed);
+        BAD.store(0, Ordering::Relaxed);
+        let mut b = alloc::vec![0u8; 64 * 512];
+        let me = crate::arch::percpu::this_cpu().cpu_index as usize;
+        crate::arch::sched::spawn_stack("usblend", keeper, 0, crate::arch::sched::sibling_online_cpu(me), crate::arch::sched::PRIO_NORMAL, 64 * 1024);
+        let t0 = crate::arch::ms();
+        while STATE.load(Ordering::Acquire) == 0 && crate::arch::ms() - t0 < 10_000 {
+            crate::arch::sched::sleep_ms(1);
+        }
+        let (mut n, mut no, mut max) = (0, 0, 0);
+        while STATE.load(Ordering::Acquire) == 1 {
+            let (ok, us) = crate::arch::without_interrupts(|| {
+                let t = crate::hidstall::now_us();
+                (super::handle_read_multi(BlockHandle::Global, 0, &mut b).is_ok(), crate::hidstall::now_us() - t)
+            });
+            if STATE.load(Ordering::Acquire) != 1 {
+                break; // it may have been asked after the call's end
+            }
+            n += 1;
+            no += !ok as u32;
+            max = max.max(us);
+            crate::arch::sched::sleep_ms(3);
+        }
+        (n, no, max, DONE.load(Ordering::Relaxed), BAD.load(Ordering::Relaxed))
+    }
+
     /// Two tasks on two cores take the controller and give it back, for `ms` each: `(times, holds left on a core that nobody has)`.
     fn holdword(ms: u64) -> (u64, u64) {
         static LEFT: AtomicU64 = AtomicU64::new(0);
         static TIMES: AtomicU64 = AtomicU64::new(0);
         static ENDED: AtomicU8 = AtomicU8::new(0);
-        fn work(ms: usize) {
+        /// The one with interrupts off (`arg` odd) asks without a pause, and so gets it in the moment it is given back.
+        fn work(arg: usize) {
             let t0 = crate::arch::ms();
-            while crate::arch::ms() - t0 < ms as u64 {
-                let got = usbturn::ask();
+            while crate::arch::ms() - t0 < (arg / 2) as u64 {
+                let got = if arg % 2 == 1 { crate::arch::without_interrupts(usbturn::ask) } else { usbturn::ask() };
                 let left = crate::arch::without_interrupts(|| {
                     let held = crate::arch::sched::preemptoff::witness().0;
                     if held {
@@ -9300,8 +9352,8 @@ pub mod usbturn_wit {
         ENDED.store(0, Ordering::Relaxed);
         let me = crate::arch::percpu::this_cpu().cpu_index as usize;
         let one = crate::arch::sched::sibling_online_cpu(me);
-        crate::arch::sched::spawn("holdword", work, ms as usize, one, crate::arch::sched::PRIO_NORMAL);
-        crate::arch::sched::spawn("holdword", work, ms as usize, me, crate::arch::sched::PRIO_NORMAL);
+        crate::arch::sched::spawn("holdword", work, ms as usize * 2, one, crate::arch::sched::PRIO_NORMAL);
+        crate::arch::sched::spawn("holdword", work, ms as usize * 2 + 1, me, crate::arch::sched::PRIO_NORMAL);
         while ENDED.load(Ordering::Acquire) != 2 {
             crate::arch::sched::sleep_ms(20);
         }
@@ -9420,6 +9472,15 @@ pub mod usbturn_wit {
         serial_println!(
             ":: HOLDWORD: control_times={} control_left={} times={} left={} -> {} ::",
             old_n, old, n, left, if left != 0 { "FAIL" } else if old == 0 || n < 1000 { "NOT RUN reason=the-two-never-met" } else { "PASS" }
+        );
+        usbturn::NO_LENDING.store(true, Ordering::Release);
+        let (was_n, was_no, was_us, ..) = lend();
+        usbturn::NO_LENDING.store(false, Ordering::Release);
+        let (n, no, us, own, own_bad) = lend();
+        serial_println!(
+            ":: USBLEND: control_asked={} control_refused={} control_max_us={} asked={} refused={} max_us={} call_commands={} call_bad={} -> {} ::",
+            was_n, was_no, was_us, n, no, us, own, own_bad,
+            if no != 0 || own_bad != 0 { "FAIL" } else if was_no == 0 || n < 10 || own < 10 { "NOT RUN reason=nobody-asked-meanwhile" } else { "PASS" }
         );
         let pass = ok == 12 && !shut && dead == 0 && !dead_shut && dead_ms < 9_000 && again;
         serial_println!(
