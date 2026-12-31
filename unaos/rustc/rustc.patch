@@ -1,0 +1,106 @@
+The lines of the Rust project's own files, outside library/, that name UnaOS. Written by mkpatch.sh; do not edit.
+Against: 76456a688bc0ed897fa23a677d4ddb5b3fdb575a (1.101.0-nightly (76456a688 2026-10-25))
+--- a/compiler/rustc_target/src/spec/base/mod.rs
++++ b/compiler/rustc_target/src/spec/base/mod.rs
+@@ -36,4 +36,5 @@
+ pub(crate) mod teeos;
+ pub(crate) mod uefi_msvc;
++pub(crate) mod unaos;
+ pub(crate) mod unikraft_linux_musl;
+ pub(crate) mod vxworks;
+--- a/compiler/rustc_target/src/spec/mod.rs
++++ b/compiler/rustc_target/src/spec/mod.rs
+@@ -1546,4 +1546,5 @@
+     ("x86_64-unknown-hermit", x86_64_unknown_hermit),
+     ("x86_64-unknown-motor", x86_64_unknown_motor),
++    ("x86_64-unknown-unaos", x86_64_unknown_unaos),
+ 
+     ("x86_64-unikraft-linux-musl", x86_64_unikraft_linux_musl),
+@@ -1892,4 +1893,5 @@
+         TvOs = "tvos",
+         Uefi = "uefi",
++        UnaOs = "unaos",
+         VexOs = "vexos",
+         VisionOs = "visionos",
+--- a/src/bootstrap/src/core/sanity.rs
++++ b/src/bootstrap/src/core/sanity.rs
+@@ -38,4 +38,5 @@
+     // just a dummy comment so the list doesn't get onelined
+     "aarch64-unknown-qtee",
++    "x86_64-unknown-unaos",
+ ];
+ 
+--- a/src/doc/rustc/src/SUMMARY.md
++++ b/src/doc/rustc/src/SUMMARY.md
+@@ -167,4 +167,5 @@
+     - [x86_64-unknown-linux-gnumsan](platform-support/x86_64-unknown-linux-gnumsan.md)
+     - [x86_64-unknown-linux-gnutsan](platform-support/x86_64-unknown-linux-gnutsan.md)
++    - [x86_64-unknown-unaos](platform-support/x86_64-unknown-unaos.md)
+     - [xtensa-\*-none-elf](platform-support/xtensa.md)
+     - [\*-nuttx-\*](platform-support/nuttx.md)
+--- a/src/doc/rustc/src/platform-support.md
++++ b/src/doc/rustc/src/platform-support.md
+@@ -473,4 +473,5 @@
+ [`x86_64-unknown-openbsd`](platform-support/openbsd.md) | ✓ | ✓ | 64-bit OpenBSD
+ [`x86_64-unknown-trusty`](platform-support/trusty.md) | ✓ |  |
++[`x86_64-unknown-unaos`](platform-support/x86_64-unknown-unaos.md) | ✓ |  | x86_64 UnaOS
+ `x86_64-uwp-windows-gnu` | ✓ |  |
+ [`x86_64-uwp-windows-msvc`](platform-support/uwp-windows-msvc.md) | ✓ |  |
+--- a/src/librustdoc/clean/cfg.rs
++++ b/src/librustdoc/clean/cfg.rs
+@@ -699,4 +699,5 @@
+         TvOs => "tvOS",
+         Uefi => "UEFI",
++        UnaOs => "UnaOS",
+         VexOs => "VEXos",
+         VisionOs => "visionOS",
+--- a/tests/assembly-llvm/targets/targets-elf.rs
++++ b/tests/assembly-llvm/targets/targets-elf.rs
+@@ -788,4 +788,7 @@
+ //@ [x86_64_unknown_trusty] compile-flags: --target x86_64-unknown-trusty
+ //@ [x86_64_unknown_trusty] needs-llvm-components: x86
++//@ revisions: x86_64_unknown_unaos
++//@ [x86_64_unknown_unaos] compile-flags: --target x86_64-unknown-unaos
++//@ [x86_64_unknown_unaos] needs-llvm-components: x86
+ //@ revisions: x86_64_wrs_vxworks
+ //@ [x86_64_wrs_vxworks] compile-flags: --target x86_64-wrs-vxworks
+--- a/tests/rustdoc-html/doc-cfg/all-targets.rs
++++ b/tests/rustdoc-html/doc-cfg/all-targets.rs
+@@ -83,5 +83,5 @@
+ //  and Play Station Vita and QNX SDP 7.x and QNX SDP 8.0+ and QuRT and Redox OS \
+ //  and RTEMS OS and Solaris and SOLID ASP3 and TEEOS and Trusty and tvOS and UEFI \
+-//  and VEXos and visionOS and VxWorks and WASI and watchOS and Windows and Xous \
++//  and UnaOS and VEXos and visionOS and VxWorks and WASI and watchOS and Windows and Xous \
+ //  and zero knowledge Virtual Machine only.'
+ #[doc(cfg(all(
+@@ -128,4 +128,5 @@
+     target_os = "tvos",
+     target_os = "uefi",
++    target_os = "unaos",
+     target_os = "vexos",
+     target_os = "visionos",
+--- a/tests/ui/check-cfg/cfg-crate-features.stderr
++++ b/tests/ui/check-cfg/cfg-crate-features.stderr
+@@ -25,5 +25,5 @@
+    |                   ^^^^^^^^^^^^^^^^^^^^^
+    |
+-   = note: expected values for `target_os` are: `aix`, `amdhsa`, `android`, `cuda`, `cygwin`, `dragonfly`, `emscripten`, `espidf`, `freebsd`, `fuchsia`, `haiku`, `helenos`, `hermit`, `horizon`, `hurd`, `hyperlight`, `illumos`, `ios`, `l4re`, `linux`, `lynxos178`, `macos`, `managarm`, `motor`, `netbsd`, `none`, `nto`, `nuttx`, `openbsd`, `ps3`, `psp`, `psx`, `qnx`, `qtee`, and `qurt` and 18 more
++   = note: expected values for `target_os` are: `aix`, `amdhsa`, `android`, `cuda`, `cygwin`, `dragonfly`, `emscripten`, `espidf`, `freebsd`, `fuchsia`, `haiku`, `helenos`, `hermit`, `horizon`, `hurd`, `hyperlight`, `illumos`, `ios`, `l4re`, `linux`, `lynxos178`, `macos`, `managarm`, `motor`, `netbsd`, `none`, `nto`, `nuttx`, `openbsd`, `ps3`, `psp`, `psx`, `qnx`, `qtee`, and `qurt` and 19 more
+    = note: see <https://doc.rust-lang.org/nightly/rustc/check-cfg.html> for more information about checking conditional configuration
+    = note: `#[warn(unexpected_cfgs)]` on by default
+--- a/tests/ui/check-cfg/well-known-values.stderr
++++ b/tests/ui/check-cfg/well-known-values.stderr
+@@ -233,5 +233,5 @@
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+-   = note: expected values for `target_os` are: `aix`, `amdhsa`, `android`, `cuda`, `cygwin`, `dragonfly`, `emscripten`, `espidf`, `freebsd`, `fuchsia`, `haiku`, `helenos`, `hermit`, `horizon`, `hurd`, `hyperlight`, `illumos`, `ios`, `l4re`, `linux`, `lynxos178`, `macos`, `managarm`, `motor`, `netbsd`, `none`, `nto`, `nuttx`, `openbsd`, `ps3`, `psp`, `psx`, `qnx`, `qtee`, `qurt`, `redox`, `rtems`, `solaris`, `solid_asp3`, `teeos`, `trusty`, `tvos`, `uefi`, `unknown`, `vexos`, `visionos`, `vita`, `vxworks`, `wasi`, `watchos`, `windows`, `xous`, and `zkvm`
++   = note: expected values for `target_os` are: `aix`, `amdhsa`, `android`, `cuda`, `cygwin`, `dragonfly`, `emscripten`, `espidf`, `freebsd`, `fuchsia`, `haiku`, `helenos`, `hermit`, `horizon`, `hurd`, `hyperlight`, `illumos`, `ios`, `l4re`, `linux`, `lynxos178`, `macos`, `managarm`, `motor`, `netbsd`, `none`, `nto`, `nuttx`, `openbsd`, `ps3`, `psp`, `psx`, `qnx`, `qtee`, `qurt`, `redox`, `rtems`, `solaris`, `solid_asp3`, `teeos`, `trusty`, `tvos`, `uefi`, `unaos`, `unknown`, `vexos`, `visionos`, `vita`, `vxworks`, `wasi`, `watchos`, `windows`, `xous`, and `zkvm`
+    = note: see <https://doc.rust-lang.org/nightly/rustc/check-cfg.html> for more information about checking conditional configuration
+ 
+@@ -306,5 +306,5 @@
+    |                   help: there is a expected value with a similar name: `"linux"`
+    |
+-   = note: expected values for `target_os` are: `aix`, `amdhsa`, `android`, `cuda`, `cygwin`, `dragonfly`, `emscripten`, `espidf`, `freebsd`, `fuchsia`, `haiku`, `helenos`, `hermit`, `horizon`, `hurd`, `hyperlight`, `illumos`, `ios`, `l4re`, `linux`, `lynxos178`, `macos`, `managarm`, `motor`, `netbsd`, `none`, `nto`, `nuttx`, `openbsd`, `ps3`, `psp`, `psx`, `qnx`, `qtee`, `qurt`, `redox`, `rtems`, `solaris`, `solid_asp3`, `teeos`, `trusty`, `tvos`, `uefi`, `unknown`, `vexos`, `visionos`, `vita`, `vxworks`, `wasi`, `watchos`, `windows`, `xous`, and `zkvm`
++   = note: expected values for `target_os` are: `aix`, `amdhsa`, `android`, `cuda`, `cygwin`, `dragonfly`, `emscripten`, `espidf`, `freebsd`, `fuchsia`, `haiku`, `helenos`, `hermit`, `horizon`, `hurd`, `hyperlight`, `illumos`, `ios`, `l4re`, `linux`, `lynxos178`, `macos`, `managarm`, `motor`, `netbsd`, `none`, `nto`, `nuttx`, `openbsd`, `ps3`, `psp`, `psx`, `qnx`, `qtee`, `qurt`, `redox`, `rtems`, `solaris`, `solid_asp3`, `teeos`, `trusty`, `tvos`, `uefi`, `unaos`, `unknown`, `vexos`, `visionos`, `vita`, `vxworks`, `wasi`, `watchos`, `windows`, `xous`, and `zkvm`
+    = note: see <https://doc.rust-lang.org/nightly/rustc/check-cfg.html> for more information about checking conditional configuration
+ 

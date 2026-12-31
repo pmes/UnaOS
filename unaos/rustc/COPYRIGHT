@@ -1,0 +1,9 @@
+What in this folder is for the Rust project's tree is licensed as that tree is, MIT OR Apache-2.0, at your option
+(LICENSE-MIT, LICENSE-APACHE, both copied from the Rust project):
+
+  compiler/, src/          UnaOS's files of rustc: the target and its platform-support page
+  rustc.patch              the lines of the Rust project's own files that name UnaOS
+
+As in the Rust tree, those files carry no header of their own; this file says it.
+
+The rest is part of UnaOS and GPL-3.0-or-later, as its headers say: lay.sh, mkpatch.sh.
