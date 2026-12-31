@@ -197,4 +197,6 @@ if [ -n "$hl_fail" ]; then
 else
   echo "✔ HOST-LINT: toolchain=0 hostidiom=0 allowed=$hl_allowed"
 fi
+# The last line is the verdict of both halves: `./arroyo gates` shows it (a red knob stood under HOST-LINT's own ✔, SR10829).
+echo "GATE-KNOB: rc=$rc -> $([ "$rc" -eq 0 ] && echo PASS || echo FAIL)"
 exit $rc

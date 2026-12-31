@@ -15453,7 +15453,9 @@ jobs_image() {
 
 # GATEPATH (rmbp-ledger B471; GATES-2026-10-06 F15): `./arroyo gates` — THE pre-commit leg for the seat and every
 # executor. Every host gate the tree carries, in order, no cargo build; one line per gate
-#   gate=<name> rc=<n> <its last line>
+#   gate=<name> rc=<n> PASS|FAIL <its last line>
+# PASS or FAIL is the exit code's word, never the last line's; `--selftest` also fails a gate that is red under a last line
+# that reads as green (deps did: its self-test's PASS stood under a red row, SR10829).
 # and one verdict line, `GATES: <n> run <n> green -> PASS|FAIL`; the verb exits with the worst gate's code. A gate
 # script missing from the tree (or no python3) is rc=127, a FAIL that names it, never a skip. Each gate's full
 # output is target/gates/<name>.log. The banner leg certifies THIS run's `⚡ kernel features:` list against the
@@ -15535,7 +15537,7 @@ _gates_one() { # $1 = repo root, $2 = gate name, $3 = log; prints the summary li
         *.py) TMPDIR="$tdir" python3 "$R/$p" "${e[@]}" > "$log" 2>&1 || rc=$? ;;
         *)    bash "$R/$p" "${e[@]}" > "$log" 2>&1 || rc=$? ;;
     esac
-    echo "gate=${n} rc=${rc} $(sed 's/\x1b\[[0-9;]*m//g' "$log" | awk 'NF{l=$0} END{sub(/^[ \t]+/,"",l); print l}')"
+    echo "gate=${n} rc=${rc} $([ "$rc" -eq 0 ] && echo PASS || echo FAIL) $(sed 's/\x1b\[[0-9;]*m//g' "$log" | awk 'NF{l=$0} END{sub(/^[ \t]+/,"",l); print l}')"
     return $rc
 }
 _gates_plant() { # $1 = scratch repo root, $2 = gate: plants the defect, prints the token its log must name
@@ -15608,7 +15610,9 @@ gates_selftest() {
         cp -p "$C/docs/dev/STATUS.tsv" "$C/unaos/libs/sys/midden_core/src/lib.rs" "$C/unaos/scripts/banner-cert.sh" "$C/unaos/arroyo" "$C/unaos/scripts/mbench.py" "$C/unaos/scripts/orin-specscore.py" "$C/unaos/crates/kernel/src/allocator.rs" "$C.bak/"
         tok="$(_gates_plant "$C" "$n")" || tok=""
         rc=0; line="$(_gates_one "$C" "$n" "$log")" || rc=$?
-        if [ -n "$tok" ] && [ "$rc" -ne 0 ] && [ "$rc" -ne 127 ] && LC_ALL=C grep -a -q -F -- "$tok" "$log"; then
+        if [ "$rc" -ne 0 ] && printf '%s\n' "${line#gate=* rc=* FAIL }" | grep -E 'PASS|GREEN|OK|✅|✔' | grep -qvE 'FAIL|RED|❌'; then
+            echo "plant=${n} rc=${rc} -> MISREAD: red, and its last line reads as green  (${line})"
+        elif [ -n "$tok" ] && [ "$rc" -ne 0 ] && [ "$rc" -ne 127 ] && LC_ALL=C grep -a -q -F -- "$tok" "$log"; then
             caught=$((caught+1)); echo "plant=${n} token=${tok} rc=${rc} -> CAUGHT"
         else
             echo "plant=${n} token=${tok:-<none>} rc=${rc} -> MISSED  (${line})"
