@@ -1,0 +1,55 @@
+| case | first part | the rest, when a page is lacking still |
+|---|---|---|
+| 01 a build of 111 programs, 3 at once, one of 3,050 (big) | big |  |
+| 02 a linker of 1,200 under one of three rustc (ld) | ld |  |
+| 03 a server of 400, and a loop in ( ) that started six jobs of 90 (job, loop) | job1, job2, job3, job4, job5, job6 | loop |
+| 04 a database of 900 that has run all day, a build of twelve cc of 100 (cc, make) | cc1, cc2, cc3, cc4, cc5, cc6, cc7, cc8, cc9, cc10, cc11, cc12 | make |
+| 05 a browser, its zygote, five tabs, one of 700 (bad) | bad |  |
+| 06 a web server of 400 loaded before it forked, six workers of 10, one (leak) | leak |  |
+| 07 the same, the leak is at 380 (leak) | leak |  |
+| 08 a database: 600 of shared memory, ten backends of 20, an editor of  (pg) | pg, pg1, pg2, pg3, pg4, pg5, pg6, pg7, pg8, pg9, pg10 |  |
+| 09 a server of 500 whose starter has exited, a build of five rustc of  (rustc, cargo) | rustc5 |  |
+| 10 three windows of a terminal server: an editor of 150, six cc of 110 (cc, make) | cc1, cc2, cc3, cc4, cc5, cc6 | make |
+| 11 an editor of 100 with its helpers: 127, 120, 60, 5 (just under F) (lsp, ts, lint, git) | lsp, ts, lint, git | editor |
+| 12 the same, the first helper holds 130 (just over F) (lsp, ts, lint, git) | lsp |  |
+| 13 an editor of 600 and its language server of 550 (lsp) | lsp | editor |
+| 14 the typed program is a notebook server of 140 (over F) with three n (train) | train |  |
+| 15 the same, the server holds 120 (under F) (train) | train |  |
+| 16 make itself is what was typed: twelve cc of 110 (cc) | cc12 |  |
+| 17 ten programs of 100 whose starter has exited, a build of three rust (bee) | **WRONG** rustc1, rustc2, rustc3 | cargo |
+| 18 four services under one starter: 300, 200, 60 and a leak of 320 (leak) | leak |  |
+| 19 a test that forks itself three times, 300 each, beside a rustc of 4 (test) | test1, test2, test3, test4 |  |
+| 20 a person's python of 700 with hours of data starts a solver of 650 (solver) | solver | python |
+| 21 make started from within an editor of 60: ten cc of 100 (cc, make, bsh) | cc1, cc2, cc3, cc4, cc5, cc6, cc7, cc8, cc9, cc10 | make |
+| 22 a shell in the shell: an editor of 90, a server of 100, a watcher o (script) | script |  |
+| wrong / innocents of 22 | 1/3 | |
+| case | first part | the rest, when a page is lacking still |
+|---|---|---|
+| T01 shell, one hog of 800, an editor (hog) | hog |  |
+| T02 a hog of 490, ten jobs of 51 (hog) | hog |  |
+| T03 two hogs of 500 (hog) | hog2 |  |
+| T04 a subshell of 700 (subshell) | subshell |  |
+| T05 build 700 and 200 (rustc, cargo) | rustc1 |  |
+| T06 eight rustc of 200 (rustc, cargo) | rustc8 |  |
+| T07 1,525, 800, 800 (rustc, cargo) | rustc1 |  |
+| T08 ten cc of 90, an editor of 100 (cc, make) | cc1, cc2, cc3, cc4, cc5, cc6, cc7, cc8, cc9, cc10 | make |
+| T09 chain (own) | ownD, ownE, ownF, ownG, ownH |  |
+| T10 parent 64, copy 800 (child) | child |  |
+| T11 family of 13 sharing 300, cargo 40 (family) | family0, family1, family2, family3, family4, family5, family6, family7, family8, family9, family10, family11, family12 |  |
+| T12 swarm of copies, cargo 40 (swarm) | swarm0, swarm1, swarm2, swarm3, swarm4, swarm5, swarm6, swarm7, swarm8, swarm9, swarm10, swarm11, swarm12 |  |
+| T13 swarm of programs, cargo 40 (swarm) | swarm1, swarm2, swarm3, swarm4, swarm5, swarm6, swarm7, swarm8, swarm9, swarm10, swarm11, swarm12 | swarm0 |
+| T14 twelve jobs, cargo, one shell (job, cargo) | cargo |  |
+| T15 the same in an inner shell (job, cargo) | cargo |  |
+| T16 inner shell, hog 600, editor (hog) | hog |  |
+| T17 editor 300, its server 800 (server) | server |  |
+| T18 hog 1,100 with eleven idle copies, cargo 280 (hog) | hog0, hog1, hog2, hog3, hog4, hog5, hog6, hog7, hog8, hog9, hog10, hog11 |  |
+| T19 hog 1,000, helper forked twice (hog) | hog0, hog1 |  |
+| T20 hog 1,200, its parent died (hog) | hog |  |
+| T21 nine orphans of 120, an editor of 100 (bee) | bee9 |  |
+| T23 300 of a file mapped by one, cargo 200 (mapper) | mapper |  |
+| T24 server 64 with ten workers of 100, editor 120 (server) | server0, server1, server2, server3, server4, server5, server6, server7, server8, server9, server10 |  |
+| T25 subshell of 127, editor of 100 (subshell) | subshell |  |
+| T26 hog of 127, editor of 100 (hog) | hog |  |
+| T27 hog of 500 gives its child 505 (hog, offer) | offer |  |
+| T28 typed hog 700, two children of 60 (hog, child) | hog, child1, child2 |  |
+| wrong / innocents of 27 | 0/0 | |
