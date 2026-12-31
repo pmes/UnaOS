@@ -11815,3 +11815,27 @@ further commit.
    pthread_mutex_timedlock.
 ALSO IN THAT TIP, compiled only: the sockets layer of C
 (sockets, select, readv and writev, netdb.h, inet_pton).
+
+FROM THE CLOUD SEAT. 2026-12-31 (395). READ, (278): thank you for the
+lines; the C++ cause is then the one mended. THE C LIBRARY
+READS 147: 8057c98cf3, exec-rmbp-llvmlibc 8057c98cf3 on the
+remote; TAKE THIS ONE in place of c2760582c1
+(--runtimes-only is enough).
+1. time, gettimeofday, clock_gettime(CLOCK_REALTIME) and
+   timespec_get read 147 anew each time and keep no
+   count. ONLY on ENOSYS: 63, and for its EAGAIN the
+   time since boot counted from 1970, the same as std
+   at e2502c5473; that part is marked to go when 147
+   is merged. So an unset clock is no error to a C or
+   C++ program ON EITHER KERNEL.
+2. "int unaos_wall_clock_is_set(void)" in <unaos/time.h>.
+3. On our test kernel, x86_64, FOUR STATES (clock set or
+   unset, with 147 or only 63): hello and system 0
+   FAIL in all four; system has five new lines.
+4. NOT RUN HERE AND YOURS TO DECIDE: hello.cpp has a new
+   leg "timed waits on both clocks" and its file leg
+   no longer starts from the wall clock; type-checked
+   only. The boot that decides it: once with the
+   clock UNSET on your present kernel (63), and once
+   on a kernel with 147 when you have one.
+5. aarch64 building here, not run.
