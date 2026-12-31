@@ -215,9 +215,13 @@ pub fn of(path: &str, who: &str, ask: impl FnOnce() -> Seen) -> Seen {
     if path.starts_with("/volumes") || path.len() > LONGEST {
         return ask();
     }
+    let mut span = super::cost::span(super::cost::KNOWN);
     if let Some(s) = kept(path, who, |n| &n.seen) {
         HITS.fetch_add(1, Relaxed);
         return s;
+    }
+    if let Some(k) = &mut span {
+        k.becomes(super::cost::ASKED);
     }
     let disks = crate::fs::mountcache::generation();
     let Some(abs) = volume_path(path) else { return ask() };

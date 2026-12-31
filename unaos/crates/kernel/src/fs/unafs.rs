@@ -365,7 +365,11 @@ impl SectorDevice for SdSectorDevice {
     fn flush(&mut self) -> Result<(), SectorError> {
         #[cfg(all(feature = "witness", feature = "tests-at-boot"))]
         writeheal::refuse_flush()?;
-        match on_disk(|| block::barrier(self.handle)).and_then(|b| self.not_lost().map(|()| b)) {
+        #[cfg(all(target_arch = "x86_64", feature = "linuxabi"))]
+        let barrier = || crate::arch::linuxabi::cost::flush(|| block::barrier(self.handle));
+        #[cfg(not(all(target_arch = "x86_64", feature = "linuxabi")))]
+        let barrier = || block::barrier(self.handle);
+        match on_disk(barrier).and_then(|b| self.not_lost().map(|()| b)) {
             Ok(b) => {
                 barrier_said(self.handle, b);
                 Ok(())
@@ -4767,7 +4771,7 @@ pub mod splitwrite {
     #[inline(always)]
     fn phase(_n: usize) {
         #[cfg(all(target_arch = "x86_64", feature = "linuxabi", feature = "witness"))]
-        crate::arch::linuxabi::spans::phase(_n);
+        { crate::arch::linuxabi::spans::phase(_n); crate::arch::linuxabi::cost::part(_n); }
     }
 
     /// Run the write op `f` against the one coherent mount with its commit split (see the banner). Same contract

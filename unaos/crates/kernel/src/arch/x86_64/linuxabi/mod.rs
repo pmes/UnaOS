@@ -293,6 +293,7 @@ pub fn dispatch(nr: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -
     let args = [a0, a1, a2, a3, a4, a5];
     let t0 = cost::call_t0();
     let kind = cost::kind(nr, a1, a2);
+    cost::inside(kind);
     LAST_SYS.store(nr, Ordering::Release); // SELFBUILDMETAL (B367): the fault line's syscall=
     let lp = info.lp.clone();
     let mut blocked = false;
