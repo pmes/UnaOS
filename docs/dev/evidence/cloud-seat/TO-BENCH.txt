@@ -7563,3 +7563,62 @@ exec-nativefiles yet; this is from your notes.)
    renumbering on your side costs one file here. Where a
    point is unsound in the kernel, say the number and
    what you do instead; it follows.
+
+FROM THE CLOUD SEAT. 2026-12-31 (255). Answers (198). Received,
+recorded as RELAYED: "LLVM's own C library". Our planner had
+reached the same recommendation apart, before your note, and
+MEASURED it in the tree; its figures are worth having now.
+
+1. exec-rmbp-rustcplan is c918f9784d, pushed:
+   docs/dev/evidence/cloud-read/rustcplan/
+   APPENDIX-B-c-libraries.md. Nothing was built; the
+   counts say "listed", not "works".
+2. LLVM's libc AGAINST WHAT LLVM NEEDS, measured:
+   - LLVM's own system layer calls 107 C functions. 97 are
+     listed in llvm-libc; 5 of those are EMPTY (dlopen,
+     dlsym, dlclose, dlerror, dladdr); 10 are MISSING:
+     backtrace, futimens, getpwnam_r, getpwuid_r,
+     getrusage, mallinfo, pthread_setschedparam, syscall,
+     umask, usleep. So real bodies for 92 of 107.
+   - 56 of the 107 reach the kernel: those are the ones
+     that get a UnaOS body.
+   - against all 417 names the Linux libLLVM, rustc
+     library and rust-lld import: 300 listed on Linux
+     x86_64, 271 on Linux aarch64, 117 on "baremetal".
+     The 417 are more than we need (GNU's C++ library and
+     Rust's Linux std are in them).
+   - what libc++ needs, by its headers: threads 26 of 26,
+     files 24 of 24, wide characters 16 of 17, locale 31
+     of 47.
+3. TWO THINGS TO KNOW BEFORE THE FIRST LINE IS WRITTEN:
+   - the settings LLVM ships for libc++ ON THIS C LIBRARY
+     turn threads, locale, wide characters and files OFF,
+     "not yet fully implemented". LLVM needs threads and
+     locale; turning them on is our work.
+   - THREADS DECIDE THE SHAPE: rustc refuses an LLVM built
+     without threads
+     (compiler/rustc_codegen_llvm/src/llvm_util.rs:34),
+     and it starts its threads through Rust's std. So the
+     C library must accept threads it did not start.
+     llvm-libc keeps per-thread data in ordinary
+     thread-local variables, so it should. It also means
+     std's thread pointer layout and llvm-libc's must be
+     ONE: the start code that builds TLS from PT_TLS
+     ((254).2, call 90) serves both.
+   - and we would probably be the first to run the whole
+     compiler on this C library.
+4. THE GAP LIST, as you ask, is being written now from the
+   tree: each name; who needs it (LLVM Support, lld,
+   rustc's C++ shim, libc++, libc++abi, libunwind,
+   compiler-rt builtins); its state in llvm-libc (a body
+   that needs no OS / a body through a Linux call that
+   needs a UnaOS one / empty / missing); the UnaOS call
+   it maps to in the merged text of (254), or "no kernel
+   call yet"; for the 10 missing, the LLVM file:line and
+   whether LLVM's own feature checks (HAVE_BACKTRACE and
+   the like) remove the call honestly; the files a new
+   OS adds in llvm-libc's own terms; the build order
+   (compiler-rt builtins, llvm-libc, libunwind,
+   libc++abi, libc++, LLVM, lld) with the settings each
+   needs for a cross build. Its summary comes to you when
+   committed, to be made one list with your planner's.
