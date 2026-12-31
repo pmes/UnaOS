@@ -1,0 +1,43 @@
+// The kernel's own kernel_now, install_clock_hook, unix_fine_within and set_anchor (src/lib.rs, lifted by lift.sh) under the real
+// unafs crate. One test, because the hook is installed once.
+use advprobe::{clock as k, unafstime};
+use std::sync::atomic::Ordering::SeqCst;
+use unafs::clock::Stamp;
+use unafs::storage::MemDevice;
+use unafs::UnaFS;
+const T: u64 = 1_790_000_000;
+fn m(fs: &mut UnaFS<MemDevice>, id: u64) -> Stamp { let s = fs.stat(id).unwrap(); Stamp { secs: s.mtime, ns: s.mtime_ns } }
+#[test]
+fn the_kernels_hook() {
+    unafstime::install_clock_hook();
+    // no clock
+    let mut fs = UnaFS::format(MemDevice::new(), 16).unwrap();
+    let r = fs.superblock().root_inode;
+    let a = fs.create_file(r, "a".into()).unwrap();
+    let b = fs.create_file(r, "b".into()).unwrap();
+    println!("hook no clock: a {:?} b {:?} (UNAOS_GIT_DATE {:?})", m(&mut fs, a), m(&mut fs, b), option_env!("UNAOS_GIT_DATE"));
+    let order = m(&mut fs, a) < m(&mut fs, b);
+    // three years ahead, by a person; then corrected; then the lock is held
+    k::set_anchor(T + 3 * 365 * 86400, 0, k::ClockSource::Manual);
+    k::TICKS.store(5, SeqCst);
+    fs.write_data(a, 0, b"1").unwrap();
+    println!("hook ahead: a {:?}", m(&mut fs, a));
+    k::set_anchor(T, 5, k::ClockSource::Sntp { stratum: 2 });
+    k::TICKS.store(1_000_000_005, SeqCst);
+    fs.write_data(a, 0, b"2").unwrap();
+    println!("hook corrected: a {:?}", m(&mut fs, a));
+    k::hold(|| fs.write_data(b, 0, b"built").unwrap());
+    let out = m(&mut fs, b);
+    k::TICKS.store(5_000_000_005, SeqCst);
+    fs.write_data(a, 0, b"edit").unwrap();
+    println!("hook lock held: out {out:?} later edit {:?}", m(&mut fs, a));
+    println!("hook: order without a clock {order}; the wrong date came back {}", out.secs > T + 86400);
+    // a fight for the lock: how often is there no reading?
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let hs: Vec<_> = (0..2).map(|_| { let s = stop.clone(); std::thread::spawn(move || while !s.load(SeqCst) { std::hint::black_box(k::unix_now()); }) }).collect();
+    let mut none = 0;
+    for _ in 0..200_000 { if unafs::clock::read().at == Stamp::default() { none += 1; } }
+    stop.store(true, SeqCst);
+    for h in hs { h.join().unwrap(); }
+    println!("hook: two threads that do nothing but read the clock: {none} of 200000 readings missed");
+}

@@ -1,0 +1,423 @@
+// Second round (advtime): ways round the seven cures at 654f6ff8f. Run with --test-threads=1 --nocapture. Each prints what it saw and
+// names: e* shows a fault that is left or new; h* shows something that holds.
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
+use std::sync::Mutex;
+use unafs::clock::{self, Now, Stamp};
+use unafs::hash::hash_bytes;
+use unafs::inode::{INODE_NS_MAGIC, Inode};
+use unafs::storage::{BlockDevice, Error, MemDevice, BLOCK_SIZE};
+use unafs::{AttributeValue as A, UnaFS};
+
+const BLK: usize = BLOCK_SIZE as usize;
+const T: u64 = 1_790_000_000;
+const S1: i64 = 1_000_000_000;
+static NS: AtomicU64 = AtomicU64::new(0);
+static ZERO: AtomicBool = AtomicBool::new(false);
+static SURE: AtomicBool = AtomicBool::new(true);
+static SAID: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+fn now() -> Now {
+    if ZERO.load(SeqCst) {
+        return Now { at: Stamp::default(), fine: true, sure: false }; // what the kernel hook answers with no clock
+    }
+    let n = NS.load(SeqCst);
+    Now { at: Stamp { secs: n / 1_000_000_000, ns: (n % 1_000_000_000) as u32 }, fine: true, sure: SURE.load(SeqCst) }
+}
+fn set(ns: i64) { NS.store((T as i64 * S1 + ns) as u64, SeqCst); }
+fn start(ns: i64, sure: bool) {
+    ZERO.store(false, SeqCst);
+    SURE.store(sure, SeqCst);
+    set(ns);
+    clock::set_fine_clock_hook(now);
+    SAID.lock().unwrap().clear();
+    unafs::warnlog::set_warn_hook(|l| SAID.lock().unwrap().push(l.into()));
+}
+type Fs = UnaFS<MemDevice>;
+fn vol() -> (Fs, u64) {
+    let fs = UnaFS::format(MemDevice::new(), 16).unwrap();
+    let r = fs.superblock().root_inode;
+    (fs, r)
+}
+fn m<D: BlockDevice>(fs: &mut UnaFS<D>, id: u64) -> Stamp { let s = fs.stat(id).unwrap(); Stamp { secs: s.mtime, ns: s.mtime_ns } }
+fn c(fs: &mut Fs, id: u64) -> Stamp { let s = fs.stat(id).unwrap(); Stamp { secs: s.ctime, ns: s.ctime_ns } }
+fn again(fs: Fs) -> Fs { UnaFS::mount(fs.into_device()).unwrap() }
+fn p(t: Stamp) -> String { format!("T{:+}.{:09}", t.secs as i128 - T as i128, t.ns) }
+/// Fill until exactly the next small attribute would take the room; returns with room still there.
+fn nearly(fs: &mut Fs, id: u64) {
+    let mut n = 0;
+    loop {
+        let i = fs.read_inode(id).unwrap();
+        let mut j = i.clone();
+        j.attributes.insert(format!("f{n:03}"), A::String("x".repeat(200)));
+        if !j.ns_fits(j.meta_bytes().len(), true).unwrap() { return; }
+        fs.set_attribute(id, format!("f{n:03}"), A::String("x".repeat(200))).unwrap();
+        n += 1;
+    }
+}
+fn take_room(fs: &mut Fs, id: u64) {
+    for l in (1..=250).step_by(1) {
+        let i = fs.read_inode(id).unwrap();
+        let mut j = i.clone();
+        j.attributes.insert("last".into(), A::String("x".repeat(l)));
+        if !j.ns_fits(j.meta_bytes().len(), true).unwrap() {
+            fs.set_attribute(id, "last".into(), A::String("x".repeat(l))).unwrap();
+            return;
+        }
+    }
+    panic!("no");
+}
+fn full(fs: &mut Fs, id: u64) { fs.write_data(id, 0, &[0]).unwrap(); nearly(fs, id); take_room(fs, id); }
+/// The kernel's utimensat(NOW, NOW) (meta.rs:106-112).
+fn touch(fs: &mut Fs, id: u64) -> Stamp { let n = fs.stamp(); fs.set_stamps(id, n, n, n).unwrap(); n }
+/// What an older build's commit leaves: neither slot's sector holds the last time; `strip` = the inodes it rewrote.
+fn older(fs: Fs, strip: &[u64]) -> Fs {
+    let at: Vec<u64> = strip.iter().map(|i| fs.inode_block(*i).unwrap()).collect();
+    let mut d = fs.into_device();
+    let mut b = vec![0u8; BLK];
+    d.read_block(1, &mut b).unwrap();
+    for s in [0, 512] { b[s + 80..s + 512].fill(0); }
+    d.write_block(1, &b).unwrap();
+    for a in at {
+        d.read_block(a, &mut b).unwrap();
+        let pos = b.windows(8).position(|w| w == INODE_NS_MAGIC.to_le_bytes()).unwrap();
+        b[pos..pos + 24].fill(0);
+        d.write_block(a, &b).unwrap();
+    }
+    UnaFS::mount(d).unwrap()
+}
+fn poke_last(fs: Fs, secs: u64, ns: u32, good: bool) -> MemDevice {
+    let mut d = fs.into_device();
+    let mut b = vec![0u8; BLK];
+    d.read_block(1, &mut b).unwrap();
+    for s in [0usize, 512] {
+        if b[s..s + 8] != *b"UNAFSRT1" { continue; }
+        b[s + 80..s + 88].copy_from_slice(b"UNAFSHS1");
+        b[s + 88..s + 96].copy_from_slice(&secs.to_le_bytes());
+        b[s + 96..s + 100].copy_from_slice(&ns.to_le_bytes());
+        b[s + 100..s + 104].fill(0);
+        let h = hash_bytes(&b[s + 80..s + 104]) ^ (!good as u64);
+        b[s + 104..s + 112].copy_from_slice(&h.to_le_bytes());
+    }
+    d.write_block(1, &b).unwrap();
+    d
+}
+
+
+static UNREAD: AtomicBool = AtomicBool::new(false);
+/// The hook with a held lock too (UNREAD), as the kernel's.
+fn hook3() -> Now { if UNREAD.load(SeqCst) { Now::UNREAD } else { now() } }
+fn start3(ns: i64, sure: bool) { start(ns, sure); UNREAD.store(false, SeqCst); clock::set_fine_clock_hook(hook3); }
+fn warned(w: &str) -> usize { SAID.lock().unwrap().iter().filter(|l| l.contains(w)).count() }
+
+// ---- cure 1
+#[test]
+fn h01_truncates_that_change_nothing() {
+    start3(0, true);
+    let (mut fs, r) = vol();
+    fs.set_versioning(true);
+    let e = fs.create_file(r, "empty".into()).unwrap();
+    let f = fs.create_file(r, "five".into()).unwrap();
+    fs.write_data(f, 0, b"12345").unwrap();
+    let n = fs.create_file(r, "noroom".into()).unwrap();
+    full(&mut fs, n);
+    for (id, size) in [(e, 0), (f, 5), (n, 1)] {
+        set(100 * S1 + id as i64);
+        let (m0, c0) = (m(&mut fs, id), c(&mut fs, id));
+        let before = fs.commit_stats().commits;
+        fs.truncate_data(id, size).unwrap();
+        assert!(m(&mut fs, id) > m0 && c(&mut fs, id) > c0 && fs.versions(id).unwrap().is_empty());
+        assert_eq!(fs.commit_stats().commits, before + 1);
+    }
+    assert_eq!(fs.read_data(f, 0, 9).unwrap(), b"12345");
+    let mt = m(&mut fs, e);
+    let mut fs = again(fs);
+    assert_eq!(m(&mut fs, e), mt);
+    // a volume filled to its last data block still takes it
+    let g = fs.create_file(r, "g".into()).unwrap();
+    let mut at = 0u64;
+    while fs.write_data(g, at, &[7u8; 64 * BLK]).is_ok() { at += 64 * BLK as u64; }
+    while fs.write_data(g, at, &[7u8; BLK]).is_ok() { at += BLK as u64; }
+    set(200 * S1);
+    fs.truncate_data(e, 0).unwrap();
+    println!("h01 empty, equal size, no room, after a mount, on a full volume ({} blocks usable): each stamped", fs.free_blocks());
+    assert!(m(&mut fs, e) > mt && fs.fsck(false).unwrap().is_clean());
+}
+
+// ---- cure 2
+#[test]
+fn e02_past_the_cap_after_a_restart() {
+    // A file without room was the last thing changed (the mark is a whole second); then a restart, the clock 6 s behind the mark.
+    for how in ["touch", "write"] {
+        start3(0, false);
+        let (mut fs, r) = vol();
+        let src = fs.create_file(r, "src".into()).unwrap();
+        let out = fs.create_file(r, "out".into()).unwrap();
+        full(&mut fs, src);
+        set(10 * S1 + 500_000_000);
+        fs.write_data(src, 0, b"a").unwrap();
+        let mark = fs.last_stamp();
+        let mut fs = again(fs);
+        set(5 * S1);
+        fs.write_data(out, 0, b"built").unwrap();
+        if how == "touch" { touch(&mut fs, src); } else { fs.write_data(src, 0, b"edit").unwrap(); }
+        let (s, o) = (m(&mut fs, src), m(&mut fs, out));
+        println!("e02 {how} after the restart: mark {} out {} src {} said {}", p(mark), p(o), p(s), warned("faster than one a second"));
+        assert!(s < o);
+    }
+}
+#[test]
+fn h02_a_time_of_another_file_given_to_one_without_room() {
+    // touch -r out src: the kernel asks for a stamp first, so out's time is no longer the last one and is cut, not raised.
+    start3(0, true);
+    let (mut fs, r) = vol();
+    let src = fs.create_file(r, "src".into()).unwrap();
+    full(&mut fs, src);
+    let out = fs.create_file(r, "out".into()).unwrap();
+    set(10 * S1 + 3);
+    fs.write_data(out, 0, b"x").unwrap();
+    let g = m(&mut fs, out);
+    let n = fs.stamp();
+    fs.set_stamps(src, n, g, g).unwrap();
+    println!("h02 given {} stored {} ctime {}", p(g), p(m(&mut fs, src)), p(c(&mut fs, src)));
+    assert_eq!(m(&mut fs, src), Stamp { secs: T + 10, ns: 0 });
+}
+
+// ---- cure 3
+#[test]
+fn e03_the_named_remainder_and_its_neighbours() {
+    // (a) as they name it: edited in the second of the output, then tagged
+    start3(0, true);
+    let (mut fs, r) = vol();
+    let src = fs.create_file(r, "src".into()).unwrap();
+    let out = fs.create_file(r, "out".into()).unwrap();
+    fs.write_data(src, 0, b"0").unwrap();
+    nearly(&mut fs, src);
+    set(10 * S1 + 500_000_000);
+    fs.write_data(out, 0, b"built").unwrap();
+    set(10 * S1 + 900_000_000);
+    fs.write_data(src, 0, b"edit").unwrap();
+    assert!(m(&mut fs, src) > m(&mut fs, out));
+    set(500 * S1);
+    take_room(&mut fs, src);
+    println!("e03a tagged: src {} out {}", p(m(&mut fs, src)), p(m(&mut fs, out)));
+    assert!(m(&mut fs, src) < m(&mut fs, out));
+    // (b) no tag at all: a save by a new file moved over the old one (rename_over), whose kept versions take the last room
+    start3(0, true);
+    let (mut fs, r) = vol();
+    fs.set_versioning(true);
+    let src = fs.create_file(r, "src".into()).unwrap();
+    fs.write_data(src, 0, b"0").unwrap();
+    fs.write_data(src, 0, b"1").unwrap();
+    let out = fs.create_file(r, "out".into()).unwrap();
+    let tmp = fs.create_file(r, "tmp".into()).unwrap();
+    // room for the times, not for the times and a ring stored apart (56 bytes)
+    fs.write_data(tmp, 0, b"0").unwrap();
+    nearly(&mut fs, tmp);
+    for l in (1..=250).rev() {
+        let mut j = fs.read_inode(tmp).unwrap();
+        j.attributes.insert("last".into(), A::String("x".repeat(l)));
+        if j.ns_fits(j.meta_bytes().len(), true).unwrap() { fs.set_attribute(tmp, "last".into(), A::String("x".repeat(l))).unwrap(); break; }
+    }
+    set(10 * S1 + 500_000_000);
+    fs.write_data(out, 0, b"built").unwrap();
+    set(10 * S1 + 900_000_000);
+    fs.write_data(tmp, 0, b"edit").unwrap();
+    let was = m(&mut fs, tmp);
+    let ans = fs.rename_over(r, "tmp", r, "src", true, &[]);
+    let id = fs.resolve_path("/src").unwrap();
+    println!("e03b saved by rename: landed {} written {} -> src {} out {}", matches!(ans, unafs::Replaced::Landed(_)), p(was), p(m(&mut fs, id)), p(m(&mut fs, out)));
+    assert!(m(&mut fs, id) < m(&mut fs, out));
+}
+#[test]
+fn h03_an_output_is_never_raised_by_a_tag_whatever_takes_the_room() {
+    let mut x = 77u64;
+    let mut rnd = || { x ^= x << 13; x ^= x >> 7; x ^= x << 17; x };
+    for _ in 0..60 {
+        start3(0, true);
+        let (mut fs, r) = vol();
+        let out = fs.create_file(r, "o".into()).unwrap();
+        fs.write_data(out, 0, b"0").unwrap();
+        nearly(&mut fs, out);
+        set(10 * S1 + (rnd() % 1_000_000_000) as i64);
+        fs.write_data(out, 0, b"x").unwrap();
+        let was = m(&mut fs, out);
+        set(10 * S1 + (rnd() % 3_000_000_000) as i64);
+        if rnd() % 2 == 0 { fs = again(fs); }
+        if rnd() % 2 == 0 { take_room(&mut fs, out); } else { let _ = fs.rename(r, "o", r, &"n".repeat(250)); }
+        let now = if let Ok(i) = fs.resolve_path("/o") { i } else { fs.resolve_path(&format!("/{}", "n".repeat(250))).unwrap() };
+        assert!(m(&mut fs, now) <= was);
+    }
+    println!("h03 60 outputs that lost their room by a tag or a longer name: none newer than before");
+}
+
+// ---- cure 10
+#[test]
+fn e10_the_named_remainder_without_a_clock_lasts() {
+    // No clock is ever set (a board without a battery clock, no network). Two files without room; every restart is the same.
+    start3(0, false);
+    ZERO.store(true, SeqCst);
+    let (mut fs, r) = vol();
+    let src = fs.create_file(r, "src".into()).unwrap();
+    let out = fs.create_file(r, "out".into()).unwrap();
+    full(&mut fs, src);
+    let mut missed = 0;
+    for _ in 0..20 {
+        fs.write_data(out, 0, b"built").unwrap(); // the output has room
+        fs.write_data(src, 0, b"edit").unwrap(); // the source has none
+        if m(&mut fs, src) <= m(&mut fs, out) { missed += 1; }
+        fs = again(fs);
+    }
+    println!("e10 no clock, 20 restarts, one build and one edit each: {missed} of 20 edits missed; mark {:?}", fs.last_stamp());
+    assert!(missed >= 17);
+}
+#[test]
+fn e11_a_million_changes_hide_the_round_ups() {
+    // The guess after a mount is "less than 1,000,000 ns past a second". Each stamp is a change; the clock stands an hour behind.
+    start3(0, true);
+    let (mut fs, r) = vol();
+    let f = fs.create_file(r, "f".into()).unwrap();
+    full(&mut fs, f);
+    set(100 * S1 + 500_000_000);
+    fs.create_file(r, "g".into()).unwrap();
+    let from = fs.last_stamp();
+    set(100 * S1 - 3600 * S1);
+    for n in 0..5u8 {
+        for _ in 0..3 { fs.write_data(f, 0, &[n]).unwrap(); }
+        for _ in 0..1_000_000 { fs.stamp(); }
+        fs.write_data(f, 0, &[n]).unwrap();
+        fs = again(fs);
+    }
+    let l = fs.last_stamp();
+    println!("e11 five mounts with a million changes each: {} -> {} ({} s of round-ups, the text allows 2)", p(from), p(l), l.secs - from.secs);
+    assert!(l.secs - from.secs > 2);
+    // and the day comes early: 86,395 s behind the clock's own last time
+    set(100 * S1 + 500_000_000 - 86_395 * S1);
+    let h = fs.create_file(r, "h".into()).unwrap();
+    println!("e11 set back 86395 s, less than a day: a new file {} (volume stood at {})", p(m(&mut fs, h)), p(l));
+    assert!(m(&mut fs, h) < l);
+}
+#[test]
+fn h10_the_lead_over_a_clock_that_runs_is_under_two_seconds_whatever_happens() {
+    let mut x = 991u64;
+    let mut rnd = || { x ^= x << 13; x ^= x >> 7; x ^= x << 17; x };
+    for seed in 0..12 {
+        start3(0, seed % 2 == 0);
+        let (mut fs, r) = vol();
+        let f = fs.create_file(r, "f".into()).unwrap();
+        full(&mut fs, f);
+        let g = fs.create_file(r, "g".into()).unwrap();
+        let mut t = 100 * S1;
+        for _ in 0..250 {
+            t += (rnd() % 700_000_000) as i64;
+            set(t);
+            UNREAD.store(rnd() % 8 == 0, SeqCst);
+            match rnd() % 6 { 0 => fs = again(fs), 1 => { touch(&mut fs, f); } 2 => fs.write_data(g, 0, b"x").unwrap(), 3 => fs.truncate_data(f, 1).unwrap(), _ => fs.write_data(f, 0, b"y").unwrap() }
+            let l = fs.last_stamp();
+            let ahead = (l.secs as i64 - T as i64) * S1 + l.ns as i64 - t;
+            let mf = m(&mut fs, f);
+            assert!(ahead < 2 * S1 + 10_000 && (mf.secs as i64 - T as i64) * S1 + mf.ns as i64 - t < 2 * S1 + 10_000, "{ahead}");
+        }
+        UNREAD.store(false, SeqCst);
+    }
+    println!("h10 3,000 random steps, clock going on, held locks and mounts between: never 2 s ahead");
+}
+
+// ---- b07's cure (in 10)
+#[test]
+fn e12_an_abandoned_change_can_now_lose_the_mark() {
+    for go in ["reload", "failed write"] {
+        start3(0, true);
+        let (mut fs, r) = vol();
+        let src = fs.create_file(r, "src".into()).unwrap();
+        let out = fs.create_file(r, "out".into()).unwrap();
+        set(100 * S1);
+        fs.write_data(out, 0, b"built").unwrap();
+        // a server answers two days wrong; in that time one change is begun and given up (a busy disk)
+        set(100 * S1 - 2 * 86_400 * S1);
+        if go == "reload" {
+            fs.set_autocommit(false);
+            fs.write_data(src, 0, b"never lands").unwrap();
+            fs.reload().unwrap();
+        } else {
+            // refused before anything is written: the time was given all the same
+            fs.stamp();
+        }
+        // the clock is put right, 1 s behind where the volume stood
+        set(99 * S1);
+        let was = m(&mut fs, src);
+        fs.write_data(src, 0, b"edit").unwrap();
+        println!("e12 {go}: out {} src before {} edited {} committed mark was T+100", p(m(&mut fs, out)), p(was), p(m(&mut fs, src)));
+        assert!(m(&mut fs, src) < m(&mut fs, out));
+    }
+}
+
+// ---- cure 8, cure 7
+#[test]
+fn e08_no_mark_and_no_reading_gives_the_system_s_day() {
+    // A volume an older build wrote last (no mark). The clock runs; its lock is held just now. Or there is no clock.
+    for unread in [true, false] {
+        start3(100 * S1, true);
+        let (mut fs, r) = vol();
+        let a = fs.create_file(r, "a".into()).unwrap();
+        let was = m(&mut fs, a);
+        let mut fs = older(fs, &[]);
+        if unread { UNREAD.store(true, SeqCst) } else { ZERO.store(true, SeqCst) }
+        fs.write_data(a, 0, b"edit").unwrap();
+        UNREAD.store(false, SeqCst);
+        ZERO.store(false, SeqCst);
+        println!("e08 lock held={unread}: a was {} edited {:?}", p(was), m(&mut fs, a));
+        assert!(m(&mut fs, a) < was);
+    }
+}
+#[test]
+fn e09_a_source_dated_after_the_system_was_made() {
+    // No clock. A source comes with its own date (tar, cp -p, git does not), later than the kernel's commit day.
+    start3(0, false);
+    ZERO.store(true, SeqCst);
+    let (mut fs, r) = vol();
+    let src = fs.create_file(r, "src".into()).unwrap();
+    let g = Stamp { secs: T, ns: 0 };
+    let n = fs.stamp();
+    fs.set_stamps(src, n, g, g).unwrap();
+    let out = fs.create_file(r, "out".into()).unwrap();
+    fs.write_data(out, 0, b"built").unwrap();
+    println!("e09 src {:?} out built after it {:?}: built again every time", m(&mut fs, src), m(&mut fs, out));
+    assert!(m(&mut fs, out) < m(&mut fs, src));
+}
+
+// ---- what held
+#[test]
+fn h20_order_with_room_over_everything() {
+    let mut x = 88172645463325252u64;
+    let mut rnd = || { x ^= x << 13; x ^= x >> 7; x ^= x << 17; x };
+    let mut steps = 0;
+    for seed in 0..60 {
+        start3(0, seed % 2 == 0);
+        let (mut fs, r) = vol();
+        let ids: Vec<u64> = (0..4).map(|n| fs.create_file(r, format!("{n}")).unwrap()).collect();
+        let nr = fs.create_file(r, "noroom".into()).unwrap();
+        full(&mut fs, nr);
+        let mut top = fs.last_stamp();
+        let mut t = 0i64;
+        for _ in 0..200 {
+            t += (rnd() % 3_000_000_000) as i64 - 1_400_000_000;
+            t = t.max(-80_000 * S1);
+            set(t);
+            ZERO.store(rnd() % 10 == 0, SeqCst);
+            UNREAD.store(rnd() % 10 == 0, SeqCst);
+            let id = ids[(rnd() % 4) as usize];
+            match rnd() % 9 {
+                0 => fs = again(fs),
+                1 => { fs.set_attribute(id, "k".into(), A::Int(rnd() as i64)).unwrap(); assert!(c(&mut fs, id) > top); }
+                2 => { let g = touch(&mut fs, id); assert!(g > top && m(&mut fs, id) == g); }
+                3 => { let s = fs.stat(id).unwrap().size; fs.truncate_data(id, s).unwrap(); assert!(m(&mut fs, id) > top); }
+                4 => { fs.set_autocommit(false); fs.write_data(id, 0, &[9]).unwrap(); fs.reload().unwrap(); assert!(fs.last_stamp() > top); }
+                5 => { let was = m(&mut fs, nr); fs.write_data(nr, 0, &[3]).unwrap(); assert!(m(&mut fs, nr) >= was); }
+                _ => { fs.write_data(id, 0, &[1]).unwrap(); assert!(m(&mut fs, id) > top); }
+            }
+            top = fs.last_stamp();
+            steps += 1;
+        }
+    }
+    println!("h20 held: {steps} random steps: jumping clock (< 1 day), no clock, held lock, mounts, abandoned changes, a file without room beside");
+}

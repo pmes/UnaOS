@@ -1,0 +1,33 @@
+#!/bin/bash
+# The kernel's own text, unchanged, cut out by its first line up to the closing brace in column 0. Around it: a lock and a counter.
+K=${1:-/home/user/exec/advtime/unaos/crates/kernel/src}
+item() { awk -v s="$2" 'index($0,s)==1{f=1} f{print} f&&(/^}/||(/;$/&&$0~/^(pub )?(static|const) .*;$/)){exit}' "$1"; }
+{
+echo '// Made by lift.sh from clock.rs and fs/unafstime.rs: every item between the marks is the kernel'"'"'s text.'
+echo 'pub mod clock {'
+echo 'pub struct Mutex<T>(std::sync::Mutex<T>);'
+echo 'impl<T> Mutex<T> { pub const fn new(t: T) -> Self { Mutex(std::sync::Mutex::new(t)) } pub fn lock(&self) -> std::sync::MutexGuard<'"'"'_, T> { self.0.lock().unwrap() } pub fn try_lock(&self) -> Option<std::sync::MutexGuard<'"'"'_, T>> { self.0.try_lock().ok() } }'
+echo 'pub static TICKS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);'
+echo 'fn monotonic() -> Option<(u64, u64)> { Some((TICKS.load(std::sync::atomic::Ordering::SeqCst), 1_000_000_000)) }'
+echo 'pub fn hold<R>(f: impl FnOnce() -> R) -> R { let _g = UNIX_ANCHOR.lock(); f() }'
+echo '// ---- clock.rs'
+echo '#[derive(Clone, Copy, PartialEq, Eq, Debug)]'
+item $K/clock.rs 'pub enum ClockSource'
+item $K/clock.rs 'struct UnixAnchor'
+item $K/clock.rs 'static UNIX_ANCHOR'
+for f in set_anchor unix_now try_unix_now try_unix_fine unix_fine_within clear_anchor; do item $K/clock.rs "pub fn $f("; done
+echo '// ----'
+echo '}'
+echo 'pub mod unafstime {'
+echo 'use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};'
+echo 'const _: Option<AtomicU64> = None;'
+echo '// ---- fs/unafstime.rs'
+item $K/fs/unafstime.rs 'static INSTALLED'
+item $K/fs/unafstime.rs 'static LAST_SECS'
+item $K/fs/unafstime.rs 'const LOOKS'
+awk 'index($0,"const BUILT: u64 = {")==1{f=1} f{print} f&&/^};/{exit}' $K/fs/unafstime.rs
+item $K/fs/unafstime.rs 'fn kernel_now'
+item $K/fs/unafstime.rs 'pub fn install_clock_hook'
+echo '// ----'
+echo '}'
+} 

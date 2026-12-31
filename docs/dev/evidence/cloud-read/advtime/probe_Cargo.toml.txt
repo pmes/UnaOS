@@ -3,5 +3,9 @@
 name = "advprobe"
 version = "0.0.0"
 edition = "2024"
+[features]
+default = ["unafs"]
+unafs = []
+witness = []
 [dependencies]
 unafs = { path = "/home/user/exec/advtime/unaos/libs/fs/unafs", default-features = false, features = ["test-device"] }
