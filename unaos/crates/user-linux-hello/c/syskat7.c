@@ -213,6 +213,7 @@ static int script(const char *how)
 /* the program execve starts: argv[1] = "fds": 60..67 closed and 70 open; "seven": exit 7 */
 static int child(const char *how)
 {
+    if (same(how, "slow")) sleep_ms(400);
     if (how[0] == 's') return 7;
     if (how[0] == 'l') return script(how);
     for (int fd = 60; fd < 68; fd++) if (S2(72, fd, 1) != -9) return fd;
@@ -243,6 +244,82 @@ static void threads_exec(int other)
     thread(8, exec_seven);
     sleep_ms(100000);
     S1(231, 95);
+}
+
+/* argv[1] = "spawn": a program of eight live threads starts others as a compiler is started: clone(VM|VFORK), clone3 of the same with
+   CLEAR_SIGHAND (glibc's posix_spawn; without it where the kernel does not know it) and fork, each from the first thread and from another. The child
+   calls execve after 100 ms, and its program ends with 7 after 400. Exit 7: every start came back before the new program ended, every status arrived by
+   wait4, and the threads went on. Told apart from that: was the parent held until the execve (`held`), and was the memory one (`shared`). */
+i64 kclone3(void *cl_args, u64 size, void (*fn)(void *), void *arg);
+__asm__(
+    ".globl kclone3\nkclone3:\n"
+    "  mov %rcx, %r8\n  mov $435, %eax\n  syscall\n  test %rax, %rax\n  jz 2f\n  ret\n"
+    "2:\n  xor %ebp, %ebp\n  mov %r8, %rdi\n  call *%rdx\n  xor %edi, %edi\n  mov $60, %eax\n  syscall\n  hlt\n");
+#define VFORKED 0x4100UL
+static volatile int near_exec, bad, n_held, n_shared, n_plain3;
+static u64 now(int c);
+static void late_exec(void *a) { sleep_ms(100); near_exec = 1; execer(a); }
+static void start_one(int form)
+{
+    int st = -1;
+    i64 pid;
+    u64 t0 = now(1), ms;
+    near_exec = 0;
+    if (form == 0) pid = kclone(VFORKED | 17, stacks[NT + 2] + STK, 0, 0, 0, late_exec, "slow");
+    else if (form == 1) {
+        u64 ca[11] = { VFORKED | 0x100000000UL };
+        ca[4] = 17;
+        ca[5] = (u64)stacks[NT + 2];
+        ca[6] = STK;
+        pid = kclone3(ca, 88, late_exec, "slow");
+        if (pid == -22 || pid == -38) {
+            n_plain3++;
+            ca[0] = VFORKED;
+            pid = kclone3(ca, 88, late_exec, "slow");
+        }
+    } else {
+        pid = S0(57);
+        if (pid == 0) late_exec("slow");
+    }
+    ms = (now(1) - t0) / 1000000;
+    if (form < 2) {
+        n_held += ms >= 100;
+        n_shared += near_exec;
+    }
+    if (pid <= 0) bad |= 1 << (form * 3);
+    else if (ms >= 400) bad |= 2 << (form * 3);
+    else if (S4(61, pid, &st, 0, 0) != pid || st != 7 << 8) bad |= 4 << (form * 3);
+}
+static void starter(void *a) { (void)a; for (int f = 0; f < 3; f++) start_one(f); }
+static void spawns(void)
+{
+    static void (*const f[4])(void *) = { sleeper, spinner, stuck, napper };
+    int was;
+    S2(293, pp, 0);
+    for (int i = 0; i < 8; i++) thread(i, f[i & 3]);
+    until(&ran, 8);
+    if (ran < 8) S1(231, 98);
+    starter(0);
+    thread(8, starter);
+    join(8);
+    was = busy;
+    sleep_ms(50);
+    if (busy == was) bad |= 512;
+    for (int i = 0; i < 8; i++) if (!tidw[i]) bad |= 1024;
+    gate = 1;
+    fwake(&gate);
+    join(0);
+    join(4);
+    out("spawn bad=");
+    outn((u64)bad);
+    out(" held=");
+    outn((u64)n_held);
+    out(" shared=");
+    outn((u64)n_shared);
+    out(" of 4 plain3=");
+    outn((u64)n_plain3);
+    out("\n");
+    S1(231, bad ? 94 : 7);
 }
 
 static void t_cloexec(void)
@@ -540,7 +617,8 @@ void cmain(u64 *sp)
     envp = (char **)(sp + sp[0] + 2);
     args = (char **)(sp + 1);
     if (sp[0] > 1000 && ((const char *)sp[2])[0] == 'a') S1(231, sp[0] & 0xff);
-    if (sp[0] > 1 && (S2(72, 70, 1) >= 0 || ((const char *)sp[2])[0] == 's' || same((const char *)sp[2], "line two"))) S1(231, child((const char *)sp[2]));
+    if (sp[0] > 1 && (S2(72, 70, 1) >= 0 || same((const char *)sp[2], "seven") || same((const char *)sp[2], "slow") || same((const char *)sp[2], "line two"))) S1(231, child((const char *)sp[2]));
+    if (sp[0] > 1 && same((const char *)sp[2], "spawn")) spawns();
     if (sp[0] > 1 && same((const char *)sp[2], "texec")) threads_exec(0);
     if (sp[0] > 1 && same((const char *)sp[2], "uexec")) threads_exec(1);
     t_threads();

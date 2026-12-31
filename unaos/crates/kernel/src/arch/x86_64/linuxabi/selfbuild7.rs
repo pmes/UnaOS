@@ -62,14 +62,23 @@ fn kat() -> &'static str {
 
 /// `tests linuxexec` (SR11042): a program with eight threads, that wait for a word, run, read an empty pipe and sleep, calls `execve`: from its
 /// first thread, then from another. The new program answers 7. A run that does not end in 20 s is a thread that `execve` waits for.
-/// `:: LINUXEXEC: first=1/<ms> other=1/<ms> -> PASS|FAIL|SKIP ::`
+/// Then `spawn`: eight threads live, and others are started as a compiler is (`clone(VM|VFORK)`, `clone3` of the same, `fork`), from the first
+/// thread and from another: no start may wait for the parent's threads, which go on, and each status arrives by `wait4`.
+/// `:: LINUXEXEC: first=1/<ms> other=1/<ms> spawn=1/<ms> -> PASS|FAIL|SKIP ::`
+/// What a `vfork` also promises has its own line: the parent is held until the `execve`, and the memory is one until then (4 starts of each).
+/// `:: LINUXVFORK: held=<n>/4 shared=<n>/4 -> PASS|FAIL|NOT RUN ::`
 pub fn exec_selftest() {
     if !exists(KAT7) {
         serial_println!(":: LINUXEXEC: -> SKIP reason=no-SYSKAT7.LNX ::");
         return;
     }
-    let [a, b] = ["texec", "uexec"].map(|how| {
-        let (r, _) = run_cap(KAT7, &[KAT7, how], 20_000);
+    let mut said = String::new();
+    let [a, b, c] = ["texec", "uexec", "spawn"].map(|how| {
+        let (r, cap) = run_cap(KAT7, &[KAT7, how], 20_000);
+        if let Some(l) = cap.lines().find(|l| l.starts_with("spawn ")) {
+            serial_println!("[linuxexec] {}", l);
+            said = String::from(l);
+        }
         match &r {
             Ok(rep) => {
                 serial_println!("[linuxexec] {} exit={} ms={} blocked={}", how, rep.exit, rep.ms, rep.blocked);
@@ -81,7 +90,13 @@ pub fn exec_selftest() {
             }
         }
     });
-    serial_println!(":: LINUXEXEC: first={}/{} other={}/{} -> {} ::", a.0 as u8, a.1, b.0 as u8, b.1, if a.0 && b.0 { "PASS" } else { "FAIL" });
+    let pass = a.0 && b.0 && c.0;
+    serial_println!(":: LINUXEXEC: first={}/{} other={}/{} spawn={}/{} -> {} ::", a.0 as u8, a.1, b.0 as u8, b.1, c.0 as u8, c.1, if pass { "PASS" } else { "FAIL" });
+    let n = |k: &str| said.split(' ').find_map(|w| w.strip_prefix(k)?.parse::<u32>().ok());
+    match (n("held="), n("shared=")) {
+        (Some(h), Some(s)) => serial_println!(":: LINUXVFORK: held={}/4 shared={}/4 -> {} ::", h, s, if h == 4 && s == 4 { "PASS" } else { "FAIL" }),
+        _ => serial_println!(":: LINUXVFORK: -> NOT RUN reason=no-line ::"),
+    }
 }
 
 /// `SYSKAT7.LNX`: threads, one mask a thread, a read that a signal ends, what execve closes, a file's time.
