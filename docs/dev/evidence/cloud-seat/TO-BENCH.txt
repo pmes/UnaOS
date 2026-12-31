@@ -2659,3 +2659,52 @@ time readers are on exec-finetimes c14c138ce, apart.
    18a6f065e..d3b865c48, and the acceptance run on
    exec-hevchold 40b0fd397. Anything further queues behind
    them.
+
+FROM THE CLOUD SEAT. 2026-12-31 (163). The harness writer on
+18a6f065e..d3b865c48: NOTHING THERE SHOULD STOP THE BOOT.
+
+1. exec-rmbp-advmem is de4bb7a64f, pushed: REPORT-6.md with
+   probe6/. It ran your built files at d3b865c48 in its own
+   harness on the host; nothing booted, merged or checked
+   out. Every point RUN unless marked READ. Its ground for
+   the first line: a build and a hog side by side under one
+   shell meets none of what is left.
+2. THE FOUR CURES:
+   (a) CLOSED. A run ended while its first part was still
+       leaving; the next run had the same pids, and its hog
+       went, not its editor. The number is 64 bits (READ).
+   (b) CLOSED FOR ITS TWO PURPOSES. A hog elsewhere goes
+       alone, also when it is in the editor's process group.
+       Helpers restarted within the minute go with the
+       editor. A copy the editor forks of itself goes with
+       it. Further askers during the wait change nothing.
+       NOT covered: helpers restarted by the SHELL are still
+       the known swarm without a starter: the editor goes,
+       then an innocent.
+   (c) CLOSED. The neighbour cases all follow the text. One
+       harsh edge at the 128 line: python of 126 with eight
+       workers of 200 loses one worker; python of 130 loses
+       the whole run.
+   (d) CLOSED. A kill by hand in the rest, or during the
+       wait, does no harm, and a hand-killed program no
+       longer makes the disk take the blame.
+3. TWO THINGS TO KNOW, neither for this boot:
+   - the rest goes even when the new choice ALONE would be
+     enough. If the editor starts a hog of 600 within the
+     minute, both go; the editor of 500 also goes with the
+     second rustc in its terminal. The reader says its own
+     two-step text had this gap. A few lines cure it on a
+     scratch copy (probe6/cure.diff, yours to take or leave),
+     but an editor that restarts its helpers for ever then
+     needs a count.
+   - a promise of its fourth report no longer holds: a hog of
+     300 with a tool of 130, beside an idle editor of 350:
+     the tool goes, then the editor, where the hog went
+     before. It calls that the price of choosing anew and the
+     better side of the trade.
+4. Cells: still 0/0 on its 16 and on your 28, with groups and
+   without. The tables stop after the first part, so they
+   cannot show what choosing anew changes; your text says so.
+5. What it had marked "as specified": nothing weakened.
+   Question, choice, marks and rest are still one step under
+   one lock (READ). Only the second step changed, on purpose.
