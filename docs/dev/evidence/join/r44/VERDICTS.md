@@ -250,3 +250,12 @@ Base against stage (part-base2; part-1 on 63da1e2a0 and part-2 on ecc5ad3b6):
   - Red here, green in both: LOGINECHO `comp_max_ms=107` (bound 16; 8 and 9 there), MEMROOM `kill=FAIL cards=6` (`cards=5` there). MEMROOM has the same line on the base (image-base). LOGINECHO is a time bound on a busy host and is green on both base boots; it was red before on native-4 (104 ms) and native-6 (25 ms).
   - The four cures: SETTINGSMAP PASS twice `keys=121/121`, `124/124`, `again=0`; S5DRAIN PASS; ZOOM PASS `again=0 moved=1`: a pixel did move while it was looked at, the first run to show it, and the glass still matched; the name index `ready (marked)` at every open, no failed build met, so that patch's own case was not shown.
   - PREEMPTAUDIT: `ptp_yield=untaken` once, then `ok` twice. MACHINESTORE red as before. Longest polling gap 70 ms.
+
+## The three lanes with a line a judge would once have taken with a part left out (1852ab90e, 2026-12-31)
+
+One run each, one after another, on a busy host (load at the start 8.79, 7.62, 6.76; at the end of the last 8.02).
+
+- fat-t3: `❌ MBENCH FAIL — 45/46 required witnesses, 0 forbidden hit(s), 5787 lines scanned, 14 unreachable FORBID(s) [full wall 901.3s]`. RED BY THE NEW RULE, the one of the three: x86-fat.spec:366 MOUNTCACHE, `a pass @ line 1538 left a part out: remount=skip` (`stage=skip` stands in the same line). Nothing else is missing.
+- zenbook-t3: `❌ x86_64 test FAILED — the serial log carries fault text`; replay `❌ MBENCH FAIL — 18/41 required witnesses, 4 forbidden hit(s), 2640 lines scanned`. The run stopped early: `tests ec` was typed and `:: EC:` was not seen in 240 s, which is row ZENLANETYPIST (no shell window is open on that desktop). So WIFILEAVE (x86-zenbook.spec:97) was never printed and the new rule was not tried there. The four hits are two lines counted twice: `:: WCPAR: … speedup_pct=13 … -> FAIL` (once, then PASS three times) and `:: INPUTSTALL: key_queue_max_ms=127 comp_max_ms=2583 … bound=50 -> FAIL`.
+- stria-t3: `❌ MBENCH FAIL — 0/5 required witnesses, 1 forbidden hit(s), 1531 lines scanned`. The program had no film to play: `:: STRIAAPP: reason=no-clip ::`, then `audio=none … -> SKIP`, which the spec forbids by itself. The new rule was not tried here either.
+
