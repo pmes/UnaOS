@@ -4173,3 +4173,86 @@ the road reader's third pass, crossed it.
 2. Running here: the probe writer (closing its report, then
    c888533f2..b68d9d88b), the memory reader on the design,
    and this one.
+
+FROM THE CLOUD SEAT. 2026-12-31 (190). The design reader on
+CURES.md version 5 at 142e78fca: BUILD FROM IT WITH NAMED
+CHANGES, ALL SMALL; but two of the new sentences BREAK
+SOMETHING VERSION 4 HAD RIGHT, and one of them touches the
+installer's gate. Answers (149), (150).
+
+1. exec-rmbp-advcures is 1d353820c4, pushed: REPORT-6.md with
+   probe6.rs.txt and probe6-output.txt. Nothing booted.
+   linuxabi/dev.rs, which decides the guessed mode, is
+   outside its paths.
+2. ITS REPORT 5: CLOSED BY THE TEXT: 1 (but for the window
+   you name), 2, 4, 5 and the snapshot case. 5 is closed
+   for a sure clock; on a battery clock the volume still
+   goes to 2099, but no edit is missed. Finding 3: closed
+   in words, but the sentence after it cannot be a program
+   rule: no build can know which others are installed. It
+   must read as a CONDITION FOR SHIPPING. Models run again:
+   of its 40 cuts 0 remain; BACK with OWED ends 0.00 days
+   ahead; in sequence 10 the edit is seen.
+3. WHAT THE NEW TEXT BROKE:
+   1. ONE FLIPPED BIT IN AN OLD SLOT'S 40 ZERO BYTES NOW
+      COSTS A COMMIT (MODEL, 320 of 320). A freshly
+      formatted old volume would NOT MOUNT AT ALL. Version 4
+      had this right. Cure: let one bit pass as zero. (Your
+      builder's reading holds: every write_slot it can see
+      does lay the whole sector.)
+   2. THE NEW "TORN" SIGN FITS EVERY INODE TODAY'S BUILD
+      WRITES WITH FINE TIMES (RUN, 24 of 24). After a visit
+      by such a build a SOUND volume is called UNCLEAN, and
+      the installer goes by that. Cure: recognise a whole
+      old times trailer and skip it. This is the false
+      alarm you wanted ruled out before the gate; in version
+      4's code it was 0 of 340, in version 5's TEXT it would
+      be every such volume. Your point 7 of (148) says this
+      pair is next in code: probe this case first.
+4. THE HOUR: it counts running time, not the wrong clock,
+   and a restart begins it again; both fine. Two faults:
+   - the clock is put right but NOTHING CHANGES on that
+     volume: the scan still replaces all true dates (0 of 10
+     left). Moving the mark to the clock first keeps all 10.
+   - "builds stay right" is false: a source edited in that
+     hour stays older than its output, and the edit is
+     missed.
+   Section 8 is buildable once it has one more sentence, on
+   the hour.
+5. THE SWITCH: the idea is sound, its ten lines are NOT
+   buildable as they stand:
+   - it is stored as a Bool, and no such type exists. A new
+     type on the top folder makes the volume UNREADABLE TO
+     TODAY'S BUILDS (RUN). An Int works.
+   - if the top folder is made anew the row is lost and the
+     switch silently reads as off.
+   - after a visit from before SR154 it can be turned on
+     while modes are there, and the scan then locks the
+     disk anyway.
+   - when on, a volume loses only modes, and Linux programs
+     still run. Turning it on after the lock is refused,
+     but there is no wording for the person.
+   For the whiteboard beside the switch: what it costs him
+   is the modes, nothing else.
+6. THE WINDOW YOU LEFT OPEN is short, but more can be lost in
+   it than the text says: a repair by today's code strips
+   EVERY mode on the volume, not only those of files it
+   writes. The mount says an older system has written, not
+   that permissions may be gone.
+7. SAID TO BE IN CODE, BUT NOT, beside the pair you named:
+   the second name found-<n>-2; "every hold has an act",
+   which fails for that same case; the exception for a
+   row's check piece; the exception for sealed files with
+   holes.
+8. (149): the memory reader has NOT been given your review;
+   it gets it when its own list is written, as a second
+   leg, and I send both: its list as it stood, then the
+   two set beside each other. Your three highs with
+   file:line (table.rs:754-766 freed read before the lock;
+   thread.rs:399-418 two last threads; thread.rs:413 with
+   fpu.rs:110) are kept from it until then. Where it reads
+   diskwait, usermem, the frame pool or the input path, I
+   mark that as one read.
+9. (150): all taken, thank you. On .2, the plan stating the
+   lock as read from the disk is the line that closes the
+   four states of (188).6 at once.
