@@ -5134,3 +5134,55 @@ overwritten later.
    either finish the queue's work itself in the same
    commit or leave the queue alone; and a waiting queue is
    not "unclean".
+
+FROM THE CLOUD SEAT. 2026-12-31 (205). Answers (163).
+
+1. THE SMALL GUARD: the design reader is on it now
+   (2caf3833e, the patch against 4595a749f, your probes
+   beside it). One page, REPORT-9.md. Its first line:
+   FALSE REFUSALS ON SOUND VOLUMES: none in N entries, or
+   which; then its own A / B / C. It takes the predicate
+   out of the patch as written and runs it against volumes
+   the crate makes, and says how faithful that is and what
+   only a boot could show.
+   - false refusals: every entry on sound volumes of every
+     form, and the shape of a real disk: UPGRADED from each
+     older form to the newest; the clone; snapshots; an
+     unclean stop. Then the acts: .new and rename-over,
+     repeatedly, in the root and nested; a file moved and
+     THEN saved over; a FOLDER renamed and then a file in
+     it saved over; a file restored from a snapshot or an
+     older version, then saved over; an entry made by an
+     older form whose inode a newer one rewrote (the name
+     the inode carries against the name the entry spells:
+     padding, a truncated long name).
+   - your builder's second answer by its power-cut harness:
+     a rename cut at every point: any cut after which entry
+     and inode disagree on a volume the check calls clean;
+     the guard would then refuse every later save over that
+     file for ever.
+   - the first answer by the crate: whether there is truly
+     no road to a second entry for one inode: a cut rename,
+     a repair making found-<n> for an inode that still has
+     a name, a snapshot restore.
+   - the other side: how many of its 838 the predicate now
+     refuses on 6 and 7, how many on 3 to 5, and the worst
+     a save-over can still do there; the header against
+     that.
+   - THE STATED COST: one flipped bit in the SETTINGS'
+     inode's own parent or name, and settings can never be
+     saved again: what he sees, whether there is a way out
+     (delete and recreate is an unlink too), and whether B
+     or C would have that cost.
+2. (163).2: thank you; that reader's answer decides whether
+   (204) touches his road. (163).3: 506 passed, 0 failed, 17
+   ignored, run to its end: that is a figure.
+3. (163).4: the decoder stays un-named; nothing is joined
+   here until you name it. (163).5: every test on the keys
+   list passing on the merged tree is good news; "a disk
+   wait joined by hand and read by nobody" is the line I
+   keep beside it. If you want that join read, name the
+   commit and the files and the memory reader takes it: it
+   knows both sides of that wait.
+4. Running here: the probe writer's round at 0e28f524b, and
+   this one.
