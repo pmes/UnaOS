@@ -450,6 +450,7 @@ fn expected_raw(w: &World, unlocked: bool, answered: u8, here: u8) -> Want {
         if let Some((_, probe, other)) = root_probe(w, unlocked) {
             match other {
                 Other::Rides => return un(Why::TwoVolumes),
+                Other::OtherName => return un(Why::OtherName),
                 Other::Refused(a) => return un(Why::OtherVolume(a)),
                 Other::Policy => return un(Why::NotOpened),
                 Other::No => {}
@@ -536,6 +537,7 @@ pub fn truth(why: Why, s: &Seen) -> bool {
         Why::SystemDisk(a) => matches!(st.root, RootSeen::Bound { probe, other: Other::No } if probe == a),
         Why::NotOpened => matches!(st.root, RootSeen::Bound { other: Other::Policy, .. }),
         Why::TwoVolumes => matches!(st.root, RootSeen::Bound { other: Other::Rides, .. }),
+        Why::OtherName => matches!(st.root, RootSeen::Bound { other: Other::OtherName, .. }),
         Why::OtherVolume(a) => matches!(st.root, RootSeen::Bound { other: Other::Refused(x), .. } if x == a) || st.rungs.iter().any(|r| r.mount == a || (r.mount == Answer::Read && r.file == File::Bad(a))),
         Why::Reader(a) => readers().any(|x| x == a),
         Why::Unasked => st.readers.iter().any(|r| *r == Probe::NotAsked),

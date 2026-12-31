@@ -1338,7 +1338,12 @@ fn unafs_state(_src: BlockSource) -> &'static str {
             probe_said(handle, a, o);
             if matches!(r, Ok(()) | Err(MountError::Busy)) { "busy" } else { "present-on-other-handle" }
         } else {
-            probe_note(wholefile_core::presence::Answer::Read, wholefile_core::presence::Other::Rides); // another disk's volume holds the shared mount
+            use wholefile_core::presence::Other;
+            let same = crate::fs::unafs::mount_bound_handle().is_some_and(|b| crate::fs::unafs::one_disk(b, handle));
+            if same {
+                serial_println!("[vfs] the system volume is open under the disk's other name: / is the FAT, and the screen asks for a restart (BINDALIAS SR10490) ::");
+            }
+            probe_note(wholefile_core::presence::Answer::Read, if same { Other::OtherName } else { Other::Rides });
             "present-on-other-handle"
         }
     }
@@ -3356,6 +3361,7 @@ pub fn settle_word(w: wholefile_core::presence::Why) -> &'static str {
         Why::Reader(_) => "grant-reader",
         Why::OtherVolume(_) => "other-volume",
         Why::TwoVolumes => "two-volumes",
+        Why::OtherName => "system-volume-under-another-name",
         Why::Binding => "root-binding",
         Why::Store(_) => "store",
         Why::StoreReadOnly => "store-read-only",
