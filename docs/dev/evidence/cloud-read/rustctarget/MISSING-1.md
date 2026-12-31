@@ -142,8 +142,8 @@ Why not `crate-type = ["dylib", "rlib"]`, which std has: tried on three small cr
 rlib and becomes static without a word. With `-Cprefer-dynamic` it does not, but that flag is ignored where the C runtime is static, as
 their MSVC builds have it.
 
-No host in their tree is built this way, so there is no precedent. UNPROVEN: the bootstrap step itself (it compiles, tidy passes, the
-question gives the answers above; no `x.py build` was run); tools such as clippy and miri, which link `librustc_driver` and
+No host in their tree is built this way, so there is no precedent. `x.py build` has since chosen dylib for
+Linux and static for UnaOS (BUILD-1.md). UNPROVEN: tools such as clippy and miri, which link `librustc_driver` and
 would have to link the rlibs that bootstrap now keeps for such a target; LLVM linked statically into it, which is bootstrap's
 default (`llvm.link-shared = false`).
 
@@ -165,7 +165,7 @@ headers of `exec-rmbp-llvmlibc`. On x86_64 the same crate only assembles files, 
 ### That rustc on the test kernel
 
 The test kernel is the std builder's `tk2.py`, **a Linux program that answers UnaOS's calls**, not in the repo
-(`/root/unaos-bench/scratch/cloud/wave36/native/testkernel/`); calls 85 and 98 are added by `survey/tk2-85-98.diff`, and nothing ever
+(`/root/unaos-bench/scratch/cloud/wave36/native/testkernel/`); call 98 is added by `survey/tk2-98.diff`, and nothing ever
 asks the program to stop there. The codegen backend is rustc's own `dummy`, which makes no code; the sysroot's std is given by `--extern`.
 
 | Command | Result |
@@ -175,8 +175,7 @@ asks the program to stop there. The codegen backend is rustc's own `dummy`, whic
 | a program with a derive, closures, iterators and `println!`, `--emit=metadata`, against our std | checked in 0.75 s, with the right warning (a field never read). Exit 0 |
 | the same with two type errors | both found, E0277 and E0609, with their help. Exit 1, by unwinding |
 | a generic library to `.rmeta`, then a program that uses it | both pass |
-| with `-C incremental` | the fatal error of 2.6: the folder "does not appear to support locking" |
-
+| with `-C incremental`, twice, with the std and test kernel that have file locks (978fd27b2c) | both pass |
 | the kernel made to lack call 85 (`--without 85`), `--version --verbose` | as above. Before, it stopped at its start |
 | **a proc macro**: `procmacro/run.sh` | below |
 
@@ -207,4 +206,5 @@ The same program starts a child with 3 MiB of arguments: the error's kind is `Ar
 
 ## 6. Still open
 
-File locks (incremental builds stop with a fatal error without them) and the jobserver: the std and cargo builders have them.
+The jobserver: shaped by the std and cargo builders. File locks are in std since 978fd27b2c. LLVM, and rustc with it: `BUILD-1.md`.
+Lock files not looked at: priroda's and css-bench's; tidy does not check them offline.

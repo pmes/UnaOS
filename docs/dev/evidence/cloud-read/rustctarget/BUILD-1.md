@@ -57,6 +57,7 @@ If a check fails, take the two `llvm-` lines out of `[target.$H]` and write `tar
     [rust]
     download-rustc = false
     lld = false
+    compress-debuginfo = "off"
     llvm-bitcode-linker = false
     llvm-tools = false
     incremental = false
@@ -82,12 +83,16 @@ If a check fails, take the two `llvm-` lines out of `[target.$H]` and write `tar
 `optimized-compiler-builtins = false` matters. Without it bootstrap compiles compiler-rt's C files into Rust's `compiler_builtins`, for UnaOS with
 whatever `cc` is: here that was Linux's, whose code has a red zone. The objects are in the build folder here.
 
+`compress-debuginfo = "off"` too: the source is a tarball, so bootstrap takes its `dist` defaults and hands rust-lld
+`--compress-debug-sections=zlib`, which an lld without zlib refuses.
+
 `$H` stays in `--target`: proc macros and build scripts need the Linux std.
 
 | Part | Seen here |
 | --- | --- |
 | the same steps with Cranelift in the place of LLVM, x86_64, `lld = false`, `rust-lld` from PATH | passes: a Linux rustc with both targets built in; std, test and proc_macro for UnaOS |
-| an outside `llvm-config`, `cc = clang` for UnaOS, `optimized-compiler-builtins = false` | NOT RUN: read in bootstrap's `llvm.rs` and `config.rs` and in `compiler/rustc_llvm/build.rs` |
+| `optimized-compiler-builtins = false` | no C object for UnaOS is made any more |
+| an outside `llvm-config`, `compress-debuginfo = "off"` | NOT RUN: read in bootstrap's `llvm.rs` and `config.rs` and in `compiler/rustc_llvm/build.rs` |
 | aarch64 std from x.py | NOT RUN (dry run only); `cargo check` of the whole compiler for it passes |
 
 ## 2. A hello for each
@@ -158,14 +163,65 @@ The list is from names; the compiler may find more.
 `-I` and `-L` paths. Hence `$W/llvm/<triple>/llvm` for both. Two faults on this way are mended in b0514ff9a8, not yet
 run: `rustc_llvm` asked for `stdc++` where UnaOS has `c++`, and bootstrap did not know that programs end in `.ELF`.
 
-In `bootstrap.toml`, `[target.x86_64-unknown-unaos]` gets these lines more, with `$W`, `$CRT`, `$L` and `$B` written out:
+The C library's start file belongs in programs only. As `rustflags` it also reaches `libstd.so`, which then does not link (tried here).
+So a linker of our own for this build, `$W/bin/unaos-ld`, with `$CRT`, `$L` and `$B` of section 2 written out:
 
+    #!/bin/bash
+    # rust-lld; a program also gets the C library that LLVM needs. A long line comes as one @file.
+    for a in "$@"; do
+        [ "$a" = -shared ] && exec rust-lld "$@"
+        [ "${a:0:1}" = @ ] && grep -q -- '-shared' "${a:1}" && exec rust-lld "$@"
+    done
+    exec rust-lld "$@" "$CRT" "-L$L" -lc++ -lc -lm "$B"
+
+In `bootstrap.toml`, `[target.x86_64-unknown-unaos]` gets three lines more, with `$W` written out:
+
+    linker = "$W/bin/unaos-ld"
     llvm-config = "$W/llvm/x86_64-unknown-unaos/llvm/bin/llvm-config"    # never started; only its folder counts
     llvm-has-rust-patches = true
-    rustflags = ["-Clink-arg=$CRT", "-Clink-arg=-L$L", "-Clink-arg=-lc", "-Clink-arg=-lm", "-Clink-arg=$B"]
 
+Then:
+
+    chmod +x "$W/bin/unaos-ld"
     python3 x.py build --stage 2 compiler --host x86_64-unknown-unaos --target x86_64-unknown-unaos -j 16
 
-NOT RUN with LLVM. Expected after LLVM itself: `rustflags` also reach the links of `libstd.so` and of proc macros for UnaOS, where `crt1.o` may not
-belong; names that the C library lacks, at the last link; and the size: one static program with LLVM in it, against the kernel's program window.
-`rust-lld` for UnaOS is `$W/llvm-unaos-build/bin/lld.ELF`; it goes beside rustc in `lib/rustlib/x86_64-unknown-unaos/bin/rust-lld.ELF`.
+**Seen here, with Cranelift in the place of LLVM and no backend in the hosted rustc**: bootstrap picks the static `rustc_driver` by itself and compiles all of the
+compiler for UnaOS, in 16 minutes with 2 jobs. The last link fails on two names of std, `sys::thread::unaos::run` and `sys::pal::unaos::start`, which std
+gives to `asm!` as symbols; Cranelift does not carry that out yet. LLVM does: the `rustc-main` that cargo builds with the nightly links.
+
+NOT RUN: `unaos-ld`, what bootstrap does after that link, and all of it with LLVM. After LLVM itself I expect trouble in the last link, from names that the C
+library lacks; and from the size, one program with all of LLVM in it, against the kernel's program window.
+`rust-lld` for UnaOS is `$W/llvm-unaos-build/bin/lld.ELF`; it goes beside that rustc as `lib/rustlib/x86_64-unknown-unaos/bin/rust-lld.ELF`.
+
+## 5. A compiler built without bootstrap: `survey/rustc-env.sh`
+
+The compiler takes its settings from variables at compile time. Those that are read with `option_env!` go missing without a word. The rustc in
+`keep/` up to 31 December, 16:32, was built by cargo with a list of mine that lacked several, and as a dev build. The cargo builder found it: that rustc
+used the old trait solver. The file now holds the whole list, taken from what `x.py build -vv` prints for the UnaOS compiler.
+
+| Variable or setting | bootstrap | mine before | now |
+| --- | --- | --- | --- |
+| `CFG_DEFAULT_NEXT_SOLVER_GLOBALLY`, `CFG_DEFAULT_POLONIUS_NEXT` | 1 | **missing** | 1 |
+| `CFG_VER_HASH`, `CFG_VER_DATE` | the commit, 2026-10-25 | **missing**: `-vV` said unknown | the same |
+| `CFG_VIRTUAL_RUST_SOURCE_BASE_DIR`, `CFG_VIRTUAL_RUSTC_DEV_SOURCE_BASE_DIR` | `/rustc/<commit>`, `/rustc-dev/<commit>` | **missing**: no way back from the paths in std's metadata to its sources | the same |
+| `-Ztrim-paths` and its variable | on: no path of the build machine in the compiler | **missing** | on |
+| debug assertions, overflow checks in rustc | off | **on**, as in every dev build | off |
+| `max_level_info` | on: no debug log calls in the compiler | **missing** | on |
+| `-Zon-broken-pipe=kill` | on | **missing** | on |
+| `REAL_LIBRARY_PATH_VAR` | `LD_LIBRARY_PATH` | `PATH` | the same. Read by `rustc_llvm` only |
+| `CFG_RELEASE`, `CFG_RELEASE_CHANNEL`, `CFG_LIBDIR_RELATIVE`, `CFG_COMPILER_HOST_TRIPLE`, `RUSTC_INSTALL_BINDIR` | 1.101.0-nightly, nightly, lib, the target, bin | the same | the same |
+
+What still differs from bootstrap, and why:
+
+| | |
+| --- | --- |
+| `CFG_VERSION` | bootstrap adds " (built from a source tarball)". Ours is the released nightly's text, as rustc loads only libraries whose text is its own. **So the rustc of sections 1 and 4 does not load libraries that the installed nightly made, nor the other way** |
+| `llvm`, `LLVM_*` | no LLVM is in it |
+| `CFG_DEFAULT_CODEGEN_BACKEND` | `llvm`, as bootstrap would for a full one; it is not there, so `-Zcodegen-backend=dummy` is needed |
+| optimisation level | 1 in `keep/`, for time; bootstrap 3. Nightlies also use one unit, thin LTO and jemalloc. Speed only |
+| std inside it | built with the target's JSON file and `-Zbuild-std`, not by x.py |
+| `RUSTC_FORCE_UNSTABLE`, `RUSTC_TLS_MODEL_INITIAL_EXEC`, `-Zdual-proc-macros`, `-Zannotate-moves`, `--cfg=windows_raw_dylib`, `__CARGO_DEFAULT_LIB_METADATA`, `-Zembed-metadata=no`, lints | how the crates are marked, named and checked while they are built; not what the compiler does |
+| `CFG_DEFAULT_LINKER_SELF_CONTAINED_LLD_CC` | the nightly **for Linux** has it, for its own Linux target. bootstrap does not set it for one that runs on UnaOS |
+| `CFG_OMIT_GIT_HASH`, `CFG_DISABLE_UNSTABLE_FEATURES`, `CFG_DEFAULT_LINKER`, `CFG_WASM_PANIC_UNWIND_DEFAULT`, `RUSTC_VERIFY_LLVM_IR`, `JEMALLOC_*` | not set by bootstrap in this configuration |
+
+Every `env!` and `option_env!` in `compiler/` is in these two tables; the rest that rustc's build scripts read are `rustc_llvm`'s.
