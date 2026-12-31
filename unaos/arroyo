@@ -77,6 +77,38 @@ case "${1:-}" in
         export UNAOS_WITNESS="${UNAOS_WITNESS:-1}"; export UNAOS_TESTS_AT_BOOT="${UNAOS_TESTS_AT_BOOT-1}";  export UNAOS_CENSUS="${UNAOS_CENSUS:-1}" ;; # R77 M3: the QEMU lanes keep their boot-time fixtures (the metal desktop defers them behind the `tests` verb)
 esac
 
+# LANENET (LEDGER SR11320): a test lane's guest reaches no other machine, and the lane downloads and installs nothing, unless a person
+# sets UNAOS_TEST_FETCH=1 (the one switch of every test, SR10575). ARROYO_LANE tells the builder that a lane runs; it is set here from the
+# verb alone, never by a caller. LANE_NIC is for a QEMU this script starts with no network argument: QEMU then makes an open one by itself.
+# scripts/lanenet-check.sh (`./arroyo test-lanenet`, and in `check`) reads what each QEMU would be given.
+lane_closed() { [ -n "${ARROYO_LANE:-}" ] && [ "${UNAOS_TEST_FETCH:-}" != 1 ]; }
+lane_need() { # $1 = the file wanted, $2 = where a copy is looked for. Returns when the caller may fetch it; else the lane ends, no verdict.
+    lane_closed || return 0
+    echo -e "${COLOR_RED}✖ LANE STOPPED, NOT RUN: $1 is not here; a copy is looked for at $2. A test downloads nothing without UNAOS_TEST_FETCH=1. rc=2${COLOR_RESET}"
+    exit 2
+}
+unset ARROYO_LANE; LANE_NIC=""
+case "${1:-}" in
+    test|test-*|test_*|selfhost|kernel8-test|kernel8-install|install-pi|bootleg|twoboot)
+        export ARROYO_LANE=1
+        if lane_closed; then
+            case " ${UNAOS_QEMU_EXTRA:-} ${UNAOS_NET:+UNAOS_NET=${UNAOS_NET}} " in
+                *" -netdev "*|*" --netdev "*|*" -nic "*|*" --nic "*|*" -net "*|*" --net "*|*" UNAOS_NET=vmnet "*|*" UNAOS_NET=socket "*)
+                    echo -e "${COLOR_RED}✖ LANE STOPPED, NOT RUN: UNAOS_NET or UNAOS_QEMU_EXTRA asks for a network of its own; a test has none without UNAOS_TEST_FETCH=1. rc=2${COLOR_RESET}"; exit 2 ;;
+            esac
+            export CARGO_NET_OFFLINE=true RUSTUP_AUTO_INSTALL=0
+            LANE_NIC="-nic user,restrict=on"
+            _lane_net="closed"; _lane_get="nothing is downloaded"
+        else
+            _lane_net="open (UNAOS_TEST_FETCH=1)"; _lane_get="missing inputs are downloaded (UNAOS_TEST_FETCH=1)"
+        fi
+        case "$1" in   # whatever the switch says
+            test-aether-pages|test-sockclose|test-sockclose-arm) _lane_net="closed, but for the lane's own server on 127.0.0.1" ;;
+            kernel8-*|install-pi|test-pi) _lane_net="closed (the machine has no network card)" ;;
+        esac
+        echo -e "${COLOR_YELLOW}⚡ $1: guest network: ${_lane_net}; ${_lane_get}${COLOR_RESET}" ;;
+esac
+
 # BUILD-SHA-1: Export git SHA as UNAOS_GIT_SHA for compile-time embedding (option_env!("UNAOS_GIT_SHA")).
 # This makes the build ID available to all cargo invocations (check/test/kernel8/esp targets).
 #
@@ -3468,9 +3500,10 @@ fi
 # the kernel binary beyond the `vnet` feature wired above.
 VNET_ARG=""
 if [ -n "${UNAOS_VNET:-}" ]; then
-    VNET_ARG="-netdev user,id=unet -device virtio-net-device,netdev=unet"
+    VNET_ARG="-netdev user,id=unet$(lane_closed && echo ,restrict=on || true) -device virtio-net-device,netdev=unet"
     echo -e "${COLOR_YELLOW}⚡ aarch64 virt: virtio-net-device + slirp user net (UNAOS_VNET)${COLOR_RESET}"
 fi
+[ -n "$VNET_ARG" ] || VNET_ARG="$LANE_NIC"   # LANENET (SR11320): the same card QEMU gives by itself, on a closed network
 
 # UNAOS_SDIMG (kernel8-run / kernel8-test): the microSD image QEMU raspi4b attaches via `if=sd`.
 # Unset -> target/UnaOS-pi4-baremetal.img (the freshly-built flashable image, HELLO.BIN in its FAT32
@@ -3936,6 +3969,7 @@ build_user_vug_x86() {
 build_user_linux_hello_x86() {
     mkdir -p "${WORKSPACE_DIR}/target"
     ( cd "$WORKSPACE_DIR/crates/user-linux-hello" && cargo run --release --quiet -- "${WORKSPACE_DIR}/target/HELLO.LNX" )
+    case "${ARROYO_LANE:-}:,${_feats}" in *",linuxabi,"*|:*) ;; *) echo "   SELFBUILD: NOT RUN (this lane's kernel has no linuxabi: nothing in it runs these programs)"; return 0 ;; esac   # LANENET (SR11320)
     build_selfbuild_x86   # SELFBUILD1: TCC.LNX + HELLO.C + SYSKAT.LNX + PROBE.LNX; SELFBUILD2: SYSKAT2.LNX
 }
 
@@ -3956,6 +3990,7 @@ SELFBUILD_MUSL_URL="https://github.com/kraj/musl.git"
 SELFBUILD_MUSL_REV="0784374d561435f7c787a555aeab8ede699ed298"
 _selfbuild_fetch() { # dir url rev
     [ -d "$1/.git" ] && [ "$(git -C "$1" rev-parse HEAD 2>/dev/null)" = "$3" ] && return 0
+    lane_need "the source of ${2##*/} at commit $3" "$1 (a git checkout)"
     rm -rf "$1" && mkdir -p "$1" && git -C "$1" init -q && git -C "$1" fetch -q --depth 1 "$2" "$3" && git -C "$1" checkout -q FETCH_HEAD
 }
 # SMALLFIX (B380): flight 23's bench staged no LIB (now /lib), TCC.LNX, SYSKAT.LNX, LIB/dyn, LIB/rustc or LLD.LNX and no line said WHY
@@ -4074,6 +4109,7 @@ build_selfbuild_x86() {
         if [ -e "${WORKSPACE_DIR}/target/$_p" ]; then _st="$_st${_st:+,}$_p"; else _ns="$_ns${_ns:+,}$_p"; fi
     done
     echo "   SELFBUILD: staged=[$_st] not_staged=[$_ns]"
+    [ -z "${ARROYO_LANE:-}" ] || [ -z "$_ns" ] || echo "   SELFBUILD: NOT RUN in this lane: the tests that need ${_ns}"   # LANENET (SR11320)
 }
 
 # SELFBUILD4 (B356): the first Rust program on UnaOS and the process-memory KAT, both proven on the HOST kernel before staging.
@@ -4093,6 +4129,7 @@ build_selfbuild4_x86() {
         _sb_skip 4 SYSKAT4.LNX "$(_sb_kat_why "$sb/SYSKAT4.LNX")"; rm -f "${WORKSPACE_DIR}/target/SYSKAT4.LNX"
     fi
     rustup target list --installed 2>/dev/null | grep -qx x86_64-unknown-linux-musl \
+        || { lane_need "the Rust target x86_64-unknown-linux-musl" "$(_sb_musl_selfc)"; false; } \
         || rustup target add x86_64-unknown-linux-musl >/dev/null 2>&1 || true
     local bin="$sb/rust/x86_64-unknown-linux-musl/release/rust-probe"
     rm -f "$bin"
@@ -4152,6 +4189,7 @@ build_selfbuild5_x86() {
         local ld="$sb/lld" src="$sb/lld/llvm-project-${SELFBUILD_LLVM_VER}.src"
         mkdir -p "$ld"
         echo "   SELFBUILD5: building static ld.lld ${SELFBUILD_LLVM_VER} (once; target/LLD.LNX is kept)"
+        [ -f "$ld/src.tar.xz" ] || lane_need "llvm-project-${SELFBUILD_LLVM_VER}.src.tar.xz" "$ld/src.tar.xz (or the linker built from it: $lld)"
         if { [ -f "$ld/src.tar.xz" ] || curl -fsSL -o "$ld/src.tar.xz" "$SELFBUILD_LLVM_URL"; } \
             && echo "${SELFBUILD_LLVM_SHA256}  $ld/src.tar.xz" | sha256sum -c --quiet - \
             && { [ -d "$src/lld" ] || tar xJf "$ld/src.tar.xz" -C "$ld" --exclude='*/test/*' --exclude='*/unittests/*' \
@@ -4314,6 +4352,7 @@ build_selfbuild6_x86() {
     fi
     local tar="$sb/rustc.tar.xz"
     if [ ! -f "$tar" ] || ! echo "$SELFBUILD6_RUSTC_SHA256  $tar" | sha256sum -c --quiet 2>/dev/null; then
+        lane_need "${SELFBUILD6_RUSTC_URL##*/} of ${SELFBUILD6_RUSTC_DATE}" "$tar"
         curl -sSfL -o "$tar" "$SELFBUILD6_RUSTC_URL" || { _sb_skip 6 LIB/rustc "$(_sb_missing curl || echo "fetch failed $SELFBUILD6_RUSTC_URL")"; rm -f "$tar"; return 0; }
     fi
     echo "$SELFBUILD6_RUSTC_SHA256  $tar" | sha256sum -c --quiet || { _sb_skip 6 LIB/rustc "sha256 mismatch $SELFBUILD6_RUSTC_URL"; return 0; }
@@ -4331,6 +4370,7 @@ build_selfbuild6_x86() {
         cp -r "$hstd" "$rlib/$tri/lib"
     else
         local stdt="$sb/std.tar.xz"
+        lane_need "${SELFBUILD6_STD_URL##*/} of ${SELFBUILD6_RUSTC_DATE}" "${hstd} of rustc ${SELFBUILD6_RUSTC_COMMIT}"
         curl -sSfL -o "$stdt" "$SELFBUILD6_STD_URL" && echo "$SELFBUILD6_STD_SHA256  $stdt" | sha256sum -c --quiet \
             && tar -xJf "$stdt" -C "$sb" && cp -r "$sb/rust-std-nightly-x86_64-unknown-linux-musl/rust-std-x86_64-unknown-linux-musl/$tri/lib" "$rlib/$tri/lib" \
             || { _sb_skip 6 LIB/rustc "fetch failed $SELFBUILD6_STD_URL (or its sha256)"; rm -rf "$rlib"; return 0; }
@@ -4984,6 +5024,12 @@ AAVMF_PATH=""
 
 # Build the aarch64 kernel + bootloader, pack the ESP, and resolve AAVMF firmware
 # (sets the global AAVMF_PATH). Shared by launch_aarch64 and test_aarch64.
+# LANENET (SR11320): the clip `tests stria` plays, on the aarch64 lanes (the x86 ones get it from the builder). UNAOS_TESTF=0 goes without it.
+lane_clip() {
+    if [ "${UNAOS_TESTF:-}" = 0 ]; then echo "   TEST-F: NOT RUN (UNAOS_TESTF=0): what needs system/test-f"; return 0; fi
+    [ -s "${WORKSPACE_DIR}/target/testf-cache/TEST.WEBM" ] || lane_need "TEST.WEBM (unaos/builder/testf.list)" "${WORKSPACE_DIR}/target/testf-cache/TEST.WEBM"
+}
+
 prepare_aarch64() {
     build_kernel_aarch64
 
@@ -5452,7 +5498,7 @@ test_aarch64() {
         build_user_files_aarch64; mcopy -o -i "$_apps" "${WORKSPACE_DIR}/target/FILES.ELF" ::/APPS/ || return 2   # NATIVEFILE: `tests nativefile`
         for _p in midden:MIDDEN una:UNA lumen:LUMEN aether:AETHER stria:STRIA; do case ",${_feats}" in *",${_p%%:*},"*) "build_user_${_p%%:*}_aarch64"; mcopy -o -i "$_apps" "${WORKSPACE_DIR}/target/${_p##*:}.ELF" ::/APPS/ || return 2 ;; esac; done
         case ",${_feats}" in *",aether,"*) mcopy -o -i "$_apps" "${WORKSPACE_DIR}"/crates/user-aether/doc/*.html "${WORKSPACE_DIR}"/crates/user-aether/doc/*.pdf ::/system/doc/ || return 2 ;; esac  # PDF4KERNEL (B999): + doc/*.pdf (tests aether's fixture.pdf)
-        case ",${_feats}" in *",stria,"*) if [ -s "${WORKSPACE_DIR}/target/testf-cache/TEST.WEBM" ]; then mmd -i "$_apps" ::/system/test-f 2>/dev/null || true; mcopy -o -i "$_apps" "${WORKSPACE_DIR}/target/testf-cache/TEST.WEBM" ::/system/test-f/ || return 2; for _f in STRIAREL.WEBM STRIA.SELFTEST STRIAEDL.EDL; do if [ -s "${WORKSPACE_DIR}/target/testf-cache/${_f}" ]; then mcopy -o -i "$_apps" "${WORKSPACE_DIR}/target/testf-cache/${_f}" ::/system/test-f/ || return 2; else echo -e "${COLOR_YELLOW}  ⚠ STRIAHOME: target/testf-cache/${_f} absent — tests stria plays the film alone (no edl=) on this stick${COLOR_RESET}"; fi; done; else echo -e "${COLOR_YELLOW}  ⚠ STRIAMETAL: target/testf-cache/TEST.WEBM absent (the builder fetches it, builder/testf.list) — tests stria SKIPs no-clip on this stick${COLOR_RESET}"; fi ;; esac   # STRIAMETAL (SR139): the clip `tests stria` plays
+        case ",${_feats}" in *",stria,"*) lane_clip; if [ -s "${WORKSPACE_DIR}/target/testf-cache/TEST.WEBM" ]; then mmd -i "$_apps" ::/system/test-f 2>/dev/null || true; mcopy -o -i "$_apps" "${WORKSPACE_DIR}/target/testf-cache/TEST.WEBM" ::/system/test-f/ || return 2; for _f in STRIAREL.WEBM STRIA.SELFTEST STRIAEDL.EDL; do if [ -s "${WORKSPACE_DIR}/target/testf-cache/${_f}" ]; then mcopy -o -i "$_apps" "${WORKSPACE_DIR}/target/testf-cache/${_f}" ::/system/test-f/ || return 2; else echo -e "${COLOR_YELLOW}  ⚠ STRIAHOME: target/testf-cache/${_f} absent — tests stria plays the film alone (no edl=) on this stick${COLOR_RESET}"; fi; done; else echo -e "${COLOR_YELLOW}  ⚠ STRIAMETAL: target/testf-cache/TEST.WEBM absent (the builder fetches it, builder/testf.list) — tests stria SKIPs no-clip on this stick${COLOR_RESET}"; fi ;; esac   # STRIAMETAL (SR139): the clip `tests stria` plays
         build_user_native_aarch64; mcopy -o -i "$_apps" "${WORKSPACE_DIR}/target/NATIVE.ELF" "${WORKSPACE_DIR}/target/MEMORY.ELF" ::/APPS/ || return 2   # NATIVETHREADS, NATIVEMEMORY
         build_user_waitpid_aarch64; mcopy -o -i "$_apps" "${WORKSPACE_DIR}/target/WAITPID.ELF" ::/APPS/ || return 2   # WAITPID: `tests waitpid` reads it there
         STICK_IMG="$_apps"; echo -e "${COLOR_YELLOW}⚡ app stick: ${_apps} (kernel.elf + APPS/ for tests midden/una/lumen/aether):${COLOR_RESET}"; mdir -i "$_apps" ::/APPS
@@ -6163,6 +6209,7 @@ PY
 
 test_x86_64() {
     local secs="${1:-20}"
+    lane_trust
     build_user_hello_x86   # U2: target/hello.bin — the builder copies it onto the ESP
     build_user_stat_x86    # WINX-5: target/STAT-X86.ELF — staged as STAT.ELF for `run`/`bg`
     build_user_vug_x86     # WINX-7: target/VUG-X86.ELF — staged as VUG.ELF for `run`/`bg`
@@ -9859,6 +9906,7 @@ BRACEPY
     # probe: crates/kernel must be enumerated AND resolved as a root of check_both, or exit 2, no verdict.
     local _rrc=0
     echo -e "${COLOR_YELLOW}⚡ Syntax Check: builder (host)...${COLOR_RESET}"
+    bash "$WORKSPACE_DIR/scripts/lanenet-check.sh" "$WORKSPACE_DIR" || _krc=1   # LANENET (SR11320): no test lane has an open guest network or an unasked download
     if (cd "$WORKSPACE_DIR/builder" && cargo check --release); then
         echo -e "${COLOR_GREEN}  ✅ builder (host)${COLOR_RESET}"
     else
@@ -10140,6 +10188,12 @@ pack_source_along() {
 # builder/src/main.rs) gets no card without the pinned bundle: the builder's `stage_trust` staged it into the data tree
 # only when its sha256 matched the committed pin, and the tree is rebuilt every run, so its presence there is THIS build's
 # answer; the pin is re-read here with `sha256_of`. Called by esp_x86_unafs_card right after it removes the old image.
+# LANENET (SR11320): a lane whose line arms a network client stops before its builds when the bundle is not here.
+lane_trust() {
+    [ -n "${UNAOS_NETRING3:-}${UNAOS_LUMEN:-}" ] || return 0
+    local pem; pem="$(cd "${WORKSPACE_DIR}/.." && pwd)/system/trust/roots.pem"
+    [ -s "$pem" ] || lane_need "system/trust/roots.pem (tools/trust-bundle fetches it; its sha256 is committed beside it)" "$pem"
+}
 trust_card_gate() {
     local pem="${WORKSPACE_DIR}/target/x86_64_data/system/trust/roots.pem" pinf="${WORKSPACE_DIR}/../system/trust/roots.pem.sha256" pin="" have
     if [ -z "${UNAOS_NETRING3:-}" ] && [ -z "${UNAOS_LUMEN:-}" ]; then
@@ -10321,14 +10375,16 @@ ensure_kfont_noto() {
         echo -e "${COLOR_GREEN}  • FONTS: the four Noto script faces are on this host (KERNELFONT2)${COLOR_RESET}"
         return 0
     fi
+    if ! lane_closed; then   # LANENET (SR11320): a lane installs nothing on this host
     echo -e "${COLOR_YELLOW}⚡ FONTS: ${miss} of 4 Noto script faces missing — apt-get install -y fonts-noto-core (KERNELFONT2, R85)${COLOR_RESET}"
     local sudo=""; [ "$(id -u)" = 0 ] || sudo="sudo -n"
     if command -v apt-get >/dev/null 2>&1 && $sudo apt-get install -y fonts-noto-core >/dev/null 2>&1 && [ "$(kfont_noto_missing)" = 0 ]; then
         echo -e "${COLOR_GREEN}  • FONTS: fonts-noto-core installed by apt${COLOR_RESET}"
         return 0
     fi
+    fi
     local dir="${WORKSPACE_DIR}/target/fonts-noto"
-    echo -e "${COLOR_YELLOW}  • FONTS: apt refused or absent — fetching the pinned .deb into ${dir}${COLOR_RESET}"
+    echo -e "${COLOR_YELLOW}  • FONTS: not installed — the pinned .deb, in ${dir}${COLOR_RESET}"
     kfont_deb_stage "four Noto faces" "$KFONT_NOTO_DEB_URL" "$KFONT_NOTO_DEB_SHA512" "$dir" fonts-noto-core \
         "${KFONT_NOTO_FACES[0]}=${KFONT_NOTO_SHA256[0]}" "${KFONT_NOTO_FACES[1]}=${KFONT_NOTO_SHA256[1]}" \
         "${KFONT_NOTO_FACES[2]}=${KFONT_NOTO_SHA256[2]}" "${KFONT_NOTO_FACES[3]}=${KFONT_NOTO_SHA256[3]}"   # GLYPHSCARD (B1010): the ONE pinned-.deb leg
@@ -10345,6 +10401,7 @@ kfont_deb_stage() {
     KFONT_DEB_OK=0
     mkdir -p "$dir"; deb="$dir/${docpkg}.deb"; tmp="$dir/x"
     if ! { [ -f "$deb" ] && [ "$(sha512_of "$deb")" = "$sha512" ]; }; then
+        lane_need "${url##*/} (the ${label})" "$deb"
         curl -fsSL -m 300 -o "$deb" "$url" || { echo -e "${COLOR_RED}  • FONTS: fetch failed — media builds without the ${label} (the kernel names them on the wire)${COLOR_RESET}"; return 0; }
     fi
     [ "$(sha512_of "$deb")" = "$sha512" ] || { echo -e "${COLOR_RED}  • FONTS: .deb SHA-512 mismatch — refused, not staged${COLOR_RESET}"; rm -f "$deb"; return 0; }
@@ -10376,7 +10433,7 @@ KFONT_CJK_SHA256="b76b0433203017ca80401b2ee0dd69350349871c4b19d504c34dbdd8054169
 ensure_kfont_cjk() {
     local state="host"
     if [ "$(kfont_noto_missing "$KFONT_CJK_FACE")" != 0 ]; then
-        echo -e "${COLOR_YELLOW}  • FONTS: ${KFONT_CJK_FACE} not on this host — fetching the pinned fonts-noto-cjk .deb (GLYPHSCARD B1010)${COLOR_RESET}"
+        echo -e "${COLOR_YELLOW}  • FONTS: ${KFONT_CJK_FACE} not on this host — the pinned fonts-noto-cjk .deb (GLYPHSCARD B1010)${COLOR_RESET}"
         kfont_deb_stage "CJK face" "$KFONT_CJK_DEB_URL" "$KFONT_CJK_DEB_SHA512" "${WORKSPACE_DIR}/target/fonts-noto-cjk" fonts-noto-cjk \
             "${KFONT_CJK_FACE}=${KFONT_CJK_SHA256}"
         if [ "$KFONT_DEB_OK" = 1 ]; then state="MATCH"; else state="ABSENT ${KFONT_CJK_FACE}"; fi
@@ -10386,6 +10443,7 @@ ensure_kfont_cjk() {
 }
 
 esp_x86() {
+    lane_trust
     echo -e "${COLOR_CYAN}⚡ Building x86_64 kernel + bootloader and packaging the ESP (no QEMU)...${COLOR_RESET}"
     build_user_hello_x86   # U2: target/hello.bin — the builder copies it onto the ESP as HELLO.BIN
     build_user_stat_x86    # WINX-5: target/STAT-X86.ELF — staged as STAT.ELF for `run`/`bg`
@@ -10795,7 +10853,7 @@ install_ssd_boot() { # $1 = leg label, $2 = wall seconds
     echo -e "${COLOR_CYAN}⚡ INSTALL4 boot-${lbl}: ${img} as the ONLY disk (${secs}s at most); serial -> ${log}${COLOR_RESET}"
     qemu-system-x86_64 -machine "${UNAOS_QEMU_MACHINE:-pc-q35-10.0}" -m 1G -smp "${UNAOS_SMP:-6}" -cpu "${UNAOS_CPU:-qemu64,+x2apic}" \
         "${fw[@]}" -drive "if=none,id=ssd,format=raw,file=${img}" -device ide-hd,drive=ssd,bootindex=0 \
-        -device isa-debug-exit,iobase=0xf4,iosize=0x04 -device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0 \
+        -device isa-debug-exit,iobase=0xf4,iosize=0x04 -device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0 ${LANE_NIC} \
         -display none -serial "file:${log}" >/dev/null 2>&1 &
     qpid=$!
     while [ "$t" -lt "$secs" ] && kill -0 "$qpid" 2>/dev/null; do
@@ -11273,12 +11331,14 @@ test_zenbook() {
     local secs="${1:-240}"   # UNLINKRING-SAVE (SR10262): 219 -> 240 s, the typed `tests renameover` and `tests linuxhistory` cost 12.7 s by the Z55 formula (2 x (4 s settle + 0.25 poll) + 35 keys x 0.12) and the ten Linux runs of the second up to 8 s more. UNAFSLANEQEMU (Z102): 213 -> 219 s, the typed `tests unafs` costs 5.57 s by the Z55 formula (4 s settle + 11 keys x 0.12 + 0.25 poll). WIFILEAVEBUILD (Z75): 206 -> 213 s, the typed `tests wifileave` (Z68) costs 6.17 s by the Z55 formula (4 s settle + 16 keys x 0.12 + 0.25 poll = 4 + 1.92 + 0.25). MT7925S10 (Z55): 200 -> 206 s, the typed `tests wpa2` costs 5.6 s (4 s settle + 11 keys x 0.12 + 0.25 poll). ZENBOOKSPECPINS (Z54): 180 -> 200 s, the three typed verbs added below cost 18.15 s (3 x 4 s settle + 45 keys x 0.12 s + 3 x 0.25 s poll)
     if [ -z "${UNAOS_ZENBOOKLANE:-}" ]; then
         local _zk="" _zv
-        for _zv in $(compgen -e); do case "$_zv" in UNAOS_QEMU_MACHINE|UNAOS_QMP_PORT|UNAOS_NVME_4K|UNAOS_NVME_DISK|UNAOS_ZENBOOK_BOOT2|UNAOS_ZENBOOK_ACCT|UNAOS_ZENBOOK_ONLY|UNAOS_TESTF) ;; UNAOS_*) _zk="${_zk} ${_zv#UNAOS_}"; unset "$_zv" ;; esac; done
+        for _zv in $(compgen -e); do case "$_zv" in UNAOS_QEMU_MACHINE|UNAOS_QMP_PORT|UNAOS_NVME_4K|UNAOS_NVME_DISK|UNAOS_ZENBOOK_BOOT2|UNAOS_ZENBOOK_ACCT|UNAOS_ZENBOOK_ONLY|UNAOS_TESTF|UNAOS_TEST_FETCH) ;; UNAOS_*) _zk="${_zk} ${_zv#UNAOS_}"; unset "$_zv" ;; esac; done
         echo -e "${COLOR_CYAN}⚡ test-zenbook: line=scripts/image-line-zenbook.env (minus [media]) scrubbed=[${_zk# }] platform=zenbook_um5606w${COLOR_RESET}"
         set -a; . <(awk '!index($0, "# [media]")' "$WORKSPACE_DIR/scripts/image-line-zenbook.env") || exit 1; set +a
         exec env UNAOS_ZENBOOKLANE=1 UNAOS_PLATFORM=zenbook_um5606w UNAOS_CENSUS=1 UNAOS_USBSERIAL=1 ${UNAOS_ZENBOOK_ACCT:+UNAOS_ACCTBUSY=seat:600000} "$0" test-zenbook "$secs"   # READSIDE4 (SR10256): UNAOS_ZENBOOK_ACCT=1 holds the native seat busy for the whole run, so the accounts screen opens
     fi
     echo -e "${COLOR_CYAN}⚡ ZENBOOKLANE: the Zenbook line as zenbook_um5606w on a fresh card, the first-user form typed, then twelve typed verbs (${secs}s wall, spec ${X86_ZENBOOK_SPEC#${WORKSPACE_DIR}/})${COLOR_RESET}"
+    # Before zenbook_unafs_root: its esp_x86 enters build_selfbuild_x86 too (LANENET SR11320: the stub stood below it, so the lane fetched).
+    build_selfbuild_x86() { echo "   ZENBOOKLANE: SELFBUILD: NOT RUN (build_selfbuild_x86 stubbed, as the twoboot arm does)"; }
     rm -f "${WORKSPACE_DIR}/target/sdcard.img"; zenbook_bootlist_carry; [ -z "${UNAOS_ZENBOOK_ONLY:-}" ] || printf '%s\n' ${UNAOS_ZENBOOK_ONLY//,/ } > "${UNAOS_BOOTLIST_STAGE}/TESTS.LIST"; zenbook_boot2_card; zenbook_unafs_root   # READSIDE3 (SR10256): UNAOS_ZENBOOK_BOOT2=1 boots the card boot 1 WROTE (zenbook_boot2_card, below). ZENBOOKLANELIST (Z19): the lane's own list, staged by the ONE stager, carried onto the ESP by the builder. UNAFSLANEQEMU (Z102): then the lane's native NVMe root, laid over this lane's own ESP (after the carry, so the lane list rides onto p1)
     X86_TEST_SPEC="$X86_ZENBOOK_SPEC"
     if [ -n "${UNAOS_ZENBOOK_ONLY:-}" ]; then
@@ -11290,7 +11350,6 @@ test_zenbook() {
         export UNAOS_USB2="${WORKSPACE_DIR}/target/only-stick.img"; _n="$(wc -l < "${UNAOS_BOOTLIST_STAGE}/TESTS.LIST")"
         printf 'REQUIRE :: BOOTLIST: ran=%s pass=%s fail=0 \nCOMPLETE :: BOOTLIST: ran=\n' "$_n" "$_n" > "$X86_TEST_SPEC"
     fi
-    build_selfbuild_x86() { echo "   ZENBOOKLANE: SELFBUILD staging not entered (build_selfbuild_x86 stubbed, as the twoboot arm does)"; }
     zenbook_lane_typed "$secs"   # ZENBOOKLANETYPED (Z16): the typist + test_x86_64; its rc is this verb's
 }
 
@@ -12370,7 +12429,15 @@ build_user_el0_elf_images() {
     build_user_pie aarch64 user-prefs PREFS.ELF "Principia prefs fulfiller"
 }
 
+lane_firmware() {   # LANENET (SR11320): a closed lane stops before its builds, not after them
+    local f
+    lane_closed || return 0
+    for f in start4.elf fixup4.dat bcm2711-rpi-4-b.dtb overlays/miniuart-bt.dtbo; do
+        [ -s "$FW_CACHE/$f" ] || lane_need "the Pi firmware file $f (raspberrypi/firmware ${FW_TAG})" "$FW_CACHE/$f"
+    done
+}
 kernel8() {
+    lane_firmware
     k8_lock_acquire
     local TOOLBIN; TOOLBIN="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | awk '/host/{print $2}')/bin"
 
@@ -13432,6 +13499,7 @@ kernel8() {
         echo -e "${COLOR_CYAN}⚡ Fetching official Pi firmware (raspberrypi/firmware ${FW_TAG})...${COLOR_RESET}"
         mkdir -p "$FW_CACHE/overlays"
         for f in start4.elf fixup4.dat bcm2711-rpi-4-b.dtb overlays/miniuart-bt.dtbo; do
+            lane_need "the Pi firmware file $f" "$FW_CACHE/$f"   # LANENET (SR11320): lane_firmware asked before the builds
             curl -sfL -o "$FW_CACHE/$f" "$FW_RAW/$f" || { echo "firmware fetch failed: $f" >&2; rm -rf "$FW_CACHE"; exit 1; }
         done
     fi
@@ -13545,7 +13613,7 @@ kernel8() {
     case ",${K8_FEATS}," in
         *",stria,"*|*",desktop_firmware,"*)  # STRIACUT (SR10301): every windowed image carries the one player
             build_user_stria_aarch64
-            cp "${WORKSPACE_DIR}/target/STRIA.ELF" "$KERNEL8_DIR/APPS/STRIA.ELF"
+            cp "${WORKSPACE_DIR}/target/STRIA.ELF" "$KERNEL8_DIR/APPS/STRIA.ELF"; lane_clip
             if [ -s "${WORKSPACE_DIR}/target/testf-cache/TEST.WEBM" ]; then
                 mkdir -p "$KERNEL8_DIR/system/test-f" && cp "${WORKSPACE_DIR}/target/testf-cache/TEST.WEBM" "$KERNEL8_DIR/system/test-f/TEST.WEBM"
                 for _f in STRIAREL.WEBM STRIA.SELFTEST STRIAEDL.EDL; do  # STRIAHOME C5: the EDL legs' reel, manifest and EDL (the builder's testf-cache)
@@ -13788,7 +13856,7 @@ test_kernel8() {
             -machine raspi4b \
             -kernel "$KERNEL8_DIR/kernel8.img" \
             "${SERIAL_ARGS[@]}" \
-            ${SD_DRIVE} \
+            ${SD_DRIVE} ${LANE_NIC:+-nic none} \
             -qmp tcp:127.0.0.1:${qmp_port},server,nowait \
             ${UNAOS_QEMU_EXTRA:-} &
         qpid=$!
@@ -13960,7 +14028,7 @@ install_pi() {
         -machine raspi4b \
         -kernel "$KERNEL8_DIR/kernel8.img" \
         -serial "file:${logf}" -serial null -display none \
-        -drive if=sd,format=raw,file="${scratch}" \
+        -drive if=sd,format=raw,file="${scratch}" ${LANE_NIC:+-nic none} \
         -qmp tcp:127.0.0.1:${qmp_port},server,nowait \
         ${UNAOS_QEMU_EXTRA:-} &
     local qpid=$!
@@ -14145,7 +14213,7 @@ show_menu() {
     case $choice in
         1) show_expectations_x86; launch_x86_64;;
         2) launch_aarch64;;
-        3) test_x86_64;;
+        3) "$0" test || true;;
         4) check_both;;
         5) build_both;;
         6) clean_all;;
@@ -15888,6 +15956,10 @@ case "${1:-}" in
         ;;
     test-sockclose)
         test_sockclose "${2:-420}"   # SOCKCLOSE (SR10742): not a leg of `check`
+        ;;
+    test-lanenet)
+        # LANENET (SR11320): --args prints the network words this script gives a QEMU it starts itself, for the check to read.
+        if [ "${2:-}" = --args ]; then printf 'VNET_ARG=%s\nLANE_NIC=%s\n' "$VNET_ARG" "$LANE_NIC"; else bash "$WORKSPACE_DIR/scripts/lanenet-check.sh" "$WORKSPACE_DIR" || exit $?; fi
         ;;
     test-sockclose-arm)
         test_sockclose_arm "${2:-240}"   # SOCKCLOSE (SR10749): not a leg of `check`

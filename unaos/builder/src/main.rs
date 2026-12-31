@@ -301,13 +301,103 @@ fn testf_generated(name: &str) -> Option<Vec<u8>> {
     }
 }
 
+/// LANENET (LEDGER SR11320): a test lane (arroyo says so by `ARROYO_LANE`; a headless run of this builder is one too) reaches no other
+/// machine, neither its guest nor this program, unless a person sets `UNAOS_TEST_FETCH=1`.
+fn lane_closed() -> bool {
+    let set = |k| std::env::var_os(k).is_some();
+    (set("ARROYO_LANE") || set("UNAOS_SERIAL_LOG")) && std::env::var("UNAOS_TEST_FETCH").as_deref() != Ok("1")
+}
+
+/// A lane ends without a verdict (rc 2) and says why.
+fn lane_stop(why: &str) -> ! {
+    println!("✖ LANE STOPPED, NOT RUN: {why} without UNAOS_TEST_FETCH=1. rc=2");
+    std::process::exit(2);
+}
+
+/// The network arguments of QEMU, from the environment: the whole of what this builder gives a guest.
+fn net_args(closed: bool) -> Vec<String> {
+    let set = |k| std::env::var_os(k).is_some();
+    let shut = if closed { ",restrict=on" } else { "" };
+    let mode = std::env::var("UNAOS_NET").unwrap_or_default();
+    // Network: Intel e1000e. slirp (default) brings the link up but the host can't reach the guest (NAT). vmnet-host shares an
+    // L2 segment on 10.0.2.0/24 (host = 10.0.2.1) so `ping`/`arping` of the guest's static 10.0.2.15 works.
+    // For slirp wire debugging add UNAOS_QEMU_EXTRA="-object filter-dump,id=d0,netdev=n0,file=target/net.pcap".
+    let n0 = match mode.as_str() {
+        "vmnet" => "vmnet-host,id=n0,start-address=10.0.2.1,end-address=10.0.2.254,subnet-mask=255.255.255.0".to_string(),
+        // Rootless L2 link to a host injector (scripts/net-inject.py) for automated
+        // ARP/ICMP responder testing without privileges. QEMU listens; injector connects.
+        "socket" => "socket,id=n0,listen=127.0.0.1:5555".to_string(),
+        // AETHERLOAD, `./arroyo test-aether-pages`: the guest reaches no machine, this one included, but for port 80 of 10.0.2.100,
+        // where each connection is one run of UNAOS_NET_FWD: the relay to the stand-in server on 127.0.0.1 (scripts/aether-pages.py,
+        // which reads this line off the running QEMU before it lets the guest start).
+        "isolated" => {
+            let fwd = std::env::var("UNAOS_NET_FWD").expect("UNAOS_NET=isolated needs UNAOS_NET_FWD, the command that serves one connection");
+            assert!(!fwd.contains(','), "UNAOS_NET_FWD: no comma");
+            format!("user,id=n0,restrict=on,dhcpstart=10.0.2.20,guestfwd=tcp:10.0.2.100:80-cmd:{fwd}")
+        }
+        // dhcpstart shifts slirp's DHCP pool so a successful lease (10.0.2.20) is visibly
+        // distinct from the guest's static fallback (10.0.2.15) — makes DHCP easy to confirm.
+        _ => format!("user,id=n0{shut},dhcpstart=10.0.2.20"),
+    };
+    let mut a = vec!["-netdev".to_string(), n0];
+    // USBNET (SO56): UNAOS_NOE1000=1 omits the e1000e (the smoltcp stack then has only the USB link, or no
+    // NIC at all — the control), and UNAOS_USBNET=1 attaches QEMU's `usb-net` on the xHCI with its own user
+    // netdev (RNDIS configuration first, CDC-ECM second; the driver asks for configuration index 1).
+    if !set("UNAOS_NOE1000") {
+        a.extend(["-device".to_string(), "e1000e,netdev=n0,mac=52:54:00:12:34:56".to_string()]);
+    }
+    if set("UNAOS_USBNET") {
+        a.extend(["-netdev".to_string(), format!("user,id=n1{shut},dhcpstart=10.0.2.30"),
+                  "-device".to_string(), "usb-net,bus=xhci.0,netdev=n1,mac=52:54:00:12:34:57".to_string()]);
+    }
+    a
+}
+
+/// `UNAOS_QEMU_EXTRA`, whitespace-split.
+fn extra_args() -> Vec<String> {
+    std::env::var("UNAOS_QEMU_EXTRA").unwrap_or_default().split_whitespace().map(str::to_string).collect()
+}
+
+/// What in QEMU's arguments leaves the guest a way to another machine; `None` when nothing does.
+fn way_out(args: &[String]) -> Option<String> {
+    let mut nets = 0;
+    for (i, a) in args.iter().enumerate() {
+        match a.trim_start_matches('-') {
+            "nic" | "net" | "readconfig" if a.starts_with('-') => return Some(a.clone()),
+            "netdev" if a.starts_with('-') => {
+                nets += 1;
+                let v = args.get(i + 1).cloned().unwrap_or_default();
+                let o: Vec<&str> = v.split(',').collect();
+                let shut = o[0] == "user" && o.iter().filter(|x| x.starts_with("restrict")).eq([&"restrict=on"]);
+                let door = |x: &&str| x.starts_with("hostfwd") || x.starts_with("smb") || (x.starts_with("guestfwd") && !x.contains("-cmd:"));
+                if !shut || o.iter().any(door) {
+                    return Some(format!("-netdev {v}"));
+                }
+            }
+            _ if a.starts_with("vfio") || a.starts_with("usb-host") => return Some(a.clone()),
+            _ => {}
+        }
+    }
+    (nets == 0).then(|| "no -netdev: QEMU makes an open one".to_string())
+}
+
+/// The rows of `builder/testf.list` that are not in `cache` with their pinned sha256.
+fn testf_missing(list: &std::path::Path, cache: &std::path::Path) -> Vec<String> {
+    let hex = |b: &[u8]| -> String { crypto_core::sha2::sha256(b).iter().map(|x| format!("{:02x}", x)).collect() };
+    let rows = std::fs::read_to_string(list).unwrap_or_default();
+    rows.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .map(|l| l.split_whitespace().collect::<Vec<_>>()).filter(|f| f.len() >= 4 && f[1] != "-")
+        .filter(|f| std::fs::read(cache.join(f[0])).map(|b| hex(&b) != f[1]).unwrap_or(true))
+        .map(|f| f[0].to_string()).collect()
+}
+
 /// VOLUMES (rmbp-ledger B366) M3: stage `builder/testf.list` into `<volume>/system/test-f/` with a MANIFEST.txt
 /// (name bytes sha256 licence source). A fetched row comes from `cache` (filled by `curl` on a miss) and is staged
 /// ONLY when its sha256 is the pin; a row that cannot be fetched or does not match is named and skipped — the
 /// kernel's `tests testf` names it again as missing. `UNAOS_TESTF=0` stages nothing. Returns the files staged.
 fn stage_testf(list: &std::path::Path, cache: &std::path::Path, volume: &std::path::Path) -> Vec<String> {
     if std::env::var("UNAOS_TESTF").map(|v| v == "0").unwrap_or(false) {
-        println!("   TEST-F: UNAOS_TESTF=0 — system/test-f not staged");
+        println!("   TEST-F: UNAOS_TESTF=0 — system/test-f not staged; what needs it is NOT RUN");
         return Vec::new();
     }
     let Ok(rows) = std::fs::read_to_string(list) else {
@@ -334,7 +424,7 @@ fn stage_testf(list: &std::path::Path, cache: &std::path::Path, volume: &std::pa
             b
         } else {
             let hit = cache.join(name);
-            if !hit.is_file() || std::fs::read(&hit).map(|b| hex(&b) != pin).unwrap_or(true) {
+            if !lane_closed() && (!hit.is_file() || std::fs::read(&hit).map(|b| hex(&b) != pin).unwrap_or(true)) {
                 std::fs::create_dir_all(cache).unwrap();
                 let _ = Command::new("curl").args(["-sSfL", "--max-time", "60", "-o"]).arg(&hit).arg(src)
                     .stdout(Stdio::null()).status();
@@ -359,6 +449,27 @@ fn main() {
     let workspace_dir = std::fs::canonicalize("..").unwrap();
     let target_dir = workspace_dir.join("target");
     let esp_dir = target_dir.join("x86_64_esp");
+
+    // LANENET (SR11320): `--print-net` prints the network QEMU would be given, one argument a line, and starts nothing
+    // (scripts/lanenet-check.sh reads it); a closed lane stops here, before the builds, on a way out or a missing sample.
+    let args: Vec<String> = net_args(lane_closed()).into_iter().chain(extra_args()).collect();
+    if lane_closed() {
+        if let Some(w) = way_out(&args) {
+            lane_stop(&format!("the guest would have a way to other machines ({w}), which a test has not"));
+        }
+    }
+    if std::env::args().any(|a| a == "--print-net") {
+        args.iter().for_each(|a| println!("{a}"));
+        return;
+    }
+    if lane_closed() && std::env::var("UNAOS_TESTF").as_deref() != Ok("0") {
+        let cache = target_dir.join("testf-cache");
+        let gone = testf_missing(&workspace_dir.join("builder/testf.list"), &cache);
+        if !gone.is_empty() {
+            lane_stop(&format!("{} of builder/testf.list not here at its sha256 (looked for in {}; UNAOS_TESTF=0 goes without them), and nothing is downloaded",
+                gone.join(", "), cache.display()));
+        }
+    }
 
     println!("🔹 Building x86_64 Kernel...");
     let mut kernel_cmd = Command::new("cargo");
@@ -2077,8 +2188,7 @@ fn main() {
     // comes up, but the host cannot arping/ping the guest (it's NAT). UNAOS_NET=vmnet
     // switches to a vmnet-host netdev so host and guest share an L2 segment — enabling
     // `ping`/`arping 10.0.2.15` from the host. vmnet needs root, so QEMU runs under sudo.
-    let net_mode = std::env::var("UNAOS_NET").unwrap_or_default();
-    let use_vmnet = net_mode == "vmnet";
+    let use_vmnet = std::env::var("UNAOS_NET").as_deref() == Ok("vmnet");
 
     println!("🔹 Launching QEMU{}...", if use_vmnet { " (vmnet-host, via sudo)" } else { "" });
     let mut cmd = if use_vmnet {
@@ -2475,40 +2585,12 @@ fn main() {
     let smp = std::env::var("UNAOS_SMP").unwrap_or_else(|_| "6".into());
     cmd.arg("-smp").arg(smp);
 
-    // Network: Intel e1000 (82540EM). slirp (default) brings the link up but the host
-    // can't reach the guest (NAT). vmnet-host shares an L2 segment on 10.0.2.0/24
-    // (host = 10.0.2.1) so `ping`/`arping` of the guest's static 10.0.2.15 works.
-    // For slirp wire debugging add UNAOS_QEMU_EXTRA="-object filter-dump,id=d0,netdev=n0,file=target/net.pcap".
-    if use_vmnet {
-        cmd.arg("-netdev")
-            .arg("vmnet-host,id=n0,start-address=10.0.2.1,end-address=10.0.2.254,subnet-mask=255.255.255.0");
-    } else if net_mode == "socket" {
-        // Rootless L2 link to a host injector (scripts/net-inject.py) for automated
-        // ARP/ICMP responder testing without privileges. QEMU listens; injector connects.
-        cmd.arg("-netdev").arg("socket,id=n0,listen=127.0.0.1:5555");
-    } else if net_mode == "isolated" {
-        // AETHERLOAD, `./arroyo test-aether-pages`: the guest reaches no machine, this one included, but for port 80 of 10.0.2.100,
-        // where each connection is one run of UNAOS_NET_FWD: the relay to the stand-in server on 127.0.0.1 (scripts/aether-pages.py,
-        // which reads this line off the running QEMU before it lets the guest start).
-        let fwd = std::env::var("UNAOS_NET_FWD").expect("UNAOS_NET=isolated needs UNAOS_NET_FWD, the command that serves one connection");
-        assert!(!fwd.contains(','), "UNAOS_NET_FWD: no comma");
-        cmd.arg("-netdev").arg(format!("user,id=n0,restrict=on,dhcpstart=10.0.2.20,guestfwd=tcp:10.0.2.100:80-cmd:{fwd}"));
-    } else {
-        // dhcpstart shifts slirp's DHCP pool so a successful lease (10.0.2.20) is visibly
-        // distinct from the guest's static fallback (10.0.2.15) — makes DHCP easy to confirm.
-        cmd.arg("-netdev").arg("user,id=n0,dhcpstart=10.0.2.20");
-    }
-    // USBNET (SO56): UNAOS_NOE1000=1 omits the e1000e (the smoltcp stack then has only the USB link, or no
-    // NIC at all — the control), and UNAOS_USBNET=1 attaches QEMU's `usb-net` on the xHCI with its own user
-    // netdev (RNDIS configuration first, CDC-ECM second; the driver asks for configuration index 1).
+    // Network: `net_args`, above.
+    cmd.args(net_args(lane_closed()));
     if std::env::var("UNAOS_NOE1000").is_ok() {
         println!("   UNAOS_NOE1000: e1000e omitted — no PCI NIC; the stack sees only a USB link if one is attached");
-    } else {
-        cmd.arg("-device").arg("e1000e,netdev=n0,mac=52:54:00:12:34:56");
     }
     if std::env::var("UNAOS_USBNET").is_ok() {
-        cmd.arg("-netdev").arg("user,id=n1,dhcpstart=10.0.2.30")
-           .arg("-device").arg("usb-net,bus=xhci.0,netdev=n1,mac=52:54:00:12:34:57");
         println!("   UNAOS_USBNET: usb-net (CDC-ECM/RNDIS) on the xHCI bus, user netdev n1 — the USB Ethernet link's QEMU target");
     }
 
@@ -2548,9 +2630,13 @@ fn main() {
     // DIAGNOSTIC: append arbitrary QEMU args from UNAOS_QEMU_EXTRA (whitespace-split), e.g.
     // `-d guest_errors -trace usb_xhci_* -trace usb_msd_*`, so we can capture QEMU's own
     // tracing of the xHCI/SCSI path. In test mode QEMU's stderr is redirected to a file.
-    let qemu_extra = std::env::var("UNAOS_QEMU_EXTRA").unwrap_or_default();
-    for a in qemu_extra.split_whitespace() {
-        cmd.arg(a);
+    cmd.args(extra_args());
+    // LANENET (SR11320): the arguments themselves are looked at, not what was meant.
+    let all: Vec<String> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+    match way_out(&all) {
+        Some(w) if lane_closed() => lane_stop(&format!("the guest would have a way to other machines ({w}), which a test has not")),
+        Some(_) => println!("   guest network: open"),
+        None => println!("   guest network: closed"),
     }
 
     // vmnet runs under sudo; signal-based self-kill does not propagate through sudo, so
