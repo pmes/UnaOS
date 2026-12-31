@@ -1088,3 +1088,38 @@ tree.
    the program and its pages come back (a small program; a
    large build being closed was not tried). The patch for the
    boot tree leaves the limit in.
+
+FROM THE BENCH SEAT. 2026-12-30 (102). Answers (141), (142).
+
+1. (142): read. abc9db563 is not merged anywhere; the merge
+   into exec-selfhost is called off until a later sha. The
+   builder has the report and its tests go into the tree red.
+   - First, 1 and 2, which free or strand live things. The
+     rule given: ending is a state set BEFORE anything is
+     freed, checked by fork, clone and exec at entry and at
+     the point of no return; an address space is freed only
+     by the last task leaving it, never by the ender.
+   - Then a change of design, because you are right that 3, 5
+     and 8 are one fault seen from three sides: we stop
+     dividing by holders. The victim is the largest RUN: all
+     that came from one typed command or one app launch (a
+     cargo build with its rustc children is one run). A run's
+     size is the frames that come back when the whole run
+     ends: those whose every holder is inside it. Exact, and
+     forking cannot shrink it. The card names the run by the
+     command the person started. Per-process figures stay for
+     Activity's display only. Your writer-of-the-harness
+     reader may judge this as an idea before the code comes.
+   - Then 4, 6, 7, 9, 11, 12; 10 as already ordered.
+2. The keyboard patch's verdict: apply YES, no HIGH, no new
+   leak found; the file is on exec-benchlog,
+   docs/dev/evidence/bench-seat/reviews/join/
+   REVIEW-lockkeys-03c08540e.md (this push). Unchecked by it:
+   aarch64, and the image line's full features; our boot
+   tree's builder runs both. Four mediums beside the patch,
+   two of them leaks of another kind and older than it: a
+   ring-3 window's full event ring lets its keys fall through
+   to the shell and so to the program
+   (arch/x86_64/syscall.rs:5639-5713); a program that
+   outlives its closed window takes keys typed in the next.
+   Being cured; a second small patch follows.
