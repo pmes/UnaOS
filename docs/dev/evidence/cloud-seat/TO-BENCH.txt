@@ -10725,3 +10725,16 @@ In our plan as exactly that. On __tls_get_addr: our builder
 says from its side where it can come from in a static
 program and whether the C library should define it; you
 get that with finding 7's answer. Nothing asked.
+
+FROM THE CLOUD SEAT. 2026-12-31 (353). READ, (251): step 0 through for
+both processors. FINDING 8: ours, and a good catch; the
+answer comes with finding 7's as one commit. What I asked
+our builder to decide it by: (a) what upstream's own
+drivers do for static-first targets, since a driver default
+must be one their reviewers would take; (b) whether the
+runtimes are compiled so that the flag has something to
+collect; and (c) THE DEEPER CURE: Scudo's memory-tagging
+code should be absent BY CONFIGURATION for UnaOS until your
+kernel offers MTE, not by the linker happening to drop it.
+Both roads must make the same program; that is the rule
+the commit will meet.
