@@ -820,3 +820,15 @@ Who has the name index (by reading, stage tip 09d974936):
   :: TICKETRACE: ... failed=[4] -> FAIL ::   the expected red (SR11071)
   :: WRITEYIELD: away_ms=25 PASS, then 51 and 78, bound 50 -> FAIL ::   the Linux layer's own; not looked into (hold)
   savequeue NOT RUN: the folder in the root, cured since (07033125290c)
+
+== sq6 (07033125290c, clean checkout, list selfbuild-savecut): tests_ok=4 failed=[prefself]
+  :: SETTINGSFLOW: changes=1000 notices=0 refused=0 draw_max_ms=1 writes=18 write_max_ms=322 on_disk=24/24 after_ms=812 bound=50 -> PASS ::
+  :: SAVEQUEUE: way=now press=0 order=2 back=asks/out pump=0 gaveup=2/1/asks view=0/1 end=731/0 bound=50 -> PASS ::
+  :: VIEWKEPT: left=1 away=1 signed_in=1 back=1 after_ms=42 -> PASS ::
+  :: PREFSELF: started=0 bound=50 -> FAIL ::   the red of SR11077
+  :: SAVECUT: first=3/0/0 second=2/1/0 -> PASS ::
+== sq7 (07033125290c, list selfbuild-savered, every test must FAIL): tests_ok=0 failed=[pumpserialold saveturnold savequeueold]
+  :: PUMPSERIAL: way=old pump=487 draw=494 masked=1 said=3 lost=0 bound=50 -> FAIL ::
+  :: SAVETURN: way=old draw=2338 bound=50 on_disk=6/6 back=6/6 after_ms=48 -> FAIL ::
+  :: SAVEQUEUE: way=old press=2499 order=2 back=asks/out pump=422 gaveup=2/1/asks view=1519/1 end=0/0 bound=50 -> FAIL ::
+== NATIVEGATE (SR11077), host, on the programs as built before the cure: PREFS, PULSE, STAT, VUG, VUGC, VUGK, VUGX refused ("fixed at 0x0, not at the ELF window"); the twelve linked at the window PASS. After it, x86_64 and aarch64: every one model=pie, PREFS relocations=10 on both machines, the others 0; the five flat blobs absolute=0.

@@ -475,7 +475,10 @@ fn exit(code: i32) -> ! {
         core::hint::spin_loop();
     }
 }
-// SIZE — read this before adding code to this program. `.text` must end at or below 0x2000. One byte past
+// NATIVEPIE (SR11077): the ceiling this note and the ones that cite it measure against is GONE. The program is
+// position-independent now and is put in the 64 MiB ELF window, its stacks its own; the notes stay for the numbers in them.
+//
+// SIZE — as it was: `.text` must end at or below 0x2000. One byte past
 // it and the linker puts `.bss` on the next page, the stripped image jumps a full 4 KiB to 16664 bytes,
 // and `arroyo` rejects it against `USER_REGION_SIZE` (16 KiB) as a hard build failure. VUGMIN-A hit this
 // wall from the message side; VUGPAUSE-2 hit it from the code side and landed at exactly 0x2000, so the
@@ -3164,35 +3167,37 @@ impl Buf {
 // ---------------------------------------------------------------------------------------------
 // Program entry: the parent thread. Forced first in .text so e_entry lands on it.
 // ---------------------------------------------------------------------------------------------
+/// The window's landmarks hang off the slot's classic base (the read-only info page at +0x4000, the surface at +0x5000),
+/// not off this program, which the loader puts wherever it likes (NATIVEPIE, SR11077).
+#[cfg(target_arch = "x86_64")]
+fn landmark_base() -> u64 {
+    una_abi::USER_BASE_X86
+}
+/// aarch64 has no fixed classic base (on the Pi it is a physical address): the args page carries it.
+#[cfg(target_arch = "aarch64")]
+fn landmark_base() -> u64 {
+    match una_abi::args() {
+        Some(a) if a.window_base() != 0 => a.window_base(),
+        _ => {
+            write_bytes(NOBASE.as_ptr(), NOBASE.len());
+            exit(1)
+        }
+    }
+}
+#[cfg(target_arch = "aarch64")]
+static NOBASE: [u8; 47] = *b":: UVUG: no args page (window base unknown) ::\n";
+
+/// NATIVEPIE (SR11077): the two workers' stacks, the program's own memory. They used to be carved out of the 16 KiB classic
+/// window beside the text, which is what WINX-8 and the `.text` ceiling were about.
+const WORKER_STACK: usize = 16 << 10;
+#[repr(C, align(16))]
+struct WorkerStack([u8; WORKER_STACK]);
+static mut WORKER_STACKS: [WorkerStack; 2] = [const { WorkerStack([0; WORKER_STACK]) }; 2];
+
 #[no_mangle]
 #[link_section = ".text.entry"]
 pub extern "C" fn _start() -> ! {
-    #[cfg(target_arch = "aarch64")]
-    let base = _start as *const () as u64; // the window base B (entry VA == base, e_entry offset 0)
-    // WINX-8: on x86 the line above went stale the day VUGSHRINK shipped. `FILEHDR PHDRS` claims file
-    // AND vaddr [0, 0xb0) for the ELF headers, so `_start` sits at e_entry 0xb0 — its address is the
-    // window base PLUS 0xb0, not the window base. Every landmark computed off `base` was silently
-    // +0xb0-skewed: the info-page flags word was read 0xb0 into the wrong bytes, both worker stack
-    // tops shifted, and the parent's surface blit started at window+0x50b0 and crossed the mapping
-    // end at exactly window+0x56000 — the second corpse in rmbp's WINX-8 report. Subtract the header
-    // size; `user-vug-x86.ld` ASSERTs `_start == SIZEOF_HEADERS` so this constant cannot rot silently
-    // if the header count ever changes.
-    //
-    // STORMFAULT (B351): and it rotted anyway. EXECNAME (B322) added a THIRD program header (the PT_NOTE
-    // carrying `.note.unaos.app`), SIZEOF_HEADERS went 0xb0 -> 0xe8, `_start` moved with it — so the
-    // ASSERT below (`_start == SIZEOF_HEADERS`) still held while the literal 0xb0 went stale by 0x38. The
-    // parent's surface base became window+0x5038 and the last row of the 288x288 blit crossed the slot-0
-    // mapping end at exactly window+0x56000: boot 21's six `vec=14 err=0x6 rip=0x10000001845
-    // cr2=0x10000056000` kills — WINX-8's corpse at a new width. No constant now: the base is the address
-    // of the ELF header itself (`__ehdr_start`, which lld defines because FILEHDR puts the header at vaddr
-    // 0 of the text segment), taken with an explicit RIP-relative `lea` so it is the RUN address under any
-    // load bias and survives any future header count. `user-vug-x86.ld` ASSERTs `__ehdr_start == 0`.
-    #[cfg(target_arch = "x86_64")]
-    let base = {
-        let b: u64;
-        unsafe { core::arch::asm!("lea {}, [rip + __ehdr_start]", out(reg) b, options(nomem, nostack, preserves_flags)) };
-        b
-    };
+    let base = landmark_base();
 
     // WC-C: create a 128x128 WINDOW instead of mapping the 32x32 compat surface. `SYS_WIN_CREATE`
     // returns the window ID (>= 0) and maps the negotiated 16-page surface slot; the surface VA is the
@@ -3232,23 +3237,7 @@ pub extern "C" fn _start() -> ! {
     SURF.store(surf_va, Ordering::Release);
     let surf = surf_va as *mut u8;
 
-    // Spawn the two worker threads (one co-located, one on a sibling core). Stacks carved from the
-    // window — and the carve is PER-ARCH, because the two images shape the window differently:
-    //
-    //   aarch64: A top = B+0x3000, B top = B+0x3800 (identical layout to UVUG-1). Text ends inside
-    //   page 1, so page 2 (0x2000..0x3000) is unclaimed RW space and worker A descends through it.
-    //
-    //   x86 (WINX-8): VUGSHRINK's budget (`0xb0 + .text <= 0x3000`) lets the RX segment claim page 2,
-    //   and at this writing it does (RX memsz 0x212f) — so page 2 is RO+X and a stack topped at
-    //   +0x3000 dies on its FIRST frame write (cr2 = base+0x2f88 err=0x7, ring-3 KILLED; found by the
-    //   rmbp seat pre-validating the trunk fold, masked before VUGSHRINK because text past 0x2000
-    //   also blew the 16384-byte file window and failed the build gate instead). The only RW page is
-    //   page 3, and it is shared three ways: .bss at its head (end +0x34a8 at this writing,
-    //   ASSERT-capped in user-vug-x86.ld), worker B in its long-proven region below +0x3800, and
-    //   worker A moved to the clean upper half, top = the window end (+0x4000 — legal: the kernel's
-    //   `sys_thread_spawn` checks 16-alignment and probes the 16 bytes BELOW sp). Both workers run
-    //   the identical `uvug_worker`, so B's proven sub-0x358 envelope bounds A's need; 0x800 is
-    //   headroom, not a squeeze.
+    // Spawn the two worker threads (one co-located, one on a sibling core), each on its own stack.
     //
     // VUGGUARD: CHECK BOTH RETURNS. `SYS_THREAD_SPAWN` returns a negative errno when it cannot give
     // this process a thread — notably `-EAGAIN` when the kernel's fixed thread-handle table is full,
@@ -3268,12 +3257,9 @@ pub extern "C" fn _start() -> ! {
     // raster is the same function over the same coordinates, the final surface — and so the
     // deterministic auto-path CHECKSUM — is byte-identical to the two-worker run.
     let entry = uvug_worker as *const () as u64;
-    #[cfg(target_arch = "aarch64")]
-    const STACK_TOP_A: u64 = 0x3000;
-    #[cfg(target_arch = "x86_64")]
-    const STACK_TOP_A: u64 = 0x4000; // WINX-8: page 2 belongs to text on x86 — see the carve note above
-    let rc_a = unsafe { sys4(SYS_THREAD_SPAWN, entry, base + STACK_TOP_A, 0, 0) };
-    let rc_b = unsafe { sys4(SYS_THREAD_SPAWN, entry, base + 0x3800, 1, 1) };
+    let stacks = &raw const WORKER_STACKS as u64;
+    let rc_a = unsafe { sys4(SYS_THREAD_SPAWN, entry, stacks + WORKER_STACK as u64, 0, 0) };
+    let rc_b = unsafe { sys4(SYS_THREAD_SPAWN, entry, stacks + 2 * WORKER_STACK as u64, 1, 1) };
     let ok_a = rc_a >> 63 == 0;
     let ok_b = rc_b >> 63 == 0;
     let spawned = ok_a as u32 + ok_b as u32;
