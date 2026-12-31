@@ -41,14 +41,23 @@ const ONE_CORE: &str = "NOT-RUN(one-core)";
 #[cfg(not(feature = "unafs"))]
 const NO_UNAFS: &str = "NOT-RUN(no-unafs)";
 
-/// The verdict: a part that did not run is counted beside PASS, never folded into it.
+/// The verdict. A part this image is not built for is counted beside PASS; one that it is built for and that did not run here (the
+/// disk is not the root, one core, no device) leaves the whole NOT RUN, never green.
 fn verdict(pass: bool, parts: &[&str]) -> alloc::string::String {
     let n = parts.iter().filter(|w| w.starts_with("NOT-RUN")).count();
     match (pass, n) {
         (false, _) => "FAIL".into(),
         (true, 0) => "PASS".into(),
+        (true, _) if parts.iter().any(|w| missing(w)) => {
+            let why = parts.iter().find(|w| missing(w)).map_or("", |w| w.trim_start_matches("NOT-RUN(").trim_end_matches(')'));
+            alloc::format!("NOT RUN reason={}", why)
+        }
         (true, n) => alloc::format!("PASS not_run={}", n),
     }
+}
+
+fn missing(w: &str) -> bool {
+    w.starts_with("NOT-RUN") && w != NO_FLUSH && !w.contains("no-unafs")
 }
 
 /// Slower than the second that used to close the disk.
@@ -715,7 +724,8 @@ fn run_legs(name: &str, handle: BlockHandle, cmds: fn() -> u32, per: usize, read
     #[cfg(not(feature = "unafs"))]
     let save = "skip";
     let _ = handle;
-    let pass = same && c64 <= w64 && c1500 <= w1500 && block <= 1;
+    let saved = !save.starts_with("failed");
+    let pass = same && saved && c64 > 0 && c64 <= w64 && (!long || c1500 > 0) && c1500 <= w1500 && block <= 1;
     serial_println!(
         ":: DISKRUN: disk={} s64={}/{} s1500={}/{} block={}/1 bytes={} save64k={} -> {} ::",
         name, c64, w64, c1500, w1500, block, if same { "same" } else { "DIFFER" }, save, if pass { "PASS" } else { "FAIL" }

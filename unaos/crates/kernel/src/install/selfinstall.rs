@@ -119,7 +119,12 @@ pub fn probe(sel: BlockDeviceId, port: u8) -> Result<Probe, InstallError> {
     };
     let table = match super::gpt::read_table(&t) {
         Ok(tb) => tb,
-        Err(_) if zero_head => return Ok(mk("none", 0, Verdict::Blank, String::from("first 64 sectors all zero"))),
+        Err(_) if zero_head => {
+            return Ok(match super::nothing_on(&t)? {
+                None => mk("none", 0, Verdict::Blank, String::from("no table and no data")),
+                Some(at) => mk("none", 0, Verdict::Stranger(alloc::format!("no partition table, but there is data on it (sector {})", at)), String::from("zero head, data behind it")),
+            })
+        }
         Err(_) => {
             return Ok(mk(
                 "unreadable",
@@ -140,6 +145,10 @@ pub fn probe(sel: BlockDeviceId, port: u8) -> Result<Probe, InstallError> {
             saw.push(',');
         }
         saw.push_str(&alloc::format!("part{}:{}", r.entry.index, r.content.tag()));
+    }
+    if table.entries.is_empty() && (super::gpt::read_raw_table(&t).is_err() || super::old_table(&t)?) {
+        // DATADISK (SR11148): the other copy of the table, or the old-style one in sector 0, does not say so.
+        return Ok(mk("valid", 0, Verdict::Stranger(String::from("the copies of its partition table differ, or an old-style table names partitions")), String::from("an empty table, another one behind it")));
     }
     if table.entries.is_empty() {
         return Ok(mk("valid", 0, Verdict::Blank, String::from("valid GPT, zero partitions")));
@@ -1370,7 +1379,7 @@ pub fn beside_rerun_leg() {
         alike += (unfinished_on(&d) != Ok(false) || beside_find(&d, None).is_ok_and(|b| b.again)) as u32;
     }
     let finished = (unfinished_on(&whole) != Ok(false) || beside_find(&whole, None).is_ok()) as u32;
-    let pass = good && is_ours && said == 0 && started == 0 && stranger == stopped && rerun == stopped && same == stopped && alike == 0 && finished == 0;
+    let pass = good && is_ours && stopped > 0 && said == 0 && started == 0 && stranger == stopped && rerun == stopped && same == stopped && alike == 0 && finished == 0;
     serial_println!(
         ":: BESIDERERUN: sectors={} stopped={} said_ok={} started={} stranger={}/{} rerun={}/{} same_place={}/{} alike_taken={}/5 finished_taken={} -> {} ::",
         n, stopped, said, started, stranger, stopped, rerun, stopped, same, stopped, alike, finished, if pass { "PASS" } else { "FAIL" }
@@ -1479,10 +1488,79 @@ fn drysame_leg() {
     serial_println!(":: DRYSAME: same={}/5{} -> {} ::", same, said, if same == 5 { "PASS" } else { "FAIL" });
 }
 
+/// DATADISK (SR11148): what may be called an empty disk, on disks in memory: nothing on it; and with data in one place, which the old
+/// rule (the first 64 sectors are zero) takes for empty each time. `drawn`: a small file is missed by some draws and found by
+/// others, so the places do move.
+/// `:: DATADISK: empty=blank data_named=5/5 old_rule_blank=5/5 drawn=moves(<n>/64) old_table=seen unread=error -> PASS ::`
+#[cfg(all(feature = "ahci-write", feature = "witness"))]
+fn datadisk_leg() {
+    const SIZE: u64 = 1 << 22;
+    const EACH: u64 = (SIZE - 8) / 1_024;
+    let with = |runs: &[(u64, u64)]| {
+        let mut d = RamDisk { at: alloc::collections::BTreeMap::new(), first: 0, head_last: false, size: SIZE, left: u64::MAX, dies: false };
+        for &(lba, n) in runs {
+            let _ = d.write_sectors(lba, &alloc::vec![0xA5; n as usize * super::SECTOR]);
+        }
+        d
+    };
+    let empty = super::nothing_on(&with(&[])) == Ok(None);
+    // The backup table's header, its array, behind the head, where a first partition starts; a file that fills a stretch.
+    let places = [(SIZE - 1, 1), (SIZE - 33, 32), (100, 1), (2_048, 1), (500 * EACH, 2 * EACH)];
+    let old = |d: &RamDisk| {
+        let mut head = alloc::vec![0u8; 64 * super::SECTOR];
+        d.read_sectors(0, &mut head).is_ok() && head.iter().all(|&b| b == 0)
+    };
+    let (mut named, mut taken) = (0, 0);
+    for run in places {
+        let d = with(&[run]);
+        named += matches!(super::nothing_on(&d), Ok(Some(_))) as u32;
+        taken += old(&d) as u32;
+    }
+    let small = with(&[(300 * EACH, EACH / 2)]);
+    let found = (0..64).filter(|_| matches!(super::nothing_drawn(&small, 1), Ok(Some(_)))).count();
+    let unread = super::nothing_on(&Unread(&with(&[]), SIZE - 64)).is_err();
+    // An empty GPT beside an old-style table that names a partition, and one with the entry that stands for the GPT alone.
+    let old_style = |kind: u8| {
+        let mut s = [0u8; super::SECTOR];
+        (s[450], s[510], s[511]) = (kind, 0x55, 0xAA);
+        let mut d = with(&[]);
+        let _ = d.write_sectors(0, &s);
+        super::old_table(&d) == Ok(true)
+    };
+    let sector0 = old_style(0x07) && !old_style(0xEE);
+    let pass = empty && named == 5 && taken == 5 && sector0 && (1..64).contains(&found) && unread;
+    serial_println!(
+        ":: DATADISK: empty={} data_named={}/5 old_rule_blank={}/5 drawn={}({}/64) old_table={} unread={} -> {} ::",
+        if empty { "blank" } else { "FAIL" }, named, taken, if (1..64).contains(&found) { "moves" } else { "FAIL" }, found, if sector0 { "seen" } else { "FAIL" }, if unread { "error" } else { "FAIL" }, if pass { "PASS" } else { "FAIL" }
+    );
+}
+
+/// A disk one of whose sectors cannot be read.
+#[cfg(all(feature = "ahci-write", feature = "witness"))]
+struct Unread<'a>(&'a RamDisk, u64);
+
+#[cfg(all(feature = "ahci-write", feature = "witness"))]
+impl InstallTarget for Unread<'_> {
+    fn capacity_sectors(&self) -> u64 {
+        self.0.capacity_sectors()
+    }
+    fn id(&self) -> String {
+        self.0.id()
+    }
+    fn read_sectors(&self, lba: u64, buf: &mut [u8]) -> Result<(), InstallError> {
+        if (lba..lba + (buf.len() / super::SECTOR) as u64).contains(&self.1) { Err(InstallError::Io) } else { self.0.read_sectors(lba, buf) }
+    }
+    fn write_sectors(&mut self, _: u64, _: &[u8]) -> Result<(), InstallError> {
+        Err(InstallError::BadArg)
+    }
+}
+
 /// `tests selfinstall` = the dry run. Prints the plan on the lane's AHCI disk, or SKIPs without one.
 pub fn selftest() {
     #[cfg(all(feature = "ahci-write", feature = "witness"))]
     bootlast_leg();
+    #[cfg(all(feature = "ahci-write", feature = "witness"))]
+    datadisk_leg();
     #[cfg(all(feature = "ahciroot", feature = "unafs", feature = "witness"))]
     readback_leg();
     #[cfg(all(feature = "ahciroot", feature = "unafs", feature = "witness"))]

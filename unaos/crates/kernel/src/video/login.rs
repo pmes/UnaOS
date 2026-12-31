@@ -1321,6 +1321,10 @@ fn apply_user(n: &[u8], verified: bool, session: bool) {
             LOGINS.fetch_add(1, Ordering::Relaxed);
             serial_println!("[login] session open user={}", core::str::from_utf8(n).unwrap_or("?"));
             ring_refused_words(); // MEMROOM (CONDITIONS-R3 6): a keyring the memory could not open is said on this screen and as a notice
+            // NOLOCK (SR11149): this account's lock was saved after its form had closed: its words now, on the same screen.
+            if users::keyboot_words_wait_for(n) && kb_words_pending(KB_AFTER_SIGNIN) {
+                return;
+            }
             close_into_session(); session_line(); // CONTINUEREST (rmbp-ledger B1121): the press's ONE `[session] opened` line (file tail). LINE-NEUTRAL, code first
         }
         false => {
@@ -3408,6 +3412,8 @@ fn craft_rule(px: &mut [u32], x: usize, y: usize, w: usize) {
 const KB_WORDS_MAX: usize = 192;
 /// KEYBOOT: what Continue does after the words — close into the first administrator's session.
 const KB_AFTER_CREATE: u8 = 1;
+/// NOLOCK (SR11149): after a sign-in, the words of a lock that was saved late.
+const KB_AFTER_SIGNIN: u8 = 2;
 /// KEYBOOT: the one refusal text (a wrong password and wrong words alike).
 const KB_REFUSED: &str = "Wrong password or recovery key";
 
@@ -3780,10 +3786,10 @@ fn kb_continue() {
         users::keyboot_words_seen();
     }
     let after = core::mem::replace(&mut KB.lock().after, 0);
-    if after == KB_AFTER_CREATE { crate::boot::session_fold_open(); } if !crate::boot::session_fold() { serial_println!("[login] recovery words dismissed (Continue; nothing keeps them)"); } // CONTINUEREST (rmbp-ledger B1121): the Continue into a session opens the press's line fold here (boot.rs tail) and this line is one it folds. LINE-NEUTRAL, code first
-    if after == KB_AFTER_CREATE {
+    if after != 0 { crate::boot::session_fold_open(); } if !crate::boot::session_fold() { serial_println!("[login] recovery words dismissed (Continue; nothing keeps them)"); } // CONTINUEREST (rmbp-ledger B1121): the Continue into a session opens the press's line fold here (boot.rs tail) and this line is one it folds. LINE-NEUTRAL, code first
+    if after != 0 {
         close_into_session();
-        users::installer_desktop_ignite(); session_line(); // CONTINUEREST (rmbp-ledger B1121): the press's ONE `[session] opened` line (file tail). LINE-NEUTRAL, code first
+        if after == KB_AFTER_CREATE { users::installer_desktop_ignite(); } session_line(); // CONTINUEREST (rmbp-ledger B1121): the press's ONE `[session] opened` line (file tail). LINE-NEUTRAL, code first
     } else {
         take_down();
         FORM.lock().state = State::Closed;

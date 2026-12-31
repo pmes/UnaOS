@@ -3369,7 +3369,7 @@ fn first_undo(uid: u32) -> Result<(), &'static str> {
 
 /// After the create-user form logged the new user in: the desktop ignites for them.
 pub fn installer_desktop_ignite() {
-    stage_resolve("user-created"); #[cfg(any(target_arch = "aarch64", feature = "unafs"))] drop(KB_WORDS.lock().take()); // crawl B 26: the desktop ignites after the words screen (or none) — words the glass never took go now (wiped), never kept for the boot (LINE-NEUTRAL fold, code first)
+    stage_resolve("user-created"); // Words the glass did not take stay: their lock is on the disk (NOLOCK, SR11149)
     firstuser_witness("first-user"); // FIRSTUSER (R100): the flow's one line, at the first user's session
 }
 
@@ -4094,6 +4094,9 @@ static KB_HOLD_T0: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64
 /// KEYBOOT: the recovery words of the slot this boot wrote, until the screen takes them (once).
 #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
 static KB_WORDS: Mutex<Option<::unafs::RecoveryWords>> = Mutex::new(None);
+/// Whose lock they open (its account name).
+#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+static KB_WORDS_OF: Mutex<alloc::vec::Vec<u8>> = Mutex::new(alloc::vec::Vec::new());
 /// KEYBOOT: how many times words were taken for the glass.
 static KB_WORDS_TAKEN: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 
@@ -4187,6 +4190,7 @@ pub fn keyboot_save_owed() -> bool {
             match saved {
                 Ok(Ok(true)) => {
                     if let Some(o) = KB_OWED.lock().take() {
+                        *KB_WORDS_OF.lock() = o.name;
                         *KB_WORDS.lock() = Some(o.words);
                     }
                     serial_println!("[keyboot] lock saved user={} tries={} ms={}", wire_name(&name), tries, crate::arch::ms().saturating_sub(t0));
@@ -4270,6 +4274,17 @@ pub fn keyboot_words_take() -> Option<::unafs::RecoveryWords> {
         KB_WORDS_TAKEN.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
     }
     w
+}
+
+/// NOLOCK (SR11149): do words wait for the glass that are this account's?
+pub fn keyboot_words_wait_for(name: &[u8]) -> bool {
+    #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+    return KB_WORDS.lock().is_some() && KB_WORDS_OF.lock().as_slice() == name;
+    #[allow(unreachable_code)]
+    {
+        let _ = name;
+        false
+    }
 }
 
 /// KEYBOOT (`tests keyboot`): park words exactly as the keying does. `false` (nothing parked) while a real

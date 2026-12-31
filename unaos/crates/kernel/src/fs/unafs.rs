@@ -9342,7 +9342,8 @@ pub mod usbturn_wit {
         let pass = ok == 12 && !shut && dead == 0 && !dead_shut && dead_ms < 9_000 && again;
         serial_println!(
             ":: USBTURN: control={}/12 closed={} saves={}/12 closed={} max_ms={} kept_from_it={} closed={} ms={} after={} -> {} ::",
-            without, without_shut as u8, ok, shut as u8, max, if dead == 0 { "refused" } else { "made" }, dead_shut as u8, dead_ms, if again { "made" } else { "FAIL" }, if pass { "PASS" } else { "FAIL" }
+            without, without_shut as u8, ok, shut as u8, max, if dead == 0 { "refused" } else { "made" }, dead_shut as u8, dead_ms, if again { "made" } else { "FAIL" },
+            if !pass { "FAIL" } else if without > 6 { "NOT RUN reason=controller-not-held" } else { "PASS" }
         );
     }
 }

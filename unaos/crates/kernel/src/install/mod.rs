@@ -785,3 +785,53 @@ pub fn unfinished_on_port(port: u8) -> Result<bool, InstallError> {
     let info = block::ahci_info_port(port).ok_or(InstallError::TargetGone)?;
     selfinstall::unfinished_on(&BlockTarget::bind_id(info.id(block::BlockHandle::Ahci { port }))?)
 }
+
+/// DATADISK (LEDGER SR11148): one place of 4 KB in the `n`th of 1,024 equal stretches of a disk; where in it, `draw` says.
+pub fn spread(sectors: u64, n: u64, draw: u32) -> u64 {
+    let each = sectors.saturating_sub(8) / 1_024;
+    ((each * n) + u64::from(draw) % each.max(1)) & !7
+}
+
+/// DATADISK: is there anything on a disk without a partition table? Its first and last 256 MiB (a table, its backup, and the
+/// start of whatever a lost table named first) and 1,024
+/// places drawn anew each time ([`spread`]) are read; the first sector that is not zero is the answer. A wiped head alone says nothing
+/// about the rest. A read that fails is an error, never a "no". What can still pass: a disk with both ends wiped that is nearly
+/// empty; with 1 % of it used the odds are 1 in 29,000, with 0.1 % (500 MB of 500 GB) 1 in 3.
+pub fn nothing_on<T: InstallTarget>(t: &T) -> Result<Option<u64>, InstallError> {
+    nothing_drawn(t, 256)
+}
+
+pub fn nothing_drawn<T: InstallTarget>(t: &T, ends_mib: u64) -> Result<Option<u64>, InstallError> {
+    let mut draws = alloc::vec![0u8; 4 * 1_024];
+    let _ = crate::rand::drbg_fill(&mut draws);
+    nothing_at(t, ends_mib, |n| u32::from_le_bytes([draws[4 * n], draws[4 * n + 1], draws[4 * n + 2], draws[4 * n + 3]]))
+}
+
+fn nothing_at<T: InstallTarget>(t: &T, ends_mib: u64, draw: impl Fn(usize) -> u32) -> Result<Option<u64>, InstallError> {
+    let all = t.capacity_sectors();
+    let mut buf = alloc::vec![0u8; 128 * SECTOR];
+    let mut look = |at: u64, n: usize| -> Result<Option<u64>, InstallError> {
+        let n = n.min(all.saturating_sub(at) as usize);
+        let b = &mut buf[..n * SECTOR];
+        t.read_sectors(at, b)?;
+        Ok(b.iter().position(|&x| x != 0).map(|i| at + (i / SECTOR) as u64))
+    };
+    let ends = (0..16 * ends_mib).map(|i| i * 128).chain((1..=16 * ends_mib).map(|i| all.saturating_sub(i * 128)));
+    for (at, n) in ends.map(|at| (at, 128)).chain((0..1_024).map(|i| (spread(all, i as u64, draw(i)), 8))) {
+        if at >= all {
+            continue;
+        }
+        if let Some(found) = look(at, n)? {
+            return Ok(Some(found));
+        }
+    }
+    Ok(None)
+}
+
+/// DATADISK: does sector 0 list a partition of its own (an old-style table, which an empty GPT can lie beside)? The one entry that
+/// stands for the whole GPT (type EE) is none.
+pub fn old_table<T: InstallTarget>(t: &T) -> Result<bool, InstallError> {
+    let mut s = [0u8; SECTOR];
+    t.read_sectors(0, &mut s)?;
+    Ok(s[510..] == [0x55, 0xAA] && s[446..510].chunks(16).any(|e| !matches!(e[4], 0 | 0xEE)))
+}
