@@ -23,7 +23,7 @@ fn alone(name: &str, f: fn()) {
     static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
     let o = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", &format!("memtests::{name}"), "--nocapture", "--test-threads=1"])
+        .args(["--exact", name.split_once("::").unwrap().1, "--nocapture", "--test-threads=1"])
         .env("LINUXMEM_ALONE", "1")
         .env("MALLOC_ARENA_MAX", "1") // a thread that ends as the kernel's do leaves its arena
         .env("RUST_BACKTRACE", "0")
@@ -32,7 +32,7 @@ fn alone(name: &str, f: fn()) {
     print!("{}", String::from_utf8_lossy(&o.stdout));
     assert!(o.status.success(), "{name}: {}\n{}", o.status, String::from_utf8_lossy(&o.stderr));
 }
-macro_rules! tests { ($($(#[$m:meta])* $n:ident $b:block)*) => { $($(#[$m])* #[test] fn $n() { fn body() $b alone(stringify!($n), body) })* } }
+macro_rules! tests { ($($(#[$m:meta])* $n:ident $b:block)*) => { $($(#[$m])* #[test] fn $n() { fn body() $b alone(concat!(module_path!(), "::", stringify!($n)), body) })* } }
 
 /// The pool: `mib` MiB at a fixed place, taken page by page as they are touched.
 fn boot(mib: u64) { boot_in(mib, 0, 0) }
@@ -134,6 +134,9 @@ fn thread_once(i: &Arc<ProcInfo>, ktop: u64) {
     let (id, cr3, kill) = sched::SPAWNED.lock().unwrap().take().unwrap();
     on_stack(Task { id, cr3, kill: Arc::as_ptr(&kill), own: true }, exit_call, i.pid as u64);
 }
+
+#[path = "advtests.rs"]
+mod advtests;
 
 tests! {
     /// Finding 1: a program that writes 8 MiB and never a line end makes the kernel keep no more than a terminal's line of it, and all of

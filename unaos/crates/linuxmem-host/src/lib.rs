@@ -143,7 +143,14 @@ pub mod fs {
                 unsafe { (*t.kill).request() }
             }
         }
-        pub fn pause() -> bool { breathe(); crate::arch::sched::current_kill_armed() }
+        pub fn pause() -> bool {
+            breathe();
+            let h = HOOK.lock().unwrap().take();
+            if let Some(f) = h { f() }
+            crate::arch::sched::current_kill_armed()
+        }
+        /// What another task does at the next `pause`.
+        pub static HOOK: std::sync::Mutex<Option<fn()>> = std::sync::Mutex::new(None);
         pub static BREATHS: super::super::AtomicU64 = super::super::AtomicU64::new(0);
         /// The running program is asked to end at this breath.
         pub static END_AT: super::super::AtomicU64 = super::super::AtomicU64::new(u64::MAX);
