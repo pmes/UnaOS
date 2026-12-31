@@ -333,11 +333,11 @@ pub fn export_as_with_layout(
             false
         }
     });
-    let lost_pictures = r.report().lost_pictures; // SR10876
+    let (lost_pictures, lead_in_pictures) = (r.report().lost_pictures, r.report().lead_in_pictures); // SR10876, SR11083
     let stand_in_audio = r.report().stand_in_audio; // NLESTANDINAUDIOEDITOR (SR713): the reels on the silent audio stand-in
     let fail = match run {
         Ok(()) => match x.finish() {
-            Ok(rep) => return Ok(ExportReport { stand_in_audio, lost_pictures, ..rep }),
+            Ok(rep) => return Ok(ExportReport { stand_in_audio, lost_pictures, lead_in_pictures, ..rep }),
             Err(f) => DriveFail::Export(f),
         },
         Err(e) => e,

@@ -100,6 +100,8 @@ pub struct RenderReport {
     pub stand_in_audio: u32,
     /// SR10876: pictures shown that stand for lost ones ([`timeline_core::render::Report::lost_pictures`]).
     pub lost_pictures: u64,
+    /// SR11083: pictures shown before their time because a clip starts inside an intra refresh ([`timeline_core::render::Report::lead_in_pictures`]).
+    pub lead_in_pictures: u64,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -166,6 +168,8 @@ struct Media {
     /// RENDER-SIZE-FROM-PICTURE (LEDGER SR1538): a track that states no size: its first decoded picture's (engine.rs).
     pic_size: std::sync::OnceLock<(u32, u32)>,
     lost: LostAt,
+    /// SR11083: and those its runs could not show, because they began inside a refresh.
+    lead_in: LostAt,
 }
 
 /// SR10963: the times of a reel's pictures its runs found lost, each once however often it is played: at most one a sample.
@@ -233,7 +237,7 @@ impl Media {
         let origin = |i: Option<usize>| i.and_then(|i| first_ns(&demux, i)).unwrap_or(0); // TABLE-CALLERS (SR1508): demux_core's first_pts, an index open its window
         let (v0, a0) = (origin(video), origin(audio));
         let walk = walk::walker(&demux); // NOCUES-PLAYER (SR1535): a cue-less reel walks through a share of its demuxer
-        Ok(Media { demux, video, audio, v0, a0, sets: Default::default(), park: Default::default(), bare: None, live: None, table_fault: Default::default(), walk, pic_size: Default::default(), lost: Default::default() })
+        Ok(Media { demux, video, audio, v0, a0, sets: Default::default(), park: Default::default(), bare: None, live: None, table_fault: Default::default(), walk, pic_size: Default::default(), lost: Default::default(), lead_in: Default::default() })
     }
     fn stream(&self, kind: Kind) -> Option<(usize, i64)> {
         match kind {
@@ -284,6 +288,10 @@ impl Sources {
     /// SR10963: how many of source `id`'s pictures were found lost so far.
     pub fn lost_pictures(&self, id: SourceId) -> u64 {
         self.get(id).ok().and_then(|m| Some(m.lost.lock().ok()?.len() as u64)).unwrap_or(0)
+    }
+    /// SR11083: how many of source `id`'s pictures a run could not show so far because it began inside an intra refresh; none of them is lost.
+    pub fn lead_in_pictures(&self, id: SourceId) -> u64 {
+        self.get(id).ok().and_then(|m| Some(m.lead_in.lock().ok()?.len() as u64)).unwrap_or(0)
     }
     fn get(&self, id: SourceId) -> Result<&Media, RenderError> {
         self.media.iter().find(|(s, _)| *s == id).map(|(_, m)| m).ok_or(RenderError::NoSource(id))
@@ -467,6 +475,9 @@ pub(crate) struct Vid {
     /// handed out stands for a lost one.
     lost: Vec<(i64, usize)>,
     lost_at: LostAt,
+    lead_in_at: LostAt,
+    /// SR11083: the run began inside a refresh.
+    pub(crate) led_in: bool,
     pub(crate) last_lost: bool,
     /// PLAYERFACE (SR1454): per pending frame, whether the real decoder made it (not the stand-in); the last popped one's.
     pending_real: VecDeque<bool>,
@@ -511,7 +522,7 @@ impl Vid {
         if let Some(hit) = swap.reseed(&mut dec, track, &cursor, origin + key_ns) { // SWAPBACKSEEK (SR353): the run's keyframe with every set in effect there
             log::info!("[STRIA] :: nle reseed reel={} cache={}", src.0, if hit { "hit" } else { "miss" });
         }
-        Ok(Vid { origin, track_id: track.id, cursor, track: track.clone(), swap, stood_in: !dec.is_real(), park: m.park.clone(), dec, pending: VecDeque::new(), told_to: i64::MIN, shown_to: None, held: None, lost: Vec::new(), lost_at: m.lost.clone(), last_lost: false, pending_real: VecDeque::new(), last_real: true, shown: None, busy_waits: false, busy: false, src, live: m.live.clone().map(|s| LiveRun::new(s, i, origin + key_ns)), done: false, fault: None, proxied: false, planes: false })
+        Ok(Vid { origin, track_id: track.id, cursor, track: track.clone(), swap, stood_in: !dec.is_real(), park: m.park.clone(), dec, pending: VecDeque::new(), told_to: i64::MIN, shown_to: None, held: None, lost: Vec::new(), lost_at: m.lost.clone(), lead_in_at: m.lead_in.clone(), led_in: false, last_lost: false, pending_real: VecDeque::new(), last_real: true, shown: None, busy_waits: false, busy: false, src, live: m.live.clone().map(|s| LiveRun::new(s, i, origin + key_ns)), done: false, fault: None, proxied: false, planes: false })
     }
     /// SR10876: the lost pictures due before the picture at `until` (`None`: before any that can still come) take their place in `pending`, in order: a
     /// time that goes backwards would hide good pictures. No H.26x stream holds more than 16 back (A.4.2), so one 16 packets old is due.
@@ -601,6 +612,10 @@ impl Vid {
                             continue;
                         }
                     };
+                    if let Some(at) = d.led {
+                        self.led_in = true;
+                        self.lead_in_at.lock().map(|mut all| all.insert(at)).ok();
+                    }
                     self.stood_in |= d.swap == Some(Swap::ToStandIn);
                     let real = self.dec.is_real();
                     self.lost.iter_mut().for_each(|l| l.1 += 1);
@@ -790,6 +805,7 @@ pub fn render(tl: &Timeline, range: std::ops::Range<i64>, sources: &Sources, sin
     r.stand_in_audio = rr.report().stand_in_audio; // NLESTANDINAUDIOEDITOR (SR713): the reels whose audio played the silent stand-in, each once (the engine counts them)
     r.runup_frames = rr.report().runup_frames;
     r.lost_pictures = rr.report().lost_pictures;
+    r.lead_in_pictures = rr.report().lead_in_pictures;
     Ok(r)
 }
 

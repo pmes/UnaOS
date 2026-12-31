@@ -123,6 +123,8 @@ pub struct MediaInfo {
     pub audio_start_ns: i64,
     /// SR10876: the film's pictures found lost so far, each held over by the one before it; grows as it plays ([`summary_line`] says it, SR10963).
     pub lost_pictures: u64,
+    /// SR11083: those not shown because the film was entered inside an intra refresh; not lost, and no line says it yet.
+    pub lead_in_pictures: u64,
     /// STRIAINFOBITRATE (SR728): the stream's bit rate as a person reads it ([`bitrate_of`]: the MP4 btrt's avg, the H.264
     /// SPS HRD rate in parentheses, else `~` the file's bytes over its duration; "" when none is known).
     pub bitrate: String,
@@ -514,6 +516,7 @@ impl Player {
             channels: if audio.is_some() { channels } else { 0 },
             audio_start_ns,
             lost_pictures: 0,
+            lead_in_pictures: 0,
             bitrate: bitrate_of(vtrack.as_ref().and_then(|t| t.btrt), vtrack.as_ref().and_then(gneiss_pal::dsp::video::hrd_bit_rate), file_bytes, duration_ns),
             audio_bitrate, // STRIAINFOAUDIOBITRATE (SR742): the audio's own rate
         };

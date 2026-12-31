@@ -247,6 +247,49 @@ fn an_h264_film_goes_on_over_a_loss() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// SR11083: a clip that begins inside an intra refresh shows its first good picture at its head, at the times of those before it; nothing is lost, and
+/// who asked is told how many. So for a film that begins there, and for a range that is entered at a later refresh.
+#[test]
+fn a_clip_that_begins_inside_a_refresh_says_so() {
+    use stria::nle_export::{AudioOut, I420Raw, export};
+    let film = h264_film::film_keyed(24, 8, &|k| Some(h264_film::refreshed(k)));
+    let (got, r) = render_of(24, &film);
+    let r = r.unwrap();
+    assert_eq!((got.0.len(), r.lost_pictures, r.lead_in_pictures), (24, 0, 3));
+    assert!(got.0[0] == got.0[3] && got.0[1] == got.0[3] && got.0[2] == got.0[3] && got.0[7] != got.0[8] && got.0[11] != got.0[10]);
+
+    // samples 8 to 10 cannot be shown for a start at 9: two of the range's frames stand for them
+    let (tl, src) = Sources::from_media("A", &film, 25).unwrap().unwrap();
+    let mut late = Got::default();
+    let r = render(&tl, 9..24, &src, &mut late).unwrap();
+    assert_eq!((late.0.len(), r.lost_pictures, r.lead_in_pictures), (15, 0, 2));
+    assert!(late.0[..2].iter().all(|f| *f == got.0[11]) && late.0[2..] == got.0[11..]);
+    assert_eq!((src.lost_pictures(timeline_core::SourceId(0)), src.lead_in_pictures(timeline_core::SourceId(0))), (0, 3));
+
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("stria-lead-in-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let r = export(&tl, 0..24, &src, &dir, Box::new(I420Raw::default()), AudioOut::Wav).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!((r.frames, r.lost_pictures, r.lead_in_pictures, r.lost_words()), (24, 0, 3, String::new()));
+
+    let time = ManualTime::new();
+    let mut p = Player::open(film, Arc::new(time.clone()), None, 60).unwrap();
+    p.play();
+    let mut sink = Shown(Vec::new(), 0);
+    for _ in 0..150 {
+        if p.tick(&mut sink) == Tick::Ended {
+            break;
+        }
+        time.advance(16_666_667);
+    }
+    assert_eq!((p.stopped(), p.info().lost_pictures, p.info().lead_in_pictures), (None, 0, 3));
+    assert!(sink.0[0].2 == got.0[3] && sink.0.last().unwrap().2 == got.0[23]);
+
+    // a film without that says nothing of it, and a torn one has only losses
+    let (_, r) = render_of(30, &h264_film::film(30, &|k| (k == 0).then(|| vec![0; 512])));
+    assert_eq!(r.map(|r| (r.lost_pictures, r.lead_in_pictures)).unwrap(), (10, 0));
+}
+
 /// Pictures coded out of order: the lost ones take their places in the film's order, and none that is good is hidden by them.
 #[test]
 fn a_loss_among_reordered_pictures_keeps_the_order() {

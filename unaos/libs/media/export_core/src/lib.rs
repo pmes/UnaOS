@@ -196,6 +196,9 @@ pub struct Report {
     pub stand_in_audio: u32,
     /// SR10876: the frames that stand for lost pictures of the film: the one before them, or black (the face fills it, and says so).
     pub lost_pictures: u64,
+    /// SR11083: the frames at a clip's head that show a later picture, because the clip starts inside an intra refresh (the face fills it). No word says
+    /// so yet.
+    pub lead_in_pictures: u64,
 }
 
 impl Report {

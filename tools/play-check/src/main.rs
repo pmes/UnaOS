@@ -307,6 +307,9 @@ fn main() {
     if info.lost_pictures > 0 {
         extra += &format!(",\"lost\":{}", info.lost_pictures); // SR10964
     }
+    if info.lead_in_pictures > 0 {
+        extra += &format!(",\"lead_in\":{}", info.lead_in_pictures); // SR11083
+    }
     if let Some(n) = want {
         match &cap.frame {
             Some((f_pts, f_w, f_h, rgba)) => {

@@ -70,6 +70,8 @@ pub struct Decoded {
     /// The packet's picture is lost: too heavy and left out (CODECSIZE SR10640), torn, or in need of a lost one (SR10876). The last picture stands
     /// again at this time (ns).
     pub again: Option<i64>,
+    /// The packet's picture is not to be shown, for decoding began inside a refresh (SR11083): its time (ns).
+    pub led: Option<i64>,
 }
 
 impl DecodeSwap {
@@ -83,12 +85,13 @@ impl DecodeSwap {
         if p.keyframe {
             if let Some(mut real) = self.parked.take() {
                 self.last_at = Some(track.to_ns(p.dts));
-                let lost = real.lost_pictures();
+                let (lost, led) = (real.lost_pictures(), real.lead_in_pictures());
                 match real.decode(p) {
                     Ok(f) if real.lost_pictures() == lost => {
+                        let led = (real.lead_in_pictures() > led).then(|| track.to_ns(p.pts));
                         *dec = real;
                         log::info!("[STRIA] :: video decode: swapped back at {}", track.to_ns(p.pts));
-                        return Ok(Decoded { frames: f.into_iter().collect(), swap: Some(Swap::Back), again: None });
+                        return Ok(Decoded { frames: f.into_iter().collect(), swap: Some(Swap::Back), again: None, led });
                     }
                     _ => {
                         real.reset();
@@ -100,7 +103,7 @@ impl DecodeSwap {
         if dec.is_real() {
             self.last_at = Some(track.to_ns(p.dts));
         }
-        let before = dec.lost_pictures();
+        let (before, led) = (dec.lost_pictures(), dec.lead_in_pictures());
         match dec.decode(p) {
             Ok(f) => {
                 let at = track.to_ns(p.pts);
@@ -112,13 +115,13 @@ impl DecodeSwap {
                     self.lost = 0;
                 }
                 self.lost += lost;
-                Ok(Decoded { frames: f.into_iter().collect(), swap: None, again: (lost > 0).then_some(at) })
+                Ok(Decoded { frames: f.into_iter().collect(), swap: None, again: (lost > 0).then_some(at), led: (dec.lead_in_pictures() > led).then_some(at) })
             }
             // as STRIA.ELF does (user-stria media.rs `VDec::decode`): no stand-in, no reset, the next packet as it comes
             Err(DecodeError::Heavy(why)) => {
                 let at = track.to_ns(p.pts);
                 log::warn!("[STRIA] :: video decode: packet at {at} left out: {why}");
-                Ok(Decoded { frames: Vec::new(), swap: None, again: Some(at) })
+                Ok(Decoded { frames: Vec::new(), swap: None, again: Some(at), led: None })
             }
             Err(e @ DecodeError::Unsupported(_)) if dec.is_real() => {
                 let mut frames = dec.flush();
@@ -132,7 +135,7 @@ impl DecodeSwap {
                 if let Ok(Some(f)) = dec.decode(p) {
                     frames.push(f);
                 }
-                Ok(Decoded { frames, swap: Some(Swap::ToStandIn), again: None })
+                Ok(Decoded { frames, swap: Some(Swap::ToStandIn), again: None, led: None })
             }
             Err(e) => Err(e),
         }

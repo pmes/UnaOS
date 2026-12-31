@@ -207,6 +207,10 @@ impl PlayerRoad {
     pub fn dropped(&self) -> u64 {
         self.r.report().dropped
     }
+    /// SR11083: the pictures of the film that a start inside a refresh kept from being shown so far, each once.
+    pub fn lead_in(&self) -> u64 {
+        self.src.parts.1.lead_in_pictures(SourceId(0))
+    }
     /// SR10963: the pictures of the film found lost so far, each once: a seek's new road goes on with the same count.
     pub fn lost(&self) -> u64 {
         self.src.parts.1.lost_pictures(SourceId(0))

@@ -142,6 +142,10 @@ pub trait VideoDecoder: Send {
     fn lost_pictures(&self) -> u64 {
         0
     }
+    /// SR11083: how many pictures could not be shown so far because decoding began inside an intra refresh. They are not lost: nothing is damaged.
+    fn lead_in_pictures(&self) -> u64 {
+        0
+    }
     /// SR10961: the size its pictures are shown at, where the stream's own headers say it before a picture is there.
     fn picture_size(&self) -> Option<(u32, u32)> {
         None

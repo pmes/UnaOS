@@ -360,6 +360,7 @@ fn frame<S: Source>(cx: &mut Cx, slot: &mut Option<Run<S::V>>, src: &mut S, id: 
     }
     if let Some(p) = back(cx, slot, src, id, src_t, seek)? {
         cx.report.lost_pictures += p.lost() as u64;
+        cx.report.lead_in_pictures += slot.as_ref().is_some_and(|r| early(r, &p, tl.tb.to_ns(src_t), cx.tol)) as u64;
         return Ok(Shot::Pic(p));
     }
     let target = tl.tb.to_ns(src_t);
@@ -387,7 +388,13 @@ fn frame<S: Source>(cx: &mut Cx, slot: &mut Option<Run<S::V>>, src: &mut S, id: 
         src.event(Event::StandIn(id));
     }
     cx.report.lost_pictures += f.as_ref().is_ok_and(|p| p.lost()) as u64;
+    cx.report.lead_in_pictures += f.as_ref().is_ok_and(|p| early(r, p, target, cx.tol)) as u64;
     f.map(Shot::Pic)
+}
+
+/// SR11083: `p` is shown at `target`, before its own time, because `r` was opened inside a refresh and has nothing earlier.
+fn early<V: VideoRun>(r: &Run<V>, p: &Held<V::Pic>, target: i64, tol: i64) -> bool {
+    r.v.led_in() && rel(p.pts_ns(), r.origin) > target + tol
 }
 
 /// STRIARENDER C5: the fit a run of `id` applies at pull: under a caller's raster the reel's policy as a mix places it

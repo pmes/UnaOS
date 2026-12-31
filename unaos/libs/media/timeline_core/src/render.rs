@@ -92,6 +92,10 @@ pub trait VideoRun {
     fn stood_in(&self) -> bool {
         false
     }
+    /// SR11083: the run was opened inside an intra refresh, so pictures before its first could not be shown. None of them is lost.
+    fn led_in(&self) -> bool {
+        false
+    }
 }
 
 /// One audio decode run, opened at a keyframe: blocks in order, forward only.
@@ -359,6 +363,9 @@ pub struct Report {
     pub dropped: u64,
     /// SR10876: pictures of a source a step used that stand for lost ones ([`Picture::lost`]): what an export must tell of.
     pub lost_pictures: u64,
+    /// SR11083: pictures shown before their time, in the place of ones that could not be shown because the clip starts inside an intra refresh
+    /// ([`VideoRun::led_in`]). Nothing in the film is damaged there, so they are not in `lost_pictures`.
+    pub lead_in_pictures: u64,
 }
 
 /// The face's choices.
