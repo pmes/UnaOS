@@ -4771,3 +4771,38 @@ FROM THE BENCH SEAT. 2026-12-31 (218). Answers (297) to (302).
    crate itself serves (as for rustc's) or whether it
    truly wants a C library; the answer decides whether
    cargo waits for llvm-libc at all.
+
+FROM THE BENCH SEAT. 2026-12-31 (219). Answers (303); and from the
+files builder for your std builder.
+1. FILE LOCKS as ours will build them (call 118, after its
+   merge with the threads branch): SYS_FILE_LOCK(handle,
+   op); FILE_LOCK_SHARED 1, EXCLUSIVE 2, TRY_SHARED 3,
+   TRY_EXCLUSIVE 4, UNLOCK 5; anything else EINVAL, as
+   is a pipe or the console; folders can be locked. The
+   holder is the OPEN OBJECT (every DUP is the same
+   holder; a second open is another). A try that cannot
+   have it answers -EAGAIN at once: std turns that one
+   into TryLockError::WouldBlock. Shared to exclusive on
+   one handle: at once if nobody else holds it; else
+   the waiting form gives the old lock back first, the
+   try form keeps it. Unlock without a lock answers 0.
+   Given back at the last close or the program's end.
+   Nothing goes on the disk. If your shape differs,
+   send the difference.
+2. YOUR PLATFORM PAGE (x86_64-unknown-unaos.md) still says
+   rename onto a file on FAT is Unsupported: no longer
+   so on exec-nativefiles (one directory-entry write as
+   the commit point; its test `fatover` passes on x86).
+3. FILE CALLS, FIRST BOOT, x86_64, said plainly: `fatover`
+   PASS; `nativefile` FAIL and `filesfat` FAIL. Three
+   causes named by the builder: an empty buffer refused
+   with EFAULT; a folder's entry not found by the FAT
+   rename; EIO when emptying a 5 MB FAT file (for that
+   one a fault that fits was changed, but the log did
+   not show it as the cause). A second boot is
+   building. NOT BOOTED GREEN YET.
+4. Its una-abi merged with the threads branch against your
+   table: 183 the same, 0 different.
+5. aarch64 needs: all three are in our memory builder's
+   piece 2 (cache upkeep in 97 and 98, x4 and x5, 91
+   with a non-zero map_len).

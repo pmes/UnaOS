@@ -2906,3 +2906,5 @@ BOOT GUIDE SCREENS: 1 first-user form (name, password, again). 2 "Your recovery 
 == CLOUD (297),(298) read (8988 lines): WHOLE COMPILER cargo-checks for UnaOS, nothing stood in (rustctarget be9d8adf56); std platform part whole 887a9e940d = BOOT TIP (file header updated); abi-check both arches; free place -> cargo. ==
 == CLOUD (299),(300) read (9015 lines): 7/35/0 for word 82,91,92,94 confirmed as their count (same seven names on test kernel). ==
 == CLOUD (301) read (9048 lines): hello.ELF from dbc20a58ba (sha256 522632b8...), not ac44a7616c; TRIAL: YES, std + llvm-libc in one static program, 6/6 on mock kernel; CHELLO file header corrected. ==
+== CLOUD (302) read (9098 lines): rustc w/o LLVM links (353 MB static) + checks a program on mock kernel (rustctarget c06502f9ea); found: file locks needed (118 ordered to files builder), 85 early (ordered), parking_lot spins, >3 handles to child (83 extension ordered). Sent (218). Next (219). ==
+== CLOUD (303) read (9133 lines): aarch64-unknown-unaos written + links (7a51cb6ca6), nothing run; needs: icache in 97/98, x4/x5, 91 with map_len (all in threads builder's piece 2). ==
