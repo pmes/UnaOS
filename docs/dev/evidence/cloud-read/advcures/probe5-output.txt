@@ -1,0 +1,75 @@
+S1 zero: 76 cases (66 of files), does not mount 0, named damaged 75 (65); clean at once: []; clean after a repair: ["file, 40 pieces sector 2"]; FREED: []
+S1 0xFF: 135 cases (90 of files), does not mount 0, named damaged 75 (65); clean at once: ["file, 1 pieces sector 1", "file, 1 pieces sector 2", "file, 1 pieces sector 3", "file, 1 pieces sector 4", "file, 1 pieces sector 5", "file, 1 pieces sector 6", "file, 1 pieces sector 7", "file, 40 pieces sector 3", "file, 40 pieces sector 4", "file, 40 pieces sector 5", "file, 40 pieces sector 6", "file, 40 pieces sector 7", "file, 100 pieces sector 5", "file, 100 pieces sector 6", "file, 100 pieces sector 7", "file, 400 pieces sector 7", "file, 100 pieces without holes sector 5", "file, 100 pieces without holes sector 6", "file, 100 pieces without holes sector 7", "file, 300 pieces without holes sector 7", "only a snapshot's file, 100 pieces sector 5", "only a snapshot's file, 100 pieces sector 6", "only a snapshot's file, 100 pieces sector 7", "only a snapshot's file, 400 pieces sector 7", "folder sector 1", "folder sector 2", "folder sector 3", "folder sector 4", "folder sector 5", "folder sector 6", "folder sector 7", "inode 1 root sector 1", "inode 1 root sector 2", "inode 1 root sector 3", "inode 1 root sector 4", "inode 1 root sector 5", "inode 1 root sector 6", "inode 1 root sector 7", "inode 2 catalog sector 1", "inode 2 catalog sector 2", "inode 2 catalog sector 3", "inode 2 catalog sector 4", "inode 2 catalog sector 5", "inode 2 catalog sector 6", "inode 2 catalog sector 7", "inode 3 snapshots sector 1", "inode 3 snapshots sector 2", "inode 3 snapshots sector 3", "inode 3 snapshots sector 4", "inode 3 snapshots sector 5", "inode 3 snapshots sector 6", "inode 3 snapshots sector 7", "inode 4 queue sector 1", "inode 4 queue sector 2", "inode 4 queue sector 3", "inode 4 queue sector 4", "inode 4 queue sector 5", "inode 4 queue sector 6", "inode 4 queue sector 7"]; clean after a repair: ["file, 40 pieces sector 2"]; FREED: []
+S1 random: 135 cases (90 of files), does not mount 0, named damaged 76 (66); clean at once: ["file, 1 pieces sector 1", "file, 1 pieces sector 2", "file, 1 pieces sector 3", "file, 1 pieces sector 4", "file, 1 pieces sector 5", "file, 1 pieces sector 6", "file, 1 pieces sector 7", "file, 40 pieces sector 3", "file, 40 pieces sector 4", "file, 40 pieces sector 5", "file, 40 pieces sector 6", "file, 40 pieces sector 7", "file, 100 pieces sector 5", "file, 100 pieces sector 6", "file, 100 pieces sector 7", "file, 400 pieces sector 7", "file, 100 pieces without holes sector 5", "file, 100 pieces without holes sector 6", "file, 100 pieces without holes sector 7", "file, 300 pieces without holes sector 7", "only a snapshot's file, 100 pieces sector 5", "only a snapshot's file, 100 pieces sector 6", "only a snapshot's file, 100 pieces sector 7", "only a snapshot's file, 400 pieces sector 7", "folder sector 1", "folder sector 2", "folder sector 3", "folder sector 4", "folder sector 5", "folder sector 6", "folder sector 7", "inode 1 root sector 1", "inode 1 root sector 2", "inode 1 root sector 3", "inode 1 root sector 4", "inode 1 root sector 5", "inode 1 root sector 6", "inode 1 root sector 7", "inode 2 catalog sector 1", "inode 2 catalog sector 2", "inode 2 catalog sector 3", "inode 2 catalog sector 4", "inode 2 catalog sector 5", "inode 2 catalog sector 6", "inode 2 catalog sector 7", "inode 3 snapshots sector 1", "inode 3 snapshots sector 2", "inode 3 snapshots sector 3", "inode 3 snapshots sector 4", "inode 3 snapshots sector 5", "inode 3 snapshots sector 6", "inode 3 snapshots sector 7", "inode 4 queue sector 1", "inode 4 queue sector 2", "inode 4 queue sector 3", "inode 4 queue sector 4", "inode 4 queue sector 5", "inode 4 queue sector 6", "inode 4 queue sector 7"]; clean after a repair: []; FREED: []
+S1 an older block of the same inode or kind: 58 cases (48 of files), does not mount 0, named damaged 48 (40); clean at once: ["file, 400 pieces sector 0", "file, 300 pieces without holes sector 7", "only a snapshot's file, 400 pieces sector 0"]; clean after a repair: ["file, 1 pieces sector 0", "file, 1 pieces whole block", "file, 40 pieces sector 2", "file, 100 pieces without holes whole block", "file, 300 pieces without holes whole block", "folder sector 0", "folder whole block"]; FREED: ["file, 100 pieces without holes whole block: freed 50, the next file lies on 40", "file, 300 pieces without holes whole block: freed 152, the next file lies on 138"]
+S2 a folder that does not parse: repair wrote Some(false) ; accept it: ok ; forget it: Corrupt volume: nothing is wrong with one of these: it is not forgotten, delete it ; rmdir: Directory not empty
+S2 a damaged file that no folder names: ls 0 ; fsck names Some([5]) ; accept: Corrupt volume: nothing says that this was a folder: it can only be forgotten ; forget by its old name: Entry not found
+S3 0 sound files with a hole; a damaged file deleted (ok), then --repair: wrote true freed 3 ; now called damaged: []
+S3 3 sound files with a hole; a damaged file deleted (ok), then --repair: wrote false freed 0 ; now called damaged: [5, 6, 7]
+S4 a row with the check's piece: read true ; dry run clean false damaged [5] ; repair wrote false ; after --accept the row is GONE
+S8 4500 random operations on 30 sound volumes with holes, versions and snapshots: not clean 0
+S9 inode 1 does not parse: create Inode error: Serialization error: decode error: Inode: field `Inode.kind` at byte 8: no variant 32769 ; repair wrote Ok(false)
+S9 inode 2 does not parse: create Inode error: Serialization error: decode error: Inode: field `Inode.kind` at byte 8: no variant 32771 ; repair wrote Ok(false)
+S9 inode 3 does not parse: create ok ; repair wrote Ok(false)
+S9 inode 4 does not parse: create ok ; repair wrote Ok(false)
+S9 a damaged inode a snapshot shares: delete ok ; drop ok ; repair wrote true ; clean true
+S9 the contents of a folder zero: ls Corrupt volume: a damaged list: it ends before its contents do ; dry run clean false (Some("damaged inodes: 1, first 5")) ; rmdir Corrupt volume: a damaged list: it ends before its contents do
+S12 the 23 cases of R10: named damaged 22, blocks freed 0, not named: ["40 pieces sector 2: clean after true, name Some(\"precious\") parent 1 ctime 1790000000 pieces 40"]
+S12 400 pieces, first sector from half-way: size 2449408 of 4907008, clean true
+T1 v3: a folder of 60 files, 3658 bytes; 27 blocks of its list damaged: called clean [] ; listed wrong without an error [] ; after --accept not whole again 0
+T1 v5: a folder of 60 files, 3658 bytes; 27 blocks of its list damaged: called clean [] ; listed wrong without an error [] ; after --accept not whole again 0
+T1 v6: a folder of 60 files, 3658 bytes; 27 blocks of its list damaged: called clean [] ; listed wrong without an error [] ; after --accept not whole again 0
+T1 v7: a folder of 60 files, 3658 bytes; 27 blocks of its list damaged: called clean [] ; listed wrong without an error [] ; after --accept not whole again 0
+T1 count halved: dry run damaged inodes: 1, first 5 ; repair wrote false freed 0 ; clean then Some(false) ; ls an error
+T1 the list good, the size one less: dry run damaged inodes: 1, first 5 ; repair wrote false freed 0 ; clean then Some(false) ; ls an error
+T1   the last piece ends there too: dry run damaged inodes: 1, first 5 ; repair wrote false freed 0 ; clean then Some(false) ; ls an error
+T1 the list good, the size one more: dry run damaged inodes: 1, first 5 ; repair wrote false freed 0 ; clean then Some(false) ; ls an error
+T1   the last piece ends there too: dry run damaged inodes: 1, first 5 ; repair wrote false freed 0 ; clean then Some(false) ; ls an error
+T1 the list good, the size 8: dry run damaged inodes: 1, first 5 ; repair wrote false freed 0 ; clean then Some(false) ; ls an error
+T1   the last piece ends there too: dry run damaged inodes: 1, first 5 ; repair wrote false freed 0 ; clean then Some(false) ; ls an error
+T1 the list good, the size 0: dry run damaged inodes: 1, first 5 ; repair wrote false freed 0 ; clean then Some(false) ; ls 0
+T1   the last piece ends there too: dry run blocks without an owner: 1, first 273 ; repair wrote true freed 0 ; clean then Some(true) ; ls 60
+T1 the list good, the size 4096: dry run damaged inodes: 1, first 5 ; repair wrote false freed 0 ; clean then Some(false) ; ls an error
+T1   the last piece ends there too: dry run damaged inodes: 1, first 5 ; repair wrote false freed 0 ; clean then Some(false) ; ls an error
+T1 a child whose record names the top folder: dry run inodes with a wrong name or parent: 1, first 9 ; repair wrote true freed 0 ; clean then Some(true) ; ls 60
+T1 a child whose record names a folder that is no more: dry run inodes with a wrong name or parent: 1, first 9 ; repair wrote true freed 0 ; clean then Some(true) ; ls 60
+T1 a child whose record names a FILE as parent: dry run inodes with a wrong name or parent: 1, first 9 ; repair wrote true freed 0 ; clean then Some(true) ; ls 60
+T1 a child that names itself: dry run inodes with a wrong name or parent: 1, first 9 ; repair wrote true freed 0 ; clean then Some(true) ; ls 60
+T1 a child with another name than its folder gives: dry run inodes with a wrong name or parent: 1, first 9 ; repair wrote true freed 0 ; clean then Some(true) ; ls 60
+T1 the top folder's list begins with zeros: dry run damaged inodes: 1, first 1 ; repair wrote false freed 0 ; clean then Some(false) ; ls an error
+T1   accepted: ok , 20 names
+T1 the top folder's size 0 and no piece: dry run blocks without an owner: 1, first 34 ; repair wrote true freed 0 ; clean then Some(true) ; ls 20
+T1 a nameless file, its name taken and found-6 too: dry run inodes that their folder does not name: 1, first 6 ; repair ERROR File already exists freed 0 ; clean then Some(false) ; ls 3
+T1   forget it by number: Corrupt volume: nothing is wrong with one of these: it is not forgotten, delete it ; accept: File already exists
+T2 random use, grown, used again, v3 to v7: 240 sound volumes, not clean: []
+T2 full volumes: 24 , not clean: []
+T2 lists of a chosen length: 21 of 21 hit exactly; 42 volumes, not clean: []
+T2 a folder of 4,000 and 800 small ones: 4 volumes, not clean: []
+T3 2143 power cuts in random use (v5 to v7): no mount 0, not clean {}
+S5 a volume 73 years ahead of a battery clock: touch of the output 4080000000.000000020, the volume's mark after it 4080000000.000000020, then an edit of the source 4080000000.000000021: the edit is newer
+S5 a volume an hour ahead of a battery clock: touch of the output 1790003600.000000020, the volume's mark after it 1790003600.000000020, then an edit of the source 1790003600.000000021: the edit is newer
+S11 1200 random operations: refused [] ; a ctime above the mark after: {}
+T4 73 years ahead of a battery clock: touch later, touch again later, a folder later, mtime = the mark later, mtime 1970 later, a write later, touch after a create later, touch in a staged change later, after the commit later, two times asked, the first used later
+T5 sound: None
+T5 folder: 31784 flips called stray ; of those looked at clean 4028 ; clean although lost: {"times": 64} first at byte Some(116)
+T5 file: 31792 flips called stray ; of those looked at clean 4029 ; clean although lost: {"times": 64} first at byte Some(115)
+T5 file with versions: 29348 flips called stray ; of those looked at clean 3715 ; clean although lost: {"times": 64} first at byte Some(429)
+T5 file of 150 pieces: 3172 flips called stray ; of those looked at clean 452 ; clean although lost: {"times": 64} first at byte Some(3692)
+T5 top folder: 31824 flips called stray ; of those looked at clean 4034 ; clean although lost: {"times": 64} first at byte Some(110)
+T5 one bit of the meta trailer's magic: clean true , stray [6]
+T6 the same, a repair by b68d9d88b: wrote true , seals left 0 of 15
+T6 a sealed volume, bit 33 clear, under b68d9d88b: dry run clean true stray 15 ; write to a sealed file: Corrupt volume: damaged inode record: it is not rewritten ; delete one: ok ; dry run then: Some("damaged inodes: 9, first 6") ; create in a sealed folder: ok ; repair wrote false
+M2 MODEL a forged server says 2099 twice: first answer sure false, moves the clock shown; second answer sure true
+M2 MODEL no battery, nobody there: a wrong first answer 2099 sure true; the right one after it sure false; the right one after a restart sure false
+M2 MODEL a right first answer, but a stick from 2099 is in: sure false
+M3 MODEL D1's case under BACK: eight changes dated [2026, 2026, 2026, 2026, 2026, 2026, 2026, 2026]; half scanned, battery clock, rest scanned: mark 2026, highest ctime 2026
+M3 MODEL a clock 10 days ahead for 10 days, then put right; BACK, OWED false, clock sure in the scan false: after the scan the mark is 0.00 days ahead
+M3 MODEL a clock 10 days ahead for 10 days, then put right; BACK, OWED true, clock sure in the scan true: after the scan the mark is 1.00 days ahead
+M3 MODEL a clock 10 days ahead for 10 days, then put right; BACK, OWED true, clock sure in the scan false: after the scan the mark is 10.75 days ahead
+M3 MODEL the year typed ten too low, one change, the scan: true ctimes left 0 of 12
+M3 MODEL an old system with a clock in 2099 wrote one file; the new one, clock sure and right: the output gets 2099, the edit a minute later 2026: MISSED
+M3 MODEL five times to the old system and back, volume 3 h ahead of a right battery clock: whole scans 5, edits missed (source and output in two folders, before the scan ends) 5 of 5
+M4 MODEL bit 33 clear: a slot cut at 121 places: the old one 9, the new one 1, none 71, the new record WITHOUT its mark 40
+M4 MODEL bit 33 set: a slot cut at 121 places: the old one 9, the new one 1, none 111, the new record WITHOUT its mark 0
+M4 MODEL the reader's rule, over a slot of the new build: the new record without its mark 0
+M4 MODEL the reader's rule, over a slot of an old build: the new record without its mark 1
