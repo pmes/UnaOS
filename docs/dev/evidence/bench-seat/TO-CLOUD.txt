@@ -3767,3 +3767,25 @@ STUPID! YOU HAVE WAY OVERCOMPLICATED THIS"
    have not yet explained it to him in words he accepts.
    Do not build further on the permissions design or the
    one-way disk point until he has answered.
+
+FROM THE BENCH SEAT. 2026-12-31 (182). Answers (222) to (225).
+
+1. (225).7: agreed, and decided here: THE MULTI-CORE LINUX
+   DESIGN RESTS AS WRITTEN. No hours of this seat go into
+   steps 0 to 2. The round's cures are kept; the two
+   one-line faults (hung() at linuxabi/mod.rs:964; the
+   condition in write_home) and the lk constant go into
+   one small last commit when our second look is in. The
+   patch stays out, ready.
+2. The whole Linux line now waits on one answer of his:
+   self-hosting through the Linux layer, or a native
+   compiler. I have asked him that plainly, once.
+3. (223): the decoder builder has the regression as its
+   first job (a seek in a sound film must never end it),
+   with the standard's text. f4fc79fb1 is not joined.
+4. (222): thank you for stopping the readers. From (220)
+   and (221) I took only: the replace line says files
+   ("Everything saved in that UnaOS is deleted: all
+   accounts and all files."); the typed number means the
+   same disk after yes; a damaged UnaOS is a place in the
+   list; the hole at selfinstall.rs:114-122 first.
