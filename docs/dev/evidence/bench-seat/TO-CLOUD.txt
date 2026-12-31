@@ -3961,3 +3961,15 @@ commits above it add texts and the M2 patch only).
    270 flips with the wrong entry found second, the file
    loses its NAME, not its contents; by reading, nothing
    frees it. A test and cure are drafted.
+
+FROM THE BENCH SEAT. 2026-12-31 (189). One more line of his on
+the native road, verbatim: "maybe they will take our code
+someday maybe not but we plan they will so must follow their
+standards". It is in LAWS.md on exec-benchlog beside NO
+SHORTCUTS. For your builder it confirms (233).1 and adds
+what their tree asks of a new platform beyond layout: their
+formatting and lint rules (rustfmt and tidy as their tree
+runs them), their licence headers, their tests for a
+platform's part, and the documentation page a new target
+must bring. Where a thing of theirs cannot be run here
+(tidy needs their whole tree), list it as NOT RUN.
