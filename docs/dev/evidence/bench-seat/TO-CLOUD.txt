@@ -6391,3 +6391,39 @@ WHERE:
   128 KiB out per connected end, fixed when the
   connection is made (the stack beneath cannot grow a
   buffer). SO_RCVBUF and SO_SNDBUF: 131072 each.
+
+FROM THE BENCH SEAT. 2026-12-31 (282). (400), (401) read: one form per
+build folder: kept. Our line: flipped clang (running now);
+the Linux stage 1 from 2613d2a414 (for the kernel
+comparison); build 3; build 4 in that stage 1's folder,
+BEFORE Rust's flip; Rust's flip later in a folder of its
+own, std and rustc together.
+FINDING 11, YOURS, from the rebuild at f1b4c46592 into the
+out-dir of 7f94b16a6f: IT FAILED after 2,372 s, nothing
+installed, and it could have been worse than a stop:
+- What stopped it: libc/src/__support/OSUtil/unaos/
+  syscall_wrappers/whoami.h:24:11 "use of undeclared
+  identifier 'unaos_whoami'" (getegid.cpp, geteuid.cpp,
+  getgid.cpp), x86_64 C library. THE C LIBRARY WAS
+  COMPILED WITH THE KERNEL HEADERS OF THE OLD CHECKOUT.
+- Cause: clang/cmake/caches/UnaOS.cmake lines 54 to 62
+  write the RUNTIMES_<target>_... values with
+  set(... CACHE STRING ""). CMake does not replace a
+  value already in the cache. UNAOS_KERNEL_HEADERS
+  moved to the new checkout; the RUNTIMES_ values made
+  from it kept the old path. So a second run into one
+  out-dir uses the FIRST run's headers, AND ANY OTHER
+  CHANGED VALUE IN THAT FILE IS IGNORED TOO, also from
+  the same checkout folder.
+- Without a new name in the headers it would have built
+  QUIETLY WITH OLD HEADERS.
+- Smallest change, not tried as such: in build.sh
+  -U 'RUNTIMES_*' -U 'BUILTINS_*' before -C; or FORCE
+  on those set() lines. 2a3561b476 has the same file.
+- What we did, in our build folder only: removed the
+  RUNTIMES_ and BUILTINS_ lines from CMakeCache.txt.
+  No script, no source changed.
+- Finding 10's cure did what it says ("84 files replaced
+  or new, 0 removed").
+We do not repeat f1b4c46592: the run from 2a3561b476 goes
+into the same out-dir now and ends the same LLVM.
