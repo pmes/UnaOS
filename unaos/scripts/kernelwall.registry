@@ -1215,7 +1215,7 @@ mitem fs/unafs.rs::batch_write kernel -- the held mount: several changes in one 
 
 # ── owner groups (the sum of their files' ceilings) and the total ──
 group AETHER ceiling=11060
-group AULE ceiling=100970
+group AULE ceiling=97913
 group CAMERA ceiling=28020
 group COMSCAN ceiling=261501
 group DESKTOP ceiling=4822437
@@ -1238,7 +1238,7 @@ group TESTS ceiling=320681
 group VEIN ceiling=10796
 group VUG ceiling=17424
 group ZIRCON ceiling=173373
-total app-debt-size=8505919
+total app-debt-size=8502862
 
 # ── includes reaching outside crates/kernel/src (data: a row each; code: only the seeded ones, size-ratcheted) ──
 include unaos/crates/kernel/src/arch/aarch64/syscall.rs :: concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/user_blob.bin") -- the ring-3 test blob the aarch64 kernel carries (data, built by arroyo before the kernel)
@@ -1353,7 +1353,7 @@ repair fs/users.rs mentions=+1 tokens=+1 ledger=SR10687 -- Log Out ends the desk
 repair main.rs mentions=+2 tokens=+4 ledger=SR10688 -- one call that registers the callouts, at two boot roads, and the dialog pass on the login road
 repair tests.rs mentions=+2 tokens=+2 ledger=SR10689 -- the fixtures of the desktop program
 repair video/wm.rs mentions=+6 tokens=+1 ledger=SR10690 -- layers, big windows and what lies behind a layer
-raise drivers/block.rs ceiling=113481 ledger=SR10850 -- exec-storage +5226: the disk's own flush under one name (SR10842), a short USB read found (SR10845), a run of sectors in one command (SR10848)
+raise drivers/block.rs ceiling=111834 ledger=SR10850 -- exec-storage +5226: the disk's own flush under one name (SR10842), a short USB read found (SR10845), a run of sectors in one command (SR10848)
 raise fs/unafs.rs ceiling=181942 ledger=SR10851 -- exec-storage +1495: the commit's flush says what the disk said (SR10842), and the volume is read and written in runs (SR10848)
 raise fs/removable.rs ceiling=28770 ledger=SR10852 -- exec-storage +1195: Eject says what is true (SR10843), and a clean mark that cannot be read is not clean (SR10846)
 raise tests.rs ceiling=320101 ledger=SR10853 -- exec-storage +1000: the rows that run `tests diskslow`, `diskrun`, `diskflush`, `ejectsaid`, `sdhold` and `usbshort`, and the new words of `tests unplug`
@@ -1369,7 +1369,7 @@ mitem fs/unafs.rs::disksick_leg kernel -- the native volume: a flush after a res
 mitem fs/unafs.rs::disksick_sector kernel -- the native volume: a sector the root's grant covers (SR10862)
 mitem fs/removable.rs::mark_leg kernel -- the eject fixture: a mark that could not be read (SR10864)
 raise arch/x86_64/linuxabi/exec.rs ceiling=5843 ledger=SR10881 -- exec-selfhost +1463: a script is run by its first line
-raise arch/x86_64/linuxabi/sys2.rs ceiling=3336 ledger=SR10890 -- exec-selfhost +702: limits that cannot be kept are refused
+raise arch/x86_64/linuxabi/sys2.rs ceiling=3299 ledger=SR10890 -- exec-selfhost +702: limits that cannot be kept are refused
 raise arch/x86_64/linuxabi/sys3.rs ceiling=14200 ledger=SR10791 -- exec-selfhost +2786: fcntl and ioctl of a program's files (SR10791), pieces without the descriptor's lock
 file arch/x86_64/linuxabi/calls.rs KERNEL size=1380 mods=0 mentions=0 tokens=0 ledger=SR10792 -- the last failed file calls of a Linux program, for a test that fails
 file arch/x86_64/linuxabi/cost.rs KERNEL size=2515 mods=0 mentions=0 tokens=0 ledger=SR10891 -- where a Linux program's time goes, by phase and by call
