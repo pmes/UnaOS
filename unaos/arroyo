@@ -6005,10 +6005,10 @@ x86_install_typist() { # $1 = QMP port, $2 = the capture arroyo is about to writ
     budget=$(( secs > 40 ? secs - 20 : secs ))
     local -a q=(python3 "${WORKSPACE_DIR}/scripts/qmp_type.py" --port "$port" --connect-timeout 900
                 --marker-log "$log" --marker-timeout "$budget" --char-delay 0.10 --postwait 0)
-    # 1. `install` — the census. Held until the desktop is up AND the boot battery is over: the
-    #    zeolite line is the LAST one-shot fixture of the boot on both the plain and the WC wire,
-    #    the same pair XHCIKBD's typist waits on and for the same reason.
-    "${q[@]}" --marker '[crispy] theme=' --marker ':: zeolite: resolver bound :53' \
+    # 1. `install` — the census. Held until the desktop is up AND the boot tests are over. They run on a task of
+    #    their own (SR10540) well past the zeolite line this once waited for, and a word typed under them goes to a
+    #    test's window. The boot list starts after the last of them; its last line has `heavy=ran`.
+    "${q[@]}" --marker '[crispy] theme=' --marker '[tests] battery=desk over' --marker ' heavy=ran ms=' \
               --wait 8 --text 'install' --enter || return $?
     # 2. `install global 2` — the ACT, onto the fixture's one empty big-enough slot. Held on the
     #    PREVIEW line burst 1 printed: it names the slot burst 2 is about to type, so this marker
@@ -10649,8 +10649,8 @@ test_selfhost() {
 # UNAOS_QEMU_FULL=1 because this is an arc's DONE gate (LAWS §5): the typist's own chain is minutes
 # of wall and a graced exit could end the run between two bursts.
 test_install() {
-    # 600 s: the boot tests take about 160 s of it before the typist's first marker; at 180 s nothing could be typed.
-    local secs="${1:-600}"
+    # 900 s: the boot tests end about 340 s after the start here, and only then is anything typed.
+    local secs="${1:-900}"
     # SR11002: UNAOS_INSTALL_LEGS=beside runs only the install beside another system and the start from it. Never a pass (rc 2).
     # `part` runs only the partition leg, and is never a pass either.
     if [ -n "${UNAOS_INSTALL_LEGS:-}" ] && [ "$UNAOS_INSTALL_LEGS" != part ]; then
@@ -15985,7 +15985,7 @@ case "${1:-}" in
         # INSTALLTYPIST: the typed installer leg. Re-execs itself with the five knobs armed (see
         # test_install), so this arm is entered twice per invocation and the second time carries
         # UNAOS_INSTTYPIST=1. Fold-gate command, not a leg of `check`.
-        test_install "${2:-600}"
+        test_install "${2:-900}"
         ;;
     test-install-ssd)
         # INSTALL4 (B619): one typed SSD leg (blank|beside) — entered only through `test_install_ssd`'s

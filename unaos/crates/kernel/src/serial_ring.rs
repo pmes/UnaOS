@@ -3009,69 +3009,29 @@ fn serwire_selftest() { if crate::tests::defer_polled("serwire", serwire_body, &
         );
         return;
     }
-    let base_dropped = DROPPED.load(Ordering::Relaxed);
-    // Zero the odometer so the span this fixture measures is its own and not the boot so far.
-    let _ = wire_take();
-    let mut filled = 0u64;
-    for i in 0..SERWIRE_FILL {
-        if try_stage(format_args!("[serwire] fill {:02} {}\n", i, DRAINCAP_PAD)) {
-            filled += 1;
-        }
-    }
-    // The CAPPED spelling — the one both arches' `_print` calls.
-    drain_capped(draincap_wire);
-    let (cap_n, cap_b, _cap_cyc, _cap_max_cyc, cap_max_b) = wire_take();
-    // The UNCAPPED spelling — the panic and power path. It must charge NOTHING, or a shutdown flush
-    // would land in a drag-stall number.
-    let mut residue = 0u64;
-    drain(|s| {
-        residue += 1;
-        draincap_wire(s);
+    let mut got = [0u64; 8];
+    let want = [SERWIRE_FILL as u64, 1, SERWIRE_WANT_B as u64, SERWIRE_WANT_B as u64, 0, 0, (SERWIRE_FILL - 3) as u64, 0];
+    let quiet = alone(|| {
+        let lost = DROPPED.load(Ordering::Relaxed);
+        // Zero the odometer so the span this fixture measures is its own and not the boot so far.
+        let _ = wire_take();
+        let filled = (0..SERWIRE_FILL).filter(|i| try_stage(format_args!("[serwire] fill {:02} {}\n", i, DRAINCAP_PAD))).count() as u64;
+        // The CAPPED spelling — the one both arches' `_print` calls.
+        drain_capped(draincap_wire);
+        let (cap_n, cap_b, _, _, cap_max_b) = wire_take();
+        // The UNCAPPED spelling — the panic and power path. It must charge NOTHING, or a shutdown flush
+        // would land in a drag-stall number.
+        let mut residue = 0;
+        drain(|s| {
+            residue += 1;
+            draincap_wire(s);
+        });
+        let (unc_n, unc_b, ..) = wire_take();
+        got = [filled, cap_n, cap_b, cap_max_b, unc_n, unc_b, residue, DROPPED.load(Ordering::Relaxed) - lost];
+        filled
     });
-    let (unc_n, unc_b, _, _, _) = wire_take();
-    let lost = DROPPED.load(Ordering::Relaxed).saturating_sub(base_dropped);
-    let pass = filled == SERWIRE_FILL as u64
-        && cap_n == 1
-        && cap_b == SERWIRE_WANT_B as u64
-        && cap_max_b == SERWIRE_WANT_B as u64
-        && cap_b <= SERWIRE_BOUND_B as u64
-        && unc_n == 0
-        && unc_b == 0
-        && residue == (SERWIRE_FILL - 3) as u64
-        && lost == 0;
-    if pass {
-        serial_println!(
-            ":: SERWIRE: filled={} capped_drains={} capped_b={} want_b={} bound_b={} \
-             uncapped_drains={} uncapped_b={} residue={} dropped={} — the odometer is charged by \
-             `drain_capped` (the `_print` spelling, arch/aarch64/serial.rs:238 and \
-             arch/x86_64/serial.rs:132) and by NOTHING else, so `[serwire] drain_us` is the cost of \
-             the drain SO31 capped and not of any other wire traffic -> PASS ::",
-            filled,
-            cap_n,
-            cap_b,
-            SERWIRE_WANT_B,
-            SERWIRE_BOUND_B,
-            unc_n,
-            unc_b,
-            residue,
-            lost
-        );
-    } else {
-        serial_println!(
-            ":: SERWIRE: FAIL — filled={} capped_drains={} capped_b={} want_b={} bound_b={} \
-             uncapped_drains={} uncapped_b={} residue={} want_residue={} dropped={} ::",
-            filled,
-            cap_n,
-            cap_b,
-            SERWIRE_WANT_B,
-            SERWIRE_BOUND_B,
-            unc_n,
-            unc_b,
-            residue,
-            SERWIRE_FILL - 3,
-            lost
-        );
-    }
+    // The odometer is charged by `drain_capped` and by nothing else.
+    alone_verdict("SERWIRE: filled,capped_drains,capped_b,capped_max_b,uncapped_drains,uncapped_b,residue,dropped", quiet, &got, &want);
 }
 
 // ═════════════════════════════════════════════════════════════════════════════════════════════════
@@ -3446,65 +3406,25 @@ fn sertx_selftest() { if crate::tests::defer_polled("serialtx", sertx_body, &SER
         );
         return;
     }
-    let base_dropped = DROPPED.load(Ordering::Relaxed);
-    // Open a span of this fixture's own: everything the boot printed so far is not the question.
-    let _ = tx_take();
-    let mut filled = 0u64;
-    for i in 0..SERTX_FILL {
-        if try_stage(format_args!("[sertx] fill {:02} {}\n", i, DRAINCAP_PAD)) {
-            filled += 1;
-        }
-    }
-    // ONE real print through the live `_print`, from this IF=1 context. It stages its own line and
-    // drains the fill as the unmasked owner — which is the whole claim.
-    serial_println!("[sertx] probe");
-    let (n, _mmax, _msum, _drain, emit, _spin, b_un, b_m, _tmax, _tsum) = tx_take();
-    // Leave the ring as it was found, and do not charge the residue to the window just scored.
-    let mut residue = 0u64;
-    drain(|s| {
-        residue += 1;
-        draincap_wire(s);
+    let mut got = [0u64; 6];
+    let want = [SERTX_FILL as u64, 1, 0, SERTX_WANT_B as u64, 0, 0];
+    let quiet = alone(|| {
+        let lost = DROPPED.load(Ordering::Relaxed);
+        // Open a span of this fixture's own: everything the boot printed so far is not the question.
+        let _ = tx_take();
+        let filled = (0..SERTX_FILL).filter(|i| try_stage(format_args!("[sertx] fill {:02} {}\n", i, DRAINCAP_PAD))).count() as u64;
+        // ONE real print through the live `_print`, from this IF=1 context. It stages its own line and
+        // drains the fill as the unmasked owner — which is the whole claim.
+        serial_println!("[sertx] probe");
+        let (n, _, _, _, emit, _, b_un, b_m, _, _) = tx_take();
+        // Leave the ring as it was found, and do not charge the residue to the window just scored.
+        drain(draincap_wire);
+        let _ = tx_take();
+        got = [filled, n, b_m, b_un, emit, DROPPED.load(Ordering::Relaxed) - lost];
+        filled + 1
     });
-    let _ = tx_take();
-    let lost = DROPPED.load(Ordering::Relaxed).saturating_sub(base_dropped);
-    let pass = filled == SERTX_FILL as u64
-        && n >= 1
-        && b_m == 0
-        && b_un == SERTX_WANT_B as u64
-        && emit == 0
-        && lost == 0;
-    if pass {
-        serial_println!(
-            ":: SERIALTX: filled={} prints={} masked_b={} unmasked_b={} want_b={} fifo_b={} \
-             own_line_cyc={} residue={} dropped={} — `_print` staged its line and drained the ring \
-             with interrupts ENABLED (arch/x86_64/serial.rs), so not one byte of the {} it put on \
-             the wire was written behind a mask and no service pass was stopped by it -> PASS ::",
-            filled,
-            n,
-            b_m,
-            b_un,
-            SERTX_WANT_B,
-            MASKED_BYTE_BUDGET,
-            emit,
-            residue,
-            lost,
-            b_un
-        );
-    } else {
-        serial_println!(
-            ":: SERIALTX: FAIL — filled={} want_filled={} prints={} masked_b={} (want 0) \
-             unmasked_b={} want_b={} own_line_cyc={} (want 0) residue={} dropped={} ::",
-            filled,
-            SERTX_FILL,
-            n,
-            b_m,
-            b_un,
-            SERTX_WANT_B,
-            emit,
-            residue,
-            lost
-        );
-    }
+    // Not one byte that `_print` put on the wire was written behind a mask.
+    alone_verdict("SERIALTX: filled,prints,masked_b,unmasked_b,own_line_cyc,dropped", quiet, &got, &want);
 }
 
 /// SERIALTX (rmbp-ledger B154) — **the main loop's flush of the staging ring.**
@@ -3541,6 +3461,10 @@ fn sertx_selftest() { if crate::tests::defer_polled("serialtx", sertx_body, &SER
 /// The Jetson never calls `mirror_service` (orin-queue SO41), so a staged last line there waits for the next print.
 #[inline]
 pub fn residual_drain() {
+    #[cfg(feature = "witness")]
+    if ALONE.load(Ordering::Acquire) {
+        return;
+    }
     #[cfg(target_arch = "x86_64")]
     {
         let _ = crate::arch::serial::drain_owner();
@@ -3678,4 +3602,34 @@ fn residual_drain_arm() {
             });
         }
     });
+}
+
+// ---- SERALONE (LEDGER SR11005): a test that counts this ring's bytes counts only its own ----
+
+/// Set while such a test counts: the main loop's flush ([`residual_drain`]) stands aside.
+#[cfg(feature = "witness")]
+static ALONE: AtomicBool = AtomicBool::new(false);
+
+/// Run `round` (it answers how many lines it staged) until one round had the ring to itself: empty and undrained at
+/// its start, and no line but its own staged before its end. Another task's print makes the round say nothing about
+/// the drain, so it is run again; `false` = eight rounds, none alone. The figures of the first round alone are judged
+/// as they are: a wrong count there is a failure, not a reason for another round.
+#[cfg(feature = "witness")]
+fn alone(mut round: impl FnMut() -> u64) -> bool {
+    ALONE.store(true, Ordering::Release);
+    let quiet = (0..8).any(|_| {
+        drain(draincap_wire);
+        let head = HEAD.load(Ordering::Acquire);
+        let empty = TAIL.load(Ordering::Acquire) == head && !DRAINER.load(Ordering::Acquire);
+        let n = round();
+        empty && HEAD.load(Ordering::Acquire) == head + n
+    });
+    ALONE.store(false, Ordering::Release);
+    quiet
+}
+
+#[cfg(feature = "witness")]
+fn alone_verdict(what: &str, quiet: bool, got: &[u64], want: &[u64]) {
+    let word = if !quiet { "NOT RUN reason=others-printed" } else if got == want { "PASS" } else { "FAIL" };
+    serial_println!(":: {}={:?} want={:?} -> {} ::", what, got, want, word);
 }
