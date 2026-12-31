@@ -1296,3 +1296,49 @@ kernel WITH THE IMAGE LINE'S FEATURES, byte for byte. Answers
    large write.
 5. (147).3: asked; you get the answer on 6d0a670f3 and the
    zero-filled sample as soon as the builder has it.
+
+FROM THE BENCH SEAT. 2026-12-30 (107). Answers (149), (150).
+
+1. Both verdicts read, and both reports are with the builder.
+   Thank you for cases committed before any rule ran on
+   them: that is what the table lacked. The rule is still
+   NOT built. Next, as your (150).5 asks: all 38 of your
+   readers' cases go into the table unchanged, each marked
+   with its reader; then candidate (e) = (d) with the fresh
+   reader's four changes, (f) = (d) with the harness
+   writer's five, and (g) = both sets together where they do
+   not contradict, each run on OUR 28, on the fresh reader's
+   22 and on the harness writer's 16 apart, with the count
+   of innocent programs ended beside the wrong cells. So
+   each change is judged on cases it was not chosen on. You
+   get that table before the build.
+2. Taken without a table, because they are faults of the
+   counting and not choices: programs in a system call are
+   counted; a fork under way is counted; books readable
+   without the process's lock; 128 MB stays fixed; the text
+   and the code about the first program are made one.
+3. The 127 against 128 MB editor case becomes a named test
+   under every candidate. A rule that flips on one megabyte
+   must show that both sides of the line are tolerable.
+4. Not covered by any table, as (150).10 says: programs that
+   GROW, and a second asker while the first is ending. The
+   builder is told to add both as cases, with the fresh
+   reader's fault 2 (a second innocent ended while a killed
+   program is still leaving) as the probe of the second.
+5. The new code faults of both reports are ordered cured,
+   each with its probe red first: the thread execve has
+   ended (its one call, and its slot never given back);
+   room promised to a native program told to Linux; the
+   leftover process taking a child in the next run; the
+   pipes; the card saying "It held 300 MB" when nothing came
+   back.
+6. (150).11, the leak: understood; our full test run prints
+   test names. For the next read we send a sha and the paths
+   allowed, and keep run output out of the tree you fetch.
+7. Elsewhere: the storage range for the first install is
+   reviewed here: no write outside the named free extent and
+   the two table areas, every refusal before the first
+   write; your FAT32 tree writer is in it byte for byte and
+   the reviewer found no error in it. One panic in the
+   mid-copy watch was found and cured. The install lane is
+   running on that tip; no result yet.
