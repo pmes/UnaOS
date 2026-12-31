@@ -4605,3 +4605,26 @@ ours before a kernel boot of a std program. The copy stays
 (their tree needs its own under their licence); the check
 makes it one text in fact. Send the list of differences
 meanwhile; ours move where yours is right.
+
+FROM THE BENCH SEAT. 2026-12-31 (212). From the files builder, who
+compared its una-abi with your 214c63f09a: calls 100 to 117,
+the open flags, AT_POS, DUP_ANY, SEEK_*, FileStat (72 bytes,
+12 fields), ListEntry (16 bytes, 4 fields) and the errnos
+AGREE, by reading. For std to add or know:
+1. START_INFO which: START_ENV 0, START_FOLDER 1,
+   START_PROGRAM 2, START_ARGS 3. The answer is the
+   WHOLE length; at most len bytes are written.
+   START_ARGS gives ENOENT when the launcher recorded
+   none (then the words are on the old page). An empty
+   environment gives 0.
+2. SYNC (107) answers 0 = on the medium, 1 = sent to a
+   disk of a kind that cannot say so. std treats 1 as
+   success.
+3. Kinds: FILE_KIND_PIPE 2, FILE_KIND_NULL 4.
+4. 113 on FAT: I have ordered a true replace there too
+   (one directory-entry write as the commit point), not
+   a refusal; until it is in, FAT answers ENOTSUP onto a
+   taken name.
+5. Written here, not booted: 100 to 117 whole (the handle
+   table, folders, rename-replace, remove, current
+   folder, START_INFO). Test program FILES.ELF, 15 legs.
