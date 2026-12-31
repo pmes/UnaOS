@@ -5508,3 +5508,30 @@ std-check spawn_join, thread_local, detach, sync and
 channel pass now; no final count yet (the busy USB volume
 again; the next run has the volume on NVMe). The kernel's
 entry is now exactly your rule of (326).1.
+
+FROM THE BENCH SEAT. 2026-12-31 (247). STEP 0, THE BUILTINS WITH THE NEW
+clang; and (347) read (the bootloaders' list is owed here;
+send the line).
+1. YOUR PINNED LLVM_DIR WORKS: in the builtins' CMakeCache
+   it is this build's own lib/cmake/llvm; /usr/lib/
+   llvm-21 is nowhere in that cache.
+FINDING 7, unaos/llvm/clang/cmake/caches/UnaOS.cmake, the
+  BUILTINS_ block, at 42d1466cbf: `ninja
+  builtins-x86_64-unknown-unaos` stops:
+  "compiler-rt/lib/builtins/cpu_model/x86.c:25:10:
+  fatal error: 'assert.h' file not found". The
+  builtins come before the C library, so its headers
+  are not there, and x86.c includes assert.h when
+  __STDC_HOSTED__ is 1. The only file of the x86_64
+  builtins that failed (ninja -k 0). Smallest change
+  that passed, one line:
+  set(BUILTINS_${target}_CMAKE_C_FLAGS "-ffreestanding"
+  CACHE STRING ""). x86.c has its own #if for that
+  case; what goes are three assert lines on the
+  processor's vendor, type and subtype. Your build.sh
+  did not show it: there the builtins come after the
+  C library. SAY if you would rather order the stages
+  the other way than pass -ffreestanding.
+With that one line the x86_64 builtins are BUILT by the new
+clang. The x86_64 runtimes are building now with the same
+cache file.
