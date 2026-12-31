@@ -1,3 +1,25 @@
+2026-12-30, exec-finetimes. All of it on the host; no kernel booted, no QEMU.
+
+THE PATCHED exec-join (b40186400 + fsckfree-join.patch + rowdoubt-join.patch), cargo test -p unafs --no-fail-fast -- --skip review5_heavy
+55 test binaries and doc runs: 436 passed, 2 failed, 9 ignored.
+- a_bad_name_length_frees_nothing: the test wanted 279 held blocks, that tree has 278. The figure was changed (89e2be915); fsck_free (6) and row_doubt (4) ran whole after.
+- every_public_fn_is_classified: exec-join's own. ls_visit and query_limited have no class in contract_api.rs.
+To run at all it needed one more thing of exec-join's own: tests/ls_visit.rs:19 does not compile there (fs.superblock.root_inode, must be superblock()). Neither is in the patches.
+Unpatched exec-join, the same two faults made: one flipped bit in a name's length, fsck --repair freed 278 blocks and then said clean; an owner row stored apart is
+absent for whoever asks the record's rows; damaged, it can be neither removed nor deleted with its file, and fsck says clean.
+Kernel type check of the patched tree: x86_64 (unafs,linuxabi,witness,wc,login). aarch64 not checked there.
+
+exec-finetimes
+Code of 3dd0a92d8, tests of 89e2be915, cargo test -p unafs --no-fail-fast -- --skip review5_heavy: 59 test binaries and doc runs, 480 passed, 0 failed, 17 ignored (8 of
+them tests/time_faults.rs, waiting for the format step of CURES.md). In two runs: the first ended without a word after replace_logic (41 of 59, cause not
+found), the other 18 were run by name after it.
+fatswap_core: 36 passed (3 new). The new tests are red with the cures switched off: row_doubt 3 of 4, e08, e12; kernel_hook with a hook that remembers a date.
+The FAT cure (SR10914): its red state was only read.
+Kernel: type check only, x86_64 (unafs,linuxabi,witness,wc,login,quarry) and aarch64 (witness).
+GATE-KERNELWALL: red with 95 findings, 96 at the start of the branch.
+Owed: linuxabi/meta.rs:106 must ask `fs.stamp_of(id).map_err(|_| VfsError::Backend("io"))?` in place of `fs.stamp()` (SR10915): a touch with no last time and no clock.
+
+EARLIER, code of 40dee654b
 cargo test --offline -j 4 -p unafs --no-fail-fast   (code of 40dee654b, tests of 67330b58f)
 54 test binaries and doc runs: 466 passed, 0 failed, 17 ignored (8 of them tests/time_faults.rs, waiting for CURES.md). 27 min.
 Not run: tests/zz_review5_faults.rs (needs the feature review5-heavy).
