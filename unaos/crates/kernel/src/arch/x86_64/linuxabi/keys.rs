@@ -19,6 +19,9 @@ static READS: AtomicBool = AtomicBool::new(false);
 /// The run has looked for its keys: its program is started.
 static LOOKED: AtomicBool = AtomicBool::new(false);
 static STOP: AtomicBool = AtomicBool::new(false);
+/// The run's window is closed, or the person it was started for is gone (`SESSION`): what is typed now is not for it (SR10931).
+static SHUT: AtomicBool = AtomicBool::new(false);
+static SESSION: AtomicU64 = AtomicU64::new(0);
 /// The run was asked for over the serial wire: no window is its own.
 static WIRE: AtomicBool = AtomicBool::new(false);
 const CAP: usize = 4096;
@@ -40,6 +43,12 @@ pub fn open() -> bool {
     RUN.load(SeqCst) != 0
 }
 
+/// Its window is closed, and it is still ending.
+#[cfg(feature = "witness")]
+pub fn shut_now() -> bool {
+    open() && SHUT.load(Acquire)
+}
+
 /// It is started and reads the keyboard.
 pub fn looked() -> bool {
     open() && LOOKED.load(Acquire)
@@ -53,8 +62,11 @@ pub fn offer(c: u8) -> bool {
     if c == 3 {
         return stop();
     }
-    if !READS.load(Acquire) {
-        return false;
+    if SESSION.load(Acquire) != crate::fs::pathauth::session_gen() as u64 {
+        shut();
+    }
+    if !READS.load(Acquire) || SHUT.load(Acquire) || WIRE.load(Acquire) {
+        return false; // the shell's own line: this window has no program that reads
     }
     if !STOP.load(Acquire) {
         queue(|q| if q.len() < CAP { q.push_back(c) });
@@ -71,9 +83,17 @@ pub fn stop() -> bool {
     on
 }
 
+/// The run gets nothing more, not even what was typed before, and ends.
+fn shut() {
+    SHUT.store(true, Release);
+    queue(|q| q.clear());
+    stop();
+}
+
 /// The shell window was closed: the program that ran in it ends, as by Ctrl-C.
 pub fn window_closed() {
-    if !WIRE.load(Acquire) && stop() {
+    if !WIRE.load(Acquire) && open() {
+        shut();
         serial_println!("[linuxabi] the shell window was closed: its program is ended");
     }
 }
@@ -95,6 +115,8 @@ impl Keys {
             });
             STOP.store(false, Release);
             LOOKED.store(false, Release);
+            SHUT.store(false, Release);
+            SESSION.store(crate::fs::pathauth::session_gen() as u64, Release);
             READS.store(interactive, Release);
             WIRE.store(crate::fs::pathauth::wire_now(), Release);
             // The run is told first and the abort asked after; `shelltask::interrupt` does it the other way round, so one sees the other.
@@ -130,7 +152,7 @@ impl Keys {
                     _ => None,
                 };
             }
-            return queue(|q| q.pop_front());
+            return if SHUT.load(Acquire) { None } else { queue(|q| q.pop_front()) };
         }
         for _ in 0..64 {
             if let crate::pal::Event::Key(c) = crate::pal::pump_and_poll()? {
