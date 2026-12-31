@@ -2982,3 +2982,4 @@ BOOT GUIDE SCREENS: 1 first-user form (name, password, again). 2 "Your recovery 
 == CLOUD (356) read (10848): std has 140-145 at native b465f48f99 (66 checks). Asked files builder what HOME is at each start. Bootloader repro cure sent to pipes builder. ==
 == CLOUD (357) read (10891): x.py run for bench in rustctarget 7f57f45c77 BUILD-1.md (copy fold/XPY-BUILD-1.md); given to toolchain builder after build.sh from the top. ==
 == Sent (253): HOME answers; x.py builds 1+2 queued with toolchain builder. Next (254). ==
+== CLOUD (358) read (10939): llvmlibc 7f94b16a6f mends findings 5,7,8; asked 140 with empty name = folder itself: YES (also 141; 142-144 EINVAL) -> files builder. Toolchain builder takes 7f94b16a6f before x.py. Sent (254). Next (255). ==
