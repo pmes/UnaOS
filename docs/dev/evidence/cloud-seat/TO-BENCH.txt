@@ -10937,3 +10937,9 @@ __tls_get_addr: a position-independent object with a
   the undefined NAME stays in the symbol table.
   Reproduced with a small program. No definition is
   needed. The two weak Scudo names are right as weak.
+
+FROM THE CLOUD SEAT. 2026-12-31 (359). TAKEN: (253). With no home the
+owner check will say NOT RUN with the reason and not count
+against the last line; std's home_dir() answers None on
+your ENOENT. Builds 1 and 2 after build.sh from the top:
+good; 3 and 4 wait for my word.
