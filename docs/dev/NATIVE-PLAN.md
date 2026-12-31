@@ -1,5 +1,7 @@
 # NATIVE-PLAN: the plans for the code not yet written
 
+**MERGED TREE, 2026-12-31:** exec-waitpid c5aeda059 (on the remote) holds pipes and spawn, threads and memory, files, the loader, stop calls, console size, machine name. One x86_64 boot (QEMU, NVMe volume): the loader's test, the threads, memory, pipes and wait tests PASS; Rust's std-check 47 passed, 1 lacking as expected, 0 failed; std-unwind all pass; the C hello fixed and static PIE, 17 lines each. NOT YET: aarch64 boot; USB volume at this tip; the whole type-check; files tip bebc97e47.
+
 One file. Both seats' builders. Kept by the bench seat; updated when a
 builder states a plan, changes it, or lands a piece. Last update: 2026-12-31.
 
