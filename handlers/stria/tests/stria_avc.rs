@@ -148,6 +148,19 @@ fn a_lost_picture_is_counted_and_the_last_one_held_at_its_time() {
     }
 }
 
+/// Nor does a film end by how many pictures one loss costs: the next IDR picture is 700 or 5,000 on, or the first recovery point 650.
+#[test]
+fn a_film_goes_on_however_far_the_next_entry_is() {
+    for (n, every, point, back) in [(1400, 700, usize::MAX, 700), (5010, 5000, usize::MAX, 5000), (1400, 9000, 650, 665)] {
+        let of = |bad: &dyn Fn(usize) -> bool| h264_film::film_keyed(n, every, &|k| Some(if bad(k) { vec![0; 512] } else { h264_film::far(k, every, point) }));
+        let mut want = run(of(&|_| false), true);
+        assert_eq!((want.0.len(), want.1), (n, 0));
+        want.0[6..back].iter_mut().for_each(|p| p.1 = None);
+        want.1 = back as u64 - 6;
+        assert!(run(of(&|k| k == 6), true) == want, "an entry at {back}");
+    }
+}
+
 /// SR10967: a packet of no bytes is not the film's end: in a group it costs nothing, in an entry picture's place that picture and what needs it.
 #[test]
 fn an_empty_packet_is_not_the_end() {

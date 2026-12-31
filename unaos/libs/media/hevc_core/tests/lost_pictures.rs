@@ -98,7 +98,7 @@ fn a_torn_picture_costs_its_run_and_no_more() {
         let (shown, failed) = play(&mut d, &f);
         assert_eq!(shown, whole((0..30).filter(|k| !lost.contains(k))), "{what}");
         assert_eq!(failed, lost.clone().collect::<Vec<_>>(), "{what}: every lost picture's call says so");
-        assert_eq!((d.lost_pictures(), d.goes_on()), (lost.count() as u64, true), "{what}");
+        assert_eq!(d.lost_pictures(), lost.count() as u64, "{what}");
     }
     // an IDR whose header cannot be read, and a sample whose lengths are wrong where one was: no picture before it stands for it
     for bad in [nal(19, &[0x80]), vec![]] {
@@ -175,13 +175,46 @@ fn a_cra_ends_the_gap() {
     assert_eq!(d.lost_pictures(), 2);
 }
 
-/// Every picture torn: nothing is shown, nothing is kept, and past the bound the film is said to be over. A good IDR behind it is still shown.
+/// An IDR picture 700 or 5,000 on: one loss, whatever it is, costs the pictures up to there, and no more is held than in the sound film.
 #[test]
-fn a_film_torn_all_through_has_an_end() {
+fn a_loss_ends_at_the_next_entry_however_far_it_is() {
+    for every in [700u32, 5000] {
+        let n = every + 10;
+        let film: Vec<_> = (0..n).map(|k| (k as i64, if k % every == 0 { intra(19, 0, 50, 4) } else { inter(1, k % every % 256, &[-1], &[], 4) })).collect();
+        let most = |d: &mut Decoder, f: &[(i64, Vec<u8>)]| {
+            let (mut held, mut shown) = (0, Vec::new());
+            for x in f.chunks(1) {
+                shown.extend(play(d, x).0);
+                held = held.max(d.held_bytes());
+            }
+            (held, shown)
+        };
+        let whole = |r: std::ops::Range<u32>| r.map(|k| (k as i64, 50)).collect::<Vec<_>>();
+        let mut d = decoder(0);
+        let (held, shown) = most(&mut d, &film);
+        assert_eq!((shown, d.lost_pictures()), (whole(0..n), 0));
+        for way in 0..3 {
+            let mut f = film.clone();
+            match way {
+                0 => drop(f.remove(6)),
+                1 => f[6].1 = nal(1, &[0x80]),
+                _ => f[6].1 = inter(1, 6, &[-1], &[], 2),
+            }
+            let mut d = decoder(0);
+            let (h, shown) = most(&mut d, &f);
+            assert_eq!(shown, [whole(0..6), whole(every..n)].concat(), "an IDR every {every}, way {way}");
+            assert_eq!(d.lost_pictures(), (every - 6 - u32::from(way == 0)) as u64, "an IDR every {every}, way {way}");
+            assert!(h <= held, "an IDR every {every}, way {way}: {h} held, {held} in the sound film");
+        }
+    }
+}
+
+/// Every picture torn, 5,000 of them: nothing is shown, all are counted, and nothing is kept. A good IDR behind them is still shown.
+#[test]
+fn a_film_torn_all_through_holds_no_more_and_more() {
     let mut d = decoder(0);
     let mut held = 0;
-    for k in 0..=hevc_core::LOST_RUN {
-        assert!(d.goes_on(), "{k}");
+    for k in 0..5000u64 {
         let data = if k % 10 == 0 { intra(19, 0, 9, 2) } else { inter(1, k as u32 % 10, &[-1], &[], 2) };
         assert!(d.decode_sample(&sample(&data)).is_err());
         assert!(d.take_frames().is_empty());
@@ -189,10 +222,10 @@ fn a_film_torn_all_through_has_an_end() {
             held = d.held_bytes();
         }
     }
-    assert_eq!((d.goes_on(), d.lost_pictures()), (false, hevc_core::LOST_RUN + 1));
+    assert_eq!(d.lost_pictures(), 5000);
     assert_eq!(d.held_bytes(), held);
     assert_eq!(d.decode_sample(&sample(&intra(19, 0, 80, 4))), Ok(()));
-    assert_eq!((d.take_frames().len(), d.goes_on()), (1, true));
+    assert_eq!(d.take_frames().len(), 1);
 }
 
 /// SR10879: a reference that is not there is a lost one, though nothing was seen to go: the film begins behind its first picture, or a sample is not in
@@ -334,11 +367,11 @@ fn a_sample_that_is_rightly_no_picture_costs_nothing() {
     let f = [intra(19, 0, 50, 4), nal(36, &[]), intra(19, 0, 70, 4), nal(37, &[])];
     f.iter().for_each(|s| assert_eq!(d.decode_sample(&sample(s)), Ok(())));
     assert_eq!((d.take_frames().len(), d.lost_pictures()), (2, 0));
-    // more such samples than the bound on lost pictures: the film goes on
-    for _ in 0..hevc_core::LOST_RUN + 9 {
+    // and many such samples
+    for _ in 0..609 {
         assert_eq!(d.decode_sample(&[]), Ok(()));
     }
-    assert_eq!((d.goes_on(), d.lost_pictures()), (true, 0));
+    assert_eq!(d.lost_pictures(), 0);
 }
 
 /// One sample and whether the file marks it, by either road.

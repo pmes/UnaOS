@@ -114,7 +114,7 @@ impl VideoDecoder for H264Decoder {
         };
         self.film.spent(self.dec.work_done());
         match r.map_err(map_err) {
-            Err(DecodeError::Corrupt(_)) if self.dec.goes_on() => {} // it cost a picture, or none, and not the film (SR10966)
+            Err(DecodeError::Corrupt(_)) => {} // it cost a picture, or none, and never the film (SR10966)
             r => r?,
         }
         // one a packet: the others wait in the core's queue, which its budget counts (SR2108)

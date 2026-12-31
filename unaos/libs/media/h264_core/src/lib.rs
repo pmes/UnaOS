@@ -125,7 +125,7 @@ pub type Result<T> = core::result::Result<T, Error>;
 
 pub use budget_core::{Budget, Refused};
 pub use limits::picture_work;
-pub use decoder::{Decoder, LOST_RUN};
+pub use decoder::Decoder;
 
 /// A decoded frame in output order, cropped (7.4.2.1.1): 8-bit Y, Cb, Cr planes (4:2:0 for h264_core; hevc_core: `chroma`), each
 /// row-major without padding.

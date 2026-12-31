@@ -406,17 +406,47 @@ fn an_export_tells_of_a_loss() {
     }
 }
 
-/// Every picture torn: a short film is black to its end, with its sound; a long one ends as a broken film does, past the decoder's bound.
+/// One lost picture costs what needs it, however many that are: the film goes on to the next picture it is whole again at, 700 or 5,000 later, and to its
+/// end. So where an H.264 film has recovery points, and the loss comes before the first of them.
 #[test]
-fn a_film_torn_all_through_ends() {
-    let (got, r) = rendered(30, &|_| true);
-    let r = r.unwrap();
-    assert!(got.0.len() == 30 && got.0.iter().all(|f| f[..4] == [0, 0, 0, 255]));
-    assert_eq!(r.lost_pictures, 30);
-    let _ = r;
-    let (got, r) = rendered(700, &|_| true);
-    assert!(matches!(r, Err(RenderError::Decode(_))), "{r:?}");
-    assert_eq!(got.0.len(), 600, "all that were held before the one too many");
+fn a_film_goes_on_however_far_the_next_entry_is() {
+    const NONE: usize = usize::MAX;
+    // (pictures, an IDR every, a recovery point every, the first whole one behind the loss)
+    for (n, every, point, back) in [(1400, 700, NONE, 700), (5010, 5000, NONE, 5000), (1400, 9000, 650, 665)] {
+        for hevc in [false, true] {
+            if hevc && point != NONE {
+                continue;
+            }
+            let own = |k| h264_film::far(k, every, point);
+            let of = |bad: Option<&[u8]>| {
+                let of = |k: usize| bad.filter(|_| k == 6).map(<[u8]>::to_vec);
+                if hevc { hevc_film::film_far(n, every, &of) } else { h264_film::film_keyed(n, every, &|k| Some(of(k).unwrap_or_else(|| own(k)))) }
+            };
+            let what = format!("hevc {hevc}, an entry at {back}");
+            let clean = render_of(n, &of(None));
+            assert_eq!((clean.0.0.len(), clean.1.unwrap().lost_pictures), (n, 0), "{what}");
+            assert!((1..n).all(|k| clean.0.0[k] != clean.0.0[k - 1]), "{what}");
+            // not there: that one is not counted, and those that miss it are
+            for (bad, lost) in [(&[][..], back - 7), (&[0; 512], back - 6)] {
+                let (got, r) = render_of(n, &of(Some(bad)));
+                let r = r.unwrap_or_else(|e| panic!("{what}, {} bytes: {e}, {} pictures", bad.len(), got.0.len()));
+                assert_eq!((got.0.len(), got.1, r.lost_pictures), (n, clean.0.1, lost as u64), "{what}, {} bytes", bad.len());
+                for k in 0..n {
+                    assert!(got.0[k] == clean.0.0[if (6..back).contains(&k) { 5 } else { k }], "{what}, {} bytes: picture {k}", bad.len());
+                }
+            }
+        }
+    }
+}
+
+/// Every picture torn: a short film is black to its end, with its sound; so is a long one.
+#[test]
+fn a_film_torn_all_through_is_black_to_its_end() {
+    for n in [30, 700] {
+        let (got, r) = rendered(n, &|_| true);
+        assert_eq!((got.0.len(), r.map(|r| r.lost_pictures)), (n, Ok(n as u64)));
+        assert!(got.0.iter().all(|f| f[..4] == [0, 0, 0, 255]));
+    }
 }
 
 /// The editor's face over a film whose 14th picture is torn.

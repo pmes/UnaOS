@@ -24,6 +24,19 @@ pub fn coded(k: usize, half: bool) -> Vec<u8> {
     })
 }
 
+/// Picture `k` of a film whose pictures all make a quarter anew over the one before: an IDR every `every`th, and from the `point`th behind one on, at every
+/// `point`th, a recovery point that names the 15th behind it.
+pub fn far(k: usize, every: usize, point: usize) -> Vec<u8> {
+    let (n, luma) = ((k % every) as u32, 30 + (k % 100) as u8 * 2);
+    let p = Pic { head: 0x61, slice: 5, frame_num: n % 16, order: 2 * n % 256, first: 0, id: 0 };
+    if n == 0 {
+        return unit(&slice(Pic { head: 0x65, slice: 7, id: (k / every % 2) as u32, ..p }, Mbs::Own(luma, 4)));
+    }
+    let pic = unit(&slice(p, Mbs::One(luma, n % 4)));
+    // recovery_frame_cnt 15, exact_match, no broken link (D.1.8)
+    if n as usize % point == 0 { [&[0, 0, 0, 6, 6, 6, 2, 0x08, 0x44, 0x80][..], &pic].concat() } else { pic }
+}
+
 /// Picture `k` of a film without IDR pictures: at every eighth a recovery point that names the third behind it, and those four each make a part anew.
 pub fn refreshed(k: usize) -> Vec<u8> {
     let (n, at) = (k as u32, k as u32 % 8);

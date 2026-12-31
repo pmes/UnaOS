@@ -12,10 +12,10 @@ mod hevc_kit;
 use gneiss_pal::dsp::demux::build::{self, MediaTrack, Mp4Options, SampleSpec, TrackSpec};
 use hevc_kit::{CabacEnc, InterSps, PpsCfg, SliceCfg, SpsCfg, nal, pps, slice_header, sps_rbsp_ext, vps};
 
-/// Picture `k` of the film, one luma of its own; an IDR every tenth; `neg` and `pos` name the pictures it needs.
-fn coded((cols, rows): (usize, usize), k: usize, torn: bool, neg: Vec<(i32, bool)>, pos: Vec<(i32, bool)>) -> Vec<u8> {
-    let ty = if k % 10 == 0 { 19 } else { 1 };
-    let cfg = SliceCfg { nal_type: ty, slice_type: 2, poc_lsb: k as u32 % 10, neg, pos, deblocking_disabled: true, ..Default::default() };
+/// Picture `k` of the film, one luma of its own; an IDR every `every`th; `neg` and `pos` name the pictures it needs.
+fn coded((cols, rows): (usize, usize), every: usize, k: usize, torn: bool, neg: Vec<(i32, bool)>, pos: Vec<(i32, bool)>) -> Vec<u8> {
+    let ty = if k % every == 0 { 19 } else { 1 };
+    let cfg = SliceCfg { nal_type: ty, slice_type: 2, poc_lsb: (k % every) as u32 % 256, neg, pos, deblocking_disabled: true, ..Default::default() };
     let blocks = cols * rows / if torn { 2 } else { 1 };
     let mut e = CabacEnc::new(slice_header(&cfg), 0, 26);
     for b in 0..blocks {
@@ -40,9 +40,9 @@ pub fn pcm(n: usize) -> Vec<i16> {
     (0..n * 1920).map(|i| ((i as f64 * 0.05).sin() * 12000.0) as i16).collect()
 }
 
-/// The samples (each its picture's number and bytes, in coded order) as an mp4 at 25 a second, `late` pictures of reordering, the track stated full range if
+/// The samples (each its picture's number and bytes, in coded order; every `every`th picture marked) as an mp4 at 25 a second, `late` pictures of reordering, the track stated full range if
 /// `full`.
-fn mp4((cols, rows): (usize, usize), stated: (u16, u16), coded: Vec<(usize, Vec<u8>)>, late: u32, full: bool) -> Vec<u8> {
+fn mp4((cols, rows): (usize, usize), stated: (u16, u16), every: usize, coded: Vec<(usize, Vec<u8>)>, late: u32, full: bool) -> Vec<u8> {
     let cfg = SpsCfg { width: cols as u32 * 16, height: rows as u32 * 16, log2_ctb: 4, log2_max_tb: 4, pcm: Some((8, 8, 3, 4, true)), ..Default::default() };
     let x = InterSps { max_dec_pic_buffering_minus1: 1 + late, max_num_reorder_pics: late, ..Default::default() };
     let sets = [vps(false), nal(33, &sps_rbsp_ext(&cfg, &x)), pps(&PpsCfg { init_qp: 26, deblocking_disabled: true, ..Default::default() })];
@@ -50,7 +50,7 @@ fn mp4((cols, rows): (usize, usize), stated: (u16, u16), coded: Vec<(usize, Vec<
     let spec = TrackSpec { fourcc: *b"hvc1", config_box: Some(*b"hvcC"), codec_id: "V_MPEGH/ISO/HEVC", config, ..TrackSpec::test_pattern(1, stated.0, stated.1, 25) };
     let n = coded.len();
     let samples = coded.into_iter().enumerate();
-    let samples = samples.map(|(i, (k, data))| SampleSpec { data, dts: (i as i64 - late as i64) * 1000, pts: k as i64 * 1000, duration: 1000, keyframe: k % 10 == 0 }).collect();
+    let samples = samples.map(|(i, (k, data))| SampleSpec { data, dts: (i as i64 - late as i64) * 1000, pts: k as i64 * 1000, duration: 1000, keyframe: k % every == 0 }).collect();
     let of = gneiss_pal::dsp::demux::colour::Colour { primaries: 1, transfer: 1, matrix: 1, full_range: Some(true), mastering: None, light: None };
     let colour = if full { vec![(1, of)] } else { vec![] };
     build::mp4_with(&[MediaTrack { spec, samples }, build::pcm16_track(2, 48_000, 1, &pcm(n), 960)], &Mp4Options::default(), &build::Mp4Extras { colour, ..Default::default() })
@@ -64,12 +64,12 @@ pub fn film(n: usize, torn: &dyn Fn(usize) -> bool) -> Vec<u8> {
 /// [`film`] of `blocks` columns and rows of 16 samples, in a file that states the size `stated`.
 pub fn film_of(blocks: (usize, usize), stated: (u16, u16), n: usize, torn: &dyn Fn(usize) -> bool) -> Vec<u8> {
     let neg = |k: usize| if k % 10 == 0 { vec![] } else { vec![(-1, true)] };
-    mp4(blocks, stated, (0..n).map(|k| (k, coded(blocks, k, torn(k), neg(k), vec![]))).collect(), 0, false)
+    mp4(blocks, stated, 10, (0..n).map(|k| (k, coded(blocks, 10, k, torn(k), neg(k), vec![]))).collect(), 0, false)
 }
 
 /// [`film`] of ten pictures, the first torn, on a track that says its samples have the full range.
 pub fn film_full_range() -> Vec<u8> {
-    mp4((2, 2), (32, 32), (0..10).map(|k| (k, coded((2, 2), k, k == 0, if k == 0 { vec![] } else { vec![(-1, true)] }, vec![]))).collect(), 0, true)
+    mp4((2, 2), (32, 32), 10, (0..10).map(|k| (k, coded((2, 2), 10, k, k == 0, if k == 0 { vec![] } else { vec![(-1, true)] }, vec![]))).collect(), 0, true)
 }
 
 /// [`film`] with the samples in `gone` all zeros.
@@ -80,7 +80,7 @@ pub fn film_zeroed(n: usize, gone: &dyn Fn(usize) -> bool) -> Vec<u8> {
 /// [`film`] with the samples `of` gives in the place of its own.
 pub fn film_with(n: usize, of: &dyn Fn(usize) -> Option<Vec<u8>>) -> Vec<u8> {
     let neg = |k: usize| if k % 10 == 0 { vec![] } else { vec![(-1, true)] };
-    mp4((2, 2), (32, 32), (0..n).map(|k| (k, of(k).unwrap_or_else(|| coded((2, 2), k, false, neg(k), vec![])))).collect(), 0, false)
+    mp4((2, 2), (32, 32), 10, (0..n).map(|k| (k, of(k).unwrap_or_else(|| coded((2, 2), 10, k, false, neg(k), vec![])))).collect(), 0, false)
 }
 
 /// `n` pictures (whole tens) coded 0 2 1 4 3 6 5 8 7 9: the even ones need the even one before, the odd ones both beside them, 9 only 8.
@@ -92,7 +92,13 @@ pub fn reordered(n: usize, torn: &dyn Fn(usize) -> bool) -> Vec<u8> {
             p if p % 2 == 0 => (vec![(-2, true)], vec![]),
             _ => (vec![(-1, true)], vec![(1, true)]),
         };
-        (k, coded((2, 2), k, torn(k), neg, pos))
+        (k, coded((2, 2), 10, k, torn(k), neg, pos))
     };
-    mp4((2, 2), (32, 32), (0..n / 10).flat_map(|g| [0, 2, 1, 4, 3, 6, 5, 8, 7, 9].map(|p| one(g * 10 + p))).collect(), 1, false)
+    mp4((2, 2), (32, 32), 10, (0..n / 10).flat_map(|g| [0, 2, 1, 4, 3, 6, 5, 8, 7, 9].map(|p| one(g * 10 + p))).collect(), 1, false)
+}
+
+/// [`film_with`], an IDR every `every`th picture.
+pub fn film_far(n: usize, every: usize, of: &dyn Fn(usize) -> Option<Vec<u8>>) -> Vec<u8> {
+    let own = |k: usize| coded((2, 2), every, k, false, if k % every == 0 { vec![] } else { vec![(-1, true)] }, vec![]);
+    mp4((2, 2), (32, 32), every, (0..n).map(|k| (k, of(k).unwrap_or_else(|| own(k)))).collect(), 0, false)
 }

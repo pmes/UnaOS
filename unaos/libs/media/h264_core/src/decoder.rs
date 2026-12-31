@@ -60,7 +60,7 @@ struct Mend {
     /// The id of the first picture behind it: a frame of a gap made before that is a loss the point is there for (D.2.8: from the point on there may be
     /// references to what is not available). One made behind it, if a block takes it, is a picture lost inside the refresh (8.2.5.2, NOTE 4).
     since: i32,
-    /// The film was entered here: what is not shown before `from` is lost to nobody, as long as [`Run`] lasts (SR11083).
+    /// The film was entered here: what is not shown before `from` is lost to nobody (SR11083).
     entry: bool,
 }
 
@@ -70,44 +70,6 @@ impl Mend {
         sh.nal_ref_idc != 0 && sh.frame_num.wrapping_sub(self.start) % max_frame_num >= self.count
     }
 }
-
-/// How long a film goes on without a good picture: over [`LOST_RUN`] of them; and where it has recovery points, over so many at each of the frame_nums a
-/// refresh takes. The one a point names comes within recovery_frame_cnt new ones, up to MaxFrameNum - 1 (D.2.8), for frame_num moves on only behind a
-/// reference picture (7.4.3); how many that are no references share one is not limited there. A loss may have to wait for the next point first, which the
-/// text does not place: as long again as a refresh, for a film that is one after another.
-#[derive(Default)]
-struct Run {
-    /// Pictures since the last good one, or since the last new frame_num, `at`, that there was a turn for.
-    lost: u64,
-    at: u32,
-    turns: u32,
-    /// The longest refresh a point stated so far, kept over a [`Decoder::reset`].
-    longest: u32,
-}
-
-impl Run {
-    /// A good picture, or a seek.
-    fn anew(&mut self) {
-        (self.lost, self.turns) = (0, self.longest * 2);
-    }
-
-    /// A point states a refresh of `count` numbers.
-    fn point(&mut self, count: u32) {
-        let more = count.saturating_sub(self.longest);
-        self.turns += more * 2;
-        self.longest += more;
-    }
-
-    /// A picture with this number is not good.
-    fn number(&mut self, frame_num: u32) {
-        if self.at != frame_num && self.turns > 0 {
-            (self.at, self.turns, self.lost) = (frame_num, self.turns - 1, 0);
-        }
-    }
-}
-
-/// The most pictures lost one after another that a film goes on over ([`Decoder::goes_on`], SR10966): hevc_core's number.
-pub const LOST_RUN: u64 = 600;
 
 /// What the units of the access unit going on were so far; of two the later named counts (hevc_core's rule, SR10967).
 #[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -196,9 +158,8 @@ pub struct Decoder {
     /// (width_mbs, height_mbs) of the frames in the DPB.
     dims: Option<(u32, u32)>,
     rbsp: Vec<u8>, hrd: HrdNotes,
-    /// Pictures lost: all of them; and what bounds those since the last good one.
+    /// Pictures lost, all of them.
     lost_all: u64,
-    run: Run,
     holds: Holds,
     key: Key,
     /// A lost picture of the access unit going on is counted.
@@ -215,8 +176,6 @@ pub struct Decoder {
     /// The film was entered inside a refresh, and the pictures that were not shown for it, all of them.
     led: bool,
     lead_in: u64,
-    /// Pictures passed over since the last good one because they are shown before the entry: past [`LOST_RUN`] they are lost like others.
-    passed: u64,
 }
 
 impl Decoder {
@@ -237,7 +196,6 @@ impl Decoder {
             dims: None,
             rbsp: Vec::new(), hrd: HrdNotes::default(),
             lost_all: 0,
-            run: Run::default(),
             holds: Holds::NoPicture,
             key: Key::default(),
             counted: false,
@@ -247,7 +205,6 @@ impl Decoder {
             recovery: None,
             mend: None,
             led: false,
-            passed: 0,
             lead_in: 0,
         }
     }
@@ -279,15 +236,22 @@ impl Decoder {
         self.prev_ref_frame_num = 0;
         self.dims = None;
         (self.holds, self.counted, self.fresh, self.entry) = (Holds::NoPicture, false, true, None);
-        self.run.anew();
         (self.recovery, self.mend) = (None, None);
-        (self.led, self.passed) = (false, 0);
+        self.led = false;
         let k = self.key;
         self.lost_all += u64::from(k.missing);
         self.key = Key { keys: k.keys, every: k.every, mixed: k.mixed, ..Key::default() };
     }
 
     /// How many pictures were lost so far: refused, torn, or in need of a lost one. [`Self::reset`] does not set it back.
+    ///
+    /// SR10966, hevc_core's rule (SR10875) for H.264: a film with a lost picture goes on. The lost one is not shown. H.264 names no set of pictures a
+    /// picture needs, so the blocks say it: one that predicts from a lost picture, or from one that was never there, loses its own picture, and that
+    /// call answers so; a picture none of whose blocks does is right to the bit, and shown. A lost picture whose header was read keeps its place among
+    /// the references. One whose header was not, or a gap in frame_num that the stream does not allow, may stand for any number of them: then all that
+    /// is held is lost as references, up to an IDR picture or another that predicts from none. So an error of the kinds [`Error::Invalid`] and
+    /// [`Error::Truncated`] costs pictures and never the film, however many they are: a player holds the last picture and feeds the next. What is held
+    /// meanwhile is the picture buffer, whose size the level sets (A.3.1, [`Sps::dpb_frames`]), and each call has its own [`Budget::max_work`].
     pub fn lost_pictures(&self) -> u64 {
         self.lost_all
     }
@@ -298,22 +262,10 @@ impl Decoder {
         self.lead_in
     }
 
-    /// SR10966, hevc_core's rule (SR10875) for H.264: a film with a lost picture goes on. The lost one is not shown. H.264 names no set of pictures a
-    /// picture needs, so the blocks say it: one that predicts from a lost picture, or from one that was never there, loses its own picture, and that
-    /// call answers so; a picture none of whose blocks does is right to the bit, and shown. A lost picture whose header was read keeps its place among
-    /// the references. One whose header was not, or a gap in frame_num that the stream does not allow, may stand for any number of them: then all that
-    /// is held is lost as references, up to an IDR picture or another that predicts from none. So an error of the kinds [`Error::Invalid`] and
-    /// [`Error::Truncated`] costs pictures and not the film, and a player holds the last picture. Not so (false) when more than [`LOST_RUN`] in a row
-    /// were lost, or many more in a film with recovery points ([`Run`]): the last error is then the film's end.
-    pub fn goes_on(&self) -> bool {
-        self.run.lost <= LOST_RUN
-    }
-
     fn count_lost(&mut self) {
         if !core::mem::replace(&mut self.counted, true) {
             let n = 1 + u64::from(core::mem::take(&mut self.key.missing));
             self.lost_all += n;
-            self.run.lost += n;
         }
         self.fresh = false;
     }
@@ -697,9 +649,6 @@ impl Decoder {
                 self.mend = None; // this one mends the gap, and an earlier one does not
             }
         }
-        if let Some(count) = point {
-            self.run.point(count);
-        }
         if let (Some(count), None) = (point, &self.mend) {
             self.mend = Some(Mend { start: sh.frame_num, count, from: None, since: self.next_id, entry });
         }
@@ -813,20 +762,12 @@ impl Decoder {
             self.mend = None;
         }
         cur.pic.lost = cur.torn.is_some();
-        if cur.pic.lost {
-            self.run.number(cur.sh.frame_num);
-        }
-        silent &= self.run.lost < LOST_RUN;
-        if silent || (passed_over(&cur, self.entry) && self.passed < LOST_RUN) {
+        if silent || passed_over(&cur, self.entry) {
             self.lead_in += u64::from(silent || self.led);
-            self.passed += u64::from(!silent);
-            self.run.lost += u64::from(silent);
         } else if let Some(e) = cur.torn.take() {
             self.count_lost();
             self.out.lost = Some(e);
         } else {
-            self.passed = 0;
-            self.run.anew();
             self.counted = false;
             if core::mem::take(&mut self.fresh) || cur.sh.idr {
                 self.entry = (!cur.sh.idr).then_some(cur.pic.poc);

@@ -64,7 +64,8 @@ impl Avc {
         self.dec.set_key(key);
     }
 
-    /// One packet, its picture's time `at`; an empty one that [`Self::packet`] did not name is the end. An error ends the film; a lost picture is in [`Self::take_loss`].
+    /// One packet, its picture's time `at`; an empty one that [`Self::packet`] did not name is the end. An error (a refusal, or a stream of another kind) ends the film; a lost
+    /// picture is none, however many there are: it is in [`Self::take_loss`].
     pub fn feed(&mut self, data: &[u8], at: i64) -> Result<(), Error> {
         let before = self.dec.lost_pictures();
         self.owed.iter_mut().for_each(|o| o.1 = o.1.saturating_add(1));
@@ -88,7 +89,7 @@ impl Avc {
             _ => r,
         };
         match r {
-            Err(e @ (Error::Invalid(_) | Error::Truncated)) if self.dec.goes_on() => {
+            Err(e @ (Error::Invalid(_) | Error::Truncated)) => {
                 if self.dec.lost_pictures() > before {
                     self.lost = Some(e);
                     if !end {

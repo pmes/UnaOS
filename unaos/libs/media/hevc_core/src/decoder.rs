@@ -57,10 +57,6 @@ struct CurPic {
 /// Said of a picture that ended without all its blocks and without a unit that failed.
 const HOLE: &str = "a picture without all its slices";
 
-/// The most pictures lost one after another that a film goes on over ([`Decoder::goes_on`], SR10875): 10 s at 60 a second, 25 s at 24. Counted in
-/// pictures, for this crate has no clock and a file's times may lie.
-pub const LOST_RUN: u64 = 600;
-
 /// What the units of the access unit going on were so far; of two the later named counts (SR10967).
 #[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
 enum Holds {
@@ -200,9 +196,8 @@ pub struct Decoder {
     chroma_420_only: bool,
     /// Why a picture was dropped at its end: the decoder's next answer.
     lost: Option<Error>,
-    /// The pictures lost since the decoder was made, and those since the last good one (SR10875).
+    /// The pictures lost since the decoder was made (SR10875).
     lost_all: u64,
-    lost_run: u64,
     /// The picture begun and not yet stored: its PicOrderCntVal, and whether it was to be shown.
     begun: Option<(i32, bool)>,
     /// The picture whose slices come now is counted lost already.
@@ -284,7 +279,6 @@ impl Decoder {
             chroma_420_only: false,
             lost: None,
             lost_all: 0,
-            lost_run: 0,
             begun: None,
             dropped: false,
             cut: false,
@@ -334,18 +328,15 @@ impl Decoder {
 
     /// How many pictures were lost so far: refused, torn, or in need of a lost one, but for those whose header says they are not to be shown (SR10968).
     /// [`Self::reset`] does not set it back.
-    pub fn lost_pictures(&self) -> u64 {
-        self.lost_all
-    }
-
+    ///
     /// SR10875, the one rule for a film with a lost picture: it goes on. The lost one is neither shown nor referred to; every later picture whose
     /// reference picture set needs one that is not there is lost with it, and its call answers so, also where nobody saw the first one go (a sample
     /// that is not in the file, SR10879); one lost before its header was read takes all that was held as references with it; the first that needs none of them is decoded
     /// and shown, an IDR or BLA one at the latest, or a CRA one with those of its leading pictures that need none. So an error of the kinds
-    /// [`Error::Invalid`] and [`Error::Truncated`] costs pictures and not the film, and a player holds the last picture. Not so (false) when more
-    /// than [`LOST_RUN`] in a row were lost: the last error is then the film's end.
-    pub fn goes_on(&self) -> bool {
-        self.lost_run <= LOST_RUN
+    /// [`Error::Invalid`] and [`Error::Truncated`] costs pictures and never the film, however many they are: a player holds the last picture and feeds
+    /// the next. What is held meanwhile is the picture buffer, 16 pictures at most (A.4.2), and each call has its own [`Budget::max_work`].
+    pub fn lost_pictures(&self) -> u64 {
+        self.lost_all
     }
 
     /// A picture is lost: the one under decoding if none is left there, or one of NAL unit type `ty` (`None`: not known) that did not begin.
@@ -357,7 +348,6 @@ impl Decoder {
         }
         let n = 1 + u64::from(core::mem::take(&mut self.key.missing));
         self.lost_all += n - u64::from(matches!(begun, Some((_, false))));
-        self.lost_run += n;
         match begun {
             Some((poc, true)) => self.dpb.store_lost(poc, self.bump.0, self.bump.1, &mut self.out),
             Some(_) => {}
@@ -412,7 +402,7 @@ impl Decoder {
         self.skip_rasl = false;
         self.prev_tid0_poc = 0;
         self.lost = None;
-        (self.lost_run, self.begun, self.dropped, self.cut, self.holds) = (0, None, false, false, Holds::NoPicture);
+        (self.begun, self.dropped, self.cut, self.holds) = (None, false, false, Holds::NoPicture);
         let k = self.key;
         self.lost_all += u64::from(k.missing);
         self.key = Key { keys: k.keys, every: k.every, mixed: k.mixed, ..Key::default() };
@@ -1020,7 +1010,7 @@ impl Decoder {
         }
         // C.5.2.3: every picture is stored (a reference even when not output), then bumped as the DPB requires.
         let (reorder, latency, _) = self.bump;
-        (self.begun, self.lost_run) = (None, 0);
+        self.begun = None;
         self.dpb.store(cur.pic, reorder, latency, &mut self.out); self.dpb.conceal_forward();
     }
 

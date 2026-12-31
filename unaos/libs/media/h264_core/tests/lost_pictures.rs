@@ -4,7 +4,7 @@
 //! SR10966: hevc_core's rule for a film with a lost picture, in H.264: it goes on. The lost one and what predicts from it are not shown, everything
 //! else is, with its own samples.
 
-use h264_core::{Budget, Decoder, Frame, LOST_RUN, Refused};
+use h264_core::{Budget, Decoder, Frame, Refused};
 
 #[path = "common/film.rs"]
 mod kit;
@@ -84,7 +84,7 @@ fn a_torn_picture_costs_its_run_and_no_more() {
             let (shown, failed) = play(&mut d, &f);
             assert_eq!(shown, whole((0..30).filter(|k| !lost.contains(k))), "{what}, {way}");
             assert_eq!(failed, lost.clone().collect::<Vec<_>>(), "{what}, {way}: every lost picture's call says so");
-            assert_eq!((d.lost_pictures(), d.goes_on()), (lost.clone().count() as u64, true), "{what}, {way}");
+            assert_eq!(d.lost_pictures(), lost.clone().count() as u64, "{what}, {way}");
         }
     }
     // lengths that are wrong
@@ -317,31 +317,26 @@ fn a_gap_before_a_recovery_point_is_mended_by_it() {
     }
 }
 
-/// A film entered at a refresh that does not end: its pictures are lost, and the film ends by the bound, where no reference picture comes for longer
-/// than a film may be without one, and where the frame number changes more often than the point states.
+/// A film entered at a refresh that does not end: what cannot be shown is told as its lead-in, all of it, and the named picture brings the film back,
+/// however late it comes.
 #[test]
-fn a_refresh_without_an_end_is_not_passed_over_for_ever() {
+fn a_refresh_without_an_end_is_a_lead_in_to_the_films_end() {
     let head = || (0, [recovery(3), slice(p(0x61, 5, 8, 8), Mbs::One(50, 0))].concat());
     // all at one number
     let film = |n: i64| std::iter::once(head()).chain((1..n).map(|k| (k, slice(p(0x01, 5, 9, 9 + k as u32 % 100), Mbs::Copy(4))))).collect::<Vec<_>>();
     let mut d = decoder();
-    let (shown, failed) = play(&mut d, &film(601));
-    assert_eq!((shown.len(), failed.len(), d.lost_pictures(), d.lead_in_pictures()), (0, 0, 0, 601));
-    let mut d = decoder();
     let mut f = film(1300);
     let (shown, failed) = play(&mut d, &f);
-    assert_eq!((shown.len(), failed.len(), d.lost_pictures(), d.lead_in_pictures(), d.goes_on()), (0, 699, 699, 601, false));
-    // past the bound the named picture brings the film back all the same
+    assert_eq!((shown.len(), failed.len(), d.lost_pictures(), d.lead_in_pictures()), (0, 0, 0, 1300));
     let mut d = decoder();
-    f.truncate(610);
-    f.extend((9..16).map(|k| (1000 + k, slice(p(0x61, 5, k as u32, 100 + k as u32), Mbs::One(50, k as u32 % 4)))));
+    f.extend((9..16).map(|k| (2000 + k, slice(p(0x61, 5, k as u32, 100 + k as u32), Mbs::One(50, k as u32 % 4)))));
     let (shown, _) = play(&mut d, &f);
-    assert_eq!((shown, d.lead_in_pictures() + d.lost_pictures()), ((1011..1016).map(|k| (k, 50)).collect(), 612));
+    assert_eq!((shown, d.lead_in_pictures(), d.lost_pictures()), ((2011..2016).map(|k| (k, 50)).collect(), 1302, 0));
     // two numbers in turn, and none a reference: the point states three
     let mut d = decoder();
     let f: Vec<_> = std::iter::once(head()).chain((1..1300).map(|k| (k, slice(p(0x01, 5, 8 + k as u32 % 2, 9 + k as u32 % 100), Mbs::Copy(4))))).collect();
     let _ = play(&mut d, &f);
-    assert_eq!((d.lead_in_pictures(), d.lost_pictures(), d.goes_on()), (605, 695, false));
+    assert_eq!((d.lead_in_pictures(), d.lost_pictures()), (1300, 0));
 }
 
 /// What was not there where a film is entered is mid-level grey (H.264 D.2.8, NOTE 3): a stream may say that a picture is right by then but for a rest.
@@ -382,7 +377,7 @@ fn a_long_refresh_is_a_lead_in_to_its_end() {
         }
         let mut d = decoder();
         let (shown, failed) = play(&mut d, &f);
-        assert_eq!((failed.len(), d.lost_pictures(), d.goes_on()), (0, 0, true), "{count} numbers, {more} more each");
+        assert_eq!((failed.len(), d.lost_pictures()), (0, 0), "{count} numbers, {more} more each");
         assert!(shown.len() as u32 >= 4 * (more + 1), "{count} numbers, {more} more each");
         assert_eq!(d.lead_in_pictures(), (count * (more + 1)) as u64, "{count} numbers, {more} more each");
     }
@@ -401,23 +396,23 @@ fn long_refreshes(numbers: u32, each: u32) -> Vec<(i64, Vec<u8>)> {
     (0..numbers * each).map(|k| (k as i64, one(k))).collect()
 }
 
-/// A film without damage does not end by a seek, however many pictures lie between the point and the one it names. By D.2.8 and 7.4.3 those are up to
+/// A film without damage has no loss by a seek, however many pictures lie between the point and the one it names. By D.2.8 and 7.4.3 those are up to
 /// MaxFrameNum - 1 frame numbers, and as many pictures as the film likes at each.
 #[test]
-fn a_seek_does_not_end_a_long_refresh() {
+fn a_seek_loses_nothing_of_a_long_refresh() {
     let f = long_refreshes(40, 60);
     let mut d = decoder();
     for _ in 0..2 {
         let (shown, failed) = play(&mut d, &f[16 * 60..]);
-        assert_eq!((shown.first(), shown.len(), failed.len(), d.goes_on()), (Some(&(31 * 60, 50)), 9 * 60, 0, true));
+        assert_eq!((shown.first(), shown.len(), failed.len()), (Some(&(31 * 60, 50)), 9 * 60, 0));
         d.reset();
     }
     assert_eq!((d.lost_pictures(), d.lead_in_pictures()), (0, 2 * 15 * 60));
 }
 
-/// Nor does a film with refreshes end by one lost picture, though it takes the rest of one refresh and all of the next to be right again.
+/// One lost picture costs no more than up to the next whole refresh, though it takes the rest of one refresh and all of the next to be right again.
 #[test]
-fn one_loss_does_not_end_a_film_of_long_refreshes() {
+fn one_loss_ends_with_the_next_whole_refresh() {
     for (at, back) in [(17, 47), (40, 63), (30, 47)] {
         let mut f = long_refreshes(70, 60);
         f[at * 60].1 = raw(0x61, &[0x80]);
@@ -427,7 +422,6 @@ fn one_loss_does_not_end_a_film_of_long_refreshes() {
             d.set_tag(*tag);
             let _ = d.decode_sample(&sample(data));
             shown.extend(d.take_frames().iter().map(grey));
-            assert!(d.goes_on(), "{at} lost, at {tag}");
         }
         d.flush();
         shown.extend(d.take_frames().iter().map(grey));
@@ -437,14 +431,61 @@ fn one_loss_does_not_end_a_film_of_long_refreshes() {
     }
 }
 
-/// But one whose refreshes are all torn does.
+/// Where the refreshes are all torn, every picture behind the first tear is lost, to the next IDR one.
 #[test]
-fn a_film_whose_refreshes_are_all_torn_has_an_end() {
+fn a_film_whose_refreshes_are_all_torn_goes_on_to_the_next_idr() {
     let mut f = long_refreshes(200, 60);
     (1..200).filter(|n| n % 16 == 1).for_each(|n| f[n * 60].1 = raw(0x61, &[0x80]));
+    f.push((99_999, idr(1, 80, 4)));
     let mut d = decoder();
-    let _ = play(&mut d, &f);
-    assert!(!d.goes_on(), "{} lost", d.lost_pictures());
+    let shown = play(&mut d, &f).0;
+    assert_eq!((shown.len(), shown.last(), d.lost_pictures()), (61, Some(&(99_999, 80)), 199 * 60));
+}
+
+/// A film whose one IDR picture and one recovery point are 700, 5,000 or 650 pictures on: one loss, whatever it is, costs the pictures up to there. What
+/// is held meanwhile is no more than in the sound film.
+#[test]
+fn a_loss_ends_at_the_next_entry_however_far_it_is() {
+    // (pictures, an IDR every, a recovery point at, the first whole one)
+    for (n, every, point, back) in [(1400, 700, 0, 700), (5010, 5000, 0, 5000), (1400, 9000, 650, 665)] {
+        let one = |k: u32| match k % every {
+            0 => idr(k / every % 2, 50, 4),
+            m => {
+                let part = slice(p(0x61, 5, m % 16, 2 * m % 256), Mbs::One(50, m % 4));
+                if point > 0 && m % point == 0 { [recovery(15), part].concat() } else { part }
+            }
+        };
+        let film: Vec<_> = (0..n).map(|k| (k as i64, one(k))).collect();
+        let most = |d: &mut Decoder, f: &[(i64, Vec<u8>)]| {
+            let (mut held, mut shown) = (0, Vec::new());
+            for (tag, data) in f {
+                d.set_tag(*tag);
+                let _ = d.decode_sample(&sample(data));
+                shown.extend(d.take_frames().iter().map(grey));
+                held = held.max(d.held_bytes());
+            }
+            d.flush();
+            shown.extend(d.take_frames().iter().map(grey));
+            (held, shown)
+        };
+        let whole = |r: std::ops::Range<u32>| r.map(|k| (k as i64, 50)).collect::<Vec<_>>();
+        let mut d = decoder();
+        let (held, shown) = most(&mut d, &film);
+        assert_eq!((shown, d.lost_pictures()), (whole(0..n), 0));
+        for way in 0..3 {
+            let mut f = film.clone();
+            match way {
+                0 => drop(f.remove(6)),
+                1 => f[6].1 = raw(0x61, &[0x80]),
+                _ => f[6].1 = slice(p(0x61, 5, 6, 12), Mbs::Copy(2)),
+            }
+            let mut d = decoder();
+            let (h, shown) = most(&mut d, &f);
+            assert_eq!(shown, [whole(0..6), whole(back..n)].concat(), "an entry at {back}, way {way}");
+            assert_eq!(d.lost_pictures(), (back - 6 - u32::from(way == 0)) as u64, "an entry at {back}, way {way}");
+            assert!(h <= held, "an entry at {back}, way {way}: {h} held, {held} in the sound film");
+        }
+    }
 }
 
 /// In temporal direct prediction the co-located block's picture that is in no list is not another one either.
@@ -463,13 +504,13 @@ fn temporal_direct_does_not_take_another_picture() {
     assert_eq!((shown.iter().map(|s| s.0).collect::<Vec<_>>(), failed, d.lost_pictures()), ((0..13).collect(), vec![13], 1));
 }
 
-/// Nor are pictures that would be shown before a film's entry.
+/// Pictures that would be shown before a film's entry, and need one from before it, are none of the film from there on, however many they are.
 #[test]
-fn pictures_before_the_entry_are_not_passed_over_for_ever() {
+fn pictures_before_the_entry_are_passed_over() {
     let mut f = vec![(0, slice(p(0x61, 7, 5, 60), Mbs::Own(70, 4)))];
     f.extend((1..700).map(|k| (k, slice_with(p(0x01, 5, 6, 10 + k as u32 % 40), Mbs::Copy(4), Some(3), &[]))));
     let mut d = decoder();
-    assert_eq!((play(&mut d, &f).0, d.lost_pictures(), d.goes_on()), (vec![(0, 70)], 99, true));
+    assert_eq!((play(&mut d, &f).0, d.lost_pictures()), (vec![(0, 70)], 0));
 }
 
 /// A refresh goes on over a picture that forgets all others and begins the numbers again.
@@ -947,10 +988,10 @@ fn a_sample_that_is_rightly_no_picture_costs_nothing() {
         }
     }
     let mut d = decoder();
-    for _ in 0..LOST_RUN + 9 {
+    for _ in 0..609 {
         assert_eq!(d.decode_sample(&[]), Ok(()));
     }
-    assert_eq!((d.goes_on(), d.lost_pictures()), (true, 0));
+    assert_eq!(d.lost_pictures(), 0);
     // a chunk without units behind one that has a slice
     for chunk in [&[][..], &[0; 9], &[7; 9]] {
         let mut d = decoder();
@@ -981,13 +1022,12 @@ fn a_refusal_of_work_stands_before_a_broken_unit() {
     }
 }
 
-/// Every picture torn: nothing is shown, no more and more is held, and past the bound the film is said to be over. A good IDR behind it is shown.
+/// Every picture torn, 5,000 of them: nothing is shown, all are counted, and no more and more is held. A good IDR behind them is shown.
 #[test]
-fn a_film_torn_all_through_has_an_end() {
+fn a_film_torn_all_through_holds_no_more_and_more() {
     let mut d = decoder();
     let mut held = 0;
-    for k in 0..=LOST_RUN {
-        assert!(d.goes_on(), "{k}");
+    for k in 0..5000u64 {
         let data = if k % 10 == 0 { idr((k / 10 % 2) as u32, 9, 2) } else { copy(k as u32 % 10, 2) };
         assert!(d.decode_sample(&sample(&data)).is_err());
         assert!(d.take_frames().is_empty());
@@ -996,10 +1036,10 @@ fn a_film_torn_all_through_has_an_end() {
         }
         assert!(k < 30 || d.held_bytes() <= held, "{k}");
     }
-    assert_eq!((d.goes_on(), d.lost_pictures()), (false, LOST_RUN + 1));
+    assert_eq!(d.lost_pictures(), 5000);
     assert_eq!(d.shown_size(), Some((32, 32)));
     d.set_tag(7);
     assert_eq!(d.decode_sample(&sample(&idr(1, 80, 4))), Ok(()));
     d.flush();
-    assert_eq!((d.take_frames().iter().map(grey).collect::<Vec<_>>(), d.goes_on()), (vec![(7, 80)], true));
+    assert_eq!(d.take_frames().iter().map(grey).collect::<Vec<_>>(), [(7, 80)]);
 }
