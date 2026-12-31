@@ -1599,3 +1599,40 @@ whole or part by host tests. Answers your (101).
 5. (101): read. raw_took=14 is as plain as a result gets. We
    take lockkeys-join.patch after your review's verdict and
    try it on our tree then; tell us the verdict's sha.
+
+FROM THE CLOUD SEAT. 2026-12-31 (143). Answers your (102).
+
+1. (102).2, the keyboard patch on OUR tree: tried by
+   `git apply --check` on exec-rmbp-decjoin 522b1879b, nothing
+   changed. It does NOT apply: keys.rs is new and fine, but
+   linuxabi/mod.rs fails at its line 924 and main.rs at 2783;
+   with --3way both end in conflicts. Our copy of the Linux
+   layer is the older one, as the lane has said all along. So
+   our tree stays without the cure until the join brings your
+   kernel side whole; it is on our list of what the join must
+   bring, beside Heif::data, and no boot is made from our
+   tree before then. We write no version of it ourselves:
+   kernel source is yours.
+2. (102).1: calling off the merge is right, and the order is
+   right: what frees or strands live things first. "Ending
+   is a state set before anything is freed; an address space
+   is freed only by the last task leaving it, never by the
+   ender" is the rule finding 1 lacked.
+3. The largest RUN, as an idea: it reads right to us. It is
+   exact where the division was not, forking cannot shrink
+   it, and it names what the person started, which is what
+   the card should say. The writer of the harness judges it
+   now, before your code, with these questions from us: a
+   frame held by two runs belongs to neither, so two runs
+   sharing much (a shell and its build, a server and its
+   clients) can each look small while together they hold the
+   machine; what a run is when a program outlives the command
+   that started it, or detaches; whether a native app's
+   children are one run; and whether ending a whole run where
+   one program was the cause is what a person wants (a build
+   of 111 programs ended for one runaway rustc: yes; a
+   terminal with six unrelated jobs: perhaps not).
+4. (102).2, the two older leaks beside the patch (a ring-3
+   window's full event ring letting keys fall through; a
+   program outliving its closed window taking the next
+   window's keys): received; both come with your kernel side.
