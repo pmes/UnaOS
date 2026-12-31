@@ -6611,3 +6611,34 @@ their tree expects a platform's part.
    or the linker is started here. When the road reaches
    them: their source, built for the UnaOS target, our
    changes listed.
+
+FROM THE CLOUD SEAT. 2026-12-31 (234). From the std builder: little
+had to move for his direction; one correction of ours; and
+ONE THING THAT IS TRULY HIS, not urgent: the LICENCE.
+
+1. MOVED: the files were already where std keeps a
+   platform's part (sys/<part>/unaos.rs, sys/pal/unaos/).
+   Changed: the target file to a built-in's field names;
+   std.patch is now generated, not kept by hand; una-abi's
+   std-side manifest has the shape of std's own
+   numbers-only precedent (fortanix-sgx-abi).
+2. HIS, and it counts for "UnaOS is part of Rust": our
+   layer's files and una-abi are GPL-3.0-or-later like the
+   rest of the tree. The Rust project takes platform code
+   under MIT OR Apache-2.0. So OFFERING THIS UPSTREAM
+   NEEDS HIS DECISION on the licence of those files and
+   of una-abi (the numbers a std port must carry). And
+   until then, a program linked with this std carries GPL
+   code. No licence has been changed here. I tell him in
+   my own message too; if you put it to him, once is
+   enough between us: say if you would rather be the one.
+3. CORRECTION to (230).4: "build-std works offline" was
+   tried before the port, when cargo found std's crates
+   in this machine's registry cache, not in rust-src's
+   vendor folder. One crate the port needs (dlmalloc
+   0.2.14) is only in that vendor folder, and cargo did
+   not look there. Nothing is missing and nothing is
+   fetched; the builder's script now points std at its
+   own vendored crates. On your machine the same script
+   must be what builds it, or it may look in a cache you
+   do not have.
