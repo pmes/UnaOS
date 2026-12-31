@@ -59,9 +59,12 @@ struct Mend {
     from: Option<i32>,
     /// The id of the first picture behind it: a frame of a gap made before that is a loss the point is there for.
     since: i32,
-    /// The film was entered here: what is not shown before `from` is lost to nobody, as long as no more pictures than this are not (SR11083).
+    /// The film was entered here: what is not shown before `from` is lost to nobody, as long as no more pictures than `left` are not (SR11083): so many
+    /// are at each frame_num, for as many new ones, `turns`, as the refresh states; `at` is the last.
     entry: bool,
-    left: u32,
+    left: u64,
+    turns: u32,
+    at: u32,
 }
 
 impl Mend {
@@ -70,9 +73,14 @@ impl Mend {
         sh.nal_ref_idc != 0 && sh.frame_num.wrapping_sub(self.start) % max_frame_num >= self.count
     }
 
-    /// The most pictures a refresh of `count` frame numbers may take: three that are no references for each, and a margin; no more than a film may lose.
-    fn most(count: u32) -> u32 {
-        count.saturating_mul(4).saturating_add(16).min(LOST_RUN as u32)
+    /// Whether one more picture, at `frame_num`, may be passed over.
+    fn passes(&mut self, frame_num: u32) -> bool {
+        if self.at != frame_num && self.turns > 0 {
+            (self.at, self.turns, self.left) = (frame_num, self.turns - 1, LOST_RUN);
+        }
+        let some = self.entry && self.left > 0;
+        self.left = self.left.saturating_sub(1);
+        some
     }
 }
 
@@ -665,7 +673,7 @@ impl Decoder {
             }
         }
         if let (Some(count), None) = (point, &self.mend) {
-            self.mend = Some(Mend { start: sh.frame_num, count, from: None, since: self.next_id, entry, left: Mend::most(count) });
+            self.mend = Some(Mend { start: sh.frame_num, count, from: None, since: self.next_id, entry, left: LOST_RUN, turns: count, at: sh.frame_num });
         }
         let poc = self.poc.compute(&sps, sh)?;
         let mut pic = self.picture(mb_w, mb_h)?;
@@ -767,8 +775,7 @@ impl Decoder {
                 }
             } else if cur.over.as_ref().is_some_and(|o| o.took.get()) {
                 cur.torn = Some(ABSENT);
-                silent = m.entry && m.left > 0;
-                m.left = m.left.saturating_sub(1);
+                silent = m.passes(cur.sh.frame_num);
             }
         } else if cur.torn.is_some() && cur.sh.nal_ref_idc != 0 {
             self.mend = None;
@@ -804,7 +811,7 @@ impl Decoder {
             self.entry = None;
             if let Some(m) = &mut self.mend {
                 let gone = cur.sh.frame_num.wrapping_sub(m.start) % max;
-                *m = Mend { start: (max - gone) % max, from: m.from.map(|_| i32::MIN), ..*m };
+                *m = Mend { start: (max - gone) % max, from: m.from.map(|_| i32::MIN), at: 0, ..*m };
             }
         }
         self.poc.finish(&cur.sps, &cur.sh, &cur.poc, mmco5, top_after);

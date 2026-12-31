@@ -317,25 +317,49 @@ fn a_gap_before_a_recovery_point_is_mended_by_it() {
     }
 }
 
-/// A film entered at a refresh that does not end: past the length it states, and a margin, its pictures are lost, and the film ends by the bound.
+/// A film entered at a refresh that does not end: its pictures are lost, and the film ends by the bound, where no reference picture comes for longer
+/// than a film may be without one, and where the frame number changes more often than the point states.
 #[test]
 fn a_refresh_without_an_end_is_not_passed_over_for_ever() {
-    let film = |n: i64| {
-        let more = (1..n).map(|k| (k, slice(p(0x01, 5, 9, 9 + k as u32 % 100), Mbs::Copy(4))));
-        std::iter::once((0, [recovery(3), slice(p(0x61, 5, 8, 8), Mbs::One(50, 0))].concat())).chain(more).collect::<Vec<_>>()
-    };
+    let head = || (0, [recovery(3), slice(p(0x61, 5, 8, 8), Mbs::One(50, 0))].concat());
+    // all at one number
+    let film = |n: i64| std::iter::once(head()).chain((1..n).map(|k| (k, slice(p(0x01, 5, 9, 9 + k as u32 % 100), Mbs::Copy(4))))).collect::<Vec<_>>();
     let mut d = decoder();
-    let (shown, failed) = play(&mut d, &film(28));
-    assert_eq!((shown.len(), failed.len(), d.lost_pictures(), d.lead_in_pictures()), (0, 0, 0, 28));
+    let (shown, failed) = play(&mut d, &film(601));
+    assert_eq!((shown.len(), failed.len(), d.lost_pictures(), d.lead_in_pictures()), (0, 0, 0, 601));
     let mut d = decoder();
-    let (shown, failed) = play(&mut d, &film(700));
-    assert_eq!((shown.len(), failed.len(), d.lost_pictures(), d.lead_in_pictures(), d.goes_on()), (0, 672, 672, 28, false));
-    // past the margin the named picture brings the film back all the same
+    let mut f = film(1300);
+    let (shown, failed) = play(&mut d, &f);
+    assert_eq!((shown.len(), failed.len(), d.lost_pictures(), d.lead_in_pictures(), d.goes_on()), (0, 699, 699, 601, false));
+    // past the bound the named picture brings the film back all the same
     let mut d = decoder();
-    let mut f = film(40);
-    f.extend((9..16).map(|k| (100 + k, slice(p(0x61, 5, k as u32, 100 + k as u32), Mbs::One(50, k as u32 % 4)))));
+    f.truncate(610);
+    f.extend((9..16).map(|k| (1000 + k, slice(p(0x61, 5, k as u32, 100 + k as u32), Mbs::One(50, k as u32 % 4)))));
     let (shown, _) = play(&mut d, &f);
-    assert_eq!((shown, d.lead_in_pictures(), d.lost_pictures()), ((111..116).map(|k| (k, 50)).collect(), 28, 14));
+    assert_eq!((shown, d.lead_in_pictures() + d.lost_pictures()), ((1011..1016).map(|k| (k, 50)).collect(), 612));
+    // two numbers in turn, and none a reference: the point states three
+    let mut d = decoder();
+    let f: Vec<_> = std::iter::once(head()).chain((1..1300).map(|k| (k, slice(p(0x01, 5, 8 + k as u32 % 2, 9 + k as u32 % 100), Mbs::Copy(4))))).collect();
+    let _ = play(&mut d, &f);
+    assert_eq!((d.lead_in_pictures(), d.lost_pictures(), d.goes_on()), (603, 697, false));
+}
+
+/// A long refresh with many pictures that are no references between its own is a lead-in to its end, however many those are.
+#[test]
+fn a_long_refresh_is_a_lead_in_to_its_end() {
+    for (count, more) in [(3u32, 9u32), (15, 99), (15, 0)] {
+        let mut f = Vec::new();
+        for n in 0..count + 4 {
+            let part = slice(p(0x61, 5, n, n), if n < 4 { Mbs::One(50, n) } else { Mbs::Copy(4) });
+            f.push((n as i64 * 1000, if n == 0 { [recovery(count), part].concat() } else { part }));
+            f.extend((0..more).map(|k| ((n * 1000 + k + 1) as i64, slice(p(0x01, 5, n + 1, n), Mbs::Copy(4)))));
+        }
+        let mut d = decoder();
+        let (shown, failed) = play(&mut d, &f);
+        assert_eq!((failed.len(), d.lost_pictures(), d.goes_on()), (0, 0, true), "{count} numbers, {more} more each");
+        assert!(shown.len() as u32 >= 4 * (more + 1), "{count} numbers, {more} more each");
+        assert_eq!(d.lead_in_pictures(), (count * (more + 1)) as u64, "{count} numbers, {more} more each");
+    }
 }
 
 /// Nor are pictures that would be shown before a film's entry.
