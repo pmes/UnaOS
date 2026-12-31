@@ -754,3 +754,19 @@ fn e12_an_abandoned_change_leaves_the_mark() {
         assert!(m(&mut fs, src) > m(&mut fs, out));
     }
 }
+
+/// A `touch` whose time took the volume back with the clock is a change that landed: the last time stays back (SR10916).
+#[test]
+fn e12b_a_touch_that_takes_the_volume_back_stays() {
+    let _g = turn();
+    start(3 * 86_400 * S1, true);
+    clock::set_fine_clock_hook(held);
+    let (mut fs, r) = vol();
+    let f = fs.create_file(r, "f".into()).unwrap();
+    set(0);
+    touch(&mut fs, f);
+    HELD.store(true, SeqCst);
+    fs.write_data(f, 0, b"x").unwrap();
+    HELD.store(false, SeqCst);
+    assert_eq!(p(m(&mut fs, f)), "T+0.000000001");
+}

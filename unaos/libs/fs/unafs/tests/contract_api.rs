@@ -177,6 +177,7 @@ const CLASSES: &[(&str, Class)] = &[
     ("catalog_record", Read),
     ("path_of", Read),
     ("stat", Read),
+    ("stamp_of", Read),
     ("version_ledger", Read),
     ("versions", Read),
     ("read_version", Read),
@@ -196,7 +197,7 @@ const CLASSES: &[(&str, Class)] = &[
 
 /// Pinned counts per class: a change here is a deliberate classification, never an accident.
 const PINNED: &[(Class, usize)] =
-    &[(Mutate, 43), (Read, 31), (Accessor, 32), (Config, 9), (Lifecycle, 14), (Trait, 2), (TestOnly, 2), (Resolve, 1)];
+    &[(Mutate, 43), (Read, 32), (Accessor, 32), (Config, 9), (Lifecycle, 14), (Trait, 2), (TestOnly, 2), (Resolve, 1)];
 
 /// UNAFSCONTRACT3 (SR10250): names that must not exist on the type — an instance-level doubt or resolve could hand a
 /// caller another commit's fate as its own (D1); `last_commit` was SR10246's.
@@ -1108,6 +1109,7 @@ fn reads(sc: &Scene, id: u64, ver: u64) -> Vec<(&'static str, ReadOp)> {
         ("catalog_record", Box::new(|fs: &mut UnaFS<Dev>| format!("{:?}", fs.catalog_record()))),
         ("path_of", Box::new(move |fs: &mut UnaFS<Dev>| format!("{:?}", fs.path_of(id)))),
         ("stat", Box::new(move |fs: &mut UnaFS<Dev>| format!("{:?}", fs.stat(id)))),
+        ("stamp_of", Box::new(move |fs: &mut UnaFS<Dev>| format!("{:?}", fs.stamp_of(id).map(|_| ())))), // the time itself is the clock's
         ("version_ledger", Box::new(|fs: &mut UnaFS<Dev>| format!("{:?}", fs.version_ledger().map(|l| l.kept())))),
         ("versions", Box::new(move |fs: &mut UnaFS<Dev>| format!("{:?}", fs.versions(ver)))),
         ("read_version", Box::new(move |fs: &mut UnaFS<Dev>| format!("{:?}", fs.read_version(ver, 0, 0, 1 << 20)))),

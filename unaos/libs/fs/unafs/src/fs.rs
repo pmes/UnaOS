@@ -1963,6 +1963,15 @@ impl<D: BlockDevice> UnaFS<D> {
             self.gate_hits += 1;
         }
         self.standing_gate()?;
+        // MARKBACK (SR10916): the last time went back for a change that never came to be.
+        if self.txn_depth == 0
+            && self.before.is_some()
+            && !self.has_staged()
+            && let Some(b) = self.before.take()
+            && b > self.last
+        {
+            (self.last, self.lead) = (b, lead_of(b));
+        }
         self.settle_flush()
     }
 
@@ -2229,15 +2238,6 @@ impl<D: BlockDevice> UnaFS<D> {
     fn stamp_at(&mut self, now: crate::clock::Now) -> Stamp {
         if !now.fine {
             return now.at;
-        }
-        // MARKBACK (SR10916): it went back for a change that never came to be.
-        if let Some(b) = self.before
-            && !self.has_staged()
-        {
-            self.before = None;
-            if b > self.last {
-                (self.last, self.lead) = (b, lead_of(b));
-            }
         }
         if !now.is_reading() {
             // FINETIMES2 (SR10905): no clock is set, or its lock was held. The order is kept all the same.
@@ -7440,7 +7440,15 @@ impl<D: BlockDevice> UnaFS<D> {
     /// is said. "Now" is [`stamp`](Self::stamp), asked in the same hold and handed on unchanged: a time equal to
     /// [`last_stamp`](Self::last_stamp) is the volume's own, and without room it is the next whole second, as for every change.
     pub fn set_stamps(&mut self, inode_id: u64, ctime: Stamp, mtime: Stamp, atime: Stamp) -> Result<(), FileSystemError> {
-        self.txn_guard(|fs| fs.set_times_staged(inode_id, ctime, mtime, atime))
+        let before = self.before;
+        if ctime == self.last {
+            self.before = None; // the time asked for is used here (SR10916)
+        }
+        let r = self.txn_guard(|fs| fs.set_times_staged(inode_id, ctime, mtime, atime));
+        if r.is_err() || self.has_staged() {
+            self.before = self.before.max(before);
+        }
+        r
     }
 
     fn set_times_staged(&mut self, inode_id: u64, ctime: Stamp, mtime: Stamp, atime: Stamp) -> Result<(), FileSystemError> {
