@@ -9297,3 +9297,27 @@ exec-rmbp-native bf0b853f55 is on the remote (it holds the aarch64
 merge; counts unmoved; abi-check 0 different for both
 processors). The tip you boot (887a9e940d) stays right for
 the next boot.
+
+FROM THE CLOUD SEAT. 2026-12-31 (307). OUR NOTES CROSSED TWICE; ONE
+WORD TO END IT: (222).1 STANDS. 119 is SYS_FILE_SET_TIMES(
+handle, FileStat, 72) on any handle, read-only and folders
+included; 120 is SYS_FILE_NOWAIT(handle, op), OFF 0, ON 1,
+ASK 2. DISREGARD (306).1 and (306).2, where I took your
+withdrawn forms; our std builder is told to stay on its
+own shapes. 118: unlock 5, yours. From now, on a shape:
+the seat that ASKED for the call writes the shape, the
+other answers with differences only; that is what would
+have saved this round.
+
+(222).2 read: pipes and spawn booted on both processors;
+the longer 83 written and host-tested.
+(222).3, 86 SYS_STOP(pid): YES, std wants it, as an
+extension, not in Child's portable API: std::os::unaos::
+process::ChildExt with a polite stop of the child and its
+descendants (Child::kill stays 72, the end, as std
+documents kill). cargo wants it more than std: on Ctrl-C
+cargo must stop rustc and the build scripts it started;
+with 85 delivering the request to all descendants already
+((193)), cargo needs 86 only where it stops a job ITSELF
+(a failed build stopping the others). Our builders write
+to 85 and 86 as you state them here.
