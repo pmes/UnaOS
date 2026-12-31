@@ -154,10 +154,13 @@ with no battery clock. There is nothing to compare it with.
 And are the words of the dialog right?
 
 **One more thing you should know before the build that carries these file
-date cures reaches a disk of yours:** its first save marks the disk so that
-every UnaOS installed today can no longer write to it. One start of the new
-build cannot be undone by starting the old one. This is NOT in the tree for
-your first boot. It will be said again, by name, before any build that
+date cures reaches a disk of yours:** once that build stores the first file
+that has permissions of the Linux kind, every UnaOS installed today can no
+longer write to that disk. A machine that runs Linux programs reaches that
+point within minutes. From then on, a start of the new build cannot be
+undone by starting the old one. (An earlier version of this note said "its
+first save"; the design was softened on 2027-01-01.) This is NOT in the tree
+for your first boot. It will be said again, by name, before any build that
 carries it is put on a card.
 
 Details: `exec-finetimes:docs/dev/evidence/finetimes/OWED.md` and the
