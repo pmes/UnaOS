@@ -67,6 +67,7 @@ pub const SYS_MAP: u64 = 95;
 pub const SYS_UNMAP: u64 = 96;
 pub const SYS_PROTECT: u64 = 97;
 pub const SYS_MAP_FILE: u64 = 98;
+pub const SYS_HOST_NAME: u64 = 99;
 
 /// What `SYS_THREAD_START` reads.
 #[repr(C)]
@@ -98,12 +99,18 @@ pub const QUERY_BOOT_NS: u64 = 1;
 pub const QUERY_PID: u64 = 2;
 /// The calling thread, a number of its own in the whole system.
 pub const QUERY_TID: u64 = 3;
+/// aarch64: what the processor can do, in the bits of Linux's `AT_HWCAP`, and only what programs
+/// may use. `EINVAL` elsewhere.
+pub const QUERY_HWCAP: u64 = 4;
+/// The same of `AT_HWCAP2`.
+pub const QUERY_HWCAP2: u64 = 5;
 
 // Children and pipes.
 pub const SYS_SPAWN_REQ: u64 = 83;
 pub const SYS_PIPE: u64 = 84;
 pub const SYS_STOP_HANDLE: u64 = 85;
 pub const SYS_STOP: u64 = 86;
+pub const SYS_CONSOLE_SIZE: u64 = 88;
 pub const SYS_POLL: u64 = 89;
 pub const SYS_START_INFO: u64 = 117;
 
@@ -172,6 +179,7 @@ pub const START_PROGRAM: u64 = 2;
 pub const START_ARGS: u64 = 3;
 
 // Files and folders.
+pub const SYS_FILE_RENAME_NEW: u64 = 87;
 pub const SYS_FILE_OPEN: u64 = 100;
 pub const SYS_FILE_READ: u64 = 101;
 pub const SYS_FILE_WRITE: u64 = 102;
@@ -377,6 +385,7 @@ pub const EISDIR: i64 = -21;
 pub const EINVAL: i64 = -22;
 pub const ENFILE: i64 = -23;
 pub const EMFILE: i64 = -24;
+pub const ENOTTY: i64 = -25;
 pub const ENOSPC: i64 = -28;
 pub const ESPIPE: i64 = -29;
 pub const EPIPE: i64 = -32;
@@ -441,7 +450,7 @@ pub const GETRANDOM_MAX: usize = 256;
 pub struct FileStat {
     /// `FILE_KIND_FILE` and so on.
     pub kind: u32,
-    /// Which of the times are there (`STAT_HAS_`).
+    /// Which of the times are there, and whether an owner is known (`STAT_HAS_`); `STAT_OWNED`.
     pub flags: u32,
     pub size: u64,
     pub id: u64,
@@ -457,6 +466,9 @@ pub struct FileStat {
 pub const STAT_HAS_MTIME: u32 = 2;
 pub const STAT_HAS_CREATED: u32 = 4;
 pub const STAT_HAS_ACCESSED: u32 = 8;
+pub const STAT_HAS_OWNER: u32 = 16;
+/// The owner is the user the program runs for. Only with `STAT_HAS_OWNER`.
+pub const STAT_OWNED: u32 = 32;
 
 /// What `SYS_FILE_SET_TIMES` reads. Times are as in `FileStat`.
 #[repr(C)]
@@ -492,6 +504,8 @@ pub const CALLS: &[(u64, &str, &[&str])] = &[
     (SYS_PIPE, "SYS_PIPE", &["out"]),
     (SYS_STOP_HANDLE, "SYS_STOP_HANDLE", &[]),
     (SYS_STOP, "SYS_STOP", &["pid"]),
+    (SYS_FILE_RENAME_NEW, "SYS_FILE_RENAME_NEW", &["old", "old_len", "new", "new_len"]),
+    (SYS_CONSOLE_SIZE, "SYS_CONSOLE_SIZE", &["handle"]),
     (SYS_POLL, "SYS_POLL", &["items", "count", "ns"]),
     (SYS_THREAD_PTR, "SYS_THREAD_PTR", &["op", "value"]),
     (SYS_THREAD_START, "SYS_THREAD_START", &["desc", "len"]),
@@ -502,6 +516,7 @@ pub const CALLS: &[(u64, &str, &[&str])] = &[
     (SYS_UNMAP, "SYS_UNMAP", &["addr", "len"]),
     (SYS_PROTECT, "SYS_PROTECT", &["addr", "len", "prot"]),
     (SYS_MAP_FILE, "SYS_MAP_FILE", &["handle", "offset", "len", "prot"]),
+    (SYS_HOST_NAME, "SYS_HOST_NAME", &["buf", "len"]),
     (SYS_FILE_OPEN, "SYS_FILE_OPEN", &["path", "path_len", "flags"]),
     (SYS_FILE_READ, "SYS_FILE_READ", &["handle", "buf", "len", "offset"]),
     (SYS_FILE_WRITE, "SYS_FILE_WRITE", &["handle", "buf", "len", "offset"]),

@@ -22,6 +22,11 @@ pub impl(self) trait MetadataExt {
     /// The file's number on its volume.
     #[stable(feature = "metadata_ext", since = "1.1.0")]
     fn file_id(&self) -> u64;
+
+    /// Whether the file belongs to the user this program runs for, or `None` if its volume keeps
+    /// no owners.
+    #[stable(feature = "metadata_ext", since = "1.1.0")]
+    fn is_owned(&self) -> Option<bool>;
 }
 
 #[stable(feature = "metadata_ext", since = "1.1.0")]
@@ -32,5 +37,9 @@ impl MetadataExt for Metadata {
 
     fn file_id(&self) -> u64 {
         self.as_inner().file_id()
+    }
+
+    fn is_owned(&self) -> Option<bool> {
+        self.as_inner().is_owned()
     }
 }

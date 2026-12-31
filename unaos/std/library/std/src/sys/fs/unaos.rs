@@ -30,6 +30,7 @@ pub struct FileAttr {
     modified: Option<SystemTime>,
     accessed: Option<SystemTime>,
     created: Option<SystemTime>,
+    owned: Option<bool>,
 }
 
 pub struct ReadDir {
@@ -88,6 +89,7 @@ impl From<FileStat> for FileAttr {
             modified: time(STAT_HAS_MTIME, s.modified, s.modified_ns),
             accessed: time(STAT_HAS_ACCESSED, s.accessed, s.accessed_ns),
             created: time(STAT_HAS_CREATED, s.created, s.created_ns),
+            owned: (s.flags & STAT_HAS_OWNER != 0).then_some(s.flags & STAT_OWNED != 0),
         }
     }
 }
@@ -109,6 +111,10 @@ impl FileAttr {
 
     pub fn file_id(&self) -> u64 {
         self.id
+    }
+
+    pub fn is_owned(&self) -> Option<bool> {
+        self.owned
     }
 
     pub fn perm(&self) -> FilePermissions {
@@ -480,16 +486,20 @@ pub fn unlink(p: &Path) -> io::Result<()> {
     cvt(abi::remove(&abs.path)).map(drop)
 }
 
-pub fn rename(old: &Path, new: &Path) -> io::Result<()> {
+fn rename_by(call: fn(&str, &str) -> i64, old: &Path, new: &Path) -> io::Result<()> {
     let (old, new) = (absolute(old)?, absolute(new)?);
     if (old.folder || new.folder) && !stat_abs(&old)?.kind.is_dir() {
         return Err(os_err(ENOTDIR));
     }
-    cvt(abi::rename(&old.path, &new.path)).map(drop)
+    cvt(call(&old.path, &new.path)).map(drop)
 }
 
-pub fn rename_noreplace(_old: &Path, _new: &Path) -> io::Result<()> {
-    unsupported()
+pub fn rename(old: &Path, new: &Path) -> io::Result<()> {
+    rename_by(abi::rename, old, new)
+}
+
+pub fn rename_noreplace(old: &Path, new: &Path) -> io::Result<()> {
+    rename_by(abi::rename_new, old, new)
 }
 
 pub fn rmdir(p: &Path) -> io::Result<()> {

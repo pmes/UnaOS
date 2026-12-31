@@ -8,7 +8,13 @@ Against: rustc 1.101.0-nightly (76456a688 2026-10-25)
 + "unaos-abi",
   "unwind",
   "vex-sdk",
-@@ -387,4 +388,11 @@
+@@ -365,4 +366,5 @@
+  "rustc-std-workspace-alloc",
+  "rustc-std-workspace-core",
++ "unaos-abi",
+ ]
+ 
+@@ -387,4 +389,11 @@
  ]
  
 +[[package]]
@@ -234,6 +240,17 @@ Against: rustc 1.101.0-nightly (76456a688 2026-10-25)
 +    }
      _ => {
          mod unsupported;
+--- a/std/src/sys/net/hostname/mod.rs
++++ b/std/src/sys/net/hostname/mod.rs
+@@ -9,4 +9,8 @@
+         pub use windows::hostname;
+     }
++    target_os = "unaos" => {
++        mod unaos;
++        pub use unaos::hostname;
++    }
+     _ => {
+         mod unsupported;
 --- a/std/src/sys/pal/mod.rs
 +++ b/std/src/sys/pal/mod.rs
 @@ -29,4 +29,8 @@
@@ -437,6 +454,35 @@ Against: rustc 1.101.0-nightly (76456a688 2026-10-25)
 +            target_os = "unaos",
          ) => (1 << 30) - 2,
          any(
+--- a/std_detect/Cargo.toml
++++ b/std_detect/Cargo.toml
+@@ -23,4 +23,7 @@
+ libc = { version = "0.2.0", default-features = false }
+ 
++[target.'cfg(all(target_os = "unaos", target_arch = "aarch64"))'.dependencies]
++unaos-abi = { path = "../unaos-abi", features = ['rustc-dep-of-std'] }
++
+ [features]
+ std_detect_env_override = []
+--- a/std_detect/src/detect/mod.rs
++++ b/std_detect/src/detect/mod.rs
+@@ -78,4 +78,8 @@
+         mod os;
+     }
++    all(target_os = "unaos", target_arch = "aarch64") => {
++        #[path = "os/unaos/mod.rs"]
++        mod os;
++    }
+     _ => {
+         #[path = "os/other.rs"]
+--- a/std_detect/src/detect/os/linux/aarch64.rs
++++ b/std_detect/src/detect/os/linux/aarch64.rs
+@@ -406,4 +406,4 @@
+ 
+ #[cfg(target_endian = "little")]
+-#[cfg(test)]
++#[cfg(all(test, not(target_os = "unaos")))]
+ mod tests;
 --- a/unwind/Cargo.toml
 +++ b/unwind/Cargo.toml
 @@ -20,4 +20,7 @@

@@ -18,10 +18,13 @@
 //!
 //! It writes only in files and a folder of its own name in the current folder and removes them.
 
+#![feature(gethostname, rename_noreplace)]
+
 use std::cell::Cell;
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{self, BufRead, BufReader, ErrorKind, IsTerminal, Read, Seek, SeekFrom, Write};
 use std::net::{Ipv4Addr, Ipv6Addr, Shutdown, TcpListener, TcpStream, ToSocketAddrs, UdpSocket};
+use std::os::unaos::fs::MetadataExt;
 use std::os::unaos::io::{FromRawHandle, HandleExt, IntoRawHandle, OwnedHandle};
 use std::os::unaos::process::{ChildExt, CommandExt};
 use std::path::Path;
@@ -40,19 +43,23 @@ const PIECES: &[(&str, bool, &[&str])] = &[
     ("84 pipe", false, &[PIPE, NO_PROGRAM, INPUT, KILL, OUTPUT, LOUD, BYTES, RANDOM, WHERE, MANY, HANDLES, STOP, HOLD, NO_WAIT]),
     ("85 be asked to stop", false, &[STOP]),
     ("86 ask a child to stop", false, &[STOP]),
+    ("87 rename to a new name only", false, &[RENAME_NEW]),
+    ("88 size of the console", false, &[CONSOLE]),
     ("89 wait for several", false, &[OUTPUT, LOUD, WHERE, NET_TIME]),
     ("91 and 93 threads", false, THREADS),
     ("92 wait on a word", false, &[WAIT]),
     ("94 numbers", false, &[CPUS]),
     ("95 to 97 memory", false, &[THREAD, TLS, DETACH, SYNC, CHANNEL, BIG, EXIT]),
+    ("99 the machine's name", false, &[HOST]),
     ("100 to 105, 108 files", false, FILES),
+    ("104+ and whose a file is", false, &[OWNER]),
     ("106 set the length", false, &[CUT]),
     ("107 to the disk", false, &[TO_DISK]),
     ("109 a second handle", false, &[CLONE, TO_FILE, LOCK, NO_WAIT, NET_CHILD]),
     ("110 list a folder", false, &[LIST, FOLDERS]),
     ("111 and 112 folders", false, &[LIST, FOLDERS, TIMES]),
     ("113 rename", false, &[RENAME, REPLACE]),
-    ("114 remove", false, &[FOLDERS, RENAME, NEW, LOCK]),
+    ("114 remove", false, &[FOLDERS, RENAME, RENAME_NEW, NEW, LOCK]),
     ("115 and 116 current folder", false, &[CHDIR, WHERE]),
     ("117 what a program was started with", false, &[EXE, WHERE, MANY]),
     ("118 lock a file", false, &[LOCK, HOLD]),
@@ -71,6 +78,7 @@ const NO_REQUEST: &str = "invalid argument (os error 22) (InvalidInput)";
 const NO_ROOM: &str = "memory allocation failed because the memory allocator returned an error";
 /// What the child itself says when it cannot find out.
 const NOT_TOLD: &str = "the child was not told";
+const NO_OWNER: &str = "nothing is said of an owner";
 
 fn has(piece: &str, table: bool) -> bool {
     match std::env::args().nth(2).as_deref() {
@@ -94,6 +102,7 @@ fn known(check: &str) -> Option<&'static str> {
         WHERE if !["82", "83", "84", "89", "100"].iter().any(|n| lacks(n)) => Some(NOT_TOLD),
         HANDLES if !["83", "84", "100"].iter().any(|n| lacks(n)) => Some(NO_REQUEST),
         MANY if !["83", "84", "100"].iter().any(|n| lacks(n)) => Some(NOT_TOLD),
+        OWNER if !lacks("100") => Some(NO_OWNER),
         _ => Some(NO_CALL),
     }
 }
@@ -141,6 +150,8 @@ const NEW: &str = "fs: create_new refuses a file that is there";
 const LIST: &str = "fs: read_dir";
 const RENAME: &str = "fs: rename, then remove";
 const REPLACE: &str = "fs: rename replaces a file that is there";
+const RENAME_NEW: &str = "fs: rename_noreplace, which replaces nothing";
+const OWNER: &str = "fs: whose a file is";
 const FOLDERS: &str = "fs: make and remove folders";
 const CUT: &str = "fs: cut a file short";
 const TO_DISK: &str = "fs: sync_all";
@@ -152,6 +163,8 @@ const SEEK: &str = "fs: seek, append, grow, metadata";
 const MISSING: &str = "fs: a missing file is NotFound";
 const CHDIR: &str = "env: set_current_dir";
 const EXE: &str = "env: current_exe";
+const CONSOLE: &str = "io: the size of a terminal, and of a file";
+const HOST: &str = "net: the machine has a name";
 const PIPE: &str = "io: pipe";
 const NO_WAIT: &str = "io: a pipe that does not wait";
 const NO_PROGRAM: &str = "process: a missing program is NotFound";
@@ -185,7 +198,8 @@ const THREADS: &[&str] = &[THREAD, TLS, DETACH, SYNC, CHANNEL, EXIT];
 const FILES: &[&str] = &[
     READ, SEEK, NEW, LIST, RENAME, REPLACE, FOLDERS, CUT, TO_DISK, CLONE, MISSING, PIPE, INPUT, OUTPUT, LOUD, TO_FILE,
     WHERE, BYTES, RANDOM, NO_PROGRAM, EXE, MANY,
-    LOCK, TIMES, NO_WAIT, HANDLES, STOP, HOLD, TCP4, TCP6, NET_TIME, NET_CHILD,
+    LOCK, TIMES, NO_WAIT, HANDLES, STOP, HOLD, TCP4, TCP6, REFUSED, NET_TIME, NET_OPTIONS,
+    NET_CHILD, RENAME_NEW, OWNER, CONSOLE,
 ];
 const NETS: &[&str] = &[TCP4, TCP6, REFUSED, UDP, NET_TIME, NET_OPTIONS, NET_GROUP, NET_CHILD];
 const CHILDREN: &[&str] = &[
@@ -220,6 +234,8 @@ fn main() -> ExitCode {
         (LIST, &listing),
         (RENAME, &rename_remove),
         (REPLACE, &rename_over),
+        (RENAME_NEW, &rename_new),
+        (OWNER, &owner),
         (FOLDERS, &folder),
         (CUT, &cut),
         (TO_DISK, &to_disk),
@@ -229,6 +245,7 @@ fn main() -> ExitCode {
         (MISSING, &|| missing(&child)),
         (CHDIR, &chdir),
         (EXE, &exe),
+        (CONSOLE, &console),
         (PIPE, &pipe),
         (NO_WAIT, &no_wait),
         (NO_PROGRAM, &|| no_program(&child)),
@@ -255,6 +272,7 @@ fn main() -> ExitCode {
         (NET_TIME, &net_time),
         (NET_OPTIONS, &net_options),
         (NET_GROUP, &group),
+        (HOST, &host),
         (NET_NAMES, &names),
         (NET_CHILD, &|| net_child(&child)),
         ("time: SystemTime is after 2025", &system_time),
@@ -635,6 +653,32 @@ fn rename_over() -> Outcome {
     Ok(())
 }
 
+fn rename_new() -> Outcome {
+    let _clean = Clean;
+    fs::write(MOVED, "").map_err(said)?;
+    fs::remove_file(MOVED).map_err(said)?;
+    fs::write(FILE, TEXT).map_err(said)?;
+    fs::rename_noreplace(FILE, MOVED).map_err(said)?;
+    same!(fs::exists(FILE).map_err(said)?, false);
+    fs::write(FILE, "new").map_err(said)?;
+    let here = std::env::current_dir().map_err(said)?;
+    for (from, to) in [(FILE, Path::new(MOVED)), (FILE, Path::new(FILE)), (FILE, &here)] {
+        let refused = fs::rename_noreplace(from, to).map_err(|e| e.kind());
+        same!(refused, Err(ErrorKind::AlreadyExists));
+    }
+    same!(fs::read_to_string(FILE).map_err(said)?, "new");
+    same!(fs::read_to_string(MOVED).map_err(said)?, TEXT);
+    Ok(())
+}
+
+/// The current folder is the user's home, and what the user makes is the user's.
+fn owner() -> Outcome {
+    let _clean = Clean;
+    fs::write(FILE, TEXT).map_err(said)?;
+    same!(fs::metadata(FILE).map_err(said)?.is_owned().ok_or(NO_OWNER)?, true);
+    Ok(())
+}
+
 fn folder() -> Outcome {
     let _clean = Clean;
     let inner = Path::new(FOLDER).join("a/b");
@@ -763,6 +807,23 @@ fn chdir() -> Outcome {
 fn exe() -> Outcome {
     let exe = std::env::current_exe().map_err(said)?;
     same!(exe.is_absolute() && fs::metadata(&exe).map_err(said)?.is_file(), true);
+    Ok(())
+}
+
+/// Where the output is not the console, a size of it would be a lie.
+fn console() -> Outcome {
+    let _clean = Clean;
+    let f = File::create(FILE).map_err(said)?;
+    let size = f.terminal_size().map(drop);
+    if size.as_ref().is_err_and(|e| e.raw_os_error() != Some(25)) {
+        return size.map_err(said);
+    }
+    same!(size.is_ok(), false);
+    let out = io::stdout();
+    same!(out.terminal_size().is_ok(), out.is_terminal());
+    if let Ok(size) = out.terminal_size() {
+        println!("      {size:?}");
+    }
     Ok(())
 }
 
@@ -1035,12 +1096,15 @@ fn hold(program: &str) -> Outcome {
     f.lock().map_err(said)
 }
 
-/// Both ends of a connection in this program. No second thread: a connection waits for `accept`.
+/// Both ends of a connection in this program, after a byte has gone through it. No second thread: a connection waits
+/// for `accept`.
 fn connected(ip: impl Into<std::net::IpAddr>) -> io::Result<(TcpListener, TcpStream, TcpStream)> {
     let l = TcpListener::bind((ip.into(), 0))?;
-    let ours = TcpStream::connect(l.local_addr()?)?;
-    let (theirs, from) = l.accept()?;
+    let mut ours = TcpStream::connect(l.local_addr()?)?;
+    let (mut theirs, from) = l.accept()?;
     assert_eq!(from, ours.local_addr()?);
+    ours.write_all(b"!")?;
+    theirs.read_exact(&mut [0])?;
     Ok((l, ours, theirs))
 }
 
@@ -1064,7 +1128,7 @@ fn tcp(ip: impl Into<std::net::IpAddr>) -> Outcome {
 }
 
 fn refused() -> Outcome {
-    let l = TcpListener::bind("127.0.0.1:0").map_err(said)?;
+    let (l, ..) = connected(Ipv4Addr::LOCALHOST).map_err(said)?;
     let at = l.local_addr().map_err(said)?;
     let kind = |r: io::Result<TcpListener>| r.map(drop).map_err(|e| e.kind());
     same!(kind(TcpListener::bind(at)), Err(ErrorKind::AddrInUse));
@@ -1141,6 +1205,14 @@ fn group() -> Outcome {
     s.leave_multicast_v4(&all, &here).map_err(said)?;
     let again = s.leave_multicast_v4(&all, &here).map_err(|e| e.kind());
     same!(again, Err(ErrorKind::AddrNotAvailable));
+    Ok(())
+}
+
+fn host() -> Outcome {
+    let name = std::net::hostname().map_err(said)?;
+    println!("      {name:?}");
+    same!((1..=253).contains(&name.len()), true);
+    same!(name.to_str().is_some(), true);
     Ok(())
 }
 

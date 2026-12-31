@@ -65,6 +65,7 @@ pub fn format_error(code: io::RawOsError, f: &mut fmt::Formatter<'_>) -> fmt::Re
         abi::EXDEV => "on another volume",
         abi::ESPIPE => "it has no position",
         abi::EMFILE => "too many open handles",
+        abi::ENOTTY => "not the console",
         abi::ETIMEDOUT => "timed out",
         abi::EINVAL => "invalid argument",
         abi::ENOSPC => "the volume is full",

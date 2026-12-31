@@ -192,13 +192,13 @@ impl Command {
         let pid = cvt(unsafe {
             abi::spawn(&SpawnReq {
                 path: spawn_arg(path.as_bytes()),
-                args: args.as_ptr() as u64,
+                args: args.as_ptr().expose_provenance() as u64,
                 args_len: args.len() as u64,
-                env: vars.as_ptr() as u64,
+                env: vars.as_ptr().expose_provenance() as u64,
                 env_len: vars.len() as u64,
                 cwd: spawn_arg(cwd.as_bytes()),
                 stdio: [stdin.child, stdout.child, stderr.child],
-                extra: extra.as_ptr() as u64,
+                extra: extra.as_ptr().expose_provenance() as u64,
                 extra_len: extra.len() as u64,
             })
         })?;
@@ -208,7 +208,7 @@ impl Command {
 }
 
 fn spawn_arg(b: &[u8]) -> SpawnArg {
-    SpawnArg { ptr: b.as_ptr() as u64, len: b.len() as u64 }
+    SpawnArg { ptr: b.as_ptr().expose_provenance() as u64, len: b.len() as u64 }
 }
 
 fn spawn_args(all: &[OsString]) -> io::Result<Vec<SpawnArg>> {

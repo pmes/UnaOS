@@ -89,6 +89,13 @@ pub fn poll(items: &mut [PollItem], timeout: u64) -> i64 {
     unsafe { call::<SYS_POLL, 3>([items.as_mut_ptr() as u64, items.len() as u64, timeout]) }
 }
 
+/// How many characters the console has in a line, and in the upper half how many lines; 0 is not
+/// known. `ENOTTY` if `handle` is not the console.
+pub fn console_size(handle: u64) -> i64 {
+    // SAFETY: no pointers.
+    unsafe { call::<SYS_CONSOLE_SIZE, 1>([handle]) }
+}
+
 /// What the program was started with (`START_`). The whole length, of which `out` gets what it
 /// holds.
 pub fn start_info(what: u64, out: &mut [u8]) -> i64 {
@@ -130,6 +137,12 @@ pub fn get_random(out: &mut [u8]) -> i64 {
 pub fn who_am_i(out: &mut [u8]) -> i64 {
     // SAFETY: `out` is writable for its length.
     unsafe { call::<SYS_WHOAMI, 2>([out.as_mut_ptr() as u64, out.len() as u64]) }
+}
+
+/// The machine's name, never empty. The whole length, of which `out` gets what it holds.
+pub fn host_name(out: &mut [u8]) -> i64 {
+    // SAFETY: `out` is writable for its length.
+    unsafe { call::<SYS_HOST_NAME, 2>([out.as_mut_ptr() as u64, out.len() as u64]) }
 }
 
 // ---- threads and memory ----
@@ -378,19 +391,23 @@ pub fn set_cwd(path: &str) -> i64 {
     path_call::<SYS_FOLDER_SET>(path)
 }
 
+fn rename_call<const N: u64>(from: &str, to: &str) -> i64 {
+    // SAFETY: both are readable for their lengths.
+    unsafe {
+        call::<N, 4>([from.as_ptr() as u64, from.len() as u64, to.as_ptr() as u64, to.len() as u64])
+    }
+}
+
 /// Rename, in one step. A file `to` is replaced, and so is an empty folder by a folder. A name
 /// renamed to itself stays.
 pub fn rename(from: &str, to: &str) -> i64 {
-    let (f, t) = (from.as_bytes(), to.as_bytes());
-    // SAFETY: both are readable for their lengths.
-    unsafe {
-        call::<SYS_PATH_RENAME, 4>([
-            f.as_ptr() as u64,
-            f.len() as u64,
-            t.as_ptr() as u64,
-            t.len() as u64,
-        ])
-    }
+    rename_call::<SYS_PATH_RENAME>(from, to)
+}
+
+/// Rename, unless there is anything named `to`, `from` itself included: then `EEXIST`, and nothing
+/// changes. Nothing can take the name between the look and the renaming.
+pub fn rename_new(from: &str, to: &str) -> i64 {
+    rename_call::<SYS_FILE_RENAME_NEW>(from, to)
 }
 
 // ---- sockets ----
