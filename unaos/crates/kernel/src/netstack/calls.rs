@@ -13,13 +13,19 @@ use core::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV6};
 use una_abi::*;
 
 use super::sock::{Id, Look, Mark, PIECE};
-use super::{now_ms, with, Stack};
+use super::{leave, now_ms, with, Stack};
 use crate::childio;
 use crate::handle::{self, Caller, Object, ObjectRef, Using};
 use crate::usermem;
 
 /// A socket. All handles of it, in whatever program, are this one object; it goes with the last.
-pub struct NetSocket(Id, Arc<Mark>);
+pub struct NetSocket(pub(super) Id, pub(super) Arc<Mark>);
+
+impl NetSocket {
+    pub(super) fn new(id: Id, mark: Arc<Mark>) -> NetSocket {
+        NetSocket(id, mark)
+    }
+}
 
 impl Drop for NetSocket {
     /// Interrupts may be masked and nothing may wait: the stack closes the socket at the next chance it has.
@@ -110,10 +116,17 @@ impl NetSocket {
             }
             return wait(c, id, NET_OPT_WRITE_TIMEOUT, EAGAIN, |s| s.write(id, data));
         }
-        wait(c, id, NET_OPT_WRITE_TIMEOUT, EAGAIN, |s| {
-            let to = to.or_else(|| s.peer(id)).ok_or(EDESTADDRREQ)?;
-            s.send(id, to, data)
-        })
+        let to = match to {
+            Some(to) => to,
+            None => with(|s| s.peer(id)).ok_or(EDESTADDRREQ)?,
+        };
+        while let Some(at) = with(|s| s.leaves(id, to))? {
+            let Some(ask) = leave::may(c, at, false)? else { break };
+            on(id, |s| s.sock(id).map(|s| s.asking = Some(ask)))?;
+            // The answer, then the question again: it may be another.
+            wait(c, id, NET_OPT_WRITE_TIMEOUT, EAGAIN, |s| Ok(s.sock(id)?.asking.is_none().then_some(())))?;
+        }
+        wait(c, id, NET_OPT_WRITE_TIMEOUT, EAGAIN, |s| s.send(id, to, data))
     }
 
     fn connect(&self, c: &Caller, to: Option<SocketAddr>) -> Result<(), i64> {
@@ -122,7 +135,11 @@ impl NetSocket {
             return on(id, |s| s.connect_datagram(id, to));
         }
         let to = to.ok_or(EINVAL)?;
-        on(id, |s| s.connect(id, to))?;
+        let asking = match with(|s| s.leaves(id, to))? {
+            Some(at) => leave::may(c, at, true)?,
+            None => None,
+        };
+        on(id, |s| s.connect(id, to, asking))?;
         match wait(c, id, NET_OPT_WRITE_TIMEOUT, EINPROGRESS, |s| s.connected(id)) {
             Err(EAGAIN) if c.nowait => Err(EINPROGRESS), // else it is known by now how it went
             r => r,
@@ -353,9 +370,9 @@ fn fulfil(nr: u64, [a0, a1, a2, a3]: [u64; 4], c: &Caller) -> Result<i64, i64> {
             let (group, at) = (address(&g.group)?.ok_or(EINVAL)?.ip(), address(&g.iface)?);
             on(id, |s| {
                 let iface = match (group, at.map(|a| a.ip())) {
-                    (IpAddr::V6(_), _) => if g.iface.scope == 0 { s.first_iface() } else { g.iface.scope },
+                    (IpAddr::V6(_), _) => if g.iface.scope == 0 { s.first_iface(true) } else { g.iface.scope },
                     (_, Some(IpAddr::V4(ip))) if !ip.is_unspecified() => s.iface_of(ip.into()).ok_or(EADDRNOTAVAIL)?,
-                    _ => s.first_iface(),
+                    _ => s.first_iface(false),
                 };
                 s.group(id, a1, group, iface)
             })

@@ -766,12 +766,20 @@ fn net_app_of(row: usize) -> Option<String> {
     if p.is_empty() { None } else { Some(String::from(p)) }
 }
 
+/// Who asks to reach the network from `row`: the program's name, and the owner of its windows.
+#[cfg(all(feature = "smolnet", target_arch = "x86_64"))]
+pub fn net_who(row: usize) -> Option<(String, u64)> {
+    let app = net_app_of(row)?;
+    net_path_note(&app);
+    Some((app, row as u64 + 1))
+}
+
 /// THE door's check (x86 `sys_connect` with `stream`, `sys_sendto` without): `Ok` = the stack may be entered;
 /// `Err(-EPERM)` = refused; `Err(-EINPROGRESS | -EAGAIN)` = asking, nothing queued, ring 3 polls again.
 #[cfg(all(feature = "smolnet", target_arch = "x86_64"))]
 pub fn net_gate(row: usize, ip: [u8; 4], port: u16, stream: bool) -> Result<(), i64> {
     let Some(app) = net_app_of(row) else { return Ok(()) }; net_path_note(&app); // GRANTNAMES (B742): the program's own path off its args page, for Settings > Privacy's volume (in-place fold, code before this comment)
-    let task = crate::arch::sched::current_id().unwrap_or(0);
+    let task = crate::arch::sched::program_id();
     net_gate_for(&app, task, row as u64 + 1, ip, port, stream)
 }
 
@@ -856,6 +864,7 @@ fn net_answer(ok: bool) {
         r.push((a.task, a.app.clone(), word == "always" || word == "once"));
     }
     *NET_ASKING.lock() = None; // last: a poll before this waits, and one after it finds the answer
+    crate::netstack::leave::answered();
     serial_println!("[netgrant] answer={} app={} dst={} kept={}", word, a.app, a.dst, kept as u8);
 }
 
@@ -929,12 +938,18 @@ pub fn net_asking_dst() -> Option<String> {
     NET_ASKING.try_lock()?.as_ref().map(|a| a.dst.clone())
 }
 
+/// Who asks to reach the network from address space `row`: the program's name, and the owner of its windows.
+#[cfg(all(feature = "net6", target_arch = "aarch64"))]
+pub fn net_who(row: usize) -> Option<(String, u64)> {
+    Some((net_app_of_asid(row as u64)?, row as u64))
+}
+
 /// THE door's check on aarch64 (`net6_sys_connect` with `stream`, `net6_sys_sendto` without), for the caller's `asid`:
 /// `Ok` = the stack may be entered; `Err(-EPERM)` refused; `Err(-EINPROGRESS | -EAGAIN)` asking, nothing queued.
 #[cfg(all(feature = "net6", target_arch = "aarch64"))]
 pub fn net_gate_asid(asid: u64, ip: [u8; 4], port: u16, stream: bool) -> Result<(), i64> {
     let Some(app) = net_app_of_asid(asid) else { return Ok(()) };
-    let task = crate::arch::sched::current_id().unwrap_or(0);
+    let task = crate::arch::sched::program_id();
     net_gate_for(&app, task, asid, ip, port, stream)
 }
 

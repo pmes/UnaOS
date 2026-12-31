@@ -9,24 +9,30 @@
 //! that its last handle is gone. No driver runs under the lock: packets wait in queues (`dev.rs`).
 //!
 //! **One task moves everything.** `net-stack` ([`task`]) sleeps on [`BELL`] until a call queued something, or until the time smoltcp
-//! named. A call only changes its socket and rings.
+//! named. A call only changes its socket and rings. It alone reads and writes the card (`wire.rs`).
 //!
 //! **Waking.** Who waits for a socket is on it, as a row of `childio`. After every change [`Stack::publish`] looks which of
 //! `POLL_READ`, `POLL_WRITE`, `POLL_END` the socket gained, and wakes them for it.
 
 pub mod calls;
 mod dev;
-mod names;
+pub mod kernel;
+pub mod lease;
+pub mod leave;
+pub mod names;
 mod sock;
+pub mod old;
+pub mod wire;
 
 use alloc::boxed::Box;
+use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 use core::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use core::sync::atomic::{fence, AtomicBool, AtomicU32, AtomicU64, Ordering::*};
 
 use smoltcp::iface::{Config, Interface, SocketHandle, SocketSet};
 use smoltcp::socket::tcp::{self, State};
-use smoltcp::socket::Socket;
+use smoltcp::socket::{udp, Socket};
 use smoltcp::time::{Duration, Instant};
 use smoltcp::wire::{HardwareAddress, IpAddress, IpCidr};
 use una_abi::*;
@@ -34,6 +40,7 @@ use una_abi::*;
 use crate::childio::{self, Rows};
 use crate::arch::IrqMask;
 use crate::arch::sched::FutexWait;
+use crate::frames::Run;
 use crate::sync::{Mutex, MutexGuard};
 use crate::usermem::{self, Ask, Pool, What};
 use sock::{Id, Sock};
@@ -42,6 +49,12 @@ use sock::{Id, Sock};
 const AT_ONCE: usize = 16;
 /// How often a wait that smoltcp has no timer for is looked at (a connect's limit, a goodbye).
 const LOOK_MS: u64 = 250;
+/// How often the card is looked at while it is used: just now, or not for a while; and while it is not.
+const CARD_MS: u64 = 1;
+const CARD_QUIET_MS: u64 = 25;
+const CARD_IDLE_MS: u64 = 250;
+/// Is there a card, or another one?
+const CARD_NEW_MS: u64 = 1_000;
 /// smoltcp reads and writes packets on it. Deeper than a plain task's.
 const TASK_STACK: usize = 64 * 1024;
 
@@ -65,8 +78,9 @@ static TASK: AtomicBool = AtomicBool::new(false);
 pub enum On {
     /// The machine itself.
     Own,
+    /// The network card. There is none until a driver has one, and then for good.
+    Wire,
 }
-const LINKS: [On; 1] = [On::Own];
 
 struct Link {
     iface: Interface,
@@ -85,11 +99,21 @@ struct Orphan {
     _charge: Charge,
 }
 
+/// Datagrams a closed socket had sent, on their way to the card.
+struct Leaving {
+    h: SocketHandle,
+    until: u64,
+    _charge: Charge,
+}
+
 pub struct Stack {
     own: Link,
+    wire: Option<wire::Wire>,
     socks: Vec<Option<Box<Sock>>>,
     serial: u64,
     orphans: Vec<Orphan>,
+    leaving: Vec<Leaving>,
+    echoes: Vec<kernel::Echo>,
     /// Who is woken once the lock is free.
     woken: Rows,
     rung: bool,
@@ -100,28 +124,50 @@ pub struct Charge {
     slot: usize,
     sgen: u64,
     bytes: u64,
+    pool: Pool,
+    /// The pages themselves, for a connection's buffers.
+    pages: Option<Run>,
 }
 
 impl Charge {
     pub fn new(slot: usize, bytes: usize) -> Result<Charge, i64> {
-        let ask = Ask { slot, pool: Pool::Heap, bytes: bytes as u64, kernel_extra: 0, limit: u64::MAX, what: What::Table };
+        Self::of(slot, bytes, Pool::Heap)
+    }
+
+    fn of(slot: usize, bytes: usize, pool: Pool) -> Result<Charge, i64> {
+        let ask = Ask { slot, pool, bytes: bytes as u64, kernel_extra: 0, limit: u64::MAX, what: What::Table };
         let grant = usermem::ask(ask).map_err(|_| ENOMEM)?;
         let sgen = grant.sgen();
         usermem::commit(grant);
-        Ok(Charge { slot, sgen, bytes: bytes as u64 })
+        Ok(Charge { slot, sgen, bytes: bytes as u64, pool, pages: None })
     }
 
     /// More for the program of `self`. When it has ended, its successor in the slot pays nothing: the kernel does.
     pub fn more(&self, bytes: usize) -> Result<Charge, i64> {
-        let c = Charge::new(self.slot, bytes)?;
-        if c.sgen == self.sgen { Ok(c) } else { Charge::new(usize::MAX, bytes) }
+        self.more_of(bytes, Pool::Heap)
+    }
+
+    fn more_of(&self, bytes: usize, pool: Pool) -> Result<Charge, i64> {
+        let c = Charge::of(self.slot, bytes, pool)?;
+        if c.sgen == self.sgen { Ok(c) } else { Charge::of(usize::MAX, bytes, pool) }
     }
 }
 
 impl Drop for Charge {
     fn drop(&mut self) {
-        usermem::release_from(self.slot, self.sgen, Pool::Heap, What::Table, self.bytes);
+        if let Some(r) = self.pages.take() {
+            crate::frames::free_run(r);
+        }
+        usermem::release_from(self.slot, self.sgen, self.pool, What::Table, self.bytes);
     }
+}
+
+/// What the last connection's end put on its program's books, in bytes (the witness's).
+pub static END_COST: AtomicU64 = AtomicU64::new(0);
+
+/// Connections whose program closed them and that still hold their buffers.
+pub fn parting() -> usize {
+    with(|s| s.parting())
 }
 
 /// Sockets there are that somebody has a handle of.
@@ -184,6 +230,7 @@ fn run_on<R>(mut g: Held, most: &AtomicU64, f: impl FnOnce(&mut Stack) -> R) -> 
     leave(g);
     most.fetch_max(crate::arch::boot_ns().saturating_sub(t), Relaxed);
     childio::wake(&woken);
+    kernel::changed();
     if rung {
         ring();
     }
@@ -213,7 +260,7 @@ pub fn ring() {
 }
 
 /// Start the task that moves the packets, once.
-fn begin() {
+pub fn begin() {
     if TASK.swap(true, AcqRel) {
         return;
     }
@@ -232,19 +279,73 @@ fn begin() {
 }
 
 fn task(_: usize) {
+    let (mut buf, mut out) = (Vec::new(), VecDeque::new());
+    let (mut mac, mut looked, mut used) = (None, None, 0);
     loop {
         let seen = BELL.load(Acquire);
+        let t = now_ms();
+        if looked.is_none_or(|at| t >= at + CARD_NEW_MS) {
+            (mac, looked) = (wire::mac().filter(|_| crate::boot::services_gate("net")), Some(t));
+        }
+        let came = wire::receive(AT_ONCE, &mut buf);
+        let more = came.len() == AT_ONCE;
+        if !came.is_empty() {
+            used = t;
+        }
         // Whoever else has the lock is a call: masked on another core, and done in a moment.
-        let until = match run_on(STACK.lock(), &TURN_MOST, Stack::run) {
-            Some(0) => {
-                crate::arch::sched::yield_now();
-                continue;
+        let (next, uses, asks) = run_on(STACK.lock(), &TURN_MOST, |s| {
+            s.card(mac, came);
+            let next = s.run();
+            if let Some(w) = s.wire.as_mut().filter(|_| out.is_empty()) {
+                core::mem::swap(&mut out, &mut w.link.dev.tx);
             }
-            Some(ms) => now_ms() + ms,
+            (next, s.uses_card(), s.questions())
+        });
+        if !out.is_empty() {
+            used = t;
+        }
+        let stuck = !wire::send(&mut out);
+        let card = match uses {
             None => crate::futex::NEVER,
+            Some(_) if stuck => CARD_MS,
+            Some(false) => CARD_IDLE_MS,
+            Some(true) if t < used + 1_000 => CARD_MS,
+            Some(true) => CARD_QUIET_MS,
         };
+        let mut wait = next.unwrap_or(crate::futex::NEVER).min(card);
+        if !asks.is_empty() {
+            wait = wait.min(LOOK_MS); // another question may be on the screen first
+            for (id, ask) in asks {
+                match ask.again() {
+                    Ok(false) => {}
+                    r => {
+                        run_on(STACK.lock(), &TURN_MOST, |s| s.told(id, r.map(|_| ())));
+                        wait = 0;
+                    }
+                }
+            }
+        }
+        // Without a tick (Orin, QEMU `virt`) no sleep ends by itself, and this core has nothing better to do.
+        if more || wait == 0 || wait != crate::futex::NEVER && uses != Some(false) && !ticks() {
+            crate::arch::sched::yield_now();
+            continue;
+        }
+        let until = now_ms().saturating_add(wait);
         crate::arch::sched::futex_wait_until(word_key(&BELL), BELL.as_ptr() as u64, seen, until);
     }
+}
+
+/// `tests netlock`: the stack is held as the task holds it, while `f` runs.
+#[cfg(feature = "witness")]
+pub fn hold(f: impl FnOnce()) {
+    run_on(STACK.lock(), &AtomicU64::new(0), |_| f());
+}
+
+fn ticks() -> bool {
+    #[cfg(target_arch = "aarch64")]
+    return crate::arch::timer::is_live();
+    #[cfg(target_arch = "x86_64")]
+    true
 }
 
 /// Is it this machine under one of its names? [`Stack::is_own`] knows its address on the network too.
@@ -268,6 +369,15 @@ fn random(n: u32) -> u32 {
     u32::from_le_bytes(b) % n
 }
 
+/// For an interface whose first sequence numbers nobody can guess.
+fn seeded(addr: HardwareAddress) -> Config {
+    let mut config = Config::new(addr);
+    let mut seed = [0; 8];
+    crate::rand::drbg_fill(&mut seed);
+    config.random_seed = u64::from_le_bytes(seed);
+    config
+}
+
 impl Link {
     fn tcp(&mut self, h: SocketHandle) -> &mut tcp::Socket<'static> {
         self.set.get_mut(h)
@@ -286,23 +396,56 @@ impl Link {
 impl Stack {
     fn new() -> Stack {
         let mut dev = dev::Queue::own();
-        let mut config = Config::new(HardwareAddress::Ip);
-        let mut seed = [0; 8];
-        crate::rand::drbg_fill(&mut seed);
-        config.random_seed = u64::from_le_bytes(seed); // the first sequence numbers come of it
-        let mut iface = Interface::new(config, &mut dev, now());
+        let mut iface = Interface::new(seeded(HardwareAddress::Ip), &mut dev, now());
         iface.update_ip_addrs(|a| {
             let _ = a.push(IpCidr::new(IpAddress::v4(127, 0, 0, 1), 8));
             let _ = a.push(IpCidr::new(IpAddress::from(IpAddr::V6(Ipv6Addr::LOCALHOST)), 128));
         });
         let own = Link { iface, set: SocketSet::new(Vec::new()), dev };
-        Stack { own, socks: Vec::new(), serial: 0, orphans: Vec::new(), woken: Rows::new(), rung: false }
+        Stack { own, wire: None, socks: Vec::new(), serial: 0, orphans: Vec::new(), leaving: Vec::new(), echoes: Vec::new(), woken: Rows::new(), rung: false }
     }
 
-    /// Close the sockets whose last handle is gone.
+    /// The card, and what came in there.
+    fn card(&mut self, mac: Option<[u8; 6]>, came: Vec<Vec<u8>>) {
+        let Some(mac) = mac else { return };
+        match &mut self.wire {
+            Some(w) => w.card(mac),
+            None => {
+                self.wire = Some(wire::Wire::new(mac, now()));
+                self.first_lease();
+            }
+        }
+        if let Some(w) = &mut self.wire {
+            w.link.dev.rx.extend(came);
+        }
+    }
+
+    /// Connections that say goodbye without a socket.
+    pub fn parting(&self) -> usize {
+        self.orphans.len()
+    }
+
+    /// Does anybody wait for the card? `None`: there is none.
+    fn uses_card(&self) -> Option<bool> {
+        let w = self.wire.as_ref()?;
+        let asks = w.config.is_none() && w.dhcp.is_some();
+        Some(asks || !self.echoes.is_empty() || !self.leaving.is_empty() || self.orphans.iter().any(|o| o.on == On::Wire) || self.socks.iter().flatten().any(|s| s.on_wire()))
+    }
+
+    fn links(&self) -> impl Iterator<Item = On> + use<> {
+        [Some(On::Own), self.wire.is_some().then_some(On::Wire)].into_iter().flatten()
+    }
+
+    fn config(&self) -> Option<wire::Config> {
+        self.wire.as_ref()?.config
+    }
+
+    /// Close the sockets whose last handle is gone, and the kernel's own whose task was ended with them.
     fn reap(&mut self) {
+        let t = now_ms();
+        let over = |s: &sock::Sock| s.mark.gone.load(Acquire) || matches!(s.mark.until.load(Relaxed), u if u != 0 && t >= u);
         for i in 0..self.socks.len() {
-            if let Some(id) = self.socks[i].as_ref().filter(|s| s.mark.gone.load(Acquire)).map(|s| Id(i, s.serial)) {
+            if let Some(id) = self.socks[i].as_ref().filter(|s| over(s)).map(|s| Id(i, s.serial)) {
                 self.close(id);
             }
         }
@@ -311,30 +454,41 @@ impl Stack {
     fn link(&mut self, on: On) -> &mut Link {
         match on {
             On::Own => &mut self.own,
+            On::Wire => match &mut self.wire {
+                Some(w) => &mut w.link,
+                None => unreachable!(), // nothing is on it before it is there, and it stays
+            },
         }
     }
 
     /// An address of this machine, which a packet reaches without a network.
     pub fn is_own(&self, ip: IpAddr) -> bool {
-        is_self(ip)
+        is_self(ip) || self.config().is_some_and(|c| ip == c.ip)
     }
 
     /// The interface a group is heard on when the program does not say.
-    fn first_iface(&self) -> u32 {
-        NET_IFACE_SELF
+    fn first_iface(&self, v6: bool) -> u32 {
+        if v6 || self.config().is_none() { NET_IFACE_SELF } else { NET_IFACE_WIRE }
     }
 
     /// The number of the interface that has the address `ip`.
     fn iface_of(&self, ip: IpAddr) -> Option<u32> {
-        ip.is_loopback().then_some(NET_IFACE_SELF)
+        if ip.is_loopback() {
+            return Some(NET_IFACE_SELF);
+        }
+        self.config().filter(|c| ip == c.ip).map(|_| NET_IFACE_WIRE)
     }
 
     /// The link that leads to `ip`, and the address a packet to it comes from.
     fn way(&self, ip: IpAddr) -> Result<(On, IpAddr), i64> {
         match ip {
-            _ if !self.is_own(ip) => Err(ENETUNREACH),
-            IpAddr::V4(_) => Ok((On::Own, Ipv4Addr::LOCALHOST.into())),
-            IpAddr::V6(_) => Ok((On::Own, ip)),
+            IpAddr::V4(v4) if v4.is_loopback() || v4.is_unspecified() => Ok((On::Own, Ipv4Addr::LOCALHOST.into())),
+            _ if self.is_own(ip) => Ok((On::Own, ip)),
+            IpAddr::V4(v4) => match self.config() {
+                Some(c) if v4.is_broadcast() || c.next_hop(v4).is_some() => Ok((On::Wire, c.ip.into())),
+                _ => Err(ENETUNREACH),
+            },
+            IpAddr::V6(_) => Err(ENETUNREACH), // the network has none for this machine
         }
     }
 
@@ -365,38 +519,44 @@ impl Stack {
     /// One turn: what came in, what it means for the sockets, what goes out. Milliseconds until the next; `None`: until the bell.
     fn run(&mut self) -> Option<u64> {
         let t = now();
-        if GONE.swap(false, AcqRel) {
+        if GONE.swap(false, AcqRel) || self.socks.iter().flatten().any(|s| s.mark.until.load(Relaxed) != 0) {
             self.reap();
         }
+        self.lease_turn();
         self.dial();
-        for on in LINKS {
+        for on in self.links() {
             for _ in 0..AT_ONCE {
                 if !self.take_in(on, t) {
                     break;
                 }
             }
             self.settle(on, ECONNRESET);
+            if on == On::Wire {
+                self.post();
+            }
             let l = self.link(on);
             while l.iface.poll_egress(t, &mut l.dev, &mut l.set) != smoltcp::iface::PollResult::None && l.dev.tx.len() < AT_ONCE {}
             self.settle(on, ETIMEDOUT);
         }
         self.own.dev.turn();
         self.part();
+        self.echoes_end(None);
         for i in 0..self.socks.len() {
             self.publish(i);
         }
-        if !self.own.dev.rx.is_empty() {
+        let mut links = self.links();
+        if links.any(|on| !self.link(on).dev.rx.is_empty()) {
             return Some(0);
         }
         let mut next = None;
-        for on in LINKS {
+        for on in self.links() {
             let l = self.link(on);
             l.iface.poll_maintenance(t);
             if let Some(d) = l.iface.poll_delay(t, &l.set) {
                 next = Some(next.unwrap_or(u64::MAX).min(d.total_millis().max(1)));
             }
         }
-        if !self.orphans.is_empty() || self.socks.iter().flatten().any(|s| s.connecting()) {
+        if !self.orphans.is_empty() || !self.leaving.is_empty() || !self.echoes.is_empty() || self.socks.iter().flatten().any(|s| s.waits()) {
             next = Some(next.unwrap_or(u64::MAX).min(LOOK_MS));
         }
         next
@@ -404,8 +564,20 @@ impl Stack {
 
     /// One packet from the link's queue. False: there was none.
     fn take_in(&mut self, on: On, t: Instant) -> bool {
-        let Some(p) = self.link(on).dev.rx.front() else { return false };
-        let new = match syn_of(p) {
+        let me = self.config().map(|c| IpAddr::from(c.ip));
+        let p = match on {
+            On::Own => self.own.dev.rx.front().map(|p| Ok(Some(&p[..]))),
+            On::Wire => self.wire.as_mut().and_then(|w| w.look()),
+        };
+        let syn = match p {
+            None => return false,
+            Some(Err(())) => {
+                self.link(on).dev.rx.pop_front();
+                return true;
+            }
+            Some(Ok(p)) => p.and_then(syn_of).filter(|(_, to)| on == On::Own || Some(to.ip()) == me),
+        };
+        let new = match syn {
             Some((from, to)) => match self.knock(on, from, to) {
                 Ok(h) => h,
                 Err(()) => {
@@ -421,6 +593,9 @@ impl Stack {
             if l.tcp(h).state() == State::Listen {
                 self.unknock(i, h);
             }
+        }
+        if on == On::Wire {
+            self.hand_out();
         }
         true
     }
@@ -442,6 +617,14 @@ impl Stack {
         /// A peer that takes what was written, however slowly, is not cut off before this.
         const WAITING_MAX: usize = 32;
         let t = now_ms();
+        for i in (0..self.leaving.len()).rev() {
+            let h = self.leaving[i].h;
+            let Some(w) = &mut self.wire else { break };
+            if t >= self.leaving[i].until || w.link.set.get::<udp::Socket>(h).send_queue() == 0 {
+                w.link.set.remove(h);
+                self.leaving.swap_remove(i);
+            }
+        }
         let mut i = 0;
         while i < self.orphans.len() {
             let Orphan { on, h, unread, until, .. } = self.orphans[i];
@@ -486,14 +669,31 @@ impl Stack {
         }
     }
 
-    /// Buffers for a connection, on the budget of `of`.
+    /// Buffers for a connection, on the budget of `of`: from the pool programs' own memory is from, since the kernel's heap is
+    /// small on some boards (35 MiB free on the Pi, where 40 connections within the machine want 20). The charge that comes
+    /// back holds them: it goes after the socket left its set.
     fn buffers(&mut self, of: &Charge, rcv: usize, snd: usize) -> Result<(tcp::Socket<'static>, Charge), i64> {
-        let charge = of.more(rcv + snd).or_else(|_| {
+        let pool = usermem::program_pool();
+        let before = usermem::held(of.slot, pool);
+        let mut charge = of.more_of(rcv + snd, pool).or_else(|_| {
             self.thin(0);
-            of.more(rcv + snd)
+            of.more_of(rcv + snd, pool)
         })?;
-        let ring = |n| usermem::try_zeroed_for(n, "socket").map(tcp::SocketBuffer::new).ok_or(ENOMEM);
-        let mut s = tcp::Socket::new(ring(rcv)?, ring(snd)?);
+        let (r, w) = if pool == Pool::Frames {
+            let run = crate::frames::alloc_run((rcv + snd) as u64).ok_or(ENOMEM)?;
+            crate::frames::zero_run(&run, || ());
+            // SAFETY: the run is identity-mapped, zeroed, `rcv + snd` long and nobody else's. `charge` owns it and is kept with
+            // the socket's handle under the stack's lock; whoever drops it has taken the socket out of its set.
+            let all = unsafe { core::slice::from_raw_parts_mut(crate::frames::run_pa(&run) as *mut u8, rcv + snd) };
+            charge.pages = Some(run);
+            let (r, w) = all.split_at_mut(rcv);
+            (tcp::SocketBuffer::new(r), tcp::SocketBuffer::new(w))
+        } else {
+            let ring = |n| usermem::try_zeroed_for(n, "socket").map(tcp::SocketBuffer::new).ok_or(ENOMEM);
+            (ring(rcv)?, ring(snd)?)
+        };
+        END_COST.store(usermem::held(of.slot, pool).saturating_sub(before), Relaxed);
+        let mut s = tcp::Socket::new(r, w);
         s.set_ack_delay(Some(Duration::from_millis(10)));
         Ok((s, charge))
     }

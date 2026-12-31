@@ -1758,7 +1758,7 @@ fn uac1_fixture() {
 }
 
 // NOTELEMETRY (rmbp-ledger B697, BP-bar-10, BP-net-11) — TAIL-APPENDED. `tests notelemetry [secs]`: every outbound
-// connect over an idle window after login carries a cause (`smolnet::connect_said` says each as `[net] connect cause=
+// connect over an idle window after login carries a cause (`net_tick::connect_said` says each as `[net] connect cause=
 // dst= by=`); a connect with none fails it. Registered beside `tests sock` (the verb only; the window sleeps on the
 // shell job). The window scales: 60 s on QEMU, `tests notelemetry 3600` on the bench (BP-bar-10's hour).
 // Wire: `[notelemetry] boot …`, `[notelemetry] window …`, `:: NOTELEMETRY: connects=<n> uncaused=<n> window_s=<n> -> PASS|FAIL ::`.
@@ -1789,8 +1789,8 @@ fn notelemetry_selftest() {
         d.conn[i] = n;
         d
     };
-    let ok = want.iter().filter(|(i, c)| crate::smolnet::connect_cause(&one(*i, 1)).0 == *c).count()
-        + (crate::smolnet::connect_cause(&zero).0 == "none") as usize;
+    let ok = want.iter().filter(|(i, c)| crate::net_tick::connect_cause(&one(*i, 1)).0 == *c).count()
+        + (crate::net_tick::connect_cause(&zero).0 == "none") as usize;
     let rows = want.len() + 1;
     if ok != rows || want.len() != zero.conn.len() {
         serial_println!(":: NOTELEMETRY: control table={}/{} slots={} -> FAIL ::", ok, rows, zero.conn.len());
@@ -1813,7 +1813,7 @@ fn notelemetry_selftest() {
     let w = LEDGER.census().since(&boot);
     let mut causes: [(&str, u64); 6] = [("verb", 0), ("sntp", 0), ("dns", 0), ("dhcp", 0), ("update", 0), ("none", 0)];
     for i in 0..w.conn.len() {
-        let c = crate::smolnet::connect_cause(&one(i, 1)).0;
+        let c = crate::net_tick::connect_cause(&one(i, 1)).0;
         if let Some(e) = causes.iter_mut().find(|e| e.0 == c) {
             e.1 += w.conn[i];
         }

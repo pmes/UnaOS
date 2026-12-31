@@ -18,9 +18,11 @@ use core::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
 use smoltcp::iface::SocketHandle;
 use smoltcp::socket::tcp::{self, State};
+use smoltcp::socket::udp;
 use smoltcp::time::Duration;
 use una_abi::*;
 
+use super::leave::Ask;
 use super::{meant, now_ms, random, Charge, On, Stack};
 use crate::childio::Rows;
 use crate::drivers::masklock::MaskedMutex;
@@ -36,6 +38,11 @@ const STREAM_BUF: u64 = 128 * 1024;
 const DATAGRAM_BUF: u64 = 212_992;
 /// The most bytes copied in one hold of the lock.
 pub const PIECE: usize = 64 * 1024;
+/// What a socket's datagrams have on their way to the card.
+const OUT_BUF: usize = 32 * 1024;
+const OUT_DATAGRAMS: usize = 32;
+/// smoltcp asks for a neighbour once a second: after this it is not there.
+const SILENT_MS: u64 = 3_000;
 /// What a waiting datagram costs beside its bytes.
 const DATAGRAM_COST: usize = 128;
 /// The longest datagram: a packet's 65,535 bytes less its headers (IPv6 does not count its own).
@@ -59,13 +66,15 @@ pub struct Mark {
     pub bits: AtomicU32,
     /// `NET_OPT_LINGER`.
     pub linger: AtomicU64,
+    /// The kernel's own socket: when it is over, if whoever opened it does not come back (`now_ms`). 0: it has handles.
+    pub until: AtomicU64,
     /// Who waits for it. Masked for a few instructions.
     pub watch: MaskedMutex<Rows>,
 }
 
 impl Mark {
     fn new(stream: bool, linger: u64) -> Arc<Mark> {
-        Arc::new(Mark { stream, gone: AtomicBool::new(false), bits: AtomicU32::new(0), linger: AtomicU64::new(linger), watch: MaskedMutex::new(Rows::new()) })
+        Arc::new(Mark { stream, gone: AtomicBool::new(false), bits: AtomicU32::new(0), linger: AtomicU64::new(linger), until: AtomicU64::new(0), watch: MaskedMutex::new(Rows::new()) })
     }
 }
 
@@ -83,8 +92,8 @@ pub struct Sock {
     what: What,
     /// Whose budget: this is the socket's own share.
     charge: Charge,
-    /// The person is being asked whether it may send.
-    pub asking: bool,
+    /// The person is being asked whether it may send (`leave.rs`).
+    pub asking: Option<Ask>,
 }
 
 enum What {
@@ -137,6 +146,16 @@ struct Datagram {
     read_over: bool,
     write_over: bool,
     groups: Vec<(IpAddr, u32)>,
+    out: Option<Out>,
+}
+
+/// The way of a socket's datagrams to the card.
+struct Out {
+    h: SocketHandle,
+    charge: Charge,
+    /// The bytes it holds, and since when they are as many.
+    held: usize,
+    since: u64,
 }
 
 pub struct Letter {
@@ -148,7 +167,7 @@ pub struct Letter {
 
 impl Datagram {
     fn new() -> Datagram {
-        Datagram { peer: None, before: None, queue: VecDeque::new(), bytes: 0, read_over: false, write_over: false, groups: Vec::new() }
+        Datagram { peer: None, before: None, queue: VecDeque::new(), bytes: 0, read_over: false, write_over: false, groups: Vec::new(), out: None }
     }
 }
 
@@ -203,8 +222,18 @@ impl Sock {
         self.mark.stream
     }
 
-    pub fn connecting(&self) -> bool {
-        matches!(&self.what, What::Stream(Stream { phase: Phase::Connecting { .. }, .. }))
+    /// Must the task look at it from time to time?
+    pub fn waits(&self) -> bool {
+        matches!(&self.what, What::Stream(Stream { phase: Phase::Connecting { .. }, .. }) | What::Datagram(Datagram { out: Some(Out { held: 1.., .. }), .. })) || self.mark.until.load(Relaxed) != 0
+    }
+
+    /// May the card bring something for it soon?
+    pub fn on_wire(&self) -> bool {
+        match &self.what {
+            What::Stream(t) => matches!(t.at, Some((On::Wire, ..))) || matches!(t.phase, Phase::Connecting { .. }),
+            What::Listener(_) => self.local.is_some_and(|l| !l.ip().is_loopback()),
+            What::Datagram(d) => d.out.is_some() || self.local.is_some_and(|l| !l.ip().is_loopback()),
+        }
     }
 
     pub fn timeout(&self, option: u64) -> u64 {
@@ -229,7 +258,7 @@ impl Sock {
         }
     }
 
-    fn port(&self) -> u16 {
+    pub(super) fn port(&self) -> u16 {
         self.local.map_or(0, |l| l.port())
     }
 
@@ -273,7 +302,7 @@ impl Stack {
         opt[NET_OPT_SEND_SIZE as usize] = size;
         let charge = Charge::new(slot, core::mem::size_of::<Sock>())?;
         let mark = Mark::new(kind == NET_STREAM, NET_LINGER_OFF);
-        self.put(Sock { serial: 0, mark, v6, opt, local: None, bound: false, err: None, what, charge, asking: false })
+        self.put(Sock { serial: 0, mark, v6, opt, local: None, bound: false, err: None, what, charge, asking: None })
     }
 
     fn put(&mut self, mut s: Sock) -> Result<Id, i64> {
@@ -313,13 +342,22 @@ impl Stack {
                     self.orphan(k.on, k.h, k.charge);
                 }
             }
+            What::Datagram(d) => {
+                for g in d.groups {
+                    self.ungroup(g);
+                }
+                if let Some(o) = d.out {
+                    self.leaving.push(super::Leaving { h: o.h, until: now_ms() + SILENT_MS, _charge: o.charge }); // what it sent still goes
+                }
+            }
             _ => {}
         }
     }
 
     /// Is everything that was written with the peer? For LINGER, after a [`close`](Self::close).
     pub fn said(&mut self, here: SocketAddr, there: SocketAddr) -> bool {
-        self.own.find(here, there).is_none_or(|(_, st)| matches!(st, State::FinWait2 | State::TimeWait | State::Closed))
+        let mut links = self.links();
+        links.all(|on| self.link(on).find(here, there).is_none_or(|(_, st)| matches!(st, State::FinWait2 | State::TimeWait | State::Closed)))
     }
 
     /// The two ends of a connected stream.
@@ -361,11 +399,11 @@ impl Stack {
         let first = random(n);
         for i in 0..n {
             let port = PORTS.start + ((first + i) % n) as u16;
-            let used = self.socks.iter().flatten().any(|s| s.port() == port) || self.own.set.iter().any(|(_, s)| match s {
+            let mut links = self.links();
+            let used = self.socks.iter().flatten().any(|s| s.port() == port) || links.any(|on| self.link(on).set.iter().any(|(_, s)| match s {
                 smoltcp::socket::Socket::Tcp(t) => t.local_endpoint().is_some_and(|e| e.port == port),
-                #[allow(unreachable_patterns)]
                 _ => false,
-            });
+            }));
             if !used && self.free(id, SocketAddr::new(ip, port)) {
                 return Ok(port);
             }
@@ -503,7 +541,7 @@ impl Stack {
         let s = self.sock(id)?;
         let (v6, opt) = (s.v6, s.opt);
         let mark = Mark::new(true, opt[NET_OPT_LINGER as usize]);
-        let new = Sock { serial: 0, mark, v6, opt, local: None, bound: false, err: None, what: What::Stream(Stream::new()), charge, asking: false };
+        let new = Sock { serial: 0, mark, v6, opt, local: None, bound: false, err: None, what: What::Stream(Stream::new()), charge, asking: None };
         let new = self.put(new)?;
         let k = match &mut self.sock(id)?.what {
             What::Listener(l) => l.queue.remove(at),
@@ -552,9 +590,9 @@ impl Stack {
     /// Would a packet to `to` leave the machine? Its IPv4 address, for the person's permission.
     pub fn leaves(&mut self, id: Id, to: SocketAddr) -> Result<Option<(Ipv4Addr, u16)>, i64> {
         let to = self.goal(id, to)?;
-        self.way(to.ip())?;
+        let on = if to.ip().is_multicast() { self.group_way(id, to.ip())?.0 } else { self.way(to.ip())?.0 };
         Ok(match to.ip() {
-            IpAddr::V4(ip) if !self.is_own(to.ip()) => Some((ip, to.port())),
+            IpAddr::V4(ip) if on == On::Wire => Some((ip, to.port())),
             _ => None,
         })
     }
@@ -566,13 +604,16 @@ impl Stack {
             if l.is_ipv4() != to.is_ipv4() {
                 return Err(ENETUNREACH);
             }
+            if on == On::Wire && l != from {
+                return Err(ENETUNREACH); // a packet from one of this machine's other addresses has no way back
+            }
             from = l;
         }
         Ok((on, from))
     }
 
-    /// Begin to connect a stream; [`connected`](Self::connected) says how it went.
-    pub fn connect(&mut self, id: Id, to: SocketAddr) -> Result<(), i64> {
+    /// Begin to connect a stream; [`connected`](Self::connected) says how it went. With `asking`, once the person said yes.
+    pub fn connect(&mut self, id: Id, to: SocketAddr, asking: Option<Ask>) -> Result<(), i64> {
         match &self.sock(id)?.what {
             What::Stream(Stream { phase: Phase::Fresh | Phase::Failed, .. }) => {}
             What::Stream(Stream { phase: Phase::Connecting { .. }, .. }) => return Err(EALREADY),
@@ -581,8 +622,10 @@ impl Stack {
         }
         let to = self.goal(id, to)?;
         let (on, from) = self.source(id, to)?;
-        self.hold(from)?;
-        self.hold(to.ip())?;
+        if on == On::Own {
+            self.hold(from)?;
+            self.hold(to.ip())?;
+        }
         let port = match self.sock(id)?.port() {
             0 => self.port_for(id, from)?,
             p => p,
@@ -600,16 +643,30 @@ impl Stack {
             return Err(ECONNREFUSED);
         }
         s.local = Some(here);
+        s.asking = asking;
         s.what = What::Stream(Stream { phase: Phase::Connecting { since: now_ms() }, at: None, peer: Some(to), was: State::SynSent, ..Stream::new() });
         self.rung = true;
         Ok(())
+    }
+
+    /// What the person said to the question of socket `id`.
+    pub(super) fn told(&mut self, id: Id, r: Result<(), i64>) {
+        let Ok(s) = self.sock(id) else { return };
+        s.asking = None;
+        if let What::Stream(Stream { phase: Phase::Connecting { since }, .. }) = &mut s.what {
+            *since = now_ms(); // the time it took is not the network's
+            if let Err(e) = r {
+                s.failed(e);
+            }
+        }
+        self.publish(id.0);
     }
 
     /// The task's half of [`connect`](Self::connect): the buffers are its work, since a call has the stack masked.
     pub(super) fn dial(&mut self) {
         for i in 0..self.socks.len() {
             let Some(mut s) = self.socks[i].take() else { continue }; // back below
-            if let What::Stream(Stream { phase: Phase::Connecting { .. }, at: None, peer: Some(to), .. }) = s.what {
+            if let What::Stream(Stream { phase: Phase::Connecting { .. }, at: None, peer: Some(to), .. }) = s.what && s.asking.is_none() {
                 match self.dial_one(&s, to) {
                     Ok(at) => if let What::Stream(t) = &mut s.what {
                         t.at = Some(at);
@@ -683,7 +740,7 @@ impl Stack {
     }
 
     fn is_broadcast(&self, ip: IpAddr) -> bool {
-        matches!(ip, IpAddr::V4(ip) if ip.is_broadcast())
+        matches!(ip, IpAddr::V4(ip) if ip.is_broadcast() || self.config().is_some_and(|c| c.is_broadcast(ip)))
     }
 
     /// Send on a stream: how many bytes there was room for.
@@ -796,7 +853,7 @@ impl Stack {
         if data.len() > if to.is_ipv4() { LONGEST_V4 } else { LONGEST_V6 } {
             return Err(EMSGSIZE);
         }
-        let (own, wide) = (self.is_own(to.ip()), self.is_broadcast(to.ip()));
+        let wide = self.is_broadcast(to.ip());
         let s = self.sock(id)?;
         if let Some(e) = s.err.take() {
             return Err(e);
@@ -809,33 +866,108 @@ impl Stack {
             return Err(EACCES);
         }
         if to.ip().is_multicast() {
-            return self.send_group(id, to, data).map(|()| Some(data.len()));
+            return self.send_group(id, to, data);
         }
-        let (_, from) = self.source(id, to)?;
-        if own {
-            let from = SocketAddr::new(from, self.sock(id)?.port());
+        let (on, from) = self.source(id, to)?;
+        let hops = self.sock(id)?.o(NET_OPT_TTL_V4);
+        let from = SocketAddr::new(from, self.sock(id)?.port());
+        if on == On::Wire && self.send_out(id, from, to, hops, data)?.is_none() {
+            return Ok(None);
+        }
+        if on == On::Own || wide {
             self.deliver(from, to, None, data);
         }
         Ok(Some(data.len()))
     }
 
+    /// Into the queue to the card; `None`: it is full.
+    fn send_out(&mut self, id: Id, from: SocketAddr, to: SocketAddr, hops: u64, data: &[u8]) -> Look<()> {
+        if data.len() > super::wire::DATAGRAM_MAX {
+            return Err(EMSGSIZE); // no fragments yet
+        }
+        let Some(w) = &mut self.wire else { return Err(ENETUNREACH) };
+        let s = self.socks[id.0].as_deref_mut().ok_or(EBADF)?;
+        let What::Datagram(d) = &mut s.what else { return Err(EINVAL) };
+        if d.out.is_none() {
+            let charge = s.charge.more(OUT_BUF)?;
+            let none = udp::PacketBuffer::new(Vec::new(), Vec::new()); // what comes in does not come this way
+            let room = crate::usermem::try_zeroed_for(OUT_BUF, "socket").ok_or(ENOMEM)?;
+            let mut u = udp::Socket::new(none, udp::PacketBuffer::new(alloc::vec![udp::PacketMetadata::EMPTY; OUT_DATAGRAMS], room));
+            u.bind(from.port()).map_err(|_| EADDRNOTAVAIL)?;
+            d.out = Some(Out { h: w.link.set.add(u), charge, held: 0, since: now_ms() });
+        }
+        let Some(o) = &mut d.out else { return Err(EINVAL) };
+        let u = w.link.set.get_mut::<udp::Socket>(o.h);
+        u.set_hop_limit(Some(hops.clamp(1, 255) as u8));
+        let mut meta = udp::UdpMetadata::from(smoltcp::wire::IpEndpoint::from(to));
+        meta.local_address = Some(from.ip().into());
+        match u.send_slice(data, meta) {
+            Ok(()) => {}
+            Err(udp::SendError::BufferFull) => return Ok(None),
+            Err(udp::SendError::Unaddressable) => return Err(EINVAL),
+        }
+        if o.held == 0 {
+            o.since = now_ms();
+        }
+        o.held = u.send_queue();
+        self.rung = true;
+        Ok(Some(()))
+    }
+
+    /// The task's look at what waits for the card. Datagrams for a host that does not answer are lost, or they would hold up
+    /// those behind them.
+    pub(super) fn post(&mut self) {
+        let Some(w) = &mut self.wire else { return };
+        for s in self.socks.iter_mut().flatten() {
+            let What::Datagram(d) = &mut s.what else { continue };
+            let Some(o) = &mut d.out else { continue };
+            let u = w.link.set.get_mut::<udp::Socket>(o.h);
+            let held = u.send_queue();
+            if held != o.held || held == 0 {
+                (o.held, o.since) = (held, now_ms());
+            } else if now_ms() >= o.since + SILENT_MS {
+                let port = u.endpoint().port;
+                u.close(); // forgets them
+                let _ = u.bind(port);
+                o.held = 0;
+                if d.peer.is_some() {
+                    s.err = Some(EHOSTUNREACH);
+                }
+            }
+        }
+    }
+
+    /// The link a group is reached on, as the socket's options say, and the address it is sent from.
+    fn group_way(&mut self, id: Id, group: IpAddr) -> Result<(On, IpAddr), i64> {
+        let s = self.sock(id)?;
+        if group.is_ipv6() {
+            let wire = s.o(NET_OPT_GROUP_IFACE_V6) == u64::from(NET_IFACE_WIRE);
+            return if wire { Err(ENETUNREACH) } else { Ok((On::Own, Ipv6Addr::LOCALHOST.into())) };
+        }
+        let by = Ipv4Addr::from(s.o(NET_OPT_GROUP_IFACE_V4) as u32);
+        match self.config() {
+            _ if by.is_loopback() => Ok((On::Own, Ipv4Addr::LOCALHOST.into())),
+            Some(c) if by.is_unspecified() || by == c.ip => Ok((On::Wire, c.ip.into())),
+            _ => Err(ENETUNREACH),
+        }
+    }
+
     /// To a group: whoever on this machine hears it, if the sender's LOOP option says so.
-    fn send_group(&mut self, id: Id, to: SocketAddr, data: &[u8]) -> Result<(), i64> {
+    fn send_group(&mut self, id: Id, to: SocketAddr, data: &[u8]) -> Look<usize> {
         let v6 = to.is_ipv6();
         let s = self.sock(id)?;
         let (loops, port) = (s.o(if v6 { NET_OPT_GROUP_LOOP_V6 } else { NET_OPT_GROUP_LOOP_V4 }) != 0, s.port());
-        let own = match v6 {
-            true => s.o(NET_OPT_GROUP_IFACE_V6) != u64::from(NET_IFACE_WIRE),
-            false => Ipv4Addr::from(s.o(NET_OPT_GROUP_IFACE_V4) as u32).is_loopback(),
-        };
-        if !own {
-            return Err(ENETUNREACH);
+        let hops = s.o(NET_OPT_GROUP_TTL_V4);
+        let (on, from) = self.group_way(id, to.ip())?;
+        let from = SocketAddr::new(from, port);
+        // With no hops it stays on this machine.
+        if on == On::Wire && hops > 0 && self.send_out(id, from, to, hops, data)?.is_none() {
+            return Ok(None);
         }
-        let from: IpAddr = if v6 { Ipv6Addr::LOCALHOST.into() } else { Ipv4Addr::LOCALHOST.into() };
         if loops {
-            self.deliver(SocketAddr::new(from, port), to, Some(NET_IFACE_SELF), data);
+            self.deliver(from, to, Some(if on == On::Wire { NET_IFACE_WIRE } else { NET_IFACE_SELF }), data);
         }
-        Ok(())
+        Ok(Some(data.len()))
     }
 
     /// A datagram for this machine. To one socket: the one that knows most about it. A group (`Some`: heard on this
@@ -983,6 +1115,7 @@ impl Stack {
     }
 
     pub fn group(&mut self, id: Id, op: u64, group: IpAddr, iface: u32) -> Result<(), i64> {
+        let there = iface == NET_IFACE_SELF || iface == NET_IFACE_WIRE && group.is_ipv4() && self.config().is_some();
         let s = self.sock(id)?;
         let v6 = s.v6;
         let What::Datagram(d) = &mut s.what else { return Err(EINVAL) };
@@ -992,18 +1125,34 @@ impl Stack {
         let at = d.groups.iter().position(|g| *g == (group, iface));
         match (op, at) {
             (NET_GROUP_JOIN, Some(_)) => Err(EADDRINUSE),
-            (NET_GROUP_JOIN, None) if iface != NET_IFACE_SELF => Err(EADDRNOTAVAIL),
+            (NET_GROUP_JOIN, None) if !there => Err(EADDRNOTAVAIL),
             (NET_GROUP_JOIN, None) => {
                 d.groups.try_reserve(1).map_err(|_| ENOMEM)?;
-                d.groups.push((group, iface));
+                if let Some(w) = self.wire.as_mut().filter(|_| iface == NET_IFACE_WIRE) {
+                    w.link.iface.join_multicast_group(group).map_err(|_| ENOMEM)?;
+                }
+                if let What::Datagram(d) = &mut self.sock(id)?.what {
+                    d.groups.push((group, iface));
+                }
+                self.rung = true;
                 Ok(())
             }
             (NET_GROUP_LEAVE, Some(at)) => {
-                d.groups.swap_remove(at);
+                let g = d.groups.swap_remove(at);
+                self.ungroup(g);
                 Ok(())
             }
             (NET_GROUP_LEAVE, None) => Err(EADDRNOTAVAIL),
             _ => Err(EINVAL),
+        }
+    }
+
+    /// A socket left a group: the card does too, with the last.
+    fn ungroup(&mut self, g: (IpAddr, u32)) {
+        let more = self.socks.iter().flatten().any(|s| matches!(&s.what, What::Datagram(d) if d.groups.contains(&g)));
+        if let Some(w) = self.wire.as_mut().filter(|_| g.1 == NET_IFACE_WIRE && !more) {
+            let _ = w.link.iface.leave_multicast_group(g.0);
+            self.rung = true;
         }
     }
 
@@ -1017,6 +1166,10 @@ impl Stack {
             match &mut s.what {
                 What::Stream(t) if t.at.as_ref().is_some_and(|a| a.0 == on) => {
                     let Some(h) = t.at.as_ref().map(|a| a.1) else { unreachable!() };
+                    let silent = match (&self.wire, t.phase, t.peer) {
+                        (Some(w), Phase::Connecting { since }, Some(p)) if on == On::Wire => w.silent(p.ip(), since),
+                        _ => false,
+                    };
                     let c = self.link(on).tcp(h);
                     let st = c.state();
                     match t.phase {
@@ -1025,6 +1178,7 @@ impl Stack {
                                 let e = match st {
                                     State::Closed if why == ECONNRESET => Some(ECONNREFUSED),
                                     State::Closed => Some(why),
+                                    State::SynSent if silent => Some(EHOSTUNREACH),
                                     _ if now_ms().saturating_sub(since) >= CONNECT_MS => Some(ETIMEDOUT),
                                     _ => None,
                                 };
@@ -1076,7 +1230,12 @@ impl Stack {
                 on(all.into_iter().any(|(at, h)| up(self.link(at).tcp(h).state())), POLL_READ)
             }
             What::Datagram(d) => {
-                on(err || d.read_over || !d.queue.is_empty(), POLL_READ) | on(!s.asking, POLL_WRITE)
+                let full = |o: &Out| self.wire.as_ref().is_some_and(|w| {
+                    let u = w.link.set.get::<udp::Socket>(o.h);
+                    !u.can_send() || u.payload_send_capacity() - u.send_queue() < super::wire::DATAGRAM_MAX
+                });
+                let room = s.asking.is_none() && !d.out.as_ref().is_some_and(full);
+                on(err || d.read_over || !d.queue.is_empty(), POLL_READ) | on(room, POLL_WRITE)
             }
             What::Stream(t) => match (t.phase, t.at.as_ref().map(|(on, h, _)| (*on, *h))) {
                 (Phase::Fresh, _) => POLL_WRITE | POLL_END,

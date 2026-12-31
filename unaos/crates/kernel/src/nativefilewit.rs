@@ -330,12 +330,12 @@ fn net_selftest() {
         Ok(s) => s,
         Err(why) => return not_run(why),
     };
-    let left = wait(STEP_MS, || crate::netstack::sockets() == base);
+    let left = wait(STEP_MS, || crate::netstack::sockets() == base && crate::netstack::parting() == 0);
     let (ran, passed) = (status >> RAN_SHIFT, status & ((1 << RAN_SHIFT) - 1));
     let program = NET.iter().enumerate().map(|(i, n)| (*n, (ran >> i & 1 == 1).then_some(passed >> i & 1 == 1)));
     let (mut line, bad, missing) = verdict(program.chain([("left", Some(left))]));
     // The longest a call held the stack, masked, and the longest turn of its task, which is not.
-    line.push_str(&alloc::format!("masked_us={} masked_at={} turn_us={} ", crate::netstack::MASKED_MOST.load(Relaxed) / 1000, crate::netstack::MASKED_AT.load(Relaxed), crate::netstack::TURN_MOST.load(Relaxed) / 1000));
+    line.push_str(&alloc::format!("end_bytes={} masked_us={} masked_at={} turn_us={} ", crate::netstack::END_COST.load(Relaxed), crate::netstack::MASKED_MOST.load(Relaxed) / 1000, crate::netstack::MASKED_AT.load(Relaxed), crate::netstack::TURN_MOST.load(Relaxed) / 1000));
     match (bad, missing) {
         (true, _) => serial_println!(":: NATIVENET: {}-> FAIL ::", line),
         (false, Some(leg)) => serial_println!(":: NATIVENET: {}-> NOT RUN reason=leg {} did not run ::", line, leg),
@@ -355,7 +355,7 @@ fn stdnet_selftest() {
     let info = crate::startinfo::StartInfo { env: alloc::vec::Vec::new(), args: b"net-tests\0".to_vec(), folder: None, program: Some(TESTS.to_string()) };
     match run(&bytes, &["net-tests"], info) {
         Ok(status) => {
-            let left = wait(STEP_MS, || crate::netstack::sockets() == base);
+            let left = wait(STEP_MS, || crate::netstack::sockets() == base && crate::netstack::parting() == 0);
             serial_println!(":: STDNET: exit={} left={} -> {} ::", status, if left { "ok" } else { "FAIL" }, if status == 0 && left { "PASS" } else { "FAIL" });
         }
         Err(why) => not_run(why),

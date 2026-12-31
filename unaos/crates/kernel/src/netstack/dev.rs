@@ -10,6 +10,8 @@ use smoltcp::time::Instant;
 
 /// The machine itself: IP packets, as long as they can be.
 const OWN_MTU: usize = 65_535;
+/// An Ethernet frame without its checksum, which the card makes.
+const WIRE_MTU: usize = 1_514;
 /// Packets that wait to go out; smoltcp keeps what comes after them for a later turn.
 const OUT_MAX: usize = 64;
 
@@ -27,6 +29,11 @@ impl Queue {
         Queue { rx: VecDeque::new(), tx: VecDeque::new(), lost: alloc::vec![0; OWN_MTU], medium: Medium::Ip }
     }
 
+    /// The card: the task moves what is in the queues (`wire.rs`).
+    pub fn wire() -> Queue {
+        Queue { rx: VecDeque::new(), tx: VecDeque::new(), lost: alloc::vec![0; WIRE_MTU], medium: Medium::Ethernet }
+    }
+
     /// What went out on the link to the machine itself comes in.
     pub fn turn(&mut self) {
         self.rx.append(&mut self.tx);
@@ -40,8 +47,13 @@ impl phy::Device for Queue {
     fn capabilities(&self) -> DeviceCapabilities {
         let mut c = DeviceCapabilities::default();
         c.medium = self.medium;
-        c.max_transmission_unit = OWN_MTU;
-        c.checksum = ChecksumCapabilities::ignored(); // memory to memory
+        match self.medium {
+            Medium::Ethernet => c.max_transmission_unit = WIRE_MTU,
+            _ => {
+                c.max_transmission_unit = OWN_MTU;
+                c.checksum = ChecksumCapabilities::ignored(); // memory to memory
+            }
+        }
         c
     }
 

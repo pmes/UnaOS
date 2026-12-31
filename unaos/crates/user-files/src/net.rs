@@ -207,7 +207,7 @@ fn leg_backlog(l: &mut Leg) {
     let mut c = [0i64; N];
     for h in c.iter_mut() {
         *h = socket(NET_V4, NET_STREAM);
-        l.is(b"connect", connect(*h, to), 0);
+        l.is(b"socket", (*h).min(0), 0).is(b"connect", connect(*h, to), 0);
     }
     for _ in 0..N {
         let (p, _) = accept(s);

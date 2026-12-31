@@ -82,6 +82,8 @@ fn tick_body() {
     #[cfg(all(feature = "smolnet", feature = "usbnet", target_arch = "x86_64"))]
     { let _s = scope(Who::Dhcp); crate::smolnet::dhcp_link_tick(); } // IDLENET (B672): its sends are the DHCP starter's. USBNET6 M3: the dongle's lease is asked for once its PHY has link (no-op once leased / with an e1000)
     #[cfg(all(feature = "smolnet", target_arch = "x86_64"))]
+    crate::netstack::begin();
+    #[cfg(all(feature = "smolnet", target_arch = "x86_64"))]
     { let _s = scope(Who::Witness); crate::drivers::e1000::witness_ladder(); } // IDLENET (B672): the SOCK ladder's sends are the witness's. INPUTSTALL2 M3 (B388): the SOCK ladder off the usb-pump loop (no-op with an e1000)
     if WITNESSED.load(Ordering::Relaxed) && cfg!(target_arch = "x86_64") { // F19 (SR10447): the aarch64 client below still has retries due
         return;
@@ -219,6 +221,32 @@ pub fn note_connect(own: Option<Who>) {
 /// An outbound send (a datagram or a stream write handed to the stack).
 pub fn note_send(own: Option<Who>) {
     LEDGER.note(false, own);
+}
+
+/// The cause and starter name of the one connect a ledger delta `d` holds (`("none", "nobody")` for the unattributed
+/// slot, or a delta that moved nothing).
+pub fn connect_cause(d: &Census) -> (&'static str, &'static str) {
+    let Some(i) = d.conn.iter().position(|&n| n > 0) else { return ("none", "nobody") };
+    for w in [Who::Dhcp, Who::Dns, Who::Sntp, Who::Fetch, Who::Witness, Who::Ring3, Who::Shell] {
+        if w as usize == i {
+            let cause = match w {
+                Who::Fetch | Who::Shell | Who::Ring3 | Who::Witness => "verb",
+                Who::Sntp => "sntp",
+                Who::Dns => "dns",
+                Who::Dhcp => "dhcp",
+            };
+            return (cause, w.name());
+        }
+    }
+    ("none", "nobody")
+}
+
+/// Count one outbound connect on IDLENET's ledger (exactly as `note_connect` did) and say its cause and destination.
+pub fn connect_said(own: Option<Who>, ip: [u8; 4], port: u16) {
+    let before = LEDGER.census();
+    note_connect(own);
+    let (cause, by) = connect_cause(&LEDGER.census().since(&before));
+    serial_println!("[net] connect cause={} dst={}.{}.{}.{}:{} by={}", cause, ip[0], ip[1], ip[2], ip[3], port, by);
 }
 
 /// A ledger read at one instant.

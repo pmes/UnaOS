@@ -5955,7 +5955,6 @@ pub fn dispatch_command(cmd_line: &str, console: &mut Console, pal: &mut TargetP
                         "BAR0 {:#x}  RX frames: {}  TX frames: {}  IRQs: {}",
                         n.mmio_base, n.rx_count, n.tx_count, n.irq_count
                     ));
-                    console.println(&alloc::format!("TCP listener (:7) active conns: {}", n.tcp_conns));
                     // SOCK-1 (knob-on): report the smoltcp interface riding the same NIC.
                     #[cfg(all(feature = "smolnet", target_arch = "x86_64"))]
                     console.println(&crate::smolnet::info_line());
@@ -5977,7 +5976,7 @@ pub fn dispatch_command(cmd_line: &str, console: &mut Console, pal: &mut TargetP
                     // hand-rolled engine; the outcome shape + renderer below are unchanged.
                     let outcome = {
                         #[cfg(all(feature = "smolnet", target_arch = "x86_64"))]
-                        { crate::smolnet::ping(ip, count) }
+                        { shell_ping(ip, count) }
                         #[cfg(not(all(feature = "smolnet", target_arch = "x86_64")))]
                         { net6_shell_ping(ip, count) } // NET6 — on aarch64 this reaches the SHARED smoltcp stack over whichever NIC registered (virtio-net on virt, RTL8168 on Orin) and emits the `:: NET6: ping … seq=N rtt_ms=… -> REPLY ::` witnesses; knob-off it is `crate::drivers::e1000::ping` verbatim, so x86 and every existing aarch64 image are untouched. ⚠ LINE-NEUTRAL substitution — body at the FILE TAIL.
                     };
@@ -6003,7 +6002,7 @@ pub fn dispatch_command(cmd_line: &str, console: &mut Console, pal: &mut TargetP
                     // poll) instead of the hand-rolled cache; the rendering below is unchanged.
                     let resolved = {
                         #[cfg(all(feature = "smolnet", target_arch = "x86_64"))]
-                        { crate::smolnet::arp_resolve(ip) }
+                        { shell_arp(ip) }
                         #[cfg(not(all(feature = "smolnet", target_arch = "x86_64")))]
                         { net6_shell_arp(ip) } // NET6 — aarch64 reaches the shared stack's neighbour discovery and emits `:: NET6: arp <ip> -> is-at <mac> ::`; knob-off it is `crate::drivers::e1000::arp_resolve` verbatim. ⚠ LINE-NEUTRAL substitution — body at the FILE TAIL.
                     };
@@ -6035,17 +6034,11 @@ pub fn dispatch_command(cmd_line: &str, console: &mut Console, pal: &mut TargetP
                         let msg = if rest.len() > 2 { rest[2..].join(" ") } else { String::from("unaos-udp") };
                         console.println(&alloc::format!(
                             "UDP {}.{}.{}.{}:{} <- {:?}", ip[0], ip[1], ip[2], ip[3], port, msg));
-                        match crate::drivers::e1000::udp_send(ip, port, msg.as_bytes()) {
-                            Some(o) if o.sent => {
-                                if o.replied {
-                                    console.println(&alloc::format!("reply: {} bytes", o.rx_len));
-                                } else {
-                                    console.println("sent; no reply (UDP is best-effort)");
-                                }
-                            }
-                            Some(_) => console.println("host unreachable (no ARP reply)"),
-                            None => console.println("No network device ready."),
-                        }
+                        console.println(&match net_ask(ip, port, msg.as_bytes()) {
+                            Ok(Some(b)) => alloc::format!("reply: {} bytes", b.len()),
+                            Ok(None) => String::from("sent; no reply (UDP is best-effort)"),
+                            Err(e) => String::from(net_why(e)),
+                        });
                     }
                     _ => console.println_styled(crate::video::theme::TERM_RED, "usage: nc -u <a.b.c.d> <port> [message]"),
                 }
@@ -6059,15 +6052,10 @@ pub fn dispatch_command(cmd_line: &str, console: &mut Console, pal: &mut TargetP
                     console.println(&alloc::format!(
                         "CONNECT {}.{}.{}.{}:{}", ip[0], ip[1], ip[2], ip[3], port));
                     // Blocks while it ARP-resolves, handshakes, exchanges, and closes.
-                    match crate::drivers::e1000::connect(ip, port, msg.as_bytes()) {
-                        Some(o) if o.established => {
-                            console.println(&alloc::format!(
-                                "established; {} bytes received; closed={}", o.rx_len, o.closed));
-                        }
-                        Some(o) if !o.resolved => console.println("host unreachable (no ARP reply)"),
-                        Some(_) => console.println("connection refused / no response"),
-                        None => console.println("No network device ready."),
-                    }
+                    console.println(&match net_talk(ip, port, msg.as_bytes(), false) {
+                        Ok(t) => alloc::format!("established; {} bytes received; closed={}", t.0.len(), t.1),
+                        Err(e) => String::from(net_why(e)),
+                    });
                 }
                 _ => console.println_styled(crate::video::theme::TERM_RED, "usage: nc [-u] <a.b.c.d> <port> [message]"),
             }
@@ -6102,10 +6090,10 @@ pub fn dispatch_command(cmd_line: &str, console: &mut Console, pal: &mut TargetP
                         path, ip[0], ip[1], ip[2], ip[3]);
                     console.println(&alloc::format!(
                         "GET http://{}.{}.{}.{}:{}{}", ip[0], ip[1], ip[2], ip[3], port, path));
-                    match crate::drivers::e1000::fetch(ip, port, req.as_bytes()) {
-                        Some((o, body)) if o.established => {
+                    match net_talk(ip, port, req.as_bytes(), true) {
+                        Ok((body, closed)) => {
                             console.println(&alloc::format!(
-                                "--- {} bytes received; closed={} ---", o.rx_len, o.closed));
+                                "--- {} bytes received; closed={} ---", body.len(), closed));
                             // Render printable ASCII; drop CR, keep LF as line breaks.
                             let text: String = body.iter().filter_map(|&b| match b {
                                 b'\n' => Some('\n'),
@@ -6117,9 +6105,7 @@ pub fn dispatch_command(cmd_line: &str, console: &mut Console, pal: &mut TargetP
                                 console.println(line);
                             }
                         }
-                        Some((o, _)) if !o.resolved => console.println("host unreachable (no ARP reply)"),
-                        Some(_) => console.println("connection refused / no response"),
-                        None => console.println("No network device ready."),
+                        Err(e) => console.println(net_why(e)),
                     }
                 }
                 _ => console.println_styled(crate::video::theme::TERM_RED, "usage: curl [http://]<a.b.c.d>[:port][/path]  (HTTP/1.0 GET)"),
@@ -8102,9 +8088,9 @@ fn unafs_verb_snapcat(generation: u64, path: &str) -> String {
 /// `net_phy::net6::ping` itself; this maps its outcome into the shape the shell renderer already
 /// draws, so the console output is unchanged in form.
 #[cfg(all(feature = "net6", target_arch = "aarch64"))]
-fn net6_shell_ping(ip: [u8; 4], count: u16) -> Option<crate::drivers::e1000::PingOutcome> {
+fn net6_shell_ping(ip: [u8; 4], count: u16) -> Option<PingOutcome> {
     let o = crate::net_phy::net6::ping(ip, count)?;
-    Some(crate::drivers::e1000::PingOutcome {
+    Some(PingOutcome {
         // "resolved" keeps the hand-rolled semantics the renderer reads: an unreachable host (no ARP
         // reply AND no echo reply) prints "host unreachable" rather than "0/4 replies".
         resolved: o.mac.is_some() || o.received > 0,
@@ -8117,8 +8103,8 @@ fn net6_shell_ping(ip: [u8; 4], count: u16) -> Option<crate::drivers::e1000::Pin
 /// Knob-off / x86: exactly the expression the `ping` arm carried before this arc.
 #[cfg(not(all(feature = "net6", target_arch = "aarch64")))]
 #[inline(always)]
-fn net6_shell_ping(ip: [u8; 4], count: u16) -> Option<crate::drivers::e1000::PingOutcome> {
-    crate::drivers::e1000::ping(ip, count)
+fn net6_shell_ping(ip: [u8; 4], count: u16) -> Option<PingOutcome> {
+    shell_ping(ip, count)
 }
 
 /// NET6: `arp` on aarch64 with the shared stack (smoltcp hides the resolved neighbour MAC, so the
@@ -8132,7 +8118,7 @@ fn net6_shell_arp(ip: [u8; 4]) -> Option<[u8; 6]> {
 #[cfg(not(all(feature = "net6", target_arch = "aarch64")))]
 #[inline(always)]
 fn net6_shell_arp(ip: [u8; 4]) -> Option<[u8; 6]> {
-    crate::drivers::e1000::arp_resolve(ip)
+    shell_arp(ip)
 }
 
 /// NET6: the `dns <host>` verb. Prints to the console AND to the wire (the shared verb emits the
@@ -9757,4 +9743,67 @@ pub fn callouts() {
     }
     #[cfg(all(feature = "quarry", feature = "stria", any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
     c::on_path(crate::video::quarry::live::poster::take_write);
+}
+
+// ---- NATIVENET: the network verbs on the one stack ----
+
+/// How a `ping` went.
+struct PingOutcome {
+    /// Somebody is there.
+    resolved: bool,
+    mac: Option<[u8; 6]>,
+    sent: u16,
+    received: u16,
+}
+
+#[cfg(feature = "netstack")]
+#[allow(dead_code)] // aarch64 with `net6` has its own words
+fn shell_ping(ip: [u8; 4], count: u16) -> Option<PingOutcome> {
+    let p = crate::netstack::kernel::ping(ip.into(), count, |_, _| ()).ok()?;
+    Some(PingOutcome { resolved: p.mac.is_some() || p.received > 0, mac: p.mac, sent: p.sent, received: p.received })
+}
+
+#[cfg(feature = "netstack")]
+#[allow(dead_code)] // as above
+fn shell_arp(ip: [u8; 4]) -> Option<[u8; 6]> {
+    crate::netstack::kernel::neighbour(ip.into()).map(|n| n.0)
+}
+
+/// What `ip:port` answers to `words`, and whether it ended the connection.
+#[cfg(feature = "netstack")]
+fn net_talk(ip: [u8; 4], port: u16, words: &[u8], whole: bool) -> Result<(Vec<u8>, bool), i64> {
+    const MOST: usize = 1 << 20;
+    crate::netstack::kernel::talk((ip, port).into(), words, whole, MOST).map(|t| (t.heard, t.ended))
+}
+
+#[cfg(feature = "netstack")]
+fn net_ask(ip: [u8; 4], port: u16, words: &[u8]) -> Result<Option<Vec<u8>>, i64> {
+    crate::netstack::kernel::ask((ip, port).into(), words)
+}
+
+// A build without a network stack.
+#[cfg(not(feature = "netstack"))]
+fn shell_ping(_: [u8; 4], _: u16) -> Option<PingOutcome> {
+    None
+}
+#[cfg(not(feature = "netstack"))]
+fn shell_arp(_: [u8; 4]) -> Option<[u8; 6]> {
+    None
+}
+#[cfg(not(feature = "netstack"))]
+fn net_talk(_: [u8; 4], _: u16, _: &[u8], _: bool) -> Result<(Vec<u8>, bool), i64> {
+    Err(una_abi::ENETUNREACH)
+}
+#[cfg(not(feature = "netstack"))]
+fn net_ask(_: [u8; 4], _: u16, _: &[u8]) -> Result<Option<Vec<u8>>, i64> {
+    Err(una_abi::ENETUNREACH)
+}
+
+fn net_why(e: i64) -> &'static str {
+    match e {
+        una_abi::EHOSTUNREACH => "host unreachable (no ARP reply)",
+        una_abi::ENETUNREACH => "No network device ready.",
+        una_abi::EMSGSIZE => "message too long for one datagram",
+        _ => "connection refused / no response",
+    }
 }
