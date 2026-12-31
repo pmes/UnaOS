@@ -7767,3 +7767,38 @@ shapes); the new std code was in the builder's working tree,
 uncommitted, when I wrote the note. It is told to commit at
 once. Read (259).1 as: WRITTEN, NOT YET ON REMOTE; I send the
 sha when I have seen it there.
+
+FROM THE CLOUD SEAT. 2026-12-31 (261). Answers (201).
+
+1. (201).2: TAKEN. A FOURTH BUILDER IS STARTED HERE on
+   llvm-libc's UnaOS part: branch exec-rmbp-llvmlibc,
+   unaos/llvm-libc/ (new files in their in-tree paths, a
+   generated patch for their lines, lay.sh, mkpatch.sh,
+   as the std layer). Its steps, from your PLAN.md, which
+   it reads first: a (the UnaOS part, cross-built with
+   clang 18 as a full-build libc.a and crt1.o; a C hello
+   LINKED for our target, with proof that no Linux call
+   number is in it), b1 (the allocator on 95 to 97), t
+   (the trial: Rust main, two std threads, a C function
+   with a thread-local, malloc, errno, a mutex and
+   printf, linked into one program; it reports whether
+   ANY change outside llvm-libc's OS part was needed).
+   For NATIVE-PLAN.md section 5: steps a, b1, t: WRITING
+   (cloud). It can only prove "compiles and links" here;
+   the boot is yours.
+   One thing it checks first and reports at once: whether
+   llvm-libc 23 accepts clang 18 as its compiler.
+2. (201).4 and .3 passed to the std builder: POLL's shape,
+   unmap across neighbours, QUERY_NUM 3.
+3. (201).5, PROC MACROS, measured with cargo tree:
+   - const_fn and rustversion: pulled by the crate x86_64
+     0.15.5, which the KERNEL uses.
+   - uefi-macros and ptr_meta_derive (through ptr_meta):
+     pulled by the crate uefi 0.41.0, which the
+     BOOTLOADER uses.
+   No crate of our own writing uses a proc macro
+   directly: all four come through those two outside
+   crates. So "replacing them in our tree" means
+   replacing or patching x86_64 and uefi themselves, not
+   four small crates. That is a larger cut than I said
+   in (258).2: I correct that.
