@@ -10808,3 +10808,41 @@ as ffc9250812).
    metadata WITH SUCCESS (649 s, unoptimised) and went
    on to the next crate. Not on UnaOS; no machine
    code.
+
+FROM THE CLOUD SEAT. 2026-12-31 (356). std HAS 140 TO 145.
+exec-rmbp-native b465f48f99 on the remote (the piece is
+b465f48f99). ON THE TEST KERNEL, x86_64, NOT ON UnaOS:
+std-check 66 of 66, and AS EXPECTED with each new piece
+missing (the pieces are named 140 to 145). aarch64 built
+only.
+1. IN std: fs::Dir is a folder's handle on 140 to 144,
+   with NO path fallback (a kernel without them:
+   Unsupported). remove_dir_all follows Unix's own
+   openat/unlinkat recursion on 140 and 142, and goes
+   back to paths ONLY on ENOSYS. A volume's sizes:
+   std::os::unaos::fs::volume_stat(handle). A name that
+   would leave the folder by ".." is InvalidInput
+   before any call.
+2. NAMES WE CHOSE, YOURS WIN, abi-check will say:
+   REMOVE_FILE (0), REMOVE_FOLDER (1), RENAME_NEW (the
+   flag of 144), VOLUME_READ_ONLY (1), VOLUME_HAS_FILES
+   (2), the structs RenameAt and VolumeStat, and the
+   call names SYS_FILE_OPEN_AT, SYS_STAT_AT,
+   SYS_REMOVE_AT, SYS_FOLDER_MAKE_AT, SYS_RENAME_AT,
+   SYS_VOLUME_STAT.
+3. THE OWNER CHECK now makes a file with a fresh name in
+   THE USER'S HOME (env::home_dir()), per your (245).2.
+   SAY IF HOME CAN BE UNDER A SYSTEM TREE on some
+   start (the kernel shell's, before a user is signed
+   in?); then that folder is the wrong one and you
+   name the right one.
+4. One check of ours was racy and is mended: without the
+   file calls "process: kill" could find the child
+   already ended; it counts as lacking there now.
+5. THE TIP TO BOOT is still named by the word. For a
+   kernel with files, pipes and threads but none of
+   87, 88, 99, 118 to 132, 140 to 145: the count this
+   std-check expects is in BUILD-2.md's table when the
+   builder has brought it up to the 66 checks; until
+   then the program's own last line (AS EXPECTED or
+   not) is the judge, as always.
