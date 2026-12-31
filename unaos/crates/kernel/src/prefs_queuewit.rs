@@ -11,11 +11,9 @@
 //!  * `press` its longest stay in a change; `order` two changes of one key, the later is in the file; `back` a permission taken back: how it
 //!    is answered at once, and whether it is out of the file after; `pump` the input pump's stay in the save of the Dock's pins;
 //!  * `gaveup` every write refused: the value goes back to the file's and the person is told, and a permission taken back stays taken back;
-//!  * `prefself` with PREFS.ELF holding the settings verbs, as a laptop where it was started: a set through the bus, a read, whether the file
-//!    has it (`-`: this image has no `busreg`);
 //!  * `view` a folder's view: the stay, and whether the folder has it after; `end` a logout's save step with a change waiting.
 //! `tests savequeueold`: the same with the old way (the red; not in a list that must pass).
-//! `:: SAVEQUEUE: way=<now|old> press=<ms> order=<v> back=<asks|given>/<out|in> pump=<ms> gaveup=<v>/<told>/<asks|given> prefself=<set ms>/<read ms>/<0|1> view=<ms>/<0|1> end=<ms>/<left> bound=50 -> PASS|FAIL|NOT RUN ::`
+//! `:: SAVEQUEUE: way=<now|old> press=<ms> order=<v> back=<asks|given>/<out|in> pump=<ms> gaveup=<v>/<told>/<asks|given> view=<ms>/<0|1> end=<ms>/<left> bound=50 -> PASS|FAIL|NOT RUN ::`
 //!
 //! `tests savecut` (the list's last: it ends the boot): twelve changes in three files wait for a held disk, and the machine is reset. The next
 //! boot reads the files (whole, all of them the old ones), makes twelve more and resets while the worker writes them; the third boot reads them
@@ -151,53 +149,49 @@ fn run(old: bool) {
     });
     let _ = free();
 
-    let prefself = through_prefs_elf();
     saveturn::OLD.store(false, SeqCst);
     let _ = free();
     let _ = unset(D, "n");
     let _ = store_mt().unlink(&domain_path(D), crate::fs::vfs::KERNEL_PRINCIPAL);
 
-    let (Some(_), Some(view), Some(end), Ok(prefself)) = (pins, view, end, prefself) else { return not_run("the disk was not held for each leg, there is no folder for a view, or PREFS.ELF did not take the verbs") };
+    let (Some(_), Some(view), Some(end)) = (pins, view, end) else { return not_run("the disk was not held for each leg, or there is no folder for a view") };
     let ok = press <= BOUND && order == 2 && back_now == "asks" && back_file == "out" && pump <= BOUND && took && gaveup == 2 && told == 1 && firm == "asks" && late
-        && view.0 <= BOUND && view.1 && end.0 <= 2_500 && end.1 == 0 && end.2
-        && prefself.is_none_or(|p| p.0 <= BOUND && p.1 <= BOUND && p.2);
-    let bus = prefself.map_or(String::from("-"), |p| alloc::format!("{}/{}/{}", p.0, p.1, p.2 as u8));
+        && view.0 <= BOUND && view.1 && end.0 <= 2_500 && end.1 == 0 && end.2;
     serial_println!(
-        ":: SAVEQUEUE: way={} press={} order={} back={}/{} pump={} gaveup={}/{}/{} prefself={} view={}/{} end={}/{} bound={} -> {} ::",
-        way, press, order, back_now, back_file, pump as i64, gaveup, told, firm, bus, view.0, view.1 as u8, end.0, end.1, BOUND, if ok { "PASS" } else { "FAIL" }
+        ":: SAVEQUEUE: way={} press={} order={} back={}/{} pump={} gaveup={}/{}/{} view={}/{} end={}/{} bound={} -> {} ::",
+        way, press, order, back_now, back_file, pump as i64, gaveup, told, firm, view.0, view.1 as u8, end.0, end.1, BOUND, if ok { "PASS" } else { "FAIL" }
     );
 }
 
-/// `Ok(None)`: no bus registration in this image. `Err`: PREFS.ELF did not take the verbs within 15 s.
-fn through_prefs_elf() -> Result<Option<(u64, u64, bool)>, ()> {
-    #[cfg(not(feature = "busreg"))]
-    return Ok(None);
-    #[cfg(feature = "busreg")]
-    {
-        let holds = || crate::bus_route::fulfiller_row(una_abi::BUS_VERB_R3PREF_SET).is_some_and(|(r, _)| crate::arch::syscall::pref_row_in_session(r));
-        if !holds() {
-            let _ = crate::video::dock::post_line_launch("/apps/PREFS.ELF");
-        }
-        if !until(15_000, holds) {
-            return Err(());
-        }
-        let k = key::IDLE_MIN;
-        let was = get(NS, k);
-        let new = PrefValue::Int(if was == Some(PrefValue::Int(33)) { 34 } else { 33 });
-        if !hold_as_a_commit(700) {
-            return Err(());
-        }
-        let set_ms = drawing(|| crate::prefs_client::pref_set(NS, k, new.clone())).0;
-        let read_ms = drawing(|| crate::prefs_client::sys_get(k)).0;
-        let _ = free();
-        let there = until(10_000, || in_file(NS, k) == Some(new.clone()));
-        serial_println!("[savequeue] prefself set_ms={} read_ms={} file={} relayed={} timeouts={}", set_ms, read_ms, there as u8, crate::prefs_client::VIA_R3.load(SeqCst), crate::prefs_client::RELAY_TIMEOUT.load(SeqCst));
-        let _ = match was {
-            Some(v) => set(NS, k, v).is_ok(),
-            None => unset(NS, k).is_ok(),
-        };
-        Ok(Some((set_ms, read_ms, there)))
+/// `tests prefself` (SR11074): PREFS.ELF is started and holds the settings verbs, the disk is held, and the drawing task changes a setting and reads one.
+/// `:: PREFSELF: started=<0|1> set_ms=<n> read_ms=<n> file=<0|1> bound=50 -> PASS|FAIL|NOT RUN ::`; FAIL when it does not take the verbs in 15 s.
+#[cfg(feature = "busreg")]
+pub(super) fn prefself() {
+    let holds = || crate::bus_route::fulfiller_row(una_abi::BUS_VERB_R3PREF_SET).is_some_and(|(r, _)| crate::arch::syscall::pref_row_in_session(r));
+    if !holds() {
+        let _ = crate::video::dock::post_line_launch("/apps/PREFS.ELF");
     }
+    if !until(15_000, holds) {
+        serial_println!(":: PREFSELF: started=0 bound={} -> FAIL :: reason=PREFS.ELF-did-not-take-the-settings-verbs ::", BOUND);
+        return;
+    }
+    let k = key::IDLE_MIN;
+    let was = get(NS, k);
+    let new = PrefValue::Int(if was == Some(PrefValue::Int(33)) { 34 } else { 33 });
+    if !hold_as_a_commit(700) {
+        serial_println!(":: PREFSELF: started=1 -> NOT RUN reason=disk-not-held ::");
+        return;
+    }
+    let set_ms = drawing(|| crate::prefs_client::pref_set(NS, k, new.clone())).0;
+    let read_ms = drawing(|| crate::prefs_client::sys_get(k)).0;
+    let _ = free();
+    let there = until(10_000, || in_file(NS, k) == Some(new.clone()));
+    let _ = match was {
+        Some(v) => set(NS, k, v).is_ok(),
+        None => unset(NS, k).is_ok(),
+    };
+    let ok = set_ms <= BOUND && read_ms <= BOUND && there;
+    serial_println!(":: PREFSELF: started=1 set_ms={} read_ms={} file={} bound={} -> {} ::", set_ms, read_ms, there as u8, BOUND, if ok { "PASS" } else { "FAIL" });
 }
 
 pub(super) fn flow() {
@@ -230,6 +224,66 @@ pub(super) fn flow() {
         ":: SETTINGSFLOW: changes={} notices={} refused={} draw_max_ms={} writes={} write_max_ms={} on_disk={}/24 after_ms={} bound={} -> {} ::",
         taken, said, refused, longest, writes, write_max, n, after, BOUND, if ok { "PASS" } else { "FAIL" }
     );
+}
+
+// ── a folder's view across a Log Out ──
+
+const ME: &[u8] = b"una";
+const PW: &[u8] = b"correct-horse"; // the lane's own account
+
+fn me() -> bool {
+    let mut nb = [0u8; crate::fs::users::NAME_MAX];
+    matches!(crate::fs::users::whoami(&mut nb), Some(n) if &nb[..n] == ME)
+}
+
+fn typed(s: &[u8]) {
+    for &b in s {
+        crate::pal::push_event(crate::pal::Event::Key(b));
+    }
+}
+
+/// `tests viewkept` (LEDGER SR11074): a folder's view changed just before a Log Out, the disk held for longer than the Log Out waits: it stays kept
+/// for that person, nobody at the sign-in screen gets it written, and after their next sign-in the folder has it.
+/// `:: VIEWKEPT: left=<0|1> away=<0|1> signed_in=<0|1> back=<0|1> after_ms=<n> -> PASS|FAIL|NOT RUN|SKIP ::`
+#[cfg(feature = "login")]
+pub(super) fn view_kept() {
+    use crate::fs::users;
+    use crate::video::login;
+    use crate::video::quarry::live::folderview::viewkept;
+    if !me() || !users::verify(ME, PW) || crate::video::lock::active() || login::is_open() {
+        serial_println!(":: VIEWKEPT: -> SKIP reason=not-the-test-account ::");
+        return;
+    }
+    let _ = crate::fs::pathauth::glasswit_lift(); // this task acts as the person at the screen from here on
+    let Some(dir) = viewkept::folder() else {
+        serial_println!(":: VIEWKEPT: -> NOT RUN reason=no-folder-of-theirs ::");
+        return;
+    };
+    if !hold_as_a_commit(9000) {
+        serial_println!(":: VIEWKEPT: -> NOT RUN reason=disk-not-held ::");
+        return;
+    }
+    let _ = drawing(|| viewkept::put(&dir));
+    let _ = users::logout();
+    if !login::is_open() {
+        login::reopen_after_logout();
+    }
+    let up = until(5000, login::is_open);
+    let left = viewkept::left(&dir);
+    let let_go = until(20_000, || !held_as_a_commit());
+    crate::arch::sched::sleep_ms(3000); // nobody is signed in, the disk is free: it must go on waiting
+    let away = viewkept::left(&dir);
+    typed(ME);
+    typed(b"\t");
+    typed(PW);
+    typed(b"\n");
+    let signed = until(30_000, || me() && !login::is_open());
+    let t0 = crate::arch::ms();
+    let back = until(20_000, || !viewkept::left(&dir) && viewkept::has(&dir));
+    let ms = crate::arch::ms() - t0;
+    viewkept::clean(&dir);
+    let word = if !left || !up || !let_go { "NOT RUN (the view was written before the Log Out ended)" } else if away && signed && back { "PASS" } else { "FAIL" };
+    serial_println!(":: VIEWKEPT: left={} away={} signed_in={} back={} after_ms={} -> {} ::", left as u8, away as u8, signed as u8, back as u8, ms, word);
 }
 
 // ── the machine is cut ──

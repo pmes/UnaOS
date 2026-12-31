@@ -324,8 +324,6 @@ pub fn register_selfbuild(f: fn(&'static str, fn())) {
     f("compnodraw", lockkeys::nodraw_selftest);
     #[cfg(feature = "unafs")]
     f("logoutdisk", lockkeys::logoutdisk_selftest);
-    #[cfg(all(feature = "witness", feature = "wc", feature = "unafs", feature = "quarry", feature = "tests-at-boot"))]
-    f("viewkept", lockkeys::viewkept_selftest);
     #[cfg(all(feature = "witness", feature = "wc", feature = "login"))]
     f("linuxecho", echowit::selftest);
     f("linuxexec", selfbuild7::exec_selftest);

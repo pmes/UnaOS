@@ -3927,7 +3927,11 @@ pub fn register_tests() {
     {
         crate::tests::register("settingsflow", queuewit::flow);
         crate::tests::register("savequeue", queuewit::now);
+        #[cfg(feature = "busreg")]
+        crate::tests::register("prefself", queuewit::prefself);
         crate::tests::register("savequeueold", queuewit::old);
+        #[cfg(feature = "login")]
+        crate::tests::register("viewkept", queuewit::view_kept);
         crate::tests::register("savecut", queuewit::cut);
     }
 }

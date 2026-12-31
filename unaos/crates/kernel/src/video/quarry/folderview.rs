@@ -502,7 +502,7 @@ mod later {
         OWED.lock().iter().find(|e| e.dir == dir && e.by.who() == who).map(|e| e.view.clone())
     }
 
-    #[cfg(all(feature = "witness", feature = "wc", feature = "unafs", feature = "tests-at-boot", target_arch = "x86_64"))]
+    #[cfg(all(feature = "witness", feature = "wc", feature = "unafs", target_arch = "x86_64"))]
     pub(super) fn owed(dir: &str) -> bool {
         OWED.lock().iter().any(|e| e.dir == dir)
     }
@@ -771,7 +771,7 @@ pub(crate) fn savequeue_leg(hold: impl Fn() -> bool, drawing: impl Fn(&mut dyn F
 }
 
 /// `tests viewkept` (SR11074): the person at the screen changes the view of a folder of theirs; what waits; whether the folder has it.
-#[cfg(all(feature = "witness", feature = "wc", feature = "unafs", feature = "tests-at-boot", target_arch = "x86_64"))]
+#[cfg(all(feature = "witness", feature = "wc", feature = "unafs", target_arch = "x86_64"))]
 pub(crate) mod viewkept {
     use super::*;
 

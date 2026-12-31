@@ -796,3 +796,8 @@ Who has the name index (by reading, stage tip 09d974936):
        by reading: on a fresh disk there is no settings/quarry for the watch to look at, so it never takes the turn; the test writes one first now.
   lo3: SIGNOUTGAP not reached: nobody could sign in. Root FAT on SATA, accounts FAT card, a UnaFS stick: the sign-in screen went to and fro between "This disk has no UnaOS system volume to keep accounts on." and "The disk reported a read error." until the end.
        Not looked into. SR11051 stays open, not shown cured.
+
+== sq2: the settings on an ordinary disk, and the machine cut (e67586365, clean checkout; other seats' builds ran on the host)
+  :: SETTINGSFLOW: changes=1000 notices=0 refused=0 draw_max_ms=1 writes=18 write_max_ms=233 on_disk=24/24 after_ms=990 bound=50 -> PASS ::
+  :: SAVECUT: first=3/0/0 second=2/1/0 -> PASS ::   reset with twelve changes waiting: three whole old files; reset while they were written: two whole old, one whole new, none torn
+  :: SAVEQUEUE: way=now -> NOT RUN ::   its other legs ran; PREFS.ELF was killed at its start (SR11077) and the test wanted it. That leg is `tests prefself` now.

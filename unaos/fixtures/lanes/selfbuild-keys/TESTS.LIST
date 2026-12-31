@@ -19,6 +19,8 @@ quarrybusy @60
 settingsflow @90
 saveturn @120
 savequeue @180
+viewkept @120
+prefself @40
 indexbuild @120
 listbusy @60
 writeyield @120

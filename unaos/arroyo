@@ -10783,6 +10783,9 @@ test_selfbuild() {
              UNAOS_NOSRC=1 UNAOS_LOCK_IDLE_MIN=0 UNAOS_BOOTLIST_STAGE="$list" "$0" test-selfbuild "$secs"
     fi
     local tgt="${WORKSPACE_DIR}/target" mem="${UNAOS_SELFBUILD_MEM:-6G}"
+    if [ -n "${UNAOS_SELFBUILD_FEATURES:-}" ]; then   # this lane's own feature list, said by the builder: a type-check outside the lane takes this one and no other
+        ( cd "${WORKSPACE_DIR}/builder" && cargo run --offline --release -q -- --features-only ); return
+    fi
     local card="${tgt}/unaos-x86-card.img" log="${tgt}/serial-selfbuild.log" vcopy="${tgt}/OVMF_VARS-selfbuild.fd"
     if [ -z "${UNAOS_SELFBUILD_NOBUILD:-}" ]; then
         # esp_x86 lays the flight's TESTS.LIST last, over the carried one: this lane's list is the one its card must hold.
@@ -10790,6 +10793,9 @@ test_selfbuild() {
         ! awk '$1 == "logoutdisk" { f = 1 } END { exit !f }' "$list/TESTS.LIST" || esp_x86_unafs_card() { selfbuild_fat_card; }
         esp_x86   # never `esp_x86 || …`: that turns `set -e` off inside it, and a kernel that did not compile leaves a card with the old one
     fi
+    # a test the kernel does not hold is seen here, not after the boot (sq1: three were NOT-FOUND)
+    p="$(awk '!/^#/ && NF { print $1 }' "$list/TESTS.LIST" | sort -u | while read -r n; do LC_ALL=C grep -a -q -F -- "$n" "${tgt}/x86_64_esp/kernel.elf" || printf '%s ' "$n"; done)"
+    [ -z "$p" ] || { echo -e "${COLOR_RED}✖ test-selfbuild: the kernel does not hold: ${p}— NOT RUN${COLOR_RESET}"; return 1; }
     [ -z "${UNAOS_SELFBUILD_BUILDONLY:-}" ] || return 0
     [ -f "$card" ] || { echo -e "${COLOR_RED}✖ test-selfbuild: no card image at ${card}${COLOR_RESET}"; return 1; }
     for p in /usr/share/OVMF/OVMF_CODE.fd /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/edk2/ovmf/OVMF_CODE.fd /usr/share/edk2-ovmf/x64/OVMF_CODE.fd; do [ -f "$p" ] && { code="$p"; break; }; done
