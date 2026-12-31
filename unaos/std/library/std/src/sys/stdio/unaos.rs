@@ -16,13 +16,16 @@ pub struct Stdin {
     ended: bool,
 }
 
-/// The console takes only UTF-8, and std may cut a character between two writes, so a cut one waits
-/// here for its other bytes.
+/// The console takes only UTF-8. std's buffer above this may cut a character between two writes, so
+/// a cut one waits here for its other bytes, and `flush` is an error while it does.
 pub struct Stdout {
     cut: [u8; 4],
     len: u8,
 }
-pub type Stderr = Stdout;
+
+/// Nothing is buffered above this, so nothing waits here: a write that ends inside a character is
+/// an error at once.
+pub struct Stderr;
 
 impl Stdin {
     pub const fn new() -> Stdin {
@@ -136,7 +139,28 @@ impl io::Write for Stdout {
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        Ok(()) // nothing whole is ever held back
+        if self.len > 0 { Err(NOT_TEXT) } else { Ok(()) }
+    }
+}
+
+impl Stderr {
+    pub const fn new() -> Stderr {
+        Stderr
+    }
+}
+
+impl io::Write for Stderr {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let part = &buf[..buf.len().min(WRITE_MAX)];
+        let text = match crate::str::from_utf8(part) {
+            Ok(_) => part,
+            Err(e) => &part[..e.valid_up_to()],
+        };
+        if text.is_empty() && !buf.is_empty() { Err(NOT_TEXT) } else { console(text) }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
     }
 }
 
