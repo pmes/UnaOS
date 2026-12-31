@@ -20,6 +20,15 @@ pub fn cwd() -> io::Result<String> {
     }
 }
 
+/// Whether a child, which starts in the home folder, starts where this program is. Without a login
+/// neither has a folder.
+pub fn at_home() -> io::Result<bool> {
+    match &*CWD.lock().unwrap() {
+        Some(p) => Ok(*p == home()?),
+        None => Ok(true),
+    }
+}
+
 pub fn set_cwd(p: String) {
     *CWD.lock().unwrap() = Some(p);
 }

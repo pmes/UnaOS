@@ -21,7 +21,7 @@ use crate::path::Path;
 use crate::process::StdioPipes;
 use crate::sync::Arc;
 use crate::sys::fs::File;
-use crate::sys::pal::path::{absolute, cwd};
+use crate::sys::pal::path::{absolute, at_home};
 use crate::sys::pal::{self, call, cvt, home, unsupported_err};
 use crate::sys::pipe::{Link, Pipe};
 use crate::{fmt, io};
@@ -178,11 +178,11 @@ impl Command {
         if !self.env.capture().is_empty() {
             return Err(refuse("UnaOS cannot give a child environment variables yet"));
         }
-        let folder = match &self.cwd {
-            Some(d) => absolute(Path::new(d))?.path,
-            None => cwd()?,
+        let at_home = match &self.cwd {
+            Some(d) => absolute(Path::new(d))?.path == home()?,
+            None => at_home()?,
         };
-        if folder != home()? {
+        if !at_home {
             return Err(refuse("UnaOS can start a child only in the user's home folder yet"));
         }
         Ok(())

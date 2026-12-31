@@ -78,6 +78,11 @@ pub fn info() -> UserInfo {
     i
 }
 
+pub const NO_USER: io::Error = io::const_error!(
+    io::ErrorKind::Other,
+    "nobody is logged in, so this program has no home folder: use whole paths, or log in",
+);
+
 /// Whether the program that started this one reads its output. The kernel answers `EBADF` to a
 /// question about a pipe that does not exist and something else about a pipe that does, so the
 /// question is asked with this program's own pid. (It names a pipe just after the child may first
@@ -92,7 +97,8 @@ pub fn ticks_ms() -> u64 {
     info().ticks * 1000 / GETINFO_TICK_HZ
 }
 
-/// The home folder of the user this program runs as, asked once.
+/// The home folder of the user this program runs as, asked once. Without a login there is none, and
+/// so no folder that a relative path could start from: an error of its own, not "no such file".
 pub fn home() -> io::Result<String> {
     static HOME: Mutex<Option<String>> = Mutex::new(None);
     let mut h = HOME.lock().unwrap();
@@ -101,11 +107,14 @@ pub fn home() -> io::Result<String> {
     }
     let mut b = [0u8; WHOAMI_MAX];
     // SAFETY: `b` is writable for its length.
-    let n = cvt(unsafe { call(SYS_WHOAMI, b.as_mut_ptr() as u64, b.len() as u64, 0, 0) })?;
+    let n = match unsafe { call(SYS_WHOAMI, b.as_mut_ptr() as u64, b.len() as u64, 0, 0) } {
+        ENOENT => return Err(NO_USER),
+        r => cvt(r)?,
+    };
     let record = b.get(..n as usize).unwrap_or(&[]);
     let p = home_of(record).filter(|p| p.starts_with('/')).ok_or(io::const_error!(
-        io::ErrorKind::NotFound,
-        "this program's user has no home folder",
+        io::ErrorKind::InvalidData,
+        "the kernel's record of this program's user has no home folder",
     ))?;
     Ok(h.insert(p.to_owned()).clone())
 }
