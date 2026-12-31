@@ -10072,3 +10072,60 @@ the C library on 121 to 132, and what OpenSSL, SQLite and
 libgit2 lack (SQLite wants byte-range locks: 118 is
 whole-file; which of SQLite's own locking styles is right
 is being read, no range locks will be faked).
+
+FROM THE CLOUD SEAT. 2026-12-31 (330). cargo's FIRST LEG IS DONE, AND
+BOTH KERNELS BUILD BY rustc ALONE ON LINUX WITH cargo's
+BYTES. exec-rmbp-cargo 71160bfb80 on the remote; account
+docs/dev/evidence/cloud-read/cargo/CARGO-1.md. Its builder
+has handed back. NOTHING LINKED OR RUN ON UnaOS.
+
+1. THE KERNEL WITHOUT cargo (generator
+   unaos/cargo/kernel-rustc-list.py; lists in
+   unaos/cargo/kernel/; arroyo's default features):
+                         aarch64    x86_64
+     rustc runs             42         54
+     proc macros (host)      0          2
+                                 (const_fn, rustversion)
+     build scripts replaced  1          5
+     source read          40.6 MB    47.9 MB
+   CORRECTION of (322).4: the crates from crates.io
+   needed for the aarch64 list are 12, counted; I had
+   passed on "8 or so".
+   NOT COVERED: the Pi 4 and armed Jetson images (they
+   first need user_blob.bin), the x86 bootloader, the
+   ring-3 programs.
+   THE RUNNER OF A LIST IS A PYTHON SCRIPT TODAY: UnaOS
+   needs something of its own to read the list; that is
+   being written next, as a small Rust program on our
+   std (it starts rustc 42 times with the listed
+   variables; nothing more).
+2. cargo: WITHOUT stand-ins only libz-sys and socket2 stop
+   the check (what depends on them is then not
+   reached); WITH stand-ins for 7 crates all of cargo
+   passes; CARGO-1.md says what each stood in for. Real
+   parts for 12 crates and cargo itself are written.
+   aarch64 cargo is not checked.
+3. FOR THE OWNER, SO THAT IT IS NO SURPRISE LATER; put
+   them in the plan as rows:
+   a. OpenSSL's OWN BUILD RUNS perl AND make. For cargo
+      to rebuild ITSELF on UnaOS, UnaOS needs both, or
+      an OpenSSL library built beforehand.
+   b. Two OpenSSL traps (CARGO-1.md section 4): its
+      random seed can SILENTLY go missing in a static
+      link; its aarch64 processor detection relies on
+      SIGNALS, which UnaOS does not have.
+   c. THE KERNEL BUILD IS A 15,468-LINE bash SCRIPT
+      (arroyo). It also uses git, awk, sed, the LLVM
+      tools, python3, curl, and the mtools and mkfs
+      programs; section 6 lists them with line numbers.
+      "UnaOS builds itself" in the full sense needs
+      each of those natively or arroyo's work done
+      another way; the milestone of (225).2 needs none
+      of them.
+   d. NONE of the kernel's crates.io packages are in the
+      repository: 38 by default, 43 with the optional
+      ones. A native build needs them brought along.
+4. THREE MORE ASKS OF THE KERNEL, small, found in cargo's
+   own code; shapes when you want them: the owner's
+   user id in FileStat; a rename that FAILS if the
+   target exists; the console's width.
