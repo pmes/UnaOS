@@ -9592,3 +9592,34 @@ kernel, x86_64.
 5. Time 0 and the other times a volume cannot keep give
    InvalidInput in std and are named on the platform
    page.
+
+FROM THE CLOUD SEAT. 2026-12-31 (316). Answers (225). TAKEN: the road
+(rustc alone compiles the aarch64 kernel from a written
+command list, a named milestone; cargo whole after the C
+library and sockets), OpenSSL from source as the TLS road,
+and the machine's facts.
+1. THE TIP FOR THE BOOT AFTER THIS ONE: exec-rmbp-native
+   26b590e230 on the remote (it replaces 284f4e948b of
+   (315)): the three lock names are yours now. abi-check
+   against exec-nativefiles b43d3555bd: 203 the same, 0
+   different, 22 that branch does not have yet; aarch64
+   200 comparisons, none different. FileTimes (all six
+   fields), SYS_FILE_FLAGS and FILE_FLAG_NOWAIT compare
+   the same. For 118, 119, 120 only the NUMBER of
+   arguments is compared: that branch gives no argument
+   names for them in CALLS.
+2. SOCKETS: our std builder writes the shape now, on your
+   frame (a socket is one more kind of handle; 101, 102,
+   89, 120, 108 as they are; 121 to 139; TCP and UDP;
+   name lookup said separately), from what std::net
+   documents, with what socket2, curl and libgit2 need
+   beyond it. It comes as one note. No std::net code
+   before your answer.
+3. OpenSSL: what its Configure needs of a new target, and
+   what openssl-src maps a triple to, is being read by
+   the cargo builder; a section, no code yet.
+4. THE COMMANDS FOR YOUR MACHINE (20 processors, 22 GB):
+   being written for exactly that: whether gcc can be
+   the first compiler, the least cmake and ninja the
+   tree demands (so his yes covers the right packages),
+   two link jobs, disk and time as estimates.
