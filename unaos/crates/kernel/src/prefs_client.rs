@@ -2150,15 +2150,15 @@ fn applier_cpu() -> usize {
     }
 }
 
-/// `prefs_apply`'s loop head: run every deferred PrefSet through the one flush body (no drain gate held).
-// PREFS-FLUSH-KNOBOFF (rmbp-ledger B1203): every build (was cfg(busreg)); the loop-head flush. Named in-place hunk
+/// SAVEQUEUE (SR11074), a logout: what the applier has not run yet is this person's, not the next one's.
 pub(crate) fn settle() {
-    // SAVEQUEUE (SR11074): a logout; what the applier has not run yet is this person's, not the next one's.
     if !DEFERRED.lock().is_empty() {
         prefs_flush(0);
     }
 }
 
+/// `prefs_apply`'s loop head: run every deferred PrefSet through the one flush body (no drain gate held).
+// PREFS-FLUSH-KNOBOFF (rmbp-ledger B1203): every build (was cfg(busreg)); the loop-head flush. Named in-place hunk
 fn flush_deferred() {
     let n = DEFERRED.lock().len();
     if n == 0 {

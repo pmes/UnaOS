@@ -12319,3 +12319,15 @@ pub fn role_split() -> Option<(usize, usize)> {
 pub fn preempt_wired() -> bool {
     SCHED_ACTIVE.load(Ordering::Acquire)
 }
+
+/// x86_64's `sleep_ms`, for the code both kernels share (SR11069, SR11074): a task's pause of at least `ms`. Where this core's timer
+/// does not tick ([`sleep_ticks`]'s note) nothing would wake a sleeper: it yields until the time is over.
+pub fn sleep_ms(ms: u64) {
+    if super::timer::is_live() {
+        return sleep_ticks(ms.saturating_mul(super::timer::TICK_HZ as u64).div_ceil(1000).max(1));
+    }
+    let t0 = crate::arch::ms();
+    while crate::arch::ms().saturating_sub(t0) < ms {
+        yield_now();
+    }
+}
