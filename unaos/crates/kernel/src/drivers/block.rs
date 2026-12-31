@@ -4313,7 +4313,7 @@ impl Drop for BlockLoan {
         if self.tag == usbturn::TAG {
             return usbturn::back(self.loan.take());
         }
-        #[cfg(target_arch = "x86_64")] let shed = loan_shed_take(); drop(self.loan.take()); // XHCILOANFAILHOLD (Z66): the shed mark is read BEFORE the put (still held: no other block loan can exist to clear it)
+        #[cfg(target_arch = "x86_64")] let shed = loan_shed_take(); #[cfg(feature = "witness")] let late = usbturn::holdlate(); #[cfg(not(feature = "witness"))] let late = false; /* HOLDWORD (SR11149): this loan's hold leaves its word BEFORE the controller is given back: the next holder writes its own there */ let held = if shed || late || self.tag == 0 { None } else { loan_held_take() }; drop(self.loan.take()); // XHCILOANFAILHOLD (Z66): the shed mark is read BEFORE the put (still held: no other block loan can exist to clear it)
         #[cfg(target_arch = "x86_64")]
         { if self.tag == 0 { return; } if shed { return; } // XHCILOANPTPCOPY (Z69): a demoted (claim-only) loan holds no count and no publication. XHCILOANFAILHOLD (Z66): a shed loan already withdrew its publication and released its count (`xhci_loan_shed`)
             let _ = BLOCK_LOAN_CPU.compare_exchange(
@@ -4322,7 +4322,11 @@ impl Drop for BlockLoan {
                 core::sync::atomic::Ordering::AcqRel,
                 core::sync::atomic::Ordering::Relaxed,
             );
-            loan_held_put(); // PREEMPTOFFX86STALEDROP (rmbp-ledger B1069): the take's hold, epoch carried
+            match held {
+                Some(h) => crate::arch::sched::preemptoff::put(h), // PREEMPTOFFX86STALEDROP (rmbp-ledger B1069): the take's hold, epoch carried
+                None if late => loan_held_put(),
+                None => {}
+            }
         }
         #[cfg(not(target_arch = "x86_64"))]
         let _ = self.tag;
@@ -4408,7 +4412,9 @@ fn masked_loan_wait() -> Result<BlockLoan, BlockError> {
     let got: core::cell::Cell<Option<Result<BlockLoan, BlockError>>> = core::cell::Cell::new(None);
     let why = core::cell::Cell::new(0u8);
     let t0 = crate::arch::now_cycles();
-    let _ = wait::bounded(LOAN_MASKED_WAIT_MS, || match take_block_loan() {
+    #[cfg(feature = "witness")]
+    let last = core::cell::Cell::new(t0);
+    let _ = wait::bounded(LOAN_MASKED_WAIT_MS, || { #[cfg(feature = "witness")] LOAN_SPIN_GAP.fetch_max(crate::arch::now_cycles().wrapping_sub(last.replace(crate::arch::now_cycles())), core::sync::atomic::Ordering::Relaxed); match take_block_loan() {
         Ok(l) => {
             got.set(Some(Ok(l)));
             true
@@ -4432,7 +4438,7 @@ fn masked_loan_wait() -> Result<BlockLoan, BlockError> {
                 false
             }
         }
-    });
+    } });
     if let Some(r) = got.into_inner() {
         if r.is_ok() {
             LOAN_MASKED_OK.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
@@ -4468,6 +4474,13 @@ pub fn xhci_loan_masked_census() -> (u32, u32) {
 #[cfg(target_arch = "x86_64")]
 static LOAN_KAT_STATE: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
 
+/// The longest time between two looks of a masked claimant (cycles). Its core takes no interrupt meanwhile, so a long one is a core
+/// that a virtual machine was not given. And the same for the KAT's holder, which takes interrupts.
+#[cfg(all(target_arch = "x86_64", feature = "witness"))]
+static LOAN_SPIN_GAP: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+#[cfg(all(target_arch = "x86_64", feature = "witness"))]
+static LOAN_HOLDER_GAP: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
 /// PREEMPTOFFXHCILOAN KAT holder (a task on a sibling CPU): take the block loan unmasked, hold it until the claimant
 /// spins (<= 200 ms) and 2 ms more, put it back.
 #[cfg(target_arch = "x86_64")]
@@ -4478,9 +4491,27 @@ fn loan_kat_holder(_: usize) {
         return;
     };
     LOAN_KAT_STATE.store(1, Ordering::Release);
-    let _ = wait::bounded(200, || LOAN_KAT_STATE.load(Ordering::Acquire) == 2);
-    let _ = wait::bounded(2, || false);
+    #[cfg(feature = "witness")]
+    let (last, max) = (core::cell::Cell::new(crate::arch::now_cycles()), core::cell::Cell::new(0u64));
+    let look = || {
+        #[cfg(feature = "witness")]
+        {
+            let now = crate::arch::now_cycles();
+            max.set(max.get().max(now.wrapping_sub(last.replace(now))));
+        }
+    };
+    let _ = wait::bounded(200, || {
+        look();
+        LOAN_KAT_STATE.load(Ordering::Acquire) == 2
+    });
+    let _ = wait::bounded(2, || {
+        look();
+        false
+    });
     drop(l);
+    look();
+    #[cfg(feature = "witness")]
+    LOAN_HOLDER_GAP.store(max.get(), Ordering::Relaxed);
     LOAN_KAT_STATE.store(3, Ordering::Release);
 }
 
@@ -4509,6 +4540,8 @@ pub fn xhci_loan_wait_kat() -> (&'static str, u64) {
     }
     let published = xhci_loan_published();
     let (word, cycles) = crate::arch::without_interrupts(|| {
+        #[cfg(feature = "witness")]
+        LOAN_SPIN_GAP.store(0, Ordering::Relaxed);
         LOAN_KAT_STATE.store(2, Ordering::Release);
         let t0 = crate::arch::now_cycles();
         let r = claim_xhci_for_io();
@@ -4530,6 +4563,11 @@ pub fn xhci_loan_wait_kat() -> (&'static str, u64) {
         (w, c)
     });
     let _ = wait::bounded(200, || LOAN_KAT_STATE.load(Ordering::Acquire) >= 3);
+    #[cfg(feature = "witness")]
+    if word != "ok" {
+        let us = |c: u64| c.saturating_mul(1000) / wait::cycles_ms(1).max(1);
+        serial_println!("[xhci] loan_wait={} longest gap between two looks: claimant_us={} holder_us={} last holder={}", word, us(LOAN_SPIN_GAP.load(Ordering::Relaxed)), us(LOAN_HOLDER_GAP.load(Ordering::Relaxed)), usbturn::had().0);
+    }
     (word, cycles.saturating_mul(1000) / wait::cycles_ms(1).max(1))
 }
 
@@ -5375,10 +5413,18 @@ fn loan_held_set(h: crate::arch::sched::preemptoff::Held) {
 #[cfg(target_arch = "x86_64")]
 #[inline]
 fn loan_held_put() {
-    let w = LOAN_HELD.swap(0, core::sync::atomic::Ordering::AcqRel);
-    if let Some(h) = crate::arch::sched::preemptoff::Held::from_word(w) {
+    if let Some(h) = loan_held_take() {
         crate::arch::sched::preemptoff::put(h);
     }
+}
+
+/// HOLDWORD (LEDGER SR11149): the live block loan's hold out of its word, by the holder while it still has the controller. Taken
+/// after the controller was given back it could be the NEXT holder's: that one lost its hold, and this core kept a count that nobody
+/// gives back, so nothing was preempted on it and every save there waited 10 ms for the controller and was refused.
+#[cfg(target_arch = "x86_64")]
+#[inline]
+fn loan_held_take() -> Option<crate::arch::sched::preemptoff::Held> {
+    crate::arch::sched::preemptoff::Held::from_word(LOAN_HELD.swap(0, core::sync::atomic::Ordering::AcqRel))
 }
 
 // ══════════ XHCILOANPTPYIELDPTPMARKMANY (zenbook-ledger Z100) — the PTP yield mark is a set of task ids, not one word ══════════
@@ -6594,6 +6640,13 @@ pub mod usbturn {
     #[cfg(feature = "witness")]
     pub fn ask() -> bool {
         super::claim_xhci_for_io().is_ok()
+    }
+    /// The control of `tests usbturn`'s HOLDWORD leg: its own two tasks take their hold back after the controller went.
+    #[cfg(feature = "witness")]
+    pub static HOLD_LATE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+    #[cfg(feature = "witness")]
+    pub(super) fn holdlate() -> bool {
+        HOLD_LATE.load(Relaxed) && crate::arch::sched::current_name() == Some("holdword")
     }
     /// The tag of a command's loan that came out of [`SLOT`].
     pub(super) const TAG: u32 = u32::MAX;

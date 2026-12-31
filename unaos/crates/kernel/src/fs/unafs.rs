@@ -9274,10 +9274,73 @@ pub mod usbturn_wit {
         (got, MAX.load(Ordering::Acquire))
     }
 
+    /// Two tasks on two cores take the controller and give it back, for `ms` each: `(times, holds left on a core that nobody has)`.
+    fn holdword(ms: u64) -> (u64, u64) {
+        static LEFT: AtomicU64 = AtomicU64::new(0);
+        static TIMES: AtomicU64 = AtomicU64::new(0);
+        static ENDED: AtomicU8 = AtomicU8::new(0);
+        fn work(ms: usize) {
+            let t0 = crate::arch::ms();
+            while crate::arch::ms() - t0 < ms as u64 {
+                let got = usbturn::ask();
+                let left = crate::arch::without_interrupts(|| {
+                    let held = crate::arch::sched::preemptoff::witness().0;
+                    if held {
+                        crate::arch::sched::preemptoff::enable(); // given back here, or this core would not be preempted again
+                    }
+                    held
+                });
+                TIMES.fetch_add(got as u64, Ordering::Relaxed);
+                LEFT.fetch_add(left as u64, Ordering::Relaxed);
+            }
+            ENDED.fetch_add(1, Ordering::Release);
+        }
+        LEFT.store(0, Ordering::Relaxed);
+        TIMES.store(0, Ordering::Relaxed);
+        ENDED.store(0, Ordering::Relaxed);
+        let me = crate::arch::percpu::this_cpu().cpu_index as usize;
+        let one = crate::arch::sched::sibling_online_cpu(me);
+        crate::arch::sched::spawn("holdword", work, ms as usize, one, crate::arch::sched::PRIO_NORMAL);
+        crate::arch::sched::spawn("holdword", work, ms as usize, me, crate::arch::sched::PRIO_NORMAL);
+        while ENDED.load(Ordering::Acquire) != 2 {
+            crate::arch::sched::sleep_ms(20);
+        }
+        (TIMES.load(Ordering::Relaxed), LEFT.load(Ordering::Relaxed))
+    }
+
     /// `tests savestream`: 40 s of saves without a pause, by a task of its own, for a test typed after it.
     pub fn savestream() {
         static BUSY: AtomicBool = AtomicBool::new(false);
+        /// Its end (1) or not (0).
+        static FAT: AtomicU8 = AtomicU8::new(0);
+        /// The same on the FAT start volume of the same stick: whoever saves there meets the first one's hold of the controller.
+        fn fat(_: usize) {
+            const F: &str = "/boot/SAVESTRM.TMP";
+            let (mt, k) = (crate::fs::bootdisk::live_table(), crate::fs::vfs::KERNEL_PRINCIPAL);
+            match mt.create(F, crate::fs::vfs::NodeKind::File, k) {
+                Err(e) => serial_println!("[savestream] fat: not run ({:?})", e),
+                Ok(_) => {
+                    let (t0, mut n, mut bad) = (crate::arch::ms(), 0u32, 0u32);
+                    while crate::arch::ms() - t0 < 40_000 {
+                        let t = crate::arch::ms();
+                        n += 1;
+                        if let Err(e) = mt.write(F, 0, &[n as u8; 9000], k) {
+                            if bad < 8 {
+                                serial_println!("[savestream] fat refused at_ms={} after_ms={} had={:?} {:?}", t - t0, crate::arch::ms() - t, usbturn::had(), e);
+                            }
+                            bad += 1;
+                        }
+                    }
+                    let gone = mt.unlink(F, k).is_ok();
+                    serial_println!("[savestream] fat: saves={} refused={} removed={}", n, bad, gone as u8);
+                }
+            }
+            FAT.store(1, Ordering::Release);
+        }
         fn work(_: usize) {
+            let me = crate::arch::percpu::this_cpu().cpu_index as usize;
+            FAT.store(0, Ordering::Release);
+            crate::arch::sched::spawn_stack("savestream-fat", fat, 0, crate::arch::sched::sibling_online_cpu(me), crate::arch::sched::PRIO_NORMAL, 64 * 1024);
             let (t0, mut n, mut bad) = (crate::arch::ms(), 0u32, 0u32);
             while crate::arch::ms() - t0 < 40_000 {
                 n += 1;
@@ -9285,10 +9348,13 @@ pub mod usbturn_wit {
                 let r = crate::fs::bootdisk::live_table().write("/var/log/usbturn", 0, &[n as u8; 9000], crate::fs::vfs::KERNEL_PRINCIPAL);
                 if let Err(e) = r {
                     if bad < 8 {
-                        serial_println!("[savestream] refused at_ms={} after_ms={} shut={} {:?}", t - t0, crate::arch::ms() - t, writeheal::shut() as u8, e);
+                        serial_println!("[savestream] refused at_ms={} after_ms={} shut={} core_held={} had={:?} {:?}", t - t0, crate::arch::ms() - t, writeheal::shut() as u8, crate::arch::sched::preemptoff::witness().0 as u8, usbturn::had(), e);
                     }
                     bad += 1;
                 }
+            }
+            while FAT.load(Ordering::Acquire) == 0 {
+                crate::arch::sched::sleep_ms(20);
             }
             serial_println!(":: SAVESTREAM: saves={} refused={} ms={} ::", n, bad, crate::arch::ms() - t0);
             BUSY.store(false, Ordering::Release);
@@ -9346,6 +9412,14 @@ pub mod usbturn_wit {
         serial_println!(
             ":: USBTURNFAIR: saves=100 control={} control_wait_ms={} others={} wait_ms={} -> {} ::",
             was, was_ms, got, got_ms, if was < 50 && got >= 80 && got_ms < 40 { "PASS" } else { "FAIL" }
+        );
+        usbturn::HOLD_LATE.store(true, Ordering::Release);
+        let (old_n, old) = holdword(2_000);
+        usbturn::HOLD_LATE.store(false, Ordering::Release);
+        let (n, left) = holdword(2_000);
+        serial_println!(
+            ":: HOLDWORD: control_times={} control_left={} times={} left={} -> {} ::",
+            old_n, old, n, left, if left != 0 { "FAIL" } else if old == 0 || n < 1000 { "NOT RUN reason=the-two-never-met" } else { "PASS" }
         );
         let pass = ok == 12 && !shut && dead == 0 && !dead_shut && dead_ms < 9_000 && again;
         serial_println!(
