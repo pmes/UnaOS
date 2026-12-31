@@ -37,27 +37,15 @@ fn path_call<const N: u64>(path: &str) -> i64 {
 
 // ---- children and pipes ----
 
-/// Start a program. Its pid. It has duplicates of the three handles of `stdio` as its 0, 1 and 2
-/// and no others, and all that concerns it is in place before it runs.
+/// Start a program. Its pid. It has duplicates of the three handles of `stdio` as its 0, 1 and 2,
+/// those of `extra`, and no others, and all that concerns it is in place before it runs.
 ///
 /// # Safety
 /// What `req` points to is readable.
 pub unsafe fn spawn(req: &SpawnReq) -> i64 {
+    let len = if req.extra_len == 0 { SPAWN_REQ_LEN_1 } else { size_of::<SpawnReq>() };
     // SAFETY: the caller answers for what is in it.
-    unsafe { call::<SYS_SPAWN_REQ, 2>([req as *const _ as u64, size_of::<SpawnReq>() as u64]) }
-}
-
-/// Start a program that gets `extra` handles beside its three streams.
-///
-/// # Safety
-///
-/// As `spawn`.
-pub unsafe fn spawn_extra(req: &SpawnReq, extra: &[SpawnHandle]) -> i64 {
-    let (at, n) = (extra.as_ptr() as u64, extra.len() as u64);
-    let req = SpawnReqExtra { req: *req, extra: at, extra_len: n };
-    let len = size_of::<SpawnReqExtra>() as u64;
-    // SAFETY: the caller answers for what is in it.
-    unsafe { call::<SYS_SPAWN_REQ, 2>([&raw const req as u64, len]) }
+    unsafe { call::<SYS_SPAWN_REQ, 2>([req as *const _ as u64, len as u64]) }
 }
 
 /// How a child ended, into `out`. With `WAIT_NOHANG`, `EAGAIN` while it runs.

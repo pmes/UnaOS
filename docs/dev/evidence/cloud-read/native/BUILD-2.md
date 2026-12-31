@@ -96,7 +96,7 @@ Why it exists: by hand, three calls differed from the kernel's (91 record of 48 
 **which would have replaced handle 0**). The C library's builder found them, not I.
 
 Now, against the kernel's branches of files, threads and children put together (`exec-waitpid` 3513589503 the newest): **202 the same, 0
-different, 27 not there yet** (85, 86, 95 to 98, 118 to 120, their constants and structs, the longer 83, `SPAWN_BYTES_MAX`). aarch64: 203
+different, 27 not there yet** (85, 86, 95 to 98, 118 to 120, their constants and structs, the longer 83). aarch64: 203
 compared, none different. Until una-abi has `CALLS`,
 arguments are counted by its comments, without their order.
 
