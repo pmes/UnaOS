@@ -31,3 +31,18 @@ A stop after the first write says "The install stopped. Type install again."
 
 The flags and tokens of today stay as the lane's inner road, not in help. Left out, as they only chose or guessed: an order
 between kinds of places, an order between disks, account names in the plan, sampling inside other systems' partitions.
+
+How to build it (read off the code on 2026-12-31; no code is written)
+- A child module of `selfinstall` (install/selfinstall/pick.rs), so that nothing private is opened. `Place` = port, model, serial,
+  size, kind, extent, slots, sum of the table; after `yes` the list is made again and the picked place must be in it, equal.
+- `beside_plan` splits: the plan for ONE free extent, which the person picked. An unfinished install comes from `beside_find`.
+  Replacing: `RawTable::without` our pair, `laid: true`, the table not written. A valid empty GPT is free space.
+- `write_beside` splits after its checks: one body that lays a plan, for all kinds; the whole disk differs only in the step that
+  writes the table (`gpt::write_plan`). `AhciDisk` takes two grants, start partition and system.
+- `WriteGrant::new` takes a token that only `install::partition` can make.
+- Before replacing, the start partition's EFI folder may hold only BOOT: needs a FAT mount of ONE named partition, which fat.rs has not.
+- A loader that named no start disk: stop with one sentence (`sata_is_boot_device` answers false then).
+- The prompt is the shape of `shell::homes::ask_key`; its answers go to the shell task as lines, so that Ctrl-C keeps its answer.
+- The typist's first word becomes `install census` (arroyo x86_install_typist, x86-install.spec line 54).
+- The sentences for each cause (WHITEBOARD item 1) need `diskcmd::Health` to remember one: restarted itself, we restarted it,
+  refused the flush, did not answer, closed.

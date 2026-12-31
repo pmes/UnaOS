@@ -520,8 +520,26 @@ PREEMPTAUDIT, 8 cores, 2 GB, 9 runs a leg; no run says ptp-*:
   saves         3 PASS  2 NOT RUN  2 FAIL loan-wait  2 FAIL unafs-leg
   both          1 PASS             1 FAIL loan-wait  7 FAIL unafs-leg
   From a5ca0c5a1 on, holder-preemptible and a busy volume are NOT RUN reason=another-has-it: the lane is not green. refused-masked-timeout stays FAIL.
-:: SAVESTREAM: saves=4038 refused=0, 3355/187, 3171/0; with host load 1156/3, 1077/0, 1204/97 ::    why refused: open
+:: SAVESTREAM: saves=4038 refused=0, 3355/187, 3171/0; with host load 1156/3, 1077/0, 1204/97 ::    why refused: HOLDWORD (d505bff7f) and one kept controller (USBLEND, f7453eca5)
 == 570955eec: the lock that is saved later
 refused at the form 25,061 ms (49 tries); login ok, desktop, nothing said; a second round refused 25,084 ms; `[keyboot] lock saved user=nolock tries=1`; log out, sign in: the words screen; restart: root=keyed, the unlock form is up.
 :: TICKETDRAW: control_ms=1500 busy=1 ms=100 ten_more_ms=0 after=ok -> PASS ::
 :: USBTURN: control=0/12 closed=1 saves=12/12 closed=0 max_ms=131 kept_from_it=refused closed=0 ms=6000 after=made -> PASS ::
+== f7453eca5: HOLDWORD and the lending, image c11u (QEMU)
+install beside PASS ms=132,822, start files 10/10, system 4096/4096 MiB read back. USBTURNFAIR PASS. USBTURN control=1/12 saves=12/12 max_ms=141 PASS.
+HOLDWORD: control_left=22 of 5,149,770, left=0 of 5,106,665 -> PASS
+:: USBLEND: control_asked=15 control_refused=15 control_max_us=10009 asked=68 refused=0 max_us=4314 call_commands=37 call_bad=0 -> PASS ::
+SAVESTREAM: 0 refused of 3608, 3553, 3501; host loaded 0 of 1145, 1216, 1127.
+PREEMPTAUDIT, 8 cores, 9 runs a leg: idle 7 PASS 2 NOT RUN; loaded 4 PASS 4 NOT RUN 1 FAIL ptp-unrefused; saves 9 NOT RUN; both 1 PASS 8 NOT RUN.
+DATADISK: empty=blank data_named=5/5 old_rule_blank=5/5 drawn=moves(30/64) old_table=seen unread=error -> PASS
+DISKSICK FAIL once: save too-long 35,033 ms (c5u had 35,017). In both the first look at the folder had to read the disk. Cause OPEN.
+== the commit after ffddfd112, image c12u
+install beside PASS ms=109,585. HOLDWORD control_left=8 left=0 PASS. USBLEND control 15/15 refused, 67 asked 0 refused PASS. USBTURN control=0/12 saves=12/12 PASS.
+SAVESTREAM with a FAT stream on a second stick: UnaFS 0 of 1293, 450, 1161; FAT 0 of 9478, 9622, 10537; loaded 0 of 189, 177, 236; FAT 0 of 1947, 2539, 2905.
+PREEMPTAUDIT: loaded 5 PASS 4 NOT RUN; saves 8 NOT RUN 1 FAIL shed-kat (its contender had no core for 1 s; 91137e179 calls that NOT RUN, not run since); both 9 NOT RUN.
+== 91137e179, image c13u
+install beside PASS ms=133,104. DISKSICK 5 of 5 PASS, save 18,011 to 18,022 ms: the 35 s did not come back, so its trace is not there yet.
+Audits of this image: stopped before any result.
+== 739e3feb8: DISKSICK's save_cold leg (each time a first look that reads the disk): x86 check rc=0, NEVER RUN. No aarch64 check since 0755dfbac, wall not recounted.
+OPEN, a finding (F7): a FAT save whose claim runs with preemption off waits for the USB controller in a hlt loop up to hw_wait_budget() (about 2 s) and keeps its core meanwhile (block.rs unmasked_claim_budget).
+OPEN: on FAT a replaced file has a moment without its name (vfs.rs swap_in, put_file): `put_file ... FAILED after the old file was removed` can still happen when the disk fails there.
