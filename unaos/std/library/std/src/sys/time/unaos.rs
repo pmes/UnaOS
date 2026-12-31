@@ -42,11 +42,12 @@ impl SystemTime {
     pub const MAX: SystemTime = SystemTime(Duration::MAX);
     pub const MIN: SystemTime = SystemTime(Duration::ZERO);
 
-    /// std gives this no way to fail, so a machine whose clock was never set is a panic that says
-    /// so, not 1970.
+    /// While the machine's clock was not set since it started, its time begins with 1970 at the
+    /// start and runs, as on Linux without a clock. std gives this no way to fail, and programs
+    /// that only want a time to go on are not to end for it.
     pub fn now() -> SystemTime {
         match abi::time() {
-            EAGAIN => panic!("the machine's clock has not been set since it started"),
+            EAGAIN => SystemTime(Instant::now().0 - BEFORE_BOOT),
             r if r < 0 => panic!("the kernel did not give the time: {r}"),
             secs => SystemTime::from_unix(secs as u64, 0),
         }

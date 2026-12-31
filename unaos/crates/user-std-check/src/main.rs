@@ -17,19 +17,21 @@
 //! The child is /apps/std-child.ELF if none is named. What the kernel has is `all`, `none`, or the numbers that begin
 //! the lines of `PIECES`, such as `82,91,95`; without it the table's own `true` and `false` count.
 //!
-//! It writes only in files and folders of its own name in the current folder, and one in the user's home, and removes
-//! them.
+//! What it writes is in the home of the user who is signed in, under names nobody had, and it removes it again. With
+//! nobody signed in no folder may be written to, and the checks that write are NOT RUN.
 
 #![feature(dirfd, gethostname, rename_noreplace)]
 
 use std::cell::Cell;
+use std::collections::hash_map::RandomState;
 use std::fs::{self, Dir, File, OpenOptions, TryLockError};
+use std::hash::BuildHasher;
 use std::io::{self, BufRead, BufReader, ErrorKind, IsTerminal, Read, Seek, SeekFrom, Write};
 use std::net::{Ipv4Addr, Ipv6Addr, Shutdown, TcpListener, TcpStream, ToSocketAddrs, UdpSocket};
 use std::os::unaos::fs::{MetadataExt, volume_stat};
 use std::os::unaos::io::{FromRawHandle, HandleExt, IntoRawHandle, OwnedHandle};
 use std::os::unaos::process::{ChildExt, CommandExt};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Output, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
 use std::sync::{Arc, Barrier, Condvar, Mutex, OnceLock, RwLock, mpsc};
@@ -87,8 +89,9 @@ const NO_ROOM: &str = "memory allocation failed because the memory allocator ret
 /// What the child itself says when it cannot find out.
 const NOT_TOLD: &str = "the child was not told";
 const NO_OWNER: &str = "nothing is said of an owner";
-/// The one reason not to run a check.
-const NO_HOME: &str = "nobody is signed in, so there is no home folder";
+/// The reasons not to run a check.
+const NO_HOME: &str = "nobody is signed in, so no folder may be written to";
+const NO_CLOCK: &str = "this machine's clock was never set, so its time begins with 1970 at the start";
 
 fn has(piece: &str, table: bool) -> bool {
     match std::env::args().nth(2).as_deref() {
@@ -232,7 +235,7 @@ fn main() -> ExitCode {
     println!("std-check: Rust's std on {} {}", std::env::consts::OS, std::env::consts::ARCH);
     match std::env::current_dir() {
         Ok(home) => println!("std-check: in {}", home.display()),
-        Err(e) => println!("std-check: NO CURRENT FOLDER, so the fs checks will fail: {e}"),
+        Err(e) => println!("std-check: NO CURRENT FOLDER, so relative paths will fail: {e}"),
     }
 
     let checks: &[(&str, &dyn Fn() -> Outcome)] = &[
@@ -304,20 +307,13 @@ fn main() -> ExitCode {
         ("time: SystemTime is after 2025", &system_time),
     ];
     let (mut passed, mut lacks, mut listed, mut failed, mut news, mut not_run) = (0, 0, 0, 0u8, 0u8, 0);
-    for (i, (name, check)) in checks.iter().enumerate() {
-        if i + 1 == checks.len() {
-            // `SystemTime::now` can answer nothing but a time, so without one it can only panic.
-            println!(
-                "std-check: so far {passed} passed, {lacks} lacking, {failed} failed. Last, the clock."
-            );
-            println!(
-                "std-check: if a panic ends the program here, this machine's clock was never set."
-            );
-        }
+    for (name, check) in checks {
         let outcome = check();
-        if outcome.as_ref().is_err_and(|why| why == NO_HOME) {
+        if let Err(why) = &outcome
+            && [NO_HOME, NO_CLOCK].contains(&why.as_str())
+        {
             not_run += 1;
-            println!("NOT RUN {name}: {NO_HOME}");
+            println!("NOT RUN {name}: {why}");
             continue;
         }
         let known = known(name);
@@ -353,29 +349,53 @@ fn main() -> ExitCode {
     ExitCode::from(bad)
 }
 
-const FILE: &str = "std-check.tmp";
-const MOVED: &str = "std-check-2.tmp";
-const FOLDER: &str = "std-check.dir";
-const MOVED_FOLDER: &str = "std-check-2.dir";
-const MADE_FOLDER: &str = "std-check-3.dir";
-const HELD_FOLDER: &str = "std-check-4.dir";
 const TEXT: &str = "first line\nzweite Zeile: äöü €\n";
 
-/// Removes what this program made however a check ends.
-struct Clean;
+/// What a check makes. It is removed however the check ends.
+struct Made {
+    home: PathBuf,
+    file: PathBuf,
+    moved: PathBuf,
+    folder: PathBuf,
+    made_folder: PathBuf,
+    held_folder: PathBuf,
+    moved_folder: PathBuf,
+}
 
-impl Drop for Clean {
+impl Made {
+    fn new() -> Result<Made, &'static str> {
+        let home = std::env::home_dir().ok_or(NO_HOME)?;
+        let ours = format!("std-check-{:016x}", RandomState::new().hash_one(0));
+        let at = |end: &str| home.join(format!("{ours}{end}"));
+        Ok(Made {
+            file: at(".tmp"),
+            moved: at("-2.tmp"),
+            folder: at(".dir"),
+            made_folder: at("-2.dir"),
+            held_folder: at("-3.dir"),
+            moved_folder: at("-4.dir"),
+            home,
+        })
+    }
+}
+
+impl Drop for Made {
     fn drop(&mut self) {
-        for name in [FILE, MOVED] {
-            let _ = fs::remove_file(name);
+        for file in [&self.file, &self.moved] {
+            let _ = fs::remove_file(file);
         }
-        let _ = fs::remove_dir_all(FOLDER);
+        let _ = fs::remove_dir_all(&self.folder);
         // These without a list of what is in them.
-        let _ = fs::remove_file(Path::new(MOVED_FOLDER).join("a"));
-        for name in [MADE_FOLDER, HELD_FOLDER, MOVED_FOLDER] {
-            let _ = fs::remove_dir(name);
+        let _ = fs::remove_file(self.moved_folder.join("a"));
+        for folder in [&self.made_folder, &self.held_folder, &self.moved_folder] {
+            let _ = fs::remove_dir(folder);
         }
     }
+}
+
+/// A path's name in its folder.
+fn name(path: &Path) -> &str {
+    path.file_name().and_then(|n| n.to_str()).unwrap_or_default()
 }
 
 fn args() -> Outcome {
@@ -588,22 +608,22 @@ fn channel() -> Outcome {
 }
 
 fn read_back() -> Outcome {
-    let _clean = Clean;
-    fs::write(FILE, TEXT).map_err(said)?;
-    same!(fs::read_to_string(FILE).map_err(said)?, TEXT);
+    let made = Made::new()?;
+    fs::write(&made.file, TEXT).map_err(said)?;
+    same!(fs::read_to_string(&made.file).map_err(said)?, TEXT);
     // More than one kernel call's worth.
     let big: Vec<u8> = (0..100_000u32).map(|i| (i % 251) as u8).collect();
-    fs::write(FILE, &big).map_err(said)?;
-    same!(fs::read(FILE).map_err(said)? == big, true);
-    fs::write(FILE, TEXT).map_err(said)?;
-    same!(fs::read_to_string(FILE).map_err(said)?, TEXT);
+    fs::write(&made.file, &big).map_err(said)?;
+    same!(fs::read(&made.file).map_err(said)? == big, true);
+    fs::write(&made.file, TEXT).map_err(said)?;
+    same!(fs::read_to_string(&made.file).map_err(said)?, TEXT);
     Ok(())
 }
 
 fn positions() -> Outcome {
-    let _clean = Clean;
-    fs::write(FILE, "0123456789").map_err(said)?;
-    let mut f = OpenOptions::new().read(true).write(true).open(FILE).map_err(said)?;
+    let made = Made::new()?;
+    fs::write(&made.file, "0123456789").map_err(said)?;
+    let mut f = OpenOptions::new().read(true).write(true).open(&made.file).map_err(said)?;
     f.seek(SeekFrom::Start(4)).map_err(said)?;
     f.write_all(b"XY").map_err(said)?;
     let mut rest = String::new();
@@ -611,8 +631,8 @@ fn positions() -> Outcome {
     same!(rest, "6789");
     f.seek(SeekFrom::End(2)).map_err(said)?;
     f.write_all(b"!").map_err(said)?;
-    same!(fs::read(FILE).map_err(said)?, b"0123XY6789\0\0!");
-    let mut a = OpenOptions::new().append(true).open(FILE).map_err(said)?;
+    same!(fs::read(&made.file).map_err(said)?, b"0123XY6789\0\0!");
+    let mut a = OpenOptions::new().append(true).open(&made.file).map_err(said)?;
     a.write_all(b"end").map_err(said)?;
     let m = f.metadata().map_err(said)?;
     same!((m.len(), m.is_file(), m.is_dir()), (16, true, false));
@@ -621,23 +641,23 @@ fn positions() -> Outcome {
 }
 
 fn create_new() -> Outcome {
-    let _clean = Clean;
-    fs::write(FILE, TEXT).map_err(said)?;
-    same!(File::create_new(FILE).map(drop).map_err(|e| e.kind()), Err(ErrorKind::AlreadyExists));
-    same!(fs::read_to_string(FILE).map_err(said)?, TEXT);
-    fs::remove_file(FILE).map_err(said)?;
-    File::create_new(FILE).map(drop).map_err(said)?;
-    same!(fs::metadata(FILE).map_err(said)?.len(), 0);
+    let made = Made::new()?;
+    fs::write(&made.file, TEXT).map_err(said)?;
+    same!(File::create_new(&made.file).map(drop).map_err(|e| e.kind()), Err(ErrorKind::AlreadyExists));
+    same!(fs::read_to_string(&made.file).map_err(said)?, TEXT);
+    fs::remove_file(&made.file).map_err(said)?;
+    File::create_new(&made.file).map(drop).map_err(said)?;
+    same!(fs::metadata(&made.file).map_err(said)?.len(), 0);
     Ok(())
 }
 
 fn listing() -> Outcome {
-    let _clean = Clean;
-    fs::write(FILE, TEXT).map_err(said)?;
+    let made = Made::new()?;
+    fs::write(&made.file, TEXT).map_err(said)?;
     let mut found = 0;
-    for entry in fs::read_dir(".").map_err(said)? {
+    for entry in fs::read_dir(&made.home).map_err(said)? {
         let entry = entry.map_err(said)?;
-        if entry.file_name() == FILE {
+        if entry.file_name() == name(&made.file) {
             found += 1;
             same!(entry.file_type().map_err(said)?.is_file(), true);
             same!(entry.metadata().map_err(said)?.len(), TEXT.len() as u64);
@@ -645,13 +665,13 @@ fn listing() -> Outcome {
     }
     same!(found, 1);
     // More names than one call of the kernel gives.
-    fs::create_dir(FOLDER).map_err(said)?;
+    fs::create_dir(&made.folder).map_err(said)?;
     let names: Vec<String> = (0..300).map(|i| format!("a name of some length {i:03}")).collect();
     for n in &names {
-        fs::write(Path::new(FOLDER).join(n), "").map_err(said)?;
+        fs::write(made.folder.join(n), "").map_err(said)?;
     }
     let mut got: Vec<String> = Vec::new();
-    for entry in fs::read_dir(FOLDER).map_err(said)? {
+    for entry in fs::read_dir(&made.folder).map_err(said)? {
         got.push(entry.map_err(said)?.file_name().to_string_lossy().into_owned());
     }
     got.sort();
@@ -660,13 +680,13 @@ fn listing() -> Outcome {
 }
 
 fn rename_remove() -> Outcome {
-    let _clean = Clean;
-    fs::write(FILE, TEXT).map_err(said)?;
-    fs::rename(FILE, MOVED).map_err(said)?;
-    same!(fs::exists(FILE).map_err(said)?, false);
-    same!(fs::read_to_string(MOVED).map_err(said)?, TEXT);
-    fs::remove_file(MOVED).map_err(said)?;
-    same!(fs::exists(MOVED).map_err(said)?, false);
+    let made = Made::new()?;
+    fs::write(&made.file, TEXT).map_err(said)?;
+    fs::rename(&made.file, &made.moved).map_err(said)?;
+    same!(fs::exists(&made.file).map_err(said)?, false);
+    same!(fs::read_to_string(&made.moved).map_err(said)?, TEXT);
+    fs::remove_file(&made.moved).map_err(said)?;
+    same!(fs::exists(&made.moved).map_err(said)?, false);
     Ok(())
 }
 
@@ -679,13 +699,13 @@ fn missing(there: &str) -> Outcome {
 }
 
 fn rename_over() -> Outcome {
-    let _clean = Clean;
-    fs::write(FILE, TEXT).map_err(said)?;
-    fs::write(MOVED, "old").map_err(said)?;
-    let mut open = File::open(MOVED).map_err(said)?;
-    fs::rename(FILE, MOVED).map_err(said)?;
-    same!(fs::exists(FILE).map_err(said)?, false);
-    same!(fs::read_to_string(MOVED).map_err(said)?, TEXT);
+    let made = Made::new()?;
+    fs::write(&made.file, TEXT).map_err(said)?;
+    fs::write(&made.moved, "old").map_err(said)?;
+    let mut open = File::open(&made.moved).map_err(said)?;
+    fs::rename(&made.file, &made.moved).map_err(said)?;
+    same!(fs::exists(&made.file).map_err(said)?, false);
+    same!(fs::read_to_string(&made.moved).map_err(said)?, TEXT);
     // An open file is the file, not its name.
     let mut old = String::new();
     open.read_to_string(&mut old).map_err(said)?;
@@ -694,70 +714,60 @@ fn rename_over() -> Outcome {
 }
 
 fn rename_new() -> Outcome {
-    let _clean = Clean;
-    fs::write(MOVED, "").map_err(said)?;
-    fs::remove_file(MOVED).map_err(said)?;
-    fs::write(FILE, TEXT).map_err(said)?;
-    fs::rename_noreplace(FILE, MOVED).map_err(said)?;
-    same!(fs::exists(FILE).map_err(said)?, false);
-    fs::write(FILE, "new").map_err(said)?;
-    let here = std::env::current_dir().map_err(said)?;
-    for (from, to) in [(FILE, Path::new(MOVED)), (FILE, Path::new(FILE)), (FILE, &here)] {
-        let refused = fs::rename_noreplace(from, to).map_err(|e| e.kind());
-        // `/` ends in a slash, so std asks for a folder to put there before it asks the kernel.
-        let want = match to.parent() {
-            None => ErrorKind::NotADirectory,
-            Some(_) => ErrorKind::AlreadyExists,
-        };
-        same!(refused, Err(want));
+    let made = Made::new()?;
+    fs::write(&made.moved, "").map_err(said)?;
+    fs::remove_file(&made.moved).map_err(said)?;
+    fs::write(&made.file, TEXT).map_err(said)?;
+    fs::rename_noreplace(&made.file, &made.moved).map_err(said)?;
+    same!(fs::exists(&made.file).map_err(said)?, false);
+    fs::write(&made.file, "new").map_err(said)?;
+    for to in [&made.moved, &made.file, &made.home] {
+        let refused = fs::rename_noreplace(&made.file, to).map_err(|e| e.kind());
+        same!(refused, Err(ErrorKind::AlreadyExists));
     }
-    same!(fs::read_to_string(FILE).map_err(said)?, "new");
-    same!(fs::read_to_string(MOVED).map_err(said)?, TEXT);
+    same!(fs::read_to_string(&made.file).map_err(said)?, "new");
+    same!(fs::read_to_string(&made.moved).map_err(said)?, TEXT);
     Ok(())
 }
 
-/// In the user's home, for in a folder of the system's a new file is the system's, and under a name nobody had, for a
-/// file that is there keeps its owner. A volume without owners, such as FAT, says nothing of one: with a home on one,
+/// A new file in the home is the user's. A volume without owners, such as FAT, says nothing of one: with a home on one,
 /// what the kernel has must be named without `104+`.
 fn owner() -> Outcome {
-    let home = std::env::home_dir().ok_or(NO_HOME)?;
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|e| e.to_string())?;
-    let name = home.join(format!("std-check-{}-{}.tmp", std::process::id(), now.as_nanos()));
-    let file = File::create_new(&name).map_err(said)?;
+    let made = Made::new()?;
+    let file = File::create_new(&made.file).map_err(said)?;
     let owned = file.metadata().map(|m| m.is_owned());
-    let _ = fs::remove_file(&name);
     same!(owned.map_err(said)?.ok_or(NO_OWNER)?, true);
     Ok(())
 }
 
 fn folder() -> Outcome {
-    let _clean = Clean;
-    let inner = Path::new(FOLDER).join("a/b");
+    let made = Made::new()?;
+    let inner = made.folder.join("a/b");
     fs::create_dir_all(&inner).map_err(said)?;
     same!(fs::metadata(&inner).map_err(said)?.is_dir(), true);
-    same!(fs::create_dir(FOLDER).map_err(|e| e.kind()), Err(ErrorKind::AlreadyExists));
+    same!(fs::create_dir(&made.folder).map_err(|e| e.kind()), Err(ErrorKind::AlreadyExists));
     fs::write(inner.join("c\nd"), TEXT).map_err(said)?;
     same!(fs::remove_dir(&inner).map_err(|e| e.kind()), Err(ErrorKind::DirectoryNotEmpty));
     let names: Vec<_> = fs::read_dir(&inner).and_then(|all| all.map(|e| Ok(e?.file_name())).collect()).map_err(said)?;
     same!(names, ["c\nd"]);
-    fs::remove_dir_all(FOLDER).map_err(said)?;
-    same!(fs::exists(FOLDER).map_err(said)?, false);
+    fs::remove_dir_all(&made.folder).map_err(said)?;
+    same!(fs::exists(&made.folder).map_err(said)?, false);
     Ok(())
 }
 
 fn dir() -> Outcome {
-    let _clean = Clean;
-    fs::write(FILE, "").map_err(said)?;
-    fs::create_dir(HELD_FOLDER).map_err(said)?;
-    let dir = Dir::open(HELD_FOLDER).map_err(said)?;
+    let made = Made::new()?;
+    fs::write(&made.file, "").map_err(said)?;
+    fs::create_dir(&made.held_folder).map_err(said)?;
+    let dir = Dir::open(&made.held_folder).map_err(said)?;
     let mut new = OpenOptions::new();
     new.write(true).create_new(true);
     let mut f = dir.open_file_with("a", &new).map_err(said)?;
     f.write_all(TEXT.as_bytes()).map_err(said)?;
-    fs::rename(HELD_FOLDER, MOVED_FOLDER).map_err(said)?;
+    fs::rename(&made.held_folder, &made.moved_folder).map_err(said)?;
     let again = dir.open_file("./x/../a").map_err(said)?;
     same!(io::read_to_string(again).map_err(said)?, TEXT);
-    let whole = std::env::current_dir().map_err(said)?.join(MOVED_FOLDER).join("a");
+    let whole = made.moved_folder.join("a");
     same!(io::read_to_string(dir.open_file(&whole).map_err(said)?).map_err(said)?, TEXT);
     let kind = |name: &str| dir.open_file(name).map(drop).map_err(|e| e.kind());
     same!(kind("b"), Err(ErrorKind::NotFound));
@@ -767,51 +777,51 @@ fn dir() -> Outcome {
     same!(Dir::open(&whole).map(drop).map_err(|e| e.kind()), Err(ErrorKind::NotADirectory));
     dir.open_dir(".").map_err(said)?.open_file("a").map(drop).map_err(said)?;
     // The handle that lists the folder is one too.
-    let list = fs::read_dir(MOVED_FOLDER).map_err(said)?;
+    let list = fs::read_dir(&made.moved_folder).map_err(said)?;
     list.dir().map_err(said)?.open_file("a").map(drop).map_err(said)
 }
 
 fn dir_stat() -> Outcome {
-    let _clean = Clean;
-    fs::write(FILE, TEXT).map_err(said)?;
-    let dir = Dir::open(".").map_err(said)?;
-    let m = dir.metadata(FILE).map_err(said)?;
+    let made = Made::new()?;
+    fs::write(&made.file, TEXT).map_err(said)?;
+    let dir = Dir::open(&made.home).map_err(said)?;
+    let m = dir.metadata(name(&made.file)).map_err(said)?;
     same!((m.len(), m.is_file()), (TEXT.len() as u64, true));
-    same!(m.file_id(), fs::metadata(FILE).map_err(said)?.file_id());
+    same!(m.file_id(), fs::metadata(&made.file).map_err(said)?.file_id());
     let (own, dot) = (dir.self_metadata().map_err(said)?, dir.metadata(".").map_err(said)?);
     same!((own.is_dir(), own.file_id()), (true, dot.file_id()));
     Ok(())
 }
 
 fn dir_remove() -> Outcome {
-    let _clean = Clean;
-    fs::write(FILE, TEXT).map_err(said)?;
-    fs::create_dir(MADE_FOLDER).map_err(said)?;
-    let dir = Dir::open(".").map_err(said)?;
-    dir.remove_dir(MADE_FOLDER).map_err(said)?;
-    dir.remove_file(FILE).map_err(said)?;
-    same!(fs::exists(MADE_FOLDER).map_err(said)?, false);
-    same!(dir.remove_file(FILE).map_err(|e| e.kind()), Err(ErrorKind::NotFound));
+    let made = Made::new()?;
+    fs::write(&made.file, TEXT).map_err(said)?;
+    fs::create_dir(&made.made_folder).map_err(said)?;
+    let dir = Dir::open(&made.home).map_err(said)?;
+    dir.remove_dir(name(&made.made_folder)).map_err(said)?;
+    dir.remove_file(name(&made.file)).map_err(said)?;
+    same!(fs::exists(&made.made_folder).map_err(said)?, false);
+    same!(dir.remove_file(name(&made.file)).map_err(|e| e.kind()), Err(ErrorKind::NotFound));
     Ok(())
 }
 
 fn dir_make() -> Outcome {
-    let _clean = Clean;
-    let dir = Dir::open(".").map_err(said)?;
-    dir.create_dir(MADE_FOLDER).map_err(said)?;
-    same!(fs::metadata(MADE_FOLDER).map_err(said)?.is_dir(), true);
-    same!(dir.create_dir(MADE_FOLDER).map_err(|e| e.kind()), Err(ErrorKind::AlreadyExists));
+    let made = Made::new()?;
+    let dir = Dir::open(&made.home).map_err(said)?;
+    dir.create_dir(name(&made.made_folder)).map_err(said)?;
+    same!(fs::metadata(&made.made_folder).map_err(said)?.is_dir(), true);
+    same!(dir.create_dir(name(&made.made_folder)).map_err(|e| e.kind()), Err(ErrorKind::AlreadyExists));
     Ok(())
 }
 
 fn dir_rename() -> Outcome {
-    let _clean = Clean;
-    fs::write(FILE, TEXT).map_err(said)?;
-    fs::write(MOVED, "old").map_err(said)?;
-    let (from, to) = (Dir::open(".").map_err(said)?, Dir::open(".").map_err(said)?);
-    from.rename(FILE, &to, MOVED).map_err(said)?;
-    same!(fs::exists(FILE).map_err(said)?, false);
-    same!(fs::read_to_string(MOVED).map_err(said)?, TEXT);
+    let made = Made::new()?;
+    fs::write(&made.file, TEXT).map_err(said)?;
+    fs::write(&made.moved, "old").map_err(said)?;
+    let (from, to) = (Dir::open(&made.home).map_err(said)?, Dir::open(&made.home).map_err(said)?);
+    from.rename(name(&made.file), &to, name(&made.moved)).map_err(said)?;
+    same!(fs::exists(&made.file).map_err(said)?, false);
+    same!(fs::read_to_string(&made.moved).map_err(said)?, TEXT);
     Ok(())
 }
 
@@ -822,31 +832,31 @@ fn volume() -> Outcome {
     same!(v.volume(), here.metadata().map_err(said)?.volume());
     same!(v.total_space() > 0 && v.free_space() <= v.total_space(), true);
     same!(v.available_space() <= v.free_space(), true);
-    same!((v.is_read_only(), v.max_name_len() >= FILE.len() as u32), (false, true));
+    same!((v.is_read_only(), v.max_name_len() >= 40), (false, true));
     Ok(())
 }
 
 fn cut() -> Outcome {
-    let _clean = Clean;
-    fs::write(FILE, "0123456789").map_err(said)?;
-    let f = OpenOptions::new().write(true).open(FILE).map_err(said)?;
+    let made = Made::new()?;
+    fs::write(&made.file, "0123456789").map_err(said)?;
+    let f = OpenOptions::new().write(true).open(&made.file).map_err(said)?;
     f.set_len(4).map_err(said)?;
     f.set_len(6).map_err(said)?;
-    same!(fs::read(FILE).map_err(said)?, b"0123\0\0");
+    same!(fs::read(&made.file).map_err(said)?, b"0123\0\0");
     Ok(())
 }
 
 fn to_disk() -> Outcome {
-    let _clean = Clean;
-    let mut f = File::create(FILE).map_err(said)?;
+    let made = Made::new()?;
+    let mut f = File::create(&made.file).map_err(said)?;
     f.write_all(TEXT.as_bytes()).map_err(said)?;
     f.sync_all().map_err(said)
 }
 
 fn clone() -> Outcome {
-    let _clean = Clean;
-    fs::write(FILE, "0123456789").map_err(said)?;
-    let mut a = File::open(FILE).map_err(said)?;
+    let made = Made::new()?;
+    fs::write(&made.file, "0123456789").map_err(said)?;
+    let mut a = File::open(&made.file).map_err(said)?;
     let mut b = a.try_clone().map_err(said)?;
     let mut four = [0; 4];
     a.read_exact(&mut four).map_err(said)?;
@@ -875,9 +885,9 @@ fn got(r: Result<(), TryLockError>) -> Result<bool, String> {
 }
 
 fn locks() -> Outcome {
-    let _clean = Clean;
-    let a = File::create(FILE).map_err(said)?;
-    let b = File::open(FILE).map_err(said)?;
+    let made = Made::new()?;
+    let a = File::create(&made.file).map_err(said)?;
+    let b = File::open(&made.file).map_err(said)?;
     same!(got(a.try_lock())?, true);
     same!((got(b.try_lock())?, got(b.try_lock_shared())?), (false, false));
     // A duplicate is the same holder, and keeps the lock.
@@ -896,25 +906,25 @@ fn locks() -> Outcome {
     drop(c);
     b.lock().map_err(said)?;
     // The lock is the file's, not its name's.
-    fs::remove_file(FILE).map_err(said)?;
-    File::create(FILE).map_err(said)?.lock().map_err(said)
+    fs::remove_file(&made.file).map_err(said)?;
+    File::create(&made.file).map_err(said)?.lock().map_err(said)
 }
 
 fn times() -> Outcome {
-    let _clean = Clean;
+    let made = Made::new()?;
     // 2001-02-03 04:05:06, an even second, which is as fine as FAT is.
     let then = UNIX_EPOCH + Duration::from_secs(981_173_106);
-    let when = |name: &str| fs::metadata(name).and_then(|m| m.modified()).map_err(said);
-    let mut f = File::create(FILE).map_err(said)?;
+    let when = |path: &Path| fs::metadata(path).and_then(|m| m.modified()).map_err(said);
+    let mut f = File::create(&made.file).map_err(said)?;
     f.set_modified(then).map_err(said)?;
-    same!(when(FILE)?, then);
+    same!(when(&made.file)?, then);
     f.write_all(b"x").map_err(said)?;
     // Set after the write, it outlives the end of the file's use.
     f.set_modified(then).map_err(said)?;
     drop(f);
-    same!(when(FILE)?, then);
+    same!(when(&made.file)?, then);
     // One leaves the other as it is, and a file open for reading will do. A day is as fine as FAT is.
-    let f = File::open(FILE).map_err(said)?;
+    let f = File::open(&made.file).map_err(said)?;
     if f.metadata().map_err(said)?.accessed().is_ok() {
         let day = Duration::from_secs(86_400);
         f.set_times(fs::FileTimes::new().set_accessed(then + 9 * day)).map_err(said)?;
@@ -923,9 +933,9 @@ fn times() -> Outcome {
         same!((read > then + 8 * day, read <= then + 9 * day), (true, true));
         same!(m.modified().map_err(said)?, then);
     }
-    fs::create_dir_all(FOLDER).map_err(said)?;
-    File::open(FOLDER).and_then(|f| f.set_modified(then)).map_err(said)?;
-    same!(when(FOLDER)?, then);
+    fs::create_dir_all(&made.folder).map_err(said)?;
+    File::open(&made.folder).and_then(|f| f.set_modified(then)).map_err(said)?;
+    same!(when(&made.folder)?, then);
     Ok(())
 }
 
@@ -949,8 +959,8 @@ fn exe() -> Outcome {
 
 /// Where the output is not the console, a size of it would be a lie.
 fn console() -> Outcome {
-    let _clean = Clean;
-    let f = File::create(FILE).map_err(said)?;
+    let made = Made::new()?;
+    let f = File::create(&made.file).map_err(said)?;
     let size = f.terminal_size().map(drop);
     if size.as_ref().is_err_and(|e| e.raw_os_error() != Some(25)) {
         return size.map_err(said);
@@ -1124,14 +1134,14 @@ fn null(program: &str) -> Outcome {
 }
 
 fn to_file(program: &str) -> Outcome {
-    let _clean = Clean;
-    let mut f = File::create(FILE).map_err(said)?;
+    let made = Made::new()?;
+    let mut f = File::create(&made.file).map_err(said)?;
     f.write_all(b"before\n").map_err(said)?;
     let mut c = quiet(program, &WORDS);
     c.stdout(f.try_clone().map_err(said)?).stderr(f);
     let status = c.status().map_err(|e| not_started(program, e))?;
     same!(status.code(), Some(7));
-    same!(fs::read_to_string(FILE).map_err(said)?, format!("before\n{CHILD_OUT}{CHILD_ERR}"));
+    same!(fs::read_to_string(&made.file).map_err(said)?, format!("before\n{CHILD_OUT}{CHILD_ERR}"));
     Ok(())
 }
 
@@ -1222,10 +1232,10 @@ fn stop(program: &str) -> Outcome {
 }
 
 fn hold(program: &str) -> Outcome {
-    let _clean = Clean;
-    let f = File::create(FILE).map_err(said)?;
+    let made = Made::new()?;
+    let f = File::create(&made.file).map_err(said)?;
     f.unlock().map_err(said)?;
-    let mut c = one_pipe(program, &["0", "lock", FILE]);
+    let mut c = one_pipe(program, &["0", "lock", made.file.to_str().ok_or("a home that is no text")?]);
     let mut c = c.stdin(Stdio::piped()).spawn().map_err(|e| not_started(program, e))?;
     let mut line = String::new();
     BufReader::new(c.stdout.take().ok_or("no pipe")?).read_line(&mut line).map_err(said)?;
@@ -1377,8 +1387,16 @@ fn net_child(program: &str) -> Outcome {
     Ok(())
 }
 
+/// `SystemTime::now` can answer nothing but a time.
 fn system_time() -> Outcome {
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|e| e.to_string())?;
+    let since = |t: SystemTime| t.duration_since(UNIX_EPOCH).map_err(|e| e.to_string());
+    let now = since(SystemTime::now())?;
+    if now < Duration::from_secs(365 * 86_400) {
+        // Then it goes on from there.
+        thread::sleep(Duration::from_millis(20));
+        same!(since(SystemTime::now())? >= now + Duration::from_millis(20), true);
+        return Err(NO_CLOCK.into());
+    }
     same!(now.as_secs() > 1_735_689_600, true);
     Ok(())
 }

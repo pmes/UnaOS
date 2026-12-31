@@ -12,6 +12,8 @@ use crate::{io, ptr};
 mod eh_frame;
 pub mod handle;
 #[cfg(not(test))]
+// Some of it is for backtraces only.
+#[cfg_attr(not(feature = "backtrace"), allow(dead_code))]
 pub mod objects;
 pub mod path;
 pub mod tls;
