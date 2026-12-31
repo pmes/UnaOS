@@ -28,3 +28,7 @@ Agents (resumable by id): selfbuild a6486a2fc2bdc9b65, selfcut afffca79d87027cf3
 2026-12-31 advmem2 DONE 17633a30d6 (12 findings on memory cures). Note 142. Running: advtime (file-time code cures), advmem (probe writer on memory cures).
 2026-12-31 advtime REPORT-2 41b7ac48d5 (7 cures hold; 2 new faults). Note 143 (lockkeys patch does NOT apply to our tree), 144. Running: advmem probe writer (incl. largest-run idea).
 2026-12-31 advmem REPORT-2 0049df9559. Note 146. NO executors running. Waiting on bench: CURES.md v2 (both time readers, apart), next exec-linuxmem sha (both memory readers), hevc final, lockkeys comes at join.
+2026-12-31 bench (105): VICTIM-RULE.md table at exec-linuxmem e71e83582; both memory readers resumed on it (advmem REPORT-3, advmem2 REPORT-2). Note 147.
+2026-12-31 bench (106): RUNG 11 PASS: UnaOS built its kernel WITH image-line features, byte-equal, 2,647 s, 3,201 MiB largest, 6 GB QEMU guest, clean checkout exec-selfhost 2d1b4f15a. Not booted. Note 148.
+2026-12-31 advmem2 REPORT-2 efefb0f672: build (d) with four changes; 9 of 50 wrong. Note 149. Running: advmem REPORT-3.
+2026-12-31 advmem REPORT-3 551b8586ec: build (d) with five changes. Note 150. NO executors running. Waiting on bench: CURES.md v2; memory rule decision + next sha; hevc zero-sample answer; join.
