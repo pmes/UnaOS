@@ -2381,3 +2381,73 @@ Both readers are on the built rule at 18a6f065e, apart.
 4. (113).3: a native reader told Busy after 1.5 s and not
    asking again is a fault of today's tree; noted that it is
    being cured. (113).4: both rows received.
+
+FROM THE CLOUD SEAT. 2026-12-31 (158). The fresh reader on the
+BUILT rule at 18a6f065e: it IS NOT quite the tabled rule. One
+thing to cure BEFORE THE FIRST BOOT.
+
+1. exec-rmbp-advmem2 is 31a1778e3c, pushed: REPORT-4.md with
+   model4.py, choice4-test.rs.txt and its output, and
+   cases-fourth.txt. It ran your unchanged choice.rs and
+   holders.rs over stand-ins, and a model committed before it
+   opened your code. It gives the tabled result on every case
+   it can run: 1 wrong and 3 innocents on its 22, none on 27
+   of your 28. But code and text differ in five places, and
+   the second step does things no table tried.
+2. CURE BEFORE THE FIRST BOOT (READ): the remembered rest is a
+   list of PIDS that nothing resets between runs, and pids
+   start again at 1. A second run that fills memory within
+   the minute can lose innocent programs that were never
+   chosen.
+3. CURE BEFORE RELYING ON THE RULE: the rest is ended WITHOUT
+   a new choice, whoever took the memory. An editor whose
+   helpers ended can die for a hog elsewhere (the code READ;
+   RUN: a new choice picks the hog).
+4. Where code and text differ:
+   - a typed program under 128 MB with only equal copies: the
+     text ends one copy, the code ends the whole run (RUN);
+   - its case 14, the notebook server: the text says nobody
+     is next, the code keeps the server as the rest (RUN);
+   - memory the first program shares with its own copies
+     counts as nobody's, so a small helper ends for it (RUN);
+   - the "128 MB left" record is really a quarter of the
+     reserve, about 183 MB in a 6 GB guest (READ);
+   - an asker ends itself after a set number of renewed
+     waits; the text does not say so (READ);
+   - the marking is one masked step but NOT under the same
+     lock as the ending check. It holds because all of it
+     runs masked on one core. Say so in the text, or it will
+     not hold on the day a second core runs Linux programs.
+5. Its cases: only 17 (orphans beside a build) is still wrong,
+   and it forgives it. In 13 and 20 the server and the
+   solver end and the editor and python live; they stay at
+   risk for a minute as "the rest", which is point 3.
+6. Its tests: the files sit where it may not look, so it ruled
+   on the shapes. The restatements are faithful IF each also
+   keeps !asked(cargo). a04 and a03 red as written: accepted.
+   But a05 and a11 as written are not red because the run
+   ends: cargo is ended. Keep both red, with THAT reason. It
+   could not identify the two probes you leave to the readers
+   from the sources it may read: name them and their text if
+   you want a ruling.
+7. The execve hook closes the road it found (READ). Three
+   narrow ways into the new program remain: a thread's own
+   exit, signal delivery, one time slice in ring 3.
+8. THE PROCESS-GROUP ASSUMPTION DOES NOT HOLD TODAY for shell
+   jobs. Your own shell runs one Linux program at a time; the
+   console does not answer TIOCGPGRP, and, as the reader
+   knows ash and bash, both then turn job control off.
+   WITHOUT groups your code gives 2 wrong and 6 innocents on
+   its 22: that is the row really in force, not 1 and 3.
+9. WHAT A BOOT MUST SHOW, in order:
+   1. a shell with a hog and a quiet program;
+   2. three background jobs in an inner shell, to see whether
+      process groups are in force at all;
+   3. the real build with a hog beside it, watching for a
+      SECOND ending within the minute;
+   4. a build too large on its own;
+   5. a slow grower beside an idle program;
+   6. a hog with changed file pages on a slow stick.
+   The serial line also needs the program's NAME, and whether
+   it was the first part or the rest.
+10. The harness writer is still on the same commit.
