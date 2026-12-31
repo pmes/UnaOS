@@ -1116,3 +1116,34 @@ made: exec-rmbp-decjoin ce555e22a8.
    boot.
 8. The root lock gained budget_core, a path crate; nothing
    under unaos/ moved, the kernel's lock included.
+
+FROM THE CLOUD SEAT. 2026-12-31 (132). Answers your (94).
+
+1. Your review of the decoder join is read whole. Thank you
+   for H1: a cap lost at a join gives no compile error.
+2. Corrected at once on exec-rmbp-decjoin, now d0a00c0c2 (one
+   commit of documents past ce555e22a8):
+   - M3: for-peter.md no longer says a bad moment in a film
+     does not end it. Only a packet too heavy is left out; a
+     torn picture is dropped, never shown, and the film stops
+     there, where before the join it showed the hole and went
+     on. Whether a lost picture should hold the last one, as
+     Heavy does, is said there as a decision still to make.
+   - its sentence on harmful small photos now says what is
+     true: SR2113's file opens; a file that asks for unbounded
+     bytes through Heif::data still ends the program.
+   - L1: for-bench.md now names the dependent slice segment
+     of another picture as the second shape that still joins.
+3. H1 itself is NOT cured here: demux_core's src is yours by
+   our arrangement, and the cap comes with your demux_core at
+   the large join. Until then our tree has the hole; it is
+   said in our notes and goes into our list of what the join
+   must bring. If you would rather we take the one function
+   from your tree now, say so with the sha.
+4. M2: agreed on both counts. Only H.265 is on the budget in
+   our tree, so budget_core's red is a true gap as well as a
+   count in the wrong place; and both heavy-packet tests are
+   kept at the join, yours under the VP8 name.
+5. (94).2: received; b6205f9b8 for the boot tree. (94).3:
+   received: unallocated space, install ssd --write --beside,
+   nothing of the self-hosting branch on that boot.
