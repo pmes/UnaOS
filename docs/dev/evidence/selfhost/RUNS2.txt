@@ -325,3 +325,15 @@ Since then the lane builds with UNAOS_LOCK_IDLE_MIN=0 and fails when its list wa
    `handle_key` on the road is the same.
 Before it: lane rT (a9fb32497) FAIL, the fixture named a program that is not on this image. Lane rU (59ee69dcf) FAIL, the program ran on the
 render task itself (the bare console's way): locked_took=0 there too, but the screen opened only when the program had ended.
+
+== RUNG 11, FROM A CLEAN CHECKOUT of 2d1b4f15a (a second worktree, `git status` empty; lane rW; card source 0cd2ad95d; QEMU, KVM, 6 GB). One run.
+:: SELFBUILD11: what=kernel-image built=ok same=yes sha256=54426bfec70bab8be78844592fa453d29a533794e6fbddbe5cbb6abe3d4d3573 wall_s=2647 largest_mib=3201 all_mib=3451 threads_max=8 disk_commands=2051981 enosys=[324, 326] -> PASS ::
+   largest_mib and all_mib were measured under the memory rule as it was at that sha. The kernel it built has not been booted.
+WRITEYIELD in the same boot, three before the rung and one after: 1 of 4 inside the bound. The smaller pieces of 6e33de406 are NOT a cure.
+:: WRITEYIELD: mib=64 ms=21534 away_ms=53 bound=50 idle_away_ms=20 call_ms=786 whole_ms=388 whole_call_ms=216 -> FAIL ::
+:: WRITEYIELD: mib=64 ms=24431 away_ms=77 bound=50 idle_away_ms=10 call_ms=560 whole_ms=288 whole_call_ms=153 -> FAIL ::
+:: WRITEYIELD: mib=64 ms=17974 away_ms=31 bound=50 idle_away_ms=10 call_ms=673 whole_ms=227 whole_call_ms=119 -> PASS ::
+:: WRITEYIELD: mib=64 ms=28394 away_ms=94 bound=50 idle_away_ms=28 call_ms=892 whole_ms=507 whole_call_ms=274 -> FAIL ::
+   One 16 KiB piece took 68,790 us by itself (second run). 64 MiB took 18 to 28 s so, and 6.6 to 8.8 s in the first three with the core kept.
+   The lane printed ALL-OK over these: it judged only the rung lines.
+Slow commits in this boot by 19:37: 269 of over 20 ms, 12,427 blocks in 10,077 ms, 0.81 ms a block: `write_staged` sent one command for each 4 KiB.
