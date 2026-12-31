@@ -212,6 +212,8 @@ All are permissive but two: **fdt and ucs2 are MPL-2.0**, which asks that their 
 
 ## 6. THE SAME WITH A LINUX rustc FROM OUR TREE
 
+**These lines are for ef88c5a388**, its lists and its runner. Since then the lists have another form (CARGO-3.md, section 4): a kernel's list wants `UNAOS_GIT_SHA=<value>` behind the two folders, and the sums of (2) belong to the older list.
+
 For the kernel seat's machine, which has `stage1/bin/rustc` with LLVM, built by `x.py` at d6e6a272d3. In the repository, at the tip of `exec-rmbp-cargo`:
 
 **First, the version.** For a source tarball `x.py` adds "(built from a source tarball)" to it (`R/src/bootstrap/src/core/session.rs:366`), and the version goes into every crate's id, so into symbol names and the order of code. In `bootstrap.toml`, under `[build]`, add `description = ""` and run the same `x.py build` again; LLVM is not built again. `rustc --version` must then say exactly `rustc 1.101.0-nightly (76456a688 2026-10-25)`.
