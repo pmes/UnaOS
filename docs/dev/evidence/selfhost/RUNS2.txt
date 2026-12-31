@@ -629,3 +629,17 @@ INPUTSTALL first minute 9 / 0 / 26 ms PASS; second 0 / 106 / 5 FAIL.
     [quarryio] facts dir=/home/una/QBUSYTMP rows=1 passes=1 ms=3082 (read on the service pass ...)     [lag] stall ... stage=render-handler stage_ms=2891
     The list of a folder no longer waits for the disk; the "facts" of its rows still do, on the drawing task. The test says FAIL for that now. Not cured.
     Process table lock, fd.rs:250: 1530 ms (writeyield); table.rs:751: 782 (crowd), 667, 333, 72 ms.
+
+== ni1: clean checkout of c811969af, the keys list for 110 s (cut on purpose; it reached linuxjobs)
+[unafs] name-index ready (marked)     at the first sign-in and at the second; no `name-index built`, no PUMPWEDGE          (741744532 without the cure: built again, 58 s)
+:: LOCKKEYS: typed=3 full_took=0 locked_took=0 first_try=1 read=3 signin_took=0 signed_in=1 ctrl_c=1 again=1 closed=1 next_took=0 drawn=1 pages_out=0 -> PASS ::
+:: LINUXJOBS: groups=3 front=1 ctrl_c=1 kept=3 shell=7 -> PASS ::          BusyBox sh, three background jobs, Ctrl-C ends only the program in front
+:: COMPNODRAW: burst=10/10 empty=10/10 nodraw=0 longest_ms=0 -> FAIL ::    cause not known yet
+:: INPUTSTALL: key_queue_max_ms=153 comp_max_ms=62 hid_gap_max_ms=20 ... nodraw=23 -> FAIL ::
+
+Who has the name index (by reading, stage tip 09d974936):
+  a fresh image: yes. UnaFS::format marks the empty volume's index as complete (libs/fs/unafs/src/fs.rs:1470) and every name made after is entered in the same save; the host tool and the installer's
+  own new volume both go through it. Seen: `ready (marked)` at the first sign-in of nq1, ni1 and of the stage's r44 boots native-2 and native-4.
+  the installed disk: the volume is copied sector by sector (install/unafsmirror.rs clone_span), then grown; the grow changes the block map and block 0, not the catalog. No boot looked at for it.
+  Every later sign-in of the same start builds it again without the cure: r44 native-2 and native-4, 4,905 to 4,915 names in 46 to 51 s each time. Unlocking the screen does not (Job::Unlock only
+  asks the password), and a new start asks again.
